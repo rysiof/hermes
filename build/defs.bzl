@@ -26,15 +26,34 @@ _board_transition = transition(
 def _image_file(ctx):
     return ctx.attr.binary[0][DefaultInfo].files_to_run.executable
 
+def _emulator_command(ctx, board, image):
+    """The command line that runs `image` on `board`, with the console on stdout."""
+    if "qemu" not in board:
+        return '"{}"'.format(image.short_path)
+    return '"{}/{}" -nographic -monitor none -serial stdio -no-reboot {} -kernel "{}"'.format(
+        ctx.attr._qemu_dir[BuildSettingInfo].value,
+        board["qemu"],
+        " ".join(board["qemu_args"]),
+        image.short_path,
+    )
+
 def _hermes_image_impl(ctx):
     src = _image_file(ctx)
     out = ctx.actions.declare_file(ctx.label.name + ".elf")
     ctx.actions.symlink(output = out, target_file = src)
-    return [DefaultInfo(files = depset([out]))]
+    script = ctx.actions.declare_file(ctx.label.name + ".sh")
+    ctx.actions.write(
+        output = script,
+        is_executable = True,
+        content = "#!/bin/bash\nexec {} \"$@\"\n".format(_emulator_command(ctx, BOARDS[ctx.attr.board], out)),
+    )
+    return [DefaultInfo(files = depset([out]), executable = script, runfiles = ctx.runfiles(files = [out]))]
 
 _hermes_image = rule(
     implementation = _hermes_image_impl,
+    executable = True,
     attrs = {
+        "_qemu_dir": attr.label(default = "//build:qemu_dir"),
         "board": attr.string(mandatory = True, values = sorted(BOARDS.keys())),
         "binary": attr.label(mandatory = True, cfg = _board_transition),
         "conf": attr.string(),

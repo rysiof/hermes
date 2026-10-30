@@ -1,0 +1,7 @@
+load("//build:defs.bzl", "hermes_image")
+
+hermes_image(
+    name = "sensor",
+    srcs = ["main.rs"],
+    conf = "prj.conf",
+)

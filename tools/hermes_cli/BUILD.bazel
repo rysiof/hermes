@@ -1,0 +1,37 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+
+py_binary(
+    name = "hermes_cli",
+    srcs = ["hermes_cli.py"],
+    data = [
+        "//:kconfig_files",
+        "//boards:all_board_files",
+        "//dts:bindings",
+        "//dts:includes",
+    ],
+    deps = [
+        "//tools/dts:dtslib",
+        "//tools/kconfig:kconfiggen",
+    ],
+)
+
+py_test(
+    name = "hermes_cli_test",
+    size = "small",
+    srcs = [
+        "hermes_cli.py",
+        "hermes_cli_test.py",
+    ],
+    data = [
+        "//:kconfig_files",
+        "//boards:all_board_files",
+        "//dts:bindings",
+        "//dts:includes",
+    ],
+    imports = ["."],
+    main = "hermes_cli_test.py",
+    deps = [
+        "//tools/dts:dtslib",
+        "//tools/kconfig:kconfiggen",
+    ],
+)

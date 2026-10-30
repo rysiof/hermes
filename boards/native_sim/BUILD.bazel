@@ -1,5 +1,10 @@
 load("//build:board.bzl", "hermes_board")
 
+exports_files([
+    "board.dts",
+    "defconfig",
+])
+
 hermes_board(
     name = "native_sim",
     defconfig = "defconfig",

@@ -1,0 +1,18 @@
+filegroup(
+    name = "all_board_files",
+    srcs = [
+        "//boards/native_sim:board.dts",
+        "//boards/native_sim:defconfig",
+        "//boards/qemu_arm64:board.dts",
+        "//boards/qemu_arm64:defconfig",
+        "//boards/qemu_cortex_m3:board.dts",
+        "//boards/qemu_cortex_m3:defconfig",
+        "//boards/qemu_riscv32:board.dts",
+        "//boards/qemu_riscv32:defconfig",
+        "//boards/qemu_riscv64:board.dts",
+        "//boards/qemu_riscv64:defconfig",
+        "//boards/qemu_x86_64:board.dts",
+        "//boards/qemu_x86_64:defconfig",
+    ],
+    visibility = ["//visibility:public"],
+)
