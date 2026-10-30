@@ -63,7 +63,7 @@ MUTATIONS = [
  ("irq: storm never masks","kernel/src/irq.rs","        Intc::disable(line);\n        drop(guard);","        drop(guard);","//tests/kernel/irq_shared:irq_storm_qemu_riscv64"),
  ("irq: stops at first claim","kernel/src/irq.rs","        claimed |= handler.call();","        claimed |= handler.call();\n        if claimed { break; }","//tests/kernel/irq_shared:irq_shared_qemu_arm64"),
  ("m3: failed system call stays pending","arch/cortex_m/src/lib.rs","    bic r3, r3, #(1 << 15)\n    str r3, [r2]\n","","//tests/user:user_qemu_cortex_m3"),
- ("time: sleep overflows","kernel/src/time.rs","ms.saturating_mul(TICK_HZ).div_ceil(1000)","ms.wrapping_mul(TICK_HZ).div_ceil(1000)","//tests/user:user_qemu_riscv64"),
+ ("time: sleep overflows","kernel/src/time.rs","ms.saturating_mul(TICK_HZ).div_ceil(1000)","ms.wrapping_mul(TICK_HZ).div_ceil(1000)","//tests/user:user_qemu_arm64"),
  ("domain: lookups use up handles","kernel/src/domain.rs","if let Object::Endpoint(endpoint) = object\n","if let Object::Endpoint(endpoint) = object\n        && false\n","//tests/user:user_qemu_riscv64"),
  ("heap: free doesn't merge","kernel/kcore/src/heap.rs","        let right = at + units;\n        if !in_use(memory, right) {","        let right = at + units;\n        if false {","//kernel/kcore:kcore_test"),
  ("pagetable: clone writes through","kernel/kcore/src/pagetable.rs","if self.owners[child] == owner {","if true {","//kernel/kcore:kcore_test"),

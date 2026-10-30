@@ -113,8 +113,7 @@ fn privileged_after_being_preempted() {
 // A stack pointer is only a register to user mode, so it can be anything at all when the kernel
 // gets involved. A trap mustn't believe it. Where hardware saves registers on the user's stack
 // that's a fault; elsewhere the kernel never looks, and this can carry on regardless.
-fn system_call_on_a_wild_stack() {
-    let wild: usize = hermes_kernel_address();
+fn system_call_on_a_wild_stack(wild: usize) {
     // SAFETY: nothing here uses the stack, or returns.
     unsafe {
         #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
@@ -126,6 +125,17 @@ fn system_call_on_a_wild_stack() {
         #[cfg(all(target_arch = "x86_64", target_os = "none"))]
         core::arch::asm!("mov rsp, {}", "int 0x80", in(reg) wild, in("rax") user::sys::EXIT, in("rdi") 0x600d, options(noreturn));
     }
+    let _ = wild;
+}
+
+// Pointing at the kernel, if anything were to write through it, and then at nothing at all,
+// if anything were to read through it.
+fn system_call_on_a_kernel_stack() {
+    system_call_on_a_wild_stack(hermes_kernel_address());
+}
+
+fn system_call_on_no_stack() {
+    system_call_on_a_wild_stack(usize::MAX - 0xfff);
 }
 
 fn interrupted_on_a_wild_stack() {
@@ -150,7 +160,8 @@ fn hermes_kernel_address() -> usize {
 
 fn sleeps_for_an_absurd_time() {
     // Overflows anything not expecting it. It's only checked to be asleep, and is then left.
-    user::sleep(usize::MAX);
+    // This value multiplied by the tick rate wraps around to something very short.
+    user::sleep((u64::MAX / hermes_config::SYS_CLOCK_TICKS_PER_SEC as u64 + 2) as usize);
 }
 
 fn looks_up_repeatedly() {
@@ -359,10 +370,10 @@ fn touches_all_of_big() {
 
 fn reads_last_of_big() {
     SMALL_SAW.store(1, SeqCst);
+    // Only the last, which is past all the registers this domain needs. Reading any of the
+    // others could fault for the wrong reason, with their registers already reused.
     let _ = BIG_DATA[3].load(SeqCst);
-    let _ = BIG_DATA[2].load(SeqCst);
-    let _ = BIG_DATA[1].load(SeqCst);
-    let _ = BIG_DATA[0].load(SeqCst);
+    user::exit(0xbad);
 }
 
 // Two threads busy at the same priority, in different domains, keep preempting each other. Each
@@ -453,7 +464,14 @@ hermes::user_thread!(
     stack = 8192,
     domain = &A,
     priority = PRIORITY,
-    system_call_on_a_wild_stack
+    system_call_on_a_kernel_stack
+);
+hermes::user_thread!(
+    T_NO_STACK_CALL,
+    stack = 8192,
+    domain = &A,
+    priority = PRIORITY,
+    system_call_on_no_stack
 );
 hermes::user_thread!(
     T_WILD_IRQ,
@@ -486,7 +504,7 @@ hermes::user_thread!(
 );
 hermes::user_thread!(
     T_SMALL,
-    stack = 8192,
+    stack = 4096,
     domain = &SMALL,
     priority = PRIORITY,
     reads_last_of_big
@@ -647,6 +665,13 @@ hermes::ktest! {
         }
     }
 
+    fn a_system_call_on_no_stack_at_all_harms_nothing_but_the_caller() {
+        if ENFORCED {
+            let end = run(&T_NO_STACK_CALL);
+            assert!(end == ThreadEnd::Exited(0x600d) || matches!(end, ThreadEnd::Faulted { .. }), "{end:?}");
+        }
+    }
+
     fn an_interrupt_on_a_wild_stack_harms_nothing_but_the_thread() {
         if ENFORCED {
             let before = KERNEL_DATA.load(SeqCst);
@@ -769,8 +794,11 @@ hermes::ktest! {
         }
         SHARE_A.add_data(&SHARE_DONE_A).unwrap();
         SHARE_B.add_data(&SHARE_DONE_B).unwrap();
+        // Started together, or the first would finish before the second got going.
+        hermes::thread::sched_lock();
         T_BUSY_A.start();
         T_BUSY_B.start();
+        hermes::thread::sched_unlock();
         T_BUSY_A.join();
         T_BUSY_B.join();
         assert_eq!(T_BUSY_A.end(), Some(ThreadEnd::Exited(0)));
