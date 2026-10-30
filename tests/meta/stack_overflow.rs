@@ -2,26 +2,23 @@
 #![no_std]
 #![no_main]
 
-use hermes::thread::yield_now;
+use hermes::thread::{Stack, Thread, yield_now};
+
+static STACK: Stack<1024> = Stack::new();
+
+fn region() -> (*mut u8, usize) {
+    STACK.region()
+}
 
 fn overruns_its_stack() {
-    // Stacks are static and only 16-byte aligned, so find the bottom by stepping down
-    // from a local to the nearest canary rather than assuming an address.
-    let marker = 0u8;
-    let mut cursor = core::hint::black_box(&raw const marker) as usize & !(align_of::<usize>() - 1);
-    // SAFETY: not safe at all, deliberately. Walks this thread's own 1 KiB stack, and
-    // stops at the canary that the kernel put at its bottom.
-    unsafe {
-        let canary = 0x5aa5_c33c_u32 as usize;
-        while (cursor as *const usize).read_volatile() != canary {
-            cursor -= size_of::<usize>();
-        }
-        (cursor as *mut usize).write_volatile(0);
-    }
+    // The address comes from the stack itself. Searching for the canary's value wouldn't
+    // be reliable: an interrupt can push a register holding a copy of it.
+    // SAFETY: not safe at all, deliberately. This is the word an overflow would hit.
+    unsafe { region().0.cast::<usize>().write_volatile(0) };
     yield_now();
 }
 
-hermes::thread!(OVERRUN, stack = 1024, priority = 16, overruns_its_stack);
+static OVERRUN: Thread = Thread::new(overruns_its_stack, region, 16);
 
 hermes::ktest! {
     fn overflow_is_detected() {

@@ -194,6 +194,9 @@ impl Kernel {
     fn block_current(&mut self, list: Option<&mut WaitList>, timeout: Timeout) {
         let id = self.current();
         self.sched.remove(id);
+        // It has given up the CPU, even if it's woken before the switch happens, as can
+        // occur on ports that defer the switch itself. It goes behind whoever is waiting.
+        self.yielding = true;
         let slot = &mut self.slots[id.index()];
         slot.state = State::Blocked;
         slot.timed_out = false;
