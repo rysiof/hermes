@@ -127,13 +127,13 @@ fn check_alarm() {
 
 /// One kernel activity's worth of virtual time.
 fn step() {
-    if STEPS.fetch_add(1, Relaxed) % STEPS_PER_TICK == STEPS_PER_TICK - 1 {
+    if (STEPS.fetch_add(1, Relaxed) + 1).is_multiple_of(STEPS_PER_TICK) {
         TICKS.fetch_add(1, Relaxed);
     }
     check_alarm();
     // With a seed, sometimes deliver the timer early. The kernel must cope, since real
     // hardware can do the equivalent by racing with a reprogrammed alarm.
-    if RNG.load(Relaxed) != 0 && next_random() % 8 == 0 {
+    if RNG.load(Relaxed) != 0 && next_random().is_multiple_of(8) {
         PENDING.fetch_or(1 << TIMER_LINE, Relaxed);
     }
 }
@@ -284,7 +284,10 @@ unsafe impl Arch for Cpu {
     fn idle_wait() {
         if PENDING.load(Relaxed) & ENABLED.load(Relaxed) == 0 {
             let alarm = ALARM.load(Relaxed);
-            assert!(alarm != u64::MAX, "sim: idle with no pending event, so nothing can run again");
+            assert!(
+                alarm != u64::MAX,
+                "sim: idle with no pending event, so nothing can run again"
+            );
             TICKS.fetch_max(alarm, Relaxed);
             check_alarm();
         }

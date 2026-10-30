@@ -21,7 +21,11 @@ pub struct Links<const N: usize> {
 impl<const N: usize> Links<N> {
     pub const fn new() -> Self {
         Self {
-            entries: [Link { next: None, prev: None, linked: false }; N],
+            entries: [Link {
+                next: None,
+                prev: None,
+                linked: false,
+            }; N],
         }
     }
 
@@ -62,7 +66,11 @@ impl IdList {
 
     pub fn push_back<const N: usize>(&mut self, links: &mut Links<N>, id: ThreadId) {
         assert!(!links.is_linked(id), "thread is already on a list");
-        links.entries[id.index()] = Link { next: None, prev: self.tail, linked: true };
+        links.entries[id.index()] = Link {
+            next: None,
+            prev: self.tail,
+            linked: true,
+        };
         match self.tail {
             Some(tail) => links.entries[tail.index()].next = Some(id),
             None => self.head = Some(id),
@@ -83,7 +91,11 @@ impl IdList {
         while let Some(current) = cursor {
             if goes_before(current) {
                 let prev = links.entries[current.index()].prev;
-                links.entries[id.index()] = Link { next: Some(current), prev, linked: true };
+                links.entries[id.index()] = Link {
+                    next: Some(current),
+                    prev,
+                    linked: true,
+                };
                 links.entries[current.index()].prev = Some(id);
                 match prev {
                     Some(p) => links.entries[p.index()].next = Some(id),
@@ -108,7 +120,11 @@ impl IdList {
             Some(n) => links.entries[n.index()].prev = prev,
             None => self.tail = prev,
         }
-        links.entries[id.index()] = Link { next: None, prev: None, linked: false };
+        links.entries[id.index()] = Link {
+            next: None,
+            prev: None,
+            linked: false,
+        };
     }
 
     pub fn pop_front<const N: usize>(&mut self, links: &mut Links<N>) -> Option<ThreadId> {

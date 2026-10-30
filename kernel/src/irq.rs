@@ -7,7 +7,9 @@ use hermes_drivers::intc::{Controller, Intc};
 
 const LINES: usize = NUM_IRQS as usize;
 
-static TABLE: KCell<[Option<fn()>; LINES]> = KCell::new([None; LINES]);
+type Handler = Option<fn()>;
+
+static TABLE: KCell<[Handler; LINES]> = KCell::new([None; LINES]);
 static NESTING: AtomicU32 = AtomicU32::new(0);
 
 /// One `irq_connect!`, stored in a linker section and applied during boot.
@@ -39,7 +41,11 @@ const NOT_A_LINE: u32 = u32::MAX;
 /// one record, which `init` skips.
 #[used]
 #[unsafe(link_section = "hermes_irq_records")]
-static SENTINEL: IrqRecord = IrqRecord { line: NOT_A_LINE, priority: 0, handler: || {} };
+static SENTINEL: IrqRecord = IrqRecord {
+    line: NOT_A_LINE,
+    priority: 0,
+    handler: || {},
+};
 
 /// Why a line couldn't be connected.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

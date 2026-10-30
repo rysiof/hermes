@@ -1,3 +1,10 @@
 common --noenable_workspace
 build --compilation_mode=opt
 test --test_output=errors
+
+# bazel build --config=lint //...
+build:lint --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
+build:lint --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect
+build:lint --output_groups=+clippy_checks,+rustfmt_checks
+build:lint --@rules_rust//rust/settings:clippy_flags=-Dwarnings,-Dclippy::undocumented_unsafe_blocks,-Dunsafe_op_in_unsafe_fn
+build:lint --@rules_rust//rust/settings:rustfmt.toml=//:rustfmt.toml

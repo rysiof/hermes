@@ -3,10 +3,10 @@
 #![no_main]
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+use hermes::irq;
 use hermes::sync::{Mutex, MutexError, Semaphore, WaitError};
 use hermes::thread::{current_priority, sleep};
 use hermes::time::Timeout;
-use hermes::irq;
 
 static SEM: Semaphore = Semaphore::new(0, 3);
 static WOKEN: AtomicU32 = AtomicU32::new(0);
@@ -59,7 +59,10 @@ fn holder() {
     HOLDER_GO.take(Timeout::Forever).unwrap();
     HOLDER_SAW_PRIORITY.store(current_priority() as u32, SeqCst);
     MUTEX.unlock().unwrap();
-    HOLDER_SAW_PRIORITY.store(HOLDER_SAW_PRIORITY.load(SeqCst) * 100 + current_priority() as u32, SeqCst);
+    HOLDER_SAW_PRIORITY.store(
+        HOLDER_SAW_PRIORITY.load(SeqCst) * 100 + current_priority() as u32,
+        SeqCst,
+    );
 }
 
 static CONTENDER_GOT_IT: AtomicBool = AtomicBool::new(false);

@@ -264,7 +264,10 @@ unsafe impl Arch for Cpu {
             // SAFETY: interrupts are masked and no other code touches the table.
             unsafe { (*idt).0[vector] = [low, high] };
         }
-        let pointer = IdtPointer { limit: (size_of::<Idt>() - 1) as u16, base: idt as u64 };
+        let pointer = IdtPointer {
+            limit: (size_of::<Idt>() - 1) as u16,
+            base: idt as u64,
+        };
         // SAFETY: the table above is complete and static.
         unsafe { asm!("lidt [{}]", in(reg) &raw const pointer, options(nostack)) };
     }

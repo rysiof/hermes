@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 3 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Lint and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the CI image
+        run: podman build -t hermes-ci -f ci/Containerfile ci
+      - name: Lint
+        run: podman run --rm -v "$PWD:/src:Z" -w /src hermes-ci ci/lint.sh
+      - name: Test every board
+        run: podman run --rm -v "$PWD:/src:Z" -w /src hermes-ci ci/test.sh
+
+  stress:
+    name: Repeat runs under load
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the CI image
+        run: podman build -t hermes-ci -f ci/Containerfile ci
+      - name: Run every test repeatedly
+        run: podman run --rm -v "$PWD:/src:Z" -w /src hermes-ci ci/test.sh --runs_per_test=50 --cache_test_results=no

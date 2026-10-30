@@ -33,7 +33,11 @@ mod tests {
     const B: ThreadId = ThreadId(1);
 
     fn cur(runnable: bool, may_be_preempted: bool) -> Current {
-        Current { id: A, runnable, may_be_preempted }
+        Current {
+            id: A,
+            runnable,
+            may_be_preempted,
+        }
     }
 
     #[test]

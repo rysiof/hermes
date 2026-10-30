@@ -1,9 +1,10 @@
 use super::Uart;
 
-const DATA: usize = 0x00 / 4;
-const STATE: usize = 0x04 / 4;
-const CTRL: usize = 0x08 / 4;
-const BAUDDIV: usize = 0x10 / 4;
+// Register offsets, in words.
+const DATA: usize = 0;
+const STATE: usize = 1;
+const CTRL: usize = 2;
+const BAUDDIV: usize = 4;
 const STATE_TX_FULL: u32 = 1 << 0;
 const CTRL_TX_EN: u32 = 1 << 0;
 const MIN_BAUDDIV: u32 = 16;

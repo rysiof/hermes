@@ -38,7 +38,11 @@ pub enum CancelError {
 impl Work {
     pub const fn new(handler: fn()) -> Self {
         Self {
-            inner: KCell::new(WorkInner { state: WorkState::Idle, next: None, queue: None }),
+            inner: KCell::new(WorkInner {
+                state: WorkState::Idle,
+                next: None,
+                queue: None,
+            }),
             handler,
         }
     }
@@ -94,7 +98,11 @@ impl Work {
             if self.cancel_locked(&mut guard) != Cancel::Running {
                 return Ok(());
             }
-            let queue = self.inner.get(&mut guard.token).queue.expect("running work has a queue");
+            let queue = self
+                .inner
+                .get(&mut guard.token)
+                .queue
+                .expect("running work has a queue");
             if queue.is_own_thread(&mut guard) {
                 return Err(CancelError::WouldDeadlock);
             }
@@ -128,7 +136,13 @@ impl WorkQueue {
     #[cfg(CONFIG_MULTITHREADING)]
     pub const fn new(thread: &'static Thread) -> Self {
         Self {
-            inner: KCell::new(QueueInner { head: None, tail: None, enqueued: 0, finished: 0, thread: None }),
+            inner: KCell::new(QueueInner {
+                head: None,
+                tail: None,
+                enqueued: 0,
+                finished: 0,
+                thread: None,
+            }),
             idle_thread: KCell::new(WaitList::new()),
             progress: KCell::new(WaitList::new()),
             thread: Some(thread),
@@ -137,7 +151,14 @@ impl WorkQueue {
 
     #[cfg(not(CONFIG_MULTITHREADING))]
     const fn new_polled() -> Self {
-        Self { inner: KCell::new(QueueInner { head: None, tail: None, enqueued: 0, finished: 0 }) }
+        Self {
+            inner: KCell::new(QueueInner {
+                head: None,
+                tail: None,
+                enqueued: 0,
+                finished: 0,
+            }),
+        }
     }
 
     fn push(&'static self, work: &'static Work, guard: &mut KernelGuard) {
@@ -313,11 +334,17 @@ struct DelayTable {
     used: usize,
 }
 
-static DELAYS: KCell<DelayTable> = KCell::new(DelayTable { items: [None; DELAY_SLOTS], used: 0 });
+static DELAYS: KCell<DelayTable> = KCell::new(DelayTable {
+    items: [None; DELAY_SLOTS],
+    used: 0,
+});
 
 impl DelayableWork {
     pub const fn new(handler: fn()) -> Self {
-        Self { work: Work::new(handler), slot: KCell::new(None) }
+        Self {
+            work: Work::new(handler),
+            slot: KCell::new(None),
+        }
     }
 
     /// The timeout slot belonging to this item, assigned on first use.
@@ -418,12 +445,16 @@ fn arm_delay(guard: &mut KernelGuard, slot: usize, ticks: u64) {
 
 #[cfg(not(CONFIG_MULTITHREADING))]
 fn cancel_delay(guard: &mut KernelGuard, slot: usize) {
-    polled_delays::TIMEOUTS.get(&mut guard.token).cancel(hermes_kcore::timeout::TimeoutId(slot as u16));
+    polled_delays::TIMEOUTS
+        .get(&mut guard.token)
+        .cancel(hermes_kcore::timeout::TimeoutId(slot as u16));
 }
 
 #[cfg(not(CONFIG_MULTITHREADING))]
 fn delay_pending(guard: &mut KernelGuard, slot: usize) -> bool {
-    polled_delays::TIMEOUTS.get(&mut guard.token).is_pending(hermes_kcore::timeout::TimeoutId(slot as u16))
+    polled_delays::TIMEOUTS
+        .get(&mut guard.token)
+        .is_pending(hermes_kcore::timeout::TimeoutId(slot as u16))
 }
 
 /// Without threads the timer interrupt moves expired delays onto the queue.

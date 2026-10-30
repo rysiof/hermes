@@ -15,7 +15,10 @@ extern "C" fn yield_once() {
 
 fn switch_partner() {
     for _ in 0..50 {
-        assert!(Cpu::probe_regs_survive_switch(0x4000, yield_once), "partner lost a register");
+        assert!(
+            Cpu::probe_regs_survive_switch(0x4000, yield_once),
+            "partner lost a register"
+        );
     }
 }
 

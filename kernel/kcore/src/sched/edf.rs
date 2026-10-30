@@ -28,7 +28,11 @@ impl<const N: usize> Edf<N> {
             heap: [ThreadId(0); N],
             len: 0,
             position: [NOT_QUEUED; N],
-            keys: [Key { priority: 0, deadline: 0, arrival: 0 }; N],
+            keys: [Key {
+                priority: 0,
+                deadline: 0,
+                arrival: 0,
+            }; N],
             next_arrival: 0,
         }
     }

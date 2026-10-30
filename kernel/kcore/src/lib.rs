@@ -45,6 +45,9 @@ pub struct ThreadParams {
 
 impl ThreadParams {
     pub const fn priority(priority: Priority) -> Self {
-        Self { priority, deadline: None }
+        Self {
+            priority,
+            deadline: None,
+        }
     }
 }

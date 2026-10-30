@@ -158,7 +158,10 @@ fn bitmap_with_slicing_off_never_expires() {
 
 #[test]
 fn edf_orders_deadline_within_priority_only() {
-    let params = |priority, deadline: Instant| ThreadParams { priority, deadline: Some(deadline) };
+    let params = |priority, deadline: Instant| ThreadParams {
+        priority,
+        deadline: Some(deadline),
+    };
     let mut s = Edf::<N>::new();
     s.insert(t(0), params(1, 100));
     s.insert(t(1), params(1, 50));
@@ -179,7 +182,10 @@ fn edf_orders_deadline_within_priority_only() {
 
 #[test]
 fn edf_update_reorders_in_both_directions() {
-    let params = |deadline: Instant| ThreadParams { priority: 1, deadline: Some(deadline) };
+    let params = |deadline: Instant| ThreadParams {
+        priority: 1,
+        deadline: Some(deadline),
+    };
     let mut s = Edf::<N>::new();
     for i in 0..N as u16 {
         s.insert(t(i), params(100 + i as u64));
@@ -204,7 +210,11 @@ impl Model {
         self.arrival += 1;
         (
             if self.use_priority { params.priority } else { 0 },
-            if self.use_deadline { params.deadline.unwrap_or(Instant::MAX) } else { 0 },
+            if self.use_deadline {
+                params.deadline.unwrap_or(Instant::MAX)
+            } else {
+                0
+            },
             self.arrival,
         )
     }
@@ -244,7 +254,11 @@ fn agrees_with_model<S: Scheduler>(mut new: impl FnMut() -> S, use_priority: boo
     for seed in 0..200 {
         let mut rng = Rng::new(seed);
         let mut s = new();
-        let mut model = Model { use_priority, use_deadline, ..Default::default() };
+        let mut model = Model {
+            use_priority,
+            use_deadline,
+            ..Default::default()
+        };
         for step in 0..500 {
             let runnable = model.runnable();
             let id = t(rng.below(N as u64) as u16);

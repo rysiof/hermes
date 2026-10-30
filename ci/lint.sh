@@ -1,0 +1,24 @@
+#!/bin/bash
+# Lints the code for each board. Bazel aspects don't cross the board transition, so a
+# plain `bazel build --config=lint //...` would only ever check the simulator.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+status=0
+
+declare -A PLATFORMS=(
+    [native_sim]=@platforms//host
+    [qemu_riscv64]=//build/platforms:riscv64
+    [qemu_riscv32]=//build/platforms:riscv32
+    [qemu_arm64]=//build/platforms:arm64
+    [qemu_cortex_m3]=//build/platforms:cortex_m3
+    [qemu_x86_64]=//build/platforms:x86_64
+)
+
+for board in "${!PLATFORMS[@]}"; do
+    echo "=== lint: ${board}"
+    bazel build --config=lint --keep_going \
+        "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+        //arch/... //drivers/... //kernel/... || status=1
+done
+exit "${status}"

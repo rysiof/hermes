@@ -74,7 +74,10 @@ pub struct Semaphore {
 #[cfg(not(CONFIG_MULTITHREADING))]
 impl Semaphore {
     pub const fn new(initial: u32, limit: u32) -> Self {
-        Self { count: KCell::new(initial), limit }
+        Self {
+            count: KCell::new(initial),
+            limit,
+        }
     }
 
     /// Takes a unit, waiting for an interrupt to give one if necessary.

@@ -26,7 +26,11 @@ pub struct TimeoutQueue<const N: usize> {
 
 impl<const N: usize> TimeoutQueue<N> {
     pub const fn new() -> Self {
-        Self { links: Links::new(), list: IdList::new(), deadlines: [0; N] }
+        Self {
+            links: Links::new(),
+            list: IdList::new(),
+            deadlines: [0; N],
+        }
     }
 
     pub const fn is_pending(&self, id: TimeoutId) -> bool {
@@ -39,9 +43,8 @@ impl<const N: usize> TimeoutQueue<N> {
         self.cancel(id);
         self.deadlines[id.0 as usize] = deadline;
         let deadlines = &self.deadlines;
-        self.list.insert_ordered(&mut self.links, id.slot(), |other| {
-            deadlines[other.index()] > deadline
-        });
+        self.list
+            .insert_ordered(&mut self.links, id.slot(), |other| deadlines[other.index()] > deadline);
     }
 
     /// Disarms `id`. Returns whether it was pending.

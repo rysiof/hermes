@@ -11,7 +11,10 @@ pub struct Fifo<const N: usize> {
 
 impl<const N: usize> Fifo<N> {
     pub const fn new() -> Self {
-        Self { links: Links::new(), queue: IdList::new() }
+        Self {
+            links: Links::new(),
+            queue: IdList::new(),
+        }
     }
 }
 

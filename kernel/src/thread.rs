@@ -259,7 +259,11 @@ impl Kernel {
 
     fn program_alarm(&mut self) {
         let now = SysTimer::now();
-        let limit = if SLICE_ALARM_TICKS > 0 { SLICE_ALARM_TICKS.min(MAX_ALARM_TICKS) } else { MAX_ALARM_TICKS };
+        let limit = if SLICE_ALARM_TICKS > 0 {
+            SLICE_ALARM_TICKS.min(MAX_ALARM_TICKS)
+        } else {
+            MAX_ALARM_TICKS
+        };
         let alarm = self.timeouts.next_deadline().unwrap_or(u64::MAX).min(now + limit);
         self.alarm = alarm;
         SysTimer::set_alarm(alarm);
@@ -322,7 +326,6 @@ impl WaitList {
     pub const fn new() -> Self {
         Self(IdList::new())
     }
-
 }
 
 impl Default for WaitList {
@@ -363,7 +366,8 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
             let current = preempt::Current {
                 id,
                 runnable: slot.state == State::Ready,
-                may_be_preempted: k.yielding || (slot.params.priority >= NUM_COOP_PRIORITIES as Priority && k.sched_lock == 0),
+                may_be_preempted: k.yielding
+                    || (slot.params.priority >= NUM_COOP_PRIORITIES as Priority && k.sched_lock == 0),
             };
             next_thread(current, best, ActiveScheduler::PREEMPTIVE || k.yielding)
         }
@@ -464,7 +468,12 @@ pub struct Thread {
 
 impl Thread {
     pub const fn new(entry: fn(), stack: fn() -> (*mut u8, usize), priority: Priority) -> Self {
-        Self { entry, stack, priority, id: AtomicU16::new(NO_THREAD) }
+        Self {
+            entry,
+            stack,
+            priority,
+            id: AtomicU16::new(NO_THREAD),
+        }
     }
 
     /// Makes the thread runnable. A thread that has exited can be started again.
@@ -511,7 +520,14 @@ impl Thread {
     }
 }
 
-fn spawn(k: &mut Kernel, entry: fn(), stack: *mut u8, size: usize, priority: Priority, deadline: Option<Instant>) -> ThreadId {
+fn spawn(
+    k: &mut Kernel,
+    entry: fn(),
+    stack: *mut u8,
+    size: usize,
+    priority: Priority,
+    deadline: Option<Instant>,
+) -> ThreadId {
     let id = k.allocate();
     #[cfg(CONFIG_STACK_SENTINEL)]
     // SAFETY: the static stack is at least a word long and owned by this thread.
@@ -664,7 +680,14 @@ pub(crate) fn start() -> ! {
     let (stack, size) = IDLE_STACK.region();
     spawn(k, idle_main, stack, size, IDLE_PRIORITY, None);
     let (stack, size) = MAIN_STACK.region();
-    spawn(k, main_thread, stack, size, hermes_config::MAIN_THREAD_PRIORITY as Priority, None);
+    spawn(
+        k,
+        main_thread,
+        stack,
+        size,
+        hermes_config::MAIN_THREAD_PRIORITY as Priority,
+        None,
+    );
     k.last_tick = SysTimer::now();
     k.program_alarm();
     Cpu::reschedule();

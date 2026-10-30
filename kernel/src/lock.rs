@@ -15,7 +15,10 @@ pub struct KernelGuard {
 
 impl KernelGuard {
     pub fn lock() -> Self {
-        Self { key: Cpu::irq_lock(), token: Token(PhantomData) }
+        Self {
+            key: Cpu::irq_lock(),
+            token: Token(PhantomData),
+        }
     }
 }
 
