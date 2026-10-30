@@ -243,7 +243,7 @@ impl Kernel {
             });
         }
         if let Timeout::Ticks(ticks) = timeout {
-            let deadline = SysTimer::now() + ticks.max(1);
+            let deadline = SysTimer::now().saturating_add(ticks.max(1));
             self.timeouts.arm(Self::timeout_id(id), deadline);
             self.program_alarm();
         }

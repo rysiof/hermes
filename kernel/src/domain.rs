@@ -154,6 +154,14 @@ fn grant(id: DomainId, object: Object) -> Result<usize, DomainError> {
 pub(crate) fn grant_locked(token: &mut Token, id: DomainId, object: Object) -> Result<usize, DomainError> {
     let table = TABLE.get(token);
     let objects = &mut table.domains[id.0 as usize].objects;
+    // Asking again for the same service gets the same handle, not another slot used up.
+    if let Object::Endpoint(endpoint) = object
+        && let Some(existing) = objects
+            .iter()
+            .position(|o| matches!(o, Some(Object::Endpoint(e)) if *e == endpoint))
+    {
+        return Ok(existing);
+    }
     let slot = objects.iter().position(Option::is_none).ok_or(DomainError::NoSlots)?;
     objects[slot] = Some(object);
     Ok(slot)

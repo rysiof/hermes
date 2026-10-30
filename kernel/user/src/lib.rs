@@ -35,7 +35,7 @@ pub fn sleep(ms: usize) {
     let _ = call(sys::SLEEP_MS, ms, 0, 0, 0);
 }
 
-/// Writes to the console. Whole calls stay together.
+/// Writes to the console. Up to 256 bytes stay together.
 pub fn write(text: &[u8]) -> Result<usize, Error> {
     call(sys::CONSOLE_WRITE, text.as_ptr() as usize, text.len(), 0, 0)
 }

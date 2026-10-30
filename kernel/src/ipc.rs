@@ -313,7 +313,7 @@ pub(crate) fn reply_from_user(token: usize, reply: usize, len: usize) -> Result<
         .filter(|c| c.server == Some(me) && c.sequence == sequence && c.result.is_none())
         // A stale token, or not this thread's to answer.
         .ok_or(Error::BadHandle)?;
-    let result = if len > call.message.reply_capacity {
+    let result = if len > call.message.reply_capacity || len > MAX_MESSAGE {
         Err(Error::TooBig)
     } else {
         // SAFETY: the reply buffer was checked for the caller, which is blocked with its

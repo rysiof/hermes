@@ -82,6 +82,11 @@ __fault_entry:
     ldr r1, [r0]
     str r1, [r0]
     ldr r1, [r0, #12]           // MMFAR
+    // A system call that couldn't stack its frame stays pending, and must not get to run.
+    ldr r2, =0xe000ed24         // SHCSR
+    ldr r3, [r2]
+    bic r3, r3, #(1 << 15)
+    str r3, [r2]
     mrs r0, ipsr
     push {{r4, lr}}
     bl hermes_user_fault

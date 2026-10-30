@@ -1,0 +1,38 @@
+load("//build:defs.bzl", "hermes_image", "hermes_module")
+
+# A service in user mode that keeps a log.
+hermes_module(
+    name = "logger",
+    srcs = ["logger.rs"],
+)
+
+# An app in user mode, in a domain of its own, that uses the service.
+hermes_module(
+    name = "greeter",
+    srcs = ["greeter.rs"],
+)
+
+# An app with a bug. It takes only itself down.
+hermes_module(
+    name = "buggy",
+    srcs = ["buggy.rs"],
+)
+
+# A driver, in the kernel, on a shared interrupt line.
+hermes_module(
+    name = "button",
+    srcs = ["button.rs"],
+    deps = ["//kernel/driver"],
+)
+
+# All of them are in the image, and start by themselves before main.
+hermes_image(
+    name = "modules",
+    srcs = ["main.rs"],
+    modules = [
+        ":button",
+        ":buggy",
+        ":greeter",
+        ":logger",
+    ],
+)

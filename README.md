@@ -13,8 +13,10 @@ the kernel into one image. Bazel is the only build system.
 | `qemu_x86_64` | x86_64 | QEMU `q35` |
 
 It has threads with context switching, or none at all with `CONFIG_MULTITHREADING=n`;
-interrupts; three schedulers (priority bitmap, FIFO, EDF); semaphores and
-priority-inheriting mutexes; and work queues with delayed work. See
+interrupts, including several sources sharing one line; three schedulers (priority bitmap,
+FIFO, EDF); semaphores and priority-inheriting mutexes; work queues with delayed work; dynamic
+memory; MMU and MPU drivers; user mode, with memory domains and system calls; and apps,
+services and drivers that can be loaded from memory while it runs. See
 [docs/DESIGN.md](docs/DESIGN.md), and its §16 for what's built and what isn't.
 
 ## Getting started
@@ -72,6 +74,87 @@ fn entry() {
 hermes::main!(entry);
 ```
 
+## Dynamic memory
+
+`Box`, `Vec` and the rest of `alloc` work once a crate says `extern crate alloc`. The heap is all
+the RAM the image doesn't use. `hermes::mem::alloc` returns a `Result` rather than panicking.
+
+## Shared interrupts
+
+```rust
+fn on_interrupt(unit: usize) -> IrqClaim {
+    if DEVICES[unit].is_asserting() { DEVICES[unit].service(); IrqClaim::Handled } else { IrqClaim::NotMine }
+}
+
+// Two devicetree nodes wired to the same pin. Both handlers run on each interrupt.
+hermes::irq_connect_shared!(hermes_dt::labels::dev0, on_interrupt, 0);
+hermes::irq_connect_shared!(hermes_dt::labels::dev1, on_interrupt, 1);
+```
+
+## User mode
+
+A thread can run unprivileged in a memory domain. If it faults, it ends, and nothing else is
+disturbed. It reaches the kernel only by the system calls in `hermes::user`.
+
+```rust
+use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use hermes::domain::{MemDomain, UserData};
+
+static DOMAIN: MemDomain = MemDomain::new();
+static COUNT: UserData<AtomicU32> = UserData::new(AtomicU32::new(0));
+
+fn worker() {
+    COUNT.fetch_add(1, SeqCst);        // its own memory
+    hermes::user::write(b"hi\n").unwrap(); // a system call
+}
+
+hermes::user_thread!(WORKER, stack = 8192, domain = &DOMAIN, priority = 5, worker);
+
+fn entry() {
+    DOMAIN.add_data(&COUNT).unwrap();
+    WORKER.start();
+    WORKER.join();
+    hermes::println!("{:?}", WORKER.end());  // Some(Exited(0)), or Some(Faulted { .. })
+}
+```
+
+The simulator runs all of this, but can't stop a thread doing what it shouldn't.
+
+## Loadable modules
+
+Apps, services and drivers can be built apart from the kernel and loaded from any memory. It's on
+by default, and modules embedded in an image start by themselves during boot:
+
+```starlark
+load("//build:defs.bzl", "hermes_image", "hermes_module")
+
+hermes_module(name = "hello", srcs = ["hello.rs"])
+
+hermes_image(name = "app", srcs = ["main.rs"], modules = [":hello"])
+```
+
+```rust
+// hello.rs
+#![no_std]
+#![no_main]
+
+fn main() {
+    hermes_user::uprintln!("hello");
+}
+
+hermes_user::app!(name = "hello", stack = 8192, priority = 12, main);
+```
+
+The kernel can also load any image it gets hold of, with `hermes::loader::load(bytes)`. Apps and
+services run in user mode, and a service answers others' requests through
+`hermes_user::ipc_receive` and `ipc_reply`. Drivers use `hermes_driver` and run in the kernel, with
+all its privileges, so **only load drivers you trust as much as the kernel**: the loader checks that
+an image is well formed, not who built it. `samples/modules` shows all three kinds working together:
+
+```sh
+bazel run //samples/modules:modules_qemu_arm64
+```
+
 ## Configuration
 
 ```sh
@@ -90,7 +173,12 @@ misspelled `#[cfg(CONFIG_...)]`.
   under random operations, on the host.
 - **`tests/kernel`**: kernel behaviour on every board. On `native_sim` each also reruns
   under 50 seeds that vary interrupt timing. A failure prints the command that replays it.
-- **`tests/arch_conformance`**: what makes a port correct. See below.
+- **`tests/arch_conformance`**: what makes a port correct, with `tests/user` and `tests/loader`.
+- **`tests/user`**: what user mode can and can't do, on every board. Most of it is hostile on
+  purpose: wild pointers, bad stack pointers, privileged instructions, bad system call arguments.
+- **`tests/loader`**: modules of all kinds, and what happens when they crash, leak or are corrupt.
+- **`tests/memprot`**: on MMU boards, the kernel is held to its own rules too.
+- **`ci/mutation_test.py`**: breaks each protection on purpose, and checks that a test notices.
 - **`tests/meta`**: deliberately broken images, which the harness must report as broken.
 
 Write tests with `hermes::ktest!` and finish with `hermes::ktest_main!("suite")`.
@@ -102,7 +190,9 @@ Write tests with `hermes::ktest!` and finish with `hermes::ktest_main!("suite")`
    to the `select` in `arch/BUILD.bazel`.
 3. Add `ARCH_<NAME>` to `arch/Kconfig`.
 4. Add `boards/<board>/` with a devicetree and defconfig, and any missing interrupt
-   controller, timer or UART driver in `drivers/`.
+   controller, timer, UART or memory protection driver in `drivers/`.
 5. Add the board to `build/registry.bzl`. Tests pick it up from there.
+6. For modules, add the target to `build/module.bzl`, and its machine and relocations to
+   `kernel/kcore/src/elf.rs`.
 
-The port is done when `//tests/arch_conformance` passes.
+The port is done when `//tests/arch_conformance`, `//tests/user` and `//tests/loader` pass.

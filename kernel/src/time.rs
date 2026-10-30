@@ -20,7 +20,8 @@ impl Timeout {
 
 /// Rounds up, so a wait is never shorter than requested.
 pub const fn millis_to_ticks(ms: u64) -> u64 {
-    (ms * TICK_HZ).div_ceil(1000)
+    // Saturating, as a value from user mode can be anything, and "very long" is what it means.
+    ms.saturating_mul(TICK_HZ).div_ceil(1000)
 }
 
 pub const fn ticks_to_millis(ticks: u64) -> u64 {

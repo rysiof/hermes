@@ -1,7 +1,8 @@
 # Hermes RTOS: Design
 
-Status: implemented through Phase 6 of §12, on QEMU and the simulator. §16 records what's
-built, where the code differs from this document, and what's left. Upstream facts marked
+Status: implemented through Phase 6 of §12, plus shared interrupts, dynamic memory, memory
+protection, user mode and loadable modules (§7.6 to §7.9), on QEMU and the simulator. §16
+records what's built, where the code differs from this document, and what's left. Upstream facts marked
 *(verified)* were checked against upstream sources on 2026-10-30.
 
 ## 1. Summary
@@ -20,8 +21,9 @@ Five decisions shape everything else:
    queues and the work-item state machine live in `kcore`, which is `#![forbid(unsafe_code)]`,
    has no dependencies and refers to threads by integer ID. `unsafe` is confined to a thin
    kernel shell and the arch crates (§4).
-3. **Everything is static and monomorphized.** There is no heap and no `dyn` on kernel paths.
-   The scheduler is a type alias chosen by Kconfig (§7.3).
+3. **The kernel core is static and monomorphized.** Kernel paths use no heap and no `dyn`, so
+   they can't run out of memory at run time. The scheduler is a type alias chosen by Kconfig
+   (§7.3). A heap exists for what truly is dynamic: applications and loaded modules (§7.7).
 4. **One `Arch` trait and one conformance suite define a port.** A new architecture is done
    when the shared suite passes on it, with no per-arch test logic (§6, §10.5).
 5. **Tests come in four levels with different speed and fidelity:** pure logic, a
@@ -39,8 +41,8 @@ Five decisions shape everything else:
 
 ### Non-goals for v1
 
-SMP, FPU context, MMU/MPU isolation and userspace, dynamic thread allocation, and networking
-or storage stacks. The design leaves room for SMP and FPU (§14), but v1 pays no cost for them.
+SMP, FPU context, separate address spaces, and networking or storage stacks. The design leaves
+room for SMP and FPU (§14), but v1 pays no cost for them.
 
 ## 2. Requirements mapped to design
 
@@ -410,7 +412,7 @@ possible. Each CPU has a dedicated interrupt stack, using `MSP` on M and IST via
 | x86_64 | QEMU's Multiboot loader rejects ELF64 images | Boot through a **PVH ELF note**. Entry is in 32-bit protected mode, so the arch crate has a `.code32` trampoline that enables paging and long mode. *(verified: `pvh.bin` ships with the local QEMU.)* |
 | x86_64 | Long mode requires paging | Static identity map built at compile time. |
 | arm64 | With the MMU off, all memory is Device, so unaligned access faults, and Rust assumes it is legal. Exclusives also need Normal cacheable memory on real hardware. | Enable the MMU with a generated identity map in the asm reset path, **before** any Rust code runs. |
-| RISC-V | No firmware | Start in M-mode with `-bios none`. No S-mode in v1. |
+| RISC-V | No firmware | Start in M-mode with `-bios none`. No S-mode: the kernel stays in M-mode, and user mode is U-mode under PMP. |
 | Cortex-M | Exceptions stack 8 words on the current stack | Stack sizing and sentinel checks account for it. |
 | All | Exit codes differ per mechanism | `Arch::exit` hides them, and the runner never trusts them alone (§10.4). |
 
@@ -584,6 +586,169 @@ With `CONFIG_MULTITHREADING=n`:
 Zephyr requires threads for its system work queue. Hermes differs here because a super-loop
 draining work items is a natural pattern for this mode, and it keeps driver bottom halves
 usable in both modes.
+
+### 7.6 Shared interrupts
+
+One pin often serves several sources, and each source's driver shouldn't need to know about the
+others. So a line is either *exclusive*, the default, or *shared*:
+
+```rust
+fn on_timer(unit: usize) -> IrqClaim {
+    if TIMERS[unit].take_pending() { IrqClaim::Handled } else { IrqClaim::NotMine }
+}
+irq_connect_shared!(hermes_dt::labels::timer0, on_timer, 0);
+irq_connect_shared!(hermes_dt::labels::timer1, on_timer, 1);   // same pin in the devicetree
+```
+
+- **All clients run on each interrupt**, because several sources can assert one pin at once. The
+  controller is told the interrupt is complete only after the last.
+- **Modes don't mix.** An exclusive client on a shared line, or the reverse, is an error at
+  connection time. So is a client with another priority, since the pin has only one.
+- **Disconnecting is exact.** Dispatch looks each handler up afresh, so a handler that's been
+  disconnected, even by a nested interrupt, never starts again. Unloading code relies on this.
+- **Storms end.** A level-triggered line that nothing claims would hold the CPU forever, so after
+  `CONFIG_IRQ_STORM_LIMIT` unclaimed interrupts in a row the line is masked and reported.
+
+The table is `kcore::irq`, with no hardware in it, so these rules are tested on the host against a
+model. `CONFIG_IRQ_MAX_HANDLERS` sets how many handlers can be connected, across all lines.
+
+### 7.7 Dynamic memory
+
+`kcore::heap` is a segregated-fit allocator: chunks with boundary tags, and one free list per
+power-of-two size class. Allocation looks at a bounded number of chunks (see `SEARCH_LIMIT`) and
+freeing merges both neighbours in constant time, so each operation takes bounded time with
+interrupts masked, and is usable from an interrupt handler. Being bounded means it can report
+out-of-memory while a fit exists, deep in a free list. It trades that for its timing.
+
+It manages whatever RAM the image leaves over, from `__heap_start` to the end of the devicetree's
+`hermes,sram`, or less with `CONFIG_HEAP_MAX_SIZE`. It's also the global allocator, so `alloc`'s
+`Box`, `Vec` and so on work anywhere, with the failure behaviour of `alloc` (panic), or `mem::alloc`
+for a `Result`.
+
+Its metadata goes through a word-access trait, not a slice, because a `&mut [u64]` over the heap
+would alias every live allocation. Headers sit in a unit of their own, before each payload, so that
+page-aligned allocations can be mapped to user mode without any metadata in the page.
+
+### 7.8 Memory protection and user mode
+
+**A domain is the unit of protection**: like a process, without a separate address space, as all
+addresses are identity mapped. Its threads share its regions, including each other's stacks, and
+hold kernel objects only by handles granted to it.
+
+```rust
+static DOMAIN: MemDomain = MemDomain::new();
+static SHARED: UserData<AtomicU32> = UserData::new(AtomicU32::new(0));
+user_thread!(WORKER, stack = 8192, domain = &DOMAIN, priority = 5, worker);
+
+fn worker() {                                // runs unprivileged
+    SHARED.store(1, SeqCst);                 // its own memory: fine
+    hermes::user::write(b"hello\n").unwrap();// the kernel: only by system call
+    unsafe { *KERNEL_THING.get() = 0 };      // fault: this thread ends, nothing else notices
+}
+```
+
+A domain sees the image's code and read-only data, plus what it's been given. The kernel's data,
+devices and other domains all fault.
+
+**Drivers.** Hardware is chosen by `chosen { hermes,memprot }` like the other driver classes, behind
+`MemProtect`:
+
+| Board | Hardware | Driver | Regions | Protects the kernel from itself |
+|---|---|---|---|---|
+| `qemu_riscv64`, `qemu_riscv32` | PMP, machine mode kernel | `memprot/pmp.rs` | 8 regions | No: M-mode bypasses unlocked PMP |
+| `qemu_cortex_m3` | ARMv7-M MPU | `memprot/armv7m_mpu.rs` | 8 aligned blocks | No: the default map stays on for privileged code |
+| `qemu_arm64` | VMSA, 39-bit, 4 KiB pages | `memprot/arm64_mmu.rs` | limited by the table pool | Yes: code is read-only, data doesn't execute, null faults |
+| `qemu_x86_64` | 4-level paging, NX, WP | `memprot/x86_64_paging.rs` | limited by the table pool | Yes: as above, and MMIO is uncached |
+| `native_sim` | none | `memprot/sim.rs` | no limit | No: see below |
+
+The MMU drivers share `memprot/mmu.rs`, over `kcore::pagetable`, in safe code. A domain's map is a
+copy-on-write clone of the kernel's, which is built from the devicetree and linker symbols, so a new
+domain costs about 6 tables from a static pool. Replacing a map builds the new one first and only then
+frees the old, so a failure changes nothing and no live table is ever edited, which also keeps to
+Arm's break-before-make rule.
+
+An MPU's few regions need natural power-of-two alignment. `kcore::mem::pow2_blocks` splits a region
+into as few as possible, and the loader lays modules out to suit (§7.9). An MPU or PMP is reloaded
+when a different domain becomes active; on an MMU that's a change of root.
+
+**Entering and leaving user mode.** Each user thread has a kernel stack, which its traps use, and its
+own stack, which the kernel never trusts.
+
+| | Mode | Trap switches to kernel stack by | System call |
+|---|---|---|---|
+| RISC-V | U-mode | `mscratch`, which is zero in the kernel so the entry path can tell | `ecall` |
+| arm64 | EL0 | `SP_EL1`, by the architecture | `svc #0` |
+| x86_64 | Ring 3 | RSP0 in the TSS, set on each switch to a user thread | `int 0x80`, the only gate open to ring 3 |
+| Cortex-M | Unprivileged thread | Handlers use MSP; a system call rebuilds its frame on the kernel stack, and returns to thread mode there, privileged | `svc #0`, back with `svc #1`, which only privileged code may use |
+
+All paths then call `hermes_syscall` with interrupts enabled, as a thread, so a call can block and be
+preempted. The Cortex-M path differs because the hardware saves registers on the current stack, so:
+
+> **PendSV keeps a user thread's PSP, CONTROL and r4-r11 on its kernel stack, not its own.** If they
+> were on its own stack another thread of the domain could rewrite the saved CONTROL and be restored
+> privileged, and PendSV's write itself would go to an address user mode chose.
+
+**System calls** are in `kernel/abi`, numbered, with `kernel/user` as the user-mode wrapper, which
+depends on no kernel code. Everything passed in is treated as hostile: buffers are checked against the
+caller's domain, in full, with overflow accounted for; structures are copied before they're used;
+kernel objects are only reachable by handle. A check failure returns an error rather than ending the
+thread. Faults from user mode end the thread with `ThreadEnd::Faulted`, and reach nothing else.
+
+**On `native_sim`** there is no hardware to enforce anything and no privilege to drop: a system call is
+a function call, and a stray access goes unnoticed. Everything the kernel checks by itself still runs,
+under every seed, so domains' handles and buffer checks and all of the logic above them are tested at
+L1. Faults can only be tested at L2.
+
+### 7.9 Loadable modules
+
+On by default: `CONFIG_LOADER` needs only a heap. A module is an ELF image, found anywhere in memory,
+copied into the heap and relocated, so the original can then go away.
+
+```starlark
+hermes_module(name = "logger", srcs = ["logger.rs"])
+hermes_image(name = "app", srcs = ["main.rs"], modules = [":logger"])   # starts during boot
+```
+
+```rust
+let module = loader::load(image_from_anywhere)?;   // or: by name, if it's embedded
+let end = loader::wait(module);                    // ThreadEnd, as for any thread
+loader::unload(module)?;                           // stops it if it's still going, frees it all
+```
+
+| Kind | Declared with | Runs | Reaches the kernel by | If it's wrong |
+|---|---|---|---|---|
+| App | `hermes_user::app!` | User mode, in a new domain | System calls | Its thread ends |
+| Service | `hermes_user::service!` | User mode, in a new domain, answering requests | System calls | Its thread ends; its callers get `ServiceGone` |
+| Driver | `hermes_driver::driver!` | In the kernel, fully privileged | A table of functions | Anything: it's as trusted as the kernel |
+
+**Format.** Modules can't import symbols. A kernel ABI by name would mean a dynamic linker, and a driver
+gets a versioned table of functions, `DriverApi`, instead. Precompiled `core` forced a split:
+
+| Target | How it's linked | Relocations applied |
+|---|---|---|
+| RV64, arm64, x86_64, simulator | `-shared`, position independent | Dynamic: `RELATIVE`, and symbols the module defines itself |
+| RV32, Thumb | At zero, with `--emit-relocs`, as `core` there uses absolute addressing | Static: only those holding absolute addresses need the load address. A split address's low half needs nothing if the base is aligned enough, so Thumb modules load at multiples of 64 KiB. |
+
+**Trust.** `kcore::elf` assumes the image is hostile: every field is checked, writes only land inside the
+memory lent to it, W+X segments and pages shared between different access are refused, and it's been
+fed corrupted images by the thousand on the host without a panic. Priority in a manifest is the module's
+own word, so it's capped by `CONFIG_MODULE_MIN_PRIORITY`. That makes a hostile *app or service* safe to
+load, within the limits of §16. It doesn't make a hostile *driver* safe, and **nothing here checks who
+built an image**: there are no signatures, so whatever feeds `loader::load` decides what runs in the
+kernel. User mode has no system call to load anything.
+
+**Services** are named, and a call is a rendezvous: the caller blocks until the reply, and the kernel
+copies both ways, so neither sees the other's memory. A service is a thread on receive and reply, or a
+driver's function, which runs on the caller's thread. Requests and replies are limited by
+`CONFIG_IPC_MAX_MESSAGE`, since they're copied with interrupts masked.
+
+**Unloading** always stops an app or service, wherever it is. A driver's exit routine runs, and then if
+one of its interrupt handlers or services is still connected it stays loaded and `StillInUse` is
+returned, because the code is still needed.
+
+**Layout on an MPU.** With 8 regions, read-only data shares a region with code, and a module's writable
+memory is extended to a good block boundary inside its own allocation. Modules that still don't fit are
+refused with a `Domain` error, rather than getting less protection.
 
 ## 8. Physical boards
 
@@ -800,7 +965,6 @@ contract early, and x86_64 has the most complicated boot.
 |---|---|---|
 | SMP | `KernelLock` is the single access point; per-CPU data struct; `cpu_id()` slot | Spinlock in `KernelLock`, IPIs, CPU-aware `peek`, cross-CPU work cancel |
 | FPU | Soft-float triples keep this off; frames are arch-private | Hard-float board variants, eager or lazy save in `Context` |
-| MPU/MMU isolation | Stacks and kernel objects are already statics with known extents | Linker partitions, syscall boundary |
 | Cortex-A/R arm32 | `arch/cortex_m` is named narrowly, leaving `arch/arm32` free | New port |
 | Scoped kernel objects | `'static` APIs stay valid | Additional scoped constructors |
 
@@ -822,7 +986,7 @@ contract early, and x86_64 has the most complicated boot.
 
 ## 16. Implementation status
 
-The test suite is 111 targets, and passes from a clean clone in the `ci/Containerfile`
+The test suite is TESTCOUNT targets, and passes from a clean clone in the `ci/Containerfile`
 image. The GitHub Actions workflow itself has not yet run on GitHub, since the repository
 has no remote. Nothing has run on physical hardware.
 
@@ -836,6 +1000,10 @@ has no remote. Nothing has run on physical hardware.
 | 5. Work queues | Done |
 | 6. Remaining ports | Done |
 | 7. Hardening | Partly: see "Not built yet" |
+| Shared interrupts (§7.6) | Done |
+| Dynamic memory (§7.7) | Done |
+| Memory protection and user mode (§7.8) | Done |
+| Loadable modules (§7.9) | Done |
 
 ### Where the code differs from this document
 
@@ -849,7 +1017,7 @@ has no remote. Nothing has run on physical hardware.
 | Generic `Scheduler<const N>` (§7.3) | `Scheduler` with no parameter; each implementation carries its own capacity | The trait doesn't need `N`. |
 | `proptest` (§7.3) | A seeded generator in `kcore`'s tests | Keeps `kcore` free of dependencies. Failures replay by seed, but aren't shrunk. |
 | `sim` interrupts injected "at any preemption point" (§9) | Seeds inject early timer interrupts | Other sources fire only when raised. |
-| Arm64 and x86_64 page tables generated from the devicetree (§5.4) | Hard-coded in each port's boot assembly | They only need to cover one board each so far. |
+| Arm64 and x86_64 page tables generated from the devicetree (§5.4) | Built at boot from the devicetree and linker symbols | The boot assembly still holds a coarse map that lasts until then. |
 | `CONFIG_TICKLESS`, `CONFIG_IRQ_NESTING`, `CONFIG_STACK_USAGE`, `CONFIG_WORK_WATCHDOG` (§7) | Not symbols | One-shot timers are always tickless, and periodic ones (SysTick, LAPIC) never are. Nesting happens natively on Cortex-M and nowhere else. The others aren't built. |
 | Single-threaded images hold no switch code (§7.5) | True except on Cortex-M | PendSV stays in the vector table with a stub `hermes_pick_switch`. |
 
@@ -863,6 +1031,38 @@ has no remote. Nothing has run on physical hardware.
   occurs when the switch is deferred; the other was a test that could fail to test anything.
   The nightly job exists to keep finding these.
 - **A clean container found what a developer machine hid**: a missing `libstdc++`.
+
+### What the new features found
+
+- **Mutation testing keeps paying.** It showed that "run from data" tests jumped to zeros, which fault
+  whether or not no-execute works on most CPUs, and that nothing tested a reply buffer the caller
+  can read but not write. Both tests were then fixed.
+- **Reading the system calls as an attacker** found: a huge sleep value overflowing a deadline; a long
+  console write holding off interrupts throughout; repeated lookups using up handles; and on Cortex-M,
+  an `svc` with a bad stack left pending, to run after the fault that should have ended it.
+- **A section nobody named broke x86_64** when the heap arrived: the GOT from precompiled `core` was an
+  orphan, placed after the stacks, right at the start of the heap.
+
+### Limits of user mode and the loader
+
+- **The kernel doesn't protect itself on PMP or MPU boards**, only user mode from it and it from user
+  mode. A kernel bug or a loaded driver can write anything there. On MMU boards, its code and read-only
+  data at least can't be overwritten by accident.
+- **Image code is readable and executable from user mode**, as in Zephyr's default. Nothing in it should
+  be secret, and it does give an attacker gadgets.
+- **No isolation of the kernel from user pages.** No SMEP, SMAP, PAN or similar is enabled, so the
+  kernel's checks on addresses from user mode are done in software alone.
+- **Threads of a domain trust each other**, including with their stacks.
+- **A module has one thread.** There's no system call to make more, and no way for a module to share
+  memory with another except messages. A module's heap is its own, of fixed size (`hermes_user::heap!`).
+- **User mode has no mutex.** Semaphores by handle, and messages, are what it has: a mutex would need
+  cleaning up when its holder dies.
+- **Latency.** Page table changes and IPC copies are bounded, but happen with interrupts masked, so the
+  worst case depends on `CONFIG_IPC_MAX_MESSAGE` and the number of domains. None of this has been
+  measured.
+- **Reloading the same domain's tables is a full TLB flush.** There are no ASIDs or PCIDs.
+- **`kill` is only safe for what the loader uses it for**: the thread must not be holding a kernel
+  `Mutex`, which no system call path does.
 
 ### Not built yet
 
@@ -881,11 +1081,12 @@ has no remote. Nothing has run on physical hardware.
 - `MsgQueue` (§7.2) and `sys_init!`/`device_define!` with init levels (§5.4, §7.2). Devices
   are initialized directly during boot.
 - Autostarting threads.
+- Signatures, or any other check of who built a module.
+- Loading a module from anything but memory: there's no filesystem or network to find it on.
 
 **Ports and drivers:**
-- x86_64: the IOAPIC driver, so no external device interrupts there, and uncached mappings
-  for MMIO, which QEMU doesn't need but real hardware does. The APIC timer's rate is taken
-  from the devicetree rather than calibrated.
+- x86_64: the IOAPIC driver, so no external device interrupts there, and with them no shared
+  ones. The APIC timer's rate is taken from the devicetree rather than calibrated.
 - The `exit` mechanisms are hard-coded to the QEMU machines.
 - Only x86_64 Linux hosts are supported: for `native_sim`, and in the `repository_set`.
 

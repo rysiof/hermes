@@ -110,6 +110,83 @@ fn privileged_after_being_preempted() {
     while user::uptime_ticks() < ticks + 3 {}
     Cpu::probe_privileged_operation();
 }
+// A stack pointer is only a register to user mode, so it can be anything at all when the kernel
+// gets involved. A trap mustn't believe it. Where hardware saves registers on the user's stack
+// that's a fault; elsewhere the kernel never looks, and this can carry on regardless.
+fn system_call_on_a_wild_stack() {
+    let wild: usize = hermes_kernel_address();
+    // SAFETY: nothing here uses the stack, or returns.
+    unsafe {
+        #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
+        core::arch::asm!("mv sp, {}", "ecall", in(reg) wild, in("a7") user::sys::EXIT, in("a0") 0x600d, options(noreturn));
+        #[cfg(target_arch = "aarch64")]
+        core::arch::asm!("mov sp, {}", "svc #0", in(reg) wild, in("x8") user::sys::EXIT, in("x0") 0x600d, options(noreturn));
+        #[cfg(target_arch = "arm")]
+        core::arch::asm!("mov sp, {}", "svc #0", in(reg) wild, in("r12") user::sys::EXIT, in("r0") 0x600d, options(noreturn));
+        #[cfg(all(target_arch = "x86_64", target_os = "none"))]
+        core::arch::asm!("mov rsp, {}", "int 0x80", in(reg) wild, in("rax") user::sys::EXIT, in("rdi") 0x600d, options(noreturn));
+    }
+}
+
+fn interrupted_on_a_wild_stack() {
+    let wild: usize = hermes_kernel_address();
+    // SAFETY: nothing here uses the stack, or returns.
+    unsafe {
+        #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
+        core::arch::asm!("mv sp, {}", "2:", "addi {n}, {n}, -1", "bnez {n}, 2b", "ecall", in(reg) wild, n = in(reg) 3_000_000usize, in("a7") user::sys::EXIT, in("a0") 0x600d, options(noreturn));
+        #[cfg(target_arch = "aarch64")]
+        core::arch::asm!("mov sp, {}", "2:", "subs {n}, {n}, #1", "b.ne 2b", "svc #0", in(reg) wild, n = in(reg) 3_000_000usize, in("x8") user::sys::EXIT, in("x0") 0x600d, options(noreturn));
+        #[cfg(target_arch = "arm")]
+        core::arch::asm!("mov sp, {}", "2:", "subs {n}, {n}, #1", "bne 2b", "svc #0", in(reg) wild, n = in(reg) 3_000_000usize, in("r12") user::sys::EXIT, in("r0") 0x600d, options(noreturn));
+        #[cfg(all(target_arch = "x86_64", target_os = "none"))]
+        core::arch::asm!("mov rsp, {}", "2:", "dec {n}", "jnz 2b", "int 0x80", in(reg) wild, n = in(reg) 300_000_000usize, in("rax") user::sys::EXIT, in("rdi") 0x600d, options(noreturn));
+    }
+}
+
+/// Somewhere that would do real damage if the kernel were to write through it.
+fn hermes_kernel_address() -> usize {
+    (&raw const KERNEL_DATA) as usize + 256
+}
+
+fn sleeps_for_an_absurd_time() {
+    // Overflows anything not expecting it. It's only checked to be asleep, and is then left.
+    user::sleep(usize::MAX);
+}
+
+fn looks_up_repeatedly() {
+    let mut failures = 0;
+    let mut first = None;
+    // Many more than a domain has handles for.
+    for _ in 0..1000 {
+        match user::service_lookup("no such service") {
+            Err(Error::NotFound) => {}
+            _ => failures += 1,
+        }
+        match first {
+            None => first = Some(user::service_register("repeat").unwrap()),
+            Some(handle) => {
+                if user::service_lookup("repeat") != Ok(handle) {
+                    failures += 1;
+                }
+            }
+        }
+    }
+    user::exit(failures);
+}
+
+fn prints_a_lot() {
+    // Long enough that holding off interrupts throughout would be noticed by the timer.
+    static TEXT: [u8; 1024] = [b'.'; 1024];
+    let mut failures = 0;
+    for _ in 0..4 {
+        if user::write(&TEXT) != Ok(1024) {
+            failures += 1;
+        }
+    }
+    let _ = user::write(b"\n");
+    user::exit(failures);
+}
+
 // Hardware entries that exist for the kernel's own use, or for devices.
 fn uses_a_kernel_only_entry() {
     // SAFETY: not at all, deliberately.
@@ -267,7 +344,70 @@ fn survivor() {
     }
 }
 
+// A domain with many regions, followed by one with few. What's left over from the first must
+// not stay in force for the second, on hardware where regions are reloaded.
+static BIG: MemDomain = MemDomain::new();
+static BIG_DATA: [UserData<AtomicUsize>; 4] = [const { UserData::new(AtomicUsize::new(0)) }; 4];
+static SMALL: MemDomain = MemDomain::new();
+static SMALL_SAW: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
+
+fn touches_all_of_big() {
+    for data in &BIG_DATA {
+        data.store(1, SeqCst);
+    }
+}
+
+fn reads_last_of_big() {
+    SMALL_SAW.store(1, SeqCst);
+    let _ = BIG_DATA[3].load(SeqCst);
+    let _ = BIG_DATA[2].load(SeqCst);
+    let _ = BIG_DATA[1].load(SeqCst);
+    let _ = BIG_DATA[0].load(SeqCst);
+}
+
+// Two threads busy at the same priority, in different domains, keep preempting each other. Each
+// uses its stack all the while, so one left with the other's stack pointer would fault.
+static SHARE_A: MemDomain = MemDomain::new();
+static SHARE_B: MemDomain = MemDomain::new();
+static SHARE_DONE_A: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
+static SHARE_DONE_B: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
+
+#[inline(never)]
+fn use_stack(depth: usize, seed: usize) -> usize {
+    let mut frame = [seed; 32];
+    core::hint::black_box(&mut frame);
+    let below = if depth == 0 {
+        0
+    } else {
+        use_stack(depth - 1, seed.wrapping_add(1))
+    };
+    core::hint::black_box(&frame);
+    frame.iter().fold(below, |sum, word| sum.wrapping_add(*word))
+}
+
+fn busy(done: &AtomicUsize, seed: usize) {
+    let expected = use_stack(8, seed);
+    let start = user::uptime_ticks();
+    let mut rounds = 0;
+    while user::uptime_ticks().wrapping_sub(start) < 60 {
+        if use_stack(8, seed) != expected {
+            user::exit(0xbad);
+        }
+        rounds += 1;
+    }
+    done.store(rounds, SeqCst);
+}
+
+fn busy_a() {
+    busy(&SHARE_DONE_A, 0x1111);
+}
+
+fn busy_b() {
+    busy(&SHARE_DONE_B, 0x2222);
+}
+
 static OVERFLOW_DOMAIN: MemDomain = MemDomain::new();
+static LOOKUP_DOMAIN: MemDomain = MemDomain::new();
 
 hermes::user_thread!(T_EXIT, stack = 8192, domain = &A, priority = PRIORITY, exits_with_code);
 hermes::user_thread!(
@@ -308,6 +448,51 @@ hermes::user_thread!(
     reads_other_domain
 );
 hermes::user_thread!(T_DEVICE, stack = 8192, domain = &A, priority = PRIORITY, touches_device);
+hermes::user_thread!(
+    T_WILD_CALL,
+    stack = 8192,
+    domain = &A,
+    priority = PRIORITY,
+    system_call_on_a_wild_stack
+);
+hermes::user_thread!(
+    T_WILD_IRQ,
+    stack = 8192,
+    domain = &A,
+    priority = PRIORITY,
+    interrupted_on_a_wild_stack
+);
+hermes::user_thread!(
+    T_ABSURD_SLEEP,
+    stack = 8192,
+    domain = &A,
+    priority = PRIORITY,
+    sleeps_for_an_absurd_time
+);
+hermes::user_thread!(
+    T_LOOKUPS,
+    stack = 8192,
+    domain = &LOOKUP_DOMAIN,
+    priority = PRIORITY,
+    looks_up_repeatedly
+);
+hermes::user_thread!(T_PRINTS, stack = 8192, domain = &A, priority = PRIORITY, prints_a_lot);
+hermes::user_thread!(
+    T_BIG,
+    stack = 8192,
+    domain = &BIG,
+    priority = PRIORITY,
+    touches_all_of_big
+);
+hermes::user_thread!(
+    T_SMALL,
+    stack = 8192,
+    domain = &SMALL,
+    priority = PRIORITY,
+    reads_last_of_big
+);
+hermes::user_thread!(T_BUSY_A, stack = 8192, domain = &SHARE_A, priority = PRIORITY, busy_a);
+hermes::user_thread!(T_BUSY_B, stack = 8192, domain = &SHARE_B, priority = PRIORITY, busy_b);
 hermes::user_thread!(T_RUN_DATA, stack = 8192, domain = &A, priority = PRIORITY, runs_data);
 hermes::user_thread!(
     T_PRIVILEGED,
@@ -453,6 +638,45 @@ hermes::ktest! {
         }
     }
 
+    fn a_system_call_on_a_wild_stack_harms_nothing_but_the_caller() {
+        if ENFORCED {
+            let before = KERNEL_DATA.load(SeqCst);
+            let end = run(&T_WILD_CALL);
+            assert!(end == ThreadEnd::Exited(0x600d) || matches!(end, ThreadEnd::Faulted { .. }), "{end:?}");
+            assert_eq!(KERNEL_DATA.load(SeqCst), before);
+        }
+    }
+
+    fn an_interrupt_on_a_wild_stack_harms_nothing_but_the_thread() {
+        if ENFORCED {
+            let before = KERNEL_DATA.load(SeqCst);
+            let end = run(&T_WILD_IRQ);
+            assert!(end == ThreadEnd::Exited(0x600d) || matches!(end, ThreadEnd::Faulted { .. }), "{end:?}");
+            assert_eq!(KERNEL_DATA.load(SeqCst), before);
+            // The clock kept going, which it wouldn't have if the kernel was disturbed.
+            let start = hermes::time::now();
+            sleep(2);
+            assert!(hermes::time::now() > start);
+        }
+    }
+
+    fn an_absurd_sleep_is_just_a_long_one() {
+        let _ = A.add_data(&A_DATA);
+        T_ABSURD_SLEEP.start();
+        sleep(5);
+        assert_eq!(T_ABSURD_SLEEP.end(), None, "it should still be asleep");
+    }
+
+    fn repeated_lookups_do_not_use_up_handles() {
+        assert_eq!(run(&T_LOOKUPS), ThreadEnd::Exited(0));
+    }
+
+    fn a_long_print_works_and_does_not_stop_the_clock() {
+        let start = hermes::time::now();
+        assert_eq!(run(&T_PRINTS), ThreadEnd::Exited(0));
+        assert!(hermes::time::now() >= start);
+    }
+
     fn overflowing_the_stack_ends_the_thread() {
         expect_fault(&T_OVERFLOW);
     }
@@ -523,6 +747,35 @@ hermes::ktest! {
         if ENFORCED {
             assert!(matches!(T_PONG.end(), Some(ThreadEnd::Faulted { .. })), "{:?}", T_PONG.end());
         }
+    }
+
+    fn a_small_domain_gets_nothing_left_over_from_a_big_one() {
+        if !ENFORCED {
+            return;
+        }
+        for data in &BIG_DATA {
+            BIG.add_data(data).unwrap();
+        }
+        SMALL.add_data(&SMALL_SAW).unwrap();
+        assert_eq!(run(&T_BIG), ThreadEnd::Exited(0));
+        let end = run(&T_SMALL);
+        assert_eq!(SMALL_SAW.load(SeqCst), 1, "it should have run");
+        assert!(matches!(end, ThreadEnd::Faulted { .. }), "{end:?}");
+    }
+
+    fn user_threads_preempting_each_other_keep_their_own_stacks() {
+        if !ENFORCED {
+            return;
+        }
+        SHARE_A.add_data(&SHARE_DONE_A).unwrap();
+        SHARE_B.add_data(&SHARE_DONE_B).unwrap();
+        T_BUSY_A.start();
+        T_BUSY_B.start();
+        T_BUSY_A.join();
+        T_BUSY_B.join();
+        assert_eq!(T_BUSY_A.end(), Some(ThreadEnd::Exited(0)));
+        assert_eq!(T_BUSY_B.end(), Some(ThreadEnd::Exited(0)));
+        assert!(SHARE_DONE_A.load(SeqCst) > 0 && SHARE_DONE_B.load(SeqCst) > 0);
     }
 
     fn a_crash_leaves_other_threads_running() {

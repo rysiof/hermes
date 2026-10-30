@@ -54,13 +54,18 @@ fn timeout_from(ms: usize) -> Timeout {
     }
 }
 
+/// Longest stretch of a console write with interrupts masked. A slow console and a long
+/// buffer mustn't let user mode hold off the whole system.
+const CONSOLE_CHUNK: usize = 256;
+
 fn console_write(addr: usize, len: usize) -> Result<usize, Error> {
     check_buffer(addr, len, false)?;
-    // Holding the lock throughout keeps a whole call together, and the buffer can't change.
-    let _guard = KernelGuard::lock();
-    for offset in 0..len {
-        // SAFETY: just checked as readable by the caller, so it's mapped.
-        CONSOLE.putc(unsafe { ((addr + offset) as *const u8).read_volatile() });
+    for chunk in (0..len).step_by(CONSOLE_CHUNK) {
+        let _guard = KernelGuard::lock();
+        for offset in chunk..len.min(chunk + CONSOLE_CHUNK) {
+            // SAFETY: just checked as readable by the caller, so it's mapped.
+            CONSOLE.putc(unsafe { ((addr + offset) as *const u8).read_volatile() });
+        }
     }
     Ok(len)
 }
