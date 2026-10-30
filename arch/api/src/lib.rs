@@ -89,6 +89,11 @@ pub unsafe trait Arch {
     /// survived. Anything that interrupts this must restore all of them.
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool;
 
+    /// Conformance probe: overwrites every register a handler is allowed to clobber.
+    /// Run during interrupts, this makes a trap path that forgets one fail reliably,
+    /// rather than only if the compiler happened to use that register in a handler.
+    fn probe_clobber_caller_saved();
+
     /// Conformance probe: fills every callee-saved register, calls `f`, and reports
     /// whether they survived the call, which is expected to switch threads.
     fn probe_regs_survive_switch(seed: usize, f: extern "C" fn()) -> bool;

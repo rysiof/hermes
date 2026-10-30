@@ -97,6 +97,13 @@ fn wait_until(mut condition: impl FnMut() -> bool, what: &str) {
     }
 }
 
+static INTERRUPTS_SEEN: AtomicU32 = AtomicU32::new(0);
+
+fn clobber_during_interrupts() {
+    INTERRUPTS_SEEN.fetch_add(1, SeqCst);
+    Cpu::probe_clobber_caller_saved();
+}
+
 hermes::ktest! {
     fn callee_saved_registers_survive_a_voluntary_switch() {
         SWITCH_PARTNER.start();
@@ -109,6 +116,7 @@ hermes::ktest! {
     fn all_registers_survive_asynchronous_preemption() {
         // Three threads below main's priority, sharing the CPU only through timer
         // preemption, each checking its registers continuously.
+        irq::set_test_hook(Some(clobber_during_interrupts));
         PREEMPT_DONE.store(0, SeqCst);
         PREEMPTED_A.start();
         PREEMPTED_B.start();
@@ -116,13 +124,21 @@ hermes::ktest! {
         while PREEMPT_DONE.load(SeqCst) < 3 {
             sleep(5);
         }
+        irq::set_test_hook(None);
         assert!(!PREEMPT_FAILED.load(SeqCst), "a register was corrupted by preemption");
     }
 
     fn registers_survive_interrupts_that_dont_switch() {
         // Main stays the best thread throughout, so timer interrupts return straight
-        // here without switching.
-        assert!(Cpu::probe_regs_survive_preemption(0x40000, 500_000));
+        // here without switching. Keeps going until enough of them have really hit.
+        irq::set_test_hook(Some(clobber_during_interrupts));
+        INTERRUPTS_SEEN.store(0, SeqCst);
+        let deadline = hermes::time::now() + hermes::time::millis_to_ticks(10_000);
+        while INTERRUPTS_SEEN.load(SeqCst) < 50 {
+            assert!(Cpu::probe_regs_survive_preemption(0x40000, 10_000), "a register was corrupted");
+            assert!(hermes::time::now() < deadline, "too few interrupts arrived");
+        }
+        irq::set_test_hook(None);
     }
 
     fn irq_lock_nests_and_restores() {

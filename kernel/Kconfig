@@ -24,6 +24,12 @@ config SYS_CLOCK_TICKS_PER_SEC
 	int "Kernel ticks per second"
 	default 1000
 
+config IRQ_TEST_HOOK
+	bool "Let tests run a function during every interrupt"
+	help
+	  For the architecture conformance suite only. Adds a check to each
+	  interrupt.
+
 config MULTITHREADING
 	bool "Multithreading"
 	default y

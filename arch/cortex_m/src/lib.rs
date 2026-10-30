@@ -297,6 +297,21 @@ unsafe impl Arch for Cpu {
         ok != 0
     }
 
+    fn probe_clobber_caller_saved() {
+        // SAFETY: every register written is declared as clobbered.
+        unsafe {
+            asm!(
+                "mov r0, #-1",
+                "mov r1, #-1",
+                "mov r2, #-1",
+                "mov r3, #-1",
+                "mov r12, #-1",
+                "mov lr, #-1",
+                out("r0") _, out("r1") _, out("r2") _, out("r3") _, out("r12") _, out("lr") _,
+            );
+        }
+    }
+
     fn probe_regs_survive_switch(seed: usize, f: extern "C" fn()) -> bool {
         let ok: usize;
         // SAFETY: as in probe_regs_survive_preemption; `f` follows the C ABI, so it

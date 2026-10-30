@@ -77,6 +77,27 @@ pub(crate) fn init() {
     }
 }
 
+#[cfg(CONFIG_IRQ_TEST_HOOK)]
+static TEST_HOOK: KCell<Option<fn()>> = KCell::new(None);
+
+/// Runs `hook` during every interrupt from now on, until replaced.
+#[cfg(CONFIG_IRQ_TEST_HOOK)]
+pub fn set_test_hook(hook: Option<fn()>) {
+    let mut guard = KernelGuard::lock();
+    *TEST_HOOK.get(&mut guard.token) = hook;
+}
+
+#[cfg(CONFIG_IRQ_TEST_HOOK)]
+fn run_test_hook() {
+    let hook = {
+        let mut guard = KernelGuard::lock();
+        *TEST_HOOK.get(&mut guard.token)
+    };
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
 /// True inside an interrupt handler.
 pub fn in_isr() -> bool {
     NESTING.load(Ordering::Relaxed) > 0
@@ -86,6 +107,8 @@ pub fn in_isr() -> bool {
 #[unsafe(no_mangle)]
 extern "C" fn hermes_irq(cause: usize) {
     NESTING.fetch_add(1, Ordering::Relaxed);
+    #[cfg(CONFIG_IRQ_TEST_HOOK)]
+    run_test_hook();
     if let Some(line) = Intc::claim(cause) {
         let handler = {
             let mut guard = KernelGuard::lock();
