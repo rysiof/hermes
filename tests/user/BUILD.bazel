@@ -1,0 +1,10 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
+
+hermes_test(
+    name = "user",
+    srcs = ["main.rs"],
+    boards = ALL_BOARDS,
+    conf = "prj.conf",
+    timeout_secs = 60,
+)

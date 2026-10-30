@@ -134,7 +134,7 @@ def _binary(name, srcs, deps):
         linker_script = _LINKER_SCRIPT,
         rustc_flags = _RUSTC_FLAGS,
         tags = ["manual"],
-        deps = ["//arch", "//arch/api", "//kernel", "//kernel/kcore"] + deps,
+        deps = ["//arch", "//arch/api", "//kernel", "//kernel/abi", "//kernel/kcore", "//kernel/user"] + deps,
     )
 
 def _config_inputs(name, conf, overlay):

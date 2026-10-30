@@ -8,5 +8,8 @@ hermes_rust_library(
     crate_name = "hermes_drivers",
     crate_root = "src/lib.rs",
     visibility = ["//visibility:public"],
-    deps = ["//arch"],
+    deps = [
+        "//arch",
+        "//kernel/kcore",
+    ],
 )

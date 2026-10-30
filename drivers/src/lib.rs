@@ -6,5 +6,6 @@
 #![no_std]
 
 pub mod intc;
+pub mod memprot;
 pub mod serial;
 pub mod timer;

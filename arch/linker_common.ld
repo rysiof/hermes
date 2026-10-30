@@ -7,15 +7,24 @@ EXTERN(_start);
 
 SECTIONS
 {
+    /* User mode can read and execute the image up to __rodata_end, and nothing above it.
+     * Everything here is aligned to pages so that an MMU can tell these sections apart. */
     .text : {
+        __text_start = .;
         KEEP(*(.text.boot))
         *(.text .text.*)
+        . = ALIGN(4096);
+        __text_end = .;
     } > ROM
 
     .note : { KEEP(*(.note.Xen)) } > ROM
 
-    .rodata : ALIGN(8) {
+    .rodata : ALIGN(4096) {
         *(.rodata .rodata.*)
+        /* Only written by the linker in a static image, and user code reads them: the
+         * tables behind trait objects, and the addresses of what precompiled core calls. */
+        *(.data.rel.ro .data.rel.ro.*)
+        *(.got .got.*)
         . = ALIGN(8);
         __start_hermes_ktests = .;
         KEEP(*(hermes_ktests))
@@ -24,15 +33,18 @@ SECTIONS
         __start_hermes_irq_records = .;
         KEEP(*(hermes_irq_records))
         __stop_hermes_irq_records = .;
+        . = ALIGN(8);
+        __start_hermes_exports = .;
+        KEEP(*(hermes_exports))
+        __stop_hermes_exports = .;
+        . = ALIGN(4096);
+        __rodata_end = .;
     } > ROM
 
-    .data : ALIGN(8) {
+    .data : ALIGN(4096) {
         __data_start = .;
         *(.data .data.*)
         *(.sdata .sdata.*)
-        /* Precompiled core and alloc are position independent, so even a static image has
-         * one. It has to be above the heap's start: an orphan would land in the heap. */
-        *(.got .got.*)
         . = ALIGN(8);
         __data_end = .;
     } > RAM AT > ROM

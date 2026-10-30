@@ -6,6 +6,7 @@
 
     chosen {
         hermes,sram = &ram0;
+        hermes,memprot = &memprot0;
         hermes,console = &console0;
         hermes,intc = &intc0;
         hermes,timer = &timer0;
@@ -31,4 +32,8 @@
     timer0: timer {
         compatible = "hermes,sim-timer";
     };
+    memprot0: memprot {
+        compatible = "hermes,sim-memprot";
+    };
+
 };

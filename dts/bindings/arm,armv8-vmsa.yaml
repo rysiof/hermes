@@ -1,0 +1,3 @@
+description: ARMv8-A MMU, with 4 KiB pages and a 39-bit address space
+compatible: "arm,armv8-vmsa"
+include: base.yaml

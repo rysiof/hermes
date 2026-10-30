@@ -2,11 +2,17 @@
 #![no_std]
 
 pub mod console;
+#[cfg(CONFIG_USERSPACE)]
+pub mod domain;
+#[cfg(CONFIG_USERSPACE)]
+mod ipc;
 pub mod irq;
 pub mod lock;
 #[cfg(CONFIG_HEAP)]
 pub mod mem;
 pub mod sync;
+#[cfg(CONFIG_USERSPACE)]
+mod syscall;
 pub mod test;
 #[cfg(CONFIG_MULTITHREADING)]
 pub mod thread;
@@ -15,6 +21,8 @@ pub mod time;
 pub mod workq;
 
 pub use hermes_arch::Cpu;
+#[cfg(CONFIG_USERSPACE)]
+pub use hermes_user as user;
 pub use hermes_arch_api::{Arch, ExitCode};
 pub use hermes_kcore::{Instant, Priority, ThreadId};
 
@@ -29,6 +37,10 @@ pub extern "C" fn hermes_boot() -> ! {
     use hermes_drivers::serial::{CONSOLE, Uart};
     Cpu::init();
     CONSOLE.init();
+    {
+        use hermes_drivers::memprot::{MemProtect, Protection};
+        Protection::init();
+    }
     #[cfg(CONFIG_HEAP)]
     mem::init();
     irq::init();
@@ -48,6 +60,19 @@ fn start() -> ! {
     Cpu::irq_enable();
     hermes_app_main();
     Cpu::exit(ExitCode::Success)
+}
+
+// Ports refer to these from their trap path, which they can't compile out.
+#[cfg(not(CONFIG_USERSPACE))]
+#[unsafe(no_mangle)]
+extern "C" fn hermes_syscall(_number: usize, _a0: usize, _a1: usize, _a2: usize, _a3: usize) -> usize {
+    unreachable!("a system call in an image without user mode");
+}
+
+#[cfg(not(CONFIG_USERSPACE))]
+#[unsafe(no_mangle)]
+extern "C" fn hermes_user_fault(_cause: usize, _address: usize) {
+    unreachable!("a user fault in an image without user mode");
 }
 
 // Ports refer to these from their context switch code, which the linker discards in

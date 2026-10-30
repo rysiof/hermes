@@ -65,3 +65,6 @@ BOARDS[SIM_BOARD] = {
 }
 
 ALL_BOARDS = ALL_QEMU_BOARDS + [SIM_BOARD]
+
+# Boards whose MMU keeps even the kernel's code and data apart.
+MMU_BOARDS = ["qemu_arm64", "qemu_x86_64"]

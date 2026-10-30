@@ -1,0 +1,301 @@
+//! Memory domains: what the threads of one user-mode program can reach.
+//!
+//! A domain is the unit of protection, like a process without a separate address space.
+//! Its threads share its regions, including each other's stacks, and it can hold kernel
+//! objects only by the handles granted to it. Everything else is out of reach: the kernel's
+//! data, devices and other domains fault. Code and read-only data of the image are visible
+//! to all, because threads built into the image run from there.
+
+use crate::lock::{KCell, KernelGuard, Token};
+use crate::sync::Semaphore;
+use core::cell::UnsafeCell;
+use core::ops::Deref;
+use core::sync::atomic::{AtomicU16, Ordering};
+use hermes_drivers::memprot::{self, MemProtect, Protection};
+pub use hermes_kcore::mem::{Access, Region, RegionError};
+use hermes_kcore::mem::RegionSet;
+
+const MAX_DOMAINS: usize = hermes_config::MAX_DOMAINS as usize;
+const MAX_REGIONS: usize = hermes_config::DOMAIN_MAX_REGIONS as usize;
+const MAX_OBJECTS: usize = hermes_config::DOMAIN_MAX_OBJECTS as usize;
+
+/// A domain's number in the kernel's table.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct DomainId(pub(crate) u16);
+
+/// Why a domain operation failed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DomainError {
+    /// All of `CONFIG_MAX_DOMAINS` are in use, or a domain's object table is full.
+    NoSlots,
+    /// Threads still run in it.
+    InUse,
+    Region(RegionError),
+    /// The memory protection hardware or its page tables can't express this.
+    Hardware,
+}
+
+/// Something a domain holds a handle to.
+#[derive(Clone, Copy)]
+pub(crate) enum Object {
+    Semaphore(&'static Semaphore),
+    Endpoint(u16),
+}
+
+// SAFETY: semaphores are designed to be used from any thread.
+unsafe impl Send for Object {}
+
+struct State {
+    used: bool,
+    regions: RegionSet<MAX_REGIONS>,
+    threads: u16,
+    objects: [Option<Object>; MAX_OBJECTS],
+}
+
+impl State {
+    const fn new() -> Self {
+        Self {
+            used: false,
+            regions: RegionSet::new(),
+            threads: 0,
+            objects: [None; MAX_OBJECTS],
+        }
+    }
+}
+
+struct Table {
+    domains: [State; MAX_DOMAINS],
+    active: Option<u16>,
+}
+
+static TABLE: KCell<Table> = KCell::new(Table {
+    domains: [const { State::new() }; MAX_DOMAINS],
+    active: None,
+});
+
+fn regions_of(state: &State) -> ([Region; MAX_REGIONS], usize) {
+    let mut out = [Region::new(0, 0, Access::ReadOnly); MAX_REGIONS];
+    let count = state.regions.fill(&mut out);
+    (out, count)
+}
+
+fn publish(table: &mut Table, index: usize) -> Result<(), DomainError> {
+    let (regions, count) = regions_of(&table.domains[index]);
+    Protection::update_domain(index as u16, &regions[..count]).map_err(|_| DomainError::Hardware)?;
+    // On a page table the old tables have just gone, so a domain in use needs the new ones.
+    if table.active == Some(index as u16) {
+        Protection::activate(index as u16, &regions[..count]);
+    }
+    Ok(())
+}
+
+/// Makes a new domain, which starts out with the image's code and read-only data.
+pub fn create() -> Result<DomainId, DomainError> {
+    let mut guard = KernelGuard::lock();
+    let table = TABLE.get(&mut guard.token);
+    let index = table.domains.iter().position(|d| !d.used).ok_or(DomainError::NoSlots)?;
+    let state = &mut table.domains[index];
+    *state = State::new();
+    let (start, size) = memprot::image_region();
+    state
+        .regions
+        .add(Region::new(start, size, Access::ReadExecute), memprot::GRANULE)
+        .map_err(DomainError::Region)?;
+    publish(table, index)?;
+    table.domains[index].used = true;
+    Ok(DomainId(index as u16))
+}
+
+/// Gives a domain's threads access to more memory, in units of `memprot::GRANULE`.
+pub fn add_region(id: DomainId, region: Region) -> Result<(), DomainError> {
+    let mut guard = KernelGuard::lock();
+    let table = TABLE.get(&mut guard.token);
+    let state = &mut table.domains[id.0 as usize];
+    state.regions.add(region, memprot::GRANULE).map_err(DomainError::Region)?;
+    publish(table, id.0 as usize).inspect_err(|_| {
+        table.domains[id.0 as usize].regions.remove(region);
+    })
+}
+
+/// Takes memory away from a domain whose threads no longer need it.
+pub fn remove_region(id: DomainId, region: Region) {
+    let mut guard = KernelGuard::lock();
+    let table = TABLE.get(&mut guard.token);
+    if table.domains[id.0 as usize].regions.remove(region) {
+        publish(table, id.0 as usize).expect("removing a region can't need more resources");
+    }
+}
+
+/// Frees a domain that no thread is using. Its handles and page tables go with it.
+pub fn destroy(id: DomainId) -> Result<(), DomainError> {
+    let mut guard = KernelGuard::lock();
+    let table = TABLE.get(&mut guard.token);
+    let index = id.0 as usize;
+    if table.domains[index].threads != 0 {
+        return Err(DomainError::InUse);
+    }
+    if table.active == Some(id.0) {
+        Protection::deactivate();
+        table.active = None;
+    }
+    Protection::destroy_domain(id.0);
+    table.domains[index] = State::new();
+    Ok(())
+}
+
+fn grant(id: DomainId, object: Object) -> Result<usize, DomainError> {
+    let mut guard = KernelGuard::lock();
+    grant_locked(&mut guard.token, id, object)
+}
+
+pub(crate) fn grant_locked(token: &mut Token, id: DomainId, object: Object) -> Result<usize, DomainError> {
+    let table = TABLE.get(token);
+    let objects = &mut table.domains[id.0 as usize].objects;
+    let slot = objects.iter().position(Option::is_none).ok_or(DomainError::NoSlots)?;
+    objects[slot] = Some(object);
+    Ok(slot)
+}
+
+/// Lets a domain use a semaphore. Returns the handle its threads name it by.
+pub fn grant_semaphore(id: DomainId, semaphore: &'static Semaphore) -> Result<usize, DomainError> {
+    grant(id, Object::Semaphore(semaphore))
+}
+
+/// Takes back every handle to an endpoint, when its service has gone.
+pub(crate) fn revoke_endpoint(token: &mut Token, endpoint: u16) {
+    for state in &mut TABLE.get(token).domains {
+        for object in &mut state.objects {
+            if matches!(object, Some(Object::Endpoint(e)) if *e == endpoint) {
+                *object = None;
+            }
+        }
+    }
+}
+
+pub(crate) fn object(token: &mut Token, id: DomainId, handle: usize) -> Option<Object> {
+    TABLE.get(token).domains[id.0 as usize].objects.get(handle).copied().flatten()
+}
+
+/// True if a domain's threads may access all of a buffer.
+pub(crate) fn allows(token: &mut Token, id: DomainId, addr: usize, len: usize, write: bool) -> bool {
+    TABLE.get(token).domains[id.0 as usize].regions.allows(addr, len, write)
+}
+
+pub(crate) fn thread_started(token: &mut Token, id: DomainId) {
+    TABLE.get(token).domains[id.0 as usize].threads += 1;
+}
+
+pub(crate) fn thread_ended(token: &mut Token, id: DomainId, own_stack: Option<Region>) {
+    let table = TABLE.get(token);
+    let state = &mut table.domains[id.0 as usize];
+    state.threads -= 1;
+    if let Some(stack) = own_stack
+        && state.regions.remove(stack)
+    {
+        publish(table, id.0 as usize).expect("removing a region can't need more resources");
+    }
+}
+
+/// Runs in the switch to a user thread, with the lock held.
+pub(crate) fn activate(token: &mut Token, id: DomainId) {
+    let table = TABLE.get(token);
+    if table.active != Some(id.0) {
+        let (regions, count) = regions_of(&table.domains[id.0 as usize]);
+        Protection::activate(id.0, &regions[..count]);
+        table.active = Some(id.0);
+    }
+}
+
+/// A domain declared in a static, created when it's first needed.
+pub struct MemDomain {
+    id: AtomicU16,
+}
+
+const NOT_CREATED: u16 = u16::MAX;
+
+impl MemDomain {
+    pub const fn new() -> Self {
+        Self {
+            id: AtomicU16::new(NOT_CREATED),
+        }
+    }
+
+    pub fn id(&self) -> DomainId {
+        let _guard = KernelGuard::lock();
+        match self.id.load(Ordering::Relaxed) {
+            NOT_CREATED => {
+                let id = create().expect("CONFIG_MAX_DOMAINS exceeded");
+                self.id.store(id.0, Ordering::Relaxed);
+                id
+            }
+            id => DomainId(id),
+        }
+    }
+
+    pub fn add_region(&self, region: Region) -> Result<(), DomainError> {
+        add_region(self.id(), region)
+    }
+
+    /// Gives this domain's threads the memory of a [`UserData`] or similar.
+    pub fn add_data<T>(&self, data: &'static UserData<T>) -> Result<(), DomainError> {
+        self.add_region(data.region())
+    }
+
+    pub fn grant_semaphore(&self, semaphore: &'static Semaphore) -> Result<usize, DomainError> {
+        grant_semaphore(self.id(), semaphore)
+    }
+}
+
+impl Default for MemDomain {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A static that user mode can reach, once it's added to a domain. It takes up whole pages,
+/// so nothing else ends up exposed alongside it.
+#[repr(align(4096))]
+pub struct UserData<T>(T);
+
+impl<T> UserData<T> {
+    pub const fn new(value: T) -> Self {
+        Self(value)
+    }
+
+    pub fn region(&'static self) -> Region {
+        Region::new(core::ptr::from_ref(&self.0) as usize, size_of::<Self>(), Access::ReadWrite)
+    }
+}
+
+impl<T> Deref for UserData<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+/// A user thread's stack. It takes up whole pages, with no access either side of it unless
+/// a domain has been given that, so an overflow faults.
+#[repr(align(4096))]
+pub struct UserStack<const N: usize>(UnsafeCell<[u8; N]>);
+
+// SAFETY: only the thread using it touches it.
+unsafe impl<const N: usize> Sync for UserStack<N> {}
+
+impl<const N: usize> UserStack<N> {
+    pub const fn new() -> Self {
+        assert!(N.is_multiple_of(memprot::GRANULE), "a user stack must be whole pages");
+        Self(UnsafeCell::new([0; N]))
+    }
+
+    pub fn region(&'static self) -> (*mut u8, usize) {
+        (self.0.get().cast(), N)
+    }
+}
+
+impl<const N: usize> Default for UserStack<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}

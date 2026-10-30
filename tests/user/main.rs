@@ -1,0 +1,384 @@
+//! User mode: what it can do, what it can't, and that its mistakes hurt only itself.
+#![no_std]
+#![no_main]
+
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst};
+use hermes::domain::{MemDomain, UserData};
+use hermes::sync::Semaphore;
+use hermes::thread::{Thread, ThreadEnd, sleep};
+use hermes::time::Timeout;
+use hermes::user::{self, Error};
+use hermes::{Arch, Cpu, irq};
+
+const PRIORITY: u8 = 10;
+
+/// The simulator is one process with no hardware to enforce anything. Its faults can't
+/// happen, though everything the kernel itself checks still gets checked.
+const ENFORCED: bool = !hermes_config::ARCH_SIM;
+
+static KERNEL_DATA: AtomicU32 = AtomicU32::new(0x1234_5678);
+
+static A: MemDomain = MemDomain::new();
+static A_DATA: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
+static B: MemDomain = MemDomain::new();
+static B_DATA: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
+
+fn run(thread: &'static Thread) -> ThreadEnd {
+    let _ = A.add_data(&A_DATA);
+    let _ = B.add_data(&B_DATA);
+    thread.start();
+    thread.join();
+    thread.end().expect("the thread finished")
+}
+
+fn expect_fault(thread: &'static Thread) {
+    if ENFORCED {
+        let end = run(thread);
+        assert!(matches!(end, ThreadEnd::Faulted { .. }), "{end:?}");
+    }
+}
+
+fn exits_with_code() {
+    user::exit(42);
+}
+fn returns_from_entry() {}
+fn writes_own_data() {
+    A_DATA.store(0x77, SeqCst);
+}
+fn prints() {
+    assert_eq!(user::write(b"hello from user mode\n"), Ok(21));
+    hermes_user::uprintln!("formatted {}", 7);
+}
+fn reads_kernel_data() {
+    // SAFETY: not at all. It's meant to fault.
+    let _ = unsafe { (&raw const KERNEL_DATA).read_volatile() };
+}
+fn writes_kernel_data() {
+    // SAFETY: as above.
+    unsafe { KERNEL_DATA.as_ptr().write_volatile(0) };
+}
+fn writes_code() {
+    // SAFETY: as above.
+    unsafe { (writes_code as *const () as *mut u32).write_volatile(0) };
+}
+fn reads_other_domain() {
+    let _ = B_DATA.load(SeqCst);
+}
+fn touches_device() {
+    // SAFETY: as above.
+    let _ = unsafe { (hermes_dt::chosen::console::REG_ADDR as *const u8).read_volatile() };
+}
+fn runs_data() {
+    // SAFETY: as above.
+    let jump: fn() = unsafe { core::mem::transmute(A_DATA.region().start) };
+    jump();
+}
+fn runs_privileged_operation() {
+    Cpu::probe_privileged_operation();
+}
+#[inline(never)]
+#[allow(unconditional_recursion)]
+fn recurse(depth: usize) -> usize {
+    let mut frame = [depth; 64];
+    core::hint::black_box(&mut frame);
+    recurse(depth + 1) + frame[depth % 64]
+}
+fn overflows_stack() {
+    let _ = recurse(0);
+}
+
+
+fn raw_write(addr: usize, len: usize) -> Result<usize, Error> {
+    // SAFETY: the point is that the kernel checks this.
+    Error::from_wire(unsafe { hermes_arch_api::syscall(user::sys::CONSOLE_WRITE, addr, len, 0, 0) })
+}
+
+fn bad_syscall_arguments() {
+    let mut failures = 0;
+    let mut expect = |result: Result<usize, Error>, wanted: Result<usize, Error>| {
+        if result != wanted {
+            failures += 1;
+        }
+    };
+    let kernel = (&raw const KERNEL_DATA) as usize;
+    // The simulator can't tell the image's data from its code, as the host laid them out.
+    if ENFORCED {
+        expect(raw_write(kernel, 4), Err(Error::BadAddress));
+    }
+    // Address zero is flash on this board, and all of user mode can read the image.
+    if !hermes_config::ARCH_CORTEX_M {
+        expect(raw_write(0, 1), Err(Error::BadAddress));
+    }
+    expect(raw_write(usize::MAX - 8, 64), Err(Error::BadAddress));
+    expect(raw_write(A_DATA.region().start, usize::MAX), Err(Error::BadAddress));
+    expect(raw_write(B_DATA.region().start, 1), Err(Error::BadAddress));
+    expect(raw_write(A_DATA.region().start + 4095, 2), Err(Error::BadAddress));
+    expect(raw_write(A_DATA.region().start, 0), Ok(0));
+    // SAFETY: as in `raw_write`.
+    let unknown = unsafe { hermes_arch_api::syscall(9999, 0, 0, 0, 0) };
+    expect(Error::from_wire(unknown), Err(Error::NoSuchCall));
+    expect(user::sem_give(1000).map(|()| 0), Err(Error::BadHandle));
+    A_DATA.store(failures, SeqCst);
+}
+
+static GRANTED: Semaphore = Semaphore::new(0, 4);
+static GRANTED_REPLY: Semaphore = Semaphore::new(0, 4);
+static SEM_HANDLE: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
+static REPLY_HANDLE: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
+static SEM_DOMAIN: MemDomain = MemDomain::new();
+
+fn uses_semaphores() {
+    let handle = SEM_HANDLE.load(SeqCst);
+    let reply = REPLY_HANDLE.load(SeqCst);
+    assert_eq!(user::sem_take(handle, 0), Err(Error::TimedOut));
+    assert_eq!(user::sem_take(handle, 5), Err(Error::TimedOut));
+    assert_eq!(user::sem_take(handle, user::WAIT_FOREVER), Ok(()));
+    assert_eq!(user::sem_give(reply), Ok(()));
+    assert_eq!(user::sem_give(reply + 1), Err(Error::BadHandle));
+}
+
+// Spins in user mode until told to stop, which needs the timer to preempt it.
+static SPIN_STOP: UserData<AtomicBool> = UserData::new(AtomicBool::new(false));
+static SPIN_DOMAIN: MemDomain = MemDomain::new();
+static SPIN_COUNT: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
+
+fn spins() {
+    while !SPIN_STOP.load(SeqCst) {
+        SPIN_COUNT.fetch_add(1, SeqCst);
+        if !ENFORCED {
+            // The simulator only takes interrupts at the kernel's preemption points.
+            user::yield_now();
+        }
+    }
+}
+
+static REGS_RESULT: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
+static REGS_DOMAIN: MemDomain = MemDomain::new();
+
+fn checks_registers() {
+    let mut good = 0;
+    for seed in 0..20 {
+        if Cpu::probe_regs_survive_preemption(0x5500_0000 + seed * 0x101, 20_000) {
+            good += 1;
+        }
+    }
+    REGS_RESULT.store(good, SeqCst);
+}
+
+fn clobber_hook() {
+    Cpu::probe_clobber_caller_saved();
+}
+
+// Each of a pair must see its own memory on each turn, after the other's memory was in
+// force, and be refused the other's. A stale MPU or TLB would let one of them through.
+static ROUNDS_A: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
+static ROUNDS_B: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
+static PING: Semaphore = Semaphore::new(0, 1);
+static PONG: Semaphore = Semaphore::new(0, 1);
+static PING_A: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
+static PONG_A: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
+static PING_B: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
+static PONG_B: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
+static PING_DOMAIN: MemDomain = MemDomain::new();
+static PONG_DOMAIN: MemDomain = MemDomain::new();
+const ROUNDS: usize = 50;
+
+fn pinger() {
+    let (ping, pong) = (PING_A.load(SeqCst), PONG_A.load(SeqCst));
+    for _ in 0..ROUNDS {
+        ROUNDS_A.fetch_add(1, SeqCst);
+        user::sem_give(ping).unwrap();
+        user::sem_take(pong, user::WAIT_FOREVER).unwrap();
+    }
+}
+
+fn ponger() {
+    let (ping, pong) = (PING_B.load(SeqCst), PONG_B.load(SeqCst));
+    for _ in 0..ROUNDS {
+        user::sem_take(ping, user::WAIT_FOREVER).unwrap();
+        ROUNDS_B.fetch_add(1, SeqCst);
+        user::sem_give(pong).unwrap();
+    }
+    // Having just run after the other domain, its memory had better still be off limits.
+    if ENFORCED {
+        let _ = ROUNDS_A.load(SeqCst);
+        user::exit(0xbad);
+    }
+}
+
+// A bystander keeps working through a neighbour's crash.
+static SURVIVOR_DOMAIN: MemDomain = MemDomain::new();
+static SURVIVOR_COUNT: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
+static SURVIVOR_STOP: UserData<AtomicBool> = UserData::new(AtomicBool::new(false));
+
+fn survivor() {
+    while !SURVIVOR_STOP.load(SeqCst) {
+        SURVIVOR_COUNT.fetch_add(1, SeqCst);
+        user::sleep(1);
+    }
+}
+
+static OVERFLOW_DOMAIN: MemDomain = MemDomain::new();
+
+hermes::user_thread!(T_EXIT, stack = 8192, domain = &A, priority = PRIORITY, exits_with_code);
+hermes::user_thread!(T_RETURN, stack = 8192, domain = &A, priority = PRIORITY, returns_from_entry);
+hermes::user_thread!(T_DATA, stack = 8192, domain = &A, priority = PRIORITY, writes_own_data);
+hermes::user_thread!(T_PRINT, stack = 8192, domain = &A, priority = PRIORITY, prints);
+hermes::user_thread!(T_READ_KERNEL, stack = 8192, domain = &A, priority = PRIORITY, reads_kernel_data);
+hermes::user_thread!(T_WRITE_KERNEL, stack = 8192, domain = &A, priority = PRIORITY, writes_kernel_data);
+hermes::user_thread!(T_WRITE_CODE, stack = 8192, domain = &A, priority = PRIORITY, writes_code);
+hermes::user_thread!(T_OTHER, stack = 8192, domain = &A, priority = PRIORITY, reads_other_domain);
+hermes::user_thread!(T_DEVICE, stack = 8192, domain = &A, priority = PRIORITY, touches_device);
+hermes::user_thread!(T_RUN_DATA, stack = 8192, domain = &A, priority = PRIORITY, runs_data);
+hermes::user_thread!(T_PRIVILEGED, stack = 8192, domain = &A, priority = PRIORITY, runs_privileged_operation);
+hermes::user_thread!(T_OVERFLOW, stack = 4096, domain = &OVERFLOW_DOMAIN, priority = PRIORITY, overflows_stack);
+hermes::user_thread!(T_BAD_ARGS, stack = 8192, domain = &A, priority = PRIORITY, bad_syscall_arguments);
+hermes::user_thread!(T_SEM, stack = 8192, domain = &SEM_DOMAIN, priority = PRIORITY, uses_semaphores);
+hermes::user_thread!(T_SPIN, stack = 8192, domain = &SPIN_DOMAIN, priority = 20, spins);
+hermes::user_thread!(T_REGS, stack = 8192, domain = &REGS_DOMAIN, priority = PRIORITY, checks_registers);
+hermes::user_thread!(T_PING, stack = 8192, domain = &PING_DOMAIN, priority = PRIORITY, pinger);
+hermes::user_thread!(T_PONG, stack = 8192, domain = &PONG_DOMAIN, priority = PRIORITY, ponger);
+hermes::user_thread!(T_SURVIVOR, stack = 8192, domain = &SURVIVOR_DOMAIN, priority = PRIORITY + 1, survivor);
+
+hermes::ktest! {
+    fn a_user_thread_reports_its_exit_code() {
+        assert_eq!(run(&T_EXIT), ThreadEnd::Exited(42));
+    }
+
+    fn returning_from_the_entry_point_is_a_clean_exit() {
+        assert_eq!(run(&T_RETURN), ThreadEnd::Exited(0));
+    }
+
+    fn a_user_thread_can_be_started_again() {
+        assert_eq!(run(&T_RETURN), ThreadEnd::Exited(0));
+        assert_eq!(run(&T_RETURN), ThreadEnd::Exited(0));
+    }
+
+    fn it_can_write_its_own_memory() {
+        assert_eq!(run(&T_DATA), ThreadEnd::Exited(0));
+        assert_eq!(A_DATA.load(SeqCst), 0x77);
+    }
+
+    fn it_can_print_through_a_system_call() {
+        assert_eq!(run(&T_PRINT), ThreadEnd::Exited(0));
+    }
+
+    fn reading_kernel_data_ends_the_thread() {
+        expect_fault(&T_READ_KERNEL);
+    }
+
+    fn writing_kernel_data_ends_the_thread_and_changes_nothing() {
+        expect_fault(&T_WRITE_KERNEL);
+        assert_eq!(KERNEL_DATA.load(SeqCst), 0x1234_5678);
+    }
+
+    fn writing_code_ends_the_thread() {
+        expect_fault(&T_WRITE_CODE);
+    }
+
+    fn reading_another_domain_ends_the_thread() {
+        expect_fault(&T_OTHER);
+    }
+
+    fn touching_a_device_ends_the_thread() {
+        expect_fault(&T_DEVICE);
+    }
+
+    fn running_data_ends_the_thread() {
+        expect_fault(&T_RUN_DATA);
+    }
+
+    fn a_privileged_instruction_ends_the_thread() {
+        expect_fault(&T_PRIVILEGED);
+    }
+
+    fn overflowing_the_stack_ends_the_thread() {
+        expect_fault(&T_OVERFLOW);
+    }
+
+    fn the_kernel_refuses_bad_arguments_without_harm() {
+        A_DATA.store(usize::MAX, SeqCst);
+        assert_eq!(run(&T_BAD_ARGS), ThreadEnd::Exited(0));
+        assert_eq!(A_DATA.load(SeqCst), 0, "some argument got the wrong answer");
+    }
+
+    fn semaphores_work_by_handle_and_block_in_user_mode() {
+        SEM_DOMAIN.add_data(&SEM_HANDLE).unwrap();
+        SEM_DOMAIN.add_data(&REPLY_HANDLE).unwrap();
+        SEM_HANDLE.store(SEM_DOMAIN.grant_semaphore(&GRANTED).unwrap(), SeqCst);
+        REPLY_HANDLE.store(SEM_DOMAIN.grant_semaphore(&GRANTED_REPLY).unwrap(), SeqCst);
+        T_SEM.start();
+        sleep(20);
+        GRANTED.give();
+        GRANTED_REPLY.take(Timeout::from_millis(1000)).unwrap();
+        T_SEM.join();
+        assert_eq!(T_SEM.end(), Some(ThreadEnd::Exited(0)));
+    }
+
+    fn user_mode_is_preempted_by_the_timer() {
+        SPIN_DOMAIN.add_data(&SPIN_STOP).unwrap();
+        SPIN_DOMAIN.add_data(&SPIN_COUNT).unwrap();
+        // It's lower priority than this thread, so it runs when this one sleeps, and this
+        // one only gets to run again by preempting it.
+        T_SPIN.start();
+        sleep(5);
+        let first = SPIN_COUNT.load(SeqCst);
+        assert!(first > 0, "the user thread never ran");
+        sleep(5);
+        assert!(SPIN_COUNT.load(SeqCst) > first, "the user thread stopped running");
+        SPIN_STOP.store(true, SeqCst);
+        T_SPIN.join();
+        assert_eq!(T_SPIN.end(), Some(ThreadEnd::Exited(0)));
+    }
+
+    fn every_register_survives_preemption_of_user_mode() {
+        if !ENFORCED {
+            return;
+        }
+        REGS_DOMAIN.add_data(&REGS_RESULT).unwrap();
+        irq::set_test_hook(Some(clobber_hook));
+        let end = run(&T_REGS);
+        irq::set_test_hook(None);
+        assert_eq!(end, ThreadEnd::Exited(0));
+        assert_eq!(REGS_RESULT.load(SeqCst), 20);
+    }
+
+    fn domains_stay_apart_across_switches() {
+        for (data, domain) in [(&ROUNDS_A, &PING_DOMAIN), (&PING_A, &PING_DOMAIN), (&PONG_A, &PING_DOMAIN),
+                               (&ROUNDS_B, &PONG_DOMAIN), (&PING_B, &PONG_DOMAIN), (&PONG_B, &PONG_DOMAIN)] {
+            domain.add_data(data).unwrap();
+        }
+        PING_A.store(PING_DOMAIN.grant_semaphore(&PING).unwrap(), SeqCst);
+        PONG_A.store(PING_DOMAIN.grant_semaphore(&PONG).unwrap(), SeqCst);
+        PING_B.store(PONG_DOMAIN.grant_semaphore(&PING).unwrap(), SeqCst);
+        PONG_B.store(PONG_DOMAIN.grant_semaphore(&PONG).unwrap(), SeqCst);
+        T_PONG.start();
+        T_PING.start();
+        T_PING.join();
+        T_PONG.join();
+        assert_eq!(ROUNDS_A.load(SeqCst), ROUNDS);
+        assert_eq!(ROUNDS_B.load(SeqCst), ROUNDS);
+        assert_eq!(T_PING.end(), Some(ThreadEnd::Exited(0)));
+        if ENFORCED {
+            assert!(matches!(T_PONG.end(), Some(ThreadEnd::Faulted { .. })), "{:?}", T_PONG.end());
+        }
+    }
+
+    fn a_crash_leaves_other_threads_running() {
+        SURVIVOR_DOMAIN.add_data(&SURVIVOR_COUNT).unwrap();
+        SURVIVOR_DOMAIN.add_data(&SURVIVOR_STOP).unwrap();
+        T_SURVIVOR.start();
+        sleep(5);
+        expect_fault(&T_READ_KERNEL);
+        expect_fault(&T_RUN_DATA);
+        let count = SURVIVOR_COUNT.load(SeqCst);
+        sleep(10);
+        assert!(SURVIVOR_COUNT.load(SeqCst) > count, "the bystander stopped");
+        SURVIVOR_STOP.store(true, SeqCst);
+        T_SURVIVOR.join();
+        assert_eq!(T_SURVIVOR.end(), Some(ThreadEnd::Exited(0)));
+    }
+
+}
+
+hermes::ktest_main!("user");

@@ -43,6 +43,8 @@ xlen_asm!(
 _start:
     csrw mie, zero
     csrw mstatus, zero
+    # Zero says a trap came from the kernel, and is on the right stack already.
+    csrw mscratch, zero
     .option push
     .option norelax
     la gp, __global_pointer$
@@ -72,18 +74,53 @@ _start:
 5:  wfi
     j 5b
 
-    # Saved on the interrupted stack: every register a Rust handler may clobber,
-    # s0 to remember that stack, and the trap CSRs.
-    .equ TRAP_REGS, 20
+    # Saved on the interrupted stack: every register a Rust handler may clobber, s0 to
+    # remember that stack, the trap CSRs, and what may hold anything after user mode.
+    .equ TRAP_REGS, 22
     .equ TRAP_FRAME, ((TRAP_REGS * XLEN + 15) / 16) * 16
+    .equ SLOT_T0, 1 * XLEN
+    .equ SLOT_A0, 8 * XLEN
+    .equ SLOT_A1, 9 * XLEN
+    .equ SLOT_A2, 10 * XLEN
+    .equ SLOT_A3, 11 * XLEN
+    .equ SLOT_A7, 15 * XLEN
+    .equ SLOT_MEPC, 17 * XLEN
+    .equ SLOT_MSTATUS, 18 * XLEN
+    .equ SLOT_GP, 19 * XLEN
+    .equ SLOT_TP, 20 * XLEN
+    .equ SLOT_SP, 21 * XLEN
+    .equ MSTATUS_MPP, 0x1800
+    .equ CAUSE_USER_ECALL, 8
 
     .section .text.trap, "ax"
     .balign 4
     .global __trap_entry
 __trap_entry:
+    # mscratch holds the kernel stack in user mode and zero in the kernel.
+    csrrw sp, mscratch, sp
+    bnez sp, 1f
+    csrrw sp, mscratch, sp
     addi sp, sp, -TRAP_FRAME
+    SX t0, SLOT_T0(sp)
+    addi t0, sp, TRAP_FRAME
+    SX t0, SLOT_SP(sp)
+    SX gp, SLOT_GP(sp)
+    SX tp, SLOT_TP(sp)
+    j 2f
+1:
+    addi sp, sp, -TRAP_FRAME
+    SX t0, SLOT_T0(sp)
+    csrr t0, mscratch
+    SX t0, SLOT_SP(sp)
+    csrw mscratch, zero
+    SX gp, SLOT_GP(sp)
+    SX tp, SLOT_TP(sp)
+    .option push
+    .option norelax
+    la gp, __global_pointer$
+    .option pop
+2:
     SX ra, 0*XLEN(sp)
-    SX t0, 1*XLEN(sp)
     SX t1, 2*XLEN(sp)
     SX t2, 3*XLEN(sp)
     SX t3, 4*XLEN(sp)
@@ -100,30 +137,64 @@ __trap_entry:
     SX a7, 15*XLEN(sp)
     SX s0, 16*XLEN(sp)
     csrr t0, mepc
-    SX t0, 17*XLEN(sp)
+    SX t0, SLOT_MEPC(sp)
     csrr t0, mstatus
-    SX t0, 18*XLEN(sp)
+    SX t0, SLOT_MSTATUS(sp)
 
     mv s0, sp
     csrr a0, mcause
-    bltz a0, 1f
+    bltz a0, 5f
 
-    # A synchronous exception is always fatal.
+    li t1, MSTATUS_MPP
+    and t1, t0, t1
+    beqz t1, 3f
+
+    # A synchronous exception in the kernel is always fatal.
     csrr a1, mepc
     la sp, __irq_stack_top
     call hermes_fatal
-1:
+3:
+    li t1, CAUSE_USER_ECALL
+    beq a0, t1, 4f
+    csrr a1, mtval
+    call hermes_user_fault
+    # It doesn't return here: this thread never runs again.
+    unimp
+4:
+    # A system call runs like any kernel code, preemptible on the thread's kernel stack.
+    LX t0, SLOT_MEPC(sp)
+    addi t0, t0, 4
+    SX t0, SLOT_MEPC(sp)
+    csrsi mstatus, 8
+    LX a0, SLOT_A7(sp)
+    LX a1, SLOT_A0(s0)
+    LX a2, SLOT_A1(s0)
+    LX a3, SLOT_A2(s0)
+    LX a4, SLOT_A3(s0)
+    call hermes_syscall
+    SX a0, SLOT_A0(s0)
+    csrci mstatus, 8
+    j 6f
+5:
     la sp, __irq_stack_top
     slli a0, a0, 1
     srli a0, a0, 1
     call hermes_irq
     mv sp, s0
     call hermes_irq_exit
-
-    LX t0, 17*XLEN(sp)
+6:
+    LX t0, SLOT_MEPC(sp)
     csrw mepc, t0
-    LX t0, 18*XLEN(sp)
+    LX t0, SLOT_MSTATUS(sp)
     csrw mstatus, t0
+    li t1, MSTATUS_MPP
+    and t0, t0, t1
+    bnez t0, 7f
+    addi t0, sp, TRAP_FRAME
+    csrw mscratch, t0
+7:
+    LX gp, SLOT_GP(sp)
+    LX tp, SLOT_TP(sp)
     LX ra, 0*XLEN(sp)
     LX t0, 1*XLEN(sp)
     LX t1, 2*XLEN(sp)
@@ -141,7 +212,7 @@ __trap_entry:
     LX a6, 14*XLEN(sp)
     LX a7, 15*XLEN(sp)
     LX s0, 16*XLEN(sp)
-    addi sp, sp, TRAP_FRAME
+    LX sp, SLOT_SP(sp)
     mret
 
     # hermes_switch(from: *mut Context, to: *const Context)
@@ -249,6 +320,47 @@ unsafe impl Arch for Cpu {
             frame.add(1).write(arg);
         }
         Context { sp }
+    }
+
+    unsafe fn enter_user(pc: usize, arg: usize, user_sp: usize, kernel_sp: usize) -> ! {
+        // SAFETY: mret goes to `pc` in user mode with interrupts on, per mstatus below, and
+        // from there on traps use `kernel_sp`. Nothing of the kernel's stays in a register.
+        unsafe {
+            asm!(
+                "csrci mstatus, 8",
+                "csrw mepc, {pc}",
+                "csrw mscratch, {kernel_sp}",
+                "li t0, 0x1800",
+                "csrc mstatus, t0",
+                "li t0, 0x80",
+                "csrs mstatus, t0",
+                "mv sp, {user_sp}",
+                "li ra, 0", "li gp, 0", "li tp, 0",
+                "li t0, 0", "li t1, 0", "li t2, 0", "li t3, 0", "li t4, 0", "li t5, 0", "li t6, 0",
+                "li s0, 0", "li s1, 0", "li s2, 0", "li s3, 0", "li s4, 0", "li s5, 0",
+                "li s6, 0", "li s7, 0", "li s8, 0", "li s9, 0", "li s10, 0", "li s11, 0",
+                "li a1, 0", "li a2, 0", "li a3, 0", "li a4, 0", "li a5, 0", "li a6, 0", "li a7, 0",
+                "mret",
+                pc = in(reg) pc,
+                kernel_sp = in(reg) kernel_sp,
+                user_sp = in(reg) user_sp,
+                in("a0") arg,
+                options(noreturn),
+            )
+        }
+    }
+
+    /// Nothing to do: the trap path set `mscratch` on the way out of this thread's last trap.
+    fn set_kernel_stack(_kernel_sp: usize) {}
+
+    fn sync_icache(_start: usize, _size: usize) {
+        // SAFETY: only orders instruction fetches after earlier writes.
+        unsafe { asm!("fence.i") };
+    }
+
+    fn probe_privileged_operation() {
+        // SAFETY: only reads a register, or traps.
+        unsafe { asm!("csrr {}, mstatus", out(reg) _) };
     }
 
     fn reschedule() {

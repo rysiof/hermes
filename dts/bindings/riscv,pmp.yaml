@@ -1,0 +1,8 @@
+description: RISC-V physical memory protection
+compatible: "riscv,pmp"
+include: base.yaml
+properties:
+  regions:
+    type: int
+    required: true
+    description: Number of PMP entries.

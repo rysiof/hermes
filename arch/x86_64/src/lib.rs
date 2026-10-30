@@ -116,10 +116,23 @@ __idt_stubs:
     .set vector, vector + 1
     .endr
 
-    # On entry the stack holds the CPU's 5-word frame, the error code and the vector:
-    # 7 words. With the 9 pushed here that's 16 words, so the stack stays aligned to 16
-    # given the CPU aligned it before pushing its frame.
+    # On entry the stack holds the CPU's 5-word frame, the error code and the vector: 7 words.
+    # With the padding and the 10 registers pushed here that's 18, so the stack stays aligned
+    # to 16, given the CPU aligned it before pushing its frame. A trap from user mode arrived
+    # on the kernel stack in the TSS, and an IDT gate won't let user mode arrive any other way.
+    .equ SLOT_RBX, 0
+    .equ SLOT_R10, 16
+    .equ SLOT_RDI, 40
+    .equ SLOT_RSI, 48
+    .equ SLOT_RDX, 56
+    .equ SLOT_RAX, 72
+    .equ SLOT_VECTOR, 88
+    .equ SLOT_RIP, 104
+    .equ SLOT_CS, 112
+    .equ VECTOR_SYSCALL, 0x80
+    .equ VECTOR_PAGE_FAULT, 14
 __trap_common:
+    pushq $0
     pushq %rax
     pushq %rcx
     pushq %rdx
@@ -132,20 +145,48 @@ __trap_common:
     pushq %rbx
 
     movq %rsp, %rbx
-    movq 80(%rsp), %rdi
+    movq SLOT_VECTOR(%rsp), %rdi
     cmpq $32, %rdi
-    jae 1f
+    jae 3f
 
-    # A CPU exception is always fatal. Cause is the vector, address is the saved RIP.
-    movq 96(%rsp), %rsi
+    testb $3, SLOT_CS(%rsp)
+    jnz 1f
+
+    # A CPU exception in the kernel is always fatal. Cause is the vector, address the saved RIP.
+    movq SLOT_RIP(%rsp), %rsi
     leaq __irq_stack_top(%rip), %rsp
     call hermes_fatal
 1:
+    movq SLOT_RIP(%rsp), %rsi
+    cmpq $VECTOR_PAGE_FAULT, %rdi
+    jne 2f
+    movq %cr2, %rsi
+2:
+    call hermes_user_fault
+    # It doesn't return here: this thread never runs again.
+    ud2
+3:
+    cmpq $VECTOR_SYSCALL, %rdi
+    jne 4f
+
+    # A system call runs like any kernel code, preemptible on the thread's kernel stack.
+    sti
+    movq SLOT_RAX(%rsp), %rdi
+    movq %rdi, %rax
+    movq SLOT_RDI(%rsp), %rsi
+    movq SLOT_RSI(%rsp), %rdx
+    movq SLOT_RDX(%rsp), %rcx
+    movq SLOT_R10(%rsp), %r8
+    call hermes_syscall
+    cli
+    movq %rax, SLOT_RAX(%rsp)
+    jmp 5f
+4:
     leaq __irq_stack_top(%rip), %rsp
     call hermes_irq
     movq %rbx, %rsp
     call hermes_irq_exit
-
+5:
     popq %rbx
     popq %r11
     popq %r10
@@ -156,7 +197,7 @@ __trap_common:
     popq %rdx
     popq %rcx
     popq %rax
-    addq $16, %rsp
+    addq $24, %rsp
     iretq
 
     # hermes_switch(from: *mut Context, to: *const Context)
@@ -218,6 +259,57 @@ const VECTORS: usize = 256;
 const STUB_SIZE: usize = 16;
 const KERNEL_CS: u64 = 0x08;
 const INTERRUPT_GATE: u64 = 0x8e;
+/// An interrupt gate user mode may use as well, with `int`.
+const USER_INTERRUPT_GATE: u64 = 0xee;
+const VECTOR_SYSCALL: usize = 0x80;
+
+const USER_CS: u64 = 0x18 | 3;
+const USER_SS: u64 = 0x20 | 3;
+const TSS_SELECTOR: u16 = 0x28;
+/// Interrupts on, and no I/O privilege.
+const USER_FLAGS: u64 = 1 << 9 | 1 << 1;
+
+/// The CPU's task state segment: only the stack it loads on entering the kernel is used.
+#[repr(C, packed)]
+struct Tss {
+    reserved0: u32,
+    rsp0: u64,
+    rsp1_2: [u64; 2],
+    reserved1: u64,
+    ist: [u64; 7],
+    reserved2: u64,
+    reserved3: u16,
+    iomap_base: u16,
+}
+
+static mut TSS: Tss = Tss {
+    reserved0: 0,
+    rsp0: 0,
+    rsp1_2: [0; 2],
+    reserved1: 0,
+    ist: [0; 7],
+    reserved2: 0,
+    reserved3: 0,
+    iomap_base: size_of::<Tss>() as u16,
+};
+
+/// The boot flow's descriptors, the same again for user mode, and the TSS's, filled in by
+/// `init`. An I/O map base past the TSS's end means user mode gets no I/O ports.
+static mut GDT: [u64; 7] = [
+    0,
+    0x00af_9a00_0000_ffff,
+    0x00cf_9200_0000_ffff,
+    0x00af_fa00_0000_ffff,
+    0x00cf_f200_0000_ffff,
+    0,
+    0,
+];
+
+#[repr(C, packed)]
+struct GdtPointer {
+    limit: u16,
+    base: u64,
+}
 
 /// Saved by `hermes_switch`, followed by the address it returns to. The thread's first
 /// instruction therefore finds the stack aligned to 16, and `call` keeps it to the ABI.
@@ -255,11 +347,30 @@ unsafe impl Arch for Cpu {
     type IrqKey = u64;
 
     fn init() {
+        let tss = &raw const TSS as u64;
+        let gdt = &raw mut GDT;
+        let limit = size_of::<Tss>() as u64 - 1;
+        // SAFETY: interrupts are masked and no other code touches the table.
+        unsafe {
+            (*gdt)[5] = limit & 0xffff | (tss & 0xff_ffff) << 16 | 0x89 << 40 | (tss >> 24 & 0xff) << 56;
+            (*gdt)[6] = tss >> 32;
+        }
+        let pointer = GdtPointer {
+            limit: (size_of::<[u64; 7]>() - 1) as u16,
+            base: gdt as u64,
+        };
+        // SAFETY: the table above holds what the CPU's segment registers already refer to.
+        unsafe {
+            asm!("lgdt [{}]", in(reg) &raw const pointer, options(nostack));
+            asm!("ltr {:x}", in(reg) TSS_SELECTOR, options(nostack));
+        }
+
         let stubs = &raw const __idt_stubs as u64;
         let idt = &raw mut IDT;
         for vector in 0..VECTORS {
             let stub = stubs + (vector * STUB_SIZE) as u64;
-            let low = (stub & 0xffff) | KERNEL_CS << 16 | INTERRUPT_GATE << 40 | (stub >> 16 & 0xffff) << 48;
+            let gate = if vector == VECTOR_SYSCALL { USER_INTERRUPT_GATE } else { INTERRUPT_GATE };
+            let low = (stub & 0xffff) | KERNEL_CS << 16 | gate << 40 | (stub >> 16 & 0xffff) << 48;
             let high = stub >> 32;
             // SAFETY: interrupts are masked and no other code touches the table.
             unsafe { (*idt).0[vector] = [low, high] };
@@ -300,6 +411,47 @@ unsafe impl Arch for Cpu {
             frame.add(RETURN_SLOT).write(__thread_start as *const () as usize);
         }
         Context { sp }
+    }
+
+    unsafe fn enter_user(pc: usize, arg: usize, user_sp: usize, _kernel_sp: usize) -> ! {
+        // SAFETY: iretq goes to `pc` in ring 3 with interrupts on, and from there on traps use
+        // the stack in the TSS, set when this thread was switched to. Nothing of the kernel's
+        // stays in a register.
+        unsafe {
+            asm!(
+                "cli",
+                "push {ss}",
+                "push {user_sp}",
+                "push {flags}",
+                "push {cs}",
+                "push {pc}",
+                "xor eax, eax", "xor ebx, ebx", "xor ecx, ecx", "xor edx, edx",
+                "xor esi, esi", "xor ebp, ebp", "xor r8d, r8d", "xor r9d, r9d",
+                "xor r10d, r10d", "xor r11d, r11d", "xor r12d, r12d", "xor r13d, r13d",
+                "xor r14d, r14d", "xor r15d, r15d",
+                "iretq",
+                ss = const USER_SS,
+                cs = const USER_CS,
+                flags = const USER_FLAGS,
+                pc = in(reg) pc,
+                user_sp = in(reg) user_sp,
+                in("rdi") arg,
+                options(noreturn),
+            )
+        }
+    }
+
+    fn set_kernel_stack(kernel_sp: usize) {
+        // SAFETY: interrupts are masked, and the CPU only reads this on a trap from user mode.
+        unsafe { (&raw mut TSS).cast::<u8>().add(4).cast::<u64>().write_unaligned(kernel_sp as u64) };
+    }
+
+    /// Nothing to do: x86 keeps instruction fetches coherent by itself.
+    fn sync_icache(_start: usize, _size: usize) {}
+
+    fn probe_privileged_operation() {
+        // SAFETY: only changes the interrupt flag, or traps. It's put back at once.
+        unsafe { asm!("cli", "sti", options(nomem, nostack)) };
     }
 
     fn reschedule() {

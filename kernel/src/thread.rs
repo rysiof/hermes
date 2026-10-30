@@ -69,6 +69,29 @@ pub enum WaitError {
     TimedOut,
 }
 
+/// How a thread finished.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ThreadEnd {
+    /// It returned, or called exit, with this code.
+    Exited(usize),
+    /// User mode did something it may not.
+    Faulted { cause: usize, address: usize },
+    /// Another thread ended it.
+    Killed,
+}
+
+/// Where a user thread goes, and with what.
+#[cfg(CONFIG_USERSPACE)]
+#[derive(Clone, Copy)]
+pub(crate) struct UserEntry {
+    pub pc: usize,
+    pub arg: usize,
+    pub sp: usize,
+    pub domain: crate::domain::DomainId,
+    /// A stack that was added to the domain just for this thread, and leaves with it.
+    pub own_stack: Option<crate::domain::Region>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
     Free,
@@ -91,6 +114,11 @@ struct Slot {
     mutexes_held: u16,
     entry: Option<fn()>,
     stack_bottom: usize,
+    end: Option<ThreadEnd>,
+    #[cfg(CONFIG_USERSPACE)]
+    user: Option<UserEntry>,
+    #[cfg(CONFIG_USERSPACE)]
+    kernel_sp: usize,
 }
 
 impl Slot {
@@ -104,6 +132,11 @@ impl Slot {
             mutexes_held: 0,
             entry: None,
             stack_bottom: 0,
+            end: None,
+            #[cfg(CONFIG_USERSPACE)]
+            user: None,
+            #[cfg(CONFIG_USERSPACE)]
+            kernel_sp: 0,
         }
     }
 }
@@ -383,6 +416,11 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
     let from = k.current.map_or(BOOT_CONTEXT, |id| id.index());
     k.current = Some(next);
     k.sched.on_switch(next);
+    #[cfg(CONFIG_USERSPACE)]
+    if let Some(user) = k.slots[next.index()].user {
+        Cpu::set_kernel_stack(k.slots[next.index()].kernel_sp);
+        crate::domain::activate(&mut guard.token, user.domain);
+    }
     // SAFETY: the port passes a valid out-pointer.
     unsafe { *out = [context_of(from), context_of(next.index())] };
     true
@@ -414,23 +452,99 @@ pub(crate) fn reschedule_unless_isr() {
 #[unsafe(no_mangle)]
 extern "C" fn hermes_thread_main(arg: usize) -> ! {
     let id = ThreadId(arg as u16);
-    let entry = {
+    let slot = {
         let mut guard = KernelGuard::lock();
-        kernel(&mut guard).slots[id.index()].entry
+        kernel(&mut guard).slots[id.index()]
     };
-    entry.expect("thread has no entry point")();
-    exit_current();
+    #[cfg(CONFIG_USERSPACE)]
+    if let Some(user) = slot.user {
+        // SAFETY: the switch to this thread activated its domain.
+        unsafe { Cpu::enter_user(user.pc, user.arg, user.sp, slot.kernel_sp) };
+    }
+    slot.entry.expect("thread has no entry point")();
+    exit_with_code(0);
 }
 
-fn exit_current() -> ! {
-    let mut guard = KernelGuard::lock();
-    let k = kernel(&mut guard);
-    let id = k.current();
-    k.sched.remove(id);
-    k.slots[id.index()].state = State::Exited;
-    k.timeouts.cancel(Kernel::timeout_id(id));
+/// Ends the current thread, with `code` as what it leaves behind.
+pub(crate) fn exit_with_code(code: usize) -> ! {
+    end_current(ThreadEnd::Exited(code));
+    let _guard = KernelGuard::lock();
     Cpu::reschedule();
     unreachable!("exited thread was rescheduled");
+}
+
+/// Marks the current thread finished. It keeps running until the next reschedule, which the
+/// caller has to do, with interrupts masked and no more use of this thread's user state.
+pub(crate) fn end_current(end: ThreadEnd) {
+    let mut guard = KernelGuard::lock();
+    let id = kernel(&mut guard).current();
+    finish(&mut guard, id, end);
+}
+
+fn finish(guard: &mut KernelGuard, id: ThreadId, end: ThreadEnd) {
+    let k = kernel(guard);
+    let slot = &mut k.slots[id.index()];
+    let was_ready = slot.state == State::Ready;
+    slot.state = State::Exited;
+    slot.end = Some(end);
+    if was_ready {
+        k.sched.remove(id);
+    }
+    k.timeouts.cancel(Kernel::timeout_id(id));
+    #[cfg(CONFIG_USERSPACE)]
+    if let Some(user) = k.slots[id.index()].user {
+        crate::domain::thread_ended(&mut guard.token, user.domain, user.own_stack);
+    }
+}
+
+/// Ends another thread, wherever it is. It must not be holding a mutex, and any kernel call
+/// it was making just stops, so this is only for threads that are in user mode or blocked
+/// waiting for something that will never need them again.
+#[cfg(CONFIG_USERSPACE)]
+pub(crate) fn kill(id: ThreadId) {
+    let mut guard = KernelGuard::lock();
+    let k = kernel(&mut guard);
+    assert!(k.current != Some(id), "a thread can't kill itself");
+    let slot = &mut k.slots[id.index()];
+    match slot.state {
+        State::Free | State::Exited => return,
+        State::Blocked => {
+            if let Some(WaitOn(list)) = slot.wait_on.take() {
+                // SAFETY: as in `expire_thread`.
+                let list = unsafe { &mut *list.cast_mut() };
+                list.0.remove(&mut k.wait_links, id);
+            }
+        }
+        State::Ready => {}
+    }
+    finish(&mut guard, id, ThreadEnd::Killed);
+}
+
+/// How the thread finished, if it has.
+#[cfg(CONFIG_USERSPACE)]
+pub(crate) fn end_of(id: ThreadId) -> Option<ThreadEnd> {
+    let mut guard = KernelGuard::lock();
+    let slot = &kernel(&mut guard).slots[id.index()];
+    if slot.state == State::Exited { slot.end } else { None }
+}
+
+/// Gives a finished thread's slot back, after which its stacks can go as well.
+#[cfg(CONFIG_USERSPACE)]
+pub(crate) fn reap(id: ThreadId) {
+    let mut guard = KernelGuard::lock();
+    let k = kernel(&mut guard);
+    assert!(k.current != Some(id), "a thread can't free its own stack");
+    let slot = &mut k.slots[id.index()];
+    assert!(slot.state == State::Exited, "reaping a live thread");
+    *slot = Slot::new();
+}
+
+/// The domain the current thread runs in, if it's a user thread.
+#[cfg(CONFIG_USERSPACE)]
+pub(crate) fn current_domain(guard: &mut KernelGuard) -> Option<crate::domain::DomainId> {
+    let k = kernel(guard);
+    let id = k.current();
+    k.slots[id.index()].user.map(|u| u.domain)
 }
 
 /// Stack storage for one thread. Declare it in a static.
@@ -464,6 +578,15 @@ pub struct Thread {
     stack: fn() -> (*mut u8, usize),
     priority: Priority,
     id: AtomicU16,
+    #[cfg(CONFIG_USERSPACE)]
+    user: Option<UserSpec>,
+}
+
+/// What makes a statically declared thread a user thread.
+#[cfg(CONFIG_USERSPACE)]
+struct UserSpec {
+    stack: fn() -> (*mut u8, usize),
+    domain: &'static crate::domain::MemDomain,
 }
 
 impl Thread {
@@ -473,7 +596,42 @@ impl Thread {
             stack,
             priority,
             id: AtomicU16::new(NO_THREAD),
+            #[cfg(CONFIG_USERSPACE)]
+            user: None,
         }
+    }
+
+    /// A thread that runs `entry` in user mode, in `domain`. `kernel_stack` is for its
+    /// system calls and interrupts, and `user_stack` the one it runs on, whole pages.
+    #[cfg(CONFIG_USERSPACE)]
+    pub const fn new_user(
+        entry: fn(),
+        kernel_stack: fn() -> (*mut u8, usize),
+        user_stack: fn() -> (*mut u8, usize),
+        domain: &'static crate::domain::MemDomain,
+        priority: Priority,
+    ) -> Self {
+        Self {
+            entry,
+            stack: kernel_stack,
+            priority,
+            id: AtomicU16::new(NO_THREAD),
+            user: Some(UserSpec {
+                stack: user_stack,
+                domain,
+            }),
+        }
+    }
+
+    /// How the thread finished, once it has.
+    pub fn end(&'static self) -> Option<ThreadEnd> {
+        let id = self.id.load(Ordering::Relaxed);
+        if id == NO_THREAD {
+            return None;
+        }
+        let mut guard = KernelGuard::lock();
+        let slot = &kernel(&mut guard).slots[id as usize];
+        if slot.state == State::Exited { slot.end } else { None }
     }
 
     /// Makes the thread runnable. A thread that has exited can be started again.
@@ -484,6 +642,20 @@ impl Thread {
     /// As [`Thread::start`], with a deadline for earliest-deadline-first scheduling.
     pub fn start_with_deadline(&'static self, deadline: Option<Instant>) {
         let (stack, size) = (self.stack)();
+        #[cfg(CONFIG_USERSPACE)]
+        let user = self.user.as_ref().map(|spec| {
+            let (user_stack, user_size) = (spec.stack)();
+            let domain = spec.domain.id();
+            let region = crate::domain::Region::new(user_stack as usize, user_size, crate::domain::Access::ReadWrite);
+            crate::domain::add_region(domain, region).expect("can't give a user thread its stack");
+            UserEntry {
+                pc: crate::thread::user_trampoline as *const () as usize,
+                arg: self.entry as *const () as usize,
+                sp: (user_stack as usize + user_size) & !15,
+                domain,
+                own_stack: Some(region),
+            }
+        });
         let mut guard = KernelGuard::lock();
         let k = kernel(&mut guard);
         let existing = self.id.load(Ordering::Relaxed);
@@ -495,6 +667,10 @@ impl Thread {
         assert!(self.priority < IDLE_PRIORITY || self.is_idle(), "priority out of range");
         let id = spawn(k, self.entry, stack, size, self.priority, deadline);
         self.id.store(id.0, Ordering::Relaxed);
+        #[cfg(CONFIG_USERSPACE)]
+        if let Some(user) = user {
+            set_user_entry(&mut guard, id, user);
+        }
         reschedule_unless_isr();
     }
 
@@ -535,8 +711,15 @@ fn spawn(
         stack.cast::<usize>().write_volatile(STACK_CANARY)
     };
     let slot = &mut k.slots[id.index()];
+    slot.end = None;
     slot.entry = Some(entry);
     slot.stack_bottom = stack as usize;
+    #[cfg(CONFIG_USERSPACE)]
+    {
+        slot.user = None;
+        // SAFETY: stays one past the end of the stack, and is only used as an address.
+        slot.kernel_sp = unsafe { stack.add(size) } as usize & !15;
+    }
     slot.base_priority = priority;
     slot.params = ThreadParams { priority, deadline };
     slot.mutexes_held = 0;
@@ -544,6 +727,43 @@ fn spawn(
     unsafe { *context_of(id.index()) = Cpu::init_context(stack.add(size), id.index()) };
     k.make_ready(id);
     id
+}
+
+/// Makes a thread just spawned go to user mode. It hasn't had the chance to run yet: that
+/// takes a reschedule, which the caller still has to do.
+#[cfg(CONFIG_USERSPACE)]
+fn set_user_entry(guard: &mut KernelGuard, id: ThreadId, user: UserEntry) {
+    kernel(guard).slots[id.index()].user = Some(user);
+    crate::domain::thread_started(&mut guard.token, user.domain);
+}
+
+/// How a user thread built into the image gets going, and stopped. Runs in user mode.
+#[cfg(CONFIG_USERSPACE)]
+extern "C" fn user_trampoline(entry: usize) -> ! {
+    // SAFETY: `Thread::start` put a `fn()` here.
+    let entry: fn() = unsafe { core::mem::transmute(entry) };
+    entry();
+    crate::user::exit(0)
+}
+
+/// Starts a thread in user mode at `pc`, on a stack in `domain`, and on `kernel_stack`.
+#[cfg(CONFIG_USERSPACE)]
+pub(crate) fn spawn_user(
+    user: UserEntry,
+    kernel_stack: (*mut u8, usize),
+    priority: Priority,
+) -> ThreadId {
+    let mut guard = KernelGuard::lock();
+    let k = kernel(&mut guard);
+    let id = spawn(k, unreachable_entry, kernel_stack.0, kernel_stack.1, priority, None);
+    set_user_entry(&mut guard, id, user);
+    reschedule_unless_isr();
+    id
+}
+
+#[cfg(CONFIG_USERSPACE)]
+fn unreachable_entry() {
+    unreachable!("a user thread ran its kernel entry");
 }
 
 /// Declares a static thread: `thread!(NAME, stack = 2048, priority = 5, entry);`
@@ -556,6 +776,27 @@ macro_rules! thread {
                 STACK.region()
             }
             $crate::thread::Thread::new($entry, region, $priority)
+        };
+    };
+}
+
+/// Declares a static thread that runs in user mode, in a [`crate::domain::MemDomain`]:
+/// `user_thread!(NAME, stack = 4096, domain = &DOMAIN, priority = 5, entry);`
+#[cfg(CONFIG_USERSPACE)]
+#[macro_export]
+macro_rules! user_thread {
+    ($name:ident, stack = $stack:expr, domain = $domain:expr, priority = $priority:expr, $entry:path) => {
+        static $name: $crate::thread::Thread = {
+            static KERNEL_STACK: $crate::thread::Stack<{ hermes_config::USER_KERNEL_STACK_SIZE as usize }> =
+                $crate::thread::Stack::new();
+            static USER_STACK: $crate::domain::UserStack<{ $stack }> = $crate::domain::UserStack::new();
+            fn kernel_region() -> (*mut u8, usize) {
+                KERNEL_STACK.region()
+            }
+            fn user_region() -> (*mut u8, usize) {
+                USER_STACK.region()
+            }
+            $crate::thread::Thread::new_user($entry, kernel_region, user_region, $domain, $priority)
         };
     };
 }

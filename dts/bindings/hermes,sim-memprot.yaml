@@ -1,0 +1,3 @@
+description: The simulator's memory protection, which enforces nothing
+compatible: "hermes,sim-memprot"
+include: base.yaml

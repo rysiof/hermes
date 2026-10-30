@@ -7,6 +7,7 @@
 
     chosen {
         hermes,sram = &ram0;
+        hermes,memprot = &mmu;
         hermes,console = &uart0;
         hermes,intc = &gic;
         hermes,timer = &gtimer;
@@ -15,6 +16,10 @@
     ram0: memory@40000000 {
         compatible = "mmio-sram";
         reg = <0x40000000 0x4000000>;
+    };
+
+    mmu: memprot {
+        compatible = "arm,armv8-vmsa";
     };
 
     soc {

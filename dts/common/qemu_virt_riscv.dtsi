@@ -7,6 +7,7 @@
 
     chosen {
         hermes,sram = &ram0;
+        hermes,memprot = &pmp;
         hermes,console = &uart0;
         hermes,intc = &plic;
         hermes,timer = &clint;
@@ -15,6 +16,11 @@
     ram0: memory@80000000 {
         compatible = "mmio-sram";
         reg = <0x80000000 0x4000000>;
+    };
+
+    pmp: memprot {
+        compatible = "riscv,pmp";
+        regions = <16>;
     };
 
     soc {

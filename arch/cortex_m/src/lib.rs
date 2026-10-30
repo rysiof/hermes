@@ -27,7 +27,7 @@ __vectors:
     .word 0
     .word 0
     .word 0
-    .word __fault_entry         // SVCall
+    .word __svc_entry           // SVCall
     .word __fault_entry         // DebugMonitor
     .word 0
     .word __pendsv_entry        // PendSV
@@ -68,6 +68,27 @@ _start:
 
     .thumb_func
 __fault_entry:
+    // In user mode only if returning to thread mode, on PSP, unprivileged.
+    and r0, lr, #0xc
+    cmp r0, #0xc
+    bne 7f
+    mrs r0, control
+    tst r0, #1
+    beq 7f
+
+    // The thread ends here. Its stack may be the very thing at fault, so stay off it, and
+    // don't believe what the hardware stacked. Clear the sticky fault status for the next one.
+    ldr r0, =0xe000ed28
+    ldr r1, [r0]
+    str r1, [r0]
+    ldr r1, [r0, #12]           // MMFAR
+    mrs r0, ipsr
+    push {{r4, lr}}
+    bl hermes_user_fault
+    // The switch is pended, and happens as this exception ends.
+    pop {{r4, lr}}
+    bx lr
+7:
     // Report the faulting PC, from whichever stack the hardware pushed its frame on.
     tst lr, #4
     ite eq
@@ -76,6 +97,71 @@ __fault_entry:
     ldr r1, [r1, #24]
     mrs r0, ipsr
     bl hermes_fatal
+
+    // System calls. The handler itself does as little as it can: a call may block, so it
+    // needs to run as a thread. `svc #0` from user mode makes up an exception frame on the
+    // thread's kernel stack, and "returns" privileged to __svc_thread there, which ends with
+    // `svc #1` to come back. User mode's own registers stay in the frame on its stack, or,
+    // for those that are callee-saved, are kept by everything between here and there.
+    .thumb_func
+__svc_entry:
+    mrs r0, psp
+    ldr r1, [r0, #24]
+    ldrb r1, [r1, #-2]
+    mrs r2, control
+    cbnz r1, 8f
+
+    tst r2, #1
+    beq __fault_entry
+    ldr r1, =HERMES_KERNEL_SP
+    ldr r1, [r1]
+    sub r1, r1, #32
+    str r0, [r1, #0]
+    movs r3, #0
+    str r3, [r1, #4]
+    str r3, [r1, #8]
+    str r3, [r1, #12]
+    str r3, [r1, #16]
+    mov r3, #-1
+    str r3, [r1, #20]
+    ldr r3, =__svc_thread
+    bic r3, r3, #1
+    str r3, [r1, #24]
+    mov r3, #0x01000000
+    str r3, [r1, #28]
+    msr psp, r1
+    bic r2, r2, #1
+    msr control, r2
+    isb
+    bx lr
+8:
+    // Only the kernel may come back this way.
+    tst r2, #1
+    bne __fault_entry
+    ldr r1, [r0, #4]
+    ldr r3, [r0, #0]
+    str r3, [r1, #0]
+    msr psp, r1
+    orr r2, r2, #1
+    msr control, r2
+    isb
+    bx lr
+
+    // Arrives in thread mode, privileged, with r0 pointing at user mode's exception frame.
+    .thumb_func
+__svc_thread:
+    push {{r0, r1}}
+    sub sp, sp, #8
+    ldr r1, [r0, #12]
+    str r1, [sp, #0]
+    ldr r1, [r0, #0]
+    ldr r2, [r0, #4]
+    ldr r3, [r0, #8]
+    ldr r0, [r0, #16]
+    bl hermes_syscall
+    add sp, sp, #8
+    pop {{r1, r2}}
+    svc #1
 
     // The hardware already saved r0-r3, r12, lr, pc and xPSR, and interrupts run on
     // MSP, so the handler needs only exc_return kept across its calls.
@@ -87,11 +173,17 @@ __irq_entry:
     bl hermes_irq_exit
     pop {{r4, pc}}
 
+    // Saves PSP, CONTROL and r4-r11. A thread's own stack holds them if it's privileged, but
+    // a user thread's is the last place to keep CONTROL: another thread of its domain could
+    // turn it into privileged, so those go at the top of its kernel stack, which is otherwise
+    // empty while it's in user mode. That also keeps this write off a user-chosen address.
     .thumb_func
 __pendsv_entry:
     cpsid i
-    // Two words for hermes_pick_switch's out-parameter, plus lr and a word to keep the
-    // stack aligned. r4-r11 pass through the call untouched, as callee-saved.
+    // Taken now, as the thread picked next may have its own. Two words follow for
+    // hermes_pick_switch's out-parameter, which with lr keep the stack aligned.
+    ldr r0, =HERMES_KERNEL_SP
+    ldr r0, [r0]
     push {{r0, lr}}
     sub sp, sp, #8
     mov r0, sp
@@ -100,12 +192,18 @@ __pendsv_entry:
 
     ldr r2, [sp, #0]
     ldr r3, [sp, #4]
+    ldr r12, [sp, #8]
     mrs r0, psp
-    stmdb r0!, {{r4-r11}}
-    str r0, [r2]
+    mrs r1, control
+    tst r1, #1
+    it eq
+    moveq r12, r0
+    stmdb r12!, {{r0, r1, r4-r11}}
+    str r12, [r2]
     ldr r0, [r3]
-    ldmia r0!, {{r4-r11}}
-    msr psp, r0
+    ldmia r0!, {{r1, r2, r4-r11}}
+    msr psp, r1
+    msr control, r2
     // PendSV has the lowest priority, so nothing else is on MSP. Resetting it moves
     // handlers from the boot stack to the interrupt stack on the first switch.
     ldr r0, =__irq_stack_top
@@ -143,7 +241,16 @@ const SEMIHOSTING_SYS_EXIT: u32 = 0x18;
 const ADP_STOPPED_APPLICATION_EXIT: u32 = 0x20026;
 const ADP_STOPPED_RUN_TIME_ERROR: u32 = 0x20023;
 
-const R4_TO_R11: usize = 8;
+/// The stack the next system call or user mode trap runs on. Read by the assembly above.
+#[unsafe(no_mangle)]
+static mut HERMES_KERNEL_SP: usize = 0;
+
+const SHCSR: *mut u32 = 0xe000_ed24 as *mut u32;
+const SHCSR_ENABLE_FAULTS: u32 = (1 << 16) | (1 << 17) | (1 << 18);
+
+/// PSP, CONTROL and r4-r11.
+const SWITCH_WORDS: usize = 10;
+const SWITCH_PSP: usize = 0;
 const R0: usize = 0;
 const LR: usize = 5;
 const PC: usize = 6;
@@ -171,6 +278,8 @@ unsafe impl Arch for Cpu {
         unsafe {
             VTOR.write_volatile(&raw const __vectors as u32);
             SHPR3.write_volatile(SHPR3.read_volatile() | PENDSV_LOWEST_PRIORITY);
+            // Faults from user mode are separate from HardFault, and so can be survived.
+            SHCSR.write_volatile(SHCSR.read_volatile() | SHCSR_ENABLE_FAULTS);
         }
     }
 
@@ -193,12 +302,13 @@ unsafe impl Arch for Cpu {
     }
 
     fn init_context(stack_top: *mut u8, arg: usize) -> Context {
-        let sp = (stack_top as usize & !7) - (R4_TO_R11 + HARDWARE_FRAME) * size_of::<usize>();
+        let sp = (stack_top as usize & !7) - (SWITCH_WORDS + HARDWARE_FRAME) * size_of::<usize>();
         let frame = sp as *mut usize;
         // SAFETY: the caller owns the stack, and the frame fits below its top.
         unsafe {
-            frame.write_bytes(0, R4_TO_R11 + HARDWARE_FRAME);
-            let hardware = frame.add(R4_TO_R11);
+            frame.write_bytes(0, SWITCH_WORDS + HARDWARE_FRAME);
+            let hardware = frame.add(SWITCH_WORDS);
+            frame.add(SWITCH_PSP).write(hardware as usize);
             hardware.add(R0).write(arg);
             hardware.add(LR).write(usize::MAX);
             // The saved PC is an address, without the Thumb bit a function pointer has.
@@ -206,6 +316,54 @@ unsafe impl Arch for Cpu {
             hardware.add(XPSR).write(XPSR_THUMB);
         }
         Context { sp }
+    }
+
+    unsafe fn enter_user(pc: usize, arg: usize, user_sp: usize, _kernel_sp: usize) -> ! {
+        // SAFETY: this thread already runs on PSP, in thread mode. Changing the stack and then
+        // dropping privilege leaves nothing for an interrupt in between to get wrong, and from
+        // then on it can't come back except through an exception. Nothing of the kernel's stays
+        // in a register. `pc` is a function pointer, so has the Thumb bit `bx` wants.
+        unsafe {
+            asm!(
+                "mov sp, {user_sp}",
+                "movs r3, #3",
+                "msr control, r3",
+                "isb",
+                "movs r3, #0",
+                "mov r2, r3",
+                "mov r4, r3",
+                "mov r5, r3",
+                "mov r6, r3",
+                "mov r7, r3",
+                "mov r8, r3",
+                "mov r9, r3",
+                "mov r10, r3",
+                "mov r11, r3",
+                "mov r12, r3",
+                "mov lr, r3",
+                "bx r1",
+                user_sp = in(reg) user_sp,
+                in("r0") arg,
+                in("r1") pc,
+                options(noreturn),
+            )
+        }
+    }
+
+    fn set_kernel_stack(kernel_sp: usize) {
+        // SAFETY: interrupts are masked, and handlers only read this.
+        unsafe { HERMES_KERNEL_SP = kernel_sp };
+    }
+
+    fn sync_icache(_start: usize, _size: usize) {
+        // SAFETY: only makes later instructions see earlier writes. This CPU has no caches.
+        unsafe { asm!("dsb", "isb", options(nostack)) };
+    }
+
+    fn probe_privileged_operation() {
+        const SCB_CPUID: *const u32 = 0xe000_ed00 as *const u32;
+        // SAFETY: only reads a register, or traps.
+        let _ = unsafe { SCB_CPUID.read_volatile() };
     }
 
     fn reschedule() {

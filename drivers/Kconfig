@@ -60,4 +60,37 @@ config SIM_DEVICES
 	default y
 	depends on DT_HAS_HERMES_SIM_INTC_ENABLED
 
+config MEMPROT_PMP
+	bool "RISC-V PMP"
+	default y
+	depends on DT_HAS_RISCV_PMP_ENABLED
+
+config MEMPROT_ARMV7M_MPU
+	bool "ARMv7-M MPU"
+	default y
+	depends on DT_HAS_ARM_ARMV7M_MPU_ENABLED
+
+config MEMPROT_ARM64_MMU
+	bool "ARMv8-A MMU"
+	default y
+	depends on DT_HAS_ARM_ARMV8_VMSA_ENABLED
+
+config MEMPROT_X86_64_PAGING
+	bool "x86_64 paging"
+	default y
+	depends on DT_HAS_INTEL_X86_64_PAGING_ENABLED
+
+config MEMPROT_SIM
+	bool "Simulator memory protection, which enforces nothing"
+	default y
+	depends on DT_HAS_HERMES_SIM_MEMPROT_ENABLED
+
+config MMU_TABLE_POOL
+	int "Page tables available, each one page"
+	default 128
+	depends on MEMPROT_ARM64_MMU || MEMPROT_X86_64_PAGING
+	help
+	  Set aside at build time. The kernel's own map takes about 8, and each
+	  domain about 6, plus one for each 2 MiB of memory it reaches.
+
 endmenu

@@ -282,6 +282,29 @@ unsafe impl Arch for Cpu {
         Context { sp }
     }
 
+    /// There's no user mode to enter: this only moves to the thread's other stack.
+    unsafe fn enter_user(pc: usize, arg: usize, user_sp: usize, _kernel_sp: usize) -> ! {
+        // SAFETY: `pc` is a function following the C ABI, which never returns, and the stack
+        // is aligned as the ABI requires at a call.
+        unsafe {
+            asm!(
+                "mov rsp, {user_sp}",
+                "call {pc}",
+                "ud2",
+                pc = in(reg) pc,
+                user_sp = in(reg) user_sp,
+                in("rdi") arg,
+                options(noreturn),
+            )
+        }
+    }
+
+    fn set_kernel_stack(_kernel_sp: usize) {}
+
+    fn sync_icache(_start: usize, _size: usize) {}
+
+    fn probe_privileged_operation() {}
+
     fn reschedule() {
         let mut pair = [core::ptr::null_mut(); 2];
         // SAFETY: interrupts are masked per this method's contract, and the kernel

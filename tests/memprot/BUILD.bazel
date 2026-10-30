@@ -1,0 +1,17 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "MMU_BOARDS")
+
+# Where there's an MMU the kernel is held to its own rules too. Each image here breaks one
+# on purpose, which ends it, and passes only if it was stopped by a CPU exception.
+[hermes_test(
+    name = name,
+    srcs = [name + ".rs"],
+    boards = MMU_BOARDS,
+    expect_problem = "failed: breaks_the_rule",
+    expect_output = "fatal CPU exception",
+) for name in [
+    "writes_kernel_code",
+    "writes_kernel_rodata",
+    "runs_kernel_data",
+    "follows_null_pointer",
+]]

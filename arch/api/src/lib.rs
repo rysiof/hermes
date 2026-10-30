@@ -9,6 +9,9 @@
 //!   the switch happens, not earlier. An interrupt may arrive between a thread
 //!   deciding to reschedule and the switch taking place (on Cortex-M it always
 //!   can), so a from/to pair chosen in advance could be stale.
+//! - Its trap path runs [`hermes_syscall`] for a system call from user mode, on the
+//!   thread's kernel stack with interrupts enabled, and [`hermes_user_fault`] for any
+//!   other exception taken from user mode.
 #![no_std]
 
 /// Result reported to whatever is hosting the image (QEMU, the simulator).
@@ -44,6 +47,51 @@ unsafe extern "C" {
     pub fn hermes_thread_main(arg: usize) -> !;
     /// An unrecoverable CPU exception.
     pub fn hermes_fatal(cause: usize, address: usize) -> !;
+    /// A system call from user mode. Returns the value to hand back.
+    pub fn hermes_syscall(number: usize, a0: usize, a1: usize, a2: usize, a3: usize) -> usize;
+    /// A CPU exception caused by user mode, reported with interrupts masked. The thread
+    /// is finished. Doesn't return on ports that switch here; on those that defer the
+    /// switch (see [`Arch::reschedule`]) it returns to the port, which must then let the
+    /// switch happen without touching the thread's user state again.
+    pub fn hermes_user_fault(cause: usize, address: usize);
+}
+
+/// Makes a system call. Unlike everything else here this runs in user mode, so it can
+/// only be an instruction that traps, and needs nothing from the kernel to link.
+///
+/// # Safety
+/// The kernel checks every argument, so what the call does depends only on its number and
+/// arguments, but a call such as "exit" doesn't return, and the compiler isn't told that.
+#[inline(always)]
+pub unsafe fn syscall(number: usize, a0: usize, a1: usize, a2: usize, a3: usize) -> usize {
+    let result: usize;
+    #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
+    // SAFETY: traps to the kernel, which preserves every register but the result.
+    unsafe {
+        core::arch::asm!("ecall", inlateout("a0") a0 => result, in("a1") a1, in("a2") a2, in("a3") a3, in("a7") number)
+    };
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: as above.
+    unsafe {
+        core::arch::asm!("svc #0", inlateout("x0") a0 => result, in("x1") a1, in("x2") a2, in("x3") a3, in("x8") number)
+    };
+    #[cfg(target_arch = "arm")]
+    // SAFETY: as above. r12 is one of the registers hardware saves on the user stack.
+    unsafe {
+        core::arch::asm!("svc #0", inlateout("r0") a0 => result, in("r1") a1, in("r2") a2, in("r3") a3, in("r12") number)
+    };
+    #[cfg(all(target_arch = "x86_64", target_os = "none"))]
+    // SAFETY: as above.
+    unsafe {
+        core::arch::asm!("int 0x80", inlateout("rax") number => result, in("rdi") a0, in("rsi") a1, in("rdx") a2, in("r10") a3)
+    };
+    // The simulator has no user mode to trap out of. Modules find this through the loader.
+    #[cfg(all(target_arch = "x86_64", not(target_os = "none")))]
+    // SAFETY: an ordinary call, with the arguments it expects.
+    unsafe {
+        result = hermes_syscall(number, a0, a1, a2, a3)
+    };
+    result
 }
 
 /// One port of the kernel to a CPU architecture.
@@ -73,6 +121,21 @@ pub unsafe trait Arch {
     /// context the switch may be deferred until the interrupt unwinds.
     fn reschedule();
 
+    /// Leaves the kernel for good, at `pc` in user mode with `arg` as its first argument and
+    /// `user_sp` as its stack. Traps from there run on the stack ending at `kernel_sp`.
+    /// Called on that same stack, by a new thread.
+    ///
+    /// # Safety
+    /// The memory protection for this thread must already be active.
+    unsafe fn enter_user(pc: usize, arg: usize, user_sp: usize, kernel_sp: usize) -> !;
+
+    /// With interrupts masked: the thread about to run is a user thread, whose traps run
+    /// on the stack ending at `kernel_sp`.
+    fn set_kernel_stack(kernel_sp: usize);
+
+    /// Makes instructions just written to memory executable.
+    fn sync_icache(start: usize, size: usize);
+
     /// With interrupts masked: waits until an interrupt is pending or has been
     /// serviced. Must not lose one that arrived just before the call. Returns with
     /// interrupts masked.
@@ -93,6 +156,9 @@ pub unsafe trait Arch {
     /// Run during interrupts, this makes a trap path that forgets one fail reliably,
     /// rather than only if the compiler happened to use that register in a handler.
     fn probe_clobber_caller_saved();
+
+    /// Conformance probe: does something only the kernel may do. In user mode, this traps.
+    fn probe_privileged_operation();
 
     /// Conformance probe: fills every callee-saved register, calls `f`, and reports
     /// whether they survived the call, which is expected to switch threads.

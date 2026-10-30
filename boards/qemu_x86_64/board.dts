@@ -7,6 +7,7 @@
 
     chosen {
         hermes,sram = &ram0;
+        hermes,memprot = &paging;
         hermes,console = &uart0;
         hermes,intc = &lapic;
         hermes,timer = &lapic;
@@ -16,6 +17,10 @@
     ram0: memory@100000 {
         compatible = "mmio-sram";
         reg = <0x100000 0x3e00000>;
+    };
+
+    paging: memprot {
+        compatible = "intel,x86-64-paging";
     };
 
     soc {

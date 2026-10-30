@@ -80,7 +80,11 @@ __vectors:
     b __fatal_entry             // FIQ
     .balign 0x80
     b __fatal_entry             // SError
-    .rept 8
+    .balign 0x80
+    b __user_sync_entry         // sync, lower EL, AArch64
+    .balign 0x80
+    b __irq_entry               // IRQ, lower EL, AArch64
+    .rept 6
     .balign 0x80
     b __fatal_entry
     .endr
@@ -92,10 +96,16 @@ __fatal_entry:
     mov sp, x2
     bl hermes_fatal
 
-    // Saved on the interrupted stack: all of x0-x30, since x19 is used to remember
-    // that stack, and the exception return state.
+    // Saved on the interrupted stack: x0-x18 and x29-x30 as a handler may clobber them, x19
+    // to remember that stack, the exception return state, and the user stack pointer. The
+    // exception took us to SP_EL1, which user mode can't change, and which on the way back
+    // to user mode is left at the top of the thread's kernel stack.
     .equ TRAP_FRAME, 34 * 8
-__irq_entry:
+    .equ SLOT_X8, 64
+    .equ SLOT_SP_EL0, 192
+    .equ EC_SVC64, 0x15
+
+    .macro SAVE_FRAME
     sub sp, sp, #TRAP_FRAME
     stp x0, x1, [sp, #0]
     stp x2, x3, [sp, #16]
@@ -111,7 +121,12 @@ __irq_entry:
     mrs x0, elr_el1
     mrs x1, spsr_el1
     stp x0, x1, [sp, #176]
+    mrs x0, sp_el0
+    str x0, [sp, #SLOT_SP_EL0]
+    .endm
 
+__irq_entry:
+    SAVE_FRAME
     mov x19, sp
     ldr x0, =__irq_stack_top
     mov sp, x0
@@ -119,7 +134,31 @@ __irq_entry:
     bl hermes_irq
     mov sp, x19
     bl hermes_irq_exit
+    b __trap_return
 
+__user_sync_entry:
+    SAVE_FRAME
+    mrs x0, esr_el1
+    lsr x1, x0, #26
+    cmp x1, #EC_SVC64
+    b.eq 1f
+    mrs x1, far_el1
+    bl hermes_user_fault
+    // It doesn't return here: this thread never runs again.
+    brk #0
+1:
+    // A system call runs like any kernel code, preemptible on the thread's kernel stack.
+    msr daifclr, #2
+    ldr x0, [sp, #SLOT_X8]
+    ldp x1, x2, [sp, #0]
+    ldp x3, x4, [sp, #16]
+    bl hermes_syscall
+    msr daifset, #2
+    str x0, [sp, #0]
+
+__trap_return:
+    ldr x0, [sp, #SLOT_SP_EL0]
+    msr sp_el0, x0
     ldp x0, x1, [sp, #176]
     msr elr_el1, x0
     msr spsr_el1, x1
@@ -234,6 +273,53 @@ unsafe impl Arch for Cpu {
             frame.add(X30).write(__thread_start as *const () as usize);
         }
         Context { sp }
+    }
+
+    unsafe fn enter_user(pc: usize, arg: usize, user_sp: usize, kernel_sp: usize) -> ! {
+        // SAFETY: eret goes to `pc` at EL0t with interrupts on, per the zero SPSR, and from
+        // there on exceptions use SP_EL1, set here. Nothing of the kernel's stays in a register.
+        unsafe {
+            asm!(
+                "msr daifset, #2",
+                "msr sp_el0, {user_sp}",
+                "msr elr_el1, {pc}",
+                "msr spsr_el1, xzr",
+                "mov sp, {kernel_sp}",
+                "mov x1, xzr", "mov x2, xzr", "mov x3, xzr", "mov x4, xzr", "mov x5, xzr",
+                "mov x6, xzr", "mov x7, xzr", "mov x8, xzr", "mov x9, xzr", "mov x10, xzr",
+                "mov x11, xzr", "mov x12, xzr", "mov x13, xzr", "mov x14, xzr", "mov x15, xzr",
+                "mov x16, xzr", "mov x17, xzr", "mov x18, xzr", "mov x19, xzr", "mov x20, xzr",
+                "mov x21, xzr", "mov x22, xzr", "mov x23, xzr", "mov x24, xzr", "mov x25, xzr",
+                "mov x26, xzr", "mov x27, xzr", "mov x28, xzr", "mov x29, xzr", "mov x30, xzr",
+                "eret",
+                pc = in(reg) pc,
+                user_sp = in(reg) user_sp,
+                kernel_sp = in(reg) kernel_sp,
+                in("x0") arg,
+                options(noreturn),
+            )
+        }
+    }
+
+    /// Nothing to do: SP_EL1 belongs to the thread, and the switch swaps it.
+    fn set_kernel_stack(_kernel_sp: usize) {}
+
+    fn sync_icache(start: usize, size: usize) {
+        const LINE: usize = 64;
+        let end = start + size;
+        let mut at = start & !(LINE - 1);
+        while at < end {
+            // SAFETY: cache maintenance on memory the kernel just wrote.
+            unsafe { asm!("dc cvau, {0}", "ic ivau, {0}", in(reg) at, options(nostack)) };
+            at += LINE;
+        }
+        // SAFETY: only orders the above.
+        unsafe { asm!("dsb ish", "isb", options(nostack)) };
+    }
+
+    fn probe_privileged_operation() {
+        // SAFETY: only reads a register, or traps.
+        unsafe { asm!("mrs {}, sctlr_el1", out(reg) _, options(nomem, nostack)) };
     }
 
     fn reschedule() {

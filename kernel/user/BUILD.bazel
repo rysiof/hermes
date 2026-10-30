@@ -1,0 +1,13 @@
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+rust_library(
+    name = "user",
+    srcs = ["src/lib.rs"],
+    crate_name = "hermes_user",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//arch/api",
+        "//kernel/abi",
+    ],
+)

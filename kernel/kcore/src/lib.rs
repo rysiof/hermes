@@ -10,6 +10,8 @@
 pub mod heap;
 pub mod irq;
 pub mod list;
+pub mod mem;
+pub mod pagetable;
 pub mod preempt;
 pub mod sched;
 pub mod timeout;
