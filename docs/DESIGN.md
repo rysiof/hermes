@@ -986,7 +986,7 @@ contract early, and x86_64 has the most complicated boot.
 
 ## 16. Implementation status
 
-The test suite is TESTCOUNT targets, and passes from a clean clone in the `ci/Containerfile`
+The test suite is 162 targets, and passes from a clean clone in the `ci/Containerfile`
 image. The GitHub Actions workflow itself has not yet run on GitHub, since the repository
 has no remote. Nothing has run on physical hardware.
 
@@ -1031,6 +1031,9 @@ has no remote. Nothing has run on physical hardware.
   occurs when the switch is deferred; the other was a test that could fail to test anything.
   The nightly job exists to keep finding these.
 - **A clean container found what a developer machine hid**: a missing `libstdc++`.
+
+Beyond those targets, `ci/config_matrix.sh` runs them with features turned off, and
+`ci/mutation_test.py` breaks each of 53 protections and checks that a test fails.
 
 ### What the new features found
 
