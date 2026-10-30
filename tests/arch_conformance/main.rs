@@ -1,0 +1,214 @@
+//! What every architecture port must get right.
+#![no_std]
+#![no_main]
+
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst};
+use hermes::thread::{sleep, yield_now};
+use hermes::time::Timeout;
+use hermes::{Arch, Cpu, irq};
+
+const SOFT_PRIORITY: u8 = 1;
+
+extern "C" fn yield_once() {
+    yield_now();
+}
+
+fn switch_partner() {
+    for _ in 0..50 {
+        assert!(Cpu::probe_regs_survive_switch(0x4000, yield_once), "partner lost a register");
+    }
+}
+
+hermes::thread!(SWITCH_PARTNER, stack = 4096, priority = 16, switch_partner);
+
+static PREEMPT_FAILED: AtomicBool = AtomicBool::new(false);
+static PREEMPT_DONE: AtomicU32 = AtomicU32::new(0);
+
+// Seeds are far apart, so one thread's pattern can't pass for another's.
+fn spin_probe(seed: usize) {
+    for _ in 0..20 {
+        if !Cpu::probe_regs_survive_preemption(seed, 20_000) {
+            PREEMPT_FAILED.store(true, SeqCst);
+        }
+    }
+    PREEMPT_DONE.fetch_add(1, SeqCst);
+}
+
+fn preempted_a() {
+    spin_probe(0x10000);
+}
+
+fn preempted_b() {
+    spin_probe(0x20000);
+}
+
+fn preempted_c() {
+    spin_probe(0x30000);
+}
+
+hermes::thread!(PREEMPTED_A, stack = 4096, priority = 20, preempted_a);
+hermes::thread!(PREEMPTED_B, stack = 4096, priority = 20, preempted_b);
+hermes::thread!(PREEMPTED_C, stack = 4096, priority = 20, preempted_c);
+
+static SOFT_COUNT: AtomicU32 = AtomicU32::new(0);
+static SOFT_STACK: AtomicUsize = AtomicUsize::new(0);
+static WOKE: hermes::sync::Semaphore = hermes::sync::Semaphore::new(0, 1);
+
+fn stack_pointer_probe() -> usize {
+    let marker = 0u8;
+    core::hint::black_box(&raw const marker) as usize
+}
+
+fn on_soft() {
+    assert!(irq::in_isr());
+    SOFT_COUNT.fetch_add(1, SeqCst);
+    SOFT_STACK.store(stack_pointer_probe(), SeqCst);
+}
+
+fn on_soft_wakes() {
+    WOKE.give();
+}
+
+static PRIORITY_THREAD_RAN: AtomicBool = AtomicBool::new(false);
+
+fn waits_for_irq() {
+    WOKE.take(Timeout::Forever).unwrap();
+    PRIORITY_THREAD_RAN.store(true, SeqCst);
+}
+
+hermes::thread!(WAITS_FOR_IRQ, stack = 2048, priority = 2, waits_for_irq);
+
+fn alignment_probe() {
+    let marker = 0u128;
+    let address = &raw const marker as usize;
+    assert_eq!(address % align_of::<u128>(), 0);
+    ALIGN_OK.store(true, SeqCst);
+}
+
+static ALIGN_OK: AtomicBool = AtomicBool::new(false);
+
+hermes::thread!(ALIGNMENT, stack = 2048, priority = 2, alignment_probe);
+
+fn wait_until(mut condition: impl FnMut() -> bool, what: &str) {
+    let deadline = hermes::time::now() + hermes::time::millis_to_ticks(10_000);
+    while !condition() {
+        assert!(hermes::time::now() < deadline, "timed out waiting: {}", what);
+        core::hint::spin_loop();
+    }
+}
+
+hermes::ktest! {
+    fn callee_saved_registers_survive_a_voluntary_switch() {
+        SWITCH_PARTNER.start();
+        for _ in 0..50 {
+            assert!(Cpu::probe_regs_survive_switch(0x8000, yield_once));
+        }
+        SWITCH_PARTNER.join();
+    }
+
+    fn all_registers_survive_asynchronous_preemption() {
+        // Three threads below main's priority, sharing the CPU only through timer
+        // preemption, each checking its registers continuously.
+        PREEMPT_DONE.store(0, SeqCst);
+        PREEMPTED_A.start();
+        PREEMPTED_B.start();
+        PREEMPTED_C.start();
+        while PREEMPT_DONE.load(SeqCst) < 3 {
+            sleep(5);
+        }
+        assert!(!PREEMPT_FAILED.load(SeqCst), "a register was corrupted by preemption");
+    }
+
+    fn registers_survive_interrupts_that_dont_switch() {
+        // Main stays the best thread throughout, so timer interrupts return straight
+        // here without switching.
+        assert!(Cpu::probe_regs_survive_preemption(0x40000, 500_000));
+    }
+
+    fn irq_lock_nests_and_restores() {
+        let outer = Cpu::irq_lock();
+        let inner = Cpu::irq_lock();
+        Cpu::irq_unlock(inner);
+        // Still locked: a soft interrupt raised now must not run yet.
+        irq::connect(irq::SOFT_LINE, SOFT_PRIORITY, on_soft).unwrap();
+        SOFT_COUNT.store(0, SeqCst);
+        irq::raise_soft();
+        for _ in 0..10_000 {
+            core::hint::spin_loop();
+        }
+        assert_eq!(SOFT_COUNT.load(SeqCst), 0, "ran while masked");
+        Cpu::irq_unlock(outer);
+        wait_until(|| SOFT_COUNT.load(SeqCst) == 1, "the masked interrupt to run on unlock");
+        irq::disconnect(irq::SOFT_LINE);
+    }
+
+    fn soft_interrupt_dispatches_to_its_handler_repeatedly() {
+        irq::connect(irq::SOFT_LINE, SOFT_PRIORITY, on_soft).unwrap();
+        SOFT_COUNT.store(0, SeqCst);
+        for expected in 1..=100 {
+            irq::raise_soft();
+            wait_until(|| SOFT_COUNT.load(SeqCst) == expected, "the soft interrupt");
+        }
+        irq::disconnect(irq::SOFT_LINE);
+    }
+
+    fn connecting_a_line_twice_is_refused() {
+        irq::connect(irq::SOFT_LINE, SOFT_PRIORITY, on_soft).unwrap();
+        assert_eq!(
+            irq::connect(irq::SOFT_LINE, SOFT_PRIORITY, on_soft),
+            Err(irq::ConnectError::AlreadyConnected)
+        );
+        irq::disconnect(irq::SOFT_LINE);
+    }
+
+    fn out_of_range_lines_are_refused() {
+        assert_eq!(irq::connect(u32::MAX, SOFT_PRIORITY, on_soft), Err(irq::ConnectError::OutOfRange));
+    }
+
+    fn handlers_run_on_their_own_stack() {
+        irq::connect(irq::SOFT_LINE, SOFT_PRIORITY, on_soft).unwrap();
+        SOFT_COUNT.store(0, SeqCst);
+        irq::raise_soft();
+        wait_until(|| SOFT_COUNT.load(SeqCst) == 1, "the soft interrupt");
+        irq::disconnect(irq::SOFT_LINE);
+        let distance = SOFT_STACK.load(SeqCst).abs_diff(stack_pointer_probe());
+        assert!(distance > 1024, "handler stack is only {} bytes from main's", distance);
+    }
+
+    fn an_interrupt_waking_a_thread_switches_on_exit() {
+        irq::connect(irq::SOFT_LINE, SOFT_PRIORITY, on_soft_wakes).unwrap();
+        PRIORITY_THREAD_RAN.store(false, SeqCst);
+        WAITS_FOR_IRQ.start();
+        assert!(!PRIORITY_THREAD_RAN.load(SeqCst));
+        irq::raise_soft();
+        wait_until(|| PRIORITY_THREAD_RAN.load(SeqCst), "the woken thread");
+        irq::disconnect(irq::SOFT_LINE);
+    }
+
+    fn stacks_are_aligned_at_thread_entry() {
+        ALIGN_OK.store(false, SeqCst);
+        ALIGNMENT.start();
+        assert!(ALIGN_OK.load(SeqCst));
+    }
+
+    fn time_never_goes_backwards_and_advances() {
+        let start = hermes::time::now();
+        let mut last = start;
+        let deadline = start + hermes::time::millis_to_ticks(50);
+        while last < deadline {
+            let now = hermes::time::now();
+            assert!(now >= last);
+            last = now;
+        }
+    }
+
+    fn timer_alarms_are_not_early() {
+        for ms in [1, 2, 5, 10] {
+            let before = hermes::time::now();
+            sleep(ms);
+            assert!(hermes::time::now() - before >= hermes::time::millis_to_ticks(ms));
+        }
+    }
+}
+
+hermes::ktest_main!("arch_conformance");

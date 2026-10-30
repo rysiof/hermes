@@ -6,7 +6,7 @@
 #![no_std]
 
 use core::arch::{asm, global_asm};
-use hermes_arch_api::{Arch, ExitCode};
+use hermes_arch_api::{Arch, Context, ExitCode, hermes_pick_switch};
 
 global_asm!(
     r#"
@@ -97,6 +97,94 @@ __start64:
 3:  hlt
     jmp 3b
 
+    # One entry stub per vector: pushes a dummy error code where the CPU doesn't push
+    # a real one, then the vector number. Each is exactly 16 bytes, so the IDT can be
+    # filled in by arithmetic.
+    .section .text.trap, "ax"
+    .balign 16
+    .global __idt_stubs
+__idt_stubs:
+    .set vector, 0
+    .rept 256
+    .balign 16
+    .if vector == 8 || (vector >= 10 && vector <= 14) || vector == 17 || vector == 21
+    .else
+    pushq $0
+    .endif
+    pushq $vector
+    jmp __trap_common
+    .set vector, vector + 1
+    .endr
+
+    # On entry the stack holds the CPU's 5-word frame, the error code and the vector:
+    # 7 words. With the 9 pushed here that's 16 words, so the stack stays aligned to 16
+    # given the CPU aligned it before pushing its frame.
+__trap_common:
+    pushq %rax
+    pushq %rcx
+    pushq %rdx
+    pushq %rsi
+    pushq %rdi
+    pushq %r8
+    pushq %r9
+    pushq %r10
+    pushq %r11
+    pushq %rbx
+
+    movq %rsp, %rbx
+    movq 80(%rsp), %rdi
+    cmpq $32, %rdi
+    jae 1f
+
+    # A CPU exception is always fatal. Cause is the vector, address is the saved RIP.
+    movq 96(%rsp), %rsi
+    leaq __irq_stack_top(%rip), %rsp
+    call hermes_fatal
+1:
+    leaq __irq_stack_top(%rip), %rsp
+    call hermes_irq
+    movq %rbx, %rsp
+    call hermes_irq_exit
+
+    popq %rbx
+    popq %r11
+    popq %r10
+    popq %r9
+    popq %r8
+    popq %rdi
+    popq %rsi
+    popq %rdx
+    popq %rcx
+    popq %rax
+    addq $16, %rsp
+    iretq
+
+    # hermes_switch(from: *mut Context, to: *const Context)
+    .global hermes_switch
+hermes_switch:
+    pushq %rbp
+    pushq %rbx
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    movq %rsp, (%rdi)
+    movq (%rsi), %rsp
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %rbx
+    popq %rbp
+    ret
+
+    # First run of a thread: r12 holds its argument.
+    .global __thread_start
+__thread_start:
+    movq %r12, %rdi
+    sti
+    call hermes_thread_main
+
     .section .rodata.boot_gdt, "a"
     .balign 8
 __boot_gdt:
@@ -123,6 +211,36 @@ __boot_pd:
 
 const DEBUG_EXIT_PORT: u16 = 0xf4;
 
+const FLAGS_IF: u64 = 1 << 9;
+const VECTORS: usize = 256;
+const STUB_SIZE: usize = 16;
+const KERNEL_CS: u64 = 0x08;
+const INTERRUPT_GATE: u64 = 0x8e;
+
+/// Saved by `hermes_switch`, followed by the address it returns to. The thread's first
+/// instruction therefore finds the stack aligned to 16, and `call` keeps it to the ABI.
+const SWITCH_REGS: usize = 6;
+const R12_SLOT: usize = 3;
+const RETURN_SLOT: usize = 6;
+
+#[repr(C, align(16))]
+struct Idt([[u64; 2]; VECTORS]);
+
+/// Filled in once by `init`, before interrupts are enabled, and then only read by the CPU.
+static mut IDT: Idt = Idt([[0; 2]; VECTORS]);
+
+#[repr(C, packed)]
+struct IdtPointer {
+    limit: u16,
+    base: u64,
+}
+
+unsafe extern "C" {
+    static __idt_stubs: u8;
+    fn __thread_start();
+    fn hermes_switch(from: *mut Context, to: *const Context);
+}
+
 fn outb(port: u16, value: u8) {
     // SAFETY: only used on the debug-exit port.
     unsafe { asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack)) };
@@ -130,8 +248,79 @@ fn outb(port: u16, value: u8) {
 
 pub struct Cpu;
 
-// SAFETY: the ports are those of the QEMU `q35` machine with `isa-debug-exit`.
+// SAFETY: the assembly above follows the contract described on each trait method.
 unsafe impl Arch for Cpu {
+    type IrqKey = u64;
+
+    fn init() {
+        let stubs = &raw const __idt_stubs as u64;
+        let idt = &raw mut IDT;
+        for vector in 0..VECTORS {
+            let stub = stubs + (vector * STUB_SIZE) as u64;
+            let low = (stub & 0xffff) | KERNEL_CS << 16 | INTERRUPT_GATE << 40 | (stub >> 16 & 0xffff) << 48;
+            let high = stub >> 32;
+            // SAFETY: interrupts are masked and no other code touches the table.
+            unsafe { (*idt).0[vector] = [low, high] };
+        }
+        let pointer = IdtPointer { limit: (size_of::<Idt>() - 1) as u16, base: idt as u64 };
+        // SAFETY: the table above is complete and static.
+        unsafe { asm!("lidt [{}]", in(reg) &raw const pointer, options(nostack)) };
+    }
+
+    fn irq_lock() -> u64 {
+        let flags: u64;
+        // SAFETY: reads RFLAGS and clears IF.
+        unsafe { asm!("pushfq", "pop {}", "cli", out(reg) flags) };
+        flags
+    }
+
+    fn irq_unlock(key: u64) {
+        if key & FLAGS_IF != 0 {
+            Self::irq_enable();
+        }
+    }
+
+    fn irq_enable() {
+        // SAFETY: sets IF.
+        unsafe { asm!("sti", options(nomem, nostack)) };
+    }
+
+    fn init_context(stack_top: *mut u8, arg: usize) -> Context {
+        let sp = (stack_top as usize & !15) - (SWITCH_REGS + 1) * size_of::<usize>();
+        let frame = sp as *mut usize;
+        // SAFETY: the caller owns the stack, and the frame fits below its top.
+        unsafe {
+            frame.write_bytes(0, SWITCH_REGS + 1);
+            frame.add(R12_SLOT).write(arg);
+            frame.add(RETURN_SLOT).write(__thread_start as *const () as usize);
+        }
+        Context { sp }
+    }
+
+    fn reschedule() {
+        let mut pair = [core::ptr::null_mut(); 2];
+        // SAFETY: interrupts are masked per this method's contract, and the kernel
+        // returns contexts that outlive the switch.
+        unsafe {
+            if hermes_pick_switch(&mut pair) {
+                hermes_switch(pair[0], pair[1]);
+            }
+        }
+    }
+
+    fn idle_wait() {
+        // SAFETY: sti only takes effect after the next instruction, so an interrupt
+        // can't slip in between it and hlt and leave the CPU halted with it serviced.
+        unsafe { asm!("sti", "hlt", "cli", options(nomem, nostack)) };
+    }
+
+    fn cycle_count() -> u64 {
+        let (low, high): (u32, u32);
+        // SAFETY: reads the time stamp counter.
+        unsafe { asm!("rdtsc", out("eax") low, out("edx") high, options(nomem, nostack)) };
+        (high as u64) << 32 | low as u64
+    }
+
     fn exit(code: ExitCode) -> ! {
         // QEMU exits with (value << 1) | 1, so success is reported as status 3.
         outb(
@@ -145,5 +334,103 @@ unsafe impl Arch for Cpu {
             // SAFETY: halting has no memory effects.
             unsafe { asm!("hlt", options(nomem, nostack)) };
         }
+    }
+
+    fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {
+        let ok: usize;
+        // SAFETY: rbx and rbp can't be asm operands, so they're saved by hand and the
+        // stack pointer doesn't move between saving and restoring. Everything else used
+        // is a declared clobber. r14 and r15 hold the seed and counter.
+        unsafe {
+            asm!(
+                "push rbx",
+                "push rbp",
+                "lea rax, [r15 + 1]",
+                "lea rbx, [r15 + 2]",
+                "lea rcx, [r15 + 3]",
+                "lea rdx, [r15 + 4]",
+                "lea rsi, [r15 + 5]",
+                "lea rdi, [r15 + 6]",
+                "lea rbp, [r15 + 7]",
+                "lea r8, [r15 + 8]",
+                "lea r9, [r15 + 9]",
+                "lea r10, [r15 + 10]",
+                "lea r11, [r15 + 11]",
+                "lea r12, [r15 + 12]",
+                "lea r13, [r15 + 13]",
+                "2:",
+                "lea rax, [rax - 1]", "cmp rax, r15", "jne 3f",
+                "lea rax, [rbx - 2]", "cmp rax, r15", "jne 3f",
+                "lea rax, [rcx - 3]", "cmp rax, r15", "jne 3f",
+                "lea rax, [rdx - 4]", "cmp rax, r15", "jne 3f",
+                "lea rax, [rsi - 5]", "cmp rax, r15", "jne 3f",
+                "lea rax, [rdi - 6]", "cmp rax, r15", "jne 3f",
+                "lea rax, [rbp - 7]", "cmp rax, r15", "jne 3f",
+                "lea rax, [r8 - 8]", "cmp rax, r15", "jne 3f",
+                "lea rax, [r9 - 9]", "cmp rax, r15", "jne 3f",
+                "lea rax, [r10 - 10]", "cmp rax, r15", "jne 3f",
+                "lea rax, [r11 - 11]", "cmp rax, r15", "jne 3f",
+                "lea rax, [r12 - 12]", "cmp rax, r15", "jne 3f",
+                "lea rax, [r13 - 13]", "cmp rax, r15", "jne 3f",
+                "lea rax, [r15 + 1]",
+                "dec r14",
+                "jnz 2b",
+                "mov eax, 1",
+                "jmp 4f",
+                "3:",
+                "xor eax, eax",
+                "4:",
+                "pop rbp",
+                "pop rbx",
+                inout("r15") seed => _,
+                inout("r14") iterations => _,
+                out("rax") ok,
+                out("rcx") _, out("rdx") _, out("rsi") _, out("rdi") _,
+                out("r8") _, out("r9") _, out("r10") _, out("r11") _, out("r12") _, out("r13") _,
+            );
+        }
+        ok != 0
+    }
+
+    fn probe_regs_survive_switch(seed: usize, f: extern "C" fn()) -> bool {
+        let ok: usize;
+        // SAFETY: as in probe_regs_survive_preemption; `f` follows the C ABI, so it
+        // must preserve exactly what this checks. The stack is realigned for the call.
+        unsafe {
+            asm!(
+                "push rbx",
+                "push rbp",
+                "mov rbp, rsp",
+                "and rsp, -16",
+                "mov r12, rax",
+                "lea rbx, [r12 + 1]",
+                "lea r13, [r12 + 2]",
+                "lea r14, [r12 + 3]",
+                "lea r15, [r12 + 4]",
+                "push rbp",
+                "sub rsp, 8",
+                "lea rbp, [r12 + 5]",
+                "call rcx",
+                "lea rax, [rbp - 5]",
+                "cmp rax, r12",
+                "sete dl",
+                "lea rax, [rbx - 1]", "cmp rax, r12", "sete al", "and dl, al",
+                "lea rax, [r13 - 2]", "cmp rax, r12", "sete al", "and dl, al",
+                "lea rax, [r14 - 3]", "cmp rax, r12", "sete al", "and dl, al",
+                "lea rax, [r15 - 4]", "cmp rax, r12", "sete al", "and dl, al",
+                "movzx eax, dl",
+                "add rsp, 8",
+                "pop rbp",
+                "mov rsp, rbp",
+                "pop rbp",
+                "pop rbx",
+                inout("rax") seed => ok,
+                inout("rcx") f => _,
+                out("rdx") _, out("rsi") _, out("rdi") _,
+                out("r8") _, out("r9") _, out("r10") _, out("r11") _,
+                out("r12") _, out("r13") _, out("r14") _, out("r15") _,
+            );
+        }
+        ok != 0
     }
 }

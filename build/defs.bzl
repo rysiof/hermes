@@ -99,7 +99,7 @@ def _binary(name, srcs, deps):
         linker_script = "//build:linker_script",
         rustc_flags = _RUSTC_FLAGS,
         tags = ["manual"],
-        deps = ["//arch", "//arch/api", "//kernel"] + deps,
+        deps = ["//arch", "//arch/api", "//kernel", "//kernel/kcore"] + deps,
     )
 
 def _config_inputs(name, conf, overlay):

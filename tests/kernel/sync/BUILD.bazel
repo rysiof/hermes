@@ -1,0 +1,6 @@
+load("//build:defs.bzl", "hermes_test")
+
+hermes_test(
+    name = "sync",
+    srcs = ["main.rs"],
+)

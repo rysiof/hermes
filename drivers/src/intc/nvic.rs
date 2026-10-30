@@ -11,8 +11,9 @@ const IPR: usize = node::REG_ADDR + 0x300;
 const EXC_SYSTICK: usize = 15;
 const FIRST_IRQ_EXCEPTION: usize = 16;
 
-/// SysTick isn't an NVIC line, so it gets a number past the real ones.
-pub const TIMER_LINE: u32 = 240;
+/// SysTick isn't an NVIC line, so it gets the last number in the kernel's table,
+/// which the SoC's own lines never reach.
+pub const TIMER_LINE: u32 = hermes_config::NUM_IRQS - 1;
 
 /// The last line on this SoC, unused by any device.
 const SOFT_LINE: u32 = 31;

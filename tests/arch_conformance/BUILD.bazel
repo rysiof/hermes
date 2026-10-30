@@ -1,0 +1,8 @@
+load("//build:defs.bzl", "hermes_test")
+
+# The definition of a working port. A new architecture is done when this passes.
+hermes_test(
+    name = "arch_conformance",
+    srcs = ["main.rs"],
+    timeout_secs = 60,
+)
