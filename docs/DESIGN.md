@@ -1,8 +1,8 @@
 # Hermes RTOS: Design
 
-Status: proposed. No code exists yet. Upstream facts marked *(verified)* were checked
-against upstream sources on 2026-10-30. Everything else is design intent, and the riskiest
-parts are scheduled as a spike in Phase 0 (§12).
+Status: implemented through Phase 6 of §12, on QEMU and the simulator. §16 records what's
+built, where the code differs from this document, and what's left. Upstream facts marked
+*(verified)* were checked against upstream sources on 2026-10-30.
 
 ## 1. Summary
 
@@ -342,13 +342,9 @@ nor interrupt entry save FP registers. That eliminates a class of bug in which a
 FP state because the compiler used a vector register for `memcpy`, and it keeps frames small.
 
 *(verified)* All of these targets exist in Rust's platform-support list. The rules_rust triple
-table covers `thumbv7m`, `riscv32imac`, `aarch64-unknown-none` and `x86_64-unknown-none`, but
-does **not** list `riscv64imac-unknown-none-elf` or `aarch64-unknown-none-softfloat`.
-Its `repository_set` takes explicit `target_compatible_with`, which may be enough. Phase 0
-tests this. Fallbacks, in order:
-1. A small rules_rust patch via `single_version_override`.
-2. `riscv64gc-unknown-none-elf` and `aarch64-unknown-none`, with eager FP save on every switch
-   and interrupt entry. This works but costs roughly 264 and 528 bytes per frame respectively.
+table doesn't list `riscv64imac-unknown-none-elf` or `aarch64-unknown-none-softfloat`, and
+using them through `extra_target_triples` fails. `repository_set` with explicit
+`target_compatible_with` bypasses the table, and works with no patch.
 
 ### 6.2 The `Arch` trait
 
@@ -823,3 +819,75 @@ contract early, and x86_64 has the most complicated boot.
 | Float | Soft-float | Eager FP save | Smaller frames, simpler ISRs |
 | Sim interrupts | Injected at preemption points | Async signals | Determinism and replayable seeds |
 | Manifest | Bazel only | Cargo + Bazel | One source of truth; fuzz-only exception for `kcore` |
+
+## 16. Implementation status
+
+The test suite is 111 targets, and passes from a clean clone in the `ci/Containerfile`
+image. The GitHub Actions workflow itself has not yet run on GitHub, since the repository
+has no remote. Nothing has run on physical hardware.
+
+| Phase (§12) | State |
+|---|---|
+| 0. Toolchain spike | Done |
+| 1. Config | Done |
+| 2. kcore + sim | Done |
+| 3. Interrupts + time | Done |
+| 4. Threads | Done |
+| 5. Work queues | Done |
+| 6. Remaining ports | Done |
+| 7. Hardening | Partly: see "Not built yet" |
+
+### Where the code differs from this document
+
+| Design said | Code does | Why |
+|---|---|---|
+| `Arch::switch(from, to, key)` (§6.2) | `Arch::reschedule()`, which calls back into `hermes_pick_switch` | Cortex-M defers the switch to PendSV, and an interrupt can get in first, so a pair chosen in advance can be stale. The decision has to be made at the moment of the switch. |
+| `irq_lock` uses `BASEPRI` on Cortex-M (§6.3) | `PRIMASK` | Simpler while there's no zero-latency tier to protect. |
+| Proc macros: `#[ktest]`, `thread!`, `irq_connect!` (§3, §10.2) | `macro_rules!`, so `ktest! { fn name() { ... } }` | Enough for the job, and proc macros would need a host C linker for every board's build. |
+| One driver crate per class (§3) | One `drivers` crate with a module per class | Crates would add nothing while every driver is compiled out by `cfg` anyway. |
+| Handlers take an argument (§7.1) | `fn()`; handlers use statics directly | Everything is static, so an argument would only add casts. |
+| Generic `Scheduler<const N>` (§7.3) | `Scheduler` with no parameter; each implementation carries its own capacity | The trait doesn't need `N`. |
+| `proptest` (§7.3) | A seeded generator in `kcore`'s tests | Keeps `kcore` free of dependencies. Failures replay by seed, but aren't shrunk. |
+| `sim` interrupts injected "at any preemption point" (§9) | Seeds inject early timer interrupts | Other sources fire only when raised. |
+| Arm64 and x86_64 page tables generated from the devicetree (§5.4) | Hard-coded in each port's boot assembly | They only need to cover one board each so far. |
+| `CONFIG_TICKLESS`, `CONFIG_IRQ_NESTING`, `CONFIG_STACK_USAGE`, `CONFIG_WORK_WATCHDOG` (§7) | Not symbols | One-shot timers are always tickless, and periodic ones (SysTick, LAPIC) never are. Nesting happens natively on Cortex-M and nowhere else. The others aren't built. |
+| Single-threaded images hold no switch code (§7.5) | True except on Cortex-M | PendSV stays in the vector table with a stub `hermes_pick_switch`. |
+
+### Findings worth keeping
+
+- **Mutation testing changed the conformance suite.** A dropped register restore passed
+  whenever the compiler didn't use that register in a handler. An interrupt hook
+  (`CONFIG_IRQ_TEST_HOOK`) now clobbers every caller-saved register, and each mutation tried
+  since is caught.
+- **Repeated runs under load found real problems.** One was a kernel ordering bug that only
+  occurs when the switch is deferred; the other was a test that could fail to test anything.
+  The nightly job exists to keep finding these.
+- **A clean container found what a developer machine hid**: a missing `libstdc++`.
+
+### Not built yet
+
+**Hardening (Phase 7):**
+- Size budgets and latency gates (§11.3), and the `unsafe` report.
+- Seeded randconfig (§11.2).
+- `cargo-fuzz` over `kcore` (§10.1).
+- `-icount` in the runner (§10.4). Tests currently rely on wall-clock tolerances, and have
+  stayed stable under repeated runs, but are not deterministic in guest time.
+- QEMU comes from `--//build:qemu_dir`, not a Bazel toolchain (§10.4), so its version isn't
+  part of test cache keys.
+
+**Kernel:**
+- Priority inheritance isn't transitive through chains of mutexes, and a boost is held until
+  the thread's last mutex is released.
+- `MsgQueue` (§7.2) and `sys_init!`/`device_define!` with init levels (§5.4, §7.2). Devices
+  are initialized directly during boot.
+- Autostarting threads.
+
+**Ports and drivers:**
+- x86_64: the IOAPIC driver, so no external device interrupts there, and uncached mappings
+  for MMIO, which QEMU doesn't need but real hardware does. The APIC timer's rate is taken
+  from the devicetree rather than calibrated.
+- The `exit` mechanisms are hard-coded to the QEMU machines.
+- Only x86_64 Linux hosts are supported: for `native_sim`, and in the `repository_set`.
+
+**Tooling:**
+- rust-analyzer integration (§5.6).

@@ -4,6 +4,7 @@ FROM registry.fedoraproject.org/fedora:43
 
 RUN dnf install -y --setopt=install_weak_deps=False \
         gcc \
+        gcc-c++ \
         git \
         python3 \
         qemu-system-aarch64-core \
