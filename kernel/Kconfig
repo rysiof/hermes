@@ -20,6 +20,20 @@ config NUM_IRQS
 	int "Number of interrupt lines"
 	default 128
 
+config IRQ_MAX_HANDLERS
+	int "Number of interrupt handlers connected at once, across all lines"
+	range 1 4095
+	default 32
+	help
+	  A line shared by several sources uses one of these per source.
+
+config IRQ_STORM_LIMIT
+	int "Unclaimed interrupts in a row before masking a shared line; 0 never"
+	default 1000
+	help
+	  A level-triggered line that nobody claims would otherwise keep the CPU
+	  in interrupt handling forever.
+
 config SYS_CLOCK_TICKS_PER_SEC
 	int "Kernel ticks per second"
 	default 1000

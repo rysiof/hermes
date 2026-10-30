@@ -4,7 +4,7 @@
 use super::{TICK_HZ, Timer};
 use crate::intc::Controller;
 use core::arch::asm;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use hermes_dt::labels::lapic as node;
 
 const EOI: usize = 0xb0;
@@ -37,6 +37,7 @@ fn write(offset: usize, value: u32) {
 }
 
 static TICKS: AtomicU64 = AtomicU64::new(0);
+static SOFT_MASKED: AtomicBool = AtomicBool::new(true);
 
 pub struct Lapic;
 
@@ -52,10 +53,19 @@ impl Controller for Lapic {
         write(SVR, read(SVR) | SVR_ENABLE | SPURIOUS_VECTOR);
     }
 
-    /// The APIC has no per-vector mask for local sources, so lines are always on.
-    fn enable(_line: u32, _priority: u8) {}
+    /// The APIC has no per-vector mask for local sources, so lines are always on. Only
+    /// software raises the soft line, so that one can be masked at its source.
+    fn enable(line: u32, _priority: u8) {
+        if line == SOFT_LINE {
+            SOFT_MASKED.store(false, Ordering::Relaxed);
+        }
+    }
 
-    fn disable(_line: u32) {}
+    fn disable(line: u32) {
+        if line == SOFT_LINE {
+            SOFT_MASKED.store(true, Ordering::Relaxed);
+        }
+    }
 
     fn claim(cause: usize) -> Option<u32> {
         (cause >= FIRST_VECTOR && cause != SPURIOUS_VECTOR as usize).then(|| (cause - FIRST_VECTOR) as u32)
@@ -66,6 +76,9 @@ impl Controller for Lapic {
     }
 
     fn raise_soft() {
+        if SOFT_MASKED.load(Ordering::Relaxed) {
+            return;
+        }
         write(ICR_LOW, ICR_SELF | (SOFT_LINE + FIRST_VECTOR as u32));
     }
 }

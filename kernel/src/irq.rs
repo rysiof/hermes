@@ -4,19 +4,53 @@ use crate::lock::{KCell, KernelGuard};
 use core::sync::atomic::{AtomicU32, Ordering};
 use hermes_config::NUM_IRQS;
 use hermes_drivers::intc::{Controller, Intc};
+use hermes_kcore::irq::{DispatchVerdict, IrqTable, LineChange};
+pub use hermes_kcore::irq::{ConnectError, IrqClaim, IrqHandle};
 
 const LINES: usize = NUM_IRQS as usize;
+const SLOTS: usize = hermes_config::IRQ_MAX_HANDLERS as usize;
 
-type Handler = Option<fn()>;
+/// A connected interrupt handler.
+#[derive(Clone, Copy)]
+pub enum Handler {
+    /// The only handler of its line.
+    Exclusive(fn()),
+    /// One of the sources of a shared line, with an argument to tell them apart.
+    Shared(fn(usize) -> IrqClaim, usize),
+    /// As `Shared`, from a loaded driver: non-zero means it handled the interrupt.
+    SharedC(extern "C" fn(usize) -> u32, usize),
+}
 
-static TABLE: KCell<[Handler; LINES]> = KCell::new([None; LINES]);
+impl Handler {
+    /// Where the handler's code is, so that unloading it can check it's disconnected.
+    pub fn code_address(self) -> usize {
+        match self {
+            Handler::Exclusive(f) => f as *const () as usize,
+            Handler::Shared(f, _) => f as *const () as usize,
+            Handler::SharedC(f, _) => f as *const () as usize,
+        }
+    }
+
+    fn call(self) -> bool {
+        match self {
+            Handler::Exclusive(f) => {
+                f();
+                true
+            }
+            Handler::Shared(f, arg) => f(arg) == IrqClaim::Handled,
+            Handler::SharedC(f, arg) => f(arg) != 0,
+        }
+    }
+}
+
+static TABLE: KCell<IrqTable<Handler, LINES, SLOTS>> = KCell::new(IrqTable::new(hermes_config::IRQ_STORM_LIMIT));
 static NESTING: AtomicU32 = AtomicU32::new(0);
 
 /// One `irq_connect!`, stored in a linker section and applied during boot.
 pub struct IrqRecord {
     pub line: u32,
     pub priority: u8,
-    pub handler: fn(),
+    pub handler: Handler,
 }
 
 // Named so that a host linker, with no script of ours, provides these bounds itself.
@@ -44,37 +78,76 @@ const NOT_A_LINE: u32 = u32::MAX;
 static SENTINEL: IrqRecord = IrqRecord {
     line: NOT_A_LINE,
     priority: 0,
-    handler: || {},
+    handler: Handler::Exclusive(|| {}),
 };
 
-/// Why a line couldn't be connected.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ConnectError {
-    OutOfRange,
-    AlreadyConnected,
-}
-
-/// Connects `handler` to a line and enables it. Devicetree-described devices should
-/// prefer `irq_connect!`, which takes the line and priority from their node.
-pub fn connect(line: u32, priority: u8, handler: fn()) -> Result<(), ConnectError> {
-    let mut guard = KernelGuard::lock();
-    let table = TABLE.get(&mut guard.token);
-    let entry = table.get_mut(line as usize).ok_or(ConnectError::OutOfRange)?;
-    if entry.is_some() {
-        return Err(ConnectError::AlreadyConnected);
+fn apply(line: u32, priority: u8, change: LineChange) {
+    match change {
+        LineChange::Enable => Intc::enable(line, priority),
+        LineChange::Disable => Intc::disable(line),
+        LineChange::Unchanged => {}
     }
-    *entry = Some(handler);
-    Intc::enable(line, priority);
-    Ok(())
 }
 
-/// Disables a line and forgets its handler.
+/// Connects the only handler of a line and enables it. Devicetree-described devices should
+/// prefer `irq_connect!`, which takes the line and priority from their node.
+pub fn connect(line: u32, priority: u8, handler: fn()) -> Result<IrqHandle, ConnectError> {
+    let mut guard = KernelGuard::lock();
+    let (handle, change) =
+        TABLE
+            .get(&mut guard.token)
+            .connect_exclusive(line, priority, Handler::Exclusive(handler))?;
+    apply(line, priority, change);
+    Ok(handle)
+}
+
+/// Adds a source to a shared line, enabling the line if it's the first. All of a line's
+/// handlers run on each of its interrupts, and each must check its own device, so `arg`
+/// is there to tell one instance of a driver from another.
+pub fn connect_shared(
+    line: u32,
+    priority: u8,
+    handler: fn(usize) -> IrqClaim,
+    arg: usize,
+) -> Result<IrqHandle, ConnectError> {
+    connect_shared_raw(line, priority, Handler::Shared(handler, arg))
+}
+
+#[doc(hidden)]
+pub fn connect_shared_raw(line: u32, priority: u8, handler: Handler) -> Result<IrqHandle, ConnectError> {
+    let mut guard = KernelGuard::lock();
+    let (handle, change) = TABLE.get(&mut guard.token).connect_shared(line, priority, handler)?;
+    apply(line, priority, change);
+    Ok(handle)
+}
+
+/// Removes one connection, disabling the line if it was the last. Once this returns the
+/// handler can't start again, though on boards with nested interrupts it may be running.
+pub fn disconnect_handle(handle: IrqHandle) {
+    let mut guard = KernelGuard::lock();
+    let change = TABLE.get(&mut guard.token).disconnect(handle);
+    apply(handle.line, 0, change);
+}
+
+/// Disables a line and forgets all its handlers.
 pub fn disconnect(line: u32) {
     let mut guard = KernelGuard::lock();
-    if let Some(entry) = TABLE.get(&mut guard.token).get_mut(line as usize) {
-        *entry = None;
-        Intc::disable(line);
-    }
+    let change = TABLE.get(&mut guard.token).disconnect_line(line);
+    apply(line, 0, change);
+}
+
+/// How many interrupts on `line` no handler has claimed.
+pub fn unclaimed_count(line: u32) -> u32 {
+    let mut guard = KernelGuard::lock();
+    TABLE.get(&mut guard.token).total_unclaimed(line)
+}
+
+/// True if any connected handler's code is in `start..end`.
+pub fn any_handler_in(start: usize, end: usize) -> bool {
+    let mut guard = KernelGuard::lock();
+    TABLE
+        .get(&mut guard.token)
+        .any(|h| (start..end).contains(&h.code_address()))
 }
 
 /// Fires the soft line, which is how tests and software-only events raise interrupts.
@@ -88,7 +161,14 @@ pub const SOFT_LINE: u32 = Intc::SOFT_LINE;
 pub(crate) fn init() {
     Intc::init();
     for record in records().iter().filter(|r| r.line != NOT_A_LINE) {
-        connect(record.line, record.priority, record.handler).expect("bad irq_connect! record");
+        let mut guard = KernelGuard::lock();
+        let table = TABLE.get(&mut guard.token);
+        let result = match record.handler {
+            Handler::Exclusive(_) => table.connect_exclusive(record.line, record.priority, record.handler),
+            _ => table.connect_shared(record.line, record.priority, record.handler),
+        };
+        let (_, change) = result.expect("bad irq_connect! record");
+        apply(record.line, record.priority, change);
     }
 }
 
@@ -118,6 +198,33 @@ pub fn in_isr() -> bool {
     NESTING.load(Ordering::Relaxed) > 0
 }
 
+/// Runs every handler of `line`, looking each one up afresh so that none runs after being
+/// disconnected. The lock isn't held across a handler.
+fn dispatch(line: u32) {
+    let mut cursor = 0;
+    let mut ran = false;
+    let mut claimed = false;
+    loop {
+        let next = {
+            let mut guard = KernelGuard::lock();
+            TABLE.get(&mut guard.token).next(line, cursor)
+        };
+        let Some((after, handler)) = next else {
+            break;
+        };
+        cursor = after;
+        ran = true;
+        claimed |= handler.call();
+    }
+    assert!(ran, "interrupt on unconnected line {}", line);
+    let mut guard = KernelGuard::lock();
+    if TABLE.get(&mut guard.token).report(line, claimed) == DispatchVerdict::Storm {
+        Intc::disable(line);
+        drop(guard);
+        crate::println!("irq: masking line {}: nothing claims its interrupts", line);
+    }
+}
+
 /// Runs on the interrupt stack with interrupts masked.
 #[unsafe(no_mangle)]
 extern "C" fn hermes_irq(cause: usize) {
@@ -125,14 +232,7 @@ extern "C" fn hermes_irq(cause: usize) {
     #[cfg(CONFIG_IRQ_TEST_HOOK)]
     run_test_hook();
     if let Some(line) = Intc::claim(cause) {
-        let handler = {
-            let mut guard = KernelGuard::lock();
-            TABLE.get(&mut guard.token).get(line as usize).copied().flatten()
-        };
-        match handler {
-            Some(handler) => handler(),
-            None => panic!("interrupt on unconnected line {}", line),
-        }
+        dispatch(line);
         Intc::complete(line);
     }
     NESTING.fetch_sub(1, Ordering::Relaxed);
@@ -165,7 +265,30 @@ macro_rules! irq_connect {
             static RECORD: $crate::irq::IrqRecord = $crate::irq::IrqRecord {
                 line: node::IRQ,
                 priority: node::IRQ_PRIORITY,
-                handler: $handler,
+                handler: $crate::irq::Handler::Exclusive($handler),
+            };
+        };
+    };
+}
+
+/// Connects a handler to a shared line during boot: either a devicetree node's interrupt,
+/// where several nodes may name the same pin, or an explicit line and priority.
+#[macro_export]
+macro_rules! irq_connect_shared {
+    ($node:path, $handler:path, $arg:expr) => {
+        const _: () = {
+            use $node as node;
+            $crate::irq_connect_shared!(line = node::IRQ, priority = node::IRQ_PRIORITY, $handler, $arg);
+        };
+    };
+    (line = $line:expr, priority = $priority:expr, $handler:path, $arg:expr) => {
+        const _: () = {
+            #[used]
+            #[unsafe(link_section = "hermes_irq_records")]
+            static RECORD: $crate::irq::IrqRecord = $crate::irq::IrqRecord {
+                line: $line,
+                priority: $priority,
+                handler: $crate::irq::Handler::Shared($handler, $arg),
             };
         };
     };

@@ -1,0 +1,24 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS", "SIM_BOARD")
+
+hermes_test(
+    name = "irq_shared",
+    srcs = ["main.rs"],
+    boards = ALL_BOARDS,
+)
+
+hermes_test(
+    name = "irq_storm",
+    srcs = ["storm.rs"],
+    boards = ALL_BOARDS,
+    conf = "storm.conf",
+)
+
+# Two devicetree nodes on one pin. Only the simulator's soft line has a fixed number the
+# overlay can name, but connecting them is the same on every board.
+hermes_test(
+    name = "irq_shared_dt",
+    srcs = ["dt.rs"],
+    boards = [SIM_BOARD],
+    overlay = "dt.overlay",
+)

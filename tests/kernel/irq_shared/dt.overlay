@@ -1,0 +1,15 @@
+/ {
+    shared_a: shared-a {
+        compatible = "hermes,test-device";
+        value = <1>;
+        interrupt-parent = <&intc0>;
+        interrupts = <1 1>;
+    };
+
+    shared_b: shared-b {
+        compatible = "hermes,test-device";
+        value = <2>;
+        interrupt-parent = <&intc0>;
+        interrupts = <1 1>;
+    };
+};
