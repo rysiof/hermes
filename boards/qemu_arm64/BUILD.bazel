@@ -1,0 +1,7 @@
+load("//build:board.bzl", "hermes_board")
+
+hermes_board(
+    name = "qemu_arm64",
+    memory_ld = "memory.ld",
+    visibility = ["//visibility:public"],
+)

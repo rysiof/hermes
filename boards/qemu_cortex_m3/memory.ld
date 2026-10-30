@@ -1,0 +1,7 @@
+/* QEMU mps2-an385 */
+MEMORY
+{
+    ROM (rx) : ORIGIN = 0x00000000, LENGTH = 4M
+    RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 4M
+}
+

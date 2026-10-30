@@ -1,0 +1,3 @@
+common --noenable_workspace
+build --compilation_mode=opt
+test --test_output=errors

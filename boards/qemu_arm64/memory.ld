@@ -1,0 +1,6 @@
+/* QEMU virt, AArch64 */
+MEMORY
+{
+    RAM (rwx) : ORIGIN = 0x40000000, LENGTH = 64M
+}
+REGION_ALIAS("ROM", RAM);

@@ -1,0 +1,49 @@
+module(name = "hermes", version = "0.0.0")
+
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "rules_python", version = "2.4.6")
+bazel_dep(name = "rules_rust", version = "0.75.0")
+
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(python_version = "3.13", is_default = True)
+
+RUST_VERSION = "1.99.1"
+
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+rust.toolchain(
+    edition = "2024",
+    versions = [RUST_VERSION],
+)
+
+# Explicit constraints are required: rules_rust's triple table does not know
+# riscv64imac or the aarch64 softfloat triple, and repository_set bypasses it.
+# Attributes shared by a set may only be given on its first call.
+rust.repository_set(
+    name = "hermes_bare_metal",
+    edition = "2024",
+    exec_triple = "x86_64-unknown-linux-gnu",
+    target_compatible_with = [
+        "@platforms//cpu:riscv64",
+        "@platforms//os:none",
+    ],
+    target_triple = "riscv64imac-unknown-none-elf",
+    versions = [RUST_VERSION],
+)
+
+[rust.repository_set(
+    name = "hermes_bare_metal",
+    target_compatible_with = [
+        "@platforms//cpu:" + cpu,
+        "@platforms//os:none",
+    ],
+    target_triple = triple,
+) for triple, cpu in [
+    ("riscv32imac-unknown-none-elf", "riscv32"),
+    ("aarch64-unknown-none-softfloat", "aarch64"),
+    ("thumbv7m-none-eabi", "armv7-m"),
+    ("x86_64-unknown-none", "x86_64"),
+]]
+use_repo(rust, "rust_toolchains")
+
+register_toolchains("@rust_toolchains//:all")

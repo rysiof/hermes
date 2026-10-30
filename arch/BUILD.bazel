@@ -1,0 +1,14 @@
+package(default_visibility = ["//visibility:public"])
+
+# The port for the current target platform. Every port's crate is `hermes_arch`.
+alias(
+    name = "arch",
+    actual = select({
+        "//build/platforms:is_riscv": "//arch/riscv",
+        "//build/platforms:is_arm64": "//arch/arm64",
+        "//build/platforms:is_cortex_m": "//arch/cortex_m",
+        "//build/platforms:is_x86_64": "//arch/x86_64",
+    }),
+)
+
+exports_files(["linker_common.ld"])

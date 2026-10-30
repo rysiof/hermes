@@ -1,0 +1,14 @@
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+rust_library(
+    name = "x86_64",
+    srcs = ["src/lib.rs"],
+    crate_name = "hermes_arch",
+    edition = "2024",
+    target_compatible_with = select({
+        "//build/platforms:is_x86_64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    visibility = ["//visibility:public"],
+    deps = ["//arch/api"],
+)

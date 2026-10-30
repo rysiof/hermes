@@ -1,0 +1,128 @@
+"""User-facing rules: hermes_image and hermes_test."""
+
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+load(":registry.bzl", "ALL_QEMU_BOARDS", "BOARDS")
+
+def _board_transition_impl(_settings, attr):
+    return {
+        "//command_line_option:platforms": [BOARDS[attr.board]["platform"]],
+        "//build:board": "//boards/" + attr.board,
+    }
+
+_board_transition = transition(
+    implementation = _board_transition_impl,
+    inputs = [],
+    outputs = [
+        "//command_line_option:platforms",
+        "//build:board",
+    ],
+)
+
+def _image_file(ctx):
+    return ctx.attr.binary[0][DefaultInfo].files_to_run.executable
+
+def _hermes_image_impl(ctx):
+    src = _image_file(ctx)
+    out = ctx.actions.declare_file(ctx.label.name + ".elf")
+    ctx.actions.symlink(output = out, target_file = src)
+    return [DefaultInfo(files = depset([out]))]
+
+_hermes_image = rule(
+    implementation = _hermes_image_impl,
+    attrs = {
+        "board": attr.string(mandatory = True, values = sorted(BOARDS.keys())),
+        "binary": attr.label(mandatory = True, cfg = _board_transition),
+    },
+)
+
+def _hermes_qemu_test_impl(ctx):
+    image = _image_file(ctx)
+    board = BOARDS[ctx.attr.board]
+    runner = ctx.attr._runner[DefaultInfo]
+    script = ctx.actions.declare_file(ctx.label.name + ".sh")
+    qemu_args = " ".join(["--qemu-arg=" + a for a in board["qemu_args"]])
+    ctx.actions.write(
+        output = script,
+        is_executable = True,
+        content = """#!/bin/bash
+exec "{runner}" --qemu "{qemu_dir}/{qemu}" --exit-kind {exit} --image "{image}" \\
+    --timeout {timeout} {qemu_args} "$@"
+""".format(
+            runner = runner.files_to_run.executable.short_path,
+            qemu_dir = ctx.attr._qemu_dir[BuildSettingInfo].value,
+            qemu = board["qemu"],
+            exit = board["exit"],
+            image = image.short_path,
+            timeout = ctx.attr.timeout_secs,
+            qemu_args = qemu_args,
+        ),
+    )
+    runfiles = ctx.runfiles(files = [image]).merge(runner.default_runfiles)
+    return [DefaultInfo(executable = script, runfiles = runfiles)]
+
+_hermes_qemu_test = rule(
+    implementation = _hermes_qemu_test_impl,
+    test = True,
+    attrs = {
+        "board": attr.string(mandatory = True, values = sorted(BOARDS.keys())),
+        "binary": attr.label(mandatory = True, cfg = _board_transition),
+        "timeout_secs": attr.int(default = 30),
+        "_runner": attr.label(
+            default = "//tools/qemu_runner",
+            cfg = "target",
+            executable = True,
+        ),
+        "_qemu_dir": attr.label(default = "//build:qemu_dir"),
+    },
+)
+
+_RUSTC_FLAGS = select({
+    # The target defaults to static-pie, but the boot trampoline uses absolute addresses.
+    "//build/platforms:is_x86_64": ["-Crelocation-model=static"],
+    "//conditions:default": [],
+})
+
+def _binary(name, srcs, deps, **kwargs):
+    rust_binary(
+        name = name,
+        srcs = srcs,
+        edition = "2024",
+        crate_root = srcs[0],
+        linker_script = "//build:linker_script",
+        rustc_flags = _RUSTC_FLAGS,
+        tags = ["manual"],
+        deps = ["//arch", "//arch/api"] + deps,
+        **kwargs
+    )
+
+def hermes_image(name, srcs, boards = ALL_QEMU_BOARDS, deps = []):
+    """An application image, built once per board as `<name>_<board>`."""
+    _binary(name + "_bin", srcs, deps)
+    for board in boards:
+        _hermes_image(
+            name = "{}_{}".format(name, board),
+            board = board,
+            binary = ":{}_bin".format(name),
+        )
+    native.filegroup(
+        name = name,
+        srcs = [":{}_{}".format(name, b) for b in boards],
+    )
+
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], timeout_secs = 30, size = "small", tags = []):
+    """A test image run under QEMU once per board, as `<name>_<board>`."""
+    _binary(name + "_bin", srcs, deps)
+    tests = []
+    for board in boards:
+        test_name = "{}_{}".format(name, board)
+        _hermes_qemu_test(
+            name = test_name,
+            board = board,
+            binary = ":{}_bin".format(name),
+            timeout_secs = timeout_secs,
+            size = size,
+            tags = tags + ["qemu"],
+        )
+        tests.append(":" + test_name)
+    native.test_suite(name = name, tests = tests)

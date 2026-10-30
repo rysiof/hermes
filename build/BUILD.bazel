@@ -1,0 +1,23 @@
+load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load(":linker.bzl", "hermes_linker_script")
+
+package(default_visibility = ["//visibility:public"])
+
+# The board this configuration builds for. Set by the transition in defs.bzl.
+label_flag(
+    name = "board",
+    build_setting_default = "//boards/qemu_riscv64",
+)
+
+# Directory holding the qemu-system-* binaries used by tests. Pinned rather than
+# read from PATH so a stray local build can't change which emulator runs.
+string_flag(
+    name = "qemu_dir",
+    build_setting_default = "/usr/bin",
+)
+
+hermes_linker_script(
+    name = "linker_script",
+    board = ":board",
+    common = "//arch:linker_common.ld",
+)
