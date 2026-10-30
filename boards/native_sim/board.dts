@@ -1,0 +1,34 @@
+/dts-v1/;
+
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,sram = &ram0;
+        hermes,console = &console0;
+        hermes,intc = &intc0;
+        hermes,timer = &timer0;
+    };
+
+    /* Nothing is linked here: the host's linker lays out the process. */
+    ram0: memory@0 {
+        compatible = "mmio-sram";
+        reg = <0x0 0x1000>;
+    };
+
+    console0: console {
+        compatible = "hermes,sim-console";
+        reg = <0x0 0x1>;
+    };
+
+    intc0: intc {
+        compatible = "hermes,sim-intc";
+        interrupt-controller;
+        #interrupt-cells = <2>;
+    };
+
+    timer0: timer {
+        compatible = "hermes,sim-timer";
+    };
+};

@@ -55,4 +55,9 @@ config TIMER_SYSTICK
 	default y
 	depends on DT_HAS_ARM_ARMV7M_SYSTICK_ENABLED
 
+config SIM_DEVICES
+	bool "Simulator console, interrupt controller and timer"
+	default y
+	depends on DT_HAS_HERMES_SIM_INTC_ENABLED
+
 endmenu

@@ -8,7 +8,7 @@ package(default_visibility = ["//visibility:public"])
 # The board this configuration builds for. Set by the transition in defs.bzl.
 label_flag(
     name = "board",
-    build_setting_default = "//boards/qemu_riscv64",
+    build_setting_default = "//boards/native_sim",
 )
 
 # The application's Kconfig fragment and devicetree overlay. Also set per image.

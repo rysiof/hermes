@@ -1,4 +1,4 @@
-"""Runs a test image under QEMU and decides whether it passed.
+"""Runs a test image, under QEMU or as a host process, and decides whether it passed.
 
 A pass needs all of: the exit mechanism reporting success, a HERMES-TEST-END line
 with failed=0, and as many HERMES-CASE lines as HERMES-TEST-BEGIN announced. An
@@ -20,6 +20,7 @@ SUCCESS_STATUS = {
     "sifive_test": 0,
     "semihosting": 0,
     "isa_debug_exit": 3,  # (1 << 1) | 1
+    "process": 0,
 }
 
 BEGIN_RE = re.compile(r"HERMES-TEST-BEGIN suite=(\S+) cases=(\d+)")
@@ -84,9 +85,9 @@ def write_junit(path, result, problems, output):
     ET.ElementTree(root).write(path, encoding="unicode")
 
 
-def run_qemu(cmd, timeout):
+def run_image(cmd, timeout, env=None):
     process = subprocess.Popen(
-        cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env
     )
     chunks = []
 
@@ -110,6 +111,29 @@ def run_qemu(cmd, timeout):
     return process.returncode, "".join(chunks), timed_out
 
 
+def sweep_seeds(cmd, args):
+    """Reruns a simulator image under each seed, stopping at the first failure."""
+    success = SUCCESS_STATUS[args.exit_kind]
+    for seed in range(1, args.sim_seeds + 1):
+        env = {**os.environ, "HERMES_SIM_SEED": str(seed)}
+        process = subprocess.run(
+            cmd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=args.timeout,
+            check=False,
+        )
+        output = process.stdout.decode("utf-8", "replace")
+        if problems := verdict(parse(output), process.returncode, success, False):
+            print(output)
+            print(f"Replay with: HERMES_SIM_SEED={seed} {args.image}", file=sys.stderr)
+            return [f"HERMES_SIM_SEED={seed}: " + "; ".join(problems)]
+    print(f"{args.sim_seeds} seeds passed")
+    return []
+
+
 def check_expected_failure(args, problems, output):
     """Harness self-test: a deliberately broken image must be reported as broken."""
     if not any(args.expect_problem in p for p in problems):
@@ -124,11 +148,17 @@ def check_expected_failure(args, problems, output):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--qemu", required=True)
+    parser.add_argument("--qemu", help="The emulator. Without it the image runs as a host process.")
     parser.add_argument("--image", required=True)
     parser.add_argument("--exit-kind", required=True, choices=sorted(SUCCESS_STATUS))
     parser.add_argument("--timeout", type=float, default=30)
     parser.add_argument("--qemu-arg", action="append", default=[])
+    parser.add_argument(
+        "--sim-seeds",
+        type=int,
+        default=0,
+        help="Also run this many seeded interleavings. Only the simulator uses them.",
+    )
     parser.add_argument(
         "--expect-problem",
         help="Harness self-test: pass only if the run fails and reports this problem.",
@@ -139,24 +169,30 @@ def main():
     )
     args = parser.parse_args()
 
-    cmd = [
-        args.qemu,
-        "-nographic",
-        "-monitor",
-        "none",
-        "-serial",
-        "stdio",
-        "-no-reboot",
-        *args.qemu_arg,
-        "-kernel",
-        args.image,
-    ]
+    if args.qemu:
+        cmd = [
+            args.qemu,
+            "-nographic",
+            "-monitor",
+            "none",
+            "-serial",
+            "stdio",
+            "-no-reboot",
+            *args.qemu_arg,
+            "-kernel",
+            args.image,
+        ]
+    else:
+        cmd = [args.image]
     started = time.monotonic()
-    status, output, timed_out = run_qemu(cmd, args.timeout)
+    status, output, timed_out = run_image(cmd, args.timeout)
     elapsed = time.monotonic() - started
 
     result = parse(output)
     problems = verdict(result, status, SUCCESS_STATUS[args.exit_kind], timed_out)
+
+    if not problems and args.sim_seeds:
+        problems = sweep_seeds(cmd, args)
 
     if args.expect_problem:
         return check_expected_failure(args, problems, output)

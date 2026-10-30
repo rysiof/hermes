@@ -1,7 +1,7 @@
 """User-facing rules: hermes_image and hermes_test."""
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
-load(":registry.bzl", "ALL_QEMU_BOARDS", "BOARDS")
+load(":registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS", "BOARDS")
 load(":rust.bzl", "hermes_rust_binary")
 
 def _board_transition_impl(_settings, attr):
@@ -47,17 +47,16 @@ def _hermes_qemu_test_impl(ctx):
     board = BOARDS[ctx.attr.board]
     runner = ctx.attr._runner[DefaultInfo]
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
-    qemu_args = " ".join(["--qemu-arg=" + a for a in board["qemu_args"]])
+    qemu_args = " ".join(["--qemu-arg=" + a for a in board.get("qemu_args", [])])
     ctx.actions.write(
         output = script,
         is_executable = True,
         content = """#!/bin/bash
-exec "{runner}" --qemu "{qemu_dir}/{qemu}" --exit-kind {exit} --image "{image}" \\
+exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" \\
     --timeout {timeout} {qemu_args} {extra} "$@"
 """.format(
             runner = runner.files_to_run.executable.short_path,
-            qemu_dir = ctx.attr._qemu_dir[BuildSettingInfo].value,
-            qemu = board["qemu"],
+            emulator = '--qemu "{}/{}"'.format(ctx.attr._qemu_dir[BuildSettingInfo].value, board["qemu"]) if "qemu" in board else "",
             exit = board["exit"],
             image = image.short_path,
             timeout = ctx.attr.timeout_secs,
@@ -67,6 +66,7 @@ exec "{runner}" --qemu "{qemu_dir}/{qemu}" --exit-kind {exit} --image "{image}" 
                 for flag, value in (
                     ("expect-problem", ctx.attr.expect_problem),
                     ("expect-output", ctx.attr.expect_output),
+                    ("sim-seeds", str(ctx.attr.sim_seeds) if ctx.attr.sim_seeds else ""),
                 )
                 if value
             ]),
@@ -86,6 +86,7 @@ _hermes_qemu_test = rule(
         "timeout_secs": attr.int(default = 30),
         "expect_problem": attr.string(),
         "expect_output": attr.string(),
+        "sim_seeds": attr.int(),
         "_runner": attr.label(
             default = "//tools/qemu_runner",
             cfg = "target",
@@ -94,6 +95,11 @@ _hermes_qemu_test = rule(
         "_qemu_dir": attr.label(default = "//build:qemu_dir"),
     },
 )
+
+_LINKER_SCRIPT = select({
+    "//build/platforms:is_sim": None,
+    "//conditions:default": "//build:linker_script",
+})
 
 _RUSTC_FLAGS = select({
     # The target defaults to static-pie, but the boot trampoline uses absolute addresses.
@@ -106,7 +112,7 @@ def _binary(name, srcs, deps):
         name = name,
         srcs = srcs,
         crate_root = srcs[0],
-        linker_script = "//build:linker_script",
+        linker_script = _LINKER_SCRIPT,
         rustc_flags = _RUSTC_FLAGS,
         tags = ["manual"],
         deps = ["//arch", "//arch/api", "//kernel", "//kernel/kcore"] + deps,
@@ -127,7 +133,7 @@ def _config_inputs(name, conf, overlay):
             labels[kind] = ""
     return labels
 
-def hermes_image(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None):
+def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overlay = None):
     """An application image, built once per board as `<name>_<board>`."""
     _binary(name + "_bin", srcs, deps)
     labels = _config_inputs(name, conf, overlay)
@@ -144,11 +150,12 @@ def hermes_image(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, o
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = ""):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50):
     """A test image run once per board, as `<name>_<board>`.
 
-    `expect_problem` and `expect_output` are for testing the harness itself: the run
-    passes only if the image fails in the way described.
+    On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
+    arrive. `expect_problem` and `expect_output` are for testing the harness itself: the
+    run passes only if the image fails in the way described.
     """
     _binary(name + "_bin", srcs, deps)
     labels = _config_inputs(name, conf, overlay)
@@ -164,6 +171,7 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             timeout_secs = timeout_secs,
             expect_problem = expect_problem,
             expect_output = expect_output,
+            sim_seeds = sim_seeds if "qemu" not in BOARDS[board] else 0,
             size = size,
             tags = tags + ["qemu"],
         )

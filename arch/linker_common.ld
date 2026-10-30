@@ -17,13 +17,13 @@ SECTIONS
     .rodata : ALIGN(8) {
         *(.rodata .rodata.*)
         . = ALIGN(8);
-        __ktests_start = .;
-        KEEP(*(.ktests))
-        __ktests_end = .;
+        __start_hermes_ktests = .;
+        KEEP(*(hermes_ktests))
+        __stop_hermes_ktests = .;
         . = ALIGN(8);
-        __irq_records_start = .;
-        KEEP(*(.irq_records))
-        __irq_records_end = .;
+        __start_hermes_irq_records = .;
+        KEEP(*(hermes_irq_records))
+        __stop_hermes_irq_records = .;
     } > ROM
 
     .data : ALIGN(8) {

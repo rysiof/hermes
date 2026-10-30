@@ -17,20 +17,29 @@ pub struct IrqRecord {
     pub handler: fn(),
 }
 
+// Named so that a host linker, with no script of ours, provides these bounds itself.
 unsafe extern "C" {
-    static __irq_records_start: u8;
-    static __irq_records_end: u8;
+    static __start_hermes_irq_records: u8;
+    static __stop_hermes_irq_records: u8;
 }
 
 fn records() -> &'static [IrqRecord] {
     // SAFETY: the linker script brackets the section holding only `IrqRecord`s
     // placed by `irq_connect!`.
     unsafe {
-        let start = (&raw const __irq_records_start).cast::<IrqRecord>();
-        let end = (&raw const __irq_records_end).cast::<IrqRecord>();
+        let start = (&raw const __start_hermes_irq_records).cast::<IrqRecord>();
+        let end = (&raw const __stop_hermes_irq_records).cast::<IrqRecord>();
         core::slice::from_raw_parts(start, end.offset_from(start) as usize)
     }
 }
+
+const NOT_A_LINE: u32 = u32::MAX;
+
+/// A host link only defines a section's bounds if the section exists, so there's always
+/// one record, which `init` skips.
+#[used]
+#[unsafe(link_section = "hermes_irq_records")]
+static SENTINEL: IrqRecord = IrqRecord { line: NOT_A_LINE, priority: 0, handler: || {} };
 
 /// Why a line couldn't be connected.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -72,7 +81,7 @@ pub const SOFT_LINE: u32 = Intc::SOFT_LINE;
 
 pub(crate) fn init() {
     Intc::init();
-    for record in records() {
+    for record in records().iter().filter(|r| r.line != NOT_A_LINE) {
         connect(record.line, record.priority, record.handler).expect("bad irq_connect! record");
     }
 }
@@ -146,7 +155,7 @@ macro_rules! irq_connect {
             use $node as node;
 
             #[used]
-            #[unsafe(link_section = ".irq_records")]
+            #[unsafe(link_section = "hermes_irq_records")]
             static RECORD: $crate::irq::IrqRecord = $crate::irq::IrqRecord {
                 line: node::IRQ,
                 priority: node::IRQ_PRIORITY,

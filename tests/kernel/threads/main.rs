@@ -47,12 +47,14 @@ static STOP: AtomicBool = AtomicBool::new(false);
 fn spin_a() {
     while !STOP.load(SeqCst) {
         SPINNING.fetch_or(1, SeqCst);
+        hermes::time::now();
     }
 }
 
 fn spin_b() {
     while !STOP.load(SeqCst) {
         SPINNING.fetch_or(2, SeqCst);
+        hermes::time::now();
     }
 }
 

@@ -8,6 +8,7 @@ alias(
         "//build/platforms:is_arm64": "//arch/arm64",
         "//build/platforms:is_cortex_m": "//arch/cortex_m",
         "//build/platforms:is_x86_64": "//arch/x86_64",
+        "//build/platforms:is_sim": "//arch/sim",
     }),
 )
 

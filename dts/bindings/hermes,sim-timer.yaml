@@ -1,0 +1,3 @@
+description: The simulator's virtual-time timer.
+compatible: "hermes,sim-timer"
+include: base.yaml

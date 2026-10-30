@@ -55,3 +55,13 @@ BOARDS = {
 }
 
 ALL_QEMU_BOARDS = sorted(BOARDS.keys())
+
+# Runs as a host process, with virtual time.
+SIM_BOARD = "native_sim"
+
+BOARDS[SIM_BOARD] = {
+    "platform": "@platforms//host",
+    "exit": "process",
+}
+
+ALL_BOARDS = ALL_QEMU_BOARDS + [SIM_BOARD]

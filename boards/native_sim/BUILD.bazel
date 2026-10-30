@@ -1,0 +1,8 @@
+load("//build:board.bzl", "hermes_board")
+
+hermes_board(
+    name = "native_sim",
+    defconfig = "defconfig",
+    dts = "board.dts",
+    visibility = ["//visibility:public"],
+)

@@ -1,7 +1,9 @@
 load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
 
 hermes_test(
     name = "sync",
     srcs = ["main.rs"],
+    boards = ALL_BOARDS,
 )
 exports_files(["main.rs"])

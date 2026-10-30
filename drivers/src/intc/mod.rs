@@ -28,6 +28,8 @@ pub mod gicv3;
 pub mod nvic;
 #[cfg(CONFIG_INTC_PLIC)]
 pub mod plic;
+#[cfg(CONFIG_SIM_DEVICES)]
+pub mod sim;
 
 macro_rules! intc_type {
     (sifive_plic_1_0_0, $node:ident) => {
@@ -48,7 +50,7 @@ macro_rules! intc_type {
     };
     (hermes_sim_intc, $node:ident) => {
         /// The controller named by `chosen { hermes,intc }`.
-        pub type Intc = hermes_arch::sim::SimIntc;
+        pub type Intc = sim::SimIntc;
     };
 }
 hermes_dt::dt_chosen_intc!(intc_type);

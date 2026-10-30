@@ -25,6 +25,8 @@ pub mod arm_generic;
 pub mod clint;
 #[cfg(CONFIG_LAPIC)]
 pub mod lapic;
+#[cfg(CONFIG_SIM_DEVICES)]
+pub mod sim;
 #[cfg(CONFIG_TIMER_SYSTICK)]
 pub mod systick;
 
@@ -47,7 +49,7 @@ macro_rules! timer_type {
     };
     (hermes_sim_timer, $node:ident) => {
         /// The timer named by `chosen { hermes,timer }`.
-        pub type SysTimer = hermes_arch::sim::SimTimer;
+        pub type SysTimer = sim::SimTimer;
     };
 }
 hermes_dt::dt_chosen_timer!(timer_type);

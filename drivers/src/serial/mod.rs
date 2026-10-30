@@ -16,6 +16,8 @@ pub mod ns16550;
 pub mod ns16550_pio;
 #[cfg(CONFIG_UART_PL011)]
 pub mod pl011;
+#[cfg(CONFIG_SIM_DEVICES)]
+pub mod sim;
 
 macro_rules! console_type {
     (ns16550, $node:ident) => {
@@ -29,6 +31,9 @@ macro_rules! console_type {
     };
     (arm_cmsdk_uart, $node:ident) => {
         type ConsoleDevice = cmsdk::Cmsdk;
+    };
+    (hermes_sim_console, $node:ident) => {
+        type ConsoleDevice = sim::SimConsole;
     };
 }
 hermes_dt::dt_chosen_console!(console_type);

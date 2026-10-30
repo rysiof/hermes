@@ -1,0 +1,319 @@
+//! The simulator port: the whole kernel as an ordinary host process.
+//!
+//! It's deterministic. Time is virtual, advancing with kernel activity and jumping
+//! ahead when everything is idle, so a test that sleeps for an hour takes microseconds.
+//! Interrupts aren't signals: they're delivered only at preemption points, which are
+//! the moments a port would unmask them. A seed from `HERMES_SIM_SEED` varies when they
+//! arrive, and replays exactly.
+//!
+//! The price is that a missing `irq_lock` around a critical section can't be found here,
+//! and code spinning without calling into the kernel never gets interrupted. The QEMU
+//! boards cover those.
+#![no_std]
+
+use core::arch::{asm, global_asm};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use hermes_arch_api::{Arch, Context, ExitCode, hermes_irq, hermes_irq_exit, hermes_pick_switch, hermes_thread_main};
+
+global_asm!(
+    r#"
+    .text
+    .global hermes_switch
+hermes_switch:
+    pushq %rbp
+    pushq %rbx
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    movq %rsp, (%rdi)
+    movq (%rsi), %rsp
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %rbx
+    popq %rbp
+    ret
+
+    # First run of a thread: r12 holds its argument.
+    .global __thread_start
+__thread_start:
+    movq %r12, %rdi
+    call {thread_entry}
+    "#,
+    thread_entry = sym thread_entry,
+    options(att_syntax)
+);
+
+unsafe extern "C" {
+    fn __thread_start();
+    fn hermes_switch(from: *mut Context, to: *const Context);
+    fn hermes_boot() -> !;
+}
+
+#[link(name = "c")]
+unsafe extern "C" {
+    fn write(fd: i32, buffer: *const u8, count: usize) -> isize;
+    fn _exit(status: i32) -> !;
+    fn getenv(name: *const core::ffi::c_char) -> *const core::ffi::c_char;
+}
+
+/// The host's entry point.
+#[unsafe(no_mangle)]
+extern "C" fn main() -> i32 {
+    // SAFETY: called once, as a port's reset path does, and never returns.
+    unsafe { hermes_boot() }
+}
+
+/// Precompiled `core` refers to this. Unwinding never happens with `panic=abort`.
+#[unsafe(no_mangle)]
+extern "C" fn rust_eh_personality() {}
+
+/// Lines below this are deliverable.
+pub const NUM_LINES: u32 = 64;
+pub const TIMER_LINE: u32 = 0;
+pub const SOFT_LINE: u32 = 1;
+
+static MASKED: AtomicBool = AtomicBool::new(true);
+static PENDING: AtomicU64 = AtomicU64::new(0);
+static ENABLED: AtomicU64 = AtomicU64::new(0);
+static TICKS: AtomicU64 = AtomicU64::new(0);
+static ALARM: AtomicU64 = AtomicU64::new(u64::MAX);
+static STEPS: AtomicU64 = AtomicU64::new(0);
+static RNG: AtomicU64 = AtomicU64::new(0);
+static NESTED: AtomicBool = AtomicBool::new(false);
+
+/// How many preemption points make up a tick of virtual time.
+const STEPS_PER_TICK: u64 = 32;
+
+const IRQ_STACK_SIZE: usize = 256 * 1024;
+
+#[repr(align(16))]
+struct IrqStack(core::cell::UnsafeCell<[u8; IRQ_STACK_SIZE]>);
+
+// SAFETY: only used by `run_on_irq_stack`, which never reenters.
+unsafe impl Sync for IrqStack {}
+
+static IRQ_STACK: IrqStack = IrqStack(core::cell::UnsafeCell::new([0; IRQ_STACK_SIZE]));
+
+fn next_random() -> u64 {
+    let mut x = RNG.load(Relaxed);
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    RNG.store(x, Relaxed);
+    x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+}
+
+fn seed_from_environment() {
+    // SAFETY: the name is NUL-terminated, and a result is a NUL-terminated string.
+    let text = unsafe { getenv(c"HERMES_SIM_SEED".as_ptr()) };
+    if text.is_null() {
+        return;
+    }
+    // SAFETY: as above.
+    let text = unsafe { core::ffi::CStr::from_ptr(text) };
+    let seed = text.to_str().ok().and_then(|t| t.parse::<u64>().ok()).unwrap_or(0);
+    RNG.store(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, Relaxed);
+}
+
+fn check_alarm() {
+    if TICKS.load(Relaxed) >= ALARM.load(Relaxed) {
+        ALARM.store(u64::MAX, Relaxed);
+        PENDING.fetch_or(1 << TIMER_LINE, Relaxed);
+    }
+}
+
+/// One kernel activity's worth of virtual time.
+fn step() {
+    if STEPS.fetch_add(1, Relaxed) % STEPS_PER_TICK == STEPS_PER_TICK - 1 {
+        TICKS.fetch_add(1, Relaxed);
+    }
+    check_alarm();
+    // With a seed, sometimes deliver the timer early. The kernel must cope, since real
+    // hardware can do the equivalent by racing with a reprogrammed alarm.
+    if RNG.load(Relaxed) != 0 && next_random() % 8 == 0 {
+        PENDING.fetch_or(1 << TIMER_LINE, Relaxed);
+    }
+}
+
+fn take_deliverable() -> Option<u32> {
+    let ready = PENDING.load(Relaxed) & ENABLED.load(Relaxed);
+    if ready == 0 {
+        return None;
+    }
+    let line = ready.trailing_zeros();
+    PENDING.fetch_and(!(1 << line), Relaxed);
+    Some(line)
+}
+
+extern "C" fn dispatch(line: usize) {
+    // SAFETY: running on the interrupt stack with interrupts masked, as this requires.
+    unsafe { hermes_irq(line) };
+}
+
+fn run_on_irq_stack(line: usize) {
+    let top = (IRQ_STACK.0.get() as usize + IRQ_STACK_SIZE) & !15;
+    // SAFETY: rbx is saved by hand because it can't be an asm operand, and holds the
+    // old stack pointer across the call. The handler follows the C ABI on its own stack.
+    unsafe {
+        asm!(
+            "push rbx",
+            "mov rbx, rsp",
+            "mov rsp, {top}",
+            "call {dispatch}",
+            "mov rsp, rbx",
+            "pop rbx",
+            top = in(reg) top,
+            dispatch = sym dispatch,
+            in("rdi") line,
+            clobber_abi("C"),
+        );
+    }
+}
+
+/// A preemption point. Delivers whatever is pending, as hardware would on unmasking.
+fn deliver() {
+    if MASKED.load(Relaxed) || NESTED.load(Relaxed) {
+        return;
+    }
+    step();
+    while let Some(line) = take_deliverable() {
+        MASKED.store(true, Relaxed);
+        NESTED.store(true, Relaxed);
+        run_on_irq_stack(line as usize);
+        NESTED.store(false, Relaxed);
+        // SAFETY: back on the interrupted stack with interrupts masked. May switch to
+        // another thread; this resumes when the interrupted thread is rescheduled.
+        unsafe { hermes_irq_exit() };
+        MASKED.store(false, Relaxed);
+    }
+}
+
+extern "C" fn thread_entry(arg: usize) -> ! {
+    // A switch always happens with interrupts masked, and threads start unmasked.
+    MASKED.store(false, Relaxed);
+    deliver();
+    // SAFETY: this is how a thread enters the kernel, once.
+    unsafe { hermes_thread_main(arg) }
+}
+
+/// The simulated interrupt controller's operations.
+pub fn line_enable(line: u32) {
+    ENABLED.fetch_or(1 << line, Relaxed);
+}
+
+pub fn line_disable(line: u32) {
+    ENABLED.fetch_and(!(1 << line), Relaxed);
+}
+
+pub fn line_raise(line: u32) {
+    PENDING.fetch_or(1 << line, Relaxed);
+}
+
+/// The simulated timer's operations.
+pub fn ticks() -> u64 {
+    TICKS.load(Relaxed)
+}
+
+pub fn set_alarm(tick: u64) {
+    ALARM.store(tick, Relaxed);
+    check_alarm();
+}
+
+/// Writes to the host's standard output.
+pub fn console_write(byte: u8) {
+    // SAFETY: passes a valid one-byte buffer. A failed write has nowhere to be reported.
+    let _ = unsafe { write(1, &byte, 1) };
+}
+
+const SWITCH_REGS: usize = 6;
+const R12_SLOT: usize = 3;
+const RETURN_SLOT: usize = 6;
+
+pub struct Cpu;
+
+// SAFETY: runs on one host thread, so the relaxed atomics above are really plain state,
+// and the assembly follows the contract described on each trait method.
+unsafe impl Arch for Cpu {
+    type IrqKey = bool;
+
+    fn init() {
+        seed_from_environment();
+    }
+
+    fn irq_lock() -> bool {
+        MASKED.swap(true, Relaxed)
+    }
+
+    fn irq_unlock(key: bool) {
+        MASKED.store(key, Relaxed);
+        deliver();
+    }
+
+    fn irq_enable() {
+        Self::irq_unlock(false);
+    }
+
+    fn init_context(stack_top: *mut u8, arg: usize) -> Context {
+        let sp = (stack_top as usize & !15) - (SWITCH_REGS + 1) * size_of::<usize>();
+        let frame = sp as *mut usize;
+        // SAFETY: the caller owns the stack, and the frame fits below its top.
+        unsafe {
+            frame.write_bytes(0, SWITCH_REGS + 1);
+            frame.add(R12_SLOT).write(arg);
+            frame.add(RETURN_SLOT).write(__thread_start as *const () as usize);
+        }
+        Context { sp }
+    }
+
+    fn reschedule() {
+        let mut pair = [core::ptr::null_mut(); 2];
+        // SAFETY: interrupts are masked per this method's contract, and the kernel
+        // returns contexts that outlive the switch.
+        unsafe {
+            if hermes_pick_switch(&mut pair) {
+                hermes_switch(pair[0], pair[1]);
+            }
+        }
+    }
+
+    /// Everything is idle, so jump to the next event. With none, nothing can ever
+    /// happen again, which on real hardware would be a silent hang.
+    fn idle_wait() {
+        if PENDING.load(Relaxed) & ENABLED.load(Relaxed) == 0 {
+            let alarm = ALARM.load(Relaxed);
+            assert!(alarm != u64::MAX, "sim: idle with no pending event, so nothing can run again");
+            TICKS.fetch_max(alarm, Relaxed);
+            check_alarm();
+        }
+        // Lets the interrupt in, then masks again as the contract requires.
+        MASKED.store(false, Relaxed);
+        deliver();
+        MASKED.store(true, Relaxed);
+    }
+
+    fn cycle_count() -> u64 {
+        STEPS.load(Relaxed)
+    }
+
+    fn exit(code: ExitCode) -> ! {
+        let status = match code {
+            ExitCode::Success => 0,
+            ExitCode::Failure => 1,
+        };
+        // SAFETY: ends the process.
+        unsafe { _exit(status) }
+    }
+
+    fn probe_regs_survive_preemption(_seed: usize, _iterations: usize) -> bool {
+        unimplemented!("nothing preempts asynchronously here, so the probe has no meaning")
+    }
+
+    fn probe_clobber_caller_saved() {}
+
+    fn probe_regs_survive_switch(_seed: usize, _f: extern "C" fn()) -> bool {
+        unimplemented!("the conformance suite doesn't run on the simulator")
+    }
+}

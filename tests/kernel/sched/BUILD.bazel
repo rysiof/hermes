@@ -1,20 +1,24 @@
 load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
 
 hermes_test(
     name = "fifo",
     srcs = ["fifo.rs"],
+    boards = ALL_BOARDS,
     conf = "fifo.conf",
 )
 
 hermes_test(
     name = "edf",
     srcs = ["edf.rs"],
+    boards = ALL_BOARDS,
     conf = "edf.conf",
 )
 
 hermes_test(
     name = "cooperative",
     srcs = ["cooperative.rs"],
+    boards = ALL_BOARDS,
     conf = "cooperative.conf",
 )
 
@@ -22,11 +26,13 @@ hermes_test(
 hermes_test(
     name = "sync_on_edf",
     srcs = ["//tests/kernel/sync:main.rs"],
+    boards = ALL_BOARDS,
     conf = "edf.conf",
 )
 
 hermes_test(
     name = "workq_on_edf",
     srcs = ["//tests/kernel/workq:main.rs"],
+    boards = ALL_BOARDS,
     conf = "edf.conf",
 )

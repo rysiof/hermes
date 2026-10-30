@@ -1,0 +1,11 @@
+description: The simulator's interrupt controller.
+compatible: "hermes,sim-intc"
+include: base.yaml
+properties:
+  interrupt-controller:
+    type: boolean
+    required: true
+  "#interrupt-cells":
+    type: int
+    const: 2
+interrupt-cells: [irq, priority]

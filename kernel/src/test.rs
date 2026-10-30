@@ -16,20 +16,26 @@ pub struct TestCase {
     pub run: fn(),
 }
 
+/// A host link only defines a section's bounds if the section exists, so there's always
+/// one case, which `run` skips.
+#[used]
+#[unsafe(link_section = "hermes_ktests")]
+static SENTINEL: TestCase = TestCase { name: "", run: || {} };
+
 unsafe extern "C" {
     // Only the addresses matter, so the type is an opaque placeholder.
-    static __ktests_start: u8;
-    static __ktests_end: u8;
+    static __start_hermes_ktests: u8;
+    static __stop_hermes_ktests: u8;
 }
 
 static IN_TEST: AtomicBool = AtomicBool::new(false);
 
-fn cases() -> &'static [TestCase] {
+fn all_cases() -> &'static [TestCase] {
     // SAFETY: the linker script brackets the section holding only `TestCase`
     // records placed by `ktest!`.
     unsafe {
-        let start = (&raw const __ktests_start).cast::<TestCase>();
-        let end = (&raw const __ktests_end).cast::<TestCase>();
+        let start = (&raw const __start_hermes_ktests).cast::<TestCase>();
+        let end = (&raw const __stop_hermes_ktests).cast::<TestCase>();
         core::slice::from_raw_parts(start, end.offset_from(start) as usize)
     }
 }
@@ -62,16 +68,17 @@ pub fn on_panic(info: &core::panic::PanicInfo) {
 /// A panic ends the image at the failing case: the runner then sees a missing
 /// HERMES-TEST-END and a case count mismatch, both of which fail the run.
 pub fn run(suite: &str) -> ! {
-    let cases = cases();
-    println!("HERMES-TEST-BEGIN suite={} cases={}", suite, cases.len());
+    let cases = || all_cases().iter().filter(|c| !c.name.is_empty());
+    let count = cases().count();
+    println!("HERMES-TEST-BEGIN suite={} cases={}", suite, count);
     IN_TEST.store(true, Ordering::Relaxed);
-    for case in cases {
+    for case in cases() {
         // SAFETY: nothing reads CURRENT concurrently; see on_panic.
         unsafe { CURRENT = case.name };
         (case.run)();
         println!("HERMES-CASE name={} result=PASS", case.name);
     }
-    println!("HERMES-TEST-END passed={} failed=0 skipped=0", cases.len());
+    println!("HERMES-TEST-END passed={} failed=0 skipped=0", count);
     Cpu::exit(ExitCode::Success)
 }
 
@@ -84,7 +91,7 @@ macro_rules! ktest {
 
             const _: () = {
                 #[used]
-                #[unsafe(link_section = ".ktests")]
+                #[unsafe(link_section = "hermes_ktests")]
                 static CASE: $crate::test::TestCase = $crate::test::TestCase {
                     name: core::stringify!($name),
                     run: $name,
