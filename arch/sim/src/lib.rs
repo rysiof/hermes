@@ -57,6 +57,20 @@ unsafe extern "C" {
     fn write(fd: i32, buffer: *const u8, count: usize) -> isize;
     fn _exit(status: i32) -> !;
     fn getenv(name: *const core::ffi::c_char) -> *const core::ffi::c_char;
+    fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut u8;
+}
+
+const HEAP_SIZE: usize = 64 * 1024 * 1024;
+const PROT_READ_WRITE_EXEC: i32 = 1 | 2 | 4;
+const MAP_PRIVATE_ANONYMOUS: i32 = 0x02 | 0x20;
+
+/// The simulator has no linker script to leave RAM over, so the heap is mapped here. It's
+/// executable because loaded modules run from it, and there's no MMU to do that properly.
+pub fn heap_region() -> (*mut u8, usize) {
+    // SAFETY: asks for fresh memory, with no address constraint.
+    let memory = unsafe { mmap(core::ptr::null_mut(), HEAP_SIZE, PROT_READ_WRITE_EXEC, MAP_PRIVATE_ANONYMOUS, -1, 0) };
+    assert!(memory as isize != -1, "sim: can't map the heap");
+    (memory, HEAP_SIZE)
 }
 
 /// The host's entry point.

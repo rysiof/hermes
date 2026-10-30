@@ -4,6 +4,8 @@
 pub mod console;
 pub mod irq;
 pub mod lock;
+#[cfg(CONFIG_HEAP)]
+pub mod mem;
 pub mod sync;
 pub mod test;
 #[cfg(CONFIG_MULTITHREADING)]
@@ -27,6 +29,8 @@ pub extern "C" fn hermes_boot() -> ! {
     use hermes_drivers::serial::{CONSOLE, Uart};
     Cpu::init();
     CONSOLE.init();
+    #[cfg(CONFIG_HEAP)]
+    mem::init();
     irq::init();
     start()
 }

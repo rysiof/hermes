@@ -30,6 +30,9 @@ SECTIONS
         __data_start = .;
         *(.data .data.*)
         *(.sdata .sdata.*)
+        /* Precompiled core and alloc are position independent, so even a static image has
+         * one. It has to be above the heap's start: an orphan would land in the heap. */
+        *(.got .got.*)
         . = ALIGN(8);
         __data_end = .;
     } > RAM AT > ROM
@@ -53,6 +56,10 @@ SECTIONS
         . += __irq_stack_size;
         __irq_stack_top = .;
     } > RAM
+
+    /* Everything left over is the heap's. */
+    __heap_start = ALIGN(16);
+    __heap_end = ORIGIN(RAM) + LENGTH(RAM);
 
     /DISCARD/ : {
         *(.eh_frame .eh_frame_hdr)

@@ -109,6 +109,19 @@ config STACK_SENTINEL
 
 endif # MULTITHREADING
 
+config HEAP
+	bool "Dynamic memory"
+	default y
+	help
+	  An allocator over the RAM the image doesn't use, which also backs Rust's
+	  Box, Vec and so on through the alloc crate. Each operation takes bounded
+	  time with interrupts masked.
+
+config HEAP_MAX_SIZE
+	int "Most RAM to give the heap, in bytes; 0 takes all that's left"
+	default 0
+	depends on HEAP
+
 config WORKQUEUE
 	bool "Work queues"
 	default y
