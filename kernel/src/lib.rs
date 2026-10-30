@@ -46,6 +46,20 @@ fn start() -> ! {
     Cpu::exit(ExitCode::Success)
 }
 
+// Ports refer to these from their context switch code, which the linker discards in
+// an image without threads, along with these.
+#[cfg(not(CONFIG_MULTITHREADING))]
+#[unsafe(no_mangle)]
+extern "C" fn hermes_pick_switch(_out: *mut [*mut hermes_arch_api::Context; 2]) -> bool {
+    false
+}
+
+#[cfg(not(CONFIG_MULTITHREADING))]
+#[unsafe(no_mangle)]
+extern "C" fn hermes_thread_main(_arg: usize) -> ! {
+    unreachable!("a thread started in an image without threads");
+}
+
 /// Declares the application's entry point.
 #[macro_export]
 macro_rules! main {

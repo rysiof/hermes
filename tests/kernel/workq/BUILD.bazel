@@ -4,3 +4,4 @@ hermes_test(
     name = "workq",
     srcs = ["main.rs"],
 )
+exports_files(["main.rs"])

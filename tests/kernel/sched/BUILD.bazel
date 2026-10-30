@@ -1,0 +1,32 @@
+load("//build:defs.bzl", "hermes_test")
+
+hermes_test(
+    name = "fifo",
+    srcs = ["fifo.rs"],
+    conf = "fifo.conf",
+)
+
+hermes_test(
+    name = "edf",
+    srcs = ["edf.rs"],
+    conf = "edf.conf",
+)
+
+hermes_test(
+    name = "cooperative",
+    srcs = ["cooperative.rs"],
+    conf = "cooperative.conf",
+)
+
+# The shared suites must also hold on the other schedulers.
+hermes_test(
+    name = "sync_on_edf",
+    srcs = ["//tests/kernel/sync:main.rs"],
+    conf = "edf.conf",
+)
+
+hermes_test(
+    name = "workq_on_edf",
+    srcs = ["//tests/kernel/workq:main.rs"],
+    conf = "edf.conf",
+)

@@ -138,6 +138,8 @@ __irq_entry:
     eret
 
     // hermes_switch(from: *mut Context, to: *const Context)
+    // Its own section, so images without threads can drop it.
+    .section .text.switch, "ax"
     .equ SWITCH_FRAME, 12 * 8
     .global hermes_switch
 hermes_switch:

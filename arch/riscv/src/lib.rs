@@ -145,6 +145,8 @@ __trap_entry:
     mret
 
     # hermes_switch(from: *mut Context, to: *const Context)
+    # Its own section, so images without threads can drop it.
+    .section .text.switch, "ax"
     .equ SWITCH_REGS, 13
     .equ SWITCH_FRAME, ((SWITCH_REGS * XLEN + 15) / 16) * 16
 

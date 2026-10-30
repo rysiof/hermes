@@ -160,6 +160,8 @@ __trap_common:
     iretq
 
     # hermes_switch(from: *mut Context, to: *const Context)
+    # Its own section, so images without threads can drop it.
+    .section .text.switch, "ax"
     .global hermes_switch
 hermes_switch:
     pushq %rbp

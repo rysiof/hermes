@@ -1,0 +1,7 @@
+load("//build:defs.bzl", "hermes_test")
+
+hermes_test(
+    name = "single",
+    srcs = ["main.rs"],
+    conf = "prj.conf",
+)
