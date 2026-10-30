@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod elf;
+pub mod fs;
 pub mod heap;
 pub mod irq;
 pub mod list;
@@ -15,6 +16,7 @@ pub mod mem;
 pub mod pagetable;
 pub mod preempt;
 pub mod sched;
+pub mod storage;
 pub mod timeout;
 pub mod work;
 
