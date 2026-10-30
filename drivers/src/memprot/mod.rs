@@ -24,6 +24,10 @@ pub enum MemError {
 
 /// Memory protection hardware. Everything but `init` runs with interrupts masked.
 pub trait MemProtect {
+    /// True if a region takes one register only when it's a naturally aligned power of two,
+    /// and those are in short supply, so memory should be laid out with that in mind.
+    const SCARCE_POWER_OF_TWO_REGIONS: bool = false;
+
     /// Turns the hardware on. Runs at boot, on the boot stack.
     fn init();
     /// Prepares for `regions` becoming a domain's whole access, replacing any earlier ones.
@@ -40,10 +44,10 @@ pub trait MemProtect {
     fn set_kernel_executable(start: usize, size: usize, executable: bool) -> Result<(), MemError>;
 }
 
-#[cfg(CONFIG_MEMPROT_ARMV7M_MPU)]
-pub mod armv7m_mpu;
 #[cfg(CONFIG_MEMPROT_ARM64_MMU)]
 pub mod arm64_mmu;
+#[cfg(CONFIG_MEMPROT_ARMV7M_MPU)]
+pub mod armv7m_mpu;
 #[cfg(any(CONFIG_MEMPROT_ARM64_MMU, CONFIG_MEMPROT_X86_64_PAGING))]
 mod mmu;
 #[cfg(CONFIG_MEMPROT_PMP)]

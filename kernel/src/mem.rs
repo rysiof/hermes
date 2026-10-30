@@ -71,7 +71,7 @@ fn raw_region() -> (*mut u8, usize) {
 
 pub(crate) fn init() {
     let (start, mut size) = raw_region();
-    if hermes_config::HEAP_MAX_SIZE > 0 {
+    if hermes_config::HEAP_MAX_SIZE != 0 {
         size = size.min(hermes_config::HEAP_MAX_SIZE as usize);
     }
     let padding = start.align_offset(UNIT);

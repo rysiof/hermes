@@ -139,6 +139,46 @@ config USER_KERNEL_STACK_SIZE
 	help
 	  What system calls and interrupted user threads run on.
 
+config LOADER
+	bool "Load apps, services and drivers from memory"
+	default y
+	depends on HEAP
+	help
+	  Modules are ELF images, built with hermes_module, found anywhere in
+	  memory. Apps and services run in user mode in a domain of their own.
+	  Drivers run in the kernel, with its full privileges.
+
+if LOADER
+
+config LOADER_AUTOSTART
+	bool "Start modules embedded in the image during boot"
+	default y
+
+config MAX_MODULES
+	int "Modules that can be loaded at once"
+	default 8
+
+config MODULE_MAX_SIZE
+	int "Most memory a module can ask for, in bytes"
+	default 4194304
+
+config MODULE_MIN_PRIORITY
+	int "The most urgent priority a module's manifest can ask for"
+	default 4
+	help
+	  A manifest is the module's own word, so an urgent priority is capped at
+	  this value, to stop an untrusted module from starving everything below.
+
+config MAX_SERVICES
+	int "Services that can be registered at once"
+	default 8
+
+config IPC_MAX_MESSAGE
+	int "Longest request or reply a service can be sent, in bytes"
+	default 4096
+
+endif # LOADER
+
 endif # USERSPACE
 
 endif # MULTITHREADING

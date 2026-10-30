@@ -85,13 +85,26 @@ pub unsafe fn syscall(number: usize, a0: usize, a1: usize, a2: usize, a3: usize)
     unsafe {
         core::arch::asm!("int 0x80", inlateout("rax") number => result, in("rdi") a0, in("rsi") a1, in("rdx") a2, in("r10") a3)
     };
-    // The simulator has no user mode to trap out of. Modules find this through the loader.
+    // The simulator has no user mode to trap out of, just a call, set up by `set_sim_syscall`.
     #[cfg(all(target_arch = "x86_64", not(target_os = "none")))]
-    // SAFETY: an ordinary call, with the arguments it expects.
+    // SAFETY: only ever set to the kernel's `hermes_syscall`.
     unsafe {
-        result = hermes_syscall(number, a0, a1, a2, a3)
+        let entry: unsafe extern "C" fn(usize, usize, usize, usize, usize) -> usize =
+            core::mem::transmute(SIM_SYSCALL.load(core::sync::atomic::Ordering::Relaxed));
+        result = entry(number, a0, a1, a2, a3)
     };
     result
+}
+
+#[cfg(all(target_arch = "x86_64", not(target_os = "none")))]
+static SIM_SYSCALL: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// Tells [`syscall`] where the kernel is, on the simulator. The kernel calls this for threads
+/// in the image, and a loaded module for itself: it has its own copy of this code, and can't
+/// find the kernel's by name. Does nothing elsewhere.
+pub fn set_sim_syscall(_entry: usize) {
+    #[cfg(all(target_arch = "x86_64", not(target_os = "none")))]
+    SIM_SYSCALL.store(_entry, core::sync::atomic::Ordering::Relaxed);
 }
 
 /// One port of the kernel to a CPU architecture.

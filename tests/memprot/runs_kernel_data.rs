@@ -1,20 +1,27 @@
-//! The kernel is stopped from doing this, and the fault is reported.
+//! The kernel is stopped from running its own data, and the fault is reported. What it tries
+//! to run is an instruction that returns, so nothing but the protection could stop this.
 #![no_std]
 #![no_main]
 
-#[allow(dead_code)]
-static CONSTANT: u32 = 0x55aa_55aa;
-#[allow(dead_code)]
-static mut DATA: [u32; 16] = [0; 16];
+#[repr(align(16))]
+struct Data(core::cell::UnsafeCell<[u32; 4]>);
+// SAFETY: only this one test thread uses it.
+unsafe impl Sync for Data {}
 
-fn probe() {}
+static DATA: Data = Data(core::cell::UnsafeCell::new([0; 4]));
+
+#[cfg(target_arch = "aarch64")]
+const RETURN: u32 = 0xd65f_03c0;
+#[cfg(target_arch = "x86_64")]
+const RETURN: u32 = 0xc3c3_c3c3;
 
 hermes::ktest! {
     fn breaks_the_rule() {
-        let _ = probe;
         // SAFETY: not at all, deliberately. It faults and the image ends.
         unsafe {
-            let jump: fn() = core::mem::transmute(&raw const DATA); jump();
+            DATA.0.get().cast::<u32>().write_volatile(RETURN);
+            let jump: fn() = core::mem::transmute(DATA.0.get());
+            jump();
         }
         hermes::println!("still here, so nothing stopped it");
     }

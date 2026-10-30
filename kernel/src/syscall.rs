@@ -88,7 +88,10 @@ fn dispatch(number: usize, a0: usize, a1: usize, a2: usize, a3: usize) -> Result
         sys::CONSOLE_WRITE => console_write(a0, a1),
         sys::UPTIME_TICKS => Ok(time::now() as usize),
         sys::THREAD_ID => Ok(thread::current().index()),
-        sys::SEM_TAKE => semaphore(a0)?.take(timeout_from(a1)).map(|()| 0).map_err(|_| Error::TimedOut),
+        sys::SEM_TAKE => semaphore(a0)?
+            .take(timeout_from(a1))
+            .map(|()| 0)
+            .map_err(|_| Error::TimedOut),
         sys::SEM_GIVE => {
             semaphore(a0)?.give();
             Ok(0)

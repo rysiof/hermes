@@ -167,3 +167,38 @@ impl Manifest {
         core::str::from_utf8(&self.name[..end]).ok()
     }
 }
+
+/// A driver's interrupt handler. Non-zero means the interrupt was its own.
+pub type DriverIrqHandler = extern "C" fn(arg: usize) -> u32;
+
+/// A driver's service, called on the caller's thread. Returns the reply's length, or a
+/// negative [`Error`] code as given by [`Error::to_wire`].
+pub type DriverServiceHandler =
+    extern "C" fn(arg: usize, request: *const u8, request_len: usize, reply: *mut u8, reply_capacity: usize) -> usize;
+
+/// How a loaded driver reaches the kernel. A module can't link against kernel symbols, so
+/// this table is passed to its entry point. Versioned by [`ABI_VERSION`].
+#[repr(C)]
+pub struct DriverApi {
+    pub print: extern "C" fn(text: *const u8, len: usize),
+    /// Returns a handle for `irq_disconnect`, or a negative [`Error`] code.
+    pub irq_connect_shared: extern "C" fn(line: u32, priority: u32, handler: DriverIrqHandler, arg: usize) -> i64,
+    pub irq_disconnect: extern "C" fn(handle: i64),
+    pub irq_raise_soft: extern "C" fn(),
+    pub irq_soft_line: u32,
+    pub alloc: extern "C" fn(size: usize, align: usize) -> *mut u8,
+    pub free: extern "C" fn(memory: *mut u8),
+    /// Returns a handle for `service_unregister`, or a negative [`Error`] code.
+    pub service_register: extern "C" fn(name: *const u8, len: usize, handler: DriverServiceHandler, arg: usize) -> i64,
+    pub service_unregister: extern "C" fn(handle: i64),
+    pub panic: extern "C" fn(text: *const u8, len: usize) -> !,
+}
+
+/// What a driver's entry point is being asked to do.
+pub mod driver_op {
+    pub const INIT: usize = 0;
+    pub const EXIT: usize = 1;
+}
+
+/// What a module's panic leaves as its exit code.
+pub const EXIT_PANIC: usize = 0xdead;

@@ -40,7 +40,10 @@ fn worker(seed: u32) {
             held.push((block, round ^ seed));
         } else {
             let (block, tag) = held.swap_remove((state as usize >> 4) % held.len());
-            assert!(block.iter().all(|word| *word == tag), "another thread overwrote this block");
+            assert!(
+                block.iter().all(|word| *word == tag),
+                "another thread overwrote this block"
+            );
         }
         if round % 16 == 0 {
             hermes::thread::yield_now();

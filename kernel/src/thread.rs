@@ -83,7 +83,7 @@ pub enum ThreadEnd {
 /// Where a user thread goes, and with what.
 #[cfg(CONFIG_USERSPACE)]
 #[derive(Clone, Copy)]
-pub(crate) struct UserEntry {
+pub struct UserEntry {
     pub pc: usize,
     pub arg: usize,
     pub sp: usize,
@@ -367,6 +367,28 @@ impl Default for WaitList {
     }
 }
 
+#[cfg(CONFIG_USERSPACE)]
+impl Kernel {
+    /// Takes the most urgent waiter off a list while leaving it blocked, for whoever is now
+    /// dealing with what it wants, who will call [`Kernel::finish_waiter`].
+    pub(crate) fn take_waiter(&mut self, list: &mut WaitList) -> Option<ThreadId> {
+        let id = list.0.pop_front(&mut self.wait_links)?;
+        self.slots[id.index()].wait_on = None;
+        Some(id)
+    }
+
+    /// Readies a thread [`Kernel::take_waiter`] returned.
+    pub(crate) fn finish_waiter(&mut self, id: ThreadId) {
+        if self.slots[id.index()].state == State::Blocked {
+            self.unblock(id);
+        }
+    }
+
+    pub(crate) fn wake_all(&mut self, list: &mut WaitList) {
+        while self.wake_one(list).is_some() {}
+    }
+}
+
 /// Blocks the current thread on `list` and reports how the wait ended.
 pub(crate) fn wait(mut guard: KernelGuard, list: &KCell<WaitList>, timeout: Timeout) -> Result<(), WaitError> {
     if timeout == Timeout::NoWait {
@@ -494,6 +516,7 @@ fn finish(guard: &mut KernelGuard, id: ThreadId, end: ThreadEnd) {
     #[cfg(CONFIG_USERSPACE)]
     if let Some(user) = k.slots[id.index()].user {
         crate::domain::thread_ended(&mut guard.token, user.domain, user.own_stack);
+        crate::ipc::thread_ended(guard, id);
     }
 }
 
@@ -748,11 +771,7 @@ extern "C" fn user_trampoline(entry: usize) -> ! {
 
 /// Starts a thread in user mode at `pc`, on a stack in `domain`, and on `kernel_stack`.
 #[cfg(CONFIG_USERSPACE)]
-pub(crate) fn spawn_user(
-    user: UserEntry,
-    kernel_stack: (*mut u8, usize),
-    priority: Priority,
-) -> ThreadId {
+pub(crate) fn spawn_user(user: UserEntry, kernel_stack: (*mut u8, usize), priority: Priority) -> ThreadId {
     let mut guard = KernelGuard::lock();
     let k = kernel(&mut guard);
     let id = spawn(k, unreachable_entry, kernel_stack.0, kernel_stack.1, priority, None);
@@ -890,6 +909,8 @@ fn idle_main() {
 fn main_thread() {
     #[cfg(CONFIG_WORKQUEUE)]
     crate::workq::init();
+    #[cfg(CONFIG_LOADER_AUTOSTART)]
+    crate::loader::start_embedded();
     crate::hermes_app_main();
 }
 

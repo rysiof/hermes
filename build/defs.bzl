@@ -1,6 +1,9 @@
 """User-facing rules: hermes_image and hermes_test."""
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+load(":module.bzl", "MODULE_RUSTC_FLAGS")
 load(":registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS", "BOARDS")
 load(":rust.bzl", "hermes_rust_binary")
 
@@ -126,13 +129,41 @@ _RUSTC_FLAGS = select({
     "//conditions:default": [],
 })
 
-def _binary(name, srcs, deps):
+def _embedded_modules(name, modules):
+    """The code that puts `modules` in an image, and what compiling it needs."""
+    if not modules:
+        table = "//build:no_modules.rs"
+    else:
+        table = name + "_modules_rs"
+        write_file(
+            name = table,
+            out = name + "_modules.rs",
+            content = [
+                """const _: () = {{
+    #[used]
+    #[unsafe(link_section = "hermes_modules")]
+    static MODULE: $crate_loader::Embedded = $crate_loader::Embedded {{
+        image: include_bytes!(env!("HERMES_MODULE_{}")),
+    }};
+}};""".format(i).replace("$crate_loader", "hermes::loader")
+                for i in range(len(modules))
+            ],
+        )
+    env = {"HERMES_EMBEDDED_MODULES": "$(execpath {})".format(table)}
+    for i, module in enumerate(modules):
+        env["HERMES_MODULE_{}".format(i)] = "$(execpath {})".format(module)
+    return env, [table] + modules
+
+def _binary(name, srcs, deps, modules = []):
+    env, data = _embedded_modules(name, modules)
     hermes_rust_binary(
         name = name,
         srcs = srcs,
         crate_root = srcs[0],
         linker_script = _LINKER_SCRIPT,
         rustc_flags = _RUSTC_FLAGS,
+        rustc_env = env,
+        compile_data = data,
         tags = ["manual"],
         deps = ["//arch", "//arch/api", "//kernel", "//kernel/abi", "//kernel/kcore", "//kernel/user"] + deps,
     )
@@ -152,9 +183,24 @@ def _config_inputs(name, conf, overlay):
             labels[kind] = ""
     return labels
 
-def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overlay = None):
-    """An application image, built once per board as `<name>_<board>`."""
-    _binary(name + "_bin", srcs, deps)
+def hermes_module(name, srcs, deps = [], visibility = None):
+    """A program the kernel can load from memory: an app, service or driver, depending on which
+    macro of `hermes_user` it uses. Goes in an image's `modules`, or anywhere else."""
+    rust_binary(
+        name = name,
+        srcs = srcs,
+        crate_root = srcs[0],
+        edition = "2024",
+        rustc_flags = MODULE_RUSTC_FLAGS,
+        tags = ["manual"],
+        visibility = visibility,
+        deps = ["//arch/api", "//kernel/abi", "//kernel/user"] + deps,
+    )
+
+def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overlay = None, modules = []):
+    """An application image, built once per board as `<name>_<board>`. `modules` are embedded
+    in it, and by default started during boot."""
+    _binary(name + "_bin", srcs, deps, modules)
     labels = _config_inputs(name, conf, overlay)
     for board in boards:
         _hermes_image(
@@ -169,14 +215,14 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = []):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
     arrive. `expect_problem` and `expect_output` are for testing the harness itself: the
     run passes only if the image fails in the way described.
     """
-    _binary(name + "_bin", srcs, deps)
+    _binary(name + "_bin", srcs, deps, modules)
     labels = _config_inputs(name, conf, overlay)
     tests = []
     for board in boards:

@@ -5,7 +5,7 @@
 #![no_std]
 
 use core::fmt;
-pub use hermes_abi::{Error, IpcCall, IpcReceived, WAIT_FOREVER, sys};
+pub use hermes_abi::{EXIT_PANIC, Error, IpcCall, IpcReceived, Manifest, ModuleKind, WAIT_FOREVER, sys};
 use hermes_arch_api::syscall;
 
 /// A kernel object the kernel has granted this thread's domain, by its number there.
@@ -115,4 +115,200 @@ macro_rules! uprintln {
         use core::fmt::Write as _;
         let _ = core::writeln!($crate::Console, $($arg)*);
     }};
+}
+
+#[doc(hidden)]
+pub use hermes_arch_api::set_sim_syscall;
+
+/// Declares a loadable program that runs in user mode: its manifest and entry point. An app
+/// is expected to finish, and a service to stay up answering requests; the kernel treats them
+/// the same way, but tools can tell them apart.
+///
+/// ```ignore
+/// #![no_std]
+/// #![no_main]
+/// fn main() { hermes_user::uprintln!("hello"); }
+/// hermes_user::app!(name = "hello", stack = 8192, priority = 12, main);
+/// ```
+#[macro_export]
+macro_rules! app {
+    (name = $name:literal, stack = $stack:expr, priority = $priority:expr, $main:path) => {
+        $crate::__module!($crate::ModuleKind::App, $name, $stack, $priority, $main);
+    };
+}
+
+/// Declares a loadable service. See [`app!`].
+#[macro_export]
+macro_rules! service {
+    (name = $name:literal, stack = $stack:expr, priority = $priority:expr, $main:path) => {
+        $crate::__module!($crate::ModuleKind::Service, $name, $stack, $priority, $main);
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __module {
+    ($kind:expr, $name:literal, $stack:expr, $priority:expr, $main:path) => {
+        #[used]
+        static MANIFEST: $crate::Manifest = $crate::Manifest::new($name, $kind, $stack, $priority);
+
+        /// Where the kernel enters. On the simulator, the second argument says where system
+        /// calls go; everywhere else it means nothing.
+        #[unsafe(no_mangle)]
+        extern "C" fn _start(arg: usize, sim_syscall: usize) -> ! {
+            $crate::set_sim_syscall(sim_syscall);
+            // The manifest is only ever read from the image by the kernel, so this is what
+            // keeps the linker from dropping it.
+            let _ = unsafe { core::ptr::read_volatile(&raw const MANIFEST.magic) };
+            let _ = arg;
+            $main();
+            $crate::exit(0)
+        }
+
+        #[panic_handler]
+        fn panic(info: &core::panic::PanicInfo) -> ! {
+            $crate::uprintln!("panic in {}: {}", $name, info);
+            $crate::exit($crate::EXIT_PANIC)
+        }
+
+        // Precompiled core refers to this on a host target. Unwinding never happens here.
+        #[cfg(target_os = "linux")]
+        #[unsafe(no_mangle)]
+        extern "C" fn rust_eh_personality() {}
+    };
+}
+
+/// Gives a module a heap of `$size` bytes inside its own memory, so that `alloc`'s types work.
+/// A module has one thread, so nothing here needs a lock.
+#[macro_export]
+macro_rules! heap {
+    ($size:expr) => {
+        const _: () = {
+            use core::alloc::{GlobalAlloc, Layout};
+            use core::cell::UnsafeCell;
+            use $crate::heap_support::{Heap, Words};
+
+            #[repr(align(16))]
+            struct Storage(UnsafeCell<[u64; $size / 8]>);
+            // SAFETY: a module has one thread.
+            unsafe impl Sync for Storage {}
+            static STORAGE: Storage = Storage(UnsafeCell::new([0; $size / 8]));
+
+            struct State(UnsafeCell<(Heap, bool)>);
+            // SAFETY: a module has one thread.
+            unsafe impl Sync for State {}
+            static STATE: State = State(UnsafeCell::new((Heap::empty(), false)));
+
+            struct Memory;
+            impl Words for Memory {
+                fn len(&self) -> usize {
+                    $size / 8
+                }
+                fn get(&self, word: usize) -> u64 {
+                    assert!(word < $size / 8);
+                    // SAFETY: in bounds, and metadata words aren't inside any allocation.
+                    unsafe { STORAGE.0.get().cast::<u64>().add(word).read() }
+                }
+                fn set(&mut self, word: usize, value: u64) {
+                    assert!(word < $size / 8);
+                    // SAFETY: as in `get`.
+                    unsafe { STORAGE.0.get().cast::<u64>().add(word).write(value) }
+                }
+            }
+
+            struct Allocator;
+            // SAFETY: memory comes from the heap above, which hands each range out only once.
+            unsafe impl GlobalAlloc for Allocator {
+                unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+                    // SAFETY: a module has one thread, so this is the only reference.
+                    let state = unsafe { &mut *STATE.0.get() };
+                    let base = STORAGE.0.get() as usize;
+                    if !state.1 {
+                        state.0.init(&mut Memory, base);
+                        state.1 = true;
+                    }
+                    match state.0.alloc(&mut Memory, layout.size(), layout.align()) {
+                        Ok(offset) => (base + offset) as *mut u8,
+                        Err(_) => core::ptr::null_mut(),
+                    }
+                }
+
+                unsafe fn dealloc(&self, memory: *mut u8, _layout: Layout) {
+                    // SAFETY: as in `alloc`.
+                    let state = unsafe { &mut *STATE.0.get() };
+                    let offset = memory as usize - STORAGE.0.get() as usize;
+                    state
+                        .0
+                        .free(&mut Memory, offset)
+                        .expect("freed memory that isn't allocated");
+                }
+            }
+
+            #[global_allocator]
+            static ALLOCATOR: Allocator = Allocator;
+        };
+    };
+}
+
+#[doc(hidden)]
+pub mod heap_support {
+    pub use hermes_kcore::heap::{Heap, Words};
+}
+
+/// On a host target, these come from the C library, which a module doesn't have. Elsewhere
+/// precompiled `compiler_builtins` provides them. Volatile, or the compiler would turn these
+/// loops into calls to themselves.
+#[cfg(target_os = "linux")]
+mod host_mem {
+    use core::ffi::c_void;
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn memcpy(to: *mut c_void, from: *const c_void, len: usize) -> *mut c_void {
+        // SAFETY: as the C standard requires of the caller.
+        unsafe { memmove(to, from, len) }
+    }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn memmove(to: *mut c_void, from: *const c_void, len: usize) -> *mut c_void {
+        let (dest, source) = (to.cast::<u8>(), from.cast::<u8>());
+        let forward = (to as usize) < (from as usize);
+        for i in 0..len {
+            let i = if forward { i } else { len - 1 - i };
+            // SAFETY: as the C standard requires of the caller.
+            unsafe { dest.add(i).write_volatile(source.add(i).read_volatile()) };
+        }
+        to
+    }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn memset(to: *mut c_void, value: i32, len: usize) -> *mut c_void {
+        for i in 0..len {
+            // SAFETY: as the C standard requires of the caller.
+            unsafe { to.cast::<u8>().add(i).write_volatile(value as u8) };
+        }
+        to
+    }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, len: usize) -> i32 {
+        for i in 0..len {
+            // SAFETY: as the C standard requires of the caller.
+            let (x, y) = unsafe {
+                (
+                    a.cast::<u8>().add(i).read_volatile(),
+                    b.cast::<u8>().add(i).read_volatile(),
+                )
+            };
+            if x != y {
+                return i32::from(x) - i32::from(y);
+            }
+        }
+        0
+    }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn bcmp(a: *const c_void, b: *const c_void, len: usize) -> i32 {
+        // SAFETY: as the C standard requires of the caller.
+        unsafe { memcmp(a, b, len) }
+    }
 }

@@ -4,8 +4,8 @@ use crate::lock::{KCell, KernelGuard};
 use core::sync::atomic::{AtomicU32, Ordering};
 use hermes_config::NUM_IRQS;
 use hermes_drivers::intc::{Controller, Intc};
-use hermes_kcore::irq::{DispatchVerdict, IrqTable, LineChange};
 pub use hermes_kcore::irq::{ConnectError, IrqClaim, IrqHandle};
+use hermes_kcore::irq::{DispatchVerdict, IrqTable, LineChange};
 
 const LINES: usize = NUM_IRQS as usize;
 const SLOTS: usize = hermes_config::IRQ_MAX_HANDLERS as usize;

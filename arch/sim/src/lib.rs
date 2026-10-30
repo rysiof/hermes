@@ -68,7 +68,16 @@ const MAP_PRIVATE_ANONYMOUS: i32 = 0x02 | 0x20;
 /// executable because loaded modules run from it, and there's no MMU to do that properly.
 pub fn heap_region() -> (*mut u8, usize) {
     // SAFETY: asks for fresh memory, with no address constraint.
-    let memory = unsafe { mmap(core::ptr::null_mut(), HEAP_SIZE, PROT_READ_WRITE_EXEC, MAP_PRIVATE_ANONYMOUS, -1, 0) };
+    let memory = unsafe {
+        mmap(
+            core::ptr::null_mut(),
+            HEAP_SIZE,
+            PROT_READ_WRITE_EXEC,
+            MAP_PRIVATE_ANONYMOUS,
+            -1,
+            0,
+        )
+    };
     assert!(memory as isize != -1, "sim: can't map the heap");
     (memory, HEAP_SIZE)
 }
@@ -254,6 +263,7 @@ unsafe impl Arch for Cpu {
     type IrqKey = bool;
 
     fn init() {
+        hermes_arch_api::set_sim_syscall(hermes_arch_api::hermes_syscall as *const () as usize);
         seed_from_environment();
     }
 
@@ -282,7 +292,8 @@ unsafe impl Arch for Cpu {
         Context { sp }
     }
 
-    /// There's no user mode to enter: this only moves to the thread's other stack.
+    /// There's no user mode to enter: this only moves to the thread's other stack. A second
+    /// argument says where system calls go, which is what a loaded module's start code needs.
     unsafe fn enter_user(pc: usize, arg: usize, user_sp: usize, _kernel_sp: usize) -> ! {
         // SAFETY: `pc` is a function following the C ABI, which never returns, and the stack
         // is aligned as the ABI requires at a call.
@@ -294,6 +305,7 @@ unsafe impl Arch for Cpu {
                 pc = in(reg) pc,
                 user_sp = in(reg) user_sp,
                 in("rdi") arg,
+                in("rsi") hermes_arch_api::hermes_syscall as *const () as usize,
                 options(noreturn),
             )
         }

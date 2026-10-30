@@ -1,0 +1,38 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
+
+_MODULES = ["//tests/loader/modules:" + name for name in [
+    "hello",
+    "layout",
+    "wild_read",
+    "overflow",
+    "spin",
+    "calculator",
+    "calculator_client",
+    "crash_serving",
+    "driver_client",
+    "guest_panics",
+    "soft_irq_driver",
+    "sloppy_driver",
+    "failing_driver",
+]]
+
+hermes_test(
+    name = "loader",
+    srcs = ["main.rs"],
+    boards = ALL_BOARDS,
+    conf = "manual.conf",
+    modules = _MODULES,
+    timeout_secs = 60,
+)
+
+# Loading is on by default, so nothing here asks for it.
+hermes_test(
+    name = "autostart",
+    srcs = ["autostart.rs"],
+    boards = ALL_BOARDS,
+    modules = [
+        "//tests/loader/modules:hello",
+        "//tests/loader/modules:soft_irq_driver",
+    ],
+)

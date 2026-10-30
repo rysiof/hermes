@@ -34,9 +34,9 @@ SECTIONS
         KEEP(*(hermes_irq_records))
         __stop_hermes_irq_records = .;
         . = ALIGN(8);
-        __start_hermes_exports = .;
-        KEEP(*(hermes_exports))
-        __stop_hermes_exports = .;
+        __start_hermes_modules = .;
+        KEEP(*(hermes_modules))
+        __stop_hermes_modules = .;
         . = ALIGN(4096);
         __rodata_end = .;
     } > ROM

@@ -64,7 +64,7 @@ impl Format for Paging4 {
         let child = level + 1;
         let size = 1u64 << shift_of(Self::LEVELS, child);
         let kind = if child == LAST_LEVEL { 0 } else { HUGE };
-        (entry & !ADDRESS & !HUGE) + (entry & ADDRESS) + index as u64 * size | kind
+        ((entry & !ADDRESS & !HUGE) + (entry & ADDRESS) + index as u64 * size) | kind
     }
 
     fn decode_leaf(entry: u64, _level: usize) -> (u64, Attr) {

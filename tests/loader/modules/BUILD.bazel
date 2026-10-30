@@ -1,0 +1,29 @@
+load("//build:defs.bzl", "hermes_module")
+
+package(default_visibility = ["//tests/loader:__pkg__"])
+
+[hermes_module(
+    name = name,
+    srcs = [name + ".rs"],
+) for name in [
+    "hello",
+    "layout",
+    "wild_read",
+    "overflow",
+    "spin",
+    "calculator",
+    "calculator_client",
+    "crash_serving",
+    "driver_client",
+    "guest_panics",
+]]
+
+[hermes_module(
+    name = name,
+    srcs = [name + ".rs"],
+    deps = ["//kernel/driver"],
+) for name in [
+    "soft_irq_driver",
+    "sloppy_driver",
+    "failing_driver",
+]]

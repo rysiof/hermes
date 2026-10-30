@@ -86,7 +86,11 @@ impl<const N: usize> RegionSet<N> {
         if self.iter().any(|r| r.overlaps(&region)) {
             return Err(RegionError::Overlap);
         }
-        let slot = self.regions.iter_mut().find(|r| r.is_none()).ok_or(RegionError::TooMany)?;
+        let slot = self
+            .regions
+            .iter_mut()
+            .find(|r| r.is_none())
+            .ok_or(RegionError::TooMany)?;
         *slot = Some(region);
         Ok(())
     }
@@ -110,9 +114,9 @@ impl<const N: usize> RegionSet<N> {
         };
         let mut at = addr;
         while at < end {
-            let hit = self
-                .iter()
-                .find(|r| r.start <= at && r.end().is_some_and(|e| at < e) && (!write || r.access == Access::ReadWrite));
+            let hit = self.iter().find(|r| {
+                r.start <= at && r.end().is_some_and(|e| at < e) && (!write || r.access == Access::ReadWrite)
+            });
             match hit.and_then(|r| r.end()) {
                 Some(region_end) => at = region_end,
                 None => return false,
@@ -138,7 +142,11 @@ pub fn pow2_blocks(start: usize, size: usize, min_block: usize) -> impl Iterator
         if at >= end {
             return None;
         }
-        let by_alignment = if at == 0 { 1usize << (usize::BITS - 1) } else { 1usize << at.trailing_zeros() };
+        let by_alignment = if at == 0 {
+            1usize << (usize::BITS - 1)
+        } else {
+            1usize << at.trailing_zeros()
+        };
         let remaining = end - at;
         let by_size = 1usize << (usize::BITS - 1 - remaining.leading_zeros());
         let block = by_alignment.min(by_size).max(min_block);
@@ -180,7 +188,10 @@ mod tests {
     #[test]
     fn overlaps_are_refused_but_an_identical_region_is_fine() {
         let mut s = set();
-        assert_eq!(s.add(Region::new(0x1800 & !0xfff, 0x1000, RW), 0x1000), Err(RegionError::Overlap));
+        assert_eq!(
+            s.add(Region::new(0x1800 & !0xfff, 0x1000, RW), 0x1000),
+            Err(RegionError::Overlap)
+        );
         assert_eq!(s.add(Region::new(0, 0x2000, RW), 0x1000), Err(RegionError::Overlap));
         assert_eq!(s.add(Region::new(0x1000, 0x1000, RX), 0x1000), Ok(()));
         assert_eq!(s.iter().count(), 3);
@@ -190,7 +201,10 @@ mod tests {
     fn a_full_set_says_so() {
         let mut s = set();
         s.add(Region::new(0x8000, 0x1000, RW), 0x1000).unwrap();
-        assert_eq!(s.add(Region::new(0x9000, 0x1000, RW), 0x1000), Err(RegionError::TooMany));
+        assert_eq!(
+            s.add(Region::new(0x9000, 0x1000, RW), 0x1000),
+            Err(RegionError::TooMany)
+        );
     }
 
     #[test]

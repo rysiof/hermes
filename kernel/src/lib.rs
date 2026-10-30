@@ -5,8 +5,10 @@ pub mod console;
 #[cfg(CONFIG_USERSPACE)]
 pub mod domain;
 #[cfg(CONFIG_USERSPACE)]
-mod ipc;
+pub mod ipc;
 pub mod irq;
+#[cfg(CONFIG_LOADER)]
+pub mod loader;
 pub mod lock;
 #[cfg(CONFIG_HEAP)]
 pub mod mem;
@@ -21,10 +23,10 @@ pub mod time;
 pub mod workq;
 
 pub use hermes_arch::Cpu;
-#[cfg(CONFIG_USERSPACE)]
-pub use hermes_user as user;
 pub use hermes_arch_api::{Arch, ExitCode};
 pub use hermes_kcore::{Instant, Priority, ThreadId};
+#[cfg(CONFIG_USERSPACE)]
+pub use hermes_user as user;
 
 unsafe extern "Rust" {
     /// The application's entry point, defined with `hermes::main!`.
@@ -89,10 +91,12 @@ extern "C" fn hermes_thread_main(_arg: usize) -> ! {
     unreachable!("a thread started in an image without threads");
 }
 
-/// Declares the application's entry point.
+/// Declares the application's entry point, and takes in the modules its build rule embeds.
 #[macro_export]
 macro_rules! main {
     ($entry:path) => {
+        include!(env!("HERMES_EMBEDDED_MODULES"));
+
         #[unsafe(no_mangle)]
         fn hermes_app_main() {
             $entry()

@@ -369,7 +369,11 @@ unsafe impl Arch for Cpu {
         let idt = &raw mut IDT;
         for vector in 0..VECTORS {
             let stub = stubs + (vector * STUB_SIZE) as u64;
-            let gate = if vector == VECTOR_SYSCALL { USER_INTERRUPT_GATE } else { INTERRUPT_GATE };
+            let gate = if vector == VECTOR_SYSCALL {
+                USER_INTERRUPT_GATE
+            } else {
+                INTERRUPT_GATE
+            };
             let low = (stub & 0xffff) | KERNEL_CS << 16 | gate << 40 | (stub >> 16 & 0xffff) << 48;
             let high = stub >> 32;
             // SAFETY: interrupts are masked and no other code touches the table.
@@ -443,7 +447,13 @@ unsafe impl Arch for Cpu {
 
     fn set_kernel_stack(kernel_sp: usize) {
         // SAFETY: interrupts are masked, and the CPU only reads this on a trap from user mode.
-        unsafe { (&raw mut TSS).cast::<u8>().add(4).cast::<u64>().write_unaligned(kernel_sp as u64) };
+        unsafe {
+            (&raw mut TSS)
+                .cast::<u8>()
+                .add(4)
+                .cast::<u64>()
+                .write_unaligned(kernel_sp as u64)
+        };
     }
 
     /// Nothing to do: x86 keeps instruction fetches coherent by itself.

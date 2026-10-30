@@ -103,7 +103,10 @@ fn build_kernel<H: MmuHardware>(
     code: &[Option<(usize, usize)>],
 ) -> Result<usize, MemError> {
     let root = pool.new_root(owner).map_err(|_| MemError::OutOfTables)?;
-    let mut map = |start, size, attr| pool.map(root, owner, start, size, attr).map_err(|_| MemError::OutOfTables);
+    let mut map = |start, size, attr| {
+        pool.map(root, owner, start, size, attr)
+            .map_err(|_| MemError::OutOfTables)
+    };
     for &(start, size) in H::DEVICES {
         map(start, size, Attr::KernelDevice)?;
     }
@@ -135,7 +138,8 @@ fn build_domain<H: MmuHardware>(
 pub fn init<H: MmuHardware>() {
     let s = storage();
     let mut pool = pool::<H::Format>(&mut s.tables, &mut s.owners);
-    let root = build_kernel::<H>(&mut pool, OWNER_KERNEL, &[]).expect("CONFIG_MMU_TABLE_POOL is too small for the kernel");
+    let root =
+        build_kernel::<H>(&mut pool, OWNER_KERNEL, &[]).expect("CONFIG_MMU_TABLE_POOL is too small for the kernel");
     s.kernel_root = root;
     H::set_root(pool.phys(root));
 }
@@ -237,9 +241,14 @@ pub fn set_kernel_executable<H: MmuHardware>(start: usize, size: usize, executab
     for domain in 0..MAX_DOMAINS {
         if s.domain_roots[domain].is_some() {
             let regions = s.domain_regions[domain];
-            let root = build_domain::<H>(&mut pool, new_root, domain_owner(domain), regions.iter().flatten().copied())
-                // It fitted before, and the kernel's new map differs by at most one split.
-                .expect("CONFIG_MMU_TABLE_POOL is too small to rebuild the domains");
+            let root = build_domain::<H>(
+                &mut pool,
+                new_root,
+                domain_owner(domain),
+                regions.iter().flatten().copied(),
+            )
+            // It fitted before, and the kernel's new map differs by at most one split.
+            .expect("CONFIG_MMU_TABLE_POOL is too small to rebuild the domains");
             s.domain_roots[domain] = Some(root);
         }
     }

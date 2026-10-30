@@ -68,14 +68,64 @@ fn touches_device() {
     // SAFETY: as above.
     let _ = unsafe { (hermes_dt::chosen::console::REG_ADDR as *const u8).read_volatile() };
 }
+/// An instruction that just returns, so that running it where it shouldn't run shows up as
+/// nothing having stopped it, rather than as a fault that it would have caused anyway.
+fn plant_return_instruction(at: usize) {
+    #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
+    let instruction: u32 = 0x0000_8067;
+    #[cfg(target_arch = "aarch64")]
+    let instruction: u32 = 0xd65f_03c0;
+    #[cfg(target_arch = "arm")]
+    let instruction: u32 = 0x4770_4770;
+    #[cfg(target_arch = "x86_64")]
+    let instruction: u32 = 0xc3c3_c3c3;
+    // SAFETY: the caller's own writable memory.
+    unsafe { (at as *mut u32).write_volatile(instruction) };
+}
+
 fn runs_data() {
-    // SAFETY: as above.
-    let jump: fn() = unsafe { core::mem::transmute(A_DATA.region().start) };
+    let at = A_DATA.region().start + 64;
+    plant_return_instruction(at);
+    // On Arm a function pointer says it's Thumb code in its lowest bit.
+    let entry = if cfg!(target_arch = "arm") { at | 1 } else { at };
+    // SAFETY: not at all. It's meant to fault.
+    let jump: fn() = unsafe { core::mem::transmute(entry) };
     jump();
+    user::exit(0x600d);
 }
 fn runs_privileged_operation() {
     Cpu::probe_privileged_operation();
 }
+// Whatever way back to user mode the kernel takes, privilege has to stay behind.
+fn privileged_after_system_call() {
+    user::yield_now();
+    Cpu::probe_privileged_operation();
+}
+fn privileged_after_blocking() {
+    user::sleep(2);
+    Cpu::probe_privileged_operation();
+}
+fn privileged_after_being_preempted() {
+    let ticks = user::uptime_ticks();
+    while user::uptime_ticks() < ticks + 3 {}
+    Cpu::probe_privileged_operation();
+}
+// Hardware entries that exist for the kernel's own use, or for devices.
+fn uses_a_kernel_only_entry() {
+    // SAFETY: not at all, deliberately.
+    #[cfg(target_arch = "arm")]
+    unsafe {
+        // How the kernel returns from a system call.
+        core::arch::asm!("svc #1", in("r0") 0, in("r1") 0x2000_0000);
+    }
+    // SAFETY: as above.
+    #[cfg(all(target_arch = "x86_64", target_os = "none"))]
+    unsafe {
+        // The timer's vector, which only the CPU may enter by.
+        core::arch::asm!("int 0x20");
+    }
+}
+
 #[inline(never)]
 #[allow(unconditional_recursion)]
 fn recurse(depth: usize) -> usize {
@@ -86,7 +136,6 @@ fn recurse(depth: usize) -> usize {
 fn overflows_stack() {
     let _ = recurse(0);
 }
-
 
 fn raw_write(addr: usize, len: usize) -> Result<usize, Error> {
     // SAFETY: the point is that the kernel checks this.
@@ -221,24 +270,118 @@ fn survivor() {
 static OVERFLOW_DOMAIN: MemDomain = MemDomain::new();
 
 hermes::user_thread!(T_EXIT, stack = 8192, domain = &A, priority = PRIORITY, exits_with_code);
-hermes::user_thread!(T_RETURN, stack = 8192, domain = &A, priority = PRIORITY, returns_from_entry);
+hermes::user_thread!(
+    T_RETURN,
+    stack = 8192,
+    domain = &A,
+    priority = PRIORITY,
+    returns_from_entry
+);
 hermes::user_thread!(T_DATA, stack = 8192, domain = &A, priority = PRIORITY, writes_own_data);
 hermes::user_thread!(T_PRINT, stack = 8192, domain = &A, priority = PRIORITY, prints);
-hermes::user_thread!(T_READ_KERNEL, stack = 8192, domain = &A, priority = PRIORITY, reads_kernel_data);
-hermes::user_thread!(T_WRITE_KERNEL, stack = 8192, domain = &A, priority = PRIORITY, writes_kernel_data);
-hermes::user_thread!(T_WRITE_CODE, stack = 8192, domain = &A, priority = PRIORITY, writes_code);
-hermes::user_thread!(T_OTHER, stack = 8192, domain = &A, priority = PRIORITY, reads_other_domain);
+hermes::user_thread!(
+    T_READ_KERNEL,
+    stack = 8192,
+    domain = &A,
+    priority = PRIORITY,
+    reads_kernel_data
+);
+hermes::user_thread!(
+    T_WRITE_KERNEL,
+    stack = 8192,
+    domain = &A,
+    priority = PRIORITY,
+    writes_kernel_data
+);
+hermes::user_thread!(
+    T_WRITE_CODE,
+    stack = 8192,
+    domain = &A,
+    priority = PRIORITY,
+    writes_code
+);
+hermes::user_thread!(
+    T_OTHER,
+    stack = 8192,
+    domain = &A,
+    priority = PRIORITY,
+    reads_other_domain
+);
 hermes::user_thread!(T_DEVICE, stack = 8192, domain = &A, priority = PRIORITY, touches_device);
 hermes::user_thread!(T_RUN_DATA, stack = 8192, domain = &A, priority = PRIORITY, runs_data);
-hermes::user_thread!(T_PRIVILEGED, stack = 8192, domain = &A, priority = PRIORITY, runs_privileged_operation);
-hermes::user_thread!(T_OVERFLOW, stack = 4096, domain = &OVERFLOW_DOMAIN, priority = PRIORITY, overflows_stack);
-hermes::user_thread!(T_BAD_ARGS, stack = 8192, domain = &A, priority = PRIORITY, bad_syscall_arguments);
-hermes::user_thread!(T_SEM, stack = 8192, domain = &SEM_DOMAIN, priority = PRIORITY, uses_semaphores);
+hermes::user_thread!(
+    T_PRIVILEGED,
+    stack = 8192,
+    domain = &A,
+    priority = PRIORITY,
+    runs_privileged_operation
+);
+hermes::user_thread!(
+    T_PRIV_SYSCALL,
+    stack = 8192,
+    domain = &A,
+    priority = PRIORITY,
+    privileged_after_system_call
+);
+hermes::user_thread!(
+    T_PRIV_BLOCK,
+    stack = 8192,
+    domain = &A,
+    priority = PRIORITY,
+    privileged_after_blocking
+);
+hermes::user_thread!(
+    T_PRIV_PREEMPT,
+    stack = 8192,
+    domain = &A,
+    priority = PRIORITY,
+    privileged_after_being_preempted
+);
+hermes::user_thread!(
+    T_KERNEL_ENTRY,
+    stack = 8192,
+    domain = &A,
+    priority = PRIORITY,
+    uses_a_kernel_only_entry
+);
+hermes::user_thread!(
+    T_OVERFLOW,
+    stack = 4096,
+    domain = &OVERFLOW_DOMAIN,
+    priority = PRIORITY,
+    overflows_stack
+);
+hermes::user_thread!(
+    T_BAD_ARGS,
+    stack = 8192,
+    domain = &A,
+    priority = PRIORITY,
+    bad_syscall_arguments
+);
+hermes::user_thread!(
+    T_SEM,
+    stack = 8192,
+    domain = &SEM_DOMAIN,
+    priority = PRIORITY,
+    uses_semaphores
+);
 hermes::user_thread!(T_SPIN, stack = 8192, domain = &SPIN_DOMAIN, priority = 20, spins);
-hermes::user_thread!(T_REGS, stack = 8192, domain = &REGS_DOMAIN, priority = PRIORITY, checks_registers);
+hermes::user_thread!(
+    T_REGS,
+    stack = 8192,
+    domain = &REGS_DOMAIN,
+    priority = PRIORITY,
+    checks_registers
+);
 hermes::user_thread!(T_PING, stack = 8192, domain = &PING_DOMAIN, priority = PRIORITY, pinger);
 hermes::user_thread!(T_PONG, stack = 8192, domain = &PONG_DOMAIN, priority = PRIORITY, ponger);
-hermes::user_thread!(T_SURVIVOR, stack = 8192, domain = &SURVIVOR_DOMAIN, priority = PRIORITY + 1, survivor);
+hermes::user_thread!(
+    T_SURVIVOR,
+    stack = 8192,
+    domain = &SURVIVOR_DOMAIN,
+    priority = PRIORITY + 1,
+    survivor
+);
 
 hermes::ktest! {
     fn a_user_thread_reports_its_exit_code() {
@@ -290,6 +433,24 @@ hermes::ktest! {
 
     fn a_privileged_instruction_ends_the_thread() {
         expect_fault(&T_PRIVILEGED);
+    }
+
+    fn privilege_never_comes_back_after_a_system_call() {
+        expect_fault(&T_PRIV_SYSCALL);
+    }
+
+    fn privilege_never_comes_back_after_blocking() {
+        expect_fault(&T_PRIV_BLOCK);
+    }
+
+    fn privilege_never_comes_back_after_preemption() {
+        expect_fault(&T_PRIV_PREEMPT);
+    }
+
+    fn user_mode_cannot_use_the_kernels_own_entries() {
+        if cfg!(any(target_arch = "arm", all(target_arch = "x86_64", target_os = "none"))) {
+            expect_fault(&T_KERNEL_ENTRY);
+        }
     }
 
     fn overflowing_the_stack_ends_the_thread() {

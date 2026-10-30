@@ -400,7 +400,13 @@ mod tests {
             state ^= state << 17;
             state % n
         };
-        let attrs = [Attr::KernelCode, Attr::KernelData, Attr::UserCode, Attr::UserData, Attr::UserReadOnly];
+        let attrs = [
+            Attr::KernelCode,
+            Attr::KernelData,
+            Attr::UserCode,
+            Attr::UserData,
+            Attr::UserReadOnly,
+        ];
         let pages = 2048u64;
         let window = 1u64 << address_bits;
         for _ in 0..20 {
@@ -409,17 +415,22 @@ mod tests {
             let start = rand(window / MIB2 as u64) as usize * MIB2;
             let base = p.new_root(1).unwrap();
             let mut base_model = vec![None; pages as usize];
-            let write = |p: &mut Pool<F>, root, owner, model: &mut Vec<Option<Attr>>, rand: &mut dyn FnMut(u64) -> u64| {
-                let page = rand(pages - 1);
-                let limit = if rand(8) == 0 { pages - page - 1 } else { 16.min(pages - page - 1) };
-                let count = 1 + rand(limit);
-                let attr = attrs[rand(attrs.len() as u64) as usize];
-                let at = start + page as usize * PAGE_SIZE;
-                p.map(root, owner, at, count as usize * PAGE_SIZE, attr).unwrap();
-                for slot in &mut model[page as usize..(page + count) as usize] {
-                    *slot = Some(attr);
-                }
-            };
+            let write =
+                |p: &mut Pool<F>, root, owner, model: &mut Vec<Option<Attr>>, rand: &mut dyn FnMut(u64) -> u64| {
+                    let page = rand(pages - 1);
+                    let limit = if rand(8) == 0 {
+                        pages - page - 1
+                    } else {
+                        16.min(pages - page - 1)
+                    };
+                    let count = 1 + rand(limit);
+                    let attr = attrs[rand(attrs.len() as u64) as usize];
+                    let at = start + page as usize * PAGE_SIZE;
+                    p.map(root, owner, at, count as usize * PAGE_SIZE, attr).unwrap();
+                    for slot in &mut model[page as usize..(page + count) as usize] {
+                        *slot = Some(attr);
+                    }
+                };
             for _ in 0..12 {
                 write(&mut p, base, 1, &mut base_model, &mut rand);
             }
@@ -435,9 +446,9 @@ mod tests {
                 assert_eq!(p.translate(clone, at), want(&clone_model), "clone page {page}");
             }
             p.free_owner(2);
-            for page in 0..pages as usize {
+            for (page, want) in base_model.iter().enumerate() {
                 let at = start + page * PAGE_SIZE;
-                assert_eq!(p.translate(base, at), base_model[page].map(|a| (at as u64, a)));
+                assert_eq!(p.translate(base, at), want.map(|a| (at as u64, a)));
             }
         }
     }

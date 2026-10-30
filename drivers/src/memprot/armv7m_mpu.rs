@@ -49,7 +49,9 @@ fn write_region(index: usize, base: usize, size: usize, access: Access) {
         RNR.write_volatile(index as u32);
         RASR.write_volatile(0);
         RBAR.write_volatile(base as u32);
-        RASR.write_volatile(RASR_ENABLE | size_field << RASR_SIZE_SHIFT | RASR_NORMAL_WRITE_BACK | ap << RASR_AP_SHIFT | xn);
+        RASR.write_volatile(
+            RASR_ENABLE | size_field << RASR_SIZE_SHIFT | RASR_NORMAL_WRITE_BACK | ap << RASR_AP_SHIFT | xn,
+        );
     }
 }
 
@@ -64,6 +66,8 @@ fn disable_region(index: usize) {
 pub struct Mpu;
 
 impl MemProtect for Mpu {
+    const SCARCE_POWER_OF_TWO_REGIONS: bool = true;
+
     fn init() {
         for index in 0..REGIONS {
             disable_region(index);

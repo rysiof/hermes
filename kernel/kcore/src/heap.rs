@@ -181,7 +181,12 @@ impl Heap {
     }
 
     /// Allocates `bytes` aligned to `align`, returning the payload's byte offset.
-    pub fn alloc<M: Words + ?Sized>(&mut self, memory: &mut M, bytes: usize, align: usize) -> Result<usize, AllocError> {
+    pub fn alloc<M: Words + ?Sized>(
+        &mut self,
+        memory: &mut M,
+        bytes: usize,
+        align: usize,
+    ) -> Result<usize, AllocError> {
         if !align.is_power_of_two() || bytes > (u32::MAX as usize - 1).saturating_mul(UNIT) {
             return Err(AllocError::BadRequest);
         }
@@ -645,7 +650,10 @@ mod tests {
                         assert!(at.is_multiple_of(align), "seed {seed}");
                         assert!(h.usable_size(&m, at).unwrap() >= size);
                         for &(other, len, _) in &live {
-                            assert!(at + size <= other || other + len <= at || size == 0 || len == 0, "seed {seed}");
+                            assert!(
+                                at + size <= other || other + len <= at || size == 0 || len == 0,
+                                "seed {seed}"
+                            );
                         }
                         let usable = h.usable_size(&m, at).unwrap();
                         m[at / 8..(at + usable) / 8].fill(step);
@@ -653,7 +661,10 @@ mod tests {
                     }
                 } else if !live.is_empty() {
                     let (at, len, tag) = live.swap_remove(rand(live.len() as u64) as usize);
-                    assert!(m[at / 8..(at + len) / 8].iter().all(|w| *w == tag), "seed {seed}: overwritten");
+                    assert!(
+                        m[at / 8..(at + len) / 8].iter().all(|w| *w == tag),
+                        "seed {seed}: overwritten"
+                    );
                     h.free(&mut m, at).unwrap();
                 }
                 if step.is_multiple_of(16) {

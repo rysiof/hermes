@@ -9,5 +9,6 @@ rust_library(
     deps = [
         "//arch/api",
         "//kernel/abi",
+        "//kernel/kcore",
     ],
 )

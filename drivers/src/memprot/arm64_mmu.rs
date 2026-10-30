@@ -62,7 +62,7 @@ impl Format for Vmsa {
         let child = level + 1;
         let size = 1u64 << shift_of(Self::LEVELS, child);
         let kind = if child == LAST_LEVEL { NOT_BLOCK } else { 0 };
-        (entry & !ADDRESS) + (entry & ADDRESS) + index as u64 * size | kind
+        ((entry & !ADDRESS) + (entry & ADDRESS) + index as u64 * size) | kind
     }
 
     fn decode_leaf(entry: u64, _level: usize) -> (u64, Attr) {

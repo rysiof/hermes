@@ -12,8 +12,8 @@ use core::cell::UnsafeCell;
 use core::ops::Deref;
 use core::sync::atomic::{AtomicU16, Ordering};
 use hermes_drivers::memprot::{self, MemProtect, Protection};
-pub use hermes_kcore::mem::{Access, Region, RegionError};
 use hermes_kcore::mem::RegionSet;
+pub use hermes_kcore::mem::{Access, Region, RegionError};
 
 const MAX_DOMAINS: usize = hermes_config::MAX_DOMAINS as usize;
 const MAX_REGIONS: usize = hermes_config::DOMAIN_MAX_REGIONS as usize;
@@ -111,7 +111,10 @@ pub fn add_region(id: DomainId, region: Region) -> Result<(), DomainError> {
     let mut guard = KernelGuard::lock();
     let table = TABLE.get(&mut guard.token);
     let state = &mut table.domains[id.0 as usize];
-    state.regions.add(region, memprot::GRANULE).map_err(DomainError::Region)?;
+    state
+        .regions
+        .add(region, memprot::GRANULE)
+        .map_err(DomainError::Region)?;
     publish(table, id.0 as usize).inspect_err(|_| {
         table.domains[id.0 as usize].regions.remove(region);
     })
@@ -173,7 +176,11 @@ pub(crate) fn revoke_endpoint(token: &mut Token, endpoint: u16) {
 }
 
 pub(crate) fn object(token: &mut Token, id: DomainId, handle: usize) -> Option<Object> {
-    TABLE.get(token).domains[id.0 as usize].objects.get(handle).copied().flatten()
+    TABLE.get(token).domains[id.0 as usize]
+        .objects
+        .get(handle)
+        .copied()
+        .flatten()
 }
 
 /// True if a domain's threads may access all of a buffer.
@@ -263,7 +270,11 @@ impl<T> UserData<T> {
     }
 
     pub fn region(&'static self) -> Region {
-        Region::new(core::ptr::from_ref(&self.0) as usize, size_of::<Self>(), Access::ReadWrite)
+        Region::new(
+            core::ptr::from_ref(&self.0) as usize,
+            size_of::<Self>(),
+            Access::ReadWrite,
+        )
     }
 }
 

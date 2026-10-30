@@ -36,6 +36,20 @@ pub struct IrqHandle {
     slot: u16,
 }
 
+impl IrqHandle {
+    /// A handle as one number, for passing to loaded code.
+    pub const fn to_raw(self) -> u64 {
+        (self.line as u64) << 16 | self.slot as u64
+    }
+
+    pub const fn from_raw(raw: u64) -> Self {
+        Self {
+            line: (raw >> 16) as u32,
+            slot: raw as u16,
+        }
+    }
+}
+
 /// What the caller must do to the controller after a table change.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LineChange {
@@ -109,7 +123,11 @@ impl<H: Copy, const LINES: usize, const SLOTS: usize> IrqTable<H, LINES, SLOTS> 
     }
 
     fn occupy(&mut self, line: u32, handler: H) -> Result<IrqHandle, ConnectError> {
-        let slot = self.slots.iter().position(Option::is_none).ok_or(ConnectError::NoSlots)?;
+        let slot = self
+            .slots
+            .iter()
+            .position(Option::is_none)
+            .ok_or(ConnectError::NoSlots)?;
         self.slots[slot] = Some(Slot { line, handler });
         let entry = &mut self.lines[line as usize];
         entry.first_slot = if entry.clients == 0 {

@@ -24,6 +24,8 @@ label_flag(
 
 filegroup(name = "empty")
 
+exports_files(["no_modules.rs"])
+
 # Extra Kconfig assignments, for one-off builds: --//build:kconfig_extra=COUNT=2,FOO=y
 string_flag(
     name = "kconfig_extra",
