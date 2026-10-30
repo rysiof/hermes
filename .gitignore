@@ -1,0 +1,6 @@
+/bazel-*
+/rust-project.json
+__pycache__/
+*.pyc
+/target/
+.config

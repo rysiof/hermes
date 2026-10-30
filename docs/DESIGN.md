@@ -1,0 +1,825 @@
+# Hermes RTOS: Design
+
+Status: proposed. No code exists yet. Upstream facts marked *(verified)* were checked
+against upstream sources on 2026-10-30. Everything else is design intent, and the riskiest
+parts are scheduled as a spike in Phase 0 (§12).
+
+## 1. Summary
+
+Hermes is a statically configured RTOS written in stable Rust. Its model comes from Zephyr:
+Kconfig selects features, a devicetree describes hardware at compile time, and one
+application links with one kernel into one image. Bazel is the only build system.
+
+Five decisions shape everything else:
+
+1. **Configuration runs as Bazel actions.** A Starlark transition selects the board and app
+   config. Kconfig and DTS generators then run as ordinary actions and feed every crate
+   through a generated rustc argfile. One `bazel test //...` can therefore build every board
+   and config in the same invocation (§5).
+2. **Kernel logic is safe code with no hardware dependency.** Schedulers, wait lists, timeout
+   queues and the work-item state machine live in `kcore`, which is `#![forbid(unsafe_code)]`,
+   has no dependencies and refers to threads by integer ID. `unsafe` is confined to a thin
+   kernel shell and the arch crates (§4).
+3. **Everything is static and monomorphized.** There is no heap and no `dyn` on kernel paths.
+   The scheduler is a type alias chosen by Kconfig (§7.3).
+4. **One `Arch` trait and one conformance suite define a port.** A new architecture is done
+   when the shared suite passes on it, with no per-arch test logic (§6, §10.5).
+5. **Tests come in four levels with different speed and fidelity:** pure logic, a
+   deterministic simulator, QEMU, then hardware. Most kernel bugs should be caught in the
+   first two (§10).
+
+### Interpretation of the brief
+
+| Brief says | Hermes v1 does | Why |
+|---|---|---|
+| arm32 | Armv7-M (Cortex-M3) | Primary 32-bit Arm RTOS target. Cortex-A/R is a separate later port because its exception and banked-register model shares almost nothing with M. |
+| riscv | Both RV64 and RV32, machine mode | The two differ mainly in register width, so RV32 is cheap to add. |
+| single/multithreading | `CONFIG_MULTITHREADING=y/n` | With `n`, the image has no threads, scheduler or context-switch code (§7.5). |
+| "somewhat similar to Zephyr" | Same concepts and config UX, and Zephyr's DTS binding format | Not source compatible. The API is idiomatic Rust. |
+
+### Non-goals for v1
+
+SMP, FPU context, MMU/MPU isolation and userspace, dynamic thread allocation, and networking
+or storage stacks. The design leaves room for SMP and FPU (§14), but v1 pays no cost for them.
+
+## 2. Requirements mapped to design
+
+| Requirement | Mechanism | Section |
+|---|---|---|
+| Rust | Stable toolchain only, edition 2024, `no_std`, no `build-std` | §3 |
+| Kconfig | kconfiglib action generating cfg flags and a typed const crate | §5.3 |
+| Bazel | bzlmod, rules_rust, per-image config transitions | §5 |
+| Compile-time DTS | dtlib/edtlib front end generating a Rust crate; no DTB in the image | §5.2 |
+| x86_64, arm32, arm64, riscv | Five boards behind one `Arch` trait | §6 |
+| More architectures later | Port checklist; CI matrix derived from the board registry | §6.5 |
+| Single/multithreading, context switch | Kconfig switch; arch-level `switch` contract | §6.2, §7.5 |
+| Interrupts | Static table from `irq_connect!`, controller trait, common exit path | §7.1 |
+| Multiple schedulers | `Scheduler` trait with three implementations and a shared conformance suite | §7.3 |
+| Work queues | System and user queues, delayable work, ISR-safe submit | §7.4 |
+| CI | Bazel as the only entry point; tiered pipeline; meta-tests of the harness | §10, §11 |
+
+## 3. Repository layout
+
+```
+MODULE.bazel  MODULE.bazel.lock  .bazelversion  .bazelrc
+Kconfig                     # root; sources arch/, kernel/, drivers/, lib/
+arch/
+  api/                      # `Arch` trait and shared types
+  riscv/  arm64/  cortex_m/  x86_64/  sim/
+kernel/
+  kcore/                    # forbid(unsafe): schedulers, lists, timeouts, work FSM
+  src/                      # threads, IRQ core, sync, workq, boot; owns all kernel state
+  macros/                   # proc macros: #[ktest], thread!, irq_connect!
+drivers/
+  serial/  timer/  intc/    # one crate per class; compiled out via #![cfg]
+dts/
+  bindings/                 # YAML, Zephyr binding format
+  include/dt-bindings/
+  common/                   # per-SoC .dtsi
+boards/
+  registry.bzl              # single source of truth for board facts
+  qemu_riscv64/  qemu_riscv32/  qemu_arm64/  qemu_cortex_m3/  qemu_x86_64/  native_sim/
+    BUILD.bazel  board.dts  defconfig
+build/                      # Starlark: transitions, hermes_image, hermes_test, flags
+tools/
+  kconfig/  dts/  linker/  qemu_runner/  hermes_cli/      # Python, each with py_tests
+samples/  tests/
+third_party/
+  python/devicetree/        # vendored from Zephyr at a pinned commit (§5.2)
+ci/                         # Containerfile, thin workflow files, size budgets
+docs/
+```
+
+Bazel's module graph is authoritative. The only `Cargo.toml` in the tree is for `kcore`,
+used for `cargo-fuzz` (§10.1), and CI enforces that it declares no dependencies.
+
+Pins at bootstrap *(verified current)*: Bazel 9.3.1, rules_rust 0.75.0, rules_python 2.4.6,
+Rust 1.99.1. Bazel downloads its own Rust toolchain, so the toolchain on a developer's
+`PATH` is irrelevant.
+
+## 4. Architecture
+
+```
+ application crate(s)                         samples/, tests/
+ ───────────────────────────────────────────────────────────
+ hermes (public API facade)
+ ───────────────────────────────────────────────────────────
+ kernel                       drivers/*        hermes_config (generated)
+   threads, irq core, sync,   serial,timer,    hermes_dt     (generated)
+   workq, boot, KernelLock    intc
+      │                          │
+      ├── kcore (safe, pure, host-testable)
+      │     Scheduler + impls, IdList, TimeoutQueue, WorkState
+      └── arch/<x> : impl Arch  (asm, vectors, MMU tables, exit)
+```
+
+Dependencies point downward only. `kcore` knows nothing about the arch, Kconfig or DTS, so
+capacities reach it as const generics. It therefore compiles exactly once, and its host tests
+stay cached across every board and config.
+
+### Memory safety strategy
+
+- **Threads are IDs.** `ThreadId(u16)` indexes a static table sized by `CONFIG_MAX_THREADS`.
+  List links are arrays indexed by ID, so schedulers and wait lists need no pointers and no
+  `unsafe`. Every thread is on at most one list at a time, which bounds the storage. The price
+  is a compile-time thread limit, which an RTOS wants anyway.
+- **Kernel state has one owner.** All of it lives in one `KernelState`, reachable only through
+  `KernelLock`, which masks IRQs (and will also take a spinlock under SMP). State embedded in
+  user-declared objects uses `KCell<T>`, which can only be opened with a `&mut KernelGuard`
+  token. Holding the lock is therefore checked by the compiler.
+- **Kernel objects are `'static`.** Threads, stacks, work items and semaphores are declared as
+  statics. This avoids the `Pin`/`mem::forget` soundness traps of scoped kernel objects. Scoped
+  APIs can come later as an addition.
+- **Rules are lint-enforced.** `deny(unsafe_op_in_unsafe_fn)` and
+  `clippy::undocumented_unsafe_blocks` apply to all kernel crates. A CI check reports `unsafe`
+  counts per crate so growth is visible in review.
+- **Panic is `abort`.** The panic handler prints through the early console, then halts, or
+  calls `Arch::exit(FAIL)` in test builds.
+
+## 5. Build and configuration
+
+### 5.1 The central constraint
+
+Bazel's analysis phase cannot read action outputs, so `select()` cannot depend on a generated
+`.config`. Running Kconfig in a repository rule or module extension avoids that, but it allows
+only a fixed set of configs, runs outside the sandbox and makes per-app config awkward.
+
+Hermes takes a different route:
+
+- **What depends on the board** (target triple, arch crate, linker template) is known at
+  analysis time from `boards/registry.bzl` and is selected through platform constraints.
+- **What depends on Kconfig** is resolved at compile time. Every optional crate stays in
+  `deps` unconditionally and begins with `#![cfg(CONFIG_X)]`, so when disabled it compiles to
+  an empty rlib and contributes nothing to the link.
+- **Consequence:** Kconfig cannot choose the toolchain or target triple. FPU use, for example,
+  is a board variant rather than a Kconfig symbol.
+
+### 5.2 Pipeline
+
+For each image, one Starlark transition sets `--platforms`, `//build:board`, `//build:app_conf`
+and `//build:app_overlay`. Everything below then runs as actions inside that configuration:
+
+```
+ board.dts + app.overlay + dts/**
+      │  dts_compile  (pcpp → dtlib/edtlib → validate against bindings)
+      ▼
+ edt.json ──────► final.dts, Kconfig.dts, memory.ld
+      │                      │
+      │  dts_gen_rust        │  defconfig + prj.conf + --//build:kconfig_extra
+      ▼                      ▼
+ hermes_dt.rs          kconfig_gen (kconfiglib, strict mode)
+                             │
+                             ├── .config
+                             ├── hermes_config.rs   typed consts
+                             └── cfg.args           --cfg / --check-cfg
+      │                      │
+      ▼                      ▼
+ every rust crate:  rustc_flags=["@$(execpath //build:cfg_args)"]
+      │
+      ▼
+ linker.ld (arch template + memory.ld)  →  rust_binary (rust-lld)  →  image.elf
+```
+
+DTS runs first because Kconfig depends on it. `Kconfig.dts` holds a generated
+`DT_HAS_<COMPAT>_ENABLED` symbol for each compatible with an okay node, so enabling a node
+enables its driver by default, as in Zephyr.
+
+*(verified)* rules_rust documents the `@$(location …)` argfile pattern for `rustc_flags`. Its
+targets request the CC toolchain with `mandatory = False`, and its link path handles a direct
+`rust-lld` linker, so `os:none` builds should not need a C compiler. Phase 0 proves both.
+
+### 5.3 Kconfig
+
+- **Engine:** kconfiglib 14.1.0 from PyPI, pinned through rules_python. *(verified: last
+  released in 2020.)* The language it implements is stable and Zephyr has long relied on it.
+  It comes with `menuconfig`.
+- **Merge order:** arch defaults, board `defconfig`, app `prj.conf`, then
+  `--//build:kconfig_extra`.
+- **Strict mode:** an assignment that does not survive dependency resolution fails the build.
+  So does setting an unknown symbol. Silent misconfiguration is the most common Kconfig defect.
+
+Three outputs serve three uses:
+
+```rust
+// Whole items that must not exist when off: --cfg CONFIG_WORKQUEUE
+#![cfg(CONFIG_SCHED_EDF)]
+
+// Values and ordinary branches: typed, and all paths are still type-checked.
+if hermes_config::TIMESLICING { /* ... */ }
+const SLICE: u32 = hermes_config::TIMESLICE_MS;
+```
+
+`cfg.args` emits `--check-cfg` for **every** symbol in the Kconfig tree, enabled or not, and
+the workspace sets `-D unexpected_cfgs`. A typo such as `#[cfg(CONFIG_SCHED_EFD)]` is then a
+compile error rather than silently dead code. Code should use `hermes_config` consts by default
+and `cfg` only where an item must truly be absent.
+
+### 5.4 Devicetree
+
+**Front end.** Zephyr's `dtlib`/`edtlib`, vendored from Zephyr's in-tree python-devicetree at
+a pinned commit. *(verified: the PyPI `devicetree` package is stuck at 0.0.2 from 2022, so it
+is not used.)* `dtlib` does not implement `#include` or `#define`, so `pcpp`, a pure-Python
+preprocessor, runs first. This keeps a C compiler out of the build. Reusing the format means
+Zephyr's `.dtsi` files and YAML bindings can be imported directly.
+
+**Why not a Rust front end?** Writing a DTS parser would be new work with no user-visible
+benefit. `edt.json` is the only interface to later stages, so the front end can be replaced
+without touching anything downstream.
+
+**Generated crate.** Nothing is parsed at runtime and no DTB is linked:
+
+```rust
+// hermes_dt.rs (generated)
+pub mod nodes {
+    pub mod soc_uart_9000000 {
+        pub const REG_ADDR: usize = 0x0900_0000;
+        pub const REG_SIZE: usize = 0x1000;
+        pub const IRQ: u32 = 33;
+        pub const IRQ_PRIORITY: u8 = 1;
+        pub const CURRENT_SPEED: u32 = 115_200;   // typed from the binding
+        pub const ORDINAL: u32 = 14;              // topological init order
+    }
+}
+pub mod labels { pub use super::nodes::soc_uart_9000000 as uart0; }
+pub mod chosen { pub use super::nodes::soc_uart_9000000 as console; }
+
+#[macro_export]
+macro_rules! dt_foreach_okay_arm_pl011 {
+    ($m:ident) => { $m!(soc_uart_9000000); };
+}
+```
+
+A driver instantiates itself once per enabled node:
+
+```rust
+#![cfg(CONFIG_UART_PL011)]
+
+macro_rules! define_pl011 {
+    ($node:ident) => {
+        hermes::device_define!($node, Pl011,
+            Pl011::new(hermes_dt::nodes::$node::REG_ADDR,
+                       hermes_dt::nodes::$node::CURRENT_SPEED));
+    };
+}
+hermes_dt::dt_foreach_okay_arm_pl011!(define_pl011);
+```
+
+**Validation** happens at generation time: required properties, types and enums come from the
+binding, and a dangling phandle is a build error. Device init order comes from a topological
+sort over phandle dependencies, and each device is registered at its `ORDINAL`.
+
+**The memory map comes from the tree.** `chosen { hermes,sram; hermes,flash; }` generates
+`memory.ld`, so the linker script has no hard-coded addresses. Arm64 and x86_64 page tables
+are generated as `const` data from `memory` and `reg` nodes in the same way.
+
+**Device access.**
+- Kernel-critical devices (interrupt controller, system timer, early console) are reached with
+  static dispatch through generated type aliases.
+- Everything else uses class traits through `&'static dyn Uart`. A vtable is cheap here and
+  keeps application code board-independent.
+
+### 5.5 Bazel surface
+
+```starlark
+hermes_image(
+    name = "blinky",
+    srcs = ["src/main.rs"],
+    boards = ["qemu_riscv64", "qemu_arm64"],
+    conf = "prj.conf",
+    overlay = "app.overlay",
+)
+
+hermes_test(
+    name = "sched_preempt",
+    srcs = ["src/lib.rs"],
+    boards = ALL_QEMU_BOARDS + ["native_sim"],
+    conf = "prj.conf",
+)
+```
+
+- Each macro expands per board into `<name>_<board>`, plus a suite named `<name>`.
+- The inner `rust_binary` is `manual`, and an outer rule applies the transition and forwards
+  outputs. This is the usual `platform_transition_binary` pattern.
+- Bare kernel crates build under a default board, so `bazel build //...` still works.
+  Arch crates use `target_compatible_with` and are skipped elsewhere.
+
+Developer commands wrap Bazel and add no build logic:
+
+```
+bazel run //tools/hermes_cli -- menuconfig --app samples/blinky --board qemu_arm64
+bazel run //samples/blinky:blinky_qemu_arm64.run       # boot under QEMU
+bazel test //tests/kernel/...
+```
+
+`menuconfig` writes back to the source tree through `BUILD_WORKSPACE_DIRECTORY`.
+
+### 5.6 Known costs of this approach
+
+- **Kernel rebuilds per configuration.** Each distinct board and config pair gets its own
+  output directory, so N boards × M profiles means N×M kernel builds. Bazel will not reuse
+  outputs across them even when two configs are equivalent. The kernel is small, and tests
+  share a few named profiles (`tests/profiles/`) rather than one-off configs. Hash-keyed test
+  configs are the fallback if this becomes a problem.
+- **rust-analyzer does not see the cfgs.** *(verified: rules_rust's analyzer path parses only
+  literal `--cfg` flags from `rustc_flags`, not argfiles.)* `hermes_cli ide --board X` runs
+  `gen_rust_project` and then injects the cfgs from `.config`.
+
+## 6. Architecture layer
+
+### 6.1 Supported targets
+
+| Board | Rust target | QEMU machine | Interrupts / timer | Console | Test exit |
+|---|---|---|---|---|---|
+| `qemu_riscv64` | `riscv64imac-unknown-none-elf` | `virt -bios none` | PLIC / CLINT | NS16550 | `sifive_test` |
+| `qemu_riscv32` | `riscv32imac-unknown-none-elf` | `virt -bios none` | PLIC / CLINT | NS16550 | `sifive_test` |
+| `qemu_arm64` | `aarch64-unknown-none-softfloat` | `virt,gic-version=3 -cpu cortex-a53` | GICv3 / generic timer | PL011 | semihosting |
+| `qemu_cortex_m3` | `thumbv7m-none-eabi` | `mps2-an385` | NVIC / SysTick | CMSDK UART | semihosting |
+| `qemu_x86_64` | `x86_64-unknown-none` | `q35` | LAPIC + IOAPIC / LAPIC timer | 16550 (port I/O) | `isa-debug-exit` |
+| `native_sim` | host triple | none | simulated | stdout | process exit |
+
+**Soft-float triples are deliberate.** With no FP use in the image, neither context switches
+nor interrupt entry save FP registers. That eliminates a class of bug in which an ISR corrupts
+FP state because the compiler used a vector register for `memcpy`, and it keeps frames small.
+
+*(verified)* All of these targets exist in Rust's platform-support list. The rules_rust triple
+table covers `thumbv7m`, `riscv32imac`, `aarch64-unknown-none` and `x86_64-unknown-none`, but
+does **not** list `riscv64imac-unknown-none-elf` or `aarch64-unknown-none-softfloat`.
+Its `repository_set` takes explicit `target_compatible_with`, which may be enough. Phase 0
+tests this. Fallbacks, in order:
+1. A small rules_rust patch via `single_version_override`.
+2. `riscv64gc-unknown-none-elf` and `aarch64-unknown-none`, with eager FP save on every switch
+   and interrupt entry. This works but costs roughly 264 and 528 bytes per frame respectively.
+
+### 6.2 The `Arch` trait
+
+```rust
+pub unsafe trait Arch {
+    type IrqKey: Copy;
+    type Context;                               // per-thread saved state, normally just SP
+
+    // Interrupt masking. Nestable.
+    fn irq_lock() -> Self::IrqKey;
+    fn irq_unlock(key: Self::IrqKey);
+    fn in_isr() -> bool;
+
+    // Threads. Compiled only under CONFIG_MULTITHREADING.
+    fn init_context(stack: &'static mut [MaybeUninit<u8>],
+                    entry: ThreadEntry, arg: usize) -> Self::Context;
+
+    /// With the IRQ lock held: save the current thread, resume `to`. Returns when
+    /// `from` is next scheduled, with the IRQ state described by `key`.
+    unsafe fn switch(from: *mut Self::Context, to: *const Self::Context, key: Self::IrqKey);
+
+    // CPU services.
+    fn wait_for_interrupt();
+    fn cycle_count() -> u64;
+    fn exit(code: ExitCode) -> !;
+}
+```
+
+Controllers and timers are driver classes rather than `Arch` methods. An arch names its
+controller through the generated DTS type alias, so a RISC-V SoC with a CLIC or an arm64 board
+with a GICv2 only needs a new driver.
+
+Hand-written asm uses `global_asm!`/`asm!`, or stable naked functions where they read better.
+No nightly features are needed.
+
+### 6.3 Context switching
+
+The kernel core always makes the same call. Three pieces differ per arch:
+
+| | Voluntary `switch` | Preemption at ISR exit | Frame location |
+|---|---|---|---|
+| RISC-V | Save callee-saved regs and `ra`, swap SP | Trap entry saves caller-saved regs and `mepc`; exit calls the switch path | Thread stack |
+| arm64 | Save callee-saved regs and `x30`, swap SP | Same, saving `ELR_EL1`/`SPSR_EL1` | Thread stack |
+| x86_64 | Save callee-saved regs and `RFLAGS`, swap SP | Same, returning through the `iretq` frame | Thread stack |
+| Cortex-M | Record from/to, pend **PendSV**, unmask | Pend PendSV | Hardware-stacked + R4–R11 |
+
+**Common ISR exit:**
+
+```rust
+fn irq_exit(guard: KernelGuard) -> Option<(FromCtx, ToCtx)> {
+    // Decrement nesting. If outermost and scheduler says preempt: return the pair.
+}
+```
+
+On Cortex-M, PendSV runs at the lowest exception priority, so the actual switch always occurs
+after all ISRs unwind. `irq_lock` uses `BASEPRI` so that a future zero-latency IRQ tier stays
+possible. Each CPU has a dedicated interrupt stack, using `MSP` on M and IST via TSS on x86_64.
+
+### 6.4 Arch-specific gotchas to design for
+
+| Arch | Issue | Handling |
+|---|---|---|
+| x86_64 | QEMU's Multiboot loader rejects ELF64 images | Boot through a **PVH ELF note**. Entry is in 32-bit protected mode, so the arch crate has a `.code32` trampoline that enables paging and long mode. *(verified: `pvh.bin` ships with the local QEMU.)* |
+| x86_64 | Long mode requires paging | Static identity map built at compile time. |
+| arm64 | With the MMU off, all memory is Device, so unaligned access faults, and Rust assumes it is legal. Exclusives also need Normal cacheable memory on real hardware. | Enable the MMU with a generated identity map in the asm reset path, **before** any Rust code runs. |
+| RISC-V | No firmware | Start in M-mode with `-bios none`. No S-mode in v1. |
+| Cortex-M | Exceptions stack 8 words on the current stack | Stack sizing and sentinel checks account for it. |
+| All | Exit codes differ per mechanism | `Arch::exit` hides them, and the runner never trusts them alone (§10.4). |
+
+### 6.5 Adding an architecture
+
+1. Add `arch/<x>/` implementing `Arch`, plus trap entry and a linker template.
+2. Add `arch/<x>/Kconfig` and source it from the root.
+3. Add the target triple to `MODULE.bazel` and a platform to `build/platforms`.
+4. Add a board and DTS, plus any missing intc, timer or UART driver.
+5. Add one entry in `boards/registry.bzl`, including QEMU arguments. The CI matrix and
+   `ALL_QEMU_BOARDS` derive from this registry, so nothing else changes.
+6. The port is complete when `//tests/arch_conformance/...` passes (§10.5).
+
+CPUs without compare-and-swap, such as `thumbv6m`, stay in scope: all kernel state is protected
+by `KernelLock`, so the kernel itself needs no CAS. Lock-free APIs must be built on a small
+`hermes::atomic` wrapper rather than directly on `core::sync::atomic`.
+
+## 7. Kernel
+
+### 7.1 Interrupts
+
+```rust
+irq_connect!(hermes_dt::labels::uart0, uart_isr, &UART0);
+
+fn uart_isr(dev: &'static Pl011) {
+    dev.ack_rx();
+    RX_WORK.submit();           // defer the rest
+}
+```
+
+- **Registration.** `irq_connect!` places a record in a dedicated linker section. Boot copies
+  these into a static table of `CONFIG_NUM_IRQS` entries and rejects duplicates and out-of-range
+  lines. `CONFIG_DYNAMIC_IRQ` adds runtime connection. Line number and priority come from the
+  devicetree node, so app code never hard-codes them.
+- **Flow.** Vector → asm entry (save frame, switch to IRQ stack, nesting++) → `Controller::ack()`
+  → table dispatch → `Controller::eoi()` → `irq_exit` → return or switch.
+- **Controller trait:** `enable`, `disable`, `set_priority`, `ack`, `eoi`, `raise` (the last
+  exists so tests can fire any line from software).
+- **Nesting.** Natural on Cortex-M. On the others it is off by default, behind
+  `CONFIG_IRQ_NESTING`, since it reopens interrupts inside the handler.
+- **ISR-context checking.** Blocking calls from an ISR take a `Timeout`. Passing anything other
+  than `NoWait` from an ISR returns an error and asserts under `CONFIG_ASSERT`.
+
+### 7.2 Threads and time
+
+```rust
+thread!(SENSOR, stack = 2048, priority = 5, sensor_main, autostart);
+
+fn sensor_main() -> ! {
+    loop {
+        DATA_READY.take(Timeout::Forever).unwrap();
+        hermes::time::sleep(Duration::from_millis(10));
+    }
+}
+```
+
+- **States:** `Ready`, `Blocked { on, timeout }`, `Suspended`, `Exited`. Transitions are in
+  `kcore`, so all of them can be tested on the host.
+- **Priorities:** 0 is the highest. Values below `CONFIG_NUM_COOP_PRIORITIES` are cooperative
+  and are never preempted by another thread. `sched_lock()` covers short critical regions.
+- **Idle thread:** lowest priority, calls `wait_for_interrupt`.
+- **Time:** `Timer` driver with `now()` and `set_alarm()`. `TimeoutQueue` is a sorted delta
+  list. `CONFIG_TICKLESS` programs the next deadline instead of a periodic tick.
+- **Stack checking:** `CONFIG_STACK_SENTINEL` checks a canary at every switch, and
+  `CONFIG_STACK_USAGE` adds a high-water mark. MPU guard regions come with MPU support.
+- **Sync primitives in v1:** `Semaphore`, `Mutex` (with priority inheritance), `MsgQueue`, all
+  built on one `WaitList`.
+
+**Boot sequence.** Reset → arch early init (clear `.bss`, copy `.data`, set up stack, plus MMU
+on arm64 and long mode on x86_64) → `kernel::boot()` → init levels `EARLY`, `PRE_KERNEL_1`,
+`PRE_KERNEL_2` → start idle and main → `POST_KERNEL`, `APPLICATION` → `main`. Devices register
+into these levels through `device_define!` and other code through `sys_init!`.
+
+### 7.3 Schedulers
+
+The scheduler is pure data, operating on IDs. Common parameters mean application code ports
+across schedulers unchanged.
+
+```rust
+pub struct ThreadParams { pub priority: Priority, pub deadline: Option<Instant> }
+
+pub trait Scheduler<const N: usize> {
+    /// Add a runnable thread. Running threads stay in the structure.
+    fn insert(&mut self, id: ThreadId, p: ThreadParams);
+    fn remove(&mut self, id: ThreadId);
+    /// Best runnable thread. Must be O(1) or documented otherwise.
+    fn peek(&self) -> Option<ThreadId>;
+    /// Move `id` behind its peers. Used by yield and time slice expiry.
+    fn rotate(&mut self, id: ThreadId);
+    /// Change parameters, including priority-inheritance boosts.
+    fn update(&mut self, id: ThreadId, p: ThreadParams);
+    /// Advance time. Returns true if `cur` should give up the CPU.
+    fn on_tick(&mut self, cur: ThreadId, elapsed: Ticks) -> bool;
+}
+```
+
+Constructors are inherent `const fn`s since trait `const fn` isn't stable. Selection is a type
+alias, so calls monomorphize with no vtable:
+
+```rust
+#[cfg(CONFIG_SCHED_BITMAP)] pub type ActiveScheduler = kcore::sched::Bitmap<MAX_THREADS>;
+#[cfg(CONFIG_SCHED_FIFO)]   pub type ActiveScheduler = kcore::sched::Fifo<MAX_THREADS>;
+#[cfg(CONFIG_SCHED_EDF)]    pub type ActiveScheduler = kcore::sched::Edf<MAX_THREADS>;
+```
+
+| Kconfig | Algorithm | Cost | Behaviour |
+|---|---|---|---|
+| `SCHED_FIFO` | One run-to-block list | O(1), smallest | Cooperative; priorities are ignored for ordering. |
+| `SCHED_BITMAP` (default) | Priority bitmap with per-level FIFO | O(1), ≤ 64 levels | Fixed-priority preemptive, optional time slicing. |
+| `SCHED_EDF` | Priority, then earliest deadline; indexed binary heap | O(log n) | Deadline breaks ties within a priority, as in Zephyr. |
+
+Kconfig expresses the selection as a `choice`, so exactly one is always active. Mutex priority
+inheritance goes through `update()`, so each scheduler defines its own boost semantics, and EDF
+inherits the deadline too. Out-of-tree schedulers can be supported later with a Bazel
+`label_flag` on the selection crate and a `SCHED_CUSTOM` choice.
+
+**Conformance.** One generic suite, `fn conformance<S: Scheduler<N>>()`, runs against every
+implementation. It checks no lost or duplicated threads, FIFO order among equals, and the
+ordering each scheduler claims. `proptest` then drives random operation sequences against a
+naive reference model.
+
+### 7.4 Work queues
+
+```rust
+static RX_WORK: Work = Work::new(on_rx);
+static SLOW: DelayableWork = DelayableWork::new(on_timeout);
+workqueue!(NET_Q, stack = 4096, priority = 3);
+
+RX_WORK.submit();                          // system queue; ISR-safe
+RX_WORK.submit_to(&NET_Q);
+SLOW.schedule(Duration::from_millis(50));  // uses the kernel's timeout queue
+SLOW.cancel_sync();                        // thread context only
+```
+
+State machine (in `kcore`, so it's exhaustively testable on the host):
+
+```
+           submit                 dequeue
+   Idle ───────────► Queued ───────────────► Running ──── return ───► Idle
+    ▲                  │  cancel               │  submit
+    └──────────────────┘                       ▼
+                                        Running+Requeue ─ return ─► Queued
+```
+
+Semantics are fixed explicitly because they are where work queue bugs usually live:
+
+- Submitting a `Queued` item is a no-op returning `AlreadyQueued`.
+- Submitting a `Running` item queues it to run **once more** after the current run ends.
+- A handler can resubmit itself.
+- `flush()` waits for everything queued at the time of the call.
+- `cancel_sync()` returns only once the handler is not running, and returns an error when
+  called from that item's own handler instead of deadlocking.
+- `Work` is single-owner: one item is on one queue at a time.
+
+Each queue is a thread blocking on a wait list. The **system work queue** is enabled with
+`CONFIG_SYSTEM_WORKQUEUE`, with stack and priority configurable, and stays preemptible by
+default. Each handler should return promptly, so `CONFIG_WORK_WATCHDOG` can log long handlers.
+
+### 7.5 Single-threaded mode
+
+With `CONFIG_MULTITHREADING=n`:
+
+| Feature | Behaviour |
+|---|---|
+| `thread!`, `Mutex`, `MsgQueue`, schedulers, `Arch::switch` | Compiled out; use is a compile error with a clear message. |
+| Interrupts, timers, devices, init levels | Unchanged. |
+| `main` | Runs on the boot stack and may never return. |
+| `Semaphore::take`, `sleep` | Loop on `wait_for_interrupt` until signalled or expired. ISRs can give semaphores. |
+| Work queues | No thread. The app calls `workq::run_pending()` from its main loop. |
+
+Zephyr requires threads for its system work queue. Hermes differs here because a super-loop
+draining work items is a natural pattern for this mode, and it keeps driver bottom halves
+usable in both modes.
+
+## 8. Physical boards
+
+Hardware testing is optional, at L3 (§10). Because all board facts live in the registry, a
+physical board differs from a QEMU board only in its runner (flash and serial capture instead of
+QEMU). The test format stays identical.
+
+## 9. The `native_sim` simulator
+
+`native_sim` is a real `Arch` implementation, which also proves the port path, and runs the full
+kernel as a host process:
+
+- Context switch uses the same hand-written stack swap as a real port, with thin asm for
+  x86_64 and aarch64 Linux hosts.
+- **Time is virtual.** It advances only when every thread is idle, jumping to the next timeout,
+  so a test that sleeps for an hour takes microseconds.
+- **Interrupts are injected at defined preemption points** (`irq_unlock`, idle, explicit test
+  calls) from a queue, not from signals.
+- **A seeded PRNG** can inject them at any of those points to explore interleavings. A failing
+  test prints its seed, and `--test_env=HERMES_SIM_SEED=<n>` replays the exact run.
+
+**Limitation:** because interrupts arrive only at preemption points, the simulator cannot find
+a bug caused by a missing `irq_lock` around a critical section. QEMU with randomized timer
+interrupts and repeat runs (§11) covers that gap, though only probabilistically.
+
+## 10. Test architecture
+
+### 10.1 Levels
+
+| Level | What | Runs on | Speed | Catches |
+|---|---|---|---|---|
+| **L0** | `kcore` unit, property and conformance; Python tool tests (golden files) | Host | ms | Algorithm errors, state machine errors, generator errors |
+| **L0+** | `cargo-fuzz` over `kcore` operation sequences (needs a nightly toolchain, CI only) | Host | min | Panics and broken invariants that `proptest` missed |
+| **L1** | Full kernel on `native_sim` | Host | ms–s | Kernel semantics, integration, interleavings at preemption points |
+| **L2** | Same tests under QEMU on five boards | QEMU | s | Asm, context switch, real controllers, boot, linker layout |
+| **L3** | Same tests on physical boards | Lab | min | Timing and silicon. Out of scope until there are boards. |
+
+The same test source runs at L1, L2 and L3, so most tests list `boards = ALL_QEMU_BOARDS +
+["native_sim"]`.
+
+### 10.2 Writing tests
+
+Stable Rust has no `custom_test_frameworks`, so `#[ktest]` registers each test in a linker
+section and `ktest_main!()` iterates over it:
+
+```rust
+#![no_std] #![no_main]
+use hermes::test::*;
+
+#[ktest]
+fn higher_priority_preempts() {
+    static RAN: AtomicBool = AtomicBool::new(false);
+    thread!(HI, stack = 1024, priority = 1, || RAN.store(true, SeqCst));
+    HI.start();
+    assert!(RAN.load(SeqCst));
+}
+
+#[ktest(should_panic, timeout_ms = 500)]
+fn double_unlock_panics() { /* ... */ }
+
+ktest_main!();
+```
+
+Each case runs in a fresh thread where threads exist. The kernel objects it creates must be
+reset by a per-suite `before_each`, since the image isn't rebooted between cases. Tests that
+need a clean boot use one image each.
+
+### 10.3 Output protocol
+
+```
+HERMES-TEST-BEGIN suite=sched_preempt cases=12
+HERMES-CASE name=higher_priority_preempts result=PASS cycles=18234
+HERMES-CASE name=mutex_pi result=FAIL file=mutex.rs line=88 msg="..."
+HERMES-TEST-END passed=11 failed=1 skipped=0
+```
+
+### 10.4 Runner
+
+`tools/qemu_runner` starts the emulator from the board registry and enforces the following:
+
+**Passing requires all of these:**
+- Exit code means success. The runner decodes each mechanism, such as `isa-debug-exit` where
+  QEMU exits with `(value << 1) | 1`.
+- `HERMES-TEST-END` is present with `failed=0`.
+- The case count matches `cases=`.
+
+**It also:**
+- Enforces a wall-clock timeout and kills QEMU, dumping the last output and registers.
+- Runs with `-icount` so runs are deterministic in guest time. Cycle counts become comparable
+  between commits (§11.3). It runs a separate non-icount config in nightly, since icount hides
+  some timing races.
+- Writes `$XML_OUTPUT_FILE` as JUnit, so each case shows up individually in Bazel and CI.
+- Finds QEMU through a Bazel toolchain, never through `PATH`.
+
+**Meta-tests guard the harness itself.** `//tests/meta` contains deliberately bad images that
+must be reported as failures: a failing case, a hang, a crash before output, exit success with
+no end line, and a case count mismatch. A harness that quietly passes everything is the worst
+failure a test system can have, and these catch it.
+
+### 10.5 Arch conformance suite
+
+`//tests/arch_conformance` is the definition of a working port:
+
+| Test | Asserts |
+|---|---|
+| `context_regs` | Every callee-saved register survives a voluntary switch (asm fills them with patterns). |
+| `preempt_regs` | **Every** register survives an asynchronous preemption, with an ISR clobbering all of them. |
+| `stack_align` | ABI stack alignment at thread entry and in ISRs. |
+| `irq_lock_nest` | Nested lock and unlock restore prior state; masked IRQs stay pending and fire on unlock. |
+| `irq_all_lines` | Each configured line dispatches to the correct handler via `Controller::raise`. |
+| `irq_preempt_exit` | An ISR that readies a higher-priority thread switches at ISR exit. |
+| `irq_stack` | ISRs run on the IRQ stack, and a thread with a small stack survives a deep one. |
+| `timer_monotonic` | Time never decreases; alarms fire no early and within a bound. |
+| `thread_exit` | Entry return, abort and restart behave correctly. |
+| `exception_report` | Illegal access produces a fatal report rather than a hang. |
+| `exit_codes` | `Arch::exit` delivers both success and failure to the runner. |
+
+Kernel semantic suites sit alongside it: `tests/kernel/{sched,sync,workq,timeout,irq,boot}`,
+run against each scheduler and with `MULTITHREADING` on and off where it applies.
+
+## 11. CI
+
+Every CI step is a Bazel target, so a developer can reproduce it locally with the same command.
+Workflow files only call Bazel. A pinned OCI image (`ci/Containerfile`) supplies QEMU and also
+serves as the devcontainer, because emulator versions change guest-visible behaviour. The
+pipeline assumes GitHub Actions, but nothing else depends on that.
+
+### 11.1 Pipeline
+
+| Stage | Trigger | Contents | Target time |
+|---|---|---|---|
+| **Fast** | Every push | `rustfmt` and `clippy` aspects, `buildifier`, `ruff`, L0, L1, `bazel build //samples/...` for all boards | < 5 min with cache |
+| **Pre-merge** | PR / merge queue | Fast, plus L2 arch conformance and kernel suites on five boards, tiny config, size budgets, meta-tests | < 15 min |
+| **Nightly** | Schedule | Fuzz, repeat runs of L2 without icount, seed sweep on L1, seeded randconfig | Hours |
+| **Release** | Tag | Full matrix, plus L3 where available; publish size and latency report | - |
+
+- **Matrix.** Parallelism comes from Bazel, or from CI shards generated from
+  `boards/registry.bzl`. A registered board is automatically tested.
+- **Caching.** A shared remote cache (`bazel-remote` or a hosted equivalent). Remote execution
+  is optional and can come later because actions are sandboxed and QEMU is a declared toolchain.
+- **Affected targets.** `target-determinator` narrows PR test runs once the suite is large
+  enough to need it.
+- **No retries.** `flaky = True` is banned by a lint. A test that fails intermittently is a
+  kernel or test bug, and nightly repeat runs exist to find it.
+
+### 11.2 Configuration coverage
+
+Kconfig multiplies the configuration space, so coverage is chosen deliberately:
+
+| Set | Contents | When |
+|---|---|---|
+| Profiles | `default`, `tiny` (no threads), `max` (everything, asserts on), one per scheduler | Pre-merge |
+| Randconfig | Seeded random configs, build and run the smoke test; seed logged | Nightly, 50 per board |
+
+A failing randconfig seed gets committed as a regression profile.
+
+### 11.3 Non-functional gates
+
+- **Size budgets:** `hermes_size_test` reads `.text`, `.data` and `.bss` from the ELF with
+  pyelftools, and fails when a section exceeds `ci/size_budgets.toml`. Raising a budget is then
+  a visible change in review.
+- **Latency:** benchmarks for context switch, IRQ-to-thread, semaphore round trip and work
+  submit-to-run. Under `-icount`, the counts are deterministic instruction-based numbers. They
+  aren't real time, but they do reveal regressions. Pre-merge fails above a threshold, and
+  results are stored per commit for trends.
+- **Unsafe report:** per-crate `unsafe` counts appear in the PR summary; `kcore` stays at zero
+  by `forbid`.
+
+### 11.4 Host prerequisites
+
+CI uses the container. Local development needs Bazelisk, plus either the container or the QEMU
+system packages. On the machine used for this design, the local setup needs attention before L2
+tests will run outside the container:
+
+- Bazel/Bazelisk are not installed.
+- `qemu-system-riscv*` is not installed.
+- `/usr/local/sbin/qemu-system-arm` shadows the distro path and fails to start because
+  `libsystemc-2.3.3.so` is missing.
+
+The toolchain rule (§10.4) prevents these from affecting builds silently.
+
+## 12. Implementation plan
+
+Each phase ends with a CI-enforced exit criterion. Architectures come in the order RV64, arm64,
+Cortex-M, x86_64, RV32: RV64 is simplest, Cortex-M tests the PendSV variation of the switch
+contract early, and x86_64 has the most complicated boot.
+
+| Phase | Scope | Exit criterion |
+|---|---|---|
+| **0. Toolchain spike** | Bazel with no CC toolchain, `rust-lld`, the two unlisted triples (§6.1), `@cfg.args`, multi-board transition, QEMU exit on all boards | `bazel test //tests/smoke/...` prints hello and exits correctly on five boards in one invocation, in CI |
+| **1. Config** | DTS and Kconfig pipelines, generated crates, linker generation, `menuconfig`, strict mode, CLI | Golden-file tests pass; `check-cfg` rejects a typo; a DTS change alters the image |
+| **2. kcore + sim** | Schedulers, lists, timeouts, work FSM; `native_sim`; `#[ktest]`, runner, meta-tests | L0 and L1 running in CI; conformance runs against all three schedulers |
+| **3. Interrupts + time** | IRQ core, controllers, timers, tickless, single-thread mode on RV64, arm64 | `irq_*`, `timer_*`, `exit_codes` pass; `tiny` profile boots |
+| **4. Threads** | Context switch, preemption, stack checks, sync primitives on RV64, arm64, then Cortex-M | `context_regs` and `preempt_regs` pass; kernel suites pass on three boards |
+| **5. Work queues** | System and user queues, delayable work | `tests/kernel/workq` passes on all boards, in both threading modes |
+| **6. Remaining ports** | x86_64 (PVH, long mode, APIC), RV32 | Full arch conformance on five boards |
+| **7. Hardening** | Nightly tier, randconfig, size and latency gates, docs | Two weeks of clean nightly runs |
+
+## 13. Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| rules_rust's handling of unlisted triples or `@argfile` falls short | Medium | Medium | Found in Phase 0, before any kernel work. Fallbacks in §6.1. |
+| Vendored Python tools (kconfiglib, dtlib) are effectively frozen | Low | Low | Language and format are stable. `edt.json` isolates dtlib. Kconfiglib is a small dependency and could be vendored. |
+| Icount hides real timing races | Medium | Medium | Nightly non-icount repeats; L3 later. |
+| Kernel rebuild cost across configs grows | Medium | Low | Shared profiles; remote cache. §5.6. |
+| Compile-time `MAX_THREADS` wastes RAM on tiny targets | Low | Low | Table size is one Kconfig int; IDs narrow to `u8` under 256. |
+| Safe `kcore` boundary leaks: shell grows unsafe logic | Medium | Medium | Review rule: decisions go in `kcore`, and the shell only applies them. Unsafe report makes growth visible. |
+| Cortex-M's asynchronous PendSV breaks the switch contract | Low | High | Cortex-M in Phase 4, not last, so the contract can still change cheaply. |
+
+## 14. Designed-in future work
+
+| Feature | What v1 does to keep the door open | What will be needed |
+|---|---|---|
+| SMP | `KernelLock` is the single access point; per-CPU data struct; `cpu_id()` slot | Spinlock in `KernelLock`, IPIs, CPU-aware `peek`, cross-CPU work cancel |
+| FPU | Soft-float triples keep this off; frames are arch-private | Hard-float board variants, eager or lazy save in `Context` |
+| MPU/MMU isolation | Stacks and kernel objects are already statics with known extents | Linker partitions, syscall boundary |
+| Cortex-A/R arm32 | `arch/cortex_m` is named narrowly, leaving `arch/arm32` free | New port |
+| Scoped kernel objects | `'static` APIs stay valid | Additional scoped constructors |
+
+## 15. Decisions recap
+
+| Decision | Choice | Rejected alternative | Reason |
+|---|---|---|---|
+| Config resolution | Actions under a transition | Module extension generating repos | Multi-config in a single invocation, sandboxing |
+| Optional code | `#![cfg]` in always-listed crates | `select()` on config | Analysis cannot read `.config` |
+| Tool language | Python | Rust | Mature libs exist; no benefit to rewriting them |
+| Kconfig engine | kconfiglib | Rust crates | Ships `menuconfig`; proven in Zephyr |
+| DTS front end | Vendored edtlib + pcpp | `dtc`, or a custom parser | Zephyr bindings work as-is; no C compiler |
+| Thread references | Integer IDs | Intrusive pointers | Lets `kcore` forbid `unsafe` and test on the host |
+| Kernel objects | `'static` | Scoped with `Pin` | Avoids soundness traps in v1 |
+| Scheduler dispatch | Monomorphized alias | `dyn` | Zero overhead; selection is static anyway |
+| Float | Soft-float | Eager FP save | Smaller frames, simpler ISRs |
+| Sim interrupts | Injected at preemption points | Async signals | Determinism and replayable seeds |
+| Manifest | Bazel only | Cargo + Bazel | One source of truth; fuzz-only exception for `kcore` |
