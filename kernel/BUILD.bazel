@@ -12,5 +12,6 @@ hermes_rust_library(
         "//arch",
         "//arch/api",
         "//drivers",
+        "//kernel/kcore",
     ],
 )

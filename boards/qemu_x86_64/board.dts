@@ -8,6 +8,8 @@
     chosen {
         hermes,sram = &ram0;
         hermes,console = &uart0;
+        hermes,intc = &lapic;
+        hermes,timer = &lapic;
     };
 
     /* PVH loads the image at 1 MiB, above the legacy hole. */
@@ -39,8 +41,12 @@
         lapic: timer@fee00000 {
             compatible = "intel,lapic-timer";
             reg = <0xfee00000 0x1000>;
-            interrupt-parent = <&ioapic>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+            interrupt-parent = <&lapic>;
             interrupts = <32 HERMES_IRQ_PRIO_DEFAULT>;
+            /* QEMU's APIC timer always counts at 1 GHz. */
+            clock-frequency = <1000000000>;
         };
     };
 };

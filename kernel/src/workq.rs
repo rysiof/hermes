@@ -1,0 +1,479 @@
+//! Work queues: deferring work out of interrupt handlers and into a thread.
+//!
+//! Without multithreading there is one queue and no thread, and the main loop
+//! drains it with [`run_pending`].
+
+use crate::lock::{KCell, KernelGuard};
+use crate::time::millis_to_ticks;
+use hermes_config::MAX_DELAYABLE_WORK;
+use hermes_kcore::work::{Cancel, Submit, WorkState};
+
+#[cfg(CONFIG_MULTITHREADING)]
+use crate::thread::{self, Stack, Thread, WaitList};
+#[cfg(CONFIG_MULTITHREADING)]
+use crate::time::Timeout;
+#[cfg(CONFIG_MULTITHREADING)]
+use hermes_kcore::ThreadId;
+
+struct WorkInner {
+    state: WorkState,
+    next: Option<&'static Work>,
+    queue: Option<&'static WorkQueue>,
+}
+
+/// A deferred function call. Declare it in a static.
+pub struct Work {
+    inner: KCell<WorkInner>,
+    handler: fn(),
+}
+
+/// Why a cancel couldn't complete.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CancelError {
+    /// Called from the item's own handler, or the queue's thread, where waiting for
+    /// the handler to finish would deadlock.
+    WouldDeadlock,
+}
+
+impl Work {
+    pub const fn new(handler: fn()) -> Self {
+        Self {
+            inner: KCell::new(WorkInner { state: WorkState::Idle, next: None, queue: None }),
+            handler,
+        }
+    }
+
+    /// Submits to the system queue. Safe from interrupt handlers.
+    pub fn submit(&'static self) -> Submit {
+        self.submit_to(&SYSTEM_QUEUE)
+    }
+
+    /// Submits to a queue. Safe from interrupt handlers. A queued item stays where it
+    /// is, and an item that's running reruns on the queue it's running on.
+    pub fn submit_to(&'static self, queue: &'static WorkQueue) -> Submit {
+        let mut guard = KernelGuard::lock();
+        let inner = self.inner.get(&mut guard.token);
+        let result = inner.state.submit();
+        if result == Submit::Enqueue {
+            inner.queue = Some(queue);
+            queue.push(self, &mut guard);
+            #[cfg(CONFIG_MULTITHREADING)]
+            queue.wake_thread(&mut guard);
+        }
+        result
+    }
+
+    /// True while queued or running.
+    pub fn is_pending(&'static self) -> bool {
+        let mut guard = KernelGuard::lock();
+        self.inner.get(&mut guard.token).state.is_pending()
+    }
+
+    /// Stops the item from running again, without waiting for a current run to
+    /// finish. Safe from interrupt handlers. Returns true if it's still running.
+    pub fn cancel(&'static self) -> bool {
+        let mut guard = KernelGuard::lock();
+        self.cancel_locked(&mut guard) == Cancel::Running
+    }
+
+    fn cancel_locked(&'static self, guard: &mut KernelGuard) -> Cancel {
+        let inner = self.inner.get(&mut guard.token);
+        let result = inner.state.cancel();
+        let queue = inner.queue;
+        if result == Cancel::Dequeue {
+            queue.expect("queued work has a queue").unlink(self, guard);
+        }
+        result
+    }
+
+    /// Cancels, and returns only when the handler isn't running. Thread context only.
+    #[cfg(CONFIG_MULTITHREADING)]
+    pub fn cancel_sync(&'static self) -> Result<(), CancelError> {
+        loop {
+            let mut guard = KernelGuard::lock();
+            if self.cancel_locked(&mut guard) != Cancel::Running {
+                return Ok(());
+            }
+            let queue = self.inner.get(&mut guard.token).queue.expect("running work has a queue");
+            if queue.is_own_thread(&mut guard) {
+                return Err(CancelError::WouldDeadlock);
+            }
+            queue.wait_for_progress(guard);
+        }
+    }
+}
+
+struct QueueInner {
+    head: Option<&'static Work>,
+    tail: Option<&'static Work>,
+    /// Items submitted and finished so far, so flush knows when it's caught up.
+    enqueued: u64,
+    finished: u64,
+    #[cfg(CONFIG_MULTITHREADING)]
+    thread: Option<ThreadId>,
+}
+
+/// A queue of work items, run in order by one thread.
+pub struct WorkQueue {
+    inner: KCell<QueueInner>,
+    #[cfg(CONFIG_MULTITHREADING)]
+    idle_thread: KCell<WaitList>,
+    #[cfg(CONFIG_MULTITHREADING)]
+    progress: KCell<WaitList>,
+    #[cfg(CONFIG_MULTITHREADING)]
+    thread: Option<&'static Thread>,
+}
+
+impl WorkQueue {
+    #[cfg(CONFIG_MULTITHREADING)]
+    pub const fn new(thread: &'static Thread) -> Self {
+        Self {
+            inner: KCell::new(QueueInner { head: None, tail: None, enqueued: 0, finished: 0, thread: None }),
+            idle_thread: KCell::new(WaitList::new()),
+            progress: KCell::new(WaitList::new()),
+            thread: Some(thread),
+        }
+    }
+
+    #[cfg(not(CONFIG_MULTITHREADING))]
+    const fn new_polled() -> Self {
+        Self { inner: KCell::new(QueueInner { head: None, tail: None, enqueued: 0, finished: 0 }) }
+    }
+
+    fn push(&'static self, work: &'static Work, guard: &mut KernelGuard) {
+        let inner = self.inner.get(&mut guard.token);
+        let tail = inner.tail.replace(work);
+        inner.enqueued += 1;
+        match tail {
+            Some(tail) => tail.inner.get(&mut guard.token).next = Some(work),
+            None => self.inner.get(&mut guard.token).head = Some(work),
+        }
+    }
+
+    fn unlink(&'static self, work: &'static Work, guard: &mut KernelGuard) {
+        let mut previous: Option<&'static Work> = None;
+        let mut cursor = self.inner.get(&mut guard.token).head;
+        while let Some(item) = cursor {
+            let next = item.inner.get(&mut guard.token).next;
+            if core::ptr::eq(item, work) {
+                match previous {
+                    Some(p) => p.inner.get(&mut guard.token).next = next,
+                    None => self.inner.get(&mut guard.token).head = next,
+                }
+                let inner = self.inner.get(&mut guard.token);
+                if inner.tail.is_some_and(|t| core::ptr::eq(t, work)) {
+                    inner.tail = previous;
+                }
+                // A cancelled item counts as done, so flush doesn't wait for it.
+                inner.finished += 1;
+                work.inner.get(&mut guard.token).next = None;
+                return;
+            }
+            previous = Some(item);
+            cursor = next;
+        }
+        panic!("queued work item isn't on its queue");
+    }
+
+    fn pop(&'static self, guard: &mut KernelGuard) -> Option<&'static Work> {
+        let inner = self.inner.get(&mut guard.token);
+        let work = inner.head?;
+        let next = work.inner.get(&mut guard.token).next;
+        let inner = self.inner.get(&mut guard.token);
+        inner.head = next;
+        if next.is_none() {
+            inner.tail = None;
+        }
+        let item = work.inner.get(&mut guard.token);
+        item.next = None;
+        item.state.start();
+        Some(work)
+    }
+
+    /// Records a finished run, putting the item back if it was submitted meanwhile.
+    fn finish(&'static self, work: &'static Work, guard: &mut KernelGuard) {
+        if work.inner.get(&mut guard.token).state.finish() {
+            self.push(work, guard);
+        }
+        self.inner.get(&mut guard.token).finished += 1;
+    }
+
+    /// Runs one item, if there is one. Returns whether it did.
+    fn run_one(&'static self) -> bool {
+        let mut guard = KernelGuard::lock();
+        let Some(work) = self.pop(&mut guard) else {
+            return false;
+        };
+        drop(guard);
+        (work.handler)();
+        let mut guard = KernelGuard::lock();
+        self.finish(work, &mut guard);
+        true
+    }
+}
+
+#[cfg(CONFIG_MULTITHREADING)]
+impl WorkQueue {
+    /// Starts the queue's thread. The system queue is started during boot.
+    pub fn start(&'static self) {
+        self.thread.expect("multithreaded queues have a thread").start();
+    }
+
+    fn wake_thread(&'static self, guard: &mut KernelGuard) {
+        let list = self.idle_thread.get(&mut guard.token) as *mut WaitList;
+        let k = thread::kernel(guard);
+        // SAFETY: `list` came from a live KCell and the lock is still held.
+        if k.wake_one(unsafe { &mut *list }).is_some() {
+            thread::reschedule_unless_isr();
+        }
+    }
+
+    fn is_own_thread(&'static self, guard: &mut KernelGuard) -> bool {
+        let own = self.inner.get(&mut guard.token).thread;
+        own == Some(thread::kernel(guard).current())
+    }
+
+    /// Blocks until the queue's thread finishes an item.
+    fn wait_for_progress(&'static self, guard: KernelGuard) {
+        // A timeout can't race with the wake: both happen under the lock.
+        let _ = thread::wait(guard, &self.progress, Timeout::Forever);
+    }
+
+    fn notify_progress(&'static self, guard: &mut KernelGuard) {
+        let list = self.progress.get(&mut guard.token) as *mut WaitList;
+        let k = thread::kernel(guard);
+        // SAFETY: `list` came from a live KCell and the lock is still held.
+        while k.wake_one(unsafe { &mut *list }).is_some() {}
+    }
+
+    /// Waits for everything submitted before this call to finish. Thread context only,
+    /// and not from the queue's own thread.
+    pub fn flush(&'static self) -> Result<(), CancelError> {
+        let mut guard = KernelGuard::lock();
+        if self.is_own_thread(&mut guard) {
+            return Err(CancelError::WouldDeadlock);
+        }
+        let target = self.inner.get(&mut guard.token).enqueued;
+        loop {
+            if self.inner.get(&mut guard.token).finished >= target {
+                return Ok(());
+            }
+            self.wait_for_progress(guard);
+            guard = KernelGuard::lock();
+        }
+    }
+
+    /// The body of a queue's thread.
+    pub fn run(&'static self) {
+        {
+            let mut guard = KernelGuard::lock();
+            let me = thread::kernel(&mut guard).current();
+            self.inner.get(&mut guard.token).thread = Some(me);
+        }
+        loop {
+            if self.run_one() {
+                let mut guard = KernelGuard::lock();
+                self.notify_progress(&mut guard);
+                thread::reschedule_unless_isr();
+                continue;
+            }
+            let mut guard = KernelGuard::lock();
+            if self.inner.get(&mut guard.token).head.is_none() {
+                let _ = thread::wait(guard, &self.idle_thread, Timeout::Forever);
+            }
+        }
+    }
+}
+
+/// Declares a work queue with its own thread:
+/// `workqueue!(NET_Q, stack = 4096, priority = 3);`
+#[macro_export]
+macro_rules! workqueue {
+    ($name:ident, stack = $stack:expr, priority = $priority:expr) => {
+        static $name: $crate::workq::WorkQueue = {
+            fn entry() {
+                $name.run();
+            }
+            $crate::thread!(THREAD, stack = $stack, priority = $priority, entry);
+            $crate::workq::WorkQueue::new(&THREAD)
+        };
+    };
+}
+
+/// A work item that runs after a delay.
+pub struct DelayableWork {
+    work: Work,
+    slot: KCell<Option<usize>>,
+}
+
+const DELAY_SLOTS: usize = MAX_DELAYABLE_WORK as usize;
+
+struct DelayTable {
+    items: [Option<&'static DelayableWork>; DELAY_SLOTS],
+    used: usize,
+}
+
+static DELAYS: KCell<DelayTable> = KCell::new(DelayTable { items: [None; DELAY_SLOTS], used: 0 });
+
+impl DelayableWork {
+    pub const fn new(handler: fn()) -> Self {
+        Self { work: Work::new(handler), slot: KCell::new(None) }
+    }
+
+    /// The timeout slot belonging to this item, assigned on first use.
+    fn slot(&'static self, guard: &mut KernelGuard) -> usize {
+        if let Some(slot) = *self.slot.get(&mut guard.token) {
+            return slot;
+        }
+        let table = DELAYS.get(&mut guard.token);
+        assert!(table.used < DELAY_SLOTS, "CONFIG_MAX_DELAYABLE_WORK exceeded");
+        let slot = table.used;
+        table.items[slot] = Some(self);
+        table.used += 1;
+        *self.slot.get(&mut guard.token) = Some(slot);
+        slot
+    }
+
+    /// Submits to the system queue after `ms` milliseconds, replacing any delay
+    /// already pending. Safe from interrupt handlers.
+    pub fn schedule(&'static self, ms: u64) {
+        let mut guard = KernelGuard::lock();
+        let slot = self.slot(&mut guard);
+        arm_delay(&mut guard, slot, millis_to_ticks(ms));
+    }
+
+    /// Cancels a pending delay or queued run. Returns true if a run is in progress.
+    pub fn cancel(&'static self) -> bool {
+        let mut guard = KernelGuard::lock();
+        let slot = self.slot(&mut guard);
+        cancel_delay(&mut guard, slot);
+        drop(guard);
+        self.work.cancel()
+    }
+
+    /// Cancels, and returns only when the handler isn't running. Thread context only.
+    #[cfg(CONFIG_MULTITHREADING)]
+    pub fn cancel_sync(&'static self) -> Result<(), CancelError> {
+        let mut guard = KernelGuard::lock();
+        let slot = self.slot(&mut guard);
+        cancel_delay(&mut guard, slot);
+        drop(guard);
+        self.work.cancel_sync()
+    }
+
+    pub fn is_pending(&'static self) -> bool {
+        let mut guard = KernelGuard::lock();
+        let slot = self.slot(&mut guard);
+        delay_pending(&mut guard, slot) || self.work.inner.get(&mut guard.token).state.is_pending()
+    }
+}
+
+#[cfg(CONFIG_MULTITHREADING)]
+fn arm_delay(guard: &mut KernelGuard, slot: usize, ticks: u64) {
+    thread::kernel(guard).arm_timeout(slot, ticks);
+}
+
+#[cfg(CONFIG_MULTITHREADING)]
+fn cancel_delay(guard: &mut KernelGuard, slot: usize) {
+    thread::kernel(guard).cancel_timeout(slot);
+}
+
+#[cfg(CONFIG_MULTITHREADING)]
+fn delay_pending(guard: &mut KernelGuard, slot: usize) -> bool {
+    thread::kernel(guard).timeout_armed(slot)
+}
+
+/// A delay ran out; called from the timer interrupt.
+#[cfg(CONFIG_MULTITHREADING)]
+pub(crate) fn on_delay_expired(slot: usize) {
+    let item = {
+        let mut guard = KernelGuard::lock();
+        DELAYS.get(&mut guard.token).items[slot].expect("expired delay has an item")
+    };
+    item.work.submit();
+}
+
+#[cfg(not(CONFIG_MULTITHREADING))]
+mod polled_delays {
+    use super::*;
+    use hermes_drivers::timer::{SysTimer, Timer};
+    use hermes_kcore::timeout::{TimeoutId, TimeoutQueue};
+
+    pub static TIMEOUTS: KCell<TimeoutQueue<DELAY_SLOTS>> = KCell::new(TimeoutQueue::new());
+
+    pub fn arm(guard: &mut KernelGuard, slot: usize, ticks: u64) {
+        let deadline = SysTimer::now() + ticks.max(1);
+        let queue = TIMEOUTS.get(&mut guard.token);
+        queue.arm(TimeoutId(slot as u16), deadline);
+        if let Some(next) = queue.next_deadline() {
+            SysTimer::set_alarm(next);
+        }
+    }
+}
+
+#[cfg(not(CONFIG_MULTITHREADING))]
+fn arm_delay(guard: &mut KernelGuard, slot: usize, ticks: u64) {
+    polled_delays::arm(guard, slot, ticks);
+}
+
+#[cfg(not(CONFIG_MULTITHREADING))]
+fn cancel_delay(guard: &mut KernelGuard, slot: usize) {
+    polled_delays::TIMEOUTS.get(&mut guard.token).cancel(hermes_kcore::timeout::TimeoutId(slot as u16));
+}
+
+#[cfg(not(CONFIG_MULTITHREADING))]
+fn delay_pending(guard: &mut KernelGuard, slot: usize) -> bool {
+    polled_delays::TIMEOUTS.get(&mut guard.token).is_pending(hermes_kcore::timeout::TimeoutId(slot as u16))
+}
+
+/// Without threads the timer interrupt moves expired delays onto the queue.
+#[cfg(not(CONFIG_MULTITHREADING))]
+pub(crate) fn on_timer() {
+    use hermes_drivers::timer::{SysTimer, Timer};
+    let mut guard = KernelGuard::lock();
+    let now = SysTimer::now();
+    while let Some(timeout) = polled_delays::TIMEOUTS.get(&mut guard.token).pop_expired(now) {
+        let item = DELAYS.get(&mut guard.token).items[timeout.0 as usize].expect("expired delay has an item");
+        item.work.submit();
+    }
+    if let Some(next) = polled_delays::TIMEOUTS.get(&mut guard.token).next_deadline() {
+        SysTimer::set_alarm(next);
+    }
+}
+
+#[cfg(CONFIG_MULTITHREADING)]
+static SYSTEM_QUEUE: WorkQueue = {
+    fn entry() {
+        SYSTEM_QUEUE.run();
+    }
+    static STACK: Stack<{ hermes_config::SYSTEM_WORKQUEUE_STACK_SIZE as usize }> = Stack::new();
+    fn region() -> (*mut u8, usize) {
+        STACK.region()
+    }
+    static THREAD: Thread = Thread::new(entry, region, hermes_config::SYSTEM_WORKQUEUE_PRIORITY as u8);
+    WorkQueue::new(&THREAD)
+};
+
+#[cfg(not(CONFIG_MULTITHREADING))]
+static SYSTEM_QUEUE: WorkQueue = WorkQueue::new_polled();
+
+/// The queue `Work::submit` uses.
+pub fn system_queue() -> &'static WorkQueue {
+    &SYSTEM_QUEUE
+}
+
+pub(crate) fn init() {
+    #[cfg(CONFIG_MULTITHREADING)]
+    SYSTEM_QUEUE.start();
+}
+
+/// Without threads: runs everything queued so far and returns how many items ran.
+/// Call this from the main loop.
+#[cfg(not(CONFIG_MULTITHREADING))]
+pub fn run_pending() -> usize {
+    let mut ran = 0;
+    while SYSTEM_QUEUE.run_one() {
+        ran += 1;
+    }
+    ran
+}

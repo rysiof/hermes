@@ -106,7 +106,10 @@ def render_cfg_args(kconf):
 
 def render_linker(kconf):
     """Linker symbols taken from Kconfig."""
-    return f"__stack_size = {kconf.syms['MAIN_STACK_SIZE'].str_value};\n"
+    return (
+        f"__stack_size = {kconf.syms['BOOT_STACK_SIZE'].str_value};\n"
+        f"__irq_stack_size = {kconf.syms['ISR_STACK_SIZE'].str_value};\n"
+    )
 
 
 def render_dotconfig(kconf):

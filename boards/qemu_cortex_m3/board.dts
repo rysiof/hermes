@@ -9,6 +9,8 @@
         hermes,flash = &flash0;
         hermes,sram = &ram0;
         hermes,console = &uart0;
+        hermes,intc = &nvic;
+        hermes,timer = &systick;
     };
 
     flash0: memory@0 {

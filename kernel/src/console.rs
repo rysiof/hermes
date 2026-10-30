@@ -16,6 +16,8 @@ impl Write for Console {
 
 #[doc(hidden)]
 pub fn _print(args: fmt::Arguments) {
+    // Whole messages stay together, whichever thread or handler prints them.
+    let _guard = crate::lock::KernelGuard::lock();
     // The console cannot fail.
     let _ = Console.write_fmt(args);
 }
@@ -28,8 +30,7 @@ macro_rules! print {
 #[macro_export]
 macro_rules! println {
     () => { $crate::print!("\n") };
-    ($($arg:tt)*) => {{
-        $crate::print!($($arg)*);
-        $crate::print!("\n");
-    }};
+    ($($arg:tt)*) => {
+        $crate::console::_print(core::format_args!("{}\n", core::format_args!($($arg)*)))
+    };
 }

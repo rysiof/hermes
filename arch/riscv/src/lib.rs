@@ -2,10 +2,41 @@
 #![no_std]
 
 use core::arch::{asm, global_asm};
-use hermes_arch_api::{Arch, ExitCode};
+use hermes_arch_api::{Arch, Context, ExitCode, hermes_pick_switch, hermes_thread_main};
 
+#[cfg(target_pointer_width = "64")]
+macro_rules! xlen_asm {
+    ($($body:tt)*) => {
+        global_asm!(
+            ".equ XLEN, 8",
+            ".macro SX a, b",
+            "sd \\a, \\b",
+            ".endm",
+            ".macro LX a, b",
+            "ld \\a, \\b",
+            ".endm",
+            $($body)*
+        );
+    };
+}
 
-global_asm!(
+#[cfg(target_pointer_width = "32")]
+macro_rules! xlen_asm {
+    ($($body:tt)*) => {
+        global_asm!(
+            ".equ XLEN, 4",
+            ".macro SX a, b",
+            "sw \\a, \\b",
+            ".endm",
+            ".macro LX a, b",
+            "lw \\a, \\b",
+            ".endm",
+            $($body)*
+        );
+    };
+}
+
+xlen_asm!(
     r#"
     .section .text.boot, "ax"
     .global _start
@@ -40,15 +71,208 @@ _start:
     call hermes_boot
 5:  wfi
     j 5b
-    "#
+
+    # Saved on the interrupted stack: every register a Rust handler may clobber,
+    # s0 to remember that stack, and the trap CSRs.
+    .equ TRAP_REGS, 20
+    .equ TRAP_FRAME, ((TRAP_REGS * XLEN + 15) / 16) * 16
+
+    .section .text.trap, "ax"
+    .balign 4
+    .global __trap_entry
+__trap_entry:
+    addi sp, sp, -TRAP_FRAME
+    SX ra, 0*XLEN(sp)
+    SX t0, 1*XLEN(sp)
+    SX t1, 2*XLEN(sp)
+    SX t2, 3*XLEN(sp)
+    SX t3, 4*XLEN(sp)
+    SX t4, 5*XLEN(sp)
+    SX t5, 6*XLEN(sp)
+    SX t6, 7*XLEN(sp)
+    SX a0, 8*XLEN(sp)
+    SX a1, 9*XLEN(sp)
+    SX a2, 10*XLEN(sp)
+    SX a3, 11*XLEN(sp)
+    SX a4, 12*XLEN(sp)
+    SX a5, 13*XLEN(sp)
+    SX a6, 14*XLEN(sp)
+    SX a7, 15*XLEN(sp)
+    SX s0, 16*XLEN(sp)
+    csrr t0, mepc
+    SX t0, 17*XLEN(sp)
+    csrr t0, mstatus
+    SX t0, 18*XLEN(sp)
+
+    mv s0, sp
+    csrr a0, mcause
+    bltz a0, 1f
+
+    # A synchronous exception is always fatal.
+    csrr a1, mepc
+    la sp, __irq_stack_top
+    call hermes_fatal
+1:
+    la sp, __irq_stack_top
+    slli a0, a0, 1
+    srli a0, a0, 1
+    call hermes_irq
+    mv sp, s0
+    call hermes_irq_exit
+
+    LX t0, 17*XLEN(sp)
+    csrw mepc, t0
+    LX t0, 18*XLEN(sp)
+    csrw mstatus, t0
+    LX ra, 0*XLEN(sp)
+    LX t0, 1*XLEN(sp)
+    LX t1, 2*XLEN(sp)
+    LX t2, 3*XLEN(sp)
+    LX t3, 4*XLEN(sp)
+    LX t4, 5*XLEN(sp)
+    LX t5, 6*XLEN(sp)
+    LX t6, 7*XLEN(sp)
+    LX a0, 8*XLEN(sp)
+    LX a1, 9*XLEN(sp)
+    LX a2, 10*XLEN(sp)
+    LX a3, 11*XLEN(sp)
+    LX a4, 12*XLEN(sp)
+    LX a5, 13*XLEN(sp)
+    LX a6, 14*XLEN(sp)
+    LX a7, 15*XLEN(sp)
+    LX s0, 16*XLEN(sp)
+    addi sp, sp, TRAP_FRAME
+    mret
+
+    # hermes_switch(from: *mut Context, to: *const Context)
+    .equ SWITCH_REGS, 13
+    .equ SWITCH_FRAME, ((SWITCH_REGS * XLEN + 15) / 16) * 16
+
+    .global hermes_switch
+hermes_switch:
+    addi sp, sp, -SWITCH_FRAME
+    SX ra, 0*XLEN(sp)
+    SX s0, 1*XLEN(sp)
+    SX s1, 2*XLEN(sp)
+    SX s2, 3*XLEN(sp)
+    SX s3, 4*XLEN(sp)
+    SX s4, 5*XLEN(sp)
+    SX s5, 6*XLEN(sp)
+    SX s6, 7*XLEN(sp)
+    SX s7, 8*XLEN(sp)
+    SX s8, 9*XLEN(sp)
+    SX s9, 10*XLEN(sp)
+    SX s10, 11*XLEN(sp)
+    SX s11, 12*XLEN(sp)
+    SX sp, 0(a0)
+    LX sp, 0(a1)
+    LX ra, 0*XLEN(sp)
+    LX s0, 1*XLEN(sp)
+    LX s1, 2*XLEN(sp)
+    LX s2, 3*XLEN(sp)
+    LX s3, 4*XLEN(sp)
+    LX s4, 5*XLEN(sp)
+    LX s5, 6*XLEN(sp)
+    LX s6, 7*XLEN(sp)
+    LX s7, 8*XLEN(sp)
+    LX s8, 9*XLEN(sp)
+    LX s9, 10*XLEN(sp)
+    LX s10, 11*XLEN(sp)
+    LX s11, 12*XLEN(sp)
+    addi sp, sp, SWITCH_FRAME
+    ret
+
+    # First run of a thread: s0 holds its argument.
+    .global __thread_start
+__thread_start:
+    mv a0, s0
+    csrsi mstatus, 8
+    call {thread_main}
+    "#,
+    thread_main = sym hermes_thread_main,
 );
+
+unsafe extern "C" {
+    fn __trap_entry();
+    fn __thread_start();
+    fn hermes_switch(from: *mut Context, to: *const Context);
+}
+
+const MSTATUS_MIE: usize = 1 << 3;
 
 const SIFIVE_TEST: *mut u32 = 0x10_0000 as *mut u32;
 
+const SWITCH_REGS: usize = 13;
+const XLEN: usize = size_of::<usize>();
+const SWITCH_FRAME: usize = (SWITCH_REGS * XLEN).next_multiple_of(16);
+
 pub struct Cpu;
 
-// SAFETY: the MMIO addresses are those of the QEMU `virt` machine.
+// SAFETY: the exit address is that of the QEMU `virt` machine, and the assembly
+// above follows the contract described on each trait method.
 unsafe impl Arch for Cpu {
+    type IrqKey = usize;
+
+    fn init() {
+        // SAFETY: points traps at the handler above, which is 4-byte aligned, so
+        // the low bits select direct mode.
+        unsafe { asm!("csrw mtvec, {}", in(reg) __trap_entry as *const () as usize) };
+    }
+
+    fn irq_lock() -> usize {
+        let previous: usize;
+        // SAFETY: only clears MIE.
+        unsafe { asm!("csrrci {}, mstatus, 8", out(reg) previous) };
+        previous & MSTATUS_MIE
+    }
+
+    fn irq_unlock(key: usize) {
+        if key != 0 {
+            Self::irq_enable();
+        }
+    }
+
+    fn irq_enable() {
+        // SAFETY: only sets MIE.
+        unsafe { asm!("csrsi mstatus, 8") };
+    }
+
+    fn init_context(stack_top: *mut u8, arg: usize) -> Context {
+        let sp = (stack_top as usize & !15) - SWITCH_FRAME;
+        let frame = sp as *mut usize;
+        // SAFETY: the caller owns the stack, and the frame fits below its top.
+        unsafe {
+            frame.write_bytes(0, SWITCH_REGS);
+            frame.add(0).write(__thread_start as *const () as usize);
+            frame.add(1).write(arg);
+        }
+        Context { sp }
+    }
+
+    fn reschedule() {
+        let mut pair = [core::ptr::null_mut(); 2];
+        // SAFETY: interrupts are masked per this method's contract, and the kernel
+        // returns contexts that outlive the switch.
+        unsafe {
+            if hermes_pick_switch(&mut pair) {
+                hermes_switch(pair[0], pair[1]);
+            }
+        }
+    }
+
+    fn idle_wait() {
+        // SAFETY: wfi wakes on a pending interrupt even with MIE clear, so one that
+        // arrived before this point isn't lost.
+        unsafe { asm!("wfi") };
+    }
+
+    fn cycle_count() -> u64 {
+        let low: usize;
+        // SAFETY: reads a counter. The upper half on RV32 isn't needed for deltas.
+        unsafe { asm!("csrr {}, mcycle", out(reg) low) };
+        low as u64
+    }
+
     fn exit(code: ExitCode) -> ! {
         let value = match code {
             ExitCode::Success => 0x5555,
@@ -60,5 +284,152 @@ unsafe impl Arch for Cpu {
             // SAFETY: wfi has no memory effects.
             unsafe { asm!("wfi") };
         }
+    }
+
+    fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {
+        let ok: usize;
+        // SAFETY: saves and restores what it uses that the compiler can't be told
+        // about (ra, s0), and declares the rest as clobbers. t5 and t6 hold the
+        // counter and seed; a corrupted seed still fails the comparisons.
+        unsafe {
+            asm!(
+                "addi sp, sp, -16",
+                ".if {xlen} == 8",
+                "sd ra, 0(sp)", "sd s0, 8(sp)",
+                ".else",
+                "sw ra, 0(sp)", "sw s0, 4(sp)",
+                ".endif",
+                "addi ra, t6, 1",
+                "addi t0, t6, 2",
+                "addi t1, t6, 3",
+                "addi t2, t6, 4",
+                "addi t3, t6, 5",
+                "addi t4, t6, 6",
+                "addi a1, t6, 9",
+                "addi a2, t6, 10",
+                "addi a3, t6, 11",
+                "addi a4, t6, 12",
+                "addi a5, t6, 13",
+                "addi a6, t6, 14",
+                "addi a7, t6, 15",
+                "addi s0, t6, 16",
+                "addi s2, t6, 18",
+                "addi s3, t6, 19",
+                "addi s4, t6, 20",
+                "addi s5, t6, 21",
+                "addi s6, t6, 22",
+                "addi s7, t6, 23",
+                "addi s8, t6, 24",
+                "addi s9, t6, 25",
+                "addi s10, t6, 26",
+                "addi s11, t6, 27",
+                "2:",
+                "addi a0, ra, -1", "bne a0, t6, 3f",
+                "addi a0, t0, -2", "bne a0, t6, 3f",
+                "addi a0, t1, -3", "bne a0, t6, 3f",
+                "addi a0, t2, -4", "bne a0, t6, 3f",
+                "addi a0, t3, -5", "bne a0, t6, 3f",
+                "addi a0, t4, -6", "bne a0, t6, 3f",
+                "addi a0, a1, -9", "bne a0, t6, 3f",
+                "addi a0, a2, -10", "bne a0, t6, 3f",
+                "addi a0, a3, -11", "bne a0, t6, 3f",
+                "addi a0, a4, -12", "bne a0, t6, 3f",
+                "addi a0, a5, -13", "bne a0, t6, 3f",
+                "addi a0, a6, -14", "bne a0, t6, 3f",
+                "addi a0, a7, -15", "bne a0, t6, 3f",
+                "addi a0, s0, -16", "bne a0, t6, 3f",
+                "addi a0, s2, -18", "bne a0, t6, 3f",
+                "addi a0, s3, -19", "bne a0, t6, 3f",
+                "addi a0, s4, -20", "bne a0, t6, 3f",
+                "addi a0, s5, -21", "bne a0, t6, 3f",
+                "addi a0, s6, -22", "bne a0, t6, 3f",
+                "addi a0, s7, -23", "bne a0, t6, 3f",
+                "addi a0, s8, -24", "bne a0, t6, 3f",
+                "addi a0, s9, -25", "bne a0, t6, 3f",
+                "addi a0, s10, -26", "bne a0, t6, 3f",
+                "addi a0, s11, -27", "bne a0, t6, 3f",
+                "addi t5, t5, -1",
+                "bnez t5, 2b",
+                "li a0, 1",
+                "j 4f",
+                "3:",
+                "li a0, 0",
+                "4:",
+                ".if {xlen} == 8",
+                "ld ra, 0(sp)", "ld s0, 8(sp)",
+                ".else",
+                "lw ra, 0(sp)", "lw s0, 4(sp)",
+                ".endif",
+                "addi sp, sp, 16",
+                xlen = const XLEN,
+                inout("t6") seed => _,
+                inout("t5") iterations => _,
+                out("a0") ok,
+                out("a1") _, out("a2") _, out("a3") _, out("a4") _, out("a5") _, out("a6") _, out("a7") _,
+                out("t0") _, out("t1") _, out("t2") _, out("t3") _, out("t4") _,
+                out("s2") _, out("s3") _, out("s4") _, out("s5") _, out("s6") _, out("s7") _,
+                out("s8") _, out("s9") _, out("s10") _, out("s11") _,
+            );
+        }
+        ok != 0
+    }
+
+    fn probe_regs_survive_switch(seed: usize, f: extern "C" fn()) -> bool {
+        let ok: usize;
+        // SAFETY: as in probe_regs_survive_preemption; `f` follows the C ABI, so it
+        // must preserve exactly what this checks. ra is clobbered by the call.
+        unsafe {
+            asm!(
+                "addi sp, sp, -16",
+                ".if {xlen} == 8",
+                "sd s0, 0(sp)", "sd s1, 8(sp)",
+                ".else",
+                "sw s0, 0(sp)", "sw s1, 4(sp)",
+                ".endif",
+                "mv s0, a1",
+                "addi s1, s0, 1",
+                "addi s2, s0, 2",
+                "addi s3, s0, 3",
+                "addi s4, s0, 4",
+                "addi s5, s0, 5",
+                "addi s6, s0, 6",
+                "addi s7, s0, 7",
+                "addi s8, s0, 8",
+                "addi s9, s0, 9",
+                "addi s10, s0, 10",
+                "addi s11, s0, 11",
+                "jalr a2",
+                "li a0, 0",
+                "addi t0, s1, -1", "bne t0, s0, 3f",
+                "addi t0, s2, -2", "bne t0, s0, 3f",
+                "addi t0, s3, -3", "bne t0, s0, 3f",
+                "addi t0, s4, -4", "bne t0, s0, 3f",
+                "addi t0, s5, -5", "bne t0, s0, 3f",
+                "addi t0, s6, -6", "bne t0, s0, 3f",
+                "addi t0, s7, -7", "bne t0, s0, 3f",
+                "addi t0, s8, -8", "bne t0, s0, 3f",
+                "addi t0, s9, -9", "bne t0, s0, 3f",
+                "addi t0, s10, -10", "bne t0, s0, 3f",
+                "addi t0, s11, -11", "bne t0, s0, 3f",
+                "li a0, 1",
+                "3:",
+                ".if {xlen} == 8",
+                "ld s0, 0(sp)", "ld s1, 8(sp)",
+                ".else",
+                "lw s0, 0(sp)", "lw s1, 4(sp)",
+                ".endif",
+                "addi sp, sp, 16",
+                xlen = const XLEN,
+                inout("a1") seed => _,
+                inout("a2") f => _,
+                out("a0") ok,
+                out("ra") _,
+                out("a3") _, out("a4") _, out("a5") _, out("a6") _, out("a7") _,
+                out("t0") _, out("t1") _, out("t2") _, out("t3") _, out("t4") _, out("t5") _, out("t6") _,
+                out("s2") _, out("s3") _, out("s4") _, out("s5") _, out("s6") _, out("s7") _,
+                out("s8") _, out("s9") _, out("s10") _, out("s11") _,
+            );
+        }
+        ok != 0
     }
 }

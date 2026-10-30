@@ -6,8 +6,109 @@ config ASSERT
 	help
 	  Enables kernel invariant checks that are compiled out otherwise.
 
-config MAIN_STACK_SIZE
-	int "Boot and main stack size in bytes"
+config BOOT_STACK_SIZE
+	int "Boot stack size in bytes"
 	default 16384
+	help
+	  Runs early init and, without multithreading, main.
+
+config ISR_STACK_SIZE
+	int "Interrupt stack size in bytes"
+	default 8192
+
+config NUM_IRQS
+	int "Number of interrupt lines"
+	default 128
+
+config SYS_CLOCK_TICKS_PER_SEC
+	int "Kernel ticks per second"
+	default 1000
+
+config MULTITHREADING
+	bool "Multithreading"
+	default y
+	help
+	  Without this the image has no threads, scheduler or context switch
+	  code. main runs on the boot stack and may never return. Work queues
+	  are drained by calling workq::run_pending from the main loop.
+
+if MULTITHREADING
+
+config MAX_THREADS
+	int "Maximum number of threads, including main and idle"
+	range 2 4095
+	default 16
+
+config MAIN_STACK_SIZE
+	int "Main thread stack size in bytes"
+	default 16384
+
+config MAIN_THREAD_PRIORITY
+	int "Main thread priority"
+	default 16
+
+config IDLE_STACK_SIZE
+	int "Idle thread stack size in bytes"
+	default 2048
+
+config NUM_PRIORITIES
+	int "Number of priority levels; the last is reserved for idle"
+	range 2 64
+	default 32
+
+config NUM_COOP_PRIORITIES
+	int "Priorities below this are cooperative"
+	default 0
+	help
+	  A thread at a cooperative priority is never preempted by another
+	  thread. It runs until it blocks or yields.
+
+choice SCHEDULER
+	prompt "Scheduler"
+	default SCHED_BITMAP
+
+config SCHED_BITMAP
+	bool "Fixed-priority preemptive, O(1)"
+
+config SCHED_FIFO
+	bool "Cooperative run-to-block, smallest"
+
+config SCHED_EDF
+	bool "Earliest deadline first within a priority"
+
+endchoice
+
+config TIMESLICE_TICKS
+	int "Time slice among equal priorities, in ticks; 0 disables"
+	default 10
+	depends on SCHED_BITMAP
+
+config STACK_SENTINEL
+	bool "Check a canary at the bottom of each stack on every switch"
+	default y
+
+endif # MULTITHREADING
+
+config WORKQUEUE
+	bool "Work queues"
+	default y
+
+if WORKQUEUE
+
+config SYSTEM_WORKQUEUE_STACK_SIZE
+	int "System work queue stack size in bytes"
+	default 4096
+	depends on MULTITHREADING
+
+config SYSTEM_WORKQUEUE_PRIORITY
+	int "System work queue priority"
+	default 8
+	depends on MULTITHREADING
+
+config MAX_DELAYABLE_WORK
+	int "Maximum number of distinct delayable work items"
+	default 8
+
+endif # WORKQUEUE
 
 endmenu

@@ -1,0 +1,54 @@
+//! Interrupt controllers, reached through static dispatch.
+//!
+//! Interrupts are numbered by "line", the number the devicetree uses. Each
+//! controller also offers a software-triggerable line, which is how tests fire
+//! interrupts on any board.
+
+/// An interrupt controller. All methods run with interrupts masked except `init`,
+/// which runs before they are ever enabled.
+pub trait Controller {
+    /// A line that [`Controller::raise_soft`] triggers.
+    const SOFT_LINE: u32;
+
+    fn init();
+    fn enable(line: u32, priority: u8);
+    fn disable(line: u32);
+    /// Identifies and acknowledges the pending line, given the port's `cause`.
+    /// `None` means the interrupt was spurious.
+    fn claim(cause: usize) -> Option<u32>;
+    /// Tells the controller the handler for `line` has finished.
+    fn complete(line: u32);
+    /// Marks the soft line pending.
+    fn raise_soft();
+}
+
+#[cfg(CONFIG_INTC_GICV3)]
+pub mod gicv3;
+#[cfg(CONFIG_INTC_NVIC)]
+pub mod nvic;
+#[cfg(CONFIG_INTC_PLIC)]
+pub mod plic;
+
+macro_rules! intc_type {
+    (sifive_plic_1_0_0, $node:ident) => {
+        /// The controller named by `chosen { hermes,intc }`.
+        pub type Intc = plic::Plic;
+    };
+    (arm_gic_v3, $node:ident) => {
+        /// The controller named by `chosen { hermes,intc }`.
+        pub type Intc = gicv3::GicV3;
+    };
+    (arm_armv7m_nvic, $node:ident) => {
+        /// The controller named by `chosen { hermes,intc }`.
+        pub type Intc = nvic::Nvic;
+    };
+    (intel_lapic_timer, $node:ident) => {
+        /// The controller named by `chosen { hermes,intc }`.
+        pub type Intc = crate::timer::lapic::Lapic;
+    };
+    (hermes_sim_intc, $node:ident) => {
+        /// The controller named by `chosen { hermes,intc }`.
+        pub type Intc = hermes_arch::sim::SimIntc;
+    };
+}
+hermes_dt::dt_chosen_intc!(intc_type);

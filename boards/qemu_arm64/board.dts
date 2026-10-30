@@ -8,6 +8,8 @@
     chosen {
         hermes,sram = &ram0;
         hermes,console = &uart0;
+        hermes,intc = &gic;
+        hermes,timer = &gtimer;
     };
 
     ram0: memory@40000000 {
@@ -35,7 +37,7 @@
             #interrupt-cells = <2>;
         };
 
-        timer {
+        gtimer: timer {
             compatible = "arm,armv8-timer";
             interrupt-parent = <&gic>;
             interrupts = <30 HERMES_IRQ_PRIO_DEFAULT>;

@@ -5,4 +5,6 @@
 //! up, because it needs them (console, timer, interrupt controller) to run at all.
 #![no_std]
 
+pub mod intc;
 pub mod serial;
+pub mod timer;

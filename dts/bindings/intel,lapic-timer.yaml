@@ -8,3 +8,11 @@ properties:
     required: true
   clock-frequency:
     type: int
+    required: true
+  interrupt-controller:
+    type: boolean
+    required: true
+  "#interrupt-cells":
+    type: int
+    const: 2
+interrupt-cells: [irq, priority]

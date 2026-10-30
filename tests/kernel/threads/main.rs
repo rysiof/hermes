@@ -1,0 +1,144 @@
+//! Thread lifecycle and scheduling behaviour, on the default scheduler.
+#![no_std]
+#![no_main]
+
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+use hermes::thread::{self, current_priority, sleep, yield_now};
+
+static RAN: AtomicBool = AtomicBool::new(false);
+static ORDER: AtomicU32 = AtomicU32::new(0);
+
+fn set_ran() {
+    RAN.store(true, SeqCst);
+}
+
+hermes::thread!(HIGH, stack = 2048, priority = 1, set_ran);
+hermes::thread!(LOW, stack = 2048, priority = 30, set_ran);
+
+fn append(digit: u32) {
+    ORDER.store(ORDER.load(SeqCst) * 10 + digit, SeqCst);
+}
+
+fn a() {
+    append(1);
+    yield_now();
+    append(3);
+}
+
+fn b() {
+    append(2);
+    yield_now();
+    append(4);
+}
+
+hermes::thread!(YIELD_A, stack = 2048, priority = 5, a);
+hermes::thread!(YIELD_B, stack = 2048, priority = 5, b);
+
+fn sleeper() {
+    sleep(20);
+    RAN.store(true, SeqCst);
+}
+
+hermes::thread!(SLEEPER, stack = 2048, priority = 2, sleeper);
+
+static SPINNING: AtomicU32 = AtomicU32::new(0);
+static STOP: AtomicBool = AtomicBool::new(false);
+
+fn spin_a() {
+    while !STOP.load(SeqCst) {
+        SPINNING.fetch_or(1, SeqCst);
+    }
+}
+
+fn spin_b() {
+    while !STOP.load(SeqCst) {
+        SPINNING.fetch_or(2, SeqCst);
+    }
+}
+
+hermes::thread!(SPIN_A, stack = 2048, priority = 20, spin_a);
+hermes::thread!(SPIN_B, stack = 2048, priority = 20, spin_b);
+
+hermes::ktest! {
+    fn higher_priority_preempts_on_start() {
+        RAN.store(false, SeqCst);
+        HIGH.start();
+        assert!(RAN.load(SeqCst), "should have run before start returned");
+        assert!(HIGH.is_finished());
+    }
+
+    fn lower_priority_waits_for_the_cpu() {
+        RAN.store(false, SeqCst);
+        LOW.start();
+        assert!(!RAN.load(SeqCst), "shouldn't run while main is runnable");
+        LOW.join();
+        assert!(RAN.load(SeqCst));
+    }
+
+    fn equal_priorities_alternate_on_yield() {
+        ORDER.store(0, SeqCst);
+        // Stops them starting until both are queued.
+        thread::sched_lock();
+        YIELD_A.start();
+        YIELD_B.start();
+        thread::sched_unlock();
+        YIELD_A.join();
+        YIELD_B.join();
+        assert_eq!(ORDER.load(SeqCst), 1234);
+    }
+
+    fn sleep_lasts_at_least_as_long_as_asked() {
+        let before = hermes::time::now();
+        sleep(10);
+        let elapsed = hermes::time::now() - before;
+        assert!(elapsed >= hermes::time::millis_to_ticks(10), "slept {} ticks", elapsed);
+        assert!(elapsed < hermes::time::millis_to_ticks(5000), "slept {} ticks", elapsed);
+    }
+
+    fn sleeping_thread_lets_others_run_then_preempts_them() {
+        RAN.store(false, SeqCst);
+        SLEEPER.start();
+        assert!(!RAN.load(SeqCst), "should be asleep, leaving main running");
+        let deadline = hermes::time::now() + hermes::time::millis_to_ticks(5000);
+        while !RAN.load(SeqCst) {
+            assert!(hermes::time::now() < deadline, "never woke");
+        }
+    }
+
+    fn time_slicing_shares_the_cpu_between_equals() {
+        // Below main, so the sleep lets them run. Both must make progress even though
+        // neither ever blocks or yields, which takes preemption by the timer.
+        SPINNING.store(0, SeqCst);
+        STOP.store(false, SeqCst);
+        SPIN_A.start();
+        SPIN_B.start();
+        sleep(100);
+        STOP.store(true, SeqCst);
+        SPIN_A.join();
+        SPIN_B.join();
+        assert_eq!(SPINNING.load(SeqCst), 3);
+    }
+
+    fn sched_lock_defers_preemption() {
+        RAN.store(false, SeqCst);
+        thread::sched_lock();
+        HIGH.start();
+        assert!(!RAN.load(SeqCst));
+        thread::sched_unlock();
+        assert!(RAN.load(SeqCst));
+    }
+
+    fn a_finished_thread_can_be_started_again() {
+        for _ in 0..3 {
+            RAN.store(false, SeqCst);
+            HIGH.start();
+            assert!(RAN.load(SeqCst));
+        }
+    }
+
+    fn main_has_its_configured_priority() {
+        assert_eq!(current_priority() as u32, hermes_config::MAIN_THREAD_PRIORITY);
+    }
+}
+
+hermes::ktest_main!("threads");

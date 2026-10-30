@@ -8,6 +8,8 @@
     chosen {
         hermes,sram = &ram0;
         hermes,console = &uart0;
+        hermes,intc = &plic;
+        hermes,timer = &clint;
     };
 
     ram0: memory@80000000 {

@@ -20,4 +20,39 @@ config UART_CMSDK
 	default y
 	depends on DT_HAS_ARM_CMSDK_UART_ENABLED
 
+config INTC_PLIC
+	bool "RISC-V PLIC"
+	default y
+	depends on DT_HAS_SIFIVE_PLIC_1_0_0_ENABLED
+
+config INTC_GICV3
+	bool "ARM GICv3"
+	default y
+	depends on DT_HAS_ARM_GIC_V3_ENABLED
+
+config INTC_NVIC
+	bool "ARMv7-M NVIC"
+	default y
+	depends on DT_HAS_ARM_ARMV7M_NVIC_ENABLED
+
+config LAPIC
+	bool "x86 local APIC, as interrupt controller and timer"
+	default y
+	depends on DT_HAS_INTEL_LAPIC_TIMER_ENABLED
+
+config TIMER_CLINT
+	bool "RISC-V CLINT timer"
+	default y
+	depends on DT_HAS_RISCV_CLINT0_ENABLED
+
+config TIMER_ARM_GENERIC
+	bool "ARM generic timer"
+	default y
+	depends on DT_HAS_ARM_ARMV8_TIMER_ENABLED
+
+config TIMER_SYSTICK
+	bool "ARMv7-M SysTick"
+	default y
+	depends on DT_HAS_ARM_ARMV7M_SYSTICK_ENABLED
+
 endmenu

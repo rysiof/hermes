@@ -1,5 +1,5 @@
 /* Layout shared by all ports. Generated fragments are prepended: memory.ld supplies
- * MEMORY and the ROM and RAM regions, config.ld supplies __stack_size. */
+ * MEMORY and the ROM and RAM regions, config.ld supplies the stack sizes. */
 ENTRY(_start)
 
 /* Nothing references the port's boot object, so force it out of its archive. */
@@ -20,6 +20,10 @@ SECTIONS
         __ktests_start = .;
         KEEP(*(.ktests))
         __ktests_end = .;
+        . = ALIGN(8);
+        __irq_records_start = .;
+        KEEP(*(.irq_records))
+        __irq_records_end = .;
     } > ROM
 
     .data : ALIGN(8) {
@@ -43,6 +47,11 @@ SECTIONS
     .stack (NOLOAD) : ALIGN(16) {
         . += __stack_size;
         __stack_top = .;
+    } > RAM
+
+    .irqstack (NOLOAD) : ALIGN(16) {
+        . += __irq_stack_size;
+        __irq_stack_top = .;
     } > RAM
 
     /DISCARD/ : {
