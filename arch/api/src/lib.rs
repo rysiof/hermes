@@ -15,6 +15,4 @@ pub enum ExitCode {
 pub unsafe trait Arch {
     /// Ends the image. Never returns.
     fn exit(code: ExitCode) -> !;
-    /// Writes one byte to the boot console, usable before any driver is up.
-    fn early_putc(byte: u8);
 }

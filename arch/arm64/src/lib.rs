@@ -72,10 +72,6 @@ __boot_l1_table:
     "#
 );
 
-const UART0: *mut u32 = 0x0900_0000 as *mut u32;
-const UART_FR: usize = 0x18 / 4;
-const UART_FR_TXFF: u32 = 1 << 5;
-
 const SEMIHOSTING_SYS_EXIT: u64 = 0x18;
 const ADP_STOPPED_APPLICATION_EXIT: u64 = 0x20026;
 
@@ -100,14 +96,6 @@ unsafe impl Arch for Cpu {
         loop {
             // SAFETY: wfi has no memory effects.
             unsafe { asm!("wfi") };
-        }
-    }
-
-    fn early_putc(byte: u8) {
-        // SAFETY: PL011 registers, mapped Device by the boot page tables.
-        unsafe {
-            while UART0.add(UART_FR).read_volatile() & UART_FR_TXFF != 0 {}
-            UART0.write_volatile(byte as u32);
         }
     }
 }

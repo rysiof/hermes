@@ -1,0 +1,44 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,sram = &ram0;
+        hermes,console = &uart0;
+    };
+
+    ram0: memory@40000000 {
+        compatible = "mmio-sram";
+        reg = <0x40000000 0x4000000>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        uart0: serial@9000000 {
+            compatible = "arm,pl011";
+            reg = <0x9000000 0x1000>;
+            interrupt-parent = <&gic>;
+            interrupts = <33 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        gic: interrupt-controller@8000000 {
+            compatible = "arm,gic-v3";
+            reg = <0x8000000 0x10000>, <0x80a0000 0xf60000>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+        };
+
+        timer {
+            compatible = "arm,armv8-timer";
+            interrupt-parent = <&gic>;
+            interrupts = <30 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+    };
+};

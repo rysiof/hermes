@@ -1,0 +1,26 @@
+# Properties common to all device nodes.
+properties:
+  status:
+    type: string
+    enum: ["okay", "disabled", "reserved", "fail", "fail-sss"]
+  compatible:
+    type: string-array
+    required: true
+  reg:
+    type: array
+  reg-names:
+    type: string-array
+  interrupts:
+    type: array
+  interrupts-extended:
+    type: compound
+  interrupt-names:
+    type: string-array
+  interrupt-parent:
+    type: phandle
+  label:
+    type: string
+  "#address-cells":
+    type: int
+  "#size-cells":
+    type: int

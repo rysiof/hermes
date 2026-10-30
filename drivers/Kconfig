@@ -1,0 +1,23 @@
+menu "Device drivers"
+
+config UART_NS16550
+	bool "NS16550 UART, memory mapped"
+	default y
+	depends on DT_HAS_NS16550_ENABLED
+
+config UART_NS16550_PIO
+	bool "NS16550 UART, port I/O"
+	default y
+	depends on DT_HAS_HERMES_NS16550_PIO_ENABLED
+
+config UART_PL011
+	bool "ARM PL011 UART"
+	default y
+	depends on DT_HAS_ARM_PL011_ENABLED
+
+config UART_CMSDK
+	bool "ARM CMSDK UART"
+	default y
+	depends on DT_HAS_ARM_CMSDK_UART_ENABLED
+
+endmenu

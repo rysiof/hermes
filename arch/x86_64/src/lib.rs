@@ -121,21 +121,11 @@ __boot_pd:
     options(att_syntax)
 );
 
-const COM1: u16 = 0x3f8;
-const COM1_LSR: u16 = COM1 + 5;
-const LSR_THRE: u8 = 1 << 5;
 const DEBUG_EXIT_PORT: u16 = 0xf4;
 
 fn outb(port: u16, value: u8) {
-    // SAFETY: only used on the UART and debug-exit ports.
+    // SAFETY: only used on the debug-exit port.
     unsafe { asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack)) };
-}
-
-fn inb(port: u16) -> u8 {
-    let value: u8;
-    // SAFETY: only used on the UART status port, which has no side effects.
-    unsafe { asm!("in al, dx", in("dx") port, out("al") value, options(nomem, nostack)) };
-    value
 }
 
 pub struct Cpu;
@@ -155,10 +145,5 @@ unsafe impl Arch for Cpu {
             // SAFETY: halting has no memory effects.
             unsafe { asm!("hlt", options(nomem, nostack)) };
         }
-    }
-
-    fn early_putc(byte: u8) {
-        while inb(COM1_LSR) & LSR_THRE == 0 {}
-        outb(COM1, byte);
     }
 }

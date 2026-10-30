@@ -1,0 +1,10 @@
+description: x86 local APIC and its timer
+compatible: "intel,lapic-timer"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  clock-frequency:
+    type: int

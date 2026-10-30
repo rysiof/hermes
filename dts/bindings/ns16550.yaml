@@ -1,0 +1,9 @@
+description: NS16550 UART, memory mapped
+compatible: "ns16550"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  current-speed:
+    type: int
+    default: 115200

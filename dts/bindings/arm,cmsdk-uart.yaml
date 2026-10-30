@@ -1,0 +1,9 @@
+description: ARM CMSDK UART
+compatible: "arm,cmsdk-uart"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  current-speed:
+    type: int
+    default: 115200

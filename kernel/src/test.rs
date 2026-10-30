@@ -1,0 +1,106 @@
+//! The in-image half of the test harness. `tools/qemu_runner` is the other half.
+//!
+//! Tests register in a linker section, because stable Rust has no custom test
+//! framework:
+//!
+//! ```ignore
+//! hermes::ktest! { fn adds() { assert_eq!(1 + 1, 2); } }
+//! hermes::ktest_main!("my_suite");
+//! ```
+
+use crate::{Arch, Cpu, ExitCode, println};
+use core::sync::atomic::{AtomicBool, Ordering};
+
+pub struct TestCase {
+    pub name: &'static str,
+    pub run: fn(),
+}
+
+unsafe extern "C" {
+    // Only the addresses matter, so the type is an opaque placeholder.
+    static __ktests_start: u8;
+    static __ktests_end: u8;
+}
+
+static IN_TEST: AtomicBool = AtomicBool::new(false);
+
+fn cases() -> &'static [TestCase] {
+    // SAFETY: the linker script brackets the section holding only `TestCase`
+    // records placed by `ktest!`.
+    unsafe {
+        let start = (&raw const __ktests_start).cast::<TestCase>();
+        let end = (&raw const __ktests_end).cast::<TestCase>();
+        core::slice::from_raw_parts(start, end.offset_from(start) as usize)
+    }
+}
+
+#[doc(hidden)]
+pub fn in_test() -> bool {
+    IN_TEST.load(Ordering::Relaxed)
+}
+
+static mut CURRENT: &str = "<none>";
+
+#[doc(hidden)]
+pub fn on_panic(info: &core::panic::PanicInfo) {
+    // SAFETY: the harness runs cases one at a time and CURRENT is only written
+    // between them.
+    let name = unsafe { CURRENT };
+    match info.location() {
+        Some(l) => println!(
+            "HERMES-CASE name={} result=FAIL file={} line={}",
+            name,
+            l.file(),
+            l.line()
+        ),
+        None => println!("HERMES-CASE name={} result=FAIL", name),
+    }
+}
+
+/// Runs every registered test, reports through the console, and ends the image.
+///
+/// A panic ends the image at the failing case: the runner then sees a missing
+/// HERMES-TEST-END and a case count mismatch, both of which fail the run.
+pub fn run(suite: &str) -> ! {
+    let cases = cases();
+    println!("HERMES-TEST-BEGIN suite={} cases={}", suite, cases.len());
+    IN_TEST.store(true, Ordering::Relaxed);
+    for case in cases {
+        // SAFETY: nothing reads CURRENT concurrently; see on_panic.
+        unsafe { CURRENT = case.name };
+        (case.run)();
+        println!("HERMES-CASE name={} result=PASS", case.name);
+    }
+    println!("HERMES-TEST-END passed={} failed=0 skipped=0", cases.len());
+    Cpu::exit(ExitCode::Success)
+}
+
+/// Declares a test case.
+#[macro_export]
+macro_rules! ktest {
+    ($(fn $name:ident() $body:block)+) => {
+        $(
+            fn $name() $body
+
+            const _: () = {
+                #[used]
+                #[unsafe(link_section = ".ktests")]
+                static CASE: $crate::test::TestCase = $crate::test::TestCase {
+                    name: core::stringify!($name),
+                    run: $name,
+                };
+            };
+        )+
+    };
+}
+
+/// Declares the entry point of a test image.
+#[macro_export]
+macro_rules! ktest_main {
+    ($suite:literal) => {
+        fn __hermes_test_entry() {
+            $crate::test::run($suite)
+        }
+        $crate::main!(__hermes_test_entry);
+    };
+}

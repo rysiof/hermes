@@ -1,0 +1,23 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+
+package(default_visibility = ["//visibility:public"])
+
+py_library(
+    name = "kconfiggen",
+    srcs = ["kconfiggen.py"],
+    imports = ["."],
+    deps = ["@pypi//kconfiglib"],
+)
+
+py_binary(
+    name = "kconfig_gen",
+    srcs = ["kconfig_gen.py"],
+    deps = [":kconfiggen"],
+)
+
+py_test(
+    name = "kconfig_test",
+    size = "small",
+    srcs = ["kconfig_test.py"],
+    deps = [":kconfiggen"],
+)

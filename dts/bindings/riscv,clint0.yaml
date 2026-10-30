@@ -1,0 +1,9 @@
+description: RISC-V core-local interruptor
+compatible: "riscv,clint0"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  clock-frequency:
+    type: int
+    required: true

@@ -1,0 +1,11 @@
+load("//build:rust.bzl", "hermes_rust_library")
+
+exports_files(["Kconfig"])
+
+hermes_rust_library(
+    name = "drivers",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "hermes_drivers",
+    crate_root = "src/lib.rs",
+    visibility = ["//visibility:public"],
+)

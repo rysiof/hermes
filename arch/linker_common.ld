@@ -1,11 +1,9 @@
-/* Layout shared by all ports. The board's memory.ld is prepended and supplies
- * MEMORY plus the ROM and RAM region aliases. */
+/* Layout shared by all ports. Generated fragments are prepended: memory.ld supplies
+ * MEMORY and the ROM and RAM regions, config.ld supplies __stack_size. */
 ENTRY(_start)
 
 /* Nothing references the port's boot object, so force it out of its archive. */
 EXTERN(_start);
-
-__stack_size = 16K;
 
 SECTIONS
 {
@@ -18,6 +16,10 @@ SECTIONS
 
     .rodata : ALIGN(8) {
         *(.rodata .rodata.*)
+        . = ALIGN(8);
+        __ktests_start = .;
+        KEEP(*(.ktests))
+        __ktests_end = .;
     } > ROM
 
     .data : ALIGN(8) {

@@ -1,0 +1,9 @@
+description: ARM PL011 UART
+compatible: "arm,pl011"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  current-speed:
+    type: int
+    default: 115200

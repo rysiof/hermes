@@ -2,13 +2,19 @@
 
 BoardInfo = provider(
     doc = "Files describing one board.",
-    fields = {"memory_ld": "File: MEMORY and region aliases for the linker."},
+    fields = {
+        "dts": "File: the board's devicetree source.",
+        "defconfig": "File: the board's Kconfig defaults.",
+    },
 )
 
 def _hermes_board_impl(ctx):
-    return [BoardInfo(memory_ld = ctx.file.memory_ld)]
+    return [BoardInfo(dts = ctx.file.dts, defconfig = ctx.file.defconfig)]
 
 hermes_board = rule(
     implementation = _hermes_board_impl,
-    attrs = {"memory_ld": attr.label(allow_single_file = True, mandatory = True)},
+    attrs = {
+        "dts": attr.label(allow_single_file = True, mandatory = True),
+        "defconfig": attr.label(allow_single_file = True, mandatory = True),
+    },
 )

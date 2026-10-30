@@ -1,4 +1,6 @@
 load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+load(":config.bzl", "hermes_dts", "hermes_kconfig")
 load(":linker.bzl", "hermes_linker_script")
 
 package(default_visibility = ["//visibility:public"])
@@ -9,6 +11,25 @@ label_flag(
     build_setting_default = "//boards/qemu_riscv64",
 )
 
+# The application's Kconfig fragment and devicetree overlay. Also set per image.
+label_flag(
+    name = "app_conf",
+    build_setting_default = ":empty",
+)
+
+label_flag(
+    name = "app_overlay",
+    build_setting_default = ":empty",
+)
+
+filegroup(name = "empty")
+
+# Extra Kconfig assignments, for one-off builds: --//build:kconfig_extra=COUNT=2,FOO=y
+string_flag(
+    name = "kconfig_extra",
+    build_setting_default = "",
+)
+
 # Directory holding the qemu-system-* binaries used by tests. Pinned rather than
 # read from PATH so a stray local build can't change which emulator runs.
 string_flag(
@@ -16,8 +37,63 @@ string_flag(
     build_setting_default = "/usr/bin",
 )
 
+hermes_dts(
+    name = "dts",
+    board = ":board",
+    overlay = ":app_overlay",
+)
+
+hermes_kconfig(
+    name = "kconfig",
+    app_conf = ":app_conf",
+    board = ":board",
+    dts = ":dts",
+    extra = ":kconfig_extra",
+    root = "//:Kconfig",
+    srcs = "//:kconfig_files",
+)
+
+filegroup(
+    name = "dt_rs",
+    srcs = [":dts"],
+    output_group = "rust",
+)
+
+filegroup(
+    name = "config_rs",
+    srcs = [":kconfig"],
+    output_group = "rust",
+)
+
+filegroup(
+    name = "cfg_args",
+    srcs = [":kconfig"],
+    output_group = "cfg_args",
+)
+
+filegroup(
+    name = "dotconfig",
+    srcs = [":kconfig"],
+    output_group = "dotconfig",
+)
+
+rust_library(
+    name = "hermes_dt",
+    srcs = [":dt_rs"],
+    crate_root = ":dt_rs",
+    edition = "2024",
+)
+
+rust_library(
+    name = "hermes_config",
+    srcs = [":config_rs"],
+    crate_root = ":config_rs",
+    edition = "2024",
+)
+
 hermes_linker_script(
     name = "linker_script",
-    board = ":board",
     common = "//arch:linker_common.ld",
+    dts = ":dts",
+    kconfig = ":kconfig",
 )

@@ -1,0 +1,13 @@
+description: ARMv7-M NVIC
+compatible: "arm,armv7m-nvic"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupt-controller:
+    type: boolean
+    required: true
+  "#interrupt-cells":
+    type: int
+    const: 2
+interrupt-cells: [irq, priority]

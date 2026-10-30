@@ -54,13 +54,6 @@ __default_exception:
     "#
 );
 
-const UART0_DATA: *mut u32 = 0x4000_4000 as *mut u32;
-const UART0_STATE: *mut u32 = 0x4000_4004 as *mut u32;
-const UART0_CTRL: *mut u32 = 0x4000_4008 as *mut u32;
-const UART0_BAUDDIV: *mut u32 = 0x4000_4010 as *mut u32;
-const UART_STATE_TX_FULL: u32 = 1 << 0;
-const UART_CTRL_TX_EN: u32 = 1 << 0;
-
 const SEMIHOSTING_SYS_EXIT: u32 = 0x18;
 const ADP_STOPPED_APPLICATION_EXIT: u32 = 0x20026;
 const ADP_STOPPED_RUN_TIME_ERROR: u32 = 0x20023;
@@ -86,16 +79,6 @@ unsafe impl Arch for Cpu {
         loop {
             // SAFETY: wfi has no memory effects.
             unsafe { asm!("wfi") };
-        }
-    }
-
-    fn early_putc(byte: u8) {
-        // SAFETY: CMSDK UART registers. Enabling TX repeatedly is idempotent.
-        unsafe {
-            UART0_BAUDDIV.write_volatile(16);
-            UART0_CTRL.write_volatile(UART_CTRL_TX_EN);
-            while UART0_STATE.read_volatile() & UART_STATE_TX_FULL != 0 {}
-            UART0_DATA.write_volatile(byte as u32);
         }
     }
 }

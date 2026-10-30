@@ -1,0 +1,9 @@
+load("//build:defs.bzl", "hermes_test")
+
+# The image only passes if the conf and overlay below reach the compiled code.
+hermes_test(
+    name = "config",
+    srcs = ["main.rs"],
+    conf = "prj.conf",
+    overlay = "app.overlay",
+)

@@ -43,9 +43,6 @@ _start:
     "#
 );
 
-const UART0: *mut u8 = 0x1000_0000 as *mut u8;
-const UART_LSR: usize = 5;
-const UART_LSR_THRE: u8 = 1 << 5;
 const SIFIVE_TEST: *mut u32 = 0x10_0000 as *mut u32;
 
 pub struct Cpu;
@@ -62,14 +59,6 @@ unsafe impl Arch for Cpu {
         loop {
             // SAFETY: wfi has no memory effects.
             unsafe { asm!("wfi") };
-        }
-    }
-
-    fn early_putc(byte: u8) {
-        // SAFETY: NS16550 registers, always mapped in machine mode.
-        unsafe {
-            while UART0.add(UART_LSR).read_volatile() & UART_LSR_THRE == 0 {}
-            UART0.write_volatile(byte);
         }
     }
 }

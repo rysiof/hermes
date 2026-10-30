@@ -1,0 +1,16 @@
+description: RISC-V platform-level interrupt controller
+compatible: "sifive,plic-1.0.0"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupt-controller:
+    type: boolean
+    required: true
+  "#interrupt-cells":
+    type: int
+    const: 2
+  riscv,ndev:
+    type: int
+    required: true
+interrupt-cells: [irq, priority]

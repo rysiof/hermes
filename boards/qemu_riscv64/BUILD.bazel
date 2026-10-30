@@ -2,6 +2,7 @@ load("//build:board.bzl", "hermes_board")
 
 hermes_board(
     name = "qemu_riscv64",
-    memory_ld = "memory.ld",
+    defconfig = "defconfig",
+    dts = "board.dts",
     visibility = ["//visibility:public"],
 )

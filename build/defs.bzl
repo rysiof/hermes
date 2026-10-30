@@ -1,13 +1,15 @@
 """User-facing rules: hermes_image and hermes_test."""
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
-load("@rules_rust//rust:defs.bzl", "rust_binary")
 load(":registry.bzl", "ALL_QEMU_BOARDS", "BOARDS")
+load(":rust.bzl", "hermes_rust_binary")
 
 def _board_transition_impl(_settings, attr):
     return {
         "//command_line_option:platforms": [BOARDS[attr.board]["platform"]],
         "//build:board": "//boards/" + attr.board,
+        "//build:app_conf": attr.conf or "//build:empty",
+        "//build:app_overlay": attr.overlay or "//build:empty",
     }
 
 _board_transition = transition(
@@ -16,6 +18,8 @@ _board_transition = transition(
     outputs = [
         "//command_line_option:platforms",
         "//build:board",
+        "//build:app_conf",
+        "//build:app_overlay",
     ],
 )
 
@@ -33,6 +37,8 @@ _hermes_image = rule(
     attrs = {
         "board": attr.string(mandatory = True, values = sorted(BOARDS.keys())),
         "binary": attr.label(mandatory = True, cfg = _board_transition),
+        "conf": attr.string(),
+        "overlay": attr.string(),
     },
 )
 
@@ -67,6 +73,8 @@ _hermes_qemu_test = rule(
     attrs = {
         "board": attr.string(mandatory = True, values = sorted(BOARDS.keys())),
         "binary": attr.label(mandatory = True, cfg = _board_transition),
+        "conf": attr.string(),
+        "overlay": attr.string(),
         "timeout_secs": attr.int(default = 30),
         "_runner": attr.label(
             default = "//tools/qemu_runner",
@@ -83,36 +91,53 @@ _RUSTC_FLAGS = select({
     "//conditions:default": [],
 })
 
-def _binary(name, srcs, deps, **kwargs):
-    rust_binary(
+def _binary(name, srcs, deps):
+    hermes_rust_binary(
         name = name,
         srcs = srcs,
-        edition = "2024",
         crate_root = srcs[0],
         linker_script = "//build:linker_script",
         rustc_flags = _RUSTC_FLAGS,
         tags = ["manual"],
-        deps = ["//arch", "//arch/api"] + deps,
-        **kwargs
+        deps = ["//arch", "//arch/api", "//kernel"] + deps,
     )
 
-def hermes_image(name, srcs, boards = ALL_QEMU_BOARDS, deps = []):
+def _config_inputs(name, conf, overlay):
+    """Wraps per-image config files so a label_flag can point at them."""
+    labels = {}
+    for kind, src in (("conf", conf), ("overlay", overlay)):
+        if src:
+            native.filegroup(
+                name = "{}_{}".format(name, kind),
+                srcs = [src],
+                visibility = ["//visibility:public"],
+            )
+            labels[kind] = str(native.package_relative_label(":{}_{}".format(name, kind)))
+        else:
+            labels[kind] = ""
+    return labels
+
+def hermes_image(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None):
     """An application image, built once per board as `<name>_<board>`."""
     _binary(name + "_bin", srcs, deps)
+    labels = _config_inputs(name, conf, overlay)
     for board in boards:
         _hermes_image(
             name = "{}_{}".format(name, board),
             board = board,
             binary = ":{}_bin".format(name),
+            conf = labels["conf"],
+            overlay = labels["overlay"],
         )
     native.filegroup(
         name = name,
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], timeout_secs = 30, size = "small", tags = []):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = []):
     """A test image run under QEMU once per board, as `<name>_<board>`."""
     _binary(name + "_bin", srcs, deps)
+    labels = _config_inputs(name, conf, overlay)
     tests = []
     for board in boards:
         test_name = "{}_{}".format(name, board)
@@ -120,6 +145,8 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], timeout_secs = 
             name = test_name,
             board = board,
             binary = ":{}_bin".format(name),
+            conf = labels["conf"],
+            overlay = labels["overlay"],
             timeout_secs = timeout_secs,
             size = size,
             tags = tags + ["qemu"],

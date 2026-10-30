@@ -1,0 +1,45 @@
+/* The QEMU RISC-V virt machine, shared by the RV32 and RV64 boards. */
+#include <dt-bindings/hermes.h>
+
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,sram = &ram0;
+        hermes,console = &uart0;
+    };
+
+    ram0: memory@80000000 {
+        compatible = "mmio-sram";
+        reg = <0x80000000 0x4000000>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        uart0: serial@10000000 {
+            compatible = "ns16550";
+            reg = <0x10000000 0x100>;
+            interrupt-parent = <&plic>;
+            interrupts = <10 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        clint: timer@2000000 {
+            compatible = "riscv,clint0";
+            reg = <0x2000000 0x10000>;
+            clock-frequency = <10000000>;
+        };
+
+        plic: interrupt-controller@c000000 {
+            compatible = "sifive,plic-1.0.0";
+            reg = <0xc000000 0x600000>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+            riscv,ndev = <95>;
+        };
+    };
+};

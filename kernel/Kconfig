@@ -1,0 +1,13 @@
+menu "Kernel"
+
+config ASSERT
+	bool "Kernel assertions"
+	default y
+	help
+	  Enables kernel invariant checks that are compiled out otherwise.
+
+config MAIN_STACK_SIZE
+	int "Boot and main stack size in bytes"
+	default 16384
+
+endmenu

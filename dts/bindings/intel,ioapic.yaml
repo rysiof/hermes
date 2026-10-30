@@ -1,0 +1,13 @@
+description: x86 I/O APIC
+compatible: "intel,ioapic"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupt-controller:
+    type: boolean
+    required: true
+  "#interrupt-cells":
+    type: int
+    const: 2
+interrupt-cells: [irq, priority]

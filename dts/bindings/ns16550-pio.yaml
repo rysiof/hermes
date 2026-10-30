@@ -1,0 +1,9 @@
+description: NS16550 UART, x86 port I/O. reg is the port base.
+compatible: "hermes,ns16550-pio"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  current-speed:
+    type: int
+    default: 115200

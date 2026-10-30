@@ -1,0 +1,26 @@
+menu "Architecture"
+
+choice ARCH
+	prompt "CPU architecture"
+	help
+	  Set by the board's defconfig. The Rust target itself comes from the
+	  board's platform, because Kconfig runs after the toolchain is chosen.
+
+config ARCH_RISCV
+	bool "RISC-V"
+
+config ARCH_ARM64
+	bool "AArch64"
+
+config ARCH_CORTEX_M
+	bool "Armv7-M"
+
+config ARCH_X86_64
+	bool "x86_64"
+
+config ARCH_SIM
+	bool "Host simulator"
+
+endchoice
+
+endmenu

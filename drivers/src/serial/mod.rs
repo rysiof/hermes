@@ -1,0 +1,37 @@
+//! UART drivers and the chosen console.
+
+/// A byte-oriented serial port.
+pub trait Uart {
+    /// Prepares the port. Safe to call once, before any other method.
+    fn init(&self);
+    /// Blocks until the byte is accepted by the hardware.
+    fn putc(&self, byte: u8);
+}
+
+#[cfg(CONFIG_UART_CMSDK)]
+pub mod cmsdk;
+#[cfg(CONFIG_UART_NS16550)]
+pub mod ns16550;
+#[cfg(CONFIG_UART_NS16550_PIO)]
+pub mod ns16550_pio;
+#[cfg(CONFIG_UART_PL011)]
+pub mod pl011;
+
+macro_rules! console_type {
+    (ns16550, $node:ident) => {
+        type ConsoleDevice = ns16550::Ns16550;
+    };
+    (hermes_ns16550_pio, $node:ident) => {
+        type ConsoleDevice = ns16550_pio::Ns16550Pio;
+    };
+    (arm_pl011, $node:ident) => {
+        type ConsoleDevice = pl011::Pl011;
+    };
+    (arm_cmsdk_uart, $node:ident) => {
+        type ConsoleDevice = cmsdk::Cmsdk;
+    };
+}
+hermes_dt::dt_chosen_console!(console_type);
+
+/// The port named by `chosen { hermes,console }`.
+pub static CONSOLE: ConsoleDevice = ConsoleDevice::new(hermes_dt::chosen::console::REG_ADDR);

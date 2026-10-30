@@ -1,0 +1,15 @@
+description: A device existing only to exercise the DTS pipeline
+compatible: "hermes,test-device"
+include: base.yaml
+properties:
+  value:
+    type: int
+    required: true
+  name-string:
+    type: string
+  flag:
+    type: boolean
+  cells:
+    type: array
+  peer:
+    type: phandle

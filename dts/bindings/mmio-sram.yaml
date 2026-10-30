@@ -1,0 +1,6 @@
+description: Generic on-chip RAM or ROM, used by chosen hermes,sram and hermes,flash.
+compatible: "mmio-sram"
+include: base.yaml
+properties:
+  reg:
+    required: true

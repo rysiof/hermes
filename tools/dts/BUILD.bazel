@@ -1,0 +1,37 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+
+package(default_visibility = ["//visibility:public"])
+
+py_library(
+    name = "dtslib",
+    srcs = [
+        "dtcompile.py",
+        "dtgenerate.py",
+    ],
+    imports = ["."],
+    deps = [
+        "//third_party/python/devicetree",
+        "@pypi//pcpp",
+        "@pypi//pyyaml",
+    ],
+)
+
+py_binary(
+    name = "dts_compile",
+    srcs = ["dts_compile.py"],
+    deps = [":dtslib"],
+)
+
+py_binary(
+    name = "dts_generate",
+    srcs = ["dts_generate.py"],
+    deps = [":dtslib"],
+)
+
+py_test(
+    name = "dts_test",
+    size = "small",
+    srcs = ["dts_test.py"],
+    data = ["//dts:bindings"],
+    deps = [":dtslib"],
+)

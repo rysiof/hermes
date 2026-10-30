@@ -11,4 +11,7 @@ alias(
     }),
 )
 
-exports_files(["linker_common.ld"])
+exports_files([
+    "Kconfig",
+    "linker_common.ld",
+])
