@@ -139,6 +139,14 @@ config USER_KERNEL_STACK_SIZE
 	help
 	  What system calls and interrupted user threads run on.
 
+config MAX_SERVICES
+	int "Services that can be registered at once"
+	default 8
+
+config IPC_MAX_MESSAGE
+	int "Longest request or reply a service can be sent, in bytes"
+	default 4096
+
 config LOADER
 	bool "Load apps, services and drivers from memory"
 	default y
@@ -168,14 +176,6 @@ config MODULE_MIN_PRIORITY
 	help
 	  A manifest is the module's own word, so an urgent priority is capped at
 	  this value, to stop an untrusted module from starving everything below.
-
-config MAX_SERVICES
-	int "Services that can be registered at once"
-	default 8
-
-config IPC_MAX_MESSAGE
-	int "Longest request or reply a service can be sent, in bytes"
-	default 4096
 
 endif # LOADER
 

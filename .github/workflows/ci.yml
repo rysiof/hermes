@@ -22,15 +22,19 @@ jobs:
         run: podman run --rm -v "$PWD:/src:Z" -w /src hermes-ci ci/lint.sh
       - name: Test every board
         run: podman run --rm -v "$PWD:/src:Z" -w /src hermes-ci ci/test.sh
+      - name: Test with features turned off
+        run: podman run --rm -v "$PWD:/src:Z" -w /src hermes-ci ci/config_matrix.sh
 
   stress:
     name: Repeat runs under load
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
       - name: Build the CI image
         run: podman build -t hermes-ci -f ci/Containerfile ci
       - name: Run every test repeatedly
         run: podman run --rm -v "$PWD:/src:Z" -w /src hermes-ci ci/test.sh --runs_per_test=50 --cache_test_results=no
+      - name: Check that breaking each protection fails a test
+        run: podman run --rm -v "$PWD:/src:Z" -w /src hermes-ci ci/mutation_test.py
