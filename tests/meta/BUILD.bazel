@@ -1,0 +1,49 @@
+load("//build:defs.bzl", "hermes_test")
+
+# Each image here is broken on purpose, and the run passes only if the harness says so.
+# A harness that quietly passes everything is the worst failure a test system can have.
+
+hermes_test(
+    name = "failing_case",
+    srcs = ["failing_case.rs"],
+    expect_problem = "failed: deliberately_fails",
+)
+
+hermes_test(
+    name = "hang",
+    srcs = ["hang.rs"],
+    expect_problem = "timed out",
+    timeout_secs = 3,
+)
+
+hermes_test(
+    name = "dies_before_any_output",
+    srcs = ["dies_before_any_output.rs"],
+    expect_problem = "no HERMES-TEST-BEGIN line",
+)
+
+hermes_test(
+    name = "exits_success_without_finishing",
+    srcs = ["exits_success_without_finishing.rs"],
+    expect_problem = "no HERMES-TEST-END line",
+)
+
+hermes_test(
+    name = "case_count_mismatch",
+    srcs = ["case_count_mismatch.rs"],
+    expect_problem = "1 case(s) reported, 3 announced",
+)
+
+hermes_test(
+    name = "cpu_fault",
+    srcs = ["cpu_fault.rs"],
+    expect_output = "fatal CPU exception",
+    expect_problem = "no HERMES-TEST-END line",
+)
+
+hermes_test(
+    name = "stack_overflow",
+    srcs = ["stack_overflow.rs"],
+    expect_output = "stack overflow in thread",
+    expect_problem = "no HERMES-TEST-END line",
+)

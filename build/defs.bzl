@@ -53,7 +53,7 @@ def _hermes_qemu_test_impl(ctx):
         is_executable = True,
         content = """#!/bin/bash
 exec "{runner}" --qemu "{qemu_dir}/{qemu}" --exit-kind {exit} --image "{image}" \\
-    --timeout {timeout} {qemu_args} "$@"
+    --timeout {timeout} {qemu_args} {extra} "$@"
 """.format(
             runner = runner.files_to_run.executable.short_path,
             qemu_dir = ctx.attr._qemu_dir[BuildSettingInfo].value,
@@ -62,6 +62,14 @@ exec "{runner}" --qemu "{qemu_dir}/{qemu}" --exit-kind {exit} --image "{image}" 
             image = image.short_path,
             timeout = ctx.attr.timeout_secs,
             qemu_args = qemu_args,
+            extra = " ".join([
+                '--{}="{}"'.format(flag, value)
+                for flag, value in (
+                    ("expect-problem", ctx.attr.expect_problem),
+                    ("expect-output", ctx.attr.expect_output),
+                )
+                if value
+            ]),
         ),
     )
     runfiles = ctx.runfiles(files = [image]).merge(runner.default_runfiles)
@@ -76,6 +84,8 @@ _hermes_qemu_test = rule(
         "conf": attr.string(),
         "overlay": attr.string(),
         "timeout_secs": attr.int(default = 30),
+        "expect_problem": attr.string(),
+        "expect_output": attr.string(),
         "_runner": attr.label(
             default = "//tools/qemu_runner",
             cfg = "target",
@@ -134,8 +144,12 @@ def hermes_image(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, o
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = []):
-    """A test image run under QEMU once per board, as `<name>_<board>`."""
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = ""):
+    """A test image run once per board, as `<name>_<board>`.
+
+    `expect_problem` and `expect_output` are for testing the harness itself: the run
+    passes only if the image fails in the way described.
+    """
     _binary(name + "_bin", srcs, deps)
     labels = _config_inputs(name, conf, overlay)
     tests = []
@@ -148,6 +162,8 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             conf = labels["conf"],
             overlay = labels["overlay"],
             timeout_secs = timeout_secs,
+            expect_problem = expect_problem,
+            expect_output = expect_output,
             size = size,
             tags = tags + ["qemu"],
         )

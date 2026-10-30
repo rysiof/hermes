@@ -68,8 +68,13 @@ _start:
 
     .thumb_func
 __fault_entry:
+    // Report the faulting PC, from whichever stack the hardware pushed its frame on.
+    tst lr, #4
+    ite eq
+    mrseq r1, msp
+    mrsne r1, psp
+    ldr r1, [r1, #24]
     mrs r0, ipsr
-    mrs r1, psp
     bl hermes_fatal
 
     // The hardware already saved r0-r3, r12, lr, pc and xPSR, and interrupts run on

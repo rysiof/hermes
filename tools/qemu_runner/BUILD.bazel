@@ -1,7 +1,18 @@
-load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 
 py_binary(
     name = "qemu_runner",
     srcs = ["qemu_runner.py"],
     visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "qemu_runner_test",
+    size = "small",
+    srcs = [
+        "qemu_runner.py",
+        "qemu_runner_test.py",
+    ],
+    imports = ["."],
+    main = "qemu_runner_test.py",
 )

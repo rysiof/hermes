@@ -110,6 +110,18 @@ def run_qemu(cmd, timeout):
     return process.returncode, "".join(chunks), timed_out
 
 
+def check_expected_failure(args, problems, output):
+    """Harness self-test: a deliberately broken image must be reported as broken."""
+    if not any(args.expect_problem in p for p in problems):
+        print(f"expected a problem with {args.expect_problem!r}, got {problems}", file=sys.stderr)
+        return 1
+    if args.expect_output and args.expect_output not in output:
+        print(f"expected output containing {args.expect_output!r}", file=sys.stderr)
+        return 1
+    print(f"PASS: the broken image was reported: {problems}")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--qemu", required=True)
@@ -117,6 +129,14 @@ def main():
     parser.add_argument("--exit-kind", required=True, choices=sorted(SUCCESS_STATUS))
     parser.add_argument("--timeout", type=float, default=30)
     parser.add_argument("--qemu-arg", action="append", default=[])
+    parser.add_argument(
+        "--expect-problem",
+        help="Harness self-test: pass only if the run fails and reports this problem.",
+    )
+    parser.add_argument(
+        "--expect-output",
+        help="Harness self-test: also require this text in the image's output.",
+    )
     args = parser.parse_args()
 
     cmd = [
@@ -137,6 +157,9 @@ def main():
 
     result = parse(output)
     problems = verdict(result, status, SUCCESS_STATUS[args.exit_kind], timed_out)
+
+    if args.expect_problem:
+        return check_expected_failure(args, problems, output)
 
     if path := os.environ.get("XML_OUTPUT_FILE"):
         write_junit(path, result, problems, output)
