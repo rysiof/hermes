@@ -1,0 +1,50 @@
+//! The kernel's decisions, with no hardware in sight.
+//!
+//! Everything here is safe code over integer thread IDs, so it builds once, runs
+//! on the host, and stays independent of the architecture, Kconfig and devicetree.
+//! Capacities arrive as const generics. The kernel proper holds the state and
+//! applies what this crate decides.
+#![no_std]
+#![forbid(unsafe_code)]
+
+pub mod list;
+pub mod preempt;
+pub mod sched;
+pub mod timeout;
+pub mod work;
+
+#[cfg(test)]
+extern crate std;
+
+#[cfg(test)]
+mod testutil;
+
+/// Index of a thread in the kernel's static thread table.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
+pub struct ThreadId(pub u16);
+
+impl ThreadId {
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// Scheduling priority. Lower values run first.
+pub type Priority = u8;
+
+/// An absolute time in ticks.
+pub type Instant = u64;
+
+/// What a scheduler knows about a thread.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ThreadParams {
+    pub priority: Priority,
+    /// Earliest-deadline-first schedulers order equal priorities by this.
+    pub deadline: Option<Instant>,
+}
+
+impl ThreadParams {
+    pub const fn priority(priority: Priority) -> Self {
+        Self { priority, deadline: None }
+    }
+}

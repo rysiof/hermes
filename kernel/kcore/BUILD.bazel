@@ -1,0 +1,22 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "kcore",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "hermes_kcore",
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+)
+
+rust_test(
+    name = "kcore_test",
+    size = "small",
+    crate = ":kcore",
+    edition = "2024",
+    # Host builds are the point of this crate, so never run on a bare-metal platform.
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)
