@@ -169,6 +169,16 @@ hermes::ktest! {
         assert_eq!(ALARMS.load(SeqCst), 1);
     }
 
+    fn an_alarm_doesnt_ring_again_when_its_time_comes_round() {
+        fresh_alarm();
+        clock().set_time(&ANY_TIME).unwrap();
+        clock().set_alarm(&in_seconds(&ANY_TIME, 1), on_alarm, 0).unwrap();
+        assert!(wait_until(|| ALARMS.load(SeqCst) != 0), "it never rang");
+        clock().set_time(&ANY_TIME).unwrap();
+        wait_ms(2500);
+        assert_eq!(ALARMS.load(SeqCst), 1);
+    }
+
     fn an_alarm_wakes_a_machine_with_nothing_to_do() {
         fresh_alarm();
         clock().set_time(&ANY_TIME).unwrap();
@@ -227,18 +237,40 @@ fn sleep_ms(ms: u64) {
     time::sleep_until(time::now() + time::millis_to_ticks(ms));
 }
 
-// Virtual time only moves by jumping to the next event when there's nothing to do, so this is where
-// a jump that went straight past a device's event would show.
-#[cfg(CONFIG_RTC_SIM)]
+// With every thread waiting for ever, the kernel has no timeout of its own, so on the simulator all that
+// can move time on is this device's event, and otherwise it would stop, saying nothing can happen.
+#[cfg(all(CONFIG_RTC_SIM, CONFIG_MULTITHREADING))]
 hermes::ktest! {
-    fn idling_stops_at_an_alarm_rather_than_going_past_it() {
+    fn with_everything_waiting_for_ever_an_alarm_still_comes() {
         fresh_alarm();
         clock().set_time(&ANY_TIME).unwrap();
-        let at = in_seconds(&ANY_TIME, 1);
-        clock().set_alarm(&at, on_alarm, 0).unwrap();
-        sleep_ms(1_000_000);
-        assert_eq!(ALARMS.load(SeqCst), 1);
-        assert!(u64::from(ALARM_SAW.load(SeqCst)) <= at.to_unix().unwrap() + 1);
+        clock().set_alarm(&in_seconds(&ANY_TIME, 1), give_semaphore, 0).unwrap();
+        ALARM_DONE.take(time::Timeout::Forever).unwrap();
+    }
+}
+
+#[cfg(all(CONFIG_RTC_SIM, CONFIG_MULTITHREADING))]
+static ALARM_DONE: hermes::sync::Semaphore = hermes::sync::Semaphore::new(0, 1);
+
+#[cfg(all(CONFIG_RTC_SIM, CONFIG_MULTITHREADING))]
+fn give_semaphore(_arg: usize) {
+    ALARM_DONE.give();
+}
+
+#[cfg(CONFIG_RTC_GOLDFISH)]
+hermes::ktest! {
+    // The driver ignoring what comes in afterwards isn't enough: this asks the device.
+    fn cancelling_stops_the_hardware() {
+        const ALARM_STATUS: usize = 0x18;
+        let status = (hermes_dt::labels::rtc0::REG_ADDR + ALARM_STATUS) as *const u32;
+        fresh_alarm();
+        clock().set_time(&ANY_TIME).unwrap();
+        clock().set_alarm(&in_seconds(&ANY_TIME, 100), on_alarm, 0).unwrap();
+        // SAFETY: a register of this device, at the address the devicetree gives.
+        assert_eq!(unsafe { status.read_volatile() }, 1);
+        clock().cancel_alarm().unwrap();
+        // SAFETY: as above.
+        assert_eq!(unsafe { status.read_volatile() }, 0);
     }
 }
 

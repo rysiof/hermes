@@ -324,6 +324,52 @@ hermes::ktest! {
     }
 }
 
+// A counter's own word for how long it took proves little. Here another, on different hardware, says.
+#[cfg(any(CONFIG_COUNTER_CMSDK_TIMER, CONFIG_COUNTER_HPET))]
+hermes::ktest! {
+    fn another_counter_agrees_about_how_long_things_take() {
+        // Each with one that isn't built on the same hardware, by its index in `LABELS`.
+        #[cfg(CONFIG_COUNTER_CMSDK_TIMER)]
+        const PAIRS: &[(usize, usize)] = &[(0, 2), (1, 2), (2, 0)];
+        #[cfg(CONFIG_COUNTER_HPET)]
+        const PAIRS: &[(usize, usize)] = &[(1, 0), (0, 1)];
+        for &(subject, witness) in PAIRS {
+            let (label, c) = (LABELS[subject], counter::get(LABELS[subject]).unwrap());
+            let w = counter::get(LABELS[witness]).unwrap();
+            fresh(c);
+            fresh(w);
+            c.start().unwrap();
+            w.start().unwrap();
+            // A millisecond and a bit, then what takes more than one period of a short counter.
+            for ticks in [c.frequency() / 1000 + 37, c.frequency() / 5 + 37] {
+                ALARMS.store(0, SeqCst);
+                let before = w.read();
+                c.set_alarm(ticks, on_alarm, witness).unwrap();
+                assert!(wait_until(|| ALARMS.load(SeqCst) != 0), "{}", label);
+                let took = u64::from(ALARM_READ.load(SeqCst).wrapping_sub(before as u32));
+                // In the witness's ticks. It can be late, but it can't be early, beyond rounding.
+                let due = ticks * w.frequency() / c.frequency();
+                assert!(took >= due - due / 20, "{}: {} ticks by {}, due at {}", label, took, LABELS[witness], due);
+            }
+            // And in the long run, both ways, as a busy machine holds up both alike.
+            let (count, witnessed) = (c.read(), w.read());
+            wait_ms(500);
+            let counted = (c.read() - count) * 1_000_000 / c.frequency();
+            let seen = (w.read() - witnessed) * 1_000_000 / w.frequency();
+            assert!(
+                counted > seen * 4 / 5 && counted < seen * 6 / 5,
+                "{}: {} us, by {}: {} us",
+                label,
+                counted,
+                LABELS[witness],
+                seen
+            );
+            fresh(c);
+            fresh(w);
+        }
+    }
+}
+
 // The hardware on boards with more than one.
 #[cfg(any(CONFIG_COUNTER_CMSDK_TIMER, CONFIG_COUNTER_HPET))]
 hermes::ktest! {
