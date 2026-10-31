@@ -48,7 +48,11 @@ mod source {
                 for _ in 0..100 {
                     core::hint::spin_loop();
                 }
-                let which = if Cpu::cycle_count() != first { CYCLE_COUNTER } else { SYSTICK };
+                let which = if Cpu::cycle_count() != first {
+                    CYCLE_COUNTER
+                } else {
+                    SYSTICK
+                };
                 WHICH.store(which, Ordering::Relaxed);
                 which
             }

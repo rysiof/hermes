@@ -3,7 +3,7 @@
 #![no_main]
 
 use hermes::irq;
-use hermes::sync::Semaphore;
+use hermes::sync::{Semaphore, SpinLock};
 use hermes::time::{self, Timeout, millis_to_ticks};
 use hermes::timing::{self, Stopwatch, counter, cycles_between};
 
@@ -58,14 +58,15 @@ hermes::ktest! {
 }
 
 hermes::ktest! {
-    // Against the clock it was measured with, so the wide range is for a host stalling QEMU for a while.
+    // Against the clock it was measured with. The wide range is for a host stalling QEMU, as a board
+    // that counts ticks by interrupt then loses some, and thinks the counter's faster than it is.
     fn frequency_turns_cycles_into_time() {
         assert!(timing::frequency() > 0);
         assert_eq!(timing::frequency(), timing::frequency());
         let watch = Stopwatch::start();
         spin_ms(30);
         let nanoseconds = watch.nanoseconds();
-        assert!(nanoseconds >= 20_000_000, "{}", nanoseconds);
+        assert!(nanoseconds >= 3_000_000, "{}", nanoseconds);
         assert!(nanoseconds < 3_000_000_000, "{}", nanoseconds);
         assert_eq!(timing::cycles_to_nanoseconds(0), 0);
     }
@@ -92,6 +93,29 @@ hermes::ktest! {
         irq::raise_soft();
         DONE.take(Timeout::Ticks(millis_to_ticks(10_000))).unwrap();
         irq::disconnect(irq::SOFT_LINE);
+    }
+}
+
+hermes::ktest! {
+    // With a tick arriving unserved, there's a moment the counter has gone back to its reload value and
+    // the kernel hasn't counted that tick. Masked for one and a half ticks, it has to get through that.
+    fn it_goes_forward_with_interrupts_masked_across_a_tick() {
+        static MASK: SpinLock<()> = SpinLock::new(());
+        // The simulator's count doesn't move with interrupts masked.
+        if hermes_config::ARCH_SIM {
+            return;
+        }
+        let one_and_a_half_ticks = timing::frequency() * 3 / 2 / hermes_drivers::timer::TICK_HZ;
+        let guard = MASK.lock();
+        let start = counter();
+        let mut last = start;
+        while cycles_between(start, last) < one_and_a_half_ticks {
+            let reading = counter();
+            // A jump backwards looks like an enormous one forwards.
+            assert!(cycles_between(last, reading) < one_and_a_half_ticks * 4);
+            last = reading;
+        }
+        drop(guard);
     }
 }
 

@@ -12,7 +12,11 @@ const fn reflected_table(polynomial: u32) -> [u32; 16] {
         let mut value = i as u32;
         let mut bit = 0;
         while bit < 4 {
-            value = if value & 1 != 0 { value >> 1 ^ polynomial } else { value >> 1 };
+            value = if value & 1 != 0 {
+                value >> 1 ^ polynomial
+            } else {
+                value >> 1
+            };
             bit += 1;
         }
         table[i] = value;
@@ -59,7 +63,11 @@ pub fn crc16(polynomial: u16, seed: u16, data: &[u8]) -> u16 {
     for byte in data {
         crc ^= u16::from(*byte) << 8;
         for _ in 0..8 {
-            crc = if crc & 0x8000 != 0 { crc << 1 ^ polynomial } else { crc << 1 };
+            crc = if crc & 0x8000 != 0 {
+                crc << 1 ^ polynomial
+            } else {
+                crc << 1
+            };
         }
     }
     crc
@@ -217,7 +225,12 @@ mod tests {
         for _ in 0..200 {
             let mut data = random_bytes(&mut rng);
             data.push(0);
-            let crc = (crc32_ieee(&data), crc32c(&data), crc16_ansi(&data), crc8_ccitt(0, &data));
+            let crc = (
+                crc32_ieee(&data),
+                crc32c(&data),
+                crc16_ansi(&data),
+                crc8_ccitt(0, &data),
+            );
             for at in 0..data.len() {
                 for bit in 0..8 {
                     data[at] ^= 1 << bit;

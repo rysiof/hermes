@@ -685,7 +685,12 @@ mod tests {
     mod nested {
         use super::*;
         pub static OUTER: State<Log> = State::new().entry(entry).run(run).exit(exit).initial(&MIDDLE);
-        pub static MIDDLE: State<Log> = State::new().entry(entry).run(run).exit(exit).parent(&OUTER).initial(&INNER);
+        pub static MIDDLE: State<Log> = State::new()
+            .entry(entry)
+            .run(run)
+            .exit(exit)
+            .parent(&OUTER)
+            .initial(&INNER);
         pub static INNER: State<Log> = State::new().entry(entry).run(run).exit(exit).parent(&MIDDLE);
         pub static OTHER_INNER: State<Log> = State::new().entry(entry).run(run).exit(exit).parent(&MIDDLE);
         pub static ELSEWHERE: State<Log> = State::new().entry(entry).run(run).exit(exit);

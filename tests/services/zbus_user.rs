@@ -90,7 +90,9 @@ fn set_up() {
     HOME_DATA.stuck.store(HOME.grant_zbus(&STUCK).unwrap(), SeqCst);
     HOME_DATA.held.store(HOME.grant_zbus(&HELD).unwrap(), SeqCst);
     HOME_DATA.queue.store(HOME.grant_msgq(&QUEUE).unwrap(), SeqCst);
-    HOME_DATA.semaphore.store(HOME.grant_semaphore(&SEMAPHORE).unwrap(), SeqCst);
+    HOME_DATA
+        .semaphore
+        .store(HOME.grant_semaphore(&SEMAPHORE).unwrap(), SeqCst);
     // Handles are per domain. This is all the other domain has, so the same number means something
     // else in each, and most of the first domain's numbers mean nothing here.
     assert_eq!(AWAY.grant_zbus(&SMALL), Ok(0));
@@ -126,7 +128,13 @@ fn publishes_and_reads() {
     must!(u32::from_ne_bytes(bytes) == 42);
 }
 
-hermes::user_thread!(PUBLISHES, stack = 8192, domain = &HOME, priority = 5, publishes_and_reads);
+hermes::user_thread!(
+    PUBLISHES,
+    stack = 8192,
+    domain = &HOME,
+    priority = 5,
+    publishes_and_reads
+);
 
 hermes::ktest! {
     fn a_user_thread_publishes_and_the_kernels_observers_run() {
@@ -195,7 +203,13 @@ fn bad_arguments_are_errors() {
     must!(call(user::sys::ZBUS_READ, text) == Err(Error::BadAddress));
 }
 
-hermes::user_thread!(HOSTILE, stack = 8192, domain = &HOME, priority = 5, bad_arguments_are_errors);
+hermes::user_thread!(
+    HOSTILE,
+    stack = 8192,
+    domain = &HOME,
+    priority = 5,
+    bad_arguments_are_errors
+);
 
 hermes::ktest! {
     fn bad_handles_and_buffers_are_errors() {
@@ -216,7 +230,13 @@ fn gets_other_domains_handle_wrong() {
     must!(user::zbus_publish(0, &[1], 0).is_ok());
 }
 
-hermes::user_thread!(AWAY_THREAD, stack = 8192, domain = &AWAY, priority = 5, gets_other_domains_handle_wrong);
+hermes::user_thread!(
+    AWAY_THREAD,
+    stack = 8192,
+    domain = &AWAY,
+    priority = 5,
+    gets_other_domains_handle_wrong
+);
 
 hermes::ktest! {
     fn handles_mean_nothing_in_another_domain() {
@@ -266,7 +286,13 @@ fn blocks_holding_the_channel() {
     user::exit(1);
 }
 
-hermes::user_thread!(BLOCKS, stack = 8192, domain = &HOME, priority = 5, blocks_holding_the_channel);
+hermes::user_thread!(
+    BLOCKS,
+    stack = 8192,
+    domain = &HOME,
+    priority = 5,
+    blocks_holding_the_channel
+);
 
 hermes::ktest! {
     // The thread is stopped in the kernel, holding a channel's lock and waiting for room in a queue

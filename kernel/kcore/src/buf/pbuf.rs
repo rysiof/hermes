@@ -124,7 +124,10 @@ impl<const N: usize> MpscPbuf<N> {
     pub const MAX_PACKET: usize = N - HEADER;
 
     pub const fn new(mode: Mode) -> Self {
-        assert!(N.is_multiple_of(4) && N >= 2 * HEADER, "a whole number of 4-byte words, at least two");
+        assert!(
+            N.is_multiple_of(4) && N >= 2 * HEADER,
+            "a whole number of 4-byte words, at least two"
+        );
         assert!(N <= u32::MAX as usize, "offsets are 32 bits");
         Self {
             bytes: [0; N],

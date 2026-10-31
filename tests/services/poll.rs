@@ -198,6 +198,28 @@ hermes::ktest! {
     }
 }
 
+mod all_told {
+    use super::*;
+    pub static EVENT: Event = Event::new();
+    pub fn wait() {
+        let mut events = [PollEvent::event(&EVENT, 1, EventMode::Any)];
+        assert_eq!(poll(&mut events, LONG), Ok(1));
+    }
+}
+
+hermes::ktest! {
+    // Polling takes nothing, so one post is good for all of them.
+    fn one_post_tells_everyone_polling_it() {
+        use all_told::*;
+        P5.run(wait);
+        P6.run(wait);
+        P7.run(wait);
+        assert!(!P5.is_finished() && !P6.is_finished() && !P7.is_finished());
+        EVENT.post(1);
+        until(|| P5.is_finished() && P6.is_finished() && P7.is_finished());
+    }
+}
+
 mod consumed {
     use super::*;
     pub static EVENT: Event = Event::new();

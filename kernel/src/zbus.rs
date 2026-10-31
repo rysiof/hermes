@@ -581,10 +581,10 @@ mod user {
         }
 
         fn read_to_user(&'static self, addr: usize, timeout: Timeout) -> Result<(), Error> {
-            crate::syscall::check_buffer(addr, size_of::<T>(), true)?;
             let message = self.read(timeout).map_err(to_abi)?;
+            // After any wait, as the region could have been taken away meanwhile. A read takes nothing
+            // away from anyone, so a bad buffer costs nothing, and isn't looked for sooner.
             let _guard = KernelGuard::lock();
-            // Again, as the region could have been taken away during a wait.
             crate::syscall::check_buffer(addr, size_of::<T>(), true)?;
             // SAFETY: just checked as writable by the caller, so mapped, and as above.
             unsafe {

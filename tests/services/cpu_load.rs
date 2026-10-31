@@ -7,9 +7,10 @@
 #[macro_use]
 mod common;
 
-use common::{in_interrupt, until};
+use common::until;
 use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use hermes::cpu_load::permille;
+use hermes::sync::Timer;
 use hermes::thread::sleep;
 use hermes::time::{millis_to_ticks, now};
 
@@ -80,13 +81,17 @@ hermes::ktest! {
 }
 
 hermes::ktest! {
+    // The timer's interrupt arrives with idle running, as this thread is asleep, and all of idle's
+    // time so far is since the last switch, so it's in no count yet.
     fn a_handler_can_ask_while_idle_is_running() {
         static LOAD: AtomicU32 = AtomicU32::new(u32::MAX);
+        fn ask() {
+            LOAD.store(permille(false), SeqCst);
+        }
+        static TIMER: Timer = Timer::new(Some(ask));
         permille(true);
-        sleep(100);
-        // The soft interrupt comes when it comes, with this thread having asked for it. The point is
-        // just that the time idle has had so far is counted, whoever's running.
-        in_interrupt(|| LOAD.store(permille(false), SeqCst));
+        TIMER.start(150, 0).unwrap();
+        until(|| LOAD.load(SeqCst) != u32::MAX);
         let load = LOAD.load(SeqCst);
         assert!(load < 500, "{}", load);
     }

@@ -11,10 +11,10 @@
 //! A little of Zephyr's `subsys/tracing`: there's no CTF, nor anything for the rest of its hooks.
 
 use crate::lock::{KCell, KernelGuard};
-pub use hermes_kcore::trace::{Event, Record};
-use hermes_kcore::trace::TraceRing;
 #[cfg(CONFIG_MULTITHREADING)]
 use hermes_kcore::ThreadId;
+use hermes_kcore::trace::TraceRing;
+pub use hermes_kcore::trace::{Event, Record};
 
 const RECORDS: usize = hermes_config::TRACING_BUFFER_RECORDS as usize;
 

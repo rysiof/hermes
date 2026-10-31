@@ -100,6 +100,7 @@ hermes_test(
     name = "timing",
     srcs = ["timing.rs"],
     boards = ALL_BOARDS,
+    deps = ["//drivers"],
 )
 
 hermes_test(
@@ -107,6 +108,7 @@ hermes_test(
     srcs = ["timing.rs"],
     boards = ALL_BOARDS,
     conf = "single.conf",
+    deps = ["//drivers"],
 )
 
 hermes_test(

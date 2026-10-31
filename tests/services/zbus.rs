@@ -268,7 +268,8 @@ hermes::ktest! {
         // The wait for the first used up the timeout, and the second got no more of it.
         let spent = now() - start;
         assert!(spent >= millis_to_ticks(20));
-        assert!(spent < millis_to_ticks(1000), "waited for each in turn: {}", spent);
+        // Only the simulator's time can be held to this, as a host can stall a QEMU for longer.
+        assert!(!hermes_config::ARCH_SIM || spent < millis_to_ticks(30), "waited for each in turn: {}", spent);
         // The message went out anyway.
         assert_eq!(SEEN.load(SeqCst), 3);
         assert_eq!(CHANNEL.read(LONG), Ok(3));
@@ -276,6 +277,19 @@ hermes::ktest! {
         assert_eq!(NEXT.wait(Timeout::NoWait).unwrap().1, 2);
         assert_eq!(FULL.wait(Timeout::NoWait).unwrap(), CHANNEL.id());
         assert_eq!(NEXT.wait(Timeout::NoWait).map(|m| m.1), Err(WaitError::WouldBlock));
+    }
+}
+
+hermes::ktest! {
+    fn a_handler_doesnt_wait_for_room() {
+        use full_queues::*;
+        in_interrupt(|| {
+            assert_eq!(WAITING.publish(&1, Timeout::Forever), Ok(()));
+            // It can't block, whatever it asks for.
+            assert_eq!(WAITING.publish(&2, Timeout::Forever), Err(ZbusError::Missed(1)));
+        });
+        assert_eq!(WAITING.read(LONG), Ok(2));
+        WAITS.wait(Timeout::NoWait).unwrap();
     }
 }
 

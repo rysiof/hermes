@@ -19,11 +19,7 @@ pub struct Walk {
 
 impl Walk {
     pub const fn new(total: usize, masked: u32) -> Self {
-        Self {
-            next: 0,
-            total,
-            masked,
-        }
+        Self { next: 0, total, masked }
     }
 }
 

@@ -1198,7 +1198,132 @@ new. On `native_sim`, a reset is the process replacing itself, with retained RAM
 number, so that the simulator's memory really is lost and a fresh process really is cold. Only the test's own stages
 witness that. `hermes_test(power_off = True)` expects the machine to turn itself off, reported only on the way there.
 
-## 8. Physical boards
+### 7.18 Services and libraries
+
+What Zephyr has in `subsys/` and `lib/` for applications to build on. Each is off by default in Kconfig,
+or is plain code in `kcore` and free if not called.
+
+| | Modelled on | Kconfig | Without threads | From user mode | From an interrupt handler |
+|---|---|---|---|---|---|
+| `hermes::zbus` | `subsys/zbus` | `ZBUS` | Not there | Publish and read by handle | With `NoWait`, which it's always taken as |
+| `hermes::task_wdt` | `subsys/task_wdt` | `TASK_WDT` | Not there | No | `feed`, `delete` and callbacks |
+| `hermes::smf` | `lib/smf` | Free | Yes | Not yet | It's plain code, so as the caller likes |
+| `hermes::poll` | `kernel/poll.c` | `POLL` | Polled | No | With `NoWait`; signals can be raised |
+| `hermes::buf` | `lib/utils/ring_buffer.c`, `lib/os/{spsc,mpsc}_pbuf.c` | Free | Yes | Plain code, in its own memory | Inside a `SpinLock` |
+| `hermes::random` | `subsys/random` | Free | Yes | No | Yes |
+| `hermes::crc` | `lib/crc` | Free | Yes | Not yet | Yes |
+| `hermes::timing` | `subsys/timing` | Free | Yes | No | All but the first `frequency` |
+| `hermes::cpu_load` | `lib/os/cpu_load` | `CPU_LOAD`, with `TELEMETRY` | Not there | No | Yes |
+| `hermes::tracing` | A little of `subsys/tracing` | `TRACING` | Yes | No | Yes |
+
+As in §7.11, rules are in `kcore`, each compared with a naive model under random operations, with
+known-answer tests where a standard gives them, and blocking and hardware are in the kernel.
+
+**zbus.** A channel is a static with a type, declared with `zbus_chan!`, naming its validator and observers.
+
+```rust
+hermes::zbus_chan!(pub ACCEL: Accel = Accel::ZERO,
+    validator = in_range,
+    observers = [&ON_ACCEL, &FILTER, &LOGGER],
+    runtime = 1);
+static ON_ACCEL: Listener<Accel> = Listener::new(|_, accel| LAST.store(accel.x)); // run by the publisher
+static FILTER: Subscriber<4> = Subscriber::new();                                 // a thread is told which
+static LOGGER: MsgSubscriber<Accel, 8> = MsgSubscriber::new();                    // a thread gets a copy
+
+ACCEL.publish(&reading, Timeout::from_millis(10))?;
+let latest = ACCEL.read(Timeout::Forever)?;
+```
+
+A publish validates, takes the channel's lock, copies the message and walks the observers: those declared,
+in order, then those added since, oldest first. Listeners run right there, whichever thread or handler
+it is, with the lock held, so they get the message as an argument and mustn't block. One observer with no
+room, for as long as is left of the timeout, doesn't stop the rest, and the message still goes out, which
+`ZbusError::Missed` reports. All as in Zephyr.
+
+Three things differ, on purpose. *The lock is a `Mutex`*, so a thread waiting for a channel lends its
+priority to whoever has it. Zephyr's priority boost is there to give the same protection, but it's set up
+per channel and works out the highest priority of what might come. *A handler can't own a mutex*, but no
+thread can run while it does, so for a handler a channel is free if no thread holds it, and otherwise
+`Busy`. *Message subscribers have queues of their own*, rather than sharing a pool of clones, so that one
+that's slow can't starve the others, and nothing's allocated. Its type `M` needs a `From<T>` for each
+channel it observes, so a subscriber to several has an enum, and no bytes are reinterpreted.
+
+**A publish from user mode** goes by `MemDomain::grant_zbus` and `sys::ZBUS_PUBLISH`, for types that are
+`Pod`. The message is copied to the kernel stack first, so a validator sees what's going out. Observers run
+in the kernel, on that thread's kernel stack, so a channel granted to user mode needs its listeners to fit
+in `CONFIG_USER_KERNEL_STACK_SIZE`. Any `MsgQueue<T, N>` can be an observer, and can also be granted to the
+domain, which is how a user thread gets messages. This is the first system call that holds a mutex across
+something that can block, and `Thread::kill` could always stop a call partway through. So `kill` now lets go
+of what a thread holds. A channel it held is left with the new message and some observers not told, which
+is all right for a message any bytes will do for. A listener is another matter: whatever it was doing
+stops, so a listener on a channel granted to a thread that can be killed shouldn't lock anything itself.
+
+**The task watchdog** has channels, each with a handle, a deadline and a callback, in one table, and one
+kernel timer set for the next deadline, which also takes one of `CONFIG_MAX_TIMERS`. A feed only moves its
+deadline: if the timer goes off with nothing due, it looks and sets itself again. A missed channel gets its
+callback, in the timer's interrupt, or without one a cold reset. It then stays quiet until it's fed or
+deleted, and the others are still timed. Zephyr's timer stops at that point, until the next feed from any
+channel. With a hardware watchdog behind it (`HwWatchdog`, passed to `init`), the timer feeds it every
+`CONFIG_TASK_WDT_MIN_TIMEOUT` ms and tasks' feeds do too, unless a channel is late. So what resets the machine
+when the timer itself has stopped, or when a callback does nothing about a late channel, is the hardware. A
+handle has a generation in it, as a thread can outlive its channel, and feeding a dead one would otherwise
+keep alive whoever got that slot next.
+
+**State machines** are as in `kcore::smf`'s description, with Zephyr's execution order, its ancestor and
+initial-transition options always on. A state is a static with functions in it, and `Smf<C>` holds the
+machine and your context, so an action gets `&mut Smf<C>` and it's all safe code. The one difference is an
+entry action that changes state partway down a chain of entries: Zephyr then goes on entering what's left of
+the old target, and here that chain stops.
+
+**Polling and the one-list rule.** §4 says a thread is on one wait list at most, since a list's links are an
+array indexed by thread. So a polling thread is on no list: it blocks as a sleeping thread does, on its
+timeout. What it's waiting for goes in a table of `CONFIG_POLL_MAX_REGISTERED` entries, shared by all
+threads, each an object's address, a thread, and a mask. Objects need no new fields, and in the wrong
+direction no pointer into a stack. A `give`, a `put` into a ring, an event post or a signal looks in the
+table, only if it wasn't handed straight to a thread waiting directly, finds everyone it's enough for, and
+removes all those threads' entries as it wakes them. It costs one comparison while no one's polling, and a
+walk of the table with interrupts masked otherwise.
+
+A wake means *look*, as nothing's handed over. So a timeout needs no special handling: the thread clears its
+own entries when it runs, and until then a further wake finds it isn't blocked and does nothing. Nor do
+direct waiters: they come first, as they always did. A thread woken for something that's already gone waits
+again, for what's left of its time, where Zephyr comes back to report nothing. It can still lose a race
+between returning and its `NoWait` take, so callers go round again, as in Zephyr. Having a registration for a
+ring means that it was empty, and the first message into it takes the registration away, so a waiting writer
+being let in by a `get` or a `purge` can't be something a poller has to hear about.
+
+The table fills up only if too much is being polled at once, which is `PollError::TooMany` with nothing
+changed, and it can be looked at without being waited on regardless. There's no system call for it, so
+a thread in a poll can't be killed.
+
+**Buffers.** `RingBuffer<N>` has `ring_buf`'s two ways in: copying, and claiming memory to work on in place.
+`ItemRing<N>` is its item mode. `MpscPbuf<N>` holds packets all in one piece, in the order reserved,
+which are filled in with nothing masked, so a handler can have its own go in the meantime, and only the
+consumer waits for the oldest. `Mode::Overwrite` drops the oldest committed ones for room, unless something
+in use is in the way, which it works out first so as to lose nothing for nothing. `SpscPbuf<N>` is that with
+one reservation at a time. They all take `&mut self`, and `SpinLock<RingBuffer<N>>` does the masking, so
+nothing here is lock-free, and `SpscPbuf` can't sit in memory shared with another core, as Zephyr's can.
+`kcore::log::queue` keeps its bytes in a `RingBuffer` now, having had the same arithmetic. `sync::ring::Ring`
+stays apart: it holds values of any type rather than bytes, including `MaybeUninit`.
+
+**Random numbers.** `hermes::random::{u32, fill}` are xoshiro128++, **which isn't cryptographic**, as with the
+few words it takes to recover the state, everything before and after can be worked out. That's the case
+whatever seeds it. `set_seed_source` takes a function, and otherwise it's the cycle counter and the clock,
+which on the simulator are the same each run. `seed_quality()` says which it got, and doesn't claim more.
+
+**Timing.** `hermes::timing` reads `Arch::cycle_count`, and works out frequencies against the kernel's clock.
+Cortex-M's counter is the DWT's `CYCCNT`, and QEMU's M3 hasn't got one: on it `DEMCR` and the DWT read as
+zero and ignore writes, with no fault, which was checked rather than assumed. So `timing` looks at whether the
+counter moves, and if it doesn't, uses SysTick, whose ticks and current count are also one clock
+cycle apart. `Arch::cycle_count` itself stays zero on QEMU's M3.
+
+**CPU load** is `kcore::cpu_load` over telemetry's count of the idle thread's ticks, so the rest is busy,
+with interrupts counted as whoever they interrupted, and anything shorter than a tick unseen.
+
+**Tracing** adds 12-byte records to a ring from the switch and interrupt paths, the newest pushing out
+the oldest, with the time from `timing`. There's no CTF, nothing else is hooked, and no tool decodes it:
+`Record::from_bytes` does that.
+
 
 Hardware testing is optional, at L3 (§10). Because all board facts live in the registry, a
 physical board differs from a QEMU board only in its runner (flash and serial capture instead of

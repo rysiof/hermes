@@ -13,11 +13,14 @@ fn entry() {
         println!("ctrl {:#x}", ctrl.read_volatile());
         let cyc = 0xe000_1004 as *mut u32;
         let a = cyc.read_volatile();
-        for _ in 0..10000 { core::hint::spin_loop(); }
+        for _ in 0..10000 {
+            core::hint::spin_loop();
+        }
         let b = cyc.read_volatile();
         println!("cyc {} {}", a, b);
     }
-    hermes::test::begin("x", 0); hermes::test::finish(0);
+    hermes::test::begin("x", 0);
+    hermes::test::finish(0);
     hermes::Cpu::exit(hermes::ExitCode::Success)
 }
 use hermes::Arch;

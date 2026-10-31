@@ -51,8 +51,7 @@ impl Record {
         let first = first.to_le_bytes();
         let second = second.to_le_bytes();
         [
-            time[0], time[1], time[2], time[3], kind, 0, first[0], first[1], second[0], second[1], second[2],
-            second[3],
+            time[0], time[1], time[2], time[3], kind, 0, first[0], first[1], second[0], second[1], second[2], second[3],
         ]
     }
 
@@ -186,10 +185,7 @@ mod tests {
                 to: 0x0807,
             },
         };
-        assert_eq!(
-            record.to_bytes(),
-            [1, 2, 3, 4, KIND_SWITCH, 0, 5, 6, 7, 8, 0, 0]
-        );
+        assert_eq!(record.to_bytes(), [1, 2, 3, 4, KIND_SWITCH, 0, 5, 6, 7, 8, 0, 0]);
         let record = Record {
             time: 1,
             event: Event::ThreadSwitch { from: None, to: 2 },

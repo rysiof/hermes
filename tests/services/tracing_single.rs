@@ -4,9 +4,9 @@
 
 use core::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use hermes::irq;
+use hermes::sync::Semaphore;
 use hermes::time::{self, Timeout, millis_to_ticks};
 use hermes::tracing::{self, Event};
-use hermes::sync::Semaphore;
 
 static DONE: Semaphore = Semaphore::new(0, 1);
 static RAN: AtomicBool = AtomicBool::new(false);

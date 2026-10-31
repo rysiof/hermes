@@ -144,8 +144,12 @@ mod tests {
     #[test]
     fn bits_have_to_be_enough_for_what_was_asked() {
         let mut table = PollTable::<4>::new();
-        table.register(ThreadId(1), [(10, 0b110, Mode::All)].into_iter()).unwrap();
-        table.register(ThreadId(2), [(10, 0b001, Mode::Any)].into_iter()).unwrap();
+        table
+            .register(ThreadId(1), [(10, 0b110, Mode::All)].into_iter())
+            .unwrap();
+        table
+            .register(ThreadId(2), [(10, 0b001, Mode::Any)].into_iter())
+            .unwrap();
         assert_eq!(table.take_satisfied(10, 0b010), None);
         assert_eq!(table.take_satisfied(10, 0b1000), None);
         assert_eq!(table.take_satisfied(10, 0b111), Some(ThreadId(1)));
@@ -156,7 +160,10 @@ mod tests {
     fn registering_is_all_or_nothing() {
         let mut table = PollTable::<3>::new();
         table.register(ThreadId(1), [any(1), any(2)].into_iter()).unwrap();
-        assert_eq!(table.register(ThreadId(2), [any(3), any(4)].into_iter()), Err(TableFull));
+        assert_eq!(
+            table.register(ThreadId(2), [any(3), any(4)].into_iter()),
+            Err(TableFull)
+        );
         assert_eq!(table.used(), 2);
         assert_eq!(table.take_satisfied(3, 1), None);
         table.register(ThreadId(2), [any(3)].into_iter()).unwrap();
@@ -205,7 +212,12 @@ mod tests {
                         let key = rng.below(4) as usize;
                         let bits = rng.below(8) as u32;
                         let satisfied = |m: &&(usize, u16, u32, bool)| {
-                            m.0 == key && if m.3 { bits & m.2 == m.2 && m.2 != 0 } else { bits & m.2 != 0 }
+                            m.0 == key
+                                && if m.3 {
+                                    bits & m.2 == m.2 && m.2 != 0
+                                } else {
+                                    bits & m.2 != 0
+                                }
                         };
                         let mut wanted: Vec<u16> = model.iter().filter(satisfied).map(|m| m.1).collect();
                         wanted.sort();

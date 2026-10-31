@@ -18,11 +18,11 @@
 //! nothing is late. So it resets the machine if the timer stops, and if a callback does nothing about
 //! a late channel.
 
+use crate::ResetKind;
 use crate::boot;
 use crate::lock::{KCell, KernelGuard};
 use crate::sync::{Timer, TimerError};
 use crate::time;
-use crate::ResetKind;
 use hermes_drivers::timer::{SysTimer, TICK_HZ, Timer as _};
 pub use hermes_kcore::task_wdt::Channel;
 use hermes_kcore::task_wdt::{AddError, Table};
@@ -110,9 +110,7 @@ fn ms_until(now: u64, at: u64) -> u64 {
 fn set_timer(guard: &mut KernelGuard) -> Result<(), TimerError> {
     let now = SysTimer::now();
     let state = STATE.get(&mut guard.token);
-    let feed_every = state
-        .hardware
-        .map(|_| time::millis_to_ticks(u64::from(FEED_EVERY_MS)));
+    let feed_every = state.hardware.map(|_| time::millis_to_ticks(u64::from(FEED_EVERY_MS)));
     match state.table.wake_at(now, feed_every) {
         Some(at) => TIMER.start(ms_until(now, at), 0),
         None => {

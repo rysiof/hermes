@@ -8,7 +8,7 @@ mod common;
 
 use common::in_interrupt;
 use hermes::irq;
-use hermes::sync::Semaphore;
+use hermes::sync::{Semaphore, SpinLock};
 use hermes::thread::{current, sleep};
 use hermes::time::{Timeout, millis_to_ticks};
 use hermes::tracing::{self, Event};
@@ -76,25 +76,20 @@ hermes::ktest! {
 
 hermes::ktest! {
     fn the_newest_push_out_the_oldest_and_it_says_how_many() {
+        // With interrupts masked, as their records would make this inexact.
+        static MASK: SpinLock<()> = SpinLock::new(());
+        let guard = MASK.lock();
         tracing::clear();
         assert_eq!(tracing::lost(), 0);
-        // In numbers more than all the ring holds, with no sleeping and so no timer to speak of.
         for value in 0..40 {
             tracing::event(9, value);
         }
-        assert!(tracing::lost() >= 8, "{}", tracing::lost());
-        let mut last = None;
-        while let Some(record) = tracing::next() {
-            if let Event::User { id: 9, value } = record.event {
-                // Not always the next, as an interrupt meanwhile can push out the next to be read.
-                if let Some(last) = last {
-                    assert!(value > last);
-                }
-                last = Some(value);
-            }
+        assert_eq!(tracing::lost(), 8);
+        for value in 8..40 {
+            assert!(matches!(tracing::next().unwrap().event, Event::User { id: 9, value: got } if got == value));
         }
-        assert_eq!(last, Some(39));
         assert!(tracing::next().is_none());
+        drop(guard);
     }
 }
 
