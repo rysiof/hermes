@@ -25,6 +25,11 @@ pub fn print(text: &str) {
     (api().print)(text.as_ptr(), text.len());
 }
 
+/// Logs a message, under a name of the driver's choosing.
+pub fn log(level: hermes_abi::LogLevel, module: &str, text: &str) {
+    (api().log)(level as usize, module.as_ptr(), module.len(), text.as_ptr(), text.len());
+}
+
 /// The line software can raise, on this board.
 pub fn soft_line() -> u32 {
     api().irq_soft_line

@@ -14,11 +14,13 @@ pub mod fs;
 pub mod heap;
 pub mod irq;
 pub mod list;
+pub mod log;
 pub mod mem;
 pub mod pagetable;
 pub mod preempt;
 pub mod sched;
 pub mod storage;
+pub mod telemetry;
 pub mod timeout;
 pub mod work;
 

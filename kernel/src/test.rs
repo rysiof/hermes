@@ -78,6 +78,9 @@ pub fn run(suite: &str) -> ! {
         (case.run)();
         println!("HERMES-CASE name={} result=PASS", case.name);
     }
+    // Whatever the tests logged goes out before the image ends.
+    #[cfg(CONFIG_LOG)]
+    crate::log::flush();
     println!("HERMES-TEST-END passed={} failed=0 skipped=0", count);
     Cpu::exit(ExitCode::Success)
 }

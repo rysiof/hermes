@@ -233,4 +233,116 @@ config MAX_DELAYABLE_WORK
 
 endif # WORKQUEUE
 
+config LOG
+	bool "Logging"
+	help
+	  log_error!, log_warn!, log_info! and log_debug!, per module. Off by
+	  default: without it those macros compile to nothing, and there's no
+	  thread or memory to pay for.
+
+if LOG
+
+config LOG_MAX_LEVEL
+	int "Most verbose level compiled in: 1 error, 2 warn, 3 info, 4 debug"
+	range 0 4
+	default 3
+	help
+	  Calls above this aren't in the image at all, and their arguments are
+	  never evaluated. 0 removes every call.
+
+config LOG_MODE_IMMEDIATE
+	bool "Write messages from the call itself, instead of queueing them"
+	help
+	  Then there's no queue and no thread, and a slow console holds up
+	  whoever logs, with interrupts masked for each message. The default
+	  queues messages for a low-priority thread, or the main loop's call
+	  to log::process in an image without threads, and never blocks.
+
+config LOG_DICTIONARY_SUPPORT
+	bool "Binary logging: leave format strings out of the image"
+	help
+	  Messages carry a format string's number and typed arguments, and
+	  tools/log_decode turns them back into text using the ELF file. Only
+	  integers, bool, char and str can be arguments, and only some format
+	  specifications are allowed. Either stops the build.
+
+config LOG_BUFFER_SIZE
+	int "Bytes of messages that can wait"
+	range 64 65536
+	default 2048
+	depends on !LOG_MODE_IMMEDIATE
+
+config LOG_MAX_MESSAGE
+	int "Longest message or set of arguments, in bytes"
+	range 32 1024
+	default 128
+	help
+	  Longer ones are cut off. Each call uses this much stack, plus 48.
+
+config LOG_THREAD
+	def_bool y
+	depends on MULTITHREADING && !LOG_MODE_IMMEDIATE
+
+config LOG_THREAD_STACK_SIZE
+	int "Log thread's stack size in bytes"
+	default 16384 if LOG_BACKEND_FILE
+	default 4096
+	depends on LOG_THREAD
+
+config LOG_THREAD_PRIORITY
+	int "Log thread's priority, kept above idle"
+	default 30
+	depends on LOG_THREAD
+
+config LOG_BACKEND_CONSOLE
+	bool "Write messages to the console"
+	default y
+
+config LOG_BACKEND_MEMORY
+	bool "Keep the latest messages in memory, to read back"
+
+config LOG_BACKEND_MEMORY_SIZE
+	int "Bytes of messages kept in memory"
+	range 64 65536
+	default 1024
+	depends on LOG_BACKEND_MEMORY
+
+config LOG_BACKEND_FILE
+	bool "Append messages to a file"
+	depends on FILE_SYSTEM
+
+config LOG_BACKEND_FILE_PATH
+	string "The file, which is created on a volume that's mounted by then"
+	default "/sd/LOG.TXT"
+	depends on LOG_BACKEND_FILE
+
+config LOG_USER_RATE
+	int "Messages per second from each memory domain"
+	default 50
+	depends on USERSPACE
+	help
+	  So that a flood from user mode can't crowd out anyone else.
+
+config LOG_USER_BURST
+	int "Messages from each memory domain all at once"
+	default 20
+	depends on USERSPACE
+
+endif # LOG
+
+config TELEMETRY
+	bool "Telemetry: named counters and gauges, and a service to read them"
+	help
+	  stats_group! and stat_inc!, with the kernel's own counts added: context
+	  switches, CPU time per thread, interrupts per line, heap use, dropped
+	  log messages and uptime. User mode reads them through the telemetry
+	  service. Adds a few instructions to each interrupt and context switch.
+
+config TELEMETRY_SNAPSHOT_PERIOD_MS
+	int "Log all statistics every so many milliseconds; 0 never"
+	default 0
+	depends on TELEMETRY && LOG && WORKQUEUE
+	help
+	  Goes through the system work queue, and takes one delayable work item.
+
 endmenu

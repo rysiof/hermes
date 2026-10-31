@@ -37,6 +37,14 @@ SECTIONS
         __start_hermes_modules = .;
         KEEP(*(hermes_modules))
         __stop_hermes_modules = .;
+        . = ALIGN(8);
+        __start_hermes_log_modules = .;
+        KEEP(*(hermes_log_modules))
+        __stop_hermes_log_modules = .;
+        . = ALIGN(8);
+        __start_hermes_stats_groups = .;
+        KEEP(*(hermes_stats_groups))
+        __stop_hermes_stats_groups = .;
         . = ALIGN(4096);
         __rodata_end = .;
     } > ROM
@@ -72,6 +80,10 @@ SECTIONS
     /* Everything left over is the heap's. */
     __heap_start = ALIGN(16);
     __heap_end = ORIGIN(RAM) + LENGTH(RAM);
+
+    /* What tools/log_decode reads: in the file but in no segment, so the image doesn't carry it.
+     * INFO is what makes a section that's allocated in the object files stop being so here. */
+    hermes_log_dict 0 (INFO) : { KEEP(*(hermes_log_dict)) }
 
     /DISCARD/ : {
         *(.eh_frame .eh_frame_hdr)

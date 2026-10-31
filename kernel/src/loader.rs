@@ -491,6 +491,27 @@ extern "C" fn api_panic(text: *const u8, len: usize) -> ! {
     panic!("in a loaded driver: {}", core::str::from_utf8(text).unwrap_or("?"));
 }
 
+/// A driver is as trusted as the kernel, but its bytes get the same treatment as any others'.
+extern "C" fn api_log(level: usize, module: *const u8, module_len: usize, text: *const u8, text_len: usize) {
+    #[cfg(CONFIG_LOG)]
+    if let Some(level) = hermes_abi::LogLevel::from_raw(level) {
+        use hermes_kcore::log::record::sanitize;
+        // SAFETY: a driver can do what it likes anyway, so it's trusted to pass its own memory.
+        let name = unsafe { core::slice::from_raw_parts(module, module_len) };
+        // SAFETY: as above.
+        let message = unsafe { core::slice::from_raw_parts(text, text_len) };
+        let mut name_copy = [0; hermes_abi::LOG_MODULE_NAME_LEN];
+        let name_len = name.len().min(name_copy.len());
+        name_copy[..name_len].copy_from_slice(&name[..name_len]);
+        let mut copy = [0; crate::log::MAX_RECORD];
+        let len = message.len().min(copy.len());
+        copy[..len].copy_from_slice(&message[..len]);
+        crate::log::log_raw(level, sanitize(&mut name_copy[..name_len]), sanitize(&mut copy[..len]));
+    }
+    #[cfg(not(CONFIG_LOG))]
+    let _ = (level, module, module_len, text, text_len);
+}
+
 static DRIVER_API: DriverApi = DriverApi {
     print: api_print,
     irq_connect_shared: api_irq_connect_shared,
@@ -502,4 +523,5 @@ static DRIVER_API: DriverApi = DriverApi {
     service_register: api_service_register,
     service_unregister: api_service_unregister,
     panic: api_panic,
+    log: api_log,
 };

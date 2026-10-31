@@ -5,7 +5,7 @@
 #![no_std]
 
 /// Refused by the loader if a module was built against another version.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 
 /// System call numbers.
 pub mod sys {
@@ -22,6 +22,8 @@ pub mod sys {
     pub const IPC_CALL: usize = 10;
     pub const IPC_RECEIVE: usize = 11;
     pub const IPC_REPLY: usize = 12;
+    /// Logging and its kin start here, leaving room below for what's added elsewhere.
+    pub const LOG_WRITE: usize = 32;
 }
 
 /// Why a system call failed. On the wire it's the negated value, as a `usize`.
@@ -94,6 +96,46 @@ pub struct IpcReceived {
     /// Pass this to [`sys::IPC_REPLY`].
     pub token: usize,
     pub request_len: usize,
+}
+
+/// How serious a log message is. The numbers are what crosses the system call, and are part of
+/// the binary log format too.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum LogLevel {
+    Error = 1,
+    Warn = 2,
+    Info = 3,
+    Debug = 4,
+}
+
+impl LogLevel {
+    pub const fn from_raw(raw: usize) -> Option<Self> {
+        match raw {
+            1 => Some(Self::Error),
+            2 => Some(Self::Warn),
+            3 => Some(Self::Info),
+            4 => Some(Self::Debug),
+            _ => None,
+        }
+    }
+}
+
+/// How long the name a log message gives for its module may be.
+pub const LOG_MODULE_NAME_LEN: usize = 24;
+
+/// A log message from user mode, as passed to [`sys::LOG_WRITE`], which returns 1 if the message
+/// was taken, or 0 if a filter or the rate limit dropped it. Text past what the kernel keeps is
+/// cut off.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct LogWrite {
+    /// A [`LogLevel`], as a number.
+    pub level: usize,
+    pub module: *const u8,
+    pub module_len: usize,
+    pub text: *const u8,
+    pub text_len: usize,
 }
 
 /// What a module is, which decides how much it can do.
@@ -192,6 +234,8 @@ pub struct DriverApi {
     pub service_register: extern "C" fn(name: *const u8, len: usize, handler: DriverServiceHandler, arg: usize) -> i64,
     pub service_unregister: extern "C" fn(handle: i64),
     pub panic: extern "C" fn(text: *const u8, len: usize) -> !,
+    /// As [`sys::LOG_WRITE`], taking a [`LogLevel`] as a number. Does nothing without `CONFIG_LOG`.
+    pub log: extern "C" fn(level: usize, module: *const u8, module_len: usize, text: *const u8, text_len: usize),
 }
 
 /// What a driver's entry point is being asked to do.
