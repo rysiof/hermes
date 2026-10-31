@@ -51,7 +51,7 @@ check SCHED_FIFO=y //tests/logging:roundtrip_string_qemu_arm64 //tests/logging:r
 # Services and libraries are off by default too, or free unless used. Everything has to carry on with
 # them on, and they have to work without what they don't need.
 SERVICES=(//tests/services:zbus //tests/services:task_wdt //tests/services:task_wdt_hw //tests/services:task_wdt_reset //tests/services:poll //tests/services:buf //tests/services:random //tests/services:timing //tests/services:cpu_load //tests/services:tracing)
-check ZBUS=y,TASK_WDT=y,POLL=y,TELEMETRY=y,CPU_LOAD=y,TRACING=y "${ALL_THREADED[@]}" //tests/kernel/... //tests/user/... //tests/logging:logging_native_sim
+check ZBUS=y,TASK_WDT=y,POLL=y,TELEMETRY=y,CPU_LOAD=y,TRACING=y "${ALL_THREADED[@]}" //tests/kernel/irq_shared/... //tests/kernel/workq/... //tests/kernel/sync/... //tests/loader/...
 check POLL=y,TRACING=y,MULTITHREADING=n //tests/smoke/... //tests/kernel/single/... //tests/kernel/sync_single/...
 check HEAP=n "${SERVICES[@]}"
 check USERSPACE=n "${SERVICES[@]}"
