@@ -38,8 +38,17 @@ struct Pools(UnsafeCell<PoolStorage>);
 // SAFETY: the kernel only calls the driver with interrupts masked, on the single CPU.
 unsafe impl Sync for Pools {}
 
+/// The tables themselves, apart from the bookkeeping. They're zero, and in a static of their own
+/// that's what puts half a megabyte in `.bss`, where otherwise `Option`'s undefined bytes next to
+/// them would make the whole of it `.data`, and so part of the image.
+struct Tables(UnsafeCell<[Table; POOL_TABLES]>);
+
+// SAFETY: as for `Pools`.
+unsafe impl Sync for Tables {}
+
+static TABLES: Tables = Tables(UnsafeCell::new([Table::empty(); POOL_TABLES]));
+
 struct PoolStorage {
-    tables: [Table; POOL_TABLES],
     owners: [u16; POOL_TABLES],
     kernel_root: usize,
     domain_roots: [Option<usize>; MAX_DOMAINS],
@@ -49,7 +58,6 @@ struct PoolStorage {
 }
 
 static POOLS: Pools = Pools(UnsafeCell::new(PoolStorage {
-    tables: [Table::empty(); POOL_TABLES],
     owners: [0; POOL_TABLES],
     kernel_root: 0,
     domain_roots: [None; MAX_DOMAINS],
@@ -57,6 +65,11 @@ static POOLS: Pools = Pools(UnsafeCell::new(PoolStorage {
     kernel_code: [None; MAX_KERNEL_CODE],
     active: None,
 }));
+
+fn tables() -> &'static mut [Table] {
+    // SAFETY: as for `storage`. The MMU reads these too, but never through a reference.
+    unsafe { &mut *TABLES.0.get() }
+}
 
 fn storage() -> &'static mut PoolStorage {
     // SAFETY: as on the Sync impl. Each driver entry point takes this once, and the MMU
@@ -137,7 +150,7 @@ fn build_domain<H: MmuHardware>(
 /// Builds the kernel's map and starts using it.
 pub fn init<H: MmuHardware>() {
     let s = storage();
-    let mut pool = pool::<H::Format>(&mut s.tables, &mut s.owners);
+    let mut pool = pool::<H::Format>(tables(), &mut s.owners);
     let root =
         build_kernel::<H>(&mut pool, OWNER_KERNEL, &[]).expect("CONFIG_MMU_TABLE_POOL is too small for the kernel");
     s.kernel_root = root;
@@ -152,7 +165,7 @@ pub fn update_domain<H: MmuHardware>(domain: u16, regions: &[Region]) -> Result<
         return Err(MemError::TooManyRegions);
     }
     let kernel_root = s.kernel_root;
-    let mut pool = pool::<H::Format>(&mut s.tables, &mut s.owners);
+    let mut pool = pool::<H::Format>(tables(), &mut s.owners);
     let root = match build_domain::<H>(&mut pool, kernel_root, OWNER_SPARE, regions.iter().copied()) {
         Ok(root) => root,
         Err(error) => {
@@ -179,7 +192,7 @@ pub fn destroy_domain<H: MmuHardware>(domain: u16) {
     let domain = domain as usize;
     let s = storage();
     let kernel_root = s.kernel_root;
-    let mut pool = pool::<H::Format>(&mut s.tables, &mut s.owners);
+    let mut pool = pool::<H::Format>(tables(), &mut s.owners);
     if s.active == Some(domain) {
         H::set_root(pool.phys(kernel_root));
         s.active = None;
@@ -193,14 +206,14 @@ pub fn activate<H: MmuHardware>(domain: u16) {
     let domain = domain as usize;
     let s = storage();
     if let Some(root) = s.domain_roots[domain] {
-        H::set_root(s.tables.as_ptr() as u64 + (root * PAGE_SIZE) as u64);
+        H::set_root(tables().as_ptr() as u64 + (root * PAGE_SIZE) as u64);
         s.active = Some(domain);
     }
 }
 
 pub fn deactivate<H: MmuHardware>() {
     let s = storage();
-    H::set_root(s.tables.as_ptr() as u64 + (s.kernel_root * PAGE_SIZE) as u64);
+    H::set_root(tables().as_ptr() as u64 + (s.kernel_root * PAGE_SIZE) as u64);
     s.active = None;
 }
 
@@ -221,7 +234,7 @@ pub fn set_kernel_executable<H: MmuHardware>(start: usize, size: usize, executab
     }
 
     let code = s.kernel_code;
-    let mut pool = pool::<H::Format>(&mut s.tables, &mut s.owners);
+    let mut pool = pool::<H::Format>(tables(), &mut s.owners);
     let new_root = match build_kernel::<H>(&mut pool, OWNER_SPARE, &code) {
         Ok(root) => root,
         Err(error) => {

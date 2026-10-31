@@ -19,10 +19,10 @@ pub mod log;
 mod log_macros;
 #[cfg(CONFIG_HEAP)]
 pub mod mem;
-pub mod stats;
-mod stats_macros;
 #[cfg(CONFIG_PM)]
 pub mod pm;
+pub mod stats;
+mod stats_macros;
 #[cfg(CONFIG_STORAGE)]
 pub mod storage;
 pub mod sync;

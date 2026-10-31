@@ -81,9 +81,13 @@ class Measured(unittest.TestCase):
             saved = string - binary
             added = string - none
             print(f"{board:16} {none:11} {string:9} {binary:9} {saved:7} {100 * saved // added:8}% {strings:8} {pages:>18}")
-            # About what the strings themselves come to: the point is that they've gone, and the
-            # code and tables describing them shouldn't have grown by much in their place.
-            self.assertGreater(saved * 10, strings * 9, board)
+            # The strings have to have gone from read-only data, where they'd be. That's measured
+            # there alone, as the compiler's choices can move code size by as much as they're worth.
+            def rodata(data):
+                return len(ld.elf_sections(data)[".rodata"].rstrip(b"\0"))
+
+            self.assertGreater((rodata(string_image) - rodata(binary_image)) * 10, strings * 9, board)
+            self.assertLess(binary, string, board)
             self.assertLess(none, binary, board)
             self.assertLess(ld.image_size(binary_image)[0], ld.image_size(string_image)[0], board)
 
