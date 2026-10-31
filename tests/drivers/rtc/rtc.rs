@@ -237,26 +237,6 @@ fn sleep_ms(ms: u64) {
     time::sleep_until(time::now() + time::millis_to_ticks(ms));
 }
 
-// With every thread waiting for ever, the kernel has no timeout of its own, so on the simulator all that
-// can move time on is this device's event, and otherwise it would stop, saying nothing can happen.
-#[cfg(all(CONFIG_RTC_SIM, CONFIG_MULTITHREADING))]
-hermes::ktest! {
-    fn with_everything_waiting_for_ever_an_alarm_still_comes() {
-        fresh_alarm();
-        clock().set_time(&ANY_TIME).unwrap();
-        clock().set_alarm(&in_seconds(&ANY_TIME, 1), give_semaphore, 0).unwrap();
-        ALARM_DONE.take(time::Timeout::Forever).unwrap();
-    }
-}
-
-#[cfg(all(CONFIG_RTC_SIM, CONFIG_MULTITHREADING))]
-static ALARM_DONE: hermes::sync::Semaphore = hermes::sync::Semaphore::new(0, 1);
-
-#[cfg(all(CONFIG_RTC_SIM, CONFIG_MULTITHREADING))]
-fn give_semaphore(_arg: usize) {
-    ALARM_DONE.give();
-}
-
 #[cfg(CONFIG_RTC_GOLDFISH)]
 hermes::ktest! {
     // The driver ignoring what comes in afterwards isn't enough: this asks the device.

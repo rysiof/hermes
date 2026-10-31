@@ -328,7 +328,7 @@ MUTATIONS = [
  ("time: mc146818 alarm never interrupts", "drivers/src/rtc/mc146818.rs", "self.write(STATUS_B, self.read(STATUS_B) | B_ALARM_INTERRUPT);", "", "//tests/drivers/rtc:rtc_qemu_x86_64"),
  ("time: mc146818 alarm goes on ringing", "drivers/src/rtc/mc146818.rs", 'self.write(STATUS_B, self.read(STATUS_B) & !B_ALARM_INTERRUPT);\n            alarm.take()', '*alarm', "//tests/drivers/rtc:rtc_qemu_x86_64"),
  ("time: IOAPIC pins never unmasked", "drivers/src/timer/lapic.rs", "ioapic_route(line, false);", "", "//tests/drivers/rtc:rtc_qemu_x86_64"),
- ("time: simulator's idle ignores devices", "arch/sim/src/lib.rs", ".fold(ALARM.load(Relaxed).min(WATCHDOG_AT.load(Relaxed)), u64::min)", ".fold(ALARM.load(Relaxed), |event, _| event)", "//tests/drivers/rtc:rtc_native_sim"),
+ ("time: simulator's idle ignores devices", "arch/sim/src/lib.rs", ".fold(ALARM.load(Relaxed).min(WATCHDOG_AT.load(Relaxed)), u64::min)", ".fold(ALARM.load(Relaxed), |event, _| event)", "//tests/drivers/counter:counter_native_sim"),
  ("time: simulated clock's alarm in the wrong place", "drivers/src/rtc/sim.rs", "let tick = seconds.wrapping_sub(self.base.load(Relaxed)) * TICK_HZ;", "let tick = seconds * TICK_HZ;", "//tests/drivers/rtc:rtc_native_sim"),
  ("time: CMSDK timer forgets a period that's ended","drivers/src/counter/cmsdk_timer.rs","load + so_far(self.registers.read(VALUE))","so_far(self.registers.read(VALUE))","//tests/drivers/counter:counter_qemu_cortex_m3"),
  ("time: CMSDK timer's interrupt never cleared", "drivers/src/counter/cmsdk_timer.rs", "self.registers.write(INT_STATUS, INT_PENDING);", "", "//tests/drivers/counter:counter_qemu_cortex_m3"),

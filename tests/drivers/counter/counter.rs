@@ -370,6 +370,34 @@ hermes::ktest! {
     }
 }
 
+// Virtual time only moves by jumping to the next event when there's nothing to do, so this is where a
+// jump that went straight past a device's event would show: it would ring, but far too late.
+#[cfg(CONFIG_COUNTER_SIM)]
+hermes::ktest! {
+    fn idling_stops_at_an_alarm_rather_than_going_past_it() {
+        let c = counter::get("counter0").unwrap();
+        fresh(c);
+        c.start().unwrap();
+        let before = c.read();
+        c.set_alarm(10, on_alarm, 0).unwrap();
+        sleep_ms(100_000);
+        assert_eq!(ALARMS.load(SeqCst), 1);
+        let took = u64::from(ALARM_READ.load(SeqCst).wrapping_sub(before as u32));
+        assert!((10..=12).contains(&took), "rang after {} ticks", took);
+        fresh(c);
+    }
+}
+
+#[cfg(all(CONFIG_COUNTER_SIM, CONFIG_MULTITHREADING))]
+fn sleep_ms(ms: u64) {
+    hermes::thread::sleep(ms);
+}
+
+#[cfg(all(CONFIG_COUNTER_SIM, not(CONFIG_MULTITHREADING)))]
+fn sleep_ms(ms: u64) {
+    time::sleep_until(time::now() + time::millis_to_ticks(ms));
+}
+
 // The hardware on boards with more than one.
 #[cfg(any(CONFIG_COUNTER_CMSDK_TIMER, CONFIG_COUNTER_HPET))]
 hermes::ktest! {
