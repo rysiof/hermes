@@ -21,7 +21,11 @@ pub fn crc16(bytes: &[u8]) -> u16 {
     for byte in bytes {
         crc ^= (*byte as u16) << 8;
         for _ in 0..8 {
-            crc = if crc & 0x8000 != 0 { (crc << 1) ^ 0x1021 } else { crc << 1 };
+            crc = if crc & 0x8000 != 0 {
+                (crc << 1) ^ 0x1021
+            } else {
+                crc << 1
+            };
         }
     }
     crc
@@ -149,7 +153,10 @@ mod tests {
     fn frames_look_as_documented() {
         // The host tool's tests have these same lines.
         assert_eq!(framed(b""), "HLOG1:*0000");
-        assert_eq!(framed(b"f"), "HLOG1:Zg==*ab9b".replace("ab9b", &format!("{:04x}", crc16(b"f"))));
+        assert_eq!(
+            framed(b"f"),
+            "HLOG1:Zg==*ab9b".replace("ab9b", &format!("{:04x}", crc16(b"f")))
+        );
         assert_eq!(framed(b"fo"), format!("HLOG1:Zm8=*{:04x}", crc16(b"fo")));
         assert_eq!(framed(b"foo"), format!("HLOG1:Zm9v*{:04x}", crc16(b"foo")));
         assert_eq!(framed(b"foobar"), format!("HLOG1:Zm9vYmFy*{:04x}", crc16(b"foobar")));
@@ -199,14 +206,21 @@ mod tests {
             "HLOG1:====*0000",
             "HLOG1:Zm9!*0000",
         ] {
-            assert_eq!(parse_line(line.as_bytes(), &mut out), Err(FrameError::Malformed), "{line}");
+            assert_eq!(
+                parse_line(line.as_bytes(), &mut out),
+                Err(FrameError::Malformed),
+                "{line}"
+            );
         }
     }
 
     #[test]
     fn a_frame_too_long_for_the_buffer_is_refused() {
         let mut out = [0; 2];
-        assert_eq!(parse_line(framed(b"foo").as_bytes(), &mut out), Err(FrameError::TooLong));
+        assert_eq!(
+            parse_line(framed(b"foo").as_bytes(), &mut out),
+            Err(FrameError::TooLong)
+        );
     }
 
     #[test]

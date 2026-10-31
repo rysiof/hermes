@@ -17,10 +17,10 @@ pub mod log;
 mod log_macros;
 #[cfg(CONFIG_HEAP)]
 pub mod mem;
-#[cfg(CONFIG_STORAGE)]
-pub mod storage;
 pub mod stats;
 mod stats_macros;
+#[cfg(CONFIG_STORAGE)]
+pub mod storage;
 pub mod sync;
 #[cfg(CONFIG_USERSPACE)]
 mod syscall;

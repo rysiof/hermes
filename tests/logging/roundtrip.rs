@@ -85,7 +85,12 @@ fn the_other_types() {
     log_info!("{:?} {:?} {:?}", "plain", "it's \"quoted\"\n\t\\", "\u{1}");
     log_info!("ünïcödé {} {}", "ünï", 'é');
     let runtime = hermes::thread::current_priority();
-    log_info!("a value from a variable, a reference and a block: {} {} {}", runtime, &runtime, { runtime + 1 });
+    log_info!(
+        "a value from a variable, a reference and a block: {} {} {}",
+        runtime,
+        &runtime,
+        { runtime + 1 }
+    );
     let text = "a string that isn't a constant";
     log_info!("{}", &text[2..8]);
     log::flush();

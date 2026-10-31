@@ -412,7 +412,11 @@ mod tests {
             if rng.below(10) < bias {
                 let len = rng.below(N as u64 / 2) as usize;
                 let record: Vec<u8> = (0..len).map(|i| step as u8 ^ i as u8).collect();
-                assert_eq!(queue.push(&record, HEADER), model.push(&record), "seed {seed} step {step}");
+                assert_eq!(
+                    queue.push(&record, HEADER),
+                    model.push(&record),
+                    "seed {seed} step {step}"
+                );
             } else {
                 assert_eq!(read(&mut queue), model.pop(), "seed {seed} step {step}");
             }

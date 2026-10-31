@@ -321,7 +321,10 @@ mod tests {
 
     #[test]
     fn requests_are_read_or_refused() {
-        assert_eq!(parse_request(&read_request(0x1234)), Ok(Request::Read { cursor: 0x1234 }));
+        assert_eq!(
+            parse_request(&read_request(0x1234)),
+            Ok(Request::Read { cursor: 0x1234 })
+        );
         assert_eq!(parse_request(b"\x02a.b"), Ok(Request::Get { name: "a.b" }));
         assert_eq!(parse_request(b""), Err(WireError::Short));
         assert_eq!(parse_request(b"\x01"), Err(WireError::BadValue));

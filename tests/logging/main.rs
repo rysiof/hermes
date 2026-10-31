@@ -346,7 +346,7 @@ hermes::ktest! {
 
     fn a_backend_of_ones_own_gets_everything() {
         start_clean();
-        assert!(log::add_backend(&COUNTING));
+        own_backends();
         let before = COUNTING.0.load(SeqCst);
         log_info!("one");
         log_warn!("two");
@@ -356,11 +356,32 @@ hermes::ktest! {
     }
 
     fn there_is_room_for_only_so_many_backends() {
-        // The table's four, with memory and the test above in it already, with no console.
+        // The table's four, with memory and the tests' own in there already, with no console.
+        own_backends();
         static EXTRA: Counting = Counting(AtomicU32::new(0));
         assert!(log::add_backend(&EXTRA));
-        assert!(log::add_backend(&EXTRA));
         assert!(!log::add_backend(&EXTRA));
+    }
+
+    fn a_slow_backend_holds_up_only_itself_and_records_do_not_overtake() {
+        start_clean();
+        own_backends();
+        SLOW.0.store(0, SeqCst);
+        log_info!("slow");
+        // The log thread gets as far as the backend, and stays there for a while.
+        let deadline = time::now() + 5000;
+        while SLOW.0.load(SeqCst) == 0 {
+            assert!(time::now() < deadline);
+            sleep(1);
+        }
+        // Meanwhile this goes in the queue at once, and doesn't wait.
+        let before = time::now();
+        log_info!("after");
+        assert!(time::now() - before < SLOW_MS / 2);
+        // A flush can't take over: it has to wait for the record that's being written.
+        log::flush();
+        assert_eq!(SLOW.0.load(SeqCst), 11);
+        assert_eq!(texts(), ["slow", "after"]);
     }
 
     fn memory_keeps_the_newest_when_it_runs_out() {
@@ -449,5 +470,43 @@ impl Backend for Counting {
 }
 
 static COUNTING: Counting = Counting(AtomicU32::new(0));
+
+const SLOW_MS: u64 = 50;
+
+/// Takes its time over one message, as a backend might over a disk. Counts in digits: tens for
+/// finishing a message, and units for starting one.
+struct Slow(AtomicU32);
+
+impl Backend for Slow {
+    fn write(&self, record: &[u8]) {
+        let Ok(record) = log::decode(record) else {
+            return;
+        };
+        match record.body {
+            Body::Text { message: "slow", .. } => {
+                self.0.fetch_add(1, SeqCst);
+                sleep(SLOW_MS);
+                self.0.fetch_add(10, SeqCst);
+            }
+            // If the other had been taken over, this would be counted before it had finished.
+            Body::Text { message: "after", .. } => assert_eq!(self.0.load(SeqCst), 11),
+            _ => {}
+        }
+    }
+
+    fn safe_when_masked(&self) -> bool {
+        false
+    }
+}
+
+static SLOW: Slow = Slow(AtomicU32::new(0));
+
+fn own_backends() {
+    static ADDED: AtomicU32 = AtomicU32::new(0);
+    if ADDED.swap(1, SeqCst) == 0 {
+        assert!(log::add_backend(&COUNTING));
+        assert!(log::add_backend(&SLOW));
+    }
+}
 
 hermes::ktest_main!("logging");

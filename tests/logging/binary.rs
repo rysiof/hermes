@@ -4,8 +4,8 @@
 
 use hermes::log::{self, Arg, Body, Level, Threshold, memory};
 use hermes::log_info;
-use hermes_kcore::log::record::Writer;
 use hermes::thread::sleep;
+use hermes_kcore::log::record::Writer;
 
 hermes::log_module!(binary, Debug);
 

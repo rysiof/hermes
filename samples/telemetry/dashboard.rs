@@ -26,7 +26,11 @@ fn main() {
             return;
         };
         for entry in page.entries().flatten() {
-            let kind = if entry.kind == Kind::Counter { "counter" } else { "gauge" };
+            let kind = if entry.kind == Kind::Counter {
+                "counter"
+            } else {
+                "gauge"
+            };
             uprintln!("  {}: {} ({})", entry.name, entry.value, kind);
         }
         if page.next == END {

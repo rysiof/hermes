@@ -1,3 +1,9 @@
+import argparse
+import base64
+import binascii
+import os
+import struct
+import tempfile
 import unittest
 
 import qemu_runner as runner
@@ -49,6 +55,56 @@ class VerdictTest(unittest.TestCase):
     def test_case_detail_is_kept(self):
         result = runner.parse("HERMES-CASE name=a result=FAIL file=x.rs line=3\n")
         self.assertEqual(result.cases, [("a", "FAIL", "file=x.rs line=3")])
+
+
+class LogTest(unittest.TestCase):
+    def check(self, output, log=None, telemetry=None):
+        with tempfile.TemporaryDirectory() as directory:
+            elf = os.path.join(directory, "image")
+            with open(elf, "wb") as f:
+                f.write(_empty_elf())
+            args = argparse.Namespace(image=elf, log_expect=None, telemetry_expect=None)
+            if log is not None:
+                args.log_expect = os.path.join(directory, "log")
+                with open(args.log_expect, "w", encoding="utf-8") as f:
+                    f.write(log)
+            if telemetry is not None:
+                args.telemetry_expect = os.path.join(directory, "telemetry")
+                with open(args.telemetry_expect, "w", encoding="utf-8") as f:
+                    f.write(telemetry)
+            return runner.check_logs(args, output)
+
+    def test_nothing_asked_nothing_checked(self):
+        self.assertEqual(self.check("anything"), [])
+
+    def test_exact_text_passes_and_times_and_threads_do_not_count(self):
+        output = "boot\n[00001.000] <inf> t3 m: hello\nHERMES-CASE x\n"
+        self.assertEqual(self.check(output, log="<inf> m: hello\n"), [])
+
+    def test_different_text_fails(self):
+        output = "[00001.000] <inf> t3 m: hello\n"
+        self.assertIn("log differs", self.check(output, log="<inf> m: goodbye\n")[0])
+        self.assertIn("log differs", self.check(output, log="")[0])
+        self.assertIn("log differs", self.check("", log="<inf> m: hello\n")[0])
+
+    def test_telemetry_lines_must_be_there(self):
+        reply = bytes([0x54, 0x48, 1, 1, 1, 0, 0xFF, 0xFF, 1, 0, 1, 1, ord("a"), 5, 0, 0, 0, 0, 0, 0, 0])
+        frame = f"HTEL1:{base64.b64encode(reply).decode()}*{binascii.crc_hqx(reply, 0):04x}\n"
+        self.assertEqual(self.check(frame, telemetry="a counter 5\n"), [])
+        self.assertIn("missing", self.check(frame, telemetry="a counter 6\n")[0])
+        self.assertIn("missing", self.check("", telemetry="a counter 5\n")[0])
+
+
+def _empty_elf():
+    # A section table with only its names, and no dictionary, as a string-mode image has.
+    names = b"\0.shstrtab\0"
+    header = bytearray(64)
+    header[:6] = b"\x7fELF\x02\x01"
+    struct.pack_into("<Q", header, 0x28, 64 + len(names))
+    struct.pack_into("<HHH", header, 0x3A, 64, 2, 1)
+    null = bytes(64)
+    table = struct.pack("<IIQQQQIIQQ", 1, 3, 0, 0, 64, len(names), 0, 0, 1, 0)
+    return bytes(header) + names + null + table
 
 
 if __name__ == "__main__":

@@ -5,9 +5,11 @@
 #![no_std]
 
 use core::fmt;
-pub use hermes_abi::{EXIT_PANIC, Error, IpcCall, IpcReceived, LogLevel, LogWrite, Manifest, ModuleKind, WAIT_FOREVER, sys};
-pub use hermes_kcore::telemetry;
+pub use hermes_abi::{
+    EXIT_PANIC, Error, IpcCall, IpcReceived, LogLevel, LogWrite, Manifest, ModuleKind, WAIT_FOREVER, sys,
+};
 use hermes_arch_api::syscall;
+pub use hermes_kcore::telemetry;
 
 /// A kernel object the kernel has granted this thread's domain, by its number there.
 pub type Handle = usize;

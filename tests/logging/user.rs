@@ -79,26 +79,81 @@ fn hostile() {
     check(raw_log(&message(3, b"", text)) == invalid);
     check(raw_log(&message(3, &[b'x'; 25], text)) == invalid);
     if NULL_IS_BAD {
-        check(raw_log(&LogWrite { module: core::ptr::null(), ..message(3, module, text) }) == bad_address);
+        check(
+            raw_log(&LogWrite {
+                module: core::ptr::null(),
+                ..message(3, module, text)
+            }) == bad_address,
+        );
     }
-    check(raw_log(&LogWrite { module: ILLEGAL as *const u8, ..message(3, module, text) }) == bad_address);
-    check(raw_log(&LogWrite { module: (&raw const KERNEL_RAM).cast(), ..message(3, module, text) }) == bad_address);
+    check(
+        raw_log(&LogWrite {
+            module: ILLEGAL as *const u8,
+            ..message(3, module, text)
+        }) == bad_address,
+    );
+    check(
+        raw_log(&LogWrite {
+            module: (&raw const KERNEL_RAM).cast(),
+            ..message(3, module, text)
+        }) == bad_address,
+    );
     // Huge lengths aren't a way past the check, whether they wrap around or not.
-    check(raw_log(&LogWrite { module_len: usize::MAX, ..message(3, module, text) }) == invalid);
+    check(
+        raw_log(&LogWrite {
+            module_len: usize::MAX,
+            ..message(3, module, text)
+        }) == invalid,
+    );
 
     // The text.
     if NULL_IS_BAD {
-        check(raw_log(&LogWrite { text: core::ptr::null(), ..message(3, module, text) }) == bad_address);
+        check(
+            raw_log(&LogWrite {
+                text: core::ptr::null(),
+                ..message(3, module, text)
+            }) == bad_address,
+        );
     }
-    check(raw_log(&LogWrite { text: ILLEGAL as *const u8, ..message(3, module, text) }) == bad_address);
-    check(raw_log(&LogWrite { text: (&raw const KERNEL_RAM).cast(), ..message(3, module, text) }) == bad_address);
-    check(raw_log(&LogWrite { text_len: usize::MAX, ..message(3, module, text) }) == bad_address);
-    check(raw_log(&LogWrite { text_len: usize::MAX - text.as_ptr() as usize + 2, ..message(3, module, text) }) == bad_address);
+    check(
+        raw_log(&LogWrite {
+            text: ILLEGAL as *const u8,
+            ..message(3, module, text)
+        }) == bad_address,
+    );
+    check(
+        raw_log(&LogWrite {
+            text: (&raw const KERNEL_RAM).cast(),
+            ..message(3, module, text)
+        }) == bad_address,
+    );
+    check(
+        raw_log(&LogWrite {
+            text_len: usize::MAX,
+            ..message(3, module, text)
+        }) == bad_address,
+    );
+    check(
+        raw_log(&LogWrite {
+            text_len: usize::MAX - text.as_ptr() as usize + 2,
+            ..message(3, module, text)
+        }) == bad_address,
+    );
     // Starts in the domain's memory, and runs on past the end of it.
-    check(raw_log(&LogWrite { text_len: 512 * 1024 * 1024, ..message(3, module, text) }) == bad_address);
+    check(
+        raw_log(&LogWrite {
+            text_len: 512 * 1024 * 1024,
+            ..message(3, module, text)
+        }) == bad_address,
+    );
 
     // Bad pointers are errors even when the message wouldn't have gone anywhere anyway.
-    check(raw_log(&LogWrite { text: ILLEGAL as *const u8, ..message(4, module, text) }) == bad_address);
+    check(
+        raw_log(&LogWrite {
+            text: ILLEGAL as *const u8,
+            ..message(4, module, text)
+        }) == bad_address,
+    );
 
     // Other system calls' numbers aren't disturbed, and this one's arguments are all it looks at.
     check(user::thread_id() != usize::MAX);

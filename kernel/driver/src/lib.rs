@@ -5,7 +5,9 @@
 #![no_std]
 
 use core::sync::atomic::{AtomicPtr, Ordering};
-pub use hermes_abi::{DriverApi, DriverIrqHandler, DriverServiceHandler, Error, LogLevel, Manifest, ModuleKind, driver_op};
+pub use hermes_abi::{
+    DriverApi, DriverIrqHandler, DriverServiceHandler, Error, LogLevel, Manifest, ModuleKind, driver_op,
+};
 
 static API: AtomicPtr<DriverApi> = AtomicPtr::new(core::ptr::null_mut());
 

@@ -794,7 +794,10 @@ mod tests {
         assert_eq!(first_arg(&[TAG_BOOL, 2]), Err(DecodeError::BadValue));
         // A surrogate, and past the end of Unicode.
         assert_eq!(first_arg(&[TAG_CHAR, 0x80, 0xb0, 0x03]), Err(DecodeError::BadValue));
-        assert_eq!(first_arg(&[TAG_CHAR, 0x80, 0x80, 0xc4, 0x00]), Err(DecodeError::BadValue));
+        assert_eq!(
+            first_arg(&[TAG_CHAR, 0x80, 0x80, 0xc4, 0x00]),
+            Err(DecodeError::BadValue)
+        );
         assert_eq!(first_arg(&[TAG_STR, 9, b'x']), Err(DecodeError::Short));
         assert_eq!(first_arg(&[TAG_STR, 1, 0xff]), Err(DecodeError::BadValue));
     }

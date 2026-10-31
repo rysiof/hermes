@@ -185,7 +185,13 @@ pub fn read_entries(from: usize, mut visit: impl FnMut(&Reading) -> bool) -> usi
     for thread in 0..hermes_config::MAX_THREADS as u16 {
         let ticks = thread_cpu_ticks(hermes_kcore::ThreadId(thread));
         if ticks != 0 {
-            offer(&|| reading(Kind::Counter, u64::from(ticks), format_args!("thread.{}.cpu_ticks", thread)));
+            offer(&|| {
+                reading(
+                    Kind::Counter,
+                    u64::from(ticks),
+                    format_args!("thread.{}.cpu_ticks", thread),
+                )
+            });
         }
     }
     for group in groups() {

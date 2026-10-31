@@ -793,6 +793,166 @@ to its SoC. The table above is everything that isn't tied to one. Not built, tho
 NAND and its FTL (`ftl_dhara`), SD over SPI (`sdhc_spi`), SDIO, NVMe, virtio-blk, LittleFS, long file
 names, and DMA or interrupt-driven transfers.
 
+### 7.13 Logging and telemetry
+
+Zephyr has `subsys/logging`, `subsys/stats` and `subsys/tracing`. Hermes has the first two, and takes
+from the third only the idea of a compact stream for a host tool to decode.
+
+```rust
+hermes::log_module!(sensor, Info);                 // this Rust module's name, and its level
+
+hermes::log_info!("reading {} at {:#x}", value, address);   // from a thread or an interrupt
+hermes::log::set_level("sensor", Threshold::Warn);          // at run time, up to what's declared
+```
+
+**Off by default**: `CONFIG_LOG` and `CONFIG_TELEMETRY`. A thread and its stack, and a slot in
+`CONFIG_MAX_THREADS` shouldn't be the price of an image that doesn't log. Without them the macros
+compile to nothing, though their arguments are still type-checked, so a call never needs a `cfg`.
+
+**A call's path.** Each step may stop it, and everything before a step is free if it does.
+
+| Step | Decided by | Cost if it says no |
+|---|---|---|
+| In the image at all? | `CONFIG_LOG_MAX_LEVEL`, and the module's declared level | Nothing: no code, text or argument evaluation |
+| Wanted right now? | The module's current level, set by `log::set_level` | One atomic load and a branch |
+| Room in the queue? | `CONFIG_LOG_BUFFER_SIZE`; only in deferred mode | Forming the record: the message is dropped and counted |
+
+**Deferred, by default.** The caller formats the message into a record on its own stack, then masks
+interrupts for the one copy into the queue, which is the same code from a thread or a handler and can't
+block. A thread at the lowest priority above idle writes records to backends, with no lock held. Each
+record stays queued until it's written, so a panic meanwhile can't lose it, though it can repeat it.
+Only one drainer runs at once, so a record can't overtake another. `log::flush` waits for that to finish.
+In an image without threads there's no drainer but the main loop's call to `log::process`, and the same
+call at the end of `main`. `CONFIG_LOG_MODE_IMMEDIATE` has neither queue nor thread: each message goes to
+the backends from the call itself, with interrupts masked, which is why it isn't the default.
+
+**Overflow** drops the newest message and counts it. A report saying how many goes in the queue itself,
+in the place the gap was, ahead of the next message accepted, so a reader can see exactly what's missing.
+`kcore::log::queue` is compared with a model, and every test of overflow is exact: a queue of N bytes
+holds N / (record + 2) records and no fewer or more.
+
+**A panic** writes out what's queued to the backends that can run with interrupts masked, before the
+panic's own message. After that, messages go straight to them. A backend that panics isn't given another
+go, so that can't go on forever.
+
+**Backends** implement `log::Backend`, and four can be registered.
+
+| Backend | Selected by | Holds |
+|---|---|---|
+| Console | `CONFIG_LOG_BACKEND_CONSOLE`, on with `CONFIG_LOG` | Lines of text, or frames in binary mode |
+| Memory | `CONFIG_LOG_BACKEND_MEMORY` | Raw records, for `log::memory::read`. The newest push out the oldest. |
+| File | `CONFIG_LOG_BACKEND_FILE`, with `CONFIG_FILE_SYSTEM` | Lines or frames, appended to `CONFIG_LOG_BACKEND_FILE_PATH` |
+
+A file can't be written with interrupts masked, so it says so through `safe_when_masked`, and misses
+messages from handlers in immediate mode, and any during a panic. A volume that's not there costs
+messages, counted by `log::file::lost`, and nothing else.
+
+```text
+[00061.234] <wrn> t3 sensor: reading 7          time, level, thread or "isr", module, message
+HLOG1:DQEG8jamvbJtAf8BAf8BAQUBCA==*c96b         the same in binary: a record in base64, and CRC-16
+```
+
+**Binary logging**, `CONFIG_LOG_DICTIONARY_SUPPORT`, leaves format strings out of the image. It was the
+stable-Rust constraints that shaped it, as there are no proc macros here (§16):
+
+- `macro_rules!` can't take a format string apart, but it can pass one to a `const fn`. That's what
+  checks it, so unsupported syntax stops the build at the call, and what builds its entry.
+- The entry is a `#[used] #[link_section]` static whose array length is a const expression. A call
+  that's compiled out has length zero, because the static exists whatever the code around it does.
+- A section that's allocated in the object files stops being so in the image, because the linker script
+  places it as `(INFO)`. Its contents are in the ELF file and in no segment, so no loader takes them.
+- Code refers to a format string by a constant, a hash of module, file, line and text, and not by its
+  address. A hash needs no relocation, whereas an address would be against a section with no business
+  being in range: on RISC-V a code address and a low one can be more than 2 GiB apart.
+  `tools/log_decode` refuses a dictionary in which two different call sites came out the same.
+- Each argument goes through the `ToArg` trait, as a tagged value, so the stream describes itself and
+  the tool needs no type information. A dead `format_args!` still type-checks the call.
+
+`native_sim` has no linker script of ours, so there the section is loaded like any other, though nothing
+at run time reads it. Its size isn't what's being measured.
+
+**What it can't do**, each a build error rather than wrong text:
+
+| | String mode | Binary mode |
+|---|---|---|
+| Arguments | Anything with `Display` and so on | Integers to 64 bits, `bool`, `char`, `str`, and references to those |
+| Floats | Yes | No, as Python and Rust print them differently |
+| A type's own `Display` | Yes | No: the tool would have to run it |
+| `{0}`, `{name}`, `{x}` captured from scope | Yes | No, as a macro can't see them to pass on |
+| Precision, `{:e}`, `{:p}`, `{:#?}`, `{:x?}`, `{:w$}` | Yes | No |
+| Fill, alignment, `+`, `#`, `0`, width, `x X b o ?` | Yes | Yes |
+
+Strings are copied at the call, so they needn't be static, but they count against
+`CONFIG_LOG_MAX_MESSAGE`. `u128`/`i128` have no tag. A string in `{:?}` is escaped by Python's idea of
+what's printable, which differs from Rust's only for characters outside ASCII. Otherwise, one program
+built both ways has to produce the same text (`tests/logging/roundtrip.rs`).
+
+**Measured size**, with `bazel test //tests/logging:image_checks --test_output=all`: 240 log calls of
+ordinary length, whose strings come to 12,584 bytes. Bytes of the ELF that get loaded, with padding at the
+ends of segments left out:
+
+| Board | No logging | String | Binary | Saved | Saved, in whole pages |
+|---|---|---|---|---|---|
+| `qemu_arm64` | 628,790 | 669,025 | 655,037 | 13,988 | 12,288 |
+| `qemu_cortex_m3` | 61,596 | 99,885 | 87,291 | 12,594 | 12,296 |
+| `qemu_riscv32` | 72,224 | 115,779 | 100,353 | 15,426 | 16,376 |
+| `qemu_riscv64` | 68,722 | 117,955 | 102,093 | 15,862 | 16,384 |
+| `qemu_x86_64` | 611,637 | 658,623 | 645,967 | 12,656 | 12,288 |
+
+So the win is the strings, or a little more, and about 13% of a small image. A third of what logging
+adds; the other two thirds are the code of 240 calls and of logging itself, which are there either way.
+The stream is smaller too: 15 bytes for a record in a frame of 39, against a line of over 70.
+
+**User mode** logs by `sys::LOG_WRITE`, or `hermes_user::ulog_info!`, under a module name of its choosing.
+A message is always text, since a module has no dictionary in the image. Everything goes through
+`check_buffer`, as for any system call, and the struct is copied. Text is copied, then control characters
+and anything that isn't UTF-8 become `?`, so it stays on its own line. Two things limit the damage a flood
+can do: a token bucket per domain (`CONFIG_LOG_USER_RATE`, `CONFIG_LOG_USER_BURST`), refilled by a
+new domain, and the queue's own drops. Filtered messages aren't charged. They all share the filter of a
+module named `user`. A loaded driver logs through `DriverApi`, with no limit, as it's trusted anyway.
+
+**Telemetry.** A statistic is one `AtomicU32`, so updating it is safe anywhere and costs one instruction.
+
+```rust
+hermes::stats_group!(NET, "net", { rx_packets: counter, queue_depth: gauge });
+
+hermes::stat_inc!(NET::rx_packets);       // read as net.rx_packets
+hermes::stat_set!(NET::queue_depth, 12);
+```
+
+The kernel adds its own, which cost a few instructions per interrupt and per context switch only when
+`CONFIG_TELEMETRY` is on.
+
+| Name | Is |
+|---|---|
+| `kernel.uptime_ms`, `kernel.context_switches` | As they say. Context switches need threads. |
+| `kernel.log_dropped`, `kernel.log_written`, `kernel.log_user_limited` | With `CONFIG_LOG` |
+| `heap.capacity`, `free_bytes`, `allocated_bytes`, `peak_allocated_bytes`, `allocations`, `largest_free` | `hermes::mem::stats`, with `CONFIG_HEAP` |
+| `irq.line<N>` | Interrupts on a line, once it's had any |
+| `thread.<N>.cpu_ticks` | Ticks used by the thread in slot N, charged at each switch away from it |
+
+**The service** is named `telemetry`, registered with `ipc::register_function` during boot, before any
+module can take its name, and runs on its caller's thread, so asking costs only the caller. It needs
+`CONFIG_USERSPACE`, like all of IPC. Kernel code has `telemetry::read` and `read_entries` regardless. The
+format's in `kcore::telemetry`, and the client's decoder with it, as `hermes_user::telemetry`. In short:
+
+```text
+request   1 (u8), cursor (u16)              a page, starting from 0, then the last reply's `next`
+          2 (u8), "group.name"              one entry
+reply     0x4854 (u16), version 1 (u8), op (u8), total (u16), next (u16, 0xffff at the end), count (u16)
+entry     kind (u8: 1 counter, 2 gauge), name length (u8), name, value (u64)
+```
+
+Pages hold whole entries, as many as fit, so a client with a small buffer asks more often, and one too
+small for any entry gets `TooBig`. It isn't a snapshot: entries are read as a page is built, and a line that
+wakes up between pages can make one appear twice. A reply can be framed for a host, like a log record:
+`write_frame_as(TELEMETRY_PREFIX, ...)`, and `tools/log_decode telemetry` reads it. `log_decode decode` and
+the test harness (`hermes_test(log_expect = ..., telemetry_expect = ...)`) handle both kinds in one stream.
+
+**Snapshots.** With `CONFIG_TELEMETRY_SNAPSHOT_PERIOD_MS` or `telemetry::set_snapshot_period`, a delayable
+work item logs every statistic at the info level, module `telemetry`. It uses a slot of
+`CONFIG_MAX_DELAYABLE_WORK` and the system work queue. `samples/telemetry` shows all of this.
+
 ## 8. Physical boards
 
 Hardware testing is optional, at L3 (§10). Because all board facts live in the registry, a
