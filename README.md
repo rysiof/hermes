@@ -15,14 +15,16 @@ the kernel into one image. Bazel is the only build system.
 It has threads with context switching, or none at all with `CONFIG_MULTITHREADING=n`;
 interrupts, including several sources sharing one line; three schedulers (priority bitmap,
 FIFO, EDF); semaphores and priority-inheriting mutexes; work queues with delayed work; dynamic
-memory; MMU and MPU drivers; user mode, with memory domains and system calls; and apps,
-services and drivers that can be loaded from memory while it runs. See
+memory; MMU and MPU drivers; user mode, with memory domains and system calls; apps, services
+and drivers that can be loaded from memory while it runs; and SD cards, flash and an optional
+FAT filesystem. See
 [docs/DESIGN.md](docs/DESIGN.md), and its §16 for what's built and what isn't.
 
 ## Getting started
 
 You need [Bazelisk](https://github.com/bazelbuild/bazelisk), a C compiler for host tools
-(`gcc` and `gcc-c++`), and the `qemu-system-*` packages. Bazel fetches Rust and Python
+(`gcc` and `gcc-c++`), the `qemu-system-*` packages, and `dosfstools` and `mtools` for the
+storage tests. Bazel fetches Rust and Python
 itself. Alternatively use the image from `ci/Containerfile`.
 
 ```sh
@@ -155,6 +157,34 @@ an image is well formed, not who built it. `samples/modules` shows all three kin
 bazel run //samples/modules:modules_qemu_arm64
 ```
 
+## Storage and files
+
+```sh
+# prj.conf: files are optional, and off by default
+CONFIG_FILE_SYSTEM=y
+```
+
+```rust
+use hermes::{fs, storage};
+
+let mut card = storage::sd_card().unwrap();
+fs::format(&mut card).unwrap();                // only for a blank card
+fs::mount("sd", card).unwrap();
+fs::write("/sd/LOG.TXT", b"hello").unwrap();   // 8.3 names only
+let data = fs::read("/sd/LOG.TXT").unwrap();
+```
+
+| | `sd_card()` | `cfi_flash()` | `sim_flash()`, `ram_disk()` |
+|---|---|---|---|
+| `qemu_arm64`, `qemu_riscv64`, `qemu_riscv32` | Yes | Yes | Yes |
+| `qemu_x86_64` | Yes | No | Yes |
+| `qemu_cortex_m3`, `native_sim` | No | No | Yes |
+
+Flash goes on a disk with `storage::flash_as_disk`, which is only suited to data that changes
+rarely. Other than these, Zephyr's flash and SD drivers are for SoCs Hermes has no port to, and eMMC
+and SPI NOR are tested only against models: see §7.10 and §16 of the design for exactly what's there,
+and what FAT does if the power goes.
+
 ## Configuration
 
 ```sh
@@ -178,6 +208,8 @@ misspelled `#[cfg(CONFIG_...)]`.
   purpose: wild pointers, bad stack pointers, privileged instructions, bad system call arguments.
 - **`tests/loader`**: modules of all kinds, and what happens when they crash, leak or are corrupt.
 - **`tests/memprot`**: on MMU boards, the kernel is held to its own rules too.
+- **`tests/storage`**: disks and files, on real controller models under QEMU. The host's `mkfs.fat`
+  prepares disks, and its `fsck.fat` and `mtools` judge what Hermes did to them.
 - **`ci/mutation_test.py`**: breaks each protection on purpose, and checks that a test notices.
 - **`tests/meta`**: deliberately broken images, which the harness must report as broken.
 

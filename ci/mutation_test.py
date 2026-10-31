@@ -72,7 +72,7 @@ MUTATIONS = [
  ("sd: high capacity cards addressed by byte","kernel/kcore/src/storage/sdmmc.rs","CardKind::SdStandard => sector * SECTOR_SIZE as u64,","CardKind::SdStandard | CardKind::SdHigh => sector * SECTOR_SIZE as u64,","//tests/storage:sd_fat32_qemu_riscv64"),
  ("sd: old cards addressed by sector","kernel/kcore/src/storage/sdmmc.rs","CardKind::SdStandard => sector * SECTOR_SIZE as u64,","CardKind::SdStandard => sector,","//tests/storage:sd_fat16_qemu_riscv64"),
  ("sdhci: long responses not shifted","drivers/src/storage/sdhci.rs","raw[0] << 8,\n                raw[1] << 8 | raw[0] >> 24,","raw[0],\n                raw[1],","//tests/storage:sd_fat32_qemu_x86_64"),
- ("pci: memory decoding left off","drivers/src/storage/pci.rs","write(self.config + COMMAND, command | u32::from(COMMAND_MEMORY));","let _ = command;","//tests/storage:sd_fat16_qemu_x86_64"),
+ ("pci: memory decoding left off","drivers/src/storage/pci.rs","write(self.config + COMMAND, command | u32::from(COMMAND_MEMORY));","let _ = command;","//tests/storage:sd_fat16_qemu_riscv64"),
  ("cfi: no return to read mode","drivers/src/storage/cfi_flash.rs","                write_word(offset, READ_ARRAY);\n                return result;","                return result;","//tests/storage:pflash_qemu_riscv64"),
  ("cfi: erase never confirmed","drivers/src/storage/cfi_flash.rs","            write_word(at, CONFIRM);\n","","//tests/storage:pflash_qemu_arm64"),
  ("flash disk: no erase before rewrite","kernel/kcore/src/storage/flash_disk.rs","        self.flash.erase(offset, self.erase_size)?;\n","","//tests/storage:storage_native_sim"),

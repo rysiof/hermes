@@ -1,7 +1,7 @@
 # Hermes RTOS: Design
 
 Status: implemented through Phase 6 of §12, plus shared interrupts, dynamic memory, memory
-protection, user mode and loadable modules (§7.6 to §7.9), on QEMU and the simulator. §16
+protection, user mode, loadable modules and storage (§7.6 to §7.10), on QEMU and the simulator. §16
 records what's built, where the code differs from this document, and what's left. Upstream facts marked
 *(verified)* were checked against upstream sources on 2026-10-30.
 
@@ -41,7 +41,7 @@ Five decisions shape everything else:
 
 ### Non-goals for v1
 
-SMP, FPU context, separate address spaces, and networking or storage stacks. The design leaves
+SMP, FPU context, separate address spaces, and networking. The design leaves
 room for SMP and FPU (§14), but v1 pays no cost for them.
 
 ## 2. Requirements mapped to design
@@ -750,6 +750,49 @@ returned, because the code is still needed.
 memory is extended to a good block boundary inside its own allocation. Modules that still don't fit are
 refused with a `Domain` error, rather than getting less protection.
 
+### 7.10 Storage and files
+
+Protocols live in `kcore::storage`, with no hardware in them, over small traits: `BlockDevice` for
+disks, `Flash` for flash, `SdHost` for an SD host controller and `SpiBus` for an SPI transaction.
+`drivers/src/storage` holds what talks to real registers. A device is opened when asked for, so
+storage costs nothing unless it's used.
+
+```rust
+let mut card = hermes::storage::sd_card()?;     // SD or eMMC, identified on the way
+hermes::fs::format(&mut card)?;                 // FAT, of the kind its size calls for
+hermes::fs::mount("sd", card)?;
+hermes::fs::write("/sd/LOG.TXT", b"hello")?;
+let module = hermes::loader::load(&hermes::fs::read("/sd/APP.ELF")?)?;
+```
+
+**Files are optional**: `CONFIG_FILE_SYSTEM`, off by default. `kcore::fs::fat` is FAT12/16/32 in safe
+code, treating what it reads as untrusted, with one lock over all volumes in the kernel's `fs`.
+
+| Zephyr has | Hermes has | Tested against |
+|---|---|---|
+| `drivers/sdhc/sdhc_standard_core.c` | `drivers/src/storage/sdhci.rs`, by programmed I/O and polling, on PCI | QEMU's `sdhci-pci`, on four boards |
+| `subsys/sd/sd.c` | `kcore::storage::sdmmc`, standard and high capacity, one block per command | QEMU's `sd-card`, 64 MiB and 4 GiB, plus a model |
+| `subsys/sd/mmc.c` | The same module, eMMC identification and extended CSD | **A model only.** QEMU refuses `-device emmc`. |
+| `drivers/flash/flash_intel_pflash_cfi01.c` | `drivers/src/storage/cfi_flash.rs`, a word at a time | QEMU's `cfi.pflash01`, on three boards |
+| `drivers/flash/spi_nor.c`, `jesd216.c` | `kcore::storage::spi_nor`, with SFDP for the size | **A model only.** No board here has an SPI controller driver or a usable chip. |
+| `drivers/flash/flash_simulator.c` | `kcore::storage::sim::SimFlash`, enforcing flash's rules | Every board |
+| `drivers/disk/ramdisk.c`, `flashdisk.c` | `RamDisk`, and `FlashDisk` with an LRU of erase blocks | Every board, and QEMU's flash |
+| `subsys/fs/fat_fs.c` | `kcore::fs::fat`, 8.3 names only | A model, corruption, and the host's `mkfs.fat`, `fsck.fat` and `mtools` |
+
+**Other systems judge the result.** Tests with a `disk` get a real image: `mkfs.fat` and `mcopy` can
+prepare it, and `fsck.fat` and `mtype` check it after the image has finished. An image Hermes
+formatted or wrote to has to satisfy them, or the test fails. That's how a stale FAT32 free count
+was found.
+
+**What "all of Zephyr's devices" comes to.** At the time of writing Zephyr's mainline has 113 source
+files under `drivers/flash` and 24 under `drivers/sdhc`. Most are controllers built into particular
+SoCs: STM32, nRF, ESP32, NXP, Microchip, Renesas, Infineon, Silicon Labs, TI and so on. Hermes has no
+port to those SoCs, so such a driver could neither be linked into an image nor run, and writing one
+untested from a datasheet would be worse than not having it. Each becomes reasonable alongside a port
+to its SoC. The table above is everything that isn't tied to one. Not built, though not tied to a SoC:
+NAND and its FTL (`ftl_dhara`), SD over SPI (`sdhc_spi`), SDIO, NVMe, virtio-blk, LittleFS, long file
+names, and DMA or interrupt-driven transfers.
+
 ## 8. Physical boards
 
 Hardware testing is optional, at L3 (§10). Because all board facts live in the registry, a
@@ -986,7 +1029,7 @@ contract early, and x86_64 has the most complicated boot.
 
 ## 16. Implementation status
 
-The test suite is 162 targets, and passes from a clean clone in the `ci/Containerfile`
+The test suite is 187 targets, and passes from a clean clone in the `ci/Containerfile`
 image. The GitHub Actions workflow itself has not yet run on GitHub, since the repository
 has no remote. Nothing has run on physical hardware.
 
@@ -1004,6 +1047,7 @@ has no remote. Nothing has run on physical hardware.
 | Dynamic memory (§7.7) | Done |
 | Memory protection and user mode (§7.8) | Done |
 | Loadable modules (§7.9) | Done |
+| Storage and files (§7.10) | Done for what isn't tied to a SoC; see there |
 
 ### Where the code differs from this document
 
@@ -1033,7 +1077,7 @@ has no remote. Nothing has run on physical hardware.
 - **A clean container found what a developer machine hid**: a missing `libstdc++`.
 
 Beyond those targets, `ci/config_matrix.sh` runs them with features turned off, and
-`ci/mutation_test.py` breaks each of 53 protections and checks that a test fails.
+`ci/mutation_test.py` breaks each of 67 protections and behaviours and checks that a test fails.
 
 ### What the new features found
 
@@ -1045,6 +1089,23 @@ Beyond those targets, `ci/config_matrix.sh` runs them with features turned off, 
   an `svc` with a bad stack left pending, to run after the fault that should have ended it.
 - **A section nobody named broke x86_64** when the heap arrived: the GOT from precompiled `core` was an
   orphan, placed after the stacks, right at the start of the heap.
+
+### Limits of storage and files
+
+- **FAT doesn't survive losing power during a write.** Files can end up with the wrong size, and
+  clusters can be lost. `sync` narrows the window, and nothing closes it.
+- **Flash as a disk wears out, and can lose a block.** `FlashDisk` keeps blocks in fixed places, with
+  no wear levelling, and a power cut between erase and rewrite loses that whole block. It suits data
+  that changes rarely. Zephyr would use LittleFS here, which Hermes doesn't have.
+- **eMMC and SPI NOR have never met a real or emulated device**, only models written from the standards
+  by the same hand as the code. Expect them to need work on first contact with hardware.
+- **Everything polls.** Transfers keep the CPU busy, with no DMA and no interrupts, one block per
+  command. Fine for a thread that can wait, but a low-priority one will hold up nothing else only because
+  it's preemptible.
+- **Files are for kernel code.** User mode and modules have no system call for them.
+- **One lock covers all volumes**, across disk time, so a slow card holds up the fastest disk.
+- **Disks must have 512-byte sectors.** Names are 8.3, and long names from elsewhere can only be
+  reached by their short form. There are no real timestamps, as there's no clock to give them.
 
 ### Limits of user mode and the loader
 
@@ -1085,7 +1146,7 @@ Beyond those targets, `ci/config_matrix.sh` runs them with features turned off, 
   are initialized directly during boot.
 - Autostarting threads.
 - Signatures, or any other check of who built a module.
-- Loading a module from anything but memory: there's no filesystem or network to find it on.
+- Loading a module from a network. From a file works, by reading it to memory first.
 
 **Ports and drivers:**
 - x86_64: the IOAPIC driver, so no external device interrupts there, and with them no shared
