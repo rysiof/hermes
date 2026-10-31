@@ -135,9 +135,12 @@ global_asm!(
     cps #MODE_SVC
     mov r1, sp
     cps #MODE_ABT
-    eor r0, r0, r1
-    movs r0, r0, lsr #12
-    bne 1f
+    // Anywhere near it, as `srs` and `push` fault with the stack pointer not yet moved, and with
+    // nothing that can be near a stack but the stack: a guard page keeps mappings apart.
+    rsb r0, r0, r1
+    add r0, r0, #4096
+    cmp r0, #8192
+    bhs 1f
     mov r1, lr
     ldr r0, =CAUSE_DATA_ABORT
     b __fatal

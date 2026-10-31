@@ -33,6 +33,8 @@ struct Shared {
     done: AtomicUsize,
     queue: AtomicUsize,
     event: AtomicUsize,
+    /// A mapping that started out writable, and was made read-only.
+    protected: AtomicUsize,
 }
 
 static SHARED: UserData<Shared> = UserData::new(Shared {
@@ -44,6 +46,7 @@ static SHARED: UserData<Shared> = UserData::new(Shared {
     done: AtomicUsize::new(0),
     queue: AtomicUsize::new(0),
     event: AtomicUsize::new(0),
+    protected: AtomicUsize::new(0),
 });
 
 static READY: Semaphore = Semaphore::new(0, 1);
@@ -167,6 +170,21 @@ fn user_makes_kernel_copy_what_is_not_its_own() {
     assert_eq!(user::write(line), Err(Error::BadAddress));
 }
 
+fn user_has_kernel_write_where_it_no_longer_may() {
+    // SAFETY: not written: the kernel looks at it first, and says no, rather than faulting itself.
+    let buffer = unsafe { core::slice::from_raw_parts_mut(SHARED.protected.load(SeqCst) as *mut u8, 32) };
+    assert_eq!(user::msgq_get(SHARED.queue.load(SeqCst), buffer, 0), Err(Error::BadAddress));
+}
+
+/// Reads a page that's away, and stays around to be killed.
+fn user_faults_and_stays() {
+    // SAFETY: the domain's own mapping.
+    let _ = unsafe { memory().read_volatile() };
+    loop {
+        user::yield_now();
+    }
+}
+
 fn user_runs_data() {
     // SAFETY: not at all: its own memory, which isn't executable.
     let jump: fn() = unsafe { core::mem::transmute(memory()) };
@@ -181,7 +199,18 @@ hermes::user_thread!(WRITES_RO, stack = 4096, domain = &A, priority = 10, user_w
 hermes::user_thread!(READS_KERNEL, stack = 4096, domain = &A, priority = 10, user_reads_kernels);
 hermes::user_thread!(READS_OTHER, stack = 4096, domain = &A, priority = 10, user_reads_other_domains);
 hermes::user_thread!(COPIES, stack = 4096, domain = &A, priority = 10, user_makes_kernel_copy_what_is_not_its_own);
+hermes::user_thread!(WRITE_PROTECTED, stack = 4096, domain = &A, priority = 10, user_has_kernel_write_where_it_no_longer_may);
+hermes::user_thread!(STAYS, stack = 4096, domain = &A, priority = 10, user_faults_and_stays);
 hermes::user_thread!(RUNS_DATA, stack = 4096, domain = &A, priority = 10, user_runs_data);
+
+static KILL_RETURNED: AtomicBool = AtomicBool::new(false);
+
+fn kills_stays() {
+    STAYS.kill();
+    KILL_RETURNED.store(true, SeqCst);
+}
+
+hermes::thread!(KILLER, stack = 16384, priority = 5, kills_stays);
 
 fn setup() {
     static DONE_ALREADY: AtomicBool = AtomicBool::new(false);
@@ -199,6 +228,10 @@ fn setup() {
     SHARED.kernel.store(kernel as usize, SeqCst);
     let other = mm::map_anon_for(B.id(), PAGE, flags).unwrap();
     SHARED.other.store(other as usize, SeqCst);
+    let protected = mm::map_anon_for(A.id(), PAGE, flags).unwrap();
+    // SAFETY: nothing's using it yet.
+    unsafe { mm::protect(protected, PAGE, MapFlags::USER) }.unwrap();
+    SHARED.protected.store(protected as usize, SeqCst);
     SHARED.ready.store(A.grant_semaphore(&READY).unwrap(), SeqCst);
     SHARED.done.store(A.grant_semaphore(&DONE).unwrap(), SeqCst);
     SHARED.queue.store(A.grant_msgq(&QUEUE).unwrap(), SeqCst);
@@ -277,6 +310,35 @@ hermes::ktest! {
         COPIES.start();
         COPIES.join();
         assert_eq!(COPIES.end(), Some(ThreadEnd::Exited(0)));
+    }
+
+    fn what_system_calls_allow_follows_a_change_of_protection() {
+        setup();
+        WRITE_PROTECTED.start();
+        WRITE_PROTECTED.join();
+        assert_eq!(WRITE_PROTECTED.end(), Some(ThreadEnd::Exited(0)));
+    }
+
+    fn a_thread_with_a_page_on_its_way_is_killed_only_once_it_has_arrived() {
+        setup();
+        let memory = SHARED.memory.load(SeqCst) as *mut u8;
+        page_out(memory, PAGES * PAGE).unwrap();
+        // It has to have something there to read from the store.
+        // SAFETY: the kernel can't reach this directly, but the store's read is what's being held.
+        HOLD_READS.store(true, SeqCst);
+        STAYS.start();
+        ARRIVED.take(Timeout::Forever).unwrap();
+        KILLER.start();
+        // The killer has run, being the more urgent, and is waiting, and nothing ends while that's so.
+        hermes::thread::sleep(20);
+        assert!(!KILL_RETURNED.load(SeqCst), "it would have left a page on its way for ever");
+        assert_eq!(STAYS.end(), None);
+        HOLD_READS.store(false, SeqCst);
+        LEAVE.give();
+        KILLER.join();
+        assert_eq!(STAYS.end(), Some(ThreadEnd::Killed));
+        // Everything's as it should be, and that page is an ordinary one again.
+        page_out(memory, PAGES * PAGE).unwrap();
     }
 
     fn a_domain_with_mappings_stays_until_they_go() {

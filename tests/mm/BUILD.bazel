@@ -53,6 +53,16 @@ hermes_test(
     expect_problem = "failed: breaks_the_rule",
 )
 
+# With demand paging, a kernel fault saves itself on the stack, unless what's overflowed is that.
+hermes_test(
+    name = "guard_stack_paging",
+    srcs = ["guard_stack.rs"],
+    boards = MMU_BOARDS,
+    conf = "refuse.conf",
+    expect_output = "fatal CPU exception",
+    expect_problem = "failed: breaks_the_rule",
+)
+
 [hermes_test(
     name = name,
     srcs = [name + ".rs"],

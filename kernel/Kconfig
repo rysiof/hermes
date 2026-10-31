@@ -217,6 +217,7 @@ config DOMAIN_MAX_OBJECTS
 
 config USER_KERNEL_STACK_SIZE
 	int "Size of each user thread's kernel stack, in bytes"
+	default 16384 if DEMAND_PAGING
 	default 8192 if ARM64_HARD_FLOAT
 	default 4096
 	help

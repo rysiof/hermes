@@ -395,6 +395,22 @@ hermes::ktest! {
         assert_eq!(mm::free_frames(), FRAMES);
     }
 
+    fn counts_are_kept_for_each_thread_too() {
+        #[cfg(CONFIG_DEMAND_PAGING_THREAD_STATS)]
+        {
+            let me = hermes::thread::current().index();
+            let memory = map(4);
+            let before = paging::thread_stats(me);
+            fill(memory, 4, 71);
+            let after = paging::thread_stats(me);
+            assert_eq!(after.faults - before.faults, 4);
+            assert_eq!(after.zero_fills - before.zero_fills, 4);
+            page_out(memory, 4 * PAGE).unwrap();
+            assert_eq!(paging::thread_stats(me).dirty_evictions - after.dirty_evictions, 4);
+            unmap(memory, 4);
+        }
+    }
+
     fn page_tables_are_not_in_anything_that_gets_evicted() {
         let memory = map(PAGES);
         fill(memory, PAGES, 61);
