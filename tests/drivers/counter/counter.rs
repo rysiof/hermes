@@ -296,6 +296,34 @@ hermes::ktest! {
     }
 }
 
+// A handler held off finds the hardware already well into its next period, and a count read meanwhile
+// has to take that into account. Time doesn't move on the simulator with interrupts masked.
+#[cfg(not(CONFIG_ARCH_SIM))]
+hermes::ktest! {
+    fn a_count_held_up_by_masked_interrupts_goes_on_counting() {
+        use hermes::{Arch, Cpu};
+        each_counter(|c, label| {
+            c.start().unwrap();
+            let ticks = c.frequency() / 100;
+            let before = c.read();
+            c.set_alarm(ticks, on_alarm, JUST_COUNT).unwrap();
+            let key = Cpu::irq_lock();
+            let target = before + ticks * 3 / 2;
+            let mut last = before;
+            let mut reads = 0;
+            while last < target && reads < 20_000_000 {
+                let now = c.read();
+                assert!(now >= last, "{}: {} after {}", label, now, last);
+                last = now;
+                reads += 1;
+            }
+            Cpu::irq_unlock(key);
+            assert!(last >= target, "{}: stuck at {}, on the way to {}", label, last, target);
+            assert!(wait_until(|| ALARMS.load(SeqCst) != 0), "{}", label);
+        });
+    }
+}
+
 // The hardware on boards with more than one.
 #[cfg(any(CONFIG_COUNTER_CMSDK_TIMER, CONFIG_COUNTER_HPET))]
 hermes::ktest! {

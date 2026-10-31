@@ -333,8 +333,14 @@ hermes::ktest! {
     }
 
     fn every_device_is_there_once() {
-        // The twelve here, the console and the domain.
-        assert_eq!(device::all().count(), 14);
+        // The twelve here, the console and the domain, and whichever clocks and such the board has.
+        let boards_own = |d: &&Device| {
+            d.api::<&'static dyn hermes::rtc::Rtc>().is_some()
+                || d.api::<&'static dyn hermes::counter::Counter>().is_some()
+                || d.api::<&'static dyn hermes::watchdog::Watchdog>().is_some()
+                || d.api::<&'static dyn hermes::hwinfo::HwInfo>().is_some()
+        };
+        assert_eq!(device::all().filter(|d| !boards_own(d)).count(), 14);
         assert!(device::all().all(|d| !d.path().is_empty()));
     }
 

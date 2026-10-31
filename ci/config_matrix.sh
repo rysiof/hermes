@@ -32,6 +32,15 @@ check USERSPACE=n //tests/device:device //tests/pm:device //tests/pm:domain //te
 check SCHED_FIFO=y //tests/pm:device //tests/pm:system
 check SCHED_EDF=y //tests/user/... //tests/loader/... //tests/kernel/irq_shared/... //tests/kernel/sync_primitives:sync_primitives //tests/user_sync/...
 
+# Clocks, counters and watchdogs, each with what they might be without, and without them at all.
+check RTC=n,COUNTER=n,WATCHDOG=n,HWINFO=n //tests/smoke/... //tests/kernel/threads/... //tests/device:device //tests/pm:reboot //tests/storage:storage
+check RTC=n //tests/drivers/rtc:no_clock //tests/drivers/rtc:fat_no_clock
+check MULTITHREADING=n //tests/drivers/rtc:rtc_single //tests/drivers/counter:counter_single //tests/drivers/watchdog:bite_single //tests/drivers/watchdog:callback_single
+check HEAP=n //tests/drivers/rtc:rtc //tests/drivers/counter:counter //tests/drivers/watchdog:bite //tests/drivers/watchdog:bite_esb //tests/drivers/hwinfo:hwinfo
+check MULTITHREADING=n,HEAP=n //tests/drivers/counter:counter_single //tests/drivers/hwinfo:reset_cause
+check PM=n //tests/drivers/rtc:rtc //tests/drivers/counter:counter //tests/drivers/watchdog:bite
+check USERSPACE=n,LOADER=n //tests/drivers/counter:counter //tests/drivers/watchdog:callback
+
 # Logging and telemetry are off by default, so these are what's turned on. Everything must carry on
 # as before, with the log thread running alongside, and in both ways of logging. Tests of what they
 # do are in their own suites, with their own settings, so these don't tell those apart from the rest.

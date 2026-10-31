@@ -227,6 +227,21 @@ fn sleep_ms(ms: u64) {
     time::sleep_until(time::now() + time::millis_to_ticks(ms));
 }
 
+// Virtual time only moves by jumping to the next event when there's nothing to do, so this is where
+// a jump that went straight past a device's event would show.
+#[cfg(CONFIG_RTC_SIM)]
+hermes::ktest! {
+    fn idling_stops_at_an_alarm_rather_than_going_past_it() {
+        fresh_alarm();
+        clock().set_time(&ANY_TIME).unwrap();
+        let at = in_seconds(&ANY_TIME, 1);
+        clock().set_alarm(&at, on_alarm, 0).unwrap();
+        sleep_ms(1_000_000);
+        assert_eq!(ALARMS.load(SeqCst), 1);
+        assert!(u64::from(ALARM_SAW.load(SeqCst)) <= at.to_unix().unwrap() + 1);
+    }
+}
+
 // What only some hardware has to say no to.
 #[cfg(CONFIG_RTC_PL031)]
 hermes::ktest! {

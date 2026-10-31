@@ -2,9 +2,10 @@
 //! the runner counts, is the witness that nothing here faked it: the runner would fail this test if
 //! there were one reset too few or too many.
 //!
-//! On the QEMU boards the last thing done on the way there is to mask interrupts and spin, which is
-//! what a hung machine does, and what a watchdog is for. Nothing in software can get out of that. On
-//! the simulator, time moves only with kernel activity, so there it sleeps instead.
+//! It goes off twice. The first is timed, by running code that sees how long it took. On the QEMU
+//! boards the second follows masking interrupts and spinning, which is what a hung machine does, and
+//! what a watchdog is for. Nothing in software can get out of that. On the simulator, time moves only
+//! with kernel activity, so there it sleeps instead.
 #![no_std]
 #![no_main]
 
@@ -25,7 +26,7 @@ const LABEL: &str = "watchdog0";
 const TIMEOUT_MS: u64 = 3000;
 const FEED_EVERY_MS: u64 = 100;
 const WINDOW: Window = Window::up_to(TIMEOUT_MS as u32);
-const CASES: usize = 10;
+const CASES: usize = 11;
 
 const STAGE_OFFSET: usize = 16;
 const PROGRESS_OFFSET: usize = 20;
@@ -64,8 +65,9 @@ fn wait_ms(ms: u64) {
 fn entry() {
     match (boot::reason(), stage()) {
         (BootReason::PowerOn, 0) => first_boot(),
-        (BootReason::Unexplained, 1) => after_the_bite(),
-        (BootReason::SoftwareWarm, 2) => after_asking_for_a_reset(),
+        (BootReason::Unexplained, 1) => after_the_timed_bite(),
+        (BootReason::Unexplained, 2) => after_the_hung_machine_bite(),
+        (BootReason::SoftwareWarm, 3) => after_asking_for_a_reset(),
         (reason, stage) => panic!("unexpected boot: {:?} at stage {}", reason, stage),
     }
 }
@@ -116,19 +118,25 @@ fn first_boot() {
         wait_ms(TIMEOUT_MS * 3 / 2);
         assert_eq!(device().feed(channel), Err(WatchdogError::NotRunning));
     });
+    start_it();
+    set_stage(1);
+    let start = time::uptime_millis();
+    // Going off as soon as it isn't fed gets found out by this not being written. It's only written
+    // well before the bite is due: a reset in the middle of a write would leave retained RAM damaged.
+    wait_ms(TIMEOUT_MS / 3);
+    set_progress(time::uptime_millis() - start);
+    // The kernel's clock can run slow on a busy machine, but it can't run fast, so if it gets this far
+    // the watchdog really is late.
+    while time::uptime_millis() - start < TIMEOUT_MS * 3 / 2 {
+        core::hint::spin_loop();
+    }
+    panic!("not fed for {} ms, and it hasn't gone off", TIMEOUT_MS * 3 / 2);
+}
+
+fn start_it() {
     let channel = device().install_timeout(WINDOW, Action::Reset).unwrap();
     device().setup().unwrap();
     device().feed(channel).unwrap();
-    set_stage(1);
-    let start = time::uptime_millis();
-    // Short of the timeout, so that a watchdog which went off as soon as it wasn't fed can be told
-    // from one that took its time: reaching this far gets written down.
-    while time::uptime_millis() - start < TIMEOUT_MS / 2 {
-        set_progress(time::uptime_millis() - start);
-        wait_ms(50);
-    }
-    set_progress(time::uptime_millis() - start);
-    hang();
 }
 
 #[cfg(not(CONFIG_ARCH_SIM))]
@@ -159,7 +167,18 @@ fn sleep_ms(ms: u64) {
     time::sleep_until(time::now() + time::millis_to_ticks(ms));
 }
 
-fn after_the_bite() {
+fn assert_the_watchdog_is_blamed() {
+    // The CMSDK's status doesn't survive its own reset, so there it's only "nobody asked".
+    if cfg!(CONFIG_WATCHDOG_CMSDK) {
+        assert!(!device().caused_reset());
+        assert_eq!(hwinfo::reset_cause(), ResetCause::Unknown);
+    } else {
+        assert!(device().caused_reset());
+        assert_eq!(hwinfo::reset_cause(), ResetCause::Watchdog);
+    }
+}
+
+fn after_the_timed_bite() {
     test::resume();
     test::case("the_reset_was_nobody_asking", || {
         assert_eq!(boot::kind(), BootKind::Warm);
@@ -167,24 +186,25 @@ fn after_the_bite() {
         assert_eq!(boot::warm_boots(), 1);
     });
     test::case("it_took_its_time", || {
-        let reached = u64::from(progress());
-        assert!(reached >= TIMEOUT_MS / 2, "only got to {} ms", reached);
+        assert!(u64::from(progress()) >= TIMEOUT_MS / 3, "it went off too soon");
     });
-    test::case("the_hardware_knows_it_was_the_watchdog", || {
-        // The CMSDK's status doesn't survive its own reset, so there it's only "nobody asked".
-        if cfg!(CONFIG_WATCHDOG_CMSDK) {
-            assert!(!device().caused_reset());
-            assert_eq!(hwinfo::reset_cause(), ResetCause::Unknown);
-        } else {
-            assert!(device().caused_reset());
-            assert_eq!(hwinfo::reset_cause(), ResetCause::Watchdog);
-        }
-    });
+    test::case("the_hardware_knows_it_was_the_watchdog", assert_the_watchdog_is_blamed);
     test::case("it_doesnt_start_again_by_itself", || {
         assert_eq!(device().feed(0), Err(WatchdogError::NotRunning));
         wait_ms(TIMEOUT_MS * 3 / 2);
     });
+    start_it();
     set_stage(2);
+    hang();
+}
+
+fn after_the_hung_machine_bite() {
+    test::resume();
+    test::case("a_hung_machine_comes_back", || {
+        assert_eq!(boot::warm_boots(), 2);
+        assert_the_watchdog_is_blamed();
+    });
+    set_stage(3);
     boot::sys_reboot(ResetKind::Warm);
 }
 

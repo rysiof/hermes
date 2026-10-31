@@ -52,12 +52,14 @@ impl DownTimer for CmsdkTimer {
     }
 
     fn elapsed(&self, load: u64) -> u64 {
-        let so_far = (load - 1).saturating_sub(u64::from(self.registers.read(VALUE)));
-        if self.registers.read(INT_STATUS) & INT_PENDING != 0 {
-            load + so_far
-        } else {
-            so_far
+        // The count is only known to belong to this period if it hasn't ended afterwards. If it has,
+        // that count might be from either side of the end, so it takes another.
+        let so_far = |value: u32| (load - 1).saturating_sub(u64::from(value));
+        let value = self.registers.read(VALUE);
+        if self.registers.read(INT_STATUS) & INT_PENDING == 0 {
+            return so_far(value);
         }
+        load + so_far(self.registers.read(VALUE))
     }
 
     fn period_ended(&self, _load: u64) -> bool {

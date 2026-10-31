@@ -1,9 +1,9 @@
 load("//build:defs.bzl", "hermes_test")
 
-# Each of these has a real reset in it, by the machine's own hardware or by the simulator's, and
-# feeds it for seconds of real time first. Two resets: the watchdog's, and one to see it isn't
-# blamed for that one too.
-_RESETS = 2
+# Each of these has real resets in it, by the machine's own hardware or by the simulator's, and
+# feeds it for seconds of real time first. Three resets: the watchdog's twice, once timed and once with
+# the machine hung, and one to see it isn't blamed for that one too.
+_RESETS = 3
 
 # `qemu_x86_64` has the TCO timer in its chipset, `qemu_cortex_m3` a CMSDK watchdog on the machine, and
 # the simulator its own.

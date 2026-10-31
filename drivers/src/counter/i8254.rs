@@ -71,13 +71,13 @@ impl DownTimer for I8254 {
     }
 
     fn elapsed(&self, load: u64) -> u64 {
-        let ended = self.output();
+        // The count is only known to belong to this period if it's still going afterwards. If not,
+        // that count might be from either side of the end, so it takes another.
         let count = self.count();
-        if ended {
-            load + (WRAP - count) % WRAP
-        } else {
-            load.saturating_sub(count)
+        if !self.output() {
+            return load.saturating_sub(count);
         }
+        load + (WRAP - self.count()) % WRAP
     }
 
     fn period_ended(&self, _load: u64) -> bool {
