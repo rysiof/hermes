@@ -79,12 +79,26 @@ MMU_BOARDS = ["qemu_arm64", "qemu_x86_64"]
 _SD_ARGS = ["-device", "sdhci-pci", "-device", "sd-card,drive=disk0", "-drive", "if=none,id=disk0,format=raw,file={file}"]
 _PFLASH_ARGS = ["-drive", "if=pflash,unit=1,format=raw,file={file}"]
 
+# QEMU's MMIO transport is the legacy interface unless told otherwise, and only modern is handled.
+VIRTIO_MMIO_ARGS = ["-global", "virtio-mmio.force-legacy=false"]
+_VIRTIO_DRIVE = ["-drive", "if=none,id=disk0,format=raw,file={file}"]
+_VIRTIO_BLK_MMIO = VIRTIO_MMIO_ARGS + ["-device", "virtio-blk-device,drive=disk0"] + _VIRTIO_DRIVE
+_VIRTIO_BLK_PCI = ["-device", "virtio-blk-pci,drive=disk0"] + _VIRTIO_DRIVE
+_VIRTIO_MMIO_BOARDS = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64"]
+
 # How each board attaches each kind of storage to QEMU, for tests with a `disk`. Boards left out
 # have nothing to attach it to. There's no eMMC here: QEMU only offers it built into a few machines'
 # SoCs, and refuses `-device emmc`, so eMMC is only tested against the model in kcore.
 DISK_ARGS = {
     "sd": {b: _SD_ARGS for b in ["qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_x86_64"]},
     "pflash": {b: _PFLASH_ARGS for b in ["qemu_arm64", "qemu_riscv32", "qemu_riscv64"]},
+    # What's natural for the board: q35 has no MMIO transport.
+    "virtio": dict({b: _VIRTIO_BLK_MMIO for b in _VIRTIO_MMIO_BOARDS}, qemu_x86_64 = _VIRTIO_BLK_PCI),
+    "virtio_pci": {b: _VIRTIO_BLK_PCI for b in _VIRTIO_MMIO_BOARDS + ["qemu_x86_64"]},
+    "virtio_read_only": {
+        "qemu_riscv64": VIRTIO_MMIO_ARGS + ["-device", "virtio-blk-device,drive=disk0", "-drive", "if=none,id=disk0,format=raw,readonly=on,file={file}"],
+        "qemu_x86_64": ["-device", "virtio-blk-pci,drive=disk0", "-drive", "if=none,id=disk0,format=raw,readonly=on,file={file}"],
+    },
 }
 
 # QEMU insists a flash image is exactly the size of the machine's flash bank.

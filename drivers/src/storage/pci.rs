@@ -14,6 +14,14 @@ const BAR0: usize = 0x10;
 const COMMAND_IO: u16 = 1 << 0;
 const COMMAND_MEMORY: u16 = 1 << 1;
 const BAR_64_BIT: u32 = 0b100;
+#[cfg(CONFIG_VIRTIO_PCI)]
+const COMMAND_BUS_MASTER: u16 = 1 << 2;
+#[cfg(CONFIG_VIRTIO_PCI)]
+const BAR_IO: u32 = 0b1;
+#[cfg(CONFIG_VIRTIO_PCI)]
+const BAR_ADDRESS_MASK: u32 = !0xf;
+#[cfg(CONFIG_VIRTIO_PCI)]
+const SUBSYSTEM_ID: usize = 0x2c;
 
 /// A device on bus 0.
 #[derive(Clone, Copy)]
@@ -45,6 +53,74 @@ pub fn find(vendor: u16, device: u16) -> Option<Device> {
 pub fn at(slot: usize, function: usize, vendor: u16, device: u16) -> Option<Device> {
     let config = ECAM + slot * SLOT_SPACE + function * FUNCTION_SPACE;
     (read(config + ID) == u32::from(device) << 16 | u32::from(vendor)).then_some(Device { config })
+}
+
+/// Every device on bus 0 at function 0, in slot order.
+#[cfg(CONFIG_VIRTIO_PCI)]
+pub fn devices() -> impl Iterator<Item = (usize, Device)> {
+    (0..SLOTS).filter_map(|slot| {
+        let device = Device {
+            config: ECAM + slot * SLOT_SPACE,
+        };
+        (read(device.config + ID) as u16 != u16::MAX).then_some((slot, device))
+    })
+}
+
+#[cfg(CONFIG_VIRTIO_PCI)]
+impl Device {
+    /// The vendor, and the device.
+    pub fn id(&self) -> (u16, u16) {
+        let id = read(self.config + ID);
+        (id as u16, (id >> 16) as u16)
+    }
+
+    /// The device part of the subsystem ID.
+    pub fn subsystem_device(&self) -> u16 {
+        (read(self.config + SUBSYSTEM_ID) >> 16) as u16
+    }
+
+    pub fn read8(&self, offset: usize) -> u8 {
+        (read(self.config + (offset & !3)) >> (8 * (offset & 3))) as u8
+    }
+
+    pub fn read32(&self, offset: usize) -> u32 {
+        read(self.config + offset)
+    }
+
+    /// Places a memory region at `address`, and lets the device answer there and reach memory
+    /// itself. Returns the region's size. `None` means there's no such region, or it's for I/O
+    /// ports, and the device is left with its memory decoding off.
+    pub fn map_bar(&self, index: u8, address: usize) -> Option<u64> {
+        let bar = self.config + BAR0 + 4 * usize::from(index);
+        let command = read(self.config + COMMAND);
+        write(self.config + COMMAND, command & !u32::from(COMMAND_MEMORY));
+        let original = read(bar);
+        if original & BAR_IO != 0 {
+            return None;
+        }
+        // A region's size shows in which address bits it lets be written.
+        write(bar, u32::MAX);
+        let low = read(bar) & BAR_ADDRESS_MASK;
+        let size = if original & BAR_64_BIT != 0 {
+            write(bar + 4, u32::MAX);
+            let high = read(bar + 4);
+            !(u64::from(high) << 32 | u64::from(low)) + 1
+        } else {
+            u64::from(!low) + 1
+        };
+        if low == 0 && original & BAR_64_BIT == 0 {
+            return None;
+        }
+        write(bar, address as u32);
+        if original & BAR_64_BIT != 0 {
+            write(bar + 4, 0);
+        }
+        write(
+            self.config + COMMAND,
+            command | u32::from(COMMAND_MEMORY) | u32::from(COMMAND_BUS_MASTER),
+        );
+        Some(size)
+    }
 }
 
 impl Device {

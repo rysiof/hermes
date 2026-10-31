@@ -251,7 +251,8 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
     arrive. `expect_problem` and `expect_output` are for testing the harness itself: the
     run passes only if the image fails in the way described.
 
-    `disk` attaches a disk image of `disk_size` as an "sd" or "pflash". Tools from the
+
+    `disk` attaches a disk image of `disk_size` as a kind in `DISK_ARGS`. Tools from the
     host prepare and check it, so that other systems' view of it gets tested as well: `disk_mkfs`
     formats it first as "12", "16" or "32", `disk_put` copies `NAME=text` files onto it, and
     afterwards `disk_fsck` runs fsck.fat, `disk_expect` checks for `NAME=text` files, and

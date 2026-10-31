@@ -70,4 +70,15 @@ check LOG=y,TELEMETRY=y,USERSPACE=n //tests/smoke/... //tests/kernel/threads/...
 check LOG=y,TELEMETRY=y,WORKQUEUE=n,LOADER=n //tests/smoke/... //tests/kernel/threads/...
 check SCHED_EDF=y "${LOGGING[@]}" //tests/telemetry:telemetry_qemu_arm64
 check SCHED_FIFO=y //tests/logging:roundtrip_string_qemu_arm64 //tests/logging:roundtrip_binary_native_sim //tests/telemetry:telemetry_native_sim
+
+# Virtio's devices are enabled by an overlay, so their tests say what's asked of each, without threads
+# and without a heap, on each board the setting doesn't remove them from. Each transport is optional too.
+VIRTIO_NO_STORAGE=(//tests/drivers/virtio:rng_mmio_qemu_riscv32 //tests/drivers/virtio:rng_pci_qemu_x86_64 //tests/drivers/virtio:net_mmio_qemu_arm64 //tests/drivers/virtio:net_pci_qemu_riscv64)
+check MULTITHREADING=n "${VIRTIO_NO_STORAGE[@]}" //tests/drivers/virtio:blk_read_only_qemu_riscv64
+check HEAP=n "${VIRTIO_NO_STORAGE[@]}"
+check PM=n "${VIRTIO_NO_STORAGE[@]}"
+check USERSPACE=n "${VIRTIO_NO_STORAGE[@]}"
+check WORKQUEUE=n,LOADER=n "${VIRTIO_NO_STORAGE[@]}"
+check VIRTIO_MMIO=n //tests/drivers/virtio:rng_pci_qemu_arm64 //tests/drivers/virtio:net_pci_qemu_riscv64 //tests/drivers/virtio:blk_pci_qemu_riscv32
+check VIRTIO_PCI=n //tests/drivers/virtio:rng_mmio_qemu_arm64 //tests/drivers/virtio:net_mmio_qemu_riscv64 //tests/drivers/virtio:blk_format_qemu_riscv32
 exit "${status}"

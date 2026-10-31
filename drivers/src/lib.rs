@@ -14,6 +14,8 @@ pub mod gpio;
 pub mod i2c;
 pub mod counter;
 pub mod hwinfo;
+pub mod entropy;
+pub mod ethernet;
 pub mod intc;
 pub mod memprot;
 pub mod power_domain;
@@ -25,3 +27,5 @@ pub mod shared;
 pub mod storage;
 pub mod timer;
 pub mod watchdog;
+#[cfg(CONFIG_VIRTIO)]
+pub mod virtio;

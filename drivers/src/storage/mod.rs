@@ -7,3 +7,5 @@ pub mod cfi_flash;
 pub mod pci;
 #[cfg(CONFIG_STORAGE_SDHCI)]
 pub mod sdhci;
+#[cfg(CONFIG_VIRTIO_BLK)]
+pub mod virtio_blk;

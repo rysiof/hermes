@@ -1,6 +1,7 @@
 /dts-v1/;
 #include <dt-bindings/hermes.h>
 #include <power_states.dtsi>
+#include <virtio.dtsi>
 
 / {
     #address-cells = <1>;
@@ -63,6 +64,11 @@
     /* In the chipset, and found through PCI. */
     watchdog0: tco: watchdog-tco {
         compatible = "intel,tco-wdt";
+    };
+
+    virtio_pci: virtio-pci {
+        compatible = "hermes,virtio-pci";
+        bar-address = <0xc0200000>;
     };
 
     soc {

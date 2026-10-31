@@ -60,4 +60,8 @@
         device-id = <0x48524d53>;
     };
 
+    entropy0: entropy {
+        compatible = "hermes,sim-entropy";
+    };
+
 };

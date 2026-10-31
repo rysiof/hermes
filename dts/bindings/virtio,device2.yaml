@@ -1,0 +1,3 @@
+description: A virtio disk, on whichever transport it turns out to be
+compatible: "virtio,device2"
+include: base.yaml

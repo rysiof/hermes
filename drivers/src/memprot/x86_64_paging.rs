@@ -5,7 +5,7 @@ use super::mmu::{self, MmuHardware};
 use super::{MemError, MemProtect, Region};
 use core::arch::asm;
 use hermes_dt::chosen::sram;
-use hermes_dt::labels::{ioapic, lapic, pcie, sdhci};
+use hermes_dt::labels::{ioapic, lapic, pcie, sdhci, virtio_pci};
 use hermes_kcore::pagetable::{Attr, Format, shift_of};
 
 const PRESENT: u64 = 1 << 0;
@@ -100,6 +100,7 @@ impl MmuHardware for Paging {
         ),
         (pcie::REG_ADDR, pcie::REG_SIZE),
         (sdhci::BAR_ADDRESS as usize, MIB2),
+        (virtio_pci::BAR_ADDRESS as usize, MIB2),
     ];
     const RAM: (usize, usize) = (RAM_START, sram::REG_SIZE);
 

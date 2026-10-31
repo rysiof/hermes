@@ -1,0 +1,8 @@
+description: Virtio devices on the PCI bus, found by their IDs
+compatible: "hermes,virtio-pci"
+include: base.yaml
+properties:
+  bar-address:
+    type: int
+    required: true
+    description: Where in the PCI memory window to place their registers, 64 KiB for each slot on the bus.
