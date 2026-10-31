@@ -100,13 +100,13 @@ hermes::ktest! {
     }
 
     fn its_registers_are_what_was_asked_for() {
-        let config = SpiConfig::new(1_000_000).mode(SpiMode::Mode3).loopback();
+        let config = SpiConfig::new(3_000_000).mode(SpiMode::Mode3).loopback();
         controller("spi_shield0").transceive(&config, None, &[0], &mut [0]).unwrap();
         let cr0 = register(shield0_node::REG_ADDR, CR0);
         assert_eq!(cr0 & 0xf, 7, "eight bit frames");
         assert_eq!(cr0 & 0b11 << 6, 0b11 << 6, "both mode bits");
         let (cpsr, scr) = (register(shield0_node::REG_ADDR, CPSR), cr0 >> 8);
-        assert_eq!(cpsr * (scr + 1), 26, "25 MHz has no way to 1 MHz, so the next one down");
+        assert_eq!(cpsr * (scr + 1), 10, "25 MHz divided evenly, to 2.5 MHz, the next one down from what was asked");
         assert_eq!(register(shield0_node::REG_ADDR, CR1), SSE | LBM);
         controller("spi_shield0").transceive(&LOOP.mode(SpiMode::Mode1), None, &[0], &mut [0]).unwrap();
         assert_eq!(register(shield0_node::REG_ADDR, CR0) & 0b11 << 6, 0b10 << 6, "only the phase now");

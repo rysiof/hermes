@@ -256,6 +256,10 @@ mod tests {
     /// takes one poll to send a frame, which is what catches a driver overfilling the FIFOs.
     #[derive(Default)]
     struct Model {
+        /// How many register accesses a frame takes to go, for how slow the line is next to the CPU.
+        pace: u32,
+        accesses: u32,
+        most_on_their_way: usize,
         cr0: u32,
         cr1: u32,
         cpsr: u32,
@@ -269,6 +273,13 @@ mod tests {
 
     impl Model {
         fn step(&mut self) {
+            // Only this many frames on their way can never overrun, however long the CPU's away for.
+            self.most_on_their_way = self.most_on_their_way.max(self.tx.len() + self.rx.len());
+            self.accesses += 1;
+            if self.accesses < self.pace {
+                return;
+            }
+            self.accesses = 0;
             if self.cr1 & CR1_SSE != 0
                 && let Some(byte) = self.tx.pop_front()
             {
@@ -478,6 +489,7 @@ mod tests {
             let command: Vec<u8> = (0..rng.below(6)).map(|_| rng.next() as u8).collect();
             let mut rx = vec![0; rng.below(64) as usize];
             model.sent.clear();
+            model.pace = rng.below(20) as u32;
             let mut port = Pl022::new(&mut model, CLOCK);
             if rng.below(2) == 0 {
                 port.transceive(&config, None, &tx, &mut rx).unwrap();
@@ -499,6 +511,11 @@ mod tests {
                 assert_eq!(model.sent, expected);
             }
             assert_eq!(model.overruns, 0);
+            assert!(
+                model.most_on_their_way <= FIFO_DEPTH,
+                "{} frames on their way",
+                model.most_on_their_way
+            );
         }
     }
 }

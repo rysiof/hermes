@@ -37,4 +37,5 @@ hermes_test(
     name = "ich9",
     srcs = ["ich9.rs"],
     boards = ["qemu_x86_64"],
+    deps = ["//drivers"],
 )

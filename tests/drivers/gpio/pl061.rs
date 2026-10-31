@@ -43,6 +43,12 @@ fn count(pins: u32, _arg: usize) {
     }
 }
 
+static PIN_4_ONLY_CALLS: AtomicU32 = AtomicU32::new(0);
+
+fn count_for_pin_4_only(_pins: u32, _arg: usize) {
+    PIN_4_ONLY_CALLS.fetch_add(1, SeqCst);
+}
+
 fn hits(pin: u8) -> u32 {
     HITS[pin as usize].load(SeqCst)
 }
@@ -247,13 +253,18 @@ hermes::ktest! {
         port.configure(4, PinConfig::input()).unwrap();
         port.configure(5, PinConfig::input()).unwrap();
         let id = port.add_callback(1 << 4 | 1 << 5, count, 0).unwrap();
+        // This one only asked about the pin that isn't going to move.
+        let other = port.add_callback(1 << 4, count_for_pin_4_only, 0).unwrap();
+        let others = PIN_4_ONLY_CALLS.load(SeqCst);
         port.interrupt_configure(4, PinInterrupt::EdgeBoth).unwrap();
         port.interrupt_configure(5, PinInterrupt::EdgeBoth).unwrap();
         drive(5, true);
         wait_for_hits(5, start5 + 1);
         assert_eq!(hits(4), start4);
+        assert_eq!(PIN_4_ONLY_CALLS.load(SeqCst), others, "told about a pin it never asked about");
         port.interrupt_configure(4, PinInterrupt::Disabled).unwrap();
         port.interrupt_configure(5, PinInterrupt::Disabled).unwrap();
+        port.remove_callback(other).unwrap();
         port.remove_callback(id).unwrap();
         drive(5, false);
     }

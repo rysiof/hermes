@@ -86,6 +86,21 @@ hermes::ktest! {
         assert_eq!(back, [0x52]);
     }
 
+    fn it_only_answers_where_the_driver_has_let_it() {
+        // Firmware has already turned on I/O decoding, which would hide the driver not doing so, so this
+        // turns it off first, and has the driver's way of mapping it bring it back.
+        use hermes_drivers::storage::pci;
+        use hermes_dt::labels::smbus0 as node;
+        const COMMAND: usize = 4;
+        const COMMAND_IO: u32 = 1;
+        let found = pci::at(node::SLOT as usize, node::FUNCTION as usize, node::VENDOR_ID as u16, node::DEVICE_ID as u16);
+        let function = found.expect("it's where the devicetree says");
+        function.write_config(COMMAND, function.read_config(COMMAND) & !COMMAND_IO);
+        assert_ne!(bus().probe(FIRST), Ok(true), "nothing should be answering now");
+        function.map_io_bar(4, node::IO_BASE as u16);
+        assert_eq!(bus().probe(FIRST), Ok(true));
+    }
+
     fn what_smbus_cannot_do_is_refused() {
         assert_eq!(bus().write_read(FIRST, &[0, 0], &mut [0]), Err(I2cError::Unsupported));
         assert_eq!(bus().write(FIRST, &[0; 34]), Err(I2cError::Unsupported));

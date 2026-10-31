@@ -35,6 +35,10 @@ mod concurrent {
         let data = [seed; SPAN];
         for _ in 0..6 {
             chip().write(AT, &data).unwrap();
+            // The other writer might have replaced this by now, but all of it or none of it.
+            let mut back = [0; SPAN];
+            chip().read(AT, &mut back).unwrap();
+            assert!(back.iter().all(|byte| *byte == back[0]), "{:x?}", back);
             thread::yield_now();
         }
         WRITES_LEFT.fetch_sub(1, SeqCst);
@@ -89,8 +93,15 @@ hermes::ktest! {
     }
 
     fn a_read_across_blocks_is_several_transfers() {
+        // Real parts of this size roll over between blocks by themselves, but as in Zephyr's driver that
+        // isn't relied on, as parts made of several dies don't.
         let at = 0x1f8;
         write_and_check(at, 32, 0x31);
+        let starts = SIM.with_wires(|wires| wires.starts()).unwrap();
+        let mut back = [0; 32];
+        chip().read(at, &mut back).unwrap();
+        // An address and a read, each with a START, for each of the two blocks.
+        assert_eq!(SIM.with_wires(|wires| wires.starts()).unwrap(), starts + 4);
     }
 
     fn no_write_ever_ran_over_a_page() {

@@ -1247,7 +1247,9 @@ busy polls, and the simulated I2C bus really moves its wires through the bit-ban
 counts protocol violations. But the same hand wrote both sides, so they show only that the two agree. They also have what
 QEMU's models lack, so they're what checks AT24 paging and write cycles: **QEMU's `at24c-eeprom` and `smbus-eeprom` have
 neither pages nor a write cycle**, and a run over a page there just works, so only a hand-written model has ever
-seen that go wrong. The same goes for a NOR chip's page wrap.
+seen that go wrong. The same goes for a NOR chip's page wrap, and for its write enable, which QEMU's chips refuse to do without,
+but never clear after a program or an erase, as real ones do, so that leaving one out goes unnoticed there as long as any
+other operation has set it.
 
 **What's between a guest and the outside.** An image can't move a line outside its machine. Without help, its PL061
 inputs and buttons never change, and QEMU's PL022 has no way to move a chip select: `-device` chips stay selected from reset,
