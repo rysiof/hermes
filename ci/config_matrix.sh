@@ -60,6 +60,19 @@ check MULTITHREADING=n,HEAP=n //tests/drivers/counter:counter_single //tests/dri
 check PM=n //tests/drivers/rtc:rtc //tests/drivers/counter:counter //tests/drivers/watchdog:bite
 check USERSPACE=n,LOADER=n //tests/drivers/counter:counter //tests/drivers/watchdog:callback
 
+# DMA's free unless a controller's enabled, and has to be able to go altogether. Each way of being without
+# something its tests aren't about. With no threads there's no simulated controller, so they're the real ones.
+DMA_REAL=(//tests/dma:pl08x_qemu_cortex_m33 //tests/dma:pl330_qemu_zynq_a9 //tests/dma:zdma_qemu_zcu102 //tests/dma:pdma_qemu_sifive_u //tests/dma:edu_qemu_x86_64)
+check DMA=n //tests/smoke/... //tests/kernel/threads/...
+check CACHE_MANAGEMENT=n //tests/smoke:smoke_qemu_cortex_a9
+check HEAP=n //tests/dma:emul "${DMA_REAL[@]}"
+check PM=n //tests/dma:emul "${DMA_REAL[@]}"
+check USERSPACE=n //tests/dma:emul "${DMA_REAL[@]}"
+check WORKQUEUE=n,LOADER=n //tests/dma:emul "${DMA_REAL[@]}"
+check SCHED_EDF=y //tests/dma:emul_qemu_arm64 "${DMA_REAL[@]}"
+check DCACHE=n //tests/dma:emul_qemu_arm64 //tests/dma:pl330_qemu_zynq_a9 //tests/dma:zdma_qemu_zcu102
+check DMA_COHERENT=y //tests/dma:emul_qemu_arm64 //tests/dma:pl330_qemu_zynq_a9 //tests/dma:zdma_qemu_zcu102
+
 # Logging and telemetry are off by default, so these are what's turned on. Everything must carry on
 # as before, with the log thread running alongside, and in both ways of logging. Tests of what they
 # do are in their own suites, with their own settings, so these don't tell those apart from the rest.

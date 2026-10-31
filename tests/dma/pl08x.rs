@@ -91,6 +91,10 @@ hermes::ktest! {
         stop_part_way(&API);
     }
 
+    fn the_safe_ways() {
+        safe_ways(controller("dma3"));
+    }
+
     fn two_at_once() {
         two_channels(controller("dma1"));
     }

@@ -906,6 +906,78 @@ MUTATIONS = [
  ('cache: x86: clflushopt never used','arch/x86_64/src/cache.rs','let opt = __cpuid(0).eax >= 7 && __cpuid_count(7, 0).ebx >> 23 & 1 != 0;','let opt = false;','//tests/cache:x86_cpuid_intel_qemu_x86_64'),
  ('cache: riscv: user mode gets cbo','arch/riscv/src/lib.rs','    csrw mie, zero\n','    li t0, 0x70\n    csrw 0x30a, t0\n    csrw 0x10a, t0\n    csrw mie, zero\n','//tests/cache:user_qemu_riscv64'),
  ('cache: riscv: reported line differs from config','arch/riscv/src/cache.rs','        hermes_config::DCACHE_LINE_SIZE as usize\n','        32\n','//tests/cache:cache_qemu_riscv64'),
+
+ # DMA's sequences, on the simulator's model of a cache, which is the only place they can show.
+ ("dma: a source is not written back for a device","kernel/src/dma.rs","            for segment in &sources[..source_count] {\n                S::sync_for_device(segment.0, segment.1)?;\n            }\n","","//tests/dma:sim_coherency_native_sim"),
+ ("dma: a destination is not got ready for a device","kernel/src/dma.rs","            for segment in &dests[..dest_count] {\n                D::sync_for_device(segment.0, segment.1)?;\n            }\n","","//tests/dma:sim_coherency_native_sim"),
+ ("dma: a destination is not given back on finishing","kernel/src/dma.rs","        let mut parts = self.parts.take().unwrap();\n        resync(&mut parts.dest);\n","        let parts = self.parts.take().unwrap();\n","//tests/dma:sim_coherency_native_sim"),
+ ("dma: a destination dropped is not given back","kernel/src/dma.rs","            parts.channel.quiesce();\n            resync(&mut parts.dest);\n","            parts.channel.quiesce();\n","//tests/dma:sim_coherency_native_sim"),
+ ("dma: a shared line is let through","kernel/src/dma.rs","            if D::IS_MEMORY {\n                check_exclusive(&dests[..dest_count])?;\n            }\n","","//tests/dma:sim_coherency_native_sim"),
+ ("dma: a scope does not give back what it was given","kernel/src/dma.rs","        scope.channel.quiesce();\n        scope.finish.finish();\n","        scope.channel.quiesce();\n","//tests/dma:sim_coherency_native_sim"),
+ ("dma: a scope's destination is not got ready","kernel/src/dma.rs","        cache::dma_sync_for_device(dest.as_ptr(), dest.len(), DmaDirection::FromDevice).map_err(|_| DmaError::SharedCacheLine)?;\n","","//tests/dma:sim_coherency_native_sim"),
+ ("dma: a scope's shared line is let through","kernel/src/dma.rs","        check_exclusive(&[(dest.as_ptr() as usize as DeviceAddress, dest.len())])?;\n","","//tests/dma:sim_coherency_native_sim"),
+ # What can't be let happen with a device still at it.
+ ("dma: a scope ends with the device still at it","kernel/src/dma.rs","        let result = f(&scope);\n        scope.channel.quiesce();\n","        let result = f(&scope);\n","//tests/dma:emul_qemu_riscv64"),
+ ("dma: a dropped transfer leaves the device at it","kernel/src/dma.rs","        if let Some(parts) = &mut self.parts {\n            parts.channel.quiesce();\n","        if let Some(parts) = &mut self.parts {\n","//tests/dma:emul_qemu_riscv64"),
+ ("dma: a cancel does not wait for it","kernel/src/dma.rs","    pub fn cancel(self) -> Finished<S, D> {\n        self.channel().quiesce();\n","    pub fn cancel(self) -> Finished<S, D> {\n        let _ = self.channel().controller.stop(self.channel().number);\n","//tests/dma:edu_qemu_x86_64"),
+ ("dma: stopping says it is not busy before it stops","drivers/src/dma/emul.rs","            motion.run != Run::Idle || motion.telling\n","            motion.run == Run::Active || motion.telling\n","//tests/dma:emul_qemu_riscv64"),
+ ("dma: stop does not wake the simulated one","drivers/src/dma/mod.rs","            Ok(())\n        })?;\n        self.hardware.kick();\n        Ok(())\n    }\n\n    fn suspend","            Ok(())\n        })?;\n        Ok(())\n    }\n\n    fn suspend","//tests/dma:emul_qemu_riscv64"),
+ # What goes next on a channel.
+ ("dma: a callback stopping it does not stop the next block","kernel/kcore/src/dma/mod.rs","        if self.state == State::Running {\n            Action::Block(self.blocks[self.current])\n        } else {\n            Action::None\n        }\n","        Action::Block(self.blocks[self.current])\n","//kernel/kcore:kcore_test"),
+ ("dma: each block's notification is taken as at the end","kernel/kcore/src/dma/mod.rs","self.stepping = self.count == 1 || !capabilities.hardware_chain || config.notify == Notify::EachBlock || config.cyclic;","self.stepping = self.count == 1 || !capabilities.hardware_chain || config.cyclic;","//tests/dma:pl330_qemu_zynq_a9"),
+ ("dma: a channel's given out twice","kernel/kcore/src/dma/mod.rs",".inspect(|&channel| self.taken |= 1 << channel)","","//tests/dma:emul_qemu_riscv64"),
+ ("dma: a channel's not given back","kernel/kcore/src/dma/mod.rs","        self.taken &= !(1 << channel);\n","","//tests/dma:emul_qemu_riscv64"),
+ ("dma: a channel not requested can be used","drivers/src/dma/mod.rs","            if !channels.set.is_taken(channel) {\n                return Err(DmaError::NotRequested);\n            }\n            f(&mut channels","            f(&mut channels","//tests/dma:emul_qemu_riscv64"),
+ ("dma: a bad alignment is let through","kernel/kcore/src/dma/mod.rs","            if block.source % u64::from(source_unit) != 0 || block.dest % u64::from(dest_unit) != 0 {\n                return Err(Invalid::Misaligned);\n            }\n","","//kernel/kcore:kcore_test"),
+ ("dma: reload forgets it is one block","kernel/kcore/src/dma/mod.rs","        self.blocks[0] = block;\n        self.count = 1;\n","        self.blocks[0] = block;\n","//kernel/kcore:kcore_test"),
+ # The PL081.
+ ("dma: pl08x: no interrupt without the extra write QEMU needs","drivers/src/dma/pl08x.rs","        write32(self.channel_register(channel, CONF), configuration(setup) | CONF_E);\n        // QEMU's model only looks at its interrupt lines after a write to a register that's not a channel's. It's\n        // done everything by the time that write returns, and it would have nothing to tell anyone until the\n        // next one, which could be never. This changes nothing, on it or on a real one.\n        write32(self.base + CONFIGURATION, CONFIGURATION_ENABLE);\n","        write32(self.channel_register(channel, CONF), configuration(setup) | CONF_E);\n","//tests/dma:pl08x_qemu_cortex_m33"),
+ ("dma: pl08x: the next item is one further on than it should be","drivers/src/dma/pl08x.rs","let after = (index + 1 < blocks.len()).then(|| address(used + needed));","let after = (index + 1 < blocks.len()).then(|| address(used + needed + 1));","//tests/dma:pl08x_qemu_cortex_m33"),
+ ("dma: pl08x: a long block stops short","kernel/kcore/src/dma/pl08x.rs","                (true, _) => next_address(used + 1),\n","                (true, _) => 0,\n","//tests/dma:pl08x_qemu_cortex_m33"),
+ ("dma: pl08x: an interrupt never asked for","kernel/kcore/src/dma/pl08x.rs","if left == 0 && after.is_none() { CTRL_I } else { 0 }","0","//tests/dma:pl08x_qemu_cortex_m33"),
+ ("dma: pl08x: the wrong line for the second controller","boards/qemu_cortex_m33/board.dts","interrupts = <61 HERMES_IRQ_PRIO_DEFAULT>;","interrupts = <59 HERMES_IRQ_PRIO_DEFAULT>;","//tests/dma:pl08x_qemu_cortex_m33"),
+ ("dma: pl08x: the wrong interrupt status","drivers/src/dma/pl08x.rs","        write32(base + INT_TC_CLEAR, done);\n","","//tests/dma:pl08x_qemu_cortex_m33"),
+ # The PL330.
+ ("dma: pl330: a loop jumps back to the wrong place","kernel/kcore/src/dma/pl330.rs","        let back = self.at - start;\n","        let back = self.at - start + 1;\n","//tests/dma:pl330_qemu_zynq_a9"),
+ ("dma: pl330: a loop runs once too often","kernel/kcore/src/dma/pl330.rs","self.put(&[0x20 | (counter as u8) << 1, (count - 1) as u8])?;","self.put(&[0x20 | (counter as u8) << 1, count as u8])?;","//tests/dma:pl330_qemu_zynq_a9"),
+ ("dma: pl330: what's left over from the bursts is left","kernel/kcore/src/dma/pl330.rs","    let left = units % burst;\n","    let left = 0 * (units % burst);\n","//tests/dma:pl330_qemu_zynq_a9"),
+ ("dma: pl330: the wrong event","kernel/kcore/src/dma/pl330.rs","    asm.event(event)?;\n","    asm.event(0)?;\n","//tests/dma:pl330_qemu_zynq_a9"),
+ ("dma: pl330: a faulting channel is not killed","drivers/src/dma/pl330.rs","                self.hardware().stop(channel);\n                self.on_error(channel, DmaError::Fault(code));\n","                self.on_error(channel, DmaError::Fault(code));\n","//tests/dma:pl330_qemu_zynq_a9"),
+ ("dma: pl330: a fault's not told to anyone","drivers/src/dma/pl330.rs","                self.on_error(channel, DmaError::Fault(code));\n","","//tests/dma:pl330_qemu_zynq_a9"),
+ ("dma: pl330: an event not cleared","drivers/src/dma/pl330.rs","        write32(self.hardware().base + INTCLR, 1 << channel);\n","","//tests/dma:pl330_qemu_zynq_a9"),
+ ("dma: pl330: a fixed address goes up","kernel/kcore/src/dma/pl330.rs","    let increment = |adjust: Adjust, bit: u32| if adjust == Adjust::Increment { bit } else { 0 };\n    increment(block.source_adjust, CCR_SRC_INC)","    let increment = |_: Adjust, bit: u32| bit;\n    increment(block.source_adjust, CCR_SRC_INC)","//tests/dma:pl330_qemu_zynq_a9"),
+ ("dma: pl330: the wrong line for the last channel","boards/qemu_zynq_a9/board.dts","<74 HERMES_IRQ_PRIO_DEFAULT>, <75 HERMES_IRQ_PRIO_DEFAULT>;","<74 HERMES_IRQ_PRIO_DEFAULT>, <74 HERMES_IRQ_PRIO_DEFAULT>;","//tests/dma:pl330_qemu_zynq_a9"),
+ # ZDMA.
+ ("dma: zdma: a list never stops","kernel/kcore/src/dma/zdma.rs","attributes: if last { COMMAND_STOP } else { 0 },","attributes: 0,","//tests/dma:zdma_qemu_zcu102"),
+ ("dma: zdma: errors are taken for finishing","drivers/src/dma/zdma.rs","        if status & ISR_ERRORS != 0 {\n            self.on_error(channel, DmaError::Fault(status & ISR_ERRORS));\n        } else if status & ISR_DONE != 0 {","        if status & ISR_DONE != 0 {","//tests/dma:zdma_qemu_zcu102"),
+ ("dma: zdma: the status is left set","drivers/src/dma/zdma.rs","        write32(register, status);\n","","//tests/dma:zdma_qemu_zcu102"),
+ ("dma: zdma: channels on top of each other","drivers/src/dma/zdma.rs","self.base + channel as usize * self.stride + offset","self.base + offset","//tests/dma:zdma_qemu_zcu102"),
+ ("dma: zdma: a channel stuck on after an error","kernel/kcore/src/dma/zdma.rs","pub const CTRL2_ENABLE: u32 = 1;","pub const CTRL2_ENABLE: u32 = 2;","//tests/dma:zdma_qemu_zcu102"),
+ ("dma: zdma: the wrong line for the last channel","boards/qemu_zcu102/board.dts","<163 HERMES_IRQ_PRIO_DEFAULT>","<162 HERMES_IRQ_PRIO_DEFAULT>","//tests/dma:zdma_qemu_zcu102"),
+ # PDMA.
+ ("dma: pdma: a channel not claimed never runs","drivers/src/dma/pdma.rs","    fn channel_requested(&self, channel: u32) {\n        write32(self.register(channel, CONTROL), CLAIMED);\n    }\n","","//tests/dma:pdma_qemu_sifive_u"),
+ ("dma: pdma: done not cleared","drivers/src/dma/pdma.rs","        // Clearing those is what lowers both lines, and leaves it claimed and not running.\n        write32(register, CLAIMED);\n","","//tests/dma:pdma_qemu_sifive_u"),
+ ("dma: pdma: errors are taken for finishing","drivers/src/dma/pdma.rs","        if control & CONTROL_ERROR != 0 {\n            self.on_error(channel, DmaError::Fault(control));\n        } else {\n            self.on_done(channel);\n        }\n","        self.on_done(channel);\n","//tests/dma:pdma_qemu_sifive_u"),
+ ("dma: pdma: an error still counts as busy","drivers/src/dma/pdma.rs","control & CONTROL_RUN != 0 && control & CONTROL_ERROR == 0","control & CONTROL_RUN != 0","//tests/dma:pdma_qemu_sifive_u"),
+ ("dma: pdma: the two sizes taken as one","kernel/kcore/src/dma/pdma.rs","    log2(setup.dest_data_size, setup.dest_burst) << CONFIG_WSIZE_SHIFT\n","    log2(setup.source_data_size, setup.source_burst) << CONFIG_WSIZE_SHIFT\n","//tests/dma:pdma_qemu_sifive_u"),
+ # edu.
+ ("dma: edu: not allowed to be a bus master","drivers/src/dma/edu.rs","const COMMAND_MEMORY_AND_BUS_MASTER: u16 = 1 << 1 | 1 << 2;","const COMMAND_MEMORY_AND_BUS_MASTER: u16 = 1 << 1;","//tests/dma:edu_qemu_x86_64"),
+ ("dma: edu: MSI never turned on","drivers/src/dma/edu.rs","        device.config_write16(capability + 2, MSI_ENABLE);\n","","//tests/dma:edu_qemu_x86_64"),
+ ("dma: edu: MSI to the wrong vector","drivers/src/dma/edu.rs","(self.line + FIRST_VECTOR) as u16","(self.line + FIRST_VECTOR + 1) as u16","//tests/dma:edu_qemu_x86_64"),
+ ("dma: edu: its interrupt is not acknowledged","drivers/src/dma/edu.rs","        self.hardware().write(INTERRUPT_ACK, INTERRUPT_DMA);\n","","//tests/dma:edu_qemu_x86_64"),
+ ("dma: edu: the wrong way round","kernel/kcore/src/dma/edu.rs","Direction::PeripheralToMemory => (block.source, COMMAND_TO_MEMORY),","Direction::PeripheralToMemory => (block.source, 0),","//tests/dma:edu_qemu_x86_64"),
+ # Virtio on what isn't coherent.
+ ("dma: virtio: the used ring shares a line with the available ring","kernel/kcore/src/virtio/queue.rs","(avail_offset(size) + AVAIL_HEADER + 2 * size + RING_TRAILER).next_multiple_of(LINE)","(avail_offset(size) + AVAIL_HEADER + 2 * size + RING_TRAILER).next_multiple_of(4)","//kernel/kcore:kcore_test"),
+ ("dma: virtio: a disk's status shares a line with its header","kernel/kcore/src/virtio/blk.rs","const STATUS: usize = (HEADER + HEADER_SIZE).next_multiple_of(LINE);","const STATUS: usize = HEADER + HEADER_SIZE;","//kernel/kcore:kcore_test"),
+ # What the new boards needed.
+ ("dma: boards: the E51 isn't parked","arch/riscv/src/lib.rs","    beq t0, t1, 6f\n","    j 6f\n","//tests/kernel/threads:threads_qemu_sifive_u"),
+ ("dma: boards: the wrong PLIC context","boards/qemu_sifive_u/board.dts","context = <1>;","context = <0>;","//tests/kernel/irq_shared:irq_shared_qemu_sifive_u"),
+ ("dma: boards: the wrong hart's timer","boards/qemu_sifive_u/board.dts","hart = <1>;","hart = <0>;","//tests/kernel/threads:threads_qemu_sifive_u"),
+ ("dma: boards: PMP entries aren't shared","drivers/src/memprot/pmp.rs","            used += if end == Some(region.start) { 1 } else { 2 };\n","            used += 2;\n","//tests/loader:loader_qemu_sifive_u"),
+ ("dma: boards: Cadence UART never turned on","drivers/src/serial/xlnx_ps.rs","self.write(CR, control | CR_RX_EN | CR_TX_EN);","self.write(CR, control);","//tests/smoke:smoke_qemu_zcu102"),
+ ("dma: boards: a Zynq can't reset","arch/arm32/src/cortex_a.rs","(SLCR_UNLOCK as *mut u32).write_volatile(UNLOCK_KEY);","","//tests/pm:reboot_qemu_zynq_a9"),
+ ("dma: boards: a SiFive board can't reset","arch/riscv/src/lib.rs","(GPIO_OUTPUT_ENABLE as *mut u32).write_volatile(RESTART_PIN);","","//tests/pm:reboot_qemu_sifive_u"),
+ ("dma: boards: arm64 without firmware fails turning off","arch/arm64/src/lib.rs","        Self::exit(if cfg!(CONFIG_ARM64_NO_FIRMWARE) {\n            ExitCode::Success\n        } else {\n            ExitCode::Failure\n        })\n","        Self::exit(ExitCode::Failure)\n","//tests/pm:soft_off_qemu_zcu102"),
 ]
 
 def main():

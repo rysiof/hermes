@@ -8,8 +8,8 @@ use core::arch::asm;
 use hermes_dt::chosen::memprot as node;
 
 const ENTRIES: usize = node::REGIONS as usize;
-/// As many as a domain's allowed, with room to put them in order.
-const MAX_REGIONS: usize = hermes_config::DOMAIN_MAX_REGIONS as usize;
+/// Each takes one entry at the very least.
+const MAX_REGIONS: usize = ENTRIES;
 /// How many configuration bytes there are registers for, of which any past `ENTRIES` read as zero.
 const CFG_BYTES: usize = 16;
 

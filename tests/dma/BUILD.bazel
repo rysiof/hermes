@@ -76,3 +76,20 @@ hermes_test(
     timeout_secs = 120,
     deps = ["//drivers"],
 )
+
+# With no threads: only what has a real interrupt can do without any, as the simulated one's a thread.
+[hermes_test(
+    name = name + "_single",
+    srcs = [name + ".rs"],
+    boards = [board],
+    compile_data = ["common.rs"],
+    conf = "single.conf",
+    overlay = name + ".overlay",
+    timeout_secs = 60,
+    deps = ["//drivers"],
+) for name, board in [
+    ("pl08x", "qemu_cortex_m33"),
+    ("pl330", "qemu_zynq_a9"),
+    ("zdma", "qemu_zcu102"),
+    ("pdma", "qemu_sifive_u"),
+]]

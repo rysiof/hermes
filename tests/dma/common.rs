@@ -351,6 +351,48 @@ fn owned_transfer(dma: DmaRef, source: &'static [u8], dest: &'static mut [u8]) -
     (source, dest)
 }
 
+static OWNED_SOURCE: Owned = Owned(core::cell::UnsafeCell::new(DmaAligned::new([0; 64])));
+static OWNED_DEST: Owned = Owned(core::cell::UnsafeCell::new(DmaAligned::new([0; 64])));
+
+/// The safe ways to use one, on real instructions for a cache, if not a real cache: on a stack, and owned.
+fn safe_ways(dma: DmaRef) {
+    let mut channel = Channel::request(dma).unwrap();
+    let mut source = DmaAligned::new([0u8; 64]);
+    let mut dest = DmaAligned::new([UNTOUCHED; 64]);
+    for (at, byte) in source.value.iter_mut().enumerate() {
+        *byte = pattern(1100, at);
+    }
+    channel.copy(&source.value, &mut dest.value).unwrap();
+    assert_eq!(source.value, dest.value);
+    dest.value.fill(UNTOUCHED);
+    channel.scope(|scope| scope.start(&source.value, &mut dest.value).unwrap().wait().unwrap());
+    assert_eq!(source.value, dest.value);
+    drop(channel);
+
+    // SAFETY: only this test takes these, and it's only run the once.
+    let (source, dest) = unsafe { (&mut (*OWNED_SOURCE.0.get()).value, &mut (*OWNED_DEST.0.get()).value) };
+    for (at, byte) in source.iter_mut().enumerate() {
+        *byte = pattern(1101, at);
+    }
+    dest.fill(UNTOUCHED);
+    let (source, dest) = owned_transfer(dma, &*source, dest);
+    assert_eq!(source, &*dest);
+
+    // A destination with a neighbour in its first and last lines can't be got right, where there's a cache.
+    let mut lines = DmaAligned::new([UNTOUCHED; 192]);
+    let channel = Channel::request(dma).unwrap();
+    let inside = &mut lines.value[1..65];
+    let mut channel = channel;
+    let result = channel.copy(source, inside);
+    if cache::dma_needs_maintenance() {
+        assert_eq!(result, Err(DmaError::SharedCacheLine));
+        assert_eq!(lines.value[1], UNTOUCHED);
+    } else {
+        assert_eq!(result, Ok(()));
+        assert_eq!(&lines.value[1..65], source);
+    }
+}
+
 /// Stops a channel from a callback, at its first block, so that the rest don't happen. On hardware that does a
 /// block all at once, as QEMU's models do, it's the only stopping there can be, and a chain's the only way to tell.
 static STOP_FROM: AtomicUsize = AtomicUsize::new(0);

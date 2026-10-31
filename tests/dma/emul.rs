@@ -14,9 +14,6 @@ fn dma() -> &'static DmaRef {
     &API
 }
 
-static OWNED_SOURCE: Owned = Owned(core::cell::UnsafeCell::new(DmaAligned::new([0; 64])));
-static OWNED_DEST: Owned = Owned(core::cell::UnsafeCell::new(DmaAligned::new([0; 64])));
-
 hermes::ktest! {
     fn it_is_found_by_its_label() {
         assert!(hermes::dma::get("emul0").is_some());
@@ -214,15 +211,8 @@ hermes::ktest! {
         dma.release_channel(channel).unwrap();
     }
 
-    fn owned_buffers_come_back_with_what_was_written() {
-        // SAFETY: only this test takes these, and it's only run the once.
-        let (source, dest) = unsafe { (&mut (*OWNED_SOURCE.0.get()).value, &mut (*OWNED_DEST.0.get()).value) };
-        for (at, byte) in source.iter_mut().enumerate() {
-            *byte = pattern(1006, at);
-        }
-        dest.fill(UNTOUCHED);
-        let (source, dest) = owned_transfer(controller("emul0"), &*source, dest);
-        assert_eq!(source, &*dest);
+    fn the_safe_ways() {
+        safe_ways(controller("emul0"));
     }
 
     fn cancelling_stops_the_device_before_handing_back() {
@@ -275,17 +265,6 @@ hermes::ktest! {
         assert_eq!(refused.source.value.len(), 128);
         assert_eq!(refused.dest.value.len(), 64);
         assert_eq!(refused.channel.number(), 0);
-    }
-
-    fn a_copy_of_what_is_on_a_stack() {
-        let mut channel = Channel::request(controller("emul0")).unwrap();
-        let mut source = DmaAligned::new([0u8; 64]);
-        let mut dest = DmaAligned::new([UNTOUCHED; 64]);
-        for (at, byte) in source.value.iter_mut().enumerate() {
-            *byte = pattern(1007, at);
-        }
-        channel.copy(&source.value, &mut dest.value).unwrap();
-        assert_eq!(source.value, dest.value);
     }
 
     fn a_scope_on_a_stack_can_not_end_with_the_device_still_at_it() {

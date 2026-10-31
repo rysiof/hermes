@@ -2066,6 +2066,134 @@ So where a device writes the buffer and it isn't exclusive, `dma_sync_*` return 
 - Zicbom's block size is `CONFIG_DCACHE_LINE_SIZE`, and it's for a board to get that right. `CONFIG_RISCV_ZICBOM` on a core without it faults at the first maintenance, and nothing detects that. A core without it has no maintenance at all, and `-cpu rv64,zicbom=false` shows the rest of the API running without one (`tests/cache:no_zicbom_*`).
 - Whole-cache operations on RISC-V go by address through the RAM the devicetree says there is, so anything cacheable elsewhere is missed, and on 64 MiB that's a million instructions.
 
+### 7.24 DMA
+
+`hermes::dma` is Zephyr's `include/zephyr/drivers/dma.h`, as a trait and a safe layer above it. `dma_config`,
+`dma_block_config` chains, `dma_start`, `dma_stop`, `dma_suspend`, `dma_resume`, `dma_reload`,
+`dma_get_status`, `dma_request_channel` and `dma_release_channel` are methods of `DmaController`, found by a devicetree label:
+`hermes::dma::get("dma0")`. Its callback is told `Event::Block`, `Event::Complete` or `Event::Error`, from the
+interrupt. Nothing's compiled unless a board enables a node, which none does by default, as the overlays in `tests/dma` do.
+
+Where things are: `hermes_kcore::dma` has what's pure, tested on the host: configurations and their validation
+against what a controller says it can do, `ChannelSet`, `ChannelCore`, what goes next on a channel, the words of each
+controller's registers and descriptors, and the PL330 assembler. `kcore` can't have `unsafe`, so the trait is in
+`hermes_drivers::dma`, along with `Controller`, which is what's the same for every controller on top of a small
+`Hardware` trait each driver implements. `hermes::dma` in the kernel has `Channel`, `Transfer` and `Scope`.
+
+| Controller | Binding | Board | Channels | Chain | Errors that get to a callback, on QEMU |
+|---|---|---|---|---|---|
+| Software, a thread | `hermes,dma-emul` | Every board | As configured | A block at a time | By asking; a null address |
+| ARM PL081 | `arm,pl08x` | `qemu_cortex_m33` | 4 controllers of 2 | Linked list items | None. Its model has no way |
+| ARM PL330 | `arm,pl330` | `qemu_zynq_a9` | 8 | One program | A program's fault: abort line, with the channel's fault type |
+| Xilinx ZDMA | `xlnx,zynqmp-dma-1.0` | `qemu_zcu102` | 2 controllers of 8 | Linear descriptors | A misaligned descriptor list, by asking |
+| SiFive PDMA | `sifive,fu540-c000-pdma` | `qemu_sifive_u` | 4 | A block at a time, from the interrupt | Read and write sizes that differ |
+| QEMU `edu` | `hermes,edu-pci` | `qemu_x86_64`, with `-device edu` | 1 | A block at a time, from the interrupt | None. Its model has no way |
+
+**What `edu` is.** It's QEMU's device for teaching people to write drivers, and not a part you can buy. It's in here because it's
+a real bus master, on PCI's bus mastering, with a real interrupt: it's MSI, sent to the LAPIC, on a line of its own. INTx isn't
+routed. It does one thing, moving at most 4096 bytes between memory and a buffer of its own, after 100 ms of virtual time, and nothing can stop it. There's no memory-to-memory, and it has 28 bits of address.
+
+**Ownership.** A device writes where it's told. It stays valid until a device has finished, or a device writes on whatever's there
+by then. In Rust that can't rest on a destructor, since `mem::forget` is safe. So there are two safe ways, for two kinds of buffer:
+
+- `Channel::transfer(source, dest, options) -> Result<Transfer<S, D>, Refused<S, D>>` takes what it uses by value, of a type that's
+  `'static`, whose memory doesn't move with it: `&'static mut [u8]`, `&'static mut DmaAligned<[u8; N]>`, and arrays of those for scatter
+  gather. `wait` and `cancel` give it back, with the channel, in `Finished`. The CPU has no way to touch it before that.
+  Dropping one stops the device and waits for it. Forgetting one means a device can go on writing on memory nobody else
+  can reach: a leak, and sound.
+- `Channel::scope`, as `std::thread::scope`, for what's borrowed, as on a stack. What's in there can be given anything that
+  outlives the scope, and however its handles end, `scope` doesn't return until the device has stopped. `Channel::copy` is that, for one.
+
+`Refused` hands everything back, with why. `PeripheralPort`, made by an `unsafe` constructor, stands in for a device's end of
+a transfer. The raw way is still there, in `DmaController`: `configure` and `reload` are `unsafe`, for what they let a device do.
+
+`DmaController::stop` is a request: only `Status::busy` going false says the device has really finished. Everything safe waits for that.
+So a device that can't be stopped, like `edu`, keeps the buffer until it's finished what it was told, and the cancel takes that
+long (`tests/dma:edu`). A callback's the same, as a software controller is on a thread which can be preempted between deciding to tell
+someone something and telling them. `busy` counts that too.
+
+Nothing's got a way round `Thread::kill` on a thread inside a `scope` or a `copy`. Its stack is then free for reuse with a device
+perhaps still writing on it: don't. A panic ends the system, so it's no way out of one.
+
+**Caches.** All of this goes through `hermes::cache`. A destination has to have its lines to itself, as no sequence can make it come
+out right otherwise (§7.22), so `SharedCacheLine` refuses it, with nothing having been done, including no maintenance, so
+that neighbouring dirty data stays where it is. `DmaAligned<[u8; N]>` is how not to be refused, when `N` is a multiple of a line: anything less
+is refused too, since it's the range that's looked at. A source can share lines. What the sequence is:
+
+| When | Source | Destination |
+|---|---|---|
+| Before starting | `dma_sync_for_device(ToDevice)` | Checked, then `dma_sync_for_device(FromDevice)` |
+| After `busy` goes false, or a cancel, or an error | Nothing | `dma_sync_for_cpu(FromDevice)`, before the CPU has a way to look |
+
+Descriptors and programs go through `hermes_dma_clean`, in memory of their own, as `hermes_drivers` is below `hermes::cache`.
+What proves this is on `native_sim`, as QEMU can't: the simulated controller moves bytes in real memory, and the CPU's view goes through the
+model in `kcore::cache::model`, so that a sync that's missing means wrong data (`tests/dma:sim_coherency`), and mutations show that each is needed. No
+hardware's been involved.
+
+**Addresses.** `hermes_drivers::dma::device_address` is the one place a CPU's address becomes a bus master's. It's the same number
+today, on every board. When there's paging, that's what changes: a chain and each safe way go through it, and only what uses the raw interface has to care.
+
+**Chains.** A controller with hardware chains is used for those, with `Notify::AtEnd`: linked list items, descriptors, or one program. With
+`Notify::EachBlock` or `cyclic`, a chain goes a block at a time, from the interrupt, even there. A status bit can't count, if two blocks finish before
+anyone looks, and on QEMU they always do: its PL081 does a whole chain in one write. That's also what lets a callback stop a chain between
+blocks. `suspend` is at the next block, except on a chain that the hardware's running, where only a PL08x can pause.
+
+**The PL330's programs** come from a real assembler, in `kcore::dma::pl330`, for every instruction in the TRM but `DMAGO`, which is two words for the debug registers.
+`program` makes one from a chain: `DMAMOV`s, whole bursts in a loop with both counters if it takes them, the data units left over one at
+a time, barriers, then `DMASEV`. It's tested by being run, on the host, by a small interpreter of what the TRM says, and on QEMU's model. A channel's event is its number.
+A program that's too long is an error: 1024 bytes each, by `CONFIG_DMA_PL330_PROGRAM_SIZE`.
+
+**Peripherals.** Nothing on QEMU connects a peripheral's request line to a DMA controller, on any board here. So there's no `uart_async` or
+`spi_transceive` path, as that would be faking pacing. Exactly what was tried, by reading the models and running what could be:
+
+| What | Finding |
+|---|---|
+| PL081 `flow` 1, 2 | `req_single` and `req_burst` are never set. Its soft-request registers aren't implemented, and it has no GPIO inputs. So it just sits, which `a_transfer_a_peripheral_paces_never_moves_as_nothing_asks_it_to` holds to. `flow` 4 and up is `hw_error`, which ends QEMU, so `configuration` doesn't make it |
+| PL330 `DMAWFP`, `DMALDP`, `DMASTP` | Run, with its request lines not connected on a Zynq, so they're never asked to wait. A real transfer to and from the second Cadence UART's FIFO in loopback, which comes back right (`to_and_from_the_fifo_of_a_real_peripheral`). Unpaced, and limited to what fits the FIFO, 16 bytes on QEMU's model: past that, it's lost |
+| ZDMA | Its `FCI` flow control is a register and nothing else. Mode with a fixed address writes a bus width at a time, not a data unit, so it's not offered |
+| PDMA, `edu` | No such thing, on either |
+| PL022 on MPS2, CMSDK UARTs, SiFive's UART and SPI | No request lines in their models |
+
+**What QEMU's models do that real hardware doesn't.** None of these show a transfer in progress: PL081, PL330, ZDMA and PDMA do everything in the write that
+starts it, and only `edu` and the simulated one take any time. So stopping in the middle is only tested on the software controller, and a chain between blocks,
+from a callback, on each. Reading the models found these:
+
+- PL081: a write to a channel's configuration runs it, and then returns without updating its interrupt lines. They only change at the next write to a register
+  that's not a channel's. So the driver writes the global configuration again, which changes nothing on a real one. Without it, no interrupt, ever.
+- PL081: never sets an error. A failed read isn't noticed, and whatever's in a local variable is written.
+- PL081: when it loads a linked item, it looks at the interrupt bit of the new one, not the one it's finished. It makes no difference here, with only the last having it.
+- MPS2's MSC: a Non-secure master's blocked as it should be, but `SECRESPCFG` doesn't reach it: `armsse` copies the pointer for that forward at realize, before the
+  machine has connected it. So it's always read as zero and written nowhere, and neither its interrupt nor an error ever happen. A test holds to that.
+- PL330: no bus fault is ever reported. `DMALD` with a `B` suffix does nothing unless a peripheral has asked, so this uses the unconditional one. `FTR` holds, and `DMAKILL` is the only way out.
+- Cadence UART: FIFOs of 16 bytes, for a real one's 64.
+- ZDMA: `DMA_DONE` is set at every source descriptor, not the last. It doesn't matter with everything done at once.
+- PDMA: `RUN` stays set after an error, so `busy` has to look at `ERROR` too.
+- Cyclic with no pacing: each round's interrupt comes straight after the last's on a model that does it at once, so that nothing else ever runs, unless a callback stops it.
+
+**Virtio and non-coherent boards.** Virtio's rings and buffers are ordinary cacheable statics, and there was no maintenance for them at all, on `qemu_arm64`
+and the others where `dma_is_coherent()` is false. A real non-coherent device would have seen stale rings. What a device writes also shared lines with what the CPU writes, the used
+ring with the available ring, and a disk request's status byte with its header, and no sequence fixes that. So now everything shared goes on lines of its own, by `queue::LINE`, 128
+bytes, and `Memory` cleans after each store and forgets before each load, by `hermes::cache`, which does nothing where nothing's needed. There are no non-cacheable mappings to
+use, in any MMU driver. QEMU can't show any of this working. kcore has a test for the layout. It costs a line's worth of
+memory here and there, and a few cache instructions per look at a ring. SD's SDHCI driver only does programmed I/O, so it has no DMA to get wrong.
+
+**New boards.**
+
+| Board | Machine | What's different | Limits |
+|---|---|---|---|
+| `qemu_zynq_a9` | `xilinx-zynq-a9`, 256 MiB | An A9 with a GICv1, Cadence UART, reset through the SLCR | QEMU's PL310 is there and does nothing. It starts in Secure state, with no change from the other A9 |
+| `qemu_zcu102` | `xlnx-zcu102`, 256 MiB | An A53 at EL1, with no `secure=` or `virtualization=`, GICv2, Cadence UART | QEMU answers no PSCI. `CONFIG_ARM64_NO_FIRMWARE` ends by semihosting, and it can't reset. Three other A53s are powered off |
+| `qemu_arm64_gicv2` | `virt` | As `qemu_arm64`, with a GICv2 | |
+| `qemu_sifive_u` | `sifive_u`, `-bios none -smp 2` | The first U54, hart 1, with the E51 parked at boot, as both start at the same place. PLIC context 1, CLINT by hart. SiFive UART | Eight PMP entries, which the PMP driver now handles, with regions that meet sharing one. Domains with many separate regions are refused, so `tests/user` and `tests/user_sync` don't run there. Ends by semihosting, and resets by GPIO pin 10, both of which QEMU gives it |
+
+**Limits.**
+
+- Nothing's been run on real hardware. `H` and `A` on a PL081 are untested, as QEMU's model never has anything active. A real PL330's `DMAWFP` paces, and the program for it has never been paced.
+- `wait` looks once a tick. An interrupt could wake it, at the cost of something for each `Transfer` to wait on.
+- `Channel`'s address width: PL081 and PL330 are 32 bits, `edu` is 28. `validate` refuses more.
+- The software controller's callbacks are from its thread, which is what Zephyr's does, and so it needs threads. It's for testing.
+- PDMA, PL081 and PL330 have one configuration of a data unit each way: `equal_sizes`. What's offered is what's been run.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator
