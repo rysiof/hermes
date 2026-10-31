@@ -2081,7 +2081,7 @@ has no remote. Nothing has run on physical hardware.
 - **A clean container found what a developer machine hid**: a missing `libstdc++`.
 
 Beyond those targets, `ci/config_matrix.sh` runs them with features turned off, and
-`ci/mutation_test.py` breaks each of 708 protections and behaviours and checks that a test fails.
+`ci/mutation_test.py` breaks each of 712 protections and behaviours and checks that a test fails.
 
 ### What the new features found
 
@@ -2107,6 +2107,13 @@ Beyond those targets, `ci/config_matrix.sh` runs them with features turned off, 
   still counted as failing as planned, and panic-flush tests couldn't see a missing flush.
 - **Merging found what no one branch could.** The simulator's clocks took the line its stdin uses, and
   session scripts assumed the console was the first device.
+- **The 16550's FIFO was never in use.** Its trigger was left at one byte, so each byte was an interrupt,
+  and the test that said otherwise passed because one interrupt in 213 happened to carry two. It failed
+  about one run in thirty, when none did.
+- **A timing test hid a backwards clock.** Cortex-M's cycle count could go back under load, which looked
+  like a host stall until the test could tell the two apart.
+- **Two branches had each written an IOAPIC driver, and both ran.** Mutation testing found it, as neither
+  one's unmask made any difference.
 - **Load exposes tests and limits.** A virtio limit of about a second of polling was close to what a
   busy host can stall QEMU's I/O thread for, and one test asserted a random byte wasn't zero. Tests
   with 30-second limits can still fail at very high load, so CI shouldn't run them oversubscribed.
@@ -2159,6 +2166,9 @@ Beyond those targets, `ci/config_matrix.sh` runs them with features turned off, 
   by the same hand as the code. `qemu_arm64` has no I2C or SPI, and `qemu_x86_64` no GPIO or SPI.
 - QEMU's EEPROMs have no pages or write cycle, and it's only its model of the PL061 that's met the GPIO driver.
 - PCI support covers bus 0 and INTx isn't routed: the IOAPIC driver does edge-triggered, active-high pins only.
+  Masking one of those at the controller while its device has something to say can lose the interrupt: an edge
+  that comes while masked doesn't count, and the device's line stays up with no new one. The same was seen on the
+  16550 under QEMU's PLIC. Have the device stop interrupting instead.
 - Barriers, bus mastering's effect, and non-coherent DMA can't be verified under QEMU. There's no IOMMU, so virtio's
   checks catch bugs and corruption, not a malicious device. `virtio-console`, `lan9118` and `e1000e` aren't built.
 - Watchdogs: the 6300ESB's first stage isn't used, a CMSDK callback runs in an NMI, and the simulated one can't

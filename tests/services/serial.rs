@@ -61,10 +61,11 @@ fn entry() {
         let length = read_line(&mut line);
         let stats = input::stats();
         println!("long: {} {:#x}", length, checksum(&line[..length]));
-        // These have a FIFO, and QEMU fills it as fast as it can, so a handler that took only one
-        // byte per interrupt would have taken as many interrupts as there are bytes.
+        // These have a FIFO that interrupts at 8 bytes, so a handler that took only one byte per
+        // interrupt, or a FIFO not set up to wait for more, would take one for each. Counted since
+        // the start, as some of this line may have come before the last reply was out.
         #[cfg(any(CONFIG_UART_NS16550, CONFIG_UART_NS16550_PIO))]
-        assert!(stats.interrupts < stats.received, "{:?}", stats);
+        assert!(stats.interrupts * 2 < stats.received, "{:?}", stats);
         let _ = stats;
     });
     test::case("any_byte_gets_through", || {

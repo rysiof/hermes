@@ -180,6 +180,10 @@ hermes::ktest! {
                 };
                 // Time for an interrupt, with nothing masked.
                 irq::raise_soft();
+                // And for the consumer, who has to leave this one until it's done, with all behind it.
+                if number % 16 == 0 {
+                    sleep(2);
+                }
                 let mut buffer = BUFFER.lock();
                 fill(buffer.payload(&reservation), FROM_LOW, number);
                 buffer.commit(reservation);

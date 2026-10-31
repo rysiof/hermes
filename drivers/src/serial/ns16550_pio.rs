@@ -7,7 +7,9 @@ const FCR: u16 = 2;
 const MCR: u16 = 4;
 const LSR: u16 = 5;
 const IER_RX_READY: u8 = 1 << 0;
-const FCR_ENABLE_AND_CLEAR: u8 = 0b111;
+/// Enabled and cleared, interrupting at 8 bytes of its 16, as Zephyr's does, or when they've stopped
+/// coming with some waiting. At 1 byte there'd be an interrupt for each.
+const FCR_ENABLE_AND_CLEAR: u8 = 0b1000_0111;
 /// On a PC, OUT2 is what connects the UART's interrupt to the interrupt controller.
 const MCR_DTR_RTS_OUT2: u8 = 0b1011;
 const LSR_DATA_READY: u8 = 1 << 0;

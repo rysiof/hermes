@@ -56,6 +56,45 @@ mod concurrent {
     hermes::thread!(WRITER_A, stack = 4096, priority = 5, writer_a);
     hermes::thread!(WRITER_B, stack = 4096, priority = 5, writer_b);
 
+    static CUT_IN_HAS_STARTED: AtomicU32 = AtomicU32::new(0);
+    static CUT_IN_LEFT: AtomicU32 = AtomicU32::new(0);
+
+    fn cut_in() {
+        chip().write(AT, &[0x33; SPAN]).unwrap();
+        CUT_IN_LEFT.store(0, SeqCst);
+    }
+
+    hermes::thread!(CUT_IN, stack = 4096, priority = 5, cut_in);
+
+    /// Once, in the middle of the first request: starts another, and gives it as long as it takes.
+    /// Held off by the lock, as it should be, it's given a while and then left for later.
+    fn let_one_cut_in() {
+        if CUT_IN_HAS_STARTED.swap(1, SeqCst) == 0 {
+            CUT_IN_LEFT.store(1, SeqCst);
+            SIM.set_after_transfer_hook(None);
+            CUT_IN.start();
+            for _ in 0..10 {
+                if CUT_IN_LEFT.load(SeqCst) == 0 {
+                    break;
+                }
+                thread::sleep(1);
+            }
+        }
+    }
+
+    hermes::ktest! {
+        // Not left to how threads happen to line up: this one's sure to arrive at the worst moment.
+        fn a_request_arriving_during_another_waits_its_turn() {
+            SIM.set_after_transfer_hook(Some(let_one_cut_in));
+            chip().write(AT, &[0x44; SPAN]).unwrap();
+            SIM.set_after_transfer_hook(None);
+            CUT_IN.join();
+            let mut back = [0; SPAN];
+            chip().read(AT, &mut back).unwrap();
+            assert!(back.iter().all(|byte| *byte == 0x33), "{:x?}", back);
+        }
+    }
+
     hermes::ktest! {
         fn two_writers_never_leave_a_mixture() {
             WRITES_LEFT.store(2, SeqCst);

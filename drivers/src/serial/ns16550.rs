@@ -6,7 +6,9 @@ const FCR: usize = 2;
 const MCR: usize = 4;
 const LSR: usize = 5;
 const IER_RX_READY: u8 = 1 << 0;
-const FCR_ENABLE_AND_CLEAR: u8 = 0b111;
+/// Enabled and cleared, interrupting at 8 bytes of its 16, as Zephyr's does, or when they've stopped
+/// coming with some waiting. At 1 byte there'd be an interrupt for each.
+const FCR_ENABLE_AND_CLEAR: u8 = 0b1000_0111;
 /// OUT2 is what connects the interrupt to the outside world on a PC, and is harmless elsewhere.
 const MCR_DTR_RTS_OUT2: u8 = 0b1011;
 const LSR_DATA_READY: u8 = 1 << 0;
