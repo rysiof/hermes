@@ -183,6 +183,22 @@ endif # USERSPACE
 
 endif # MULTITHREADING
 
+config MAX_TIMERS
+	int "Kernel timers that can be started, ever"
+	default 8
+	depends on MULTITHREADING
+	help
+	  Each sync::Timer takes up one of these the first time it's started.
+
+config USER_MSGQ_MAX_SIZE
+	int "Largest message of a queue that can be granted to user mode, in bytes"
+	default 256
+	depends on USERSPACE
+	help
+	  A system call has one of these on its kernel stack, so this has to fit
+	  in USER_KERNEL_STACK_SIZE with room to spare. A bigger one fails to
+	  compile, at the call granting the queue to a domain.
+
 config HEAP
 	bool "Dynamic memory"
 	default y

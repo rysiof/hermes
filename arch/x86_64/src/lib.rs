@@ -401,8 +401,10 @@ unsafe impl Arch for Cpu {
     }
 
     fn irq_enable() {
+        // Not `nomem`: this has to be a barrier to the compiler as well, or memory the lock protects
+        // could be accessed outside it, and values cached across a wait for an interrupt to change them.
         // SAFETY: sets IF.
-        unsafe { asm!("sti", options(nomem, nostack)) };
+        unsafe { asm!("sti", options(nostack)) };
     }
 
     fn init_context(stack_top: *mut u8, arg: usize) -> Context {
@@ -478,7 +480,7 @@ unsafe impl Arch for Cpu {
     fn idle_wait() {
         // SAFETY: sti only takes effect after the next instruction, so an interrupt
         // can't slip in between it and hlt and leave the CPU halted with it serviced.
-        unsafe { asm!("sti", "hlt", "cli", options(nomem, nostack)) };
+        unsafe { asm!("sti", "hlt", "cli", options(nostack)) };
     }
 
     fn cycle_count() -> u64 {

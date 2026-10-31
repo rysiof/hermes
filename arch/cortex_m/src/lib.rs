@@ -290,8 +290,10 @@ unsafe impl Arch for Cpu {
 
     fn irq_lock() -> u32 {
         let primask: u32;
+        // Not `nomem`: this has to be a barrier to the compiler as well, or memory the lock protects
+        // could be accessed outside it, and values cached across a wait for an interrupt to change them.
         // SAFETY: reads PRIMASK and masks interrupts.
-        unsafe { asm!("mrs {}, primask", "cpsid i", out(reg) primask, options(nomem, nostack)) };
+        unsafe { asm!("mrs {}, primask", "cpsid i", out(reg) primask, options(nostack)) };
         primask
     }
 
@@ -302,8 +304,10 @@ unsafe impl Arch for Cpu {
     }
 
     fn irq_enable() {
+        // Not `nomem`: this has to be a barrier to the compiler as well, or memory the lock protects
+        // could be accessed outside it, and values cached across a wait for an interrupt to change them.
         // SAFETY: unmasks interrupts.
-        unsafe { asm!("cpsie i", options(nomem, nostack)) };
+        unsafe { asm!("cpsie i", options(nostack)) };
     }
 
     fn init_context(stack_top: *mut u8, arg: usize) -> Context {
@@ -385,7 +389,7 @@ unsafe impl Arch for Cpu {
     fn idle_wait() {
         // SAFETY: wfi wakes on a pending interrupt even with PRIMASK set, so one that
         // arrived before this point isn't lost.
-        unsafe { asm!("wfi", options(nomem, nostack)) };
+        unsafe { asm!("wfi", options(nostack)) };
     }
 
     fn cycle_count() -> u64 {

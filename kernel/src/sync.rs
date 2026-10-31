@@ -1,4 +1,53 @@
-//! Semaphores and mutexes.
+//! Everything threads and interrupt handlers use to coordinate. Semaphores and mutexes are here,
+//! and the rest have a file each.
+//!
+//! Without threads, what's left of these is a loop, waiting for an interrupt to make the difference
+//! each is looking for. Those that only mean something between threads aren't there at all.
+
+#[cfg(CONFIG_MULTITHREADING)]
+mod barrier;
+#[cfg(CONFIG_MULTITHREADING)]
+mod condvar;
+mod event;
+mod futex;
+#[cfg(CONFIG_MULTITHREADING)]
+mod locked;
+mod msgq;
+mod pipe;
+#[cfg(CONFIG_MULTITHREADING)]
+mod rwlock;
+mod slab;
+mod spin;
+#[cfg(CONFIG_MULTITHREADING)]
+mod timer;
+
+#[cfg(CONFIG_MULTITHREADING)]
+pub use barrier::{Barrier, BarrierRole};
+#[cfg(CONFIG_MULTITHREADING)]
+pub use condvar::CondVar;
+pub use event::{Event, Mode as EventMode};
+#[cfg(CONFIG_MULTITHREADING)]
+pub(crate) use futex::thread_killed as futex_thread_killed;
+pub use futex::{Futex, FutexError, WAKE_ALL};
+#[cfg(CONFIG_USERSPACE)]
+pub(crate) use futex::{wait_from_user as futex_wait_from_user, wake_from_user as futex_wake_from_user};
+#[cfg(CONFIG_MULTITHREADING)]
+pub use locked::{Locked, LockedGuard};
+#[cfg(CONFIG_USERSPACE)]
+pub use msgq::Pod;
+#[cfg(CONFIG_USERSPACE)]
+pub(crate) use msgq::UserQueue;
+pub use msgq::{MsgQueue, Queue, Stack};
+pub use pipe::Pipe;
+#[cfg(CONFIG_MULTITHREADING)]
+pub use rwlock::{RwLock, RwReadGuard, RwWriteGuard};
+pub use slab::{MemSlab, SlabBox};
+pub(crate) use spin::assert_none_held as assert_no_spinlock_held;
+pub use spin::{SpinGuard, SpinLock};
+#[cfg(CONFIG_MULTITHREADING)]
+pub(crate) use timer::expired as timer_expired;
+#[cfg(CONFIG_MULTITHREADING)]
+pub use timer::{Timer, TimerError};
 
 use crate::lock::{KCell, KernelGuard};
 use crate::time::Timeout;
@@ -11,6 +60,38 @@ pub use crate::thread::WaitError;
 pub enum WaitError {
     WouldBlock,
     TimedOut,
+}
+
+/// What's left of blocking with no threads: trying, and waiting for an interrupt to change something
+/// between tries. `attempt` runs with the lock held.
+#[cfg(not(CONFIG_MULTITHREADING))]
+pub(crate) fn poll<R>(
+    timeout: Timeout,
+    mut attempt: impl FnMut(&mut KernelGuard) -> Option<R>,
+) -> Result<R, WaitError> {
+    use crate::{Arch, Cpu};
+    use hermes_drivers::timer::{SysTimer, Timer};
+    assert!(
+        timeout == Timeout::NoWait || !crate::irq::in_isr(),
+        "blocking call in an interrupt handler"
+    );
+    let deadline = match timeout {
+        Timeout::Ticks(ticks) => Some(crate::time::now().saturating_add(ticks)),
+        _ => None,
+    };
+    loop {
+        let mut guard = KernelGuard::lock();
+        if let Some(result) = attempt(&mut guard) {
+            return Ok(result);
+        }
+        match (timeout, deadline) {
+            (Timeout::NoWait, _) => return Err(WaitError::WouldBlock),
+            (_, Some(deadline)) if SysTimer::now() >= deadline => return Err(WaitError::TimedOut),
+            (_, Some(deadline)) => SysTimer::set_alarm(deadline),
+            _ => {}
+        }
+        Cpu::idle_wait();
+    }
 }
 
 /// A counting semaphore. `give` is safe from interrupt handlers.
@@ -124,63 +205,172 @@ impl Semaphore {
 pub enum MutexError {
     Wait(WaitError),
     NotOwner,
+    /// A [`Locked`] taken twice, or a recursive hold on a mutex given to a [`CondVar`].
+    Recursive,
 }
 
 #[cfg(CONFIG_MULTITHREADING)]
 pub use mutex::Mutex;
+#[cfg(CONFIG_MULTITHREADING)]
+pub(crate) use mutex::waiter_left as mutex_waiter_left;
 
 #[cfg(CONFIG_MULTITHREADING)]
 mod mutex {
     use super::*;
-    use crate::thread::{self, WaitList};
-    use hermes_kcore::ThreadId;
+    use crate::thread::{self, WaitData, WaitList};
+    use hermes_kcore::sync::pi::{self, LockGraph};
+    use hermes_kcore::{Priority, ThreadId};
 
     struct Inner {
         owner: Option<ThreadId>,
         depth: u32,
+        /// The next mutex held by the same owner.
+        next_held: Option<&'static Mutex>,
     }
 
-    /// A recursive mutex with priority inheritance: while a thread holds it, it runs
-    /// at the priority of its most urgent waiter. Inheritance isn't transitive
-    /// through a chain of mutexes in this version.
+    /// A recursive mutex with priority inheritance: while a thread holds it, it runs at the priority
+    /// of its most urgent waiter, or above if that thread inherits from others in turn. A thread
+    /// that leaves the wait, or a release, takes away just what was owed to it.
     pub struct Mutex {
         inner: KCell<Inner>,
         waiters: KCell<WaitList>,
     }
 
+    /// The kernel's threads and mutexes, as the inheritance rules see them.
+    struct Graph<'a>(&'a mut KernelGuard);
+
+    impl LockGraph for Graph<'_> {
+        type Lock = &'static Mutex;
+
+        fn base_priority(&mut self, thread: ThreadId) -> Priority {
+            thread::kernel(self.0).base_priority(thread)
+        }
+
+        fn effective_priority(&mut self, thread: ThreadId) -> Priority {
+            thread::kernel(self.0).priority_of(thread)
+        }
+
+        fn set_effective_priority(&mut self, thread: ThreadId, priority: Priority) {
+            thread::kernel(self.0).set_priority(thread, priority);
+        }
+
+        fn first_held(&mut self, thread: ThreadId) -> Option<Self::Lock> {
+            thread::kernel(self.0).held_mutex(thread)
+        }
+
+        fn next_held(&mut self, lock: Self::Lock) -> Option<Self::Lock> {
+            lock.inner.get(&mut self.0.token).next_held
+        }
+
+        fn top_waiter(&mut self, lock: Self::Lock) -> Option<Priority> {
+            let waiters = lock.waiters.get(&mut self.0.token) as *const WaitList;
+            let k = thread::kernel(self.0);
+            // SAFETY: from a live KCell, with the lock held.
+            k.first_waiter(unsafe { &*waiters }).map(|top| k.priority_of(top))
+        }
+
+        fn blocked_on(&mut self, thread: ThreadId) -> Option<Self::Lock> {
+            thread::kernel(self.0).blocked_on(thread)
+        }
+
+        fn owner(&mut self, lock: Self::Lock) -> Option<ThreadId> {
+            lock.inner.get(&mut self.0.token).owner
+        }
+    }
+
+    /// A thread stopped waiting for this mutex, other than by being given it.
+    pub(crate) fn waiter_left(guard: &mut KernelGuard, mutex: &'static Mutex) {
+        if let Some(owner) = mutex.inner.get(&mut guard.token).owner {
+            pi::propagate(&mut Graph(guard), owner);
+        }
+    }
+
     impl Mutex {
         pub const fn new() -> Self {
             Self {
-                inner: KCell::new(Inner { owner: None, depth: 0 }),
+                inner: KCell::new(Inner {
+                    owner: None,
+                    depth: 0,
+                    next_held: None,
+                }),
                 waiters: KCell::new(WaitList::new()),
             }
+        }
+
+        fn take(&'static self, guard: &mut KernelGuard, thread: ThreadId) {
+            let k = thread::kernel(guard);
+            let next_held = k.held_mutex(thread);
+            k.set_held_mutex(thread, Some(self));
+            let inner = self.inner.get(&mut guard.token);
+            inner.owner = Some(thread);
+            inner.depth = 1;
+            inner.next_held = next_held;
+        }
+
+        fn remove_from_held(&'static self, guard: &mut KernelGuard, owner: ThreadId) {
+            let after_this = self.inner.get(&mut guard.token).next_held.take();
+            let first = thread::kernel(guard).held_mutex(owner);
+            if first.is_some_and(|first| core::ptr::eq(first, self)) {
+                thread::kernel(guard).set_held_mutex(owner, after_this);
+                return;
+            }
+            let mut cursor = first;
+            while let Some(held) = cursor {
+                let inner = held.inner.get(&mut guard.token);
+                if inner.next_held.is_some_and(|next| core::ptr::eq(next, self)) {
+                    inner.next_held = after_this;
+                    return;
+                }
+                cursor = inner.next_held;
+            }
+            unreachable!("a mutex's owner holds it");
         }
 
         pub fn lock(&'static self, timeout: Timeout) -> Result<(), MutexError> {
             let mut guard = KernelGuard::lock();
             let me = thread::kernel(&mut guard).current();
-            let inner = self.inner.get(&mut guard.token);
-            match inner.owner {
-                None => {
-                    inner.owner = Some(me);
-                    inner.depth = 1;
-                    thread::kernel(&mut guard).mutex_acquired(me);
-                    return Ok(());
-                }
-                Some(owner) if owner == me => {
-                    inner.depth += 1;
-                    return Ok(());
-                }
-                Some(owner) if timeout != Timeout::NoWait => {
-                    let k = thread::kernel(&mut guard);
-                    let priority = k.priority_of(me);
-                    k.boost(owner, priority);
-                }
-                Some(_) => {}
+            if self.inner.get(&mut guard.token).owner == Some(me) {
+                self.inner.get(&mut guard.token).depth += 1;
+                return Ok(());
             }
-            // Unlock hands the mutex straight to the woken waiter, so success here
-            // means it's already ours.
-            thread::wait(guard, &self.waiters, timeout).map_err(MutexError::Wait)
+            self.lock_unowned(guard, me, timeout)
+        }
+
+        /// As [`Mutex::lock`], except that this thread already holding it is an error.
+        pub(crate) fn lock_once(&'static self, timeout: Timeout) -> Result<(), MutexError> {
+            let mut guard = KernelGuard::lock();
+            let me = thread::kernel(&mut guard).current();
+            if self.inner.get(&mut guard.token).owner == Some(me) {
+                return Err(MutexError::Recursive);
+            }
+            self.lock_unowned(guard, me, timeout)
+        }
+
+        /// Gets a mutex that this thread doesn't hold.
+        fn lock_unowned(
+            &'static self,
+            mut guard: KernelGuard,
+            me: ThreadId,
+            timeout: Timeout,
+        ) -> Result<(), MutexError> {
+            #[cfg(CONFIG_ASSERT)]
+            assert!(
+                !crate::irq::in_isr(),
+                "a mutex belongs to a thread, not an interrupt handler"
+            );
+            let Some(owner) = self.inner.get(&mut guard.token).owner else {
+                self.take(&mut guard, me);
+                return Ok(());
+            };
+            // Unlock hands the mutex straight to the woken waiter, so success here means it's
+            // already ours. The owner inherits as soon as this thread is on the list, since that's
+            // what it looks at, and before giving up the CPU, or it could run at the old priority.
+            thread::wait_then(guard, &self.waiters, timeout, WaitData::NONE, |guard| {
+                thread::kernel(guard).set_blocked_on(me, self);
+                pi::propagate(&mut Graph(guard), owner);
+            })
+            .map(|_| ())
+            .map_err(MutexError::Wait)
         }
 
         pub fn unlock(&'static self) -> Result<(), MutexError> {
@@ -194,19 +384,39 @@ mod mutex {
             if inner.depth > 0 {
                 return Ok(());
             }
-            inner.owner = None;
-            thread::kernel(&mut guard).mutex_released(me);
-
-            let waiters = self.waiters.get(&mut guard.token) as *mut WaitList;
-            let k = thread::kernel(&mut guard);
-            // SAFETY: `waiters` came from a live KCell and the lock is still held.
-            if let Some(next) = k.wake_one(unsafe { &mut *waiters }) {
-                k.mutex_acquired(next);
-                let inner = self.inner.get(&mut guard.token);
-                inner.owner = Some(next);
-                inner.depth = 1;
-            }
+            self.release(&mut guard, me);
             thread::reschedule_unless_isr();
+            Ok(())
+        }
+
+        /// Gives up a hold on this mutex, to the most urgent waiter if there is one. Doesn't
+        /// switch: the caller has more to do, or will do that itself.
+        fn release(&'static self, guard: &mut KernelGuard, me: ThreadId) {
+            self.remove_from_held(guard, me);
+            self.inner.get(&mut guard.token).owner = None;
+            let waiters = self.waiters.get(&mut guard.token) as *mut WaitList;
+            // SAFETY: from a live KCell, and the lock is still held.
+            if let Some(next) = thread::kernel(guard).wake_one(unsafe { &mut *waiters }) {
+                self.take(guard, next);
+                // It's left waiters behind it, whose priority it now has to carry.
+                pi::propagate(&mut Graph(guard), next);
+            }
+            pi::propagate(&mut Graph(guard), me);
+        }
+
+        /// Lets go of the mutex for a [`CondVar`], the last thing before it blocks. Waiting with it
+        /// held recursively couldn't let anyone else in, so that's refused.
+        pub(crate) fn release_all_for_wait(&'static self, guard: &mut KernelGuard) -> Result<(), MutexError> {
+            let me = thread::kernel(guard).current();
+            let inner = self.inner.get(&mut guard.token);
+            if inner.owner != Some(me) {
+                return Err(MutexError::NotOwner);
+            }
+            if inner.depth > 1 {
+                return Err(MutexError::Recursive);
+            }
+            inner.depth = 0;
+            self.release(guard, me);
             Ok(())
         }
     }

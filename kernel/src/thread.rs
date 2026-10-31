@@ -1,6 +1,7 @@
 //! Threads, scheduling and blocking.
 
 use crate::lock::{KCell, KernelGuard};
+use crate::sync::Mutex;
 use crate::time::Timeout;
 use crate::{Arch, Cpu};
 use core::cell::UnsafeCell;
@@ -22,9 +23,11 @@ const THREADS: usize = MAX_THREADS as usize;
 const LEVELS: usize = NUM_PRIORITIES as usize;
 
 #[cfg(CONFIG_WORKQUEUE)]
-const TIMEOUT_SLOTS: usize = THREADS + hermes_config::MAX_DELAYABLE_WORK as usize;
+const DELAY_SLOTS: usize = hermes_config::MAX_DELAYABLE_WORK as usize;
 #[cfg(not(CONFIG_WORKQUEUE))]
-const TIMEOUT_SLOTS: usize = THREADS;
+const DELAY_SLOTS: usize = 0;
+const TIMER_SLOTS: usize = hermes_config::MAX_TIMERS as usize;
+const TIMEOUT_SLOTS: usize = THREADS + DELAY_SLOTS + TIMER_SLOTS;
 
 #[cfg(CONFIG_SCHED_BITMAP)]
 type ActiveScheduler = sched::Bitmap<THREADS, LEVELS>;
@@ -100,6 +103,19 @@ enum State {
     Exited,
 }
 
+/// What a blocked thread and the object it waits on have to say to each other. The meaning is
+/// the object's own, whether that's where to put a message or which events to look for.
+#[derive(Clone, Copy)]
+pub(crate) struct WaitData {
+    pub ptr: usize,
+    pub a: u32,
+    pub b: u32,
+}
+
+impl WaitData {
+    pub(crate) const NONE: Self = Self { ptr: 0, a: 0, b: 0 };
+}
+
 /// A wait list a blocked thread is on, needed to take it off again on timeout.
 #[derive(Clone, Copy)]
 struct WaitOn(*const WaitList);
@@ -111,7 +127,11 @@ struct Slot {
     base_priority: Priority,
     wait_on: Option<WaitOn>,
     timed_out: bool,
-    mutexes_held: u16,
+    wait_data: WaitData,
+    /// The mutex this thread is waiting for, if that's what it's waiting for.
+    blocked_on: Option<&'static Mutex>,
+    /// The first of the mutexes this thread holds, each of which links to the next.
+    held: Option<&'static Mutex>,
     entry: Option<fn()>,
     stack_bottom: usize,
     end: Option<ThreadEnd>,
@@ -129,7 +149,9 @@ impl Slot {
             base_priority: 0,
             wait_on: None,
             timed_out: false,
-            mutexes_held: 0,
+            wait_data: WaitData::NONE,
+            blocked_on: None,
+            held: None,
             entry: None,
             stack_bottom: 0,
             end: None,
@@ -225,6 +247,7 @@ impl Kernel {
     /// Takes the current thread out of the run queue and, if it's waiting on
     /// something, puts it on that wait list with a timeout.
     fn block_current(&mut self, list: Option<&mut WaitList>, timeout: Timeout) {
+        crate::sync::assert_no_spinlock_held();
         let id = self.current();
         self.sched.remove(id);
         // It has given up the CPU, even if it's woken before the switch happens, as can
@@ -252,7 +275,9 @@ impl Kernel {
     /// Readies a blocked thread, cancelling its timeout. Doesn't touch any wait list.
     fn unblock(&mut self, id: ThreadId) {
         self.timeouts.cancel(Self::timeout_id(id));
-        self.slots[id.index()].wait_on = None;
+        let slot = &mut self.slots[id.index()];
+        slot.wait_on = None;
+        slot.blocked_on = None;
         self.make_ready(id);
     }
 
@@ -263,8 +288,43 @@ impl Kernel {
         Some(id)
     }
 
-    /// A thread's timeout ran out: take it off whatever it waits on and ready it.
-    fn expire_thread(&mut self, id: ThreadId) {
+    /// Wakes every waiter on `list`, and says how many there were.
+    pub(crate) fn wake_all(&mut self, list: &mut WaitList) -> usize {
+        let mut count = 0;
+        while self.wake_one(list).is_some() {
+            count += 1;
+        }
+        count
+    }
+
+    /// Wakes a particular waiter, which must be on `list`.
+    pub(crate) fn wake_waiter(&mut self, list: &mut WaitList, id: ThreadId) {
+        list.0.remove(&mut self.wait_links, id);
+        self.unblock(id);
+    }
+
+    /// The most urgent waiter on a list, left where it is.
+    pub(crate) fn first_waiter(&self, list: &WaitList) -> Option<ThreadId> {
+        list.0.head()
+    }
+
+    /// The waiter behind this one, on whatever list it's on.
+    pub(crate) fn next_waiter(&self, id: ThreadId) -> Option<ThreadId> {
+        self.wait_links.next(id)
+    }
+
+    pub(crate) fn wait_data(&self, id: ThreadId) -> WaitData {
+        self.slots[id.index()].wait_data
+    }
+
+    pub(crate) fn set_wait_data(&mut self, id: ThreadId, data: WaitData) {
+        self.slots[id.index()].wait_data = data;
+    }
+
+    /// A thread's timeout ran out: take it off whatever it waits on and ready it. If that was
+    /// a mutex, its holder may no longer deserve the priority, so the caller is told which.
+    fn expire_thread(&mut self, id: ThreadId) -> Option<&'static Mutex> {
+        let mutex = self.slots[id.index()].blocked_on;
         if let Some(WaitOn(list)) = self.slots[id.index()].wait_on {
             // SAFETY: wait lists live in statics, and we hold the kernel lock. This is
             // the only reference to the list while it's alive.
@@ -273,6 +333,7 @@ impl Kernel {
             self.slots[id.index()].timed_out = true;
         }
         self.unblock(id);
+        mutex
     }
 
     pub(crate) fn arm_timeout(&mut self, slot: usize, ticks: u64) {
@@ -283,6 +344,20 @@ impl Kernel {
 
     pub(crate) fn cancel_timeout(&mut self, slot: usize) -> bool {
         self.timeouts.cancel(TimeoutId((THREADS + slot) as u16))
+    }
+
+    fn timer_timeout_id(slot: usize) -> TimeoutId {
+        TimeoutId((THREADS + DELAY_SLOTS + slot) as u16)
+    }
+
+    /// Arms a kernel timer, by when rather than how long, so that a periodic one doesn't drift.
+    pub(crate) fn arm_timer_at(&mut self, slot: usize, deadline: u64) {
+        self.timeouts.arm(Self::timer_timeout_id(slot), deadline);
+        self.program_alarm();
+    }
+
+    pub(crate) fn cancel_timer(&mut self, slot: usize) {
+        self.timeouts.cancel(Self::timer_timeout_id(slot));
     }
 
     #[cfg(CONFIG_WORKQUEUE)]
@@ -317,34 +392,48 @@ impl Kernel {
         self.program_alarm();
     }
 
-    /// Raises `owner` to at least `priority`, for priority inheritance.
-    pub(crate) fn boost(&mut self, owner: ThreadId, priority: Priority) {
-        let slot = &mut self.slots[owner.index()];
-        if priority < slot.params.priority {
-            slot.params.priority = priority;
-            if slot.state == State::Ready {
-                let params = slot.params;
-                self.sched.update(owner, params);
-            }
-        }
-    }
-
-    pub(crate) fn mutex_acquired(&mut self, id: ThreadId) {
-        self.slots[id.index()].mutexes_held += 1;
-    }
-
-    /// Drops any inherited priority once the thread holds no more mutexes. Holding
-    /// the boost until the last one is released is conservative, but can't invert.
-    pub(crate) fn mutex_released(&mut self, id: ThreadId) {
+    /// Changes a thread's effective priority, keeping its place right wherever it's queued. A
+    /// wait list stays in order, because the next thread woken and the next inheritance both go
+    /// by it.
+    pub(crate) fn set_priority(&mut self, id: ThreadId, priority: Priority) {
         let slot = &mut self.slots[id.index()];
-        slot.mutexes_held -= 1;
-        if slot.mutexes_held == 0 && slot.params.priority != slot.base_priority {
-            slot.params.priority = slot.base_priority;
-            let params = slot.params;
-            if slot.state == State::Ready {
-                self.sched.update(id, params);
+        slot.params.priority = priority;
+        let params = slot.params;
+        match slot.state {
+            State::Ready => self.sched.update(id, params),
+            State::Blocked => {
+                if let Some(WaitOn(list)) = slot.wait_on {
+                    // SAFETY: as in `expire_thread`.
+                    let list = unsafe { &mut *list.cast_mut() };
+                    list.0.remove(&mut self.wait_links, id);
+                    let slots = &self.slots;
+                    list.0.insert_ordered(&mut self.wait_links, id, |other| {
+                        slots[other.index()].params.priority > priority
+                    });
+                }
             }
+            State::Free | State::Exited => {}
         }
+    }
+
+    pub(crate) fn base_priority(&self, id: ThreadId) -> Priority {
+        self.slots[id.index()].base_priority
+    }
+
+    pub(crate) fn held_mutex(&self, id: ThreadId) -> Option<&'static Mutex> {
+        self.slots[id.index()].held
+    }
+
+    pub(crate) fn set_held_mutex(&mut self, id: ThreadId, mutex: Option<&'static Mutex>) {
+        self.slots[id.index()].held = mutex;
+    }
+
+    pub(crate) fn blocked_on(&self, id: ThreadId) -> Option<&'static Mutex> {
+        self.slots[id.index()].blocked_on
+    }
+
+    pub(crate) fn set_blocked_on(&mut self, id: ThreadId, mutex: &'static Mutex) {
+        self.slots[id.index()].blocked_on = Some(mutex);
     }
 
     pub(crate) fn priority_of(&self, id: ThreadId) -> Priority {
@@ -358,6 +447,10 @@ pub struct WaitList(IdList);
 impl WaitList {
     pub const fn new() -> Self {
         Self(IdList::new())
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
@@ -383,14 +476,32 @@ impl Kernel {
             self.unblock(id);
         }
     }
-
-    pub(crate) fn wake_all(&mut self, list: &mut WaitList) {
-        while self.wake_one(list).is_some() {}
-    }
 }
 
 /// Blocks the current thread on `list` and reports how the wait ended.
-pub(crate) fn wait(mut guard: KernelGuard, list: &KCell<WaitList>, timeout: Timeout) -> Result<(), WaitError> {
+pub(crate) fn wait(guard: KernelGuard, list: &KCell<WaitList>, timeout: Timeout) -> Result<(), WaitError> {
+    wait_with(guard, list, timeout, WaitData::NONE).map(|_| ())
+}
+
+/// As [`wait`], leaving `data` for whoever ends the wait, and returning what they left in its place.
+pub(crate) fn wait_with(
+    guard: KernelGuard,
+    list: &KCell<WaitList>,
+    timeout: Timeout,
+    data: WaitData,
+) -> Result<WaitData, WaitError> {
+    wait_then(guard, list, timeout, data, |_| {})
+}
+
+/// As [`wait_with`], running `then` once the thread is on the list, with the lock still held and
+/// before giving up the CPU.
+pub(crate) fn wait_then(
+    mut guard: KernelGuard,
+    list: &KCell<WaitList>,
+    timeout: Timeout,
+    data: WaitData,
+    then: impl FnOnce(&mut KernelGuard),
+) -> Result<WaitData, WaitError> {
     if timeout == Timeout::NoWait {
         return Err(WaitError::WouldBlock);
     }
@@ -400,11 +511,14 @@ pub(crate) fn wait(mut guard: KernelGuard, list: &KCell<WaitList>, timeout: Time
     // SAFETY: `list` came from a live KCell, and the lock is still held.
     k.block_current(Some(unsafe { &mut *list }), timeout);
     let id = k.current();
+    k.slots[id.index()].wait_data = data;
+    then(&mut guard);
     Cpu::reschedule();
-    if kernel(&mut guard).slots[id.index()].timed_out {
+    let slot = &kernel(&mut guard).slots[id.index()];
+    if slot.timed_out {
         Err(WaitError::TimedOut)
     } else {
-        Ok(())
+        Ok(slot.wait_data)
     }
 }
 
@@ -529,6 +643,7 @@ pub(crate) fn kill(id: ThreadId) {
     let k = kernel(&mut guard);
     assert!(k.current != Some(id), "a thread can't kill itself");
     let slot = &mut k.slots[id.index()];
+    let mutex = slot.blocked_on.take();
     match slot.state {
         State::Free | State::Exited => return,
         State::Blocked => {
@@ -541,6 +656,10 @@ pub(crate) fn kill(id: ThreadId) {
         State::Ready => {}
     }
     finish(&mut guard, id, ThreadEnd::Killed);
+    if let Some(mutex) = mutex {
+        crate::sync::mutex_waiter_left(&mut guard, mutex);
+    }
+    crate::sync::futex_thread_killed(&mut guard, id);
 }
 
 /// How the thread finished, if it has.
@@ -657,6 +776,24 @@ impl Thread {
         if slot.state == State::Exited { slot.end } else { None }
     }
 
+    /// Ends a user thread, wherever it's got to, as if it had faulted. Nothing can be done for what
+    /// it had already been given: a message or a semaphore's unit handed to it just before this,
+    /// which it hadn't got back to user mode with, is lost.
+    #[cfg(CONFIG_USERSPACE)]
+    pub fn kill(&'static self) {
+        assert!(
+            self.user.is_some(),
+            "only user threads can be killed: others may hold a mutex"
+        );
+        let id = self.id.load(Ordering::Relaxed);
+        if id != NO_THREAD {
+            let guard = KernelGuard::lock();
+            kill(ThreadId(id));
+            reschedule_unless_isr();
+            drop(guard);
+        }
+    }
+
     /// Makes the thread runnable. A thread that has exited can be started again.
     pub fn start(&'static self) {
         self.start_with_deadline(None);
@@ -745,7 +882,8 @@ fn spawn(
     }
     slot.base_priority = priority;
     slot.params = ThreadParams { priority, deadline };
-    slot.mutexes_held = 0;
+    slot.blocked_on = None;
+    slot.held = None;
     // SAFETY: the stack is exclusively this thread's, and it isn't running yet.
     unsafe { *context_of(id.index()) = Cpu::init_context(stack.add(size), id.index()) };
     k.make_ready(id);
@@ -823,6 +961,7 @@ macro_rules! user_thread {
 /// Gives the CPU to another runnable thread of equal priority, if there is one.
 pub fn yield_now() {
     assert!(!crate::irq::in_isr(), "yield in an interrupt handler");
+    crate::sync::assert_no_spinlock_held();
     let mut guard = KernelGuard::lock();
     let k = kernel(&mut guard);
     let id = k.current();
@@ -923,10 +1062,14 @@ fn on_timer_irq() {
     while let Some(timeout) = kernel(&mut guard).timeouts.pop_expired(now) {
         let index = timeout.0 as usize;
         if index < THREADS {
-            kernel(&mut guard).expire_thread(ThreadId(timeout.0));
-        } else {
+            if let Some(mutex) = kernel(&mut guard).expire_thread(ThreadId(timeout.0)) {
+                crate::sync::mutex_waiter_left(&mut guard, mutex);
+            }
+        } else if index < THREADS + DELAY_SLOTS {
             #[cfg(CONFIG_WORKQUEUE)]
             crate::workq::on_delay_expired(index - THREADS);
+        } else {
+            crate::sync::timer_expired(&mut guard, index - THREADS - DELAY_SLOTS);
         }
     }
     kernel(&mut guard).finish_tick(now);

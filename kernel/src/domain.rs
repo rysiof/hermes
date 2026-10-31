@@ -7,7 +7,7 @@
 //! to all, because threads built into the image run from there.
 
 use crate::lock::{KCell, KernelGuard, Token};
-use crate::sync::Semaphore;
+use crate::sync::{Event, MsgQueue, Pod, Semaphore, UserQueue};
 use core::cell::UnsafeCell;
 use core::ops::Deref;
 use core::sync::atomic::{AtomicU16, Ordering};
@@ -40,9 +40,11 @@ pub enum DomainError {
 pub(crate) enum Object {
     Semaphore(&'static Semaphore),
     Endpoint(u16),
+    Event(&'static Event),
+    MsgQueue(&'static dyn UserQueue),
 }
 
-// SAFETY: semaphores are designed to be used from any thread.
+// SAFETY: these objects are designed to be used from any thread.
 unsafe impl Send for Object {}
 
 struct State {
@@ -172,6 +174,23 @@ pub fn grant_semaphore(id: DomainId, semaphore: &'static Semaphore) -> Result<us
     grant(id, Object::Semaphore(semaphore))
 }
 
+/// Lets a domain use an event set. Returns the handle its threads name it by.
+pub fn grant_event(id: DomainId, event: &'static Event) -> Result<usize, DomainError> {
+    grant(id, Object::Event(event))
+}
+
+/// Lets a domain use a message queue. Returns the handle its threads name it by. Its messages cross
+/// the boundary in both directions, so they have to be something any bytes can be: see [`Pod`].
+pub fn grant_msgq<T: Pod, const N: usize>(id: DomainId, queue: &'static MsgQueue<T, N>) -> Result<usize, DomainError> {
+    const {
+        assert!(
+            size_of::<T>() <= hermes_config::USER_MSGQ_MAX_SIZE as usize,
+            "too big for a kernel stack: see CONFIG_USER_MSGQ_MAX_SIZE"
+        )
+    };
+    grant(id, Object::MsgQueue(queue))
+}
+
 /// Takes back every handle to an endpoint, when its service has gone.
 pub(crate) fn revoke_endpoint(token: &mut Token, endpoint: u16) {
     for state in &mut TABLE.get(token).domains {
@@ -258,6 +277,14 @@ impl MemDomain {
 
     pub fn grant_semaphore(&self, semaphore: &'static Semaphore) -> Result<usize, DomainError> {
         grant_semaphore(self.id(), semaphore)
+    }
+
+    pub fn grant_event(&self, event: &'static Event) -> Result<usize, DomainError> {
+        grant_event(self.id(), event)
+    }
+
+    pub fn grant_msgq<T: Pod, const N: usize>(&self, queue: &'static MsgQueue<T, N>) -> Result<usize, DomainError> {
+        grant_msgq(self.id(), queue)
     }
 }
 

@@ -31,6 +31,8 @@ pub use hermes_arch_api::{Arch, ExitCode};
 pub use hermes_kcore::{Instant, Priority, ThreadId};
 #[cfg(CONFIG_USERSPACE)]
 pub use hermes_user as user;
+#[cfg(CONFIG_USERSPACE)]
+pub use syscall::count as syscall_count;
 
 unsafe extern "Rust" {
     /// The application's entry point, defined with `hermes::main!`.

@@ -19,6 +19,7 @@ package(default_visibility = [
     "crash_serving",
     "driver_client",
     "guest_panics",
+    "uses_futex",
 ]]
 
 [hermes_module(

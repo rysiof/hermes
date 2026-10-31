@@ -577,10 +577,10 @@ With `CONFIG_MULTITHREADING=n`:
 
 | Feature | Behaviour |
 |---|---|
-| `thread!`, `Mutex`, `MsgQueue`, schedulers, `Arch::switch` | Compiled out; use is a compile error with a clear message. |
+| `thread!`, `Mutex`, schedulers, `Arch::switch` | Compiled out; use is a compile error with a clear message. |
 | Interrupts, timers, devices, init levels | Unchanged. |
 | `main` | Runs on the boot stack and may never return. |
-| `Semaphore::take`, `sleep` | Loop on `wait_for_interrupt` until signalled or expired. ISRs can give semaphores. |
+| `Semaphore::take`, `sleep`, and §7.11's others | Loop on `wait_for_interrupt` until signalled or expired. ISRs can give semaphores. |
 | Work queues | No thread. The app calls `workq::run_pending()` from its main loop. |
 
 Zephyr requires threads for its system work queue. Hermes differs here because a super-loop
@@ -792,6 +792,102 @@ untested from a datasheet would be worse than not having it. Each becomes reason
 to its SoC. The table above is everything that isn't tied to one. Not built, though not tied to a SoC:
 NAND and its FTL (`ftl_dhara`), SD over SPI (`sdhc_spi`), SDIO, NVMe, virtio-blk, LittleFS, long file
 names, and DMA or interrupt-driven transfers.
+
+### 7.11 Synchronization
+
+| | Modelled on | Without threads | From user mode | From an interrupt handler |
+|---|---|---|---|---|
+| `SpinLock<T>` | `k_spinlock` | Same | No | Yes |
+| `Semaphore` | `k_sem` | Polled | By handle | `give`, and `take` with `NoWait` |
+| `Mutex`, `Locked<T>` | `k_mutex` | Not there | `hermes_user::Mutex<T>`, on a futex | No |
+| `CondVar` | `k_condvar` | Not there | No | Notify |
+| `RwLock<T>` | none in Zephyr's kernel | Not there | No | No |
+| `Barrier` | `pthread_barrier`, as Zephyr has no kernel one | Not there | No | The last arrival, with `NoWait` |
+| `Futex` | `k_futex` | Polled, and only an interrupt can wake it | By address | `wake`, and `wait` with `NoWait` |
+| `Event` | `k_event` | Polled | By handle | All but waiting; waiting with `NoWait` |
+| `MsgQueue<T, N>` | `k_msgq` | Polled | By handle | With `NoWait` |
+| `Queue<T, N>`, `Stack<T, N>` | `k_fifo`, `k_stack` | Polled | No | `push`, and `pop` with `NoWait` |
+| `Pipe<N>` | `k_pipe` | Polled | No | With `NoWait` |
+| `MemSlab<T, N>` | `k_mem_slab` | Polled | No | With `NoWait` |
+| `Timer` | `k_timer` | Not there | No | Starting and stopping, and it calls one |
+
+"Not there" means there's nothing to coordinate with, or for `Timer`, that the single-threaded image
+keeps time differently; use is a compile error. "Polled" means the call loops on `Cpu::idle_wait`, as
+`Semaphore` always has there, since only an interrupt can change what it's waiting for.
+
+**Rules live in `kcore::sync`, and blocking in `kernel/src/sync`.** Event matching, barrier rounds, the
+futex table, the readers-writer policy, a slab's free list, the ring under queues and pipes and priority
+inheritance are all safe code. They're each compared against a naive model under random operations.
+
+**A waiter and the object it waits on can talk.** `thread::wait_with` leaves a `WaitData` in the thread's
+slot, whose meaning is the object's business: where to put a message, or which events to look for. So
+most things are handed straight over rather than the waiter being woken to look: a message, a slab block,
+a mutex. A woken thread can't then find what it was woken for already gone, there's no barging, and
+timeouts need no recomputing. Pointers in there are to kernel stacks, which stay valid until the thread
+is off the list, and no way of ending a wait can skip that. `Pipe` is the exception: it moves partial
+transfers, so readers and writers look again when woken, with a shared deadline.
+
+**A spinlock on one CPU never spins.** It masks interrupts, so nothing else can run until it's released,
+and finding it held can only mean this CPU holds it, which would be a deadlock. The flag and the loop are
+there anyway, so that SMP needs a CPU number for `holder_tag` and little else. Under `CONFIG_ASSERT` it's
+a panic to lock one twice, to block while holding one, or to release two out of order, which would unmask
+interrupts early.
+
+**Priority inheritance is recomputed, not adjusted.** A thread's priority is its own, or that of the most
+urgent waiter on any mutex it holds. A thread blocked on a mutex has `blocked_on`, a holder has a list
+through the mutexes it holds, and `kcore::sync::pi::propagate` walks up the chain from whichever thread
+was affected, stopping at the first that doesn't change. The same walk serves a waiter arriving, a waiter
+timing out, and a release, so a boost goes as soon as it's no longer owed. A thread whose priority changes
+also moves within whatever wait list it's on, since that's what the next walk reads, and which thread is
+woken next. Deadlocked threads make the walk stop too, as priorities in a cycle can only head towards the
+most urgent of them.
+
+`Locked<T>` is a `Mutex` around a value. It isn't recursive, as two guards on one thread would be two
+`&mut`, so locking it twice is an error. `CondVar::wait` refuses a mutex held recursively for a similar
+reason: it couldn't let anyone in.
+
+**Futexes have no state per word.** A word is user memory, and can't hold anything of the kernel's. All
+that's bounded is how many are being waited on, as each needs a waiter and a thread waits on one at a
+time, so there's a table of `CONFIG_MAX_THREADS` queues and it can't run out. The word's address is the
+key, and a queue with no waiters is free, however it got that way. That matters, since timeouts and
+`kill` take a thread off its wait list by way of general code that has never heard of futexes.
+
+```rust
+static SHARED: UserData<hermes_user::Mutex<u32>> = UserData::new(hermes_user::Mutex::new(0));
+
+fn worker() {                           // two of these, in one domain
+    *SHARED.lock() += 1;                // no system call, unless the other has it
+}
+```
+
+A word has to be aligned, and writable by the caller, even though a wake doesn't write it. So a thread can
+only reach waiters on memory it could already scribble over, and two domains can only share a futex by being
+given the same memory, which is then a feature. The check, the read of the word, and joining the queue all
+happen under one hold of the lock, which is the guarantee: no wake can fall in the gap.
+
+`hermes_user::Mutex` is the usual three states on a word: free, held, and held with others perhaps waiting.
+Taking a free one and releasing one nobody waits for are one atomic operation each. Having no owner in the
+word is what keeps that fast, since user mode has no cheap way to know who it is.
+
+**What happens when a thread is killed.** A waiter is taken off its list, whichever list, and nothing else
+needs to know. What does need care is a thread chosen by a wake that's killed before it runs: its waiters
+take turns to pass one wake along, so if that were lost, the rest would sleep with the mutex free. The table
+notes each wake until its thread is back, and `kill` passes on any still outstanding. Waking a thread in
+vain is no harm, since a futex wait may always end early.
+
+`Thread::kill` is there for user threads only, which can't hold a kernel `Mutex`, because no system call
+leaves one held.
+
+**By handle, like semaphores.** `MemDomain::grant_event` and `grant_msgq` give a domain a handle, checked
+per domain and per kind. A queue can only be granted if its message is `Pod`: any bytes are a valid value,
+and it has no padding to leak. Messages go through the kernel stack, so they're limited to
+`CONFIG_USER_MSGQ_MAX_SIZE`, which is a compile error at the grant. `EVENT_WAIT` returns its bits through a
+structure and not as the call's result, because on a 32-bit target a set with its top bits on would read as
+an error code.
+
+**Timers** run from the timer interrupt and share the queue of thread timeouts, with `CONFIG_MAX_TIMERS`
+slots beyond those for threads and delayed work. A timer takes a slot the first time it's started and keeps
+it, as a static one never goes away.
 
 ## 8. Physical boards
 

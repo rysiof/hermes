@@ -12,6 +12,7 @@ _MODULES = ["//tests/loader/modules:" + name for name in [
     "crash_serving",
     "driver_client",
     "guest_panics",
+    "uses_futex",
     "soft_irq_driver",
     "sloppy_driver",
     "failing_driver",
