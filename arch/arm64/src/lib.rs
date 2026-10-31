@@ -247,8 +247,10 @@ unsafe impl Arch for Cpu {
 
     fn irq_lock() -> u64 {
         let daif: u64;
+        // Not `nomem`: this has to be a barrier to the compiler as well, or memory the lock protects
+        // could be accessed outside it, and values cached across a wait for an interrupt to change them.
         // SAFETY: reads and sets only the IRQ mask.
-        unsafe { asm!("mrs {}, daif", "msr daifset, #2", out(reg) daif, options(nomem, nostack)) };
+        unsafe { asm!("mrs {}, daif", "msr daifset, #2", out(reg) daif, options(nostack)) };
         daif
     }
 
@@ -259,8 +261,10 @@ unsafe impl Arch for Cpu {
     }
 
     fn irq_enable() {
+        // Not `nomem`: this has to be a barrier to the compiler as well, or memory the lock protects
+        // could be accessed outside it, and values cached across a wait for an interrupt to change them.
         // SAFETY: clears only the IRQ mask.
-        unsafe { asm!("msr daifclr, #2", options(nomem, nostack)) };
+        unsafe { asm!("msr daifclr, #2", options(nostack)) };
     }
 
     fn init_context(stack_top: *mut u8, arg: usize) -> Context {
@@ -336,7 +340,7 @@ unsafe impl Arch for Cpu {
     fn idle_wait() {
         // SAFETY: wfi wakes on a pending interrupt even with IRQs masked, so one that
         // arrived before this point isn't lost.
-        unsafe { asm!("wfi", options(nomem, nostack)) };
+        unsafe { asm!("wfi", options(nostack)) };
     }
 
     fn cycle_count() -> u64 {
