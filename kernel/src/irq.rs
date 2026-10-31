@@ -238,7 +238,11 @@ extern "C" fn hermes_irq(cause: usize) {
     if let Some(line) = Intc::claim(cause) {
         #[cfg(CONFIG_TELEMETRY)]
         crate::telemetry::on_irq(line);
+        #[cfg(CONFIG_TRACING)]
+        crate::tracing::on_irq_enter(line);
         dispatch(line);
+        #[cfg(CONFIG_TRACING)]
+        crate::tracing::on_irq_exit(line);
         Intc::complete(line);
     }
     NESTING.fetch_sub(1, Ordering::Relaxed);

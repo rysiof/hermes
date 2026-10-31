@@ -128,11 +128,22 @@ impl Event {
         if woken {
             thread::reschedule_unless_isr();
         }
+        // What's left after those waiting directly have consumed theirs.
+        #[cfg(CONFIG_POLL)]
+        {
+            let bits = self.state.get(&mut guard.token).bits();
+            crate::poll::notify(guard, core::ptr::from_ref(self) as usize, bits);
+        }
     }
 
     /// Without threads, the one that may be waiting looks for itself after each interrupt.
     #[cfg(not(CONFIG_MULTITHREADING))]
     fn deliver(&'static self, _guard: &mut KernelGuard) {}
+
+    #[cfg(CONFIG_POLL)]
+    pub(crate) fn bits_locked(&'static self, token: &mut crate::lock::Token) -> u32 {
+        self.state.get(token).bits()
+    }
 
     /// For a system call, which has already decided the flags make sense.
     #[cfg(CONFIG_USERSPACE)]

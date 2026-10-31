@@ -143,6 +143,7 @@ impl<T> Drop for SpinGuard<'_, T> {
 }
 
 /// Blocking under a spinlock would take the lock, and masked interrupts, to another thread.
+#[cfg(CONFIG_MULTITHREADING)]
 pub(crate) fn assert_none_held() {
     #[cfg(CONFIG_ASSERT)]
     assert!(HELD.load(Ordering::Relaxed) == 0, "blocking with a spinlock held");

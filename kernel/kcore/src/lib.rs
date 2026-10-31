@@ -9,8 +9,11 @@
 // Tests drop borrowing disks to end the borrow, which is the point, even with no Drop to run.
 #![cfg_attr(test, allow(clippy::drop_non_drop))]
 
+pub mod buf;
 pub mod calendar;
 pub mod counter;
+pub mod cpu_load;
+pub mod crc;
 pub mod device;
 pub mod eeprom;
 pub mod elf;
@@ -24,18 +27,25 @@ pub mod log;
 pub mod mem;
 pub mod pagetable;
 pub mod pm;
+pub mod poll;
 pub mod preempt;
+pub mod random;
 pub mod regs;
 pub mod retained;
 pub mod sched;
+pub mod smf;
 pub mod spi;
 pub mod storage;
 pub mod sync;
+pub mod task_wdt;
 pub mod telemetry;
 pub mod timeout;
-pub mod watchdog;
+pub mod timing;
+pub mod trace;
 pub mod virtio;
+pub mod watchdog;
 pub mod work;
+pub mod zbus;
 
 #[cfg(test)]
 extern crate std;

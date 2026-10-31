@@ -8,6 +8,7 @@
 //! isn't over until then. An empty queue offers one by itself.
 
 use super::record::{DROPPED_MAX, Header, Writer};
+use crate::buf::ring_buffer::RingBuffer;
 
 const PREFIX: usize = 2;
 
@@ -26,11 +27,8 @@ pub struct Totals {
 
 /// A queue of up to `N` bytes of records and their prefixes.
 pub struct Queue<const N: usize> {
-    bytes: [u8; N],
-    /// Where the oldest record starts.
-    read: usize,
-    /// Bytes in use from there on, wrapping.
-    used: usize,
+    /// Records with their prefixes, the oldest first.
+    bytes: RingBuffer<N>,
     messages: usize,
     /// Dropped since the last report went in.
     unreported: u32,
@@ -40,9 +38,7 @@ pub struct Queue<const N: usize> {
 impl<const N: usize> Queue<N> {
     pub const fn new() -> Self {
         Self {
-            bytes: [0; N],
-            read: 0,
-            used: 0,
+            bytes: RingBuffer::new(),
             messages: 0,
             unreported: 0,
             totals: Totals {
@@ -69,24 +65,19 @@ impl<const N: usize> Queue<N> {
     }
 
     fn room(&self) -> usize {
-        N - self.used
+        self.bytes.space()
     }
 
     fn append(&mut self, record: &[u8]) {
-        let mut at = (self.read + self.used) % N;
-        let prefix = (record.len() as u16).to_le_bytes();
-        for byte in prefix.iter().chain(record) {
-            self.bytes[at] = *byte;
-            at = (at + 1) % N;
-        }
-        self.used += Self::cost(record.len());
+        self.bytes.put(&(record.len() as u16).to_le_bytes());
+        self.bytes.put(record);
         self.messages += 1;
     }
 
     fn head_len(&self) -> usize {
-        let low = self.bytes[self.read];
-        let high = self.bytes[(self.read + 1) % N];
-        u16::from_le_bytes([low, high]) as usize
+        let mut prefix = [0; PREFIX];
+        self.bytes.peek(&mut prefix);
+        u16::from_le_bytes(prefix) as usize
     }
 
     /// Adds a record, unless there's no room for it, and for a report of drops if one is due.
@@ -149,9 +140,7 @@ impl<const N: usize> Queue<N> {
             self.unreported = 0;
         }
         let len = self.head_len().min(out.len());
-        for (i, byte) in out[..len].iter_mut().enumerate() {
-            *byte = self.bytes[(self.read + PREFIX + i) % N];
-        }
+        self.bytes.peek_at(PREFIX, &mut out[..len]);
         Some(len)
     }
 
@@ -160,9 +149,7 @@ impl<const N: usize> Queue<N> {
         if self.messages == 0 {
             return;
         }
-        let cost = Self::cost(self.head_len());
-        self.read = (self.read + cost) % N;
-        self.used -= cost;
+        self.bytes.skip(Self::cost(self.head_len()));
         self.messages -= 1;
         self.totals.removed += 1;
     }
@@ -424,7 +411,7 @@ mod tests {
             assert_eq!(totals.accepted, model.accepted);
             assert_eq!(totals.dropped, model.dropped);
             assert_eq!(totals.removed, model.removed);
-            assert!(queue.used <= N);
+            assert!(queue.bytes.len() <= N);
         }
         while let Some(expected) = model.pop() {
             assert_eq!(read(&mut queue).as_ref(), Some(&expected), "seed {seed}");

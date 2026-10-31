@@ -136,6 +136,32 @@ pub fn msgq_get(queue: Handle, buffer: &mut [u8], timeout_ms: usize) -> Result<(
     .map(|_| ())
 }
 
+/// Publishes a message of exactly the channel's size to a zbus channel. The timeout covers getting
+/// the channel and any wait for room in its observers' queues. [`Error::Invalid`] means its validator
+/// refused it, and [`Error::NoResources`] that it went out, and some observer missed it.
+pub fn zbus_publish(channel: Handle, message: &[u8], timeout_ms: usize) -> Result<(), Error> {
+    call(
+        sys::ZBUS_PUBLISH,
+        channel,
+        message.as_ptr() as usize,
+        message.len(),
+        timeout_ms,
+    )
+    .map(|_| ())
+}
+
+/// Reads the message of a zbus channel, which has to fit `buffer` exactly.
+pub fn zbus_read(channel: Handle, buffer: &mut [u8], timeout_ms: usize) -> Result<(), Error> {
+    call(
+        sys::ZBUS_READ,
+        channel,
+        buffer.as_mut_ptr() as usize,
+        buffer.len(),
+        timeout_ms,
+    )
+    .map(|_| ())
+}
+
 /// No one holds it.
 const UNLOCKED: u32 = 0;
 /// Someone holds it, and nobody is known to be waiting, so unlocking need not call the kernel.

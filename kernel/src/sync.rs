@@ -42,6 +42,7 @@ pub use pipe::Pipe;
 #[cfg(CONFIG_MULTITHREADING)]
 pub use rwlock::{RwLock, RwReadGuard, RwWriteGuard};
 pub use slab::{MemSlab, SlabBox};
+#[cfg(CONFIG_MULTITHREADING)]
 pub(crate) use spin::assert_none_held as assert_no_spinlock_held;
 pub use spin::{SpinGuard, SpinLock};
 #[cfg(CONFIG_MULTITHREADING)]
@@ -137,6 +138,10 @@ impl Semaphore {
         if *count < self.limit {
             *count += 1;
         }
+        #[cfg(CONFIG_POLL)]
+        if *count > 0 {
+            crate::poll::notify(&mut guard, core::ptr::from_ref(self) as usize, 1);
+        }
     }
 
     pub fn count(&'static self) -> u32 {
@@ -197,6 +202,13 @@ impl Semaphore {
     pub fn count(&'static self) -> u32 {
         let mut guard = KernelGuard::lock();
         *self.count.get(&mut guard.token)
+    }
+}
+
+#[cfg(CONFIG_POLL)]
+impl Semaphore {
+    pub(crate) fn has_units(&'static self, token: &mut crate::lock::Token) -> bool {
+        *self.count.get(token) > 0
     }
 }
 
@@ -294,6 +306,24 @@ mod mutex {
                     next_held: None,
                 }),
                 waiters: KCell::new(WaitList::new()),
+            }
+        }
+
+        /// True if a thread has it. For an interrupt handler, which can't wait for it to be free,
+        /// but which nothing can take it from while it runs. The guard shows the answer's
+        /// only good until this returns, unless the caller is such a handler.
+        #[cfg(CONFIG_ZBUS)]
+        pub(crate) fn is_held(&'static self, mut guard: KernelGuard) -> bool {
+            self.inner.get(&mut guard.token).owner.is_some()
+        }
+
+        /// Lets go of whatever a thread that will never run again was holding, so that those waiting
+        /// aren't left waiting for good.
+        #[cfg(CONFIG_USERSPACE)]
+        pub(crate) fn release_all_held(guard: &mut KernelGuard, thread: ThreadId) {
+            while let Some(mutex) = thread::kernel(guard).held_mutex(thread) {
+                mutex.inner.get(&mut guard.token).depth = 0;
+                mutex.release(guard, thread);
             }
         }
 

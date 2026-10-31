@@ -9,9 +9,10 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use hermes_kcore::virtio::transport::{AnyTransport, Registers};
 use hermes_kcore::virtio::{SharedMemory, VirtioError};
 
-/// How many times to look for a device to have finished before giving up. A request that really
-/// takes this long, seconds under QEMU, is on a machine with other problems.
-const POLLS: u32 = 100_000_000;
+/// How many times to look for a device to have finished before giving up. About 30 seconds under
+/// QEMU, which handles requests on a thread of its own: a busy host can stall that for a second or
+/// more, which a limit near that would report as a dead device.
+const POLLS: u32 = 3_000_000_000;
 
 /// A virtio device on either transport.
 pub type Transport = AnyTransport<Window>;

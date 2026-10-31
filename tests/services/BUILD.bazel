@@ -1,0 +1,165 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
+
+hermes_test(
+    name = "zbus",
+    srcs = [
+        "zbus.rs",
+        "common.rs",
+    ],
+    boards = ALL_BOARDS,
+    conf = "zbus.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "zbus_user",
+    srcs = ["zbus_user.rs"],
+    boards = ALL_BOARDS,
+    conf = "zbus_user.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "task_wdt",
+    srcs = [
+        "task_wdt.rs",
+        "common.rs",
+    ],
+    boards = ALL_BOARDS,
+    conf = "task_wdt.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "task_wdt_hw",
+    srcs = [
+        "task_wdt_hw.rs",
+        "common.rs",
+    ],
+    boards = ALL_BOARDS,
+    conf = "task_wdt.conf",
+    timeout_secs = 60,
+)
+
+# A real reset, which QEMU's log has to show. A run is two boots, and on the simulator that's every
+# seed, so fewer of them.
+hermes_test(
+    name = "task_wdt_reset",
+    srcs = ["task_wdt_reset.rs"],
+    boards = ALL_BOARDS,
+    conf = "task_wdt.conf",
+    expect_resets = 1,
+    sim_seeds = 10,
+)
+
+# The board's own watchdog behind the task watchdog. Bites only, so not on the simulator, where time
+# doesn't pass with interrupts masked.
+hermes_test(
+    name = "task_wdt_device",
+    srcs = ["task_wdt_device.rs"],
+    boards = ["qemu_cortex_m3", "qemu_x86_64"],
+    conf = "task_wdt_device.conf",
+    expect_resets = 1,
+    size = "medium",
+    timeout_secs = 120,
+)
+
+hermes_test(
+    name = "task_wdt_device_esb",
+    srcs = ["task_wdt_device.rs"],
+    boards = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64"],
+    conf = "task_wdt_device.conf",
+    expect_resets = 1,
+    overlay = "//tests/drivers/watchdog:esb.overlay",
+    qemu_args = ["-device", "i6300esb"],
+    size = "medium",
+    timeout_secs = 120,
+)
+
+hermes_test(
+    name = "poll",
+    srcs = [
+        "poll.rs",
+        "common.rs",
+    ],
+    boards = ALL_BOARDS,
+    conf = "poll.conf",
+    timeout_secs = 60,
+)
+
+# With no threads, only an interrupt can make anything ready.
+hermes_test(
+    name = "poll_single",
+    srcs = ["poll_single.rs"],
+    boards = ALL_BOARDS,
+    conf = "poll_single.conf",
+)
+
+hermes_test(
+    name = "buf",
+    srcs = [
+        "buf.rs",
+        "common.rs",
+    ],
+    boards = ALL_BOARDS,
+    conf = "buf.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "random",
+    srcs = ["random.rs"],
+    boards = ALL_BOARDS,
+)
+
+hermes_test(
+    name = "random_single",
+    srcs = ["random.rs"],
+    boards = ALL_BOARDS,
+    conf = "single.conf",
+)
+
+hermes_test(
+    name = "timing",
+    srcs = ["timing.rs"],
+    boards = ALL_BOARDS,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "timing_single",
+    srcs = ["timing.rs"],
+    boards = ALL_BOARDS,
+    conf = "single.conf",
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "cpu_load",
+    srcs = [
+        "cpu_load.rs",
+        "common.rs",
+    ],
+    boards = ALL_BOARDS,
+    conf = "cpu_load.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "tracing",
+    srcs = [
+        "tracing.rs",
+        "common.rs",
+    ],
+    boards = ALL_BOARDS,
+    conf = "tracing.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "tracing_single",
+    srcs = ["tracing_single.rs"],
+    boards = ALL_BOARDS,
+    conf = "tracing_single.conf",
+)

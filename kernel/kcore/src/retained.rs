@@ -64,23 +64,11 @@ pub struct BootInfo {
     pub warm_boots: u32,
 }
 
-/// CRC-32 (IEEE) of words, least significant byte first. Bitwise, to spend no ROM on a table,
-/// as blocks are small and are only checked at boot and when written.
+/// CRC-32 (IEEE) of words, least significant byte first.
 pub fn crc32(words: &[u32]) -> u32 {
-    let mut crc = u32::MAX;
-    for word in words {
-        for byte in word.to_le_bytes() {
-            crc ^= u32::from(byte);
-            for _ in 0..8 {
-                crc = if crc & 1 != 0 {
-                    (crc >> 1) ^ 0xedb8_8320
-                } else {
-                    crc >> 1
-                };
-            }
-        }
-    }
-    !crc
+    words
+        .iter()
+        .fold(0, |crc, word| crate::crc::crc32_ieee_update(crc, &word.to_le_bytes()))
 }
 
 fn seal(block: &mut [u32]) {
@@ -195,6 +183,14 @@ pub fn write(block: &mut [u32], offset: usize, bytes: &[u8]) -> Option<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_checksum_is_the_standard_one() {
+        // A board can't tell, as what seals a block is what checks it. What's in retained RAM from
+        // an older image would be found damaged, so this has to stay as it is.
+        let words = [u32::from_le_bytes(*b"1234"), u32::from_le_bytes(*b"5678")];
+        assert_eq!(super::crc32(&words), 0x9ae0_daaf);
+    }
+
     use super::*;
     use crate::testutil::Rng;
     use std::vec;

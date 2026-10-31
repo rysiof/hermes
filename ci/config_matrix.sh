@@ -81,4 +81,18 @@ check USERSPACE=n "${VIRTIO_NO_STORAGE[@]}"
 check WORKQUEUE=n,LOADER=n "${VIRTIO_NO_STORAGE[@]}"
 check VIRTIO_MMIO=n //tests/drivers/virtio:rng_pci_qemu_arm64 //tests/drivers/virtio:net_pci_qemu_riscv64 //tests/drivers/virtio:blk_pci_qemu_riscv32
 check VIRTIO_PCI=n //tests/drivers/virtio:rng_mmio_qemu_arm64 //tests/drivers/virtio:net_mmio_qemu_riscv64 //tests/drivers/virtio:blk_format_qemu_riscv32
+# Services and libraries are off by default too, or free unless used. Everything has to carry on with
+# them on, and they have to work without what they don't need.
+SERVICES=(//tests/services:zbus //tests/services:task_wdt //tests/services:task_wdt_hw //tests/services:task_wdt_reset //tests/services:poll //tests/services:buf //tests/services:random //tests/services:timing //tests/services:cpu_load //tests/services:tracing)
+check ZBUS=y,TASK_WDT=y,POLL=y,TELEMETRY=y,CPU_LOAD=y,TRACING=y "${ALL_THREADED[@]}" //tests/kernel/irq_shared/... //tests/kernel/workq/... //tests/kernel/sync/... //tests/loader/...
+check POLL=y,TRACING=y,MULTITHREADING=n //tests/smoke/... //tests/kernel/single/... //tests/kernel/sync_single/...
+check HEAP=n "${SERVICES[@]}"
+check USERSPACE=n "${SERVICES[@]}"
+check WORKQUEUE=n,LOADER=n "${SERVICES[@]}"
+check PM=n "${SERVICES[@]}"
+check ASSERT=n "${SERVICES[@]}" //tests/services:zbus_user
+check SCHED_EDF=y "${SERVICES[@]}" //tests/services:zbus_user
+check LOG=y,TELEMETRY=y "${SERVICES[@]}" //tests/services:zbus_user
+check HEAP=n,USERSPACE=n //tests/services:random_single //tests/services:timing_single //tests/services:poll_single //tests/services:tracing_single
+check WORKQUEUE=n //tests/services:random_single //tests/services:timing_single //tests/services:tracing_single
 exit "${status}"

@@ -389,4 +389,71 @@ config TELEMETRY_SNAPSHOT_PERIOD_MS
 	help
 	  Goes through the system work queue, and takes one delayable work item.
 
+config CPU_LOAD
+	bool "How busy the CPU is, by how little the idle thread runs"
+	depends on TELEMETRY && MULTITHREADING
+	help
+	  hermes::cpu_load, from the CPU time telemetry already keeps per thread,
+	  so counted in ticks of the system clock.
+
+config TRACING
+	bool "Record thread switches and interrupts in a ring of binary records"
+	help
+	  hermes::tracing, with the newest records pushing out the oldest. Adds a
+	  record, with interrupts masked, to each context switch, and two to each
+	  interrupt.
+
+config TRACING_BUFFER_RECORDS
+	int "How many records are kept, at 12 bytes each"
+	range 4 65536
+	default 256
+	depends on TRACING
+
+config ZBUS
+	bool "A message bus: typed channels and their observers"
+	depends on MULTITHREADING
+	help
+	  zbus_chan! and hermes::zbus, with listeners that run in the publisher's
+	  context, subscribers and message subscribers. Publishing from user mode
+	  goes by a handle a domain has been granted.
+
+config POLL
+	bool "Waiting for any of several objects at once"
+	help
+	  hermes::poll, for semaphores, queues, event sets and signals. Adds one
+	  comparison each time one of those gets something no thread was waiting
+	  for directly.
+
+config POLL_MAX_REGISTERED
+	int "Objects being polled at once, by all threads together"
+	range 1 1024
+	default 16
+	depends on POLL && MULTITHREADING
+
+config TASK_WDT
+	bool "Task watchdog: channels each fed by their own thread"
+	depends on MULTITHREADING
+	help
+	  hermes::task_wdt, on a kernel timer, which takes one of MAX_TIMERS, and
+	  optionally a hardware watchdog behind it.
+
+if TASK_WDT
+
+config TASK_WDT_CHANNELS
+	int "Channels that can exist at once"
+	range 1 255
+	default 8
+
+config TASK_WDT_MIN_TIMEOUT
+	int "How often a hardware watchdog gets fed, in milliseconds"
+	default 100
+	help
+	  A hardware watchdog's timeout is this plus TASK_WDT_HW_FALLBACK_DELAY.
+
+config TASK_WDT_HW_FALLBACK_DELAY
+	int "Grace for the hardware watchdog after that, in milliseconds"
+	default 20
+
+endif # TASK_WDT
+
 endmenu

@@ -5,6 +5,8 @@ pub mod boot;
 mod bus;
 pub mod clocks;
 pub mod console;
+#[cfg(CONFIG_CPU_LOAD)]
+pub mod cpu_load;
 pub mod device;
 #[cfg(CONFIG_USERSPACE)]
 pub mod domain;
@@ -29,6 +31,9 @@ mod log_macros;
 pub mod mem;
 #[cfg(CONFIG_PM)]
 pub mod pm;
+#[cfg(CONFIG_POLL)]
+pub mod poll;
+pub mod random;
 #[cfg(CONFIG_SPI)]
 pub mod spi;
 pub mod stats;
@@ -38,18 +43,28 @@ pub mod storage;
 pub mod sync;
 #[cfg(CONFIG_USERSPACE)]
 mod syscall;
+#[cfg(CONFIG_TASK_WDT)]
+pub mod task_wdt;
 #[cfg(CONFIG_TELEMETRY)]
 pub mod telemetry;
 pub mod test;
 #[cfg(CONFIG_MULTITHREADING)]
 pub mod thread;
 pub mod time;
+pub mod timing;
+#[cfg(CONFIG_TRACING)]
+pub mod tracing;
 #[cfg(CONFIG_WORKQUEUE)]
 pub mod workq;
+#[cfg(CONFIG_ZBUS)]
+pub mod zbus;
 
 pub use clocks::{counter, hwinfo, rtc, watchdog};
 pub use hermes_arch::Cpu;
 pub use hermes_arch_api::{Arch, ExitCode, ResetKind};
+pub use hermes_kcore::buf;
+pub use hermes_kcore::crc;
+pub use hermes_kcore::smf;
 pub use hermes_kcore::{Instant, Priority, ThreadId, device_define, sys_init};
 #[cfg(CONFIG_USERSPACE)]
 pub use hermes_user as user;

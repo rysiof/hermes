@@ -18,8 +18,48 @@ const RELOAD: u32 = (node::CLOCK_FREQUENCY as u64 / TICK_HZ) as u32 - 1;
 /// Handled only with interrupts masked, so two halves are safe without CAS on u64.
 static TICKS_LOW: AtomicU32 = AtomicU32::new(0);
 static TICKS_HIGH: AtomicU32 = AtomicU32::new(0);
+static LAST_CYCLES_LOW: AtomicU32 = AtomicU32::new(0);
+static LAST_CYCLES_HIGH: AtomicU32 = AtomicU32::new(0);
 
 pub struct SysTick;
+
+impl SysTick {
+    /// Clock cycles since `init`, from the ticks so far and how far into this one the counter is.
+    /// Call with interrupts masked, or a tick could arrive partway through. One may be pending from
+    /// before they were masked, or from while they have been, which the kernel hasn't counted yet. Masked
+    /// for two ticks, this falls behind.
+    pub fn cycles() -> u64 {
+        const ICSR: *const u32 = 0xe000_ed04 as *const u32;
+        const ICSR_PENDSTSET: u32 = 1 << 26;
+        // SAFETY: reading system control registers.
+        let pending = || unsafe { ICSR.read_volatile() & ICSR_PENDSTSET != 0 };
+        // A reload between looking at the flag and the counter would pair a new value with an old flag.
+        let (was_pending, value) = loop {
+            let before = pending();
+            // SAFETY: as above.
+            let value = unsafe { CVR.read_volatile() };
+            if pending() == before {
+                break (before, value);
+            }
+        };
+        let period = u64::from(RELOAD) + 1;
+        let ticks = Self::now() + u64::from(was_pending);
+        let cycles = ticks * period + u64::from(RELOAD - value);
+        // QEMU works out the counter from the time, and only sets the flag when it next gets round to
+        // the timer, so the counter can reload well before the flag says so. A count that's gone back
+        // by most of a tick means that's where this is. On hardware the two change together.
+        let last =
+            (LAST_CYCLES_HIGH.load(Ordering::Relaxed) as u64) << 32 | LAST_CYCLES_LOW.load(Ordering::Relaxed) as u64;
+        let cycles = if cycles < last && last - cycles > period / 2 {
+            cycles + period
+        } else {
+            cycles
+        };
+        LAST_CYCLES_LOW.store(cycles as u32, Ordering::Relaxed);
+        LAST_CYCLES_HIGH.store((cycles >> 32) as u32, Ordering::Relaxed);
+        cycles
+    }
+}
 
 impl Timer for SysTick {
     const LINE: u32 = crate::intc::nvic::TIMER_LINE;

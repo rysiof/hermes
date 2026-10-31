@@ -31,6 +31,11 @@ pub mod sys {
     pub const MSGQ_GET: usize = 19;
     /// Logging and its kin start here, leaving room below for what's added elsewhere.
     pub const LOG_WRITE: usize = 32;
+    /// Publishes to a zbus channel by handle: `(handle, message, length, timeout_ms)`. A message
+    /// that some observer had no room for is published, and this returns `NoResources`.
+    pub const ZBUS_PUBLISH: usize = 40;
+    /// Reads a zbus channel's message by handle: `(handle, buffer, length, timeout_ms)`.
+    pub const ZBUS_READ: usize = 41;
 }
 
 /// Why a system call failed. On the wire it's the negated value, as a `usize`.

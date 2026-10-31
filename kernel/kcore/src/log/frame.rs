@@ -17,18 +17,7 @@ const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwx
 
 /// CRC-16/XMODEM, which is simple, and which Python's `binascii.crc_hqx` also computes.
 pub fn crc16(bytes: &[u8]) -> u16 {
-    let mut crc = 0u16;
-    for byte in bytes {
-        crc ^= (*byte as u16) << 8;
-        for _ in 0..8 {
-            crc = if crc & 0x8000 != 0 {
-                (crc << 1) ^ 0x1021
-            } else {
-                crc << 1
-            };
-        }
-    }
-    crc
+    crate::crc::crc16_itu_t(0, bytes)
 }
 
 /// Writes one frame, without a line ending. Needs no memory for the record, however long.

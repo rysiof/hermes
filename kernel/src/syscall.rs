@@ -122,6 +122,18 @@ fn message_queue(handle: usize, len: usize) -> Result<&'static dyn crate::sync::
     }
 }
 
+/// A domain's zbus channel, once the buffer has been shown to be the size of a message.
+#[cfg(CONFIG_ZBUS)]
+fn zbus_channel(handle: usize, len: usize) -> Result<&'static dyn crate::zbus::UserChannel, Error> {
+    let mut guard = KernelGuard::lock();
+    let domain = current_domain(&mut guard);
+    match domain::object(&mut guard.token, domain, handle) {
+        Some(Object::ZbusChannel(channel)) if channel.message_size() == len => Ok(channel),
+        Some(Object::ZbusChannel(_)) => Err(Error::Invalid),
+        _ => Err(Error::BadHandle),
+    }
+}
+
 fn dispatch(number: usize, a0: usize, a1: usize, a2: usize, a3: usize) -> Result<usize, Error> {
     match number {
         sys::EXIT => thread::exit_with_code(a0),
@@ -172,6 +184,12 @@ fn dispatch(number: usize, a0: usize, a1: usize, a2: usize, a3: usize) -> Result
         sys::IPC_REPLY => crate::ipc::reply_from_user(a0, a1, a2).map(|()| 0),
         #[cfg(CONFIG_LOG)]
         sys::LOG_WRITE => crate::log::user::write_from_user(read_struct(a0)?),
+        #[cfg(CONFIG_ZBUS)]
+        sys::ZBUS_PUBLISH => zbus_channel(a0, a2)?
+            .publish_from_user(a1, timeout_from(a3))
+            .map(|()| 0),
+        #[cfg(CONFIG_ZBUS)]
+        sys::ZBUS_READ => zbus_channel(a0, a2)?.read_to_user(a1, timeout_from(a3)).map(|()| 0),
         _ => Err(Error::NoSuchCall),
     }
 }

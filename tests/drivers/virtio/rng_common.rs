@@ -67,7 +67,13 @@ hermes::ktest! {
         fill(&mut first);
         fill(&mut second);
         assert_ne!(first[200..], second[200..]);
-        assert_ne!(first[256], 0);
+        // Any one random byte can be zero, one time in 256, but not this many in a row.
+        let mut last_bytes = first[256] | second[256];
+        for _ in 0..30 {
+            fill(&mut second);
+            last_bytes |= second[256];
+        }
+        assert_ne!(last_bytes, 0, "the byte past one request's worth never got filled");
         looks_random_tail(&first);
     }
 

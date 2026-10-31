@@ -6,26 +6,26 @@
 #![no_std]
 
 pub mod bus;
+pub mod counter;
 #[cfg(CONFIG_EEPROM)]
 pub mod eeprom;
-#[cfg(CONFIG_GPIO)]
-pub mod gpio;
-#[cfg(CONFIG_I2C)]
-pub mod i2c;
-pub mod counter;
-pub mod hwinfo;
 pub mod entropy;
 pub mod ethernet;
+#[cfg(CONFIG_GPIO)]
+pub mod gpio;
+pub mod hwinfo;
+#[cfg(CONFIG_I2C)]
+pub mod i2c;
 pub mod intc;
 pub mod memprot;
 pub mod power_domain;
 pub mod rtc;
 pub mod serial;
+pub mod shared;
 #[cfg(CONFIG_SPI)]
 pub mod spi;
-pub mod shared;
 pub mod storage;
 pub mod timer;
-pub mod watchdog;
 #[cfg(CONFIG_VIRTIO)]
 pub mod virtio;
+pub mod watchdog;

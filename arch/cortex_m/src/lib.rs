@@ -270,6 +270,11 @@ extern "C" fn hermes_nmi() -> u32 {
 
 const VTOR: *mut u32 = 0xe000_ed08 as *mut u32;
 const ICSR: *mut u32 = 0xe000_ed04 as *mut u32;
+const DEMCR: *mut u32 = 0xe000_edfc as *mut u32;
+const DEMCR_TRCENA: u32 = 1 << 24;
+const DWT_CTRL: *mut u32 = 0xe000_1000 as *mut u32;
+const DWT_CTRL_CYCCNTENA: u32 = 1;
+const DWT_CYCCNT: *mut u32 = 0xe000_1004 as *mut u32;
 const ICSR_PENDSVSET: u32 = 1 << 28;
 const SHPR3: *mut u32 = 0xe000_ed20 as *mut u32;
 const PENDSV_LOWEST_PRIORITY: u32 = 0xff << 16;
@@ -321,6 +326,9 @@ unsafe impl Arch for Cpu {
             SHPR3.write_volatile(SHPR3.read_volatile() | PENDSV_LOWEST_PRIORITY);
             // Faults from user mode are separate from HardFault, and so can be survived.
             SHCSR.write_volatile(SHCSR.read_volatile() | SHCSR_ENABLE_FAULTS);
+            // The cycle counter, if the chip has one. It doesn't matter if not: writes are ignored.
+            DEMCR.write_volatile(DEMCR.read_volatile() | DEMCR_TRCENA);
+            DWT_CTRL.write_volatile(DWT_CTRL.read_volatile() | DWT_CTRL_CYCCNTENA);
         }
     }
 
@@ -428,8 +436,11 @@ unsafe impl Arch for Cpu {
         unsafe { asm!("wfi", options(nostack)) };
     }
 
+    /// The DWT's cycle counter, 32 bits wide. It's zero where there's no DWT, as on QEMU's Cortex-M3,
+    /// whose registers read as zero and ignore writes. `timing` knows about that, and uses SysTick.
     fn cycle_count() -> u64 {
-        0
+        // SAFETY: a read of a register that does nothing else, in a range that doesn't fault.
+        u64::from(unsafe { DWT_CYCCNT.read_volatile() })
     }
 
     fn exit(code: ExitCode) -> ! {
