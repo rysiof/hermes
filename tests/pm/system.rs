@@ -97,7 +97,12 @@ fn prefer_active(_us: Option<u64>) -> SystemState {
     Active
 }
 
+// Each well inside its state's range on the shared power_states.dtsi: a machine that's busy with other
+// things can stall the CPU for tens of milliseconds, which would come off the time left.
+const SHORT: u64 = 5;
 const DEEP: u64 = 400;
+/// For when a policy forces the state. A sleep that's over before it gets to idle wouldn't enter any.
+const FORCED: u64 = 20;
 
 hermes::ktest! {
     fn the_states_come_from_the_devicetree() {
@@ -110,12 +115,12 @@ hermes::ktest! {
     }
 
     fn a_short_sleep_only_gets_runtime_idle() {
-        assert_eq!(state_for_sleep(2), RuntimeIdle);
+        assert_eq!(state_for_sleep(SHORT), RuntimeIdle);
     }
 
     fn longer_sleeps_go_deeper() {
-        assert_eq!(state_for_sleep(30), SuspendToIdle);
-        assert_eq!(state_for_sleep(100), Standby);
+        assert_eq!(state_for_sleep(40), SuspendToIdle);
+        assert_eq!(state_for_sleep(150), Standby);
         assert_eq!(state_for_sleep(DEEP), SuspendToRam);
     }
 
@@ -131,7 +136,7 @@ hermes::ktest! {
         system::on_change(logging_notifier).unwrap();
         // One pass only: a sleep that ends within a state's reach would go round several times.
         policy::set_policy(Some(prefer_standby));
-        sleep(1);
+        sleep(FORCED);
         policy::set_policy(Some(prefer_active));
         system::remove_on_change(logging_notifier);
         policy::set_policy(None);
@@ -160,7 +165,7 @@ hermes::ktest! {
     fn runtime_idle_leaves_devices_alone() {
         fresh();
         system::on_change(logging_notifier).unwrap();
-        sleep(2);
+        sleep(SHORT);
         system::remove_on_change(logging_notifier);
         take_first_pass(&[
             notifier_event(RuntimeIdle, Phase::Entering),
@@ -173,7 +178,7 @@ hermes::ktest! {
         runtime_get(&LEAF_B).unwrap();
         clear_log();
         policy::set_policy(Some(prefer_standby));
-        sleep(1);
+        sleep(FORCED);
         policy::set_policy(Some(prefer_active));
         policy::set_policy(None);
         // Others go, but never leaf_b or the domains above it.
@@ -189,7 +194,7 @@ hermes::ktest! {
         suspend(&SOLO).unwrap();
         clear_log();
         policy::set_policy(Some(prefer_standby));
-        sleep(1);
+        sleep(FORCED);
         policy::set_policy(None);
         assert!(!logged_any(&PROBE_SOLO), "it wasn't the system's to touch");
         assert_eq!(state(&SOLO), PowerState::Suspended);
@@ -202,7 +207,7 @@ hermes::ktest! {
         b.fail_next(Suspend, -31);
         system::on_change(logging_notifier).unwrap();
         policy::set_policy(Some(prefer_standby));
-        sleep(1);
+        sleep(FORCED);
         system::remove_on_change(logging_notifier);
         policy::set_policy(None);
         take_first_pass(&[
@@ -252,11 +257,11 @@ hermes::ktest! {
 
     fn a_policy_can_override() {
         policy::set_policy(Some(prefer_standby));
-        assert_eq!(state_for_sleep(2), Standby, "deeper than the time would justify");
+        assert_eq!(state_for_sleep(SHORT), Standby, "deeper than the time would justify");
         policy::set_policy(Some(prefer_active));
         assert_eq!(state_for_sleep(DEEP), Active);
         policy::set_policy(None);
-        assert_eq!(state_for_sleep(2), RuntimeIdle);
+        assert_eq!(state_for_sleep(SHORT), RuntimeIdle);
     }
 
     fn a_lock_beats_a_policy() {
@@ -273,7 +278,7 @@ hermes::ktest! {
         irq::connect(irq::SOFT_LINE, 1, on_soft).unwrap();
         system::on_change(raising_notifier).unwrap();
         policy::set_policy(Some(prefer_standby));
-        sleep(1);
+        sleep(FORCED);
         policy::set_policy(None);
         system::remove_on_change(raising_notifier);
         irq::disconnect(irq::SOFT_LINE);
