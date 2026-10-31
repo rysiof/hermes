@@ -64,23 +64,11 @@ pub struct BootInfo {
     pub warm_boots: u32,
 }
 
-/// CRC-32 (IEEE) of words, least significant byte first. Bitwise, to spend no ROM on a table,
-/// as blocks are small and are only checked at boot and when written.
+/// CRC-32 (IEEE) of words, least significant byte first.
 pub fn crc32(words: &[u32]) -> u32 {
-    let mut crc = u32::MAX;
-    for word in words {
-        for byte in word.to_le_bytes() {
-            crc ^= u32::from(byte);
-            for _ in 0..8 {
-                crc = if crc & 1 != 0 {
-                    (crc >> 1) ^ 0xedb8_8320
-                } else {
-                    crc >> 1
-                };
-            }
-        }
-    }
-    !crc
+    words
+        .iter()
+        .fold(0, |crc, word| crate::crc::crc32_ieee_update(crc, &word.to_le_bytes()))
 }
 
 fn seal(block: &mut [u32]) {

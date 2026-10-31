@@ -82,3 +82,58 @@ hermes_test(
     conf = "buf.conf",
     timeout_secs = 60,
 )
+
+hermes_test(
+    name = "random",
+    srcs = ["random.rs"],
+    boards = ALL_BOARDS,
+)
+
+hermes_test(
+    name = "random_single",
+    srcs = ["random.rs"],
+    boards = ALL_BOARDS,
+    conf = "single.conf",
+)
+
+hermes_test(
+    name = "timing",
+    srcs = ["timing.rs"],
+    boards = ALL_BOARDS,
+)
+
+hermes_test(
+    name = "timing_single",
+    srcs = ["timing.rs"],
+    boards = ALL_BOARDS,
+    conf = "single.conf",
+)
+
+hermes_test(
+    name = "cpu_load",
+    srcs = [
+        "cpu_load.rs",
+        "common.rs",
+    ],
+    boards = ALL_BOARDS,
+    conf = "cpu_load.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "tracing",
+    srcs = [
+        "tracing.rs",
+        "common.rs",
+    ],
+    boards = ALL_BOARDS,
+    conf = "tracing.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "tracing_single",
+    srcs = ["tracing_single.rs"],
+    boards = ALL_BOARDS,
+    conf = "tracing_single.conf",
+)

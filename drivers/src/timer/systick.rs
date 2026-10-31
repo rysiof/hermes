@@ -21,6 +21,23 @@ static TICKS_HIGH: AtomicU32 = AtomicU32::new(0);
 
 pub struct SysTick;
 
+impl SysTick {
+    /// Clock cycles since `init`, from the ticks so far and how far into this one the counter is.
+    /// Call with interrupts masked, or a tick could arrive partway through. One may be pending from
+    /// before they were masked, and at most one can be. Masked for two ticks, this falls behind.
+    pub fn cycles() -> u64 {
+        const ICSR: *const u32 = 0xe000_ed04 as *const u32;
+        const ICSR_PENDSTSET: u32 = 1 << 26;
+        // SAFETY: reading system control registers. The counter is read first, since after it the
+        // pending flag says whether the reload that gave this value has been counted yet. It could
+        // reload just after that read and before the flag, so that's looked for by the value too.
+        let (value, pending) = unsafe { (CVR.read_volatile(), ICSR.read_volatile() & ICSR_PENDSTSET != 0) };
+        let just_reloaded = pending && value > RELOAD / 2;
+        let ticks = Self::now() + u64::from(just_reloaded);
+        ticks * (u64::from(RELOAD) + 1) + u64::from(RELOAD - value)
+    }
+}
+
 impl Timer for SysTick {
     const LINE: u32 = crate::intc::nvic::TIMER_LINE;
 

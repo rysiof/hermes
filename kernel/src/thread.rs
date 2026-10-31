@@ -569,6 +569,8 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
     let from = k.current.map_or(BOOT_CONTEXT, |id| id.index());
     #[cfg(CONFIG_TELEMETRY)]
     crate::telemetry::on_switch(k.current, next);
+    #[cfg(CONFIG_TRACING)]
+    crate::tracing::on_switch(k.current, next);
     k.current = Some(next);
     k.sched.on_switch(next);
     #[cfg(CONFIG_USERSPACE)]
@@ -742,6 +744,16 @@ impl<const N: usize> Default for Stack<N> {
 }
 
 const NO_THREAD: u16 = u16::MAX;
+
+/// The idle thread's slot, as it's the first to start.
+#[cfg(CONFIG_CPU_LOAD)]
+pub(crate) const IDLE_THREAD: ThreadId = ThreadId(0);
+
+/// True if it's the idle thread running, or which an interrupt handler has interrupted.
+#[cfg(CONFIG_CPU_LOAD)]
+pub(crate) fn idle_is_current(guard: &mut KernelGuard) -> bool {
+    kernel(guard).current == Some(IDLE_THREAD)
+}
 
 /// A thread declared in a static with `thread!`.
 pub struct Thread {
@@ -1126,7 +1138,10 @@ pub(crate) fn start() -> ! {
     let mut guard = KernelGuard::lock();
     let k = kernel(&mut guard);
     let (stack, size) = IDLE_STACK.region();
-    spawn(k, idle_main, stack, size, IDLE_PRIORITY, None);
+    let idle = spawn(k, idle_main, stack, size, IDLE_PRIORITY, None);
+    #[cfg(CONFIG_CPU_LOAD)]
+    assert!(idle == IDLE_THREAD);
+    let _ = idle;
     let (stack, size) = MAIN_STACK.region();
     spawn(
         k,

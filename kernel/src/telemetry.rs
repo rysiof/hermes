@@ -50,6 +50,12 @@ mod scheduling {
         }
     }
 
+    /// How many ticks the thread running now has been running, which isn't in its count yet.
+    #[cfg(CONFIG_CPU_LOAD)]
+    pub(crate) fn ticks_since_switch() -> u32 {
+        (SysTimer::now() as u32).wrapping_sub(LAST_SWITCH.load(Ordering::Relaxed))
+    }
+
     /// How many context switches there have been since boot.
     pub fn context_switches() -> u32 {
         SWITCHES.load(Ordering::Relaxed)
@@ -64,6 +70,8 @@ mod scheduling {
 #[cfg(CONFIG_MULTITHREADING)]
 pub(crate) use scheduling::on_switch;
 #[cfg(CONFIG_MULTITHREADING)]
+#[cfg(CONFIG_CPU_LOAD)]
+pub(crate) use scheduling::ticks_since_switch;
 pub use scheduling::{context_switches, thread_cpu_ticks};
 
 /// How many interrupts have arrived on a line since boot.

@@ -3,6 +3,8 @@
 
 pub mod boot;
 pub mod console;
+#[cfg(CONFIG_CPU_LOAD)]
+pub mod cpu_load;
 pub mod device;
 #[cfg(CONFIG_USERSPACE)]
 pub mod domain;
@@ -23,6 +25,7 @@ pub mod mem;
 pub mod pm;
 #[cfg(CONFIG_POLL)]
 pub mod poll;
+pub mod random;
 pub mod stats;
 mod stats_macros;
 #[cfg(CONFIG_STORAGE)]
@@ -38,6 +41,9 @@ pub mod test;
 #[cfg(CONFIG_MULTITHREADING)]
 pub mod thread;
 pub mod time;
+pub mod timing;
+#[cfg(CONFIG_TRACING)]
+pub mod tracing;
 #[cfg(CONFIG_WORKQUEUE)]
 pub mod workq;
 #[cfg(CONFIG_ZBUS)]
@@ -46,6 +52,7 @@ pub mod zbus;
 pub use hermes_arch::Cpu;
 pub use hermes_arch_api::{Arch, ExitCode, ResetKind};
 pub use hermes_kcore::buf;
+pub use hermes_kcore::crc;
 pub use hermes_kcore::smf;
 pub use hermes_kcore::{Instant, Priority, ThreadId, device_define, sys_init};
 #[cfg(CONFIG_USERSPACE)]

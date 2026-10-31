@@ -10,6 +10,8 @@
 #![cfg_attr(test, allow(clippy::drop_non_drop))]
 
 pub mod buf;
+pub mod cpu_load;
+pub mod crc;
 pub mod device;
 pub mod elf;
 pub mod fs;
@@ -22,6 +24,7 @@ pub mod pagetable;
 pub mod pm;
 pub mod poll;
 pub mod preempt;
+pub mod random;
 pub mod retained;
 pub mod sched;
 pub mod smf;
@@ -30,6 +33,8 @@ pub mod sync;
 pub mod task_wdt;
 pub mod telemetry;
 pub mod timeout;
+pub mod timing;
+pub mod trace;
 pub mod work;
 pub mod zbus;
 
