@@ -3,6 +3,7 @@
 use super::{TICK_HZ, Timer};
 use hermes_dt::labels::clint as node;
 
+#[cfg(not(CONFIG_RISCV_S_MODE))]
 const MTIMECMP0: usize = node::REG_ADDR + 0x4000;
 const MTIME: usize = node::REG_ADDR + 0xbff8;
 const CYCLES_PER_TICK: u64 = node::CLOCK_FREQUENCY as u64 / TICK_HZ;
@@ -29,13 +30,19 @@ fn mtime() -> u64 {
     }
 }
 
-#[cfg(target_pointer_width = "64")]
+/// Only machine mode can have this, so it has to be asked.
+#[cfg(CONFIG_RISCV_S_MODE)]
+fn set_mtimecmp(value: u64) {
+    hermes_arch::shim_set_timer(value);
+}
+
+#[cfg(all(target_pointer_width = "64", not(CONFIG_RISCV_S_MODE)))]
 fn set_mtimecmp(value: u64) {
     // SAFETY: CLINT register from the devicetree.
     unsafe { (MTIMECMP0 as *mut u64).write_volatile(value) };
 }
 
-#[cfg(target_pointer_width = "32")]
+#[cfg(all(target_pointer_width = "32", not(CONFIG_RISCV_S_MODE)))]
 fn set_mtimecmp(value: u64) {
     let (low, high) = (MTIMECMP0 as *mut u32, (MTIMECMP0 + 4) as *mut u32);
     // SAFETY: CLINT registers from the devicetree. Raising the low half first means

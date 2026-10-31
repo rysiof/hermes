@@ -1,0 +1,8 @@
+description: >-
+  RISC-V page tables, Sv39 or Sv32 by the XLEN, with the kernel in supervisor mode. The `reg` entry is
+  the window of memory-mapped devices the kernel can reach, as whole pages.
+compatible: "riscv,sv"
+include: base.yaml
+properties:
+  reg:
+    required: true

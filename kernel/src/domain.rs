@@ -135,6 +135,40 @@ pub fn remove_region(id: DomainId, region: Region) {
     }
 }
 
+/// Takes a whole mapping from `hermes::mm` away from a domain, whatever it allowed.
+#[cfg(CONFIG_MM)]
+pub(crate) fn remove_window_region(domain: u16, start: usize, size: usize) {
+    let mut guard = KernelGuard::lock();
+    let table = TABLE.get(&mut guard.token);
+    for access in [Access::ReadWrite, Access::ReadOnly, Access::ReadExecute] {
+        if table.domains[domain as usize]
+            .regions
+            .remove(Region::new(start, size, access))
+        {
+            publish(table, domain as usize).expect("removing a region can't need more resources");
+            return;
+        }
+    }
+}
+
+/// Changes what a domain may do with a whole mapping from `hermes::mm`, so system calls are held to it.
+#[cfg(CONFIG_MM)]
+pub(crate) fn change_window_region(domain: u16, start: usize, size: usize, new: Access) {
+    let mut guard = KernelGuard::lock();
+    let table = TABLE.get(&mut guard.token);
+    let state = &mut table.domains[domain as usize];
+    for access in [Access::ReadWrite, Access::ReadOnly, Access::ReadExecute] {
+        if state.regions.remove(Region::new(start, size, access)) {
+            state
+                .regions
+                .add(Region::new(start, size, new), memprot::GRANULE)
+                .expect("there's room for what was just taken out");
+            publish(table, domain as usize).expect("no more of a region can't need more resources");
+            return;
+        }
+    }
+}
+
 /// Frees a domain that no thread is using. Its handles and page tables go with it.
 pub fn destroy(id: DomainId) -> Result<(), DomainError> {
     let mut guard = KernelGuard::lock();
@@ -143,6 +177,11 @@ pub fn destroy(id: DomainId) -> Result<(), DomainError> {
     if table.domains[index].threads != 0 {
         return Err(DomainError::InUse);
     }
+    #[cfg(CONFIG_MM)]
+    if crate::mm::domain_has_mappings(&mut guard.token, id.0) {
+        return Err(DomainError::InUse);
+    }
+    let table = TABLE.get(&mut guard.token);
     if table.active == Some(id.0) {
         Protection::deactivate();
         table.active = None;

@@ -8,6 +8,8 @@ use core::arch::asm;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 use hermes_dt::chosen::{memprot as node, sram};
+#[cfg(CONFIG_MM)]
+use hermes_kcore::pagetable::{Attr, PageTables, Track};
 use hermes_kcore::short_descriptor::{ROOT_SIZE, Root, ShortPool, TABLE_SIZE, Table};
 
 const TABLES: usize = hermes_config::MMU_TABLE_POOL as usize;
@@ -15,8 +17,12 @@ const TABLES: usize = hermes_config::MMU_TABLE_POOL as usize;
 const DOMAINS: usize = hermes_config::MAX_DOMAINS as usize;
 #[cfg(not(CONFIG_USERSPACE))]
 const DOMAINS: usize = 0;
-/// One for each domain, and the kernel's, and the one being built when a map is replaced.
+/// One for each domain, and the kernel's, and the one being built when a map is replaced. Then the roots
+/// of windows, which take a root's whole 16 KiB, for the sake of a few of its entries.
+#[cfg(not(CONFIG_MM))]
 const ROOTS: usize = DOMAINS + 2;
+#[cfg(CONFIG_MM)]
+const ROOTS: usize = DOMAINS + 2 + DOMAINS + 1;
 
 struct Storage<T>(UnsafeCell<T>);
 
@@ -84,6 +90,26 @@ impl TableKind for ShortDescriptor {
     fn root_phys(root: usize) -> u64 {
         ShortPool::root_phys(ROOT_TABLES.0.get() as u64, root)
     }
+
+    #[cfg(CONFIG_MM)]
+    fn root_entry_size() -> usize {
+        <ShortPool as PageTables>::root_entry_size()
+    }
+
+    #[cfg(CONFIG_MM)]
+    fn page_entry(phys: u64, attr: Attr, track: Track) -> u64 {
+        <ShortPool as PageTables>::page_entry(phys, attr, track)
+    }
+
+    #[cfg(CONFIG_MM)]
+    fn page_track(entry: u64) -> Track {
+        <ShortPool as PageTables>::page_track(entry)
+    }
+
+    #[cfg(CONFIG_MM)]
+    fn page_phys(entry: u64) -> u64 {
+        <ShortPool as PageTables>::page_phys(entry)
+    }
 }
 
 pub struct Mmu;
@@ -116,6 +142,53 @@ impl MmuHardware for Mmu {
                 options(nostack),
             )
         };
+    }
+
+    #[cfg(CONFIG_MM)]
+    const BREAK_BEFORE_MAKE: bool = true;
+
+    /// The walk doesn't look in the caches, so what it's to see has to be in memory first.
+    #[cfg(CONFIG_MM)]
+    fn tables_written(phys: u64, len: usize) {
+        let ctr: u32;
+        // SAFETY: reads CTR.
+        unsafe { asm!("mrc p15, 0, {}, c0, c0, 1", out(reg) ctr, options(nomem, nostack)) };
+        let line = 4usize << (ctr >> 16 & 0xf);
+        let start = phys as usize & !(line - 1);
+        for at in (start..phys as usize + len).step_by(line) {
+            // SAFETY: DCCMVAC: writes back a line of these tables, changing nothing this CPU sees.
+            unsafe { asm!("mcr p15, 0, {}, c7, c10, 1", in(reg) at, options(nostack)) };
+        }
+        // SAFETY: only orders the above.
+        unsafe { asm!("dsb", options(nostack)) };
+    }
+
+    /// TLBIMVA, for any ASID being only the one, and BPIALL, as the branch predictor keeps addresses.
+    #[cfg(CONFIG_MM)]
+    fn invalidate_page(addr: usize) {
+        // SAFETY: changes nothing but what the TLB and predictor hold.
+        unsafe {
+            asm!(
+                "dsb",
+                "mcr p15, 0, {}, c8, c7, 1",
+                "mcr p15, 0, {zero}, c7, c5, 6",
+                "dsb",
+                "isb",
+                in(reg) addr & !0xfff,
+                zero = in(reg) 0u32,
+                options(nostack),
+            )
+        };
+    }
+
+    #[cfg(CONFIG_MM)]
+    fn entries_told() {
+        TABLES_WRITTEN.store(false, Ordering::Relaxed);
+    }
+
+    #[cfg(CONFIG_MM)]
+    fn tables_changed() {
+        tables_finished();
     }
 }
 

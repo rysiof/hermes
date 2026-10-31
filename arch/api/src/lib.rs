@@ -65,7 +65,21 @@ unsafe extern "C" {
     /// switch (see [`Arch::reschedule`]) it returns to the port, which must then let the
     /// switch happen without touching the thread's user state again.
     pub fn hermes_user_fault(cause: usize, address: usize);
+    /// With `CONFIG_DEMAND_PAGING`: a fault that the page tables could have caused, at `address`,
+    /// reported with interrupts masked on the stack of the thread that faulted, with everything the
+    /// access needs to be tried again saved. Returns true, masked again, once it can be. False leaves
+    /// it to be reported as any other fault would be.
+    pub fn hermes_page_fault(address: usize, flags: usize) -> bool;
 }
+
+/// See [`hermes_page_fault`]: the access was a write, as far as the hardware says.
+pub const FAULT_WRITE: usize = 1 << 0;
+/// It was an instruction fetch.
+pub const FAULT_EXECUTE: usize = 1 << 1;
+/// It was made from user mode.
+pub const FAULT_USER: usize = 1 << 2;
+/// Interrupts were enabled when it happened.
+pub const FAULT_INTERRUPTS_ON: usize = 1 << 3;
 
 /// Makes a system call. Unlike everything else here this runs in user mode, so it can
 /// only be an instruction that traps, and needs nothing from the kernel to link.

@@ -43,6 +43,8 @@ const BOOT_DEVICES: usize = 0;
 global_asm!(
     r#"
     .equ HERMES_FP, {fp}
+    .equ HERMES_MM, {mm}
+    .equ HERMES_PAGING, {paging}
     .equ HERMES_LOW_RAM, {low_ram}
     .equ BOOT_DEVICES, {boot_devices}
     .equ GICD, {gicd}
@@ -280,7 +282,7 @@ __vectors:
     b __fatal_entry
     .endr
     .balign 0x80
-    .if HERMES_FP
+    .if HERMES_FP || HERMES_MM
     b __kernel_sync_entry       // sync, current EL, SPx
     .else
     b __fatal_entry             // sync, current EL, SPx
@@ -316,6 +318,12 @@ __fatal_entry:
     .equ SLOT_SP_EL0, 192
     .equ EC_SVC64, 0x15
     .equ EC_FP, 0x07
+    .equ EC_INSTRUCTION_ABORT_LOWER, 0x20
+    .equ EC_INSTRUCTION_ABORT_SAME, 0x21
+    .equ EC_DATA_ABORT_LOWER, 0x24
+    .equ EC_DATA_ABORT_SAME, 0x25
+    .equ SLOT_ELR, 176
+    .equ SLOT_SPSR, 184
 
     .macro SAVE_FRAME
     sub sp, sp, #TRAP_FRAME
@@ -472,7 +480,7 @@ __fp_take:
     FP_LOAD x0, x1
     ret
 
-__kernel_sync_entry:
+__kernel_sync_fp:
     stp x0, x1, [sp, #-16]!
     str x30, [sp, #-16]!
     mrs x0, esr_el1
@@ -486,6 +494,92 @@ __kernel_sync_entry:
 1:  ldr x30, [sp], #16
     ldp x0, x1, [sp], #16
     b __fatal_entry
+    .endif
+
+    .if HERMES_MM && !HERMES_FP
+__kernel_sync_fp:
+    b __fatal_entry
+    .endif
+
+    .if !HERMES_MM && HERMES_FP
+__kernel_sync_entry:
+    b __kernel_sync_fp
+    .endif
+
+    .if HERMES_MM
+    // A guard page may be what it hit, with the stack pointer in there or just about to be. Nothing
+    // can be saved on a stack like that, and trying would only come back here, for ever. This
+    // has nowhere to keep even a register until it knows, except two that nothing depends on in the
+    // kernel: `sp_el0` only means something on the way to user mode, which restores it from the frame.
+__kernel_sync_entry:
+    msr tpidr_el1, x0
+    msr sp_el0, x1
+    mrs x0, esr_el1
+    lsr x0, x0, #26
+    cmp x0, #EC_DATA_ABORT_SAME
+    b.eq 1f
+    cmp x0, #EC_INSTRUCTION_ABORT_SAME
+    b.ne 2f
+1:  mrs x0, far_el1
+    mov x1, sp
+    eor x0, x0, x1
+    lsr x0, x0, #12
+    cbz x0, __fatal_entry
+    .if HERMES_PAGING
+    mrs x0, tpidr_el1
+    mrs x1, sp_el0
+    b __kernel_page_fault
+    .endif
+2:  mrs x0, tpidr_el1
+    mrs x1, sp_el0
+    b __kernel_sync_fp
+    .endif
+
+    .if HERMES_PAGING
+__kernel_page_fault:
+    SAVE_FRAME
+    .if HERMES_FP
+    // This could have stopped anything, and what's about to run will use FP like any other code, so
+    // all of that is put away here. It has to be live to do that, and it can be, as this is
+    // thread level, unless the fault's in an interrupt handler, which will be refused.
+    FP_STATE x2
+    ldr x0, [x2, #FP_IN_IRQ]
+    cbnz x0, 3f
+    ldr x0, [x2, #FP_OWNER]
+    cbnz x0, 1f
+    bl __fp_take
+    b 2f
+1:  FP_ENABLE x0
+2:  sub sp, sp, #FP_AREA
+    mov x0, sp
+    FP_STORE x0, x1
+    mrs x0, esr_el1
+    mrs x1, far_el1
+    ldr x2, [sp, #(FP_AREA + SLOT_SPSR)]
+    bl hermes_arch_page_fault
+    mov x3, x0
+    FP_STATE x2
+    ldr x0, [x2, #FP_THREAD]
+    str x0, [x2, #FP_OWNER]
+    FP_ENABLE x0
+    mov x0, sp
+    FP_LOAD x0, x1
+    add sp, sp, #FP_AREA
+    cbz x3, 4f
+    b __trap_return
+3:
+    .endif
+    mrs x0, esr_el1
+    mrs x1, far_el1
+    ldr x2, [sp, #SLOT_SPSR]
+    bl hermes_arch_page_fault
+    cbz x0, 4f
+    b __trap_return
+4:  mrs x0, esr_el1
+    ldr x1, [sp, #SLOT_ELR]
+    ldr x2, =__irq_stack_top
+    mov sp, x2
+    bl hermes_fatal
     .endif
 
 __user_sync_entry:
@@ -508,7 +602,25 @@ __user_sync_entry:
     .endif
     cmp x1, #EC_SVC64
     b.eq 1f
+    .if HERMES_PAGING
+    cmp x1, #EC_DATA_ABORT_LOWER
+    b.eq 2f
+    cmp x1, #EC_INSTRUCTION_ABORT_LOWER
+    b.ne 3f
+2:  mrs x1, far_el1
+    // Kept for afterwards, as an interrupt could have changed the registers.
+    stp x0, x1, [sp, #-16]!
+    ldr x2, [sp, #(16 + SLOT_SPSR)]
+    bl hermes_arch_page_fault
+    ldp x1, x2, [sp], #16
+    cbnz x0, 4f
+    mov x0, x1
+    mov x1, x2
+    b 5f
+3:
+    .endif
     mrs x1, far_el1
+5:
     bl hermes_user_fault
     // It doesn't return here: this thread never runs again.
     brk #0
@@ -521,6 +633,7 @@ __user_sync_entry:
     bl hermes_syscall
     msr daifset, #2
     str x0, [sp, #0]
+4:
     .if HERMES_FP
     // Back to the user's. If the registers have the kernel's in them they're nobody's, and the
     // user's will replace them all when the user next wants them.
@@ -648,6 +761,8 @@ __boot_l2_table:
     .endif
     "#,
     fp = const cfg!(target_feature = "neon") as u32,
+    mm = const cfg!(CONFIG_MM) as u32,
+    paging = const cfg!(CONFIG_DEMAND_PAGING) as u32,
     low_ram = const LOW_RAM as u32,
     boot_devices = const BOOT_DEVICES,
     gicd = const boot_gic::DIST,
@@ -713,6 +828,41 @@ unsafe extern "C" {
     static __vectors: u8;
     fn __thread_start();
     fn hermes_switch(from: *mut Context, to: *const Context);
+}
+
+/// Works out what a fault was, and sends those that page tables could have caused to the kernel.
+#[cfg(CONFIG_DEMAND_PAGING)]
+#[unsafe(no_mangle)]
+extern "C" fn hermes_arch_page_fault(esr: u64, far: usize, spsr: u64) -> usize {
+    use hermes_arch_api::{FAULT_EXECUTE, FAULT_INTERRUPTS_ON, FAULT_USER, FAULT_WRITE, hermes_page_fault};
+    const FAULT_CLASS_MASK: u64 = 0x3c;
+    const FAULT_TRANSLATION: u64 = 0x04;
+    const FAULT_ACCESS: u64 = 0x08;
+    const FAULT_PERMISSION: u64 = 0x0c;
+    const WRITE_NOT_READ: u64 = 1 << 6;
+    const CACHE_MAINTENANCE: u64 = 1 << 8;
+    const SPSR_IRQ_MASKED: u64 = 1 << 7;
+    const SPSR_EL_MASK: u64 = 0xc;
+    const EC_INSTRUCTION_LOWER: u64 = 0x20;
+    const EC_INSTRUCTION_SAME: u64 = 0x21;
+    if !matches!(esr & FAULT_CLASS_MASK, FAULT_TRANSLATION | FAULT_ACCESS | FAULT_PERMISSION) {
+        return 0;
+    }
+    let class = esr >> 26;
+    let mut flags = 0;
+    if matches!(class, EC_INSTRUCTION_LOWER | EC_INSTRUCTION_SAME) {
+        flags |= FAULT_EXECUTE;
+    } else if esr & WRITE_NOT_READ != 0 && esr & CACHE_MAINTENANCE == 0 {
+        flags |= FAULT_WRITE;
+    }
+    if spsr & SPSR_EL_MASK == 0 {
+        flags |= FAULT_USER;
+    }
+    if spsr & SPSR_IRQ_MASKED == 0 {
+        flags |= FAULT_INTERRUPTS_ON;
+    }
+    // SAFETY: the trap path saved everything, so this is thread level on this thread's stack.
+    usize::from(unsafe { hermes_page_fault(far, flags) })
 }
 
 // With hard float, a switch also keeps where the thread's saved FP state is.

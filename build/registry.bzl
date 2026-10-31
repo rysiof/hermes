@@ -201,7 +201,21 @@ _ARM64_BOARDS = {
         "cpus": 4,
     },
 }
-_RISCV_BOARDS = {}
+# The kernel in supervisor mode, on a shim, with page tables: see §7.23 of the design.
+_RISCV_BOARDS = {
+    "qemu_riscv64_sv39": {
+        "platform": "//build/platforms:riscv64",
+        "qemu": "qemu-system-riscv64",
+        "qemu_args": ["-machine", "virt", "-bios", "none", "-m", "64M"],
+        "exit": "sifive_test",
+    },
+    "qemu_riscv32_sv32": {
+        "platform": "//build/platforms:riscv32",
+        "qemu": "qemu-system-riscv32",
+        "qemu_args": ["-machine", "virt", "-bios", "none", "-m", "64M"],
+        "exit": "sifive_test",
+    },
+}
 
 # Cortex-M beyond the M3, for what's specific to that family's machines.
 ARM32_M_BOARDS = sorted(_ARM32_M_BOARDS.keys())
@@ -238,7 +252,8 @@ ALL_BOARDS = ALL_QEMU_BOARDS + [SIM_BOARD]
 MMU_BOARDS = (
     ["qemu_arm64", "qemu_x86_64"] +
     [b for b in _ARM32_AR_BOARDS if "cortex_a" in b] +
-    sorted(_ARM64_BOARDS.keys())
+    sorted(_ARM64_BOARDS.keys()) +
+    sorted(_RISCV_BOARDS.keys())
 )
 
 _SD_ARGS = ["-device", "sdhci-pci", "-device", "sd-card,drive=disk0", "-drive", "if=none,id=disk0,format=raw,file={file}"]

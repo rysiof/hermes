@@ -60,6 +60,10 @@ fn raw_region() -> (*mut u8, usize) {
         static __heap_end: u8;
     }
     let start = &raw mut __heap_start;
+    // `mm` has the top of it for its frames, whichever came first, as this doesn't change.
+    #[cfg(CONFIG_MM)]
+    let end = crate::mm::frame_pool().0;
+    #[cfg(not(CONFIG_MM))]
     let end = &raw const __heap_end as usize;
     (start, end.saturating_sub(start as usize))
 }

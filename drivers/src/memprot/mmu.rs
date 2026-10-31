@@ -2,6 +2,8 @@
 
 use super::{Access, MemError, Region};
 use core::cell::UnsafeCell;
+#[cfg(CONFIG_MM)]
+use hermes_kcore::pagetable::Track;
 use hermes_kcore::pagetable::{Attr, Format, PAGE_SIZE, PageTables, Pool, Table};
 
 const POOL_TABLES: usize = hermes_config::MMU_TABLE_POOL as usize;
@@ -21,6 +23,16 @@ const MAX_KERNEL_CODE: usize = 8;
 const OWNER_KERNEL: u16 = 1;
 const OWNER_SPARE: u16 = 2;
 const FIRST_DOMAIN_OWNER: u16 = 3;
+/// The kernel's window, and then a domain's, in owners that last through any rebuild of their maps.
+#[cfg(CONFIG_MM)]
+const OWNER_KERNEL_WINDOW: u16 = FIRST_DOMAIN_OWNER + MAX_DOMAINS as u16;
+#[cfg(CONFIG_MM)]
+const FIRST_WINDOW_OWNER: u16 = OWNER_KERNEL_WINDOW + 1;
+/// A domain's view for the kernel to run on, where there has to be one, and one being replaced.
+#[cfg(CONFIG_RISCV_S_MODE)]
+const FIRST_VIEW_OWNER: u16 = FIRST_WINDOW_OWNER + MAX_DOMAINS as u16;
+#[cfg(CONFIG_RISCV_S_MODE)]
+const OWNER_SPARE_VIEW: u16 = FIRST_VIEW_OWNER + MAX_DOMAINS as u16;
 
 /// Where a kind of page table lives. Tables of the usual shape, those of a [`Format`], are in a pool
 /// here; a format of another shape brings its own.
@@ -31,6 +43,15 @@ pub trait TableKind {
     fn pool(owners: &mut [u16]) -> Self::Pool<'_>;
     /// The address to hand the hardware for a root, as made by `pool`.
     fn root_phys(root: usize) -> u64;
+    /// What windows are made of: see `PageTables`.
+    #[cfg(CONFIG_MM)]
+    fn root_entry_size() -> usize;
+    #[cfg(CONFIG_MM)]
+    fn page_entry(phys: u64, attr: Attr, track: Track) -> u64;
+    #[cfg(CONFIG_MM)]
+    fn page_track(entry: u64) -> Track;
+    #[cfg(CONFIG_MM)]
+    fn page_phys(entry: u64) -> u64;
 }
 
 impl<F: Format> TableKind for F {
@@ -48,6 +69,26 @@ impl<F: Format> TableKind for F {
     fn root_phys(root: usize) -> u64 {
         tables().as_ptr() as u64 + (root * PAGE_SIZE) as u64
     }
+
+    #[cfg(CONFIG_MM)]
+    fn root_entry_size() -> usize {
+        1usize << F::shift(0)
+    }
+
+    #[cfg(CONFIG_MM)]
+    fn page_entry(phys: u64, attr: Attr, track: Track) -> u64 {
+        F::page_entry(phys, attr, track)
+    }
+
+    #[cfg(CONFIG_MM)]
+    fn page_track(entry: u64) -> Track {
+        F::page_track(entry)
+    }
+
+    #[cfg(CONFIG_MM)]
+    fn page_phys(entry: u64) -> u64 {
+        F::page_phys(entry)
+    }
 }
 
 /// A CPU's way of using page tables.
@@ -59,6 +100,41 @@ pub trait MmuHardware {
     const RAM: (usize, usize);
     /// Starts using the table at `root`, discarding whatever was cached from the last one.
     fn set_root(root: u64);
+
+    /// Where user mode's map is, for hardware where the kernel can't run on it: see `FIRST_VIEW_OWNER`.
+    #[cfg(CONFIG_RISCV_S_MODE)]
+    fn set_user_root(root: u64);
+    /// The code that runs on the way into and out of the kernel, on user mode's map, as a range of
+    /// whole pages, where user mode can't reach it.
+    #[cfg(CONFIG_RISCV_S_MODE)]
+    fn trap_code() -> (usize, usize);
+
+    /// Where the window starts. It must be on a boundary of a root's entries, with nothing else in
+    /// them: see `CONFIG_MM_VIRT_BASE`.
+    #[cfg(CONFIG_MM)]
+    const WINDOW_START: usize = hermes_config::MM_VIRT_BASE as usize;
+    /// Whether an entry that's in use has to be taken away, all trace of it gone, before it can be
+    /// replaced with something else: Arm's break-before-make.
+    #[cfg(CONFIG_MM)]
+    const BREAK_BEFORE_MAKE: bool = false;
+    /// Tables were written, and any table or leaf written later must be seen after these.
+    #[cfg(CONFIG_MM)]
+    fn tables_written(_phys: u64, _len: usize) {}
+    /// All the TLB knows of the page at `addr` has to go, now and with all barriers needed so the next
+    /// instruction sees that. It also covers any change just made to its entry.
+    #[cfg(CONFIG_MM)]
+    fn invalidate_page(addr: usize);
+    /// As `invalidate_page`, when the tables that led to it may have changed as well.
+    #[cfg(CONFIG_MM)]
+    fn invalidate_walks(addr: usize) {
+        Self::invalidate_page(addr);
+    }
+    /// A driver's entry point that used a pool, which told it only what `tables_written` says.
+    #[cfg(CONFIG_MM)]
+    fn entries_told() {}
+    /// One that made bigger changes.
+    #[cfg(CONFIG_MM)]
+    fn tables_changed() {}
 }
 
 struct Pools(UnsafeCell<PoolStorage>);
@@ -83,6 +159,14 @@ struct PoolStorage {
     domain_regions: [[Option<Region>; MAX_REGIONS]; MAX_DOMAINS],
     kernel_code: [Option<(usize, usize)>; MAX_KERNEL_CODE],
     active: Option<usize>,
+    /// The roots no hardware's pointed at, that the windows' tables hang from.
+    #[cfg(CONFIG_MM)]
+    kernel_window: usize,
+    #[cfg(CONFIG_MM)]
+    domain_windows: [Option<usize>; MAX_DOMAINS],
+    /// What the kernel runs on in each domain, where that can't be what user mode does.
+    #[cfg(CONFIG_RISCV_S_MODE)]
+    domain_views: [Option<usize>; MAX_DOMAINS],
 }
 
 static POOLS: Pools = Pools(UnsafeCell::new(PoolStorage {
@@ -92,6 +176,12 @@ static POOLS: Pools = Pools(UnsafeCell::new(PoolStorage {
     domain_regions: [[None; MAX_REGIONS]; MAX_DOMAINS],
     kernel_code: [None; MAX_KERNEL_CODE],
     active: None,
+    #[cfg(CONFIG_MM)]
+    kernel_window: 0,
+    #[cfg(CONFIG_MM)]
+    domain_windows: [None; MAX_DOMAINS],
+    #[cfg(CONFIG_RISCV_S_MODE)]
+    domain_views: [None; MAX_DOMAINS],
 }));
 
 fn tables() -> &'static mut [Table] {
@@ -137,6 +227,7 @@ fn build_kernel<H: MmuHardware>(
     pool: &mut impl PageTables,
     owner: u16,
     code: &[Option<(usize, usize)>],
+    #[cfg(CONFIG_MM)] kernel_window: usize,
 ) -> Result<usize, MemError> {
     let root = pool.new_root(owner).map_err(|_| MemError::OutOfTables)?;
     let mut map = |start, size, attr| {
@@ -153,10 +244,18 @@ fn build_kernel<H: MmuHardware>(
     for (start, size) in code.iter().flatten() {
         map(*start, *size, Attr::KernelCode)?;
     }
+    #[cfg(CONFIG_MM)]
+    pool.share_window(
+        kernel_window,
+        root,
+        H::WINDOW_START,
+        window::kernel_size(),
+        &mut |phys, len| H::tables_written(phys, len),
+    );
     Ok(root)
 }
 
-fn build_domain(
+fn build_domain<H: MmuHardware>(
     pool: &mut impl PageTables,
     kernel_root: usize,
     owner: u16,
@@ -164,18 +263,61 @@ fn build_domain(
 ) -> Result<usize, MemError> {
     let root = pool.clone_root(kernel_root, owner).map_err(|_| MemError::OutOfTables)?;
     for region in regions {
+        // What's in a window has its own entries, there all along.
+        #[cfg(CONFIG_MM)]
+        if region.start >= H::WINDOW_START {
+            continue;
+        }
         pool.map(root, owner, region.start, region.size, user_attr(region.access))
             .map_err(|_| MemError::OutOfTables)?;
     }
+    // In the middle of the image, so after it: what a trap has to run on arrival.
+    #[cfg(CONFIG_RISCV_S_MODE)]
+    {
+        let (start, size) = H::trap_code();
+        pool.map(root, owner, start, size, Attr::KernelCode)
+            .map_err(|_| MemError::OutOfTables)?;
+    }
     Ok(root)
+}
+
+/// Gives a domain's maps their window, once it has one.
+#[cfg(CONFIG_MM)]
+fn install_window<H: MmuHardware>(pool: &mut impl PageTables, window: Option<usize>, root: usize) {
+    if let Some(window) = window {
+        pool.share_window(window, root, window::user_start::<H>(), window::user_size(), &mut |phys, len| {
+            H::tables_written(phys, len)
+        });
+    }
 }
 
 /// Builds the kernel's map and starts using it.
 pub fn init<H: MmuHardware>() {
     let s = storage();
     let mut pool = H::Format::pool(&mut s.owners);
-    let root =
-        build_kernel::<H>(&mut pool, OWNER_KERNEL, &[]).expect("CONFIG_MMU_TABLE_POOL is too small for the kernel");
+    #[cfg(CONFIG_MM)]
+    {
+        let window = pool
+            .new_root(OWNER_KERNEL_WINDOW)
+            .expect("CONFIG_MMU_TABLE_POOL is too small for the kernel");
+        pool.prepare_window(
+            window,
+            OWNER_KERNEL_WINDOW,
+            H::WINDOW_START,
+            window::kernel_size(),
+            &mut |phys, len| H::tables_written(phys, len),
+        )
+        .expect("CONFIG_MMU_TABLE_POOL is too small for the kernel's window");
+        s.kernel_window = window;
+    }
+    let root = build_kernel::<H>(
+        &mut pool,
+        OWNER_KERNEL,
+        &[],
+        #[cfg(CONFIG_MM)]
+        s.kernel_window,
+    )
+    .expect("CONFIG_MMU_TABLE_POOL is too small for the kernel");
     s.kernel_root = root;
     H::set_root(H::Format::root_phys(root));
 }
@@ -189,13 +331,27 @@ pub fn update_domain<H: MmuHardware>(domain: u16, regions: &[Region]) -> Result<
     }
     let kernel_root = s.kernel_root;
     let mut pool = H::Format::pool(&mut s.owners);
-    let root = match build_domain(&mut pool, kernel_root, OWNER_SPARE, regions.iter().copied()) {
+    let root = match build_domain::<H>(&mut pool, kernel_root, OWNER_SPARE, regions.iter().copied()) {
         Ok(root) => root,
         Err(error) => {
             pool.free_owner(OWNER_SPARE);
             return Err(error);
         }
     };
+    #[cfg(CONFIG_RISCV_S_MODE)]
+    let view = match pool.clone_root(kernel_root, OWNER_SPARE_VIEW) {
+        Ok(view) => view,
+        Err(_) => {
+            pool.free_owner(OWNER_SPARE);
+            return Err(MemError::OutOfTables);
+        }
+    };
+    #[cfg(CONFIG_MM)]
+    {
+        install_window::<H>(&mut pool, s.domain_windows[domain], root);
+        #[cfg(CONFIG_RISCV_S_MODE)]
+        install_window::<H>(&mut pool, s.domain_windows[domain], view);
+    }
     // The hardware mustn't be left on tables about to be reused.
     if s.active == Some(domain) {
         H::set_root(H::Format::root_phys(kernel_root));
@@ -203,6 +359,12 @@ pub fn update_domain<H: MmuHardware>(domain: u16, regions: &[Region]) -> Result<
     }
     pool.free_owner(domain_owner(domain));
     pool.rename_owner(OWNER_SPARE, domain_owner(domain));
+    #[cfg(CONFIG_RISCV_S_MODE)]
+    {
+        pool.free_owner(FIRST_VIEW_OWNER + domain as u16);
+        pool.rename_owner(OWNER_SPARE_VIEW, FIRST_VIEW_OWNER + domain as u16);
+        s.domain_views[domain] = Some(view);
+    }
     s.domain_roots[domain] = Some(root);
     s.domain_regions[domain] = [None; MAX_REGIONS];
     for (slot, region) in s.domain_regions[domain].iter_mut().zip(regions) {
@@ -221,6 +383,16 @@ pub fn destroy_domain<H: MmuHardware>(domain: u16) {
         s.active = None;
     }
     pool.free_owner(domain_owner(domain));
+    #[cfg(CONFIG_MM)]
+    {
+        pool.free_owner(FIRST_WINDOW_OWNER + domain as u16);
+        s.domain_windows[domain] = None;
+    }
+    #[cfg(CONFIG_RISCV_S_MODE)]
+    {
+        pool.free_owner(FIRST_VIEW_OWNER + domain as u16);
+        s.domain_views[domain] = None;
+    }
     s.domain_roots[domain] = None;
     s.domain_regions[domain] = [None; MAX_REGIONS];
 }
@@ -229,6 +401,11 @@ pub fn activate<H: MmuHardware>(domain: u16) {
     let domain = domain as usize;
     let s = storage();
     if let Some(root) = s.domain_roots[domain] {
+        #[cfg(CONFIG_RISCV_S_MODE)]
+        let root = {
+            H::set_user_root(H::Format::root_phys(root));
+            s.domain_views[domain].expect("a domain with a map has a view")
+        };
         H::set_root(H::Format::root_phys(root));
         s.active = Some(domain);
     }
@@ -258,7 +435,13 @@ pub fn set_kernel_executable<H: MmuHardware>(start: usize, size: usize, executab
 
     let code = s.kernel_code;
     let mut pool = H::Format::pool(&mut s.owners);
-    let new_root = match build_kernel::<H>(&mut pool, OWNER_SPARE, &code) {
+    let new_root = match build_kernel::<H>(
+        &mut pool,
+        OWNER_SPARE,
+        &code,
+        #[cfg(CONFIG_MM)]
+        s.kernel_window,
+    ) {
         Ok(root) => root,
         Err(error) => {
             pool.free_owner(OWNER_SPARE);
@@ -271,13 +454,15 @@ pub fn set_kernel_executable<H: MmuHardware>(start: usize, size: usize, executab
     pool.free_owner(OWNER_KERNEL);
     for domain in 0..MAX_DOMAINS {
         pool.free_owner(domain_owner(domain));
+        #[cfg(CONFIG_RISCV_S_MODE)]
+        pool.free_owner(FIRST_VIEW_OWNER + domain as u16);
     }
     pool.rename_owner(OWNER_SPARE, OWNER_KERNEL);
     s.kernel_root = new_root;
     for domain in 0..MAX_DOMAINS {
         if s.domain_roots[domain].is_some() {
             let regions = s.domain_regions[domain];
-            let root = build_domain(
+            let root = build_domain::<H>(
                 &mut pool,
                 new_root,
                 domain_owner(domain),
@@ -286,10 +471,211 @@ pub fn set_kernel_executable<H: MmuHardware>(start: usize, size: usize, executab
             // It fitted before, and the kernel's new map differs by at most one split.
             .expect("CONFIG_MMU_TABLE_POOL is too small to rebuild the domains");
             s.domain_roots[domain] = Some(root);
+            #[cfg(CONFIG_MM)]
+            install_window::<H>(&mut pool, s.domain_windows[domain], root);
+            #[cfg(CONFIG_RISCV_S_MODE)]
+            {
+                let view = pool
+                    .clone_root(new_root, FIRST_VIEW_OWNER + domain as u16)
+                    .expect("CONFIG_MMU_TABLE_POOL is too small to rebuild the domains");
+                install_window::<H>(&mut pool, s.domain_windows[domain], view);
+                s.domain_views[domain] = Some(view);
+            }
         }
     }
-    if let Some(root) = s.active.and_then(|d| s.domain_roots[d]) {
-        H::set_root(H::Format::root_phys(root));
+    if let Some(domain) = s.active {
+        activate::<H>(domain as u16);
     }
     Ok(())
+}
+
+/// The window for `hermes::mm`: a stretch of addresses no identity map reaches, with its own
+/// tables. All of a window's tables stay as they are through anything that happens to a root.
+#[cfg(CONFIG_MM)]
+pub mod window {
+    use super::*;
+    use hermes_kcore::vmem::Space;
+
+    pub use hermes_kcore::pagetable::Track;
+
+    /// How much the kernel's part of the window covers.
+    pub const fn kernel_size() -> usize {
+        hermes_config::MM_VIRT_PAGES as usize * PAGE_SIZE
+    }
+
+    /// How much a domain's part of the window covers.
+    pub const fn user_size() -> usize {
+        hermes_config::MM_USER_VIRT_PAGES as usize * PAGE_SIZE
+    }
+
+    /// Where a domain's part of the window starts, on the next boundary of a root's entries, as all
+    /// of a domain's tables are its own and all of the kernel's shared.
+    pub fn user_start<H: MmuHardware>() -> usize {
+        (H::WINDOW_START + kernel_size()).next_multiple_of(root_entry::<H>())
+    }
+
+    fn root_entry<H: MmuHardware>() -> usize {
+        H::Format::root_entry_size()
+    }
+
+    /// One page's entry, in a form that doesn't depend on the hardware.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub struct Entry {
+        pub phys: u64,
+        pub track: Track,
+    }
+
+    /// What `hermes::mm` needs of the MMU. All of it with interrupts masked, as for everything here.
+    pub trait PageMapper {
+        /// The kernel's addresses, then a domain's.
+        fn window() -> (usize, usize);
+        /// Makes `space` ready to have entries in it.
+        fn prepare_space(space: Space) -> Result<(), MemError>;
+        /// Maps a page where nothing is mapped.
+        fn map_page(space: Space, addr: usize, phys: u64, attr: Attr, track: Track) -> Result<(), MemError>;
+        /// Takes a page's mapping away, and all trace of it from the TLB, before returning what its
+        /// entry said in its last moment.
+        fn unmap_page(space: Space, addr: usize) -> Option<Entry>;
+        /// What an entry says now.
+        fn read_page(space: Space, addr: usize) -> Option<Entry>;
+        /// Changes an entry that's there.
+        fn change_page(space: Space, addr: usize, attr: Attr, track: Track);
+        /// Discards anything the TLB has for this page, for when it's out of date.
+        fn flush_page(addr: usize);
+    }
+
+    fn page_entry<H: MmuHardware>(phys: u64, attr: Attr, track: Track) -> u64 {
+        H::Format::page_entry(phys, attr, track)
+    }
+
+    fn page_track<H: MmuHardware>(entry: u64) -> Track {
+        H::Format::page_track(entry)
+    }
+
+    fn page_phys<H: MmuHardware>(entry: u64) -> u64 {
+        H::Format::page_phys(entry)
+    }
+
+    /// The root and owner of the tables for a page in a space.
+    fn where_is(s: &PoolStorage, space: Space) -> Option<(usize, u16)> {
+        match space {
+            Space::Kernel => Some((s.kernel_window, OWNER_KERNEL_WINDOW)),
+            Space::Domain(domain) => s.domain_windows[domain as usize].map(|root| (root, FIRST_WINDOW_OWNER + domain)),
+        }
+    }
+
+    impl<H: MmuHardware> PageMapper for H {
+        fn window() -> (usize, usize) {
+            (H::WINDOW_START, user_start::<H>())
+        }
+
+        fn prepare_space(space: Space) -> Result<(), MemError> {
+            let Space::Domain(domain) = space else {
+                return Ok(());
+            };
+            let index = domain as usize;
+            let s = storage();
+            if s.domain_windows[index].is_some() {
+                return Ok(());
+            }
+            let owner = FIRST_WINDOW_OWNER + domain;
+            let (root, view) = (s.domain_roots[index], {
+                #[cfg(CONFIG_RISCV_S_MODE)]
+                {
+                    s.domain_views[index]
+                }
+                #[cfg(not(CONFIG_RISCV_S_MODE))]
+                {
+                    None::<usize>
+                }
+            });
+            let start = user_start::<H>();
+            let mut pool = H::Format::pool(&mut s.owners);
+            let mut sink = |phys, len| H::tables_written(phys, len);
+            let window = pool.new_root(owner).map_err(|_| MemError::OutOfTables)?;
+            if pool.prepare_window(window, owner, start, user_size(), &mut sink).is_err() {
+                pool.free_owner(owner);
+                return Err(MemError::OutOfTables);
+            }
+            for map in [root, view].into_iter().flatten() {
+                pool.share_window(window, map, start, user_size(), &mut sink);
+            }
+            H::tables_changed();
+            s.domain_windows[index] = Some(window);
+            Ok(())
+        }
+
+        fn map_page(space: Space, addr: usize, phys: u64, attr: Attr, track: Track) -> Result<(), MemError> {
+            let s = storage();
+            let (root, owner) = where_is(s, space).ok_or(MemError::OutOfTables)?;
+            let mut pool = H::Format::pool(&mut s.owners);
+            let mut sink = |phys, len| H::tables_written(phys, len);
+            let wrote = pool.write_page(root, owner, addr, page_entry::<H>(phys, attr, track), &mut sink);
+            H::entries_told();
+            let wrote = wrote.map_err(|_| MemError::OutOfTables)?;
+            assert_eq!(wrote.old, 0, "mapping over a mapping");
+            H::invalidate_page(addr);
+            Ok(())
+        }
+
+        fn unmap_page(space: Space, addr: usize) -> Option<Entry> {
+            let s = storage();
+            let (root, owner) = where_is(s, space)?;
+            let mut pool = H::Format::pool(&mut s.owners);
+            let mut sink = |phys, len| H::tables_written(phys, len);
+            let wrote = pool
+                .write_page(root, owner, addr, 0, &mut sink)
+                .expect("taking away needs no tables");
+            H::entries_told();
+            if wrote.freed_table {
+                H::invalidate_walks(addr);
+            } else {
+                H::invalidate_page(addr);
+            }
+            (wrote.old != 0).then(|| Entry {
+                phys: page_phys::<H>(wrote.old),
+                track: page_track::<H>(wrote.old),
+            })
+        }
+
+        fn read_page(space: Space, addr: usize) -> Option<Entry> {
+            let s = storage();
+            let (root, _) = where_is(s, space)?;
+            let pool = H::Format::pool(&mut s.owners);
+            let entry = pool.read_page(root, addr);
+            H::entries_told();
+            (entry != 0).then(|| Entry {
+                phys: page_phys::<H>(entry),
+                track: page_track::<H>(entry),
+            })
+        }
+
+        fn change_page(space: Space, addr: usize, attr: Attr, track: Track) {
+            let s = storage();
+            let (root, owner) = where_is(s, space).expect("changing what isn't mapped");
+            let mut pool = H::Format::pool(&mut s.owners);
+            let mut sink = |phys, len| H::tables_written(phys, len);
+            let old = pool.read_page(root, addr);
+            assert_ne!(old, 0, "changing what isn't mapped");
+            let phys = page_phys::<H>(old);
+            if H::BREAK_BEFORE_MAKE {
+                let wrote = pool
+                    .write_page(root, owner, addr, 0, &mut sink)
+                    .expect("taking away needs no tables");
+                if wrote.freed_table {
+                    H::invalidate_walks(addr);
+                } else {
+                    H::invalidate_page(addr);
+                }
+            }
+            pool.write_page(root, owner, addr, page_entry::<H>(phys, attr, track), &mut sink)
+                .expect("any table that was taken away just now is there to use");
+            H::entries_told();
+            H::invalidate_page(addr);
+        }
+
+        fn flush_page(addr: usize) {
+            H::invalidate_page(addr);
+        }
+    }
 }

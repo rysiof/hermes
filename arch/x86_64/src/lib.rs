@@ -127,8 +127,10 @@ __idt_stubs:
     .equ SLOT_RDX, 56
     .equ SLOT_RAX, 72
     .equ SLOT_VECTOR, 88
+    .equ SLOT_ERROR, 96
     .equ SLOT_RIP, 104
     .equ SLOT_CS, 112
+    .equ SLOT_RFLAGS, 120
     .equ VECTOR_SYSCALL, 0x80
     .equ VECTOR_PAGE_FAULT, 14
 __trap_common:
@@ -148,6 +150,19 @@ __trap_common:
     movq SLOT_VECTOR(%rsp), %rdi
     cmpq $32, %rdi
     jae 3f
+
+    .if {paging}
+    cmpq $VECTOR_PAGE_FAULT, %rdi
+    jne 6f
+    movq SLOT_ERROR(%rsp), %rdi
+    movq %cr2, %rsi
+    movq SLOT_RFLAGS(%rsp), %rdx
+    call hermes_arch_page_fault
+    testb %al, %al
+    jnz 5f
+    movq SLOT_VECTOR(%rsp), %rdi
+6:
+    .endif
 
     testb $3, SLOT_CS(%rsp)
     jnz 1f
@@ -249,8 +264,39 @@ __boot_pd:
     .skip 4096 * 4
     .text
     "#,
+    paging = const cfg!(CONFIG_DEMAND_PAGING) as u32,
     options(att_syntax)
 );
+
+/// Works out what a page fault was, and sends it to the kernel.
+#[cfg(CONFIG_DEMAND_PAGING)]
+#[unsafe(no_mangle)]
+extern "C" fn hermes_arch_page_fault(error: u64, address: usize, rflags: u64) -> bool {
+    use hermes_arch_api::{FAULT_EXECUTE, FAULT_INTERRUPTS_ON, FAULT_USER, FAULT_WRITE, hermes_page_fault};
+    const WRITE: u64 = 1 << 1;
+    const USER: u64 = 1 << 2;
+    const RESERVED_BITS: u64 = 1 << 3;
+    const INSTRUCTION: u64 = 1 << 4;
+    // That's a page table that's wrong, and nothing paging could do about it.
+    if error & RESERVED_BITS != 0 {
+        return false;
+    }
+    let mut flags = 0;
+    if error & WRITE != 0 {
+        flags |= FAULT_WRITE;
+    }
+    if error & INSTRUCTION != 0 {
+        flags |= FAULT_EXECUTE;
+    }
+    if error & USER != 0 {
+        flags |= FAULT_USER;
+    }
+    if rflags & FLAGS_IF != 0 {
+        flags |= FAULT_INTERRUPTS_ON;
+    }
+    // SAFETY: the trap path saved everything, so this is thread level on this thread's stack.
+    unsafe { hermes_page_fault(address, flags) }
+}
 
 const DEBUG_EXIT_PORT: u16 = 0xf4;
 
@@ -310,6 +356,21 @@ static mut TSS: Tss = Tss {
     reserved3: 0,
     iomap_base: size_of::<Tss>() as u16,
 };
+
+/// Where a double fault runs, as what causes one could be a stack that's gone, on a guard page: there's
+/// no other way out of pushing a frame there, and the CPU would just reset.
+#[cfg(CONFIG_MM)]
+static mut DOUBLE_FAULT_STACK: DoubleFaultStack = DoubleFaultStack([0; 4096]);
+
+#[cfg(CONFIG_MM)]
+#[repr(align(16))]
+struct DoubleFaultStack(#[allow(dead_code)] [u8; 4096]);
+
+/// The first of the TSS's interrupt stacks.
+#[cfg(CONFIG_MM)]
+const DOUBLE_FAULT_IST: u64 = 1;
+#[cfg(CONFIG_MM)]
+const VECTOR_DOUBLE_FAULT: usize = 8;
 
 /// The boot flow's descriptors, the same again for user mode, and the TSS's, filled in by
 /// `init`. An I/O map base past the TSS's end means user mode gets no I/O ports.
@@ -388,6 +449,12 @@ unsafe impl Arch for Cpu {
     type IrqKey = u64;
 
     fn init() {
+        #[cfg(CONFIG_MM)]
+        // SAFETY: interrupts are masked and nothing's using this yet.
+        unsafe {
+            let top = (&raw mut DOUBLE_FAULT_STACK) as u64 + size_of::<DoubleFaultStack>() as u64;
+            (&raw mut TSS.ist).cast::<u64>().write_unaligned(top);
+        }
         let tss = &raw const TSS as u64;
         let gdt = &raw mut GDT;
         let limit = size_of::<Tss>() as u64 - 1;
@@ -415,7 +482,15 @@ unsafe impl Arch for Cpu {
             } else {
                 INTERRUPT_GATE
             };
-            let low = (stub & 0xffff) | KERNEL_CS << 16 | gate << 40 | (stub >> 16 & 0xffff) << 48;
+            #[cfg(CONFIG_MM)]
+            let gate = if vector == VECTOR_DOUBLE_FAULT {
+                gate << 8 | DOUBLE_FAULT_IST
+            } else {
+                gate << 8
+            };
+            #[cfg(not(CONFIG_MM))]
+            let gate = gate << 8;
+            let low = (stub & 0xffff) | KERNEL_CS << 16 | gate << 32 | (stub >> 16 & 0xffff) << 48;
             let high = stub >> 32;
             // SAFETY: interrupts are masked and no other code touches the table.
             unsafe { (*idt).0[vector] = [low, high] };

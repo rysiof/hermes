@@ -66,10 +66,19 @@ mod threaded {
     /// Blocks on the word at `addr` if it holds `expected`. The caller has checked the address, and
     /// has held the lock since, so that nothing can come between that and the read here, and
     /// nothing can get between this read and the thread being on the queue.
-    fn wait_at(mut guard: KernelGuard, addr: usize, expected: u32, timeout: Timeout) -> Result<(), FutexError> {
+    ///
+    /// `pin` is whatever keeps the word from faulting for that read, let go right after it.
+    fn wait_at<P>(
+        mut guard: KernelGuard,
+        addr: usize,
+        expected: u32,
+        timeout: Timeout,
+        pin: P,
+    ) -> Result<(), FutexError> {
         // SAFETY: the caller checked it's mapped and aligned. It's an atomic, because the threads
         // using this word are, and it may be anything at all, which doesn't matter for a u32.
         let value = unsafe { AtomicU32::from_ptr(addr as *mut u32) }.load(Ordering::SeqCst);
+        drop(pin);
         if value != expected {
             return Err(FutexError::ValueChanged);
         }
@@ -128,7 +137,7 @@ mod threaded {
 
         /// Blocks while the word holds `expected`, until woken or for `timeout`.
         pub fn wait(&'static self, expected: u32, timeout: Timeout) -> Result<(), FutexError> {
-            wait_at(KernelGuard::lock(), self.address(), expected, timeout)
+            wait_at(KernelGuard::lock(), self.address(), expected, timeout, ())
         }
 
         /// Wakes up to `count` waiters, most urgent first, and says how many there were. Safe
@@ -158,9 +167,11 @@ mod threaded {
     #[cfg(CONFIG_USERSPACE)]
     pub(crate) fn wait_from_user(addr: usize, expected: usize, timeout: Timeout) -> Result<usize, Error> {
         let expected = u32::try_from(expected).map_err(|_| Error::Invalid)?;
+        // In memory for the look that decides if this goes to sleep, and not after that.
+        let pin = crate::syscall::pin_buffer(addr, size_of::<AtomicU32>(), false)?;
         let mut guard = KernelGuard::lock();
         check_word(&mut guard, addr)?;
-        match wait_at(guard, addr, expected, timeout) {
+        match wait_at(guard, addr, expected, timeout, pin) {
             Ok(()) => Ok(0),
             Err(FutexError::ValueChanged) => Err(Error::Again),
             Err(FutexError::Wait(_)) => Err(Error::TimedOut),

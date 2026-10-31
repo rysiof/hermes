@@ -27,6 +27,20 @@ pub(crate) fn check_buffer(addr: usize, len: usize, write: bool) -> Result<usize
     }
 }
 
+/// Keeps a buffer of the caller's from faulting, while this is alive: what the kernel can't do in
+/// the moment it has to reach it with interrupts masked. Nothing for what's not paged.
+#[cfg(CONFIG_DEMAND_PAGING)]
+pub(crate) fn pin_buffer(addr: usize, len: usize, write: bool) -> Result<crate::mm::paging::UserPin, Error> {
+    crate::mm::paging::UserPin::new(addr, len, write)
+}
+
+/// There's nothing that could fault, so nothing to do.
+#[cfg(not(CONFIG_DEMAND_PAGING))]
+#[inline(always)]
+pub(crate) fn pin_buffer(_addr: usize, _len: usize, _write: bool) -> Result<(), Error> {
+    Ok(())
+}
+
 /// Reads a structure the caller passed by pointer. Works on a copy, so that another thread
 /// of the domain can't change it between the checks and the use.
 fn read_struct<T: Copy>(addr: usize) -> Result<T, Error> {
@@ -65,6 +79,8 @@ fn console_write(addr: usize, len: usize) -> Result<usize, Error> {
     check_buffer(addr, len, false)?;
     for chunk in (0..len).step_by(CONSOLE_CHUNK) {
         let mut offsets = chunk..len.min(chunk + CONSOLE_CHUNK);
+        // Before this checks that it's still allowed, and writing it takes interrupts masked.
+        let _pin = pin_buffer(addr + chunk, offsets.len(), false)?;
         crate::console::write_raw(|| {
             // SAFETY: just checked as readable by the caller, so it's mapped.
             offsets

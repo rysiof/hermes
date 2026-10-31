@@ -52,12 +52,21 @@ pub mod armv7a_mmu;
 pub mod armv7m_mpu;
 #[cfg(CONFIG_MEMPROT_ARMV8M_MPU)]
 pub mod armv8m_mpu;
-#[cfg(any(CONFIG_MEMPROT_ARM64_MMU, CONFIG_MEMPROT_ARMV7A_MMU, CONFIG_MEMPROT_X86_64_PAGING))]
+#[cfg(any(
+    CONFIG_MEMPROT_ARM64_MMU,
+    CONFIG_MEMPROT_ARMV7A_MMU,
+    CONFIG_MEMPROT_X86_64_PAGING,
+    CONFIG_MEMPROT_RISCV_SV
+))]
 mod mmu;
+#[cfg(CONFIG_MM)]
+pub use mmu::window;
 #[cfg(CONFIG_MEMPROT_PMP)]
 pub mod pmp;
 #[cfg(CONFIG_MEMPROT_PMSAV8R_MPU)]
 pub mod pmsav8r_mpu;
+#[cfg(CONFIG_MEMPROT_RISCV_SV)]
+pub mod riscv_sv;
 #[cfg(CONFIG_MEMPROT_SIM)]
 pub mod sim;
 #[cfg(CONFIG_MEMPROT_X86_64_PAGING)]
@@ -65,6 +74,10 @@ pub mod x86_64_paging;
 
 #[cfg(not(CONFIG_NO_MEMPROT))]
 macro_rules! memprot_type {
+    (riscv_sv, $node:ident) => {
+        /// The hardware named by `chosen { hermes,memprot }`.
+        pub type Protection = riscv_sv::Mmu;
+    };
     (riscv_pmp, $node:ident) => {
         /// The hardware named by `chosen { hermes,memprot }`.
         pub type Protection = pmp::Pmp;

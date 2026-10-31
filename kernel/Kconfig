@@ -118,10 +118,81 @@ config STACK_SENTINEL
 	bool "Check a canary at the bottom of each stack on every switch"
 	default y
 
+config MM
+	bool "Mapping memory by pages at runtime"
+	depends on MEMPROT_ARM64_MMU || MEMPROT_X86_64_PAGING || MEMPROT_ARMV7A_MMU || MEMPROT_RISCV_SV
+	help
+	  hermes::mm: virtual memory mapped and unmapped by pages, away from the identity map,
+	  with guard pages either side, from frames of RAM the image and heap aren't using. Boards with
+	  an MPU or nothing can't have it, and can't have asked for it: see tools/kconfig.
+
+if MM
+
+config MM_VIRT_BASE
+	hex "Where the virtual addresses of mappings start"
+	default 0x4000000000 if MEMPROT_ARM64_MMU
+	default 0x8000000000 if MEMPROT_X86_64_PAGING
+	default 0xc0000000 if MEMPROT_ARMV7A_MMU
+	default 0x2000000000 if MEMPROT_RISCV_SV && RISCV_64BIT
+	default 0xc0000000
+	help
+	  On a boundary of a root table's entries, in a part of the address space the MMU's root
+	  reaches that nothing else maps.
+
+config MM_VIRT_PAGES
+	int "Pages of virtual addresses for the kernel's mappings"
+	default 4096
+
+config MM_USER_VIRT_PAGES
+	int "Pages of virtual addresses for the domains' mappings, shared between them"
+	default 4096
+
+config MM_FRAMES
+	int "Frames of RAM for mappings, of 4 KiB, taken from the top of the heap's memory"
+	default 1024
+
+config MM_MAX_MAPPINGS
+	int "How many mappings can exist at once"
+	default 32
+
+config DEMAND_PAGING
+	bool "Demand paging: more pages of memory than frames"
+	depends on HEAP && MULTITHREADING
+	help
+	  Pages from hermes::mm::map_anon, unless locked, come into memory when they're touched and go
+	  to a backing store when frames run out, for threads and system calls alike. A fault from
+	  an interrupt handler or with interrupts masked is refused with a panic.
+
+if DEMAND_PAGING
+
+choice DEMAND_PAGING_EVICTION
+	prompt "Which page goes when a frame is needed"
+	default DEMAND_PAGING_EVICTION_LRU
+
+config DEMAND_PAGING_EVICTION_LRU
+	bool "Least recently used, as well as can be seen"
+
+config DEMAND_PAGING_EVICTION_NRU
+	bool "Not recently used"
+
+endchoice
+
+config DEMAND_PAGING_NRU_PERIOD
+	int "Evictions between clearing all pages' accessed bits, for NRU"
+	default 32
+	depends on DEMAND_PAGING_EVICTION_NRU
+
+config DEMAND_PAGING_THREAD_STATS
+	bool "Counts of paging per thread"
+
+endif # DEMAND_PAGING
+
+endif # MM
+
 config USERSPACE
 	bool "User mode"
 	default y
-	depends on MEMPROT_PMP || MEMPROT_ARMV7M_MPU || MEMPROT_ARMV8M_MPU || MEMPROT_ARMV7A_MMU || MEMPROT_PMSAV8R_MPU || MEMPROT_ARM64_MMU || MEMPROT_X86_64_PAGING || MEMPROT_SIM
+	depends on MEMPROT_PMP || MEMPROT_ARMV7M_MPU || MEMPROT_ARMV8M_MPU || MEMPROT_ARMV7A_MMU || MEMPROT_PMSAV8R_MPU || MEMPROT_ARM64_MMU || MEMPROT_X86_64_PAGING || MEMPROT_RISCV_SV || MEMPROT_SIM
 	help
 	  Threads that run unprivileged in a memory domain, reach the kernel only
 	  through system calls, and when they fault are ended without harm to

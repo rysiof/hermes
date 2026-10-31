@@ -101,6 +101,16 @@ unsafe fn copy(from: usize, to: usize, len: usize) {
     }
 }
 
+/// A message is copied by the receiving thread, on its domain's map, where the sender's mappings
+/// from `hermes::mm` aren't, and with the lock held, where a fault can't be taken. So those aren't for this.
+fn not_in_window(_addr: usize) -> Result<(), Error> {
+    #[cfg(CONFIG_MM)]
+    if crate::mm::in_window(_addr) {
+        return Err(Error::BadAddress);
+    }
+    Ok(())
+}
+
 fn read_name(addr: usize, len: usize) -> Result<([u8; MANIFEST_NAME_LEN], usize), Error> {
     if len == 0 || len > MANIFEST_NAME_LEN {
         return Err(Error::Invalid);
@@ -175,6 +185,8 @@ pub(crate) fn lookup_from_user(name: usize, len: usize) -> Result<usize, Error> 
 pub(crate) fn call_from_user(handle: usize, message: IpcCall) -> Result<usize, Error> {
     crate::syscall::check_buffer(message.request as usize, message.request_len, false)?;
     crate::syscall::check_buffer(message.reply as usize, message.reply_capacity, true)?;
+    not_in_window(message.request as usize)?;
+    not_in_window(message.reply as usize)?;
     let index = {
         let mut guard = KernelGuard::lock();
         let domain = current_domain(&mut guard);
@@ -252,6 +264,7 @@ fn call_service(index: usize, message: IpcCall) -> Result<usize, Error> {
 
 pub(crate) fn receive_from_user(handle: usize, buffer: usize, capacity: usize) -> Result<IpcReceived, Error> {
     crate::syscall::check_buffer(buffer, capacity, true)?;
+    not_in_window(buffer)?;
     let (index, domain) = {
         let mut guard = KernelGuard::lock();
         let domain = current_domain(&mut guard);
@@ -301,6 +314,7 @@ fn reschedule_after_wake() {
 
 pub(crate) fn reply_from_user(token: usize, reply: usize, len: usize) -> Result<(), Error> {
     crate::syscall::check_buffer(reply, len, false)?;
+    not_in_window(reply)?;
     let mut guard = KernelGuard::lock();
     let me = kernel(&mut guard).current();
     let caller = ThreadId((token & 0xffff) as u16);

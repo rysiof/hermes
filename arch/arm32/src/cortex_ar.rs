@@ -108,6 +108,42 @@ global_asm!(
     .equ CAUSE_DATA_ABORT, 4 << 28
     .equ CAUSE_OTHER, 5 << 28
 
+    .macro SAVE_FRAME
+    push {{r0-r5, r12, lr}}
+    stmdb sp, {{sp, lr}}^
+    sub sp, sp, #8
+    SAVE_FP_TRAP
+    .endm
+
+    // A call from here needs the stack aligned.
+    .macro CALL_ALIGNED target
+    and r5, sp, #4
+    sub sp, sp, r5
+    bl \target
+    add sp, sp, r5
+    .endm
+
+    // Whether a fault is what the stack pointer has hit, or it's about to, on a guard page. Nothing
+    // can be saved there, so if so it's the end, with the mode's scrap of stack for just this.
+    .macro CHECK_STACK_GUARD crn, op2
+    stmia sp, {{r0, r1, r2}}
+    mrs r2, spsr
+    and r2, r2, #MODE_MASK
+    cmp r2, #MODE_USR
+    beq 1f
+    mrc p15, 0, r0, \crn, c0, \op2
+    cps #MODE_SVC
+    mov r1, sp
+    cps #MODE_ABT
+    eor r0, r0, r1
+    movs r0, r0, lsr #12
+    bne 1f
+    mov r1, lr
+    ldr r0, =CAUSE_DATA_ABORT
+    b __fatal
+1:  ldmia sp, {{r0, r1, r2}}
+    .endm
+
     .section .text.trap, "ax"
     .balign 32
     .global __vectors
@@ -134,7 +170,24 @@ __undefined_entry:
     ldr r0, =CAUSE_UNDEFINED
     b __fault
 
+    .equ HERMES_MM, {mm}
+    .equ HERMES_PAGING, {paging}
+    .equ MODE_ABT, 0x17
+
 __prefetch_abort_entry:
+    .if HERMES_MM
+    CHECK_STACK_GUARD c6, 2
+    .endif
+    .if HERMES_PAGING
+    sub lr, lr, #4
+    srsdb sp!, #MODE_SVC
+    cps #MODE_SVC
+    SAVE_FRAME
+    mrc p15, 0, r0, c5, c0, 1   // IFSR
+    orr r0, r0, #CAUSE_PREFETCH_ABORT
+    mrc p15, 0, r1, c6, c0, 2   // IFAR
+    b __page_fault
+    .endif
     mrs r2, spsr
     mrc p15, 0, r0, c5, c0, 1   // IFSR
     orr r0, r0, #CAUSE_PREFETCH_ABORT
@@ -142,6 +195,19 @@ __prefetch_abort_entry:
     b __fault
 
 __data_abort_entry:
+    .if HERMES_MM
+    CHECK_STACK_GUARD c6, 0
+    .endif
+    .if HERMES_PAGING
+    sub lr, lr, #8
+    srsdb sp!, #MODE_SVC
+    cps #MODE_SVC
+    SAVE_FRAME
+    mrc p15, 0, r0, c5, c0, 0   // DFSR
+    orr r0, r0, #CAUSE_DATA_ABORT
+    mrc p15, 0, r1, c6, c0, 0   // DFAR
+    b __page_fault
+    .endif
     mrs r2, spsr
     mrc p15, 0, r0, c5, c0, 0   // DFSR
     orr r0, r0, #CAUSE_DATA_ABORT
@@ -166,6 +232,27 @@ __fatal:
     ldr sp, =__irq_stack_top
     bl hermes_fatal
 
+    .if HERMES_PAGING
+    // Like an interrupt, as it can go on to block, and then carry on as if it hadn't happened. With
+    // what was asked and of where in r0 and r1, for hermes_user_fault and hermes_fatal if it's neither.
+__page_fault:
+    push {{r0, r1}}
+    add r2, sp, #(8 + 40 + FP_TRAP_FRAME + 4)
+    ldr r2, [r2]
+    CALL_ALIGNED hermes_arch_page_fault
+    cmp r0, #0
+    pop {{r0, r1}}
+    bne __trap_return
+    add r2, sp, #(40 + FP_TRAP_FRAME + 4)
+    ldr r2, [r2]
+    and r2, r2, #MODE_MASK
+    cmp r2, #MODE_USR
+    bne __fatal
+    bl hermes_user_fault
+    // It doesn't return here: this thread never runs again.
+    udf #0
+    .endif
+
     // Saved on the thread's kernel stack, or its only stack if it's a kernel thread: all that a
     // handler may clobber, r4 and r5 to use here, the exception return state, and user mode's banked
     // pair. With an even number of words, this leaves the stack as well aligned as it found it. A
@@ -173,20 +260,6 @@ __fatal:
     .equ TRAP_FRAME_GP, 10 * 4
     .equ SLOT_R0, 8 + FP_TRAP_FRAME
 
-    .macro SAVE_FRAME
-    push {{r0-r5, r12, lr}}
-    stmdb sp, {{sp, lr}}^
-    sub sp, sp, #8
-    SAVE_FP_TRAP
-    .endm
-
-    // A call from here needs the stack aligned.
-    .macro CALL_ALIGNED target
-    and r5, sp, #4
-    sub sp, sp, r5
-    bl \target
-    add sp, sp, r5
-    .endm
 
 __irq_entry:
     sub lr, lr, #4
@@ -292,8 +365,53 @@ __thread_start:
     mov r0, r4
     cpsie i
     bl hermes_thread_main
-    "#
+    "#,
+    mm = const cfg!(CONFIG_MM) as u32,
+    paging = const cfg!(CONFIG_DEMAND_PAGING) as u32,
 );
+
+/// For when ABT mode has to look at a fault before there's anywhere safe to save anything.
+#[cfg(CONFIG_MM)]
+static mut ABORT_SCRATCH: [u32; 4] = [0; 4];
+
+/// Works out what a fault was, and sends those that page tables could have caused to the kernel.
+#[cfg(CONFIG_DEMAND_PAGING)]
+#[unsafe(no_mangle)]
+extern "C" fn hermes_arch_page_fault(cause: usize, address: usize, cpsr: usize) -> usize {
+    use hermes_arch_api::{FAULT_EXECUTE, FAULT_INTERRUPTS_ON, FAULT_USER, FAULT_WRITE, hermes_page_fault};
+    const CAUSE_PREFETCH: usize = 3 << 28;
+    const CAUSE_MASK: usize = 0xf << 28;
+    const STATUS_HIGH: usize = 1 << 10;
+    const WRITE_NOT_READ: usize = 1 << 11;
+    const CACHE_MAINTENANCE: usize = 1 << 13;
+    const SECTION_TRANSLATION: usize = 0b00101;
+    const PAGE_TRANSLATION: usize = 0b00111;
+    const SECTION_PERMISSION: usize = 0b01101;
+    const PAGE_PERMISSION: usize = 0b01111;
+    const MODE_MASK: usize = 0x1f;
+    const MODE_USR: usize = 0x10;
+    let status = cause & 0xf | if cause & STATUS_HIGH != 0 { 1 << 4 } else { 0 };
+    if !matches!(
+        status,
+        SECTION_TRANSLATION | PAGE_TRANSLATION | SECTION_PERMISSION | PAGE_PERMISSION
+    ) {
+        return 0;
+    }
+    let mut flags = 0;
+    if cause & CAUSE_MASK == CAUSE_PREFETCH {
+        flags |= FAULT_EXECUTE;
+    } else if cause & WRITE_NOT_READ != 0 && cause & CACHE_MAINTENANCE == 0 {
+        flags |= FAULT_WRITE;
+    }
+    if cpsr & MODE_MASK == MODE_USR {
+        flags |= FAULT_USER;
+    }
+    if cpsr as u32 & CPSR_I == 0 {
+        flags |= FAULT_INTERRUPTS_ON;
+    }
+    // SAFETY: the trap path saved everything, so this is thread level on this thread's stack.
+    usize::from(unsafe { hermes_page_fault(address, flags) })
+}
 
 unsafe extern "C" {
     static __vectors: u8;
@@ -325,6 +443,13 @@ unsafe impl Arch for Cpu {
         // the way it's meant to be from now on.
         unsafe {
             asm!("mcr p15, 0, {}, c12, c0, 0", "isb", in(reg) &raw const __vectors);
+            #[cfg(CONFIG_MM)]
+            asm!(
+                "cps #0x17",
+                "mov sp, {}",
+                "cps #0x13",
+                in(reg) &raw mut ABORT_SCRATCH,
+            );
             #[cfg(target_abi = "eabihf")]
             asm!(
                 // CPACR: full access to CP10 and CP11, and FPEXC.EN.

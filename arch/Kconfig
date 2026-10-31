@@ -23,6 +23,19 @@ config ARCH_SIM
 
 endchoice
 
+config RISCV_S_MODE
+	bool "RISC-V kernel in supervisor mode, on a tiny machine-mode shim"
+	depends on ARCH_RISCV
+	help
+	  Selected by what needs it: page tables. The shim hands everything it can to supervisor mode,
+	  and is called with ecall for what it can't, which is the machine timer and leaving.
+
+config RISCV_64BIT
+	bool "RV64, for what Kconfig has to know of it"
+	depends on ARCH_RISCV
+	help
+	  Set by the defconfig of a board that needs it, as the Rust target is what really decides.
+
 config CPU_CORTEX_M
 	bool
 	help

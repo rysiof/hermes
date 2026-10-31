@@ -130,6 +130,12 @@ config MEMPROT_X86_64_PAGING
 	default y
 	depends on DT_HAS_INTEL_X86_64_PAGING_ENABLED
 
+config MEMPROT_RISCV_SV
+	bool "RISC-V page tables: Sv39 on RV64, Sv32 on RV32, with the kernel in supervisor mode"
+	default y
+	depends on DT_HAS_RISCV_SV_ENABLED
+	select RISCV_S_MODE
+
 config MEMPROT_SIM
 	bool "Simulator memory protection, which enforces nothing"
 	default y
@@ -371,7 +377,7 @@ config HWINFO_SIM
 config MMU_TABLE_POOL
 	int "Page tables available, each one page"
 	default 128
-	depends on MEMPROT_ARM64_MMU || MEMPROT_X86_64_PAGING || MEMPROT_ARMV7A_MMU
+	depends on MEMPROT_ARM64_MMU || MEMPROT_X86_64_PAGING || MEMPROT_ARMV7A_MMU || MEMPROT_RISCV_SV
 	help
 	  Set aside at build time. The kernel's own map takes about 8, and each
 	  domain about 6, plus one for each 2 MiB of memory it reaches. On ARMv7-A

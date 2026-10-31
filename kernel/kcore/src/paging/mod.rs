@@ -49,16 +49,22 @@ pub struct Page {
     pub attr: Attr,
     /// Fresh pages don't need clearing. Not for user mode, as `MapFlags` says.
     uninit: bool,
-    /// The store holds what this page had when it was last written out.
+    /// The store holds what this page had when it was last written out, unless `changed`.
     stored: bool,
     /// Who can't let this go. Each counted pin also keeps the page resident.
     pins: u16,
     /// Zero for the kernel's, and a domain's number plus one for one of theirs.
     pub owner: u16,
     frame: u32,
-    /// Its place in the store. Reserved along with the mapping, so that there's always room.
+    /// Its place in the store. Reserved along with the mapping, so that there's always room. The top bit
+    /// says it's been written, as its entry can't say, since it was made read-only.
     slot: u32,
 }
+
+/// See [`Page::slot`].
+const SLOT_CHANGED: u32 = 1 << 31;
+/// A page that's staying in memory, with no use for a place in the store.
+const NO_SLOT: u32 = SLOT_CHANGED - 1;
 
 impl Page {
     const UNMAPPED: Self = Self {
@@ -197,9 +203,9 @@ impl Stats {
 /// What a policy needs of the hardware, about a page that's resident.
 pub trait PageHardware {
     /// What its entry says.
-    fn track(&mut self, page: usize) -> Track;
+    fn track(&mut self, index: usize, page: &Page) -> Track;
     /// Rewrites its entry to say it's not been used, leaving whether it's been written.
-    fn clear_accessed(&mut self, page: usize);
+    fn clear_accessed(&mut self, index: usize, page: &Page);
 }
 
 const NO_PAGE: u32 = u32::MAX;
@@ -257,13 +263,26 @@ impl<const PAGES: usize, const FRAMES: usize, const FRAME_WORDS: usize, const SL
         self.slots.free_count()
     }
 
-    /// Makes pages exist, none of them in memory. All or nothing.
-    pub fn map(&mut self, first: usize, count: usize, attr: Attr, owner: u16, uninit: bool) -> Result<(), PageError> {
-        if self.slots.free_count() < count {
+    /// Makes pages exist, none of them in memory. All or nothing. Those that will never leave memory
+    /// don't have to have a place in the store.
+    pub fn map(
+        &mut self,
+        first: usize,
+        count: usize,
+        attr: Attr,
+        owner: u16,
+        uninit: bool,
+        needs_store: bool,
+    ) -> Result<(), PageError> {
+        if needs_store && self.slots.free_count() < count {
             return Err(PageError::NoStore);
         }
         for page in first..first + count {
-            let slot = self.slots.alloc().expect("just counted") as u32;
+            let slot = if needs_store {
+                self.slots.alloc().expect("just counted") as u32
+            } else {
+                NO_SLOT
+            };
             let p = &mut self.pages[page];
             assert_eq!(p.state, State::Unmapped, "mapping over a mapping");
             *p = Page {
@@ -280,9 +299,14 @@ impl<const PAGES: usize, const FRAMES: usize, const FRAME_WORDS: usize, const SL
         Ok(())
     }
 
-    /// Changes what a page allows. A resident one's entry is the caller's to change.
-    pub fn set_attr(&mut self, page: usize, attr: Attr) {
-        self.pages[page].attr = attr;
+    /// Changes what a page allows. A resident one's entry is the caller's to change, and `track` is
+    /// what it says before that, as what's written has to be remembered when an entry can't say so.
+    pub fn set_attr(&mut self, page: usize, attr: Attr, track: Option<Track>) {
+        let p = &mut self.pages[page];
+        p.attr = attr;
+        if track.is_some_and(|t| t.dirty) {
+            p.slot |= SLOT_CHANGED;
+        }
     }
 
     fn allows(page: &Page, kind: Kind, who: Requester) -> bool {
@@ -313,6 +337,17 @@ impl<const PAGES: usize, const FRAMES: usize, const FRAME_WORDS: usize, const SL
         }
     }
 
+    /// Whether a page has nothing to offer this access, having changed nothing to find that out.
+    pub fn refuses(&self, page: usize, kind: Kind, who: Requester) -> bool {
+        let p = &self.pages[page];
+        p.state == State::Unmapped || !Self::allows(p, kind, who)
+    }
+
+    /// Whether this page can't ever leave memory.
+    pub fn locked_for_good(&self, page: usize) -> bool {
+        self.pages[page].slot == NO_SLOT
+    }
+
     /// Decides what a fault, or a thread that needs a page in memory, has to do next. When this says to
     /// wait, or to make a frame, it's to be asked again afterwards.
     pub fn fault(&mut self, page: usize, kind: Kind, who: Requester) -> Step {
@@ -330,7 +365,7 @@ impl<const PAGES: usize, const FRAMES: usize, const FRAME_WORDS: usize, const SL
                 };
                 let p = &mut self.pages[page];
                 let source = if p.state == State::Stored {
-                    Source::Store(p.slot as usize)
+                    Source::Store((p.slot & !SLOT_CHANGED) as usize)
                 } else if p.uninit {
                     Source::Nothing
                 } else {
@@ -383,8 +418,9 @@ impl<const PAGES: usize, const FRAMES: usize, const FRAME_WORDS: usize, const SL
         assert_eq!(p.pins, 0, "evicting what's pinned");
         let frame = p.frame as usize;
         self.policy.removed(frame);
-        if track.dirty {
+        if track.dirty || p.slot & SLOT_CHANGED != 0 {
             p.state = State::PagingOut;
+            p.slot &= !SLOT_CHANGED;
             self.busy += 1;
             return Evicted::Write {
                 frame,
@@ -468,7 +504,9 @@ impl<const PAGES: usize, const FRAMES: usize, const FRAME_WORDS: usize, const SL
             self.frame_page[frame] = NO_PAGE;
             self.frames.release(frame);
         }
-        self.slots.release(p.slot as usize);
+        if p.slot != NO_SLOT {
+            self.slots.release((p.slot & !SLOT_CHANGED) as usize);
+        }
         self.pages[page] = Page::UNMAPPED;
     }
 
@@ -531,13 +569,13 @@ impl<H: PageHardware> FrameView for View<'_, H> {
     }
 
     fn candidate(&mut self, frame: usize) -> Option<Track> {
-        let page = self.page_of(frame)?;
-        Some(self.hardware.track(page))
+        let index = self.page_of(frame)?;
+        Some(self.hardware.track(index, &self.pages[index]))
     }
 
     fn clear_accessed(&mut self, frame: usize) {
-        let page = self.page_of(frame).expect("only a candidate's bits are cleared");
-        self.hardware.clear_accessed(page);
+        let index = self.page_of(frame).expect("only a candidate's bits are cleared");
+        self.hardware.clear_accessed(index, &self.pages[index]);
     }
 }
 

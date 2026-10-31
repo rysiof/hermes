@@ -123,6 +123,13 @@ struct WaitOn(*const WaitList);
 
 #[derive(Clone, Copy)]
 struct Slot {
+    /// A page is on its way somewhere for this thread, or it holds a pin for just a moment, so
+    /// something would be left in the middle if it was stopped now.
+    #[cfg(CONFIG_DEMAND_PAGING)]
+    unstoppable: u8,
+    /// It's in the middle of filling or writing out a page, where another page fault could never end.
+    #[cfg(CONFIG_DEMAND_PAGING)]
+    paging: bool,
     state: State,
     params: ThreadParams,
     base_priority: Priority,
@@ -145,6 +152,10 @@ struct Slot {
 impl Slot {
     const fn new() -> Self {
         Self {
+            #[cfg(CONFIG_DEMAND_PAGING)]
+            unstoppable: 0,
+            #[cfg(CONFIG_DEMAND_PAGING)]
+            paging: false,
             state: State::Free,
             params: ThreadParams::priority(0),
             base_priority: 0,
@@ -677,6 +688,12 @@ pub(crate) fn kill(id: ThreadId) {
     let mut guard = KernelGuard::lock();
     let k = kernel(&mut guard);
     assert!(k.current != Some(id), "a thread can't kill itself");
+    // With a page on the way, it can't be left there: nothing else could finish that.
+    #[cfg(CONFIG_DEMAND_PAGING)]
+    while kernel(&mut guard).slots[id.index()].unstoppable > 0 {
+        guard = crate::mm::paging::wait_for_progress(guard);
+    }
+    let k = kernel(&mut guard);
     let slot = &mut k.slots[id.index()];
     let mutex = slot.blocked_on.take();
     match slot.state {
@@ -724,6 +741,58 @@ pub(crate) fn reap(id: ThreadId) {
 #[cfg(CONFIG_LOG)]
 pub(crate) fn current_or_none(guard: &mut KernelGuard) -> Option<ThreadId> {
     kernel(guard).current
+}
+
+/// Whether threads have started running.
+#[cfg(CONFIG_DEMAND_PAGING)]
+pub(crate) fn scheduler_running(guard: &mut KernelGuard) -> bool {
+    kernel(guard).current.is_some()
+}
+
+/// The current thread has started moving a page, and has to finish.
+#[cfg(CONFIG_DEMAND_PAGING)]
+pub(crate) fn paging_started(guard: &mut KernelGuard) {
+    let k = kernel(guard);
+    let current = k.current().index();
+    let slot = &mut k.slots[current];
+    assert!(!slot.paging, "paging on behalf of what's paging");
+    slot.paging = true;
+    slot.unstoppable += 1;
+}
+
+/// The current thread has finished moving a page. Someone may want to kill it.
+#[cfg(CONFIG_DEMAND_PAGING)]
+pub(crate) fn paging_finished(guard: &mut KernelGuard) {
+    let k = kernel(guard);
+    let current = k.current().index();
+    let slot = &mut k.slots[current];
+    slot.paging = false;
+    slot.unstoppable -= 1;
+}
+
+/// Whether the current thread is moving a page.
+#[cfg(CONFIG_DEMAND_PAGING)]
+pub(crate) fn in_paging(guard: &mut KernelGuard) -> bool {
+    let k = kernel(guard);
+    k.slots[k.current().index()].paging
+}
+
+/// The current thread can't be stopped for a moment: see `mm::paging::UserPin`.
+#[cfg(all(CONFIG_DEMAND_PAGING, CONFIG_USERSPACE))]
+pub(crate) fn hold_unstoppable(guard: &mut KernelGuard) {
+    let k = kernel(guard);
+    let current = k.current().index();
+    k.slots[current].unstoppable += 1;
+}
+
+#[cfg(all(CONFIG_DEMAND_PAGING, CONFIG_USERSPACE))]
+pub(crate) fn release_unstoppable(guard: &mut KernelGuard) {
+    let k = kernel(guard);
+    let current = k.current().index();
+    k.slots[current].unstoppable -= 1;
+    if k.slots[current].unstoppable == 0 {
+        crate::mm::paging::wake_waiters(guard);
+    }
 }
 
 /// The domain the current thread runs in, if it's a user thread.

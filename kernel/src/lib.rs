@@ -31,6 +31,8 @@ pub mod log;
 mod log_macros;
 #[cfg(CONFIG_HEAP)]
 pub mod mem;
+#[cfg(CONFIG_MM)]
+pub mod mm;
 #[cfg(CONFIG_NVS)]
 pub mod nvs;
 #[cfg(CONFIG_PM)]
@@ -99,6 +101,8 @@ pub extern "C" fn hermes_boot() -> ! {
         Protection::init();
     }
     device::run_level(InitLevel::Early);
+    #[cfg(CONFIG_MM)]
+    mm::init();
     #[cfg(CONFIG_HEAP)]
     mem::init();
     irq::init();

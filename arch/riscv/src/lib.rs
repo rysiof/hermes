@@ -1,4 +1,10 @@
-//! RISC-V port: RV32 and RV64, machine mode, on QEMU `virt`.
+//! RISC-V port: RV32 and RV64, on QEMU `virt`. The kernel runs in machine mode, or with
+//! `CONFIG_RISCV_S_MODE` in supervisor mode, on the shim at the bottom of this file.
+//!
+//! The two are one trap path, with the CSRs and bits that differ named by constants. What's different
+//! in supervisor mode is that it can't run code user mode can reach, not ever. So a trap from user
+//! mode arrives on user mode's map, in code in pages of their own that map shows only to the kernel,
+//! and goes straight to the kernel's map, and back on the way out: see `CONFIG_RISCV_S_MODE` in §7.23.
 #![no_std]
 
 use core::arch::{asm, global_asm};
@@ -36,15 +42,57 @@ macro_rules! xlen_asm {
     };
 }
 
+#[cfg(not(CONFIG_RISCV_S_MODE))]
+mod csr {
+    pub const STATUS: usize = 0x300;
+    pub const SCRATCH: usize = 0x340;
+    pub const EPC: usize = 0x341;
+    pub const CAUSE: usize = 0x342;
+    pub const TVAL: usize = 0x343;
+    /// The bit for interrupts being on, and the one for the mode a trap came from, in `STATUS`.
+    pub const STATUS_IE: usize = 8;
+    pub const STATUS_PP: usize = 0x1800;
+    pub const CYCLE: usize = 0xb00;
+}
+
+#[cfg(CONFIG_RISCV_S_MODE)]
+mod csr {
+    pub const STATUS: usize = 0x100;
+    pub const SCRATCH: usize = 0x140;
+    pub const EPC: usize = 0x141;
+    pub const CAUSE: usize = 0x142;
+    pub const TVAL: usize = 0x143;
+    pub const STATUS_IE: usize = 2;
+    pub const STATUS_PP: usize = 0x100;
+    pub const CYCLE: usize = 0xc00;
+}
+
 xlen_asm!(
     r#"
+    .equ HERMES_S_MODE, {s_mode}
+    .equ HERMES_MM, {mm}
+    .equ HERMES_PAGING, {paging}
+    .equ STATUS_IE, {status_ie}
+    .macro TRAP_RETURN
+    .if HERMES_S_MODE
+    sret
+    .else
+    mret
+    .endif
+    .endm
+
     .section .text.boot, "ax"
     .global _start
 _start:
     csrw mie, zero
     csrw mstatus, zero
+    .if HERMES_S_MODE
+    j __shim_start
+    .global __s_start
+__s_start:
+    .endif
     # Zero says a trap came from the kernel, and is on the right stack already.
-    csrw mscratch, zero
+    csrw {scratch}, zero
     .option push
     .option norelax
     la gp, __global_pointer$
@@ -89,17 +137,45 @@ _start:
     .equ SLOT_GP, 19 * XLEN
     .equ SLOT_TP, 20 * XLEN
     .equ SLOT_SP, 21 * XLEN
-    .equ MSTATUS_MPP, 0x1800
+    .equ MSTATUS_MPP, {status_pp}
     .equ CAUSE_USER_ECALL, 8
+    .equ CAUSE_INSTRUCTION_PAGE_FAULT, 12
+    .equ CAUSE_LOAD_PAGE_FAULT, 13
+    .equ CAUSE_STORE_PAGE_FAULT, 15
 
+    .if HERMES_S_MODE
+    .section .text.trap_page, "ax"
+    .balign 4096
+    .global __trap_page_start
+__trap_page_start:
+    .else
     .section .text.trap, "ax"
     .balign 4
+    .endif
     .global __trap_entry
 __trap_entry:
     # mscratch holds the kernel stack in user mode and zero in the kernel.
-    csrrw sp, mscratch, sp
+    csrrw sp, {scratch}, sp
     bnez sp, 1f
-    csrrw sp, mscratch, sp
+    csrrw sp, {scratch}, sp
+    .if HERMES_MM
+    # Whether the fault is what the stack pointer has hit, on a guard page, or is about to. There's
+    # nowhere to save anything if so, so all there is to do is stop. Only what's in the middle of
+    # going to the kernel's map has anything in the scratch register, and that isn't this.
+    csrw {scratch}, t0
+    csrr t0, {cause}
+    bltz t0, 8f
+    csrr t0, {tval}
+    xor t0, t0, sp
+    srli t0, t0, 12
+    bnez t0, 8f
+    csrrw t0, {scratch}, zero
+    csrr a0, {cause}
+    csrr a1, {epc}
+    la sp, __irq_stack_top
+    call hermes_fatal
+8:  csrrw t0, {scratch}, zero
+    .endif
     addi sp, sp, -TRAP_FRAME
     SX t0, SLOT_T0(sp)
     addi t0, sp, TRAP_FRAME
@@ -110,15 +186,22 @@ __trap_entry:
 1:
     addi sp, sp, -TRAP_FRAME
     SX t0, SLOT_T0(sp)
-    csrr t0, mscratch
+    csrr t0, {scratch}
     SX t0, SLOT_SP(sp)
-    csrw mscratch, zero
+    csrw {scratch}, zero
     SX gp, SLOT_GP(sp)
     SX tp, SLOT_TP(sp)
     .option push
     .option norelax
     la gp, __global_pointer$
     .option pop
+    .if HERMES_S_MODE
+    # The rest of the kernel's only on the kernel's own map.
+    la t0, __riscv_kernel_satp
+    LX t0, 0(t0)
+    csrw satp, t0
+    sfence.vma
+    .endif
 2:
     SX ra, 0*XLEN(sp)
     SX t1, 2*XLEN(sp)
@@ -136,27 +219,41 @@ __trap_entry:
     SX a6, 14*XLEN(sp)
     SX a7, 15*XLEN(sp)
     SX s0, 16*XLEN(sp)
-    csrr t0, mepc
+    csrr t0, {epc}
     SX t0, SLOT_MEPC(sp)
-    csrr t0, mstatus
+    csrr t0, {status}
     SX t0, SLOT_MSTATUS(sp)
 
     mv s0, sp
-    csrr a0, mcause
+    csrr a0, {cause}
     bltz a0, 5f
 
     li t1, MSTATUS_MPP
     and t1, t0, t1
     beqz t1, 3f
 
-    # A synchronous exception in the kernel is always fatal.
-    csrr a1, mepc
+    .if HERMES_PAGING
+    csrr a1, {tval}
+    mv a2, t0
+    call hermes_arch_page_fault
+    bnez a0, 6f
+    csrr a0, {cause}
+    .endif
+    # A synchronous exception in the kernel is otherwise always fatal.
+    csrr a1, {epc}
     la sp, __irq_stack_top
     call hermes_fatal
 3:
     li t1, CAUSE_USER_ECALL
     beq a0, t1, 4f
-    csrr a1, mtval
+    .if HERMES_PAGING
+    csrr a1, {tval}
+    mv a2, t0
+    call hermes_arch_page_fault
+    bnez a0, 6f
+    csrr a0, {cause}
+    .endif
+    csrr a1, {tval}
     call hermes_user_fault
     # It doesn't return here: this thread never runs again.
     unimp
@@ -165,7 +262,7 @@ __trap_entry:
     LX t0, SLOT_MEPC(sp)
     addi t0, t0, 4
     SX t0, SLOT_MEPC(sp)
-    csrsi mstatus, 8
+    csrsi {status}, STATUS_IE
     LX a0, SLOT_A7(sp)
     LX a1, SLOT_A0(s0)
     LX a2, SLOT_A1(s0)
@@ -173,7 +270,7 @@ __trap_entry:
     LX a4, SLOT_A3(s0)
     call hermes_syscall
     SX a0, SLOT_A0(s0)
-    csrci mstatus, 8
+    csrci {status}, STATUS_IE
     j 6f
 5:
     la sp, __irq_stack_top
@@ -184,14 +281,20 @@ __trap_entry:
     call hermes_irq_exit
 6:
     LX t0, SLOT_MEPC(sp)
-    csrw mepc, t0
+    csrw {epc}, t0
     LX t0, SLOT_MSTATUS(sp)
-    csrw mstatus, t0
+    csrw {status}, t0
     li t1, MSTATUS_MPP
     and t0, t0, t1
     bnez t0, 7f
     addi t0, sp, TRAP_FRAME
-    csrw mscratch, t0
+    csrw {scratch}, t0
+    .if HERMES_S_MODE
+    la t0, __riscv_user_satp
+    LX t0, 0(t0)
+    csrw satp, t0
+    sfence.vma
+    .endif
 7:
     LX gp, SLOT_GP(sp)
     LX tp, SLOT_TP(sp)
@@ -213,7 +316,22 @@ __trap_entry:
     LX a7, 15*XLEN(sp)
     LX s0, 16*XLEN(sp)
     LX sp, SLOT_SP(sp)
-    mret
+    TRAP_RETURN
+
+    .if HERMES_S_MODE
+    # Last of the way to user mode for the first time, with everything else in place.
+    .global __enter_user_tail
+__enter_user_tail:
+    la t0, __riscv_user_satp
+    LX t0, 0(t0)
+    csrw satp, t0
+    sfence.vma
+    li t0, 0
+    sret
+    .balign 4096
+    .global __trap_page_end
+__trap_page_end:
+    .endif
 
     # hermes_switch(from: *mut Context, to: *const Context)
     # Its own section, so images without threads can drop it.
@@ -259,20 +377,208 @@ hermes_switch:
     .global __thread_start
 __thread_start:
     mv a0, s0
-    csrsi mstatus, 8
+    csrsi {status}, STATUS_IE
     call {thread_main}
     "#,
     thread_main = sym hermes_thread_main,
+    s_mode = const cfg!(CONFIG_RISCV_S_MODE) as u32,
+    mm = const cfg!(CONFIG_MM) as u32,
+    paging = const cfg!(CONFIG_DEMAND_PAGING) as u32,
+    status = const csr::STATUS,
+    scratch = const csr::SCRATCH,
+    epc = const csr::EPC,
+    cause = const csr::CAUSE,
+    tval = const csr::TVAL,
+    status_ie = const csr::STATUS_IE,
+    status_pp = const csr::STATUS_PP,
 );
+
+/// Works out what a fault was, and sends those that page tables could have caused to the kernel.
+#[cfg(CONFIG_DEMAND_PAGING)]
+#[unsafe(no_mangle)]
+extern "C" fn hermes_arch_page_fault(cause: usize, address: usize, status: usize) -> usize {
+    use hermes_arch_api::{FAULT_EXECUTE, FAULT_INTERRUPTS_ON, FAULT_USER, FAULT_WRITE, hermes_page_fault};
+    const SPIE: usize = 1 << 5;
+    let mut flags = match cause {
+        12 => FAULT_EXECUTE,
+        13 => 0,
+        15 => FAULT_WRITE,
+        _ => return 0,
+    };
+    if status & csr::STATUS_PP == 0 {
+        flags |= FAULT_USER;
+    }
+    if status & SPIE != 0 {
+        flags |= FAULT_INTERRUPTS_ON;
+    }
+    // SAFETY: the trap path saved everything, so this is thread level on this thread's stack.
+    usize::from(unsafe { hermes_page_fault(address, flags) })
+}
+
+// The way into supervisor mode: everything machine mode can hand over, it does, and it's left doing just
+// the two things that can't be handed over, with its own bit of stack. Machine mode's timer interrupt
+// can't be delegated, so it's turned into a supervisor one, and turned off till asked for again.
+#[cfg(CONFIG_RISCV_S_MODE)]
+global_asm!(
+    r#"
+    # All of memory, in one NAPOT entry: supervisor mode's accesses are the page tables' to judge.
+    .equ PMP_ALL, 0x1f
+    .equ MIDELEG_ALL_SUPERVISOR, (1 << 1) | (1 << 5) | (1 << 9)
+    # Exceptions: all but what comes from supervisor mode by ecall and what's only ever machine mode's.
+    .equ MEDELEG_ALL, 0xb1ff
+    .equ MIP_STIP, 1 << 5
+    .equ MIE_MTIE, 1 << 7
+    .equ MSTATUS_MPP_S, 1 << 11
+    .equ SSTATUS_SUM, 1 << 18
+    .equ CAUSE_INTERRUPT_TIMER, 7
+    .equ CAUSE_SUPERVISOR_ECALL, 9
+    .equ MTIMECMP, {mtimecmp}
+    .equ SIFIVE_TEST, 0x100000
+
+    .section .text.boot, "ax"
+__shim_start:
+    li t0, -1
+    csrw pmpaddr0, t0
+    li t0, PMP_ALL
+    csrw pmpcfg0, t0
+    li t0, MIDELEG_ALL_SUPERVISOR
+    csrw mideleg, t0
+    li t0, MEDELEG_ALL
+    csrw medeleg, t0
+    li t0, 7
+    csrw mcounteren, t0
+    la t0, __shim_stack_top
+    csrw mscratch, t0
+    la t0, __shim_trap
+    csrw mtvec, t0
+    csrw satp, zero
+    la t0, __s_start
+    csrw mepc, t0
+    li t0, MSTATUS_MPP_S
+    csrw mstatus, t0
+    li t0, SSTATUS_SUM
+    csrs mstatus, t0
+    mret
+
+    .balign 4
+__shim_trap:
+    csrrw sp, mscratch, sp
+    addi sp, sp, -4*XLEN
+    SX t0, 0*XLEN(sp)
+    SX t1, 1*XLEN(sp)
+    csrr t0, mcause
+    bltz t0, 2f
+    li t1, CAUSE_SUPERVISOR_ECALL
+    bne t0, t1, 9f
+    csrr t0, mepc
+    addi t0, t0, 4
+    csrw mepc, t0
+    # Zero: set the timer, to a0 and a1 on RV32. One: end, with what's in a0 for the test device.
+    bnez a7, 3f
+    li t0, MTIMECMP
+    .if XLEN == 8
+    sd a0, 0(t0)
+    .else
+    li t1, -1
+    sw t1, 0(t0)
+    sw a1, 4(t0)
+    sw a0, 0(t0)
+    .endif
+    li t0, MIP_STIP
+    csrc mip, t0
+    li t0, MIE_MTIE
+    csrs mie, t0
+    j 8f
+2:  slli t0, t0, 1
+    srli t0, t0, 1
+    li t1, CAUSE_INTERRUPT_TIMER
+    bne t0, t1, 9f
+    li t0, MIP_STIP
+    csrs mip, t0
+    li t0, MIE_MTIE
+    csrc mie, t0
+    j 8f
+3:  li t0, SIFIVE_TEST
+    sw a0, 0(t0)
+7:  wfi
+    j 7b
+8:  LX t0, 0*XLEN(sp)
+    LX t1, 1*XLEN(sp)
+    addi sp, sp, 4*XLEN
+    csrrw sp, mscratch, sp
+    mret
+9:  # Nothing else should ever get here, and there's no-one to tell but the test device.
+    li t0, SIFIVE_TEST
+    li t1, 0x13333
+    sw t1, 0(t0)
+    j 7b
+
+    .section .bss.shim, "aw", @nobits
+    .balign 16
+    .skip 256
+__shim_stack_top:
+
+    .section .text.boot, "ax"
+    "#,
+    mtimecmp = const MTIMECMP_ADDRESS,
+);
+
+/// As the machine's timer compare register is the shim's alone, this is the way to set it.
+#[cfg(CONFIG_RISCV_S_MODE)]
+const MTIMECMP_ADDRESS: usize = hermes_dt::labels::clint::REG_ADDR + 0x4000;
+
+#[cfg(CONFIG_RISCV_S_MODE)]
+const SHIM_SET_TIMER: usize = 0;
+#[cfg(CONFIG_RISCV_S_MODE)]
+const SHIM_END: usize = 1;
+
+/// Asks the machine-mode shim for the next timer interrupt, and clears any that's pending.
+#[cfg(CONFIG_RISCV_S_MODE)]
+pub fn shim_set_timer(value: u64) {
+    // SAFETY: the shim takes this, changes only the timer's registers, and comes back.
+    unsafe {
+        asm!(
+            "ecall",
+            in("a0") value as usize,
+            in("a1") (value >> 32) as usize,
+            in("a7") SHIM_SET_TIMER,
+            options(nostack),
+        )
+    };
+}
+
+#[cfg(CONFIG_RISCV_S_MODE)]
+fn shim_end(value: u32) -> ! {
+    // SAFETY: the shim hands this to the test device.
+    unsafe {
+        asm!(
+            "ecall",
+            in("a0") value as usize,
+            in("a7") SHIM_END,
+            options(nostack, noreturn),
+        )
+    };
+}
+
+/// What the way into user mode sets the MMU to, and the way out of it. See `memprot::riscv_sv`.
+#[cfg(CONFIG_RISCV_S_MODE)]
+#[unsafe(no_mangle)]
+pub static mut __riscv_user_satp: usize = 0;
+#[cfg(CONFIG_RISCV_S_MODE)]
+#[unsafe(no_mangle)]
+pub static mut __riscv_kernel_satp: usize = 0;
 
 unsafe extern "C" {
     fn __trap_entry();
     fn __thread_start();
     fn hermes_switch(from: *mut Context, to: *const Context);
+    #[cfg(CONFIG_RISCV_S_MODE)]
+    fn __enter_user_tail() -> !;
 }
 
-const MSTATUS_MIE: usize = 1 << 3;
+const STATUS_IE: usize = csr::STATUS_IE;
 
+#[cfg(not(CONFIG_RISCV_S_MODE))]
 const SIFIVE_TEST: *mut u32 = 0x10_0000 as *mut u32;
 const SIFIVE_TEST_PASS: u32 = 0x5555;
 const SIFIVE_TEST_RESET: u32 = 0x7777;
@@ -291,14 +597,22 @@ unsafe impl Arch for Cpu {
     fn init() {
         // SAFETY: points traps at the handler above, which is 4-byte aligned, so
         // the low bits select direct mode.
-        unsafe { asm!("csrw mtvec, {}", in(reg) __trap_entry as *const () as usize) };
+        #[cfg(not(CONFIG_RISCV_S_MODE))]
+        unsafe {
+            asm!("csrw mtvec, {}", in(reg) __trap_entry as *const () as usize)
+        };
+        // SAFETY: as above.
+        #[cfg(CONFIG_RISCV_S_MODE)]
+        unsafe {
+            asm!("csrw stvec, {}", in(reg) __trap_entry as *const () as usize)
+        };
     }
 
     fn irq_lock() -> usize {
         let previous: usize;
-        // SAFETY: only clears MIE.
-        unsafe { asm!("csrrci {}, mstatus, 8", out(reg) previous) };
-        previous & MSTATUS_MIE
+        // SAFETY: only clears MIE, or SIE.
+        unsafe { asm!("csrrci {}, {status}, {ie}", out(reg) previous, status = const csr::STATUS, ie = const STATUS_IE) };
+        previous & STATUS_IE
     }
 
     fn irq_unlock(key: usize) {
@@ -308,8 +622,8 @@ unsafe impl Arch for Cpu {
     }
 
     fn irq_enable() {
-        // SAFETY: only sets MIE.
-        unsafe { asm!("csrsi mstatus, 8") };
+        // SAFETY: only sets MIE, or SIE.
+        unsafe { asm!("csrsi {status}, {ie}", status = const csr::STATUS, ie = const STATUS_IE) };
     }
 
     fn init_context(stack_top: *mut u8, arg: usize) -> Context {
@@ -324,6 +638,36 @@ unsafe impl Arch for Cpu {
         Context { sp }
     }
 
+    #[cfg(CONFIG_RISCV_S_MODE)]
+    unsafe fn enter_user(pc: usize, arg: usize, user_sp: usize, kernel_sp: usize) -> ! {
+        // SAFETY: as below, with `sret` by way of the page that can do that, once on user mode's map.
+        unsafe {
+            asm!(
+                "csrci sstatus, 2",
+                "csrw sepc, {pc}",
+                "csrw sscratch, {kernel_sp}",
+                "li t0, 0x100",
+                "csrc sstatus, t0",
+                "li t0, 0x20",
+                "csrs sstatus, t0",
+                "mv sp, {user_sp}",
+                "li ra, 0", "li gp, 0", "li tp, 0",
+                "li t1, 0", "li t2, 0", "li t3, 0", "li t4, 0", "li t5, 0",
+                "li s0, 0", "li s1, 0", "li s2, 0", "li s3, 0", "li s4, 0", "li s5, 0",
+                "li s6, 0", "li s7, 0", "li s8, 0", "li s9, 0", "li s10, 0", "li s11, 0",
+                "li a1, 0", "li a2, 0", "li a3, 0", "li a4, 0", "li a5, 0", "li a6, 0", "li a7, 0",
+                "jr t6",
+                pc = in(reg) pc,
+                kernel_sp = in(reg) kernel_sp,
+                user_sp = in(reg) user_sp,
+                in("t6") __enter_user_tail as *const () as usize,
+                in("a0") arg,
+                options(noreturn),
+            )
+        }
+    }
+
+    #[cfg(not(CONFIG_RISCV_S_MODE))]
     unsafe fn enter_user(pc: usize, arg: usize, user_sp: usize, kernel_sp: usize) -> ! {
         // SAFETY: mret goes to `pc` in user mode with interrupts on, per mstatus below, and
         // from there on traps use `kernel_sp`. Nothing of the kernel's stays in a register.
@@ -385,7 +729,7 @@ unsafe impl Arch for Cpu {
     fn cycle_count() -> u64 {
         let low: usize;
         // SAFETY: reads a counter. The upper half on RV32 isn't needed for deltas.
-        unsafe { asm!("csrr {}, mcycle", out(reg) low) };
+        unsafe { asm!("csrr {}, {cycle}", out(reg) low, cycle = const csr::CYCLE) };
         low as u64
     }
 
@@ -394,8 +738,14 @@ unsafe impl Arch for Cpu {
             ExitCode::Success => SIFIVE_TEST_PASS,
             ExitCode::Failure => 0x3333 | (1 << 16),
         };
+        #[cfg(CONFIG_RISCV_S_MODE)]
+        shim_end(value);
         // SAFETY: writing the finisher ends the machine.
-        unsafe { SIFIVE_TEST.write_volatile(value) };
+        #[cfg(not(CONFIG_RISCV_S_MODE))]
+        unsafe {
+            SIFIVE_TEST.write_volatile(value)
+        };
+        #[cfg(not(CONFIG_RISCV_S_MODE))]
         loop {
             // SAFETY: wfi has no memory effects.
             unsafe { asm!("wfi") };
@@ -404,8 +754,14 @@ unsafe impl Arch for Cpu {
 
     /// The test device has one reset, so the two kinds are the same here.
     fn reset(_kind: ResetKind) -> ! {
+        #[cfg(CONFIG_RISCV_S_MODE)]
+        shim_end(SIFIVE_TEST_RESET);
         // SAFETY: writing this value resets the machine.
-        unsafe { SIFIVE_TEST.write_volatile(SIFIVE_TEST_RESET) };
+        #[cfg(not(CONFIG_RISCV_S_MODE))]
+        unsafe {
+            SIFIVE_TEST.write_volatile(SIFIVE_TEST_RESET)
+        };
+        #[cfg(not(CONFIG_RISCV_S_MODE))]
         loop {
             // SAFETY: wfi has no memory effects.
             unsafe { asm!("wfi") };

@@ -7,7 +7,7 @@ use core::arch::asm;
 use hermes_dt::chosen::sram;
 #[cfg(not(CONFIG_MMIO_WINDOW))]
 use hermes_dt::labels::{pcie, pflash};
-use hermes_kcore::pagetable::{Attr, Format, shift_of};
+use hermes_kcore::pagetable::{Attr, Format, Track, shift_of};
 
 const VALID: u64 = 1 << 0;
 const NOT_BLOCK: u64 = 1 << 1;
@@ -17,6 +17,9 @@ const AP_EL0: u64 = 1 << 6;
 const AP_READ_ONLY: u64 = 1 << 7;
 const INNER_SHAREABLE: u64 = 3 << 8;
 const ACCESSED: u64 = 1 << 10;
+/// "This is writable, as soon as anything writes it, whatever `AP_READ_ONLY` says." Hardware without
+/// FEAT_HAFDBS, or with its use not turned on, takes no notice of it, and takes the write's fault.
+const DIRTY_BY_HARDWARE: u64 = 1 << 51;
 const PXN: u64 = 1 << 53;
 const UXN: u64 = 1 << 54;
 const ADDRESS: u64 = 0x0000_ffff_ffff_f000;
@@ -80,6 +83,34 @@ impl Format for Vmsa {
         };
         (entry & ADDRESS, attr)
     }
+
+    /// Its `ACCESSED` is the hardware's, which either sets it (FEAT_HAFDBS) or faults for that to be
+    /// done. A page that's writable and not been written says read-only, the same both ways: the bit
+    /// below says it needn't stay so.
+    fn page_entry(phys: u64, attr: Attr, track: Track) -> u64 {
+        let mut entry = Self::leaf_entry(phys, LAST_LEVEL, attr);
+        if matches!(attr, Attr::KernelData | Attr::KernelDevice | Attr::UserData) {
+            entry |= DIRTY_BY_HARDWARE;
+            if !track.dirty {
+                entry |= AP_READ_ONLY;
+            }
+        }
+        if !track.accessed {
+            entry &= !ACCESSED;
+        }
+        entry
+    }
+
+    fn page_track(entry: u64) -> Track {
+        Track {
+            accessed: entry & ACCESSED != 0,
+            dirty: entry & DIRTY_BY_HARDWARE != 0 && entry & AP_READ_ONLY == 0,
+        }
+    }
+
+    fn page_phys(entry: u64) -> u64 {
+        entry & ADDRESS
+    }
 }
 
 #[cfg(not(CONFIG_MMIO_WINDOW))]
@@ -122,10 +153,68 @@ impl MmuHardware for Mmu {
             )
         };
     }
+
+    #[cfg(CONFIG_MM)]
+    const BREAK_BEFORE_MAKE: bool = true;
+
+    #[cfg(CONFIG_MM)]
+    fn tables_written(_phys: u64, _len: usize) {
+        // SAFETY: only orders writes.
+        unsafe { asm!("dsb ishst", options(nostack)) };
+    }
+
+    /// By address, at every level, as a table might have gone. Nothing uses ASIDs, nor runs on
+    /// another CPU, so it stays with this one's TLB.
+    #[cfg(CONFIG_MM)]
+    fn invalidate_page(addr: usize) {
+        // SAFETY: changes nothing but what the TLB holds.
+        unsafe {
+            asm!(
+                "dsb ishst",
+                "tlbi vae1, {}",
+                "dsb nsh",
+                "isb",
+                in(reg) addr >> 12,
+                options(nostack),
+            )
+        };
+    }
+}
+
+/// Turns on the hardware keeping accessed and dirty bits, as much of that as this CPU can do. That
+/// only comes into play for what a window's entries ask, as everything else already says "accessed",
+/// and has no `DIRTY_BY_HARDWARE`.
+#[cfg(CONFIG_MM)]
+fn enable_hardware_tracking() {
+    const TCR_HA: u64 = 1 << 39;
+    const TCR_HD: u64 = 1 << 40;
+    let features: u64;
+    // SAFETY: reads an ID register.
+    unsafe { asm!("mrs {}, id_aa64mmfr1_el1", out(reg) features, options(nomem, nostack)) };
+    let bits = match features & 0xf {
+        0 => 0,
+        1 => TCR_HA,
+        _ => TCR_HA | TCR_HD,
+    };
+    // SAFETY: as just said, this changes what nothing yet asks for. `set_root` discards anything
+    // the TLB could have kept of the old setting.
+    unsafe {
+        asm!(
+            "mrs {tmp}, tcr_el1",
+            "orr {tmp}, {tmp}, {bits}",
+            "msr tcr_el1, {tmp}",
+            "isb",
+            tmp = out(reg) _,
+            bits = in(reg) bits,
+            options(nostack),
+        )
+    };
 }
 
 impl MemProtect for Mmu {
     fn init() {
+        #[cfg(CONFIG_MM)]
+        enable_hardware_tracking();
         mmu::init::<Self>();
     }
 

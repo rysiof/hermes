@@ -37,12 +37,12 @@ struct Machine {
 }
 
 impl PageHardware for Machine {
-    fn track(&mut self, page: usize) -> Track {
-        self.entries[page].expect("a resident page has an entry").track
+    fn track(&mut self, index: usize, _page: &Page) -> Track {
+        self.entries[index].expect("a resident page has an entry").track
     }
 
-    fn clear_accessed(&mut self, page: usize) {
-        self.entries[page].as_mut().expect("a resident page has an entry").track.accessed = false;
+    fn clear_accessed(&mut self, index: usize, _page: &Page) {
+        self.entries[index].as_mut().expect("a resident page has an entry").track.accessed = false;
     }
 }
 
@@ -75,7 +75,7 @@ impl<E: Eviction> Model<E> {
     fn new(policy: E, tracking: Tracking, threads: usize, seed: u64) -> Self {
         let mut pager = Pager::new(policy);
         pager.init(FRAMES, PAGES);
-        pager.map(0, PAGES, Attr::KernelData, 0, false).unwrap();
+        pager.map(0, PAGES, Attr::KernelData, 0, false, true).unwrap();
         Self {
             pager,
             machine: Machine {
@@ -237,20 +237,20 @@ fn stress_counting(policy: impl Eviction, tracking: Tracking, threads: usize, se
 fn single_frame_pager() -> Pager<4, 2, 1, 1, Nru> {
     let mut pager = Pager::new(Nru::new(4));
     pager.init(2, 4);
-    pager.map(0, 4, Attr::KernelData, 0, false).unwrap();
+    pager.map(0, 4, Attr::KernelData, 0, false, true).unwrap();
     pager
 }
 
 struct AllClean;
 
 impl PageHardware for AllClean {
-    fn track(&mut self, _page: usize) -> Track {
+    fn track(&mut self, _index: usize, _page: &Page) -> Track {
         Track {
             accessed: false,
             dirty: false,
         }
     }
-    fn clear_accessed(&mut self, _page: usize) {}
+    fn clear_accessed(&mut self, _index: usize, _page: &Page) {}
 }
 
 const WHO: Requester = Requester::Kernel(None);
@@ -360,7 +360,7 @@ fn the_last_frame_cannot_be_pinned() {
 fn nothing_to_evict_is_said_rather_than_waited_for() {
     let mut pager: Pager<4, 1, 1, 1, Nru> = Pager::new(Nru::new(4));
     pager.init(1, 4);
-    pager.map(0, 4, Attr::KernelData, 0, false).unwrap();
+    pager.map(0, 4, Attr::KernelData, 0, false, true).unwrap();
     assert_eq!(pager.choose_victim(&mut AllClean), Victim::None);
 }
 
@@ -368,12 +368,12 @@ fn nothing_to_evict_is_said_rather_than_waited_for() {
 fn who_may_reach_what() {
     let mut pager: Pager<8, 2, 1, 1, Nru> = Pager::new(Nru::new(4));
     pager.init(2, 8);
-    pager.map(0, 1, Attr::KernelData, 0, false).unwrap();
-    pager.map(1, 1, Attr::UserData, 3 + 1, false).unwrap();
-    pager.map(2, 1, Attr::UserReadOnly, 3 + 1, false).unwrap();
-    pager.map(3, 1, Attr::UserCode, 3 + 1, false).unwrap();
-    pager.map(4, 1, Attr::KernelCode, 0, false).unwrap();
-    pager.map(5, 1, Attr::KernelReadOnly, 0, false).unwrap();
+    pager.map(0, 1, Attr::KernelData, 0, false, true).unwrap();
+    pager.map(1, 1, Attr::UserData, 3 + 1, false, true).unwrap();
+    pager.map(2, 1, Attr::UserReadOnly, 3 + 1, false, true).unwrap();
+    pager.map(3, 1, Attr::UserCode, 3 + 1, false, true).unwrap();
+    pager.map(4, 1, Attr::KernelCode, 0, false, true).unwrap();
+    pager.map(5, 1, Attr::KernelReadOnly, 0, false, true).unwrap();
     let may = |pager: &mut Pager<8, 2, 1, 1, Nru>, page, kind, who| {
         let step = pager.fault(page, kind, who);
         if step != Step::Refuse {
@@ -424,9 +424,9 @@ fn who_may_reach_what() {
 fn mapping_needs_room_in_the_store_and_unmapping_gives_it_back() {
     let mut pager: Pager<8, 2, 1, 1, Nru> = Pager::new(Nru::new(4));
     pager.init(2, 3);
-    assert_eq!(pager.map(0, 4, Attr::KernelData, 0, false), Err(PageError::NoStore));
-    pager.map(0, 3, Attr::KernelData, 0, false).unwrap();
-    assert_eq!(pager.map(3, 1, Attr::KernelData, 0, false), Err(PageError::NoStore));
+    assert_eq!(pager.map(0, 4, Attr::KernelData, 0, false, true), Err(PageError::NoStore));
+    pager.map(0, 3, Attr::KernelData, 0, false, true).unwrap();
+    assert_eq!(pager.map(3, 1, Attr::KernelData, 0, false, true), Err(PageError::NoStore));
     bring_in(&mut pager, 0);
     assert_eq!(pager.check_unmap(0), Ok(Some(true)));
     pager.pin(0).unwrap();
@@ -437,7 +437,7 @@ fn mapping_needs_room_in_the_store_and_unmapping_gives_it_back() {
     assert_eq!(pager.free_slots(), 1);
     assert_eq!(pager.check_unmap(0), Err(PageError::NotMapped));
     assert_eq!(pager.check_unmap(1), Ok(Some(false)));
-    pager.map(3, 1, Attr::KernelData, 0, false).unwrap();
+    pager.map(3, 1, Attr::KernelData, 0, false, true).unwrap();
     // A busy page has to finish first.
     assert!(matches!(pager.fault(1, Kind::Read, WHO), Step::Fill { .. }));
     assert_eq!(pager.check_unmap(1), Ok(None));
@@ -449,7 +449,7 @@ fn mapping_needs_room_in_the_store_and_unmapping_gives_it_back() {
 fn uninit_pages_are_filled_with_nothing_until_they_hold_something() {
     let mut pager: Pager<2, 1, 1, 1, Nru> = Pager::new(Nru::new(4));
     pager.init(1, 2);
-    pager.map(0, 1, Attr::KernelData, 0, true).unwrap();
+    pager.map(0, 1, Attr::KernelData, 0, true, true).unwrap();
     assert!(matches!(pager.fault(0, Kind::Write, WHO), Step::Fill { source: Source::Nothing, .. }));
     pager.filled(0);
     assert_eq!(pager.stats.zero_fills, 0);
@@ -506,4 +506,31 @@ fn a_write_during_write_out_waits_and_then_lands_on_what_came_back() {
     while m.threads[0] != Thread::Idle {
         m.step(0);
     }
+}
+
+#[test]
+fn what_was_written_before_a_page_was_made_read_only_still_gets_written_out() {
+    let mut pager = single_frame_pager();
+    bring_in(&mut pager, 0);
+    // Its entry said dirty, but won't once it's read-only.
+    pager.set_attr(0, Attr::KernelReadOnly, Some(Track::USED));
+    assert!(matches!(pager.evict(0, USED_CLEAN), Evicted::Write { .. }));
+    pager.written(0);
+    // That's dealt with now, so another clean eviction is that.
+    bring_in(&mut pager, 0);
+    assert_eq!(pager.evict(0, USED_CLEAN), Evicted::Done);
+}
+
+#[test]
+fn locked_pages_need_no_store() {
+    let mut pager: Pager<4, 2, 1, 1, Nru> = Pager::new(Nru::new(4));
+    pager.init(2, 0);
+    assert_eq!(pager.map(0, 1, Attr::KernelData, 0, false, true), Err(PageError::NoStore));
+    pager.map(0, 1, Attr::KernelData, 0, false, false).unwrap();
+    assert!(pager.locked_for_good(0));
+    bring_in(&mut pager, 0);
+    pager.pin(0).unwrap();
+    pager.unpin(0);
+    pager.unmap(0);
+    assert_eq!(pager.free_frames(), 2);
 }

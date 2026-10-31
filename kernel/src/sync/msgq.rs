@@ -375,6 +375,7 @@ mod user {
         fn put_from_user(&'static self, addr: usize, timeout: Timeout) -> Result<(), Error> {
             let mut message = MaybeUninit::<T>::uninit();
             {
+                let _pin = crate::syscall::pin_buffer(addr, size_of::<T>(), false)?;
                 // Under one lock, so that the memory can't be taken away between the two.
                 let _guard = KernelGuard::lock();
                 crate::syscall::check_buffer(addr, size_of::<T>(), false)?;
@@ -394,6 +395,7 @@ mod user {
             // can only have gone bad because the region was taken away while this was waiting.
             crate::syscall::check_buffer(addr, size_of::<T>(), true)?;
             let message = self.get(timeout).map_err(|_| Error::TimedOut)?;
+            let _pin = crate::syscall::pin_buffer(addr, size_of::<T>(), true)?;
             let _guard = KernelGuard::lock();
             crate::syscall::check_buffer(addr, size_of::<T>(), true)?;
             // SAFETY: just checked as writable by the caller, so mapped, and as above.

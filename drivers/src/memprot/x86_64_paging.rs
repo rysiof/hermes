@@ -6,13 +6,15 @@ use super::{MemError, MemProtect, Region};
 use core::arch::asm;
 use hermes_dt::chosen::sram;
 use hermes_dt::labels::{ioapic, lapic, pcie, sdhci, virtio_pci};
-use hermes_kcore::pagetable::{Attr, Format, shift_of};
+use hermes_kcore::pagetable::{Attr, Format, Track, shift_of};
 
 const PRESENT: u64 = 1 << 0;
 const WRITABLE: u64 = 1 << 1;
 const USER: u64 = 1 << 2;
 const WRITE_THROUGH: u64 = 1 << 3;
 const CACHE_DISABLE: u64 = 1 << 4;
+const ACCESSED: u64 = 1 << 5;
+const DIRTY: u64 = 1 << 6;
 const HUGE: u64 = 1 << 7;
 const NO_EXECUTE: u64 = 1 << 63;
 const ADDRESS: u64 = 0x000f_ffff_ffff_f000;
@@ -79,6 +81,24 @@ impl Format for Paging4 {
         };
         (entry & ADDRESS, attr)
     }
+
+    /// The hardware keeps these up to date by itself.
+    fn page_entry(phys: u64, attr: Attr, track: Track) -> u64 {
+        let accessed = if track.accessed { ACCESSED } else { 0 };
+        let dirty = if track.dirty { DIRTY } else { 0 };
+        Self::leaf_entry(phys, LAST_LEVEL, attr) | accessed | dirty
+    }
+
+    fn page_track(entry: u64) -> Track {
+        Track {
+            accessed: entry & ACCESSED != 0,
+            dirty: entry & DIRTY != 0,
+        }
+    }
+
+    fn page_phys(entry: u64) -> u64 {
+        entry & ADDRESS
+    }
 }
 
 const MIB2: usize = 2 * 1024 * 1024;
@@ -108,6 +128,13 @@ impl MmuHardware for Paging {
         // SAFETY: every root the kernel makes maps the kernel at the same addresses, so this
         // code keeps running through the switch. Writing CR3 discards what was cached.
         unsafe { asm!("mov cr3, {}", in(reg) root, options(nostack)) };
+    }
+
+    /// `invlpg` takes out what the paging-structure caches have for this address as well.
+    #[cfg(CONFIG_MM)]
+    fn invalidate_page(addr: usize) {
+        // SAFETY: changes nothing but what the TLB holds.
+        unsafe { asm!("invlpg [{}]", in(reg) addr, options(nostack)) };
     }
 }
 
