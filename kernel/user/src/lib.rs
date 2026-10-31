@@ -71,7 +71,14 @@ pub fn sem_give(semaphore: Handle) -> Result<(), Error> {
 /// [`Error::TimedOut`] if the timeout ran out. It can end with no change to the word, so
 /// callers look again.
 pub fn futex_wait(word: &AtomicU32, expected: u32, timeout_ms: usize) -> Result<(), Error> {
-    call(sys::FUTEX_WAIT, word.as_ptr() as usize, expected as usize, timeout_ms, 0).map(|_| ())
+    call(
+        sys::FUTEX_WAIT,
+        word.as_ptr() as usize,
+        expected as usize,
+        timeout_ms,
+        0,
+    )
+    .map(|_| ())
 }
 
 /// Wakes up to `count` threads waiting on `word`, most urgent first, and says how many that was.
@@ -105,12 +112,26 @@ pub fn event_wait(event: Handle, mask: u32, flags: u32, timeout_ms: usize) -> Re
 /// Adds a message to a queue, waiting up to `timeout_ms` for room. A message has to be of exactly
 /// the queue's size, or this is [`Error::Invalid`].
 pub fn msgq_put(queue: Handle, message: &[u8], timeout_ms: usize) -> Result<(), Error> {
-    call(sys::MSGQ_PUT, queue, message.as_ptr() as usize, message.len(), timeout_ms).map(|_| ())
+    call(
+        sys::MSGQ_PUT,
+        queue,
+        message.as_ptr() as usize,
+        message.len(),
+        timeout_ms,
+    )
+    .map(|_| ())
 }
 
 /// Takes the oldest message from a queue, waiting up to `timeout_ms` for one.
 pub fn msgq_get(queue: Handle, buffer: &mut [u8], timeout_ms: usize) -> Result<(), Error> {
-    call(sys::MSGQ_GET, queue, buffer.as_mut_ptr() as usize, buffer.len(), timeout_ms).map(|_| ())
+    call(
+        sys::MSGQ_GET,
+        queue,
+        buffer.as_mut_ptr() as usize,
+        buffer.len(),
+        timeout_ms,
+    )
+    .map(|_| ())
 }
 
 /// No one holds it.

@@ -28,9 +28,9 @@ pub use condvar::CondVar;
 pub use event::{Event, Mode as EventMode};
 #[cfg(CONFIG_MULTITHREADING)]
 pub(crate) use futex::thread_killed as futex_thread_killed;
+pub use futex::{Futex, FutexError, WAKE_ALL};
 #[cfg(CONFIG_USERSPACE)]
 pub(crate) use futex::{wait_from_user as futex_wait_from_user, wake_from_user as futex_wake_from_user};
-pub use futex::{Futex, FutexError, WAKE_ALL};
 #[cfg(CONFIG_MULTITHREADING)]
 pub use locked::{Locked, LockedGuard};
 #[cfg(CONFIG_USERSPACE)]
@@ -65,7 +65,10 @@ pub enum WaitError {
 /// What's left of blocking with no threads: trying, and waiting for an interrupt to change something
 /// between tries. `attempt` runs with the lock held.
 #[cfg(not(CONFIG_MULTITHREADING))]
-pub(crate) fn poll<R>(timeout: Timeout, mut attempt: impl FnMut(&mut KernelGuard) -> Option<R>) -> Result<R, WaitError> {
+pub(crate) fn poll<R>(
+    timeout: Timeout,
+    mut attempt: impl FnMut(&mut KernelGuard) -> Option<R>,
+) -> Result<R, WaitError> {
     use crate::{Arch, Cpu};
     use hermes_drivers::timer::{SysTimer, Timer};
     assert!(
@@ -207,9 +210,9 @@ pub enum MutexError {
 }
 
 #[cfg(CONFIG_MULTITHREADING)]
-pub(crate) use mutex::waiter_left as mutex_waiter_left;
-#[cfg(CONFIG_MULTITHREADING)]
 pub use mutex::Mutex;
+#[cfg(CONFIG_MULTITHREADING)]
+pub(crate) use mutex::waiter_left as mutex_waiter_left;
 
 #[cfg(CONFIG_MULTITHREADING)]
 mod mutex {
@@ -344,9 +347,17 @@ mod mutex {
         }
 
         /// Gets a mutex that this thread doesn't hold.
-        fn lock_unowned(&'static self, mut guard: KernelGuard, me: ThreadId, timeout: Timeout) -> Result<(), MutexError> {
+        fn lock_unowned(
+            &'static self,
+            mut guard: KernelGuard,
+            me: ThreadId,
+            timeout: Timeout,
+        ) -> Result<(), MutexError> {
             #[cfg(CONFIG_ASSERT)]
-            assert!(!crate::irq::in_isr(), "a mutex belongs to a thread, not an interrupt handler");
+            assert!(
+                !crate::irq::in_isr(),
+                "a mutex belongs to a thread, not an interrupt handler"
+            );
             let Some(owner) = self.inner.get(&mut guard.token).owner else {
                 self.take(&mut guard, me);
                 return Ok(());

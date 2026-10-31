@@ -515,7 +515,11 @@ pub(crate) fn wait_then(
     then(&mut guard);
     Cpu::reschedule();
     let slot = &kernel(&mut guard).slots[id.index()];
-    if slot.timed_out { Err(WaitError::TimedOut) } else { Ok(slot.wait_data) }
+    if slot.timed_out {
+        Err(WaitError::TimedOut)
+    } else {
+        Ok(slot.wait_data)
+    }
 }
 
 /// Where the port's `reschedule` gets its orders.
@@ -777,7 +781,10 @@ impl Thread {
     /// which it hadn't got back to user mode with, is lost.
     #[cfg(CONFIG_USERSPACE)]
     pub fn kill(&'static self) {
-        assert!(self.user.is_some(), "only user threads can be killed: others may hold a mutex");
+        assert!(
+            self.user.is_some(),
+            "only user threads can be killed: others may hold a mutex"
+        );
         let id = self.id.load(Ordering::Relaxed);
         if id != NO_THREAD {
             let guard = KernelGuard::lock();

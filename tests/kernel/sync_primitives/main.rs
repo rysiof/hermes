@@ -10,8 +10,8 @@
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering::SeqCst};
 use hermes::irq;
 use hermes::sync::{
-    Barrier, BarrierRole, CondVar, Event, EventMode, Futex, FutexError, Locked, MemSlab, MsgQueue, Mutex, MutexError,
-    Pipe, Queue, RwLock, Semaphore, SpinLock, Stack, Timer, WAKE_ALL, WaitError,
+    Barrier, BarrierRole, CondVar, Event, Futex, FutexError, Locked, MemSlab, MsgQueue, Mutex, MutexError, Pipe, Queue,
+    RwLock, Semaphore, SpinLock, Stack, Timer, WAKE_ALL, WaitError,
 };
 use hermes::thread::{Thread, current_priority, sleep, yield_now};
 use hermes::time::{Timeout, millis_to_ticks, now};
@@ -188,7 +188,10 @@ fn holds_m1_until_go() {
 }
 
 fn tries_m1_briefly() {
-    assert_eq!(M1.lock(Timeout::from_millis(5)), Err(MutexError::Wait(WaitError::TimedOut)));
+    assert_eq!(
+        M1.lock(Timeout::from_millis(5)),
+        Err(MutexError::Wait(WaitError::TimedOut))
+    );
 }
 
 fn waits_m1_forever() {
@@ -258,7 +261,14 @@ fn other_futex_waits() {
 
 fn futex_waits_briefly() {
     let result = FUTEX.wait(0, Timeout::from_millis(2));
-    FUTEX_RESULT.store(if result == Err(FutexError::Wait(WaitError::TimedOut)) { 1 } else { -1 }, SeqCst);
+    FUTEX_RESULT.store(
+        if result == Err(FutexError::Wait(WaitError::TimedOut)) {
+            1
+        } else {
+            -1
+        },
+        SeqCst,
+    );
 }
 
 fn futex_wake_one_isr() {

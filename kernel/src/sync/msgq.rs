@@ -142,7 +142,10 @@ impl<T: Copy + Send, const N: usize, const LIFO: bool> Channel<T, N, LIFO> {
     fn peek(&'static self) -> Option<T> {
         let mut guard = KernelGuard::lock();
         // SAFETY: only a `T` is ever pushed.
-        self.ring.get(&mut guard.token).peek().map(|m| unsafe { m.assume_init() })
+        self.ring
+            .get(&mut guard.token)
+            .peek()
+            .map(|m| unsafe { m.assume_init() })
     }
 
     fn purge(&'static self) {

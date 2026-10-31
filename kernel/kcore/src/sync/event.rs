@@ -25,7 +25,11 @@ impl Wanted {
         if flags & !(event_flags::ALL | event_flags::CONSUME) != 0 {
             return None;
         }
-        let mode = if flags & event_flags::ALL != 0 { Mode::All } else { Mode::Any };
+        let mode = if flags & event_flags::ALL != 0 {
+            Mode::All
+        } else {
+            Mode::Any
+        };
         Some(Self {
             mask,
             mode,
