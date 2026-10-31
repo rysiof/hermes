@@ -64,3 +64,4 @@ hermes_test(
     boards = ALL_BOARDS + _ARM64_EL,
     power_off = True,
 )
+exports_files(["reboot.rs"])

@@ -59,6 +59,7 @@ global_asm!(
     .equ FP_THREAD, 8
     .equ FP_IN_IRQ, 16
     .equ FP_WANT_SWITCH, 24
+    .equ FP_TRAPS, 32
     .equ FP_AREA, 528
     .equ FP_AREA_FPCR, 512
     .equ FP_AREA_FPSR, 520
@@ -454,6 +455,9 @@ __irq_entry:
 __fp_take:
     FP_ENABLE x0
     FP_STATE x1
+    ldr x0, [x1, #FP_TRAPS]
+    add x0, x0, #1
+    str x0, [x1, #FP_TRAPS]
     ldr x0, [x1, #FP_OWNER]
     cbz x0, 1f
     FP_STORE x0, x1
@@ -667,17 +671,25 @@ struct FpState {
     thread: *mut FpArea,
     in_irq: usize,
     want_switch: usize,
+    traps: usize,
 }
 
 // SAFETY: for the assembly, which only uses them with interrupts masked on one CPU.
 #[cfg(target_feature = "neon")]
 #[unsafe(no_mangle)]
 static mut __fp_state: FpState =
-    FpState { owner: core::ptr::null_mut(), thread: core::ptr::null_mut(), in_irq: 0, want_switch: 0 };
+    FpState { owner: core::ptr::null_mut(), thread: core::ptr::null_mut(), in_irq: 0, want_switch: 0, traps: 0 };
 
 #[cfg(target_feature = "neon")]
 #[unsafe(no_mangle)]
 static mut __fp_boot: FpArea = FpArea([0; FP_AREA]);
+
+/// How many times something has had to wait for the FP unit, for tests that it's as lazy as it says.
+#[cfg(target_feature = "neon")]
+pub fn fp_traps() -> usize {
+    // SAFETY: a word, which only exceptions write.
+    unsafe { (&raw const __fp_state.traps).read_volatile() }
+}
 
 /// The level the machine started this image at: 1, 2 or 3. Written at boot, and only read after.
 #[unsafe(no_mangle)]
@@ -795,12 +807,9 @@ unsafe impl Arch for Cpu {
             // stays in use is on this part of the stack, or will be once the stack pointer moves.
             unsafe {
                 asm!("msr daifset, #2", "msr cpacr_el1, xzr", "isb", options(nostack));
-                (&raw mut __fp_state).write(FpState {
-                    owner: core::ptr::null_mut(),
-                    thread: area as *mut FpArea,
-                    in_irq: 0,
-                    want_switch: 0,
-                });
+                let state = &raw mut __fp_state;
+                (*state).owner = core::ptr::null_mut();
+                (*state).thread = area as *mut FpArea;
             }
             area
         };
