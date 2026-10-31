@@ -23,6 +23,8 @@ pub const TICK_HZ: u64 = hermes_config::SYS_CLOCK_TICKS_PER_SEC as u64;
 pub mod arm_generic;
 #[cfg(CONFIG_TIMER_CLINT)]
 pub mod clint;
+#[cfg(CONFIG_TIMER_CORTEX_A9_GLOBAL)]
+pub mod cortex_a9_global;
 #[cfg(CONFIG_LAPIC)]
 pub mod lapic;
 #[cfg(CONFIG_SIM_DEVICES)]
@@ -38,6 +40,10 @@ macro_rules! timer_type {
     (arm_armv8_timer, $node:ident) => {
         /// The timer named by `chosen { hermes,timer }`.
         pub type SysTimer = arm_generic::ArmGeneric;
+    };
+    (arm_cortex_a9_global_timer, $node:ident) => {
+        /// The timer named by `chosen { hermes,timer }`.
+        pub type SysTimer = cortex_a9_global::GlobalTimer;
     };
     (arm_armv7m_systick, $node:ident) => {
         /// The timer named by `chosen { hermes,timer }`.

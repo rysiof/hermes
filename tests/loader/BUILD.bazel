@@ -1,5 +1,5 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS")
 
 _MODULES = ["//tests/loader/modules:" + name for name in [
     "hello",
@@ -21,7 +21,7 @@ _MODULES = ["//tests/loader/modules:" + name for name in [
 hermes_test(
     name = "loader",
     srcs = ["main.rs"],
-    boards = ALL_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS,
     conf = "manual.conf",
     modules = _MODULES,
     timeout_secs = 60,
@@ -31,7 +31,7 @@ hermes_test(
 hermes_test(
     name = "autostart",
     srcs = ["autostart.rs"],
-    boards = ALL_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS,
     modules = [
         "//tests/loader/modules:hello",
         "//tests/loader/modules:soft_irq_driver",

@@ -75,8 +75,9 @@ fn plant_return_instruction(at: usize) {
     let instruction: u32 = 0x0000_8067;
     #[cfg(target_arch = "aarch64")]
     let instruction: u32 = 0xd65f_03c0;
+    // `bx lr`, twice in Thumb or once in Arm state.
     #[cfg(target_arch = "arm")]
-    let instruction: u32 = 0x4770_4770;
+    let instruction: u32 = if hermes_config::CPU_CORTEX_M { 0x4770_4770 } else { 0xe12f_ff1e };
     #[cfg(target_arch = "x86_64")]
     let instruction: u32 = 0xc3c3_c3c3;
     // SAFETY: the caller's own writable memory.
@@ -86,8 +87,8 @@ fn plant_return_instruction(at: usize) {
 fn runs_data() {
     let at = A_DATA.region().start + 64;
     plant_return_instruction(at);
-    // On Arm a function pointer says it's Thumb code in its lowest bit.
-    let entry = if cfg!(target_arch = "arm") { at | 1 } else { at };
+    // On Cortex-M a function pointer says it's Thumb code in its lowest bit.
+    let entry = if hermes_config::CPU_CORTEX_M { at | 1 } else { at };
     // SAFETY: not at all. It's meant to fault.
     let jump: fn() = unsafe { core::mem::transmute(entry) };
     jump();
@@ -201,7 +202,7 @@ fn prints_a_lot() {
 // Hardware entries that exist for the kernel's own use, or for devices.
 fn uses_a_kernel_only_entry() {
     // SAFETY: not at all, deliberately.
-    #[cfg(target_arch = "arm")]
+    #[cfg(CONFIG_CPU_CORTEX_M)]
     unsafe {
         // How the kernel returns from a system call.
         core::arch::asm!("svc #1", in("r0") 0, in("r1") 0x2000_0000);
@@ -651,7 +652,7 @@ hermes::ktest! {
     }
 
     fn user_mode_cannot_use_the_kernels_own_entries() {
-        if cfg!(any(target_arch = "arm", all(target_arch = "x86_64", target_os = "none"))) {
+        if cfg!(any(CONFIG_CPU_CORTEX_M, all(target_arch = "x86_64", target_os = "none"))) {
             expect_fault(&T_KERNEL_ENTRY);
         }
     }

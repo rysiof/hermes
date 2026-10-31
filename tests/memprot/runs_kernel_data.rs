@@ -12,6 +12,9 @@ static DATA: Data = Data(core::cell::UnsafeCell::new([0; 4]));
 
 #[cfg(target_arch = "aarch64")]
 const RETURN: u32 = 0xd65f_03c0;
+// `bx lr`, in Arm state.
+#[cfg(target_arch = "arm")]
+const RETURN: u32 = 0xe12f_ff1e;
 #[cfg(target_arch = "x86_64")]
 const RETURN: u32 = 0xc3c3_c3c3;
 

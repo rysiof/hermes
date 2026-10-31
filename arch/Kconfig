@@ -29,4 +29,32 @@ config CPU_CORTEX_M
 	help
 	  Set by the board's defconfig.
 
+config CPU_CORTEX_A
+	bool "Cortex-A: the A profile, with an MMU"
+	depends on ARCH_ARM32
+	help
+	  Set by the board's defconfig.
+
+config CPU_CORTEX_A7
+	bool "Cortex-A7"
+	depends on CPU_CORTEX_A
+
+config CPU_CORTEX_A9
+	bool "Cortex-A9, which has no generic timer, and only short-descriptor page tables"
+	depends on CPU_CORTEX_A
+
+config CPU_CORTEX_A15
+	bool "Cortex-A15"
+	depends on CPU_CORTEX_A
+
+config CPU_CORTEX_R
+	bool "Cortex-R: the R profile, with an MPU"
+	depends on ARCH_ARM32
+	help
+	  Set by the board's defconfig.
+
+config CPU_CORTEX_R52
+	bool "Cortex-R52, Armv8-R AArch32, which starts at EL2"
+	depends on CPU_CORTEX_R
+
 endmenu

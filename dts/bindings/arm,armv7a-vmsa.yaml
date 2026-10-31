@@ -1,0 +1,8 @@
+description: >-
+  ARMv7-A MMU, with short-descriptor tables. Its two `reg` entries are the windows of memory-mapped
+  devices the kernel can reach, as whole pages.
+compatible: "arm,armv7a-vmsa"
+include: base.yaml
+properties:
+  reg:
+    required: true

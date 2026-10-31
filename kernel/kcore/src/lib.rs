@@ -26,6 +26,7 @@ pub mod list;
 pub mod log;
 pub mod mem;
 pub mod pagetable;
+pub mod short_descriptor;
 pub mod pm;
 pub mod poll;
 pub mod preempt;
