@@ -1288,6 +1288,10 @@ PCI, unless told `-nic none`, so a test of a missing one has to say that.
 with no host network involved, and each frame is checked byte for byte at the other end, in both directions, at
 the largest and smallest sizes, and many times the number of buffers.
 
+What that can't see is anything both directions get wrong alike. With `VIRTIO_F_VERSION_1` lost, QEMU takes the header
+to be 10 bytes rather than 12, and the frames still arrive perfect, each with two extra zeros on the wire that nothing
+looks at. So features actually accepted are checked against the model, and what's on the wire itself isn't checked.
+
 ## 8. Physical boards
 
 Hardware testing is optional, at L3 (§10). Because all board facts live in the registry, a
