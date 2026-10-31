@@ -573,6 +573,69 @@ fn losing_power_during_the_first_format() {
     assert!(total > 8, "only {} were cut", total);
 }
 
+/// A value can say anything, including what a slot says, with a good checksum, anywhere a slot might
+/// go. If the power goes before it's committed, and that takes a torn slot to reach past the blank one,
+/// none of what it says may ever be believed: not at once, and not after carrying on.
+#[test]
+fn an_unfinished_value_cant_be_taken_for_slots() {
+    let mut nvs = store(PowerFlash::new(4, 256, 4));
+    nvs.format().unwrap();
+    nvs.write(1, b"x").unwrap();
+    nvs.write(2, b"y").unwrap();
+    let (data_end, count, seq) = (nvs.target.data_end, nvs.target.count, nvs.target.seq);
+    let top = nvs.slot_offset(count).unwrap() + 20;
+    // As big as it's allowed to be, which is as close as it gets to the slots.
+    let length = top - RESERVED_SLOTS * 20 - data_end;
+    let mut value = vec![0xaa; length];
+    let mut forged = 0;
+    for index in count..count + 12 {
+        let Some(at) = nvs.slot_offset(index) else {
+            break;
+        };
+        if at < data_end || at + 20 > data_end + length {
+            continue;
+        }
+        let mut slot = [0xff; 20];
+        slot[0] = Kind::Data as u8;
+        slot[1] = SLOT_MARK;
+        slot[2..4].copy_from_slice(&7u16.to_le_bytes());
+        slot[4..8].copy_from_slice(&24u32.to_le_bytes());
+        slot[8..12].copy_from_slice(&1u32.to_le_bytes());
+        slot[12..16].copy_from_slice(&crc32_update(CRC_START, b"x").to_le_bytes());
+        let crc = nvs.slot_crc(seq, at, &slot[..16]);
+        slot[16..20].copy_from_slice(&crc.to_le_bytes());
+        value[at - data_end..at - data_end + 20].copy_from_slice(&slot);
+        forged += 1;
+    }
+    // What's meant to be right at the edge has been, or this tells nothing.
+    assert!(nvs.fits(Kind::Data, length) && !nvs.fits(Kind::Data, length + 4));
+    let writes_of_value = length.div_ceil(64);
+    nvs.flash_mut().arm(writes_of_value, Cut::Torn, 99);
+    assert!(nvs.write(3, &value).is_err());
+    let (mut flash, _) = nvs.release();
+    flash.restore();
+    assert!(forged >= 4, "only {} forged", forged);
+    let mut nvs = store(flash);
+    nvs.mount().unwrap();
+    let mut back = [0; 16];
+    assert_eq!(nvs.read(7, &mut back), Err(NvsError::NotFound), "believed at once");
+    assert!(!nvs.damaged().unwrap());
+    // Deletions need no room for a value, so they go furthest towards what's still lying there.
+    nvs.delete(1).unwrap();
+    nvs.delete(2).unwrap();
+    let (flash, _) = nvs.release();
+    let mut nvs = store(flash);
+    nvs.mount().unwrap();
+    assert_eq!(
+        nvs.read(7, &mut back),
+        Err(NvsError::NotFound),
+        "believed after carrying on"
+    );
+    assert_eq!(nvs.read(1, &mut back), Err(NvsError::NotFound));
+    assert_eq!(nvs.read(2, &mut back), Err(NvsError::NotFound));
+    assert!(!nvs.damaged().unwrap());
+}
+
 /// Crash after crash after crash at random, with the workload going on from where each left it. It
 /// goes much further than the exhaustive runs, which all start from an empty store.
 #[test]

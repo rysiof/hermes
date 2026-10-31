@@ -172,6 +172,10 @@ hermes::ktest! {
 
     fn many_changes_stay_right_as_space_gets_reclaimed() {
         fresh();
+        // Set once, and it has to outlast it all.
+        settings::save_one("still/here", b"never changed").unwrap();
+        settings::save_one("gone/soon", b"deleted").unwrap();
+        settings::delete("gone/soon").unwrap();
         let mut value = [0; 40];
         for round in 0..400u32 {
             value.fill(round as u8);
@@ -185,6 +189,9 @@ hermes::ktest! {
             assert_eq!(settings::read_one(core::str::from_utf8(&key).unwrap(), &mut back), Ok(40));
             assert_eq!(back, [(392 + index) as u8; 40]);
         }
+        assert_eq!(settings::read_one("still/here", &mut back), Ok(13));
+        assert_eq!(&back[..13], b"never changed");
+        assert_eq!(settings::read_one("gone/soon", &mut back), Err(SettingsError::NotFound));
     }
 }
 
