@@ -425,24 +425,38 @@ fn two_channels(dma: DmaRef) {
     dma.release_channel(second).unwrap();
 }
 
-/// Cyclic goes round, and stops when told.
-fn cyclic(dma: DmaRef) {
+/// Cyclic goes round, until something stops it. A model that does each round in the write that starts it has
+/// each round's interrupt come straight after the last one's, so that nothing else ever runs. So it's
+/// only stopped from the callback, as nothing else gets a chance to.
+static ROUNDS_BEFORE_STOP: AtomicU32 = AtomicU32::new(0);
+
+fn stop_after_rounds(arg: usize, channel: u32, event: Event) {
+    listen(ARG, channel, event);
+    let _ = arg;
+    if ROUNDS_BEFORE_STOP.fetch_sub(1, SeqCst) == 1 {
+        // SAFETY: it's what `cyclic` stored, from a `DmaRef`.
+        let dma = unsafe { *(STOP_FROM.load(SeqCst) as *const DmaRef) };
+        dma.stop(channel).unwrap();
+    }
+}
+
+fn cyclic(dma: &'static DmaRef) {
     let channel = dma.request_channel(None).unwrap();
     prepare(970);
     reset_heard();
+    STOP_FROM.store(core::ptr::from_ref(dma) as usize, SeqCst);
+    ROUNDS_BEFORE_STOP.store(3, SeqCst);
     let block = [Block::new(source_address(0), dest_address(0), 32)];
-    let config = Config::memory_to_memory(&block).cyclic().callback(listen, ARG);
+    let config = Config::memory_to_memory(&block).cyclic().callback(stop_after_rounds, ARG);
     // SAFETY: this test's own memory, got ready by `prepare`.
     unsafe { dma.configure(channel, &config).unwrap() };
     dma.start(channel).unwrap();
     wait_until("three rounds", || HEARD.blocks.load(SeqCst) >= 3);
-    assert_eq!(HEARD.completes.load(SeqCst), 0);
-    dma.stop(channel).unwrap();
     wait_until("idle", || !dma.status(channel).unwrap().busy);
-    let rounds = HEARD.blocks.load(SeqCst);
+    assert_eq!(HEARD.completes.load(SeqCst), 0);
     assert_eq!(dma.status(channel).unwrap().state, State::Stopped);
     hermes::time::sleep(5);
-    assert_eq!(HEARD.blocks.load(SeqCst), rounds, "nothing after stopping");
+    assert_eq!(HEARD.blocks.load(SeqCst), 3, "nothing after stopping");
     dest_for_cpu();
     assert_copied(970, 0, 0, 32);
     dma.release_channel(channel).unwrap();

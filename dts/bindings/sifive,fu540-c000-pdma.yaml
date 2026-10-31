@@ -1,0 +1,9 @@
+description: SiFive PDMA, on an FU540
+compatible: "sifive,fu540-c000-pdma"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+    description: For each channel of the four, done and then error.

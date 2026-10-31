@@ -47,6 +47,44 @@
             interrupts = <32 HERMES_IRQ_PRIO_DEFAULT>, <33 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
+        /* PL081s, each of two channels, and each with a security controller on its bus. All three
+         * of their lines come out, of which this is the one for both. */
+        dma0: dma@50110000 {
+            compatible = "arm,pl08x";
+            reg = <0x50110000 0x1000>;
+            status = "disabled";
+            interrupt-parent = <&nvic>;
+            interrupts = <58 HERMES_IRQ_PRIO_DEFAULT>;
+            dma-channels = <2>;
+        };
+
+        dma1: dma@50111000 {
+            compatible = "arm,pl08x";
+            reg = <0x50111000 0x1000>;
+            status = "disabled";
+            interrupt-parent = <&nvic>;
+            interrupts = <61 HERMES_IRQ_PRIO_DEFAULT>;
+            dma-channels = <2>;
+        };
+
+        dma2: dma@50112000 {
+            compatible = "arm,pl08x";
+            reg = <0x50112000 0x1000>;
+            status = "disabled";
+            interrupt-parent = <&nvic>;
+            interrupts = <64 HERMES_IRQ_PRIO_DEFAULT>;
+            dma-channels = <2>;
+        };
+
+        dma3: dma@50113000 {
+            compatible = "arm,pl08x";
+            reg = <0x50113000 0x1000>;
+            status = "disabled";
+            interrupt-parent = <&nvic>;
+            interrupts = <67 HERMES_IRQ_PRIO_DEFAULT>;
+            dma-channels = <2>;
+        };
+
         nvic: interrupt-controller@e000e100 {
             compatible = "arm,armv7m-nvic";
             reg = <0xe000e100 0xc00>;

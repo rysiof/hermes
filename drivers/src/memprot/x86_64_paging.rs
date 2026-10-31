@@ -101,6 +101,8 @@ impl MmuHardware for Paging {
         (pcie::REG_ADDR, pcie::REG_SIZE),
         (sdhci::BAR_ADDRESS as usize, MIB2),
         (virtio_pci::BAR_ADDRESS as usize, MIB2),
+        #[cfg(CONFIG_DMA_EDU)]
+        (hermes_dt::labels::dma_edu::BAR_ADDRESS as usize, MIB2),
     ];
     const RAM: (usize, usize) = (RAM_START, sram::REG_SIZE);
 

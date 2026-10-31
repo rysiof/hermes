@@ -31,6 +31,7 @@ pub fn device_address(address: usize) -> DeviceAddress {
     address as DeviceAddress
 }
 
+#[cfg_attr(not(any(CONFIG_DMA_PL08X, CONFIG_DMA_PL330, CONFIG_DMA_ZDMA)), allow(dead_code))]
 /// Lets a device see what the driver's written for it, such as chain descriptors or a program. Only
 /// read by a device, so nothing that might be in a cache's a problem: this is `ToDevice`.
 pub fn clean_for_device<T>(what: *const T, count: usize) {
@@ -356,12 +357,14 @@ impl<H: Hardware, const CHANNELS: usize> DmaController for Controller<H, CHANNEL
     }
 }
 
-/// A word in a device's register block, at this offset from where it starts.
+/// A word in a device's register block.
+#[cfg_attr(not(any(CONFIG_DMA_PL08X, CONFIG_DMA_PL330, CONFIG_DMA_ZDMA, CONFIG_DMA_PDMA)), allow(dead_code))]
 pub(crate) fn read32(address: usize) -> u32 {
     // SAFETY: drivers only name their own devices' registers, from the devicetree.
     unsafe { (address as *const u32).read_volatile() }
 }
 
+#[cfg_attr(not(any(CONFIG_DMA_PL08X, CONFIG_DMA_PL330, CONFIG_DMA_ZDMA, CONFIG_DMA_PDMA)), allow(dead_code))]
 pub(crate) fn write32(address: usize, value: u32) {
     // SAFETY: as in `read32`.
     unsafe { (address as *mut u32).write_volatile(value) }
@@ -369,6 +372,7 @@ pub(crate) fn write32(address: usize, value: u32) {
 
 /// What the driver writes for a channel's hardware to read, in memory of its own, where nothing else
 /// can share a cache line with it. The controller keeps each channel to one thing at a time.
+#[cfg_attr(not(any(CONFIG_DMA_PL08X, CONFIG_DMA_PL330, CONFIG_DMA_ZDMA)), allow(dead_code))]
 #[repr(C, align(128))]
 pub(crate) struct DeviceMemory<T, const CHANNELS: usize>(core::cell::UnsafeCell<[T; CHANNELS]>);
 
@@ -376,6 +380,7 @@ pub(crate) struct DeviceMemory<T, const CHANNELS: usize>(core::cell::UnsafeCell<
 // interrupts masked.
 unsafe impl<T: Send, const CHANNELS: usize> Sync for DeviceMemory<T, CHANNELS> {}
 
+#[cfg_attr(not(any(CONFIG_DMA_PL08X, CONFIG_DMA_PL330, CONFIG_DMA_ZDMA)), allow(dead_code))]
 impl<T, const CHANNELS: usize> DeviceMemory<T, CHANNELS> {
     pub const fn new(value: [T; CHANNELS]) -> Self {
         Self(core::cell::UnsafeCell::new(value))

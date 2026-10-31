@@ -44,6 +44,43 @@
             interrupts = <53 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
+        /* GDMA, on the full power domain, whose bus is wider than the low power domain's ADMA. */
+        dma0: dma@fd500000 {
+            compatible = "xlnx,zynqmp-dma-1.0";
+            reg = <0xfd500000 0x1000>;
+            status = "disabled";
+            interrupt-parent = <&gic>;
+            interrupts = <156 HERMES_IRQ_PRIO_DEFAULT>,
+                         <157 HERMES_IRQ_PRIO_DEFAULT>,
+                         <158 HERMES_IRQ_PRIO_DEFAULT>,
+                         <159 HERMES_IRQ_PRIO_DEFAULT>,
+                         <160 HERMES_IRQ_PRIO_DEFAULT>,
+                         <161 HERMES_IRQ_PRIO_DEFAULT>,
+                         <162 HERMES_IRQ_PRIO_DEFAULT>,
+                         <163 HERMES_IRQ_PRIO_DEFAULT>;
+            dma-channels = <8>;
+            channel-stride = <0x10000>;
+            bus-width = <128>;
+        };
+
+        dma1: dma@ffa80000 {
+            compatible = "xlnx,zynqmp-dma-1.0";
+            reg = <0xffa80000 0x1000>;
+            status = "disabled";
+            interrupt-parent = <&gic>;
+            interrupts = <109 HERMES_IRQ_PRIO_DEFAULT>,
+                         <110 HERMES_IRQ_PRIO_DEFAULT>,
+                         <111 HERMES_IRQ_PRIO_DEFAULT>,
+                         <112 HERMES_IRQ_PRIO_DEFAULT>,
+                         <113 HERMES_IRQ_PRIO_DEFAULT>,
+                         <114 HERMES_IRQ_PRIO_DEFAULT>,
+                         <115 HERMES_IRQ_PRIO_DEFAULT>,
+                         <116 HERMES_IRQ_PRIO_DEFAULT>;
+            dma-channels = <8>;
+            channel-stride = <0x10000>;
+            bus-width = <64>;
+        };
+
         /* The distributor, then the CPU interface. There are no security extensions to go through. */
         gic: interrupt-controller@f9010000 {
             compatible = "arm,gic-v2";

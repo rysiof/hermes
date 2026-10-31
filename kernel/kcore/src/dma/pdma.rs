@@ -16,11 +16,12 @@ const CONFIG_RSIZE_SHIFT: u32 = 28;
 /// The most it moves in one transaction, as a power of two.
 const MAX_SIZE_LOG2: u32 = 6;
 
-/// `NextConfig`: both ways the same, the log of the bytes in a transaction, with the most it can do.
+/// `NextConfig`: the log of the bytes in a transaction each way, with the most it can do. Asking for
+/// different ones each way, it's for the hardware to say what it makes of them.
 pub fn next_config(setup: &Setup) -> u32 {
-    let bytes = u32::from(setup.source_data_size) * u32::from(setup.source_burst);
-    let log2 = (31 - bytes.leading_zeros()).min(MAX_SIZE_LOG2);
-    log2 << CONFIG_WSIZE_SHIFT | log2 << CONFIG_RSIZE_SHIFT
+    let log2 = |size: u8, burst: u16| (31 - (u32::from(size) * u32::from(burst)).leading_zeros()).min(MAX_SIZE_LOG2);
+    log2(setup.dest_data_size, setup.dest_burst) << CONFIG_WSIZE_SHIFT
+        | log2(setup.source_data_size, setup.source_burst) << CONFIG_RSIZE_SHIFT
 }
 
 pub const fn capabilities(max_blocks: usize) -> Capabilities {
@@ -34,7 +35,7 @@ pub const fn capabilities(max_blocks: usize) -> Capabilities {
         directions: Capabilities::MEMORY_TO_MEMORY,
         fixed: false,
         decrement: false,
-        equal_sizes: true,
+        equal_sizes: false,
         address_limit: 0,
         slots: 0,
         hardware_chain: false,
@@ -63,6 +64,13 @@ mod tests {
         assert_eq!(next_config(&setup(1, 1)), 0);
         assert_eq!(next_config(&setup(8, 1)), 3 << 24 | 3 << 28);
         assert_eq!(next_config(&setup(4, 4)), 4 << 24 | 4 << 28);
+    }
+
+    #[test]
+    fn each_way_has_its_own() {
+        let mut different = setup(1, 1);
+        different.dest_burst = 4;
+        assert_eq!(next_config(&different), 2 << 24);
     }
 
     #[test]

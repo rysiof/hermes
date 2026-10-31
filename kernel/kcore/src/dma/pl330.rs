@@ -238,6 +238,11 @@ pub fn dmakill_word(channel: u32) -> u32 {
     0x01 << 16 | channel << 8 | 1
 }
 
+/// `DMAKILL` for the debug registers, on the manager.
+pub fn dmakill_word_manager() -> u32 {
+    0x01 << 16
+}
+
 const CCR_SRC_INC: u32 = 1 << 0;
 const CCR_SRC_SIZE_SHIFT: u32 = 1;
 const CCR_SRC_BURST_SHIFT: u32 = 4;

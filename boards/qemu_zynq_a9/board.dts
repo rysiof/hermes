@@ -41,6 +41,29 @@
             interrupts = <59 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
+        /* The second UART, which nothing's attached to, for loopback through it. */
+        uart1: serial@e0001000 {
+            compatible = "xlnx,xuartps";
+            reg = <0xe0001000 0x1000>;
+            status = "disabled";
+        };
+
+        /* The secure interface, which is what the CPU is on, as it starts here at the highest level
+         * and stays. Lines in the order they're wired: the abort, then events 0 to 7. */
+        dma0: dma@f8003000 {
+            compatible = "arm,pl330";
+            reg = <0xf8003000 0x1000>;
+            status = "disabled";
+            interrupt-parent = <&gic>;
+            interrupts = <45 HERMES_IRQ_PRIO_DEFAULT>,
+                         <46 HERMES_IRQ_PRIO_DEFAULT>, <47 HERMES_IRQ_PRIO_DEFAULT>,
+                         <48 HERMES_IRQ_PRIO_DEFAULT>, <49 HERMES_IRQ_PRIO_DEFAULT>,
+                         <72 HERMES_IRQ_PRIO_DEFAULT>, <73 HERMES_IRQ_PRIO_DEFAULT>,
+                         <74 HERMES_IRQ_PRIO_DEFAULT>, <75 HERMES_IRQ_PRIO_DEFAULT>;
+            dma-channels = <8>;
+            dma-requests = <4>;
+        };
+
         slcr: slcr@f8000000 {
             compatible = "xlnx,zynq-slcr";
             reg = <0xf8000000 0x1000>;

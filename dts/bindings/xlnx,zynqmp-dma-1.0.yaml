@@ -1,0 +1,22 @@
+description: >-
+  Xilinx ZDMA, as eight channels with register blocks of their own, at a regular distance, unlike
+  Linux's binding, which has a node for each.
+compatible: "xlnx,zynqmp-dma-1.0"
+include: base.yaml
+properties:
+  reg:
+    required: true
+    description: The first channel's registers.
+  interrupts:
+    required: true
+    description: One for each channel, in order.
+  dma-channels:
+    type: int
+    required: true
+  channel-stride:
+    type: int
+    required: true
+  bus-width:
+    type: int
+    required: true
+    description: Its data bus, in bits.

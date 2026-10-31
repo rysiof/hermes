@@ -41,6 +41,21 @@
             interrupts = <4 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
+        dma0: dma@3000000 {
+            compatible = "sifive,fu540-c000-pdma";
+            reg = <0x3000000 0x100000>;
+            status = "disabled";
+            interrupt-parent = <&plic>;
+            interrupts = <23 HERMES_IRQ_PRIO_DEFAULT>,
+                         <24 HERMES_IRQ_PRIO_DEFAULT>,
+                         <25 HERMES_IRQ_PRIO_DEFAULT>,
+                         <26 HERMES_IRQ_PRIO_DEFAULT>,
+                         <27 HERMES_IRQ_PRIO_DEFAULT>,
+                         <28 HERMES_IRQ_PRIO_DEFAULT>,
+                         <29 HERMES_IRQ_PRIO_DEFAULT>,
+                         <30 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
         /* Its pin 10 resets the machine. */
         restart_gpio: gpio@10060000 {
             compatible = "sifive,gpio-restart";

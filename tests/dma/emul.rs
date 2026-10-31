@@ -2,6 +2,7 @@
 //! things no model can be got to do on demand: stopping half way, and failing.
 #![no_std]
 #![no_main]
+#![allow(dead_code)]
 
 include!("common.rs");
 
@@ -67,7 +68,28 @@ hermes::ktest! {
     }
 
     fn going_round() {
-        cyclic(controller("dma0"));
+        cyclic(dma());
+    }
+
+    fn going_round_until_told() {
+        let dma = controller("dma0");
+        let channel = dma.request_channel(None).unwrap();
+        prepare(970);
+        reset_heard();
+        let block = [Block::new(source_address(0), dest_address(0), 32)];
+        let config = Config::memory_to_memory(&block).cyclic().callback(listen, ARG);
+        // SAFETY: this test's own memory, got ready by `prepare`.
+        unsafe { dma.configure(channel, &config).unwrap() };
+        dma.start(channel).unwrap();
+        wait_until("three rounds", || HEARD.blocks.load(SeqCst) >= 3);
+        assert_eq!(HEARD.completes.load(SeqCst), 0);
+        dma.stop(channel).unwrap();
+        wait_until("idle", || !dma.status(channel).unwrap().busy);
+        let rounds = HEARD.blocks.load(SeqCst);
+        assert_eq!(dma.status(channel).unwrap().state, State::Stopped);
+        hermes::time::sleep(5);
+        assert_eq!(HEARD.blocks.load(SeqCst), rounds, "nothing after stopping");
+        dma.release_channel(channel).unwrap();
     }
 
     fn a_fixed_address_gets_each_in_turn_and_keeps_the_last() {

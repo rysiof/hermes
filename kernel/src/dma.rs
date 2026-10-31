@@ -765,6 +765,104 @@ impl Drop for ScopedTransfer<'_, '_> {
     }
 }
 
+#[cfg(CONFIG_DMA_PL08X)]
+macro_rules! connect_pl08x {
+    ($node:ident) => {
+        $crate::irq_connect_shared!(hermes_dt::nodes::$node, hermes_drivers::dma::pl08x::$node::interrupt, 0);
+    };
+}
+
+#[cfg(CONFIG_DMA_PL08X)]
+hermes_dt::dt_foreach_okay_arm_pl08x!(connect_pl08x);
+
+/// A controller's lines, one for each number after its first.
+macro_rules! connect_lines {
+    ($node:ident, $handler:path, $($arg:literal $line:ident $priority:ident),+ $(,)?) => {
+        $(
+            $crate::irq_connect_shared!(
+                line = hermes_dt::nodes::$node::$line,
+                priority = hermes_dt::nodes::$node::$priority,
+                $handler,
+                $arg
+            );
+        )+
+    };
+}
+
+#[cfg(CONFIG_DMA_PL330)]
+macro_rules! connect_pl330 {
+    ($node:ident) => {
+        $crate::irq_connect_shared!(hermes_dt::nodes::$node, hermes_drivers::dma::pl330::$node::abort, 0);
+        connect_lines!(
+            $node,
+            hermes_drivers::dma::pl330::$node::event,
+            0 IRQ_1 IRQ_PRIORITY_1,
+            1 IRQ_2 IRQ_PRIORITY_2,
+            2 IRQ_3 IRQ_PRIORITY_3,
+            3 IRQ_4 IRQ_PRIORITY_4,
+            4 IRQ_5 IRQ_PRIORITY_5,
+            5 IRQ_6 IRQ_PRIORITY_6,
+            6 IRQ_7 IRQ_PRIORITY_7,
+            7 IRQ_8 IRQ_PRIORITY_8,
+        );
+    };
+}
+
+#[cfg(CONFIG_DMA_PL330)]
+hermes_dt::dt_foreach_okay_arm_pl330!(connect_pl330);
+
+#[cfg(CONFIG_DMA_ZDMA)]
+macro_rules! connect_zdma {
+    ($node:ident) => {
+        connect_lines!(
+            $node,
+            hermes_drivers::dma::zdma::$node::interrupt,
+            0 IRQ IRQ_PRIORITY,
+            1 IRQ_1 IRQ_PRIORITY_1,
+            2 IRQ_2 IRQ_PRIORITY_2,
+            3 IRQ_3 IRQ_PRIORITY_3,
+            4 IRQ_4 IRQ_PRIORITY_4,
+            5 IRQ_5 IRQ_PRIORITY_5,
+            6 IRQ_6 IRQ_PRIORITY_6,
+            7 IRQ_7 IRQ_PRIORITY_7,
+        );
+    };
+}
+
+#[cfg(CONFIG_DMA_ZDMA)]
+hermes_dt::dt_foreach_okay_xlnx_zynqmp_dma_1_0!(connect_zdma);
+
+#[cfg(CONFIG_DMA_PDMA)]
+macro_rules! connect_pdma {
+    ($node:ident) => {
+        connect_lines!(
+            $node,
+            hermes_drivers::dma::pdma::$node::interrupt,
+            0 IRQ IRQ_PRIORITY,
+            0 IRQ_1 IRQ_PRIORITY_1,
+            1 IRQ_2 IRQ_PRIORITY_2,
+            1 IRQ_3 IRQ_PRIORITY_3,
+            2 IRQ_4 IRQ_PRIORITY_4,
+            2 IRQ_5 IRQ_PRIORITY_5,
+            3 IRQ_6 IRQ_PRIORITY_6,
+            3 IRQ_7 IRQ_PRIORITY_7,
+        );
+    };
+}
+
+#[cfg(CONFIG_DMA_PDMA)]
+hermes_dt::dt_foreach_okay_sifive_fu540_c000_pdma!(connect_pdma);
+
+#[cfg(CONFIG_DMA_EDU)]
+macro_rules! connect_edu {
+    ($node:ident) => {
+        $crate::irq_connect_shared!(hermes_dt::nodes::$node, hermes_drivers::dma::edu::$node::interrupt, 0);
+    };
+}
+
+#[cfg(CONFIG_DMA_EDU)]
+hermes_dt::dt_foreach_okay_hermes_edu_pci!(connect_edu);
+
 #[cfg(CONFIG_DMA_EMUL)]
 mod emul_worker {
     use crate::sync::Semaphore;

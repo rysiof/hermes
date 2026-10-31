@@ -1,0 +1,13 @@
+description: ARM PL080 and PL081 DMA controllers
+compatible: "arm,pl08x"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+    description: The combined line.
+  dma-channels:
+    type: int
+    required: true
+    description: 8 on a PL080, 2 on a PL081. The hardware's own ID has to agree.

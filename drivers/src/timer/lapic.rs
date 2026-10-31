@@ -37,6 +37,11 @@ fn write(offset: usize, value: u32) {
     unsafe { ((node::REG_ADDR + offset) as *mut u32).write_volatile(value) }
 }
 
+/// This CPU's own number, as a device's message has to address it.
+pub fn id() -> u32 {
+    read(ID) >> 24
+}
+
 static TICKS: AtomicU64 = AtomicU64::new(0);
 static SOFT_MASKED: AtomicBool = AtomicBool::new(true);
 

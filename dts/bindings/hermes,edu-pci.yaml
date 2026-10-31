@@ -1,0 +1,11 @@
+description: QEMU's edu device, on PCI, with -device edu. It's a model for teaching, not a part.
+compatible: "hermes,edu-pci"
+include: base.yaml
+properties:
+  bar-address:
+    type: int
+    required: true
+    description: Where to place its registers, a window of 1 MiB.
+  interrupts:
+    required: true
+    description: Not a line that's wired to anything. Its MSI is sent to this line's vector.

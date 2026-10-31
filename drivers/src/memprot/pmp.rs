@@ -39,19 +39,22 @@ fn write_cfg(cfg: &[u8; CFG_BYTES]) {
         u64::from_le_bytes(cfg[8..16].try_into().unwrap()) as usize,
     ];
     // SAFETY: as in `write_addr`. On RV64 only the even registers exist.
-    unsafe { asm!("csrw pmpcfg0, {}", "csrw pmpcfg2, {}", in(reg) words[0], in(reg) words[1]) };
+    unsafe { asm!("csrw pmpcfg0, {}", in(reg) words[0]) };
+    if ENTRIES > 8 {
+        // SAFETY: as above.
+        unsafe { asm!("csrw pmpcfg2, {}", in(reg) words[1]) };
+    }
 }
 
 #[cfg(target_pointer_width = "32")]
 fn write_cfg(cfg: &[u8; CFG_BYTES]) {
     let word = |at: usize| u32::from_le_bytes(cfg[at..at + 4].try_into().unwrap()) as usize;
     // SAFETY: as in `write_addr`.
-    unsafe {
-        asm!(
-            "csrw pmpcfg0, {}", "csrw pmpcfg1, {}", "csrw pmpcfg2, {}", "csrw pmpcfg3, {}",
-            in(reg) word(0), in(reg) word(4), in(reg) word(8), in(reg) word(12),
-        )
-    };
+    unsafe { asm!("csrw pmpcfg0, {}", "csrw pmpcfg1, {}", in(reg) word(0), in(reg) word(4)) };
+    if ENTRIES > 8 {
+        // SAFETY: as above.
+        unsafe { asm!("csrw pmpcfg2, {}", "csrw pmpcfg3, {}", in(reg) word(8), in(reg) word(12)) };
+    }
 }
 
 /// Regions by where they start, so that those that meet are next to each other.

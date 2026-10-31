@@ -1,0 +1,4 @@
+&dma0 { status = "okay"; };
+&dma1 { status = "okay"; };
+&dma2 { status = "okay"; };
+&dma3 { status = "okay"; };

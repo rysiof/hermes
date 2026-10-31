@@ -25,3 +25,61 @@ hermes_test(
     sim_seeds = 3,
     deps = ["//drivers"],
 )
+
+# Each against QEMU's own model of a real part, or for `edu`, its model of something for teaching.
+hermes_test(
+    name = "pl08x",
+    srcs = ["pl08x.rs"],
+    boards = ["qemu_cortex_m33"],
+    compile_data = ["common.rs"],
+    conf = "emul.conf",
+    overlay = "pl08x.overlay",
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "pl330",
+    srcs = ["pl330.rs"],
+    boards = ["qemu_zynq_a9"],
+    compile_data = ["common.rs"],
+    conf = "emul.conf",
+    overlay = "pl330.overlay",
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "zdma",
+    srcs = ["zdma.rs"],
+    boards = ["qemu_zcu102"],
+    compile_data = ["common.rs"],
+    conf = "emul.conf",
+    overlay = "zdma.overlay",
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "pdma",
+    srcs = ["pdma.rs"],
+    boards = ["qemu_sifive_u"],
+    compile_data = ["common.rs"],
+    conf = "emul.conf",
+    overlay = "pdma.overlay",
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "edu",
+    srcs = ["edu.rs"],
+    boards = ["qemu_x86_64"],
+    compile_data = ["common.rs"],
+    conf = "emul.conf",
+    overlay = "edu.overlay",
+    qemu_args = ["-device", "edu"],
+    size = "medium",
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)

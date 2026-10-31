@@ -1,0 +1,16 @@
+description: ARM PL330 DMA controller
+compatible: "arm,pl330"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+    description: The abort line, then one for each channel's event, in order.
+  dma-channels:
+    type: int
+    required: true
+  dma-requests:
+    type: int
+    default: 0
+    description: Peripheral request lines.
