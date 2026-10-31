@@ -1,6 +1,7 @@
-//! ARM's PL081, the four of them on an MPS2 of TrustZone's kind, under QEMU's model. It does everything in the one write
-//! that starts it: so nothing can be seen partway. It reports nothing about the bus at all, but
-//! there's a security controller on the bus to see that for itself, and the machine reports that.
+//! ARM's PL081, the four of them on an MPS2 of TrustZone's kind, under QEMU's model. It does everything in the one
+//! write that starts it, so nothing can be seen partway. It reports nothing about the bus at all, so there's no
+//! way to its error interrupt: nothing sets the status that drives it. There's a security controller on
+//! its bus, which is tested here for what it does on QEMU, and that's not as much as on a real one.
 #![no_std]
 #![no_main]
 #![allow(dead_code)]
@@ -13,7 +14,6 @@ const NAMES: [&str; 4] = ["dma0", "dma1", "dma2", "dma3"];
 const SECCTL: usize = 0x5008_0000;
 const SECRESPCFG: usize = SECCTL + 0x10;
 const SECMSCINTSTAT: usize = SECCTL + 0x30;
-const SECMSCINTCLR: usize = SECCTL + 0x34;
 const NSMSCEXP: usize = SECCTL + 0xd0;
 /// The first controller's security controller. They start at bit 16 in each of those registers.
 const MSC0: u32 = 1 << 16;
@@ -122,10 +122,12 @@ hermes::ktest! {
         dma.release_channel(channel).unwrap();
     }
 
-    // A master that's told it's Non-secure, going for Secure memory, is what a security controller's for.
-    // So nothing gets there. The model of the PL081 doesn't care about the bus at all, and completes.
-    // The security controller is what says what's happened.
-    fn the_security_controller_stops_a_non_secure_master_and_says_so() {
+    // A master that's told it's Non-secure, going for Secure memory, is what a security controller's for, and
+    // nothing gets through. A real one could then answer with an error and an interrupt, if SECRESPCFG says, and
+    // that register does nothing to QEMU's expansion MSCs here: `armsse` takes the value of its output for its
+    // forwarder at realize, before the machine has connected it. So it's read as zero and written nowhere, and
+    // nothing's told. The PL081 model wouldn't care if it were. This holds to that, so as to notice if it changes.
+    fn the_security_controller_stops_a_non_secure_master_and_on_qemu_says_nothing() {
         let dma = controller("dma0");
         let channel = dma.request_channel(None).unwrap();
         prepare(102);
@@ -136,10 +138,8 @@ hermes::ktest! {
         raw_copy(dma, channel, Config::memory_to_memory(&block));
         assert_eq!(HEARD.completes.load(SeqCst), 1, "the model says it's done");
         assert_eq!(HEARD.errors.load(SeqCst), 0, "and that it went well");
-        assert_ne!(register(SECMSCINTSTAT) & MSC0, 0, "what's in charge of the bus knows better");
-        assert_eq!(dest_byte(0), UNTOUCHED);
+        assert_eq!(dest_byte(0), UNTOUCHED, "and nothing got there");
         assert_eq!(dest_byte(15), UNTOUCHED);
-        set_register(SECMSCINTCLR, MSC0);
         assert_eq!(register(SECMSCINTSTAT) & MSC0, 0);
         // Only that controller's filter was changed, and only that one's master minds.
         let other = controller("dma1");

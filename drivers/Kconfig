@@ -270,7 +270,9 @@ config DMA_EMUL
 config DMA_EMUL_WORKER_STACK_SIZE
 	int "Stack of the simulated controller's thread"
 	depends on DMA_EMUL
-	default 1024
+	default 768 if ARMV6_M
+	default 4096 if ARM64_HARD_FLOAT
+	default 2048
 
 config DMA_EMUL_WORKER_PRIORITY
 	int "Priority of the simulated controller's thread"

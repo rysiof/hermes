@@ -6,7 +6,7 @@
 
 include!("common.rs");
 
-use hermes_drivers::dma::emul::dma0::CONTROLLER as ENGINE;
+use hermes_drivers::dma::emul::emul0::CONTROLLER as ENGINE;
 use hermes_kcore::dma::Adjust;
 
 fn dma() -> &'static DmaRef {
@@ -14,49 +14,49 @@ fn dma() -> &'static DmaRef {
     &API
 }
 
-static OWNED_SOURCE: Owned = Owned(core::cell::UnsafeCell::new(DmaAligned::new([0; BUFFER])));
-static OWNED_DEST: Owned = Owned(core::cell::UnsafeCell::new(DmaAligned::new([0; BUFFER])));
+static OWNED_SOURCE: Owned = Owned(core::cell::UnsafeCell::new(DmaAligned::new([0; 64])));
+static OWNED_DEST: Owned = Owned(core::cell::UnsafeCell::new(DmaAligned::new([0; 64])));
 
 hermes::ktest! {
     fn it_is_found_by_its_label() {
-        assert!(hermes::dma::get("dma0").is_some());
-        assert!(hermes::dma::get("dma1").is_some());
-        assert!(hermes::dma::get("dma2").is_none());
-        assert_eq!(channels_of(controller("dma0")), 4);
-        assert_eq!(channels_of(controller("dma1")), 2);
+        assert!(hermes::dma::get("emul0").is_some());
+        assert!(hermes::dma::get("emul1").is_some());
+        assert!(hermes::dma::get("emul2").is_none());
+        assert_eq!(channels_of(controller("emul0")), 4);
+        assert_eq!(channels_of(controller("emul1")), 2);
     }
 
     fn bytes_of_every_size_and_alignment() {
-        patterns_by_size_and_alignment(controller("dma0"), 1);
+        patterns_by_size_and_alignment(controller("emul0"), 1);
     }
 
     fn words_of_every_size_and_alignment() {
-        patterns_by_size_and_alignment(controller("dma1"), 4);
+        patterns_by_size_and_alignment(controller("emul1"), 4);
     }
 
     fn sizes_and_bursts() {
-        data_sizes_and_bursts(controller("dma0"), &[1, 2, 16]);
+        data_sizes_and_bursts(controller("emul0"), &[1, 2, 16]);
     }
 
     fn a_chain() {
-        chain_at_end(controller("dma0"));
+        chain_at_end(controller("emul0"));
     }
 
     fn a_chain_told_of_each_block() {
-        chain_each_block(controller("dma0"));
+        chain_each_block(controller("emul0"));
     }
 
     fn each_channel_works() {
-        every_channel(controller("dma0"));
-        every_channel(controller("dma1"));
+        every_channel(controller("emul0"));
+        every_channel(controller("emul1"));
     }
 
     fn reloading() {
-        reload(controller("dma0"));
+        reload(controller("emul0"));
     }
 
     fn what_is_refused() {
-        refusals(controller("dma0"));
+        refusals(controller("emul0"));
     }
 
     fn stopping_from_a_callback() {
@@ -64,7 +64,7 @@ hermes::ktest! {
     }
 
     fn two_at_once() {
-        two_channels(controller("dma0"));
+        two_channels(controller("emul0"));
     }
 
     fn going_round() {
@@ -72,7 +72,7 @@ hermes::ktest! {
     }
 
     fn going_round_until_told() {
-        let dma = controller("dma0");
+        let dma = controller("emul0");
         let channel = dma.request_channel(None).unwrap();
         prepare(970);
         reset_heard();
@@ -93,7 +93,7 @@ hermes::ktest! {
     }
 
     fn a_fixed_address_gets_each_in_turn_and_keeps_the_last() {
-        let dma = controller("dma0");
+        let dma = controller("emul0");
         let channel = dma.request_channel(None).unwrap();
         prepare(1000);
         let block = [Block::new(source_address(0), dest_address(8), 16).adjust(Adjust::Increment, Adjust::Fixed)];
@@ -104,7 +104,7 @@ hermes::ktest! {
     }
 
     fn a_decrementing_source_reverses_it() {
-        let dma = controller("dma0");
+        let dma = controller("emul0");
         let channel = dma.request_channel(None).unwrap();
         prepare(1001);
         let block = [Block::new(source_address(15), dest_address(0), 16).adjust(Adjust::Decrement, Adjust::Increment)];
@@ -116,7 +116,7 @@ hermes::ktest! {
     }
 
     fn a_failure_reaches_the_callback_and_leaves_it_usable() {
-        let dma = controller("dma0");
+        let dma = controller("emul0");
         let channel = dma.request_channel(None).unwrap();
         prepare(1002);
         reset_heard();
@@ -143,7 +143,7 @@ hermes::ktest! {
     }
 
     fn a_null_address_is_a_bus_fault_as_it_would_be() {
-        let dma = controller("dma0");
+        let dma = controller("emul0");
         let channel = dma.request_channel(None).unwrap();
         reset_heard();
         let block = [Block::new(0, dest_address(0), 64)];
@@ -156,7 +156,7 @@ hermes::ktest! {
     }
 
     fn stopped_half_way_it_really_stops() {
-        let dma = controller("dma0");
+        let dma = controller("emul0");
         let channel = dma.request_channel(None).unwrap();
         prepare(1004);
         reset_heard();
@@ -182,7 +182,7 @@ hermes::ktest! {
     }
 
     fn suspended_it_does_not_go_on_to_the_next_block_until_resumed() {
-        let dma = controller("dma0");
+        let dma = controller("emul0");
         let channel = dma.request_channel(None).unwrap();
         prepare(1005);
         reset_heard();
@@ -221,17 +221,17 @@ hermes::ktest! {
             *byte = pattern(1006, at);
         }
         dest.fill(UNTOUCHED);
-        let (source, dest) = owned_transfer(controller("dma0"), &*source, dest);
+        let (source, dest) = owned_transfer(controller("emul0"), &*source, dest);
         assert_eq!(source, &*dest);
     }
 
     fn cancelling_stops_the_device_before_handing_back() {
-        let dma = controller("dma0");
+        let dma = controller("emul0");
         let channel = Channel::request(dma).unwrap();
         let number = channel.number();
         ENGINE.hardware().hold_after(number, 32);
-        static mut TAKEN: DmaAligned<[u8; 256]> = DmaAligned::new([0; 256]);
-        static mut TAKEN_DEST: DmaAligned<[u8; 256]> = DmaAligned::new([0; 256]);
+        static mut TAKEN: DmaAligned<[u8; 128]> = DmaAligned::new([0; 128]);
+        static mut TAKEN_DEST: DmaAligned<[u8; 128]> = DmaAligned::new([0; 128]);
         // SAFETY: only this test takes these, and it's only run the once.
         let (source, dest) = unsafe { (&mut *(&raw mut TAKEN), &mut *(&raw mut TAKEN_DEST)) };
         source.value.fill(0xee);
@@ -247,16 +247,16 @@ hermes::ktest! {
     }
 
     fn a_transfer_dropped_stops_the_device_and_gives_the_channel_back() {
-        let dma = controller("dma1");
+        let dma = controller("emul1");
         let channel = Channel::request(dma).unwrap();
         let number = channel.number();
         static mut SOURCE: DmaAligned<[u8; 128]> = DmaAligned::new([0xcc; 128]);
         static mut DEST: DmaAligned<[u8; 128]> = DmaAligned::new([0; 128]);
         // SAFETY: only this test takes these, and it's only run the once.
         let (source, dest) = unsafe { (&*(&raw const SOURCE), &mut *(&raw mut DEST)) };
-        hermes_drivers::dma::emul::dma1::CONTROLLER.hardware().hold_after(number, 16);
+        hermes_drivers::dma::emul::emul1::CONTROLLER.hardware().hold_after(number, 16);
         let transfer = channel.transfer(source, dest, Options::new()).ok().unwrap();
-        wait_until("it getting that far", || hermes_drivers::dma::emul::dma1::CONTROLLER.hardware().moved(number) == 16);
+        wait_until("it getting that far", || hermes_drivers::dma::emul::emul1::CONTROLLER.hardware().moved(number) == 16);
         drop(transfer);
         assert_eq!(dma.request_channel(None), Ok(number), "it's free again, as the lowest");
         assert_eq!(dma.status(number).unwrap().busy, false);
@@ -266,7 +266,7 @@ hermes::ktest! {
     fn a_refused_transfer_gives_everything_back() {
         static mut SOURCE: DmaAligned<[u8; 128]> = DmaAligned::new([0; 128]);
         static mut DEST: DmaAligned<[u8; 64]> = DmaAligned::new([0; 64]);
-        let channel = Channel::request(controller("dma0")).unwrap();
+        let channel = Channel::request(controller("emul0")).unwrap();
         // SAFETY: only this test takes these, and it's only run the once.
         let (source, dest) = unsafe { (&*(&raw const SOURCE), &mut *(&raw mut DEST)) };
         let refused = channel.transfer(source, dest, Options::new()).err().unwrap();
@@ -278,7 +278,7 @@ hermes::ktest! {
     }
 
     fn a_copy_of_what_is_on_a_stack() {
-        let mut channel = Channel::request(controller("dma0")).unwrap();
+        let mut channel = Channel::request(controller("emul0")).unwrap();
         let mut source = DmaAligned::new([0u8; 64]);
         let mut dest = DmaAligned::new([UNTOUCHED; 64]);
         for (at, byte) in source.value.iter_mut().enumerate() {
@@ -289,7 +289,7 @@ hermes::ktest! {
     }
 
     fn a_scope_on_a_stack_can_not_end_with_the_device_still_at_it() {
-        let mut channel = Channel::request(controller("dma0")).unwrap();
+        let mut channel = Channel::request(controller("emul0")).unwrap();
         let number = channel.number();
         let source = DmaAligned::new([0xabu8; 64]);
         let mut dest = DmaAligned::new([UNTOUCHED; 64]);
@@ -306,7 +306,7 @@ hermes::ktest! {
     }
 
     fn a_scope_can_wait_for_several() {
-        let mut channel = Channel::request(controller("dma0")).unwrap();
+        let mut channel = Channel::request(controller("emul0")).unwrap();
         let source = DmaAligned::new([0x11u8; 64]);
         let mut first = DmaAligned::new([0u8; 64]);
         let mut second = DmaAligned::new([0u8; 64]);
@@ -319,7 +319,7 @@ hermes::ktest! {
     }
 
     fn a_status_is_of_the_channel_asked_about() {
-        let dma = controller("dma0");
+        let dma = controller("emul0");
         let a = dma.request_channel(None).unwrap();
         let b = dma.request_channel(None).unwrap();
         prepare(1008);
@@ -340,7 +340,7 @@ hermes::ktest! {
     }
 
     fn release_stops_what_is_running() {
-        let dma = controller("dma0");
+        let dma = controller("emul0");
         let channel = dma.request_channel(None).unwrap();
         prepare(1009);
         ENGINE.hardware().hold_after(channel, 8);
@@ -355,13 +355,13 @@ hermes::ktest! {
     }
 
     fn a_shared_line_is_refused_only_where_it_counts() {
-        static mut LINES: DmaAligned<[u8; 1024]> = DmaAligned::new([0; 1024]);
+        static mut LINES: DmaAligned<[u8; 128]> = DmaAligned::new([0; 128]);
         static SOURCE: [u8; 32] = [7; 32];
         // SAFETY: only this test takes these, and it's only run the once.
         let lines = unsafe { &mut *(&raw mut LINES) };
         // Off the start of a line, and off the end of another, if there are lines.
         let shared = &mut lines.value[1..33];
-        let channel = Channel::request(controller("dma0")).unwrap();
+        let channel = Channel::request(controller("emul0")).unwrap();
         match channel.transfer(&SOURCE, shared, Options::new()) {
             Ok(transfer) => {
                 assert!(!cache::dma_needs_maintenance(), "a shared line should be refused here");
@@ -381,7 +381,7 @@ hermes::ktest! {
         static mut DEST: DmaAligned<[u8; 64]> = DmaAligned::new([0; 64]);
         // SAFETY: only this test takes these, and it's only run the once.
         let (lines, dest) = unsafe { (&*(&raw const LINES), &mut *(&raw mut DEST)) };
-        let channel = Channel::request(controller("dma0")).unwrap();
+        let channel = Channel::request(controller("emul0")).unwrap();
         let transfer = channel.transfer(&lines.value[1..65], dest, Options::new()).ok().unwrap();
         let finished = transfer.wait();
         finished.result.unwrap();
@@ -397,7 +397,7 @@ static COPIES: AtomicU32 = AtomicU32::new(0);
 static OVERLAPS: AtomicU32 = AtomicU32::new(0);
 
 fn hammer() {
-    let dma = controller("dma0");
+    let dma = controller("emul0");
     for round in 0..ROUNDS {
         let channel = loop {
             match dma.request_channel(None) {
@@ -429,23 +429,29 @@ fn hammer() {
     }
 }
 
-hermes::thread!(T0, stack = 2048, priority = 12, hammer);
-hermes::thread!(T1, stack = 2048, priority = 12, hammer);
-hermes::thread!(T2, stack = 2048, priority = 12, hammer);
-hermes::thread!(T3, stack = 2048, priority = 12, hammer);
-hermes::thread!(T4, stack = 2048, priority = 12, hammer);
-hermes::thread!(T5, stack = 2048, priority = 12, hammer);
+const HAMMER_STACK: usize = if hermes_config::ARMV6_M { 1024 } else { 4096 };
+/// A Cortex-M0 only has room for the first few.
+const LATER_STACK: usize = if hermes_config::ARMV6_M { 64 } else { 4096 };
+
+hermes::thread!(T0, stack = HAMMER_STACK, priority = 12, hammer);
+hermes::thread!(T1, stack = HAMMER_STACK, priority = 12, hammer);
+hermes::thread!(T2, stack = HAMMER_STACK, priority = 12, hammer);
+hermes::thread!(T3, stack = LATER_STACK, priority = 12, hammer);
+hermes::thread!(T4, stack = LATER_STACK, priority = 12, hammer);
+hermes::thread!(T5, stack = LATER_STACK, priority = 12, hammer);
 
 hermes::ktest! {
     fn channels_from_many_threads_go_to_one_at_a_time() {
         // More threads than channels in the first controller there's a look at.
-        for thread in [&T0, &T1, &T2, &T3, &T4, &T5] {
+        let all = [&T0, &T1, &T2, &T3, &T4, &T5];
+        let threads = if hermes_config::ARMV6_M { &all[..3] } else { &all[..] };
+        for thread in threads {
             thread.start();
         }
-        for thread in [&T0, &T1, &T2, &T3, &T4, &T5] {
+        for thread in threads {
             thread.join();
         }
-        assert_eq!(COPIES.load(SeqCst), 6 * ROUNDS);
+        assert_eq!(COPIES.load(SeqCst), threads.len() as u32 * ROUNDS);
         assert_eq!(OVERLAPS.load(SeqCst), 0);
     }
 }

@@ -24,19 +24,26 @@ const USED_ELEM: usize = 8;
 /// Each ring has a field for event suppression after it, which isn't used here, but is theirs.
 const RING_TRAILER: usize = 2;
 
+/// The most a cache line can be, on anything this runs on. What a device writes and what the CPU writes
+/// can't share one, as on a non-coherent machine, one's write-back would overwrite the other. It costs a little memory
+/// on the rest. Each piece of shared memory that the two take turns with is aligned to this.
+pub const LINE: usize = 128;
+
 /// How many bytes the rings of a queue of this size take, used ring included, from an offset
 /// that's a multiple of 16.
 pub const fn rings_size(size: usize) -> usize {
-    used_offset(size) + USED_HEADER + USED_ELEM * size + RING_TRAILER
+    (used_offset(size) + USED_HEADER + USED_ELEM * size + RING_TRAILER).next_multiple_of(LINE)
 }
 
 const fn avail_offset(size: usize) -> usize {
     DESC_SIZE * size
 }
 
-/// The used ring is aligned to 4 bytes, and the available ring before it to only 2.
+/// The available ring before it is aligned to only 2, and the specification only asks this for 4. The
+/// device writes this one and the CPU that one, so it's on a line of its own: see [`LINE`]. That
+/// counts as from the start of a queue, whose offset has to be a multiple of `LINE` for it to mean anything.
 const fn used_offset(size: usize) -> usize {
-    (avail_offset(size) + AVAIL_HEADER + 2 * size + RING_TRAILER).next_multiple_of(4)
+    (avail_offset(size) + AVAIL_HEADER + 2 * size + RING_TRAILER).next_multiple_of(LINE)
 }
 
 /// Where a device finds a queue's rings.
@@ -332,6 +339,14 @@ mod tests {
             assert!(avail_offset(size) + 6 + 2 * size <= used_offset(size), "{size}");
         }
         assert!(SplitQueue::<8>::new(8, 8).is_err());
+    }
+
+    #[test]
+    fn what_a_device_writes_does_not_share_a_line_with_what_the_cpu_writes() {
+        for size in [1usize, 2, 3, 4, 8, 64, 256, 1024] {
+            assert_eq!(used_offset(size) % LINE, 0, "{size}");
+            assert_eq!(rings_size(size) % LINE, 0, "{size}");
+        }
     }
 
     #[test]

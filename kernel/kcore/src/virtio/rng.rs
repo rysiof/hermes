@@ -6,7 +6,7 @@ use super::{DEVICE_RNG, SharedMemory, Transport, VirtioError, add_queue, begin, 
 
 const QUEUE: u16 = 0;
 const QUEUE_SIZE: usize = 8;
-const BUFFER_OFFSET: usize = rings_size(QUEUE_SIZE).next_multiple_of(16);
+const BUFFER_OFFSET: usize = rings_size(QUEUE_SIZE);
 const BUFFER_SIZE: usize = 256;
 /// A device may keep answering with nothing, but not for ever.
 const EMPTY_ANSWERS: u32 = 64;

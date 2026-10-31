@@ -10,7 +10,7 @@
 use hermes::cache::DmaAligned;
 use hermes::dma::{Channel, DmaError, Finished, Options};
 use hermes_arch::cache::test_bed;
-use hermes_drivers::dma::emul::dma0::CONTROLLER as ENGINE;
+use hermes_drivers::dma::emul::emul0::CONTROLLER as ENGINE;
 
 const LINE: usize = 64;
 const SIZE: usize = 16 * LINE;
@@ -52,7 +52,7 @@ fn device_is(start: usize, size: usize, byte: u8) -> bool {
 }
 
 fn channel() -> Channel {
-    Channel::request(hermes::dma::get("dma0").unwrap()).unwrap()
+    Channel::request(hermes::dma::get("emul0").unwrap()).unwrap()
 }
 
 fn wait_until(what: &str, condition: impl Fn() -> bool) {

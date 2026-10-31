@@ -86,8 +86,17 @@ fn barrier() {
     };
 }
 
+unsafe extern "Rust" {
+    /// Puts what's been written where a device can see it.
+    safe fn hermes_dma_clean(address: usize, size: usize);
+    /// Has the next read of this come from where a device can have written it.
+    safe fn hermes_dma_forget(address: usize, size: usize);
+}
+
 /// Memory for rings and buffers, aligned to a page so that everything in it can be as aligned as
 /// it has to be. A static is one contiguous stretch of RAM, and addresses here are the physical ones.
+/// It's ordinary, cacheable memory. Where a device can't see into a cache, `Memory` does what's needed,
+/// on each access, as what's in here is laid out so that each line's only ever written by one side.
 #[repr(C, align(4096))]
 pub struct DmaBlock<const SIZE: usize>(UnsafeCell<[u8; SIZE]>);
 
@@ -137,12 +146,14 @@ impl SharedMemory for Memory {
     }
 
     fn load16(&self, offset: usize) -> u16 {
+        hermes_dma_forget(self.at(offset, 2), 2);
         // SAFETY: inside the block, which `at` checks, and a device writes to this behind the
         // compiler's back, hence volatile. Rings are aligned by `SplitQueue`, as this needs.
         unsafe { (self.at(offset, 2) as *const u16).read_volatile() }.to_le()
     }
 
     fn load32(&self, offset: usize) -> u32 {
+        hermes_dma_forget(self.at(offset, 4), 4);
         // SAFETY: as in `load16`.
         unsafe { (self.at(offset, 4) as *const u32).read_volatile() }.to_le()
     }
@@ -150,14 +161,17 @@ impl SharedMemory for Memory {
     fn store16(&mut self, offset: usize, value: u16) {
         // SAFETY: as in `load16`.
         unsafe { (self.at(offset, 2) as *mut u16).write_volatile(value.to_le()) }
+        hermes_dma_clean(self.at(offset, 2), 2);
     }
 
     fn store32(&mut self, offset: usize, value: u32) {
         // SAFETY: as in `load16`.
         unsafe { (self.at(offset, 4) as *mut u32).write_volatile(value.to_le()) }
+        hermes_dma_clean(self.at(offset, 4), 4);
     }
 
     fn read(&self, offset: usize, out: &mut [u8]) {
+        hermes_dma_forget(self.at(offset, out.len()), out.len());
         // SAFETY: inside the block, and it's not `out`. Buffers belong to a device only between
         // `add` and the barrier after seeing them used, which keep this copy on the right side.
         unsafe { core::ptr::copy_nonoverlapping(self.at(offset, out.len()) as *const u8, out.as_mut_ptr(), out.len()) }
@@ -166,6 +180,7 @@ impl SharedMemory for Memory {
     fn write(&mut self, offset: usize, data: &[u8]) {
         // SAFETY: as in `read`.
         unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), self.at(offset, data.len()) as *mut u8, data.len()) }
+        hermes_dma_clean(self.at(offset, data.len()), data.len());
     }
 
     fn barrier(&self) {

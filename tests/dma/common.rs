@@ -338,7 +338,7 @@ fn refusals(dma: DmaRef) {
 }
 
 /// Owning a buffer, the whole way round.
-struct Owned(core::cell::UnsafeCell<DmaAligned<[u8; BUFFER]>>);
+struct Owned(core::cell::UnsafeCell<DmaAligned<[u8; 64]>>);
 // SAFETY: taken once, by the only test that does, and then it's the reference's.
 unsafe impl Sync for Owned {}
 
@@ -405,7 +405,7 @@ fn two_channels(dma: DmaRef) {
     let second = dma.request_channel(None).unwrap();
     prepare(960);
     let half = BUFFER / 2;
-    let size = half.min(2048);
+    let size = (half - 16).min(2048);
     let a = [Block::new(source_address(0), dest_address(0), size)];
     let b = [Block::new(source_address(half), dest_address(half), size)];
     reset_heard();
