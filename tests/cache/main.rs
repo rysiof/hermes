@@ -38,89 +38,7 @@ const fn g(line_size: usize, sets: usize, ways: usize) -> Geometry {
     Geometry { line_size, sets, ways }
 }
 
-/// What the CPU's control register says, read here so as not to believe the port about it, and what QEMU
-/// would have it be: Some for one there is, as on all that have an enable to look at.
-fn data_enable_bit() -> Option<bool> {
-    #[cfg(target_arch = "aarch64")]
-    {
-        let sctlr: u64;
-        // SAFETY: reads a register.
-        unsafe { core::arch::asm!("mrs {}, sctlr_el1", out(reg) sctlr) };
-        Some(sctlr & (1 << 2) != 0)
-    }
-    #[cfg(all(target_arch = "arm", any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R)))]
-    {
-        let sctlr: u32;
-        // SAFETY: reads a register.
-        unsafe { core::arch::asm!("mrc p15, 0, {}, c1, c0, 0", out(reg) sctlr) };
-        Some(sctlr & (1 << 2) != 0)
-    }
-    #[cfg(all(target_arch = "arm", any(CONFIG_CPU_CORTEX_M7, CONFIG_CPU_CORTEX_M55)))]
-    {
-        // SAFETY: reads CCR.
-        Some(unsafe { (0xe000_ed14 as *const u32).read_volatile() } & (1 << 16) != 0)
-    }
-    #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-    {
-        let cr0: u64;
-        // SAFETY: reads a register.
-        unsafe { core::arch::asm!("mov {}, cr0", out(reg) cr0) };
-        Some(cr0 & (1 << 30) == 0)
-    }
-    #[cfg(not(any(
-        target_arch = "aarch64",
-        all(
-            target_arch = "arm",
-            any(
-                CONFIG_CPU_CORTEX_A,
-                CONFIG_CPU_CORTEX_R,
-                CONFIG_CPU_CORTEX_M7,
-                CONFIG_CPU_CORTEX_M55
-            )
-        ),
-        all(target_arch = "x86_64", target_os = "none"),
-    )))]
-    {
-        cache::data_is_enabled()
-    }
-}
-
-fn instr_enable_bit() -> Option<bool> {
-    #[cfg(target_arch = "aarch64")]
-    {
-        let sctlr: u64;
-        // SAFETY: reads a register.
-        unsafe { core::arch::asm!("mrs {}, sctlr_el1", out(reg) sctlr) };
-        Some(sctlr & (1 << 12) != 0)
-    }
-    #[cfg(all(target_arch = "arm", any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R)))]
-    {
-        let sctlr: u32;
-        // SAFETY: reads a register.
-        unsafe { core::arch::asm!("mrc p15, 0, {}, c1, c0, 0", out(reg) sctlr) };
-        Some(sctlr & (1 << 12) != 0)
-    }
-    #[cfg(all(target_arch = "arm", any(CONFIG_CPU_CORTEX_M7, CONFIG_CPU_CORTEX_M55)))]
-    {
-        // SAFETY: reads CCR.
-        Some(unsafe { (0xe000_ed14 as *const u32).read_volatile() } & (1 << 17) != 0)
-    }
-    #[cfg(not(any(
-        target_arch = "aarch64",
-        all(
-            target_arch = "arm",
-            any(
-                CONFIG_CPU_CORTEX_A,
-                CONFIG_CPU_CORTEX_R,
-                CONFIG_CPU_CORTEX_M7,
-                CONFIG_CPU_CORTEX_M55
-            )
-        ),
-    )))]
-    {
-        cache::instr_is_enabled()
-    }
-}
+include!("enable_bits.rs");
 
 /// QEMU's M7 and M55 ignore CCR's enable bits, as they do what's behind them. So whether those show
 /// anything depends on the core, and any other that has them is on, from boot.
@@ -132,7 +50,7 @@ struct Expected {
     granule: usize,
     levels: &'static [Geometry],
     instr: Option<Geometry>,
-    on_after_boot: Option<bool>,
+    has_enable_bit: bool,
 }
 
 /// What QEMU's CPUs report in CTR, CLIDR and CCSIDR, each worked out by hand from those registers' raw
@@ -161,7 +79,7 @@ fn expected() -> Expected {
             granule: line,
             levels,
             instr: Some(instr),
-            on_after_boot: Some(true),
+            has_enable_bit: true,
         }
     }
     #[cfg(all(target_arch = "arm", any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R)))]
@@ -169,7 +87,6 @@ fn expected() -> Expected {
         let midr: u32;
         // SAFETY: reads a register.
         unsafe { core::arch::asm!("mrc p15, 0, {}, c0, c0, 0", out(reg) midr) };
-        let on_after_boot = Some(true);
         match midr >> 4 & 0xfff {
             // Cortex-A7
             0xc07 => Expected {
@@ -178,7 +95,7 @@ fn expected() -> Expected {
                 granule: 64,
                 levels: const { &[g(64, 256, 2), g(64, 2304, 16)] },
                 instr: Some(g(64, 256, 2)),
-                on_after_boot,
+                has_enable_bit: true,
             },
             // Cortex-A15
             0xc0f => Expected {
@@ -187,7 +104,7 @@ fn expected() -> Expected {
                 granule: 64,
                 levels: const { &[g(64, 256, 2), g(64, 2304, 16)] },
                 instr: Some(g(64, 256, 2)),
-                on_after_boot,
+                has_enable_bit: true,
             },
             // Cortex-A9. It has no CWG, so that's from Kconfig.
             0xc09 => Expected {
@@ -196,7 +113,7 @@ fn expected() -> Expected {
                 granule: 64,
                 levels: const { &[g(32, 128, 4)] },
                 instr: Some(g(32, 128, 4)),
-                on_after_boot,
+                has_enable_bit: true,
             },
             // Cortex-R52
             0xd13 => Expected {
@@ -205,7 +122,7 @@ fn expected() -> Expected {
                 granule: 64,
                 levels: const { &[g(64, 128, 4)] },
                 instr: Some(g(64, 256, 2)),
-                on_after_boot,
+                has_enable_bit: true,
             },
             part => panic!("no table for part {part:#x}"),
         }
@@ -220,7 +137,7 @@ fn expected() -> Expected {
             granule: 32,
             levels: const { &[g(16, 1, 1)] },
             instr: Some(g(16, 1, 1)),
-            on_after_boot: Some(false),
+            has_enable_bit: true,
         }
     }
     #[cfg(CONFIG_CPU_CORTEX_M55)]
@@ -231,7 +148,7 @@ fn expected() -> Expected {
             granule: 32,
             levels: const { &[g(16, 1, 1)] },
             instr: Some(g(16, 1, 1)),
-            on_after_boot: Some(false),
+            has_enable_bit: true,
         }
     }
     #[cfg(all(target_arch = "arm", CONFIG_CPU_CORTEX_M, not(CONFIG_CPU_HAS_DCACHE)))]
@@ -242,7 +159,7 @@ fn expected() -> Expected {
             granule: 0,
             levels: &[],
             instr: None,
-            on_after_boot: None,
+            has_enable_bit: false,
         }
     }
     // Nothing to ask about at all, on either: it's Kconfig's, and it just isn't known.
@@ -254,7 +171,7 @@ fn expected() -> Expected {
             granule: 64,
             levels: &[],
             instr: None,
-            on_after_boot: None,
+            has_enable_bit: false,
         }
     }
     // QEMU's default CPU has neither leaf: that's in `x86_cpuid`.
@@ -266,7 +183,7 @@ fn expected() -> Expected {
             granule: 64,
             levels: &[],
             instr: None,
-            on_after_boot: Some(true),
+            has_enable_bit: true,
         }
     }
     // The model.
@@ -278,7 +195,7 @@ fn expected() -> Expected {
             granule: 64,
             levels: const { &[g(64, 16, 2)] },
             instr: Some(g(64, 16, 2)),
-            on_after_boot: Some(true),
+            has_enable_bit: true,
         }
     }
 }
@@ -307,14 +224,6 @@ hermes::ktest! {
         assert_eq!(cache::instr_geometry(), e.instr);
     }
 
-    fn caches_are_as_boot_should_have_left_them() {
-        let e = expected();
-        assert_eq!(cache::data_is_enabled(), e.on_after_boot);
-        assert_eq!(cache::instr_is_enabled(), e.on_after_boot);
-        assert_eq!(data_enable_bit(), e.on_after_boot);
-        assert_eq!(instr_enable_bit(), e.on_after_boot);
-    }
-
     fn compile_time_line_is_enough_for_what_hardware_says() {
         assert!(cache::data_granule() <= hermes_config::DCACHE_LINE_SIZE as usize);
         assert!(cache::data_line_size() <= hermes_config::DCACHE_LINE_SIZE as usize);
@@ -330,7 +239,7 @@ hermes::ktest! {
         cache::data_enable();
         let on = data_enable_bit();
         assert_eq!(cache::data_is_enabled(), on);
-        if ENABLE_BITS_WORK && expected().on_after_boot.is_some() {
+        if ENABLE_BITS_WORK && expected().has_enable_bit {
             assert_eq!((off, on), (Some(false), Some(true)));
         } else {
             assert_eq!(off, on);
@@ -350,7 +259,7 @@ hermes::ktest! {
         let on = instr_enable_bit();
         assert_eq!(cache::instr_is_enabled(), on);
         // x86 has just the one bit, which isn't for this to change.
-        if ENABLE_BITS_WORK && expected().on_after_boot.is_some() && !cfg!(all(target_arch = "x86_64", target_os = "none")) {
+        if ENABLE_BITS_WORK && expected().has_enable_bit && !cfg!(all(target_arch = "x86_64", target_os = "none")) {
             assert_eq!((off, on), (Some(false), Some(true)));
         } else {
             assert_eq!(off, on);

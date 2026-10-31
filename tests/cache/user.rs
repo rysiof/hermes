@@ -11,10 +11,11 @@ use hermes::domain::MemDomain;
 use hermes::thread::{Thread, ThreadEnd};
 
 static DOMAIN: MemDomain = MemDomain::new();
-static DATA: u32 = 0;
 
 fn invalidates() {
-    let address = &raw const DATA as usize;
+    // Its own stack, which it's allowed: a fault has to be from the operation, not the address.
+    let own = 0u32;
+    let address = &raw const own as usize;
     let _ = address;
     // SAFETY: meant to fault.
     unsafe {
@@ -33,7 +34,9 @@ fn invalidates() {
 }
 
 fn cleans() {
-    let address = &raw const DATA as usize;
+    // Its own stack, which it's allowed: a fault has to be from the operation, not the address.
+    let own = 0u32;
+    let address = &raw const own as usize;
     let _ = address;
     // SAFETY: meant to fault.
     unsafe {

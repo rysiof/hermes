@@ -8,6 +8,14 @@ hermes_test(
     name = "cache",
     srcs = ["main.rs"],
     boards = ALL_BOARDS + PORT_BOARDS,
+    compile_data = ["enable_bits.rs"],
+)
+
+hermes_test(
+    name = "boot",
+    srcs = ["boot.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS,
+    compile_data = ["enable_bits.rs"],
 )
 
 # Each is a fault in user mode, on any board where there's such a thing.

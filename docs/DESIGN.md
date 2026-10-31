@@ -1989,7 +1989,7 @@ there with every line of this deleted. What's proved, and by what:
 | Each instruction runs at its level, without faulting, on each board | `tests/cache:cache`, on all 23 boards |
 | It faults in user mode | `tests/cache:user` |
 | What the CPU says is what's read | `tests/cache:cache`, by a table of what QEMU reports, worked out by hand from the raw registers |
-| Enable bits go on and off | `tests/cache:cache` and `:off`, reading SCTLR and CR0 itself, not through the port. M7 and M55: nothing to read, see below |
+| Enable bits go on and off, and as boot leaves them | `tests/cache:cache`, `:boot` and `:off`, reading SCTLR and CR0 itself, not through the port. M7 and M55: nothing to read, see below |
 | The order of barriers, the order of boot's steps, `sync_icache` | Nothing can. These follow the architecture's manuals, and CMSIS on the M profile, by reading. Mutations of them survive, so there aren't any |
 
 **Ports.**
