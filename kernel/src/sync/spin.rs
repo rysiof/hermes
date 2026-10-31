@@ -7,6 +7,8 @@ use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, Ordering};
 #[cfg(CONFIG_ASSERT)]
 use core::sync::atomic::{AtomicU32, AtomicUsize};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 
 /// How many spinlocks this CPU holds. One per CPU, when there's more than one.
 #[cfg(CONFIG_ASSERT)]

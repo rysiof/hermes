@@ -7,6 +7,11 @@ use hermes::irq;
 use hermes::sync::{Mutex, MutexError, Semaphore, WaitError};
 use hermes::thread::{current_priority, sleep};
 use hermes::time::Timeout;
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
+
+// Thumb-1 is dense, and a Cortex-M0 has 16 KiB of RAM for all of this.
+const THREAD_STACK: usize = if hermes_config::ARMV6_M { 640 } else { 2048 };
 
 static SEM: Semaphore = Semaphore::new(0, 3);
 static WOKEN: AtomicU32 = AtomicU32::new(0);
@@ -16,7 +21,7 @@ fn taker() {
     WOKEN.fetch_add(1, SeqCst);
 }
 
-hermes::thread!(TAKER, stack = 2048, priority = 2, taker);
+hermes::thread!(TAKER, stack = THREAD_STACK, priority = 2, taker);
 
 static ORDER: AtomicU32 = AtomicU32::new(0);
 static ORDERED_SEM: Semaphore = Semaphore::new(0, 3);
@@ -38,9 +43,9 @@ fn ordered_high() {
     ordered(1);
 }
 
-hermes::thread!(ORDERED_LOW, stack = 2048, priority = 5, ordered_low);
-hermes::thread!(ORDERED_MID, stack = 2048, priority = 4, ordered_mid);
-hermes::thread!(ORDERED_HIGH, stack = 2048, priority = 3, ordered_high);
+hermes::thread!(ORDERED_LOW, stack = THREAD_STACK, priority = 5, ordered_low);
+hermes::thread!(ORDERED_MID, stack = THREAD_STACK, priority = 4, ordered_mid);
+hermes::thread!(ORDERED_HIGH, stack = THREAD_STACK, priority = 3, ordered_high);
 
 fn give_from_isr() {
     ISR_SEM.give();
@@ -73,8 +78,8 @@ fn contender() {
     MUTEX.unlock().unwrap();
 }
 
-hermes::thread!(HOLDER, stack = 2048, priority = 20, holder);
-hermes::thread!(CONTENDER, stack = 2048, priority = 3, contender);
+hermes::thread!(HOLDER, stack = THREAD_STACK, priority = 20, holder);
+hermes::thread!(CONTENDER, stack = THREAD_STACK, priority = 3, contender);
 
 static SHARED: Mutex = Mutex::new();
 
@@ -89,15 +94,15 @@ fn increments() {
     }
 }
 
-hermes::thread!(INC_A, stack = 2048, priority = 10, increments);
-hermes::thread!(INC_B, stack = 2048, priority = 10, increments);
+hermes::thread!(INC_A, stack = THREAD_STACK, priority = 10, increments);
+hermes::thread!(INC_B, stack = THREAD_STACK, priority = 10, increments);
 
 fn not_the_owner() {
     assert_eq!(SHARED.unlock(), Err(MutexError::NotOwner));
     WOKEN.fetch_add(1, SeqCst);
 }
 
-hermes::thread!(NOT_OWNER, stack = 2048, priority = 2, not_the_owner);
+hermes::thread!(NOT_OWNER, stack = THREAD_STACK, priority = 2, not_the_owner);
 
 hermes::ktest! {
     fn take_without_a_unit_fails_or_times_out() {

@@ -1,0 +1,8 @@
+description: Nordic nRF51 TIMER
+compatible: "nordic,nrf-timer"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true

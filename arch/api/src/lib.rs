@@ -14,6 +14,8 @@
 //!   other exception taken from user mode.
 #![no_std]
 
+pub mod atomic;
+
 /// Result reported to whatever is hosting the image (QEMU, the simulator).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ExitCode {
@@ -84,7 +86,13 @@ pub unsafe fn syscall(number: usize, a0: usize, a1: usize, a2: usize, a3: usize)
     unsafe {
         core::arch::asm!("svc #0", inlateout("x0") a0 => result, in("x1") a1, in("x2") a2, in("x3") a3, in("x8") number)
     };
-    #[cfg(target_arch = "arm")]
+    // Thumb-1 can't name r12 here, and a chip with only that has no MPU, so no user mode to call from.
+    #[cfg(all(target_arch = "arm", not(target_has_atomic = "ptr")))]
+    {
+        let _ = (number, a0, a1, a2, a3);
+        result = usize::MAX;
+    }
+    #[cfg(all(target_arch = "arm", target_has_atomic = "ptr"))]
     // SAFETY: as above. r12 is one of the registers hardware saves on the user stack.
     unsafe {
         core::arch::asm!("svc #0", inlateout("r0") a0 => result, in("r1") a1, in("r2") a2, in("r3") a3, in("r12") number)

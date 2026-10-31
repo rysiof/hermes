@@ -15,6 +15,8 @@ pub trait Uart {
 
 #[cfg(CONFIG_UART_CMSDK)]
 pub mod cmsdk;
+#[cfg(CONFIG_UART_NRF)]
+pub mod nrf_uart;
 #[cfg(CONFIG_UART_NS16550)]
 pub mod ns16550;
 #[cfg(CONFIG_UART_NS16550_PIO)]
@@ -36,6 +38,9 @@ macro_rules! console_type {
     };
     (arm_cmsdk_uart, $node:ident) => {
         type ConsoleDevice = cmsdk::Cmsdk;
+    };
+    (nordic_nrf_uart, $node:ident) => {
+        type ConsoleDevice = nrf_uart::NrfUart;
     };
     (hermes_sim_console, $node:ident) => {
         type ConsoleDevice = sim::SimConsole;

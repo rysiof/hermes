@@ -13,6 +13,11 @@ use hermes::irq;
 use hermes::mem;
 use hermes::sync::Semaphore;
 use hermes::time::Timeout;
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
+
+// Thumb-1 is dense, and a Cortex-M0 has 16 KiB of RAM for all of this.
+const THREAD_STACK: usize = if hermes_config::ARMV6_M { 640 } else { 4096 };
 
 fn assert_no_leak(body: impl FnOnce()) {
     let before = mem::stats();
@@ -60,8 +65,8 @@ fn worker_b() {
     worker(0x9abc_def1);
 }
 
-hermes::thread!(WORKER_A, stack = 4096, priority = 3, worker_a);
-hermes::thread!(WORKER_B, stack = 4096, priority = 3, worker_b);
+hermes::thread!(WORKER_A, stack = THREAD_STACK, priority = 3, worker_a);
+hermes::thread!(WORKER_B, stack = THREAD_STACK, priority = 3, worker_b);
 
 static IN_ISR_OK: AtomicU32 = AtomicU32::new(0);
 

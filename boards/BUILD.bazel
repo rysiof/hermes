@@ -5,6 +5,8 @@ filegroup(
         "//boards/native_sim:defconfig",
         "//boards/qemu_arm64:board.dts",
         "//boards/qemu_arm64:defconfig",
+        "//boards/qemu_cortex_m0:board.dts",
+        "//boards/qemu_cortex_m0:defconfig",
         "//boards/qemu_cortex_m3:board.dts",
         "//boards/qemu_cortex_m3:defconfig",
         "//boards/qemu_cortex_m33:board.dts",

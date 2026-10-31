@@ -1,0 +1,13 @@
+load("//build:defs.bzl", "hermes_test")
+
+# Atomic read-modify-write where the CPU has none. QEMU only looks for interrupts between its
+# translated blocks, so it has to make each instruction a block of its own, for an interrupt to
+# have a chance at getting between a load and a store.
+hermes_test(
+    name = "atomics",
+    srcs = ["main.rs"],
+    boards = ["qemu_cortex_m0"],
+    conf = "prj.conf",
+    qemu_args = ["-accel", "tcg,one-insn-per-tb=on"],
+    timeout_secs = 60,
+)

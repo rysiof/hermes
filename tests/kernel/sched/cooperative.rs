@@ -6,6 +6,9 @@ use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use hermes::thread::{sleep, yield_now};
 use hermes::time::{millis_to_ticks, now};
 
+// Thumb-1 is dense, and a Cortex-M0 has 16 KiB of RAM for all of this.
+const THREAD_STACK: usize = if hermes_config::ARMV6_M { 640 } else { 2048 };
+
 static ORDER: AtomicU32 = AtomicU32::new(0);
 
 fn append(digit: u32) {
@@ -17,7 +20,7 @@ fn urgent() {
 }
 
 // Both priorities are in the cooperative band, with URGENT the better of the two.
-hermes::thread!(URGENT, stack = 2048, priority = 1, urgent);
+hermes::thread!(URGENT, stack = THREAD_STACK, priority = 1, urgent);
 
 fn cooperative_starter() {
     append(1);
@@ -28,7 +31,7 @@ fn cooperative_starter() {
     append(3);
 }
 
-hermes::thread!(COOP, stack = 2048, priority = 3, cooperative_starter);
+hermes::thread!(COOP, stack = THREAD_STACK, priority = 3, cooperative_starter);
 
 fn polite() {
     append(1);
@@ -37,7 +40,7 @@ fn polite() {
     append(3);
 }
 
-hermes::thread!(POLITE, stack = 2048, priority = 3, polite);
+hermes::thread!(POLITE, stack = THREAD_STACK, priority = 3, polite);
 
 hermes::ktest! {
     fn a_cooperative_thread_isnt_preempted_by_a_better_one() {

@@ -10,6 +10,8 @@ use super::{SystemState, policy};
 use crate::lock::{KCell, KernelGuard};
 use crate::{Arch, Cpu};
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 use hermes_drivers::timer::{SysTimer, TICK_HZ, Timer};
 use hermes_kcore::pm::PmError;
 use hermes_kcore::pm::policy::ticks_to_us;

@@ -11,7 +11,13 @@ declare -A PLATFORMS=(
     [qemu_riscv64]=//build/platforms:riscv64
     [qemu_riscv32]=//build/platforms:riscv32
     [qemu_arm64]=//build/platforms:arm64
+    [qemu_cortex_m0]=//build/platforms:cortex_m0
     [qemu_cortex_m3]=//build/platforms:cortex_m3
+    [qemu_cortex_m4]=//build/platforms:cortex_m4
+    [qemu_cortex_m4f]=//build/platforms:cortex_m4f
+    [qemu_cortex_m7]=//build/platforms:cortex_m7
+    [qemu_cortex_m33]=//build/platforms:cortex_m33
+    [qemu_cortex_m55]=//build/platforms:cortex_m55
     [qemu_x86_64]=//build/platforms:x86_64
 )
 
@@ -31,7 +37,7 @@ for board in "${!PLATFORMS[@]}"; do
             "--//build:kconfig_extra=${extra}" //kernel:kernel || status=1
     done
     # Virtio's drivers only exist in an image that enables their devices, which none does by default.
-    if [[ "${board}" != native_sim && "${board}" != qemu_cortex_m3 ]]; then
+    if [[ "${board}" != native_sim && "${board}" != qemu_cortex_* ]]; then
         bazel build --config=lint --keep_going \
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
             --//build:app_overlay=//tests/drivers/virtio:absent_overlay //drivers/... //kernel:kernel || status=1

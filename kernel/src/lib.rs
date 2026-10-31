@@ -93,6 +93,7 @@ pub extern "C" fn hermes_boot() -> ! {
     CONSOLE.init();
     boot::init();
     device::link();
+    #[cfg(not(CONFIG_NO_MEMPROT))]
     {
         use hermes_drivers::memprot::{MemProtect, Protection};
         Protection::init();

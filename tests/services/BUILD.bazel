@@ -123,7 +123,8 @@ hermes_test(
 hermes_test(
     name = "timing",
     srcs = ["timing.rs"],
-    boards = ALL_BOARDS + ARM32_M_BOARDS,
+    # Not the Cortex-M0's: it has no cycle counter, and its timer isn't SysTick.
+    boards = ALL_BOARDS + [b for b in ARM32_M_BOARDS if b != "qemu_cortex_m0"],
     deps = ["//drivers"],
 )
 

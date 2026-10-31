@@ -4,6 +4,11 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use hermes::thread::{self, current_priority, sleep, yield_now};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
+
+// Thumb-1 is dense, and a Cortex-M0 has 16 KiB of RAM for all of this.
+const THREAD_STACK: usize = if hermes_config::ARMV6_M { 640 } else { 2048 };
 
 static RAN: AtomicBool = AtomicBool::new(false);
 static ORDER: AtomicU32 = AtomicU32::new(0);
@@ -12,8 +17,8 @@ fn set_ran() {
     RAN.store(true, SeqCst);
 }
 
-hermes::thread!(HIGH, stack = 2048, priority = 1, set_ran);
-hermes::thread!(LOW, stack = 2048, priority = 30, set_ran);
+hermes::thread!(HIGH, stack = THREAD_STACK, priority = 1, set_ran);
+hermes::thread!(LOW, stack = THREAD_STACK, priority = 30, set_ran);
 
 fn append(digit: u32) {
     ORDER.store(ORDER.load(SeqCst) * 10 + digit, SeqCst);
@@ -31,15 +36,15 @@ fn b() {
     append(4);
 }
 
-hermes::thread!(YIELD_A, stack = 2048, priority = 5, a);
-hermes::thread!(YIELD_B, stack = 2048, priority = 5, b);
+hermes::thread!(YIELD_A, stack = THREAD_STACK, priority = 5, a);
+hermes::thread!(YIELD_B, stack = THREAD_STACK, priority = 5, b);
 
 fn sleeper() {
     sleep(20);
     RAN.store(true, SeqCst);
 }
 
-hermes::thread!(SLEEPER, stack = 2048, priority = 2, sleeper);
+hermes::thread!(SLEEPER, stack = THREAD_STACK, priority = 2, sleeper);
 
 static SPINNING: AtomicU32 = AtomicU32::new(0);
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -58,8 +63,8 @@ fn spin_b() {
     }
 }
 
-hermes::thread!(SPIN_A, stack = 2048, priority = 20, spin_a);
-hermes::thread!(SPIN_B, stack = 2048, priority = 20, spin_b);
+hermes::thread!(SPIN_A, stack = THREAD_STACK, priority = 20, spin_a);
+hermes::thread!(SPIN_B, stack = THREAD_STACK, priority = 20, spin_b);
 
 hermes::ktest! {
     fn higher_priority_preempts_on_start() {

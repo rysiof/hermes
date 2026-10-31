@@ -26,7 +26,7 @@ pub use barrier::{Barrier, BarrierRole};
 #[cfg(CONFIG_MULTITHREADING)]
 pub use condvar::CondVar;
 pub use event::{Event, Mode as EventMode};
-#[cfg(CONFIG_MULTITHREADING)]
+#[cfg(all(CONFIG_MULTITHREADING, CONFIG_USERSPACE))]
 pub(crate) use futex::thread_killed as futex_thread_killed;
 pub use futex::{Futex, FutexError, WAKE_ALL};
 #[cfg(CONFIG_USERSPACE)]

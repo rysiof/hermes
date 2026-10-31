@@ -15,6 +15,11 @@ use hermes::sync::{
 };
 use hermes::thread::{Thread, current_priority, sleep, yield_now};
 use hermes::time::{Timeout, millis_to_ticks, now};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
+
+// Thumb-1 is dense, and a Cortex-M0 has 16 KiB of RAM for all of this.
+const THREAD_STACK: usize = if hermes_config::ARMV6_M { 640 } else { 4096 };
 
 /// A thread that runs whatever it's given. Declaring one per case would run out of threads, since
 /// each stays allocated once it's been used.
@@ -49,7 +54,7 @@ macro_rules! workers {
                 let job: fn() = unsafe { core::mem::transmute(JOB.load(SeqCst)) };
                 job();
             }
-            hermes::thread!(THREAD, stack = 4096, priority = $priority, entry);
+            hermes::thread!(THREAD, stack = THREAD_STACK, priority = $priority, entry);
             pub static WORKER: Worker = Worker { thread: &THREAD, job: &JOB };
         }
         use $name::WORKER as $name;

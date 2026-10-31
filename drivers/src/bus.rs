@@ -5,6 +5,8 @@ use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use hermes_arch::Cpu;
 use hermes_arch_api::Arch;
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 use hermes_kcore::device::Device;
 use hermes_kcore::regs::Regs;
 

@@ -5,6 +5,9 @@
 use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use hermes::thread::{sleep, yield_now};
 
+// Thumb-1 is dense, and a Cortex-M0 has 16 KiB of RAM for all of this.
+const THREAD_STACK: usize = if hermes_config::ARMV6_M { 640 } else { 2048 };
+
 static ORDER: AtomicU32 = AtomicU32::new(0);
 
 fn append(digit: u32) {
@@ -20,8 +23,8 @@ fn second() {
 }
 
 // Priorities are deliberately backwards, to show they don't matter here.
-hermes::thread!(FIRST, stack = 2048, priority = 10, first);
-hermes::thread!(SECOND, stack = 2048, priority = 1, second);
+hermes::thread!(FIRST, stack = THREAD_STACK, priority = 10, first);
+hermes::thread!(SECOND, stack = THREAD_STACK, priority = 1, second);
 
 fn spin_a_while() {
     let start = hermes::time::now();
@@ -29,7 +32,7 @@ fn spin_a_while() {
     append(1);
 }
 
-hermes::thread!(HOG, stack = 2048, priority = 1, spin_a_while);
+hermes::thread!(HOG, stack = THREAD_STACK, priority = 1, spin_a_while);
 
 hermes::ktest! {
     fn start_doesnt_preempt_even_at_a_better_priority() {

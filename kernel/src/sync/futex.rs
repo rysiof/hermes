@@ -43,7 +43,7 @@ impl Futex {
     }
 }
 
-#[cfg(CONFIG_MULTITHREADING)]
+#[cfg(all(CONFIG_MULTITHREADING, CONFIG_USERSPACE))]
 pub(crate) use threaded::thread_killed;
 #[cfg(CONFIG_USERSPACE)]
 pub(crate) use threaded::{wait_from_user, wake_from_user};
@@ -53,6 +53,7 @@ mod threaded {
     use super::*;
     use crate::lock::KCell;
     use crate::thread::{self, WaitList, kernel, reschedule_unless_isr};
+    #[cfg(CONFIG_USERSPACE)]
     use hermes_kcore::ThreadId;
     use hermes_kcore::sync::futex::FutexTable;
 
@@ -113,6 +114,7 @@ mod threaded {
 
     /// A thread is being ended. Any wait is already over, by way of its wait list. What can't be
     /// left is a wake it was chosen for and hasn't got back from, as that was somebody's turn.
+    #[cfg(CONFIG_USERSPACE)]
     pub(crate) fn thread_killed(guard: &mut KernelGuard, id: ThreadId) {
         if let Some(addr) = TABLE.get(&mut guard.token).take_woken(id.index()) {
             wake_at(guard, addr, 1);

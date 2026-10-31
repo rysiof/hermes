@@ -5,6 +5,9 @@
 use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use hermes::thread::{self, set_deadline};
 
+// Thumb-1 is dense, and a Cortex-M0 has 16 KiB of RAM for all of this.
+const THREAD_STACK: usize = if hermes_config::ARMV6_M { 640 } else { 2048 };
+
 static ORDER: AtomicU32 = AtomicU32::new(0);
 
 fn append(digit: u32) {
@@ -23,10 +26,10 @@ fn three() {
     append(3);
 }
 
-hermes::thread!(ONE, stack = 2048, priority = 5, one);
-hermes::thread!(TWO, stack = 2048, priority = 5, two);
-hermes::thread!(THREE, stack = 2048, priority = 5, three);
-hermes::thread!(URGENT, stack = 2048, priority = 4, three);
+hermes::thread!(ONE, stack = THREAD_STACK, priority = 5, one);
+hermes::thread!(TWO, stack = THREAD_STACK, priority = 5, two);
+hermes::thread!(THREE, stack = THREAD_STACK, priority = 5, three);
+hermes::thread!(URGENT, stack = THREAD_STACK, priority = 4, three);
 
 fn runs_after_lowering_itself() {
     append(1);
@@ -39,8 +42,8 @@ fn waiting() {
     append(2);
 }
 
-hermes::thread!(LOWERS, stack = 2048, priority = 5, runs_after_lowering_itself);
-hermes::thread!(WAITING, stack = 2048, priority = 5, waiting);
+hermes::thread!(LOWERS, stack = THREAD_STACK, priority = 5, runs_after_lowering_itself);
+hermes::thread!(WAITING, stack = THREAD_STACK, priority = 5, waiting);
 
 hermes::ktest! {
     fn earliest_deadline_runs_first_whatever_the_start_order() {

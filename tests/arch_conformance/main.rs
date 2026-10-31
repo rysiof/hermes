@@ -6,6 +6,12 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst};
 use hermes::thread::{sleep, yield_now};
 use hermes::time::Timeout;
 use hermes::{Arch, Cpu, irq};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
+
+// Thumb-1 is dense, and a Cortex-M0 has 16 KiB of RAM for all of this.
+const THREAD_STACK_2048: usize = if hermes_config::ARMV6_M { 640 } else { 2048 };
+const THREAD_STACK_4096: usize = if hermes_config::ARMV6_M { 640 } else { 4096 };
 
 const SOFT_PRIORITY: u8 = 1;
 
@@ -22,7 +28,7 @@ fn switch_partner() {
     }
 }
 
-hermes::thread!(SWITCH_PARTNER, stack = 4096, priority = 16, switch_partner);
+hermes::thread!(SWITCH_PARTNER, stack = THREAD_STACK_4096, priority = 16, switch_partner);
 
 static PREEMPT_FAILED: AtomicBool = AtomicBool::new(false);
 static PREEMPT_DONE: AtomicU32 = AtomicU32::new(0);
@@ -49,9 +55,9 @@ fn preempted_c() {
     spin_probe(0x30000);
 }
 
-hermes::thread!(PREEMPTED_A, stack = 4096, priority = 20, preempted_a);
-hermes::thread!(PREEMPTED_B, stack = 4096, priority = 20, preempted_b);
-hermes::thread!(PREEMPTED_C, stack = 4096, priority = 20, preempted_c);
+hermes::thread!(PREEMPTED_A, stack = THREAD_STACK_4096, priority = 20, preempted_a);
+hermes::thread!(PREEMPTED_B, stack = THREAD_STACK_4096, priority = 20, preempted_b);
+hermes::thread!(PREEMPTED_C, stack = THREAD_STACK_4096, priority = 20, preempted_c);
 
 static SOFT_COUNT: AtomicU32 = AtomicU32::new(0);
 static SOFT_STACK: AtomicUsize = AtomicUsize::new(0);
@@ -79,7 +85,7 @@ fn waits_for_irq() {
     PRIORITY_THREAD_RAN.store(true, SeqCst);
 }
 
-hermes::thread!(WAITS_FOR_IRQ, stack = 2048, priority = 2, waits_for_irq);
+hermes::thread!(WAITS_FOR_IRQ, stack = THREAD_STACK_2048, priority = 2, waits_for_irq);
 
 fn alignment_probe() {
     let marker = 0u128;
@@ -90,7 +96,7 @@ fn alignment_probe() {
 
 static ALIGN_OK: AtomicBool = AtomicBool::new(false);
 
-hermes::thread!(ALIGNMENT, stack = 2048, priority = 2, alignment_probe);
+hermes::thread!(ALIGNMENT, stack = THREAD_STACK_2048, priority = 2, alignment_probe);
 
 fn wait_until(mut condition: impl FnMut() -> bool, what: &str) {
     let deadline = hermes::time::now() + hermes::time::millis_to_ticks(10_000);

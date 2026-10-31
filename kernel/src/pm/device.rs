@@ -14,6 +14,8 @@ use super::{PmError, PowerState};
 use crate::device::{Device, device_at};
 use crate::irq::in_isr;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 use hermes_kcore::device::{DeviceStatus, NO_INDEX};
 use hermes_kcore::pm::PmAction;
 use hermes_kcore::pm::tree::{self, Node, Tree};

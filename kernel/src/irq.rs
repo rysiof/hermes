@@ -2,6 +2,8 @@
 
 use crate::lock::{KCell, KernelGuard};
 use core::sync::atomic::{AtomicU32, Ordering};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 use hermes_config::NUM_IRQS;
 use hermes_drivers::intc::{Controller, Intc};
 pub use hermes_kcore::irq::{ConnectError, IrqClaim, IrqHandle};

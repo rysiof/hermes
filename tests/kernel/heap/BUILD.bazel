@@ -1,15 +1,15 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS_WITH_RAM")
 
 hermes_test(
     name = "heap",
     srcs = ["main.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS_WITH_RAM,
 )
 
 hermes_test(
     name = "heap_single",
     srcs = ["single.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS_WITH_RAM,
     conf = "single.conf",
 )

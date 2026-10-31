@@ -10,6 +10,8 @@ use crate::lock::{KCell, KernelGuard};
 use crate::syscall::check_buffer;
 use core::sync::atomic::Ordering;
 use hermes_abi::{Error, LOG_MODULE_NAME_LEN, LogWrite};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 use hermes_kcore::log::rate::TokenBucket;
 use hermes_kcore::log::record::sanitize;
 

@@ -36,7 +36,10 @@ macro_rules! fp_asm {
 fn pattern(seed: u32) -> ([u32; REGISTERS], u32) {
     let mut registers = [0; REGISTERS];
     for (index, register) in registers.iter_mut().enumerate() {
-        *register = seed.wrapping_mul(2_654_435_761).wrapping_add(index as u32 * 0x0101_0101) | 1;
+        *register = seed
+            .wrapping_mul(2_654_435_761)
+            .wrapping_add(index as u32 * 0x0101_0101)
+            | 1;
     }
     (registers, (seed & 7) << 22)
 }
@@ -264,10 +267,18 @@ const SURVIVED: usize = 0x600d;
 const LOST: usize = 0xbad;
 
 fn user_across_yields() {
-    user::exit(if registers_survive(0x9005, 200, user::sys::YIELD, 0) { SURVIVED } else { LOST });
+    user::exit(if registers_survive(0x9005, 200, user::sys::YIELD, 0) {
+        SURVIVED
+    } else {
+        LOST
+    });
 }
 fn user_across_sleeps() {
-    user::exit(if registers_survive(0xa006, 20, user::sys::SLEEP_MS, 1) { SURVIVED } else { LOST });
+    user::exit(if registers_survive(0xa006, 20, user::sys::SLEEP_MS, 1) {
+        SURVIVED
+    } else {
+        LOST
+    });
 }
 fn user_preempted() {
     let start = user::uptime_ticks();
@@ -278,8 +289,20 @@ fn user_preempted() {
     }
     user::exit(SURVIVED);
 }
-hermes::user_thread!(T_YIELDS, stack = 8192, domain = &USER, priority = 16, user_across_yields);
-hermes::user_thread!(T_SLEEPS, stack = 8192, domain = &USER, priority = 16, user_across_sleeps);
+hermes::user_thread!(
+    T_YIELDS,
+    stack = 8192,
+    domain = &USER,
+    priority = 16,
+    user_across_yields
+);
+hermes::user_thread!(
+    T_SLEEPS,
+    stack = 8192,
+    domain = &USER,
+    priority = 16,
+    user_across_sleeps
+);
 hermes::user_thread!(T_PREEMPTED, stack = 8192, domain = &USER, priority = 16, user_preempted);
 
 static USER_COMPETITOR_STOP: AtomicBool = AtomicBool::new(false);
@@ -287,6 +310,7 @@ static USER_COMPETITOR_FAILED: AtomicBool = AtomicBool::new(false);
 
 fn kernel_competitor() {
     while !USER_COMPETITOR_STOP.load(SeqCst) {
+        USER_DATA.fetch_add(1, SeqCst);
         if !registers_survive(0xc008, 500, 0, 0) {
             USER_COMPETITOR_FAILED.store(true, SeqCst);
         }
@@ -340,16 +364,41 @@ fn sleeps_then_short_stack() {
     interrupted_on_stack_too_short_for_fp();
 }
 fn preempted_then_short_stack() {
-    let start = user::uptime_ticks();
-    while user::uptime_ticks() < start + 30 {
-        assert!(registers_survive(0xd00c, 100, 0, 0));
-    }
+    // It has to come back from another thread, and with no system call since, which would hide
+    // what this is about: an FP context, and the other thread counting is the proof it ran.
+    assert!(registers_survive(0xd00c, 1, 0, 0));
+    let start = USER_DATA.load(SeqCst);
+    while USER_DATA.load(SeqCst) == start {}
     interrupted_on_stack_too_short_for_fp();
 }
-hermes::user_thread!(T_SHORT_AFTER_SLEEP, stack = 8192, domain = &USER, priority = 16, sleeps_then_short_stack);
-hermes::user_thread!(T_SHORT_AFTER_PREEMPTED, stack = 8192, domain = &USER, priority = 16, preempted_then_short_stack);
-hermes::user_thread!(T_SHORT_CALL, stack = 8192, domain = &USER, priority = 16, call_on_stack_too_short_for_fp);
-hermes::user_thread!(T_SHORT_IRQ, stack = 8192, domain = &USER, priority = 16, interrupted_on_stack_too_short_for_fp);
+hermes::user_thread!(
+    T_SHORT_AFTER_SLEEP,
+    stack = 8192,
+    domain = &USER,
+    priority = 16,
+    sleeps_then_short_stack
+);
+hermes::user_thread!(
+    T_SHORT_AFTER_PREEMPTED,
+    stack = 8192,
+    domain = &USER,
+    priority = 16,
+    preempted_then_short_stack
+);
+hermes::user_thread!(
+    T_SHORT_CALL,
+    stack = 8192,
+    domain = &USER,
+    priority = 16,
+    call_on_stack_too_short_for_fp
+);
+hermes::user_thread!(
+    T_SHORT_IRQ,
+    stack = 8192,
+    domain = &USER,
+    priority = 16,
+    interrupted_on_stack_too_short_for_fp
+);
 
 fn domain_ready() {
     let _ = USER.add_data(&USER_DATA);

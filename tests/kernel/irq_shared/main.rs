@@ -4,6 +4,8 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use hermes::irq::{self, ConnectError, IrqClaim};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 
 const PRIORITY: u8 = 1;
 const SOURCES: usize = 3;

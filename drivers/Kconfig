@@ -20,6 +20,11 @@ config UART_CMSDK
 	default y
 	depends on DT_HAS_ARM_CMSDK_UART_ENABLED
 
+config UART_NRF
+	bool "Nordic nRF51 UART"
+	default y
+	depends on DT_HAS_NORDIC_NRF_UART_ENABLED
+
 config INTC_PLIC
 	bool "RISC-V PLIC"
 	default y
@@ -60,10 +65,21 @@ config TIMER_SYSTICK
 	default y
 	depends on DT_HAS_ARM_ARMV7M_SYSTICK_ENABLED
 
+config TIMER_NRF
+	bool "Nordic nRF51 TIMER"
+	default y
+	depends on DT_HAS_NORDIC_NRF_TIMER_ENABLED
+
 config SIM_DEVICES
 	bool "Simulator console, interrupt controller and timer"
 	default y
 	depends on DT_HAS_HERMES_SIM_INTC_ENABLED
+
+config NO_MEMPROT
+	bool "The board has no memory protection hardware"
+	help
+	  Set by the board's defconfig, whose devicetree then has no
+	  hermes,memprot, and user mode can't be had.
 
 config MEMPROT_PMP
 	bool "RISC-V PMP"

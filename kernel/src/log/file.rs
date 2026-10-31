@@ -10,6 +10,8 @@ use crate::fs::{File, OpenOptions};
 use core::cell::UnsafeCell;
 use core::fmt::Write;
 use core::sync::atomic::{AtomicU32, Ordering};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 use hermes_kcore::log::text::FixedText;
 
 /// How many records couldn't be written.

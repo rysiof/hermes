@@ -13,6 +13,8 @@ pub use hermes_abi::{
     EXIT_PANIC, Error, EventWait, IpcCall, IpcReceived, LogLevel, LogWrite, Manifest, ModuleKind, WAIT_FOREVER,
     event_flags, sys,
 };
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 use hermes_arch_api::syscall;
 pub use hermes_kcore::telemetry;
 

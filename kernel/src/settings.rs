@@ -22,6 +22,8 @@
 use core::cell::UnsafeCell;
 #[cfg(not(CONFIG_MULTITHREADING))]
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+#[cfg(all(not(CONFIG_MULTITHREADING), not(target_has_atomic = "ptr")))]
+use hermes_arch_api::atomic::*;
 pub use hermes_kcore::settings::{MAX_KEY, SettingsError, check_key};
 use hermes_kcore::settings::{below, best_handler};
 

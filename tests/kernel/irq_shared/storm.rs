@@ -4,6 +4,8 @@
 
 use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use hermes::irq::{self, IrqClaim};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 
 const LIMIT: u32 = hermes_config::IRQ_STORM_LIMIT;
 

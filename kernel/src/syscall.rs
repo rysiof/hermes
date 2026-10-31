@@ -8,6 +8,8 @@ use crate::{Cpu, thread};
 use core::sync::atomic::{AtomicU32, Ordering};
 use hermes_abi::{Error, EventWait, IpcCall, IpcReceived, WAIT_FOREVER, sys};
 use hermes_arch_api::Arch;
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 use hermes_kcore::sync::event::Wanted;
 
 fn current_domain(guard: &mut KernelGuard) -> DomainId {

@@ -1,4 +1,4 @@
-//! ARMv7-M NVIC. A line is the exception number minus 16.
+//! The M profile's NVIC, of any version. A line is the exception number minus 16.
 
 use super::Controller;
 use hermes_dt::labels::nvic as node;
@@ -18,9 +18,22 @@ pub const TIMER_LINE: u32 = hermes_config::NUM_IRQS - 1;
 /// The last line on this SoC, unused by any device.
 const SOFT_LINE: u32 = 31;
 
-/// Only the top 3 bits of each priority exist on the Cortex-M3 here.
+/// Only the top bits of each priority exist, and the lowest priority is PendSV's. There are 2 of
+/// them in Armv6-M, and it's 3 on the Cortex-M3, so at least that on anything later.
 fn hw_priority(priority: u8) -> u8 {
-    priority.min(6) << 5
+    if hermes_config::ARMV6_M {
+        priority.min(2) << 6
+    } else {
+        priority.min(6) << 5
+    }
+}
+
+/// Armv6-M can only reach these registers by the word, which works everywhere.
+fn write_priority(line: u32, priority: u8) {
+    let reg = (IPR + (line as usize & !3)) as *mut u32;
+    let shift = (line % 4) * 8;
+    // SAFETY: NVIC priority register, a byte per line.
+    unsafe { reg.write_volatile(reg.read_volatile() & !(0xff << shift) | u32::from(priority) << shift) };
 }
 
 fn write_bit(base: usize, line: u32) {
@@ -40,8 +53,7 @@ impl Controller for Nvic {
         if line == TIMER_LINE {
             return;
         }
-        // SAFETY: NVIC priority register, one byte per line.
-        unsafe { ((IPR + line as usize) as *mut u8).write_volatile(hw_priority(priority)) };
+        write_priority(line, hw_priority(priority));
         write_bit(ISER, line);
     }
 

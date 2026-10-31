@@ -1,0 +1,8 @@
+description: Nordic nRF51 UART
+compatible: "nordic,nrf-uart"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true

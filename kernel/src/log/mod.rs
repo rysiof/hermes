@@ -17,6 +17,8 @@ pub(crate) mod user;
 pub use backend::{Backend, add_backend};
 use core::fmt::{self, Write};
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 pub use hermes_kcore::log::record::{Arg, Body, DecodeError, Header, Record, ToArg, decode};
 use hermes_kcore::log::record::{HEADER_MAX, Writer};
 pub use hermes_kcore::log::{Level, Threshold, filter, id};
@@ -225,6 +227,7 @@ pub fn log_dictionary(level: Level, module: u16, site: u32, args: &[Arg<'_>]) {
 
 /// Logs text that didn't come through the macros, for those without a static module to name,
 /// which are user mode and loaded drivers. Whatever it says, it's text once it's in the record.
+#[cfg(CONFIG_USERSPACE)]
 pub(crate) fn log_raw(level: Level, module: &str, text: &str) {
     let mut buffer = [0; MAX_RECORD];
     let header = stamp();

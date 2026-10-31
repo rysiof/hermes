@@ -98,6 +98,8 @@ pub mod input {
     use crate::sync::{Semaphore, WaitError};
     use crate::time::Timeout;
     use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    #[cfg(not(target_has_atomic = "ptr"))]
+    use hermes_arch_api::atomic::*;
     use hermes_drivers::serial::{CONSOLE, Uart};
     use hermes_dt::chosen::console as node;
     use hermes_kcore::sync::ring::Ring;

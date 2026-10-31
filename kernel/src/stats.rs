@@ -2,6 +2,8 @@
 //! read them then. See `stats_group!`.
 
 use core::sync::atomic::{AtomicU32, Ordering};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 pub use hermes_kcore::telemetry::Kind;
 
 /// One number. An update is one atomic operation, so it's as safe in a handler as anywhere, and

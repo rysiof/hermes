@@ -9,6 +9,8 @@
 use crate::stats::Group;
 use core::fmt::Write;
 use core::sync::atomic::{AtomicU32, Ordering};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 use hermes_kcore::log::text::FixedText;
 pub use hermes_kcore::telemetry::Kind;
 use hermes_kcore::telemetry::NAME_MAX;

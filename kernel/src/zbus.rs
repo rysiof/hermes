@@ -29,6 +29,8 @@ use core::cell::UnsafeCell;
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 use hermes_drivers::timer::{SysTimer, Timer};
 use hermes_kcore::zbus::{self, Outcome, RuntimeSet, SlotError, Walk};
 

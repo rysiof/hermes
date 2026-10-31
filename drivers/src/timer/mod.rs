@@ -25,6 +25,8 @@ pub mod arm_generic;
 pub mod clint;
 #[cfg(CONFIG_LAPIC)]
 pub mod lapic;
+#[cfg(CONFIG_TIMER_NRF)]
+pub mod nrf_timer;
 #[cfg(CONFIG_SIM_DEVICES)]
 pub mod sim;
 #[cfg(CONFIG_TIMER_SYSTICK)]
@@ -42,6 +44,10 @@ macro_rules! timer_type {
     (arm_armv7m_systick, $node:ident) => {
         /// The timer named by `chosen { hermes,timer }`.
         pub type SysTimer = systick::SysTick;
+    };
+    (nordic_nrf_timer, $node:ident) => {
+        /// The timer named by `chosen { hermes,timer }`.
+        pub type SysTimer = nrf_timer::NrfTimer;
     };
     (intel_lapic_timer, $node:ident) => {
         /// The timer named by `chosen { hermes,timer }`.

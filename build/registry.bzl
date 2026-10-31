@@ -68,6 +68,12 @@ ALL_QEMU_BOARDS = sorted(BOARDS.keys())
 # Other CPUs and machines, which run the tests of what a port is responsible for: PORT_BOARDS.
 _SEMIHOSTING = ["-semihosting-config", "enable=on,target=native"]
 _ARM32_M_BOARDS = {
+    "qemu_cortex_m0": {
+        "platform": "//build/platforms:cortex_m0",
+        "qemu": "qemu-system-arm",
+        "qemu_args": ["-machine", "microbit"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
     "qemu_cortex_m4": {
         "platform": "//build/platforms:cortex_m4",
         "qemu": "qemu-system-arm",
@@ -109,6 +115,13 @@ ARM32_M_BOARDS = sorted(_ARM32_M_BOARDS.keys())
 PORT_BOARDS = sorted(
     _ARM32_M_BOARDS.keys() + _ARM32_AR_BOARDS.keys() + _ARM64_BOARDS.keys() + _RISCV_BOARDS.keys(),
 )
+# PORT_BOARDS without those that have no way to do user mode, and without those with too little RAM
+# for what most tests take: tests such as those of the heap ask for 1 MiB, others for dozens of threads.
+_NO_USER_MODE_BOARDS = ["qemu_cortex_m0"]
+_SMALL_RAM_BOARDS = ["qemu_cortex_m0"]
+PORT_BOARDS_WITH_USER_MODE = [b for b in PORT_BOARDS if b not in _NO_USER_MODE_BOARDS]
+PORT_BOARDS_WITH_RAM = [b for b in PORT_BOARDS if b not in _SMALL_RAM_BOARDS]
+
 BOARDS.update(_ARM32_M_BOARDS)
 BOARDS.update(_ARM32_AR_BOARDS)
 BOARDS.update(_ARM64_BOARDS)

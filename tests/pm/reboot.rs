@@ -68,7 +68,8 @@ fn entry() {
 fn fill_the_end_of_the_heap() {
     #[cfg(CONFIG_HEAP)]
     {
-        const TAIL: usize = 8192;
+        // A Cortex-M0 only has 16 KiB of RAM altogether.
+        const TAIL: usize = if hermes_config::ARMV6_M { 512 } else { 8192 };
         let largest = hermes::mem::stats().largest_free;
         assert!(largest > TAIL);
         let memory = hermes::mem::alloc(largest, 8).unwrap();

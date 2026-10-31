@@ -59,6 +59,7 @@ pub mod sim;
 #[cfg(CONFIG_MEMPROT_X86_64_PAGING)]
 pub mod x86_64_paging;
 
+#[cfg(not(CONFIG_NO_MEMPROT))]
 macro_rules! memprot_type {
     (riscv_pmp, $node:ident) => {
         /// The hardware named by `chosen { hermes,memprot }`.
@@ -85,6 +86,7 @@ macro_rules! memprot_type {
         pub type Protection = sim::SimProtection;
     };
 }
+#[cfg(not(CONFIG_NO_MEMPROT))]
 hermes_dt::dt_chosen_memprot!(memprot_type);
 
 /// The image's code and read-only data, which all of user mode can read and run. The linker
