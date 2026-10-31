@@ -146,7 +146,8 @@ def check_logs(args, output):
     if not args.log_expect and not args.telemetry_expect:
         return problems
     try:
-        sections = log_decode.elf_sections(open(args.image, "rb").read())
+        with open(args.image, "rb") as f:
+            sections = log_decode.elf_sections(f.read())
         dictionary = None
         if log_decode.DICT_SECTION in sections:
             dictionary = log_decode.parse_dictionary(sections[log_decode.DICT_SECTION])

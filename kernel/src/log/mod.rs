@@ -202,42 +202,44 @@ fn stamp() -> Header {
 #[doc(hidden)]
 pub fn log_text(module: &Module, level: Level, args: fmt::Arguments<'_>) {
     let mut buffer = [0; MAX_RECORD];
-    let mut writer = Writer::text(&mut buffer, level, stamp(), module.name);
+    let header = stamp();
+    let mut writer = Writer::text(&mut buffer, level, header, module.name);
     // Writing to a record can't fail, but a type's Display can, and there's nothing to do then.
     let _ = writer.write_fmt(args);
     let len = writer.finish();
-    submit(&buffer[..len]);
+    submit(&buffer[..len], header);
 }
 
 /// Where a dictionary message goes when the macros have decided it's wanted.
 #[doc(hidden)]
 pub fn log_dictionary(level: Level, module: u16, site: u32, args: &[Arg<'_>]) {
     let mut buffer = [0; MAX_RECORD];
-    let mut writer = Writer::dictionary(&mut buffer, level, stamp(), module, site);
+    let header = stamp();
+    let mut writer = Writer::dictionary(&mut buffer, level, header, module, site);
     for arg in args {
         writer.arg(*arg);
     }
     let len = writer.finish();
-    submit(&buffer[..len]);
+    submit(&buffer[..len], header);
 }
 
 /// Logs text that didn't come through the macros, for those without a static module to name,
 /// which are user mode and loaded drivers. Whatever it says, it's text once it's in the record.
 pub(crate) fn log_raw(level: Level, module: &str, text: &str) {
     let mut buffer = [0; MAX_RECORD];
-    let mut writer = Writer::text(&mut buffer, level, stamp(), module);
+    let header = stamp();
+    let mut writer = Writer::text(&mut buffer, level, header, module);
     let _ = writer.write_str(text);
     let len = writer.finish();
-    submit(&buffer[..len]);
+    submit(&buffer[..len], header);
 }
 
 #[cfg(not(CONFIG_LOG_MODE_IMMEDIATE))]
-fn submit(record: &[u8]) {
+fn submit(record: &[u8], header: Header) {
     if PANICKED.load(Ordering::Relaxed) {
         backend::write_masked(record);
         return;
     }
-    let header = stamp();
     let mut guard = KernelGuard::lock();
     QUEUE.get(&mut guard.token).push(record, header);
     #[cfg(CONFIG_LOG_THREAD)]
@@ -245,7 +247,7 @@ fn submit(record: &[u8]) {
 }
 
 #[cfg(CONFIG_LOG_MODE_IMMEDIATE)]
-fn submit(record: &[u8]) {
+fn submit(record: &[u8], _header: Header) {
     ACCEPTED.fetch_add(1, Ordering::Relaxed);
     backend::write_masked(record);
     WRITTEN.fetch_add(1, Ordering::Relaxed);

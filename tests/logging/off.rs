@@ -22,4 +22,21 @@ hermes::ktest! {
     }
 }
 
+static DOMAIN: hermes::domain::MemDomain = hermes::domain::MemDomain::new();
+
+fn asks_anyway() {
+    let refused = hermes_user::log(hermes_user::LogLevel::Info, "off", b"x") == Err(hermes_user::Error::NoSuchCall);
+    hermes_user::exit(usize::from(!refused));
+}
+
+hermes::user_thread!(ASKS, stack = 8192, domain = &DOMAIN, priority = 10, asks_anyway);
+
+hermes::ktest! {
+    fn user_mode_is_told_there_is_no_such_call() {
+        ASKS.start();
+        ASKS.join();
+        assert_eq!(ASKS.end(), Some(hermes::thread::ThreadEnd::Exited(0)));
+    }
+}
+
 hermes::ktest_main!("off");

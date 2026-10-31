@@ -901,7 +901,8 @@ ends of segments left out:
 
 So the win is the strings, or a little more, and about 13% of a small image. A third of what logging
 adds; the other two thirds are the code of 240 calls and of logging itself, which are there either way.
-The stream is smaller too: 15 bytes for a record in a frame of 39, against a line of over 70.
+The stream is smaller too, though by how much depends on the message: `HLOG1:` and a checksum add 11
+bytes to a record in base64, and a call with a few small arguments comes to about 40 on the console.
 
 **User mode** logs by `sys::LOG_WRITE`, or `hermes_user::ulog_info!`, under a module name of its choosing.
 A message is always text, since a module has no dictionary in the image. Everything goes through
