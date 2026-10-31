@@ -16,7 +16,7 @@ use crate::irq::in_isr;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use hermes_kcore::device::{DeviceStatus, NO_INDEX};
 use hermes_kcore::pm::tree::{self, Node, Tree};
-use hermes_kcore::pm::{PmAction, Restore};
+use hermes_kcore::pm::PmAction;
 
 /// All devices, by their place in the record section. Other entries there have no parent and
 /// nothing below them, so nothing ever reaches them.
@@ -189,9 +189,3 @@ mod asynchronous {
 
 #[cfg(CONFIG_WORKQUEUE)]
 pub use asynchronous::runtime_put_async;
-
-/// What a device goes back to after its domain is turned on again, if it's waiting for that.
-#[doc(hidden)]
-pub fn is_waiting_for_power(device: &Device) -> bool {
-    device.restore() != Restore::Keep
-}

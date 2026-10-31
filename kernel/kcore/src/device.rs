@@ -33,7 +33,8 @@ pub enum InitLevel {
     /// The heap and interrupt controller work, so handlers can be connected. Interrupts stay
     /// masked. No timer.
     PreKernel1,
-    /// The system timer has started. Interrupts stay masked, and there are no threads.
+    /// The system timer has started, though it may not move until interrupts are on, as some count
+    /// by them. Interrupts stay masked, and there are no threads.
     PreKernel2,
     /// Interrupts are on and threads work, on the main thread, before `main`. Can block.
     PostKernel,

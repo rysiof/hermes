@@ -146,7 +146,7 @@ pub fn current_level() -> Option<InitLevel> {
 }
 
 /// True once threads are running, so that blocking means something.
-#[cfg(CONFIG_PM)]
+#[cfg(all(CONFIG_PM, CONFIG_MULTITHREADING))]
 pub(crate) fn threads_running() -> bool {
     let raw = LEVEL.load(Relaxed);
     raw == FINISHED || raw >= InitLevel::PostKernel as u8 && raw != NOT_STARTED

@@ -1,11 +1,62 @@
 load("//build:defs.bzl", "hermes_test")
 load("//build:registry.bzl", "ALL_BOARDS")
 
+# Each run is a few boots, and on the simulator that's every seed, so fewer of them.
 hermes_test(
     name = "reboot",
     srcs = ["reboot.rs"],
     boards = ALL_BOARDS,
     expect_resets = 4,
-    # Each run is a few boots, and on the simulator that's every seed, so fewer of them.
     sim_seeds = 10,
+)
+
+# The same, with no threads.
+hermes_test(
+    name = "reboot_single",
+    srcs = ["reboot.rs"],
+    boards = ALL_BOARDS,
+    conf = "single.conf",
+    expect_resets = 4,
+    sim_seeds = 10,
+)
+
+[hermes_test(
+    name = name + suffix,
+    srcs = [
+        name + ".rs",
+        "common.rs",
+    ],
+    boards = ALL_BOARDS,
+    conf = conf,
+    overlay = "app.overlay",
+    deps = ["//drivers"],
+) for name in [
+    "device",
+    "domain",
+    "system",
+] for suffix, conf in [
+    ("", None),
+    ("_single", "single.conf"),
+]]
+
+hermes_test(
+    name = "policy_dt",
+    srcs = ["policy_dt.rs"],
+    boards = ALL_BOARDS,
+    overlay = "policy.overlay",
+)
+
+hermes_test(
+    name = "soft_off",
+    srcs = ["soft_off.rs"],
+    boards = ALL_BOARDS,
+    overlay = "app.overlay",
+    power_off = True,
+)
+
+hermes_test(
+    name = "soft_off_by_policy",
+    srcs = ["soft_off_by_policy.rs"],
+    boards = ALL_BOARDS,
+    power_off = True,
 )

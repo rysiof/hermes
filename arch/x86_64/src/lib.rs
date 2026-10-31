@@ -270,6 +270,7 @@ const PMBASE_MASK: u32 = 0xff80;
 const PM1_CONTROL_OFFSET: u16 = 4;
 /// `SLP_EN`, with a sleep type of zero, which on q35 is S5.
 const PM1_SOFT_OFF: u16 = 1 << 13;
+const POWER_OFF_WAIT_SPINS: u32 = 100_000_000;
 
 const FLAGS_IF: u64 = 1 << 9;
 const VECTORS: usize = 256;
@@ -562,6 +563,11 @@ unsafe impl Arch for Cpu {
         let base = acpi_pm_base();
         if base != 0 {
             outw(base + PM1_CONTROL_OFFSET, PM1_SOFT_OFF);
+            // It doesn't take effect at once. On QEMU, this keeps running until the emulator gets
+            // to the request, and carrying on to report a failure could get there first.
+            for _ in 0..POWER_OFF_WAIT_SPINS {
+                core::hint::spin_loop();
+            }
         }
         Self::exit(ExitCode::Failure)
     }

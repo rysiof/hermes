@@ -72,7 +72,3 @@ macro_rules! define_sim_power_domain {
 
 hermes_dt::dt_foreach_okay_hermes_sim_power_domain!(define_sim_power_domain);
 
-/// Referring to this keeps the object file with the device records in the link, as nothing else
-/// refers to it, and a linker only takes from an archive what's referred to.
-#[inline(never)]
-pub fn link() {}

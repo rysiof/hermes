@@ -82,23 +82,26 @@ fn notify(state: SystemState, phase: Phase) {
     }
 }
 
-/// Suspends what can be, last started first. A device that won't means staying awake, so whatever
-/// had gone already comes back, and this returns false.
-fn suspend_devices() -> bool {
+fn path_of(index: usize) -> &'static str {
+    crate::device::device_at(index).map_or("?", |d| d.path())
+}
+
+/// Suspends what can be, last started first. If a device refuses, whatever had gone already comes
+/// back, and the sleep goes ahead with all of them awake, as the CPU can still rest.
+fn suspend_devices() {
     for device in crate::device::walk_reverse() {
         if let Err(error) = tree::system_suspend(&Devices, device) {
-            crate::println!("pm: device {} won't suspend: {:?}", device, error);
+            crate::println!("pm: {} won't suspend: {:?}", path_of(device), error);
             resume_devices();
-            return false;
+            return;
         }
     }
-    true
 }
 
 fn resume_devices() {
     for device in crate::device::walk_forward() {
         if let Err(error) = tree::system_resume(&Devices, device) {
-            crate::println!("pm: device {} won't resume: {:?}", device, error);
+            crate::println!("pm: {} won't resume: {:?}", path_of(device), error);
         }
     }
 }
@@ -110,18 +113,9 @@ fn enter(state: SystemState) {
     notify(state, Phase::Entering);
     // If a thread is part way through changing a device, it's waiting for something, and that's a
     // bad moment to change devices under it. There's still the CPU to rest.
-    if state.suspends_devices() && !in_progress() && !suspend_devices() {
-        DEVICES_SKIPPED.store(true, Relaxed);
+    if state.suspends_devices() && !in_progress() {
+        suspend_devices();
     }
-}
-
-/// Set when a state was entered without its devices suspended, for the tests' benefit.
-static DEVICES_SKIPPED: AtomicBool = AtomicBool::new(false);
-
-/// True, once, if a device refused to suspend since this was last called.
-#[doc(hidden)]
-pub fn take_devices_skipped() -> bool {
-    DEVICES_SKIPPED.swap(false, Relaxed)
 }
 
 /// Leaves the current state, if there is one. Runs from the first interrupt or the idle thread,

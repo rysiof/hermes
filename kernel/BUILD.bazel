@@ -7,6 +7,9 @@ hermes_rust_library(
     srcs = glob(["src/**/*.rs"]),
     crate_name = "hermes",
     crate_root = "src/lib.rs",
+    # One object file, as a linker only takes the ones something refers to from an archive. Split
+    # up, one holding only device records would be dropped without a word.
+    rustc_flags = ["-Ccodegen-units=1"],
     visibility = ["//visibility:public"],
     deps = [
         "//arch",
