@@ -19,6 +19,7 @@ import sys
 
 # Name, file, text to replace, what with, and the test that must then fail.
 MUTATIONS = [
+ ("libs: systick's count can go backwards","drivers/src/timer/systick.rs","let cycles = cycles + last.saturating_sub(cycles).div_ceil(period) * period;","let _ = last;","//tests/services:timing_qemu_cortex_m3"),
  ("pmp: data executable","drivers/src/memprot/pmp.rs","Access::ReadWrite => CFG_R | CFG_W,","Access::ReadWrite => CFG_R | CFG_W | CFG_X,","//tests/user:user_qemu_riscv64"),
  ("pmp: code writable","drivers/src/memprot/pmp.rs","Access::ReadExecute => CFG_R | CFG_X,","Access::ReadExecute => CFG_R | CFG_W | CFG_X,","//tests/user:user_qemu_riscv32"),
  ("domain: never switches","kernel/src/domain.rs","if table.active != Some(id.0) {","if table.active.is_none() {","//tests/user:user_qemu_riscv64"),

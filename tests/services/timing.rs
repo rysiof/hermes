@@ -111,8 +111,10 @@ hermes::ktest! {
         let mut last = start;
         while cycles_between(start, last) < one_and_a_half_ticks {
             let reading = counter();
-            // A jump backwards looks like an enormous one forwards.
-            assert!(cycles_between(last, reading) < one_and_a_half_ticks * 4);
+            // A jump backwards looks like an enormous one forwards, of nearly the whole counter. A
+            // host stalling QEMU makes real ones forwards, of milliseconds or more.
+            let moved = cycles_between(last, reading);
+            assert!(moved < 1 << 31, "went backwards, or by {} cycles", moved);
             last = reading;
         }
         drop(guard);

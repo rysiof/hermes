@@ -26,8 +26,8 @@ pub struct SysTick;
 impl SysTick {
     /// Clock cycles since `init`, from the ticks so far and how far into this one the counter is.
     /// Call with interrupts masked, or a tick could arrive partway through. One may be pending from
-    /// before they were masked, or from while they have been, which the kernel hasn't counted yet. Masked
-    /// for two ticks, this falls behind.
+    /// before they were masked, or from while they have been, which the kernel hasn't counted yet. Never
+    /// goes backwards, but masked for two ticks or more it falls behind real time until the next ticks.
     pub fn cycles() -> u64 {
         const ICSR: *const u32 = 0xe000_ed04 as *const u32;
         const ICSR_PENDSTSET: u32 = 1 << 26;
@@ -45,16 +45,13 @@ impl SysTick {
         let period = u64::from(RELOAD) + 1;
         let ticks = Self::now() + u64::from(was_pending);
         let cycles = ticks * period + u64::from(RELOAD - value);
-        // QEMU works out the counter from the time, and only sets the flag when it next gets round to
-        // the timer, so the counter can reload well before the flag says so. A count that's gone back
-        // by most of a tick means that's where this is. On hardware the two change together.
+        // Going back can't be right, whatever the cause, and it has two. QEMU works out the counter
+        // from the time and only sets the flag when it next gets round to the timer, so the counter
+        // can reload well before the flag says so; on hardware the two change together. And masked for
+        // more than a tick, the flag can't say how many went by. Whole periods are what's missing.
         let last =
             (LAST_CYCLES_HIGH.load(Ordering::Relaxed) as u64) << 32 | LAST_CYCLES_LOW.load(Ordering::Relaxed) as u64;
-        let cycles = if cycles < last && last - cycles > period / 2 {
-            cycles + period
-        } else {
-            cycles
-        };
+        let cycles = cycles + last.saturating_sub(cycles).div_ceil(period) * period;
         LAST_CYCLES_LOW.store(cycles as u32, Ordering::Relaxed);
         LAST_CYCLES_HIGH.store((cycles >> 32) as u32, Ordering::Relaxed);
         cycles
