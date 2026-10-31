@@ -48,7 +48,7 @@ MUTATIONS = [
  ("mpu: stale regions left on","drivers/src/memprot/armv7m_mpu.rs","        while index < REGIONS {\n            disable_region(index);\n            index += 1;\n        }\n","","//tests/user:user_qemu_cortex_m3"),
  ("m3: syscall return stays privileged","arch/arm32/src/cortex_m.rs","    orr r2, r2, #1\n    msr control, r2","    msr control, r2","//tests/user:user_qemu_cortex_m3"),
  ("m3: user may use kernel return","arch/arm32/src/cortex_m.rs","    // Only the kernel may come back this way.\n    tst r2, #1\n    bne __fault_entry\n","","//tests/user:user_qemu_cortex_m3"),
- ("m3: preemption loses privilege state","arch/arm32/src/cortex_m.rs","    msr psp, r1\n    msr control, r2\n    // PendSV has","    msr psp, r1\n    // PendSV has","//tests/user:user_qemu_cortex_m3"),
+ ("m3: preemption loses privilege state","arch/arm32/src/cortex_m.rs","    msr psp, r1\n    msr control, r2\n    .if {fpu}\n    tst lr, #0x10","    msr psp, r1\n    .if {fpu}\n    tst lr, #0x10","//tests/user:user_qemu_cortex_m3"),
  ("m3: drop to user keeps privilege","arch/arm32/src/cortex_m.rs",'"movs r3, #3",','"movs r3, #2",',"//tests/user:user_qemu_cortex_m3"),
  ("riscv: mret stays in machine mode","arch/riscv/src/lib.rs",'"li t0, 0x1800",\n                "csrc mstatus, t0",','"li t0, 0x1800",\n                "csrs mstatus, t0",',"//tests/user:user_qemu_riscv64"),
  ("riscv: ecall not stepped over","arch/riscv/src/lib.rs","    addi t0, t0, 4\n    SX t0, SLOT_MEPC(sp)","    SX t0, SLOT_MEPC(sp)","//tests/user:user_qemu_riscv64"),
