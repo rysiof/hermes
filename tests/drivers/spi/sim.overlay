@@ -1,0 +1,19 @@
+/ {
+    sim_spi0: sim-spi0 {
+        compatible = "hermes,sim-spi";
+        target-size = <0x100000>;
+        target-jedec-id = [ef 40 14];
+        target-sfdp;
+        target-busy-polls = <3>;
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        nor0: flash@0 {
+            compatible = "jedec,spi-nor";
+            reg = <0>;
+            /* Different from the real size, to show it's the chip's SFDP tables that get believed. */
+            size = <0x80000>;
+            spi-max-frequency = <10000000>;
+        };
+    };
+};

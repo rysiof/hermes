@@ -1,0 +1,48 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
+
+# Software on both sides, on every board. It can't say anything about real hardware. This is the only
+# one with pages and a write cycle, as QEMU's models have neither.
+hermes_test(
+    name = "sim",
+    srcs = ["sim.rs"],
+    boards = ALL_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "threads.conf",
+    overlay = "sim.overlay",
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "sim_single",
+    srcs = ["sim.rs"],
+    boards = ALL_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "single.conf",
+    overlay = "sim.overlay",
+    deps = ["//drivers"],
+)
+
+# QEMU's `at24c-eeprom`, in both sizes of address.
+hermes_test(
+    name = "versatile",
+    srcs = ["versatile.rs"],
+    boards = ["qemu_cortex_m3"],
+    compile_data = ["common.rs"],
+    overlay = "shield.overlay",
+    qemu_args = [
+        "-device",
+        "at24c-eeprom,bus=i2c,address=0x50,rom-size=256",
+        "-device",
+        "at24c-eeprom,bus=i2c,address=0x51,rom-size=32768",
+    ],
+)
+
+# QEMU's `smbus-eeprom`, which q35 always has.
+hermes_test(
+    name = "smbus",
+    srcs = ["smbus.rs"],
+    boards = ["qemu_x86_64"],
+    compile_data = ["common.rs"],
+    overlay = "smbus.overlay",
+)

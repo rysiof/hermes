@@ -1,0 +1,20 @@
+&i2c_shield1 {
+    /* 24C02 and 24C256 by their address width and size, on QEMU's model. */
+    eeprom_small: eeprom@50 {
+        compatible = "atmel,at24";
+        reg = <0x50>;
+        size = <256>;
+        pagesize = <8>;
+        address-width = <8>;
+        timeout = <5>;
+    };
+
+    eeprom_big: eeprom@51 {
+        compatible = "atmel,at24";
+        reg = <0x51>;
+        size = <32768>;
+        pagesize = <64>;
+        address-width = <16>;
+        timeout = <5>;
+    };
+};

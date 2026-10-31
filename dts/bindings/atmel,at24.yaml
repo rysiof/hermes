@@ -1,0 +1,25 @@
+description: Atmel AT24 (or compatible) I2C EEPROM
+compatible: "atmel,at24"
+include: base.yaml
+on-bus: i2c
+properties:
+  reg:
+    required: true
+  size:
+    type: int
+    required: true
+    description: In bytes.
+  pagesize:
+    type: int
+    required: true
+    description: EEPROM page size in bytes
+  address-width:
+    type: int
+    required: true
+    description: EEPROM address width in bits
+  timeout:
+    type: int
+    required: true
+    description: EEPROM write cycle timeout in milliseconds
+  read-only:
+    type: boolean

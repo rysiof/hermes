@@ -43,6 +43,103 @@
             interrupts = <1 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
+        /* QEMU models neither the buttons being pressed, nor these LEDs doing anything but remembering. */
+        fpgaio_led: gpio@40028000 {
+            compatible = "arm,mps2-fpgaio-gpio";
+            reg = <0x40028000 0x4>;
+            ngpios = <2>;
+            gpio-controller;
+            #gpio-cells = <1>;
+        };
+
+        fpgaio_button: gpio@40028008 {
+            compatible = "arm,mps2-fpgaio-gpio";
+            reg = <0x40028008 0x4>;
+            ngpios = <2>;
+            input-only;
+            gpio-controller;
+            #gpio-cells = <1>;
+        };
+
+        i2c_touch: i2c@40022000 {
+            compatible = "arm,versatile-i2c";
+            reg = <0x40022000 0x1000>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+        };
+
+        i2c_audio: i2c@40023000 {
+            compatible = "arm,versatile-i2c";
+            reg = <0x40023000 0x1000>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+        };
+
+        i2c_shield0: i2c@40029000 {
+            compatible = "arm,versatile-i2c";
+            reg = <0x40029000 0x1000>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+        };
+
+        i2c_shield1: i2c@4002a000 {
+            compatible = "arm,versatile-i2c";
+            reg = <0x4002a000 0x1000>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+        };
+
+        /* The first two of these share a line behind an OR gate, as do the two shields. */
+        spi_apb: spi@40020000 {
+            compatible = "arm,pl022";
+            reg = <0x40020000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <11 HERMES_IRQ_PRIO_DEFAULT>;
+            clock-frequency = <25000000>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+        };
+
+        spi_lcd: spi@40021000 {
+            compatible = "arm,pl022";
+            reg = <0x40021000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <11 HERMES_IRQ_PRIO_DEFAULT>;
+            clock-frequency = <25000000>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+        };
+
+        spi_adc: spi@40025000 {
+            compatible = "arm,pl022";
+            reg = <0x40025000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <22 HERMES_IRQ_PRIO_DEFAULT>;
+            clock-frequency = <25000000>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+        };
+
+        spi_shield0: spi@40026000 {
+            compatible = "arm,pl022";
+            reg = <0x40026000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <24 HERMES_IRQ_PRIO_DEFAULT>;
+            clock-frequency = <25000000>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+        };
+
+        spi_shield1: spi@40027000 {
+            compatible = "arm,pl022";
+            reg = <0x40027000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <24 HERMES_IRQ_PRIO_DEFAULT>;
+            clock-frequency = <25000000>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+        };
+
         nvic: interrupt-controller@e000e100 {
             compatible = "arm,armv7m-nvic";
             reg = <0xe000e100 0xc00>;

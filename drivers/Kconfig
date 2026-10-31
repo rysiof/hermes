@@ -105,6 +105,76 @@ config POWER_DOMAIN_SIM
 	default y
 	depends on DT_HAS_HERMES_SIM_POWER_DOMAIN_ENABLED
 
+config GPIO
+	bool "GPIO ports"
+	default y
+	help
+	  What the devicetree has of them. Costs little more than a device
+	  record each unless used.
+
+config GPIO_PL061
+	bool "ARM PL061 GPIO"
+	default y
+	depends on GPIO && DT_HAS_ARM_PL061_ENABLED
+
+config GPIO_MPS2_FPGAIO
+	bool "LEDs and buttons of the MPS2 FPGA"
+	default y
+	depends on GPIO && DT_HAS_ARM_MPS2_FPGAIO_GPIO_ENABLED
+
+config GPIO_SIM
+	bool "Simulated GPIO, in software only"
+	default y
+	depends on GPIO && DT_HAS_HERMES_SIM_GPIO_ENABLED
+
+config I2C
+	bool "I2C buses"
+	default y
+
+config I2C_VERSATILE
+	bool "ARM SBCon two-wire interface, by bit-banging"
+	default y
+	depends on I2C && DT_HAS_ARM_VERSATILE_I2C_ENABLED
+
+config I2C_ICH9
+	bool "Intel ICH9 SMBus controller, as far as it can be an I2C bus"
+	default y
+	depends on I2C && PCI_ECAM && DT_HAS_INTEL_PCH_SMBUS_ENABLED
+
+config I2C_SIM
+	bool "Simulated I2C bus with an AT24 on it, in software only"
+	default y
+	depends on I2C && DT_HAS_HERMES_SIM_I2C_ENABLED
+
+config SPI
+	bool "SPI controllers"
+	default y
+
+config SPI_PL022
+	bool "ARM PL022 SPI controller"
+	default y
+	depends on SPI && DT_HAS_ARM_PL022_ENABLED
+
+config SPI_SIM
+	bool "Simulated SPI controller with a NOR chip on it, in software only"
+	default y
+	depends on SPI && DT_HAS_HERMES_SIM_SPI_ENABLED
+
+config SPI_NOR
+	bool "SPI NOR flash chips"
+	default y
+	depends on SPI && DT_HAS_JEDEC_SPI_NOR_ENABLED
+
+config EEPROM
+	bool "EEPROMs"
+	default y
+	depends on I2C
+
+config EEPROM_AT24
+	bool "AT24 EEPROMs, on any I2C bus"
+	default y
+	depends on EEPROM && DT_HAS_ATMEL_AT24_ENABLED
+
 config MMU_TABLE_POOL
 	int "Page tables available, each one page"
 	default 128

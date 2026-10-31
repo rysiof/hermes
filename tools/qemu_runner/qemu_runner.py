@@ -10,6 +10,7 @@ import dataclasses
 import difflib
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,12 @@ SUCCESS_STATUS = {
 BEGIN_RE = re.compile(r"HERMES-TEST-BEGIN suite=(\S+) cases=(\d+)")
 CASE_RE = re.compile(r"HERMES-CASE name=(\S+) result=(PASS|FAIL|SKIP)(?: (.*))?")
 END_RE = re.compile(r"HERMES-TEST-END passed=(\d+) failed=(\d+) skipped=(\d+)")
+
+
+# An image asking for something from outside itself, as there's no other way to get it: the address
+# to write to when that's been done, which of QEMU's interfaces to ask, and what to ask.
+BENCH_RE = re.compile(r"HERMES-BENCH (0x[0-9a-f]+) (qtest|monitor) (.*)")
+QOM_TYPE_RE = re.compile(r"\{type:([^}]+)\}")
 
 
 @dataclasses.dataclass
@@ -110,11 +117,123 @@ def check_resets(expected, log_path):
     return []
 
 
-def run_image(cmd, timeout, env=None):
+def qom_path_of_type(tree, wanted):
+    """The path of the first object of a type, in what `info qom-tree` prints. QOM's numbering of
+    unnamed devices changes with QEMU's version, and tests shouldn't have to."""
+    stack = []
+    for line in tree.splitlines():
+        found = re.match(r"(\s*)/(\S*) \((\S+)\)", line)
+        if not found:
+            continue
+        depth = len(found[1]) // 2
+        stack[depth:] = [found[2]]
+        if found[3] == wanted:
+            return "/" + "/".join(part for part in stack if part)
+    return None
+
+
+class Bench:
+    """What an image can't do to itself: moving a line that's outside the machine, or a button.
+
+    QEMU has two ways in. Its qtest protocol sets any GPIO input, and keeps working alongside TCG, and
+    its monitor does what a person at its console could. An image asks by printing a line, then waits
+    for the address it gave to change, which this writes through qtest when it's all done.
+    """
+
+    def __init__(self):
+        self.qtest, self.qtest_theirs = socket.socketpair()
+        self.monitor, self.monitor_theirs = socket.socketpair()
+        self.qtest_file = self.qtest.makefile("rw")
+        self.acks = 0
+        self.problems = []
+        self.qom_tree = None
+
+    def qemu_args(self):
+        qtest = self.qtest_theirs.fileno()
+        monitor = self.monitor_theirs.fileno()
+        return [
+            # Asking for qtest otherwise means qtest's accelerator, with no CPU running.
+            "-accel",
+            "tcg",
+            "-chardev",
+            f"socket,id=bench-qtest,fd={qtest}",
+            "-qtest",
+            "chardev:bench-qtest",
+            "-qtest-log",
+            "none",
+            "-chardev",
+            f"socket,id=bench-monitor,fd={monitor}",
+            "-mon",
+            "chardev=bench-monitor,mode=readline",
+        ]
+
+    def fds(self):
+        return [self.qtest_theirs.fileno(), self.monitor_theirs.fileno()]
+
+    def started(self):
+        self.qtest_theirs.close()
+        self.monitor_theirs.close()
+        self.read_monitor()
+
+    def read_monitor(self):
+        text = b""
+        self.monitor.settimeout(10)
+        while not text.endswith(b"(qemu) "):
+            chunk = self.monitor.recv(65536)
+            if not chunk:
+                break
+            text += chunk
+        return text.decode("utf-8", "replace")
+
+    def ask_monitor(self, command):
+        self.monitor.sendall(command.encode() + b"\n")
+        return self.read_monitor()
+
+    def ask_qtest(self, command):
+        command = QOM_TYPE_RE.sub(lambda found: self.resolve(found[1]), command)
+        self.qtest_file.write(command + "\n")
+        self.qtest_file.flush()
+        answer = self.qtest_file.readline().strip()
+        if not answer.startswith("OK"):
+            raise RuntimeError(f"qtest said {answer!r} to {command!r}")
+        return answer
+
+    def resolve(self, qom_type):
+        if self.qom_tree is None:
+            self.qom_tree = self.ask_monitor("info qom-tree")
+        path = qom_path_of_type(self.qom_tree, qom_type)
+        if path is None:
+            raise RuntimeError(f"nothing of type {qom_type} in the machine")
+        return path
+
+    def handle(self, line):
+        request = BENCH_RE.search(line)
+        if not request:
+            return
+        ack, interface, command = request[1], request[2], request[3].strip()
+        try:
+            if interface == "qtest":
+                self.ask_qtest(command)
+            else:
+                self.ask_monitor(command)
+            self.acks += 1
+            self.ask_qtest(f"writel {ack} {self.acks:#x}")
+        except (OSError, RuntimeError) as error:
+            self.problems.append(f"the bench couldn't do {command!r}: {error}")
+
+
+def run_image(cmd, timeout, env=None, bench=None):
     process = subprocess.Popen(
-        cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        env=env,
+        pass_fds=bench.fds() if bench else (),
     )
     chunks = []
+    if bench:
+        bench.started()
 
     def pump():
         for raw in process.stdout:
@@ -122,6 +241,8 @@ def run_image(cmd, timeout, env=None):
             chunks.append(line)
             sys.stdout.write(line)
             sys.stdout.flush()
+            if bench:
+                bench.handle(line)
 
     reader = threading.Thread(target=pump, daemon=True)
     reader.start()
@@ -275,6 +396,11 @@ def main():
         type=int,
         help="Let the machine reset, and check that QEMU's own log shows this many CPU resets.",
     )
+    parser.add_argument(
+        "--bench",
+        action="store_true",
+        help="Do what the image asks with HERMES-BENCH lines, through QEMU's qtest and monitor.",
+    )
     parser.add_argument("--disk-arg", action="append", default=[], help="QEMU's arguments for the disk.")
     parser.add_argument("--disk-size")
     parser.add_argument("--disk-mkfs", help="Format the disk with mkfs.fat first, with this FAT size.")
@@ -289,7 +415,12 @@ def main():
         args.qemu_arg += disk_args
 
     reset_log = None
+    bench = None
     if args.qemu:
+        monitor_args = ["-monitor", "none"]
+        if args.bench:
+            bench = Bench()
+            monitor_args = bench.qemu_args()
         if args.expect_cpu_resets is None:
             reset_args = ["-no-reboot"]
         else:
@@ -298,8 +429,7 @@ def main():
         cmd = [
             args.qemu,
             "-nographic",
-            "-monitor",
-            "none",
+            *monitor_args,
             "-serial",
             "stdio",
             *reset_args,
@@ -310,11 +440,13 @@ def main():
     else:
         cmd = [args.image]
     started = time.monotonic()
-    status, output, timed_out = run_image(cmd, args.timeout)
+    status, output, timed_out = run_image(cmd, args.timeout, bench=bench)
     elapsed = time.monotonic() - started
 
     result = parse(output)
     problems = verdict(result, status, SUCCESS_STATUS[args.exit_kind], timed_out)
+    if bench:
+        problems += bench.problems
     log_problems = check_logs(args, output)
 
     if not problems and reset_log:

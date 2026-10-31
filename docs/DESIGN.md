@@ -774,7 +774,7 @@ code, treating what it reads as untrusted, with one lock over all volumes in the
 | `subsys/sd/sd.c` | `kcore::storage::sdmmc`, standard and high capacity, one block per command | QEMU's `sd-card`, 64 MiB and 4 GiB, plus a model |
 | `subsys/sd/mmc.c` | The same module, eMMC identification and extended CSD | **A model only.** QEMU refuses `-device emmc`. |
 | `drivers/flash/flash_intel_pflash_cfi01.c` | `drivers/src/storage/cfi_flash.rs`, a word at a time | QEMU's `cfi.pflash01`, on three boards |
-| `drivers/flash/spi_nor.c`, `jesd216.c` | `kcore::storage::spi_nor`, with SFDP for the size | **A model only.** No board here has an SPI controller driver or a usable chip. |
+| `drivers/flash/spi_nor.c`, `jesd216.c` | `kcore::storage::spi_nor`, with SFDP for the size | QEMU's chips through its PL022, on one board, with the chip select by test bench, and a simulation on the rest: see §7.14 |
 | `drivers/flash/flash_simulator.c` | `kcore::storage::sim::SimFlash`, enforcing flash's rules | Every board |
 | `drivers/disk/ramdisk.c`, `flashdisk.c` | `RamDisk`, and `FlashDisk` with an LRU of erase blocks | Every board, and QEMU's flash |
 | `subsys/fs/fat_fs.c` | `kcore::fs::fat`, 8.3 names only | A model, corruption, and the host's `mkfs.fat`, `fsck.fat` and `mtools` |
@@ -1197,6 +1197,118 @@ says, so a retention bug goes round for ever or reaches the wrong stage. It also
 new. On `native_sim`, a reset is the process replacing itself, with retained RAM in a shared `memfd` inherited by
 number, so that the simulator's memory really is lost and a fresh process really is cold. Only the test's own stages
 witness that. `hermes_test(power_off = True)` expects the machine to turn itself off, reported only on the way there.
+
+### 7.14 GPIO and buses
+
+Zephyr's device classes for what these six machines can really do: `GpioPort`, `I2cBus`, `SpiController` and
+`Eeprom`, each the same to use on any driver of its class, found through the device model by label or path.
+
+```rust
+let port = hermes::gpio::get("gpio0").unwrap();
+port.configure(3, PinConfig::input())?;
+port.add_callback(1 << 3, on_edge, 0)?;
+port.interrupt_configure(3, PinInterrupt::EdgeBoth)?;
+
+let bus = hermes::i2c::get("i2c_shield1").unwrap();
+bus.write_read(0x48, &[0], &mut temperature)?;
+
+let chip = hermes::eeprom::get("eeprom0").unwrap();
+chip.write(0, b"split at pages, and back when it's finished")?;
+
+let spi = hermes::spi::get("spi_apb").unwrap();
+spi.transceive(&SpiConfig::new(1_000_000), Some(&MY_CS), &out, &mut back)?;
+let mut nor = hermes::spi::nor("nor0", Some(&MY_CS))?;    // a kcore::storage::Flash
+```
+
+**Where things are.** Traits and all the logic are in `kcore`, against a `Regs` trait or `I2cLines`, so that they
+run on the host against models written from datasheets. A driver in `drivers/src/<class>/` is only a way into
+registers, with what's needed to share it, and a re-export of its class. The traits can't be in `drivers`, as they
+were asked to be, because `kcore`'s protocols, like AT24 paging, are generic over them. `SpiBus` stays in
+`kcore::storage::spi_nor`, as one peripheral's view: a transaction, with the chip already chosen. `SpiController` is
+the class, and `SpiDevice` makes a `SpiBus` from a controller, a configuration and a chip select, as a Zephyr
+`spi_dt_spec` does. There's a Kconfig option per class, on by default, and a `DT_HAS_*`-driven one per driver.
+
+| Class | Zephyr has | Hermes has | Compatible | Ran on, against |
+|---|---|---|---|---|
+| GPIO | Nothing for this | `gpio/pl061.rs` | `arm,pl061`, Linux's | `qemu_arm64`, QEMU's PL061 and its `gpio-key`, by qtest and the monitor |
+| GPIO | `gpio_mmio32` | `gpio/mps2_fpgaio.rs` | `arm,mps2-fpgaio-gpio` | `qemu_cortex_m3`, QEMU's `mps2-fpgaio` |
+| GPIO | `gpio_emul` | `gpio/sim.rs` | `hermes,sim-gpio` | All six: **a simulation** |
+| I2C | `i2c_sbcon`, `i2c_bitbang` | `i2c/versatile.rs` | `arm,versatile-i2c` | `qemu_cortex_m3`, QEMU's SBCon with `at24c-eeprom` and `tmp105` |
+| I2C | `intel,pch-smbus`, as an SMBus class | `i2c/ich9.rs` | `intel,pch-smbus` | `qemu_x86_64`, QEMU's `ICH9-SMB` and `smbus-eeprom` |
+| I2C | `i2c_emul` | `i2c/sim.rs` | `hermes,sim-i2c` | All six: **a simulation** |
+| SPI | `spi_pl022` | `spi/pl022.rs` | `arm,pl022` | `qemu_cortex_m3`, QEMU's PL022 alone by loopback, and with its SPI NOR chips |
+| SPI | `spi_emul` | `spi/sim.rs` | `hermes,sim-spi` | All six: **a simulation** |
+| SPI NOR | `spi_nor` | `kcore::storage::spi_nor`, `spi/nor.rs` | `jedec,spi-nor` | `qemu_cortex_m3`, QEMU's `w25q80bl`, `n25q128a13`, `w25q256`; all six by simulation |
+| EEPROM | `eeprom_at2x` | `kcore::eeprom`, `eeprom/at24.rs` | `atmel,at24` | `qemu_cortex_m3`, `at24c-eeprom`; `qemu_x86_64`, `smbus-eeprom`; all six by simulation |
+
+**Simulations are simulations.** `hermes,sim-*` run on every board, and are how `kcore::storage::spi_nor` runs under
+a kernel everywhere, FAT on top included. They keep to rules: `SimNor` has write enable, cleared bits only, wrapping pages and
+busy polls, and the simulated I2C bus really moves its wires through the bit-banging, with a state machine on the far end that
+counts protocol violations. But the same hand wrote both sides, so they show only that the two agree. They also have what
+QEMU's models lack, so they're what checks AT24 paging and write cycles: **QEMU's `at24c-eeprom` and `smbus-eeprom` have
+neither pages nor a write cycle**, and a run over a page there just works, so only a hand-written model has ever
+seen that go wrong. The same goes for a NOR chip's page wrap, and for its write enable, which QEMU's chips refuse to do without,
+but never clear after a program or an erase, as real ones do, so that leaving one out goes unnoticed there as long as any
+other operation has set it.
+
+**What's between a guest and the outside.** An image can't move a line outside its machine. Without help, its PL061
+inputs and buttons never change, and QEMU's PL022 has no way to move a chip select: `-device` chips stay selected from reset,
+so only one command ever works, and `mps2-fpgaio`'s `MISC` register only remembers what's put in it. But QEMU's qtest protocol
+can run alongside TCG, given `-accel tcg`, and `set_irq_in` sets any named GPIO input.
+
+```rust
+hermes::test::bench("qtest", format_args!("set_irq_in {{type:pl061}} unnamed-gpio-in 4 1"));
+hermes::test::bench("monitor", format_args!("system_powerdown"));
+```
+
+With `hermes_test(bench = True)` the runner opens QEMU's qtest and monitor over socket pairs, and does what the image asks by a
+`HERMES-BENCH` line, then writes to an address the image gave it, which the image spins on. So `tests/drivers/gpio/pl061.rs` gets
+real edges and levels on QEMU's model, and the power button that the machine itself wired to pin 3 gets pressed as a
+person would, and `tests/drivers/spi/nor_pl022.rs` gets chip selects, a serial line's round trip each. That's enough to run all of
+`kcore::storage::spi_nor` against QEMU's chip models. The chip select there is the bench's and not a line from the guest, and
+stands for a GPIO, which `GpioChipSelect` is for. Nothing else is imitated: the PL022's FIFOs and the chip's commands are QEMU's.
+
+**Interrupts.**
+
+| What | How it fires | Where |
+|---|---|---|
+| PL061 edges | From outside, by the bench | QEMU's model, GIC line 39 |
+| PL061 level | The bench, or an input left at the level, with no outside help | QEMU's model |
+| PL061 power button | `system_powerdown`, by the monitor | QEMU's own wiring to pin 3; it's only there with no firmware |
+| PL061 on a shared line | A second client, made up by the test. Nothing else is on that line | QEMU's model |
+| PL022 on a shared line | By the image, on TX FIFO half-empty. Two PL022s per line, behind QEMU's OR gate | QEMU's model, on lines 11 and 24 |
+| Simulated pins | Callbacks run in the caller, not in an interrupt | A simulation |
+
+No transaction here waits for an interrupt. They're polled, including the PL022's, whose interrupt only offers to tell someone once
+there's room. Pin callbacks run in the handler, and a level interrupt keeps coming until the callback deals with it, or the
+storm guard masks the line. `configure` turns a pin's interrupt off, as what it was asked for may no longer mean the same.
+
+**Sharing.** A transaction takes too long to mask interrupts for, and drivers are below the kernel's mutexes. So `BusLock` is an
+atomic flag, and waiting means `hermes_bus_wait` in the kernel sleeping for a millisecond at a time. A handler, or anything with no
+threads, can't wait, so it gets `Busy` right away. That's simple, and lends no priority: a high-priority thread waits by polling
+with no inheritance, unlike a `Mutex`, and no turns: a thread going straight on to its next transfer usually beats one that's asleep. An AT24 request is many transfers, so it has its own lock for the whole request. GPIO's
+registers are quick enough for `IrqCell` to mask interrupts around them. `pm` callbacks never wait: a busy PL022 refuses to suspend.
+
+**What SMBus isn't.** An ICH9 does fixed-form transactions, not messages: quick, byte, byte data, and two block forms. So `I2cBus` over
+it can do any write of up to 33 bytes, a read, or a read after one command byte, and refuses everything else with `Unsupported`. A
+target with two-byte addresses is out. It can't tell which byte went unacknowledged, so all of that comes back as `AddressNack`.
+
+**Bus-level devices in the tree.** `tools/dts` now gives every node a `PARENT`. An AT24's `init` finds its bus through that, as a parent
+always comes first in the ordinals, so one `atmel,at24` binding works over any controller. Boards hold controllers, and an overlay
+holds what's on them, as the machine's `-device` arguments do for QEMU. `hermes_test(qemu_args = [...])` adds those for one test.
+
+**Boards that can't.** `qemu_riscv32`, `qemu_riscv64` and `native_sim` run simulations only: QEMU's RISC-V `virt` has no GPIO, I2C or
+SPI to attach anything to. `qemu_arm64` has no I2C or SPI, nor `qemu_x86_64` GPIO, SPI or a user-attachable I2C target, as
+`at24c-eeprom` isn't built into `qemu-system-x86_64`.
+
+**Found by QEMU's models that a datasheet model missed.** The PL061 ignores data written to a pin that isn't an output yet, so setting
+the level first, the way to avoid a glitch, left an output at its old level. Linux writes it twice, and now so does this. `-device`
+SSI peripherals on QEMU 10 also need `cs=N`, or the second one is refused.
+
+**Found by a mutation test surviving.** `BusLock::try_lock` used `then_some(guard)`, which makes the guard even when the
+attempt failed, and dropping that released the lock for whoever had it. Every test of threads on a bus passed regardless, as the
+holder only slept for as long as a waiter did. A test of two AT24 writers, strengthened because removing a different lock went
+unnoticed, is what showed it. Those tests now hold the bus for longer than a waiter sleeps.
 
 ## 8. Physical boards
 

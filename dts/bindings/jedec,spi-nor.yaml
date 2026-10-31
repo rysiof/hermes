@@ -1,0 +1,14 @@
+description: SPI NOR flash speaking JEDEC's commands
+compatible: "jedec,spi-nor"
+include: base.yaml
+on-bus: spi
+properties:
+  reg:
+    required: true
+  size:
+    type: int
+    required: true
+    description: In bits, as Zephyr has it. Used if the chip has no SFDP tables to say.
+  spi-max-frequency:
+    type: int
+    required: true

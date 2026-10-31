@@ -87,6 +87,9 @@ def _node_module(node, by_path):
     # The ordinal rather than the module, so that every node has the same item to name.
     parent = "None" if domain is None else f"Some({by_path[domain]['ordinal']})"
     lines.append(f"        pub const POWER_DOMAIN: Option<u32> = {parent};")
+    # What's on a bus finds the controller it's on through this.
+    if node.get("parent"):
+        lines.append(f"        pub use super::{node_ident(node['parent'])} as PARENT;")
     for i, reg in enumerate(node["regs"]):
         suffix = "" if i == 0 else f"_{i}"
         lines.append(f"        pub const REG_ADDR{suffix}: usize = {reg['addr']:#x};")

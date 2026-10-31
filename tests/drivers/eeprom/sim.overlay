@@ -1,0 +1,32 @@
+/ {
+    sim_i2c0: sim-i2c0 {
+        compatible = "hermes,sim-i2c";
+        target-address = <0x50>;
+        target-size = <2048>;
+        target-page-size = <16>;
+        target-address-width = <8>;
+        target-write-polls = <3>;
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        /* Bigger than the one address byte can reach, so this takes some of it in its bus address. */
+        eeprom0: eeprom@50 {
+            compatible = "atmel,at24";
+            reg = <0x50>;
+            size = <2048>;
+            pagesize = <16>;
+            address-width = <8>;
+            timeout = <5>;
+        };
+
+        eeprom_ro: eeprom@54 {
+            compatible = "atmel,at24";
+            reg = <0x54>;
+            size = <256>;
+            pagesize = <16>;
+            address-width = <8>;
+            timeout = <5>;
+            read-only;
+        };
+    };
+};

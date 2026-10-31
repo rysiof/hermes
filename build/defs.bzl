@@ -69,7 +69,7 @@ def _hermes_qemu_test_impl(ctx):
     board = BOARDS[ctx.attr.board]
     runner = ctx.attr._runner[DefaultInfo]
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
-    qemu_args = " ".join(["--qemu-arg=" + a for a in board.get("qemu_args", [])])
+    qemu_args = " ".join(["--qemu-arg=" + a for a in board.get("qemu_args", []) + ctx.attr.qemu_args])
     disk_flags = ""
     if ctx.attr.disk:
         disk_flags = " ".join(
@@ -105,7 +105,7 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" \\
                     ("expect-cpu-resets", str(CPU_RESETS_AT_START + ctx.attr.expect_resets * board.get("cpu_resets_per_reset", CPU_RESETS_PER_RESET)) if ctx.attr.expect_resets else ""),
                 )
                 if value
-            ]),
+            ] + (["--bench"] if ctx.attr.bench else [])),
         ),
     )
     expected = [f for f in (ctx.file.log_expect, ctx.file.telemetry_expect) if f]
@@ -134,6 +134,8 @@ _hermes_qemu_test = rule(
         "disk_put": attr.string_list(),
         "disk_expect": attr.string_list(),
         "disk_fsck": attr.bool(),
+        "qemu_args": attr.string_list(),
+        "bench": attr.bool(),
         "_runner": attr.label(
             default = "//tools/qemu_runner",
             cfg = "target",
@@ -179,7 +181,7 @@ def _embedded_modules(name, modules):
         env["HERMES_MODULE_{}".format(i)] = "$(execpath {})".format(module)
     return env, [table] + modules
 
-def _binary(name, srcs, deps, modules = []):
+def _binary(name, srcs, deps, modules = [], compile_data = []):
     env, data = _embedded_modules(name, modules)
     hermes_rust_binary(
         name = name,
@@ -188,7 +190,7 @@ def _binary(name, srcs, deps, modules = []):
         linker_script = _LINKER_SCRIPT,
         rustc_flags = _RUSTC_FLAGS,
         rustc_env = env,
-        compile_data = data,
+        compile_data = data + compile_data,
         tags = ["manual"],
         deps = ["//arch", "//arch/api", "//kernel", "//kernel/abi", "//kernel/kcore", "//kernel/user"] + deps,
     )
@@ -240,7 +242,7 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = []):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
@@ -263,8 +265,15 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
 
     `power_off` expects the run to end by the machine turning itself off, rather than by the board's
     usual way of ending a test.
+
+    `compile_data` is what `include!` needs alongside `srcs`.
+
+    `qemu_args` adds to QEMU's command line, for what a test needs on the machine with it.
+
+    `bench` lets the image ask for what it can't do by itself, such as moving a line outside the
+    machine, with `hermes::test::bench`. See `Bench` in `tools/qemu_runner`.
     """
-    _binary(name + "_bin", srcs, deps, modules)
+    _binary(name + "_bin", srcs, deps, modules, compile_data)
     labels = _config_inputs(name, conf, overlay)
     tests = []
     for board in boards:
@@ -289,6 +298,8 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             disk_put = disk_put,
             disk_expect = disk_expect,
             disk_fsck = disk_fsck,
+            qemu_args = qemu_args,
+            bench = bench,
             size = size,
             tags = tags + ["qemu"],
         )

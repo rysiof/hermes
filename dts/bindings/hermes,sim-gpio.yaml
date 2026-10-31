@@ -1,0 +1,15 @@
+description: A GPIO port in software only, whose inputs are driven by tests
+compatible: "hermes,sim-gpio"
+include: base.yaml
+properties:
+  ngpios:
+    type: int
+    default: 8
+  gpio-controller:
+    type: boolean
+  "#gpio-cells":
+    type: int
+    const: 2
+gpio-cells:
+  - pin
+  - flags

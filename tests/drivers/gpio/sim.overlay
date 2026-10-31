@@ -1,0 +1,8 @@
+/ {
+    sim_gpio0: sim-gpio0 {
+        compatible = "hermes,sim-gpio";
+        ngpios = <8>;
+        gpio-controller;
+        #gpio-cells = <2>;
+    };
+};

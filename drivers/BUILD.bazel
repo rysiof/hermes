@@ -13,6 +13,7 @@ hermes_rust_library(
     visibility = ["//visibility:public"],
     deps = [
         "//arch",
+        "//arch/api",
         "//kernel/kcore",
     ],
 )

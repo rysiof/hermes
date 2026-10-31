@@ -37,6 +37,19 @@
         bar-address = <0xc0000000>;
     };
 
+    /* At 00:1f.3 on q35, whose machine puts eight 256-byte EEPROMs on it, from 0x50. */
+    smbus0: smbus {
+        compatible = "intel,pch-smbus";
+        vendor-id = <0x8086>;
+        device-id = <0x2930>;
+        slot = <31>;
+        function = <3>;
+        /* Not where SeaBIOS leaves it, 0xb100, as firmware's assignments can't be counted on. */
+        io-base = <0xb200>;
+        #address-cells = <1>;
+        #size-cells = <0>;
+    };
+
     soc {
         compatible = "simple-bus";
         #address-cells = <1>;

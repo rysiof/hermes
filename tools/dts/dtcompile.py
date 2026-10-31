@@ -67,6 +67,7 @@ def _node(node):
             props[name] = {"type": prop.type, "value": value}
     return {
         "path": node.path,
+        "parent": node.parent.path if node.parent else None,
         "compatible": list(node.compats),
         "matching_compat": node.matching_compat,
         "okay": node.status == "okay",

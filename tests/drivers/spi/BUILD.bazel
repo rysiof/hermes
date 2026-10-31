@@ -1,0 +1,52 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
+
+# Software on both sides, on every board. It can't say anything about real hardware, but it's the only
+# one that gets `kcore::storage::spi_nor` onto every board.
+hermes_test(
+    name = "sim",
+    srcs = ["sim.rs"],
+    boards = ALL_BOARDS,
+    conf = "sim.conf",
+    overlay = "sim.overlay",
+    timeout_secs = 60,
+    sim_seeds = 10,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "sim_single",
+    srcs = ["sim.rs"],
+    boards = ALL_BOARDS,
+    conf = "single.conf",
+    overlay = "sim.overlay",
+    timeout_secs = 60,
+    sim_seeds = 10,
+    deps = ["//drivers"],
+)
+
+# QEMU's PL022, all five of the machine's, in its own loopback mode. Only MPS2 has them.
+hermes_test(
+    name = "pl022",
+    srcs = ["pl022.rs"],
+    boards = ["qemu_cortex_m3"],
+    deps = ["//drivers"],
+)
+
+# The same with QEMU's models of real chips on it, and the bench working their chip selects.
+hermes_test(
+    name = "nor_pl022",
+    srcs = ["nor_pl022.rs"],
+    boards = ["qemu_cortex_m3"],
+    bench = True,
+    overlay = "nor.overlay",
+    qemu_args = [
+        "-device",
+        "w25q80bl,id=nor_sfdp,bus=ssi,cs=0",
+        "-device",
+        "n25q128a13,id=nor_plain,bus=ssi,cs=1",
+        "-device",
+        "w25q256,id=nor_big,bus=ssi,cs=2",
+    ],
+    timeout_secs = 120,
+)

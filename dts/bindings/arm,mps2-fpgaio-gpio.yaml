@@ -1,0 +1,19 @@
+description: GPIO on the ARM MPS2 FPGA, which is one register of LEDs, or of buttons
+compatible: "arm,mps2-fpgaio-gpio"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  ngpios:
+    type: int
+    required: true
+  input-only:
+    type: boolean
+    description: A register of buttons, which can only be read. Zephyr's binding doesn't have this.
+  gpio-controller:
+    type: boolean
+  "#gpio-cells":
+    type: int
+    const: 1
+gpio-cells:
+  - pin

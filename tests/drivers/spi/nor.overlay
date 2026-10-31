@@ -1,0 +1,25 @@
+&spi_shield1 {
+    /* With SFDP tables, so the size in here is wrong on purpose. */
+    nor_sfdp: flash@0 {
+        compatible = "jedec,spi-nor";
+        reg = <0>;
+        size = <0x10000>;
+        spi-max-frequency = <10000000>;
+    };
+
+    /* With no tables at all, so this is believed. QEMU's name for it is n25q128a13. */
+    nor_plain: flash@1 {
+        compatible = "jedec,spi-nor";
+        reg = <1>;
+        size = <0x8000000>;
+        spi-max-frequency = <10000000>;
+    };
+
+    /* Too big for three bytes of address. */
+    nor_big: flash@2 {
+        compatible = "jedec,spi-nor";
+        reg = <2>;
+        size = <0x10000000>;
+        spi-max-frequency = <10000000>;
+    };
+};
