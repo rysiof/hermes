@@ -181,7 +181,7 @@ class SessionTest(unittest.TestCase):
     def test_noise_from_booting_doesnt_count_as_a_reply(self):
         session, sent = self.play("<_ prompt> \n> go\n< done\n", b"firmware says hello\nprompt> ")
         self.assertEqual(sent, [b"go\r"])
-        session.feed(b"done\n")
+        session.feed(b"\r\x1b[Kdone\n")
         self.assertEqual(session.verdict(), [])
 
     def test_the_harness_lines_are_nobodys_business(self):

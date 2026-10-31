@@ -318,6 +318,9 @@ def run_image(cmd, timeout, env=None, session_steps=None, echo=True):
         session = Session(session_steps, write)
 
     def pump():
+        # All of the session happens on this thread, starting with anything it can send straight away.
+        if session:
+            session.feed(b"")
         fd = process.stdout.fileno()
         while raw := os.read(fd, 65536):
             chunks.append(raw)
@@ -331,9 +334,6 @@ def run_image(cmd, timeout, env=None, session_steps=None, echo=True):
     reader = threading.Thread(target=pump, daemon=True)
     reader.start()
     timed_out = False
-    if session:
-        # Nothing comes out of an image with nothing to say, so it might need a first push.
-        session.feed(b"")
     try:
         process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
