@@ -59,6 +59,10 @@ hermes::ktest! {
         no_leak(|| assert_eq!(run_to_end("layout"), ThreadEnd::Exited(0)));
     }
 
+    fn futexes_and_the_fast_mutex_work_in_a_modules_own_memory() {
+        no_leak(|| assert_eq!(run_to_end("uses_futex"), ThreadEnd::Exited(0)));
+    }
+
     fn a_module_panic_ends_only_the_module() {
         no_leak(|| assert_eq!(run_to_end("guest_panics"), ThreadEnd::Exited(user::EXIT_PANIC)));
     }

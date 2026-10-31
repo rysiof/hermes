@@ -5,15 +5,44 @@
 #![no_std]
 #![no_main]
 
-use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering::SeqCst};
 use hermes::irq;
-use hermes::sync::{Event, Futex, FutexError, MemSlab, MsgQueue, Pipe, Queue, SpinLock, Stack, WaitError};
+use hermes::sync::{Event, Futex, FutexError, MemSlab, MsgQueue, Pipe, Queue, Semaphore, SpinLock, Stack, WaitError};
 use hermes::time::{Timeout, millis_to_ticks, now};
+use hermes::workq::{DelayableWork, run_pending};
 
-fn with_handler(handler: fn(), body: impl FnOnce()) {
-    irq::connect(irq::SOFT_LINE, 1, handler).unwrap();
-    body();
-    irq::disconnect(irq::SOFT_LINE);
+static HANDLER: AtomicUsize = AtomicUsize::new(0);
+// Not all these boards have a 64-bit atomic, and a test image doesn't run for long enough to care.
+static DUE: AtomicU32 = AtomicU32::new(0);
+
+fn nothing() {}
+
+static WAKE_UP: DelayableWork = DelayableWork::new(nothing);
+
+fn run_handler_when_due() {
+    if now() as u32 >= DUE.load(SeqCst) && HANDLER.load(SeqCst) != 0 {
+        // SAFETY: `while_waiting` put a `fn()` there.
+        let handler: fn() = unsafe { core::mem::transmute(HANDLER.swap(0, SeqCst)) };
+        handler();
+    }
+}
+
+/// Runs `handler` in an interrupt that comes while `wait` is waiting. A soft interrupt raised
+/// first would be over before the wait began, so that the wait would find what it wants on its
+/// first look, and prove nothing. It takes a timer for one to arrive during it, and a timeout on
+/// the wait would replace the alarm, so waits here are `Forever`: a wait that's never ended
+/// hangs, and the runner calls that a failure.
+fn while_waiting(handler: fn(), wait: impl FnOnce()) {
+    let start = now();
+    DUE.store((start + millis_to_ticks(2)) as u32, SeqCst);
+    HANDLER.store(handler as usize, SeqCst);
+    irq::set_test_hook(Some(run_handler_when_due));
+    WAKE_UP.schedule(2);
+    wait();
+    irq::set_test_hook(None);
+    assert!(now() - start >= millis_to_ticks(2), "it didn't wait");
+    assert_eq!(HANDLER.load(SeqCst), 0, "it ended before the interrupt came");
+    run_pending();
 }
 
 static SPIN: SpinLock<u32> = SpinLock::new(0);
@@ -22,6 +51,12 @@ static SPIN_ISR_RAN: AtomicU32 = AtomicU32::new(0);
 fn spin_isr() {
     *SPIN.lock() += 1;
     SPIN_ISR_RAN.fetch_add(1, SeqCst);
+}
+
+static SEMAPHORE: Semaphore = Semaphore::new(0, 1);
+
+fn gives_semaphore() {
+    SEMAPHORE.give();
 }
 
 static EVENT: Event = Event::new();
@@ -89,7 +124,8 @@ hermes::ktest! {
     }
 
     fn a_spinlock_keeps_its_interrupt_handler_out() {
-        with_handler(spin_isr, || {
+        irq::connect(irq::SOFT_LINE, 1, spin_isr).unwrap();
+        {
             let before = SPIN_ISR_RAN.load(SeqCst);
             {
                 let mut value = SPIN.lock();
@@ -105,14 +141,20 @@ hermes::ktest! {
                 assert!(now() < deadline);
             }
             assert_eq!(*SPIN.lock(), 11);
+        }
+        irq::disconnect(irq::SOFT_LINE);
+    }
+
+    fn a_semaphore_waits_for_an_interrupt_handler_to_give() {
+        while_waiting(gives_semaphore, || {
+            assert_eq!(SEMAPHORE.take(Timeout::Forever), Ok(()));
         });
     }
 
     fn an_event_waits_for_an_interrupt_handler_to_post() {
         EVENT.clear(u32::MAX);
-        with_handler(posts_event, || {
-            irq::raise_soft();
-            assert_eq!(EVENT.wait_all(0b101, Timeout::from_millis(5000)), Ok(0b101));
+        while_waiting(posts_event, || {
+            assert_eq!(EVENT.wait_all(0b101, Timeout::Forever), Ok(0b101));
         });
         assert_eq!(EVENT.take_any(0b001, Timeout::NoWait), Ok(0b001));
         assert_eq!(EVENT.bits(), 0b100);
@@ -122,9 +164,8 @@ hermes::ktest! {
     }
 
     fn a_futex_waits_for_an_interrupt_handler_to_wake_it() {
-        with_handler(wakes_futex, || {
-            irq::raise_soft();
-            assert_eq!(FUTEX.wait(0, Timeout::from_millis(5000)), Ok(()));
+        while_waiting(wakes_futex, || {
+            assert_eq!(FUTEX.wait(0, Timeout::Forever), Ok(()));
         });
         FUTEX.word().store(1, SeqCst);
         assert_eq!(FUTEX.wait(0, Timeout::NoWait), Err(FutexError::ValueChanged));
@@ -135,18 +176,16 @@ hermes::ktest! {
     }
 
     fn a_message_queue_waits_for_an_interrupt_handler() {
-        with_handler(puts_message, || {
-            irq::raise_soft();
-            assert_eq!(QUEUE.get(Timeout::from_millis(5000)), Ok(55));
+        while_waiting(puts_message, || {
+            assert_eq!(QUEUE.get(Timeout::Forever), Ok(55));
         });
         QUEUE.put(1, Timeout::NoWait).unwrap();
         QUEUE.put(2, Timeout::NoWait).unwrap();
         assert_eq!(QUEUE.put(3, Timeout::NoWait), Err(WaitError::WouldBlock));
         assert_timed_out(|timeout| QUEUE.put(3, timeout));
         // A full queue, and an interrupt handler making room.
-        with_handler(gets_message, || {
-            irq::raise_soft();
-            assert_eq!(QUEUE.put(3, Timeout::from_millis(5000)), Ok(()));
+        while_waiting(gets_message, || {
+            assert_eq!(QUEUE.put(3, Timeout::Forever), Ok(()));
         });
         assert_eq!(QUEUE.get(Timeout::NoWait), Ok(2));
         assert_eq!(QUEUE.get(Timeout::NoWait), Ok(3));
@@ -154,13 +193,11 @@ hermes::ktest! {
     }
 
     fn queues_and_stacks_wait_for_an_interrupt_handler() {
-        with_handler(pushes_on_fifo, || {
-            irq::raise_soft();
-            assert_eq!(FIFO.pop(Timeout::from_millis(5000)), Ok(66));
+        while_waiting(pushes_on_fifo, || {
+            assert_eq!(FIFO.pop(Timeout::Forever), Ok(66));
         });
-        with_handler(pushes_on_lifo, || {
-            irq::raise_soft();
-            assert_eq!(LIFO.pop(Timeout::from_millis(5000)), Ok(77));
+        while_waiting(pushes_on_lifo, || {
+            assert_eq!(LIFO.pop(Timeout::Forever), Ok(77));
         });
         assert_timed_out(|timeout| FIFO.pop(timeout));
         assert_timed_out(|timeout| LIFO.pop(timeout));
@@ -168,17 +205,15 @@ hermes::ktest! {
 
     fn a_pipe_waits_for_an_interrupt_handler() {
         let mut out = [0; 4];
-        with_handler(writes_pipe, || {
-            irq::raise_soft();
-            assert_eq!(PIPE.read(&mut out, Timeout::from_millis(5000)), Ok(2));
+        while_waiting(writes_pipe, || {
+            assert_eq!(PIPE.read(&mut out, Timeout::Forever), Ok(2));
         });
         assert_eq!(&out[..2], b"ab");
         assert_timed_out(|timeout| PIPE.read(&mut out, timeout));
         // Too much to fit, until the interrupt handler takes some.
         assert_eq!(PIPE.write(b"1234", Timeout::NoWait), Ok(4));
-        with_handler(reads_pipe, || {
-            irq::raise_soft();
-            assert_eq!(PIPE.write(b"567", Timeout::from_millis(5000)), Ok(3));
+        while_waiting(reads_pipe, || {
+            assert_eq!(PIPE.write(b"567", Timeout::Forever), Ok(3));
         });
         assert_eq!(PIPE.read(&mut out, Timeout::NoWait), Ok(4));
         assert_eq!(&out, b"4567");
@@ -193,9 +228,8 @@ hermes::ktest! {
         let before = now();
         assert!(SLAB.alloc(2, Timeout::from_millis(5)).is_err());
         assert!(now() - before >= millis_to_ticks(5));
-        with_handler(frees_block, || {
-            irq::raise_soft();
-            let block = SLAB.alloc(2, Timeout::from_millis(5000)).unwrap();
+        while_waiting(frees_block, || {
+            let block = SLAB.alloc(2, Timeout::Forever).unwrap();
             assert_eq!(*block, 2);
         });
         assert_eq!(SLAB.available(), 1);

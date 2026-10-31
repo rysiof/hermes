@@ -73,7 +73,7 @@ static KERNEL_DATA: AtomicU32 = AtomicU32::new(0x1234_5678);
 static READ_ONLY_WORD: u32 = 0;
 static READ_ONLY_REQUEST: user::EventWait = user::EventWait {
     mask: 1,
-    flags: 0,
+    flags: event_flags::CONSUME,
     timeout_ms: 0,
     seen: 0,
 };
