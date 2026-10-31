@@ -182,7 +182,7 @@ pub fn seconds_until(now: &DateTime, at: &DateTime) -> Result<u64, RtcError> {
 
 /// Packed decimal: 59 is 0x59.
 pub const fn to_bcd(value: u8) -> u8 {
-    (value / 10) << 4 | value % 10
+    ((value / 10) << 4) | (value % 10)
 }
 
 /// What packed decimal means, unless a digit isn't one.
@@ -295,12 +295,12 @@ mod tests {
     }
 
     fn model_leap(year: u16) -> bool {
-        if year % 400 == 0 {
+        if year.is_multiple_of(400) {
             true
-        } else if year % 100 == 0 {
+        } else if year.is_multiple_of(100) {
             false
         } else {
-            year % 4 == 0
+            year.is_multiple_of(4)
         }
     }
 
