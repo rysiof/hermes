@@ -347,7 +347,13 @@ fn user_system_calls() {
     }
 }
 
-hermes::user_thread!(U_CALLS, stack = 4096, domain = &USER_A, priority = 20, user_system_calls);
+hermes::user_thread!(
+    U_CALLS,
+    stack = 4096,
+    domain = &USER_A,
+    priority = 20,
+    user_system_calls
+);
 
 static WAKE: Semaphore = Semaphore::new(0, 1);
 static WAKE_HANDLE: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
@@ -355,7 +361,12 @@ static WAKE_HANDLE: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
 fn user_blocked() {
     let handle = WAKE_HANDLE.load(SeqCst);
     for round in 0..20u64 {
-        if !across_system_call(0xa5_0000 + (round << 16), user::sys::SEM_TAKE, handle, user::WAIT_FOREVER) {
+        if !across_system_call(
+            0xa5_0000 + (round << 16),
+            user::sys::SEM_TAKE,
+            handle,
+            user::WAIT_FOREVER,
+        ) {
             user::exit(0xbad);
         }
     }

@@ -658,7 +658,7 @@ devices and other domains all fault.
 |---|---|---|---|---|
 | `qemu_riscv64`, `qemu_riscv32` | PMP, machine mode kernel | `memprot/pmp.rs` | 8 regions | No: M-mode bypasses unlocked PMP |
 | `qemu_cortex_m3` | ARMv7-M MPU | `memprot/armv7m_mpu.rs` | 8 aligned blocks | No: the default map stays on for privileged code |
-| `qemu_arm64` | VMSA, 39-bit, 4 KiB pages | `memprot/arm64_mmu.rs` | limited by the table pool | Yes: code is read-only, data doesn't execute, null faults |
+| `qemu_arm64` and others (§7.19) | VMSA, 39-bit, 4 KiB pages | `memprot/arm64_mmu.rs` | limited by the table pool | Yes: code is read-only, data doesn't execute, null faults |
 | `qemu_x86_64` | 4-level paging, NX, WP | `memprot/x86_64_paging.rs` | limited by the table pool | Yes: as above, and MMIO is uncached |
 | `native_sim` | none | `memprot/sim.rs` | no limit | No: see below |
 
@@ -1792,6 +1792,57 @@ the oldest, with the time from `timing`. There's no CTF, nothing else is hooked,
 Hardware testing is optional, at L3 (§10). Because all board facts live in the registry, a
 physical board differs from a QEMU board only in its runner (flash and serial capture instead of
 QEMU). The test format stays identical.
+
+### 7.19 AArch64: exception levels, hard float and other machines
+
+The kernel always runs at EL1, however the machine started it. One image works at any level, as
+`_start` reads `CurrentEL` and leaves whatever it finds.
+
+| Started at | Example board | Boot code does | Reset and power off |
+|---|---|---|---|
+| EL1 | `qemu_arm64` | Nothing extra | PSCI by `hvc`, answered by QEMU |
+| EL2 | `qemu_arm64_el2` | `HCR_EL2.RW`, no FP or timer traps, `ICC_SRE_EL2` | PSCI by `smc`, answered by QEMU, as it says in its devicetree |
+| EL3 | `qemu_arm64_el3` | Non-secure below, gives the GIC's lines to the non-secure world, on through EL2 if there is one | QEMU's PSCI is off (no `psci` node with `secure=on`): `smc` to a monitor of about 20 instructions left at EL3, which uses the machine's secure-only PL061, as TF-A would |
+| EL3 or EL2 | `qemu_raspi3b` | As above, with no GIC | No PSCI: the BCM2835's power manager |
+
+Without a monitor to answer at EL3, `reset` and `power_off` end the image with a failure, by
+`Arch`'s rule against pretending.
+
+**Hard float** is `qemu_arm64_fp`, on `aarch64-unknown-none`. The target's precompiled `core` uses vector
+registers, and so does whatever else the compiler likes, so kernel code and interrupt handlers do
+too: no code can be assumed to leave them alone.
+
+- `CPACR_EL1.FPEN` is off until something uses FP, which traps to `__fp_take`.
+- Thread-level code has its own save area, at the top of its kernel stack. A switch saves the owner's
+  registers there, right away: nothing's owed to a thread once it's gone, whose stack may be reused.
+- A user thread has a second area below that, so a system call's FP use is separate from user
+  mode's, and `svc` keeps every FP register, as inline assembly thinks it does. Both areas start as
+  zeros, and a thread only ever gets a whole area, so nothing gets to user mode from elsewhere.
+- Interrupt handlers have no saved state. On first use they send the owner's registers to its area,
+  and start from nothing: they can't be interrupted, and don't outlast their interrupt. To make that
+  last true of what they call, a switch asked for during `hermes_irq_exit` is held back to the end
+  of `__irq_entry`, where no Rust is left to have kept something in `d8`-`d15` across the switch.
+
+Stacks are larger on that board by `ARM64_HARD_FLOAT`. Soft float boards leave the unit off, where
+a thread using it faults.
+
+**PAN isn't used**, deliberately: SCTLR has SPAN set everywhere. PSTATE.PAN makes the kernel fault on
+anything EL0 can reach, and in a domain's map that's the image's code and read-only data
+too, as user mode shares those (§7.8), and the kernel runs on that map in system calls. It would need a
+kernel's view of each domain, entered on every trap, and system calls to access user memory
+only through something that lifts PAN; that's something for a change to how maps are built.
+
+**Other features of `-cpu max`** that could have got in the way, and don't: BTI needs a page's GP bit,
+and PAuth SCTLR's enable bits, neither set. MTE needs `mte=on` for tags at all, and `TCF` is left
+alone. FEAT_LPA2 needs `TCR.DS`. SVE and SME stay trapped, and in user mode end the thread like any
+other fault; those instructions aren't in anything built here, as the targets don't enable them.
+
+**`raspi3b`** has `intc/bcm2836.rs`, for the local controller and the BCM2835's behind it, as one driver:
+local lines 0-11, and `32 + n` for peripherals. Neither has priorities. Its memory map doesn't suit the
+boot code's first map, with RAM and devices in the same gigabyte, so that has 2 MiB blocks there, and
+`mmio-window` says where devices are. QEMU starts all four CPUs on an ELF's entry, at EL3, and
+with a raw image at 0x80000 starts the first at EL2 with the others in its own spin loop: the
+boot code parks any that gets to `_start` other than the first, in `wfi`.
 
 ## 8. Physical boards
 

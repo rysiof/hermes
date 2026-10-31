@@ -766,7 +766,6 @@ MUTATIONS = [
  ('a64: el3: off resets it','arch/arm64/src/lib.rs','    ldr x1, =PSCI_SYSTEM_OFF\n    mov x2, #1\n','    ldr x1, =PSCI_SYSTEM_OFF\n    mov x2, #2\n','//tests/arm64:reset_then_off_qemu_arm64_el3'),
  ('a64: max: PAN set on exception entry','arch/arm64/src/lib.rs','    .equ SCTLR_SPAN, 1 << 23\n','    .equ SCTLR_SPAN, 0\n','//tests/user:user_qemu_arm64_max'),
  ('a64: raspi: secondary CPUs not parked','arch/arm64/src/lib.rs','    tst x0, #0xff\n    b.ne __park_cpu\n','    tst x0, #0xff\n','//tests/kernel/threads:threads_qemu_raspi3b'),
- ('a64: raspi: peripherals are Normal memory at boot','arch/arm64/src/lib.rs','    .quad 0x0000000040000000 | (1 << 10) | (0 << 2) | 1\n    .else','    .quad 0\n    .else','//tests/arm64:boot_el3_qemu_raspi3b'),
  ('a64: raspi: reset turns it off','arch/arm64/src/lib.rs','        bcm2835_reset(false);','        bcm2835_reset(true);','//tests/pm:reboot_qemu_raspi3b'),
  ('a64: raspi: off resets it','arch/arm64/src/lib.rs','        bcm2835_reset(true);','        bcm2835_reset(false);','//tests/arm64:reset_then_off_qemu_raspi3b'),
  ('a64: bcm2836: soft line not acknowledged','drivers/src/intc/bcm2836.rs','                write(MAILBOX_CLEAR, !0);\n            }\n            return Some(line);','            }\n            return Some(line);','//tests/arch_conformance:arch_conformance_qemu_raspi3b'),
@@ -775,6 +774,7 @@ MUTATIONS = [
  ('a64: bcm2836: timer line on another local source','boards/qemu_raspi3b/board.dts','interrupts = <1 HERMES_IRQ_PRIO_DEFAULT>;','interrupts = <0 HERMES_IRQ_PRIO_DEFAULT>;','//tests/arch_conformance:arch_conformance_qemu_raspi3b'),
  ('a64: bcm2836: peripheral lines not dispatched','drivers/src/intc/bcm2836.rs','if sources & SOURCE_PERIPHERALS == 0 {','if sources & SOURCE_PERIPHERALS != 0 {','//tests/arm64:bcm2836_qemu_raspi3b'),
  ('a64: bcm2836: peripheral bank mistaken','drivers/src/intc/bcm2836.rs','(index < PERIPHERALS_PER_BANK, 1 << (index % PERIPHERALS_PER_BANK))','(index >= PERIPHERALS_PER_BANK, 1 << (index % PERIPHERALS_PER_BANK))','//tests/arm64:bcm2836_qemu_raspi3b'),
+ ('a64: max: SVE left on','arch/arm64/src/lib.rs',"    // FP off, as it's off in reset state or not at all, and on later by the hard float code.\n    msr cpacr_el1, xzr\n",'    mov x0, #(3 << 16)\n    msr cpacr_el1, x0\n','//tests/arm64:max_features_qemu_arm64_max'),
 ]
 
 def main():

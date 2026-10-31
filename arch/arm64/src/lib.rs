@@ -677,8 +677,13 @@ struct FpState {
 // SAFETY: for the assembly, which only uses them with interrupts masked on one CPU.
 #[cfg(target_feature = "neon")]
 #[unsafe(no_mangle)]
-static mut __fp_state: FpState =
-    FpState { owner: core::ptr::null_mut(), thread: core::ptr::null_mut(), in_irq: 0, want_switch: 0, traps: 0 };
+static mut __fp_state: FpState = FpState {
+    owner: core::ptr::null_mut(),
+    thread: core::ptr::null_mut(),
+    in_irq: 0,
+    want_switch: 0,
+    traps: 0,
+};
 
 #[cfg(target_feature = "neon")]
 #[unsafe(no_mangle)]

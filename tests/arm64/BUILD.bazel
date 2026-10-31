@@ -70,3 +70,9 @@ hermes_test(
     srcs = ["bcm2836.rs"],
     boards = ["qemu_raspi3b"],
 )
+
+hermes_test(
+    name = "max_features",
+    srcs = ["max_features.rs"],
+    boards = ["qemu_arm64_max"],
+)
