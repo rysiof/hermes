@@ -69,9 +69,9 @@ mod scheduling {
 
 #[cfg(CONFIG_MULTITHREADING)]
 pub(crate) use scheduling::on_switch;
-#[cfg(CONFIG_MULTITHREADING)]
 #[cfg(CONFIG_CPU_LOAD)]
 pub(crate) use scheduling::ticks_since_switch;
+#[cfg(CONFIG_MULTITHREADING)]
 pub use scheduling::{context_switches, thread_cpu_ticks};
 
 /// How many interrupts have arrived on a line since boot.
