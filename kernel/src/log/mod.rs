@@ -386,12 +386,10 @@ pub(crate) fn init() {
 /// Everything queued goes out now, by the most direct route, as nothing else will ever get to it.
 /// Runs in the panic handler, with interrupts masked, on whichever stack that's on.
 pub(crate) fn on_panic() {
-    if PANICKED.swap(true, Ordering::Relaxed) {
-        // A backend panicked. Whatever's left stays unwritten, rather than doing that forever.
-        return;
-    }
+    // If a backend panicked, whatever's left stays unwritten, rather than doing that forever.
+    let again = PANICKED.swap(true, Ordering::Relaxed);
     #[cfg(not(CONFIG_LOG_MODE_IMMEDIATE))]
-    {
+    if !again {
         let mut buffer = [0; MAX_RECORD];
         loop {
             let header = stamp();
@@ -408,6 +406,8 @@ pub(crate) fn on_panic() {
             WRITTEN.fetch_add(1, Ordering::Relaxed);
         }
     }
+    #[cfg(CONFIG_LOG_MODE_IMMEDIATE)]
+    let _ = again;
 }
 
 /// How `tools/log_decode` learns what a tick is, from the image itself.

@@ -660,7 +660,7 @@ mod tests {
         let mut buffer = [0; 12];
         let mut writer = Writer::text(&mut buffer, Level::Error, HEADER, "m");
         // Six bytes are taken, so six are left: five letters and half of a two-byte character.
-        write!(writer, "{}", "abcdeé").unwrap();
+        write!(writer, "abcdeé").unwrap();
         write!(writer, "more").unwrap();
         let len = writer.finish();
         let record = decode(&buffer[..len]).unwrap();

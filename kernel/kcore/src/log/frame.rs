@@ -235,9 +235,8 @@ mod tests {
                 }
                 bytes[at] = value;
                 let mut out = [0; 32];
-                match parse_line(&bytes, &mut out) {
-                    Ok(len) => assert_eq!(&out[..len], record, "damage at {at} to {value:#x} got through"),
-                    Err(_) => {}
+                if let Ok(len) = parse_line(&bytes, &mut out) {
+                    assert_eq!(&out[..len], record, "damage at {at} to {value:#x} got through");
                 }
             }
         }
