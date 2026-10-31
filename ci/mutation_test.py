@@ -7,6 +7,7 @@ tree in place and restores each file, so run it on a clean checkout.
 
     ci/mutation_test.py            # all of them, which takes a while
     ci/mutation_test.py mpu loader # those with either word in their name
+    ci/mutation_test.py --shard 1/4 # every fourth, to share out across checkouts
     ci/mutation_test.py sync:      # the synchronization primitives
     ci/mutation_test.py libs:      # services and libraries
 
@@ -732,9 +733,14 @@ MUTATIONS = [
 
 def main():
     wanted = sys.argv[1:]
+    shard, shards = 0, 1
+    if wanted[:1] == ["--shard"]:
+        shard, shards = (int(part) for part in wanted[1].split("/"))
+        shard -= 1
+        wanted = wanted[2:]
     survivors, errors = [], []
-    for name, path, old, new, target in MUTATIONS:
-        if wanted and not any(word in name for word in wanted):
+    for index, (name, path, old, new, target) in enumerate(MUTATIONS):
+        if index % shards != shard or (wanted and not any(word in name for word in wanted)):
             continue
         with open(path) as f:
             source = f.read()
