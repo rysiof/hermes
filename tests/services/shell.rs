@@ -23,26 +23,48 @@ fn args(shell: &mut Shell, args: &[&str]) -> Result<(), i32> {
     Ok(())
 }
 
-hermes::shell_cmd!("test args", usage = "[word...]", args = 0..=4, help = "Says what it was given", handler = args);
+hermes::shell_cmd!(
+    "test args",
+    usage = "[word...]",
+    args = 0..=4,
+    help = "Says what it was given",
+    handler = args
+);
 
 fn two(shell: &mut Shell, _args: &[&str]) -> Result<(), i32> {
     writeln!(shell, "got two").map_err(|_| -1)
 }
 
-hermes::shell_cmd!("test two", usage = "<a> <b>", args = 2..=2, help = "Takes exactly two", handler = two);
+hermes::shell_cmd!(
+    "test two",
+    usage = "<a> <b>",
+    args = 2..=2,
+    help = "Takes exactly two",
+    handler = two
+);
 
 fn failing(_shell: &mut Shell, args: &[&str]) -> Result<(), i32> {
     Err(args.first().and_then(|a| parse_u32(a)).unwrap_or(7) as i32)
 }
 
-hermes::shell_cmd!("test fail", usage = "[number]", args = 0..=1, help = "Fails", handler = failing);
+hermes::shell_cmd!(
+    "test fail",
+    usage = "[number]",
+    args = 0..=1,
+    help = "Fails",
+    handler = failing
+);
 
 fn untrusted(shell: &mut Shell, _args: &[&str]) -> Result<(), i32> {
     shell.write_untrusted(b"a\x1b[2Jb\xff\x07c\n");
     Ok(())
 }
 
-hermes::shell_cmd!("test bytes", help = "Prints what could upset a terminal", handler = untrusted);
+hermes::shell_cmd!(
+    "test bytes",
+    help = "Prints what could upset a terminal",
+    handler = untrusted
+);
 
 fn long(shell: &mut Shell, _args: &[&str]) -> Result<(), i32> {
     for _ in 0..200 {
@@ -58,7 +80,11 @@ fn poke(_shell: &mut Shell, _args: &[&str]) -> Result<(), i32> {
     Ok(())
 }
 
-hermes::shell_cmd!("test poke", help = "Starts printing once something's been typed", handler = poke);
+hermes::shell_cmd!(
+    "test poke",
+    help = "Starts printing once something's been typed",
+    handler = poke
+);
 
 fn done(_shell: &mut Shell, _args: &[&str]) -> Result<(), i32> {
     DONE.give();

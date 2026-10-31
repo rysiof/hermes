@@ -47,7 +47,13 @@ fn await_service(_shell: &mut Shell, args: &[&str]) -> Result<(), i32> {
     }
 }
 
-hermes::shell_cmd!("test await", usage = "<service>", args = 1..=1, help = "Waits for a service", handler = await_service);
+hermes::shell_cmd!(
+    "test await",
+    usage = "<service>",
+    args = 1..=1,
+    help = "Waits for a service",
+    handler = await_service
+);
 
 fn done(_shell: &mut Shell, _args: &[&str]) -> Result<(), i32> {
     DONE.give();

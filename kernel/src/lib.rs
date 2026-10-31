@@ -6,6 +6,8 @@ pub mod console;
 pub mod device;
 #[cfg(CONFIG_USERSPACE)]
 pub mod domain;
+#[cfg(CONFIG_FLASH_MAP)]
+pub mod flash_map;
 #[cfg(CONFIG_FILE_SYSTEM)]
 pub mod fs;
 #[cfg(CONFIG_USERSPACE)]
@@ -19,8 +21,12 @@ pub mod log;
 mod log_macros;
 #[cfg(CONFIG_HEAP)]
 pub mod mem;
+#[cfg(CONFIG_NVS)]
+pub mod nvs;
 #[cfg(CONFIG_PM)]
 pub mod pm;
+#[cfg(CONFIG_SETTINGS)]
+pub mod settings;
 #[cfg(CONFIG_SHELL)]
 pub mod shell;
 pub mod stats;

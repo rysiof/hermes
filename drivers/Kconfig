@@ -105,6 +105,11 @@ config STORAGE_CFI_FLASH
 	default y
 	depends on DT_HAS_CFI_FLASH_ENABLED
 
+config FLASH_SIMULATOR
+	bool "Flash in RAM, for testing, as the devicetree describes"
+	default y
+	depends on DT_HAS_HERMES_SIM_FLASH_ENABLED
+
 config POWER_DOMAIN_SIM
 	bool "Simulated power domain, in software only"
 	default y

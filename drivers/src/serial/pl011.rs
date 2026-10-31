@@ -50,7 +50,8 @@ impl Uart for Pl011 {
                 base.add(CR).write_volatile(control | CR_UARTEN | CR_TXE | CR_RXE);
                 base.add(ICR).write_volatile(INT_RX_AND_TIMEOUT);
             }
-            base.add(IMSC).write_volatile(if enable { INT_RX_AND_TIMEOUT } else { 0 });
+            base.add(IMSC)
+                .write_volatile(if enable { INT_RX_AND_TIMEOUT } else { 0 });
         }
     }
 }

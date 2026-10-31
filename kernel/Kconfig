@@ -230,6 +230,47 @@ config FILE_SYSTEM
 	  FAT12, FAT16 and FAT32, readable by other systems. Names are 8.3 only, and
 	  FAT doesn't survive losing power during a write.
 
+config FLASH_MAP
+	bool "Named partitions of flash, from the devicetree"
+	help
+	  fixed-partitions nodes, and a view of a flash device limited to one of
+	  them. Doesn't need a heap, so it isn't under STORAGE.
+
+config NVS
+	bool "A key-to-value store on flash that survives losing power"
+	help
+	  Log-structured over erase blocks, spreading wear across them. On a
+	  partition, with FLASH_MAP, or any flash. Off by default only for tidiness:
+	  it's all in kcore, and the linker drops it unless used.
+
+config SETTINGS
+	bool "Settings that outlast a reset, with subsystems that take them"
+	depends on FLASH_MAP || FILE_SYSTEM
+	help
+	  Hierarchical string keys, on an NVS store on a partition, which survives
+	  losing power, or in a file, which is only as safe as FAT.
+
+config SETTINGS_MAX_VALUE
+	int "Longest value of a setting, in bytes"
+	range 1 32768
+	default 256
+	depends on SETTINGS
+	help
+	  Each operation has one of these on its stack, with a key.
+
+config SETTINGS_MAX_ENTRIES
+	int "How many settings there can be on NVS"
+	range 8 65536
+	default 64
+	depends on SETTINGS
+	help
+	  Costs a bit of RAM each.
+
+config SETTINGS_FILE_MAX_SIZE
+	int "Size of a settings file before it's rewritten with only what's live"
+	default 4096
+	depends on SETTINGS && FILE_SYSTEM
+
 config RETAINED_RAM_SIZE
 	int "RAM kept across a warm reset, in bytes"
 	range 32 1048576

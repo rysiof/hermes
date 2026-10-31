@@ -59,7 +59,11 @@ impl Uart for Cmsdk {
         // SAFETY: `base` is this device's register block, from the devicetree.
         unsafe {
             let ctrl = base.add(CTRL).read_volatile();
-            let ctrl = if enable { ctrl | CTRL_RX_IRQ_EN } else { ctrl & !CTRL_RX_IRQ_EN };
+            let ctrl = if enable {
+                ctrl | CTRL_RX_IRQ_EN
+            } else {
+                ctrl & !CTRL_RX_IRQ_EN
+            };
             base.add(CTRL).write_volatile(ctrl);
         }
     }

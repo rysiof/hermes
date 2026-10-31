@@ -155,7 +155,11 @@ mod tests {
         let alphabet = b"ab \t\"'\\";
         for _ in 0..20_000 {
             let originals: Vec<String> = (0..rng.below(6))
-                .map(|_| (0..rng.below(6)).map(|_| alphabet[rng.below(7) as usize] as char).collect())
+                .map(|_| {
+                    (0..rng.below(6))
+                        .map(|_| alphabet[rng.below(7) as usize] as char)
+                        .collect()
+                })
                 .collect();
             let mut line = String::new();
             for argument in &originals {

@@ -1,0 +1,35 @@
+/* Flash in RAM, so that partitions and what goes on them can be tested on every board. */
+/ {
+    sim_flash: sim-flash {
+        compatible = "hermes,sim-flash";
+        reg = <0x0 0x10000>;
+        erase-block-size = <0x1000>;
+        write-block-size = <4>;
+
+        partitions {
+            compatible = "fixed-partitions";
+            #address-cells = <1>;
+            #size-cells = <1>;
+
+            first_partition: partition@0 {
+                label = "first";
+                reg = <0x0 0x4000>;
+            };
+
+            second_partition: partition@4000 {
+                reg = <0x4000 0x8000>;
+            };
+
+            locked_partition: partition@c000 {
+                label = "locked";
+                reg = <0xc000 0x1000>;
+                read-only;
+            };
+
+            sim_storage_partition: partition@d000 {
+                label = "sim_storage";
+                reg = <0xd000 0x3000>;
+            };
+        };
+    };
+};

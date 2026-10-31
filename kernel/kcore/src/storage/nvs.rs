@@ -77,7 +77,11 @@ fn crc32_update(mut crc: u32, bytes: &[u8]) -> u32 {
             let mut value = index as u32;
             let mut bit = 0;
             while bit < 4 {
-                value = if value & 1 != 0 { value >> 1 ^ 0xedb8_8320 } else { value >> 1 };
+                value = if value & 1 != 0 {
+                    value >> 1 ^ 0xedb8_8320
+                } else {
+                    value >> 1
+                };
                 bit += 1;
             }
             table[index] = value;
@@ -476,7 +480,10 @@ impl<F: Flash, M: AsMut<[u8]>> Nvs<F, M> {
             // erased only once the slot saying it's finished is written. Otherwise there's nothing to be
             // lost: this sector was young, or that slot has been damaged, and what's in it is the only
             // copy. Anything else that's next is a new sector's torn header, or an erase unfinished.
-            if !chain.done && seq as usize >= self.sector_count && self.read_header(after)? == Some(seq - (self.sector_count as u32 - 1)) {
+            if !chain.done
+                && seq as usize >= self.sector_count
+                && self.read_header(after)? == Some(seq - (self.sector_count as u32 - 1))
+            {
                 self.erase(sector)?;
                 continue;
             }
@@ -624,7 +631,9 @@ impl<F: Flash, M: AsMut<[u8]>> Nvs<F, M> {
 
     /// Reads a value that's been found. It's checked, so what comes back is what was written.
     pub fn read_found(&mut self, found: &Found, buffer: &mut [u8]) -> Result<usize, NvsError> {
-        let target = buffer.get_mut(..found.length).ok_or(NvsError::BufferTooSmall(found.length))?;
+        let target = buffer
+            .get_mut(..found.length)
+            .ok_or(NvsError::BufferTooSmall(found.length))?;
         self.flash.read(self.base(found.sector) + found.offset, target)?;
         if crc32_update(CRC_START, target) != found.data_crc {
             return Err(NvsError::Corrupt);
@@ -639,7 +648,8 @@ impl<F: Flash, M: AsMut<[u8]>> Nvs<F, M> {
         let mut chunk = [0; CHUNK];
         for (index, piece) in value.chunks(CHUNK).enumerate() {
             let stored = &mut chunk[..piece.len()];
-            self.flash.read(self.base(found.sector) + found.offset + index * CHUNK, stored)?;
+            self.flash
+                .read(self.base(found.sector) + found.offset + index * CHUNK, stored)?;
             if stored != piece {
                 return Ok(false);
             }
@@ -692,10 +702,17 @@ impl<F: Flash, M: AsMut<[u8]>> Nvs<F, M> {
     /// Whether there's room for this in the newest sector, with its slot, and one blank after that, so
     /// that an unfinished value can never be taken for slots.
     fn fits(&self, kind: Kind, length: usize) -> bool {
-        let Some(top) = self.slot_offset(self.target.count).map(|offset| offset + self.slot_size) else {
+        let Some(top) = self
+            .slot_offset(self.target.count)
+            .map(|offset| offset + self.slot_size)
+        else {
             return false;
         };
-        let reserved = if kind == Kind::Data { RESERVED_SLOTS } else { DELETION_SLOTS };
+        let reserved = if kind == Kind::Data {
+            RESERVED_SLOTS
+        } else {
+            DELETION_SLOTS
+        };
         let slots = (reserved + usize::from(self.torn != 0)) * self.slot_size;
         self.target.data_end + self.align_up(length) + slots <= top
     }
@@ -713,7 +730,8 @@ impl<F: Flash, M: AsMut<[u8]>> Nvs<F, M> {
         bytes[12..16].copy_from_slice(&entry.data_crc.to_le_bytes());
         let crc = self.slot_crc(target.seq, offset, &bytes[..16]);
         bytes[16..20].copy_from_slice(&crc.to_le_bytes());
-        self.flash.write(self.base(target.sector) + offset, &bytes[..self.slot_size])?;
+        self.flash
+            .write(self.base(target.sector) + offset, &bytes[..self.slot_size])?;
         target.count += 1;
         Ok(())
     }
@@ -726,7 +744,8 @@ impl<F: Flash, M: AsMut<[u8]>> Nvs<F, M> {
             let size = self.align_up(piece.len());
             chunk[..piece.len()].copy_from_slice(piece);
             chunk[piece.len()..size].fill(0xff);
-            self.flash.write(self.base(sector) + offset + index * whole, &chunk[..size])?;
+            self.flash
+                .write(self.base(sector) + offset + index * whole, &chunk[..size])?;
         }
         Ok(())
     }
@@ -877,10 +896,12 @@ impl<F: Flash, M: AsMut<[u8]>> Nvs<F, M> {
         let mut done = 0;
         while done < entry.length {
             let size = whole.min(entry.length - done);
-            self.flash.read(self.base(from_sector) + entry.offset + done, &mut chunk[..size])?;
+            self.flash
+                .read(self.base(from_sector) + entry.offset + done, &mut chunk[..size])?;
             let rounded = self.align_up(size);
             chunk[size..rounded].fill(0xff);
-            self.flash.write(self.base(target.sector) + at + done, &chunk[..rounded])?;
+            self.flash
+                .write(self.base(target.sector) + at + done, &chunk[..rounded])?;
             done += size;
         }
         let copied = Entry { offset: at, ..*entry };

@@ -122,8 +122,16 @@ impl Flash for PowerFlash {
             return Err(StorageError::Device);
         }
         crate::storage::check_range(offset, data.len(), self.memory.len())?;
-        assert!(offset.is_multiple_of(self.write_size), "a write out of line at {}", offset);
-        assert!(data.len().is_multiple_of(self.write_size), "a write of {} bytes", data.len());
+        assert!(
+            offset.is_multiple_of(self.write_size),
+            "a write out of line at {}",
+            offset
+        );
+        assert!(
+            data.len().is_multiple_of(self.write_size),
+            "a write of {} bytes",
+            data.len()
+        );
         let units = data.len() / self.write_size;
         for unit in 0..units {
             let at = offset + unit * self.write_size;
@@ -323,18 +331,26 @@ struct Coverage {
 fn cut_every_recovery(flash: &PowerFlash, promised: &Promised, coverage: &mut Coverage, context: &str) {
     let mut measure = store(flash.clone());
     measure.flash_mut().operations = 0;
-    measure.mount_or_format().unwrap_or_else(|error| panic!("{}: {:?}", context, error));
+    measure
+        .mount_or_format()
+        .unwrap_or_else(|error| panic!("{}: {:?}", context, error));
     let operations = measure.flash_mut().operations;
     for budget in 0..operations {
         for cut in CUTS {
             coverage.second_crashes += 1;
             let mut interrupted = store(flash.clone());
             interrupted.flash_mut().arm(budget, cut, budget as u64 * 7 + 3);
-            assert!(interrupted.mount_or_format().is_err(), "{}: it was meant to die", context);
+            assert!(
+                interrupted.mount_or_format().is_err(),
+                "{}: it was meant to die",
+                context
+            );
             let (mut again, _) = interrupted.release();
             again.restore();
             let mut recovered = store(again);
-            recovered.mount_or_format().unwrap_or_else(|error| panic!("{}, cut in recovery: {:?}", context, error));
+            recovered
+                .mount_or_format()
+                .unwrap_or_else(|error| panic!("{}, cut in recovery: {:?}", context, error));
             coverage.remounts += 1;
             check_promises(&mut recovered, promised, context);
         }
@@ -342,11 +358,23 @@ fn cut_every_recovery(flash: &PowerFlash, promised: &Promised, coverage: &mut Co
 }
 
 /// One crash in the workload, and everything that's checked after it.
-fn check_after_crash(flash: &PowerFlash, promised: &Promised, follow_up: &[Step], coverage: &mut Coverage, context: &str) {
+fn check_after_crash(
+    flash: &PowerFlash,
+    promised: &Promised,
+    follow_up: &[Step],
+    coverage: &mut Coverage,
+    context: &str,
+) {
     let mut recovered = store(flash.clone());
-    recovered.mount_or_format().unwrap_or_else(|error| panic!("{}: {:?}", context, error));
+    recovered
+        .mount_or_format()
+        .unwrap_or_else(|error| panic!("{}: {:?}", context, error));
     coverage.remounts += 1;
-    assert!(!recovered.damaged().unwrap(), "{}: losing power looked like damage", context);
+    assert!(
+        !recovered.damaged().unwrap(),
+        "{}: losing power looked like damage",
+        context
+    );
     let settled = check_promises(&mut recovered, promised, context);
 
     // It has to have made up its mind, and not change it on the next look.
@@ -362,7 +390,8 @@ fn check_after_crash(flash: &PowerFlash, promised: &Promised, follow_up: &[Step]
     // It has to go on working, right through a whole turn of the ring with whatever's left behind.
     let mut going_on = settled.clone();
     let mut budgetless = remounted;
-    run_steps(&mut budgetless, follow_up, &mut going_on).unwrap_or_else(|error| panic!("{}: going on: {:?}", context, error));
+    run_steps(&mut budgetless, follow_up, &mut going_on)
+        .unwrap_or_else(|error| panic!("{}: going on: {:?}", context, error));
     check_promises(&mut budgetless, &going_on, context);
 
     // Now again from the same recovered state, but losing power once more at each point of going on,
@@ -385,9 +414,14 @@ fn check_after_crash(flash: &PowerFlash, promised: &Promised, follow_up: &[Step]
         let (mut flash_after, _) = second.release();
         flash_after.restore();
         let mut last = store(flash_after);
-        last.mount_or_format().unwrap_or_else(|error| panic!("{}: after a second crash: {:?}", context, error));
+        last.mount_or_format()
+            .unwrap_or_else(|error| panic!("{}: after a second crash: {:?}", context, error));
         coverage.remounts += 1;
-        assert!(!last.damaged().unwrap(), "{}: losing power twice looked like damage", context);
+        assert!(
+            !last.damaged().unwrap(),
+            "{}: losing power twice looked like damage",
+            context
+        );
         let settled = check_promises(&mut last, &promised, context);
         let mut going_on = settled.clone();
         run_steps(&mut last, &follow_up[..follow_up.len().min(4)], &mut going_on)
@@ -430,7 +464,15 @@ fn run_every_cut(sectors: usize, erase_size: usize, write_size: usize, length: u
             let (mut flash, _) = run.release();
             flash.restore();
             coverage.crashes += 1;
-            let context = std::format!("{} sectors of {}, by {}: operation {} of {}, {:?}", sectors, erase_size, write_size, budget, operations, cut);
+            let context = std::format!(
+                "{} sectors of {}, by {}: operation {} of {}, {:?}",
+                sectors,
+                erase_size,
+                write_size,
+                budget,
+                operations,
+                cut
+            );
             check_after_crash(&flash, &promised, &follow_up, &mut coverage, &context);
         }
     }
@@ -451,13 +493,26 @@ fn count_kinds(sectors: usize, erase_size: usize, write_size: usize, length: usi
 
 fn exhaustive(sectors: usize, erase_size: usize, write_size: usize, length: usize, least_erases: usize) {
     let (writes, erases) = count_kinds(sectors, erase_size, write_size, length);
-    assert!(erases >= least_erases, "only {} erases, which isn't going round enough", erases);
+    assert!(
+        erases >= least_erases,
+        "only {} erases, which isn't going round enough",
+        erases
+    );
     let mut coverage = run_every_cut(sectors, erase_size, write_size, length);
     coverage.writes_cut = writes;
     coverage.erases_cut = erases;
     std::println!(
         "power loss coverage: {} sectors of {} bytes, written by {}: {} operations cut in turn ({} writes, {} erases), each 4 ways; {} crashes in the workload, {} more in recovery, {} more on going on; {} remounts checked",
-        sectors, erase_size, write_size, coverage.operations_cut, writes, erases, coverage.crashes, coverage.second_crashes, coverage.third_crashes, coverage.remounts
+        sectors,
+        erase_size,
+        write_size,
+        coverage.operations_cut,
+        writes,
+        erases,
+        coverage.crashes,
+        coverage.second_crashes,
+        coverage.third_crashes,
+        coverage.remounts
     );
     assert_eq!(coverage.crashes, coverage.operations_cut * CUTS.len());
     assert!(coverage.second_crashes > 0);
@@ -532,7 +587,11 @@ fn random_crashes_one_after_another() {
             let mut crashes = 0;
             while at < steps.len() {
                 // Short enough to interrupt most things, and long enough to get through any step.
-                let budget = if crashes % 8 == 7 { 1000 } else { rng.below(100) as usize };
+                let budget = if crashes % 8 == 7 {
+                    1000
+                } else {
+                    rng.below(100) as usize
+                };
                 flash.arm(budget, CUTS[rng.below(4) as usize], rng.next());
                 let mut run = store(flash);
                 let result = run.mount_or_format();
@@ -601,7 +660,11 @@ fn asking_for_what_cant_be_done() {
     nvs.write(1, &vec![7; max]).unwrap();
     let mut small = [0; 4];
     assert_eq!(nvs.read(1, &mut small), Err(NvsError::BufferTooSmall(max)));
-    assert_eq!(nvs.write(16, b"x"), Err(NvsError::IdOutOfRange), "two bytes of memory keep track of 16 keys");
+    assert_eq!(
+        nvs.write(16, b"x"),
+        Err(NvsError::IdOutOfRange),
+        "two bytes of memory keep track of 16 keys"
+    );
     assert_eq!(nvs.delete(16), Err(NvsError::IdOutOfRange));
     assert_eq!(nvs.write(15, b"x"), Ok(()));
 }
@@ -670,7 +733,11 @@ fn what_fits_in_one_sector_always_fits() {
         for _ in 0..500 {
             let id = rng.below(5) as Id;
             let size = rng.below(50) as usize;
-            let current: usize = sizes.iter().filter(|(k, _)| **k != id).map(|(_, s)| s.next_multiple_of(4) + 20).sum();
+            let current: usize = sizes
+                .iter()
+                .filter(|(k, _)| **k != id)
+                .map(|(_, s)| s.next_multiple_of(4) + 20)
+                .sum();
             let room = current + size.next_multiple_of(4) + 20 <= nvs.max_value();
             match nvs.write(id, &vec![size as u8; size]) {
                 Ok(()) => {
@@ -750,7 +817,13 @@ fn random_operations_match_a_model() {
                         let mut live = nvs.live().unwrap();
                         let mut buffer = vec![0; max];
                         while let Some(found) = nvs.next_live(&mut live).unwrap() {
-                            assert!(seen.insert(found.id), "seed {} step {}: key {} twice", seed, step, found.id);
+                            assert!(
+                                seen.insert(found.id),
+                                "seed {} step {}: key {} twice",
+                                seed,
+                                step,
+                                found.id
+                            );
                             let length = nvs.read_found(&found, &mut buffer).unwrap();
                             assert_eq!(model.get(&found.id).map(|v| &v[..]), Some(&buffer[..length]));
                         }
@@ -883,8 +956,16 @@ fn a_damaged_slot_means_error_not_an_old_value() {
     assert!(nvs.damaged().unwrap());
     let mut back = [0; 16];
     assert_eq!(nvs.read(2, &mut back), Ok(5), "newer than the damage, so still known");
-    assert_eq!(nvs.read(1, &mut back), Err(NvsError::Corrupt), "it might have been changed there");
-    assert_eq!(nvs.read(3, &mut back), Err(NvsError::Corrupt), "there's no knowing it's not been written");
+    assert_eq!(
+        nvs.read(1, &mut back),
+        Err(NvsError::Corrupt),
+        "it might have been changed there"
+    );
+    assert_eq!(
+        nvs.read(3, &mut back),
+        Err(NvsError::Corrupt),
+        "there's no knowing it's not been written"
+    );
 }
 
 #[test]
@@ -914,7 +995,11 @@ fn a_damaged_sector_header_cuts_off_only_what_is_older() {
     }
     assert!(!nvs.damaged().unwrap());
     assert_eq!(nvs.read(3, &mut back), Ok(12));
-    assert_eq!(nvs.read(1, &mut back), Err(NvsError::NotFound), "lost, and now that's known");
+    assert_eq!(
+        nvs.read(1, &mut back),
+        Err(NvsError::NotFound),
+        "lost, and now that's known"
+    );
 }
 
 #[test]
@@ -942,7 +1027,11 @@ fn losing_the_slot_that_says_garbage_collection_finished_keeps_the_data() {
     let mut nvs = store(flash);
     nvs.mount().unwrap();
     let mut back = [0; 16];
-    assert_eq!(nvs.read(2, &mut back), Ok(7), "it isn't the same as not having finished");
+    assert_eq!(
+        nvs.read(2, &mut back),
+        Ok(7),
+        "it isn't the same as not having finished"
+    );
 }
 
 /// Whole stretches of garbage: a sector gone, a sector of noise, ones and zeroes in odd places.

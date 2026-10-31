@@ -64,7 +64,9 @@ pub fn lookup<'t, H>(table: &'t [Command<H>], tokens: &[&str]) -> Lookup<'t, H> 
     if known == 0 {
         return Lookup::Unknown(0);
     }
-    let found = table.iter().find(|c| c.handler.is_some() && is_exactly(c.path, &tokens[..known]));
+    let found = table
+        .iter()
+        .find(|c| c.handler.is_some() && is_exactly(c.path, &tokens[..known]));
     match found {
         Some(command) => Lookup::Run(command, known),
         None if known == tokens.len() => Lookup::Group(known),
@@ -87,7 +89,10 @@ fn next_child<'t, H>(table: &'t [Command<H>], prefix: &[&str], after: Option<&st
 }
 
 /// Every word that comes next below `prefix`, sorted, once each.
-pub fn children<'t, 'p, H>(table: &'t [Command<H>], prefix: &'p [&'p str]) -> impl Iterator<Item = &'t str> + use<'t, 'p, H> {
+pub fn children<'t, 'p, H>(
+    table: &'t [Command<H>],
+    prefix: &'p [&'p str],
+) -> impl Iterator<Item = &'t str> + use<'t, 'p, H> {
     let mut last = None;
     core::iter::from_fn(move || {
         last = next_child(table, prefix, last);
@@ -213,7 +218,10 @@ pub fn complete<'t, H>(table: &'t [Command<H>], line: &[u8]) -> Completion<'t> {
             }
         });
     }
-    Completion { matches, common: common.unwrap_or("") }
+    Completion {
+        matches,
+        common: common.unwrap_or(""),
+    }
 }
 
 /// Every word the last word left of the cursor could become, sorted.
@@ -235,11 +243,25 @@ mod tests {
     use std::vec::Vec;
 
     const fn run(path: &'static str, help: &'static str, usage: &'static str, min: u8, max: u8) -> Command<u32> {
-        Command { path, help, usage, min_args: min, max_args: max, handler: Some(1) }
+        Command {
+            path,
+            help,
+            usage,
+            min_args: min,
+            max_args: max,
+            handler: Some(1),
+        }
     }
 
     const fn group(path: &'static str, help: &'static str) -> Command<u32> {
-        Command { path, help, usage: "", min_args: 0, max_args: 0, handler: None }
+        Command {
+            path,
+            help,
+            usage: "",
+            min_args: 0,
+            max_args: 0,
+            handler: None,
+        }
     }
 
     /// In no order, as the linker doesn't promise any.
@@ -265,7 +287,10 @@ mod tests {
     #[test]
     fn commands_are_found_by_their_words() {
         assert_eq!(found(&["kernel", "uptime"]), ("kernel uptime".to_string(), 2));
-        assert_eq!(found(&["kernel", "reboot", "warm"]), ("kernel reboot warm".to_string(), 3));
+        assert_eq!(
+            found(&["kernel", "reboot", "warm"]),
+            ("kernel reboot warm".to_string(), 3)
+        );
         assert_eq!(found(&["fs", "ls", "/sd"]), ("fs ls".to_string(), 2));
         assert_eq!(found(&["help"]), ("help".to_string(), 1));
     }
@@ -284,7 +309,10 @@ mod tests {
         assert!(matches!(lookup(&TABLE, &["kernel", "reboot"]), Lookup::Group(2)));
         assert!(matches!(lookup(&TABLE, &["nothing"]), Lookup::Unknown(0)));
         assert!(matches!(lookup(&TABLE, &["kernel", "nothing"]), Lookup::Unknown(1)));
-        assert!(matches!(lookup(&TABLE, &["kernel", "reboot", "tepid"]), Lookup::Unknown(2)));
+        assert!(matches!(
+            lookup(&TABLE, &["kernel", "reboot", "tepid"]),
+            Lookup::Unknown(2)
+        ));
         // Part of a word isn't the word.
         assert!(matches!(lookup(&TABLE, &["kern"]), Lookup::Unknown(0)));
         assert!(matches!(lookup(&TABLE, &["kernel", "up"]), Lookup::Unknown(1)));
@@ -292,7 +320,9 @@ mod tests {
 
     #[test]
     fn argument_counts() {
-        let Lookup::Run(command, _) = lookup(&TABLE, &["fs", "ls"]) else { panic!() };
+        let Lookup::Run(command, _) = lookup(&TABLE, &["fs", "ls"]) else {
+            panic!()
+        };
         assert!(!arguments_fit(command, 0));
         assert!(arguments_fit(command, 1));
         assert!(!arguments_fit(command, 2));
@@ -300,9 +330,18 @@ mod tests {
 
     #[test]
     fn children_come_sorted_and_once_each() {
-        assert_eq!(children(&TABLE, &[]).collect::<Vec<_>>(), ["fs", "help", "kernel", "log"]);
-        assert_eq!(children(&TABLE, &["kernel"]).collect::<Vec<_>>(), ["reboot", "threads", "uptime"]);
-        assert_eq!(children(&TABLE, &["kernel", "reboot"]).collect::<Vec<_>>(), ["cold", "warm"]);
+        assert_eq!(
+            children(&TABLE, &[]).collect::<Vec<_>>(),
+            ["fs", "help", "kernel", "log"]
+        );
+        assert_eq!(
+            children(&TABLE, &["kernel"]).collect::<Vec<_>>(),
+            ["reboot", "threads", "uptime"]
+        );
+        assert_eq!(
+            children(&TABLE, &["kernel", "reboot"]).collect::<Vec<_>>(),
+            ["cold", "warm"]
+        );
         assert_eq!(children(&TABLE, &["kernel", "uptime"]).count(), 0);
     }
 
@@ -314,19 +353,31 @@ mod tests {
 
     #[test]
     fn help_at_the_top() {
-        assert_eq!(help(&[]), "Commands:\n  fs\n  help    Says what there is\n  kernel  The kernel itself\n  log     With arguments, or below\n");
+        assert_eq!(
+            help(&[]),
+            "Commands:\n  fs\n  help    Says what there is\n  kernel  The kernel itself\n  log     With arguments, or below\n"
+        );
     }
 
     #[test]
     fn help_for_a_group() {
-        assert_eq!(help(&["kernel"]), "kernel: The kernel itself\nSubcommands:\n  reboot\n  threads\n  uptime   Time since boot\n");
-        assert_eq!(help(&["kernel", "reboot"]), "kernel reboot\nSubcommands:\n  cold  Loses RAM\n  warm  Keeps RAM\n");
+        assert_eq!(
+            help(&["kernel"]),
+            "kernel: The kernel itself\nSubcommands:\n  reboot\n  threads\n  uptime   Time since boot\n"
+        );
+        assert_eq!(
+            help(&["kernel", "reboot"]),
+            "kernel reboot\nSubcommands:\n  cold  Loses RAM\n  warm  Keeps RAM\n"
+        );
     }
 
     #[test]
     fn help_for_a_command() {
         assert_eq!(help(&["fs", "ls"]), "fs ls: Lists a directory\nUsage: fs ls <path>\n");
-        assert_eq!(help(&["log"]), "log: With arguments, or below\nUsage: log [module]\nSubcommands:\n  level  Sets a level\n");
+        assert_eq!(
+            help(&["log"]),
+            "log: With arguments, or below\nUsage: log [module]\nSubcommands:\n  level  Sets a level\n"
+        );
     }
 
     fn completion(line: &str) -> (usize, &'static str) {
@@ -355,8 +406,20 @@ mod tests {
             run("restart", "", "", 0, 0),
             run("resume", "", "", 0, 0),
         ];
-        assert_eq!(complete(&SHARED, b"r"), Completion { matches: 3, common: "es" });
-        assert_eq!(complete(&SHARED, b"rest"), Completion { matches: 1, common: "art" });
+        assert_eq!(
+            complete(&SHARED, b"r"),
+            Completion {
+                matches: 3,
+                common: "es"
+            }
+        );
+        assert_eq!(
+            complete(&SHARED, b"rest"),
+            Completion {
+                matches: 1,
+                common: "art"
+            }
+        );
         let mut seen = vec![];
         for_each_candidate(&SHARED, b"re", |word| seen.push(word.to_string()));
         assert_eq!(seen, ["reset", "restart", "resume"]);
@@ -399,7 +462,14 @@ mod tests {
             paths.dedup();
             let table: Vec<Command<u32>> = paths
                 .iter()
-                .map(|p| Command { path: String::leak(p.clone()), help: "", usage: "", min_args: 0, max_args: 0, handler: Some(0) })
+                .map(|p| Command {
+                    path: String::leak(p.clone()),
+                    help: "",
+                    usage: "",
+                    min_args: 0,
+                    max_args: 0,
+                    handler: Some(0),
+                })
                 .collect();
             for _ in 0..50 {
                 let tokens: Vec<&str> = (0..rng.below(4)).map(|_| vocabulary[rng.below(6) as usize]).collect();

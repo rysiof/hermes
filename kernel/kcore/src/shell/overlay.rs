@@ -114,7 +114,10 @@ mod tests {
 
     impl Rig {
         fn new() -> Self {
-            let mut rig = Self { overlay: Overlay::new(PROMPT), screen: Screen::new() };
+            let mut rig = Self {
+                overlay: Overlay::new(PROMPT),
+                screen: Screen::new(),
+            };
             rig.overlay.start_editing(&mut rig.screen);
             rig
         }
@@ -132,7 +135,11 @@ mod tests {
         }
 
         fn lines(&self) -> Vec<String> {
-            self.screen.lines().iter().map(|l| String::from_utf8(l.clone()).unwrap()).collect()
+            self.screen
+                .lines()
+                .iter()
+                .map(|l| String::from_utf8(l.clone()).unwrap())
+                .collect()
         }
 
         fn current(&self) -> String {
@@ -259,7 +266,11 @@ mod tests {
             let all: String = shown.concat();
             let sent: String = printed.chars().filter(|c| *c != '\n').collect();
             assert_eq!(all, sent, "seed {}", seed);
-            assert!(shown.iter().all(|line| !line.contains('$')), "seed {}: a prompt got left behind", seed);
+            assert!(
+                shown.iter().all(|line| !line.contains('$')),
+                "seed {}: a prompt got left behind",
+                seed
+            );
         }
     }
 }

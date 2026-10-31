@@ -433,8 +433,16 @@ mod tests {
         /// What the terminal shows is exactly the prompt, the line and the cursor.
         fn check(&self) {
             let expected = [PROMPT.as_bytes(), self.editor.line()].concat();
-            assert_eq!(self.screen.current_line(), expected, "the terminal shows something else");
-            assert_eq!(self.screen.column(), PROMPT.len() + self.editor.cursor(), "the cursor's somewhere else");
+            assert_eq!(
+                self.screen.current_line(),
+                expected,
+                "the terminal shows something else"
+            );
+            assert_eq!(
+                self.screen.column(),
+                PROMPT.len() + self.editor.cursor(),
+                "the cursor's somewhere else"
+            );
         }
     }
 
@@ -553,7 +561,14 @@ mod tests {
     #[test]
     fn unknown_escape_sequences_are_swallowed_whole() {
         let mut rig = Rig::new();
-        for sequence in [&b"\x1b[1;5C"[..], b"\x1b[200~", b"\x1b[?25h", b"\x1bx", b"\x1bOP", b"\x1b[99999999999~"] {
+        for sequence in [
+            &b"\x1b[1;5C"[..],
+            b"\x1b[200~",
+            b"\x1b[?25h",
+            b"\x1bx",
+            b"\x1bOP",
+            b"\x1b[99999999999~",
+        ] {
             rig.feed(sequence);
         }
         assert_eq!(rig.editor.line(), b"");
@@ -647,7 +662,13 @@ mod tests {
 
     impl Model {
         fn new() -> Self {
-            Self { line: vec![], cursor: 0, history: vec![], browsing: None, draft: vec![] }
+            Self {
+                line: vec![],
+                cursor: 0,
+                history: vec![],
+                browsing: None,
+                draft: vec![],
+            }
         }
 
         fn recall(&mut self, older: bool) {
@@ -807,8 +828,22 @@ mod tests {
                 if event == Event::Line {
                     rig.take();
                 }
-                assert_eq!(rig.editor.line(), &model.line[..], "seed {} step {} {:?}", seed, step, key);
-                assert_eq!(rig.editor.cursor(), model.cursor, "seed {} step {} {:?}", seed, step, key);
+                assert_eq!(
+                    rig.editor.line(),
+                    &model.line[..],
+                    "seed {} step {} {:?}",
+                    seed,
+                    step,
+                    key
+                );
+                assert_eq!(
+                    rig.editor.cursor(),
+                    model.cursor,
+                    "seed {} step {} {:?}",
+                    seed,
+                    step,
+                    key
+                );
                 rig.check();
             }
         }

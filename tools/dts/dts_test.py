@@ -229,5 +229,79 @@ class PowerTest(Base):
         )
 
 
+def flash(parts, size="0x4000", erase="0x1000"):
+    return f"""\
+/dts-v1/;
+/ {{
+    #address-cells = <1>;
+    #size-cells = <1>;
+    chosen {{ hermes,sram = &ram0; }};
+    ram0: memory@1000 {{ compatible = "mmio-sram"; reg = <0x1000 0x100>; }};
+    sim_flash: sim-flash {{
+        compatible = "hermes,sim-flash";
+        reg = <0x0 {size}>;
+        erase-block-size = <{erase}>;
+        write-block-size = <4>;
+        partitions {{
+            compatible = "fixed-partitions";
+            #address-cells = <1>;
+            #size-cells = <1>;
+            {parts}
+        }};
+    }};
+}};
+"""
+
+
+class FlashMapTest(Base):
+    GOOD = """
+        boot_part: partition@0 { label = "boot"; reg = <0x0 0x1000>; read-only; };
+        data_part: partition@1000 { reg = <0x1000 0x3000>; };
+    """
+
+    def generated(self, parts=GOOD, **kwargs):
+        return generate.generate_rust(self.compile(flash(parts, **kwargs)))
+
+    def test_partitions_are_generated_as_a_table(self):
+        rust = self.generated()
+        self.assertIn('("boot_part", "boot", "hermes,sim-flash", 0x0, 0x1000, true)', rust)
+        self.assertIn('("data_part", "data_part", "hermes,sim-flash", 0x1000, 0x3000, false)', rust)
+
+    def test_no_partitions_gives_an_empty_table(self):
+        rust = generate.generate_rust(self.compile(BASE))
+        self.assertIn("PARTITIONS: [(&str, &str, &str, usize, usize, bool); 0] = []", rust)
+
+    def test_a_disabled_partition_isnt_there(self):
+        rust = self.generated('off_part: partition@0 { reg = <0x0 0x1000>; status = "disabled"; };')
+        self.assertNotIn("off_part", rust.split("pub mod flash_map")[1])
+
+    def refuses(self, parts, message):
+        with self.assertRaisesRegex(ValueError, message):
+            self.generated(parts)
+
+    def test_overlapping_partitions_are_an_error(self):
+        self.refuses("a: partition@0 { reg = <0x0 0x2000>; }; b: partition@1000 { reg = <0x1000 0x1000>; };", "overlaps")
+
+    def test_past_the_end_of_the_flash_is_an_error(self):
+        self.refuses("a: partition@3000 { reg = <0x3000 0x2000>; };", "past the end")
+
+    def test_part_of_an_erase_block_is_an_error(self):
+        self.refuses("a: partition@800 { reg = <0x800 0x1000>; };", "erase blocks")
+        self.refuses("a: partition@0 { reg = <0x0 0x800>; };", "erase blocks")
+
+    def test_a_name_used_twice_is_an_error(self):
+        self.refuses(
+            'a: partition@0 { label = "x"; reg = <0x0 0x1000>; }; b: partition@1000 { label = "x"; reg = <0x1000 0x1000>; };',
+            "used twice",
+        )
+
+    def test_a_partition_with_no_node_label_is_an_error(self):
+        self.refuses("partition@0 { reg = <0x0 0x1000>; };", "node label")
+
+    def test_kconfig_has_the_flash_simulator_symbol(self):
+        kconfig = generate.generate_kconfig(self.compile(flash(self.GOOD)))
+        self.assertIn("config DT_HAS_HERMES_SIM_FLASH_ENABLED\n\tdef_bool y", kconfig)
+
+
 if __name__ == "__main__":
     unittest.main()

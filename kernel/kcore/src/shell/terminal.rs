@@ -15,7 +15,13 @@ pub struct Screen {
 
 impl Screen {
     pub fn new() -> Self {
-        Self { finished: Vec::new(), cells: Vec::new(), column: 0, bells: 0, pending: Vec::new() }
+        Self {
+            finished: Vec::new(),
+            cells: Vec::new(),
+            column: 0,
+            bells: 0,
+            pending: Vec::new(),
+        }
     }
 
     pub fn current_line(&self) -> Vec<u8> {
@@ -50,14 +56,20 @@ impl Screen {
                 let count = number.unwrap();
                 assert!(count > 0, "a terminal takes zero for one");
                 self.column += count;
-                assert!(self.column <= self.cells.len(), "the cursor went past the end of the line");
+                assert!(
+                    self.column <= self.cells.len(),
+                    "the cursor went past the end of the line"
+                );
             }
             b'D' => {
                 let count = number.unwrap();
                 assert!(count > 0, "a terminal takes zero for one");
                 self.column = self.column.checked_sub(count).expect("the cursor went off the left");
             }
-            _ => panic!("an escape sequence nothing here expects: {:?} {}", parameter, last as char),
+            _ => panic!(
+                "an escape sequence nothing here expects: {:?} {}",
+                parameter, last as char
+            ),
         }
     }
 

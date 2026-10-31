@@ -65,7 +65,9 @@ fn console_write(addr: usize, len: usize) -> Result<usize, Error> {
         let mut offsets = chunk..len.min(chunk + CONSOLE_CHUNK);
         crate::console::write_raw(|| {
             // SAFETY: just checked as readable by the caller, so it's mapped.
-            offsets.next().map(|offset| unsafe { ((addr + offset) as *const u8).read_volatile() })
+            offsets
+                .next()
+                .map(|offset| unsafe { ((addr + offset) as *const u8).read_volatile() })
         });
     }
     Ok(len)

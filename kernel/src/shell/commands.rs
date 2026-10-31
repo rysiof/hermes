@@ -89,9 +89,17 @@ mod kernel {
     }
 
     #[cfg(CONFIG_SHELL_CMD_REBOOT)]
-    crate::shell_cmd!("kernel reboot warm", help = "Resets, keeping retained RAM", handler = reboot_warm);
+    crate::shell_cmd!(
+        "kernel reboot warm",
+        help = "Resets, keeping retained RAM",
+        handler = reboot_warm
+    );
     #[cfg(CONFIG_SHELL_CMD_REBOOT)]
-    crate::shell_cmd!("kernel reboot cold", help = "Resets, as if the power went", handler = reboot_cold);
+    crate::shell_cmd!(
+        "kernel reboot cold",
+        help = "Resets, as if the power went",
+        handler = reboot_cold
+    );
     #[cfg(CONFIG_SHELL_CMD_REBOOT)]
     crate::shell_group!("kernel reboot", help = "Resets the machine");
 }
@@ -107,7 +115,13 @@ mod irq {
         for line in 0..hermes_config::NUM_IRQS {
             let count = crate::telemetry::irq_count(line);
             if count != 0 {
-                say!(shell, "{:>4}  {:>5}  {:>9}", line, count, crate::irq::unclaimed_count(line));
+                say!(
+                    shell,
+                    "{:>4}  {:>5}  {:>9}",
+                    line,
+                    count,
+                    crate::irq::unclaimed_count(line)
+                );
             }
         }
         Ok(())
@@ -139,7 +153,13 @@ mod device {
         while let Some(device) = next_after(after) {
             after = Some(device.identity.ordinal);
             #[cfg(CONFIG_PM)]
-            say!(shell, "{}: {:?}, {:?}", name(device), device.status(), crate::pm::device::state(device));
+            say!(
+                shell,
+                "{}: {:?}, {:?}",
+                name(device),
+                device.status(),
+                crate::pm::device::state(device)
+            );
             #[cfg(not(CONFIG_PM))]
             say!(shell, "{}: {:?}", name(device), device.status());
         }
@@ -182,9 +202,21 @@ mod device {
     }
 
     #[cfg(CONFIG_PM)]
-    crate::shell_cmd!("device suspend", usage = "<device>", args = 1..=1, help = "Suspends a device", handler = suspend);
+    crate::shell_cmd!(
+        "device suspend",
+        usage = "<device>",
+        args = 1..=1,
+        help = "Suspends a device",
+        handler = suspend
+    );
     #[cfg(CONFIG_PM)]
-    crate::shell_cmd!("device resume", usage = "<device>", args = 1..=1, help = "Resumes a device", handler = resume);
+    crate::shell_cmd!(
+        "device resume",
+        usage = "<device>",
+        args = 1..=1,
+        help = "Resumes a device",
+        handler = resume
+    );
 }
 
 #[cfg(CONFIG_SHELL_CMD_PM)]
@@ -325,7 +357,13 @@ mod fs {
         Ok(())
     }
 
-    crate::shell_cmd!("fs ls", usage = "<directory>", args = 1..=1, help = "Lists a directory", handler = ls);
+    crate::shell_cmd!(
+        "fs ls",
+        usage = "<directory>",
+        args = 1..=1,
+        help = "Lists a directory",
+        handler = ls
+    );
 
     fn cat(shell: &mut Shell, args: &[&str]) -> Result<(), i32> {
         let mut file = check(shell, args[0], fs::File::open(args[0], OpenOptions::READ))?;
@@ -345,7 +383,13 @@ mod fs {
         Ok(())
     }
 
-    crate::shell_cmd!("fs cat", usage = "<file>", args = 1..=1, help = "Prints a file", handler = cat);
+    crate::shell_cmd!(
+        "fs cat",
+        usage = "<file>",
+        args = 1..=1,
+        help = "Prints a file",
+        handler = cat
+    );
 
     #[cfg(CONFIG_SHELL_CMD_FS_WRITE)]
     fn write(shell: &mut Shell, args: &[&str]) -> Result<(), i32> {
@@ -376,7 +420,13 @@ mod fs {
     }
 
     #[cfg(CONFIG_SHELL_CMD_FS_WRITE)]
-    crate::shell_cmd!("fs rm", usage = "<file>", args = 1..=1, help = "Removes a file", handler = rm);
+    crate::shell_cmd!(
+        "fs rm",
+        usage = "<file>",
+        args = 1..=1,
+        help = "Removes a file",
+        handler = rm
+    );
 
     #[cfg(CONFIG_SHELL_CMD_FS_WRITE)]
     fn mkdir(shell: &mut Shell, args: &[&str]) -> Result<(), i32> {
@@ -384,7 +434,13 @@ mod fs {
     }
 
     #[cfg(CONFIG_SHELL_CMD_FS_WRITE)]
-    crate::shell_cmd!("fs mkdir", usage = "<directory>", args = 1..=1, help = "Makes a directory", handler = mkdir);
+    crate::shell_cmd!(
+        "fs mkdir",
+        usage = "<directory>",
+        args = 1..=1,
+        help = "Makes a directory",
+        handler = mkdir
+    );
 }
 
 #[cfg(CONFIG_SHELL_CMD_MODULE)]
@@ -464,7 +520,13 @@ mod module {
         handler = load
     );
     #[cfg(CONFIG_SHELL_CMD_MODULE_LOAD)]
-    crate::shell_cmd!("module unload", usage = "<name>", args = 1..=1, help = "Stops and frees a module", handler = unload);
+    crate::shell_cmd!(
+        "module unload",
+        usage = "<name>",
+        args = 1..=1,
+        help = "Stops and frees a module",
+        handler = unload
+    );
 }
 
 #[cfg(CONFIG_SHELL_CMD_SERVICE)]

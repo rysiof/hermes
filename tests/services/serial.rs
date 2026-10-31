@@ -34,7 +34,9 @@ fn sleep_a_moment() {
 
 /// A running sum, enough to tell whether anything in a long line went missing or moved.
 fn checksum(bytes: &[u8]) -> u32 {
-    bytes.iter().fold(0, |sum, &byte| sum.wrapping_mul(31).wrapping_add(byte.into()))
+    bytes
+        .iter()
+        .fold(0, |sum, &byte| sum.wrapping_mul(31).wrapping_add(byte.into()))
 }
 
 fn entry() {
