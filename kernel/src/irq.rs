@@ -183,6 +183,27 @@ pub fn set_test_hook(hook: Option<fn()>) {
 }
 
 #[cfg(CONFIG_IRQ_TEST_HOOK)]
+static SYSCALL_TEST_HOOK: KCell<Option<fn()>> = KCell::new(None);
+
+/// Runs `hook` on every system call from now on, as part of it, until replaced.
+#[cfg(CONFIG_IRQ_TEST_HOOK)]
+pub fn set_syscall_test_hook(hook: Option<fn()>) {
+    let mut guard = KernelGuard::lock();
+    *SYSCALL_TEST_HOOK.get(&mut guard.token) = hook;
+}
+
+#[cfg(CONFIG_IRQ_TEST_HOOK)]
+pub(crate) fn run_syscall_test_hook() {
+    let hook = {
+        let mut guard = KernelGuard::lock();
+        *SYSCALL_TEST_HOOK.get(&mut guard.token)
+    };
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
+#[cfg(CONFIG_IRQ_TEST_HOOK)]
 fn run_test_hook() {
     let hook = {
         let mut guard = KernelGuard::lock();

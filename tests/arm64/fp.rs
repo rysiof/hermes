@@ -4,7 +4,7 @@
 #![no_main]
 
 use core::arch::asm;
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering::SeqCst};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst};
 use hermes::domain::{MemDomain, UserData};
 use hermes::thread::{Thread, ThreadEnd, sleep, yield_now};
 use hermes::{Arch, Cpu, irq, sync::Semaphore, user};
@@ -181,8 +181,10 @@ fn write_secret() {
             "mov v\\n\\().16b, v0.16b",
             ".endr",
             "msr fpcr, {fpcr}",
+            "msr fpsr, {fpsr}",
             secret = in(reg) SECRET,
             fpcr = in(reg) 3u64 << 22,
+            fpsr = in(reg) 0xf800_0000u64,
             out("v0") _, out("v1") _, out("v2") _, out("v3") _, out("v4") _, out("v5") _, out("v6") _, out("v7") _,
             out("v8") _, out("v9") _, out("v10") _, out("v11") _, out("v12") _, out("v13") _, out("v14") _, out("v15") _,
             out("v16") _, out("v17") _, out("v18") _, out("v19") _, out("v20") _, out("v21") _, out("v22") _, out("v23") _,
@@ -226,12 +228,34 @@ extern "C" fn yield_once() {
 }
 
 static KERNEL_FAILED: AtomicU32 = AtomicU32::new(0);
+static STOP: UserData<AtomicBool> = UserData::new(AtomicBool::new(false));
+const ROUNDS: u32 = 30;
+
+/// Takes the CPU from whatever's running, again and again, and leaves its registers full of other
+/// things. Waking on the timer's interrupt, it's a switch from an interrupt, every time.
+fn disturb() {
+    for _ in 0..ROUNDS {
+        write_secret();
+        sleep(1);
+    }
+    STOP.store(true, SeqCst);
+}
+
+hermes::thread!(DISTURB, stack = 4096, priority = 5, disturb);
+
+/// Until everything meant to get in the way has finished doing so, however long that takes.
+fn spin_until_stopped(seed: u64) -> bool {
+    while !STOP.load(SeqCst) {
+        if !spin_check(seed, 2_000) {
+            return false;
+        }
+    }
+    true
+}
 
 fn spin_kernel(seed: u64) {
-    for _ in 0..10 {
-        if !spin_check(seed, 20_000) {
-            KERNEL_FAILED.fetch_add(1, SeqCst);
-        }
+    if !spin_until_stopped(seed) {
+        KERNEL_FAILED.fetch_add(1, SeqCst);
     }
 }
 
@@ -287,10 +311,8 @@ static USER_C: MemDomain = MemDomain::new();
 static TEXT: [u8; 2] = *b".\n";
 
 fn user_spin(seed: u64) {
-    for _ in 0..10 {
-        if !spin_check(seed, 20_000) {
-            user::exit(0xbad);
-        }
+    if !spin_until_stopped(seed) {
+        user::exit(0xbad);
     }
 }
 
@@ -303,6 +325,15 @@ fn user_spin_b() {
 
 hermes::user_thread!(U_SPIN_A, stack = 4096, domain = &USER_A, priority = 20, user_spin_a);
 hermes::user_thread!(U_SPIN_B, stack = 4096, domain = &USER_B, priority = 20, user_spin_b);
+
+/// What the kernel might do on a system call, which is its right, and has registers to do it with:
+/// they're preempted too, and all the user's are still there afterwards.
+fn system_call_uses_fp() {
+    if !spin_check(0xb6_0000, 500) {
+        KERNEL_FAILED.fetch_add(1, SeqCst);
+    }
+    write_secret();
+}
 
 fn user_system_calls() {
     let text = TEXT.as_ptr() as usize;
@@ -364,12 +395,15 @@ hermes::ktest! {
         irq::set_test_hook(Some(interrupt_uses_fp));
         INTERRUPTS.store(0, SeqCst);
         KERNEL_FAILED.store(0, SeqCst);
+        STOP.store(false, SeqCst);
+        DISTURB.start();
         SPIN_A.start();
         SPIN_B.start();
         SPIN_C.start();
         SPIN_A.join();
         SPIN_B.join();
         SPIN_C.join();
+        DISTURB.join();
         irq::set_test_hook(None);
         assert_eq!(KERNEL_FAILED.load(SeqCst), 0);
         assert!(INTERRUPTS.load(SeqCst) > 0, "nothing interrupted the threads");
@@ -418,19 +452,31 @@ hermes::ktest! {
     }
 
     fn user_state_survives_preemption_by_threads_and_interrupts_that_use_it() {
+        USER_A.add_data(&STOP).unwrap();
+        USER_B.add_data(&STOP).unwrap();
         irq::set_test_hook(Some(interrupt_uses_fp));
         INTERRUPTS.store(0, SeqCst);
+        STOP.store(false, SeqCst);
+        DISTURB.start();
         U_SPIN_A.start();
         U_SPIN_B.start();
         let ends = [join(&U_SPIN_A), join(&U_SPIN_B)];
+        DISTURB.join();
         irq::set_test_hook(None);
         assert_eq!(ends, [ThreadEnd::Exited(0), ThreadEnd::Exited(0)]);
         assert!(INTERRUPTS.load(SeqCst) > 0, "nothing interrupted the threads");
     }
 
     fn user_state_survives_every_system_call() {
+        KERNEL_FAILED.store(0, SeqCst);
+        irq::set_syscall_test_hook(Some(system_call_uses_fp));
+        irq::set_test_hook(Some(interrupt_uses_fp));
         U_CALLS.start();
-        assert_eq!(join(&U_CALLS), ThreadEnd::Exited(0));
+        let end = join(&U_CALLS);
+        irq::set_test_hook(None);
+        irq::set_syscall_test_hook(None);
+        assert_eq!(end, ThreadEnd::Exited(0));
+        assert_eq!(KERNEL_FAILED.load(SeqCst), 0);
     }
 
     fn user_state_survives_blocking_while_others_use_it() {
@@ -449,8 +495,10 @@ hermes::ktest! {
     fn user_mode_sees_nothing_of_the_kernel_or_other_threads() {
         irq::set_test_hook(Some(interrupt_uses_fp));
         write_secret();
+        irq::set_syscall_test_hook(Some(system_call_uses_fp));
         U_FRESH.start();
         let end = join(&U_FRESH);
+        irq::set_syscall_test_hook(None);
         irq::set_test_hook(None);
         assert_eq!(end, ThreadEnd::Exited(0));
     }

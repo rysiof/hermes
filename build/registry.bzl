@@ -56,7 +56,7 @@ BOARDS = {
     },
 }
 
-# How many "CPU Reset" lines QEMU's `-d cpu_reset` log has per machine reset, unless a board says
+# How many "CPU Reset" lines QEMU's `-d cpu_reset` log has per CPU per machine reset, unless a board says
 # otherwise, and just from starting. It's what tests of resets compare against.
 CPU_RESETS_PER_RESET = 1
 CPU_RESETS_AT_START = 2
@@ -87,14 +87,27 @@ def _arm64_virt(cpu, machine = "", platform = "//build/platforms:arm64"):
 
 _ARM64_BOARDS = {
     "qemu_cortex_a57": _arm64_virt("cortex-a57"),
-    "qemu_cortex_a72": _arm64_virt("cortex-a72"),
     "qemu_cortex_a76": _arm64_virt("cortex-a76"),
-    "qemu_neoverse_n1": _arm64_virt("neoverse-n1"),
     "qemu_arm64_max": _arm64_virt("max"),
     # Started at the level given, by the machine, and leaves it for EL1 itself.
     "qemu_arm64_el2": _arm64_virt("cortex-a53", ",virtualization=on"),
     "qemu_arm64_el3": _arm64_virt("cortex-a53", ",secure=on"),
     "qemu_arm64_fp": _arm64_virt("cortex-a53", platform = "//build/platforms:arm64_fp"),
+    # No GIC and no PSCI. QEMU runs an ELF's entry on all four CPUs, at EL3, where the firmware it's
+    # standing in for would have left the first at EL2. It only has the amount of RAM it has.
+    "qemu_raspi3b": {
+        "platform": "//build/platforms:arm64",
+        "qemu": "qemu-system-aarch64",
+        "qemu_args": [
+            "-machine",
+            "raspi3b",
+            "-semihosting-config",
+            "enable=on,target=native",
+        ],
+        "exit": "semihosting",
+        # All of which QEMU's log of resets has in it.
+        "cpus": 4,
+    },
 }
 _RISCV_BOARDS = {}
 

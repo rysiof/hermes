@@ -1,0 +1,67 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,sram = &ram0;
+        hermes,memprot = &mmu;
+        hermes,console = &uart0;
+        hermes,intc = &intc;
+        hermes,timer = &gtimer;
+    };
+
+    /* Where the firmware would load a 64-bit kernel, and as much as the other boards have. There's
+     * 1 GiB, but what's left of it is only worth anything to a test that wants it. */
+    ram0: memory@80000 {
+        compatible = "mmio-sram";
+        reg = <0x80000 0x3f80000>;
+    };
+
+    mmu: memprot {
+        compatible = "arm,armv8-vmsa";
+    };
+
+    /* The peripherals, and the local controller just above them, as 2 MiB blocks. */
+    mmio_window: mmio-window@3f000000 {
+        compatible = "hermes,mmio-window";
+        reg = <0x3f000000 0x1200000>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        intc: interrupt-controller@40000000 {
+            compatible = "brcm,bcm2836-l1-intc";
+            reg = <0x40000000 0x100>, <0x3f00b200 0x200>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+        };
+
+        pm: power-management@3f100000 {
+            compatible = "brcm,bcm2835-pm";
+            reg = <0x3f100000 0x28>;
+        };
+
+        /* The BCM2835's interrupt 57, which is 32 more here. */
+        uart0: serial@3f201000 {
+            compatible = "arm,pl011";
+            reg = <0x3f201000 0x1000>;
+            interrupt-parent = <&intc>;
+            interrupts = <89 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        /* CNTPNSIRQ, as the local controller has it. */
+        gtimer: timer {
+            compatible = "arm,armv8-timer";
+            interrupt-parent = <&intc>;
+            interrupts = <1 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+    };
+};

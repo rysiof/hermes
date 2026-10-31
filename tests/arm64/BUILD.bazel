@@ -10,7 +10,7 @@ load("//build:defs.bzl", "hermes_test")
 ) for level, boards in [
     (1, ["qemu_arm64", "qemu_arm64_max", "qemu_arm64_fp"]),
     (2, ["qemu_arm64_el2"]),
-    (3, ["qemu_arm64_el3"]),
+    (3, ["qemu_arm64_el3", "qemu_raspi3b"]),
 ]]
 
 # Started at EL3 of a CPU with EL2 and all the features: EL3 goes by way of EL2.
@@ -30,6 +30,15 @@ hermes_test(
     boards = ["qemu_arm64_el3"],
     expect_resets = 4,
     qemu_args = _ALL_LEVELS,
+)
+
+# Everything that resets and turns off in its own way.
+hermes_test(
+    name = "reset_then_off",
+    srcs = ["reset_then_off.rs"],
+    boards = ["qemu_arm64", "qemu_arm64_el2", "qemu_arm64_el3", "qemu_raspi3b"],
+    expect_resets = 1,
+    power_off = True,
 )
 
 hermes_test(
@@ -54,4 +63,10 @@ hermes_test(
     name = "no_fp",
     srcs = ["no_fp.rs"],
     boards = ["qemu_arm64", "qemu_arm64_max"],
+)
+
+hermes_test(
+    name = "bcm2836",
+    srcs = ["bcm2836.rs"],
+    boards = ["qemu_raspi3b"],
 )

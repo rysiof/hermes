@@ -721,13 +721,16 @@ const X19: usize = 0;
 const X30: usize = 11;
 const DAIF_I: u64 = 1 << 7;
 
+#[cfg(not(CONFIG_ARM64_BCM2835_PM))]
 const PSCI_SYSTEM_OFF: u64 = 0x8400_0008;
+#[cfg(not(CONFIG_ARM64_BCM2835_PM))]
 const PSCI_SYSTEM_RESET: u64 = 0x8400_0009;
 
 /// Asks whatever's above for PSCI's service, by the way there is at the level this started at. On
 /// QEMU's `virt`, QEMU itself answers: at the first level it hasn't let this have, which with no
 /// EL2 is `hvc`, and with EL2 is `smc`. At EL3 there's nothing there but what the boot code left,
 /// which only answers `smc` if there's a way to do what's asked. With no way, this returns.
+#[cfg(not(CONFIG_ARM64_BCM2835_PM))]
 fn psci_call(function: u64) {
     // SAFETY: a firmware call. These functions take no arguments, and only return on failure.
     unsafe {
@@ -740,6 +743,43 @@ fn psci_call(function: u64) {
             _ => {}
         }
     }
+}
+
+/// The BCM2835's power manager, which is how Linux does these on a Raspberry Pi too: its watchdog
+/// resets the chip right away. If the firmware's own partition number says "halt", it stops there.
+#[cfg(CONFIG_ARM64_BCM2835_PM)]
+fn bcm2835_reset(halt: bool) {
+    const PASSWORD: u32 = 0x5a00_0000;
+    const RSTC_FULL_RESET: u32 = 0x20;
+    const RSTC_WRCFG_MASK: u32 = 0x30;
+    const RSTS_PARTITION_HALT: u32 = 0x555;
+    const WATCHDOG_TICKS: u32 = 10;
+    const PM: usize = hermes_dt::labels::pm::REG_ADDR;
+    let (rstc, rsts, wdog) = (PM + 0x1c, PM + 0x20, PM + 0x24);
+    // SAFETY: these registers are on the map of the kernel and of each domain, and this resets.
+    unsafe {
+        if halt {
+            let value = (rsts as *const u32).read_volatile();
+            (rsts as *mut u32).write_volatile(value | PASSWORD | RSTS_PARTITION_HALT);
+        }
+        (wdog as *mut u32).write_volatile(PASSWORD | WATCHDOG_TICKS);
+        let value = (rstc as *const u32).read_volatile() & !RSTC_WRCFG_MASK;
+        (rstc as *mut u32).write_volatile(value | PASSWORD | RSTC_FULL_RESET);
+    }
+    // That's not instant, by the ticks given, or under QEMU, whose main loop acts on it. If this
+    // gets to the end of this, a second by the clock, the hardware isn't what it was said to be.
+    let start = Cpu::cycle_count();
+    while Cpu::cycle_count() - start < frequency_hz() {
+        core::hint::spin_loop();
+    }
+}
+
+#[cfg(CONFIG_ARM64_BCM2835_PM)]
+fn frequency_hz() -> u64 {
+    let hz: u64;
+    // SAFETY: reads a read-only register.
+    unsafe { asm!("mrs {}, cntfrq_el0", out(reg) hz, options(nomem, nostack)) };
+    hz
 }
 
 pub struct Cpu;
@@ -928,12 +968,18 @@ unsafe impl Arch for Cpu {
     /// PSCI has a warm reset as an optional extra, and QEMU doesn't implement that, so the two
     /// kinds are the same here.
     fn reset(_kind: ResetKind) -> ! {
+        #[cfg(CONFIG_ARM64_BCM2835_PM)]
+        bcm2835_reset(false);
+        #[cfg(not(CONFIG_ARM64_BCM2835_PM))]
         psci_call(PSCI_SYSTEM_RESET);
         // PSCI doesn't return from this if it's there at all.
         Self::exit(ExitCode::Failure)
     }
 
     fn power_off() -> ! {
+        #[cfg(CONFIG_ARM64_BCM2835_PM)]
+        bcm2835_reset(true);
+        #[cfg(not(CONFIG_ARM64_BCM2835_PM))]
         psci_call(PSCI_SYSTEM_OFF);
         Self::exit(ExitCode::Failure)
     }

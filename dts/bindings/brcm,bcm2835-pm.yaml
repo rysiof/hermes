@@ -1,0 +1,3 @@
+description: The BCM2835's power manager, which is the only way to reset or turn off the chip.
+compatible: "brcm,bcm2835-pm"
+include: base.yaml

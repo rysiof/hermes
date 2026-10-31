@@ -6,7 +6,7 @@ exports_files([
 ])
 
 hermes_board(
-    name = "qemu_cortex_a72",
+    name = "qemu_raspi3b",
     defconfig = "defconfig",
     dts = "board.dts",
     visibility = ["//visibility:public"],

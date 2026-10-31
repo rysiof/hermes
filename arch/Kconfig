@@ -34,6 +34,11 @@ config MMIO_WINDOW
 	default y
 	depends on DT_HAS_HERMES_MMIO_WINDOW_ENABLED
 
+config ARM64_BCM2835_PM
+	bool "Reset and power off by the BCM2835's power manager"
+	default y
+	depends on ARCH_ARM64 && DT_HAS_BRCM_BCM2835_PM_ENABLED
+
 config ARM64_SECURE_POWER_GPIO
 	bool "Power lines on a PL061 that EL3 reaches, as firmware"
 	default y

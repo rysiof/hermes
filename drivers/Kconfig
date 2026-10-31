@@ -30,6 +30,11 @@ config INTC_GICV3
 	default y
 	depends on DT_HAS_ARM_GIC_V3_ENABLED
 
+config INTC_BCM2836
+	bool "BCM2836 local interrupt controller and BCM2835 interrupt controller"
+	default y
+	depends on DT_HAS_BRCM_BCM2836_L1_INTC_ENABLED
+
 config INTC_NVIC
 	bool "ARMv7-M NVIC"
 	default y

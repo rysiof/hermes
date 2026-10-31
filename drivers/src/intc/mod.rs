@@ -22,6 +22,8 @@ pub trait Controller {
     fn raise_soft();
 }
 
+#[cfg(CONFIG_INTC_BCM2836)]
+pub mod bcm2836;
 #[cfg(CONFIG_INTC_GICV3)]
 pub mod gicv3;
 #[cfg(CONFIG_INTC_IOAPIC)]
@@ -41,6 +43,10 @@ macro_rules! intc_type {
     (arm_gic_v3, $node:ident) => {
         /// The controller named by `chosen { hermes,intc }`.
         pub type Intc = gicv3::GicV3;
+    };
+    (brcm_bcm2836_l1_intc, $node:ident) => {
+        /// The controller named by `chosen { hermes,intc }`.
+        pub type Intc = bcm2836::Bcm2836;
     };
     (arm_armv7m_nvic, $node:ident) => {
         /// The controller named by `chosen { hermes,intc }`.
