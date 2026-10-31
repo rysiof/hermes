@@ -43,17 +43,35 @@ fn what_a_controller_cannot_do_is_refused() {
         directions: Capabilities::MEMORY_TO_MEMORY,
         ..CAPS
     };
-    assert_eq!(only_memory.check(&Config::new(Direction::MemoryToPeripheral, &[A])), Err(Invalid::Direction));
+    assert_eq!(
+        only_memory.check(&Config::new(Direction::MemoryToPeripheral, &[A])),
+        Err(Invalid::Direction)
+    );
     assert_eq!(check(Config::memory_to_memory(&[])), Err(Invalid::NoBlocks));
     assert_eq!(check(Config::memory_to_memory(&[A; 9])), Err(Invalid::TooManyBlocks));
-    assert_eq!(check(Config::memory_to_memory(&[Block::new(0x1000, 0x2000, 0)])), Err(Invalid::EmptyBlock));
-    assert_eq!(check(Config::memory_to_memory(&[Block::new(0x1000, 0x2000, 4097)])), Err(Invalid::BlockTooLarge));
-    assert_eq!(check(Config::memory_to_memory(&[A]).data_size(8)), Err(Invalid::DataSize));
-    assert_eq!(check(Config::memory_to_memory(&[A]).data_size(3)), Err(Invalid::DataSize));
+    assert_eq!(
+        check(Config::memory_to_memory(&[Block::new(0x1000, 0x2000, 0)])),
+        Err(Invalid::EmptyBlock)
+    );
+    assert_eq!(
+        check(Config::memory_to_memory(&[Block::new(0x1000, 0x2000, 4097)])),
+        Err(Invalid::BlockTooLarge)
+    );
+    assert_eq!(
+        check(Config::memory_to_memory(&[A]).data_size(8)),
+        Err(Invalid::DataSize)
+    );
+    assert_eq!(
+        check(Config::memory_to_memory(&[A]).data_size(3)),
+        Err(Invalid::DataSize)
+    );
     assert_eq!(check(Config::memory_to_memory(&[A]).burst(32)), Err(Invalid::Burst));
     assert_eq!(check(Config::memory_to_memory(&[A]).burst(3)), Err(Invalid::Burst));
     assert_eq!(check(Config::memory_to_memory(&[A]).burst(0)), Err(Invalid::Burst));
-    assert_eq!(check(Config::new(Direction::MemoryToPeripheral, &[A]).slot(4)), Err(Invalid::Slot));
+    assert_eq!(
+        check(Config::new(Direction::MemoryToPeripheral, &[A]).slot(4)),
+        Err(Invalid::Slot)
+    );
     assert_eq!(check(Config::memory_to_memory(&[A]).slot(4)), Ok(()));
 }
 
@@ -86,14 +104,26 @@ fn addresses_and_sizes_go_by_the_data_unit() {
 fn addresses_have_to_be_within_reach_and_not_wrap() {
     let block = |source: u64, dest: u64| [Block::new(source, dest, 64)];
     assert_eq!(check(Config::memory_to_memory(&block((1 << 32) - 64, 0))), Ok(()));
-    assert_eq!(check(Config::memory_to_memory(&block((1 << 32) - 63, 0))), Err(Invalid::AddressRange));
-    assert_eq!(check(Config::memory_to_memory(&block(0, 1 << 32))), Err(Invalid::AddressRange));
+    assert_eq!(
+        check(Config::memory_to_memory(&block((1 << 32) - 63, 0))),
+        Err(Invalid::AddressRange)
+    );
+    assert_eq!(
+        check(Config::memory_to_memory(&block(0, 1 << 32))),
+        Err(Invalid::AddressRange)
+    );
     let everywhere = Capabilities {
         address_limit: 0,
         ..CAPS
     };
-    assert_eq!(everywhere.check(&Config::memory_to_memory(&block(0xffff_ffff_0000_0000, 0))), Ok(()));
-    assert_eq!(everywhere.check(&Config::memory_to_memory(&block(u64::MAX - 8, 0))), Err(Invalid::AddressRange));
+    assert_eq!(
+        everywhere.check(&Config::memory_to_memory(&block(0xffff_ffff_0000_0000, 0))),
+        Ok(())
+    );
+    assert_eq!(
+        everywhere.check(&Config::memory_to_memory(&block(u64::MAX - 8, 0))),
+        Err(Invalid::AddressRange)
+    );
 }
 
 #[test]
@@ -102,10 +132,7 @@ fn a_fixed_address_only_needs_its_one_unit() {
     assert_eq!(check(Config::memory_to_memory(&block)), Ok(()));
     let high = [Block::new(0x1000, (1 << 32) - 1, 64).adjust(Adjust::Increment, Adjust::Fixed)];
     assert_eq!(check(Config::memory_to_memory(&high)), Ok(()));
-    let no_fixed = Capabilities {
-        fixed: false,
-        ..CAPS
-    };
+    let no_fixed = Capabilities { fixed: false, ..CAPS };
     assert_eq!(no_fixed.check(&Config::memory_to_memory(&block)), Err(Invalid::Adjust));
 }
 
@@ -119,7 +146,10 @@ fn decrementing_covers_what_is_below_it() {
     assert_eq!(down.check(&Config::memory_to_memory(&block)), Ok(()));
     assert_eq!(check(Config::memory_to_memory(&block)), Err(Invalid::Adjust));
     let below_zero = [Block::new(0x10, 0x2000, 256).adjust(Adjust::Decrement, Adjust::Increment)];
-    assert_eq!(down.check(&Config::memory_to_memory(&below_zero)), Err(Invalid::AddressRange));
+    assert_eq!(
+        down.check(&Config::memory_to_memory(&below_zero)),
+        Err(Invalid::AddressRange)
+    );
 }
 
 #[test]
@@ -184,7 +214,10 @@ fn nothing_starts_before_it_is_configured() {
 fn a_bad_config_changes_nothing() {
     let mut core = Core::new();
     core.configure(&Config::memory_to_memory(&[A]), &CAPS).unwrap();
-    assert_eq!(core.configure(&Config::memory_to_memory(&[]), &CAPS), Err(Invalid::NoBlocks.into()));
+    assert_eq!(
+        core.configure(&Config::memory_to_memory(&[]), &CAPS),
+        Err(Invalid::NoBlocks.into())
+    );
     assert_eq!(core.blocks(), &[A]);
     assert_eq!(core.state(), State::Configured);
 }
@@ -192,7 +225,10 @@ fn a_bad_config_changes_nothing() {
 #[test]
 fn more_blocks_than_it_keeps_are_refused_even_if_the_hardware_could() {
     let mut core = ChannelCore::<2>::new();
-    assert_eq!(core.configure(&Config::memory_to_memory(&[A, B, C]), &CAPS), Err(Invalid::TooManyBlocks.into()));
+    assert_eq!(
+        core.configure(&Config::memory_to_memory(&[A, B, C]), &CAPS),
+        Err(Invalid::TooManyBlocks.into())
+    );
 }
 
 #[test]
@@ -203,7 +239,8 @@ fn hardware_runs_a_chain_unless_told_each_block() {
     core.configure(&Config::memory_to_memory(&[A, B]), &CAPS).unwrap();
     assert_eq!(core.start(), Ok(Action::Chain));
     core.stop();
-    core.configure(&Config::memory_to_memory(&[A, B]).notify(Notify::EachBlock), &CAPS).unwrap();
+    core.configure(&Config::memory_to_memory(&[A, B]).notify(Notify::EachBlock), &CAPS)
+        .unwrap();
     assert_eq!(core.start(), Ok(Action::Block(A)));
     core.stop();
     core.configure(&Config::memory_to_memory(&[A, B]), &SOFTWARE).unwrap();
@@ -212,7 +249,8 @@ fn hardware_runs_a_chain_unless_told_each_block() {
     core.configure(&Config::memory_to_memory(&[A]), &CAPS).unwrap();
     assert_eq!(core.start(), Ok(Action::Block(A)));
     core.stop();
-    core.configure(&Config::memory_to_memory(&[A, B]).cyclic(), &CAPS).unwrap();
+    core.configure(&Config::memory_to_memory(&[A, B]).cyclic(), &CAPS)
+        .unwrap();
     assert_eq!(core.start(), Ok(Action::Block(A)));
 }
 
@@ -302,7 +340,10 @@ fn it_can_be_started_again_after_anything() {
 #[test]
 fn nothing_can_be_reconfigured_while_it_runs() {
     let mut core = running(Config::memory_to_memory(&[A]), &CAPS);
-    assert_eq!(core.configure(&Config::memory_to_memory(&[B]), &CAPS), Err(DmaError::Busy));
+    assert_eq!(
+        core.configure(&Config::memory_to_memory(&[B]), &CAPS),
+        Err(DmaError::Busy)
+    );
     assert_eq!(core.reload(0x1000, 0x2000, 4, &CAPS), Err(DmaError::Busy));
     assert_eq!(core.blocks(), &[A]);
 }
@@ -311,7 +352,10 @@ fn nothing_can_be_reconfigured_while_it_runs() {
 fn an_error_ends_the_chain() {
     let mut core = running(Config::memory_to_memory(&[A, B]).notify(Notify::EachBlock), &CAPS);
     assert_eq!(core.on_done(), Some(Event::Block(0)));
-    assert_eq!(core.on_error(DmaError::Fault(3)), Some(Event::Error(DmaError::Fault(3))));
+    assert_eq!(
+        core.on_error(DmaError::Fault(3)),
+        Some(Event::Error(DmaError::Fault(3)))
+    );
     assert_eq!(core.take_next(), Action::None);
     assert_eq!(core.on_done(), None);
 }
@@ -319,7 +363,11 @@ fn an_error_ends_the_chain() {
 #[test]
 fn reload_is_one_block_with_the_same_settings() {
     let mut core = Core::new();
-    core.configure(&Config::memory_to_memory(&[A, B]).data_size(2).callback(nothing, 7), &CAPS).unwrap();
+    core.configure(
+        &Config::memory_to_memory(&[A, B]).data_size(2).callback(nothing, 7),
+        &CAPS,
+    )
+    .unwrap();
     assert_eq!(core.reload(0x7000, 0x8000, 32, &CAPS), Ok(()));
     assert_eq!(core.blocks(), &[Block::new(0x7000, 0x8000, 32)]);
     assert_eq!(core.setup().source_data_size, 2);
@@ -330,7 +378,8 @@ fn reload_is_one_block_with_the_same_settings() {
 #[test]
 fn reload_is_checked_like_a_config() {
     let mut core = Core::new();
-    core.configure(&Config::memory_to_memory(&[A]).data_size(4), &CAPS).unwrap();
+    core.configure(&Config::memory_to_memory(&[A]).data_size(4), &CAPS)
+        .unwrap();
     assert_eq!(core.reload(0x7001, 0x8000, 32, &CAPS), Err(Invalid::Misaligned.into()));
     assert_eq!(core.reload(0x7000, 0x8000, 0, &CAPS), Err(Invalid::EmptyBlock.into()));
     assert_eq!(core.blocks(), &[A]);
@@ -340,7 +389,8 @@ fn reload_is_checked_like_a_config() {
 fn reload_keeps_a_fixed_address_fixed() {
     let block = A.adjust(Adjust::Increment, Adjust::Fixed);
     let mut core = Core::new();
-    core.configure(&Config::new(Direction::MemoryToPeripheral, &[block]), &CAPS).unwrap();
+    core.configure(&Config::new(Direction::MemoryToPeripheral, &[block]), &CAPS)
+        .unwrap();
     core.reload(0x9000, 0x4000, 8, &CAPS).unwrap();
     assert_eq!(core.blocks()[0].dest_adjust, Adjust::Fixed);
 }
@@ -415,7 +465,8 @@ fn stopping_while_suspended_with_a_block_parked_forgets_it() {
 fn pending_counts_what_is_left() {
     let mut core = Core::new();
     assert_eq!(core.pending(None), 0);
-    core.configure(&Config::memory_to_memory(&[A, B, C]), &SOFTWARE).unwrap();
+    core.configure(&Config::memory_to_memory(&[A, B, C]), &SOFTWARE)
+        .unwrap();
     assert_eq!(core.pending(None), 448);
     core.start().unwrap();
     assert_eq!(core.pending(None), 448);
@@ -446,7 +497,10 @@ fn a_status_says_the_device_might_still_be_at_it_after_a_stop() {
 fn segments_that_line_up_make_a_block_each() {
     let mut out = [EMPTY_BLOCK; 4];
     let count = blocks_from_segments(&[(0x100, 8), (0x200, 8)], &[(0x300, 8), (0x400, 8)], &mut out).unwrap();
-    assert_eq!(&out[..count], &[Block::new(0x100, 0x300, 8), Block::new(0x200, 0x400, 8)]);
+    assert_eq!(
+        &out[..count],
+        &[Block::new(0x100, 0x300, 8), Block::new(0x200, 0x400, 8)]
+    );
 }
 
 #[test]
@@ -455,7 +509,11 @@ fn segments_that_do_not_are_split_where_either_ends() {
     let count = blocks_from_segments(&[(0x100, 12), (0x200, 4)], &[(0x300, 4), (0x400, 12)], &mut out).unwrap();
     assert_eq!(
         &out[..count],
-        &[Block::new(0x100, 0x300, 4), Block::new(0x104, 0x400, 8), Block::new(0x200, 0x408, 4)],
+        &[
+            Block::new(0x100, 0x300, 4),
+            Block::new(0x104, 0x400, 8),
+            Block::new(0x200, 0x408, 4)
+        ],
     );
 }
 
@@ -463,9 +521,15 @@ fn segments_that_do_not_are_split_where_either_ends() {
 fn segments_have_to_add_up_and_fit() {
     let mut out = [EMPTY_BLOCK; 1];
     assert!(blocks_from_segments(&[(0x100, 8)], &[(0x300, 4)], &mut out).is_err());
-    assert_eq!(blocks_from_segments(&[(0x100, 8), (0x200, 8)], &[(0x300, 16)], &mut out), Err(Invalid::TooManyBlocks));
+    assert_eq!(
+        blocks_from_segments(&[(0x100, 8), (0x200, 8)], &[(0x300, 16)], &mut out),
+        Err(Invalid::TooManyBlocks)
+    );
     assert_eq!(blocks_from_segments(&[], &[], &mut out), Err(Invalid::NoBlocks));
-    assert_eq!(blocks_from_segments(&[(0x100, 0)], &[(0x300, 0)], &mut out), Err(Invalid::NoBlocks));
+    assert_eq!(
+        blocks_from_segments(&[(0x100, 0)], &[(0x300, 0)], &mut out),
+        Err(Invalid::NoBlocks)
+    );
 }
 
 #[test]

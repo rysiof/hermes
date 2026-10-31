@@ -292,7 +292,10 @@ impl Capabilities {
         let (low, high) = match adjust {
             Adjust::Increment => (Some(address), address.checked_add(size)),
             Adjust::Fixed => (Some(address), address.checked_add(unit)),
-            Adjust::Decrement => (address.checked_add(unit).and_then(|top| top.checked_sub(size)), address.checked_add(unit)),
+            Adjust::Decrement => (
+                address.checked_add(unit).and_then(|top| top.checked_sub(size)),
+                address.checked_add(unit),
+            ),
         };
         match (low, high) {
             (Some(_), Some(high)) => self.address_limit == 0 || high <= self.address_limit,
@@ -554,7 +557,8 @@ impl<const BLOCKS: usize> ChannelCore<BLOCKS> {
         self.notify = config.notify;
         self.cyclic = config.cyclic;
         self.callback = config.callback;
-        self.stepping = self.count == 1 || !capabilities.hardware_chain || config.notify == Notify::EachBlock || config.cyclic;
+        self.stepping =
+            self.count == 1 || !capabilities.hardware_chain || config.notify == Notify::EachBlock || config.cyclic;
         self.state = State::Configured;
         self.current = 0;
         self.copied = 0;

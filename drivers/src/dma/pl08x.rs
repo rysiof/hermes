@@ -7,7 +7,9 @@
 //! real hardware, and can't be tested on QEMU, which takes no time to do anything.
 
 use super::{Controller, DeviceMemory, Hardware, clean_for_device, device_address, read32, write32};
-use hermes_kcore::dma::pl08x::{CONF_A, CONF_E, CONF_H, Lli, MAX_TRANSFERS, capabilities, configuration, items_for_block};
+use hermes_kcore::dma::pl08x::{
+    CONF_A, CONF_E, CONF_H, Lli, MAX_TRANSFERS, capabilities, configuration, items_for_block,
+};
 use hermes_kcore::dma::{Block, Capabilities, DmaError, Setup};
 use hermes_kcore::irq::IrqClaim;
 

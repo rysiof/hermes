@@ -9,7 +9,9 @@
 use super::{Controller, Hardware};
 use crate::storage::pci;
 use core::sync::atomic::{AtomicUsize, Ordering};
-use hermes_kcore::dma::edu::{IDENTIFICATION, IDENTIFICATION_MASK, INTERRUPT_DMA, capabilities, registers, COMMAND_RUN};
+use hermes_kcore::dma::edu::{
+    COMMAND_RUN, IDENTIFICATION, IDENTIFICATION_MASK, INTERRUPT_DMA, capabilities, registers,
+};
 use hermes_kcore::dma::{Block, Capabilities, DmaError, Setup};
 use hermes_kcore::irq::IrqClaim;
 

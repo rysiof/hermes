@@ -112,7 +112,8 @@ impl<const CHANNELS: usize> Engine<CHANNELS> {
     /// Stops moving after this many more bytes of this channel's next block, until told otherwise.
     /// Set before starting it. It goes on past that with [`Engine::let_go`].
     pub fn hold_after(&self, channel: u32, bytes: u64) {
-        self.motions.with(|motions| motions[channel as usize].hold_after = Some(bytes));
+        self.motions
+            .with(|motions| motions[channel as usize].hold_after = Some(bytes));
     }
 
     pub fn let_go(&self, channel: u32) {
@@ -122,7 +123,8 @@ impl<const CHANNELS: usize> Engine<CHANNELS> {
 
     /// Fails with this after this many more bytes of this channel's next block.
     pub fn fail_after(&self, channel: u32, bytes: u64, error: DmaError) {
-        self.motions.with(|motions| motions[channel as usize].fail_after = Some((bytes, error)));
+        self.motions
+            .with(|motions| motions[channel as usize].fail_after = Some((bytes, error)));
     }
 
     /// Whether it may still touch memory, as a test sees it.
@@ -300,7 +302,11 @@ impl<const CHANNELS: usize> Controller<Engine<CHANNELS>, CHANNELS> {
             self.hardware().motions.with(|motions| motions[channel].telling = false);
         }
         // Something's waiting to be told it's stopped, or was just started by a callback.
-        progress || self.hardware().motions.with(|motions| motions.iter().any(|motion| motion.run == Run::Stopping))
+        progress
+            || self
+                .hardware()
+                .motions
+                .with(|motions| motions.iter().any(|motion| motion.run == Run::Stopping))
     }
 }
 
@@ -356,4 +362,3 @@ pub fn set_wake(wake: fn()) {
     }
     hermes_dt::dt_foreach_okay_hermes_dma_emul!(set);
 }
-

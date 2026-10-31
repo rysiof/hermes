@@ -9,7 +9,8 @@
 use super::{Controller, DeviceMemory, Hardware, clean_for_device, device_address, read32, write32};
 use crate::bus::IrqCell;
 use hermes_kcore::dma::zdma::{
-    CTRL0_POINT_MEMORY, CTRL2_ENABLE, Descriptor, ISR_ALL, ISR_DONE, ISR_ERRORS, capabilities, data_attributes, descriptors,
+    CTRL0_POINT_MEMORY, CTRL2_ENABLE, Descriptor, ISR_ALL, ISR_DONE, ISR_ERRORS, capabilities, data_attributes,
+    descriptors,
 };
 use hermes_kcore::dma::{Block, Capabilities, DmaError, Setup};
 use hermes_kcore::irq::IrqClaim;
@@ -129,7 +130,12 @@ impl<const CHANNELS: usize> Hardware for Engine<CHANNELS> {
         clean_for_device(core::ptr::from_ref(lists), 1);
         let mut source = device_address(lists.source.as_ptr() as usize);
         let dest = device_address(lists.dest.as_ptr() as usize);
-        if self.misaligned.with(|bits| core::mem::replace(bits, *bits & !(1 << channel))) & 1 << channel != 0 {
+        if self
+            .misaligned
+            .with(|bits| core::mem::replace(bits, *bits & !(1 << channel)))
+            & 1 << channel
+            != 0
+        {
             source += 8;
         }
         self.write_address(channel, SRC_START_LSB, SRC_START_MSB, source);

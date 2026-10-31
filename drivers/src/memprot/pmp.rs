@@ -70,7 +70,12 @@ pub struct Pmp;
 
 impl MemProtect for Pmp {
     fn init() {
-        const { assert!(ENTRIES == 8 || ENTRIES == 16, "only PMPs of 8 or 16 entries are handled") };
+        const {
+            assert!(
+                ENTRIES == 8 || ENTRIES == 16,
+                "only PMPs of 8 or 16 entries are handled"
+            )
+        };
         write_cfg(&[0; CFG_BYTES]);
     }
 

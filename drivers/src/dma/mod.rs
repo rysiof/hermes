@@ -16,7 +16,9 @@ pub mod pl330;
 pub mod zdma;
 
 use crate::bus::IrqCell;
-use hermes_kcore::dma::{Action, Block, Capabilities, ChannelCore, ChannelSet, Config, DeviceAddress, DmaError, Event, Setup, Status};
+use hermes_kcore::dma::{
+    Action, Block, Capabilities, ChannelCore, ChannelSet, Config, DeviceAddress, DmaError, Event, Setup, Status,
+};
 
 const BLOCKS: usize = hermes_config::DMA_MAX_BLOCKS as usize;
 
@@ -78,7 +80,13 @@ pub trait DmaController {
     ///
     /// # Safety
     /// As for [`DmaController::configure`].
-    unsafe fn reload(&self, channel: u32, source: DeviceAddress, dest: DeviceAddress, size: usize) -> Result<(), DmaError>;
+    unsafe fn reload(
+        &self,
+        channel: u32,
+        source: DeviceAddress,
+        dest: DeviceAddress,
+        size: usize,
+    ) -> Result<(), DmaError>;
 
     fn status(&self, channel: u32) -> Result<Status, DmaError>;
 }
@@ -320,12 +328,12 @@ impl<H: Hardware, const CHANNELS: usize> DmaController for Controller<H, CHANNEL
 
     fn suspend(&self, channel: u32) -> Result<(), DmaError> {
         self.with_channel(channel, |core, hardware| {
-            if core.suspend()? {
-                if let Err(error) = hardware.suspend_chain(channel) {
-                    // It's still running, whatever it was asked: the chain's its own.
-                    let _ = core.resume();
-                    return Err(error);
-                }
+            if core.suspend()?
+                && let Err(error) = hardware.suspend_chain(channel)
+            {
+                // It's still running, whatever it was asked: the chain's its own.
+                let _ = core.resume();
+                return Err(error);
             }
             Ok(())
         })
@@ -340,7 +348,13 @@ impl<H: Hardware, const CHANNELS: usize> DmaController for Controller<H, CHANNEL
         Ok(())
     }
 
-    unsafe fn reload(&self, channel: u32, source: DeviceAddress, dest: DeviceAddress, size: usize) -> Result<(), DmaError> {
+    unsafe fn reload(
+        &self,
+        channel: u32,
+        source: DeviceAddress,
+        dest: DeviceAddress,
+        size: usize,
+    ) -> Result<(), DmaError> {
         let capabilities = self.capabilities();
         self.with_channel(channel, |core, hardware| {
             if !hardware.can_start(channel) {
@@ -358,13 +372,19 @@ impl<H: Hardware, const CHANNELS: usize> DmaController for Controller<H, CHANNEL
 }
 
 /// A word in a device's register block.
-#[cfg_attr(not(any(CONFIG_DMA_PL08X, CONFIG_DMA_PL330, CONFIG_DMA_ZDMA, CONFIG_DMA_PDMA)), allow(dead_code))]
+#[cfg_attr(
+    not(any(CONFIG_DMA_PL08X, CONFIG_DMA_PL330, CONFIG_DMA_ZDMA, CONFIG_DMA_PDMA)),
+    allow(dead_code)
+)]
 pub(crate) fn read32(address: usize) -> u32 {
     // SAFETY: drivers only name their own devices' registers, from the devicetree.
     unsafe { (address as *const u32).read_volatile() }
 }
 
-#[cfg_attr(not(any(CONFIG_DMA_PL08X, CONFIG_DMA_PL330, CONFIG_DMA_ZDMA, CONFIG_DMA_PDMA)), allow(dead_code))]
+#[cfg_attr(
+    not(any(CONFIG_DMA_PL08X, CONFIG_DMA_PL330, CONFIG_DMA_ZDMA, CONFIG_DMA_PDMA)),
+    allow(dead_code)
+)]
 pub(crate) fn write32(address: usize, value: u32) {
     // SAFETY: as in `read32`.
     unsafe { (address as *mut u32).write_volatile(value) }

@@ -119,10 +119,38 @@ mod tests {
         let mut source = [Descriptor::default(); 2];
         let mut dest = [Descriptor::default(); 2];
         descriptors(&blocks, &mut source, &mut dest).unwrap();
-        assert_eq!(source[0], Descriptor { address: 0x1000, size: 8, attributes: 0 });
-        assert_eq!(source[1], Descriptor { address: 0x3000, size: 16, attributes: 2 << 3 });
-        assert_eq!(dest[0], Descriptor { address: 0x2000, size: 8, attributes: 0 });
-        assert_eq!(dest[1], Descriptor { address: 0x4000, size: 16, attributes: 0 });
+        assert_eq!(
+            source[0],
+            Descriptor {
+                address: 0x1000,
+                size: 8,
+                attributes: 0
+            }
+        );
+        assert_eq!(
+            source[1],
+            Descriptor {
+                address: 0x3000,
+                size: 16,
+                attributes: 2 << 3
+            }
+        );
+        assert_eq!(
+            dest[0],
+            Descriptor {
+                address: 0x2000,
+                size: 8,
+                attributes: 0
+            }
+        );
+        assert_eq!(
+            dest[1],
+            Descriptor {
+                address: 0x4000,
+                size: 16,
+                attributes: 0
+            }
+        );
     }
 
     #[test]
@@ -130,7 +158,10 @@ mod tests {
         let blocks = [Block::new(0, 0, 8); 2];
         let mut source = [Descriptor::default(); 1];
         let mut dest = [Descriptor::default(); 2];
-        assert_eq!(descriptors(&blocks, &mut source, &mut dest), Err(Invalid::TooManyBlocks));
+        assert_eq!(
+            descriptors(&blocks, &mut source, &mut dest),
+            Err(Invalid::TooManyBlocks)
+        );
     }
 
     #[test]

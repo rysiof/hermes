@@ -90,7 +90,10 @@ impl<'a> Assembler<'a> {
 
     fn put(&mut self, bytes: &[u8]) -> Result<(), AsmError> {
         let end = self.at + bytes.len();
-        self.out.get_mut(self.at..end).ok_or(AsmError::TooLong)?.copy_from_slice(bytes);
+        self.out
+            .get_mut(self.at..end)
+            .ok_or(AsmError::TooLong)?
+            .copy_from_slice(bytes);
         self.at = end;
         Ok(())
     }
@@ -439,7 +442,10 @@ pub mod machine {
                 data[..size].copy_from_slice(&self.fifo[..size]);
                 self.fifo.copy_within(size..self.fifo_len, 0);
                 self.fifo_len -= size;
-                self.memory.get_mut(to..to + size).ok_or(Fault::OutOfBounds)?.copy_from_slice(&data[..size]);
+                self.memory
+                    .get_mut(to..to + size)
+                    .ok_or(Fault::OutOfBounds)?
+                    .copy_from_slice(&data[..size]);
                 if self.dest_inc() {
                     self.dest += size as u32;
                 }
@@ -544,7 +550,10 @@ mod tests {
 
     #[test]
     fn each_instruction_is_as_the_trm_encodes_it() {
-        assert_eq!(asm_of(|a| a.mov(Reg::Source, 0x1234_5678)), [0xbc, 0, 0x78, 0x56, 0x34, 0x12]);
+        assert_eq!(
+            asm_of(|a| a.mov(Reg::Source, 0x1234_5678)),
+            [0xbc, 0, 0x78, 0x56, 0x34, 0x12]
+        );
         assert_eq!(asm_of(|a| a.mov(Reg::Control, 1)), [0xbc, 1, 1, 0, 0, 0]);
         assert_eq!(asm_of(|a| a.mov(Reg::Dest, 2)), [0xbc, 2, 2, 0, 0, 0]);
         assert_eq!(asm_of(|a| a.load(Condition::Always)), [0x04]);
@@ -717,7 +726,10 @@ mod tests {
     fn more_than_two_counters_can_count_takes_more_than_one_pair() {
         let bytes = 65536 * 2 + 300;
         let mut after = std::vec![0u8; bytes * 2];
-        after[..bytes].iter_mut().enumerate().for_each(|(i, b)| *b = (i ^ i >> 9) as u8);
+        after[..bytes]
+            .iter_mut()
+            .enumerate()
+            .for_each(|(i, b)| *b = (i ^ i >> 9) as u8);
         let source = after[..bytes].to_vec();
         run_program(&SETUP, &[Block::new(0, bytes as u64, bytes)], &mut after);
         assert_eq!(after[bytes..], source[..]);
@@ -727,7 +739,11 @@ mod tests {
     fn a_chain_is_each_block_in_order() {
         let original = memory();
         let mut after = original.clone();
-        let blocks = [Block::new(0x100, 0x4000, 16), Block::new(0x200, 0x4100, 300), Block::new(0x300, 0x5000, 1)];
+        let blocks = [
+            Block::new(0x100, 0x4000, 16),
+            Block::new(0x200, 0x4100, 300),
+            Block::new(0x300, 0x5000, 1),
+        ];
         run_program(&SETUP, &blocks, &mut after);
         assert_eq!(after[0x4000..0x4010], original[0x100..0x110]);
         assert_eq!(after[0x4100..0x4100 + 300], original[0x200..0x200 + 300]);
@@ -749,14 +765,26 @@ mod tests {
     fn a_peripheral_is_waited_for_and_told() {
         let mut out = [0u8; 256];
         let setup = setup(Direction::MemoryToPeripheral, 1, 1);
-        let len = program(&mut out, &setup, &[Block::new(0x100, 0x4000, 4).adjust(Adjust::Increment, Adjust::Fixed)], 0).unwrap();
+        let len = program(
+            &mut out,
+            &setup,
+            &[Block::new(0x100, 0x4000, 4).adjust(Adjust::Increment, Adjust::Fixed)],
+            0,
+        )
+        .unwrap();
         let mut memory = memory();
         let mut machine = Machine::new(&mut memory);
         machine.run(&out[..len]).unwrap();
         assert_eq!(machine.waits, 4);
         assert_eq!(machine.flushes, 1);
         let setup = self::setup(Direction::PeripheralToMemory, 1, 1);
-        let len = program(&mut out, &setup, &[Block::new(0x100, 0x4000, 4).adjust(Adjust::Fixed, Adjust::Increment)], 0).unwrap();
+        let len = program(
+            &mut out,
+            &setup,
+            &[Block::new(0x100, 0x4000, 4).adjust(Adjust::Fixed, Adjust::Increment)],
+            0,
+        )
+        .unwrap();
         let mut memory = self::memory();
         let mut machine = Machine::new(&mut memory);
         machine.run(&out[..len]).unwrap();
@@ -766,7 +794,10 @@ mod tests {
     #[test]
     fn a_program_that_does_not_fit_says_so() {
         let mut out = [0u8; 16];
-        assert_eq!(program(&mut out, &SETUP, &[Block::new(0, 0, 4)], 0), Err(AsmError::TooLong));
+        assert_eq!(
+            program(&mut out, &SETUP, &[Block::new(0, 0, 4)], 0),
+            Err(AsmError::TooLong)
+        );
     }
 
     #[test]
@@ -786,5 +817,4 @@ mod tests {
         assert_eq!(word >> 15 & 7, 2);
         assert_eq!(word >> 18 & 0xf, 7);
     }
-
 }

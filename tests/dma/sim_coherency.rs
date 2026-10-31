@@ -64,7 +64,9 @@ fn wait_until(what: &str, condition: impl Fn() -> bool) {
 }
 
 fn run(source: &'static mut [u8], dest: &'static mut [u8]) -> (&'static mut [u8], &'static mut [u8]) {
-    let Finished { source, dest, result, .. } = channel().transfer(source, dest, Options::new()).ok().unwrap().wait();
+    let Finished {
+        source, dest, result, ..
+    } = channel().transfer(source, dest, Options::new()).ok().unwrap().wait();
     result.unwrap();
     (source, dest)
 }

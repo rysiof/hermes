@@ -15,8 +15,6 @@ pub trait Uart {
 
 #[cfg(CONFIG_UART_CMSDK)]
 pub mod cmsdk;
-#[cfg(CONFIG_UART_XLNX_PS)]
-pub mod xlnx_ps;
 #[cfg(CONFIG_UART_NRF)]
 pub mod nrf_uart;
 #[cfg(CONFIG_UART_NS16550)]
@@ -29,6 +27,8 @@ pub mod pl011;
 pub mod sifive;
 #[cfg(CONFIG_SIM_DEVICES)]
 pub mod sim;
+#[cfg(CONFIG_UART_XLNX_PS)]
+pub mod xlnx_ps;
 
 macro_rules! console_type {
     (ns16550, $node:ident) => {

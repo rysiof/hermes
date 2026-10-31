@@ -253,7 +253,10 @@ mod tests {
     #[test]
     fn more_of_a_chain_after_it_has_no_interrupt() {
         let mut out = [Lli::default(); 2];
-        assert_eq!(items_for_block(&SETUP, &Block::new(0, 0, 4), &mut out, at, Some(0x9000)), Ok(1));
+        assert_eq!(
+            items_for_block(&SETUP, &Block::new(0, 0, 4), &mut out, at, Some(0x9000)),
+            Ok(1)
+        );
         assert_eq!(out[0].next, 0x9000);
         assert_eq!(out[0].control & CTRL_I, 0);
     }
@@ -262,6 +265,9 @@ mod tests {
     fn running_out_of_room_is_an_error() {
         let mut out = [Lli::default(); 1];
         let block = Block::new(0, 0, (MAX_TRANSFERS + 1) * 4);
-        assert_eq!(items_for_block(&SETUP, &block, &mut out, at, None), Err(Invalid::TooManyBlocks));
+        assert_eq!(
+            items_for_block(&SETUP, &block, &mut out, at, None),
+            Err(Invalid::TooManyBlocks)
+        );
     }
 }

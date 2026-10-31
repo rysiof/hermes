@@ -98,10 +98,19 @@ mod tests {
         let full = Block::new(0x10_0000, BUFFER_START, BUFFER_SIZE);
         assert!(registers(Direction::MemoryToPeripheral, &full).is_ok());
         let over = Block::new(0x10_0000, BUFFER_START + 1, BUFFER_SIZE);
-        assert_eq!(registers(Direction::MemoryToPeripheral, &over), Err(Invalid::AddressRange));
+        assert_eq!(
+            registers(Direction::MemoryToPeripheral, &over),
+            Err(Invalid::AddressRange)
+        );
         let under = Block::new(0x10_0000, BUFFER_START - 1, 4);
-        assert_eq!(registers(Direction::MemoryToPeripheral, &under), Err(Invalid::AddressRange));
+        assert_eq!(
+            registers(Direction::MemoryToPeripheral, &under),
+            Err(Invalid::AddressRange)
+        );
         let wrong_side = Block::new(0x10_0000, BUFFER_START, 4);
-        assert_eq!(registers(Direction::PeripheralToMemory, &wrong_side), Err(Invalid::AddressRange));
+        assert_eq!(
+            registers(Direction::PeripheralToMemory, &wrong_side),
+            Err(Invalid::AddressRange)
+        );
     }
 }

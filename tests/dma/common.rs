@@ -3,7 +3,9 @@
 
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering::SeqCst};
 use hermes::cache::{self, DmaAligned, DmaDirection};
-use hermes::dma::{Block, Channel, Config, DmaError, DmaRef, Event, Finished, Invalid, Notify, Options, State, device_address};
+use hermes::dma::{
+    Block, Channel, Config, DmaError, DmaRef, Event, Finished, Invalid, Notify, Options, State, device_address,
+};
 #[cfg(not(target_has_atomic = "ptr"))]
 use hermes_arch_api::atomic::*;
 
@@ -31,7 +33,9 @@ fn dest_base() -> *mut u8 {
 
 /// A different byte for each place, and each pattern, so that a piece from anywhere else shows.
 fn pattern(seed: u32, at: usize) -> u8 {
-    let mixed = (at as u32).wrapping_mul(2654435761).wrapping_add(seed.wrapping_mul(40503));
+    let mixed = (at as u32)
+        .wrapping_mul(2654435761)
+        .wrapping_add(seed.wrapping_mul(40503));
     (mixed >> 24) as u8 ^ (at as u8) ^ seed as u8
 }
 
@@ -64,7 +68,11 @@ fn dest_byte(at: usize) -> u8 {
 /// `size` bytes at `dest_at` came from `source_at`, and nothing's touched either side of that.
 fn assert_copied(seed: u32, source_at: usize, dest_at: usize, size: usize) {
     for at in 0..size {
-        assert_eq!(dest_byte(dest_at + at), pattern(seed, source_at + at), "at {at} of {size}");
+        assert_eq!(
+            dest_byte(dest_at + at),
+            pattern(seed, source_at + at),
+            "at {at} of {size}"
+        );
     }
     if dest_at > 0 {
         assert_eq!(dest_byte(dest_at - 1), UNTOUCHED, "just before");
@@ -187,7 +195,13 @@ fn patterns_by_size_and_alignment(dma: DmaRef, unit: usize) {
         if size % unit != 0 || size + 64 > BUFFER {
             return;
         }
-        for (source_at, dest_at) in [(0, 0), (unit, 0), (0, unit), (3 * unit, 5 * unit), (16 * unit, 32 * unit)] {
+        for (source_at, dest_at) in [
+            (0, 0),
+            (unit, 0),
+            (0, unit),
+            (3 * unit, 5 * unit),
+            (16 * unit, 32 * unit),
+        ] {
             seed += 1;
             prepare(seed);
             let block = [Block::new(source_address(source_at), dest_address(dest_at), size)];
@@ -214,7 +228,11 @@ fn data_sizes_and_bursts(dma: DmaRef, bursts: &[u16]) {
             prepare(seed);
             let size = unit * usize::from(burst) * 3 + unit;
             let block = [Block::new(source_address(0), dest_address(0), size)];
-            raw_copy(dma, channel, Config::memory_to_memory(&block).data_size(unit as u8).burst(burst));
+            raw_copy(
+                dma,
+                channel,
+                Config::memory_to_memory(&block).data_size(unit as u8).burst(burst),
+            );
             assert_copied(seed, 0, 0, size);
         }
     }
@@ -260,7 +278,11 @@ fn chain_each_block(dma: DmaRef) {
         Block::new(source_address(16), dest_address(16), 8),
         Block::new(source_address(24), dest_address(24), 8),
     ];
-    raw_copy(dma, channel, Config::memory_to_memory(&blocks).notify(Notify::EachBlock));
+    raw_copy(
+        dma,
+        channel,
+        Config::memory_to_memory(&blocks).notify(Notify::EachBlock),
+    );
     assert_eq!(HEARD.blocks.load(SeqCst), 3);
     assert_eq!(HEARD.last_block.load(SeqCst), 2);
     assert_eq!(HEARD.completes.load(SeqCst), 1);
@@ -345,7 +367,12 @@ unsafe impl Sync for Owned {}
 fn owned_transfer(dma: DmaRef, source: &'static [u8], dest: &'static mut [u8]) -> (&'static [u8], &'static mut [u8]) {
     let channel = Channel::request(dma).unwrap();
     let transfer = channel.transfer(source, dest, Options::new()).ok().unwrap();
-    let Finished { source, dest, channel, result } = transfer.wait();
+    let Finished {
+        source,
+        dest,
+        channel,
+        result,
+    } = transfer.wait();
     result.unwrap();
     drop(channel);
     (source, dest)
@@ -418,7 +445,9 @@ fn stop_part_way(dma: &'static DmaRef) {
         Block::new(source_address(16), dest_address(16), 16),
         Block::new(source_address(32), dest_address(32), 16),
     ];
-    let config = Config::memory_to_memory(&blocks).notify(Notify::EachBlock).callback(stop_at_first_block, ARG);
+    let config = Config::memory_to_memory(&blocks)
+        .notify(Notify::EachBlock)
+        .callback(stop_at_first_block, ARG);
     // SAFETY: this test's own memory, got ready by `prepare`.
     unsafe { dma.configure(channel, &config).unwrap() };
     dma.start(channel).unwrap();
@@ -453,13 +482,17 @@ fn two_channels(dma: DmaRef) {
     reset_heard();
     // SAFETY: this test's own memory, got ready by `prepare`, and they don't overlap.
     unsafe {
-        dma.configure(first, &Config::memory_to_memory(&a).callback(listen, ARG)).unwrap();
-        dma.configure(second, &Config::memory_to_memory(&b).callback(listen, ARG)).unwrap();
+        dma.configure(first, &Config::memory_to_memory(&a).callback(listen, ARG))
+            .unwrap();
+        dma.configure(second, &Config::memory_to_memory(&b).callback(listen, ARG))
+            .unwrap();
     }
     dma.start(first).unwrap();
     dma.start(second).unwrap();
     wait_until("both", || HEARD.completes.load(SeqCst) == 2);
-    wait_until("idle", || !dma.status(first).unwrap().busy && !dma.status(second).unwrap().busy);
+    wait_until("idle", || {
+        !dma.status(first).unwrap().busy && !dma.status(second).unwrap().busy
+    });
     dest_for_cpu();
     assert_copied(960, 0, 0, size);
     assert_copied(960, half, half, size);
@@ -489,7 +522,9 @@ fn cyclic(dma: &'static DmaRef) {
     STOP_FROM.store(core::ptr::from_ref(dma) as usize, SeqCst);
     ROUNDS_BEFORE_STOP.store(3, SeqCst);
     let block = [Block::new(source_address(0), dest_address(0), 32)];
-    let config = Config::memory_to_memory(&block).cyclic().callback(stop_after_rounds, ARG);
+    let config = Config::memory_to_memory(&block)
+        .cyclic()
+        .callback(stop_after_rounds, ARG);
     // SAFETY: this test's own memory, got ready by `prepare`.
     unsafe { dma.configure(channel, &config).unwrap() };
     dma.start(channel).unwrap();

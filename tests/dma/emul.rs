@@ -390,7 +390,11 @@ fn hammer() {
         }
         let source = DmaAligned::new([round as u8; 64]);
         let mut dest = DmaAligned::new([!(round as u8); 64]);
-        let block = [Block::new(device_address(source.value.as_ptr() as usize), device_address(dest.value.as_mut_ptr() as usize), 64)];
+        let block = [Block::new(
+            device_address(source.value.as_ptr() as usize),
+            device_address(dest.value.as_mut_ptr() as usize),
+            64,
+        )];
         cache::dma_sync_for_device(source.value.as_ptr(), 64, DmaDirection::ToDevice).unwrap();
         cache::dma_sync_for_device(dest.value.as_ptr(), 64, DmaDirection::FromDevice).unwrap();
         // SAFETY: on this stack, until the end of this round, and it waits.

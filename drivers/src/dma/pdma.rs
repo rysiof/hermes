@@ -7,7 +7,8 @@
 
 use super::{Controller, Hardware, read32, write32};
 use hermes_kcore::dma::pdma::{
-    CONTROL_CLAIM, CONTROL_DONE, CONTROL_DONE_IE, CONTROL_ERROR, CONTROL_ERROR_IE, CONTROL_RUN, capabilities, next_config,
+    CONTROL_CLAIM, CONTROL_DONE, CONTROL_DONE_IE, CONTROL_ERROR, CONTROL_ERROR_IE, CONTROL_RUN, capabilities,
+    next_config,
 };
 use hermes_kcore::dma::{Block, Capabilities, DmaError, Setup};
 use hermes_kcore::irq::IrqClaim;

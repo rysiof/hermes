@@ -43,10 +43,11 @@
 
 use crate::cache::{self, DmaDirection};
 pub use hermes_drivers::dma::{DmaController, DmaRef, device_address};
-pub use hermes_kcore::dma::{
-    Adjust, Block, Callback, Capabilities, Config, DeviceAddress, Direction, DmaError, Event, Invalid, Notify, State, Status,
-};
 use hermes_kcore::dma::blocks_from_segments;
+pub use hermes_kcore::dma::{
+    Adjust, Block, Callback, Capabilities, Config, DeviceAddress, Direction, DmaError, Event, Invalid, Notify, State,
+    Status,
+};
 
 const MAX_BLOCKS: usize = hermes_config::DMA_MAX_BLOCKS as usize;
 
@@ -179,7 +180,12 @@ impl Channel {
     }
 
     /// Hands the device a source and a destination to own, and starts it. Refused, it gives them back.
-    pub fn transfer<S: DmaSource, D: DmaSink>(self, source: S, dest: D, options: Options) -> Result<Transfer<S, D>, Refused<S, D>> {
+    pub fn transfer<S: DmaSource, D: DmaSink>(
+        self,
+        source: S,
+        dest: D,
+        options: Options,
+    ) -> Result<Transfer<S, D>, Refused<S, D>> {
         self.begin_owned(source, dest, options, Direction::MemoryToMemory)
     }
 
@@ -228,11 +234,21 @@ impl Channel {
             for segment in &mut dests[..dest_count] {
                 segment.0 = D::device_address(segment.0);
             }
-            self.begin(direction, &sources[..source_count], &dests[..dest_count], (source.adjust(), dest.adjust()), &options)
+            self.begin(
+                direction,
+                &sources[..source_count],
+                &dests[..dest_count],
+                (source.adjust(), dest.adjust()),
+                &options,
+            )
         })();
         match prepared {
             Ok(()) => Ok(Transfer {
-                parts: Some(Parts { source, dest, channel: self }),
+                parts: Some(Parts {
+                    source,
+                    dest,
+                    channel: self,
+                }),
             }),
             // Nothing's started, so the sync for the CPU that's undoing that has nothing to worry about.
             Err(error) => {
@@ -330,7 +346,8 @@ pub unsafe trait DmaSource: 'static {
     #[doc(hidden)]
     fn sync_for_device(address: DeviceAddress, size: usize) -> Result<(), DmaError> {
         // Nothing can come of this for what a device only reads.
-        cache::dma_sync_for_device(address as usize as *const u8, size, DmaDirection::ToDevice).map_err(|_| DmaError::SharedCacheLine)
+        cache::dma_sync_for_device(address as usize as *const u8, size, DmaDirection::ToDevice)
+            .map_err(|_| DmaError::SharedCacheLine)
     }
 
     #[doc(hidden)]
@@ -357,7 +374,8 @@ pub unsafe trait DmaSink: 'static {
 
     #[doc(hidden)]
     fn sync_for_device(address: DeviceAddress, size: usize) -> Result<(), DmaError> {
-        cache::dma_sync_for_device(address as usize as *const u8, size, DmaDirection::FromDevice).map_err(|_| DmaError::SharedCacheLine)
+        cache::dma_sync_for_device(address as usize as *const u8, size, DmaDirection::FromDevice)
+            .map_err(|_| DmaError::SharedCacheLine)
     }
 
     #[doc(hidden)]
@@ -539,7 +557,10 @@ fn sink_segments_of<D: DmaSink>(dest: &mut D) -> Result<(Segments, usize), DmaEr
 }
 
 fn check_exclusive(dests: &[Segment]) -> Result<(), DmaError> {
-    if dests.iter().all(|&(address, size)| cache::dma_range_is_exclusive(address as usize as *const u8, size)) {
+    if dests
+        .iter()
+        .all(|&(address, size)| cache::dma_range_is_exclusive(address as usize as *const u8, size))
+    {
         Ok(())
     } else {
         Err(DmaError::SharedCacheLine)
@@ -690,7 +711,11 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     /// Starts a copy, of what can be borrowed for all of `'env`, so that it can't be touched until after
     /// the scope has ended, as it's that which sees that the device has stopped. If one's running, it
     /// has to wait.
-    pub fn start(&'scope self, source: &'env [u8], dest: &'env mut [u8]) -> Result<ScopedTransfer<'scope, 'env>, DmaError> {
+    pub fn start(
+        &'scope self,
+        source: &'env [u8],
+        dest: &'env mut [u8],
+    ) -> Result<ScopedTransfer<'scope, 'env>, DmaError> {
         self.start_with(source, dest, &Options::new())
     }
 
@@ -704,8 +729,10 @@ impl<'scope, 'env> Scope<'scope, 'env> {
         self.channel.wait_until_idle();
         self.finish.finish();
         check_exclusive(&[(dest.as_ptr() as usize as DeviceAddress, dest.len())])?;
-        cache::dma_sync_for_device(source.as_ptr(), source.len(), DmaDirection::ToDevice).map_err(|_| DmaError::SharedCacheLine)?;
-        cache::dma_sync_for_device(dest.as_ptr(), dest.len(), DmaDirection::FromDevice).map_err(|_| DmaError::SharedCacheLine)?;
+        cache::dma_sync_for_device(source.as_ptr(), source.len(), DmaDirection::ToDevice)
+            .map_err(|_| DmaError::SharedCacheLine)?;
+        cache::dma_sync_for_device(dest.as_ptr(), dest.len(), DmaDirection::FromDevice)
+            .map_err(|_| DmaError::SharedCacheLine)?;
         let sources = [(device_address(source.as_ptr() as usize), source.len())];
         let dests = [(device_address(dest.as_ptr() as usize), dest.len())];
         self.finish.set(dest.as_mut_ptr(), dest.len());
@@ -720,9 +747,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
             self.finish.finish();
             return Err(error);
         }
-        Ok(ScopedTransfer {
-            scope: self,
-        })
+        Ok(ScopedTransfer { scope: self })
     }
 }
 
@@ -768,7 +793,11 @@ impl Drop for ScopedTransfer<'_, '_> {
 #[cfg(CONFIG_DMA_PL08X)]
 macro_rules! connect_pl08x {
     ($node:ident) => {
-        $crate::irq_connect_shared!(hermes_dt::nodes::$node, hermes_drivers::dma::pl08x::$node::interrupt, 0);
+        $crate::irq_connect_shared!(
+            hermes_dt::nodes::$node,
+            hermes_drivers::dma::pl08x::$node::interrupt,
+            0
+        );
     };
 }
 
@@ -776,6 +805,7 @@ macro_rules! connect_pl08x {
 hermes_dt::dt_foreach_okay_arm_pl08x!(connect_pl08x);
 
 /// A controller's lines, one for each number after its first.
+#[cfg(any(CONFIG_DMA_PL330, CONFIG_DMA_ZDMA, CONFIG_DMA_PDMA))]
 macro_rules! connect_lines {
     ($node:ident, $handler:path, $($arg:literal $line:ident $priority:ident),+ $(,)?) => {
         $(
@@ -856,7 +886,11 @@ hermes_dt::dt_foreach_okay_sifive_fu540_c000_pdma!(connect_pdma);
 #[cfg(CONFIG_DMA_EDU)]
 macro_rules! connect_edu {
     ($node:ident) => {
-        $crate::irq_connect_shared!(hermes_dt::nodes::$node, hermes_drivers::dma::edu::$node::interrupt, 0);
+        $crate::irq_connect_shared!(
+            hermes_dt::nodes::$node,
+            hermes_drivers::dma::edu::$node::interrupt,
+            0
+        );
     };
 }
 
