@@ -1,0 +1,6 @@
+description: A real-time clock in software, on the simulator's virtual time
+compatible: "zephyr,rtc-emul"
+include: base.yaml
+properties:
+  interrupts:
+    required: true

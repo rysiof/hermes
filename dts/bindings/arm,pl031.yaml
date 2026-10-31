@@ -1,0 +1,8 @@
+description: ARM PL031 real-time clock
+compatible: "arm,pl031"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true

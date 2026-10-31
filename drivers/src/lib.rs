@@ -5,9 +5,14 @@
 //! up, because it needs them (console, timer, interrupt controller) to run at all.
 #![no_std]
 
+pub mod counter;
+pub mod hwinfo;
 pub mod intc;
 pub mod memprot;
 pub mod power_domain;
+pub mod rtc;
 pub mod serial;
+pub mod shared;
 pub mod storage;
 pub mod timer;
+pub mod watchdog;

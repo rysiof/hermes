@@ -1,0 +1,11 @@
+description: ARM CMSDK APB dual timer
+compatible: "arm,cmsdk-dtimer"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  clock-frequency:
+    type: int
+    required: true

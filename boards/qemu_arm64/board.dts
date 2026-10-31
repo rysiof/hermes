@@ -43,6 +43,15 @@
         bar-address = <0x10000000>;
     };
 
+    /* Not on the machine unless it's asked for, with `-device i6300esb`. */
+    watchdog0: esb: watchdog-esb {
+        compatible = "hermes,i6300esb-pci";
+        status = "disabled";
+        vendor-id = <0x8086>;
+        device-id = <0x25ab>;
+        bar-address = <0x10100000>;
+    };
+
     soc {
         compatible = "simple-bus";
         #address-cells = <1>;
@@ -54,6 +63,18 @@
             reg = <0x9000000 0x1000>;
             interrupt-parent = <&gic>;
             interrupts = <33 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        rtc0: rtc@9010000 {
+            compatible = "arm,pl031";
+            reg = <0x9010000 0x1000>;
+            interrupt-parent = <&gic>;
+            interrupts = <34 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        hwinfo0: fw-cfg@9020000 {
+            compatible = "qemu,fw-cfg-mmio";
+            reg = <0x9020000 0x18>;
         };
 
         gic: interrupt-controller@8000000 {

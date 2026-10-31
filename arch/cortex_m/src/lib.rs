@@ -6,6 +6,7 @@
 #![no_std]
 
 use core::arch::{asm, global_asm};
+use core::sync::atomic::{AtomicUsize, Ordering};
 use hermes_arch_api::{Arch, Context, ExitCode, ResetKind, hermes_thread_main};
 
 global_asm!(
@@ -18,7 +19,7 @@ global_asm!(
 __vectors:
     .word __stack_top
     .word _start
-    .word __fault_entry         // NMI
+    .word __nmi_entry           // NMI
     .word __fault_entry         // HardFault
     .word __fault_entry         // MemManage
     .word __fault_entry         // BusFault
@@ -35,6 +36,17 @@ __vectors:
     .rept 48
     .word __irq_entry
     .endr
+
+    // An NMI with something to handle it comes back to whatever it interrupted. Any other is
+    // treated as what it was before there was such a thing: a fatal fault.
+    .thumb_func
+__nmi_entry:
+    push {{r4, lr}}
+    bl hermes_nmi
+    pop {{r4, lr}}
+    cbz r0, 9f
+    bx lr
+9:  b __fault_entry
 
     .thumb_func
     .global _start
@@ -234,6 +246,26 @@ __boot_psp_top:
 
 unsafe extern "C" {
     static __vectors: u8;
+}
+
+static NMI_HANDLER: AtomicUsize = AtomicUsize::new(0);
+
+/// Says what to do about an NMI, which nothing can mask: `handler` returns whether that one was its
+/// to deal with, and if not, it's a fatal fault. It must not touch anything that interrupts being
+/// masked is supposed to protect, including all of the kernel.
+pub fn set_nmi_handler(handler: fn() -> bool) {
+    NMI_HANDLER.store(handler as usize, Ordering::SeqCst);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn hermes_nmi() -> u32 {
+    let handler = NMI_HANDLER.load(Ordering::SeqCst);
+    if handler == 0 {
+        return 0;
+    }
+    // SAFETY: only `set_nmi_handler` stores anything here, and it's a `fn() -> bool`.
+    let handler: fn() -> bool = unsafe { core::mem::transmute(handler) };
+    u32::from(handler())
 }
 
 const VTOR: *mut u32 = 0xe000_ed08 as *mut u32;

@@ -63,6 +63,7 @@ unsafe extern "C" {
     fn memfd_create(name: *const core::ffi::c_char, flags: u32) -> i32;
     fn ftruncate(fd: i32, length: i64) -> i32;
     fn setenv(name: *const core::ffi::c_char, value: *const core::ffi::c_char, overwrite: i32) -> i32;
+    fn unsetenv(name: *const core::ffi::c_char) -> i32;
     fn execv(path: *const core::ffi::c_char, argv: *const *const core::ffi::c_char) -> i32;
 }
 
@@ -218,10 +219,32 @@ fn seed_from_environment() {
 }
 
 fn check_alarm() {
-    if TICKS.load(Relaxed) >= ALARM.load(Relaxed) {
+    let now = TICKS.load(Relaxed);
+    if now >= ALARM.load(Relaxed) {
         ALARM.store(u64::MAX, Relaxed);
         PENDING.fetch_or(1 << TIMER_LINE, Relaxed);
     }
+    // This runs at every preemption point, and hardly any image has anything here.
+    let mut armed = DEVICE_TIMERS_ARMED.load(Relaxed);
+    while armed != 0 {
+        let line = armed.trailing_zeros();
+        armed &= armed - 1;
+        if now >= DEVICE_TIMERS[line as usize].load(Relaxed) {
+            device_timer_cancel(line);
+            PENDING.fetch_or(1 << line, Relaxed);
+        }
+    }
+    if now >= WATCHDOG_AT.load(Relaxed) {
+        watchdog_bite();
+    }
+}
+
+/// What the kernel's own alarm can't see coming: what simulated devices are waiting for.
+fn next_event() -> u64 {
+    DEVICE_TIMERS
+        .iter()
+        .map(|timer| timer.load(Relaxed))
+        .fold(ALARM.load(Relaxed).min(WATCHDOG_AT.load(Relaxed)), u64::min)
 }
 
 /// One kernel activity's worth of virtual time.
@@ -321,6 +344,74 @@ pub fn set_alarm(tick: u64) {
     check_alarm();
 }
 
+/// A simulated device's timer: raises `line` when the simulator's time gets to `tick`. A line has
+/// one timer, and setting it replaces what was there.
+pub fn device_timer_set(line: u32, tick: u64) {
+    DEVICE_TIMERS[line as usize].store(tick, Relaxed);
+    DEVICE_TIMERS_ARMED.fetch_or(1 << line, Relaxed);
+    check_alarm();
+}
+
+pub fn device_timer_cancel(line: u32) {
+    DEVICE_TIMERS[line as usize].store(u64::MAX, Relaxed);
+    DEVICE_TIMERS_ARMED.fetch_and(!(1 << line), Relaxed);
+    PENDING.fetch_and(!(1 << line), Relaxed);
+}
+
+static DEVICE_TIMERS: [AtomicU64; NUM_LINES as usize] = [const { AtomicU64::new(u64::MAX) }; NUM_LINES as usize];
+static DEVICE_TIMERS_ARMED: AtomicU64 = AtomicU64::new(0);
+
+/// What the simulated watchdog does when it expires.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WatchdogBite {
+    /// As a reset does on this board. The next process can tell that this was why.
+    ReplaceProcess,
+    /// With a status that only this does, and which the test runner can see.
+    EndProcess,
+}
+
+/// The status the process ends with, when that's the watchdog's way.
+pub const WATCHDOG_EXIT_STATUS: i32 = 74;
+const WATCHDOG_BITTEN_VARIABLE: &core::ffi::CStr = c"HERMES_SIM_WATCHDOG_BITTEN";
+
+static WATCHDOG_AT: AtomicU64 = AtomicU64::new(u64::MAX);
+static WATCHDOG_ENDS_PROCESS: AtomicBool = AtomicBool::new(false);
+
+/// Starts or restarts the simulated watchdog, to expire when the simulator's time gets to `tick`.
+pub fn watchdog_arm(tick: u64, bite: WatchdogBite) {
+    WATCHDOG_ENDS_PROCESS.store(bite == WatchdogBite::EndProcess, Relaxed);
+    WATCHDOG_AT.store(tick, Relaxed);
+    check_alarm();
+}
+
+pub fn watchdog_disarm() {
+    WATCHDOG_AT.store(u64::MAX, Relaxed);
+}
+
+/// True if the watchdog is what replaced the last process. Asking clears it, as a real status bit
+/// is cleared, so it doesn't get blamed for later resets too.
+pub fn watchdog_take_bitten() -> bool {
+    // SAFETY: the name is NUL-terminated, and nothing else is running to use the environment.
+    unsafe {
+        let bitten = !getenv(WATCHDOG_BITTEN_VARIABLE.as_ptr()).is_null();
+        unsetenv(WATCHDOG_BITTEN_VARIABLE.as_ptr());
+        bitten
+    }
+}
+
+/// The machine goes, with nothing told. This is where it's decided rather than in a driver, as the
+/// point of a watchdog is that software that's gone wrong can't argue with it.
+fn watchdog_bite() -> ! {
+    if WATCHDOG_ENDS_PROCESS.load(Relaxed) {
+        // SAFETY: ends the process.
+        unsafe { _exit(WATCHDOG_EXIT_STATUS) }
+    }
+    // SAFETY: both strings are NUL-terminated, and nothing else is running to use the environment.
+    let status = unsafe { setenv(WATCHDOG_BITTEN_VARIABLE.as_ptr(), c"1".as_ptr(), 1) };
+    assert!(status == 0, "sim: can't set the environment");
+    Cpu::reset(ResetKind::Warm)
+}
+
 /// Writes to the host's standard output.
 pub fn console_write(byte: u8) {
     // SAFETY: passes a valid one-byte buffer. A failed write has nowhere to be reported.
@@ -408,12 +499,12 @@ unsafe impl Arch for Cpu {
     /// happen again, which on real hardware would be a silent hang.
     fn idle_wait() {
         if PENDING.load(Relaxed) & ENABLED.load(Relaxed) == 0 {
-            let alarm = ALARM.load(Relaxed);
+            let event = next_event();
             assert!(
-                alarm != u64::MAX,
+                event != u64::MAX,
                 "sim: idle with no pending event, so nothing can run again"
             );
-            TICKS.fetch_max(alarm, Relaxed);
+            TICKS.fetch_max(event, Relaxed);
             check_alarm();
         }
         // Lets the interrupt in, then masks again as the contract requires.

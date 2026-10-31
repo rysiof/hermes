@@ -1,0 +1,7 @@
+description: An identity for the simulator
+compatible: "hermes,sim-hwinfo"
+include: base.yaml
+properties:
+  device-id:
+    type: int
+    required: true

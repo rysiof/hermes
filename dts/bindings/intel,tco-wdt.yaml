@@ -1,0 +1,3 @@
+description: Intel TCO watchdog, in the LPC bridge of a chipset like the ICH9
+compatible: "intel,tco-wdt"
+include: base.yaml

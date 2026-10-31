@@ -1,0 +1,8 @@
+description: Motorola MC146818 real-time clock, reached through two I/O ports
+compatible: "motorola,mc146818"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true

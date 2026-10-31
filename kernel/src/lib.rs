@@ -2,6 +2,7 @@
 #![no_std]
 
 pub mod boot;
+pub mod clocks;
 pub mod console;
 pub mod device;
 #[cfg(CONFIG_USERSPACE)]
@@ -37,6 +38,7 @@ pub mod time;
 #[cfg(CONFIG_WORKQUEUE)]
 pub mod workq;
 
+pub use clocks::{counter, hwinfo, rtc, watchdog};
 pub use hermes_arch::Cpu;
 pub use hermes_arch_api::{Arch, ExitCode, ResetKind};
 pub use hermes_kcore::{Instant, Priority, ThreadId, device_define, sys_init};

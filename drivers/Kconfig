@@ -105,6 +105,107 @@ config POWER_DOMAIN_SIM
 	default y
 	depends on DT_HAS_HERMES_SIM_POWER_DOMAIN_ENABLED
 
+config RTC
+	bool "Real-time clocks"
+	default y
+
+config RTC_PL031
+	bool "ARM PL031 real-time clock"
+	default y
+	depends on RTC && DT_HAS_ARM_PL031_ENABLED
+
+config RTC_GOLDFISH
+	bool "Google Goldfish real-time clock"
+	default y
+	depends on RTC && DT_HAS_GOOGLE_GOLDFISH_RTC_ENABLED
+
+config RTC_MC146818
+	bool "Motorola MC146818 real-time clock"
+	default y
+	depends on RTC && DT_HAS_MOTOROLA_MC146818_ENABLED
+
+config RTC_SIM
+	bool "Real-time clock on the simulator's virtual time"
+	default y
+	depends on RTC && DT_HAS_ZEPHYR_RTC_EMUL_ENABLED
+
+config COUNTER
+	bool "Hardware counters"
+	default y
+
+config COUNTER_CMSDK_TIMER
+	bool "ARM CMSDK APB timer"
+	default y
+	depends on COUNTER && DT_HAS_ARM_CMSDK_TIMER_ENABLED
+
+config COUNTER_CMSDK_DUALTIMER
+	bool "ARM CMSDK APB dual timer"
+	default y
+	depends on COUNTER && DT_HAS_ARM_CMSDK_DTIMER_ENABLED
+
+config COUNTER_HPET
+	bool "High Precision Event Timer"
+	default y
+	depends on COUNTER && DT_HAS_INTEL_HPET_ENABLED
+
+config COUNTER_I8254
+	bool "Intel 8254 programmable interval timer"
+	default y
+	depends on COUNTER && DT_HAS_INTEL_I8254_ENABLED
+
+config COUNTER_SIM
+	bool "Counter on the simulator's virtual time"
+	default y
+	depends on COUNTER && DT_HAS_ZEPHYR_NATIVE_SIM_COUNTER_ENABLED
+
+config WATCHDOG
+	bool "Watchdogs"
+	default y
+
+config WATCHDOG_CMSDK
+	bool "ARM CMSDK APB watchdog"
+	default y
+	depends on WATCHDOG && DT_HAS_ARM_CMSDK_WATCHDOG_ENABLED
+
+config WATCHDOG_I6300ESB
+	bool "Intel 6300ESB watchdog on PCI"
+	default y
+	depends on WATCHDOG && PCI_ECAM && DT_HAS_HERMES_I6300ESB_PCI_ENABLED
+
+config WATCHDOG_TCO
+	bool "Intel TCO watchdog"
+	default y
+	depends on WATCHDOG && PCI_ECAM && DT_HAS_INTEL_TCO_WDT_ENABLED
+
+config WATCHDOG_SIM
+	bool "Watchdog on the simulator's virtual time"
+	default y
+	depends on WATCHDOG && DT_HAS_HERMES_SIM_WATCHDOG_ENABLED
+
+config HWINFO
+	bool "Telling this machine from others"
+	default y
+
+config HWINFO_FW_CFG_MMIO
+	bool "QEMU's firmware configuration device, in memory"
+	default y
+	depends on HWINFO && DT_HAS_QEMU_FW_CFG_MMIO_ENABLED
+
+config HWINFO_FW_CFG_IOPORT
+	bool "QEMU's firmware configuration device, through ports"
+	default y
+	depends on HWINFO && DT_HAS_QEMU_FW_CFG_IOPORT_ENABLED
+
+config HWINFO_MPS2
+	bool "ARM MPS2's identity"
+	default y
+	depends on HWINFO && DT_HAS_ARM_MPS2_SCC_ENABLED
+
+config HWINFO_SIM
+	bool "The simulator's identity"
+	default y
+	depends on HWINFO && DT_HAS_HERMES_SIM_HWINFO_ENABLED
+
 config MMU_TABLE_POOL
 	int "Page tables available, each one page"
 	default 128

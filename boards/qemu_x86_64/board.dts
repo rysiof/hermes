@@ -37,6 +37,21 @@
         bar-address = <0xc0000000>;
     };
 
+    /* Not on the machine unless it's asked for, with `-device i6300esb`. */
+    esb: watchdog-esb {
+        compatible = "hermes,i6300esb-pci";
+        status = "disabled";
+        vendor-id = <0x8086>;
+        device-id = <0x25ab>;
+        /* In the same 2 MiB as the SD host controller, which is mapped. */
+        bar-address = <0xc0100000>;
+    };
+
+    /* In the chipset, and found through PCI. */
+    watchdog0: tco: watchdog-tco {
+        compatible = "intel,tco-wdt";
+    };
+
     soc {
         compatible = "simple-bus";
         #address-cells = <1>;
@@ -48,6 +63,35 @@
             reg = <0x3f8 0x8>;
             interrupt-parent = <&ioapic>;
             interrupts = <4 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        rtc0: rtc@70 {
+            compatible = "motorola,mc146818";
+            reg = <0x70 0x2>;
+            interrupt-parent = <&ioapic>;
+            interrupts = <8 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        pit: timer@40 {
+            compatible = "intel,i8254";
+            reg = <0x40 0x4>;
+            interrupt-parent = <&ioapic>;
+            /* The ISA line 0 comes in at pin 2 of the IOAPIC. */
+            interrupts = <2 HERMES_IRQ_PRIO_DEFAULT>;
+            clock-frequency = <1193182>;
+        };
+
+        hpet: timer@fed00000 {
+            compatible = "intel,hpet";
+            reg = <0xfed00000 0x400>;
+            interrupt-parent = <&ioapic>;
+            /* Above the ISA lines, and not one that PCI is using. */
+            interrupts = <20 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        hwinfo0: fw-cfg@510 {
+            compatible = "qemu,fw-cfg-ioport";
+            reg = <0x510 0x2>;
         };
 
         ioapic: interrupt-controller@fec00000 {

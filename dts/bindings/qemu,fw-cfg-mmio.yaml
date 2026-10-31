@@ -1,0 +1,6 @@
+description: QEMU firmware configuration device, in memory
+compatible: "qemu,fw-cfg-mmio"
+include: base.yaml
+properties:
+  reg:
+    required: true
