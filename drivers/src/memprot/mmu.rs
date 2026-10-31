@@ -1,4 +1,4 @@
-//! What the two MMU drivers share: the kernel's map, and one map per domain made from it.
+//! What the MMU drivers share: the kernel's map, and one map per domain made from it.
 
 use super::{Access, MemError, Region};
 use core::cell::UnsafeCell;
