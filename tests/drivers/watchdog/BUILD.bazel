@@ -1,0 +1,70 @@
+load("//build:defs.bzl", "hermes_test")
+
+# Each of these has a real reset in it, by the machine's own hardware or by the simulator's, and
+# feeds it for seconds of real time first. Two resets: the watchdog's, and one to see it isn't
+# blamed for that one too.
+_RESETS = 2
+
+# `qemu_x86_64` has the TCO timer in its chipset, `qemu_cortex_m3` a CMSDK watchdog on the machine, and
+# the simulator its own.
+hermes_test(
+    name = "bite",
+    srcs = ["bite.rs"],
+    boards = ["native_sim", "qemu_cortex_m3", "qemu_x86_64"],
+    expect_resets = _RESETS,
+    sim_seeds = 10,
+    size = "medium",
+    timeout_secs = 120,
+)
+
+hermes_test(
+    name = "bite_single",
+    srcs = ["bite.rs"],
+    boards = ["native_sim", "qemu_cortex_m3", "qemu_x86_64"],
+    conf = "single.conf",
+    expect_resets = _RESETS,
+    sim_seeds = 10,
+    size = "medium",
+    timeout_secs = 120,
+)
+
+# Any machine with PCI can have an Intel 6300ESB, which is the only watchdog QEMU offers on `virt`.
+hermes_test(
+    name = "bite_esb",
+    srcs = ["bite.rs"],
+    boards = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_x86_64"],
+    expect_resets = _RESETS,
+    overlay = "esb.overlay",
+    qemu_args = ["-device", "i6300esb"],
+    size = "medium",
+    timeout_secs = 120,
+)
+
+# Those that can call something.
+hermes_test(
+    name = "callback",
+    srcs = ["callback.rs"],
+    boards = ["native_sim", "qemu_cortex_m3"],
+    sim_seeds = 10,
+    timeout_secs = 90,
+)
+
+hermes_test(
+    name = "callback_single",
+    srcs = ["callback.rs"],
+    boards = ["native_sim", "qemu_cortex_m3"],
+    conf = "single.conf",
+    sim_seeds = 10,
+    timeout_secs = 90,
+)
+
+# Asked to, the simulated watchdog ends the process, as seen from outside it.
+hermes_test(
+    name = "sim_exit",
+    srcs = ["sim_exit.rs"],
+    boards = ["native_sim"],
+    expect_problem = "exit status 74",
+    expect_output = "fed for a while",
+    overlay = "exit_on_bite.overlay",
+    sim_seeds = 0,
+)

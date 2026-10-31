@@ -238,6 +238,11 @@ def check_disk(path, args):
         found = subprocess.run(["mtype", "-i", path, "::" + name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if found.returncode != 0 or found.stdout != text:
             problems.append(f"expected {name} to hold {text!r}, mtools found {found.stdout!r}")
+    for item in args.disk_expect_listing:
+        name, text = item.split("=", 1)
+        found = subprocess.run(["mdir", "-i", path, "::" + name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if found.returncode != 0 or text not in found.stdout:
+            problems.append(f"expected mdir to list {name} with {text!r}, and it said {found.stdout!r}")
     return problems
 
 
@@ -280,6 +285,9 @@ def main():
     parser.add_argument("--disk-mkfs", help="Format the disk with mkfs.fat first, with this FAT size.")
     parser.add_argument("--disk-put", action="append", default=[], help="Copy NAME=text onto the disk first.")
     parser.add_argument("--disk-expect", action="append", default=[], help="NAME=text must be on the disk after.")
+    parser.add_argument(
+        "--disk-expect-listing", action="append", default=[], help="mdir must list NAME with this text, as NAME=text."
+    )
     parser.add_argument("--disk-fsck", action="store_true", help="Run fsck.fat on the disk after.")
     args = parser.parse_args()
 

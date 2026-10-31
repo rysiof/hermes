@@ -1,0 +1,4 @@
+/* Turns on the watchdog that the machine doesn't have until asked, as `-device i6300esb` does. */
+&esb {
+    status = "okay";
+};

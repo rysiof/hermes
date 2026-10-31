@@ -69,7 +69,7 @@ def _hermes_qemu_test_impl(ctx):
     board = BOARDS[ctx.attr.board]
     runner = ctx.attr._runner[DefaultInfo]
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
-    qemu_args = " ".join(["--qemu-arg=" + a for a in board.get("qemu_args", [])])
+    qemu_args = " ".join(["--qemu-arg=" + a for a in board.get("qemu_args", []) + ctx.attr.qemu_args])
     disk_flags = ""
     if ctx.attr.disk:
         disk_flags = " ".join(
@@ -78,6 +78,7 @@ def _hermes_qemu_test_impl(ctx):
             (["--disk-mkfs=" + ctx.attr.disk_mkfs] if ctx.attr.disk_mkfs else []) +
             ['--disk-put="{}"'.format(f) for f in ctx.attr.disk_put] +
             ['--disk-expect="{}"'.format(f) for f in ctx.attr.disk_expect] +
+            ['--disk-expect-listing="{}"'.format(f) for f in ctx.attr.disk_expect_listing] +
             (["--disk-fsck"] if ctx.attr.disk_fsck else []),
         )
     ctx.actions.write(
@@ -133,6 +134,8 @@ _hermes_qemu_test = rule(
         "disk_mkfs": attr.string(),
         "disk_put": attr.string_list(),
         "disk_expect": attr.string_list(),
+        "disk_expect_listing": attr.string_list(),
+        "qemu_args": attr.string_list(),
         "disk_fsck": attr.bool(),
         "_runner": attr.label(
             default = "//tools/qemu_runner",
@@ -240,7 +243,7 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_expect_listing = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = []):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
@@ -250,7 +253,8 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
     `disk` attaches a disk image of `disk_size` as an "sd" or "pflash". Tools from the
     host prepare and check it, so that other systems' view of it gets tested as well: `disk_mkfs`
     formats it first as "12", "16" or "32", `disk_put` copies `NAME=text` files onto it, and
-    afterwards `disk_fsck` runs fsck.fat, and `disk_expect` checks for `NAME=text` files.
+    afterwards `disk_fsck` runs fsck.fat, `disk_expect` checks for `NAME=text` files, and
+    `disk_expect_listing` for `NAME=text` where mtools' listing of a file has to include the text.
 
     `log_expect` is a file holding exactly what the image logs, with no times or threads, once
     `tools/log_decode` has decoded its console. `telemetry_expect` holds lines that the telemetry
@@ -263,6 +267,8 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
 
     `power_off` expects the run to end by the machine turning itself off, rather than by the board's
     usual way of ending a test.
+
+    `qemu_args` adds to the emulator's command line, to attach or set up devices just for this test.
     """
     _binary(name + "_bin", srcs, deps, modules)
     labels = _config_inputs(name, conf, overlay)
@@ -288,6 +294,8 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             disk_mkfs = disk_mkfs,
             disk_put = disk_put,
             disk_expect = disk_expect,
+            disk_expect_listing = disk_expect_listing,
+            qemu_args = qemu_args if "qemu" in BOARDS[board] else [],
             disk_fsck = disk_fsck,
             size = size,
             tags = tags + ["qemu"],

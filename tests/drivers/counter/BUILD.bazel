@@ -1,0 +1,22 @@
+load("//build:defs.bzl", "hermes_test")
+
+# The boards with counters that aren't the kernel's own timer. `qemu_arm64` and `qemu_riscv*` have
+# only that, the kernel's own, on the machines Hermes uses.
+_BOARDS = ["native_sim", "qemu_cortex_m3", "qemu_x86_64"]
+
+hermes_test(
+    name = "counter",
+    srcs = ["counter.rs"],
+    boards = _BOARDS,
+    sim_seeds = 10,
+    timeout_secs = 120,
+)
+
+hermes_test(
+    name = "counter_single",
+    srcs = ["counter.rs"],
+    boards = _BOARDS,
+    conf = "single.conf",
+    sim_seeds = 10,
+    timeout_secs = 120,
+)
