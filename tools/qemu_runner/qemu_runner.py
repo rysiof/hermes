@@ -283,16 +283,23 @@ def main():
 
     result = parse(output)
     problems = verdict(result, status, SUCCESS_STATUS[args.exit_kind], timed_out)
-    problems += check_logs(args, output)
+    log_problems = check_logs(args, output)
 
-    if not problems and args.sim_seeds:
+    if not problems and not log_problems and args.sim_seeds:
         problems = sweep_seeds(cmd, args)
 
     if not problems and disk:
         problems = check_disk(disk, args)
 
     if args.expect_problem:
-        return check_expected_failure(args, problems, output)
+        # An image meant to fail still has to log what it should, unless that's how it's meant to
+        # fail: a panic's flush can only be seen from out here.
+        if log_problems and not any(args.expect_problem in p for p in log_problems):
+            print(f"expected a problem with {args.expect_problem!r}, but also {log_problems}", file=sys.stderr)
+            return 1
+        return check_expected_failure(args, problems + log_problems, output)
+
+    problems += log_problems
 
     if path := os.environ.get("XML_OUTPUT_FILE"):
         write_junit(path, result, problems, output)

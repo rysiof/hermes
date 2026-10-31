@@ -367,6 +367,7 @@ hermes::ktest! {
         start_clean();
         own_backends();
         SLOW.0.store(0, SeqCst);
+        SLOW.1.store(0, SeqCst);
         log_info!("slow");
         // The log thread gets as far as the backend, and stays there for a while.
         let deadline = time::now() + 5000;
@@ -381,6 +382,8 @@ hermes::ktest! {
         // A flush can't take over: it has to wait for the record that's being written.
         log::flush();
         assert_eq!(SLOW.0.load(SeqCst), 11);
+        // And it's only finished once the backend has saved what it was given.
+        assert_eq!(SLOW.1.load(SeqCst), 1);
         assert_eq!(texts(), ["slow", "after"]);
     }
 
@@ -475,7 +478,7 @@ const SLOW_MS: u64 = 50;
 
 /// Takes its time over one message, as a backend might over a disk. Counts in digits: tens for
 /// finishing a message, and units for starting one.
-struct Slow(AtomicU32);
+struct Slow(AtomicU32, AtomicU32);
 
 impl Backend for Slow {
     fn write(&self, record: &[u8]) {
@@ -497,9 +500,17 @@ impl Backend for Slow {
     fn safe_when_masked(&self) -> bool {
         false
     }
+
+    /// Saving is slow too, once there's something to save.
+    fn flush(&self) {
+        if self.0.load(SeqCst) == 11 && self.1.load(SeqCst) == 0 {
+            sleep(SLOW_MS);
+            self.1.store(1, SeqCst);
+        }
+    }
 }
 
-static SLOW: Slow = Slow(AtomicU32::new(0));
+static SLOW: Slow = Slow(AtomicU32::new(0), AtomicU32::new(0));
 
 fn own_backends() {
     static ADDED: AtomicU32 = AtomicU32::new(0);

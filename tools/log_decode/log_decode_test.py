@@ -293,6 +293,15 @@ class WholeStreams(unittest.TestCase):
         )
         self.assertEqual(ld.decode_stream(stream, self.dict, only_logs=True).lines, ["[00061.234] <inf> t3 sensor: x=5 ff"])
 
+    def test_a_wrong_checksum_is_refused_however_good_the_record_looks(self):
+        record = self.record(self.uint(5), self.uint(255))
+        good = frame(record)
+        wrong = (binascii.crc_hqx(record, 0) ^ 1)
+        line = f"{good.split('*')[0]}*{wrong:04x}"
+        with self.assertRaisesRegex(ld.DecodeError, "checksum"):
+            ld.parse_frame(line)
+        self.assertEqual(ld.decode_stream(line, self.dict).damaged, 1)
+
     def test_a_log_line_quoting_a_frame_stays_a_line(self):
         record = self.record(self.uint(5), self.uint(255))
         line = f"[00001.000] <inf> t3 evil: {frame(record)}"
