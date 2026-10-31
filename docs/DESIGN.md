@@ -2191,9 +2191,9 @@ memory here and there, and a few cache instructions per look at a ring. SD's SDH
 
 - Nothing's been run on real hardware. `H` and `A` on a PL081 are untested, as QEMU's model never has anything active. A real PL330's `DMAWFP` paces, and the program for it has never been paced.
 - `wait` looks once a tick. An interrupt could wake it, at the cost of something for each `Transfer` to wait on.
-- `Channel`'s address width: PL081 and PL330 are 32 bits, `edu` is 28. `validate` refuses more.
+- Address widths: PL081 and PL330 are 32 bits, `edu` is 28. `Capabilities::check` refuses more.
 - The software controller's callbacks are from its thread, which is what Zephyr's does, and so it needs threads. It's for testing.
-- PDMA, PL081 and PL330 have one configuration of a data unit each way: `equal_sizes`. What's offered is what's been run.
+- Every controller but the PDMA takes the same data unit and burst each way (`equal_sizes`). The PDMA takes different ones because that's how its model's one failure is reached: what real hardware does with them, its manual doesn't say.
 
 ## 8. Physical boards
 

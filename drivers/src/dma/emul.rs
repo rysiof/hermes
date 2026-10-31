@@ -75,7 +75,7 @@ unsafe fn copy(motion: &Motion, size: usize) {
     let mut done = 0;
     while done < size {
         match motion.unit {
-            // SAFETY: as this function's own, and `validate` has seen to the alignment.
+            // SAFETY: as this function's own, and `Capabilities::check` has seen to the alignment.
             2 => unsafe { (dest as usize as *mut u16).write_volatile((source as usize as *const u16).read_volatile()) },
             // SAFETY: as above.
             4 => unsafe { (dest as usize as *mut u32).write_volatile((source as usize as *const u32).read_volatile()) },
