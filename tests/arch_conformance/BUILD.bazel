@@ -18,3 +18,10 @@ hermes_test(
     conf = "prj.conf",
     timeout_secs = 60,
 )
+
+hermes_test(
+    name = "syscall_interrupts",
+    srcs = ["syscall_interrupts.rs"],
+    boards = ALL_QEMU_BOARDS + PORT_BOARDS,
+    conf = "prj.conf",
+)

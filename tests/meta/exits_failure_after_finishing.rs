@@ -1,0 +1,13 @@
+#![no_std]
+#![no_main]
+
+use hermes::{Arch, Cpu, ExitCode};
+
+fn entry() {
+    hermes::println!("HERMES-TEST-BEGIN suite=meta cases=1");
+    hermes::println!("HERMES-CASE name=one result=PASS");
+    hermes::println!("HERMES-TEST-END passed=1 failed=0 skipped=0");
+    Cpu::exit(ExitCode::Failure);
+}
+
+hermes::main!(entry);

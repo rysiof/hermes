@@ -656,7 +656,11 @@ def main():
         if args.bench:
             bench = Bench()
             monitor_args = bench.qemu_args()
-        if args.expect_cpu_resets is None:
+        if args.exit_kind == "power_off":
+            # With -no-reboot a reset would end the run just as turning off does, and pass for it.
+            # Without, it starts the image again, which never gets to the end.
+            reset_args = []
+        elif args.expect_cpu_resets is None:
             reset_args = ["-no-reboot"]
         else:
             reset_log = os.path.join(os.environ.get("TEST_TMPDIR", tempfile.gettempdir()), "resets.log")

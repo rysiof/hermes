@@ -205,6 +205,8 @@ pub fn count() -> u32 {
 /// Where a port's trap path sends a system call.
 #[unsafe(no_mangle)]
 extern "C" fn hermes_syscall(number: usize, a0: usize, a1: usize, a2: usize, a3: usize) -> usize {
+    #[cfg(CONFIG_IRQ_TEST_HOOK)]
+    crate::irq::run_syscall_test_hook();
     COUNT.fetch_add(1, Ordering::Relaxed);
     // The result is known not to be mistaken for an error by being small on all targets:
     // addresses and handles are nowhere near the top of the address space.
