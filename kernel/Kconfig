@@ -397,4 +397,30 @@ config ZBUS
 	  context, subscribers and message subscribers. Publishing from user mode
 	  goes by a handle a domain has been granted.
 
+config TASK_WDT
+	bool "Task watchdog: channels each fed by their own thread"
+	depends on MULTITHREADING
+	help
+	  hermes::task_wdt, on a kernel timer, which takes one of MAX_TIMERS, and
+	  optionally a hardware watchdog behind it.
+
+if TASK_WDT
+
+config TASK_WDT_CHANNELS
+	int "Channels that can exist at once"
+	range 1 255
+	default 8
+
+config TASK_WDT_MIN_TIMEOUT
+	int "How often a hardware watchdog gets fed, in milliseconds"
+	default 100
+	help
+	  A hardware watchdog's timeout is this plus TASK_WDT_HW_FALLBACK_DELAY.
+
+config TASK_WDT_HW_FALLBACK_DELAY
+	int "Grace for the hardware watchdog after that, in milliseconds"
+	default 20
+
+endif # TASK_WDT
+
 endmenu

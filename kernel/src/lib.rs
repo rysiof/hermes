@@ -28,6 +28,8 @@ pub mod storage;
 pub mod sync;
 #[cfg(CONFIG_USERSPACE)]
 mod syscall;
+#[cfg(CONFIG_TASK_WDT)]
+pub mod task_wdt;
 #[cfg(CONFIG_TELEMETRY)]
 pub mod telemetry;
 pub mod test;

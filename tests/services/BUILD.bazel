@@ -11,3 +11,44 @@ hermes_test(
     conf = "zbus.conf",
     timeout_secs = 60,
 )
+
+hermes_test(
+    name = "zbus_user",
+    srcs = ["zbus_user.rs"],
+    boards = ALL_BOARDS,
+    conf = "zbus_user.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "task_wdt",
+    srcs = [
+        "task_wdt.rs",
+        "common.rs",
+    ],
+    boards = ALL_BOARDS,
+    conf = "task_wdt.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "task_wdt_hw",
+    srcs = [
+        "task_wdt_hw.rs",
+        "common.rs",
+    ],
+    boards = ALL_BOARDS,
+    conf = "task_wdt.conf",
+    timeout_secs = 60,
+)
+
+# A real reset, which QEMU's log has to show. A run is two boots, and on the simulator that's every
+# seed, so fewer of them.
+hermes_test(
+    name = "task_wdt_reset",
+    srcs = ["task_wdt_reset.rs"],
+    boards = ALL_BOARDS,
+    conf = "task_wdt.conf",
+    expect_resets = 1,
+    sim_seeds = 10,
+)

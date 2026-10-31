@@ -24,6 +24,7 @@ pub mod retained;
 pub mod sched;
 pub mod storage;
 pub mod sync;
+pub mod task_wdt;
 pub mod telemetry;
 pub mod timeout;
 pub mod work;

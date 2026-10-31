@@ -2,7 +2,7 @@
 //! order things happened in. Workers above main's priority of 16 run the moment they're started and
 //! until they block, so what has happened by the time main gets back is certain, however the host is
 //! loaded.
-#![allow(dead_code)]
+#![allow(dead_code, unused_macros)]
 
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst};
 use hermes::irq;
