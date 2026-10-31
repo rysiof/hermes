@@ -22,6 +22,7 @@ pub mod pm;
 pub mod preempt;
 pub mod retained;
 pub mod sched;
+pub mod shell;
 pub mod storage;
 pub mod sync;
 pub mod telemetry;
