@@ -100,12 +100,15 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" \\
                     ("expect-problem", ctx.attr.expect_problem),
                     ("expect-output", ctx.attr.expect_output),
                     ("sim-seeds", str(ctx.attr.sim_seeds) if ctx.attr.sim_seeds else ""),
+                    ("log-expect", ctx.file.log_expect.short_path if ctx.file.log_expect else ""),
+                    ("telemetry-expect", ctx.file.telemetry_expect.short_path if ctx.file.telemetry_expect else ""),
                 )
                 if value
             ]),
         ),
     )
-    runfiles = ctx.runfiles(files = [image]).merge(runner.default_runfiles)
+    expected = [f for f in (ctx.file.log_expect, ctx.file.telemetry_expect) if f]
+    runfiles = ctx.runfiles(files = [image] + expected).merge(runner.default_runfiles)
     return [DefaultInfo(executable = script, runfiles = runfiles)]
 
 _hermes_qemu_test = rule(
@@ -119,6 +122,8 @@ _hermes_qemu_test = rule(
         "timeout_secs": attr.int(default = 30),
         "expect_problem": attr.string(),
         "expect_output": attr.string(),
+        "log_expect": attr.label(allow_single_file = True),
+        "telemetry_expect": attr.label(allow_single_file = True),
         "sim_seeds": attr.int(),
         "disk": attr.string(),
         "disk_size": attr.string(),
@@ -232,7 +237,7 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
@@ -243,6 +248,10 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
     host prepare and check it, so that other systems' view of it gets tested as well: `disk_mkfs`
     formats it first as "12", "16" or "32", `disk_put` copies `NAME=text` files onto it, and
     afterwards `disk_fsck` runs fsck.fat, and `disk_expect` checks for `NAME=text` files.
+
+    `log_expect` is a file holding exactly what the image logs, with no times or threads, once
+    `tools/log_decode` has decoded its console. `telemetry_expect` holds lines that the telemetry
+    the image prints has to include, for the same tool to decode.
     """
     _binary(name + "_bin", srcs, deps, modules)
     labels = _config_inputs(name, conf, overlay)
@@ -258,6 +267,8 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             timeout_secs = timeout_secs,
             expect_problem = expect_problem,
             expect_output = expect_output,
+            log_expect = log_expect,
+            telemetry_expect = telemetry_expect,
             sim_seeds = sim_seeds if "qemu" not in BOARDS[board] else 0,
             disk = disk,
             disk_size = disk_size,

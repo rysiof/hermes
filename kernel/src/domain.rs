@@ -105,6 +105,8 @@ pub fn create() -> Result<DomainId, DomainError> {
         .map_err(DomainError::Region)?;
     publish(table, index)?;
     table.domains[index].used = true;
+    #[cfg(CONFIG_LOG)]
+    crate::log::user::domain_created(&mut guard.token, DomainId(index as u16));
     Ok(DomainId(index as u16))
 }
 

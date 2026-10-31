@@ -7,6 +7,7 @@ image that dies early, hangs, or exits "successfully" without finishing fails.
 
 import argparse
 import dataclasses
+import difflib
 import os
 import re
 import subprocess
@@ -15,6 +16,8 @@ import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
+
+import log_decode
 
 # QEMU exit status meaning success, per exit mechanism.
 SUCCESS_STATUS = {
@@ -127,12 +130,45 @@ def sweep_seeds(cmd, args):
             check=False,
         )
         output = process.stdout.decode("utf-8", "replace")
-        if problems := verdict(parse(output), process.returncode, success, False):
+        problems = verdict(parse(output), process.returncode, success, False) + check_logs(args, output)
+        if problems:
             print(output)
             print(f"Replay with: HERMES_SIM_SEED={seed} {args.image}", file=sys.stderr)
             return [f"HERMES_SIM_SEED={seed}: " + "; ".join(problems)]
     print(f"{args.sim_seeds} seeds passed")
     return []
+
+
+def check_logs(args, output):
+    """What the image logged has to come out of the host's decoder as exactly the expected text.
+    Times and threads differ from run to run, so they're left out of what's compared."""
+    problems = []
+    if not args.log_expect and not args.telemetry_expect:
+        return problems
+    try:
+        with open(args.image, "rb") as f:
+            sections = log_decode.elf_sections(f.read())
+        dictionary = None
+        if log_decode.DICT_SECTION in sections:
+            dictionary = log_decode.parse_dictionary(sections[log_decode.DICT_SECTION])
+    except log_decode.DecodeError as error:
+        return [f"the image's dictionary won't load: {error}"]
+    result = log_decode.decode_stream(output, dictionary, only_logs=True, show_time=False, show_thread=False)
+    if args.log_expect:
+        with open(args.log_expect, encoding="utf-8") as f:
+            expected = f.read().splitlines()
+        if result.lines != expected:
+            diff = difflib.unified_diff(expected, result.lines, "expected", "decoded", lineterm="")
+            print("\n".join(diff), file=sys.stderr)
+            problems.append(f"log differs from {args.log_expect}")
+    if args.telemetry_expect:
+        with open(args.telemetry_expect, encoding="utf-8") as f:
+            expected = f.read().splitlines()
+        found = log_decode.render_telemetry(result.telemetry)
+        missing = [line for line in expected if line not in found]
+        if missing:
+            problems.append(f"telemetry is missing {missing}, among {found}")
+    return problems
 
 
 def check_expected_failure(args, problems, output):
@@ -205,6 +241,14 @@ def main():
         "--expect-output",
         help="Harness self-test: also require this text in the image's output.",
     )
+    parser.add_argument(
+        "--log-expect",
+        help="What the image logs, decoded by tools/log_decode, must be exactly the text in this file.",
+    )
+    parser.add_argument(
+        "--telemetry-expect",
+        help="Each line in this file must be among the telemetry the image prints, as decoded.",
+    )
     parser.add_argument("--disk-arg", action="append", default=[], help="QEMU's arguments for the disk.")
     parser.add_argument("--disk-size")
     parser.add_argument("--disk-mkfs", help="Format the disk with mkfs.fat first, with this FAT size.")
@@ -239,15 +283,23 @@ def main():
 
     result = parse(output)
     problems = verdict(result, status, SUCCESS_STATUS[args.exit_kind], timed_out)
+    log_problems = check_logs(args, output)
 
-    if not problems and args.sim_seeds:
+    if not problems and not log_problems and args.sim_seeds:
         problems = sweep_seeds(cmd, args)
 
     if not problems and disk:
         problems = check_disk(disk, args)
 
     if args.expect_problem:
-        return check_expected_failure(args, problems, output)
+        # An image meant to fail still has to log what it should, unless that's how it's meant to
+        # fail: a panic's flush can only be seen from out here.
+        if log_problems and not any(args.expect_problem in p for p in log_problems):
+            print(f"expected a problem with {args.expect_problem!r}, but also {log_problems}", file=sys.stderr)
+            return 1
+        return check_expected_failure(args, problems + log_problems, output)
+
+    problems += log_problems
 
     if path := os.environ.get("XML_OUTPUT_FILE"):
         write_junit(path, result, problems, output)

@@ -232,6 +232,8 @@ extern "C" fn hermes_irq(cause: usize) {
     #[cfg(CONFIG_IRQ_TEST_HOOK)]
     run_test_hook();
     if let Some(line) = Intc::claim(cause) {
+        #[cfg(CONFIG_TELEMETRY)]
+        crate::telemetry::on_irq(line);
         dispatch(line);
         Intc::complete(line);
     }

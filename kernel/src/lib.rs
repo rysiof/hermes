@@ -12,13 +12,20 @@ pub mod irq;
 #[cfg(CONFIG_LOADER)]
 pub mod loader;
 pub mod lock;
+#[cfg(CONFIG_LOG)]
+pub mod log;
+mod log_macros;
 #[cfg(CONFIG_HEAP)]
 pub mod mem;
+pub mod stats;
+mod stats_macros;
 #[cfg(CONFIG_STORAGE)]
 pub mod storage;
 pub mod sync;
 #[cfg(CONFIG_USERSPACE)]
 mod syscall;
+#[cfg(CONFIG_TELEMETRY)]
+pub mod telemetry;
 pub mod test;
 #[cfg(CONFIG_MULTITHREADING)]
 pub mod thread;
@@ -65,8 +72,14 @@ fn start() -> ! {
     time::init();
     #[cfg(CONFIG_WORKQUEUE)]
     workq::init();
+    #[cfg(CONFIG_LOG)]
+    log::init();
+    #[cfg(CONFIG_TELEMETRY)]
+    telemetry::init();
     Cpu::irq_enable();
     hermes_app_main();
+    #[cfg(CONFIG_LOG)]
+    log::flush();
     Cpu::exit(ExitCode::Success)
 }
 
@@ -114,6 +127,8 @@ macro_rules! main {
 fn panic(info: &core::panic::PanicInfo) -> ! {
     // A panic ends the image, so it never needs to be undone.
     let _ = Cpu::irq_lock();
+    #[cfg(CONFIG_LOG)]
+    log::on_panic();
     println!("PANIC: {}", info);
     if test::in_test() {
         test::on_panic(info);

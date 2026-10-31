@@ -10,9 +10,11 @@ use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicU32, Ordering};
 pub use hermes_abi::{
-    EXIT_PANIC, Error, EventWait, IpcCall, IpcReceived, Manifest, ModuleKind, WAIT_FOREVER, event_flags, sys,
+    EXIT_PANIC, Error, EventWait, IpcCall, IpcReceived, LogLevel, LogWrite, Manifest, ModuleKind, WAIT_FOREVER,
+    event_flags, sys,
 };
 use hermes_arch_api::syscall;
+pub use hermes_kcore::telemetry;
 
 /// A kernel object the kernel has granted this thread's domain, by its number there.
 pub type Handle = usize;
@@ -275,6 +277,52 @@ pub fn ipc_receive(service: Handle, buffer: &mut [u8]) -> Result<IpcReceived, Er
 /// Answers the request identified by `token`, which unblocks its caller.
 pub fn ipc_reply(token: usize, reply: &[u8]) -> Result<(), Error> {
     call(sys::IPC_REPLY, token, reply.as_ptr() as usize, reply.len(), 0).map(|_| ())
+}
+
+/// Logs text under a module's name. Returns false if a filter or this domain's rate limit dropped
+/// it, and an error if the arguments were bad, or the kernel was built without logging.
+pub fn log(level: LogLevel, module: &str, text: &[u8]) -> Result<bool, Error> {
+    let message = LogWrite {
+        level: level as usize,
+        module: module.as_ptr(),
+        module_len: module.len(),
+        text: text.as_ptr(),
+        text_len: text.len(),
+    };
+    call(sys::LOG_WRITE, &raw const message as usize, 0, 0, 0).map(|taken| taken != 0)
+}
+
+/// Formats a message and logs it. It takes a stack of the module's, and is cut off at 128 bytes.
+#[doc(hidden)]
+pub fn log_args(level: LogLevel, module: &str, args: fmt::Arguments<'_>) -> Result<bool, Error> {
+    use core::fmt::Write as _;
+    let mut text = hermes_kcore::log::text::FixedText::<128>::new();
+    let _ = text.write_fmt(args);
+    log(level, module, text.as_bytes())
+}
+
+/// Logs an error from user mode: `ulog_error!("my_app", "reading {}", x)`.
+#[macro_export]
+macro_rules! ulog_error {
+    ($module:expr, $($arg:tt)*) => { $crate::log_args($crate::LogLevel::Error, $module, core::format_args!($($arg)*)) };
+}
+
+/// Logs a warning from user mode. See [`ulog_error!`].
+#[macro_export]
+macro_rules! ulog_warn {
+    ($module:expr, $($arg:tt)*) => { $crate::log_args($crate::LogLevel::Warn, $module, core::format_args!($($arg)*)) };
+}
+
+/// Logs a message from user mode. See [`ulog_error!`].
+#[macro_export]
+macro_rules! ulog_info {
+    ($module:expr, $($arg:tt)*) => { $crate::log_args($crate::LogLevel::Info, $module, core::format_args!($($arg)*)) };
+}
+
+/// Logs a debugging message from user mode. See [`ulog_error!`].
+#[macro_export]
+macro_rules! ulog_debug {
+    ($module:expr, $($arg:tt)*) => { $crate::log_args($crate::LogLevel::Debug, $module, core::format_args!($($arg)*)) };
 }
 
 /// Lets `core::write!` format to the console from user mode.

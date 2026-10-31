@@ -1,0 +1,3 @@
+<inf> panicky: queued before the panic 1
+<wrn> panicky: queued before the panic 2
+<err> panicky: queued before the panic 3

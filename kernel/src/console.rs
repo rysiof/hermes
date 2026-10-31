@@ -22,6 +22,14 @@ pub fn _print(args: fmt::Arguments) {
     let _ = Console.write_fmt(args);
 }
 
+/// Lets `body` write to the console, with nothing else getting in. The log's console backend
+/// goes through here, and so can't split anyone's line, nor have its own split.
+#[cfg(CONFIG_LOG_BACKEND_CONSOLE)]
+pub(crate) fn with_console(body: impl FnOnce(&mut dyn Write)) {
+    let _guard = crate::lock::KernelGuard::lock();
+    body(&mut Console);
+}
+
 #[macro_export]
 macro_rules! print {
     ($($arg:tt)*) => { $crate::console::_print(core::format_args!($($arg)*)) };

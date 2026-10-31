@@ -170,6 +170,8 @@ fn dispatch(number: usize, a0: usize, a1: usize, a2: usize, a3: usize) -> Result
             Ok(0)
         }
         sys::IPC_REPLY => crate::ipc::reply_from_user(a0, a1, a2).map(|()| 0),
+        #[cfg(CONFIG_LOG)]
+        sys::LOG_WRITE => crate::log::user::write_from_user(read_struct(a0)?),
         _ => Err(Error::NoSuchCall),
     }
 }

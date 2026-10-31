@@ -550,6 +550,8 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
         check_stack(&k.slots[id.index()], id);
     }
     let from = k.current.map_or(BOOT_CONTEXT, |id| id.index());
+    #[cfg(CONFIG_TELEMETRY)]
+    crate::telemetry::on_switch(k.current, next);
     k.current = Some(next);
     k.sched.on_switch(next);
     #[cfg(CONFIG_USERSPACE)]
@@ -679,6 +681,13 @@ pub(crate) fn reap(id: ThreadId) {
     let slot = &mut k.slots[id.index()];
     assert!(slot.state == State::Exited, "reaping a live thread");
     *slot = Slot::new();
+}
+
+/// The thread running now, if the scheduler has started. Says nothing about an interrupt handler
+/// that's running on top of it.
+#[cfg(CONFIG_LOG)]
+pub(crate) fn current_or_none(guard: &mut KernelGuard) -> Option<ThreadId> {
+    kernel(guard).current
 }
 
 /// The domain the current thread runs in, if it's a user thread.
@@ -1048,6 +1057,10 @@ fn idle_main() {
 fn main_thread() {
     #[cfg(CONFIG_WORKQUEUE)]
     crate::workq::init();
+    #[cfg(CONFIG_LOG)]
+    crate::log::init();
+    #[cfg(CONFIG_TELEMETRY)]
+    crate::telemetry::init();
     #[cfg(CONFIG_LOADER_AUTOSTART)]
     crate::loader::start_embedded();
     crate::hermes_app_main();
