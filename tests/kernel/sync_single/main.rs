@@ -6,6 +6,8 @@
 #![no_main]
 
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering::SeqCst};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 use hermes::irq;
 use hermes::sync::{Event, Futex, FutexError, MemSlab, MsgQueue, Pipe, Queue, Semaphore, SpinLock, Stack, WaitError};
 use hermes::time::{Timeout, millis_to_ticks, now};

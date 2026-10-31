@@ -1,5 +1,5 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS", "ARM32_M_BOARDS", "DISK_ARGS")
+load("//build:registry.bzl", "ALL_BOARDS", "ARM32_M_BOARDS", "DISK_ARGS", "PORT_BOARDS")
 
 hermes_test(
     name = "zbus",
@@ -124,14 +124,14 @@ hermes_test(
     name = "timing",
     srcs = ["timing.rs"],
     # Not the Cortex-M0's: it has no cycle counter, and its timer isn't SysTick.
-    boards = ALL_BOARDS + [b for b in ARM32_M_BOARDS if b != "qemu_cortex_m0"],
+    boards = ALL_BOARDS + [b for b in PORT_BOARDS if b != "qemu_cortex_m0"],
     deps = ["//drivers"],
 )
 
 hermes_test(
     name = "timing_single",
     srcs = ["timing.rs"],
-    boards = ALL_BOARDS,
+    boards = ALL_BOARDS + [b for b in PORT_BOARDS if b != "qemu_cortex_m0"],
     conf = "single.conf",
     deps = ["//drivers"],
 )

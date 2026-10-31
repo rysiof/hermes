@@ -1,8 +1,8 @@
-//! What the two MMU drivers share: the kernel's map, and one map per domain made from it.
+//! What the MMU drivers share: the kernel's map, and one map per domain made from it.
 
 use super::{Access, MemError, Region};
 use core::cell::UnsafeCell;
-use hermes_kcore::pagetable::{Attr, Format, PAGE_SIZE, Pool, Table};
+use hermes_kcore::pagetable::{Attr, Format, PAGE_SIZE, PageTables, Pool, Table};
 
 const POOL_TABLES: usize = hermes_config::MMU_TABLE_POOL as usize;
 #[cfg(CONFIG_USERSPACE)]
@@ -22,9 +22,37 @@ const OWNER_KERNEL: u16 = 1;
 const OWNER_SPARE: u16 = 2;
 const FIRST_DOMAIN_OWNER: u16 = 3;
 
+/// Where a kind of page table lives. Tables of the usual shape, those of a [`Format`], are in a pool
+/// here; a format of another shape brings its own.
+pub trait TableKind {
+    type Pool<'a>: PageTables
+    where
+        Self: 'a;
+    fn pool(owners: &mut [u16]) -> Self::Pool<'_>;
+    /// The address to hand the hardware for a root, as made by `pool`.
+    fn root_phys(root: usize) -> u64;
+}
+
+impl<F: Format> TableKind for F {
+    type Pool<'a>
+        = Pool<'a, F>
+    where
+        F: 'a;
+
+    fn pool(owners: &mut [u16]) -> Pool<'_, F> {
+        let tables = tables();
+        let base = tables.as_ptr() as u64;
+        Pool::new(tables, owners, base)
+    }
+
+    fn root_phys(root: usize) -> u64 {
+        tables().as_ptr() as u64 + (root * PAGE_SIZE) as u64
+    }
+}
+
 /// A CPU's way of using page tables.
 pub trait MmuHardware {
-    type Format: Format;
+    type Format: TableKind;
     /// The kernel's memory-mapped devices, as a range of whole pages.
     const DEVICES: &'static [(usize, usize)];
     /// All the RAM there is. Everything in it that's not otherwise spoken for is kernel data.
@@ -77,11 +105,6 @@ fn storage() -> &'static mut PoolStorage {
     unsafe { &mut *POOLS.0.get() }
 }
 
-fn pool<'a, F: Format>(tables: &'a mut [Table], owners: &'a mut [u16]) -> Pool<'a, F> {
-    let base = tables.as_ptr() as u64;
-    Pool::new(tables, owners, base)
-}
-
 fn domain_owner(domain: usize) -> u16 {
     FIRST_DOMAIN_OWNER + domain as u16
 }
@@ -111,7 +134,7 @@ fn image_layout() -> [(usize, usize, Attr); 2] {
 }
 
 fn build_kernel<H: MmuHardware>(
-    pool: &mut Pool<H::Format>,
+    pool: &mut impl PageTables,
     owner: u16,
     code: &[Option<(usize, usize)>],
 ) -> Result<usize, MemError> {
@@ -133,8 +156,8 @@ fn build_kernel<H: MmuHardware>(
     Ok(root)
 }
 
-fn build_domain<H: MmuHardware>(
-    pool: &mut Pool<H::Format>,
+fn build_domain(
+    pool: &mut impl PageTables,
     kernel_root: usize,
     owner: u16,
     regions: impl Iterator<Item = Region>,
@@ -150,11 +173,11 @@ fn build_domain<H: MmuHardware>(
 /// Builds the kernel's map and starts using it.
 pub fn init<H: MmuHardware>() {
     let s = storage();
-    let mut pool = pool::<H::Format>(tables(), &mut s.owners);
+    let mut pool = H::Format::pool(&mut s.owners);
     let root =
         build_kernel::<H>(&mut pool, OWNER_KERNEL, &[]).expect("CONFIG_MMU_TABLE_POOL is too small for the kernel");
     s.kernel_root = root;
-    H::set_root(pool.phys(root));
+    H::set_root(H::Format::root_phys(root));
 }
 
 /// Replaces a domain's map. The old one survives if the new one doesn't fit.
@@ -165,8 +188,8 @@ pub fn update_domain<H: MmuHardware>(domain: u16, regions: &[Region]) -> Result<
         return Err(MemError::TooManyRegions);
     }
     let kernel_root = s.kernel_root;
-    let mut pool = pool::<H::Format>(tables(), &mut s.owners);
-    let root = match build_domain::<H>(&mut pool, kernel_root, OWNER_SPARE, regions.iter().copied()) {
+    let mut pool = H::Format::pool(&mut s.owners);
+    let root = match build_domain(&mut pool, kernel_root, OWNER_SPARE, regions.iter().copied()) {
         Ok(root) => root,
         Err(error) => {
             pool.free_owner(OWNER_SPARE);
@@ -175,7 +198,7 @@ pub fn update_domain<H: MmuHardware>(domain: u16, regions: &[Region]) -> Result<
     };
     // The hardware mustn't be left on tables about to be reused.
     if s.active == Some(domain) {
-        H::set_root(pool.phys(kernel_root));
+        H::set_root(H::Format::root_phys(kernel_root));
         s.active = None;
     }
     pool.free_owner(domain_owner(domain));
@@ -192,9 +215,9 @@ pub fn destroy_domain<H: MmuHardware>(domain: u16) {
     let domain = domain as usize;
     let s = storage();
     let kernel_root = s.kernel_root;
-    let mut pool = pool::<H::Format>(tables(), &mut s.owners);
+    let mut pool = H::Format::pool(&mut s.owners);
     if s.active == Some(domain) {
-        H::set_root(pool.phys(kernel_root));
+        H::set_root(H::Format::root_phys(kernel_root));
         s.active = None;
     }
     pool.free_owner(domain_owner(domain));
@@ -206,14 +229,14 @@ pub fn activate<H: MmuHardware>(domain: u16) {
     let domain = domain as usize;
     let s = storage();
     if let Some(root) = s.domain_roots[domain] {
-        H::set_root(tables().as_ptr() as u64 + (root * PAGE_SIZE) as u64);
+        H::set_root(H::Format::root_phys(root));
         s.active = Some(domain);
     }
 }
 
 pub fn deactivate<H: MmuHardware>() {
     let s = storage();
-    H::set_root(tables().as_ptr() as u64 + (s.kernel_root * PAGE_SIZE) as u64);
+    H::set_root(H::Format::root_phys(s.kernel_root));
     s.active = None;
 }
 
@@ -234,7 +257,7 @@ pub fn set_kernel_executable<H: MmuHardware>(start: usize, size: usize, executab
     }
 
     let code = s.kernel_code;
-    let mut pool = pool::<H::Format>(tables(), &mut s.owners);
+    let mut pool = H::Format::pool(&mut s.owners);
     let new_root = match build_kernel::<H>(&mut pool, OWNER_SPARE, &code) {
         Ok(root) => root,
         Err(error) => {
@@ -244,7 +267,7 @@ pub fn set_kernel_executable<H: MmuHardware>(start: usize, size: usize, executab
         }
     };
     // Off every old table, then the old tables go, then the new owners get their names.
-    H::set_root(pool.phys(new_root));
+    H::set_root(H::Format::root_phys(new_root));
     pool.free_owner(OWNER_KERNEL);
     for domain in 0..MAX_DOMAINS {
         pool.free_owner(domain_owner(domain));
@@ -254,7 +277,7 @@ pub fn set_kernel_executable<H: MmuHardware>(start: usize, size: usize, executab
     for domain in 0..MAX_DOMAINS {
         if s.domain_roots[domain].is_some() {
             let regions = s.domain_regions[domain];
-            let root = build_domain::<H>(
+            let root = build_domain(
                 &mut pool,
                 new_root,
                 domain_owner(domain),
@@ -266,7 +289,7 @@ pub fn set_kernel_executable<H: MmuHardware>(start: usize, size: usize, executab
         }
     }
     if let Some(root) = s.active.and_then(|d| s.domain_roots[d]) {
-        H::set_root(pool.phys(root));
+        H::set_root(H::Format::root_phys(root));
     }
     Ok(())
 }

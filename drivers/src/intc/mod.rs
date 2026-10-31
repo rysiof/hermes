@@ -22,6 +22,10 @@ pub trait Controller {
     fn raise_soft();
 }
 
+#[cfg(any(CONFIG_INTC_GICV2, CONFIG_INTC_GICV3))]
+mod gic;
+#[cfg(CONFIG_INTC_GICV2)]
+pub mod gicv2;
 #[cfg(CONFIG_INTC_GICV3)]
 pub mod gicv3;
 #[cfg(CONFIG_INTC_IOAPIC)]
@@ -37,6 +41,10 @@ macro_rules! intc_type {
     (sifive_plic_1_0_0, $node:ident) => {
         /// The controller named by `chosen { hermes,intc }`.
         pub type Intc = plic::Plic;
+    };
+    (arm_gic_v2, $node:ident) => {
+        /// The controller named by `chosen { hermes,intc }`.
+        pub type Intc = gicv2::GicV2;
     };
     (arm_gic_v3, $node:ident) => {
         /// The controller named by `chosen { hermes,intc }`.

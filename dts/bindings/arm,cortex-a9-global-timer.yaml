@@ -1,0 +1,11 @@
+description: The global timer of a Cortex-A9 MPCore, a 64-bit counter with a comparator
+compatible: "arm,cortex-a9-global-timer"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  clock-frequency:
+    type: int
+    required: true

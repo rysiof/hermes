@@ -35,6 +35,11 @@ config INTC_GICV3
 	default y
 	depends on DT_HAS_ARM_GIC_V3_ENABLED
 
+config INTC_GICV2
+	bool "ARM GICv2, and GICv1 as far as that's the same"
+	default y
+	depends on DT_HAS_ARM_GIC_V2_ENABLED
+
 config INTC_NVIC
 	bool "ARMv7-M NVIC"
 	default y
@@ -59,6 +64,11 @@ config TIMER_ARM_GENERIC
 	bool "ARM generic timer"
 	default y
 	depends on DT_HAS_ARM_ARMV8_TIMER_ENABLED
+
+config TIMER_CORTEX_A9_GLOBAL
+	bool "Cortex-A9 global timer"
+	default y
+	depends on DT_HAS_ARM_CORTEX_A9_GLOBAL_TIMER_ENABLED
 
 config TIMER_SYSTICK
 	bool "ARMv7-M SysTick"
@@ -100,6 +110,16 @@ config MEMPROT_ARM64_MMU
 	bool "ARMv8-A MMU"
 	default y
 	depends on DT_HAS_ARM_ARMV8_VMSA_ENABLED
+
+config MEMPROT_ARMV7A_MMU
+	bool "ARMv7-A MMU, with short-descriptor tables"
+	default y
+	depends on DT_HAS_ARM_ARMV7A_VMSA_ENABLED
+
+config MEMPROT_PMSAV8R_MPU
+	bool "Armv8-R MPU"
+	default y
+	depends on DT_HAS_ARM_ARMV8R_MPU_ENABLED
 
 config MEMPROT_X86_64_PAGING
 	bool "x86_64 paging"
@@ -347,9 +367,10 @@ config HWINFO_SIM
 config MMU_TABLE_POOL
 	int "Page tables available, each one page"
 	default 128
-	depends on MEMPROT_ARM64_MMU || MEMPROT_X86_64_PAGING
+	depends on MEMPROT_ARM64_MMU || MEMPROT_X86_64_PAGING || MEMPROT_ARMV7A_MMU
 	help
 	  Set aside at build time. The kernel's own map takes about 8, and each
-	  domain about 6, plus one for each 2 MiB of memory it reaches.
+	  domain about 6, plus one for each 2 MiB of memory it reaches. On ARMv7-A
+	  each is 1 KiB, and covers 1 MiB, and its 16 KiB roots are counted apart.
 
 endmenu

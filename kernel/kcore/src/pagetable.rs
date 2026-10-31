@@ -67,6 +67,34 @@ pub const FREE: u16 = 0;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct OutOfTables;
 
+/// What building maps needs of a set of tables, whatever shape they are. A table is known by its
+/// number in the set, and each has an owner: see the methods of [`Pool`] for what these do.
+pub trait PageTables {
+    fn new_root(&mut self, owner: u16) -> Result<usize, OutOfTables>;
+    fn clone_root(&mut self, from: usize, owner: u16) -> Result<usize, OutOfTables>;
+    fn free_owner(&mut self, owner: u16);
+    fn rename_owner(&mut self, from: u16, to: u16);
+    fn map(&mut self, root: usize, owner: u16, start: usize, size: usize, attr: Attr) -> Result<(), OutOfTables>;
+}
+
+impl<F: Format> PageTables for Pool<'_, F> {
+    fn new_root(&mut self, owner: u16) -> Result<usize, OutOfTables> {
+        Pool::new_root(self, owner)
+    }
+    fn clone_root(&mut self, from: usize, owner: u16) -> Result<usize, OutOfTables> {
+        Pool::clone_root(self, from, owner)
+    }
+    fn free_owner(&mut self, owner: u16) {
+        Pool::free_owner(self, owner);
+    }
+    fn rename_owner(&mut self, from: u16, to: u16) {
+        Pool::rename_owner(self, from, to);
+    }
+    fn map(&mut self, root: usize, owner: u16, start: usize, size: usize, attr: Attr) -> Result<(), OutOfTables> {
+        Pool::map(self, root, owner, start, size, attr)
+    }
+}
+
 /// A pool of tables, at `base` in the address space, with one owner per table.
 pub struct Pool<'a, F: Format> {
     tables: &'a mut [Table],

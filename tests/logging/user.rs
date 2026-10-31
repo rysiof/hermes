@@ -45,7 +45,7 @@ static A_TICKS: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
 
 const ILLEGAL: usize = usize::MAX - 0xfff;
 /// Cortex-M's image starts at address 0, so a null pointer is a pointer to something readable.
-const NULL_IS_BAD: bool = cfg!(not(target_arch = "arm"));
+const NULL_IS_BAD: bool = !hermes_config::CPU_CORTEX_M;
 
 /// Each of these has one thing wrong with it. Exits with how many got through.
 fn hostile() {

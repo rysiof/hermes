@@ -1,4 +1,5 @@
 load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_QEMU_BOARDS", "PORT_BOARDS")
 
 # Each image here is broken on purpose, and the run passes only if the harness says so.
 # A harness that quietly passes everything is the worst failure a test system can have.
@@ -22,6 +23,14 @@ hermes_test(
     expect_problem = "no HERMES-TEST-BEGIN line",
 )
 
+# Everything went well but for how it ended, so only the exit status can show that.
+hermes_test(
+    name = "exits_failure_after_finishing",
+    srcs = ["exits_failure_after_finishing.rs"],
+    boards = ALL_QEMU_BOARDS + PORT_BOARDS,
+    expect_problem = "exit status",
+)
+
 hermes_test(
     name = "exits_success_without_finishing",
     srcs = ["exits_success_without_finishing.rs"],
@@ -37,6 +46,7 @@ hermes_test(
 hermes_test(
     name = "cpu_fault",
     srcs = ["cpu_fault.rs"],
+    boards = ALL_QEMU_BOARDS + PORT_BOARDS,
     expect_output = "fatal CPU exception",
     expect_problem = "no HERMES-TEST-END line",
 )
@@ -44,6 +54,7 @@ hermes_test(
 hermes_test(
     name = "stack_overflow",
     srcs = ["stack_overflow.rs"],
+    boards = ALL_QEMU_BOARDS + PORT_BOARDS,
     expect_output = "stack overflow in thread",
     expect_problem = "no HERMES-TEST-END line",
 )

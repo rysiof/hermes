@@ -1789,6 +1789,66 @@ the oldest, with the time from `timing`. There's no CTF, nothing else is hooked,
 `Record::from_bytes` does that.
 
 
+### 7.19 The A and R profiles of 32-bit Arm
+
+`arch/arm32` has a module per profile. `cortex_ar.rs` is what A and R share, and `cortex_a.rs` and
+`cortex_r.rs` are how each boots and resets.
+
+| Board | Rust target | QEMU machine | Interrupts / timer | Console | Memory protection |
+|---|---|---|---|---|---|
+| `qemu_cortex_a15`, `qemu_cortex_a7` | `armv7a-none-eabi` | `virt,gic-version=2,highmem=off` | GICv2 / generic timer | PL011 | `memprot/armv7a_mmu.rs` |
+| `qemu_cortex_a15f` | `armv7a-none-eabihf` | the same | the same | PL011 | the same |
+| `qemu_cortex_a9` | `armv7a-none-eabi` | `vexpress-a9` | GICv1 / global timer | PL011 | the same |
+| `qemu_cortex_r52` | `armv7r-none-eabi` | `mps3-an536` | GICv3 / generic timer | CMSDK UART | `memprot/pmsav8r_mpu.rs` |
+
+**Arm state.** Both targets generate it, and nothing gains from Thumb here: vectors are Arm by default,
+and modules are too, as `Machine::Arm` in `kcore::elf`, linked at zero like Thumb's. The build says
+which it is with `--cfg=arm_state`, as stable Rust doesn't.
+
+**Modes.** The kernel and its threads run in SVC mode, on `sp_svc`, like arm64's EL1h. IRQ goes straight
+to the SVC stack with `srs`, so IRQ mode's stack isn't used. Handlers run on the interrupt stack, still
+in SVC mode. A user thread runs in USR mode, with `sp_svc` at the top of its kernel stack, which is what
+makes this the same as arm64: `set_kernel_stack` has nothing to do. `sp_usr` and `lr_usr` are saved in each
+trap frame, as all user threads share them. Undefined instructions and aborts never return, so UND and ABT
+have no stacks: they drop to SVC mode, on the thread's kernel stack from user mode, or the interrupt
+stack from the kernel, and report.
+
+**Floating point** is eager, and only with `eabihf`: d0-d7, d16-d31 and FPSCR in every trap frame, and d8-d15
+and FPSCR at every switch. That costs 200 bytes of every thread's stack per trap in progress. A new user
+thread starts with all of them clear. On soft-float boards the FPU stays off, and using it faults.
+
+**The MMU** uses short-descriptor tables, as an A9 has nothing else, and they don't fit
+`kcore::pagetable::Pool`: the root is 16 KiB of 32-bit entries, with 1 KiB tables below. So
+`kcore::short_descriptor` is a second pool, with the same copy-on-write owners, and `memprot/mmu.rs` builds
+maps through the `PageTables` trait, whichever it's using. Sections are 1 MiB, pages 4 KiB. PXN isn't used,
+as an A9 hasn't got it: the kernel could execute what's user code, which it means to anyway. The window of
+devices is the two `reg` entries of the MMU's node.
+
+**Why the caches are on**, on a port that otherwise leaves them to someone else: with `SCTLR.C` clear, or the
+MMU off, memory is non-cacheable or Strongly-ordered, and it's then Shareable whatever the tables say. An
+exclusive access there depends on a global monitor in the system, which many don't have. So RAM is Normal
+write-back and non-shareable, which needs only the CPU's own monitor, and which an A9 caches without
+`ACTLR.SMP`. That in turn needs the data cache invalidated at boot, which an A9 doesn't do by itself, and page
+tables cleaned to memory, since walks are set to not look in the caches. **QEMU can show none of this**: it
+has no caches, and its exclusives always work. So all of it is unverified, as is `sync_icache` and the
+`clrex` on each trap return and switch.
+
+**GICv2** is `intc/gicv2.rs`, sharing `intc/gic.rs` with GICv3, and depending on no architecture. Its soft
+line is an SPI named by the devicetree, as whether an SGI can be masked is up to the implementation, and on
+QEMU it can't, which `irq_storm` found. An SPI's target comes from the GIC, which with one CPU changes nothing,
+so nothing here has tested that either.
+
+**The A9** has a global timer, 64 bits with a comparator, which is what a tickless kernel wants, rather than
+the 32-bit private timer or an SP804. Its reset and power off go to the motherboard's system controller. Those
+requests take effect later, so it waits on the status register, and only a refusal counts as failure.
+
+**The R52** starts at EL2, in Hyp mode, and boots to EL1 after giving it the timer and implementation's
+registers. Its MPU takes base and limit, so a region needs one register, but overlapping regions fault
+any access to where they overlap: so all are turned off before any is turned on. The kernel runs by the
+background region, so like Cortex-M it isn't protected from itself, and null is readable to it. `mps3-an536`
+has no way to reset that could be found, so `Arch::reset` ends the image with a failure, and `tests/pm:reboot`
+leaves it out.
+
 Hardware testing is optional, at L3 (§10). Because all board facts live in the registry, a
 physical board differs from a QEMU board only in its runner (flash and serial capture instead of
 QEMU). The test format stays identical.

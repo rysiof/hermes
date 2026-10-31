@@ -113,7 +113,47 @@ fn clobber_during_interrupts() {
     Cpu::probe_clobber_caller_saved();
 }
 
+/// The Arm ABI wants 8 bytes at a call, but a thread can be interrupted with only 4, which the way
+/// out of an interrupt has to allow for before it calls anything.
+#[cfg(any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R))]
+static MISALIGNED_ON_EXIT: AtomicBool = AtomicBool::new(false);
+#[cfg(any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R))]
+static EXITS_SEEN: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R))]
+fn check_stack_on_exit() {
+    let sp: usize;
+    // SAFETY: only reads the stack pointer.
+    unsafe { core::arch::asm!("mov {}, sp", out(reg) sp, options(nomem, nostack)) };
+    if sp % 8 != 0 {
+        MISALIGNED_ON_EXIT.store(true, SeqCst);
+    }
+    EXITS_SEEN.fetch_add(1, SeqCst);
+}
+
+#[cfg(any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R))]
+fn check_alignment_as_interrupts_end() {
+    // The probe spins with an odd number of words pushed, so it's interrupted 4-aligned.
+    irq::set_exit_test_hook(Some(check_stack_on_exit));
+    EXITS_SEEN.store(0, SeqCst);
+    let deadline = hermes::time::now() + hermes::time::millis_to_ticks(10_000);
+    while EXITS_SEEN.load(SeqCst) < 20 {
+        assert!(Cpu::probe_regs_survive_preemption(0x50000, 10_000));
+        assert!(hermes::time::now() < deadline, "too few interrupts arrived");
+    }
+    irq::set_exit_test_hook(None);
+    assert!(!MISALIGNED_ON_EXIT.load(SeqCst));
+}
+
+// Other ports' hardware or trap paths don't leave them a choice about this.
+#[cfg(not(any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R)))]
+fn check_alignment_as_interrupts_end() {}
+
 hermes::ktest! {
+    fn the_stack_is_aligned_for_calls_as_an_interrupt_ends() {
+        check_alignment_as_interrupts_end();
+    }
+
     fn callee_saved_registers_survive_a_voluntary_switch() {
         SWITCH_PARTNER.start();
         for _ in 0..50 {

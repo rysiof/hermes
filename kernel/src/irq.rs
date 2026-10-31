@@ -195,6 +195,36 @@ fn run_test_hook() {
     }
 }
 
+#[cfg(CONFIG_IRQ_TEST_HOOK)]
+static EXIT_TEST_HOOK: KCell<Option<fn()>> = KCell::new(None);
+#[cfg(CONFIG_IRQ_TEST_HOOK)]
+static SYSCALL_TEST_HOOK: KCell<Option<fn()>> = KCell::new(None);
+
+/// Runs `hook` as each interrupt ends, back on the interrupted stack, until replaced.
+#[cfg(CONFIG_IRQ_TEST_HOOK)]
+pub fn set_exit_test_hook(hook: Option<fn()>) {
+    let mut guard = KernelGuard::lock();
+    *EXIT_TEST_HOOK.get(&mut guard.token) = hook;
+}
+
+/// Runs `hook` at the start of each system call, as the call itself would run, until replaced.
+#[cfg(CONFIG_IRQ_TEST_HOOK)]
+pub fn set_syscall_test_hook(hook: Option<fn()>) {
+    let mut guard = KernelGuard::lock();
+    *SYSCALL_TEST_HOOK.get(&mut guard.token) = hook;
+}
+
+#[cfg(CONFIG_IRQ_TEST_HOOK)]
+pub(crate) fn run_syscall_test_hook() {
+    let hook = {
+        let mut guard = KernelGuard::lock();
+        *SYSCALL_TEST_HOOK.get(&mut guard.token)
+    };
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
 /// True inside an interrupt handler.
 pub fn in_isr() -> bool {
     NESTING.load(Ordering::Relaxed) > 0
@@ -253,6 +283,16 @@ extern "C" fn hermes_irq(cause: usize) {
 /// Runs on the interrupted stack, as the last step of interrupt handling.
 #[unsafe(no_mangle)]
 extern "C" fn hermes_irq_exit() {
+    #[cfg(CONFIG_IRQ_TEST_HOOK)]
+    {
+        let hook = {
+            let mut guard = KernelGuard::lock();
+            *EXIT_TEST_HOOK.get(&mut guard.token)
+        };
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
     #[cfg(CONFIG_MULTITHREADING)]
     if !in_isr() {
         crate::thread::irq_exit_reschedule();

@@ -1,0 +1,17 @@
+description: ARM GICv2, with its CPU interface in memory. A GICv1 is the same as far as this goes.
+compatible: "arm,gic-v2"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupt-controller:
+    type: boolean
+    required: true
+  "#interrupt-cells":
+    type: int
+    const: 2
+  soft-line:
+    type: int
+    required: true
+    description: An SPI with nothing wired to it, which software makes pending.
+interrupt-cells: [irq, priority]

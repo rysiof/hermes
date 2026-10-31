@@ -35,6 +35,7 @@ pub mod retained;
 pub mod sched;
 pub mod settings;
 pub mod shell;
+pub mod short_descriptor;
 pub mod smf;
 pub mod spi;
 pub mod storage;

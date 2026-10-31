@@ -34,6 +34,48 @@ platform(
     ],
 )
 
+# What Rust target an Armv7-A board needs, which the CPU constraint alone doesn't say. Armv7-A and
+# Armv8-R have no CPU in @platforms that's specific to them but `armv7` and `cortex-r52`.
+constraint_setting(
+    name = "arm_float",
+    default_constraint_value = ":arm_soft_float",
+)
+
+constraint_value(
+    name = "arm_soft_float",
+    constraint_setting = ":arm_float",
+)
+
+constraint_value(
+    name = "arm_hard_float",
+    constraint_setting = ":arm_float",
+)
+
+platform(
+    name = "cortex_a",
+    constraint_values = [
+        "@platforms//cpu:armv7",
+        "@platforms//os:none",
+    ],
+)
+
+platform(
+    name = "cortex_a_hard_float",
+    constraint_values = [
+        "@platforms//cpu:armv7",
+        "@platforms//os:none",
+        ":arm_hard_float",
+    ],
+)
+
+platform(
+    name = "cortex_r52",
+    constraint_values = [
+        "@platforms//cpu:cortex-r52",
+        "@platforms//os:none",
+    ],
+)
+
 platform(
     name = "cortex_m0",
     constraint_values = [
@@ -162,6 +204,22 @@ config_setting(
     ],
 )
 
+config_setting(
+    name = "is_cortex_a",
+    constraint_values = [
+        "@platforms//cpu:armv7",
+        "@platforms//os:none",
+    ],
+)
+
+config_setting(
+    name = "is_cortex_r",
+    constraint_values = [
+        "@platforms//cpu:cortex-r52",
+        "@platforms//os:none",
+    ],
+)
+
 selects.config_setting_group(
     name = "is_cortex_m",
     match_any = [
@@ -173,10 +231,22 @@ selects.config_setting_group(
     ],
 )
 
+# The A and R profiles, which run in Arm state and share their exception model.
+selects.config_setting_group(
+    name = "is_cortex_ar",
+    match_any = [
+        ":is_cortex_a",
+        ":is_cortex_r",
+    ],
+)
+
 # 32-bit Arm of any profile, which is one port directory.
-alias(
+selects.config_setting_group(
     name = "is_arm32",
-    actual = ":is_cortex_m",
+    match_any = [
+        ":is_cortex_m",
+        ":is_cortex_ar",
+    ],
 )
 
 config_setting(

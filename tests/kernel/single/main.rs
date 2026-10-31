@@ -3,6 +3,8 @@
 #![no_main]
 
 use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 use hermes::irq;
 use hermes::sync::{Semaphore, WaitError};
 use hermes::time::{Timeout, millis_to_ticks, now, sleep};

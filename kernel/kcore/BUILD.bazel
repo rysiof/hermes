@@ -6,6 +6,11 @@ rust_library(
     crate_name = "hermes_kcore",
     crate_root = "src/lib.rs",
     edition = "2024",
+    # Rust doesn't say on stable whether code is in Arm state or Thumb.
+    rustc_flags = select({
+        "//build/platforms:is_cortex_ar": ["--cfg=arm_state"],
+        "//conditions:default": [],
+    }),
     visibility = ["//visibility:public"],
     deps = ["//kernel/abi"],
 )

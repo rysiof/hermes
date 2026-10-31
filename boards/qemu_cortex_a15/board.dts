@@ -1,0 +1,2 @@
+/dts-v1/;
+#include <qemu_virt_arm32.dtsi>

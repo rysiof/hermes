@@ -1,0 +1,80 @@
+//! ARM GICv2, for one CPU, with its CPU interface in memory. Line numbers are GIC INTIDs: 0-15
+//! SGIs, 16-31 PPIs, 32 and up SPIs. Nothing here depends on the CPU's architecture.
+//!
+//! The soft line is an SPI nothing's wired to, which the devicetree names, rather than an SGI as on
+//! GICv3: whether an SGI can be disabled is up to each implementation, and on GIC-400 and QEMU's it
+//! can't, whereas a line has to stay quiet when masked. Any line can be made pending in software.
+//!
+//! A GICv1, as on a Cortex-A9, works the same as far as this goes. The differences that need care
+//! are few levels of priority, which [`gic::gic_priority`] allows for, and SPIs that need a target,
+//! which comes from the GIC itself. An SGI's ID comes with the number of the CPU that sent it, and
+//! this has no use for SGIs, so it doesn't have to keep that for completing one.
+//!
+//! Interrupt groups aren't touched. Without security extensions there's only the one, signalled as
+//! IRQ. With them, the same bit enables whichever group this security state can see, and in
+//! non-secure state the firmware has already put everything meant for it in group 1.
+
+use super::{Controller, gic};
+use hermes_dt::labels::gic as node;
+
+const GICD: usize = node::REG_ADDR;
+const GICC: usize = node::REG_ADDR_1;
+
+const GICD_ISPENDR: usize = GICD + 0x200;
+const GICD_ITARGETSR: usize = GICD + 0x800;
+
+const GICC_CTLR: usize = GICC;
+const GICC_PMR: usize = GICC + 0x4;
+const GICC_IAR: usize = GICC + 0xc;
+const GICC_EOIR: usize = GICC + 0x10;
+const CTLR_ENABLE: u32 = 1;
+const PMR_ADMIT_ALL: u32 = 0xff;
+const IAR_INTID: u32 = 0x3ff;
+
+/// A mask of the one CPU reading it: the low byte of the first target register, which is banked,
+/// says which CPU interface this CPU is on.
+fn this_cpu() -> u8 {
+    gic::read(GICD_ITARGETSR) as u8
+}
+
+pub struct GicV2;
+
+impl Controller for GicV2 {
+    const SOFT_LINE: u32 = node::SOFT_LINE;
+
+    fn init() {
+        gic::write(GICD + gic::GICD_CTLR, CTLR_ENABLE);
+        gic::write(GICC_PMR, PMR_ADMIT_ALL);
+        gic::write(GICC_CTLR, CTLR_ENABLE);
+    }
+
+    fn enable(line: u32, priority: u8) {
+        // With more than one CPU on the GIC, an SPI goes nowhere until it has a target. These are
+        // read-only on an SGI or PPI, and with only the one CPU.
+        if line >= gic::FIRST_SPI {
+            gic::write_byte(GICD_ITARGETSR + line as usize, this_cpu());
+        }
+        gic::enable_in(GICD, line, priority);
+    }
+
+    fn disable(line: u32) {
+        gic::disable_in(GICD, line);
+    }
+
+    fn claim(_cause: usize) -> Option<u32> {
+        let line = gic::read(GICC_IAR) & IAR_INTID;
+        (line < gic::SPURIOUS_FIRST).then_some(line)
+    }
+
+    fn complete(line: u32) {
+        gic::write(GICC_EOIR, line);
+    }
+
+    fn raise_soft() {
+        let line = Self::SOFT_LINE;
+        gic::write(GICD_ISPENDR + (line / 32) as usize * 4, 1 << (line % 32));
+        // SAFETY: only orders the write above, so that the interrupt arrives no later than the next
+        // instruction able to take it, on any Arm this is used with.
+        unsafe { core::arch::asm!("dsb sy", "isb", options(nostack)) };
+    }
+}

@@ -23,6 +23,8 @@ pub enum Machine {
     Riscv64,
     Aarch64,
     ArmThumb,
+    /// 32-bit Arm in Arm state, as on the A and R profiles.
+    Arm,
     X86_64,
 }
 
@@ -35,8 +37,10 @@ impl Machine {
         return Self::Riscv64;
         #[cfg(target_arch = "aarch64")]
         return Self::Aarch64;
-        #[cfg(target_arch = "arm")]
+        #[cfg(all(target_arch = "arm", not(arm_state)))]
         return Self::ArmThumb;
+        #[cfg(all(target_arch = "arm", arm_state))]
+        return Self::Arm;
         #[cfg(not(any(
             target_arch = "riscv32",
             target_arch = "riscv64",
@@ -47,14 +51,14 @@ impl Machine {
     }
 
     const fn is_64(self) -> bool {
-        !matches!(self, Self::Riscv32 | Self::ArmThumb)
+        !matches!(self, Self::Riscv32 | Self::ArmThumb | Self::Arm)
     }
 
     const fn elf_machine(self) -> u16 {
         match self {
             Self::Riscv32 | Self::Riscv64 => 243,
             Self::Aarch64 => 183,
-            Self::ArmThumb => 40,
+            Self::ArmThumb | Self::Arm => 40,
             Self::X86_64 => 62,
         }
     }
@@ -63,7 +67,7 @@ impl Machine {
     pub const fn base_align(self) -> usize {
         match self {
             // MOVW/MOVT split addresses at 16 bits.
-            Self::ArmThumb => 64 * 1024,
+            Self::ArmThumb | Self::Arm => 64 * 1024,
             _ => PAGE_SIZE,
         }
     }
@@ -74,8 +78,8 @@ impl Machine {
             (Self::Riscv32, 1) | (Self::Riscv64, 2) | (Self::Riscv32 | Self::Riscv64, 5) => DynamicReloc::Symbol,
             (Self::Aarch64, 1027) => DynamicReloc::Relative,
             (Self::Aarch64, 257 | 1025 | 1026) => DynamicReloc::Symbol,
-            (Self::ArmThumb, 23) => DynamicReloc::Relative,
-            (Self::ArmThumb, 2 | 21 | 22) => DynamicReloc::Symbol,
+            (Self::ArmThumb | Self::Arm, 23) => DynamicReloc::Relative,
+            (Self::ArmThumb | Self::Arm, 2 | 21 | 22) => DynamicReloc::Symbol,
             (Self::X86_64, 8) => DynamicReloc::Relative,
             (Self::X86_64, 1 | 6 | 7) => DynamicReloc::Symbol,
             (_, 0) => DynamicReloc::None,
@@ -84,7 +88,7 @@ impl Machine {
     }
 
     const fn static_reloc(self, kind: u32) -> StaticReloc {
-        use StaticReloc::{AddWord, HighHalfRiscv, HighHalfThumb, Keep, Unknown};
+        use StaticReloc::{AddWord, HighHalfArm, HighHalfRiscv, HighHalfThumb, Keep, Unknown};
         match self {
             Self::Riscv32 => match kind {
                 1 => AddWord,
@@ -98,6 +102,16 @@ impl Machine {
                 2 | 38 => AddWord,
                 48 => HighHalfThumb,
                 0 | 3 | 10 | 11 | 25 | 28 | 29 | 30 | 40..=42 | 45..=47 | 49..=51 | 53 | 54 | 102 | 103 => Keep,
+                _ => Unknown,
+            },
+            Self::Arm => match kind {
+                // R_ARM_ABS32 and R_ARM_TARGET1.
+                2 | 38 => AddWord,
+                // R_ARM_MOVT_ABS. R_ARM_MOVW_ABS_NC, 43, is the low half, like the others below.
+                44 => HighHalfArm,
+                // R_ARM_NONE, PC24, REL32, BASE_PREL, CALL, JUMP24, V4BX, TARGET2, PREL31, MOVW_ABS_NC,
+                // MOVW_PREL_NC and MOVT_PREL: relative, or within a section, or nothing at all.
+                0 | 1 | 3 | 25 | 28 | 29 | 40..=43 | 45 | 46 => Keep,
                 _ => Unknown,
             },
             // Their modules are position independent, with no static relocations to do.
@@ -120,6 +134,7 @@ enum StaticReloc {
     AddWord,
     HighHalfRiscv,
     HighHalfThumb,
+    HighHalfArm,
     Unknown,
 }
 
@@ -669,6 +684,14 @@ fn apply_static(machine: Machine, memory: &mut [u8], target: usize, reloc: u32, 
             let value = u32::from(first) | u32::from(second) << 16;
             write_word(memory, target, u64::from(value), false)
         }
+        StaticReloc::HighHalfArm => {
+            // MOVT: cond 00110100 imm4 Rd imm12.
+            let instruction = read_u32(memory, target)?;
+            let old = (instruction >> 16 & 0xf) << 12 | (instruction & 0xfff);
+            let new = old.wrapping_add(base >> 16) & 0xffff;
+            let value = (instruction & !0x000f_0fff) | (new >> 12) << 16 | (new & 0xfff);
+            write_word(memory, target, u64::from(value), false)
+        }
     }
 }
 
@@ -838,11 +861,12 @@ mod tests {
         Ok((plan, memory))
     }
 
-    const ALL: [Machine; 5] = [
+    const ALL: [Machine; 6] = [
         Machine::Riscv32,
         Machine::Riscv64,
         Machine::Aarch64,
         Machine::ArmThumb,
+        Machine::Arm,
         Machine::X86_64,
     ];
 
@@ -850,7 +874,7 @@ mod tests {
         match machine {
             Machine::Riscv32 | Machine::Riscv64 => 3,
             Machine::Aarch64 => 1027,
-            Machine::ArmThumb => 23,
+            Machine::ArmThumb | Machine::Arm => 23,
             Machine::X86_64 => 8,
         }
     }
@@ -1199,7 +1223,7 @@ mod tests {
 
     #[test]
     fn static_word_relocations_add_the_load_address() {
-        for (machine, kind) in [(Machine::ArmThumb, 2), (Machine::Riscv32, 1)] {
+        for (machine, kind) in [(Machine::ArmThumb, 2), (Machine::Arm, 2), (Machine::Riscv32, 1)] {
             let mut b = static_module(machine, &[(DATA + 0x10, kind)]);
             b.put_u32(DATA + 0x10, 0x1234);
             let image = b.build();
@@ -1253,6 +1277,56 @@ mod tests {
         }
     }
 
+    fn high_half_reloc(machine: Machine) -> u32 {
+        match machine {
+            Machine::ArmThumb => 48,
+            Machine::Arm => 44,
+            _ => 26,
+        }
+    }
+
+    #[test]
+    fn an_arm_movt_gets_the_load_address_including_across_its_split_fields() {
+        let machine = Machine::Arm;
+        // movt r3, #imm: the immediate is spread over imm4 and imm12, with the condition and
+        // register around it.
+        let encode = |imm: u32| 0xe340_3000 | (imm >> 12) << 16 | (imm & 0xfff);
+        for (linked, base, want) in [
+            (0x0000u32, 0x4010_0000u64, 0x4010u32),
+            (0xabcd, 0x0001_0000, 0xabce),
+            (0x0fff, 0x0001_0000, 0x1000),
+            (0xffff, 0x0001_0000, 0x0000),
+        ] {
+            // R_ARM_MOVW_ABS_NC, for the low half, stays as it is.
+            let mut b = static_module(machine, &[(TEXT, 44), (TEXT + 8, 43)]);
+            b.put_u32(TEXT, encode(linked));
+            b.put_u32(TEXT + 8, 0xe301_2345);
+            let image = b.build();
+            let (_, memory) = loaded(&image, machine, base).unwrap();
+            assert_eq!(read_u32(&memory, TEXT).unwrap(), encode(want), "{linked:#x}+{base:#x}");
+            assert_eq!(read_u32(&memory, TEXT + 8).unwrap(), 0xe301_2345, "MOVW must stay");
+        }
+    }
+
+    #[test]
+    fn arm_absolute_words_get_the_load_address_and_thumb_only_kinds_are_refused() {
+        let machine = Machine::Arm;
+        for kind in [2, 38] {
+            let mut b = static_module(machine, &[(DATA, kind)]);
+            b.put_u32(DATA, 0x1234);
+            let (_, memory) = loaded(&b.build(), machine, 0x4010_0000).unwrap();
+            assert_eq!(read_u32(&memory, DATA).unwrap(), 0x4010_1234, "kind {kind}");
+        }
+        // These would need Thumb's encodings, so an Arm image using them makes no sense.
+        for kind in [48, 10, 30] {
+            let image = static_module(machine, &[(TEXT, kind)]).build();
+            assert_eq!(
+                loaded(&image, machine, 0x4010_0000).unwrap_err(),
+                ElfError::UnknownRelocation
+            );
+        }
+    }
+
     #[test]
     fn a_misaligned_load_address_is_refused_when_it_would_break_a_split_address() {
         let image = static_module(Machine::ArmThumb, &[]).build();
@@ -1271,6 +1345,9 @@ mod tests {
         for (machine, kind) in [
             (Machine::ArmThumb, 10),
             (Machine::ArmThumb, 30),
+            (Machine::Arm, 28),
+            (Machine::Arm, 29),
+            (Machine::Arm, 3),
             (Machine::Riscv32, 19),
             (Machine::Riscv32, 23),
         ] {
@@ -1284,7 +1361,7 @@ mod tests {
 
     #[test]
     fn an_unknown_static_relocation_is_refused() {
-        for machine in [Machine::ArmThumb, Machine::Riscv32] {
+        for machine in [Machine::ArmThumb, Machine::Arm, Machine::Riscv32] {
             let image = static_module(machine, &[(TEXT, 250)]).build();
             assert_eq!(
                 loaded(&image, machine, 0x2010_0000).unwrap_err(),
@@ -1363,12 +1440,8 @@ mod tests {
                 .build();
             survives_corruption(machine, &image, 0x1000 + index as u64);
         }
-        for machine in [Machine::ArmThumb, Machine::Riscv32] {
-            let image = static_module(
-                machine,
-                &[(TEXT, if machine == Machine::ArmThumb { 48 } else { 26 }), (DATA, 2)],
-            )
-            .build();
+        for machine in [Machine::ArmThumb, Machine::Arm, Machine::Riscv32] {
+            let image = static_module(machine, &[(TEXT, high_half_reloc(machine)), (DATA, 2)]).build();
             survives_corruption(machine, &image, 0x2000);
         }
     }

@@ -10,3 +10,16 @@ pub use cortex_m::*;
 mod cortex_m_v6;
 #[cfg(arm32_v6m)]
 pub use cortex_m_v6::*;
+
+#[cfg(arm32_cortex_a)]
+mod cortex_a;
+#[cfg(arm32_cortex_a)]
+use cortex_a as machine;
+#[cfg(any(arm32_cortex_a, arm32_cortex_r))]
+mod cortex_ar;
+#[cfg(arm32_cortex_r)]
+mod cortex_r;
+#[cfg(any(arm32_cortex_a, arm32_cortex_r))]
+pub use cortex_ar::*;
+#[cfg(arm32_cortex_r)]
+use cortex_r as machine;

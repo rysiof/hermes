@@ -61,6 +61,30 @@ rust.repository_set(
     ("thumbv8m.main-none-eabi", "armv8-m"),
     ("x86_64-unknown-none", "x86_64"),
 ]]
+# Armv7-A needs a float ABI as well as a CPU to tell its two targets apart, and there's no target
+# for Armv8-R, whose port says what Armv7-R can't by assembler directives.
+[rust.repository_set(
+    name = "hermes_bare_metal",
+    target_compatible_with = [
+        "@platforms//cpu:armv7",
+        "@platforms//os:none",
+        "//build/platforms:" + float_abi,
+    ],
+    target_triple = triple,
+) for triple, float_abi in [
+    ("armv7a-none-eabi", "arm_soft_float"),
+    ("armv7a-none-eabihf", "arm_hard_float"),
+]]
+
+rust.repository_set(
+    name = "hermes_bare_metal",
+    target_compatible_with = [
+        "@platforms//cpu:cortex-r52",
+        "@platforms//os:none",
+    ],
+    target_triple = "armv7r-none-eabi",
+)
+
 use_repo(rust, "rust_toolchains")
 
 register_toolchains("@rust_toolchains//:all")

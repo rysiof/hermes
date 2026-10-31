@@ -1,0 +1,577 @@
+//! What the A and R profiles have in common: Arm state, banked modes, vectors and context switching.
+//! Each has a module of its own for how it boots and how it's reset.
+//!
+//! The kernel and its threads run in SVC mode, with `sp_svc` as the thread's stack, so that this works
+//! like the AArch64 port. Taking an interrupt moves straight onto the interrupted thread's SVC stack,
+//! with `srs`, so IRQ mode's own stack is never used. Then the handler runs on the interrupt stack,
+//! still in SVC mode, and any switch happens back on the thread's stack as the interrupt ends. A user
+//! thread runs in USR mode with its own `sp_usr`, and `sp_svc` left at the top of its kernel stack.
+//! `sp_usr` and `lr_usr` are one pair of registers among all threads, so each trap saves them.
+//!
+//! Undefined instructions and aborts never return. They end the thread, or the image, so what they
+//! interrupted doesn't matter, and their modes have no stack either.
+
+use core::arch::{asm, global_asm};
+use hermes_arch_api::{Arch, Context, ExitCode, ResetKind, hermes_pick_switch};
+
+pub(crate) const SEMIHOSTING_SYS_EXIT: u32 = 0x18;
+pub(crate) const ADP_STOPPED_APPLICATION_EXIT: u32 = 0x20026;
+pub(crate) const ADP_STOPPED_RUN_TIME_ERROR: u32 = 0x20023;
+
+// Floating point state, only with a floating point ABI. Eagerly: what's caller-saved goes in every
+// trap frame, for a handler or a system call may use it, and what's callee-saved at a switch, so
+// each thread has its own. This is built only for CPUs with all 32 double registers, of which Rust's
+// code uses only the first 16: the others could still be a thread's own, by way of assembly.
+#[cfg(target_abi = "eabihf")]
+global_asm!(
+    r#"
+    .fpu neon
+    .equ FP_TRAP_FRAME, 8 + 8 * 8 + 16 * 8
+    .equ FP_SWITCH_FRAME, 8 * 8
+
+    .macro SAVE_FP_TRAP
+    vmrs r4, fpscr
+    push {{r4, r5}}
+    vpush {{d16-d31}}
+    vpush {{d0-d7}}
+    .endm
+
+    .macro RESTORE_FP_TRAP
+    vpop {{d0-d7}}
+    vpop {{d16-d31}}
+    pop {{r4, r5}}
+    vmsr fpscr, r4
+    .endm
+
+    .macro SAVE_FP_SWITCH
+    vpush {{d8-d15}}
+    .endm
+
+    .macro RESTORE_FP_SWITCH
+    vpop {{d8-d15}}
+    .endm
+
+    .macro READ_FPSCR reg
+    vmrs \reg, fpscr
+    .endm
+
+    .macro WRITE_FPSCR reg
+    vmsr fpscr, \reg
+    .endm
+
+    // Nothing of one thread may reach another that starts in user mode. r2 is free.
+    .macro CLEAR_FP
+    mov r2, #0
+    vmsr fpscr, r2
+    .irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+    vmov d\n, r2, r2
+    .endr
+    .endm
+    "#
+);
+
+#[cfg(not(target_abi = "eabihf"))]
+global_asm!(
+    r#"
+    .equ FP_TRAP_FRAME, 0
+    .equ FP_SWITCH_FRAME, 0
+    .macro SAVE_FP_TRAP
+    .endm
+    .macro RESTORE_FP_TRAP
+    .endm
+    .macro SAVE_FP_SWITCH
+    .endm
+    .macro RESTORE_FP_SWITCH
+    .endm
+    .macro READ_FPSCR reg
+    .endm
+    .macro WRITE_FPSCR reg
+    .endm
+    .macro CLEAR_FP
+    .endm
+    "#
+);
+
+global_asm!(
+    r#"
+    .arm
+    .equ MODE_USR, 0x10
+    .equ MODE_SVC, 0x13
+    .equ MODE_MASK, 0x1f
+    .equ CPSR_THUMB, 1 << 5
+    // User mode has interrupts on, and can't do anything about the rest being off.
+    .equ CPSR_USER, MODE_USR | (1 << 8) | (1 << 6)
+
+    // Why a fault happened, with what the hardware adds, for hermes_fatal and hermes_user_fault.
+    .equ CAUSE_UNDEFINED, 1 << 28
+    .equ CAUSE_PREFETCH_ABORT, 3 << 28
+    .equ CAUSE_DATA_ABORT, 4 << 28
+    .equ CAUSE_OTHER, 5 << 28
+
+    .section .text.trap, "ax"
+    .balign 32
+    .global __vectors
+__vectors:
+    b __other_entry             // reset, never taken through this table
+    b __undefined_entry
+    b __svc_entry
+    b __prefetch_abort_entry
+    b __data_abort_entry
+    b __other_entry             // only for EL2
+    b __irq_entry
+    b __other_entry             // FIQ, which nothing uses and stays masked
+
+__other_entry:
+    ldr r0, =CAUSE_OTHER
+    mov r1, lr
+    b __fatal
+
+__undefined_entry:
+    mrs r2, spsr
+    tst r2, #CPSR_THUMB
+    subeq r1, lr, #4
+    subne r1, lr, #2
+    ldr r0, =CAUSE_UNDEFINED
+    b __fault
+
+__prefetch_abort_entry:
+    mrs r2, spsr
+    mrc p15, 0, r0, c5, c0, 1   // IFSR
+    orr r0, r0, #CAUSE_PREFETCH_ABORT
+    mrc p15, 0, r1, c6, c0, 2   // IFAR
+    b __fault
+
+__data_abort_entry:
+    mrs r2, spsr
+    mrc p15, 0, r0, c5, c0, 0   // DFSR
+    orr r0, r0, #CAUSE_DATA_ABORT
+    mrc p15, 0, r1, c6, c0, 0   // DFAR
+    // Falls through.
+
+    // r0 and r1 are what to report, r2 the mode this came from. Interrupts are masked, as all
+    // exceptions mask them, and this is the end of whatever was running, so nothing need be saved.
+__fault:
+    and r2, r2, #MODE_MASK
+    cmp r2, #MODE_USR
+    bne __fatal
+    // Its kernel stack is empty while it's in user mode. It may be the only one left to trust.
+    cps #MODE_SVC
+    bl hermes_user_fault
+    // It doesn't return here: this thread never runs again.
+    udf #0
+
+__fatal:
+    // Any stack could be the problem.
+    cps #MODE_SVC
+    ldr sp, =__irq_stack_top
+    bl hermes_fatal
+
+    // Saved on the thread's kernel stack, or its only stack if it's a kernel thread: all that a
+    // handler may clobber, r4 and r5 to use here, the exception return state, and user mode's banked
+    // pair. With an even number of words, this leaves the stack as well aligned as it found it. A
+    // thread in the kernel can be interrupted with the stack only 4-aligned, between calls.
+    .equ TRAP_FRAME_GP, 10 * 4
+    .equ SLOT_R0, 8 + FP_TRAP_FRAME
+
+    .macro SAVE_FRAME
+    push {{r0-r5, r12, lr}}
+    stmdb sp, {{sp, lr}}^
+    sub sp, sp, #8
+    SAVE_FP_TRAP
+    .endm
+
+    // A call from here needs the stack aligned.
+    .macro CALL_ALIGNED target
+    and r5, sp, #4
+    sub sp, sp, r5
+    bl \target
+    add sp, sp, r5
+    .endm
+
+__irq_entry:
+    sub lr, lr, #4
+    srsdb sp!, #MODE_SVC
+    cps #MODE_SVC
+    SAVE_FRAME
+    mov r4, sp
+    ldr sp, =__irq_stack_top
+    mov r0, #0
+    bl hermes_irq
+    mov sp, r4
+    CALL_ALIGNED hermes_irq_exit
+    // Falls through.
+
+__trap_return:
+    // Nothing may mistake a reservation from before all this for its own.
+    clrex
+    RESTORE_FP_TRAP
+    ldmia sp, {{sp, lr}}^
+    add sp, sp, #8
+    pop {{r0-r5, r12, lr}}
+    rfeia sp!
+
+    // From user mode only: the kernel never makes one, and it would have lost lr. Semihosting's call
+    // never gets here on QEMU, which takes it first. A call runs like any kernel code, preemptible on
+    // the thread's kernel stack, and the number is in r12.
+__svc_entry:
+    srsdb sp!, #MODE_SVC
+    SAVE_FRAME
+    mrs r4, spsr
+    and r4, r4, #MODE_MASK
+    cmp r4, #MODE_USR
+    movne r1, lr
+    ldrne r0, =CAUSE_OTHER
+    bne __fatal
+    cpsie i
+    and r5, sp, #4
+    sub sp, sp, r5
+    sub sp, sp, #8
+    str r3, [sp]
+    mov r3, r2
+    mov r2, r1
+    mov r1, r0
+    mov r0, r12
+    bl hermes_syscall
+    add sp, sp, #8
+    add sp, sp, r5
+    cpsid i
+    str r0, [sp, #SLOT_R0]
+    b __trap_return
+
+    // __enter_user(pc, arg, user_sp, kernel_sp)
+__enter_user:
+    cpsid i
+    cps #0x1f                   // SYS mode, whose sp and lr are user mode's
+    mov sp, r2
+    mov lr, #0
+    cps #MODE_SVC
+    mov sp, r3
+    ldr r4, =CPSR_USER
+    tst r0, #1
+    orrne r4, r4, #CPSR_THUMB
+    msr spsr_cxsf, r4
+    bic lr, r0, #1
+    mov r0, r1
+    CLEAR_FP
+    mov r1, #0
+    mov r2, #0
+    mov r3, #0
+    mov r4, #0
+    mov r5, #0
+    mov r6, #0
+    mov r7, #0
+    mov r8, #0
+    mov r9, #0
+    mov r10, #0
+    mov r11, #0
+    mov r12, #0
+    movs pc, lr
+
+    .ltorg
+
+    // hermes_switch(from: *mut Context, to: *const Context)
+    // Its own section, so images without threads can drop it. r3 is there for the alignment, and
+    // for FPSCR, which belongs to the thread as a whole.
+    .section .text.switch, "ax"
+    .global hermes_switch
+hermes_switch:
+    READ_FPSCR r3
+    push {{r3-r11, lr}}
+    SAVE_FP_SWITCH
+    str sp, [r0]
+    ldr sp, [r1]
+    clrex
+    RESTORE_FP_SWITCH
+    pop {{r3-r11, lr}}
+    WRITE_FPSCR r3
+    bx lr
+
+    // First run of a thread: r4 holds its argument.
+    .global __thread_start
+__thread_start:
+    mov r0, r4
+    cpsie i
+    bl hermes_thread_main
+    "#
+);
+
+unsafe extern "C" {
+    static __vectors: u8;
+    fn __thread_start();
+    fn hermes_switch(from: *mut Context, to: *const Context);
+    fn __enter_user(pc: usize, arg: usize, user_sp: usize, kernel_sp: usize) -> !;
+}
+
+/// d8-d15, as words.
+#[cfg(target_abi = "eabihf")]
+const SWITCH_FP_WORDS: usize = 16;
+#[cfg(not(target_abi = "eabihf"))]
+const SWITCH_FP_WORDS: usize = 0;
+/// FPSCR or nothing, r4-r11, and lr.
+const SWITCH_WORDS: usize = SWITCH_FP_WORDS + 10;
+const SWITCH_R4: usize = SWITCH_FP_WORDS + 1;
+const SWITCH_LR: usize = SWITCH_FP_WORDS + 9;
+
+const CPSR_I: u32 = 1 << 7;
+
+pub struct Cpu;
+
+// SAFETY: the assembly above follows the contract described on each trait method.
+unsafe impl Arch for Cpu {
+    type IrqKey = u32;
+
+    fn init() {
+        // SAFETY: installs the 32-byte-aligned vector table above, and sets up the rest of the CPU
+        // the way it's meant to be from now on.
+        unsafe {
+            asm!("mcr p15, 0, {}, c12, c0, 0", "isb", in(reg) &raw const __vectors);
+            #[cfg(target_abi = "eabihf")]
+            asm!(
+                // CPACR: full access to CP10 and CP11, and FPEXC.EN.
+                "mrc p15, 0, {0}, c1, c0, 2",
+                "orr {0}, {0}, #(0xf << 20)",
+                "mcr p15, 0, {0}, c1, c0, 2",
+                "isb",
+                "mov {0}, #(1 << 30)",
+                "vmsr fpexc, {0}",
+                out(reg) _,
+            );
+        }
+    }
+
+    fn irq_lock() -> u32 {
+        let cpsr: u32;
+        // Not `nomem`: this has to be a barrier to the compiler as well, or memory the lock protects
+        // could be accessed outside it, and values cached across a wait for an interrupt to change them.
+        // SAFETY: reads CPSR and masks IRQs.
+        unsafe { asm!("mrs {}, cpsr", "cpsid i", out(reg) cpsr, options(nostack)) };
+        cpsr
+    }
+
+    fn irq_unlock(key: u32) {
+        if key & CPSR_I == 0 {
+            Self::irq_enable();
+        }
+    }
+
+    fn irq_enable() {
+        // Not `nomem`, for the same reason.
+        // SAFETY: clears only the IRQ mask.
+        unsafe { asm!("cpsie i", options(nostack)) };
+    }
+
+    fn init_context(stack_top: *mut u8, arg: usize) -> Context {
+        let sp = (stack_top as usize & !7) - SWITCH_WORDS * size_of::<usize>();
+        let frame = sp as *mut usize;
+        // SAFETY: the caller owns the stack, and the frame fits below its top.
+        unsafe {
+            frame.write_bytes(0, SWITCH_WORDS);
+            frame.add(SWITCH_R4).write(arg);
+            frame.add(SWITCH_LR).write(__thread_start as *const () as usize);
+        }
+        Context { sp }
+    }
+
+    unsafe fn enter_user(pc: usize, arg: usize, user_sp: usize, kernel_sp: usize) -> ! {
+        // SAFETY: goes to `pc` in USR mode with interrupts on, and from there on exceptions use the
+        // SVC stack, set here. Nothing of the kernel's stays in a register.
+        unsafe { __enter_user(pc, arg, user_sp, kernel_sp) }
+    }
+
+    /// Nothing to do: `sp_svc` belongs to the thread, and the switch swaps it.
+    fn set_kernel_stack(_kernel_sp: usize) {}
+
+    fn sync_icache(start: usize, size: usize) {
+        let ctr: u32;
+        // SAFETY: reads CTR.
+        unsafe { asm!("mrc p15, 0, {}, c0, c0, 1", out(reg) ctr, options(nomem, nostack)) };
+        let line = 4usize << (ctr >> 16 & 0xf).min(ctr & 0xf);
+        let end = start + size;
+        let mut at = start & !(line - 1);
+        while at < end {
+            // SAFETY: DCCMVAU and ICIMVAU: cache maintenance on memory the kernel just wrote.
+            unsafe {
+                asm!("mcr p15, 0, {0}, c7, c11, 1", "mcr p15, 0, {0}, c7, c5, 1", in(reg) at, options(nostack));
+            }
+            at += line;
+        }
+        // SAFETY: BPIALL, and these only order the above.
+        unsafe { asm!("mcr p15, 0, {}, c7, c5, 6", "dsb", "isb", in(reg) 0u32, options(nostack)) };
+    }
+
+    fn probe_privileged_operation() {
+        // SAFETY: only reads SCTLR, or traps.
+        unsafe { asm!("mrc p15, 0, {}, c1, c0, 0", out(reg) _, options(nomem, nostack)) };
+    }
+
+    fn reschedule() {
+        let mut pair = [core::ptr::null_mut(); 2];
+        // SAFETY: interrupts are masked per this method's contract, and the kernel returns contexts
+        // that outlive the switch.
+        unsafe {
+            if hermes_pick_switch(&mut pair) {
+                hermes_switch(pair[0], pair[1]);
+            }
+        }
+    }
+
+    fn idle_wait() {
+        // SAFETY: wfi wakes on a pending interrupt even with IRQs masked, so one that arrived before
+        // this point isn't lost.
+        unsafe { asm!("dsb", "wfi", options(nostack)) };
+    }
+
+    fn cycle_count() -> u64 {
+        crate::machine::cycle_count()
+    }
+
+    fn exit(code: ExitCode) -> ! {
+        // 32-bit semihosting takes only a reason, so failure maps to QEMU exit 1.
+        let reason = match code {
+            ExitCode::Success => ADP_STOPPED_APPLICATION_EXIT,
+            ExitCode::Failure => ADP_STOPPED_RUN_TIME_ERROR,
+        };
+        // SAFETY: semihosting call, in the Arm state encoding; the host stops the machine.
+        unsafe {
+            asm!(
+                "svc #0x123456",
+                in("r0") SEMIHOSTING_SYS_EXIT,
+                in("r1") reason,
+            );
+        }
+        loop {
+            // SAFETY: wfi has no memory effects.
+            unsafe { asm!("wfi") };
+        }
+    }
+
+    fn reset(kind: ResetKind) -> ! {
+        crate::machine::reset(kind)
+    }
+
+    fn power_off() -> ! {
+        crate::machine::power_off()
+    }
+
+    fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {
+        let ok: usize;
+        // SAFETY: r6 and r11 can't be asm operands here, and r7 mightn't be, so they're saved by hand.
+        // Every register holds a pattern, so the loop counter lives on this thread's stack.
+        // Everything else used is a declared clobber.
+        unsafe {
+            asm!(
+                "push {{r0, r6, r7, r11, r12}}",
+                "add r1, r8, #1",
+                "add r2, r8, #2",
+                "add r3, r8, #3",
+                "add r4, r8, #4",
+                "add r5, r8, #5",
+                "add r6, r8, #6",
+                "add r7, r8, #7",
+                "add r9, r8, #9",
+                "add r10, r8, #10",
+                "add r11, r8, #11",
+                "add r12, r8, #12",
+                "add lr, r8, #14",
+                "2:",
+                "sub r0, r1, #1", "cmp r0, r8", "bne 3f",
+                "sub r0, r2, #2", "cmp r0, r8", "bne 3f",
+                "sub r0, r3, #3", "cmp r0, r8", "bne 3f",
+                "sub r0, r4, #4", "cmp r0, r8", "bne 3f",
+                "sub r0, r5, #5", "cmp r0, r8", "bne 3f",
+                "sub r0, r6, #6", "cmp r0, r8", "bne 3f",
+                "sub r0, r7, #7", "cmp r0, r8", "bne 3f",
+                "sub r0, r9, #9", "cmp r0, r8", "bne 3f",
+                "sub r0, r10, #10", "cmp r0, r8", "bne 3f",
+                "sub r0, r11, #11", "cmp r0, r8", "bne 3f",
+                "sub r0, r12, #12", "cmp r0, r8", "bne 3f",
+                "sub r0, lr, #14", "cmp r0, r8", "bne 3f",
+                "ldr r0, [sp]",
+                "subs r0, r0, #1",
+                "str r0, [sp]",
+                "bne 2b",
+                "mov r0, #1",
+                "b 4f",
+                "3:",
+                "mov r0, #0",
+                "4:",
+                "add sp, sp, #4",
+                "pop {{r6, r7, r11, r12}}",
+                inout("r8") seed => _,
+                inout("r0") iterations => ok,
+                out("r1") _, out("r2") _, out("r3") _, out("r4") _, out("r5") _,
+                out("r9") _, out("r10") _, out("lr") _,
+            );
+        }
+        ok != 0
+    }
+
+    fn probe_clobber_caller_saved() {
+        // SAFETY: every register written is declared as clobbered.
+        unsafe {
+            asm!(
+                "mov r0, #-1",
+                "mov r1, #-1",
+                "mov r2, #-1",
+                "mov r3, #-1",
+                "mov r12, #-1",
+                "mov lr, #-1",
+                out("r0") _, out("r1") _, out("r2") _, out("r3") _, out("r12") _, out("lr") _,
+            );
+        }
+        // SAFETY: as above. Rust's code doesn't use d16-d31, nor can it say so.
+        #[cfg(target_abi = "eabihf")]
+        unsafe {
+            asm!(
+                ".fpu neon",
+                "mov {0}, #-1",
+                "vmsr fpscr, {0}",
+                "vmov d0, {0}, {0}", "vmov d1, {0}, {0}", "vmov d2, {0}, {0}", "vmov d3, {0}, {0}",
+                "vmov d4, {0}, {0}", "vmov d5, {0}, {0}", "vmov d6, {0}, {0}", "vmov d7, {0}, {0}",
+                "vmov d16, {0}, {0}", "vmov d17, {0}, {0}", "vmov d18, {0}, {0}", "vmov d19, {0}, {0}",
+                "vmov d20, {0}, {0}", "vmov d21, {0}, {0}", "vmov d22, {0}, {0}", "vmov d23, {0}, {0}",
+                "vmov d24, {0}, {0}", "vmov d25, {0}, {0}", "vmov d26, {0}, {0}", "vmov d27, {0}, {0}",
+                "vmov d28, {0}, {0}", "vmov d29, {0}, {0}", "vmov d30, {0}, {0}", "vmov d31, {0}, {0}",
+                out(reg) _,
+                out("d0") _, out("d1") _, out("d2") _, out("d3") _, out("d4") _, out("d5") _, out("d6") _, out("d7") _,
+            );
+        }
+    }
+
+    fn probe_regs_survive_switch(seed: usize, f: extern "C" fn()) -> bool {
+        let ok: usize;
+        // SAFETY: as in probe_regs_survive_preemption; `f` follows the C ABI, so it must preserve
+        // exactly what this checks.
+        unsafe {
+            asm!(
+                "push {{r6, r7, r11, r12}}",
+                "mov r4, r1",
+                "add r5, r4, #5",
+                "add r6, r4, #6",
+                "add r7, r4, #7",
+                "add r8, r4, #8",
+                "add r9, r4, #9",
+                "add r10, r4, #10",
+                "add r11, r4, #11",
+                "blx r2",
+                "mov r0, #0",
+                "sub r3, r5, #5", "cmp r3, r4", "bne 3f",
+                "sub r3, r6, #6", "cmp r3, r4", "bne 3f",
+                "sub r3, r7, #7", "cmp r3, r4", "bne 3f",
+                "sub r3, r8, #8", "cmp r3, r4", "bne 3f",
+                "sub r3, r9, #9", "cmp r3, r4", "bne 3f",
+                "sub r3, r10, #10", "cmp r3, r4", "bne 3f",
+                "sub r3, r11, #11", "cmp r3, r4", "bne 3f",
+                "mov r0, #1",
+                "3:",
+                "pop {{r6, r7, r11, r12}}",
+                inout("r1") seed => _,
+                inout("r2") f => _,
+                out("r0") ok,
+                out("r3") _, out("r4") _, out("r5") _,
+                out("r8") _, out("r9") _, out("r10") _, out("r12") _, out("lr") _,
+            );
+        }
+        ok != 0
+    }
+}

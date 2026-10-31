@@ -2,6 +2,8 @@
 //! Real ones switch a regulator or a power gate in their callback, and otherwise look the same.
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 use hermes_kcore::device::Device;
 use hermes_kcore::pm::PmAction;
 

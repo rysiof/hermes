@@ -19,6 +19,10 @@ declare -A PLATFORMS=(
     [qemu_cortex_m33]=//build/platforms:cortex_m33
     [qemu_cortex_m55]=//build/platforms:cortex_m55
     [qemu_x86_64]=//build/platforms:x86_64
+    [qemu_cortex_a15]=//build/platforms:cortex_a
+    [qemu_cortex_a9]=//build/platforms:cortex_a
+    [qemu_cortex_a15f]=//build/platforms:cortex_a_hard_float
+    [qemu_cortex_r52]=//build/platforms:cortex_r52
 )
 
 for board in "${!PLATFORMS[@]}"; do
@@ -32,6 +36,11 @@ for board in "${!PLATFORMS[@]}"; do
         "MULTITHREADING=n,POLL=y,TRACING=y" \
         "SHELL=y,SHELL_CMD_REBOOT=y,SHELL_CMD_FS_WRITE=y,SHELL_CMD_MODULE_LOAD=y,LOG=y,TELEMETRY=y,FILE_SYSTEM=y,FLASH_MAP=y,NVS=y,SETTINGS=y" \
         "CONSOLE_INPUT=y,FLASH_MAP=y,NVS=y,SETTINGS=y,MULTITHREADING=n"; do
+        # Cortex-M0's has room for little of this, and no loader or user mode. The R52's console
+        # has no interrupt line, which input needs.
+        [[ "${board}" == qemu_cortex_m0 && "${extra}" != MULTITHREADING=n,POLL=y,TRACING=y ]] && continue
+        [[ "${board}" == qemu_cortex_r52 && "${extra}" == *CONSOLE_INPUT=y* ]] && continue
+        [[ "${board}" == qemu_cortex_r52 && "${extra}" == *SHELL=y* ]] && continue
         bazel build --config=lint --keep_going \
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
             "--//build:kconfig_extra=${extra}" //kernel:kernel || status=1

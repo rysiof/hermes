@@ -105,7 +105,60 @@ _ARM32_M_BOARDS = {
         "exit": "semihosting",
     },
 }
-_ARM32_AR_BOARDS = {}
+_ARM32_A_VIRT_ARGS = [
+    "-machine",
+    # A GICv2, and keeps everything below 4 GiB, as short-descriptor tables can't see past that.
+    "virt,gic-version=2,highmem=off",
+    "-m",
+    "64M",
+    "-semihosting-config",
+    "enable=on,target=native",
+]
+_ARM32_AR_BOARDS = {
+    "qemu_cortex_a15": {
+        "platform": "//build/platforms:cortex_a",
+        "qemu": "qemu-system-arm",
+        "qemu_args": _ARM32_A_VIRT_ARGS + ["-cpu", "cortex-a15"],
+        "exit": "semihosting",
+    },
+    "qemu_cortex_a7": {
+        "platform": "//build/platforms:cortex_a",
+        "qemu": "qemu-system-arm",
+        "qemu_args": _ARM32_A_VIRT_ARGS + ["-cpu", "cortex-a7"],
+        "exit": "semihosting",
+    },
+    # As qemu_cortex_a15, with an FPU and a target using it.
+    "qemu_cortex_a15f": {
+        "platform": "//build/platforms:cortex_a_hard_float",
+        "qemu": "qemu-system-arm",
+        "qemu_args": _ARM32_A_VIRT_ARGS + ["-cpu", "cortex-a15"],
+        "exit": "semihosting",
+    },
+    "qemu_cortex_r52": {
+        "platform": "//build/platforms:cortex_r52",
+        "qemu": "qemu-system-arm",
+        "qemu_args": [
+            "-machine",
+            "mps3-an536",
+            "-semihosting-config",
+            "enable=on,target=native",
+        ],
+        "exit": "semihosting",
+    },
+    "qemu_cortex_a9": {
+        "platform": "//build/platforms:cortex_a",
+        "qemu": "qemu-system-arm",
+        "qemu_args": [
+            "-machine",
+            "vexpress-a9",
+            "-m",
+            "64M",
+            "-semihosting-config",
+            "enable=on,target=native",
+        ],
+        "exit": "semihosting",
+    },
+}
 _ARM64_BOARDS = {}
 _RISCV_BOARDS = {}
 
@@ -127,6 +180,9 @@ BOARDS.update(_ARM32_AR_BOARDS)
 BOARDS.update(_ARM64_BOARDS)
 BOARDS.update(_RISCV_BOARDS)
 
+# Other boards that can really reset themselves, as tests of that need. mps3-an536 can't.
+RESET_PORT_BOARDS = [b for b in PORT_BOARDS if b != "qemu_cortex_r52"]
+
 # Runs as a host process, with virtual time.
 SIM_BOARD = "native_sim"
 
@@ -138,7 +194,7 @@ BOARDS[SIM_BOARD] = {
 ALL_BOARDS = ALL_QEMU_BOARDS + [SIM_BOARD]
 
 # Boards whose MMU keeps even the kernel's code and data apart.
-MMU_BOARDS = ["qemu_arm64", "qemu_x86_64"]
+MMU_BOARDS = ["qemu_arm64", "qemu_x86_64"] + [b for b in _ARM32_AR_BOARDS if "cortex_a" in b]
 
 _SD_ARGS = ["-device", "sdhci-pci", "-device", "sd-card,drive=disk0", "-drive", "if=none,id=disk0,format=raw,file={file}"]
 _PFLASH_ARGS = ["-drive", "if=pflash,unit=1,format=raw,file={file}"]

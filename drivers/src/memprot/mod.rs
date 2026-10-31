@@ -46,14 +46,18 @@ pub trait MemProtect {
 
 #[cfg(CONFIG_MEMPROT_ARM64_MMU)]
 pub mod arm64_mmu;
+#[cfg(CONFIG_MEMPROT_ARMV7A_MMU)]
+pub mod armv7a_mmu;
 #[cfg(CONFIG_MEMPROT_ARMV7M_MPU)]
 pub mod armv7m_mpu;
 #[cfg(CONFIG_MEMPROT_ARMV8M_MPU)]
 pub mod armv8m_mpu;
-#[cfg(any(CONFIG_MEMPROT_ARM64_MMU, CONFIG_MEMPROT_X86_64_PAGING))]
+#[cfg(any(CONFIG_MEMPROT_ARM64_MMU, CONFIG_MEMPROT_ARMV7A_MMU, CONFIG_MEMPROT_X86_64_PAGING))]
 mod mmu;
 #[cfg(CONFIG_MEMPROT_PMP)]
 pub mod pmp;
+#[cfg(CONFIG_MEMPROT_PMSAV8R_MPU)]
+pub mod pmsav8r_mpu;
 #[cfg(CONFIG_MEMPROT_SIM)]
 pub mod sim;
 #[cfg(CONFIG_MEMPROT_X86_64_PAGING)]
@@ -73,9 +77,17 @@ macro_rules! memprot_type {
         /// The hardware named by `chosen { hermes,memprot }`.
         pub type Protection = armv8m_mpu::Mpu;
     };
+    (arm_armv8r_mpu, $node:ident) => {
+        /// The hardware named by `chosen { hermes,memprot }`.
+        pub type Protection = pmsav8r_mpu::Mpu;
+    };
     (arm_armv8_vmsa, $node:ident) => {
         /// The hardware named by `chosen { hermes,memprot }`.
         pub type Protection = arm64_mmu::Mmu;
+    };
+    (arm_armv7a_vmsa, $node:ident) => {
+        /// The hardware named by `chosen { hermes,memprot }`.
+        pub type Protection = armv7a_mmu::Mmu;
     };
     (intel_x86_64_paging, $node:ident) => {
         /// The hardware named by `chosen { hermes,memprot }`.
