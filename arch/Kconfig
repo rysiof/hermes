@@ -29,4 +29,14 @@ config CPU_CORTEX_M
 	help
 	  Set by the board's defconfig.
 
+config MMIO_WINDOW
+	bool "Devices in one window of the address space, from the devicetree"
+	default y
+	depends on DT_HAS_HERMES_MMIO_WINDOW_ENABLED
+
+config ARM64_SECURE_POWER_GPIO
+	bool "Power lines on a PL061 that EL3 reaches, as firmware"
+	default y
+	depends on ARCH_ARM64 && DT_HAS_QEMU_VIRT_SECURE_POWER_ENABLED
+
 endmenu

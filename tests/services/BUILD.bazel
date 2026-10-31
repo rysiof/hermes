@@ -1,5 +1,5 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS", "DISK_ARGS")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS", "DISK_ARGS")
 
 hermes_test(
     name = "zbus",
@@ -123,7 +123,7 @@ hermes_test(
 hermes_test(
     name = "timing",
     srcs = ["timing.rs"],
-    boards = ALL_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS,
     deps = ["//drivers"],
 )
 

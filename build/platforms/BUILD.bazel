@@ -26,6 +26,31 @@ platform(
     ],
 )
 
+# Telling apart the two Rust targets for AArch64.
+constraint_setting(
+    name = "aarch64_float",
+    default_constraint_value = ":aarch64_soft_float",
+)
+
+constraint_value(
+    name = "aarch64_soft_float",
+    constraint_setting = ":aarch64_float",
+)
+
+constraint_value(
+    name = "aarch64_hard_float",
+    constraint_setting = ":aarch64_float",
+)
+
+platform(
+    name = "arm64_fp",
+    constraint_values = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:none",
+        ":aarch64_hard_float",
+    ],
+)
+
 platform(
     name = "cortex_m3",
     constraint_values = [

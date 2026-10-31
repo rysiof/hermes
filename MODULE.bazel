@@ -44,6 +44,16 @@ rust.repository_set(
     versions = [RUST_VERSION],
 )
 
+rust.repository_set(
+    name = "hermes_bare_metal",
+    target_compatible_with = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:none",
+        "@@//build/platforms:aarch64_soft_float",
+    ],
+    target_triple = "aarch64-unknown-none-softfloat",
+)
+
 [rust.repository_set(
     name = "hermes_bare_metal",
     target_compatible_with = [
@@ -53,10 +63,20 @@ rust.repository_set(
     target_triple = triple,
 ) for triple, cpu in [
     ("riscv32imac-unknown-none-elf", "riscv32"),
-    ("aarch64-unknown-none-softfloat", "aarch64"),
     ("thumbv7m-none-eabi", "armv7-m"),
     ("x86_64-unknown-none", "x86_64"),
 ]]
+# Hard float is told apart from soft float by a constraint of its own, of which soft is the default.
+rust.repository_set(
+    name = "hermes_bare_metal",
+    target_compatible_with = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:none",
+        "@@//build/platforms:aarch64_hard_float",
+    ],
+    target_triple = "aarch64-unknown-none",
+)
+
 use_repo(rust, "rust_toolchains")
 
 register_toolchains("@rust_toolchains//:all")

@@ -68,7 +68,34 @@ ALL_QEMU_BOARDS = sorted(BOARDS.keys())
 # Other CPUs and machines, which run the tests of what a port is responsible for: PORT_BOARDS.
 _ARM32_M_BOARDS = {}
 _ARM32_AR_BOARDS = {}
-_ARM64_BOARDS = {}
+def _arm64_virt(cpu, machine = "", platform = "//build/platforms:arm64"):
+    return {
+        "platform": platform,
+        "qemu": "qemu-system-aarch64",
+        "qemu_args": [
+            "-machine",
+            "virt,gic-version=3,highmem=off" + machine,
+            "-cpu",
+            cpu,
+            "-m",
+            "64M",
+            "-semihosting-config",
+            "enable=on,target=native",
+        ],
+        "exit": "semihosting",
+    }
+
+_ARM64_BOARDS = {
+    "qemu_cortex_a57": _arm64_virt("cortex-a57"),
+    "qemu_cortex_a72": _arm64_virt("cortex-a72"),
+    "qemu_cortex_a76": _arm64_virt("cortex-a76"),
+    "qemu_neoverse_n1": _arm64_virt("neoverse-n1"),
+    "qemu_arm64_max": _arm64_virt("max"),
+    # Started at the level given, by the machine, and leaves it for EL1 itself.
+    "qemu_arm64_el2": _arm64_virt("cortex-a53", ",virtualization=on"),
+    "qemu_arm64_el3": _arm64_virt("cortex-a53", ",secure=on"),
+    "qemu_arm64_fp": _arm64_virt("cortex-a53", platform = "//build/platforms:arm64_fp"),
+}
 _RISCV_BOARDS = {}
 
 PORT_BOARDS = sorted(
@@ -90,7 +117,7 @@ BOARDS[SIM_BOARD] = {
 ALL_BOARDS = ALL_QEMU_BOARDS + [SIM_BOARD]
 
 # Boards whose MMU keeps even the kernel's code and data apart.
-MMU_BOARDS = ["qemu_arm64", "qemu_x86_64"]
+MMU_BOARDS = ["qemu_arm64", "qemu_x86_64"] + sorted(_ARM64_BOARDS.keys())
 
 _SD_ARGS = ["-device", "sdhci-pci", "-device", "sd-card,drive=disk0", "-drive", "if=none,id=disk0,format=raw,file={file}"]
 _PFLASH_ARGS = ["-drive", "if=pflash,unit=1,format=raw,file={file}"]

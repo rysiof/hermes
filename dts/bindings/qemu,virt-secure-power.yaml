@@ -1,0 +1,5 @@
+description: >-
+  The PL061 of QEMU `virt,secure=on` that only the secure world can reach, with power off on its
+  pin 0 and reset on its pin 1, for firmware to use.
+compatible: "qemu,virt-secure-power"
+include: base.yaml
