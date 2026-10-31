@@ -1,0 +1,8 @@
+description: A power domain in software only, so that tests of domains run on every board
+compatible: "hermes,sim-power-domain"
+include: base.yaml
+properties:
+  "#power-domain-cells":
+    type: int
+    const: 0
+power-domain-cells: []

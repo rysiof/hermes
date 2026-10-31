@@ -47,10 +47,46 @@ def _rust_prop(name, prop):
     return None
 
 
-def _node_module(node):
+POWER_STATE_COMPAT = "hermes,power-state"
+
+
+def _power_domain_of(node):
+    """The path of the node supplying this one's power, from `power-domains`, or None."""
+    prop = node["props"].get("power-domains")
+    if prop is None:
+        return None
+    if len(prop["value"]) != 1:
+        raise ValueError(f"{node['path']}: only one entry in power-domains is supported")
+    return prop["value"][0]["phandle"]
+
+
+def _validate_power_domains(nodes):
+    """An enabled device can't get its power from a disabled one, which would never start."""
+    by_path = {n["path"]: n for n in nodes}
+    for node in nodes:
+        domain = _power_domain_of(node)
+        if domain is not None and node["okay"] and not by_path[domain]["okay"]:
+            raise ValueError(f"{node['path']}: power domain {domain} is disabled")
+        # edtlib allows dependency cycles, but walking this tree at run time relies on there being none.
+        seen = {node["path"]}
+        while domain is not None:
+            if domain in seen:
+                raise ValueError(f"{node['path']}: a cycle of power domains through {domain}")
+            seen.add(domain)
+            domain = _power_domain_of(by_path[domain])
+
+
+def _node_module(node, by_path):
+    domain = _power_domain_of(node)
+    labels = ", ".join(f'"{label}"' for label in node["labels"])
     lines = [f"    /// `{node['path']}`", f"    pub mod {node_ident(node['path'])} {{"]
     lines.append(f"        pub const OKAY: bool = {'true' if node['okay'] else 'false'};")
     lines.append(f"        pub const ORDINAL: u32 = {node['ordinal']};")
+    lines.append(f'        pub const PATH: &str = "{node["path"]}";')
+    lines.append(f"        pub const LABELS: &[&str] = &[{labels}];")
+    # The ordinal rather than the module, so that every node has the same item to name.
+    parent = "None" if domain is None else f"Some({by_path[domain]['ordinal']})"
+    lines.append(f"        pub const POWER_DOMAIN: Option<u32> = {parent};")
     for i, reg in enumerate(node["regs"]):
         suffix = "" if i == 0 else f"_{i}"
         lines.append(f"        pub const REG_ADDR{suffix}: usize = {reg['addr']:#x};")
@@ -69,7 +105,39 @@ def _node_module(node):
     return lines
 
 
+def _power_module(nodes):
+    """Tables of what the power management code needs to see all at once."""
+    states = [n for n in nodes if n["okay"] and n["matching_compat"] == POWER_STATE_COMPAT]
+    names = [n["props"]["power-state-name"]["value"] for n in states]
+    if len(set(names)) != len(names):
+        raise ValueError(f"a power state is described twice: {sorted(names)}")
+    rows = [
+        f'("{n["props"]["power-state-name"]["value"]}", '
+        f'{n["props"]["min-residency-us"]["value"]}, {n["props"]["exit-latency-us"]["value"]})'
+        for n in states
+    ]
+    by_path = {n["path"]: n for n in nodes}
+    edges = [
+        f"({n['ordinal']}, {by_path[_power_domain_of(n)]['ordinal']})"
+        for n in nodes
+        if n["okay"] and _power_domain_of(n) is not None
+    ]
+    return [
+        "/// The system's power states and how its devices get their power.",
+        "pub mod power {",
+        "    /// Each of `power-states`: its name, then its minimum residency and exit latency in",
+        "    /// microseconds.",
+        f"    pub const STATES: [(&str, u32, u32); {len(rows)}] = [{', '.join(rows)}];",
+        "    /// Ordinals of an enabled device and the power domain above it, from `power-domains`.",
+        f"    pub const DOMAIN_EDGES: [(u32, u32); {len(edges)}] = [{', '.join(edges)}];",
+        "}",
+        "",
+    ]
+
+
 def generate_rust(edt):
+    _validate_power_domains(edt["nodes"])
+    by_path = {n["path"]: n for n in edt["nodes"]}
     lines = [
         "//! Generated from the devicetree. Do not edit.",
         "#![no_std]",
@@ -78,7 +146,7 @@ def generate_rust(edt):
         "pub mod nodes {",
     ]
     for node in edt["nodes"]:
-        lines.extend(_node_module(node))
+        lines.extend(_node_module(node, by_path))
     lines += ["}", "", "pub mod labels {"]
     for node in edt["nodes"]:
         for label in node["labels"]:
@@ -87,8 +155,8 @@ def generate_rust(edt):
     for name, path in sorted(edt["chosen"].items()):
         lines.append(f"    pub use super::nodes::{node_ident(path)} as {_chosen_ident(name)};")
     lines += ["}", ""]
+    lines += _power_module(edt["nodes"])
 
-    by_path = {n["path"]: n for n in edt["nodes"]}
     for name, path in sorted(edt["chosen"].items()):
         compat = by_path[path]["matching_compat"]
         if compat:

@@ -116,5 +116,118 @@ class GenerateTest(Base):
             generate.generate_memory_ld(self.compile(BASE.replace("hermes,sram = &ram0;", "")))
 
 
+POWER = BASE.replace(
+    "    off: dev@4000 {",
+    """\
+    outer: outer {
+        compatible = "hermes,sim-power-domain";
+        #power-domain-cells = <0>;
+    };
+    inner: inner {
+        compatible = "hermes,sim-power-domain";
+        #power-domain-cells = <0>;
+        power-domains = <&outer>;
+    };
+    leaf: leaf {
+        compatible = "hermes,test-device";
+        value = <3>;
+        power-domains = <&inner>;
+    };
+    power-states {
+        idle {
+            compatible = "hermes,power-state";
+            power-state-name = "runtime-idle";
+            min-residency-us = <10>;
+            exit-latency-us = <1>;
+        };
+        ram {
+            compatible = "hermes,power-state";
+            power-state-name = "suspend-to-ram";
+            min-residency-us = <5000>;
+            exit-latency-us = <500>;
+        };
+    };
+    off: dev@4000 {""",
+)
+_OUTER = 'outer: outer {\n        compatible = "hermes,sim-power-domain";'
+
+
+class PowerTest(Base):
+    def nodes(self, text=POWER):
+        return {n["path"]: n for n in self.compile(text)["nodes"]}
+
+    def test_a_domain_starts_before_what_it_powers(self):
+        nodes = self.nodes()
+        self.assertLess(nodes["/outer"]["ordinal"], nodes["/inner"]["ordinal"])
+        self.assertLess(nodes["/inner"]["ordinal"], nodes["/leaf"]["ordinal"])
+
+    def test_every_node_says_who_powers_it(self):
+        nodes = self.nodes()
+        rust = generate.generate_rust(self.compile(POWER))
+        self.assertIn(f"pub const POWER_DOMAIN: Option<u32> = Some({nodes['/inner']['ordinal']});", rust)
+        self.assertIn(f"pub const POWER_DOMAIN: Option<u32> = Some({nodes['/outer']['ordinal']});", rust)
+        self.assertIn("pub const POWER_DOMAIN: Option<u32> = None;", rust)
+
+    def test_the_tree_is_generated_as_a_table(self):
+        nodes = self.nodes()
+        rust = generate.generate_rust(self.compile(POWER))
+        edges = [
+            f"({nodes['/inner']['ordinal']}, {nodes['/outer']['ordinal']})",
+            f"({nodes['/leaf']['ordinal']}, {nodes['/inner']['ordinal']})",
+        ]
+        self.assertIn(f"pub const DOMAIN_EDGES: [(u32, u32); 2] = [{', '.join(edges)}];", rust)
+
+    def test_a_disabled_child_isnt_in_the_tree(self):
+        text = POWER.replace("value = <3>;", 'value = <3>; status = "disabled";')
+        self.assertIn("DOMAIN_EDGES: [(u32, u32); 1]", generate.generate_rust(self.compile(text)))
+
+    def test_an_enabled_child_of_a_disabled_domain_is_an_error(self):
+        text = POWER.replace(_OUTER, _OUTER + '\n        status = "disabled";')
+        with self.assertRaisesRegex(ValueError, "is disabled"):
+            generate.generate_rust(self.compile(text))
+
+    def test_a_cycle_of_domains_is_an_error(self):
+        text = POWER.replace(_OUTER, _OUTER + "\n        power-domains = <&inner>;")
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            generate.generate_rust(self.compile(text))
+
+    def test_two_domains_for_one_device_is_an_error(self):
+        text = POWER.replace("power-domains = <&inner>;", "power-domains = <&inner &outer>;")
+        with self.assertRaisesRegex(ValueError, "only one entry"):
+            generate.generate_rust(self.compile(text))
+
+    def test_labels_and_path_are_there_to_look_up(self):
+        rust = generate.generate_rust(self.compile(POWER))
+        self.assertIn('pub const PATH: &str = "/leaf";', rust)
+        self.assertIn('pub const LABELS: &[&str] = &["leaf"];', rust)
+
+    def test_power_states_are_generated_as_a_table(self):
+        rust = generate.generate_rust(self.compile(POWER))
+        self.assertIn(
+            'pub const STATES: [(&str, u32, u32); 2] = [("runtime-idle", 10, 1), ("suspend-to-ram", 5000, 500)];',
+            rust,
+        )
+
+    def test_no_power_states_gives_an_empty_table(self):
+        rust = generate.generate_rust(self.compile(BASE))
+        self.assertIn("pub const STATES: [(&str, u32, u32); 0] = [];", rust)
+        self.assertIn("pub const DOMAIN_EDGES: [(u32, u32); 0] = [];", rust)
+
+    def test_a_state_described_twice_is_an_error(self):
+        text = POWER.replace('"suspend-to-ram"', '"runtime-idle"')
+        with self.assertRaisesRegex(ValueError, "described twice"):
+            generate.generate_rust(self.compile(text))
+
+    def test_an_unknown_state_name_is_an_error(self):
+        with self.assertRaises(Exception):
+            self.compile(POWER.replace('"suspend-to-ram"', '"nap"'))
+
+    def test_kconfig_has_the_domain_driver_symbol(self):
+        self.assertIn(
+            "config DT_HAS_HERMES_SIM_POWER_DOMAIN_ENABLED\n\tdef_bool y",
+            generate.generate_kconfig(self.compile(POWER)),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,41 @@
+/* The states every board offers. The numbers are placeholders for what a real SoC would measure:
+ * under QEMU nothing takes any time to enter or leave, so they only decide which state the idle
+ * thread picks. docs/DESIGN.md 7.12 says what each state really does on each board. */
+/ {
+    power-states {
+        runtime_idle: runtime-idle {
+            compatible = "hermes,power-state";
+            power-state-name = "runtime-idle";
+            min-residency-us = <0>;
+            exit-latency-us = <0>;
+        };
+
+        suspend_to_idle: suspend-to-idle {
+            compatible = "hermes,power-state";
+            power-state-name = "suspend-to-idle";
+            min-residency-us = <10000>;
+            exit-latency-us = <100>;
+        };
+
+        standby: standby {
+            compatible = "hermes,power-state";
+            power-state-name = "standby";
+            min-residency-us = <50000>;
+            exit-latency-us = <1000>;
+        };
+
+        suspend_to_ram: suspend-to-ram {
+            compatible = "hermes,power-state";
+            power-state-name = "suspend-to-ram";
+            min-residency-us = <200000>;
+            exit-latency-us = <5000>;
+        };
+
+        soft_off: soft-off {
+            compatible = "hermes,power-state";
+            power-state-name = "soft-off";
+            min-residency-us = <1000000>;
+            exit-latency-us = <100000>;
+        };
+    };
+};

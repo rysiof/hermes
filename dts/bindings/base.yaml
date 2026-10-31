@@ -20,6 +20,9 @@ properties:
     type: phandle
   label:
     type: string
+  power-domains:
+    type: phandle-array
+    description: The device supplying this one's power. Only one entry is supported.
   "#address-cells":
     type: int
   "#size-cells":
