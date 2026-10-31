@@ -113,5 +113,4 @@ hermes::ktest! {
     }
 }
 
-
 hermes::ktest_main!("eeprom_sim");

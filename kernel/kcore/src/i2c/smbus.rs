@@ -178,7 +178,10 @@ impl<R: Regs> Smbus<R> {
         let mut messages = messages.iter_mut().peekable();
         while let Some(I2cMsg::Write(data)) = messages.peek() {
             let end = count + data.len();
-            gathered.get_mut(count..end).ok_or(I2cError::Unsupported)?.copy_from_slice(data);
+            gathered
+                .get_mut(count..end)
+                .ok_or(I2cError::Unsupported)?
+                .copy_from_slice(data);
             count = end;
             messages.next();
         }
@@ -293,7 +296,11 @@ mod tests {
                 }
                 PROTOCOL_BLOCK => {
                     assert_ne!(self.aux & AUX_E32B, 0, "this code only uses the 32-byte buffer");
-                    assert_eq!(self.buffer.len(), self.d0 as usize, "a count byte has to match what's buffered");
+                    assert_eq!(
+                        self.buffer.len(),
+                        self.d0 as usize,
+                        "a count byte has to match what's buffered"
+                    );
                     ok = self.select(address, false) && self.target.write(self.command);
                     let data = core::mem::take(&mut self.buffer);
                     for byte in data {
@@ -392,12 +399,30 @@ mod tests {
     fn nobody_there_is_an_address_nack_on_every_protocol() {
         let mut controller = chip();
         let mut bus = Smbus::new(&mut controller);
-        assert_eq!(bus.transfer(0x51, &mut [I2cMsg::Write(&[])]), Err(I2cError::AddressNack));
-        assert_eq!(bus.transfer(0x51, &mut [I2cMsg::Write(&[1])]), Err(I2cError::AddressNack));
-        assert_eq!(bus.transfer(0x51, &mut [I2cMsg::Write(&[1, 2])]), Err(I2cError::AddressNack));
-        assert_eq!(bus.transfer(0x51, &mut [I2cMsg::Write(&[1, 2, 3])]), Err(I2cError::AddressNack));
-        assert_eq!(bus.transfer(0x51, &mut [I2cMsg::Read(&mut [0])]), Err(I2cError::AddressNack));
-        assert_eq!(bus.transfer(0x51, &mut [I2cMsg::Write(&[1]), I2cMsg::Read(&mut [0])]), Err(I2cError::AddressNack));
+        assert_eq!(
+            bus.transfer(0x51, &mut [I2cMsg::Write(&[])]),
+            Err(I2cError::AddressNack)
+        );
+        assert_eq!(
+            bus.transfer(0x51, &mut [I2cMsg::Write(&[1])]),
+            Err(I2cError::AddressNack)
+        );
+        assert_eq!(
+            bus.transfer(0x51, &mut [I2cMsg::Write(&[1, 2])]),
+            Err(I2cError::AddressNack)
+        );
+        assert_eq!(
+            bus.transfer(0x51, &mut [I2cMsg::Write(&[1, 2, 3])]),
+            Err(I2cError::AddressNack)
+        );
+        assert_eq!(
+            bus.transfer(0x51, &mut [I2cMsg::Read(&mut [0])]),
+            Err(I2cError::AddressNack)
+        );
+        assert_eq!(
+            bus.transfer(0x51, &mut [I2cMsg::Write(&[1]), I2cMsg::Read(&mut [0])]),
+            Err(I2cError::AddressNack)
+        );
         assert_eq!(
             bus.transfer(0x51, &mut [I2cMsg::Write(&[1]), I2cMsg::Read(&mut [0, 0])]),
             Err(I2cError::AddressNack)
@@ -420,7 +445,10 @@ mod tests {
             bus.transfer(0x50, &mut [I2cMsg::Read(&mut [0]), I2cMsg::Write(&[1])]),
             Err(I2cError::Unsupported)
         );
-        assert_eq!(bus.transfer(0x50, &mut [I2cMsg::Write(&[0; 34])]), Err(I2cError::Unsupported));
+        assert_eq!(
+            bus.transfer(0x50, &mut [I2cMsg::Write(&[0; 34])]),
+            Err(I2cError::Unsupported)
+        );
         bus.transfer(0x50, &mut [I2cMsg::Write(&[0; 33])]).unwrap();
     }
 
@@ -445,7 +473,8 @@ mod tests {
                 0 => {
                     let length = rng.below(16 - (at as u64 % 16)) as usize + 1;
                     let data: Vec<u8> = (0..length).map(|_| rng.next() as u8).collect();
-                    bus.transfer(0x50, &mut [I2cMsg::Write(&[at as u8]), I2cMsg::Write(&data)]).unwrap();
+                    bus.transfer(0x50, &mut [I2cMsg::Write(&[at as u8]), I2cMsg::Write(&data)])
+                        .unwrap();
                     model[at..at + length].copy_from_slice(&data);
                 }
                 1 => {
@@ -455,13 +484,15 @@ mod tests {
                 }
                 2 => {
                     let mut back = [0];
-                    bus.transfer(0x50, &mut [I2cMsg::Write(&[at as u8]), I2cMsg::Read(&mut back)]).unwrap();
+                    bus.transfer(0x50, &mut [I2cMsg::Write(&[at as u8]), I2cMsg::Read(&mut back)])
+                        .unwrap();
                     assert_eq!(back[0], model[at]);
                 }
                 3 => {
                     let length = (rng.below(40) as usize + 2).min(256 - at).max(1);
                     let mut back = vec![0; length];
-                    bus.transfer(0x50, &mut [I2cMsg::Write(&[at as u8]), I2cMsg::Read(&mut back)]).unwrap();
+                    bus.transfer(0x50, &mut [I2cMsg::Write(&[at as u8]), I2cMsg::Read(&mut back)])
+                        .unwrap();
                     assert_eq!(back, model[at..at + length]);
                 }
                 _ => {

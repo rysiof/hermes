@@ -5,21 +5,21 @@ pub mod boot;
 mod bus;
 pub mod console;
 pub mod device;
-#[cfg(CONFIG_EEPROM)]
-pub mod eeprom;
 #[cfg(CONFIG_USERSPACE)]
 pub mod domain;
+#[cfg(CONFIG_EEPROM)]
+pub mod eeprom;
 #[cfg(CONFIG_FILE_SYSTEM)]
 pub mod fs;
+#[cfg(CONFIG_GPIO)]
+pub mod gpio;
+#[cfg(CONFIG_I2C)]
+pub mod i2c;
 #[cfg(CONFIG_USERSPACE)]
 pub mod ipc;
 pub mod irq;
 #[cfg(CONFIG_LOADER)]
 pub mod loader;
-#[cfg(CONFIG_GPIO)]
-pub mod gpio;
-#[cfg(CONFIG_I2C)]
-pub mod i2c;
 pub mod lock;
 #[cfg(CONFIG_LOG)]
 pub mod log;
@@ -28,10 +28,10 @@ mod log_macros;
 pub mod mem;
 #[cfg(CONFIG_PM)]
 pub mod pm;
-pub mod stats;
-mod stats_macros;
 #[cfg(CONFIG_SPI)]
 pub mod spi;
+pub mod stats;
+mod stats_macros;
 #[cfg(CONFIG_STORAGE)]
 pub mod storage;
 pub mod sync;

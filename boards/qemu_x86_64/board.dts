@@ -44,8 +44,8 @@
         device-id = <0x2930>;
         slot = <31>;
         function = <3>;
-        /* Where firmware leaves it, if it's there to. It's outside the ranges of everything else. */
-        io-base = <0xb100>;
+        /* Not where SeaBIOS leaves it, 0xb100, as firmware's assignments can't be counted on. */
+        io-base = <0xb200>;
         #address-cells = <1>;
         #size-cells = <0>;
     };

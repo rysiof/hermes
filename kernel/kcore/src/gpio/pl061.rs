@@ -50,7 +50,8 @@ impl<R: Regs> Pl061<R> {
 
     fn update(&mut self, register: usize, mask: u32, set: bool) {
         let value = self.regs.read(register);
-        self.regs.write(register, if set { value | mask } else { value & !mask });
+        self.regs
+            .write(register, if set { value | mask } else { value & !mask });
     }
 
     /// The pin's data register, through the mask in its address.
@@ -170,7 +171,11 @@ mod tests {
 
         fn drive(&mut self, pin: u8, high: bool) {
             let mask = 1 << pin;
-            self.external = if high { self.external | mask } else { self.external & !mask };
+            self.external = if high {
+                self.external | mask
+            } else {
+                self.external & !mask
+            };
             self.settle();
         }
 
@@ -274,7 +279,10 @@ mod tests {
     fn pulls_are_refused_rather_than_ignored() {
         let mut model = Model::default();
         let mut port = Pl061::new(&mut model);
-        assert_eq!(port.configure(0, PinConfig::input().pull(Pull::Up)), Err(GpioError::Unsupported));
+        assert_eq!(
+            port.configure(0, PinConfig::input().pull(Pull::Up)),
+            Err(GpioError::Unsupported)
+        );
     }
 
     #[test]

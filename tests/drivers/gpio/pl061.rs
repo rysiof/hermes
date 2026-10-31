@@ -51,14 +51,24 @@ fn hits(pin: u8) -> u32 {
 fn wait_for_hits(pin: u8, wanted: u32) {
     let deadline = hermes::time::uptime_millis() + PATIENCE_MS;
     while hits(pin) < wanted {
-        assert!(hermes::time::uptime_millis() < deadline, "pin {} only got {} of {}", pin, hits(pin), wanted);
+        assert!(
+            hermes::time::uptime_millis() < deadline,
+            "pin {} only got {} of {}",
+            pin,
+            hits(pin),
+            wanted
+        );
         hermes::thread::sleep(1);
     }
 }
 
 fn watching(pin: u8, mode: PinInterrupt, active_low: bool, body: impl FnOnce()) {
     let port = port();
-    let config = if active_low { PinConfig::input().active_low() } else { PinConfig::input() };
+    let config = if active_low {
+        PinConfig::input().active_low()
+    } else {
+        PinConfig::input()
+    };
     port.configure(pin, config).unwrap();
     let id = port.add_callback(1 << pin, count, 0).unwrap();
     port.interrupt_configure(pin, mode).unwrap();

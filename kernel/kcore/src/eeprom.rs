@@ -86,7 +86,12 @@ impl<B: I2cBus> At24<B> {
             let address = self.config.address + block as u8;
             (address, [offset as u8, 0], 1, 256 - (offset & 0xff))
         } else {
-            (self.config.address, [(offset >> 8) as u8, offset as u8], 2, self.config.size - offset)
+            (
+                self.config.address,
+                [(offset >> 8) as u8, offset as u8],
+                2,
+                self.config.size - offset,
+            )
         }
     }
 
@@ -97,7 +102,10 @@ impl<B: I2cBus> At24<B> {
         while !rest.is_empty() {
             let (address, bytes, count, reach) = self.locate(at);
             let (chunk, after) = rest.split_at_mut(reach.min(rest.len()));
-            self.retry_while_writing(address, &mut [I2cMsg::Write(&bytes[..count]), I2cMsg::Read(&mut *chunk)])?;
+            self.retry_while_writing(
+                address,
+                &mut [I2cMsg::Write(&bytes[..count]), I2cMsg::Read(&mut *chunk)],
+            )?;
             at += chunk.len();
             rest = after;
         }

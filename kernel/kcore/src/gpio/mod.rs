@@ -35,7 +35,9 @@ pub enum Pull {
 pub enum PinMode {
     Input,
     /// Driven as soon as it's configured, at this logical value.
-    Output { initial: bool },
+    Output {
+        initial: bool,
+    },
 }
 
 /// How a pin is to behave.
@@ -89,9 +91,13 @@ pub enum PinInterrupt {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sense {
     /// Interrupts while the line is at this level.
-    Level { high: bool },
+    Level {
+        high: bool,
+    },
     /// Interrupts as the line goes to this level.
-    Edge { high: bool },
+    Edge {
+        high: bool,
+    },
     BothEdges,
 }
 
@@ -230,7 +236,11 @@ impl CallbackTable {
     }
 
     pub fn add(&mut self, pins: u32, handler: GpioHandler, arg: usize) -> Result<CallbackId, GpioError> {
-        let free = self.slots.iter().position(Option::is_none).ok_or(GpioError::NoCallbackSlot)?;
+        let free = self
+            .slots
+            .iter()
+            .position(Option::is_none)
+            .ok_or(GpioError::NoCallbackSlot)?;
         self.slots[free] = Some(Registration { pins, handler, arg });
         Ok(CallbackId(free as u8))
     }

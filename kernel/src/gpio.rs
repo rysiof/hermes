@@ -21,7 +21,11 @@ pub fn get(name: &str) -> Option<GpioRef> {
 #[cfg(CONFIG_GPIO_PL061)]
 macro_rules! connect_pl061 {
     ($node:ident) => {
-        $crate::irq_connect_shared!(hermes_dt::nodes::$node, hermes_drivers::gpio::pl061::$node::interrupt, 0);
+        $crate::irq_connect_shared!(
+            hermes_dt::nodes::$node,
+            hermes_drivers::gpio::pl061::$node::interrupt,
+            0
+        );
     };
 }
 

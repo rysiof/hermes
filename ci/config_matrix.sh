@@ -32,6 +32,21 @@ check USERSPACE=n //tests/device:device //tests/pm:device //tests/pm:domain //te
 check SCHED_FIFO=y //tests/pm:device //tests/pm:system
 check SCHED_EDF=y //tests/user/... //tests/loader/... //tests/kernel/irq_shared/... //tests/kernel/sync_primitives:sync_primitives //tests/user_sync/...
 
+# Device classes that are on by default. Without them, their nodes in the boards' trees do nothing.
+BUSES_SIM=(//tests/drivers/gpio:sim //tests/drivers/i2c:sim //tests/drivers/eeprom:sim)
+BUSES_SINGLE=(//tests/drivers/gpio:sim_single //tests/drivers/i2c:sim_single //tests/drivers/eeprom:sim_single //tests/drivers/spi:sim_single)
+check GPIO=n //tests/smoke/... //tests/kernel/threads/... //tests/device:device //tests/drivers/spi:sim_single
+check I2C=n //tests/smoke/... //tests/kernel/threads/... //tests/device:device //tests/drivers/gpio:sim //tests/drivers/spi:sim_single
+check SPI=n //tests/smoke/... //tests/kernel/threads/... //tests/device:device //tests/drivers/gpio:sim //tests/drivers/eeprom:sim
+check EEPROM=n //tests/smoke/... //tests/kernel/threads/... //tests/drivers/i2c:sim
+check GPIO=n,I2C=n,SPI=n //tests/smoke/... //tests/kernel/single/... //tests/kernel/threads/...
+check MULTITHREADING=n "${BUSES_SINGLE[@]}" //tests/drivers/gpio:fpgaio
+check HEAP=n "${BUSES_SIM[@]}" //tests/drivers/i2c:versatile //tests/drivers/gpio:pl061 //tests/drivers/spi:pl022 //tests/drivers/i2c:ich9
+check HEAP=n,MULTITHREADING=n "${BUSES_SINGLE[@]}"
+check PM=n "${BUSES_SIM[@]}" //tests/drivers/spi:pl022
+check WORKQUEUE=n,LOADER=n "${BUSES_SIM[@]}" //tests/drivers/spi:nor_pl022
+check USERSPACE=n "${BUSES_SIM[@]}" //tests/drivers/gpio:pl061
+
 # Logging and telemetry are off by default, so these are what's turned on. Everything must carry on
 # as before, with the log thread running alongside, and in both ways of logging. Tests of what they
 # do are in their own suites, with their own settings, so these don't tell those apart from the rest.

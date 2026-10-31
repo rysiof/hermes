@@ -333,9 +333,13 @@ hermes::ktest! {
     }
 
     fn every_device_is_there_once() {
-        // The twelve here, the console and the domain.
-        assert_eq!(device::all().count(), 14);
+        // The twelve here and the domain, counted by name, as boards have devices of their own too.
+        assert_eq!(device::all().filter(|d| d.path().starts_with("/dev-")).count(), 13);
+        assert_eq!(device::all().filter(|d| d.path() == hermes_dt::chosen::console::PATH).count(), 1);
         assert!(device::all().all(|d| !d.path().is_empty()));
+        for device in device::all() {
+            assert_eq!(device::all().filter(|other| other.path() == device.path()).count(), 1, "{}", device.path());
+        }
     }
 
     fn level_numbers_are_in_the_documented_order() {

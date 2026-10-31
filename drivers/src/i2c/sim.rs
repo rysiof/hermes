@@ -3,14 +3,52 @@
 //! above a bus, and says nothing about real ones.
 
 use crate::bus::{BusLock, IrqCell};
-use hermes_kcore::i2c::bitbang::BitBang;
+use hermes_kcore::i2c::bitbang::{BitBang, I2cLines};
 use hermes_kcore::i2c::sim::{At24Params, At24Target, WireBus};
 use hermes_kcore::i2c::{I2cBus, I2cError, I2cMsg};
 
-type Wires = BitBang<WireBus<At24Target<&'static mut [u8]>>>;
+type Chip = WireBus<At24Target<&'static mut [u8]>>;
+
+/// The wires, and something to do part way through a transfer.
+struct Wires {
+    chip: Chip,
+    hook: Option<fn()>,
+    delays: u32,
+}
+
+/// Well after the START and address, with the data still to go.
+const HOOK_AFTER_DELAYS: u32 = 40;
+
+impl I2cLines for Wires {
+    fn set_scl(&mut self, high: bool) {
+        self.chip.set_scl(high);
+    }
+
+    fn set_sda(&mut self, high: bool) {
+        self.chip.set_sda(high);
+    }
+
+    fn read_scl(&mut self) -> bool {
+        self.chip.read_scl()
+    }
+
+    fn read_sda(&mut self) -> bool {
+        self.chip.read_sda()
+    }
+
+    fn delay(&mut self) {
+        self.chip.delay();
+        self.delays += 1;
+        if self.delays == HOOK_AFTER_DELAYS
+            && let Some(hook) = self.hook
+        {
+            hook();
+        }
+    }
+}
 
 pub struct Bus {
-    inner: BusLock<Option<Wires>>,
+    inner: BusLock<Option<BitBang<Wires>>>,
     hook: IrqCell<Option<fn()>>,
 }
 
@@ -25,21 +63,26 @@ impl Bus {
     /// Puts the chip on the bus. Its memory is apart from this, so that it can be big and in `.bss`.
     pub fn start(&self, memory: &'static mut [u8], params: At24Params) -> Result<(), I2cError> {
         memory.fill(0xff);
-        *self.inner.lock().ok_or(I2cError::Busy)? = Some(BitBang::new(WireBus::new(At24Target::new(memory, params))));
+        let wires = Wires {
+            chip: WireBus::new(At24Target::new(memory, params)),
+            hook: None,
+            delays: 0,
+        };
+        *self.inner.lock().ok_or(I2cError::Busy)? = Some(BitBang::new(wires));
         Ok(())
     }
 
-    /// Something to run during each transfer, with the bus held, so that a test can have other threads
-    /// run just when they shouldn't get anywhere.
+    /// Something to run part way through each transfer, with the bus held and the wires in the middle
+    /// of a byte, so that a test can have other threads run just when they shouldn't get anywhere.
     pub fn set_transfer_hook(&self, hook: Option<fn()>) {
         self.hook.with(|slot| *slot = hook);
     }
 
     /// A look at the wires and what's on them.
-    pub fn with_wires<R>(&self, f: impl FnOnce(&mut WireBus<At24Target<&'static mut [u8]>>) -> R) -> Result<R, I2cError> {
+    pub fn with_wires<R>(&self, f: impl FnOnce(&mut Chip) -> R) -> Result<R, I2cError> {
         let mut guard = self.inner.lock().ok_or(I2cError::Busy)?;
         let wires = guard.as_mut().ok_or(I2cError::Device)?;
-        Ok(f(wires.lines()))
+        Ok(f(&mut wires.lines().chip))
     }
 }
 
@@ -52,10 +95,11 @@ impl Default for Bus {
 impl I2cBus for Bus {
     fn transfer(&self, address: u8, messages: &mut [I2cMsg]) -> Result<(), I2cError> {
         let mut guard = self.inner.lock().ok_or(I2cError::Busy)?;
-        if let Some(hook) = self.hook.with(|slot| *slot) {
-            hook();
-        }
-        guard.as_mut().ok_or(I2cError::Device)?.transfer(address, messages)
+        let wires = guard.as_mut().ok_or(I2cError::Device)?;
+        let lines = wires.lines();
+        lines.hook = self.hook.with(|slot| *slot);
+        lines.delays = 0;
+        wires.transfer(address, messages)
     }
 }
 

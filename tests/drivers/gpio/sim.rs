@@ -34,7 +34,9 @@ static REMOVER_ID: AtomicU32 = AtomicU32::new(0);
 /// A callback can use the port it was called from, including to take itself off it.
 fn remove_myself(_pins: u32, _arg: usize) {
     REMOVER_RUNS.fetch_add(1, SeqCst);
-    port().remove_callback(gpio::CallbackId(REMOVER_ID.load(SeqCst) as u8)).unwrap();
+    port()
+        .remove_callback(gpio::CallbackId(REMOVER_ID.load(SeqCst) as u8))
+        .unwrap();
 }
 
 hermes::ktest! {

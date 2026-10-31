@@ -28,13 +28,26 @@ pub trait I2cTarget {
 enum WireState {
     Idle,
     /// Taking in a byte from the controller, with how many bits so far.
-    Taking { bits: u8, is_address: bool },
+    Taking {
+        bits: u8,
+        is_address: bool,
+    },
     /// The target's answer is on the line, for the ninth clock.
-    Answering { ack: bool, then_read: bool, rose: bool },
+    Answering {
+        ack: bool,
+        then_read: bool,
+        rose: bool,
+    },
     /// Putting a byte out, with how many of its bits have gone.
-    Giving { bits: u8, rose: bool },
+    Giving {
+        bits: u8,
+        rose: bool,
+    },
     /// The controller's answer is expected on the ninth clock.
-    Answered { rose: bool, acked: bool },
+    Answered {
+        rose: bool,
+        acked: bool,
+    },
 }
 
 /// The two wires, and the state machine a target has on the end of them. Sampling happens as the
@@ -137,7 +150,10 @@ impl<T: I2cTarget> WireBus<T> {
     /// A START or a STOP can only come where a byte could begin. The clock has to rise before either,
     /// which looks like a first bit, but after that it's in the middle of something.
     fn check_not_mid_byte(&mut self) {
-        let mid_byte = matches!(self.state, WireState::Taking { bits: 2..=8, .. } | WireState::Giving { bits: 1..=7, .. });
+        let mid_byte = matches!(
+            self.state,
+            WireState::Taking { bits: 2..=8, .. } | WireState::Giving { bits: 1..=7, .. }
+        );
         if mid_byte {
             self.violations += 1;
         }
@@ -152,7 +168,10 @@ impl<T: I2cTarget> WireBus<T> {
         self.starts += 1;
         self.shift = 0;
         self.sda_target = true;
-        self.state = WireState::Taking { bits: 0, is_address: true };
+        self.state = WireState::Taking {
+            bits: 0,
+            is_address: true,
+        };
     }
 
     fn on_stop(&mut self) {
@@ -219,12 +238,19 @@ impl<T: I2cTarget> WireBus<T> {
                     rose: false,
                 };
             }
-            WireState::Answering { ack, then_read, rose: true } => {
+            WireState::Answering {
+                ack,
+                then_read,
+                rose: true,
+            } => {
                 self.sda_target = true;
                 self.shift = 0;
                 self.state = match (ack, then_read) {
                     (false, _) => WireState::Idle,
-                    (true, false) => WireState::Taking { bits: 0, is_address: false },
+                    (true, false) => WireState::Taking {
+                        bits: 0,
+                        is_address: false,
+                    },
                     (true, true) => {
                         self.shift = self.target.read();
                         self.give_next_bit(0);
@@ -236,7 +262,10 @@ impl<T: I2cTarget> WireBus<T> {
                 let bits = bits + 1;
                 if bits == 8 {
                     self.sda_target = true;
-                    self.state = WireState::Answered { rose: false, acked: false };
+                    self.state = WireState::Answered {
+                        rose: false,
+                        acked: false,
+                    };
                 } else {
                     self.give_next_bit(bits);
                     self.state = WireState::Giving { bits, rose: false };
@@ -512,7 +541,8 @@ mod tests {
     fn a_repeated_start_throws_a_write_away() {
         let mut bus = chip(0);
         let mut back = [0];
-        bus.transfer(0x50, &mut [I2cMsg::Write(&[3, 0x77]), I2cMsg::Read(&mut back)]).unwrap();
+        bus.transfer(0x50, &mut [I2cMsg::Write(&[3, 0x77]), I2cMsg::Read(&mut back)])
+            .unwrap();
         assert_eq!(bus.lines().target().memory()[3], 0xff);
         assert_eq!(bus.lines().target().commits(), 0);
     }
@@ -522,7 +552,10 @@ mod tests {
         let mut bus = chip(3);
         bus.transfer(0x50, &mut [I2cMsg::Write(&[0, 0x12])]).unwrap();
         for _ in 0..3 {
-            assert_eq!(bus.transfer(0x50, &mut [I2cMsg::Write(&[])]), Err(I2cError::AddressNack));
+            assert_eq!(
+                bus.transfer(0x50, &mut [I2cMsg::Write(&[])]),
+                Err(I2cError::AddressNack)
+            );
         }
         bus.transfer(0x50, &mut [I2cMsg::Write(&[])]).unwrap();
     }
@@ -533,7 +566,8 @@ mod tests {
         bus.lines().target().memory_mut()[255] = 0xa5;
         bus.lines().target().memory_mut()[0] = 0x5a;
         let mut back = [0; 2];
-        bus.transfer(0x50, &mut [I2cMsg::Write(&[255]), I2cMsg::Read(&mut back)]).unwrap();
+        bus.transfer(0x50, &mut [I2cMsg::Write(&[255]), I2cMsg::Read(&mut back)])
+            .unwrap();
         assert_eq!(back, [0xa5, 0x5a]);
     }
 
@@ -550,6 +584,9 @@ mod tests {
         )));
         bus.transfer(0x53, &mut [I2cMsg::Write(&[0x10, 0x42])]).unwrap();
         assert_eq!(bus.lines().target().memory()[0x310], 0x42);
-        assert_eq!(bus.transfer(0x58, &mut [I2cMsg::Write(&[])]), Err(I2cError::AddressNack));
+        assert_eq!(
+            bus.transfer(0x58, &mut [I2cMsg::Write(&[])]),
+            Err(I2cError::AddressNack)
+        );
     }
 }

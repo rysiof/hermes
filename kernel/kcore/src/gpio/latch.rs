@@ -28,7 +28,8 @@ impl<R: Regs> Latch<R> {
 
     fn write_level(&mut self, mask: u32, level: bool) {
         let value = self.regs.read(self.offset);
-        self.regs.write(self.offset, if level { value | mask } else { value & !mask });
+        self.regs
+            .write(self.offset, if level { value | mask } else { value & !mask });
     }
 
     pub fn configure(&mut self, pin: u8, config: PinConfig) -> Result<(), GpioError> {
@@ -88,8 +89,14 @@ mod tests {
         assert_eq!(leds.configure(0, PinConfig::input()), Err(GpioError::Unsupported));
         assert_eq!(leds.configure(2, PinConfig::output(false)), Err(GpioError::InvalidPin));
         let mut buttons = Latch::new(&mut register, 8, 2, true);
-        assert_eq!(buttons.configure(0, PinConfig::output(false)), Err(GpioError::Unsupported));
-        assert_eq!(buttons.configure(0, PinConfig::input().pull(Pull::Up)), Err(GpioError::Unsupported));
+        assert_eq!(
+            buttons.configure(0, PinConfig::output(false)),
+            Err(GpioError::Unsupported)
+        );
+        assert_eq!(
+            buttons.configure(0, PinConfig::input().pull(Pull::Up)),
+            Err(GpioError::Unsupported)
+        );
         buttons.configure(0, PinConfig::input()).unwrap();
         assert_eq!(buttons.set(0, true), Err(GpioError::NotOutput));
     }
@@ -120,7 +127,8 @@ mod tests {
                 _ => {
                     low[index] = rng.below(2) == 0;
                     let config = PinConfig::output(false);
-                    leds.configure(pin, if low[index] { config.active_low() } else { config }).unwrap();
+                    leds.configure(pin, if low[index] { config.active_low() } else { config })
+                        .unwrap();
                     model[index] = low[index];
                 }
             }
@@ -128,7 +136,10 @@ mod tests {
                 assert_eq!(leds.get(check).unwrap(), model[check as usize] != low[check as usize]);
             }
         }
-        let expected = model.iter().enumerate().fold(0, |sum, (pin, level)| sum | u32::from(*level) << pin);
+        let expected = model
+            .iter()
+            .enumerate()
+            .fold(0, |sum, (pin, level)| sum | u32::from(*level) << pin);
         drop(leds);
         assert_eq!(register.0, expected);
     }

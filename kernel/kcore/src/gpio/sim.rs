@@ -62,7 +62,11 @@ impl SimPort {
     pub fn drive(&mut self, pin: u8, high: bool) -> Result<u32, GpioError> {
         let mask = self.pins.mask(pin)?;
         self.held |= mask;
-        self.outside = if high { self.outside | mask } else { self.outside & !mask };
+        self.outside = if high {
+            self.outside | mask
+        } else {
+            self.outside & !mask
+        };
         if self.pins.output_mask(pin).is_ok() {
             return Ok(0);
         }
@@ -78,7 +82,11 @@ impl SimPort {
             self.write_level(mask, level);
         } else if config.mode == PinMode::Input {
             let held = self.held & mask != 0;
-            let level = if held { self.outside & mask != 0 } else { resting_level(config.pull) };
+            let level = if held {
+                self.outside & mask != 0
+            } else {
+                resting_level(config.pull)
+            };
             self.write_level(mask, level);
         }
         Ok(())

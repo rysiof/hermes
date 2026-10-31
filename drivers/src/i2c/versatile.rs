@@ -25,7 +25,8 @@ pub struct Lines {
 
 impl Lines {
     fn write(&mut self, line: u32, high: bool) {
-        self.regs.write(if high { CONTROL_GET_SET } else { CONTROL_CLEAR }, line);
+        self.regs
+            .write(if high { CONTROL_GET_SET } else { CONTROL_CLEAR }, line);
     }
 }
 

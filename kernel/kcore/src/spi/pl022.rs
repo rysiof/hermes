@@ -106,7 +106,8 @@ impl<R: Regs> Pl022<R> {
         self.regs.write(CR1, 0);
         self.regs.write(CR0, cr0);
         self.regs.write(CPSR, cpsr);
-        self.regs.write(CR1, CR1_SSE | if config.loopback { CR1_LBM } else { 0 });
+        self.regs
+            .write(CR1, CR1_SSE | if config.loopback { CR1_LBM } else { 0 });
         self.configured = Some(*config);
         Ok(())
     }
@@ -125,7 +126,12 @@ impl<R: Regs> Pl022<R> {
     }
 
     /// Moves `count` frames, with never more than a FIFO's worth on their way.
-    fn exchange(&mut self, count: usize, out: impl Fn(usize) -> u8, mut input: impl FnMut(usize, u8)) -> Result<(), SpiError> {
+    fn exchange(
+        &mut self,
+        count: usize,
+        out: impl Fn(usize) -> u8,
+        mut input: impl FnMut(usize, u8),
+    ) -> Result<(), SpiError> {
         let (mut sent, mut received) = (0, 0);
         let mut polls = 0;
         while received < count {
@@ -181,7 +187,13 @@ impl<R: Regs> Pl022<R> {
         })
     }
 
-    pub fn transceive(&mut self, config: &SpiConfig, cs: Option<&dyn ChipSelect>, tx: &[u8], rx: &mut [u8]) -> Result<(), SpiError> {
+    pub fn transceive(
+        &mut self,
+        config: &SpiConfig,
+        cs: Option<&dyn ChipSelect>,
+        tx: &[u8],
+        rx: &mut [u8],
+    ) -> Result<(), SpiError> {
         let count = tx.len().max(rx.len());
         self.with_chip_selected(config, cs, |port| {
             port.exchange(
@@ -374,7 +386,8 @@ mod tests {
         port.init().unwrap();
         let config = SpiConfig::new(1_000_000).mode(super::super::SpiMode::Mode3);
         port.transceive(&config, None, &[1], &mut [0]).unwrap();
-        port.transceive(&config.mode(super::super::SpiMode::Mode1), None, &[1], &mut [0]).unwrap();
+        port.transceive(&config.mode(super::super::SpiMode::Mode1), None, &[1], &mut [0])
+            .unwrap();
         assert_eq!(model.cr0 & 0xff, CR0_FRAME_8_BITS | CR0_SPH);
         let (cpsr, scr) = (model.cpsr, model.cr0 >> CR0_SCR_SHIFT);
         // 25 MHz doesn't divide evenly to that, so the next one down.
@@ -388,7 +401,8 @@ mod tests {
         model.rx.extend([1, 2, 3]);
         let mut port = Pl022::new(&mut model, CLOCK);
         let mut back = [0; 2];
-        port.transceive(&SpiConfig::new(1_000_000), None, &[0xf0, 0x0f], &mut back).unwrap();
+        port.transceive(&SpiConfig::new(1_000_000), None, &[0xf0, 0x0f], &mut back)
+            .unwrap();
         assert_eq!(back, [0x0f, 0xf0]);
     }
 
@@ -416,7 +430,10 @@ mod tests {
             fn write(&mut self, _: usize, _: u32) {}
         }
         let mut port = Pl022::new(Stuck, CLOCK);
-        assert_eq!(port.transceive(&SpiConfig::new(1_000_000), Some(&cs), &[0; 16], &mut []), Err(SpiError::Timeout));
+        assert_eq!(
+            port.transceive(&SpiConfig::new(1_000_000), Some(&cs), &[0; 16], &mut []),
+            Err(SpiError::Timeout)
+        );
         assert_eq!(moves.get(), 2);
         assert!(!active.get());
     }
@@ -452,7 +469,11 @@ mod tests {
         let mut model = Model::default();
         for _ in 0..3000 {
             let loopback = rng.below(2) == 0;
-            let config = if loopback { SpiConfig::new(1_000_000).loopback() } else { SpiConfig::new(1_000_000) };
+            let config = if loopback {
+                SpiConfig::new(1_000_000).loopback()
+            } else {
+                SpiConfig::new(1_000_000)
+            };
             let tx: Vec<u8> = (0..rng.below(64)).map(|_| rng.next() as u8).collect();
             let command: Vec<u8> = (0..rng.below(6)).map(|_| rng.next() as u8).collect();
             let mut rx = vec![0; rng.below(64) as usize];

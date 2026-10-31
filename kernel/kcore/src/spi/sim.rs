@@ -37,10 +37,15 @@ pub struct SimNorParams {
 enum Phase {
     Idle,
     /// Collecting an address, with how many bytes are still to come.
-    Address { command: u8, left: u8 },
+    Address {
+        command: u8,
+        left: u8,
+    },
     /// Skipping SFDP's one dummy byte.
     Dummy,
-    SendId { at: usize },
+    SendId {
+        at: usize,
+    },
     SendStatus,
     SendMemory,
     SendSfdp,
@@ -207,7 +212,10 @@ impl<M: AsRef<[u8]> + AsMut<[u8]>> SimNor<M> {
                 self.phase = if left == 1 {
                     self.after_address(command)
                 } else {
-                    Phase::Address { command, left: left - 1 }
+                    Phase::Address {
+                        command,
+                        left: left - 1,
+                    }
                 };
                 0xff
             }
@@ -336,7 +344,8 @@ mod tests {
         let mut chip = SimNor::new(vec![0xffu8; 8192], params(false, 0));
         let mut wire = Wire(&mut chip);
         wire.transfer(&[CMD_WRITE_ENABLE], &[], &mut []).unwrap();
-        wire.transfer(&[CMD_PAGE_PROGRAM, 0, 0, 254], &[1, 2, 3], &mut []).unwrap();
+        wire.transfer(&[CMD_PAGE_PROGRAM, 0, 0, 254], &[1, 2, 3], &mut [])
+            .unwrap();
         assert_eq!(chip.wraps(), 1);
         assert_eq!(chip.memory()[254..256], [1, 2]);
         assert_eq!(chip.memory()[0], 3);

@@ -51,7 +51,12 @@ const BENCH_POLLS: u32 = 2_000_000_000;
 /// names, and it spins rather than sleeps, so that it works anywhere, including with a bus held.
 pub fn bench(interface: &str, command: core::fmt::Arguments) {
     let before = BENCH_ACK.load(Ordering::Acquire);
-    println!("HERMES-BENCH {:#x} {} {}", (&raw const BENCH_ACK) as usize, interface, command);
+    println!(
+        "HERMES-BENCH {:#x} {} {}",
+        (&raw const BENCH_ACK) as usize,
+        interface,
+        command
+    );
     for _ in 0..BENCH_POLLS {
         if BENCH_ACK.load(Ordering::Acquire) != before {
             return;

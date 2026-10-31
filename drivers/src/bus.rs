@@ -81,7 +81,9 @@ impl<T> BusLock<T> {
 
     /// Takes it if nothing has it now.
     pub fn try_lock(&self) -> Option<BusGuard<'_, T>> {
-        let free = self.held.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed);
+        let free = self
+            .held
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed);
         free.is_ok().then_some(BusGuard { lock: self })
     }
 

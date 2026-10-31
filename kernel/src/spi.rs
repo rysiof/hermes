@@ -27,7 +27,9 @@ pub fn nor(
 ) -> Result<SpiNor<SpiDevice<'static>>, hermes_kcore::storage::StorageError> {
     use hermes_kcore::storage::StorageError;
     let device = crate::device::get(name).ok_or(StorageError::NoDevice)?;
-    let chip = device.api::<hermes_drivers::spi::nor::Nor>().ok_or(StorageError::NoDevice)?;
+    let chip = device
+        .api::<hermes_drivers::spi::nor::Nor>()
+        .ok_or(StorageError::NoDevice)?;
     let bus = chip.device(cs).ok_or(StorageError::NoDevice)?;
     SpiNor::new(bus, chip.size())
 }
@@ -35,7 +37,11 @@ pub fn nor(
 #[cfg(CONFIG_SPI_PL022)]
 macro_rules! connect_pl022 {
     ($node:ident) => {
-        $crate::irq_connect_shared!(hermes_dt::nodes::$node, hermes_drivers::spi::pl022::$node::interrupt, 0);
+        $crate::irq_connect_shared!(
+            hermes_dt::nodes::$node,
+            hermes_drivers::spi::pl022::$node::interrupt,
+            0
+        );
     };
 }
 

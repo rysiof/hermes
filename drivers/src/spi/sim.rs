@@ -28,8 +28,8 @@ impl Controller {
         Ok(())
     }
 
-    /// Something to run during each transaction, with the bus held, so that a test can have other
-    /// threads run just when they shouldn't get anywhere.
+    /// Something to run part way through each transaction, with the bus held and the chip selected, so
+    /// that a test can have other threads run just when they shouldn't get anywhere.
     pub fn set_transfer_hook(&self, hook: Option<fn()>) {
         self.hook.with(|slot| *slot = hook);
     }
@@ -40,20 +40,22 @@ impl Controller {
         Ok(f(guard.as_mut().ok_or(SpiError::Unsupported)?))
     }
 
-    fn with_selected(&self, config: &SpiConfig, cs: Option<&dyn ChipSelect>, body: impl FnOnce(&mut Chip)) -> Result<(), SpiError> {
+    fn with_selected(
+        &self,
+        config: &SpiConfig,
+        cs: Option<&dyn ChipSelect>,
+        body: impl FnOnce(&mut Chip, Option<fn()>),
+    ) -> Result<(), SpiError> {
         if config.frequency == 0 {
             return Err(SpiError::Unsupported);
         }
         let mut guard = self.inner.lock().ok_or(SpiError::Busy)?;
-        if let Some(hook) = self.hook.with(|slot| *slot) {
-            hook();
-        }
         let chip = guard.as_mut().ok_or(SpiError::Unsupported)?;
         if let Some(cs) = cs {
             cs.set_active(true)?;
         }
         chip.select();
-        body(chip);
+        body(chip, self.hook.with(|slot| *slot));
         chip.deselect();
         cs.map_or(Ok(()), |cs| cs.set_active(false))
     }
@@ -74,8 +76,14 @@ impl SpiController for Controller {
         out: &[u8],
         input: &mut [u8],
     ) -> Result<(), SpiError> {
-        self.with_selected(config, cs, |chip| {
-            for byte in command.iter().chain(out) {
+        self.with_selected(config, cs, |chip, hook| {
+            for byte in command {
+                chip.exchange(*byte);
+            }
+            if let Some(hook) = hook {
+                hook();
+            }
+            for byte in out {
                 chip.exchange(*byte);
             }
             for byte in input {
@@ -84,9 +92,15 @@ impl SpiController for Controller {
         })
     }
 
-    fn transceive(&self, config: &SpiConfig, cs: Option<&dyn ChipSelect>, tx: &[u8], rx: &mut [u8]) -> Result<(), SpiError> {
+    fn transceive(
+        &self,
+        config: &SpiConfig,
+        cs: Option<&dyn ChipSelect>,
+        tx: &[u8],
+        rx: &mut [u8],
+    ) -> Result<(), SpiError> {
         let loopback = config.loopback;
-        self.with_selected(config, cs, |chip| {
+        self.with_selected(config, cs, |chip, _| {
             for at in 0..tx.len().max(rx.len()) {
                 let out = tx.get(at).copied().unwrap_or(0);
                 let back = if loopback { out } else { chip.exchange(out) };

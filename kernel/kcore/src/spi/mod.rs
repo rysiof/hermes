@@ -122,7 +122,13 @@ pub trait SpiController {
 
     /// One full-duplex transaction, of as many bytes as the longer of the two. What's missing from
     /// `tx` goes out as zeros, and what `rx` has no room for is dropped.
-    fn transceive(&self, config: &SpiConfig, cs: Option<&dyn ChipSelect>, tx: &[u8], rx: &mut [u8]) -> Result<(), SpiError>;
+    fn transceive(
+        &self,
+        config: &SpiConfig,
+        cs: Option<&dyn ChipSelect>,
+        tx: &[u8],
+        rx: &mut [u8],
+    ) -> Result<(), SpiError>;
 }
 
 /// One peripheral on a controller, which is what speaks `SpiBus`.
@@ -136,6 +142,8 @@ pub struct SpiDevice<'a> {
 impl SpiBus for SpiDevice<'_> {
     fn transfer(&mut self, command: &[u8], out: &[u8], input: &mut [u8]) -> Result<(), StorageError> {
         let cs = self.cs.map(|cs| cs as &dyn ChipSelect);
-        self.controller.transfer(&self.config, cs, command, out, input).map_err(StorageError::from)
+        self.controller
+            .transfer(&self.config, cs, command, out, input)
+            .map_err(StorageError::from)
     }
 }

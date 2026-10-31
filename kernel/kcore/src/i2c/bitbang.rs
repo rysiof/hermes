@@ -217,7 +217,10 @@ mod tests {
     #[test]
     fn nothing_at_an_address_is_an_address_nack() {
         let mut bus = bus();
-        assert_eq!(bus.transfer(0x51, &mut [I2cMsg::Write(&[1])]), Err(I2cError::AddressNack));
+        assert_eq!(
+            bus.transfer(0x51, &mut [I2cMsg::Write(&[1])]),
+            Err(I2cError::AddressNack)
+        );
         assert_eq!(bus.lines().stops(), 1, "a failed transfer still ends with a STOP");
         assert_eq!(bus.lines().violations(), 0);
     }
@@ -232,16 +235,23 @@ mod tests {
     #[test]
     fn nonsense_never_reaches_the_wires() {
         let mut bus = bus();
-        assert_eq!(bus.transfer(0x80, &mut [I2cMsg::Write(&[])]), Err(I2cError::InvalidMessage));
+        assert_eq!(
+            bus.transfer(0x80, &mut [I2cMsg::Write(&[])]),
+            Err(I2cError::InvalidMessage)
+        );
         assert_eq!(bus.transfer(0x50, &mut []), Err(I2cError::InvalidMessage));
-        assert_eq!(bus.transfer(0x50, &mut [I2cMsg::Read(&mut [])]), Err(I2cError::InvalidMessage));
+        assert_eq!(
+            bus.transfer(0x50, &mut [I2cMsg::Read(&mut [])]),
+            Err(I2cError::InvalidMessage)
+        );
         assert_eq!(bus.lines().starts(), 0);
     }
 
     #[test]
     fn messages_of_one_direction_are_one_stream() {
         let mut bus = bus();
-        bus.transfer(0x50, &mut [I2cMsg::Write(&[0, 4]), I2cMsg::Write(&[1, 2, 3])]).unwrap();
+        bus.transfer(0x50, &mut [I2cMsg::Write(&[0, 4]), I2cMsg::Write(&[1, 2, 3])])
+            .unwrap();
         assert_eq!(bus.lines().starts(), 1);
         let (mut one, mut two) = ([0; 1], [0; 2]);
         bus.transfer(
@@ -249,7 +259,11 @@ mod tests {
             &mut [I2cMsg::Write(&[0, 4]), I2cMsg::Read(&mut one), I2cMsg::Read(&mut two)],
         )
         .unwrap();
-        assert_eq!(bus.lines().starts(), 3, "a repeated START where it turned around, and not otherwise");
+        assert_eq!(
+            bus.lines().starts(),
+            3,
+            "a repeated START where it turned around, and not otherwise"
+        );
         assert_eq!((one, two), ([1], [2, 3]));
         assert_eq!(bus.lines().violations(), 0);
     }
@@ -257,12 +271,14 @@ mod tests {
     #[test]
     fn a_stuck_target_is_cleared_by_clocking_it_out() {
         let mut bus = bus();
-        bus.transfer(0x50, &mut [I2cMsg::Write(&[0, 0]), I2cMsg::Write(&[0])]).unwrap();
+        bus.transfer(0x50, &mut [I2cMsg::Write(&[0, 0]), I2cMsg::Write(&[0])])
+            .unwrap();
         // Part way through sending a zero, with its controller gone.
         bus.lines().hold_mid_read();
         assert!(!bus.lines().read_sda());
         let mut back = [0xaa];
-        bus.transfer(0x50, &mut [I2cMsg::Write(&[0, 0]), I2cMsg::Read(&mut back)]).unwrap();
+        bus.transfer(0x50, &mut [I2cMsg::Write(&[0, 0]), I2cMsg::Read(&mut back)])
+            .unwrap();
         assert_eq!(back, [0]);
     }
 
@@ -289,7 +305,10 @@ mod tests {
         // Another controller pulling data low from the second clock, as this one sends 0x50's second one.
         bus.lines().pull_sda_after_scl_rises(2);
         let stops = bus.lines().stops();
-        assert_eq!(bus.transfer(0x50, &mut [I2cMsg::Write(&[])]), Err(I2cError::ArbitrationLost));
+        assert_eq!(
+            bus.transfer(0x50, &mut [I2cMsg::Write(&[])]),
+            Err(I2cError::ArbitrationLost)
+        );
         assert_eq!(bus.lines().stops(), stops);
     }
 
@@ -312,7 +331,11 @@ mod tests {
                     let address = [(at >> 8) as u8, at as u8];
                     bus.transfer(
                         0x50,
-                        &mut [I2cMsg::Write(&address), I2cMsg::Write(&data[..split]), I2cMsg::Write(&data[split..])],
+                        &mut [
+                            I2cMsg::Write(&address),
+                            I2cMsg::Write(&data[..split]),
+                            I2cMsg::Write(&data[split..]),
+                        ],
                     )
                     .unwrap();
                     model[at..at + length].copy_from_slice(&data);
@@ -320,7 +343,8 @@ mod tests {
                     let length = (rng.below(32) as usize + 1).min(1024 - at);
                     let mut back = vec![0; length];
                     let address = [(at >> 8) as u8, at as u8];
-                    bus.transfer(0x50, &mut [I2cMsg::Write(&address), I2cMsg::Read(&mut back)]).unwrap();
+                    bus.transfer(0x50, &mut [I2cMsg::Write(&address), I2cMsg::Read(&mut back)])
+                        .unwrap();
                     assert_eq!(back, model[at..at + length]);
                 }
                 assert_eq!(bus.lines().violations(), 0, "seed {seed}");

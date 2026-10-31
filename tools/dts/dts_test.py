@@ -222,6 +222,29 @@ class PowerTest(Base):
         with self.assertRaises(Exception):
             self.compile(POWER.replace('"suspend-to-ram"', '"nap"'))
 
+    def test_a_node_on_a_bus_can_find_its_controller(self):
+        text = BASE.replace(
+            "    off: dev@4000 {",
+            """    i2c0: i2c@5000 {
+        compatible = "hermes,sim-i2c";
+        #address-cells = <1>;
+        #size-cells = <0>;
+        chip: eeprom@50 {
+            compatible = "atmel,at24";
+            reg = <0x50>;
+            size = <256>;
+            pagesize = <8>;
+            address-width = <8>;
+            timeout = <5>;
+        };
+    };
+    off: dev@4000 {""",
+        )
+        rust = generate.generate_rust(self.compile(text))
+        chip = rust[rust.index("pub mod i2c_5000_eeprom_50 {"):]
+        self.assertIn("pub use super::i2c_5000 as PARENT;", chip[:chip.index("}")])
+        self.assertIn("pub const REG_ADDR: usize = 0x50;", chip[:chip.index("}")])
+
     def test_kconfig_has_the_domain_driver_symbol(self):
         self.assertIn(
             "config DT_HAS_HERMES_SIM_POWER_DOMAIN_ENABLED\n\tdef_bool y",

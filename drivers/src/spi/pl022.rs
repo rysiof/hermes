@@ -64,10 +64,19 @@ impl SpiController for Controller {
         out: &[u8],
         input: &mut [u8],
     ) -> Result<(), SpiError> {
-        self.inner.lock().ok_or(SpiError::Busy)?.transfer(config, cs, command, out, input)
+        self.inner
+            .lock()
+            .ok_or(SpiError::Busy)?
+            .transfer(config, cs, command, out, input)
     }
 
-    fn transceive(&self, config: &SpiConfig, cs: Option<&dyn ChipSelect>, tx: &[u8], rx: &mut [u8]) -> Result<(), SpiError> {
+    fn transceive(
+        &self,
+        config: &SpiConfig,
+        cs: Option<&dyn ChipSelect>,
+        tx: &[u8],
+        rx: &mut [u8],
+    ) -> Result<(), SpiError> {
         self.inner.lock().ok_or(SpiError::Busy)?.transceive(config, cs, tx, rx)
     }
 }
