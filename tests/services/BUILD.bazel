@@ -12,3 +12,13 @@ load("//build:registry.bzl", "ALL_BOARDS")
     ("serial", "serial.conf"),
     ("serial_single", "serial_single.conf"),
 ]]
+
+# A whole session at the shell, by real serial input, with what comes back checked exactly.
+hermes_test(
+    name = "shell",
+    srcs = ["shell.rs"],
+    boards = ALL_BOARDS,
+    conf = "shell.conf",
+    session = "shell.session",
+    timeout_secs = 20,
+)

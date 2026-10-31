@@ -68,7 +68,8 @@ impl<const LINE: usize, const HISTORY: usize> Overlay<LINE, HISTORY> {
         self.shown = false;
     }
 
-    fn break_line(&mut self, out: &mut dyn Output) {
+    /// Moves to a new line if someone's output was left unfinished.
+    pub fn break_line(&mut self, out: &mut dyn Output) {
         if self.mid_line {
             out.put(b"\r\n");
             self.mid_line = false;
@@ -81,6 +82,13 @@ impl<const LINE: usize, const HISTORY: usize> Overlay<LINE, HISTORY> {
         self.break_line(out);
         self.redraw_if_possible(out);
         self.editor.feed(byte, out)
+    }
+
+    /// Starts something that goes below the line as it stands, which stays in the terminal's history
+    /// with its prompt. Finish with [`Overlay::end_output`].
+    pub fn begin_list(&mut self, out: &mut dyn Output) {
+        out.put(b"\r\n");
+        self.shown = false;
     }
 
     /// Adds what completion came up with.
@@ -172,6 +180,17 @@ mod tests {
         rig.type_text(b"c");
         assert_eq!(rig.lines(), ["half"]);
         assert_eq!(rig.current(), "$ abc");
+    }
+
+    #[test]
+    fn a_list_goes_below_the_line_and_the_line_comes_back() {
+        let mut rig = Rig::new();
+        rig.type_text(b"ab");
+        rig.overlay.begin_list(&mut rig.screen);
+        rig.screen.put(b"one  two\r\n");
+        rig.overlay.end_output(Some(b'\n'), &mut rig.screen);
+        assert_eq!(rig.lines(), ["$ ab", "one  two"]);
+        assert_eq!(rig.current(), "$ ab");
     }
 
     #[test]

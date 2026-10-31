@@ -1,0 +1,188 @@
+# Every line sent is echoed after the prompt, which is why each comes back like this first. Once
+# the first one has gone, every line that appears has to be here.
+<_ hermes:~$ 
+> help
+< hermes:~$ help
+< Commands:
+<   device   Devices and their power
+<   help     Says what there is
+<   kernel   Threads, time and memory
+<   module   Loaded modules
+<   pm       System power
+<   service  Services
+<   test     For this test
+
+# Asking a group, and asking in the two ways a command can be asked.
+> kernel
+< hermes:~$ kernel
+< kernel: Threads, time and memory
+< Subcommands:
+<   heap     How the heap stands
+<   threads  Lists threads
+<   uptime   Time since boot
+> help test two
+< hermes:~$ help test two
+< test two: Takes exactly two
+< Usage: test two <a> <b>
+> test two --help
+< hermes:~$ test two --help
+< test two: Takes exactly two
+< Usage: test two <a> <b>
+> help nothing
+< hermes:~$ help nothing
+< no such command: nothing. See `help`.
+
+# Commands that exist, and what's wrong with those that don't.
+> kernel uptime
+< hermes:~$ kernel uptime
+<~ uptime: \d+ ms
+> nothing
+< hermes:~$ nothing
+< no such command: nothing. See `help`.
+> kernel nothing
+< hermes:~$ kernel nothing
+< no such command: nothing. See `help`.
+> test two x
+< hermes:~$ test two x
+< Usage: test two <a> <b>
+> test fail
+< hermes:~$ test fail
+< failed: 7
+> test fail 0x10
+< hermes:~$ test fail 0x10
+< failed: 16
+
+# What can do harm isn't here unless it's asked for.
+> kernel reboot warm
+< hermes:~$ kernel reboot warm
+< no such command: reboot. See `help`.
+> module load anything
+< hermes:~$ module load anything
+< no such command: load. See `help`.
+> fs write /x y
+< hermes:~$ fs write /x y
+< no such command: fs. See `help`.
+
+# Arguments.
+> test args one "two words" 'three "quoted"' four\ five
+< hermes:~$ test args one "two words" 'three "quoted"' four\ five
+< [one]
+< [two words]
+< [three "quoted"]
+< [four five]
+> test args "unfinished
+< hermes:~$ test args "unfinished
+< can't read that line: Unterminated
+> test args a b c d e
+< hermes:~$ test args a b c d e
+< Usage: test args [word...]
+> 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17
+< hermes:~$ 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17
+< can't read that line: TooMany
+>    
+< hermes:~$    
+
+# A command's output doesn't get to do things to the terminal, and may be longer than a buffer.
+> test bytes
+< hermes:~$ test bytes
+< a.[2Jb..c
+> test long
+< hermes:~$ test long
+< xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+# Editing by the keys a terminal sends.
+>| test args abc\e[D\e[DX
+<_ hermes:~$ test args aXbc
+>| \x7f
+<_ hermes:~$ test args abc
+>| \e[HZ\e[F!
+<_ hermes:~$ Ztest args abc!
+>| \r
+< hermes:~$ Ztest args abc!
+< no such command: Ztest. See `help`.
+>| half typed\x03
+< hermes:~$ half typed^C
+<_ hermes:~$ 
+>| one two\x17\x17three
+<_ hermes:~$ three
+>| \x15
+<_ hermes:~$ 
+
+# Going back through what's been run, with the draft kept.
+>| draft
+>| \e[A
+<_ hermes:~$ Ztest args abc!
+>| \e[A
+<_ hermes:~$ test long
+>| \e[B\e[B
+<_ hermes:~$ draft
+>| \x15\e[A\x15test args again\r
+< hermes:~$ test args again
+< [again]
+
+# Completing.
+>| ker\t
+<_ hermes:~$ kernel 
+>| up\t
+<_ hermes:~$ kernel uptime 
+>| \r
+< hermes:~$ kernel uptime 
+<~ uptime: \d+ ms
+>| te\t
+<_ hermes:~$ test 
+>| \t
+< hermes:~$ test 
+< args  bytes  done  fail  long  poke  two
+<_ hermes:~$ test 
+>| xyz\t
+<_ hermes:~$ test xyz
+>| \x03
+< hermes:~$ test xyz^C
+
+# Other threads and interrupts print while a line's half typed. The line stays whole, and carries on.
+> test poke
+< hermes:~$ test poke
+>| test args typed
+< from another thread
+< in pieces
+< from an interrupt
+< finished
+<_ hermes:~$ test args typed
+>| \r
+< hermes:~$ test args typed
+< [typed]
+
+# The commands that are on by default. Their detail is in shell_commands.session.
+> device suspend nothing
+< hermes:~$ device suspend nothing
+< no such device: nothing
+< failed: 1
+> device list
+< hermes:~$ device list
+<~ (uart0|console0): Ready, Active
+> pm state
+< hermes:~$ pm state
+< now: Active
+<~ RuntimeIdle: at least \d+ us, \d+ us to leave
+<~ SuspendToIdle: at least \d+ us, \d+ us to leave
+<~ Standby: at least \d+ us, \d+ us to leave
+<~ SuspendToRam: at least \d+ us, \d+ us to leave
+<~ SoftOff: at least \d+ us, \d+ us to leave
+> kernel heap
+< hermes:~$ kernel heap
+<~ capacity:    \d+
+<~ free:        \d+
+<~ allocated:   \d+
+<~ peak:        \d+
+<~ allocations: \d+
+<~ largest:     \d+
+> kernel threads
+< hermes:~$ kernel threads
+<   id  state    prio
+<    0  ready      31
+<    1  blocked    16
+<    2  blocked     8
+<    3  ready      20  <- this one
+<    4  blocked    10
+> test done
+< hermes:~$ test done

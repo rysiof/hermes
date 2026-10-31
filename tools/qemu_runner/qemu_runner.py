@@ -228,9 +228,9 @@ def _unescape(text):
 
 
 class Session:
-    """Plays a session against a stream of output. Once it's sent anything, every line has to be
-    accounted for, apart from the harness's own. Before that, it can't know when the image's noise
-    from booting will end, so it looks for what it's told to."""
+    """Plays a session against a stream of output. Once it's sent anything, every line from then on
+    has to be accounted for, apart from the harness's own. Before that, there's no telling how much
+    noise there'll be from booting, so it only looks for what it's told to."""
 
     def __init__(self, steps, write):
         self.steps = list(steps)
@@ -257,6 +257,9 @@ class Session:
         while not self.problem and not self.finished():
             kind, value = self.steps[self.at_step]
             if kind == "send":
+                if not self.strict:
+                    # What's out by now can't be a reply to anything.
+                    self.at_line = len(self.terminal.lines)
                 self.write(value)
                 self.strict = True
                 self.at_step += 1

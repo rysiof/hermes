@@ -933,6 +933,44 @@ fn unreachable_entry() {
     unreachable!("a user thread ran its kernel entry");
 }
 
+/// What a thread is doing, as seen from outside.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ThreadStatus {
+    /// Running, or would be if it had the CPU.
+    Ready,
+    /// Waiting for something.
+    Blocked,
+    /// Finished.
+    Exited,
+}
+
+/// What's known about a thread, at the moment of asking.
+#[derive(Clone, Copy, Debug)]
+pub struct ThreadInfo {
+    pub status: ThreadStatus,
+    pub priority: Priority,
+    /// It's the one asking.
+    pub is_current: bool,
+}
+
+/// Looks at the thread in slot `index`, if there's one there.
+pub fn info(index: usize) -> Option<ThreadInfo> {
+    let mut guard = KernelGuard::lock();
+    let k = kernel(&mut guard);
+    let slot = k.slots.get(index)?;
+    let status = match slot.state {
+        State::Free => return None,
+        State::Ready => ThreadStatus::Ready,
+        State::Blocked => ThreadStatus::Blocked,
+        State::Exited => ThreadStatus::Exited,
+    };
+    Some(ThreadInfo {
+        status,
+        priority: slot.params.priority,
+        is_current: k.current == Some(ThreadId(index as u16)),
+    })
+}
+
 /// Declares a static thread: `thread!(NAME, stack = 2048, priority = 5, entry);`
 #[macro_export]
 macro_rules! thread {

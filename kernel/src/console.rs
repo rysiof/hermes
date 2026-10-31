@@ -3,31 +3,77 @@
 use core::fmt::{self, Write};
 use hermes_drivers::serial::{CONSOLE, Uart};
 
-struct Console;
+struct Console {
+    /// The last byte written, as the shell needs to know if that ended a line.
+    #[cfg(CONFIG_SHELL)]
+    last: Option<u8>,
+}
+
+impl Console {
+    const fn new() -> Self {
+        Self {
+            #[cfg(CONFIG_SHELL)]
+            last: None,
+        }
+    }
+
+    fn put(&mut self, byte: u8) {
+        CONSOLE.putc(byte);
+        #[cfg(CONFIG_SHELL)]
+        {
+            self.last = Some(byte);
+        }
+    }
+}
 
 impl Write for Console {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         for byte in s.bytes() {
-            CONSOLE.putc(byte);
+            self.put(byte);
         }
         Ok(())
     }
 }
 
+/// Everything printed goes through here, with whole messages kept together, whichever thread or
+/// handler prints them, and out of the way of a prompt if there's one on the screen.
+fn with_masked<R>(body: impl FnOnce(&mut Console) -> R) -> R {
+    #[cfg(CONFIG_SHELL)]
+    let mut guard = crate::lock::KernelGuard::lock();
+    #[cfg(not(CONFIG_SHELL))]
+    let _guard = crate::lock::KernelGuard::lock();
+    #[cfg(CONFIG_SHELL)]
+    crate::shell::before_output(&mut guard.token);
+    let mut console = Console::new();
+    let result = body(&mut console);
+    #[cfg(CONFIG_SHELL)]
+    crate::shell::after_output(&mut guard.token, console.last);
+    result
+}
+
 #[doc(hidden)]
 pub fn _print(args: fmt::Arguments) {
-    // Whole messages stay together, whichever thread or handler prints them.
-    let _guard = crate::lock::KernelGuard::lock();
     // The console cannot fail.
-    let _ = Console.write_fmt(args);
+    with_masked(|console| {
+        let _ = console.write_fmt(args);
+    });
+}
+
+/// Writes bytes as they are, from somewhere that can't be asked to format them.
+#[cfg(CONFIG_USERSPACE)]
+pub(crate) fn write_raw(mut next: impl FnMut() -> Option<u8>) {
+    with_masked(|console| {
+        while let Some(byte) = next() {
+            console.put(byte);
+        }
+    });
 }
 
 /// Lets `body` write to the console, with nothing else getting in. The log's console backend
 /// goes through here, and so can't split anyone's line, nor have its own split.
 #[cfg(CONFIG_LOG_BACKEND_CONSOLE)]
 pub(crate) fn with_console(body: impl FnOnce(&mut dyn Write)) {
-    let _guard = crate::lock::KernelGuard::lock();
-    body(&mut Console);
+    with_masked(|console| body(console));
 }
 
 #[macro_export]

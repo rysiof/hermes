@@ -387,6 +387,106 @@ config LOG_USER_BURST
 
 endif # LOG
 
+config SHELL
+	bool "A command shell on the console"
+	depends on MULTITHREADING
+	select CONSOLE_INPUT
+	help
+	  Line editing, history, completion and commands in a linker section, on
+	  a thread of its own, taking a slot of MAX_THREADS. There's no login:
+	  whoever can reach the serial port can run every command in the image, as
+	  the kernel. The ones that can do harm need a symbol each below.
+
+if SHELL
+
+config SHELL_STACK_SIZE
+	int "Shell thread's stack size in bytes"
+	default 32768 if FILE_SYSTEM
+	default 8192
+
+config SHELL_PRIORITY
+	int "Shell thread's priority"
+	default 20
+	help
+	  Lower numbers are more urgent, and main is 16. Anything busy at a higher
+	  urgency keeps the shell from answering.
+
+config SHELL_PROMPT
+	string "What it says when it's ready"
+	default "hermes:~$ "
+
+config SHELL_LINE_SIZE
+	int "Longest line that can be typed"
+	range 16 1024
+	default 128
+
+config SHELL_HISTORY_SIZE
+	int "Bytes of earlier lines kept"
+	range 16 16384
+	default 512
+
+config SHELL_MAX_ARGS
+	int "Most words in a line"
+	range 1 64
+	default 16
+
+config SHELL_CMD_KERNEL
+	bool "kernel threads, uptime and heap"
+	default y
+
+config SHELL_CMD_REBOOT
+	bool "kernel reboot: anyone at the console can reset the machine"
+	depends on SHELL_CMD_KERNEL
+
+config SHELL_CMD_IRQ
+	bool "irq stats"
+	default y
+	depends on TELEMETRY
+
+config SHELL_CMD_DEVICE
+	bool "device list, and with PM, suspend and resume"
+	default y
+
+config SHELL_CMD_PM
+	bool "pm state"
+	default y
+	depends on PM
+
+config SHELL_CMD_LOG
+	bool "log level"
+	default y
+	depends on LOG
+
+config SHELL_CMD_TELEMETRY
+	bool "telemetry dump"
+	default y
+	depends on TELEMETRY
+
+config SHELL_CMD_FS
+	bool "fs ls and cat"
+	default y
+	depends on FILE_SYSTEM
+
+config SHELL_CMD_FS_WRITE
+	bool "fs write, rm and mkdir: anyone at the console can change files"
+	depends on SHELL_CMD_FS
+
+config SHELL_CMD_MODULE
+	bool "module list"
+	default y
+	depends on LOADER
+
+config SHELL_CMD_MODULE_LOAD
+	bool "module load and unload: anyone at the console can run code as the kernel"
+	depends on SHELL_CMD_MODULE
+
+config SHELL_CMD_SERVICE
+	bool "service list"
+	default y
+	depends on USERSPACE
+
+endif # SHELL
+
 config TELEMETRY
 	bool "Telemetry: named counters and gauges, and a service to read them"
 	help

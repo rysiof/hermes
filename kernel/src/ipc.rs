@@ -344,6 +344,20 @@ pub(crate) fn thread_ended(guard: &mut KernelGuard, id: ThreadId) {
     }
 }
 
+/// Goes through the services registered now, by name. A name is whatever the module that made it
+/// chose, so it isn't necessarily fit to print.
+pub fn for_each_service(mut visit: impl FnMut(&[u8])) {
+    for index in 0..MAX_SERVICES {
+        let service = {
+            let mut guard = KernelGuard::lock();
+            STATE.get(&mut guard.token).services[index]
+        };
+        if let Some(service) = service {
+            visit(&service.name[..service.name_len]);
+        }
+    }
+}
+
 /// A domain is going away. Its services end, and those waiting on them get an error.
 pub(crate) fn domain_ended(domain: DomainId) {
     let mut guard = KernelGuard::lock();
