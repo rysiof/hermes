@@ -22,6 +22,13 @@ pub mod sys {
     pub const IPC_CALL: usize = 10;
     pub const IPC_RECEIVE: usize = 11;
     pub const IPC_REPLY: usize = 12;
+    pub const FUTEX_WAIT: usize = 13;
+    pub const FUTEX_WAKE: usize = 14;
+    pub const EVENT_POST: usize = 15;
+    pub const EVENT_CLEAR: usize = 16;
+    pub const EVENT_WAIT: usize = 17;
+    pub const MSGQ_PUT: usize = 18;
+    pub const MSGQ_GET: usize = 19;
 }
 
 /// Why a system call failed. On the wire it's the negated value, as a `usize`.
@@ -48,6 +55,8 @@ pub enum Error {
     NoResources = 9,
     /// A message doesn't fit the buffer it's going to.
     TooBig = 10,
+    /// A futex word didn't hold the value the caller expected, so it didn't wait.
+    Again = 11,
 }
 
 impl Error {
@@ -69,6 +78,7 @@ impl Error {
             8 => Error::ServiceGone,
             9 => Error::NoResources,
             10 => Error::TooBig,
+            11 => Error::Again,
             _ => return Ok(value),
         })
     }
@@ -94,6 +104,28 @@ pub struct IpcReceived {
     /// Pass this to [`sys::IPC_REPLY`].
     pub token: usize,
     pub request_len: usize,
+}
+
+/// Options for [`sys::EVENT_WAIT`].
+pub mod event_flags {
+    /// Wait for all the bits in the mask, not just any of them.
+    pub const ALL: u32 = 1;
+    /// Clear the bits this wait matched, atomically with matching them.
+    pub const CONSUME: u32 = 2;
+}
+
+/// What [`sys::EVENT_WAIT`] gets a pointer to. The bits seen come back through here and not as
+/// the call's result, because on a 32-bit target a set with its top bits on would be read as an
+/// error code.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+pub struct EventWait {
+    pub mask: u32,
+    /// From [`event_flags`].
+    pub flags: u32,
+    pub timeout_ms: usize,
+    /// Filled in on success.
+    pub seen: u32,
 }
 
 /// What a module is, which decides how much it can do.

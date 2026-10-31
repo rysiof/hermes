@@ -19,6 +19,7 @@ pub mod pagetable;
 pub mod preempt;
 pub mod sched;
 pub mod storage;
+pub mod sync;
 pub mod timeout;
 pub mod work;
 
