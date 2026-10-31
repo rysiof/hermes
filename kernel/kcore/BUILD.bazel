@@ -12,7 +12,8 @@ rust_library(
 
 rust_test(
     name = "kcore_test",
-    size = "small",
+    # NVS loses power at each of thousands of operations, in each of several ways.
+    size = "medium",
     crate = ":kcore",
     edition = "2024",
     # Host builds are the point of this crate, so never run on a bare-metal platform.

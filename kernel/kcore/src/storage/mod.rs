@@ -2,6 +2,8 @@
 //! spoken to them. Hardware drivers implement the small traits at the bottom of each protocol.
 
 pub mod flash_disk;
+pub mod nvs;
+pub mod partition;
 pub mod sdmmc;
 pub mod sim;
 pub mod spi_nor;
@@ -26,6 +28,8 @@ pub enum StorageError {
     NotErased,
     /// The device is something this code doesn't handle.
     Unsupported,
+    /// It's marked as not to be changed.
+    ReadOnly,
 }
 
 /// A disk: fixed-size sectors, each readable and writable.
