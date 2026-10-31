@@ -264,7 +264,7 @@ VIRTIO_MMIO_ARGS = ["-global", "virtio-mmio.force-legacy=false"]
 _VIRTIO_DRIVE = ["-drive", "if=none,id=disk0,format=raw,file={file}"]
 _VIRTIO_BLK_MMIO = VIRTIO_MMIO_ARGS + ["-device", "virtio-blk-device,drive=disk0"] + _VIRTIO_DRIVE
 _VIRTIO_BLK_PCI = ["-device", "virtio-blk-pci,drive=disk0"] + _VIRTIO_DRIVE
-_VIRTIO_MMIO_BOARDS = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64"]
+_VIRTIO_MMIO_BOARDS = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_riscv32_sv32", "qemu_riscv64_sv39"]
 
 # How each board attaches each kind of storage to QEMU, for tests with a `disk`. Boards left out
 # have nothing to attach it to. There's no eMMC here: QEMU only offers it built into a few machines'

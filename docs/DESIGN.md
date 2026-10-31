@@ -1971,6 +1971,137 @@ boot code's first map, with RAM and devices in the same gigabyte, so that has 2 
 with a raw image at 0x80000 starts the first at EL2 with the others in its own spin loop: the
 boot code parks any that gets to `_start` other than the first, in `wfi`.
 
+### 7.23 Virtual memory by pages, demand paging, and RISC-V in supervisor mode
+
+Everything in §7.8 is identity mapped, by maps that are built whole and swapped whole. This adds, for boards
+with an MMU, memory that isn't: `hermes::mm`, in the spirit of Zephyr's `kernel/mmu.c` and `kernel/mm.h`, and on
+top of it demand paging. `CONFIG_MM` and `CONFIG_DEMAND_PAGING` depend on an MMU driver, and Kconfig's check that what
+was asked for took effect turns asking on an MPU board into a build error. All of it costs nothing when it's off.
+
+**Windows.** The addresses are in a *window* above everything identity mapped: `CONFIG_MM_VIRT_BASE`, then
+`CONFIG_MM_VIRT_PAGES` for the kernel, then `CONFIG_MM_USER_VIRT_PAGES` for domains. A window's tables hang off a
+root of their own that no hardware is pointed at, and real roots get copies of its root entries, so:
+
+- Each page has **one** entry, however many maps show it. That's where accessed and dirty bits land, so
+  there's nothing to reconcile, and there's one thing to change.
+- The tables outlive a rebuild of any real root, by being in owners of their own: a domain changing its regions
+  or the kernel changing what it can run doesn't touch them.
+- The kernel's part is on every map, as anything the kernel runs may reach it, on whatever domain's map is active.
+- Each domain's part is on its own maps only, so another domain's pages aren't even there to protect.
+
+Pure logic is in `kcore::pagetable::PageTables` (`prepare_window`, `share_window`, `read_page`, `write_page`), for
+`Pool` and `ShortPool`, tested against a model. Tables below the window's first level go back to the pool when
+they empty, and a driver hears of every write through `TableSink` as it happens, so a new table is visible to walks
+before what links to it, which on Armv7-A means cleaning it (walks don't look in the cache, §7.20).
+
+Runtime changes, by architecture:
+
+| | Before replacing a live entry | Per page | When a table went too |
+|---|---|---|---|
+| arm64 | Break-before-make: zero, `dsb ishst`, `tlbi vae1`, `dsb nsh`, `isb` | `tlbi vae1` | The same: all levels |
+| Armv7-A | The same, with `TLBIMVA` and `BPIALL`, entries cleaned | `TLBIMVA` | Never goes: only one level below the root |
+| x86_64 | Just write it | `invlpg` | `invlpg` includes the walk caches |
+| Sv39/Sv32 | Just write it | `sfence.vma addr` | `sfence.vma`, as by address only promises leaves |
+
+An invalid entry can be cached by a RISC-V implementation, so `sfence.vma` follows making a page valid as well.
+Nothing uses ASIDs, and a change of root flushes everything, so an inactive map can't have stale entries.
+
+**Frames and addresses.** `CONFIG_MM_FRAMES` frames come from the top of what would have been the heap, so
+from what the devicetree and linker say is left of RAM. `kcore::vmem` has the allocators and the table of mappings.
+Every mapping reserves a guard page each side, never mapped. Flags are `k_mem_map`'s: `RW`, `X`, `USER`, `UNINIT`, `LOCK`,
+plus `DEVICE` for `map_phys`. Writable and executable at once is refused. `map_anon_for(domain, ...)` is what `USER` is for:
+it also gives the domain a region, so system calls check it like any other memory, and `protect` keeps that in step. A
+domain with mappings can't be destroyed. `mm::map_stack` makes a kernel thread's stack with guard pages.
+
+A stack overflow can't be handled on the stack it overflowed, so each trap path looks first. arm64, Armv7-A and RISC-V compare the
+fault's address with the stack pointer before touching the stack, in registers it has spare (`tpidr_el1` and `sp_el0`, a
+scrap of stack for ABT mode, `sscratch`), and a hit goes straight to `hermes_fatal` on the interrupt stack. On x86_64 the
+CPU pushes the frame itself: that double faults, and `#DF` has its own stack by the IST.
+
+**Demand paging.** With `CONFIG_DEMAND_PAGING`, `map_anon` pages have no frames until touched. `kcore::paging::Pager` decides
+everything under the kernel lock, and hands back what takes time as a step to do with the lock released.
+
+| State | Means |
+|---|---|
+| `Fresh` | Mapped, holding nothing yet: zeros on first use, unless `UNINIT` |
+| `Stored` | In the backing store |
+| `Resident` | In a frame, with an entry |
+| `PagingIn`, `PagingOut` | Busy: a frame set aside, no entry, one thread carrying it |
+
+Eviction is `Nru` or `Lru`, behind `eviction::Eviction`, from accessed and dirty bits. NRU clears them every
+`CONFIG_DEMAND_PAGING_NRU_PERIOD` evictions, rather than from a timer, as what it picks shouldn't depend on host speed. Stores are
+behind `store::PageStore`: `RamStore`, and `DiskStore` over any `BlockDevice`. `map_anon` reserves a slot for each page up front, so
+going out can't fail for room. A frame is also in the kernel's identity map, which is how it's read and written while
+it has no other mapping, and how DMA can reach it.
+
+**Accessed and dirty bits**, as `Format::page_entry` and `page_track` encode them:
+
+| | Accessed | Dirty |
+|---|---|---|
+| x86_64 | A, by hardware | D, by hardware |
+| arm64 with FEAT_HAFDBS (`qemu_arm64_max`) | AF, by hardware, with `TCR.HA` | DBM set and AP read-only, cleared by hardware, with `TCR.HD` |
+| arm64 without (`qemu_arm64` and others) | AF clear faults | The same entry faults on writing |
+| Armv7-A short descriptors | No such bit: an unused page's entry is invalid, so any access faults | Mapped read-only until written |
+| Sv39, Sv32 | A clear: hardware sets it (Svadu) or it faults (Svade), and either's fine | D, the same |
+
+A fault on a resident page rewrites the entry to say what happened. There's one path for all of these, and it doesn't
+need to know why it was called. If the entry already says all that, it's a stale TLB entry, worth one flush; the second time in a row
+for the same thread and address it's reported as the fault it must be, rather than going on for ever.
+
+**The hard cases**, and what deals with each:
+
+- *A fault with other threads running.* Interrupts are on and the lock is let go for anything slow, so they run.
+- *A page being paged in that another thread faults on.* It's busy, so that thread sleeps until something finishes, and looks again.
+  One read serves both. The same for a page on its way out: that write can't be lost, as it lands on what comes back.
+- *The unmap-write race.* A victim's entry is taken away first, with its TLB entry, in one hold of the lock, and the dirty
+  bit comes from the entry as it was at that last moment. Only then does anything read the frame. A clean page's frame goes at
+  once; a dirty one's is held until the store has it.
+- *Pinned pages and page tables.* Neither is ever a candidate. Tables aren't in frames at all, but in their static pool. A pin takes a
+  page in and marks it accessed and dirty, so that it can't fault even for that, and the policy doesn't even clear bits on pinned pages.
+  The last frame can't be pinned.
+- *Faults from user mode, and during a system call.* From user mode it's the same path, held to what its mapping allows. In a
+  system call a kernel-mode fault works like any other, where the kernel's copying with interrupts on. Where it copies with
+  them masked (message queues, zbus, console output, futexes) it pins the buffer first, for just that long, or a user
+  pointer could panic the kernel. The futex lets go of its pin before it sleeps.
+- *Faults that can't wait.* With interrupts masked or in a handler, it panics, saying so, if the page is paging's at all.
+- *Reentrancy from a store's drivers.* A thread moving a page that faults on a paged page would be waiting for itself. It's refused
+  with a panic.
+- *Killing a thread mid-page.* `thread::kill` stops a thread wherever it is, which can't be while it's moving a page or holding one of those pins:
+  nothing else could finish that. It waits for it to be done.
+
+Stacks need room for all this: `CONFIG_USER_KERNEL_STACK_SIZE` defaults higher with paging on, and kernel threads
+that may fault need the same in their own stacks. At least two frames per thread that could be faulting together is needed for a
+copy across a page boundary to get anywhere. Message-passing IPC doesn't take window addresses, returning `BadAddress`: the copy is
+from one domain's memory to another's under the lock, on just one of their maps.
+
+**RISC-V in supervisor mode** is `CONFIG_RISCV_S_MODE`, selected by the `riscv,sv` memprot node, on `qemu_riscv64_sv39` and
+`qemu_riscv32_sv32`. The others stay as they are, in machine mode with PMP: they share the trap path, by constants
+for the CSRs. `-bios none` still applies: the image starts in machine mode, and a shim of about 60 instructions gives supervisor
+mode all of memory by PMP, delegates what it can with `medeleg` and `mideleg`, and `mret`s.
+
+- The timer: machine mode's interrupt can't be delegated. `ecall` zero sets `mtimecmp` and turns on its interrupt, which when it
+  fires raises the supervisor timer interrupt and turns itself off.
+- Leaving: `ecall` one writes to the test device, for exit, reset and power off.
+- PLIC: context 1 rather than 0. The soft line is `sip.SSIP`, and `mtime` is still read directly.
+- `sstatus.SUM` is on all the time: only a window's user pages have U set on the map the kernel runs on.
+
+Supervisor mode can never run code on a page with U set. A domain's map shows the image to user mode, whose threads are in
+there, and the kernel runs its code on that map on every other port (§7.8). So here each domain has two maps: user mode's, and a
+root for the kernel with the kernel's map and that domain's window. A trap from user mode arrives on user mode's map, in
+`.text.trap_page`, which that map alone keeps from user mode, then loads the kernel's root straight after saving the first
+registers, and goes back the same way. Nothing uses ASIDs, so that's a TLB flush each way, which QEMU can't show the cost of.
+
+**PAN on arm64 is still off.** Reasons in §7.21 stand: the kernel runs on a domain's map, in which what it reads of the image is
+reachable from EL0. RISC-V's two maps per domain would fix that, but with a root switch and TLB flush per trap and per return, for
+protection against the kernel's own stray accesses on one CPU feature of one board, and every user copy needs a window as well
+(`SUM` is on here, too). That's a change for its own sake, and it hasn't been made.
+
+**Tests.** `kernel/kcore`: random changes to windows against a model on each format; Sv39 and Sv32 against an independent walk by
+the privileged spec; threads interleaved at every point a real one can block, with contents carried through frames and a store,
+on both tracking styles and both policies. `tests/mm`, on every MMU board: `mapping`, `paging` (and `paging_nru` on four),
+`paging_user`, `paging_ram_disk`, `tracking`, the `guard_*` and `refuse_*` images that end in a named panic; `paging_disk` on real
+virtio disks on four boards; `tracking_svade` with QEMU told to fault for A and D.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator

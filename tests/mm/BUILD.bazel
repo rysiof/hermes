@@ -28,3 +28,90 @@ hermes_test(
     conf = "paging_nru.conf",
     timeout_secs = 120,
 )
+
+# Each of these breaks something on purpose, and passes only if it was stopped and said why.
+[hermes_test(
+    name = name,
+    srcs = [name + ".rs"],
+    boards = MMU_BOARDS,
+    conf = "guard.conf",
+    expect_output = "fatal CPU exception",
+    expect_problem = "failed: breaks_the_rule",
+) for name in [
+    "guard_below",
+    "guard_above",
+    "guard_after_unmap",
+    "guard_read_only",
+]]
+
+hermes_test(
+    name = "guard_stack",
+    srcs = ["guard_stack.rs"],
+    boards = MMU_BOARDS,
+    conf = "guard.conf",
+    expect_output = "fatal CPU exception",
+    expect_problem = "failed: breaks_the_rule",
+)
+
+[hermes_test(
+    name = name,
+    srcs = [name + ".rs"],
+    boards = MMU_BOARDS,
+    conf = "refuse.conf",
+    expect_output = "paging: a page fault",
+    expect_problem = "failed: breaks_the_rule",
+) for name in [
+    "refuse_masked",
+    "refuse_isr",
+    "refuse_store",
+]]
+
+hermes_test(
+    name = "paging_user",
+    srcs = ["paging_user.rs"],
+    boards = MMU_BOARDS,
+    compile_data = ["paging_common.rs"],
+    conf = "paging_user.conf",
+    timeout_secs = 120,
+)
+
+# In the heap where there's no transport, and on a real virtio disk where there is.
+hermes_test(
+    name = "paging_ram_disk",
+    srcs = ["paging_disk.rs"],
+    boards = MMU_BOARDS,
+    compile_data = ["paging_common.rs"],
+    conf = "paging_disk.conf",
+    timeout_secs = 120,
+)
+
+hermes_test(
+    name = "paging_disk",
+    srcs = ["paging_disk.rs"],
+    boards = ["qemu_arm64", "qemu_x86_64", "qemu_riscv64_sv39", "qemu_riscv32_sv32"],
+    compile_data = ["paging_common.rs"],
+    conf = "paging_disk.conf",
+    disk = "virtio",
+    disk_size = "8M",
+    overlay = "disk.overlay",
+    timeout_secs = 180,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "tracking",
+    srcs = ["tracking.rs"],
+    boards = MMU_BOARDS,
+    compile_data = ["paging_common.rs"],
+    conf = "tracking.conf",
+)
+
+# As the Svade extension says, where QEMU doesn't set accessed and dirty bits by itself.
+hermes_test(
+    name = "tracking_svade",
+    srcs = ["tracking.rs"],
+    boards = ["qemu_riscv64_sv39"],
+    compile_data = ["paging_common.rs"],
+    conf = "tracking_svade.conf",
+    qemu_args = ["-cpu", "rv64,svade=true,svadu=false"],
+)
