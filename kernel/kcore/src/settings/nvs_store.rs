@@ -84,12 +84,13 @@ impl<F: Flash, M: AsMut<[u8]> + AsRef<[u8]>, const RECORD: usize> NvsSettings<F,
     }
 
     /// The lowest number nothing's using. A number in use by something that won't read has to be
-    /// avoided too, so this goes by the store's walk rather than what parses.
+    /// avoided too, so this goes by the store's walk rather than what parses. If the log's damaged
+    /// that's as much as can be known of a number, and what's unreachable is on its way out anyway.
     fn free_id(&mut self) -> Result<Id, SettingsError> {
         for candidate in 0..self.limit.min(usize::from(Id::MAX) + 1) {
             let id = candidate as Id;
             match self.store.length(id) {
-                Err(NvsError::NotFound) => return Ok(id),
+                Err(NvsError::NotFound | NvsError::Corrupt) => return Ok(id),
                 Ok(_) => {}
                 Err(error) => return Err(error.into()),
             }
@@ -105,9 +106,12 @@ impl<F: Flash, M: AsMut<[u8]> + AsRef<[u8]>, const RECORD: usize> NvsSettings<F,
         if total > RECORD {
             return Err(SettingsError::ValueTooLong);
         }
-        let id = match self.find_id(key)? {
-            Some(id) => id,
-            None => self.free_id()?,
+        // Damage has to be no reason not to save, as saving is what moves the log along, and what's
+        // damaged is only dropped when that gets there.
+        let id = match self.find_id(key) {
+            Ok(Some(id)) => id,
+            Ok(None) | Err(SettingsError::Corrupt) => self.free_id()?,
+            Err(error) => return Err(error),
         };
         let mut record = [0; RECORD];
         record[0] = key.len() as u8;
@@ -274,6 +278,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn damage_doesnt_stop_settings_being_saved_and_passes_in_time() {
+        let mut store = settings();
+        store.save("old/one", b"kept long ago").unwrap();
+        store.save("old/two", b"also").unwrap();
+        // The slot of the first, which is the one furthest up the first sector, zeroed as rot might.
+        let (mut flash, memory) = store.into_store().release();
+        flash.write(512 - 20, &[0; 20]).unwrap();
+        let mut store: Settings = NvsSettings::new(flash, memory).unwrap();
+        assert_eq!(store.for_each(|_, _| {}), Err(SettingsError::Corrupt));
+        store.save("new/one", b"saved after").unwrap();
+        let mut buffer = [0; 32];
+        assert_eq!(store.read("new/one", &mut buffer), Ok(11));
+        assert_eq!(store.read("old/two", &mut buffer), Ok(4), "newer than the damage");
+        // Round the ring, and then what's left is all that's left.
+        for round in 0..100u8 {
+            store.save("new/one", &[round; 30]).unwrap();
+        }
+        assert_eq!(store.for_each(|_, _| {}), Ok(()));
+        assert_eq!(store.read("new/one", &mut buffer), Ok(30));
+        assert_eq!(store.read("old/two", &mut buffer), Ok(4));
     }
 
     /// Flash whose power goes at a given operation, with the operation half done.
