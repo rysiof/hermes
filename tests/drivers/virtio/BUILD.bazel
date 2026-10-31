@@ -138,7 +138,6 @@ hermes_test(
     name = "net_mmio",
     srcs = ["net_mmio.rs", "net_common.rs"],
     boards = _MMIO_BOARDS,
-    conf = "big_stack.conf",
     extra_qemu_args = VIRTIO_MMIO_ARGS + _HUB + [
         "-device",
         "virtio-net-device,netdev=net0," + _MACS[0],
@@ -155,7 +154,6 @@ hermes_test(
     name = "net_pci",
     srcs = ["net_pci.rs", "net_common.rs"],
     boards = _PCI_BOARDS,
-    conf = "big_stack.conf",
     extra_qemu_args = _HUB + [
         "-device",
         "virtio-net-pci,romfile=,netdev=net0," + _MACS[0],
