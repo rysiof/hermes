@@ -27,6 +27,7 @@ pub mod sync;
 pub mod telemetry;
 pub mod timeout;
 pub mod work;
+pub mod zbus;
 
 #[cfg(test)]
 extern crate std;

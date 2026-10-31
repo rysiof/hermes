@@ -36,6 +36,8 @@ pub mod thread;
 pub mod time;
 #[cfg(CONFIG_WORKQUEUE)]
 pub mod workq;
+#[cfg(CONFIG_ZBUS)]
+pub mod zbus;
 
 pub use hermes_arch::Cpu;
 pub use hermes_arch_api::{Arch, ExitCode, ResetKind};

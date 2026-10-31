@@ -637,9 +637,9 @@ fn finish(guard: &mut KernelGuard, id: ThreadId, end: ThreadEnd) {
     }
 }
 
-/// Ends another thread, wherever it is. It must not be holding a mutex, and any kernel call
-/// it was making just stops, so this is only for threads that are in user mode or blocked
-/// waiting for something that will never need them again.
+/// Ends another thread, wherever it is. Any kernel call it was making just stops, so this is only
+/// for threads that are in user mode or blocked waiting for something that will never need them
+/// again. Mutexes it had are let go.
 #[cfg(CONFIG_USERSPACE)]
 pub(crate) fn kill(id: ThreadId) {
     let mut guard = KernelGuard::lock();
@@ -663,6 +663,9 @@ pub(crate) fn kill(id: ThreadId) {
         crate::sync::mutex_waiter_left(&mut guard, mutex);
     }
     crate::sync::futex_thread_killed(&mut guard, id);
+    // A system call can be stopped part way through. Today only a zbus publish holds a mutex across
+    // anything that can be interrupted, and what it was protecting is a message any bytes will do for.
+    Mutex::release_all_held(&mut guard, id);
 }
 
 /// How the thread finished, if it has.

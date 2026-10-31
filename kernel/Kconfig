@@ -389,4 +389,12 @@ config TELEMETRY_SNAPSHOT_PERIOD_MS
 	help
 	  Goes through the system work queue, and takes one delayable work item.
 
+config ZBUS
+	bool "A message bus: typed channels and their observers"
+	depends on MULTITHREADING
+	help
+	  zbus_chan! and hermes::zbus, with listeners that run in the publisher's
+	  context, subscribers and message subscribers. Publishing from user mode
+	  goes by a handle a domain has been granted.
+
 endmenu

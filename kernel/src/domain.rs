@@ -42,6 +42,8 @@ pub(crate) enum Object {
     Endpoint(u16),
     Event(&'static Event),
     MsgQueue(&'static dyn UserQueue),
+    #[cfg(CONFIG_ZBUS)]
+    ZbusChannel(&'static dyn crate::zbus::UserChannel),
 }
 
 // SAFETY: these objects are designed to be used from any thread.
@@ -193,6 +195,23 @@ pub fn grant_msgq<T: Pod, const N: usize>(id: DomainId, queue: &'static MsgQueue
     grant(id, Object::MsgQueue(queue))
 }
 
+/// Lets a domain publish to and read a zbus channel. Returns the handle its threads name it by. As
+/// with a queue, messages cross the boundary both ways, so they have to be [`Pod`]. Its validator
+/// and observers run in the kernel, on the caller's kernel stack, for all that a user thread published.
+#[cfg(CONFIG_ZBUS)]
+pub fn grant_zbus<T: Pod, const R: usize>(
+    id: DomainId,
+    channel: &'static crate::zbus::Channel<T, R>,
+) -> Result<usize, DomainError> {
+    const {
+        assert!(
+            size_of::<T>() <= hermes_config::USER_MSGQ_MAX_SIZE as usize,
+            "too big for a kernel stack: see CONFIG_USER_MSGQ_MAX_SIZE"
+        )
+    };
+    grant(id, Object::ZbusChannel(channel))
+}
+
 /// Takes back every handle to an endpoint, when its service has gone.
 pub(crate) fn revoke_endpoint(token: &mut Token, endpoint: u16) {
     for state in &mut TABLE.get(token).domains {
@@ -287,6 +306,14 @@ impl MemDomain {
 
     pub fn grant_msgq<T: Pod, const N: usize>(&self, queue: &'static MsgQueue<T, N>) -> Result<usize, DomainError> {
         grant_msgq(self.id(), queue)
+    }
+
+    #[cfg(CONFIG_ZBUS)]
+    pub fn grant_zbus<T: Pod, const R: usize>(
+        &self,
+        channel: &'static crate::zbus::Channel<T, R>,
+    ) -> Result<usize, DomainError> {
+        grant_zbus(self.id(), channel)
     }
 }
 

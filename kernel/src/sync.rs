@@ -297,6 +297,24 @@ mod mutex {
             }
         }
 
+        /// True if a thread has it. For an interrupt handler, which can't wait for it to be free,
+        /// but which nothing can take it from while it runs. The guard shows the answer's
+        /// only good until this returns, unless the caller is such a handler.
+        #[cfg(CONFIG_ZBUS)]
+        pub(crate) fn is_held(&'static self, mut guard: KernelGuard) -> bool {
+            self.inner.get(&mut guard.token).owner.is_some()
+        }
+
+        /// Lets go of whatever a thread that will never run again was holding, so that those waiting
+        /// aren't left waiting for good.
+        #[cfg(CONFIG_USERSPACE)]
+        pub(crate) fn release_all_held(guard: &mut KernelGuard, thread: ThreadId) {
+            while let Some(mutex) = thread::kernel(guard).held_mutex(thread) {
+                mutex.inner.get(&mut guard.token).depth = 0;
+                mutex.release(guard, thread);
+            }
+        }
+
         fn take(&'static self, guard: &mut KernelGuard, thread: ThreadId) {
             let k = thread::kernel(guard);
             let next_held = k.held_mutex(thread);
