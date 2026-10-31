@@ -49,6 +49,14 @@ SECTIONS
         __start_hermes_stats_groups = .;
         KEEP(*(hermes_stats_groups))
         __stop_hermes_stats_groups = .;
+        . = ALIGN(8);
+        __start_hermes_shell_cmds = .;
+        KEEP(*(hermes_shell_cmds))
+        __stop_hermes_shell_cmds = .;
+        . = ALIGN(8);
+        __start_hermes_settings = .;
+        KEEP(*(hermes_settings))
+        __stop_hermes_settings = .;
         . = ALIGN(4096);
         __rodata_end = .;
     } > ROM

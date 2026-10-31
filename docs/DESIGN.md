@@ -1500,6 +1500,161 @@ the largest and smallest sizes, and many times the number of buffers.
 What that can't see is anything both directions get wrong alike. With `VIRTIO_F_VERSION_1` lost, QEMU takes the header
 to be 10 bytes rather than 12, and the frames still arrive perfect, each with two extra zeros on the wire that nothing
 looks at. So features actually accepted are checked against the model, and what's on the wire itself isn't checked.
+### 7.17 Shell, settings and NVS
+
+Zephyr has `subsys/shell`, `subsys/settings`, `subsys/fs/nvs`, `subsys/storage/flash_map` and
+`subsys/console`. All of this is off by default, and what's pure logic is in `kcore`, tested on the host.
+
+**Serial input.** `Uart` has `poll_in` and `rx_interrupt`, in all five drivers and the simulator.
+`CONFIG_CONSOLE_INPUT` connects the console's interrupt, which empties the port into a ring, and
+`console::input` reads from that. Bytes that find it full are dropped and counted, keeping the first
+that came.
+
+| Board | UART | Line | How it's known to work |
+|---|---|---|---|
+| `qemu_riscv32/64` | NS16550, MMIO | PLIC 10 | Bytes from QEMU's stdin, with the interrupt counted |
+| `qemu_arm64` | PL011 | SPI 1, line 33 | The same |
+| `qemu_cortex_m3` | CMSDK | 0, which is receive; the devicetree had 1, which is transmit | The same |
+| `qemu_x86_64` | NS16550, port I/O | IOAPIC pin 4 | The same |
+| `native_sim` | stdin | 2, by polling the host | The same, under 50 seeds |
+
+Nothing polls on any board. x86_64 got a minimal IOAPIC driver for this, `intc/ioapic.rs`, with a line
+below the soft line being a pin. It only sets up edge-triggered, active-high pins, as ISA devices have, so
+PCI's level-triggered ones still have nowhere to go.
+
+The simulator asks the host about stdin every 32 preemption points, and when idle with nothing else
+due, it blocks there. A timer due takes priority, as virtual time doesn't wait for anything, so a timeout
+in a test on the simulator doesn't give a person or a runner any real time to answer. Only input from a
+pipe is tested: a terminal stays in line mode, so a person gets the host's echo as well.
+
+**Testing it.** `hermes_test(session = "file")` feeds an image's real stdin. Sends and expected lines
+alternate, and the output goes through a small terminal first, so what's compared is what someone would
+see, however it was drawn. Once anything's been sent, every line has to be accounted for, except `HERMES-*`.
+
+```text
+> kernel uptime            # sends this and a carriage return. `>|` sends without one
+< hermes:~$ kernel uptime  # the next line is exactly this, which here is the echo
+<~ uptime: \d+ ms          # the next line matches, all of it
+<* found                   # lines go by until this one
+<_ hermes:~$               # waits for the line still being written to be this
+```
+
+**The shell** runs on its own thread, at priority 20, below main. Commands are in a linker section:
+
+```rust
+fn greet(shell: &mut Shell, args: &[&str]) -> Result<(), i32> { ... }
+hermes::shell_cmd!("net greet", usage = "<name>", args = 1..=1, help = "Says hello", handler = greet);
+hermes::shell_group!("net", help = "The network");     // only for its help: the group exists anyway
+```
+
+A path's words are the whole hierarchy, so a subcommand needs nothing from its parent. Since the section
+has no order and nothing's stored, `kcore::shell::command` walks the table for each lookup, with the word
+after `after` as its position, so help comes out sorted with no memory. `kcore::shell::parse` takes `"..."`,
+`'...'` and `\`, in place. `kcore::shell::editor` has arrows, Home, End, Delete, Ctrl-A/E/B/F/D/K/U/W/L/C/P/N,
+history of what's run with the line being typed kept as a draft, and tab completion that adds what's
+certain, then lists what's left. It treats input as hostile: any byte sequence just leaves a line of
+printable ASCII, and anything else, including UTF-8, is dropped. These are held to a naive model under
+random keys, and each to a model terminal that fails on any sequence it doesn't expect.
+
+**Sharing the console.** The console has one path out now, and with the shell on, everything printed
+goes between `Overlay::begin_output` and `end_output`, under the masked interrupts that printing always
+had. So when anything is printed, the prompt and half-typed line come off the screen, the output goes out,
+and once it's ended a line they go back with the cursor where it was. A key pressed while someone's
+partial line is unfinished moves to a new line, as otherwise the echo would land in it. A command's output
+goes out by the line, so nothing can get into it. `println!`, logging, user mode's writes and a driver's all
+go this way. The cost is that each key's echo, including redrawing a recalled line, has interrupts masked
+for as long as it takes to send, as any `println!` does.
+
+**What's not protected.** There is no login. Whoever can reach the serial port can run every command in
+the image, as the kernel. So `kernel reboot`, `fs write/rm/mkdir` and `module load/unload` each need a symbol
+of their own, and are off even with the shell on. `module load` takes any file, and nothing checks who
+built it (§7.9), so with that on, the serial port is a way to run code in the kernel. `device suspend` is on
+with the shell, and can put anything to sleep that has a power callback. `fs cat` and file names have
+control characters replaced, so that a file can't reprogram a terminal; but nothing limits how much anyone
+can run or how long it takes, and there's no way to stop a command that's running.
+
+| Command | Needs |
+|---|---|
+| `help` | The shell |
+| `kernel threads`, `kernel uptime` | `CONFIG_SHELL_CMD_KERNEL`, on with the shell |
+| `kernel heap` | and `CONFIG_HEAP` |
+| `kernel reboot warm\|cold` | `CONFIG_SHELL_CMD_REBOOT`, by choice |
+| `irq stats`, `telemetry dump` | `CONFIG_TELEMETRY` |
+| `device list`, `device suspend\|resume` | `CONFIG_SHELL_CMD_DEVICE`; the last two also `CONFIG_PM` |
+| `pm state` | `CONFIG_PM` |
+| `log level` | `CONFIG_LOG` |
+| `fs ls\|cat` | `CONFIG_FILE_SYSTEM` |
+| `fs write\|rm\|mkdir` | `CONFIG_SHELL_CMD_FS_WRITE`, by choice |
+| `module list` | `CONFIG_LOADER` |
+| `module load\|unload` | `CONFIG_SHELL_CMD_MODULE_LOAD`, by choice |
+| `service list` | `CONFIG_USERSPACE` |
+
+**NVS.** `kcore::storage::nvs`, a store of `u16` keys to byte values over any `Flash`, on the plan of
+Zephyr's: a ring of erase blocks, values growing up from a header and fixed-size slots growing down from the
+end, the slot's checksum being the moment of commitment. Each piece of flash is programmed once between
+erases, so it needs no overwriting, which some flash with error correction couldn't do. It keeps nothing in
+RAM but where it's writing. A bitmap is lent to it, and limits which keys there can be: 8 KiB is all of them.
+
+When the newest sector fills, the next is opened, what's live in the oldest is copied in, a `GcDone` slot
+says so, and the oldest is erased. So each sector gets its turn, static values move along with the rest,
+and erase counts stay within one of each other, which is tested. The store's module comment has a table of
+what each moment of power loss leaves, and what mounting does about it. Here's what isn't in Zephyr's:
+
+- A value is checked on reading, and copied as it stands, with its old checksum, by collection, so a value
+  that's gone bad stays an error rather than becoming a good-looking wrong one.
+- A torn slot gets a `Skip` written after it when writing next goes on. So a bad slot followed by a
+  good one that isn't `Skip` can't have come from losing power, and it's reported as damage: a read that has
+  to look past it gets `Corrupt`, since it might have held the newest value. Likewise a missing sector, by
+  sequence numbers that have to be contiguous. Damage is forgotten when collection passes it, with what
+  was older than it gone, because it can't be told apart from what's stale.
+- A write leaves room for a deletion, so a store that's full can always get out of it. A write the store
+  can't make after going round the ring is remembered, until something changes, so that retrying doesn't
+  wear the flash out for nothing.
+
+**How it's tested against losing power.** `PowerFlash` keeps to flash's rules, panics on anything being
+programmed twice, and can die in any operation with none of it done, the first half, all but a torn last
+unit with random bits, or all of it; or for an erase, part of it erased, or noise. A workload of 250 steps goes
+round the ring several times. For each write and erase in it in turn, and each of those four ways:
+
+1. Remount, and check everything promised is there and right. What was in flight has to be old or new, and
+   it mustn't look like damage.
+2. Remount again, and it mustn't have changed its mind.
+3. Lose power again at every operation of the recovery, four ways, and check the same.
+4. Go on, right round the ring, and check.
+5. Lose power again at each operation of the next few writes, which is what reaches `Skip`, and check.
+
+That's on 4 sectors written a byte or a word at a time, 3 sectors with 16-byte writes, and the fewest there
+can be, 2. `bazel test //kernel/kcore:kcore_test --test_output=all --test_arg=--nocapture` prints the numbers. It's the fifth step's depth that makes this
+worthwhile: the bug it found needed two losses of power in a row. Crashes one after another at random go
+further, from a store well used. Damage is random bit flips, whole sectors of garbage and slots with good
+checksums and mad contents, where whatever's read has to be something that key once held, or an error.
+
+**Flash map.** `fixed-partitions` as Zephyr has it, with `label` and `read-only`, gives
+`hermes_dt::flash_map::PARTITIONS`. Overlaps, part of an erase block, going past the end and a name used
+twice stop the build. `flash_map::open` gives a `Partition`, in `kcore`, which is a `Flash` that can't reach
+outside itself, and a device's operations take its lock, as a chip being programmed doesn't read as memory.
+`hermes,sim-flash` is flash in RAM on every board, keeping to the rules, and with `retained`, in retained RAM.
+
+**Settings.** `kcore::settings` for keys and storage forms, `settings` in the kernel for the rest:
+
+```rust
+hermes::settings_handler!("net", set = net_set, commit = net_commit, export = net_export);
+
+settings::use_nvs("storage")?;                         // or use_file("/sd/SETTINGS.LOG")
+settings::load()?;                                     // each to the handler with the longest name
+settings::save_one("net/ip/addr", b"10.0.0.1")?;
+```
+
+On NVS a setting is one value, with its key in it, so saving can't come apart, and numbers are handed out by
+walking what's there. A file is a log with a checksum on each record, rewritten when it's too long, and it's
+only as safe as FAT: see §16. Handlers run under the lock, and calling back in gets `InHandler`.
+
+**Does flash survive a reset under QEMU?** Yes, checked by `tests/services:settings_reset_pflash`, across two
+warm resets and a cold one, on all three boards that have CFI flash. An SD card's file does too. The boards
+with no flash QEMU can give, `qemu_x86_64`, `qemu_cortex_m3` and `native_sim`, are tested on flash in
+retained RAM, which survives only the warm ones, and the test says so. None of this is a power cycle. QEMU's
+reset leaves flash exactly as it was, so what losing power does to flash has only been tested on the
+host's model of it.
 
 ## 8. Physical boards
 ### 7.18 Services and libraries

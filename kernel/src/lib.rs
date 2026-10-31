@@ -12,6 +12,8 @@ pub mod device;
 pub mod domain;
 #[cfg(CONFIG_EEPROM)]
 pub mod eeprom;
+#[cfg(CONFIG_FLASH_MAP)]
+pub mod flash_map;
 #[cfg(CONFIG_FILE_SYSTEM)]
 pub mod fs;
 #[cfg(CONFIG_GPIO)]
@@ -29,11 +31,17 @@ pub mod log;
 mod log_macros;
 #[cfg(CONFIG_HEAP)]
 pub mod mem;
+#[cfg(CONFIG_NVS)]
+pub mod nvs;
 #[cfg(CONFIG_PM)]
 pub mod pm;
 #[cfg(CONFIG_POLL)]
 pub mod poll;
 pub mod random;
+#[cfg(CONFIG_SETTINGS)]
+pub mod settings;
+#[cfg(CONFIG_SHELL)]
+pub mod shell;
 #[cfg(CONFIG_SPI)]
 pub mod spi;
 pub mod stats;
@@ -93,6 +101,8 @@ pub extern "C" fn hermes_boot() -> ! {
     #[cfg(CONFIG_HEAP)]
     mem::init();
     irq::init();
+    #[cfg(CONFIG_CONSOLE_INPUT)]
+    console::input::init();
     device::run_level(InitLevel::PreKernel1);
     start()
 }

@@ -6,6 +6,11 @@ pub trait Uart {
     fn init(&self);
     /// Blocks until the byte is accepted by the hardware.
     fn putc(&self, byte: u8);
+    /// The next byte that's arrived, if there is one, without waiting.
+    fn poll_in(&self) -> Option<u8>;
+    /// Whether a byte arriving raises the interrupt in the devicetree. A handler has to call
+    /// [`Uart::poll_in`] until it says there's nothing left, which is also what clears it.
+    fn rx_interrupt(&self, enable: bool);
 }
 
 #[cfg(CONFIG_UART_CMSDK)]

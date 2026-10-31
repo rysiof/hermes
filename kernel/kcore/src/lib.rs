@@ -33,6 +33,8 @@ pub mod random;
 pub mod regs;
 pub mod retained;
 pub mod sched;
+pub mod settings;
+pub mod shell;
 pub mod smf;
 pub mod spi;
 pub mod storage;

@@ -1,0 +1,137 @@
+< ready
+> help
+< hermes:~$ help
+< Commands:
+<   device     Devices and their power
+<   fs         Files
+<   help       Says what there is
+<   irq        Interrupts
+<   kernel     Threads, time and memory
+<   log        Logging
+<   module     Loaded modules
+<   pm         System power
+<   service    Services
+<   telemetry  Statistics
+<   test
+
+# Files, on a real filesystem in RAM.
+> fs ls /ram
+< hermes:~$ fs ls /ram
+< SEEN.TXT  25
+> fs cat /ram/SEEN.TXT
+< hermes:~$ fs cat /ram/SEEN.TXT
+< on the disk
+< and a.[2Jtrap
+> fs mkdir /ram/DIR
+< hermes:~$ fs mkdir /ram/DIR
+> fs write /ram/DIR/B.TXT written by a command
+< hermes:~$ fs write /ram/DIR/B.TXT written by a command
+> fs write /ram/A.TXT "one argument  with spaces" and more
+< hermes:~$ fs write /ram/A.TXT "one argument  with spaces" and more
+> fs cat /ram/A.TXT
+< hermes:~$ fs cat /ram/A.TXT
+< one argument  with spaces and more
+> fs ls /ram
+< hermes:~$ fs ls /ram
+< SEEN.TXT  25
+< DIR/
+< A.TXT  35
+> fs rm /ram/A.TXT
+< hermes:~$ fs rm /ram/A.TXT
+> fs cat /ram/A.TXT
+< hermes:~$ fs cat /ram/A.TXT
+< /ram/A.TXT: NotFound
+< failed: 1
+> fs ls /nothing
+< hermes:~$ fs ls /nothing
+< /nothing: NotMounted
+< failed: 1
+
+# Modules and services.
+> module list
+< hermes:~$ module list
+> service list
+< hermes:~$ service list
+< telemetry
+> module load nothing
+< hermes:~$ module load nothing
+< nothing embedded by that name: nothing
+< failed: 1
+> module load calculator
+< hermes:~$ module load calculator
+< calculator: loaded
+> module list
+< hermes:~$ module list
+<~ calculator: Service, \d+ bytes
+> test await calculator
+< hermes:~$ test await calculator
+> service list
+< hermes:~$ service list
+< telemetry
+< calculator
+> module unload calculator
+< hermes:~$ module unload calculator
+< calculator: unloaded
+> module unload calculator
+< hermes:~$ module unload calculator
+< not loaded: calculator
+< failed: 1
+> service list
+< hermes:~$ service list
+< telemetry
+> module load hello
+< hermes:~$ module load hello
+< hello: loaded
+<~ hello from a loaded app, thread \d+
+> module unload hello
+< hermes:~$ module unload hello
+< hello: unloaded
+
+# Logging.
+> log level chatter
+< hermes:~$ log level chatter
+< chatter: Debug
+> log level nothing
+< hermes:~$ log level nothing
+< no such module: nothing
+< failed: 1
+> log level chatter loud
+< hermes:~$ log level chatter loud
+< levels are off, err, wrn, inf and dbg
+< failed: 2
+> log level chatter err
+< hermes:~$ log level chatter err
+< chatter: Error
+> test say
+< hermes:~$ test say
+<~ \[\d+\.\d+\] <err> t\d+ chatter: an error message
+> log level chatter inf
+< hermes:~$ log level chatter inf
+< chatter: Info
+> test say
+< hermes:~$ test say
+<~ \[\d+\.\d+\] <inf> t\d+ chatter: an info message
+<~ \[\d+\.\d+\] <err> t\d+ chatter: an error message
+
+# A log message arriving while a line is being typed goes above it.
+> test poke
+< hermes:~$ test poke
+>| half a line
+<~ \[\d+\.\d+\] <err> t\d+ chatter: logged while typing
+<_ hermes:~$ half a line
+>| \x15
+<_ hermes:~$ 
+
+# Statistics.
+> telemetry dump
+< hermes:~$ telemetry dump
+<~ kernel\.uptime_ms = \d+
+<* widget.made = 1
+> irq stats
+< hermes:~$ irq stats
+< line  count  unclaimed
+# The timer's and the console's, the two that are in use, with whatever they've counted.
+<*~  +\d+ +\d+ +0
+<*~  +\d+ +\d+ +0
+> test done
+<* hermes:~$ test done

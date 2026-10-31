@@ -1,5 +1,5 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS")
+load("//build:registry.bzl", "ALL_BOARDS", "DISK_ARGS")
 
 hermes_test(
     name = "zbus",
@@ -162,4 +162,130 @@ hermes_test(
     srcs = ["tracing_single.rs"],
     boards = ALL_BOARDS,
     conf = "tracing_single.conf",
+)
+
+
+_DISK_BOARDS_SD = sorted(DISK_ARGS["sd"].keys())
+_DISK_BOARDS_FLASH = sorted(DISK_ARGS["pflash"].keys())
+
+# Real bytes through each board's real receive path, by interrupt, from the runner's end of the pipe.
+[hermes_test(
+    name = name,
+    srcs = ["serial.rs"],
+    boards = ALL_BOARDS,
+    conf = conf,
+    session = "serial.session",
+) for name, conf in [
+    ("serial", "serial.conf"),
+    ("serial_single", "serial_single.conf"),
+]]
+
+# A whole session at the shell, by real serial input, with what comes back checked exactly.
+hermes_test(
+    name = "shell",
+    srcs = ["shell.rs"],
+    boards = ALL_BOARDS,
+    conf = "shell.conf",
+    session = "shell.session",
+    timeout_secs = 20,
+)
+
+# Every command there is, against the real thing.
+hermes_test(
+    name = "shell_commands",
+    srcs = ["shell_commands.rs"],
+    boards = ALL_BOARDS,
+    conf = "shell_commands.conf",
+    modules = [
+        "//tests/loader/modules:hello",
+        "//tests/loader/modules:calculator",
+    ],
+    session = "shell_commands.session",
+    timeout_secs = 30,
+)
+
+# Rebooting from the prompt. A firmware may say anything on its way back up.
+hermes_test(
+    name = "shell_reboot",
+    srcs = ["shell_reboot.rs"],
+    boards = ALL_BOARDS,
+    conf = "shell_reboot.conf",
+    expect_resets = 2,
+    session = "shell_reboot.session",
+    sim_seeds = 10,
+)
+
+# Partitions and NVS on them, on flash in RAM, on every board.
+hermes_test(
+    name = "flash_map",
+    srcs = ["flash_map.rs"],
+    boards = ALL_BOARDS,
+    conf = "flash.conf",
+    overlay = "sim_flash.overlay",
+)
+
+# The same on real flash commands.
+hermes_test(
+    name = "pflash_nvs",
+    srcs = ["pflash_nvs.rs"],
+    boards = _DISK_BOARDS_FLASH,
+    conf = "flash.conf",
+    disk = "pflash",
+    size = "medium",
+    timeout_secs = 240,
+)
+
+# Settings and their handlers: the same tests over both kinds of backend.
+hermes_test(
+    name = "settings",
+    srcs = ["settings.rs"],
+    boards = ALL_BOARDS,
+    conf = "settings.conf",
+    overlay = "sim_flash.overlay",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "settings_file",
+    srcs = ["settings.rs"],
+    boards = ALL_BOARDS,
+    conf = "settings_file.conf",
+    timeout_secs = 60,
+)
+
+# Across real resets, on what each board has. Each run is a few boots, and on the simulator that's
+# every seed, so fewer of them.
+hermes_test(
+    name = "settings_reset_retained",
+    srcs = ["settings_reset.rs"],
+    boards = ALL_BOARDS,
+    conf = "settings_retained.conf",
+    overlay = "sim_flash_retained.overlay",
+    expect_resets = 3,
+    sim_seeds = 10,
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "settings_reset_pflash",
+    srcs = ["settings_reset.rs"],
+    boards = _DISK_BOARDS_FLASH,
+    conf = "settings.conf",
+    disk = "pflash",
+    expect_resets = 3,
+    size = "medium",
+    timeout_secs = 120,
+)
+
+hermes_test(
+    name = "settings_reset_sd",
+    srcs = ["settings_reset.rs"],
+    boards = _DISK_BOARDS_SD,
+    conf = "settings_sd.conf",
+    disk = "sd",
+    disk_fsck = True,
+    disk_mkfs = "16",
+    disk_size = "64M",
+    expect_resets = 3,
+    timeout_secs = 60,
 )

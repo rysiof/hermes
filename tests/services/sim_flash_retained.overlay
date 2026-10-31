@@ -1,0 +1,21 @@
+/* Flash in retained RAM, so as to survive a warm reset on boards with no flash that QEMU can give. */
+/ {
+    sim_flash: sim-flash {
+        compatible = "hermes,sim-flash";
+        reg = <0x0 0x4000>;
+        erase-block-size = <0x1000>;
+        write-block-size = <4>;
+        retained;
+
+        partitions {
+            compatible = "fixed-partitions";
+            #address-cells = <1>;
+            #size-cells = <1>;
+
+            sim_storage_partition: partition@0 {
+                label = "sim_storage";
+                reg = <0x0 0x4000>;
+            };
+        };
+    };
+};

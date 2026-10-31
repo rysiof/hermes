@@ -8,6 +8,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use hermes_dt::labels::ioapic;
 use hermes_dt::labels::lapic as node;
 
+const ID: usize = 0x20;
 const EOI: usize = 0xb0;
 const SVR: usize = 0xf0;
 const ICR_LOW: usize = 0x300;
@@ -82,15 +83,22 @@ impl Controller for Lapic {
             asm!("out dx, al", in("dx") PIC2_DATA, in("al") 0xffu8, options(nomem, nostack));
         }
         write(SVR, read(SVR) | SVR_ENABLE | SPURIOUS_VECTOR);
+        #[cfg(CONFIG_INTC_IOAPIC)]
+        crate::intc::ioapic::init();
     }
 
-    /// The APIC has no per-vector mask for local sources, so lines are always on. Only
-    /// software raises the soft line, so that one can be masked at its source.
+    /// The APIC has no per-vector mask for local sources, so they're always on. Only software raises
+    /// the soft line, so that one can be masked at its source, and lines below it are the I/O APIC's
+    /// pins, which it can mask for itself. The timer's is the only one left.
     fn enable(line: u32, _priority: u8) {
         if line == SOFT_LINE {
             SOFT_MASKED.store(false, Ordering::Relaxed);
         } else if is_ioapic_line(line) {
             ioapic_route(line, false);
+        }
+        #[cfg(CONFIG_INTC_IOAPIC)]
+        if line < SOFT_LINE {
+            crate::intc::ioapic::unmask(line, line + FIRST_VECTOR as u32, read(ID) >> 24);
         }
     }
 
@@ -99,6 +107,10 @@ impl Controller for Lapic {
             SOFT_MASKED.store(true, Ordering::Relaxed);
         } else if is_ioapic_line(line) {
             ioapic_route(line, true);
+        }
+        #[cfg(CONFIG_INTC_IOAPIC)]
+        if line < SOFT_LINE {
+            crate::intc::ioapic::mask(line);
         }
     }
 

@@ -8,7 +8,6 @@ use crate::{Cpu, thread};
 use core::sync::atomic::{AtomicU32, Ordering};
 use hermes_abi::{Error, EventWait, IpcCall, IpcReceived, WAIT_FOREVER, sys};
 use hermes_arch_api::Arch;
-use hermes_drivers::serial::{CONSOLE, Uart};
 use hermes_kcore::sync::event::Wanted;
 
 fn current_domain(guard: &mut KernelGuard) -> DomainId {
@@ -63,11 +62,13 @@ const CONSOLE_CHUNK: usize = 256;
 fn console_write(addr: usize, len: usize) -> Result<usize, Error> {
     check_buffer(addr, len, false)?;
     for chunk in (0..len).step_by(CONSOLE_CHUNK) {
-        let _guard = KernelGuard::lock();
-        for offset in chunk..len.min(chunk + CONSOLE_CHUNK) {
+        let mut offsets = chunk..len.min(chunk + CONSOLE_CHUNK);
+        crate::console::write_raw(|| {
             // SAFETY: just checked as readable by the caller, so it's mapped.
-            CONSOLE.putc(unsafe { ((addr + offset) as *const u8).read_volatile() });
-        }
+            offsets
+                .next()
+                .map(|offset| unsafe { ((addr + offset) as *const u8).read_volatile() })
+        });
     }
     Ok(len)
 }

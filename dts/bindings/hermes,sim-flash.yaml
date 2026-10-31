@@ -1,0 +1,17 @@
+description: Flash in RAM, keeping to real flash's rules. reg gives its size, and the address means nothing.
+compatible: "hermes,sim-flash"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  erase-block-size:
+    type: int
+    required: true
+    description: Bytes in one erase block.
+  write-block-size:
+    type: int
+    required: true
+    description: Writes must be a multiple of this, at an offset that's one too.
+  retained:
+    type: boolean
+    description: Keep it in retained RAM, so that it survives a warm reset. CONFIG_RETAINED_RAM_SIZE has to have room.

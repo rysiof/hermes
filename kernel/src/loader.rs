@@ -390,6 +390,16 @@ pub fn info(id: ModuleId) -> Option<(ModuleKind, usize, usize)> {
     module(id).map(|m| (m.kind, m.memory.as_ptr() as usize, m.span))
 }
 
+/// Goes through what's loaded, in no special order, with each one's name, kind and memory.
+pub fn for_each(mut visit: impl FnMut(&str, ModuleKind, usize)) {
+    for index in 0..MAX_MODULES {
+        // On a copy, since this can take as long as `visit` likes.
+        if let Some(module) = module(ModuleId(index as u16)) {
+            visit(module.manifest.name().unwrap_or("?"), module.kind, module.span);
+        }
+    }
+}
+
 /// Finds a loaded module by name.
 pub fn find(name: &str) -> Option<ModuleId> {
     let mut guard = KernelGuard::lock();

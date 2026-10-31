@@ -222,10 +222,200 @@ class Bench:
             self.problems.append(f"the bench couldn't do {command!r}: {error}")
 
 
-def run_image(cmd, timeout, env=None, bench=None):
+class Terminal:
+    """What someone would see on a terminal given this stream, a line at a time: only as much of a
+    terminal as the shell's line editing needs. It's what session tests compare with, so that the
+    same text is expected however it came to be drawn."""
+
+    ESCAPE_RE = re.compile(rb"\x1b\[([0-9;]*)([A-Za-z~])")
+
+    def __init__(self):
+        self.lines = []
+        self.cells = []
+        self.column = 0
+        self.pending = b""
+
+    def partial(self):
+        """The line not yet ended by a newline, as it stands."""
+        return "".join(self.cells)
+
+    def _put(self, text):
+        if self.column > len(self.cells):
+            self.cells += [" "] * (self.column - len(self.cells))
+        if self.column == len(self.cells):
+            self.cells.append(text)
+        else:
+            self.cells[self.column] = text
+        self.column += 1
+
+    def _escape(self, parameter, command):
+        count = int(parameter or "1") if parameter.isdigit() or not parameter else 1
+        if command == "K":
+            if parameter in ("", "0"):
+                del self.cells[self.column :]
+            elif parameter == "2":
+                self.cells = []
+        elif command == "C":
+            self.column += count
+        elif command == "D":
+            self.column = max(0, self.column - count)
+        elif command in ("J", "H"):
+            self.cells = []
+            self.column = 0
+
+    def feed(self, data):
+        """Takes in more of the stream, in chunks of any size."""
+        data = self.pending + data
+        self.pending = b""
+        index = 0
+        while index < len(data):
+            byte = data[index]
+            if byte == 0x1b:
+                if m := self.ESCAPE_RE.match(data, index):
+                    self._escape(m[1].decode(), m[2].decode())
+                    index = m.end()
+                    continue
+                if len(data) - index < 16 and re.fullmatch(rb"\x1b(\[[0-9;]*)?", data[index:]):
+                    self.pending = data[index:]
+                    return
+                index += 1
+            elif byte == 0x0a:
+                self.lines.append(self.partial())
+                self.cells = []
+                self.column = 0
+                index += 1
+            elif byte == 0x0d:
+                self.column = 0
+                index += 1
+            elif byte == 0x08:
+                self.column = max(0, self.column - 1)
+                index += 1
+            elif byte < 0x20:
+                index += 1
+            else:
+                self._put(chr(byte))
+                index += 1
+
+
+def parse_session(text):
+    """A session's steps: what to send, and what must then appear, line by line.
+
+        # A comment.
+        > text      Sends this and a carriage return.
+        >| text     Sends this alone. `\\r \\n \\t \\e \\xNN \\\\` work in both.
+        < text      The next line of output is exactly this.
+        <~ regex    The next line of output matches this, all of it.
+        <* text     Ignores lines until one is this.
+        <*~ regex   Ignores lines until one matches this, all of it. Good where a board's own
+                    devices add to what's listed.
+        <_ text     Waits for the line still being written to be exactly this. Good for a prompt.
+    """
+    steps = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        kind, separator, rest = line.partition(" ")
+        if kind not in (">", ">|", "<", "<~", "<*", "<*~", "<_"):
+            raise ValueError(f"session line {number}: can't make sense of {line!r}")
+        if kind == ">":
+            steps.append(("send", _unescape(rest) + b"\r"))
+        elif kind == ">|":
+            steps.append(("send", _unescape(rest)))
+        elif kind == "<~":
+            steps.append(("regex", re.compile(rest)))
+        elif kind == "<*":
+            steps.append(("seek", rest))
+        elif kind == "<*~":
+            steps.append(("seek_regex", re.compile(rest)))
+        elif kind == "<_":
+            steps.append(("partial", rest))
+        else:
+            steps.append(("line", rest))
+    return steps
+
+
+def _unescape(text):
+    named = {b"r": b"\r", b"n": b"\n", b"t": b"\t", b"e": b"\x1b", b"\\": b"\\"}
+
+    def replace(m):
+        return bytes([int(m[2], 16)]) if m[2] else named[m[1]]
+
+    return re.sub(rb"\\(?:([rnte\\])|x([0-9a-fA-F]{2}))", replace, text.encode())
+
+
+class Session:
+    """Plays a session against a stream of output. Once it's sent anything, every line from then on
+    has to be accounted for, apart from the harness's own. Before that, there's no telling how much
+    noise there'll be from booting, so it only looks for what it's told to."""
+
+    def __init__(self, steps, write):
+        self.steps = list(steps)
+        self.write = write
+        self.terminal = Terminal()
+        self.at_line = 0
+        self.at_step = 0
+        self.strict = False
+        self.problem = None
+
+    def _describe(self, step):
+        kind, value = step
+        return f"{kind} {value.pattern if kind in ('regex', 'seek_regex') else value!r}"
+
+    def finished(self):
+        return self.at_step == len(self.steps)
+
+    def _line_matches(self, kind, value, line):
+        if kind in ("regex", "seek_regex"):
+            return value.fullmatch(line) is not None
+        return value == line
+
+    def _advance(self):
+        while not self.problem and not self.finished():
+            kind, value = self.steps[self.at_step]
+            if kind == "send":
+                if not self.strict:
+                    # What's out by now can't be a reply to anything.
+                    self.at_line = len(self.terminal.lines)
+                self.write(value)
+                self.strict = True
+                self.at_step += 1
+            elif kind == "partial":
+                if self.terminal.partial() != value:
+                    return
+                self.at_step += 1
+            elif self.at_line == len(self.terminal.lines):
+                return
+            else:
+                line = self.terminal.lines[self.at_line]
+                self.at_line += 1
+                if line.startswith("HERMES-"):
+                    continue
+                if self._line_matches(kind, value, line):
+                    self.at_step += 1
+                elif self.strict and kind not in ("seek", "seek_regex"):
+                    self.problem = f"session expected {self._describe(self.steps[self.at_step])}, got {line!r}"
+
+    def feed(self, data):
+        """Takes in more output. Returns the problem with it if there is one."""
+        self.terminal.feed(data)
+        self._advance()
+        return self.problem
+
+    def verdict(self):
+        if self.problem:
+            return [self.problem]
+        if not self.finished():
+            lines = self.terminal.lines[-5:] + [self.terminal.partial()]
+            return [f"session never got to {self._describe(self.steps[self.at_step])}; last seen {lines!r}"]
+        return []
+
+
+def run_image(cmd, timeout, env=None, session_steps=None, echo=True, bench=None):
+    """Runs an image to its end. With a session, returns that too, for what it made of the output.
+    Without one, the image's input is empty, as ever."""
     process = subprocess.Popen(
         cmd,
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.PIPE if session_steps is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         env=env,
@@ -234,15 +424,38 @@ def run_image(cmd, timeout, env=None, bench=None):
     chunks = []
     if bench:
         bench.started()
+    session = None
+    if session_steps is not None:
+
+        def write(data):
+            try:
+                process.stdin.write(data)
+                process.stdin.flush()
+            except OSError:
+                pass  # It's gone, which the verdict will say.
+
+        session = Session(session_steps, write)
 
     def pump():
-        for raw in process.stdout:
-            line = raw.decode("utf-8", "replace")
-            chunks.append(line)
-            sys.stdout.write(line)
-            sys.stdout.flush()
+        # All of the session happens on this thread, starting with anything it can send straight away.
+        if session:
+            session.feed(b"")
+        fd = process.stdout.fileno()
+        partial_line = b""
+        while raw := os.read(fd, 65536):
+            chunks.append(raw)
+            if echo:
+                sys.stdout.write(raw.decode("utf-8", "replace"))
+                sys.stdout.flush()
             if bench:
-                bench.handle(line)
+                # It's asked by whole lines, which reads needn't line up with.
+                partial_line += raw
+                *lines, partial_line = partial_line.split(b"\n")
+                for line in lines:
+                    bench.handle(line.decode("utf-8", "replace") + "\n")
+            if session and session.feed(raw):
+                # No point in waiting for the rest.
+                process.kill()
 
     reader = threading.Thread(target=pump, daemon=True)
     reader.start()
@@ -254,25 +467,38 @@ def run_image(cmd, timeout, env=None, bench=None):
         process.kill()
         process.wait()
     reader.join(timeout=5)
-    return process.returncode, "".join(chunks), timed_out
+    if process.stdin:
+        try:
+            process.stdin.close()
+        except OSError:
+            pass
+    output = b"".join(chunks).decode("utf-8", "replace")
+    if session:
+        return process.returncode, output, timed_out, session
+    return process.returncode, output, timed_out
 
 
-def sweep_seeds(cmd, args):
+def sweep_seeds(cmd, args, session_steps=None):
     """Reruns a simulator image under each seed, stopping at the first failure."""
     success = SUCCESS_STATUS[args.exit_kind]
     for seed in range(1, args.sim_seeds + 1):
         env = {**os.environ, "HERMES_SIM_SEED": str(seed)}
-        process = subprocess.run(
-            cmd,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=args.timeout,
-            check=False,
-        )
-        output = process.stdout.decode("utf-8", "replace")
-        problems = verdict(parse(output), process.returncode, success, False) + check_logs(args, output)
+        if session_steps is None:
+            process = subprocess.run(
+                cmd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=args.timeout,
+                check=False,
+            )
+            status, output = process.returncode, process.stdout.decode("utf-8", "replace")
+            problems = verdict(parse(output), status, success, False)
+        else:
+            status, output, timed_out, session = run_image(cmd, args.timeout, env, session_steps, echo=False)
+            problems = session.verdict() or verdict(parse(output), status, success, timed_out)
+        problems += check_logs(args, output)
         if problems:
             print(output)
             print(f"Replay with: HERMES_SIM_SEED={seed} {args.image}", file=sys.stderr)
@@ -406,6 +632,7 @@ def main():
         action="store_true",
         help="Do what the image asks with HERMES-BENCH lines, through QEMU's qtest and monitor.",
     )
+    parser.add_argument("--session", help="A file saying what to feed the image's input, and what must come back.")
     parser.add_argument("--disk-arg", action="append", default=[], help="QEMU's arguments for the disk.")
     parser.add_argument("--disk-size")
     parser.add_argument("--disk-mkfs", help="Format the disk with mkfs.fat first, with this FAT size.")
@@ -447,12 +674,21 @@ def main():
         ]
     else:
         cmd = [args.image]
+    session_steps = None
+    if args.session:
+        with open(args.session, encoding="utf-8") as f:
+            session_steps = parse_session(f.read())
     started = time.monotonic()
-    status, output, timed_out = run_image(cmd, args.timeout, bench=bench)
+    session = None
+    if session_steps is None:
+        status, output, timed_out = run_image(cmd, args.timeout, bench=bench)
+    else:
+        status, output, timed_out, session = run_image(cmd, args.timeout, None, session_steps, bench=bench)
     elapsed = time.monotonic() - started
 
     result = parse(output)
-    problems = verdict(result, status, SUCCESS_STATUS[args.exit_kind], timed_out)
+    # What went wrong in a session says more than what that then did to the rest.
+    problems = (session.verdict() if session else []) or verdict(result, status, SUCCESS_STATUS[args.exit_kind], timed_out)
     if bench:
         problems += bench.problems
     log_problems = check_logs(args, output)
@@ -461,7 +697,7 @@ def main():
         problems = check_resets(args.expect_cpu_resets, reset_log)
 
     if not problems and not log_problems and args.sim_seeds:
-        problems = sweep_seeds(cmd, args)
+        problems = sweep_seeds(cmd, args, session_steps)
 
     if not problems and disk:
         problems = check_disk(disk, args)

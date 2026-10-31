@@ -138,6 +138,63 @@ def _power_module(nodes):
     ]
 
 
+PARTITIONS_COMPAT = "fixed-partitions"
+
+
+def _partitions(nodes):
+    """Every enabled partition, as (device node, partition node), having checked that they make sense:
+    a mistake here would have two things sharing flash, or an erase taking out more than it should."""
+    by_path = {n["path"]: n for n in nodes}
+    found = []
+    for table in nodes:
+        if table["matching_compat"] != PARTITIONS_COMPAT or not table["okay"]:
+            continue
+        device = by_path[table["path"].rsplit("/", 1)[0] or "/"]
+        if not device["regs"] or device["regs"][0]["size"] is None:
+            raise ValueError(f"{table['path']}: the flash it's in has no size")
+        parts = [n for n in nodes if n["path"].rsplit("/", 1)[0] == table["path"] and n["okay"]]
+        erase = device["props"].get("erase-block-size", {}).get("value", 1)
+        spans = []
+        for part in parts:
+            if len(part["regs"]) != 1 or part["regs"][0]["size"] is None:
+                raise ValueError(f"{part['path']}: a partition needs one offset and one size")
+            start, size = part["regs"][0]["addr"], part["regs"][0]["size"]
+            if start % erase or size % erase or size == 0:
+                raise ValueError(f"{part['path']}: not whole erase blocks of {erase:#x}")
+            if start + size > device["regs"][0]["size"]:
+                raise ValueError(f"{part['path']}: goes past the end of the flash")
+            spans.append((start, start + size, part["path"]))
+        for (_, end, path), (start, _, other) in zip(sorted(spans), sorted(spans)[1:]):
+            if start < end:
+                raise ValueError(f"{other}: overlaps {path}")
+        found += [(device, part) for part in parts]
+    names = [part["props"]["label"]["value"] for _, part in found if "label" in part["props"]]
+    if len(set(names)) != len(names):
+        raise ValueError(f"a partition's name is used twice: {sorted(names)}")
+    return found
+
+
+def _flash_map_module(nodes):
+    rows = []
+    for device, part in _partitions(nodes):
+        if not part["labels"]:
+            raise ValueError(f"{part['path']}: a partition needs a node label to be found by")
+        label = part["props"].get("label", {}).get("value", part["labels"][0])
+        read_only = "true" if part["props"].get("read-only", {}).get("value") else "false"
+        rows.append(
+            f'("{part["labels"][0]}", "{label}", "{device["matching_compat"]}", '
+            f'{part["regs"][0]["addr"]:#x}, {part["regs"][0]["size"]:#x}, {read_only})'
+        )
+    return [
+        "/// Partitions of flash, from `fixed-partitions`.",
+        "pub mod flash_map {",
+        "    /// Each one's node label, name, flash's compatible, offset, size and whether it's read-only.",
+        f"    pub const PARTITIONS: [(&str, &str, &str, usize, usize, bool); {len(rows)}] = [{', '.join(rows)}];",
+        "}",
+        "",
+    ]
+
+
 def generate_rust(edt):
     _validate_power_domains(edt["nodes"])
     by_path = {n["path"]: n for n in edt["nodes"]}
@@ -159,6 +216,7 @@ def generate_rust(edt):
         lines.append(f"    pub use super::nodes::{node_ident(path)} as {_chosen_ident(name)};")
     lines += ["}", ""]
     lines += _power_module(edt["nodes"])
+    lines += _flash_map_module(edt["nodes"])
 
     for name, path in sorted(edt["chosen"].items()):
         compat = by_path[path]["matching_compat"]

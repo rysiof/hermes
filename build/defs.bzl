@@ -103,13 +103,14 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" \\
                     ("sim-seeds", str(ctx.attr.sim_seeds) if ctx.attr.sim_seeds else ""),
                     ("log-expect", ctx.file.log_expect.short_path if ctx.file.log_expect else ""),
                     ("telemetry-expect", ctx.file.telemetry_expect.short_path if ctx.file.telemetry_expect else ""),
+                    ("session", ctx.file.session.short_path if ctx.file.session else ""),
                     ("expect-cpu-resets", str(CPU_RESETS_AT_START + ctx.attr.expect_resets * board.get("cpu_resets_per_reset", CPU_RESETS_PER_RESET)) if ctx.attr.expect_resets else ""),
                 )
                 if value
             ] + (["--bench"] if ctx.attr.bench else [])),
         ),
     )
-    expected = [f for f in (ctx.file.log_expect, ctx.file.telemetry_expect) if f]
+    expected = [f for f in (ctx.file.log_expect, ctx.file.telemetry_expect, ctx.file.session) if f]
     runfiles = ctx.runfiles(files = [image] + expected).merge(runner.default_runfiles)
     return [DefaultInfo(executable = script, runfiles = runfiles)]
 
@@ -126,6 +127,7 @@ _hermes_qemu_test = rule(
         "expect_output": attr.string(),
         "log_expect": attr.label(allow_single_file = True),
         "telemetry_expect": attr.label(allow_single_file = True),
+        "session": attr.label(allow_single_file = True),
         "sim_seeds": attr.int(),
         "expect_resets": attr.int(),
         "power_off": attr.bool(),
@@ -244,7 +246,7 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = []):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
@@ -276,6 +278,10 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
 
     `bench` lets the image ask for what it can't do by itself, such as moving a line outside the
     machine, with `hermes::test::bench`. See `Bench` in `tools/qemu_runner`.
+
+    `session` is a file of lines to feed the image's input, by its real serial port, and the replies
+    to check as they'd appear on a terminal: see `parse_session` in `tools/qemu_runner`. Without
+    it, the image's input is empty. The run still has to end by itself, with the usual lines.
     """
     _binary(name + "_bin", srcs, deps, modules, compile_data)
     labels = _config_inputs(name, conf, overlay)
@@ -293,6 +299,7 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             expect_output = expect_output,
             log_expect = log_expect,
             telemetry_expect = telemetry_expect,
+            session = session,
             sim_seeds = sim_seeds if "qemu" not in BOARDS[board] else 0,
             expect_resets = expect_resets if "qemu" in BOARDS[board] else 0,
             power_off = power_off,

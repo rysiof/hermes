@@ -152,5 +152,91 @@ class ResetWitnessTest(unittest.TestCase):
         self.assertTrue(runner.check_resets(3, "/nonexistent/log"))
 
 
+class TerminalTest(unittest.TestCase):
+    def rendered(self, *chunks):
+        terminal = runner.Terminal()
+        for chunk in chunks:
+            terminal.feed(chunk)
+        return terminal.lines, terminal.partial()
+
+    def test_plain_lines_and_a_partial_one(self):
+        self.assertEqual(self.rendered(b"one\r\ntwo\nthr"), (["one", "two"], "thr"))
+
+    def test_rubbing_out_and_inserting_as_a_line_editor_does(self):
+        self.assertEqual(self.rendered(b"ab\b \bc"), ([], "ac"))
+        self.assertEqual(self.rendered(b"abd\x1b[1Dc\x1b[K"), ([], "abc"))
+        self.assertEqual(self.rendered(b"prompt> half\r\x1b[Kother\nprompt> half"), (["other"], "prompt> half"))
+
+    def test_escapes_split_across_chunks(self):
+        self.assertEqual(self.rendered(b"abc\x1b", b"[", b"2", b"D", b"X"), ([], "aXc"))
+
+    def test_clearing_the_screen(self):
+        self.assertEqual(self.rendered(b"junk\x1b[2J\x1b[Hok"), ([], "ok"))
+
+    def test_a_column_past_the_end_fills_with_spaces(self):
+        self.assertEqual(self.rendered(b"a\x1b[2Cb"), ([], "a  b"))
+
+
+class SessionTest(unittest.TestCase):
+    def play(self, script, *outputs):
+        sent = []
+        session = runner.Session(runner.parse_session(script), sent.append)
+        session.feed(b"")
+        for output in outputs:
+            session.feed(output)
+        return session, sent
+
+    def test_sends_only_once_what_came_before_has_appeared(self):
+        session, sent = self.play("< ready\n> go\n< done\n")
+        self.assertEqual(sent, [])
+        session.feed(b"boot noise\nready\n")
+        self.assertEqual(sent, [b"go\r"])
+        self.assertFalse(session.finished())
+        session.feed(b"done\n")
+        self.assertEqual(session.verdict(), [])
+
+    def test_an_unexpected_line_fails_once_it_has_sent_anything(self):
+        session, _ = self.play("> go\n< done\n", b"wrong\n")
+        self.assertIn("got 'wrong'", session.verdict()[0])
+
+    def test_noise_from_booting_doesnt_count_as_a_reply(self):
+        session, sent = self.play("<_ prompt> \n> go\n< done\n", b"firmware says hello\nprompt> ")
+        self.assertEqual(sent, [b"go\r"])
+        session.feed(b"\r\x1b[Kdone\n")
+        self.assertEqual(session.verdict(), [])
+
+    def test_the_harness_lines_are_nobodys_business(self):
+        session, _ = self.play("> go\n< done\n", b"HERMES-CASE name=a result=PASS\ndone\n")
+        self.assertEqual(session.verdict(), [])
+
+    def test_regex_has_to_match_the_whole_line(self):
+        session, _ = self.play("> go\n<~ a\\d\n", b"a1b\n")
+        self.assertTrue(session.verdict())
+        session, _ = self.play("> go\n<~ a\\d\n", b"a1\n")
+        self.assertEqual(session.verdict(), [])
+
+    def test_seek_skips_lines(self):
+        session, _ = self.play("> go\n<* found\n< next\n", b"x\ny\nfound\nnext\n")
+        self.assertEqual(session.verdict(), [])
+
+    def test_partial_waits_for_the_line_being_written(self):
+        session, sent = self.play("<_ prompt> \n> go\n", b"prom")
+        self.assertEqual(sent, [])
+        session.feed(b"pt> ")
+        self.assertEqual(sent, [b"go\r"])
+
+    def test_escapes_in_what_is_sent(self):
+        _, sent = self.play(">| a\\tb\\e[A\\x03\\\\\n")
+        self.assertEqual(sent, [b"a\tb\x1b[A\x03\\"])
+
+    def test_a_session_not_finished_is_a_problem(self):
+        session, _ = self.play("> go\n< done\n")
+        self.assertIn("never got to", session.verdict()[0])
+
+    def test_nonsense_in_a_session_is_refused(self):
+        with self.assertRaises(ValueError):
+            runner.parse_session("what\n")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,7 @@ load("//build:defs.bzl", "hermes_module")
 
 package(default_visibility = [
     "//tests/loader:__pkg__",
+    "//tests/services:__pkg__",
     "//tests/storage:__pkg__",
 ])
 
