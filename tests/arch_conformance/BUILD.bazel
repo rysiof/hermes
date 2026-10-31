@@ -1,5 +1,5 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_QEMU_BOARDS", "PORT_BOARDS")
+load("//build:registry.bzl", "ALL_QEMU_BOARDS", "ARM32_M_BOARDS", "PORT_BOARDS")
 
 # The definition of a working port. A new architecture is done when this passes.
 hermes_test(
@@ -18,4 +18,11 @@ hermes_test(
     boards = ["qemu_cortex_m33", "qemu_cortex_m55"],
     expect_problem = "failed: breaks_the_rule",
     expect_output = "fatal CPU exception: cause 0x6",
+)
+
+# What's in the NVIC's priority registers, by the effect it has.
+hermes_test(
+    name = "irq_priority",
+    srcs = ["irq_priority.rs"],
+    boards = ["qemu_cortex_m3"] + ARM32_M_BOARDS,
 )

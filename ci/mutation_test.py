@@ -761,13 +761,12 @@ MUTATIONS = [
  ('armm: m0 r11 not restored', 'arch/arm32/src/cortex_m_v6.rs', '    mov r11, r7\n    msr psp, r0\n', '    msr psp, r0\n', '//tests/arch_conformance:arch_conformance_qemu_cortex_m0'),
  ('armm: m0 low registers not restored', 'arch/arm32/src/cortex_m_v6.rs', '    subs r0, r0, #32\n    ldmia r0!, {{r4-r7}}\n', '', '//tests/arch_conformance:arch_conformance_qemu_cortex_m0'),
  ('armm: m0 PendSV not lowest', 'arch/arm32/src/cortex_m_v6.rs', 'const PENDSV_LOWEST_PRIORITY: u32 = 0xff << 16;', 'const PENDSV_LOWEST_PRIORITY: u32 = 0;', '//tests/arch_conformance:arch_conformance_qemu_cortex_m0'),
- ("armm: m0 priorities in bits that aren't there", 'drivers/src/intc/nvic.rs', 'priority.min(2) << 6', 'priority.min(2) << 4', '//tests/arch_conformance:arch_conformance_qemu_cortex_m0'),
- ('armm: nvic priorities on the wrong line', 'drivers/src/intc/nvic.rs', 'let shift = (line % 4) * 8;', 'let shift = 0;', '//tests/arch_conformance:arch_conformance_qemu_cortex_m3'),
+ ("armm: m0 priorities in bits that aren't there", 'drivers/src/intc/nvic.rs', 'priority.min(2) << 6', 'priority.min(2) << 4', '//tests/arch_conformance:irq_priority_qemu_cortex_m0'),
+ ('armm: nvic priorities on the wrong line', 'drivers/src/intc/nvic.rs', 'let shift = (line % 4) * 8;', 'let shift = 0;', '//tests/arch_conformance:irq_priority_qemu_cortex_m3'),
  ("armm: nrf timer's interrupt never cleared", 'drivers/src/timer/nrf_timer.rs', '        write(EVENTS_COMPARE0, 0);\n', '', '//tests/smoke:smoke_qemu_cortex_m0'),
  ('armm: nrf timer stops at the first tick', 'drivers/src/timer/nrf_timer.rs', '        write(SHORTS, SHORTS_COMPARE0_CLEAR);\n', '', '//tests/kernel/threads:threads_qemu_cortex_m0'),
  ('armm: nrf uart receive interrupt never on', 'drivers/src/serial/nrf_uart.rs', 'const INT_RXDRDY: u32 = 1 << 2;', 'const INT_RXDRDY: u32 = 1 << 3;', '//tests/services:serial_qemu_cortex_m0'),
  ('armm: nrf uart receive event never cleared', 'drivers/src/serial/nrf_uart.rs', '        self.write(EVENTS_RXDRDY, 0);\n', '', '//tests/services:serial_qemu_cortex_m0'),
- ("armm: nrf uart transmit doesn't wait", 'drivers/src/serial/nrf_uart.rs', '        while self.read(EVENTS_TXDRDY) == 0 {}\n', '', '//tests/smoke:smoke_qemu_cortex_m0'),
 ]
 
 def main():

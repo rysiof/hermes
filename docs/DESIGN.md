@@ -1793,6 +1793,74 @@ Hardware testing is optional, at L3 (§10). Because all board facts live in the 
 physical board differs from a QEMU board only in its runner (flash and serial capture instead of
 QEMU). The test format stays identical.
 
+### 7.19 The M profile of 32-bit Arm
+
+| Board | Rust target | QEMU machine | Memory protection | Timer | RAM |
+|---|---|---|---|---|---|
+| `qemu_cortex_m0` | `thumbv6m-none-eabi` | `microbit` | none | nRF51 TIMER0 | 16 KiB |
+| `qemu_cortex_m3` | `thumbv7m-none-eabi` | `mps2-an385` | PMSAv7, 8 regions | SysTick, 25 MHz | 4 MiB |
+| `qemu_cortex_m4` | `thumbv7em-none-eabi` | `mps2-an386` | PMSAv7, 8 regions | SysTick, 25 MHz | 4 MiB |
+| `qemu_cortex_m4f` | `thumbv7em-none-eabihf` | `mps2-an386` | PMSAv7, 8 regions | SysTick, 25 MHz | 4 MiB |
+| `qemu_cortex_m7` | `thumbv7em-none-eabi` | `mps2-an500` | PMSAv7, 16 regions | SysTick, 25 MHz | 4 MiB |
+| `qemu_cortex_m33` | `thumbv8m.main-none-eabi` | `mps2-an505` | PMSAv8, 8 regions | SysTick, 20 MHz | 4 MiB |
+| `qemu_cortex_m55` | `thumbv8m.main-none-eabi` | `mps3-an547` | PMSAv8, 16 regions | SysTick, 32 MHz | 4 MiB |
+
+All of these are one port, `arch/arm32`, with the exception of Armv6-M, which has too little in
+common with the others to share its assembly, and is in a file of its own. `arch/Kconfig` has a symbol
+for each core and architecture, and the platform says which target that is, which is how the port's
+own crate knows: it builds before any Kconfig is resolved. Boards are in `_ARM32_M_BOARDS`.
+
+**Armv8-M stays in Secure state**, where it resets, with the SAU off and nothing Non-secure anywhere.
+Everything is used at its Secure alias, the address with bit 28 set: the image at `0x10000000`, RAM at
+`0x38000000` on the AN505 and `0x31000000` on the AN547, peripherals at `0x5...`. The MPCs and PPCs in
+front of them reset to Secure only, so need no setting up, and every banked register the kernel
+touches is the Secure one. The interrupts start at 32 on the AN505 and 33 on the AN547, and the vector
+table has 128 lines, so 1 KiB alignment; `CONFIG_NUM_IRQS` has to be past the machine's last line, as
+SysTick takes the kernel's last number, which is 129 on the AN547. The image has to fit in the 512 KiB ITCM on the AN547, where the CPU starts.
+
+**The Armv8-M MPU** (`drivers/src/memprot/armv8m_mpu.rs`) takes one register per region, of any size to
+32 bytes, so nothing is rounded up, unlike PMSAv7. Overlapping regions are a fault there, rather than
+the higher one winning, which `RegionSet::add` already rules out for a domain.
+
+**Stack limits.** On Armv8-M, `Arch::set_stack_limit` sets PSPLIM to a thread's stack, just above its
+canary, on each switch, and running off it is a UsageFault there and then, rather than whatever it
+goes on to break. User threads have none, as the MPU stops them on the user stack, and the same
+register would have to serve the kernel stack too. MSPLIM is set to the boot stack, then the interrupt
+stack. The switch frame itself is written by software, which the limit doesn't check, and is what the
+canary is still for.
+
+**Floating point**, on `qemu_cortex_m4f`, is the first thing here that's in the ABI, so a build
+either has it or doesn't: FP is on from the first instruction of `_start`. A thread has an FP context
+from its first FP instruction, for the rest of its life, which the hardware tracks in CONTROL.FPCA, and
+which shows up to a handler as EXC_RETURN bit 4 being clear. The hardware's exception frame then
+includes room for s0-s15 and FPSCR. They aren't written until something else uses the FPU: lazy
+stacking. PendSV stores EXC_RETURN in the switch frame, and only if that says there's a context, saves
+s16-s31, which is an FP instruction, so also gets the lazy half written. The reverse on the way in.
+A thread without a context costs one word. And a thread that has none, following one that had, gets
+all of the registers cleared, or it could read the other's by starting on floating point.
+
+User mode changes this in two ways. A system call runs on the kernel stack in a thread that has to
+stay a thread with an FP context, or a switch while it's there wouldn't save s16-s31 for it. So
+`__svc_entry` makes up a frame there of the same kind as user mode's, holding zeroes, and the way back
+drops any lazy state of the kernel's, and puts back EXC_RETURN from user mode's frame. The other is that
+user mode never gets lazy stacking. FPCCR.LSPEN is off while a thread is in user mode: the
+address it would write to later is user mode's own stack pointer at the time of the exception,
+whose fault would come in whichever handler first used FP, with no way of pinning it on the thread,
+and so would be fatal. Done at the moment of the exception, it's the usual fault of a user stack that
+doesn't work. `tests/fpu` has all of this; the short stack cases are what fail without it.
+
+**Armv6-M** has no BASEPRI, CBZ, IT, STMDB or MPU here, which only matters to the assembly, and no
+configurable faults. Priority has 2 bits and the NVIC and SHPR are word access only (which works on
+every other version as well, so `nvic.rs` is shared). There's no VTOR: the table has to be at 0, where the
+linker script puts it. There's no user mode: `CONFIG_NO_MEMPROT` leaves out memory protection and
+`CONFIG_USERSPACE` with it. `core` has no read-modify-write atomics on this target, so
+`hermes_arch_api::atomic` provides them, by masking interrupts, as traits to import where they're used
+(`#[cfg(not(target_has_atomic = "ptr"))] use hermes_arch_api::atomic::*;`). `tests/kernel/atomics` tests
+that for real, by having QEMU put each instruction in a block of its own, as it only looks for interrupts
+between them: it fails without the masking, and passes on any host speed. Real nRF51s have no SysTick,
+though QEMU's M0 does, so the timer is TIMER0, in `drivers/src/timer/nrf_timer.rs`. Kconfig's defaults
+fit 16 KiB of RAM when `ARMV6_M`: stacks, 12 threads and 33 lines.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator

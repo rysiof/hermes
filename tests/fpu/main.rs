@@ -251,10 +251,17 @@ fn fresh_thread() {
 }
 hermes::thread!(FRESH, stack = 4096, priority = 9, fresh_thread);
 
+// All done in the thread, which outranks main, so that only interrupts of this thread are counted:
+// main does have an FP context.
 fn no_fp_at_all() {
+    irq::set_test_hook(Some(interrupt_notes_lazy_state));
+    STATE_LEFT_LAZY.store(0, SeqCst);
     run_for_interrupts(20, || {
         assert!(Cpu::probe_regs_survive_preemption(0x60000, 1_000));
     });
+    let left_lazy = STATE_LEFT_LAZY.load(SeqCst);
+    irq::set_test_hook(None);
+    assert_eq!(left_lazy, 0);
 }
 hermes::thread!(NO_FP, stack = 4096, priority = 8, no_fp_at_all);
 
@@ -466,12 +473,9 @@ hermes::ktest! {
     }
 
     fn a_thread_with_no_fp_context_has_nothing_stacked() {
-        irq::set_test_hook(Some(interrupt_notes_lazy_state));
-        STATE_LEFT_LAZY.store(0, SeqCst);
         NO_FP.start();
         NO_FP.join();
-        irq::set_test_hook(None);
-        assert_eq!(STATE_LEFT_LAZY.load(SeqCst), 0);
+        assert_eq!(NO_FP.end(), Some(ThreadEnd::Exited(0)));
     }
 
     fn user_mode_keeps_its_registers_across_system_calls() {
