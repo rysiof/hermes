@@ -1,0 +1,61 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* Cortex-M4 on QEMU mps2-an386, as soft float: the FPU stays off. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,flash = &flash0;
+        hermes,sram = &ram0;
+        hermes,memprot = &mpu;
+        hermes,console = &uart0;
+        hermes,intc = &nvic;
+        hermes,timer = &systick;
+    };
+
+    flash0: memory@0 {
+        compatible = "mmio-sram";
+        reg = <0x0 0x400000>;
+    };
+
+    ram0: memory@20000000 {
+        compatible = "mmio-sram";
+        reg = <0x20000000 0x400000>;
+    };
+
+    mpu: memprot {
+        compatible = "arm,armv7m-mpu";
+        regions = <8>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        uart0: serial@40004000 {
+            compatible = "arm,cmsdk-uart";
+            reg = <0x40004000 0x1000>;
+            interrupt-parent = <&nvic>;
+            /* Receive, then transmit: UART 0's lines on the AN386. */
+            interrupts = <0 HERMES_IRQ_PRIO_DEFAULT>, <1 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        nvic: interrupt-controller@e000e100 {
+            compatible = "arm,armv7m-nvic";
+            reg = <0xe000e100 0xc00>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+        };
+
+        systick: timer@e000e010 {
+            compatible = "arm,armv7m-systick";
+            reg = <0xe000e010 0x10>;
+            clock-frequency = <25000000>;
+        };
+    };
+};

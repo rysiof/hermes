@@ -54,7 +54,11 @@ rust.repository_set(
 ) for triple, cpu in [
     ("riscv32imac-unknown-none-elf", "riscv32"),
     ("aarch64-unknown-none-softfloat", "aarch64"),
+    ("thumbv6m-none-eabi", "armv6-m"),
     ("thumbv7m-none-eabi", "armv7-m"),
+    ("thumbv7em-none-eabi", "armv7e-m"),
+    ("thumbv7em-none-eabihf", "armv7e-mf"),
+    ("thumbv8m.main-none-eabi", "armv8-m"),
     ("x86_64-unknown-none", "x86_64"),
 ]]
 use_repo(rust, "rust_toolchains")

@@ -1,0 +1,63 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* Cortex-M33 on QEMU mps2-an505, staying in Secure state, with no TrustZone partitioning.
+ * Everything is at its Secure alias, which is the address with bit 28 set. The CPU starts at 0x10000000.
+ * The SSRAMs are behind MPCs, and the UART behind a PPC, all of which reset to Secure only. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,flash = &flash0;
+        hermes,sram = &ram0;
+        hermes,memprot = &mpu;
+        hermes,console = &uart0;
+        hermes,intc = &nvic;
+        hermes,timer = &systick;
+    };
+
+    flash0: memory@10000000 {
+        compatible = "mmio-sram";
+        reg = <0x10000000 0x400000>;
+    };
+
+    ram0: memory@38000000 {
+        compatible = "mmio-sram";
+        reg = <0x38000000 0x400000>;
+    };
+
+    mpu: memprot {
+        compatible = "arm,armv8m-mpu";
+        regions = <8>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        uart0: serial@50200000 {
+            compatible = "arm,cmsdk-uart";
+            reg = <0x50200000 0x1000>;
+            interrupt-parent = <&nvic>;
+            /* Receive, then transmit: UART 0's lines, numbered from the first expansion line, 32, as the SSE-200's own are below that. */
+            interrupts = <32 HERMES_IRQ_PRIO_DEFAULT>, <33 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        nvic: interrupt-controller@e000e100 {
+            compatible = "arm,armv7m-nvic";
+            reg = <0xe000e100 0xc00>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+        };
+
+        systick: timer@e000e010 {
+            compatible = "arm,armv7m-systick";
+            reg = <0xe000e010 0x10>;
+            clock-frequency = <20000000>;
+        };
+    };
+};

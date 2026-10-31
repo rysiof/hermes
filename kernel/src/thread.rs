@@ -573,6 +573,7 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
     crate::tracing::on_switch(k.current, next);
     k.current = Some(next);
     k.sched.on_switch(next);
+    Cpu::set_stack_limit(stack_limit(&k.slots[next.index()]));
     #[cfg(CONFIG_USERSPACE)]
     if let Some(user) = k.slots[next.index()].user {
         Cpu::set_kernel_stack(k.slots[next.index()].kernel_sp);
@@ -581,6 +582,19 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
     // SAFETY: the port passes a valid out-pointer.
     unsafe { *out = [context_of(from), context_of(next.index())] };
     true
+}
+
+/// The lowest address a thread's stack can use, which leaves the canary alone. A user thread has
+/// two stacks, so no one limit, and the memory protection hardware looks after the one it can reach.
+fn stack_limit(slot: &Slot) -> usize {
+    #[cfg(CONFIG_USERSPACE)]
+    if slot.user.is_some() {
+        return 0;
+    }
+    if slot.stack_bottom == 0 {
+        return 0;
+    }
+    slot.stack_bottom + size_of::<usize>()
 }
 
 #[cfg(CONFIG_STACK_SENTINEL)]

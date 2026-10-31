@@ -7,6 +7,9 @@ rust_library(
     edition = "2024",
     rustc_flags = select({
         "//build/platforms:is_cortex_m": ["--cfg=arm32_cortex_m"],
+    }) + select({
+        "//build/platforms:is_armv8_m": ["--cfg=arm32_v8m"],
+        "//conditions:default": [],
     }),
     target_compatible_with = select({
         "//build/platforms:is_arm32": [],

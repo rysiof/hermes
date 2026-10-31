@@ -1,0 +1,8 @@
+description: Armv8-M memory protection unit
+compatible: "arm,armv8m-mpu"
+include: base.yaml
+properties:
+  regions:
+    type: int
+    required: true
+    description: Number of MPU regions.

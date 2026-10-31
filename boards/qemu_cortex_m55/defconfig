@@ -1,0 +1,4 @@
+CONFIG_ARCH_ARM32=y
+CONFIG_CPU_CORTEX_M55=y
+# Lines go up to 127 here, so the kernel's last number is past them, for SysTick.
+CONFIG_NUM_IRQS=129

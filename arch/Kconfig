@@ -24,9 +24,65 @@ config ARCH_SIM
 endchoice
 
 config CPU_CORTEX_M
-	bool "Cortex-M: the M profile"
+	bool
+	help
+	  The M profile of 32-bit Arm, whichever core. Selected by the core.
+
+config ARMV6_M
+	bool
+	select CPU_CORTEX_M
+
+config ARMV7_M
+	bool
+	select CPU_CORTEX_M
+
+config ARMV7E_M
+	bool
+	select ARMV7_M
+
+config ARMV8_M_MAIN
+	bool
+	select CPU_CORTEX_M
+
+config ARMV8_1_M_MAIN
+	bool
+	select ARMV8_M_MAIN
+
+config CPU_CORTEX_M0
+	bool "Cortex-M0: Armv6-M"
+	depends on ARCH_ARM32
+	select ARMV6_M
+
+config CPU_CORTEX_M3
+	bool "Cortex-M3: Armv7-M"
+	depends on ARCH_ARM32
+	select ARMV7_M
+
+config CPU_CORTEX_M4
+	bool "Cortex-M4: Armv7E-M"
+	depends on ARCH_ARM32
+	select ARMV7E_M
+
+config CPU_CORTEX_M7
+	bool "Cortex-M7: Armv7E-M"
+	depends on ARCH_ARM32
+	select ARMV7E_M
+
+config CPU_CORTEX_M33
+	bool "Cortex-M33: Armv8-M Mainline"
+	depends on ARCH_ARM32
+	select ARMV8_M_MAIN
+
+config CPU_CORTEX_M55
+	bool "Cortex-M55: Armv8.1-M Mainline"
+	depends on ARCH_ARM32
+	select ARMV8_1_M_MAIN
+
+config FPU
+	bool "The floating point unit, with a context per thread"
 	depends on ARCH_ARM32
 	help
-	  Set by the board's defconfig.
+	  Set by the board's defconfig, and only where its Rust target uses
+	  floating point registers for the C ABI: the build has to agree with it.
 
 endmenu

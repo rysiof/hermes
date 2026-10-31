@@ -1,8 +1,16 @@
-//! The M profile: Armv7-M, on QEMU `mps2-an385`.
+//! The M profile with the Main Extension: Armv7-M, Armv7E-M and Armv8-M Mainline.
 //!
 //! Threads run on PSP and interrupts on MSP, which the hardware switches between by
 //! itself. A context switch always happens in PendSV, the lowest-priority exception,
 //! so it can't run until every interrupt has unwound.
+//!
+//! Armv8-M here means Secure state and nothing else: it resets there, and with no Non-secure
+//! world to talk to, it behaves as the older architectures do, but for the stack limit registers.
+//!
+//! With the floating point ABI, each thread has its own FP context, for as long as it uses
+//! floating point at all, which the hardware keeps track of as CONTROL.FPCA, and shows to handlers
+//! as bit 4 of EXC_RETURN being clear. The caller-saved half, s0-s15 and FPSCR, is in the exception
+//! frame, and the other half goes in the thread's switch frame. See `docs/DESIGN.md` §7.19.
 
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -14,7 +22,7 @@ global_asm!(
     .syntax unified
     .thumb
     .global __vectors
-    .balign 256
+    .balign {vector_align}
 __vectors:
     .word __stack_top
     .word _start
@@ -32,7 +40,7 @@ __vectors:
     .word 0
     .word __pendsv_entry        // PendSV
     .word __irq_entry           // SysTick
-    .rept 48
+    .rept {vector_lines}
     .word __irq_entry
     .endr
 
@@ -51,6 +59,22 @@ __nmi_entry:
     .global _start
 _start:
     cpsid i
+    .if {v8m}
+    ldr r0, =__stack_top
+    ldr r1, =__stack_size
+    subs r0, r0, r1
+    msr msplim, r0
+    .endif
+    .if {fpu}
+    // All of it, from the very start, for user mode as well: floating point is in the ABI, so
+    // the compiler is free to use it anywhere. CPACR's fields for CP10 and CP11.
+    ldr r0, =0xe000ed88
+    ldr r1, [r0]
+    orr r1, r1, #(0xf << 20)
+    str r1, [r0]
+    dsb
+    isb
+    .endif
     // PendSV saves onto PSP even on the first switch, so give it somewhere to go.
     ldr r0, =__boot_psp_top
     msr psp, r0
@@ -131,10 +155,27 @@ __svc_entry:
     beq __fault_entry
     ldr r1, =HERMES_KERNEL_SP
     ldr r1, [r1]
+    .if {fpu}
+    // A thread with an FP context stays one in the kernel, so that a switch while it's there
+    // keeps s16-s31 for it, which it has no other way of doing. That needs a frame of the same
+    // kind here, whose floating point part gets loaded, so has to hold nothing of anyone's.
+    tst lr, #0x10
+    bne 10f
+    movs r3, #0
+    mov r12, #18
+11: str r3, [r1, #-4]!
+    subs r12, r12, #1
+    bne 11b
+10:
+    .endif
     sub r1, r1, #32
     str r0, [r1, #0]
     movs r3, #0
     str r3, [r1, #4]
+    .if {fpu}
+    // For __svc_thread to keep, and hand back to the way home.
+    str lr, [r1, #4]
+    .endif
     str r3, [r1, #8]
     str r3, [r1, #12]
     str r3, [r1, #16]
@@ -157,6 +198,17 @@ __svc_entry:
     ldr r1, [r0, #4]
     ldr r3, [r0, #0]
     str r3, [r1, #0]
+    .if {fpu}
+    // Back to the frame user mode came with, of whichever kind. A floating point part of the one
+    // that got here is thrown away, so mustn't count as still in the registers: that would stop
+    // user mode's own being loaded. And see __pendsv_entry for why it's never lazy in user mode.
+    ldr lr, [r0, #8]
+    ldr r0, =0xe000ef34
+    ldr r3, [r0]
+    bic r3, r3, #(1 << 30)
+    bic r3, r3, #1
+    str r3, [r0]
+    .endif
     msr psp, r1
     orr r2, r2, #1
     msr control, r2
@@ -214,20 +266,73 @@ __pendsv_entry:
     tst r1, #1
     it eq
     moveq r12, r0
+    .if {fpu}
+    // Saving s16-s31 is an FP instruction, so it also has the hardware write out any of s0-s15
+    // it has so far only made room for. EXC_RETURN says whether there's an FP context here, and
+    // goes in the frame as it's what will say so on the way back.
+    ldr lr, [sp, #12]
+    tst lr, #0x10
+    it eq
+    vstmdbeq r12!, {{s16-s31}}
+    stmdb r12!, {{r0, r1, r4-r11, lr}}
+    .else
     stmdb r12!, {{r0, r1, r4-r11}}
+    .endif
     str r12, [r2]
     ldr r0, [r3]
+    .if {fpu}
+    ldmia r0!, {{r1, r2, r4-r11, lr}}
+    .else
     ldmia r0!, {{r1, r2, r4-r11}}
+    .endif
     msr psp, r1
     msr control, r2
+    .if {fpu}
+    tst lr, #0x10
+    bne 12f
+    vldmia r0!, {{s16-s31}}
+    b 13f
+12:
+    // The thread has no FP context, so when it starts one, it mustn't find another thread's
+    // registers there. Without having just saved one, they're all clear already.
+    ldr r1, [sp, #12]
+    tst r1, #0x10
+    bne 13f
+    movs r1, #0
+    vmsr fpscr, r1
+    ldr r1, =__fp_zeroes
+    vldmia r1, {{s0-s31}}
+13:
+    // Lazy stacking is for threads in the kernel. In user mode, the place it would write to later
+    // is chosen by user mode, and could fault in whichever handler got there first, unable to
+    // say whose fault it is. At the moment an exception is taken, it's a fault like any other.
+    ldr r1, =0xe000ef34
+    ldr r3, [r1]
+    tst r2, #1
+    ite ne
+    bicne r3, r3, #(1 << 30)
+    orreq r3, r3, #(1 << 30)
+    str r3, [r1]
+    .endif
     // PendSV has the lowest priority, so nothing else is on MSP. Resetting it moves
     // handlers from the boot stack to the interrupt stack on the first switch.
     ldr r0, =__irq_stack_top
+    .if {v8m}
     msr msp, r0
+    ldr r1, =__irq_stack_size
+    subs r0, r0, r1
+    msr msplim, r0
+    .else
+    msr msp, r0
+    .endif
     cpsie i
+    .if {fpu}
+    bx lr
+    .else
     // Return to thread mode on PSP, including on the first switch out of boot.
     ldr lr, =0xfffffffd
     bx lr
+    .endif
 6:
     add sp, sp, #8
     pop {{r0, lr}}
@@ -236,12 +341,36 @@ __pendsv_entry:
 
     .ltorg
 
+    .if {fpu}
+    .balign 4
+__fp_zeroes:
+    .rept 32
+    .word 0
+    .endr
+    .endif
+
     .section .bss.boot_psp, "aw", %nobits
     .balign 8
-    .skip 64
+    .skip {switch_frame_bytes}
 __boot_psp_top:
-    "#
+    "#,
+    vector_align = const VECTOR_ALIGN,
+    vector_lines = const VECTOR_LINES,
+    fpu = const FPU as u32,
+    v8m = const V8M as u32,
+    switch_frame_bytes = const (SWITCH_WORDS + FP_SAVED_WORDS) * size_of::<usize>(),
 );
+
+/// Whether this build's ABI uses the floating point registers.
+const FPU: bool = cfg!(target_abi = "eabihf");
+/// Whether this is Armv8-M, whose stacks have limit registers.
+const V8M: bool = cfg!(arm32_v8m);
+
+/// Exception lines the vector table has room for, which is at least all that QEMU's machines have:
+/// 124 on the AN505, and 128 on the AN547, and only 32 on the older images.
+const VECTOR_LINES: usize = if V8M { 128 } else { 48 };
+/// The size of the table's entries, rounded up to a power of two, as VTOR requires.
+const VECTOR_ALIGN: usize = (16 + VECTOR_LINES).next_power_of_two() * size_of::<usize>();
 
 unsafe extern "C" {
     static __vectors: u8;
@@ -289,9 +418,19 @@ static mut HERMES_KERNEL_SP: usize = 0;
 const SHCSR: *mut u32 = 0xe000_ed24 as *mut u32;
 const SHCSR_ENABLE_FAULTS: u32 = (1 << 16) | (1 << 17) | (1 << 18);
 
-/// PSP, CONTROL and r4-r11.
-const SWITCH_WORDS: usize = 10;
+/// Floating point context control, with whether exceptions leave stacking to be done lazily.
+const FPCCR: *mut u32 = 0xe000_ef34 as *mut u32;
+const FPCCR_LSPEN: u32 = 1 << 30;
+
+/// PSP, CONTROL, r4-r11, and with floating point, EXC_RETURN.
+const SWITCH_WORDS: usize = if FPU { 11 } else { 10 };
+/// What's below the switch frame in a thread with an FP context: s16-s31.
+const FP_SAVED_WORDS: usize = if FPU { 16 } else { 0 };
 const SWITCH_PSP: usize = 0;
+const SWITCH_EXC_RETURN: usize = 10;
+/// To thread mode on PSP, as a thread with no FP context, with no regard to the security state:
+/// a thread in Secure state has every bit set that this doesn't otherwise explain.
+const EXC_RETURN_THREAD_PSP: usize = 0xffff_fffd;
 const R0: usize = 0;
 const LR: usize = 5;
 const PC: usize = 6;
@@ -361,6 +500,9 @@ unsafe impl Arch for Cpu {
             frame.write_bytes(0, SWITCH_WORDS + HARDWARE_FRAME);
             let hardware = frame.add(SWITCH_WORDS);
             frame.add(SWITCH_PSP).write(hardware as usize);
+            if FPU {
+                frame.add(SWITCH_EXC_RETURN).write(EXC_RETURN_THREAD_PSP);
+            }
             hardware.add(R0).write(arg);
             hardware.add(LR).write(usize::MAX);
             // The saved PC is an address, without the Thumb bit a function pointer has.
@@ -371,6 +513,10 @@ unsafe impl Arch for Cpu {
     }
 
     unsafe fn enter_user(pc: usize, arg: usize, user_sp: usize, _kernel_sp: usize) -> ! {
+        if FPU {
+            // SAFETY: only says how exceptions are stacked from now on. See __pendsv_entry.
+            unsafe { FPCCR.write_volatile(FPCCR.read_volatile() & !FPCCR_LSPEN) };
+        }
         // SAFETY: this thread already runs on PSP, in thread mode. Changing the stack and then
         // dropping privilege leaves nothing for an interrupt in between to get wrong, and from
         // then on it can't come back except through an exception. Nothing of the kernel's stays
@@ -405,6 +551,15 @@ unsafe impl Arch for Cpu {
     fn set_kernel_stack(kernel_sp: usize) {
         // SAFETY: interrupts are masked, and handlers only read this.
         unsafe { HERMES_KERNEL_SP = kernel_sp };
+    }
+
+    #[cfg(arm32_v8m)]
+    fn set_stack_limit(lowest: usize) {
+        // The hardware ignores the low 3 bits, so this must not go down to meet them.
+        let limit = lowest.next_multiple_of(8);
+        // SAFETY: PSP isn't in use here: this is called from PendSV, on MSP. It's only used for
+        // checking what's pushed onto PSP, once this thread is running.
+        unsafe { asm!("msr psplim, {}", in(reg) limit, options(nomem, nostack)) };
     }
 
     fn sync_icache(_start: usize, _size: usize) {

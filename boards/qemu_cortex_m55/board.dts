@@ -1,0 +1,63 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* Cortex-M55 on QEMU mps3-an547, staying in Secure state, with no TrustZone partitioning.
+ * Everything is at its Secure alias, which is the address with bit 28 set. The CPU starts at 0, the ITCM,
+ * which is 0x10000000 as well. There the ISRAM is only as big as the machine says: 4 MiB, without an MPC. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,flash = &flash0;
+        hermes,sram = &ram0;
+        hermes,memprot = &mpu;
+        hermes,console = &uart0;
+        hermes,intc = &nvic;
+        hermes,timer = &systick;
+    };
+
+    flash0: memory@10000000 {
+        compatible = "mmio-sram";
+        reg = <0x10000000 0x80000>;
+    };
+
+    ram0: memory@31000000 {
+        compatible = "mmio-sram";
+        reg = <0x31000000 0x400000>;
+    };
+
+    mpu: memprot {
+        compatible = "arm,armv8m-mpu";
+        regions = <16>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        uart0: serial@59303000 {
+            compatible = "arm,cmsdk-uart";
+            reg = <0x59303000 0x1000>;
+            interrupt-parent = <&nvic>;
+            /* Receive, then transmit: UART 0's lines, which on this image start one above those of the AN505. */
+            interrupts = <33 HERMES_IRQ_PRIO_DEFAULT>, <34 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        nvic: interrupt-controller@e000e100 {
+            compatible = "arm,armv7m-nvic";
+            reg = <0xe000e100 0xc00>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+        };
+
+        systick: timer@e000e010 {
+            compatible = "arm,armv7m-systick";
+            reg = <0xe000e010 0x10>;
+            clock-frequency = <32000000>;
+        };
+    };
+};

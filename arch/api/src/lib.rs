@@ -155,6 +155,11 @@ pub unsafe trait Arch {
     /// on the stack ending at `kernel_sp`.
     fn set_kernel_stack(kernel_sp: usize);
 
+    /// With interrupts masked, when switching to a thread: `lowest` is the lowest address the thread
+    /// may keep anything on its stack, or 0 if nothing is known. For hardware that can stop a thread
+    /// running off its stack before the damage is done, for which going further is a fatal exception.
+    fn set_stack_limit(_lowest: usize) {}
+
     /// Makes instructions just written to memory executable.
     fn sync_icache(start: usize, size: usize);
 

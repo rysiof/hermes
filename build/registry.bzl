@@ -66,7 +66,39 @@ CPU_RESETS_AT_START = 2
 ALL_QEMU_BOARDS = sorted(BOARDS.keys())
 
 # Other CPUs and machines, which run the tests of what a port is responsible for: PORT_BOARDS.
-_ARM32_M_BOARDS = {}
+_SEMIHOSTING = ["-semihosting-config", "enable=on,target=native"]
+_ARM32_M_BOARDS = {
+    "qemu_cortex_m4": {
+        "platform": "//build/platforms:cortex_m4",
+        "qemu": "qemu-system-arm",
+        "qemu_args": ["-machine", "mps2-an386"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
+    "qemu_cortex_m4f": {
+        "platform": "//build/platforms:cortex_m4f",
+        "qemu": "qemu-system-arm",
+        "qemu_args": ["-machine", "mps2-an386"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
+    "qemu_cortex_m7": {
+        "platform": "//build/platforms:cortex_m7",
+        "qemu": "qemu-system-arm",
+        "qemu_args": ["-machine", "mps2-an500"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
+    "qemu_cortex_m33": {
+        "platform": "//build/platforms:cortex_m33",
+        "qemu": "qemu-system-arm",
+        "qemu_args": ["-machine", "mps2-an505"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
+    "qemu_cortex_m55": {
+        "platform": "//build/platforms:cortex_m55",
+        "qemu": "qemu-system-arm",
+        "qemu_args": ["-machine", "mps3-an547"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
+}
 _ARM32_AR_BOARDS = {}
 _ARM64_BOARDS = {}
 _RISCV_BOARDS = {}

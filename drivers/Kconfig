@@ -70,6 +70,11 @@ config MEMPROT_PMP
 	default y
 	depends on DT_HAS_RISCV_PMP_ENABLED
 
+config MEMPROT_ARMV8M_MPU
+	bool "Armv8-M MPU"
+	default y
+	depends on DT_HAS_ARM_ARMV8M_MPU_ENABLED
+
 config MEMPROT_ARMV7M_MPU
 	bool "ARMv7-M MPU"
 	default y

@@ -35,6 +35,54 @@ platform(
 )
 
 platform(
+    name = "cortex_m0",
+    constraint_values = [
+        "@platforms//cpu:armv6-m",
+        "@platforms//os:none",
+    ],
+)
+
+platform(
+    name = "cortex_m4",
+    constraint_values = [
+        "@platforms//cpu:armv7e-m",
+        "@platforms//os:none",
+    ],
+)
+
+platform(
+    name = "cortex_m4f",
+    constraint_values = [
+        "@platforms//cpu:armv7e-mf",
+        "@platforms//os:none",
+    ],
+)
+
+platform(
+    name = "cortex_m7",
+    constraint_values = [
+        "@platforms//cpu:armv7e-m",
+        "@platforms//os:none",
+    ],
+)
+
+platform(
+    name = "cortex_m33",
+    constraint_values = [
+        "@platforms//cpu:armv8-m",
+        "@platforms//os:none",
+    ],
+)
+
+platform(
+    name = "cortex_m55",
+    constraint_values = [
+        "@platforms//cpu:armv8-m",
+        "@platforms//os:none",
+    ],
+)
+
+platform(
     name = "x86_64",
     constraint_values = [
         "@platforms//cpu:x86_64",
@@ -75,10 +123,53 @@ config_setting(
 )
 
 config_setting(
-    name = "is_cortex_m",
+    name = "is_armv6_m",
+    constraint_values = [
+        "@platforms//cpu:armv6-m",
+        "@platforms//os:none",
+    ],
+)
+
+config_setting(
+    name = "is_armv7_m",
     constraint_values = [
         "@platforms//cpu:armv7-m",
         "@platforms//os:none",
+    ],
+)
+
+config_setting(
+    name = "is_armv7e_m",
+    constraint_values = [
+        "@platforms//cpu:armv7e-m",
+        "@platforms//os:none",
+    ],
+)
+
+config_setting(
+    name = "is_armv7e_mf",
+    constraint_values = [
+        "@platforms//cpu:armv7e-mf",
+        "@platforms//os:none",
+    ],
+)
+
+config_setting(
+    name = "is_armv8_m",
+    constraint_values = [
+        "@platforms//cpu:armv8-m",
+        "@platforms//os:none",
+    ],
+)
+
+selects.config_setting_group(
+    name = "is_cortex_m",
+    match_any = [
+        ":is_armv6_m",
+        ":is_armv7_m",
+        ":is_armv7e_m",
+        ":is_armv7e_mf",
+        ":is_armv8_m",
     ],
 )
 
