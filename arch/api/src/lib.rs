@@ -15,6 +15,7 @@
 #![no_std]
 
 pub mod atomic;
+pub mod cache;
 
 /// Result reported to whatever is hosting the image (QEMU, the simulator).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

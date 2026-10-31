@@ -1,6 +1,8 @@
 //! RISC-V port: RV32 and RV64, machine mode, on QEMU `virt`.
 #![no_std]
 
+mod cache;
+
 use core::arch::{asm, global_asm};
 use hermes_arch_api::{Arch, Context, ExitCode, ResetKind, hermes_pick_switch, hermes_thread_main};
 
@@ -355,6 +357,7 @@ unsafe impl Arch for Cpu {
     /// Nothing to do: the trap path set `mscratch` on the way out of this thread's last trap.
     fn set_kernel_stack(_kernel_sp: usize) {}
 
+    /// All of it, as `fence.i` takes no range, which also waits for the data this hart wrote.
     fn sync_icache(_start: usize, _size: usize) {
         // SAFETY: only orders instruction fetches after earlier writes.
         unsafe { asm!("fence.i") };

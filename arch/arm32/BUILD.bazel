@@ -25,5 +25,8 @@ hermes_rust_library(
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     visibility = ["//visibility:public"],
-    deps = ["//arch/api"],
+    deps = [
+        "//arch/api",
+        "//kernel/kcore",
+    ],
 )

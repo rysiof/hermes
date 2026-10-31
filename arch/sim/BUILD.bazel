@@ -2,13 +2,17 @@ load("@rules_rust//rust:defs.bzl", "rust_library")
 
 rust_library(
     name = "sim",
-    srcs = ["src/lib.rs"],
+    srcs = glob(["src/**/*.rs"]),
     crate_name = "hermes_arch",
+    crate_root = "src/lib.rs",
     edition = "2024",
     target_compatible_with = select({
         "//build/platforms:is_sim": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     visibility = ["//visibility:public"],
-    deps = ["//arch/api"],
+    deps = [
+        "//arch/api",
+        "//kernel/kcore",
+    ],
 )

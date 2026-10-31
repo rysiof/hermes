@@ -382,21 +382,7 @@ unsafe impl Arch for Cpu {
     fn set_kernel_stack(_kernel_sp: usize) {}
 
     fn sync_icache(start: usize, size: usize) {
-        let ctr: u32;
-        // SAFETY: reads CTR.
-        unsafe { asm!("mrc p15, 0, {}, c0, c0, 1", out(reg) ctr, options(nomem, nostack)) };
-        let line = 4usize << (ctr >> 16 & 0xf).min(ctr & 0xf);
-        let end = start + size;
-        let mut at = start & !(line - 1);
-        while at < end {
-            // SAFETY: DCCMVAU and ICIMVAU: cache maintenance on memory the kernel just wrote.
-            unsafe {
-                asm!("mcr p15, 0, {0}, c7, c11, 1", "mcr p15, 0, {0}, c7, c5, 1", in(reg) at, options(nostack));
-            }
-            at += line;
-        }
-        // SAFETY: BPIALL, and these only order the above.
-        unsafe { asm!("mcr p15, 0, {}, c7, c5, 6", "dsb", "isb", in(reg) 0u32, options(nostack)) };
+        crate::cache_ar::sync_icache(start, size);
     }
 
     fn probe_privileged_operation() {

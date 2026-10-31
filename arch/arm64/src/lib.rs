@@ -5,6 +5,8 @@
 //! comment on `__fp_take`.
 #![no_std]
 
+mod cache;
+
 use core::arch::{asm, global_asm};
 use hermes_arch_api::{Arch, Context, ExitCode, ResetKind, hermes_pick_switch};
 
@@ -48,6 +50,8 @@ global_asm!(
     .equ GICD, {gicd}
     .equ GICR, {gicr}
     .equ SECURE_GPIO, {secure_gpio}
+    .equ DCACHE_ON, {dcache}
+    .equ ICACHE_ON, {icache}
 
     .equ SCTLR_RES1, 0x30500800
     .equ SCTLR_SPAN, 1 << 23
@@ -169,6 +173,22 @@ __boot_el2:
     eret
 
 __boot_el1:
+    // Nothing's defined about caches and TLBs at reset, and a CPU may have lines marked valid and dirty
+    // that say anything at all: with them on, those would be what's read, and could later overwrite
+    // whatever they name in memory. So off first, whatever got here, and everything in them gone, as a
+    // loader has to have written the image back to memory already, on any boot protocol.
+    mrs x0, sctlr_el1
+    ldr x1, =((1 << 12) | (1 << 2) | 1)
+    bic x0, x0, x1
+    msr sctlr_el1, x0
+    isb
+    ic iallu
+    tlbi vmalle1
+    dsb nsh
+    isb
+    mov x0, xzr
+    bl __dcache_by_set_way
+
     // FP off, as it's off in reset state or not at all, and on later by the hard float code.
     msr cpacr_el1, xzr
 
@@ -186,11 +206,11 @@ __boot_el1:
     isb
 
     // SCTLR, whole, as its reset value is unknown on real hardware and some of what this has to
-    // say differs by CPU: M, C and I on, alignment checking off, the stack alignment checks, EL0
+    // say differs by CPU: M on, C and I as configured, alignment checking off, the stack alignment checks, EL0
     // allowed WFI and WFE. The rest is the old behaviour of each bit, of which the one that matters
     // is SPAN: without it, an exception sets PSTATE.PAN, and the kernel can't read what EL0 can.
     // That's the image itself, in a domain's map, so PAN isn't something this port can have.
-    ldr x0, =(SCTLR_RES1 | SCTLR_SPAN | (1 << 18) | (1 << 16) | (1 << 12) | (3 << 3) | (1 << 2) | 1)
+    ldr x0, =(SCTLR_RES1 | SCTLR_SPAN | (1 << 18) | (1 << 16) | (ICACHE_ON << 12) | (3 << 3) | (DCACHE_ON << 2) | 1)
     msr sctlr_el1, x0
     isb
 
@@ -653,6 +673,8 @@ __boot_l2_table:
     gicd = const boot_gic::DIST,
     gicr = const boot_gic::REDIST,
     secure_gpio = const SECURE_POWER_GPIO,
+    dcache = const cfg!(CONFIG_DCACHE) as u32,
+    icache = const cfg!(CONFIG_ICACHE) as u32,
 );
 
 /// A thread's FP registers, as they are when not in the CPU.
@@ -897,16 +919,7 @@ unsafe impl Arch for Cpu {
     fn set_kernel_stack(_kernel_sp: usize) {}
 
     fn sync_icache(start: usize, size: usize) {
-        const LINE: usize = 64;
-        let end = start + size;
-        let mut at = start & !(LINE - 1);
-        while at < end {
-            // SAFETY: cache maintenance on memory the kernel just wrote.
-            unsafe { asm!("dc cvau, {0}", "ic ivau, {0}", in(reg) at, options(nostack)) };
-            at += LINE;
-        }
-        // SAFETY: only orders the above.
-        unsafe { asm!("dsb ish", "isb", options(nostack)) };
+        cache::sync_icache(start, size);
     }
 
     fn probe_privileged_operation() {

@@ -3,6 +3,8 @@
 
 pub mod boot;
 mod bus;
+#[cfg(CONFIG_CACHE_MANAGEMENT)]
+pub mod cache;
 pub mod clocks;
 pub mod console;
 #[cfg(CONFIG_CPU_LOAD)]

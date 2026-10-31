@@ -5,6 +5,9 @@
 //! takes the CPU to long mode before any Rust runs.
 #![no_std]
 
+mod cache;
+
+pub use cache::has_clflushopt;
 use core::arch::{asm, global_asm};
 use hermes_arch_api::{Arch, Context, ExitCode, ResetKind, hermes_pick_switch};
 
@@ -67,7 +70,12 @@ _start:
     rdmsr
     orl $(1 << 8), %eax         # LME
     wrmsr
+    # Caches: reset has them off, in a way only a firmware has dealt with, and this isn't to rely on that.
     movl %cr0, %eax
+    andl $0x9fffffff, %eax      # not CD, not NW
+    .if {dcache} == 0
+    orl $0x40000000, %eax       # CD
+    .endif
     orl $0x80000001, %eax       # PG | PE
     movl %eax, %cr0
 
@@ -249,6 +257,7 @@ __boot_pd:
     .skip 4096 * 4
     .text
     "#,
+    dcache = const cfg!(CONFIG_DCACHE) as u32,
     options(att_syntax)
 );
 
@@ -500,7 +509,12 @@ unsafe impl Arch for Cpu {
     }
 
     /// Nothing to do: x86 keeps instruction fetches coherent by itself.
-    fn sync_icache(_start: usize, _size: usize) {}
+    /// Nothing, but for what the compiler might do: hardware notices writes to code, and a jump to it,
+    /// as the next thing that happens to it is, is what the architecture asks for.
+    fn sync_icache(_start: usize, _size: usize) {
+        // SAFETY: does nothing, but has to be thought to read memory.
+        unsafe { asm!("", options(nostack, preserves_flags)) };
+    }
 
     fn probe_privileged_operation() {
         // SAFETY: only changes the interrupt flag, or traps. It's put back at once.

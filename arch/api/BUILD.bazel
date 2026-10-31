@@ -6,4 +6,5 @@ rust_library(
     crate_name = "hermes_arch_api",
     edition = "2024",
     visibility = ["//visibility:public"],
+    deps = ["//kernel/kcore"],
 )

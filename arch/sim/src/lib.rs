@@ -11,6 +11,8 @@
 //! boards cover those.
 #![no_std]
 
+pub mod cache;
+
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering::Relaxed};
 use hermes_arch_api::{

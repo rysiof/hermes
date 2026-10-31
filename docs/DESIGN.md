@@ -1971,6 +1971,101 @@ boot code's first map, with RAM and devices in the same gigabyte, so that has 2 
 with a raw image at 0x80000 starts the first at EL2 with the others in its own spin loop: the
 boot code parks any that gets to `_start` other than the first, in `wfi`.
 
+### 7.22 Caches
+
+`hermes::cache` is modelled on Zephyr's `sys_cache_*`, by the same words, with "invalidate" for "invd". Nothing here's a
+system call: it's the kernel's, and in user mode each that isn't for anyone faults (`tests/cache:user`). Under it is
+`hermes_arch_api::cache::Cache`, implemented by each port with what its CPU can do, and nothing else: the walking of ranges,
+partial lines, set and way iteration and DMA sequences are in `hermes_kcore::cache`, once, so they can be tested.
+
+**What can't be proved here.** QEMU doesn't model a cache's contents, on any board: these instructions change nothing on it.
+So no test on QEMU shows coherency, and none pretends to. A test bringing data round by DMA or by self-modifying code passes
+there with every line of this deleted. What's proved, and by what:
+
+| Claim | Evidence |
+|---|---|
+| Ranges, partial lines, sequences for each DMA direction, stale data, neighbours, set and way coverage, level order, reset garbage | The model in `kcore::cache::model`: a write-back cache with dirty lines, evictions, speculative loads and memory behind it. Each `wrong_*` test shows a wrong sequence going wrong on it, and there's a random workload |
+| `hermes::cache` as a whole, down to a port's `Cache` | `tests/cache:sim_test_bed`, on `native_sim`, whose port is that same model, with a test bed for what the CPU and a device see |
+| Each instruction runs at its level, without faulting, on each board | `tests/cache:cache`, on all 23 boards |
+| It faults in user mode | `tests/cache:user` |
+| What the CPU says is what's read | `tests/cache:cache`, by a table of what QEMU reports, worked out by hand from the raw registers |
+| Enable bits go on and off | `tests/cache:cache` and `:off`, reading SCTLR and CR0 itself, not through the port. M7 and M55: nothing to read, see below |
+| The order of barriers, the order of boot's steps, `sync_icache` | Nothing can. These follow the architecture's manuals, and CMSIS on the M profile, by reading. Mutations of them survive, so there aren't any |
+
+**Ports.**
+
+| CPU | Line size from | Geometry from | Range ops | All | On and off | `sync_icache` |
+|---|---|---|---|---|---|---|
+| AArch64 | CTR_EL0 | CLIDR_EL1, CCSIDR_EL1, FEAT_CCIDX if ID_AA64MMFR2 says | `dc cvac/ivac/civac`, `ic ivau` | `dc csw/isw/cisw` by level, `ic iallu` | SCTLR_EL1.C, I | `dc cvau`, `dsb`, `ic ivau`, `dsb`, `isb`, each by its own line length, each left out if CTR's IDC, DIC say so |
+| Armv7-A, Armv8-R | CTR | CLIDR, CCSIDR | DCCMVAC, DCIMVAC, DCCIMVAC, ICIMVAU, BPIALL | DCCSW, DCISW, DCCISW by level, ICIALLU | SCTLR.C, I | DCCMVAU, `dsb`, ICIMVAU, BPIALL, `dsb`, `isb` |
+| M7, M55 | CTR | CCSIDR, whatever CLIDR says | SCB: DCCMVAC, DCIMVAC, DCCIMVAC, ICIMVAU | SCB: DCCSW, DCISW, DCCISW, ICIALLU | CCR.DC, IC, by `Cpu::init` | SCB: DCCMVAU, `dsb`, ICIMVAU, BPIALL, `dsb`, `isb` |
+| M0, M3, M4, M33 | none: 0 | none | nothing | nothing | none: `None` | `dsb`, `isb` |
+| x86-64 | CPUID.1 | CPUID leaf 4, or AMD's 0x8000001D | `clflushopt` or `clflush`, whatever's asked | `wbinvd`, whatever's asked | CR0.CD and NW, one bit for all caches | nothing but a compiler barrier: hardware notices, and the jump to it is what's asked for |
+| RISC-V | `CONFIG_DCACHE_LINE_SIZE`, as nothing says | none | `cbo.clean/inval/flush` with `CONFIG_RISCV_ZICBOM`, or nothing | Zicbom through all of RAM, or nothing | no such thing: `None` | `fence.i` |
+| `native_sim` | model: 64 | model: 16 sets, 2 ways | model | model, by set and way | model | nothing: this is a real host |
+
+**Boot.** What a real CPU can have in its caches at reset isn't defined: lines may be marked valid and dirty, to be read as they
+are and written back over memory, so caches are invalidated before they go on, with no exceptions for a CPU where it
+happens by itself at reset, as that's optional on an R52 by a pin, and since a boot might not start at reset.
+
+- AArch64 had none of this: `_start` turned M, C and I on with nothing invalidated. It now does SCTLR off, `ic iallu`,
+  `tlbi vmalle1`, every data level to CLIDR's level of coherence, at EL1 however it got there.
+- Armv7-A invalidated only level 1. It now does all levels to the level of coherence, by the same routine.
+- Cortex-R52 relied on the core doing it. It now does SCTLR off, ICIALLU, BPIALL and all levels too.
+- M7 and M55 had nothing. `Cpu::init` turns them on, by CMSIS's sequences, after `.data` and `.bss` have gone to memory directly.
+- x86-64 took CR0's CD and NW as firmware left them. It now clears them: reset sets them, and SeaBIOS hides whether this works.
+
+Everything here relies on a loader having written the image back to memory before entry, as every boot protocol says.
+
+**Disabling.** A dirty line is the only true copy, so from the moment C clears until it's been written back, a load
+reads something old, and a store is overwritten. The stack counts. So `data_disable` is one piece of inline assembly on Arm:
+bit off, each set and way, with no load or store, and interrupts masked around it. `__dcache_by_set_way` is the routine
+for that and for boot, in assembly, as these are the two places where Rust can't run. It's not from kcore, and
+it isn't checked by anything but having run: a mistake there would show only on real hardware.
+
+**Invalidating everything.** `data_invalidate_all` with caches on writes back too. Losing what's in them would lose every
+thread's stack, so "invalidate" can't mean that, in a safe function. With them off, it's real.
+
+**Line size at compile time.** `CONFIG_DCACHE_LINE_SIZE` is only an upper bound for alignment, and for what RISC-V has no way to
+report. What's used for walking is what hardware says. A test on each board has the one no less than the other.
+
+**DMA.** What the DMA layer needs:
+
+- `dma_is_coherent()`: the board's `CONFIG_DMA_COHERENT`, on by default for x86-64, RISC-V, and with no data cache. `dma_needs_maintenance()`
+  says whether the two below do anything here.
+- `dma_sync_for_device(address, size, direction) -> Result<(), SharedCacheLine>` before giving it to a device.
+- `unsafe dma_sync_for_cpu(address, size, direction) -> Result<(), SharedCacheLine>` when it's back, and before looking at it.
+- `DmaAligned<T>`, `dma_align()`, `dma_range_is_exclusive()` for buffers that share no line.
+
+| Direction | For the device | For the CPU |
+|---|---|---|
+| `ToDevice` | clean: what's only in the cache has to reach memory | nothing: the device hasn't changed it |
+| `FromDevice` | clean and invalidate: nothing dirty can be evicted on top of what it writes, and what it doesn't get round to writing is what the CPU last wrote | invalidate: the CPU may load any line at any moment, so old contents can be back |
+| `Bidirectional` | as `FromDevice` | as `FromDevice` |
+
+**Partial lines.** `data_invalidate_range` takes any range. What it does at a line only partly in the range decides whether
+a neighbour's data survives: it's cleaned and invalidated, and only lines wholly in the range are dropped. "Wholly" is by the write-back
+granule (CTR's CWG), not the line, since with lines of 32 bytes and a level beyond with 64, dropping a line of the first drops a line of the second that has 32
+more bytes of someone else's. Rounding out loses the neighbour. Rounding in leaves the range's ends stale. Both are tests of what goes wrong.
+
+That keeps a neighbour's data, but can't make a transfer right. If a neighbour is used during it, the line's back in the
+cache with the old contents of the buffer's part of it, and on leaving, one or the other gets overwritten. There's no sequence for that (`a_neighbour_written_during_the_transfer_can_not_come_out_right`).
+So where a device writes the buffer and it isn't exclusive, `dma_sync_*` return `SharedCacheLine`, and do nothing, rather than corrupt data sometimes.
+
+**Limits.**
+
+- Nothing's been run on real hardware. Nothing about a real cache working has been shown outside of the model, and the model is what was understood of the architecture, not the architecture.
+- QEMU's M7 and M55 have registers but no cache: CLIDR and CCSIDR read as 0, and CCR ignores DC and IC. So there, turning a cache on shows nothing, the geometry read is one line of 16 bytes, M7's CTR says lines of one word, and on those `data_is_enabled()` is `Some(false)`, as it should be if CCR says so. A test holds to that, so as to notice if QEMU changes. Real ones say otherwise.
+- x86-64 on QEMU: the default CPU has neither CPUID leaf, so geometry is `None`, and `wbinvd` at CPL 3 doesn't fault on QEMU 10.1, as it should. It's left out of `tests/cache:user`. `Skylake-Server` and `EPYC` are tested for geometry and `clflushopt`.
+- x86 has no invalidate-only by address: all three range functions are `clflush`, which writes back. That's no use for a non-coherent device, of which there are none in the design of x86-64. `clean` isn't `clwb`.
+- `id_aa64mmfr2_el1.CCIDX` is 0 on every CPU QEMU has, including `max`, so that path in `__dcache_by_set_way` hasn't run. Its decoding has, in kcore.
+- `CTR_EL0.IDC`, `DIC` are only set on `-cpu max`, so `sync_icache` skips `dc cvau` and `ic ivau` there and only there.
+- Outer caches that aren't architected, such as a PL310 on an A9, aren't touched. `vexpress-a9` on QEMU doesn't have one to see.
+- CPUs are one to a kernel, so `ic iallu`, set and way, `fence.i` and so on act on this CPU alone. Set and way maintenance is never right with other CPUs running on those caches.
+- `CONFIG_DMA_COHERENT` is per board. A real board with some devices coherent and others not would need it per device, by the devicetree's `dma-coherent`, which this doesn't read. It's off by default on Arm boards with a cache, though QEMU can't tell the difference.
+- Zicbom's block size is `CONFIG_DCACHE_LINE_SIZE`, and it's for a board to get that right. `CONFIG_RISCV_ZICBOM` on a core without it faults at the first maintenance, and nothing detects that. A core without it has no maintenance at all, and `-cpu rv64,zicbom=false` shows the rest of the API running without one (`tests/cache:no_zicbom_*`).
+- Whole-cache operations on RISC-V go by address through the RAM the devicetree says there is, so anything cacheable elsewhere is missed, and on 64 MiB that's a million instructions.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator

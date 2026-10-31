@@ -7,6 +7,7 @@
 
 use core::arch::{asm, global_asm, naked_asm};
 use core::sync::atomic::{AtomicUsize, Ordering};
+use hermes_arch_api::cache::Cache;
 use hermes_arch_api::{Arch, Context, ExitCode, ResetKind, hermes_thread_main};
 
 global_asm!(
@@ -379,6 +380,9 @@ unsafe extern "C" fn regs_survive_call(_seed: usize, _f: extern "C" fn()) -> usi
 }
 
 pub struct Cpu;
+
+// SAFETY: a Cortex-M0 has no caches, so doing nothing does it all.
+unsafe impl Cache for Cpu {}
 
 // SAFETY: the system registers are architectural, and the assembly above follows the
 // contract described on each trait method.

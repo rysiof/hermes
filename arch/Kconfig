@@ -135,4 +135,70 @@ config ARM64_SECURE_POWER_GPIO
 	default y
 	depends on ARCH_ARM64 && DT_HAS_QEMU_VIRT_SECURE_POWER_ENABLED
 
+config RISCV_ZICBOM
+	bool "RISC-V core with Zicbom, the cache block maintenance extension"
+	depends on ARCH_RISCV
+	help
+	  Set by the board's defconfig, as RISC-V has no way to ask. The block size is
+	  DCACHE_LINE_SIZE. Without it, data cache maintenance does nothing, as far as
+	  this kernel can do any. With it on a core without Zicbom, it takes an illegal
+	  instruction.
+
+config CPU_HAS_DCACHE
+	bool
+	default y if CPU_CORTEX_M7 || CPU_CORTEX_M55 || CPU_CORTEX_A || CPU_CORTEX_R || ARCH_ARM64 || ARCH_X86_64 || ARCH_SIM || RISCV_ZICBOM
+	help
+	  The core has a data cache this port knows how to look after. Cortex-M0,
+	  M3, M4 and M33 have none, and the simulator's is a model of one.
+
+config CPU_HAS_ICACHE
+	bool
+	default y if CPU_CORTEX_M7 || CPU_CORTEX_M55 || CPU_CORTEX_A || CPU_CORTEX_R || ARCH_ARM64 || ARCH_X86_64 || ARCH_SIM || ARCH_RISCV
+	help
+	  As CPU_HAS_DCACHE. On RISC-V it means that fence.i is what's to be used,
+	  and on x86-64, which keeps it coherent itself, that there's nothing to do.
+
+config DCACHE
+	bool "Data cache"
+	default y
+	depends on CPU_HAS_DCACHE
+	help
+	  Turned on at boot where the port does that, and cache maintenance is done.
+	  Off, it stays off where the core has a way to, and maintenance does nothing.
+	  On the A and R profiles and AArch64, exclusive accesses, so atomics and locks, are
+	  then to memory counted as not cacheable. On many a real system, nothing supports
+	  those there, so this is for bringing up a board, not for leaving off.
+
+config ICACHE
+	bool "Instruction cache"
+	default y
+	depends on CPU_HAS_ICACHE
+	help
+	  As DCACHE, for instructions. sync_icache does what's needed regardless.
+
+config DCACHE_LINE_SIZE
+	int "Data cache line size, at most, in bytes"
+	default 32 if CPU_CORTEX_M7 || CPU_CORTEX_M55
+	default 64 if CPU_HAS_DCACHE
+	default 0
+	help
+	  What a DMA buffer has to be aligned to at compile time, so at least what the
+	  CPU says at run time, which is what's used for walking a range. 0, 16, 32, 64
+	  or 128. On RISC-V it's Zicbom's block size, as there's no way to ask.
+
+config CACHE_MANAGEMENT
+	bool "hermes::cache, the cache maintenance API"
+	default y
+	help
+	  Costs nothing if nothing calls it. This doesn't say whether caches are on.
+
+config DMA_COHERENT
+	bool "Devices on this board can see into the CPU's caches"
+	default y if !CPU_HAS_DCACHE || ARCH_X86_64 || ARCH_RISCV
+	help
+	  Set by the board. If so, or if there's no data cache, nothing need be done for
+	  a device to read or write a buffer. x86-64 has this by design, and RISC-V
+	  counts on it unless a board says otherwise, as in a real devicetree as
+	  dma-noncoherent. Elsewhere, it's for a board to say.
+
 endmenu

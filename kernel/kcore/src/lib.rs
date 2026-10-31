@@ -10,6 +10,7 @@
 #![cfg_attr(test, allow(clippy::drop_non_drop))]
 
 pub mod buf;
+pub mod cache;
 pub mod calendar;
 pub mod counter;
 pub mod cpu_load;

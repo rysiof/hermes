@@ -451,6 +451,10 @@ const AIRCR_SYSRESETREQ: u32 = 1 << 2;
 
 pub struct Cpu;
 
+// SAFETY: a Cortex-M3, M4 or M33 has no caches, so doing nothing does it all.
+#[cfg(not(CONFIG_CPU_HAS_DCACHE))]
+unsafe impl hermes_arch_api::cache::Cache for Cpu {}
+
 // SAFETY: the system registers are architectural, and the assembly above follows the
 // contract described on each trait method.
 unsafe impl Arch for Cpu {
@@ -468,6 +472,11 @@ unsafe impl Arch for Cpu {
             DEMCR.write_volatile(DEMCR.read_volatile() | DEMCR_TRCENA);
             DWT_CTRL.write_volatile(DWT_CTRL.read_volatile() | DWT_CTRL_CYCCNTENA);
         }
+        // Not until now, as `.data` and `.bss` were set up with these off, and that's nothing to clean.
+        #[cfg(CONFIG_ICACHE)]
+        <Self as hermes_arch_api::cache::Cache>::instr_enable();
+        #[cfg(CONFIG_DCACHE)]
+        <Self as hermes_arch_api::cache::Cache>::data_enable();
     }
 
     fn irq_lock() -> u32 {
@@ -562,6 +571,12 @@ unsafe impl Arch for Cpu {
         unsafe { asm!("msr psplim, {}", in(reg) limit, options(nomem, nostack)) };
     }
 
+    #[cfg(CONFIG_CPU_HAS_ICACHE)]
+    fn sync_icache(start: usize, size: usize) {
+        crate::cache_m::sync_icache(start, size);
+    }
+
+    #[cfg(not(CONFIG_CPU_HAS_ICACHE))]
     fn sync_icache(_start: usize, _size: usize) {
         // SAFETY: only makes later instructions see earlier writes. This CPU has no caches.
         unsafe { asm!("dsb", "isb", options(nostack)) };
