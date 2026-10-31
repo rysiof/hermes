@@ -46,6 +46,15 @@ hermes::ktest! {
         dma().release_channel(channel).unwrap();
     }
 
+    fn its_interrupt_is_acknowledged() {
+        let channel = dma().request_channel(None).unwrap();
+        round_trip(channel, 507, 0, 16, 0, 0);
+        dma().release_channel(channel).unwrap();
+        const STATUS: usize = hermes_dt::labels::dma_edu::BAR_ADDRESS as usize + 0x24;
+        // SAFETY: its interrupt status, with no effect from reading it.
+        assert_eq!(unsafe { (STATUS as *const u32).read_volatile() }, 0);
+    }
+
     fn it_only_does_what_it_can() {
         let dma = dma();
         let channel = dma.request_channel(None).unwrap();

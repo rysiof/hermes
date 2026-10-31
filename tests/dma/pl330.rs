@@ -164,6 +164,15 @@ hermes::ktest! {
         dma.release_channel(channel).unwrap();
     }
 
+    // A fault with nothing configured has nobody to tell, and the channel still has to come out of it.
+    fn a_fault_nobody_asked_for_still_gets_killed() {
+        let dma = dma();
+        let channel = dma.request_channel(None).unwrap();
+        CONTROLLER.hardware().run_program(channel, &[0xff]);
+        wait_until("it stopping", || !dma.status(channel).unwrap().busy);
+        dma.release_channel(channel).unwrap();
+    }
+
     // Hand-assembled, it runs just the same.
     fn a_program_written_by_hand() {
         let dma = dma();

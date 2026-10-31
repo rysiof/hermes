@@ -713,11 +713,7 @@ impl<const BLOCKS: usize> ChannelCore<BLOCKS> {
             self.parked = true;
             return Action::None;
         }
-        if self.state == State::Running {
-            Action::Block(self.blocks[self.current])
-        } else {
-            Action::None
-        }
+        Action::Block(self.blocks[self.current])
     }
 
     /// The hardware says it went wrong. What a callback is to hear, if it's not stale.

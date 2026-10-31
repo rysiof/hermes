@@ -110,7 +110,7 @@ impl<const CHANNELS: usize> Engine<CHANNELS> {
     }
 
     /// Stops moving after this many more bytes of this channel's next block, until told otherwise.
-    /// Set before starting it. It goes on past that with [`Engine::let_go`].
+    /// Set before starting it, and it can be moved on later. It goes on past that with [`Engine::let_go`].
     pub fn hold_after(&self, channel: u32, bytes: u64) {
         self.motions
             .with(|motions| motions[channel as usize].hold_after = Some(bytes));

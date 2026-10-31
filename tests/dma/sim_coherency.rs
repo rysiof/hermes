@@ -155,10 +155,12 @@ hermes::ktest! {
         cpu_fill(from, BUFFER, 0x77);
         let channel = channel();
         let number = channel.number();
-        ENGINE.hardware().hold_after(number, LINE as u64);
+        ENGINE.hardware().hold_after(number, 0);
         let transfer = channel.transfer(source, dest, Options::new()).ok().unwrap();
-        wait_until("it getting that far", || ENGINE.hardware().moved(number) == LINE as u64);
+        // The old contents, loaded before the device has got to them.
         test_bed::speculate(to);
+        ENGINE.hardware().hold_after(number, LINE as u64);
+        wait_until("it getting that far", || ENGINE.hardware().moved(number) == LINE as u64);
         drop(transfer);
         assert!(cpu_is(to, LINE, 0x77));
         test_bed::detach();
@@ -174,7 +176,8 @@ hermes::ktest! {
         let inside = &mut dest[8..LINE + 8];
         let refused = channel().transfer(source, inside, Options::new()).err().unwrap();
         assert_eq!(refused.error, DmaError::SharedCacheLine);
-        // No maintenance at all, so nothing's happened to them, and nothing moved.
+        // No maintenance at all, so nothing's happened to them or to the source, and nothing moved.
+        assert!(test_bed::is_dirty(from));
         assert!(test_bed::is_dirty(to));
         assert!(cpu_is(to, 8, 0x22));
         assert!(cpu_is(to + LINE + 8, 8, 0x33));
@@ -211,11 +214,13 @@ hermes::ktest! {
         cpu_fill(from, BUFFER, 0x88);
         let mut channel = channel();
         let number = channel.number();
-        ENGINE.hardware().hold_after(number, LINE as u64);
+        ENGINE.hardware().hold_after(number, 0);
         channel.scope(|scope| {
             let transfer = scope.start(source, dest).unwrap();
-            wait_until("it getting that far", || ENGINE.hardware().moved(number) == LINE as u64);
+            // The old contents, loaded before the device has got to them.
             test_bed::speculate(to);
+            ENGINE.hardware().hold_after(number, LINE as u64);
+            wait_until("it getting that far", || ENGINE.hardware().moved(number) == LINE as u64);
             core::mem::forget(transfer);
         });
         assert!(cpu_is(to, LINE, 0x88));
@@ -225,7 +230,10 @@ hermes::ktest! {
 
     fn a_borrowed_destination_sharing_a_line_is_refused_too() {
         let (source, dest) = memory();
+        let from = address(source);
+        cpu_fill(from, LINE, 0x99);
         assert_eq!(channel().copy(&source[..LINE], &mut dest[1..LINE + 1]), Err(DmaError::SharedCacheLine));
+        assert!(test_bed::is_dirty(from), "nothing's been done to anything");
         test_bed::detach();
     }
 }

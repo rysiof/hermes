@@ -71,8 +71,7 @@ impl Hardware for Engine {
     }
 
     fn is_busy(&self, channel: u32) -> bool {
-        let control = read32(self.register(channel, CONTROL));
-        control & CONTROL_RUN != 0 && control & CONTROL_ERROR == 0
+        read32(self.register(channel, CONTROL)) & CONTROL_RUN != 0
     }
 
     fn remaining(&self, channel: u32) -> Option<u64> {

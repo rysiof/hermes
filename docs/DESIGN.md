@@ -2167,7 +2167,8 @@ from a callback, on each. Reading the models found these:
 - PL330: no bus fault is ever reported. `DMALD` with a `B` suffix does nothing unless a peripheral has asked, so this uses the unconditional one. `FTR` holds, and `DMAKILL` is the only way out.
 - Cadence UART: FIFOs of 16 bytes, for a real one's 64.
 - ZDMA: `DMA_DONE` is set at every source descriptor, not the last. It doesn't matter with everything done at once.
-- PDMA: `RUN` stays set after an error, so `busy` has to look at `ERROR` too.
+- PDMA: `RUN` stays set after an error, until the interrupt clears it.
+- SiFive's PLIC model only takes a rising edge as pending, so a `DONE` left set doesn't storm as a level would. A test looks at the register instead.
 - Cyclic with no pacing: each round's interrupt comes straight after the last's on a model that does it at once, so that nothing else ever runs, unless a callback stops it.
 
 **Virtio and non-coherent boards.** Virtio's rings and buffers are ordinary cacheable statics, and there was no maintenance for them at all, on `qemu_arm64`

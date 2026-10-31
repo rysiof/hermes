@@ -33,6 +33,21 @@ hermes::ktest! {
         every_channel(dma());
     }
 
+    // QEMU's PLIC takes an edge, so a line left high wouldn't show: it's the register that says.
+    fn finishing_clears_the_status_that_raises_the_line() {
+        let dma = dma();
+        let channel = dma.request_channel(None).unwrap();
+        prepare(402);
+        let block = [Block::new(source_address(0), dest_address(0), 16)];
+        raw_copy(dma, channel, Config::memory_to_memory(&block));
+        const CONTROL_0: usize = 0x300_0000;
+        // SAFETY: a register of this channel, with no effect from reading it.
+        let control = unsafe { ((CONTROL_0 + channel as usize * 0x1000) as *const u32).read_volatile() };
+        assert_eq!(control >> 30, 0, "neither done nor error");
+        assert_eq!(control & 1, 1, "still claimed");
+        dma.release_channel(channel).unwrap();
+    }
+
     fn a_chain_a_block_at_a_time_from_the_interrupt() {
         chain_at_end(dma());
     }

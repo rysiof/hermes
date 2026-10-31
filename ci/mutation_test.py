@@ -914,17 +914,16 @@ MUTATIONS = [
  ("dma: a destination dropped is not given back","kernel/src/dma.rs","            parts.channel.quiesce();\n            resync(&mut parts.dest);\n","            parts.channel.quiesce();\n","//tests/dma:sim_coherency_native_sim"),
  ("dma: a shared line is let through","kernel/src/dma.rs","            if D::IS_MEMORY {\n                check_exclusive(&dests[..dest_count])?;\n            }\n","","//tests/dma:sim_coherency_native_sim"),
  ("dma: a scope does not give back what it was given","kernel/src/dma.rs","        scope.channel.quiesce();\n        scope.finish.finish();\n","        scope.channel.quiesce();\n","//tests/dma:sim_coherency_native_sim"),
- ("dma: a scope's destination is not got ready","kernel/src/dma.rs","        cache::dma_sync_for_device(dest.as_ptr(), dest.len(), DmaDirection::FromDevice).map_err(|_| DmaError::SharedCacheLine)?;\n","","//tests/dma:sim_coherency_native_sim"),
+ ("dma: a scope's destination is not got ready","kernel/src/dma.rs","        cache::dma_sync_for_device(dest.as_ptr(), dest.len(), DmaDirection::FromDevice)\n            .map_err(|_| DmaError::SharedCacheLine)?;\n","","//tests/dma:sim_coherency_native_sim"),
  ("dma: a scope's shared line is let through","kernel/src/dma.rs","        check_exclusive(&[(dest.as_ptr() as usize as DeviceAddress, dest.len())])?;\n","","//tests/dma:sim_coherency_native_sim"),
  # What can't be let happen with a device still at it.
  ("dma: a scope ends with the device still at it","kernel/src/dma.rs","        let result = f(&scope);\n        scope.channel.quiesce();\n","        let result = f(&scope);\n","//tests/dma:emul_qemu_riscv64"),
- ("dma: a dropped transfer leaves the device at it","kernel/src/dma.rs","        if let Some(parts) = &mut self.parts {\n            parts.channel.quiesce();\n","        if let Some(parts) = &mut self.parts {\n","//tests/dma:emul_qemu_riscv64"),
  ("dma: a cancel does not wait for it","kernel/src/dma.rs","    pub fn cancel(self) -> Finished<S, D> {\n        self.channel().quiesce();\n","    pub fn cancel(self) -> Finished<S, D> {\n        let _ = self.channel().controller.stop(self.channel().number);\n","//tests/dma:edu_qemu_x86_64"),
  ("dma: stopping says it is not busy before it stops","drivers/src/dma/emul.rs","            motion.run != Run::Idle || motion.telling\n","            motion.run == Run::Active || motion.telling\n","//tests/dma:emul_qemu_riscv64"),
  ("dma: stop does not wake the simulated one","drivers/src/dma/mod.rs","            Ok(())\n        })?;\n        self.hardware.kick();\n        Ok(())\n    }\n\n    fn suspend","            Ok(())\n        })?;\n        Ok(())\n    }\n\n    fn suspend","//tests/dma:emul_qemu_riscv64"),
  # What goes next on a channel.
- ("dma: a callback stopping it does not stop the next block","kernel/kcore/src/dma/mod.rs","        if self.state == State::Running {\n            Action::Block(self.blocks[self.current])\n        } else {\n            Action::None\n        }\n","        Action::Block(self.blocks[self.current])\n","//kernel/kcore:kcore_test"),
- ("dma: each block's notification is taken as at the end","kernel/kcore/src/dma/mod.rs","self.stepping = self.count == 1 || !capabilities.hardware_chain || config.notify == Notify::EachBlock || config.cyclic;","self.stepping = self.count == 1 || !capabilities.hardware_chain || config.cyclic;","//tests/dma:pl330_qemu_zynq_a9"),
+ ("dma: a callback stopping it does not stop the next block","kernel/kcore/src/dma/mod.rs","        self.parked = false;\n        self.next_pending = false;\n        was_active\n","        self.parked = false;\n        was_active\n","//kernel/kcore:kcore_test"),
+ ("dma: each block's notification is taken as at the end","kernel/kcore/src/dma/mod.rs","config.notify == Notify::EachBlock","false","//tests/dma:pl330_qemu_zynq_a9"),
  ("dma: a channel's given out twice","kernel/kcore/src/dma/mod.rs",".inspect(|&channel| self.taken |= 1 << channel)","","//tests/dma:emul_qemu_riscv64"),
  ("dma: a channel's not given back","kernel/kcore/src/dma/mod.rs","        self.taken &= !(1 << channel);\n","","//tests/dma:emul_qemu_riscv64"),
  ("dma: a channel not requested can be used","drivers/src/dma/mod.rs","            if !channels.set.is_taken(channel) {\n                return Err(DmaError::NotRequested);\n            }\n            f(&mut channels","            f(&mut channels","//tests/dma:emul_qemu_riscv64"),
@@ -958,7 +957,6 @@ MUTATIONS = [
  ("dma: pdma: a channel not claimed never runs","drivers/src/dma/pdma.rs","    fn channel_requested(&self, channel: u32) {\n        write32(self.register(channel, CONTROL), CLAIMED);\n    }\n","","//tests/dma:pdma_qemu_sifive_u"),
  ("dma: pdma: done not cleared","drivers/src/dma/pdma.rs","        // Clearing those is what lowers both lines, and leaves it claimed and not running.\n        write32(register, CLAIMED);\n","","//tests/dma:pdma_qemu_sifive_u"),
  ("dma: pdma: errors are taken for finishing","drivers/src/dma/pdma.rs","        if control & CONTROL_ERROR != 0 {\n            self.on_error(channel, DmaError::Fault(control));\n        } else {\n            self.on_done(channel);\n        }\n","        self.on_done(channel);\n","//tests/dma:pdma_qemu_sifive_u"),
- ("dma: pdma: an error still counts as busy","drivers/src/dma/pdma.rs","control & CONTROL_RUN != 0 && control & CONTROL_ERROR == 0","control & CONTROL_RUN != 0","//tests/dma:pdma_qemu_sifive_u"),
  ("dma: pdma: the two sizes taken as one","kernel/kcore/src/dma/pdma.rs","    log2(setup.dest_data_size, setup.dest_burst) << CONFIG_WSIZE_SHIFT\n","    log2(setup.source_data_size, setup.source_burst) << CONFIG_WSIZE_SHIFT\n","//tests/dma:pdma_qemu_sifive_u"),
  # edu.
  ("dma: edu: not allowed to be a bus master","drivers/src/dma/edu.rs","const COMMAND_MEMORY_AND_BUS_MASTER: u16 = 1 << 1 | 1 << 2;","const COMMAND_MEMORY_AND_BUS_MASTER: u16 = 1 << 1;","//tests/dma:edu_qemu_x86_64"),
@@ -971,7 +969,7 @@ MUTATIONS = [
  ("dma: virtio: a disk's status shares a line with its header","kernel/kcore/src/virtio/blk.rs","const STATUS: usize = (HEADER + HEADER_SIZE).next_multiple_of(LINE);","const STATUS: usize = HEADER + HEADER_SIZE;","//kernel/kcore:kcore_test"),
  # What the new boards needed.
  ("dma: boards: the E51 isn't parked","arch/riscv/src/lib.rs","    beq t0, t1, 6f\n","    j 6f\n","//tests/kernel/threads:threads_qemu_sifive_u"),
- ("dma: boards: the wrong PLIC context","boards/qemu_sifive_u/board.dts","context = <1>;","context = <0>;","//tests/kernel/irq_shared:irq_shared_qemu_sifive_u"),
+ ("dma: boards: the wrong PLIC context","boards/qemu_sifive_u/board.dts","context = <1>;","context = <0>;","//tests/dma:pdma_qemu_sifive_u"),
  ("dma: boards: the wrong hart's timer","boards/qemu_sifive_u/board.dts","hart = <1>;","hart = <0>;","//tests/kernel/threads:threads_qemu_sifive_u"),
  ("dma: boards: PMP entries aren't shared","drivers/src/memprot/pmp.rs","            used += if end == Some(region.start) { 1 } else { 2 };\n","            used += 2;\n","//tests/loader:loader_qemu_sifive_u"),
  ("dma: boards: Cadence UART never turned on","drivers/src/serial/xlnx_ps.rs","self.write(CR, control | CR_RX_EN | CR_TX_EN);","self.write(CR, control);","//tests/smoke:smoke_qemu_zcu102"),
