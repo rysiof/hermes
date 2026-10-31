@@ -12,6 +12,8 @@ pub mod cpu_load;
 pub mod device;
 #[cfg(CONFIG_USERSPACE)]
 pub mod domain;
+#[cfg(CONFIG_DMA)]
+pub mod dma;
 #[cfg(CONFIG_EEPROM)]
 pub mod eeprom;
 #[cfg(CONFIG_FLASH_MAP)]

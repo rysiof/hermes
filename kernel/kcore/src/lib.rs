@@ -16,6 +16,7 @@ pub mod counter;
 pub mod cpu_load;
 pub mod crc;
 pub mod device;
+pub mod dma;
 pub mod eeprom;
 pub mod elf;
 pub mod fs;

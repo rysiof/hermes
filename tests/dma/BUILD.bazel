@@ -1,0 +1,27 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS", "SIM_BOARD")
+
+# The whole of the API, with a controller in software, on every board.
+hermes_test(
+    name = "emul",
+    srcs = ["emul.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "emul.conf",
+    overlay = "emul.overlay",
+    sim_seeds = 5,
+    size = "medium",
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
+# On a cache with real contents, in the simulator's model of one, with a controller on the far side.
+hermes_test(
+    name = "sim_coherency",
+    srcs = ["sim_coherency.rs"],
+    boards = [SIM_BOARD],
+    conf = "emul.conf",
+    overlay = "emul.overlay",
+    sim_seeds = 3,
+    deps = ["//drivers"],
+)
