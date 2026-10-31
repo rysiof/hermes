@@ -228,6 +228,26 @@ hermes::ktest! {
         test_bed::detach();
     }
 
+    fn what_the_cpu_left_dirty_in_a_scope_cannot_land_on_top_of_what_a_device_wrote() {
+        let (source, dest) = memory();
+        let (from, to) = (address(source), address(dest));
+        cpu_fill(from, BUFFER, 0xd1);
+        cpu_fill(to, BUFFER, 0x12);
+        let mut channel = channel();
+        let number = channel.number();
+        ENGINE.hardware().hold_after(number, LINE as u64);
+        channel.scope(|scope| {
+            let transfer = scope.start(source, dest).unwrap();
+            wait_until("it getting that far", || ENGINE.hardware().moved(number) == LINE as u64);
+            test_bed::evict_all();
+            assert!(device_is(to, LINE, 0xd1));
+            ENGINE.hardware().let_go(number);
+            transfer.wait().unwrap();
+        });
+        assert!(cpu_is(to, BUFFER, 0xd1));
+        test_bed::detach();
+    }
+
     fn a_borrowed_destination_sharing_a_line_is_refused_too() {
         let (source, dest) = memory();
         let from = address(source);
