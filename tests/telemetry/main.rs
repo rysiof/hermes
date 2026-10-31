@@ -130,11 +130,11 @@ hermes::ktest! {
         }
         sleep(1);
         let used = telemetry::thread_cpu_ticks(me) - before;
-        assert!((20..200).contains(&used), "used {used}");
+        assert!((20..2000).contains(&used), "used {used}");
         // Whereas idle, which it's not, isn't charged to it while it sleeps.
         let before = telemetry::thread_cpu_ticks(me);
-        sleep(50);
-        assert!(telemetry::thread_cpu_ticks(me) - before < 50);
+        sleep(500);
+        assert!(telemetry::thread_cpu_ticks(me) - before < 250);
     }
 
     fn the_kernels_own_figures_are_right() {

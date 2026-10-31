@@ -376,9 +376,9 @@ hermes::ktest! {
             sleep(1);
         }
         // Meanwhile this goes in the queue at once, and doesn't wait.
-        let before = time::now();
         log_info!("after");
-        assert!(time::now() - before < SLOW_MS / 2);
+        // This thread outranks that one, so if it's finished then this call must have blocked.
+        assert_eq!(SLOW.0.load(SeqCst), 1);
         // A flush can't take over: it has to wait for the record that's being written.
         log::flush();
         assert_eq!(SLOW.0.load(SeqCst), 11);
