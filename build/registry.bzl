@@ -61,7 +61,23 @@ BOARDS = {
 CPU_RESETS_PER_RESET = 1
 CPU_RESETS_AT_START = 2
 
+# The boards every feature's tests run on. Each architecture is here once, as more would multiply
+# hundreds of tests without testing much more.
 ALL_QEMU_BOARDS = sorted(BOARDS.keys())
+
+# Other CPUs and machines, which run the tests of what a port is responsible for: PORT_BOARDS.
+_ARM32_M_BOARDS = {}
+_ARM32_AR_BOARDS = {}
+_ARM64_BOARDS = {}
+_RISCV_BOARDS = {}
+
+PORT_BOARDS = sorted(
+    _ARM32_M_BOARDS.keys() + _ARM32_AR_BOARDS.keys() + _ARM64_BOARDS.keys() + _RISCV_BOARDS.keys(),
+)
+BOARDS.update(_ARM32_M_BOARDS)
+BOARDS.update(_ARM32_AR_BOARDS)
+BOARDS.update(_ARM64_BOARDS)
+BOARDS.update(_RISCV_BOARDS)
 
 # Runs as a host process, with virtual time.
 SIM_BOARD = "native_sim"
