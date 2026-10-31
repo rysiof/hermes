@@ -51,13 +51,32 @@ impl<T: Copy + Send, const N: usize, const LIFO: bool> Channel<T, N, LIFO> {
                 return Ok(());
             }
         }
-        self.ring
+        let pushed = self
+            .ring
             .get(&mut guard.token)
             .push(MaybeUninit::new(message))
             .map_err(|message| {
                 // SAFETY: it was made just above, from a `T`.
                 unsafe { message.assume_init() }
-            })
+            });
+        // The only way into an empty ring with a poller waiting. A writer waiting for room can't let
+        // a message in behind this one's back, since it means the ring was full, and the first message
+        // into it took all the registrations.
+        #[cfg(CONFIG_POLL)]
+        if pushed.is_ok() {
+            crate::poll::notify(guard, self.poll_key(), 1);
+        }
+        pushed
+    }
+
+    #[cfg(CONFIG_POLL)]
+    fn poll_key(&'static self) -> usize {
+        core::ptr::from_ref(self) as usize
+    }
+
+    #[cfg(CONFIG_POLL)]
+    fn has_data(&'static self, token: &mut crate::lock::Token) -> bool {
+        !self.ring.get(token).is_empty()
     }
 
     /// Takes a message if there's one, letting a waiting writer's message into the room it leaves.
@@ -204,6 +223,17 @@ impl<T: Copy + Send, const N: usize> MsgQueue<T, N> {
     }
 }
 
+#[cfg(CONFIG_POLL)]
+impl<T: Copy + Send, const N: usize> MsgQueue<T, N> {
+    pub(crate) fn channel_key(&'static self) -> usize {
+        self.0.poll_key()
+    }
+
+    pub(crate) fn channel_has_data(&'static self, token: &mut crate::lock::Token) -> bool {
+        self.0.has_data(token)
+    }
+}
+
 impl<T: Copy + Send, const N: usize> Default for MsgQueue<T, N> {
     fn default() -> Self {
         Self::new()
@@ -240,6 +270,17 @@ impl<T: Copy + Send, const N: usize> Queue<T, N> {
     }
 }
 
+#[cfg(CONFIG_POLL)]
+impl<T: Copy + Send, const N: usize> Queue<T, N> {
+    pub(crate) fn channel_key(&'static self) -> usize {
+        self.0.poll_key()
+    }
+
+    pub(crate) fn channel_has_data(&'static self, token: &mut crate::lock::Token) -> bool {
+        self.0.has_data(token)
+    }
+}
+
 impl<T: Copy + Send, const N: usize> Default for Queue<T, N> {
     fn default() -> Self {
         Self::new()
@@ -271,6 +312,17 @@ impl<T: Copy + Send, const N: usize> Stack<T, N> {
 
     pub fn is_empty(&'static self) -> bool {
         self.len() == 0
+    }
+}
+
+#[cfg(CONFIG_POLL)]
+impl<T: Copy + Send, const N: usize> Stack<T, N> {
+    pub(crate) fn channel_key(&'static self) -> usize {
+        self.0.poll_key()
+    }
+
+    pub(crate) fn channel_has_data(&'static self, token: &mut crate::lock::Token) -> bool {
+        self.0.has_data(token)
     }
 }
 

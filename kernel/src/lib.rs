@@ -21,6 +21,8 @@ mod log_macros;
 pub mod mem;
 #[cfg(CONFIG_PM)]
 pub mod pm;
+#[cfg(CONFIG_POLL)]
+pub mod poll;
 pub mod stats;
 mod stats_macros;
 #[cfg(CONFIG_STORAGE)]

@@ -137,6 +137,10 @@ impl Semaphore {
         if *count < self.limit {
             *count += 1;
         }
+        #[cfg(CONFIG_POLL)]
+        if *count > 0 {
+            crate::poll::notify(&mut guard, core::ptr::from_ref(self) as usize, 1);
+        }
     }
 
     pub fn count(&'static self) -> u32 {
@@ -197,6 +201,13 @@ impl Semaphore {
     pub fn count(&'static self) -> u32 {
         let mut guard = KernelGuard::lock();
         *self.count.get(&mut guard.token)
+    }
+}
+
+#[cfg(CONFIG_POLL)]
+impl Semaphore {
+    pub(crate) fn has_units(&'static self, token: &mut crate::lock::Token) -> bool {
+        *self.count.get(token) > 0
     }
 }
 

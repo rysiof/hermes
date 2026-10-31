@@ -397,6 +397,19 @@ config ZBUS
 	  context, subscribers and message subscribers. Publishing from user mode
 	  goes by a handle a domain has been granted.
 
+config POLL
+	bool "Waiting for any of several objects at once"
+	help
+	  hermes::poll, for semaphores, queues, event sets and signals. Adds one
+	  comparison each time one of those gets something no thread was waiting
+	  for directly.
+
+config POLL_MAX_REGISTERED
+	int "Objects being polled at once, by all threads together"
+	range 1 1024
+	default 16
+	depends on POLL && MULTITHREADING
+
 config TASK_WDT
 	bool "Task watchdog: channels each fed by their own thread"
 	depends on MULTITHREADING

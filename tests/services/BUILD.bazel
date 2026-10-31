@@ -52,3 +52,22 @@ hermes_test(
     expect_resets = 1,
     sim_seeds = 10,
 )
+
+hermes_test(
+    name = "poll",
+    srcs = [
+        "poll.rs",
+        "common.rs",
+    ],
+    boards = ALL_BOARDS,
+    conf = "poll.conf",
+    timeout_secs = 60,
+)
+
+# With no threads, only an interrupt can make anything ready.
+hermes_test(
+    name = "poll_single",
+    srcs = ["poll_single.rs"],
+    boards = ALL_BOARDS,
+    conf = "poll_single.conf",
+)

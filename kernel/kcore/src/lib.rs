@@ -19,6 +19,7 @@ pub mod log;
 pub mod mem;
 pub mod pagetable;
 pub mod pm;
+pub mod poll;
 pub mod preempt;
 pub mod retained;
 pub mod sched;

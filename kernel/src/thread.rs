@@ -304,6 +304,14 @@ impl Kernel {
         self.unblock(id);
     }
 
+    /// Ends a poll, if the thread hasn't already been woken by its timeout and not got to clear up.
+    #[cfg(CONFIG_POLL)]
+    pub(crate) fn wake_poller(&mut self, id: ThreadId) {
+        if self.slots[id.index()].state == State::Blocked {
+            self.unblock(id);
+        }
+    }
+
     /// The most urgent waiter on a list, left where it is.
     pub(crate) fn first_waiter(&self, list: &WaitList) -> Option<ThreadId> {
         list.0.head()
@@ -521,6 +529,14 @@ pub(crate) fn wait_then(
     } else {
         Ok(slot.wait_data)
     }
+}
+
+/// Blocks the current thread on no list at all, for `timeout`, or until [`Kernel::wake_poller`]. The
+/// caller keeps the lock, as it comes back with it held.
+#[cfg(CONFIG_POLL)]
+pub(crate) fn block_polling(guard: &mut KernelGuard, timeout: Timeout) {
+    kernel(guard).block_current(None, timeout);
+    Cpu::reschedule();
 }
 
 /// Where the port's `reschedule` gets its orders.
