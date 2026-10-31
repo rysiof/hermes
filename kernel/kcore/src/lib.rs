@@ -10,9 +10,12 @@
 #![cfg_attr(test, allow(clippy::drop_non_drop))]
 
 pub mod device;
+pub mod eeprom;
 pub mod elf;
 pub mod fs;
+pub mod gpio;
 pub mod heap;
+pub mod i2c;
 pub mod irq;
 pub mod list;
 pub mod log;
@@ -20,8 +23,10 @@ pub mod mem;
 pub mod pagetable;
 pub mod pm;
 pub mod preempt;
+pub mod regs;
 pub mod retained;
 pub mod sched;
+pub mod spi;
 pub mod storage;
 pub mod sync;
 pub mod telemetry;

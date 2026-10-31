@@ -1,0 +1,11 @@
+&smbus0 {
+    /* QEMU's are SPD chips, with no pages. Eight is what a 24C02 has, and it fits an SMBus block. */
+    eeprom0: eeprom@50 {
+        compatible = "atmel,at24";
+        reg = <0x50>;
+        size = <256>;
+        pagesize = <8>;
+        address-width = <8>;
+        timeout = <5>;
+    };
+};

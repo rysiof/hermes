@@ -1,0 +1,36 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
+
+# Software on both sides, on every board. It can't say anything about real hardware.
+hermes_test(
+    name = "sim",
+    srcs = ["sim.rs"],
+    boards = ALL_BOARDS,
+    overlay = "sim.overlay",
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "sim_single",
+    srcs = ["sim.rs"],
+    boards = ALL_BOARDS,
+    conf = "single.conf",
+    overlay = "sim.overlay",
+    deps = ["//drivers"],
+)
+
+# QEMU's PL061, which only the `virt` machines have, and riscv's have none. The bench moves its inputs.
+hermes_test(
+    name = "pl061",
+    srcs = ["pl061.rs"],
+    boards = ["qemu_arm64"],
+    bench = True,
+    timeout_secs = 60,
+)
+
+# QEMU's model of the MPS2's FPGA. Its CMSDK GPIO blocks are only placeholders there.
+hermes_test(
+    name = "fpgaio",
+    srcs = ["fpgaio.rs"],
+    boards = ["qemu_cortex_m3"],
+)

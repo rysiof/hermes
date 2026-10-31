@@ -11,10 +11,11 @@ const SLOT_SPACE: usize = 8 * FUNCTION_SPACE;
 const ID: usize = 0x00;
 const COMMAND: usize = 0x04;
 const BAR0: usize = 0x10;
+const COMMAND_IO: u16 = 1 << 0;
 const COMMAND_MEMORY: u16 = 1 << 1;
 const BAR_64_BIT: u32 = 0b100;
 
-/// A device on bus 0, function 0.
+/// A device on bus 0.
 #[derive(Clone, Copy)]
 pub struct Device {
     config: usize,
@@ -40,7 +41,30 @@ pub fn find(vendor: u16, device: u16) -> Option<Device> {
     })
 }
 
+/// The function at this place on bus 0, if it's the one wanted.
+pub fn at(slot: usize, function: usize, vendor: u16, device: u16) -> Option<Device> {
+    let config = ECAM + slot * SLOT_SPACE + function * FUNCTION_SPACE;
+    (read(config + ID) == u32::from(device) << 16 | u32::from(vendor)).then_some(Device { config })
+}
+
 impl Device {
+    /// Places a register block in I/O space and lets it answer there.
+    pub fn map_io_bar(&self, bar: usize, port: u16) {
+        write(self.config + BAR0 + bar * 4, u32::from(port) | 1);
+        let command = read(self.config + COMMAND);
+        write(self.config + COMMAND, command | u32::from(COMMAND_IO));
+    }
+
+    /// Reads a word of its configuration space.
+    pub fn read_config(&self, offset: usize) -> u32 {
+        read(self.config + offset)
+    }
+
+    /// Writes a word of its configuration space.
+    pub fn write_config(&self, offset: usize, value: u32) {
+        write(self.config + offset, value);
+    }
+
     /// Places the device's first register block at `address`, and lets it answer there. The
     /// devicetree's PCI memory window is for this: firmware's assignments can't be counted on.
     pub fn map_bar0(&self, address: usize) -> usize {

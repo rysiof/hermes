@@ -56,6 +56,16 @@
             interrupts = <33 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
+        /* A power button is wired to its pin 3, by the machine, when there's no firmware. */
+        gpio0: gpio@9030000 {
+            compatible = "arm,pl061";
+            reg = <0x9030000 0x1000>;
+            interrupt-parent = <&gic>;
+            interrupts = <39 HERMES_IRQ_PRIO_DEFAULT>;
+            gpio-controller;
+            #gpio-cells = <2>;
+        };
+
         gic: interrupt-controller@8000000 {
             compatible = "arm,gic-v3";
             reg = <0x8000000 0x10000>, <0x80a0000 0xf60000>;

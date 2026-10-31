@@ -1,0 +1,40 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
+
+# Software on both sides, on every board. It can't say anything about real hardware.
+hermes_test(
+    name = "sim",
+    srcs = ["sim.rs"],
+    boards = ALL_BOARDS,
+    overlay = "sim.overlay",
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "sim_single",
+    srcs = ["sim.rs"],
+    boards = ALL_BOARDS,
+    conf = "single.conf",
+    overlay = "sim.overlay",
+    deps = ["//drivers"],
+)
+
+# QEMU's SBCon, with its models of an AT24 and a TMP105. Only the MPS2 machine has this controller.
+hermes_test(
+    name = "versatile",
+    srcs = ["versatile.rs"],
+    boards = ["qemu_cortex_m3"],
+    qemu_args = [
+        "-device",
+        "at24c-eeprom,bus=i2c,address=0x50,rom-size=256",
+        "-device",
+        "tmp105,bus=i2c,address=0x48",
+    ],
+)
+
+# QEMU's ICH9 SMBus, with the EEPROMs q35 always has. Only q35 has this controller.
+hermes_test(
+    name = "ich9",
+    srcs = ["ich9.rs"],
+    boards = ["qemu_x86_64"],
+)

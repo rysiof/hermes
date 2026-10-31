@@ -1,0 +1,21 @@
+description: An I2C bus in software only, with an AT24 EEPROM in software on the end of it
+compatible: "hermes,sim-i2c"
+include: base.yaml
+bus: i2c
+properties:
+  target-address:
+    type: int
+    default: 0x50
+  target-size:
+    type: int
+    default: 256
+  target-page-size:
+    type: int
+    default: 8
+  target-address-width:
+    type: int
+    default: 8
+  target-write-polls:
+    type: int
+    default: 3
+    description: How many times it won't answer after a write, for its write cycle.

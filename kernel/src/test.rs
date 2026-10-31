@@ -40,6 +40,27 @@ fn all_cases() -> &'static [TestCase] {
     }
 }
 
+static BENCH_ACK: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// How many times to look for the bench's answer, before deciding it isn't coming. It's a process on
+/// the host, on a busy machine, with a serial port between it and here.
+const BENCH_POLLS: u32 = 2_000_000_000;
+
+/// Asks the test bench for something the image can't do by itself, and waits until that's been done:
+/// `hermes_test(bench = True)`. `interface` is `"qtest"` or `"monitor"`, for QEMU's protocols of those
+/// names, and it spins rather than sleeps, so that it works anywhere, including with a bus held.
+pub fn bench(interface: &str, command: core::fmt::Arguments) {
+    let before = BENCH_ACK.load(Ordering::Acquire);
+    println!("HERMES-BENCH {:#x} {} {}", (&raw const BENCH_ACK) as usize, interface, command);
+    for _ in 0..BENCH_POLLS {
+        if BENCH_ACK.load(Ordering::Acquire) != before {
+            return;
+        }
+        core::hint::spin_loop();
+    }
+    panic!("the test bench never answered");
+}
+
 #[doc(hidden)]
 pub fn in_test() -> bool {
     IN_TEST.load(Ordering::Relaxed)

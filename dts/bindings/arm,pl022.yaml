@@ -1,0 +1,11 @@
+description: ARM PL022 SPI
+compatible: "arm,pl022"
+include: base.yaml
+bus: spi
+properties:
+  reg:
+    required: true
+  clock-frequency:
+    type: int
+    required: true
+    description: Its SSPCLK. Zephyr gets this from a clock controller, which no board here has.

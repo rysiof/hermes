@@ -1,0 +1,21 @@
+description: Intel Platform Controller Hub SMBus, on PCI
+compatible: "intel,pch-smbus"
+include: base.yaml
+bus: i2c
+properties:
+  vendor-id:
+    type: int
+    required: true
+  device-id:
+    type: int
+    required: true
+  slot:
+    type: int
+    required: true
+  function:
+    type: int
+    required: true
+  io-base:
+    type: int
+    required: true
+    description: Where in I/O space to put its registers.

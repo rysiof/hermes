@@ -20,6 +20,27 @@ def problems(output, status=0, timed_out=False):
     return runner.verdict(runner.parse(output), status, 0, timed_out)
 
 
+class BenchTest(unittest.TestCase):
+    TREE = """/machine (mps2-an385-machine)
+  /peripheral-anon (container)
+  /unattached (container)
+    /device[6] (cortex-a53-arm-cpu)
+    /device[7] (pl061)
+      /pl061[0] (memory-region)
+    /device[8] (gpio-key)
+"""
+
+    def test_finds_an_object_by_its_type(self):
+        self.assertEqual(runner.qom_path_of_type(self.TREE, "pl061"), "/machine/unattached/device[7]")
+        self.assertEqual(runner.qom_path_of_type(self.TREE, "gpio-key"), "/machine/unattached/device[8]")
+        self.assertIsNone(runner.qom_path_of_type(self.TREE, "pl011"))
+
+    def test_only_a_whole_request_is_a_request(self):
+        self.assertIsNone(runner.BENCH_RE.search("HERMES-BENCH nonsense"))
+        found = runner.BENCH_RE.search("x HERMES-BENCH 0x2000 monitor system_powerdown\n")
+        self.assertEqual((found[1], found[2], found[3]), ("0x2000", "monitor", "system_powerdown"))
+
+
 class VerdictTest(unittest.TestCase):
     def test_complete_run_passes(self):
         self.assertEqual(problems(GOOD), [])

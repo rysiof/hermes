@@ -1,0 +1,16 @@
+description: An SPI controller in software only, with a NOR chip in software on the end of it
+compatible: "hermes,sim-spi"
+include: base.yaml
+bus: spi
+properties:
+  target-size:
+    type: int
+    default: 65536
+  target-jedec-id:
+    type: uint8-array
+    default: [0xef, 0x40, 0x16]
+  target-sfdp:
+    type: boolean
+  target-busy-polls:
+    type: int
+    default: 3

@@ -1,0 +1,10 @@
+description: ARM SBCon two-wire serial bus interface
+compatible: "arm,versatile-i2c"
+include: base.yaml
+bus: i2c
+properties:
+  reg:
+    required: true
+  clock-frequency:
+    type: int
+    default: 100000

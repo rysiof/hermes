@@ -1,0 +1,14 @@
+description: ARM PL061 GPIO. Zephyr has no driver for this, so the compatible is Linux's.
+compatible: "arm,pl061"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  gpio-controller:
+    type: boolean
+  "#gpio-cells":
+    type: int
+    const: 2
+gpio-cells:
+  - pin
+  - flags
