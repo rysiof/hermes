@@ -90,7 +90,7 @@ impl<T: Transport, M: SharedMemory> VirtioRng<T, M> {
 
 #[cfg(test)]
 mod mod_scenarios {
-    use super::super::model::{BASE as _, Lie, ModelMemory, Personality, Shared, new_device};
+    use super::super::model::{Lie, ModelMemory, Personality, Shared, new_device};
     use super::super::{F_VERSION_1, VirtioError};
     use super::{MEMORY, VirtioRng};
     use crate::virtio::Transport;

@@ -1,9 +1,9 @@
 //! A model of a virtio device, for tests, working from the rings as a device has to: it knows only
 //! what it's told through registers and what it reads in memory, and can be told to lie.
 
+use super::SharedMemory;
 use super::queue::RingAddresses;
 use super::transport::{Area, MmioTransport, PciLayout, PciTransport, Registers};
-use super::{SharedMemory, VirtioError};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -793,8 +793,3 @@ macro_rules! on_both_transports {
     };
 }
 pub(crate) use on_both_transports;
-
-/// So that a lifecycle failure reads the same whichever transport found it.
-pub fn expect_broken<T>(result: Result<T, VirtioError>) {
-    assert!(matches!(result, Err(VirtioError::Corrupt | VirtioError::Broken)));
-}
