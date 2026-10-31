@@ -224,8 +224,20 @@ fn user_finds_registers_clear() {
     user::exit(usize::from(registers_are_clear()));
 }
 
-hermes::user_thread!(USER_KEEPS, stack = 8192, domain = &DOMAIN, priority = 12, user_keeps_registers);
-hermes::user_thread!(USER_CLEAR, stack = 8192, domain = &DOMAIN, priority = 5, user_finds_registers_clear);
+hermes::user_thread!(
+    USER_KEEPS,
+    stack = 8192,
+    domain = &DOMAIN,
+    priority = 12,
+    user_keeps_registers
+);
+hermes::user_thread!(
+    USER_CLEAR,
+    stack = 8192,
+    domain = &DOMAIN,
+    priority = 5,
+    user_finds_registers_clear
+);
 
 hermes::ktest! {
     fn floating_point_arithmetic_works_at_all() {

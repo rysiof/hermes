@@ -1320,7 +1320,10 @@ mod tests {
         // These would need Thumb's encodings, so an Arm image using them makes no sense.
         for kind in [48, 10, 30] {
             let image = static_module(machine, &[(TEXT, kind)]).build();
-            assert_eq!(loaded(&image, machine, 0x4010_0000).unwrap_err(), ElfError::UnknownRelocation);
+            assert_eq!(
+                loaded(&image, machine, 0x4010_0000).unwrap_err(),
+                ElfError::UnknownRelocation
+            );
         }
     }
 
@@ -1438,11 +1441,7 @@ mod tests {
             survives_corruption(machine, &image, 0x1000 + index as u64);
         }
         for machine in [Machine::ArmThumb, Machine::Arm, Machine::Riscv32] {
-            let image = static_module(
-                machine,
-                &[(TEXT, high_half_reloc(machine)), (DATA, 2)],
-            )
-            .build();
+            let image = static_module(machine, &[(TEXT, high_half_reloc(machine)), (DATA, 2)]).build();
             survives_corruption(machine, &image, 0x2000);
         }
     }

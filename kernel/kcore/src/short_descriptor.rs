@@ -63,13 +63,13 @@ struct Fields {
     execute_never: bool,
 }
 
-const MEMORY_DEVICE: u32 = 0b000_01;
-const MEMORY_NORMAL_WRITE_BACK: u32 = 0b001_11;
+const MEMORY_DEVICE: u32 = 0b00001;
+const MEMORY_NORMAL_WRITE_BACK: u32 = 0b00111;
 /// Privileged only.
-const ACCESS_KERNEL_WRITE: u32 = 0b0_01;
-const ACCESS_KERNEL_READ: u32 = 0b1_01;
-const ACCESS_ALL_WRITE: u32 = 0b0_11;
-const ACCESS_ALL_READ: u32 = 0b1_11;
+const ACCESS_KERNEL_WRITE: u32 = 0b001;
+const ACCESS_KERNEL_READ: u32 = 0b101;
+const ACCESS_ALL_WRITE: u32 = 0b011;
+const ACCESS_ALL_READ: u32 = 0b111;
 
 fn fields_of(attr: Attr) -> Fields {
     let (memory, access, execute_never) = match attr {
@@ -350,25 +350,55 @@ mod tests {
     fn sections_are_encoded_as_the_architecture_says() {
         let at = 0x4030_0000;
         // Kernel code: privileged read-only (APX, AP=01), write-back (TEX=001, CB=11), executable.
-        assert_eq!(section_entry(at, fields_of(Attr::KernelCode)), at | 1 << 15 | 1 << 12 | 1 << 10 | 0b11 << 2 | 0b10);
+        assert_eq!(
+            section_entry(at, fields_of(Attr::KernelCode)),
+            at | 1 << 15 | 1 << 12 | 1 << 10 | 0b11 << 2 | 0b10
+        );
         // Kernel data: privileged read-write, never executable.
-        assert_eq!(section_entry(at, fields_of(Attr::KernelData)), at | 1 << 12 | 1 << 10 | 1 << 4 | 0b11 << 2 | 0b10);
+        assert_eq!(
+            section_entry(at, fields_of(Attr::KernelData)),
+            at | 1 << 12 | 1 << 10 | 1 << 4 | 0b11 << 2 | 0b10
+        );
         // Devices: shareable device (TEX=000, CB=01), never executable.
-        assert_eq!(section_entry(at, fields_of(Attr::KernelDevice)), at | 1 << 10 | 1 << 4 | 0b01 << 2 | 0b10);
+        assert_eq!(
+            section_entry(at, fields_of(Attr::KernelDevice)),
+            at | 1 << 10 | 1 << 4 | 0b01 << 2 | 0b10
+        );
         // User data: AP=11, never executable.
-        assert_eq!(section_entry(at, fields_of(Attr::UserData)), at | 1 << 12 | 0b11 << 10 | 1 << 4 | 0b11 << 2 | 0b10);
+        assert_eq!(
+            section_entry(at, fields_of(Attr::UserData)),
+            at | 1 << 12 | 0b11 << 10 | 1 << 4 | 0b11 << 2 | 0b10
+        );
         // User code: read-only to all (APX, AP=11), executable.
-        assert_eq!(section_entry(at, fields_of(Attr::UserCode)), at | 1 << 15 | 1 << 12 | 0b11 << 10 | 0b11 << 2 | 0b10);
+        assert_eq!(
+            section_entry(at, fields_of(Attr::UserCode)),
+            at | 1 << 15 | 1 << 12 | 0b11 << 10 | 0b11 << 2 | 0b10
+        );
     }
 
     #[test]
     fn pages_are_encoded_as_the_architecture_says() {
         let at = 0x4030_1000;
-        assert_eq!(page_entry(at, fields_of(Attr::KernelCode)), at | 1 << 9 | 1 << 6 | 1 << 4 | 0b11 << 2 | 0b10);
-        assert_eq!(page_entry(at, fields_of(Attr::KernelData)), at | 1 << 6 | 1 << 4 | 0b11 << 2 | 0b10 | 1);
-        assert_eq!(page_entry(at, fields_of(Attr::KernelDevice)), at | 1 << 4 | 0b01 << 2 | 0b10 | 1);
-        assert_eq!(page_entry(at, fields_of(Attr::UserData)), at | 1 << 6 | 0b11 << 4 | 0b11 << 2 | 0b10 | 1);
-        assert_eq!(page_entry(at, fields_of(Attr::UserCode)), at | 1 << 9 | 1 << 6 | 0b11 << 4 | 0b11 << 2 | 0b10);
+        assert_eq!(
+            page_entry(at, fields_of(Attr::KernelCode)),
+            at | 1 << 9 | 1 << 6 | 1 << 4 | 0b11 << 2 | 0b10
+        );
+        assert_eq!(
+            page_entry(at, fields_of(Attr::KernelData)),
+            at | 1 << 6 | 1 << 4 | 0b11 << 2 | 0b10 | 1
+        );
+        assert_eq!(
+            page_entry(at, fields_of(Attr::KernelDevice)),
+            at | 1 << 4 | 0b01 << 2 | 0b10 | 1
+        );
+        assert_eq!(
+            page_entry(at, fields_of(Attr::UserData)),
+            at | 1 << 6 | 0b11 << 4 | 0b11 << 2 | 0b10 | 1
+        );
+        assert_eq!(
+            page_entry(at, fields_of(Attr::UserCode)),
+            at | 1 << 9 | 1 << 6 | 0b11 << 4 | 0b11 << 2 | 0b10
+        );
     }
 
     #[test]
@@ -393,7 +423,8 @@ mod tests {
         let mut s = Storage::new(1, 1);
         let mut pool = s.pool();
         let root = pool.new_root(1).unwrap();
-        pool.map(root, 1, 0x4000_0000, 16 * SECTION_SIZE, Attr::KernelData).unwrap();
+        pool.map(root, 1, 0x4000_0000, 16 * SECTION_SIZE, Attr::KernelData)
+            .unwrap();
         assert_eq!(pool.free_tables(), 1);
         assert_eq!(pool.translate(root, 0x40ff_f123), Some((0x40ff_f123, Attr::KernelData)));
         assert_eq!(pool.translate(root, 0x4100_0000), None);
@@ -435,8 +466,14 @@ mod tests {
         pool.map(domain, 2, 0x4000_1000, PAGE_SIZE, Attr::UserData).unwrap();
         assert_eq!(pool.free_tables(), free - 1);
         assert_eq!(pool.translate(domain, 0x4000_1000), Some((0x4000_1000, Attr::UserData)));
-        assert_eq!(pool.translate(domain, 0x4000_0000), Some((0x4000_0000, Attr::KernelCode)));
-        assert_eq!(pool.translate(kernel, 0x4000_1000), Some((0x4000_1000, Attr::KernelData)));
+        assert_eq!(
+            pool.translate(domain, 0x4000_0000),
+            Some((0x4000_0000, Attr::KernelCode))
+        );
+        assert_eq!(
+            pool.translate(kernel, 0x4000_1000),
+            Some((0x4000_1000, Attr::KernelData))
+        );
         // It's its own now, so a second change costs no more.
         pool.map(domain, 2, 0x4000_2000, PAGE_SIZE, Attr::UserData).unwrap();
         assert_eq!(pool.free_tables(), free - 1);
@@ -454,7 +491,10 @@ mod tests {
         assert!(pool.clone_root(kernel, 3).is_err(), "out of roots");
         pool.free_owner(2);
         assert_eq!(pool.free_tables(), 1);
-        assert_eq!(pool.translate(kernel, 0x4000_0000), Some((0x4000_0000, Attr::KernelData)));
+        assert_eq!(
+            pool.translate(kernel, 0x4000_0000),
+            Some((0x4000_0000, Attr::KernelData))
+        );
         assert!(pool.clone_root(kernel, 3).is_ok());
     }
 
@@ -478,7 +518,10 @@ mod tests {
         let mut pool = s.pool();
         let root = pool.new_root(1).unwrap();
         pool.map(root, 1, 0, PAGE_SIZE, Attr::KernelData).unwrap();
-        assert_eq!(pool.map(root, 1, SECTION_SIZE, PAGE_SIZE, Attr::KernelData), Err(OutOfTables));
+        assert_eq!(
+            pool.map(root, 1, SECTION_SIZE, PAGE_SIZE, Attr::KernelData),
+            Err(OutOfTables)
+        );
     }
 
     #[test]
@@ -488,7 +531,10 @@ mod tests {
         let root = pool.new_root(1).unwrap();
         let top = 0xfff0_0000;
         pool.map(root, 1, top, SECTION_SIZE, Attr::KernelDevice).unwrap();
-        assert_eq!(pool.translate(root, 0xffff_ffff), Some((0xffff_ffff, Attr::KernelDevice)));
+        assert_eq!(
+            pool.translate(root, 0xffff_ffff),
+            Some((0xffff_ffff, Attr::KernelDevice))
+        );
     }
 
     /// Random overlapping maps, in two roots, against a page-by-page model.

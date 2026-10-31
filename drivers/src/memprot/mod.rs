@@ -46,10 +46,10 @@ pub trait MemProtect {
 
 #[cfg(CONFIG_MEMPROT_ARM64_MMU)]
 pub mod arm64_mmu;
-#[cfg(CONFIG_MEMPROT_ARMV7M_MPU)]
-pub mod armv7m_mpu;
 #[cfg(CONFIG_MEMPROT_ARMV7A_MMU)]
 pub mod armv7a_mmu;
+#[cfg(CONFIG_MEMPROT_ARMV7M_MPU)]
+pub mod armv7m_mpu;
 #[cfg(any(CONFIG_MEMPROT_ARM64_MMU, CONFIG_MEMPROT_ARMV7A_MMU, CONFIG_MEMPROT_X86_64_PAGING))]
 mod mmu;
 #[cfg(CONFIG_MEMPROT_PMP)]

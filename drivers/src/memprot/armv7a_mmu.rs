@@ -8,7 +8,7 @@ use core::arch::asm;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 use hermes_dt::chosen::{memprot as node, sram};
-use hermes_kcore::short_descriptor::{Root, ROOT_SIZE, ShortPool, TABLE_SIZE, Table};
+use hermes_kcore::short_descriptor::{ROOT_SIZE, Root, ShortPool, TABLE_SIZE, Table};
 
 const TABLES: usize = hermes_config::MMU_TABLE_POOL as usize;
 #[cfg(CONFIG_USERSPACE)]
@@ -70,8 +70,13 @@ impl TableKind for ShortDescriptor {
         TABLES_WRITTEN.store(true, Ordering::Relaxed);
         // SAFETY: as on `Storage`; the driver's entry points each make one pool, once, and the MMU
         // only ever reads the tables.
-        let (roots, root_owners, tables) =
-            unsafe { (&mut *ROOT_TABLES.0.get(), &mut *ROOT_OWNERS.0.get(), &mut *LOWER_TABLES.0.get()) };
+        let (roots, root_owners, tables) = unsafe {
+            (
+                &mut *ROOT_TABLES.0.get(),
+                &mut *ROOT_OWNERS.0.get(),
+                &mut *LOWER_TABLES.0.get(),
+            )
+        };
         let tables_base = tables.as_ptr() as u64;
         ShortPool::new(roots, root_owners, tables, owners, tables_base)
     }

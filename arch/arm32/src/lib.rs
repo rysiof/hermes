@@ -15,7 +15,7 @@ use cortex_a as machine;
 mod cortex_ar;
 #[cfg(arm32_cortex_r)]
 mod cortex_r;
-#[cfg(arm32_cortex_r)]
-use cortex_r as machine;
 #[cfg(any(arm32_cortex_a, arm32_cortex_r))]
 pub use cortex_ar::*;
+#[cfg(arm32_cortex_r)]
+use cortex_r as machine;
