@@ -3,9 +3,11 @@
 FROM registry.fedoraproject.org/fedora:43
 
 RUN dnf install -y --setopt=install_weak_deps=False \
+        dosfstools \
         gcc \
         gcc-c++ \
         git \
+        mtools \
         python3 \
         qemu-system-aarch64-core \
         qemu-system-arm-core \

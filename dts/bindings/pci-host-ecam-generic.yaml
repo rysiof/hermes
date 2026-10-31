@@ -1,0 +1,3 @@
+description: PCI Express with memory-mapped configuration space
+compatible: "pci-host-ecam-generic"
+include: base.yaml

@@ -93,6 +93,13 @@ extern "C" fn main() -> i32 {
 #[unsafe(no_mangle)]
 extern "C" fn rust_eh_personality() {}
 
+/// Precompiled `alloc` refers to this as well, for the same reason.
+#[unsafe(no_mangle)]
+extern "C" fn _Unwind_Resume() -> ! {
+    // SAFETY: ends the process, which is all there is to do if this ever did run.
+    unsafe { _exit(1) }
+}
+
 /// Lines below this are deliverable.
 pub const NUM_LINES: u32 = 64;
 pub const TIMER_LINE: u32 = 0;

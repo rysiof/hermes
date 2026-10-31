@@ -23,6 +23,19 @@
         compatible = "intel,x86-64-paging";
     };
 
+    pcie: pcie@b0000000 {
+        compatible = "pci-host-ecam-generic";
+        reg = <0xb0000000 0x10000000>;
+    };
+
+    sdhci: sdhci {
+        compatible = "hermes,sdhci-pci";
+        /* QEMU's generic SDHCI, as Red Hat's PCI ID. */
+        vendor-id = <0x1b36>;
+        device-id = <0x7>;
+        bar-address = <0xc0000000>;
+    };
+
     soc {
         compatible = "simple-bus";
         #address-cells = <1>;

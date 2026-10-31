@@ -34,6 +34,10 @@ pub enum FsError {
     NotPermitted,
     /// The file is too big for FAT, whose limit is 4 GiB.
     TooBig,
+    /// It's open, or a volume has files open.
+    Busy,
+    /// No volume is mounted under that name.
+    NotMounted,
 }
 
 impl From<StorageError> for FsError {
@@ -202,6 +206,8 @@ struct Layout {
     root_cluster: u32,
     first_data: u64,
     clusters: u32,
+    /// FAT32's note of how much is free, which goes stale as soon as anything is allocated.
+    fs_info: Option<u64>,
 }
 
 /// A mounted filesystem.
@@ -212,6 +218,7 @@ pub struct Volume<D: BlockDevice> {
     cache: [u8; SECTOR_SIZE],
     cached: u64,
     dirty: bool,
+    fs_info_stale: bool,
 }
 
 fn le16(data: &[u8], at: usize) -> u32 {
@@ -307,6 +314,12 @@ fn read_layout<D: BlockDevice>(disk: &mut D) -> Result<Layout, FsError> {
         root_cluster,
         first_data: start + first_data,
         clusters: clusters as u32,
+        fs_info: match le16(&sector, 48) {
+            sector_number @ 1.. if kind == FatKind::Fat32 && sector_number < reserved => {
+                Some(start + u64::from(sector_number))
+            }
+            _ => None,
+        },
     })
 }
 
@@ -377,6 +390,7 @@ impl<D: BlockDevice> Volume<D> {
                 cache: [0; SECTOR_SIZE],
                 cached: NO_SECTOR,
                 dirty: false,
+                fs_info_stale: false,
             }),
             Err(error) => Err((disk, error)),
         }
@@ -405,7 +419,8 @@ impl<D: BlockDevice> Volume<D> {
         let fat_end = l.first_fat + u64::from(l.fat_size);
         if (l.first_fat..fat_end).contains(&self.cached) {
             for copy in 1..u64::from(l.fat_count) {
-                self.disk.write(self.cached + copy * u64::from(l.fat_size), &self.cache)?;
+                self.disk
+                    .write(self.cached + copy * u64::from(l.fat_size), &self.cache)?;
             }
         }
         self.dirty = false;
@@ -463,8 +478,26 @@ impl<D: BlockDevice> Volume<D> {
         })
     }
 
+    /// FSInfo counts free clusters, and isn't kept up to date here. Other systems trust it, so
+    /// the first change to the FAT says the count is unknown, as the format allows.
+    fn invalidate_fs_info(&mut self) -> Result<(), FsError> {
+        if self.fs_info_stale {
+            return Ok(());
+        }
+        self.fs_info_stale = true;
+        if let Some(sector) = self.layout.fs_info {
+            self.load(sector)?;
+            if le32(&self.cache, 0) == 0x4161_5252 && le32(&self.cache, 484) == 0x6141_7272 {
+                self.cache[488..496].fill(0xff);
+                self.dirty = true;
+            }
+        }
+        Ok(())
+    }
+
     fn fat_set(&mut self, cluster: u32, value: u32) -> Result<(), FsError> {
         self.check_cluster(cluster)?;
+        self.invalidate_fs_info()?;
         let c = u64::from(cluster);
         match self.layout.kind {
             FatKind::Fat12 => {
@@ -588,7 +621,10 @@ impl<D: BlockDevice> Volume<D> {
             (cursor.sector < self.layout.root_sectors)
                 .then(|| (self.layout.first_root + u64::from(cursor.sector), cursor.offset))
         } else {
-            Some((self.cluster_sector(cursor.cluster) + u64::from(cursor.sector), cursor.offset))
+            Some((
+                self.cluster_sector(cursor.cluster) + u64::from(cursor.sector),
+                cursor.offset,
+            ))
         }
     }
 
@@ -626,7 +662,11 @@ impl<D: BlockDevice> Volume<D> {
         let data = &self.cache[offset..offset + ENTRY_SIZE];
         let mut name = [0; 11];
         name.copy_from_slice(&data[..11]);
-        let high = if self.layout.kind == FatKind::Fat32 { le16(data, 20) } else { 0 };
+        let high = if self.layout.kind == FatKind::Fat32 {
+            le16(data, 20)
+        } else {
+            0
+        };
         Ok(RawEntry {
             name,
             attr: data[11],
@@ -701,12 +741,13 @@ impl<D: BlockDevice> Volume<D> {
             if first == 0 || first == DELETED {
                 self.write_entry(sector, offset, entry)?;
                 // Zero means the rest of the directory is unused, so it has to stay said.
-                if first == 0 && self.advance(&mut cursor)? {
-                    if let Some((next_sector, next_offset)) = self.cursor_location(&cursor) {
-                        self.load(next_sector)?;
-                        self.cache[next_offset] = 0;
-                        self.dirty = true;
-                    }
+                if first == 0
+                    && self.advance(&mut cursor)?
+                    && let Some((next_sector, next_offset)) = self.cursor_location(&cursor)
+                {
+                    self.load(next_sector)?;
+                    self.cache[next_offset] = 0;
+                    self.dirty = true;
                 }
                 return Ok((sector, offset));
             }
@@ -1026,7 +1067,9 @@ impl<D: BlockDevice> Volume<D> {
     pub fn rename(&mut self, from: &str, to: &str) -> Result<(), FsError> {
         let (old_parent, old_last) = self.walk(from)?;
         let old_name = parse_name(old_last.ok_or(FsError::NotPermitted)?)?;
-        let found = self.find_in_directory(old_parent, &old_name)?.ok_or(FsError::NotFound)?;
+        let found = self
+            .find_in_directory(old_parent, &old_name)?
+            .ok_or(FsError::NotFound)?;
         let (new_parent, new_last) = self.walk(to)?;
         let new_name = parse_name(new_last.ok_or(FsError::AlreadyExists)?)?;
         if self.find_in_directory(new_parent, &new_name)?.is_some() {
@@ -1045,7 +1088,11 @@ impl<D: BlockDevice> Volume<D> {
         self.remove_entry(old_parent, &found)?;
         if is_dir && new_parent != old_parent {
             let sector = self.cluster_sector(found.entry.cluster);
-            let parent_cluster = if new_parent == self.root_directory() { 0 } else { new_parent };
+            let parent_cluster = if new_parent == self.root_directory() {
+                0
+            } else {
+                new_parent
+            };
             let mut dot_dot = self.read_entry(sector, ENTRY_SIZE)?;
             if dot_dot.name != DOT_DOT {
                 return Err(FsError::Corrupt);
@@ -1176,7 +1223,9 @@ fn fits(kind: FatKind, total: u32, sectors_per_cluster: u32) -> Option<Geometry>
     let mut fat_size = 1u64;
     let clusters = loop {
         let clusters = data.checked_sub(u64::from(FAT_COPIES) * fat_size)? / u64::from(sectors_per_cluster);
-        let needed = ((clusters + 2) * entry_bits(kind)).div_ceil(8).div_ceil(SECTOR_SIZE as u64);
+        let needed = ((clusters + 2) * entry_bits(kind))
+            .div_ceil(8)
+            .div_ceil(SECTOR_SIZE as u64);
         if needed <= fat_size {
             break clusters;
         }
@@ -1222,7 +1271,9 @@ pub fn format_as<D: BlockDevice>(disk: &mut D, kind: Option<FatKind>) -> Result<
     let total = u32::try_from(count).unwrap_or(u32::MAX);
     let g = match kind {
         None => choose_geometry(total),
-        Some(kind) => [1, 2, 4, 8, 16, 32, 64, 128].iter().find_map(|size| fits(kind, total, *size)),
+        Some(kind) => [1, 2, 4, 8, 16, 32, 64, 128]
+            .iter()
+            .find_map(|size| fits(kind, total, *size)),
     }
     .ok_or(FsError::Unsupported)?;
     let is_32 = g.kind == FatKind::Fat32;
@@ -1316,30 +1367,30 @@ mod tests {
 
     const MIB: usize = 1024 * 1024;
 
-    fn with_volume<R>(bytes: usize, body: impl FnOnce(&mut Volume<RamDisk>) -> R) -> R {
+    fn with_volume<R>(bytes: usize, body: impl FnOnce(&mut Volume<RamDisk<&mut [u8]>>) -> R) -> R {
         let mut memory = vec![0xaa; bytes];
-        let mut disk = RamDisk::new(&mut memory);
+        let mut disk = RamDisk::new(&mut memory[..]);
         format(&mut disk).unwrap();
         let mut volume = Volume::mount(disk).map_err(|e| e.1).unwrap();
         body(&mut volume)
     }
 
-    fn with_volume_of<R>(bytes: usize, kind: FatKind, body: impl FnOnce(&mut Volume<RamDisk>) -> R) -> R {
+    fn with_volume_of<R>(bytes: usize, kind: FatKind, body: impl FnOnce(&mut Volume<RamDisk<&mut [u8]>>) -> R) -> R {
         let mut memory = vec![0xaa; bytes];
-        let mut disk = RamDisk::new(&mut memory);
+        let mut disk = RamDisk::new(&mut memory[..]);
         format_as(&mut disk, Some(kind)).unwrap();
         let mut volume = Volume::mount(disk).map_err(|e| e.1).unwrap();
         assert_eq!(volume.kind(), kind);
         body(&mut volume)
     }
 
-    fn write_file(volume: &mut Volume<RamDisk>, path: &str, data: &[u8]) {
+    fn write_file<D: BlockDevice>(volume: &mut Volume<D>, path: &str, data: &[u8]) {
         let mut file = volume.open(path, OpenOptions::CREATE).unwrap();
         assert_eq!(volume.write(&mut file, data).unwrap(), data.len());
         volume.close(file).unwrap();
     }
 
-    fn read_file(volume: &mut Volume<RamDisk>, path: &str) -> Vec<u8> {
+    fn read_file<D: BlockDevice>(volume: &mut Volume<D>, path: &str) -> Vec<u8> {
         let mut file = volume.open(path, OpenOptions::READ).unwrap();
         let mut data = vec![0; file.size() as usize];
         assert_eq!(volume.read(&mut file, &mut data).unwrap(), data.len());
@@ -1348,7 +1399,11 @@ mod tests {
 
     #[test]
     fn format_picks_the_kind_the_size_calls_for() {
-        for (bytes, kind) in [(MIB, FatKind::Fat12), (16 * MIB, FatKind::Fat16), (64 * MIB, FatKind::Fat16)] {
+        for (bytes, kind) in [
+            (MIB, FatKind::Fat12),
+            (16 * MIB, FatKind::Fat16),
+            (64 * MIB, FatKind::Fat16),
+        ] {
             with_volume(bytes, |v| assert_eq!(v.kind(), kind, "{bytes}"));
         }
     }
@@ -1356,7 +1411,7 @@ mod tests {
     #[test]
     fn a_disk_too_small_or_blank_is_refused() {
         let mut memory = vec![0; 16 * SECTOR_SIZE];
-        let mut disk = RamDisk::new(&mut memory);
+        let mut disk = RamDisk::new(&mut memory[..]);
         assert_eq!(format(&mut disk), Err(FsError::NoSpace));
         assert_eq!(Volume::mount(disk).err().map(|e| e.1), Some(FsError::Corrupt));
     }
@@ -1375,7 +1430,7 @@ mod tests {
     #[test]
     fn fat32_works_too() {
         let mut memory = vec![0; 40 * MIB];
-        let mut disk = RamDisk::new(&mut memory);
+        let mut disk = RamDisk::new(&mut memory[..]);
         assert_eq!(format_as(&mut disk, Some(FatKind::Fat32)), Ok(FatKind::Fat32));
         let mut v = Volume::mount(disk).map_err(|e| e.1).unwrap();
         assert_eq!(v.kind(), FatKind::Fat32);
@@ -1389,16 +1444,31 @@ mod tests {
     }
 
     #[test]
+    fn fat32s_free_count_is_not_left_to_mislead_other_systems() {
+        let mut memory = vec![0; 40 * MIB];
+        let mut disk = RamDisk::new(&mut memory[..]);
+        format_as(&mut disk, Some(FatKind::Fat32)).unwrap();
+        drop(disk);
+        // As another system's format would leave it: claiming to know how much is free.
+        let at = SECTOR_SIZE + 488;
+        memory[at..at + 4].copy_from_slice(&1234u32.to_le_bytes());
+        let mut v = Volume::mount(RamDisk::new(&mut memory[..])).map_err(|e| e.1).unwrap();
+        write_file(&mut v, "/A.BIN", &[1; 5000]);
+        drop(v);
+        assert_eq!(memory[at..at + 4], [0xff; 4]);
+    }
+
+    #[test]
     fn a_kind_the_size_rules_out_is_refused() {
         let mut memory = vec![0; MIB];
-        let mut disk = RamDisk::new(&mut memory);
+        let mut disk = RamDisk::new(&mut memory[..]);
         assert_eq!(format_as(&mut disk, Some(FatKind::Fat32)), Err(FsError::Unsupported));
     }
 
     #[test]
     fn a_file_survives_unmounting() {
         let mut memory = vec![0; MIB];
-        let mut disk = RamDisk::new(&mut memory);
+        let mut disk = RamDisk::new(&mut memory[..]);
         format(&mut disk).unwrap();
         let mut v = Volume::mount(disk).map_err(|e| e.1).unwrap();
         write_file(&mut v, "/KEEP.BIN", &[3; 3000]);
@@ -1410,7 +1480,7 @@ mod tests {
     #[test]
     fn both_fat_copies_are_kept_alike() {
         let mut memory = vec![0; MIB];
-        let mut disk = RamDisk::new(&mut memory);
+        let mut disk = RamDisk::new(&mut memory[..]);
         format(&mut disk).unwrap();
         let mut v = Volume::mount(disk).map_err(|e| e.1).unwrap();
         write_file(&mut v, "/A.BIN", &[1; 20000]);
@@ -1425,7 +1495,18 @@ mod tests {
     fn names_follow_the_rules_of_8_3() {
         assert_eq!(&parse_name("hello.txt").unwrap(), b"HELLO   TXT");
         assert_eq!(&parse_name("A").unwrap(), b"A          ");
-        for bad in ["", ".", "..", ".hidden", "toolongname", "abc.long", "a b", "a*b", "a.b.c", "é"] {
+        for bad in [
+            "",
+            ".",
+            "..",
+            ".hidden",
+            "toolongname",
+            "abc.long",
+            "a b",
+            "a*b",
+            "a.b.c",
+            "é",
+        ] {
             assert_eq!(parse_name(bad), Err(FsError::InvalidName), "{bad:?}");
         }
     }
@@ -1437,7 +1518,10 @@ mod tests {
             write_file(v, "/A.TXT", b"abc");
             let mut file = v.open("/A.TXT", OpenOptions::READ).unwrap();
             assert_eq!(v.write(&mut file, b"x"), Err(FsError::NotPermitted));
-            let write_only = OpenOptions { write: true, ..OpenOptions::default() };
+            let write_only = OpenOptions {
+                write: true,
+                ..OpenOptions::default()
+            };
             let mut file = v.open("/A.TXT", write_only).unwrap();
             assert_eq!(v.read(&mut file, &mut [0]), Err(FsError::NotPermitted));
             let nothing = OpenOptions::default();
@@ -1459,7 +1543,11 @@ mod tests {
             assert_eq!(data[699], 1);
             assert_eq!(data[700], 2);
 
-            let options = OpenOptions { read: true, write: true, ..OpenOptions::default() };
+            let options = OpenOptions {
+                read: true,
+                write: true,
+                ..OpenOptions::default()
+            };
             let mut file = v.open("/LOG.TXT", options).unwrap();
             assert_eq!(v.seek(&mut file, SeekFrom::End(-1)).unwrap(), 1399);
             assert_eq!(v.seek(&mut file, SeekFrom::Start(600)).unwrap(), 600);
@@ -1611,11 +1699,21 @@ mod tests {
             let mut cursor = v.cursor(v.root_directory());
             v.advance(&mut cursor).unwrap();
             let (long_sector, long_offset) = v.cursor_location(&cursor).unwrap();
-            let long = RawEntry { name: *b"Alongname  ", attr: ATTR_LONG_NAME, cluster: 0, size: 0 };
+            let long = RawEntry {
+                name: *b"Alongname  ",
+                attr: ATTR_LONG_NAME,
+                cluster: 0,
+                size: 0,
+            };
             v.write_entry(long_sector, long_offset, &long).unwrap();
             v.advance(&mut cursor).unwrap();
             let (sector, offset) = v.cursor_location(&cursor).unwrap();
-            let short = RawEntry { name: parse_name("LONGNA~1.TXT").unwrap(), attr: ATTR_ARCHIVE, cluster: 0, size: 0 };
+            let short = RawEntry {
+                name: parse_name("LONGNA~1.TXT").unwrap(),
+                attr: ATTR_ARCHIVE,
+                cluster: 0,
+                size: 0,
+            };
             v.write_entry(sector, offset, &short).unwrap();
 
             assert_eq!(v.metadata("/LONGNA~1.TXT").unwrap().size, 0);
@@ -1646,7 +1744,7 @@ mod tests {
         memory[446 + 8..446 + 12].copy_from_slice(&2048u32.to_le_bytes());
         memory[510] = 0x55;
         memory[511] = 0xaa;
-        let mut v = Volume::mount(RamDisk::new(&mut memory)).map_err(|e| e.1).unwrap();
+        let mut v = Volume::mount(RamDisk::new(&mut memory[..])).map_err(|e| e.1).unwrap();
         assert_eq!(read_file(&mut v, "/IN.TXT"), b"inside");
     }
 
@@ -1750,7 +1848,7 @@ mod tests {
     fn random_corruption_never_panics_or_hangs() {
         let mut pristine = vec![0; MIB];
         {
-            let mut disk = RamDisk::new(&mut pristine);
+            let mut disk = RamDisk::new(&mut pristine[..]);
             format(&mut disk).unwrap();
             let mut v = Volume::mount(disk).map_err(|e| e.1).unwrap();
             v.create_dir("/D").unwrap();
@@ -1778,7 +1876,7 @@ mod tests {
                     _ => rand(256) as u8,
                 };
             }
-            let Ok(mut v) = Volume::mount(RamDisk::new(&mut memory)) else {
+            let Ok(mut v) = Volume::mount(RamDisk::new(&mut memory[..])) else {
                 continue;
             };
             let _ = v.stats();
@@ -1817,7 +1915,10 @@ mod tests {
                 Ok(())
             }
         }
-        assert_eq!(Volume::mount(Broken).err().map(|e| e.1), Some(FsError::Storage(StorageError::Device)));
+        assert_eq!(
+            Volume::mount(Broken).err().map(|e| e.1),
+            Some(FsError::Storage(StorageError::Device))
+        );
         assert_eq!(format(&mut Broken), Err(FsError::Storage(StorageError::Device)));
     }
 }

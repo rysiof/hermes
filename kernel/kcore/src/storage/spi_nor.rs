@@ -90,16 +90,25 @@ fn read_sfdp_size<B: SpiBus>(bus: &mut B) -> Result<Option<usize>, StorageError>
     let table = u32::from_le_bytes([header[12], header[13], header[14], 0]);
     let mut density = [0; 4];
     let address = table + 4;
-    let command = [CMD_READ_SFDP, (address >> 16) as u8, (address >> 8) as u8, address as u8, 0];
+    let command = [
+        CMD_READ_SFDP,
+        (address >> 16) as u8,
+        (address >> 8) as u8,
+        address as u8,
+        0,
+    ];
     bus.transfer(&command, &[], &mut density)?;
     let density = u32::from_le_bytes(density);
     // In bits, less one, or a power of two if the top bit is set.
     let bits: u64 = if density & 0x8000_0000 != 0 {
-        1u64.checked_shl(density & 0x7fff_ffff).ok_or(StorageError::Unsupported)?
+        1u64.checked_shl(density & 0x7fff_ffff)
+            .ok_or(StorageError::Unsupported)?
     } else {
         u64::from(density) + 1
     };
-    usize::try_from(bits / 8).map(Some).map_err(|_| StorageError::Unsupported)
+    usize::try_from(bits / 8)
+        .map(Some)
+        .map_err(|_| StorageError::Unsupported)
 }
 
 impl<B: SpiBus> Flash for SpiNor<B> {

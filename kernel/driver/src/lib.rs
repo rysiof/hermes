@@ -82,7 +82,7 @@ pub fn panic_with(text: &str) -> ! {
 }
 
 #[doc(hidden)]
-pub use hermes_user::__module;
+pub use hermes_user::{__host_support, __module};
 
 /// Declares a loadable driver. `init` returns zero to say it's ready, or an error code, which
 /// keeps the driver from being loaded. `exit` undoes it.
@@ -112,9 +112,6 @@ macro_rules! driver {
             $crate::panic_with($name)
         }
 
-        // Precompiled core refers to this on a host target. Unwinding never happens here.
-        #[cfg(target_os = "linux")]
-        #[unsafe(no_mangle)]
-        extern "C" fn rust_eh_personality() {}
+        $crate::__host_support!();
     };
 }

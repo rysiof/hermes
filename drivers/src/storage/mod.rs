@@ -1,0 +1,9 @@
+//! Storage hardware. The protocols themselves are in `hermes_kcore::storage`, with no hardware
+//! in them; what's here moves bytes to and from particular controllers.
+
+#[cfg(CONFIG_STORAGE_CFI_FLASH)]
+pub mod cfi_flash;
+#[cfg(CONFIG_PCI_ECAM)]
+pub mod pci;
+#[cfg(CONFIG_STORAGE_SDHCI)]
+pub mod sdhci;

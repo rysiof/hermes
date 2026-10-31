@@ -1,0 +1,12 @@
+description: Parallel NOR flash with the CFI Intel command set
+compatible: "cfi-flash"
+include: base.yaml
+properties:
+  erase-block-size:
+    type: int
+    required: true
+    description: Bytes in one erase block.
+  chips:
+    type: int
+    required: true
+    description: Chips side by side on the 32-bit bus.

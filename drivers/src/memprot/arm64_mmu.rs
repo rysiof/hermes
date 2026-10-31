@@ -5,7 +5,7 @@ use super::mmu::{self, MmuHardware};
 use super::{MemError, MemProtect, Region};
 use core::arch::asm;
 use hermes_dt::chosen::sram;
-use hermes_dt::labels::{gic, uart0};
+use hermes_dt::labels::{pcie, pflash};
 use hermes_kcore::pagetable::{Attr, Format, shift_of};
 
 const VALID: u64 = 1 << 0;
@@ -88,11 +88,12 @@ pub struct Mmu;
 impl MmuHardware for Mmu {
     type Format = Vmsa;
 
-    /// The GIC and the UART, in one stretch of 2 MiB blocks. No other device is used, and
-    /// leaving the rest out means a null pointer faults.
+    /// Flash, the GIC, the UART, PCI's registers and its memory window, all in one stretch of
+    /// 2 MiB blocks up to the end of PCI configuration space. Leaving out what's below it means
+    /// a null pointer faults. Only what's in there is reachable at all, by the kernel alone.
     const DEVICES: &'static [(usize, usize)] = &[(
-        gic::REG_ADDR & !(MIB2 - 1),
-        (uart0::REG_ADDR + uart0::REG_SIZE).next_multiple_of(MIB2) - (gic::REG_ADDR & !(MIB2 - 1)),
+        pflash::REG_ADDR,
+        (pcie::REG_ADDR + pcie::REG_SIZE).next_multiple_of(MIB2) - pflash::REG_ADDR,
     )];
     const RAM: (usize, usize) = (sram::REG_ADDR, sram::REG_SIZE);
 

@@ -1,0 +1,14 @@
+description: An SD host controller on the PCI bus
+compatible: "hermes,sdhci-pci"
+include: base.yaml
+properties:
+  vendor-id:
+    type: int
+    required: true
+  device-id:
+    type: int
+    required: true
+  bar-address:
+    type: int
+    required: true
+    description: Where in the PCI memory window to place its registers.

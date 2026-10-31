@@ -18,7 +18,8 @@ BOARDS = {
         "qemu": "qemu-system-aarch64",
         "qemu_args": [
             "-machine",
-            "virt,gic-version=3",
+            # Keeps PCI's registers below 4 GiB, where the devicetree says they are.
+            "virt,gic-version=3,highmem=off",
             "-cpu",
             "cortex-a53",
             "-m",
@@ -68,3 +69,17 @@ ALL_BOARDS = ALL_QEMU_BOARDS + [SIM_BOARD]
 
 # Boards whose MMU keeps even the kernel's code and data apart.
 MMU_BOARDS = ["qemu_arm64", "qemu_x86_64"]
+
+_SD_ARGS = ["-device", "sdhci-pci", "-device", "sd-card,drive=disk0", "-drive", "if=none,id=disk0,format=raw,file={file}"]
+_PFLASH_ARGS = ["-drive", "if=pflash,unit=1,format=raw,file={file}"]
+
+# How each board attaches each kind of storage to QEMU, for tests with a `disk`. Boards left out
+# have nothing to attach it to. There's no eMMC here: QEMU only offers it built into a few machines'
+# SoCs, and refuses `-device emmc`, so eMMC is only tested against the model in kcore.
+DISK_ARGS = {
+    "sd": {b: _SD_ARGS for b in ["qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_x86_64"]},
+    "pflash": {b: _PFLASH_ARGS for b in ["qemu_arm64", "qemu_riscv32", "qemu_riscv64"]},
+}
+
+# QEMU insists a flash image is exactly the size of the machine's flash bank.
+PFLASH_SIZE = {"qemu_arm64": "64M", "qemu_riscv32": "32M", "qemu_riscv64": "32M"}

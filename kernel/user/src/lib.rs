@@ -171,10 +171,7 @@ macro_rules! __module {
             $crate::exit($crate::EXIT_PANIC)
         }
 
-        // Precompiled core refers to this on a host target. Unwinding never happens here.
-        #[cfg(target_os = "linux")]
-        #[unsafe(no_mangle)]
-        extern "C" fn rust_eh_personality() {}
+        $crate::__host_support!();
     };
 }
 
@@ -255,60 +252,77 @@ pub mod heap_support {
     pub use hermes_kcore::heap::{Heap, Words};
 }
 
-/// On a host target, these come from the C library, which a module doesn't have. Elsewhere
-/// precompiled `compiler_builtins` provides them. Volatile, or the compiler would turn these
-/// loops into calls to themselves.
-#[cfg(target_os = "linux")]
-mod host_mem {
-    use core::ffi::c_void;
+/// What a module needs on a host target from the C library it doesn't have, and from the
+/// unwinder that's never used. Elsewhere precompiled `compiler_builtins` provides the first lot.
+/// This expands in the module, not here, so as not to replace the C library in the simulator's
+/// own image. Volatile, or the compiler would turn these loops into calls to themselves.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __host_support {
+    () => {
+        #[cfg(target_os = "linux")]
+        mod __host_support {
+            use core::ffi::c_void;
 
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn memcpy(to: *mut c_void, from: *const c_void, len: usize) -> *mut c_void {
-        // SAFETY: as the C standard requires of the caller.
-        unsafe { memmove(to, from, len) }
-    }
+            #[unsafe(no_mangle)]
+            extern "C" fn rust_eh_personality() {}
 
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn memmove(to: *mut c_void, from: *const c_void, len: usize) -> *mut c_void {
-        let (dest, source) = (to.cast::<u8>(), from.cast::<u8>());
-        let forward = (to as usize) < (from as usize);
-        for i in 0..len {
-            let i = if forward { i } else { len - 1 - i };
-            // SAFETY: as the C standard requires of the caller.
-            unsafe { dest.add(i).write_volatile(source.add(i).read_volatile()) };
-        }
-        to
-    }
+            #[unsafe(no_mangle)]
+            extern "C" fn _Unwind_Resume() -> ! {
+                loop {
+                    core::hint::spin_loop();
+                }
+            }
 
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn memset(to: *mut c_void, value: i32, len: usize) -> *mut c_void {
-        for i in 0..len {
-            // SAFETY: as the C standard requires of the caller.
-            unsafe { to.cast::<u8>().add(i).write_volatile(value as u8) };
-        }
-        to
-    }
+            #[unsafe(no_mangle)]
+            unsafe extern "C" fn memcpy(to: *mut c_void, from: *const c_void, len: usize) -> *mut c_void {
+                // SAFETY: as the C standard requires of the caller.
+                unsafe { memmove(to, from, len) }
+            }
 
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, len: usize) -> i32 {
-        for i in 0..len {
-            // SAFETY: as the C standard requires of the caller.
-            let (x, y) = unsafe {
-                (
-                    a.cast::<u8>().add(i).read_volatile(),
-                    b.cast::<u8>().add(i).read_volatile(),
-                )
-            };
-            if x != y {
-                return i32::from(x) - i32::from(y);
+            #[unsafe(no_mangle)]
+            unsafe extern "C" fn memmove(to: *mut c_void, from: *const c_void, len: usize) -> *mut c_void {
+                let (dest, source) = (to.cast::<u8>(), from.cast::<u8>());
+                let forward = (to as usize) < (from as usize);
+                for i in 0..len {
+                    let i = if forward { i } else { len - 1 - i };
+                    // SAFETY: as the C standard requires of the caller.
+                    unsafe { dest.add(i).write_volatile(source.add(i).read_volatile()) };
+                }
+                to
+            }
+
+            #[unsafe(no_mangle)]
+            unsafe extern "C" fn memset(to: *mut c_void, value: i32, len: usize) -> *mut c_void {
+                for i in 0..len {
+                    // SAFETY: as the C standard requires of the caller.
+                    unsafe { to.cast::<u8>().add(i).write_volatile(value as u8) };
+                }
+                to
+            }
+
+            #[unsafe(no_mangle)]
+            unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, len: usize) -> i32 {
+                for i in 0..len {
+                    // SAFETY: as the C standard requires of the caller.
+                    let (x, y) = unsafe {
+                        (
+                            a.cast::<u8>().add(i).read_volatile(),
+                            b.cast::<u8>().add(i).read_volatile(),
+                        )
+                    };
+                    if x != y {
+                        return i32::from(x) - i32::from(y);
+                    }
+                }
+                0
+            }
+
+            #[unsafe(no_mangle)]
+            unsafe extern "C" fn bcmp(a: *const c_void, b: *const c_void, len: usize) -> i32 {
+                // SAFETY: as the C standard requires of the caller.
+                unsafe { memcmp(a, b, len) }
             }
         }
-        0
-    }
-
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn bcmp(a: *const c_void, b: *const c_void, len: usize) -> i32 {
-        // SAFETY: as the C standard requires of the caller.
-        unsafe { memcmp(a, b, len) }
-    }
+    };
 }

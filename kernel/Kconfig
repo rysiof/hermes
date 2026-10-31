@@ -196,6 +196,21 @@ config HEAP_MAX_SIZE
 	default 0
 	depends on HEAP
 
+config STORAGE
+	bool "Disks and flash"
+	default y
+	depends on HEAP
+	help
+	  SD cards, eMMC, flash and RAM disks as the board has them. Costs nothing
+	  unless used, as the linker drops whatever isn't called.
+
+config FILE_SYSTEM
+	bool "Files, on FAT volumes"
+	depends on STORAGE && MULTITHREADING
+	help
+	  FAT12, FAT16 and FAT32, readable by other systems. Names are 8.3 only, and
+	  FAT doesn't survive losing power during a write.
+
 config WORKQUEUE
 	bool "Work queues"
 	default y

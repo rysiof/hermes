@@ -4,6 +4,8 @@
 pub mod console;
 #[cfg(CONFIG_USERSPACE)]
 pub mod domain;
+#[cfg(CONFIG_FILE_SYSTEM)]
+pub mod fs;
 #[cfg(CONFIG_USERSPACE)]
 pub mod ipc;
 pub mod irq;
@@ -12,6 +14,8 @@ pub mod loader;
 pub mod lock;
 #[cfg(CONFIG_HEAP)]
 pub mod mem;
+#[cfg(CONFIG_STORAGE)]
+pub mod storage;
 pub mod sync;
 #[cfg(CONFIG_USERSPACE)]
 mod syscall;

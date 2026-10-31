@@ -6,6 +6,8 @@
 //! applies what this crate decides.
 #![no_std]
 #![forbid(unsafe_code)]
+// Tests drop borrowing disks to end the borrow, which is the point, even with no Drop to run.
+#![cfg_attr(test, allow(clippy::drop_non_drop))]
 
 pub mod elf;
 pub mod fs;

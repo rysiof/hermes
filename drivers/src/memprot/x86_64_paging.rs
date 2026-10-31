@@ -5,7 +5,7 @@ use super::mmu::{self, MmuHardware};
 use super::{MemError, MemProtect, Region};
 use core::arch::asm;
 use hermes_dt::chosen::sram;
-use hermes_dt::labels::{ioapic, lapic};
+use hermes_dt::labels::{ioapic, lapic, pcie, sdhci};
 use hermes_kcore::pagetable::{Attr, Format, shift_of};
 
 const PRESENT: u64 = 1 << 0;
@@ -92,11 +92,15 @@ pub struct Paging;
 impl MmuHardware for Paging {
     type Format = Paging4;
 
-    /// The I/O APIC and local APIC, in one stretch of 2 MiB blocks.
-    const DEVICES: &'static [(usize, usize)] = &[(
-        ioapic::REG_ADDR & !(MIB2 - 1),
-        (lapic::REG_ADDR + lapic::REG_SIZE).next_multiple_of(MIB2) - (ioapic::REG_ADDR & !(MIB2 - 1)),
-    )];
+    /// The I/O APIC and local APIC, and PCI's registers and memory window.
+    const DEVICES: &'static [(usize, usize)] = &[
+        (
+            ioapic::REG_ADDR & !(MIB2 - 1),
+            (lapic::REG_ADDR + lapic::REG_SIZE).next_multiple_of(MIB2) - (ioapic::REG_ADDR & !(MIB2 - 1)),
+        ),
+        (pcie::REG_ADDR, pcie::REG_SIZE),
+        (sdhci::BAR_ADDRESS as usize, MIB2),
+    ];
     const RAM: (usize, usize) = (RAM_START, sram::REG_SIZE);
 
     fn set_root(root: u64) {

@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -146,6 +147,43 @@ def check_expected_failure(args, problems, output):
     return 0
 
 
+def prepare_disk(args):
+    """Makes the disk image a test asked for, with host tools, and returns QEMU's arguments."""
+    path = os.path.join(os.environ.get("TEST_TMPDIR", tempfile.gettempdir()), "disk.img")
+    with open(path, "wb") as image:
+        image.truncate(parse_size(args.disk_size))
+    if args.disk_mkfs:
+        subprocess.run(["mkfs.fat", "-F", args.disk_mkfs, path], check=True, stdout=subprocess.DEVNULL)
+    for item in args.disk_put:
+        name, text = item.split("=", 1)
+        source = path + ".put"
+        with open(source, "w") as f:
+            f.write(text)
+        subprocess.run(["mcopy", "-i", path, source, "::" + name], check=True)
+    return path, [arg.replace("{file}", path) for arg in args.disk_arg]
+
+
+def parse_size(text):
+    units = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30}
+    return int(text[:-1]) * units[text[-1]] if text[-1] in units else int(text)
+
+
+def check_disk(path, args):
+    """What other systems make of the disk the image has been using."""
+    problems = []
+    if args.disk_fsck:
+        fsck = subprocess.run(["fsck.fat", "-n", path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        print(fsck.stdout)
+        if fsck.returncode != 0:
+            problems.append(f"fsck.fat says the disk is damaged, status {fsck.returncode}")
+    for item in args.disk_expect:
+        name, text = item.split("=", 1)
+        found = subprocess.run(["mtype", "-i", path, "::" + name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if found.returncode != 0 or found.stdout != text:
+            problems.append(f"expected {name} to hold {text!r}, mtools found {found.stdout!r}")
+    return problems
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--qemu", help="The emulator. Without it the image runs as a host process.")
@@ -167,7 +205,18 @@ def main():
         "--expect-output",
         help="Harness self-test: also require this text in the image's output.",
     )
+    parser.add_argument("--disk-arg", action="append", default=[], help="QEMU's arguments for the disk.")
+    parser.add_argument("--disk-size")
+    parser.add_argument("--disk-mkfs", help="Format the disk with mkfs.fat first, with this FAT size.")
+    parser.add_argument("--disk-put", action="append", default=[], help="Copy NAME=text onto the disk first.")
+    parser.add_argument("--disk-expect", action="append", default=[], help="NAME=text must be on the disk after.")
+    parser.add_argument("--disk-fsck", action="store_true", help="Run fsck.fat on the disk after.")
     args = parser.parse_args()
+
+    disk = None
+    if args.disk_arg:
+        disk, disk_args = prepare_disk(args)
+        args.qemu_arg += disk_args
 
     if args.qemu:
         cmd = [
@@ -193,6 +242,9 @@ def main():
 
     if not problems and args.sim_seeds:
         problems = sweep_seeds(cmd, args)
+
+    if not problems and disk:
+        problems = check_disk(disk, args)
 
     if args.expect_problem:
         return check_expected_failure(args, problems, output)

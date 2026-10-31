@@ -1,0 +1,79 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS", "DISK_ARGS")
+
+# Storage in RAM, on every board. There's nothing board-specific about any of it, which is why it
+# also goes through the simulator's seeds.
+hermes_test(
+    name = "storage",
+    srcs = ["ram.rs"],
+    boards = ALL_BOARDS,
+    conf = "fs.conf",
+    timeout_secs = 60,
+)
+
+_DISK_BOARDS_SD = sorted(DISK_ARGS["sd"].keys())
+_DISK_BOARDS_FLASH = sorted(DISK_ARGS["pflash"].keys())
+
+# A card formatted by the host's mkfs.fat with a file on it, which the image finds and adds to. The
+# host's fsck.fat and mtools then check what it did. A 64 MiB SD card is the old, byte-addressed kind.
+hermes_test(
+    name = "sd_fat16",
+    srcs = ["sd.rs"],
+    boards = _DISK_BOARDS_SD,
+    conf = "sd.conf",
+    modules = ["//tests/loader/modules:hello"],
+    disk = "sd",
+    disk_expect = ["WRITTEN.TXT=written by hermes\n"],
+    disk_fsck = True,
+    disk_mkfs = "16",
+    disk_put = ["FROMHOST.TXT=from the host\n"],
+    disk_size = "64M",
+    timeout_secs = 60,
+)
+
+# 4 GiB, so a high-capacity card, addressed by sector. Sparse, so it takes no real room.
+hermes_test(
+    name = "sd_fat32",
+    srcs = ["sd.rs"],
+    boards = _DISK_BOARDS_SD,
+    conf = "sd.conf",
+    modules = ["//tests/loader/modules:hello"],
+    disk = "sd",
+    disk_expect = ["WRITTEN.TXT=written by hermes\n"],
+    disk_fsck = True,
+    disk_mkfs = "32",
+    disk_put = ["FROMHOST.TXT=from the host\n"],
+    disk_size = "4G",
+    timeout_secs = 60,
+)
+
+# Formatted by the image this time, with the host then checking its work.
+hermes_test(
+    name = "sd_format",
+    srcs = ["format.rs"],
+    boards = _DISK_BOARDS_SD,
+    conf = "fs.conf",
+    disk = "sd",
+    disk_expect = ["WRITTEN.TXT=written by hermes\n"],
+    disk_fsck = True,
+    disk_size = "64M",
+    timeout_secs = 60,
+)
+
+# Real flash commands, and FAT on top through the erase-block cache.
+hermes_test(
+    name = "pflash",
+    srcs = ["pflash.rs"],
+    boards = _DISK_BOARDS_FLASH,
+    conf = "fs.conf",
+    disk = "pflash",
+    size = "medium",
+    timeout_secs = 240,
+)
+
+# An empty slot must be reported, not hang.
+hermes_test(
+    name = "no_card",
+    srcs = ["no_card.rs"],
+    boards = _DISK_BOARDS_SD,
+)

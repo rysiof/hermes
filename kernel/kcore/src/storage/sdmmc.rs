@@ -123,7 +123,12 @@ impl<H: SdHost> Card<H> {
         if kind != CardKind::SdHigh {
             host.command(CMD_SET_BLOCKLEN, SECTOR_SIZE as u32, Response::Short)?;
         }
-        Ok(Self { host, kind, sectors, rca })
+        Ok(Self {
+            host,
+            kind,
+            sectors,
+            rca,
+        })
     }
 
     pub fn kind(&self) -> CardKind {
@@ -143,7 +148,9 @@ impl<H: SdHost> Card<H> {
     /// Waits for a write to reach the card's memory, which takes as long as it takes.
     fn wait_ready(&mut self) -> Result<(), StorageError> {
         for _ in 0..WRITE_POLLS {
-            let status = self.host.command(CMD_SEND_STATUS, u32::from(self.rca) << 16, Response::Short)?[0];
+            let status = self
+                .host
+                .command(CMD_SEND_STATUS, u32::from(self.rca) << 16, Response::Short)?[0];
             if status & STATUS_ERRORS != 0 {
                 return Err(StorageError::Device);
             }
@@ -183,7 +190,11 @@ fn identify_sd<H: SdHost>(host: &mut H) -> Result<CardKind, StorageError> {
 
 fn identify_mmc<H: SdHost>(host: &mut H) -> Result<CardKind, StorageError> {
     for _ in 0..OP_COND_POLLS {
-        let ocr = match host.command(CMD_MMC_SEND_OP_COND, VOLTAGE_WINDOW | OCR_HIGH_CAPACITY, Response::ShortNoCrc) {
+        let ocr = match host.command(
+            CMD_MMC_SEND_OP_COND,
+            VOLTAGE_WINDOW | OCR_HIGH_CAPACITY,
+            Response::ShortNoCrc,
+        ) {
             Ok(response) => response[0],
             // Nothing answers either way, despite the slot saying there's a card.
             Err(StorageError::Timeout) => return Err(StorageError::NoDevice),

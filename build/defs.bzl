@@ -4,7 +4,7 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
 load(":module.bzl", "MODULE_RUSTC_FLAGS")
-load(":registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS", "BOARDS")
+load(":registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS", "BOARDS", "DISK_ARGS", "PFLASH_SIZE")
 load(":rust.bzl", "hermes_rust_binary")
 
 def _board_transition_impl(_settings, attr):
@@ -70,12 +70,22 @@ def _hermes_qemu_test_impl(ctx):
     runner = ctx.attr._runner[DefaultInfo]
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
     qemu_args = " ".join(["--qemu-arg=" + a for a in board.get("qemu_args", [])])
+    disk_flags = ""
+    if ctx.attr.disk:
+        disk_flags = " ".join(
+            ["--disk-arg=" + a for a in DISK_ARGS[ctx.attr.disk][ctx.attr.board]] +
+            ["--disk-size=" + (PFLASH_SIZE[ctx.attr.board] if ctx.attr.disk == "pflash" else ctx.attr.disk_size)] +
+            (["--disk-mkfs=" + ctx.attr.disk_mkfs] if ctx.attr.disk_mkfs else []) +
+            ['--disk-put="{}"'.format(f) for f in ctx.attr.disk_put] +
+            ['--disk-expect="{}"'.format(f) for f in ctx.attr.disk_expect] +
+            (["--disk-fsck"] if ctx.attr.disk_fsck else []),
+        )
     ctx.actions.write(
         output = script,
         is_executable = True,
         content = """#!/bin/bash
 exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" \\
-    --timeout {timeout} {qemu_args} {extra} "$@"
+    --timeout {timeout} {qemu_args} {disk_flags} {extra} "$@"
 """.format(
             runner = runner.files_to_run.executable.short_path,
             emulator = '--qemu "{}/{}"'.format(ctx.attr._qemu_dir[BuildSettingInfo].value, board["qemu"]) if "qemu" in board else "",
@@ -83,6 +93,7 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" \\
             image = image.short_path,
             timeout = ctx.attr.timeout_secs,
             qemu_args = qemu_args,
+            disk_flags = disk_flags,
             extra = " ".join([
                 '--{}="{}"'.format(flag, value)
                 for flag, value in (
@@ -109,6 +120,12 @@ _hermes_qemu_test = rule(
         "expect_problem": attr.string(),
         "expect_output": attr.string(),
         "sim_seeds": attr.int(),
+        "disk": attr.string(),
+        "disk_size": attr.string(),
+        "disk_mkfs": attr.string(),
+        "disk_put": attr.string_list(),
+        "disk_expect": attr.string_list(),
+        "disk_fsck": attr.bool(),
         "_runner": attr.label(
             default = "//tools/qemu_runner",
             cfg = "target",
@@ -215,12 +232,17 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = []):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
     arrive. `expect_problem` and `expect_output` are for testing the harness itself: the
     run passes only if the image fails in the way described.
+
+    `disk` attaches a disk image of `disk_size` as an "sd" or "pflash". Tools from the
+    host prepare and check it, so that other systems' view of it gets tested as well: `disk_mkfs`
+    formats it first as "12", "16" or "32", `disk_put` copies `NAME=text` files onto it, and
+    afterwards `disk_fsck` runs fsck.fat, and `disk_expect` checks for `NAME=text` files.
     """
     _binary(name + "_bin", srcs, deps, modules)
     labels = _config_inputs(name, conf, overlay)
@@ -237,6 +259,12 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             expect_problem = expect_problem,
             expect_output = expect_output,
             sim_seeds = sim_seeds if "qemu" not in BOARDS[board] else 0,
+            disk = disk,
+            disk_size = disk_size,
+            disk_mkfs = disk_mkfs,
+            disk_put = disk_put,
+            disk_expect = disk_expect,
+            disk_fsck = disk_fsck,
             size = size,
             tags = tags + ["qemu"],
         )
