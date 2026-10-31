@@ -22,6 +22,7 @@ pub mod pm;
 pub mod preempt;
 pub mod retained;
 pub mod sched;
+pub mod smf;
 pub mod storage;
 pub mod sync;
 pub mod task_wdt;

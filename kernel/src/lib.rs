@@ -43,6 +43,7 @@ pub mod zbus;
 
 pub use hermes_arch::Cpu;
 pub use hermes_arch_api::{Arch, ExitCode, ResetKind};
+pub use hermes_kcore::smf;
 pub use hermes_kcore::{Instant, Priority, ThreadId, device_define, sys_init};
 #[cfg(CONFIG_USERSPACE)]
 pub use hermes_user as user;
