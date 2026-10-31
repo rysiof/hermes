@@ -1,0 +1,53 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* QEMU's `mps3-an536`, a Cortex-R52. RAM is the first of its DDR, of which it has 3 GiB. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,sram = &ram0;
+        hermes,memprot = &mpu;
+        hermes,console = &uart0;
+        hermes,intc = &gic;
+        hermes,timer = &gtimer;
+    };
+
+    ram0: memory@20000000 {
+        compatible = "mmio-sram";
+        reg = <0x20000000 0x4000000>;
+    };
+
+    mpu: memprot {
+        compatible = "arm,armv8r-mpu";
+        regions = <16>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        /* The CPU's own, which is the first serial port. */
+        uart0: serial@e7c00000 {
+            compatible = "arm,cmsdk-uart";
+            reg = <0xe7c00000 0x1000>;
+        };
+
+        gic: interrupt-controller@f0000000 {
+            compatible = "arm,gic-v3";
+            reg = <0xf0000000 0x10000>, <0xf0100000 0x20000>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+        };
+
+        gtimer: timer {
+            compatible = "arm,armv8-timer";
+            interrupt-parent = <&gic>;
+            interrupts = <30 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+    };
+};

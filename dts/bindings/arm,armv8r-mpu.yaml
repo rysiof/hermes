@@ -1,0 +1,8 @@
+description: Armv8-R MPU, at EL1
+compatible: "arm,armv8r-mpu"
+include: base.yaml
+properties:
+  regions:
+    type: int
+    required: true
+    description: Number of MPU regions.

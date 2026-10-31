@@ -113,7 +113,7 @@ config STACK_SENTINEL
 config USERSPACE
 	bool "User mode"
 	default y
-	depends on MEMPROT_PMP || MEMPROT_ARMV7M_MPU || MEMPROT_ARM64_MMU || MEMPROT_ARMV7A_MMU || MEMPROT_X86_64_PAGING || MEMPROT_SIM
+	depends on MEMPROT_PMP || MEMPROT_ARMV7M_MPU || MEMPROT_ARM64_MMU || MEMPROT_ARMV7A_MMU || MEMPROT_PMSAV8R_MPU || MEMPROT_X86_64_PAGING || MEMPROT_SIM
 	help
 	  Threads that run unprivileged in a memory domain, reach the kernel only
 	  through system calls, and when they fault are ended without harm to

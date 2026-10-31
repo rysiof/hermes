@@ -96,6 +96,17 @@ _ARM32_AR_BOARDS = {
         "qemu_args": _ARM32_A_VIRT_ARGS + ["-cpu", "cortex-a15"],
         "exit": "semihosting",
     },
+    "qemu_cortex_r52": {
+        "platform": "//build/platforms:cortex_r52",
+        "qemu": "qemu-system-arm",
+        "qemu_args": [
+            "-machine",
+            "mps3-an536",
+            "-semihosting-config",
+            "enable=on,target=native",
+        ],
+        "exit": "semihosting",
+    },
     "qemu_cortex_a9": {
         "platform": "//build/platforms:cortex_a",
         "qemu": "qemu-system-arm",
@@ -120,6 +131,9 @@ BOARDS.update(_ARM32_M_BOARDS)
 BOARDS.update(_ARM32_AR_BOARDS)
 BOARDS.update(_ARM64_BOARDS)
 BOARDS.update(_RISCV_BOARDS)
+
+# Other boards that can really reset themselves, as tests of that need. mps3-an536 can't.
+RESET_PORT_BOARDS = [b for b in PORT_BOARDS if b != "qemu_cortex_r52"]
 
 # Runs as a host process, with virtual time.
 SIM_BOARD = "native_sim"

@@ -95,6 +95,11 @@ config MEMPROT_ARMV7A_MMU
 	default y
 	depends on DT_HAS_ARM_ARMV7A_VMSA_ENABLED
 
+config MEMPROT_PMSAV8R_MPU
+	bool "Armv8-R MPU"
+	default y
+	depends on DT_HAS_ARM_ARMV8R_MPU_ENABLED
+
 config MEMPROT_X86_64_PAGING
 	bool "x86_64 paging"
 	default y

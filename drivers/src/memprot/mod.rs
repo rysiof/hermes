@@ -54,6 +54,8 @@ pub mod armv7a_mmu;
 mod mmu;
 #[cfg(CONFIG_MEMPROT_PMP)]
 pub mod pmp;
+#[cfg(CONFIG_MEMPROT_PMSAV8R_MPU)]
+pub mod pmsav8r_mpu;
 #[cfg(CONFIG_MEMPROT_SIM)]
 pub mod sim;
 #[cfg(CONFIG_MEMPROT_X86_64_PAGING)]
@@ -67,6 +69,10 @@ macro_rules! memprot_type {
     (arm_armv7m_mpu, $node:ident) => {
         /// The hardware named by `chosen { hermes,memprot }`.
         pub type Protection = armv7m_mpu::Mpu;
+    };
+    (arm_armv8r_mpu, $node:ident) => {
+        /// The hardware named by `chosen { hermes,memprot }`.
+        pub type Protection = pmsav8r_mpu::Mpu;
     };
     (arm_armv8_vmsa, $node:ident) => {
         /// The hardware named by `chosen { hermes,memprot }`.
