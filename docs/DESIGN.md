@@ -894,13 +894,13 @@ ends of segments left out:
 | Board | No logging | String | Binary | Saved | Saved, in whole pages |
 |---|---|---|---|---|---|
 | `qemu_arm64` | 628,790 | 669,025 | 655,037 | 13,988 | 12,288 |
-| `qemu_cortex_m3` | 61,596 | 99,885 | 87,291 | 12,594 | 12,296 |
-| `qemu_riscv32` | 72,224 | 115,779 | 100,353 | 15,426 | 16,376 |
-| `qemu_riscv64` | 68,722 | 117,955 | 102,093 | 15,862 | 16,384 |
-| `qemu_x86_64` | 611,637 | 658,623 | 645,967 | 12,656 | 12,288 |
+| `qemu_cortex_m3` | 61,596 | 99,883 | 87,291 | 12,592 | 12,288 |
+| `qemu_riscv32` | 72,224 | 115,719 | 100,557 | 15,162 | 16,384 |
+| `qemu_riscv64` | 68,722 | 117,835 | 101,840 | 15,995 | 16,384 |
+| `qemu_x86_64` | 611,637 | 658,623 | 645,855 | 12,768 | 12,288 |
 
-So the win is the strings, or a little more, and about 13% of a small image. A third of what logging
-adds; the other two thirds are the code of 240 calls and of logging itself, which are there either way.
+So the win is the strings, or a little more: about 13% of a small image, though only 2% of the two
+whose page tables make them big. It's a third of what logging adds; the other two thirds are the code of 240 calls and of logging itself, which are there either way.
 The stream is smaller too, though by how much depends on the message: `HLOG1:` and a checksum add 11
 bytes to a record in base64, and a call with a few small arguments comes to about 40 on the console.
 
