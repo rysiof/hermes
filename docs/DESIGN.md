@@ -790,7 +790,7 @@ SoCs: STM32, nRF, ESP32, NXP, Microchip, Renesas, Infineon, Silicon Labs, TI and
 port to those SoCs, so such a driver could neither be linked into an image nor run, and writing one
 untested from a datasheet would be worse than not having it. Each becomes reasonable alongside a port
 to its SoC. The table above is everything that isn't tied to one. Not built, though not tied to a SoC:
-NAND and its FTL (`ftl_dhara`), SD over SPI (`sdhc_spi`), SDIO, NVMe, virtio-blk, LittleFS, long file
+NAND and its FTL (`ftl_dhara`), SD over SPI (`sdhc_spi`), SDIO, NVMe, LittleFS, long file
 names, and DMA or interrupt-driven transfers.
 
 ### 7.11 Synchronization
@@ -1197,6 +1197,92 @@ says, so a retention bug goes round for ever or reaches the wrong stage. It also
 new. On `native_sim`, a reset is the process replacing itself, with retained RAM in a shared `memfd` inherited by
 number, so that the simulator's memory really is lost and a fresh process really is cold. Only the test's own stages
 witness that. `hermes_test(power_off = True)` expects the machine to turn itself off, reported only on the way there.
+
+### 7.16 Virtio
+
+One driver class that gives real devices on many boards, in the place of Zephyr's `drivers/virtio`,
+`drivers/disk/virtio_blk.c` and `drivers/entropy/entropy_virtio.c`.
+
+| Device | MMIO | PCI | Against |
+|---|---|---|---|
+| `virtio-rng`, as `Entropy` | `qemu_arm64`, `qemu_riscv32`, `qemu_riscv64` | Those and `qemu_x86_64` | QEMU's device. Modern and transitional PCI IDs |
+| `virtio-blk`, as `BlockDevice` | The same | The same | QEMU's device, with the host's `mkfs.fat`, `fsck.fat` and `mtools` around it |
+| `virtio-net`, as `Ethernet` | The same | The same | QEMU's device. Two of them on a hub, with frames going from one to the other |
+| Simulated entropy | `native_sim` only | | Not cryptographic: the same bytes on every run, so that a failure can be replayed |
+
+`qemu_cortex_m3` has none of it: `mps2-an385` has no virtio transport and no PCI.
+
+**Where things are.** All decisions are in `kcore::virtio`, in safe code, over two traits: `Registers`, a
+window of a device's registers, and `SharedMemory`, the block of memory that rings and buffers sit in. Those
+two are all that `drivers/src/virtio` has, along with finding devices. The queue, feature negotiation, the
+MMIO and PCI register layouts, walking PCI capabilities and all three device protocols then run on the host
+against `kcore::virtio::model`, which reads the rings as a device would, and can lie.
+
+**A device's word isn't believed.** Rings are in memory a device can write to, so what decides anything is
+kept out of them, and the rings only get a copy: the free list, chain links, and how much of a chain a device
+may write. So a used element is checked against what's really in flight, and refused if its ID is out of
+range or isn't the head of a chain in flight, or if its length is more than the chain could take, or if the
+used index claims more than is outstanding. A refusal, or a timeout, resets the device so that it leaves the
+memory alone from then on, and the queue stays broken. On PCI, a capability list that loops or points out of
+bounds, a window outside its region and a notification address outside its window are refused the same way.
+This defends against bugs and corruption and not a malicious device: without an IOMMU, a device can write
+anywhere in memory if it wants to.
+
+**Everything goes through shared memory**, rather than pointing a device at a caller's buffer. It costs a
+copy, and a request is limited to the size of the block, 32 sectors for a disk, with longer transfers taking
+several. In return a device that wakes up after a timeout can't write on a stack frame that has gone, callers'
+buffers don't have to be reachable by a device, and the model can check data in safe code.
+
+**Barriers.** `SharedMemory::barrier` is `dsb sy`, `fence iorw, iorw` or `mfence`. It comes between a request
+and the index that publishes it, between that index and the notification, and between reading the used index
+and what it says is there. QEMU would never notice their absence, so the model counts the order of accesses,
+and those are the only tests of them.
+
+**Polling.** All of this polls, with `VIRTQ_AVAIL_F_NO_INTERRUPT` set so that a device doesn't raise a line
+nobody is listening to. A thread waiting for a device spins, so nothing of lower priority runs meanwhile. MMIO
+slots have their interrupts in the devicetree, for when this changes. Waiting would have to happen in the kernel,
+above these drivers, and PCI would need MSI-X or its INTx routing as well. There's a limit of 100 million looks
+at a device before it counts as gone, as nothing at this level has a clock.
+
+**Devices are found, not described.** What's behind a transport depends on QEMU's command line, so a board's
+devicetree lists its transports, and `dts/common/virtio.dtsi` lists what can be behind them, `disabled`. An image
+enables what it wants with an overlay, as one enabled and missing says so at every boot:
+
+```dts
+&entropy0 { status = "okay"; };
+```
+
+```rust
+let entropy = hermes_drivers::entropy::of(hermes::device::get("entropy0").unwrap()).unwrap();
+entropy.fill(&mut key)?;
+
+let mut disk = hermes::storage::virtio_disk("virtio_blk0")?;   // a BlockDevice, so FAT goes on top
+hermes::fs::mount("vd", disk)?;
+
+let eth = hermes_drivers::ethernet::of(hermes::device::get("eth0").unwrap()).unwrap();
+eth.send(&frame)?;                                             // from the destination address on
+let got = eth.receive(&mut buffer)?;                           // Some(length) if a frame was there
+```
+
+At boot each takes the next device of its type that nobody has, MMIO before PCI. `drivers/src/entropy/mod.rs`
+and `drivers/src/ethernet/mod.rs` hold the classes. `Entropy::fill` and `Ethernet`'s methods take `&self` on a
+shared device, so a thread finding it in use gets `Busy` rather than waiting: nothing below the kernel can block,
+and spinning could wait for ever on a lower-priority thread this one keeps from running. A disk is opened by
+one owner, and `Busy` for anyone else.
+
+**PCI.** `pci.rs` finds virtio by vendor, on bus 0 at function 0, and places each one's registers at
+`bar-address` plus 64 KiB per slot, turning on memory decoding and bus mastering, which SeaBIOS may or may not have
+left on. Only the modern, capability-based interface is handled, on both ID ranges. A transitional device's
+type is in its subsystem ID.
+
+**MMIO.** QEMU's transport is the legacy interface unless given `-global virtio-mmio.force-legacy=false`,
+which `VIRTIO_MMIO_ARGS` in the registry adds for tests that ask. A legacy device is refused with `-95`,
+which is tested, rather than ignored. On `qemu_arm64`, `virt` also has a virtio network interface of its own on
+PCI, unless told `-nic none`, so a test of a missing one has to say that.
+
+**Testing frames for real.** `-netdev hubport` joins two `virtio-net` devices through QEMU's network layer,
+with no host network involved, and each frame is checked byte for byte at the other end, in both directions, at
+the largest and smallest sizes, and many times the number of buffers.
 
 ## 8. Physical boards
 
