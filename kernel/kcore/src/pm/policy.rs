@@ -149,7 +149,10 @@ mod tests {
         let mut reversed = STATES;
         reversed.reverse();
         assert_eq!(choose(&reversed, &StateLocks::new(), None), SystemState::SuspendToRam);
-        assert_eq!(choose(&reversed, &StateLocks::new(), Some(1100)), SystemState::SuspendToIdle);
+        assert_eq!(
+            choose(&reversed, &StateLocks::new(), Some(1100)),
+            SystemState::SuspendToIdle
+        );
     }
 
     #[test]

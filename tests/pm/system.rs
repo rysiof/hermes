@@ -27,7 +27,14 @@ fn notifier_event(state: SystemState, phase: Phase) -> Event {
 
 fn logging_notifier(change: Change) {
     log(notifier_event(change.state, change.phase));
-    assert_eq!(system::state(), if change.phase == Phase::Entering { change.state } else { Active });
+    assert_eq!(
+        system::state(),
+        if change.phase == Phase::Entering {
+            change.state
+        } else {
+            Active
+        }
+    );
 }
 
 static FIRST: AtomicU8 = AtomicU8::new(0);
@@ -56,7 +63,11 @@ fn state_for_sleep(ms: u64) -> SystemState {
     system::on_change(first_state_notifier).unwrap();
     sleep(ms);
     system::remove_on_change(first_state_notifier);
-    assert_eq!(ENTRIES.load(SeqCst), EXITS.load(SeqCst), "entries and exits don't pair up");
+    assert_eq!(
+        ENTRIES.load(SeqCst),
+        EXITS.load(SeqCst),
+        "entries and exits don't pair up"
+    );
     SystemState::from_raw(FIRST.load(SeqCst))
 }
 
@@ -140,6 +151,10 @@ hermes::ktest! {
         for device in all_devices() {
             assert_eq!(state(device), PowerState::Active, "{}", device.path());
         }
+        // Ports whose wait takes the interrupt there and then wake in its handler. On the others the
+        // interrupt is still pending, so the idle thread gets there first.
+        let in_handler = cfg!(any(CONFIG_ARCH_X86_64, CONFIG_ARCH_SIM));
+        assert_eq!(RESUMED_IN_INTERRUPT.load(SeqCst), in_handler);
     }
 
     fn runtime_idle_leaves_devices_alone() {
@@ -182,9 +197,9 @@ hermes::ktest! {
 
     fn a_device_that_wont_sleep_means_staying_awake() {
         fresh();
-        // The last to go refuses, so the other three have to come back.
-        let [d, c, b, a] = probes_in_suspend_order();
-        a.fail_next(Suspend, -31);
+        // The third to go refuses, so the fourth is never asked, and the first two come back.
+        let [d, c, b, _] = probes_in_suspend_order();
+        b.fail_next(Suspend, -31);
         system::on_change(logging_notifier).unwrap();
         policy::set_policy(Some(prefer_standby));
         sleep(1);
@@ -195,8 +210,6 @@ hermes::ktest! {
             event(d, Suspend),
             event(c, Suspend),
             event(b, Suspend),
-            event(a, Suspend),
-            event(b, Resume),
             event(c, Resume),
             event(d, Resume),
             notifier_event(Standby, Phase::Exited),
@@ -294,11 +307,12 @@ hermes::ktest! {
     }
 
     fn the_default_policy_never_turns_the_machine_off() {
-        // Nothing due and every other state locked. Getting here at all says it didn't.
+        // Longer than soft-off's numbers ask for, and every other state locked. Getting past this
+        // at all says it didn't.
         for state in [RuntimeIdle, SuspendToIdle, Standby, SuspendToRam] {
             state_lock(state);
         }
-        sleep(DEEP);
+        sleep(1500);
         for state in [RuntimeIdle, SuspendToIdle, Standby, SuspendToRam] {
             state_unlock(state);
         }

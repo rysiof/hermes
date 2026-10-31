@@ -71,4 +71,3 @@ macro_rules! define_sim_power_domain {
 }
 
 hermes_dt::dt_foreach_okay_hermes_sim_power_domain!(define_sim_power_domain);
-

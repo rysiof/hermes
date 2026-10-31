@@ -101,6 +101,9 @@ pub fn probe_action(device: &'static Device, action: PmAction) -> Result<(), i32
     assert_domain_is_powered(device);
     SEEN_DURING.store(device.power_state() as u8, SeqCst);
     log(event(probe, action));
+    if action == PmAction::Resume {
+        RESUMED_IN_INTERRUPT.store(hermes::irq::in_isr(), SeqCst);
+    }
     if action == PmAction::Resume && SLOW_RESUME.load(SeqCst) {
         hermes::time::sleep(20);
     }
@@ -156,6 +159,9 @@ pub const BUSY: Result<(), PmError> = Err(PmError::Busy);
 
 /// Makes a resume block in the driver, as a real one waiting for hardware might.
 pub static SLOW_RESUME: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Whether the latest resume ran in an interrupt handler.
+pub static RESUMED_IN_INTERRUPT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// True if the log has this event, whatever else it has.
 pub fn logged_event(wanted: Event) -> bool {

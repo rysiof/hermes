@@ -57,7 +57,11 @@ pub fn state_lock(state: SystemState) {
 /// eventually allow a state something else relies on staying out of.
 pub fn state_unlock(state: SystemState) {
     let mut guard = KernelGuard::lock();
-    assert!(INNER.get(&mut guard.token).locks.unlock(state), "{:?} wasn't locked", state);
+    assert!(
+        INNER.get(&mut guard.token).locks.unlock(state),
+        "{:?} wasn't locked",
+        state
+    );
 }
 
 /// True if a state is forbidden right now.

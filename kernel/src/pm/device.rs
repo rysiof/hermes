@@ -15,8 +15,8 @@ use crate::device::{Device, device_at};
 use crate::irq::in_isr;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use hermes_kcore::device::{DeviceStatus, NO_INDEX};
-use hermes_kcore::pm::tree::{self, Node, Tree};
 use hermes_kcore::pm::PmAction;
+use hermes_kcore::pm::tree::{self, Node, Tree};
 
 /// All devices, by their place in the record section. Other entries there have no parent and
 /// nothing below them, so nothing ever reaches them.
@@ -93,7 +93,8 @@ pub(super) fn operation<R>(body: impl FnOnce(&Devices) -> Result<R, PmError>) ->
     let locked = crate::device::threads_running();
     #[cfg(CONFIG_MULTITHREADING)]
     if locked {
-        LOCK.lock(crate::time::Timeout::Forever).expect("waiting forever can't fail");
+        LOCK.lock(crate::time::Timeout::Forever)
+            .expect("waiting forever can't fail");
     }
     let result = body(&Devices);
     #[cfg(CONFIG_MULTITHREADING)]

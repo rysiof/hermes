@@ -113,7 +113,10 @@ pub fn retained_region(size: usize) -> *mut u8 {
     } else {
         // SAFETY: as above.
         let text = unsafe { core::ffi::CStr::from_ptr(inherited) };
-        text.to_str().ok().and_then(|t| t.parse().ok()).expect("sim: bad retained fd")
+        text.to_str()
+            .ok()
+            .and_then(|t| t.parse().ok())
+            .expect("sim: bad retained fd")
     };
     // SAFETY: asks for fresh mapping of a file at least this long.
     let memory = unsafe { mmap(core::ptr::null_mut(), size, PROT_READ_WRITE, MAP_SHARED, fd, 0) };
@@ -127,7 +130,8 @@ fn create_retained_file(size: usize) -> i32 {
     let fd = unsafe { memfd_create(c"hermes-retained".as_ptr(), 0) };
     assert!(fd >= 0, "sim: can't make retained RAM");
     // SAFETY: an ordinary call on the file just made.
-    assert!(unsafe { ftruncate(fd, size as i64) } == 0, "sim: can't size retained RAM");
+    let status = unsafe { ftruncate(fd, size as i64) };
+    assert!(status == 0, "sim: can't size retained RAM");
     // Enough for an i32's digits and the NUL.
     let mut text = [0u8; 12];
     let mut at = text.len() - 1;

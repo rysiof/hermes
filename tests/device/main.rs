@@ -34,7 +34,11 @@ fn log_position(id: u32) -> usize {
 }
 
 fn init(device: &'static Device) -> Result<(), i32> {
-    assert_eq!(device.status(), DeviceStatus::NotReady, "started before its init finished");
+    assert_eq!(
+        device.status(),
+        DeviceStatus::NotReady,
+        "started before its init finished"
+    );
     assert_eq!(device.current_level_is_its_own(), true);
     record(device.identity.ordinal);
     Ok(())
@@ -112,16 +116,62 @@ struct Api(u32);
 
 static API: Api = Api(77);
 
-hermes::device_define!(DEV_AFTER_FAILING, node = hermes_dt::labels::dev_after_failing, level = Application, init = init);
-hermes::device_define!(DEV_FAILING, node = hermes_dt::labels::dev_failing, level = Application, init = failing_init);
-hermes::device_define!(DEV_APP, node = hermes_dt::labels::dev_app, level = Application, init = init_using_work);
-hermes::device_define!(DEV_POST, node = hermes_dt::labels::dev_post, level = PostKernel, init = init_that_blocks);
-hermes::device_define!(DEV_PRE2, node = hermes_dt::labels::dev_pre2, level = PreKernel2, init = init_needing_timer);
-hermes::device_define!(DEV_PRE1, node = hermes_dt::labels::dev_pre1, level = PreKernel1, init = init_needing_heap);
-hermes::device_define!(DEV_FAILING_EARLY, node = hermes_dt::labels::dev_failing_early, level = Early, init = failing_init);
-hermes::device_define!(DEV_EARLY, node = hermes_dt::labels::dev_early, level = Early, init = init);
+hermes::device_define!(
+    DEV_AFTER_FAILING,
+    node = hermes_dt::labels::dev_after_failing,
+    level = Application,
+    init = init
+);
+hermes::device_define!(
+    DEV_FAILING,
+    node = hermes_dt::labels::dev_failing,
+    level = Application,
+    init = failing_init
+);
+hermes::device_define!(
+    DEV_APP,
+    node = hermes_dt::labels::dev_app,
+    level = Application,
+    init = init_using_work
+);
+hermes::device_define!(
+    DEV_POST,
+    node = hermes_dt::labels::dev_post,
+    level = PostKernel,
+    init = init_that_blocks
+);
+hermes::device_define!(
+    DEV_PRE2,
+    node = hermes_dt::labels::dev_pre2,
+    level = PreKernel2,
+    init = init_needing_timer
+);
+hermes::device_define!(
+    DEV_PRE1,
+    node = hermes_dt::labels::dev_pre1,
+    level = PreKernel1,
+    init = init_needing_heap
+);
+hermes::device_define!(
+    DEV_FAILING_EARLY,
+    node = hermes_dt::labels::dev_failing_early,
+    level = Early,
+    init = failing_init
+);
+hermes::device_define!(
+    DEV_EARLY,
+    node = hermes_dt::labels::dev_early,
+    level = Early,
+    init = init
+);
 hermes::device_define!(DEV_C, node = hermes_dt::labels::dev_c, level = PreKernel1, init = init);
-hermes::device_define!(DEV_B, node = hermes_dt::labels::dev_b, level = PreKernel1, init = init, api = &API);
+hermes::device_define!(
+    DEV_B,
+    node = hermes_dt::labels::dev_b,
+    level = PreKernel1,
+    init = init,
+    api = &API
+);
 hermes::device_define!(DEV_A, node = hermes_dt::labels::dev_a, level = PreKernel1, init = init);
 // No init and no driver to speak of: it's ready as soon as its level runs.
 hermes::device_define!(DEV_BARE, node = hermes_dt::labels::dev_bare, level = PostKernel);

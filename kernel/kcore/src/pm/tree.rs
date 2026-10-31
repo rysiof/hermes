@@ -99,18 +99,6 @@ fn parent_is_active<T: Tree>(tree: &T, device: usize) -> bool {
         .is_none_or(|p| tree.node(p).state == PowerState::Active)
 }
 
-fn is_within<T: Tree>(tree: &T, mut device: usize, root: usize) -> bool {
-    loop {
-        if device == root {
-            return true;
-        }
-        match tree.parent(device) {
-            Some(parent) => device = parent,
-            None => return false,
-        }
-    }
-}
-
 /// `pm::device::suspend`: `Active` to `Suspended`. Refused while it's held or anything below it
 /// is awake. Doing it twice is fine.
 pub fn suspend<T: Tree>(tree: &T, device: usize) -> Result<(), PmError> {
@@ -209,7 +197,8 @@ pub fn turn_off<T: Tree>(tree: &T, root: usize) -> Result<(), PmError> {
     if tree.node(root).state == PowerState::Off {
         return Ok(());
     }
-    if (0..tree.len()).any(|d| is_within(tree, d, root) && tree.node(d).usage > 0) {
+    // A hold anywhere below shows up here too, as each hold holds its whole chain of domains.
+    if tree.node(root).usage > 0 {
         return Err(PmError::Busy);
     }
     let result = take_power(tree, root, root);
@@ -356,11 +345,7 @@ pub fn run_due_puts<T: Tree>(tree: &T, now: u64) -> (Option<u64>, Result<(), PmE
 /// Its state afterwards says which happened.
 pub fn system_suspend<T: Tree>(tree: &T, device: usize) -> Result<(), PmError> {
     let node = tree.node(device);
-    if node.state != PowerState::Active
-        || node.usage > 0
-        || !tree.has_action(device)
-        || any_child_awake(tree, device)
-    {
+    if node.state != PowerState::Active || node.usage > 0 || !tree.has_action(device) || any_child_awake(tree, device) {
         return Ok(());
     }
     step(tree, device, PmAction::Suspend)?;
@@ -822,7 +807,9 @@ mod tests {
         }
 
         fn kids(&self, d: usize) -> Vec<usize> {
-            (0..self.parents.len()).filter(|&c| self.parents[c] == Some(d)).collect()
+            (0..self.parents.len())
+                .filter(|&c| self.parents[c] == Some(d))
+                .collect()
         }
 
         fn descendants(&self, d: usize) -> Vec<usize> {
@@ -1101,8 +1088,8 @@ mod tests {
                     d
                 })
                 .collect();
-            for d in 0..tree.len() {
-                if before[d].state == Active && before[d].usage > 0 {
+            for (d, node) in before.iter().enumerate() {
+                if node.state == Active && node.usage > 0 {
                     assert!(!suspended.contains(&d), "seed {seed}: suspended a held device");
                 }
             }

@@ -7,11 +7,10 @@
 //! | Word | Holds |
 //! |---|---|
 //! | 0 | [`MAGIC`] |
-//! | 1 | Size of the whole block, in words |
-//! | 2 | Warm boots since the last cold one |
-//! | 3 | What the image asked for just before resetting |
-//! | 4.. | The application's data |
-//! | last | CRC-32 of everything before it |
+//! | 1 | Warm boots since the last cold one |
+//! | 2 | What the image asked for just before resetting |
+//! | 3.. | The application's data |
+//! | last | CRC-32 of everything before it, which a block of another size won't have there |
 
 const MAGIC: u32 = 0x4852_4d31;
 /// Left by a cold reboot, in a block that's otherwise wiped: a cold reset is free to lose RAM,
@@ -19,10 +18,9 @@ const MAGIC: u32 = 0x4852_4d31;
 const COLD_MARK: u32 = 0x434f_4c44;
 
 const WORD_MAGIC: usize = 0;
-const WORD_SIZE: usize = 1;
-const WORD_BOOTS: usize = 2;
-const WORD_REQUEST: usize = 3;
-const HEADER_WORDS: usize = 4;
+const WORD_BOOTS: usize = 1;
+const WORD_REQUEST: usize = 2;
+const HEADER_WORDS: usize = 3;
 
 /// The smallest usable block: a header and a checksum, with no room for application data.
 pub const MIN_WORDS: usize = HEADER_WORDS + 1;
@@ -74,7 +72,11 @@ pub fn crc32(words: &[u32]) -> u32 {
         for byte in word.to_le_bytes() {
             crc ^= u32::from(byte);
             for _ in 0..8 {
-                crc = if crc & 1 != 0 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
             }
         }
     }
@@ -91,16 +93,12 @@ pub fn is_valid(block: &[u32]) -> bool {
     let Some((crc, body)) = block.split_last() else {
         return false;
     };
-    block.len() >= MIN_WORDS
-        && body[WORD_MAGIC] == MAGIC
-        && body[WORD_SIZE] == block.len() as u32
-        && crc32(body) == *crc
+    block.len() >= MIN_WORDS && body[WORD_MAGIC] == MAGIC && crc32(body) == *crc
 }
 
 fn format(block: &mut [u32]) {
     block.fill(0);
     block[WORD_MAGIC] = MAGIC;
-    block[WORD_SIZE] = block.len() as u32;
     seal(block);
 }
 

@@ -86,13 +86,12 @@ fn path_of(index: usize) -> &'static str {
     crate::device::device_at(index).map_or("?", |d| d.path())
 }
 
-/// Suspends what can be, last started first. If a device refuses, whatever had gone already comes
-/// back, and the sleep goes ahead with all of them awake, as the CPU can still rest.
+/// Suspends what can be, last started first. If a device refuses, that's as far as it goes: what
+/// it depends on stays awake for it, and the CPU can still rest. What did go comes back on waking.
 fn suspend_devices() {
     for device in crate::device::walk_reverse() {
         if let Err(error) = tree::system_suspend(&Devices, device) {
             crate::println!("pm: {} won't suspend: {:?}", path_of(device), error);
-            resume_devices();
             return;
         }
     }

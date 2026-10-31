@@ -13,7 +13,7 @@ use hermes::test;
 use hermes::{Arch, Cpu, ResetKind, println};
 
 // Four resets: warm by request, one nobody asked for, cold by request, and one with RAM damaged.
-const CASES: usize = 10;
+const CASES: usize = 11;
 
 const MESSAGE: &[u8] = b"kept across reset";
 const STAGE_OFFSET: usize = 32;
@@ -63,6 +63,23 @@ fn entry() {
     }
 }
 
+/// Writes to the last of what the heap can hand out. If that were retained memory, the next boot
+/// would find it damaged. The rest doesn't matter, and filling it would take a while.
+fn fill_the_end_of_the_heap() {
+    #[cfg(CONFIG_HEAP)]
+    {
+        const TAIL: usize = 8192;
+        let largest = hermes::mem::stats().largest_free;
+        assert!(largest > TAIL);
+        let memory = hermes::mem::alloc(largest, 8).unwrap();
+        // SAFETY: just allocated, at least this long, and nothing else has it.
+        unsafe {
+            memory.as_ptr().add(largest - TAIL).write_bytes(0xa5, TAIL);
+            hermes::mem::free(memory);
+        }
+    }
+}
+
 fn first_boot() {
     test::begin("reboot", CASES);
     test::case("a_cold_start_is_cold", || {
@@ -80,6 +97,7 @@ fn first_boot() {
         assert!(retained_mem::write(room, b"x").is_err());
         assert!(retained_mem::read(room, &mut [0]).is_err());
     });
+    test::case("the_heap_stays_out_of_retained_memory", fill_the_end_of_the_heap);
     retained_mem::write(MESSAGE_OFFSET, MESSAGE).unwrap();
     set_stage(1);
     boot::sys_reboot(ResetKind::Warm);

@@ -283,7 +283,10 @@ pub enum InitTarget {
     /// The one entry that's always there, so that a host link defines the section's bounds.
     Sentinel,
     Device(&'static Device),
-    Sys { name: &'static str, run: SysInitFn },
+    Sys {
+        name: &'static str,
+        run: SysInitFn,
+    },
 }
 
 /// One thing to start during boot.

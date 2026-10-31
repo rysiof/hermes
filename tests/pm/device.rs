@@ -198,7 +198,14 @@ fn never_ready_init(_device: &'static hermes::device::Device) -> Result<(), i32>
     Err(-1)
 }
 
-hermes::device_define!(NEVER_READY, node = hermes_dt::labels::never_ready, level = Early, init = never_ready_init, pm = probe_action, api = &PROBE_NEVER);
+hermes::device_define!(
+    NEVER_READY,
+    node = hermes_dt::labels::never_ready,
+    level = Early,
+    init = never_ready_init,
+    pm = probe_action,
+    api = &PROBE_NEVER
+);
 static PROBE_NEVER: Probe = Probe::new(9);
 
 #[cfg(CONFIG_WORKQUEUE)]
