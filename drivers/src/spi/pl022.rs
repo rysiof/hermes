@@ -11,10 +11,13 @@ use hermes_kcore::spi::{ChipSelect, SpiConfig, SpiController, SpiError};
 
 const EBUSY: i32 = 16;
 
+/// Who to tell when there's room, and what to tell them.
+type Notify = Option<(fn(usize), usize)>;
+
 pub struct Controller {
     base: usize,
     inner: BusLock<Pl022<Mmio>>,
-    notify: IrqCell<Option<(fn(usize), usize)>>,
+    notify: IrqCell<Notify>,
 }
 
 impl Controller {

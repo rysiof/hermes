@@ -228,7 +228,7 @@ impl<M: AsRef<[u8]> + AsMut<[u8]>> SimNor<M> {
                 self.params.jedec_id.get(at).copied().unwrap_or(0)
             }
             Phase::SendStatus => {
-                let status = u8::from(self.busy > 0) * STATUS_BUSY | u8::from(self.write_enabled) * STATUS_WEL;
+                let status = (u8::from(self.busy > 0) * STATUS_BUSY) | (u8::from(self.write_enabled) * STATUS_WEL);
                 self.busy = self.busy.saturating_sub(1);
                 status
             }
