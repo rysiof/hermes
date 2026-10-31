@@ -158,6 +158,12 @@ _ARM32_AR_BOARDS = {
         ],
         "exit": "semihosting",
     },
+    "qemu_zynq_a9": {
+        "platform": "//build/platforms:cortex_a",
+        "qemu": "qemu-system-arm",
+        "qemu_args": ["-machine", "xilinx-zynq-a9", "-m", "256M"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
 }
 
 def _arm64_virt(cpu, machine = "", platform = "//build/platforms:arm64"):
@@ -185,6 +191,27 @@ _ARM64_BOARDS = {
     "qemu_arm64_el2": _arm64_virt("cortex-a53", ",virtualization=on"),
     "qemu_arm64_el3": _arm64_virt("cortex-a53", ",secure=on"),
     "qemu_arm64_fp": _arm64_virt("cortex-a53", platform = "//build/platforms:arm64_fp"),
+    "qemu_arm64_gicv2": {
+        "platform": "//build/platforms:arm64",
+        "qemu": "qemu-system-aarch64",
+        "qemu_args": [
+            "-machine",
+            "virt,gic-version=2,highmem=off",
+            "-cpu",
+            "cortex-a53",
+            "-m",
+            "64M",
+        ] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
+    # Starts at EL1, as it's not told `secure=on` or `virtualization=on`, with the other three
+    # A53s powered off and the R5s not there.
+    "qemu_zcu102": {
+        "platform": "//build/platforms:arm64",
+        "qemu": "qemu-system-aarch64",
+        "qemu_args": ["-machine", "xlnx-zcu102", "-m", "256M"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
     # No GIC and no PSCI. QEMU runs an ELF's entry on all four CPUs, at EL3, where the firmware it's
     # standing in for would have left the first at EL2. It only has the amount of RAM it has.
     "qemu_raspi3b": {
@@ -201,7 +228,16 @@ _ARM64_BOARDS = {
         "cpus": 4,
     },
 }
-_RISCV_BOARDS = {}
+_RISCV_BOARDS = {
+    # With no firmware, and both harts starting at the first address of RAM: the E51 parks itself.
+    "qemu_sifive_u": {
+        "platform": "//build/platforms:riscv64",
+        "qemu": "qemu-system-riscv64",
+        "qemu_args": ["-machine", "sifive_u", "-bios", "none", "-smp", "2", "-m", "64M"] + _SEMIHOSTING,
+        "exit": "semihosting",
+        "cpus": 2,
+    },
+}
 
 # Cortex-M beyond the M3, for what's specific to that family's machines.
 ARM32_M_BOARDS = sorted(_ARM32_M_BOARDS.keys())
@@ -215,14 +251,18 @@ _NO_USER_MODE_BOARDS = ["qemu_cortex_m0"]
 _SMALL_RAM_BOARDS = ["qemu_cortex_m0"]
 PORT_BOARDS_WITH_USER_MODE = [b for b in PORT_BOARDS if b not in _NO_USER_MODE_BOARDS]
 PORT_BOARDS_WITH_RAM = [b for b in PORT_BOARDS if b not in _SMALL_RAM_BOARDS]
+# Without those whose memory protection can't hold many separate regions in a domain, as user mode's
+# own tests ask for. A U54's eight PMP entries hold an image and a stack and little else.
+PORT_BOARDS_WITH_MANY_REGIONS = [b for b in PORT_BOARDS_WITH_USER_MODE if b != "qemu_sifive_u"]
 
 BOARDS.update(_ARM32_M_BOARDS)
 BOARDS.update(_ARM32_AR_BOARDS)
 BOARDS.update(_ARM64_BOARDS)
 BOARDS.update(_RISCV_BOARDS)
 
-# Other boards that can really reset themselves, as tests of that need. mps3-an536 can't.
-RESET_PORT_BOARDS = [b for b in PORT_BOARDS if b != "qemu_cortex_r52"]
+# Other boards that can really reset themselves, as tests of that need. mps3-an536 can't, and
+# nothing answers on zcu102 with no firmware.
+RESET_PORT_BOARDS = [b for b in PORT_BOARDS if b not in ["qemu_cortex_r52", "qemu_zcu102"]]
 
 # Runs as a host process, with virtual time.
 SIM_BOARD = "native_sim"

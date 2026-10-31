@@ -9,10 +9,13 @@
 
 use super::Cpu;
 use core::arch::asm;
-use hermes_arch_api::cache::{Cache, LineOp};
+use hermes_arch_api::cache::Cache;
+#[cfg(CONFIG_RISCV_ZICBOM)]
+use hermes_arch_api::cache::LineOp;
 
 /// `cbo.*`, by what the assembler can't be told about this target: `.insn`, as Rust has no way to
 /// turn on an extension for one function.
+#[cfg(CONFIG_RISCV_ZICBOM)]
 macro_rules! cbo {
     ($operation:literal, $address:expr) => {
         asm!(concat!(".insn i 0x0f, 2, x0, {0}, ", $operation), in(reg) $address, options(nostack))

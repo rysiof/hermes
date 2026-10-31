@@ -1,0 +1,6 @@
+description: Cadence UART, as on Xilinx Zynq and ZynqMP
+compatible: "xlnx,xuartps"
+include: base.yaml
+properties:
+  reg:
+    required: true

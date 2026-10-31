@@ -1,0 +1,6 @@
+description: The system-level control registers of a Zynq 7000, which reset the machine
+compatible: "xlnx,zynq-slcr"
+include: base.yaml
+properties:
+  reg:
+    required: true

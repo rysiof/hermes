@@ -1,10 +1,10 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS_WITH_USER_MODE")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS_WITH_MANY_REGIONS")
 
 hermes_test(
     name = "user",
     srcs = ["main.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS_WITH_USER_MODE,
+    boards = ALL_BOARDS + PORT_BOARDS_WITH_MANY_REGIONS,
     conf = "prj.conf",
     timeout_secs = 60,
 )

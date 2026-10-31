@@ -153,8 +153,38 @@ mod board {
     }
 }
 
+/// A Zynq's system-level control registers, which reset the machine, and have nothing to turn it off.
+#[cfg(CONFIG_ARM32_ZYNQ_SLCR)]
+mod board {
+    use super::super::cortex_ar::{ADP_STOPPED_APPLICATION_EXIT, SEMIHOSTING_SYS_EXIT};
+    use core::arch::asm;
+    use hermes_dt::labels::slcr;
+
+    const SLCR_UNLOCK: usize = slcr::REG_ADDR + 0x008;
+    const UNLOCK_KEY: u32 = 0xdf0d;
+    const PSS_RST_CTRL: usize = slcr::REG_ADDR + 0x200;
+    const SOFT_RST: u32 = 1;
+
+    pub fn reset() {
+        // SAFETY: registers of the devicetree's node for this one thing, which resets the machine.
+        unsafe {
+            (SLCR_UNLOCK as *mut u32).write_volatile(UNLOCK_KEY);
+            (PSS_RST_CTRL as *mut u32).write_volatile(SOFT_RST);
+        }
+    }
+
+    pub fn power_off() {
+        // SAFETY: semihosting call, as in `exit`.
+        unsafe {
+            asm!("svc #0x123456", in("r0") SEMIHOSTING_SYS_EXIT, in("r1") ADP_STOPPED_APPLICATION_EXIT);
+        }
+    }
+
+    pub(crate) use super::a9_cycle_count as cycle_count;
+}
+
 /// A Versatile Express motherboard has a system controller, which does these by request.
-#[cfg(CONFIG_CPU_CORTEX_A9)]
+#[cfg(all(CONFIG_CPU_CORTEX_A9, not(CONFIG_ARM32_ZYNQ_SLCR)))]
 mod board {
     const SYS_CFGCTRL: *mut u32 = 0x1000_00a4 as *mut u32;
     const SYS_CFGSTAT: *const u32 = 0x1000_00a8 as *const u32;
@@ -192,20 +222,23 @@ mod board {
         request(FUNCTION_SHUTDOWN);
     }
 
-    /// An A9 has no generic timer. Its global timer counts, whether or not it's the system timer.
-    pub fn cycle_count() -> u64 {
-        use hermes_dt::labels::gtimer;
-        let low = gtimer::REG_ADDR as *const u32;
-        let high = (gtimer::REG_ADDR + 4) as *const u32;
-        // SAFETY: reads of a free-running counter, whose two halves can't be read in one go, so that
-        // it's read until the high half stays the same.
-        unsafe {
-            loop {
-                let before = high.read_volatile();
-                let count = low.read_volatile();
-                if high.read_volatile() == before {
-                    return u64::from(before) << 32 | u64::from(count);
-                }
+    pub(crate) use super::a9_cycle_count as cycle_count;
+}
+
+/// An A9 has no generic timer. Its global timer counts, whether or not it's the system timer.
+#[cfg(CONFIG_CPU_CORTEX_A9)]
+pub(crate) fn a9_cycle_count() -> u64 {
+    use hermes_dt::labels::gtimer;
+    let low = gtimer::REG_ADDR as *const u32;
+    let high = (gtimer::REG_ADDR + 4) as *const u32;
+    // SAFETY: reads of a free-running counter, whose two halves can't be read in one go, so that
+    // it's read until the high half stays the same.
+    unsafe {
+        loop {
+            let before = high.read_volatile();
+            let count = low.read_volatile();
+            if high.read_volatile() == before {
+                return u64::from(before) << 32 | u64::from(count);
             }
         }
     }

@@ -1,0 +1,68 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* QEMU's `xilinx-zynq-a9`: a Cortex-A9, with DDR from 0, the I/O peripherals at 0xe0000000 and the
+ * SLCR, PL330 and MPCore at 0xf8000000. The first MiB is left out of the map, so null faults. There's
+ * as much as the machine's given, but this is as much as the other boards have. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,sram = &ram0;
+        hermes,memprot = &mmu;
+        hermes,console = &uart0;
+        hermes,intc = &gic;
+        hermes,timer = &gtimer;
+    };
+
+    ram0: memory@100000 {
+        compatible = "mmio-sram";
+        reg = <0x100000 0x3f00000>;
+    };
+
+    /* The I/O peripherals, and the SLCR, PS devices and MPCore. */
+    mmu: memprot {
+        compatible = "arm,armv7a-vmsa";
+        reg = <0xe0000000 0x100000>, <0xf8000000 0x1000000>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        uart0: serial@e0000000 {
+            compatible = "xlnx,xuartps";
+            reg = <0xe0000000 0x1000>;
+            interrupt-parent = <&gic>;
+            interrupts = <59 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        slcr: slcr@f8000000 {
+            compatible = "xlnx,zynq-slcr";
+            reg = <0xf8000000 0x1000>;
+        };
+
+        /* A GICv1: the distributor, then the CPU interface. */
+        gic: interrupt-controller@f8f01000 {
+            compatible = "arm,gic-v2";
+            reg = <0xf8f01000 0x1000>, <0xf8f00100 0x100>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+            /* An interrupt from the programmable logic on a real one. QEMU has nothing there. */
+            soft-line = <95>;
+        };
+
+        /* QEMU counts every 10 ns. On real hardware it's half the CPU's clock. */
+        gtimer: timer@f8f00200 {
+            compatible = "arm,cortex-a9-global-timer";
+            reg = <0xf8f00200 0x100>;
+            clock-frequency = <100000000>;
+            interrupt-parent = <&gic>;
+            interrupts = <27 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+    };
+};

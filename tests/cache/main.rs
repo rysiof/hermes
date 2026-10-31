@@ -165,10 +165,11 @@ fn expected() -> Expected {
     // Nothing to ask about at all, on either: it's Kconfig's, and it just isn't known.
     #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
     {
+        const LINE: usize = hermes_config::DCACHE_LINE_SIZE as usize;
         Expected {
-            data_line: 64,
+            data_line: LINE,
             instr_line: 0,
-            granule: 64,
+            granule: LINE,
             levels: &[],
             instr: None,
             has_enable_bit: false,

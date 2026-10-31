@@ -7,3 +7,7 @@ properties:
   clock-frequency:
     type: int
     required: true
+  hart:
+    type: int
+    default: 0
+    description: The hart the kernel runs on, whose compare and software interrupt registers are the ones used.

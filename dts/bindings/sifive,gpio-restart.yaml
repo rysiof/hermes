@@ -1,0 +1,6 @@
+description: A SiFive GPIO controller whose pin 10 resets the machine, as on QEMU's sifive_u
+compatible: "sifive,gpio-restart"
+include: base.yaml
+properties:
+  reg:
+    required: true

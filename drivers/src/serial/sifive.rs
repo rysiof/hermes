@@ -1,0 +1,58 @@
+//! The SiFive UART, as on an FU540, and Zephyr's `uart_sifive`. Its baud rate divider is left alone: a
+//! real board would want that worked out from PRCI's clocks, and QEMU doesn't pace it.
+
+use super::Uart;
+
+const TXDATA: usize = 0x00;
+const RXDATA: usize = 0x04;
+const TXCTRL: usize = 0x08;
+const RXCTRL: usize = 0x0c;
+const IE: usize = 0x10;
+
+const TXDATA_FULL: u32 = 1 << 31;
+const RXDATA_EMPTY: u32 = 1 << 31;
+const CTRL_ENABLE: u32 = 1 << 0;
+const IE_RXWM: u32 = 1 << 1;
+
+pub struct Sifive {
+    base: usize,
+}
+
+impl Sifive {
+    pub const fn new(base: usize) -> Self {
+        Self { base }
+    }
+
+    fn read(&self, offset: usize) -> u32 {
+        // SAFETY: this device's register block, from the devicetree.
+        unsafe { ((self.base + offset) as *const u32).read_volatile() }
+    }
+
+    fn write(&self, offset: usize, value: u32) {
+        // SAFETY: this device's register block, from the devicetree.
+        unsafe { ((self.base + offset) as *mut u32).write_volatile(value) }
+    }
+}
+
+impl Uart for Sifive {
+    fn init(&self) {
+        self.write(IE, 0);
+        self.write(TXCTRL, CTRL_ENABLE);
+        // The mark's 0 from reset, so that one byte waiting is enough to raise the line.
+        self.write(RXCTRL, CTRL_ENABLE);
+    }
+
+    fn putc(&self, byte: u8) {
+        while self.read(TXDATA) & TXDATA_FULL != 0 {}
+        self.write(TXDATA, u32::from(byte));
+    }
+
+    fn poll_in(&self) -> Option<u8> {
+        let word = self.read(RXDATA);
+        (word & RXDATA_EMPTY == 0).then_some(word as u8)
+    }
+
+    fn rx_interrupt(&self, enable: bool) {
+        self.write(IE, if enable { IE_RXWM } else { 0 });
+    }
+}

@@ -25,6 +25,16 @@ config UART_NRF
 	default y
 	depends on DT_HAS_NORDIC_NRF_UART_ENABLED
 
+config UART_XLNX_PS
+	bool "Cadence UART, as on Xilinx Zynq and ZynqMP"
+	default y
+	depends on DT_HAS_XLNX_XUARTPS_ENABLED
+
+config UART_SIFIVE
+	bool "SiFive UART"
+	default y
+	depends on DT_HAS_SIFIVE_UART0_ENABLED
+
 config INTC_PLIC
 	bool "RISC-V PLIC"
 	default y

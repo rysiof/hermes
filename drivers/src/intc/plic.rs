@@ -7,10 +7,11 @@ use hermes_dt::labels::{clint, plic as node};
 
 const PLIC: usize = node::REG_ADDR;
 const PRIORITY: usize = PLIC;
-const ENABLE_CONTEXT0: usize = PLIC + 0x2000;
-const THRESHOLD_CONTEXT0: usize = PLIC + 0x20_0000;
-const CLAIM_CONTEXT0: usize = PLIC + 0x20_0004;
-const MSIP0: *mut u32 = clint::REG_ADDR as *mut u32;
+const CONTEXT: usize = node::CONTEXT as usize;
+const ENABLE: usize = PLIC + 0x2000 + CONTEXT * 0x80;
+const THRESHOLD: usize = PLIC + 0x20_0000 + CONTEXT * 0x1000;
+const CLAIM: usize = THRESHOLD + 4;
+const MSIP: *mut u32 = (clint::REG_ADDR + clint::HART as usize * 4) as *mut u32;
 
 const CAUSE_SOFT: usize = 3;
 const CAUSE_TIMER: usize = 7;
@@ -41,7 +42,7 @@ impl Controller for Plic {
 
     fn init() {
         // SAFETY: PLIC register from the devicetree. Threshold 0 admits all priorities.
-        unsafe { (THRESHOLD_CONTEXT0 as *mut u32).write_volatile(0) };
+        unsafe { (THRESHOLD as *mut u32).write_volatile(0) };
         set_mie(MIE_MEIE);
     }
 
@@ -50,7 +51,7 @@ impl Controller for Plic {
             SOFT_LINE => set_mie(MIE_MSIE),
             TIMER_LINE => set_mie(MIE_MTIE),
             _ => {
-                let word = (ENABLE_CONTEXT0 + (line as usize / 32) * 4) as *mut u32;
+                let word = (ENABLE + (line as usize / 32) * 4) as *mut u32;
                 let priority_reg = (PRIORITY + line as usize * 4) as *mut u32;
                 // SAFETY: PLIC registers, and the kernel checks the line's range.
                 unsafe {
@@ -67,7 +68,7 @@ impl Controller for Plic {
             SOFT_LINE => clear_mie(MIE_MSIE),
             TIMER_LINE => clear_mie(MIE_MTIE),
             _ => {
-                let word = (ENABLE_CONTEXT0 + (line as usize / 32) * 4) as *mut u32;
+                let word = (ENABLE + (line as usize / 32) * 4) as *mut u32;
                 // SAFETY: PLIC register, and the kernel checks the line's range.
                 unsafe { word.write_volatile(word.read_volatile() & !(1 << (line % 32))) };
             }
@@ -78,13 +79,13 @@ impl Controller for Plic {
         match cause {
             CAUSE_SOFT => {
                 // SAFETY: CLINT register; clears the software interrupt.
-                unsafe { MSIP0.write_volatile(0) };
+                unsafe { MSIP.write_volatile(0) };
                 Some(SOFT_LINE)
             }
             CAUSE_TIMER => Some(TIMER_LINE),
             CAUSE_EXTERNAL => {
                 // SAFETY: PLIC register; reading claims the highest pending source.
-                let line = unsafe { (CLAIM_CONTEXT0 as *mut u32).read_volatile() };
+                let line = unsafe { (CLAIM as *mut u32).read_volatile() };
                 (line != 0).then_some(line)
             }
             _ => None,
@@ -94,12 +95,12 @@ impl Controller for Plic {
     fn complete(line: u32) {
         if line != SOFT_LINE && line != TIMER_LINE {
             // SAFETY: PLIC register; writing the claimed source completes it.
-            unsafe { (CLAIM_CONTEXT0 as *mut u32).write_volatile(line) };
+            unsafe { (CLAIM as *mut u32).write_volatile(line) };
         }
     }
 
     fn raise_soft() {
         // SAFETY: CLINT register; raises the software interrupt on this hart.
-        unsafe { MSIP0.write_volatile(1) };
+        unsafe { MSIP.write_volatile(1) };
     }
 }

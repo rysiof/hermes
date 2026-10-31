@@ -653,7 +653,10 @@ __boot_l1_table:
     .quad 0x0000000000000000 | (1 << 10) | (0 << 2) | 1
     .quad 0x0000000040000000 | (1 << 10) | (3 << 8) | (1 << 2) | 1
     .endif
-    .fill 510, 8, 0
+    // As Device, for a machine whose devices are up here, such as ZynqMP's.
+    .quad 0x0000000080000000 | (1 << 10) | (0 << 2) | 1
+    .quad 0x00000000c0000000 | (1 << 10) | (0 << 2) | 1
+    .fill 508, 8, 0
     .if HERMES_LOW_RAM
 __boot_l2_table:
     .set boot_block, 0
@@ -753,12 +756,16 @@ const PSCI_SYSTEM_OFF: u64 = 0x8400_0008;
 #[cfg(not(CONFIG_ARM64_BCM2835_PM))]
 const PSCI_SYSTEM_RESET: u64 = 0x8400_0009;
 
-/// Asks whatever's above for PSCI's service, by the way there is at the level this started at. On
+/// Asks whatever's above for PSCI's service, by the way there is at the level this started at, if
+/// there's anything to ask. On
 /// QEMU's `virt`, QEMU itself answers: at the first level it hasn't let this have, which with no
 /// EL2 is `hvc`, and with EL2 is `smc`. At EL3 there's nothing there but what the boot code left,
 /// which only answers `smc` if there's a way to do what's asked. With no way, this returns.
 #[cfg(not(CONFIG_ARM64_BCM2835_PM))]
 fn psci_call(function: u64) {
+    if cfg!(CONFIG_ARM64_NO_FIRMWARE) {
+        return;
+    }
     // SAFETY: a firmware call. These functions take no arguments, and only return on failure.
     unsafe {
         match boot_el() {
@@ -999,7 +1006,12 @@ unsafe impl Arch for Cpu {
         bcm2835_reset(true);
         #[cfg(not(CONFIG_ARM64_BCM2835_PM))]
         psci_call(PSCI_SYSTEM_OFF);
-        Self::exit(ExitCode::Failure)
+        // The only way there is, or a failure if there was another that should have worked.
+        Self::exit(if cfg!(CONFIG_ARM64_NO_FIRMWARE) {
+            ExitCode::Success
+        } else {
+            ExitCode::Failure
+        })
     }
 
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {

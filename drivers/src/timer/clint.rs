@@ -3,7 +3,7 @@
 use super::{TICK_HZ, Timer};
 use hermes_dt::labels::clint as node;
 
-const MTIMECMP0: usize = node::REG_ADDR + 0x4000;
+const MTIMECMP: usize = node::REG_ADDR + 0x4000 + node::HART as usize * 8;
 const MTIME: usize = node::REG_ADDR + 0xbff8;
 const CYCLES_PER_TICK: u64 = node::CLOCK_FREQUENCY as u64 / TICK_HZ;
 
@@ -32,12 +32,12 @@ fn mtime() -> u64 {
 #[cfg(target_pointer_width = "64")]
 fn set_mtimecmp(value: u64) {
     // SAFETY: CLINT register from the devicetree.
-    unsafe { (MTIMECMP0 as *mut u64).write_volatile(value) };
+    unsafe { (MTIMECMP as *mut u64).write_volatile(value) };
 }
 
 #[cfg(target_pointer_width = "32")]
 fn set_mtimecmp(value: u64) {
-    let (low, high) = (MTIMECMP0 as *mut u32, (MTIMECMP0 + 4) as *mut u32);
+    let (low, high) = (MTIMECMP as *mut u32, (MTIMECMP + 4) as *mut u32);
     // SAFETY: CLINT registers from the devicetree. Raising the low half first means
     // no intermediate value can be earlier than both the old and the new deadline.
     unsafe {

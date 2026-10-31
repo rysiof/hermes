@@ -13,4 +13,8 @@ properties:
   riscv,ndev:
     type: int
     required: true
+  context:
+    type: int
+    default: 0
+    description: The context of the mode and hart the kernel runs on.
 interrupt-cells: [irq, priority]
