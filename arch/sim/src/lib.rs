@@ -12,7 +12,7 @@
 #![no_std]
 
 use core::arch::{asm, global_asm};
-use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering::Relaxed};
 use hermes_arch_api::{
     Arch, Context, ExitCode, ResetKind, hermes_irq, hermes_irq_exit, hermes_pick_switch, hermes_thread_main,
 };
@@ -57,6 +57,8 @@ unsafe extern "C" {
 #[link(name = "c")]
 unsafe extern "C" {
     fn write(fd: i32, buffer: *const u8, count: usize) -> isize;
+    fn read(fd: i32, buffer: *mut u8, count: usize) -> isize;
+    fn poll(fds: *mut PollFd, count: u64, timeout_ms: i32) -> i32;
     fn _exit(status: i32) -> !;
     fn getenv(name: *const core::ffi::c_char) -> *const core::ffi::c_char;
     fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut u8;
@@ -65,6 +67,16 @@ unsafe extern "C" {
     fn setenv(name: *const core::ffi::c_char, value: *const core::ffi::c_char, overwrite: i32) -> i32;
     fn execv(path: *const core::ffi::c_char, argv: *const *const core::ffi::c_char) -> i32;
 }
+
+#[repr(C)]
+struct PollFd {
+    fd: i32,
+    events: i16,
+    returned_events: i16,
+}
+
+const POLLIN: i16 = 1;
+const STDIN: i32 = 0;
 
 const HEAP_SIZE: usize = 64 * 1024 * 1024;
 const PROT_READ_WRITE_EXEC: i32 = 1 | 2 | 4;
@@ -182,9 +194,17 @@ static ALARM: AtomicU64 = AtomicU64::new(u64::MAX);
 static STEPS: AtomicU64 = AtomicU64::new(0);
 static RNG: AtomicU64 = AtomicU64::new(0);
 static NESTED: AtomicBool = AtomicBool::new(false);
+/// Which line standard input raises, or `NO_LINE`.
+static STDIN_LINE: AtomicU32 = AtomicU32::new(NO_LINE);
+/// Nothing more will ever come in, so it's not worth asking the host.
+static STDIN_ENDED: AtomicBool = AtomicBool::new(false);
+
+const NO_LINE: u32 = u32::MAX;
 
 /// How many preemption points make up a tick of virtual time.
 const STEPS_PER_TICK: u64 = 32;
+/// How many pass between asking the host about standard input, as that takes a system call.
+const STEPS_PER_STDIN_POLL: u64 = 32;
 
 const IRQ_STACK_SIZE: usize = 256 * 1024;
 
@@ -217,6 +237,25 @@ fn seed_from_environment() {
     RNG.store(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, Relaxed);
 }
 
+/// Waits up to this long for standard input to have something to say, end included, and marks
+/// its line pending if so. Input comes from outside, so unlike all else here it isn't deterministic,
+/// though it arrives only at the same points as any other interrupt.
+fn poll_stdin(timeout_ms: i32) {
+    let line = STDIN_LINE.load(Relaxed);
+    if line == NO_LINE || STDIN_ENDED.load(Relaxed) {
+        return;
+    }
+    let mut fd = PollFd {
+        fd: STDIN,
+        events: POLLIN,
+        returned_events: 0,
+    };
+    // SAFETY: passes one valid entry.
+    if unsafe { poll(&mut fd, 1, timeout_ms) } > 0 {
+        PENDING.fetch_or(1 << line, Relaxed);
+    }
+}
+
 fn check_alarm() {
     if TICKS.load(Relaxed) >= ALARM.load(Relaxed) {
         ALARM.store(u64::MAX, Relaxed);
@@ -230,6 +269,9 @@ fn step() {
         TICKS.fetch_add(1, Relaxed);
     }
     check_alarm();
+    if STEPS.load(Relaxed).is_multiple_of(STEPS_PER_STDIN_POLL) {
+        poll_stdin(0);
+    }
     // With a seed, sometimes deliver the timer early. The kernel must cope, since real
     // hardware can do the equivalent by racing with a reprogrammed alarm.
     if RNG.load(Relaxed) != 0 && next_random().is_multiple_of(8) {
@@ -327,6 +369,36 @@ pub fn console_write(byte: u8) {
     let _ = unsafe { write(1, &byte, 1) };
 }
 
+/// A byte from the host's standard input, if there's one to have.
+pub fn console_read() -> Option<u8> {
+    if STDIN_ENDED.load(Relaxed) {
+        return None;
+    }
+    let mut fd = PollFd {
+        fd: STDIN,
+        events: POLLIN,
+        returned_events: 0,
+    };
+    // SAFETY: passes one valid entry.
+    if unsafe { poll(&mut fd, 1, 0) } <= 0 {
+        return None;
+    }
+    let mut byte = 0;
+    // SAFETY: passes a valid one-byte buffer. Being told it's ready means this won't block.
+    match unsafe { read(STDIN, &mut byte, 1) } {
+        1 => Some(byte),
+        _ => {
+            STDIN_ENDED.store(true, Relaxed);
+            None
+        }
+    }
+}
+
+/// Which line to raise when there's something on standard input, if any.
+pub fn console_rx_line(line: Option<u32>) {
+    STDIN_LINE.store(line.unwrap_or(NO_LINE), Relaxed);
+}
+
 const SWITCH_REGS: usize = 6;
 const R12_SLOT: usize = 3;
 const RETURN_SLOT: usize = 6;
@@ -407,6 +479,12 @@ unsafe impl Arch for Cpu {
     /// Everything is idle, so jump to the next event. With none, nothing can ever
     /// happen again, which on real hardware would be a silent hang.
     fn idle_wait() {
+        if PENDING.load(Relaxed) & ENABLED.load(Relaxed) == 0 {
+            let alarm = ALARM.load(Relaxed);
+            // Input is the one event that takes real time. With a timer also due it's only looked
+            // at in passing, since virtual time doesn't wait for anything.
+            poll_stdin(if alarm == u64::MAX { -1 } else { 0 });
+        }
         if PENDING.load(Relaxed) & ENABLED.load(Relaxed) == 0 {
             let alarm = ALARM.load(Relaxed);
             assert!(

@@ -67,6 +67,8 @@ pub extern "C" fn hermes_boot() -> ! {
     #[cfg(CONFIG_HEAP)]
     mem::init();
     irq::init();
+    #[cfg(CONFIG_CONSOLE_INPUT)]
+    console::input::init();
     device::run_level(InitLevel::PreKernel1);
     start()
 }

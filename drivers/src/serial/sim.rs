@@ -14,4 +14,12 @@ impl Uart for SimConsole {
     fn putc(&self, byte: u8) {
         hermes_arch::console_write(byte);
     }
+
+    fn poll_in(&self) -> Option<u8> {
+        hermes_arch::console_read()
+    }
+
+    fn rx_interrupt(&self, enable: bool) {
+        hermes_arch::console_rx_line(enable.then_some(hermes_dt::chosen::console::IRQ));
+    }
 }

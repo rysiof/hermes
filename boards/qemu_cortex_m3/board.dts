@@ -40,7 +40,8 @@
             compatible = "arm,cmsdk-uart";
             reg = <0x40004000 0x1000>;
             interrupt-parent = <&nvic>;
-            interrupts = <1 HERMES_IRQ_PRIO_DEFAULT>;
+            /* Receive, then transmit: UART 0's lines on the AN385. */
+            interrupts = <0 HERMES_IRQ_PRIO_DEFAULT>, <1 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
         nvic: interrupt-controller@e000e100 {

@@ -255,6 +255,19 @@ config PM_MAX_NOTIFIERS
 
 endif # PM
 
+config CONSOLE_INPUT
+	bool "Read what's typed at the console"
+	help
+	  The console's receive interrupt, and a buffer for what it brings, read
+	  with console::input. Off by default, as otherwise that line is left free
+	  and a stray byte costs nothing.
+
+config CONSOLE_INPUT_BUFFER_SIZE
+	int "Bytes of console input that can wait to be read"
+	range 2 65536
+	default 256
+	depends on CONSOLE_INPUT
+
 config WORKQUEUE
 	bool "Work queues"
 	default y

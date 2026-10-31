@@ -1,6 +1,15 @@
 use super::Uart;
 
+const RBR: usize = 0;
+const IER: usize = 1;
+const FCR: usize = 2;
+const MCR: usize = 4;
 const LSR: usize = 5;
+const IER_RX_READY: u8 = 1 << 0;
+const FCR_ENABLE_AND_CLEAR: u8 = 0b111;
+/// OUT2 is what connects the interrupt to the outside world on a PC, and is harmless elsewhere.
+const MCR_DTR_RTS_OUT2: u8 = 0b1011;
+const LSR_DATA_READY: u8 = 1 << 0;
 const LSR_THRE: u8 = 1 << 5;
 
 pub struct Ns16550 {
@@ -22,6 +31,24 @@ impl Uart for Ns16550 {
         unsafe {
             while base.add(LSR).read_volatile() & LSR_THRE == 0 {}
             base.write_volatile(byte);
+        }
+    }
+
+    fn poll_in(&self) -> Option<u8> {
+        let base = self.base as *mut u8;
+        // SAFETY: `base` is this device's register block, from the devicetree.
+        unsafe { (base.add(LSR).read_volatile() & LSR_DATA_READY != 0).then(|| base.add(RBR).read_volatile()) }
+    }
+
+    fn rx_interrupt(&self, enable: bool) {
+        let base = self.base as *mut u8;
+        // SAFETY: `base` is this device's register block, from the devicetree.
+        unsafe {
+            if enable {
+                base.add(FCR).write_volatile(FCR_ENABLE_AND_CLEAR);
+                base.add(MCR).write_volatile(MCR_DTR_RTS_OUT2);
+            }
+            base.add(IER).write_volatile(if enable { IER_RX_READY } else { 0 });
         }
     }
 }

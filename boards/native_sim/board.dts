@@ -22,6 +22,9 @@
     console0: console {
         compatible = "hermes,sim-console";
         reg = <0x0 0x1>;
+        /* Standard input. Lines 0 and 1 are the timer's and the soft line. */
+        interrupt-parent = <&intc0>;
+        interrupts = <2 0>;
     };
 
     intc0: intc {

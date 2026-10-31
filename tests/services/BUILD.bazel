@@ -1,0 +1,14 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
+
+# Real bytes through each board's real receive path, by interrupt, from the runner's end of the pipe.
+[hermes_test(
+    name = name,
+    srcs = ["serial.rs"],
+    boards = ALL_BOARDS,
+    conf = conf,
+    session = "serial.session",
+) for name, conf in [
+    ("serial", "serial.conf"),
+    ("serial_single", "serial_single.conf"),
+]]

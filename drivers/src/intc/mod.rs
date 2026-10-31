@@ -24,6 +24,8 @@ pub trait Controller {
 
 #[cfg(CONFIG_INTC_GICV3)]
 pub mod gicv3;
+#[cfg(CONFIG_INTC_IOAPIC)]
+pub mod ioapic;
 #[cfg(CONFIG_INTC_NVIC)]
 pub mod nvic;
 #[cfg(CONFIG_INTC_PLIC)]

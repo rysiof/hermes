@@ -40,6 +40,11 @@ config LAPIC
 	default y
 	depends on DT_HAS_INTEL_LAPIC_TIMER_ENABLED
 
+config INTC_IOAPIC
+	bool "x86 I/O APIC, for outside devices' interrupts"
+	default y
+	depends on LAPIC && DT_HAS_INTEL_IOAPIC_ENABLED
+
 config TIMER_CLINT
 	bool "RISC-V CLINT timer"
 	default y
