@@ -71,3 +71,14 @@ hermes_test(
     boards = ALL_BOARDS,
     conf = "poll_single.conf",
 )
+
+hermes_test(
+    name = "buf",
+    srcs = [
+        "buf.rs",
+        "common.rs",
+    ],
+    boards = ALL_BOARDS,
+    conf = "buf.conf",
+    timeout_secs = 60,
+)
