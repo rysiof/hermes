@@ -151,10 +151,11 @@ impl Flash for PowerFlash {
             };
             self.memory[offset..offset + whole * self.write_size].copy_from_slice(&data[..whole * self.write_size]);
             for unit in whole..whole + torn {
-                for index in unit * self.write_size..(unit + 1) * self.write_size {
+                let start = unit * self.write_size;
+                for (index, byte) in data[start..start + self.write_size].iter().enumerate() {
                     // Only some of the bits that were going to change have changed.
                     let noise = self.random();
-                    self.memory[offset + index] &= data[index] | noise;
+                    self.memory[offset + start + index] &= byte | noise;
                 }
             }
             return Err(StorageError::Device);
@@ -852,7 +853,7 @@ fn store_release(store: Store) -> (PowerFlash, [u8; 2]) {
 
 /// What's read after damage has to be something that key once held, or an error. Never anything else,
 /// and it never panics or hangs, wherever the damage is and whatever's done next.
-fn check_after_damage(nvs: &mut Store, history: &BTreeMap<Id, BTreeSet<Vec<u8>>>, context: &str) {
+fn check_after_damage(nvs: &mut Store, history: &History, context: &str) {
     let mut buffer = vec![0; 4096];
     for id in 0..IDS as Id {
         match nvs.read(id, &mut buffer) {
@@ -866,25 +867,26 @@ fn check_after_damage(nvs: &mut Store, history: &BTreeMap<Id, BTreeSet<Vec<u8>>>
     }
 }
 
-fn filled_store(sectors: usize, seed: u64) -> (PowerFlash, BTreeMap<Id, BTreeSet<Vec<u8>>>, BTreeMap<Id, Vec<u8>>) {
+/// Everything each key has ever held.
+type History = BTreeMap<Id, BTreeSet<Vec<u8>>>;
+
+fn filled_store(sectors: usize, seed: u64) -> (PowerFlash, History) {
     let mut rng = Rng::new(seed);
     let mut nvs = store(PowerFlash::new(sectors, 256, 4));
     nvs.format().unwrap();
-    let mut history: BTreeMap<Id, BTreeSet<Vec<u8>>> = BTreeMap::new();
-    let mut latest = BTreeMap::new();
+    let mut history = History::new();
     for _ in 0..(40 + rng.below(100)) {
         let id = rng.below(8) as Id;
         let value: Vec<u8> = (0..1 + rng.below(30)).map(|_| rng.next() as u8).collect();
         // That can happen with this much live, in sectors this small, and it's beside the point here.
         if nvs.write(id, &value).is_ok() {
-            history.entry(id).or_default().insert(value.clone());
-            latest.insert(id, value);
+            history.entry(id).or_default().insert(value);
         }
     }
-    (nvs.release().0, history, latest)
+    (nvs.release().0, history)
 }
 
-fn use_it_after_damage(flash: PowerFlash, history: &mut BTreeMap<Id, BTreeSet<Vec<u8>>>, context: &str) {
+fn use_it_after_damage(flash: PowerFlash, history: &mut History, context: &str) {
     let mut nvs = store(flash);
     if nvs.mount().is_err() {
         // Refusing is fine, and starting over is what's left to do.
@@ -909,7 +911,7 @@ fn use_it_after_damage(flash: PowerFlash, history: &mut BTreeMap<Id, BTreeSet<Ve
 #[test]
 fn bit_flips_anywhere_give_errors_or_old_values() {
     for seed in 1..=300 {
-        let (mut flash, mut history, _) = filled_store(4, seed);
+        let (mut flash, mut history) = filled_store(4, seed);
         let mut rng = Rng::new(seed * 3);
         for _ in 0..1 + rng.below(8) {
             let at = rng.below(flash.memory.len() as u64) as usize;
@@ -1038,7 +1040,7 @@ fn losing_the_slot_that_says_garbage_collection_finished_keeps_the_data() {
 #[test]
 fn whole_sectors_of_garbage_cause_no_trouble() {
     for seed in 1..=200 {
-        let (mut flash, mut history, _) = filled_store(4, seed);
+        let (mut flash, mut history) = filled_store(4, seed);
         let mut rng = Rng::new(seed ^ 0x55);
         let sector = rng.below(4) as usize * 256;
         match rng.below(5) {
@@ -1064,7 +1066,7 @@ fn whole_sectors_of_garbage_cause_no_trouble() {
 /// Slots with good checksums saying mad things, as anyone could write who's read this file.
 #[test]
 fn slots_with_good_checksums_and_mad_contents_cause_no_trouble() {
-    let (flash, mut history, _) = filled_store(4, 1);
+    let (flash, mut history) = filled_store(4, 1);
     let mad: [(u8, u16, u32, u32); 9] = [
         (Kind::Data as u8, 0, 0xffff_fff0, 100),
         (Kind::Data as u8, 0, 24, 0xffff_fff0),

@@ -62,7 +62,12 @@ fn open() {
 
 #[cfg(not(CONFIG_FILE_SYSTEM))]
 fn open() {
-    settings::use_nvs(if cfg!(CONFIG_FLASH_SIMULATOR) { "sim_storage" } else { "storage" }).unwrap();
+    settings::use_nvs(if cfg!(CONFIG_FLASH_SIMULATOR) {
+        "sim_storage"
+    } else {
+        "storage"
+    })
+    .unwrap();
 }
 
 fn seen() -> (u32, u32, u32, u32) {
@@ -116,7 +121,10 @@ fn last_boot() {
         settings::load().unwrap();
         if LOST_WHEN_COLD {
             assert_eq!(seen(), (0, 0, 0, 0));
-            assert_eq!(settings::read_one("net/port", &mut [0; 2]), Err(SettingsError::NotFound));
+            assert_eq!(
+                settings::read_one("net/port", &mut [0; 2]),
+                Err(SettingsError::NotFound)
+            );
         } else {
             assert_eq!(seen(), (1, 8080, 0, 0));
         }

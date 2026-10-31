@@ -132,7 +132,7 @@
 <_ hermes:~$ test 
 >| \t
 < hermes:~$ test 
-< args  bytes  done  fail  long  poke  two
+< args  bytes  done  fail  line  long  poke  two
 <_ hermes:~$ test 
 >| xyz\t
 <_ hermes:~$ test xyz
@@ -151,6 +151,12 @@
 >| \r
 < hermes:~$ test args typed
 < [typed]
+
+# A command's output is whole lines too, whatever else is printed meanwhile.
+> test line
+< hermes:~$ test line
+< an interloper
+< a command's whole line
 
 # The commands that are on by default. Their detail is in shell_commands.session.
 > device suspend nothing
@@ -184,5 +190,6 @@
 <    2  blocked     8
 <    3  ready      20  <- this one
 <    4  blocked    10
+<    5  blocked    11
 > test done
 < hermes:~$ test done

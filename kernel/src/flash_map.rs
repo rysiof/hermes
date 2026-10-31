@@ -121,6 +121,8 @@ impl Flash for FlashDevice {
 }
 
 /// Gets a partition ready for use, by its node label or its name. Nothing of what's in it is looked at.
+// With no flash device in the image there's nothing to match, and the last line can't be reached.
+#[cfg_attr(not(any(CONFIG_STORAGE_CFI_FLASH, CONFIG_FLASH_SIMULATOR)), allow(unreachable_code))]
 pub fn open(name: &str) -> Result<Partition<FlashDevice>, StorageError> {
     let row = PARTITIONS
         .iter()

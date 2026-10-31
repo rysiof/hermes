@@ -132,7 +132,7 @@ impl<'a> Iterator for Records<'a> {
 /// could be read.
 pub fn for_each_live(log: &[u8], mut visit: impl FnMut(&str, &[u8])) -> bool {
     let mut records = Records::new(log);
-    while let Some(record) = records.next() {
+    for record in records.by_ref() {
         let superseded = Records {
             log,
             at: record.at,

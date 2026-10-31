@@ -13,6 +13,7 @@ use hermes::{Arch, Cpu, ExitCode, print, println, test};
 
 static DONE: Semaphore = Semaphore::new(0, 1);
 static POKED: Semaphore = Semaphore::new(0, 1);
+static INTERRUPT_ME: Semaphore = Semaphore::new(0, 1);
 
 hermes::shell_group!("test", help = "For this test");
 
@@ -86,6 +87,25 @@ hermes::shell_cmd!(
     handler = poke
 );
 
+/// Something else prints while a command is half way through a line. The line goes out whole.
+fn half_a_line(shell: &mut Shell, _args: &[&str]) -> Result<(), i32> {
+    write!(shell, "a command's ").map_err(|_| -1)?;
+    INTERRUPT_ME.give();
+    hermes::thread::sleep(5);
+    writeln!(shell, "whole line").map_err(|_| -1)
+}
+
+hermes::shell_cmd!("test line", help = "Has its line printed around", handler = half_a_line);
+
+fn interloper() {
+    loop {
+        INTERRUPT_ME.take(Timeout::Forever).unwrap();
+        println!("an interloper");
+    }
+}
+
+hermes::thread!(INTERLOPER, stack = 4096, priority = 11, interloper);
+
 fn done(_shell: &mut Shell, _args: &[&str]) -> Result<(), i32> {
     DONE.give();
     Ok(())
@@ -119,6 +139,7 @@ fn entry() {
     test::begin("shell", 1);
     irq::connect(irq::SOFT_LINE, 1, on_soft_interrupt).unwrap();
     PRINTER.start();
+    INTERLOPER.start();
     DONE.take(Timeout::Forever).unwrap();
     test::case("nothing_got_lost_on_the_way_in", || {
         let stats = hermes::console::input::stats();
