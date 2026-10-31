@@ -273,6 +273,9 @@ fn fresh() {
     if all_zero() {
         FRESH_FOUND_ZEROS.fetch_add(1, SeqCst);
     }
+    // For the same thread, started again on the same stack.
+    write_secret();
+    yield_now();
 }
 
 hermes::thread!(FRESH, stack = 4096, priority = 2, fresh);
@@ -409,7 +412,9 @@ hermes::ktest! {
         FRESH_FOUND_ZEROS.store(0, SeqCst);
         FRESH.start();
         FRESH.join();
-        assert_eq!(FRESH_FOUND_ZEROS.load(SeqCst), 1);
+        FRESH.start();
+        FRESH.join();
+        assert_eq!(FRESH_FOUND_ZEROS.load(SeqCst), 2);
     }
 
     fn user_state_survives_preemption_by_threads_and_interrupts_that_use_it() {

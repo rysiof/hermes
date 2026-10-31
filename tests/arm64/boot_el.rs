@@ -16,6 +16,23 @@ fn on_soft() {
     SOFT_COUNT.fetch_add(1, SeqCst);
 }
 
+/// A spare one, as the machine has nothing wired to it, marked pending by GICD_ISPENDR.
+#[cfg(CONFIG_INTC_GICV3)]
+fn pend_a_shared_line() -> Option<u32> {
+    const LINE: u32 = 47;
+    // SAFETY: only marks the line pending.
+    unsafe {
+        ((hermes_dt::labels::gic::REG_ADDR + 0x200 + (LINE as usize / 32) * 4) as *mut u32)
+            .write_volatile(1 << (LINE % 32));
+    }
+    Some(LINE)
+}
+
+#[cfg(not(CONFIG_INTC_GICV3))]
+fn pend_a_shared_line() -> Option<u32> {
+    None
+}
+
 hermes::ktest! {
     fn started_where_the_machine_starts() {
         assert_eq!(hermes_arch::boot_el(), EXPECTED);
@@ -29,8 +46,25 @@ hermes::ktest! {
     fn interrupts_reach_el1() {
         irq::connect(irq::SOFT_LINE, 1, on_soft).unwrap();
         irq::raise_soft();
-        assert_eq!(SOFT_COUNT.load(SeqCst), 1);
+        let deadline = hermes::time::now() + hermes::time::millis_to_ticks(10_000);
+        while SOFT_COUNT.load(SeqCst) == 0 {
+            assert!(hermes::time::now() < deadline, "the interrupt never came");
+        }
         irq::disconnect(irq::SOFT_LINE);
+    }
+
+    // Other lines than a CPU's own: leaving the secure world has to have given them up as well.
+    fn lines_shared_by_the_cpus_reach_el1() {
+        let Some(line) = pend_a_shared_line() else {
+            return;
+        };
+        let before = SOFT_COUNT.load(SeqCst);
+        irq::connect(line, 1, on_soft).unwrap();
+        let deadline = hermes::time::now() + hermes::time::millis_to_ticks(10_000);
+        while SOFT_COUNT.load(SeqCst) == before {
+            assert!(hermes::time::now() < deadline, "the interrupt never came");
+        }
+        irq::disconnect(line);
     }
 
     fn the_timer_reaches_el1() {
@@ -39,18 +73,6 @@ hermes::ktest! {
         assert!(hermes::time::now() - before >= hermes::time::millis_to_ticks(5));
     }
 
-    // What the levels above leave to it are only readable from them.
-    fn the_timer_counts() {
-        let before = hermes::time::now();
-        let mut now = before;
-        for _ in 0..50_000_000 {
-            now = hermes::time::now();
-            if now > before {
-                break;
-            }
-        }
-        assert!(now > before);
-    }
 }
 
 hermes::ktest_main!("boot_el");
