@@ -1286,7 +1286,7 @@ storm guard masks the line. `configure` turns a pin's interrupt off, as what it 
 **Sharing.** A transaction takes too long to mask interrupts for, and drivers are below the kernel's mutexes. So `BusLock` is an
 atomic flag, and waiting means `hermes_bus_wait` in the kernel sleeping for a millisecond at a time. A handler, or anything with no
 threads, can't wait, so it gets `Busy` right away. That's simple, and lends no priority: a high-priority thread waits by polling
-with no inheritance, unlike a `Mutex`. An AT24 request is many transfers, so it has its own lock for the whole request. GPIO's
+with no inheritance, unlike a `Mutex`, and no turns: a thread going straight on to its next transfer usually beats one that's asleep. An AT24 request is many transfers, so it has its own lock for the whole request. GPIO's
 registers are quick enough for `IrqCell` to mask interrupts around them. `pm` callbacks never wait: a busy PL022 refuses to suspend.
 
 **What SMBus isn't.** An ICH9 does fixed-form transactions, not messages: quick, byte, byte data, and two block forms. So `I2cBus` over
@@ -1304,6 +1304,11 @@ SPI to attach anything to. `qemu_arm64` has no I2C or SPI, nor `qemu_x86_64` GPI
 **Found by QEMU's models that a datasheet model missed.** The PL061 ignores data written to a pin that isn't an output yet, so setting
 the level first, the way to avoid a glitch, left an output at its old level. Linux writes it twice, and now so does this. `-device`
 SSI peripherals on QEMU 10 also need `cs=N`, or the second one is refused.
+
+**Found by a mutation test surviving.** `BusLock::try_lock` used `then_some(guard)`, which makes the guard even when the
+attempt failed, and dropping that released the lock for whoever had it. Every test of threads on a bus passed regardless, as the
+holder only slept for as long as a waiter did. A test of two AT24 writers, strengthened because removing a different lock went
+unnoticed, is what showed it. Those tests now hold the bus for longer than a waiter sleeps.
 
 ## 8. Physical boards
 

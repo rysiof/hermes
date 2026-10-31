@@ -100,8 +100,9 @@ mod threads {
     use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
     use hermes::thread;
 
+    /// Longer than a thread waiting for the bus sleeps for, so that it tries again while this has it.
     fn let_others_run() {
-        thread::sleep(1);
+        thread::sleep(5);
     }
 
     static DONE: AtomicU32 = AtomicU32::new(0);

@@ -25,31 +25,32 @@ mod concurrent {
 
     static WRITES_LEFT: AtomicU32 = AtomicU32::new(0);
 
-    /// Runs with the bus held, in the middle of what's being written, which is when anyone else trying
-    /// to get in would do the most harm.
+    /// Runs between the transfers of a request, which is when another request getting in would do harm.
     fn let_others_run() {
         thread::sleep(1);
     }
 
-    fn writer(seed: u8) {
+    /// The two pause for different times, as otherwise they go through their pages exactly in step, and
+    /// each only ever looks when both have finished.
+    fn writer(seed: u8, pause_ms: u64) {
         let data = [seed; SPAN];
-        for _ in 0..6 {
+        for _ in 0..10 {
             chip().write(AT, &data).unwrap();
             // The other writer might have replaced this by now, but all of it or none of it.
             let mut back = [0; SPAN];
             chip().read(AT, &mut back).unwrap();
             assert!(back.iter().all(|byte| *byte == back[0]), "{:x?}", back);
-            thread::yield_now();
+            thread::sleep(pause_ms);
         }
         WRITES_LEFT.fetch_sub(1, SeqCst);
     }
 
     fn writer_a() {
-        writer(0x11);
+        writer(0x11, 1);
     }
 
     fn writer_b() {
-        writer(0x22);
+        writer(0x22, 4);
     }
 
     hermes::thread!(WRITER_A, stack = 4096, priority = 5, writer_a);
@@ -58,12 +59,12 @@ mod concurrent {
     hermes::ktest! {
         fn two_writers_never_leave_a_mixture() {
             WRITES_LEFT.store(2, SeqCst);
-            SIM.set_transfer_hook(Some(let_others_run));
+            SIM.set_after_transfer_hook(Some(let_others_run));
             WRITER_A.start();
             WRITER_B.start();
             WRITER_A.join();
             WRITER_B.join();
-            SIM.set_transfer_hook(None);
+            SIM.set_after_transfer_hook(None);
             assert_eq!(WRITES_LEFT.load(SeqCst), 0);
             let mut back = [0; SPAN];
             chip().read(AT, &mut back).unwrap();

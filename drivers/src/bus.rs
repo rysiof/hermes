@@ -84,7 +84,12 @@ impl<T> BusLock<T> {
         let free = self
             .held
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed);
-        free.is_ok().then_some(BusGuard { lock: self })
+        // Not `then_some`, which would make a guard either way, and dropping that lets go of the lock.
+        if free.is_ok() {
+            Some(BusGuard { lock: self })
+        } else {
+            None
+        }
     }
 
     /// Waits for it. `None` means it's held and this caller can't wait, as in an interrupt handler.

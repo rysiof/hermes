@@ -72,8 +72,9 @@ mod threads {
     use hermes::irq::IrqClaim;
     use hermes::thread;
 
+    /// Longer than a thread waiting for the bus sleeps for, so that it tries again while this has it.
     fn let_others_run() {
-        thread::sleep(1);
+        thread::sleep(5);
     }
 
     static RUNS_DONE: AtomicU32 = AtomicU32::new(0);

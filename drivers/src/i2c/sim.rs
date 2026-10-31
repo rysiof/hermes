@@ -50,6 +50,7 @@ impl I2cLines for Wires {
 pub struct Bus {
     inner: BusLock<Option<BitBang<Wires>>>,
     hook: IrqCell<Option<fn()>>,
+    after_hook: IrqCell<Option<fn()>>,
 }
 
 impl Bus {
@@ -57,6 +58,7 @@ impl Bus {
         Self {
             inner: BusLock::new(None),
             hook: IrqCell::new(None),
+            after_hook: IrqCell::new(None),
         }
     }
 
@@ -76,6 +78,13 @@ impl Bus {
     /// of a byte, so that a test can have other threads run just when they shouldn't get anywhere.
     pub fn set_transfer_hook(&self, hook: Option<fn()>) {
         self.hook.with(|slot| *slot = hook);
+    }
+
+    /// Something to run after each transfer, with the bus free again. A bus isn't handed over in turn, so
+    /// otherwise a thread going straight on to its next transfer usually gets there first, and a test
+    /// wouldn't get anything in between them.
+    pub fn set_after_transfer_hook(&self, hook: Option<fn()>) {
+        self.after_hook.with(|slot| *slot = hook);
     }
 
     /// A look at the wires and what's on them.
@@ -99,7 +108,12 @@ impl I2cBus for Bus {
         let lines = wires.lines();
         lines.hook = self.hook.with(|slot| *slot);
         lines.delays = 0;
-        wires.transfer(address, messages)
+        let result = wires.transfer(address, messages);
+        drop(guard);
+        if let Some(hook) = self.after_hook.with(|slot| *slot) {
+            hook();
+        }
+        result
     }
 }
 
