@@ -15,7 +15,7 @@
 //! what keeps exclusive accesses to the CPU's own monitor, not depending on a system's global one,
 //! and caching independent of `ACTLR.SMP`, without which an A9 wouldn't cache shareable memory.
 
-use crate::pagetable::{Attr, FREE, OutOfTables, PAGE_SIZE, PageTables};
+use crate::pagetable::{Attr, FREE, OutOfTables, PAGE_SIZE, PageTables, PageWrite, TableSink, Track};
 
 pub const ROOT_ENTRIES: usize = 4096;
 pub const ROOT_SIZE: usize = ROOT_ENTRIES * 4;
@@ -137,6 +137,21 @@ fn page_fields(entry: u32) -> Fields {
         access: (entry >> 9 & 1) << 2 | (entry >> 4 & 0b11),
         execute_never: entry & 1 != 0,
     }
+}
+
+/// An unwritten page that may be written is mapped read-only, so the first write faults: this format
+/// has no dirty bit that the hardware keeps. What's left of an unused one has the kind bits clear, so
+/// any access faults, and the same for its accessed bit.
+fn track_fields(attr: Attr, track: Track) -> Fields {
+    let mut fields = fields_of(attr);
+    if !track.dirty {
+        fields.access = match fields.access {
+            ACCESS_KERNEL_WRITE => ACCESS_KERNEL_READ,
+            ACCESS_ALL_WRITE => ACCESS_ALL_READ,
+            other => other,
+        };
+    }
+    fields
 }
 
 /// The pools, with the second-level tables at `tables_base` in the address space, and one owner per table.
@@ -295,6 +310,80 @@ impl PageTables for ShortPool<'_> {
             }
         }
         Ok(())
+    }
+
+    fn root_entry_size() -> usize {
+        SECTION_SIZE
+    }
+
+    /// Root entries aren't told to `sink`: whoever calls this cleans all of the tables afterwards.
+    fn prepare_window(
+        &mut self,
+        root: usize,
+        owner: u16,
+        start: usize,
+        size: usize,
+        _sink: &mut impl TableSink,
+    ) -> Result<(), OutOfTables> {
+        for section in (start >> SECTION_SHIFT)..((start + size - 1) >> SECTION_SHIFT) + 1 {
+            self.descend(root, owner, section)?;
+        }
+        Ok(())
+    }
+
+    /// As for `prepare_window`.
+    fn share_window(&mut self, from: usize, to: usize, start: usize, size: usize, _sink: &mut impl TableSink) {
+        for section in (start >> SECTION_SHIFT)..((start + size - 1) >> SECTION_SHIFT) + 1 {
+            self.roots[to].0[section] = self.roots[from].0[section];
+        }
+    }
+
+    fn read_page(&self, root: usize, addr: usize) -> u64 {
+        let entry = self.roots[root].0[addr >> SECTION_SHIFT];
+        if entry & KIND_MASK != KIND_TABLE {
+            return 0;
+        }
+        u64::from(self.tables[self.table_of(entry)].0[(addr >> 12) & (TABLE_ENTRIES - 1)])
+    }
+
+    /// There's only one level of tables below a root, which belong to the window, so nothing's ever
+    /// made here or freed.
+    fn write_page(
+        &mut self,
+        root: usize,
+        _owner: u16,
+        addr: usize,
+        entry: u64,
+        sink: &mut impl TableSink,
+    ) -> Result<PageWrite, OutOfTables> {
+        let section = self.roots[root].0[addr >> SECTION_SHIFT];
+        assert!(section & KIND_MASK == KIND_TABLE, "an address outside any window");
+        let table = self.table_of(section);
+        let slot = (addr >> 12) & (TABLE_ENTRIES - 1);
+        let old = self.tables[table].0[slot];
+        self.tables[table].0[slot] = entry as u32;
+        sink.written(self.tables_base + (table * TABLE_SIZE + slot * 4) as u64, 4);
+        Ok(PageWrite {
+            old: u64::from(old),
+            freed_table: false,
+        })
+    }
+
+    fn page_entry(phys: u64, attr: Attr, track: Track) -> u64 {
+        let entry = page_entry(phys as u32, track_fields(attr, track));
+        u64::from(if track.accessed { entry } else { entry & !KIND_MASK })
+    }
+
+    fn page_track(entry: u64) -> Track {
+        let entry = entry as u32;
+        Track {
+            accessed: entry & KIND_MASK != 0,
+            dirty: entry >> 9 & 1 == 0,
+        }
+    }
+
+    fn page_phys(entry: u64) -> u64 {
+        u64::from(entry as u32 & PAGE_ADDRESS)
     }
 }
 
@@ -578,5 +667,50 @@ mod tests {
                 assert_eq!(pool.translate(domain, page + 0x10), expect(&model_domain));
             }
         }
+    }
+
+    #[test]
+    fn page_entries_fault_until_what_they_track_has_happened() {
+        let untouched = Track { accessed: false, dirty: false };
+        let read = Track { accessed: true, dirty: false };
+        let written = Track::USED;
+        // Unused: the kind bits say so, whatever else it says.
+        assert_eq!(ShortPool::page_entry(0x4010_0000, Attr::UserData, untouched) as u32 & 0b11, 0);
+        // Read: a page, read-only, though it may be written.
+        let entry = ShortPool::page_entry(0x4010_0000, Attr::UserData, read) as u32;
+        assert_eq!(entry & 0b10, 0b10);
+        assert_eq!(page_fields(entry).access, ACCESS_ALL_READ);
+        // Written: as an ordinary page of that kind.
+        let entry = ShortPool::page_entry(0x4010_0000, Attr::UserData, written) as u32;
+        assert_eq!(page_fields(entry), fields_of(Attr::UserData));
+        for track in [untouched, read, written] {
+            let entry = ShortPool::page_entry(0x4010_0000, Attr::KernelData, track);
+            assert_ne!(entry, 0, "zero is nothing mapped");
+            assert_eq!(ShortPool::page_track(entry), track);
+            assert_eq!(ShortPool::page_phys(entry), 0x4010_0000);
+        }
+    }
+
+    #[test]
+    fn a_window_of_sections_is_shared_and_says_what_it_writes() {
+        let mut storage = Storage::new(3, 8);
+        let mut pool = storage.pool();
+        let shadow = pool.new_root(7).unwrap();
+        let mut none = |_: u64, _: usize| {};
+        pool.prepare_window(shadow, 7, 0xc000_0000, 2 * SECTION_SIZE, &mut none).unwrap();
+        assert_eq!(pool.free_tables(), 6);
+        let real = pool.new_root(1).unwrap();
+        pool.share_window(shadow, real, 0xc000_0000, 2 * SECTION_SIZE, &mut none);
+        let entry = ShortPool::page_entry(0x4010_0000, Attr::KernelData, Track::USED);
+        let mut told = Vec::new();
+        let mut sink = |phys: u64, len: usize| told.push((phys, len));
+        let wrote = pool.write_page(shadow, 7, 0xc010_3000, entry, &mut sink).unwrap();
+        assert_eq!(wrote.old, 0);
+        assert_eq!(told, vec![(TABLES_BASE + TABLE_SIZE as u64 + 3 * 4, 4)]);
+        assert_eq!(pool.read_page(real, 0xc010_3000), entry);
+        assert_eq!(pool.read_page(real, 0xc000_3000), 0);
+        let wrote = pool.write_page(shadow, 7, 0xc010_3000, 0, &mut none).unwrap();
+        assert_eq!((wrote.old, wrote.freed_table), (entry, false));
+        assert_eq!(pool.read_page(real, 0xc010_3000), 0);
     }
 }
