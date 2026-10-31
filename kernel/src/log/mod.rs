@@ -349,10 +349,14 @@ mod thread {
 
     fn main() {
         loop {
-            drain();
+            let wrote = drain();
             let mut guard = KernelGuard::lock();
             if QUEUE.get(&mut guard.token).is_empty() {
                 let _ = thread::wait(guard, &IDLE, Timeout::Forever);
+            } else if wrote == 0 {
+                // A flush has it in hand, and may be blocked on a backend. Don't spin.
+                drop(guard);
+                thread::sleep(1);
             }
         }
     }

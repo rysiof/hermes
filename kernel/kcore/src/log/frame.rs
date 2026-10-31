@@ -10,6 +10,8 @@
 use core::fmt::{self, Write};
 
 pub const PREFIX: &str = "HLOG1:";
+/// The same again, for a reply from the telemetry service.
+pub const TELEMETRY_PREFIX: &str = "HTEL1:";
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -27,7 +29,12 @@ pub fn crc16(bytes: &[u8]) -> u16 {
 
 /// Writes one frame, without a line ending. Needs no memory for the record, however long.
 pub fn write_frame<W: Write + ?Sized>(record: &[u8], out: &mut W) -> fmt::Result {
-    out.write_str(PREFIX)?;
+    write_frame_as(PREFIX, record, out)
+}
+
+/// As [`write_frame`], under another prefix.
+pub fn write_frame_as<W: Write + ?Sized>(prefix: &str, record: &[u8], out: &mut W) -> fmt::Result {
+    out.write_str(prefix)?;
     for chunk in record.chunks(3) {
         let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
         let symbols = [
@@ -146,6 +153,13 @@ mod tests {
         assert_eq!(framed(b"fo"), format!("HLOG1:Zm8=*{:04x}", crc16(b"fo")));
         assert_eq!(framed(b"foo"), format!("HLOG1:Zm9v*{:04x}", crc16(b"foo")));
         assert_eq!(framed(b"foobar"), format!("HLOG1:Zm9vYmFy*{:04x}", crc16(b"foobar")));
+    }
+
+    #[test]
+    fn another_prefix_is_only_that() {
+        let mut line = String::new();
+        write_frame_as(TELEMETRY_PREFIX, b"foo", &mut line).unwrap();
+        assert_eq!(line, format!("HTEL1:Zm9v*{:04x}", crc16(b"foo")));
     }
 
     #[test]

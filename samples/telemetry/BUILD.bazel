@@ -1,0 +1,14 @@
+load("//build:defs.bzl", "hermes_image", "hermes_module")
+
+# An app in user mode that reads statistics through the service.
+hermes_module(
+    name = "dashboard",
+    srcs = ["dashboard.rs"],
+)
+
+hermes_image(
+    name = "telemetry",
+    srcs = ["main.rs"],
+    conf = "prj.conf",
+    modules = [":dashboard"],
+)

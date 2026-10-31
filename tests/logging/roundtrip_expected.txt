@@ -1,0 +1,43 @@
+<err> roundtrip: an error
+<wrn> roundtrip: a warning
+<inf> roundtrip: information
+<dbg> roundtrip: debugging
+<wrn> elsewhere: from another module: 5
+<inf> roundtrip: u8 0 255
+<inf> roundtrip: u16 65535
+<inf> roundtrip: u32 4294967295
+<inf> roundtrip: u64 18446744073709551615
+<inf> roundtrip: usize 12345
+<inf> roundtrip: i8 -128 127
+<inf> roundtrip: i16 -32768 32767
+<inf> roundtrip: i32 -2147483648 2147483647
+<inf> roundtrip: i64 -9223372036854775808 9223372036854775807
+<inf> roundtrip: isize -5
+<inf> roundtrip: ff FF 101 10
+<inf> roundtrip: 0xff 0xFF 0b101 0o10
+<inf> roundtrip: ff ffff ffffffff ffffffffffffffff
+<inf> roundtrip: 11111110 376
+<inf> roundtrip: 0xff 0b11111111
+<inf> roundtrip: [   42] [42   ] [ 42  ] [   42]
+<inf> roundtrip: [42***] [*42**] [***42] [**42**]
+<inf> roundtrip: [00042] [-0042] [00042]
+<inf> roundtrip: [000000ff] [0x000000ff] [0b0101]
+<inf> roundtrip: [+42] [-42] [+0042] [+ff]
+<inf> roundtrip: [12345] [12345]
+<inf> roundtrip: true false
+<inf> roundtrip: [true  ] [  true] [false ] [true]
+<inf> roundtrip: x [y  ] [  z] ['q'] ['\''] ['\n']
+<inf> roundtrip: str [ab   ] [   ab] [ ab  ] [ab---]
+<inf> roundtrip: [ab   ] [abc]
+<inf> roundtrip: "plain" "it's \"quoted\"\n\t\\" "\u{1}"
+<inf> roundtrip: ünïcödé ünï é
+<inf> roundtrip: a value from a variable, a reference and a block: 16 16 17
+<inf> roundtrip: string
+<inf> roundtrip: 
+<inf> roundtrip: no arguments at all
+<inf> roundtrip: {} and {1} and }{
+<inf> roundtrip: from an interrupt: 7 abcd
+<wrn> user_app: from user mode:   12|text
+<dbg> user_app: control chars?gone
+<wrn> roundtrip: still here
+<dbg> roundtrip: and back

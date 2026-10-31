@@ -6,7 +6,6 @@
 //!
 //! Statistics are read one at a time, not all at once: see `kcore::telemetry`.
 
-use crate::irq;
 use crate::stats::Group;
 use core::fmt::Write;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -111,84 +110,54 @@ fn reading(kind: Kind, value: u64, name: core::fmt::Arguments<'_>) -> Reading {
     }
 }
 
-/// The kernel's own statistics that always exist, by number, and how many there are.
-fn builtin(index: usize) -> Option<Reading> {
-    let mut i = index;
-    let mut next = |make: &dyn Fn() -> Reading| -> Option<Reading> {
-        if i == 0 {
-            return Some(make());
-        }
-        i -= 1;
-        None
-    };
-    if let Some(r) = next(&|| {
-        reading(
-            Kind::Gauge,
-            crate::time::uptime_millis(),
-            format_args!("kernel.uptime_ms"),
-        )
-    }) {
-        return Some(r);
-    }
-    #[cfg(CONFIG_MULTITHREADING)]
-    if let Some(r) = next(&|| {
-        reading(
-            Kind::Counter,
-            u64::from(context_switches()),
-            format_args!("kernel.context_switches"),
-        )
-    }) {
-        return Some(r);
-    }
-    #[cfg(CONFIG_LOG)]
-    if let Some(r) = next(&|| {
-        reading(
-            Kind::Counter,
-            crate::log::stats().dropped,
-            format_args!("kernel.log_dropped"),
-        )
-    }) {
-        return Some(r);
-    }
-    #[cfg(CONFIG_LOG)]
-    if let Some(r) = next(&|| {
-        reading(
-            Kind::Counter,
-            crate::log::stats().written,
-            format_args!("kernel.log_written"),
-        )
-    }) {
-        return Some(r);
-    }
-    #[cfg(all(CONFIG_LOG, CONFIG_USERSPACE))]
-    if let Some(r) = next(&|| {
-        reading(
-            Kind::Counter,
-            crate::log::stats().user_limited,
-            format_args!("kernel.log_user_limited"),
-        )
-    }) {
-        return Some(r);
-    }
-    #[cfg(CONFIG_HEAP)]
-    {
-        let names: [(&str, fn(&crate::mem::HeapStats) -> usize, Kind); 6] = [
-            ("heap.capacity", |s| s.capacity, Kind::Gauge),
-            ("heap.free_bytes", |s| s.free_bytes, Kind::Gauge),
-            ("heap.allocated_bytes", |s| s.allocated_bytes, Kind::Gauge),
-            ("heap.peak_allocated_bytes", |s| s.peak_allocated_bytes, Kind::Gauge),
-            ("heap.allocations", |s| s.allocations, Kind::Gauge),
-            ("heap.largest_free", |s| s.largest_free, Kind::Gauge),
-        ];
-        for (name, read, kind) in names {
-            if let Some(r) = next(&|| reading(kind, read(&crate::mem::stats()) as u64, format_args!("{}", name))) {
-                return Some(r);
-            }
-        }
-    }
-    let _ = &mut next;
-    None
+/// One of the kernel's own statistics.
+struct Builtin {
+    name: &'static str,
+    kind: Kind,
+    read: fn() -> u64,
 }
+
+const fn counter(name: &'static str, read: fn() -> u64) -> Builtin {
+    Builtin {
+        name,
+        kind: Kind::Counter,
+        read,
+    }
+}
+
+const fn gauge(name: &'static str, read: fn() -> u64) -> Builtin {
+    Builtin {
+        name,
+        kind: Kind::Gauge,
+        read,
+    }
+}
+
+static BUILTINS: &[Builtin] = &[
+    gauge("kernel.uptime_ms", crate::time::uptime_millis),
+    #[cfg(CONFIG_MULTITHREADING)]
+    counter("kernel.context_switches", || u64::from(context_switches())),
+    #[cfg(CONFIG_LOG)]
+    counter("kernel.log_dropped", || crate::log::stats().dropped),
+    #[cfg(CONFIG_LOG)]
+    counter("kernel.log_written", || crate::log::stats().written),
+    #[cfg(all(CONFIG_LOG, CONFIG_USERSPACE))]
+    counter("kernel.log_user_limited", || crate::log::stats().user_limited),
+    #[cfg(CONFIG_HEAP)]
+    gauge("heap.capacity", || crate::mem::stats().capacity as u64),
+    #[cfg(CONFIG_HEAP)]
+    gauge("heap.free_bytes", || crate::mem::stats().free_bytes as u64),
+    #[cfg(CONFIG_HEAP)]
+    gauge("heap.allocated_bytes", || crate::mem::stats().allocated_bytes as u64),
+    #[cfg(CONFIG_HEAP)]
+    gauge("heap.peak_allocated_bytes", || {
+        crate::mem::stats().peak_allocated_bytes as u64
+    }),
+    #[cfg(CONFIG_HEAP)]
+    gauge("heap.allocations", || crate::mem::stats().allocations as u64),
+    #[cfg(CONFIG_HEAP)]
+    gauge("heap.largest_free", || crate::mem::stats().largest_free as u64),
+];
 
 /// Calls `visit` for each statistic from number `from` on, until it returns false. The kernel's
 /// come first, then each line and thread that's seen any activity, then those from `stats_group!`.
@@ -203,11 +172,8 @@ pub fn read_entries(from: usize, mut visit: impl FnMut(&Reading) -> bool) -> usi
         }
         index += 1;
     };
-    let mut builtin_index = 0;
-    while builtin(builtin_index).is_some() {
-        let at = builtin_index;
-        offer(&|| builtin(at).expect("it was there a moment ago"));
-        builtin_index += 1;
+    for builtin in BUILTINS {
+        offer(&|| reading(builtin.kind, (builtin.read)(), format_args!("{}", builtin.name)));
     }
     for line in 0..LINES as u32 {
         let count = irq_count(line);
@@ -400,5 +366,4 @@ pub(crate) fn init() {
     service::register();
     #[cfg(all(CONFIG_LOG, CONFIG_WORKQUEUE))]
     snapshot::start();
-    let _ = irq::in_isr();
 }

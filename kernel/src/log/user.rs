@@ -46,6 +46,12 @@ fn copy_in(addr: usize, out: &mut [u8]) {
     }
 }
 
+/// Whether a message of this level, from outside the kernel's own code, goes anywhere. They all
+/// share one module's filter, named `user`.
+pub(crate) fn wanted(level: Level) -> bool {
+    compiled_in(level, __HERMES_LOG_CEILING) && __HERMES_LOG_MODULE.passes(level)
+}
+
 /// `sys::LOG_WRITE`. Bad pointers are errors even when the message would be dropped anyway.
 pub(crate) fn write_from_user(call: LogWrite) -> Result<usize, Error> {
     let level = Level::from_raw(call.level).ok_or(Error::Invalid)?;
@@ -54,7 +60,7 @@ pub(crate) fn write_from_user(call: LogWrite) -> Result<usize, Error> {
     }
     check_buffer(call.module as usize, call.module_len, false)?;
     check_buffer(call.text as usize, call.text_len, false)?;
-    if !compiled_in(level, __HERMES_LOG_CEILING) || !__HERMES_LOG_MODULE.passes(level) {
+    if !wanted(level) {
         return Ok(0);
     }
     if !within_rate(crate::time::now()) {

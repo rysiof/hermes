@@ -1,0 +1,22 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+
+py_library(
+    name = "lib",
+    srcs = ["log_decode.py"],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+)
+
+py_binary(
+    name = "log_decode",
+    srcs = ["log_decode.py"],
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "log_decode_test",
+    size = "small",
+    srcs = ["log_decode_test.py"],
+    main = "log_decode_test.py",
+    deps = [":lib"],
+)

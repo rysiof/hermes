@@ -1,0 +1,2 @@
+test.fixed counter 1234
+other.only_one gauge 7

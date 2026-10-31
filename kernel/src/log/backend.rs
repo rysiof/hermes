@@ -1,8 +1,6 @@
 //! Where messages end up. A backend is anything that can take a record.
 
-use super::{KCell, KernelGuard, Record, TICK_HZ, decode};
-use core::fmt::Write;
-use hermes_kcore::log::text::write_line;
+use super::{KCell, KernelGuard};
 
 /// Somewhere for messages to go.
 pub trait Backend: Sync {
@@ -98,12 +96,12 @@ pub(super) fn write_unmasked(record: &[u8]) {
 
 /// A record the way it should appear in text: its line, or its frame in binary mode, in which
 /// case the line can't be made here.
-pub(super) fn render<W: Write + ?Sized>(record: &[u8], out: &mut W) -> core::fmt::Result {
+#[cfg(any(CONFIG_LOG_BACKEND_CONSOLE, CONFIG_LOG_BACKEND_FILE))]
+pub(super) fn render<W: core::fmt::Write + ?Sized>(record: &[u8], out: &mut W) -> core::fmt::Result {
     if cfg!(CONFIG_LOG_DICTIONARY_SUPPORT) {
         hermes_kcore::log::frame::write_frame(record, out)?;
-    } else if let Ok(decoded) = decode(record) {
-        let decoded: Record<'_> = decoded;
-        write_line(&decoded, TICK_HZ, out)?;
+    } else if let Ok(decoded) = super::decode(record) {
+        hermes_kcore::log::text::write_line(&decoded, super::TICK_HZ, out)?;
     }
     out.write_char('\n')
 }

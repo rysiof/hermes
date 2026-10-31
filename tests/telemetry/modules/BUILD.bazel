@@ -1,0 +1,11 @@
+load("//build:defs.bzl", "hermes_module")
+
+package(default_visibility = [
+    "//samples/telemetry:__pkg__",
+    "//tests/telemetry:__pkg__",
+])
+
+hermes_module(
+    name = "telemetry_client",
+    srcs = ["telemetry_client.rs"],
+)

@@ -1,0 +1,17 @@
+load("//build:defs.bzl", "hermes_module")
+
+package(default_visibility = ["//tests/logging:__pkg__"])
+
+[hermes_module(
+    name = name,
+    srcs = [name + ".rs"],
+) for name in [
+    "user_logger",
+    "user_flooder",
+]]
+
+hermes_module(
+    name = "driver_logger",
+    srcs = ["driver_logger.rs"],
+    deps = ["//kernel/driver"],
+)

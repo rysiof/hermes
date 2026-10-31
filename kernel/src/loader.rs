@@ -494,7 +494,9 @@ extern "C" fn api_panic(text: *const u8, len: usize) -> ! {
 /// A driver is as trusted as the kernel, but its bytes get the same treatment as any others'.
 extern "C" fn api_log(level: usize, module: *const u8, module_len: usize, text: *const u8, text_len: usize) {
     #[cfg(CONFIG_LOG)]
-    if let Some(level) = hermes_abi::LogLevel::from_raw(level) {
+    if let Some(level) = hermes_abi::LogLevel::from_raw(level)
+        && crate::log::user::wanted(level)
+    {
         use hermes_kcore::log::record::sanitize;
         // SAFETY: a driver can do what it likes anyway, so it's trusted to pass its own memory.
         let name = unsafe { core::slice::from_raw_parts(module, module_len) };

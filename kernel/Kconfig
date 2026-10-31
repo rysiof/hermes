@@ -277,7 +277,7 @@ config LOG_MAX_MESSAGE
 	range 32 1024
 	default 128
 	help
-	  Longer ones are cut off. Each call uses this much stack, plus 48.
+	  Longer ones are cut off. Each call uses this much stack, and a bit.
 
 config LOG_THREAD
 	def_bool y

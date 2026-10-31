@@ -1,9 +1,222 @@
-load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS")
+load("@rules_python//python:defs.bzl", "py_test")
+load("//build:defs.bzl", "hermes_image", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS")
 
+# Threads, interrupts, filters, overflow and backends, read back from memory.
 hermes_test(
     name = "logging",
     srcs = ["main.rs"],
     boards = ALL_BOARDS,
     conf = "prj.conf",
+    timeout_secs = 60,
+)
+
+# One program, whose output must be exactly the same text however it's built: printed by the image,
+# or decoded by the host's tool from a stream with no text in it.
+hermes_test(
+    name = "roundtrip_string",
+    srcs = ["roundtrip.rs"],
+    boards = ALL_BOARDS,
+    conf = "roundtrip_string.conf",
+    log_expect = "roundtrip_expected.txt",
+)
+
+hermes_test(
+    name = "roundtrip_binary",
+    srcs = ["roundtrip.rs"],
+    boards = ALL_BOARDS,
+    conf = "roundtrip_binary.conf",
+    log_expect = "roundtrip_expected.txt",
+)
+
+hermes_test(
+    name = "binary",
+    srcs = ["binary.rs"],
+    boards = ALL_BOARDS,
+    conf = "binary.conf",
+)
+
+# A panic flushes the queue. These pass only if the image does panic, having got its messages out.
+hermes_test(
+    name = "panic_flush_string",
+    srcs = ["panic_flush.rs"],
+    boards = ALL_BOARDS,
+    conf = "panic_string.conf",
+    expect_output = "PANIC: ",
+    expect_problem = "no HERMES-TEST-END line",
+    log_expect = "panic_expected.txt",
+)
+
+hermes_test(
+    name = "panic_flush_binary",
+    srcs = ["panic_flush.rs"],
+    boards = ALL_BOARDS,
+    conf = "panic_binary.conf",
+    expect_output = "PANIC: ",
+    expect_problem = "no HERMES-TEST-END line",
+    log_expect = "panic_expected.txt",
+)
+
+# The harness has to notice a log that's wrong, or all of the above mean nothing.
+hermes_test(
+    name = "log_mismatch",
+    srcs = ["mismatch.rs"],
+    boards = ALL_BOARDS,
+    conf = "panic_binary.conf",
+    expect_problem = "log differs",
+    log_expect = "mismatch_expected.txt",
+)
+
+hermes_test(
+    name = "compile_level",
+    srcs = ["compile_level.rs"],
+    boards = ALL_BOARDS,
+    conf = "compile_level.conf",
+)
+
+hermes_test(
+    name = "compile_level_binary",
+    srcs = ["compile_level.rs"],
+    boards = ALL_BOARDS,
+    conf = "compile_level_binary.conf",
+)
+
+hermes_test(
+    name = "immediate",
+    srcs = ["immediate.rs"],
+    boards = ALL_BOARDS,
+    conf = "immediate.conf",
+)
+
+hermes_test(
+    name = "single",
+    srcs = ["single.rs"],
+    boards = ALL_BOARDS,
+    conf = "single.conf",
+)
+
+# With as little else in the image as possible, and in each mode.
+hermes_test(
+    name = "bare_threads",
+    srcs = ["bare.rs"],
+    boards = ALL_BOARDS,
+    conf = "bare_threads.conf",
+    log_expect = "bare_expected.txt",
+)
+
+hermes_test(
+    name = "bare_single",
+    srcs = ["bare.rs"],
+    boards = ALL_BOARDS,
+    conf = "bare_single.conf",
+    log_expect = "bare_expected.txt",
+)
+
+hermes_test(
+    name = "bare_immediate",
+    srcs = ["bare.rs"],
+    boards = ALL_BOARDS,
+    conf = "bare_immediate.conf",
+    log_expect = "bare_expected.txt",
+)
+
+hermes_test(
+    name = "bare_binary",
+    srcs = ["bare.rs"],
+    boards = ALL_BOARDS,
+    conf = "bare_binary.conf",
+    log_expect = "bare_expected.txt",
+)
+
+hermes_test(
+    name = "off",
+    srcs = ["off.rs"],
+    boards = ALL_BOARDS,
+)
+
+hermes_test(
+    name = "file",
+    srcs = ["file.rs"],
+    boards = ALL_BOARDS,
+    conf = "file.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "file_immediate",
+    srcs = ["file.rs"],
+    boards = ALL_BOARDS,
+    conf = "file_immediate.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "file_binary",
+    srcs = ["file_binary.rs"],
+    boards = ALL_BOARDS,
+    conf = "file_binary.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "user",
+    srcs = ["user.rs"],
+    boards = ALL_BOARDS,
+    conf = "user.conf",
+    modules = [
+        "//tests/logging/modules:driver_logger",
+        "//tests/logging/modules:user_flooder",
+        "//tests/logging/modules:user_logger",
+    ],
+    timeout_secs = 120,
+    size = "medium",
+)
+
+# Measures what leaving format strings out of an image saves, and that they really are out of it.
+_SIZE_BOARDS = ALL_QEMU_BOARDS
+
+hermes_image(
+    name = "size_none",
+    srcs = ["size_many.rs"],
+    boards = _SIZE_BOARDS,
+)
+
+hermes_image(
+    name = "size_string",
+    srcs = ["size_many.rs"],
+    boards = _SIZE_BOARDS,
+    conf = "size_string.conf",
+)
+
+hermes_image(
+    name = "size_binary",
+    srcs = ["size_many.rs"],
+    boards = _SIZE_BOARDS,
+    conf = "size_binary.conf",
+)
+
+# Images of the source compile_level.rs, for looking at from outside.
+hermes_image(
+    name = "level_string",
+    srcs = ["compile_level.rs"],
+    boards = _SIZE_BOARDS + ["native_sim"],
+    conf = "compile_level.conf",
+)
+
+hermes_image(
+    name = "level_binary",
+    srcs = ["compile_level.rs"],
+    boards = _SIZE_BOARDS + ["native_sim"],
+    conf = "compile_level_binary.conf",
+)
+
+py_test(
+    name = "image_checks",
+    size = "small",
+    srcs = ["image_checks.py"],
+    args = ["--board=" + b for b in _SIZE_BOARDS],
+    data = [":size_{}_{}".format(mode, b) for mode in ("none", "string", "binary") for b in _SIZE_BOARDS] +
+           [":level_{}_{}".format(mode, b) for mode in ("string", "binary") for b in _SIZE_BOARDS + ["native_sim"]],
+    main = "image_checks.py",
+    deps = ["//tools/log_decode:lib"],
 )

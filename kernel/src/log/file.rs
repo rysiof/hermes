@@ -23,8 +23,7 @@ pub(super) struct FileBackend {
 }
 
 // SAFETY: only the thread draining the queue uses it, of which there's one at a time. In immediate
-// mode it's kept from running concurrently by the file system's own lock only for the file's
-// contents, so there the table holds this behind the lock below.
+// mode any thread can log, so there the mutex below does the same job.
 unsafe impl Sync for FileBackend {}
 
 pub(super) static FILE: FileBackend = FileBackend {
