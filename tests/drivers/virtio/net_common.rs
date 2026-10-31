@@ -115,6 +115,8 @@ hermes::ktest! {
         across(b, a, 4, MAX);
         across(a, b, 5, 64);
         across(b, a, 6, 64);
+        // No payload at all, which real Ethernet would need padding for. Padding is the caller's.
+        across(a, b, 10, 14);
     }
 
     fn the_sender_doesnt_hear_itself() {

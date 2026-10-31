@@ -1275,6 +1275,10 @@ one owner, and `Busy` for anyone else.
 left on. Only the modern, capability-based interface is handled, on both ID ranges. A transitional device's
 type is in its subsystem ID.
 
+QEMU's virtio devices reach memory with bus mastering off, as they don't use the PCI address space unless the
+IOMMU feature is negotiated, and "disabled" there only stops interrupts. So a test reads the command register, as
+nothing a polling driver does would show it, and that's the only evidence of it.
+
 **MMIO.** QEMU's transport is the legacy interface unless given `-global virtio-mmio.force-legacy=false`,
 which `VIRTIO_MMIO_ARGS` in the registry adds for tests that ask. A legacy device is refused with `-95`,
 which is tested, rather than ignored. On `qemu_arm64`, `virt` also has a virtio network interface of its own on

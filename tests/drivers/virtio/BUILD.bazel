@@ -6,6 +6,10 @@ load("//build:registry.bzl", "VIRTIO_MMIO_ARGS")
 _MMIO_BOARDS = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64"]
 _PCI_BOARDS = _MMIO_BOARDS + ["qemu_x86_64"]
 
+# Without being told otherwise, arm64's virt has a virtio network interface of its own on PCI. It
+# would be found by a test that wants none, and counted by one looking at every virtio function.
+_NO_DEFAULT_NIC = ["-nic", "none"]
+
 hermes_test(
     name = "sim_entropy",
     srcs = ["sim_entropy.rs"],
@@ -27,7 +31,7 @@ hermes_test(
     name = "rng_pci",
     srcs = ["rng_pci.rs", "rng_common.rs"],
     boards = _PCI_BOARDS,
-    extra_qemu_args = ["-device", "virtio-rng-pci-non-transitional"],
+    extra_qemu_args = _NO_DEFAULT_NIC + ["-device", "virtio-rng-pci-non-transitional"],
     overlay = "rng.overlay",
     deps = ["//drivers"],
 )
@@ -37,7 +41,7 @@ hermes_test(
     name = "rng_pci_transitional",
     srcs = ["rng_pci.rs", "rng_common.rs"],
     boards = ["qemu_arm64", "qemu_x86_64"],
-    extra_qemu_args = ["-device", "virtio-rng-pci"],
+    extra_qemu_args = _NO_DEFAULT_NIC + ["-device", "virtio-rng-pci"],
     overlay = "rng.overlay",
     deps = ["//drivers"],
 )
@@ -63,7 +67,7 @@ hermes_test(
 
 hermes_test(
     name = "blk_fat32",
-    srcs = ["blk_4g.rs", "blk_common.rs"],
+    srcs = ["blk_5g.rs", "blk_common.rs"],
     boards = _PCI_BOARDS,
     conf = "fs.conf",
     disk = "virtio",
@@ -71,7 +75,7 @@ hermes_test(
     disk_fsck = True,
     disk_mkfs = "32",
     disk_put = ["FROMHOST.TXT=from the host\n"],
-    disk_size = "4G",
+    disk_size = "5G",
     overlay = "blk.overlay",
     timeout_secs = 120,
     size = "medium",
@@ -162,10 +166,6 @@ hermes_test(
     timeout_secs = 60,
     deps = ["//drivers"],
 )
-
-# Without being told otherwise, arm64's virt has a virtio network interface of its own on PCI, and
-# it would be found. It would pass for ever as what's tested here is that nothing is.
-_NO_DEFAULT_NIC = ["-nic", "none"]
 
 # Everything enabled, and nothing there.
 hermes_test(
