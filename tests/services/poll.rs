@@ -324,14 +324,14 @@ hermes::ktest! {
 mod woken_for_nothing {
     use super::*;
     pub static SEMAPHORE: Semaphore = Semaphore::new(0, 4);
-    pub static POLLER_DONE: AtomicU32 = AtomicU32::new(0);
     pub static ROUNDS: AtomicU32 = AtomicU32::new(0);
 }
 
 hermes::ktest! {
     // The thread doing this outranks the poller, so what it gives it takes straight back, and the
-    // poller only ever wakes to find nothing. It goes on until the deadline it started with: if each
-    // wake gave it a new one, this would never end, and if it came back to report, it would say Ok.
+    // poller only ever wakes to find nothing. It goes on until the deadline it started with: if the
+    // last wake gave it a whole new wait it would come back late, and if it came back to report, it
+    // would say Ok.
     fn a_poller_that_finds_nothing_goes_back_with_the_deadline_it_had() {
         use woken_for_nothing::*;
         P6.run(|| {
@@ -341,11 +341,10 @@ hermes::ktest! {
             let spent = now() - start;
             assert!(spent >= millis_to_ticks(100));
             // Only the simulator's time can be held to this, as a host can stall a QEMU for longer.
-            assert!(!hermes_config::ARCH_SIM || spent < millis_to_ticks(150), "{}", spent);
-            POLLER_DONE.store(1, SeqCst);
+            assert!(!hermes_config::ARCH_SIM || spent < millis_to_ticks(130), "{}", spent);
         });
         P5.run(|| {
-            while POLLER_DONE.load(SeqCst) == 0 {
+            for _ in 0..12 {
                 SEMAPHORE.give();
                 SEMAPHORE.take(Timeout::NoWait).unwrap();
                 ROUNDS.fetch_add(1, SeqCst);

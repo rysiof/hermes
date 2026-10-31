@@ -28,8 +28,8 @@ pub use hermes_kcore::task_wdt::Channel;
 use hermes_kcore::task_wdt::{AddError, Table};
 
 const CHANNELS: usize = hermes_config::TASK_WDT_CHANNELS as usize;
-const FEED_EVERY_MS: u32 = hermes_config::TASK_WDT_MIN_TIMEOUT as u32;
-const HW_TIMEOUT_MS: u32 = FEED_EVERY_MS + hermes_config::TASK_WDT_HW_FALLBACK_DELAY as u32;
+const FEED_EVERY_MS: u32 = hermes_config::TASK_WDT_MIN_TIMEOUT;
+const HW_TIMEOUT_MS: u32 = FEED_EVERY_MS + hermes_config::TASK_WDT_HW_FALLBACK_DELAY;
 
 /// What this needs of a hardware watchdog.
 pub trait HwWatchdog: Sync {

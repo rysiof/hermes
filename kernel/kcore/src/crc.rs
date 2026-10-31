@@ -224,7 +224,7 @@ mod tests {
         let mut rng = Rng::new(3);
         for _ in 0..200 {
             let mut data = random_bytes(&mut rng);
-            data.push(0);
+            data.insert(0, 0);
             let crc = (
                 crc32_ieee(&data),
                 crc32c(&data),

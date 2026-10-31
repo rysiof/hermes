@@ -22,8 +22,8 @@ impl Xoshiro128PlusPlus {
         bytes[..count].copy_from_slice(&seed[..count]);
         if count == 16 && bytes != [0; 16] {
             let mut state = [0; 4];
-            for (word, chunk) in state.iter_mut().zip(bytes.chunks_exact(4)) {
-                *word = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            for (i, word) in state.iter_mut().enumerate() {
+                *word = u32::from_le_bytes([bytes[i * 4], bytes[i * 4 + 1], bytes[i * 4 + 2], bytes[i * 4 + 3]]);
             }
             return Self { state };
         }
@@ -89,8 +89,8 @@ mod tests {
 
     fn from_words(words: [u32; 4]) -> Xoshiro128PlusPlus {
         let mut seed = [0; 16];
-        for (chunk, word) in seed.chunks_exact_mut(4).zip(words) {
-            chunk.copy_from_slice(&word.to_le_bytes());
+        for (i, word) in words.into_iter().enumerate() {
+            seed[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
         }
         Xoshiro128PlusPlus::from_seed_bytes(&seed)
     }

@@ -84,7 +84,7 @@ mod source {
 
     pub(super) const fn bits() -> u32 {
         // RISC-V's 32-bit port only reads the bottom half.
-        (size_of::<usize>() * 8) as u32
+        usize::BITS
     }
 }
 
