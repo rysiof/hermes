@@ -26,6 +26,7 @@ pub mod storage;
 pub mod sync;
 pub mod telemetry;
 pub mod timeout;
+pub mod virtio;
 pub mod work;
 
 #[cfg(test)]

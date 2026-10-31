@@ -1,0 +1,3 @@
+description: A virtio random number device, on whichever transport it turns out to be
+compatible: "virtio,device4"
+include: base.yaml

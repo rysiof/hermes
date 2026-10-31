@@ -37,4 +37,8 @@
         compatible = "hermes,sim-memprot";
     };
 
+    entropy0: entropy {
+        compatible = "hermes,sim-entropy";
+    };
+
 };

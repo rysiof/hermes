@@ -333,8 +333,8 @@ hermes::ktest! {
     }
 
     fn every_device_is_there_once() {
-        // The twelve here, the console and the domain.
-        assert_eq!(device::all().count(), 14);
+        // The twelve here, the console and the domain, and the simulator's entropy where it has it.
+        assert_eq!(device::all().count(), 14 + usize::from(cfg!(CONFIG_ENTROPY_SIM)));
         assert!(device::all().all(|d| !d.path().is_empty()));
     }
 

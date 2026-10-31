@@ -1,0 +1,198 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "VIRTIO_MMIO_ARGS")
+
+# qemu_cortex_m3 is the only board left out of everything here: mps2-an385 has no virtio transport
+# and no PCI. native_sim has no real devices, and only the simulated entropy.
+_MMIO_BOARDS = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64"]
+_PCI_BOARDS = _MMIO_BOARDS + ["qemu_x86_64"]
+
+hermes_test(
+    name = "sim_entropy",
+    srcs = ["sim_entropy.rs"],
+    boards = ["native_sim"],
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "rng_mmio",
+    srcs = ["rng_mmio.rs", "rng_common.rs"],
+    boards = _MMIO_BOARDS,
+    extra_qemu_args = VIRTIO_MMIO_ARGS + ["-device", "virtio-rng-device"],
+    overlay = "rng.overlay",
+    deps = ["//drivers"],
+)
+
+# Non-transitional, which is purely the modern interface, with its own PCI IDs.
+hermes_test(
+    name = "rng_pci",
+    srcs = ["rng_pci.rs", "rng_common.rs"],
+    boards = _PCI_BOARDS,
+    extra_qemu_args = ["-device", "virtio-rng-pci-non-transitional"],
+    overlay = "rng.overlay",
+    deps = ["//drivers"],
+)
+
+# Transitional, which is how QEMU has it unless told otherwise: the type's in the subsystem ID.
+hermes_test(
+    name = "rng_pci_transitional",
+    srcs = ["rng_pci.rs", "rng_common.rs"],
+    boards = ["qemu_arm64", "qemu_x86_64"],
+    extra_qemu_args = ["-device", "virtio-rng-pci"],
+    overlay = "rng.overlay",
+    deps = ["//drivers"],
+)
+
+# A disk formatted by the host's mkfs.fat with a file on it, which the image finds and adds to. The
+# host's fsck.fat and mtools then check what it did, as with an SD card.
+hermes_test(
+    name = "blk_fat16",
+    srcs = ["blk_64m.rs", "blk_common.rs"],
+    boards = _PCI_BOARDS,
+    conf = "fs.conf",
+    disk = "virtio",
+    disk_expect = ["WRITTEN.TXT=written by hermes\n"],
+    disk_fsck = True,
+    disk_mkfs = "16",
+    disk_put = ["FROMHOST.TXT=from the host\n"],
+    disk_size = "64M",
+    overlay = "blk.overlay",
+    timeout_secs = 120,
+    size = "medium",
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "blk_fat32",
+    srcs = ["blk_4g.rs", "blk_common.rs"],
+    boards = _PCI_BOARDS,
+    conf = "fs.conf",
+    disk = "virtio",
+    disk_expect = ["WRITTEN.TXT=written by hermes\n"],
+    disk_fsck = True,
+    disk_mkfs = "32",
+    disk_put = ["FROMHOST.TXT=from the host\n"],
+    disk_size = "4G",
+    overlay = "blk.overlay",
+    timeout_secs = 120,
+    size = "medium",
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "blk_pci",
+    srcs = ["blk_pci.rs", "blk_common.rs"],
+    boards = _MMIO_BOARDS,
+    conf = "fs.conf",
+    disk = "virtio_pci",
+    disk_expect = ["WRITTEN.TXT=written by hermes\n"],
+    disk_fsck = True,
+    disk_mkfs = "16",
+    disk_put = ["FROMHOST.TXT=from the host\n"],
+    disk_size = "64M",
+    overlay = "blk.overlay",
+    timeout_secs = 120,
+    size = "medium",
+    deps = ["//drivers"],
+)
+
+# Formatted by the image this time, with the host then checking its work.
+hermes_test(
+    name = "blk_format",
+    srcs = ["blk_format.rs"],
+    boards = _PCI_BOARDS,
+    conf = "fs.conf",
+    disk = "virtio",
+    disk_expect = ["WRITTEN.TXT=written by hermes\n"],
+    disk_fsck = True,
+    disk_size = "64M",
+    overlay = "blk.overlay",
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "blk_read_only",
+    srcs = ["blk_read_only.rs"],
+    boards = ["qemu_riscv64", "qemu_x86_64"],
+    disk = "virtio_read_only",
+    disk_mkfs = "16",
+    disk_size = "64M",
+    overlay = "blk.overlay",
+    deps = ["//drivers"],
+)
+
+_HUB = [
+    "-netdev",
+    "hubport,id=net0,hubid=0",
+    "-netdev",
+    "hubport,id=net1,hubid=0",
+]
+
+_MACS = ["mac=52:54:00:12:34:01", "mac=52:54:00:12:34:02"]
+
+hermes_test(
+    name = "net_mmio",
+    srcs = ["net_mmio.rs", "net_common.rs"],
+    boards = _MMIO_BOARDS,
+    conf = "big_stack.conf",
+    extra_qemu_args = VIRTIO_MMIO_ARGS + _HUB + [
+        "-device",
+        "virtio-net-device,netdev=net0," + _MACS[0],
+        "-device",
+        "virtio-net-device,netdev=net1," + _MACS[1],
+    ],
+    overlay = "net.overlay",
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
+
+# With no option ROMs, which only SeaBIOS would run, and which not every host has.
+hermes_test(
+    name = "net_pci",
+    srcs = ["net_pci.rs", "net_common.rs"],
+    boards = _PCI_BOARDS,
+    conf = "big_stack.conf",
+    extra_qemu_args = _HUB + [
+        "-device",
+        "virtio-net-pci,romfile=,netdev=net0," + _MACS[0],
+        "-device",
+        "virtio-net-pci,romfile=,netdev=net1," + _MACS[1],
+    ],
+    overlay = "net.overlay",
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
+
+# Without being told otherwise, arm64's virt has a virtio network interface of its own on PCI, and
+# it would be found. It would pass for ever as what's tested here is that nothing is.
+_NO_DEFAULT_NIC = ["-nic", "none"]
+
+# Everything enabled, and nothing there.
+hermes_test(
+    name = "absent",
+    srcs = ["absent_empty.rs", "absent.rs"],
+    boards = _PCI_BOARDS,
+    extra_qemu_args = _NO_DEFAULT_NIC,
+    overlay = "all.overlay",
+    deps = ["//drivers"],
+)
+
+# QEMU's MMIO transport as it comes, which is the legacy interface, which isn't handled.
+hermes_test(
+    name = "absent_legacy_mmio",
+    srcs = ["absent_legacy.rs", "absent.rs"],
+    boards = _MMIO_BOARDS,
+    extra_qemu_args = _NO_DEFAULT_NIC + ["-device", "virtio-rng-device"],
+    overlay = "all.overlay",
+    deps = ["//drivers"],
+)
+
+# And the same on PCI, where the legacy interface is all a device has if told so.
+hermes_test(
+    name = "absent_legacy_pci",
+    srcs = ["absent_legacy.rs", "absent.rs"],
+    boards = ["qemu_arm64", "qemu_x86_64"],
+    extra_qemu_args = _NO_DEFAULT_NIC + ["-device", "virtio-rng-pci,disable-modern=on"],
+    overlay = "all.overlay",
+    deps = ["//drivers"],
+)

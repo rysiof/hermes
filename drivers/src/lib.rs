@@ -5,9 +5,13 @@
 //! up, because it needs them (console, timer, interrupt controller) to run at all.
 #![no_std]
 
+pub mod entropy;
+pub mod ethernet;
 pub mod intc;
 pub mod memprot;
 pub mod power_domain;
 pub mod serial;
 pub mod storage;
 pub mod timer;
+#[cfg(CONFIG_VIRTIO)]
+pub mod virtio;

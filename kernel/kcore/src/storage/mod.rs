@@ -26,6 +26,8 @@ pub enum StorageError {
     NotErased,
     /// The device is something this code doesn't handle.
     Unsupported,
+    /// Someone else has the device open.
+    Busy,
 }
 
 /// A disk: fixed-size sectors, each readable and writable.

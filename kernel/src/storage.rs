@@ -46,3 +46,12 @@ pub fn sd_card() -> Result<Card<hermes_drivers::storage::sdhci::Sdhci>, StorageE
 pub fn cfi_flash() -> Result<hermes_drivers::storage::cfi_flash::CfiFlash, StorageError> {
     hermes_drivers::storage::cfi_flash::CfiFlash::probe()
 }
+
+/// A virtio disk, by its label in the devicetree. It starts afresh on being opened, and only one
+/// can be open at a time.
+#[cfg(CONFIG_VIRTIO_BLK)]
+pub fn virtio_disk(label: &str) -> Result<hermes_drivers::storage::virtio_blk::VirtioDisk, StorageError> {
+    let device = crate::device::get(label).ok_or(StorageError::NoDevice)?;
+    let disk: &'static hermes_drivers::storage::virtio_blk::DiskSlot = device.api().ok_or(StorageError::NoDevice)?;
+    disk.open()
+}

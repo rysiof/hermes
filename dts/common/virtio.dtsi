@@ -1,0 +1,24 @@
+/* What can be behind virtio's transports. They find it for themselves at boot, as what's there
+ * depends on QEMU's command line. All are disabled, for an image that wants one to enable it with
+ * an overlay, as one enabled without being there is reported at every boot. */
+/ {
+    entropy0: virtio-rng {
+        compatible = "virtio,device4";
+        status = "disabled";
+    };
+
+    virtio_blk0: virtio-blk {
+        compatible = "virtio,device2";
+        status = "disabled";
+    };
+
+    eth0: virtio-net0 {
+        compatible = "virtio,device1";
+        status = "disabled";
+    };
+
+    eth1: virtio-net1 {
+        compatible = "virtio,device1";
+        status = "disabled";
+    };
+};

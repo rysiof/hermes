@@ -1,6 +1,7 @@
 /* The QEMU RISC-V virt machine, shared by the RV32 and RV64 boards. */
 #include <dt-bindings/hermes.h>
 #include <power_states.dtsi>
+#include <virtio.dtsi>
 
 / {
     #address-cells = <1>;
@@ -44,6 +45,11 @@
         bar-address = <0x40000000>;
     };
 
+    virtio_pci: virtio-pci {
+        compatible = "hermes,virtio-pci";
+        bar-address = <0x40200000>;
+    };
+
     soc {
         compatible = "simple-bus";
         #address-cells = <1>;
@@ -55,6 +61,62 @@
             reg = <0x10000000 0x100>;
             interrupt-parent = <&plic>;
             interrupts = <10 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@10001000 {
+            compatible = "virtio,mmio";
+            reg = <0x10001000 0x1000>;
+            interrupt-parent = <&plic>;
+            interrupts = <1 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@10002000 {
+            compatible = "virtio,mmio";
+            reg = <0x10002000 0x1000>;
+            interrupt-parent = <&plic>;
+            interrupts = <2 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@10003000 {
+            compatible = "virtio,mmio";
+            reg = <0x10003000 0x1000>;
+            interrupt-parent = <&plic>;
+            interrupts = <3 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@10004000 {
+            compatible = "virtio,mmio";
+            reg = <0x10004000 0x1000>;
+            interrupt-parent = <&plic>;
+            interrupts = <4 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@10005000 {
+            compatible = "virtio,mmio";
+            reg = <0x10005000 0x1000>;
+            interrupt-parent = <&plic>;
+            interrupts = <5 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@10006000 {
+            compatible = "virtio,mmio";
+            reg = <0x10006000 0x1000>;
+            interrupt-parent = <&plic>;
+            interrupts = <6 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@10007000 {
+            compatible = "virtio,mmio";
+            reg = <0x10007000 0x1000>;
+            interrupt-parent = <&plic>;
+            interrupts = <7 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@10008000 {
+            compatible = "virtio,mmio";
+            reg = <0x10008000 0x1000>;
+            interrupt-parent = <&plic>;
+            interrupts = <8 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
         clint: timer@2000000 {

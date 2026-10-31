@@ -1,6 +1,7 @@
 /dts-v1/;
 #include <dt-bindings/hermes.h>
 #include <power_states.dtsi>
+#include <virtio.dtsi>
 
 / {
     #address-cells = <1>;
@@ -35,6 +36,11 @@
         vendor-id = <0x1b36>;
         device-id = <0x7>;
         bar-address = <0xc0000000>;
+    };
+
+    virtio_pci: virtio-pci {
+        compatible = "hermes,virtio-pci";
+        bar-address = <0xc0200000>;
     };
 
     soc {

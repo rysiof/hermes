@@ -1,0 +1,15 @@
+&entropy0 {
+    status = "okay";
+};
+
+&virtio_blk0 {
+    status = "okay";
+};
+
+&eth0 {
+    status = "okay";
+};
+
+&eth1 {
+    status = "okay";
+};

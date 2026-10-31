@@ -1,0 +1,6 @@
+description: A slot of virtio's memory mapped transport, which may or may not have a device in it
+compatible: "virtio,mmio"
+include: base.yaml
+properties:
+  reg:
+    required: true

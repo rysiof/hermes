@@ -100,6 +100,45 @@ config STORAGE_CFI_FLASH
 	default y
 	depends on DT_HAS_CFI_FLASH_ENABLED
 
+config VIRTIO
+	bool "Virtio devices"
+	default y
+	depends on DT_HAS_VIRTIO_DEVICE1_ENABLED || DT_HAS_VIRTIO_DEVICE2_ENABLED || DT_HAS_VIRTIO_DEVICE4_ENABLED
+	help
+	  Found at boot on whichever transport has them. Board devicetrees leave these
+	  devices disabled, for an overlay to enable, as an enabled one that isn't
+	  there says so at every boot.
+
+config VIRTIO_MMIO
+	bool "Virtio's memory mapped transport"
+	default y
+	depends on VIRTIO && DT_HAS_VIRTIO_MMIO_ENABLED
+
+config VIRTIO_PCI
+	bool "Virtio on PCI, by capabilities"
+	default y
+	depends on VIRTIO && PCI_ECAM && DT_HAS_HERMES_VIRTIO_PCI_ENABLED
+
+config VIRTIO_BLK
+	bool "Virtio disks"
+	default y
+	depends on VIRTIO && DT_HAS_VIRTIO_DEVICE2_ENABLED
+
+config VIRTIO_NET
+	bool "Virtio network interfaces"
+	default y
+	depends on VIRTIO && DT_HAS_VIRTIO_DEVICE1_ENABLED
+
+config VIRTIO_RNG
+	bool "Virtio random number devices"
+	default y
+	depends on VIRTIO && DT_HAS_VIRTIO_DEVICE4_ENABLED
+
+config ENTROPY_SIM
+	bool "Simulated entropy, which is not cryptographic"
+	default y
+	depends on DT_HAS_HERMES_SIM_ENTROPY_ENABLED
+
 config POWER_DOMAIN_SIM
 	bool "Simulated power domain, in software only"
 	default y

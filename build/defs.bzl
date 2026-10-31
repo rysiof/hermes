@@ -69,7 +69,7 @@ def _hermes_qemu_test_impl(ctx):
     board = BOARDS[ctx.attr.board]
     runner = ctx.attr._runner[DefaultInfo]
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
-    qemu_args = " ".join(["--qemu-arg=" + a for a in board.get("qemu_args", [])])
+    qemu_args = " ".join(["--qemu-arg=" + a for a in board.get("qemu_args", []) + ctx.attr.extra_qemu_args])
     disk_flags = ""
     if ctx.attr.disk:
         disk_flags = " ".join(
@@ -134,6 +134,7 @@ _hermes_qemu_test = rule(
         "disk_put": attr.string_list(),
         "disk_expect": attr.string_list(),
         "disk_fsck": attr.bool(),
+        "extra_qemu_args": attr.string_list(),
         "_runner": attr.label(
             default = "//tools/qemu_runner",
             cfg = "target",
@@ -240,14 +241,16 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, extra_qemu_args = []):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
     arrive. `expect_problem` and `expect_output` are for testing the harness itself: the
     run passes only if the image fails in the way described.
 
-    `disk` attaches a disk image of `disk_size` as an "sd" or "pflash". Tools from the
+    `extra_qemu_args` goes on QEMU's command line for this test alone, for the devices it needs.
+
+    `disk` attaches a disk image of `disk_size` as a kind in `DISK_ARGS`. Tools from the
     host prepare and check it, so that other systems' view of it gets tested as well: `disk_mkfs`
     formats it first as "12", "16" or "32", `disk_put` copies `NAME=text` files onto it, and
     afterwards `disk_fsck` runs fsck.fat, and `disk_expect` checks for `NAME=text` files.
@@ -289,6 +292,7 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             disk_put = disk_put,
             disk_expect = disk_expect,
             disk_fsck = disk_fsck,
+            extra_qemu_args = extra_qemu_args,
             size = size,
             tags = tags + ["qemu"],
         )

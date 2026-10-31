@@ -1,0 +1,3 @@
+description: A virtio network interface, on whichever transport it turns out to be
+compatible: "virtio,device1"
+include: base.yaml
