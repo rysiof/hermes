@@ -69,7 +69,7 @@ config MAIN_THREAD_PRIORITY
 
 config IDLE_STACK_SIZE
 	int "Idle thread stack size in bytes"
-	default 4096 if PM
+	default 4096 if PM || ARM64_HARD_FLOAT
 	default 2048
 	help
 	  With PM, the idle thread runs notifiers and devices' power callbacks.
@@ -138,6 +138,7 @@ config DOMAIN_MAX_OBJECTS
 
 config USER_KERNEL_STACK_SIZE
 	int "Size of each user thread's kernel stack, in bytes"
+	default 8192 if ARM64_HARD_FLOAT
 	default 4096
 	help
 	  What system calls and interrupted user threads run on.
