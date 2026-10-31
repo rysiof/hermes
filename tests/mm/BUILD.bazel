@@ -8,3 +8,23 @@ hermes_test(
     conf = "mapping.conf",
     timeout_secs = 60,
 )
+
+# All the hardware's ways of tracking pages have a board here, of those it depends on: what a Cortex-A53
+# doesn't have and a max does, for example, and A/D on RISC-V by hardware or by fault.
+hermes_test(
+    name = "paging",
+    srcs = ["paging.rs"],
+    boards = MMU_BOARDS,
+    compile_data = ["paging_common.rs"],
+    conf = "paging.conf",
+    timeout_secs = 120,
+)
+
+hermes_test(
+    name = "paging_nru",
+    srcs = ["paging.rs"],
+    boards = ["qemu_arm64", "qemu_x86_64", "qemu_cortex_a15", "qemu_riscv64_sv39"],
+    compile_data = ["paging_common.rs"],
+    conf = "paging_nru.conf",
+    timeout_secs = 120,
+)

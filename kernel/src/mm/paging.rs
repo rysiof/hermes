@@ -24,12 +24,12 @@ use alloc::boxed::Box;
 use hermes_drivers::memprot::window::{PageMapper, Track};
 use hermes_drivers::memprot::{GRANULE, Protection};
 use hermes_kcore::pagetable::Attr;
-use hermes_kcore::paging::store::PageStore;
+
 use hermes_kcore::paging::{Evicted, Kind, Page, PageError, PageHardware, Pager, Requester, Source, State, Step, Victim};
 use hermes_kcore::vmem::{MapFlags, Mapping, bitmap_words};
 
 pub use hermes_kcore::paging::Stats;
-pub use hermes_kcore::paging::store::{DiskStore, RamStore, StoreError};
+pub use hermes_kcore::paging::store::{DiskStore, PageStore, RamStore, StoreError};
 
 extern crate alloc;
 
@@ -149,7 +149,9 @@ fn evict(mut guard: KernelGuard, index: usize) -> KernelGuard {
     match STATE.get(&mut guard.token).pager.evict(index, entry.track) {
         Evicted::Done => {
             #[cfg(CONFIG_DEMAND_PAGING_THREAD_STATS)]
-            this_thread(&mut guard).clean_evictions += 1;
+            {
+                this_thread(&mut guard).clean_evictions += 1;
+            }
             count_finished(&mut guard);
             guard
         }

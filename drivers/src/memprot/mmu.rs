@@ -24,9 +24,9 @@ const OWNER_KERNEL: u16 = 1;
 const OWNER_SPARE: u16 = 2;
 const FIRST_DOMAIN_OWNER: u16 = 3;
 /// The kernel's window, and then a domain's, in owners that last through any rebuild of their maps.
-#[cfg(CONFIG_MM)]
+#[cfg(any(CONFIG_MM, CONFIG_RISCV_S_MODE))]
 const OWNER_KERNEL_WINDOW: u16 = FIRST_DOMAIN_OWNER + MAX_DOMAINS as u16;
-#[cfg(CONFIG_MM)]
+#[cfg(any(CONFIG_MM, CONFIG_RISCV_S_MODE))]
 const FIRST_WINDOW_OWNER: u16 = OWNER_KERNEL_WINDOW + 1;
 /// A domain's view for the kernel to run on, where there has to be one, and one being replaced.
 #[cfg(CONFIG_RISCV_S_MODE)]
@@ -478,6 +478,7 @@ pub fn set_kernel_executable<H: MmuHardware>(start: usize, size: usize, executab
                 let view = pool
                     .clone_root(new_root, FIRST_VIEW_OWNER + domain as u16)
                     .expect("CONFIG_MMU_TABLE_POOL is too small to rebuild the domains");
+                #[cfg(CONFIG_MM)]
                 install_window::<H>(&mut pool, s.domain_windows[domain], view);
                 s.domain_views[domain] = Some(view);
             }
