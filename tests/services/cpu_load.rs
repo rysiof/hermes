@@ -91,8 +91,10 @@ hermes::ktest! {
         static TIMER: Timer = Timer::new(Some(ask));
         permille(true);
         TIMER.start(150, 0).unwrap();
-        until(|| LOAD.load(SeqCst) != u32::MAX);
+        // All in one go, or idle would keep being switched away from, which brings its count up to date.
+        sleep(400);
         let load = LOAD.load(SeqCst);
+        assert_ne!(load, u32::MAX, "the timer hasn't gone off");
         assert!(load < 500, "{}", load);
     }
 }

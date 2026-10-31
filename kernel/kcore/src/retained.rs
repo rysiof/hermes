@@ -183,6 +183,14 @@ pub fn write(block: &mut [u32], offset: usize, bytes: &[u8]) -> Option<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_checksum_is_the_standard_one() {
+        // A board can't tell, as what seals a block is what checks it. What's in retained RAM from
+        // an older image would be found damaged, so this has to stay as it is.
+        let words = [u32::from_le_bytes(*b"1234"), u32::from_le_bytes(*b"5678")];
+        assert_eq!(super::crc32(&words), 0x9ae0_daaf);
+    }
+
     use super::*;
     use crate::testutil::Rng;
     use std::vec;

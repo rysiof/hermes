@@ -1,6 +1,7 @@
 //! Waiting for any of several things, with threads. The workers doing the waiting are above main's
 //! priority, so they've got as far as they can by the time main goes on, which is what makes these
-//! really wait rather than find everything ready at the first look.
+//! really wait rather than find everything ready at the first look. They wait with no timeout, as a
+//! poller looks again when one ends, which would hide a wake that never came.
 #![no_std]
 #![no_main]
 
@@ -35,7 +36,7 @@ mod all_four {
             PollEvent::event(&EVENT, 0b0110, EventMode::Any),
             PollEvent::signal(&SIGNAL),
         ];
-        let ready = poll(&mut events, LONG).unwrap();
+        let ready = poll(&mut events, Timeout::Forever).unwrap();
         assert_eq!(ready, 1);
         let mut got = 0;
         if events[0].state() == PollState::SemaphoreAvailable {
@@ -164,7 +165,7 @@ hermes::ktest! {
             assert_eq!(poll(&mut events, Timeout::Ticks(1)), Err(PollError::TimedOut));
         }
         SIGNAL.raise(1);
-        assert_eq!(poll(&mut events, LONG), Ok(1));
+        assert_eq!(poll(&mut events, Timeout::Forever), Ok(1));
         SIGNAL.reset();
     }
 }
@@ -175,7 +176,7 @@ mod events {
     pub static SEEN: AtomicU32 = AtomicU32::new(0);
     pub fn wait_all() {
         let mut events = [PollEvent::event(&EVENT, 0b0011, EventMode::All)];
-        assert_eq!(poll(&mut events, LONG), Ok(1));
+        assert_eq!(poll(&mut events, Timeout::Forever), Ok(1));
         let PollState::Event(bits) = events[0].state() else {
             panic!("should be an event");
         };
@@ -203,7 +204,7 @@ mod all_told {
     pub static EVENT: Event = Event::new();
     pub fn wait() {
         let mut events = [PollEvent::event(&EVENT, 1, EventMode::Any)];
-        assert_eq!(poll(&mut events, LONG), Ok(1));
+        assert_eq!(poll(&mut events, Timeout::Forever), Ok(1));
     }
 }
 
@@ -236,7 +237,7 @@ hermes::ktest! {
         });
         P6.run(|| {
             let mut events = [PollEvent::event(&EVENT, 1, EventMode::Any)];
-            poll(&mut events, LONG).unwrap();
+            poll(&mut events, Timeout::Forever).unwrap();
             POLLED.store(1, SeqCst);
         });
         EVENT.post(1);
@@ -266,7 +267,7 @@ hermes::ktest! {
         });
         P6.run(|| {
             let mut events = [PollEvent::semaphore(&SEMAPHORE), PollEvent::queue(&QUEUE)];
-            assert_eq!(poll(&mut events, LONG), Ok(1));
+            assert_eq!(poll(&mut events, Timeout::Forever), Ok(1));
             WOKE.store(1, SeqCst);
         });
         SEMAPHORE.give();
@@ -291,7 +292,7 @@ mod several {
 
     pub fn poll_then_take(digit: u32) {
         let mut events = [PollEvent::semaphore(&SEMAPHORE)];
-        poll(&mut events, LONG).unwrap();
+        poll(&mut events, Timeout::Forever).unwrap();
         // With nothing there the poll wouldn't have come back, and nobody can have got in between.
         SEMAPHORE.take(Timeout::NoWait).unwrap();
         order(digit);
@@ -337,7 +338,10 @@ hermes::ktest! {
             let start = now();
             let mut events = [PollEvent::semaphore(&SEMAPHORE)];
             assert_eq!(poll(&mut events, Timeout::from_millis(100)), Err(PollError::TimedOut));
-            assert!(now() - start >= millis_to_ticks(100));
+            let spent = now() - start;
+            assert!(spent >= millis_to_ticks(100));
+            // Only the simulator's time can be held to this, as a host can stall a QEMU for longer.
+            assert!(!hermes_config::ARCH_SIM || spent < millis_to_ticks(150), "{}", spent);
             POLLER_DONE.store(1, SeqCst);
         });
         P5.run(|| {
@@ -372,7 +376,7 @@ hermes::ktest! {
                 PollEvent::semaphore(&C),
                 PollEvent::semaphore(&D),
             ];
-            poll(&mut events, LONG).unwrap();
+            poll(&mut events, Timeout::Forever).unwrap();
         });
         assert!(!P5.is_finished());
         let mut three = [PollEvent::semaphore(&A), PollEvent::semaphore(&B), PollEvent::semaphore(&C)];
@@ -423,7 +427,7 @@ hermes::ktest! {
         fn taker() {
             let mut events = [PollEvent::signal(&SIGNAL), PollEvent::semaphore(&SEMAPHORE)];
             loop {
-                poll(&mut events, LONG).unwrap();
+                poll(&mut events, Timeout::Forever).unwrap();
                 if SEMAPHORE.take(Timeout::NoWait).is_ok() {
                     TAKEN.fetch_add(1, SeqCst);
                 } else if events[0].is_ready() {
