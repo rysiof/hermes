@@ -1,0 +1,44 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
+
+hermes_test(
+    name = "sync_primitives",
+    srcs = ["main.rs"],
+    boards = ALL_BOARDS,
+    conf = "prj.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "timer_limit",
+    srcs = ["timer_limit.rs"],
+    boards = ALL_BOARDS,
+    conf = "timer_limit.conf",
+)
+
+# Each of these is a mistake a spinlock's checks are there to catch, so the image has to end in
+# the panic named, and doing anything else is the failure. With the checks compiled out they'd
+# hang, or worse.
+hermes_test(
+    name = "spin_relock",
+    srcs = ["spin_relock.rs"],
+    boards = ALL_BOARDS,
+    expect_output = "spinlock locked again by its holder",
+    expect_problem = "no HERMES-TEST-END line",
+)
+
+hermes_test(
+    name = "spin_block",
+    srcs = ["spin_block.rs"],
+    boards = ALL_BOARDS,
+    expect_output = "blocking with a spinlock held",
+    expect_problem = "no HERMES-TEST-END line",
+)
+
+hermes_test(
+    name = "spin_order",
+    srcs = ["spin_order.rs"],
+    boards = ALL_BOARDS,
+    expect_output = "spinlocks released out of order",
+    expect_problem = "no HERMES-TEST-END line",
+)

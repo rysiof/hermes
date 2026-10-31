@@ -4,8 +4,14 @@
 //! all the way down, so it depends on nothing that needs to know the board or the kernel.
 #![no_std]
 
+use core::cell::UnsafeCell;
 use core::fmt;
-pub use hermes_abi::{EXIT_PANIC, Error, IpcCall, IpcReceived, Manifest, ModuleKind, WAIT_FOREVER, sys};
+use core::marker::PhantomData;
+use core::ops::{Deref, DerefMut};
+use core::sync::atomic::{AtomicU32, Ordering};
+pub use hermes_abi::{
+    EXIT_PANIC, Error, EventWait, IpcCall, IpcReceived, Manifest, ModuleKind, WAIT_FOREVER, event_flags, sys,
+};
 use hermes_arch_api::syscall;
 
 /// A kernel object the kernel has granted this thread's domain, by its number there.
@@ -58,6 +64,157 @@ pub fn sem_take(semaphore: Handle, timeout_ms: usize) -> Result<(), Error> {
 /// Returns a unit to a semaphore.
 pub fn sem_give(semaphore: Handle) -> Result<(), Error> {
     call(sys::SEM_GIVE, semaphore, 0, 0, 0).map(|_| ())
+}
+
+/// Blocks while `word` holds `expected`, for up to `timeout_ms` or [`WAIT_FOREVER`], until someone
+/// wakes it. [`Error::Again`] if it didn't hold that when the kernel looked, and
+/// [`Error::TimedOut`] if the timeout ran out. It can end with no change to the word, so
+/// callers look again.
+pub fn futex_wait(word: &AtomicU32, expected: u32, timeout_ms: usize) -> Result<(), Error> {
+    call(sys::FUTEX_WAIT, word.as_ptr() as usize, expected as usize, timeout_ms, 0).map(|_| ())
+}
+
+/// Wakes up to `count` threads waiting on `word`, most urgent first, and says how many that was.
+/// Pass `usize::MAX` for all of them.
+pub fn futex_wake(word: &AtomicU32, count: usize) -> Result<usize, Error> {
+    call(sys::FUTEX_WAKE, word.as_ptr() as usize, count, 0, 0)
+}
+
+/// Sets bits in an event set, waking whoever that satisfies.
+pub fn event_post(event: Handle, bits: u32) -> Result<(), Error> {
+    call(sys::EVENT_POST, event, bits as usize, 0, 0).map(|_| ())
+}
+
+/// Clears bits in an event set.
+pub fn event_clear(event: Handle, bits: u32) -> Result<(), Error> {
+    call(sys::EVENT_CLEAR, event, bits as usize, 0, 0).map(|_| ())
+}
+
+/// Waits for bits in an event set, as `flags` from [`event_flags`] say, and returns those seen.
+pub fn event_wait(event: Handle, mask: u32, flags: u32, timeout_ms: usize) -> Result<u32, Error> {
+    let mut request = EventWait {
+        mask,
+        flags,
+        timeout_ms,
+        seen: 0,
+    };
+    call(sys::EVENT_WAIT, event, &raw mut request as usize, 0, 0)?;
+    Ok(request.seen)
+}
+
+/// Adds a message to a queue, waiting up to `timeout_ms` for room. A message has to be of exactly
+/// the queue's size, or this is [`Error::Invalid`].
+pub fn msgq_put(queue: Handle, message: &[u8], timeout_ms: usize) -> Result<(), Error> {
+    call(sys::MSGQ_PUT, queue, message.as_ptr() as usize, message.len(), timeout_ms).map(|_| ())
+}
+
+/// Takes the oldest message from a queue, waiting up to `timeout_ms` for one.
+pub fn msgq_get(queue: Handle, buffer: &mut [u8], timeout_ms: usize) -> Result<(), Error> {
+    call(sys::MSGQ_GET, queue, buffer.as_mut_ptr() as usize, buffer.len(), timeout_ms).map(|_| ())
+}
+
+/// No one holds it.
+const UNLOCKED: u32 = 0;
+/// Someone holds it, and nobody is known to be waiting, so unlocking need not call the kernel.
+const LOCKED: u32 = 1;
+/// Someone holds it and others may be waiting, so unlocking has to wake one.
+const CONTENDED: u32 = 2;
+
+/// A mutex for the threads of a domain, around some data. It's a word in the domain's own memory,
+/// so while it's free, taking and releasing it need no system call, and only those that have to
+/// wait involve the kernel, through a futex.
+///
+/// Keep it somewhere its threads can all write: `static M: UserData<Mutex<T>>`, in the image.
+///
+/// The kernel doesn't know who holds it, so there's no priority inheritance, and if the holder
+/// dies it stays locked: waiters should use [`Mutex::lock_timeout`] if that can happen, and threads
+/// of a domain trust each other anyway. A waiter dying harms nothing. It isn't recursive, and
+/// locking it twice on a thread deadlocks with itself.
+pub struct Mutex<T> {
+    word: AtomicU32,
+    value: UnsafeCell<T>,
+}
+
+// SAFETY: the word lets one thread at a time at the value, which can move between threads.
+unsafe impl<T: Send> Sync for Mutex<T> {}
+
+impl<T> Mutex<T> {
+    pub const fn new(value: T) -> Self {
+        Self {
+            word: AtomicU32::new(UNLOCKED),
+            value: UnsafeCell::new(value),
+        }
+    }
+
+    /// Takes it if it's free, without any system call.
+    pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> {
+        self.word
+            .compare_exchange(UNLOCKED, LOCKED, Ordering::Acquire, Ordering::Relaxed)
+            .ok()
+            .map(|_| self.guard())
+    }
+
+    /// Takes it, for as long as that takes.
+    pub fn lock(&self) -> MutexGuard<'_, T> {
+        self.lock_timeout(WAIT_FOREVER).expect("waiting forever can't time out")
+    }
+
+    /// Takes it, or gives up after `timeout_ms`. A wait is timed afresh after each time this thread
+    /// is woken and finds someone else got there first, so it can take longer than that overall.
+    pub fn lock_timeout(&self, timeout_ms: usize) -> Result<MutexGuard<'_, T>, Error> {
+        if let Some(guard) = self.try_lock() {
+            return Ok(guard);
+        }
+        // Whoever gets it from here can't know that nobody else is waiting, so says there may be.
+        // That costs at most one needless wake.
+        while self.word.swap(CONTENDED, Ordering::Acquire) != UNLOCKED {
+            match futex_wait(&self.word, CONTENDED, timeout_ms) {
+                // Woken, or it changed in the gap before the kernel looked.
+                Ok(()) | Err(Error::Again) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(self.guard())
+    }
+
+    fn guard(&self) -> MutexGuard<'_, T> {
+        MutexGuard {
+            mutex: self,
+            not_send: PhantomData,
+        }
+    }
+}
+
+/// Access to a [`Mutex`]'s value, until this goes.
+pub struct MutexGuard<'a, T> {
+    mutex: &'a Mutex<T>,
+    not_send: PhantomData<*mut ()>,
+}
+
+impl<T> Deref for MutexGuard<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        // SAFETY: holding the mutex, shown by this guard's existence.
+        unsafe { &*self.mutex.value.get() }
+    }
+}
+
+impl<T> DerefMut for MutexGuard<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        // SAFETY: holding the mutex, and this guard is borrowed exclusively.
+        unsafe { &mut *self.mutex.value.get() }
+    }
+}
+
+impl<T> Drop for MutexGuard<'_, T> {
+    fn drop(&mut self) {
+        if self.mutex.word.swap(UNLOCKED, Ordering::Release) == CONTENDED {
+            // This can only fail if the mutex isn't in writable memory, in which case it could
+            // never have been locked, and there's nobody to tell in a destructor.
+            let _ = futex_wake(&self.mutex.word, 1);
+        }
+    }
 }
 
 /// Offers a service under `name`. Returns the handle to receive requests on.

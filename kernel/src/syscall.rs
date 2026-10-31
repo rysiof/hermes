@@ -5,9 +5,11 @@ use crate::domain::{self, DomainId, Object};
 use crate::lock::KernelGuard;
 use crate::time::{self, Timeout};
 use crate::{Cpu, thread};
-use hermes_abi::{Error, IpcCall, IpcReceived, WAIT_FOREVER, sys};
+use core::sync::atomic::{AtomicU32, Ordering};
+use hermes_abi::{Error, EventWait, IpcCall, IpcReceived, WAIT_FOREVER, sys};
 use hermes_arch_api::Arch;
 use hermes_drivers::serial::{CONSOLE, Uart};
+use hermes_kcore::sync::event::Wanted;
 
 fn current_domain(guard: &mut KernelGuard) -> DomainId {
     thread::current_domain(guard).expect("a system call from a thread with no domain")
@@ -79,6 +81,47 @@ fn semaphore(handle: usize) -> Result<&'static crate::sync::Semaphore, Error> {
     }
 }
 
+fn event_bits(bits: usize) -> Result<u32, Error> {
+    u32::try_from(bits).map_err(|_| Error::Invalid)
+}
+
+fn event(handle: usize) -> Result<&'static crate::sync::Event, Error> {
+    let mut guard = KernelGuard::lock();
+    let domain = current_domain(&mut guard);
+    match domain::object(&mut guard.token, domain, handle) {
+        Some(Object::Event(event)) => Ok(event),
+        _ => Err(Error::BadHandle),
+    }
+}
+
+/// The two ends of the system call: a bit set would be misread as an error if it were the result.
+fn event_wait(handle: usize, addr: usize) -> Result<usize, Error> {
+    let event = event(handle)?;
+    let mut request: EventWait = read_struct(addr)?;
+    // Also now, so that a place that can't be written is found out before any events are consumed.
+    write_struct(addr, request)?;
+    let wanted = Wanted::from_flags(request.mask, request.flags).ok_or(Error::Invalid)?;
+    if request.mask == 0 {
+        return Err(Error::Invalid);
+    }
+    request.seen = event
+        .wait_from_user(wanted, timeout_from(request.timeout_ms))
+        .map_err(|_| Error::TimedOut)?;
+    write_struct(addr, request)?;
+    Ok(0)
+}
+
+/// A domain's message queue, once the buffer has been shown to be the size of a message.
+fn message_queue(handle: usize, len: usize) -> Result<&'static dyn crate::sync::UserQueue, Error> {
+    let mut guard = KernelGuard::lock();
+    let domain = current_domain(&mut guard);
+    match domain::object(&mut guard.token, domain, handle) {
+        Some(Object::MsgQueue(queue)) if queue.message_size() == len => Ok(queue),
+        Some(Object::MsgQueue(_)) => Err(Error::Invalid),
+        _ => Err(Error::BadHandle),
+    }
+}
+
 fn dispatch(number: usize, a0: usize, a1: usize, a2: usize, a3: usize) -> Result<usize, Error> {
     match number {
         sys::EXIT => thread::exit_with_code(a0),
@@ -101,6 +144,19 @@ fn dispatch(number: usize, a0: usize, a1: usize, a2: usize, a3: usize) -> Result
             semaphore(a0)?.give();
             Ok(0)
         }
+        sys::FUTEX_WAIT => crate::sync::futex_wait_from_user(a0, a1, timeout_from(a2)),
+        sys::FUTEX_WAKE => crate::sync::futex_wake_from_user(a0, a1),
+        sys::EVENT_POST => {
+            event(a0)?.post(event_bits(a1)?);
+            Ok(0)
+        }
+        sys::EVENT_CLEAR => {
+            event(a0)?.clear(event_bits(a1)?);
+            Ok(0)
+        }
+        sys::EVENT_WAIT => event_wait(a0, a1),
+        sys::MSGQ_PUT => message_queue(a0, a2)?.put_from_user(a1, timeout_from(a3)).map(|()| 0),
+        sys::MSGQ_GET => message_queue(a0, a2)?.get_to_user(a1, timeout_from(a3)).map(|()| 0),
         sys::SERVICE_REGISTER => crate::ipc::register_from_user(a0, a1),
         sys::SERVICE_LOOKUP => crate::ipc::lookup_from_user(a0, a1),
         sys::IPC_CALL => {
@@ -118,9 +174,17 @@ fn dispatch(number: usize, a0: usize, a1: usize, a2: usize, a3: usize) -> Result
     }
 }
 
+static COUNT: AtomicU32 = AtomicU32::new(0);
+
+/// How many system calls there have been, which shows up a fast path that isn't.
+pub fn count() -> u32 {
+    COUNT.load(Ordering::Relaxed)
+}
+
 /// Where a port's trap path sends a system call.
 #[unsafe(no_mangle)]
 extern "C" fn hermes_syscall(number: usize, a0: usize, a1: usize, a2: usize, a3: usize) -> usize {
+    COUNT.fetch_add(1, Ordering::Relaxed);
     // The result is known not to be mistaken for an error by being small on all targets:
     // addresses and handles are nowhere near the top of the address space.
     match dispatch(number, a0, a1, a2, a3) {
