@@ -297,6 +297,8 @@ mod telemetry {
 
 #[cfg(CONFIG_SHELL_CMD_FS)]
 mod fs {
+    extern crate alloc;
+
     use super::*;
     use crate::fs::{self, FsError, OpenOptions};
 

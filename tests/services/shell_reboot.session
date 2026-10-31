@@ -1,0 +1,23 @@
+# What firmware prints on its way back up is nobody's business, so each boot starts by looking for this.
+<* booted
+> test how
+< hermes:~$ test how
+< Cold PowerOn 0
+> kernel reboot
+< hermes:~$ kernel reboot
+< kernel reboot: Resets the machine
+< Subcommands:
+<   cold  Resets, as if the power went
+<   warm  Resets, keeping retained RAM
+> kernel reboot warm
+<* booted
+> test how
+< hermes:~$ test how
+< Warm SoftwareWarm 1
+> kernel reboot cold
+<* booted
+> test how
+< hermes:~$ test how
+< Cold SoftwareCold 0
+> test done
+< hermes:~$ test done

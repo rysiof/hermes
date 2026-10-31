@@ -22,3 +22,28 @@ hermes_test(
     session = "shell.session",
     timeout_secs = 20,
 )
+
+# Every command there is, against the real thing.
+hermes_test(
+    name = "shell_commands",
+    srcs = ["shell_commands.rs"],
+    boards = ALL_BOARDS,
+    conf = "shell_commands.conf",
+    modules = [
+        "//tests/loader/modules:hello",
+        "//tests/loader/modules:calculator",
+    ],
+    session = "shell_commands.session",
+    timeout_secs = 30,
+)
+
+# Rebooting from the prompt. A firmware may say anything on its way back up.
+hermes_test(
+    name = "shell_reboot",
+    srcs = ["shell_reboot.rs"],
+    boards = ALL_BOARDS,
+    conf = "shell_reboot.conf",
+    expect_resets = 2,
+    session = "shell_reboot.session",
+    sim_seeds = 10,
+)
