@@ -106,7 +106,10 @@ pub fn mount(name: &str, disk: impl BlockDevice + Send + 'static) -> Result<FatK
         if table.mounts.iter().any(|m| m.name == name) {
             return Err(FsError::AlreadyExists);
         }
-        let volume = Volume::mount(Disk::new(disk)).map_err(|(_, error)| error)?;
+        let mut volume = Volume::mount(Disk::new(disk)).map_err(|(_, error)| error)?;
+        // Asked at each write, so that a clock set after this still counts. With no clock, or one
+        // that hasn't got a date, FAT writes what it always has.
+        volume.set_clock(Some(crate::clocks::rtc::system_time));
         let kind = volume.kind();
         table.next_id += 1;
         let id = table.next_id;

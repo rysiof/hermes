@@ -1,0 +1,6 @@
+description: ARM MPS2 serial communication controller, which identifies the FPGA image
+compatible: "arm,mps2-scc"
+include: base.yaml
+properties:
+  reg:
+    required: true

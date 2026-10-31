@@ -1,0 +1,6 @@
+description: QEMU firmware configuration device, reached through I/O ports
+compatible: "qemu,fw-cfg-ioport"
+include: base.yaml
+properties:
+  reg:
+    required: true

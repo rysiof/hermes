@@ -140,6 +140,43 @@
             #size-cells = <0>;
         };
 
+        timer0: timer@40000000 {
+            compatible = "arm,cmsdk-timer";
+            reg = <0x40000000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <8 HERMES_IRQ_PRIO_DEFAULT>;
+            clock-frequency = <25000000>;
+        };
+
+        timer1: timer@40001000 {
+            compatible = "arm,cmsdk-timer";
+            reg = <0x40001000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <9 HERMES_IRQ_PRIO_DEFAULT>;
+            clock-frequency = <25000000>;
+        };
+
+        dtimer0: timer@40002000 {
+            compatible = "arm,cmsdk-dtimer";
+            reg = <0x40002000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <10 HERMES_IRQ_PRIO_DEFAULT>;
+            clock-frequency = <25000000>;
+        };
+
+        /* Its interrupt is wired to the NMI, which has no number. */
+        watchdog0: watchdog@40008000 {
+            compatible = "arm,cmsdk-watchdog";
+            reg = <0x40008000 0x1000>;
+            clock-frequency = <25000000>;
+            hermes,reset-connected;
+        };
+
+        hwinfo0: scc@4002f000 {
+            compatible = "arm,mps2-scc";
+            reg = <0x4002f000 0x1000>;
+        };
+
         nvic: interrupt-controller@e000e100 {
             compatible = "arm,armv7m-nvic";
             reg = <0xe000e100 0xc00>;

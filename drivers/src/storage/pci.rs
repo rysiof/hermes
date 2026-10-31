@@ -55,14 +55,27 @@ impl Device {
         write(self.config + COMMAND, command | u32::from(COMMAND_IO));
     }
 
-    /// Reads a word of its configuration space.
-    pub fn read_config(&self, offset: usize) -> u32 {
-        read(self.config + offset)
+    /// Reads a register in the device's configuration space.
+    pub fn config_read32(&self, register: usize) -> u32 {
+        read(self.config + register)
     }
 
-    /// Writes a word of its configuration space.
-    pub fn write_config(&self, offset: usize, value: u32) {
-        write(self.config + offset, value);
+    /// Writes a register in the device's configuration space. These come in sizes, as some devices
+    /// only recognise a register at its own width.
+    pub fn config_write32(&self, register: usize, value: u32) {
+        write(self.config + register, value);
+    }
+
+    /// As [`Device::config_write32`].
+    pub fn config_write16(&self, register: usize, value: u16) {
+        // SAFETY: as in `write`.
+        unsafe { ((self.config + register) as *mut u16).write_volatile(value) }
+    }
+
+    /// As [`Device::config_write32`].
+    pub fn config_write8(&self, register: usize, value: u8) {
+        // SAFETY: as in `write`.
+        unsafe { ((self.config + register) as *mut u8).write_volatile(value) }
     }
 
     /// Places the device's first register block at `address`, and lets it answer there. The

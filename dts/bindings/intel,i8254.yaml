@@ -1,0 +1,11 @@
+description: Intel 8254 programmable interval timer, channel 0, reached through I/O ports
+compatible: "intel,i8254"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  clock-frequency:
+    type: int
+    required: true

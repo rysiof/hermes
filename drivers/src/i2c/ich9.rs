@@ -68,8 +68,8 @@ macro_rules! define_ich9 {
                 let function = found.ok_or(-19)?;
                 function.map_io_bar(SMB_BASE_BAR, node::IO_BASE as u16);
                 // With I2C mode on, a block write has no count byte in it, so it's a plain write.
-                let hostc = function.read_config(HOSTC);
-                function.write_config(HOSTC, hostc | HOSTC_HST_EN | HOSTC_I2C_EN);
+                let hostc = function.config_read32(HOSTC);
+                function.config_write32(HOSTC, hostc | HOSTC_HST_EN | HOSTC_I2C_EN);
                 Ok(())
             }
 

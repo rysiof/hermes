@@ -1,0 +1,82 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "DISK_ARGS")
+
+# Every board with a clock. The Cortex-M3's machine has none. An alarm or a leap day takes seconds
+# of real time, and there are many of them.
+_BOARDS = ["native_sim", "qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_x86_64"]
+
+hermes_test(
+    name = "rtc",
+    srcs = ["rtc.rs"],
+    boards = _BOARDS,
+    sim_seeds = 10,
+    size = "medium",
+    timeout_secs = 180,
+)
+
+hermes_test(
+    name = "rtc_single",
+    srcs = ["rtc.rs"],
+    boards = _BOARDS,
+    conf = "single.conf",
+    sim_seeds = 10,
+    size = "medium",
+    timeout_secs = 180,
+)
+
+# QEMU says what time it is, and the image has to agree.
+hermes_test(
+    name = "start_time",
+    srcs = ["start_time.rs"],
+    boards = [b for b in _BOARDS if b != "native_sim"],
+    qemu_args = ["-rtc", "base=2031-05-06T17:28:09"],
+)
+
+_SD_BOARDS = sorted(DISK_ARGS["sd"].keys())
+
+# The image sets the clock and writes a file, and the host's tools have to see that date.
+hermes_test(
+    name = "fat",
+    srcs = ["fat.rs"],
+    boards = _SD_BOARDS,
+    conf = "fs.conf",
+    disk = "sd",
+    disk_expect = ["STAMPED.TXT=written\n"],
+    disk_expect_listing = ["STAMPED.TXT=2031-05-06"],
+    disk_fsck = True,
+    disk_mkfs = "16",
+    disk_put = ["FROMHOST.TXT=from the host\n"],
+    disk_size = "64M",
+    timeout_secs = 60,
+)
+
+# No clock: what's written has to stay what it always was.
+hermes_test(
+    name = "no_clock",
+    srcs = ["no_clock.rs"],
+    boards = ["native_sim", "qemu_cortex_m3"],
+    conf = "fs.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "no_clock_configured",
+    srcs = ["no_clock.rs"],
+    boards = ["native_sim", "qemu_riscv64", "qemu_arm64", "qemu_x86_64"],
+    conf = "fs_no_rtc.conf",
+    timeout_secs = 60,
+)
+
+# Here it's the host's tools that have to see 1980.
+hermes_test(
+    name = "fat_no_clock",
+    srcs = ["fat_no_clock.rs"],
+    boards = ["qemu_riscv64"],
+    conf = "fs_no_rtc.conf",
+    disk = "sd",
+    disk_expect_listing = ["PLAIN.TXT=1980-01-01"],
+    disk_fsck = True,
+    disk_mkfs = "16",
+    disk_size = "64M",
+    timeout_secs = 60,
+)

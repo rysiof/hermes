@@ -1,0 +1,6 @@
+description: A counter on the simulator's virtual time
+compatible: "zephyr,native-sim-counter"
+include: base.yaml
+properties:
+  interrupts:
+    required: true

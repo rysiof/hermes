@@ -95,7 +95,7 @@ hermes::ktest! {
         const COMMAND_IO: u32 = 1;
         let found = pci::at(node::SLOT as usize, node::FUNCTION as usize, node::VENDOR_ID as u16, node::DEVICE_ID as u16);
         let function = found.expect("it's where the devicetree says");
-        function.write_config(COMMAND, function.read_config(COMMAND) & !COMMAND_IO);
+        function.config_write32(COMMAND, function.config_read32(COMMAND) & !COMMAND_IO);
         assert_ne!(bus().probe(FIRST), Ok(true), "nothing should be answering now");
         function.map_io_bar(4, node::IO_BASE as u16);
         assert_eq!(bus().probe(FIRST), Ok(true));

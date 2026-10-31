@@ -1,0 +1,8 @@
+description: Google Goldfish real-time clock
+compatible: "google,goldfish-rtc"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true

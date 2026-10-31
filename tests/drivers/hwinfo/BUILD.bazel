@@ -1,0 +1,33 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
+
+_UUID = "12345678-9abc-def0-1122-334455667788"
+
+hermes_test(
+    name = "hwinfo",
+    srcs = ["hwinfo.rs"],
+    boards = ALL_BOARDS,
+    # Only used by the machines with somewhere to put it. `mps2-an385` takes it and ignores it.
+    qemu_args = ["-uuid", _UUID],
+)
+
+hermes_test(
+    name = "no_uuid",
+    srcs = ["no_uuid.rs"],
+    boards = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_x86_64"],
+)
+
+hermes_test(
+    name = "not_configured",
+    srcs = ["not_configured.rs"],
+    boards = ALL_BOARDS,
+    conf = "off.conf",
+)
+
+hermes_test(
+    name = "reset_cause",
+    srcs = ["reset_cause.rs"],
+    boards = ALL_BOARDS,
+    expect_resets = 2,
+    sim_seeds = 10,
+)

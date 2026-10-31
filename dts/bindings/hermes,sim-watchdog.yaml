@@ -1,0 +1,10 @@
+description: A watchdog on the simulator's virtual time
+compatible: "hermes,sim-watchdog"
+include: base.yaml
+properties:
+  interrupts:
+    required: true
+    description: For when it calls something instead of resetting.
+  exit-on-bite:
+    type: boolean
+    description: Its bite ends the process with a failure, rather than replacing it as a reset does.

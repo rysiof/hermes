@@ -5,6 +5,7 @@ use super::{TICK_HZ, Timer};
 use crate::intc::Controller;
 use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use hermes_dt::labels::ioapic;
 use hermes_dt::labels::lapic as node;
 
 const EOI: usize = 0xb0;
@@ -23,6 +24,12 @@ const DIVIDE_BY_1: u32 = 0b1011;
 const FIRST_VECTOR: usize = 32;
 const SOFT_LINE: u32 = 16;
 
+const IOAPIC_INDEX: usize = 0x00;
+const IOAPIC_DATA: usize = 0x10;
+const IOAPIC_REDIRECTION: u32 = 0x10;
+const IOAPIC_PINS: u32 = 24;
+const IOAPIC_MASKED: u32 = 1 << 16;
+
 const PIC1_DATA: u16 = 0x21;
 const PIC2_DATA: u16 = 0xa1;
 
@@ -34,6 +41,30 @@ fn read(offset: usize) -> u32 {
 fn write(offset: usize, value: u32) {
     // SAFETY: LAPIC register, at the base given by the devicetree.
     unsafe { ((node::REG_ADDR + offset) as *mut u32).write_volatile(value) }
+}
+
+fn ioapic_write(register: u32, value: u32) {
+    // SAFETY: the IOAPIC's window of two registers, at the base given by the devicetree. Interrupts
+    // are masked by `Controller`'s contract, so nothing comes between the two steps.
+    unsafe {
+        ((ioapic::REG_ADDR + IOAPIC_INDEX) as *mut u32).write_volatile(register);
+        ((ioapic::REG_ADDR + IOAPIC_DATA) as *mut u32).write_volatile(value);
+    }
+}
+
+/// A line below the IOAPIC's count of pins is that pin, and comes in at that line's vector, on the
+/// one CPU. Edge-triggered and active high, as the ISA lines are, and as the HPET can be.
+fn ioapic_route(line: u32, masked: bool) {
+    let entry = IOAPIC_REDIRECTION + 2 * line;
+    ioapic_write(entry + 1, 0);
+    ioapic_write(
+        entry,
+        (line + FIRST_VECTOR as u32) | if masked { IOAPIC_MASKED } else { 0 },
+    );
+}
+
+const fn is_ioapic_line(line: u32) -> bool {
+    line < IOAPIC_PINS && line != SOFT_LINE
 }
 
 static TICKS: AtomicU64 = AtomicU64::new(0);
@@ -58,12 +89,16 @@ impl Controller for Lapic {
     fn enable(line: u32, _priority: u8) {
         if line == SOFT_LINE {
             SOFT_MASKED.store(false, Ordering::Relaxed);
+        } else if is_ioapic_line(line) {
+            ioapic_route(line, false);
         }
     }
 
     fn disable(line: u32) {
         if line == SOFT_LINE {
             SOFT_MASKED.store(true, Ordering::Relaxed);
+        } else if is_ioapic_line(line) {
+            ioapic_route(line, true);
         }
     }
 

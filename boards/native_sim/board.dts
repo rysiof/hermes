@@ -37,4 +37,27 @@
         compatible = "hermes,sim-memprot";
     };
 
+    rtc0: rtc {
+        compatible = "zephyr,rtc-emul";
+        interrupt-parent = <&intc0>;
+        interrupts = <2 0>;
+    };
+
+    counter0: counter {
+        compatible = "zephyr,native-sim-counter";
+        interrupt-parent = <&intc0>;
+        interrupts = <3 0>;
+    };
+
+    watchdog0: watchdog {
+        compatible = "hermes,sim-watchdog";
+        interrupt-parent = <&intc0>;
+        interrupts = <4 0>;
+    };
+
+    hwinfo0: hwinfo {
+        compatible = "hermes,sim-hwinfo";
+        device-id = <0x48524d53>;
+    };
+
 };

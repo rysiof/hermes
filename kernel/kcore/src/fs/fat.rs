@@ -10,6 +10,7 @@
 //! FAT itself isn't safe against losing power: updates aren't atomic, so a cut can leave lost
 //! clusters or a wrong file size. That's FAT's nature, and why [`Volume::sync`] exists.
 
+use crate::calendar::DateTime;
 use crate::storage::{BlockDevice, SECTOR_SIZE, StorageError};
 
 /// Why a filesystem operation failed.
@@ -62,7 +63,7 @@ const ATTR_LONG_NAME: u8 = 0x0f;
 const DELETED: u8 = 0xe5;
 const NO_SECTOR: u64 = u64::MAX;
 const FIRST_CLUSTER: u32 = 2;
-/// 1980-01-01, the earliest date FAT can say. There's no clock to do better with.
+/// 1980-01-01, the earliest date FAT can say, for when there's no clock to do better with.
 const DEFAULT_DATE: u16 = 0x0021;
 
 /// A file or directory's name on disk, padded with spaces.
@@ -151,6 +152,10 @@ pub struct Metadata {
     pub size: u32,
     pub is_dir: bool,
     pub read_only: bool,
+    /// When it was last written, as FAT says it, or `None` for the root, or nonsense on the disk.
+    pub modified: Option<DateTime>,
+    /// When it was made, by the same rules.
+    pub created: Option<DateTime>,
 }
 
 impl Metadata {
@@ -184,6 +189,11 @@ struct RawEntry {
     attr: u8,
     cluster: u32,
     size: u32,
+    /// As it is on the disk, or `None` if that's nothing, or this is new. Writing fills it in.
+    created: Option<DateTime>,
+    modified: Option<DateTime>,
+    /// Writing this means its contents changed, rather than where it's kept.
+    touch: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -219,7 +229,12 @@ pub struct Volume<D: BlockDevice> {
     cached: u64,
     dirty: bool,
     fs_info_stale: bool,
+    clock: Option<Clock>,
 }
+
+/// Says what the time is, if it knows. A date FAT can't say, as from a clock that hasn't been set,
+/// counts as not knowing.
+pub type Clock = fn() -> Option<DateTime>;
 
 fn le16(data: &[u8], at: usize) -> u32 {
     u32::from(u16::from_le_bytes([data[at], data[at + 1]]))
@@ -391,9 +406,16 @@ impl<D: BlockDevice> Volume<D> {
                 cached: NO_SECTOR,
                 dirty: false,
                 fs_info_stale: false,
+                clock: None,
             }),
             Err(error) => Err((disk, error)),
         }
+    }
+
+    /// Says where to ask the time when writing to a directory. Without this, every date is the
+    /// earliest FAT can say, every time is midnight, and what a file had before is forgotten.
+    pub fn set_clock(&mut self, clock: Option<Clock>) {
+        self.clock = clock;
     }
 
     /// Gives the disk back. Anything not yet saved by [`Volume::sync`] is lost.
@@ -672,20 +694,43 @@ impl<D: BlockDevice> Volume<D> {
             attr: data[11],
             cluster: high << 16 | le16(data, 26),
             size: le32(data, 28),
+            created: DateTime::from_fat(le16(data, 16) as u16, le16(data, 14) as u16),
+            modified: DateTime::from_fat(le16(data, 24) as u16, le16(data, 22) as u16),
+            touch: true,
         })
     }
 
     fn write_entry(&mut self, sector: u64, offset: usize, entry: &RawEntry) -> Result<(), FsError> {
         self.load(sector)?;
-        let date = DEFAULT_DATE.to_le_bytes();
+        // If nothing knows the time, nothing else matters, what's on the disk included: what's written
+        // has to stay as it always was without a clock.
+        let now = self
+            .clock
+            .and_then(|clock| clock())
+            .filter(|time| time.to_fat().is_some());
+        let fat = |time: DateTime| time.to_fat().unwrap_or((DEFAULT_DATE, 0));
+        let (created, modified) = match now {
+            Some(now) => (
+                fat(entry.created.unwrap_or(now)),
+                fat(if entry.touch {
+                    now
+                } else {
+                    entry.modified.unwrap_or(now)
+                }),
+            ),
+            None => ((DEFAULT_DATE, 0), (DEFAULT_DATE, 0)),
+        };
         let data = &mut self.cache[offset..offset + ENTRY_SIZE];
         data.fill(0);
         data[..11].copy_from_slice(&entry.name);
         data[11] = entry.attr;
-        data[16..18].copy_from_slice(&date);
-        data[18..20].copy_from_slice(&date);
+        data[14..16].copy_from_slice(&created.1.to_le_bytes());
+        data[16..18].copy_from_slice(&created.0.to_le_bytes());
+        // It says "accessed", and nothing here keeps that up, so it's when it was last written.
+        data[18..20].copy_from_slice(&modified.0.to_le_bytes());
         data[20..22].copy_from_slice(&((entry.cluster >> 16) as u16).to_le_bytes());
-        data[24..26].copy_from_slice(&date);
+        data[22..24].copy_from_slice(&modified.1.to_le_bytes());
+        data[24..26].copy_from_slice(&modified.0.to_le_bytes());
         data[26..28].copy_from_slice(&(entry.cluster as u16).to_le_bytes());
         data[28..32].copy_from_slice(&entry.size.to_le_bytes());
         self.dirty = true;
@@ -822,6 +867,9 @@ impl<D: BlockDevice> Volume<D> {
                     attr: ATTR_ARCHIVE,
                     cluster: 0,
                     size: 0,
+                    created: None,
+                    modified: None,
+                    touch: true,
                 };
                 let (sector, offset) = self.add_entry(directory, &entry)?;
                 (entry, sector, offset)
@@ -992,6 +1040,8 @@ impl<D: BlockDevice> Volume<D> {
                 size: 0,
                 is_dir: true,
                 read_only: false,
+                modified: None,
+                created: None,
             });
         };
         let name = parse_name(last)?;
@@ -1032,6 +1082,9 @@ impl<D: BlockDevice> Volume<D> {
             attr: ATTR_DIRECTORY,
             cluster,
             size: 0,
+            created: None,
+            modified: None,
+            touch: true,
         };
         self.write_entry(sector, 0, &dot(DOT, cluster))?;
         // A parent that's the root is written as zero, even on FAT32.
@@ -1081,6 +1134,7 @@ impl<D: BlockDevice> Volume<D> {
         }
         let moved = RawEntry {
             name: new_name,
+            touch: false,
             ..found.entry
         };
         self.add_entry(new_parent, &moved)?;
@@ -1098,6 +1152,7 @@ impl<D: BlockDevice> Volume<D> {
                 return Err(FsError::Corrupt);
             }
             dot_dot.cluster = parent_cluster;
+            dot_dot.touch = false;
             self.write_entry(sector, ENTRY_SIZE, &dot_dot)?;
         }
         self.sync()
@@ -1193,6 +1248,8 @@ fn metadata_of(entry: &RawEntry) -> Metadata {
         size: entry.size,
         is_dir: entry.attr & ATTR_DIRECTORY != 0,
         read_only: entry.attr & ATTR_READ_ONLY != 0,
+        modified: entry.modified,
+        created: entry.created,
     }
 }
 
@@ -1704,6 +1761,9 @@ mod tests {
                 attr: ATTR_LONG_NAME,
                 cluster: 0,
                 size: 0,
+                created: None,
+                modified: None,
+                touch: true,
             };
             v.write_entry(long_sector, long_offset, &long).unwrap();
             v.advance(&mut cursor).unwrap();
@@ -1713,6 +1773,9 @@ mod tests {
                 attr: ATTR_ARCHIVE,
                 cluster: 0,
                 size: 0,
+                created: None,
+                modified: None,
+                touch: true,
             };
             v.write_entry(sector, offset, &short).unwrap();
 
@@ -1920,5 +1983,199 @@ mod tests {
             Some(FsError::Storage(StorageError::Device))
         );
         assert_eq!(format(&mut Broken), Err(FsError::Storage(StorageError::Device)));
+    }
+
+    std::thread_local! {
+        static TEST_TIME: core::cell::Cell<Option<DateTime>> = const { core::cell::Cell::new(None) };
+    }
+
+    const EDIT: OpenOptions = OpenOptions {
+        write: true,
+        ..OpenOptions::READ
+    };
+    const TRUNCATE: OpenOptions = OpenOptions {
+        write: true,
+        truncate: true,
+        ..OpenOptions::READ
+    };
+
+    fn test_clock() -> Option<DateTime> {
+        TEST_TIME.with(|time| time.get())
+    }
+
+    fn set_test_time(time: Option<DateTime>) {
+        TEST_TIME.with(|cell| cell.set(time));
+    }
+
+    /// The same work, each time: what a file's life comes to, in every kind of directory write.
+    fn everything_that_writes_a_directory<D: BlockDevice>(volume: &mut Volume<D>) {
+        write_file(volume, "/A.TXT", b"first");
+        volume.create_dir("/DIR").unwrap();
+        write_file(volume, "/DIR/B.TXT", b"second");
+        let mut file = volume.open("/A.TXT", TRUNCATE).unwrap();
+        volume.write(&mut file, b"third").unwrap();
+        volume.close(file).unwrap();
+        volume.rename("/DIR/B.TXT", "/C.TXT").unwrap();
+        volume.create_dir("/OTHER").unwrap();
+        volume.rename("/OTHER", "/DIR/OTHER").unwrap();
+        volume.remove_file("/A.TXT").unwrap();
+        write_file(volume, "/A.TXT", b"fourth");
+        volume.sync().unwrap();
+    }
+
+    fn image_after(kind: FatKind, set_up: impl FnOnce(&mut Volume<RamDisk<&mut [u8]>>)) -> Vec<u8> {
+        let megabytes = if kind == FatKind::Fat12 { 2 } else { 32 };
+        let mut memory = vec![0xaa; megabytes * 1024 * 1024];
+        let mut disk = RamDisk::new(&mut memory[..]);
+        format_as(&mut disk, Some(kind)).unwrap();
+        let mut volume = Volume::mount(disk).map_err(|e| e.1).unwrap();
+        set_up(&mut volume);
+        everything_that_writes_a_directory(&mut volume);
+        drop(volume);
+        memory
+    }
+
+    #[test]
+    fn with_nothing_that_knows_the_time_every_byte_is_as_it_always_was() {
+        for kind in [FatKind::Fat12, FatKind::Fat16] {
+            let without = image_after(kind, |_| {});
+            // A clock that doesn't know, and one whose idea of the time is one FAT can't say.
+            set_test_time(None);
+            assert!(image_after(kind, |v| v.set_clock(Some(test_clock))) == without);
+            set_test_time(Some(DateTime::new(1970, 1, 1, 0, 1, 0)));
+            assert!(image_after(kind, |v| v.set_clock(Some(test_clock))) == without);
+            set_test_time(Some(DateTime::new(2108, 1, 1, 0, 0, 0)));
+            assert!(image_after(kind, |v| v.set_clock(Some(test_clock))) == without);
+            // That's a test of nothing if a clock couldn't change it.
+            set_test_time(Some(DateTime::new(2031, 5, 6, 7, 8, 10)));
+            assert!(image_after(kind, |v| v.set_clock(Some(test_clock))) != without);
+        }
+    }
+
+    /// Written out by hand, so that a change here shows even if everything else agrees with it.
+    #[test]
+    fn without_a_clock_entries_say_1980_and_midnight() {
+        let mut memory = vec![0xaa; 512 * 1024];
+        let mut disk = RamDisk::new(&mut memory[..]);
+        format_as(&mut disk, Some(FatKind::Fat12)).unwrap();
+        let mut volume = Volume::mount(disk).map_err(|e| e.1).unwrap();
+        write_file(&mut volume, "/A.TXT", b"x");
+        let found = volume.find_in_directory(volume.root_directory(), &parse_name("A.TXT").unwrap());
+        let found = found.unwrap().unwrap();
+        volume.load(found.sector).unwrap();
+        let entry = &volume.cache[found.offset..found.offset + ENTRY_SIZE];
+        assert_eq!(&entry[12..20], &[0, 0, 0, 0, 0x21, 0, 0x21, 0]);
+        assert_eq!(&entry[22..26], &[0, 0, 0x21, 0]);
+    }
+
+    #[test]
+    fn a_clock_stamps_what_gets_written_and_keeps_what_doesnt_change() {
+        with_volume(1024 * 1024, |v| {
+            let made = DateTime::new(2024, 2, 29, 23, 59, 58);
+            let later = DateTime::new(2031, 5, 6, 7, 8, 10);
+            let last = DateTime::new(2100, 2, 28, 1, 2, 4);
+            v.set_clock(Some(test_clock));
+
+            set_test_time(Some(made));
+            write_file(v, "/A.TXT", b"first");
+            let meta = v.metadata("/A.TXT").unwrap();
+            assert_eq!(meta.created, Some(made));
+            assert_eq!(meta.modified, Some(made));
+            v.create_dir("/DIR").unwrap();
+            assert_eq!(v.metadata("/DIR").unwrap().created, Some(made));
+
+            // Writing moves the one and not the other.
+            set_test_time(Some(later));
+            let mut file = v.open("/A.TXT", EDIT).unwrap();
+            v.write(&mut file, b"changed").unwrap();
+            v.close(file).unwrap();
+            let meta = v.metadata("/A.TXT").unwrap();
+            assert_eq!(meta.created, Some(made));
+            assert_eq!(meta.modified, Some(later));
+
+            // Opening a file and reading it isn't changing it.
+            set_test_time(Some(last));
+            let mut file = v.open("/A.TXT", OpenOptions::READ).unwrap();
+            let mut buffer = [0; 8];
+            v.read(&mut file, &mut buffer).unwrap();
+            v.close(file).unwrap();
+            assert_eq!(v.metadata("/A.TXT").unwrap().modified, Some(later));
+
+            // Nor is giving it a new name.
+            v.rename("/A.TXT", "/DIR/B.TXT").unwrap();
+            let meta = v.metadata("/DIR/B.TXT").unwrap();
+            assert_eq!(meta.created, Some(made));
+            assert_eq!(meta.modified, Some(later));
+
+            // A slot being reused is a new file.
+            write_file(v, "/A.TXT", b"new");
+            let meta = v.metadata("/A.TXT").unwrap();
+            assert_eq!(meta.created, Some(last));
+            assert_eq!(meta.modified, Some(last));
+
+            // Truncating is changing it, without it being new.
+            set_test_time(Some(later));
+            let file = v.open("/DIR/B.TXT", TRUNCATE).unwrap();
+            v.close(file).unwrap();
+            let meta = v.metadata("/DIR/B.TXT").unwrap();
+            assert_eq!(meta.created, Some(made));
+            assert_eq!(meta.modified, Some(later));
+        });
+    }
+
+    #[test]
+    fn stamps_are_in_the_fields_other_systems_read() {
+        with_volume(1024 * 1024, |v| {
+            v.set_clock(Some(test_clock));
+            set_test_time(Some(DateTime::new(2031, 5, 6, 7, 8, 9)));
+            write_file(v, "/A.TXT", b"x");
+            let found = v.find_in_directory(v.root_directory(), &parse_name("A.TXT").unwrap());
+            let found = found.unwrap().unwrap();
+            v.load(found.sector).unwrap();
+            let entry = &v.cache[found.offset..found.offset + ENTRY_SIZE];
+            let date = (51u16 << 9 | 5 << 5 | 6).to_le_bytes();
+            // An odd second has to be rounded down, as there are only even ones.
+            let time = (7u16 << 11 | 8 << 5 | 4).to_le_bytes();
+            assert_eq!(&entry[14..16], &time, "creation time");
+            assert_eq!(&entry[16..18], &date, "creation date");
+            assert_eq!(&entry[18..20], &date, "access date");
+            assert_eq!(&entry[22..24], &time, "write time");
+            assert_eq!(&entry[24..26], &date, "write date");
+        });
+    }
+
+    #[test]
+    fn a_clock_going_away_means_as_if_there_never_was_one() {
+        with_volume(1024 * 1024, |v| {
+            v.set_clock(Some(test_clock));
+            set_test_time(Some(DateTime::new(2031, 5, 6, 7, 8, 10)));
+            write_file(v, "/A.TXT", b"first");
+            set_test_time(None);
+            let mut file = v.open("/A.TXT", EDIT).unwrap();
+            v.write(&mut file, b"again").unwrap();
+            v.close(file).unwrap();
+            let meta = v.metadata("/A.TXT").unwrap();
+            assert_eq!(meta.modified, Some(DateTime::new(1980, 1, 1, 0, 0, 0)));
+            assert_eq!(meta.created, Some(DateTime::new(1980, 1, 1, 0, 0, 0)));
+        });
+    }
+
+    #[test]
+    fn dates_on_the_disk_that_mean_nothing_are_no_trouble() {
+        with_volume(1024 * 1024, |v| {
+            v.set_clock(Some(test_clock));
+            set_test_time(Some(DateTime::new(2031, 5, 6, 7, 8, 10)));
+            write_file(v, "/A.TXT", b"x");
+            let found = v.find_in_directory(v.root_directory(), &parse_name("A.TXT").unwrap());
+            let found = found.unwrap().unwrap();
+            v.load(found.sector).unwrap();
+            // Month 13 and hour 31, in both.
+            v.cache[found.offset + 14..found.offset + 18].fill(0xff);
+            v.cache[found.offset + 22..found.offset + 26].fill(0xff);
+            v.dirty = true;
+            let meta = v.metadata("/A.TXT").unwrap();
+            assert_eq!(meta.created, None);
+            assert_eq!(meta.modified, None);
+        });
     }
 }

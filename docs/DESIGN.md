@@ -1309,6 +1309,104 @@ SSI peripherals on QEMU 10 also need `cs=N`, or the second one is refused.
 attempt failed, and dropping that released the lock for whoever had it. Every test of threads on a bus passed regardless, as the
 holder only slept for as long as a waiter did. A test of two AT24 writers, strengthened because removing a different lock went
 unnoticed, is what showed it. Those tests now hold the bus for longer than a waiter sleeps.
+### 7.15 Clocks and watchdogs
+
+Four device classes, as Zephyr has them, for what these machines really have. Each has a trait in
+`drivers/src/<class>/mod.rs`, and a device of the class has `&'static dyn Trait` as its `api`, so that
+`hermes::rtc::get("rtc0")` and its like find one whichever driver it is. Each is optional, by `CONFIG_RTC`,
+`CONFIG_COUNTER`, `CONFIG_WATCHDOG` and `CONFIG_HWINFO`, and each driver follows its devicetree node.
+
+```rust
+let rtc = hermes::rtc::get("rtc0").unwrap();
+rtc.set_time(&DateTime::new(2024, 2, 29, 12, 0, 0))?;
+rtc.set_alarm(&DateTime::new(2024, 2, 29, 12, 0, 5), on_alarm, 0)?;
+
+let counter = hermes::counter::get("timer0").unwrap();
+counter.start()?;
+counter.set_alarm(counter.frequency() / 10, on_alarm, 0)?;
+counter.set_top_value(1000, Some(Callback::new(on_wrap, 0)))?;
+
+let watchdog = hermes::watchdog::get("watchdog0").unwrap();
+let channel = watchdog.install_timeout(Window::up_to(5000), Action::Reset)?;
+watchdog.setup()?;
+watchdog.feed(channel)?;
+
+hermes::hwinfo::device_id(&mut buffer)?;
+hermes::hwinfo::reset_cause();     // PowerOn, Software, Watchdog or Unknown
+```
+
+| Class | Zephyr's compatible | Driver | `qemu_arm64` | `qemu_riscv32/64` | `qemu_cortex_m3` | `qemu_x86_64` | `native_sim` |
+|---|---|---|---|---|---|---|---|
+| RTC | `arm,pl031`, not in Zephyr | `rtc/pl031.rs` | Yes | | | | |
+| RTC | `google,goldfish-rtc`, not in Zephyr | `rtc/goldfish.rs` | | Yes | | | |
+| RTC | `motorola,mc146818` | `rtc/mc146818.rs` | | | | Yes | |
+| RTC | `zephyr,rtc-emul` | `rtc/sim.rs` | | | | | Virtual time |
+| Counter | `arm,cmsdk-timer` | `counter/cmsdk_timer.rs` | | | Two | | |
+| Counter | `arm,cmsdk-dtimer` | `counter/cmsdk_dualtimer.rs` | | | Yes | | |
+| Counter | `intel,hpet` | `counter/hpet.rs` | | | | Yes | |
+| Counter | `intel,i8254`, not in Zephyr | `counter/i8254.rs` | | | | Yes | |
+| Counter | `zephyr,native-sim-counter` | `counter/sim.rs` | | | | | Virtual time |
+| Watchdog | `hermes,i6300esb-pci`, not in Zephyr | `watchdog/i6300esb.rs` | With `-device` | With `-device` | | With `-device` | |
+| Watchdog | `intel,tco-wdt` | `watchdog/tco.rs` | | | | Yes | |
+| Watchdog | `arm,cmsdk-watchdog` | `watchdog/cmsdk.rs` | | | Yes | | |
+| Watchdog | `hermes,sim-watchdog` | `watchdog/sim.rs` | | | | | Virtual time |
+| hwinfo | `qemu,fw-cfg-mmio`, `qemu,fw-cfg-ioport` | `hwinfo/fw_cfg.rs` | `-uuid` | `-uuid` | | `-uuid` | |
+| hwinfo | `arm,mps2-scc`, not in Zephyr | `hwinfo/mps2.rs` | | | The kind of machine | | |
+| hwinfo | `hermes,sim-hwinfo` | `hwinfo/sim.rs` | | | | | Its devicetree |
+
+Nothing a watchdog needs exists on `qemu_arm64` or `qemu_riscv*` without being asked for. There's no `sp805`
+in QEMU's list at all. But the Intel 6300ESB is a PCI device, so it goes on any machine with PCI, and
+`hermes_test`'s `qemu_args` asks for it. It's `status = "disabled"` in those boards' trees, and an overlay
+turns it on along with that: otherwise each boot would report a device that failed to start.
+
+**What's in kcore.** `kcore::calendar`, `kcore::counter` and `kcore::watchdog` hold everything but the
+register access. The calendar goes between dates and seconds with no walking, in UTC, from 1970 to 9999, and
+is tested on every day of that against a model that does walk it. Below it are BCD, MC146818 registers in each
+of its formats, and FAT's fields. `Segments` is a counter over hardware with one interrupt, and maybe with few
+bits. `SegmentCounter` over a small `DownTimer` trait is then all three of the CMSDK timer, the i8254 and the
+simulator's. The hardware only counts to the next thing that matters: the top, the alarm, or as far as it can
+go, so a 16-bit i8254 offers a 32-bit counter with an alarm, at the cost of an interrupt every 40 ms. A
+`Lifecycle` keeps all watchdogs to Zephyr's order, and for each kind of hardware there's a choice of the
+longest timeout that fits its window.
+
+**Getting interrupts to drivers.** A driver can't reach `irq_connect!`, in the kernel, so each one with an
+interrupt offers `on_interrupt` per node, in the `pub mod $node`, and `kernel/src/clocks.rs` connects those.
+That's 1 to 3 entries of `CONFIG_IRQ_MAX_HANDLERS` on a board. It needed two things below it:
+
+- **x86_64 has its IOAPIC in use.** A line below 24 that isn't the soft line is that pin, edge-triggered, on
+  `line + 32`, set up by `Lapic::enable`. The RTC is on pin 8, the i8254 on pin 2, and the HPET's comparator on
+  20, out of those its capabilities allow.
+- **Cortex-M has an NMI that isn't fatal.** `hermes_arch::set_nmi_handler`, with a handler saying whether it
+  was its to deal with, as the MPS2 machines wire the CMSDK watchdog's interrupt there. A callback there is
+  outside every lock in the kernel, because masking interrupts doesn't stop it.
+
+On the simulator, `device_timer_set` raises a line at a virtual time, and idling jumps to the first of those,
+the kernel's own alarm and the watchdog's.
+
+**What watchdogs do, as tested.** Tests let them bite. `tests/drivers/watchdog/bite.rs` feeds it for longer than
+its timeout, lets it go off while timing that, then lets it go off again with interrupts masked and the CPU
+spinning, which is what a hang looks like. The runner counts the resets in QEMU's own log.
+
+| Watchdog | When it expires | Knows it did it |
+|---|---|---|
+| Intel 6300ESB | Two stages of the same length, then a reset. The first could interrupt, but QEMU only prints a complaint, so it's off | Yes: a bit that survives the reset |
+| ICH9 TCO | A reset after running out twice, 0.6 s ticks. At least 2.4 s. Needs `GCS.NR` cleared, in the RCBA | Yes: `TCO2_STS` |
+| CMSDK | Reset after two timeouts, or instead a callback in the NMI after one | No: its status is reset too |
+| Simulated | The process is replaced, as a reset does, or if its node says `exit-on-bite`, it ends with status 74. Or a callback | Yes |
+
+Whether a CMSDK reset could happen on `mps2-an385` wasn't obvious from the machine's own source, as nothing's
+connected to the device's reset output. A test written to show nothing happening found the machine reset: QEMU's
+model does it by itself. A real board has to say so with `hermes,reset-connected`, or `Action::Reset` is refused.
+
+**A reset cause** is `hermes::boot::reason()`, made more specific by asking every watchdog whether it did it. Each
+reads and clears its own status while starting, so it's only blamed for the one.
+
+**FAT and the clock.** `Volume::set_clock` gives a volume a function to ask the time with, each time it writes a
+directory entry, and `fs::mount` gives it the one for `rtc0`. If there's no clock, or it doesn't know the time, or
+the time isn't one FAT can say, which covers a clock not yet set, every byte of an entry is exactly what it was
+before this existed, with a test comparing whole disks: 1980, midnight, and whatever the file had before is forgotten.
+With a clock, creating a file stamps both, writing moves only the last-written time, and renaming moves neither.
+Other systems judge this too: `tests/drivers/rtc/fat.rs` sets the clock, and `mdir` has to show that date.
 
 ## 8. Physical boards
 

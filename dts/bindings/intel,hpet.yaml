@@ -1,0 +1,9 @@
+description: High Precision Event Timer
+compatible: "intel,hpet"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+    description: A line the first comparator can be routed to, by its capabilities.

@@ -12,11 +12,16 @@ pub mod eeprom;
 pub mod gpio;
 #[cfg(CONFIG_I2C)]
 pub mod i2c;
+pub mod counter;
+pub mod hwinfo;
 pub mod intc;
 pub mod memprot;
 pub mod power_domain;
+pub mod rtc;
 pub mod serial;
 #[cfg(CONFIG_SPI)]
 pub mod spi;
+pub mod shared;
 pub mod storage;
 pub mod timer;
+pub mod watchdog;
