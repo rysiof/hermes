@@ -192,7 +192,7 @@ pub fn probes_in_suspend_order() -> [&'static Probe; 4] {
         (LEAF_C.identity.ordinal, &PROBE_C),
         (SOLO.identity.ordinal, &PROBE_SOLO),
     ];
-    devices.sort_by_key(|d| core::cmp::Reverse(d.0));
+    devices.sort_unstable_by_key(|d| core::cmp::Reverse(d.0));
     devices.map(|d| d.1)
 }
 
