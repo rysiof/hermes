@@ -1,7 +1,8 @@
 # Hermes RTOS: Design
 
 Status: implemented through Phase 6 of §12, plus shared interrupts, dynamic memory, memory
-protection, user mode, loadable modules and storage (§7.6 to §7.10), on QEMU and the simulator. §16
+protection, user mode, loadable modules, storage, synchronization, devices and power, logging,
+device classes and services (§7.6 to §7.18), on QEMU and the simulator. §16
 records what's built, where the code differs from this document, and what's left. Upstream facts marked
 *(verified)* were checked against upstream sources on 2026-10-30.
 
@@ -888,6 +889,157 @@ an error code.
 **Timers** run from the timer interrupt and share the queue of thread timeouts, with `CONFIG_MAX_TIMERS`
 slots beyond those for threads and delayed work. A timer takes a slot the first time it's started and keeps
 it, as a static one never goes away.
+
+### 7.12 Devices and power
+
+**The device model** is always on. A device is a static with a linker section record, as in Zephyr's
+`DEVICE_DT_DEFINE`:
+
+```rust
+fn init(_device: &'static Device) -> Result<(), i32> { WIDGET.start() }
+fn power(_device: &'static Device, action: PmAction) -> Result<(), i32> { WIDGET.set_power(action) }
+
+static WIDGET: Widget = Widget::new();
+
+hermes::device_define!(
+    pub DEVICE,
+    node = hermes_dt::labels::widget0,   // its node gives the ordinal, labels and power domain
+    level = PostKernel,                  // Early, PreKernel1, PreKernel2, PostKernel or Application
+    init = init,                         // optional; without it, ready as soon as the level runs
+    pm = power,                          // optional; without it, it can't be suspended on its own
+    api = &WIDGET,                       // optional; anything, found again by its type
+);
+
+hermes::sys_init!(start_something, PreKernel2, 0);     // for what isn't a device
+
+let widget = hermes::device::get("widget0").unwrap();  // by label or path
+assert!(widget.is_ready());                            // or status(): NotReady, Ready, Failed(code)
+widget.api::<Widget>().unwrap().do_something();
+```
+
+A driver can't use the kernel, as it sits below it, so the records are in `kcore` and a driver writes
+`hermes_kcore::device_define!`, usually once per node, inside `pub mod $node { ... }` in the callback
+of a `hermes_dt::dt_foreach_okay_*!`, which keeps the names apart. `drivers/src/power_domain/sim.rs`
+is an example. Link-time order can't be chosen from Rust, so boot works out the order of records once,
+with no memory, then runs each level by walking them. `sys_init!`'s number is on the same scale as
+ordinals. A failed `init` marks its device, prints a line and carries on.
+
+| Level | Runs | What's there |
+|---|---|---|
+| `Early` | After the console and memory protection | No heap, interrupts or timer |
+| `PreKernel1` | After the heap and interrupt controller | `irq::connect`; interrupts masked |
+| `PreKernel2` | After the timer starts | As above, though the time may not move yet, as SysTick and the LAPIC count by interrupt |
+| `PostKernel` | On the main thread, before `main` | Interrupts and threads; can block |
+| `Application` | After that | The same |
+
+The console, interrupt controller, timer and memory protection are still started directly by
+`hermes_boot`, as they're what reports anything going wrong, and what the levels need. The console is
+also registered, so that `device::get` finds it, as a `&'static (dyn Uart + Sync)`.
+
+**Device power** works as in Zephyr's `pm_device`. A driver's callback gets `Suspend`, `Resume`,
+`TurnOn` or `TurnOff`, and while it runs the device shows `Suspending` or `Resuming`. All the rules are in
+`kcore::pm::tree`, over a `Tree` trait, and were tested against a naive model with a checker inside the
+driver callback:
+
+```rust
+pm::device::suspend(dev)?;                 // Busy if held, or if something below it is awake
+pm::device::resume(dev)?;                  // DomainNotActive if the domain above it isn't active
+pm::device::state(dev);                    // Active, Suspending, Suspended, Resuming or Off
+pm::device::runtime_get(dev)?;             // first hold: resumes it, and every domain above it
+pm::device::runtime_put(dev)?;             // last hold: suspends it, and lets go of the domain
+pm::device::runtime_put_async(dev, 50)?;   // the same in 50 ms, unless a get comes first
+```
+
+These block, so can't be called from an interrupt, which is refused. Only one runs at a time. An
+asynchronous put keeps its hold until its time comes, through one delayed work item that looks at every
+device. Without threads, that's whenever `workq::run_pending` gets called.
+
+**Power domains** are devices with `power-domains` pointing at them. `tools/dts` generates each node's
+`POWER_DOMAIN` and a table of all of them in `hermes_dt::power`, and refuses a cycle, or an enabled device
+under a disabled domain.
+
+```rust
+pm::domain::turn_off(dev)?;   // Busy if anything below it has a usage count, with nothing changed
+pm::domain::turn_on(dev)?;    // whatever was on comes back as it was; the domains above come on too
+```
+
+Turning off goes deepest first, each device suspended and told. If a driver refuses, whatever had gone
+comes back. A device turned off in its own right stays off when its domain comes back. A `runtime_get`
+under an off domain turns it on. `hermes,sim-power-domain` is a domain with nothing behind it but a flag,
+so that all this can be tested on every board.
+
+**System states** follow Zephyr's `pm_state`, from the devicetree's `power-states`
+(`dts/common/power_states.dtsi`, on all boards). When nothing is runnable the idle thread asks the policy,
+which takes the deepest state that isn't locked and for which there's time: at least `min-residency-us`
+plus `exit-latency-us` until the next timeout. Without threads, `time::sleep` does the same.
+
+```rust
+pm::policy::state_lock(SystemState::Standby);   // and state_unlock: they count
+pm::policy::set_policy(Some(my_policy));        // locks still beat it
+pm::system::on_change(notifier)?;               // told on entry and exit
+pm::system::state();                            // threads only ever see Active
+pm::system::soft_off()?;                        // the default policy never chooses this
+```
+
+In order: notifiers are told, devices are suspended last started first, the CPU waits, devices are resumed
+first started first, and notifiers are told. All of that is with interrupts masked, in the idle thread or in
+the first interrupt handler to arrive, so a callback must not block when `system::state()` isn't `Active`.
+A device held, or a domain with something awake below it, stays awake. A refusal stops the suspending there,
+and the CPU rests anyway, with what did go coming back on waking. A thread part way through a power operation means devices are left alone.
+
+**What each state really does.** There's no power to save under QEMU, and none of these machines models
+any of what makes these states differ on hardware.
+
+| State | `qemu_riscv32/64` | `qemu_arm64` | `qemu_cortex_m3` | `qemu_x86_64` | `native_sim` |
+|---|---|---|---|---|---|
+| `Active` | `wfi` | `wfi` | `wfi` | `sti; hlt` | Jumps to the next event |
+| `RuntimeIdle` | As `Active`, with notifiers | The same | The same | The same | The same |
+| `SuspendToIdle` | Devices suspended, then `wfi` | The same | The same | The same, `hlt` | The same, with the jump |
+| `Standby` | **The same as `SuspendToIdle`** | The same | The same, no `SLEEPDEEP` | The same | The same |
+| `SuspendToRam` | **The same as `SuspendToIdle`** | The same | The same | The same, no ACPI S3 | The same |
+| `SoftOff` | Real: `sifive_test` 0x5555 | Real: PSCI `SYSTEM_OFF` | Semihosting exit: the emulator's, with no equivalent on hardware | Real: ACPI S5, through PM1a_CNT at the LPC bridge's `PMBASE` | The process ends |
+
+Nothing here loses CPU state or RAM, so nothing saves or restores any. Only the policy's numbers and what
+notifiers do with the news differ between the middle three. Those numbers are placeholders. A board
+with real states has to fill in a port hook that doesn't exist yet.
+
+**Resets.**
+
+| | `qemu_riscv32/64` | `qemu_arm64` | `qemu_cortex_m3` | `qemu_x86_64` | `native_sim` |
+|---|---|---|---|---|---|
+| `Warm` | `sifive_test` 0x7777 | PSCI `SYSTEM_RESET` | `SYSRESETREQ` in AIRCR | Port 0xCF9, value 6 | Replaces its process |
+| `Cold` | The same | The same | The same | Port 0xCF9, value 0xE | The same |
+| QEMU restarts | The ELF's sections, then the reset vector | The same | The same | SeaBIOS, then the PVH loader | |
+
+No machine here has a warm reset distinct from a cold one, or a reset cause register. So a cold reboot wipes
+retained RAM first, and `boot::reason()` comes from retained RAM alone:
+
+| `boot::reason()` | `boot::kind()` | When |
+|---|---|---|
+| `PowerOn` | `Cold` | Nothing recognisable was there |
+| `Damaged` | `Cold` | It was recognisable, and failed its checksum |
+| `SoftwareWarm` | `Warm` | `sys_reboot(Warm)` |
+| `SoftwareCold` | `Cold` | `sys_reboot(Cold)`, and RAM survived it, which on hardware it might not |
+| `Unexplained` | `Warm` | Intact, and nobody asked: a watchdog, a debugger, a button |
+
+`boot::warm_boots()` counts since the last cold boot. `boot::retained_mem` is what's left of
+`CONFIG_RETAINED_RAM_SIZE` for the application, all under a CRC-32 and zeroed on a cold boot.
+
+**Why retained RAM isn't a `.noinit` section.** It's a range at the top of RAM, with the heap ending below it.
+No section or segment in the ELF file covers it, so its address doesn't move as the image changes, and nothing
+that restores what the file describes can touch it. Whether QEMU's reset really leaves RAM alone was tested
+rather than assumed: it does, on all five machines, even with SeaBIOS running again on q35. A NOLOAD section
+also survives on QEMU 10.1, but that relies on the linker having put it in a segment with nothing from the
+file in it.
+
+**Testing a reset.** `hermes_test(expect_resets = N)` leaves out `-no-reboot`, adds `-d cpu_reset` and has the
+runner count QEMU's log, which the image can't fake. The test reports across boots with
+`hermes::test::{begin, resume, case, finish}`. `tests/pm/reboot` goes through its four resets by what retained RAM
+says, so a retention bug goes round for ever or reaches the wrong stage. It also checks `.data` and `.bss` came back as
+new. On `native_sim`, a reset is the process replacing itself, with retained RAM in a shared `memfd` inherited by
+number, so that the simulator's memory really is lost and a fresh process really is cold. Only the test's own stages
+witness that. `hermes_test(power_off = True)` expects the machine to turn itself off, reported only on the way there.
+
 ### 7.13 Logging and telemetry
 
 Zephyr has `subsys/logging`, `subsys/stats` and `subsys/tracing`. Hermes has the first two, and takes
@@ -1048,155 +1200,6 @@ the test harness (`hermes_test(log_expect = ..., telemetry_expect = ...)`) handl
 **Snapshots.** With `CONFIG_TELEMETRY_SNAPSHOT_PERIOD_MS` or `telemetry::set_snapshot_period`, a delayable
 work item logs every statistic at the info level, module `telemetry`. It uses a slot of
 `CONFIG_MAX_DELAYABLE_WORK` and the system work queue. `samples/telemetry` shows all of this.
-### 7.12 Devices and power
-
-**The device model** is always on. A device is a static with a linker section record, as in Zephyr's
-`DEVICE_DT_DEFINE`:
-
-```rust
-fn init(_device: &'static Device) -> Result<(), i32> { WIDGET.start() }
-fn power(_device: &'static Device, action: PmAction) -> Result<(), i32> { WIDGET.set_power(action) }
-
-static WIDGET: Widget = Widget::new();
-
-hermes::device_define!(
-    pub DEVICE,
-    node = hermes_dt::labels::widget0,   // its node gives the ordinal, labels and power domain
-    level = PostKernel,                  // Early, PreKernel1, PreKernel2, PostKernel or Application
-    init = init,                         // optional; without it, ready as soon as the level runs
-    pm = power,                          // optional; without it, it can't be suspended on its own
-    api = &WIDGET,                       // optional; anything, found again by its type
-);
-
-hermes::sys_init!(start_something, PreKernel2, 0);     // for what isn't a device
-
-let widget = hermes::device::get("widget0").unwrap();  // by label or path
-assert!(widget.is_ready());                            // or status(): NotReady, Ready, Failed(code)
-widget.api::<Widget>().unwrap().do_something();
-```
-
-A driver can't use the kernel, as it sits below it, so the records are in `kcore` and a driver writes
-`hermes_kcore::device_define!`, usually once per node, inside `pub mod $node { ... }` in the callback
-of a `hermes_dt::dt_foreach_okay_*!`, which keeps the names apart. `drivers/src/power_domain/sim.rs`
-is an example. Link-time order can't be chosen from Rust, so boot works out the order of records once,
-with no memory, then runs each level by walking them. `sys_init!`'s number is on the same scale as
-ordinals. A failed `init` marks its device, prints a line and carries on.
-
-| Level | Runs | What's there |
-|---|---|---|
-| `Early` | After the console and memory protection | No heap, interrupts or timer |
-| `PreKernel1` | After the heap and interrupt controller | `irq::connect`; interrupts masked |
-| `PreKernel2` | After the timer starts | As above, though the time may not move yet, as SysTick and the LAPIC count by interrupt |
-| `PostKernel` | On the main thread, before `main` | Interrupts and threads; can block |
-| `Application` | After that | The same |
-
-The console, interrupt controller, timer and memory protection are still started directly by
-`hermes_boot`, as they're what reports anything going wrong, and what the levels need. The console is
-also registered, so that `device::get` finds it, as a `&'static (dyn Uart + Sync)`.
-
-**Device power** works as in Zephyr's `pm_device`. A driver's callback gets `Suspend`, `Resume`,
-`TurnOn` or `TurnOff`, and while it runs the device shows `Suspending` or `Resuming`. All the rules are in
-`kcore::pm::tree`, over a `Tree` trait, and were tested against a naive model with a checker inside the
-driver callback:
-
-```rust
-pm::device::suspend(dev)?;                 // Busy if held, or if something below it is awake
-pm::device::resume(dev)?;                  // DomainNotActive if the domain above it isn't active
-pm::device::state(dev);                    // Active, Suspending, Suspended, Resuming or Off
-pm::device::runtime_get(dev)?;             // first hold: resumes it, and every domain above it
-pm::device::runtime_put(dev)?;             // last hold: suspends it, and lets go of the domain
-pm::device::runtime_put_async(dev, 50)?;   // the same in 50 ms, unless a get comes first
-```
-
-These block, so can't be called from an interrupt, which is refused. Only one runs at a time. An
-asynchronous put keeps its hold until its time comes, through one delayed work item that looks at every
-device. Without threads, that's whenever `workq::run_pending` gets called.
-
-**Power domains** are devices with `power-domains` pointing at them. `tools/dts` generates each node's
-`POWER_DOMAIN` and a table of all of them in `hermes_dt::power`, and refuses a cycle, or an enabled device
-under a disabled domain.
-
-```rust
-pm::domain::turn_off(dev)?;   // Busy if anything below it has a usage count, with nothing changed
-pm::domain::turn_on(dev)?;    // whatever was on comes back as it was; the domains above come on too
-```
-
-Turning off goes deepest first, each device suspended and told. If a driver refuses, whatever had gone
-comes back. A device turned off in its own right stays off when its domain comes back. A `runtime_get`
-under an off domain turns it on. `hermes,sim-power-domain` is a domain with nothing behind it but a flag,
-so that all this can be tested on every board.
-
-**System states** follow Zephyr's `pm_state`, from the devicetree's `power-states`
-(`dts/common/power_states.dtsi`, on all boards). When nothing is runnable the idle thread asks the policy,
-which takes the deepest state that isn't locked and for which there's time: at least `min-residency-us`
-plus `exit-latency-us` until the next timeout. Without threads, `time::sleep` does the same.
-
-```rust
-pm::policy::state_lock(SystemState::Standby);   // and state_unlock: they count
-pm::policy::set_policy(Some(my_policy));        // locks still beat it
-pm::system::on_change(notifier)?;               // told on entry and exit
-pm::system::state();                            // threads only ever see Active
-pm::system::soft_off()?;                        // the default policy never chooses this
-```
-
-In order: notifiers are told, devices are suspended last started first, the CPU waits, devices are resumed
-first started first, and notifiers are told. All of that is with interrupts masked, in the idle thread or in
-the first interrupt handler to arrive, so a callback must not block when `system::state()` isn't `Active`.
-A device held, or a domain with something awake below it, stays awake. A refusal stops the suspending there,
-and the CPU rests anyway, with what did go coming back on waking. A thread part way through a power operation means devices are left alone.
-
-**What each state really does.** There's no power to save under QEMU, and none of these machines models
-any of what makes these states differ on hardware.
-
-| State | `qemu_riscv32/64` | `qemu_arm64` | `qemu_cortex_m3` | `qemu_x86_64` | `native_sim` |
-|---|---|---|---|---|---|
-| `Active` | `wfi` | `wfi` | `wfi` | `sti; hlt` | Jumps to the next event |
-| `RuntimeIdle` | As `Active`, with notifiers | The same | The same | The same | The same |
-| `SuspendToIdle` | Devices suspended, then `wfi` | The same | The same | The same, `hlt` | The same, with the jump |
-| `Standby` | **The same as `SuspendToIdle`** | The same | The same, no `SLEEPDEEP` | The same | The same |
-| `SuspendToRam` | **The same as `SuspendToIdle`** | The same | The same | The same, no ACPI S3 | The same |
-| `SoftOff` | Real: `sifive_test` 0x5555 | Real: PSCI `SYSTEM_OFF` | Semihosting exit: the emulator's, with no equivalent on hardware | Real: ACPI S5, through PM1a_CNT at the LPC bridge's `PMBASE` | The process ends |
-
-Nothing here loses CPU state or RAM, so nothing saves or restores any. Only the policy's numbers and what
-notifiers do with the news differ between the middle three. Those numbers are placeholders. A board
-with real states has to fill in a port hook that doesn't exist yet.
-
-**Resets.**
-
-| | `qemu_riscv32/64` | `qemu_arm64` | `qemu_cortex_m3` | `qemu_x86_64` | `native_sim` |
-|---|---|---|---|---|---|
-| `Warm` | `sifive_test` 0x7777 | PSCI `SYSTEM_RESET` | `SYSRESETREQ` in AIRCR | Port 0xCF9, value 6 | Replaces its process |
-| `Cold` | The same | The same | The same | Port 0xCF9, value 0xE | The same |
-| QEMU restarts | The ELF's sections, then the reset vector | The same | The same | SeaBIOS, then the PVH loader | |
-
-No machine here has a warm reset distinct from a cold one, or a reset cause register. So a cold reboot wipes
-retained RAM first, and `boot::reason()` comes from retained RAM alone:
-
-| `boot::reason()` | `boot::kind()` | When |
-|---|---|---|
-| `PowerOn` | `Cold` | Nothing recognisable was there |
-| `Damaged` | `Cold` | It was recognisable, and failed its checksum |
-| `SoftwareWarm` | `Warm` | `sys_reboot(Warm)` |
-| `SoftwareCold` | `Cold` | `sys_reboot(Cold)`, and RAM survived it, which on hardware it might not |
-| `Unexplained` | `Warm` | Intact, and nobody asked: a watchdog, a debugger, a button |
-
-`boot::warm_boots()` counts since the last cold boot. `boot::retained_mem` is what's left of
-`CONFIG_RETAINED_RAM_SIZE` for the application, all under a CRC-32 and zeroed on a cold boot.
-
-**Why retained RAM isn't a `.noinit` section.** It's a range at the top of RAM, with the heap ending below it.
-No section or segment in the ELF file covers it, so its address doesn't move as the image changes, and nothing
-that restores what the file describes can touch it. Whether QEMU's reset really leaves RAM alone was tested
-rather than assumed: it does, on all five machines, even with SeaBIOS running again on q35. A NOLOAD section
-also survives on QEMU 10.1, but that relies on the linker having put it in a segment with nothing from the
-file in it.
-
-**Testing a reset.** `hermes_test(expect_resets = N)` leaves out `-no-reboot`, adds `-d cpu_reset` and has the
-runner count QEMU's log, which the image can't fake. The test reports across boots with
-`hermes::test::{begin, resume, case, finish}`. `tests/pm/reboot` goes through its four resets by what retained RAM
-says, so a retention bug goes round for ever or reaches the wrong stage. It also checks `.data` and `.bss` came back as
-new. On `native_sim`, a reset is the process replacing itself, with retained RAM in a shared `memfd` inherited by
-number, so that the simulator's memory really is lost and a fresh process really is cold. Only the test's own stages
-witness that. `hermes_test(power_off = True)` expects the machine to turn itself off, reported only on the way there.
 
 ### 7.14 GPIO and buses
 
@@ -1309,6 +1312,7 @@ SSI peripherals on QEMU 10 also need `cs=N`, or the second one is refused.
 attempt failed, and dropping that released the lock for whoever had it. Every test of threads on a bus passed regardless, as the
 holder only slept for as long as a waiter did. A test of two AT24 writers, strengthened because removing a different lock went
 unnoticed, is what showed it. Those tests now hold the bus for longer than a waiter sleeps.
+
 ### 7.15 Clocks and watchdogs
 
 Four device classes, as Zephyr has them, for what these machines really have. Each has a trait in
@@ -1407,6 +1411,7 @@ the time isn't one FAT can say, which covers a clock not yet set, every byte of 
 before this existed, with a test comparing whole disks: 1980, midnight, and whatever the file had before is forgotten.
 With a clock, creating a file stamps both, writing moves only the last-written time, and renaming moves neither.
 Other systems judge this too: `tests/drivers/rtc/fat.rs` sets the clock, and `mdir` has to show that date.
+
 ### 7.16 Virtio
 
 One driver class that gives real devices on many boards, in the place of Zephyr's `drivers/virtio`,
@@ -1500,6 +1505,7 @@ the largest and smallest sizes, and many times the number of buffers.
 What that can't see is anything both directions get wrong alike. With `VIRTIO_F_VERSION_1` lost, QEMU takes the header
 to be 10 bytes rather than 12, and the frames still arrive perfect, each with two extra zeros on the wire that nothing
 looks at. So features actually accepted are checked against the model, and what's on the wire itself isn't checked.
+
 ### 7.17 Shell, settings and NVS
 
 Zephyr has `subsys/shell`, `subsys/settings`, `subsys/fs/nvs`, `subsys/storage/flash_map` and
@@ -1656,7 +1662,6 @@ retained RAM, which survives only the warm ones, and the test says so. None of t
 reset leaves flash exactly as it was, so what losing power does to flash has only been tested on the
 host's model of it.
 
-## 8. Physical boards
 ### 7.18 Services and libraries
 
 What Zephyr has in `subsys/` and `lib/` for applications to build on. Each is off by default in Kconfig,
@@ -1787,6 +1792,8 @@ the oldest, with the time from `timing`. There's no CTF, nothing else is hooked,
 Hardware testing is optional, at L3 (§10). Because all board facts live in the registry, a
 physical board differs from a QEMU board only in its runner (flash and serial capture instead of
 QEMU). The test format stays identical.
+
+## 8. Physical boards
 
 ## 9. The `native_sim` simulator
 
@@ -2018,7 +2025,7 @@ contract early, and x86_64 has the most complicated boot.
 
 ## 16. Implementation status
 
-The test suite is 187 targets, and passes from a clean clone in the `ci/Containerfile`
+The test suite is 773 targets, and passes from a clean clone in the `ci/Containerfile`
 image. The GitHub Actions workflow itself has not yet run on GitHub, since the repository
 has no remote. Nothing has run on physical hardware.
 
@@ -2037,6 +2044,14 @@ has no remote. Nothing has run on physical hardware.
 | Memory protection and user mode (§7.8) | Done |
 | Loadable modules (§7.9) | Done |
 | Storage and files (§7.10) | Done for what isn't tied to a SoC; see there |
+| Synchronization (§7.11) | Done |
+| Devices and power (§7.12) | Done, but Standby and SuspendToRam save nothing: see below |
+| Logging and telemetry (§7.13) | Done |
+| GPIO and buses (§7.14) | Done |
+| Clocks and watchdogs (§7.15) | Done |
+| Virtio (§7.16) | Done, by polling; no `virtio-console` |
+| Shell, settings and NVS (§7.17) | Done |
+| Services and libraries (§7.18) | Done, but no `p4wq` or RTIO |
 
 ### Where the code differs from this document
 
@@ -2066,7 +2081,7 @@ has no remote. Nothing has run on physical hardware.
 - **A clean container found what a developer machine hid**: a missing `libstdc++`.
 
 Beyond those targets, `ci/config_matrix.sh` runs them with features turned off, and
-`ci/mutation_test.py` breaks each of 67 protections and behaviours and checks that a test fails.
+`ci/mutation_test.py` breaks each of 708 protections and behaviours and checks that a test fails.
 
 ### What the new features found
 
@@ -2079,22 +2094,114 @@ Beyond those targets, `ci/config_matrix.sh` runs them with features turned off, 
 - **A section nobody named broke x86_64** when the heap arrived: the GOT from precompiled `core` was an
   orphan, placed after the stacks, right at the start of the heap.
 
+### What the second round of work found
+
+- **The compiler could move memory accesses out of critical sections.** `irq_lock` and its kin were
+  marked `nomem` on arm64 and Cortex-M, and in part on x86_64. Polled waits hung forever on the
+  first two, and only a test that really waited showed it.
+- **Priority inheritance missed waiters.** A blocked thread that inherited priority kept its old place
+  in its wait list, so the wrong waiter could wake next.
+- **`Thread::kill` could leave a lock held for good**, once a system call could hold a mutex across a block.
+- **Power-loss testing found a recovery bug in NVS** that takes two cuts in a row to appear.
+- **Harness holes.** An image expected to fail passed if any problem matched, so one that lost its log
+  still counted as failing as planned, and panic-flush tests couldn't see a missing flush.
+- **Merging found what no one branch could.** The simulator's clocks took the line its stdin uses, and
+  session scripts assumed the console was the first device.
+- **Load exposes tests and limits.** A virtio limit of about a second of polling was close to what a
+  busy host can stall QEMU's I/O thread for, and one test asserted a random byte wasn't zero. Tests
+  with 30-second limits can still fail at very high load, so CI shouldn't run them oversubscribed.
+
+### Limits of synchronization
+
+- `hermes_user::Mutex` has no owner: a holder that dies leaves it locked, for waiters to time out of, and
+  there's no priority inheritance for it. It isn't recursive.
+- A message, semaphore unit or consumed event handed to a thread killed before it returns to user mode is
+  lost. Futex wakes pass to the next waiter.
+- `RwLock` has no priority inheritance, steady writers can starve readers, and reading twice can deadlock
+  against a waiting writer. Mutexes held by a kernel thread that exits are never released. A cycle of
+  mutexes deadlocks undetected. A `Timer` callback runs with the kernel lock held, and pipe writes from
+  several threads can interleave.
+- The SMP path of `SpinLock` has never run with a second CPU.
+- `SCHED_FIFO` is unverified for the new primitives: their tests assume a woken urgent thread preempts.
+
+### Limits of devices and power
+
+- **Standby and SuspendToRam do what SuspendToIdle does.** Nothing saves CPU state or RAM, and their
+  residency numbers are placeholders. Real states need a port hook that doesn't exist yet. Soft-off is
+  real on each board, except that on Cortex-M it's a semihosting exit.
+- There's no real tickless sleep, so residency isn't really achieved: one-shot timers still wake every 100 ms,
+  and SysTick and LAPIC every tick.
+- Device suspend and resume run with interrupts masked, unmeasured. Without threads, only `time::sleep` goes
+  through the policy.
+- `boot::reason()` comes from retained RAM alone, as no machine here has a cause register. It can't tell a
+  power cycle from a reset that loses RAM, and a watchdog bite during a retained write reads as cold.
+- A device's init level isn't checked against its domain's. `power-domains` takes one entry only.
+- `CPU_RESETS_*` in `build/registry.bzl` were measured on QEMU 10.1.5, so an upgrade could fail reset tests.
+
+### Limits of logging and telemetry
+
+- Anything spinning above the log thread, a user thread included, stops delivery. Messages then overflow and
+  are counted. The rate limit covers `LOG_WRITE` per domain, and `CONSOLE_WRITE` bypasses it.
+- Anything that can reach the console can print a valid-looking binary log line: the CRC finds damage, not
+  forgery. Nothing ties a stream to its ELF but the sites matching.
+- String mode formats at the call, in interrupt handlers too, with a stack buffer of
+  `CONFIG_LOG_MAX_MESSAGE` + 39 bytes. Immediate mode masks interrupts during the console write.
+- Binary mode takes integers up to 64 bits, `bool`, `char` and `str`, in `{}` or `{:spec}` in order, and refuses
+  the rest at build time. User mode and drivers always log text.
+- Telemetry values are `u32`, pages aren't an atomic snapshot, CPU time is charged in ticks at switch-away,
+  and it costs `4 * NUM_IRQS` bytes.
+
+### Limits of device classes
+
+- **Most of these poll.** All virtio devices and all bus transfers do, so a waiting thread spins, and threads
+  below it don't run. Serial input is by interrupt on every board.
+- **The RISC-V boards and `native_sim` have no real GPIO, I2C or SPI** to test against, only simulations written
+  by the same hand as the code. `qemu_arm64` has no I2C or SPI, and `qemu_x86_64` no GPIO or SPI.
+- QEMU's EEPROMs have no pages or write cycle, and it's only its model of the PL061 that's met the GPIO driver.
+- PCI support covers bus 0 and INTx isn't routed: the IOAPIC driver does edge-triggered, active-high pins only.
+- Barriers, bus mastering's effect, and non-coherent DMA can't be verified under QEMU. There's no IOMMU, so virtio's
+  checks catch bugs and corruption, not a malicious device. `virtio-console`, `lan9118` and `e1000e` aren't built.
+- Watchdogs: the 6300ESB's first stage isn't used, a CMSDK callback runs in an NMI, and the simulated one can't
+  catch a `loop {}`, as virtual time needs kernel activity. RTCs work in whole seconds of UTC.
+- Timer accuracy is only checked against other QEMU timers on the same host clock. x86's kernel clock loses ticks
+  under load, because the LAPIC counts by interrupt.
+
+### Limits of services
+
+- **The shell has no login.** Whoever reaches the serial port runs every command in the image as the kernel.
+  `kernel reboot`, `fs write/rm/mkdir` and `module load/unload` are off unless asked for, but `device suspend`
+  is on with the shell. Commands can't be cancelled, and an echo masks interrupts as `println!` does.
+- **NVS has only met power loss on a host model.** QEMU's reset leaves flash alone. Marginal cells and erases that
+  look complete but aren't aren't modelled. A rotted newest slot looks like a torn one, so that key silently
+  returns its older value, and entries older than damage are lost as collection passes them.
+- `hermes::random` isn't cryptographic, whatever seeds it. The simulator's entropy isn't used to seed it, as it's
+  the same on every run.
+- `Poll` has no system call and doesn't consume, so callers can lose a race and must retry. zbus and the task watchdog
+  need threads. Task watchdog callbacks run in the timer interrupt with the kernel lock held. Its hardware watchdog
+  runs on real devices, but only a missed feed by stopped interrupts is tested, not by a stalled channel.
+- `Arch::cycle_count` returns 0 on QEMU's M3, whose `timing` falls back to SysTick. The DWT path has never run.
+- Tracing covers switches, interrupts and markers, with no CTF or host decoder.
+
 ### Limits of storage and files
 
 - **FAT doesn't survive losing power during a write.** Files can end up with the wrong size, and
-  clusters can be lost. `sync` narrows the window, and nothing closes it.
+  clusters can be lost. `sync` narrows the window, and nothing closes it. NVS (§7.17) is what's
+  built to survive that.
 - **Flash as a disk wears out, and can lose a block.** `FlashDisk` keeps blocks in fixed places, with
   no wear levelling, and a power cut between erase and rewrite loses that whole block. It suits data
   that changes rarely. Zephyr would use LittleFS here, which Hermes doesn't have.
-- **eMMC and SPI NOR have never met a real or emulated device**, only models written from the standards
-  by the same hand as the code. Expect them to need work on first contact with hardware.
+- **eMMC has never met a real or emulated device**, only a model written from the standard by the same
+  hand as the code. Expect it to need work on first contact with hardware. SPI NOR has met QEMU's chip
+  models, but those don't wrap pages or clear write enable, so those rules are only checked against
+  a model of ours, and its chip select came from the test bench.
 - **Everything polls.** Transfers keep the CPU busy, with no DMA and no interrupts, one block per
   command. Fine for a thread that can wait, but a low-priority one will hold up nothing else only because
   it's preemptible.
 - **Files are for kernel code.** User mode and modules have no system call for them.
 - **One lock covers all volumes**, across disk time, so a slow card holds up the fastest disk.
 - **Disks must have 512-byte sectors.** Names are 8.3, and long names from elsewhere can only be
-  reached by their short form. There are no real timestamps, as there's no clock to give them.
+  reached by their short form. Timestamps are only as good as the board's `rtc0`, and stay at 1980
+  without one.
 
 ### Limits of user mode and the loader
 
@@ -2108,8 +2215,6 @@ Beyond those targets, `ci/config_matrix.sh` runs them with features turned off, 
 - **Threads of a domain trust each other**, including with their stacks.
 - **A module has one thread.** There's no system call to make more, and no way for a module to share
   memory with another except messages. A module's heap is its own, of fixed size (`hermes_user::heap!`).
-- **User mode has no mutex.** Semaphores by handle, and messages, are what it has: a mutex would need
-  cleaning up when its holder dies.
 - **Latency.** Page table changes and IPC copies are bounded, but happen with interrupts masked, so the
   worst case depends on `CONFIG_IPC_MAX_MESSAGE` and the number of domains. None of this has been
   measured.
@@ -2129,17 +2234,18 @@ Beyond those targets, `ci/config_matrix.sh` runs them with features turned off, 
   part of test cache keys.
 
 **Kernel:**
-- Priority inheritance isn't transitive through chains of mutexes, and a boost is held until
-  the thread's last mutex is released.
-- `MsgQueue` (§7.2) and `sys_init!`/`device_define!` with init levels (§5.4, §7.2). Devices
-  are initialized directly during boot.
+- Console, interrupt controller, timer and memory protection are still initialized directly, ahead
+  of the device model's levels.
 - Autostarting threads.
+- A RAM filesystem. Zephyr has none either; FAT on a `ram_disk` is what there is. User-mode access to files.
+- `p4wq` and RTIO (§7.18).
 - Signatures, or any other check of who built a module.
 - Loading a module from a network. From a file works, by reading it to memory first.
 
 **Ports and drivers:**
-- x86_64: the IOAPIC driver, so no external device interrupts there, and with them no shared
-  ones. The APIC timer's rate is taken from the devicetree rather than calibrated.
+- x86_64: the APIC timer's rate is taken from the devicetree rather than calibrated.
+- Everything of Zephyr's that's tied to a SoC Hermes has no port to, which is most of its drivers, and whole
+  classes QEMU can't exercise here, such as ADC, PWM, CAN, USB, displays, sensors and wireless. No network stack.
 - The `exit` mechanisms are hard-coded to the QEMU machines.
 - Only x86_64 Linux hosts are supported: for `native_sim`, and in the `repository_set`.
 

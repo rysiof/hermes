@@ -16,8 +16,10 @@ It has threads with context switching, or none at all with `CONFIG_MULTITHREADIN
 interrupts, including several sources sharing one line; three schedulers (priority bitmap,
 FIFO, EDF); semaphores and priority-inheriting mutexes; work queues with delayed work; dynamic
 memory; MMU and MPU drivers; user mode, with memory domains and system calls; apps, services
-and drivers that can be loaded from memory while it runs; and SD cards, flash and an optional
-FAT filesystem. See
+and drivers that can be loaded from memory while it runs; SD cards, flash and an optional FAT
+filesystem; spinlocks, futexes, barriers, events and message queues; a device model with power
+domains and system power states; string and binary logging, with telemetry; GPIO, I2C, SPI,
+EEPROM, RTC, counter, watchdog and virtio drivers; and a shell, NVS, settings, zbus and more. See
 [docs/DESIGN.md](docs/DESIGN.md), and its §16 for what's built and what isn't.
 
 ## Getting started
@@ -181,9 +183,61 @@ let data = fs::read("/sd/LOG.TXT").unwrap();
 | `qemu_cortex_m3`, `native_sim` | No | No | Yes |
 
 Flash goes on a disk with `storage::flash_as_disk`, which is only suited to data that changes
-rarely. Other than these, Zephyr's flash and SD drivers are for SoCs Hermes has no port to, and eMMC
-and SPI NOR are tested only against models: see §7.10 and §16 of the design for exactly what's there,
-and what FAT does if the power goes.
+rarely; for settings and the like, NVS (`CONFIG_NVS`) is built to survive losing power. Other than
+these, Zephyr's flash and SD drivers are for SoCs Hermes has no port to, and eMMC is tested only
+against a model: see §7.10 and §16 of the design for exactly what's there, and what FAT does if
+the power goes.
+
+## Device classes
+
+| Class | Real drivers, against QEMU's models | Simulated on |
+|---|---|---|
+| GPIO | PL061 (arm64), MPS2 FPGA (Cortex-M3) | every board |
+| I2C and EEPROM | SBCon, AT24 (Cortex-M3), ICH9 SMBus (x86_64) | every board |
+| SPI | PL022 (Cortex-M3) | every board |
+| RTC | PL031 (arm64), Goldfish (RISC-V), MC146818 (x86_64) | `native_sim` |
+| Counter | CMSDK timers (Cortex-M3), HPET and i8254 (x86_64) | `native_sim` |
+| Watchdog | 6300ESB (arm64, RISC-V, x86_64), TCO (x86_64), CMSDK (Cortex-M3) | `native_sim` |
+| Entropy, disk, network | virtio over MMIO (arm64, RISC-V) and PCI (those, and x86_64) | entropy, `native_sim` |
+
+Each has a devicetree binding and Kconfig symbol, and is reached through the device model:
+`hermes::device::get("label")`. Most transfers poll. See §7.12 and §7.14 to §7.16 of the design.
+
+## Synchronization
+
+`hermes::sync` has `SpinLock`, `Mutex`, `Locked`, `Semaphore`, `Futex`, `Barrier`, `Event`, `CondVar`,
+`RwLock`, `MsgQueue`, `Pipe`, `Queue`, `Stack`, `MemSlab` and `Timer`. User mode has `hermes_user::Mutex`
+over futexes, and events and message queues by handle. See §7.11.
+
+## Power
+
+`hermes::pm` has device states, runtime reference counts, power domains from the devicetree's
+`power-domains`, and system states chosen in the idle thread by a policy. `hermes::boot::reason()` tells
+a warm boot from a cold one, and `sys_reboot` does either. Standby and SuspendToRam are placeholders for
+now, with no more effect than SuspendToIdle. See §7.12.
+
+## Logging and telemetry
+
+```sh
+CONFIG_LOG=y
+CONFIG_LOG_DICTIONARY_SUPPORT=y   # binary logging: format strings stay out of the image
+CONFIG_TELEMETRY=y
+```
+
+```rust
+hermes::log_module!(sensor, Info);
+hermes::log_info!("read {} from {}", value, name);
+```
+
+Binary output is read with `tools/log_decode`, given the ELF. See §7.13.
+
+## Services
+
+Off by default, each with its own Kconfig symbol: a shell over the console (`CONFIG_SHELL`, with no
+login), NVS and settings (`CONFIG_NVS`, `CONFIG_SETTINGS`), flash partitions (`CONFIG_FLASH_MAP`), zbus
+(`CONFIG_ZBUS`), a task watchdog (`CONFIG_TASK_WDT`), `k_poll`-style polling (`CONFIG_POLL`), and tracing
+(`CONFIG_TRACING`). State machines, ring buffers, CRC and `hermes::random` (not cryptographic) cost nothing
+unless used. See §7.17 and §7.18.
 
 ## Configuration
 
@@ -208,6 +262,9 @@ misspelled `#[cfg(CONFIG_...)]`.
   purpose: wild pointers, bad stack pointers, privileged instructions, bad system call arguments.
 - **`tests/loader`**: modules of all kinds, and what happens when they crash, leak or are corrupt.
 - **`tests/memprot`**: on MMU boards, the kernel is held to its own rules too.
+- **`tests/drivers`**, **`tests/services`**, **`tests/pm`**, **`tests/device`**, **`tests/logging`**: each driver
+  against QEMU's model of its device, real resets counted from QEMU's own log, and shell sessions over
+  real serial input.
 - **`tests/storage`**: disks and files, on real controller models under QEMU. The host's `mkfs.fat`
   prepares disks, and its `fsck.fat` and `mtools` judge what Hermes did to them.
 - **`ci/mutation_test.py`**: breaks each protection on purpose, and checks that a test notices.
