@@ -1,0 +1,8 @@
+#include "../qemu_arm64/board.dts"
+
+/ {
+    secure_power_gpio: secure-power@90b0000 {
+        compatible = "qemu,virt-secure-power";
+        reg = <0x90b0000 0x1000>;
+    };
+};

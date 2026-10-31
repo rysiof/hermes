@@ -1,0 +1,78 @@
+load("//build:defs.bzl", "hermes_test")
+
+# What only AArch64's port does: the exception levels it can start at, and hard float.
+
+[hermes_test(
+    name = "boot_el{}".format(level),
+    srcs = ["boot_el{}.rs".format(level)],
+    boards = boards,
+    compile_data = ["boot_el.rs"],
+) for level, boards in [
+    (1, ["qemu_arm64", "qemu_arm64_max", "qemu_arm64_fp"]),
+    (2, ["qemu_arm64_el2"]),
+    (3, ["qemu_arm64_el3", "qemu_raspi3b"]),
+]]
+
+# Started at EL3 of a CPU with EL2 and all the features: EL3 goes by way of EL2.
+_ALL_LEVELS = ["-machine", "virtualization=on", "-cpu", "max"]
+
+hermes_test(
+    name = "boot_el3_with_el2",
+    srcs = ["boot_el3.rs"],
+    boards = ["qemu_arm64_el3"],
+    compile_data = ["boot_el.rs"],
+    qemu_args = _ALL_LEVELS,
+)
+
+hermes_test(
+    name = "reboot_el3_with_el2",
+    srcs = ["//tests/pm:reboot.rs"],
+    boards = ["qemu_arm64_el3"],
+    expect_resets = 4,
+    qemu_args = _ALL_LEVELS,
+)
+
+# Everything that resets and turns off in its own way.
+hermes_test(
+    name = "reset_then_off",
+    srcs = ["reset_then_off.rs"],
+    boards = ["qemu_arm64", "qemu_arm64_el2", "qemu_arm64_el3", "qemu_raspi3b"],
+    expect_resets = 1,
+    power_off = True,
+)
+
+hermes_test(
+    name = "fp",
+    srcs = ["fp.rs"],
+    boards = ["qemu_arm64_fp"],
+    conf = "fp.conf",
+    timeout_secs = 60,
+)
+
+# Registers that are also the low parts of SVE's, on a CPU that has it.
+hermes_test(
+    name = "fp_max",
+    srcs = ["fp.rs"],
+    boards = ["qemu_arm64_fp"],
+    conf = "fp.conf",
+    qemu_args = ["-cpu", "max"],
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "no_fp",
+    srcs = ["no_fp.rs"],
+    boards = ["qemu_arm64", "qemu_arm64_max"],
+)
+
+hermes_test(
+    name = "bcm2836",
+    srcs = ["bcm2836.rs"],
+    boards = ["qemu_raspi3b"],
+)
+
+hermes_test(
+    name = "max_features",
+    srcs = ["max_features.rs"],
+    boards = ["qemu_arm64_max"],
+)

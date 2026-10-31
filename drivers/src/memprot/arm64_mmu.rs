@@ -5,6 +5,7 @@ use super::mmu::{self, MmuHardware};
 use super::{MemError, MemProtect, Region};
 use core::arch::asm;
 use hermes_dt::chosen::sram;
+#[cfg(not(CONFIG_MMIO_WINDOW))]
 use hermes_dt::labels::{pcie, pflash};
 use hermes_kcore::pagetable::{Attr, Format, shift_of};
 
@@ -81,6 +82,7 @@ impl Format for Vmsa {
     }
 }
 
+#[cfg(not(CONFIG_MMIO_WINDOW))]
 const MIB2: usize = 2 * 1024 * 1024;
 
 pub struct Mmu;
@@ -91,9 +93,16 @@ impl MmuHardware for Mmu {
     /// Flash, the GIC, the UART, PCI's registers and its memory window, all in one stretch of
     /// 2 MiB blocks up to the end of PCI configuration space. Leaving out what's below it means
     /// a null pointer faults. Only what's in there is reachable at all, by the kernel alone.
+    #[cfg(not(CONFIG_MMIO_WINDOW))]
     const DEVICES: &'static [(usize, usize)] = &[(
         pflash::REG_ADDR,
         (pcie::REG_ADDR + pcie::REG_SIZE).next_multiple_of(MIB2) - pflash::REG_ADDR,
+    )];
+    /// A machine with none of that, whose devicetree says outright where its devices are.
+    #[cfg(CONFIG_MMIO_WINDOW)]
+    const DEVICES: &'static [(usize, usize)] = &[(
+        hermes_dt::labels::mmio_window::REG_ADDR,
+        hermes_dt::labels::mmio_window::REG_SIZE,
     )];
     const RAM: (usize, usize) = (sram::REG_ADDR, sram::REG_SIZE);
 

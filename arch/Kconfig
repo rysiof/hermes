@@ -112,5 +112,27 @@ config CPU_CORTEX_R
 config CPU_CORTEX_R52
 	bool "Cortex-R52, Armv8-R AArch32, which starts at EL2"
 	depends on CPU_CORTEX_R
+config ARM64_HARD_FLOAT
+	bool "AArch64 with FP registers, on aarch64-unknown-none"
+	depends on ARCH_ARM64
+	help
+	  Set by the board's defconfig, for a board whose Rust target has them. It only makes stacks
+	  bigger, as each thread's holds its FP state, and a user thread's holds two of them. What the
+	  port does comes from the target.
+
+config MMIO_WINDOW
+	bool "Devices in one window of the address space, from the devicetree"
+	default y
+	depends on DT_HAS_HERMES_MMIO_WINDOW_ENABLED
+
+config ARM64_BCM2835_PM
+	bool "Reset and power off by the BCM2835's power manager"
+	default y
+	depends on ARCH_ARM64 && DT_HAS_BRCM_BCM2835_PM_ENABLED
+
+config ARM64_SECURE_POWER_GPIO
+	bool "Power lines on a PL061 that EL3 reaches, as firmware"
+	default y
+	depends on ARCH_ARM64 && DT_HAS_QEMU_VIRT_SECURE_POWER_ENABLED
 
 endmenu

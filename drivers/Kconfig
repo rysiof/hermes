@@ -39,6 +39,10 @@ config INTC_GICV2
 	bool "ARM GICv2, and GICv1 as far as that's the same"
 	default y
 	depends on DT_HAS_ARM_GIC_V2_ENABLED
+config INTC_BCM2836
+	bool "BCM2836 local interrupt controller and BCM2835 interrupt controller"
+	default y
+	depends on DT_HAS_BRCM_BCM2836_L1_INTC_ENABLED
 
 config INTC_NVIC
 	bool "ARMv7-M NVIC"

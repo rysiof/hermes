@@ -1,0 +1,15 @@
+description: >-
+  The BCM2836 and BCM2837's local interrupt controller, in its first `reg`, and the BCM2835's
+  interrupt controller it passes peripherals' lines on for, in its second, handled as one.
+compatible: "brcm,bcm2836-l1-intc"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupt-controller:
+    type: boolean
+    required: true
+  "#interrupt-cells":
+    type: int
+    const: 2
+interrupt-cells: [irq, priority]

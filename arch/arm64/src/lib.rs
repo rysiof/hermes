@@ -1,17 +1,176 @@
-//! AArch64 port: EL1 on QEMU `virt`.
+//! AArch64 port: runs at EL1, on whichever level the machine started it at.
+//!
+//! With hard float (`aarch64-unknown-none`) the compiler uses vector registers anywhere, in the
+//! kernel and its interrupt handlers too, so the registers can't simply be a thread's. See the
+//! comment on `__fp_take`.
 #![no_std]
 
 use core::arch::{asm, global_asm};
 use hermes_arch_api::{Arch, Context, ExitCode, ResetKind, hermes_pick_switch};
 
-// The MMU goes on before any Rust runs: with it off all memory is Device, where
-// the unaligned accesses rustc assumes are legal would fault.
+/// What the boot code needs of the GIC if it's to leave the secure world: only code in that world
+/// can give interrupts to the other one. Zero with no GICv3.
+#[cfg(CONFIG_INTC_GICV3)]
+mod boot_gic {
+    pub const DIST: usize = hermes_dt::labels::gic::REG_ADDR;
+    pub const REDIST: usize = hermes_dt::labels::gic::REG_ADDR_1;
+}
+#[cfg(not(CONFIG_INTC_GICV3))]
+mod boot_gic {
+    pub const DIST: usize = 0;
+    pub const REDIST: usize = 0;
+}
+
+/// The PL061 only the secure world can reach that `virt,secure=on` has its power lines on, which
+/// is what its firmware is meant to use. Zero on any other machine.
+#[cfg(CONFIG_ARM64_SECURE_POWER_GPIO)]
+const SECURE_POWER_GPIO: usize = hermes_dt::labels::secure_power_gpio::REG_ADDR;
+#[cfg(not(CONFIG_ARM64_SECURE_POWER_GPIO))]
+const SECURE_POWER_GPIO: usize = 0;
+
+/// Whether all the machine's RAM is in the first gigabyte, with its devices just above it.
+const LOW_RAM: bool = hermes_dt::chosen::sram::REG_ADDR < 0x4000_0000;
+/// Where that low RAM's devices start, the first address that's not Normal memory at boot.
+#[cfg(CONFIG_MMIO_WINDOW)]
+const BOOT_DEVICES: usize = hermes_dt::labels::mmio_window::REG_ADDR;
+#[cfg(not(CONFIG_MMIO_WINDOW))]
+const BOOT_DEVICES: usize = 0;
+
+// EL1 needs nothing from above it to run, and everything above it can get in its way, so whatever
+// level this starts at is set up to leave alone what EL1 does, and left at once. The MMU goes on
+// before any Rust runs: with it off all memory is Device, where the unaligned accesses rustc
+// assumes are legal would fault.
 global_asm!(
     r#"
+    .equ HERMES_FP, {fp}
+    .equ HERMES_LOW_RAM, {low_ram}
+    .equ BOOT_DEVICES, {boot_devices}
+    .equ GICD, {gicd}
+    .equ GICR, {gicr}
+    .equ SECURE_GPIO, {secure_gpio}
+
+    .equ SCTLR_RES1, 0x30500800
+    .equ SCTLR_SPAN, 1 << 23
+    .equ SPSR_EL1H_MASKED, 0x3c5
+    .equ SPSR_EL2H_MASKED, 0x3c9
+
+    // The saved state of the FP unit: see `__fp_take`.
+    .equ FP_OWNER, 0
+    .equ FP_THREAD, 8
+    .equ FP_IN_IRQ, 16
+    .equ FP_WANT_SWITCH, 24
+    .equ FP_TRAPS, 32
+    .equ FP_AREA, 528
+    .equ FP_AREA_FPCR, 512
+    .equ FP_AREA_FPSR, 520
+    .equ CPACR_FP_ON, 3 << 20
+
     .section .text.boot, "ax"
     .global _start
 _start:
     msr daifset, #0xf
+
+    // Machines that start every CPU here have one that's the boot CPU. The kernel uses one.
+    mrs x0, mpidr_el1
+    tst x0, #0xff
+    b.ne __park_cpu
+
+    // Remembered for how to reach firmware.
+    mrs x20, CurrentEL
+    lsr x20, x20, #2
+    cmp x20, #3
+    b.eq __boot_el3
+    cmp x20, #2
+    b.eq __boot_el2
+    b __boot_el1
+
+    // Nothing's ever sent to these, so this is the end of them. Not `wfe`, which QEMU spins on.
+__park_cpu:
+    wfi
+    b __park_cpu
+
+__boot_el3:
+    // Non-secure, as secure software would be firmware, with AArch64 below. Interrupts, external
+    // aborts and FP are all left to EL1.
+    msr cptr_el3, xzr
+    .if GICD
+    // The GIC's security state, which from here on can't be changed. EL1 can't reach this.
+    mov x0, #0xf
+    msr ICC_SRE_EL3, x0
+    isb
+    ldr x0, =GICD
+    mov w1, #(3 << 4)           // ARE_S and ARE_NS, with every group still off
+    str w1, [x0]
+1:  ldr w1, [x0]
+    tbnz w1, #31, 1b
+    mov w1, #-1
+    mov x2, #4                  // the first word is SGIs and PPIs, which are in the redistributor
+2:  add x3, x0, #0x80
+    str w1, [x3, x2]
+    add x2, x2, #4
+    cmp x2, #(32 * 4)
+    b.ne 2b
+    ldr x0, =GICR
+    ldr w1, [x0, #0x14]
+    bic w1, w1, #2
+    str w1, [x0, #0x14]
+3:  ldr w1, [x0, #0x14]
+    tbnz w1, #2, 3b
+    ldr x0, =(GICR + 0x10080)
+    mov w1, #-1
+    str w1, [x0]
+    .endif
+    .if SECURE_GPIO
+    adr x0, __el3_vectors
+    msr vbar_el3, x0
+    .endif
+    mrs x0, id_aa64pfr0_el1
+    ubfx x0, x0, #8, #4         // has it EL2?
+    cbz x0, 4f
+    ldr x1, =((1 << 10) | (1 << 8) | (3 << 4) | 1)
+    msr scr_el3, x1
+    adr x1, __boot_el2
+    mov x2, #SPSR_EL2H_MASKED
+    b 5f
+4:  ldr x1, =((1 << 10) | (3 << 4) | 1)
+    msr scr_el3, x1
+    adr x1, __boot_el1
+    mov x2, #SPSR_EL1H_MASKED
+5:  msr elr_el3, x1
+    msr spsr_el3, x2
+    isb
+    eret
+
+__boot_el2:
+    // AArch64 below, nothing routed or trapped here, and EL1 gets the physical timer.
+    mov x0, #(1 << 31)
+    msr hcr_el2, x0
+    mov x0, #0x33ff
+    msr cptr_el2, x0
+    msr hstr_el2, xzr
+    mrs x0, cnthctl_el2
+    orr x0, x0, #3
+    msr cnthctl_el2, x0
+    msr cntvoff_el2, xzr
+    mrs x0, midr_el1
+    msr vpidr_el2, x0
+    mrs x0, mpidr_el1
+    msr vmpidr_el2, x0
+    .if GICD
+    mov x0, #0xf                // SRE, and let EL1 use its registers rather than trap
+    msr ICC_SRE_EL2, x0
+    isb
+    .endif
+    adr x0, __boot_el1
+    msr elr_el2, x0
+    mov x0, #SPSR_EL1H_MASKED
+    msr spsr_el2, x0
+    isb
+    eret
+
+__boot_el1:
+    // FP off, as it's off in reset state or not at all, and on later by the hard float code.
+    msr cpacr_el1, xzr
 
     // MAIR: index 0 Device-nGnRnE, index 1 Normal write-back.
     mov x0, #0xff00
@@ -26,11 +185,12 @@ _start:
     msr ttbr0_el1, x0
     isb
 
-    // SCTLR: enable M, C and I; keep alignment checking off.
-    mrs x0, sctlr_el1
-    mov x1, #((1 << 0) | (1 << 2) | (1 << 12))
-    orr x0, x0, x1
-    bic x0, x0, #(1 << 1)
+    // SCTLR, whole, as its reset value is unknown on real hardware and some of what this has to
+    // say differs by CPU: M, C and I on, alignment checking off, the stack alignment checks, EL0
+    // allowed WFI and WFE. The rest is the old behaviour of each bit, of which the one that matters
+    // is SPAN: without it, an exception sets PSTATE.PAN, and the kernel can't read what EL0 can.
+    // That's the image itself, in a domain's map, so PAN isn't something this port can have.
+    ldr x0, =(SCTLR_RES1 | SCTLR_SPAN | (1 << 18) | (1 << 16) | (1 << 12) | (3 << 3) | (1 << 2) | 1)
     msr sctlr_el1, x0
     isb
 
@@ -56,11 +216,58 @@ _start:
     strb wzr, [x0], #1
     b 3b
 4:
+    adrp x0, __boot_el
+    strb w20, [x0, :lo12:__boot_el]
+    .if HERMES_FP
+    // Boot has its own FP state like a thread, and has FP from the start.
+    adrp x0, __fp_state
+    add x0, x0, :lo12:__fp_state
+    adrp x1, __fp_boot
+    add x1, x1, :lo12:__fp_boot
+    str x1, [x0, #FP_THREAD]
+    str x1, [x0, #FP_OWNER]
+    mov x1, #CPACR_FP_ON
+    msr cpacr_el1, x1
+    isb
+    .endif
     bl hermes_boot
 5:  wfi
     b 5b
 
     .ltorg
+
+    .if SECURE_GPIO
+    // On `virt,secure=on` there's nothing above the kernel, unless this is it: QEMU doesn't answer
+    // PSCI there, as that's firmware's to do. So the kernel's `smc` comes here, for the two calls it
+    // makes, and this does what real firmware for this machine does: asks for them by the
+    // lines of a PL061 only the secure world can reach, on the rising edge.
+    .equ PSCI_SYSTEM_OFF, 0x84000008
+    .equ PSCI_SYSTEM_RESET, 0x84000009
+    .equ PSCI_NOT_SUPPORTED, -1
+    .balign 0x800
+__el3_vectors:
+    .rept 256
+    b .
+    .endr
+    // Sync, lower EL, AArch64. Every other slot is an exception that can't happen.
+    ldr x1, =PSCI_SYSTEM_OFF
+    mov x2, #1
+    cmp x0, x1
+    b.eq 1f
+    ldr x1, =PSCI_SYSTEM_RESET
+    mov x2, #2
+    cmp x0, x1
+    b.eq 1f
+    mov x0, #PSCI_NOT_SUPPORTED
+    eret
+1:  ldr x0, =SECURE_GPIO
+    str w2, [x0, #0x400]        // that line is an output...
+    str wzr, [x0, x2, lsl #2]   // ...that's low...
+    str w2, [x0, x2, lsl #2]    // ...and then high. PL061 writes through a mask in the address.
+2:  wfi
+    b 2b
+    .ltorg
+    .endif
 
     // Exception vectors: 16 slots of 0x80 bytes. Threads run on SP_EL1, so only the
     // current-EL-with-SPx group can be taken from normal operation.
@@ -73,7 +280,11 @@ __vectors:
     b __fatal_entry
     .endr
     .balign 0x80
+    .if HERMES_FP
+    b __kernel_sync_entry       // sync, current EL, SPx
+    .else
     b __fatal_entry             // sync, current EL, SPx
+    .endif
     .balign 0x80
     b __irq_entry               // IRQ, current EL, SPx
     .balign 0x80
@@ -104,6 +315,7 @@ __fatal_entry:
     .equ SLOT_X8, 64
     .equ SLOT_SP_EL0, 192
     .equ EC_SVC64, 0x15
+    .equ EC_FP, 0x07
 
     .macro SAVE_FRAME
     sub sp, sp, #TRAP_FRAME
@@ -125,8 +337,76 @@ __fatal_entry:
     str x0, [sp, #SLOT_SP_EL0]
     .endm
 
+    .macro FP_STATE reg
+    adrp \reg, __fp_state
+    add \reg, \reg, :lo12:__fp_state
+    .endm
+
+    .macro FP_ENABLE tmp
+    mov \tmp, #CPACR_FP_ON
+    msr cpacr_el1, \tmp
+    isb
+    .endm
+
+    .macro FP_DISABLE
+    msr cpacr_el1, xzr
+    isb
+    .endm
+
+    .macro FP_STORE base, tmp
+    stp q0, q1, [\base, #0]
+    stp q2, q3, [\base, #32]
+    stp q4, q5, [\base, #64]
+    stp q6, q7, [\base, #96]
+    stp q8, q9, [\base, #128]
+    stp q10, q11, [\base, #160]
+    stp q12, q13, [\base, #192]
+    stp q14, q15, [\base, #224]
+    stp q16, q17, [\base, #256]
+    stp q18, q19, [\base, #288]
+    stp q20, q21, [\base, #320]
+    stp q22, q23, [\base, #352]
+    stp q24, q25, [\base, #384]
+    stp q26, q27, [\base, #416]
+    stp q28, q29, [\base, #448]
+    stp q30, q31, [\base, #480]
+    mrs \tmp, fpcr
+    str \tmp, [\base, #FP_AREA_FPCR]
+    mrs \tmp, fpsr
+    str \tmp, [\base, #FP_AREA_FPSR]
+    .endm
+
+    .macro FP_LOAD base, tmp
+    ldp q0, q1, [\base, #0]
+    ldp q2, q3, [\base, #32]
+    ldp q4, q5, [\base, #64]
+    ldp q6, q7, [\base, #96]
+    ldp q8, q9, [\base, #128]
+    ldp q10, q11, [\base, #160]
+    ldp q12, q13, [\base, #192]
+    ldp q14, q15, [\base, #224]
+    ldp q16, q17, [\base, #256]
+    ldp q18, q19, [\base, #288]
+    ldp q20, q21, [\base, #320]
+    ldp q22, q23, [\base, #352]
+    ldp q24, q25, [\base, #384]
+    ldp q26, q27, [\base, #416]
+    ldp q28, q29, [\base, #448]
+    ldp q30, q31, [\base, #480]
+    ldr \tmp, [\base, #FP_AREA_FPCR]
+    msr fpcr, \tmp
+    ldr \tmp, [\base, #FP_AREA_FPSR]
+    msr fpsr, \tmp
+    .endm
+
 __irq_entry:
     SAVE_FRAME
+    .if HERMES_FP
+    FP_STATE x0
+    mov x1, #1
+    str x1, [x0, #FP_IN_IRQ]
+    FP_DISABLE
+    .endif
     mov x19, sp
     ldr x0, =__irq_stack_top
     mov sp, x0
@@ -134,12 +414,98 @@ __irq_entry:
     bl hermes_irq
     mov sp, x19
     bl hermes_irq_exit
+    .if HERMES_FP
+    // What was held back: see `Cpu::reschedule`. All that's on this stack now is the frame, so
+    // from here on nothing's suspended with what an interrupt handler had in FP registers.
+    FP_STATE x19
+    ldr x0, [x19, #FP_WANT_SWITCH]
+    cbz x0, 2f
+    str xzr, [x19, #FP_WANT_SWITCH]
+    sub sp, sp, #16
+    mov x0, sp
+    bl hermes_pick_switch
+    ldp x1, x2, [sp], #16
+    str xzr, [x19, #FP_IN_IRQ]
+    cbz w0, 2f
+    mov x0, x1
+    mov x1, x2
+    bl hermes_switch
+2:  FP_STATE x19
+    str xzr, [x19, #FP_IN_IRQ]
+    .endif
     b __trap_return
+
+    .if HERMES_FP
+    // The FP unit is off until something uses it, which traps to here. Two kinds of code run:
+    //
+    // - Thread level: a thread, including a system call on its behalf. This has saved registers,
+    //   in `FP_THREAD`, an area at the top of its kernel stack. A user thread has two, so that what
+    //   a system call does with them can't reach it: its own, and one for the kernel's use.
+    // - Interrupt handlers, with `FP_IN_IRQ` set. These have no state to keep: they start with
+    //   nothing, can't be interrupted, and no switch happens until they've ended.
+    //
+    // `FP_OWNER` is the area whose state is only in the registers, which goes back there when
+    // anything else wants them. It's only ever the current thread's, as a switch saves it: an
+    // owner that had exited, so that its stack was reused, would otherwise get written to later.
+    //
+    // So no-one sees what was in the registers before them: a thread gets all of them from its
+    // area, whose zeros it started with, and an interrupt handler has nothing to give away.
+    //
+    // Clobbers x0, x1 and x30. Returns with FP on and interrupts masked.
+__fp_take:
+    FP_ENABLE x0
+    FP_STATE x1
+    ldr x0, [x1, #FP_TRAPS]
+    add x0, x0, #1
+    str x0, [x1, #FP_TRAPS]
+    ldr x0, [x1, #FP_OWNER]
+    cbz x0, 1f
+    FP_STORE x0, x1
+    FP_STATE x1
+    str xzr, [x1, #FP_OWNER]
+1:  ldr x0, [x1, #FP_IN_IRQ]
+    cbz x0, 2f
+    msr fpcr, xzr
+    ret
+2:  ldr x0, [x1, #FP_THREAD]
+    str x0, [x1, #FP_OWNER]
+    FP_LOAD x0, x1
+    ret
+
+__kernel_sync_entry:
+    stp x0, x1, [sp, #-16]!
+    str x30, [sp, #-16]!
+    mrs x0, esr_el1
+    lsr x0, x0, #26
+    cmp x0, #EC_FP
+    b.ne 1f
+    bl __fp_take
+    ldr x30, [sp], #16
+    ldp x0, x1, [sp], #16
+    eret
+1:  ldr x30, [sp], #16
+    ldp x0, x1, [sp], #16
+    b __fatal_entry
+    .endif
 
 __user_sync_entry:
     SAVE_FRAME
     mrs x0, esr_el1
     lsr x1, x0, #26
+    .if HERMES_FP
+    cmp x1, #EC_FP
+    b.ne 2f
+    bl __fp_take
+    b __trap_return
+2:
+    // On the kernel's side now, with its own FP state. The user's stays in the registers, until
+    // and unless the kernel uses them.
+    FP_STATE x2
+    ldr x3, [x2, #FP_THREAD]
+    add x3, x3, #FP_AREA
+    str x3, [x2, #FP_THREAD]
+    FP_DISABLE
+    .endif
     cmp x1, #EC_SVC64
     b.eq 1f
     mrs x1, far_el1
@@ -155,8 +521,32 @@ __user_sync_entry:
     bl hermes_syscall
     msr daifset, #2
     str x0, [sp, #0]
+    .if HERMES_FP
+    // Back to the user's. If the registers have the kernel's in them they're nobody's, and the
+    // user's will replace them all when the user next wants them.
+    FP_STATE x0
+    ldr x1, [x0, #FP_THREAD]
+    ldr x2, [x0, #FP_OWNER]
+    cmp x1, x2
+    b.ne 2f
+    str xzr, [x0, #FP_OWNER]
+2:  sub x1, x1, #FP_AREA
+    str x1, [x0, #FP_THREAD]
+    .endif
 
 __trap_return:
+    .if HERMES_FP
+    // Whatever's at thread level can only use FP right away if the registers are its own.
+    FP_STATE x0
+    ldr x1, [x0, #FP_THREAD]
+    ldr x2, [x0, #FP_OWNER]
+    mov x3, xzr
+    cmp x1, x2
+    b.ne 2f
+    mov x3, #CPACR_FP_ON
+2:  msr cpacr_el1, x3
+    isb
+    .endif
     ldr x0, [sp, #SLOT_SP_EL0]
     msr sp_el0, x0
     ldp x0, x1, [sp, #176]
@@ -179,7 +569,11 @@ __trap_return:
     // hermes_switch(from: *mut Context, to: *const Context)
     // Its own section, so images without threads can drop it.
     .section .text.switch, "ax"
+    .if HERMES_FP
+    .equ SWITCH_FRAME, 14 * 8
+    .else
     .equ SWITCH_FRAME, 12 * 8
+    .endif
     .global hermes_switch
 hermes_switch:
     sub sp, sp, #SWITCH_FRAME
@@ -189,10 +583,26 @@ hermes_switch:
     stp x25, x26, [sp, #48]
     stp x27, x28, [sp, #64]
     stp x29, x30, [sp, #80]
+    .if HERMES_FP
+    // Saved now rather than when it's needed, so that nothing's owed to a thread once it's left.
+    FP_STATE x2
+    ldr x3, [x2, #FP_OWNER]
+    cbz x3, 1f
+    FP_ENABLE x4
+    FP_STORE x3, x4
+    str xzr, [x2, #FP_OWNER]
+1:  ldr x3, [x2, #FP_THREAD]
+    str x3, [sp, #96]
+    .endif
     mov x9, sp
     str x9, [x0]
     ldr x9, [x1]
     mov sp, x9
+    .if HERMES_FP
+    ldr x3, [sp, #96]
+    str x3, [x2, #FP_THREAD]
+    FP_DISABLE
+    .endif
     ldp x19, x20, [sp, #0]
     ldp x21, x22, [sp, #16]
     ldp x23, x24, [sp, #32]
@@ -210,15 +620,91 @@ __thread_start:
     bl hermes_thread_main
     .ltorg
 
-    // Identity map: 1 GiB blocks. First gigabyte Device (MMIO), second Normal (RAM).
+    // Identity map. 1 GiB blocks: first gigabyte Device (MMIO), second Normal (RAM). Where RAM is
+    // in the first gigabyte with the devices at the end of it, that one has a table of 2 MiB blocks,
+    // and it's the second that's Device.
     .section .rodata.boot_tables, "a"
     .balign 4096
 __boot_l1_table:
+    .if HERMES_LOW_RAM
+    .quad __boot_l2_table + 3
+    .quad 0x0000000040000000 | (1 << 10) | (0 << 2) | 1
+    .else
     .quad 0x0000000000000000 | (1 << 10) | (0 << 2) | 1
     .quad 0x0000000040000000 | (1 << 10) | (3 << 8) | (1 << 2) | 1
+    .endif
     .fill 510, 8, 0
-    "#
+    .if HERMES_LOW_RAM
+__boot_l2_table:
+    .set boot_block, 0
+    .rept 512
+    .if boot_block < BOOT_DEVICES
+    .quad boot_block | (1 << 10) | (3 << 8) | (1 << 2) | 1
+    .else
+    .quad boot_block | (1 << 10) | (0 << 2) | 1
+    .endif
+    .set boot_block, boot_block + 0x200000
+    .endr
+    .endif
+    "#,
+    fp = const cfg!(target_feature = "neon") as u32,
+    low_ram = const LOW_RAM as u32,
+    boot_devices = const BOOT_DEVICES,
+    gicd = const boot_gic::DIST,
+    gicr = const boot_gic::REDIST,
+    secure_gpio = const SECURE_POWER_GPIO,
 );
+
+/// A thread's FP registers, as they are when not in the CPU.
+#[cfg(target_feature = "neon")]
+#[repr(C, align(16))]
+struct FpArea([u8; FP_AREA]);
+
+#[cfg(target_feature = "neon")]
+const FP_AREA: usize = 528;
+
+/// What the assembly above uses, as `FP_OWNER` and so on.
+#[cfg(target_feature = "neon")]
+#[repr(C)]
+struct FpState {
+    owner: *mut FpArea,
+    thread: *mut FpArea,
+    in_irq: usize,
+    want_switch: usize,
+    traps: usize,
+}
+
+// SAFETY: for the assembly, which only uses them with interrupts masked on one CPU.
+#[cfg(target_feature = "neon")]
+#[unsafe(no_mangle)]
+static mut __fp_state: FpState = FpState {
+    owner: core::ptr::null_mut(),
+    thread: core::ptr::null_mut(),
+    in_irq: 0,
+    want_switch: 0,
+    traps: 0,
+};
+
+#[cfg(target_feature = "neon")]
+#[unsafe(no_mangle)]
+static mut __fp_boot: FpArea = FpArea([0; FP_AREA]);
+
+/// How many times something has had to wait for the FP unit, for tests that it's as lazy as it says.
+#[cfg(target_feature = "neon")]
+pub fn fp_traps() -> usize {
+    // SAFETY: a word, which only exceptions write.
+    unsafe { (&raw const __fp_state.traps).read_volatile() }
+}
+
+/// The level the machine started this image at: 1, 2 or 3. Written at boot, and only read after.
+#[unsafe(no_mangle)]
+static mut __boot_el: u8 = 0;
+
+/// The exception level the machine started at, before the boot code left it for EL1.
+pub fn boot_el() -> u8 {
+    // SAFETY: written once, before any Rust ran.
+    unsafe { (&raw const __boot_el).read_volatile() }
+}
 
 const SEMIHOSTING_SYS_EXIT: u64 = 0x18;
 const ADP_STOPPED_APPLICATION_EXIT: u64 = 0x20026;
@@ -229,20 +715,76 @@ unsafe extern "C" {
     fn hermes_switch(from: *mut Context, to: *const Context);
 }
 
+// With hard float, a switch also keeps where the thread's saved FP state is.
+#[cfg(not(target_feature = "neon"))]
 const SWITCH_REGS: usize = 12;
+#[cfg(target_feature = "neon")]
+const SWITCH_REGS: usize = 14;
+#[cfg(target_feature = "neon")]
+const FP_AREA_SLOT: usize = 12;
 const X19: usize = 0;
 const X30: usize = 11;
 const DAIF_I: u64 = 1 << 7;
 
+#[cfg(not(CONFIG_ARM64_BCM2835_PM))]
 const PSCI_SYSTEM_OFF: u64 = 0x8400_0008;
+#[cfg(not(CONFIG_ARM64_BCM2835_PM))]
 const PSCI_SYSTEM_RESET: u64 = 0x8400_0009;
 
-/// Asks the firmware. On QEMU's `virt` without EL2 or EL3, QEMU itself answers `hvc` as PSCI.
+/// Asks whatever's above for PSCI's service, by the way there is at the level this started at. On
+/// QEMU's `virt`, QEMU itself answers: at the first level it hasn't let this have, which with no
+/// EL2 is `hvc`, and with EL2 is `smc`. At EL3 there's nothing there but what the boot code left,
+/// which only answers `smc` if there's a way to do what's asked. With no way, this returns.
+#[cfg(not(CONFIG_ARM64_BCM2835_PM))]
 fn psci_call(function: u64) {
     // SAFETY: a firmware call. These functions take no arguments, and only return on failure.
     unsafe {
-        asm!("hvc #0", inlateout("x0") function => _, lateout("x1") _, lateout("x2") _, lateout("x3") _);
+        match boot_el() {
+            1 => asm!("hvc #0", inlateout("x0") function => _, lateout("x1") _, lateout("x2") _, lateout("x3") _),
+            2 => asm!("smc #0", inlateout("x0") function => _, lateout("x1") _, lateout("x2") _, lateout("x3") _),
+            _ if SECURE_POWER_GPIO != 0 => {
+                asm!("smc #0", inlateout("x0") function => _, lateout("x1") _, lateout("x2") _, lateout("x3") _)
+            }
+            _ => {}
+        }
     }
+}
+
+/// The BCM2835's power manager, which is how Linux does these on a Raspberry Pi too: its watchdog
+/// resets the chip right away. If the firmware's own partition number says "halt", it stops there.
+#[cfg(CONFIG_ARM64_BCM2835_PM)]
+fn bcm2835_reset(halt: bool) {
+    const PASSWORD: u32 = 0x5a00_0000;
+    const RSTC_FULL_RESET: u32 = 0x20;
+    const RSTC_WRCFG_MASK: u32 = 0x30;
+    const RSTS_PARTITION_HALT: u32 = 0x555;
+    const WATCHDOG_TICKS: u32 = 10;
+    const PM: usize = hermes_dt::labels::pm::REG_ADDR;
+    let (rstc, rsts, wdog) = (PM + 0x1c, PM + 0x20, PM + 0x24);
+    // SAFETY: these registers are on the map of the kernel and of each domain, and this resets.
+    unsafe {
+        if halt {
+            let value = (rsts as *const u32).read_volatile();
+            (rsts as *mut u32).write_volatile(value | PASSWORD | RSTS_PARTITION_HALT);
+        }
+        (wdog as *mut u32).write_volatile(PASSWORD | WATCHDOG_TICKS);
+        let value = (rstc as *const u32).read_volatile() & !RSTC_WRCFG_MASK;
+        (rstc as *mut u32).write_volatile(value | PASSWORD | RSTC_FULL_RESET);
+    }
+    // That's not instant, by the ticks given, or under QEMU, whose main loop acts on it. If this
+    // gets to the end of this, a second by the clock, the hardware isn't what it was said to be.
+    let start = Cpu::cycle_count();
+    while Cpu::cycle_count() - start < frequency_hz() {
+        core::hint::spin_loop();
+    }
+}
+
+#[cfg(CONFIG_ARM64_BCM2835_PM)]
+fn frequency_hz() -> u64 {
+    let hz: u64;
+    // SAFETY: reads a read-only register.
+    unsafe { asm!("mrs {}, cntfrq_el0", out(reg) hz, options(nomem, nostack)) };
+    hz
 }
 
 pub struct Cpu;
@@ -279,18 +821,43 @@ unsafe impl Arch for Cpu {
     }
 
     fn init_context(stack_top: *mut u8, arg: usize) -> Context {
-        let sp = (stack_top as usize & !15) - SWITCH_REGS * size_of::<usize>();
+        let top = stack_top as usize & !15;
+        #[cfg(target_feature = "neon")]
+        let top = top - FP_AREA;
+        let sp = top - SWITCH_REGS * size_of::<usize>();
         let frame = sp as *mut usize;
-        // SAFETY: the caller owns the stack, and the frame fits below its top.
+        // SAFETY: the caller owns the stack, and the frame fits below its top, as with hard float
+        // does the FP area, which starts as all zeros: no rounding mode, no exceptions, no secrets.
         unsafe {
             frame.write_bytes(0, SWITCH_REGS);
             frame.add(X19).write(arg);
             frame.add(X30).write(__thread_start as *const () as usize);
+            #[cfg(target_feature = "neon")]
+            {
+                (top as *mut u8).write_bytes(0, FP_AREA);
+                frame.add(FP_AREA_SLOT).write(top);
+            }
         }
         Context { sp }
     }
 
     unsafe fn enter_user(pc: usize, arg: usize, user_sp: usize, kernel_sp: usize) -> ! {
+        // The kernel's own FP area for this thread is at the top of this stack, from `init_context`.
+        // The user's goes below that. Nothing's in the registers for user mode yet, and it gets
+        // nothing of the kernel's: all it can get is these zeros.
+        #[cfg(target_feature = "neon")]
+        let kernel_sp = {
+            let area = kernel_sp - 2 * FP_AREA;
+            // SAFETY: as for `__fp_state`; interrupts stay masked until the eret below. Nothing that
+            // stays in use is on this part of the stack, or will be once the stack pointer moves.
+            unsafe {
+                asm!("msr daifset, #2", "msr cpacr_el1, xzr", "isb", options(nostack));
+                let state = &raw mut __fp_state;
+                (*state).owner = core::ptr::null_mut();
+                (*state).thread = area as *mut FpArea;
+            }
+            area
+        };
         // SAFETY: eret goes to `pc` at EL0t with interrupts on, per the zero SPSR, and from
         // there on exceptions use SP_EL1, set here. Nothing of the kernel's stays in a register.
         unsafe {
@@ -300,6 +867,15 @@ unsafe impl Arch for Cpu {
                 "msr elr_el1, {pc}",
                 "msr spsr_el1, xzr",
                 "mov sp, {kernel_sp}",
+                // With hard float that's the user's FP area, which has to be zeros.
+                "mov x1, sp",
+                "mov x2, #{fp_pairs}",
+                "2:",
+                "cbz x2, 3f",
+                "stp xzr, xzr, [x1], #16",
+                "sub x2, x2, #1",
+                "b 2b",
+                "3:",
                 "mov x1, xzr", "mov x2, xzr", "mov x3, xzr", "mov x4, xzr", "mov x5, xzr",
                 "mov x6, xzr", "mov x7, xzr", "mov x8, xzr", "mov x9, xzr", "mov x10, xzr",
                 "mov x11, xzr", "mov x12, xzr", "mov x13, xzr", "mov x14, xzr", "mov x15, xzr",
@@ -310,6 +886,7 @@ unsafe impl Arch for Cpu {
                 pc = in(reg) pc,
                 user_sp = in(reg) user_sp,
                 kernel_sp = in(reg) kernel_sp,
+                fp_pairs = const if cfg!(target_feature = "neon") { 33 } else { 0 },
                 in("x0") arg,
                 options(noreturn),
             )
@@ -338,6 +915,18 @@ unsafe impl Arch for Cpu {
     }
 
     fn reschedule() {
+        // Rust code that was then switched away from could have things in FP registers that a
+        // call keeps, and interrupt handlers have nowhere to save those. So the switch waits
+        // until there's no such code on the stack: the end of `__irq_entry`.
+        #[cfg(target_feature = "neon")]
+        // SAFETY: as for `__fp_state`; interrupts are masked per this method's contract.
+        unsafe {
+            let state = &raw mut __fp_state;
+            if (*state).in_irq != 0 {
+                (*state).want_switch = 1;
+                return;
+            }
+        }
         let mut pair = [core::ptr::null_mut(); 2];
         // SAFETY: interrupts are masked per this method's contract, and the kernel
         // returns contexts that outlive the switch.
@@ -384,12 +973,18 @@ unsafe impl Arch for Cpu {
     /// PSCI has a warm reset as an optional extra, and QEMU doesn't implement that, so the two
     /// kinds are the same here.
     fn reset(_kind: ResetKind) -> ! {
+        #[cfg(CONFIG_ARM64_BCM2835_PM)]
+        bcm2835_reset(false);
+        #[cfg(not(CONFIG_ARM64_BCM2835_PM))]
         psci_call(PSCI_SYSTEM_RESET);
         // PSCI doesn't return from this if it's there at all.
         Self::exit(ExitCode::Failure)
     }
 
     fn power_off() -> ! {
+        #[cfg(CONFIG_ARM64_BCM2835_PM)]
+        bcm2835_reset(true);
+        #[cfg(not(CONFIG_ARM64_BCM2835_PM))]
         psci_call(PSCI_SYSTEM_OFF);
         Self::exit(ExitCode::Failure)
     }

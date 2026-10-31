@@ -1,0 +1,5 @@
+description: >-
+  All a board's memory-mapped devices, as one window of the address space, for a machine without
+  anything that adds up to the same thing.
+compatible: "hermes,mmio-window"
+include: base.yaml
