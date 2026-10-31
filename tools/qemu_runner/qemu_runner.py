@@ -25,6 +25,8 @@ SUCCESS_STATUS = {
     "semihosting": 0,
     "isa_debug_exit": 3,  # (1 << 1) | 1
     "process": 0,
+    # A machine turning itself off, rather than asking its emulator to stop.
+    "power_off": 0,
 }
 
 BEGIN_RE = re.compile(r"HERMES-TEST-BEGIN suite=(\S+) cases=(\d+)")
@@ -87,6 +89,25 @@ def write_junit(path, result, problems, output):
     root = ET.Element("testsuites")
     root.append(suite)
     ET.ElementTree(root).write(path, encoding="unicode")
+
+
+def count_resets(log_path):
+    """How many times QEMU's own log says a CPU was reset. It's the witness that a reset the image
+    claims really happened, as nothing in the image can write to it."""
+    try:
+        with open(log_path, errors="replace") as log:
+            return sum(1 for line in log if line.startswith("CPU Reset"))
+    except FileNotFoundError:
+        return 0
+
+
+def check_resets(expected, log_path):
+    """Compares the CPU resets QEMU logged with how many the test expected."""
+    seen = count_resets(log_path)
+    print(f"QEMU's log: {seen} CPU resets")
+    if seen != expected:
+        return [f"QEMU logged {seen} CPU resets, expected {expected}"]
+    return []
 
 
 def run_image(cmd, timeout, env=None):
@@ -249,6 +270,11 @@ def main():
         "--telemetry-expect",
         help="Each line in this file must be among the telemetry the image prints, as decoded.",
     )
+    parser.add_argument(
+        "--expect-cpu-resets",
+        type=int,
+        help="Let the machine reset, and check that QEMU's own log shows this many CPU resets.",
+    )
     parser.add_argument("--disk-arg", action="append", default=[], help="QEMU's arguments for the disk.")
     parser.add_argument("--disk-size")
     parser.add_argument("--disk-mkfs", help="Format the disk with mkfs.fat first, with this FAT size.")
@@ -262,7 +288,13 @@ def main():
         disk, disk_args = prepare_disk(args)
         args.qemu_arg += disk_args
 
+    reset_log = None
     if args.qemu:
+        if args.expect_cpu_resets is None:
+            reset_args = ["-no-reboot"]
+        else:
+            reset_log = os.path.join(os.environ.get("TEST_TMPDIR", tempfile.gettempdir()), "resets.log")
+            reset_args = ["-d", "cpu_reset", "-D", reset_log]
         cmd = [
             args.qemu,
             "-nographic",
@@ -270,7 +302,7 @@ def main():
             "none",
             "-serial",
             "stdio",
-            "-no-reboot",
+            *reset_args,
             *args.qemu_arg,
             "-kernel",
             args.image,
@@ -284,6 +316,9 @@ def main():
     result = parse(output)
     problems = verdict(result, status, SUCCESS_STATUS[args.exit_kind], timed_out)
     log_problems = check_logs(args, output)
+
+    if not problems and reset_log:
+        problems = check_resets(args.expect_cpu_resets, reset_log)
 
     if not problems and not log_problems and args.sim_seeds:
         problems = sweep_seeds(cmd, args)

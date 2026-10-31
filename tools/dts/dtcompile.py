@@ -42,6 +42,8 @@ def _value(value):
     """Reduces an edtlib property value to JSON, with phandles as node paths."""
     if isinstance(value, edtlib.Node):
         return {"phandle": value.path}
+    if isinstance(value, edtlib.ControllerAndData):
+        return {"phandle": value.controller.path, "cells": dict(value.data)}
     if isinstance(value, list):
         return [_value(v) for v in value]
     if isinstance(value, (bool, int, str)) or value is None:

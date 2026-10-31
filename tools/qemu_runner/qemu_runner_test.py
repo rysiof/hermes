@@ -107,5 +107,29 @@ def _empty_elf():
     return bytes(header) + names + null + table
 
 
+class ResetWitnessTest(unittest.TestCase):
+    def log(self, text):
+        path = os.path.join(os.environ.get("TEST_TMPDIR", "/tmp"), "resets.log")
+        with open(path, "w") as f:
+            f.write(text)
+        return path
+
+    def test_only_reset_lines_count(self):
+        path = self.log("CPU Reset (CPU 0)\nRAX=0\nCPU Reset (CPU 0)\nnot a CPU Reset\n")
+        self.assertEqual(runner.count_resets(path), 2)
+
+    def test_the_expected_number_passes(self):
+        path = self.log("CPU Reset (CPU 0)\n" * 3)
+        self.assertEqual(runner.check_resets(3, path), [])
+
+    def test_too_few_fails(self):
+        path = self.log("CPU Reset (CPU 0)\n")
+        self.assertEqual(runner.check_resets(3, path), ["QEMU logged 1 CPU resets, expected 3"])
+
+    def test_no_log_at_all_fails(self):
+        self.assertEqual(runner.count_resets("/nonexistent/log"), 0)
+        self.assertTrue(runner.check_resets(3, "/nonexistent/log"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -109,6 +109,7 @@ def render_linker(kconf):
     return (
         f"__stack_size = {kconf.syms['BOOT_STACK_SIZE'].str_value};\n"
         f"__irq_stack_size = {kconf.syms['ISR_STACK_SIZE'].str_value};\n"
+        f"__retained_size = {kconf.syms['RETAINED_RAM_SIZE'].str_value};\n"
     )
 
 

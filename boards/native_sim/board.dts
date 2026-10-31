@@ -1,4 +1,5 @@
 /dts-v1/;
+#include <power_states.dtsi>
 
 / {
     #address-cells = <1>;

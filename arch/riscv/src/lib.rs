@@ -2,7 +2,7 @@
 #![no_std]
 
 use core::arch::{asm, global_asm};
-use hermes_arch_api::{Arch, Context, ExitCode, hermes_pick_switch, hermes_thread_main};
+use hermes_arch_api::{Arch, Context, ExitCode, ResetKind, hermes_pick_switch, hermes_thread_main};
 
 #[cfg(target_pointer_width = "64")]
 macro_rules! xlen_asm {
@@ -274,6 +274,8 @@ unsafe extern "C" {
 const MSTATUS_MIE: usize = 1 << 3;
 
 const SIFIVE_TEST: *mut u32 = 0x10_0000 as *mut u32;
+const SIFIVE_TEST_PASS: u32 = 0x5555;
+const SIFIVE_TEST_RESET: u32 = 0x7777;
 
 const SWITCH_REGS: usize = 13;
 const XLEN: usize = size_of::<usize>();
@@ -389,7 +391,7 @@ unsafe impl Arch for Cpu {
 
     fn exit(code: ExitCode) -> ! {
         let value = match code {
-            ExitCode::Success => 0x5555,
+            ExitCode::Success => SIFIVE_TEST_PASS,
             ExitCode::Failure => 0x3333 | (1 << 16),
         };
         // SAFETY: writing the finisher ends the machine.
@@ -398,6 +400,22 @@ unsafe impl Arch for Cpu {
             // SAFETY: wfi has no memory effects.
             unsafe { asm!("wfi") };
         }
+    }
+
+    /// The test device has one reset, so the two kinds are the same here.
+    fn reset(_kind: ResetKind) -> ! {
+        // SAFETY: writing this value resets the machine.
+        unsafe { SIFIVE_TEST.write_volatile(SIFIVE_TEST_RESET) };
+        loop {
+            // SAFETY: wfi has no memory effects.
+            unsafe { asm!("wfi") };
+        }
+    }
+
+    /// The test device's "pass" stops the machine, and with QEMU, QEMU. It's the same register
+    /// `exit` uses, because it's the only off switch this machine has.
+    fn power_off() -> ! {
+        Self::exit(ExitCode::Success)
     }
 
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {

@@ -1,0 +1,12 @@
+/* What the devicetree says has to be what the idle thread does. */
+&standby {
+    min-residency-us = <1000000>;
+};
+
+&suspend_to_ram {
+    status = "disabled";
+};
+
+&suspend_to_idle {
+    exit-latency-us = <90000>;
+};

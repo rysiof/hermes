@@ -1,0 +1,20 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
+
+hermes_test(
+    name = "device",
+    srcs = ["main.rs"],
+    boards = ALL_BOARDS,
+    overlay = "app.overlay",
+    deps = ["//drivers"],
+)
+
+# The same promises, with no threads to fulfil them.
+hermes_test(
+    name = "device_single",
+    srcs = ["main.rs"],
+    boards = ALL_BOARDS,
+    conf = "single.conf",
+    overlay = "app.overlay",
+    deps = ["//drivers"],
+)

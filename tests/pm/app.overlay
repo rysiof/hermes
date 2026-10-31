@@ -1,0 +1,54 @@
+/* A tree with a domain inside a domain:
+ *
+ *   pd_top ─┬─ leaf_a
+ *           ├─ leaf_plain   (its driver has no power callback)
+ *           └─ pd_inner ─┬─ leaf_b
+ *                        └─ leaf_c
+ *   solo                    (nothing above it)
+ */
+/ {
+    pd_top: pd-top {
+        compatible = "hermes,sim-power-domain";
+        #power-domain-cells = <0>;
+    };
+
+    pd_inner: pd-inner {
+        compatible = "hermes,sim-power-domain";
+        #power-domain-cells = <0>;
+        power-domains = <&pd_top>;
+    };
+
+    leaf_a: leaf-a {
+        compatible = "hermes,test-device";
+        value = <1>;
+        power-domains = <&pd_top>;
+    };
+
+    leaf_plain: leaf-plain {
+        compatible = "hermes,test-device";
+        value = <2>;
+        power-domains = <&pd_top>;
+    };
+
+    leaf_b: leaf-b {
+        compatible = "hermes,test-device";
+        value = <3>;
+        power-domains = <&pd_inner>;
+    };
+
+    leaf_c: leaf-c {
+        compatible = "hermes,test-device";
+        value = <4>;
+        power-domains = <&pd_inner>;
+    };
+
+    never_ready: never-ready {
+        compatible = "hermes,test-device";
+        value = <6>;
+    };
+
+    solo: solo {
+        compatible = "hermes,test-device";
+        value = <5>;
+    };
+};

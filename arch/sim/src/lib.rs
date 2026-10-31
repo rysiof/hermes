@@ -12,8 +12,10 @@
 #![no_std]
 
 use core::arch::{asm, global_asm};
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use hermes_arch_api::{Arch, Context, ExitCode, hermes_irq, hermes_irq_exit, hermes_pick_switch, hermes_thread_main};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering::Relaxed};
+use hermes_arch_api::{
+    Arch, Context, ExitCode, ResetKind, hermes_irq, hermes_irq_exit, hermes_pick_switch, hermes_thread_main,
+};
 
 global_asm!(
     r#"
@@ -58,6 +60,10 @@ unsafe extern "C" {
     fn _exit(status: i32) -> !;
     fn getenv(name: *const core::ffi::c_char) -> *const core::ffi::c_char;
     fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut u8;
+    fn memfd_create(name: *const core::ffi::c_char, flags: u32) -> i32;
+    fn ftruncate(fd: i32, length: i64) -> i32;
+    fn setenv(name: *const core::ffi::c_char, value: *const core::ffi::c_char, overwrite: i32) -> i32;
+    fn execv(path: *const core::ffi::c_char, argv: *const *const core::ffi::c_char) -> i32;
 }
 
 const HEAP_SIZE: usize = 64 * 1024 * 1024;
@@ -82,9 +88,72 @@ pub fn heap_region() -> (*mut u8, usize) {
     (memory, HEAP_SIZE)
 }
 
+const PROT_READ_WRITE: i32 = 1 | 2;
+const MAP_SHARED: i32 = 0x01;
+
+/// Names the file descriptor holding retained RAM, for the process that replaces this one.
+const RETAINED_FD_VARIABLE: &core::ffi::CStr = c"HERMES_SIM_RETAINED_FD";
+
+static RETAINED: AtomicPtr<u8> = AtomicPtr::new(core::ptr::null_mut());
+static ARGV: AtomicPtr<*const core::ffi::c_char> = AtomicPtr::new(core::ptr::null_mut());
+
+/// Retained RAM, on a machine whose reset is replacing the process, which loses all of its memory
+/// the way a real machine's reset would lose its registers. The block is a file only in memory,
+/// inherited across that, and shared so that it's up to date whenever the reset happens. A new
+/// process that wasn't reset has no such file, and so gets zeroes, as a cold boot does.
+pub fn retained_region(size: usize) -> *mut u8 {
+    let existing = RETAINED.load(Relaxed);
+    if !existing.is_null() {
+        return existing;
+    }
+    // SAFETY: the name is NUL-terminated, and a result is a NUL-terminated string.
+    let inherited = unsafe { getenv(RETAINED_FD_VARIABLE.as_ptr()) };
+    let fd = if inherited.is_null() {
+        create_retained_file(size)
+    } else {
+        // SAFETY: as above.
+        let text = unsafe { core::ffi::CStr::from_ptr(inherited) };
+        text.to_str()
+            .ok()
+            .and_then(|t| t.parse().ok())
+            .expect("sim: bad retained fd")
+    };
+    // SAFETY: asks for fresh mapping of a file at least this long.
+    let memory = unsafe { mmap(core::ptr::null_mut(), size, PROT_READ_WRITE, MAP_SHARED, fd, 0) };
+    assert!(memory as isize != -1, "sim: can't map retained RAM");
+    RETAINED.store(memory, Relaxed);
+    memory
+}
+
+fn create_retained_file(size: usize) -> i32 {
+    // SAFETY: the name is NUL-terminated. No MFD_CLOEXEC, as surviving exec is the point.
+    let fd = unsafe { memfd_create(c"hermes-retained".as_ptr(), 0) };
+    assert!(fd >= 0, "sim: can't make retained RAM");
+    // SAFETY: an ordinary call on the file just made.
+    let status = unsafe { ftruncate(fd, size as i64) };
+    assert!(status == 0, "sim: can't size retained RAM");
+    // Enough for an i32's digits and the NUL.
+    let mut text = [0u8; 12];
+    let mut at = text.len() - 1;
+    let mut rest = fd;
+    loop {
+        at -= 1;
+        text[at] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    // SAFETY: both strings are NUL-terminated, and nothing else is running to read the environment.
+    let status = unsafe { setenv(RETAINED_FD_VARIABLE.as_ptr(), text[at..].as_ptr().cast(), 1) };
+    assert!(status == 0, "sim: can't set the environment");
+    fd
+}
+
 /// The host's entry point.
 #[unsafe(no_mangle)]
-extern "C" fn main() -> i32 {
+extern "C" fn main(_argc: i32, argv: *mut *const core::ffi::c_char) -> i32 {
+    ARGV.store(argv, Relaxed);
     // SAFETY: called once, as a port's reset path does, and never returns.
     unsafe { hermes_boot() }
 }
@@ -364,6 +433,20 @@ unsafe impl Arch for Cpu {
         };
         // SAFETY: ends the process.
         unsafe { _exit(status) }
+    }
+
+    /// Replaces the process with a fresh copy of itself, so all its memory starts over, with the
+    /// same process ID, the same output and only retained RAM carried across. Both kinds are the
+    /// same here: what makes a cold reboot cold is the kernel wiping that RAM.
+    fn reset(_kind: ResetKind) -> ! {
+        // SAFETY: the path is NUL-terminated, and `argv` is what the host started this with.
+        unsafe { execv(c"/proc/self/exe".as_ptr(), ARGV.load(Relaxed)) };
+        panic!("sim: can't replace the process");
+    }
+
+    /// A process just ends.
+    fn power_off() -> ! {
+        Self::exit(ExitCode::Success)
     }
 
     fn probe_regs_survive_preemption(_seed: usize, _iterations: usize) -> bool {

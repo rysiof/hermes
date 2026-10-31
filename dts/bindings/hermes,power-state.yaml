@@ -1,0 +1,16 @@
+description: One system power state, as a child of /power-states
+compatible: "hermes,power-state"
+include: base.yaml
+properties:
+  power-state-name:
+    type: string
+    required: true
+    enum: ["runtime-idle", "suspend-to-idle", "standby", "suspend-to-ram", "soft-off"]
+  min-residency-us:
+    type: int
+    required: true
+    description: How long the state has to last for entering it to be worthwhile.
+  exit-latency-us:
+    type: int
+    required: true
+    description: How long coming back from the state takes.

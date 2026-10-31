@@ -1,0 +1,79 @@
+/* Which depends on which is what decides the ordinals, whatever order they appear in here. */
+/ {
+    dev_c: dev-c {
+        compatible = "hermes,test-device";
+        value = <3>;
+        peer = <&dev_b>;
+    };
+
+    dev_a: dev-a {
+        compatible = "hermes,test-device";
+        value = <1>;
+    };
+
+    dev_b: dev-b {
+        compatible = "hermes,test-device";
+        value = <2>;
+        peer = <&dev_a>;
+    };
+
+    dev_early: dev-early {
+        compatible = "hermes,test-device";
+        value = <4>;
+        peer = <&dev_c>;
+    };
+
+    dev_pre1: dev-pre1 {
+        compatible = "hermes,test-device";
+        value = <5>;
+    };
+
+    dev_pre2: dev-pre2 {
+        compatible = "hermes,test-device";
+        value = <6>;
+    };
+
+    dev_post: dev-post {
+        compatible = "hermes,test-device";
+        value = <7>;
+    };
+
+    dev_app: dev-app {
+        compatible = "hermes,test-device";
+        value = <8>;
+    };
+
+    dev_failing_early: dev-failing-early {
+        compatible = "hermes,test-device";
+        value = <9>;
+        peer = <&dev_early>;
+    };
+
+    dev_failing: dev-failing {
+        compatible = "hermes,test-device";
+        value = <10>;
+        peer = <&dev_app>;
+    };
+
+    dev_after_failing: dev-after-failing {
+        compatible = "hermes,test-device";
+        value = <11>;
+        peer = <&dev_failing>;
+    };
+
+    dev_bare: dev-bare {
+        compatible = "hermes,test-device";
+        value = <12>;
+    };
+
+    dev_domain: dev-domain {
+        compatible = "hermes,sim-power-domain";
+        #power-domain-cells = <0>;
+    };
+
+    dev_disabled: dev-disabled {
+        compatible = "hermes,test-device";
+        value = <13>;
+        status = "disabled";
+    };
+};

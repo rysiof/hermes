@@ -1,5 +1,6 @@
 /* The QEMU RISC-V virt machine, shared by the RV32 and RV64 boards. */
 #include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
 
 / {
     #address-cells = <1>;

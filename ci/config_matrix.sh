@@ -23,6 +23,13 @@ check USERSPACE=n //tests/smoke/... //tests/kernel/threads/... //tests/kernel/he
 check MULTITHREADING=n //tests/smoke/... //tests/kernel/single/... //tests/kernel/sync_single/...
 check ASSERT=n //tests/kernel/sync_primitives:sync_primitives //tests/user_sync/... //tests/kernel/sync_single/...
 check STORAGE=n //tests/smoke/... //tests/kernel/threads/...
+check PM=n //tests/smoke/... //tests/kernel/threads/... //tests/device:device //tests/pm:reboot
+check PM=n,MULTITHREADING=n //tests/device:device //tests/kernel/single/... //tests/pm:reboot
+check WORKQUEUE=n,LOADER=n //tests/device:device //tests/pm:device //tests/pm:system
+check MULTITHREADING=n,WORKQUEUE=n //tests/device:device_single //tests/pm:device_single //tests/pm:system_single
+check HEAP=n //tests/device:device //tests/pm:device //tests/pm:reboot
+check USERSPACE=n //tests/device:device //tests/pm:device //tests/pm:domain //tests/pm:system
+check SCHED_FIFO=y //tests/pm:device //tests/pm:system
 check SCHED_EDF=y //tests/user/... //tests/loader/... //tests/kernel/irq_shared/... //tests/kernel/sync_primitives:sync_primitives //tests/user_sync/...
 
 # Logging and telemetry are off by default, so these are what's turned on. Everything must carry on

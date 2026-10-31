@@ -1,5 +1,6 @@
 /dts-v1/;
 #include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
 
 / {
     #address-cells = <1>;

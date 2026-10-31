@@ -4,7 +4,7 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
 load(":module.bzl", "MODULE_RUSTC_FLAGS")
-load(":registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS", "BOARDS", "DISK_ARGS", "PFLASH_SIZE")
+load(":registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS", "BOARDS", "CPU_RESETS_AT_START", "CPU_RESETS_PER_RESET", "DISK_ARGS", "PFLASH_SIZE")
 load(":rust.bzl", "hermes_rust_binary")
 
 def _board_transition_impl(_settings, attr):
@@ -89,7 +89,7 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" \\
 """.format(
             runner = runner.files_to_run.executable.short_path,
             emulator = '--qemu "{}/{}"'.format(ctx.attr._qemu_dir[BuildSettingInfo].value, board["qemu"]) if "qemu" in board else "",
-            exit = board["exit"],
+            exit = "power_off" if ctx.attr.power_off else board["exit"],
             image = image.short_path,
             timeout = ctx.attr.timeout_secs,
             qemu_args = qemu_args,
@@ -102,6 +102,7 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" \\
                     ("sim-seeds", str(ctx.attr.sim_seeds) if ctx.attr.sim_seeds else ""),
                     ("log-expect", ctx.file.log_expect.short_path if ctx.file.log_expect else ""),
                     ("telemetry-expect", ctx.file.telemetry_expect.short_path if ctx.file.telemetry_expect else ""),
+                    ("expect-cpu-resets", str(CPU_RESETS_AT_START + ctx.attr.expect_resets * board.get("cpu_resets_per_reset", CPU_RESETS_PER_RESET)) if ctx.attr.expect_resets else ""),
                 )
                 if value
             ]),
@@ -125,6 +126,8 @@ _hermes_qemu_test = rule(
         "log_expect": attr.label(allow_single_file = True),
         "telemetry_expect": attr.label(allow_single_file = True),
         "sim_seeds": attr.int(),
+        "expect_resets": attr.int(),
+        "power_off": attr.bool(),
         "disk": attr.string(),
         "disk_size": attr.string(),
         "disk_mkfs": attr.string(),
@@ -237,7 +240,7 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
@@ -252,6 +255,14 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
     `log_expect` is a file holding exactly what the image logs, with no times or threads, once
     `tools/log_decode` has decoded its console. `telemetry_expect` holds lines that the telemetry
     the image prints has to include, for the same tool to decode.
+
+    `expect_resets` lets the machine reset rather than ending the run, which QEMU's `-no-reboot`
+    otherwise does, and checks by QEMU's own log that the machine really reset that many times. On
+    the simulator a reset is the process replacing itself, which nothing outside can see. A test
+    using this reports its cases by hand, across boots, with `hermes::test::{begin, case, finish}`.
+
+    `power_off` expects the run to end by the machine turning itself off, rather than by the board's
+    usual way of ending a test.
     """
     _binary(name + "_bin", srcs, deps, modules)
     labels = _config_inputs(name, conf, overlay)
@@ -270,6 +281,8 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             log_expect = log_expect,
             telemetry_expect = telemetry_expect,
             sim_seeds = sim_seeds if "qemu" not in BOARDS[board] else 0,
+            expect_resets = expect_resets if "qemu" in BOARDS[board] else 0,
+            power_off = power_off,
             disk = disk,
             disk_size = disk_size,
             disk_mkfs = disk_mkfs,

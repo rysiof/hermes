@@ -55,6 +55,7 @@ fn on_timer_irq() {
 /// Without threads, wait for an interrupt until `tick`.
 #[cfg(not(CONFIG_MULTITHREADING))]
 pub fn sleep_until(tick: u64) {
+    #[cfg(not(CONFIG_PM))]
     use crate::{Arch, Cpu};
     loop {
         let _guard = KernelGuard::lock();
@@ -62,6 +63,9 @@ pub fn sleep_until(tick: u64) {
             return;
         }
         SysTimer::set_alarm(tick);
+        #[cfg(CONFIG_PM)]
+        crate::pm::system::idle(Some(tick));
+        #[cfg(not(CONFIG_PM))]
         Cpu::idle_wait();
     }
 }

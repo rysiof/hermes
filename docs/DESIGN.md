@@ -1048,6 +1048,155 @@ the test harness (`hermes_test(log_expect = ..., telemetry_expect = ...)`) handl
 **Snapshots.** With `CONFIG_TELEMETRY_SNAPSHOT_PERIOD_MS` or `telemetry::set_snapshot_period`, a delayable
 work item logs every statistic at the info level, module `telemetry`. It uses a slot of
 `CONFIG_MAX_DELAYABLE_WORK` and the system work queue. `samples/telemetry` shows all of this.
+### 7.12 Devices and power
+
+**The device model** is always on. A device is a static with a linker section record, as in Zephyr's
+`DEVICE_DT_DEFINE`:
+
+```rust
+fn init(_device: &'static Device) -> Result<(), i32> { WIDGET.start() }
+fn power(_device: &'static Device, action: PmAction) -> Result<(), i32> { WIDGET.set_power(action) }
+
+static WIDGET: Widget = Widget::new();
+
+hermes::device_define!(
+    pub DEVICE,
+    node = hermes_dt::labels::widget0,   // its node gives the ordinal, labels and power domain
+    level = PostKernel,                  // Early, PreKernel1, PreKernel2, PostKernel or Application
+    init = init,                         // optional; without it, ready as soon as the level runs
+    pm = power,                          // optional; without it, it can't be suspended on its own
+    api = &WIDGET,                       // optional; anything, found again by its type
+);
+
+hermes::sys_init!(start_something, PreKernel2, 0);     // for what isn't a device
+
+let widget = hermes::device::get("widget0").unwrap();  // by label or path
+assert!(widget.is_ready());                            // or status(): NotReady, Ready, Failed(code)
+widget.api::<Widget>().unwrap().do_something();
+```
+
+A driver can't use the kernel, as it sits below it, so the records are in `kcore` and a driver writes
+`hermes_kcore::device_define!`, usually once per node, inside `pub mod $node { ... }` in the callback
+of a `hermes_dt::dt_foreach_okay_*!`, which keeps the names apart. `drivers/src/power_domain/sim.rs`
+is an example. Link-time order can't be chosen from Rust, so boot works out the order of records once,
+with no memory, then runs each level by walking them. `sys_init!`'s number is on the same scale as
+ordinals. A failed `init` marks its device, prints a line and carries on.
+
+| Level | Runs | What's there |
+|---|---|---|
+| `Early` | After the console and memory protection | No heap, interrupts or timer |
+| `PreKernel1` | After the heap and interrupt controller | `irq::connect`; interrupts masked |
+| `PreKernel2` | After the timer starts | As above, though the time may not move yet, as SysTick and the LAPIC count by interrupt |
+| `PostKernel` | On the main thread, before `main` | Interrupts and threads; can block |
+| `Application` | After that | The same |
+
+The console, interrupt controller, timer and memory protection are still started directly by
+`hermes_boot`, as they're what reports anything going wrong, and what the levels need. The console is
+also registered, so that `device::get` finds it, as a `&'static (dyn Uart + Sync)`.
+
+**Device power** works as in Zephyr's `pm_device`. A driver's callback gets `Suspend`, `Resume`,
+`TurnOn` or `TurnOff`, and while it runs the device shows `Suspending` or `Resuming`. All the rules are in
+`kcore::pm::tree`, over a `Tree` trait, and were tested against a naive model with a checker inside the
+driver callback:
+
+```rust
+pm::device::suspend(dev)?;                 // Busy if held, or if something below it is awake
+pm::device::resume(dev)?;                  // DomainNotActive if the domain above it isn't active
+pm::device::state(dev);                    // Active, Suspending, Suspended, Resuming or Off
+pm::device::runtime_get(dev)?;             // first hold: resumes it, and every domain above it
+pm::device::runtime_put(dev)?;             // last hold: suspends it, and lets go of the domain
+pm::device::runtime_put_async(dev, 50)?;   // the same in 50 ms, unless a get comes first
+```
+
+These block, so can't be called from an interrupt, which is refused. Only one runs at a time. An
+asynchronous put keeps its hold until its time comes, through one delayed work item that looks at every
+device. Without threads, that's whenever `workq::run_pending` gets called.
+
+**Power domains** are devices with `power-domains` pointing at them. `tools/dts` generates each node's
+`POWER_DOMAIN` and a table of all of them in `hermes_dt::power`, and refuses a cycle, or an enabled device
+under a disabled domain.
+
+```rust
+pm::domain::turn_off(dev)?;   // Busy if anything below it has a usage count, with nothing changed
+pm::domain::turn_on(dev)?;    // whatever was on comes back as it was; the domains above come on too
+```
+
+Turning off goes deepest first, each device suspended and told. If a driver refuses, whatever had gone
+comes back. A device turned off in its own right stays off when its domain comes back. A `runtime_get`
+under an off domain turns it on. `hermes,sim-power-domain` is a domain with nothing behind it but a flag,
+so that all this can be tested on every board.
+
+**System states** follow Zephyr's `pm_state`, from the devicetree's `power-states`
+(`dts/common/power_states.dtsi`, on all boards). When nothing is runnable the idle thread asks the policy,
+which takes the deepest state that isn't locked and for which there's time: at least `min-residency-us`
+plus `exit-latency-us` until the next timeout. Without threads, `time::sleep` does the same.
+
+```rust
+pm::policy::state_lock(SystemState::Standby);   // and state_unlock: they count
+pm::policy::set_policy(Some(my_policy));        // locks still beat it
+pm::system::on_change(notifier)?;               // told on entry and exit
+pm::system::state();                            // threads only ever see Active
+pm::system::soft_off()?;                        // the default policy never chooses this
+```
+
+In order: notifiers are told, devices are suspended last started first, the CPU waits, devices are resumed
+first started first, and notifiers are told. All of that is with interrupts masked, in the idle thread or in
+the first interrupt handler to arrive, so a callback must not block when `system::state()` isn't `Active`.
+A device held, or a domain with something awake below it, stays awake. A refusal stops the suspending there,
+and the CPU rests anyway, with what did go coming back on waking. A thread part way through a power operation means devices are left alone.
+
+**What each state really does.** There's no power to save under QEMU, and none of these machines models
+any of what makes these states differ on hardware.
+
+| State | `qemu_riscv32/64` | `qemu_arm64` | `qemu_cortex_m3` | `qemu_x86_64` | `native_sim` |
+|---|---|---|---|---|---|
+| `Active` | `wfi` | `wfi` | `wfi` | `sti; hlt` | Jumps to the next event |
+| `RuntimeIdle` | As `Active`, with notifiers | The same | The same | The same | The same |
+| `SuspendToIdle` | Devices suspended, then `wfi` | The same | The same | The same, `hlt` | The same, with the jump |
+| `Standby` | **The same as `SuspendToIdle`** | The same | The same, no `SLEEPDEEP` | The same | The same |
+| `SuspendToRam` | **The same as `SuspendToIdle`** | The same | The same | The same, no ACPI S3 | The same |
+| `SoftOff` | Real: `sifive_test` 0x5555 | Real: PSCI `SYSTEM_OFF` | Semihosting exit: the emulator's, with no equivalent on hardware | Real: ACPI S5, through PM1a_CNT at the LPC bridge's `PMBASE` | The process ends |
+
+Nothing here loses CPU state or RAM, so nothing saves or restores any. Only the policy's numbers and what
+notifiers do with the news differ between the middle three. Those numbers are placeholders. A board
+with real states has to fill in a port hook that doesn't exist yet.
+
+**Resets.**
+
+| | `qemu_riscv32/64` | `qemu_arm64` | `qemu_cortex_m3` | `qemu_x86_64` | `native_sim` |
+|---|---|---|---|---|---|
+| `Warm` | `sifive_test` 0x7777 | PSCI `SYSTEM_RESET` | `SYSRESETREQ` in AIRCR | Port 0xCF9, value 6 | Replaces its process |
+| `Cold` | The same | The same | The same | Port 0xCF9, value 0xE | The same |
+| QEMU restarts | The ELF's sections, then the reset vector | The same | The same | SeaBIOS, then the PVH loader | |
+
+No machine here has a warm reset distinct from a cold one, or a reset cause register. So a cold reboot wipes
+retained RAM first, and `boot::reason()` comes from retained RAM alone:
+
+| `boot::reason()` | `boot::kind()` | When |
+|---|---|---|
+| `PowerOn` | `Cold` | Nothing recognisable was there |
+| `Damaged` | `Cold` | It was recognisable, and failed its checksum |
+| `SoftwareWarm` | `Warm` | `sys_reboot(Warm)` |
+| `SoftwareCold` | `Cold` | `sys_reboot(Cold)`, and RAM survived it, which on hardware it might not |
+| `Unexplained` | `Warm` | Intact, and nobody asked: a watchdog, a debugger, a button |
+
+`boot::warm_boots()` counts since the last cold boot. `boot::retained_mem` is what's left of
+`CONFIG_RETAINED_RAM_SIZE` for the application, all under a CRC-32 and zeroed on a cold boot.
+
+**Why retained RAM isn't a `.noinit` section.** It's a range at the top of RAM, with the heap ending below it.
+No section or segment in the ELF file covers it, so its address doesn't move as the image changes, and nothing
+that restores what the file describes can touch it. Whether QEMU's reset really leaves RAM alone was tested
+rather than assumed: it does, on all five machines, even with SeaBIOS running again on q35. A NOLOAD section
+also survives on QEMU 10.1, but that relies on the linker having put it in a segment with nothing from the
+file in it.
+
+**Testing a reset.** `hermes_test(expect_resets = N)` leaves out `-no-reboot`, adds `-d cpu_reset` and has the
+runner count QEMU's log, which the image can't fake. The test reports across boots with
+`hermes::test::{begin, resume, case, finish}`. `tests/pm/reboot` goes through its four resets by what retained RAM
+says, so a retention bug goes round for ever or reaches the wrong stage. It also checks `.data` and `.bss` came back as
+new. On `native_sim`, a reset is the process replacing itself, with retained RAM in a shared `memfd` inherited by
+number, so that the simulator's memory really is lost and a fresh process really is cold. Only the test's own stages
+witness that. `hermes_test(power_off = True)` expects the machine to turn itself off, reported only on the way there.
 
 ## 8. Physical boards
 
