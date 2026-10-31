@@ -1,0 +1,10 @@
+load("//build:defs.bzl", "hermes_test")
+
+# Floating point registers are a thread's own, on hardware that has them and an ABI that uses them.
+hermes_test(
+    name = "fpu",
+    srcs = ["main.rs"],
+    boards = ["qemu_cortex_m4f"],
+    conf = "prj.conf",
+    timeout_secs = 60,
+)

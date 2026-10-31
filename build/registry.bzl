@@ -103,6 +103,9 @@ _ARM32_AR_BOARDS = {}
 _ARM64_BOARDS = {}
 _RISCV_BOARDS = {}
 
+# Cortex-M beyond the M3, for what's specific to that family's machines.
+ARM32_M_BOARDS = sorted(_ARM32_M_BOARDS.keys())
+
 PORT_BOARDS = sorted(
     _ARM32_M_BOARDS.keys() + _ARM32_AR_BOARDS.keys() + _ARM64_BOARDS.keys() + _RISCV_BOARDS.keys(),
 )
