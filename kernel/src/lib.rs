@@ -1,7 +1,9 @@
 //! The Hermes kernel.
 #![no_std]
 
+pub mod boot;
 pub mod console;
+pub mod device;
 #[cfg(CONFIG_USERSPACE)]
 pub mod domain;
 #[cfg(CONFIG_FILE_SYSTEM)]
@@ -14,6 +16,8 @@ pub mod loader;
 pub mod lock;
 #[cfg(CONFIG_HEAP)]
 pub mod mem;
+#[cfg(CONFIG_PM)]
+pub mod pm;
 #[cfg(CONFIG_STORAGE)]
 pub mod storage;
 pub mod sync;
@@ -27,8 +31,8 @@ pub mod time;
 pub mod workq;
 
 pub use hermes_arch::Cpu;
-pub use hermes_arch_api::{Arch, ExitCode};
-pub use hermes_kcore::{Instant, Priority, ThreadId};
+pub use hermes_arch_api::{Arch, ExitCode, ResetKind};
+pub use hermes_kcore::{Instant, Priority, ThreadId, device_define, sys_init};
 #[cfg(CONFIG_USERSPACE)]
 pub use hermes_user as user;
 
@@ -41,15 +45,20 @@ unsafe extern "Rust" {
 #[unsafe(no_mangle)]
 pub extern "C" fn hermes_boot() -> ! {
     use hermes_drivers::serial::{CONSOLE, Uart};
+    use hermes_kcore::device::InitLevel;
     Cpu::init();
     CONSOLE.init();
+    boot::init();
+    device::link();
     {
         use hermes_drivers::memprot::{MemProtect, Protection};
         Protection::init();
     }
+    device::run_level(InitLevel::Early);
     #[cfg(CONFIG_HEAP)]
     mem::init();
     irq::init();
+    device::run_level(InitLevel::PreKernel1);
     start()
 }
 
@@ -60,10 +69,15 @@ fn start() -> ! {
 
 #[cfg(not(CONFIG_MULTITHREADING))]
 fn start() -> ! {
+    use hermes_kcore::device::InitLevel;
     time::init();
+    device::run_level(InitLevel::PreKernel2);
     #[cfg(CONFIG_WORKQUEUE)]
     workq::init();
     Cpu::irq_enable();
+    device::run_level(InitLevel::PostKernel);
+    device::run_level(InitLevel::Application);
+    device::boot_finished();
     hermes_app_main();
     Cpu::exit(ExitCode::Success)
 }

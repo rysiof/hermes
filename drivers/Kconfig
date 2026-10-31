@@ -100,6 +100,11 @@ config STORAGE_CFI_FLASH
 	default y
 	depends on DT_HAS_CFI_FLASH_ENABLED
 
+config POWER_DOMAIN_SIM
+	bool "Simulated power domain, in software only"
+	default y
+	depends on DT_HAS_HERMES_SIM_POWER_DOMAIN_ENABLED
+
 config MMU_TABLE_POOL
 	int "Page tables available, each one page"
 	default 128

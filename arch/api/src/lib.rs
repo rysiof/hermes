@@ -21,6 +21,15 @@ pub enum ExitCode {
     Failure,
 }
 
+/// What sort of reset to ask the machine for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ResetKind {
+    /// Restarts the CPU and devices, and RAM stays as it is.
+    Warm,
+    /// As close to a power cycle as the board can do. RAM may or may not survive.
+    Cold,
+}
+
 /// Saved state of a thread that isn't running. Everything else is on its stack.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -159,6 +168,14 @@ pub unsafe trait Arch {
 
     /// Ends the image. Never returns.
     fn exit(code: ExitCode) -> !;
+
+    /// Resets the machine, by whatever means it really has, so that the image starts again from
+    /// its reset vector. Never returns.
+    fn reset(kind: ResetKind) -> !;
+
+    /// Turns the machine off, by whatever means it really has. Never returns. If the machine has
+    /// no way to do that, this ends the image with a failure, rather than pretending.
+    fn power_off() -> !;
 
     /// Conformance probe: fills every general register with a pattern derived from
     /// `seed`, spins for `iterations` checking them, and reports whether they

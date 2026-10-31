@@ -6,7 +6,7 @@
 #![no_std]
 
 use core::arch::{asm, global_asm};
-use hermes_arch_api::{Arch, Context, ExitCode, hermes_pick_switch};
+use hermes_arch_api::{Arch, Context, ExitCode, ResetKind, hermes_pick_switch};
 
 global_asm!(
     r#"
@@ -254,6 +254,23 @@ __boot_pd:
 
 const DEBUG_EXIT_PORT: u16 = 0xf4;
 
+/// The chipset's reset control register. Bit 2 going high resets, and bit 3 asks for a full
+/// power cycle.
+const RESET_CONTROL_PORT: u16 = 0xcf9;
+const RESET_WARM: u8 = 0x06;
+const RESET_COLD: u8 = 0x0e;
+
+const PCI_CONFIG_ADDRESS: u16 = 0xcf8;
+const PCI_CONFIG_DATA: u16 = 0xcfc;
+const PCI_ENABLE: u32 = 1 << 31;
+/// Bus 0, device 31, function 0.
+const LPC_BRIDGE: u32 = 31 << 11;
+const LPC_PMBASE: u32 = 0x40;
+const PMBASE_MASK: u32 = 0xff80;
+const PM1_CONTROL_OFFSET: u16 = 4;
+/// `SLP_EN`, with a sleep type of zero, which on q35 is S5.
+const PM1_SOFT_OFF: u16 = 1 << 13;
+
 const FLAGS_IF: u64 = 1 << 9;
 const VECTORS: usize = 256;
 const STUB_SIZE: usize = 16;
@@ -336,8 +353,31 @@ unsafe extern "C" {
 }
 
 fn outb(port: u16, value: u8) {
-    // SAFETY: only used on the debug-exit port.
+    // SAFETY: only used on the debug-exit and reset control ports.
     unsafe { asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack)) };
+}
+
+fn outw(port: u16, value: u16) {
+    // SAFETY: only used on the ACPI control port found by `acpi_pm_base`.
+    unsafe { asm!("out dx, ax", in("dx") port, in("ax") value, options(nomem, nostack)) };
+}
+
+fn outl(port: u16, value: u32) {
+    // SAFETY: only used to select a PCI configuration register.
+    unsafe { asm!("out dx, eax", in("dx") port, in("eax") value, options(nomem, nostack)) };
+}
+
+fn inl(port: u16) -> u32 {
+    let value: u32;
+    // SAFETY: only used to read a PCI configuration register.
+    unsafe { asm!("in eax, dx", in("dx") port, out("eax") value, options(nomem, nostack)) };
+    value
+}
+
+/// Where the firmware put the ACPI registers, from the q35 LPC bridge's configuration space.
+fn acpi_pm_base() -> u16 {
+    outl(PCI_CONFIG_ADDRESS, PCI_ENABLE | LPC_BRIDGE | LPC_PMBASE);
+    (inl(PCI_CONFIG_DATA) & PMBASE_MASK) as u16
 }
 
 pub struct Cpu;
@@ -501,6 +541,29 @@ unsafe impl Arch for Cpu {
             // SAFETY: halting has no memory effects.
             unsafe { asm!("hlt", options(nomem, nostack)) };
         }
+    }
+
+    fn reset(kind: ResetKind) -> ! {
+        outb(
+            RESET_CONTROL_PORT,
+            match kind {
+                ResetKind::Warm => RESET_WARM,
+                ResetKind::Cold => RESET_COLD,
+            },
+        );
+        loop {
+            // SAFETY: halting has no memory effects.
+            unsafe { asm!("hlt", options(nomem, nostack)) };
+        }
+    }
+
+    /// ACPI's S5, which SeaBIOS has set up by the time the image runs.
+    fn power_off() -> ! {
+        let base = acpi_pm_base();
+        if base != 0 {
+            outw(base + PM1_CONTROL_OFFSET, PM1_SOFT_OFF);
+        }
+        Self::exit(ExitCode::Failure)
     }
 
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {

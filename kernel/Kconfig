@@ -69,7 +69,10 @@ config MAIN_THREAD_PRIORITY
 
 config IDLE_STACK_SIZE
 	int "Idle thread stack size in bytes"
+	default 4096 if PM
 	default 2048
+	help
+	  With PM, the idle thread runs notifiers and devices' power callbacks.
 
 config NUM_PRIORITIES
 	int "Number of priority levels; the last is reserved for idle"
@@ -210,6 +213,31 @@ config FILE_SYSTEM
 	help
 	  FAT12, FAT16 and FAT32, readable by other systems. Names are 8.3 only, and
 	  FAT doesn't survive losing power during a write.
+
+config RETAINED_RAM_SIZE
+	int "RAM kept across a warm reset, in bytes"
+	range 32 1048576
+	default 256
+	help
+	  Set aside at the top of RAM, and not cleared at boot. It holds the reboot
+	  count and reason, and what's left is for the application, through
+	  boot::retained_mem.
+
+config PM
+	bool "Power management"
+	default y
+	help
+	  Device power states, runtime usage counts, power domains, and system
+	  power states chosen in the idle thread. Without it, idling only waits
+	  for an interrupt and the device model has no power states to change.
+
+if PM
+
+config PM_MAX_NOTIFIERS
+	int "Functions told about system power state changes at once"
+	default 4
+
+endif # PM
 
 config WORKQUEUE
 	bool "Work queues"

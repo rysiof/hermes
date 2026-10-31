@@ -82,6 +82,32 @@ pub fn run(suite: &str) -> ! {
     Cpu::exit(ExitCode::Success)
 }
 
+/// Starts a run reported by hand rather than by [`run`], for tests that span more than one boot of
+/// the machine, or that don't end by exiting. Call this once, on the first boot.
+pub fn begin(suite: &str, cases: usize) {
+    println!("HERMES-TEST-BEGIN suite={} cases={}", suite, cases);
+    resume();
+}
+
+/// Makes a panic report a failure on later boots of a run started by [`begin`], as what that set
+/// went with the reset.
+pub fn resume() {
+    IN_TEST.store(true, Ordering::Relaxed);
+}
+
+/// Runs and reports one case of a run started by [`begin`].
+pub fn case(name: &'static str, run: impl FnOnce()) {
+    // SAFETY: nothing reads CURRENT concurrently; see on_panic.
+    unsafe { CURRENT = name };
+    run();
+    println!("HERMES-CASE name={} result=PASS", name);
+}
+
+/// Reports the end of a run started by [`begin`]. Whatever happens next decides the exit status.
+pub fn finish(passed: usize) {
+    println!("HERMES-TEST-END passed={} failed=0 skipped=0", passed);
+}
+
 /// Declares a test case.
 #[macro_export]
 macro_rules! ktest {

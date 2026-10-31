@@ -6,7 +6,7 @@
 #![no_std]
 
 use core::arch::{asm, global_asm};
-use hermes_arch_api::{Arch, Context, ExitCode, hermes_thread_main};
+use hermes_arch_api::{Arch, Context, ExitCode, ResetKind, hermes_thread_main};
 
 global_asm!(
     r#"
@@ -270,6 +270,10 @@ fn in_handler_mode() -> bool {
     ipsr != 0
 }
 
+const AIRCR: *mut u32 = 0xe000_ed0c as *mut u32;
+const AIRCR_VECTKEY: u32 = 0x05fa << 16;
+const AIRCR_SYSRESETREQ: u32 = 1 << 2;
+
 pub struct Cpu;
 
 // SAFETY: the system registers are architectural, and the assembly above follows the
@@ -410,6 +414,27 @@ unsafe impl Arch for Cpu {
             // SAFETY: wfi has no memory effects.
             unsafe { asm!("wfi") };
         }
+    }
+
+    /// The architecture has one system reset request, so the two kinds are the same here.
+    fn reset(_kind: ResetKind) -> ! {
+        // SAFETY: writing the key with SYSRESETREQ asks for a reset. The barriers finish what's
+        // outstanding first, as the architecture requires.
+        unsafe {
+            asm!("dsb", options(nomem, nostack));
+            AIRCR.write_volatile(AIRCR_VECTKEY | AIRCR_SYSRESETREQ);
+            asm!("dsb", options(nomem, nostack));
+        }
+        loop {
+            // SAFETY: wfi has no memory effects.
+            unsafe { asm!("wfi", options(nomem, nostack)) };
+        }
+    }
+
+    /// This machine has no power controller, so this asks the debugger: semihosting's exit stops
+    /// QEMU. On real hardware without one attached, it would stop in a fault instead.
+    fn power_off() -> ! {
+        Self::exit(ExitCode::Success)
     }
 
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {

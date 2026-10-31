@@ -229,6 +229,10 @@ fn dispatch(line: u32) {
 #[unsafe(no_mangle)]
 extern "C" fn hermes_irq(cause: usize) {
     NESTING.fetch_add(1, Ordering::Relaxed);
+    // On ports whose idle wait takes interrupts straight away, this is the first the system hears
+    // of waking up, and the handler may need the devices it's about to touch.
+    #[cfg(CONFIG_PM)]
+    crate::pm::system::wake();
     #[cfg(CONFIG_IRQ_TEST_HOOK)]
     run_test_hook();
     if let Some(line) = Intc::claim(cause) {

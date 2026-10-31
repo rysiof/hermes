@@ -9,6 +9,7 @@ use core::sync::atomic::{AtomicU16, Ordering};
 use hermes_arch_api::Context;
 use hermes_config::{MAX_THREADS, NUM_COOP_PRIORITIES, NUM_PRIORITIES};
 use hermes_drivers::timer::{SysTimer, Timer};
+use hermes_kcore::device::InitLevel;
 use hermes_kcore::list::{IdList, Links};
 use hermes_kcore::preempt::{self, next_thread};
 #[cfg(any(CONFIG_SCHED_BITMAP, CONFIG_SCHED_EDF, CONFIG_SCHED_FIFO))]
@@ -898,6 +899,12 @@ fn idle_main() {
         // woken threads get the CPU.
         k.sched.rotate(id);
         if k.sched.peek() == Some(id) {
+            #[cfg(CONFIG_PM)]
+            {
+                let next_due = k.timeouts.next_deadline();
+                crate::pm::system::idle(next_due);
+            }
+            #[cfg(not(CONFIG_PM))]
             Cpu::idle_wait();
         } else {
             k.yielding = true;
@@ -909,6 +916,9 @@ fn idle_main() {
 fn main_thread() {
     #[cfg(CONFIG_WORKQUEUE)]
     crate::workq::init();
+    crate::device::run_level(InitLevel::PostKernel);
+    crate::device::run_level(InitLevel::Application);
+    crate::device::boot_finished();
     #[cfg(CONFIG_LOADER_AUTOSTART)]
     crate::loader::start_embedded();
     crate::hermes_app_main();
@@ -936,6 +946,7 @@ fn on_timer_irq() {
 pub(crate) fn start() -> ! {
     SysTimer::init();
     crate::irq::connect(SysTimer::LINE, 0, on_timer_irq).expect("the timer's line is taken");
+    crate::device::run_level(InitLevel::PreKernel2);
 
     let mut guard = KernelGuard::lock();
     let k = kernel(&mut guard);

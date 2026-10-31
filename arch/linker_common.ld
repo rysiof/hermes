@@ -34,6 +34,10 @@ SECTIONS
         KEEP(*(hermes_irq_records))
         __stop_hermes_irq_records = .;
         . = ALIGN(8);
+        __start_hermes_init = .;
+        KEEP(*(hermes_init))
+        __stop_hermes_init = .;
+        . = ALIGN(8);
         __start_hermes_modules = .;
         KEEP(*(hermes_modules))
         __stop_hermes_modules = .;
@@ -69,9 +73,15 @@ SECTIONS
         __irq_stack_top = .;
     } > RAM
 
+    /* Retained RAM, at the very top, with a fixed address so that a new image can find what an old
+     * one left. It's deliberately not an output section: nothing in the ELF file says this memory
+     * exists, so no loader or reset that restores what the file describes can touch it. What really
+     * happens is tested by tests/pm/reboot, which resets the machine. */
+    __retained_start = (ORIGIN(RAM) + LENGTH(RAM) - __retained_size) & ~7;
+
     /* Everything left over is the heap's. */
     __heap_start = ALIGN(16);
-    __heap_end = ORIGIN(RAM) + LENGTH(RAM);
+    __heap_end = __retained_start;
 
     /DISCARD/ : {
         *(.eh_frame .eh_frame_hdr)
@@ -79,6 +89,8 @@ SECTIONS
         *(.comment)
     }
 }
+
+ASSERT(__irq_stack_top <= __retained_start, "the image and retained RAM don't both fit in RAM")
 
 /* RISC-V global pointer; harmless elsewhere. */
 __global_pointer$ = __data_start + 0x800;

@@ -43,8 +43,11 @@ pub enum BootKind {
 /// that says, so it comes entirely from what the retained block holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BootReason {
-    /// The block wasn't valid: power was applied, or RAM was damaged.
+    /// The block held nothing recognisable: power was applied.
     PowerOn,
+    /// The block was recognisable, but failed its checksum: RAM got damaged, or power was lost
+    /// for long enough to lose some of it. Nothing in it is kept.
+    Damaged,
     /// `sys_reboot(Warm)`.
     SoftwareWarm,
     /// `sys_reboot(Cold)`, on a board whose cold reset left the mark in RAM.
@@ -124,6 +127,8 @@ pub fn on_boot(block: &mut [u32]) -> BootInfo {
     }
     let reason = if is_cold_marked(block) {
         BootReason::SoftwareCold
+    } else if block[WORD_MAGIC] == MAGIC {
+        BootReason::Damaged
     } else {
         BootReason::PowerOn
     };
@@ -264,6 +269,26 @@ mod tests {
     }
 
     #[test]
+    fn damage_is_told_from_power_on_where_it_can_be() {
+        let mut block = [0; WORDS];
+        on_boot(&mut block);
+        write(&mut block, 0, b"precious").unwrap();
+        let good = block;
+        block[WORD_REQUEST + 1] ^= 1;
+        let info = on_boot(&mut block);
+        assert_eq!(info.kind, BootKind::Cold);
+        assert_eq!(info.reason, BootReason::Damaged);
+        assert_eq!(info.warm_boots, 0);
+        let mut out = [0xff; 8];
+        read(&block, 0, &mut out).unwrap();
+        assert_eq!(out, [0; 8], "nothing from a damaged block is kept");
+        // Damage to the magic number itself leaves nothing to recognise.
+        block = good;
+        block[WORD_MAGIC] ^= 1;
+        assert_eq!(on_boot(&mut block).reason, BootReason::PowerOn);
+    }
+
+    #[test]
     fn any_single_bit_flip_is_found() {
         let mut block = [0; WORDS];
         on_boot(&mut block);
@@ -336,16 +361,18 @@ mod tests {
                     }
                     2 => {
                         // Lost or damaged RAM.
-                        if rng.below(2) == 0 {
+                        let expected = if rng.below(2) == 0 {
                             for word in &mut block {
                                 *word = rng.next() as u32;
                             }
+                            BootReason::PowerOn
                         } else {
-                            let at = rng.below(WORDS as u64) as usize;
+                            let at = 1 + rng.below(WORDS as u64 - 1) as usize;
                             block[at] ^= 1 << rng.below(32);
-                        }
+                            BootReason::Damaged
+                        };
                         info = on_boot(&mut block);
-                        assert_eq!(info.reason, BootReason::PowerOn, "seed {seed}");
+                        assert_eq!(info.reason, expected, "seed {seed}");
                         assert_eq!(info.kind, BootKind::Cold, "seed {seed}");
                         model = Model {
                             data: vec![0; room],

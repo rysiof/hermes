@@ -7,6 +7,7 @@
 
 pub mod intc;
 pub mod memprot;
+pub mod power_domain;
 pub mod serial;
 pub mod storage;
 pub mod timer;

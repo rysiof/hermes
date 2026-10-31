@@ -52,8 +52,14 @@ BOARDS = {
             "isa-debug-exit,iobase=0xf4,iosize=0x04",
         ],
         "exit": "isa_debug_exit",
+        "cpu_resets_per_reset": 2,
     },
 }
+
+# How many "CPU Reset" lines QEMU's `-d cpu_reset` log has per machine reset, unless a board says
+# otherwise, and just from starting. It's what tests of resets compare against.
+CPU_RESETS_PER_RESET = 1
+CPU_RESETS_AT_START = 2
 
 ALL_QEMU_BOARDS = sorted(BOARDS.keys())
 

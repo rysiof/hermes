@@ -2,7 +2,7 @@
 #![no_std]
 
 use core::arch::{asm, global_asm};
-use hermes_arch_api::{Arch, Context, ExitCode, hermes_pick_switch};
+use hermes_arch_api::{Arch, Context, ExitCode, ResetKind, hermes_pick_switch};
 
 // The MMU goes on before any Rust runs: with it off all memory is Device, where
 // the unaligned accesses rustc assumes are legal would fault.
@@ -234,6 +234,17 @@ const X19: usize = 0;
 const X30: usize = 11;
 const DAIF_I: u64 = 1 << 7;
 
+const PSCI_SYSTEM_OFF: u64 = 0x8400_0008;
+const PSCI_SYSTEM_RESET: u64 = 0x8400_0009;
+
+/// Asks the firmware. On QEMU's `virt` without EL2 or EL3, QEMU itself answers `hvc` as PSCI.
+fn psci_call(function: u64) {
+    // SAFETY: a firmware call. These functions take no arguments, and only return on failure.
+    unsafe {
+        asm!("hvc #0", inlateout("x0") function => _, lateout("x1") _, lateout("x2") _, lateout("x3") _);
+    }
+}
+
 pub struct Cpu;
 
 // SAFETY: the assembly above follows the contract described on each trait method.
@@ -364,6 +375,19 @@ unsafe impl Arch for Cpu {
             // SAFETY: wfi has no memory effects.
             unsafe { asm!("wfi") };
         }
+    }
+
+    /// PSCI has a warm reset as an optional extra, and QEMU doesn't implement that, so the two
+    /// kinds are the same here.
+    fn reset(_kind: ResetKind) -> ! {
+        psci_call(PSCI_SYSTEM_RESET);
+        // PSCI doesn't return from this if it's there at all.
+        Self::exit(ExitCode::Failure)
+    }
+
+    fn power_off() -> ! {
+        psci_call(PSCI_SYSTEM_OFF);
+        Self::exit(ExitCode::Failure)
     }
 
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {
