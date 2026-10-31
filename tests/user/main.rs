@@ -243,7 +243,7 @@ fn bad_syscall_arguments() {
         expect(raw_write(kernel, 4), Err(Error::BadAddress));
     }
     // Address zero is flash on this board, and all of user mode can read the image.
-    if !hermes_config::ARCH_CORTEX_M {
+    if !hermes_config::CPU_CORTEX_M {
         expect(raw_write(0, 1), Err(Error::BadAddress));
     }
     expect(raw_write(usize::MAX - 8, 64), Err(Error::BadAddress));

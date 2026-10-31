@@ -82,6 +82,12 @@ config_setting(
     ],
 )
 
+# 32-bit Arm of any profile, which is one port directory.
+alias(
+    name = "is_arm32",
+    actual = ":is_cortex_m",
+)
+
 config_setting(
     name = "is_x86_64",
     constraint_values = [

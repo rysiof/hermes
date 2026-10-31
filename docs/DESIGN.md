@@ -68,7 +68,7 @@ MODULE.bazel  MODULE.bazel.lock  .bazelversion  .bazelrc
 Kconfig                     # root; sources arch/, kernel/, drivers/, lib/
 arch/
   api/                      # `Arch` trait and shared types
-  riscv/  arm64/  cortex_m/  x86_64/  sim/
+  riscv/  arm64/  arm32/  x86_64/  sim/
 kernel/
   kcore/                    # forbid(unsafe): schedulers, lists, timeouts, work FSM
   src/                      # threads, IRQ core, sync, workq, boot; owns all kernel state
@@ -2004,7 +2004,6 @@ contract early, and x86_64 has the most complicated boot.
 |---|---|---|
 | SMP | `KernelLock` is the single access point; per-CPU data struct; `cpu_id()` slot | Spinlock in `KernelLock`, IPIs, CPU-aware `peek`, cross-CPU work cancel |
 | FPU | Soft-float triples keep this off; frames are arch-private | Hard-float board variants, eager or lazy save in `Context` |
-| Cortex-A/R arm32 | `arch/cortex_m` is named narrowly, leaving `arch/arm32` free | New port |
 | Scoped kernel objects | `'static` APIs stay valid | Additional scoped constructors |
 
 ## 15. Decisions recap

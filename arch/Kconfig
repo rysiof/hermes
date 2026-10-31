@@ -12,8 +12,8 @@ config ARCH_RISCV
 config ARCH_ARM64
 	bool "AArch64"
 
-config ARCH_CORTEX_M
-	bool "Armv7-M"
+config ARCH_ARM32
+	bool "32-bit Arm"
 
 config ARCH_X86_64
 	bool "x86_64"
@@ -22,5 +22,11 @@ config ARCH_SIM
 	bool "Host simulator"
 
 endchoice
+
+config CPU_CORTEX_M
+	bool "Cortex-M: the M profile"
+	depends on ARCH_ARM32
+	help
+	  Set by the board's defconfig.
 
 endmenu

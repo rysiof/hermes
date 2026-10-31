@@ -439,7 +439,7 @@ fn bad_message_buffers_are_errors() {
         must!(call(user::sys::MSGQ_GET, bad) == Err(Error::BadAddress));
     }
     // Address zero is flash on this board, and all of user mode can read the image.
-    if !hermes_config::ARCH_CORTEX_M {
+    if !hermes_config::CPU_CORTEX_M {
         must!(call(user::sys::MSGQ_PUT, 0) == Err(Error::BadAddress));
     }
     must!(call(user::sys::MSGQ_GET, 0) == Err(Error::BadAddress));

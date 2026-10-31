@@ -25,7 +25,7 @@ fn on_bite(arg: usize) {
     WHERE.store(exception_number(), SeqCst);
 }
 
-#[cfg(CONFIG_ARCH_CORTEX_M)]
+#[cfg(CONFIG_CPU_CORTEX_M)]
 fn exception_number() -> u32 {
     let ipsr: u32;
     // SAFETY: only reads the current exception's number.
@@ -33,7 +33,7 @@ fn exception_number() -> u32 {
     ipsr
 }
 
-#[cfg(not(CONFIG_ARCH_CORTEX_M))]
+#[cfg(not(CONFIG_CPU_CORTEX_M))]
 fn exception_number() -> u32 {
     0
 }

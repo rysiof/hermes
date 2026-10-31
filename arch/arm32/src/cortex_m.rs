@@ -1,9 +1,8 @@
-//! Armv7-M port, on QEMU `mps2-an385`.
+//! The M profile: Armv7-M, on QEMU `mps2-an385`.
 //!
 //! Threads run on PSP and interrupts on MSP, which the hardware switches between by
 //! itself. A context switch always happens in PendSV, the lowest-priority exception,
 //! so it can't run until every interrupt has unwound.
-#![no_std]
 
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicUsize, Ordering};
