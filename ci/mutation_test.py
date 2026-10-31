@@ -904,7 +904,7 @@ MUTATIONS = [
  ('cache: x86: cpuid leaf ignored','arch/x86_64/src/cache.rs','let leaf = if __cpuid(0).eax >= 4 && __cpuid_count(4, 0).eax & 0x1f != 0 {','let leaf = if false {','//tests/cache:x86_cpuid_intel_qemu_x86_64'),
  ('cache: x86: amd leaf ignored','arch/x86_64/src/cache.rs','} else if __cpuid(0x8000_0000).eax >= 0x8000_001d {','} else if false {','//tests/cache:x86_cpuid_amd_qemu_x86_64'),
  ('cache: x86: clflushopt never used','arch/x86_64/src/cache.rs','let opt = __cpuid(0).eax >= 7 && __cpuid_count(7, 0).ebx >> 23 & 1 != 0;','let opt = false;','//tests/cache:x86_cpuid_intel_qemu_x86_64'),
- ('cache: riscv: user mode gets cbo','arch/riscv/src/lib.rs','    csrw mie, zero\n','    li t0, 0x70\n    csrw 0x30a, t0\n    csrw mie, zero\n','//tests/cache:user_qemu_riscv64'),
+ ('cache: riscv: user mode gets cbo','arch/riscv/src/lib.rs','    csrw mie, zero\n','    li t0, 0x70\n    csrw 0x30a, t0\n    csrw 0x10a, t0\n    csrw mie, zero\n','//tests/cache:user_qemu_riscv64'),
  ('cache: riscv: reported line differs from config','arch/riscv/src/cache.rs','        hermes_config::DCACHE_LINE_SIZE as usize\n','        32\n','//tests/cache:cache_qemu_riscv64'),
 ]
 
