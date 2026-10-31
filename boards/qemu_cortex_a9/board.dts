@@ -47,6 +47,8 @@
             reg = <0x1e001000 0x1000>, <0x1e000100 0x100>;
             interrupt-controller;
             #interrupt-cells = <2>;
+            /* Nothing on this machine uses it. */
+            soft-line = <95>;
         };
 
         /* QEMU counts every 10 ns. On real hardware it's PERIPHCLK, whatever that is. */

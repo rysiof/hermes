@@ -170,15 +170,31 @@ mod board {
 #[cfg(CONFIG_CPU_CORTEX_A9)]
 mod board {
     const SYS_CFGCTRL: *mut u32 = 0x1000_00a4 as *mut u32;
+    const SYS_CFGSTAT: *const u32 = 0x1000_00a8 as *const u32;
+    const STAT_COMPLETE: u32 = 1 << 0;
+    const STAT_ERROR: u32 = 1 << 1;
     const CFG_START: u32 = 1 << 31;
     const CFG_WRITE: u32 = 1 << 30;
     const CFG_FUNCTION_SHIFT: u32 = 20;
     const FUNCTION_SHUTDOWN: u32 = 8;
     const FUNCTION_REBOOT: u32 = 9;
 
+    /// Asks, and if the controller takes the request, waits for it to happen, however long that may
+    /// take. It only returns if the controller refused.
     fn request(function: u32) {
-        // SAFETY: a register of the system controller, for this one thing.
-        unsafe { SYS_CFGCTRL.write_volatile(CFG_START | CFG_WRITE | function << CFG_FUNCTION_SHIFT) };
+        // SAFETY: registers of the system controller, for this one thing.
+        unsafe {
+            SYS_CFGCTRL.write_volatile(CFG_START | CFG_WRITE | function << CFG_FUNCTION_SHIFT);
+            loop {
+                let status = SYS_CFGSTAT.read_volatile();
+                if status & STAT_ERROR != 0 {
+                    return;
+                }
+                if status & STAT_COMPLETE != 0 {
+                    core::arch::asm!("wfi");
+                }
+            }
+        }
     }
 
     pub fn reset() {

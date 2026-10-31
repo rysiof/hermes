@@ -7,6 +7,8 @@ filegroup(
         "//boards/qemu_arm64:defconfig",
         "//boards/qemu_cortex_a15:board.dts",
         "//boards/qemu_cortex_a15:defconfig",
+        "//boards/qemu_cortex_a15f:board.dts",
+        "//boards/qemu_cortex_a15f:defconfig",
         "//boards/qemu_cortex_a7:board.dts",
         "//boards/qemu_cortex_a7:defconfig",
         "//boards/qemu_cortex_a9:board.dts",

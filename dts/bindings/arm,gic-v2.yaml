@@ -10,4 +10,8 @@ properties:
   "#interrupt-cells":
     type: int
     const: 2
+  soft-line:
+    type: int
+    required: true
+    description: An SPI with nothing wired to it, which software makes pending.
 interrupt-cells: [irq, priority]

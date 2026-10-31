@@ -85,7 +85,7 @@ mod icc {
 pub struct GicV3;
 
 impl Controller for GicV3 {
-    const SOFT_LINE: u32 = gic::SOFT_LINE;
+    const SOFT_LINE: u32 = 0;
 
     fn init() {
         write(GICD_CTLR, CTLR_ENABLE_GRP1NS | CTLR_ARE_NS);

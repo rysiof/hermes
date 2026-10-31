@@ -9,3 +9,12 @@ hermes_test(
     conf = "prj.conf",
     timeout_secs = 60,
 )
+
+# Registers of the FPU are as much a thread's as the others, where there's an FPU to have them.
+hermes_test(
+    name = "fp",
+    srcs = ["fp.rs"],
+    boards = ["qemu_cortex_a15f"],
+    conf = "prj.conf",
+    timeout_secs = 60,
+)

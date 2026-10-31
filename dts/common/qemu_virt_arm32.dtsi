@@ -43,6 +43,8 @@
             reg = <0x8000000 0x10000>, <0x8010000 0x10000>;
             interrupt-controller;
             #interrupt-cells = <2>;
+            /* Nothing on this machine uses it. */
+            soft-line = <95>;
         };
 
         /* Its non-secure physical timer: PPI 14. */

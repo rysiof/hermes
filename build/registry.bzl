@@ -89,6 +89,13 @@ _ARM32_AR_BOARDS = {
         "qemu_args": _ARM32_A_VIRT_ARGS + ["-cpu", "cortex-a7"],
         "exit": "semihosting",
     },
+    # As qemu_cortex_a15, with an FPU and a target using it.
+    "qemu_cortex_a15f": {
+        "platform": "//build/platforms:cortex_a_hard_float",
+        "qemu": "qemu-system-arm",
+        "qemu_args": _ARM32_A_VIRT_ARGS + ["-cpu", "cortex-a15"],
+        "exit": "semihosting",
+    },
     "qemu_cortex_a9": {
         "platform": "//build/platforms:cortex_a",
         "qemu": "qemu-system-arm",

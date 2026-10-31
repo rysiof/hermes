@@ -10,8 +10,6 @@ pub const GICD_IPRIORITYR: usize = 0x400;
 pub const SPURIOUS_FIRST: u32 = 1020;
 /// SGIs and PPIs are below this, and belong to each CPU.
 pub const FIRST_SPI: u32 = 32;
-/// The SGI that's the soft line, on both.
-pub const SOFT_LINE: u32 = 0;
 
 pub fn read(addr: usize) -> u32 {
     // SAFETY: only called with GIC register addresses from the devicetree.
