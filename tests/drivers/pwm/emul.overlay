@@ -1,0 +1,6 @@
+/ {
+    pwm_emul0: pwm-emul0 {
+        compatible = "zephyr,pwm-emul";
+        clock-frequency = <1000000>;
+    };
+};

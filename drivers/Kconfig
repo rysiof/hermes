@@ -415,6 +415,43 @@ config CAN_XLNX
 	default y
 	depends on CAN && DT_HAS_XLNX_ZYNQMP_CAN_1_0_ENABLED
 
+config ADC
+	bool "Analog to digital converters"
+	default y
+
+config ADC_EMUL
+	bool "An ADC whose inputs a test sets"
+	default y
+	depends on ADC && DT_HAS_ZEPHYR_ADC_EMUL_ENABLED
+
+config ADC_XADC
+	bool "Xilinx XADC on the Zynq"
+	default y
+	depends on ADC && DT_HAS_XLNX_ZYNQ_XADC_1_00_A_ENABLED
+
+config DAC
+	bool "Digital to analog converters"
+	default y
+
+config DAC_EMUL
+	bool "A DAC that remembers what it's told"
+	default y
+	depends on DAC && DT_HAS_ZEPHYR_DAC_EMUL_ENABLED
+
+config PWM
+	bool "Pulse width modulation"
+	default y
+
+config PWM_EMUL
+	bool "A PWM controller that remembers what it's told"
+	default y
+	depends on PWM && DT_HAS_ZEPHYR_PWM_EMUL_ENABLED
+
+config PWM_SIFIVE
+	bool "SiFive PWM"
+	default y
+	depends on PWM && DT_HAS_SIFIVE_PWM0_ENABLED
+
 config RTC
 	bool "Real-time clocks"
 	default y

@@ -1,6 +1,8 @@
 //! The Hermes kernel.
 #![no_std]
 
+#[cfg(CONFIG_ADC)]
+pub mod adc;
 pub mod boot;
 mod bus;
 #[cfg(CONFIG_CACHE_MANAGEMENT)]
@@ -11,6 +13,8 @@ pub mod clocks;
 pub mod console;
 #[cfg(CONFIG_CPU_LOAD)]
 pub mod cpu_load;
+#[cfg(CONFIG_DAC)]
+pub mod dac;
 pub mod device;
 #[cfg(CONFIG_DMA)]
 pub mod dma;
@@ -47,6 +51,8 @@ pub mod pcie;
 pub mod pm;
 #[cfg(CONFIG_POLL)]
 pub mod poll;
+#[cfg(CONFIG_PWM)]
+pub mod pwm;
 pub mod random;
 #[cfg(CONFIG_SETTINGS)]
 pub mod settings;

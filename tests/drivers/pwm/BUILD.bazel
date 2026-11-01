@@ -1,0 +1,19 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
+
+hermes_test(
+    name = "sifive",
+    srcs = ["sifive.rs"],
+    boards = ["qemu_sifive_u"],
+    overlay = "sifive.overlay",
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "emul",
+    srcs = ["emul.rs"],
+    boards = ALL_BOARDS,
+    overlay = "emul.overlay",
+    deps = ["//drivers"],
+)

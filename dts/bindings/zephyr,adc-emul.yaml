@@ -1,0 +1,10 @@
+description: An ADC whose inputs a test sets
+compatible: "zephyr,adc-emul"
+include: base.yaml
+properties:
+  ref-internal-mv:
+    type: int
+    default: 3300
+  ref-vdd-mv:
+    type: int
+    default: 5000

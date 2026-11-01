@@ -34,6 +34,13 @@
         #size-cells = <1>;
         ranges;
 
+        /* The XADC, in its interface to the PS. */
+        adc0: adc@f8007100 {
+            compatible = "xlnx,zynq-xadc-1.00.a";
+            reg = <0xf8007100 0x20>;
+            status = "disabled";
+        };
+
         uart0: serial@e0000000 {
             compatible = "xlnx,xuartps";
             reg = <0xe0000000 0x1000>;

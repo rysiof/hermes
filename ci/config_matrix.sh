@@ -74,6 +74,14 @@ check MULTITHREADING=n,HEAP=n //tests/drivers/counter:counter_single //tests/dri
 check PM=n //tests/drivers/rtc:rtc //tests/drivers/counter:counter //tests/drivers/watchdog:bite
 check USERSPACE=n,LOADER=n //tests/drivers/counter:counter //tests/drivers/watchdog:callback
 
+# Driver classes that came from Zephyr's list, each off with something using what's next to it.
+check PCIE=n //tests/smoke/... //tests/drivers/virtio:rng_pci_qemu_x86_64 //tests/drivers/i2c:ich9
+check CAN=n //tests/smoke/... //tests/device:device //tests/drivers/pcie:enumerate_qemu_x86_64
+check SENSOR=n //tests/smoke/... //tests/device:device //tests/drivers/i2c:versatile
+check ADC=n,DAC=n,PWM=n //tests/smoke/... //tests/device:device
+check MULTITHREADING=n //tests/drivers/can:loopback //tests/drivers/sensor:emulated //tests/drivers/adc:emul //tests/drivers/pwm:emul
+check HEAP=n,USERSPACE=n //tests/drivers/can:kvaser_q35_qemu_x86_64 //tests/drivers/sensor:qemu_qemu_cortex_m3 //tests/drivers/pwm:sifive_qemu_sifive_u
+
 # DMA's free unless a controller's enabled, and has to be able to go altogether. Each way of being without
 # something its tests aren't about. With no threads there's no simulated controller, so they're the real ones.
 DMA_REAL=(//tests/dma:pl08x_qemu_cortex_m33 //tests/dma:pl330_qemu_zynq_a9 //tests/dma:zdma_qemu_zcu102 //tests/dma:pdma_qemu_sifive_u //tests/dma:edu_qemu_x86_64)

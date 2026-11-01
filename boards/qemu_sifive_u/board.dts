@@ -41,6 +41,16 @@
             interrupts = <4 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
+        /* Each with four interrupts, of which nothing needs any. On the machine's clock, as QEMU's default. */
+        pwm0: pwm@10020000 {
+            compatible = "sifive,pwm0";
+            reg = <0x10020000 0x1000>;
+            status = "disabled";
+            clock-frequency = <500000000>;
+            interrupt-parent = <&plic>;
+            interrupts = <42 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
         dma0: dma@3000000 {
             compatible = "sifive,fu540-c000-pdma";
             reg = <0x3000000 0x100000>;

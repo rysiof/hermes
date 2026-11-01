@@ -1,0 +1,6 @@
+description: A DAC that remembers what it's told
+compatible: "zephyr,dac-emul"
+include: base.yaml
+properties:
+  unused:
+    type: string

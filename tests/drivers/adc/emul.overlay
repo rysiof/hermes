@@ -1,0 +1,11 @@
+/ {
+    adc_emul0: adc-emul0 {
+        compatible = "zephyr,adc-emul";
+        ref-internal-mv = <3300>;
+        ref-vdd-mv = <5000>;
+    };
+
+    dac_emul0: dac-emul0 {
+        compatible = "zephyr,dac-emul";
+    };
+};

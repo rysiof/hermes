@@ -1,0 +1,6 @@
+description: Xilinx XADC on the Zynq, through its PS interface
+compatible: "xlnx,zynq-xadc-1.00.a"
+include: base.yaml
+properties:
+  unused:
+    type: string

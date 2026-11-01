@@ -5,10 +5,14 @@
 //! up, because it needs them (console, timer, interrupt controller) to run at all.
 #![no_std]
 
+#[cfg(CONFIG_ADC)]
+pub mod adc;
 pub mod bus;
 #[cfg(CONFIG_CAN)]
 pub mod can;
 pub mod counter;
+#[cfg(CONFIG_DAC)]
+pub mod dac;
 #[cfg(CONFIG_DMA)]
 pub mod dma;
 #[cfg(CONFIG_EEPROM)]
@@ -25,6 +29,8 @@ pub mod memprot;
 #[cfg(CONFIG_PCIE)]
 pub mod pcie;
 pub mod power_domain;
+#[cfg(CONFIG_PWM)]
+pub mod pwm;
 pub mod rtc;
 #[cfg(CONFIG_SENSOR)]
 pub mod sensor;

@@ -1,0 +1,7 @@
+description: A PWM controller that remembers what it's told
+compatible: "zephyr,pwm-emul"
+include: base.yaml
+properties:
+  clock-frequency:
+    type: int
+    default: 1000000
