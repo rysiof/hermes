@@ -1,0 +1,29 @@
+load("//build:rust.bzl", "hermes_rust_library")
+load("//build/toolchains:asm.bzl", "hermes_asm")
+
+hermes_asm(
+    name = "asm",
+    srcs = ["src/port.s"],
+    cpu = "leon3",
+    mattr = "+soft-float",
+    library = "hermes_sparc_asm",
+    triple = "sparc-unknown-none-elf",
+)
+
+hermes_rust_library(
+    name = "sparc",
+    srcs = glob(["src/**/*.rs"]),
+    compile_data = [":asm"],
+    crate_name = "hermes_arch",
+    crate_root = "src/lib.rs",
+    rustc_flags = ["-Lnative=$(execpath :asm)"],
+    target_compatible_with = select({
+        "//build/platforms:is_sparc": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    visibility = ["//visibility:public"],
+    deps = [
+        "//arch/api",
+        "//kernel/kcore",
+    ],
+)

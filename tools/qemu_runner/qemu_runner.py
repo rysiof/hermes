@@ -24,6 +24,7 @@ import log_decode
 SUCCESS_STATUS = {
     "sifive_test": 0,
     "semihosting": 0,
+    "ta0_shutdown": 0,
     "isa_debug_exit": 3,  # (1 << 1) | 1
     "process": 0,
     # A machine turning itself off, rather than asking its emulator to stop.

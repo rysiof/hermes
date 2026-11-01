@@ -1,0 +1,13 @@
+description: Gaisler IRQMP multiprocessor interrupt controller
+compatible: "gaisler,irqmp"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupt-controller:
+    type: boolean
+    required: true
+  "#interrupt-cells":
+    type: int
+    required: true
+interrupt-cells: [irq, priority]

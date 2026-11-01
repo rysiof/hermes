@@ -133,6 +133,22 @@ hermes_llvm_tools(
     rustc = "@hermes_bare_metal__riscv32imac-unknown-none-elf__stable_tools//:bin/rustc",
 )
 
+rpm_binutils = use_repo_rule("//build/toolchains:rpm_binutils.bzl", "rpm_binutils")
+
+rpm_binutils(
+    name = "hermes_sparc_binutils",
+    prefix = "sparc64-linux-gnu",
+    rpm = "binutils-sparc64-linux-gnu-2.45-1.fc43.x86_64.rpm",
+    sha256 = "8e042d85c45603658d6076c81361070606bb7c0865fd3ea1b19ad1e929c5f834",
+)
+
+rpm_binutils(
+    name = "hermes_xtensa_binutils",
+    prefix = "xtensa-linux-gnu",
+    rpm = "binutils-xtensa-linux-gnu-2.45-1.fc43.x86_64.rpm",
+    sha256 = "0ccb28814c5c6764b2812e4c67cad584e574197fdf8c22fffaf54ad7b42b24d7",
+)
+
 register_toolchains("//build/toolchains:all")
 
 register_toolchains("@rust_toolchains//:all")

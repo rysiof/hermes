@@ -27,6 +27,8 @@ pub mod clint;
 pub mod cortex_a9_global;
 #[cfg(CONFIG_LAPIC)]
 pub mod lapic;
+#[cfg(CONFIG_TIMER_GPTIMER)]
+pub mod gptimer;
 #[cfg(CONFIG_TIMER_MIPS_CP0)]
 pub mod mips_cp0;
 #[cfg(CONFIG_TIMER_NRF)]
@@ -44,6 +46,10 @@ macro_rules! timer_type {
     (mti_cp0_timer, $node:ident) => {
         /// The timer named by `chosen { hermes,timer }`.
         pub type SysTimer = mips_cp0::MipsCp0Timer;
+    };
+    (gaisler_gptimer, $node:ident) => {
+        /// The timer named by `chosen { hermes,timer }`.
+        pub type SysTimer = gptimer::Gptimer;
     };
     (arm_armv8_timer, $node:ident) => {
         /// The timer named by `chosen { hermes,timer }`.

@@ -22,6 +22,10 @@ config ARCH_MIPS
 	bool "MIPS32r2"
 	select NEW_ARCH_NO_CACHE
 
+config ARCH_SPARC
+	bool "SPARC V8, as a LEON3"
+	select NEW_ARCH_NO_CACHE
+
 config ARCH_SIM
 	bool "Host simulator"
 

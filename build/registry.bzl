@@ -276,6 +276,13 @@ _RISCV_BOARDS = {
 
 # Architectures other than those above, each with only the tests of what its port does: see §7.26.
 _NEW_ARCH_BOARDS = {
+    # With no semihosting, this has a software trap for it: see the port.
+    "qemu_leon3": {
+        "platform": "//build/platforms:sparc32",
+        "qemu": "qemu-system-sparc",
+        "qemu_args": ["-machine", "leon3_generic", "-m", "64M"],
+        "exit": "ta0_shutdown",
+    },
     # The FPGA's UART is the third serial port QEMU counts, after the two on the southbridge.
     "qemu_malta": {
         "platform": "//build/platforms:mips32",
@@ -313,7 +320,7 @@ BOARDS.update(_NEW_ARCH_BOARDS)
 
 # Other boards that can really reset themselves, as tests of that need. mps3-an536 can't, and
 # nothing answers on zcu102 with no firmware.
-RESET_PORT_BOARDS = [b for b in PORT_BOARDS if b not in ["qemu_cortex_r52", "qemu_riscv32_xip", "qemu_zcu102"]]
+RESET_PORT_BOARDS = [b for b in PORT_BOARDS if b not in ["qemu_cortex_r52", "qemu_leon3", "qemu_riscv32_xip", "qemu_zcu102"]]
 
 # Runs as a host process, with virtual time.
 SIM_BOARD = "native_sim"

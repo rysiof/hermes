@@ -1,0 +1,11 @@
+description: Gaisler GPTIMER, whose prescaler feeds all its timers
+compatible: "gaisler,gptimer"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  clock-frequency:
+    type: int
+    required: true
+  interrupts:
+    required: true

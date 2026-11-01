@@ -40,6 +40,20 @@ platform(
     ],
 )
 
+# A 32-bit SPARC, which @platforms doesn't have.
+constraint_value(
+    name = "cpu_sparc32",
+    constraint_setting = "@platforms//cpu:cpu",
+)
+
+platform(
+    name = "sparc32",
+    constraint_values = [
+        ":cpu_sparc32",
+        "@platforms//os:none",
+    ],
+)
+
 platform(
     name = "mips32",
     constraint_values = [
@@ -309,6 +323,14 @@ config_setting(
     name = "is_x86_64",
     constraint_values = [
         "@platforms//cpu:x86_64",
+        "@platforms//os:none",
+    ],
+)
+
+config_setting(
+    name = "is_sparc",
+    constraint_values = [
+        ":cpu_sparc32",
         "@platforms//os:none",
     ],
 )

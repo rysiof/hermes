@@ -50,6 +50,21 @@ config TIMER_MIPS_CP0
 	default y
 	depends on DT_HAS_MTI_CP0_TIMER_ENABLED
 
+config UART_APBUART
+	bool "Gaisler APBUART"
+	default y
+	depends on DT_HAS_GAISLER_APBUART_ENABLED
+
+config INTC_IRQMP
+	bool "Gaisler IRQMP"
+	default y
+	depends on DT_HAS_GAISLER_IRQMP_ENABLED
+
+config TIMER_GPTIMER
+	bool "Gaisler GPTIMER"
+	default y
+	depends on DT_HAS_GAISLER_GPTIMER_ENABLED
+
 config INTC_PLIC
 	bool "RISC-V PLIC"
 	default y

@@ -29,8 +29,9 @@ exports_files(["llvm_tools.bzl"])
         default_edition = "2024",
         dylib_ext = ".so",
         exec_triple = "x86_64-unknown-linux-gnu",
-        extra_rustc_flags = flags,
-        linker = _TOOLS + "rust-lld",
+        # What the target has by default is to go by way of a C compiler for it, which isn't here.
+        extra_rustc_flags = flags + link_flags,
+        linker = linker,
         linker_type = "direct",
         llvm_cov = _TOOLS + "llvm_cov_bin",
         llvm_lib = _TOOLS + "llvm_lib",
@@ -57,7 +58,18 @@ exports_files(["llvm_tools.bzl"])
         toolchain = ":" + name + "_impl",
         toolchain_type = "@rules_rust//rust:toolchain",
     ),
-) for name, triple, constraints, flags in [
-    ("mips", "mipsel-unknown-none", ["@platforms//cpu:mips32"], []),
-    ("riscv32e", "riscv32e-unknown-none-elf", ["//build/platforms:cpu_riscv32e"], []),
+) for name, triple, constraints, flags, linker, link_flags in [
+    ("mips", "mipsel-unknown-none", ["@platforms//cpu:mips32"], [], _TOOLS + "rust-lld", []),
+    ("riscv32e", "riscv32e-unknown-none-elf", ["//build/platforms:cpu_riscv32e"], [], _TOOLS + "rust-lld", []),
+    # Its default target CPU is a SPARC V7, without the compare-and-swap a LEON3 has. And no floating
+    # point registers, which no context switch here looks after: rustc warns that it can't vouch
+    # for that feature, which is because mixing it with crates without it is what would be unsound.
+    (
+        "sparc",
+        "sparc-unknown-none-elf",
+        ["//build/platforms:cpu_sparc32"],
+        ["-Ctarget-cpu=leon3", "-Ctarget-feature=+soft-float"],
+        "@hermes_sparc_binutils//:ld",
+        ["-Clinker-flavor=ld", "-Clink-arg=-melf32_sparc"],
+    ),
 ]]

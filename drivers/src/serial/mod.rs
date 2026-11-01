@@ -16,6 +16,8 @@ pub trait Uart {
     fn drain(&self) {}
 }
 
+#[cfg(CONFIG_UART_APBUART)]
+pub mod apbuart;
 #[cfg(CONFIG_UART_CMSDK)]
 pub mod cmsdk;
 #[cfg(CONFIG_UART_NRF)]
@@ -54,6 +56,9 @@ macro_rules! console_type {
     };
     (nordic_nrf_uart, $node:ident) => {
         type ConsoleDevice = nrf_uart::NrfUart;
+    };
+    (gaisler_apbuart, $node:ident) => {
+        type ConsoleDevice = apbuart::Apbuart;
     };
     (hermes_sim_console, $node:ident) => {
         type ConsoleDevice = sim::SimConsole;

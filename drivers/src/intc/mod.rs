@@ -32,6 +32,8 @@ pub mod gicv2;
 pub mod gicv3;
 #[cfg(CONFIG_INTC_IOAPIC)]
 pub mod ioapic;
+#[cfg(CONFIG_INTC_IRQMP)]
+pub mod irqmp;
 #[cfg(CONFIG_INTC_MIPS_CP0)]
 pub mod mips_cp0;
 #[cfg(CONFIG_INTC_NVIC)]
@@ -69,6 +71,10 @@ macro_rules! intc_type {
     (mti_cpu_intc, $node:ident) => {
         /// The controller named by `chosen { hermes,intc }`.
         pub type Intc = mips_cp0::MipsCp0;
+    };
+    (gaisler_irqmp, $node:ident) => {
+        /// The controller named by `chosen { hermes,intc }`.
+        pub type Intc = irqmp::Irqmp;
     };
     (hermes_sim_intc, $node:ident) => {
         /// The controller named by `chosen { hermes,intc }`.

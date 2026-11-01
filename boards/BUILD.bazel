@@ -45,6 +45,8 @@ filegroup(
         "//boards/qemu_cortex_m7:defconfig",
         "//boards/qemu_cortex_r52:board.dts",
         "//boards/qemu_cortex_r52:defconfig",
+        "//boards/qemu_leon3:board.dts",
+        "//boards/qemu_leon3:defconfig",
         "//boards/qemu_malta:board.dts",
         "//boards/qemu_malta:defconfig",
         "//boards/qemu_raspi3b:board.dts",

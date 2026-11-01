@@ -23,6 +23,7 @@ config NUM_IRQS
 	int "Number of interrupt lines"
 	default 33 if SMALL_RAM
 	default 8 if ARCH_MIPS
+	default 16 if ARCH_SPARC
 	default 128
 
 config IRQ_MAX_HANDLERS
