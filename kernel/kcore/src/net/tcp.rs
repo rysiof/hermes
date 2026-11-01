@@ -771,6 +771,7 @@ impl<const TX: usize, const RX: usize> Tcb<TX, RX> {
             && !segment.has(TCP_FIN)
             && window == self.snd_wnd
             && in_flight > 0
+            && window != 0
         {
             self.duplicate_ack();
         }
