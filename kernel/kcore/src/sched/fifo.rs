@@ -51,4 +51,19 @@ impl<const N: usize> Scheduler for Fifo<N> {
     }
 
     fn on_switch(&mut self, _current: ThreadId) {}
+
+    fn first_where(&self, mut eligible: impl FnMut(ThreadId) -> bool) -> Option<ThreadId> {
+        let mut at = self.queue.head();
+        while let Some(id) = at {
+            if eligible(id) {
+                return Some(id);
+            }
+            at = self.links.next(id);
+        }
+        None
+    }
+
+    fn outranks(_thread: ThreadParams, _other: ThreadParams) -> bool {
+        false
+    }
 }

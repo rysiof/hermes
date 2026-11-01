@@ -41,7 +41,10 @@ pub mod settings;
 pub mod shell;
 pub mod short_descriptor;
 pub mod smf;
+pub mod smp;
 pub mod spi;
+#[cfg(target_has_atomic = "ptr")]
+pub mod spin;
 pub mod storage;
 pub mod sync;
 pub mod task_wdt;

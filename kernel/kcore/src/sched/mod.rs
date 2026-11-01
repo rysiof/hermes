@@ -33,6 +33,21 @@ pub trait Scheduler {
     fn on_tick(&mut self, current: ThreadId, elapsed: u32) -> bool;
     /// Called when `current` gets the CPU, so it starts with a fresh slice.
     fn on_switch(&mut self, current: ThreadId);
+
+    /// The first runnable thread that `eligible` accepts, in the order [`Scheduler::peek`] goes by. It's
+    /// what several CPUs use, each looking for one that isn't running on another.
+    fn first_where(&self, eligible: impl FnMut(ThreadId) -> bool) -> Option<ThreadId>;
+    /// Whether a thread with these parameters takes the CPU from one with those. Never, where threads
+    /// have to give it up, and not for an equal.
+    fn outranks(thread: ThreadParams, other: ThreadParams) -> bool;
+    /// How long this scheduler lets a thread run among its peers, in ticks. Zero for no limit.
+    fn slice_ticks(&self) -> u32 {
+        0
+    }
+    /// Whether anything else is at the level of `id`, a runnable thread, so that a slice means anything.
+    fn has_peers(&self, _id: ThreadId) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

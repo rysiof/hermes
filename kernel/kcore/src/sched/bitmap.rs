@@ -97,4 +97,33 @@ impl<const N: usize, const L: usize> Scheduler for Bitmap<N, L> {
     fn on_switch(&mut self, _current: ThreadId) {
         self.slice_left = self.slice_ticks;
     }
+
+    fn first_where(&self, mut eligible: impl FnMut(ThreadId) -> bool) -> Option<ThreadId> {
+        let mut occupied = self.occupied;
+        while occupied != 0 {
+            let level = occupied.trailing_zeros() as usize;
+            occupied &= occupied - 1;
+            let mut at = self.levels[level].head();
+            while let Some(id) = at {
+                if eligible(id) {
+                    return Some(id);
+                }
+                at = self.links.next(id);
+            }
+        }
+        None
+    }
+
+    fn outranks(thread: ThreadParams, other: ThreadParams) -> bool {
+        thread.priority < other.priority
+    }
+
+    fn slice_ticks(&self) -> u32 {
+        self.slice_ticks
+    }
+
+    fn has_peers(&self, id: ThreadId) -> bool {
+        let level = self.level_of[id.index()] as usize;
+        self.links.next(id).is_some() || self.levels[level].head() != Some(id)
+    }
 }
