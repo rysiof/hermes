@@ -13,3 +13,5 @@ hermes_test(
     srcs = ["slice.rs"],
     boards = ALL_QEMU_BOARDS + PORT_BOARDS,
 )
+
+exports_files(["main.rs", "slice.rs"])

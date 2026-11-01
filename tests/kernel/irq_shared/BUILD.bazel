@@ -22,3 +22,5 @@ hermes_test(
     boards = [SIM_BOARD],
     overlay = "dt.overlay",
 )
+
+exports_files(["main.rs"])

@@ -8,3 +8,38 @@ hermes_test(
     conf = "prj.conf",
     timeout_secs = 120,
 )
+
+# What a port is responsible for, where it holds with threads really running at once.
+hermes_test(
+    name = "arch_conformance",
+    srcs = ["//tests/arch_conformance:main.rs"],
+    boards = SMP_BOARDS,
+    conf = "//tests/arch_conformance:prj.conf",
+    timeout_secs = 120,
+)
+
+hermes_test(
+    name = "irq_shared",
+    srcs = ["//tests/kernel/irq_shared:main.rs"],
+    boards = SMP_BOARDS,
+    timeout_secs = 120,
+)
+
+# These go by which thread runs before which, which is only so on one CPU. So here it's only one that's used of
+# those on the machine, with all the rest of what SMP changes, the kernel lock's spinning included.
+[hermes_test(
+    name = name,
+    srcs = [src],
+    boards = SMP_BOARDS,
+    conf = conf,
+    timeout_secs = 120,
+) for name, src, conf in [
+    ("threads_one_cpu", "//tests/kernel/threads:main.rs", "one_cpu.conf"),
+    ("slice_one_cpu", "//tests/kernel/threads:slice.rs", "one_cpu.conf"),
+    ("sync_one_cpu", "//tests/kernel/sync:main.rs", "one_cpu.conf"),
+    ("sync_primitives_one_cpu", "//tests/kernel/sync_primitives:main.rs", "one_cpu_sync_primitives.conf"),
+    ("workq_one_cpu", "//tests/kernel/workq:main.rs", "one_cpu.conf"),
+    ("edf_one_cpu", "//tests/kernel/sched:edf.rs", "one_cpu_edf.conf"),
+    ("fifo_one_cpu", "//tests/kernel/sched:fifo.rs", "one_cpu_fifo.conf"),
+    ("cooperative_one_cpu", "//tests/kernel/sched:cooperative.rs", "one_cpu_cooperative.conf"),
+]]

@@ -1404,7 +1404,10 @@ unsafe impl Arch for Cpu {
                 "add x27, x19, #27",
                 "add x28, x19, #28",
                 "add x29, x19, #29",
+                // x18 can't be named as a clobber, and `f` can use it: it's not one a call keeps.
+                "str x18, [sp, #24]",
                 "blr x2",
+                "ldr x18, [sp, #24]",
                 "mov x0, #0",
                 "sub x9, x20, #20", "cmp x9, x19", "b.ne 3f",
                 "sub x9, x21, #21", "cmp x9, x19", "b.ne 3f",

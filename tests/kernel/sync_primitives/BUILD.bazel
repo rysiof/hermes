@@ -42,3 +42,5 @@ hermes_test(
     expect_output = "spinlocks released out of order",
     expect_problem = "no HERMES-TEST-END line",
 )
+
+exports_files(["main.rs", "prj.conf"])
