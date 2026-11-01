@@ -1,3 +1,27 @@
 description: PCI Express with memory-mapped configuration space
 compatible: "pci-host-ecam-generic"
 include: base.yaml
+properties:
+  memory-window:
+    type: int
+    default: 0
+    description: Where regions in memory may be placed when it enumerates. Has to be mapped.
+  memory-window-size:
+    type: int
+    default: 0
+  io-window:
+    type: int
+    default: 0
+    description: The same in PCI's I/O space, which is numbered from zero.
+  io-window-size:
+    type: int
+    default: 0
+  io-mmio:
+    type: int
+    default: 0
+    description: Where I/O space appears in memory, on a machine with no I/O ports of its own.
+  hermes,enumerate:
+    type: boolean
+    description: >-
+      Walk the hierarchy at boot, numbering buses and placing every region, as firmware does. Off by
+      default, as drivers of the things on bus 0 place their own and may not want what this does.

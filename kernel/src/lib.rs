@@ -39,6 +39,8 @@ pub mod mem;
 pub mod mm;
 #[cfg(CONFIG_NVS)]
 pub mod nvs;
+#[cfg(CONFIG_PCIE)]
+pub mod pcie;
 #[cfg(CONFIG_PM)]
 pub mod pm;
 #[cfg(CONFIG_POLL)]

@@ -1,0 +1,3 @@
+&pcie {
+    hermes,enumerate;
+};

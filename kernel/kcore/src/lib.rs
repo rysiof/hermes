@@ -29,6 +29,7 @@ pub mod log;
 pub mod mem;
 pub mod pagetable;
 pub mod paging;
+pub mod pcie;
 pub mod pm;
 pub mod poll;
 pub mod preempt;

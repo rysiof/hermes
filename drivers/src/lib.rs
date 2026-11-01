@@ -20,6 +20,8 @@ pub mod hwinfo;
 pub mod i2c;
 pub mod intc;
 pub mod memprot;
+#[cfg(CONFIG_PCIE)]
+pub mod pcie;
 pub mod power_domain;
 pub mod rtc;
 pub mod serial;

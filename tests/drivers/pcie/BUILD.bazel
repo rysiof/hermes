@@ -1,0 +1,25 @@
+load("//build:defs.bzl", "hermes_test")
+
+_TREE = [
+    "-device", "edu,bus=pcie.0,addr=0x5.0,multifunction=on",
+    "-device", "edu,bus=pcie.0,addr=0x5.3",
+    "-device", "virtio-rng-pci,bus=pcie.0,addr=0x6,disable-legacy=on",
+    "-object", "can-bus,id=can",
+    "-device", "kvaser_pci,bus=pcie.0,addr=0x7,canbus=can",
+    "-device", "pcie-root-port,id=first,bus=pcie.0,addr=0x10,chassis=1",
+    "-device", "edu,bus=first",
+    "-device", "pcie-root-port,id=second,bus=pcie.0,addr=0x11,chassis=2",
+    "-device", "pcie-pci-bridge,id=down,bus=second",
+    "-device", "edu,bus=down,addr=0x1",
+]
+
+# QEMU's root ports and a PCIe-to-PCI bridge, on the two machines that have ECAM here. With no firmware on
+# `virt`, nothing behind a bridge can be reached until the walk has been.
+hermes_test(
+    name = "enumerate",
+    srcs = ["enumerate.rs"],
+    boards = ["qemu_x86_64", "qemu_arm64"],
+    overlay = "enumerate.overlay",
+    qemu_args = _TREE + ["-vga", "none", "-nic", "none"],
+    deps = ["//drivers"],
+)

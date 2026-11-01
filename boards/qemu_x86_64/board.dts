@@ -28,6 +28,11 @@
     pcie: pcie@b0000000 {
         compatible = "pci-host-ecam-generic";
         reg = <0xb0000000 0x10000000>;
+        /* Clear of what's placed by hand below, and of the ports the SMBus takes. */
+        memory-window = <0xc1000000>;
+        memory-window-size = <0x1000000>;
+        io-window = <0xc000>;
+        io-window-size = <0x3000>;
     };
 
     sdhci: sdhci {

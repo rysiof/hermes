@@ -156,6 +156,11 @@ config PCI_ECAM
 	default y
 	depends on DT_HAS_PCI_HOST_ECAM_GENERIC_ENABLED
 
+config PCIE
+	bool "PCI Express as a class: walking the hierarchy, and what's on it"
+	default y
+	depends on PCI_ECAM
+
 config STORAGE_SDHCI
 	bool "SD Host Controller on PCI, for SD cards and eMMC"
 	default y
