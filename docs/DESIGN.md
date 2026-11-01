@@ -2325,6 +2325,81 @@ memory here and there, and a few cache instructions per look at a ring. SD's SDH
 - The software controller's callbacks are from its thread, which is what Zephyr's does, and so it needs threads. It's for testing.
 - Every controller but the PDMA takes the same data unit and burst each way (`equal_sizes`). The PDMA takes different ones because that's how its model's one failure is reached: what real hardware does with them, its manual doesn't say.
 
+### 7.28 More driver classes
+
+The classes `docs/ZEPHYR_PORT.md` lists as having an emulator or a QEMU device, with a table there of what each has
+and how far it's been shown to work. Each has the same shape as the classes of §7.14: a trait and all logic in
+`kcore`, tested on the host against models written from datasheets; a driver in `drivers/src/<class>/` that opens its
+registers; `hermes::<class>::get("label")`. There's a Kconfig option for each class and each driver, and every node is
+`disabled` on a board unless a test's overlay wants it, so that nothing's paid for unless it's used. Parts on the simulated
+I2C bus are *model*, and are not claimed to work on hardware.
+
+```rust
+let can = hermes::can::get("can0").unwrap();
+can.set_bitrate(500_000)?;
+can.add_rx_filter(Filter::exact(Id::Standard(0x123)), on_frame, 0)?;
+can.start()?;
+can.send(&Frame::data(Id::Standard(0x123), &[1, 2, 3])?)?;
+
+let sensor = hermes::sensor::get("temp0").unwrap();
+sensor.fetch()?;
+let degrees = sensor.get(Channel::AmbientTemp)?;
+```
+
+**PCI Express.** `kcore::pcie` walks a hierarchy as firmware would: it numbers bridges, depth first, with a window onto what's
+behind each, and sizes and places every region. `drivers::pcie` opens ECAM. `storage::pci` is still what the older drivers use, on bus
+0 at function 0. The walk rewrites what firmware left, so it only happens with `hermes,enumerate` on the node, and those older drivers
+then place theirs over it. Its test talks to `edu` behind a root port and behind a root port and a PCI bridge, whose registers can't
+be faked by anything in between. It doesn't do hot plug, prefetchable bridge windows, or 64-bit bridge memory.
+
+**CAN.** Classic frames only. A `Controller` over a `CanChip` adds filters, which are all in software, as no controller's hardware
+ones can say what's asked. Each thing done to a chip is one short step behind an `IrqCell`, with waiting for a frame to go between
+steps, so that an interrupt can always get at it: a chip behind a `BusLock` had no way to take a frame out when a sender held it. On a
+level-triggered line, that would have been a storm the sender never got back from. Sending is a blocking `send`, counted in looks at the chip
+rather than time. A handler can reply from where it's called, and gets `Busy` if somebody else is mid-send.
+
+| Found in QEMU's SJA1000 | So |
+|---|---|
+| Leaving reset mode has a test that can't be true, so filters are never loaded | Nothing notices: hardware filters are left open anyway |
+| A remote frame asking for data is stored with that many bytes after it, and let go without them, so the next is read from the wrong place | Remote frames in its test ask for nothing. A real one stores none, and that's `kcore`'s model |
+| Self reception isn't there at all | `Mode::Loopback` is only checked against the model |
+| No frame ever goes unacknowledged | Taking back a frame, and bus-off, are only checked against the model |
+
+| Found in QEMU's Xilinx CAN | So |
+|---|---|
+| The ID register goes on its bus as it is, untranslated | It only works among themselves, and frames aren't compatible with another kind of controller on the bus |
+| Data bytes are the other way round from the manual, but the same way both ways | Only the model checks which way round they are |
+
+Getting INTx from a card to a line was the board's job, as the walk doesn't do it: on `q35` it's `slot % 4 + 20`, past pin 20 which the HPET has, and on
+`virt` `35 + slot % 4`, which their devicetrees say for fixed slots. Nothing yet routes one from `interrupt_pin` by itself.
+
+**Sensors.** `fetch` takes a sample, and `get` says what it was, as Zephyr's, in millionths of the channel's unit. The bench sets what
+QEMU's parts read, by QOM. What's not known from QEMU's models: a TMP421 keeps what it's told at the step below; a LSM303 magnetometer
+keeps its temperature right justified, which the datasheet doesn't, and refuses a negative field as an unsigned number. So neither's asserted against
+QEMU, and each is in `kcore`. BME280's compensation gets the datasheet's own example right, for temperature and pressure; humidity's checked by the same
+formula worked in Python. Emulators are `sensor::emul`, on `hermes,sim-sensor-i2c`, through the real bit-banging.
+
+**ADC, DAC and PWM.** QEMU's XADC holds what's written to its registers and converts nothing, so what its test shows is the interface: an answer
+one command behind, which is easy to get wrong. A test puts values in through that interface itself. There's no DAC in QEMU to speak of.
+SiFive's PWM has one period for its three channels, so changing one under another is refused. There's no output anywhere to look at, so a test
+catches its compare going off and its counter going back, and since those run on QEMU's main thread, without a claim about when: only that
+the counter hadn't reached it when it hadn't gone off.
+
+**Mailbox and firmware.** One answer per request on the property channel, polled, so nothing's connected to its interrupt. A request is in a
+buffer that the firmware answers in place. A real firmware leaves a tag it doesn't know unmarked, and QEMU's marks it with no length, so wanting an answer
+covers both. `clock_control` for the Raspberry Pi is the firmware's: QEMU's own numbers for each, and it doesn't remember a rate it's told.
+
+**Virtio's three.** `virtio-keyboard` is a queue of buffers for events, and needs a transport that can write configuration, which `Transport` now
+can. Its config is `select` and `subselect`, then what those select. `virtio-gpu`'s 2D commands go between a resource in the host and this side's memory.
+The bench has `screen`, which has QEMU's `screendump` read back a pixel and write it into the image's memory, so that its test sees what QEMU would
+draw. `virtio-crypto`'s built-in backend says it can only do AES in CBC mode, and its test only asks that of it, against NIST's vectors, and every other
+mode's refused for that. All three have only been run against QEMU: their protocols aren't in `kcore::virtio::model`, whose job is telling
+lies, and only their encoding is host-tested, so they don't have the checks against a device that lies that disk and network have.
+
+**Limits.** Sensors, gauges and chargers are I2C only, and polled. `gpio-keys` doesn't debounce, as there's no clock this far down. LEDs and regulators have one
+pin a device, and no delay after turning on. FPGAIO only remembers, so nothing's known about a light or a rail. A `can::send` to a bus nobody's on spins for a
+million looks at it.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator

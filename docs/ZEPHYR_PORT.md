@@ -66,14 +66,46 @@ secure storage, `nvmem`, `kvss`, `mpipe`, IPC service, `dsp`, CPU frequency scal
 
 ## Driver classes
 
-**Hermes has:** `counter`, `dma`, `eeprom`, `entropy`, `ethernet`, `gpio`, `hwinfo`, `i2c`, interrupt controllers,
+**Hermes had at the start:** `counter`, `dma`, `eeprom`, `entropy`, `ethernet`, `gpio`, `hwinfo`, `i2c`, interrupt controllers,
 memory protection, `power_domain`, `rtc`, `serial`, `spi`, storage (flash, SD, eMMC, disk), `timer`, `virtio`,
 `watchdog`, `cache` (in `arch/`).
 
-**Zephyr classes with an emulator of its own, or a device QEMU models, so next:** `adc`, `dac`, `pwm`, `can`, `sensor`
-(framework and emulated parts), `regulator`, `reset`, `clock_control`, `pinctrl`, `mbox`/`ipm`, `input`, `led`,
-`display`, `crypto`, `crc`, `bbram`, `otp`, `retained_mem`, `fuel_gauge`, `charger`, `gnss`, `mdio`, `syscon`,
-`pcie`, `sdhc`, `i3c`, `w1`, `smbus`, `video`, `audio`.
+**Ported from the next list.** *runs* is on QEMU's model of the thing, and the rest is said as it is. Everything here
+is off unless a devicetree asks for it, with a Kconfig symbol for the class and one per driver. See `docs/DESIGN.md` §7.28.
+
+| Class | Driver | Label | Against |
+|---|---|---|---|
+| `pcie` | Walking the hierarchy: bridges numbered, windows set, regions placed, capabilities | *runs* | `q35` and `virt`: `pcie-root-port`, `pcie-pci-bridge`, `edu` behind both |
+| `can` | `can_kvaser_pci`, an SJA1000 | *runs* | `kvaser_pci`, two on one `can-bus`, on `q35` and `virt`, by interrupt. Self test mode, bus-off and remote frames asking for data are *model*: QEMU's has none of them right |
+| `can` | Xilinx CAN | *runs* | `xlnx-zcu102`, its two on one `can-bus`, and its loopback |
+| `can` | `can_loopback` | *runs* | Every board, and all software |
+| `sensor` | `tmp105`, `tmp421`, `lsm303dlhc` magnetometer | *runs* | QEMU's models, on its SBCon, with values set by QOM |
+| `sensor` | `bme280`, `lis3dh`, `sht3x`, `ina219` | *model* | Emulators by the same hand on a simulated bus, on every board. Not claimed to work on a part |
+| `adc` | Xilinx XADC | *runs*, in its interface | `xilinx-zynq-a9`. QEMU's converts nothing, so the values are put in its registers by the test |
+| `adc` | `adc_emul` | *runs* | Every board, and all software |
+| `dac` | `dac_emul` | *runs* | Every board, and all software. QEMU has no DAC that does anything |
+| `pwm` | SiFive | *runs* | `sifive_u`, its counter and compares. There's no output to look at |
+| `pwm` | Fake, that remembers | *runs* | Every board, and all software |
+| `mbox` | BCM2835 | *runs* | `raspi3b`, its property channel and QEMU's model of the firmware |
+| `clock_control` | The firmware's clocks; `fixed-clock` | *runs* | `raspi3b` |
+| `input` | virtio | *runs* | `virtio-keyboard`, on both transports, with keys pressed from the monitor |
+| `input` | Keys on GPIO | *runs* | `virt`'s power button on its PL061. No debouncing |
+| `display` | virtio's GPU | *runs* | `virtio-gpu`, on both transports, read back by `screendump` |
+| `crypto` | virtio | *runs* | `virtio-crypto` with its built-in backend, against NIST's AES-CBC vectors. It offers no other mode |
+| `otp` | SiFive | *runs* | `sifive_u`, with `serial=` |
+| `bbram` | CMOS RAM | *runs* | `q35`, across a reset |
+| `mdio` | Cadence GEM | *runs* | `sifive_u`'s PHY |
+| `reset` | Zynq's FPGA lines | *runs* | `xilinx-zynq-a9`, with its lock |
+| `syscon` | MMIO | *runs* | `mps2-an385`'s FPGAIO |
+| `led` | On GPIO | *runs* | `mps2-fpgaio`, which only remembers |
+| `regulator` | `regulator-fixed` | *runs* | `mps2-fpgaio`, which only remembers |
+| `fuel_gauge`, `charger` | Smart battery | *model* | Emulators on the simulated bus |
+| `retained_mem` | `hermes::boot::retained_mem` | *runs* | From before: not a separate class here, as it's the same thing |
+| `smbus` | Under `i2c`, on `ich9` | *runs* | From before: there's no separate class |
+| `sdhc` | Under `storage`, on `sdhci-pci` | *runs* | From before: there's no separate class |
+
+**Still absent from that list:** `pinctrl`, as QEMU's models have no pins to move; `led_strip`, `gnss`, `crc` as a device class
+(`kcore::crc` is the library), `w1` and `i3c`, which QEMU only has as register stubs on Aspeed; `video`, `audio`; `ipm`.
 
 **No emulator here, so *model* at best:** `espi`, `peci`, `usb`, `usb_c`, `wifi`, `bluetooth`, `modem`, `lora`,
 `ieee802154`, `memc`, `mspi`, `mipi_dsi`, `mipi_dbi`, `fpga`, `xen`, and vendor parts of every class above.
