@@ -262,6 +262,18 @@ _SMP_BOARDS = {
         qemu_args = _arm64_virt("cortex-a53")["qemu_args"] + ["-smp", "4"] + _MTTCG,
         cpus = 4,
     ),
+    # All four harts start at the same place, and wait there.
+    "qemu_riscv64_smp": dict(
+        BOARDS["qemu_riscv64"],
+        qemu_args = BOARDS["qemu_riscv64"]["qemu_args"] + ["-smp", "4"] + _MTTCG,
+        cpus = 4,
+    ),
+    # Three of them wait for a message from the first in real mode, as PCs do.
+    "qemu_x86_64_smp": dict(
+        BOARDS["qemu_x86_64"],
+        qemu_args = BOARDS["qemu_x86_64"]["qemu_args"] + ["-smp", "4"] + _MTTCG,
+        cpus = 4,
+    ),
 }
 SMP_BOARDS = sorted(_SMP_BOARDS.keys())
 

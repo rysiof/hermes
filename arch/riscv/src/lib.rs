@@ -75,6 +75,25 @@ xlen_asm!(
     .equ HERMES_MM, {mm}
     .equ HERMES_PAGING, {paging}
     .equ STATUS_IE, {status_ie}
+    .equ HERMES_SMP, {smp}
+    .equ HERMES_CPUS, {cpus}
+    .equ ISR_STACK_SIZE, {isr_stack_size}
+    .equ CLINT_MSIP, {clint}
+
+    # Sets sp to the top of this hart's interrupt stack. Changes t0 and t1.
+    .macro IRQ_STACK_TOP
+    .if HERMES_SMP
+    csrr t0, mhartid
+    addi t0, t0, 1
+    li t1, ISR_STACK_SIZE
+    mul t0, t0, t1
+    la sp, __smp_irq_stacks
+    add sp, sp, t0
+    .else
+    la sp, __irq_stack_top
+    .endif
+    .endm
+
     .macro TRAP_RETURN
     .if HERMES_S_MODE
     sret
@@ -92,6 +111,32 @@ _start:
     csrr t0, mhartid
     li t1, {boot_hart}
     beq t0, t1, 6f
+    .if HERMES_SMP
+    # With several CPUs this is where the others wait to be told, by this hart's software interrupt,
+    # which ends a wfi though the trap isn't taken. What's looked at isn't in .bss, which the first
+    # hart is about to clear. Harts past what's been configured stay here for good.
+    li t1, HERMES_CPUS
+    bgeu t0, t1, 5f
+    li t1, 1 << 3
+    csrw mie, t1
+    la t2, __riscv_hart_stacks
+    slli t1, t0, (XLEN / 4) + 1
+    add t2, t2, t1
+7:  wfi
+    LX sp, 0(t2)
+    beqz sp, 7b
+    csrw mie, zero
+    li t1, CLINT_MSIP
+    slli t0, t0, 2
+    add t1, t1, t0
+    sw zero, 0(t1)
+    csrw {scratch}, zero
+    .option push
+    .option norelax
+    la gp, __global_pointer$
+    .option pop
+    call hermes_secondary_main
+    .endif
 5:  wfi
     j 5b
 6:
@@ -181,7 +226,7 @@ __trap_entry:
     csrrw t0, {scratch}, zero
     csrr a0, {cause}
     csrr a1, {epc}
-    la sp, __irq_stack_top
+    IRQ_STACK_TOP
     call hermes_fatal
 8:  csrrw t0, {scratch}, zero
     .endif
@@ -250,7 +295,7 @@ __trap_entry:
     .endif
     # A synchronous exception in the kernel is otherwise always fatal.
     csrr a1, {epc}
-    la sp, __irq_stack_top
+    IRQ_STACK_TOP
     call hermes_fatal
 3:
     li t1, CAUSE_USER_ECALL
@@ -282,7 +327,7 @@ __trap_entry:
     csrci {status}, STATUS_IE
     j 6f
 5:
-    la sp, __irq_stack_top
+    IRQ_STACK_TOP
     slli a0, a0, 1
     srli a0, a0, 1
     call hermes_irq
@@ -401,7 +446,43 @@ __thread_start:
     status_ie = const csr::STATUS_IE,
     status_pp = const csr::STATUS_PP,
     boot_hart = const hermes_config::RISCV_BOOT_HART,
+    smp = const cfg!(CONFIG_SMP) as u32,
+    cpus = const hermes_config::MP_MAX_NUM_CPUS,
+    isr_stack_size = const hermes_config::ISR_STACK_SIZE,
+    clint = const CLINT_MSIP,
 );
+
+/// Where each hart's software interrupt register is, for those that have them looked at. Harts have to
+/// be told by that when they're started: see `Cpu::start_cpu`.
+#[cfg(CONFIG_SMP)]
+const CLINT_MSIP: usize = hermes_dt::labels::clint::REG_ADDR;
+#[cfg(not(CONFIG_SMP))]
+const CLINT_MSIP: usize = 0;
+
+#[cfg(CONFIG_SMP)]
+const _: () = assert!(
+    hermes_config::RISCV_BOOT_HART == 0,
+    "CPU numbers are hart numbers, and the first has to be 0"
+);
+
+/// Every hart's interrupt stack, by number, each one growing down from the end of its part.
+#[cfg(CONFIG_SMP)]
+#[repr(C, align(16))]
+struct IrqStacks([[u8; hermes_config::ISR_STACK_SIZE as usize]; hermes_config::MP_MAX_NUM_CPUS as usize]);
+
+// SAFETY: for the assembly: each part is only used by one hart, with interrupts masked.
+#[cfg(CONFIG_SMP)]
+#[unsafe(no_mangle)]
+static mut __smp_irq_stacks: IrqStacks =
+    IrqStacks([[0; hermes_config::ISR_STACK_SIZE as usize]; hermes_config::MP_MAX_NUM_CPUS as usize]);
+
+/// What a hart waits for at reset: the stack it's to run on. Each is written once before its hart has
+/// been told to look. In `.data`, or the first hart would clear them, while they're being looked at.
+#[cfg(CONFIG_SMP)]
+#[unsafe(no_mangle)]
+#[unsafe(link_section = ".data.hart_stacks")]
+static mut __riscv_hart_stacks: [usize; hermes_config::MP_MAX_NUM_CPUS as usize] =
+    [0; hermes_config::MP_MAX_NUM_CPUS as usize];
 
 /// Works out what a fault was, and sends those that page tables could have caused to the kernel.
 #[cfg(CONFIG_DEMAND_PAGING)]
@@ -697,6 +778,35 @@ unsafe impl Arch for Cpu {
         unsafe {
             asm!("csrw stvec, {}", in(reg) __trap_entry as *const () as usize)
         };
+    }
+
+    #[cfg(CONFIG_SMP)]
+    #[inline(always)]
+    fn cpu_id() -> usize {
+        let hart: usize;
+        // SAFETY: reads a read-only CSR. The kernel is in machine mode wherever this is a build's choice.
+        unsafe { asm!("csrr {}, mhartid", out(reg) hart, options(nomem, nostack, preserves_flags)) };
+        hart
+    }
+
+    /// There's no firmware to ask. Every hart started when the machine did, and has been waiting at reset.
+    #[cfg(CONFIG_SMP)]
+    fn start_cpu(cpu: usize, stack_top: *mut u8) -> bool {
+        // SAFETY: only that hart looks at this, and only for this. Its register is one of the CLINT's.
+        unsafe {
+            (&raw mut __riscv_hart_stacks)
+                .cast::<usize>()
+                .add(cpu)
+                .write_volatile(stack_top as usize & !15);
+            asm!("fence w, w", options(nostack));
+            ((CLINT_MSIP + cpu * 4) as *mut u32).write_volatile(1);
+        }
+        true
+    }
+
+    #[cfg(CONFIG_SMP)]
+    fn init_secondary() {
+        Self::init();
     }
 
     fn irq_lock() -> usize {

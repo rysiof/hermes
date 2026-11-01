@@ -23,6 +23,10 @@ const DIVIDE_BY_1: u32 = 0b1011;
 
 const FIRST_VECTOR: usize = 32;
 const SOFT_LINE: u32 = 16;
+/// How one CPU interrupts another: past the I/O APIC's pins, and next to the timer.
+const IPI_LINE: u32 = 33;
+const ICR_HIGH: usize = 0x310;
+const DELIVERY_PENDING: u32 = 1 << 12;
 
 const PIC1_DATA: u16 = 0x21;
 const PIC2_DATA: u16 = 0xa1;
@@ -50,6 +54,21 @@ pub struct Lapic;
 impl Controller for Lapic {
     const SOFT_LINE: u32 = SOFT_LINE;
 
+    const IPI_LINE: u32 = IPI_LINE;
+
+    /// The timer stays the first CPU's. All this one's APIC needs is to be on.
+    fn init_secondary() {
+        write(SVR, read(SVR) | SVR_ENABLE | SPURIOUS_VECTOR);
+    }
+
+    fn send_ipi(cpu: usize) {
+        write(ICR_HIGH, (cpu as u32) << 24);
+        write(ICR_LOW, IPI_LINE + FIRST_VECTOR as u32);
+        while read(ICR_LOW) & DELIVERY_PENDING != 0 {
+            core::hint::spin_loop();
+        }
+    }
+
     fn init() {
         // SAFETY: masks every line of the legacy 8259s, which the APIC replaces.
         unsafe {
@@ -65,6 +84,9 @@ impl Controller for Lapic {
     /// the soft line, so that one can be masked at its source, and lines below it are the I/O APIC's
     /// pins, which it can mask for itself. The timer's is the only one left.
     fn enable(line: u32, _priority: u8) {
+        if line == IPI_LINE {
+            return;
+        }
         if line == SOFT_LINE {
             SOFT_MASKED.store(false, Ordering::Relaxed);
             return;
@@ -74,6 +96,9 @@ impl Controller for Lapic {
     }
 
     fn disable(line: u32) {
+        if line == IPI_LINE {
+            return;
+        }
         if line == SOFT_LINE {
             SOFT_MASKED.store(true, Ordering::Relaxed);
             return;

@@ -67,6 +67,11 @@ pub(crate) fn start_secondaries() {
 #[unsafe(no_mangle)]
 extern "C" fn hermes_secondary_main() -> ! {
     Cpu::init_secondary();
+    #[cfg(not(CONFIG_NO_MEMPROT))]
+    {
+        use hermes_drivers::memprot::{MemProtect, Protection};
+        Protection::init_secondary();
+    }
     Intc::init_secondary();
     let _guard = KernelGuard::lock();
     ONLINE.fetch_or(cpu_bit(Cpu::cpu_id()), Ordering::Release);

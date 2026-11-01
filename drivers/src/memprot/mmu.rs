@@ -326,6 +326,12 @@ pub fn init<H: MmuHardware>() {
     H::set_root(H::Format::root_phys(root));
 }
 
+/// Has this CPU use the map the first CPU built, rather than the map it came up on.
+#[cfg(CONFIG_SMP)]
+pub fn init_secondary<H: MmuHardware>() {
+    H::set_root(H::Format::root_phys(storage().kernel_root));
+}
+
 /// Replaces a domain's map. The old one survives if the new one doesn't fit.
 pub fn update_domain<H: MmuHardware>(domain: u16, regions: &[Region]) -> Result<(), MemError> {
     let domain = domain as usize;
