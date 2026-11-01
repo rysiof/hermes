@@ -1,0 +1,5 @@
+/ {
+    loopback0: can-loopback0 {
+        compatible = "zephyr,can-loopback";
+    };
+};

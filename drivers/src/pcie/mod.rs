@@ -120,6 +120,29 @@ impl Regs for IoRegs {
     }
 }
 
+impl IoRegs {
+    /// The registers of some cards are only ever whole words.
+    pub fn write32(&self, offset: usize, value: u32) {
+        #[cfg(target_arch = "x86_64")]
+        crate::shared::port::write32(self.0 + offset as u16, value);
+        #[cfg(not(target_arch = "x86_64"))]
+        // SAFETY: as in `read`.
+        unsafe {
+            ((node::IO_MMIO as usize + usize::from(self.0) + offset) as *mut u32).write_volatile(value)
+        }
+    }
+
+    pub fn read32(&self, offset: usize) -> u32 {
+        #[cfg(target_arch = "x86_64")]
+        return crate::shared::port::read32(self.0 + offset as u16);
+        #[cfg(not(target_arch = "x86_64"))]
+        // SAFETY: as in `read`.
+        unsafe {
+            ((node::IO_MMIO as usize + usize::from(self.0) + offset) as *const u32).read_volatile()
+        }
+    }
+}
+
 /// What the walk at boot found, if there was one.
 static WALKED: crate::bus::IrqCell<Option<Walked>> = crate::bus::IrqCell::new(None);
 

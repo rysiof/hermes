@@ -1,0 +1,3 @@
+description: A CAN controller with no bus at all
+compatible: "zephyr,can-loopback"
+include: base.yaml

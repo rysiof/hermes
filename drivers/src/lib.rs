@@ -6,6 +6,8 @@
 #![no_std]
 
 pub mod bus;
+#[cfg(CONFIG_CAN)]
+pub mod can;
 pub mod counter;
 #[cfg(CONFIG_DMA)]
 pub mod dma;

@@ -1,0 +1,54 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
+
+# With no bus, on every board.
+hermes_test(
+    name = "loopback",
+    srcs = ["loopback.rs"],
+    boards = ALL_BOARDS,
+    overlay = "loopback.overlay",
+    deps = ["//drivers"],
+)
+
+# On each of these, two controllers of QEMU's on one of its buses, with frames going between them.
+hermes_test(
+    name = "kvaser_q35",
+    srcs = ["kvaser.rs"],
+    boards = ["qemu_x86_64"],
+    compile_data = ["common.rs"],
+    overlay = "two_nodes.overlay",
+    qemu_args = [
+        "-object", "can-bus,id=can",
+        "-device", "kvaser_pci,bus=pcie.0,addr=0x6,canbus=can",
+        "-device", "kvaser_pci,bus=pcie.0,addr=0x7,canbus=can",
+    ],
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "kvaser_virt",
+    srcs = ["kvaser.rs"],
+    boards = ["qemu_arm64"],
+    compile_data = ["common.rs"],
+    overlay = "two_nodes.overlay",
+    qemu_args = [
+        "-nic", "none",
+        "-object", "can-bus,id=can",
+        "-device", "kvaser_pci,bus=pcie.0,addr=0x2,canbus=can",
+        "-device", "kvaser_pci,bus=pcie.0,addr=0x3,canbus=can",
+    ],
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "xlnx",
+    srcs = ["xlnx.rs"],
+    boards = ["qemu_zcu102"],
+    compile_data = ["common.rs"],
+    overlay = "two_nodes.overlay",
+    qemu_args = [
+        "-object", "can-bus,id=can",
+        "-machine", "canbus0=can,canbus1=can",
+    ],
+    deps = ["//drivers"],
+)

@@ -1,0 +1,11 @@
+description: Xilinx CAN controller on the ZynqMP
+compatible: "xlnx,zynqmp-can-1.0"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  clock-frequency:
+    type: int
+    required: true

@@ -81,6 +81,25 @@
             bus-width = <64>;
         };
 
+        /* Reference clock as QEMU has it. Off unless asked for, as their interrupts cost something. */
+        can0: can@ff060000 {
+            compatible = "xlnx,zynqmp-can-1.0";
+            reg = <0xff060000 0x1000>;
+            status = "disabled";
+            interrupt-parent = <&gic>;
+            interrupts = <55 HERMES_IRQ_PRIO_DEFAULT>;
+            clock-frequency = <24000000>;
+        };
+
+        can1: can@ff070000 {
+            compatible = "xlnx,zynqmp-can-1.0";
+            reg = <0xff070000 0x1000>;
+            status = "disabled";
+            interrupt-parent = <&gic>;
+            interrupts = <56 HERMES_IRQ_PRIO_DEFAULT>;
+            clock-frequency = <24000000>;
+        };
+
         /* The distributor, then the CPU interface. There are no security extensions to go through. */
         gic: interrupt-controller@f9010000 {
             compatible = "arm,gic-v2";

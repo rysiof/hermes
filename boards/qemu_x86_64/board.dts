@@ -71,6 +71,25 @@
         compatible = "intel,tco-wdt";
     };
 
+    /* On the machine if it's asked for, with `-device kvaser_pci` at slots 7 and 6, whose INTA come in at these pins. */
+    can0: can-kvaser0 {
+        compatible = "kvaser,pcican";
+        status = "disabled";
+        instance = <0>;
+        io-base = <0xe000>;
+        interrupt-parent = <&ioapic>;
+        interrupts = <22 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
+    can1: can-kvaser1 {
+        compatible = "kvaser,pcican";
+        status = "disabled";
+        instance = <1>;
+        io-base = <0xe200>;
+        interrupt-parent = <&ioapic>;
+        interrupts = <23 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
     /* On the machine if it's asked for, with `-device edu`. It's QEMU's model for teaching. */
     dma_edu: dma-edu {
         compatible = "hermes,edu-pci";

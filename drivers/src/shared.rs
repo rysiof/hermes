@@ -73,6 +73,18 @@ pub mod port {
         // SAFETY: as in `read8`.
         unsafe { asm!("out dx, ax", in("dx") port, in("ax") value, options(nomem, nostack)) };
     }
+
+    pub fn write32(port: u16, value: u32) {
+        // SAFETY: as in `read8`.
+        unsafe { asm!("out dx, eax", in("dx") port, in("eax") value, options(nomem, nostack)) };
+    }
+
+    pub fn read32(port: u16) -> u32 {
+        let value: u32;
+        // SAFETY: as in `read8`.
+        unsafe { asm!("in eax, dx", in("dx") port, out("eax") value, options(nomem, nostack)) };
+        value
+    }
 }
 
 /// A block of 32-bit registers.

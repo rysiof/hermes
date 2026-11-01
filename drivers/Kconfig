@@ -351,6 +351,25 @@ config EEPROM_AT24
 	bool "AT24 EEPROMs, on any I2C bus"
 	default y
 	depends on EEPROM && DT_HAS_ATMEL_AT24_ENABLED
+config CAN
+	bool "CAN controllers"
+	default y
+
+config CAN_LOOPBACK
+	bool "A CAN controller with no bus, for what's above one"
+	default y
+	depends on CAN && DT_HAS_ZEPHYR_CAN_LOOPBACK_ENABLED
+
+config CAN_KVASER_PCI
+	bool "Kvaser PCIcan: an SJA1000 on PCI"
+	default y
+	depends on CAN && PCIE && DT_HAS_KVASER_PCICAN_ENABLED
+
+config CAN_XLNX
+	bool "Xilinx CAN, as on the ZynqMP"
+	default y
+	depends on CAN && DT_HAS_XLNX_ZYNQMP_CAN_1_0_ENABLED
+
 config RTC
 	bool "Real-time clocks"
 	default y

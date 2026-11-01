@@ -12,6 +12,7 @@
 pub mod buf;
 pub mod cache;
 pub mod calendar;
+pub mod can;
 pub mod counter;
 pub mod cpu_load;
 pub mod crc;

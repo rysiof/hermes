@@ -1,0 +1,15 @@
+description: A Kvaser PCIcan card, as QEMU's -device kvaser_pci, with an SJA1000 on it
+compatible: "kvaser,pcican"
+include: base.yaml
+properties:
+  instance:
+    type: int
+    default: 0
+    description: Which card of that kind this is, counting from the top of the hierarchy.
+  io-base:
+    type: int
+    required: true
+    description: Where to place its registers in PCI's I/O space, a window of 0x108 bytes.
+  interrupts:
+    required: true
+    description: Where its INTx comes in, which goes by its slot.

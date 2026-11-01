@@ -72,6 +72,25 @@
         bar-address = <0x10100000>;
     };
 
+    /* On the machine if it's asked for, with `-device kvaser_pci` at slots 2 and 3, whose INTA come in at these. */
+    can0: can-kvaser0 {
+        compatible = "kvaser,pcican";
+        status = "disabled";
+        instance = <0>;
+        io-base = <0xe000>;
+        interrupt-parent = <&gic>;
+        interrupts = <37 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
+    can1: can-kvaser1 {
+        compatible = "kvaser,pcican";
+        status = "disabled";
+        instance = <1>;
+        io-base = <0xe200>;
+        interrupt-parent = <&gic>;
+        interrupts = <38 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
     virtio_pci: virtio-pci {
         compatible = "hermes,virtio-pci";
         bar-address = <0x10200000>;

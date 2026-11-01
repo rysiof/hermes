@@ -5,6 +5,8 @@ pub mod boot;
 mod bus;
 #[cfg(CONFIG_CACHE_MANAGEMENT)]
 pub mod cache;
+#[cfg(CONFIG_CAN)]
+pub mod can;
 pub mod clocks;
 pub mod console;
 #[cfg(CONFIG_CPU_LOAD)]
