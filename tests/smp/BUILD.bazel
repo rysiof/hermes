@@ -1,0 +1,10 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "SMP_BOARDS")
+
+hermes_test(
+    name = "smp",
+    srcs = ["main.rs"],
+    boards = SMP_BOARDS,
+    conf = "prj.conf",
+    timeout_secs = 120,
+)

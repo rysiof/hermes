@@ -54,6 +54,23 @@ global_asm!(
     .equ SECURE_GPIO, {secure_gpio}
     .equ DCACHE_ON, {dcache}
     .equ ICACHE_ON, {icache}
+    .equ HERMES_SMP, {smp}
+    .equ ISR_STACK_SIZE, {isr_stack_size}
+
+    // The top of this CPU's interrupt stack, in `reg`. Changes `tmp` too.
+    .macro IRQ_STACK_TOP reg, tmp
+    .if HERMES_SMP
+    mrs \tmp, mpidr_el1
+    and \tmp, \tmp, #0xff
+    add \tmp, \tmp, #1
+    ldr \reg, =ISR_STACK_SIZE
+    mul \tmp, \tmp, \reg
+    ldr \reg, =__smp_irq_stacks
+    add \reg, \reg, \tmp
+    .else
+    ldr \reg, =__irq_stack_top
+    .endif
+    .endm
 
     .equ SCTLR_RES1, 0x30500800
     .equ SCTLR_SPAN, 1 << 23
@@ -75,6 +92,9 @@ global_asm!(
     .global _start
 _start:
     msr daifset, #0xf
+    .if HERMES_SMP
+    mov x22, xzr                // not a CPU that's been started by the first
+    .endif
 
     // Machines that start every CPU here have one that's the boot CPU. The kernel uses one.
     mrs x0, mpidr_el1
@@ -188,8 +208,14 @@ __boot_el1:
     tlbi vmalle1
     dsb nsh
     isb
+    .if HERMES_SMP
+    // Not one that's being started later: every level as far as memory has what the first has been
+    // doing in it, some of them shared with this one. PSCI hands over a CPU whose own are clean.
+    cbnz x22, 7f
+    .endif
     mov x0, xzr
     bl __dcache_by_set_way
+7:
 
     // FP off, as it's off in reset state or not at all, and on later by the hard float code.
     msr cpacr_el1, xzr
@@ -216,6 +242,9 @@ __boot_el1:
     msr sctlr_el1, x0
     isb
 
+    .if HERMES_SMP
+    cbnz x22, __secondary_mmu_on
+    .endif
     adrp x0, __stack_top
     add x0, x0, :lo12:__stack_top
     mov sp, x0
@@ -255,6 +284,28 @@ __boot_el1:
     bl hermes_boot
 5:  wfi
     b 5b
+
+    .if HERMES_SMP
+    // Where PSCI starts each other CPU: at this level or the one it runs at, MMU off, with what's in
+    // `Cpu::start_cpu`'s call in x0, which is its stack. It goes the same way as the first, as far as
+    // its own registers go. It leaves memory and the caches alone, as those are the first CPU's now.
+    .global __secondary_start
+__secondary_start:
+    msr daifset, #0xf
+    mov x21, x0
+    mov x22, #1
+    mrs x20, CurrentEL
+    lsr x20, x20, #2
+    cmp x20, #2
+    b.eq __boot_el2
+    b __boot_el1
+
+__secondary_mmu_on:
+    mov sp, x21
+    bl hermes_secondary_main
+6:  wfi
+    b 6b
+    .endif
 
     .ltorg
 
@@ -325,7 +376,7 @@ __vectors:
 __fatal_entry:
     mrs x0, esr_el1
     mrs x1, elr_el1
-    ldr x2, =__irq_stack_top
+    IRQ_STACK_TOP x2, x3
     mov sp, x2
     bl hermes_fatal
 
@@ -436,7 +487,7 @@ __irq_entry:
     FP_DISABLE
     .endif
     mov x19, sp
-    ldr x0, =__irq_stack_top
+    IRQ_STACK_TOP x0, x1
     mov sp, x0
     mov x0, xzr
     bl hermes_irq
@@ -597,7 +648,7 @@ __kernel_page_fault:
     b __trap_return
 4:  mrs x0, esr_el1
     ldr x1, [sp, #SLOT_ELR]
-    ldr x2, =__irq_stack_top
+    IRQ_STACK_TOP x2, x3
     mov sp, x2
     bl hermes_fatal
     .endif
@@ -793,7 +844,29 @@ __boot_l2_table:
     secure_gpio = const SECURE_POWER_GPIO,
     dcache = const cfg!(CONFIG_DCACHE) as u32,
     icache = const cfg!(CONFIG_ICACHE) as u32,
+    smp = const cfg!(CONFIG_SMP) as u32,
+    isr_stack_size = const hermes_config::ISR_STACK_SIZE,
 );
+
+/// Every CPU's interrupt stack, by number, each one growing down from the end of its part. Boot's
+/// `__irq_stack_top` is one CPU's worth of stack, and the linker has no notion of how many there are.
+#[cfg(CONFIG_SMP)]
+#[repr(C, align(16))]
+struct IrqStacks([[u8; hermes_config::ISR_STACK_SIZE as usize]; hermes_config::MP_MAX_NUM_CPUS as usize]);
+
+#[cfg(CONFIG_SMP)]
+const _: () = assert!((hermes_config::ISR_STACK_SIZE as usize).is_multiple_of(16));
+
+// SAFETY: for the assembly: each part is only used by one CPU, with interrupts masked.
+#[cfg(CONFIG_SMP)]
+#[unsafe(no_mangle)]
+static mut __smp_irq_stacks: IrqStacks =
+    IrqStacks([[0; hermes_config::ISR_STACK_SIZE as usize]; hermes_config::MP_MAX_NUM_CPUS as usize]);
+
+#[cfg(CONFIG_SMP)]
+unsafe extern "C" {
+    fn __secondary_start();
+}
 
 /// A thread's FP registers, as they are when not in the CPU.
 #[cfg(target_feature = "neon")]
@@ -977,6 +1050,39 @@ unsafe impl Arch for Cpu {
 
     fn init() {
         // SAFETY: installs the 2 KiB-aligned vector table above.
+        unsafe { asm!("msr vbar_el1, {}", "isb", in(reg) &raw const __vectors) };
+    }
+
+    #[cfg(CONFIG_SMP)]
+    #[inline(always)]
+    fn cpu_id() -> usize {
+        let mpidr: u64;
+        // SAFETY: reads a read-only register, which says the same thing for as long as this CPU exists.
+        unsafe { asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nomem, nostack, preserves_flags)) };
+        (mpidr & 0xff) as usize
+    }
+
+    /// By PSCI, as for turning the machine off, with its stack in what comes back in x0.
+    #[cfg(CONFIG_SMP)]
+    fn start_cpu(cpu: usize, stack_top: *mut u8) -> bool {
+        const PSCI_CPU_ON: u64 = 0xc400_0003;
+        let (target, entry, context) = (cpu as u64, __secondary_start as *const () as u64, stack_top as u64);
+        let result: i64;
+        // SAFETY: a firmware call, which starts that CPU running only code it's been told to.
+        unsafe {
+            match boot_el() {
+                1 => asm!("hvc #0", inlateout("x0") PSCI_CPU_ON => result, inlateout("x1") target => _,
+                          inlateout("x2") entry => _, inlateout("x3") context => _),
+                _ => asm!("smc #0", inlateout("x0") PSCI_CPU_ON => result, inlateout("x1") target => _,
+                          inlateout("x2") entry => _, inlateout("x3") context => _),
+            }
+        }
+        result == 0
+    }
+
+    #[cfg(CONFIG_SMP)]
+    fn init_secondary() {
+        // SAFETY: as in `init`.
         unsafe { asm!("msr vbar_el1, {}", "isb", in(reg) &raw const __vectors) };
     }
 

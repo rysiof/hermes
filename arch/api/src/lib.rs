@@ -57,6 +57,9 @@ unsafe extern "C" {
     pub fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool;
     /// Where a new thread starts, with interrupts enabled.
     pub fn hermes_thread_main(arg: usize) -> !;
+    /// With `CONFIG_SMP`: where a CPU started by [`Arch::start_cpu`] goes, in the kernel's mode with
+    /// interrupts masked, on the stack it was given, with its MMU if any set up as the first CPU's was.
+    pub fn hermes_secondary_main() -> !;
     /// An unrecoverable CPU exception.
     pub fn hermes_fatal(cause: usize, address: usize) -> !;
     /// A system call from user mode. Returns the value to hand back.
@@ -149,6 +152,22 @@ pub unsafe trait Arch {
 
     /// One-time CPU setup: exception vectors and so on. Interrupts stay masked.
     fn init();
+
+    /// Which CPU this is, numbered from 0 as `CONFIG_MP_MAX_NUM_CPUS` counts them. Only worth asking with
+    /// interrupts masked, or a thread may be elsewhere by the time it has the answer.
+    #[inline(always)]
+    fn cpu_id() -> usize {
+        0
+    }
+
+    /// With `CONFIG_SMP`: gets CPU `cpu` going, at [`hermes_secondary_main`] with `stack_top` as its
+    /// stack, and doesn't wait for it to get there. False if the machine says it can't.
+    fn start_cpu(_cpu: usize, _stack_top: *mut u8) -> bool {
+        false
+    }
+
+    /// With `CONFIG_SMP`: as [`Arch::init`], for each CPU after the first, which has run that.
+    fn init_secondary() {}
 
     /// Masks interrupts and returns the previous state. Nests.
     fn irq_lock() -> Self::IrqKey;

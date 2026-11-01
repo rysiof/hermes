@@ -49,6 +49,14 @@ config IRQ_TEST_HOOK
 	  For the architecture conformance suite only. Adds a check to each
 	  interrupt.
 
+config MP_MAX_NUM_CPUS
+	int "How many CPUs to use"
+	range 1 1 if !SMP
+	range 1 16
+	default 1
+	help
+	  More than one takes SMP. What's on the machine has to be at least this.
+
 config MULTITHREADING
 	bool "Multithreading"
 	default y
@@ -109,6 +117,25 @@ config SCHED_EDF
 
 endchoice
 
+config SMP
+	bool "Several CPUs, running threads at the same time"
+	depends on (ARCH_ARM64 && INTC_GICV3 && !ARM64_HARD_FLOAT) || (ARCH_RISCV && !RISCV_S_MODE) || ARCH_X86_64
+	help
+	  Every CPU runs threads. The kernel's lock, the one that makes all its state safe, also becomes
+	  a real spinlock, held by one CPU at a time. The boot CPU takes the timer and device
+	  interrupts. See section 7.25 of the design.
+
+config SCHED_CPU_MASK
+	bool "Threads can be kept to particular CPUs"
+	depends on SMP
+
+config TICKET_SPINLOCKS
+	bool "Locks are given out in the order they were asked for"
+	depends on SMP
+	help
+	  With this, a CPU can't be kept waiting by others that keep getting in first, at the cost of two
+	  counters rather than a flag in a lock.
+
 config TIMESLICE_TICKS
 	int "Time slice among equal priorities, in ticks; 0 disables"
 	default 10
@@ -120,6 +147,7 @@ config STACK_SENTINEL
 
 config MM
 	bool "Mapping memory by pages at runtime"
+	depends on !SMP
 	depends on MEMPROT_ARM64_MMU || MEMPROT_X86_64_PAGING || MEMPROT_ARMV7A_MMU || MEMPROT_RISCV_SV
 	help
 	  hermes::mm: virtual memory mapped and unmapped by pages, away from the identity map,
@@ -192,6 +220,7 @@ endif # MM
 config USERSPACE
 	bool "User mode"
 	default y
+	depends on !SMP
 	depends on MEMPROT_PMP || MEMPROT_ARMV7M_MPU || MEMPROT_ARMV8M_MPU || MEMPROT_ARMV7A_MMU || MEMPROT_PMSAV8R_MPU || MEMPROT_ARM64_MMU || MEMPROT_X86_64_PAGING || MEMPROT_RISCV_SV || MEMPROT_SIM
 	help
 	  Threads that run unprivileged in a memory domain, reach the kernel only
@@ -364,6 +393,7 @@ config RETAINED_RAM_SIZE
 config PM
 	bool "Power management"
 	default y
+	depends on !SMP
 	help
 	  Device power states, runtime usage counts, power domains, and system
 	  power states chosen in the idle thread. Without it, idling only waits

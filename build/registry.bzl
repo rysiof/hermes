@@ -252,6 +252,19 @@ _RISCV_BOARDS = {
     },
 }
 
+# Several CPUs at once, really at once. They run the same tests as PORT_BOARDS can only where those tests
+# hold for threads running in parallel, so they're a list of their own, and only the tests that name it
+# run on them: see §7.25 of the design.
+_MTTCG = ["-accel", "tcg,thread=multi"]
+_SMP_BOARDS = {
+    "qemu_arm64_smp": dict(
+        _arm64_virt("cortex-a53"),
+        qemu_args = _arm64_virt("cortex-a53")["qemu_args"] + ["-smp", "4"] + _MTTCG,
+        cpus = 4,
+    ),
+}
+SMP_BOARDS = sorted(_SMP_BOARDS.keys())
+
 # Cortex-M beyond the M3, for what's specific to that family's machines.
 ARM32_M_BOARDS = sorted(_ARM32_M_BOARDS.keys())
 
@@ -274,6 +287,7 @@ BOARDS.update(_ARM32_M_BOARDS)
 BOARDS.update(_ARM32_AR_BOARDS)
 BOARDS.update(_ARM64_BOARDS)
 BOARDS.update(_RISCV_BOARDS)
+BOARDS.update(_SMP_BOARDS)
 
 # Other boards that can really reset themselves, as tests of that need. mps3-an536 can't, and
 # nothing answers on zcu102 with no firmware.

@@ -14,6 +14,8 @@ filegroup(
         "//boards/qemu_arm64_gicv2:board.dts",
         "//boards/qemu_arm64_gicv2:defconfig",
         "//boards/qemu_arm64_max:board.dts",
+        "//boards/qemu_arm64_smp:board.dts",
+        "//boards/qemu_arm64_smp:defconfig",
         "//boards/qemu_arm64_max:defconfig",
         "//boards/qemu_cortex_a15:board.dts",
         "//boards/qemu_cortex_a15:defconfig",

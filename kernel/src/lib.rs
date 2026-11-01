@@ -48,6 +48,8 @@ pub mod random;
 pub mod settings;
 #[cfg(CONFIG_SHELL)]
 pub mod shell;
+#[cfg(CONFIG_SMP)]
+pub mod smp;
 #[cfg(CONFIG_SPI)]
 pub mod spi;
 pub mod stats;
