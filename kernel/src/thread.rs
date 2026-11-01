@@ -27,7 +27,10 @@ use hermes_kcore::{Instant, Priority, ThreadId, ThreadParams};
 const THREADS: usize = MAX_THREADS as usize;
 /// How many CPUs there can be, which without `CONFIG_SMP` is the one that's here.
 pub(crate) const CPUS: usize = hermes_config::MP_MAX_NUM_CPUS as usize;
-const _: () = assert!(THREADS > CPUS, "CONFIG_MAX_THREADS has no room for an idle thread on each CPU and main");
+const _: () = assert!(
+    THREADS > CPUS,
+    "CONFIG_MAX_THREADS has no room for an idle thread on each CPU and main"
+);
 #[cfg(CONFIG_SCHED_BITMAP)]
 const LEVELS: usize = NUM_PRIORITIES as usize;
 
@@ -513,8 +516,7 @@ impl Kernel {
                 continue;
             };
             let slot = &self.slots[current.index()];
-            let preemptible =
-                slot.params.priority >= NUM_COOP_PRIORITIES as Priority && self.cpus[cpu].sched_lock == 0;
+            let preemptible = slot.params.priority >= NUM_COOP_PRIORITIES as Priority && self.cpus[cpu].sched_lock == 0;
             if slot.state != State::Ready || !preemptible || current.index() < CPUS {
                 continue;
             }

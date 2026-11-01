@@ -704,7 +704,10 @@ fn time_out_repeatedly() {
         TIMED_OUT.fetch_add(1, SeqCst);
         let start = now();
         sleep(1 + wait % 3);
-        assert!(now() - start >= hermes::time::millis_to_ticks(1 + wait % 3), "slept short");
+        assert!(
+            now() - start >= hermes::time::millis_to_ticks(1 + wait % 3),
+            "slept short"
+        );
     }
 }
 
@@ -875,7 +878,12 @@ fn raise_masked() {
     Cpu::irq_unlock(key);
 }
 
-hermes::thread!(BOTH_WOKEN_THREAD, stack = THREAD_STACK, priority = 3, woken_with_soft_pending);
+hermes::thread!(
+    BOTH_WOKEN_THREAD,
+    stack = THREAD_STACK,
+    priority = 3,
+    woken_with_soft_pending
+);
 hermes::thread!(BOTH_RAISER, stack = THREAD_STACK, priority = 5, raise_masked);
 
 hermes::ktest! {

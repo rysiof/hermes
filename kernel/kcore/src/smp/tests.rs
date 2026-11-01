@@ -160,7 +160,9 @@ impl<S: Scheduler> Model<S> {
         );
         assert_eq!(kick, 0);
         for (cpu, state) in self.cpus.iter().enumerate() {
-            let current = state.current.expect("a CPU with nothing, when idle threads are always ready");
+            let current = state
+                .current
+                .expect("a CPU with nothing, when idle threads are always ready");
             let thread = &self.threads[current.index()];
             assert!(thread.ready, "cpu {} is on a thread that isn't ready", cpu);
             assert!(thread.mask & cpu_bit(cpu) != 0, "thread {:?} is off its CPUs", current);

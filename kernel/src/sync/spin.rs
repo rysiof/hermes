@@ -9,10 +9,10 @@ use core::sync::atomic::AtomicBool;
 use core::sync::atomic::Ordering;
 #[cfg(CONFIG_ASSERT)]
 use core::sync::atomic::{AtomicU32, AtomicUsize};
-#[cfg(CONFIG_TICKET_SPINLOCKS)]
-use hermes_kcore::spin::Ticket;
 #[cfg(not(target_has_atomic = "ptr"))]
 use hermes_arch_api::atomic::*;
+#[cfg(CONFIG_TICKET_SPINLOCKS)]
+use hermes_kcore::spin::Ticket;
 
 /// How many spinlocks each CPU holds.
 #[cfg(CONFIG_ASSERT)]

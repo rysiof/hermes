@@ -1055,7 +1055,7 @@ MUTATIONS = [
  ("smp: a cpu is chosen for what's on another","kernel/kcore/src/smp/mod.rs",".any(|(cpu, other)| cpu != me && other.current == Some(id)))",".any(|(cpu, other)| cpu == me && other.current == Some(id)))","//kernel/kcore:kcore_test"),
  ("smp: equals take each other's cpus","kernel/kcore/src/smp/mod.rs","(state.preemptible && S::outranks(params(best), params(current))).then_some(best)","state.preemptible.then_some(best)","//kernel/kcore:kcore_test"),
  ("smp: an idle thread holds its place in line","kernel/kcore/src/smp/mod.rs","let wanted = if state.idle { None } else { keeps };","let wanted = keeps;","//kernel/kcore:kcore_test"),
- ("smp: a kicked cpu is any cpu","kernel/kcore/src/smp/mod.rs","            && decide(sched, cpus, cpu, |id| allowed(id, cpu), params).is_some()\n","","//kernel/kcore:kcore_test"),
+ ("smp: a kicked cpu is any cpu","kernel/kcore/src/smp/mod.rs","if cpu != me && online & cpu_bit(cpu) != 0 && decide(sched, cpus, cpu, |id| allowed(id, cpu), params).is_some()","if cpu != me && online & cpu_bit(cpu) != 0","//kernel/kcore:kcore_test"),
  ("smp: tickets all the same","kernel/kcore/src/spin.rs","let ticket = self.next.fetch_add(1, Ordering::Relaxed);","let ticket = self.next.load(Ordering::Relaxed);","//kernel/kcore:kcore_test"),
  ("smp: a test-and-set lock always succeeds","kernel/kcore/src/spin.rs","        self.0\n            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)\n            .is_ok()\n","        self.0.store(true, Ordering::Acquire);\n        true\n","//kernel/kcore:kcore_test"),
  ("smp: ticket locks aren't used by spinlocks","kernel/src/sync/spin.rs","        self.ticket.lock();\n","        let _ = &self.ticket;\n","//tests/smp:smp_ticket_qemu_arm64_smp"),

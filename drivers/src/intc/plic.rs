@@ -79,7 +79,9 @@ mod soft {
             }
             return Some(super::IPI);
         }
-        SOFT_PENDING[hart].swap(false, Ordering::SeqCst).then_some(super::SOFT_LINE)
+        SOFT_PENDING[hart]
+            .swap(false, Ordering::SeqCst)
+            .then_some(super::SOFT_LINE)
     }
 }
 

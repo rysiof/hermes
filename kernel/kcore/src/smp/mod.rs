@@ -105,9 +105,7 @@ pub fn cpus_to_kick<S: Scheduler>(
 ) -> CpuMask {
     let mut mask = 0;
     for cpu in 0..cpus.len() {
-        if cpu != me
-            && online & cpu_bit(cpu) != 0
-            && decide(sched, cpus, cpu, |id| allowed(id, cpu), params).is_some()
+        if cpu != me && online & cpu_bit(cpu) != 0 && decide(sched, cpus, cpu, |id| allowed(id, cpu), params).is_some()
         {
             mask |= cpu_bit(cpu);
         }

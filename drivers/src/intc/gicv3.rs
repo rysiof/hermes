@@ -155,7 +155,11 @@ impl Controller for GicV3 {
             }
             return;
         }
-        let block = if line < FIRST_SPI { own_redistributor() + GICR_SGI } else { GICD };
+        let block = if line < FIRST_SPI {
+            own_redistributor() + GICR_SGI
+        } else {
+            GICD
+        };
         gic::disable_in(block, line);
     }
 
