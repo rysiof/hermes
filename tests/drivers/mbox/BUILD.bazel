@@ -1,0 +1,10 @@
+load("//build:defs.bzl", "hermes_test")
+
+# The machine that has this mailbox, with QEMU's model of the firmware on its other side.
+hermes_test(
+    name = "firmware",
+    srcs = ["firmware.rs"],
+    boards = ["qemu_raspi3b"],
+    overlay = "firmware.overlay",
+    deps = ["//drivers"],
+)

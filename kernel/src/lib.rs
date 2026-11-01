@@ -9,6 +9,8 @@ mod bus;
 pub mod cache;
 #[cfg(CONFIG_CAN)]
 pub mod can;
+#[cfg(CONFIG_CLOCK_CONTROL)]
+pub mod clock_control;
 pub mod clocks;
 pub mod console;
 #[cfg(CONFIG_CPU_LOAD)]
@@ -39,6 +41,8 @@ pub mod lock;
 #[cfg(CONFIG_LOG)]
 pub mod log;
 mod log_macros;
+#[cfg(CONFIG_MBOX)]
+pub mod mbox;
 #[cfg(CONFIG_HEAP)]
 pub mod mem;
 #[cfg(CONFIG_MM)]

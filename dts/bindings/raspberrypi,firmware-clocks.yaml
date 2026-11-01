@@ -1,0 +1,3 @@
+description: The clocks the Raspberry Pi firmware looks after, through the mailbox labelled mbox0
+compatible: "raspberrypi,firmware-clocks"
+include: base.yaml

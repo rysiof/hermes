@@ -1,0 +1,7 @@
+description: A clock that's just there
+compatible: "fixed-clock"
+include: base.yaml
+properties:
+  clock-frequency:
+    type: int
+    required: true

@@ -49,6 +49,18 @@
             reg = <0x3f100000 0x28>;
         };
 
+        /* Off, as a mailbox and the firmware behind it are only there for who wants them. */
+        mbox0: mailbox@3f00b880 {
+            compatible = "brcm,bcm2835-mbox";
+            reg = <0x3f00b880 0x40>;
+            status = "disabled";
+        };
+
+        firmware_clocks: firmware-clocks {
+            compatible = "raspberrypi,firmware-clocks";
+            status = "disabled";
+        };
+
         /* The BCM2835's interrupt 57, which is 32 more here. */
         uart0: serial@3f201000 {
             compatible = "arm,pl011";

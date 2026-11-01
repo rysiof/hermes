@@ -10,6 +10,8 @@ pub mod adc;
 pub mod bus;
 #[cfg(CONFIG_CAN)]
 pub mod can;
+#[cfg(CONFIG_CLOCK_CONTROL)]
+pub mod clock_control;
 pub mod counter;
 #[cfg(CONFIG_DAC)]
 pub mod dac;
@@ -25,6 +27,8 @@ pub mod hwinfo;
 #[cfg(CONFIG_I2C)]
 pub mod i2c;
 pub mod intc;
+#[cfg(CONFIG_MBOX)]
+pub mod mbox;
 pub mod memprot;
 #[cfg(CONFIG_PCIE)]
 pub mod pcie;

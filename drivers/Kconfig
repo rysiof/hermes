@@ -452,6 +452,29 @@ config PWM_SIFIVE
 	default y
 	depends on PWM && DT_HAS_SIFIVE_PWM0_ENABLED
 
+config MBOX
+	bool "Mailboxes between processors"
+	default y
+
+config MBOX_BCM2835
+	bool "BCM2835 mailbox to the VideoCore"
+	default y
+	depends on MBOX && DT_HAS_BRCM_BCM2835_MBOX_ENABLED
+
+config CLOCK_CONTROL
+	bool "Clock controllers"
+	default y
+
+config CLOCK_CONTROL_FIXED
+	bool "Crystals, that are always there"
+	default y
+	depends on CLOCK_CONTROL && DT_HAS_FIXED_CLOCK_ENABLED
+
+config CLOCK_CONTROL_RPI
+	bool "The Raspberry Pi firmware's clocks, through its mailbox"
+	default y
+	depends on CLOCK_CONTROL && MBOX_BCM2835 && DT_HAS_RASPBERRYPI_FIRMWARE_CLOCKS_ENABLED
+
 config RTC
 	bool "Real-time clocks"
 	default y

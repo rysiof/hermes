@@ -1,0 +1,6 @@
+description: The BCM2835's mailbox to the VideoCore
+compatible: "brcm,bcm2835-mbox"
+include: base.yaml
+properties:
+  reg:
+    required: true

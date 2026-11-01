@@ -1,0 +1,14 @@
+&mbox0 {
+    status = "okay";
+};
+
+&firmware_clocks {
+    status = "okay";
+};
+
+/ {
+    xtal: xtal {
+        compatible = "fixed-clock";
+        clock-frequency = <19200000>;
+    };
+};
