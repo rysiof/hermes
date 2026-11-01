@@ -252,6 +252,13 @@ _RISCV_BOARDS = {
         "qemu_args": ["-machine", "virt", "-bios", "none", "-m", "64M"],
         "exit": "sifive_test",
     },
+    # RV32E: 16 registers, and no atomic instructions. QEMU's rv32e has none of the rest unless asked.
+    "qemu_riscv32e": {
+        "platform": "//build/platforms:riscv32e",
+        "qemu": "qemu-system-riscv32",
+        "qemu_args": ["-machine", "virt", "-bios", "none", "-cpu", "rv32e,zicsr=true,zifencei=true,zicntr=true", "-m", "64M"],
+        "exit": "sifive_test",
+    },
     "qemu_riscv32_sv32": {
         "platform": "//build/platforms:riscv32",
         "qemu": "qemu-system-riscv32",
@@ -281,7 +288,7 @@ PORT_BOARDS = sorted(
 # PORT_BOARDS without those that have no way to do user mode, and without those with too little RAM
 # for what most tests take: tests such as those of the heap ask for 1 MiB, others for dozens of threads.
 NEW_ARCH_BOARDS = sorted(_NEW_ARCH_BOARDS.keys())
-_NO_USER_MODE_BOARDS = ["qemu_cortex_m0"] + NEW_ARCH_BOARDS
+_NO_USER_MODE_BOARDS = ["qemu_cortex_m0", "qemu_riscv32e"] + NEW_ARCH_BOARDS
 SMALL_RAM_BOARDS = ["qemu_cortex_m0"]
 # The console on these has no interrupt in the devicetree, so nothing can wait for input on it.
 NO_CONSOLE_IRQ_BOARDS = ["qemu_cortex_r52"]

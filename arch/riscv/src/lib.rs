@@ -72,6 +72,8 @@ mod csr {
 xlen_asm!(
     r#"
     .equ HERMES_S_MODE, {s_mode}
+    # RV32E has no registers from x16 up, and ilp32e's a0 to a5 are all that it passes in registers.
+    .equ HERMES_RV32E, {rv32e}
     .equ HERMES_MM, {mm}
     .equ HERMES_PAGING, {paging}
     .equ STATUS_IE, {status_ie}
@@ -113,8 +115,8 @@ __s_start:
     la t1, __data_end
     la t2, __data_load
 1:  bgeu t0, t1, 2f
-    lbu t3, 0(t2)
-    sb t3, 0(t0)
+    lbu a0, 0(t2)
+    sb a0, 0(t0)
     addi t0, t0, 1
     addi t2, t2, 1
     j 1b
@@ -215,18 +217,20 @@ __trap_entry:
     SX ra, 0*XLEN(sp)
     SX t1, 2*XLEN(sp)
     SX t2, 3*XLEN(sp)
+    .if !HERMES_RV32E
     SX t3, 4*XLEN(sp)
     SX t4, 5*XLEN(sp)
     SX t5, 6*XLEN(sp)
     SX t6, 7*XLEN(sp)
+    SX a6, 14*XLEN(sp)
+    SX a7, 15*XLEN(sp)
+    .endif
     SX a0, 8*XLEN(sp)
     SX a1, 9*XLEN(sp)
     SX a2, 10*XLEN(sp)
     SX a3, 11*XLEN(sp)
     SX a4, 12*XLEN(sp)
     SX a5, 13*XLEN(sp)
-    SX a6, 14*XLEN(sp)
-    SX a7, 15*XLEN(sp)
     SX s0, 16*XLEN(sp)
     csrr t0, {epc}
     SX t0, SLOT_MEPC(sp)
@@ -311,18 +315,20 @@ __trap_entry:
     LX t0, 1*XLEN(sp)
     LX t1, 2*XLEN(sp)
     LX t2, 3*XLEN(sp)
+    .if !HERMES_RV32E
     LX t3, 4*XLEN(sp)
     LX t4, 5*XLEN(sp)
     LX t5, 6*XLEN(sp)
     LX t6, 7*XLEN(sp)
+    LX a6, 14*XLEN(sp)
+    LX a7, 15*XLEN(sp)
+    .endif
     LX a0, 8*XLEN(sp)
     LX a1, 9*XLEN(sp)
     LX a2, 10*XLEN(sp)
     LX a3, 11*XLEN(sp)
     LX a4, 12*XLEN(sp)
     LX a5, 13*XLEN(sp)
-    LX a6, 14*XLEN(sp)
-    LX a7, 15*XLEN(sp)
     LX s0, 16*XLEN(sp)
     LX sp, SLOT_SP(sp)
     TRAP_RETURN
@@ -354,6 +360,7 @@ hermes_switch:
     SX ra, 0*XLEN(sp)
     SX s0, 1*XLEN(sp)
     SX s1, 2*XLEN(sp)
+    .if !HERMES_RV32E
     SX s2, 3*XLEN(sp)
     SX s3, 4*XLEN(sp)
     SX s4, 5*XLEN(sp)
@@ -364,11 +371,13 @@ hermes_switch:
     SX s9, 10*XLEN(sp)
     SX s10, 11*XLEN(sp)
     SX s11, 12*XLEN(sp)
+    .endif
     SX sp, 0(a0)
     LX sp, 0(a1)
     LX ra, 0*XLEN(sp)
     LX s0, 1*XLEN(sp)
     LX s1, 2*XLEN(sp)
+    .if !HERMES_RV32E
     LX s2, 3*XLEN(sp)
     LX s3, 4*XLEN(sp)
     LX s4, 5*XLEN(sp)
@@ -379,6 +388,7 @@ hermes_switch:
     LX s9, 10*XLEN(sp)
     LX s10, 11*XLEN(sp)
     LX s11, 12*XLEN(sp)
+    .endif
     addi sp, sp, SWITCH_FRAME
     ret
 
@@ -391,6 +401,7 @@ __thread_start:
     "#,
     thread_main = sym hermes_thread_main,
     s_mode = const cfg!(CONFIG_RISCV_S_MODE) as u32,
+    rv32e = const cfg!(CONFIG_RISCV_RV32E) as u32,
     mm = const cfg!(CONFIG_MM) as u32,
     paging = const cfg!(CONFIG_DEMAND_PAGING) as u32,
     status = const csr::STATUS,
@@ -760,7 +771,12 @@ unsafe impl Arch for Cpu {
         }
     }
 
-    #[cfg(not(CONFIG_RISCV_S_MODE))]
+    #[cfg(CONFIG_RISCV_RV32E)]
+    unsafe fn enter_user(_pc: usize, _arg: usize, _user_sp: usize, _kernel_sp: usize) -> ! {
+        unreachable!("this port has no user mode on RV32E: CONFIG_USERSPACE isn't set")
+    }
+
+    #[cfg(not(any(CONFIG_RISCV_S_MODE, CONFIG_RISCV_RV32E)))]
     unsafe fn enter_user(pc: usize, arg: usize, user_sp: usize, kernel_sp: usize) -> ! {
         // SAFETY: mret goes to `pc` in user mode with interrupts on, per mstatus below, and
         // from there on traps use `kernel_sp`. Nothing of the kernel's stays in a register.
@@ -850,6 +866,97 @@ unsafe impl Arch for Cpu {
         Self::exit(ExitCode::Success)
     }
 
+    #[cfg(CONFIG_RISCV_RV32E)]
+    fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {
+        let ok: usize;
+        // SAFETY: as in the other version of this, with the registers there are. a5 and a4 hold the
+        // seed and the counter.
+        unsafe {
+            asm!(
+                "addi sp, sp, -16",
+                "sw ra, 0(sp)", "sw s0, 4(sp)", "sw gp, 8(sp)", "sw tp, 12(sp)",
+                "addi gp, a5, 28",
+                "addi tp, a5, 29",
+                "addi ra, a5, 1",
+                "addi t0, a5, 2",
+                "addi t1, a5, 3",
+                "addi t2, a5, 4",
+                "addi a1, a5, 9",
+                "addi a2, a5, 10",
+                "addi a3, a5, 11",
+                "addi s0, a5, 16",
+                "2:",
+                "addi a0, ra, -1", "bne a0, a5, 3f",
+                "addi a0, t0, -2", "bne a0, a5, 3f",
+                "addi a0, t1, -3", "bne a0, a5, 3f",
+                "addi a0, t2, -4", "bne a0, a5, 3f",
+                "addi a0, a1, -9", "bne a0, a5, 3f",
+                "addi a0, a2, -10", "bne a0, a5, 3f",
+                "addi a0, a3, -11", "bne a0, a5, 3f",
+                "addi a0, s0, -16", "bne a0, a5, 3f",
+                "addi a0, gp, -28", "bne a0, a5, 3f",
+                "addi a0, tp, -29", "bne a0, a5, 3f",
+                "addi a4, a4, -1",
+                "bnez a4, 2b",
+                "li a0, 1",
+                "j 4f",
+                "3:",
+                "li a0, 0",
+                "4:",
+                "lw ra, 0(sp)", "lw s0, 4(sp)", "lw gp, 8(sp)", "lw tp, 12(sp)",
+                "addi sp, sp, 16",
+                inout("a5") seed => _,
+                inout("a4") iterations => _,
+                out("a0") ok,
+                out("a1") _, out("a2") _, out("a3") _,
+                out("t0") _, out("t1") _, out("t2") _,
+            );
+        }
+        ok != 0
+    }
+
+    #[cfg(CONFIG_RISCV_RV32E)]
+    fn probe_clobber_caller_saved() {
+        // SAFETY: every register written is declared as clobbered.
+        unsafe {
+            asm!(
+                "li ra, -1", "li t0, -1", "li t1, -1", "li t2, -1",
+                "li a0, -1", "li a1, -1", "li a2, -1", "li a3, -1", "li a4, -1", "li a5, -1",
+                out("ra") _, out("t0") _, out("t1") _, out("t2") _,
+                out("a0") _, out("a1") _, out("a2") _, out("a3") _, out("a4") _, out("a5") _,
+            );
+        }
+    }
+
+    #[cfg(CONFIG_RISCV_RV32E)]
+    fn probe_regs_survive_switch(seed: usize, f: extern "C" fn()) -> bool {
+        let ok: usize;
+        // SAFETY: as in the other version of this: s0 and s1 are all that's callee-saved here.
+        unsafe {
+            asm!(
+                "addi sp, sp, -16",
+                "sw s0, 0(sp)", "sw s1, 4(sp)",
+                "mv s0, a1",
+                "addi s1, s0, 1",
+                "jalr a2",
+                "li a0, 0",
+                "addi t0, s1, -1", "bne t0, s0, 3f",
+                "li a0, 1",
+                "3:",
+                "lw s0, 0(sp)", "lw s1, 4(sp)",
+                "addi sp, sp, 16",
+                inout("a1") seed => _,
+                inout("a2") f => _,
+                out("a0") ok,
+                out("ra") _,
+                out("a3") _, out("a4") _, out("a5") _,
+                out("t0") _, out("t1") _, out("t2") _,
+            );
+        }
+        ok != 0
+    }
+
+    #[cfg(not(CONFIG_RISCV_RV32E))]
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {
         let ok: usize;
         // SAFETY: saves and restores what it uses that the compiler can't be told
@@ -942,6 +1049,7 @@ unsafe impl Arch for Cpu {
         ok != 0
     }
 
+    #[cfg(not(CONFIG_RISCV_RV32E))]
     fn probe_clobber_caller_saved() {
         // SAFETY: every register written is declared as clobbered.
         unsafe {
@@ -967,6 +1075,7 @@ unsafe impl Arch for Cpu {
         }
     }
 
+    #[cfg(not(CONFIG_RISCV_RV32E))]
     fn probe_regs_survive_switch(seed: usize, f: extern "C" fn()) -> bool {
         let ok: usize;
         // SAFETY: as in probe_regs_survive_preemption; `f` follows the C ABI, so it

@@ -26,6 +26,20 @@ platform(
     ],
 )
 
+# RV32E, which is a CPU of its own to the compiler: its programs and RV32I's can't be mixed.
+constraint_value(
+    name = "cpu_riscv32e",
+    constraint_setting = "@platforms//cpu:cpu",
+)
+
+platform(
+    name = "riscv32e",
+    constraint_values = [
+        ":cpu_riscv32e",
+        "@platforms//os:none",
+    ],
+)
+
 platform(
     name = "mips32",
     constraint_values = [
@@ -181,11 +195,20 @@ config_setting(
     ],
 )
 
+config_setting(
+    name = "is_riscv32e",
+    constraint_values = [
+        ":cpu_riscv32e",
+        "@platforms//os:none",
+    ],
+)
+
 selects.config_setting_group(
     name = "is_riscv",
     match_any = [
         ":is_riscv64",
         ":is_riscv32",
+        ":is_riscv32e",
     ],
 )
 

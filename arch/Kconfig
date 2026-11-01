@@ -34,6 +34,12 @@ config RISCV_S_MODE
 	  Selected by what needs it: page tables. The shim hands everything it can to supervisor mode,
 	  and is called with ecall for what it can't, which is the machine timer and leaving.
 
+config RISCV_RV32E
+	bool "RV32E: 16 registers"
+	depends on ARCH_RISCV
+	help
+	  Set by the board's defconfig, whose Rust target has to agree.
+
 config RISCV_64BIT
 	bool "RV64, for what Kconfig has to know of it"
 	depends on ARCH_RISCV

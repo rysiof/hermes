@@ -1,0 +1,12 @@
+/dts-v1/;
+#include <qemu_virt_riscv.dtsi>
+
+/* Only sixteen registers and no atomic instructions, and no user mode as what user mode does with its
+ * atomics is mask interrupts: see the defconfig. */
+/ {
+    chosen {
+        /delete-property/ hermes,memprot;
+    };
+};
+
+/delete-node/ &pmp;

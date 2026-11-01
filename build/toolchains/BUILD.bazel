@@ -59,4 +59,5 @@ exports_files(["llvm_tools.bzl"])
     ),
 ) for name, triple, constraints, flags in [
     ("mips", "mipsel-unknown-none", ["@platforms//cpu:mips32"], []),
+    ("riscv32e", "riscv32e-unknown-none-elf", ["//build/platforms:cpu_riscv32e"], []),
 ]]
