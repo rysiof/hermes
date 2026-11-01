@@ -1,0 +1,9 @@
+#include "../qemu_arm64/board.dts"
+
+/* `virt` with a GICv2 rather than a GICv3 and the same of everything else. */
+&gic {
+    compatible = "arm,gic-v2";
+    reg = <0x8000000 0x10000>, <0x8010000 0x10000>;
+    /* Past what `virt` has anything on. */
+    soft-line = <95>;
+};

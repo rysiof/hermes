@@ -58,9 +58,24 @@ _start:
     str r3, [r0], #4
     b 4b
 5:
-    // SCTLR: enable C and I, which a Cortex-R52 has invalidated at reset. The MPU's for later.
+    // A Cortex-R52 invalidates its caches itself at reset, unless a pin says not to, and this may not
+    // have started from reset at all. So off, whatever got here, and invalidated, with nothing dirty in
+    // them that anything here could depend on, as `.data` and `.bss` have already gone straight to memory.
     mrc p15, 0, r0, c1, c0, 0
     ldr r1, =((1 << 2) | (1 << 12))
+    bic r0, r0, r1
+    mcr p15, 0, r0, c1, c0, 0
+    isb
+    mov r0, #0
+    mcr p15, 0, r0, c7, c5, 0   // ICIALLU
+    mcr p15, 0, r0, c7, c5, 6   // BPIALL
+    dsb
+    isb
+    bl __dcache_by_set_way
+
+    // SCTLR: enable C and I, as they're configured. The MPU's for later.
+    mrc p15, 0, r0, c1, c0, 0
+    ldr r1, =(({dcache} << 2) | ({icache} << 12))
     orr r0, r0, r1
     mcr p15, 0, r0, c1, c0, 0
     isb
@@ -72,7 +87,9 @@ _start:
 
     .ltorg
     .arch armv7-r
-    "#
+    "#,
+    dcache = const cfg!(CONFIG_DCACHE) as u32,
+    icache = const cfg!(CONFIG_ICACHE) as u32,
 );
 
 /// The generic timer's counter.

@@ -1,0 +1,6 @@
+description: SiFive UART
+compatible: "sifive,uart0"
+include: base.yaml
+properties:
+  reg:
+    required: true

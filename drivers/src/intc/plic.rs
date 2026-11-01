@@ -10,28 +10,27 @@ use hermes_dt::labels::plic as node;
 const PLIC: usize = node::REG_ADDR;
 const PRIORITY: usize = PLIC;
 
-/// Hart 0's first context on the PLIC is machine mode's, and its second supervisor mode's.
+/// The kernel's mode's own interrupts. Which context of the PLIC is its is the devicetree's to say.
 #[cfg(not(CONFIG_RISCV_S_MODE))]
 mod mode {
-    pub const CONTEXT: usize = 0;
     pub const CAUSE_SOFT: usize = 3;
     pub const CAUSE_TIMER: usize = 7;
     pub const CAUSE_EXTERNAL: usize = 11;
 }
 #[cfg(CONFIG_RISCV_S_MODE)]
 mod mode {
-    pub const CONTEXT: usize = 1;
     pub const CAUSE_SOFT: usize = 1;
     pub const CAUSE_TIMER: usize = 5;
     pub const CAUSE_EXTERNAL: usize = 9;
 }
-use mode::{CAUSE_EXTERNAL, CAUSE_SOFT, CAUSE_TIMER, CONTEXT};
+use mode::{CAUSE_EXTERNAL, CAUSE_SOFT, CAUSE_TIMER};
 
-const ENABLE_CONTEXT0: usize = PLIC + 0x2000 + CONTEXT * 0x80;
-const THRESHOLD_CONTEXT0: usize = PLIC + 0x20_0000 + CONTEXT * 0x1000;
-const CLAIM_CONTEXT0: usize = PLIC + 0x20_0004 + CONTEXT * 0x1000;
+const CONTEXT: usize = node::CONTEXT as usize;
+const ENABLE: usize = PLIC + 0x2000 + CONTEXT * 0x80;
+const THRESHOLD: usize = PLIC + 0x20_0000 + CONTEXT * 0x1000;
+const CLAIM: usize = THRESHOLD + 4;
 #[cfg(not(CONFIG_RISCV_S_MODE))]
-const MSIP0: *mut u32 = clint::REG_ADDR as *mut u32;
+const MSIP: *mut u32 = (clint::REG_ADDR + clint::HART as usize * 4) as *mut u32;
 
 const MIE_MSIE: usize = 1 << CAUSE_SOFT;
 const MIE_MTIE: usize = 1 << CAUSE_TIMER;
@@ -73,7 +72,7 @@ impl Controller for Plic {
 
     fn init() {
         // SAFETY: PLIC register from the devicetree. Threshold 0 admits all priorities.
-        unsafe { (THRESHOLD_CONTEXT0 as *mut u32).write_volatile(0) };
+        unsafe { (THRESHOLD as *mut u32).write_volatile(0) };
         set_mie(MIE_MEIE);
     }
 
@@ -82,7 +81,7 @@ impl Controller for Plic {
             SOFT_LINE => set_mie(MIE_MSIE),
             TIMER_LINE => set_mie(MIE_MTIE),
             _ => {
-                let word = (ENABLE_CONTEXT0 + (line as usize / 32) * 4) as *mut u32;
+                let word = (ENABLE + (line as usize / 32) * 4) as *mut u32;
                 let priority_reg = (PRIORITY + line as usize * 4) as *mut u32;
                 // SAFETY: PLIC registers, and the kernel checks the line's range.
                 unsafe {
@@ -99,7 +98,7 @@ impl Controller for Plic {
             SOFT_LINE => clear_mie(MIE_MSIE),
             TIMER_LINE => clear_mie(MIE_MTIE),
             _ => {
-                let word = (ENABLE_CONTEXT0 + (line as usize / 32) * 4) as *mut u32;
+                let word = (ENABLE + (line as usize / 32) * 4) as *mut u32;
                 // SAFETY: PLIC register, and the kernel checks the line's range.
                 unsafe { word.write_volatile(word.read_volatile() & !(1 << (line % 32))) };
             }
@@ -112,7 +111,7 @@ impl Controller for Plic {
                 // SAFETY: CLINT register; clears the software interrupt.
                 #[cfg(not(CONFIG_RISCV_S_MODE))]
                 unsafe {
-                    MSIP0.write_volatile(0)
+                    MSIP.write_volatile(0)
                 };
                 // SAFETY: only clears the software interrupt.
                 #[cfg(CONFIG_RISCV_S_MODE)]
@@ -124,7 +123,7 @@ impl Controller for Plic {
             CAUSE_TIMER => Some(TIMER_LINE),
             CAUSE_EXTERNAL => {
                 // SAFETY: PLIC register; reading claims the highest pending source.
-                let line = unsafe { (CLAIM_CONTEXT0 as *mut u32).read_volatile() };
+                let line = unsafe { (CLAIM as *mut u32).read_volatile() };
                 (line != 0).then_some(line)
             }
             _ => None,
@@ -134,7 +133,7 @@ impl Controller for Plic {
     fn complete(line: u32) {
         if line != SOFT_LINE && line != TIMER_LINE {
             // SAFETY: PLIC register; writing the claimed source completes it.
-            unsafe { (CLAIM_CONTEXT0 as *mut u32).write_volatile(line) };
+            unsafe { (CLAIM as *mut u32).write_volatile(line) };
         }
     }
 
@@ -142,7 +141,7 @@ impl Controller for Plic {
         // SAFETY: CLINT register; raises the software interrupt on this hart.
         #[cfg(not(CONFIG_RISCV_S_MODE))]
         unsafe {
-            MSIP0.write_volatile(1)
+            MSIP.write_volatile(1)
         };
         // SAFETY: only raises the software interrupt on this hart.
         #[cfg(CONFIG_RISCV_S_MODE)]

@@ -1,0 +1,85 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS", "PORT_BOARDS_WITH_USER_MODE", "SIM_BOARD")
+
+# QEMU doesn't model a cache's contents. So this shows that each instruction runs where it's meant to,
+# without faulting, and that a CPU's own say on its caches is what's read, not that any of it does what it
+# should. That's for the model in kcore, and the test bed on the simulator, which runs on it.
+hermes_test(
+    name = "cache",
+    srcs = ["main.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS,
+    compile_data = ["enable_bits.rs"],
+)
+
+hermes_test(
+    name = "boot",
+    srcs = ["boot.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS,
+    compile_data = ["enable_bits.rs"],
+)
+
+# Each is a fault in user mode, on any board where there's such a thing.
+hermes_test(
+    name = "user",
+    srcs = ["user.rs"],
+    boards = [b for b in ALL_BOARDS + PORT_BOARDS_WITH_USER_MODE if b != SIM_BOARD],
+)
+
+# What the port does with `hermes::cache` as a whole, on a model of a cache with real contents.
+hermes_test(
+    name = "sim_test_bed",
+    srcs = ["sim_test_bed.rs"],
+    boards = [SIM_BOARD],
+    sim_seeds = 3,
+)
+
+hermes_test(
+    name = "sim_coherent",
+    srcs = ["sim_coherent.rs"],
+    boards = [SIM_BOARD],
+    conf = "coherent.conf",
+    sim_seeds = 1,
+)
+
+# Off, by Kconfig: everything's free, and it's off, wherever a CPU can say.
+hermes_test(
+    name = "off",
+    srcs = ["off.rs"],
+    boards = [
+        SIM_BOARD,
+        "qemu_arm64",
+        "qemu_cortex_a15",
+        "qemu_cortex_a9",
+        "qemu_cortex_m7",
+        "qemu_cortex_m55",
+        "qemu_cortex_r52",
+        "qemu_riscv32",
+        "qemu_riscv64",
+        "qemu_x86_64",
+    ],
+    conf = "off.conf",
+)
+
+# A core without Zicbom, which faults on any such instruction. The port mustn't use one.
+[hermes_test(
+    name = "no_zicbom_" + cpu,
+    srcs = ["no_zicbom.rs"],
+    boards = ["qemu_" + board],
+    conf = "no_zicbom.conf",
+    qemu_args = ["-cpu", cpu + ",zicbom=false"],
+) for cpu, board in [("rv32", "riscv32"), ("rv64", "riscv64")]]
+
+# Modern x86 CPUs, by the parts that QEMU's default doesn't have: clflushopt and CPUID's own geometry.
+hermes_test(
+    name = "x86_cpuid_intel",
+    srcs = ["x86_cpuid.rs"],
+    boards = ["qemu_x86_64"],
+    qemu_args = ["-cpu", "Skylake-Server"],
+)
+
+hermes_test(
+    name = "x86_cpuid_amd",
+    srcs = ["x86_cpuid.rs"],
+    boards = ["qemu_x86_64"],
+    qemu_args = ["-cpu", "EPYC"],
+)

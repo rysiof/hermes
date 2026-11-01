@@ -1,5 +1,5 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS", "ARM32_M_BOARDS", "DISK_ARGS", "PORT_BOARDS")
+load("//build:registry.bzl", "ALL_BOARDS", "ARM32_M_BOARDS", "DISK_ARGS", "PORT_BOARDS", "RISCV_S_BOARDS")
 
 hermes_test(
     name = "zbus",
@@ -173,7 +173,7 @@ _DISK_BOARDS_FLASH = sorted(DISK_ARGS["pflash"].keys())
 [hermes_test(
     name = name,
     srcs = ["serial.rs"],
-    boards = ALL_BOARDS + ARM32_M_BOARDS,
+    boards = ALL_BOARDS + ARM32_M_BOARDS + RISCV_S_BOARDS,
     conf = conf,
     session = "serial.session",
 ) for name, conf in [

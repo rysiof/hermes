@@ -1,0 +1,13 @@
+/ {
+    emul0: emul0 {
+        compatible = "hermes,dma-emul";
+        dma-channels = <4>;
+        chunk-size = <64>;
+    };
+
+    emul1: emul1 {
+        compatible = "hermes,dma-emul";
+        dma-channels = <2>;
+        chunk-size = <16>;
+    };
+};

@@ -36,26 +36,11 @@ _start:
     mcr p15, 0, r0, c7, c5, 0
     mcr p15, 0, r0, c7, c5, 6
     mcr p15, 0, r0, c8, c7, 0
-
-    // And the first level of data cache, by set and way. What's further out isn't on yet.
-    mcr p15, 2, r0, c0, c0, 0   // CSSELR: level 1 data
-    isb
-    mrc p15, 1, r1, c0, c0, 0   // CCSIDR
-    ubfx r2, r1, #0, #3         // log2(words in a line) - 2
-    add r2, r2, #4              // log2(bytes in a line)
-    ubfx r3, r1, #3, #10        // ways - 1
-    clz r4, r3                  // where the way goes in the operand
-    ubfx r5, r1, #13, #15       // sets - 1
-1:  mov r6, r3
-2:  lsl r7, r6, r4
-    lsl r8, r5, r2
-    orr r7, r7, r8
-    mcr p15, 0, r7, c7, c6, 2   // DCISW
-    subs r6, r6, #1
-    bge 2b
-    subs r5, r5, #1
-    bge 1b
     dsb
+    isb
+
+    // And the data caches as far as memory, by set and way, as what's further out comes on with these.
+    bl __dcache_by_set_way
 
     // Copy .data from its load address, a no-op when ROM and RAM coincide.
     ldr r0, =__data_start
@@ -108,9 +93,9 @@ _start:
     mcr p15, 0, r1, c1, c0, 1   // ACTLR.SMP
     isb
 
-    // SCTLR: enable M, C, Z and I; low vectors for now; no TEX remap, access flag or alignment checks.
+    // SCTLR: enable M, C, Z and I, as the first and last of those are configured; low vectors for now; no TEX remap, access flag or alignment checks.
     mrc p15, 0, r0, c1, c0, 0
-    ldr r1, =((1 << 0) | (1 << 2) | (1 << 11) | (1 << 12))
+    ldr r1, =((1 << 0) | ({dcache} << 2) | (1 << 11) | ({icache} << 12))
     orr r0, r0, r1
     ldr r1, =((1 << 1) | (1 << 13) | (1 << 28) | (1 << 29))
     bic r0, r0, r1
@@ -128,7 +113,9 @@ _start:
     .balign 16384
 __boot_root:
     .skip 16384
-    "#
+    "#,
+    dcache = const cfg!(CONFIG_DCACHE) as u32,
+    icache = const cfg!(CONFIG_ICACHE) as u32,
 );
 
 /// How reset and power off work on a machine with PSCI: QEMU's `virt` answers `hvc` itself, as it has
@@ -166,8 +153,38 @@ mod board {
     }
 }
 
+/// A Zynq's system-level control registers, which reset the machine, and have nothing to turn it off.
+#[cfg(CONFIG_ARM32_ZYNQ_SLCR)]
+mod board {
+    use super::super::cortex_ar::{ADP_STOPPED_APPLICATION_EXIT, SEMIHOSTING_SYS_EXIT};
+    use core::arch::asm;
+    use hermes_dt::labels::slcr;
+
+    const SLCR_UNLOCK: usize = slcr::REG_ADDR + 0x008;
+    const UNLOCK_KEY: u32 = 0xdf0d;
+    const PSS_RST_CTRL: usize = slcr::REG_ADDR + 0x200;
+    const SOFT_RST: u32 = 1;
+
+    pub fn reset() {
+        // SAFETY: registers of the devicetree's node for this one thing, which resets the machine.
+        unsafe {
+            (SLCR_UNLOCK as *mut u32).write_volatile(UNLOCK_KEY);
+            (PSS_RST_CTRL as *mut u32).write_volatile(SOFT_RST);
+        }
+    }
+
+    pub fn power_off() {
+        // SAFETY: semihosting call, as in `exit`.
+        unsafe {
+            asm!("svc #0x123456", in("r0") SEMIHOSTING_SYS_EXIT, in("r1") ADP_STOPPED_APPLICATION_EXIT);
+        }
+    }
+
+    pub(crate) use super::a9_cycle_count as cycle_count;
+}
+
 /// A Versatile Express motherboard has a system controller, which does these by request.
-#[cfg(CONFIG_CPU_CORTEX_A9)]
+#[cfg(all(CONFIG_CPU_CORTEX_A9, not(CONFIG_ARM32_ZYNQ_SLCR)))]
 mod board {
     const SYS_CFGCTRL: *mut u32 = 0x1000_00a4 as *mut u32;
     const SYS_CFGSTAT: *const u32 = 0x1000_00a8 as *const u32;
@@ -205,20 +222,23 @@ mod board {
         request(FUNCTION_SHUTDOWN);
     }
 
-    /// An A9 has no generic timer. Its global timer counts, whether or not it's the system timer.
-    pub fn cycle_count() -> u64 {
-        use hermes_dt::labels::gtimer;
-        let low = gtimer::REG_ADDR as *const u32;
-        let high = (gtimer::REG_ADDR + 4) as *const u32;
-        // SAFETY: reads of a free-running counter, whose two halves can't be read in one go, so that
-        // it's read until the high half stays the same.
-        unsafe {
-            loop {
-                let before = high.read_volatile();
-                let count = low.read_volatile();
-                if high.read_volatile() == before {
-                    return u64::from(before) << 32 | u64::from(count);
-                }
+    pub(crate) use super::a9_cycle_count as cycle_count;
+}
+
+/// An A9 has no generic timer. Its global timer counts, whether or not it's the system timer.
+#[cfg(CONFIG_CPU_CORTEX_A9)]
+pub(crate) fn a9_cycle_count() -> u64 {
+    use hermes_dt::labels::gtimer;
+    let low = gtimer::REG_ADDR as *const u32;
+    let high = (gtimer::REG_ADDR + 4) as *const u32;
+    // SAFETY: reads of a free-running counter, whose two halves can't be read in one go, so that
+    // it's read until the high half stays the same.
+    unsafe {
+        loop {
+            let before = high.read_volatile();
+            let count = low.read_volatile();
+            if high.read_volatile() == before {
+                return u64::from(before) << 32 | u64::from(count);
             }
         }
     }

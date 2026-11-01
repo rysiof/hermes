@@ -66,6 +66,16 @@
         compatible = "intel,tco-wdt";
     };
 
+    /* On the machine if it's asked for, with `-device edu`. It's QEMU's model for teaching. */
+    dma_edu: dma-edu {
+        compatible = "hermes,edu-pci";
+        status = "disabled";
+        bar-address = <0xc0400000>;
+        interrupt-parent = <&lapic>;
+        /* Not wired: it's where its MSI's vector says. Above the I/O APIC's pins. */
+        interrupts = <40 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
     virtio_pci: virtio-pci {
         compatible = "hermes,virtio-pci";
         bar-address = <0xc0200000>;

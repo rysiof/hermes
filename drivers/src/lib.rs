@@ -7,6 +7,8 @@
 
 pub mod bus;
 pub mod counter;
+#[cfg(CONFIG_DMA)]
+pub mod dma;
 #[cfg(CONFIG_EEPROM)]
 pub mod eeprom;
 pub mod entropy;

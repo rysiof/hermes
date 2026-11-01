@@ -25,6 +25,16 @@ config UART_NRF
 	default y
 	depends on DT_HAS_NORDIC_NRF_UART_ENABLED
 
+config UART_XLNX_PS
+	bool "Cadence UART, as on Xilinx Zynq and ZynqMP"
+	default y
+	depends on DT_HAS_XLNX_XUARTPS_ENABLED
+
+config UART_SIFIVE
+	bool "SiFive UART"
+	default y
+	depends on DT_HAS_SIFIVE_UART0_ENABLED
+
 config INTC_PLIC
 	bool "RISC-V PLIC"
 	default y
@@ -244,6 +254,69 @@ config I2C_SIM
 	bool "Simulated I2C bus with an AT24 on it, in software only"
 	default y
 	depends on I2C && DT_HAS_HERMES_SIM_I2C_ENABLED
+
+config DMA
+	bool "DMA controllers"
+	default y
+	depends on CACHE_MANAGEMENT
+
+config DMA_MAX_BLOCKS
+	int "Blocks in a channel's chain, at most"
+	depends on DMA
+	default 4 if ARMV6_M
+	default 16
+	help
+	  This much is kept for every channel of every controller there is.
+
+config DMA_EMUL
+	bool "Simulated DMA controller, in software, with a thread"
+	default y
+	depends on DMA && MULTITHREADING && DT_HAS_HERMES_DMA_EMUL_ENABLED
+
+config DMA_EMUL_WORKER_STACK_SIZE
+	int "Stack of the simulated controller's thread"
+	depends on DMA_EMUL
+	default 768 if ARMV6_M
+	default 4096 if ARM64_HARD_FLOAT
+	default 2048
+
+config DMA_EMUL_WORKER_PRIORITY
+	int "Priority of the simulated controller's thread"
+	depends on DMA_EMUL
+	default 20
+	help
+	  Below main's and most others, so that a transfer going round and round doesn't keep them
+	  from running. So what's waiting for one has to wait, rather than spin.
+
+config DMA_PL08X
+	bool "ARM PL080 and PL081"
+	default y
+	depends on DMA && DT_HAS_ARM_PL08X_ENABLED
+
+config DMA_PL330
+	bool "ARM PL330"
+	default y
+	depends on DMA && DT_HAS_ARM_PL330_ENABLED
+
+config DMA_PL330_PROGRAM_SIZE
+	int "Room for each channel's program, in bytes"
+	depends on DMA_PL330
+	default 1024
+
+config DMA_ZDMA
+	bool "Xilinx ZDMA, on ZynqMP"
+	default y
+	depends on DMA && DT_HAS_XLNX_ZYNQMP_DMA_1_0_ENABLED
+
+config DMA_PDMA
+	bool "SiFive PDMA"
+	default y
+	depends on DMA && DT_HAS_SIFIVE_FU540_C000_PDMA_ENABLED
+
+config DMA_EDU
+	bool "QEMU's edu device: a model for teaching, with a DMA engine"
+	default y
+	depends on DMA && PCI_ECAM && LAPIC && DT_HAS_HERMES_EDU_PCI_ENABLED
 
 config SPI
 	bool "SPI controllers"

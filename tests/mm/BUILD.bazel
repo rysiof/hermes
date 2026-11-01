@@ -1,5 +1,5 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "MMU_BOARDS")
+load("//build:registry.bzl", "MMU_BOARDS", "RISCV_S_BOARDS")
 
 hermes_test(
     name = "mapping",
@@ -124,4 +124,15 @@ hermes_test(
     compile_data = ["paging_common.rs"],
     conf = "tracking_svade.conf",
     qemu_args = ["-cpu", "rv64,svade=true,svadu=false"],
+)
+
+# A fault paging can't fix, as the entry says all's well, and the hardware says no. Only RISC-V's kernel can
+# arrange that without breaking something else, by turning off `sstatus.SUM`. It has to end, not go on for ever.
+hermes_test(
+    name = "refuse_stuck",
+    srcs = ["refuse_stuck.rs"],
+    boards = RISCV_S_BOARDS,
+    conf = "refuse_stuck.conf",
+    expect_output = "fatal CPU exception",
+    expect_problem = "failed: breaks_the_rule",
 )

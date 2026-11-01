@@ -4,7 +4,7 @@
 //! A buffer belongs to a request by its descriptor: both queues only ever use chains of one, so a
 //! chain's head says which buffer it's using.
 
-use super::queue::{Buffer, SplitQueue, rings_size};
+use super::queue::{Buffer, LINE, SplitQueue, rings_size};
 use super::{DEVICE_NET, SharedMemory, Transport, VirtioError, add_queue, begin, finish, read_config};
 
 const RX: u16 = 0;
@@ -24,10 +24,10 @@ const HEADER_SIZE: usize = 12;
 /// An Ethernet header and the standard payload, without a checksum, which is the device's to add.
 pub const MAX_FRAME: usize = 14 + 1500;
 const MIN_FRAME: usize = 14;
-const BUFFER_SIZE: usize = (HEADER_SIZE + MAX_FRAME).next_multiple_of(64);
+const BUFFER_SIZE: usize = (HEADER_SIZE + MAX_FRAME).next_multiple_of(LINE);
 
-const TX_RINGS: usize = rings_size(QUEUE_SIZE).next_multiple_of(16);
-const RX_BUFFERS: usize = (TX_RINGS + rings_size(QUEUE_SIZE)).next_multiple_of(64);
+const TX_RINGS: usize = rings_size(QUEUE_SIZE);
+const RX_BUFFERS: usize = TX_RINGS + rings_size(QUEUE_SIZE);
 const TX_BUFFERS: usize = RX_BUFFERS + QUEUE_SIZE * BUFFER_SIZE;
 
 /// How much shared memory one needs.

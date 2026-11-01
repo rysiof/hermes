@@ -23,8 +23,12 @@ pub mod ns16550;
 pub mod ns16550_pio;
 #[cfg(CONFIG_UART_PL011)]
 pub mod pl011;
+#[cfg(CONFIG_UART_SIFIVE)]
+pub mod sifive;
 #[cfg(CONFIG_SIM_DEVICES)]
 pub mod sim;
+#[cfg(CONFIG_UART_XLNX_PS)]
+pub mod xlnx_ps;
 
 macro_rules! console_type {
     (ns16550, $node:ident) => {
@@ -38,6 +42,12 @@ macro_rules! console_type {
     };
     (arm_cmsdk_uart, $node:ident) => {
         type ConsoleDevice = cmsdk::Cmsdk;
+    };
+    (xlnx_xuartps, $node:ident) => {
+        type ConsoleDevice = xlnx_ps::XlnxPs;
+    };
+    (sifive_uart0, $node:ident) => {
+        type ConsoleDevice = sifive::Sifive;
     };
     (nordic_nrf_uart, $node:ident) => {
         type ConsoleDevice = nrf_uart::NrfUart;

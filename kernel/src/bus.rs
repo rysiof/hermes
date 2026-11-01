@@ -21,3 +21,24 @@ fn hermes_bus_wait() -> bool {
 fn hermes_device_at_path(path: &str) -> Option<&'static hermes_kcore::device::Device> {
     crate::device::get(path)
 }
+
+/// Writes back what a driver's written to memory for a device to read: what `hermes_drivers` can't
+/// reach `hermes::cache` to say.
+#[cfg(any(CONFIG_DMA, CONFIG_VIRTIO))]
+#[unsafe(no_mangle)]
+fn hermes_dma_clean(_address: usize, _size: usize) {
+    #[cfg(CONFIG_CACHE_MANAGEMENT)]
+    // It's only ever the device reading it, so there's no reason for this to fail.
+    let _ = crate::cache::dma_sync_for_device(_address as *const u8, _size, crate::cache::DmaDirection::ToDevice);
+}
+
+/// Makes the next read of this come from memory, whatever a cache has of it, keeping what's dirty. Every line of this
+/// is either the device's or the caller's, at this moment. So nothing dirty's in the way of anything.
+#[cfg(CONFIG_VIRTIO)]
+#[unsafe(no_mangle)]
+fn hermes_dma_forget(_address: usize, _size: usize) {
+    #[cfg(CONFIG_CACHE_MANAGEMENT)]
+    if crate::cache::dma_needs_maintenance() {
+        crate::cache::data_flush_and_invalidate_range(_address as *const u8, _size);
+    }
+}

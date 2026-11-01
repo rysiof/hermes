@@ -16,6 +16,9 @@ declare -A PLATFORMS=(
     [qemu_cortex_m0]=//build/platforms:cortex_m0
     [qemu_arm64_el3]=//build/platforms:arm64
     [qemu_arm64_fp]=//build/platforms:arm64_fp
+    [qemu_arm64_gicv2]=//build/platforms:arm64
+    [qemu_zcu102]=//build/platforms:arm64
+    [qemu_sifive_u]=//build/platforms:riscv64
     [qemu_raspi3b]=//build/platforms:arm64
     [qemu_cortex_m3]=//build/platforms:cortex_m3
     [qemu_cortex_m4]=//build/platforms:cortex_m4
@@ -28,6 +31,7 @@ declare -A PLATFORMS=(
     [qemu_cortex_a9]=//build/platforms:cortex_a
     [qemu_cortex_a15f]=//build/platforms:cortex_a_hard_float
     [qemu_cortex_r52]=//build/platforms:cortex_r52
+    [qemu_zynq_a9]=//build/platforms:cortex_a
 )
 
 for board in "${!PLATFORMS[@]}"; do
@@ -51,10 +55,24 @@ for board in "${!PLATFORMS[@]}"; do
             "--//build:kconfig_extra=${extra}" //kernel:kernel || status=1
     done
     # Virtio's drivers only exist in an image that enables their devices, which none does by default.
-    if [[ "${board}" != native_sim && "${board}" != qemu_cortex_* && "${board}" != qemu_raspi3b ]]; then
+    if [[ "${board}" != native_sim && "${board}" != qemu_cortex_* && "${board}" != qemu_raspi3b && "${board}" != qemu_zynq_a9 && "${board}" != qemu_zcu102 && "${board}" != qemu_sifive_u ]]; then
         bazel build --config=lint --keep_going \
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
             --//build:app_overlay=//tests/drivers/virtio:absent_overlay //drivers/... //kernel:kernel || status=1
     fi
+    # Nor do DMA's: a board's own controller if it has one, and the simulated one, as those are in overlays.
+    case "${board}" in
+        qemu_cortex_m33) dma_overlays=(pl08x emul) ;;
+        qemu_zynq_a9) dma_overlays=(pl330 emul) ;;
+        qemu_zcu102) dma_overlays=(zdma emul) ;;
+        qemu_sifive_u) dma_overlays=(pdma emul) ;;
+        qemu_x86_64) dma_overlays=(edu emul) ;;
+        *) dma_overlays=(emul) ;;
+    esac
+    for overlay in "${dma_overlays[@]}"; do
+        bazel build --config=lint --keep_going \
+            "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+            "--//build:app_overlay=//tests/dma:${overlay}_overlay" //drivers/... //kernel:kernel || status=1
+    done
 done
 exit "${status}"

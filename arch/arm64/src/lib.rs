@@ -5,6 +5,8 @@
 //! comment on `__fp_take`.
 #![no_std]
 
+mod cache;
+
 use core::arch::{asm, global_asm};
 use hermes_arch_api::{Arch, Context, ExitCode, ResetKind, hermes_pick_switch};
 
@@ -50,6 +52,8 @@ global_asm!(
     .equ GICD, {gicd}
     .equ GICR, {gicr}
     .equ SECURE_GPIO, {secure_gpio}
+    .equ DCACHE_ON, {dcache}
+    .equ ICACHE_ON, {icache}
 
     .equ SCTLR_RES1, 0x30500800
     .equ SCTLR_SPAN, 1 << 23
@@ -171,6 +175,22 @@ __boot_el2:
     eret
 
 __boot_el1:
+    // Nothing's defined about caches and TLBs at reset, and a CPU may have lines marked valid and dirty
+    // that say anything at all: with them on, those would be what's read, and could later overwrite
+    // whatever they name in memory. So off first, whatever got here, and everything in them gone, as a
+    // loader has to have written the image back to memory already, on any boot protocol.
+    mrs x0, sctlr_el1
+    ldr x1, =((1 << 12) | (1 << 2) | 1)
+    bic x0, x0, x1
+    msr sctlr_el1, x0
+    isb
+    ic iallu
+    tlbi vmalle1
+    dsb nsh
+    isb
+    mov x0, xzr
+    bl __dcache_by_set_way
+
     // FP off, as it's off in reset state or not at all, and on later by the hard float code.
     msr cpacr_el1, xzr
 
@@ -188,11 +208,11 @@ __boot_el1:
     isb
 
     // SCTLR, whole, as its reset value is unknown on real hardware and some of what this has to
-    // say differs by CPU: M, C and I on, alignment checking off, the stack alignment checks, EL0
+    // say differs by CPU: M on, C and I as configured, alignment checking off, the stack alignment checks, EL0
     // allowed WFI and WFE. The rest is the old behaviour of each bit, of which the one that matters
     // is SPAN: without it, an exception sets PSTATE.PAN, and the kernel can't read what EL0 can.
     // That's the image itself, in a domain's map, so PAN isn't something this port can have.
-    ldr x0, =(SCTLR_RES1 | SCTLR_SPAN | (1 << 18) | (1 << 16) | (1 << 12) | (3 << 3) | (1 << 2) | 1)
+    ldr x0, =(SCTLR_RES1 | SCTLR_SPAN | (1 << 18) | (1 << 16) | (ICACHE_ON << 12) | (3 << 3) | (DCACHE_ON << 2) | 1)
     msr sctlr_el1, x0
     isb
 
@@ -746,7 +766,10 @@ __boot_l1_table:
     .quad 0x0000000000000000 | (1 << 10) | (0 << 2) | 1
     .quad 0x0000000040000000 | (1 << 10) | (3 << 8) | (1 << 2) | 1
     .endif
-    .fill 510, 8, 0
+    // As Device, for a machine whose devices are up here, such as ZynqMP's.
+    .quad 0x0000000080000000 | (1 << 10) | (0 << 2) | 1
+    .quad 0x00000000c0000000 | (1 << 10) | (0 << 2) | 1
+    .fill 508, 8, 0
     .if HERMES_LOW_RAM
 __boot_l2_table:
     .set boot_block, 0
@@ -768,6 +791,8 @@ __boot_l2_table:
     gicd = const boot_gic::DIST,
     gicr = const boot_gic::REDIST,
     secure_gpio = const SECURE_POWER_GPIO,
+    dcache = const cfg!(CONFIG_DCACHE) as u32,
+    icache = const cfg!(CONFIG_ICACHE) as u32,
 );
 
 /// A thread's FP registers, as they are when not in the CPU.
@@ -881,12 +906,16 @@ const PSCI_SYSTEM_OFF: u64 = 0x8400_0008;
 #[cfg(not(CONFIG_ARM64_BCM2835_PM))]
 const PSCI_SYSTEM_RESET: u64 = 0x8400_0009;
 
-/// Asks whatever's above for PSCI's service, by the way there is at the level this started at. On
+/// Asks whatever's above for PSCI's service, by the way there is at the level this started at, if
+/// there's anything to ask. On
 /// QEMU's `virt`, QEMU itself answers: at the first level it hasn't let this have, which with no
 /// EL2 is `hvc`, and with EL2 is `smc`. At EL3 there's nothing there but what the boot code left,
 /// which only answers `smc` if there's a way to do what's asked. With no way, this returns.
 #[cfg(not(CONFIG_ARM64_BCM2835_PM))]
 fn psci_call(function: u64) {
+    if cfg!(CONFIG_ARM64_NO_FIRMWARE) {
+        return;
+    }
     // SAFETY: a firmware call. These functions take no arguments, and only return on failure.
     unsafe {
         match boot_el() {
@@ -1047,16 +1076,7 @@ unsafe impl Arch for Cpu {
     fn set_kernel_stack(_kernel_sp: usize) {}
 
     fn sync_icache(start: usize, size: usize) {
-        const LINE: usize = 64;
-        let end = start + size;
-        let mut at = start & !(LINE - 1);
-        while at < end {
-            // SAFETY: cache maintenance on memory the kernel just wrote.
-            unsafe { asm!("dc cvau, {0}", "ic ivau, {0}", in(reg) at, options(nostack)) };
-            at += LINE;
-        }
-        // SAFETY: only orders the above.
-        unsafe { asm!("dsb ish", "isb", options(nostack)) };
+        cache::sync_icache(start, size);
     }
 
     fn probe_privileged_operation() {
@@ -1136,7 +1156,12 @@ unsafe impl Arch for Cpu {
         bcm2835_reset(true);
         #[cfg(not(CONFIG_ARM64_BCM2835_PM))]
         psci_call(PSCI_SYSTEM_OFF);
-        Self::exit(ExitCode::Failure)
+        // The only way there is, or a failure if there was another that should have worked.
+        Self::exit(if cfg!(CONFIG_ARM64_NO_FIRMWARE) {
+            ExitCode::Success
+        } else {
+            ExitCode::Failure
+        })
     }
 
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {

@@ -2,7 +2,7 @@
 //! header for the device to read, the data, and a status byte for it to write. Data goes through
 //! a block of shared memory, in as many requests as that takes, so a request is at most its size.
 
-use super::queue::{Buffer, SplitQueue, rings_size};
+use super::queue::{Buffer, LINE, SplitQueue, rings_size};
 use super::{DEVICE_BLK, SharedMemory, Transport, VirtioError, add_queue, begin, finish, read_config, wait_used};
 use crate::storage::{BlockDevice, SECTOR_SIZE, StorageError, check_sectors};
 
@@ -26,9 +26,10 @@ const STATUS_UNSUPPORTED: u8 = 2;
 /// Not something a device would say, so that one saying nothing can be told apart.
 const STATUS_UNSET: u8 = 0xff;
 
-const HEADER: usize = rings_size(QUEUE_SIZE).next_multiple_of(16);
+const HEADER: usize = rings_size(QUEUE_SIZE);
 const HEADER_SIZE: usize = 16;
-const STATUS: usize = HEADER + HEADER_SIZE;
+/// The device writes this, and the CPU writes the header: so it's on a line of its own.
+const STATUS: usize = (HEADER + HEADER_SIZE).next_multiple_of(LINE);
 const DATA: usize = (STATUS + 1).next_multiple_of(SECTOR_SIZE);
 
 /// How much can go in one request. Longer transfers take several.
@@ -526,6 +527,20 @@ mod mod_scenarios {
         let mut back = vec![0; data.len()];
         assert_eq!(volume.read(&mut file, &mut back).unwrap(), data.len());
         assert_eq!(back, data);
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    #[test]
+    fn what_a_device_writes_is_on_lines_of_its_own() {
+        assert_eq!(HEADER % LINE, 0);
+        assert_eq!(STATUS % LINE, 0);
+        assert!(HEADER + HEADER_SIZE <= STATUS);
+        assert_eq!(DATA % LINE, 0);
+        assert!(STATUS + LINE <= DATA);
     }
 }
 

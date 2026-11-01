@@ -3,11 +3,15 @@
 
 pub mod boot;
 mod bus;
+#[cfg(CONFIG_CACHE_MANAGEMENT)]
+pub mod cache;
 pub mod clocks;
 pub mod console;
 #[cfg(CONFIG_CPU_LOAD)]
 pub mod cpu_load;
 pub mod device;
+#[cfg(CONFIG_DMA)]
+pub mod dma;
 #[cfg(CONFIG_USERSPACE)]
 pub mod domain;
 #[cfg(CONFIG_EEPROM)]

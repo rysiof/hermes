@@ -7,6 +7,8 @@
 //! and goes straight to the kernel's map, and back on the way out: see `CONFIG_RISCV_S_MODE` in §7.23.
 #![no_std]
 
+mod cache;
+
 use core::arch::{asm, global_asm};
 use hermes_arch_api::{Arch, Context, ExitCode, ResetKind, hermes_pick_switch, hermes_thread_main};
 
@@ -86,6 +88,13 @@ xlen_asm!(
 _start:
     csrw mie, zero
     csrw mstatus, zero
+    # A machine can start every hart here, and the kernel uses one. This is the end of the others.
+    csrr t0, mhartid
+    li t1, {boot_hart}
+    beq t0, t1, 6f
+5:  wfi
+    j 5b
+6:
     .if HERMES_S_MODE
     j __shim_start
     .global __s_start
@@ -391,6 +400,7 @@ __thread_start:
     tval = const csr::TVAL,
     status_ie = const csr::STATUS_IE,
     status_pp = const csr::STATUS_PP,
+    boot_hart = const hermes_config::RISCV_BOOT_HART,
 );
 
 /// Works out what a fault was, and sends those that page tables could have caused to the kernel.
@@ -525,7 +535,7 @@ __shim_stack_top:
 
 /// As the machine's timer compare register is the shim's alone, this is the way to set it.
 #[cfg(CONFIG_RISCV_S_MODE)]
-const MTIMECMP_ADDRESS: usize = hermes_dt::labels::clint::REG_ADDR + 0x4000;
+const MTIMECMP_ADDRESS: usize = hermes_dt::labels::clint::REG_ADDR + 0x4000 + hermes_dt::labels::clint::HART as usize * 8;
 
 #[cfg(CONFIG_RISCV_S_MODE)]
 const SHIM_SET_TIMER: usize = 0;
@@ -578,10 +588,90 @@ unsafe extern "C" {
 
 const STATUS_IE: usize = csr::STATUS_IE;
 
-#[cfg(not(CONFIG_RISCV_S_MODE))]
-const SIFIVE_TEST: *mut u32 = 0x10_0000 as *mut u32;
-const SIFIVE_TEST_PASS: u32 = 0x5555;
-const SIFIVE_TEST_RESET: u32 = 0x7777;
+/// The test device on QEMU's `virt`.
+#[cfg(not(CONFIG_RISCV_SEMIHOSTING_EXIT))]
+mod board {
+    use super::ExitCode;
+
+    #[cfg(not(CONFIG_RISCV_S_MODE))]
+    const SIFIVE_TEST: *mut u32 = 0x10_0000 as *mut u32;
+    const SIFIVE_TEST_PASS: u32 = 0x5555;
+    const SIFIVE_TEST_RESET: u32 = 0x7777;
+
+    pub fn exit(code: ExitCode) {
+        let value = match code {
+            ExitCode::Success => SIFIVE_TEST_PASS,
+            ExitCode::Failure => 0x3333 | (1 << 16),
+        };
+        write(value);
+    }
+
+    pub fn reset() {
+        write(SIFIVE_TEST_RESET);
+    }
+
+    /// Only machine mode has this, so from supervisor mode it has to be asked.
+    #[cfg(CONFIG_RISCV_S_MODE)]
+    fn write(value: u32) {
+        super::shim_end(value);
+    }
+
+    #[cfg(not(CONFIG_RISCV_S_MODE))]
+    fn write(value: u32) {
+        // SAFETY: writing the finisher ends the machine, or resets it.
+        unsafe { SIFIVE_TEST.write_volatile(value) };
+    }
+}
+
+/// A machine with no test device: asking QEMU to stop, and a pin that resets it.
+#[cfg(CONFIG_RISCV_SEMIHOSTING_EXIT)]
+mod board {
+    use super::{ExitCode, asm};
+
+    const SYS_EXIT: usize = 0x18;
+    const ADP_STOPPED_APPLICATION_EXIT: usize = 0x20026;
+    const ADP_STOPPED_RUN_TIME_ERROR: usize = 0x20023;
+    const GPIO_OUTPUT_ENABLE: usize = hermes_dt::labels::restart_gpio::REG_ADDR + 0x08;
+    const GPIO_OUTPUT_VALUE: usize = hermes_dt::labels::restart_gpio::REG_ADDR + 0x0c;
+    /// Active low.
+    const RESTART_PIN: u32 = 1 << 10;
+
+    /// By the sequence QEMU looks for around `ebreak`, none of which may be compressed. RV32 only
+    /// has a reason, which it maps to QEMU's exit status 0 or 1. RV64 has a block in memory, with the status in it.
+    pub fn exit(code: ExitCode) {
+        let (reason, status) = match code {
+            ExitCode::Success => (ADP_STOPPED_APPLICATION_EXIT, 0),
+            ExitCode::Failure => (ADP_STOPPED_RUN_TIME_ERROR, 1),
+        };
+        let block = [reason, status];
+        #[cfg(target_pointer_width = "64")]
+        let argument = block.as_ptr() as usize;
+        #[cfg(target_pointer_width = "32")]
+        let argument = block[0];
+        // SAFETY: a semihosting call; the host reads `block` and stops the machine.
+        unsafe {
+            asm!(
+                ".option push",
+                ".option norvc",
+                ".balign 16",
+                "slli x0, x0, 0x1f",
+                "ebreak",
+                "srai x0, x0, 7",
+                ".option pop",
+                in("a0") SYS_EXIT,
+                in("a1") argument,
+            );
+        }
+    }
+
+    pub fn reset() {
+        // SAFETY: registers of the devicetree's node for this one thing, which resets the machine.
+        unsafe {
+            (GPIO_OUTPUT_VALUE as *mut u32).write_volatile(0);
+            (GPIO_OUTPUT_ENABLE as *mut u32).write_volatile(RESTART_PIN);
+        }
+    }
+}
 
 const SWITCH_REGS: usize = 13;
 const XLEN: usize = size_of::<usize>();
@@ -699,6 +789,7 @@ unsafe impl Arch for Cpu {
     /// Nothing to do: the trap path set `mscratch` on the way out of this thread's last trap.
     fn set_kernel_stack(_kernel_sp: usize) {}
 
+    /// All of it, as `fence.i` takes no range, which also waits for the data this hart wrote.
     fn sync_icache(_start: usize, _size: usize) {
         // SAFETY: only orders instruction fetches after earlier writes.
         unsafe { asm!("fence.i") };
@@ -734,42 +825,24 @@ unsafe impl Arch for Cpu {
     }
 
     fn exit(code: ExitCode) -> ! {
-        let value = match code {
-            ExitCode::Success => SIFIVE_TEST_PASS,
-            ExitCode::Failure => 0x3333 | (1 << 16),
-        };
-        #[cfg(CONFIG_RISCV_S_MODE)]
-        shim_end(value);
-        // SAFETY: writing the finisher ends the machine.
-        #[cfg(not(CONFIG_RISCV_S_MODE))]
-        unsafe {
-            SIFIVE_TEST.write_volatile(value)
-        };
-        #[cfg(not(CONFIG_RISCV_S_MODE))]
+        board::exit(code);
         loop {
             // SAFETY: wfi has no memory effects.
             unsafe { asm!("wfi") };
         }
     }
 
-    /// The test device has one reset, so the two kinds are the same here.
+    /// There's the one reset either way, so the two kinds are the same here.
     fn reset(_kind: ResetKind) -> ! {
-        #[cfg(CONFIG_RISCV_S_MODE)]
-        shim_end(SIFIVE_TEST_RESET);
-        // SAFETY: writing this value resets the machine.
-        #[cfg(not(CONFIG_RISCV_S_MODE))]
-        unsafe {
-            SIFIVE_TEST.write_volatile(SIFIVE_TEST_RESET)
-        };
-        #[cfg(not(CONFIG_RISCV_S_MODE))]
+        board::reset();
         loop {
             // SAFETY: wfi has no memory effects.
             unsafe { asm!("wfi") };
         }
     }
 
-    /// The test device's "pass" stops the machine, and with QEMU, QEMU. It's the same register
-    /// `exit` uses, because it's the only off switch this machine has.
+    /// The only off switch there is, on either way of doing these: it stops the machine, and with
+    /// QEMU, QEMU.
     fn power_off() -> ! {
         Self::exit(ExitCode::Success)
     }

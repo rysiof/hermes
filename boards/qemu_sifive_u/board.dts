@@ -1,0 +1,81 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* QEMU's `sifive_u`, like an FU540: hart 0 is an E51, with no supervisor mode or FPU, and 1 and up are
+ * U54s. This runs on the first U54, with the E51 parked at boot. A hart has a PLIC context for each
+ * mode, and the E51 only has one: so machine mode on hart 1 is context 1. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,sram = &ram0;
+        hermes,memprot = &pmp;
+        hermes,console = &uart0;
+        hermes,intc = &plic;
+        hermes,timer = &clint;
+    };
+
+    ram0: memory@80000000 {
+        compatible = "mmio-sram";
+        reg = <0x80000000 0x4000000>;
+    };
+
+    /* What a U54 has, real or QEMU's. */
+    pmp: memprot {
+        compatible = "riscv,pmp";
+        regions = <8>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        uart0: serial@10010000 {
+            compatible = "sifive,uart0";
+            reg = <0x10010000 0x1000>;
+            interrupt-parent = <&plic>;
+            interrupts = <4 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        dma0: dma@3000000 {
+            compatible = "sifive,fu540-c000-pdma";
+            reg = <0x3000000 0x100000>;
+            status = "disabled";
+            interrupt-parent = <&plic>;
+            interrupts = <23 HERMES_IRQ_PRIO_DEFAULT>,
+                         <24 HERMES_IRQ_PRIO_DEFAULT>,
+                         <25 HERMES_IRQ_PRIO_DEFAULT>,
+                         <26 HERMES_IRQ_PRIO_DEFAULT>,
+                         <27 HERMES_IRQ_PRIO_DEFAULT>,
+                         <28 HERMES_IRQ_PRIO_DEFAULT>,
+                         <29 HERMES_IRQ_PRIO_DEFAULT>,
+                         <30 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        /* Its pin 10 resets the machine. */
+        restart_gpio: gpio@10060000 {
+            compatible = "sifive,gpio-restart";
+            reg = <0x10060000 0x1000>;
+        };
+
+        clint: timer@2000000 {
+            compatible = "riscv,clint0";
+            reg = <0x2000000 0x10000>;
+            clock-frequency = <1000000>;
+            hart = <1>;
+        };
+
+        plic: interrupt-controller@c000000 {
+            compatible = "sifive,plic-1.0.0";
+            reg = <0xc000000 0x4000000>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+            riscv,ndev = <53>;
+            context = <1>;
+        };
+    };
+};

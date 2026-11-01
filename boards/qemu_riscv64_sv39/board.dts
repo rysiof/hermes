@@ -16,3 +16,8 @@
 &pmp {
     status = "disabled";
 };
+
+/* Hart 0's second context is supervisor mode's. */
+&plic {
+    context = <1>;
+};

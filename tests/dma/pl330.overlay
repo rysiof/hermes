@@ -1,0 +1,5 @@
+&dma0 {
+    status = "okay";
+    /* More than the machine has, so that a program can be got to fault by what it's told. */
+    dma-requests = <16>;
+};
