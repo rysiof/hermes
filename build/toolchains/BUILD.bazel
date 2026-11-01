@@ -2,7 +2,7 @@
 
 load(":toolchains.bzl", "hermes_toolchain")
 
-exports_files(["llvm_tools.bzl", "rpm_binutils.bzl"])
+exports_files(["llvm_tools.bzl", "rpm_binutils.bzl", "xtensa_linker.bzl"])
 
 hermes_toolchain(
     name = "mips",
@@ -33,6 +33,23 @@ hermes_toolchain(
     ],
     linker = "@hermes_sparc_binutils//:ld",
     triple = "sparc-unknown-none-elf",
+)
+
+# Not the target's own CPU: an ESP32's core has an FPU, on which LLVM can't select some of `core`, and
+# it's windowed, which no one needs for this. With no `windowed` feature, it's the call0 ABI.
+hermes_toolchain(
+    name = "xtensa",
+    constraints = ["@platforms//cpu:xtensa"],
+    flags = [
+        "-Ctarget-cpu=generic",
+        "-Ctarget-feature=+density,+mul32,+nsa,+sext,+minmax,+clamps,+loop,+div32,+s32c1i",
+    ],
+    link_flags = [
+        "-Clinker-flavor=ld",
+        "-Clink-arg=--no-relax",
+    ],
+    linker = "@hermes_xtensa_linker//:ld",
+    triple = "xtensa-esp32-none-elf",
 )
 
 # There's no bare-metal 32-bit x86 target and a target file would take nightly's -Z flags. So the

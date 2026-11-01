@@ -30,6 +30,10 @@ config ARCH_X86
 	bool "32-bit x86"
 	select NEW_ARCH_NO_CACHE
 
+config ARCH_XTENSA
+	bool "Xtensa, by the call0 ABI"
+	select NEW_ARCH_NO_CACHE
+
 config ARCH_SIM
 	bool "Host simulator"
 

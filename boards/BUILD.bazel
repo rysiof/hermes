@@ -69,6 +69,8 @@ filegroup(
         "//boards/qemu_x86_64:defconfig",
         "//boards/qemu_x86:board.dts",
         "//boards/qemu_x86:defconfig",
+        "//boards/qemu_xtensa:board.dts",
+        "//boards/qemu_xtensa:defconfig",
         "//boards/qemu_zcu102:board.dts",
         "//boards/qemu_zcu102:defconfig",
         "//boards/qemu_zynq_a9:board.dts",

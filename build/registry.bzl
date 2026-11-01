@@ -276,6 +276,12 @@ _RISCV_BOARDS = {
 
 # Architectures other than those above, each with only the tests of what its port does: see §7.26.
 _NEW_ARCH_BOARDS = {
+    "qemu_xtensa": {
+        "platform": "//build/platforms:xtensa",
+        "qemu": "qemu-system-xtensa",
+        "qemu_args": ["-machine", "sim", "-cpu", "dc233c", "-m", "128M", "-semihosting"],
+        "exit": "semihosting",
+    },
     "qemu_x86": {
         "platform": "//build/platforms:x86_32",
         "qemu": "qemu-system-i386",
@@ -321,7 +327,7 @@ NEW_ARCH_BOARDS = sorted(_NEW_ARCH_BOARDS.keys())
 _NO_USER_MODE_BOARDS = ["qemu_cortex_m0", "qemu_riscv32e", "qemu_riscv32_xip"] + NEW_ARCH_BOARDS
 SMALL_RAM_BOARDS = ["qemu_cortex_m0", "qemu_riscv32_xip"]
 # The console on these has no interrupt in the devicetree, so nothing can wait for input on it.
-NO_CONSOLE_IRQ_BOARDS = ["qemu_cortex_r52"]
+NO_CONSOLE_IRQ_BOARDS = ["qemu_cortex_r52", "qemu_xtensa"]
 PORT_BOARDS_WITH_USER_MODE = [b for b in PORT_BOARDS if b not in _NO_USER_MODE_BOARDS]
 PORT_BOARDS_WITH_RAM = [b for b in PORT_BOARDS if b not in SMALL_RAM_BOARDS]
 # Without those whose memory protection can't hold many separate regions in a domain, as user mode's
@@ -336,7 +342,7 @@ BOARDS.update(_NEW_ARCH_BOARDS)
 
 # Other boards that can really reset themselves, as tests of that need. mps3-an536 can't, and
 # nothing answers on zcu102 with no firmware.
-RESET_PORT_BOARDS = [b for b in PORT_BOARDS if b not in ["qemu_cortex_r52", "qemu_leon3", "qemu_riscv32_xip", "qemu_zcu102"]]
+RESET_PORT_BOARDS = [b for b in PORT_BOARDS if b not in ["qemu_cortex_r52", "qemu_leon3", "qemu_riscv32_xip", "qemu_xtensa", "qemu_zcu102"]]
 
 # Runs as a host process, with virtual time.
 SIM_BOARD = "native_sim"

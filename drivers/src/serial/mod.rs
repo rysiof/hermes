@@ -32,6 +32,8 @@ pub mod pl011;
 pub mod sifive;
 #[cfg(CONFIG_SIM_DEVICES)]
 pub mod sim;
+#[cfg(CONFIG_UART_XTENSA_SIM)]
+pub mod xtensa_sim;
 #[cfg(CONFIG_UART_XLNX_PS)]
 pub mod xlnx_ps;
 
@@ -59,6 +61,9 @@ macro_rules! console_type {
     };
     (gaisler_apbuart, $node:ident) => {
         type ConsoleDevice = apbuart::Apbuart;
+    };
+    (hermes_xtensa_sim_console, $node:ident) => {
+        type ConsoleDevice = xtensa_sim::XtensaSimConsole;
     };
     (hermes_sim_console, $node:ident) => {
         type ConsoleDevice = sim::SimConsole;

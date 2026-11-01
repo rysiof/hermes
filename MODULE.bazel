@@ -152,11 +152,14 @@ rpm_binutils(
     sha256 = "8e042d85c45603658d6076c81361070606bb7c0865fd3ea1b19ad1e929c5f834",
 )
 
-rpm_binutils(
-    name = "hermes_xtensa_binutils",
-    prefix = "xtensa-linux-gnu",
-    rpm = "binutils-xtensa-linux-gnu-2.45-1.fc43.x86_64.rpm",
-    sha256 = "0ccb28814c5c6764b2812e4c67cad584e574197fdf8c22fffaf54ad7b42b24d7",
+# Fedora's binutils for Xtensa are big-endian and only that, as LLVM's Xtensa is little-endian and only
+# that, and LLD has none. This is Espressif's, which their own Rust support uses.
+hermes_xtensa_linker = use_repo_rule("//build/toolchains:xtensa_linker.bzl", "hermes_xtensa_linker")
+
+hermes_xtensa_linker(
+    name = "hermes_xtensa_linker",
+    sha256 = "f708752ebb35cab21f184b2574114ed1187619db0edb8a4ba913c06ca2fa675e",
+    url = "https://github.com/espressif/crosstool-NG/releases/download/esp-16.1.0_20260609/xtensa-esp-elf-16.1.0_20260609-x86_64-linux-gnu.tar.xz",
 )
 
 register_toolchains("//build/toolchains:all")

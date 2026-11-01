@@ -7,10 +7,10 @@
 use core::arch::asm;
 
 /// Stable Rust has no `asm!` for this architecture, but nothing's to stop it running data.
-#[cfg(any(target_arch = "mips", target_arch = "sparc"))]
+#[cfg(any(target_arch = "mips", target_arch = "sparc", target_arch = "xtensa"))]
 fn illegal_instruction() {
-    /// Not an instruction, in the opcode space that's reserved: on SPARC, all zeros is `unimp`.
-    static NOT_CODE: [u32; 2] = [if cfg!(target_arch = "sparc") { 0 } else { 0xffff_ffff }; 2];
+    /// Not an instruction, in the opcode space that's reserved: all zeros is `unimp` on SPARC and `ill` on Xtensa.
+    static NOT_CODE: [u32; 2] = [if cfg!(target_arch = "mips") { 0xffff_ffff } else { 0 }; 2];
     // SAFETY: not safe at all, deliberately. It faults and the image ends.
     unsafe {
         let run: extern "C" fn() = core::mem::transmute(NOT_CODE.as_ptr());
@@ -18,7 +18,7 @@ fn illegal_instruction() {
     }
 }
 
-#[cfg(not(any(target_arch = "mips", target_arch = "sparc")))]
+#[cfg(not(any(target_arch = "mips", target_arch = "sparc", target_arch = "xtensa")))]
 fn illegal_instruction() {
     // SAFETY: not safe at all, deliberately. It faults and the image ends.
     unsafe {

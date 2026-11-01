@@ -42,6 +42,8 @@ pub mod nvic;
 pub mod plic;
 #[cfg(CONFIG_SIM_DEVICES)]
 pub mod sim;
+#[cfg(CONFIG_INTC_XTENSA_CORE)]
+pub mod xtensa_core;
 
 macro_rules! intc_type {
     (sifive_plic_1_0_0, $node:ident) => {
@@ -75,6 +77,10 @@ macro_rules! intc_type {
     (gaisler_irqmp, $node:ident) => {
         /// The controller named by `chosen { hermes,intc }`.
         pub type Intc = irqmp::Irqmp;
+    };
+    (cdns_xtensa_core_intc, $node:ident) => {
+        /// The controller named by `chosen { hermes,intc }`.
+        pub type Intc = xtensa_core::XtensaCore;
     };
     (hermes_sim_intc, $node:ident) => {
         /// The controller named by `chosen { hermes,intc }`.

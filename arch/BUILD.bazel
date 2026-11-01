@@ -9,6 +9,7 @@ alias(
         "//build/platforms:is_arm32": "//arch/arm32",
         "//build/platforms:is_x86_64": "//arch/x86_64",
         "//build/platforms:is_mips": "//arch/mips",
+        "//build/platforms:is_xtensa": "//arch/xtensa",
         "//build/platforms:is_x86_32": "//arch/x86",
         "//build/platforms:is_sparc": "//arch/sparc",
         "//build/platforms:is_sim": "//arch/sim",

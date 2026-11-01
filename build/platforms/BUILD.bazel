@@ -63,6 +63,14 @@ platform(
 )
 
 platform(
+    name = "xtensa",
+    constraint_values = [
+        "@platforms//cpu:xtensa",
+        "@platforms//os:none",
+    ],
+)
+
+platform(
     name = "mips32",
     constraint_values = [
         "@platforms//cpu:mips32",
@@ -347,6 +355,14 @@ config_setting(
     name = "is_x86_32",
     constraint_values = [
         "@platforms//cpu:i386",
+        "@platforms//os:none",
+    ],
+)
+
+config_setting(
+    name = "is_xtensa",
+    constraint_values = [
+        "@platforms//cpu:xtensa",
         "@platforms//os:none",
     ],
 )

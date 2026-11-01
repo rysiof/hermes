@@ -35,6 +35,8 @@ pub mod mips_cp0;
 pub mod nrf_timer;
 #[cfg(CONFIG_SIM_DEVICES)]
 pub mod sim;
+#[cfg(CONFIG_TIMER_XTENSA_CCOUNT)]
+pub mod xtensa_ccount;
 #[cfg(CONFIG_TIMER_SYSTICK)]
 pub mod systick;
 
@@ -50,6 +52,10 @@ macro_rules! timer_type {
     (gaisler_gptimer, $node:ident) => {
         /// The timer named by `chosen { hermes,timer }`.
         pub type SysTimer = gptimer::Gptimer;
+    };
+    (cdns_xtensa_ccount_timer, $node:ident) => {
+        /// The timer named by `chosen { hermes,timer }`.
+        pub type SysTimer = xtensa_ccount::XtensaCcountTimer;
     };
     (arm_armv8_timer, $node:ident) => {
         /// The timer named by `chosen { hermes,timer }`.
