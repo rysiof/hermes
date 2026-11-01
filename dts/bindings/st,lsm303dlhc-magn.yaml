@@ -1,0 +1,7 @@
+description: The magnetometer of an ST LSM303DLHC
+compatible: "st,lsm303dlhc-magn"
+include: base.yaml
+on-bus: i2c
+properties:
+  reg:
+    required: true

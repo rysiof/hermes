@@ -1,0 +1,11 @@
+description: TI TMP421 family of temperature sensors
+compatible: "ti,tmp421"
+include: base.yaml
+on-bus: i2c
+properties:
+  reg:
+    required: true
+  device-id:
+    type: int
+    default: 0x21
+    description: 0x21, 0x22 or 0x23, for which of the family, by how many remote diodes it has.

@@ -50,6 +50,8 @@ pub mod poll;
 pub mod random;
 #[cfg(CONFIG_SETTINGS)]
 pub mod settings;
+#[cfg(CONFIG_SENSOR)]
+pub mod sensor;
 #[cfg(CONFIG_SHELL)]
 pub mod shell;
 #[cfg(CONFIG_SPI)]

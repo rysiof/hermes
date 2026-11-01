@@ -260,6 +260,51 @@ config I2C_SIM
 	default y
 	depends on I2C && DT_HAS_HERMES_SIM_I2C_ENABLED
 
+config I2C_SIM_SENSORS
+	bool "Simulated I2C bus with models of sensors on it, in software only"
+	default y
+	depends on I2C && DT_HAS_HERMES_SIM_SENSOR_I2C_ENABLED
+
+config SENSOR
+	bool "Sensors"
+	default y
+	depends on I2C
+
+config TMP105
+	bool "TI TMP105"
+	default y
+	depends on SENSOR && DT_HAS_TI_TMP105_ENABLED
+
+config TMP421
+	bool "TI TMP421, TMP422 and TMP423"
+	default y
+	depends on SENSOR && DT_HAS_TI_TMP421_ENABLED
+
+config LSM303DLHC_MAGN
+	bool "The magnetometer of an ST LSM303DLHC"
+	default y
+	depends on SENSOR && DT_HAS_ST_LSM303DLHC_MAGN_ENABLED
+
+config BME280
+	bool "Bosch BME280"
+	default y
+	depends on SENSOR && DT_HAS_BOSCH_BME280_ENABLED
+
+config LIS3DH
+	bool "ST LIS3DH"
+	default y
+	depends on SENSOR && DT_HAS_ST_LIS3DH_ENABLED
+
+config SHT3XD
+	bool "Sensirion SHT3x"
+	default y
+	depends on SENSOR && DT_HAS_SENSIRION_SHT3XD_ENABLED
+
+config INA219
+	bool "TI INA219"
+	default y
+	depends on SENSOR && DT_HAS_TI_INA219_ENABLED
+
 config DMA
 	bool "DMA controllers"
 	default y

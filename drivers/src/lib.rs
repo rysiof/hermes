@@ -26,6 +26,8 @@ pub mod memprot;
 pub mod pcie;
 pub mod power_domain;
 pub mod rtc;
+#[cfg(CONFIG_SENSOR)]
+pub mod sensor;
 pub mod serial;
 pub mod shared;
 #[cfg(CONFIG_SPI)]

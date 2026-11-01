@@ -1,0 +1,7 @@
+description: ST LIS3DH accelerometer
+compatible: "st,lis3dh"
+include: base.yaml
+on-bus: i2c
+properties:
+  reg:
+    required: true

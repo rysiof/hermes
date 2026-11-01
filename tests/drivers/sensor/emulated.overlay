@@ -1,0 +1,29 @@
+/ {
+    sim_sensors: sim-sensors {
+        compatible = "hermes,sim-sensor-i2c";
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        bme280: bme280@76 {
+            compatible = "bosch,bme280";
+            reg = <0x76>;
+        };
+
+        lis3dh: lis3dh@18 {
+            compatible = "st,lis3dh";
+            reg = <0x18>;
+        };
+
+        sht3x: sht3x@44 {
+            compatible = "sensirion,sht3xd";
+            reg = <0x44>;
+        };
+
+        ina219: ina219@40 {
+            compatible = "ti,ina219";
+            reg = <0x40>;
+            current-lsb-microamps = <100>;
+            rshunt-micro-ohms = <100000>;
+        };
+    };
+};

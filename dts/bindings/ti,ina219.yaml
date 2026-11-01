@@ -1,0 +1,13 @@
+description: TI INA219 current and power monitor
+compatible: "ti,ina219"
+include: base.yaml
+on-bus: i2c
+properties:
+  reg:
+    required: true
+  current-lsb-microamps:
+    type: int
+    required: true
+  rshunt-micro-ohms:
+    type: int
+    required: true

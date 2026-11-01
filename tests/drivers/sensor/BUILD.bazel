@@ -1,0 +1,26 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
+
+# QEMU's models of a TMP105, a TMP421 and an LSM303DLHC's magnetometer, on QEMU's SBCon.
+hermes_test(
+    name = "qemu",
+    srcs = ["qemu.rs"],
+    bench = True,
+    boards = ["qemu_cortex_m3"],
+    overlay = "qemu.overlay",
+    qemu_args = [
+        "-device", "tmp105,bus=i2c,address=0x48,id=temp0",
+        "-device", "tmp421,bus=i2c,address=0x4c,id=temp1",
+        "-device", "lsm303dlhc_mag,bus=i2c,address=0x1e,id=magn0",
+    ],
+    deps = ["//drivers"],
+)
+
+# Models by the same hand as the drivers, on a simulated bus, and on every board: *model*.
+hermes_test(
+    name = "emulated",
+    srcs = ["emulated.rs"],
+    boards = ALL_BOARDS,
+    overlay = "emulated.overlay",
+    deps = ["//drivers"],
+)
