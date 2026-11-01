@@ -335,6 +335,7 @@ fn back_to_any_cpu() {
 static WANDERER_LAST: AtomicUsize = AtomicUsize::new(usize::MAX);
 static WANDERER_STOP: AtomicBool = AtomicBool::new(false);
 static WANDERER_MOVES: AtomicU32 = AtomicU32::new(0);
+static PUSHED: AtomicBool = AtomicBool::new(false);
 
 fn wander() {
     while !WANDERER_STOP.load(SeqCst) {
@@ -350,6 +351,7 @@ fn push_off_the_cpu() {
     // nobody's blocked, and no CPU that's idle has any reason to wake up but being told.
     let here = current_cpu();
     spin_until(|| WANDERER_LAST.load(SeqCst) != here);
+    PUSHED.store(true, SeqCst);
 }
 
 hermes::thread!(WANDERER, stack = THREAD_STACK, priority = 10, wander);
@@ -413,8 +415,11 @@ hermes::ktest! {
             // Nothing here is pinned but the one doing the pushing, whose only choice is that CPU. It's
             // the other's CPU as of now: the other may move, but that's the point, and it'd end this.
             let there = WANDERER_LAST.load(SeqCst);
+            PUSHED.store(false, SeqCst);
             PUSHER.set_cpu_mask(cpu_bit(there));
             PUSHER.start();
+            // No kernel call, not even a sleep, whose wake would have CPUs looking for other reasons.
+            spin_until(|| PUSHED.load(SeqCst));
             PUSHER.join();
             WANDERER_STOP.store(true, SeqCst);
             WANDERER.join();
@@ -583,6 +588,12 @@ fn run_until_stopped() {
 
 hermes::thread!(VICTIM, stack = THREAD_STACK, priority = 6, run_until_stopped);
 
+fn abort_the_victim() {
+    VICTIM.abort();
+}
+
+hermes::thread!(ABORTER, stack = THREAD_STACK, priority = 6, abort_the_victim);
+
 static NEVER: Semaphore = Semaphore::new(0, 1);
 static NEVER_GOT: AtomicBool = AtomicBool::new(false);
 
@@ -617,7 +628,20 @@ hermes::ktest! {
             spin_until(|| ABORT_ON.load(SeqCst) == cpu);
             let before = ABORT_COUNT.load(SeqCst);
             spin_until(|| ABORT_COUNT.load(SeqCst) > before);
-            VICTIM.abort();
+            if round % 2 == 0 {
+                // By another thread, as this one watches for it being over.
+                ABORTER.set_cpu_mask(ALL_CPUS & !cpu_bit(cpu));
+                ABORTER.start();
+                spin_until(|| VICTIM.is_finished());
+                let seen = ABORT_COUNT.load(SeqCst);
+                for _ in 0..2000 {
+                    core::hint::spin_loop();
+                }
+                assert_eq!(ABORT_COUNT.load(SeqCst), seen, "finished, and it's still running");
+                ABORTER.join();
+            } else {
+                VICTIM.abort();
+            }
             // Not just on its way: it's gone, and nothing it does can be seen after this.
             assert!(VICTIM.is_finished());
             assert_eq!(VICTIM.end(), Some(ThreadEnd::Killed));
@@ -683,6 +707,46 @@ hermes::ktest! {
         }
         RESTARTER.join();
         assert_eq!(RESTARTS.load(SeqCst), 6000);
+    }
+}
+
+// How deep in the kernel lock a thread is goes with it. Kernel code holds it more than once at a switch.
+
+static DEEP_DONE: AtomicBool = AtomicBool::new(false);
+
+fn switch_while_deep() {
+    {
+        let _outer = hermes::lock::KernelGuard::lock();
+        let _inner = hermes::lock::KernelGuard::lock();
+        yield_now();
+    }
+    DEEP_DONE.store(true, SeqCst);
+}
+
+fn shallow_on_the_same_cpu() {
+    // Lets go of the lock it came in with, then and every time. If that's seen as deeper, it stays held.
+    for _ in 0..4 {
+        yield_now();
+    }
+}
+
+hermes::thread!(DEEP, stack = THREAD_STACK, priority = 6, switch_while_deep);
+hermes::thread!(SHALLOW, stack = THREAD_STACK, priority = 6, shallow_on_the_same_cpu);
+
+hermes::ktest! {
+    fn a_switch_takes_how_deep_the_lock_is_with_it() {
+        set_current_cpu_mask(cpu_bit(0));
+        for _ in 0..100 {
+            DEEP_DONE.store(false, SeqCst);
+            SHALLOW.set_cpu_mask(cpu_bit(1));
+            DEEP.set_cpu_mask(cpu_bit(1));
+            SHALLOW.start();
+            DEEP.start();
+            spin_until(|| DEEP_DONE.load(SeqCst));
+            // This needs the lock, and on another CPU, so it's stuck if nobody ever let go.
+            wait_for_all(&[&DEEP, &SHALLOW]);
+        }
+        back_to_any_cpu();
     }
 }
 

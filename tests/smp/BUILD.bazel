@@ -68,6 +68,15 @@ hermes_test(
     timeout_secs = 120,
 )
 
+# A reset has to bring all of them back, not only the one that asked.
+hermes_test(
+    name = "reboot",
+    srcs = ["//tests/pm:reboot.rs"],
+    boards = SMP_BOARDS,
+    expect_resets = 4,
+    timeout_secs = 120,
+)
+
 # These go by which thread runs before which, which is only so on one CPU. So here it's only one that's used of
 # those on the machine, with all the rest of what SMP changes, the kernel lock's spinning included.
 [hermes_test(

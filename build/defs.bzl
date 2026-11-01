@@ -104,7 +104,7 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" \\
                     ("log-expect", ctx.file.log_expect.short_path if ctx.file.log_expect else ""),
                     ("telemetry-expect", ctx.file.telemetry_expect.short_path if ctx.file.telemetry_expect else ""),
                     ("session", ctx.file.session.short_path if ctx.file.session else ""),
-                    ("expect-cpu-resets", str(board.get("cpus", 1) * (CPU_RESETS_AT_START + ctx.attr.expect_resets * board.get("cpu_resets_per_reset", CPU_RESETS_PER_RESET))) if ctx.attr.expect_resets else ""),
+                    ("expect-cpu-resets", str(board.get("cpus", 1) * (CPU_RESETS_AT_START + ctx.attr.expect_resets * board.get("cpu_resets_per_reset", CPU_RESETS_PER_RESET)) + (ctx.attr.expect_resets + 1) * board.get("cpu_resets_per_boot", 0)) if ctx.attr.expect_resets else ""),
                 )
                 if value
             ] + (["--bench"] if ctx.attr.bench else [])),

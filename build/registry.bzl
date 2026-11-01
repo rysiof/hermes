@@ -261,6 +261,8 @@ _SMP_BOARDS = {
         _arm64_virt("cortex-a53"),
         qemu_args = _arm64_virt("cortex-a53")["qemu_args"] + ["-smp", "4"] + _MTTCG,
         cpus = 4,
+        # QEMU's log of resets also has one for each CPU that PSCI starts, in every boot.
+        cpu_resets_per_boot = 3,
     ),
     # All four harts start at the same place, and wait there.
     "qemu_riscv64_smp": dict(
@@ -273,6 +275,8 @@ _SMP_BOARDS = {
         BOARDS["qemu_x86_64"],
         qemu_args = BOARDS["qemu_x86_64"]["qemu_args"] + ["-smp", "4"] + _MTTCG,
         cpus = 4,
+        # And two for each CPU that gets an INIT, in every boot.
+        cpu_resets_per_boot = 6,
     ),
 }
 SMP_BOARDS = sorted(_SMP_BOARDS.keys())

@@ -117,6 +117,10 @@ _start:
     # hart is about to clear. Harts past what's been configured stay here for good.
     li t1, HERMES_CPUS
     bgeu t0, t1, 5f
+    .option push
+    .option norelax
+    la gp, __global_pointer$
+    .option pop
     li t1, 1 << 3
     csrw mie, t1
     la t2, __riscv_hart_stacks
@@ -131,10 +135,6 @@ _start:
     add t1, t1, t0
     sw zero, 0(t1)
     csrw {scratch}, zero
-    .option push
-    .option norelax
-    la gp, __global_pointer$
-    .option pop
     call hermes_secondary_main
     .endif
 5:  wfi

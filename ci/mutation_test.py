@@ -1041,7 +1041,7 @@ MUTATIONS = [
  ("smp: the scheduler lock is ignored","kernel/src/thread.rs","                state.preemptible = slot.params.priority >= NUM_COOP_PRIORITIES as Priority && per_cpu.sched_lock == 0;\n","                state.preemptible = slot.params.priority >= NUM_COOP_PRIORITIES as Priority;\n","//tests/smp:smp_qemu_arm64_smp"),
  ("smp: abort doesn't wait for it to leave","kernel/src/thread.rs","            if !kernel(&mut guard).on_other_cpu(id) {\n","            if true {\n","//tests/smp:smp_qemu_x86_64_smp"),
  ("smp: an aborted thread's mutexes stay held","kernel/src/thread.rs","    Mutex::release_all_held(&mut guard, id);\n","","//tests/smp:smp_qemu_arm64_smp"),
- ("smp: finished is seen before it's left","kernel/src/thread.rs","    let _guard = KernelGuard::lock();\n    end_current(ThreadEnd::Exited(code));\n    Cpu::reschedule();\n","    end_current(ThreadEnd::Exited(code));\n    let _guard = KernelGuard::lock();\n    Cpu::reschedule();\n","//tests/smp:smp_qemu_arm64_smp"),
+ ("smp: finished is seen before it's left","kernel/src/thread.rs","        return self.on_other_cpu(_id);\n","        return false;\n","//tests/smp:smp_qemu_arm64_smp"),
  ("smp: one count of interrupt nesting","kernel/src/irq.rs","    &NESTING[Cpu::cpu_id()]\n","    &NESTING[0]\n","//tests/smp:smp_qemu_arm64_smp"),
  ("smp: one count of spinlocks held","kernel/src/sync/spin.rs","    &HELD[Cpu::cpu_id()]\n","    &HELD[0]\n","//tests/smp:smp_qemu_arm64_smp"),
  ("smp: secondaries keep the boot map","kernel/src/smp.rs","        Protection::init_secondary();\n","","//tests/smp:protection_qemu_arm64_smp"),
@@ -1057,7 +1057,7 @@ MUTATIONS = [
  ("smp: an idle thread holds its place in line","kernel/kcore/src/smp/mod.rs","let wanted = if state.idle { None } else { keeps };","let wanted = keeps;","//kernel/kcore:kcore_test"),
  ("smp: a kicked cpu is any cpu","kernel/kcore/src/smp/mod.rs","if cpu != me && online & cpu_bit(cpu) != 0 && decide(sched, cpus, cpu, |id| allowed(id, cpu), params).is_some()","if cpu != me && online & cpu_bit(cpu) != 0","//kernel/kcore:kcore_test"),
  ("smp: tickets all the same","kernel/kcore/src/spin.rs","let ticket = self.next.fetch_add(1, Ordering::Relaxed);","let ticket = self.next.load(Ordering::Relaxed);","//kernel/kcore:kcore_test"),
- ("smp: a test-and-set lock always succeeds","kernel/kcore/src/spin.rs","        self.0\n            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)\n            .is_ok()\n","        self.0.store(true, Ordering::Acquire);\n        true\n","//kernel/kcore:kcore_test"),
+ ("smp: a test-and-set lock always succeeds","kernel/kcore/src/spin.rs","        self.0\n            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)\n            .is_ok()\n","        self.0.store(true, Ordering::Release);\n        true\n","//kernel/kcore:kcore_test"),
  ("smp: ticket locks aren't used by spinlocks","kernel/src/sync/spin.rs","        self.ticket.lock();\n","        let _ = &self.ticket;\n","//tests/smp:smp_ticket_qemu_arm64_smp"),
 ]
 
