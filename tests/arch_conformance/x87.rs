@@ -51,6 +51,30 @@ hermes::ktest! {
         assert_eq!(SWITCHES.load(SeqCst), 1000);
     }
 
+    // The C library's functions, which are this port's since it's nothing Rust's own target has.
+    fn memory_functions_do_what_they_say() {
+        let mut bytes = [0u8; 16];
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            *byte = i as u8;
+        }
+        let mut forward = core::hint::black_box(bytes);
+        forward.copy_within(4..12, 2);
+        assert_eq!(forward[2..10], [4, 5, 6, 7, 8, 9, 10, 11]);
+        assert_eq!(forward[10..], bytes[10..]);
+        let mut backward = core::hint::black_box(bytes);
+        backward.copy_within(2..10, 4);
+        assert_eq!(backward[4..12], [2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(backward[..4], bytes[..4]);
+        let mut clear = core::hint::black_box(bytes);
+        clear[3..9].fill(0x5a);
+        assert_eq!(clear[2..10], [2, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 9]);
+        let less = core::hint::black_box([1u8, 2, 3, 4, 5, 6, 7, 8, 9]);
+        let more = core::hint::black_box([1u8, 2, 3, 4, 5, 6, 7, 8, 10]);
+        assert!(less < more);
+        assert_ne!(less, more);
+        assert_eq!(less, core::hint::black_box(less));
+    }
+
     // What floating point needs from everything else: it works at all, in a new thread.
     fn arithmetic_works() {
         let third = core::hint::black_box(1.0f64) / core::hint::black_box(3.0f64);

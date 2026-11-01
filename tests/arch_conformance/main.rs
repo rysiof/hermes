@@ -207,6 +207,18 @@ hermes::ktest! {
         irq::disconnect(irq::SOFT_LINE);
     }
 
+    // An interrupt that's arrived while masked can't be slept through: nothing else is coming to wake this.
+    fn idle_wait_returns_for_an_interrupt_already_pending() {
+        irq::connect(irq::SOFT_LINE, SOFT_PRIORITY, on_soft).unwrap();
+        SOFT_COUNT.store(0, SeqCst);
+        let key = Cpu::irq_lock();
+        irq::raise_soft();
+        Cpu::idle_wait();
+        Cpu::irq_unlock(key);
+        wait_until(|| SOFT_COUNT.load(SeqCst) == 1, "the interrupt idling was woken by");
+        irq::disconnect(irq::SOFT_LINE);
+    }
+
     fn soft_interrupt_dispatches_to_its_handler_repeatedly() {
         irq::connect(irq::SOFT_LINE, SOFT_PRIORITY, on_soft).unwrap();
         SOFT_COUNT.store(0, SeqCst);

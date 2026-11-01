@@ -173,7 +173,7 @@ _DISK_BOARDS_FLASH = sorted(DISK_ARGS["pflash"].keys())
 [hermes_test(
     name = name,
     srcs = ["serial.rs"],
-    boards = ALL_BOARDS + ARM32_M_BOARDS + RISCV_S_BOARDS,
+    boards = ALL_BOARDS + ARM32_M_BOARDS + RISCV_S_BOARDS + ["qemu_cortex_a72", "qemu_leon3", "qemu_malta", "qemu_riscv32e", "qemu_x86"],
     conf = conf,
     session = "serial.session",
 ) for name, conf in [
