@@ -18,7 +18,9 @@ pub mod virtio {
 
     impl Engine {
         pub const fn new() -> Self {
-            Self { device: TryLock::new(None) }
+            Self {
+                device: TryLock::new(None),
+            }
         }
 
         fn start(&self, block: &'static DmaBlock<MEMORY>) -> Result<(), VirtioError> {
@@ -35,9 +37,17 @@ pub mod virtio {
     }
 
     impl Crypto for Engine {
-        fn begin_session(&self, algorithm: Algorithm, direction: Direction, key: &[u8]) -> Result<Session, CryptoError> {
+        fn begin_session(
+            &self,
+            algorithm: Algorithm,
+            direction: Direction,
+            key: &[u8],
+        ) -> Result<Session, CryptoError> {
             let mut device = self.device.try_lock().ok_or(CryptoError::Busy)?;
-            device.as_mut().ok_or(CryptoError::Device)?.begin_session(algorithm, direction, key)
+            device
+                .as_mut()
+                .ok_or(CryptoError::Device)?
+                .begin_session(algorithm, direction, key)
         }
 
         fn end_session(&self, session: Session) -> Result<(), CryptoError> {
@@ -47,7 +57,10 @@ pub mod virtio {
 
         fn run(&self, session: &Session, iv: &[u8], input: &[u8], output: &mut [u8]) -> Result<(), CryptoError> {
             let mut device = self.device.try_lock().ok_or(CryptoError::Busy)?;
-            device.as_mut().ok_or(CryptoError::Device)?.run(session, iv, input, output)
+            device
+                .as_mut()
+                .ok_or(CryptoError::Device)?
+                .run(session, iv, input, output)
         }
     }
 

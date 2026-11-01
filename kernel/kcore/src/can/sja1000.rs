@@ -467,7 +467,12 @@ mod tests {
         fn current_frame_length(&self) -> usize {
             let info = u32::from(self.fifo[self.fifo_head]);
             let header = if info & INFO_EXTENDED != 0 { 5 } else { 3 };
-            header + if info & INFO_REMOTE != 0 { 0 } else { (info & 0xf) as usize }
+            header
+                + if info & INFO_REMOTE != 0 {
+                    0
+                } else {
+                    (info & 0xf) as usize
+                }
         }
 
         fn transmit(&mut self, command: u32) {
@@ -666,7 +671,14 @@ mod tests {
         let sent = can.regs().sent[0].unwrap();
         assert_eq!(
             &sent[..6],
-            &[1 | INFO_EXTENDED, 0x1234_5678 >> 21, (0x1234_5678 >> 13) & 0xff, (0x1234_5678 >> 5) & 0xff, (0x18) << 3, 9]
+            &[
+                1 | INFO_EXTENDED,
+                0x1234_5678 >> 21,
+                (0x1234_5678 >> 13) & 0xff,
+                (0x1234_5678 >> 5) & 0xff,
+                (0x18) << 3,
+                9
+            ]
         );
     }
 
@@ -732,7 +744,10 @@ mod tests {
         can.set_mode(Mode::ListenOnly).unwrap();
         can.start_with(0).unwrap();
         assert_ne!(can.regs().mode & MOD_LOM, 0);
-        assert_eq!(send_waiting(&mut can, &Frame::data(Id::Standard(1), &[]).unwrap(), 10), Err(CanError::Unsupported));
+        assert_eq!(
+            send_waiting(&mut can, &Frame::data(Id::Standard(1), &[]).unwrap(), 10),
+            Err(CanError::Unsupported)
+        );
         can.regs().arrive(&[1, 0, 0x20, 42]);
         let frame = can.receive().unwrap().unwrap();
         assert_eq!((frame.id(), frame.bytes()), (Id::Standard(1), &[42u8][..]));
@@ -742,7 +757,10 @@ mod tests {
     fn a_frame_nobody_acknowledges_is_taken_back_and_not_left_to_go_later() {
         let mut can = started();
         can.regs().acknowledged = false;
-        assert_eq!(send_waiting(&mut can, &Frame::data(Id::Standard(1), &[]).unwrap(), 10), Err(CanError::Timeout));
+        assert_eq!(
+            send_waiting(&mut can, &Frame::data(Id::Standard(1), &[]).unwrap(), 10),
+            Err(CanError::Timeout)
+        );
         let chip = can.regs();
         assert_eq!(chip.commands[chip.command_count - 1], CMR_AT);
         assert!(!chip.tx_pending);
@@ -756,7 +774,10 @@ mod tests {
     fn bus_off_is_a_reason_not_to_send_and_is_reported() {
         let mut can = started();
         can.regs().bus_off = true;
-        assert_eq!(send_waiting(&mut can, &Frame::data(Id::Standard(1), &[]).unwrap(), 10), Err(CanError::BusOff));
+        assert_eq!(
+            send_waiting(&mut can, &Frame::data(Id::Standard(1), &[]).unwrap(), 10),
+            Err(CanError::BusOff)
+        );
         assert_eq!(can.state().0, State::BusOff);
     }
 
@@ -822,7 +843,8 @@ mod tests {
     #[test]
     fn an_impossible_length_is_read_as_8_as_the_part_treats_one() {
         let mut can = started();
-        can.regs().arrive(&[15, 0, 0x20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+        can.regs()
+            .arrive(&[15, 0, 0x20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
         assert_eq!(can.receive().unwrap().unwrap().bytes(), &[1, 2, 3, 4, 5, 6, 7, 8]);
     }
 }

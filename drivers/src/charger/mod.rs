@@ -2,8 +2,8 @@
 
 use crate::bus::{SetOnce, parent_api};
 use crate::i2c::{I2cError, I2cRef};
-use hermes_kcore::fuel_gauge::{self as sbs, BatteryError};
 pub use hermes_kcore::fuel_gauge::Charger;
+use hermes_kcore::fuel_gauge::{self as sbs, BatteryError};
 
 /// How to find a charger, by its class alone.
 pub type ChargerRef = &'static dyn Charger;

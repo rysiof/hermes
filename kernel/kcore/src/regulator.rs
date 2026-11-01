@@ -47,7 +47,11 @@ impl EnableCount {
 
     pub fn enable(&mut self) -> Change {
         self.count += 1;
-        if self.count == 1 && !self.always_on { Change::TurnOn } else { Change::Nothing }
+        if self.count == 1 && !self.always_on {
+            Change::TurnOn
+        } else {
+            Change::Nothing
+        }
     }
 
     pub fn disable(&mut self) -> Result<Change, RegulatorError> {
@@ -58,7 +62,11 @@ impl EnableCount {
             return Err(RegulatorError::NotEnabled);
         }
         self.count -= 1;
-        Ok(if self.count == 0 { Change::TurnOff } else { Change::Nothing })
+        Ok(if self.count == 0 {
+            Change::TurnOff
+        } else {
+            Change::Nothing
+        })
     }
 
     /// For when the hardware refused what it was told to do.

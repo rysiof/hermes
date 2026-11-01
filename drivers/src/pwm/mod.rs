@@ -97,7 +97,8 @@ pub mod sifive {
         }
 
         fn set_cycles(&self, channel: u8, period: u32, pulse: u32, polarity: Polarity) -> Result<(), PwmError> {
-            self.inner.with(|chip| chip.set_cycles(channel, period, pulse, polarity))
+            self.inner
+                .with(|chip| chip.set_cycles(channel, period, pulse, polarity))
         }
     }
 

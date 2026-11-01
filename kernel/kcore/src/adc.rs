@@ -4,7 +4,6 @@
 //! The emulator is Zephyr's `adc_emul`: a test says what's on each input, in millivolts. So what it reads
 //! shows the arithmetic and the class, and nothing about a converter.
 
-
 /// Why an ADC request failed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AdcError {
@@ -75,7 +74,7 @@ pub trait Adc: Sync {
 /// is the input after gain, so what's reached goes back up by the same ratio.
 pub const fn raw_to_millivolts(raw: u32, reference_mv: u32, gain: Gain, resolution: u8) -> u32 {
     let scaled = raw as u64 * reference_mv as u64 * gain.denominator as u64;
-    (scaled / (gain.numerator as u64) >> resolution) as u32
+    ((scaled / (gain.numerator as u64)) >> resolution) as u32
 }
 
 /// How much buffer a sequence needs, in results.
@@ -109,7 +108,10 @@ impl<const N: usize> Emul<N> {
     }
 
     pub fn set_input(&mut self, channel: u8, millivolts: u32) -> Result<(), AdcError> {
-        *self.inputs.get_mut(usize::from(channel)).ok_or(AdcError::InvalidChannel)? = millivolts;
+        *self
+            .inputs
+            .get_mut(usize::from(channel))
+            .ok_or(AdcError::InvalidChannel)? = millivolts;
         Ok(())
     }
 
@@ -129,7 +131,10 @@ impl<const N: usize> Emul<N> {
         if config.gain.numerator == 0 || config.gain.denominator == 0 {
             return Err(AdcError::NotSupported);
         }
-        *self.configs.get_mut(usize::from(config.channel)).ok_or(AdcError::InvalidChannel)? = Some(*config);
+        *self
+            .configs
+            .get_mut(usize::from(config.channel))
+            .ok_or(AdcError::InvalidChannel)? = Some(*config);
         Ok(())
     }
 
@@ -138,7 +143,8 @@ impl<const N: usize> Emul<N> {
             Reference::Internal => self.reference_mv,
             Reference::Vdd => self.vdd_mv,
         };
-        let gained = u64::from(self.inputs[usize::from(config.channel)] + sample * self.noise) * u64::from(config.gain.numerator)
+        let gained = u64::from(self.inputs[usize::from(config.channel)] + sample * self.noise)
+            * u64::from(config.gain.numerator)
             / u64::from(config.gain.denominator);
         let full_scale = (1u64 << resolution) - 1;
         (gained * (1u64 << resolution) / u64::from(reference)).min(full_scale) as u16
@@ -162,7 +168,9 @@ impl<const N: usize> Emul<N> {
             }
             let config = self.configs[channel].ok_or(AdcError::InvalidChannel)?;
             let samples = 1u32 << sequence.oversampling;
-            let total: u32 = (0..samples).map(|sample| u32::from(self.convert(&config, sequence.resolution, sample))).sum();
+            let total: u32 = (0..samples)
+                .map(|sample| u32::from(self.convert(&config, sequence.resolution, sample)))
+                .sum();
             sequence.buffer[out] = (total >> sequence.oversampling) as u16;
             out += 1;
         }
@@ -256,7 +264,8 @@ pub mod xadc {
         }
 
         pub fn read(&mut self, sequence: &mut Sequence) -> Result<(), AdcError> {
-            if sequence.resolution == 0 || sequence.resolution > RESOLUTION || sequence.oversampling > MAX_OVERSAMPLING {
+            if sequence.resolution == 0 || sequence.resolution > RESOLUTION || sequence.oversampling > MAX_OVERSAMPLING
+            {
                 return Err(AdcError::NotSupported);
             }
             if sequence.channels == 0 || sequence.channels & !self.configured != 0 {
@@ -391,26 +400,66 @@ pub mod xadc {
         #[test]
         fn it_refuses_what_it_cannot_do() {
             let mut xadc = ready();
-            let config = |channel, gain, reference| ChannelConfig { channel, gain, reference };
-            assert_eq!(xadc.channel_setup(&config(7, Gain::ONE, Reference::Internal)), Err(AdcError::InvalidChannel));
-            assert_eq!(xadc.channel_setup(&config(40, Gain::ONE, Reference::Internal)), Err(AdcError::InvalidChannel));
-            assert_eq!(xadc.channel_setup(&config(0, Gain::TWO, Reference::Internal)), Err(AdcError::NotSupported));
-            assert_eq!(xadc.channel_setup(&config(0, Gain::ONE, Reference::Vdd)), Err(AdcError::NotSupported));
+            let config = |channel, gain, reference| ChannelConfig {
+                channel,
+                gain,
+                reference,
+            };
+            assert_eq!(
+                xadc.channel_setup(&config(7, Gain::ONE, Reference::Internal)),
+                Err(AdcError::InvalidChannel)
+            );
+            assert_eq!(
+                xadc.channel_setup(&config(40, Gain::ONE, Reference::Internal)),
+                Err(AdcError::InvalidChannel)
+            );
+            assert_eq!(
+                xadc.channel_setup(&config(0, Gain::TWO, Reference::Internal)),
+                Err(AdcError::NotSupported)
+            );
+            assert_eq!(
+                xadc.channel_setup(&config(0, Gain::ONE, Reference::Vdd)),
+                Err(AdcError::NotSupported)
+            );
             let mut out = [0; 1];
-            let mut sequence = Sequence { channels: 1 << 1, resolution: 12, oversampling: 0, buffer: &mut out };
+            let mut sequence = Sequence {
+                channels: 1 << 1,
+                resolution: 12,
+                oversampling: 0,
+                buffer: &mut out,
+            };
             assert_eq!(xadc.read(&mut sequence), Err(AdcError::InvalidChannel));
-            let mut sequence = Sequence { channels: 1, resolution: 13, oversampling: 0, buffer: &mut out };
+            let mut sequence = Sequence {
+                channels: 1,
+                resolution: 13,
+                oversampling: 0,
+                buffer: &mut out,
+            };
             assert_eq!(xadc.read(&mut sequence), Err(AdcError::NotSupported));
-            let mut sequence = Sequence { channels: 1, resolution: 12, oversampling: 1, buffer: &mut out };
+            let mut sequence = Sequence {
+                channels: 1,
+                resolution: 12,
+                oversampling: 1,
+                buffer: &mut out,
+            };
             assert_eq!(xadc.read(&mut sequence), Err(AdcError::NotSupported));
-            let mut sequence = Sequence { channels: 1 | 1 << 3, resolution: 12, oversampling: 0, buffer: &mut out };
+            let mut sequence = Sequence {
+                channels: 1 | 1 << 3,
+                resolution: 12,
+                oversampling: 0,
+                buffer: &mut out,
+            };
             assert_eq!(xadc.read(&mut sequence), Err(AdcError::BufferTooSmall));
-            let mut sequence = Sequence { channels: 0, resolution: 12, oversampling: 0, buffer: &mut out };
+            let mut sequence = Sequence {
+                channels: 0,
+                resolution: 12,
+                oversampling: 0,
+                buffer: &mut out,
+            };
             assert_eq!(xadc.read(&mut sequence), Err(AdcError::InvalidChannel));
         }
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -431,7 +480,12 @@ mod tests {
         setup(&mut emul, 0);
         emul.set_input(0, 1650).unwrap();
         let mut out = [0; 1];
-        let mut sequence = Sequence { channels: 1, resolution: 12, oversampling: 0, buffer: &mut out };
+        let mut sequence = Sequence {
+            channels: 1,
+            resolution: 12,
+            oversampling: 0,
+            buffer: &mut out,
+        };
         emul.read(&mut sequence).unwrap();
         assert_eq!(out[0], 2048);
         assert_eq!(raw_to_millivolts(2048, 3300, Gain::ONE, 12), 1650);
@@ -443,7 +497,12 @@ mod tests {
         setup(&mut emul, 1);
         emul.set_input(1, 5000).unwrap();
         let mut out = [0; 1];
-        let mut sequence = Sequence { channels: 2, resolution: 10, oversampling: 0, buffer: &mut out };
+        let mut sequence = Sequence {
+            channels: 2,
+            resolution: 10,
+            oversampling: 0,
+            buffer: &mut out,
+        };
         emul.read(&mut sequence).unwrap();
         assert_eq!(out[0], 1023);
     }
@@ -451,12 +510,27 @@ mod tests {
     #[test]
     fn gain_and_reference_change_the_code_and_the_arithmetic_undoes_it() {
         let mut emul = Emul::<4>::new(1000, 2000, 12);
-        emul.channel_setup(&ChannelConfig { channel: 0, gain: Gain::TWO, reference: Reference::Vdd }).unwrap();
-        emul.channel_setup(&ChannelConfig { channel: 1, gain: Gain::ONE_HALF, reference: Reference::Internal }).unwrap();
+        emul.channel_setup(&ChannelConfig {
+            channel: 0,
+            gain: Gain::TWO,
+            reference: Reference::Vdd,
+        })
+        .unwrap();
+        emul.channel_setup(&ChannelConfig {
+            channel: 1,
+            gain: Gain::ONE_HALF,
+            reference: Reference::Internal,
+        })
+        .unwrap();
         emul.set_input(0, 500).unwrap();
         emul.set_input(1, 500).unwrap();
         let mut out = [0; 2];
-        let mut sequence = Sequence { channels: 3, resolution: 12, oversampling: 0, buffer: &mut out };
+        let mut sequence = Sequence {
+            channels: 3,
+            resolution: 12,
+            oversampling: 0,
+            buffer: &mut out,
+        };
         emul.read(&mut sequence).unwrap();
         assert_eq!(out, [2048, 1024]);
         assert_eq!(raw_to_millivolts(u32::from(out[0]), 2000, Gain::TWO, 12), 500);
@@ -470,7 +544,12 @@ mod tests {
         emul.set_input(0, 1000).unwrap();
         emul.set_noise(2);
         let mut out = [0; 1];
-        let mut sequence = Sequence { channels: 1, resolution: 12, oversampling: 2, buffer: &mut out };
+        let mut sequence = Sequence {
+            channels: 1,
+            resolution: 12,
+            oversampling: 2,
+            buffer: &mut out,
+        };
         emul.read(&mut sequence).unwrap();
         // Of 1000, 1002, 1004 and 1006.
         assert_eq!(out[0], 1003);
@@ -481,16 +560,43 @@ mod tests {
         let mut emul = Emul::<4>::new(3300, 5000, 12);
         setup(&mut emul, 0);
         let mut out = [0; 1];
-        let mut sequence = Sequence { channels: 2, resolution: 12, oversampling: 0, buffer: &mut out };
+        let mut sequence = Sequence {
+            channels: 2,
+            resolution: 12,
+            oversampling: 0,
+            buffer: &mut out,
+        };
         assert_eq!(emul.read(&mut sequence), Err(AdcError::InvalidChannel));
-        let mut sequence = Sequence { channels: 1, resolution: 13, oversampling: 0, buffer: &mut out };
+        let mut sequence = Sequence {
+            channels: 1,
+            resolution: 13,
+            oversampling: 0,
+            buffer: &mut out,
+        };
         assert_eq!(emul.read(&mut sequence), Err(AdcError::NotSupported));
-        let mut sequence = Sequence { channels: 1 << 5, resolution: 12, oversampling: 0, buffer: &mut out };
+        let mut sequence = Sequence {
+            channels: 1 << 5,
+            resolution: 12,
+            oversampling: 0,
+            buffer: &mut out,
+        };
         assert_eq!(emul.read(&mut sequence), Err(AdcError::InvalidChannel));
         let mut empty = [0; 0];
-        let mut sequence = Sequence { channels: 1, resolution: 12, oversampling: 0, buffer: &mut empty };
+        let mut sequence = Sequence {
+            channels: 1,
+            resolution: 12,
+            oversampling: 0,
+            buffer: &mut empty,
+        };
         assert_eq!(emul.read(&mut sequence), Err(AdcError::BufferTooSmall));
-        assert_eq!(emul.channel_setup(&ChannelConfig { channel: 9, gain: Gain::ONE, reference: Reference::Vdd }), Err(AdcError::InvalidChannel));
+        assert_eq!(
+            emul.channel_setup(&ChannelConfig {
+                channel: 9,
+                gain: Gain::ONE,
+                reference: Reference::Vdd
+            }),
+            Err(AdcError::InvalidChannel)
+        );
         assert_eq!(emul.set_input(9, 0), Err(AdcError::InvalidChannel));
     }
 }

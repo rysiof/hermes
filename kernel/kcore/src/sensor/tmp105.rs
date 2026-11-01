@@ -20,7 +20,9 @@ fn to_value(raw: u16) -> SensorValue {
 
 fn from_value(value: SensorValue) -> Result<u16, SensorError> {
     let raw = value.as_micro() * 256 / 1_000_000;
-    i16::try_from(raw).map(|raw| raw as u16).map_err(|_| SensorError::InvalidValue)
+    i16::try_from(raw)
+        .map(|raw| raw as u16)
+        .map_err(|_| SensorError::InvalidValue)
 }
 
 pub struct Tmp105 {
@@ -58,7 +60,13 @@ impl SensorPart for Tmp105 {
         Ok(to_value(self.sample.ok_or(SensorError::NoData)?))
     }
 
-    fn set_attribute(&mut self, bus: &dyn I2cBus, channel: Channel, attribute: Attribute, value: SensorValue) -> Result<(), SensorError> {
+    fn set_attribute(
+        &mut self,
+        bus: &dyn I2cBus,
+        channel: Channel,
+        attribute: Attribute,
+        value: SensorValue,
+    ) -> Result<(), SensorError> {
         if channel != Channel::AmbientTemp {
             return Err(SensorError::NotSupported);
         }
@@ -79,7 +87,12 @@ impl SensorPart for Tmp105 {
         }
     }
 
-    fn get_attribute(&mut self, bus: &dyn I2cBus, channel: Channel, attribute: Attribute) -> Result<SensorValue, SensorError> {
+    fn get_attribute(
+        &mut self,
+        bus: &dyn I2cBus,
+        channel: Channel,
+        attribute: Attribute,
+    ) -> Result<SensorValue, SensorError> {
         if channel != Channel::AmbientTemp {
             return Err(SensorError::NotSupported);
         }

@@ -254,7 +254,11 @@ pub fn read_bar(config: &mut impl ConfigSpace, bdf: Bdf, index: u8) -> Result<(O
     let result = if original & BAR_IO != 0 {
         // The top half of an I/O region's register doesn't have to exist.
         let mask = written & !3;
-        let mask = if mask & 0xffff_0000 == 0 { mask | 0xffff_0000 } else { mask };
+        let mask = if mask & 0xffff_0000 == 0 {
+            mask | 0xffff_0000
+        } else {
+            mask
+        };
         if mask == 0xffff_0000 {
             (None, index + 1)
         } else {
@@ -449,7 +453,8 @@ impl<C: ConfigSpace, V: FnMut(&mut C, Function)> Walk<'_, C, V> {
             self.bridge(found.bdf, depth);
             command |= COMMAND_IO | COMMAND_MEMORY;
         }
-        self.config.write32(found.bdf, COMMAND, u32::from(command | COMMAND_BUS_MASTER));
+        self.config
+            .write32(found.bdf, COMMAND, u32::from(command | COMMAND_BUS_MASTER));
         (self.visit)(self.config, found);
     }
 
@@ -467,9 +472,12 @@ impl<C: ConfigSpace, V: FnMut(&mut C, Function)> Walk<'_, C, V> {
         let latency = self.config.read32(bdf, BUS_NUMBERS) & 0xff00_0000;
         let numbers = latency | u32::from(bdf.bus) | u32::from(secondary) << 8;
         // Everything may be behind it while it's being looked through, and only that afterwards.
-        self.config.write32(bdf, BUS_NUMBERS, numbers | u32::from(self.max_bus) << 16);
+        self.config
+            .write32(bdf, BUS_NUMBERS, numbers | u32::from(self.max_bus) << 16);
 
-        if self.resources.memory.align(BRIDGE_MEMORY_GRAIN).is_err() || self.resources.io.align(BRIDGE_IO_GRAIN).is_err() {
+        if self.resources.memory.align(BRIDGE_MEMORY_GRAIN).is_err()
+            || self.resources.io.align(BRIDGE_IO_GRAIN).is_err()
+        {
             self.problem(bdf, PcieError::NoSpace);
         }
         let memory_start = self.resources.memory.next;
@@ -478,10 +486,13 @@ impl<C: ConfigSpace, V: FnMut(&mut C, Function)> Walk<'_, C, V> {
         self.bus(secondary, depth + 1);
 
         let subordinate = (self.next_bus - 1) as u8;
-        self.config.write32(bdf, BUS_NUMBERS, numbers | u32::from(subordinate) << 16);
+        self.config
+            .write32(bdf, BUS_NUMBERS, numbers | u32::from(subordinate) << 16);
 
         // A bridge's window is in big units, so what comes next goes after the rest of its last one.
-        if self.resources.memory.align(BRIDGE_MEMORY_GRAIN).is_err() || self.resources.io.align(BRIDGE_IO_GRAIN).is_err() {
+        if self.resources.memory.align(BRIDGE_MEMORY_GRAIN).is_err()
+            || self.resources.io.align(BRIDGE_IO_GRAIN).is_err()
+        {
             self.problem(bdf, PcieError::NoSpace);
         }
         let memory_end = self.resources.memory.next;
@@ -624,7 +635,14 @@ mod tests {
             };
             match register {
                 ID => function.id,
-                COMMAND => function.command | if function.capability_pointer != 0 { STATUS_HAS_CAPABILITIES } else { 0 },
+                COMMAND => {
+                    function.command
+                        | if function.capability_pointer != 0 {
+                            STATUS_HAS_CAPABILITIES
+                        } else {
+                            0
+                        }
+                }
                 CLASS => function.class,
                 HEADER => function.header,
                 CAPABILITY_POINTER => function.capability_pointer,
@@ -722,10 +740,22 @@ mod tests {
         let (walked, seen) = walk(&mut model);
         assert_eq!(walked.problem, None);
         assert_eq!((walked.functions, walked.bridges, walked.last_bus), (7, 4, 4));
-        assert_eq!(model.get(Bdf::new(0, 1, 0)).unwrap().numbers & 0xff_ffff, 3 << 16 | 1 << 8);
-        assert_eq!(model.get(Bdf::new(1, 0, 0)).unwrap().numbers & 0xff_ffff, 2 << 16 | 2 << 8 | 1);
-        assert_eq!(model.get(Bdf::new(1, 1, 0)).unwrap().numbers & 0xff_ffff, 3 << 16 | 3 << 8 | 1);
-        assert_eq!(model.get(Bdf::new(0, 2, 0)).unwrap().numbers & 0xff_ffff, 4 << 16 | 4 << 8);
+        assert_eq!(
+            model.get(Bdf::new(0, 1, 0)).unwrap().numbers & 0xff_ffff,
+            3 << 16 | 1 << 8
+        );
+        assert_eq!(
+            model.get(Bdf::new(1, 0, 0)).unwrap().numbers & 0xff_ffff,
+            2 << 16 | 2 << 8 | 1
+        );
+        assert_eq!(
+            model.get(Bdf::new(1, 1, 0)).unwrap().numbers & 0xff_ffff,
+            3 << 16 | 3 << 8 | 1
+        );
+        assert_eq!(
+            model.get(Bdf::new(0, 2, 0)).unwrap().numbers & 0xff_ffff,
+            4 << 16 | 4 << 8
+        );
         assert!(seen.iter().flatten().any(|function| function.bdf == Bdf::new(4, 0, 0)));
     }
 
@@ -780,10 +810,7 @@ mod tests {
     fn a_function_with_no_regions_gets_no_decoding() {
         let mut model = Model::new(&[ModelFunction::new(0, 1, 0, 0x1000_8086)]);
         walk(&mut model);
-        assert_eq!(
-            model.read32(Bdf::new(0, 1, 0), COMMAND),
-            u32::from(COMMAND_BUS_MASTER)
-        );
+        assert_eq!(model.read32(Bdf::new(0, 1, 0), COMMAND), u32::from(COMMAND_BUS_MASTER));
     }
 
     #[test]
@@ -792,7 +819,9 @@ mod tests {
         let behind = ModelFunction::new(1, 0, 0, 0x2000_8086)
             .bar32(0, 0x20_0000, 0)
             .bar32(1, 0x100, BAR_IO);
-        let after = ModelFunction::new(0, 3, 0, 0x3000_8086).bar32(0, 0x1000, 0).bar32(1, 0x100, BAR_IO);
+        let after = ModelFunction::new(0, 3, 0, 0x3000_8086)
+            .bar32(0, 0x1000, 0)
+            .bar32(1, 0x100, BAR_IO);
         let mut model = Model::new(&[before, ModelFunction::bridge(0, 2), behind, after]);
         assert_eq!(walk(&mut model).0.problem, None);
         let bridge = *model.get(Bdf::new(0, 2, 0)).unwrap();
@@ -889,7 +918,11 @@ mod tests {
     fn a_walk_over_the_tree_follows_the_bridges_as_they_are() {
         let mut bridge = ModelFunction::bridge(0, 1);
         bridge.numbers = 1 << 16 | 1 << 8;
-        let mut model = Model::new(&[bridge, ModelFunction::new(1, 4, 0, 0x2222_8086), ModelFunction::new(2, 0, 0, 0x3333_8086)]);
+        let mut model = Model::new(&[
+            bridge,
+            ModelFunction::new(1, 4, 0, 0x2222_8086),
+            ModelFunction::new(2, 0, 0, 0x3333_8086),
+        ]);
         let mut seen = 0;
         visit_tree(&mut model, &mut |function| {
             assert_ne!(function.device, 0x3333, "nothing goes to that bus");

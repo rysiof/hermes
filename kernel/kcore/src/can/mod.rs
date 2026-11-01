@@ -119,7 +119,11 @@ impl Frame {
 
     /// Its bytes. A remote frame has none, whatever its length says.
     pub fn bytes(&self) -> &[u8] {
-        if self.remote { &[] } else { &self.data[..self.len as usize] }
+        if self.remote {
+            &[]
+        } else {
+            &self.data[..self.len as usize]
+        }
     }
 
     /// How much of the bus's time it needs, in bits, without stuffing: what a test of sharing a bus needs.
@@ -273,7 +277,8 @@ fn split_quanta(total: u32, sample_point: u32, min: &Timing, max: &Timing) -> Op
         let Some(before) = total.checked_sub(1 + phase2) else {
             break;
         };
-        if before < u32::from(min.prop) + u32::from(min.phase1) || before > u32::from(max.prop) + u32::from(max.phase1) {
+        if before < u32::from(min.prop) + u32::from(min.phase1) || before > u32::from(max.prop) + u32::from(max.phase1)
+        {
             continue;
         }
         // All that can go in the phase segment goes there, as it's the one that can be resynchronised.
@@ -309,9 +314,15 @@ pub fn calc_timing(
     if bitrate == 0 || sample_point >= 1000 || core_clock == 0 {
         return Err(CanError::InvalidTiming);
     }
-    let sample_point = if sample_point == 0 { sample_point_for(bitrate) } else { sample_point };
+    let sample_point = if sample_point == 0 {
+        sample_point_for(bitrate)
+    } else {
+        sample_point
+    };
     let most_quanta = 1 + u32::from(max.prop) + u32::from(max.phase1) + u32::from(max.phase2);
-    let least = (core_clock / (most_quanta * bitrate)).max(u32::from(min.prescaler)).max(1);
+    let least = (core_clock / (most_quanta * bitrate))
+        .max(u32::from(min.prescaler))
+        .max(1);
     let mut best: Option<(Timing, u32)> = None;
     for prescaler in least..=u32::from(max.prescaler) {
         if !core_clock.is_multiple_of(prescaler * bitrate) {
@@ -366,7 +377,11 @@ impl FilterTable {
         if !filter.is_valid() {
             return Err(CanError::InvalidFrame);
         }
-        let free = self.slots.iter().position(Option::is_none).ok_or(CanError::NoFilterSlot)?;
+        let free = self
+            .slots
+            .iter()
+            .position(Option::is_none)
+            .ok_or(CanError::NoFilterSlot)?;
         self.slots[free] = Some((filter, handler, arg));
         Ok(FilterId(free as u8))
     }
@@ -466,7 +481,14 @@ pub trait CanController: Sync {
 
     /// Works out timing for a bit rate, and sets it.
     fn set_bitrate(&self, bitrate: u32) -> Result<(), CanError> {
-        let timing = calc_timing(self.core_clock(), bitrate, 0, DEFAULT_SAMPLE_POINT_MARGIN, &self.timing_min(), &self.timing_max())?;
+        let timing = calc_timing(
+            self.core_clock(),
+            bitrate,
+            0,
+            DEFAULT_SAMPLE_POINT_MARGIN,
+            &self.timing_min(),
+            &self.timing_max(),
+        )?;
         self.set_timing(&timing)
     }
 }
@@ -568,7 +590,11 @@ mod tests {
             let timing = calc_timing(16_000_000, bitrate, 0, 50, &MIN, &MAX).unwrap();
             assert_eq!(timing.bitrate(16_000_000), bitrate, "{:?}", timing);
             assert!(timing.is_within(&MIN, &MAX), "{:?}", timing);
-            assert!(timing.sample_point().abs_diff(sample_point_for(bitrate)) <= 50, "{:?}", timing);
+            assert!(
+                timing.sample_point().abs_diff(sample_point_for(bitrate)) <= 50,
+                "{:?}",
+                timing
+            );
         }
     }
 
@@ -589,16 +615,31 @@ mod tests {
 
     #[test]
     fn a_rate_that_divides_into_nothing_is_refused() {
-        assert_eq!(calc_timing(16_000_000, 333_333, 0, 50, &MIN, &MAX), Err(CanError::InvalidTiming));
-        assert_eq!(calc_timing(16_000_000, 0, 0, 50, &MIN, &MAX), Err(CanError::InvalidTiming));
-        assert_eq!(calc_timing(16_000_000, 500_000, 1000, 50, &MIN, &MAX), Err(CanError::InvalidTiming));
+        assert_eq!(
+            calc_timing(16_000_000, 333_333, 0, 50, &MIN, &MAX),
+            Err(CanError::InvalidTiming)
+        );
+        assert_eq!(
+            calc_timing(16_000_000, 0, 0, 50, &MIN, &MAX),
+            Err(CanError::InvalidTiming)
+        );
+        assert_eq!(
+            calc_timing(16_000_000, 500_000, 1000, 50, &MIN, &MAX),
+            Err(CanError::InvalidTiming)
+        );
         // Slower than the prescaler reaches.
-        assert_eq!(calc_timing(16_000_000, 5_000, 0, 50, &MIN, &MAX), Err(CanError::InvalidTiming));
+        assert_eq!(
+            calc_timing(16_000_000, 5_000, 0, 50, &MIN, &MAX),
+            Err(CanError::InvalidTiming)
+        );
     }
 
     #[test]
     fn a_sample_point_out_of_reach_is_refused_rather_than_ignored() {
-        assert_eq!(calc_timing(16_000_000, 1_000_000, 100, 50, &MIN, &MAX), Err(CanError::InvalidTiming));
+        assert_eq!(
+            calc_timing(16_000_000, 1_000_000, 100, 50, &MIN, &MAX),
+            Err(CanError::InvalidTiming)
+        );
         assert!(calc_timing(16_000_000, 1_000_000, 750, 50, &MIN, &MAX).is_ok());
     }
 

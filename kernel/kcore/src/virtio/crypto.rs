@@ -60,7 +60,11 @@ fn create_session_request(algorithm: Algorithm, direction: Direction, key_size: 
     put(&mut bytes, 4, algorithm_code(algorithm));
     put(&mut bytes, 16, algorithm_code(algorithm));
     put(&mut bytes, 20, key_size as u32);
-    let op = if direction == Direction::Encrypt { DIRECTION_ENCRYPT } else { DIRECTION_DECRYPT };
+    let op = if direction == Direction::Encrypt {
+        DIRECTION_ENCRYPT
+    } else {
+        DIRECTION_DECRYPT
+    };
     put(&mut bytes, 24, op);
     put(&mut bytes, 16 + 48, SYM_OP_CIPHER);
     bytes
@@ -77,7 +81,11 @@ fn destroy_session_request(session: &Session) -> [u8; REQUEST_SIZE] {
 /// 24 bytes of header, with the session in it, then lengths of what follows.
 fn data_request(session: &Session, iv_len: usize, length: usize) -> [u8; REQUEST_SIZE] {
     let mut bytes = [0; REQUEST_SIZE];
-    let op = if session.direction == Direction::Encrypt { OP_ENCRYPT } else { OP_DECRYPT };
+    let op = if session.direction == Direction::Encrypt {
+        OP_ENCRYPT
+    } else {
+        OP_DECRYPT
+    };
     put(&mut bytes, 0, op);
     put(&mut bytes, 4, algorithm_code(session.algorithm));
     bytes[8..16].copy_from_slice(&session.id.to_le_bytes());
@@ -135,7 +143,11 @@ impl<T: Transport, M: SharedMemory> VirtioCrypto<T, M> {
     }
 
     fn round_trip(&mut self, queue_index: u16, buffers: &[Buffer]) -> Result<(), CryptoError> {
-        let queue = if queue_index == CONTROL_QUEUE { &mut self.control } else { &mut self.data };
+        let queue = if queue_index == CONTROL_QUEUE {
+            &mut self.control
+        } else {
+            &mut self.data
+        };
         queue.add(&mut self.memory, buffers).map_err(|_| CryptoError::Device)?;
         if queue.should_notify(&self.memory) {
             self.transport.notify(queue_index);
@@ -144,14 +156,20 @@ impl<T: Transport, M: SharedMemory> VirtioCrypto<T, M> {
         Ok(())
     }
 
-    pub fn begin_session(&mut self, algorithm: Algorithm, direction: Direction, key: &[u8]) -> Result<Session, CryptoError> {
+    pub fn begin_session(
+        &mut self,
+        algorithm: Algorithm,
+        direction: Direction,
+        key: &[u8],
+    ) -> Result<Session, CryptoError> {
         if !self.supports(algorithm) {
             return Err(CryptoError::NotSupported);
         }
         if !key_is_valid(key) {
             return Err(CryptoError::InvalidKey);
         }
-        self.memory.write(REQUEST_AT, &create_session_request(algorithm, direction, key.len()));
+        self.memory
+            .write(REQUEST_AT, &create_session_request(algorithm, direction, key.len()));
         self.memory.write(KEY_AT, key);
         self.memory.write(ANSWER_AT, &[0; ANSWER_SIZE]);
         let buffers = [
@@ -182,7 +200,9 @@ impl<T: Transport, M: SharedMemory> VirtioCrypto<T, M> {
             return Err(CryptoError::Device);
         }
         Ok(Session {
-            id: u64::from_le_bytes([answer[0], answer[1], answer[2], answer[3], answer[4], answer[5], answer[6], answer[7]]),
+            id: u64::from_le_bytes([
+                answer[0], answer[1], answer[2], answer[3], answer[4], answer[5], answer[6], answer[7],
+            ]),
             algorithm,
             direction,
         })
@@ -217,7 +237,8 @@ impl<T: Transport, M: SharedMemory> VirtioCrypto<T, M> {
         if input.len() > MAX_DATA {
             return Err(CryptoError::TooLong);
         }
-        self.memory.write(REQUEST_AT, &data_request(session, iv.len(), input.len()));
+        self.memory
+            .write(REQUEST_AT, &data_request(session, iv.len(), input.len()));
         self.memory.write(IV_AT, iv);
         self.memory.write(DATA_AT, input);
         // Its status starts out as not having worked, for a device that never answers it.

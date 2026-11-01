@@ -23,7 +23,9 @@ pub mod virtio {
 
     impl Keyboard {
         pub const fn new() -> Self {
-            Self { input: TryLock::new(None) }
+            Self {
+                input: TryLock::new(None),
+            }
         }
 
         fn start(&self, block: &'static DmaBlock<MEMORY>) -> Result<(), VirtioError> {
@@ -35,12 +37,20 @@ pub mod virtio {
         /// What it calls itself, in bytes, up to how much room there is.
         pub fn name(&self, out: &mut [u8]) -> Result<usize, InputError> {
             let mut input = self.input.try_lock().ok_or(InputError::Busy)?;
-            input.as_mut().ok_or(InputError::Device)?.name(out).map_err(|_| InputError::Device)
+            input
+                .as_mut()
+                .ok_or(InputError::Device)?
+                .name(out)
+                .map_err(|_| InputError::Device)
         }
 
         pub fn has_event(&self, kind: u16, code: u16) -> Result<bool, InputError> {
             let mut input = self.input.try_lock().ok_or(InputError::Busy)?;
-            input.as_mut().ok_or(InputError::Device)?.has_event(kind, code).map_err(|_| InputError::Device)
+            input
+                .as_mut()
+                .ok_or(InputError::Device)?
+                .has_event(kind, code)
+                .map_err(|_| InputError::Device)
         }
     }
 
@@ -53,7 +63,11 @@ pub mod virtio {
     impl InputDevice for Keyboard {
         fn next_event(&self) -> Result<Option<Event>, InputError> {
             let mut input = self.input.try_lock().ok_or(InputError::Busy)?;
-            input.as_mut().ok_or(InputError::Device)?.next_event().map_err(|_| InputError::Device)
+            input
+                .as_mut()
+                .ok_or(InputError::Device)?
+                .next_event()
+                .map_err(|_| InputError::Device)
         }
     }
 

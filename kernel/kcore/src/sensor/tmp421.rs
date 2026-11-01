@@ -46,13 +46,21 @@ impl Tmp421 {
 
 impl SensorPart for Tmp421 {
     fn init(&mut self, bus: &dyn I2cBus) -> Result<(), SensorError> {
-        if read_u8(bus, self.address, MANUFACTURER_ID)? != TI || read_u8(bus, self.address, DEVICE_ID)? != self.device_id {
+        if read_u8(bus, self.address, MANUFACTURER_ID)? != TI
+            || read_u8(bus, self.address, DEVICE_ID)? != self.device_id
+        {
             return Err(SensorError::WrongPart);
         }
         // All that it has, in the wider range.
         bus.write(self.address, &[CONFIG_1, CONFIG_EXTENDED_RANGE])?;
         let channels = (1u8 << (self.remotes + 1)) - 1;
-        bus.write(self.address, &[CONFIG_2, channels << CONFIG_2_ENABLE_SHIFT | CONFIG_2_RESISTANCE_CORRECTION])?;
+        bus.write(
+            self.address,
+            &[
+                CONFIG_2,
+                channels << CONFIG_2_ENABLE_SHIFT | CONFIG_2_RESISTANCE_CORRECTION,
+            ],
+        )?;
         self.extended = read_u8(bus, self.address, CONFIG_1)? & CONFIG_EXTENDED_RANGE != 0;
         Ok(())
     }
@@ -62,7 +70,11 @@ impl SensorPart for Tmp421 {
             let high = read_u8(bus, self.address, TEMPERATURE_HIGH + channel)?;
             let low = read_u8(bus, self.address, TEMPERATURE_LOW + channel)? & LOW_MASK;
             let raw = i32::from(u16::from_be_bytes([high, low]));
-            let raw = if self.extended { raw - EXTENDED_OFFSET } else { i32::from(raw as u16 as i16) };
+            let raw = if self.extended {
+                raw - EXTENDED_OFFSET
+            } else {
+                i32::from(raw as u16 as i16)
+            };
             self.samples[usize::from(channel)] = Some(raw);
         }
         Ok(())

@@ -5,28 +5,14 @@
 pub mod adc;
 #[cfg(CONFIG_BBRAM)]
 pub mod bbram;
-#[cfg(CONFIG_CHARGER)]
-pub mod charger;
-#[cfg(CONFIG_FUEL_GAUGE)]
-pub mod fuel_gauge;
-#[cfg(CONFIG_LED)]
-pub mod led;
-#[cfg(CONFIG_MDIO)]
-pub mod mdio;
-#[cfg(CONFIG_OTP)]
-pub mod otp;
-#[cfg(CONFIG_REGULATOR)]
-pub mod regulator;
-#[cfg(CONFIG_RESET)]
-pub mod reset;
-#[cfg(CONFIG_SYSCON)]
-pub mod syscon;
 pub mod boot;
 mod bus;
 #[cfg(CONFIG_CACHE_MANAGEMENT)]
 pub mod cache;
 #[cfg(CONFIG_CAN)]
 pub mod can;
+#[cfg(CONFIG_CHARGER)]
+pub mod charger;
 #[cfg(CONFIG_CLOCK_CONTROL)]
 pub mod clock_control;
 pub mod clocks;
@@ -50,15 +36,19 @@ pub mod eeprom;
 pub mod flash_map;
 #[cfg(CONFIG_FILE_SYSTEM)]
 pub mod fs;
+#[cfg(CONFIG_FUEL_GAUGE)]
+pub mod fuel_gauge;
 #[cfg(CONFIG_GPIO)]
 pub mod gpio;
 #[cfg(CONFIG_I2C)]
 pub mod i2c;
-#[cfg(CONFIG_USERSPACE)]
 #[cfg(CONFIG_INPUT)]
 pub mod input;
+#[cfg(CONFIG_USERSPACE)]
 pub mod ipc;
 pub mod irq;
+#[cfg(CONFIG_LED)]
+pub mod led;
 #[cfg(CONFIG_LOADER)]
 pub mod loader;
 pub mod lock;
@@ -67,12 +57,16 @@ pub mod log;
 mod log_macros;
 #[cfg(CONFIG_MBOX)]
 pub mod mbox;
+#[cfg(CONFIG_MDIO)]
+pub mod mdio;
 #[cfg(CONFIG_HEAP)]
 pub mod mem;
 #[cfg(CONFIG_MM)]
 pub mod mm;
 #[cfg(CONFIG_NVS)]
 pub mod nvs;
+#[cfg(CONFIG_OTP)]
+pub mod otp;
 #[cfg(CONFIG_PCIE)]
 pub mod pcie;
 #[cfg(CONFIG_PM)]
@@ -82,10 +76,14 @@ pub mod poll;
 #[cfg(CONFIG_PWM)]
 pub mod pwm;
 pub mod random;
-#[cfg(CONFIG_SETTINGS)]
-pub mod settings;
+#[cfg(CONFIG_REGULATOR)]
+pub mod regulator;
+#[cfg(CONFIG_RESET)]
+pub mod reset;
 #[cfg(CONFIG_SENSOR)]
 pub mod sensor;
+#[cfg(CONFIG_SETTINGS)]
+pub mod settings;
 #[cfg(CONFIG_SHELL)]
 pub mod shell;
 #[cfg(CONFIG_SPI)]
@@ -97,6 +95,8 @@ pub mod storage;
 pub mod sync;
 #[cfg(CONFIG_USERSPACE)]
 mod syscall;
+#[cfg(CONFIG_SYSCON)]
+pub mod syscon;
 #[cfg(CONFIG_TASK_WDT)]
 pub mod task_wdt;
 #[cfg(CONFIG_TELEMETRY)]

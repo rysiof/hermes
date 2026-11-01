@@ -69,7 +69,14 @@ impl<const N: usize> Emul<N> {
         if pulse > period {
             return Err(PwmError::InvalidCycles);
         }
-        *self.channels.get_mut(usize::from(channel)).ok_or(PwmError::InvalidChannel)? = Some(EmulChannel { period, pulse, polarity });
+        *self
+            .channels
+            .get_mut(usize::from(channel))
+            .ok_or(PwmError::InvalidChannel)? = Some(EmulChannel {
+            period,
+            pulse,
+            polarity,
+        });
         Ok(())
     }
 
@@ -152,13 +159,18 @@ pub mod sifive {
                 Polarity::Inverted => pulse,
             };
             // Off the end of the count means never.
-            let value = if high_from >= period { COMPARE_MAX } else { high_from >> scale };
+            let value = if high_from >= period {
+                COMPARE_MAX
+            } else {
+                high_from >> scale
+            };
             self.regs.write(compare, value);
             Ok(())
         }
 
         fn other_channels_are_on(&mut self, channel: u8) -> bool {
-            (0..CHANNELS).any(|other| other != channel && self.regs.read(COMPARE0 + 4 * (usize::from(other) + 1)) != COMPARE_MAX)
+            (0..CHANNELS)
+                .any(|other| other != channel && self.regs.read(COMPARE0 + 4 * (usize::from(other) + 1)) != COMPARE_MAX)
         }
 
         /// All outputs off, and nothing's using a period.
@@ -246,7 +258,10 @@ pub mod sifive {
             let mut pwm = ready();
             pwm.set_cycles(0, 1000, 10, Polarity::Normal).unwrap();
             pwm.set_cycles(1, 1000, 20, Polarity::Normal).unwrap();
-            assert_eq!(pwm.set_cycles(1, 2000, 20, Polarity::Normal), Err(PwmError::NotSupported));
+            assert_eq!(
+                pwm.set_cycles(1, 2000, 20, Polarity::Normal),
+                Err(PwmError::NotSupported)
+            );
             assert_eq!(compare(&mut pwm, 0), 999);
             // Turned off, it no longer minds.
             pwm.set_cycles(0, 0, 0, Polarity::Normal).unwrap();
@@ -257,8 +272,14 @@ pub mod sifive {
         #[test]
         fn nonsense_is_refused() {
             let mut pwm = ready();
-            assert_eq!(pwm.set_cycles(3, 100, 10, Polarity::Normal), Err(PwmError::InvalidChannel));
-            assert_eq!(pwm.set_cycles(0, 100, 101, Polarity::Normal), Err(PwmError::InvalidCycles));
+            assert_eq!(
+                pwm.set_cycles(3, 100, 10, Polarity::Normal),
+                Err(PwmError::InvalidChannel)
+            );
+            assert_eq!(
+                pwm.set_cycles(0, 100, 101, Polarity::Normal),
+                Err(PwmError::InvalidCycles)
+            );
             assert_eq!(pwm.set_cycles(0, 0, 1, Polarity::Normal), Err(PwmError::InvalidCycles));
         }
     }

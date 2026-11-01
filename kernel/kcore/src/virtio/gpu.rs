@@ -122,7 +122,10 @@ impl<T: Transport, M: SharedMemory> VirtioGpu<T, M> {
         // Black, as a static is all zeros, and so it starts.
         let pixels = (width as usize * height as usize * PIXEL) as u32;
         let backing = this.memory.base() + FRAMEBUFFER_AT as u64;
-        this.command(Request::new(CMD_RESOURCE_CREATE_2D, &[RESOURCE, FORMAT_B8G8R8X8, width, height]))?;
+        this.command(Request::new(
+            CMD_RESOURCE_CREATE_2D,
+            &[RESOURCE, FORMAT_B8G8R8X8, width, height],
+        ))?;
         this.command(Request::new(
             CMD_RESOURCE_ATTACH_BACKING,
             &[RESOURCE, 1, backing as u32, (backing >> 32) as u32, pixels, 0],
@@ -225,7 +228,8 @@ impl<T: Transport, M: SharedMemory> VirtioGpu<T, M> {
     }
 
     pub fn set_blanking(&mut self, blank: bool) -> Result<(), DisplayError> {
-        self.set_scanout(if blank { 0 } else { RESOURCE }).map_err(|_| DisplayError::Device)?;
+        self.set_scanout(if blank { 0 } else { RESOURCE })
+            .map_err(|_| DisplayError::Device)?;
         if !blank {
             // A scanout coming back shows what's there only once it's told to.
             let [x, y, width, height] = rect_words(&self.whole());

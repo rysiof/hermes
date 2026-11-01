@@ -41,7 +41,14 @@ fn setup(channel: u8) {
 
 fn read_one(channel: u8, resolution: u8) -> u16 {
     let mut out = [0];
-    adc().read(&mut Sequence { channels: 1 << channel, resolution, oversampling: 0, buffer: &mut out }).unwrap();
+    adc()
+        .read(&mut Sequence {
+            channels: 1 << channel,
+            resolution,
+            oversampling: 0,
+            buffer: &mut out,
+        })
+        .unwrap();
     out[0]
 }
 

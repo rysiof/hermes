@@ -58,55 +58,85 @@ macro_rules! define_part {
         #[cfg($config)]
         pub mod $module {
             macro_rules! define {
-                ($node:ident) => {
-                    pub mod $node {
-                        use hermes_dt::nodes::$node as $node_alias;
-                        use hermes_kcore::device::Device;
+                                ($node:ident) => {
+                                    pub mod $node {
+                                        use hermes_dt::nodes::$node as $node_alias;
+                                        use hermes_kcore::device::Device;
 
-                        pub static SENSOR: crate::sensor::Part<$kind> = crate::sensor::Part::new($make);
-                        static API: crate::sensor::SensorRef = &SENSOR;
+                                        pub static SENSOR: crate::sensor::Part<$kind> = crate::sensor::Part::new($make);
+                                        static API: crate::sensor::SensorRef = &SENSOR;
 
-                        fn init(_device: &'static Device) -> Result<(), i32> {
-                            SENSOR.start($node_alias::PARENT::PATH)
-                        }
+                                        fn init(_device: &'static Device) -> Result<(), i32> {
+                                            SENSOR.start($node_alias::PARENT::PATH)
+                                        }
 
-                        hermes_kcore::device_define!(
-                            pub DEVICE,
-                            node = hermes_dt::nodes::$node,
-                            level = PostKernel,
-                            init = init,
-                            api = &API,
-                        );
-                    }
-                };
-            }
+                                        hermes_kcore::device_define!(
+                                            pub DEVICE,
+                                            node = hermes_dt::nodes::$node,
+                                            level = PostKernel,
+                                            init = init,
+                                            api = &API,
+                                        );
+                                    }
+                                };
+                            }
             hermes_dt::$foreach!(define);
         }
     };
 }
 
-define_part!(CONFIG_TMP105, tmp105, dt_foreach_okay_ti_tmp105, hermes_kcore::sensor::tmp105::Tmp105, |node| {
-    hermes_kcore::sensor::tmp105::Tmp105::new(node::REG_ADDR as u8)
-});
-define_part!(CONFIG_TMP421, tmp421, dt_foreach_okay_ti_tmp421, hermes_kcore::sensor::tmp421::Tmp421, |node| {
-    hermes_kcore::sensor::tmp421::Tmp421::new(node::REG_ADDR as u8, node::DEVICE_ID as u8)
-});
-define_part!(CONFIG_LSM303DLHC_MAGN, lsm303, dt_foreach_okay_st_lsm303dlhc_magn, hermes_kcore::sensor::lsm303::Lsm303Mag, |node| {
-    hermes_kcore::sensor::lsm303::Lsm303Mag::new(node::REG_ADDR as u8)
-});
-define_part!(CONFIG_BME280, bme280, dt_foreach_okay_bosch_bme280, hermes_kcore::sensor::bme280::Bme280, |node| {
-    hermes_kcore::sensor::bme280::Bme280::new(node::REG_ADDR as u8)
-});
-define_part!(CONFIG_LIS3DH, lis3dh, dt_foreach_okay_st_lis3dh, hermes_kcore::sensor::lis3dh::Lis3dh, |node| {
-    hermes_kcore::sensor::lis3dh::Lis3dh::new(node::REG_ADDR as u8)
-});
-define_part!(CONFIG_SHT3XD, sht3x, dt_foreach_okay_sensirion_sht3xd, hermes_kcore::sensor::sht3x::Sht3x, |node| {
-    hermes_kcore::sensor::sht3x::Sht3x::new(node::REG_ADDR as u8)
-});
-define_part!(CONFIG_INA219, ina219, dt_foreach_okay_ti_ina219, hermes_kcore::sensor::ina219::Ina219, |node| {
-    hermes_kcore::sensor::ina219::Ina219::new(
-        node::REG_ADDR as u8,
-        node::CURRENT_LSB_MICROAMPS,
-        node::RSHUNT_MICRO_OHMS,
-    )
-});
+define_part!(
+    CONFIG_TMP105,
+    tmp105,
+    dt_foreach_okay_ti_tmp105,
+    hermes_kcore::sensor::tmp105::Tmp105,
+    |node| { hermes_kcore::sensor::tmp105::Tmp105::new(node::REG_ADDR as u8) }
+);
+define_part!(
+    CONFIG_TMP421,
+    tmp421,
+    dt_foreach_okay_ti_tmp421,
+    hermes_kcore::sensor::tmp421::Tmp421,
+    |node| { hermes_kcore::sensor::tmp421::Tmp421::new(node::REG_ADDR as u8, node::DEVICE_ID as u8) }
+);
+define_part!(
+    CONFIG_LSM303DLHC_MAGN,
+    lsm303,
+    dt_foreach_okay_st_lsm303dlhc_magn,
+    hermes_kcore::sensor::lsm303::Lsm303Mag,
+    |node| { hermes_kcore::sensor::lsm303::Lsm303Mag::new(node::REG_ADDR as u8) }
+);
+define_part!(
+    CONFIG_BME280,
+    bme280,
+    dt_foreach_okay_bosch_bme280,
+    hermes_kcore::sensor::bme280::Bme280,
+    |node| { hermes_kcore::sensor::bme280::Bme280::new(node::REG_ADDR as u8) }
+);
+define_part!(
+    CONFIG_LIS3DH,
+    lis3dh,
+    dt_foreach_okay_st_lis3dh,
+    hermes_kcore::sensor::lis3dh::Lis3dh,
+    |node| { hermes_kcore::sensor::lis3dh::Lis3dh::new(node::REG_ADDR as u8) }
+);
+define_part!(
+    CONFIG_SHT3XD,
+    sht3x,
+    dt_foreach_okay_sensirion_sht3xd,
+    hermes_kcore::sensor::sht3x::Sht3x,
+    |node| { hermes_kcore::sensor::sht3x::Sht3x::new(node::REG_ADDR as u8) }
+);
+define_part!(
+    CONFIG_INA219,
+    ina219,
+    dt_foreach_okay_ti_ina219,
+    hermes_kcore::sensor::ina219::Ina219,
+    |node| {
+        hermes_kcore::sensor::ina219::Ina219::new(
+            node::REG_ADDR as u8,
+            node::CURRENT_LSB_MICROAMPS,
+            node::RSHUNT_MICRO_OHMS,
+        )
+    }
+);

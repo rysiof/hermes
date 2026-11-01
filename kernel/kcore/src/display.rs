@@ -52,8 +52,14 @@ pub trait Display: Sync {
 
 /// Whether this is on a display of that size, and in a buffer that's as long as it says, and how long that is.
 pub fn check(capabilities: &Capabilities, rect: &Rect, pitch: u32, length: usize) -> Result<(), DisplayError> {
-    let wide_enough = rect.x.checked_add(rect.width).is_some_and(|end| end <= capabilities.width);
-    let high_enough = rect.y.checked_add(rect.height).is_some_and(|end| end <= capabilities.height);
+    let wide_enough = rect
+        .x
+        .checked_add(rect.width)
+        .is_some_and(|end| end <= capabilities.width);
+    let high_enough = rect
+        .y
+        .checked_add(rect.height)
+        .is_some_and(|end| end <= capabilities.height);
     if !wide_enough || !high_enough || rect.width == 0 || rect.height == 0 || pitch < rect.width {
         return Err(DisplayError::OutOfBounds);
     }
@@ -86,18 +92,39 @@ mod tests {
     #[test]
     fn what_is_on_it_is_allowed_and_what_is_not_is_not() {
         assert_eq!(check(&CAPABILITIES, &rect(0, 0, 64, 32), 64, 64 * 32 * 4), Ok(()));
-        assert_eq!(check(&CAPABILITIES, &rect(60, 0, 5, 1), 5, 20), Err(DisplayError::OutOfBounds));
-        assert_eq!(check(&CAPABILITIES, &rect(0, 31, 1, 2), 1, 8), Err(DisplayError::OutOfBounds));
-        assert_eq!(check(&CAPABILITIES, &rect(u32::MAX, 0, 2, 1), 2, 8), Err(DisplayError::OutOfBounds));
-        assert_eq!(check(&CAPABILITIES, &rect(0, 0, 0, 1), 1, 8), Err(DisplayError::OutOfBounds));
+        assert_eq!(
+            check(&CAPABILITIES, &rect(60, 0, 5, 1), 5, 20),
+            Err(DisplayError::OutOfBounds)
+        );
+        assert_eq!(
+            check(&CAPABILITIES, &rect(0, 31, 1, 2), 1, 8),
+            Err(DisplayError::OutOfBounds)
+        );
+        assert_eq!(
+            check(&CAPABILITIES, &rect(u32::MAX, 0, 2, 1), 2, 8),
+            Err(DisplayError::OutOfBounds)
+        );
+        assert_eq!(
+            check(&CAPABILITIES, &rect(0, 0, 0, 1), 1, 8),
+            Err(DisplayError::OutOfBounds)
+        );
     }
 
     #[test]
     fn a_buffer_has_to_have_what_it_says() {
-        assert_eq!(check(&CAPABILITIES, &rect(0, 0, 2, 2), 2, 15), Err(DisplayError::OutOfBounds));
+        assert_eq!(
+            check(&CAPABILITIES, &rect(0, 0, 2, 2), 2, 15),
+            Err(DisplayError::OutOfBounds)
+        );
         // Its last row needs only as much as the rectangle, and not the whole pitch.
         assert_eq!(check(&CAPABILITIES, &rect(0, 0, 2, 2), 4, 6 * 4), Ok(()));
-        assert_eq!(check(&CAPABILITIES, &rect(0, 0, 2, 2), 4, 6 * 4 - 1), Err(DisplayError::OutOfBounds));
-        assert_eq!(check(&CAPABILITIES, &rect(0, 0, 2, 1), 1, 8), Err(DisplayError::OutOfBounds));
+        assert_eq!(
+            check(&CAPABILITIES, &rect(0, 0, 2, 2), 4, 6 * 4 - 1),
+            Err(DisplayError::OutOfBounds)
+        );
+        assert_eq!(
+            check(&CAPABILITIES, &rect(0, 0, 2, 1), 1, 8),
+            Err(DisplayError::OutOfBounds)
+        );
     }
 }

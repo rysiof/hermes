@@ -8,7 +8,9 @@
 
 use crate::bus::{BusLock, IrqCell};
 use core::sync::atomic::{AtomicU32, Ordering};
-use hermes_kcore::can::{CanChip, CanController, CanError, ErrorCounts, Filter, FilterId, FilterTable, Frame, Mode, RxHandler, State, Timing};
+use hermes_kcore::can::{
+    CanChip, CanController, CanError, ErrorCounts, Filter, FilterId, FilterTable, Frame, Mode, RxHandler, State, Timing,
+};
 
 pub use hermes_kcore::can as core_can;
 

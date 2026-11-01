@@ -13,9 +13,12 @@ const POLLS: u32 = 1000;
 /// CRC-8 as the datasheet gives it: polynomial 0x31, starting at all ones.
 pub fn crc(data: &[u8]) -> u8 {
     data.iter().fold(0xff, |crc, byte| {
-        (0..8).fold(crc ^ byte, |crc, _| {
-            if crc & 0x80 != 0 { crc << 1 ^ 0x31 } else { crc << 1 }
-        })
+        (0..8).fold(
+            crc ^ byte,
+            |crc, _| {
+                if crc & 0x80 != 0 { crc << 1 ^ 0x31 } else { crc << 1 }
+            },
+        )
     })
 }
 
@@ -52,14 +55,19 @@ impl SensorPart for Sht3x {
         if crc(&data[0..2]) != data[2] || crc(&data[3..5]) != data[5] {
             return Err(SensorError::Device);
         }
-        self.sample = Some((u16::from_be_bytes([data[0], data[1]]), u16::from_be_bytes([data[3], data[4]])));
+        self.sample = Some((
+            u16::from_be_bytes([data[0], data[1]]),
+            u16::from_be_bytes([data[3], data[4]]),
+        ));
         Ok(())
     }
 
     fn get(&self, channel: Channel) -> Result<SensorValue, SensorError> {
         let (temperature, humidity) = self.sample.ok_or(SensorError::NoData)?;
         match channel {
-            Channel::AmbientTemp => Ok(SensorValue::micro(-45_000_000 + i64::from(temperature) * 175_000_000 / 65535)),
+            Channel::AmbientTemp => Ok(SensorValue::micro(
+                -45_000_000 + i64::from(temperature) * 175_000_000 / 65535,
+            )),
             Channel::Humidity => Ok(SensorValue::micro(i64::from(humidity) * 100_000_000 / 65535)),
             _ => Err(SensorError::NotSupported),
         }

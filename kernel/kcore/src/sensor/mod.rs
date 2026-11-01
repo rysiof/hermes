@@ -137,10 +137,21 @@ pub trait SensorPart {
     fn init(&mut self, bus: &dyn I2cBus) -> Result<(), SensorError>;
     fn fetch(&mut self, bus: &dyn I2cBus) -> Result<(), SensorError>;
     fn get(&self, channel: Channel) -> Result<SensorValue, SensorError>;
-    fn set_attribute(&mut self, _bus: &dyn I2cBus, _channel: Channel, _attribute: Attribute, _value: SensorValue) -> Result<(), SensorError> {
+    fn set_attribute(
+        &mut self,
+        _bus: &dyn I2cBus,
+        _channel: Channel,
+        _attribute: Attribute,
+        _value: SensorValue,
+    ) -> Result<(), SensorError> {
         Err(SensorError::NotSupported)
     }
-    fn get_attribute(&mut self, _bus: &dyn I2cBus, _channel: Channel, _attribute: Attribute) -> Result<SensorValue, SensorError> {
+    fn get_attribute(
+        &mut self,
+        _bus: &dyn I2cBus,
+        _channel: Channel,
+        _attribute: Attribute,
+    ) -> Result<SensorValue, SensorError> {
         Err(SensorError::NotSupported)
     }
 }

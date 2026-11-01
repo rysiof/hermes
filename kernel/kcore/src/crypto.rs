@@ -103,12 +103,30 @@ mod tests {
         let mut out = [0; 16];
         assert_eq!(check_operation(Algorithm::AesCbc, &block, &block, &out), Ok(()));
         assert_eq!(check_operation(Algorithm::AesEcb, &[], &block, &out), Ok(()));
-        assert_eq!(check_operation(Algorithm::AesCbc, &[], &block, &out), Err(CryptoError::InvalidLength));
-        assert_eq!(check_operation(Algorithm::AesEcb, &block, &block, &out), Err(CryptoError::InvalidLength));
-        assert_eq!(check_operation(Algorithm::AesCbc, &block, &block[..8], &out[..8]), Err(CryptoError::InvalidLength));
-        assert_eq!(check_operation(Algorithm::AesCbc, &block, &block, &out[..8]), Err(CryptoError::InvalidLength));
-        assert_eq!(check_operation(Algorithm::AesCbc, &block, &[], &[]), Err(CryptoError::InvalidLength));
+        assert_eq!(
+            check_operation(Algorithm::AesCbc, &[], &block, &out),
+            Err(CryptoError::InvalidLength)
+        );
+        assert_eq!(
+            check_operation(Algorithm::AesEcb, &block, &block, &out),
+            Err(CryptoError::InvalidLength)
+        );
+        assert_eq!(
+            check_operation(Algorithm::AesCbc, &block, &block[..8], &out[..8]),
+            Err(CryptoError::InvalidLength)
+        );
+        assert_eq!(
+            check_operation(Algorithm::AesCbc, &block, &block, &out[..8]),
+            Err(CryptoError::InvalidLength)
+        );
+        assert_eq!(
+            check_operation(Algorithm::AesCbc, &block, &[], &[]),
+            Err(CryptoError::InvalidLength)
+        );
         out[0] = 1;
-        assert_eq!(check_operation(Algorithm::AesCtr, &block, &block[..8], &out[..8]), Ok(()));
+        assert_eq!(
+            check_operation(Algorithm::AesCtr, &block, &block[..8], &out[..8]),
+            Ok(())
+        );
     }
 }

@@ -2,8 +2,8 @@
 
 use crate::bus::{SetOnce, parent_api};
 use crate::i2c::{I2cError, I2cRef};
-use hermes_kcore::fuel_gauge::{BatteryError, GaugeProperty, gauge_property};
 pub use hermes_kcore::fuel_gauge::FuelGauge;
+use hermes_kcore::fuel_gauge::{BatteryError, GaugeProperty, gauge_property};
 
 /// How to find a gauge, by its class alone.
 pub type GaugeRef = &'static dyn FuelGauge;

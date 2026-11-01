@@ -74,7 +74,12 @@ impl<R: Regs> GemMdio<R> {
         if phy > MAX_ADDRESS || register > MAX_ADDRESS {
             return Err(MdioError::InvalidAddress);
         }
-        Ok(CLAUSE_22 | operation | u32::from(phy) << PHY_SHIFT | u32::from(register) << REGISTER_SHIFT | TURNAROUND | u32::from(value))
+        Ok(CLAUSE_22
+            | operation
+            | u32::from(phy) << PHY_SHIFT
+            | u32::from(register) << REGISTER_SHIFT
+            | TURNAROUND
+            | u32::from(value))
     }
 
     pub fn read(&mut self, phy: u8, register: u8) -> Result<u16, MdioError> {
@@ -98,7 +103,10 @@ pub fn find_phy(mdio: &dyn Mdio) -> Result<Option<(u8, u32)>, MdioError> {
     for phy in 0..=MAX_ADDRESS {
         let high = mdio.read(phy, REGISTER_ID_1)?;
         if high != ABSENT {
-            return Ok(Some((phy, u32::from(high) << 16 | u32::from(mdio.read(phy, REGISTER_ID_2)?))));
+            return Ok(Some((
+                phy,
+                u32::from(high) << 16 | u32::from(mdio.read(phy, REGISTER_ID_2)?),
+            )));
         }
     }
     Ok(None)
@@ -162,7 +170,10 @@ mod tests {
     fn frames_are_as_the_part_wants_and_wait_for_the_bus() {
         let mut bus = bus();
         bus.write(5, 4, 0x1234).unwrap();
-        assert_eq!(bus.regs.frame, CLAUSE_22 | OP_WRITE | 5 << PHY_SHIFT | 4 << REGISTER_SHIFT | TURNAROUND | 0x1234);
+        assert_eq!(
+            bus.regs.frame,
+            CLAUSE_22 | OP_WRITE | 5 << PHY_SHIFT | 4 << REGISTER_SHIFT | TURNAROUND | 0x1234
+        );
         assert_eq!(bus.read(5, 4), Ok(0x1234));
     }
 

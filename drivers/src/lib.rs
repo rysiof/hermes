@@ -9,25 +9,11 @@
 pub mod adc;
 #[cfg(CONFIG_BBRAM)]
 pub mod bbram;
-#[cfg(CONFIG_CHARGER)]
-pub mod charger;
-#[cfg(CONFIG_FUEL_GAUGE)]
-pub mod fuel_gauge;
-#[cfg(CONFIG_LED)]
-pub mod led;
-#[cfg(CONFIG_MDIO)]
-pub mod mdio;
-#[cfg(CONFIG_OTP)]
-pub mod otp;
-#[cfg(CONFIG_REGULATOR)]
-pub mod regulator;
-#[cfg(CONFIG_RESET)]
-pub mod reset;
-#[cfg(CONFIG_SYSCON)]
-pub mod syscon;
 pub mod bus;
 #[cfg(CONFIG_CAN)]
 pub mod can;
+#[cfg(CONFIG_CHARGER)]
+pub mod charger;
 #[cfg(CONFIG_CLOCK_CONTROL)]
 pub mod clock_control;
 pub mod counter;
@@ -43,6 +29,8 @@ pub mod dma;
 pub mod eeprom;
 pub mod entropy;
 pub mod ethernet;
+#[cfg(CONFIG_FUEL_GAUGE)]
+pub mod fuel_gauge;
 #[cfg(CONFIG_GPIO)]
 pub mod gpio;
 pub mod hwinfo;
@@ -51,14 +39,24 @@ pub mod i2c;
 #[cfg(CONFIG_INPUT)]
 pub mod input;
 pub mod intc;
+#[cfg(CONFIG_LED)]
+pub mod led;
 #[cfg(CONFIG_MBOX)]
 pub mod mbox;
+#[cfg(CONFIG_MDIO)]
+pub mod mdio;
 pub mod memprot;
+#[cfg(CONFIG_OTP)]
+pub mod otp;
 #[cfg(CONFIG_PCIE)]
 pub mod pcie;
 pub mod power_domain;
 #[cfg(CONFIG_PWM)]
 pub mod pwm;
+#[cfg(CONFIG_REGULATOR)]
+pub mod regulator;
+#[cfg(CONFIG_RESET)]
+pub mod reset;
 pub mod rtc;
 #[cfg(CONFIG_SENSOR)]
 pub mod sensor;
@@ -67,6 +65,8 @@ pub mod shared;
 #[cfg(CONFIG_SPI)]
 pub mod spi;
 pub mod storage;
+#[cfg(CONFIG_SYSCON)]
+pub mod syscon;
 pub mod timer;
 #[cfg(CONFIG_VIRTIO)]
 pub mod virtio;

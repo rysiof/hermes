@@ -85,8 +85,9 @@ impl<R: Regs> SifiveOtp<R> {
     pub fn read(&mut self, offset: usize, out: &mut [u8]) -> Result<(), OtpError> {
         check(offset, out.len())?;
         self.power(true);
-        for (index, chunk) in out.chunks_exact_mut(WORD).enumerate() {
-            chunk.copy_from_slice(&self.read_word(offset / WORD + index).to_le_bytes());
+        let (chunks, _) = out.as_chunks_mut::<WORD>();
+        for (index, chunk) in chunks.iter_mut().enumerate() {
+            *chunk = self.read_word(offset / WORD + index).to_le_bytes();
         }
         self.power(false);
         Ok(())
@@ -97,9 +98,10 @@ impl<R: Regs> SifiveOtp<R> {
         check(offset, data.len())?;
         self.power(true);
         let mut result = Ok(());
-        for (index, chunk) in data.chunks_exact(WORD).enumerate() {
+        let (chunks, _) = data.as_chunks::<WORD>();
+        for (index, chunk) in chunks.iter().enumerate() {
             let word = offset / WORD + index;
-            let value = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            let value = u32::from_le_bytes(*chunk);
             if self.read_word(word) == value {
                 continue;
             }

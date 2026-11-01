@@ -81,9 +81,13 @@ impl SensorPart for Ina219 {
         let (voltage, shunt, current, power) = self.sample.ok_or(SensorError::NoData)?;
         match channel {
             Channel::Voltage => Ok(SensorValue::micro(i64::from(voltage) * BUS_MICROVOLTS_PER_COUNT)),
-            Channel::ShuntVoltage => Ok(SensorValue::micro(i64::from(shunt) * SHUNT_MICROVOLTS_PER_COUNT_TIMES_10 / 10)),
+            Channel::ShuntVoltage => Ok(SensorValue::micro(
+                i64::from(shunt) * SHUNT_MICROVOLTS_PER_COUNT_TIMES_10 / 10,
+            )),
             Channel::Current => Ok(SensorValue::micro(i64::from(current) * self.current_lsb_microamps)),
-            Channel::Power => Ok(SensorValue::micro(i64::from(power) * POWER_COUNTS * self.current_lsb_microamps)),
+            Channel::Power => Ok(SensorValue::micro(
+                i64::from(power) * POWER_COUNTS * self.current_lsb_microamps,
+            )),
             _ => Err(SensorError::NotSupported),
         }
     }
@@ -136,7 +140,11 @@ impl Emul {
         match register {
             CONFIG => self.config,
             SHUNT => self.shunt_counts as u16,
-            BUS => self.bus_counts << BUS_SHIFT | u16::from(self.ready) * BUS_CONVERSION_READY | u16::from(self.overflow) * BUS_OVERFLOW,
+            BUS => {
+                self.bus_counts << BUS_SHIFT
+                    | (u16::from(self.ready) * BUS_CONVERSION_READY)
+                    | (u16::from(self.overflow) * BUS_OVERFLOW)
+            }
             POWER => {
                 self.ready = false;
                 (i64::from(self.current()) * i64::from(self.bus_counts) / 5000) as u16

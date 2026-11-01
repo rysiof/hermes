@@ -145,7 +145,11 @@ impl CanChip for Loopback {
     }
 
     fn state(&mut self) -> (State, ErrorCounts) {
-        let state = if self.started { State::ErrorActive } else { State::Stopped };
+        let state = if self.started {
+            State::ErrorActive
+        } else {
+            State::Stopped
+        };
         (state, ErrorCounts::default())
     }
 }

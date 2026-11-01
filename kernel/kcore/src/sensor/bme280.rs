@@ -109,8 +109,9 @@ impl Calibration {
     fn humidity(&self, raw: i32, fine: i32) -> u32 {
         let mut v = fine - 76_800;
         v = (((raw << 14) - (self.h4 << 20) - (self.h5 * v) + 16_384) >> 15)
-            * ((((((v * self.h6) >> 10) * (((v * self.h3) >> 11) + 32_768)) >> 10) + 2_097_152) * self.h2 + 8192 >> 14);
-        v -= (((v >> 15) * (v >> 15)) >> 7) * self.h1 >> 4;
+            * (((((((v * self.h6) >> 10) * (((v * self.h3) >> 11) + 32_768)) >> 10) + 2_097_152) * self.h2 + 8192)
+                >> 14);
+        v -= ((((v >> 15) * (v >> 15)) >> 7) * self.h1) >> 4;
         (v.clamp(0, 419_430_400) >> 12) as u32
     }
 }
@@ -186,7 +187,8 @@ impl SensorPart for Bme280 {
         self.wait_until_free(bus, STATUS_MEASURING)?;
         let mut data = [0; 8];
         bus.write_read(self.address, &[DATA], &mut data)?;
-        let raw_20 = |at: usize| i32::from(data[at]) << 12 | i32::from(data[at + 1]) << 4 | i32::from(data[at + 2]) >> 4;
+        let raw_20 =
+            |at: usize| i32::from(data[at]) << 12 | i32::from(data[at + 1]) << 4 | i32::from(data[at + 2]) >> 4;
         let (pressure, temperature) = (raw_20(0), raw_20(3));
         let humidity = i32::from(data[6]) << 8 | i32::from(data[7]);
         if pressure == SKIPPED_20 || temperature == SKIPPED_20 || humidity == SKIPPED_16 {
@@ -231,7 +233,9 @@ pub struct Emul {
 
 /// The datasheet's example for temperature and pressure, and made-up but typical for humidity.
 const fn example_tp() -> [u8; 24] {
-    const VALUES: [i32; 12] = [27504, 26435, -1000, 36477, -10685, 3024, 2855, 140, -7, 15500, -14600, 6000];
+    const VALUES: [i32; 12] = [
+        27504, 26435, -1000, 36477, -10685, 3024, 2855, 140, -7, 15500, -14600, 6000,
+    ];
     let mut out = [0; 24];
     let mut index = 0;
     while index < 12 {
@@ -278,7 +282,11 @@ impl Emul {
         let pressure_on = (self.ctrl_meas >> 2) & 7 != 0;
         put(&mut self.data[0..3], self.raw.0, pressure_on);
         put(&mut self.data[3..6], self.raw.1, temperature_on);
-        let humidity = if self.ctrl_hum_latched & 7 != 0 { self.raw.2 } else { SKIPPED_16 };
+        let humidity = if self.ctrl_hum_latched & 7 != 0 {
+            self.raw.2
+        } else {
+            SKIPPED_16
+        };
         self.data[6] = (humidity >> 8) as u8;
         self.data[7] = humidity as u8;
         self.measurements += 1;

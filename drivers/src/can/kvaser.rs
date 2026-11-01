@@ -28,7 +28,10 @@ pub type Chip = Controller<Sja1000<IoRegs>>;
 const INTERRUPTS: u32 = IR_RI | IR_DOI;
 
 pub const fn new(io_base: u16) -> Chip {
-    Controller::new(Sja1000::with_interrupts(IoRegs(io_base + BRIDGE_SPAN), INTERRUPTS), CORE_CLOCK)
+    Controller::new(
+        Sja1000::with_interrupts(IoRegs(io_base + BRIDGE_SPAN), INTERRUPTS),
+        CORE_CLOCK,
+    )
 }
 
 pub struct Card {

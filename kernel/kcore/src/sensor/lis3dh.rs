@@ -80,12 +80,21 @@ impl SensorPart for Lis3dh {
             _ => return Err(SensorError::NotSupported),
         };
         let per_count = SCALES[self.scale].1;
-        Ok(SensorValue::micro(i64::from(sample[index]) * per_count * MICRO_MS2_PER_MG))
+        Ok(SensorValue::micro(
+            i64::from(sample[index]) * per_count * MICRO_MS2_PER_MG,
+        ))
     }
 
     /// In m/s^2, up to the next range that can reach it.
-    fn set_attribute(&mut self, bus: &dyn I2cBus, channel: Channel, attribute: Attribute, value: SensorValue) -> Result<(), SensorError> {
-        if attribute != Attribute::FullScale || !matches!(channel, Channel::AccelX | Channel::AccelY | Channel::AccelZ) {
+    fn set_attribute(
+        &mut self,
+        bus: &dyn I2cBus,
+        channel: Channel,
+        attribute: Attribute,
+        value: SensorValue,
+    ) -> Result<(), SensorError> {
+        if attribute != Attribute::FullScale || !matches!(channel, Channel::AccelX | Channel::AccelY | Channel::AccelZ)
+        {
             return Err(SensorError::NotSupported);
         }
         let wanted = value.as_micro();
@@ -205,8 +214,14 @@ mod tests {
         let (bus, mut part) = started();
         bus.target(|target| target.model.set_counts([1000, -1000, 1]));
         part.fetch(&bus).unwrap();
-        assert_eq!(part.get(Channel::AccelX), Ok(SensorValue::micro(1000 * MICRO_MS2_PER_MG)));
-        assert_eq!(part.get(Channel::AccelY), Ok(SensorValue::micro(-1000 * MICRO_MS2_PER_MG)));
+        assert_eq!(
+            part.get(Channel::AccelX),
+            Ok(SensorValue::micro(1000 * MICRO_MS2_PER_MG))
+        );
+        assert_eq!(
+            part.get(Channel::AccelY),
+            Ok(SensorValue::micro(-1000 * MICRO_MS2_PER_MG))
+        );
         assert_eq!(part.get(Channel::AccelZ), Ok(SensorValue::micro(MICRO_MS2_PER_MG)));
     }
 
@@ -214,11 +229,23 @@ mod tests {
     fn a_wider_range_goes_to_the_part_and_changes_what_a_count_is() {
         let (bus, mut part) = started();
         // More than 2 g, so 4 g.
-        part.set_attribute(&bus, Channel::AccelX, Attribute::FullScale, SensorValue::micro(30_000_000)).unwrap();
-        assert_eq!(bus.target(|target| target.model.ctrl4) & (3 << CTRL4_FS_SHIFT), 1 << CTRL4_FS_SHIFT);
+        part.set_attribute(
+            &bus,
+            Channel::AccelX,
+            Attribute::FullScale,
+            SensorValue::micro(30_000_000),
+        )
+        .unwrap();
+        assert_eq!(
+            bus.target(|target| target.model.ctrl4) & (3 << CTRL4_FS_SHIFT),
+            1 << CTRL4_FS_SHIFT
+        );
         bus.target(|target| target.model.set_counts([100, 0, 0]));
         part.fetch(&bus).unwrap();
-        assert_eq!(part.get(Channel::AccelX), Ok(SensorValue::micro(200 * MICRO_MS2_PER_MG)));
+        assert_eq!(
+            part.get(Channel::AccelX),
+            Ok(SensorValue::micro(200 * MICRO_MS2_PER_MG))
+        );
         assert_eq!(
             part.set_attribute(&bus, Channel::AccelX, Attribute::FullScale, SensorValue::whole(1000)),
             Err(SensorError::InvalidValue)
@@ -240,6 +267,9 @@ mod tests {
     #[test]
     fn it_has_to_be_what_it_says() {
         let bus = HostBus::new(RegisterTarget::new(Emul::new(), 0x19));
-        assert_eq!(Lis3dh::new(0x18).init(&bus), Err(SensorError::Bus(crate::i2c::I2cError::AddressNack)));
+        assert_eq!(
+            Lis3dh::new(0x18).init(&bus),
+            Err(SensorError::Bus(crate::i2c::I2cError::AddressNack))
+        );
     }
 }

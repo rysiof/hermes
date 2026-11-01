@@ -84,7 +84,11 @@ pub fn id_word(frame: &Frame) -> u32 {
         Id::Standard(id) => u32::from(id) << ID_STANDARD_SHIFT | if remote { ID_SRR } else { 0 },
         // The top 11 bits, then the low 18, with the two flag bits always set between them.
         Id::Extended(id) => {
-            (id >> 18) << ID_STANDARD_SHIFT | ID_SRR | ID_IDE | (id & ID_LOW_MASK) << ID_LOW_SHIFT | if remote { ID_RTR } else { 0 }
+            (id >> 18) << ID_STANDARD_SHIFT
+                | ID_SRR
+                | ID_IDE
+                | (id & ID_LOW_MASK) << ID_LOW_SHIFT
+                | if remote { ID_RTR } else { 0 }
         }
     }
 }
@@ -233,9 +237,11 @@ impl<R: Regs> CanChip for Xcan<R> {
         bytes[..frame.bytes().len()].copy_from_slice(frame.bytes());
         self.regs.write(TX_ID, id_word(frame));
         self.regs.write(TX_DLC, (frame.len() as u32) << DLC_SHIFT);
-        self.regs.write(TX_DATA1, u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
+        self.regs
+            .write(TX_DATA1, u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
         // Writing this one is what sends it.
-        self.regs.write(TX_DATA2, u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]));
+        self.regs
+            .write(TX_DATA2, u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]));
         Ok(())
     }
 
@@ -425,7 +431,10 @@ mod tests {
         let remote = Frame::remote(Id::Standard(0x5a5), 1).unwrap();
         assert_eq!(id_word(&remote), 0x5a5 << 21 | ID_SRR);
         let extended = Frame::data(Id::Extended(0x1234_5678), &[]).unwrap();
-        assert_eq!(id_word(&extended), (0x1234_5678 >> 18) << 21 | ID_SRR | ID_IDE | (0x1234_5678 & 0x3_ffff) << 1);
+        assert_eq!(
+            id_word(&extended),
+            (0x1234_5678 >> 18) << 21 | ID_SRR | ID_IDE | (0x1234_5678 & 0x3_ffff) << 1
+        );
         assert_ne!(id_word(&Frame::remote(Id::Extended(1), 0).unwrap()) & ID_RTR, 0);
     }
 
@@ -488,7 +497,10 @@ mod tests {
         can.start().unwrap();
         can.regs().acknowledged = false;
         let resets = can.regs().resets;
-        assert_eq!(send_waiting(&mut can, &Frame::data(Id::Standard(1), &[]).unwrap(), 10), Err(CanError::Timeout));
+        assert_eq!(
+            send_waiting(&mut can, &Frame::data(Id::Standard(1), &[]).unwrap(), 10),
+            Err(CanError::Timeout)
+        );
         let chip = can.regs();
         assert_eq!(chip.resets, resets + 1);
         assert_eq!(chip.brpr, 2);
@@ -509,7 +521,10 @@ mod tests {
         assert_eq!(can.state().0, State::ErrorPassive);
         can.regs().status = ESTAT_BUS_OFF << SR_ESTAT_SHIFT;
         assert_eq!(can.state().0, State::BusOff);
-        assert_eq!(send_waiting(&mut can, &Frame::data(Id::Standard(1), &[]).unwrap(), 10), Err(CanError::BusOff));
+        assert_eq!(
+            send_waiting(&mut can, &Frame::data(Id::Standard(1), &[]).unwrap(), 10),
+            Err(CanError::BusOff)
+        );
         can.stop().unwrap();
         assert_eq!(can.state().0, State::Stopped);
     }
@@ -517,10 +532,16 @@ mod tests {
     #[test]
     fn listening_only_sends_nothing_and_a_full_fifo_is_told_of() {
         let mut can = started(Mode::ListenOnly);
-        assert_eq!(send_waiting(&mut can, &Frame::data(Id::Standard(1), &[]).unwrap(), 10), Err(CanError::Unsupported));
+        assert_eq!(
+            send_waiting(&mut can, &Frame::data(Id::Standard(1), &[]).unwrap(), 10),
+            Err(CanError::Unsupported)
+        );
         let mut can = started(Mode::Normal);
         can.regs().status = SR_TXFLL;
-        assert_eq!(send_waiting(&mut can, &Frame::data(Id::Standard(1), &[]).unwrap(), 10), Err(CanError::Busy));
+        assert_eq!(
+            send_waiting(&mut can, &Frame::data(Id::Standard(1), &[]).unwrap(), 10),
+            Err(CanError::Busy)
+        );
         assert!(!can.take_overrun());
         can.regs().isr |= INT_RXOFLW;
         assert!(can.take_overrun());

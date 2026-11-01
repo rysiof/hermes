@@ -40,12 +40,18 @@ impl<const N: usize> Emul<N> {
         if resolution == 0 || resolution > self.max_resolution {
             return Err(DacError::NotSupported);
         }
-        *self.resolutions.get_mut(usize::from(channel)).ok_or(DacError::InvalidChannel)? = resolution;
+        *self
+            .resolutions
+            .get_mut(usize::from(channel))
+            .ok_or(DacError::InvalidChannel)? = resolution;
         Ok(())
     }
 
     pub fn write_value(&mut self, channel: u8, value: u32) -> Result<(), DacError> {
-        let resolution = *self.resolutions.get(usize::from(channel)).ok_or(DacError::InvalidChannel)?;
+        let resolution = *self
+            .resolutions
+            .get(usize::from(channel))
+            .ok_or(DacError::InvalidChannel)?;
         if resolution == 0 {
             return Err(DacError::NotSetUp);
         }

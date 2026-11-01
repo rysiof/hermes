@@ -88,7 +88,13 @@ impl SensorPart for Lsm303Mag {
     }
 
     /// The smallest range that reaches what's asked for, in gauss, as they're not all the same size.
-    fn set_attribute(&mut self, bus: &dyn I2cBus, channel: Channel, attribute: Attribute, value: SensorValue) -> Result<(), SensorError> {
+    fn set_attribute(
+        &mut self,
+        bus: &dyn I2cBus,
+        channel: Channel,
+        attribute: Attribute,
+        value: SensorValue,
+    ) -> Result<(), SensorError> {
         if attribute != Attribute::FullScale || !matches!(channel, Channel::MagnX | Channel::MagnY | Channel::MagnZ) {
             return Err(SensorError::NotSupported);
         }
@@ -100,7 +106,12 @@ impl SensorPart for Lsm303Mag {
         self.write_gain(bus)
     }
 
-    fn get_attribute(&mut self, _bus: &dyn I2cBus, channel: Channel, attribute: Attribute) -> Result<SensorValue, SensorError> {
+    fn get_attribute(
+        &mut self,
+        _bus: &dyn I2cBus,
+        channel: Channel,
+        attribute: Attribute,
+    ) -> Result<SensorValue, SensorError> {
         if attribute != Attribute::FullScale || !matches!(channel, Channel::MagnX | Channel::MagnY | Channel::MagnZ) {
             return Err(SensorError::NotSupported);
         }
@@ -152,9 +163,13 @@ mod tests {
         let bus = HostBus::new(RegisterTarget::new(Registers(registers), 0x1e));
         let mut part = Lsm303Mag::new(0x1e);
         part.init(&bus).unwrap();
-        part.set_attribute(&bus, Channel::MagnX, Attribute::FullScale, SensorValue::milli(2000)).unwrap();
+        part.set_attribute(&bus, Channel::MagnX, Attribute::FullScale, SensorValue::milli(2000))
+            .unwrap();
         // The third, at 2.5 gauss, is numbered 3.
-        assert_eq!(bus.target(|target| target.model.0[usize::from(CRB)]), 3 << CRB_GAIN_SHIFT);
+        assert_eq!(
+            bus.target(|target| target.model.0[usize::from(CRB)]),
+            3 << CRB_GAIN_SHIFT
+        );
         assert_eq!(
             part.set_attribute(&bus, Channel::MagnX, Attribute::FullScale, SensorValue::whole(9)),
             Err(SensorError::InvalidValue)

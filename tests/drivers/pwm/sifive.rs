@@ -59,7 +59,13 @@ fn compare_goes_off_at(high_from: u32) {
         let config = read(CONFIG);
         let after = read(COUNT);
         if at_clear < after && after < high_from {
-            assert_eq!(config & CHANNEL_0_IP, 0, "it went off at {} before {}", after, high_from);
+            assert_eq!(
+                config & CHANNEL_0_IP,
+                0,
+                "it went off at {} before {}",
+                after,
+                high_from
+            );
             seen_before += 1;
         }
         // Now let it go up, and catch it as soon as it says.

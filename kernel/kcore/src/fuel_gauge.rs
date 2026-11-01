@@ -229,6 +229,9 @@ mod tests {
         assert_eq!(charge_voltage(&bus, 0x0b), Ok(4_200_000));
         assert_eq!(bus.target(|target| target.get(CHARGING_CURRENT)), 2000);
         assert_eq!(is_online(&bus, 0x0b), Ok(true));
-        assert_eq!(set_charge_current(&bus, 0x0b, u32::MAX), Err(BatteryError::InvalidValue));
+        assert_eq!(
+            set_charge_current(&bus, 0x0b, u32::MAX),
+            Err(BatteryError::InvalidValue)
+        );
     }
 }

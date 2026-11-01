@@ -40,19 +40,35 @@ pub struct FixedClock {
 
 impl ClockControl for FixedClock {
     fn on(&self, clock: u32) -> Result<(), ClockError> {
-        if clock != 0 { Err(ClockError::NoSuchClock) } else { Ok(()) }
+        if clock != 0 {
+            Err(ClockError::NoSuchClock)
+        } else {
+            Ok(())
+        }
     }
 
     fn off(&self, clock: u32) -> Result<(), ClockError> {
-        if clock != 0 { Err(ClockError::NoSuchClock) } else { Err(ClockError::NotSupported) }
+        if clock != 0 {
+            Err(ClockError::NoSuchClock)
+        } else {
+            Err(ClockError::NotSupported)
+        }
     }
 
     fn rate(&self, clock: u32) -> Result<u32, ClockError> {
-        if clock != 0 { Err(ClockError::NoSuchClock) } else { Ok(self.rate) }
+        if clock != 0 {
+            Err(ClockError::NoSuchClock)
+        } else {
+            Ok(self.rate)
+        }
     }
 
     fn status(&self, clock: u32) -> ClockStatus {
-        if clock == 0 { ClockStatus::On } else { ClockStatus::Unknown }
+        if clock == 0 {
+            ClockStatus::On
+        } else {
+            ClockStatus::Unknown
+        }
     }
 }
 

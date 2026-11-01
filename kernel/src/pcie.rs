@@ -6,7 +6,7 @@
 //! ```
 
 pub use hermes_drivers::pcie::{
-    BarKind, COMMAND_BUS_MASTER, COMMAND_INTX_DISABLE, COMMAND_IO, COMMAND_MEMORY, Ecam, IoRegs, bar, capability, enable, find, for_each,
-    interrupt_pin, place_io, walked,
+    BarKind, COMMAND_BUS_MASTER, COMMAND_INTX_DISABLE, COMMAND_IO, COMMAND_MEMORY, Ecam, IoRegs, bar, capability,
+    enable, find, for_each, interrupt_pin, place_io, walked,
 };
 pub use hermes_kcore::pcie::{Bar, Bdf, ConfigSpace, Function, PcieError, Walked};

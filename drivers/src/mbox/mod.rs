@@ -50,7 +50,12 @@ pub mod bcm2835 {
         }
 
         /// One tag to the firmware and back, as a request in shared memory.
-        pub fn property(&self, tag: u32, values: &[u32], response_words: usize) -> Result<[u32; property::MAX_VALUES], MboxError> {
+        pub fn property(
+            &self,
+            tag: u32,
+            values: &[u32],
+            response_words: usize,
+        ) -> Result<[u32; property::MAX_VALUES], MboxError> {
             let words = property::build(tag, values, response_words)?;
             let mut mailbox = self.inner.lock().ok_or(MboxError::Busy)?;
             let buffer = REQUEST.0.get();
@@ -82,7 +87,10 @@ pub mod bcm2835 {
 
         fn send(&self, channel: u32, message: &[u8]) -> Result<(), MboxError> {
             let word: [u8; MTU] = message.try_into().map_err(|_| MboxError::TooLong)?;
-            self.inner.lock().ok_or(MboxError::Busy)?.send(channel, u32::from_le_bytes(word))
+            self.inner
+                .lock()
+                .ok_or(MboxError::Busy)?
+                .send(channel, u32::from_le_bytes(word))
         }
 
         fn receive(&self, channel: u32, out: &mut [u8]) -> Result<Option<usize>, MboxError> {

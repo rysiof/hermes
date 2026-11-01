@@ -16,6 +16,8 @@ pub use hermes_kcore::pcie::{BarKind, COMMAND_BUS_MASTER, COMMAND_INTX_DISABLE, 
 const BASE: usize = node::REG_ADDR;
 /// The last bus its configuration space has room for.
 const MAX_BUS: u8 = ((node::REG_SIZE >> 20) - 1) as u8;
+/// How many it has room for, as a comparison with 255 is no comparison at all.
+const BUSES: usize = node::REG_SIZE >> 20;
 
 /// The configuration registers of every function, in memory.
 #[derive(Clone, Copy)]
@@ -23,7 +25,7 @@ pub struct Ecam;
 
 impl ConfigSpace for Ecam {
     fn read32(&mut self, bdf: Bdf, register: u16) -> u32 {
-        if bdf.bus > MAX_BUS {
+        if usize::from(bdf.bus) >= BUSES {
             return u32::MAX;
         }
         let address = BASE + bdf.ecam_offset() + usize::from(register);
@@ -33,7 +35,7 @@ impl ConfigSpace for Ecam {
     }
 
     fn write32(&mut self, bdf: Bdf, register: u16, value: u32) {
-        if bdf.bus > MAX_BUS {
+        if usize::from(bdf.bus) >= BUSES {
             return;
         }
         let address = BASE + bdf.ecam_offset() + usize::from(register);

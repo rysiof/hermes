@@ -32,7 +32,12 @@ pub mod virtio_gpu {
         }
 
         fn start(&self, memory: Memory) -> Result<(), VirtioError> {
-            let gpu = VirtioGpu::new(find(DEVICE_GPU)?, memory, self.capabilities.width, self.capabilities.height)?;
+            let gpu = VirtioGpu::new(
+                find(DEVICE_GPU)?,
+                memory,
+                self.capabilities.width,
+                self.capabilities.height,
+            )?;
             *self.gpu.try_lock().ok_or(VirtioError::Full)? = Some(gpu);
             Ok(())
         }

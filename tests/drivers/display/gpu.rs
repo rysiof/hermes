@@ -41,7 +41,12 @@ fn fill(rect: Rect, color: [u8; 4]) {
     screen().write(rect, rect.width, &row).unwrap();
 }
 
-const WHOLE: Rect = Rect { x: 0, y: 0, width: WIDTH, height: HEIGHT };
+const WHOLE: Rect = Rect {
+    x: 0,
+    y: 0,
+    width: WIDTH,
+    height: HEIGHT,
+};
 
 hermes::ktest! {
     fn it_says_its_size_and_format() {
