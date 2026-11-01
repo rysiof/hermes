@@ -9,6 +9,49 @@ hermes_test(
     timeout_secs = 120,
 )
 
+# As above, with locks given out in order.
+hermes_test(
+    name = "smp_ticket",
+    srcs = ["main.rs"],
+    boards = SMP_BOARDS,
+    conf = "ticket.conf",
+    timeout_secs = 120,
+)
+
+hermes_test(
+    name = "alarm",
+    srcs = ["alarm.rs"],
+    boards = SMP_BOARDS,
+    conf = "alarm.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "fifo",
+    srcs = ["sched.rs"],
+    boards = SMP_BOARDS,
+    conf = "fifo.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "edf",
+    srcs = ["sched.rs"],
+    boards = SMP_BOARDS,
+    conf = "edf.conf",
+    timeout_secs = 60,
+)
+
+# Only these have a map that keeps code from being written.
+hermes_test(
+    name = "protection",
+    srcs = ["protection.rs"],
+    boards = ["qemu_arm64_smp", "qemu_x86_64_smp"],
+    expect_problem = "failed: writing_code_on_another_cpu_faults",
+    expect_output = "fatal CPU exception",
+    timeout_secs = 60,
+)
+
 # What a port is responsible for, where it holds with threads really running at once.
 hermes_test(
     name = "arch_conformance",

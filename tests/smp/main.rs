@@ -631,12 +631,9 @@ hermes::ktest! {
     }
 
     fn a_blocked_thread_can_be_aborted() {
+        BLOCKED_AT_REST.store(blocked_threads(), SeqCst);
         BLOCKED_VICTIM.start();
-        spin_until(|| {
-            let info = (0..hermes_config::MAX_THREADS as usize).filter_map(hermes::thread::info);
-            info.filter(|t| t.status == ThreadStatus::Blocked).count() > 0
-        });
-        sleep(5);
+        yield_until_blocked();
         BLOCKED_VICTIM.abort();
         assert_eq!(BLOCKED_VICTIM.end(), Some(ThreadEnd::Killed));
         // What it was waiting for doesn't go to it, as it's not on the list any more.
@@ -822,6 +819,120 @@ hermes::ktest! {
         back_to_any_cpu();
     }
 }
+
+// Handlers on all of them at the same moment, each with what's on its own stack left alone.
+
+static IN_ALL_HANDLERS: AtomicUsize = AtomicUsize::new(0);
+static STACKS_BAD: AtomicU32 = AtomicU32::new(0);
+static STACK_DONE: AtomicUsize = AtomicUsize::new(0);
+
+fn on_soft_line_everywhere() {
+    let cpu = current_cpu() as u64;
+    let mut pattern: [u64; 128] = core::array::from_fn(|i| cpu << 32 | i as u64);
+    core::hint::black_box(&mut pattern);
+    IN_ALL_HANDLERS.fetch_add(1, SeqCst);
+    spin_until(|| IN_ALL_HANDLERS.load(SeqCst) >= CPUS);
+    core::hint::black_box(&mut pattern);
+    for (i, word) in pattern.iter().enumerate() {
+        if *word != cpu << 32 | i as u64 {
+            STACKS_BAD.fetch_add(1, SeqCst);
+        }
+    }
+    STACK_DONE.fetch_add(1, SeqCst);
+}
+
+fn raise_once() {
+    hermes::irq::raise_soft();
+}
+
+hermes::thread!(ALL_RAISER_0, stack = THREAD_STACK, priority = 4, raise_once);
+hermes::thread!(ALL_RAISER_1, stack = THREAD_STACK, priority = 4, raise_once);
+hermes::thread!(ALL_RAISER_2, stack = THREAD_STACK, priority = 4, raise_once);
+hermes::thread!(ALL_RAISER_3, stack = THREAD_STACK, priority = 4, raise_once);
+
+// A CPU's interrupts from software and from other CPUs can arrive at once, and are two different things.
+
+static SOFT_HANDLED: AtomicBool = AtomicBool::new(false);
+static MASKED: AtomicBool = AtomicBool::new(false);
+static GAVE: AtomicBool = AtomicBool::new(false);
+static BOTH_WAKE: Semaphore = Semaphore::new(0, 1);
+static BOTH_WOKEN: AtomicBool = AtomicBool::new(false);
+
+fn on_soft_line_note() {
+    SOFT_HANDLED.store(true, SeqCst);
+}
+
+fn woken_with_soft_pending() {
+    BOTH_WAKE.take(Timeout::Forever).unwrap();
+    BOTH_WOKEN.store(true, SeqCst);
+}
+
+fn raise_masked() {
+    let key = Cpu::irq_lock();
+    hermes::irq::raise_soft();
+    MASKED.store(true, SeqCst);
+    spin_until(|| GAVE.load(SeqCst));
+    Cpu::irq_unlock(key);
+}
+
+hermes::thread!(BOTH_WOKEN_THREAD, stack = THREAD_STACK, priority = 3, woken_with_soft_pending);
+hermes::thread!(BOTH_RAISER, stack = THREAD_STACK, priority = 5, raise_masked);
+
+hermes::ktest! {
+    fn handlers_at_once_keep_to_their_own_stacks() {
+        hermes::irq::connect(hermes::irq::SOFT_LINE, 0, on_soft_line_everywhere).unwrap();
+        for _ in 0..50 {
+            IN_ALL_HANDLERS.store(0, SeqCst);
+            STACK_DONE.store(0, SeqCst);
+            let raisers = [&ALL_RAISER_0, &ALL_RAISER_1, &ALL_RAISER_2, &ALL_RAISER_3];
+            for (cpu, thread) in raisers.into_iter().enumerate() {
+                thread.set_cpu_mask(cpu_bit(cpu));
+                thread.start();
+            }
+            wait_for_all(&raisers);
+            assert_eq!(STACK_DONE.load(SeqCst), CPUS);
+        }
+        hermes::irq::disconnect(hermes::irq::SOFT_LINE);
+        assert_eq!(STACKS_BAD.load(SeqCst), 0);
+    }
+
+    fn a_soft_interrupt_and_one_from_another_cpu_both_arrive() {
+        hermes::irq::connect(hermes::irq::SOFT_LINE, 0, on_soft_line_note).unwrap();
+        set_current_cpu_mask(cpu_bit(0));
+        for _ in 0..200 {
+            SOFT_HANDLED.store(false, SeqCst);
+            MASKED.store(false, SeqCst);
+            GAVE.store(false, SeqCst);
+            BOTH_WOKEN.store(false, SeqCst);
+            BOTH_WOKEN_THREAD.set_cpu_mask(cpu_bit(2));
+            BOTH_RAISER.set_cpu_mask(cpu_bit(2));
+            BLOCKED_AT_REST.store(blocked_threads(), SeqCst);
+            BOTH_WOKEN_THREAD.start();
+            // It's blocked before the other's started, as nothing else is keeping it off that CPU.
+            yield_until_blocked();
+            BOTH_RAISER.start();
+            spin_until(|| MASKED.load(SeqCst));
+            BOTH_WAKE.give();
+            GAVE.store(true, SeqCst);
+            spin_until(|| SOFT_HANDLED.load(SeqCst) && BOTH_WOKEN.load(SeqCst));
+            wait_for_all(&[&BOTH_WOKEN_THREAD, &BOTH_RAISER]);
+        }
+        hermes::irq::disconnect(hermes::irq::SOFT_LINE);
+        back_to_any_cpu();
+    }
+}
+
+fn blocked_threads() -> usize {
+    let threads = (0..hermes_config::MAX_THREADS as usize).filter_map(hermes::thread::info);
+    threads.filter(|t| t.status == ThreadStatus::Blocked).count()
+}
+
+/// Waits for what's just been started to get to the semaphore that nobody's given yet.
+fn yield_until_blocked() {
+    spin_until(|| blocked_threads() > BLOCKED_AT_REST.load(SeqCst));
+}
+
+static BLOCKED_AT_REST: AtomicUsize = AtomicUsize::new(0);
 
 // The scheduler lock is for the CPU it's taken on. Others carry on.
 

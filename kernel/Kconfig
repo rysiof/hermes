@@ -642,6 +642,7 @@ endif # SHELL
 
 config TELEMETRY
 	bool "Telemetry: named counters and gauges, and a service to read them"
+	depends on !SMP
 	help
 	  stats_group! and stat_inc!, with the kernel's own counts added: context
 	  switches, CPU time per thread, interrupts per line, heap use, dropped
@@ -657,6 +658,7 @@ config TELEMETRY_SNAPSHOT_PERIOD_MS
 
 config CPU_LOAD
 	bool "How busy the CPU is, by how little the idle thread runs"
+	depends on !SMP
 	depends on TELEMETRY && MULTITHREADING
 	help
 	  hermes::cpu_load, from the CPU time telemetry already keeps per thread,
