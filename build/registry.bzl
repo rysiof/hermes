@@ -252,15 +252,28 @@ _RISCV_BOARDS = {
     },
 }
 
+# Architectures other than those above, each with only the tests of what its port does: see §7.26.
+_NEW_ARCH_BOARDS = {
+    # The FPGA's UART is the third serial port QEMU counts, after the two on the southbridge.
+    "qemu_malta": {
+        "platform": "//build/platforms:mips32",
+        "qemu": "qemu-system-mipsel",
+        "qemu_args": ["-machine", "malta", "-cpu", "24Kc", "-m", "128M"] + _SEMIHOSTING,
+        "exit": "semihosting",
+        "console_serial": 2,
+    },
+}
+
 # Cortex-M beyond the M3, for what's specific to that family's machines.
 ARM32_M_BOARDS = sorted(_ARM32_M_BOARDS.keys())
 
 PORT_BOARDS = sorted(
-    _ARM32_M_BOARDS.keys() + _ARM32_AR_BOARDS.keys() + _ARM64_BOARDS.keys() + _RISCV_BOARDS.keys(),
+    _ARM32_M_BOARDS.keys() + _ARM32_AR_BOARDS.keys() + _ARM64_BOARDS.keys() + _RISCV_BOARDS.keys() + _NEW_ARCH_BOARDS.keys(),
 )
 # PORT_BOARDS without those that have no way to do user mode, and without those with too little RAM
 # for what most tests take: tests such as those of the heap ask for 1 MiB, others for dozens of threads.
-_NO_USER_MODE_BOARDS = ["qemu_cortex_m0"]
+NEW_ARCH_BOARDS = sorted(_NEW_ARCH_BOARDS.keys())
+_NO_USER_MODE_BOARDS = ["qemu_cortex_m0"] + NEW_ARCH_BOARDS
 SMALL_RAM_BOARDS = ["qemu_cortex_m0"]
 # The console on these has no interrupt in the devicetree, so nothing can wait for input on it.
 NO_CONSOLE_IRQ_BOARDS = ["qemu_cortex_r52"]
@@ -274,6 +287,7 @@ BOARDS.update(_ARM32_M_BOARDS)
 BOARDS.update(_ARM32_AR_BOARDS)
 BOARDS.update(_ARM64_BOARDS)
 BOARDS.update(_RISCV_BOARDS)
+BOARDS.update(_NEW_ARCH_BOARDS)
 
 # Other boards that can really reset themselves, as tests of that need. mps3-an536 can't, and
 # nothing answers on zcu102 with no firmware.

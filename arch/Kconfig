@@ -18,6 +18,9 @@ config ARCH_ARM32
 config ARCH_X86_64
 	bool "x86_64"
 
+config ARCH_MIPS
+	bool "MIPS32r2"
+
 config ARCH_SIM
 	bool "Host simulator"
 

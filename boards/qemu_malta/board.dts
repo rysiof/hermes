@@ -1,0 +1,42 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* Malta with a 24Kc. RAM is in kseg0, the devices in kseg1, which is the same memory uncached: QEMU's
+ * low 2 MiB are left to its boot loader and environment, as Zephyr's board does. The console is the
+ * FPGA's own UART, the third serial port QEMU knows of: the registry says so. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,sram = &ram0;
+        hermes,console = &uart2;
+        hermes,intc = &cpu_intc;
+        hermes,timer = &cpu_timer;
+    };
+
+    ram0: memory@80200000 {
+        compatible = "mmio-sram";
+        reg = <0x80200000 0x3e00000>;
+    };
+
+    cpu_intc: interrupt-controller {
+        compatible = "mti,cpu-intc";
+        interrupt-controller;
+        #interrupt-cells = <2>;
+    };
+
+    cpu_timer: timer {
+        compatible = "mti,cp0-timer";
+        /* QEMU's Malta clocks the CPU at 320 MHz, and the count register at half of that. */
+        clock-frequency = <160000000>;
+    };
+
+    uart2: serial@bf000900 {
+        compatible = "ns16550";
+        reg = <0xbf000900 0x40>;
+        interrupt-parent = <&cpu_intc>;
+        interrupts = <4 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+};

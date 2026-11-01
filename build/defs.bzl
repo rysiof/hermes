@@ -33,9 +33,10 @@ def _emulator_command(ctx, board, image):
     """The command line that runs `image` on `board`, with the console on stdout."""
     if "qemu" not in board:
         return '"{}"'.format(image.short_path)
-    return '"{}/{}" -nographic -monitor none -serial stdio -no-reboot {} -kernel "{}"'.format(
+    return '"{}/{}" -nographic -monitor none {}-serial stdio -no-reboot {} -kernel "{}"'.format(
         ctx.attr._qemu_dir[BuildSettingInfo].value,
         board["qemu"],
+        "-serial null " * board.get("console_serial", 0),
         " ".join(board["qemu_args"]),
         image.short_path,
     )
@@ -85,12 +86,13 @@ def _hermes_qemu_test_impl(ctx):
         output = script,
         is_executable = True,
         content = """#!/bin/bash
-exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" \\
+exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" --console-serial {console_serial} \\
     --timeout {timeout} {qemu_args} {disk_flags} {extra} "$@"
 """.format(
             runner = runner.files_to_run.executable.short_path,
             emulator = '--qemu "{}/{}"'.format(ctx.attr._qemu_dir[BuildSettingInfo].value, board["qemu"]) if "qemu" in board else "",
             exit = "power_off" if ctx.attr.power_off else board["exit"],
+            console_serial = board.get("console_serial", 0),
             image = image.short_path,
             timeout = ctx.attr.timeout_secs,
             qemu_args = qemu_args,

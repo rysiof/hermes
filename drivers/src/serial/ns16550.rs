@@ -1,10 +1,12 @@
 use super::Uart;
 
+/// A board's bus can put these further apart than a byte each.
+const SHIFT: usize = hermes_config::UART_NS16550_REG_SHIFT as usize;
 const RBR: usize = 0;
-const IER: usize = 1;
-const FCR: usize = 2;
-const MCR: usize = 4;
-const LSR: usize = 5;
+const IER: usize = 1 << SHIFT;
+const FCR: usize = 2 << SHIFT;
+const MCR: usize = 4 << SHIFT;
+const LSR: usize = 5 << SHIFT;
 const IER_RX_READY: u8 = 1 << 0;
 /// Enabled and cleared, interrupting at 8 bytes of its 16, as Zephyr's does, or when they've stopped
 /// coming with some waiting. At 1 byte there'd be an interrupt for each.

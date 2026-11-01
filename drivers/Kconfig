@@ -5,6 +5,11 @@ config UART_NS16550
 	default y
 	depends on DT_HAS_NS16550_ENABLED
 
+config UART_NS16550_REG_SHIFT
+	int "How far apart an NS16550's registers are, as a power of two"
+	default 0
+	depends on UART_NS16550
+
 config UART_NS16550_PIO
 	bool "NS16550 UART, port I/O"
 	default y
@@ -34,6 +39,16 @@ config UART_SIFIVE
 	bool "SiFive UART"
 	default y
 	depends on DT_HAS_SIFIVE_UART0_ENABLED
+
+config INTC_MIPS_CP0
+	bool "MIPS CPU interrupt lines"
+	default y
+	depends on DT_HAS_MTI_CPU_INTC_ENABLED
+
+config TIMER_MIPS_CP0
+	bool "MIPS count and compare registers"
+	default y
+	depends on DT_HAS_MTI_CP0_TIMER_ENABLED
 
 config INTC_PLIC
 	bool "RISC-V PLIC"

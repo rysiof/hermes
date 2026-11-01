@@ -1,0 +1,7 @@
+description: A MIPS CPU's count and compare registers
+compatible: "mti,cp0-timer"
+include: base.yaml
+properties:
+  clock-frequency:
+    type: int
+    required: true

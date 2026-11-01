@@ -22,6 +22,7 @@ config ISR_STACK_SIZE
 config NUM_IRQS
 	int "Number of interrupt lines"
 	default 33 if ARMV6_M
+	default 8 if ARCH_MIPS
 	default 128
 
 config IRQ_MAX_HANDLERS

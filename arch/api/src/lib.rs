@@ -91,6 +91,12 @@ pub const FAULT_INTERRUPTS_ON: usize = 1 << 3;
 #[inline(always)]
 pub unsafe fn syscall(number: usize, a0: usize, a1: usize, a2: usize, a3: usize) -> usize {
     let result: usize;
+    // Ports with no user mode, so nothing to call from. Stable Rust has no `asm!` for these either.
+    #[cfg(any(target_arch = "mips", target_arch = "sparc", target_arch = "xtensa"))]
+    {
+        let _ = (number, a0, a1, a2, a3);
+        result = usize::MAX;
+    }
     #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
     // SAFETY: traps to the kernel, which preserves every register but the result.
     unsafe {
