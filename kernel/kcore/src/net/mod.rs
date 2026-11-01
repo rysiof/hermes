@@ -1,0 +1,11 @@
+//! The network stack's decisions, with no device or clock in sight, after Zephyr's `subsys/net`.
+//!
+//! All of it is ordinary safe code over byte slices and the time as a number, and so all of it runs on the
+//! host, where it's fed what no network would politely send. The kernel holds one [`stack::Stack`] behind
+//! a mutex, and runs it from a thread.
+
+pub mod checksum;
+pub mod neighbour;
+pub mod reassembly;
+pub mod tcp;
+pub mod wire;

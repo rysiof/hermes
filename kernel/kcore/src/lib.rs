@@ -27,6 +27,7 @@ pub mod irq;
 pub mod list;
 pub mod log;
 pub mod mem;
+pub mod net;
 pub mod pagetable;
 pub mod paging;
 pub mod pm;
