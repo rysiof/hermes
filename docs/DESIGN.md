@@ -2630,6 +2630,8 @@ Each of these passed every test on its own branch, and only showed up in the ful
 - **The SiFive UART loses its last 8 bytes when the machine stops**, about 1 run in 100. QEMU's model sends on a timer,
   and neither the watermark nor a wait was enough under load, so `Uart::drain` queues blank lines behind them.
   Tests that call `Cpu::exit` or `Cpu::reset` themselves must drain first.
+- **SysTick's pending flag has no test of its own.** Going backwards is caught, by masking for three ticks. But reading
+  the flag only helps a reading be right by a whole period, and QEMU sets it late, so no test can tell.
 - **`qemu_cortex_m0` can't link with a shell or logging, and `qemu_cortex_r52` can't wait for console input.** The
   matrix now leaves those out by tag, rather than a run stopping at a link error.
 

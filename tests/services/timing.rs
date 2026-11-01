@@ -98,18 +98,19 @@ hermes::ktest! {
 
 hermes::ktest! {
     // With a tick arriving unserved, there's a moment the counter has gone back to its reload value and
-    // the kernel hasn't counted that tick. Masked for one and a half ticks, it has to get through that.
+    // the kernel hasn't counted that tick. And past the first, the flag can't say how many went by, so
+    // the counter wraps with nothing to show for it. Masked for three ticks, it has to get through both.
     fn it_goes_forward_with_interrupts_masked_across_a_tick() {
         static MASK: SpinLock<()> = SpinLock::new(());
         // The simulator's count doesn't move with interrupts masked.
         if hermes_config::ARCH_SIM {
             return;
         }
-        let one_and_a_half_ticks = timing::frequency() * 3 / 2 / hermes_drivers::timer::TICK_HZ;
+        let three_ticks = timing::frequency() * 3 / hermes_drivers::timer::TICK_HZ;
         let guard = MASK.lock();
         let start = counter();
         let mut last = start;
-        while cycles_between(start, last) < one_and_a_half_ticks {
+        while cycles_between(start, last) < three_ticks {
             let reading = counter();
             // A jump backwards looks like an enormous one forwards, of nearly the whole counter. A
             // host stalling QEMU makes real ones forwards, of milliseconds or more.

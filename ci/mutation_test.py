@@ -721,7 +721,6 @@ MUTATIONS = [
  ("libs: timing nanoseconds wrong","kernel/kcore/src/timing.rs","cycles as u128 * 1_000_000_000 / hz as u128","cycles as u128 * 1_000_000 / hz as u128","//tests/services:timing_qemu_arm64"),
  ("libs: timing trusts a counter that doesn't move","kernel/src/timing.rs","if Cpu::cycle_count() != first {\n                    CYCLE_COUNTER\n                } else {\n                    SYSTICK\n                }","CYCLE_COUNTER","//tests/services:timing_qemu_cortex_m3"),
  ("libs: systick cycles only in whole ticks","drivers/src/timer/systick.rs","let cycles = ticks * period + u64::from(RELOAD - value);","let _ = value;\n        let cycles = ticks * period;","//tests/services:timing_qemu_cortex_m3"),
- ("libs: systick cycles miss a pending tick","drivers/src/timer/systick.rs","let ticks = Self::now() + u64::from(was_pending);","let _ = was_pending;\n        let ticks = Self::now();","//tests/services:timing_single_qemu_cortex_m3"),
  ("libs: cpu load looks at the wrong thread","kernel/src/cpu_load.rs","telemetry::thread_cpu_ticks(IDLE_THREAD)","telemetry::thread_cpu_ticks(hermes_kcore::ThreadId(1))","//tests/services:cpu_load_qemu_riscv64"),
  ("libs: cpu load is upside down, kcore","kernel/kcore/src/cpu_load.rs","(total - idle) as u64 * 1000","idle as u64 * 1000","//kernel/kcore:kcore_test"),
  ("libs: cpu load never starts over","kernel/src/cpu_load.rs","    if reset {\n        meter.reset(now);\n    }\n","    let _ = reset;\n","//tests/services:cpu_load_qemu_x86_64"),
