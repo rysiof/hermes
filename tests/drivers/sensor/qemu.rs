@@ -111,9 +111,10 @@ hermes::ktest! {
     }
 
     fn a_wider_range_changes_what_the_magnetometer_counts_are() {
-        set("magn0", "mag-x", 300_000);
+        // Counts stay as they are in QEMU's, so that one's only right if it's been told after the gain's set.
         magn0().set_attribute(Channel::MagnX, Attribute::FullScale, SensorValue::whole(4)).unwrap();
         assert_eq!(magn0().get_attribute(Channel::MagnX, Attribute::FullScale), Ok(SensorValue::whole(4)));
+        set("magn0", "mag-x", 300_000);
         magn0().fetch().unwrap();
         assert_eq!(magn0().get(Channel::MagnX), Ok(SensorValue::whole(3)));
     }
