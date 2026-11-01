@@ -42,16 +42,30 @@ impl PageHardware for Machine {
     }
 
     fn clear_accessed(&mut self, index: usize, _page: &Page) {
-        self.entries[index].as_mut().expect("a resident page has an entry").track.accessed = false;
+        self.entries[index]
+            .as_mut()
+            .expect("a resident page has an entry")
+            .track
+            .accessed = false;
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Thread {
     /// About to access `page` as `kind`, writing `value` if that's a write.
-    Access { page: usize, kind: Kind, value: u64 },
+    Access {
+        page: usize,
+        kind: Kind,
+        value: u64,
+    },
     /// Filling a frame for a page.
-    Filling { page: usize, frame: usize, source: Source, kind: Kind, value: u64 },
+    Filling {
+        page: usize,
+        frame: usize,
+        source: Source,
+        kind: Kind,
+        value: u64,
+    },
     /// Writing a victim out, and when that's done, back to what it was doing.
     Writing {
         victim: usize,
@@ -123,7 +137,11 @@ impl<E: Eviction> Model<E> {
         match self.threads[thread] {
             Thread::Idle => {
                 let page = self.rng.below(PAGES as u64) as usize;
-                let kind = if self.rng.below(3) == 0 { Kind::Write } else { Kind::Read };
+                let kind = if self.rng.below(3) == 0 {
+                    Kind::Write
+                } else {
+                    Kind::Read
+                };
                 let value = self.rng.next();
                 self.threads[thread] = Thread::Access { page, kind, value };
             }
@@ -142,12 +160,24 @@ impl<E: Eviction> Model<E> {
                     }
                     Step::Wait => {}
                     Step::Fill { frame, source } => {
-                        self.threads[thread] = Thread::Filling { page, frame, source, kind, value };
+                        self.threads[thread] = Thread::Filling {
+                            page,
+                            frame,
+                            source,
+                            kind,
+                            value,
+                        };
                     }
                     Step::NeedFrame => self.make_frame(thread, page, kind, value),
                 }
             }
-            Thread::Filling { page, frame, source, kind, value } => {
+            Thread::Filling {
+                page,
+                frame,
+                source,
+                kind,
+                value,
+            } => {
                 assert!(self.machine.entries[page].is_none(), "a page being filled has no entry");
                 match source {
                     Source::Zero => self.machine.frames[frame] = 0,
@@ -166,7 +196,12 @@ impl<E: Eviction> Model<E> {
                 });
                 self.threads[thread] = Thread::Access { page, kind, value };
             }
-            Thread::Writing { victim, frame, slot, then } => {
+            Thread::Writing {
+                victim,
+                frame,
+                slot,
+                then,
+            } => {
                 assert!(self.machine.entries[victim].is_none());
                 self.machine.slots[slot] = self.machine.frames[frame];
                 self.pager.written(victim);
@@ -186,13 +221,17 @@ impl<E: Eviction> Model<E> {
                 match self.pager.evict(victim, pte.track) {
                     Evicted::Done => {
                         assert_eq!(
-                            self.machine.frames[pte.frame],
-                            self.machine.truth[victim],
+                            self.machine.frames[pte.frame], self.machine.truth[victim],
                             "dropped page {victim} without a copy"
                         );
                     }
                     Evicted::Write { frame, slot } => {
-                        self.threads[thread] = Thread::Writing { victim, frame, slot, then: (page, kind, value) };
+                        self.threads[thread] = Thread::Writing {
+                            victim,
+                            frame,
+                            slot,
+                            then: (page, kind, value),
+                        };
                     }
                 }
             }
@@ -275,7 +314,10 @@ fn a_fresh_page_is_cleared_and_a_stored_one_read_back() {
     let mut pager = single_frame_pager();
     assert!(matches!(
         pager.fault(0, Kind::Read, WHO),
-        Step::Fill { source: Source::Zero, .. }
+        Step::Fill {
+            source: Source::Zero,
+            ..
+        }
     ));
     pager.filled(0);
     assert_eq!(pager.fault(0, Kind::Read, WHO), Step::Touch);
@@ -285,7 +327,13 @@ fn a_fresh_page_is_cleared_and_a_stored_one_read_back() {
     assert_eq!(pager.free_frames(), 1, "the frame isn't free until it's written");
     pager.written(0);
     assert_eq!(pager.free_frames(), 2);
-    assert_eq!(pager.fault(0, Kind::Read, WHO), Step::Fill { frame: 1, source: Source::Store(slot) });
+    assert_eq!(
+        pager.fault(0, Kind::Read, WHO),
+        Step::Fill {
+            frame: 1,
+            source: Source::Store(slot)
+        }
+    );
     let _ = frame;
     assert_eq!(pager.stats.page_ins, 1);
     assert_eq!(pager.stats.zero_fills, 1);
@@ -320,7 +368,13 @@ fn another_thread_waits_for_a_page_on_its_way_in_or_out() {
     assert!(matches!(pager.evict(0, Track::USED), Evicted::Write { .. }));
     assert_eq!(pager.fault(0, Kind::Write, WHO), Step::Wait, "on its way out");
     pager.written(0);
-    assert!(matches!(pager.fault(0, Kind::Write, WHO), Step::Fill { source: Source::Store(_), .. }));
+    assert!(matches!(
+        pager.fault(0, Kind::Write, WHO),
+        Step::Fill {
+            source: Source::Store(_),
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -424,9 +478,15 @@ fn who_may_reach_what() {
 fn mapping_needs_room_in_the_store_and_unmapping_gives_it_back() {
     let mut pager: Pager<8, 2, 1, 1, Nru> = Pager::new(Nru::new(4));
     pager.init(2, 3);
-    assert_eq!(pager.map(0, 4, Attr::KernelData, 0, false, true), Err(PageError::NoStore));
+    assert_eq!(
+        pager.map(0, 4, Attr::KernelData, 0, false, true),
+        Err(PageError::NoStore)
+    );
     pager.map(0, 3, Attr::KernelData, 0, false, true).unwrap();
-    assert_eq!(pager.map(3, 1, Attr::KernelData, 0, false, true), Err(PageError::NoStore));
+    assert_eq!(
+        pager.map(3, 1, Attr::KernelData, 0, false, true),
+        Err(PageError::NoStore)
+    );
     bring_in(&mut pager, 0);
     assert_eq!(pager.check_unmap(0), Ok(Some(true)));
     pager.pin(0).unwrap();
@@ -450,12 +510,24 @@ fn uninit_pages_are_filled_with_nothing_until_they_hold_something() {
     let mut pager: Pager<2, 1, 1, 1, Nru> = Pager::new(Nru::new(4));
     pager.init(1, 2);
     pager.map(0, 1, Attr::KernelData, 0, true, true).unwrap();
-    assert!(matches!(pager.fault(0, Kind::Write, WHO), Step::Fill { source: Source::Nothing, .. }));
+    assert!(matches!(
+        pager.fault(0, Kind::Write, WHO),
+        Step::Fill {
+            source: Source::Nothing,
+            ..
+        }
+    ));
     pager.filled(0);
     assert_eq!(pager.stats.zero_fills, 0);
     assert!(matches!(pager.evict(0, Track::USED), Evicted::Write { .. }));
     pager.written(0);
-    assert!(matches!(pager.fault(0, Kind::Read, WHO), Step::Fill { source: Source::Store(_), .. }));
+    assert!(matches!(
+        pager.fault(0, Kind::Read, WHO),
+        Step::Fill {
+            source: Source::Store(_),
+            ..
+        }
+    ));
 }
 
 /// A race the states are there to prevent, run by hand: a write that comes while the victim's being
@@ -464,13 +536,21 @@ fn uninit_pages_are_filled_with_nothing_until_they_hold_something() {
 fn a_write_during_write_out_waits_and_then_lands_on_what_came_back() {
     let mut model = Model::new(Nru::new(16), Tracking::Hardware, 2, 1);
     let m = &mut model;
-    m.threads[0] = Thread::Access { page: 0, kind: Kind::Write, value: 11 };
+    m.threads[0] = Thread::Access {
+        page: 0,
+        kind: Kind::Write,
+        value: 11,
+    };
     while m.threads[0] != Thread::Idle {
         m.step(0);
     }
     // Fill every other frame, so what comes next has to evict.
     for page in 1..FRAMES {
-        m.threads[0] = Thread::Access { page, kind: Kind::Read, value: 0 };
+        m.threads[0] = Thread::Access {
+            page,
+            kind: Kind::Read,
+            value: 0,
+        };
         while m.threads[0] != Thread::Idle {
             m.step(0);
         }
@@ -489,11 +569,27 @@ fn a_write_during_write_out_waits_and_then_lands_on_what_came_back() {
     let Evicted::Write { frame, slot } = m.pager.evict(0, pte.track) else {
         panic!("it was written");
     };
-    m.threads[0] = Thread::Writing { victim: 0, frame, slot, then: (0, Kind::Read, 0) };
+    m.threads[0] = Thread::Writing {
+        victim: 0,
+        frame,
+        slot,
+        then: (0, Kind::Read, 0),
+    };
     // Thread 1 writes to it meanwhile: there's no entry, and it has to wait.
-    m.threads[1] = Thread::Access { page: 0, kind: Kind::Write, value: 22 };
+    m.threads[1] = Thread::Access {
+        page: 0,
+        kind: Kind::Write,
+        value: 22,
+    };
     m.step(1);
-    assert_eq!(m.threads[1], Thread::Access { page: 0, kind: Kind::Write, value: 22 });
+    assert_eq!(
+        m.threads[1],
+        Thread::Access {
+            page: 0,
+            kind: Kind::Write,
+            value: 22
+        }
+    );
     assert_eq!(m.machine.truth[0], 11);
     // The write-out finishes, and then the write gets its turn.
     m.step(0);
@@ -502,7 +598,11 @@ fn a_write_during_write_out_waits_and_then_lands_on_what_came_back() {
     }
     assert_eq!(m.machine.truth[0], 22);
     assert_eq!(m.machine.slots[slot], 11, "what was written out was from before");
-    m.threads[0] = Thread::Access { page: 0, kind: Kind::Read, value: 0 };
+    m.threads[0] = Thread::Access {
+        page: 0,
+        kind: Kind::Read,
+        value: 0,
+    };
     while m.threads[0] != Thread::Idle {
         m.step(0);
     }
@@ -525,7 +625,10 @@ fn what_was_written_before_a_page_was_made_read_only_still_gets_written_out() {
 fn locked_pages_need_no_store() {
     let mut pager: Pager<4, 2, 1, 1, Nru> = Pager::new(Nru::new(4));
     pager.init(2, 0);
-    assert_eq!(pager.map(0, 1, Attr::KernelData, 0, false, true), Err(PageError::NoStore));
+    assert_eq!(
+        pager.map(0, 1, Attr::KernelData, 0, false, true),
+        Err(PageError::NoStore)
+    );
     pager.map(0, 1, Attr::KernelData, 0, false, false).unwrap();
     assert!(pager.locked_for_good(0));
     bring_in(&mut pager, 0);

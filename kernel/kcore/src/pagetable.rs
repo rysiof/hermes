@@ -438,7 +438,7 @@ impl<'a, F: Format> Pool<'a, F> {
                 assert!(!F::is_present(walk), "a window can't overlap a block");
                 let child = self.fresh_table(owner, sink)?;
                 let link = F::table_entry(self.phys(child));
-        F::set(&mut self.tables[table], index, link);
+                F::set(&mut self.tables[table], index, link);
                 sink.written(self.entry_phys(table, index), F::entry_size());
                 child
             };
@@ -549,7 +549,10 @@ pub(crate) mod tests {
             (entry & ADDR_MASK, attr_from(entry))
         }
         fn page_entry(phys: u64, attr: Attr, track: Track) -> u64 {
-            phys | PRESENT | attr_bits(attr) | u64::from(track.accessed) << ACCESSED_BIT | u64::from(track.dirty) << DIRTY_BIT
+            phys | PRESENT
+                | attr_bits(attr)
+                | u64::from(track.accessed) << ACCESSED_BIT
+                | u64::from(track.dirty) << DIRTY_BIT
         }
         fn page_track(entry: u64) -> Track {
             Track {
@@ -838,7 +841,10 @@ pub(crate) mod tests {
         let shadow = p.new_root(7).unwrap();
         let mut sink = no_sink();
         let entry = X86Like::page_entry(0x5000, Attr::KernelData, Track::USED);
-        assert_eq!(p.write_page(shadow, 7, 0x80_0000_0000, entry, &mut sink), Err(OutOfTables));
+        assert_eq!(
+            p.write_page(shadow, 7, 0x80_0000_0000, entry, &mut sink),
+            Err(OutOfTables)
+        );
         assert_eq!(p.read_page(shadow, 0x80_0000_0000), 0);
     }
 
@@ -865,14 +871,25 @@ pub(crate) mod tests {
         let mut model: Vec<u64> = vec![0; pages];
         for step in 0..6000 {
             // A cluster now and then, so that tables fill and empty.
-            let page = if rand(3) == 0 { rand(8) as usize * 512 % pages + rand(4) as usize } else { rand(pages as u64) as usize };
+            let page = if rand(3) == 0 {
+                rand(8) as usize * 512 % pages + rand(4) as usize
+            } else {
+                rand(pages as u64) as usize
+            };
             let page = page % pages;
             let at = window + page * PAGE_SIZE;
             let want = if rand(2) == 0 {
                 0
             } else {
-                let track = Track { accessed: rand(2) == 0, dirty: rand(2) == 0 };
-                F::page_entry(rand(0x10000) * PAGE_SIZE as u64 + 0x1000_0000, attrs[rand(4) as usize], track)
+                let track = Track {
+                    accessed: rand(2) == 0,
+                    dirty: rand(2) == 0,
+                };
+                F::page_entry(
+                    rand(0x10000) * PAGE_SIZE as u64 + 0x1000_0000,
+                    attrs[rand(4) as usize],
+                    track,
+                )
             };
             let wrote = p.write_page(shadow, 7, at, want, &mut sink).unwrap();
             assert_eq!(wrote.old, model[page], "step {step}");
@@ -882,13 +899,17 @@ pub(crate) mod tests {
                     assert_eq!(p.read_page(real, window + page * PAGE_SIZE), want, "page {page}");
                     if want != 0 {
                         let track = F::page_track(want);
-                        assert_eq!(F::page_entry(F::page_phys(want), F::decode_leaf(want, F::LEVELS - 1).1, track), want);
+                        assert_eq!(
+                            F::page_entry(F::page_phys(want), F::decode_leaf(want, F::LEVELS - 1).1, track),
+                            want
+                        );
                     }
                 }
             }
         }
         for page in 0..pages {
-            p.write_page(shadow, 7, window + page * PAGE_SIZE, 0, &mut sink).unwrap();
+            p.write_page(shadow, 7, window + page * PAGE_SIZE, 0, &mut sink)
+                .unwrap();
         }
         assert_eq!(p.free_count(), empty_free, "tables go when they're empty");
     }

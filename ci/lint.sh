@@ -54,6 +54,16 @@ for board in "${!PLATFORMS[@]}"; do
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
             "--//build:kconfig_extra=${extra}" //kernel:kernel || status=1
     done
+    # Mapping by pages and paging are off by default too, and only for what has an MMU.
+    case "${board}" in
+        qemu_arm64 | qemu_x86_64 | qemu_cortex_a15 | qemu_cortex_a15f | qemu_arm64_fp | qemu_riscv64_sv39 | qemu_riscv32_sv32)
+            for extra in "MM=y" "MM=y,DEMAND_PAGING=y,DEMAND_PAGING_THREAD_STATS=y"; do
+                bazel build --config=lint --keep_going \
+                    "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                    "--//build:kconfig_extra=${extra}" //kernel:kernel || status=1
+            done
+            ;;
+    esac
     # Virtio's drivers only exist in an image that enables their devices, which none does by default.
     if [[ "${board}" != native_sim && "${board}" != qemu_cortex_* && "${board}" != qemu_raspi3b && "${board}" != qemu_zynq_a9 && "${board}" != qemu_zcu102 && "${board}" != qemu_sifive_u ]]; then
         bazel build --config=lint --keep_going \

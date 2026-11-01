@@ -104,9 +104,9 @@ pub extern "C" fn hermes_boot() -> ! {
         use hermes_drivers::memprot::{MemProtect, Protection};
         Protection::init();
     }
-    device::run_level(InitLevel::Early);
     #[cfg(CONFIG_MM)]
     mm::init();
+    device::run_level(InitLevel::Early);
     #[cfg(CONFIG_HEAP)]
     mem::init();
     irq::init();

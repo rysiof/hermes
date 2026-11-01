@@ -6,10 +6,10 @@ use super::{MemError, MemProtect, Region};
 use core::arch::asm;
 use hermes_dt::chosen::sram;
 use hermes_kcore::pagetable::Format;
-#[cfg(target_pointer_width = "64")]
-use hermes_kcore::riscv_sv::{Sv39 as SvFormat, satp_sv39 as make_satp};
 #[cfg(target_pointer_width = "32")]
 use hermes_kcore::riscv_sv::{Sv32 as SvFormat, satp_sv32 as make_satp};
+#[cfg(target_pointer_width = "64")]
+use hermes_kcore::riscv_sv::{Sv39 as SvFormat, satp_sv39 as make_satp};
 
 const _: () = assert!(<SvFormat as Format>::LEVELS >= 2);
 

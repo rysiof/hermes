@@ -37,9 +37,13 @@ pub(crate) fn pin_buffer(addr: usize, len: usize, write: bool) -> Result<crate::
 /// There's nothing that could fault, so nothing to do.
 #[cfg(not(CONFIG_DEMAND_PAGING))]
 #[inline(always)]
-pub(crate) fn pin_buffer(_addr: usize, _len: usize, _write: bool) -> Result<(), Error> {
-    Ok(())
+pub(crate) fn pin_buffer(_addr: usize, _len: usize, _write: bool) -> Result<NoPin, Error> {
+    Ok(NoPin)
 }
+
+/// What there is to hold on to when nothing has to be held on to.
+#[cfg(not(CONFIG_DEMAND_PAGING))]
+pub(crate) struct NoPin;
 
 /// Reads a structure the caller passed by pointer. Works on a copy, so that another thread
 /// of the domain can't change it between the checks and the use.

@@ -173,7 +173,10 @@ fn user_makes_kernel_copy_what_is_not_its_own() {
 fn user_has_kernel_write_where_it_no_longer_may() {
     // SAFETY: not written: the kernel looks at it first, and says no, rather than faulting itself.
     let buffer = unsafe { core::slice::from_raw_parts_mut(SHARED.protected.load(SeqCst) as *mut u8, 32) };
-    assert_eq!(user::msgq_get(SHARED.queue.load(SeqCst), buffer, 0), Err(Error::BadAddress));
+    assert_eq!(
+        user::msgq_get(SHARED.queue.load(SeqCst), buffer, 0),
+        Err(Error::BadAddress)
+    );
 }
 
 /// Reads a page that's away, and stays around to be killed.
@@ -192,14 +195,62 @@ fn user_runs_data() {
 }
 
 hermes::user_thread!(THRASHES, stack = 16384, domain = &A, priority = 10, user_thrashes);
-hermes::user_thread!(CALLS, stack = 16384, domain = &A, priority = 10, user_system_calls_on_pages_that_are_away);
-hermes::user_thread!(PAST_END, stack = 4096, domain = &A, priority = 10, user_reads_past_the_end);
-hermes::user_thread!(BEFORE_START, stack = 4096, domain = &A, priority = 10, user_reads_before_the_start);
-hermes::user_thread!(WRITES_RO, stack = 4096, domain = &A, priority = 10, user_writes_read_only);
-hermes::user_thread!(READS_KERNEL, stack = 4096, domain = &A, priority = 10, user_reads_kernels);
-hermes::user_thread!(READS_OTHER, stack = 4096, domain = &A, priority = 10, user_reads_other_domains);
-hermes::user_thread!(COPIES, stack = 4096, domain = &A, priority = 10, user_makes_kernel_copy_what_is_not_its_own);
-hermes::user_thread!(WRITE_PROTECTED, stack = 4096, domain = &A, priority = 10, user_has_kernel_write_where_it_no_longer_may);
+hermes::user_thread!(
+    CALLS,
+    stack = 16384,
+    domain = &A,
+    priority = 10,
+    user_system_calls_on_pages_that_are_away
+);
+hermes::user_thread!(
+    PAST_END,
+    stack = 4096,
+    domain = &A,
+    priority = 10,
+    user_reads_past_the_end
+);
+hermes::user_thread!(
+    BEFORE_START,
+    stack = 4096,
+    domain = &A,
+    priority = 10,
+    user_reads_before_the_start
+);
+hermes::user_thread!(
+    WRITES_RO,
+    stack = 4096,
+    domain = &A,
+    priority = 10,
+    user_writes_read_only
+);
+hermes::user_thread!(
+    READS_KERNEL,
+    stack = 4096,
+    domain = &A,
+    priority = 10,
+    user_reads_kernels
+);
+hermes::user_thread!(
+    READS_OTHER,
+    stack = 4096,
+    domain = &A,
+    priority = 10,
+    user_reads_other_domains
+);
+hermes::user_thread!(
+    COPIES,
+    stack = 4096,
+    domain = &A,
+    priority = 10,
+    user_makes_kernel_copy_what_is_not_its_own
+);
+hermes::user_thread!(
+    WRITE_PROTECTED,
+    stack = 4096,
+    domain = &A,
+    priority = 10,
+    user_has_kernel_write_where_it_no_longer_may
+);
 hermes::user_thread!(STAYS, stack = 4096, domain = &A, priority = 10, user_faults_and_stays);
 hermes::user_thread!(RUNS_DATA, stack = 4096, domain = &A, priority = 10, user_runs_data);
 

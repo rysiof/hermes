@@ -535,7 +535,8 @@ __shim_stack_top:
 
 /// As the machine's timer compare register is the shim's alone, this is the way to set it.
 #[cfg(CONFIG_RISCV_S_MODE)]
-const MTIMECMP_ADDRESS: usize = hermes_dt::labels::clint::REG_ADDR + 0x4000 + hermes_dt::labels::clint::HART as usize * 8;
+const MTIMECMP_ADDRESS: usize =
+    hermes_dt::labels::clint::REG_ADDR + 0x4000 + hermes_dt::labels::clint::HART as usize * 8;
 
 #[cfg(CONFIG_RISCV_S_MODE)]
 const SHIM_SET_TIMER: usize = 0;
@@ -701,7 +702,9 @@ unsafe impl Arch for Cpu {
     fn irq_lock() -> usize {
         let previous: usize;
         // SAFETY: only clears MIE, or SIE.
-        unsafe { asm!("csrrci {}, {status}, {ie}", out(reg) previous, status = const csr::STATUS, ie = const STATUS_IE) };
+        unsafe {
+            asm!("csrrci {}, {status}, {ie}", out(reg) previous, status = const csr::STATUS, ie = const STATUS_IE)
+        };
         previous & STATUS_IE
     }
 

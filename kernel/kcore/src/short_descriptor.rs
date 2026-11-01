@@ -671,11 +671,20 @@ mod tests {
 
     #[test]
     fn page_entries_fault_until_what_they_track_has_happened() {
-        let untouched = Track { accessed: false, dirty: false };
-        let read = Track { accessed: true, dirty: false };
+        let untouched = Track {
+            accessed: false,
+            dirty: false,
+        };
+        let read = Track {
+            accessed: true,
+            dirty: false,
+        };
         let written = Track::USED;
         // Unused: the kind bits say so, whatever else it says.
-        assert_eq!(ShortPool::page_entry(0x4010_0000, Attr::UserData, untouched) as u32 & 0b11, 0);
+        assert_eq!(
+            ShortPool::page_entry(0x4010_0000, Attr::UserData, untouched) as u32 & 0b11,
+            0
+        );
         // Read: a page, read-only, though it may be written.
         let entry = ShortPool::page_entry(0x4010_0000, Attr::UserData, read) as u32;
         assert_eq!(entry & 0b10, 0b10);
@@ -697,7 +706,8 @@ mod tests {
         let mut pool = storage.pool();
         let shadow = pool.new_root(7).unwrap();
         let mut none = |_: u64, _: usize| {};
-        pool.prepare_window(shadow, 7, 0xc000_0000, 2 * SECTION_SIZE, &mut none).unwrap();
+        pool.prepare_window(shadow, 7, 0xc000_0000, 2 * SECTION_SIZE, &mut none)
+            .unwrap();
         assert_eq!(pool.free_tables(), 6);
         let real = pool.new_root(1).unwrap();
         pool.share_window(shadow, real, 0xc000_0000, 2 * SECTION_SIZE, &mut none);

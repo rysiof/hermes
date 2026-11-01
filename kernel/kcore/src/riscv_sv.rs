@@ -250,7 +250,10 @@ mod tests {
         assert_eq!(go(ram + 0x20_0010, false, false, true), Ok(ram + 0x20_0010));
         assert_eq!(go(ram + 0x20_0010, false, true, false), Err(Fault::Permission));
         assert_eq!(go(ram + 0x20_1010, true, true, false), Ok(ram + 0x20_1010));
-        assert_eq!(go(ram + ((mib as u64) << 20), false, false, false), Err(Fault::Translation));
+        assert_eq!(
+            go(ram + ((mib as u64) << 20), false, false, false),
+            Err(Fault::Translation)
+        );
     }
 
     #[test]
@@ -272,8 +275,22 @@ mod tests {
 
     fn untracked_fault_then_work<F: Format>() {
         let attr = Attr::UserData;
-        let fresh = F::page_entry(0x8020_0000, attr, Track { accessed: false, dirty: false });
-        let read = F::page_entry(0x8020_0000, attr, Track { accessed: true, dirty: false });
+        let fresh = F::page_entry(
+            0x8020_0000,
+            attr,
+            Track {
+                accessed: false,
+                dirty: false,
+            },
+        );
+        let read = F::page_entry(
+            0x8020_0000,
+            attr,
+            Track {
+                accessed: true,
+                dirty: false,
+            },
+        );
         let written = F::page_entry(0x8020_0000, attr, Track::USED);
         for (entry, reads, writes) in [
             (fresh, Err(Fault::Tracking), Err(Fault::Tracking)),
@@ -284,7 +301,8 @@ mod tests {
             let mut pool = Pool::<F>::new(&mut tables, &mut owners, BASE);
             let root = pool.new_root(1).unwrap();
             let root_phys = pool.phys(root);
-            pool.write_page(root, 1, 0xc000_0000, entry, &mut |_: u64, _: usize| {}).unwrap();
+            pool.write_page(root, 1, 0xc000_0000, entry, &mut |_: u64, _: usize| {})
+                .unwrap();
             drop(pool);
             assert_eq!(walk::<F>(&tables, root_phys, 0xc000_0000, true, false, false), reads);
             assert_eq!(walk::<F>(&tables, root_phys, 0xc000_0000, true, true, false), writes);

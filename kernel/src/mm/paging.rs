@@ -25,7 +25,9 @@ use hermes_drivers::memprot::window::{PageMapper, Track};
 use hermes_drivers::memprot::{GRANULE, Protection};
 use hermes_kcore::pagetable::Attr;
 
-use hermes_kcore::paging::{Evicted, Kind, Page, PageError, PageHardware, Pager, Requester, Source, State, Step, Victim};
+use hermes_kcore::paging::{
+    Evicted, Kind, Page, PageError, PageHardware, Pager, Requester, Source, State, Step, Victim,
+};
 use hermes_kcore::vmem::{MapFlags, Mapping, bitmap_words};
 
 pub use hermes_kcore::paging::Stats;
@@ -47,7 +49,7 @@ const fn new_policy() -> Policy {
 type Policy = hermes_kcore::paging::eviction::Nru;
 #[cfg(CONFIG_DEMAND_PAGING_EVICTION_NRU)]
 const fn new_policy() -> Policy {
-    Policy::new(hermes_config::DEMAND_PAGING_NRU_PERIOD as u32)
+    Policy::new(hermes_config::DEMAND_PAGING_NRU_PERIOD)
 }
 
 type ThePager = Pager<PAGES, FRAMES, { bitmap_words(FRAMES) }, { bitmap_words(PAGES) }, Policy>;
@@ -442,7 +444,10 @@ pub(super) fn unmap(mapping: Mapping) -> Result<(), MmError> {
     {
         let mut guard = KernelGuard::lock();
         let pager = &STATE.get(&mut guard.token).pager;
-        if range.clone().any(|page| pager.page(page).pins() > 0 && !pager.locked_for_good(page)) {
+        if range
+            .clone()
+            .any(|page| pager.page(page).pins() > 0 && !pager.locked_for_good(page))
+        {
             return Err(MmError::Pinned);
         }
     }
@@ -511,7 +516,10 @@ fn range_of(memory: *const u8, size: usize) -> Result<core::ops::Range<usize>, M
 }
 
 fn in_thread_context() {
-    assert!(!crate::irq::in_isr(), "paging can wait, so it isn't for interrupt handlers");
+    assert!(
+        !crate::irq::in_isr(),
+        "paging can wait, so it isn't for interrupt handlers"
+    );
 }
 
 /// Sends pages to the store, as `k_mem_page_out`. Clean pages just go. Pinned ones are an error.

@@ -16,7 +16,10 @@ fn fill(memory: *mut u8, size: usize, seed: u32) {
 fn check(memory: *const u8, size: usize, seed: u32) {
     for at in (0..size).step_by(4) {
         // SAFETY: mapped, per the test.
-        assert_eq!(unsafe { memory.add(at).cast::<u32>().read_volatile() }, seed ^ at as u32);
+        assert_eq!(
+            unsafe { memory.add(at).cast::<u32>().read_volatile() },
+            seed ^ at as u32
+        );
     }
 }
 

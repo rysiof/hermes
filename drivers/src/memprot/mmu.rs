@@ -112,7 +112,7 @@ pub trait MmuHardware {
     /// Where the window starts. It must be on a boundary of a root's entries, with nothing else in
     /// them: see `CONFIG_MM_VIRT_BASE`.
     #[cfg(CONFIG_MM)]
-    const WINDOW_START: usize = hermes_config::MM_VIRT_BASE as usize;
+    const WINDOW_START: usize = hermes_config::MM_VIRT_BASE;
     /// Whether an entry that's in use has to be taken away, all trace of it gone, before it can be
     /// replaced with something else: Arm's break-before-make.
     #[cfg(CONFIG_MM)]
@@ -285,9 +285,13 @@ fn build_domain<H: MmuHardware>(
 #[cfg(CONFIG_MM)]
 fn install_window<H: MmuHardware>(pool: &mut impl PageTables, window: Option<usize>, root: usize) {
     if let Some(window) = window {
-        pool.share_window(window, root, window::user_start::<H>(), window::user_size(), &mut |phys, len| {
-            H::tables_written(phys, len)
-        });
+        pool.share_window(
+            window,
+            root,
+            window::user_start::<H>(),
+            window::user_size(),
+            &mut |phys, len| H::tables_written(phys, len),
+        );
     }
 }
 
@@ -594,7 +598,10 @@ pub mod window {
             let mut pool = H::Format::pool(&mut s.owners);
             let mut sink = |phys, len| H::tables_written(phys, len);
             let window = pool.new_root(owner).map_err(|_| MemError::OutOfTables)?;
-            if pool.prepare_window(window, owner, start, user_size(), &mut sink).is_err() {
+            if pool
+                .prepare_window(window, owner, start, user_size(), &mut sink)
+                .is_err()
+            {
                 pool.free_owner(owner);
                 return Err(MemError::OutOfTables);
             }

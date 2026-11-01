@@ -60,14 +60,23 @@ fn racer(index: usize) {
         if rand.below(2) == 0 {
             // SAFETY: part of the mapping, and only this thread's.
             let got = unsafe { address.read_volatile() };
-            assert_eq!(got, word(seed, page, at) ^ (counts[page] as u32) * 7, "racer {index} {round}");
+            assert_eq!(
+                got,
+                word(seed, page, at) ^ (counts[page] as u32) * 7,
+                "racer {index} {round}"
+            );
         } else {
             // Every word of a page has to stay the same as the others, so all of them change.
             counts[page] = counts[page].wrapping_add(1);
             for at in 0..WORDS {
                 let value = word(seed, page, at) ^ (counts[page] as u32) * 7;
                 // SAFETY: as above.
-                unsafe { base.wrapping_add(page * PAGE).cast::<u32>().wrapping_add(at).write_volatile(value) };
+                unsafe {
+                    base.wrapping_add(page * PAGE)
+                        .cast::<u32>()
+                        .wrapping_add(at)
+                        .write_volatile(value)
+                };
             }
         }
         if round % 256 == 0 {
@@ -77,7 +86,12 @@ fn racer(index: usize) {
     for page in 0..RACER_PAGES {
         for at in 0..WORDS {
             // SAFETY: as above.
-            let got = unsafe { base.wrapping_add(page * PAGE).cast::<u32>().wrapping_add(at).read_volatile() };
+            let got = unsafe {
+                base.wrapping_add(page * PAGE)
+                    .cast::<u32>()
+                    .wrapping_add(at)
+                    .read_volatile()
+            };
             assert_eq!(got, word(seed, page, at) ^ (counts[page] as u32) * 7);
         }
     }

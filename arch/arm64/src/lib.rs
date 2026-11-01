@@ -870,7 +870,10 @@ extern "C" fn hermes_arch_page_fault(esr: u64, far: usize, spsr: u64) -> usize {
     const SPSR_EL_MASK: u64 = 0xc;
     const EC_INSTRUCTION_LOWER: u64 = 0x20;
     const EC_INSTRUCTION_SAME: u64 = 0x21;
-    if !matches!(esr & FAULT_CLASS_MASK, FAULT_TRANSLATION | FAULT_ACCESS | FAULT_PERMISSION) {
+    if !matches!(
+        esr & FAULT_CLASS_MASK,
+        FAULT_TRANSLATION | FAULT_ACCESS | FAULT_PERMISSION
+    ) {
         return 0;
     }
     let class = esr >> 26;

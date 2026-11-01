@@ -361,10 +361,7 @@ mod tests {
                 anon: true,
             })
             .unwrap();
-        assert_eq!(
-            table.add(one),
-            Err(MappingError::TableFull)
-        );
+        assert_eq!(table.add(one), Err(MappingError::TableFull));
         assert_eq!(table.exact(10, 4), Ok(one));
         assert_eq!(table.exact(10, 3), Err(MappingError::NotMapped));
         assert_eq!(table.covering(11, 2), Ok(one));

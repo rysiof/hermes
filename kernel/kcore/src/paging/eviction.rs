@@ -193,7 +193,12 @@ mod tests {
     fn nru_takes_the_lowest_class() {
         let mut nru = Nru::new(1000);
         let mut m = Model::new(4);
-        m.track = vec![track(true, true), track(true, false), track(false, true), track(false, false)];
+        m.track = vec![
+            track(true, true),
+            track(true, false),
+            track(false, true),
+            track(false, false),
+        ];
         assert_eq!(nru.select(&mut m), Some(3), "not used, clean");
         m.candidate[3] = false;
         assert_eq!(nru.select(&mut m), Some(2), "not used, dirty");

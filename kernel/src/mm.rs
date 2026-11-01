@@ -89,7 +89,10 @@ unsafe extern "C" {
 pub(crate) fn frame_pool() -> (usize, usize) {
     let end = &raw const __heap_end as usize & !(GRANULE - 1);
     let start = end - FRAMES * GRANULE;
-    assert!(start >= &raw const __heap_start as usize, "RAM has no room for CONFIG_MM_FRAMES");
+    assert!(
+        start >= &raw const __heap_start as usize,
+        "RAM has no room for CONFIG_MM_FRAMES"
+    );
     (start, end)
 }
 
@@ -99,7 +102,10 @@ pub(crate) fn frame_address(frame: usize) -> usize {
 
 pub(crate) fn init() {
     let (kernel, user) = <Protection as PageMapper>::window();
-    assert!(kernel + KERNEL_PAGES * GRANULE <= user, "the two parts of the window overlap");
+    assert!(
+        kernel + KERNEL_PAGES * GRANULE <= user,
+        "the two parts of the window overlap"
+    );
     let mut guard = KernelGuard::lock();
     let state = STATE.get(&mut guard.token);
     state.kernel_addresses.init(KERNEL_PAGES);
