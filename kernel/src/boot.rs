@@ -85,6 +85,7 @@ pub fn sys_reboot(kind: ResetKind) -> ! {
         ResetKind::Warm => retained::request_warm(block(&mut guard.token)),
         ResetKind::Cold => retained::request_cold(block(&mut guard.token)),
     }
+    crate::console::drain();
     Cpu::reset(kind)
 }
 

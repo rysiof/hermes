@@ -139,6 +139,7 @@ fn start() -> ! {
     hermes_app_main();
     #[cfg(CONFIG_LOG)]
     log::flush();
+    console::drain();
     Cpu::exit(ExitCode::Success)
 }
 
@@ -192,5 +193,6 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     if test::in_test() {
         test::on_panic(info);
     }
+    console::drain();
     Cpu::exit(ExitCode::Failure)
 }

@@ -11,6 +11,9 @@ pub trait Uart {
     /// Whether a byte arriving raises the interrupt in the devicetree. A handler has to call
     /// [`Uart::poll_in`] until it says there's nothing left, which is also what clears it.
     fn rx_interrupt(&self, enable: bool);
+    /// Waits for what [`Uart::putc`] has accepted to leave, for a port that holds on to it for long
+    /// enough to be lost when the machine then stops.
+    fn drain(&self) {}
 }
 
 #[cfg(CONFIG_UART_CMSDK)]

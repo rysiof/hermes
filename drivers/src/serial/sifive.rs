@@ -13,6 +13,7 @@ const TXDATA_FULL: u32 = 1 << 31;
 const RXDATA_EMPTY: u32 = 1 << 31;
 const CTRL_ENABLE: u32 = 1 << 0;
 const IE_RXWM: u32 = 1 << 1;
+const TX_QUEUE: usize = 8;
 
 pub struct Sifive {
     base: usize,
@@ -54,5 +55,14 @@ impl Uart for Sifive {
 
     fn rx_interrupt(&self, enable: bool) {
         self.write(IE, if enable { IE_RXWM } else { 0 });
+    }
+
+    /// Nothing here says the queue has emptied: QEMU's model sends on a timer, and with both the
+    /// watermark and a wait, tests under load still lost the 8 bytes queued. So this queues blank
+    /// lines behind them, as one more than the queue holds is only accepted once they've gone.
+    fn drain(&self) {
+        for _ in 0..=TX_QUEUE {
+            self.putc(b'\n');
+        }
     }
 }

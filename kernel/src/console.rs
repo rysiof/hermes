@@ -52,6 +52,11 @@ fn with_masked<R>(body: impl FnOnce(&mut Console) -> R) -> R {
 }
 
 #[doc(hidden)]
+/// Everything printed so far reaches the port's far side, for just before the machine stops.
+pub fn drain() {
+    CONSOLE.drain();
+}
+
 pub fn _print(args: fmt::Arguments) {
     // The console cannot fail.
     with_masked(|console| {

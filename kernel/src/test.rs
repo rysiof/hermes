@@ -108,6 +108,7 @@ pub fn run(suite: &str) -> ! {
     #[cfg(CONFIG_LOG)]
     crate::log::flush();
     println!("HERMES-TEST-END passed={} failed=0 skipped=0", count);
+    crate::console::drain();
     Cpu::exit(ExitCode::Success)
 }
 

@@ -115,6 +115,7 @@ fn after_warm_request() {
     test::case("the_rest_of_memory_doesnt", assert_memory_was_reset);
     set_stage(2);
     // Straight to the hardware, as a watchdog or reset button would be, with no word to the kernel.
+    hermes::console::drain();
     Cpu::reset(ResetKind::Warm);
 }
 
@@ -143,6 +144,7 @@ fn after_cold_request() {
         assert_message_kept(true);
     });
     retained_mem::damage();
+    hermes::console::drain();
     Cpu::reset(ResetKind::Warm);
 }
 
@@ -155,6 +157,7 @@ fn after_damage() {
         assert_message_kept(false);
     });
     test::finish(CASES);
+    hermes::console::drain();
     Cpu::exit(hermes::ExitCode::Success)
 }
 
