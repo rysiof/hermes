@@ -3,8 +3,22 @@
 #![no_std]
 #![no_main]
 
+#[cfg(any(target_arch = "riscv32", target_arch = "riscv64", target_arch = "arm", target_arch = "aarch64", target_arch = "x86_64"))]
 use core::arch::asm;
 
+/// Stable Rust has no `asm!` for this architecture, but nothing's to stop it running data.
+#[cfg(target_arch = "mips")]
+fn illegal_instruction() {
+    /// Not an instruction, in the opcode space that's reserved.
+    static NOT_CODE: [u32; 2] = [0xffff_ffff; 2];
+    // SAFETY: not safe at all, deliberately. It faults and the image ends.
+    unsafe {
+        let run: extern "C" fn() = core::mem::transmute(NOT_CODE.as_ptr());
+        run();
+    }
+}
+
+#[cfg(not(target_arch = "mips"))]
 fn illegal_instruction() {
     // SAFETY: not safe at all, deliberately. It faults and the image ends.
     unsafe {
