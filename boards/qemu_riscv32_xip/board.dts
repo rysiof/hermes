@@ -1,0 +1,57 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* QEMU's `sifive_e`, like a HiFive1: an E31 running in place from flash, as the machine's own little
+ * ROM goes to 0x20400000, with 16 KiB of data memory. QEMU refuses any other amount. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,flash = &flash0;
+        hermes,sram = &dtim;
+        hermes,console = &uart0;
+        hermes,intc = &plic;
+        hermes,timer = &clint;
+    };
+
+    flash0: memory@20400000 {
+        compatible = "mmio-sram";
+        reg = <0x20400000 0xc00000>;
+    };
+
+    dtim: memory@80000000 {
+        compatible = "mmio-sram";
+        reg = <0x80000000 0x4000>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        uart0: serial@10013000 {
+            compatible = "sifive,uart0";
+            reg = <0x10013000 0x1000>;
+            interrupt-parent = <&plic>;
+            interrupts = <3 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        clint: timer@2000000 {
+            compatible = "riscv,clint0";
+            reg = <0x2000000 0x10000>;
+            /* Its low-frequency clock, which is all a HiFive1 has for this. */
+            clock-frequency = <32768>;
+        };
+
+        plic: interrupt-controller@c000000 {
+            compatible = "sifive,plic-1.0.0";
+            reg = <0xc000000 0x4000000>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+            riscv,ndev = <52>;
+        };
+    };
+};

@@ -278,7 +278,7 @@ config DMA
 config DMA_MAX_BLOCKS
 	int "Blocks in a channel's chain, at most"
 	depends on DMA
-	default 4 if ARMV6_M
+	default 4 if SMALL_RAM
 	default 16
 	help
 	  This much is kept for every channel of every controller there is.
@@ -291,7 +291,7 @@ config DMA_EMUL
 config DMA_EMUL_WORKER_STACK_SIZE
 	int "Stack of the simulated controller's thread"
 	depends on DMA_EMUL
-	default 768 if ARMV6_M
+	default 768 if SMALL_RAM
 	default 4096 if ARM64_HARD_FLOAT
 	default 2048
 

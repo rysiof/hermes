@@ -9,7 +9,7 @@ use hermes::dma::{
 #[cfg(not(target_has_atomic = "ptr"))]
 use hermes_arch_api::atomic::*;
 
-const BUFFER: usize = if hermes_config::ARMV6_M { 256 } else { 8192 };
+const BUFFER: usize = if hermes_config::SMALL_RAM { 256 } else { 8192 };
 
 struct Memory(core::cell::UnsafeCell<DmaAligned<[u8; BUFFER]>>);
 // SAFETY: one case runs at a time, and each takes what it uses from here, on its own terms.
@@ -180,7 +180,7 @@ fn each_size(mut f: impl FnMut(usize)) {
     for size in SIZES {
         f(size);
     }
-    if !hermes_config::ARMV6_M {
+    if !hermes_config::SMALL_RAM {
         for size in BIG_SIZES {
             f(size);
         }

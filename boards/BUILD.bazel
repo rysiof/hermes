@@ -51,6 +51,8 @@ filegroup(
         "//boards/qemu_raspi3b:defconfig",
         "//boards/qemu_riscv32:board.dts",
         "//boards/qemu_riscv32:defconfig",
+        "//boards/qemu_riscv32_xip:board.dts",
+        "//boards/qemu_riscv32_xip:defconfig",
         "//boards/qemu_riscv32e:board.dts",
         "//boards/qemu_riscv32e:defconfig",
         "//boards/qemu_riscv64:board.dts",

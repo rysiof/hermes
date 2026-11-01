@@ -259,6 +259,13 @@ _RISCV_BOARDS = {
         "qemu_args": ["-machine", "virt", "-bios", "none", "-cpu", "rv32e,zicsr=true,zifencei=true,zicntr=true", "-m", "64M"],
         "exit": "sifive_test",
     },
+    # A HiFive1, running in place from flash, with 16 KiB of RAM. There's no way to reset it.
+    "qemu_riscv32_xip": {
+        "platform": "//build/platforms:riscv32",
+        "qemu": "qemu-system-riscv32",
+        "qemu_args": ["-machine", "sifive_e"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
     "qemu_riscv32_sv32": {
         "platform": "//build/platforms:riscv32",
         "qemu": "qemu-system-riscv32",
@@ -288,8 +295,8 @@ PORT_BOARDS = sorted(
 # PORT_BOARDS without those that have no way to do user mode, and without those with too little RAM
 # for what most tests take: tests such as those of the heap ask for 1 MiB, others for dozens of threads.
 NEW_ARCH_BOARDS = sorted(_NEW_ARCH_BOARDS.keys())
-_NO_USER_MODE_BOARDS = ["qemu_cortex_m0", "qemu_riscv32e"] + NEW_ARCH_BOARDS
-SMALL_RAM_BOARDS = ["qemu_cortex_m0"]
+_NO_USER_MODE_BOARDS = ["qemu_cortex_m0", "qemu_riscv32e", "qemu_riscv32_xip"] + NEW_ARCH_BOARDS
+SMALL_RAM_BOARDS = ["qemu_cortex_m0", "qemu_riscv32_xip"]
 # The console on these has no interrupt in the devicetree, so nothing can wait for input on it.
 NO_CONSOLE_IRQ_BOARDS = ["qemu_cortex_r52"]
 PORT_BOARDS_WITH_USER_MODE = [b for b in PORT_BOARDS if b not in _NO_USER_MODE_BOARDS]
@@ -306,7 +313,7 @@ BOARDS.update(_NEW_ARCH_BOARDS)
 
 # Other boards that can really reset themselves, as tests of that need. mps3-an536 can't, and
 # nothing answers on zcu102 with no firmware.
-RESET_PORT_BOARDS = [b for b in PORT_BOARDS if b not in ["qemu_cortex_r52", "qemu_zcu102"]]
+RESET_PORT_BOARDS = [b for b in PORT_BOARDS if b not in ["qemu_cortex_r52", "qemu_riscv32_xip", "qemu_zcu102"]]
 
 # Runs as a host process, with virtual time.
 SIM_BOARD = "native_sim"

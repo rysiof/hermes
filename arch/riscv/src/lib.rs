@@ -643,9 +643,12 @@ mod board {
     const SYS_EXIT: usize = 0x18;
     const ADP_STOPPED_APPLICATION_EXIT: usize = 0x20026;
     const ADP_STOPPED_RUN_TIME_ERROR: usize = 0x20023;
+    #[cfg(CONFIG_RISCV_GPIO_RESTART)]
     const GPIO_OUTPUT_ENABLE: usize = hermes_dt::labels::restart_gpio::REG_ADDR + 0x08;
+    #[cfg(CONFIG_RISCV_GPIO_RESTART)]
     const GPIO_OUTPUT_VALUE: usize = hermes_dt::labels::restart_gpio::REG_ADDR + 0x0c;
     /// Active low.
+    #[cfg(CONFIG_RISCV_GPIO_RESTART)]
     const RESTART_PIN: u32 = 1 << 10;
 
     /// By the sequence QEMU looks for around `ebreak`, none of which may be compressed. RV32 only
@@ -676,6 +679,13 @@ mod board {
         }
     }
 
+    /// A machine with nothing that resets it ends instead, as having failed, not hanging.
+    #[cfg(not(CONFIG_RISCV_GPIO_RESTART))]
+    pub fn reset() {
+        exit(ExitCode::Failure);
+    }
+
+    #[cfg(CONFIG_RISCV_GPIO_RESTART)]
     pub fn reset() {
         // SAFETY: registers of the devicetree's node for this one thing, which resets the machine.
         unsafe {

@@ -370,7 +370,7 @@ hermes::ktest! {
 
 // Requests and releases from threads at the same time, which only come out with what's right if each is
 // only given what no other has.
-const ROUNDS: u32 = if hermes_config::ARMV6_M { 5 } else { 30 };
+const ROUNDS: u32 = if hermes_config::SMALL_RAM { 5 } else { 30 };
 static IN_USE: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
 static COPIES: AtomicU32 = AtomicU32::new(0);
 static OVERLAPS: AtomicU32 = AtomicU32::new(0);
@@ -412,9 +412,9 @@ fn hammer() {
     }
 }
 
-const HAMMER_STACK: usize = if hermes_config::ARMV6_M { 1024 } else { 4096 };
+const HAMMER_STACK: usize = if hermes_config::SMALL_RAM { 1024 } else { 4096 };
 /// A Cortex-M0 only has room for the first few.
-const LATER_STACK: usize = if hermes_config::ARMV6_M { 64 } else { 4096 };
+const LATER_STACK: usize = if hermes_config::SMALL_RAM { 64 } else { 4096 };
 
 hermes::thread!(T0, stack = HAMMER_STACK, priority = 12, hammer);
 hermes::thread!(T1, stack = HAMMER_STACK, priority = 12, hammer);
@@ -427,7 +427,7 @@ hermes::ktest! {
     fn channels_from_many_threads_go_to_one_at_a_time() {
         // More threads than channels in the first controller there's a look at.
         let all = [&T0, &T1, &T2, &T3, &T4, &T5];
-        let threads = if hermes_config::ARMV6_M { &all[..3] } else { &all[..] };
+        let threads = if hermes_config::SMALL_RAM { &all[..3] } else { &all[..] };
         for thread in threads {
             thread.start();
         }

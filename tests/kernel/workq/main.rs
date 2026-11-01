@@ -13,7 +13,7 @@ use hermes_arch_api::atomic::*;
 use hermes_kcore::work::Submit;
 
 // Thumb-1 is dense, and a Cortex-M0 has 16 KiB of RAM for all of this.
-const THREAD_STACK: usize = if hermes_config::ARMV6_M { 640 } else { 4096 };
+const THREAD_STACK: usize = if hermes_config::SMALL_RAM { 640 } else { 4096 };
 
 fn wait_until(mut condition: impl FnMut() -> bool, what: &str) {
     let deadline = hermes::time::now() + hermes::time::millis_to_ticks(5_000);

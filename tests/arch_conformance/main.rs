@@ -10,8 +10,8 @@ use hermes::{Arch, Cpu, irq};
 use hermes_arch_api::atomic::*;
 
 // Thumb-1 is dense, and a Cortex-M0 has 16 KiB of RAM for all of this.
-const THREAD_STACK_2048: usize = if hermes_config::ARMV6_M { 640 } else { 2048 };
-const THREAD_STACK_4096: usize = if hermes_config::ARMV6_M { 640 } else { 4096 };
+const THREAD_STACK_2048: usize = if hermes_config::SMALL_RAM { 640 } else { 2048 };
+const THREAD_STACK_4096: usize = if hermes_config::SMALL_RAM { 640 } else { 4096 };
 
 const SOFT_PRIORITY: u8 = 1;
 
