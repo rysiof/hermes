@@ -14,11 +14,13 @@ hermes::ktest! {
         assert_eq!(device.reference_mv(), 3300);
         device.channel_setup(&ChannelConfig { channel: 0, gain: Gain::ONE, reference: Reference::Internal }).unwrap();
         device.channel_setup(&ChannelConfig { channel: 2, gain: Gain::ONE_HALF, reference: Reference::Vdd }).unwrap();
+        device.channel_setup(&ChannelConfig { channel: 3, gain: Gain::TWO, reference: Reference::Internal }).unwrap();
         ADC.set_input(0, 1650).unwrap();
         ADC.set_input(2, 2500).unwrap();
-        let mut out = [0; 2];
-        device.read(&mut Sequence { channels: 1 | 1 << 2, resolution: 12, oversampling: 0, buffer: &mut out }).unwrap();
-        assert_eq!(out, [2048, 1024]);
+        ADC.set_input(3, 825).unwrap();
+        let mut out = [0; 3];
+        device.read(&mut Sequence { channels: 1 | 1 << 2 | 1 << 3, resolution: 12, oversampling: 0, buffer: &mut out }).unwrap();
+        assert_eq!(out, [2048, 1024, 2048]);
         assert_eq!(adc::raw_to_millivolts(out[0].into(), 3300, Gain::ONE, 12), 1650);
         assert_eq!(adc::raw_to_millivolts(out[1].into(), 5000, Gain::ONE_HALF, 12), 2500);
         assert!(ADC.reads() >= 1);

@@ -174,7 +174,7 @@ config STORAGE_CFI_FLASH
 config VIRTIO
 	bool "Virtio devices"
 	default y
-	depends on DT_HAS_VIRTIO_DEVICE1_ENABLED || DT_HAS_VIRTIO_DEVICE2_ENABLED || DT_HAS_VIRTIO_DEVICE4_ENABLED
+	depends on DT_HAS_VIRTIO_DEVICE1_ENABLED || DT_HAS_VIRTIO_DEVICE2_ENABLED || DT_HAS_VIRTIO_DEVICE4_ENABLED || DT_HAS_VIRTIO_DEVICE16_ENABLED || DT_HAS_VIRTIO_DEVICE18_ENABLED || DT_HAS_VIRTIO_DEVICE20_ENABLED
 	help
 	  Found at boot on whichever transport has them. Board devicetrees leave these
 	  devices disabled, for an overlay to enable, as an enabled one that isn't
@@ -474,6 +474,38 @@ config CLOCK_CONTROL_RPI
 	bool "The Raspberry Pi firmware's clocks, through its mailbox"
 	default y
 	depends on CLOCK_CONTROL && MBOX_BCM2835 && DT_HAS_RASPBERRYPI_FIRMWARE_CLOCKS_ENABLED
+
+config INPUT
+	bool "Input devices"
+	default y
+
+config INPUT_VIRTIO
+	bool "Keyboards, mice and tablets on virtio"
+	default y
+	depends on INPUT && VIRTIO && DT_HAS_VIRTIO_DEVICE18_ENABLED
+
+config INPUT_GPIO_KEYS
+	bool "Keys on GPIO pins"
+	default y
+	depends on INPUT && GPIO && DT_HAS_HERMES_GPIO_KEY_ENABLED
+
+config DISPLAY
+	bool "Displays"
+	default y
+
+config DISPLAY_VIRTIO_GPU
+	bool "A screen on virtio's GPU"
+	default y
+	depends on DISPLAY && VIRTIO && DT_HAS_VIRTIO_DEVICE16_ENABLED
+
+config CRYPTO
+	bool "Encryption by a device"
+	default y
+
+config CRYPTO_VIRTIO
+	bool "Virtio's crypto device"
+	default y
+	depends on CRYPTO && VIRTIO && DT_HAS_VIRTIO_DEVICE20_ENABLED
 
 config RTC
 	bool "Real-time clocks"

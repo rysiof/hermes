@@ -1,0 +1,22 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "VIRTIO_MMIO_ARGS")
+
+_BACKEND = ["-nic", "none", "-object", "cryptodev-backend-builtin,id=crypto"]
+
+hermes_test(
+    name = "aes_pci",
+    srcs = ["aes.rs"],
+    boards = ["qemu_arm64", "qemu_x86_64", "qemu_riscv64"],
+    overlay = "virtio.overlay",
+    qemu_args = _BACKEND + ["-device", "virtio-crypto-pci,cryptodev=crypto"],
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "aes_mmio",
+    srcs = ["aes.rs"],
+    boards = ["qemu_arm64", "qemu_riscv32"],
+    overlay = "virtio.overlay",
+    qemu_args = _BACKEND + VIRTIO_MMIO_ARGS + ["-device", "virtio-crypto-device,cryptodev=crypto"],
+    deps = ["//drivers"],
+)

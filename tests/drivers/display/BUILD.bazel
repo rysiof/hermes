@@ -1,0 +1,26 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "VIRTIO_MMIO_ARGS")
+
+_NO_DEFAULT_NIC = ["-nic", "none"]
+
+hermes_test(
+    name = "gpu_pci",
+    srcs = ["gpu.rs"],
+    bench = True,
+    boards = ["qemu_arm64", "qemu_x86_64"],
+    overlay = "virtio.overlay",
+    qemu_args = _NO_DEFAULT_NIC + ["-vga", "none", "-device", "virtio-gpu-pci,xres=800,yres=600"],
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "gpu_mmio",
+    srcs = ["gpu.rs"],
+    bench = True,
+    boards = ["qemu_arm64"],
+    overlay = "virtio.overlay",
+    qemu_args = VIRTIO_MMIO_ARGS + ["-device", "virtio-gpu-device,xres=800,yres=600"],
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)

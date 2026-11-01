@@ -1,0 +1,36 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "VIRTIO_MMIO_ARGS")
+
+_NO_DEFAULT_NIC = ["-nic", "none"]
+
+hermes_test(
+    name = "keyboard_pci",
+    srcs = ["keyboard.rs"],
+    bench = True,
+    boards = ["qemu_arm64", "qemu_x86_64", "qemu_riscv64"],
+    overlay = "virtio.overlay",
+    qemu_args = _NO_DEFAULT_NIC + ["-device", "virtio-keyboard-pci"],
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "keyboard_mmio",
+    srcs = ["keyboard.rs"],
+    bench = True,
+    boards = ["qemu_arm64", "qemu_riscv32"],
+    overlay = "virtio.overlay",
+    qemu_args = VIRTIO_MMIO_ARGS + ["-device", "virtio-keyboard-device"],
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
+
+# Only `virt` wires a button to its PL061.
+hermes_test(
+    name = "gpio_key",
+    srcs = ["gpio_key.rs"],
+    bench = True,
+    boards = ["qemu_arm64"],
+    overlay = "gpio_key.overlay",
+    deps = ["//drivers"],
+)

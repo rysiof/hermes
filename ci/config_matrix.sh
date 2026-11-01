@@ -79,6 +79,8 @@ check PCIE=n //tests/smoke/... //tests/drivers/virtio:rng_pci_qemu_x86_64 //test
 check CAN=n //tests/smoke/... //tests/device:device //tests/drivers/pcie:enumerate_qemu_x86_64
 check SENSOR=n //tests/smoke/... //tests/device:device //tests/drivers/i2c:versatile
 check ADC=n,DAC=n,PWM=n //tests/smoke/... //tests/device:device
+check MBOX=n,CLOCK_CONTROL=n //tests/smoke/...
+check INPUT=n,DISPLAY=n,CRYPTO=n //tests/smoke/... //tests/drivers/virtio:rng_pci
 check MULTITHREADING=n //tests/drivers/can:loopback //tests/drivers/sensor:emulated //tests/drivers/adc:emul //tests/drivers/pwm:emul
 check HEAP=n,USERSPACE=n //tests/drivers/can:kvaser_q35_qemu_x86_64 //tests/drivers/sensor:qemu_qemu_cortex_m3 //tests/drivers/pwm:sifive_qemu_sifive_u
 

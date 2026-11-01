@@ -19,6 +19,22 @@ import sys
 
 # Name, file, text to replace, what with, and the test that must then fail.
 MUTATIONS = [
+ ('drv: mbox wrong bus address for firmware','drivers/src/mbox/mod.rs','const BUS_ALIAS: u32 = 0xc000_0000;','const BUS_ALIAS: u32 = 0x4000_0000;','//tests/drivers/mbox:firmware_qemu_raspi3b'),
+ ('drv: mbox channel bits left out','kernel/kcore/src/mbox.rs','self.regs.write(WRITE, word | channel);','self.regs.write(WRITE, word);','//tests/drivers/mbox:firmware_qemu_raspi3b'),
+ ('drv: mbox answer for another not kept','kernel/kcore/src/mbox.rs','self.kept[(message & CHANNEL_MASK) as usize] = Some(message & !CHANNEL_MASK);','self.kept[0] = Some(message & !CHANNEL_MASK);','//tests/drivers/mbox:firmware_qemu_raspi3b'),
+ ('drv: mbox any answer believed','kernel/kcore/src/mbox.rs','words[1] != RESPONSE_OK || words[2] != tag || words[4] & TAG_RESPONSE == 0 || answered < response_words * 4','words[1] != RESPONSE_OK','//tests/drivers/mbox:firmware_qemu_raspi3b'),
+ ('drv: clock rate asks about the wrong clock','drivers/src/clock_control/mod.rs','self.ask(property::GET_CLOCK_RATE, &[clock], 2)?','self.ask(property::GET_CLOCK_RATE, &[clock + 1], 2)?','//tests/drivers/mbox:firmware_qemu_raspi3b'),
+ ('drv: input buffers never given back','kernel/kcore/src/virtio/input.rs','        self.give_buffer(index)?;\n        if !whole {','        if !whole {','//tests/drivers/input:keyboard_pci_qemu_x86_64'),
+ ('drv: input config not selected','kernel/kcore/src/virtio/input.rs','self.transport.set_config8(CONFIG_SELECT, select);','','//tests/drivers/input:keyboard_mmio_qemu_arm64'),
+ ('drv: input gpio key only one edge','drivers/src/input/mod.rs','PinInterrupt::EdgeBoth','PinInterrupt::EdgeFalling','//tests/drivers/input:gpio_key_qemu_arm64'),
+ ('drv: display rows taken without pitch','kernel/kcore/src/virtio/gpu.rs','let from = row * pitch as usize * PIXEL;','let from = row * rect.width as usize * PIXEL;','//tests/drivers/display:gpu_pci_qemu_x86_64'),
+ ('drv: display not transferred','kernel/kcore/src/virtio/gpu.rs','let offset = (u64::from(rect.y) * u64::from(self.width) + u64::from(rect.x)) * PIXEL as u64;','let offset = 0u64;','//tests/drivers/display:gpu_pci_qemu_arm64'),
+ ('drv: display not flushed','kernel/kcore/src/virtio/gpu.rs','self.command(Request::new(CMD_RESOURCE_FLUSH, &[x, y, width, height, RESOURCE, 0]))\n            .map_err(device)','Ok(())','//tests/drivers/display:gpu_mmio_qemu_arm64'),
+ ('drv: display blanking does nothing','kernel/kcore/src/virtio/gpu.rs','self.set_scanout(if blank { 0 } else { RESOURCE })','self.set_scanout(RESOURCE)','//tests/drivers/display:gpu_pci_qemu_x86_64'),
+ ('drv: crypto direction ignored','kernel/kcore/src/virtio/crypto.rs','let op = if session.direction == Direction::Encrypt { OP_ENCRYPT } else { OP_DECRYPT };','let op = OP_ENCRYPT;','//tests/drivers/crypto:aes_pci_qemu_x86_64'),
+ ('drv: crypto iv not sent','kernel/kcore/src/virtio/crypto.rs','self.memory.write(IV_AT, iv);','','//tests/drivers/crypto:aes_pci_qemu_x86_64'),
+ ('drv: crypto status ignored','kernel/kcore/src/virtio/crypto.rs','        if u32::from(answer[0]) != STATUS_OK {\n            return Err(CryptoError::Device);\n        }\n        self.memory.read(RESULT_AT, output);','        self.memory.read(RESULT_AT, output);','//tests/drivers/crypto:aes_pci_qemu_arm64'),
+ ('drv: crypto session number not its own','kernel/kcore/src/virtio/crypto.rs','bytes[8..16].copy_from_slice(&session.id.to_le_bytes());','','//tests/drivers/crypto:aes_mmio_qemu_arm64'),
  ('drv: pcie bridge says it only has its own bus','kernel/kcore/src/pcie.rs','self.config.write32(bdf, BUS_NUMBERS, numbers | u32::from(subordinate) << 16);','self.config.write32(bdf, BUS_NUMBERS, numbers | u32::from(secondary) << 16);','//tests/drivers/pcie:enumerate_qemu_x86_64'),
  ('drv: pcie bridge window not set','kernel/kcore/src/pcie.rs','self.config.write32(bdf, BRIDGE_MEMORY, memory);','','//tests/drivers/pcie:enumerate_qemu_arm64'),
  ('drv: pcie other functions not looked at','kernel/kcore/src/pcie.rs','pub const FUNCTIONS: u8 = 8;','pub const FUNCTIONS: u8 = 1;','//tests/drivers/pcie:enumerate_qemu_x86_64'),

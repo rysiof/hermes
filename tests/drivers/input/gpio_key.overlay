@@ -1,0 +1,8 @@
+/ {
+    power_key: power-key {
+        compatible = "hermes,gpio-key";
+        gpio-path = "/soc/gpio@9030000";
+        pin = <3>;
+        code = <116>;
+    };
+};

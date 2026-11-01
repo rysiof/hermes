@@ -13,8 +13,12 @@ pub mod can;
 #[cfg(CONFIG_CLOCK_CONTROL)]
 pub mod clock_control;
 pub mod counter;
+#[cfg(CONFIG_CRYPTO)]
+pub mod crypto;
 #[cfg(CONFIG_DAC)]
 pub mod dac;
+#[cfg(CONFIG_DISPLAY)]
+pub mod display;
 #[cfg(CONFIG_DMA)]
 pub mod dma;
 #[cfg(CONFIG_EEPROM)]
@@ -26,6 +30,8 @@ pub mod gpio;
 pub mod hwinfo;
 #[cfg(CONFIG_I2C)]
 pub mod i2c;
+#[cfg(CONFIG_INPUT)]
+pub mod input;
 pub mod intc;
 #[cfg(CONFIG_MBOX)]
 pub mod mbox;

@@ -21,4 +21,21 @@
         compatible = "virtio,device1";
         status = "disabled";
     };
+
+    input0: virtio-input0 {
+        compatible = "virtio,device18";
+        status = "disabled";
+    };
+
+    screen0: virtio-gpu0 {
+        compatible = "virtio,device16";
+        status = "disabled";
+        width = <64>;
+        height = <32>;
+    };
+
+    crypto0: virtio-crypto0 {
+        compatible = "virtio,device20";
+        status = "disabled";
+    };
 };

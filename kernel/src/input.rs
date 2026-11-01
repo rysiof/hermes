@@ -1,0 +1,10 @@
+//! Input devices, as Zephyr's: find one by its devicetree label, and ask it for events.
+
+use hermes_drivers::input::InputRef;
+pub use hermes_kcore::input::{BTN_LEFT, EV_KEY, EV_REL, EV_SYN, Event, InputDevice, InputError, KEY_A, KEY_B, KEY_POWER, REL_X, REL_Y};
+
+/// What's labelled this in the devicetree, if it's started.
+pub fn get(name: &str) -> Option<InputRef> {
+    let device = crate::device::get(name)?;
+    device.is_ready().then(|| device.api::<InputRef>().copied())?
+}

@@ -1,0 +1,14 @@
+description: A key on a GPIO pin, with a Linux key code
+compatible: "hermes,gpio-key"
+include: base.yaml
+properties:
+  gpio-path:
+    type: string
+    required: true
+    description: The path of the GPIO port's node.
+  pin:
+    type: int
+    required: true
+  code:
+    type: int
+    required: true

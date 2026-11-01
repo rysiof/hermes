@@ -1,0 +1,10 @@
+description: A virtio GPU, on whichever transport it turns out to be, as a screen of this size
+compatible: "virtio,device16"
+include: base.yaml
+properties:
+  width:
+    type: int
+    required: true
+  height:
+    type: int
+    required: true

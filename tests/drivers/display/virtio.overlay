@@ -1,0 +1,3 @@
+&screen0 {
+    status = "okay";
+};

@@ -11,6 +11,9 @@
 //! later on a stack frame that has gone, and the caller's buffer needn't be reachable by a device.
 
 pub mod blk;
+pub mod crypto;
+pub mod gpu;
+pub mod input;
 pub mod net;
 pub mod queue;
 pub mod rng;
@@ -23,6 +26,9 @@ mod model;
 pub const DEVICE_NET: u32 = 1;
 pub const DEVICE_BLK: u32 = 2;
 pub const DEVICE_RNG: u32 = 4;
+pub const DEVICE_GPU: u32 = 16;
+pub const DEVICE_INPUT: u32 = 18;
+pub const DEVICE_CRYPTO: u32 = 20;
 
 /// The device follows the virtio 1.0 specification, rather than the legacy interface.
 pub const F_VERSION_1: u64 = 1 << 32;
@@ -111,6 +117,7 @@ pub trait Transport {
     fn config8(&self, offset: usize) -> u8;
     fn config16(&self, offset: usize) -> u16;
     fn config32(&self, offset: usize) -> u32;
+    fn set_config8(&mut self, offset: usize, value: u8);
 }
 
 /// Which of the features a driver wants the device also offers. Virtio 1.0 is not optional here.

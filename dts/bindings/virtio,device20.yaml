@@ -1,0 +1,3 @@
+description: A virtio crypto device, on whichever transport it turns out to be
+compatible: "virtio,device20"
+include: base.yaml

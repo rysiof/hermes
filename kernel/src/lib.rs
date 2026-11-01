@@ -15,9 +15,13 @@ pub mod clocks;
 pub mod console;
 #[cfg(CONFIG_CPU_LOAD)]
 pub mod cpu_load;
+#[cfg(CONFIG_CRYPTO)]
+pub mod crypto;
 #[cfg(CONFIG_DAC)]
 pub mod dac;
 pub mod device;
+#[cfg(CONFIG_DISPLAY)]
+pub mod display;
 #[cfg(CONFIG_DMA)]
 pub mod dma;
 #[cfg(CONFIG_USERSPACE)]
@@ -33,6 +37,8 @@ pub mod gpio;
 #[cfg(CONFIG_I2C)]
 pub mod i2c;
 #[cfg(CONFIG_USERSPACE)]
+#[cfg(CONFIG_INPUT)]
+pub mod input;
 pub mod ipc;
 pub mod irq;
 #[cfg(CONFIG_LOADER)]

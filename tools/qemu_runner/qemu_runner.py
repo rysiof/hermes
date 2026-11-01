@@ -37,7 +37,7 @@ END_RE = re.compile(r"HERMES-TEST-END passed=(\d+) failed=(\d+) skipped=(\d+)")
 
 # An image asking for something from outside itself, as there's no other way to get it: the address
 # to write to when that's been done, which of QEMU's interfaces to ask, and what to ask.
-BENCH_RE = re.compile(r"HERMES-BENCH (0x[0-9a-f]+) (qtest|monitor) (.*)")
+BENCH_RE = re.compile(r"HERMES-BENCH (0x[0-9a-f]+) (qtest|monitor|screen) (.*)")
 QOM_TYPE_RE = re.compile(r"\{type:([^}]+)\}")
 
 
@@ -206,6 +206,26 @@ class Bench:
             raise RuntimeError(f"nothing of type {qom_type} in the machine")
         return path
 
+    def read_screen(self, command):
+        """What's on QEMU's own view of the display, for an image to compare: `<address> <x> <y>` has the
+        red, green and blue of that pixel written at that address."""
+        address, x, y = command.split()
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "screen.ppm")
+            said = self.ask_monitor(f"screendump {path}")
+            if not os.path.exists(path):
+                raise RuntimeError(f"no screen: {said!r}")
+            with open(path, "rb") as image:
+                content = image.read()
+        fields = content.split(maxsplit=4)
+        if fields[0] != b"P6" or fields[3] != b"255":
+            raise RuntimeError(f"what's this? {fields[:4]}")
+        width = int(fields[1])
+        pixels = content[len(content) - width * int(fields[2]) * 3 :]
+        at = (int(y) * width + int(x)) * 3
+        for index, value in enumerate(pixels[at : at + 3]):
+            self.ask_qtest(f"writeb {int(address, 16) + index:#x} {value:#x}")
+
     def handle(self, line):
         request = BENCH_RE.search(line)
         if not request:
@@ -214,6 +234,8 @@ class Bench:
         try:
             if interface == "qtest":
                 self.ask_qtest(command)
+            elif interface == "screen":
+                self.read_screen(command)
             else:
                 self.ask_monitor(command)
             self.acks += 1

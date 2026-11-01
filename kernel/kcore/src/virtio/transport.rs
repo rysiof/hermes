@@ -149,6 +149,10 @@ impl<R: Registers> Transport for MmioTransport<R> {
     fn config32(&self, offset: usize) -> u32 {
         self.registers.read32(MMIO_CONFIG + offset)
     }
+
+    fn set_config8(&mut self, offset: usize, value: u8) {
+        self.registers.write8(MMIO_CONFIG + offset, value);
+    }
 }
 
 /// A device's PCI configuration space, which is only ever read here.
@@ -430,6 +434,12 @@ impl<R: Registers> Transport for PciTransport<R> {
     fn config32(&self, offset: usize) -> u32 {
         self.config_at(offset, 4).map_or(0, |at| self.registers.read32(at))
     }
+
+    fn set_config8(&mut self, offset: usize, value: u8) {
+        if let Some(at) = self.config_at(offset, 1) {
+            self.registers.write8(at, value);
+        }
+    }
 }
 
 /// A device on either transport, for a driver that takes whichever it finds.
@@ -497,6 +507,10 @@ impl<R: Registers> Transport for AnyTransport<R> {
 
     fn config32(&self, offset: usize) -> u32 {
         either!(self, t => t.config32(offset))
+    }
+
+    fn set_config8(&mut self, offset: usize, value: u8) {
+        either!(self, t => t.set_config8(offset, value))
     }
 }
 

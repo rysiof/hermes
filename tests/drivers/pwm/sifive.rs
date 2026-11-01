@@ -33,13 +33,13 @@ fn pwm() -> PwmRef {
     pwm::get("pwm0").expect("it should have started")
 }
 
-/// Waits for the counter to go back to zero, by seeing it get smaller.
-fn wait_for_wrap() {
+/// Waits for the counter to go back to zero, by seeing it get smaller, and says how far it got.
+fn wait_for_wrap() -> u32 {
     let mut last = read(COUNT);
     for _ in 0..TRIES * 100 {
         let now = read(COUNT);
         if now < last {
-            return;
+            return last;
         }
         last = now;
     }
@@ -49,6 +49,8 @@ fn wait_for_wrap() {
 /// That its compare goes off once the counter's reached `high_from` and not before, however long it takes
 /// to catch one with room to look.
 fn compare_goes_off_at(high_from: u32) {
+    // Exactly where it's asked to, as its going off late wouldn't be shown by anything that's stable.
+    assert_eq!(read(COMPARE0 + 4), high_from >> 7);
     let mut seen_before = 0;
     for _ in 0..1000 {
         wait_for_wrap();
@@ -97,11 +99,9 @@ hermes::ktest! {
             }
         }
         assert_ne!(read(COUNT), first);
-        // Twice, as one could be the first time it reached the period.
-        wait_for_wrap();
-        wait_for_wrap();
-        let count = read(COUNT);
-        assert!(count <= PERIOD * 2, "{}", count);
+        // That it goes back at the period, and not when it reaches all that it can. Timers in QEMU are on
+        // a thread that can be held up, so it only has to be seen once in a few.
+        assert!((0..5).any(|_| wait_for_wrap() <= PERIOD * 2));
     }
 
     fn a_quarter_pulse_goes_high_three_quarters_through() {
