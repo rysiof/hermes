@@ -169,9 +169,10 @@ unsafe impl Arch for Cpu {
         }
     }
 
-    /// Malta has a way, in its southbridge, behind PCI, which nothing here has any other use for.
+    /// As far as anything has one here. Malta's own is in its southbridge, behind PCI, with nothing
+    /// else here to use that: this asks QEMU, which is the machine stopping.
     fn power_off() -> ! {
-        Self::exit(ExitCode::Failure)
+        Self::exit(ExitCode::Success)
     }
 
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {

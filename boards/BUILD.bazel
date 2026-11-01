@@ -21,6 +21,8 @@ filegroup(
         "//boards/qemu_cortex_a15f:defconfig",
         "//boards/qemu_cortex_a57:board.dts",
         "//boards/qemu_cortex_a57:defconfig",
+        "//boards/qemu_cortex_a72:board.dts",
+        "//boards/qemu_cortex_a72:defconfig",
         "//boards/qemu_cortex_a76:board.dts",
         "//boards/qemu_cortex_a76:defconfig",
         "//boards/qemu_cortex_a7:board.dts",

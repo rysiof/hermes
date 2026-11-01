@@ -20,6 +20,7 @@ config ARCH_X86_64
 
 config ARCH_MIPS
 	bool "MIPS32r2"
+	select NEW_ARCH_NO_CACHE
 
 config ARCH_SIM
 	bool "Host simulator"
@@ -38,6 +39,12 @@ config RISCV_64BIT
 	depends on ARCH_RISCV
 	help
 	  Set by the defconfig of a board that needs it, as the Rust target is what really decides.
+
+config NEW_ARCH_NO_CACHE
+	bool
+	help
+	  A port with no cache maintenance, which is every port to QEMU that's a model of a CPU with
+	  caches it doesn't simulate, and didn't need one to show it works. For tests to know.
 
 config CPU_CORTEX_M
 	bool

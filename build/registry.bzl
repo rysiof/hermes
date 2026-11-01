@@ -184,6 +184,14 @@ def _arm64_virt(cpu, machine = "", platform = "//build/platforms:arm64"):
     }
 
 _ARM64_BOARDS = {
+    # A Raspberry Pi 4B. As with the 3B, QEMU runs an ELF's entry on all four CPUs.
+    "qemu_cortex_a72": {
+        "platform": "//build/platforms:arm64",
+        "qemu": "qemu-system-aarch64",
+        "qemu_args": ["-machine", "raspi4b"] + _SEMIHOSTING,
+        "exit": "semihosting",
+        "cpus": 4,
+    },
     "qemu_cortex_a57": _arm64_virt("cortex-a57"),
     "qemu_cortex_a76": _arm64_virt("cortex-a76"),
     "qemu_arm64_max": _arm64_virt("max"),

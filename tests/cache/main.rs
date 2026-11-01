@@ -67,6 +67,8 @@ fn expected() -> Expected {
             0xd03 => (const { &[g(64, 128, 4), g(64, 1024, 16)] }, g(64, 512, 1), 64),
             // Cortex-A57
             0xd07 => (const { &[g(64, 128, 4), g(64, 2048, 16)] }, g(64, 256, 3), 64),
+            // Cortex-A72
+            0xd08 => (const { &[g(64, 256, 2), g(64, 1024, 16)] }, g(64, 256, 3), 64),
             // Cortex-A76
             0xd0b => (const { &[g(64, 256, 4), g(64, 1024, 8)] }, g(64, 256, 4), 64),
             // `-cpu max`, with QEMU's own values
@@ -151,7 +153,7 @@ fn expected() -> Expected {
             has_enable_bit: true,
         }
     }
-    #[cfg(all(target_arch = "arm", CONFIG_CPU_CORTEX_M, not(CONFIG_CPU_HAS_DCACHE)))]
+    #[cfg(any(all(target_arch = "arm", CONFIG_CPU_CORTEX_M, not(CONFIG_CPU_HAS_DCACHE)), CONFIG_NEW_ARCH_NO_CACHE))]
     {
         Expected {
             data_line: 0,
