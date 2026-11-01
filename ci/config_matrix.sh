@@ -10,7 +10,21 @@ check() {
     local settings="$1"
     shift
     echo "=== ${settings}"
-    bazel test "--//build:kconfig_extra=${settings}" --keep_going --test_output=errors "$@" || status=1
+    # A Cortex-M0 has 16 KiB of RAM, which the kernel's own tests only just fit in. The shell and
+    # logging need buffers that don't, and that's a failure to link rather than anything to learn.
+    local filters=()
+    if [[ "${settings}" =~ (SHELL|LOG|TELEMETRY)=y ]]; then
+        filters+=(-small_ram)
+    fi
+    # And the shell and console input wait for an interrupt that some consoles don't have.
+    if [[ "${settings}" =~ (SHELL|CONSOLE_INPUT)=y ]]; then
+        filters+=(-no_console_irq)
+    fi
+    local excluded=()
+    if ((${#filters[@]})); then
+        excluded=(--build_tests_only "--test_tag_filters=$(IFS=,; echo "${filters[*]}")")
+    fi
+    bazel test "--//build:kconfig_extra=${settings}" --keep_going --test_output=errors "${excluded[@]}" "$@" || status=1
 }
 
 ALL_THREADED=(//tests/smoke/... //tests/kernel/threads/... //tests/user/... //tests/kernel/sync_primitives:sync_primitives //tests/user_sync/...)

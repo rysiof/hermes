@@ -4,7 +4,7 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
 load(":module.bzl", "MODULE_RUSTC_FLAGS")
-load(":registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS", "BOARDS", "CPU_RESETS_AT_START", "CPU_RESETS_PER_RESET", "DISK_ARGS", "PFLASH_SIZE")
+load(":registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS", "BOARDS", "CPU_RESETS_AT_START", "CPU_RESETS_PER_RESET", "DISK_ARGS", "NO_CONSOLE_IRQ_BOARDS", "PFLASH_SIZE", "SMALL_RAM_BOARDS")
 load(":rust.bzl", "hermes_rust_binary")
 
 def _board_transition_impl(_settings, attr):
@@ -313,7 +313,7 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             disk_fsck = disk_fsck,
             bench = bench,
             size = size,
-            tags = tags + ["qemu"],
+            tags = tags + ["qemu"] + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
         )
         tests.append(":" + test_name)
     native.test_suite(name = name, tests = tests)

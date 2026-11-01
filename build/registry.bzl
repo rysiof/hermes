@@ -261,9 +261,11 @@ PORT_BOARDS = sorted(
 # PORT_BOARDS without those that have no way to do user mode, and without those with too little RAM
 # for what most tests take: tests such as those of the heap ask for 1 MiB, others for dozens of threads.
 _NO_USER_MODE_BOARDS = ["qemu_cortex_m0"]
-_SMALL_RAM_BOARDS = ["qemu_cortex_m0"]
+SMALL_RAM_BOARDS = ["qemu_cortex_m0"]
+# The console on these has no interrupt in the devicetree, so nothing can wait for input on it.
+NO_CONSOLE_IRQ_BOARDS = ["qemu_cortex_r52"]
 PORT_BOARDS_WITH_USER_MODE = [b for b in PORT_BOARDS if b not in _NO_USER_MODE_BOARDS]
-PORT_BOARDS_WITH_RAM = [b for b in PORT_BOARDS if b not in _SMALL_RAM_BOARDS]
+PORT_BOARDS_WITH_RAM = [b for b in PORT_BOARDS if b not in SMALL_RAM_BOARDS]
 # Without those whose memory protection can't hold many separate regions in a domain, as user mode's
 # own tests ask for. A U54's eight PMP entries hold an image and a stack and little else.
 PORT_BOARDS_WITH_MANY_REGIONS = [b for b in PORT_BOARDS_WITH_USER_MODE if b != "qemu_sifive_u"]
