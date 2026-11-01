@@ -7,9 +7,17 @@ the kernel into one image. Bazel is the only build system.
 | Board | CPU | Runs on |
 |---|---|---|
 | `native_sim` | host x86_64 Linux | a process, with virtual time |
-| `qemu_riscv64`, `qemu_riscv32` | RV64IMAC, RV32IMAC | QEMU `virt` |
+| `qemu_riscv64`, `qemu_riscv32` | RV64IMAC, RV32IMAC | QEMU `virt`, machine mode with PMP |
+| `qemu_riscv64_sv39`, `qemu_riscv32_sv32` | as above | QEMU `virt`, supervisor mode with page tables |
+| `qemu_sifive_u` | SiFive U54 | QEMU `sifive_u` |
 | `qemu_arm64` | Cortex-A53 | QEMU `virt` with GICv3 |
-| `qemu_cortex_m3` | Cortex-M3 | QEMU `mps2-an385` |
+| `qemu_cortex_a57`, `qemu_cortex_a76` | Cortex-A57, A76 | QEMU `virt` |
+| `qemu_arm64_max`, `_el2`, `_el3`, `_fp`, `_gicv2` | AArch64 variants | QEMU `virt` |
+| `qemu_raspi3b`, `qemu_zcu102` | Cortex-A53 | QEMU `raspi3b`, `xlnx-zcu102` |
+| `qemu_cortex_m0` | Cortex-M0 | QEMU `microbit` |
+| `qemu_cortex_m3`, `m4`, `m4f`, `m7`, `m33`, `m55` | Cortex-M | QEMU MPS2 and MPS3 |
+| `qemu_cortex_a7`, `a15`, `a15f`, `qemu_cortex_a9`, `qemu_zynq_a9` | Cortex-A | QEMU `virt`, `vexpress-a9`, `xilinx-zynq-a9` |
+| `qemu_cortex_r52` | Cortex-R52 | QEMU `mps3-an536` |
 | `qemu_x86_64` | x86_64 | QEMU `q35` |
 
 It has threads with context switching, or none at all with `CONFIG_MULTITHREADING=n`;
@@ -19,8 +27,11 @@ memory; MMU and MPU drivers; user mode, with memory domains and system calls; ap
 and drivers that can be loaded from memory while it runs; SD cards, flash and an optional FAT
 filesystem; spinlocks, futexes, barriers, events and message queues; a device model with power
 domains and system power states; string and binary logging, with telemetry; GPIO, I2C, SPI,
-EEPROM, RTC, counter, watchdog and virtio drivers; and a shell, NVS, settings, zbus and more. See
-[docs/DESIGN.md](docs/DESIGN.md), and its §16 for what's built and what isn't.
+EEPROM, RTC, counter, watchdog and virtio drivers; a shell, NVS, settings, zbus and more; cache
+maintenance on every architecture; DMA, with drivers for PL08x, PL330, ZDMA, SiFive PDMA and QEMU's
+`edu`; and page tables that change at runtime, with demand paging to RAM or a disk. See
+[docs/DESIGN.md](docs/DESIGN.md), its §16 for what's built and what isn't, and
+[docs/ZEPHYR_PORT.md](docs/ZEPHYR_PORT.md) for how that compares with Zephyr.
 
 ## Getting started
 
@@ -268,6 +279,8 @@ misspelled `#[cfg(CONFIG_...)]`.
 - **`tests/storage`**: disks and files, on real controller models under QEMU. The host's `mkfs.fat`
   prepares disks, and its `fsck.fat` and `mtools` judge what Hermes did to them.
 - **`ci/mutation_test.py`**: breaks each protection on purpose, and checks that a test notices.
+- **`tests/cache`**, **`tests/dma`**, **`tests/mm`**: cache and DMA correctness against a cache model on
+  `native_sim`, each DMA driver on QEMU's model of its device, and paging's races on every MMU board.
 - **`tests/meta`**: deliberately broken images, which the harness must report as broken.
 
 Write tests with `hermes::ktest!` and finish with `hermes::ktest_main!("suite")`.

@@ -2556,7 +2556,7 @@ contract early, and x86_64 has the most complicated boot.
 
 ## 16. Implementation status
 
-The test suite is 773 targets, and passes from a clean clone in the `ci/Containerfile`
+The test suite is 2,135 targets, and passes from a clean clone in the `ci/Containerfile`
 image. The GitHub Actions workflow itself has not yet run on GitHub, since the repository
 has no remote. Nothing has run on physical hardware.
 
@@ -2583,6 +2583,11 @@ has no remote. Nothing has run on physical hardware.
 | Virtio (§7.16) | Done, by polling; no `virtio-console` |
 | Shell, settings and NVS (§7.17) | Done |
 | Services and libraries (§7.18) | Done, but no `p4wq` or RTIO |
+| Cortex-M (§7.19), Cortex-A and R (§7.20) | Done |
+| AArch64 variants (§7.21) | Done; no PAN |
+| Caches (§7.22) | Done; QEMU has no cache contents, so correctness is shown on the `native_sim` model |
+| Paging (§7.23) | Done on every MMU board; kernel-only API |
+| DMA (§7.24) | Done; no peripheral pacing |
 
 ### Where the code differs from this document
 
@@ -2613,6 +2618,20 @@ has no remote. Nothing has run on physical hardware.
 
 Beyond those targets, `ci/config_matrix.sh` runs them with features turned off, and
 `ci/mutation_test.py` breaks each of 712 protections and behaviours and checks that a test fails.
+
+### What the merged paging and DMA work found
+
+Each of these passed every test on its own branch, and only showed up in the full lint and matrix on the merged tree.
+
+- **A fresh time slice paid for the time before it.** Slices were charged the ticks since the last alarm, not since
+  the switch, so a thread switched in just before an alarm lost the CPU at once. One failure in a 91-line matrix
+  run, and none in 400 repeats: it was found by reading the code from `1324`, and `tests/kernel/threads/slice.rs` now
+  holds it, with a mutation.
+- **The SiFive UART loses its last 8 bytes when the machine stops**, about 1 run in 100. QEMU's model sends on a timer,
+  and neither the watermark nor a wait was enough under load, so `Uart::drain` queues blank lines behind them.
+  Tests that call `Cpu::exit` or `Cpu::reset` themselves must drain first.
+- **`qemu_cortex_m0` can't link with a shell or logging, and `qemu_cortex_r52` can't wait for console input.** The
+  matrix now leaves those out by tag, rather than a run stopping at a link error.
 
 ### What the new features found
 
@@ -2706,6 +2725,39 @@ Beyond those targets, `ci/config_matrix.sh` runs them with features turned off, 
   catch a `loop {}`, as virtual time needs kernel activity. RTCs work in whole seconds of UTC.
 - Timer accuracy is only checked against other QEMU timers on the same host clock. x86's kernel clock loses ticks
   under load, because the LAPIC counts by interrupt.
+
+### Limits of DMA
+
+- **Cache correctness is only shown on the `native_sim` model.** QEMU has no cache contents, so virtio's
+  non-coherent layout is backed by a host layout test alone.
+- **Peripheral pacing isn't implemented.** No QEMU model here connects a request line. PL081 paced channels
+  wait, and a test holds to that; PL330 to a UART FIFO round-trips unpaced, limited to the model's 16 bytes.
+- **QEMU's PL081, PL330, ZDMA and PDMA finish inside the register write.** So stopping mid-transfer works only on
+  `emul`, and "two channels at once" doesn't truly overlap on them.
+- **Error reporting is partly untested.** PL081 and `edu` have no error callback, as their models never report one.
+  PL330 faults come from programs, not the bus. The ZDMA error needs a test-only `misalign_next_chain`, and PDMA's
+  relies on unequal sizes, whose behaviour on real hardware the manual doesn't state.
+- `Thread::kill` on a thread inside `scope` or `copy` is unprotected. `wait` polls once per tick. An unpaced
+  cyclic transfer on an instant model starves everything unless its callback stops it. `edu` has no
+  memory-to-memory copy, and ZDMA no fixed addresses.
+
+### Limits of paging
+
+- **QEMU can't show** whether break-before-make is really needed, cache behaviour, Armv7-A table cleaning, or the
+  cost of the RISC-V TLB flushes. Those are written to the architecture manuals, and unverified.
+- **Virtio disks don't really block.** `kcore::virtio` polls with interrupts on, so a thread reading from disk is
+  preempted rather than blocked. The blocking case is proven only with a store held on a semaphore, and
+  `paging_disk` proves that pages reach the disk and return, not that two threads overlapped on a read.
+- **`mm` is kernel-only**, with no system calls. Kernel threads can't touch a domain's mappings directly, and IPC
+  returns `BadAddress` for buffers in a window.
+- **These panic rather than return an error:** a store I/O error, a table pool exhausted during a fault, and
+  unmapping a domain's memory while its thread is mid-copy.
+- **Sizing isn't enforced.** Copies across a page boundary need about 2 frames per faulting thread. Each Armv7-A
+  domain using a window takes 16 tables at the default size, and `CONFIG_MM_FRAMES` comes out of the heap.
+- `map_stack` is opt-in, user threads' kernel stacks have no guards, and a frame larger than a page can jump a guard.
+- **No PAN on AArch64.** The kernel runs on a domain's map, where the image is reachable from EL0, so PAN would fault
+  it. Only RISC-V has separate kernel maps, and `SUM` is always on in its kernel.
+- `MM=y` being refused on boards with no MMU was checked by hand, not by a test.
 
 ### Limits of services
 
