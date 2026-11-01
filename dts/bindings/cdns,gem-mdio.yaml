@@ -1,0 +1,6 @@
+description: The MDIO bus of a Cadence GEM
+compatible: "cdns,gem-mdio"
+include: base.yaml
+properties:
+  reg:
+    required: true

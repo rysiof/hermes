@@ -56,6 +56,32 @@ hermes::ktest! {
         assert_eq!(part.get(Channel::Power), Ok(SensorValue::micro(1_200_000)));
     }
 
+    fn a_gauge_says_its_battery_in_each_property_s_own_units() {
+        use hermes::fuel_gauge::{self, GaugeProperty};
+        BUS.with_parts(|parts| parts.gauge.example()).unwrap();
+        let gauge = fuel_gauge::get("gauge0").unwrap();
+        assert_eq!(gauge.get(GaugeProperty::Voltage), Ok(3_700_000));
+        assert_eq!(gauge.get(GaugeProperty::Current), Ok(-250_000));
+        assert_eq!(gauge.get(GaugeProperty::RelativeStateOfCharge), Ok(50));
+        assert_eq!(gauge.get(GaugeProperty::Temperature), Ok(24_950));
+        assert_eq!(gauge.get(GaugeProperty::CycleCount), Ok(42));
+    }
+
+    fn a_charger_is_told_on_the_wires_and_says_it_back() {
+        use hermes::charger;
+        BUS.with_parts(|parts| parts.charger.example()).unwrap();
+        let device = charger::get("charger0").unwrap();
+        device.set_charge_current(2_000_000).unwrap();
+        device.set_charge_voltage(4_200_000).unwrap();
+        assert_eq!(device.charge_current(), Ok(2_000_000));
+        assert_eq!(device.charge_voltage(), Ok(4_200_000));
+        assert_eq!(device.is_online(), Ok(true));
+        assert_eq!(BUS.with_parts(|parts| parts.charger.get(0x14)), Ok(2000));
+        // And they've nothing to do with the gauge's.
+        BUS.with_parts(|parts| parts.gauge.set(0x14, 1)).unwrap();
+        assert_eq!(device.charge_current(), Ok(2_000_000));
+    }
+
     fn all_of_that_kept_to_the_rules_of_the_bus() {
         assert_eq!(BUS.violations(), Ok(0));
     }

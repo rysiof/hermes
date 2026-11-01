@@ -1,0 +1,6 @@
+/ {
+    reset0: reset@f8000000 {
+        compatible = "xlnx,zynq-reset";
+        reg = <0xf8000000 0x1000>;
+    };
+};

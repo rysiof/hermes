@@ -1,0 +1,6 @@
+description: A block of registers that many drivers share
+compatible: "syscon"
+include: base.yaml
+properties:
+  reg:
+    required: true

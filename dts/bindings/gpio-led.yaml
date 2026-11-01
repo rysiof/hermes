@@ -1,0 +1,12 @@
+description: An LED on a GPIO pin
+compatible: "gpio-led"
+include: base.yaml
+properties:
+  gpio-path:
+    type: string
+    required: true
+  pin:
+    type: int
+    required: true
+  active-low:
+    type: boolean

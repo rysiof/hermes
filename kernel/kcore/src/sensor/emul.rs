@@ -95,6 +95,8 @@ pub struct Parts {
     pub lis3dh: RegisterTarget<super::lis3dh::Emul>,
     pub ina219: RegisterTarget<super::ina219::Emul>,
     pub sht3x: super::sht3x::Emul,
+    pub gauge: crate::fuel_gauge::SbsEmul,
+    pub charger: crate::fuel_gauge::SbsEmul,
     selected: Option<u8>,
 }
 
@@ -102,6 +104,8 @@ pub const BME280_ADDRESS: u8 = 0x76;
 pub const LIS3DH_ADDRESS: u8 = 0x18;
 pub const INA219_ADDRESS: u8 = 0x40;
 pub const SHT3X_ADDRESS: u8 = 0x44;
+pub const GAUGE_ADDRESS: u8 = 0x0b;
+pub const CHARGER_ADDRESS: u8 = 0x09;
 
 impl Parts {
     pub const fn new() -> Self {
@@ -110,6 +114,8 @@ impl Parts {
             lis3dh: RegisterTarget::new(super::lis3dh::Emul::new(), LIS3DH_ADDRESS),
             ina219: RegisterTarget::new(super::ina219::Emul::new(), INA219_ADDRESS),
             sht3x: super::sht3x::Emul::new(SHT3X_ADDRESS),
+            gauge: crate::fuel_gauge::SbsEmul::new(GAUGE_ADDRESS),
+            charger: crate::fuel_gauge::SbsEmul::new(CHARGER_ADDRESS),
             selected: None,
         }
     }
@@ -120,6 +126,8 @@ impl Parts {
             Some(LIS3DH_ADDRESS) => f(&mut self.lis3dh),
             Some(INA219_ADDRESS) => f(&mut self.ina219),
             Some(SHT3X_ADDRESS) => f(&mut self.sht3x),
+            Some(GAUGE_ADDRESS) => f(&mut self.gauge),
+            Some(CHARGER_ADDRESS) => f(&mut self.charger),
             _ => default,
         }
     }
@@ -133,7 +141,10 @@ impl Default for Parts {
 
 impl I2cTarget for Parts {
     fn matches(&self, address: u8) -> bool {
-        matches!(address, BME280_ADDRESS | LIS3DH_ADDRESS | INA219_ADDRESS | SHT3X_ADDRESS)
+        matches!(
+            address,
+            BME280_ADDRESS | LIS3DH_ADDRESS | INA219_ADDRESS | SHT3X_ADDRESS | GAUGE_ADDRESS | CHARGER_ADDRESS
+        )
     }
 
     fn start(&mut self, address: u8, read: bool) -> bool {

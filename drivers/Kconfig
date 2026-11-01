@@ -507,6 +507,87 @@ config CRYPTO_VIRTIO
 	default y
 	depends on CRYPTO && VIRTIO && DT_HAS_VIRTIO_DEVICE20_ENABLED
 
+config OTP
+	bool "One-time programmable memory"
+	default y
+
+config OTP_SIFIVE
+	bool "SiFive OTP memory"
+	default y
+	depends on OTP && DT_HAS_SIFIVE_OTP0_ENABLED
+
+config BBRAM
+	bool "Battery-backed RAM"
+	default y
+
+config BBRAM_MC146818
+	bool "The RAM of a PC's CMOS clock"
+	default y
+	depends on BBRAM && DT_HAS_MOTOROLA_MC146818_BBRAM_ENABLED
+
+config MDIO
+	bool "MDIO buses"
+	default y
+
+config MDIO_GEM
+	bool "The MDIO bus of a Cadence GEM"
+	default y
+	depends on MDIO && DT_HAS_CDNS_GEM_MDIO_ENABLED
+
+config LED
+	bool "LEDs"
+	default y
+	depends on GPIO
+
+config LED_GPIO
+	bool "LEDs on GPIO pins"
+	default y
+	depends on LED && DT_HAS_GPIO_LED_ENABLED
+
+config REGULATOR
+	bool "Regulators"
+	default y
+	depends on GPIO
+
+config REGULATOR_FIXED
+	bool "Regulators of one voltage, with a pin to turn them on"
+	default y
+	depends on REGULATOR && DT_HAS_REGULATOR_FIXED_ENABLED
+
+config FUEL_GAUGE
+	bool "Fuel gauges"
+	default y
+	depends on I2C
+
+config SBS_GAUGE
+	bool "A smart battery's gauge on I2C"
+	default y
+	depends on FUEL_GAUGE && DT_HAS_SBS_SBS_GAUGE_ENABLED
+
+config CHARGER
+	bool "Chargers"
+	default y
+	depends on I2C
+
+config SBS_CHARGER
+	bool "A smart battery's charger on I2C"
+	default y
+	depends on CHARGER && DT_HAS_SBS_SBS_CHARGER_ENABLED
+
+config SYSCON
+	bool "Blocks of shared registers"
+	default y
+	depends on DT_HAS_SYSCON_ENABLED
+
+config RESET
+	bool "Reset controllers"
+	default y
+
+config RESET_ZYNQ
+	bool "The FPGA reset lines of a Zynq"
+	default y
+	depends on RESET && DT_HAS_XLNX_ZYNQ_RESET_ENABLED
+
 config RTC
 	bool "Real-time clocks"
 	default y

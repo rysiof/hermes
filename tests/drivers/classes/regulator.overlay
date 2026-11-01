@@ -1,0 +1,16 @@
+/ {
+    vdd: vdd {
+        compatible = "regulator-fixed";
+        gpio-path = "/soc/gpio@40028000";
+        pin = <0>;
+        regulator-min-microvolt = <3300000>;
+    };
+
+    vcore: vcore {
+        compatible = "regulator-fixed";
+        gpio-path = "/soc/gpio@40028000";
+        pin = <1>;
+        regulator-min-microvolt = <1200000>;
+        regulator-always-on;
+    };
+};

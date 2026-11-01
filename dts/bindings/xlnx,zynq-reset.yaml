@@ -1,0 +1,6 @@
+description: The FPGA reset lines of a Zynq, in its system registers
+compatible: "xlnx,zynq-reset"
+include: base.yaml
+properties:
+  reg:
+    required: true

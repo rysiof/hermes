@@ -1,0 +1,11 @@
+/ {
+    otp0: otp@10070000 {
+        compatible = "sifive,otp0";
+        reg = <0x10070000 0x1000>;
+    };
+
+    mdio0: mdio@10090000 {
+        compatible = "cdns,gem-mdio";
+        reg = <0x10090000 0x2000>;
+    };
+};

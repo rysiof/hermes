@@ -1,0 +1,15 @@
+description: A regulator of one voltage, with a pin to turn it on
+compatible: "regulator-fixed"
+include: base.yaml
+properties:
+  gpio-path:
+    type: string
+    required: true
+  pin:
+    type: int
+    required: true
+  regulator-min-microvolt:
+    type: int
+    required: true
+  regulator-always-on:
+    type: boolean

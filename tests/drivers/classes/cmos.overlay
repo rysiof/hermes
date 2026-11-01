@@ -1,0 +1,7 @@
+/ {
+    bbram0: bbram {
+        compatible = "motorola,mc146818-bbram";
+        offset = <0x40>;
+        size = <0x40>;
+    };
+};

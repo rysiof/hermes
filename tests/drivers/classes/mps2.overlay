@@ -1,0 +1,19 @@
+/ {
+    led0: led0 {
+        compatible = "gpio-led";
+        gpio-path = "/soc/gpio@40028000";
+        pin = <0>;
+    };
+
+    led1: led1 {
+        compatible = "gpio-led";
+        gpio-path = "/soc/gpio@40028000";
+        pin = <1>;
+        active-low;
+    };
+
+    syscon0: syscon@40028000 {
+        compatible = "syscon";
+        reg = <0x40028000 0x20>;
+    };
+};

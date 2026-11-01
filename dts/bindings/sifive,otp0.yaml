@@ -1,0 +1,6 @@
+description: SiFive OTP memory
+compatible: "sifive,otp0"
+include: base.yaml
+properties:
+  reg:
+    required: true

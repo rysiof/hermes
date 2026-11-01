@@ -7,6 +7,24 @@
 
 #[cfg(CONFIG_ADC)]
 pub mod adc;
+#[cfg(CONFIG_BBRAM)]
+pub mod bbram;
+#[cfg(CONFIG_CHARGER)]
+pub mod charger;
+#[cfg(CONFIG_FUEL_GAUGE)]
+pub mod fuel_gauge;
+#[cfg(CONFIG_LED)]
+pub mod led;
+#[cfg(CONFIG_MDIO)]
+pub mod mdio;
+#[cfg(CONFIG_OTP)]
+pub mod otp;
+#[cfg(CONFIG_REGULATOR)]
+pub mod regulator;
+#[cfg(CONFIG_RESET)]
+pub mod reset;
+#[cfg(CONFIG_SYSCON)]
+pub mod syscon;
 pub mod bus;
 #[cfg(CONFIG_CAN)]
 pub mod can;

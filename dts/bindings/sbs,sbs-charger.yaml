@@ -1,0 +1,7 @@
+description: A smart battery's charger on I2C
+compatible: "sbs,sbs-charger"
+include: base.yaml
+on-bus: i2c
+properties:
+  reg:
+    required: true

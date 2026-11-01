@@ -1,0 +1,11 @@
+description: The battery-backed RAM of a PC's CMOS clock
+compatible: "motorola,mc146818-bbram"
+include: base.yaml
+properties:
+  offset:
+    type: int
+    required: true
+    description: Which of its bytes is the first to use. Firmware has those below 0x40.
+  size:
+    type: int
+    required: true

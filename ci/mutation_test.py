@@ -19,6 +19,22 @@ import sys
 
 # Name, file, text to replace, what with, and the test that must then fail.
 MUTATIONS = [
+ ('drv: otp program leaves write enable off','kernel/kcore/src/otp.rs','            self.regs.write(PWE, ENABLE);\n','','//tests/drivers/classes:fu540_qemu_sifive_u'),
+ ('drv: otp not powered to read','kernel/kcore/src/otp.rs','self.regs.write(PTRIM, value);','','//tests/drivers/classes:fu540_qemu_sifive_u'),
+ ('drv: otp refusal not seen','kernel/kcore/src/otp.rs','result = Err(OtpError::NotProgrammable);','','//tests/drivers/classes:fu540_qemu_sifive_u'),
+ ('drv: mdio management off','kernel/kcore/src/mdio.rs','self.regs.write(NWCTRL, control | NWCTRL_MANAGEMENT_ENABLE);','let _ = control;','//tests/drivers/classes:fu540_qemu_sifive_u'),
+ ('drv: mdio register in the wrong place','kernel/kcore/src/mdio.rs','const REGISTER_SHIFT: u32 = 18;','const REGISTER_SHIFT: u32 = 19;','//tests/drivers/classes:fu540_qemu_sifive_u'),
+ ('drv: bbram writes where it reads from nothing','drivers/src/bbram/mod.rs','write8(DATA, *byte);','let _ = byte;','//tests/drivers/classes:cmos_qemu_x86_64'),
+ ('drv: bbram goes off its end','kernel/kcore/src/bbram.rs','if offset.checked_add(length).is_none_or(|end| end > size) {','if false {','//tests/drivers/classes:cmos_qemu_x86_64'),
+ ('drv: led active low ignored','drivers/src/led/mod.rs','config.active_low = self.active_low;','','//tests/drivers/classes:mps2_qemu_cortex_m3'),
+ ('drv: led any brightness is off','drivers/src/led/mod.rs','1..=100 => self.on(),','1..=100 => self.off(),','//tests/drivers/classes:mps2_qemu_cortex_m3'),
+ ('drv: regulator off for the first to leave','kernel/kcore/src/regulator.rs','Ok(if self.count == 0 { Change::TurnOff } else { Change::Nothing })','Ok(Change::TurnOff)','//tests/drivers/classes:regulator_qemu_cortex_m3'),
+ ('drv: regulator always on starts off','drivers/src/regulator/mod.rs','let on = self.count.with(|count| count.is_enabled());','let on = false;','//tests/drivers/classes:regulator_qemu_cortex_m3'),
+ ('drv: gauge current unsigned','kernel/kcore/src/fuel_gauge.rs','i64::from(read_word(bus, address, CURRENT)? as i16) * 1000','i64::from(read_word(bus, address, CURRENT)?) * 1000','//tests/drivers/sensor:emulated_qemu_arm64'),
+ ('drv: gauge temperature in kelvin','kernel/kcore/src/fuel_gauge.rs','unsigned(TEMPERATURE)? * 100 - KELVIN_OFFSET_MILLI','unsigned(TEMPERATURE)? * 100','//tests/drivers/sensor:emulated_native_sim'),
+ ('drv: syscon update takes all bits','drivers/src/syscon/mod.rs','regs.write(offset, now & !mask | value & mask);','let _ = (now, mask); regs.write(offset, value);','//tests/drivers/classes:mps2_qemu_cortex_m3'),
+ ('drv: reset left unlocked','kernel/kcore/src/reset.rs','self.regs.write(SLCR_LOCK, LOCK_KEY);','','//tests/drivers/classes:zynq_qemu_zynq_a9'),
+ ('drv: reset never unlocked','kernel/kcore/src/reset.rs','self.regs.write(SLCR_UNLOCK, UNLOCK_KEY);','','//tests/drivers/classes:zynq_qemu_zynq_a9'),
  ('drv: mbox wrong bus address for firmware','drivers/src/mbox/mod.rs','const BUS_ALIAS: u32 = 0xc000_0000;','const BUS_ALIAS: u32 = 0x4000_0000;','//tests/drivers/mbox:firmware_qemu_raspi3b'),
  ('drv: mbox channel bits left out','kernel/kcore/src/mbox.rs','self.regs.write(WRITE, word | channel);','self.regs.write(WRITE, word);','//tests/drivers/mbox:firmware_qemu_raspi3b'),
  ('drv: mbox answer for another not kept','kernel/kcore/src/mbox.rs','self.kept[(message & CHANNEL_MASK) as usize] = Some(message & !CHANNEL_MASK);','self.kept[0] = Some(message & !CHANNEL_MASK);','//tests/drivers/mbox:firmware_qemu_raspi3b'),

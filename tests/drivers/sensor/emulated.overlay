@@ -19,6 +19,16 @@
             reg = <0x44>;
         };
 
+        gauge0: gauge@b {
+            compatible = "sbs,sbs-gauge";
+            reg = <0x0b>;
+        };
+
+        charger0: charger@9 {
+            compatible = "sbs,sbs-charger";
+            reg = <0x09>;
+        };
+
         ina219: ina219@40 {
             compatible = "ti,ina219";
             reg = <0x40>;

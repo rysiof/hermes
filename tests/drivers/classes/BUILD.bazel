@@ -1,0 +1,47 @@
+load("//build:defs.bzl", "hermes_test")
+
+# What's on QEMU's FU540, with a serial number of our own on its command line.
+hermes_test(
+    name = "fu540",
+    srcs = ["fu540.rs"],
+    boards = ["qemu_sifive_u"],
+    overlay = "otp.overlay",
+    qemu_args = ["-machine", "serial=0x12345678"],
+    deps = ["//drivers"],
+)
+
+# The RAM in a PC's CMOS clock, with a real reset in the middle, which the runner counts.
+hermes_test(
+    name = "cmos",
+    srcs = ["cmos.rs"],
+    boards = ["qemu_x86_64"],
+    overlay = "cmos.overlay",
+    expect_resets = 1,
+    deps = ["//drivers"],
+)
+
+# On pins of QEMU's FPGAIO, which only remember.
+hermes_test(
+    name = "mps2",
+    srcs = ["mps2.rs"],
+    boards = ["qemu_cortex_m3"],
+    overlay = "mps2.overlay",
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "regulator",
+    srcs = ["regulator.rs"],
+    boards = ["qemu_cortex_m3"],
+    overlay = "regulator.overlay",
+    deps = ["//drivers"],
+)
+
+# The system registers of QEMU's Zynq, and their lock.
+hermes_test(
+    name = "zynq",
+    srcs = ["zynq.rs"],
+    boards = ["qemu_zynq_a9"],
+    overlay = "zynq.overlay",
+    deps = ["//drivers"],
+)
