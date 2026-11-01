@@ -584,6 +584,8 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
     crate::tracing::on_switch(k.current, next);
     k.current = Some(next);
     k.sched.on_switch(next);
+    // The time since the last alarm was someone else's, and a fresh slice mustn't pay for it.
+    k.last_tick = SysTimer::now();
     Cpu::set_stack_limit(stack_limit(&k.slots[next.index()]));
     #[cfg(CONFIG_USERSPACE)]
     if let Some(user) = k.slots[next.index()].user {

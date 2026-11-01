@@ -1005,6 +1005,7 @@ MUTATIONS = [
  ("dma: zdma: a channel stuck on after an error","kernel/kcore/src/dma/zdma.rs","pub const CTRL2_ENABLE: u32 = 1;","pub const CTRL2_ENABLE: u32 = 2;","//tests/dma:zdma_qemu_zcu102"),
  ("dma: zdma: the wrong line for the last channel","boards/qemu_zcu102/board.dts","<163 HERMES_IRQ_PRIO_DEFAULT>","<162 HERMES_IRQ_PRIO_DEFAULT>","//tests/dma:zdma_qemu_zcu102"),
  # PDMA.
+ ("sched: a fresh slice pays for the time before it","kernel/src/thread.rs","    k.sched.on_switch(next);\n    // The time since the last alarm was someone else's, and a fresh slice mustn't pay for it.\n    k.last_tick = SysTimer::now();\n","    k.sched.on_switch(next);\n","//tests/kernel/threads:slice_qemu_arm64"),
  ("dma: pdma: a channel not claimed never runs","drivers/src/dma/pdma.rs","    fn channel_requested(&self, channel: u32) {\n        write32(self.register(channel, CONTROL), CLAIMED);\n    }\n","","//tests/dma:pdma_qemu_sifive_u"),
  ("dma: pdma: done not cleared","drivers/src/dma/pdma.rs","        // Clearing those is what lowers both lines, and leaves it claimed and not running.\n        write32(register, CLAIMED);\n","","//tests/dma:pdma_qemu_sifive_u"),
  ("dma: pdma: errors are taken for finishing","drivers/src/dma/pdma.rs","        if control & CONTROL_ERROR != 0 {\n            self.on_error(channel, DmaError::Fault(control));\n        } else {\n            self.on_done(channel);\n        }\n","        self.on_done(channel);\n","//tests/dma:pdma_qemu_sifive_u"),
