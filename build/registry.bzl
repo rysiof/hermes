@@ -276,6 +276,22 @@ _RISCV_BOARDS = {
 
 # Architectures other than those above, each with only the tests of what its port does: see §7.26.
 _NEW_ARCH_BOARDS = {
+    "qemu_x86": {
+        "platform": "//build/platforms:x86_32",
+        "qemu": "qemu-system-i386",
+        "qemu_args": [
+            "-machine",
+            "q35",
+            "-cpu",
+            "qemu32",
+            "-m",
+            "64M",
+            "-device",
+            "isa-debug-exit,iobase=0xf4,iosize=0x04",
+        ],
+        "exit": "isa_debug_exit",
+        "cpu_resets_per_reset": 2,
+    },
     # With no semihosting, this has a software trap for it: see the port.
     "qemu_leon3": {
         "platform": "//build/platforms:sparc32",

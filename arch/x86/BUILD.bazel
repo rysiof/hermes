@@ -1,0 +1,17 @@
+load("//build:rust.bzl", "hermes_rust_library")
+
+hermes_rust_library(
+    name = "x86",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "hermes_arch",
+    crate_root = "src/lib.rs",
+    target_compatible_with = select({
+        "//build/platforms:is_x86_32": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    visibility = ["//visibility:public"],
+    deps = [
+        "//arch/api",
+        "//kernel/kcore",
+    ],
+)

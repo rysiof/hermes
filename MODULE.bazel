@@ -105,7 +105,17 @@ rust.repository_set(
     target_triple = "aarch64-unknown-none",
 )
 
-use_repo(rust, "hermes_bare_metal__riscv32imac-unknown-none-elf__stable_tools", "rust_toolchains")
+# Only for its prebuilt `core`: see build/toolchains, which says what's different about this one.
+rust.repository_set(
+    name = "hermes_bare_metal",
+    target_compatible_with = [
+        "@platforms//cpu:i386",
+        "@platforms//os:none",
+    ],
+    target_triple = "i586-unknown-linux-gnu",
+)
+
+use_repo(rust, "hermes_bare_metal__i586-unknown-linux-gnu__stable_tools", "hermes_bare_metal__riscv32imac-unknown-none-elf__stable_tools", "rust_toolchains")
 
 # Targets with a compiler backend and no `core` to download: see build/toolchains.
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")

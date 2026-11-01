@@ -46,7 +46,7 @@ impl Callback {
 }
 
 /// Port I/O, on the one board that has any.
-#[cfg(CONFIG_ARCH_X86_64)]
+#[cfg(any(CONFIG_ARCH_X86_64, CONFIG_ARCH_X86))]
 pub mod port {
     use core::arch::asm;
 

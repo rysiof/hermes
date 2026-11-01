@@ -1,0 +1,54 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* QEMU's q35, with a 32-bit CPU. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,sram = &ram0;
+        hermes,console = &uart0;
+        hermes,intc = &lapic;
+        hermes,timer = &lapic;
+    };
+
+    /* PVH loads the image at 1 MiB, above the legacy hole. */
+    ram0: memory@100000 {
+        compatible = "mmio-sram";
+        reg = <0x100000 0x3e00000>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        uart0: serial@3f8 {
+            compatible = "hermes,ns16550-pio";
+            reg = <0x3f8 0x8>;
+            interrupt-parent = <&ioapic>;
+            interrupts = <4 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        ioapic: interrupt-controller@fec00000 {
+            compatible = "intel,ioapic";
+            reg = <0xfec00000 0x1000>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+        };
+
+        lapic: timer@fee00000 {
+            compatible = "intel,lapic-timer";
+            reg = <0xfee00000 0x1000>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+            interrupt-parent = <&lapic>;
+            interrupts = <32 HERMES_IRQ_PRIO_DEFAULT>;
+            /* QEMU's APIC timer always counts at 1 GHz. */
+            clock-frequency = <1000000000>;
+        };
+    };
+};

@@ -1,75 +1,54 @@
-"""Rust toolchains for targets with no `core` to download, which get one from source. See core.bzl."""
+"""Rust toolchains for targets that don't simply come with one: see §7.26 of the design."""
 
-load("@rules_rust//rust:toolchain.bzl", "rust_stdlib_filegroup", "rust_toolchain")
-load(":core.bzl", "rustc_core")
+load(":toolchains.bzl", "hermes_toolchain")
 
-_TOOLS = "@hermes_bare_metal__riscv32imac-unknown-none-elf__stable_tools//:"
+exports_files(["llvm_tools.bzl", "rpm_binutils.bzl"])
 
-exports_files(["llvm_tools.bzl"])
+hermes_toolchain(
+    name = "mips",
+    constraints = ["@platforms//cpu:mips32"],
+    triple = "mipsel-unknown-none",
+)
 
-[(
-    rustc_core(
-        name = "core_" + name,
-        flags = flags,
-        rustc = _TOOLS + "rustc",
-        rustc_lib = _TOOLS + "rustc_lib",
-        target = triple,
-    ),
-    rust_stdlib_filegroup(
-        name = "std_" + name,
-        srcs = [":core_" + name],
-    ),
-    rust_toolchain(
-        name = name + "_impl",
-        binary_ext = "",
-        cargo = _TOOLS + "cargo",
-        cargo_clippy = _TOOLS + "cargo_clippy_bin",
-        channel = "stable",
-        clippy_driver = _TOOLS + "clippy_driver_bin",
-        default_edition = "2024",
-        dylib_ext = ".so",
-        exec_triple = "x86_64-unknown-linux-gnu",
-        # What the target has by default is to go by way of a C compiler for it, which isn't here.
-        extra_rustc_flags = flags + link_flags,
-        linker = linker,
-        linker_type = "direct",
-        llvm_cov = _TOOLS + "llvm_cov_bin",
-        llvm_lib = _TOOLS + "llvm_lib",
-        llvm_profdata = _TOOLS + "llvm_profdata_bin",
-        rust_doc = _TOOLS + "rustdoc",
-        rust_objcopy = _TOOLS + "rust-objcopy",
-        rust_std = ":std_" + name,
-        rustc = _TOOLS + "rustc",
-        rustc_lib = _TOOLS + "rustc_lib",
-        rustfmt = _TOOLS + "rustfmt_bin",
-        staticlib_ext = ".a",
-        stdlib_linkflags = [],
-        target_triple = triple,
-        version = "1.99.1",
-    ),
-    toolchain(
-        name = name,
-        exec_compatible_with = [
-            "@platforms//cpu:x86_64",
-            "@platforms//os:linux",
-        ],
-        target_compatible_with = constraints + ["@platforms//os:none"],
-        target_settings = ["@rules_rust//rust/toolchain/channel:stable"],
-        toolchain = ":" + name + "_impl",
-        toolchain_type = "@rules_rust//rust:toolchain",
-    ),
-) for name, triple, constraints, flags, linker, link_flags in [
-    ("mips", "mipsel-unknown-none", ["@platforms//cpu:mips32"], [], _TOOLS + "rust-lld", []),
-    ("riscv32e", "riscv32e-unknown-none-elf", ["//build/platforms:cpu_riscv32e"], [], _TOOLS + "rust-lld", []),
-    # Its default target CPU is a SPARC V7, without the compare-and-swap a LEON3 has. And no floating
-    # point registers, which no context switch here looks after: rustc warns that it can't vouch
-    # for that feature, which is because mixing it with crates without it is what would be unsound.
-    (
-        "sparc",
-        "sparc-unknown-none-elf",
-        ["//build/platforms:cpu_sparc32"],
-        ["-Ctarget-cpu=leon3", "-Ctarget-feature=+soft-float"],
-        "@hermes_sparc_binutils//:ld",
-        ["-Clinker-flavor=ld", "-Clink-arg=-melf32_sparc"],
-    ),
-]]
+hermes_toolchain(
+    name = "riscv32e",
+    constraints = ["//build/platforms:cpu_riscv32e"],
+    triple = "riscv32e-unknown-none-elf",
+)
+
+# Its default target CPU is a SPARC V7, without the compare-and-swap a LEON3 has. And no floating
+# point registers, which no context switch here looks after: rustc warns that it can't vouch for
+# that feature, as mixing it with crates without it is what would be unsound, and here nothing does.
+# The target goes by way of a C compiler for it to link, and LLD has no 32-bit SPARC.
+hermes_toolchain(
+    name = "sparc",
+    constraints = ["//build/platforms:cpu_sparc32"],
+    flags = [
+        "-Ctarget-cpu=leon3",
+        "-Ctarget-feature=+soft-float",
+    ],
+    link_flags = [
+        "-Clinker-flavor=ld",
+        "-Clink-arg=-melf32_sparc",
+    ],
+    linker = "@hermes_sparc_binutils//:ld",
+    triple = "sparc-unknown-none-elf",
+)
+
+# There's no bare-metal 32-bit x86 target and a target file would take nightly's -Z flags. So the
+# prebuilt `core` of a Pentium Linux target, which has no SSE to look after: what makes it Linux is
+# only its name, and that it would rather unwind, and link with a C compiler.
+hermes_toolchain(
+    name = "x86",
+    constraints = ["@platforms//cpu:i386"],
+    flags = [
+        "-Cpanic=abort",
+        "-Crelocation-model=static",
+    ],
+    link_flags = [
+        "-Clinker=rust-lld",
+        "-Clinker-flavor=ld.lld",
+    ],
+    rust_std = "@hermes_bare_metal__i586-unknown-linux-gnu__stable_tools//:rust_std-i586-unknown-linux-gnu",
+    triple = "i586-unknown-linux-gnu",
+)

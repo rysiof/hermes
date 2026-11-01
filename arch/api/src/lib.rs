@@ -96,6 +96,7 @@ pub unsafe fn syscall(number: usize, a0: usize, a1: usize, a2: usize, a3: usize)
         target_arch = "mips",
         target_arch = "sparc",
         target_arch = "xtensa",
+        target_arch = "x86",
         all(target_arch = "riscv32", not(target_has_atomic = "ptr"))
     ))]
     {

@@ -3,7 +3,7 @@
 #![no_std]
 #![no_main]
 
-#[cfg(any(target_arch = "riscv32", target_arch = "riscv64", target_arch = "arm", target_arch = "aarch64", target_arch = "x86_64"))]
+#[cfg(any(target_arch = "riscv32", target_arch = "riscv64", target_arch = "arm", target_arch = "aarch64", target_arch = "x86_64", target_arch = "x86"))]
 use core::arch::asm;
 
 /// Stable Rust has no `asm!` for this architecture, but nothing's to stop it running data.
@@ -26,7 +26,7 @@ fn illegal_instruction() {
         asm!("unimp");
         #[cfg(any(target_arch = "arm", target_arch = "aarch64"))]
         asm!("udf #0");
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
         asm!("ud2");
     }
 }

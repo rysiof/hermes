@@ -37,6 +37,14 @@ hermes_test(
     timeout_secs = 60,
 )
 
+# And it's every thread's own on a Pentium as well, whose Rust uses it for all floating point.
+hermes_test(
+    name = "x87",
+    srcs = ["x87.rs"],
+    boards = ["qemu_x86"],
+    conf = "prj.conf",
+)
+
 hermes_test(
     name = "syscall_interrupts",
     srcs = ["syscall_interrupts.rs"],
