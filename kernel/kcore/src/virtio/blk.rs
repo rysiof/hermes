@@ -538,9 +538,9 @@ mod layout_tests {
     fn what_a_device_writes_is_on_lines_of_its_own() {
         assert_eq!(HEADER % LINE, 0);
         assert_eq!(STATUS % LINE, 0);
-        assert!(HEADER + HEADER_SIZE <= STATUS);
+        const { assert!(HEADER + HEADER_SIZE <= STATUS) };
         assert_eq!(DATA % LINE, 0);
-        assert!(STATUS + LINE <= DATA);
+        const { assert!(STATUS + LINE <= DATA) };
     }
 }
 

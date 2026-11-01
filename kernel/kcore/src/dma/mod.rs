@@ -286,7 +286,7 @@ impl Capabilities {
     fn address_is_ok(&self, address: DeviceAddress, size: usize, adjust: Adjust, unit: u8) -> bool {
         let unit = u64::from(unit);
         let size = size as u64;
-        if address % unit != 0 {
+        if !address.is_multiple_of(unit) {
             return false;
         }
         let (low, high) = match adjust {

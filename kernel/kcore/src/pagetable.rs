@@ -208,14 +208,14 @@ impl<F: Format> PageTables for Pool<'_, F> {
         sink: &mut impl TableSink,
     ) -> Result<(), OutOfTables> {
         let shift = F::shift(0);
-        for index in (start >> shift)..(start + size - 1 >> shift) + 1 {
+        for index in (start >> shift)..((start + size - 1) >> shift) + 1 {
             self.ensure_below_root(root, owner, index, sink)?;
         }
         Ok(())
     }
     fn share_window(&mut self, from: usize, to: usize, start: usize, size: usize, sink: &mut impl TableSink) {
         let shift = F::shift(0);
-        for index in (start >> shift)..(start + size - 1 >> shift) + 1 {
+        for index in (start >> shift)..((start + size - 1) >> shift) + 1 {
             let entry = F::get(&self.tables[from], index);
             F::set(&mut self.tables[to], index, entry);
             sink.written(self.entry_phys(to, index), F::entry_size());

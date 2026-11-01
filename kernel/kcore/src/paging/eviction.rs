@@ -291,18 +291,18 @@ mod tests {
         // The selection at which each was last seen used, or arrived.
         let mut seen = [0u64; FRAMES];
         let mut selection = 1;
-        for frame in 0..FRAMES {
+        for (frame, seen) in seen.iter_mut().enumerate() {
             lru.added(frame);
-            seen[frame] = selection;
+            *seen = selection;
         }
         for _ in 0..4000 {
             for _ in 0..rand(5) {
                 m.track[rand(FRAMES as u64) as usize].accessed = true;
             }
             selection += 1;
-            for frame in 0..FRAMES {
-                if m.track[frame].accessed {
-                    seen[frame] = selection;
+            for (track, seen) in m.track.iter().zip(&mut seen) {
+                if track.accessed {
+                    *seen = selection;
                 }
             }
             let chosen = lru.select(&mut m).unwrap();
