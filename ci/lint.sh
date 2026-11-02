@@ -13,6 +13,9 @@ declare -A PLATFORMS=(
     [qemu_riscv32_sv32]=//build/platforms:riscv32
     [qemu_riscv32]=//build/platforms:riscv32
     [qemu_arm64]=//build/platforms:arm64
+    [qemu_arm64_smp]=//build/platforms:arm64
+    [qemu_riscv64_smp]=//build/platforms:riscv64
+    [qemu_x86_64_smp]=//build/platforms:x86_64
     [qemu_cortex_m0]=//build/platforms:cortex_m0
     [qemu_arm64_el3]=//build/platforms:arm64
     [qemu_arm64_fp]=//build/platforms:arm64_fp
@@ -28,6 +31,7 @@ declare -A PLATFORMS=(
     [qemu_cortex_m55]=//build/platforms:cortex_m55
     [qemu_x86_64]=//build/platforms:x86_64
     [qemu_cortex_a15]=//build/platforms:cortex_a
+    [qemu_cortex_a15_smp]=//build/platforms:cortex_a
     [qemu_cortex_a9]=//build/platforms:cortex_a
     [qemu_cortex_a15f]=//build/platforms:cortex_a_hard_float
     [qemu_cortex_r52]=//build/platforms:cortex_r52
@@ -39,6 +43,13 @@ for board in "${!PLATFORMS[@]}"; do
     bazel build --config=lint --keep_going \
         "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
         //arch/... //drivers/... //kernel/... || status=1
+    # Several CPUs refuse most of what's below, and have this of their own.
+    if [[ "${board}" == *_smp ]]; then
+        bazel build --config=lint --keep_going \
+            "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+            "--//build:kconfig_extra=TICKET_SPINLOCKS=y,LOG=y,TRACING=y,POLL=y,ZBUS=y" //kernel:kernel || status=1
+        continue
+    fi
     # Logging and telemetry are off by default, which would otherwise hide all their code.
     for extra in "LOG=y,TELEMETRY=y,TELEMETRY_SNAPSHOT_PERIOD_MS=100,LOG_BACKEND_MEMORY=y,FILE_SYSTEM=y,LOG_BACKEND_FILE=y,ZBUS=y,TASK_WDT=y,POLL=y,CPU_LOAD=y,TRACING=y" \
         "LOG=y,LOG_DICTIONARY_SUPPORT=y,LOG_MODE_IMMEDIATE=y,TELEMETRY=y,FILE_SYSTEM=y,LOG_BACKEND_FILE=y" \

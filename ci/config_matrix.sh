@@ -44,6 +44,7 @@ check MULTITHREADING=n,WORKQUEUE=n //tests/device:device_single //tests/pm:devic
 check HEAP=n //tests/device:device //tests/pm:device //tests/pm:reboot
 check USERSPACE=n //tests/device:device //tests/pm:device //tests/pm:domain //tests/pm:system
 check SCHED_FIFO=y //tests/pm:device //tests/pm:system
+check ASSERT=n //tests/smp:smp
 check SCHED_EDF=y //tests/user/... //tests/loader/... //tests/kernel/irq_shared/... //tests/kernel/sync_primitives:sync_primitives //tests/user_sync/...
 
 # Caches off, each way, with threads, user mode and modules on it. Off is the same to the rest of the kernel.

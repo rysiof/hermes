@@ -20,6 +20,14 @@ pub trait Controller {
     fn complete(line: u32);
     /// Marks the soft line pending.
     fn raise_soft();
+
+    /// With `CONFIG_SMP`: the line [`Controller::send_ipi`] arrives on.
+    const IPI_LINE: u32 = u32::MAX;
+    /// With `CONFIG_SMP`: what [`Controller::init`] does for each CPU after the first.
+    fn init_secondary() {}
+    /// With `CONFIG_SMP`: makes the line between CPUs pending on `cpu`. Comes back at once, whether or
+    /// not that's been noticed. Sending twice before it's noticed is one interrupt.
+    fn send_ipi(_cpu: usize) {}
 }
 
 #[cfg(CONFIG_INTC_BCM2836)]

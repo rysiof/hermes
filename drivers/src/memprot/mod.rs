@@ -30,6 +30,10 @@ pub trait MemProtect {
 
     /// Turns the hardware on. Runs at boot, on the boot stack.
     fn init();
+    /// With `CONFIG_SMP`: as [`MemProtect::init`], for each CPU after the first, which has done the
+    /// rest. An MPU's regions and a PMP's entries are those of a domain, and with no domain this has
+    /// nothing to do, so only an MMU does, for the kernel's own map.
+    fn init_secondary() {}
     /// Prepares for `regions` becoming a domain's whole access, replacing any earlier ones.
     /// Fails without changing the domain if the hardware can't express them.
     fn update_domain(domain: u16, regions: &[Region]) -> Result<(), MemError>;

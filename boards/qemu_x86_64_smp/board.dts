@@ -1,0 +1,144 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+#include <virtio.dtsi>
+
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,sram = &ram0;
+        hermes,memprot = &paging;
+        hermes,console = &uart0;
+        hermes,intc = &lapic;
+        hermes,timer = &lapic;
+    };
+
+    /* PVH loads the image at 1 MiB, above the legacy hole. */
+    ram0: memory@100000 {
+        compatible = "mmio-sram";
+        reg = <0x100000 0x3e00000>;
+    };
+
+    paging: memprot {
+        compatible = "intel,x86-64-paging";
+    };
+
+    pcie: pcie@b0000000 {
+        compatible = "pci-host-ecam-generic";
+        reg = <0xb0000000 0x10000000>;
+    };
+
+    sdhci: sdhci {
+        compatible = "hermes,sdhci-pci";
+        /* QEMU's generic SDHCI, as Red Hat's PCI ID. */
+        vendor-id = <0x1b36>;
+        device-id = <0x7>;
+        bar-address = <0xc0000000>;
+    };
+
+    /* At 00:1f.3 on q35, whose machine puts eight 256-byte EEPROMs on it, from 0x50. */
+    smbus0: smbus {
+        compatible = "intel,pch-smbus";
+        vendor-id = <0x8086>;
+        device-id = <0x2930>;
+        slot = <31>;
+        function = <3>;
+        /* Not where SeaBIOS leaves it, 0xb100, as firmware's assignments can't be counted on. */
+        io-base = <0xb200>;
+        #address-cells = <1>;
+        #size-cells = <0>;
+    };
+
+    /* Not on the machine unless it's asked for, with `-device i6300esb`. */
+    esb: watchdog-esb {
+        compatible = "hermes,i6300esb-pci";
+        status = "disabled";
+        vendor-id = <0x8086>;
+        device-id = <0x25ab>;
+        /* In the same 2 MiB as the SD host controller, which is mapped. */
+        bar-address = <0xc0100000>;
+    };
+
+    /* In the chipset, and found through PCI. */
+    watchdog0: tco: watchdog-tco {
+        compatible = "intel,tco-wdt";
+    };
+
+    /* On the machine if it's asked for, with `-device edu`. It's QEMU's model for teaching. */
+    dma_edu: dma-edu {
+        compatible = "hermes,edu-pci";
+        status = "disabled";
+        bar-address = <0xc0400000>;
+        interrupt-parent = <&lapic>;
+        /* Not wired: it's where its MSI's vector says. Above the I/O APIC's pins. */
+        interrupts = <40 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
+    virtio_pci: virtio-pci {
+        compatible = "hermes,virtio-pci";
+        bar-address = <0xc0200000>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        uart0: serial@3f8 {
+            compatible = "hermes,ns16550-pio";
+            reg = <0x3f8 0x8>;
+            interrupt-parent = <&ioapic>;
+            interrupts = <4 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        rtc0: rtc@70 {
+            compatible = "motorola,mc146818";
+            reg = <0x70 0x2>;
+            interrupt-parent = <&ioapic>;
+            interrupts = <8 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        pit: timer@40 {
+            compatible = "intel,i8254";
+            reg = <0x40 0x4>;
+            interrupt-parent = <&ioapic>;
+            /* The ISA line 0 comes in at pin 2 of the IOAPIC. */
+            interrupts = <2 HERMES_IRQ_PRIO_DEFAULT>;
+            clock-frequency = <1193182>;
+        };
+
+        hpet: timer@fed00000 {
+            compatible = "intel,hpet";
+            reg = <0xfed00000 0x400>;
+            interrupt-parent = <&ioapic>;
+            /* Above the ISA lines, and not one that PCI is using. */
+            interrupts = <20 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        hwinfo0: fw-cfg@510 {
+            compatible = "qemu,fw-cfg-ioport";
+            reg = <0x510 0x2>;
+        };
+
+        ioapic: interrupt-controller@fec00000 {
+            compatible = "intel,ioapic";
+            reg = <0xfec00000 0x1000>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+        };
+
+        lapic: timer@fee00000 {
+            compatible = "intel,lapic-timer";
+            reg = <0xfee00000 0x1000>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+            interrupt-parent = <&lapic>;
+            interrupts = <32 HERMES_IRQ_PRIO_DEFAULT>;
+            /* QEMU's APIC timer always counts at 1 GHz. */
+            clock-frequency = <1000000000>;
+        };
+    };
+};

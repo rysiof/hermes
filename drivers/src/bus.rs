@@ -37,23 +37,33 @@ impl Regs for Mmio {
 /// For what's quick: everything else waits, interrupts included, so anything can use it at any time.
 pub struct IrqCell<T> {
     value: UnsafeCell<T>,
+    /// With several CPUs, masking interrupts only keeps out this one.
+    #[cfg(CONFIG_SMP)]
+    lock: hermes_kcore::spin::TestAndSet,
 }
 
-// SAFETY: what's inside is only reached through `with`, with interrupts masked on the only CPU.
+// SAFETY: what's inside is only reached through `with`, with interrupts masked and other CPUs kept out.
 unsafe impl<T: Send> Sync for IrqCell<T> {}
 
 impl<T> IrqCell<T> {
     pub const fn new(value: T) -> Self {
         Self {
             value: UnsafeCell::new(value),
+            #[cfg(CONFIG_SMP)]
+            lock: hermes_kcore::spin::TestAndSet::new(),
         }
     }
 
     /// `f` can't use this cell again, which would be a second reference to what's inside.
     pub fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         let key = Cpu::irq_lock();
-        // SAFETY: with interrupts masked nothing else can run. Callers don't reenter.
+        #[cfg(CONFIG_SMP)]
+        self.lock.lock();
+        // SAFETY: with interrupts masked nothing else can run here, and no other CPU can be past the
+        // lock. Callers don't reenter.
         let result = f(unsafe { &mut *self.value.get() });
+        #[cfg(CONFIG_SMP)]
+        self.lock.unlock();
         Cpu::irq_unlock(key);
         result
     }

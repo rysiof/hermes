@@ -97,6 +97,23 @@ global_asm!(
     .arm
     .equ MODE_USR, 0x10
     .equ MODE_SVC, 0x13
+    .equ HERMES_SMP, {smp}
+    .equ ISR_STACK_SIZE, {isr_stack_size}
+
+    // Sets the stack pointer to the top of this CPU's interrupt stack. Changes the two it's given.
+    .macro IRQ_STACK_TOP a, b
+    .if HERMES_SMP
+    mrc p15, 0, \a, c0, c0, 5
+    and \a, \a, #0xff
+    add \a, \a, #1
+    ldr \b, =ISR_STACK_SIZE
+    mul \a, \a, \b
+    ldr \b, =__smp_irq_stacks
+    add sp, \a, \b
+    .else
+    ldr sp, =__irq_stack_top
+    .endif
+    .endm
     .equ MODE_MASK, 0x1f
     .equ CPSR_THUMB, 1 << 5
     // User mode has interrupts on, and can't do anything about the rest being off.
@@ -232,7 +249,7 @@ __fault:
 __fatal:
     // Any stack could be the problem.
     cps #MODE_SVC
-    ldr sp, =__irq_stack_top
+    IRQ_STACK_TOP r2, r3
     bl hermes_fatal
 
     .if HERMES_PAGING
@@ -270,7 +287,7 @@ __irq_entry:
     cps #MODE_SVC
     SAVE_FRAME
     mov r4, sp
-    ldr sp, =__irq_stack_top
+    IRQ_STACK_TOP r0, r1
     mov r0, #0
     bl hermes_irq
     mov sp, r4
@@ -371,7 +388,20 @@ __thread_start:
     "#,
     mm = const cfg!(CONFIG_MM) as u32,
     paging = const cfg!(CONFIG_DEMAND_PAGING) as u32,
+    smp = const cfg!(CONFIG_SMP) as u32,
+    isr_stack_size = const hermes_config::ISR_STACK_SIZE,
 );
+
+/// Every CPU's interrupt stack, by number, each one growing down from the end of its part.
+#[cfg(CONFIG_SMP)]
+#[repr(C, align(16))]
+struct IrqStacks([[u8; hermes_config::ISR_STACK_SIZE as usize]; hermes_config::MP_MAX_NUM_CPUS as usize]);
+
+// SAFETY: for the assembly: each part is only used by one CPU, with interrupts masked.
+#[cfg(CONFIG_SMP)]
+#[unsafe(no_mangle)]
+static mut __smp_irq_stacks: IrqStacks =
+    IrqStacks([[0; hermes_config::ISR_STACK_SIZE as usize]; hermes_config::MP_MAX_NUM_CPUS as usize]);
 
 /// For when ABT mode has to look at a fault before there's anywhere safe to save anything.
 #[cfg(CONFIG_MM)]
@@ -440,6 +470,28 @@ pub struct Cpu;
 // SAFETY: the assembly above follows the contract described on each trait method.
 unsafe impl Arch for Cpu {
     type IrqKey = u32;
+
+    #[cfg(CONFIG_SMP)]
+    #[inline(always)]
+    fn cpu_id() -> usize {
+        let mpidr: u32;
+        // SAFETY: reads MPIDR, which says the same thing for as long as this CPU exists.
+        unsafe { asm!("mrc p15, 0, {}, c0, c0, 5", out(reg) mpidr, options(nomem, nostack, preserves_flags)) };
+        (mpidr & 0xff) as usize
+    }
+
+    #[cfg(CONFIG_SMP)]
+    fn start_cpu(cpu: usize, stack_top: *mut u8) -> bool {
+        unsafe extern "C" {
+            fn __secondary_start();
+        }
+        super::cortex_a::psci_cpu_on(cpu, __secondary_start as *const () as usize, stack_top as usize & !15)
+    }
+
+    #[cfg(CONFIG_SMP)]
+    fn init_secondary() {
+        Self::init();
+    }
 
     fn init() {
         // SAFETY: installs the 32-byte-aligned vector table above, and sets up the rest of the CPU

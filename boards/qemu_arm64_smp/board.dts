@@ -1,0 +1,345 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+#include <virtio.dtsi>
+
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,sram = &ram0;
+        hermes,memprot = &mmu;
+        hermes,console = &uart0;
+        hermes,intc = &gic;
+        hermes,timer = &gtimer;
+    };
+
+    ram0: memory@40000000 {
+        compatible = "mmio-sram";
+        reg = <0x40000000 0x4000000>;
+    };
+
+    mmu: memprot {
+        compatible = "arm,armv8-vmsa";
+    };
+
+    pflash: flash@4000000 {
+        compatible = "cfi-flash";
+        reg = <0x4000000 0x4000000>;
+        erase-block-size = <0x40000>;
+        chips = <2>;
+
+        partitions {
+            compatible = "fixed-partitions";
+            #address-cells = <1>;
+            #size-cells = <1>;
+
+            /* Clear of where tests put a filesystem at the start of the chip. */
+            storage_partition: partition@1000000 {
+                label = "storage";
+                reg = <0x1000000 0x100000>;
+            };
+        };
+    };
+
+    pcie: pcie@3f000000 {
+        compatible = "pci-host-ecam-generic";
+        reg = <0x3f000000 0x1000000>;
+    };
+
+    sdhci: sdhci {
+        compatible = "hermes,sdhci-pci";
+        /* QEMU's generic SDHCI, as Red Hat's PCI ID. */
+        vendor-id = <0x1b36>;
+        device-id = <0x7>;
+        bar-address = <0x10000000>;
+    };
+
+    /* Not on the machine unless it's asked for, with `-device i6300esb`. */
+    watchdog0: esb: watchdog-esb {
+        compatible = "hermes,i6300esb-pci";
+        status = "disabled";
+        vendor-id = <0x8086>;
+        device-id = <0x25ab>;
+        bar-address = <0x10100000>;
+    };
+
+    virtio_pci: virtio-pci {
+        compatible = "hermes,virtio-pci";
+        bar-address = <0x10200000>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        uart0: serial@9000000 {
+            compatible = "arm,pl011";
+            reg = <0x9000000 0x1000>;
+            interrupt-parent = <&gic>;
+            interrupts = <33 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        /* A power button is wired to its pin 3, by the machine, when there's no firmware. */
+        gpio0: gpio@9030000 {
+            compatible = "arm,pl061";
+            reg = <0x9030000 0x1000>;
+            interrupt-parent = <&gic>;
+            interrupts = <39 HERMES_IRQ_PRIO_DEFAULT>;
+            gpio-controller;
+            #gpio-cells = <2>;
+        };
+
+        rtc0: rtc@9010000 {
+            compatible = "arm,pl031";
+            reg = <0x9010000 0x1000>;
+            interrupt-parent = <&gic>;
+            interrupts = <34 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        hwinfo0: fw-cfg@9020000 {
+            compatible = "qemu,fw-cfg-mmio";
+            reg = <0x9020000 0x18>;
+        };
+
+        virtio_mmio@a000000 {
+            compatible = "virtio,mmio";
+            reg = <0xa000000 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <48 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a000200 {
+            compatible = "virtio,mmio";
+            reg = <0xa000200 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <49 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a000400 {
+            compatible = "virtio,mmio";
+            reg = <0xa000400 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <50 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a000600 {
+            compatible = "virtio,mmio";
+            reg = <0xa000600 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <51 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a000800 {
+            compatible = "virtio,mmio";
+            reg = <0xa000800 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <52 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a000a00 {
+            compatible = "virtio,mmio";
+            reg = <0xa000a00 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <53 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a000c00 {
+            compatible = "virtio,mmio";
+            reg = <0xa000c00 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <54 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a000e00 {
+            compatible = "virtio,mmio";
+            reg = <0xa000e00 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <55 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a001000 {
+            compatible = "virtio,mmio";
+            reg = <0xa001000 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <56 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a001200 {
+            compatible = "virtio,mmio";
+            reg = <0xa001200 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <57 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a001400 {
+            compatible = "virtio,mmio";
+            reg = <0xa001400 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <58 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a001600 {
+            compatible = "virtio,mmio";
+            reg = <0xa001600 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <59 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a001800 {
+            compatible = "virtio,mmio";
+            reg = <0xa001800 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <60 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a001a00 {
+            compatible = "virtio,mmio";
+            reg = <0xa001a00 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <61 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a001c00 {
+            compatible = "virtio,mmio";
+            reg = <0xa001c00 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <62 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a001e00 {
+            compatible = "virtio,mmio";
+            reg = <0xa001e00 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <63 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a002000 {
+            compatible = "virtio,mmio";
+            reg = <0xa002000 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <64 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a002200 {
+            compatible = "virtio,mmio";
+            reg = <0xa002200 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <65 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a002400 {
+            compatible = "virtio,mmio";
+            reg = <0xa002400 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <66 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a002600 {
+            compatible = "virtio,mmio";
+            reg = <0xa002600 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <67 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a002800 {
+            compatible = "virtio,mmio";
+            reg = <0xa002800 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <68 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a002a00 {
+            compatible = "virtio,mmio";
+            reg = <0xa002a00 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <69 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a002c00 {
+            compatible = "virtio,mmio";
+            reg = <0xa002c00 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <70 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a002e00 {
+            compatible = "virtio,mmio";
+            reg = <0xa002e00 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <71 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a003000 {
+            compatible = "virtio,mmio";
+            reg = <0xa003000 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <72 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a003200 {
+            compatible = "virtio,mmio";
+            reg = <0xa003200 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <73 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a003400 {
+            compatible = "virtio,mmio";
+            reg = <0xa003400 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <74 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a003600 {
+            compatible = "virtio,mmio";
+            reg = <0xa003600 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <75 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a003800 {
+            compatible = "virtio,mmio";
+            reg = <0xa003800 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <76 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a003a00 {
+            compatible = "virtio,mmio";
+            reg = <0xa003a00 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <77 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a003c00 {
+            compatible = "virtio,mmio";
+            reg = <0xa003c00 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <78 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        virtio_mmio@a003e00 {
+            compatible = "virtio,mmio";
+            reg = <0xa003e00 0x200>;
+            interrupt-parent = <&gic>;
+            interrupts = <79 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        gic: interrupt-controller@8000000 {
+            compatible = "arm,gic-v3";
+            reg = <0x8000000 0x10000>, <0x80a0000 0xf60000>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+        };
+
+        gtimer: timer {
+            compatible = "arm,armv8-timer";
+            interrupt-parent = <&gic>;
+            interrupts = <30 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+    };
+};

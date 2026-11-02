@@ -13,6 +13,28 @@ use hermes_arch_api::{Arch, Context, ExitCode, ResetKind, hermes_pick_switch};
 
 global_asm!(
     r#"
+    .equ HERMES_SMP, {smp}
+    .equ ISR_STACK_SIZE, {isr_stack_size}
+    .equ AP_START, {ap_start}
+    .equ GDT_FIRST_TSS, {first_tss}
+
+    # Sets the stack pointer to the top of this CPU's interrupt stack. Changes rax. Which CPU is by which
+    # TSS it's loaded, as user mode can't get in the way of that, and it's quick.
+    .macro IRQ_STACK_TOP
+    .if HERMES_SMP
+    xorl %eax, %eax
+    strw %ax
+    subl $GDT_FIRST_TSS, %eax
+    shrl $4, %eax
+    incl %eax
+    imull $ISR_STACK_SIZE, %eax, %eax
+    leaq __smp_irq_stacks(%rip), %rsp
+    addq %rax, %rsp
+    .else
+    leaq __irq_stack_top(%rip), %rsp
+    .endif
+    .endm
+
     .pushsection .note.Xen, "a", @note
     .long 4
     .long 4
@@ -105,6 +127,74 @@ __start64:
 3:  hlt
     jmp 3b
 
+    .if HERMES_SMP
+    # Where each other CPU arrives from the code below, in long mode with the boot map.
+__ap_long_mode:
+    movw $0x10, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %ss
+    xorw %ax, %ax
+    movw %ax, %fs
+    movw %ax, %gs
+    movq __ap_stack(%rip), %rsp
+    call hermes_secondary_main
+4:  hlt
+    jmp 4b
+
+    # A copy of this goes in low memory, as a CPU that's just been started is in real mode, and can only
+    # start there. Addresses inside it are worked out for where the copy is. The way up is the
+    # same as the first CPU's, by way of protected mode, with its own GDT till it's in long mode.
+    .section .rodata.ap_trampoline, "a"
+    .code16
+    .global __ap_trampoline
+__ap_trampoline:
+    cli
+    cld
+    xorw %ax, %ax
+    movw %ax, %ds
+    lgdtl (AP_START + __ap_gdt_ptr - __ap_trampoline)
+    movl %cr0, %eax
+    orl $1, %eax
+    movl %eax, %cr0
+    ljmpl $0x18, $(AP_START + __ap_protected - __ap_trampoline)
+    .code32
+__ap_protected:
+    movw $0x10, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %ss
+    movl %cr4, %eax
+    orl $(1 << 5), %eax
+    movl %eax, %cr4
+    movl $__boot_pml4, %eax
+    movl %eax, %cr3
+    movl $0xc0000080, %ecx
+    rdmsr
+    orl $(1 << 8), %eax
+    wrmsr
+    movl %cr0, %eax
+    andl $0x9fffffff, %eax
+    .if {dcache} == 0
+    orl $0x40000000, %eax
+    .endif
+    orl $0x80000001, %eax
+    movl %eax, %cr0
+    ljmpl $0x08, $__ap_long_mode
+    .balign 8
+__ap_gdt:
+    .quad 0
+    .quad 0x00af9a000000ffff    # 0x08: 64-bit code
+    .quad 0x00cf92000000ffff    # 0x10: data
+    .quad 0x00cf9a000000ffff    # 0x18: 32-bit code
+__ap_gdt_ptr:
+    .word __ap_gdt_ptr - __ap_gdt - 1
+    .long AP_START + __ap_gdt - __ap_trampoline
+    .global __ap_trampoline_end
+__ap_trampoline_end:
+    .code64
+    .endif
+
     # One entry stub per vector: pushes a dummy error code where the CPU doesn't push
     # a real one, then the vector number. Each is exactly 16 bytes, so the IDT can be
     # filled in by arithmetic.
@@ -177,7 +267,7 @@ __trap_common:
 
     # A CPU exception in the kernel is always fatal. Cause is the vector, address the saved RIP.
     movq SLOT_RIP(%rsp), %rsi
-    leaq __irq_stack_top(%rip), %rsp
+    IRQ_STACK_TOP
     call hermes_fatal
 1:
     movq SLOT_RIP(%rsp), %rsi
@@ -205,7 +295,7 @@ __trap_common:
     movq %rax, SLOT_RAX(%rsp)
     jmp 5f
 4:
-    leaq __irq_stack_top(%rip), %rsp
+    IRQ_STACK_TOP
     call hermes_irq
     movq %rbx, %rsp
     call hermes_irq_exit
@@ -274,8 +364,65 @@ __boot_pd:
     "#,
     paging = const cfg!(CONFIG_DEMAND_PAGING) as u32,
     dcache = const cfg!(CONFIG_DCACHE) as u32,
+    smp = const cfg!(CONFIG_SMP) as u32,
+    isr_stack_size = const hermes_config::ISR_STACK_SIZE,
+    ap_start = const AP_START,
+    first_tss = const TSS_SELECTOR,
     options(att_syntax)
 );
+
+/// Where the copy of the way in for other CPUs goes. It's a page below 1 MiB, by a vector that says
+/// which, and the image starts at 1 MiB, with nothing else down here since the firmware finished.
+const AP_START: usize = 0x8000;
+
+/// Every CPU's interrupt stack, by number, each one growing down from the end of its part.
+#[cfg(CONFIG_SMP)]
+#[repr(C, align(16))]
+struct IrqStacks([[u8; hermes_config::ISR_STACK_SIZE as usize]; CPUS]);
+
+// SAFETY: for the assembly: each part is only used by one CPU, with interrupts masked.
+#[cfg(CONFIG_SMP)]
+#[unsafe(no_mangle)]
+static mut __smp_irq_stacks: IrqStacks = IrqStacks([[0; hermes_config::ISR_STACK_SIZE as usize]; CPUS]);
+
+/// The stack of the CPU being started, and they're started one at a time.
+#[cfg(CONFIG_SMP)]
+#[unsafe(no_mangle)]
+static mut __ap_stack: usize = 0;
+
+#[cfg(CONFIG_SMP)]
+unsafe extern "C" {
+    static __ap_trampoline: u8;
+    static __ap_trampoline_end: u8;
+}
+
+/// Local APIC registers, for starting a CPU. The driver is above this, and needs nothing else of it.
+#[cfg(CONFIG_SMP)]
+fn lapic_icr(target: usize, command: u32) {
+    const ICR_LOW: usize = 0x300;
+    const ICR_HIGH: usize = 0x310;
+    const DELIVERY_PENDING: u32 = 1 << 12;
+    let base = hermes_dt::labels::lapic::REG_ADDR;
+    // SAFETY: registers of this CPU's local APIC, at the address the devicetree gives.
+    unsafe {
+        ((base + ICR_HIGH) as *mut u32).write_volatile((target as u32) << 24);
+        ((base + ICR_LOW) as *mut u32).write_volatile(command);
+        while ((base + ICR_LOW) as *const u32).read_volatile() & DELIVERY_PENDING != 0 {
+            core::hint::spin_loop();
+        }
+    }
+}
+
+/// How long to give a CPU after each part of being started, in time stamp counts. The manuals ask
+/// for 10 ms and 200 us, and there's no time here yet to go by, so this is more than that on anything
+/// over 1 GHz, and nothing that matters for anything starting up.
+#[cfg(CONFIG_SMP)]
+fn settle(counts: u64) {
+    let start = Cpu::cycle_count();
+    while Cpu::cycle_count() - start < counts {
+        core::hint::spin_loop();
+    }
+}
 
 /// Works out what a page fault was, and sends it to the kernel.
 #[cfg(CONFIG_DEMAND_PAGING)]
@@ -355,16 +502,20 @@ struct Tss {
     iomap_base: u16,
 }
 
-static mut TSS: Tss = Tss {
-    reserved0: 0,
-    rsp0: 0,
-    rsp1_2: [0; 2],
-    reserved1: 0,
-    ist: [0; 7],
-    reserved2: 0,
-    reserved3: 0,
-    iomap_base: size_of::<Tss>() as u16,
-};
+const CPUS: usize = hermes_config::MP_MAX_NUM_CPUS as usize;
+
+static mut TSS: [Tss; CPUS] = [const {
+    Tss {
+        reserved0: 0,
+        rsp0: 0,
+        rsp1_2: [0; 2],
+        reserved1: 0,
+        ist: [0; 7],
+        reserved2: 0,
+        reserved3: 0,
+        iomap_base: size_of::<Tss>() as u16,
+    }
+}; CPUS];
 
 /// Where a double fault runs, as what causes one could be a stack that's gone, on a guard page: there's
 /// no other way out of pushing a frame there, and the CPU would just reset.
@@ -383,15 +534,17 @@ const VECTOR_DOUBLE_FAULT: usize = 8;
 
 /// The boot flow's descriptors, the same again for user mode, and the TSS's, filled in by
 /// `init`. An I/O map base past the TSS's end means user mode gets no I/O ports.
-static mut GDT: [u64; 7] = [
-    0,
-    0x00af_9a00_0000_ffff,
-    0x00cf_9200_0000_ffff,
-    0x00af_fa00_0000_ffff,
-    0x00cf_f200_0000_ffff,
-    0,
-    0,
-];
+static mut GDT: [u64; GDT_ENTRIES] = {
+    let mut gdt = [0; GDT_ENTRIES];
+    gdt[1] = 0x00af_9a00_0000_ffff;
+    gdt[2] = 0x00cf_9200_0000_ffff;
+    gdt[3] = 0x00af_fa00_0000_ffff;
+    gdt[4] = 0x00cf_f200_0000_ffff;
+    gdt
+};
+
+/// All that, and two entries for each CPU's TSS.
+const GDT_ENTRIES: usize = TSS_SELECTOR as usize / 8 + 2 * CPUS;
 
 #[repr(C, packed)]
 struct GdtPointer {
@@ -451,6 +604,37 @@ fn acpi_pm_base() -> u16 {
     (inl(PCI_CONFIG_DATA) & PMBASE_MASK) as u16
 }
 
+/// Loads what's common to all CPUs, and the TSS this one's to have, which then says which CPU it is.
+fn load_gdt_and_tss(cpu: usize) {
+    let pointer = GdtPointer {
+        limit: (size_of::<[u64; GDT_ENTRIES]>() - 1) as u16,
+        base: (&raw mut GDT) as u64,
+    };
+    // SAFETY: the table holds what the CPU's segment registers already refer to.
+    unsafe {
+        asm!("lgdt [{}]", in(reg) &raw const pointer, options(nostack));
+        asm!("ltr {:x}", in(reg) TSS_SELECTOR + 16 * cpu as u16, options(nostack));
+    }
+}
+
+fn load_idt() {
+    let pointer = IdtPointer {
+        limit: (size_of::<Idt>() - 1) as u16,
+        base: (&raw const IDT) as u64,
+    };
+    // SAFETY: the first CPU completed the table before anything used it.
+    unsafe { asm!("lidt [{}]", in(reg) &raw const pointer, options(nostack)) };
+}
+
+/// Which CPU this is before its TSS can say so. Its APIC ID is its number, as on `q35`.
+#[cfg(CONFIG_SMP)]
+fn ap_cpu_number() -> usize {
+    const ID: usize = 0x20;
+    // SAFETY: a register of this CPU's local APIC, at the address the devicetree gives.
+    let id = unsafe { ((hermes_dt::labels::lapic::REG_ADDR + ID) as *const u32).read_volatile() };
+    (id >> 24) as usize
+}
+
 pub struct Cpu;
 
 // SAFETY: the assembly above follows the contract described on each trait method.
@@ -458,29 +642,32 @@ unsafe impl Arch for Cpu {
     type IrqKey = u64;
 
     fn init() {
+        // Now, while the boot map's on: the kernel's own has nothing down there.
+        #[cfg(CONFIG_SMP)]
+        {
+            let start = &raw const __ap_trampoline;
+            let size = &raw const __ap_trampoline_end as usize - start as usize;
+            // SAFETY: identity mapped so far, and nothing's using memory below the image since the firmware.
+            unsafe { core::ptr::copy_nonoverlapping(start, AP_START as *mut u8, size) };
+        }
         #[cfg(CONFIG_MM)]
         // SAFETY: interrupts are masked and nothing's using this yet.
         unsafe {
             let top = (&raw mut DOUBLE_FAULT_STACK) as u64 + size_of::<DoubleFaultStack>() as u64;
-            (&raw mut TSS.ist).cast::<u64>().write_unaligned(top);
+            (&raw mut TSS[0].ist).cast::<u64>().write_unaligned(top);
         }
-        let tss = &raw const TSS as u64;
         let gdt = &raw mut GDT;
         let limit = size_of::<Tss>() as u64 - 1;
-        // SAFETY: interrupts are masked and no other code touches the table.
-        unsafe {
-            (*gdt)[5] = limit & 0xffff | (tss & 0xff_ffff) << 16 | 0x89 << 40 | (tss >> 24 & 0xff) << 56;
-            (*gdt)[6] = tss >> 32;
+        for cpu in 0..CPUS {
+            let tss = (&raw const TSS).cast::<Tss>().wrapping_add(cpu) as u64;
+            let entry = TSS_SELECTOR as usize / 8 + 2 * cpu;
+            // SAFETY: interrupts are masked and no other code touches the table.
+            unsafe {
+                (*gdt)[entry] = limit & 0xffff | (tss & 0xff_ffff) << 16 | 0x89 << 40 | (tss >> 24 & 0xff) << 56;
+                (*gdt)[entry + 1] = tss >> 32;
+            }
         }
-        let pointer = GdtPointer {
-            limit: (size_of::<[u64; 7]>() - 1) as u16,
-            base: gdt as u64,
-        };
-        // SAFETY: the table above holds what the CPU's segment registers already refer to.
-        unsafe {
-            asm!("lgdt [{}]", in(reg) &raw const pointer, options(nostack));
-            asm!("ltr {:x}", in(reg) TSS_SELECTOR, options(nostack));
-        }
+        load_gdt_and_tss(0);
 
         let stubs = &raw const __idt_stubs as u64;
         let idt = &raw mut IDT;
@@ -504,12 +691,42 @@ unsafe impl Arch for Cpu {
             // SAFETY: interrupts are masked and no other code touches the table.
             unsafe { (*idt).0[vector] = [low, high] };
         }
-        let pointer = IdtPointer {
-            limit: (size_of::<Idt>() - 1) as u16,
-            base: idt as u64,
-        };
-        // SAFETY: the table above is complete and static.
-        unsafe { asm!("lidt [{}]", in(reg) &raw const pointer, options(nostack)) };
+        load_idt();
+    }
+
+    /// Which TSS it's got tells them apart, as in the trap path. This is called before that's set up,
+    /// by the first CPU, for the first time. The task register starts at zero, and that's 0 too.
+    #[cfg(CONFIG_SMP)]
+    #[inline(always)]
+    fn cpu_id() -> usize {
+        let selector: u16;
+        // SAFETY: only reads the task register.
+        unsafe { asm!("str {:x}", out(reg) selector, options(nomem, nostack, preserves_flags)) };
+        (selector as usize).saturating_sub(TSS_SELECTOR as usize) / 16
+    }
+
+    /// Writes the way in to low memory, and sends the CPU the two things that make it start there.
+    #[cfg(CONFIG_SMP)]
+    fn start_cpu(cpu: usize, stack_top: *mut u8) -> bool {
+        const ICR_INIT: u32 = 0x4500;
+        const ICR_STARTUP: u32 = 0x4600;
+        const INIT_SETTLE: u64 = 1 << 25;
+        const STARTUP_SETTLE: u64 = 1 << 20;
+        // SAFETY: the first CPU's got nothing more to do with the stack, which is the new one's alone.
+        unsafe { (&raw mut __ap_stack).write_volatile(stack_top as usize & !15) };
+        lapic_icr(cpu, ICR_INIT);
+        settle(INIT_SETTLE);
+        for _ in 0..2 {
+            lapic_icr(cpu, ICR_STARTUP | (AP_START >> 12) as u32);
+            settle(STARTUP_SETTLE);
+        }
+        true
+    }
+
+    #[cfg(CONFIG_SMP)]
+    fn init_secondary() {
+        load_gdt_and_tss(ap_cpu_number());
+        load_idt();
     }
 
     fn irq_lock() -> u64 {
@@ -576,6 +793,8 @@ unsafe impl Arch for Cpu {
         // SAFETY: interrupts are masked, and the CPU only reads this on a trap from user mode.
         unsafe {
             (&raw mut TSS)
+                .cast::<Tss>()
+                .add(Self::cpu_id())
                 .cast::<u8>()
                 .add(4)
                 .cast::<u64>()

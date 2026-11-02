@@ -829,8 +829,8 @@ is off the list, and no way of ending a wait can skip that. `Pipe` is the except
 transfers, so readers and writers look again when woken, with a shared deadline.
 
 **A spinlock on one CPU never spins.** It masks interrupts, so nothing else can run until it's released,
-and finding it held can only mean this CPU holds it, which would be a deadlock. The flag and the loop are
-there anyway, so that SMP needs a CPU number for `holder_tag` and little else. Under `CONFIG_ASSERT` it's
+and finding it held can only mean this CPU holds it, which would be a deadlock. With several it does: see
+§7.25, which only needed a CPU number for `holder_tag` and little else. Under `CONFIG_ASSERT` it's
 a panic to lock one twice, to block while holding one, or to release two out of order, which would unmask
 interrupts early.
 
@@ -2325,6 +2325,114 @@ memory here and there, and a few cache instructions per look at a ring. SD's SDH
 - The software controller's callbacks are from its thread, which is what Zephyr's does, and so it needs threads. It's for testing.
 - Every controller but the PDMA takes the same data unit and burst each way (`equal_sizes`). The PDMA takes different ones because that's how its model's one failure is reached: what real hardware does with them, its manual doesn't say.
 
+### 7.25 Several CPUs
+
+`CONFIG_SMP` has every CPU run threads, at the same time. `CONFIG_MP_MAX_NUM_CPUS` says how many, and the
+machine has to have them. Boards are `qemu_arm64_smp` (PSCI, GICv3), `qemu_riscv64_smp` (harts waiting at
+reset, the CLINT), `qemu_x86_64_smp` (a way in from real mode, local APICs) and `qemu_cortex_a15_smp` (PSCI, GICv2),
+each with `-smp 4` and one host thread per CPU: `-accel tcg,thread=multi`. A GICv2's soft line with SMP is an SGI rather
+than an SPI, as an SPI is one line for all CPUs: so there it can't be masked.
+
+```rust
+WORKER.set_cpu_mask(hermes::smp::cpu_bit(1));   // with CONFIG_SCHED_CPU_MASK
+WORKER.start();
+hermes::thread::set_current_cpu_mask(hermes::smp::ALL_CPUS);
+println!("on CPU {} of {}", hermes::smp::current_cpu(), hermes::smp::online_cpus());
+OTHER.abort();                                  // and it's off whatever CPU it was on
+```
+
+**One lock.** `KernelGuard` was already the only way to reach kernel state, so that's where the spinlock went:
+one lock, for all of it, taken inside itself as it always could be, with a count per CPU of how deep. Zephyr has
+a lock per object, on top of one for the scheduler, and gets more parallelism in the kernel for it. What
+this gets is that everything from semaphores to `zbus` to the filesystem table is correct on several CPUs without
+having been changed, because a `Token` still means what it did. Threads run in parallel; kernel calls take turns. The lock
+only gets to be held across anything long if it already held interrupts off for that long.
+
+**A switch keeps the lock.** A thread that's blocking is in the scheduler's lists, or on a wait list, before it's
+off the CPU. If another CPU could take it then, two CPUs would be on one stack. So the lock stays held all the
+way across `hermes_switch`, and it's the thread coming in that lets go of it, as its guards go. That's
+also why nothing else is needed about being woken just before the switch, or about `Exited` being seen too early.
+What's on the stack is what each thread's guards are, so the count goes with the thread: `hermes_pick_switch` saves
+the one going, and loads the one coming. A new thread comes in holding one with no guard, for `hermes_thread_main` to
+let go of. So a reschedule has to be made with the lock held, which is an assertion.
+
+**Choosing.** A running thread stays in the scheduler's structure, as it does on one CPU. `kcore::smp::decide` is
+the whole policy: the first thread in the scheduler's order that may run here and isn't running elsewhere,
+through `Scheduler::first_where`; and a thread with a CPU only gives way to something that outranks it, as
+`Scheduler::outranks` says, or if it blocked, yielded, or ended. Equals don't preempt, whatever order they're in; slices do
+that. So migration isn't a mechanism: a thread that's lost its CPU is just first on some other CPU's list. An idle thread
+is the last resort of all, even under `SCHED_FIFO`, which has it in line like the rest. This is tested against a naive
+model of each scheduler under random operations, with the promise checked after every one: once everyone has
+looked again, nothing waits behind a worse thread anywhere it may run, unless that thread can't be preempted.
+
+**Telling each other.** All of `choices_changed` comes down to one flag, and one place: as the outermost guard goes,
+`before_unlock` asks `kcore::smp::cpus_to_kick` which CPUs would now choose differently, and interrupts those. Doing this
+at one choke point means no path through the kernel can forget to: waking, priority inheritance, a mask changing,
+a thread ending, or a thread that's just lost its CPU, which is what gets it to the idle one. An IPI's handler does nothing
+at all, as the way out of any interrupt is where a CPU looks again. It's never waited for, so holding the lock while
+sending it can't deadlock. Idle gives up the lock with interrupts still masked and waits, so one that arrives after that ends
+the wait. Without slices or anything else going on, other CPUs have no timer, so nothing but one of these can wake them.
+
+**One timer, on the first CPU.** The timeout queue is global. Only CPU 0 takes the timer interrupt and programs the
+timer, whichever kind it is. Another CPU that needs an alarm sooner than what's set asks CPU 0, by IPI. CPU 0 charges
+each CPU's thread for its slice, from its `SliceClock`, as a single scheduler-wide slice would have them paying for
+each other. Device interrupts stay with CPU 0 too: GICv3 by the reset value of its routing registers, RISC-V by the
+PLIC's single context in the devicetree. On x86 a line goes to whichever CPU connected it, which is CPU 0 for everything
+connected during boot. Any handler can run on any CPU, as `irq::dispatch` takes the lock.
+
+**Per CPU.** `Arch::cpu_id` is a constant 0 unless a port says otherwise, so `kernel.cpus` is an array of one
+with no cost. Its answer is only good with interrupts masked, which is why `in_isr` and `assert_no_spinlock_held`
+now mask them for a moment: a run that hit this panicked with "sleep in an interrupt handler" one time in twenty,
+having moved between the two steps. Arm64 has `MPIDR`, RISC-V `mhartid`. x86 has `str`, as each CPU's TSS has a
+selector of its own, which user mode can't change as it could the base of `gs`. The interrupt stacks are an array too,
+indexed in each port's assembly.
+
+**Secondary CPUs** are started by the main thread, one at a time, before `POST_KERNEL`, so nothing later has to
+think about them coming up. Each has its first thread picked from `hermes_secondary_main`, whose stack is abandoned,
+and there's an idle thread for each, in the slot with that CPU's number, which is what pins it. Each one
+loads the kernel's map, on arm64 and x86: until then it's on the boot map, which keeps nothing from anything.
+
+**Ending a thread on another CPU.** `Thread::abort`, modelled on `k_thread_abort`, does what `kill` does for a user
+thread, and an IPI gets it off the CPU at once. It can only be interrupted where interrupts are on, so never inside
+the kernel or a `SpinLock`. Until its CPU has left, it's still on its stack, so `is_finished` and `end` say no, `start`
+waits, and `abort` doesn't return. A thread finishing by itself can't be seen until it's gone: it takes the
+lock before saying so, and keeps it through the switch. Only on one CPU could those be two steps. Work's `cancel_sync` needed
+no change: it was already waiting on kernel state for a handler to end, wherever that's running.
+
+**Spinlocks.** `SpinLock` spins for real, and `CONFIG_TICKET_SPINLOCKS` has both it and the kernel lock serve CPUs
+in the order they asked. The two kinds of lock itself are in `kcore::spin`, where a test can hammer them with host threads.
+Tickets hand the lock to a particular CPU, so on a host short of CPUs, every hand-off can be waiting for a host thread that
+isn't running: `tests/smp` takes many times as long with them under load, which is what they cost, and why they're not the
+default. Nothing in the kernel takes a `SpinLock`, so there's no order to get wrong there, but something that takes the kernel lock
+(any kernel call) while holding one, against another CPU doing the opposite, deadlocks. The two `IrqCell`s
+in the drivers had only needed masking, so they have a flag of their own now, which goes last in any such order.
+
+**What it costs when it's off.** `CONFIG_MP_MAX_NUM_CPUS` is 1 without SMP, and that's a compile error otherwise. The lock is
+`#[cfg]`ed out, `cpu_id` is 0, and arrays are of one. Text in `threads` on four boards is the same size, to the page, as before
+this; data is eight bytes more.
+
+**Not with SMP.** Kconfig refuses these, and since `kconfiggen` is strict, asking for one on an SMP board is a build error:
+
+| | Why |
+|---|---|
+| `USERSPACE`, so `LOADER` | A domain's map and its active state are global, and changing a map another CPU's on needs an interrupt that's waited for, for TLBs too. RISC-V PMP is per hart and has the same question. |
+| `MM`, `DEMAND_PAGING` | Page tables shared between CPUs: as above. |
+| `PM` | Idle holds the lock while it runs devices' callbacks, and system states mean every CPU. |
+| `ARM64_HARD_FLOAT` | `__fp_state` is one set of registers. |
+| `FPU` on 32-bit Arm | Not tried, so not allowed. |
+| The Cortex-A9 and Zynq | `CPU_ON` isn't there to start the others: no PSCI, and each needs its own way, with no timer for all of them. |
+| `RISCV_S_MODE` | It's `mhartid` that says which hart this is, and the shim has one stack. |
+| `CPU_LOAD`, `TELEMETRY` | They account all of time to one current thread. |
+
+**Testing.** `tests/smp` runs on each board, and repeats under `--runs_per_test`. Most of its cases hang if what they test
+is broken, and none goes by how long anything took but `alarm`, which uses a majority of samples. Being masked and still seeing
+another's counter go up is what proves two threads run at the same instant; a count kept with separate reads and writes is what
+proves the locks. The arch conformance suite and shared interrupts run with all four CPUs. The tests of threads, sync primitives,
+work queues and the other schedulers go by which thread runs before which, which isn't so with several, so they run with
+`CONFIG_MP_MAX_NUM_CPUS=1` on the same kernel: the `*_one_cpu` targets. What QEMU can't show: real cache behaviour and
+shareability (on TCG, memory is just coherent), `CPUECTLR.SMPEN` on a Cortex-A53, which real hardware needs and this doesn't set, and
+timing of an IPI. All four boards run; `kcore::smp` is modelled as well.
+
 ### 7.28 More driver classes
 
 The classes `docs/ZEPHYR_PORT.md` lists as having an emulator or a QEMU device, with a table there of what each has
@@ -2613,7 +2721,7 @@ contract early, and x86_64 has the most complicated boot.
 
 | Feature | What v1 does to keep the door open | What will be needed |
 |---|---|---|
-| SMP | `KernelLock` is the single access point; per-CPU data struct; `cpu_id()` slot | Spinlock in `KernelLock`, IPIs, CPU-aware `peek`, cross-CPU work cancel |
+| SMP | Done: see §7.25 | User mode, paging and power management alongside it |
 | FPU | Soft-float triples keep this off; frames are arch-private | Hard-float board variants, eager or lazy save in `Context` |
 | Scoped kernel objects | `'static` APIs stay valid | Additional scoped constructors |
 

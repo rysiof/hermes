@@ -18,8 +18,34 @@ use hermes_arch_api::ResetKind;
 
 global_asm!(
     r#"
+    .equ HERMES_SMP, {smp}
+
     .section .text.boot, "ax"
     .arm
+    .if HERMES_SMP
+    // Where PSCI starts each other CPU, with what `Cpu::start_cpu` gave it in r0, which is its stack.
+    // It does as the first does for its own registers, and leaves memory alone, and any caches that
+    // are shared with the first, which is using them. PSCI hands over a CPU whose own are clean.
+    .global __secondary_start
+__secondary_start:
+    cpsid if, #0x13
+    mov r8, r0
+    mrc p15, 0, r0, c1, c0, 0
+    ldr r1, =((1 << 0) | (1 << 2) | (1 << 12))
+    bic r0, r0, r1
+    mcr p15, 0, r0, c1, c0, 0
+    isb
+    mov r0, #0
+    mcr p15, 0, r0, c7, c5, 0
+    mcr p15, 0, r0, c7, c5, 6
+    mcr p15, 0, r0, c8, c7, 0
+    dsb
+    isb
+    ldr r0, =__boot_root
+    mov r9, #1
+    b __boot_mmu
+    .endif
+
     .global _start
 _start:
     cpsid if, #0x13
@@ -82,7 +108,9 @@ _start:
     cmp r5, #4096
     blo 7b
     dsb
+    mov r9, #0
 
+__boot_mmu:
     mcr p15, 0, r0, c2, c0, 0   // TTBR0: walks in memory that's not in a cache
     mov r1, #0
     mcr p15, 0, r1, c2, c0, 2   // TTBCR: short descriptors, all from TTBR0
@@ -102,6 +130,11 @@ _start:
     mcr p15, 0, r0, c1, c0, 0
     isb
 
+    .if HERMES_SMP
+    cmp r9, #0
+    movne sp, r8
+    blne hermes_secondary_main
+    .endif
     ldr sp, =__stack_top
     bl hermes_boot
 8:  wfi
@@ -116,6 +149,7 @@ __boot_root:
     "#,
     dcache = const cfg!(CONFIG_DCACHE) as u32,
     icache = const cfg!(CONFIG_ICACHE) as u32,
+    smp = const cfg!(CONFIG_SMP) as u32,
 );
 
 /// How reset and power off work on a machine with PSCI: QEMU's `virt` answers `hvc` itself, as it has
@@ -134,6 +168,19 @@ mod board {
         unsafe {
             asm!(".inst 0xe1400070", inlateout("r0") function => _, lateout("r1") _, lateout("r2") _, lateout("r3") _);
         }
+    }
+
+    /// Gets another CPU going at `entry`, with `context` as what it finds in r0.
+    #[cfg(CONFIG_SMP)]
+    pub fn psci_cpu_on(cpu: usize, entry: usize, context: usize) -> bool {
+        const PSCI_CPU_ON: u32 = 0x8400_0003;
+        let result: i32;
+        // SAFETY: a firmware call, which has that CPU run only what it's been told to.
+        unsafe {
+            asm!(".inst 0xe1400070", inlateout("r0") PSCI_CPU_ON => result, inlateout("r1") cpu => _,
+                 inlateout("r2") entry => _, inlateout("r3") context => _);
+        }
+        result == 0
     }
 
     pub fn reset() {
@@ -245,6 +292,8 @@ pub(crate) fn a9_cycle_count() -> u64 {
 }
 
 pub(crate) use board::cycle_count;
+#[cfg(CONFIG_SMP)]
+pub(crate) use board::psci_cpu_on;
 
 /// Ends the image with a failure, when asking for something else didn't.
 fn request_failed() -> ! {

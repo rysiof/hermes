@@ -43,3 +43,5 @@ hermes_test(
     boards = ALL_QEMU_BOARDS + PORT_BOARDS_WITH_USER_MODE,
     conf = "prj.conf",
 )
+
+exports_files(["main.rs", "prj.conf"])

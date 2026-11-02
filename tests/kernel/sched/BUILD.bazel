@@ -36,3 +36,5 @@ hermes_test(
     boards = ALL_BOARDS + PORT_BOARDS,
     conf = "edf.conf",
 )
+
+exports_files(["fifo.rs", "edf.rs", "cooperative.rs", "fifo.conf", "edf.conf", "cooperative.conf"])

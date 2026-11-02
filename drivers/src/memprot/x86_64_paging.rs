@@ -142,28 +142,39 @@ impl MmuHardware for Paging {
     }
 }
 
+/// Makes the page tables' NX and read-only bits count, for this CPU. The boot map sets none of them, so
+/// nothing changes until the new map goes in.
+fn enable_protection_bits() {
+    // SAFETY: as above.
+    unsafe {
+        asm!(
+            "rdmsr",
+            "or eax, {nx:e}",
+            "wrmsr",
+            "mov {tmp}, cr0",
+            "or {tmp}, {wp}",
+            "mov cr0, {tmp}",
+            nx = in(reg) EFER_NO_EXECUTE,
+            wp = in(reg) CR0_WRITE_PROTECT,
+            tmp = out(reg) _,
+            in("ecx") MSR_EFER,
+            out("eax") _,
+            out("edx") _,
+            options(nostack),
+        )
+    };
+}
+
 impl MemProtect for Paging {
     fn init() {
-        // SAFETY: only makes the page tables' NX and read-only bits count. The boot map sets
-        // none of them, so nothing changes until the new map goes in.
-        unsafe {
-            asm!(
-                "rdmsr",
-                "or eax, {nx:e}",
-                "wrmsr",
-                "mov {tmp}, cr0",
-                "or {tmp}, {wp}",
-                "mov cr0, {tmp}",
-                nx = in(reg) EFER_NO_EXECUTE,
-                wp = in(reg) CR0_WRITE_PROTECT,
-                tmp = out(reg) _,
-                in("ecx") MSR_EFER,
-                out("eax") _,
-                out("edx") _,
-                options(nostack),
-            )
-        };
+        enable_protection_bits();
         mmu::init::<Self>();
+    }
+
+    #[cfg(CONFIG_SMP)]
+    fn init_secondary() {
+        enable_protection_bits();
+        mmu::init_secondary::<Self>();
     }
 
     fn update_domain(domain: u16, regions: &[Region]) -> Result<(), MemError> {

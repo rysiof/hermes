@@ -159,4 +159,21 @@ impl<const N: usize> Scheduler for Edf<N> {
     }
 
     fn on_switch(&mut self, _current: ThreadId) {}
+
+    /// O(n): a heap's only in order at the top, and what's wanted may be anywhere in it.
+    fn first_where(&self, mut eligible: impl FnMut(ThreadId) -> bool) -> Option<ThreadId> {
+        let mut best: Option<ThreadId> = None;
+        for &id in &self.heap[..self.len] {
+            let better = best.is_none_or(|other| self.keys[id.index()] < self.keys[other.index()]);
+            if better && eligible(id) {
+                best = Some(id);
+            }
+        }
+        best
+    }
+
+    fn outranks(thread: ThreadParams, other: ThreadParams) -> bool {
+        let key = |p: ThreadParams| (p.priority, p.deadline.unwrap_or(Instant::MAX));
+        key(thread) < key(other)
+    }
 }

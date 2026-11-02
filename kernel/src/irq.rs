@@ -1,6 +1,7 @@
 //! Interrupt connection and dispatch.
 
 use crate::lock::{KCell, KernelGuard};
+use crate::{Arch, Cpu};
 use core::sync::atomic::{AtomicU32, Ordering};
 #[cfg(not(target_has_atomic = "ptr"))]
 use hermes_arch_api::atomic::*;
@@ -46,7 +47,13 @@ impl Handler {
 }
 
 static TABLE: KCell<IrqTable<Handler, LINES, SLOTS>> = KCell::new(IrqTable::new(hermes_config::IRQ_STORM_LIMIT));
-static NESTING: AtomicU32 = AtomicU32::new(0);
+/// How deep in interrupt handlers each CPU is.
+static NESTING: [AtomicU32; hermes_config::MP_MAX_NUM_CPUS as usize] =
+    [const { AtomicU32::new(0) }; hermes_config::MP_MAX_NUM_CPUS as usize];
+
+fn nesting() -> &'static AtomicU32 {
+    &NESTING[Cpu::cpu_id()]
+}
 
 /// One `irq_connect!`, stored in a linker section and applied during boot.
 pub struct IrqRecord {
@@ -227,7 +234,14 @@ pub(crate) fn run_syscall_test_hook() {
 
 /// True inside an interrupt handler.
 pub fn in_isr() -> bool {
-    NESTING.load(Ordering::Relaxed) > 0
+    // A thread could be moved between finding out which CPU it's on and looking at that CPU's count,
+    // which by then could be anyone's handler.
+    #[cfg(CONFIG_SMP)]
+    let key = Cpu::irq_lock();
+    let nested = nesting().load(Ordering::Relaxed) > 0;
+    #[cfg(CONFIG_SMP)]
+    Cpu::irq_unlock(key);
+    nested
 }
 
 /// Runs every handler of `line`, looking each one up afresh so that none runs after being
@@ -260,7 +274,7 @@ fn dispatch(line: u32) {
 /// Runs on the interrupt stack with interrupts masked.
 #[unsafe(no_mangle)]
 extern "C" fn hermes_irq(cause: usize) {
-    NESTING.fetch_add(1, Ordering::Relaxed);
+    nesting().fetch_add(1, Ordering::Relaxed);
     // On ports whose idle wait takes interrupts straight away, this is the first the system hears
     // of waking up, and the handler may need the devices it's about to touch.
     #[cfg(CONFIG_PM)]
@@ -277,7 +291,7 @@ extern "C" fn hermes_irq(cause: usize) {
         crate::tracing::on_irq_exit(line);
         Intc::complete(line);
     }
-    NESTING.fetch_sub(1, Ordering::Relaxed);
+    nesting().fetch_sub(1, Ordering::Relaxed);
 }
 
 /// Runs on the interrupted stack, as the last step of interrupt handling.

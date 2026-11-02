@@ -7,22 +7,35 @@ use hermes_arch_api::Arch;
 
 /// State shared with a driver's interrupt handler. Drivers can't use the kernel's lock, as they sit
 /// below it, but masking interrupts is all that lock does here too.
-pub struct IrqCell<T>(UnsafeCell<T>);
+pub struct IrqCell<T> {
+    value: UnsafeCell<T>,
+    /// With several CPUs, masking interrupts only keeps out this one.
+    #[cfg(CONFIG_SMP)]
+    lock: hermes_kcore::spin::TestAndSet,
+}
 
-// SAFETY: `with` is the only way in, and keeps interrupts masked throughout. There's one CPU.
+// SAFETY: `with` is the only way in, and keeps interrupts masked throughout, and other CPUs out.
 unsafe impl<T: Send> Sync for IrqCell<T> {}
 
 impl<T> IrqCell<T> {
     pub const fn new(value: T) -> Self {
-        Self(UnsafeCell::new(value))
+        Self {
+            value: UnsafeCell::new(value),
+            #[cfg(CONFIG_SMP)]
+            lock: hermes_kcore::spin::TestAndSet::new(),
+        }
     }
 
     /// Runs `body` with interrupts masked. It must not call back into `with` on the same cell.
     pub fn with<R>(&self, body: impl FnOnce(&mut T) -> R) -> R {
         let key = Cpu::irq_lock();
-        // SAFETY: interrupts are masked, so nothing else on this CPU can be in here, and `body`
-        // doesn't come back in, by this method's contract.
-        let result = body(unsafe { &mut *self.0.get() });
+        #[cfg(CONFIG_SMP)]
+        self.lock.lock();
+        // SAFETY: interrupts are masked, so nothing else on this CPU can be in here, no other CPU
+        // can get past the lock, and `body` doesn't come back in, by this method's contract.
+        let result = body(unsafe { &mut *self.value.get() });
+        #[cfg(CONFIG_SMP)]
+        self.lock.unlock();
         Cpu::irq_unlock(key);
         result
     }

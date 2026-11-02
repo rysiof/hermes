@@ -252,6 +252,41 @@ _RISCV_BOARDS = {
     },
 }
 
+# Several CPUs at once, really at once. They run the same tests as PORT_BOARDS can only where those tests
+# hold for threads running in parallel, so they're a list of their own, and only the tests that name it
+# run on them: see §7.25 of the design.
+_MTTCG = ["-accel", "tcg,thread=multi"]
+_SMP_BOARDS = {
+    "qemu_arm64_smp": dict(
+        _arm64_virt("cortex-a53"),
+        qemu_args = _arm64_virt("cortex-a53")["qemu_args"] + ["-smp", "4"] + _MTTCG,
+        cpus = 4,
+        # QEMU's log of resets also has one for each CPU that PSCI starts, in every boot.
+        cpu_resets_per_boot = 3,
+    ),
+    # All four harts start at the same place, and wait there.
+    "qemu_riscv64_smp": dict(
+        BOARDS["qemu_riscv64"],
+        qemu_args = BOARDS["qemu_riscv64"]["qemu_args"] + ["-smp", "4"] + _MTTCG,
+        cpus = 4,
+    ),
+    # Three of them wait for a message from the first in real mode, as PCs do.
+    "qemu_x86_64_smp": dict(
+        BOARDS["qemu_x86_64"],
+        qemu_args = BOARDS["qemu_x86_64"]["qemu_args"] + ["-smp", "4"] + _MTTCG,
+        cpus = 4,
+        # And two for each CPU that gets an INIT, in every boot.
+        cpu_resets_per_boot = 6,
+    ),
+    "qemu_cortex_a15_smp": dict(
+        _ARM32_AR_BOARDS["qemu_cortex_a15"],
+        qemu_args = _ARM32_AR_BOARDS["qemu_cortex_a15"]["qemu_args"] + ["-smp", "4"] + _MTTCG,
+        cpus = 4,
+        cpu_resets_per_boot = 3,
+    ),
+}
+SMP_BOARDS = sorted(_SMP_BOARDS.keys())
+
 # Cortex-M beyond the M3, for what's specific to that family's machines.
 ARM32_M_BOARDS = sorted(_ARM32_M_BOARDS.keys())
 
@@ -274,6 +309,7 @@ BOARDS.update(_ARM32_M_BOARDS)
 BOARDS.update(_ARM32_AR_BOARDS)
 BOARDS.update(_ARM64_BOARDS)
 BOARDS.update(_RISCV_BOARDS)
+BOARDS.update(_SMP_BOARDS)
 
 # Other boards that can really reset themselves, as tests of that need. mps3-an536 can't, and
 # nothing answers on zcu102 with no firmware.

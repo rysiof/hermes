@@ -43,6 +43,16 @@ fn contract<S: Scheduler>(mut new: impl FnMut() -> S) {
     s.remove(t(1));
     assert_eq!(s.peek(), Some(t(7)));
 
+    // Looking past threads goes in the same order, and finds nothing if nothing will do.
+    let mut s = new();
+    for i in [5, 1, 7] {
+        s.insert(t(i), p(4));
+    }
+    assert_eq!(s.first_where(|_| true), Some(t(5)));
+    assert_eq!(s.first_where(|id| id != t(5)), Some(t(1)));
+    assert_eq!(s.first_where(|id| id == t(7)), Some(t(7)));
+    assert_eq!(s.first_where(|_| false), None);
+
     // Rotating moves a thread behind its equals.
     let mut s = new();
     for i in [0, 1, 2] {
