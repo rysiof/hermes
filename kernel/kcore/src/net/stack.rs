@@ -140,7 +140,10 @@ impl Ipv4Config {
 enum V6State {
     Free,
     /// Waiting to see if anyone objects, until this time, having asked or not.
-    Tentative { until: u64, asked: bool },
+    Tentative {
+        until: u64,
+        asked: bool,
+    },
     Preferred,
     /// Someone already has it, so it's never to be used.
     Duplicate,
@@ -213,10 +216,9 @@ impl Interface {
     /// Whether a multicast address is one this interface should hear.
     fn hears_multicast(&self, address: Ipv6Addr) -> bool {
         address == ALL_NODES
-            || self
-                .v6
-                .iter()
-                .any(|a| a.state != V6State::Free && a.state != V6State::Duplicate && solicited_node(a.address) == address)
+            || self.v6.iter().any(|a| {
+                a.state != V6State::Free && a.state != V6State::Duplicate && solicited_node(a.address) == address
+            })
     }
 
     fn link_local(&self) -> Option<Ipv6Addr> {
@@ -735,13 +737,20 @@ impl<
 
     /// Whether this address has turned out to be someone else's.
     pub fn ipv6_is_duplicate(&self, index: usize, address: Ipv6Addr) -> bool {
-        self.iface(index)
-            .is_some_and(|i| i.v6.iter().any(|a| a.address == address && a.state == V6State::Duplicate))
+        self.iface(index).is_some_and(|i| {
+            i.v6.iter()
+                .any(|a| a.address == address && a.state == V6State::Duplicate)
+        })
     }
 
     /// The router being used, if any.
     pub fn ipv6_router(&self, index: usize) -> Option<Ipv6Addr> {
-        self.iface(index)?.routers.iter().flatten().next().map(|router| router.address)
+        self.iface(index)?
+            .routers
+            .iter()
+            .flatten()
+            .next()
+            .map(|router| router.address)
     }
 
     /// What's known of where an address on this link is.
@@ -800,7 +809,10 @@ impl<
                         consider(Some(until));
                     }
                 }
-                if interface.rs_tries > 0 && interface.rs_tries < RS_TRIES && interface.routers.iter().all(Option::is_none) {
+                if interface.rs_tries > 0
+                    && interface.rs_tries < RS_TRIES
+                    && interface.routers.iter().all(Option::is_none)
+                {
                     consider(Some(interface.rs_next));
                 }
             }
@@ -845,7 +857,11 @@ impl<
         if !F::UDP {
             return Err(SocketError::Unsupported);
         }
-        let index = self.udp.iter().position(|slot| !slot.open).ok_or(SocketError::NoSockets)?;
+        let index = self
+            .udp
+            .iter()
+            .position(|slot| !slot.open)
+            .ok_or(SocketError::NoSockets)?;
         let slot = &mut self.udp[index];
         slot.open = true;
         slot.local_ip = None;
@@ -871,7 +887,12 @@ impl<
         let mut port = local.port();
         if port == 0 {
             port = self.alloc_port(false).ok_or(SocketError::NoSockets)?;
-        } else if self.udp.iter().enumerate().any(|(i, s)| s.open && s.port == port && i != handle.0) {
+        } else if self
+            .udp
+            .iter()
+            .enumerate()
+            .any(|(i, s)| s.open && s.port == port && i != handle.0)
+        {
             return Err(SocketError::AddressInUse);
         }
         let slot = self.udp_slot(handle)?;
@@ -1039,7 +1060,9 @@ impl<
         let index = self
             .tcp
             .iter()
-            .position(|slot| slot.open && slot.parent == Some(handle.0) && !slot.tcb.is_connecting() && !slot.tcb.is_orphan())
+            .position(|slot| {
+                slot.open && slot.parent == Some(handle.0) && !slot.tcb.is_connecting() && !slot.tcb.is_orphan()
+            })
             .ok_or(SocketError::WouldBlock)?;
         self.tcp[index].parent = None;
         Ok(TcpHandle(index))
@@ -1122,11 +1145,17 @@ impl<
     }
 
     pub fn tcp_state(&self, handle: TcpHandle) -> Option<TcpState> {
-        self.tcp.get(handle.0).filter(|slot| slot.open).map(|slot| slot.tcb.state())
+        self.tcp
+            .get(handle.0)
+            .filter(|slot| slot.open)
+            .map(|slot| slot.tcb.state())
     }
 
     pub fn tcp_error(&self, handle: TcpHandle) -> Option<TcpError> {
-        self.tcp.get(handle.0).filter(|slot| slot.open).and_then(|slot| slot.tcb.error())
+        self.tcp
+            .get(handle.0)
+            .filter(|slot| slot.open)
+            .and_then(|slot| slot.tcb.error())
     }
 
     pub fn tcp_local(&self, handle: TcpHandle) -> Option<(Option<IpAddr>, u16)> {
@@ -1137,7 +1166,10 @@ impl<
     }
 
     pub fn tcp_remote(&self, handle: TcpHandle) -> Option<SocketAddr> {
-        self.tcp.get(handle.0).filter(|slot| slot.open).and_then(|slot| slot.remote)
+        self.tcp
+            .get(handle.0)
+            .filter(|slot| slot.open)
+            .and_then(|slot| slot.remote)
     }
 
     /// How many are in use, including those closed by whoever had them and still finishing up.
@@ -1154,10 +1186,9 @@ impl<
             };
         };
         if slot.tcb.state() == TcpState::Listen {
-            let waiting = self
-                .tcp
-                .iter()
-                .any(|child| child.open && child.parent == Some(handle.0) && !child.tcb.is_connecting() && !child.tcb.is_orphan());
+            let waiting = self.tcp.iter().any(|child| {
+                child.open && child.parent == Some(handle.0) && !child.tcb.is_connecting() && !child.tcb.is_orphan()
+            });
             return Readiness {
                 readable: waiting,
                 writable: false,
@@ -1223,7 +1254,13 @@ impl<
 
     /// Does all there is to do. `links` has an entry per interface, by its index. Takes at most `budget`
     /// frames from each device and from loopback.
-    pub fn poll(&mut self, now: u64, links: &mut [Option<&mut dyn Link>], buffers: &mut Buffers<'_>, budget: usize) -> PollReport {
+    pub fn poll(
+        &mut self,
+        now: u64,
+        links: &mut [Option<&mut dyn Link>],
+        buffers: &mut Buffers<'_>,
+        budget: usize,
+    ) -> PollReport {
         let mut ctx = Ctx {
             now,
             links,
@@ -1350,7 +1387,11 @@ impl<
                         iface: index,
                         mac: BROADCAST_MAC,
                     },
-                    src: IpAddr::V4(self.ifaces[index].ipv4.map_or(Ipv4Addr::UNSPECIFIED, |config| config.address)),
+                    src: IpAddr::V4(
+                        self.ifaces[index]
+                            .ipv4
+                            .map_or(Ipv4Addr::UNSPECIFIED, |config| config.address),
+                    ),
                 },
                 Ipv4Addr::BROADCAST,
             ),
@@ -1451,7 +1492,9 @@ impl<
     }
 
     fn is_ours_v4(&self, address: Ipv4Addr) -> bool {
-        self.ifaces.iter().any(|i| i.ipv4.is_some_and(|config| config.address == address))
+        self.ifaces
+            .iter()
+            .any(|i| i.ipv4.is_some_and(|config| config.address == address))
     }
 
     fn is_ours_v6(&self, address: Ipv6Addr) -> bool {
@@ -1536,7 +1579,13 @@ impl<
                     let hop = if on_link {
                         dst
                     } else {
-                        interface.routers.iter().flatten().next().ok_or(TxError::NoRoute)?.address
+                        interface
+                            .routers
+                            .iter()
+                            .flatten()
+                            .next()
+                            .ok_or(TxError::NoRoute)?
+                            .address
                     };
                     let IpAddr::V6(source) = src else {
                         return Err(TxError::NoRoute);
@@ -1551,7 +1600,13 @@ impl<
         }
     }
 
-    fn resolve_v4(&mut self, ctx: &mut Ctx<'_, '_>, iface: usize, source: Ipv4Addr, hop: Ipv4Addr) -> Result<[u8; 6], TxError> {
+    fn resolve_v4(
+        &mut self,
+        ctx: &mut Ctx<'_, '_>,
+        iface: usize,
+        source: Ipv4Addr,
+        hop: Ipv4Addr,
+    ) -> Result<[u8; 6], TxError> {
         match self.arp.lookup((iface as u8, hop), ctx.now) {
             Lookup::Found(mac) => Ok(mac),
             Lookup::Ask => {
@@ -1564,7 +1619,13 @@ impl<
         }
     }
 
-    fn resolve_v6(&mut self, ctx: &mut Ctx<'_, '_>, iface: usize, source: Ipv6Addr, hop: Ipv6Addr) -> Result<[u8; 6], TxError> {
+    fn resolve_v6(
+        &mut self,
+        ctx: &mut Ctx<'_, '_>,
+        iface: usize,
+        source: Ipv6Addr,
+        hop: Ipv6Addr,
+    ) -> Result<[u8; 6], TxError> {
         match self.ndp.lookup((iface as u8, hop), ctx.now) {
             Lookup::Found(mac) => Ok(mac),
             Lookup::Ask => {
@@ -1631,7 +1692,17 @@ impl<
         let mut option = [NDP_OPT_SOURCE_MAC, 1, 0, 0, 0, 0, 0, 0];
         option[2..].copy_from_slice(&mac);
         let options: &[u8] = if src.is_unspecified() { &[] } else { &option };
-        self.send_ndp(ctx, iface, src, dst, ipv6_multicast_mac(dst), NDP_NS, [0; 4], &target.octets(), options);
+        self.send_ndp(
+            ctx,
+            iface,
+            src,
+            dst,
+            ipv6_multicast_mac(dst),
+            NDP_NS,
+            [0; 4],
+            &target.octets(),
+            options,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1651,7 +1722,14 @@ impl<
         let length = ICMP_HEADER + body.len() + options.len();
         let total = ETHERNET_HEADER + IPV6_HEADER + length;
         write_ethernet(&mut frame, dst_mac, self.ifaces[iface].mac, ETHERTYPE_IPV6);
-        write_ipv6(&mut frame[ETHERNET_HEADER..], src, dst, PROTO_ICMPV6, NDP_HOP_LIMIT, length);
+        write_ipv6(
+            &mut frame[ETHERNET_HEADER..],
+            src,
+            dst,
+            PROTO_ICMPV6,
+            NDP_HOP_LIMIT,
+            length,
+        );
         let icmp = &mut frame[ETHERNET_HEADER + IPV6_HEADER..total];
         icmp[ICMP_HEADER..ICMP_HEADER + body.len()].copy_from_slice(body);
         icmp[ICMP_HEADER + body.len()..].copy_from_slice(options);
@@ -1660,7 +1738,14 @@ impl<
     }
 
     /// Sends what's at `ctx.tx[HEADROOM..HEADROOM + length]`, with its checksum already right for the route.
-    fn transmit(&mut self, ctx: &mut Ctx<'_, '_>, route: Route, dst: IpAddr, protocol: u8, length: usize) -> Result<(), TxError> {
+    fn transmit(
+        &mut self,
+        ctx: &mut Ctx<'_, '_>,
+        route: Route,
+        dst: IpAddr,
+        protocol: u8,
+        length: usize,
+    ) -> Result<(), TxError> {
         match (route.src, dst) {
             (IpAddr::V4(src), IpAddr::V4(dst)) => self.transmit_v4(ctx, route.next, src, dst, protocol, length),
             (IpAddr::V6(src), IpAddr::V6(dst)) => self.transmit_v6(ctx, route.next, src, dst, protocol, length),
@@ -1668,7 +1753,14 @@ impl<
         }
     }
 
-    fn deliver(&mut self, ctx: &mut Ctx<'_, '_>, next: Next, ethertype: u16, start: usize, length: usize) -> Result<(), TxError> {
+    fn deliver(
+        &mut self,
+        ctx: &mut Ctx<'_, '_>,
+        next: Next,
+        ethertype: u16,
+        start: usize,
+        length: usize,
+    ) -> Result<(), TxError> {
         match next {
             Next::Loopback => {
                 if self.loopback.push(LOOP_META, &ctx.tx[start..start + length]) {
@@ -1695,7 +1787,15 @@ impl<
         }
     }
 
-    fn transmit_v4(&mut self, ctx: &mut Ctx<'_, '_>, next: Next, src: Ipv4Addr, dst: Ipv4Addr, protocol: u8, length: usize) -> Result<(), TxError> {
+    fn transmit_v4(
+        &mut self,
+        ctx: &mut Ctx<'_, '_>,
+        next: Next,
+        src: Ipv4Addr,
+        dst: Ipv4Addr,
+        protocol: u8,
+        length: usize,
+    ) -> Result<(), TxError> {
         self.ip_id = self.ip_id.wrapping_add(1);
         let id = self.ip_id;
         let header = |payload_len, more_fragments, fragment_offset, dont_fragment| Ipv4Write {
@@ -1735,7 +1835,15 @@ impl<
         Ok(())
     }
 
-    fn transmit_v6(&mut self, ctx: &mut Ctx<'_, '_>, next: Next, src: Ipv6Addr, dst: Ipv6Addr, protocol: u8, length: usize) -> Result<(), TxError> {
+    fn transmit_v6(
+        &mut self,
+        ctx: &mut Ctx<'_, '_>,
+        next: Next,
+        src: Ipv6Addr,
+        dst: Ipv6Addr,
+        protocol: u8,
+        length: usize,
+    ) -> Result<(), TxError> {
         if IPV6_HEADER + length <= ETHERNET_MTU {
             let start = HEADROOM - IPV6_HEADER;
             write_ipv6(&mut ctx.tx[start..], src, dst, protocol, TTL, length);
@@ -1752,14 +1860,27 @@ impl<
             let size = chunk.min(length - offset);
             let more = offset + size < length;
             let start = HEADROOM + offset - IPV6_HEADER - IPV6_FRAGMENT_HEADER;
-            write_ipv6(&mut ctx.tx[start..], src, dst, IPV6_FRAGMENT, TTL, IPV6_FRAGMENT_HEADER + size);
+            write_ipv6(
+                &mut ctx.tx[start..],
+                src,
+                dst,
+                IPV6_FRAGMENT,
+                TTL,
+                IPV6_FRAGMENT_HEADER + size,
+            );
             let header = start + IPV6_HEADER;
             ctx.tx[header] = protocol;
             ctx.tx[header + 1] = 0;
             let bits = offset as u16 | u16::from(more);
             ctx.tx[header + 2..header + 4].copy_from_slice(&bits.to_be_bytes());
             ctx.tx[header + 4..header + 8].copy_from_slice(&id.to_be_bytes());
-            match self.deliver(ctx, next, ETHERTYPE_IPV6, start, IPV6_HEADER + IPV6_FRAGMENT_HEADER + size) {
+            match self.deliver(
+                ctx,
+                next,
+                ETHERTYPE_IPV6,
+                start,
+                IPV6_HEADER + IPV6_FRAGMENT_HEADER + size,
+            ) {
                 Ok(()) => {}
                 Err(TxError::Busy) if offset == 0 => return Err(TxError::Busy),
                 Err(_) => return Err(TxError::Lost),
@@ -1792,7 +1913,13 @@ impl<
                 let start = HEADROOM + UDP_HEADER;
                 let port = self.udp[index].port;
                 self.udp[index].tx.peek_data(&mut ctx.tx[start..start + length]);
-                write_udp(&mut ctx.tx[HEADROOM..HEADROOM + total], route.src, dst.ip(), port, dst.port());
+                write_udp(
+                    &mut ctx.tx[HEADROOM..HEADROOM + total],
+                    route.src,
+                    dst.ip(),
+                    port,
+                    dst.port(),
+                );
                 match self.transmit(ctx, route, dst.ip(), PROTO_UDP, total) {
                     Ok(()) | Err(TxError::Lost) => self.udp[index].tx.drop_front(),
                     Err(_) => return,
@@ -1959,7 +2086,16 @@ impl<
         }
         if arp.operation == ARP_REQUEST && arp.target_ip == config.address {
             let mine = self.ifaces[iface].mac;
-            self.send_arp(ctx, iface, ARP_REPLY, mine, config.address, arp.sender_mac, arp.sender_mac, arp.sender_ip);
+            self.send_arp(
+                ctx,
+                iface,
+                ARP_REPLY,
+                mine,
+                config.address,
+                arp.sender_mac,
+                arp.sender_mac,
+                arp.sender_ip,
+            );
         }
     }
 
@@ -2023,7 +2159,17 @@ impl<
             self.add_fragment(ctx, iface, key, fragment);
             return;
         }
-        self.input_transport(ctx, iface, src, dst, ip.protocol, ip.payload, Some(ip.packet), broadcast, 0);
+        self.input_transport(
+            ctx,
+            iface,
+            src,
+            dst,
+            ip.protocol,
+            ip.payload,
+            Some(ip.packet),
+            broadcast,
+            0,
+        );
     }
 
     fn add_fragment(&mut self, ctx: &mut Ctx<'_, '_>, iface: Option<usize>, key: FragmentKey, fragment: Fragment<'_>) {
@@ -2034,7 +2180,17 @@ impl<
                 self.stats.reassembled = self.stats.reassembled.wrapping_add(1);
                 let whole = core::mem::take(&mut ctx.reassembly);
                 self.fragments.take(slot, length, whole);
-                self.input_transport(ctx, iface, key.src, key.dst, key.protocol, &whole[..length], None, false, 0);
+                self.input_transport(
+                    ctx,
+                    iface,
+                    key.src,
+                    key.dst,
+                    key.protocol,
+                    &whole[..length],
+                    None,
+                    false,
+                    0,
+                );
                 ctx.reassembly = whole;
             }
         }
@@ -2092,7 +2248,17 @@ impl<
             return;
         }
         let whole = data.get(..IPV6_HEADER + ip.payload.len());
-        self.input_transport(ctx, iface, src, dst, upper.protocol, upper.payload, whole, multicast, ip.hop_limit);
+        self.input_transport(
+            ctx,
+            iface,
+            src,
+            dst,
+            upper.protocol,
+            upper.payload,
+            whole,
+            multicast,
+            ip.hop_limit,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2223,13 +2389,21 @@ impl<
         }
         // Whoever's sending these doesn't have to be real, and so what they can hold on to is limited
         // to the backlog, and for only as long as a half-open connection lasts.
-        let waiting = self.tcp.iter().filter(|slot| slot.open && slot.parent == Some(listener)).count();
+        let waiting = self
+            .tcp
+            .iter()
+            .filter(|slot| slot.open && slot.parent == Some(listener))
+            .count();
         let Some(index) = self.free_tcp().filter(|_| waiting < self.tcp[listener].backlog) else {
             self.stats.tcp_refused_syn = self.stats.tcp_refused_syn.wrapping_add(1);
             return;
         };
         let iss = self.initial_sequence(dst, segment.dst_port, src, segment.src_port);
-        let default_mss = if src.is_ipv4() { tcp::DEFAULT_MSS_V4 } else { tcp::DEFAULT_MSS_V6 };
+        let default_mss = if src.is_ipv4() {
+            tcp::DEFAULT_MSS_V4
+        } else {
+            tcp::DEFAULT_MSS_V6
+        };
         let slot = &mut self.tcp[index];
         slot.open = true;
         slot.parent = Some(listener);
@@ -2238,7 +2412,8 @@ impl<
         slot.port = segment.dst_port;
         slot.remote = Some(from);
         slot.tcb.reset();
-        slot.tcb.accept_syn(&segment, iss, Self::our_mss(src), default_mss, ctx.now);
+        slot.tcb
+            .accept_syn(&segment, iss, Self::our_mss(src), default_mss, ctx.now);
     }
 
     fn send_reset(&mut self, ctx: &mut Ctx<'_, '_>, src: IpAddr, dst: IpAddr, segment: &Tcp<'_>, reset: Reset) {
@@ -2247,7 +2422,11 @@ impl<
             dst_port: segment.src_port,
             seq: reset.seq,
             ack: reset.ack.unwrap_or(0),
-            flags: if reset.ack.is_some() { TCP_RST | TCP_ACK } else { TCP_RST },
+            flags: if reset.ack.is_some() {
+                TCP_RST | TCP_ACK
+            } else {
+                TCP_RST
+            },
             window: 0,
             mss: None,
         };
@@ -2345,7 +2524,13 @@ impl<
         let out = &mut ctx.tx[HEADROOM..HEADROOM + total];
         let protocol = match (route.src, src) {
             (IpAddr::V6(from), IpAddr::V6(to)) => {
-                write_icmp(out, ICMPV6_UNREACHABLE, ICMPV6_PORT_UNREACHABLE, [0; 4], Some((from, to)));
+                write_icmp(
+                    out,
+                    ICMPV6_UNREACHABLE,
+                    ICMPV6_PORT_UNREACHABLE,
+                    [0; 4],
+                    Some((from, to)),
+                );
                 PROTO_ICMPV6
             }
             _ => {
@@ -2512,7 +2697,9 @@ impl<
 
     fn note_router(&mut self, index: usize, src: Ipv6Addr, lifetime: u16, now: u64) {
         let routers = &mut self.ifaces[index].routers;
-        let found = routers.iter().position(|r| r.is_some_and(|router| router.address == src));
+        let found = routers
+            .iter()
+            .position(|r| r.is_some_and(|router| router.address == src));
         if lifetime == 0 {
             if let Some(slot) = found {
                 routers[slot] = None;

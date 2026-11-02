@@ -16,9 +16,15 @@ pub const MAX_TRIES: u8 = 3;
 enum State {
     Free,
     /// Asked this many times, and last at this time.
-    Asking { tries: u8, last: u64 },
+    Asking {
+        tries: u8,
+        last: u64,
+    },
     /// Believed until this time.
-    Known { mac: [u8; 6], until: u64 },
+    Known {
+        mac: [u8; 6],
+        until: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]

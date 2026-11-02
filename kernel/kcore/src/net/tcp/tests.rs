@@ -315,15 +315,20 @@ fn out_of_order_data_is_kept_and_acked_at_once_for_what_is_missing() {
 #[test]
 fn the_next_byte_is_taken_however_many_gaps_there_are_ahead_of_it() {
     let mut t = connected();
-    // More separate pieces ahead than it keeps track of.
+    // More separate pieces ahead than it keeps track of, and none touching what's to come next, as
+    // one that did would merge with it and need no room of its own.
     for piece in 0..2 * MAX_OUT_OF_ORDER as u32 {
-        assert_eq!(t.on_segment(&seg(5011 + 20 * piece, 101, TCP_ACK, 4096, &[7; 10]), 2), None);
+        assert_eq!(
+            t.on_segment(&seg(5021 + 20 * piece, 101, TCP_ACK, 4096, &[7; 10]), 2),
+            None
+        );
     }
+    assert_eq!(t.rx.ahead_count, MAX_OUT_OF_ORDER);
     assert!(!t.readable());
     assert_eq!(t.on_segment(&seg(5001, 101, TCP_ACK, 4096, &[1; 10]), 3), None);
     let mut out = [0; 32];
-    assert_eq!(t.recv(&mut out), Ok(20), "it and the piece just after it");
-    assert_eq!(out[..20], [[1; 10], [7; 10]].concat());
+    assert_eq!(t.recv(&mut out), Ok(10));
+    assert_eq!(out[..10], [1; 10]);
 }
 
 #[test]
@@ -458,7 +463,10 @@ fn a_timeout_sends_again_from_the_oldest_and_backs_off() {
     assert_eq!(t.cwnd, u32::from(MSS), "back to one segment at a time");
     assert_eq!(send_next(&mut t, 10 + rto), None);
     // An ACK for what's been sent, before it went again, is still fine.
-    assert_eq!(t.on_segment(&seg(5001, second.seq + 1000, TCP_ACK, 4096, &[]), 10 + rto + 1), None);
+    assert_eq!(
+        t.on_segment(&seg(5001, second.seq + 1000, TCP_ACK, 4096, &[]), 10 + rto + 1),
+        None
+    );
     assert_eq!(t.unacknowledged(), 0);
 }
 
@@ -523,7 +531,10 @@ fn a_sample_from_a_segment_sent_twice_isnt_used() {
     let rto = t.rto;
     let again = send_next(&mut t, 10 + rto).unwrap();
     assert_eq!(again.seq, sent.seq);
-    assert_eq!(t.on_segment(&seg(5001, sent.seq + 10, TCP_ACK, 4096, &[]), 10 + rto + 1), None);
+    assert_eq!(
+        t.on_segment(&seg(5001, sent.seq + 10, TCP_ACK, 4096, &[]), 10 + rto + 1),
+        None
+    );
     assert_eq!(t.srtt, srtt);
 }
 
@@ -695,7 +706,10 @@ fn a_fin_that_acks_ours_goes_straight_to_time_wait() {
     let mut t = connected();
     t.shutdown();
     let fin = send_next(&mut t, 2).unwrap();
-    assert_eq!(t.on_segment(&seg(5001, fin.seq + 1, TCP_ACK | TCP_FIN, 4096, &[]), 3), None);
+    assert_eq!(
+        t.on_segment(&seg(5001, fin.seq + 1, TCP_ACK | TCP_FIN, 4096, &[]), 3),
+        None
+    );
     assert_eq!(t.state(), State::TimeWait);
 }
 
@@ -708,14 +722,20 @@ fn a_fin_is_sent_again_when_it_goes_missing() {
     let again = send_next(&mut t, 2 + rto).unwrap();
     assert_eq!(again.seq, fin.seq);
     assert_ne!(again.flags & TCP_FIN, 0);
-    assert_eq!(t.on_segment(&seg(5001, fin.seq + 1, TCP_ACK, 4096, &[]), 2 + rto + 1), None);
+    assert_eq!(
+        t.on_segment(&seg(5001, fin.seq + 1, TCP_ACK, 4096, &[]), 2 + rto + 1),
+        None
+    );
     assert_eq!(t.state(), State::FinWait2);
 }
 
 #[test]
 fn a_fin_ahead_of_missing_data_waits_for_it() {
     let mut t = connected();
-    assert_eq!(t.on_segment(&seg(5006, 101, TCP_ACK | TCP_FIN, 4096, b"world"), 2), None);
+    assert_eq!(
+        t.on_segment(&seg(5006, 101, TCP_ACK | TCP_FIN, 4096, b"world"), 2),
+        None
+    );
     assert_eq!(t.state(), State::Established);
     assert_eq!(t.on_segment(&seg(5001, 101, TCP_ACK, 4096, b"hello"), 3), None);
     assert_eq!(t.state(), State::CloseWait);
@@ -730,9 +750,15 @@ fn a_fin_again_in_time_wait_is_acknowledged_and_starts_the_wait_again() {
     let mut t = connected();
     t.shutdown();
     let fin = send_next(&mut t, 2).unwrap();
-    assert_eq!(t.on_segment(&seg(5001, fin.seq + 1, TCP_ACK | TCP_FIN, 4096, &[]), 3), None);
+    assert_eq!(
+        t.on_segment(&seg(5001, fin.seq + 1, TCP_ACK | TCP_FIN, 4096, &[]), 3),
+        None
+    );
     send_next(&mut t, 3).unwrap();
-    assert_eq!(t.on_segment(&seg(5001, fin.seq + 1, TCP_ACK | TCP_FIN, 4096, &[]), 1000), None);
+    assert_eq!(
+        t.on_segment(&seg(5001, fin.seq + 1, TCP_ACK | TCP_FIN, 4096, &[]), 1000),
+        None
+    );
     assert_eq!(send_next(&mut t, 1000).unwrap().ack, 5002);
     t.tick(1000 + TIME_WAIT_MS - 1);
     assert_eq!(t.state(), State::TimeWait);
@@ -832,7 +858,11 @@ fn the_receive_buffer_agrees_with_a_reference_whatever_order_things_come_in() {
                 while in_order < 256 && reference[in_order] {
                     in_order += 1;
                 }
-                assert!(ring.len <= in_order, "{} in the ring, but {in_order} have come", ring.len);
+                assert!(
+                    ring.len <= in_order,
+                    "{} in the ring, but {in_order} have come",
+                    ring.len
+                );
                 at_end = ring.len;
             }
         }
@@ -1006,14 +1036,35 @@ fn run_connection<const TX: usize, const RX: usize>(chaos: Chaos) {
         assert!(
             limit < 4_000_000,
             "stuck: {:?} {:?} at {}, seed {}, errors {:?} {:?}, a una {} nxt {} max {} tx {} rcv {}, b una {} nxt {} max {} tx {} rcv {} rxlen {} fin {:?} wnd {} ",
-            a.state(), b.state(), net.now, chaos.seed, a.error(), b.error(),
-            a.snd_una, a.snd_nxt, a.snd_max, a.tx.len, a.rcv_nxt,
-            b.snd_una, b.snd_nxt, b.snd_max, b.tx.len, b.rcv_nxt, b.rx.len, b.fin_seq, a.snd_wnd,
+            a.state(),
+            b.state(),
+            net.now,
+            chaos.seed,
+            a.error(),
+            b.error(),
+            a.snd_una,
+            a.snd_nxt,
+            a.snd_max,
+            a.tx.len,
+            a.rcv_nxt,
+            b.snd_una,
+            b.snd_nxt,
+            b.snd_max,
+            b.tx.len,
+            b.rcv_nxt,
+            b.rx.len,
+            b.fin_seq,
+            a.snd_wnd,
         );
         net.now += 1;
         for packet in net.due() {
             if packet.to_b {
-                if b.state() == State::Closed && packet.flags & TCP_SYN != 0 && packet.flags & TCP_ACK == 0 && b_stream.written == 0 && !b_stream.finished {
+                if b.state() == State::Closed
+                    && packet.flags & TCP_SYN != 0
+                    && packet.flags & TCP_ACK == 0
+                    && b_stream.written == 0
+                    && !b_stream.finished
+                {
                     let segment = Tcp {
                         src_port: 1,
                         dst_port: 2,
@@ -1024,7 +1075,13 @@ fn run_connection<const TX: usize, const RX: usize>(chaos: Chaos) {
                         mss: packet.mss,
                         payload: &[],
                     };
-                    b.accept_syn(&segment, chaos.iss.wrapping_add(0x4000_0000), MSS, DEFAULT_MSS_V4, net.now);
+                    b.accept_syn(
+                        &segment,
+                        chaos.iss.wrapping_add(0x4000_0000),
+                        MSS,
+                        DEFAULT_MSS_V4,
+                        net.now,
+                    );
                 } else {
                     deliver(&mut *b, &packet, net.now);
                 }
@@ -1062,10 +1119,28 @@ fn run_connection<const TX: usize, const RX: usize>(chaos: Chaos) {
     }
     assert_eq!(a.error(), None, "seed {}", chaos.seed);
     assert_eq!(b.error(), None, "seed {}", chaos.seed);
-    assert_eq!(a_stream.read.len(), a_stream.to_send.len(), "a to b, seed {}", chaos.seed);
-    assert!(a_stream.read == a_stream.to_send, "a to b corrupted, seed {}", chaos.seed);
-    assert_eq!(b_stream.read.len(), b_stream.to_send.len(), "b to a, seed {}", chaos.seed);
-    assert!(b_stream.read == b_stream.to_send, "b to a corrupted, seed {}", chaos.seed);
+    assert_eq!(
+        a_stream.read.len(),
+        a_stream.to_send.len(),
+        "a to b, seed {}",
+        chaos.seed
+    );
+    assert!(
+        a_stream.read == a_stream.to_send,
+        "a to b corrupted, seed {}",
+        chaos.seed
+    );
+    assert_eq!(
+        b_stream.read.len(),
+        b_stream.to_send.len(),
+        "b to a, seed {}",
+        chaos.seed
+    );
+    assert!(
+        b_stream.read == b_stream.to_send,
+        "b to a corrupted, seed {}",
+        chaos.seed
+    );
 }
 
 #[test]
@@ -1198,7 +1273,16 @@ fn segments_outside_the_window_do_nothing_to_a_live_connection() {
             for packet in net.due() {
                 if packet.to_b {
                     if b.state() == State::Closed && packet.flags == TCP_SYN {
-                        let segment = Tcp { src_port: 1, dst_port: 2, seq: packet.seq, ack: 0, flags: TCP_SYN, window: packet.window, mss: packet.mss, payload: &[] };
+                        let segment = Tcp {
+                            src_port: 1,
+                            dst_port: 2,
+                            seq: packet.seq,
+                            ack: 0,
+                            flags: TCP_SYN,
+                            window: packet.window,
+                            mss: packet.mss,
+                            payload: &[],
+                        };
                         b.accept_syn(&segment, 0x8000_0000, MSS, DEFAULT_MSS_V4, net.now);
                     } else {
                         deliver(&mut *b, &packet, net.now);
@@ -1245,7 +1329,9 @@ fn segments_outside_the_window_do_nothing_to_a_live_connection() {
             }
             pump(&mut *a, &mut net, true);
             pump(&mut *b, &mut net, false);
-            if matches!(a.state(), State::Closed | State::TimeWait) && matches!(b.state(), State::Closed | State::TimeWait) {
+            if matches!(a.state(), State::Closed | State::TimeWait)
+                && matches!(b.state(), State::Closed | State::TimeWait)
+            {
                 break;
             }
         }
@@ -1290,7 +1376,11 @@ fn no_sequence_of_segments_breaks_anything() {
                 ack,
                 flags,
                 window: rng.next() as u16,
-                mss: if rng.below(2) == 0 { Some(rng.next() as u16) } else { None },
+                mss: if rng.below(2) == 0 {
+                    Some(rng.next() as u16)
+                } else {
+                    None
+                },
                 payload: &payload,
             };
             let _ = t.on_segment(&segment, now);
@@ -1310,7 +1400,11 @@ fn no_sequence_of_segments_breaks_anything() {
                 guard += 1;
                 assert!(guard < 1000, "it never stops sending: {out:?}");
                 let mut data = vec![0; out.data_len];
-                assert!(out.data_offset + out.data_len <= t.tx.len, "{out:?} with {} buffered", t.tx.len);
+                assert!(
+                    out.data_offset + out.data_len <= t.tx.len,
+                    "{out:?} with {} buffered",
+                    t.tx.len
+                );
                 t.write_data(&out, &mut data);
                 t.segment_sent(&out, now);
             }

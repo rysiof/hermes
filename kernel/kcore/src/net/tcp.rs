@@ -510,8 +510,7 @@ impl<const TX: usize, const RX: usize> Tcb<TX, RX> {
 
     /// Whether a write wouldn't have to wait.
     pub fn writable(&self) -> bool {
-        self.error.is_some()
-            || (matches!(self.state, State::Established | State::CloseWait) && self.tx.len < TX)
+        self.error.is_some() || (matches!(self.state, State::Established | State::CloseWait) && self.tx.len < TX)
     }
 
     /// Whether it's got as far as being connected, at any time, including if it's since been closed.
@@ -922,7 +921,8 @@ impl<const TX: usize, const RX: usize> Tcb<TX, RX> {
                     self.ack_now = true;
                 } else {
                     self.unacked_bytes += moved as u32;
-                    if self.unacked_bytes >= 2 * u32::from(self.our_mss) || self.rx.window() < usize::from(self.our_mss) {
+                    if self.unacked_bytes >= 2 * u32::from(self.our_mss) || self.rx.window() < usize::from(self.our_mss)
+                    {
                         self.ack_now = true;
                     } else if self.ack_deadline.is_none() {
                         self.ack_deadline = Some(now + DELAYED_ACK_MS);

@@ -343,18 +343,49 @@ mod tests {
         let mut r = new_reassembler();
         let data = pattern(64);
         assert_eq!(r.add(key(1), piece(&data, 0, 8), 0), Outcome::Kept);
-        assert_eq!(r.add(key(1), Fragment { offset: 0, more: true, data: &[0xee; 16] }, 0), Outcome::Dropped);
+        assert_eq!(
+            r.add(
+                key(1),
+                Fragment {
+                    offset: 0,
+                    more: true,
+                    data: &[0xee; 16]
+                },
+                0
+            ),
+            Outcome::Dropped
+        );
     }
 
     #[test]
     fn bad_sizes_lose_the_datagram() {
         let data = pattern(800);
         let refused = [
-            Fragment { offset: 0, more: true, data: &data[..7] },
-            Fragment { offset: 3, more: true, data: &data[..8] },
-            Fragment { offset: 0, more: true, data: &data[..0] },
-            Fragment { offset: 4096, more: false, data: &data[..1] },
-            Fragment { offset: 4088, more: false, data: &data[..9] },
+            Fragment {
+                offset: 0,
+                more: true,
+                data: &data[..7],
+            },
+            Fragment {
+                offset: 3,
+                more: true,
+                data: &data[..8],
+            },
+            Fragment {
+                offset: 0,
+                more: true,
+                data: &data[..0],
+            },
+            Fragment {
+                offset: 4096,
+                more: false,
+                data: &data[..1],
+            },
+            Fragment {
+                offset: 4088,
+                more: false,
+                data: &data[..9],
+            },
         ];
         for fragment in refused {
             let mut r = new_reassembler();
@@ -377,16 +408,60 @@ mod tests {
         let mut r = new_reassembler();
         let data = pattern(800);
         assert_eq!(r.add(key(1), piece(&data, 400, 400), 0), Outcome::Kept);
-        assert_eq!(r.add(key(1), Fragment { offset: 0, more: false, data: &data[..16] }, 0), Outcome::Dropped);
-        assert_eq!(r.add(key(2), Fragment { offset: 0, more: false, data: &data[..16] }, 0), Outcome::Complete { slot: 0, length: 16 });
+        assert_eq!(
+            r.add(
+                key(1),
+                Fragment {
+                    offset: 0,
+                    more: false,
+                    data: &data[..16]
+                },
+                0
+            ),
+            Outcome::Dropped
+        );
+        assert_eq!(
+            r.add(
+                key(2),
+                Fragment {
+                    offset: 0,
+                    more: false,
+                    data: &data[..16]
+                },
+                0
+            ),
+            Outcome::Complete { slot: 0, length: 16 }
+        );
     }
 
     #[test]
     fn data_past_the_end_loses_the_datagram() {
         let mut r = new_reassembler();
         let data = pattern(800);
-        assert_eq!(r.add(key(1), Fragment { offset: 16, more: false, data: &data[..8] }, 0), Outcome::Kept);
-        assert_eq!(r.add(key(1), Fragment { offset: 24, more: true, data: &data[..8] }, 0), Outcome::Dropped);
+        assert_eq!(
+            r.add(
+                key(1),
+                Fragment {
+                    offset: 16,
+                    more: false,
+                    data: &data[..8]
+                },
+                0
+            ),
+            Outcome::Kept
+        );
+        assert_eq!(
+            r.add(
+                key(1),
+                Fragment {
+                    offset: 24,
+                    more: true,
+                    data: &data[..8]
+                },
+                0
+            ),
+            Outcome::Dropped
+        );
     }
 
     #[test]
@@ -396,7 +471,15 @@ mod tests {
         let mut outcome = Outcome::Kept;
         let mut sent = 0;
         while outcome == Outcome::Kept {
-            outcome = r.add(key(1), Fragment { offset: sent * 16, more: true, data: &data }, 0);
+            outcome = r.add(
+                key(1),
+                Fragment {
+                    offset: sent * 16,
+                    more: true,
+                    data: &data,
+                },
+                0,
+            );
             sent += 1;
         }
         assert_eq!(outcome, Outcome::Dropped);
@@ -456,7 +539,15 @@ mod tests {
                 let length = 1 + rng.below(1600) as usize;
                 let more = rng.below(2) == 0;
                 let data: Vec<u8> = (0..length).map(|i| ((offset + i) as u8) ^ (id as u8)).collect();
-                let outcome = r.add(key(id), Fragment { offset, more, data: &data }, step);
+                let outcome = r.add(
+                    key(id),
+                    Fragment {
+                        offset,
+                        more,
+                        data: &data,
+                    },
+                    step,
+                );
                 if let Outcome::Complete { slot, length } = outcome {
                     let mut out = vec![0; length];
                     r.take(slot, length, &mut out);

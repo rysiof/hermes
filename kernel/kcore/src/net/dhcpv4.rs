@@ -169,7 +169,14 @@ impl Client {
         self.state != State::Init
     }
 
-    fn write(&self, out: &mut [u8], kind: u8, ciaddr: Ipv4Addr, requested: Option<Ipv4Addr>, server: Option<Ipv4Addr>) -> usize {
+    fn write(
+        &self,
+        out: &mut [u8],
+        kind: u8,
+        ciaddr: Ipv4Addr,
+        requested: Option<Ipv4Addr>,
+        server: Option<Ipv4Addr>,
+    ) -> usize {
         out[..MESSAGE].fill(0);
         out[0] = OP_REQUEST;
         out[1] = 1;
@@ -196,11 +203,13 @@ impl Client {
         if let Some(address) = server {
             option(OPT_SERVER, &address.octets());
         }
-        option(OPT_PARAMETERS, &[OPT_SUBNET, OPT_ROUTER, OPT_DNS, OPT_LEASE, OPT_T1, OPT_T2]);
+        option(
+            OPT_PARAMETERS,
+            &[OPT_SUBNET, OPT_ROUTER, OPT_DNS, OPT_LEASE, OPT_T1, OPT_T2],
+        );
         out[at] = OPT_END;
         MESSAGE
     }
-
 
     /// Says what to send, if it's time to send anything. `out` must take [`MESSAGE`] bytes. `change`
     /// gets anything else that came of time passing.
@@ -245,7 +254,13 @@ impl Client {
                 self.next = now + self.backoff;
                 self.backoff = (self.backoff * 2).min(LAST_RETRY_MS);
                 Outgoing {
-                    length: self.write(out, REQUEST, Ipv4Addr::UNSPECIFIED, Some(self.offered), Some(self.server)),
+                    length: self.write(
+                        out,
+                        REQUEST,
+                        Ipv4Addr::UNSPECIFIED,
+                        Some(self.offered),
+                        Some(self.server),
+                    ),
                     unicast: None,
                 }
             }
@@ -267,7 +282,11 @@ impl Client {
 
     fn renew_message(&mut self, now: u64, out: &mut [u8]) -> Outgoing {
         // Half of what's left until the next thing that would change anything.
-        let until = if self.state == State::Renewing { self.t2_at } else { self.expires };
+        let until = if self.state == State::Renewing {
+            self.t2_at
+        } else {
+            self.expires
+        };
         self.next = now + (until.saturating_sub(now) / 2).max(MIN_RENEW_RETRY_MS);
         if self.state == State::Renewing {
             self.next = self.next.min(until.max(now + 1));
@@ -468,7 +487,10 @@ mod tests {
     fn bound(now: u64) -> (Client, Lease) {
         let mut client = Client::new(MAC, 1, now);
         let (discover, _) = poll(&mut client, now).unwrap();
-        assert_eq!(client.input(&reply(&discover, OFFER, ADDRESS, 1000, &[]), now), Change::Nothing);
+        assert_eq!(
+            client.input(&reply(&discover, OFFER, ADDRESS, 1000, &[]), now),
+            Change::Nothing
+        );
         let (request, _) = poll(&mut client, now).unwrap();
         let Change::Bound(lease) = client.input(&reply(&request, ACK, ADDRESS, 1000, &[]), now) else {
             panic!()
@@ -485,7 +507,10 @@ mod tests {
         assert_eq!(discover[10], 0x80, "broadcast replies, please");
         assert_eq!(discover[28..34], MAC);
         assert_eq!(client.state(), State::Selecting);
-        assert_eq!(client.input(&reply(&discover, OFFER, ADDRESS, 1000, &[]), 10), Change::Nothing);
+        assert_eq!(
+            client.input(&reply(&discover, OFFER, ADDRESS, 1000, &[]), 10),
+            Change::Nothing
+        );
         assert_eq!(client.state(), State::Requesting);
         let (request, unicast) = poll(&mut client, 10).unwrap();
         assert_eq!(unicast, None);
@@ -545,7 +570,10 @@ mod tests {
         let (discover, _) = poll(&mut client, 0).unwrap();
         client.input(&reply(&discover, OFFER, ADDRESS, 1000, &[]), 0);
         let (request, _) = poll(&mut client, 0).unwrap();
-        assert_eq!(client.input(&reply(&request, NAK, Ipv4Addr::UNSPECIFIED, 0, &[]), 1), Change::Nothing);
+        assert_eq!(
+            client.input(&reply(&request, NAK, Ipv4Addr::UNSPECIFIED, 0, &[]), 1),
+            Change::Nothing
+        );
         assert_eq!(client.state(), State::Init);
         assert!(poll(&mut client, 1).is_none());
         assert_eq!(message_type(&poll(&mut client, 1 + AFTER_NAK_MS).unwrap().0), DISCOVER);
@@ -640,7 +668,10 @@ mod tests {
         let (discover, _) = poll(&mut client, 0).unwrap();
         client.input(&reply(&discover, OFFER, ADDRESS, 1000, &[]), 0);
         let (request, _) = poll(&mut client, 0).unwrap();
-        let extra = [(OPT_T1, 100u32.to_be_bytes().to_vec()), (OPT_T2, 200u32.to_be_bytes().to_vec())];
+        let extra = [
+            (OPT_T1, 100u32.to_be_bytes().to_vec()),
+            (OPT_T2, 200u32.to_be_bytes().to_vec()),
+        ];
         client.input(&reply(&request, ACK, ADDRESS, 1000, &extra), 0);
         assert!(poll(&mut client, 99_999).is_none());
         assert_eq!(poll(&mut client, 100_000).unwrap().1, Some(SERVER));
@@ -650,7 +681,10 @@ mod tests {
     fn being_told_no_while_renewing_loses_the_address() {
         let (mut client, _) = bound(0);
         let (renew, _) = poll(&mut client, 500_000).unwrap();
-        assert_eq!(client.input(&reply(&renew, NAK, ADDRESS, 0, &[]), 500_001), Change::Lost);
+        assert_eq!(
+            client.input(&reply(&renew, NAK, ADDRESS, 0, &[]), 500_001),
+            Change::Lost
+        );
         assert_eq!(client.lease(), None);
     }
 

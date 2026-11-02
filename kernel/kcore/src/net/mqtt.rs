@@ -36,11 +36,26 @@ pub enum Qos {
 /// A packet from a broker.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Packet<'a> {
-    ConnAck { session_present: bool, code: u8 },
-    Publish { topic: &'a [u8], payload: &'a [u8], packet_id: Option<u16>, retain: bool },
-    PubAck { packet_id: u16 },
-    SubAck { packet_id: u16, codes: &'a [u8] },
-    UnsubAck { packet_id: u16 },
+    ConnAck {
+        session_present: bool,
+        code: u8,
+    },
+    Publish {
+        topic: &'a [u8],
+        payload: &'a [u8],
+        packet_id: Option<u16>,
+        retain: bool,
+    },
+    PubAck {
+        packet_id: u16,
+    },
+    SubAck {
+        packet_id: u16,
+        codes: &'a [u8],
+    },
+    UnsubAck {
+        packet_id: u16,
+    },
     PingResp,
 }
 
@@ -52,7 +67,10 @@ struct Writer<'a> {
 impl Writer<'_> {
     fn bytes(&mut self, data: &[u8]) -> Result<(), MqttError> {
         let end = self.at.checked_add(data.len()).ok_or(MqttError::TooLong)?;
-        self.out.get_mut(self.at..end).ok_or(MqttError::TooLong)?.copy_from_slice(data);
+        self.out
+            .get_mut(self.at..end)
+            .ok_or(MqttError::TooLong)?
+            .copy_from_slice(data);
         self.at = end;
         Ok(())
     }
@@ -93,13 +111,22 @@ pub fn encode_connect(out: &mut [u8], client_id: &[u8], keep_alive: u16) -> Resu
 }
 
 /// Writes a PUBLISH. At least once, it takes an ID.
-pub fn encode_publish(out: &mut [u8], topic: &[u8], payload: &[u8], qos: Qos, packet_id: u16) -> Result<usize, MqttError> {
+pub fn encode_publish(
+    out: &mut [u8],
+    topic: &[u8],
+    payload: &[u8],
+    qos: Qos,
+    packet_id: u16,
+) -> Result<usize, MqttError> {
     if topic.is_empty() || topic.iter().any(|byte| matches!(byte, b'+' | b'#' | 0)) {
         return Err(MqttError::Malformed);
     }
     let id_length = if qos == Qos::AtMostOnce { 0 } else { 2 };
     let mut writer = Writer { out, at: 0 };
-    writer.header((PUBLISH << 4) | ((qos as u8) << 1), 2 + topic.len() + id_length + payload.len())?;
+    writer.header(
+        (PUBLISH << 4) | ((qos as u8) << 1),
+        2 + topic.len() + id_length + payload.len(),
+    )?;
     writer.string(topic)?;
     if qos != Qos::AtMostOnce {
         writer.bytes(&packet_id.to_be_bytes())?;
@@ -206,7 +233,9 @@ pub fn decode(data: &[u8]) -> Result<Option<(Packet<'_>, usize)>, MqttError> {
                 retain: flags & 1 != 0,
             }
         }
-        PUBACK if flags == 0 => Packet::PubAck { packet_id: id_of(body)? },
+        PUBACK if flags == 0 => Packet::PubAck {
+            packet_id: id_of(body)?,
+        },
         SUBACK if flags == 0 => {
             if body.len() < 3 {
                 return Err(MqttError::Malformed);
@@ -216,7 +245,9 @@ pub fn decode(data: &[u8]) -> Result<Option<(Packet<'_>, usize)>, MqttError> {
                 codes: &body[2..],
             }
         }
-        UNSUBACK if flags == 0 => Packet::UnsubAck { packet_id: id_of(body)? },
+        UNSUBACK if flags == 0 => Packet::UnsubAck {
+            packet_id: id_of(body)?,
+        },
         PINGRESP if flags == 0 && body.is_empty() => Packet::PingResp,
         _ => return Err(MqttError::Malformed),
     };
@@ -249,7 +280,10 @@ mod tests {
     fn topics_with_wildcards_cant_be_published_to() {
         let mut out = [0; 64];
         for topic in [&b"a/+"[..], b"#", b"", b"a\0b"] {
-            assert_eq!(encode_publish(&mut out, topic, b"", Qos::AtMostOnce, 0), Err(MqttError::Malformed));
+            assert_eq!(
+                encode_publish(&mut out, topic, b"", Qos::AtMostOnce, 0),
+                Err(MqttError::Malformed)
+            );
         }
     }
 
@@ -270,7 +304,10 @@ mod tests {
         assert_eq!(out[1..3], [0x83, 0x7d], "{:x?}", &out[..4]);
         let (packet, consumed) = decode(&out[..length]).unwrap().unwrap();
         assert_eq!(consumed, length);
-        let Packet::Publish { topic, payload: got, .. } = packet else {
+        let Packet::Publish {
+            topic, payload: got, ..
+        } = packet
+        else {
             panic!();
         };
         assert_eq!(topic, b"t");
@@ -280,7 +317,10 @@ mod tests {
     #[test]
     fn a_buffer_too_small_says_so() {
         let mut out = [0; 8];
-        assert_eq!(encode_publish(&mut out, b"topic", b"payload", Qos::AtMostOnce, 0), Err(MqttError::TooLong));
+        assert_eq!(
+            encode_publish(&mut out, b"topic", b"payload", Qos::AtMostOnce, 0),
+            Err(MqttError::TooLong)
+        );
         assert_eq!(encode_connect(&mut out, b"", 0), Err(MqttError::TooLong));
     }
 
@@ -288,15 +328,44 @@ mod tests {
     fn packets_are_read_as_they_are() {
         assert_eq!(
             decode(b"\x20\x02\x01\x05").unwrap().unwrap(),
-            (Packet::ConnAck { session_present: true, code: 5 }, 4)
+            (
+                Packet::ConnAck {
+                    session_present: true,
+                    code: 5
+                },
+                4
+            )
         );
-        assert_eq!(decode(b"\x40\x02\x01\x02").unwrap().unwrap(), (Packet::PubAck { packet_id: 258 }, 4));
-        assert_eq!(decode(b"\x90\x03\x00\x09\x80").unwrap().unwrap(), (Packet::SubAck { packet_id: 9, codes: &[0x80] }, 5));
-        assert_eq!(decode(b"\xb0\x02\x00\x09").unwrap().unwrap(), (Packet::UnsubAck { packet_id: 9 }, 4));
+        assert_eq!(
+            decode(b"\x40\x02\x01\x02").unwrap().unwrap(),
+            (Packet::PubAck { packet_id: 258 }, 4)
+        );
+        assert_eq!(
+            decode(b"\x90\x03\x00\x09\x80").unwrap().unwrap(),
+            (
+                Packet::SubAck {
+                    packet_id: 9,
+                    codes: &[0x80]
+                },
+                5
+            )
+        );
+        assert_eq!(
+            decode(b"\xb0\x02\x00\x09").unwrap().unwrap(),
+            (Packet::UnsubAck { packet_id: 9 }, 4)
+        );
         assert_eq!(decode(b"\xd0\x00").unwrap().unwrap(), (Packet::PingResp, 2));
         assert_eq!(
             decode(b"\x33\x08\x00\x01t\x00\x07abc").unwrap().unwrap(),
-            (Packet::Publish { topic: b"t", payload: b"abc", packet_id: Some(7), retain: true }, 10)
+            (
+                Packet::Publish {
+                    topic: b"t",
+                    payload: b"abc",
+                    packet_id: Some(7),
+                    retain: true
+                },
+                10
+            )
         );
     }
 
@@ -312,20 +381,20 @@ mod tests {
     #[test]
     fn nonsense_is_refused() {
         for bad in [
-            &b"\x20\x03\x00\x00\x00"[..],     // A CONNACK too long.
-            b"\x20\x02\x02\x00",               // With a flag that's not there.
-            b"\x21\x02\x00\x00",               // With its reserved bits set.
-            b"\x36\x03\x00\x00\x00",           // QoS 3.
-            b"\x38\x03\x00\x01t",              // DUP at QoS 0.
-            b"\x30\x03\x00\x09t",              // A topic past the end.
-            b"\x32\x05\x00\x01t\x00\x00",      // An ID of zero.
-            b"\x32\x04\x00\x01t\x00",          // Half an ID.
-            b"\x40\x03\x00\x01\x02",           // A PUBACK too long.
-            b"\x90\x02\x00\x01",               // A SUBACK with no codes.
-            b"\xd0\x01\x00",                   // A PINGRESP with something in it.
-            b"\x10\x00",                       // What only clients send.
-            b"\xf0\x00",                       // What nobody does.
-            b"\x30\x80\x80\x80\x80\x01",       // A length of five bytes.
+            &b"\x20\x03\x00\x00\x00"[..], // A CONNACK too long.
+            b"\x20\x02\x02\x00",          // With a flag that's not there.
+            b"\x21\x02\x00\x00",          // With its reserved bits set.
+            b"\x36\x03\x00\x00\x00",      // QoS 3.
+            b"\x38\x03\x00\x01t",         // DUP at QoS 0.
+            b"\x30\x03\x00\x09t",         // A topic past the end.
+            b"\x32\x05\x00\x01t\x00\x00", // An ID of zero.
+            b"\x32\x04\x00\x01t\x00",     // Half an ID.
+            b"\x40\x03\x00\x01\x02",      // A PUBACK too long.
+            b"\x90\x02\x00\x01",          // A SUBACK with no codes.
+            b"\xd0\x01\x00",              // A PINGRESP with something in it.
+            b"\x10\x00",                  // What only clients send.
+            b"\xf0\x00",                  // What nobody does.
+            b"\x30\x80\x80\x80\x80\x01",  // A length of five bytes.
         ] {
             assert_eq!(decode(bad), Err(MqttError::Malformed), "{bad:x?}");
         }

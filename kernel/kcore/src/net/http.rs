@@ -35,7 +35,9 @@ impl<'a> Headers<'a> {
 
     /// The first with this name, which has no case.
     pub fn get(&self, name: &str) -> Option<&'a str> {
-        self.iter().find(|header| header.name.eq_ignore_ascii_case(name)).map(|header| header.value)
+        self.iter()
+            .find(|header| header.name.eq_ignore_ascii_case(name))
+            .map(|header| header.value)
     }
 
     /// Says how long a body is by `Content-Length`, if it does. Saying so twice differently, or something
@@ -132,7 +134,9 @@ impl<'a> RequestHead<'a> {
             return Ok(None);
         };
         let mut parts = first.split(' ');
-        let (Some(method), Some(target), Some(version), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+        let (Some(method), Some(target), Some(version), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
             return Err(HttpError::Malformed);
         };
         if method.is_empty() || !method.bytes().all(|byte| byte.is_ascii_uppercase()) {
@@ -348,12 +352,18 @@ mod tests {
         let check = |text: &str| Headers(text).content_length();
         assert_eq!(check("Content-Length: 7"), Ok(Some(7)));
         assert_eq!(check("Content-Length: 7\r\nContent-Length: 7"), Ok(Some(7)));
-        assert_eq!(check("Content-Length: 7\r\nContent-Length: 8"), Err(HttpError::Malformed));
+        assert_eq!(
+            check("Content-Length: 7\r\nContent-Length: 8"),
+            Err(HttpError::Malformed)
+        );
         assert_eq!(check("Content-Length: -1"), Err(HttpError::Malformed));
         assert_eq!(check("Content-Length: +1"), Err(HttpError::Malformed));
         assert_eq!(check("Content-Length: 1 2"), Err(HttpError::Malformed));
         assert_eq!(check("Content-Length: "), Err(HttpError::Malformed));
-        assert_eq!(check("Content-Length: 99999999999999999999999"), Err(HttpError::Malformed));
+        assert_eq!(
+            check("Content-Length: 99999999999999999999999"),
+            Err(HttpError::Malformed)
+        );
     }
 
     #[test]

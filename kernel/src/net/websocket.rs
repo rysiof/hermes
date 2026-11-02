@@ -8,7 +8,8 @@ use crate::time::Timeout;
 use core::net::SocketAddr;
 use hermes_kcore::net::http::ResponseHead;
 use hermes_kcore::net::websocket::{
-    OPCODE_BINARY, OPCODE_CLOSE, OPCODE_PING, OPCODE_PONG, OPCODE_TEXT, WsError, check_handshake, decode_frame, encode_frame, encode_handshake, encode_key,
+    OPCODE_BINARY, OPCODE_CLOSE, OPCODE_PING, OPCODE_PONG, OPCODE_TEXT, WsError, check_handshake, decode_frame,
+    encode_frame, encode_handshake, encode_key,
 };
 
 /// Why something didn't work.
@@ -90,7 +91,9 @@ impl<const N: usize> WebSocket<N> {
             if client.used == N {
                 return Err(WebSocketError::Protocol(WsError::TooLong));
             }
-            let count = client.stream.read(&mut client.rx[client.used..], deadline.remaining())?;
+            let count = client
+                .stream
+                .read(&mut client.rx[client.used..], deadline.remaining())?;
             if count == 0 {
                 return Err(WebSocketError::Refused);
             }

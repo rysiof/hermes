@@ -136,7 +136,12 @@ impl<'a> Message<'a> {
             }
             rest = rest.get(length..).ok_or(CoapError::Malformed)?;
         }
-        let options_length = start.len() - if payload.is_empty() { rest.len() } else { payload.len() + 1 };
+        let options_length = start.len()
+            - if payload.is_empty() {
+                rest.len()
+            } else {
+                payload.len() + 1
+            };
         Ok(Self {
             kind,
             code,
@@ -250,7 +255,12 @@ mod tests {
         let mut builder = Builder::new(&mut out, Kind::Confirmable, GET, 0x1234, &[0xaa, 0xbb]).unwrap();
         builder.path("/a/bc").unwrap();
         let length = builder.finish(b"hi").unwrap();
-        assert_eq!(out[..length], [0x42, 1, 0x12, 0x34, 0xaa, 0xbb, 0xb1, b'a', 0x02, b'b', b'c', 0xff, b'h', b'i']);
+        assert_eq!(
+            out[..length],
+            [
+                0x42, 1, 0x12, 0x34, 0xaa, 0xbb, 0xb1, b'a', 0x02, b'b', b'c', 0xff, b'h', b'i'
+            ]
+        );
     }
 
     #[test]
@@ -288,7 +298,10 @@ mod tests {
     #[test]
     fn a_buffer_too_small_says_so() {
         let mut small = [0; 8];
-        assert_eq!(Builder::new(&mut small[..3], Kind::Confirmable, GET, 1, &[]).err(), Some(CoapError::TooLong));
+        assert_eq!(
+            Builder::new(&mut small[..3], Kind::Confirmable, GET, 1, &[]).err(),
+            Some(CoapError::TooLong)
+        );
         let mut builder = Builder::new(&mut small, Kind::Confirmable, GET, 1, &[]).unwrap();
         assert_eq!(builder.option(1, b"longer than this"), Err(CoapError::TooLong));
         let builder = Builder::new(&mut small, Kind::Confirmable, GET, 1, &[]).unwrap();
@@ -299,18 +312,18 @@ mod tests {
     fn nonsense_is_refused() {
         for bad in [
             &[][..],
-            &[0x40, 0, 0],                // Short.
-            &[0x00, 1, 0, 0],             // Version 0.
-            &[0x49, 1, 0, 0],             // A token of 9.
-            &[0x42, 1, 0, 0, 1],          // A token past the end.
-            &[0x40, 1, 0, 0, 0xf0],       // A delta nibble of 15 that isn't a marker.
-            &[0x40, 1, 0, 0, 0x0f],       // A length nibble of 15.
-            &[0x40, 1, 0, 0, 0xd0],       // An extended delta missing.
-            &[0x40, 1, 0, 0, 0xe0, 1],    // Half of one.
-            &[0x40, 1, 0, 0, 0x02, 1],    // A value past the end.
-            &[0x40, 1, 0, 0, 0xff],       // A marker with no payload.
-            &[0x41, 0, 0, 0, 1],          // An empty message with a token.
-            &[0x40, 0, 0, 0, 0x01, 1],    // Or with an option.
+            &[0x40, 0, 0],             // Short.
+            &[0x00, 1, 0, 0],          // Version 0.
+            &[0x49, 1, 0, 0],          // A token of 9.
+            &[0x42, 1, 0, 0, 1],       // A token past the end.
+            &[0x40, 1, 0, 0, 0xf0],    // A delta nibble of 15 that isn't a marker.
+            &[0x40, 1, 0, 0, 0x0f],    // A length nibble of 15.
+            &[0x40, 1, 0, 0, 0xd0],    // An extended delta missing.
+            &[0x40, 1, 0, 0, 0xe0, 1], // Half of one.
+            &[0x40, 1, 0, 0, 0x02, 1], // A value past the end.
+            &[0x40, 1, 0, 0, 0xff],    // A marker with no payload.
+            &[0x41, 0, 0, 0, 1],       // An empty message with a token.
+            &[0x40, 0, 0, 0, 0x01, 1], // Or with an option.
         ] {
             assert_eq!(Message::parse(bad).err(), Some(CoapError::Malformed), "{bad:x?}");
         }

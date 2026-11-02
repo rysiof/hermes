@@ -6,11 +6,11 @@ use super::socket::{SocketError, TcpStream};
 use crate::net::Deadline;
 use crate::time::{self, Timeout};
 use core::net::SocketAddr;
-use hermes_kcore::net::mqtt::{
-    DISCONNECT_PACKET, MqttError, PINGREQ_PACKET, Packet, decode, encode_connect, encode_puback, encode_publish, encode_subscribe,
-    encode_unsubscribe,
-};
 pub use hermes_kcore::net::mqtt::Qos;
+use hermes_kcore::net::mqtt::{
+    DISCONNECT_PACKET, MqttError, PINGREQ_PACKET, Packet, decode, encode_connect, encode_puback, encode_publish,
+    encode_subscribe, encode_unsubscribe,
+};
 
 /// Why something didn't work.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -65,7 +65,12 @@ pub struct Client<const N: usize> {
 
 impl<const N: usize> Client<N> {
     /// Connects, and has the broker agree. Keep-alive is in seconds, with 0 for none.
-    pub fn connect(server: SocketAddr, client_id: &[u8], keep_alive: u16, timeout: Timeout) -> Result<Self, ClientError> {
+    pub fn connect(
+        server: SocketAddr,
+        client_id: &[u8],
+        keep_alive: u16,
+        timeout: Timeout,
+    ) -> Result<Self, ClientError> {
         let deadline = Deadline::new(timeout);
         let stream = TcpStream::connect(server, deadline.remaining())?;
         let now = time::uptime_millis();
@@ -132,7 +137,11 @@ impl<const N: usize> Client<N> {
         loop {
             match self.next_packet(deadline)? {
                 Some(Parsed::SubAck(got, granted)) if got == id => {
-                    return if granted { Ok(()) } else { Err(ClientError::NotSubscribed) };
+                    return if granted {
+                        Ok(())
+                    } else {
+                        Err(ClientError::NotSubscribed)
+                    };
                 }
                 _ => {}
             }
@@ -236,7 +245,12 @@ impl<const N: usize> Client<N> {
                 };
                 let parsed = match packet {
                     Packet::ConnAck { code, .. } => Parsed::ConnAck(code),
-                    Packet::Publish { topic, payload, packet_id, .. } => {
+                    Packet::Publish {
+                        topic,
+                        payload,
+                        packet_id,
+                        ..
+                    } => {
                         let range = (offset(topic), offset(payload));
                         if let Some(id) = packet_id {
                             let mut ack = [0; 4];
@@ -246,7 +260,9 @@ impl<const N: usize> Client<N> {
                         Parsed::Publish(range)
                     }
                     Packet::PubAck { packet_id } => Parsed::PubAck(packet_id),
-                    Packet::SubAck { packet_id, codes } => Parsed::SubAck(packet_id, codes.iter().all(|code| *code != 0x80)),
+                    Packet::SubAck { packet_id, codes } => {
+                        Parsed::SubAck(packet_id, codes.iter().all(|code| *code != 0x80))
+                    }
                     Packet::UnsubAck { packet_id } => Parsed::UnsubAck(packet_id),
                     Packet::PingResp => {
                         self.ping_out = false;

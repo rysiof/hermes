@@ -34,7 +34,9 @@ pub fn query(server: SocketAddr, timeout: Timeout) -> Result<Time, QueryError> {
     encode_request(&mut request, origin);
     let mut answer = [0; 256];
     loop {
-        socket.send(&request, deadline.remaining()).map_err(QueryError::Socket)?;
+        socket
+            .send(&request, deadline.remaining())
+            .map_err(QueryError::Socket)?;
         // A second should do on any network this is going to work on.
         match socket.recv_from(&mut answer, Timeout::from_millis(1000)) {
             Ok((count, _)) => match parse_response(&answer[..count], origin) {

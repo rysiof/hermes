@@ -213,7 +213,11 @@ mod tests {
         for _ in 0..50_000 {
             if rng.below(2) == 0 {
                 let data: Vec<u8> = (0..rng.below(200)).map(|_| rng.next() as u8).collect();
-                let address = if rng.below(2) == 0 { v4(rng.next() as u16) } else { v6(rng.next() as u16) };
+                let address = if rng.below(2) == 0 {
+                    v4(rng.next() as u16)
+                } else {
+                    v6(rng.next() as u16)
+                };
                 let fits = used + HEADER + data.len() <= 512;
                 assert_eq!(queue.push(address, &data), fits);
                 if fits {

@@ -107,20 +107,46 @@ mod tests {
     fn packets_read_back() {
         let mut out = [0; MAX_PACKET];
         let length = encode_data(&mut out, 7, b"hello").unwrap();
-        assert_eq!(parse(&out[..length]), Some(Packet::Data { block: 7, data: b"hello" }));
+        assert_eq!(
+            parse(&out[..length]),
+            Some(Packet::Data {
+                block: 7,
+                data: b"hello"
+            })
+        );
         assert_eq!(parse(&encode_ack(9)), Some(Packet::Ack { block: 9 }));
         assert_eq!(
             parse(b"\x00\x05\x00\x01no such file\x00"),
-            Some(Packet::Error { code: 1, message: b"no such file" })
+            Some(Packet::Error {
+                code: 1,
+                message: b"no such file"
+            })
         );
-        assert_eq!(parse(b"\x00\x05\x00\x01"), Some(Packet::Error { code: 1, message: b"" }));
+        assert_eq!(
+            parse(b"\x00\x05\x00\x01"),
+            Some(Packet::Error { code: 1, message: b"" })
+        );
         // With no end to the message, what's there will have to do.
-        assert_eq!(parse(b"\x00\x05\x00\x01abc"), Some(Packet::Error { code: 1, message: b"abc" }));
+        assert_eq!(
+            parse(b"\x00\x05\x00\x01abc"),
+            Some(Packet::Error {
+                code: 1,
+                message: b"abc"
+            })
+        );
     }
 
     #[test]
     fn nonsense_is_refused() {
-        for bad in [&b""[..], b"\x00", b"\x00\x03\x00", b"\x00\x04\x00", b"\x00\x04\x00\x01\x00", b"\x00\x01a\0octet\0", b"\xff\xff\0\0"] {
+        for bad in [
+            &b""[..],
+            b"\x00",
+            b"\x00\x03\x00",
+            b"\x00\x04\x00",
+            b"\x00\x04\x00\x01\x00",
+            b"\x00\x01a\0octet\0",
+            b"\xff\xff\0\0",
+        ] {
             assert_eq!(parse(bad), None, "{bad:x?}");
         }
         let long = [0; MAX_PACKET + 1];

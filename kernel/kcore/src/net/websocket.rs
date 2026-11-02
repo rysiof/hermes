@@ -89,8 +89,16 @@ fn base64(data: &[u8], out: &mut [u8]) {
         let number = u32::from(bytes[0]) << 16 | u32::from(bytes[1]) << 8 | u32::from(bytes[2]);
         output[0] = ALPHABET[(number >> 18) as usize & 63];
         output[1] = ALPHABET[(number >> 12) as usize & 63];
-        output[2] = if input.len() > 1 { ALPHABET[(number >> 6) as usize & 63] } else { b'=' };
-        output[3] = if input.len() > 2 { ALPHABET[number as usize & 63] } else { b'=' };
+        output[2] = if input.len() > 1 {
+            ALPHABET[(number >> 6) as usize & 63]
+        } else {
+            b'='
+        };
+        output[3] = if input.len() > 2 {
+            ALPHABET[number as usize & 63]
+        } else {
+            b'='
+        };
     }
 }
 
@@ -142,8 +150,14 @@ fn has_token(value: &str, token: &str) -> bool {
 /// Whether a server's response to the handshake is the one this key needs.
 pub fn check_handshake(head: &super::http::ResponseHead<'_>, key: &[u8; KEY_TEXT]) -> bool {
     head.status == 101
-        && head.headers.get("upgrade").is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
-        && head.headers.get("connection").is_some_and(|value| has_token(value, "upgrade"))
+        && head
+            .headers
+            .get("upgrade")
+            .is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
+        && head
+            .headers
+            .get("connection")
+            .is_some_and(|value| has_token(value, "upgrade"))
         && head
             .headers
             .get("sec-websocket-accept")
@@ -164,11 +178,15 @@ pub fn encode_frame(out: &mut [u8], opcode: u8, mask: [u8; 4], payload: &[u8]) -
         out[1] = 0x80 | payload.len() as u8;
     } else if let Ok(short) = u16::try_from(payload.len()) {
         out[1] = 0x80 | 126;
-        out.get_mut(2..4).ok_or(WsError::TooLong)?.copy_from_slice(&short.to_be_bytes());
+        out.get_mut(2..4)
+            .ok_or(WsError::TooLong)?
+            .copy_from_slice(&short.to_be_bytes());
         at = 4;
     } else {
         out[1] = 0x80 | 127;
-        out.get_mut(2..10).ok_or(WsError::TooLong)?.copy_from_slice(&(payload.len() as u64).to_be_bytes());
+        out.get_mut(2..10)
+            .ok_or(WsError::TooLong)?
+            .copy_from_slice(&(payload.len() as u64).to_be_bytes());
         at = 10;
     }
     out.get_mut(at..at + 4).ok_or(WsError::TooLong)?.copy_from_slice(&mask);
@@ -262,7 +280,10 @@ mod tests {
         assert_eq!(hex(&sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
         let two_blocks = b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
         assert_eq!(hex(&sha1(two_blocks)), "84983e441c3bd26ebaae4aa1f95129e5e54670f1");
-        assert_eq!(hex(&sha1(&vec![b'a'; 1000])), "291e9a6c66994949b57ba5e650361e98fc36b1ba");
+        assert_eq!(
+            hex(&sha1(&vec![b'a'; 1000])),
+            "291e9a6c66994949b57ba5e650361e98fc36b1ba"
+        );
     }
 
     #[test]
@@ -279,17 +300,26 @@ mod tests {
         let check = |text: &[u8]| check_handshake(&ResponseHead::parse(text).unwrap().unwrap(), &key);
         assert!(check(b"HTTP/1.1 101 Switching\r\nUpgrade: WebSocket\r\nConnection: keep-alive, upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"));
         assert!(!check(b"HTTP/1.1 200 OK\r\nUpgrade: websocket\r\nConnection: upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"));
-        assert!(!check(b"HTTP/1.1 101 x\r\nConnection: upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"));
-        assert!(!check(b"HTTP/1.1 101 x\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"));
+        assert!(!check(
+            b"HTTP/1.1 101 x\r\nConnection: upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"
+        ));
+        assert!(!check(
+            b"HTTP/1.1 101 x\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"
+        ));
         assert!(!check(b"HTTP/1.1 101 x\r\nUpgrade: websocket\r\nConnection: upgrade\r\nSec-WebSocket-Accept: wrongwrongwrongwrongwrong1=\r\n\r\n"));
-        assert!(!check(b"HTTP/1.1 101 x\r\nUpgrade: websocket\r\nConnection: upgrade\r\n\r\n"));
+        assert!(!check(
+            b"HTTP/1.1 101 x\r\nUpgrade: websocket\r\nConnection: upgrade\r\n\r\n"
+        ));
     }
 
     #[test]
     fn a_request_cant_be_made_to_say_more_than_it_should() {
         let key = [b'k'; KEY_TEXT];
         let mut out = [0; 256];
-        assert_eq!(encode_handshake(&mut out, "h\r\nX: y", "/", &key), Err(WsError::Malformed));
+        assert_eq!(
+            encode_handshake(&mut out, "h\r\nX: y", "/", &key),
+            Err(WsError::Malformed)
+        );
         assert_eq!(encode_handshake(&mut out, "h", "/a b", &key), Err(WsError::Malformed));
         assert_eq!(encode_handshake(&mut out, "h", "a", &key), Err(WsError::Malformed));
         assert_eq!(encode_handshake(&mut [0; 16], "h", "/", &key), Err(WsError::TooLong));
@@ -306,7 +336,11 @@ mod tests {
         };
         assert_ne!(frame[1] & 0x80, 0, "from a client it has to be masked");
         let mask = &frame[at..at + 4];
-        let data = frame[at + 4..at + 4 + length].iter().enumerate().map(|(i, b)| b ^ mask[i % 4]).collect();
+        let data = frame[at + 4..at + 4 + length]
+            .iter()
+            .enumerate()
+            .map(|(i, b)| b ^ mask[i % 4])
+            .collect();
         (frame[0], data)
     }
 
@@ -324,21 +358,44 @@ mod tests {
 
     #[test]
     fn a_frame_too_long_for_its_buffer_says_so() {
-        assert_eq!(encode_frame(&mut [0; 5], OPCODE_TEXT, [0; 4], b""), Err(WsError::TooLong));
-        assert_eq!(encode_frame(&mut [0; 10], OPCODE_TEXT, [0; 4], b"hello"), Err(WsError::TooLong));
+        assert_eq!(
+            encode_frame(&mut [0; 5], OPCODE_TEXT, [0; 4], b""),
+            Err(WsError::TooLong)
+        );
+        assert_eq!(
+            encode_frame(&mut [0; 10], OPCODE_TEXT, [0; 4], b"hello"),
+            Err(WsError::TooLong)
+        );
         assert!(encode_frame(&mut [0; 11], OPCODE_TEXT, [0; 4], b"hello").is_ok());
-        assert_eq!(encode_frame(&mut [0; 200], OPCODE_PING, [0; 4], &[0; 126]), Err(WsError::Malformed));
+        assert_eq!(
+            encode_frame(&mut [0; 200], OPCODE_PING, [0; 4], &[0; 126]),
+            Err(WsError::Malformed)
+        );
     }
 
     #[test]
     fn frames_from_a_server_are_read() {
         assert_eq!(
             decode_frame(b"\x81\x05hello").unwrap().unwrap(),
-            (Frame { fin: true, opcode: OPCODE_TEXT, payload: b"hello" }, 7)
+            (
+                Frame {
+                    fin: true,
+                    opcode: OPCODE_TEXT,
+                    payload: b"hello"
+                },
+                7
+            )
         );
         assert_eq!(
             decode_frame(b"\x02\x01x").unwrap().unwrap(),
-            (Frame { fin: false, opcode: OPCODE_BINARY, payload: b"x" }, 3)
+            (
+                Frame {
+                    fin: false,
+                    opcode: OPCODE_BINARY,
+                    payload: b"x"
+                },
+                3
+            )
         );
         let mut long = vec![0x82, 126, 0, 200];
         long.extend_from_slice(&[9; 200]);
@@ -360,15 +417,15 @@ mod tests {
     #[test]
     fn nonsense_is_refused() {
         for bad in [
-            &b"\xc1\x00"[..],                               // A reserved bit.
-            b"\x81\x80\0\0\0\0",                            // Masked, from a server.
-            b"\x83\x00",                                    // An unknown data opcode.
-            b"\x8b\x00",                                    // An unknown control opcode.
-            b"\x09\x00",                                    // A fragmented control frame.
-            b"\x89\x7e\x00\x80",                            // A long control frame.
-            b"\x82\x7e\x00\x7d",                            // A long form when a short would do.
-            b"\x82\x7f\x00\x00\x00\x00\x00\x00\x00\x01",    // Again.
-            b"\x82\x7f\x80\x00\x00\x00\x00\x00\x00\x00",    // The top bit.
+            &b"\xc1\x00"[..],                            // A reserved bit.
+            b"\x81\x80\0\0\0\0",                         // Masked, from a server.
+            b"\x83\x00",                                 // An unknown data opcode.
+            b"\x8b\x00",                                 // An unknown control opcode.
+            b"\x09\x00",                                 // A fragmented control frame.
+            b"\x89\x7e\x00\x80",                         // A long control frame.
+            b"\x82\x7e\x00\x7d",                         // A long form when a short would do.
+            b"\x82\x7f\x00\x00\x00\x00\x00\x00\x00\x01", // Again.
+            b"\x82\x7f\x80\x00\x00\x00\x00\x00\x00\x00", // The top bit.
         ] {
             assert_eq!(decode_frame(bad), Err(WsError::Malformed), "{bad:x?}");
         }

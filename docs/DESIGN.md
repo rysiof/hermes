@@ -2325,6 +2325,73 @@ memory here and there, and a few cache instructions per look at a ring. SD's SDH
 - The software controller's callbacks are from its thread, which is what Zephyr's does, and so it needs threads. It's for testing.
 - Every controller but the PDMA takes the same data unit and burst each way (`equal_sizes`). The PDMA takes different ones because that's how its model's one failure is reached: what real hardware does with them, its manual doesn't say.
 
+### 7.27 Networking
+
+A port of Zephyr's `subsys/net`, written for Hermes: no C, no third-party stack, and no shape in common with Zephyr's apart from what the protocols dictate. `hermes::net` is all off by default, and an image with none of it has none of it.
+
+**Where things are.** Everything that decides anything is in `kcore::net`, in safe code, with no allocator and no clock: `wire` (parsing and writing every header), `checksum`, `neighbour` (ARP's and NDP's table), `reassembly`, `tcp` (one connection's state machine), `datagram`, `dhcpv4`, and then `stack`, which is interfaces, routing, sockets and everything that joins those up, driven by one `Stack::poll(now, devices, buffers, budget)`. Above that are `dns`, `sntp`, `mqtt`, `coap`, `http`, `tftp` and `websocket`, which are only codecs. `kernel/src/net` holds one `Stack` behind a mutex and runs it on a thread, with `socket` and a client for each of those protocols on top.
+
+So the whole of it runs on the host. `Stack` is generic over `Features`, whose constants fold away, and const generics for all its sizes, which is how Kconfig gets to change what's built: `kernel/src/net/mod.rs` makes both from `CONFIG_*`.
+
+**One thread does everything.** Socket calls change what's in sockets and wake the thread, and only it touches devices. That makes the stack's own state simple, as nothing in it can wait: a datagram whose neighbour isn't known yet stays at the front of its socket's queue, and a TCP segment that can't go hasn't been sent, since sending is a look and then a commit. So there's no pool of packets to run out of, and no frame queues behind ARP. A socket's buffers are the only ones it has.
+
+```rust
+let interface = hermes::net::attach("eth0")?;                 // a device, by its label
+interface.start_dhcp()?;
+interface.wait_for_ipv4(Timeout::from_millis(5000))?;
+
+let mut stream = TcpStream::connect(server, Timeout::from_millis(5000))?;
+stream.write_all(b"hello", Timeout::Forever)?;
+let count = stream.read(&mut buffer, Timeout::from_millis(100))?;  // Ok(0) is the end of the stream
+
+let listener = TcpListener::bind(address, 2)?;
+let (stream, peer) = listener.accept(Timeout::Forever)?;
+
+let socket = UdpSocket::bind(address)?;
+socket.send_to(b"hello", peer, Timeout::Forever)?;
+
+// With CONFIG_POLL, a socket goes in `hermes::poll` with anything else.
+let mut events = [socket.poll_event(READABLE), PollEvent::semaphore(&STOP)];
+poll(&mut events, Timeout::Forever)?;
+```
+
+**Sockets are Rust-shaped.** There's no `socket()`, no file descriptors and no `zsock_*`. Each kind has its own type, which owns it and closes it when dropped, so a listener can't be read from, and what's configured out doesn't exist. Each has an `Event` that always says what could be done with it, which is what blocking calls wait on and what `hermes::poll` can too. It's updated with the stack locked, so finding nothing to read and then waiting can't miss anything arriving between the two.
+
+**A flood can't take the CPU.** The thread takes at most `CONFIG_NET_RX_BUDGET` frames from each device each time round, and if there might be more, it sleeps for at least one whole tick longer than it was just busy. That caps it at half of the time however high its priority is, and however fast frames come. What doesn't get read waits in the device, whose queue fills, and then it's lost, as it should be. `tests/net/flood.rs` has a device with no end of valid frames, so that this can't be made to pass by the host being slow: if the thread doesn't rest, a lower priority thread never finishes and the run times out. Against real devices, a Python flood through `hostfwd` and one on QEMU's socket netdev are also seen not to starve anything, but those can't show that the pacing is what does it: a guest can outrun what reaches it, so it's only the device that never runs out that fails when the pacing is taken away.
+
+**What it's tested against.** `tools/net_peer` is the far end: real sockets on the host's own TCP/IP stack, reached through QEMU's `-netdev user`, which turns 10.0.2.2 and `fec0::2` into the host's loopback, with nothing going near the outside world. Which port is the one thing an image can't know with tests running side by side, so it's in the low two bytes of its MAC address: `{peer_mac}` in `qemu_args`. The port QEMU forwards in with `hostfwd=tcp:127.0.0.1:0-:8080` is read from its monitor, so two tests can never want the same one. Both those are `net_peer = True` on `hermes_test`.
+
+| Test | Boards | The far end |
+|---|---|---|
+| `kcore::net` | The host | Models: scripted segments, two `Tcb`s or `Stack`s with a network that loses, reorders, duplicates and corrupts between them, a reference for each stream and for reassembly, and noise and mutated frames for all the parsers |
+| `//tests/net:slirp` | `qemu_x86_64`, `arm64`, `riscv32`, `riscv64` | QEMU's DHCP, ARP, NDP and ICMP. Slirp's TCP, with the host's behind it: a megabyte each way, with CRCs compared by both ends. Both directions at once, in by `hostfwd`, IPv6, and UDP fragmented both ways |
+| `//tests/net:apps` | The same | Python's own HTTP server and client, slirp's own TFTP server, and small servers in `net_peer` for DNS, SNTP, MQTT, CoAP and WebSocket |
+| `//tests/net:raw` | The same | `net_peer.RawPeer`, on a socket netdev: frames written by hand, ARP and ICMP checked with its own arithmetic, thousands of malformed frames, and a flood |
+| `//tests/net:flood` | The same | A device in the image that never runs out |
+| `//tests/net:loopback` | Those and `native_sim` | Itself, for blocking, timeouts, readiness, polling, and running out |
+| `//tests/net:config` | `native_sim`, `qemu_riscv64` | What each option does, for `ci/config_matrix.sh` to run with each off |
+
+What a slirp far end means: its TCP is in QEMU, derived from BSD's, and relays to a socket of the host's. So this stack has really talked to one that isn't its own, and the host's has had the bytes after that, but what's on the virtual wire was slirp's. Its options are few: in a capture of its IPv4 SYN-ACKs there's only a maximum segment size, so timestamps, selective acknowledgment and window scaling never get offered. It also won't drop or reorder, so that's for the models, and fast retransmit, zero windows and so on have only run on them. It doesn't fragment IPv6, so the IPv6 fragment code has only run against itself. `hostfwd` only carries TCP and UDP, so a ping to this end comes from `RawPeer`.
+
+DNS isn't to slirp's own forwarder, which asks whatever servers the host is configured with, and that's not something a test can say anything about with no internet. It's slirp's address of 10.0.2.2 and `net_peer`'s server instead. What slirp gives through DHCP is checked as its address, 10.0.2.3.
+
+**What testing found.** After retransmitting, a pure ACK has to carry the furthest sequence number sent, not the one it went back to. With both ends retransmitting at once, neither would look at the other's ACK, since it's before what they've had, and the connection would die: only a wire that loses things in both directions at once showed it. A shut window with data in flight mustn't count as lost, or a far end that's only slow gets dropped. Slirp with `ipv6=on` alone turns IPv4 off, which looks a lot like a broken DHCP client.
+
+A full list of out-of-order pieces mustn't stop the very next byte from being taken, or a connection stops for good. That one came from reading the code rather than from a failure: no transfer has been seen to hit it, and it has a test of its own.
+
+**What each thing is, by the rules of `docs/ZEPHYR_PORT.md`.**
+
+- *Runs*: Ethernet on `virtio-net` (PCI on all four boards, MMIO on `qemu_arm64` and `qemu_riscv64`), ARP, IPv4, ICMPv4, IPv4 fragments both ways, UDP, TCP, sockets and poll integration, loopback (with `native_sim`), IPv6, ICMPv6, NDP, SLAAC, duplicate address detection's success path, DHCPv4 (discover to bound, on slirp), DNS with CNAMEs, SNTP, MQTT 3.1.1 at QoS 0 and 1 with keep-alive, CoAP with retransmission, HTTP/1.1 client and server, TFTP both ways, WebSocket client.
+- *Model*: TCP's loss, reordering, fast retransmit, congestion control, zero windows and challenge ACKs. DHCP's renewal, rebinding, expiry and NAK. Duplicate address detection failing, routers expiring. IPv6 fragments from anything but itself. `Ethernet` on anything but `virtio-net`, which is the only device there is.
+- *Absent, of Zephyr's 1,281 Kconfig symbols and 260,000 lines of C in `subsys/net`*:
+  - **L2**: all but Ethernet. PPP, 802.15.4 and 6LoWPAN, Wi-Fi, CAN, OpenThread, virtual interfaces, VLANs, bridging, gPTP, LLDP, TSN, promiscuous mode, zero-copy.
+  - **IP**: forwarding and a routing table of more than a gateway, IGMP and MLD (so joining multicast groups: virtio-net without its control queue gets all frames anyway, and a real switch might not send them), PMTU discovery, IPv4 autoconfiguration and address conflict detection, IPv6 privacy extensions, NAT, packet filters, traffic classes, `net_mgmt` events and `conn_mgr`, DHCPv6, DHCP's server, a shell.
+  - **TCP**: selective acknowledgment, window scaling so windows stop at 64 KiB, timestamps and PAWS, keepalive, ECN. TIME-WAIT is 1.5 s rather than 2 MSL, as Zephyr's is by default, and a socket in it can be taken for a new connection if nothing else is free.
+  - **Sockets**: any POSIX-shaped API, `getaddrinfo`, TLS and DTLS, raw and packet sockets, socketpair, socket services, offloading. And **user mode**: none of this can be called from a user thread or a module.
+  - **Protocols**: LwM2M, QUIC, SSH, FTP, SOCKS, RTP, PTP, MQTT-SN, OCPP, WireGuard, zperf, Prometheus, mDNS and LLMNR, and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will, credentials or TLS; CoAP is a client with no block-wise transfer or Observe; HTTP is one exchange per connection, with no HTTP/2, TLS or chunked requests; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
+
+**Limits.** The driver polls, as all of virtio does, so the thread wakes every `CONFIG_NET_POLL_INTERVAL_MS` for as long as there's a device, and latency is about that, and what can come in is 8 frames per wake-up. `NET_MAX_CONTEXTS` sockets of each kind, each with its buffers all the time: with defaults that's about 130 KiB for TCP. Random numbers for sequence numbers, ports, DHCP and DNS IDs are `hermes::random`'s, which isn't cryptographic and is only as good as what seeded it, and a board with no entropy source seeds it with the clock: that's what RFC 6528 is meant to defend against, and without a real source it doesn't. Nothing here guards against an attacker who can see the traffic: there's no TLS at all. A socket's `Event` is `FAILED` once and for ever, with what went wrong said by the next call. ICMP errors are never acted on, so a host saying a port is unreachable to UDP goes unheard, and TCP finds out by timing out. A neighbour that's stopped answering stays believed until its 60 s are up, as this has only "known" and "being asked", where RFC 4861 has reachability confirmation. Cortex-M0 can't have any of it, for want of both RAM and CAS. `native_sim` has only loopback, as it has no simulated Ethernet device, and a flood there would prove nothing, as time only passes when every thread is asleep.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator

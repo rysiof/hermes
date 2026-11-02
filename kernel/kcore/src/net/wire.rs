@@ -762,7 +762,13 @@ mod tests {
     #[test]
     fn bad_extension_chains_are_refused() {
         // Hop-by-hop anywhere but first.
-        assert!(ipv6_upper_layer(IPV6_DESTINATION, &[0, 0, 1, 4, 0, 0, 0, 0, PROTO_UDP, 0, 0, 0, 0, 0, 0, 0]).is_none());
+        assert!(
+            ipv6_upper_layer(
+                IPV6_DESTINATION,
+                &[0, 0, 1, 4, 0, 0, 0, 0, PROTO_UDP, 0, 0, 0, 0, 0, 0, 0]
+            )
+            .is_none()
+        );
         // A header running off the end.
         assert!(ipv6_upper_layer(IPV6_DESTINATION, &[PROTO_UDP, 200, 0, 0]).is_none());
         // An option that must be understood.
@@ -800,7 +806,10 @@ mod tests {
         let mut out = vec![0; ICMP_HEADER + 4];
         write_icmp(&mut out, 128, 0, [0; 4], Some((A6, B6)));
         assert!(Icmp::parse_v6(&out, A6, B6).is_some());
-        assert!(Icmp::parse_v6(&out, B6, A6).is_some(), "the sum doesn't depend on the order");
+        assert!(
+            Icmp::parse_v6(&out, B6, A6).is_some(),
+            "the sum doesn't depend on the order"
+        );
         assert!(Icmp::parse_v6(&out, A6, A6).is_none());
         assert!(Icmp::parse_v4(&out).is_none());
     }

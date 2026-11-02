@@ -179,7 +179,9 @@ pub fn find_address(message: &[u8], id: u16, name: &str, kind: u16) -> Result<Ip
         let rtype = word(after)?;
         let class = word(after + 2)?;
         let data_length = usize::from(word(after + 8)?);
-        let data = message.get(after + 10..after + 10 + data_length).ok_or(DnsError::Malformed)?;
+        let data = message
+            .get(after + 10..after + 10 + data_length)
+            .ok_or(DnsError::Malformed)?;
         let is_wanted = buffer[..length].eq_ignore_ascii_case(&wanted[..wanted_length]);
         if is_wanted && class == CLASS_IN {
             match (rtype, kind) {
@@ -250,7 +252,11 @@ mod tests {
         let out = query("www.example.com", TYPE_A);
         assert_eq!(out[..6], [0, 7, 1, 0, 0, 1]);
         assert_eq!(out[12..], *b"\x03www\x07example\x03com\x00\x00\x01\x00\x01");
-        assert_eq!(query("a.b.", TYPE_AAAA), query("a.b", TYPE_AAAA), "a trailing dot's no different");
+        assert_eq!(
+            query("a.b.", TYPE_AAAA),
+            query("a.b", TYPE_AAAA),
+            "a trailing dot's no different"
+        );
     }
 
     #[test]
@@ -259,9 +265,16 @@ mod tests {
         let long_label = "a".repeat(64);
         let long_name = "a.".repeat(130);
         for name in ["", ".", "a..b", ".a", &long_label, &long_name] {
-            assert_eq!(encode_query(&mut out, 1, name, TYPE_A), Err(DnsError::BadName), "{name}");
+            assert_eq!(
+                encode_query(&mut out, 1, name, TYPE_A),
+                Err(DnsError::BadName),
+                "{name}"
+            );
         }
-        assert_eq!(encode_query(&mut [0; 10], 1, "example.com", TYPE_A), Err(DnsError::TooLong));
+        assert_eq!(
+            encode_query(&mut [0; 10], 1, "example.com", TYPE_A),
+            Err(DnsError::TooLong)
+        );
     }
 
     #[test]
@@ -269,16 +282,30 @@ mod tests {
         let question = query("host.test", TYPE_A);
         let answer = record(&POINTER_TO_QUESTION, TYPE_A, &[192, 0, 2, 1]);
         let message = response(&question, 0x8180, &[answer]);
-        assert_eq!(find_address(&message, 7, "host.test", TYPE_A), Ok(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))));
-        assert_eq!(find_address(&message, 7, "HOST.Test", TYPE_A).is_ok(), true, "names have no case");
+        assert_eq!(
+            find_address(&message, 7, "host.test", TYPE_A),
+            Ok(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)))
+        );
+        assert_eq!(
+            find_address(&message, 7, "HOST.Test", TYPE_A).is_ok(),
+            true,
+            "names have no case"
+        );
     }
 
     #[test]
     fn an_ipv6_address_is_found() {
         let question = query("host.test", TYPE_AAAA);
         let address = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
-        let message = response(&question, 0x8180, &[record(&POINTER_TO_QUESTION, TYPE_AAAA, &address.octets())]);
-        assert_eq!(find_address(&message, 7, "host.test", TYPE_AAAA), Ok(IpAddr::V6(address)));
+        let message = response(
+            &question,
+            0x8180,
+            &[record(&POINTER_TO_QUESTION, TYPE_AAAA, &address.octets())],
+        );
+        assert_eq!(
+            find_address(&message, 7, "host.test", TYPE_AAAA),
+            Ok(IpAddr::V6(address))
+        );
     }
 
     #[test]
@@ -291,7 +318,10 @@ mod tests {
         let pointer = [0xc0, owner_at as u8];
         let second = record(&pointer, TYPE_A, &[192, 0, 2, 2]);
         let message = response(&question, 0x8180, &[first, second]);
-        assert_eq!(find_address(&message, 7, "alias.test", TYPE_A), Ok(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2))));
+        assert_eq!(
+            find_address(&message, 7, "alias.test", TYPE_A),
+            Ok(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2)))
+        );
     }
 
     #[test]
@@ -317,11 +347,26 @@ mod tests {
         let question = query("host.test", TYPE_A);
         let answer = record(&POINTER_TO_QUESTION, TYPE_A, &[192, 0, 2, 1]);
         let message = response(&question, 0x8180, &[answer.clone()]);
-        assert_eq!(find_address(&message, 8, "host.test", TYPE_A), Err(DnsError::Malformed), "another ID");
-        assert_eq!(find_address(&message, 7, "not.test", TYPE_A), Err(DnsError::Malformed), "another name");
-        assert_eq!(find_address(&message, 7, "host.test", TYPE_AAAA), Err(DnsError::Malformed), "another type");
+        assert_eq!(
+            find_address(&message, 8, "host.test", TYPE_A),
+            Err(DnsError::Malformed),
+            "another ID"
+        );
+        assert_eq!(
+            find_address(&message, 7, "not.test", TYPE_A),
+            Err(DnsError::Malformed),
+            "another name"
+        );
+        assert_eq!(
+            find_address(&message, 7, "host.test", TYPE_AAAA),
+            Err(DnsError::Malformed),
+            "another type"
+        );
         let not_a_response = response(&question, 0x0100, &[answer]);
-        assert_eq!(find_address(&not_a_response, 7, "host.test", TYPE_A), Err(DnsError::Malformed));
+        assert_eq!(
+            find_address(&not_a_response, 7, "host.test", TYPE_A),
+            Err(DnsError::Malformed)
+        );
     }
 
     #[test]
@@ -376,7 +421,10 @@ mod tests {
         let seed = response(
             &question,
             0x8180,
-            &[record(&POINTER_TO_QUESTION, TYPE_CNAME, b"\x03www\x04test\x00"), record(&POINTER_TO_QUESTION, TYPE_A, &[1, 2, 3, 4])],
+            &[
+                record(&POINTER_TO_QUESTION, TYPE_CNAME, b"\x03www\x04test\x00"),
+                record(&POINTER_TO_QUESTION, TYPE_A, &[1, 2, 3, 4]),
+            ],
         );
         for _ in 0..200_000 {
             let mut message = seed.clone();

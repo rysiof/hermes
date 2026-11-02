@@ -231,7 +231,12 @@ fn run_once() -> hermes_kcore::net::stack::PollReport {
         tx: &mut shared.tx,
         reassembly: &mut shared.reassembly,
     };
-    let report = shared.stack.poll(now_ms(), &mut links, &mut buffers, hermes_config::NET_RX_BUDGET as usize);
+    let report = shared.stack.poll(
+        now_ms(),
+        &mut links,
+        &mut buffers,
+        hermes_config::NET_RX_BUDGET as usize,
+    );
     refresh(shared);
     report
 }

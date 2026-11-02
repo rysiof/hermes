@@ -4,8 +4,10 @@ use super::socket::{SocketError, UdpSocket};
 use crate::net::Deadline;
 use crate::time::Timeout;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use hermes_kcore::net::tftp::{BLOCK, MAX_PACKET, Packet, encode_ack, encode_data, encode_read_request, encode_write_request, parse};
 pub use hermes_kcore::net::tftp::PORT;
+use hermes_kcore::net::tftp::{
+    BLOCK, MAX_PACKET, Packet, encode_ack, encode_data, encode_read_request, encode_write_request, parse,
+};
 
 const RETRY_MS: u64 = 1000;
 const TRIES: u32 = 6;
@@ -42,7 +44,9 @@ fn exchange(
     wanted: impl Fn(&Packet<'_>) -> bool,
 ) -> Result<usize, TransferError> {
     for _ in 0..TRIES {
-        socket.send_to(packet, *to, deadline.remaining()).map_err(TransferError::Socket)?;
+        socket
+            .send_to(packet, *to, deadline.remaining())
+            .map_err(TransferError::Socket)?;
         let this_try = Deadline::new(Timeout::from_millis(RETRY_MS));
         loop {
             let limit = match (this_try.remaining(), deadline.remaining()) {
@@ -95,9 +99,15 @@ pub fn get(server: SocketAddr, name: &str, mut sink: impl FnMut(&[u8]), timeout:
     let mut buffer = [0; MAX_PACKET + 1];
     loop {
         let wanted = block;
-        let count = exchange(&socket, &mut to, &mut settled, &packet[..packet_length], &mut buffer, deadline, |reply| {
-            matches!(reply, Packet::Data { block, .. } if *block == wanted)
-        })?;
+        let count = exchange(
+            &socket,
+            &mut to,
+            &mut settled,
+            &packet[..packet_length],
+            &mut buffer,
+            deadline,
+            |reply| matches!(reply, Packet::Data { block, .. } if *block == wanted),
+        )?;
         let Some(Packet::Data { data, .. }) = parse(&buffer[..count]) else {
             return Err(TransferError::TimedOut);
         };
@@ -126,9 +136,15 @@ pub fn put(server: SocketAddr, name: &str, contents: &[u8], timeout: Timeout) ->
     let mut packet = [0; MAX_PACKET];
     let length = encode_write_request(&mut packet, name).ok_or(TransferError::BadName)?;
     let mut buffer = [0; MAX_PACKET + 1];
-    exchange(&socket, &mut to, &mut settled, &packet[..length], &mut buffer, deadline, |reply| {
-        matches!(reply, Packet::Ack { block: 0 })
-    })?;
+    exchange(
+        &socket,
+        &mut to,
+        &mut settled,
+        &packet[..length],
+        &mut buffer,
+        deadline,
+        |reply| matches!(reply, Packet::Ack { block: 0 }),
+    )?;
     let mut block: u16 = 1;
     let mut chunks = contents.chunks(BLOCK);
     let mut needs_end = contents.len().is_multiple_of(BLOCK);
@@ -143,9 +159,15 @@ pub fn put(server: SocketAddr, name: &str, contents: &[u8], timeout: Timeout) ->
         };
         let length = encode_data(&mut packet, block, chunk).ok_or(TransferError::BadName)?;
         let wanted = block;
-        exchange(&socket, &mut to, &mut settled, &packet[..length], &mut buffer, deadline, |reply| {
-            matches!(reply, Packet::Ack { block } if *block == wanted)
-        })?;
+        exchange(
+            &socket,
+            &mut to,
+            &mut settled,
+            &packet[..length],
+            &mut buffer,
+            deadline,
+            |reply| matches!(reply, Packet::Ack { block } if *block == wanted),
+        )?;
         block = block.wrapping_add(1);
     }
 }

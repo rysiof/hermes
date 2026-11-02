@@ -65,7 +65,10 @@ struct Writer<'a> {
 impl Write for Writer<'_> {
     fn write_str(&mut self, text: &str) -> core::fmt::Result {
         let end = self.used + text.len();
-        self.buffer.get_mut(self.used..end).ok_or(core::fmt::Error)?.copy_from_slice(text.as_bytes());
+        self.buffer
+            .get_mut(self.used..end)
+            .ok_or(core::fmt::Error)?
+            .copy_from_slice(text.as_bytes());
         self.used = end;
         Ok(())
     }
@@ -86,7 +89,10 @@ struct Body<'a> {
 impl Body<'_> {
     fn put(&mut self, data: &[u8]) -> Result<(), ExchangeError> {
         let end = self.filled + data.len();
-        self.out.get_mut(self.filled..end).ok_or(ExchangeError::TooLong)?.copy_from_slice(data);
+        self.out
+            .get_mut(self.filled..end)
+            .ok_or(ExchangeError::TooLong)?
+            .copy_from_slice(data);
         self.filled = end;
         Ok(())
     }
@@ -153,7 +159,12 @@ pub fn request(
 }
 
 #[cfg(CONFIG_HTTP_CLIENT)]
-fn read_chunked(stream: &mut TcpStream, extra: &[u8], body: &mut Body<'_>, deadline: Deadline) -> Result<(), ExchangeError> {
+fn read_chunked(
+    stream: &mut TcpStream,
+    extra: &[u8],
+    body: &mut Body<'_>,
+    deadline: Deadline,
+) -> Result<(), ExchangeError> {
     let mut decoder = ChunkedDecoder::new();
     let mut take = |decoder: &mut ChunkedDecoder, mut piece: &[u8]| -> Result<(), ExchangeError> {
         while !piece.is_empty() && !decoder.is_done() {
@@ -176,7 +187,13 @@ fn read_chunked(stream: &mut TcpStream, extra: &[u8], body: &mut Body<'_>, deadl
 }
 
 #[cfg(CONFIG_HTTP_CLIENT)]
-fn read_plain(stream: &mut TcpStream, extra: &[u8], length: Option<usize>, body: &mut Body<'_>, deadline: Deadline) -> Result<(), ExchangeError> {
+fn read_plain(
+    stream: &mut TcpStream,
+    extra: &[u8],
+    length: Option<usize>,
+    body: &mut Body<'_>,
+    deadline: Deadline,
+) -> Result<(), ExchangeError> {
     let first = length.map_or(extra.len(), |total| total.min(extra.len()));
     body.put(&extra[..first])?;
     let mut buffer = [0; 1024];
@@ -189,7 +206,11 @@ fn read_plain(stream: &mut TcpStream, extra: &[u8], length: Option<usize>, body:
         let count = stream.read(&mut buffer[..wanted], deadline.remaining())?;
         if count == 0 {
             // Only one with no length is meant to end like this.
-            return if length.is_some() { Err(ExchangeError::Truncated) } else { Ok(()) };
+            return if length.is_some() {
+                Err(ExchangeError::Truncated)
+            } else {
+                Ok(())
+            };
         }
         body.put(&buffer[..count])?;
     }

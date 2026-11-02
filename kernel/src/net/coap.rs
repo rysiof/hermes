@@ -48,13 +48,21 @@ impl Client {
 
     /// Makes a request and waits for the answer, sending it again as long as there's none, and says what code
     /// came back and how much of the buffer it filled. What's too long for the buffer is cut short.
-    pub fn request(&mut self, code: Code, path: &str, payload: &[u8], out: &mut [u8], timeout: Timeout) -> Result<(Code, usize), RequestError> {
+    pub fn request(
+        &mut self,
+        code: Code,
+        path: &str,
+        payload: &[u8],
+        out: &mut [u8],
+        timeout: Timeout,
+    ) -> Result<(Code, usize), RequestError> {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
         let mut token = [0; 4];
         crate::random::fill(&mut token);
         let mut request = [0; MAX_MESSAGE];
-        let mut builder = Builder::new(&mut request, Kind::Confirmable, code, id, &token).map_err(RequestError::Coap)?;
+        let mut builder =
+            Builder::new(&mut request, Kind::Confirmable, code, id, &token).map_err(RequestError::Coap)?;
         builder.path(path).map_err(RequestError::Coap)?;
         let length = builder.finish(payload).map_err(RequestError::Coap)?;
         let deadline = Deadline::new(timeout);
@@ -63,7 +71,9 @@ impl Client {
         let mut answer = [0; MAX_MESSAGE];
         for attempt in 0..=MAX_RETRANSMIT {
             if !acknowledged {
-                self.socket.send(&request[..length], deadline.remaining()).map_err(RequestError::Socket)?;
+                self.socket
+                    .send(&request[..length], deadline.remaining())
+                    .map_err(RequestError::Socket)?;
             }
             let this_try = Deadline::new(Timeout::from_millis(wait));
             loop {

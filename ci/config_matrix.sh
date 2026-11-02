@@ -171,5 +171,7 @@ check WORKQUEUE=n,LOADER=n //tests/net:loopback_qemu_riscv64
 check USERSPACE=n //tests/net:loopback_qemu_riscv64 //tests/net:slirp_qemu_x86_64
 check PM=n //tests/net:loopback_qemu_riscv64
 check POLL=n,HEAP=n //tests/net:config_qemu_riscv64
+check SCHED_EDF=y //tests/net:loopback_qemu_riscv64
+check SCHED_FIFO=y //tests/net:config_qemu_riscv64
 
 exit "${status}"

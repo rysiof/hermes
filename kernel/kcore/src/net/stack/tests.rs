@@ -163,7 +163,14 @@ fn tcp4(src: Ipv4Addr, dst: Ipv4Addr, header: TcpWrite, data: &[u8]) -> Vec<u8> 
     out
 }
 
-fn arp_frame(operation: u16, from_mac: [u8; 6], from_ip: Ipv4Addr, dst: [u8; 6], to_mac: [u8; 6], to_ip: Ipv4Addr) -> Vec<u8> {
+fn arp_frame(
+    operation: u16,
+    from_mac: [u8; 6],
+    from_ip: Ipv4Addr,
+    dst: [u8; 6],
+    to_mac: [u8; 6],
+    to_ip: Ipv4Addr,
+) -> Vec<u8> {
     let mut payload = [0; ARP_PACKET];
     Arp {
         operation,
@@ -295,7 +302,10 @@ fn a_neighbour_that_never_answers_gets_given_up_on_and_the_sender_hears() {
     }
     assert!(host.net.udp_readiness(udp).failed);
     assert_eq!(host.net.stats().udp_undeliverable, 1);
-    assert_eq!(host.net.udp_send(udp, Some(sa(IP_B, 99)), b"x"), Err(SocketError::TimedOut));
+    assert_eq!(
+        host.net.udp_send(udp, Some(sa(IP_B, 99)), b"x"),
+        Err(SocketError::TimedOut)
+    );
     // Hearing about it once.
     assert_eq!(host.net.udp_send(udp, Some(sa(IP_B, 99)), b"x"), Ok(()));
 }
@@ -307,7 +317,12 @@ fn off_link_addresses_go_through_the_gateway() {
     host.net.udp_send(udp, Some(sa(FAR, 99)), b"hello").unwrap();
     host.poll();
     let sent = host.take_sent_v4();
-    assert_eq!(Arp::parse(Ethernet::parse(&sent[0]).unwrap().payload).unwrap().target_ip, GATEWAY);
+    assert_eq!(
+        Arp::parse(Ethernet::parse(&sent[0]).unwrap().payload)
+            .unwrap()
+            .target_ip,
+        GATEWAY
+    );
     let gateway_mac = [2, 0, 0, 0, 0, 1];
     host.give(arp_reply(gateway_mac, GATEWAY, MAC_A, IP_A));
     let sent = host.take_sent_v4();
@@ -368,7 +383,12 @@ fn a_ping_to_a_broadcast_address_gets_nothing() {
     let mut icmp = vec![0; ICMP_HEADER + 4];
     write_icmp(&mut icmp, ICMP_ECHO_REQUEST, 0, [0; 4], None);
     for dst in [Ipv4Addr::BROADCAST, Ipv4Addr::new(192, 168, 1, 255)] {
-        host.give(eth(BROADCAST_MAC, MAC_B, ETHERTYPE_IPV4, &ipv4(IP_B, dst, PROTO_ICMP, &icmp)));
+        host.give(eth(
+            BROADCAST_MAC,
+            MAC_B,
+            ETHERTYPE_IPV4,
+            &ipv4(IP_B, dst, PROTO_ICMP, &icmp),
+        ));
         assert!(host.take_sent_v4().is_empty(), "{dst}");
     }
 }
@@ -408,7 +428,12 @@ fn packets_for_someone_else_are_ignored() {
     host.net.udp_bind(udp, sa(Ipv4Addr::UNSPECIFIED, 53)).unwrap();
     let data = udp4(IP_B, GATEWAY, 1, 53, b"x");
     // The right MAC, the wrong address.
-    host.give(eth(MAC_A, MAC_B, ETHERTYPE_IPV4, &ipv4(IP_B, GATEWAY, PROTO_UDP, &data)));
+    host.give(eth(
+        MAC_A,
+        MAC_B,
+        ETHERTYPE_IPV4,
+        &ipv4(IP_B, GATEWAY, PROTO_UDP, &data),
+    ));
     // The right address, the wrong MAC.
     let data = udp4(IP_B, IP_A, 1, 53, b"x");
     host.give(eth([2; 6], MAC_B, ETHERTYPE_IPV4, &ipv4(IP_B, IP_A, PROTO_UDP, &data)));
@@ -421,10 +446,19 @@ fn impossible_sources_are_dropped() {
     let mut host = Host::v4(MAC_A, IP_A);
     let udp = host.net.udp_open().unwrap();
     host.net.udp_bind(udp, sa(Ipv4Addr::UNSPECIFIED, 53)).unwrap();
-    for src in [Ipv4Addr::BROADCAST, Ipv4Addr::new(224, 0, 0, 1), Ipv4Addr::LOCALHOST, IP_A] {
+    for src in [
+        Ipv4Addr::BROADCAST,
+        Ipv4Addr::new(224, 0, 0, 1),
+        Ipv4Addr::LOCALHOST,
+        IP_A,
+    ] {
         let data = udp4(src, IP_A, 1, 53, b"x");
         host.give(eth(MAC_A, MAC_B, ETHERTYPE_IPV4, &ipv4(src, IP_A, PROTO_UDP, &data)));
-        assert_eq!(host.net.udp_recv(udp, &mut [0; 8]), Err(SocketError::WouldBlock), "{src}");
+        assert_eq!(
+            host.net.udp_recv(udp, &mut [0; 8]),
+            Err(SocketError::WouldBlock),
+            "{src}"
+        );
     }
     // A frame claiming to come from us, or from a group.
     let data = udp4(IP_B, IP_A, 1, 53, b"x");
@@ -466,7 +500,12 @@ fn broadcasts_to_a_closed_port_get_nothing() {
     let mut host = Host::v4(MAC_A, IP_A);
     teach_arp(&mut host, MAC_B, IP_B);
     let data = udp4(IP_B, Ipv4Addr::BROADCAST, 1000, 2000, b"knock");
-    host.give(eth(BROADCAST_MAC, MAC_B, ETHERTYPE_IPV4, &ipv4(IP_B, Ipv4Addr::BROADCAST, PROTO_UDP, &data)));
+    host.give(eth(
+        BROADCAST_MAC,
+        MAC_B,
+        ETHERTYPE_IPV4,
+        &ipv4(IP_B, Ipv4Addr::BROADCAST, PROTO_UDP, &data),
+    ));
     assert!(host.take_sent_v4().is_empty());
 }
 
@@ -544,7 +583,12 @@ fn a_bound_socket_gets_its_datagrams_and_a_full_one_loses_them() {
     host.net.udp_bind(udp, sa(Ipv4Addr::UNSPECIFIED, 53)).unwrap();
     assert!(!host.net.udp_readiness(udp).readable);
     let payload = vec![7; 1000];
-    let frame = eth(MAC_A, MAC_B, ETHERTYPE_IPV4, &ipv4(IP_B, IP_A, PROTO_UDP, &udp4(IP_B, IP_A, 1, 53, &payload)));
+    let frame = eth(
+        MAC_A,
+        MAC_B,
+        ETHERTYPE_IPV4,
+        &ipv4(IP_B, IP_A, PROTO_UDP, &udp4(IP_B, IP_A, 1, 53, &payload)),
+    );
     for _ in 0..10 {
         host.give(frame.clone());
     }
@@ -575,7 +619,14 @@ fn a_connected_socket_only_hears_from_who_it_is_connected_to() {
     let udp = host.net.udp_open().unwrap();
     host.net.udp_bind(udp, sa(Ipv4Addr::UNSPECIFIED, 53)).unwrap();
     host.net.udp_connect(udp, sa(IP_B, 1)).unwrap();
-    let from = |ip, port| eth(MAC_A, MAC_B, ETHERTYPE_IPV4, &ipv4(ip, IP_A, PROTO_UDP, &udp4(ip, IP_A, port, 53, b"x")));
+    let from = |ip, port| {
+        eth(
+            MAC_A,
+            MAC_B,
+            ETHERTYPE_IPV4,
+            &ipv4(ip, IP_A, PROTO_UDP, &udp4(ip, IP_A, port, 53, b"x")),
+        )
+    };
     host.give(from(GATEWAY, 1));
     host.give(from(IP_B, 2));
     assert_eq!(host.net.udp_recv(udp, &mut [0; 8]), Err(SocketError::WouldBlock));
@@ -589,7 +640,10 @@ fn ports_can_only_be_had_once() {
     let first = host.net.udp_open().unwrap();
     let second = host.net.udp_open().unwrap();
     host.net.udp_bind(first, sa(Ipv4Addr::UNSPECIFIED, 53)).unwrap();
-    assert_eq!(host.net.udp_bind(second, sa(Ipv4Addr::UNSPECIFIED, 53)), Err(SocketError::AddressInUse));
+    assert_eq!(
+        host.net.udp_bind(second, sa(Ipv4Addr::UNSPECIFIED, 53)),
+        Err(SocketError::AddressInUse)
+    );
     host.net.udp_close(first).unwrap();
     host.net.udp_bind(second, sa(Ipv4Addr::UNSPECIFIED, 53)).unwrap();
 }
@@ -622,7 +676,10 @@ fn sockets_run_out_with_an_error_and_come_back() {
 fn a_datagram_can_be_too_long_to_send() {
     let mut host = Host::v4(MAC_A, IP_A);
     let udp = host.net.udp_open().unwrap();
-    assert_eq!(host.net.udp_send(udp, Some(sa(IP_B, 1)), &[0; 5000]), Err(SocketError::TooLong));
+    assert_eq!(
+        host.net.udp_send(udp, Some(sa(IP_B, 1)), &[0; 5000]),
+        Err(SocketError::TooLong)
+    );
     assert_eq!(host.net.udp_send(udp, None, b"x"), Err(SocketError::NotConnected));
 }
 
@@ -646,7 +703,12 @@ fn a_busy_device_only_delays_a_datagram() {
 #[test]
 fn a_poll_takes_no_more_than_its_budget_and_says_theres_more() {
     let mut host = Host::v4(MAC_A, IP_A);
-    let frame = eth(MAC_A, MAC_B, ETHERTYPE_IPV4, &ipv4(IP_B, IP_A, PROTO_UDP, &udp4(IP_B, IP_A, 1, 53, b"x")));
+    let frame = eth(
+        MAC_A,
+        MAC_B,
+        ETHERTYPE_IPV4,
+        &ipv4(IP_B, IP_A, PROTO_UDP, &udp4(IP_B, IP_A, 1, 53, b"x")),
+    );
     for _ in 0..1000 {
         host.link.incoming.push_back(frame.clone());
     }
@@ -814,7 +876,12 @@ fn a_bad_tcp_checksum_does_nothing() {
     let _listener = listening_on_80(&mut host);
     let mut segment = tcp4(IP_B, IP_A, seg(1000, 0, TCP_SYN), &[]);
     segment[16] ^= 1;
-    host.give(eth(MAC_A, MAC_B, ETHERTYPE_IPV4, &ipv4(IP_B, IP_A, PROTO_TCP, &segment)));
+    host.give(eth(
+        MAC_A,
+        MAC_B,
+        ETHERTYPE_IPV4,
+        &ipv4(IP_B, IP_A, PROTO_TCP, &segment),
+    ));
     assert!(host.take_sent_v4().is_empty());
     assert_eq!(host.net.stats().malformed, 1);
 }
@@ -993,9 +1060,15 @@ fn a_link_local_address_gets_checked_first_then_used() {
     host.poll();
     let sent = host.take_sent();
     let (src, dst, kind, _, body) = sent_icmp6(&sent[0]);
-    assert_eq!((src, dst, kind), (Ipv6Addr::UNSPECIFIED, solicited_node(address), NDP_NS));
+    assert_eq!(
+        (src, dst, kind),
+        (Ipv6Addr::UNSPECIFIED, solicited_node(address), NDP_NS)
+    );
     assert_eq!(body, address.octets());
-    assert_eq!(Ethernet::parse(&sent[0]).unwrap().dst, ipv6_multicast_mac(solicited_node(address)));
+    assert_eq!(
+        Ethernet::parse(&sent[0]).unwrap().dst,
+        ipv6_multicast_mac(solicited_node(address))
+    );
     assert!(!host.net.has_ipv6(0, address));
     host.now = DAD_WAIT_MS - 1;
     host.poll();
@@ -1030,8 +1103,19 @@ fn someone_else_checking_the_same_address_makes_it_unusable() {
     let mut host = Host::bare(MAC_A);
     let address = ll(MAC_A);
     host.poll();
-    let question = icmp6(Ipv6Addr::UNSPECIFIED, solicited_node(address), NDP_NS, [0; 4], &address.octets());
-    host.give(eth(ipv6_multicast_mac(solicited_node(address)), MAC_B, ETHERTYPE_IPV6, &question));
+    let question = icmp6(
+        Ipv6Addr::UNSPECIFIED,
+        solicited_node(address),
+        NDP_NS,
+        [0; 4],
+        &address.octets(),
+    );
+    host.give(eth(
+        ipv6_multicast_mac(solicited_node(address)),
+        MAC_B,
+        ETHERTYPE_IPV6,
+        &question,
+    ));
     assert!(host.net.ipv6_is_duplicate(0, address));
 }
 
@@ -1044,7 +1128,12 @@ fn a_neighbour_solicitation_gets_an_advertisement() {
     body.extend_from_slice(&[NDP_OPT_SOURCE_MAC, 1]);
     body.extend_from_slice(&MAC_B);
     let question = icmp6(theirs, solicited_node(mine), NDP_NS, [0; 4], &body);
-    host.give(eth(ipv6_multicast_mac(solicited_node(mine)), MAC_B, ETHERTYPE_IPV6, &question));
+    host.give(eth(
+        ipv6_multicast_mac(solicited_node(mine)),
+        MAC_B,
+        ETHERTYPE_IPV6,
+        &question,
+    ));
     let sent = host.take_sent();
     assert_eq!(sent.len(), 1);
     assert_eq!(Ethernet::parse(&sent[0]).unwrap().dst, MAC_B);
@@ -1069,7 +1158,12 @@ fn neighbour_discovery_from_off_the_link_is_ignored() {
     out.extend_from_slice(&body);
     write_icmp(&mut out, NDP_NS, 0, [0; 4], Some((theirs, mine)));
     // A hop limit of 64 means a router has been involved.
-    host.give(eth(MAC_A, MAC_B, ETHERTYPE_IPV6, &ipv6_packet(theirs, mine, PROTO_ICMPV6, 64, &out)));
+    host.give(eth(
+        MAC_A,
+        MAC_B,
+        ETHERTYPE_IPV6,
+        &ipv6_packet(theirs, mine, PROTO_ICMPV6, 64, &out),
+    ));
     assert!(host.take_sent().is_empty());
     assert_eq!(host.net.neighbour_v6(0, theirs), None);
 }
@@ -1101,7 +1195,12 @@ fn a_router_advertisement_gives_an_address_a_router_and_dns() {
     let router = ll([2, 0, 0, 0, 0, 1]);
     let prefix = [0xfe, 0xc0, 0, 0, 0, 0, 0, 0];
     let advert = router_advert(router, [2, 0, 0, 0, 0, 1], prefix, 1800);
-    host.give(eth(ipv6_multicast_mac(ALL_NODES), [2, 0, 0, 0, 0, 1], ETHERTYPE_IPV6, &advert));
+    host.give(eth(
+        ipv6_multicast_mac(ALL_NODES),
+        [2, 0, 0, 0, 0, 1],
+        ETHERTYPE_IPV6,
+        &advert,
+    ));
     assert_eq!(host.net.ipv6_router(0), Some(router));
     let global = with_interface_id(prefix, MAC_A);
     assert!(!host.net.has_ipv6(0, global), "it has to be checked first");
@@ -1119,7 +1218,12 @@ fn a_router_advertisement_from_a_global_address_is_ignored() {
     let mut host = ready_v6(MAC_A);
     let fake: Ipv6Addr = "2001:db8::1".parse().unwrap();
     let advert = router_advert(fake, [2, 0, 0, 0, 0, 1], [0xfe, 0xc0, 0, 0, 0, 0, 0, 0], 1800);
-    host.give(eth(ipv6_multicast_mac(ALL_NODES), [2, 0, 0, 0, 0, 1], ETHERTYPE_IPV6, &advert));
+    host.give(eth(
+        ipv6_multicast_mac(ALL_NODES),
+        [2, 0, 0, 0, 0, 1],
+        ETHERTYPE_IPV6,
+        &advert,
+    ));
     assert_eq!(host.net.ipv6_router(0), None);
 }
 
@@ -1130,7 +1234,12 @@ fn a_router_going_away_stops_being_used() {
     let prefix = [0xfe, 0xc0, 0, 0, 0, 0, 0, 0];
     let frame = |life| {
         let advert = router_advert(router, [2, 0, 0, 0, 0, 1], prefix, life);
-        eth(ipv6_multicast_mac(ALL_NODES), [2, 0, 0, 0, 0, 1], ETHERTYPE_IPV6, &advert)
+        eth(
+            ipv6_multicast_mac(ALL_NODES),
+            [2, 0, 0, 0, 0, 1],
+            ETHERTYPE_IPV6,
+            &advert,
+        )
     };
     host.give(frame(10));
     assert_eq!(host.net.ipv6_router(0), Some(router));
@@ -1163,7 +1272,12 @@ fn prefix_options_that_make_no_sense_add_nothing() {
         option[16..24].copy_from_slice(&prefix);
         body.extend_from_slice(&option);
         let advert = icmp6(router, ALL_NODES, NDP_RA, [64, 0, 0, 0], &body);
-        host.give(eth(ipv6_multicast_mac(ALL_NODES), [2, 0, 0, 0, 0, 1], ETHERTYPE_IPV6, &advert));
+        host.give(eth(
+            ipv6_multicast_mac(ALL_NODES),
+            [2, 0, 0, 0, 0, 1],
+            ETHERTYPE_IPV6,
+            &advert,
+        ));
         host.now += 2 * DAD_WAIT_MS;
         host.poll();
         host.poll();
@@ -1181,7 +1295,12 @@ fn an_ndp_option_with_no_length_cant_hang_things() {
     let mut body = mine.octets().to_vec();
     body.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0]);
     let question = icmp6(ll(MAC_B), solicited_node(mine), NDP_NS, [0; 4], &body);
-    host.give(eth(ipv6_multicast_mac(solicited_node(mine)), MAC_B, ETHERTYPE_IPV6, &question));
+    host.give(eth(
+        ipv6_multicast_mac(solicited_node(mine)),
+        MAC_B,
+        ETHERTYPE_IPV6,
+        &question,
+    ));
 }
 
 #[test]
@@ -1209,7 +1328,12 @@ fn a_closed_ipv6_port_gets_an_icmp_error() {
     let mut udp = vec![0; UDP_HEADER];
     udp.extend_from_slice(b"knock");
     write_udp(&mut udp, IpAddr::V6(theirs), IpAddr::V6(mine), 1, 2);
-    host.give(eth(MAC_A, MAC_B, ETHERTYPE_IPV6, &ipv6_packet(theirs, mine, PROTO_UDP, 64, &udp)));
+    host.give(eth(
+        MAC_A,
+        MAC_B,
+        ETHERTYPE_IPV6,
+        &ipv6_packet(theirs, mine, PROTO_UDP, 64, &udp),
+    ));
     let sent = host.take_sent();
     let (src, dst, kind, _, _) = sent_icmp6(&sent[0]);
     assert_eq!((src, dst, kind), (mine, theirs, ICMPV6_UNREACHABLE));
@@ -1230,7 +1354,12 @@ fn ipv6_fragments_come_in_as_one_datagram() {
         out.extend_from_slice(&((offset as u16) | u16::from(more)).to_be_bytes());
         out.extend_from_slice(&77u32.to_be_bytes());
         out.extend_from_slice(data);
-        eth(MAC_A, MAC_B, ETHERTYPE_IPV6, &ipv6_packet(theirs, mine, IPV6_FRAGMENT, 64, &out))
+        eth(
+            MAC_A,
+            MAC_B,
+            ETHERTYPE_IPV6,
+            &ipv6_packet(theirs, mine, IPV6_FRAGMENT, 64, &out),
+        )
     };
     host.give(fragment(1200, &whole[1200..], false));
     host.give(fragment(0, &whole[..1200], true));
@@ -1297,7 +1426,9 @@ fn udp_goes_round_loopback_on_both_versions() {
     let mut host = Host::bare(MAC_A);
     let (a, b) = (host.net.udp_open().unwrap(), host.net.udp_open().unwrap());
     host.net.udp_bind(a, sa(Ipv4Addr::UNSPECIFIED, 1000)).unwrap();
-    host.net.udp_send(b, Some(sa(Ipv4Addr::LOCALHOST, 1000)), b"round").unwrap();
+    host.net
+        .udp_send(b, Some(sa(Ipv4Addr::LOCALHOST, 1000)), b"round")
+        .unwrap();
     for _ in 0..3 {
         host.poll();
     }
@@ -1305,7 +1436,9 @@ fn udp_goes_round_loopback_on_both_versions() {
     let (length, from) = host.net.udp_recv(a, &mut out).unwrap();
     assert_eq!(&out[..length], b"round");
     assert_eq!(from.ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
-    host.net.udp_send(b, Some(sa6(Ipv6Addr::LOCALHOST, 1000)), b"six").unwrap();
+    host.net
+        .udp_send(b, Some(sa6(Ipv6Addr::LOCALHOST, 1000)), b"six")
+        .unwrap();
     for _ in 0..3 {
         host.poll();
     }
@@ -1426,7 +1559,10 @@ const A_CONFIG: Option<Ipv4Config> = Some(Ipv4Config {
 fn without_loopback_theres_no_way_to_get_there() {
     let mut net = Box::new(WithFeatures::<NoLoopback>::new());
     let tcp = net.tcp_open().unwrap();
-    assert_eq!(net.tcp_connect(tcp, sa(Ipv4Addr::LOCALHOST, 80)), Err(SocketError::NoRoute));
+    assert_eq!(
+        net.tcp_connect(tcp, sa(Ipv4Addr::LOCALHOST, 80)),
+        Err(SocketError::NoRoute)
+    );
 }
 
 #[test]
@@ -1438,10 +1574,24 @@ fn without_ipv6_it_ignores_ipv6_and_says_so() {
     assert!(link.sent.is_empty(), "no address, so nothing to check");
     assert_eq!(net.ipv6(0), None);
     let udp = net.udp_open().unwrap();
-    assert_eq!(net.udp_bind(udp, sa6(Ipv6Addr::UNSPECIFIED, 1)), Err(SocketError::Unsupported));
-    assert_eq!(net.udp_send(udp, Some(sa6(Ipv6Addr::LOCALHOST, 1)), b"x"), Err(SocketError::Unsupported));
-    assert_eq!(net.add_ipv6(0, Ipv6Addr::LOCALHOST, 64, 0), Err(SocketError::Unsupported));
-    let frame = eth(MAC_A, MAC_B, ETHERTYPE_IPV6, &ipv6_packet(ll(MAC_B), ll(MAC_A), PROTO_UDP, 64, &[0; 8]));
+    assert_eq!(
+        net.udp_bind(udp, sa6(Ipv6Addr::UNSPECIFIED, 1)),
+        Err(SocketError::Unsupported)
+    );
+    assert_eq!(
+        net.udp_send(udp, Some(sa6(Ipv6Addr::LOCALHOST, 1)), b"x"),
+        Err(SocketError::Unsupported)
+    );
+    assert_eq!(
+        net.add_ipv6(0, Ipv6Addr::LOCALHOST, 64, 0),
+        Err(SocketError::Unsupported)
+    );
+    let frame = eth(
+        MAC_A,
+        MAC_B,
+        ETHERTYPE_IPV6,
+        &ipv6_packet(ll(MAC_B), ll(MAC_A), PROTO_UDP, 64, &[0; 8]),
+    );
     link.incoming.push_back(frame);
     drive(&mut *net, &mut link, 1);
     assert_eq!(net.stats().unknown_ethertype, 1);
@@ -1453,10 +1603,14 @@ fn without_ipv4_it_ignores_ipv4_and_arp() {
     net.add_interface(MAC_A, 0).unwrap();
     assert_eq!(net.set_ipv4(0, A_CONFIG), Err(SocketError::Unsupported));
     let udp = net.udp_open().unwrap();
-    assert_eq!(net.udp_bind(udp, sa(Ipv4Addr::UNSPECIFIED, 1)), Err(SocketError::Unsupported));
+    assert_eq!(
+        net.udp_bind(udp, sa(Ipv4Addr::UNSPECIFIED, 1)),
+        Err(SocketError::Unsupported)
+    );
     let mut link = TestLink::default();
     link.incoming.push_back(arp_request(MAC_B, IP_B, IP_A));
-    link.incoming.push_back(eth(MAC_A, MAC_B, ETHERTYPE_IPV4, &ipv4(IP_B, IP_A, PROTO_UDP, &[0; 8])));
+    link.incoming
+        .push_back(eth(MAC_A, MAC_B, ETHERTYPE_IPV4, &ipv4(IP_B, IP_A, PROTO_UDP, &[0; 8])));
     drive(&mut *net, &mut link, 1);
     assert_eq!(net.stats().unknown_ethertype, 2);
 }
@@ -1548,7 +1702,12 @@ fn dhcp_gets_an_address_from_a_server() {
         message.extend_from_slice(&GATEWAY.octets());
         message.extend_from_slice(&[6, 4, 9, 9, 9, 9, 255]);
         let datagram = udp4(GATEWAY, IP_A, dhcpv4::SERVER_PORT, dhcpv4::CLIENT_PORT, &message);
-        eth(MAC_A, [2, 0, 0, 0, 0, 1], ETHERTYPE_IPV4, &ipv4(GATEWAY, IP_A, PROTO_UDP, &datagram))
+        eth(
+            MAC_A,
+            [2, 0, 0, 0, 0, 1],
+            ETHERTYPE_IPV4,
+            &ipv4(GATEWAY, IP_A, PROTO_UDP, &datagram),
+        )
     };
     let frame = answer(2, udp.payload);
     host.give(frame);
@@ -1745,7 +1904,8 @@ fn transfer_over_wire(pair: &mut Pair, length: usize, server: SocketAddr) {
                 got_b.extend_from_slice(&buffer[..count]);
             }
             let finished = |state| matches!(state, Some(TcpState::Closed | TcpState::TimeWait));
-            if finished(pair.a.net.tcp_state(client)) && finished(pair.b.net.tcp_state(stream)) && closed_a && closed_b {
+            if finished(pair.a.net.tcp_state(client)) && finished(pair.b.net.tcp_state(stream)) && closed_a && closed_b
+            {
                 break;
             }
         }
@@ -1865,9 +2025,24 @@ fn ndp_seeds(mine: [u8; 6]) -> Vec<Vec<u8>> {
     let advert = router_advert(them, MAC_B, [0xfe, 0xc0, 0, 0, 0, 0, 0, 0], 1800);
     vec![
         eth(mine, MAC_B, ETHERTYPE_IPV6, &advert),
-        eth(mine, MAC_B, ETHERTYPE_IPV6, &icmp6(them, me, NDP_NS, [0; 4], &with_option)),
-        eth(mine, MAC_B, ETHERTYPE_IPV6, &icmp6(them, me, NDP_NA, [0x60, 0, 0, 0], &with_option)),
-        eth(mine, MAC_B, ETHERTYPE_IPV6, &icmp6(them, me, ICMPV6_ECHO_REQUEST, [1; 4], b"ping")),
+        eth(
+            mine,
+            MAC_B,
+            ETHERTYPE_IPV6,
+            &icmp6(them, me, NDP_NS, [0; 4], &with_option),
+        ),
+        eth(
+            mine,
+            MAC_B,
+            ETHERTYPE_IPV6,
+            &icmp6(them, me, NDP_NA, [0x60, 0, 0, 0], &with_option),
+        ),
+        eth(
+            mine,
+            MAC_B,
+            ETHERTYPE_IPV6,
+            &icmp6(them, me, ICMPV6_ECHO_REQUEST, [1; 4], b"ping"),
+        ),
         eth(mine, MAC_B, ETHERTYPE_IPV6, &frag),
     ]
 }
@@ -1886,8 +2061,18 @@ fn v4_seeds() -> Vec<Vec<u8>> {
         frame(PROTO_TCP, &tcp4(IP_B, IP_A, seg(1001, 5, TCP_ACK), b"data")),
         frame(PROTO_ICMP, &icmp),
         frame(200, b"who"),
-        eth(MAC_A, MAC_B, ETHERTYPE_IPV4, &ipv4_full(IP_B, IP_A, PROTO_UDP, 7, true, 0, &[1; 800])),
-        eth(MAC_A, MAC_B, ETHERTYPE_IPV4, &ipv4_full(IP_B, IP_A, PROTO_UDP, 7, false, 800, &[2; 400])),
+        eth(
+            MAC_A,
+            MAC_B,
+            ETHERTYPE_IPV4,
+            &ipv4_full(IP_B, IP_A, PROTO_UDP, 7, true, 0, &[1; 800]),
+        ),
+        eth(
+            MAC_A,
+            MAC_B,
+            ETHERTYPE_IPV4,
+            &ipv4_full(IP_B, IP_A, PROTO_UDP, 7, false, 800, &[2; 400]),
+        ),
     ]
 }
 
@@ -1895,7 +2080,11 @@ fn v4_seeds() -> Vec<Vec<u8>> {
 fn no_frame_anyone_can_send_breaks_anything() {
     let mut rng = Rng::new(0xbad);
     for round in 0..40 {
-        let mut host = if round % 2 == 0 { Host::v4(MAC_A, IP_A) } else { ready_v6(MAC_A) };
+        let mut host = if round % 2 == 0 {
+            Host::v4(MAC_A, IP_A)
+        } else {
+            ready_v6(MAC_A)
+        };
         // Everything it might be asked to be doing.
         let listener = listening_on_80(&mut host);
         let udp = host.net.udp_open().unwrap();

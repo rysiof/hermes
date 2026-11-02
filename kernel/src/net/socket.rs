@@ -13,18 +13,18 @@
 //! [`FAILED`]: super::FAILED
 
 use super::{Deadline, EVENTS, FAILED, READABLE, WRITABLE, lock, now_ms, start, with_stack};
+#[cfg(CONFIG_POLL)]
+use crate::poll::PollEvent;
 use crate::sync::{Event, EventMode};
 use crate::time::Timeout;
 use core::net::SocketAddr;
 pub use hermes_kcore::net::stack::SocketError;
 #[cfg(CONFIG_NET_TCP)]
 use hermes_kcore::net::stack::TcpHandle;
-#[cfg(CONFIG_NET_TCP)]
-pub use hermes_kcore::net::tcp::State as TcpState;
 #[cfg(CONFIG_NET_UDP)]
 use hermes_kcore::net::stack::UdpHandle;
-#[cfg(CONFIG_POLL)]
-use crate::poll::PollEvent;
+#[cfg(CONFIG_NET_TCP)]
+pub use hermes_kcore::net::tcp::State as TcpState;
 
 /// Waits for an event to have these bits. Says if time ran out, for those it's for to work out what that means.
 fn wait(event: &'static Event, mask: u32, deadline: Deadline) -> Result<(), SocketError> {
@@ -219,7 +219,9 @@ impl TcpListener {
         start();
         let handle = with_stack(|stack| {
             let handle = stack.tcp_open()?;
-            let result = stack.tcp_bind(handle, local).and_then(|()| stack.tcp_listen(handle, backlog));
+            let result = stack
+                .tcp_bind(handle, local)
+                .and_then(|()| stack.tcp_listen(handle, backlog));
             if let Err(error) = result {
                 let _ = stack.tcp_close(handle, now_ms());
                 return Err(error);
@@ -395,4 +397,3 @@ impl Drop for UdpSocket {
         });
     }
 }
-
