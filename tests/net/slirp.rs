@@ -313,7 +313,7 @@ hermes::thread!(WORKER, stack = 4096, priority = 25, worker);
 
 fn worker() {
     let mut state = 1u32;
-    for _ in 0..3_000_000 {
+    for _ in 0..20_000_000 {
         state = core::hint::black_box(state.wrapping_mul(31).wrapping_add(7));
     }
     WORK_DONE.give();

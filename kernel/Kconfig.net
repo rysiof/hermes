@@ -2,7 +2,7 @@ menu "Networking"
 
 config NETWORKING
 	bool "The network stack"
-	depends on MULTITHREADING
+	depends on MULTITHREADING && !ARMV6_M
 	help
 	  hermes::net: the stack in kcore::net, on a thread of its own, with what's turned on below.
 	  It takes no space in an image without this. Everything below is off unless asked for.

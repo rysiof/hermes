@@ -10,6 +10,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py --shard 1/4 # every fourth, to share out across checkouts
     ci/mutation_test.py sync:      # the synchronization primitives
     ci/mutation_test.py libs:      # services and libraries
+    ci/mutation_test.py net:       # the network stack
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -19,6 +20,39 @@ import sys
 
 # Name, file, text to replace, what with, and the test that must then fail.
 MUTATIONS = [
+ ("net: internet checksum not inverted","kernel/kcore/src/net/checksum.rs","    !(sum as u16)","    sum as u16","//kernel/kcore:kcore_test"),
+ ("net: IPv4 header checksum not checked","kernel/kcore/src/net/wire.rs","if checksum::of(packet.get(..header)?) != 0 {","if packet.get(..header)?.is_empty() {","//kernel/kcore:kcore_test"),
+ ("net: UDP checksum not checked","kernel/kcore/src/net/wire.rs","if (carried != 0 || src.is_ipv6()) && checksum::transport(src, dst, PROTO_UDP, datagram) != 0 {","if carried == 0 && src.is_ipv6() {","//kernel/kcore:kcore_test"),
+ ("net: TCP checksum not checked","kernel/kcore/src/net/wire.rs","if checksum::transport(src, dst, PROTO_TCP, data) != 0 {\n            return None;\n        }\n        Self::parse_unchecked(data)","Self::parse_unchecked(data)","//kernel/kcore:kcore_test"),
+ ("net: tcp checksum wrong on the wire, as slirp sees it","kernel/kcore/src/net/wire.rs","let sum = checksum::transport(src, dst, PROTO_TCP, out);\n    out[16..18].copy_from_slice(&sum.to_be_bytes());","let _ = checksum::transport(src, dst, PROTO_TCP, out);","//tests/net:slirp_qemu_riscv64"),
+ ("net: overlapping fragments are believed","kernel/kcore/src/net/reassembly.rs","if at < self.count && self.pieces[at].0 < end {","if at > self.count {","//kernel/kcore:kcore_test"),
+ ("net: ICMP errors aren't limited","kernel/kcore/src/net/stack.rs","if self.icmp_errors_left == 0 {","if self.second == u64::MAX {","//kernel/kcore:kcore_test"),
+ ("net: a broadcast echo gets an answer","kernel/kcore/src/net/stack.rs","if !broadcast {\n                    self.answer_echo(ctx, src, dst, ICMP_ECHO_REPLY, &icmp);","if broadcast || !broadcast {\n                    self.answer_echo(ctx, src, dst, ICMP_ECHO_REPLY, &icmp);","//kernel/kcore:kcore_test"),
+ ("net: frames for others are taken in","kernel/kcore/src/net/stack.rs","if ethernet.dst != mine && ethernet.dst[0] & 1 == 0 {","if ethernet.dst == [1; 6] {","//kernel/kcore:kcore_test"),
+ ("net: anything ARP hears makes an entry","kernel/kcore/src/net/stack.rs","                self.arp.update(key, arp.sender_mac, ctx.now);","                self.arp.learn(key, arp.sender_mac, ctx.now);","//kernel/kcore:kcore_test"),
+ ("net: a poll takes as much as there is","kernel/kcore/src/net/stack.rs","while taken < budget {","while taken < usize::MAX {","//kernel/kcore:kcore_test"),
+ ("net: neighbour discovery from off the link is believed","kernel/kcore/src/net/stack.rs","NDP_NS | NDP_NA | NDP_RA if hop_limit == NDP_HOP_LIMIT && icmp.code == 0 => {","NDP_NS | NDP_NA | NDP_RA if icmp.code == 0 => {","//kernel/kcore:kcore_test"),
+ ("net: a router's advertisement from anywhere is believed","kernel/kcore/src/net/stack.rs","if !src.is_unicast_link_local() {\n            return;","if src.is_loopback() {\n            return;","//kernel/kcore:kcore_test"),
+ ("net: no limit to half-open connections","kernel/kcore/src/net/stack.rs","self.free_tcp().filter(|_| waiting < self.tcp[listener].backlog)","self.free_tcp().filter(|_| waiting < usize::MAX)","//kernel/kcore:kcore_test"),
+ ("net: half-open connections that time out stay","kernel/kcore/src/net/stack.rs","(slot.tcb.is_orphan() || slot.parent.is_some())","slot.tcb.is_orphan()","//kernel/kcore:kcore_test"),
+ ("net: tcp resets anywhere in the window count","kernel/kcore/src/net/tcp.rs","if segment.seq == self.rcv_nxt {\n                self.on_reset();","if segment.seq != 0 {\n                self.on_reset();","//kernel/kcore:kcore_test"),
+ ("net: tcp ack after going back says where it went back to","kernel/kcore/src/net/tcp.rs","let plain_ack = Segment {\n            seq: self.snd_max,","let plain_ack = Segment {\n            seq: self.snd_nxt,","//kernel/kcore:kcore_test"),
+ ("net: tcp refuses the next byte with its gaps full","kernel/kcore/src/net/tcp.rs","if first == MAX_OUT_OF_ORDER {\n                    return false;","if first <= MAX_OUT_OF_ORDER {\n                    return false;","//kernel/kcore:kcore_test"),
+ ("net: tcp doesn't retransmit fast","kernel/kcore/src/net/tcp.rs","} else if self.dup_acks == 3 {","} else if self.dup_acks == 255 {","//kernel/kcore:kcore_test"),
+ ("net: tcp times segments it sent twice","kernel/kcore/src/net/tcp.rs","        // Karn's algorithm: the time of a segment sent twice says nothing.\n        self.timing = None;\n","","//kernel/kcore:kcore_test"),
+ ("net: tcp treats a shut window as duplicate ACKs","kernel/kcore/src/net/tcp.rs","            && in_flight > 0\n            && window != 0\n","            && in_flight > 0\n","//kernel/kcore:kcore_test"),
+ ("net: tcp takes an ACK for what it never sent","kernel/kcore/src/net/tcp.rs","if seq_lt(self.snd_max, ack) {\n            // RFC 9293","if seq_lt(self.snd_max, ack) && ack == 0 {\n            // RFC 9293","//kernel/kcore:kcore_test"),
+ ("net: tcp takes data past its window","kernel/kcore/src/net/tcp.rs","let room = self.rx.window().saturating_sub(offset);","let room = usize::MAX;","//kernel/kcore:kcore_test"),
+ ("net: dhcp takes replies to anyone","kernel/kcore/src/net/dhcpv4.rs","|| message.get(4..8)? != self.xid.to_be_bytes()\n","","//kernel/kcore:kcore_test"),
+ ("net: dhcp answer to an unaddressed host is dropped","kernel/kcore/src/net/stack.rs","self.ifaces[index].dhcp.is_some_and(|c| c.is_waiting())","self.ifaces[index].dhcp.is_some_and(|c| !c.is_waiting())","//kernel/kcore:kcore_test"),
+ ("net: dns takes answers to another question","kernel/kcore/src/net/dns.rs","    if word(0)? != id {\n        return Err(DnsError::Malformed);\n    }\n","","//kernel/kcore:kcore_test"),
+ ("net: sntp takes answers to another request","kernel/kcore/src/net/sntp.rs","    if message[24..32] != origin.to_be_bytes() {\n        return Err(SntpError::WrongOrigin);\n    }\n","","//kernel/kcore:kcore_test"),
+ ("net: http believes two lengths","kernel/kcore/src/net/http.rs","if found.is_some_and(|earlier| earlier != value) {","if found.is_some_and(|earlier| earlier == 0 && value == 0) {","//kernel/kcore:kcore_test"),
+ ("net: websocket takes any accept key","kernel/kcore/src/net/websocket.rs",".is_some_and(|value| value.as_bytes() == accept_for(key))",".is_some_and(|value| !value.is_empty() || key[0] == 0)","//kernel/kcore:kcore_test"),
+ ("net: the thread doesn't rest in a flood","kernel/src/net/mod.rs","thread::sleep_ticks((finished - started) + 2);","thread::yield_now();","//tests/net:flood_qemu_riscv64"),
+ ("net: the thread isn't told of new work","kernel/src/net/mod.rs","    drop(guard);\n    kick();\n    result\n}\n\n/// A network interface.","    drop(guard);\n    result\n}\n\n/// A network interface.","//tests/net:loopback_native_sim"),
+ ("net: socket events never change","kernel/src/net/mod.rs","if now != shared.told[index] {","if now == shared.told[index] && now == 0xff {","//tests/net:loopback_qemu_riscv64"),
+ ("net: ARP's reply is wrong to a hand-written far end","kernel/kcore/src/net/stack.rs","self.send_arp(ctx, iface, ARP_REPLY, mine, config.address, arp.sender_mac, arp.sender_mac, arp.sender_ip);","self.send_arp(ctx, iface, ARP_REPLY, mine, arp.sender_ip, arp.sender_mac, arp.sender_mac, arp.sender_ip);","//tests/net:raw_qemu_x86_64"),
  ("shell: console handler takes one byte per interrupt","kernel/src/console.rs","while let Some(byte) = CONSOLE.poll_in() {","if let Some(byte) = CONSOLE.poll_in() {","//tests/services:serial_qemu_riscv64"),
  ("shell: ns16550 interrupts for every byte","drivers/src/serial/ns16550.rs","const FCR_ENABLE_AND_CLEAR: u8 = 0b1000_0111;","const FCR_ENABLE_AND_CLEAR: u8 = 0b0000_0111;","//tests/services:serial_qemu_riscv64"),
  ("shell: ns16550 port i/o interrupts for every byte","drivers/src/serial/ns16550_pio.rs","const FCR_ENABLE_AND_CLEAR: u8 = 0b1000_0111;","const FCR_ENABLE_AND_CLEAR: u8 = 0b0000_0111;","//tests/services:serial_qemu_x86_64"),

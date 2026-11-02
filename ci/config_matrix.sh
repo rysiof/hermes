@@ -146,4 +146,30 @@ check FLASH_MAP=y,NVS=y,SETTINGS=y //tests/smoke/... //tests/kernel/threads/...
 check FLASH_MAP=y,NVS=y,SETTINGS=y,HEAP=n //tests/smoke/...
 check FLASH_MAP=y,NVS=y,SETTINGS=y,MULTITHREADING=n //tests/kernel/single/...
 check FLASH_MAP=y,NVS=y,HEAP=n,STORAGE=n "${SERVICES[1]}"
+# Networking's off unless asked for, and has to stay out of the way, with each of its options off in turn, and each
+# of what's on top of it on by itself. //tests/net:config asks for it all and has what's off say so.
+NET_CONFIG=(//tests/net:config_native_sim //tests/net:config_qemu_riscv64)
+check NET_IPV4=n,NET_IPV4_FRAGMENT=n,NET_DHCPV4=n "${NET_CONFIG[@]}"
+check NET_IPV6=n,NET_IPV6_FRAGMENT=n,NET_IPV6_DAD=n "${NET_CONFIG[@]}"
+check NET_TCP=n "${NET_CONFIG[@]}"
+check NET_UDP=n,NET_DHCPV4=n "${NET_CONFIG[@]}"
+check NET_UDP=n,NET_TCP=n,NET_SOCKETS=n,NET_DHCPV4=n "${NET_CONFIG[@]}"
+check NET_SOCKETS=n "${NET_CONFIG[@]}"
+check NET_LOOPBACK=n "${NET_CONFIG[@]}"
+check NET_DHCPV4=n "${NET_CONFIG[@]}"
+check NET_IPV4_FRAGMENT=n,NET_IPV6_FRAGMENT=n "${NET_CONFIG[@]}"
+check NET_IPV6_DAD=n "${NET_CONFIG[@]}"
+check DNS_RESOLVER=y "${NET_CONFIG[@]}"
+check SNTP=y "${NET_CONFIG[@]}"
+check MQTT_LIB=y "${NET_CONFIG[@]}"
+check COAP=y "${NET_CONFIG[@]}"
+check HTTP_CLIENT=y "${NET_CONFIG[@]}"
+check HTTP_SERVER=y "${NET_CONFIG[@]}"
+check TFTP_LIB=y "${NET_CONFIG[@]}"
+check WEBSOCKET_CLIENT=y "${NET_CONFIG[@]}"
+check WORKQUEUE=n,LOADER=n //tests/net:loopback_qemu_riscv64
+check USERSPACE=n //tests/net:loopback_qemu_riscv64 //tests/net:slirp_qemu_x86_64
+check PM=n //tests/net:loopback_qemu_riscv64
+check POLL=n,HEAP=n //tests/net:config_qemu_riscv64
+
 exit "${status}"

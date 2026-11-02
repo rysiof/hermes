@@ -101,7 +101,7 @@ static WORK_LEFT: AtomicU32 = AtomicU32::new(0);
 /// A thread of low priority, with something to get through, that it can only do with the CPU to itself.
 fn worker() {
     let mut state = 1u32;
-    for _ in 0..3_000_000 {
+    for _ in 0..20_000_000 {
         state = core::hint::black_box(state.wrapping_mul(31).wrapping_add(7));
     }
     WORK_LEFT.fetch_sub(1, Ordering::Relaxed);
