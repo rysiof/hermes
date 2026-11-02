@@ -47,7 +47,12 @@ fn partner() {
     }
 }
 
-hermes::thread!(PARTNER, stack = 4096, priority = hermes_config::MAIN_THREAD_PRIORITY as u8, partner);
+hermes::thread!(
+    PARTNER,
+    stack = 4096,
+    priority = hermes_config::MAIN_THREAD_PRIORITY as u8,
+    partner
+);
 
 hermes::ktest! {
     fn x87_registers_survive_a_switch() {

@@ -68,7 +68,9 @@ unsafe impl Arch for Cpu {
             frame.add(FRAME_I0).write(arg);
             frame.add(FRAME_FP).write(top);
             // `ret` is to two instructions past this: one for the call and one for its delay slot.
-            frame.add(FRAME_RETURN).write(__thread_start as *const () as usize - 2 * WORD);
+            frame
+                .add(FRAME_RETURN)
+                .write(__thread_start as *const () as usize - 2 * WORD);
         }
         Context { sp }
     }

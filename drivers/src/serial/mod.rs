@@ -32,10 +32,10 @@ pub mod pl011;
 pub mod sifive;
 #[cfg(CONFIG_SIM_DEVICES)]
 pub mod sim;
-#[cfg(CONFIG_UART_XTENSA_SIM)]
-pub mod xtensa_sim;
 #[cfg(CONFIG_UART_XLNX_PS)]
 pub mod xlnx_ps;
+#[cfg(CONFIG_UART_XTENSA_SIM)]
+pub mod xtensa_sim;
 
 macro_rules! console_type {
     (ns16550, $node:ident) => {

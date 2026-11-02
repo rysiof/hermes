@@ -153,7 +153,10 @@ fn expected() -> Expected {
             has_enable_bit: true,
         }
     }
-    #[cfg(any(all(target_arch = "arm", CONFIG_CPU_CORTEX_M, not(CONFIG_CPU_HAS_DCACHE)), CONFIG_NEW_ARCH_NO_CACHE))]
+    #[cfg(any(
+        all(target_arch = "arm", CONFIG_CPU_CORTEX_M, not(CONFIG_CPU_HAS_DCACHE)),
+        CONFIG_NEW_ARCH_NO_CACHE
+    ))]
     {
         Expected {
             data_line: 0,
