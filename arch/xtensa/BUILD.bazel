@@ -6,6 +6,10 @@ hermes_asm(
     srcs = ["src/port.s"],
     cpu = "esp32",
     library = "hermes_xtensa_asm",
+    target_compatible_with = select({
+        "//build/platforms:is_xtensa": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
     triple = "xtensa-none-elf",
 )
 

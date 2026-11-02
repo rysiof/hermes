@@ -61,8 +61,8 @@ config RISCV_64BIT
 config NEW_ARCH_NO_CACHE
 	bool
 	help
-	  A port with no cache maintenance, which is every port to QEMU that's a model of a CPU with
-	  caches it doesn't simulate, and didn't need one to show it works. For tests to know.
+	  A port with no cache maintenance, as QEMU has no caches of these CPUs to model, for tests to know
+	  that nothing is there.
 
 config CPU_CORTEX_M
 	bool

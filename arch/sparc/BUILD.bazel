@@ -7,6 +7,10 @@ hermes_asm(
     cpu = "leon3",
     mattr = "+soft-float",
     library = "hermes_sparc_asm",
+    target_compatible_with = select({
+        "//build/platforms:is_sparc": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
     triple = "sparc-unknown-none-elf",
 )
 
