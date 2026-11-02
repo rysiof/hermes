@@ -6,16 +6,19 @@ hermes_test(
     srcs = ["main.rs"],
     boards = SMP_BOARDS,
     conf = "prj.conf",
-    timeout_secs = 120,
+    size = "medium",
+    timeout_secs = 280,
 )
 
-# As above, with locks given out in order.
+# As above, with locks given out in order. On a busy host this can take many times as long, as each
+# CPU has to wait for its turn even if the CPU whose turn it is isn't being given any time by the host.
 hermes_test(
     name = "smp_ticket",
     srcs = ["main.rs"],
     boards = SMP_BOARDS,
     conf = "ticket.conf",
-    timeout_secs = 120,
+    size = "medium",
+    timeout_secs = 280,
 )
 
 hermes_test(

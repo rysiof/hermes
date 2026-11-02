@@ -2330,8 +2330,8 @@ memory here and there, and a few cache instructions per look at a ring. SD's SDH
 `CONFIG_SMP` has every CPU run threads, at the same time. `CONFIG_MP_MAX_NUM_CPUS` says how many, and the
 machine has to have them. Boards are `qemu_arm64_smp` (PSCI, GICv3), `qemu_riscv64_smp` (harts waiting at
 reset, the CLINT), `qemu_x86_64_smp` (a way in from real mode, local APICs) and `qemu_cortex_a15_smp` (PSCI, GICv2),
-each with `-smp 4` and one host thread per CPU: `-accel tcg,thread=multi`. On a GICv2 the soft line is an SGI, where
-elsewhere it's an SPI, since an SPI is the one line for all CPUs: so there it can't be masked.
+each with `-smp 4` and one host thread per CPU: `-accel tcg,thread=multi`. A GICv2's soft line with SMP is an SGI rather
+than an SPI, as an SPI is one line for all CPUs: so there it can't be masked.
 
 ```rust
 WORKER.set_cpu_mask(hermes::smp::cpu_bit(1));   // with CONFIG_SCHED_CPU_MASK
@@ -2401,7 +2401,9 @@ no change: it was already waiting on kernel state for a handler to end, wherever
 
 **Spinlocks.** `SpinLock` spins for real, and `CONFIG_TICKET_SPINLOCKS` has both it and the kernel lock serve CPUs
 in the order they asked. The two kinds of lock itself are in `kcore::spin`, where a test can hammer them with host threads.
-Nothing in the kernel takes a `SpinLock`, so there's no order to get wrong there, but something that takes the kernel lock
+Tickets hand the lock to a particular CPU, so on a host short of CPUs, every hand-off can be waiting for a host thread that
+isn't running: `tests/smp` takes many times as long with them under load, which is what they cost, and why they're not the
+default. Nothing in the kernel takes a `SpinLock`, so there's no order to get wrong there, but something that takes the kernel lock
 (any kernel call) while holding one, against another CPU doing the opposite, deadlocks. The two `IrqCell`s
 in the drivers had only needed masking, so they have a flag of their own now, which goes last in any such order.
 
