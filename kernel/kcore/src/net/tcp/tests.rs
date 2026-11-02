@@ -4,7 +4,6 @@
 use super::*;
 use crate::testutil::Rng;
 use std::boxed::Box;
-use std::collections::VecDeque;
 use std::vec;
 use std::vec::Vec;
 
@@ -314,6 +313,20 @@ fn out_of_order_data_is_kept_and_acked_at_once_for_what_is_missing() {
 }
 
 #[test]
+fn the_next_byte_is_taken_however_many_gaps_there_are_ahead_of_it() {
+    let mut t = connected();
+    // More separate pieces ahead than it keeps track of.
+    for piece in 0..2 * MAX_OUT_OF_ORDER as u32 {
+        assert_eq!(t.on_segment(&seg(5011 + 20 * piece, 101, TCP_ACK, 4096, &[7; 10]), 2), None);
+    }
+    assert!(!t.readable());
+    assert_eq!(t.on_segment(&seg(5001, 101, TCP_ACK, 4096, &[1; 10]), 3), None);
+    let mut out = [0; 32];
+    assert_eq!(t.recv(&mut out), Ok(20), "it and the piece just after it");
+    assert_eq!(out[..20], [[1; 10], [7; 10]].concat());
+}
+
+#[test]
 fn data_outside_the_window_doesnt_go_in_and_gets_an_ack() {
     let mut t = connected();
     for seq in [5001 + 4096, 5001 + 100_000, 4000, 5001u32.wrapping_sub(0x8000_0000)] {
@@ -447,6 +460,25 @@ fn a_timeout_sends_again_from_the_oldest_and_backs_off() {
     // An ACK for what's been sent, before it went again, is still fine.
     assert_eq!(t.on_segment(&seg(5001, second.seq + 1000, TCP_ACK, 4096, &[]), 10 + rto + 1), None);
     assert_eq!(t.unacknowledged(), 0);
+}
+
+#[test]
+fn an_ack_after_going_back_still_says_how_far_it_had_got() {
+    let mut t = connected();
+    assert_eq!(t.send(&[1; 2000]), Ok(2000));
+    let sent = send_next(&mut t, 2).unwrap();
+    send_next(&mut t, 2).unwrap();
+    let rto = t.rto;
+    // Only one goes back out, as it's starting again from one segment at a time.
+    assert_eq!(send_next(&mut t, 2 + rto).unwrap().seq, sent.seq);
+    assert_eq!(t.next_segment(), None);
+    // The far end's own retransmission gets an ACK. With the sequence number from before where the
+    // far end is, it wouldn't be looked at, and if both ends do so the connection is over.
+    assert_eq!(t.on_segment(&seg(5000, 101, TCP_ACK, 4096, b"x"), 2 + rto), None);
+    t.rto_deadline = Some(u64::MAX);
+    let ack = t.next_segment().unwrap();
+    assert_eq!(ack.flags, TCP_ACK);
+    assert_eq!(ack.seq, sent.seq + 2000);
 }
 
 #[test]
@@ -1312,5 +1344,4 @@ fn deadlines_are_said_ahead_of_time() {
     assert_eq!(t.next_deadline(), Some(100 + t.rto));
     assert_eq!(t.on_segment(&seg(5001, 111, TCP_ACK, 4096, &[1; 10]), 101), None);
     assert_eq!(t.next_deadline(), Some(101 + DELAYED_ACK_MS));
-    let _ = VecDeque::<u8>::new();
 }

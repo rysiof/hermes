@@ -1,0 +1,37 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
+
+_VIRTIO_BOARDS = ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"]
+
+hermes_test(
+    name = "loopback",
+    srcs = ["loopback.rs"],
+    boards = ["native_sim"] + _VIRTIO_BOARDS,
+    conf = "loopback.conf",
+    timeout_secs = 120,
+    size = "medium",
+)
+
+# QEMU's default interface on arm64's virt would otherwise be found first.
+_SLIRP = [
+    "-nic",
+    "none",
+    "-netdev",
+    "user,id=n0,ipv4=on,ipv6=on,hostfwd=tcp:127.0.0.1:0-:8080,hostfwd=udp:127.0.0.1:0-:9000",
+    "-device",
+    "virtio-net-pci,romfile=,netdev=n0,mac={peer_mac}",
+]
+
+hermes_test(
+    name = "slirp",
+    srcs = ["slirp.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "slirp.conf",
+    net_peer = True,
+    overlay = "net.overlay",
+    qemu_args = _SLIRP,
+    size = "large",
+    timeout_secs = 400,
+    deps = ["//drivers"],
+)

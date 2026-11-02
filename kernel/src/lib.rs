@@ -37,6 +37,8 @@ mod log_macros;
 pub mod mem;
 #[cfg(CONFIG_MM)]
 pub mod mm;
+#[cfg(CONFIG_NETWORKING)]
+pub mod net;
 #[cfg(CONFIG_NVS)]
 pub mod nvs;
 #[cfg(CONFIG_PM)]

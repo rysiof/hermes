@@ -1,0 +1,492 @@
+//! The network stack, after Zephyr's `subsys/net`: `kcore::net::stack` behind a mutex, and a thread that
+//! runs it. Everything that decides anything is in kcore, where it's tested on the host. What's here is
+//! holding it, waiting, and turning Kconfig into a type.
+//!
+//! ```ignore
+//! let interface = hermes::net::attach("eth0")?;
+//! interface.start_dhcp()?;
+//! interface.wait_for_ipv4(Timeout::from_millis(5000))?;
+//! let mut stream = hermes::net::socket::TcpStream::connect(server, Timeout::Forever)?;
+//! stream.write_all(b"hello", Timeout::Forever)?;
+//! ```
+//!
+//! **The thread is the only one that touches devices.** Socket calls change what's in the sockets, and then
+//! wake it. It polls devices, since the virtio driver can't yet do otherwise, every
+//! `CONFIG_NET_POLL_INTERVAL_MS`, or when told there's something to do.
+//!
+//! **A flood can't take the CPU.** It takes `CONFIG_NET_RX_BUDGET` frames from each device each time round.
+//! If there might be more, it sleeps for longer than it was just busy, however it's been kept waiting,
+//! so that everything else gets at least half of the time, whatever its priority. If frames go on
+//! arriving faster than that, a device's queue fills up and the rest are lost, as they should be.
+
+use crate::sync::{Event, Locked, Semaphore};
+use crate::thread;
+use crate::time::{self, Timeout};
+use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use core::sync::atomic::{AtomicBool, Ordering};
+use hermes_drivers::ethernet::{self, Ethernet, EthernetError};
+use hermes_kcore::net::stack::{Buffers, Features, Link, LinkError, MAX_FRAME, Readiness, Stack};
+pub use hermes_kcore::net::stack::{Ipv4Config, SocketError, Stats};
+
+#[cfg(CONFIG_NET_SOCKETS)]
+pub mod socket;
+
+struct Configured;
+
+impl Features for Configured {
+    const IPV4: bool = cfg!(CONFIG_NET_IPV4);
+    const IPV6: bool = cfg!(CONFIG_NET_IPV6);
+    const UDP: bool = cfg!(CONFIG_NET_UDP);
+    const TCP: bool = cfg!(CONFIG_NET_TCP);
+    const LOOPBACK: bool = cfg!(CONFIG_NET_LOOPBACK);
+    const DHCPV4: bool = cfg!(CONFIG_NET_DHCPV4);
+    const IPV4_FRAGMENT: bool = cfg!(CONFIG_NET_IPV4_FRAGMENT);
+    const IPV6_FRAGMENT: bool = cfg!(CONFIG_NET_IPV6_FRAGMENT);
+    const IPV6_DAD: bool = cfg!(CONFIG_NET_IPV6_DAD);
+}
+
+const IFACES: usize = hermes_config::NET_IF_MAX_COUNT as usize;
+const NEIGHBOURS: usize = hermes_config::NET_NEIGHBOR_TABLE_SIZE as usize;
+const CONTEXTS: usize = hermes_config::NET_MAX_CONTEXTS as usize;
+
+#[cfg(CONFIG_NET_TCP)]
+mod tcp_sizes {
+    pub const SOCKETS: usize = super::CONTEXTS;
+    pub const TX: usize = hermes_config::NET_TCP_MAX_SEND_WINDOW_SIZE as usize;
+    pub const RX: usize = hermes_config::NET_TCP_MAX_RECV_WINDOW_SIZE as usize;
+}
+#[cfg(not(CONFIG_NET_TCP))]
+mod tcp_sizes {
+    pub const SOCKETS: usize = 0;
+    pub const TX: usize = 0;
+    pub const RX: usize = 0;
+}
+
+#[cfg(CONFIG_NET_UDP)]
+mod udp_sizes {
+    pub const SOCKETS: usize = super::CONTEXTS;
+    pub const QUEUE: usize = hermes_config::NET_UDP_QUEUE_SIZE as usize;
+}
+#[cfg(not(CONFIG_NET_UDP))]
+mod udp_sizes {
+    pub const SOCKETS: usize = 0;
+    pub const QUEUE: usize = 0;
+}
+
+#[cfg(any(CONFIG_NET_IPV4_FRAGMENT, CONFIG_NET_IPV6_FRAGMENT))]
+mod fragment_sizes {
+    pub const SLOTS: usize = hermes_config::NET_FRAGMENT_MAX_COUNT as usize;
+    pub const SIZE: usize = hermes_config::NET_FRAGMENT_MAX_SIZE as usize;
+}
+#[cfg(not(any(CONFIG_NET_IPV4_FRAGMENT, CONFIG_NET_IPV6_FRAGMENT)))]
+mod fragment_sizes {
+    pub const SLOTS: usize = 0;
+    pub const SIZE: usize = 0;
+}
+
+#[cfg(CONFIG_NET_LOOPBACK)]
+const LOOP_BYTES: usize = hermes_config::NET_LOOPBACK_QUEUE_SIZE as usize;
+#[cfg(not(CONFIG_NET_LOOPBACK))]
+const LOOP_BYTES: usize = 0;
+
+type NetStack = Stack<
+    Configured,
+    IFACES,
+    { tcp_sizes::SOCKETS },
+    { tcp_sizes::TX },
+    { tcp_sizes::RX },
+    { udp_sizes::SOCKETS },
+    { udp_sizes::QUEUE },
+    NEIGHBOURS,
+    { fragment_sizes::SLOTS },
+    { fragment_sizes::SIZE },
+    LOOP_BYTES,
+>;
+
+const TX_BUFFER: usize = NetStack::TX_BUFFER;
+const SOCKET_EVENTS: usize = tcp_sizes::SOCKETS + udp_sizes::SOCKETS;
+
+struct Shared {
+    stack: NetStack,
+    links: [Option<&'static dyn Ethernet>; IFACES],
+    rx: [u8; MAX_FRAME],
+    tx: [u8; TX_BUFFER],
+    reassembly: [u8; fragment_sizes::SIZE],
+    /// What each socket's event has been told, so that it isn't told again.
+    told: [u8; SOCKET_EVENTS],
+    /// Whether all the interfaces there are have devices to look at.
+    polled: bool,
+}
+
+static SHARED: Locked<Shared> = Locked::new(Shared {
+    stack: NetStack::new(),
+    links: [None; IFACES],
+    rx: [0; MAX_FRAME],
+    tx: [0; TX_BUFFER],
+    reassembly: [0; fragment_sizes::SIZE],
+    told: [0; SOCKET_EVENTS],
+    polled: false,
+});
+
+/// Tells the thread there's something to do. It only needs to know once.
+static KICK: Semaphore = Semaphore::new(0, 1);
+static STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Each socket's readiness, for anyone to wait on, or to poll along with other things: by socket number,
+/// TCP first. See [`READABLE`] and the rest.
+#[allow(clippy::declare_interior_mutable_const)]
+const NEW_EVENT: Event = Event::new();
+static EVENTS: [Event; SOCKET_EVENTS] = [NEW_EVENT; SOCKET_EVENTS];
+
+/// In a socket's event, for there being something to read, or to accept, or the end of the stream.
+pub const READABLE: u32 = 1;
+/// In a socket's event, for there being room to write.
+pub const WRITABLE: u32 = 2;
+/// In a socket's event, for something having gone wrong.
+pub const FAILED: u32 = 4;
+
+fn bits(readiness: Readiness) -> u8 {
+    u8::from(readiness.readable) | u8::from(readiness.writable) << 1 | u8::from(readiness.failed) << 2
+}
+
+/// Makes every socket's event say what's so. Called with the stack locked, so a thread that's found
+/// nothing to read can't then miss being told otherwise.
+fn refresh(shared: &mut Shared) {
+    for index in 0..SOCKET_EVENTS {
+        let readiness = if index < tcp_sizes::SOCKETS {
+            shared.stack.tcp_readiness(hermes_kcore::net::stack::TcpHandle(index))
+        } else {
+            shared
+                .stack
+                .udp_readiness(hermes_kcore::net::stack::UdpHandle(index - tcp_sizes::SOCKETS))
+        };
+        let now = bits(readiness);
+        if now != shared.told[index] {
+            shared.told[index] = now;
+            EVENTS[index].set_masked(u32::from(now), READABLE | WRITABLE | FAILED);
+        }
+    }
+}
+
+struct DeviceLink(&'static dyn Ethernet);
+
+impl Link for DeviceLink {
+    fn send(&mut self, frame: &[u8]) -> Result<(), LinkError> {
+        self.0.send(frame).map_err(link_error)
+    }
+
+    fn receive(&mut self, buffer: &mut [u8]) -> Result<Option<usize>, LinkError> {
+        match self.0.receive(buffer) {
+            // Longer than a frame can be, so it's no loss, and there's no point in stopping for it.
+            Err(EthernetError::TooSmall) => Ok(Some(0)),
+            other => other.map_err(link_error),
+        }
+    }
+}
+
+fn link_error(error: EthernetError) -> LinkError {
+    match error {
+        EthernetError::Busy => LinkError::Busy,
+        EthernetError::BadLength | EthernetError::TooSmall => LinkError::BadFrame,
+        EthernetError::Failed => LinkError::Failed,
+    }
+}
+
+fn lock() -> crate::sync::LockedGuard<Shared> {
+    // Nothing here takes this twice, and with no timeout that's all that can fail.
+    match SHARED.lock(Timeout::Forever) {
+        Ok(guard) => guard,
+        Err(error) => panic!("the network stack's lock: {error:?}"),
+    }
+}
+
+fn now_ms() -> u64 {
+    time::uptime_millis()
+}
+
+fn run_once() -> hermes_kcore::net::stack::PollReport {
+    let mut guard = lock();
+    let shared = &mut *guard;
+    let mut devices: [Option<DeviceLink>; IFACES] = core::array::from_fn(|i| shared.links[i].map(DeviceLink));
+    let mut links: [Option<&mut dyn Link>; IFACES] = [const { None }; IFACES];
+    for (link, device) in links.iter_mut().zip(devices.iter_mut()) {
+        *link = device.as_mut().map(|device| device as &mut dyn Link);
+    }
+    let mut buffers = Buffers {
+        rx: &mut shared.rx,
+        tx: &mut shared.tx,
+        reassembly: &mut shared.reassembly,
+    };
+    let report = shared.stack.poll(now_ms(), &mut links, &mut buffers, hermes_config::NET_RX_BUDGET as usize);
+    refresh(shared);
+    report
+}
+
+/// How many times round it goes for what it's only just looped back to itself, before anyone else gets a
+/// look in. Enough to get a loopback conversation along.
+const MAX_ROUNDS_WITHOUT_REST: u32 = 8;
+
+fn net_thread() {
+    let mut rounds = 0;
+    loop {
+        let started = time::now();
+        let report = run_once();
+        let finished = time::now();
+        if report.more || report.blocked {
+            // Asleep for longer than it was just busy, measured in whole ticks. The extra tick is as this
+            // can be asleep for less than one by starting just before a tick.
+            rounds = 0;
+            thread::sleep_ticks((finished - started) + 2);
+            continue;
+        }
+        let waiting = lock().stack.has_work();
+        if waiting {
+            rounds += 1;
+            if rounds < MAX_ROUNDS_WITHOUT_REST {
+                thread::yield_now();
+            } else {
+                rounds = 0;
+                thread::sleep_ticks(2);
+            }
+            continue;
+        }
+        rounds = 0;
+        let _ = KICK.take(next_wait());
+    }
+}
+
+/// How long to wait for someone to say there's something to do.
+fn next_wait() -> Timeout {
+    let guard = lock();
+    if guard.polled {
+        return Timeout::from_millis(u64::from(hermes_config::NET_POLL_INTERVAL_MS));
+    }
+    // Only loopback, so nothing can happen by itself until the next timer.
+    match guard.stack.next_deadline() {
+        Some(at) => Timeout::from_millis(at.saturating_sub(now_ms()).max(1)),
+        None => Timeout::Forever,
+    }
+}
+
+crate::thread!(
+    NET_THREAD,
+    stack = hermes_config::NET_RX_STACK_SIZE as usize,
+    priority = hermes_config::NET_THREAD_PRIORITY as hermes_kcore::Priority,
+    net_thread
+);
+
+/// Starts the stack's thread, if that's not been done. Anything that needs it does this.
+pub fn start() {
+    if STARTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let mut secret = [0; 16];
+    crate::random::fill(&mut secret);
+    let (first, second) = secret.split_at(8);
+    let as_word = |bytes: &[u8]| {
+        let mut word = [0; 8];
+        word.copy_from_slice(bytes);
+        u64::from_le_bytes(word)
+    };
+    lock().stack.set_secret([as_word(first), as_word(second)]);
+    NET_THREAD.start();
+}
+
+/// Wakes the thread, as something's happened that it should see.
+fn kick() {
+    KICK.give();
+}
+
+/// Runs something with the stack locked, then makes sure that the events are right and the thread knows.
+fn with_stack<T>(action: impl FnOnce(&mut NetStack) -> T) -> T {
+    let mut guard = lock();
+    let shared = &mut *guard;
+    let result = action(&mut shared.stack);
+    refresh(shared);
+    drop(guard);
+    kick();
+    result
+}
+
+/// A network interface.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Interface(usize);
+
+/// The interface that was added this many before the last, if it's there: the first is 0.
+pub fn interface(index: usize) -> Option<Interface> {
+    lock().links.get(index).copied().flatten().map(|_| Interface(index))
+}
+
+/// Why an interface couldn't be set up.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InterfaceError {
+    /// There's no device by that name, or it isn't a network interface, or it's not ready.
+    NoDevice,
+    /// `CONFIG_NET_IF_MAX_COUNT` of them already.
+    TooMany,
+}
+
+/// Adds a network interface by its device's label.
+pub fn attach(label: &str) -> Result<Interface, InterfaceError> {
+    let device = crate::device::get(label).ok_or(InterfaceError::NoDevice)?;
+    if !device.is_ready() {
+        return Err(InterfaceError::NoDevice);
+    }
+    attach_device(ethernet::of(device).ok_or(InterfaceError::NoDevice)?)
+}
+
+/// Adds a network interface given anything that behaves like one, which a test can provide.
+pub fn attach_device(device: &'static dyn Ethernet) -> Result<Interface, InterfaceError> {
+    start();
+    let index = with_stack_shared(|shared| {
+        let index = shared.stack.add_interface(device.mac_address(), now_ms())?;
+        shared.links[index] = Some(device);
+        shared.polled = true;
+        Some(index)
+    });
+    index.map(Interface).ok_or(InterfaceError::TooMany)
+}
+
+fn with_stack_shared<T>(action: impl FnOnce(&mut Shared) -> T) -> T {
+    let mut guard = lock();
+    let result = action(&mut guard);
+    drop(guard);
+    kick();
+    result
+}
+
+impl Interface {
+    /// Its Ethernet address.
+    pub fn mac(self) -> [u8; 6] {
+        lock().links[self.0].map_or([0; 6], |device| device.mac_address())
+    }
+
+    /// Sets its IPv4 configuration, or takes it away.
+    pub fn set_ipv4(self, config: Option<Ipv4Config>) -> Result<(), SocketError> {
+        with_stack(|stack| stack.set_ipv4(self.0, config))
+    }
+
+    /// Its IPv4 configuration, if it has one, however it got it.
+    pub fn ipv4(self) -> Option<Ipv4Config> {
+        lock().stack.ipv4(self.0)
+    }
+
+    /// Starts asking for an address by DHCP.
+    pub fn start_dhcp(self) -> Result<(), SocketError> {
+        let mut xid = [0; 4];
+        crate::random::fill(&mut xid);
+        with_stack(|stack| stack.start_dhcp(self.0, u32::from_le_bytes(xid), now_ms()))
+    }
+
+    /// Waits for an IPv4 address.
+    pub fn wait_for_ipv4(self, timeout: Timeout) -> Result<Ipv4Config, SocketError> {
+        wait_until(timeout, || self.ipv4())
+    }
+
+    /// The best IPv6 address it has so far.
+    pub fn ipv6(self) -> Option<Ipv6Addr> {
+        lock().stack.ipv6(self.0)
+    }
+
+    /// Whether this address is one it has and has finished checking.
+    pub fn has_ipv6(self, address: Ipv6Addr) -> bool {
+        lock().stack.has_ipv6(self.0, address)
+    }
+
+    /// Adds an IPv6 address.
+    pub fn add_ipv6(self, address: Ipv6Addr, prefix: u8) -> Result<(), SocketError> {
+        with_stack(|stack| stack.add_ipv6(self.0, address, prefix, now_ms()))
+    }
+
+    /// Waits for an IPv6 address that passes the test, of those it has by then.
+    pub fn wait_for_ipv6(self, timeout: Timeout, wanted: impl Fn(Ipv6Addr) -> bool) -> Result<Ipv6Addr, SocketError> {
+        wait_until(timeout, || self.ipv6().filter(|address| wanted(*address)))
+    }
+
+    /// Whichever router it's using for IPv6.
+    pub fn ipv6_router(self) -> Option<Ipv6Addr> {
+        lock().stack.ipv6_router(self.0)
+    }
+
+    /// Where it thinks this address is.
+    pub fn neighbour_v4(self, address: Ipv4Addr) -> Option<[u8; 6]> {
+        lock().stack.neighbour_v4(self.0, address)
+    }
+
+    /// Where it thinks this address is.
+    pub fn neighbour_v6(self, address: Ipv6Addr) -> Option<[u8; 6]> {
+        lock().stack.neighbour_v6(self.0, address)
+    }
+}
+
+/// When a [`Timeout`] given to something that takes several steps runs out.
+#[derive(Clone, Copy)]
+pub(crate) struct Deadline(Option<u64>);
+
+impl Deadline {
+    pub(crate) fn new(timeout: Timeout) -> Self {
+        Self(match timeout {
+            Timeout::NoWait => Some(time::now()),
+            Timeout::Forever => None,
+            Timeout::Ticks(ticks) => Some(time::now().saturating_add(ticks)),
+        })
+    }
+
+    /// What's left of it, as a timeout for the next step.
+    pub(crate) fn remaining(self) -> Timeout {
+        match self.0 {
+            None => Timeout::Forever,
+            Some(at) => match at.checked_sub(time::now()) {
+                None | Some(0) => Timeout::NoWait,
+                Some(ticks) => Timeout::Ticks(ticks),
+            },
+        }
+    }
+
+    pub(crate) fn passed(self) -> bool {
+        self.0.is_some_and(|at| time::now() >= at)
+    }
+}
+
+/// Looks every little while for something that comes from no socket, until it's there or time runs out.
+fn wait_until<T>(timeout: Timeout, check: impl Fn() -> Option<T>) -> Result<T, SocketError> {
+    let deadline = Deadline::new(timeout);
+    loop {
+        if let Some(found) = check() {
+            return Ok(found);
+        }
+        if deadline.passed() {
+            return Err(SocketError::TimedOut);
+        }
+        thread::sleep(2);
+    }
+}
+
+/// Sends an echo request of `length` bytes, and waits for its answer. Says how long that took, in milliseconds.
+pub fn ping(target: IpAddr, length: usize, timeout: Timeout) -> Result<u64, SocketError> {
+    start();
+    let handle = with_stack(|stack| stack.ping_start(target, length))?;
+    match wait_until(timeout, || lock().stack.ping_result(handle)) {
+        Ok(milliseconds) => Ok(milliseconds),
+        Err(error) => {
+            lock().stack.ping_cancel(handle);
+            Err(error)
+        }
+    }
+}
+
+/// Everything counted so far.
+pub fn stats() -> Stats {
+    lock().stack.stats()
+}
+
+/// The first DNS server that anything has told this host about.
+pub fn dns_server() -> Option<IpAddr> {
+    lock().stack.dns_server()
+}
+
+/// How many TCP sockets are in use, including those closed and not yet finished.
+#[cfg(CONFIG_NET_TCP)]
+pub fn tcp_sockets_in_use() -> usize {
+    lock().stack.tcp_in_use()
+}

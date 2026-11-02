@@ -1,0 +1,159 @@
+menu "Networking"
+
+config NETWORKING
+	bool "The network stack"
+	depends on MULTITHREADING
+	help
+	  hermes::net: the stack in kcore::net, on a thread of its own, with what's turned on below.
+	  It takes no space in an image without this. Everything below is off unless asked for.
+
+if NETWORKING
+
+config NET_IPV4
+	bool "IPv4, with ARP and ICMPv4"
+
+config NET_IPV6
+	bool "IPv6, with ICMPv6 and neighbour discovery"
+
+config NET_UDP
+	bool "UDP"
+
+config NET_TCP
+	bool "TCP"
+
+config NET_SOCKETS
+	bool "Sockets: hermes::net::socket"
+	depends on NET_UDP || NET_TCP
+
+config NET_LOOPBACK
+	bool "Loopback, and reaching the host's own addresses"
+
+config NET_DHCPV4
+	bool "A DHCPv4 client"
+	depends on NET_IPV4 && NET_UDP
+
+config DNS_RESOLVER
+	bool "Asking DNS servers for addresses"
+	depends on NET_SOCKETS && NET_UDP
+
+config SNTP
+	bool "Asking an SNTP server for the time"
+	depends on NET_SOCKETS && NET_UDP
+
+config MQTT_LIB
+	bool "An MQTT 3.1.1 client"
+	depends on NET_SOCKETS && NET_TCP
+
+config COAP
+	bool "A CoAP client"
+	depends on NET_SOCKETS && NET_UDP
+
+config HTTP_CLIENT
+	bool "An HTTP/1.1 client"
+	depends on NET_SOCKETS && NET_TCP
+
+config HTTP_SERVER
+	bool "An HTTP/1.1 server"
+	depends on NET_SOCKETS && NET_TCP
+
+config TFTP_LIB
+	bool "A TFTP client"
+	depends on NET_SOCKETS && NET_UDP
+
+config WEBSOCKET_CLIENT
+	bool "A WebSocket client"
+	depends on NET_SOCKETS && NET_TCP
+
+config NET_IPV4_FRAGMENT
+	bool "Fragmenting and reassembling IPv4"
+	depends on NET_IPV4
+
+config NET_IPV6_FRAGMENT
+	bool "Fragmenting and reassembling IPv6"
+	depends on NET_IPV6
+
+config NET_IPV6_DAD
+	bool "Checking that IPv6 addresses aren't in use before using them"
+	depends on NET_IPV6
+
+config NET_FRAGMENT_MAX_COUNT
+	int "Datagrams being reassembled at once"
+	range 1 16
+	default 2
+	depends on NET_IPV4_FRAGMENT || NET_IPV6_FRAGMENT
+
+config NET_FRAGMENT_MAX_SIZE
+	int "How long a reassembled datagram can be, in bytes"
+	range 1500 65535
+	default 8192
+	depends on NET_IPV4_FRAGMENT || NET_IPV6_FRAGMENT
+
+config NET_IF_MAX_COUNT
+	int "Interfaces, not counting loopback"
+	range 1 8
+	default 2
+
+config NET_MAX_CONTEXTS
+	int "TCP sockets, and the same number of UDP ones, of those turned on"
+	range 1 64
+	default 8
+	help
+	  A listener is one socket, and each connection it accepts another, until that's closed
+	  and has finished with TIME-WAIT.
+
+config NET_TCP_MAX_SEND_WINDOW_SIZE
+	int "How much a TCP socket can have waiting to go, or not yet acknowledged, in bytes"
+	range 1500 65535
+	default 8192
+	depends on NET_TCP
+
+config NET_TCP_MAX_RECV_WINDOW_SIZE
+	int "How much a TCP socket can have waiting to be read, in bytes"
+	range 1500 65535
+	default 8192
+	depends on NET_TCP
+
+config NET_UDP_QUEUE_SIZE
+	int "How much a UDP socket can queue in each direction, in bytes, with 21 for each datagram"
+	range 1500 65535
+	default 4096
+	depends on NET_UDP
+
+config NET_LOOPBACK_QUEUE_SIZE
+	int "How much can be going round loopback at once, in bytes, with 21 for each packet"
+	range 1600 65535
+	default 8192
+	depends on NET_LOOPBACK
+
+config NET_NEIGHBOR_TABLE_SIZE
+	int "How many neighbours are known at once, for each version of IP"
+	range 1 256
+	default 8
+
+config NET_RX_BUDGET
+	int "Frames taken from each device each time round"
+	range 1 256
+	default 16
+	help
+	  When that's not all of them, the thread rests for at least as long as it has just been
+	  busy, so that a flood can't keep anything of lower priority from running.
+
+config NET_POLL_INTERVAL_MS
+	int "How often devices are looked at, in milliseconds"
+	range 1 1000
+	default 1
+	help
+	  As they're polled, this adds to latency, and limits what comes in to NET_RX_BUDGET frames
+	  or the size of a device's queue, whichever is less, this often.
+
+config NET_THREAD_PRIORITY
+	int "Priority of the stack's thread"
+	default 10
+
+config NET_RX_STACK_SIZE
+	int "Stack of the stack's thread, in bytes"
+	default 16384
+
+endif # NETWORKING
+
+endmenu

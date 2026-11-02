@@ -240,7 +240,13 @@ impl<const N: usize> RecvRing<N> {
         }
         if first == last {
             if self.ahead_count == MAX_OUT_OF_ORDER {
-                return false;
+                // What's furthest ahead is what's least use. If it's this, it isn't kept. If not, it's
+                // what goes, as a segment that would fill the first gap has to be taken whatever
+                // else has come, or a connection could stop for good with its next byte being refused.
+                if first == MAX_OUT_OF_ORDER {
+                    return false;
+                }
+                self.ahead_count -= 1;
             }
             self.ahead.copy_within(first..self.ahead_count, first + 1);
             self.ahead_count += 1;
@@ -546,6 +552,11 @@ impl<const TX: usize, const RX: usize> Tcb<TX, RX> {
 
     pub fn is_orphan(&self) -> bool {
         self.orphan_until.is_some()
+    }
+
+    /// Says there's no way of reaching the far end, while connecting.
+    pub fn unreachable(&mut self) {
+        self.fail(TcpError::TimedOut);
     }
 
     /// Ends it at once, telling the far end if there's one there.
@@ -1060,8 +1071,11 @@ impl<const TX: usize, const RX: usize> Tcb<TX, RX> {
             }
             _ => {}
         }
+        // With the furthest it's been, even after going back to send something again. The far end may
+        // have had all of that, and it won't look at an ACK from before where it is. With both ends
+        // going back at once, neither would ever hear the other's ACK.
         let plain_ack = Segment {
-            seq: self.snd_nxt,
+            seq: self.snd_max,
             ack: self.rcv_nxt,
             flags: TCP_ACK,
             window,

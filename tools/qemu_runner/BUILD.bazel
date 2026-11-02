@@ -4,7 +4,7 @@ py_binary(
     name = "qemu_runner",
     srcs = ["qemu_runner.py"],
     visibility = ["//visibility:public"],
-    deps = ["//tools/log_decode:lib"],
+    deps = ["//tools/log_decode:lib", "//tools/net_peer:lib"],
 )
 
 py_test(
@@ -16,5 +16,5 @@ py_test(
     ],
     imports = ["."],
     main = "qemu_runner_test.py",
-    deps = ["//tools/log_decode:lib"],
+    deps = ["//tools/log_decode:lib", "//tools/net_peer:lib"],
 )
