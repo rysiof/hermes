@@ -166,7 +166,7 @@ fn bits(readiness: Readiness) -> u8 {
 /// Makes every socket's event say what's so. Called with the stack locked, so a thread that's found
 /// nothing to read can't then miss being told otherwise.
 fn refresh(shared: &mut Shared) {
-    for index in 0..SOCKET_EVENTS {
+    for (index, event) in EVENTS.iter().enumerate() {
         let readiness = if index < tcp_sizes::SOCKETS {
             shared.stack.tcp_readiness(hermes_kcore::net::stack::TcpHandle(index))
         } else {
@@ -177,7 +177,7 @@ fn refresh(shared: &mut Shared) {
         let now = bits(readiness);
         if now != shared.told[index] {
             shared.told[index] = now;
-            EVENTS[index].set_masked(u32::from(now), READABLE | WRITABLE | FAILED);
+            event.set_masked(u32::from(now), READABLE | WRITABLE | FAILED);
         }
     }
 }

@@ -7,11 +7,11 @@ use core::net::IpAddr;
 
 /// Adds big-endian words to a running sum, with no carries folded yet. An odd last byte is padded.
 pub fn add(mut sum: u64, data: &[u8]) -> u64 {
-    let mut words = data.chunks_exact(2);
-    for word in &mut words {
-        sum += u64::from(u16::from_be_bytes([word[0], word[1]]));
+    let (words, rest) = data.as_chunks::<2>();
+    for word in words {
+        sum += u64::from(u16::from_be_bytes(*word));
     }
-    if let [last] = words.remainder() {
+    if let [last] = rest {
         sum += u64::from(*last) << 8;
     }
     sum

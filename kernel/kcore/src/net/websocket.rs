@@ -30,8 +30,8 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
     let mut state: [u32; 5] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476, 0xc3d2_e1f0];
     let mut process = |block: &[u8]| {
         let mut w = [0u32; 80];
-        for (index, word) in block.chunks_exact(4).enumerate() {
-            w[index] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        for (index, word) in block.as_chunks::<4>().0.iter().enumerate() {
+            w[index] = u32::from_be_bytes(*word);
         }
         for index in 16..80 {
             w[index] = (w[index - 3] ^ w[index - 8] ^ w[index - 14] ^ w[index - 16]).rotate_left(1);
@@ -60,22 +60,21 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
             *slot = slot.wrapping_add(value);
         }
     };
-    let mut chunks = data.chunks_exact(64);
-    for chunk in &mut chunks {
+    let (chunks, rest) = data.as_chunks::<64>();
+    for chunk in chunks {
         process(chunk);
     }
-    let rest = chunks.remainder();
     let mut last = [0u8; 128];
     last[..rest.len()].copy_from_slice(rest);
     last[rest.len()] = 0x80;
     let blocks = if rest.len() < 56 { 1 } else { 2 };
     let bits = (data.len() as u64) * 8;
     last[blocks * 64 - 8..blocks * 64].copy_from_slice(&bits.to_be_bytes());
-    for block in last[..blocks * 64].chunks_exact(64) {
+    for block in last[..blocks * 64].as_chunks::<64>().0 {
         process(block);
     }
     let mut out = [0; 20];
-    for (slot, word) in out.chunks_exact_mut(4).zip(state) {
+    for (slot, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(state) {
         slot.copy_from_slice(&word.to_be_bytes());
     }
     out
@@ -84,7 +83,7 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
 /// Base64, with padding, of bytes into a buffer exactly the right size.
 fn base64(data: &[u8], out: &mut [u8]) {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    for (input, output) in data.chunks(3).zip(out.chunks_exact_mut(4)) {
+    for (input, output) in data.chunks(3).zip(out.as_chunks_mut::<4>().0) {
         let bytes = [input[0], *input.get(1).unwrap_or(&0), *input.get(2).unwrap_or(&0)];
         let number = u32::from(bytes[0]) << 16 | u32::from(bytes[1]) << 8 | u32::from(bytes[2]);
         output[0] = ALPHABET[(number >> 18) as usize & 63];
