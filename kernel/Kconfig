@@ -119,7 +119,7 @@ endchoice
 
 config SMP
 	bool "Several CPUs, running threads at the same time"
-	depends on (ARCH_ARM64 && INTC_GICV3 && !ARM64_HARD_FLOAT) || (ARCH_RISCV && !RISCV_S_MODE) || ARCH_X86_64
+	depends on (ARCH_ARM64 && INTC_GICV3 && !ARM64_HARD_FLOAT) || (ARCH_RISCV && !RISCV_S_MODE) || ARCH_X86_64 || (CPU_CORTEX_A && INTC_GICV2 && !CPU_CORTEX_A9 && !ARM32_ZYNQ_SLCR && !FPU)
 	help
 	  Every CPU runs threads. The kernel's lock, the one that makes all its state safe, also becomes
 	  a real spinlock, held by one CPU at a time. The boot CPU takes the timer and device

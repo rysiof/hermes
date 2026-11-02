@@ -278,6 +278,12 @@ _SMP_BOARDS = {
         # And two for each CPU that gets an INIT, in every boot.
         cpu_resets_per_boot = 6,
     ),
+    "qemu_cortex_a15_smp": dict(
+        _ARM32_AR_BOARDS["qemu_cortex_a15"],
+        qemu_args = _ARM32_AR_BOARDS["qemu_cortex_a15"]["qemu_args"] + ["-smp", "4"] + _MTTCG,
+        cpus = 4,
+        cpu_resets_per_boot = 3,
+    ),
 }
 SMP_BOARDS = sorted(_SMP_BOARDS.keys())
 

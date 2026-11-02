@@ -198,6 +198,11 @@ impl MemProtect for Mmu {
         tables_finished();
     }
 
+    #[cfg(CONFIG_SMP)]
+    fn init_secondary() {
+        mmu::init_secondary::<Self>();
+    }
+
     fn update_domain(domain: u16, regions: &[Region]) -> Result<(), MemError> {
         let result = mmu::update_domain::<Self>(domain, regions);
         tables_finished();

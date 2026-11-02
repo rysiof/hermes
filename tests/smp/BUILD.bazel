@@ -46,7 +46,7 @@ hermes_test(
 hermes_test(
     name = "protection",
     srcs = ["protection.rs"],
-    boards = ["qemu_arm64_smp", "qemu_x86_64_smp"],
+    boards = ["qemu_arm64_smp", "qemu_cortex_a15_smp", "qemu_x86_64_smp"],
     expect_problem = "failed: writing_code_on_another_cpu_faults",
     expect_output = "fatal CPU exception",
     timeout_secs = 60,

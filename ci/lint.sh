@@ -31,6 +31,7 @@ declare -A PLATFORMS=(
     [qemu_cortex_m55]=//build/platforms:cortex_m55
     [qemu_x86_64]=//build/platforms:x86_64
     [qemu_cortex_a15]=//build/platforms:cortex_a
+    [qemu_cortex_a15_smp]=//build/platforms:cortex_a
     [qemu_cortex_a9]=//build/platforms:cortex_a
     [qemu_cortex_a15f]=//build/platforms:cortex_a_hard_float
     [qemu_cortex_r52]=//build/platforms:cortex_r52

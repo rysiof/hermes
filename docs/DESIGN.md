@@ -2329,8 +2329,9 @@ memory here and there, and a few cache instructions per look at a ring. SD's SDH
 
 `CONFIG_SMP` has every CPU run threads, at the same time. `CONFIG_MP_MAX_NUM_CPUS` says how many, and the
 machine has to have them. Boards are `qemu_arm64_smp` (PSCI, GICv3), `qemu_riscv64_smp` (harts waiting at
-reset, the CLINT) and `qemu_x86_64_smp` (a way in from real mode, local APICs), each with `-smp 4` and one host
-thread per CPU: `-accel tcg,thread=multi`.
+reset, the CLINT), `qemu_x86_64_smp` (a way in from real mode, local APICs) and `qemu_cortex_a15_smp` (PSCI, GICv2),
+each with `-smp 4` and one host thread per CPU: `-accel tcg,thread=multi`. On a GICv2 the soft line is an SGI, where
+elsewhere it's an SPI, since an SPI is the one line for all CPUs: so there it can't be masked.
 
 ```rust
 WORKER.set_cpu_mask(hermes::smp::cpu_bit(1));   // with CONFIG_SCHED_CPU_MASK
@@ -2416,6 +2417,8 @@ this; data is eight bytes more.
 | `MM`, `DEMAND_PAGING` | Page tables shared between CPUs: as above. |
 | `PM` | Idle holds the lock while it runs devices' callbacks, and system states mean every CPU. |
 | `ARM64_HARD_FLOAT` | `__fp_state` is one set of registers. |
+| `FPU` on 32-bit Arm | Not tried, so not allowed. |
+| The Cortex-A9 and Zynq | `CPU_ON` isn't there to start the others: no PSCI, and each needs its own way, with no timer for all of them. |
 | `RISCV_S_MODE` | It's `mhartid` that says which hart this is, and the shim has one stack. |
 | `CPU_LOAD`, `TELEMETRY` | They account all of time to one current thread. |
 
@@ -2426,7 +2429,7 @@ proves the locks. The arch conformance suite and shared interrupts run with all 
 work queues and the other schedulers go by which thread runs before which, which isn't so with several, so they run with
 `CONFIG_MP_MAX_NUM_CPUS=1` on the same kernel: the `*_one_cpu` targets. What QEMU can't show: real cache behaviour and
 shareability (on TCG, memory is just coherent), `CPUECTLR.SMPEN` on a Cortex-A53, which real hardware needs and this doesn't set, and
-timing of an IPI. The first three boards run; `kcore::smp` is modelled as well.
+timing of an IPI. All four boards run; `kcore::smp` is modelled as well.
 
 ## 8. Physical boards
 
