@@ -1091,6 +1091,12 @@ MUTATIONS = [
  ("dma: boards: arm64 without firmware fails turning off","arch/arm64/src/lib.rs","        Self::exit(if cfg!(CONFIG_ARM64_NO_FIRMWARE) {\n            ExitCode::Success\n        } else {\n            ExitCode::Failure\n        })\n","        Self::exit(ExitCode::Failure)\n","//tests/pm:soft_off_qemu_zcu102"),
 ]
 
+def host_test_limit(target):
+    """A mutation can turn a loop in a host test into one that allocates for ever, and two of those
+    took 35 GB and got other work killed. An allocation failing is as good a test failure as any."""
+    return ["--run_under=prlimit --as=8589934592"] if "kcore" in target else []
+
+
 def main():
     wanted = sys.argv[1:]
     shard, shards = 0, 1
@@ -1112,7 +1118,7 @@ def main():
             f.write(source.replace(old, new, 1))
         try:
             result = subprocess.run(
-                ["bazel", "test", target, "--test_output=summary", "--cache_test_results=no", "--color=no"],
+                ["bazel", "test", target, "--test_output=summary", "--cache_test_results=no", "--color=no"] + host_test_limit(target),
                 capture_output=True,
                 text=True,
                 errors="replace",
