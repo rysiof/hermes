@@ -24,6 +24,17 @@ use hermes_kcore::smp::{CpuState, SliceClock, cpus_to_kick, decide};
 use hermes_kcore::timeout::{TimeoutId, TimeoutQueue};
 use hermes_kcore::{Instant, Priority, ThreadId, ThreadParams};
 
+#[cfg(CONFIG_DYNAMIC_THREAD)]
+pub mod dynamic;
+mod introspect;
+#[cfg(CONFIG_THREAD_LOCAL_STORAGE)]
+pub mod local;
+#[cfg(CONFIG_TIMESLICING_POLICY)]
+pub mod slice;
+
+#[cfg(any(CONFIG_INIT_STACKS, CONFIG_THREAD_NAME, CONFIG_THREAD_RUNTIME_STATS, CONFIG_THREAD_STACK_INFO))]
+pub use introspect::*;
+
 const THREADS: usize = MAX_THREADS as usize;
 /// How many CPUs there can be, which without `CONFIG_SMP` is the one that's here.
 pub(crate) const CPUS: usize = hermes_config::MP_MAX_NUM_CPUS as usize;
@@ -164,6 +175,15 @@ struct Slot {
     /// Which CPUs it may run on.
     #[cfg(CONFIG_SCHED_CPU_MASK)]
     cpu_mask: CpuMask,
+    #[cfg(CONFIG_THREAD_NAME)]
+    name: introspect::ThreadName,
+    #[cfg(CONFIG_THREAD_STACK_INFO)]
+    stack_size: usize,
+    #[cfg(CONFIG_THREAD_RUNTIME_STATS)]
+    usage: hermes_kcore::thread_usage::Usage,
+    /// Which of all the threads ever started on this slot this is, for [`local::ThreadLocal`].
+    #[cfg(CONFIG_THREAD_LOCAL_STORAGE)]
+    generation: u32,
 }
 
 impl Slot {
@@ -192,6 +212,14 @@ impl Slot {
             lock_depth: 0,
             #[cfg(CONFIG_SCHED_CPU_MASK)]
             cpu_mask: hermes_kcore::smp::ALL_CPUS,
+            #[cfg(CONFIG_THREAD_NAME)]
+            name: introspect::ThreadName::EMPTY,
+            #[cfg(CONFIG_THREAD_STACK_INFO)]
+            stack_size: 0,
+            #[cfg(CONFIG_THREAD_RUNTIME_STATS)]
+            usage: hermes_kcore::thread_usage::Usage::new(),
+            #[cfg(CONFIG_THREAD_LOCAL_STORAGE)]
+            generation: 0,
         }
     }
 }
@@ -238,6 +266,10 @@ pub(crate) struct Kernel {
     /// kernel lock goes: see `before_unlock`.
     #[cfg(CONFIG_SMP)]
     choices_changed: bool,
+    #[cfg(CONFIG_TIMESLICING_POLICY)]
+    slices: slice::Slices,
+    #[cfg(CONFIG_THREAD_LOCAL_STORAGE)]
+    threads_started: u32,
 }
 
 /// Every switch needs raw pointers to both contexts, so they sit outside `Kernel`
@@ -269,6 +301,10 @@ static KERNEL: KCell<Kernel> = KCell::new(Kernel {
     armed: u64::MAX,
     #[cfg(CONFIG_SMP)]
     choices_changed: false,
+    #[cfg(CONFIG_TIMESLICING_POLICY)]
+    slices: slice::Slices::new(),
+    #[cfg(CONFIG_THREAD_LOCAL_STORAGE)]
+    threads_started: 0,
 });
 
 // SAFETY: the raw wait-list pointers in `Kernel` are only used under the lock and
@@ -464,8 +500,12 @@ impl Kernel {
 
     fn program_alarm(&mut self) {
         let now = SysTimer::now();
-        let limit = if SLICE_ALARM_TICKS > 0 {
-            SLICE_ALARM_TICKS.min(MAX_ALARM_TICKS)
+        #[cfg(CONFIG_TIMESLICING_POLICY)]
+        let slice_alarm_ticks = u64::from(self.sched.running_slice());
+        #[cfg(not(CONFIG_TIMESLICING_POLICY))]
+        let slice_alarm_ticks = SLICE_ALARM_TICKS;
+        let limit = if slice_alarm_ticks > 0 {
+            slice_alarm_ticks.min(MAX_ALARM_TICKS)
         } else {
             MAX_ALARM_TICKS
         };
@@ -494,6 +534,8 @@ impl Kernel {
             if slot.state == State::Ready && preemptible && self.sched.on_tick(current, elapsed) {
                 self.sched.rotate(current);
                 self.cpu().yielding = true;
+                #[cfg(CONFIG_TIMESLICE_PER_THREAD)]
+                self.slices.note_expired(current);
             }
         }
         self.program_alarm();
@@ -631,6 +673,20 @@ impl Kernel {
     pub(crate) fn priority_of(&self, id: ThreadId) -> Priority {
         self.slots[id.index()].params.priority
     }
+
+    /// Takes a waiter off its list and stops its clock, leaving it blocked, for whoever is about to
+    /// deal with what it wants with the lock let go. [`Kernel::release_held`] ends that, and nothing
+    /// else can, so it has to happen.
+    pub(crate) fn hold_waiter(&mut self, list: &mut WaitList, id: ThreadId) {
+        list.0.remove(&mut self.wait_links, id);
+        self.timeouts.cancel(Self::timeout_id(id));
+        self.slots[id.index()].wait_on = None;
+    }
+
+    /// Readies a thread held by [`Kernel::hold_waiter`] or [`block_held`].
+    pub(crate) fn release_held(&mut self, id: ThreadId) {
+        self.unblock(id);
+    }
 }
 
 /// A list of threads blocked on something, most urgent first.
@@ -714,6 +770,13 @@ pub(crate) fn wait_then(
     }
 }
 
+/// Blocks the current thread until someone calls [`Kernel::release_held`], which it's already
+/// arranged for. The caller keeps the lock, as it comes back with it held.
+pub(crate) fn block_held(guard: &mut KernelGuard) {
+    kernel(guard).block_current(None, Timeout::Forever);
+    Cpu::reschedule();
+}
+
 /// Blocks the current thread on no list at all, for `timeout`, or until [`Kernel::wake_poller`]. The
 /// caller keeps the lock, as it comes back with it held.
 #[cfg(CONFIG_POLL)]
@@ -778,6 +841,10 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
         let ticks = k.sched.slice_ticks();
         k.cpu().slice.restart(ticks);
     }
+    #[cfg(CONFIG_THREAD_RUNTIME_STATS)]
+    k.count_usage(current, next);
+    #[cfg(CONFIG_TIMESLICING_POLICY)]
+    k.choose_slice(next);
     k.cpu().current = Some(next);
     k.sched.on_switch(next);
     // The time since the last alarm was someone else's, and a fresh slice mustn't pay for it.
@@ -922,7 +989,7 @@ pub(crate) fn kill(id: ThreadId) {
 }
 
 /// How the thread finished, if it has.
-#[cfg(CONFIG_USERSPACE)]
+#[cfg(any(CONFIG_USERSPACE, CONFIG_DYNAMIC_THREAD))]
 pub(crate) fn end_of(id: ThreadId) -> Option<ThreadEnd> {
     let mut guard = KernelGuard::lock();
     let slot = &kernel(&mut guard).slots[id.index()];
@@ -930,7 +997,7 @@ pub(crate) fn end_of(id: ThreadId) -> Option<ThreadEnd> {
 }
 
 /// Gives a finished thread's slot back, after which its stacks can go as well.
-#[cfg(CONFIG_USERSPACE)]
+#[cfg(any(CONFIG_USERSPACE, CONFIG_DYNAMIC_THREAD))]
 pub(crate) fn reap(id: ThreadId) {
     let mut guard = KernelGuard::lock();
     let k = kernel(&mut guard);
@@ -1055,6 +1122,8 @@ pub struct Thread {
     /// Which CPUs it may run on, kept from one start to the next.
     #[cfg(CONFIG_SCHED_CPU_MASK)]
     cpu_mask: core::sync::atomic::AtomicU16,
+    #[cfg(CONFIG_THREAD_NAME)]
+    name: &'static str,
 }
 
 /// What makes a statically declared thread a user thread.
@@ -1075,7 +1144,19 @@ impl Thread {
             user: None,
             #[cfg(CONFIG_SCHED_CPU_MASK)]
             cpu_mask: core::sync::atomic::AtomicU16::new(hermes_kcore::smp::ALL_CPUS),
+            #[cfg(CONFIG_THREAD_NAME)]
+            name: "",
         }
+    }
+
+    /// What it's called once it's started, with `CONFIG_THREAD_NAME`. Without that, it's dropped here.
+    #[allow(unused_mut, unused_variables)]
+    pub const fn named(mut self, name: &'static str) -> Self {
+        #[cfg(CONFIG_THREAD_NAME)]
+        {
+            self.name = name;
+        }
+        self
     }
 
     /// A thread that runs `entry` in user mode, in `domain`. `kernel_stack` is for its
@@ -1099,6 +1180,16 @@ impl Thread {
             }),
             #[cfg(CONFIG_SCHED_CPU_MASK)]
             cpu_mask: core::sync::atomic::AtomicU16::new(hermes_kcore::smp::ALL_CPUS),
+            #[cfg(CONFIG_THREAD_NAME)]
+            name: "",
+        }
+    }
+
+    /// Its current slot, if it's been started.
+    pub fn id(&'static self) -> Option<ThreadId> {
+        match self.id.load(Ordering::Relaxed) {
+            NO_THREAD => None,
+            id => Some(ThreadId(id)),
         }
     }
 
@@ -1181,6 +1272,8 @@ impl Thread {
             k.slots[id.index()].cpu_mask = self.cpu_mask.load(Ordering::Relaxed);
         }
         self.id.store(id.0, Ordering::Relaxed);
+        #[cfg(CONFIG_THREAD_NAME)]
+        introspect::name_slot(k, id, self.name);
         #[cfg(CONFIG_USERSPACE)]
         if let Some(user) = user {
             set_user_entry(&mut guard, id, user);
@@ -1266,6 +1359,8 @@ fn spawn(
     deadline: Option<Instant>,
 ) -> ThreadId {
     let id = k.allocate();
+    #[cfg(CONFIG_INIT_STACKS)]
+    introspect::paint_stack(stack, size);
     #[cfg(CONFIG_STACK_SENTINEL)]
     // SAFETY: the static stack is at least a word long and owned by this thread.
     unsafe {
@@ -1280,6 +1375,18 @@ fn spawn(
     }
     slot.entry = Some(entry);
     slot.stack_bottom = stack as usize;
+    #[cfg(CONFIG_THREAD_STACK_INFO)]
+    {
+        slot.stack_size = size;
+    }
+    #[cfg(CONFIG_THREAD_NAME)]
+    {
+        slot.name = introspect::ThreadName::EMPTY;
+    }
+    #[cfg(CONFIG_THREAD_RUNTIME_STATS)]
+    {
+        slot.usage = hermes_kcore::thread_usage::Usage::new();
+    }
     #[cfg(CONFIG_USERSPACE)]
     {
         slot.user = None;
@@ -1290,6 +1397,13 @@ fn spawn(
     slot.params = ThreadParams { priority, deadline };
     slot.blocked_on = None;
     slot.held = None;
+    #[cfg(CONFIG_THREAD_LOCAL_STORAGE)]
+    {
+        k.threads_started = k.threads_started.wrapping_add(1);
+        k.slots[id.index()].generation = k.threads_started;
+    }
+    #[cfg(CONFIG_TIMESLICE_PER_THREAD)]
+    k.slices.forget_thread(id);
     // SAFETY: the stack is exclusively this thread's, and it isn't running yet.
     unsafe { *context_of(id.index()) = Cpu::init_context(stack.add(size), id.index()) };
     k.make_ready(id);
@@ -1376,7 +1490,7 @@ macro_rules! thread {
             fn region() -> (*mut u8, usize) {
                 STACK.region()
             }
-            $crate::thread::Thread::new($entry, region, $priority)
+            $crate::thread::Thread::new($entry, region, $priority).named(stringify!($name))
         };
     };
 }
@@ -1577,6 +1691,8 @@ fn on_timer_irq() {
         }
     }
     kernel(&mut guard).finish_tick(now);
+    #[cfg(CONFIG_TIMESLICE_PER_THREAD)]
+    slice::run_expired(&mut guard);
 }
 
 /// Another CPU says something's changed. Coming out of the interrupt is what makes a CPU look at its
@@ -1638,6 +1754,8 @@ pub(crate) fn start() -> ! {
     let k = kernel(&mut guard);
     let (stack, size) = IDLE_STACK.region();
     let idle = spawn(k, idle_main, stack, size, IDLE_PRIORITY, None);
+    #[cfg(CONFIG_THREAD_NAME)]
+    introspect::name_slot(k, idle, "idle");
     #[cfg(CONFIG_CPU_LOAD)]
     assert!(idle == IDLE_THREAD);
     let _ = idle;
@@ -1649,7 +1767,7 @@ pub(crate) fn start() -> ! {
         assert!(idle.index() == cpu);
     }
     let (stack, size) = MAIN_STACK.region();
-    spawn(
+    let _main = spawn(
         k,
         main_thread,
         stack,
@@ -1657,6 +1775,8 @@ pub(crate) fn start() -> ! {
         hermes_config::MAIN_THREAD_PRIORITY as Priority,
         None,
     );
+    #[cfg(CONFIG_THREAD_NAME)]
+    introspect::name_slot(k, _main, "main");
     k.cpu().last_tick = SysTimer::now();
     k.program_alarm();
     Cpu::reschedule();

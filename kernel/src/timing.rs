@@ -105,6 +105,14 @@ pub(crate) fn counter_low() -> u32 {
     source::counter() as u32
 }
 
+/// The counter as a bare number, and a mask of the bits it has.
+#[cfg(CONFIG_THREAD_RUNTIME_STATS)]
+pub(crate) fn counter_masked() -> (u64, u64) {
+    let bits = source::bits();
+    let mask = if bits >= 64 { u64::MAX } else { (1 << bits) - 1 };
+    (source::counter(), mask)
+}
+
 /// How many cycles went by between two readings, the earlier first.
 pub fn cycles_between(start: Reading, end: Reading) -> u64 {
     timing::elapsed(start.0, end.0, source::bits())

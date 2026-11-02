@@ -31,6 +31,16 @@ impl<const N: usize, const L: usize> Bitmap<N, L> {
         }
     }
 
+    /// The slice for whichever thread goes on the CPU next. Takes effect at its `on_switch`.
+    pub fn set_next_slice(&mut self, ticks: u32) {
+        self.slice_ticks = ticks;
+    }
+
+    /// The slice the running thread was given, 0 if it has none.
+    pub const fn running_slice(&self) -> u32 {
+        self.slice_ticks
+    }
+
     fn level(priority: Priority) -> usize {
         assert!((priority as usize) < L, "priority out of range");
         priority as usize

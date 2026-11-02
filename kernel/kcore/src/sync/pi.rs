@@ -62,6 +62,29 @@ pub fn propagate<G: LockGraph>(graph: &mut G, start: ThreadId) {
     }
 }
 
+/// Whether `me` blocking on `lock` would close a cycle: the lock's owner, or whoever that one is waiting
+/// for in turn, is waiting for something `me` holds. Only locks are seen, so a cycle that goes through a
+/// semaphore or a queue isn't.
+///
+/// With this asked before every wait there's never a cycle to go round, but a chain can't be longer than
+/// `limit` either way, so that's as far as it looks.
+pub fn would_deadlock<G: LockGraph>(graph: &mut G, me: ThreadId, lock: G::Lock, limit: usize) -> bool {
+    let mut lock = lock;
+    for _ in 0..limit {
+        let Some(owner) = graph.owner(lock) else {
+            return false;
+        };
+        if owner == me {
+            return true;
+        }
+        let Some(next) = graph.blocked_on(owner) else {
+            return false;
+        };
+        lock = next;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,5 +315,28 @@ mod tests {
                 assert_eq!(world.effective, world.model(), "seed {seed}");
             }
         }
+    }
+
+    #[test]
+    fn a_cycle_is_seen_however_long_it_is() {
+        // 0 holds lock 0 and waits for 1, held by 1, which waits for 2, held by 2.
+        let mut world = World::new(&[5, 5, 5], 3);
+        world.take(0, 0);
+        world.take(1, 1);
+        world.take(2, 2);
+        world.block(0, 1);
+        world.block(1, 2);
+        assert!(would_deadlock(&mut world, ThreadId(2), 0, 3), "2 wanting 0 closes the loop");
+        assert!(would_deadlock(&mut world, ThreadId(2), 1, 3));
+    }
+
+    #[test]
+    fn a_chain_that_does_not_come_back_is_not_a_deadlock() {
+        let mut world = World::new(&[5, 5, 5], 3);
+        world.take(1, 1);
+        world.take(2, 2);
+        world.block(1, 2);
+        assert!(!would_deadlock(&mut world, ThreadId(0), 1, 3), "0 only waits behind them");
+        assert!(!would_deadlock(&mut world, ThreadId(0), 0, 3), "nobody has lock 0");
     }
 }

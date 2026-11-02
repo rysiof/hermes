@@ -727,4 +727,88 @@ config TASK_WDT_HW_FALLBACK_DELAY
 
 endif # TASK_WDT
 
+config THREAD_NAME
+	bool "Threads have names"
+	depends on MULTITHREADING
+	help
+	  hermes::thread::{set_name, name}. A thread! is called what the static is. Costs each thread
+	  slot THREAD_MAX_NAME_LEN bytes.
+
+config THREAD_MAX_NAME_LEN
+	int "Longest name of a thread, in bytes"
+	range 1 255
+	default 32
+	depends on THREAD_NAME
+
+config THREAD_STACK_INFO
+	bool "Threads know where their stacks are"
+	depends on MULTITHREADING
+	help
+	  hermes::thread::stack_info.
+
+config INIT_STACKS
+	bool "Fill stacks with a pattern, to see how much of them gets used"
+	depends on MULTITHREADING
+	select THREAD_STACK_INFO
+	help
+	  hermes::thread::stack_unused. Filling takes place in thread start, with interrupts masked, for as
+	  long as that takes for the size of stack. A user thread's own stack isn't filled, only its kernel stack.
+
+config THREAD_RUNTIME_STATS
+	bool "CPU time used by each thread, in cycles"
+	depends on MULTITHREADING
+	help
+	  hermes::thread::{runtime_stats, runtime_stats_all}. Reads hermes::timing's counter at each context
+	  switch. Zephyr's SCHED_THREAD_USAGE, SCHED_THREAD_USAGE_ANALYSIS and SCHED_THREAD_USAGE_ALL are all
+	  this: there's nothing to leave out.
+
+config TIMESLICE_PRIORITY
+	int "Threads more urgent than this priority aren't time sliced"
+	range 0 63
+	default 0
+	depends on SCHED_BITMAP
+
+config TIMESLICE_PER_THREAD
+	bool "Time slices for particular threads and priorities, and a function called when one ends"
+	depends on SCHED_BITMAP
+	help
+	  hermes::thread::slice. Costs some RAM per thread and per priority, and a little at each switch.
+
+config TIMESLICING_POLICY
+	def_bool y if TIMESLICE_PER_THREAD || TIMESLICE_PRIORITY != 0
+	depends on SCHED_BITMAP
+
+config THREAD_LOCAL_STORAGE
+	bool "A value per thread"
+	depends on MULTITHREADING
+	help
+	  hermes::thread::local::ThreadLocal. Not Zephyr's, which is the compiler's __thread and a register
+	  set at each switch: #[thread_local] isn't in stable Rust. So nothing happens at a switch, and each
+	  access looks up the current thread.
+
+config MUTEX_DEADLOCK_DETECT
+	bool "A mutex refuses to wait if that could never end"
+	depends on MULTITHREADING
+	help
+	  Each wait on a mutex walks who's waiting for whom, with interrupts masked, and returns
+	  MutexError::Deadlock if it comes back to the thread asking. Only mutexes are seen.
+
+config OBJ_CORE
+	bool "A list of kernel objects by kind, with their statistics"
+	help
+	  hermes::obj_core. A static can't enrol itself without code running, so objects are registered by
+	  calling register.
+
+config OBJ_CORE_MAX
+	int "How many objects can be registered at once"
+	range 1 1024
+	default 16
+	depends on OBJ_CORE
+
+config DYNAMIC_THREAD
+	bool "Threads with stacks from the heap, started with a closure"
+	depends on MULTITHREADING && HEAP
+	help
+	  hermes::thread::dynamic.
+
 endmenu

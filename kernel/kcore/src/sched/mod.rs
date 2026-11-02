@@ -8,6 +8,7 @@
 mod bitmap;
 mod edf;
 mod fifo;
+pub mod slice;
 
 pub use bitmap::Bitmap;
 pub use edf::Edf;
