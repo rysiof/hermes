@@ -7,9 +7,9 @@ test runs, not a copy of Zephyr's code or a Kconfig name with nothing behind it.
 
 | | Zephyr | Hermes at the start of this port |
 |---|---|---|
-| Boards | 1,148 | 29 directories under `boards/` |
+| Boards | 1,148 | 29 directories under `boards/`, and now 7 more (§7.26 of the design) |
 | Boards QEMU runs | 22 | all of them |
-| Architectures | 13 | 5 (`posix`, `x86`, `arm`, `arm64`, `riscv`) |
+| Architectures | 13 | 5 (`posix`, `x86`, `arm`, `arm64`, `riscv`), and now 3 more, and 32-bit `x86` |
 | Driver classes | 104 | 18 |
 | Kconfig symbols | 26,238 | 228 |
 
@@ -37,18 +37,28 @@ shown to work.
 | Zephyr | QEMU machine | Rust target | Plan |
 |---|---|---|---|
 | `posix`, `x86` (64), `arm`, `arm64`, `riscv` | | prebuilt `core` | runs |
-| `x86` (32) | `pc`, `qemu32` | none bare-metal; needs a target file | try |
-| `mips` | `malta`, 24Kc | `mipsel-unknown-none`, `mipsel-mti-none-elf`; `core` from source | try |
-| `sparc` | `leon3_generic` | `sparc-unknown-none-elf`; `core` from source | try |
-| `xtensa` | `sim` | `xtensa-esp32-none-elf`, if this compiler's LLVM has the backend | try |
-| `hexagon` | `virt` | `hexagon-unknown-none-elf`; Fedora has no `qemu-system-hexagon` | compile only, if at all |
+| `x86` (32) | `q35`, `qemu32` | `i586-unknown-linux-gnu`'s prebuilt `core`, on stable: no nightly, no target file | runs, with no user mode |
+| `mips` | `malta`, 24Kc | `mipsel-unknown-none`; `core` from source | runs, with no user mode |
+| `sparc` | `leon3_generic` | `sparc-unknown-none-elf`; `core` from source; GNU ld, as LLD has no 32-bit SPARC | runs, with no user mode |
+| `xtensa` | `sim`, dc233c | `xtensa-esp32-none-elf` with the call0 ABI; `core` from source; Espressif's GNU ld, as LLD has none and Fedora's is big-endian | runs, with no user mode |
+| `hexagon` | `virt` | `hexagon-unknown-none-elf`; Fedora has no `qemu-system-hexagon` | absent: nothing to run it on |
 | `arc`, `openrisc`, `rx`, `tricore` | various | **no Rust compiler target at all** | absent |
 
 ## Boards QEMU runs in Zephyr but Hermes doesn't have
 
-`qemu_cortex_a53`, `qemu_cortex_a72` (`raspi4b`), `qemu_cortex_r5`, `qemu_riscv32e`, `qemu_riscv32_xip`,
-`qemu_x86`, `qemu_x86_lakemont`, `qemu_malta`, `qemu_leon3`, `qemu_xtensa`. `qemu_kvm_arm64` can't run on an x86
-host. `qemu_arc`, `qemu_or1k`, `qemu_rx`, `qemu_tricore` and `qemu_hexagon` follow the table above.
+`qemu_cortex_a53` is what `qemu_arm64` is, under another name, so it isn't another board. All of these now run (§7.26
+of the design has what each passes): `qemu_cortex_a72` (`raspi4b`), `qemu_riscv32e`, `qemu_riscv32_xip` (`sifive_e`),
+`qemu_x86`, `qemu_malta`, `qemu_leon3`, `qemu_xtensa`.
+
+Still absent:
+
+- `qemu_cortex_r5`: Fedora's QEMU has no `arm-generic-fdt`, which is Xilinx's fork, and on `xlnx-zcu102`, which does
+  have R5s and can start one with `-smp 6 -global xlnx-zynqmp.boot-cpu=rpu-cpu[0]`, the GIC isn't wired to them. Run,
+  an R5 with a GIC set up and an SGI raised to itself takes no interrupt, and an R5 has no timer of its own either.
+  With no interrupts, nothing a port is responsible for can pass.
+- `qemu_x86_lakemont`: no more than a different `-cpu` to `qemu_x86`, which hasn't been tried.
+- `qemu_kvm_arm64` can't run on an x86 host. `qemu_arc`, `qemu_or1k`, `qemu_rx`, `qemu_tricore` and `qemu_hexagon`
+  follow the table above.
 
 ## Kernel and libraries
 

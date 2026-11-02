@@ -8,25 +8,28 @@ config ASSERT
 
 config BOOT_STACK_SIZE
 	int "Boot stack size in bytes"
-	default 2560 if ARMV6_M && !MULTITHREADING
-	default 1024 if ARMV6_M
+	default 2560 if SMALL_RAM && !MULTITHREADING
+	default 1024 if SMALL_RAM
 	default 16384
 	help
 	  Runs early init and, without multithreading, main.
 
 config ISR_STACK_SIZE
 	int "Interrupt stack size in bytes"
-	default 1024 if ARMV6_M
+	default 1024 if SMALL_RAM
 	default 8192
 
 config NUM_IRQS
 	int "Number of interrupt lines"
-	default 33 if ARMV6_M
+	default 33 if SMALL_RAM
+	default 8 if ARCH_MIPS
+	default 32 if ARCH_XTENSA
+	default 16 if ARCH_SPARC
 	default 128
 
 config IRQ_MAX_HANDLERS
 	int "Number of interrupt handlers connected at once, across all lines"
-	default 8 if ARMV6_M
+	default 8 if SMALL_RAM
 	range 1 4095
 	default 32
 	help
@@ -69,13 +72,13 @@ if MULTITHREADING
 
 config MAX_THREADS
 	int "Maximum number of threads, including main and idle"
-	default 12 if ARMV6_M
+	default 12 if SMALL_RAM
 	range 2 4095
 	default 16
 
 config MAIN_STACK_SIZE
 	int "Main thread stack size in bytes"
-	default 2048 if ARMV6_M
+	default 2048 if SMALL_RAM
 	default 16384
 
 config MAIN_THREAD_PRIORITY
@@ -84,7 +87,7 @@ config MAIN_THREAD_PRIORITY
 
 config IDLE_STACK_SIZE
 	int "Idle thread stack size in bytes"
-	default 512 if ARMV6_M
+	default 512 if SMALL_RAM
 	default 4096 if PM || ARM64_HARD_FLOAT
 	default 2048
 	help
@@ -428,7 +431,7 @@ if WORKQUEUE
 
 config SYSTEM_WORKQUEUE_STACK_SIZE
 	int "System work queue stack size in bytes"
-	default 1024 if ARMV6_M
+	default 1024 if SMALL_RAM
 	default 4096
 	depends on MULTITHREADING
 

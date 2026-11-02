@@ -40,12 +40,18 @@ pub mod gicv2;
 pub mod gicv3;
 #[cfg(CONFIG_INTC_IOAPIC)]
 pub mod ioapic;
+#[cfg(CONFIG_INTC_IRQMP)]
+pub mod irqmp;
+#[cfg(CONFIG_INTC_MIPS_CP0)]
+pub mod mips_cp0;
 #[cfg(CONFIG_INTC_NVIC)]
 pub mod nvic;
 #[cfg(CONFIG_INTC_PLIC)]
 pub mod plic;
 #[cfg(CONFIG_SIM_DEVICES)]
 pub mod sim;
+#[cfg(CONFIG_INTC_XTENSA_CORE)]
+pub mod xtensa_core;
 
 macro_rules! intc_type {
     (sifive_plic_1_0_0, $node:ident) => {
@@ -71,6 +77,18 @@ macro_rules! intc_type {
     (intel_lapic_timer, $node:ident) => {
         /// The controller named by `chosen { hermes,intc }`.
         pub type Intc = crate::timer::lapic::Lapic;
+    };
+    (mti_cpu_intc, $node:ident) => {
+        /// The controller named by `chosen { hermes,intc }`.
+        pub type Intc = mips_cp0::MipsCp0;
+    };
+    (gaisler_irqmp, $node:ident) => {
+        /// The controller named by `chosen { hermes,intc }`.
+        pub type Intc = irqmp::Irqmp;
+    };
+    (cdns_xtensa_core_intc, $node:ident) => {
+        /// The controller named by `chosen { hermes,intc }`.
+        pub type Intc = xtensa_core::XtensaCore;
     };
     (hermes_sim_intc, $node:ident) => {
         /// The controller named by `chosen { hermes,intc }`.

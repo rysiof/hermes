@@ -1,0 +1,11 @@
+description: An Xtensa CPU's own interrupt lines, in its special registers
+compatible: "cdns,xtensa-core-intc"
+include: base.yaml
+properties:
+  interrupt-controller:
+    type: boolean
+    required: true
+  "#interrupt-cells":
+    type: int
+    required: true
+interrupt-cells: [irq, priority]

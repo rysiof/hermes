@@ -1,0 +1,41 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* QEMU's `sim`, with a dc233c. It has no devices at all: not even a console, but for what it can be
+ * asked by `simcall`. So there's no interrupt for input, and the timer and interrupts are the CPU's own.
+ * The MMU's left at reset, which is the identity map. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,sram = &ram0;
+        hermes,console = &console0;
+        hermes,intc = &cpu_intc;
+        hermes,timer = &cpu_timer;
+    };
+
+    ram0: memory@100000 {
+        compatible = "mmio-sram";
+        reg = <0x100000 0x3f00000>;
+    };
+
+    /* It has no registers, but everything that's a console has an address to be told. */
+    console0: console@0 {
+        compatible = "hermes,xtensa-sim-console";
+        reg = <0x0 0x1>;
+    };
+
+    cpu_intc: interrupt-controller {
+        compatible = "cdns,xtensa-core-intc";
+        interrupt-controller;
+        #interrupt-cells = <2>;
+    };
+
+    cpu_timer: timer {
+        compatible = "cdns,xtensa-ccount-timer";
+        /* What QEMU's dc233c has for this. */
+        clock-frequency = <10000000>;
+    };
+};

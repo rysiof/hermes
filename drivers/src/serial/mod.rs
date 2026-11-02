@@ -16,6 +16,8 @@ pub trait Uart {
     fn drain(&self) {}
 }
 
+#[cfg(CONFIG_UART_APBUART)]
+pub mod apbuart;
 #[cfg(CONFIG_UART_CMSDK)]
 pub mod cmsdk;
 #[cfg(CONFIG_UART_NRF)]
@@ -32,6 +34,8 @@ pub mod sifive;
 pub mod sim;
 #[cfg(CONFIG_UART_XLNX_PS)]
 pub mod xlnx_ps;
+#[cfg(CONFIG_UART_XTENSA_SIM)]
+pub mod xtensa_sim;
 
 macro_rules! console_type {
     (ns16550, $node:ident) => {
@@ -54,6 +58,12 @@ macro_rules! console_type {
     };
     (nordic_nrf_uart, $node:ident) => {
         type ConsoleDevice = nrf_uart::NrfUart;
+    };
+    (gaisler_apbuart, $node:ident) => {
+        type ConsoleDevice = apbuart::Apbuart;
+    };
+    (hermes_xtensa_sim_console, $node:ident) => {
+        type ConsoleDevice = xtensa_sim::XtensaSimConsole;
     };
     (hermes_sim_console, $node:ident) => {
         type ConsoleDevice = sim::SimConsole;

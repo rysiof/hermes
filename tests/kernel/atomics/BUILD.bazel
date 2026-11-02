@@ -6,7 +6,7 @@ load("//build:defs.bzl", "hermes_test")
 hermes_test(
     name = "atomics",
     srcs = ["main.rs"],
-    boards = ["qemu_cortex_m0"],
+    boards = ["qemu_cortex_m0", "qemu_riscv32e"],
     conf = "prj.conf",
     qemu_args = ["-accel", "tcg,one-insn-per-tb=on"],
     timeout_secs = 60,

@@ -12,7 +12,8 @@ SECTIONS
     .text : {
         __text_start = .;
         KEEP(*(.text.boot))
-        *(.text .text.*)
+        /* Xtensa's literals are in sections of their own, and an `l32r` can only look back a little way. */
+        *(.literal .text .literal.* .text.*)
         . = ALIGN(4096);
         __text_end = .;
     } > ROM
@@ -102,6 +103,9 @@ SECTIONS
     /* What tools/log_decode reads: in the file but in no segment, so the image doesn't carry it.
      * INFO is what makes a section that's allocated in the object files stop being so here. */
     hermes_log_dict 0 (INFO) : { KEEP(*(hermes_log_dict)) }
+
+    /* In the ROM of an Xtensa `sim` machine, where the CPU starts. Nothing else has this section, or this. */
+    .xtensa_reset 0xfe000000 : { KEEP(*(.xtensa_reset)) }
 
     /DISCARD/ : {
         *(.eh_frame .eh_frame_hdr)

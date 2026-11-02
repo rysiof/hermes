@@ -184,6 +184,14 @@ def _arm64_virt(cpu, machine = "", platform = "//build/platforms:arm64"):
     }
 
 _ARM64_BOARDS = {
+    # A Raspberry Pi 4B. As with the 3B, QEMU runs an ELF's entry on all four CPUs.
+    "qemu_cortex_a72": {
+        "platform": "//build/platforms:arm64",
+        "qemu": "qemu-system-aarch64",
+        "qemu_args": ["-machine", "raspi4b"] + _SEMIHOSTING,
+        "exit": "semihosting",
+        "cpus": 4,
+    },
     "qemu_cortex_a57": _arm64_virt("cortex-a57"),
     "qemu_cortex_a76": _arm64_virt("cortex-a76"),
     "qemu_arm64_max": _arm64_virt("max"),
@@ -244,6 +252,20 @@ _RISCV_BOARDS = {
         "qemu_args": ["-machine", "virt", "-bios", "none", "-m", "64M"],
         "exit": "sifive_test",
     },
+    # RV32E: 16 registers, and no atomic instructions. QEMU's rv32e has none of the rest unless asked.
+    "qemu_riscv32e": {
+        "platform": "//build/platforms:riscv32e",
+        "qemu": "qemu-system-riscv32",
+        "qemu_args": ["-machine", "virt", "-bios", "none", "-cpu", "rv32e,zicsr=true,zifencei=true,zicntr=true", "-m", "64M"],
+        "exit": "sifive_test",
+    },
+    # A HiFive1, running in place from flash, with 16 KiB of RAM. There's no way to reset it.
+    "qemu_riscv32_xip": {
+        "platform": "//build/platforms:riscv32",
+        "qemu": "qemu-system-riscv32",
+        "qemu_args": ["-machine", "sifive_e"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
     "qemu_riscv32_sv32": {
         "platform": "//build/platforms:riscv32",
         "qemu": "qemu-system-riscv32",
@@ -286,19 +308,60 @@ _SMP_BOARDS = {
     ),
 }
 SMP_BOARDS = sorted(_SMP_BOARDS.keys())
+# Architectures other than those above, each with only the tests of what its port does: see §7.26.
+_NEW_ARCH_BOARDS = {
+    "qemu_xtensa": {
+        "platform": "//build/platforms:xtensa",
+        "qemu": "qemu-system-xtensa",
+        "qemu_args": ["-machine", "sim", "-cpu", "dc233c", "-m", "128M", "-semihosting"],
+        "exit": "semihosting",
+    },
+    "qemu_x86": {
+        "platform": "//build/platforms:x86_32",
+        "qemu": "qemu-system-i386",
+        "qemu_args": [
+            "-machine",
+            "q35",
+            "-cpu",
+            "qemu32",
+            "-m",
+            "64M",
+            "-device",
+            "isa-debug-exit,iobase=0xf4,iosize=0x04",
+        ],
+        "exit": "isa_debug_exit",
+        "cpu_resets_per_reset": 2,
+    },
+    # With no semihosting, this has a software trap for it: see the port.
+    "qemu_leon3": {
+        "platform": "//build/platforms:sparc32",
+        "qemu": "qemu-system-sparc",
+        "qemu_args": ["-machine", "leon3_generic", "-m", "64M"],
+        "exit": "ta0_shutdown",
+    },
+    # The FPGA's UART is the third serial port QEMU counts, after the two on the southbridge.
+    "qemu_malta": {
+        "platform": "//build/platforms:mips32",
+        "qemu": "qemu-system-mipsel",
+        "qemu_args": ["-machine", "malta", "-cpu", "24Kc", "-m", "128M"] + _SEMIHOSTING,
+        "exit": "semihosting",
+        "console_serial": 2,
+    },
+}
 
 # Cortex-M beyond the M3, for what's specific to that family's machines.
 ARM32_M_BOARDS = sorted(_ARM32_M_BOARDS.keys())
 
 PORT_BOARDS = sorted(
-    _ARM32_M_BOARDS.keys() + _ARM32_AR_BOARDS.keys() + _ARM64_BOARDS.keys() + _RISCV_BOARDS.keys(),
+    _ARM32_M_BOARDS.keys() + _ARM32_AR_BOARDS.keys() + _ARM64_BOARDS.keys() + _RISCV_BOARDS.keys() + _NEW_ARCH_BOARDS.keys(),
 )
 # PORT_BOARDS without those that have no way to do user mode, and without those with too little RAM
 # for what most tests take: tests such as those of the heap ask for 1 MiB, others for dozens of threads.
-_NO_USER_MODE_BOARDS = ["qemu_cortex_m0"]
-SMALL_RAM_BOARDS = ["qemu_cortex_m0"]
+NEW_ARCH_BOARDS = sorted(_NEW_ARCH_BOARDS.keys())
+_NO_USER_MODE_BOARDS = ["qemu_cortex_m0", "qemu_riscv32e", "qemu_riscv32_xip"] + NEW_ARCH_BOARDS
+SMALL_RAM_BOARDS = ["qemu_cortex_m0", "qemu_riscv32_xip"]
 # The console on these has no interrupt in the devicetree, so nothing can wait for input on it.
-NO_CONSOLE_IRQ_BOARDS = ["qemu_cortex_r52"]
+NO_CONSOLE_IRQ_BOARDS = ["qemu_cortex_r52", "qemu_xtensa"]
 PORT_BOARDS_WITH_USER_MODE = [b for b in PORT_BOARDS if b not in _NO_USER_MODE_BOARDS]
 PORT_BOARDS_WITH_RAM = [b for b in PORT_BOARDS if b not in SMALL_RAM_BOARDS]
 # Without those whose memory protection can't hold many separate regions in a domain, as user mode's
@@ -310,10 +373,11 @@ BOARDS.update(_ARM32_AR_BOARDS)
 BOARDS.update(_ARM64_BOARDS)
 BOARDS.update(_RISCV_BOARDS)
 BOARDS.update(_SMP_BOARDS)
+BOARDS.update(_NEW_ARCH_BOARDS)
 
 # Other boards that can really reset themselves, as tests of that need. mps3-an536 can't, and
 # nothing answers on zcu102 with no firmware.
-RESET_PORT_BOARDS = [b for b in PORT_BOARDS if b not in ["qemu_cortex_r52", "qemu_zcu102"]]
+RESET_PORT_BOARDS = [b for b in PORT_BOARDS if b not in ["qemu_cortex_r52", "qemu_leon3", "qemu_riscv32_xip", "qemu_xtensa", "qemu_zcu102"]]
 
 # Runs as a host process, with virtual time.
 SIM_BOARD = "native_sim"

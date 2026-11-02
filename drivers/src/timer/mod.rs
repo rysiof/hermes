@@ -25,19 +25,37 @@ pub mod arm_generic;
 pub mod clint;
 #[cfg(CONFIG_TIMER_CORTEX_A9_GLOBAL)]
 pub mod cortex_a9_global;
+#[cfg(CONFIG_TIMER_GPTIMER)]
+pub mod gptimer;
 #[cfg(CONFIG_LAPIC)]
 pub mod lapic;
+#[cfg(CONFIG_TIMER_MIPS_CP0)]
+pub mod mips_cp0;
 #[cfg(CONFIG_TIMER_NRF)]
 pub mod nrf_timer;
 #[cfg(CONFIG_SIM_DEVICES)]
 pub mod sim;
 #[cfg(CONFIG_TIMER_SYSTICK)]
 pub mod systick;
+#[cfg(CONFIG_TIMER_XTENSA_CCOUNT)]
+pub mod xtensa_ccount;
 
 macro_rules! timer_type {
     (riscv_clint0, $node:ident) => {
         /// The timer named by `chosen { hermes,timer }`.
         pub type SysTimer = clint::Clint;
+    };
+    (mti_cp0_timer, $node:ident) => {
+        /// The timer named by `chosen { hermes,timer }`.
+        pub type SysTimer = mips_cp0::MipsCp0Timer;
+    };
+    (gaisler_gptimer, $node:ident) => {
+        /// The timer named by `chosen { hermes,timer }`.
+        pub type SysTimer = gptimer::Gptimer;
+    };
+    (cdns_xtensa_ccount_timer, $node:ident) => {
+        /// The timer named by `chosen { hermes,timer }`.
+        pub type SysTimer = xtensa_ccount::XtensaCcountTimer;
     };
     (arm_armv8_timer, $node:ident) => {
         /// The timer named by `chosen { hermes,timer }`.

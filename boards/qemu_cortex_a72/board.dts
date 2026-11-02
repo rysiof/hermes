@@ -1,0 +1,69 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* A Raspberry Pi 4B: a BCM2711, with a GIC where the 3B has Broadcom's own controller, and the peripherals
+ * of the BCM2835 at another address. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,sram = &ram0;
+        hermes,memprot = &mmu;
+        hermes,console = &uart0;
+        hermes,intc = &gic;
+        hermes,timer = &gtimer;
+    };
+
+    /* Where the firmware would load a 64-bit kernel, and as much as the other boards have. */
+    ram0: memory@80000 {
+        compatible = "mmio-sram";
+        reg = <0x80000 0x3f80000>;
+    };
+
+    mmu: memprot {
+        compatible = "arm,armv8-vmsa";
+    };
+
+    /* The peripherals and, at the top of them, the GIC, as 2 MiB blocks. */
+    mmio_window: mmio-window@fe000000 {
+        compatible = "hermes,mmio-window";
+        reg = <0xfe000000 0x1a00000>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        gic: interrupt-controller@ff841000 {
+            compatible = "arm,gic-v2";
+            reg = <0xff841000 0x1000>, <0xff842000 0x2000>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+            /* QEMU has no device on the last of its 192 SPIs. */
+            soft-line = <223>;
+        };
+
+        pm: power-management@fe100000 {
+            compatible = "brcm,bcm2835-pm";
+            reg = <0xfe100000 0x28>;
+        };
+
+        /* SPI 121. */
+        uart0: serial@fe201000 {
+            compatible = "arm,pl011";
+            reg = <0xfe201000 0x1000>;
+            interrupt-parent = <&gic>;
+            interrupts = <153 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        gtimer: timer {
+            compatible = "arm,armv8-timer";
+            interrupt-parent = <&gic>;
+            interrupts = <30 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+    };
+};

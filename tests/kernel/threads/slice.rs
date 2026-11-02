@@ -7,7 +7,7 @@ use hermes::thread::yield_now;
 #[cfg(not(target_has_atomic = "ptr"))]
 use hermes_arch_api::atomic::*;
 
-const THREAD_STACK: usize = if hermes_config::ARMV6_M { 640 } else { 2048 };
+const THREAD_STACK: usize = if hermes_config::SMALL_RAM { 640 } else { 2048 };
 /// More than a period of the alarm, in steps of a tick, to land at each point in it.
 const ROUNDS: u64 = 2 * hermes_config::TIMESLICE_TICKS as u64 + 2;
 

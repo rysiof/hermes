@@ -26,6 +26,58 @@ platform(
     ],
 )
 
+# RV32E, which is a CPU of its own to the compiler: its programs and RV32I's can't be mixed.
+constraint_value(
+    name = "cpu_riscv32e",
+    constraint_setting = "@platforms//cpu:cpu",
+)
+
+platform(
+    name = "riscv32e",
+    constraint_values = [
+        ":cpu_riscv32e",
+        "@platforms//os:none",
+    ],
+)
+
+# A 32-bit SPARC, which @platforms doesn't have.
+constraint_value(
+    name = "cpu_sparc32",
+    constraint_setting = "@platforms//cpu:cpu",
+)
+
+platform(
+    name = "sparc32",
+    constraint_values = [
+        ":cpu_sparc32",
+        "@platforms//os:none",
+    ],
+)
+
+platform(
+    name = "x86_32",
+    constraint_values = [
+        "@platforms//cpu:i386",
+        "@platforms//os:none",
+    ],
+)
+
+platform(
+    name = "xtensa",
+    constraint_values = [
+        "@platforms//cpu:xtensa",
+        "@platforms//os:none",
+    ],
+)
+
+platform(
+    name = "mips32",
+    constraint_values = [
+        "@platforms//cpu:mips32",
+        "@platforms//os:none",
+    ],
+)
+
 # Telling apart the two Rust targets for AArch64.
 constraint_setting(
     name = "aarch64_float",
@@ -173,11 +225,20 @@ config_setting(
     ],
 )
 
+config_setting(
+    name = "is_riscv32e",
+    constraint_values = [
+        ":cpu_riscv32e",
+        "@platforms//os:none",
+    ],
+)
+
 selects.config_setting_group(
     name = "is_riscv",
     match_any = [
         ":is_riscv64",
         ":is_riscv32",
+        ":is_riscv32e",
     ],
 )
 
@@ -278,6 +339,38 @@ config_setting(
     name = "is_x86_64",
     constraint_values = [
         "@platforms//cpu:x86_64",
+        "@platforms//os:none",
+    ],
+)
+
+config_setting(
+    name = "is_sparc",
+    constraint_values = [
+        ":cpu_sparc32",
+        "@platforms//os:none",
+    ],
+)
+
+config_setting(
+    name = "is_x86_32",
+    constraint_values = [
+        "@platforms//cpu:i386",
+        "@platforms//os:none",
+    ],
+)
+
+config_setting(
+    name = "is_xtensa",
+    constraint_values = [
+        "@platforms//cpu:xtensa",
+        "@platforms//os:none",
+    ],
+)
+
+config_setting(
+    name = "is_mips",
+    constraint_values = [
+        "@platforms//cpu:mips32",
         "@platforms//os:none",
     ],
 )

@@ -1,5 +1,5 @@
-//! Atomic read-modify-write for a CPU that doesn't have it. Armv6-M can load and store atomically,
-//! and that's all, so `core`'s types have no `fetch_add` there, nor anything like it. Where that's the
+//! Atomic read-modify-write for a CPU that doesn't have it. Armv6-M and RV32E can load and store
+//! atomically, and that's all, so `core`'s types have no `fetch_add` there, nor anything like it. Where that's the
 //! case, the traits here provide them, by masking interrupts: on one core, that's all that atomicity
 //! needs. It's not all an NMI needs, so an NMI handler can't use these, or share what they work on.
 //!
@@ -20,7 +20,24 @@ mod masked {
     use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU16, AtomicU32, AtomicUsize, Ordering};
 
     /// Runs `body` with interrupts masked, in a way that's a barrier to the compiler, as an atomic
+    /// operation has to be. RV32E never reorders on one hart as far as its own interrupts can tell.
+    #[cfg(target_arch = "riscv32")]
+    #[inline]
+    fn masked<R>(body: impl FnOnce() -> R) -> R {
+        let mstatus: usize;
+        // SAFETY: reads and clears MIE, in machine mode, which is the only mode this runs in.
+        unsafe { asm!("csrrci {}, mstatus, 8", out(reg) mstatus, options(nostack)) };
+        let result = body();
+        if mstatus & 8 != 0 {
+            // SAFETY: interrupts were on, and this puts that back.
+            unsafe { asm!("csrsi mstatus, 8", options(nostack)) };
+        }
+        result
+    }
+
+    /// Runs `body` with interrupts masked, in a way that's a barrier to the compiler, as an atomic
     /// operation has to be. Nothing ever reorders on this CPU, which has one core.
+    #[cfg(target_arch = "arm")]
     #[inline]
     fn masked<R>(body: impl FnOnce() -> R) -> R {
         let primask: u32;

@@ -1,0 +1,6 @@
+description: The console QEMU's `sim` machine has, by simcall
+compatible: "hermes,xtensa-sim-console"
+include: base.yaml
+properties:
+  reg:
+    required: true

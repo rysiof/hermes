@@ -19,7 +19,7 @@ use hermes::time::{Timeout, millis_to_ticks, now};
 use hermes_arch_api::atomic::*;
 
 // Thumb-1 is dense, and a Cortex-M0 has 16 KiB of RAM for all of this.
-const THREAD_STACK: usize = if hermes_config::ARMV6_M { 640 } else { 4096 };
+const THREAD_STACK: usize = if hermes_config::SMALL_RAM { 640 } else { 4096 };
 
 /// A thread that runs whatever it's given. Declaring one per case would run out of threads, since
 /// each stays allocated once it's been used.

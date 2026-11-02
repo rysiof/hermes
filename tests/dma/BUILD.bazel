@@ -5,7 +5,8 @@ load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS", "SIM_BOARD")
 hermes_test(
     name = "emul",
     srcs = ["emul.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS,
+    # All of this doesn't fit in 16 KiB of RAM with a RISC-V core's stacks, which a Cortex-M0's just does.
+    boards = ALL_BOARDS + [b for b in PORT_BOARDS if b != "qemu_riscv32_xip"],
     compile_data = ["common.rs"],
     overlay = "emul.overlay",
     sim_seeds = 5,

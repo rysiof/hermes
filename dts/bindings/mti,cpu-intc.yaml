@@ -1,0 +1,11 @@
+description: The eight interrupt lines of a MIPS CPU, in its CP0 registers
+compatible: "mti,cpu-intc"
+include: base.yaml
+properties:
+  interrupt-controller:
+    type: boolean
+    required: true
+  "#interrupt-cells":
+    type: int
+    required: true
+interrupt-cells: [irq, priority]

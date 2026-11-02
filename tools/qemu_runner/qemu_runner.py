@@ -24,6 +24,7 @@ import log_decode
 SUCCESS_STATUS = {
     "sifive_test": 0,
     "semihosting": 0,
+    "ta0_shutdown": 0,
     "isa_debug_exit": 3,  # (1 << 1) | 1
     "process": 0,
     # A machine turning itself off, rather than asking its emulator to stop.
@@ -664,6 +665,7 @@ def main():
         "--disk-expect-listing", action="append", default=[], help="mdir must list NAME with this text, as NAME=text."
     )
     parser.add_argument("--disk-fsck", action="store_true", help="Run fsck.fat on the disk after.")
+    parser.add_argument("--console-serial", type=int, default=0, help="Which of the machine's serial ports is the console.")
     args = parser.parse_args()
 
     disk = None
@@ -691,6 +693,7 @@ def main():
             args.qemu,
             "-nographic",
             *monitor_args,
+            *["-serial", "null"] * args.console_serial,
             "-serial",
             "stdio",
             *reset_args,

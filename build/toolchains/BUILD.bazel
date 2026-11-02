@@ -1,0 +1,71 @@
+"""Rust toolchains for targets that don't simply come with one: see §7.26 of the design."""
+
+load(":toolchains.bzl", "hermes_toolchain")
+
+exports_files(["llvm_tools.bzl", "rpm_binutils.bzl", "xtensa_linker.bzl"])
+
+hermes_toolchain(
+    name = "mips",
+    constraints = ["@platforms//cpu:mips32"],
+    triple = "mipsel-unknown-none",
+)
+
+hermes_toolchain(
+    name = "riscv32e",
+    constraints = ["//build/platforms:cpu_riscv32e"],
+    triple = "riscv32e-unknown-none-elf",
+)
+
+# Its default target CPU is a SPARC V7, without the compare-and-swap a LEON3 has. And no floating
+# point registers, which no context switch here looks after: rustc warns that it can't vouch for
+# that feature, as mixing it with crates without it is what would be unsound, and here nothing does.
+# The target goes by way of a C compiler for it to link, and LLD has no 32-bit SPARC.
+hermes_toolchain(
+    name = "sparc",
+    constraints = ["//build/platforms:cpu_sparc32"],
+    flags = [
+        "-Ctarget-cpu=leon3",
+        "-Ctarget-feature=+soft-float",
+    ],
+    link_flags = [
+        "-Clinker-flavor=ld",
+        "-Clink-arg=-melf32_sparc",
+    ],
+    linker = "@hermes_sparc_binutils//:ld",
+    triple = "sparc-unknown-none-elf",
+)
+
+# Not the target's own CPU: an ESP32's core has an FPU, on which LLVM can't select some of `core`, and
+# it's windowed, which no one needs for this. With no `windowed` feature, it's the call0 ABI.
+hermes_toolchain(
+    name = "xtensa",
+    constraints = ["@platforms//cpu:xtensa"],
+    flags = [
+        "-Ctarget-cpu=generic",
+        "-Ctarget-feature=+density,+mul32,+nsa,+sext,+minmax,+clamps,+loop,+div32,+s32c1i",
+    ],
+    link_flags = [
+        "-Clinker-flavor=ld",
+        "-Clink-arg=--no-relax",
+    ],
+    linker = "@hermes_xtensa_linker//:ld",
+    triple = "xtensa-esp32-none-elf",
+)
+
+# There's no bare-metal 32-bit x86 target and a target file would take nightly's -Z flags. So the
+# prebuilt `core` of a Pentium Linux target, which has no SSE to look after: what makes it Linux is
+# only its name, and that it would rather unwind, and link with a C compiler.
+hermes_toolchain(
+    name = "x86",
+    constraints = ["@platforms//cpu:i386"],
+    flags = [
+        "-Cpanic=abort",
+        "-Crelocation-model=static",
+    ],
+    link_flags = [
+        "-Clinker=rust-lld",
+        "-Clinker-flavor=ld.lld",
+    ],
+    rust_std = "@hermes_bare_metal__i586-unknown-linux-gnu__stable_tools//:rust_std-i586-unknown-linux-gnu",
+    triple = "i586-unknown-linux-gnu",
+)

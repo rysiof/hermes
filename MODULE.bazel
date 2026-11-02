@@ -105,6 +105,63 @@ rust.repository_set(
     target_triple = "aarch64-unknown-none",
 )
 
-use_repo(rust, "rust_toolchains")
+# Only for its prebuilt `core`: see build/toolchains, which says what's different about this one.
+rust.repository_set(
+    name = "hermes_bare_metal",
+    target_compatible_with = [
+        "@platforms//cpu:i386",
+        "@platforms//os:none",
+    ],
+    target_triple = "i586-unknown-linux-gnu",
+)
+
+use_repo(rust, "hermes_bare_metal__i586-unknown-linux-gnu__stable_tools", "hermes_bare_metal__riscv32imac-unknown-none-elf__stable_tools", "rust_toolchains")
+
+# Targets with a compiler backend and no `core` to download: see build/toolchains.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_archive(
+    name = "rust_src",
+    build_file_content = """
+exports_files(glob(["**/*.rs"]))
+
+filegroup(
+    name = "srcs",
+    srcs = glob(["alloc/**", "core/**", "portable-simd/**", "stdarch/**", "compiler-builtins/**"]),
+    visibility = ["//visibility:public"],
+)
+""",
+    sha256 = "e485a88c45db546b73571df7bebfcb4454ba4fb552c492e25fc5b00eeb5bf22d",
+    strip_prefix = "rust-src-" + RUST_VERSION + "/rust-src/lib/rustlib/src/rust/library",
+    urls = ["https://static.rust-lang.org/dist/rust-src-" + RUST_VERSION + ".tar.xz"],
+)
+
+hermes_llvm_tools = use_repo_rule("//build/toolchains:llvm_tools.bzl", "hermes_llvm_tools")
+
+hermes_llvm_tools(
+    name = "hermes_llvm_tools",
+    rustc = "@hermes_bare_metal__riscv32imac-unknown-none-elf__stable_tools//:bin/rustc",
+)
+
+rpm_binutils = use_repo_rule("//build/toolchains:rpm_binutils.bzl", "rpm_binutils")
+
+rpm_binutils(
+    name = "hermes_sparc_binutils",
+    prefix = "sparc64-linux-gnu",
+    rpm = "binutils-sparc64-linux-gnu-2.45-1.fc43.x86_64.rpm",
+    sha256 = "8e042d85c45603658d6076c81361070606bb7c0865fd3ea1b19ad1e929c5f834",
+)
+
+# Fedora's binutils for Xtensa are big-endian and only that, as LLVM's Xtensa is little-endian and only
+# that, and LLD has none. This is Espressif's, which their own Rust support uses.
+hermes_xtensa_linker = use_repo_rule("//build/toolchains:xtensa_linker.bzl", "hermes_xtensa_linker")
+
+hermes_xtensa_linker(
+    name = "hermes_xtensa_linker",
+    sha256 = "f708752ebb35cab21f184b2574114ed1187619db0edb8a4ba913c06ca2fa675e",
+    url = "https://github.com/espressif/crosstool-NG/releases/download/esp-16.1.0_20260609/xtensa-esp-elf-16.1.0_20260609-x86_64-linux-gnu.tar.xz",
+)
+
+register_toolchains("//build/toolchains:all")
 
 register_toolchains("@rust_toolchains//:all")

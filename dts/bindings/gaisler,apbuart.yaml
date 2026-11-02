@@ -1,0 +1,6 @@
+description: Gaisler APBUART
+compatible: "gaisler,apbuart"
+include: base.yaml
+properties:
+  reg:
+    required: true

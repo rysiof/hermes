@@ -1855,7 +1855,7 @@ linker script puts it. There's no user mode: `CONFIG_NO_MEMPROT` leaves out memo
 that for real, by having QEMU put each instruction in a block of its own, as it only looks for interrupts
 between them: it fails without the masking, and passes on any host speed. Real nRF51s have no SysTick,
 though QEMU's M0 does, so the timer is TIMER0, in `drivers/src/timer/nrf_timer.rs`. Kconfig's defaults
-fit 16 KiB of RAM when `ARMV6_M`: stacks, 12 threads and 33 lines.
+fit 16 KiB of RAM when `SMALL_RAM`, as `ARMV6_M` selects: stacks, 12 threads and 33 lines.
 ### 7.20 The A and R profiles of 32-bit Arm
 
 `arch/arm32` has a module per profile. `cortex_ar.rs` is what A and R share, and `cortex_a.rs` and
@@ -2511,6 +2511,102 @@ manual and unchecked. QEMU's crypto device goes by a session's direction and ign
 **Limits.** Sensors, gauges and chargers are I2C only, and polled. `gpio-keys` doesn't debounce, as there's no clock this far down. LEDs and regulators have one
 pin a device, and no delay after turning on. FPGAIO only remembers, so nothing's known about a light or a rail. A `can::send` to a bus nobody's on spins for a
 million looks at it.
+
+### 7.26 More architectures, and how Rust gets to them
+
+Four more ports, and three more boards on ports there were. All four architectures stay on the stable
+compiler, 1.99.1, and everything that was on prebuilt `core` still is.
+
+| Board | Machine | Rust target | Linker | Interrupts, timer | Console | Ends by | State |
+|---|---|---|---|---|---|---|---|
+| `qemu_malta` | `malta -cpu 24Kc` | `mipsel-unknown-none`, `core` from source | LLD | CP0 lines, count and compare | FPGA's NS16550, as words, on the third serial port | UHI semihosting; resets by FPGA | runs |
+| `qemu_leon3` | `leon3_generic` | `sparc-unknown-none-elf`, for a `leon3`, soft float, `core` from source | GNU ld | IRQMP, GPTIMER | APBUART | `ta 0` with traps off, which QEMU counts as shutting down; no reset | runs |
+| `qemu_x86` | `q35 -cpu qemu32` | `i586-unknown-linux-gnu`, prebuilt `core` | LLD | LAPIC and I/O APIC, LAPIC timer | NS16550 by port I/O | as `qemu_x86_64`, resets too | runs |
+| `qemu_xtensa` | `sim -cpu dc233c` | `xtensa-esp32-none-elf`, generic CPU, call0 ABI, `core` from source | Espressif's GNU ld | CPU's lines, CCOUNT and CCOMPARE0 | `simcall`: output only | `simcall`; no reset | runs |
+| `qemu_cortex_a72` | `raspi4b` | as `qemu_arm64` | | GIC-400, generic timer | PL011 | semihosting; resets by PM | runs |
+| `qemu_riscv32e` | `virt -cpu rv32e,zicsr=true,zifencei=true,zicntr=true` | `riscv32e-unknown-none-elf`, `core` from source | LLD | as `qemu_riscv32` | as `qemu_riscv32` | as `qemu_riscv32` | runs |
+| `qemu_riscv32_xip` | `sifive_e` | as `qemu_riscv32` | | PLIC, CLINT at 32768 Hz | SiFive UART | semihosting; no reset | runs |
+
+`qemu_cortex_r5` is absent, and `docs/ZEPHYR_PORT.md` says what was tried. All of them pass `arch_conformance` and
+the 30 or so other tests in `PORT_BOARDS` lists, which are threads, scheduling, sync, time, interrupts, heap, work
+queues, device power and the meta-tests of failure. Not `user`, `memprot` or `loader`, as none has user mode.
+Not `qemu_xtensa`'s console input, which has no interrupt, and it's in `NO_CONSOLE_IRQ_BOARDS`; the others
+pass `//tests/services:serial`. `qemu_riscv32_xip` has no `serial` or DMA test, as neither fits in its RAM.
+
+**`core` from source.** The compiler has every backend here, `rust-src` has `core`, and nothing but the
+compiler's checks for unstable features is in the way. `build/toolchains/core.bzl` runs the compiler directly, with
+`RUSTC_BOOTSTRAP=1` in those compilations' environment and no others, on `core`, `compiler_builtins` and `alloc`
+from a `rust-src` of the compiler's own version, by the flags a real build of them has. What comes out goes into
+an ordinary `rust_toolchain`: from there on, nothing else is any different and no other crate has that variable.
+It's built once per target, by a transition that takes the board out of its configuration, in 15 seconds or so.
+
+**Assembly.** `asm!` and `global_asm!` are only stable for some architectures, and not MIPS, SPARC or Xtensa.
+A port could have `RUSTC_BOOTSTRAP` as well, which would be the whole of its crate, or more. Instead,
+`build/toolchains/asm.bzl` has the compiler's own copy of LLVM, as `llc`, assemble a file. So those three ports are
+Rust and one file of `port.s`, and each register access is a call of a function in it. A call more in `irq_lock`
+is the cost, and `syscall` in `hermes_arch_api` has nothing to call, as nothing's in user mode.
+
+**Linking.** LLD has MIPS, and neither 32-bit SPARC, whose objects are `e_machine` 2, nor Xtensa, 94. SPARC takes
+Fedora's `binutils-sparc64-linux-gnu`, with `-melf32_sparc`, which a repository rule fetches and unpacks itself (it needs `rpm2cpio`
+and `cpio`). Fedora's Xtensa binutils can't do this: they're configured big-endian, and LLVM's backend only little-endian, and they
+say so. So Xtensa takes Espressif's binary release, 89 MiB, told by `XTENSA_GNU_CONFIG` to be an ESP32, which only
+matters to it for what instructions look like. LLVM's Xtensa has no `.word`. It has `.long`.
+
+**32-bit x86 with no target of its own.** `rustc` has no bare-metal i686, and a target JSON needs `-Z`. But it has
+`i586-unknown-linux-gnu`, with a real `rust-std`, of ELF objects for a Pentium, so with no SSE to look after.
+What's Linux about it is its `cfg`, that `core` was compiled to unwind, and that it links by a C compiler. So `-Cpanic=abort`,
+`-Crelocation-model=static`, `-Clinker=rust-lld`, a stub of `rust_eh_personality` and `_Unwind_Resume`, and `memcpy`
+and the rest in the port, as `compiler_builtins` leaves those to libc there. `target_os` is `linux`, so code
+looking at that for `none` won't find it. This has no custom flag or feature, so it's as stable as anything here. The catch
+is that a Pentium's `f64` is in the x87's registers. So `hermes_switch` does `fnsave` and `frstor`, 108 bytes a thread, and
+`//tests/arch_conformance:x87` holds it to that. Interrupt handlers can't use floating point, on this port only.
+
+**MIPS.** Status and cause registers hold both an interrupt's mask and what's pending, so the trap path restores only IE.
+Restoring the whole register would lose a line enabled in between. `wait` only wakes for an interrupt that can
+be taken, and so interrupts have to be on first, with one possibly arriving before it starts. So anything interrupted between
+`ei` and `wait` returns past the `wait`, and `idle_wait_returns_for_an_interrupt_already_pending` in the conformance suite
+holds every port to that contract. The count is 32 bits at 160 MHz
+and compare is an equality, so a time just missed is 26 seconds late: `set_compare` reads back and goes again.
+
+**SPARC.** Register windows are the whole of it. A trap gets a window with `%l1` and `%l2` as its PC, which may be the invalid one.
+`hermes_switch` puts every window but its own in memory, by going through them with `save`, and then finds a window that's invalid
+above it, so the first `restore` brings back the rest, a frame at a time, from what they left on their stacks. `rett` can't take a
+window underflow, so the interrupt path does that by hand. A thread comes back at the same window number, as one that's
+between reading and writing the processor state, for its interrupt level, is about to write that back. LLVM's code has
+no globals preserved across calls, so nor does the switch. The level in `%psr` is all that masks, leaving traps on,
+which is what allows the first `save` after an interrupt to take an overflow.
+
+**Xtensa.** LLVM's windowed ABI would be SPARC again, with a third register rotation scheme. Without the `windowed` feature
+it's the call0 ABI, with `a12` to `a15` callee-saved, and `PS.WOE` stays clear. A choice with a cost: it isn't what
+Zephyr or anyone else's Xtensa binary code uses, so this can't call them. It has nothing to call. Also: QEMU starts at the machine's ROM
+whatever the ELF says, which has a section in `linker_common.ld` of its own, as it does for no other architecture. `ATOMCTL` as reset
+leaves it takes `s32c1i` on uncached memory as an error. `SCOMPARE1` is a thread's to save. `esp32` as a CPU can't compile
+`compiler_builtins` ("Cannot select" on a float's constant pool), so `generic`, with what a dc233c has listed by hand: `mul32high` isn't.
+
+**RV32E and in place.** `arch/riscv` with `.if` around the registers it hasn't got. It has no atomic read-modify-write, so
+`hermes_arch_api::atomic` does the same as for Armv6-M, by masking, which makes that for machine mode only, so there's no user mode.
+`qemu_riscv32_xip` takes `CONFIG_SMALL_RAM`, what `ARMV6_M` used to imply, as a HiFive1 has 16 KiB.
+QEMU refuses any other amount. Its timer is 32768 Hz, so its tick is 1024 Hz, to be a whole number of them.
+
+**What QEMU can't show.** No caches on any of these (`CONFIG_NEW_ARCH_NO_CACHE`, for the tests that ask). QEMU has none to
+model, real MIPS and LEON3 parts have them, and `Cache` here says there are none. So `CPU_HAS_DCACHE` isn't set and these
+don't look after DMA or code they write, past `synci` and `flush` for the latter. Nothing here has been on real hardware, and on real
+hardware a port would start from firmware's state or its own cache setup, which this doesn't. The rate of each timer that's new here
+was checked once by hand, with 2-second sleeps against the host's clock: no test does that, as a stalled host would fail it.
+
+**Limits.**
+
+- No user mode, memory protection, loader or modules on `qemu_malta`, `qemu_leon3`, `qemu_x86`, `qemu_xtensa`,
+  `qemu_riscv32e` or `qemu_riscv32_xip`. On the first and the fourth that'd be a TLB refilled by software. The LEON3 has
+  an SRMMU, with tables of its own kind. 32-bit x86 needs 32-bit page tables and a TSS, with no way to deny execution
+  without PAE. On RV32E, atomics mask interrupts, which user mode can't do. None is impossible, or simple, so they're left.
+- `kcore::elf::Machine::native()` says x86-64 for these, which only matters for a loader they don't have.
+- `Arch::reset` on `qemu_leon3`, `qemu_xtensa` and `qemu_riscv32_xip` ends the image as failed: the machines have nothing that resets them.
+- `qemu_leon3`'s failure is QEMU aborting, by the CPU's error state, which is how it can end with anything but success. It says
+  `qemu: fatal: Trap 0x81` and makes a core dump where the system's set up for that.
+- `rustc` warns on `+soft-float` and the Xtensa features that it can't vouch for them, on each crate. It's only a warning
+  while every crate and `core` agree, which the toolchain sees to.
+- `power_off` on the machines without one, `qemu_malta`, `qemu_leon3` and `qemu_xtensa`, is asking QEMU to stop.
 
 ## 8. Physical boards
 

@@ -7,7 +7,7 @@ use hermes::thread::{sleep, yield_now};
 use hermes::time::{millis_to_ticks, now};
 
 // Thumb-1 is dense, and a Cortex-M0 has 16 KiB of RAM for all of this.
-const THREAD_STACK: usize = if hermes_config::ARMV6_M { 640 } else { 2048 };
+const THREAD_STACK: usize = if hermes_config::SMALL_RAM { 640 } else { 2048 };
 
 static ORDER: AtomicU32 = AtomicU32::new(0);
 
