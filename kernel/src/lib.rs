@@ -1,6 +1,9 @@
 //! The Hermes kernel.
 #![no_std]
 
+#[cfg(CONFIG_DYNAMIC_THREAD)]
+extern crate alloc;
+
 #[cfg(CONFIG_ADC)]
 pub mod adc;
 #[cfg(CONFIG_BBRAM)]
@@ -52,6 +55,10 @@ pub mod led;
 #[cfg(CONFIG_LOADER)]
 pub mod loader;
 pub mod lock;
+pub mod notify;
+#[cfg(CONFIG_OBJ_CORE)]
+pub mod obj_core;
+pub mod onoff;
 #[cfg(CONFIG_LOG)]
 pub mod log;
 mod log_macros;
@@ -61,6 +68,7 @@ pub mod mbox;
 pub mod mdio;
 #[cfg(CONFIG_HEAP)]
 pub mod mem;
+pub mod mem_blocks;
 #[cfg(CONFIG_MM)]
 pub mod mm;
 #[cfg(CONFIG_NVS)]

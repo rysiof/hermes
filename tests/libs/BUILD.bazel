@@ -1,0 +1,59 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS")
+
+COMMON = ["common.rs"]
+
+# Objects threads hand each other things through. All software, so on every board, with threads being
+# what's real. See docs/DESIGN.md §7.29.
+hermes_test(
+    name = "objects",
+    srcs = ["objects.rs"] + COMMON,
+    boards = ALL_BOARDS,
+    conf = "objects.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "mailbox",
+    srcs = ["mailbox.rs"] + COMMON,
+    boards = ALL_BOARDS,
+    conf = "objects.conf",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "onoff",
+    srcs = ["onoff.rs"] + COMMON,
+    boards = ALL_BOARDS,
+    conf = "objects.conf",
+    timeout_secs = 60,
+)
+
+# What can be asked about a thread, and everything that adds to the thread path, all at once.
+hermes_test(
+    name = "thread_info",
+    srcs = ["thread_info.rs"] + COMMON,
+    boards = ALL_BOARDS,
+    conf = "thread_info.conf",
+    timeout_secs = 60,
+)
+
+# Spins on the clock, which never moves on the simulator. Each is by what the clock says a stint was, and
+# only the long side of that holds on a stalled host, so a test only asks that.
+hermes_test(
+    name = "slices",
+    srcs = ["slices.rs"] + COMMON,
+    boards = ALL_QEMU_BOARDS,
+    conf = "slices.conf",
+    size = "medium",
+    timeout_secs = 120,
+)
+
+hermes_test(
+    name = "slice_ceiling",
+    srcs = ["slice_ceiling.rs"] + COMMON,
+    boards = ALL_QEMU_BOARDS,
+    conf = "slice_ceiling.conf",
+    size = "medium",
+    timeout_secs = 120,
+)

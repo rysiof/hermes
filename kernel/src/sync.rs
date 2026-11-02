@@ -9,9 +9,12 @@ mod barrier;
 #[cfg(CONFIG_MULTITHREADING)]
 mod condvar;
 mod event;
+mod fifo;
 mod futex;
 #[cfg(CONFIG_MULTITHREADING)]
 mod locked;
+#[cfg(CONFIG_MULTITHREADING)]
+mod mailbox;
 mod msgq;
 mod pipe;
 #[cfg(CONFIG_MULTITHREADING)]
@@ -26,6 +29,7 @@ pub use barrier::{Barrier, BarrierRole};
 #[cfg(CONFIG_MULTITHREADING)]
 pub use condvar::CondVar;
 pub use event::{Event, Mode as EventMode};
+pub use fifo::{Fifo, Item, ItemCell, Lifo};
 #[cfg(all(CONFIG_MULTITHREADING, CONFIG_USERSPACE))]
 pub(crate) use futex::thread_killed as futex_thread_killed;
 pub use futex::{Futex, FutexError, WAKE_ALL};
@@ -33,6 +37,8 @@ pub use futex::{Futex, FutexError, WAKE_ALL};
 pub(crate) use futex::{wait_from_user as futex_wait_from_user, wake_from_user as futex_wake_from_user};
 #[cfg(CONFIG_MULTITHREADING)]
 pub use locked::{Locked, LockedGuard};
+#[cfg(CONFIG_MULTITHREADING)]
+pub use mailbox::{Delivered, Envelope, Mailbox, MailboxFull, Pending, Received};
 #[cfg(CONFIG_USERSPACE)]
 pub use msgq::Pod;
 #[cfg(CONFIG_USERSPACE)]
@@ -219,6 +225,9 @@ pub enum MutexError {
     NotOwner,
     /// A [`Locked`] taken twice, or a recursive hold on a mutex given to a [`CondVar`].
     Recursive,
+    /// Waiting would never end, as whoever has it is waiting for something this thread holds, perhaps
+    /// by way of others. Only with `CONFIG_MUTEX_DEADLOCK_DETECT`, and without a timeout of `NoWait`.
+    Deadlock,
 }
 
 #[cfg(CONFIG_MULTITHREADING)]
@@ -317,6 +326,12 @@ mod mutex {
             self.inner.get(&mut guard.token).owner.is_some()
         }
 
+        /// The thread that has it, as of when this was asked.
+        pub fn holder(&'static self) -> Option<ThreadId> {
+            let mut guard = KernelGuard::lock();
+            self.inner.get(&mut guard.token).owner
+        }
+
         /// Lets go of whatever a thread that will never run again was holding, so that those waiting
         /// aren't left waiting for good.
         #[cfg(CONFIG_USERSPACE)]
@@ -392,6 +407,12 @@ mod mutex {
                 self.take(&mut guard, me);
                 return Ok(());
             };
+            #[cfg(CONFIG_MUTEX_DEADLOCK_DETECT)]
+            if timeout != Timeout::NoWait
+                && pi::would_deadlock(&mut Graph(&mut guard), me, self, hermes_config::MAX_THREADS as usize)
+            {
+                return Err(MutexError::Deadlock);
+            }
             // Unlock hands the mutex straight to the woken waiter, so success here means it's
             // already ours. The owner inherits as soon as this thread is on the list, since that's
             // what it looks at, and before giving up the CPU, or it could run at the old priority.
