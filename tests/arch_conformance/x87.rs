@@ -22,7 +22,8 @@ fn across_a_switch(value: f64) -> f64 {
             "fstp qword ptr [{slot}]",
             slot = in(reg) &raw mut slot,
             yield_once = sym yield_once,
-            out("eax") _, out("ecx") _, out("edx") _,
+            // Which covers the x87's stack, or the compiler would leave something there too.
+            clobber_abi("C"),
         );
     }
     slot
