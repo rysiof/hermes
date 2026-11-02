@@ -588,11 +588,31 @@ fn run_until_stopped() {
 
 hermes::thread!(VICTIM, stack = THREAD_STACK, priority = 6, run_until_stopped);
 
-fn abort_the_victim() {
-    VICTIM.abort();
+static STUBBORN_MASKED: AtomicBool = AtomicBool::new(false);
+static STUBBORN_MAY_UNMASK: AtomicBool = AtomicBool::new(false);
+
+fn run_with_interrupts_masked() {
+    let key = Cpu::irq_lock();
+    STUBBORN_MASKED.store(true, SeqCst);
+    spin_until(|| STUBBORN_MAY_UNMASK.load(SeqCst));
+    Cpu::irq_unlock(key);
+    loop {
+        core::hint::spin_loop();
+    }
 }
 
-hermes::thread!(ABORTER, stack = THREAD_STACK, priority = 6, abort_the_victim);
+hermes::thread!(STUBBORN, stack = THREAD_STACK, priority = 6, run_with_interrupts_masked);
+
+fn abort_the_stubborn() {
+    STUBBORN.abort();
+}
+
+hermes::thread!(ABORTER, stack = THREAD_STACK, priority = 6, abort_the_stubborn);
+
+fn exited_threads() -> usize {
+    let threads = (0..hermes_config::MAX_THREADS as usize).filter_map(hermes::thread::info);
+    threads.filter(|t| t.status == ThreadStatus::Exited).count()
+}
 
 static NEVER: Semaphore = Semaphore::new(0, 1);
 static NEVER_GOT: AtomicBool = AtomicBool::new(false);
@@ -628,20 +648,7 @@ hermes::ktest! {
             spin_until(|| ABORT_ON.load(SeqCst) == cpu);
             let before = ABORT_COUNT.load(SeqCst);
             spin_until(|| ABORT_COUNT.load(SeqCst) > before);
-            if round % 2 == 0 {
-                // By another thread, as this one watches for it being over.
-                ABORTER.set_cpu_mask(ALL_CPUS & !cpu_bit(cpu));
-                ABORTER.start();
-                spin_until(|| VICTIM.is_finished());
-                let seen = ABORT_COUNT.load(SeqCst);
-                for _ in 0..2000 {
-                    core::hint::spin_loop();
-                }
-                assert_eq!(ABORT_COUNT.load(SeqCst), seen, "finished, and it's still running");
-                ABORTER.join();
-            } else {
-                VICTIM.abort();
-            }
+            VICTIM.abort();
             // Not just on its way: it's gone, and nothing it does can be seen after this.
             assert!(VICTIM.is_finished());
             assert_eq!(VICTIM.end(), Some(ThreadEnd::Killed));
@@ -652,6 +659,21 @@ hermes::ktest! {
             assert_eq!(ABORT_COUNT.load(SeqCst), after);
         }
         back_to_any_cpu();
+    }
+
+    fn a_thread_isnt_finished_until_its_off_its_cpu() {
+        STUBBORN.start();
+        spin_until(|| STUBBORN_MASKED.load(SeqCst));
+        let before = exited_threads();
+        ABORTER.start();
+        // The kernel has it down as ended. Its CPU can't have heard, with interrupts masked.
+        spin_until(|| exited_threads() > before);
+        assert!(!STUBBORN.is_finished(), "finished, and it's still running");
+        assert_eq!(STUBBORN.end(), None);
+        STUBBORN_MAY_UNMASK.store(true, SeqCst);
+        ABORTER.join();
+        assert!(STUBBORN.is_finished());
+        assert_eq!(STUBBORN.end(), Some(ThreadEnd::Killed));
     }
 
     fn a_blocked_thread_can_be_aborted() {
@@ -712,22 +734,23 @@ hermes::ktest! {
 
 // How deep in the kernel lock a thread is goes with it. Kernel code holds it more than once at a switch.
 
-static DEEP_DONE: AtomicBool = AtomicBool::new(false);
+static DEEP_READY: AtomicBool = AtomicBool::new(false);
+static DEEP_GO: AtomicBool = AtomicBool::new(false);
+static SHALLOW_RUNNING: AtomicBool = AtomicBool::new(false);
+static SHALLOW_MAY_END: AtomicBool = AtomicBool::new(false);
 
 fn switch_while_deep() {
-    {
-        let _outer = hermes::lock::KernelGuard::lock();
-        let _inner = hermes::lock::KernelGuard::lock();
-        yield_now();
-    }
-    DEEP_DONE.store(true, SeqCst);
+    DEEP_READY.store(true, SeqCst);
+    spin_until(|| DEEP_GO.load(SeqCst));
+    let _outer = hermes::lock::KernelGuard::lock();
+    let _inner = hermes::lock::KernelGuard::lock();
+    yield_now();
 }
 
 fn shallow_on_the_same_cpu() {
-    // Lets go of the lock it came in with, then and every time. If that's seen as deeper, it stays held.
-    for _ in 0..4 {
-        yield_now();
-    }
+    // It has no lock now, so nothing it's doing should stop another CPU having it.
+    SHALLOW_RUNNING.store(true, SeqCst);
+    spin_until(|| SHALLOW_MAY_END.load(SeqCst));
 }
 
 hermes::thread!(DEEP, stack = THREAD_STACK, priority = 6, switch_while_deep);
@@ -737,13 +760,19 @@ hermes::ktest! {
     fn a_switch_takes_how_deep_the_lock_is_with_it() {
         set_current_cpu_mask(cpu_bit(0));
         for _ in 0..100 {
-            DEEP_DONE.store(false, SeqCst);
-            SHALLOW.set_cpu_mask(cpu_bit(1));
+            for flag in [&DEEP_READY, &DEEP_GO, &SHALLOW_RUNNING, &SHALLOW_MAY_END] {
+                flag.store(false, SeqCst);
+            }
             DEEP.set_cpu_mask(cpu_bit(1));
-            SHALLOW.start();
+            SHALLOW.set_cpu_mask(cpu_bit(1));
             DEEP.start();
-            spin_until(|| DEEP_DONE.load(SeqCst));
-            // This needs the lock, and on another CPU, so it's stuck if nobody ever let go.
+            spin_until(|| DEEP_READY.load(SeqCst));
+            SHALLOW.start();
+            DEEP_GO.store(true, SeqCst);
+            spin_until(|| SHALLOW_RUNNING.load(SeqCst));
+            // Any kernel call. It's stuck here if the other CPU has the lock for good.
+            let _ = now();
+            SHALLOW_MAY_END.store(true, SeqCst);
             wait_for_all(&[&DEEP, &SHALLOW]);
         }
         back_to_any_cpu();
