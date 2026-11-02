@@ -5,10 +5,17 @@
 //! a mutex, and runs it from a thread.
 
 pub mod checksum;
+pub mod coap;
 pub mod datagram;
 pub mod dhcpv4;
+pub mod dns;
+pub mod http;
+pub mod mqtt;
 pub mod neighbour;
 pub mod reassembly;
+pub mod sntp;
 pub mod stack;
 pub mod tcp;
+pub mod tftp;
+pub mod websocket;
 pub mod wire;

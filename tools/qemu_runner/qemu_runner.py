@@ -709,7 +709,7 @@ def main():
     peer_monitor = None
     if args.net_peer:
         peer = net_peer.Peer()
-        args.qemu_arg = [arg.replace("{peer_mac}", peer.mac()) for arg in args.qemu_arg]
+        args.qemu_arg = [arg.replace("{peer_mac}", peer.mac()).replace("{tftp_dir}", peer.directory) for arg in args.qemu_arg]
     if args.net_raw_peer:
         raw_peer = net_peer.RawPeer()
         args.qemu_arg = [arg.replace("{raw_port}", str(raw_peer.port)) for arg in args.qemu_arg]

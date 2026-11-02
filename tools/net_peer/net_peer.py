@@ -23,6 +23,7 @@ import socketserver
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zlib
@@ -347,7 +348,10 @@ class Peer:
     """All of it, for one run of one image."""
 
     def __init__(self, directory=None):
-        self.directory = directory
+        # For slirp's own TFTP server, with one file in it that both ends can work out.
+        self.directory = directory or tempfile.mkdtemp()
+        with open(os.path.join(self.directory, "from-slirp.bin"), "wb") as file:
+            file.write(stream_bytes(5000, 3))
         self.problems = []
         self.notes = []
         self.lock = threading.Lock()

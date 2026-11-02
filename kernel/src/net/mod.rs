@@ -28,8 +28,22 @@ use hermes_drivers::ethernet::{self, Ethernet, EthernetError};
 use hermes_kcore::net::stack::{Buffers, Features, Link, LinkError, MAX_FRAME, Readiness, Stack};
 pub use hermes_kcore::net::stack::{Ipv4Config, SocketError, Stats};
 
+#[cfg(CONFIG_COAP)]
+pub mod coap;
+#[cfg(CONFIG_DNS_RESOLVER)]
+pub mod dns;
+#[cfg(any(CONFIG_HTTP_CLIENT, CONFIG_HTTP_SERVER))]
+pub mod http;
+#[cfg(CONFIG_MQTT_LIB)]
+pub mod mqtt;
+#[cfg(CONFIG_SNTP)]
+pub mod sntp;
 #[cfg(CONFIG_NET_SOCKETS)]
 pub mod socket;
+#[cfg(CONFIG_TFTP_LIB)]
+pub mod tftp;
+#[cfg(CONFIG_WEBSOCKET_CLIENT)]
+pub mod websocket;
 
 struct Configured;
 

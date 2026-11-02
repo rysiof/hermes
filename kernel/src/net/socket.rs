@@ -12,7 +12,7 @@
 //! [`WRITABLE`]: super::WRITABLE
 //! [`FAILED`]: super::FAILED
 
-use super::{Deadline, EVENTS, FAILED, READABLE, WRITABLE, kick, lock, now_ms, refresh, start, with_stack};
+use super::{Deadline, EVENTS, FAILED, READABLE, WRITABLE, lock, now_ms, start, with_stack};
 use crate::sync::{Event, EventMode};
 use crate::time::Timeout;
 use core::net::SocketAddr;
@@ -342,6 +342,20 @@ impl UdpSocket {
         self.send_inner(None, data, timeout)
     }
 
+    /// Waits for what's been queued to have gone, which dropping the socket doesn't do.
+    pub fn flush(&self, timeout: Timeout) -> Result<(), SocketError> {
+        let deadline = Deadline::new(timeout);
+        loop {
+            if lock().stack.udp_sent_all(self.handle) {
+                return Ok(());
+            }
+            if deadline.passed() {
+                return Err(SocketError::TimedOut);
+            }
+            crate::thread::sleep(1);
+        }
+    }
+
     /// Takes a datagram, and says how much of it there was to fit in the buffer and who it's from. The rest
     /// of one too long for the buffer is lost.
     pub fn recv_from(&self, out: &mut [u8], timeout: Timeout) -> Result<(usize, SocketAddr), SocketError> {
@@ -382,6 +396,3 @@ impl Drop for UdpSocket {
     }
 }
 
-// Quiets `refresh` and `kick` being imported for code that's configured out.
-const _: fn() = kick;
-const _: fn(&mut super::Shared) = refresh;

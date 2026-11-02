@@ -10,6 +10,7 @@ use hermes::time::Timeout;
 /// However slow the machine's being. Nothing's expected to take this long: it's what a test fails after.
 const LONG: Timeout = Timeout::from_millis(120_000);
 const HOST: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 0, 2, 2));
+#[allow(dead_code)]
 const HOST6: IpAddr = IpAddr::V6(Ipv6Addr::new(0xfec0, 0, 0, 0, 0, 0, 0, 2));
 
 static CONTROL: Locked<Option<TcpStream>> = Locked::new(None);
@@ -71,6 +72,7 @@ fn service(name: &str) -> SocketAddr {
     SocketAddr::new(HOST, port_of(name))
 }
 
+#[allow(dead_code)]
 fn host_has_ipv6() -> bool {
     port_of("v6") != 0
 }
