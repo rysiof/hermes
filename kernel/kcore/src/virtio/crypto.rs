@@ -301,6 +301,17 @@ mod tests {
     }
 
     #[test]
+    fn a_data_request_says_which_way_it_goes() {
+        // QEMU's goes by the session's direction and ignores this, so it's only checked here.
+        let session = Session {
+            id: 1,
+            algorithm: Algorithm::AesCbc,
+            direction: Direction::Decrypt,
+        };
+        assert_eq!(&data_request(&session, 16, 16)[0..4], &1u32.to_le_bytes());
+    }
+
+    #[test]
     fn a_data_request_says_its_session_and_lengths() {
         let session = Session {
             id: 0x0102_0304_0506_0708,

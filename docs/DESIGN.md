@@ -2396,6 +2396,10 @@ draw. `virtio-crypto`'s built-in backend says it can only do AES in CBC mode, an
 mode's refused for that. All three have only been run against QEMU: their protocols aren't in `kcore::virtio::model`, whose job is telling
 lies, and only their encoding is host-tested, so they don't have the checks against a device that lies that disk and network have.
 
+**What no test here can catch**, found by mutations surviving, and so taken out of the list. QEMU's GPU shows a transfer without a flush, as `screendump` reads
+the surface itself, so that `RESOURCE_FLUSH` is sent and nothing shows it's needed. The firmware's mailbox reaches memory by any alias of an address, so `0xc000_0000` is from the
+manual and unchecked. QEMU's crypto device goes by a session's direction and ignores a request's opcode, which only `kcore` checks, as it does the GEM's management enable, which QEMU doesn't require.
+
 **Limits.** Sensors, gauges and chargers are I2C only, and polled. `gpio-keys` doesn't debounce, as there's no clock this far down. LEDs and regulators have one
 pin a device, and no delay after turning on. FPGAIO only remembers, so nothing's known about a light or a rail. A `can::send` to a bus nobody's on spins for a
 million looks at it.
