@@ -785,6 +785,7 @@ class RawPeer:
         self.problems = []
         self.results = []
         self.connection = None
+        self.pending = bytearray()
         self.stop = threading.Event()
         self.random = random.Random(seed)
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -803,10 +804,18 @@ class RawPeer:
         self.connection.sendall(struct.pack("!I", len(frame)) + frame)
 
     def read_frame(self):
-        size = read_exactly(self.connection, 4)
-        if len(size) < 4:
-            raise EOFError("QEMU went away")
-        return read_exactly(self.connection, struct.unpack("!I", size)[0])
+        """The next whole frame, from what's been read already or by waiting for more. Blocks for up to a minute."""
+        while True:
+            if len(self.pending) >= 4:
+                size = struct.unpack("!I", self.pending[:4])[0]
+                if len(self.pending) >= 4 + size:
+                    frame = bytes(self.pending[4 : 4 + size])
+                    del self.pending[: 4 + size]
+                    return frame
+            chunk = self.connection.recv(65536)
+            if not chunk:
+                raise EOFError("QEMU went away")
+            self.pending += chunk
 
     def frame_matching(self, test, what):
         deadline = time.monotonic() + 60
@@ -814,6 +823,24 @@ class RawPeer:
             frame = self.read_frame()
             if test(frame):
                 return frame
+        raise TimeoutError(f"no sign of {what}")
+
+    def asking_until(self, frame, test, what):
+        """Sends a frame every little while until the answer it's looking for comes."""
+        self.connection.settimeout(0.2)
+        deadline = time.monotonic() + 60
+        try:
+            while time.monotonic() < deadline:
+                self.send_frame(frame)
+                try:
+                    while True:
+                        answer = self.read_frame()
+                        if test(answer):
+                            return answer
+                except socket.timeout:
+                    pass
+        finally:
+            self.connection.settimeout(60)
         raise TimeoutError(f"no sign of {what}")
 
     @staticmethod
@@ -850,9 +877,8 @@ class RawPeer:
         )
 
     def script(self):
-        # ARP, checked by this end's reading of it.
-        self.send_frame(self.arp_request())
-        reply = self.frame_matching(lambda f: f[12:14] == b"\x08\x06" and f[20:22] == b"\0\x02", "an ARP reply")
+        # ARP, checked by this end's reading of it. QEMU connects long before the image has an address.
+        reply = self.asking_until(self.arp_request(), lambda f: f[12:14] == b"\x08\x06" and f[20:22] == b"\0\x02", "an ARP reply")
         if reply[0:6] != self.MY_MAC or reply[22:28] != self.GUEST_MAC or reply[28:32] != self.GUEST_IP:
             self.problems.append(f"the ARP reply was {reply.hex()}")
         if reply[32:38] != self.MY_MAC or reply[38:42] != self.MY_IP:
@@ -882,16 +908,28 @@ class RawPeer:
         # Then a flood of what's valid, for as long as the image is busy showing that it can do other things.
         frame = self.ethernet(0x0800, self.ipv4(17, self.udp(self.GUEST_PORT + 1, b"f" * 32)))
         while not self.stop.is_set():
-            self.send_frame(frame)
-            self.drain()
+            try:
+                self.send_frame(frame)
+                self.drain()
+            except OSError:
+                # The image has finished, and QEMU with it, without waiting to hear this.
+                break
         self.results.append("flood over")
 
     def drain(self):
-        """Takes what's come in with no waiting, so that QEMU's socket doesn't fill and stop it."""
+        """Takes what's come in with no waiting, so that QEMU's socket doesn't fill and stop it. Whole frames
+        are still there for `read_frame` afterwards."""
         self.connection.setblocking(False)
         try:
-            while self.connection.recv(65536):
-                pass
+            while True:
+                chunk = self.connection.recv(65536)
+                if not chunk:
+                    self.stop.set()
+                    return
+                self.pending += chunk
+                # During the flood nobody's going to read what comes back, so it can't be left to grow.
+                if len(self.pending) > 1 << 20:
+                    del self.pending[:]
         except BlockingIOError:
             pass
         except OSError:

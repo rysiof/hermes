@@ -17,7 +17,7 @@ _SLIRP = [
     "-nic",
     "none",
     "-netdev",
-    "user,id=n0,ipv4=on,ipv6=on,hostfwd=tcp:127.0.0.1:0-:8080,hostfwd=udp:127.0.0.1:0-:9000",
+    "user,id=n0,ipv4=on,ipv6=on,hostfwd=tcp:127.0.0.1:0-:8080,hostfwd=udp:127.0.0.1:0-:9000,hostfwd=udp:127.0.0.1:0-:9001",
     "-device",
     "virtio-net-pci,romfile=,netdev=n0,mac={peer_mac}",
 ]
@@ -34,4 +34,49 @@ hermes_test(
     size = "large",
     timeout_secs = 400,
     deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "flood",
+    srcs = ["flood.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "flood.conf",
+    timeout_secs = 200,
+    size = "medium",
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "raw",
+    srcs = ["raw.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "raw.conf",
+    net_raw_peer = True,
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "socket,id=n0,connect=127.0.0.1:{raw_port}",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    timeout_secs = 400,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "config",
+    srcs = ["config.rs"],
+    boards = ["native_sim", "qemu_riscv64"],
+    conf = "config.conf",
+    timeout_secs = 60,
+)
+
+# A case for what's left of the kernel with the whole of it left out, on everything, as it's cheap.
+hermes_test(
+    name = "off",
+    srcs = ["off.rs"],
+    boards = ALL_BOARDS,
 )

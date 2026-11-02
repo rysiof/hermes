@@ -12,6 +12,7 @@ include!("common.rs");
 
 const GUEST_ECHO_PORT: u16 = 8080;
 const GUEST_UDP_PORT: u16 = 9000;
+const GUEST_FLOOD_PORT: u16 = 9001;
 
 fn digits(line: &str, key: &str) -> u32 {
     let (_, rest) = line.split_once(key).unwrap();
@@ -221,6 +222,28 @@ hermes::ktest! {
         UDP_SENT.store(true, Ordering::Relaxed);
     }
 
+    fn a_flood_from_the_host_doesnt_starve_anything_and_is_over_when_it_is_over() {
+        let _sink = UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), GUEST_FLOOD_PORT)).unwrap();
+        let mut answer = [0; 32];
+        let mut question = [0; 32];
+        let text = format_into(&mut question, format_args!("flood {GUEST_FLOOD_PORT}"));
+        assert_eq!(ask(text, &mut answer), "ok");
+        let before = hermes::net::stats().frames_in;
+        WORKER.start();
+        WORK_DONE.take(LONG).unwrap();
+        // However the host's going, it's sending for as long as this takes: there's no saying how many.
+        let mut waited = 0;
+        while hermes::net::stats().frames_in == before {
+            hermes::thread::sleep(10);
+            waited += 1;
+            assert!(waited < 6000, "no flood ever arrived");
+        }
+        let text = format_into(&mut question, format_args!("stop-flood {GUEST_FLOOD_PORT}"));
+        assert_eq!(ask(text, &mut answer), "ok");
+        // And it's no different afterwards.
+        take_from_source(service("source"), 50_000, 66);
+    }
+
     fn a_closed_port_on_the_host_refuses_the_connection() {
         let mut answer = [0; 16];
         let port: u16 = ask("closed", &mut answer).parse().unwrap();
@@ -283,6 +306,17 @@ hermes::ktest! {
         assert_eq!(&out[..count], b"over six");
         assert_eq!(from, echo);
     }
+}
+
+static WORK_DONE: Semaphore = Semaphore::new(0, 1);
+hermes::thread!(WORKER, stack = 4096, priority = 25, worker);
+
+fn worker() {
+    let mut state = 1u32;
+    for _ in 0..3_000_000 {
+        state = core::hint::black_box(state.wrapping_mul(31).wrapping_add(7));
+    }
+    WORK_DONE.give();
 }
 
 static UDP_READY: Semaphore = Semaphore::new(0, 1);
