@@ -132,20 +132,8 @@ pub mod bcm2835 {
                         self.len -= 1;
                         value
                     }
-                    STATUS => {
-                        if self.len == 0 {
-                            STATUS_EMPTY
-                        } else {
-                            0
-                        }
-                    }
-                    STATUS_WRITE => {
-                        if self.full {
-                            STATUS_FULL
-                        } else {
-                            0
-                        }
-                    }
+                    STATUS if self.len == 0 => STATUS_EMPTY,
+                    STATUS_WRITE if self.full => STATUS_FULL,
                     _ => 0,
                 }
             }

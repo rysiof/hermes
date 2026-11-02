@@ -573,7 +573,7 @@ mod tests {
         }
 
         fn bar32(mut self, index: usize, size: u32, flags: u32) -> Self {
-            self.bar_mask[index] = size - 1 | flags;
+            self.bar_mask[index] = (size - 1) | flags;
             self.bars[index] = flags;
             self
         }

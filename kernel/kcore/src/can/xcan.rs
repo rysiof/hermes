@@ -366,7 +366,7 @@ mod tests {
                 MSR => self.msr,
                 BRPR => self.brpr,
                 BTR => self.btr,
-                SR => self.status | u32::from(self.config()) * SR_CONFIG,
+                SR => self.status | (u32::from(self.config()) * SR_CONFIG),
                 ISR => self.isr | if self.rx_count > 0 { INT_RXNEMP } else { 0 },
                 IER => self.ier,
                 RX_ID | RX_DLC | RX_DATA1 => self.rx[0][(offset - RX_ID) / 4],
