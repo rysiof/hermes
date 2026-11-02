@@ -29,26 +29,35 @@ fn across_a_switch(value: f64) -> f64 {
 }
 
 static SWITCHES: AtomicU32 = AtomicU32::new(0);
+/// Which of the two ran last, as this shows nothing unless they really do take turns.
+static LAST: AtomicU32 = AtomicU32::new(0);
 
-fn partner() {
-    for i in 0..1000 {
-        let value = 2.5 + i as f64;
-        assert_eq!(across_a_switch(value), value);
+fn turn(who: u32) {
+    if LAST.swap(who, SeqCst) != who {
         SWITCHES.fetch_add(1, SeqCst);
     }
 }
 
-hermes::thread!(PARTNER, stack = 4096, priority = 16, partner);
+fn partner() {
+    for i in 0..1000 {
+        let value = 2.5 + i as f64;
+        turn(1);
+        assert_eq!(across_a_switch(value), value);
+    }
+}
+
+hermes::thread!(PARTNER, stack = 4096, priority = hermes_config::MAIN_THREAD_PRIORITY as u8, partner);
 
 hermes::ktest! {
     fn x87_registers_survive_a_switch() {
         PARTNER.start();
         for i in 0..1000 {
             let value = 1000.5 - i as f64;
+            turn(2);
             assert_eq!(across_a_switch(value), value);
         }
         PARTNER.join();
-        assert_eq!(SWITCHES.load(SeqCst), 1000);
+        assert!(SWITCHES.load(SeqCst) > 1000, "only took {} turns", SWITCHES.load(SeqCst));
     }
 
     // The C library's functions, which are this port's since it's nothing Rust's own target has.
@@ -57,16 +66,18 @@ hermes::ktest! {
         for (i, byte) in bytes.iter_mut().enumerate() {
             *byte = i as u8;
         }
+        // By lengths the compiler can't see, or it wouldn't call anything.
+        let eight = core::hint::black_box(8);
         let mut forward = core::hint::black_box(bytes);
-        forward.copy_within(4..12, 2);
+        forward.copy_within(4..4 + eight, 2);
         assert_eq!(forward[2..10], [4, 5, 6, 7, 8, 9, 10, 11]);
         assert_eq!(forward[10..], bytes[10..]);
         let mut backward = core::hint::black_box(bytes);
-        backward.copy_within(2..10, 4);
+        backward.copy_within(2..2 + eight, 4);
         assert_eq!(backward[4..12], [2, 3, 4, 5, 6, 7, 8, 9]);
         assert_eq!(backward[..4], bytes[..4]);
         let mut clear = core::hint::black_box(bytes);
-        clear[3..9].fill(0x5a);
+        clear[3..1 + eight].fill(0x5a);
         assert_eq!(clear[2..10], [2, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 9]);
         let less = core::hint::black_box([1u8, 2, 3, 4, 5, 6, 7, 8, 9]);
         let more = core::hint::black_box([1u8, 2, 3, 4, 5, 6, 7, 8, 10]);

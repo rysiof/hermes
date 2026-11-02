@@ -78,6 +78,18 @@ fn on_soft_wakes() {
     WOKE.give();
 }
 
+static SPINNER_STOP: AtomicBool = AtomicBool::new(false);
+static SPINNER_RAN: AtomicBool = AtomicBool::new(false);
+
+fn spinner() {
+    while !SPINNER_STOP.load(SeqCst) {
+        SPINNER_RAN.store(true, SeqCst);
+        core::hint::spin_loop();
+    }
+}
+
+hermes::thread!(SPINNER, stack = THREAD_STACK_2048, priority = 20, spinner);
+
 static PRIORITY_THREAD_RAN: AtomicBool = AtomicBool::new(false);
 
 fn waits_for_irq() {
@@ -212,11 +224,37 @@ hermes::ktest! {
         irq::connect(irq::SOFT_LINE, SOFT_PRIORITY, on_soft).unwrap();
         SOFT_COUNT.store(0, SeqCst);
         let key = Cpu::irq_lock();
+        // MIPS's `wait` only wakes for what it can take, and its timer always has something coming.
+        // Without that, sleeping through this is hanging, rather than being a few seconds late.
+        #[cfg(target_arch = "mips")]
+        hermes_arch::set_line_enabled(7, false);
         irq::raise_soft();
         Cpu::idle_wait();
+        #[cfg(target_arch = "mips")]
+        hermes_arch::set_line_enabled(7, true);
         Cpu::irq_unlock(key);
         wait_until(|| SOFT_COUNT.load(SeqCst) == 1, "the interrupt idling was woken by");
         irq::disconnect(irq::SOFT_LINE);
+    }
+
+    // Which lines are enabled is the machine's, not a thread's, even on a CPU that keeps that in a
+    // register with what is: a thread coming back from being preempted can't put it back as it was.
+    fn a_line_enabled_while_a_thread_is_preempted_stays_enabled() {
+        SPINNER_STOP.store(false, SeqCst);
+        SPINNER_RAN.store(false, SeqCst);
+        SPINNER.start();
+        // This wakes by the timer's interrupt, which by then has the spinner to preempt.
+        wait_until(|| { sleep(1); SPINNER_RAN.load(SeqCst) }, "the spinner to run");
+        sleep(5);
+        irq::connect(irq::SOFT_LINE, SOFT_PRIORITY, on_soft).unwrap();
+        SOFT_COUNT.store(0, SeqCst);
+        // And the spinner comes back from there, past whatever saved its state.
+        sleep(5);
+        irq::raise_soft();
+        wait_until(|| SOFT_COUNT.load(SeqCst) == 1, "the line enabled meanwhile");
+        irq::disconnect(irq::SOFT_LINE);
+        SPINNER_STOP.store(true, SeqCst);
+        SPINNER.join();
     }
 
     fn soft_interrupt_dispatches_to_its_handler_repeatedly() {
