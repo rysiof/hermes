@@ -11,6 +11,7 @@
 
 pub mod adc;
 pub mod bbram;
+pub mod bitarray;
 pub mod buf;
 pub mod cache;
 pub mod calendar;
@@ -38,6 +39,8 @@ pub mod log;
 pub mod mbox;
 pub mod mdio;
 pub mod mem;
+pub mod mem_blocks;
+pub mod onoff;
 pub mod otp;
 pub mod pagetable;
 pub mod paging;
@@ -64,6 +67,7 @@ pub mod sync;
 pub mod syscon;
 pub mod task_wdt;
 pub mod telemetry;
+pub mod thread_usage;
 pub mod timeout;
 pub mod timing;
 pub mod trace;

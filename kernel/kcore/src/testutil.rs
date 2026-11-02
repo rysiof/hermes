@@ -19,4 +19,9 @@ impl Rng {
     pub fn below(&mut self, bound: u64) -> u64 {
         self.next() % bound
     }
+
+    /// As [`Rng::below`], for what's going to index something.
+    pub fn pick(&mut self, bound: usize) -> usize {
+        self.below(bound as u64) as usize
+    }
 }
