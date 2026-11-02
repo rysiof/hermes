@@ -22,6 +22,7 @@ use hermes_dt::labels::gic as node;
 const GICD: usize = node::REG_ADDR;
 const GICC: usize = node::REG_ADDR_1;
 
+#[cfg(not(CONFIG_SMP))]
 const GICD_ISPENDR: usize = GICD + 0x200;
 const GICD_ITARGETSR: usize = GICD + 0x800;
 #[cfg(CONFIG_SMP)]

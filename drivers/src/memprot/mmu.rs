@@ -429,6 +429,8 @@ pub fn deactivate<H: MmuHardware>() {
 
 /// Changes what the kernel may run. This needs a new kernel map, and domains share parts of
 /// the old one, so all of them are rebuilt on it, with none of those tables in use meanwhile.
+// With no user mode, there are no domains to go through.
+#[allow(clippy::reversed_empty_ranges)]
 pub fn set_kernel_executable<H: MmuHardware>(start: usize, size: usize, executable: bool) -> Result<(), MemError> {
     let s = storage();
     let before = s.kernel_code;
