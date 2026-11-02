@@ -43,6 +43,13 @@ for board in "${!PLATFORMS[@]}"; do
     bazel build --config=lint --keep_going \
         "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
         //arch/... //drivers/... //kernel/... || status=1
+    # Several CPUs refuse most of what's below, and have this of their own.
+    if [[ "${board}" == *_smp ]]; then
+        bazel build --config=lint --keep_going \
+            "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+            "--//build:kconfig_extra=TICKET_SPINLOCKS=y,LOG=y,TRACING=y,POLL=y,ZBUS=y" //kernel:kernel || status=1
+        continue
+    fi
     # Logging and telemetry are off by default, which would otherwise hide all their code.
     for extra in "LOG=y,TELEMETRY=y,TELEMETRY_SNAPSHOT_PERIOD_MS=100,LOG_BACKEND_MEMORY=y,FILE_SYSTEM=y,LOG_BACKEND_FILE=y,ZBUS=y,TASK_WDT=y,POLL=y,CPU_LOAD=y,TRACING=y" \
         "LOG=y,LOG_DICTIONARY_SUPPORT=y,LOG_MODE_IMMEDIATE=y,TELEMETRY=y,FILE_SYSTEM=y,LOG_BACKEND_FILE=y" \

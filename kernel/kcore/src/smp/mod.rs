@@ -77,10 +77,7 @@ pub fn decide<S: Scheduler>(
                     .iter()
                     .enumerate()
                     .any(|(cpu, other)| cpu != me && other.current == Some(id)))
-    });
-    let Some(best) = best else {
-        return None;
-    };
+    })?;
     let Some(current) = keeps else {
         return Some(best);
     };
