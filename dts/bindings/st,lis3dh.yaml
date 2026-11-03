@@ -1,7 +1,8 @@
-description: ST LIS3DH accelerometer
+description: >-
+  ST LIS3DH accelerometer, on I2C, where reg is its address, or on SPI, where reg is its chip select.
+  Its INT1 goes to irq-pin of the GPIO port at irq-gpio-path, if that's given.
 compatible: "st,lis3dh"
-include: base.yaml
-on-bus: i2c
+include: [base.yaml, "hermes,sensor-wiring.yaml"]
 properties:
   reg:
     required: true

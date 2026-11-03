@@ -83,7 +83,7 @@ impl SensorPart for Tmp105 {
                 bus.write(self.address, &[CONFIG, config | code])?;
                 Ok(())
             }
-            Attribute::FullScale => Err(SensorError::NotSupported),
+            _ => Err(SensorError::NotSupported),
         }
     }
 
@@ -103,7 +103,7 @@ impl SensorPart for Tmp105 {
                 let code = (read_u8(bus, self.address, CONFIG)? & CONFIG_RESOLUTION_MASK) >> CONFIG_RESOLUTION_SHIFT;
                 Ok(SensorValue::whole(MIN_RESOLUTION + i64::from(code)))
             }
-            Attribute::FullScale => Err(SensorError::NotSupported),
+            _ => Err(SensorError::NotSupported),
         }
     }
 }

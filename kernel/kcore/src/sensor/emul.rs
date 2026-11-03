@@ -14,6 +14,10 @@ pub trait RegisterModel {
     fn advance(&self, _pointer: u8, _first_byte: u8) -> bool {
         true
     }
+    /// Where the pointer goes after a byte, if it's moving on. Some go round a few registers.
+    fn next(&self, pointer: u8, increment: bool) -> u8 {
+        if increment { pointer.wrapping_add(1) } else { pointer }
+    }
     fn read_register(&mut self, register: u8) -> u8;
     fn write_register(&mut self, register: u8, value: u8);
     /// One access is over.
@@ -46,9 +50,8 @@ impl<M: RegisterModel> RegisterTarget<M> {
     }
 
     fn step(&mut self) {
-        if self.model.advance(self.pointer, self.first) {
-            self.pointer = self.pointer.wrapping_add(1);
-        }
+        let increment = self.model.advance(self.pointer, self.first);
+        self.pointer = self.model.next(self.pointer, increment);
     }
 }
 
@@ -130,6 +133,13 @@ impl Parts {
             Some(CHARGER_ADDRESS) => f(&mut self.charger),
             _ => default,
         }
+    }
+}
+
+impl Parts {
+    /// The INT1 pins of those that have one, which is the LIS3DH's.
+    pub fn interrupt_lines(&self) -> [bool; 1] {
+        [self.lis3dh.model.int1()]
     }
 }
 

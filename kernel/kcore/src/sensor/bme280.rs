@@ -1,10 +1,10 @@
 //! Bosch's BME280, of temperature, pressure and humidity, and Zephyr's `bme280`, with the compensation
 //! its datasheet gives. **This has only ever run against `Emul`**, with one fixed set of the datasheet's
-//! example numbers, so it's *model*: nothing here has seen a real part.
+//! example numbers, so it's *model*: nothing here has seen a real part. It's the same on I2C and SPI.
 
 use super::emul::RegisterModel;
-use super::{Channel, SensorError, SensorPart, SensorValue, read_u8};
-use crate::i2c::I2cBus;
+use super::transport::{RegisterPart, Style, Transport};
+use super::{Channel, SensorError, SensorValue};
 
 const CALIBRATION_TP: u8 = 0x88;
 const CALIBRATION_H1: u8 = 0xa1;
@@ -117,16 +117,20 @@ impl Calibration {
 }
 
 pub struct Bme280 {
-    address: u8,
     calibration: Calibration,
     /// Hundredths of a degree, pascals in 24.8, percent in 22.10.
     sample: Option<(i32, u32, u32)>,
 }
 
+impl Default for Bme280 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Bme280 {
-    pub const fn new(address: u8) -> Self {
+    pub const fn new() -> Self {
         Self {
-            address,
             calibration: Calibration {
                 t1: 0,
                 t2: 0,
@@ -151,9 +155,9 @@ impl Bme280 {
         }
     }
 
-    fn wait_until_free(&self, bus: &dyn I2cBus, bits: u8) -> Result<(), SensorError> {
+    fn wait_until_free(&self, regs: &dyn Transport, bits: u8) -> Result<(), SensorError> {
         for _ in 0..POLLS {
-            if read_u8(bus, self.address, STATUS)? & bits == 0 {
+            if regs.read_u8(STATUS)? & bits == 0 {
                 return Ok(());
             }
         }
@@ -161,32 +165,35 @@ impl Bme280 {
     }
 }
 
-impl SensorPart for Bme280 {
-    fn init(&mut self, bus: &dyn I2cBus) -> Result<(), SensorError> {
-        if read_u8(bus, self.address, ID)? != CHIP_ID {
-            return Err(SensorError::WrongPart);
-        }
-        bus.write(self.address, &[RESET, RESET_WORD])?;
-        // It copies its calibration out of its own memory after a reset, and can't be read till then.
-        self.wait_until_free(bus, STATUS_COPYING)?;
-        let mut tp = [0; 24];
-        bus.write_read(self.address, &[CALIBRATION_TP], &mut tp)?;
-        let h1 = read_u8(bus, self.address, CALIBRATION_H1)?;
-        let mut h = [0; 7];
-        bus.write_read(self.address, &[CALIBRATION_H2], &mut h)?;
-        self.calibration = Calibration::parse(&tp, h1, &h);
-        // Goes in only when `CTRL_MEAS` is next written.
-        bus.write(self.address, &[CTRL_HUM, OVERSAMPLE_1])?;
-        Ok(())
+impl RegisterPart for Bme280 {
+    fn style(&self) -> Style {
+        Style::Plain
     }
 
-    fn fetch(&mut self, bus: &dyn I2cBus) -> Result<(), SensorError> {
+    fn init(&mut self, regs: &dyn Transport) -> Result<(), SensorError> {
+        if regs.read_u8(ID)? != CHIP_ID {
+            return Err(SensorError::WrongPart);
+        }
+        regs.write(RESET, RESET_WORD)?;
+        // It copies its calibration out of its own memory after a reset, and can't be read till then.
+        self.wait_until_free(regs, STATUS_COPYING)?;
+        let mut tp = [0; 24];
+        regs.read(CALIBRATION_TP, &mut tp)?;
+        let h1 = regs.read_u8(CALIBRATION_H1)?;
+        let mut h = [0; 7];
+        regs.read(CALIBRATION_H2, &mut h)?;
+        self.calibration = Calibration::parse(&tp, h1, &h);
+        // Goes in only when `CTRL_MEAS` is next written.
+        regs.write(CTRL_HUM, OVERSAMPLE_1)
+    }
+
+    fn fetch(&mut self, regs: &dyn Transport) -> Result<(), SensorError> {
         // One measurement per fetch, and asleep the rest of the time.
         let measure = OVERSAMPLE_1 << 5 | OVERSAMPLE_1 << 2 | MODE_FORCED;
-        bus.write(self.address, &[CTRL_MEAS, measure])?;
-        self.wait_until_free(bus, STATUS_MEASURING)?;
+        regs.write(CTRL_MEAS, measure)?;
+        self.wait_until_free(regs, STATUS_MEASURING)?;
         let mut data = [0; 8];
-        bus.write_read(self.address, &[DATA], &mut data)?;
+        regs.read(DATA, &mut data)?;
         let raw_20 =
             |at: usize| i32::from(data[at]) << 12 | i32::from(data[at + 1]) << 4 | i32::from(data[at + 2]) >> 4;
         let (pressure, temperature) = (raw_20(0), raw_20(3));
@@ -355,8 +362,11 @@ impl RegisterModel for Emul {
 
 #[cfg(test)]
 mod tests {
+    use super::super::SensorPart;
     use super::super::emul::{HostBus, RegisterTarget};
+    use super::super::transport::OnI2c;
     use super::*;
+    use crate::i2c::I2cBus;
 
     fn bus() -> HostBus<RegisterTarget<Emul>> {
         HostBus::new(RegisterTarget::new(Emul::new(), 0x76))
@@ -365,44 +375,53 @@ mod tests {
     #[test]
     fn the_datasheets_example_comes_to_the_datasheets_answers() {
         let bus = bus();
-        let mut part = Bme280::new(0x76);
-        part.init(&bus).unwrap();
-        part.fetch(&bus).unwrap();
+        let mut part = OnI2c::new(Bme280::new(), 0x76);
+        SensorPart::init(&mut part, &bus).unwrap();
+        SensorPart::fetch(&mut part, &bus).unwrap();
         // 25.08 degrees, and 100653 pascals, which is what the integer form of it comes to.
-        assert_eq!(part.get(Channel::AmbientTemp), Ok(SensorValue::micro(25_080_000)));
-        assert_eq!(part.get(Channel::Pressure).unwrap().as_micro() / 1000, 100_653);
+        assert_eq!(
+            SensorPart::get(&part, Channel::AmbientTemp),
+            Ok(SensorValue::micro(25_080_000))
+        );
+        assert_eq!(
+            SensorPart::get(&part, Channel::Pressure).unwrap().as_micro() / 1000,
+            100_653
+        );
     }
 
     #[test]
     fn humidity_is_what_the_formula_makes_it() {
         let bus = bus();
-        let mut part = Bme280::new(0x76);
-        part.init(&bus).unwrap();
-        part.fetch(&bus).unwrap();
+        let mut part = OnI2c::new(Bme280::new(), 0x76);
+        SensorPart::init(&mut part, &bus).unwrap();
+        SensorPart::fetch(&mut part, &bus).unwrap();
         // Worked out from the same formula, in Python, away from this: the raw value is 56316/1024.
-        assert_eq!(part.get(Channel::Humidity), Ok(SensorValue::micro(54_997_070)));
+        assert_eq!(
+            SensorPart::get(&part, Channel::Humidity),
+            Ok(SensorValue::micro(54_997_070))
+        );
     }
 
     #[test]
     fn nothing_comes_before_fetching_and_there_are_only_three_channels() {
-        let mut part = Bme280::new(0x76);
-        assert_eq!(part.get(Channel::Pressure), Err(SensorError::NoData));
+        let mut part = OnI2c::new(Bme280::new(), 0x76);
+        assert_eq!(SensorPart::get(&part, Channel::Pressure), Err(SensorError::NoData));
         let bus = bus();
-        part.init(&bus).unwrap();
-        part.fetch(&bus).unwrap();
-        assert_eq!(part.get(Channel::AccelX), Err(SensorError::NotSupported));
+        SensorPart::init(&mut part, &bus).unwrap();
+        SensorPart::fetch(&mut part, &bus).unwrap();
+        assert_eq!(SensorPart::get(&part, Channel::AccelX), Err(SensorError::NotSupported));
     }
 
     #[test]
     fn each_fetch_is_one_new_measurement() {
         let bus = bus();
-        let mut part = Bme280::new(0x76);
-        part.init(&bus).unwrap();
-        part.fetch(&bus).unwrap();
-        let first = part.get(Channel::AmbientTemp).unwrap();
+        let mut part = OnI2c::new(Bme280::new(), 0x76);
+        SensorPart::init(&mut part, &bus).unwrap();
+        SensorPart::fetch(&mut part, &bus).unwrap();
+        let first = SensorPart::get(&part, Channel::AmbientTemp).unwrap();
         bus.target(|target| target.model.set_raw(415_148, 530_000, 30_000));
-        part.fetch(&bus).unwrap();
-        assert_ne!(part.get(Channel::AmbientTemp).unwrap(), first);
+        SensorPart::fetch(&mut part, &bus).unwrap();
+        assert_ne!(SensorPart::get(&part, Channel::AmbientTemp).unwrap(), first);
         assert_eq!(bus.target(|target| target.model.measurements), 2);
     }
 
@@ -410,12 +429,12 @@ mod tests {
     fn a_part_that_has_not_finished_copying_calibration_is_waited_for() {
         // Reset leaves it copying for three looks, so `init` has to have looked.
         let bus = bus();
-        let mut part = Bme280::new(0x76);
-        part.init(&bus).unwrap();
-        assert_eq!(part.calibration.t1, 27504);
-        assert_eq!(part.calibration.h2, 362);
-        assert_eq!(part.calibration.h4, 313);
-        assert_eq!(part.calibration.h5, 50);
+        let mut part = OnI2c::new(Bme280::new(), 0x76);
+        SensorPart::init(&mut part, &bus).unwrap();
+        assert_eq!(part.part.calibration.t1, 27504);
+        assert_eq!(part.part.calibration.h2, 362);
+        assert_eq!(part.part.calibration.h4, 313);
+        assert_eq!(part.part.calibration.h5, 50);
     }
 
     #[test]
@@ -435,15 +454,38 @@ mod tests {
             fn write_register(&mut self, _: u8, _: u8) {}
         }
         let bus = HostBus::new(RegisterTarget::new(Other, 0x76));
-        assert_eq!(Bme280::new(0x76).init(&bus), Err(SensorError::WrongPart));
+        assert_eq!(
+            SensorPart::init(&mut OnI2c::new(Bme280::new(), 0x76), &bus),
+            Err(SensorError::WrongPart)
+        );
     }
 
     #[test]
     fn humidity_not_latched_comes_back_as_skipped_and_is_an_error() {
         let bus = bus();
-        let mut part = Bme280::new(0x76);
-        part.init(&bus).unwrap();
+        let mut part = OnI2c::new(Bme280::new(), 0x76);
+        SensorPart::init(&mut part, &bus).unwrap();
         bus.write(0x76, &[CTRL_HUM, 0]).unwrap();
-        assert_eq!(part.fetch(&bus), Err(SensorError::Device));
+        assert_eq!(SensorPart::fetch(&mut part, &bus), Err(SensorError::Device));
+    }
+
+    #[test]
+    fn on_spi_it_gives_the_same_answers() {
+        use super::super::emul_spi::{SpiHost, SpiRegisterTarget};
+        let bus = SpiHost::new(SpiRegisterTarget::bosch(Emul::new()));
+        let regs = bus.registers(Style::Plain);
+        let mut part = Bme280::new();
+        RegisterPart::init(&mut part, &regs).unwrap();
+        RegisterPart::fetch(&mut part, &regs).unwrap();
+        assert_eq!(
+            RegisterPart::get(&part, Channel::AmbientTemp),
+            Ok(SensorValue::micro(25_080_000))
+        );
+        assert_eq!(
+            RegisterPart::get(&part, Channel::Humidity),
+            Ok(SensorValue::micro(54_997_070))
+        );
+        assert_eq!(bus.target(|target| target.model.measurements), 1);
+        assert_eq!(bus.violations(), 0);
     }
 }

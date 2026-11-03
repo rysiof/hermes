@@ -6,18 +6,31 @@
 //! |---|---|---|
 //! | `tmp105`, `tmp421`, `lsm303` | QEMU's models, on a real I2C controller's model | *runs* |
 //! | `bme280`, `lis3dh`, `sht3x`, `ina219` | `emul`'s models of them, written by the same hand | *model* |
+//! | `lsm6dso` | `lsm6dso::Emul`, the same | *model* |
+//!
+//! Past `fetch` and `get`, as Zephyr's class has grown: `trigger` for interrupts the part raises,
+//! `read` for raw buffers with timestamps, batched from a FIFO, that a `Decoder` makes values of
+//! later, and `transport` for parts that can be on I2C or SPI. `fusion` makes an attitude of an IMU's.
 
 pub mod bme280;
 pub mod emul;
+pub mod emul_spi;
 pub mod fusion;
 pub mod ina219;
 pub mod lis3dh;
 pub mod lsm303;
+pub mod lsm6dso;
+pub mod read;
 pub mod sht3x;
 pub mod tmp105;
 pub mod tmp421;
+pub mod transport;
+pub mod trigger;
 
 use crate::i2c::{I2cBus, I2cError};
+use crate::spi::SpiError;
+pub use read::{Decoder, Frame};
+pub use trigger::{Trigger, TriggerEvent, TriggerKind, TriggerSink};
 
 /// Why a sensor request failed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,6 +49,16 @@ pub enum SensorError {
     WrongPart,
     /// What it measured is beyond what it can measure.
     Overflow,
+    /// The SPI controller it's on said this.
+    Spi(SpiError),
+    /// The buffer given is too small for what has to go in it.
+    NoSpace,
+}
+
+impl From<SpiError> for SensorError {
+    fn from(error: SpiError) -> Self {
+        SensorError::Spi(error)
+    }
 }
 
 impl From<I2cError> for SensorError {
@@ -73,6 +96,13 @@ pub enum Channel {
     Current,
     /// Watts.
     Power,
+    /// Radians per second.
+    GyroX,
+    GyroY,
+    GyroZ,
+    /// All three axes at once, for `read::Decoder`, which gives them together.
+    AccelXyz,
+    GyroXyz,
 }
 
 /// What can be set about how a part measures.
@@ -85,6 +115,11 @@ pub enum Attribute {
     Resolution,
     /// In its channel's unit, as the largest it can reach.
     FullScale,
+    /// Samples a second, in hertz.
+    SamplingFrequency,
+    /// Samples its FIFO interrupts at, as a whole number, and none to stop batching. Zephyr has this in
+    /// the devicetree, or as a batch's duration.
+    FifoWatermark,
 }
 
 /// A measurement in millionths of its unit, which is every part's own range and precision and more.
@@ -129,6 +164,22 @@ pub trait Sensor: Sync {
     }
     fn get_attribute(&self, _channel: Channel, _attribute: Attribute) -> Result<SensorValue, SensorError> {
         Err(SensorError::NotSupported)
+    }
+    /// Has `sink` told whenever the part raises this trigger, or stops telling anyone with `None`, as
+    /// Zephyr's `sensor_trigger_set`. It's told in a thread, never in the interrupt handler, so it can
+    /// use the sensor.
+    fn trigger_set(&self, _trigger: Trigger, _sink: Option<&'static dyn TriggerSink>) -> Result<(), SensorError> {
+        Err(SensorError::NotSupported)
+    }
+    /// Reads what the part has, raw and timestamped, into `buffer`: everything in its FIFO if it's
+    /// batching, or else its latest sample. Returns how much of `buffer` that took. `decoder` makes
+    /// values of it, then or later, as Zephyr's `sensor_read` and its decoders.
+    fn read(&self, _buffer: &mut [u8]) -> Result<usize, SensorError> {
+        Err(SensorError::NotSupported)
+    }
+    /// What makes values of what `read` gives.
+    fn decoder(&self) -> Option<&'static dyn Decoder> {
+        None
     }
 }
 

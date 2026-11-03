@@ -743,4 +743,29 @@ config MMU_TABLE_POOL
 	  domain about 6, plus one for each 2 MiB of memory it reaches. On ARMv7-A
 	  each is 1 KiB, and covers 1 MiB, and its 16 KiB roots are counted apart.
 
+config LSM6DSO
+	bool "ST LSM6DSO accelerometer and gyroscope"
+	default y
+	depends on SENSOR && DT_HAS_ST_LSM6DSO_ENABLED
+
+config SENSOR_TRIGGER
+	bool "Sensor triggers, from a part's interrupt line to a thread"
+	default y
+	depends on SENSOR && GPIO && WORKQUEUE
+	help
+	  A sensor whose node has an interrupt line gets its triggers: data
+	  ready, thresholds and its FIFO, told in the system work queue's
+	  thread. Without this, the line isn't wired and trigger_set refuses.
+
+config SENSOR_TRIGGER_SLOTS
+	int "Sensors that can have triggers"
+	default 4
+	range 1 32
+	depends on SENSOR_TRIGGER
+
+config SPI_SIM_SENSORS
+	bool "Simulated SPI controller with models of sensors on it, in software only"
+	default y
+	depends on SPI && GPIO && DT_HAS_HERMES_SIM_SENSOR_SPI_ENABLED
+
 endmenu
