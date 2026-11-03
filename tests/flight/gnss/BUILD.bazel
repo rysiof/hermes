@@ -1,0 +1,22 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "EVERY_BOARD", "NO_CONSOLE_IRQ_BOARDS", "SMALL_RAM_BOARDS")
+
+[genrule(
+    name = stream + "_stream",
+    outs = [stream + ".bin"],
+    cmd = "$(execpath //tools/flight_frames:gnss_stream) {} --output $@".format(stream),
+    tools = ["//tools/flight_frames:gnss_stream"],
+) for stream in ("nmea", "ubx")]
+
+# Fed from the host, so only where the console has an interrupt, and not where a whole stream won't fit.
+hermes_test(
+    name = "gnss",
+    srcs = ["gnss.rs"],
+    boards = [b for b in EVERY_BOARD if b not in NO_CONSOLE_IRQ_BOARDS + SMALL_RAM_BOARDS],
+    conf = "gnss.conf",
+    feed = [
+        ":nmea.bin",
+        ":ubx.bin",
+    ],
+    timeout_secs = 120,
+)

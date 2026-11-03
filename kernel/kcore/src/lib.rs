@@ -34,6 +34,7 @@ pub mod failsafe;
 pub mod fs;
 pub mod fuel_gauge;
 pub mod getopt;
+pub mod gnss;
 pub mod gpio;
 pub mod hash;
 pub mod hash_map;

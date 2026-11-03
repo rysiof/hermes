@@ -837,4 +837,14 @@ config DRONECAN
 	  hermes::dronecan: NodeStatus, GetNodeInfo and ESC raw commands, over a
 	  classic CAN controller, in transfers of as many frames as they take.
 
+# GNSS
+
+config GNSS
+	bool "A satellite navigation receiver on the console's input"
+	select CONSOLE_INPUT
+	help
+	  hermes::gnss: NMEA 0183 and u-blox UBX, with callbacks for each fix and
+	  list of satellites, and the fix rate by CFG-RATE. The parsers are in
+	  kcore and cost nothing unless used; this is what reads the console.
+
 endmenu

@@ -6,3 +6,9 @@ py_binary(
     srcs = ["rc_frames.py"],
     visibility = ["//visibility:public"],
 )
+
+py_binary(
+    name = "gnss_stream",
+    srcs = ["gnss_stream.py"],
+    visibility = ["//visibility:public"],
+)

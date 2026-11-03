@@ -1302,6 +1302,23 @@ MUTATIONS = [
  ('flight: dronecan status less than once a second', 'kernel/src/dronecan.rs', 'state.next_status_ms = now + STATUS_PERIOD_MS;', 'state.next_status_ms = now + 3 * STATUS_PERIOD_MS;', '//tests/flight/dronecan:loopback_qemu_riscv64'),
  ('flight: dronecan answer with another transfer id', 'kernel/src/dronecan.rs', 'Self::send(state, header, &GET_NODE_INFO, transfer_id, &out[..length])?;', 'Self::send(state, header, &GET_NODE_INFO, 0, &out[..length])?;', '//tests/flight/dronecan:loopback_qemu_riscv64'),
  ('flight: dronecan any answer taken', 'kernel/src/dronecan.rs', 'if state.waiting == Some((header.source, transfer_id)) {', 'if true {', '//tests/flight/dronecan:loopback_qemu_riscv64'),
+ ('flight: gnss nmea checksum not checked', 'kernel/kcore/src/gnss/nmea.rs', 'if body.iter().fold(0, |sum, byte| sum ^ byte) != (high << 4 | low) {', 'if false {', '//kernel/kcore:kcore_test'),
+ ('flight: gnss nmea checksum not checked, on a board', 'kernel/kcore/src/gnss/nmea.rs', 'if body.iter().fold(0, |sum, byte| sum ^ byte) != (high << 4 | low) {', 'if false {', '//tests/flight/gnss:gnss_qemu_riscv64'),
+ ('flight: gnss ubx first checksum byte not checked', 'kernel/kcore/src/gnss/ubx.rs', '                if byte != self.ck_a {', '                if false {', '//kernel/kcore:kcore_test'),
+ ('flight: gnss ubx second checksum byte not checked', 'kernel/kcore/src/gnss/ubx.rs', '                if byte != self.ck_b {', '                if false {', '//kernel/kcore:kcore_test'),
+ ('flight: gnss ubx checksum not checked, on a board', 'kernel/kcore/src/gnss/ubx.rs', '                if byte != self.ck_b {', '                if false {', '//tests/flight/gnss:gnss_native_sim'),
+ ('flight: gnss hemisphere sign ignored', 'kernel/kcore/src/gnss/nmea.rs', '[sign] if *sign == negative => Ok(-nanodegrees),', '[sign] if *sign == negative => Ok(nanodegrees),', '//kernel/kcore:kcore_test'),
+ ('flight: gnss gsv order not checked', 'kernel/kcore/src/gnss/nmea.rs', '} else if self.gsv.next != index || self.gsv.talker != talker || self.gsv.total != total {', '} else if false {', '//kernel/kcore:kcore_test'),
+ ('flight: gnss gsv talker not checked', 'kernel/kcore/src/gnss/nmea.rs', 'self.gsv.next != index || self.gsv.talker != talker || ', 'self.gsv.next != index || ', '//kernel/kcore:kcore_test'),
+ ('flight: gnss nmea one character too many', 'kernel/kcore/src/gnss/nmea.rs', 'const MAX_BODY: usize = MAX_SENTENCE - 3;', 'const MAX_BODY: usize = MAX_SENTENCE - 2;', '//kernel/kcore:kcore_test'),
+ ('flight: gnss ubx length not bounded', 'kernel/kcore/src/gnss/ubx.rs', 'self.skipping = self.length > MAX_PAYLOAD;', 'self.skipping = false;', '//kernel/kcore:kcore_test'),
+ ('flight: gnss rmc void taken as a fix', 'kernel/kcore/src/gnss/nmea.rs', 'b"V" => false,', 'b"V" => true,', '//kernel/kcore:kcore_test'),
+ ('flight: gnss rmc mode N taken as a fix', 'kernel/kcore/src/gnss/nmea.rs', 'if fields.get(12).is_some_and(|mode| *mode == b"N") {', 'if false {', '//kernel/kcore:kcore_test'),
+ ('flight: gnss nav-pvt gnssFixOK ignored', 'kernel/kcore/src/gnss/ubx.rs', 'let fix_ok = flags & 0x01 != 0;', 'let fix_ok = true;', '//kernel/kcore:kcore_test'),
+ ('flight: gnss nav-pvt gnssFixOK ignored, on a board', 'kernel/kcore/src/gnss/ubx.rs', 'let fix_ok = flags & 0x01 != 0;', 'let fix_ok = true;', '//tests/flight/gnss:gnss_qemu_cortex_m3'),
+ ('flight: gnss gga and rmc of different times paired', 'kernel/kcore/src/gnss/nmea.rs', '        if gga.time != rmc.time {\n            return None;\n        }\n', '', '//kernel/kcore:kcore_test'),
+ ('flight: gnss nmea fed from inside a ubx frame', 'kernel/kcore/src/gnss/mod.rs', 'if in_frame || self.ubx.busy() {', 'if false {', '//kernel/kcore:kcore_test'),
+ ('flight: gnss ack for something else taken', 'kernel/src/gnss.rs', '                    Event::Ack(ubx::CLASS_CFG, ubx::CFG_RATE) | Event::Nak(ubx::CLASS_CFG, ubx::CFG_RATE)\n', '                    Event::Ack(..) | Event::Nak(..)\n', '//tests/flight/gnss:gnss_qemu_arm64'),
 ]
 
 def host_test_limit(target):
