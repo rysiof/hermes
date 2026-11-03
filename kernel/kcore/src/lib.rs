@@ -41,6 +41,7 @@ pub mod i2c;
 pub mod input;
 pub mod irq;
 pub mod json;
+pub mod lin;
 pub mod list;
 pub mod log;
 pub mod mbox;

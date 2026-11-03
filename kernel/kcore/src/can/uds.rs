@@ -1132,10 +1132,10 @@ mod tests {
         let mut said = std::vec![0];
         assert_eq!(ask(&mut server, 0, &[0x31, 0x01, 0xff, 0x00]), [0x7f, 0x31, 0x78]);
         for now in 1..19_990 {
-            if let Reply::Send(length) = server.poll(now, &mut out) {
-                if out[..length] == [0x7f, 0x31, 0x78] {
-                    said.push(now);
-                }
+            if let Reply::Send(length) = server.poll(now, &mut out)
+                && out[..length] == [0x7f, 0x31, 0x78]
+            {
+                said.push(now);
             }
         }
         assert!(said.len() > 5);

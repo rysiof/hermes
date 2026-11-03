@@ -922,10 +922,10 @@ mod tests {
                 while let Some((from, out)) = (!queue.is_empty()).then(|| queue.remove(0)) {
                     self.sent.push((from, out));
                     for (index, node) in self.nodes.iter_mut().enumerate() {
-                        if index != from {
-                            if let Some(reply) = node.on_frame(now, out.header, out.bytes()) {
-                                queue.push((index, reply));
-                            }
+                        if index != from
+                            && let Some(reply) = node.on_frame(now, out.header, out.bytes())
+                        {
+                            queue.push((index, reply));
                         }
                     }
                 }
