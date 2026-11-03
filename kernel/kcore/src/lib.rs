@@ -17,6 +17,7 @@ pub mod buf;
 pub mod cache;
 pub mod calendar;
 pub mod can;
+pub mod clock;
 pub mod clock_control;
 pub mod cobs;
 pub mod counter;
