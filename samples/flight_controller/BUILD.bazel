@@ -1,0 +1,23 @@
+load("//build:defs.bzl", "hermes_sample")
+load("//build:registry.bzl", "EVERY_BOARD", "NO_CONSOLE_IRQ_BOARDS", "SMALL_RAM_BOARDS")
+
+# The receiver's frames come down the console's line, so its console needs an interrupt, and the whole
+# stream waits in the console's buffer, which the boards with 16 KiB of RAM haven't room for.
+BOARDS = [b for b in EVERY_BOARD if b not in NO_CONSOLE_IRQ_BOARDS + SMALL_RAM_BOARDS]
+
+genrule(
+    name = "flight_stream",
+    outs = ["flight.bin"],
+    cmd = "$(execpath //tools/flight_frames:rc_frames) flight --output $@",
+    tools = ["//tools/flight_frames:rc_frames"],
+)
+
+hermes_sample(
+    name = "flight_controller",
+    srcs = ["main.rs"],
+    boards = BOARDS,
+    conf = "prj.conf",
+    feed = [":flight.bin"],
+    timeout_secs = 90,
+    transcript = "transcript.txt",
+)

@@ -1,0 +1,23 @@
+Hermes flight controller sample
+# From the NMEA examples' GGA and RMC of 12:35:19.
+gnss: fix at 48.117300 N 11.516666 E, 8 satellites, 545 m, at 12:35:19
+dshot600: 80 timer ticks a bit, 60 for a one, 30 for a zero
+rc: first frame, 16 channels
+# Link statistics come after every 25th frame.
+rc: link quality 100%, RSSI -40 dBm
+armed at frame 26
+failsafe: flying, as all's well
+# Idle at 5.5%, then throttle up, a roll to the right, and back down.
+frame 30: motors 110 110 110 110, DShot 13ce 13ce 13ce 13ce
+frame 60: motors 156 156 156 156, DShot 1980 1980 1980 1980
+frame 90: motors 632 632 880 880, DShot 5500 5500 7403 7403
+frame 140: motors 476 476 476 476, DShot 418d 418d 418d 418d
+# The transmitter goes off.
+failsafe: holding level at throttle 450, as the link's lost
+failsafe: landing at throttle 300
+failsafe: motors stopped, as the link's lost
+rc: 150 frames and 6 link statistics
+telemetry: \d+ bytes of CRSF back to the receiver
+# How many depends on how long the loop went round before the receiver's first frame.
+mavlink: \d+ frames, \d+ bytes, read back as \d+ heartbeats, \d+ statuses, \d+ attitudes, \d+ RC channels and \d+ positions, 0 lost
+done
