@@ -54,6 +54,8 @@ pub mod ipc;
 pub mod irq;
 #[cfg(all(CONFIG_CAN, CONFIG_MULTITHREADING))]
 pub mod isotp;
+#[cfg(CONFIG_J1939)]
+pub mod j1939;
 #[cfg(CONFIG_LED)]
 pub mod led;
 #[cfg(CONFIG_LOADER)]
@@ -130,6 +132,8 @@ pub mod timing;
 pub mod tracing;
 #[cfg(CONFIG_UART_INTERRUPT_DRIVEN)]
 pub mod uart;
+#[cfg(CONFIG_UDS)]
+pub mod uds;
 #[cfg(CONFIG_WORKQUEUE)]
 pub mod workq;
 #[cfg(CONFIG_ZBUS)]

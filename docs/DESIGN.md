@@ -2454,12 +2454,15 @@ compiler, 1.99.1, and everything that was on prebuilt `core` still is.
 | `qemu_cortex_a72` | `raspi4b` | as `qemu_arm64` | | GIC-400, generic timer | PL011 | semihosting; resets by PM | runs |
 | `qemu_riscv32e` | `virt -cpu rv32e,zicsr=true,zifencei=true,zicntr=true` | `riscv32e-unknown-none-elf`, `core` from source | LLD | as `qemu_riscv32` | as `qemu_riscv32` | as `qemu_riscv32` | runs |
 | `qemu_riscv32_xip` | `sifive_e` | as `qemu_riscv32` | | PLIC, CLINT at 32768 Hz | SiFive UART | semihosting; no reset | runs |
+| `qemu_versal` | `xlnx-versal-virt`, its two A72s, started at EL3 | as `qemu_arm64` | | GICv3, generic timer | PL011 | semihosting; no reset | runs |
 
 `qemu_cortex_r5` is absent, and `docs/ZEPHYR_PORT.md` says what was tried. All of them pass `arch_conformance` and
 the 30 or so other tests in `PORT_BOARDS` lists, which are threads, scheduling, sync, time, interrupts, heap, work
 queues, device power and the meta-tests of failure. Not `user`, `memprot` or `loader`, as none has user mode.
 Not `qemu_xtensa`'s console input, which has no interrupt, and it's in `NO_CONSOLE_IRQ_BOARDS`; the others
 pass `//tests/services:serial`. `qemu_riscv32_xip` has no `serial` or DMA test, as neither fits in its RAM.
+`qemu_versal` came later, for its CANFD controllers (§7.31), and is in the registry's arm64 boards, so it runs all 76
+tests that name those; it's not in `RESET_PORT_BOARDS`, as with no firmware nothing answers a reset, as on `qemu_zcu102`.
 
 **`core` from source.** The compiler has every backend here, `rust-src` has `core`, and nothing but the
 compiler's checks for unstable features is in the way. `build/toolchains/core.bzl` runs the compiler directly, with
@@ -2630,7 +2633,7 @@ behind each, and sizes and places every region. `drivers::pcie` opens ECAM. `sto
 then place theirs over it. Its test talks to `edu` behind a root port and behind a root port and a PCI bridge, whose registers can't
 be faked by anything in between. It doesn't do hot plug, prefetchable bridge windows, or 64-bit bridge memory.
 
-**CAN.** Classic frames only. A `Controller` over a `CanChip` adds filters, which are all in software, as no controller's hardware
+**CAN.** Classic frames here, and CAN FD's in §7.31. A `Controller` over a `CanChip` adds filters, which are all in software, as no controller's hardware
 ones can say what's asked. Each thing done to a chip is one short step behind an `IrqCell`, with waiting for a frame to go between
 steps, so that an interrupt can always get at it: a chip behind a `BusLock` had no way to take a frame out when a sender held it. On a
 level-triggered line, that would have been a storm the sender never got back from. Sending is a blocking `send`, counted in looks at the chip
@@ -2726,7 +2729,7 @@ transcript, a regular expression a line, which has to match the whole of a line 
 have finished its own, in order with anything between. Only what has to come in that order goes in one, as threads print as they go. It
 has to end as a test does, too, by `hermes::exit`, which drains the console first, as the SiFive UART loses its last bytes otherwise.
 
-Most run on all 41 boards. A board is left out only for what it lacks, such as RAM, user mode, a console interrupt, or several CPUs,
+Most run on all 42 boards. A board is left out only for what it lacks, such as RAM, user mode, a console interrupt, or several CPUs,
 and each `BUILD.bazel` says which. `app_store` is the one for loadable modules: a JSON manifest, packages loaded from files on a RAM disk or
 on an SD card the host fills by `disk_put_files`, an app restarted after a crash, and a service replaced by its next version while an app
 is using it, with nothing lost. The store freezes the old version, copies out what it holds, and adds it to the new one, so that a change
@@ -3152,6 +3155,133 @@ is run on arm64.
 
 **Limits.** One stream each way, 8 slots of at most 4096 bytes, 16 or 32-bit signed samples. No DMIC class, as QEMU has nothing that captures,
 and no I2S controller of any SoC, as QEMU models none that does anything. Nothing has been heard on hardware.
+### 7.31 Automotive: CAN FD, ISO-TP's 2016 edition, UDS, J1939 and LIN
+
+CAN FD in the class of §7.28, a board with real CAN FD controllers, and the protocols a vehicle's ECUs speak
+over them. Everything that decides anything is in `kcore`, with time passed in as milliseconds, and tested on the
+host; the kernel has the controllers, the threads and the clock.
+
+```rust
+let can = hermes::can::get("can0").unwrap();
+can.set_fd_mode(true)?;                       // CONFIG_CAN_FD_MODE, or Unsupported
+can.set_bitrate(500_000)?;
+can.set_bitrate_data(2_000_000)?;
+can.start()?;
+can.send(&Frame::fd(Id::Standard(0x123), &[0; 64])?.with_brs()?)?;
+
+let open = CHANNEL.open_with(can, Id::Standard(0x7e0), Id::Standard(0x7e8), isotp::Options::FD)?;
+let client = uds::Client::new(&open);
+client.session(Session::Extended)?;
+client.unlock(1, &key)?;
+client.download(0x0800_0000, &firmware)?;
+```
+
+**CAN FD.** A `Frame` holds up to 64 bytes, at a length a data length code says (`dlc_to_len`, `len_to_dlc` and
+`fd_len_at_least` for padding), with bit rate switching and the error state indicator, as Zephyr's `CAN_FRAME_FDF`,
+`BRS` and `ESI`. A controller has `capabilities`, a data phase's timing (`set_timing_data`, `set_bitrate_data`, worked
+out as the nominal phase's is) and `set_fd_mode`, Zephyr's `CAN_MODE_FD`: without it a CAN FD frame is refused by `send`,
+and one received goes to nobody. All of it's additive: every call there was is as it was, the new trait methods have
+defaults, and `MAX_DATA` is still 8, with `MAX_FD_DATA` beside it. `CONFIG_CAN_FD_MODE` is what lets a controller go into FD
+mode at all, and what makes ISO-TP's queues hold 64 bytes a frame rather than 8. The cost that's paid either way is a `Frame`
+of 72 bytes where it was 14.
+
+**Timestamps.** With `CONFIG_CAN_RX_TIMESTAMP`, `Frame::timestamp` is when it came, by a free-running 16-bit count: the
+controller's own, where it has one, as Versal's does, and otherwise the kernel's ticks as the frame's taken out. As in Zephyr,
+what a count is depends on the controller. When a frame came isn't what it is, so two frames that differ only in that compare
+equal. Without the option it's 0.
+
+**Frames in the order they came.** A controller's frames were taken out by its interrupt and by `send` and `poll` on a thread,
+and the interrupt could take the next frame and hand it on while the thread was holding the one before. A transport
+protocol then sees a gap. Linux's J1939 on the other end (below) saw one in two runs of six, mid-transfer on Versal, whose FIFO
+can't have overflowed, and this is what fits. A drain from a thread now masks interrupts until it's done, and a handler that
+sends from inside one leaves what's come meanwhile to it; no run has seen a gap since.
+
+**`qemu_versal`.** QEMU's `xlnx-versal-virt`: two Cortex-A72s with a GICv3, a PL011, and two CANFD controllers, which
+`-machine canbus0=,canbus1=` put on a `can-bus`. Given an ELF, QEMU starts the first CPU at EL3 with no PSCI, which the
+port leaves for EL1 as on `virt,secure=on`, and the second powered off. Its addresses and lines are from the devicetree
+QEMU makes for it, by `-machine dumpdtb=`. It's in the registry with the other arm64 boards (§7.26).
+
+**Xilinx's CANFD**, from AMD's PG223 and the Versal TRM, checked against QEMU's model, `xlnx-versal-canfd`. One transmit
+buffer, as frames go one at a time, its ready request bit down again meaning it's gone, and its cancel request for
+taking it back. One acceptance filter, left open, as `FilterTable` decides: with none on, this controller keeps nothing at
+all. The receive FIFO's read index moves on by writing its increment bit. Interrupts are for frames received, the FIFO
+overflowing and bus-off, and a frame's received flag is cleared before the FIFO's looked at, so that one arriving after
+it's been seen empty raises it again.
+
+| Found in QEMU's CANFD | So |
+|---|---|
+| A frame goes as its ready request's written, and nothing on the bus can refuse it | Taking one back, and a frame nobody acknowledges, are only checked against the model |
+| The error counters, error states, bus-off and the error status register never change | `state` and bus-off are *model* |
+| Its timestamp counts its 24 MHz reference clock, and wraps every 2.7 ms | The test of it allows for that; what a real part counts isn't claimed |
+| It ignores both phases' timing, and has no transmitter delay compensation, which this doesn't set | Timing goes in as PG223's registers say, unchecked by anything but the model |
+| The error state indicator can't be sent, as a real one sets it by its own state | ESI is only received, and only checked against the model |
+| RX FIFO 1, mailbox mode and the TX event FIFO are there | Unused |
+
+**ISO-TP, 2016.** `Sender::with_frame_len` and `Channel::open_with(.., Options)`: frames of any CAN FD length, a single
+frame past 8 bytes saying its length after a zero, a first frame saying a length past 4095 in 32 bits, and frames padded
+with 0xcc to a length a code says. A receiver takes both editions, learns the sender's frame length from its first frame,
+and refuses what the standard does, such as an escape that needed none, or a consecutive frame that isn't as long as the
+first and isn't the last. `Channel::open` is the 2004 edition as it was, to 4095 bytes.
+
+**UDS**, ISO 14229-1, `kcore::can::uds` and `hermes::uds` behind `CONFIG_UDS`. A server has the default, programming and
+extended sessions, with S3, and DiagnosticSessionControl, ECUReset, ReadDataByIdentifier (several at once),
+WriteDataByIdentifier, SecurityAccess, RoutineControl, TesterPresent, RequestDownload, TransferData and RequestTransferExit,
+with their negative responses and suppressing positive ones. What it serves is an `Application`'s, which says
+`Progress::Pending` for what takes a while: the server answers 0x78 and asks again with the same request, saying 0x78 again
+well inside P2*. Security access is a `SecurityAlgorithm`'s seeds and keys, with three attempts and then ten seconds of
+refusing seeds; `XorAlgorithm` is an example that protects nothing, for a crypto library's to replace. A new session
+locks it again, and leaving for the default ends any download. Downloads count their blocks round from 255 to 0, and a
+block sent again, as when an answer went missing, is answered and not written twice. `FlashDownload` puts one in a
+flash partition, erasing a block a call so that the tester's told 0x78 while it goes. A `Client` is the tester, waiting P2
+and then P2* through each 0x78. Physical addressing only.
+
+**J1939**, SAE J1939-21 and -81, `kcore::can::j1939` and `hermes::j1939` behind `CONFIG_J1939`. PGNs in 29-bit identifiers,
+PDU1 and PDU2; NAMEs; claiming an address, which stands after 250 ms unchallenged, is given up to a lower NAME and
+another taken from the self-configurable range 128 to 247, or else "cannot claim" sent after a delay from the NAME;
+requests for claims answered; and the transport protocol, a broadcast (BAM) 50 ms a packet and RTS/CTS to one node,
+with end of message acknowledgement, aborts, and T1 to T4. A `Node` belongs to the thread that polls it, takes messages
+of up to its `N` bytes (1785 by default, about 5.5 KiB of buffers on that thread's stack), and hands on only the PGNs it's
+asked to keep to. `set_packets_per_cts` asks for fewer at once, for a controller whose FIFO holds few.
+
+**LIN**, `kcore::lin`: protected identifiers, classic and enhanced checksums, a master that runs a schedule table,
+refusing a slot too short for its frame by the specification's 1.4 times, and slaves that publish and subscribe, over a
+`LinUart` that sends and detects a break. Zephyr has a LIN controller class, `drivers/lin.h`; this is the protocol above
+one, and there's no LIN bus to run it on here, so it's *model*.
+
+**A stranger on the bus.** `can_peer` on a `hermes_test` moves the run into a user and network namespace of its own,
+where a vcan interface needs no privileges, joins QEMU's bus to it by `can-host-socketcan`, and runs a Python script
+on it with Linux's own sockets: raw CAN, `CAN_ISOTP` and `CAN_J1939`. Nothing leaves the namespace, so runs side by side
+don't hear each other. `tests/net/linux_peer.py` is Linux's ISO-TP sending messages from 7 to 8000 bytes for the image
+to echo back reversed, in CAN FD frames and classic ones, then a UDS tester over it, then Linux's J1939 sending 1000 bytes
+by RTS/CTS to the image's node and taking a BAM and RTS/CTS back.
+
+What Linux showed, beyond the ordering above: QEMU hands on in a burst whatever came while it was held up, however far apart
+it was sent, so separation times don't help, and a block can't be more than the controller's FIFO holds. That's five
+classic frames in an SJA1000's 64 bytes, so the Kvaser run asks for blocks of 4, by ISO-TP's block size and J1939's packets
+per CTS.
+
+| Test | Boards | Against |
+|---|---|---|
+| `kcore::can`, `isotp`, `uds`, `j1939`, `lin` | The host | ISO 11898-1's lengths, the standards' layouts and LIN 2.1's worked checksum; a model of PG223; nodes on a simulated bus, with frames lost; nonsense |
+| `//tests/drivers/can:loopback_fd` | `ALL_BOARDS` | The loopback controller in FD mode, with timestamps |
+| `//tests/drivers/can:xlnx_canfd` | `qemu_versal` | QEMU's two CANFD controllers on one bus: every test of a controller of §7.28, and CAN FD's frames, data phase, loopback and timestamps |
+| `//tests/net:isotp_fd`, `uds`, `j1939` | `ALL_BOARDS` | Themselves, through the loopback controller |
+| `//tests/net:isotp_fd_canfd`, `uds_canfd`, `j1939_canfd` | `qemu_versal` | Themselves, between the two controllers, with CAN FD frames but for J1939 |
+| `//tests/net:linux_can_canfd`, `linux_can_kvaser` | `qemu_versal`, `qemu_x86_64` | Linux's ISO-TP and J1939, and a UDS tester of this repository's on Linux's ISO-TP |
+| `//samples/can_ecu` | 40 by loopback; Versal, ZynqMP, `q35` and `virt` on two controllers | Itself |
+
+**What each thing is.** *Runs*: CAN FD on the loopback controller and on QEMU's CANFD, timestamps, ISO-TP's 2016 edition
+against itself and against Linux's, J1939's claiming and transport protocol against itself and Linux's transport protocol, the
+UDS server against a tester of this repository's on Linux's ISO-TP and on its own. *Model*: CANFD's bus errors, error states,
+bus-off and taking a frame back, its ESI, and its timing on a real bus; LIN, all of it; UDS's client against any server but
+this one. *Absent*: UDS's functional addressing, upload, ReadMemoryByAddress, DTC services and the rest of ISO 14229's
+services; J1939's extended transport protocol past 1785 bytes, commanded addresses and NAME management, and diagnostic
+messages beyond sending a DM1 as bytes; CAN FD on the SJA1000 and Xilinx's classic controller, which can't; hardware filters,
+on every controller.
+
+**Limits.** `can_peer` needs `unshare`, and a kernel that makes a vcan interface in a user namespace without root, as
+this host's does; one that won't fails those two tests, saying so. The UDS client's buffers are about 2.5 KiB, so the sample isn't on the two boards with 16 KiB
+of RAM. A J1939 node's thread needs its stack to have room for it.
 
 ## 8. Physical boards
 

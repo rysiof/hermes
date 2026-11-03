@@ -1,13 +1,26 @@
 load("//build:defs.bzl", "hermes_test")
 load("//build:registry.bzl", "ALL_BOARDS")
 
-exports_files(["loopback.overlay"])
+exports_files([
+    "loopback.overlay",
+    "two_nodes.overlay",
+])
 
 # With no bus, on every board.
 hermes_test(
     name = "loopback",
     srcs = ["loopback.rs"],
     boards = ALL_BOARDS,
+    overlay = "loopback.overlay",
+    deps = ["//drivers"],
+)
+
+# CAN FD and timestamps, on every board, with no bus.
+hermes_test(
+    name = "loopback_fd",
+    srcs = ["loopback_fd.rs"],
+    boards = ALL_BOARDS,
+    conf = "fd.conf",
     overlay = "loopback.overlay",
     deps = ["//drivers"],
 )
@@ -47,6 +60,20 @@ hermes_test(
     srcs = ["xlnx.rs"],
     boards = ["qemu_zcu102"],
     compile_data = ["common.rs"],
+    overlay = "two_nodes.overlay",
+    qemu_args = [
+        "-object", "can-bus,id=can",
+        "-machine", "canbus0=can,canbus1=can",
+    ],
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "xlnx_canfd",
+    srcs = ["xlnx_canfd.rs"],
+    boards = ["qemu_versal"],
+    compile_data = ["common.rs"],
+    conf = "fd.conf",
     overlay = "two_nodes.overlay",
     qemu_args = [
         "-object", "can-bus,id=can",

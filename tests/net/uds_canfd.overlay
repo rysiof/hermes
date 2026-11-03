@@ -1,0 +1,29 @@
+/* Versal's two CANFD controllers, and flash in RAM for an ECU's firmware: 16 erase blocks of 1 KiB. QEMU's
+   Versal has OSPI flash, which nothing here drives. */
+&can0 {
+    status = "okay";
+};
+
+&can1 {
+    status = "okay";
+};
+
+/ {
+    sim_flash: sim-flash {
+        compatible = "hermes,sim-flash";
+        reg = <0x0 0x4000>;
+        erase-block-size = <0x400>;
+        write-block-size = <8>;
+
+        partitions {
+            compatible = "fixed-partitions";
+            #address-cells = <1>;
+            #size-cells = <1>;
+
+            firmware_partition: partition@0 {
+                label = "firmware";
+                reg = <0x0 0x4000>;
+            };
+        };
+    };
+};

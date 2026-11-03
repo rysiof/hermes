@@ -811,6 +811,22 @@ config DYNAMIC_THREAD
 	help
 	  hermes::thread::dynamic.
 
+# Automotive protocols on CAN.
+
+config UDS
+	bool "Unified diagnostic services, ISO 14229-1, over ISO-TP"
+	depends on CAN && MULTITHREADING
+	help
+	  hermes::uds: a server on a thread of its own, and a tester's client. The machines are
+	  kcore::can::uds, which has no Kconfig of its own, as it costs nothing unless called.
+
+config J1939
+	bool "SAE J1939: names, address claiming, and its transport protocol"
+	depends on CAN && MULTITHREADING
+	help
+	  hermes::j1939: a node on a controller, with a thread for its timers. The machines are
+	  kcore::can::j1939.
+
 # The time base: see section 7.31 of the design.
 
 config TICKLESS_KERNEL

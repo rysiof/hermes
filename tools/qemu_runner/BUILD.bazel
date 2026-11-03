@@ -4,6 +4,7 @@ py_binary(
     name = "qemu_runner",
     srcs = [
         "audio_check.py",
+        "can_peer.py",
         "qemu_runner.py",
     ],
     imports = ["."],
@@ -16,6 +17,7 @@ py_test(
     size = "small",
     srcs = [
         "audio_check.py",
+        "can_peer.py",
         "qemu_runner.py",
         "qemu_runner_test.py",
     ],

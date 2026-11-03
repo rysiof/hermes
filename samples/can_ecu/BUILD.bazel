@@ -1,0 +1,86 @@
+load("//build:defs.bzl", "hermes_sample")
+load("//build:registry.bzl", "EVERY_BOARD", "SMALL_RAM_BOARDS")
+
+# The loopback controller, on every board but those with 16 KiB of RAM, as the tool's buffers for a
+# download alone are more than their 2 KiB main stack.
+hermes_sample(
+    name = "can_ecu",
+    srcs = ["main.rs"],
+    boards = [b for b in EVERY_BOARD if b not in SMALL_RAM_BOARDS],
+    conf = "prj.conf",
+    overlay = "loopback.overlay",
+    transcript = "transcript.txt",
+    deps = ["//drivers"],
+)
+
+# Two real controllers on one of QEMU's buses, the ECU on one and the tool on the other: Versal's CANFD,
+# with ISO-TP in CAN FD frames, the ZynqMP's Xilinx CAN, and two Kvaser PCIcans on q35 and virt.
+hermes_sample(
+    name = "can_ecu_versal_canfd",
+    srcs = ["main.rs"],
+    boards = ["qemu_versal"],
+    conf = "prj_fd.conf",
+    overlay = "two_controllers.overlay",
+    qemu_args = [
+        "-object",
+        "can-bus,id=can",
+        "-machine",
+        "canbus0=can,canbus1=can",
+    ],
+    transcript = "transcript.txt",
+    deps = ["//drivers"],
+)
+
+hermes_sample(
+    name = "can_ecu_xlnx",
+    srcs = ["main.rs"],
+    boards = ["qemu_zcu102"],
+    conf = "prj.conf",
+    overlay = "two_controllers.overlay",
+    qemu_args = [
+        "-object",
+        "can-bus,id=can",
+        "-machine",
+        "canbus0=can,canbus1=can",
+    ],
+    transcript = "transcript.txt",
+    deps = ["//drivers"],
+)
+
+hermes_sample(
+    name = "can_ecu_kvaser_q35",
+    srcs = ["main.rs"],
+    boards = ["qemu_x86_64"],
+    conf = "prj.conf",
+    overlay = "two_controllers.overlay",
+    qemu_args = [
+        "-object",
+        "can-bus,id=can",
+        "-device",
+        "kvaser_pci,bus=pcie.0,addr=0x6,canbus=can",
+        "-device",
+        "kvaser_pci,bus=pcie.0,addr=0x7,canbus=can",
+    ],
+    transcript = "transcript.txt",
+    deps = ["//drivers"],
+)
+
+hermes_sample(
+    name = "can_ecu_kvaser_virt",
+    srcs = ["main.rs"],
+    boards = ["qemu_arm64"],
+    conf = "prj.conf",
+    overlay = "two_controllers.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-object",
+        "can-bus,id=can",
+        "-device",
+        "kvaser_pci,bus=pcie.0,addr=0x2,canbus=can",
+        "-device",
+        "kvaser_pci,bus=pcie.0,addr=0x3,canbus=can",
+    ],
+    transcript = "transcript.txt",
+    deps = ["//drivers"],
+)

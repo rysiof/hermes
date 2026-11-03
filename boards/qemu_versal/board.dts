@@ -1,0 +1,86 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* QEMU's `xlnx-versal-virt`: Versal's APU, two Cortex-A72s with a GICv3, and DDR from 0. Given an ELF,
+ * QEMU starts the first CPU at EL3 with no PSCI, and the second powered off. Its devices are in the last
+ * 112 MiB below 4 GiB, as on the ZynqMP, and this uses as much RAM as the other boards. The devicetree
+ * QEMU makes for the machine, by `-machine dumpdtb=`, is where these addresses and lines are from. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,sram = &ram0;
+        hermes,memprot = &mmu;
+        hermes,console = &uart0;
+        hermes,intc = &gic;
+        hermes,timer = &gtimer;
+    };
+
+    /* Clear of the first MiB, where QEMU puts its devicetree. */
+    ram0: memory@100000 {
+        compatible = "mmio-sram";
+        reg = <0x100000 0x3f00000>;
+    };
+
+    mmu: memprot {
+        compatible = "arm,armv8-vmsa";
+    };
+
+    mmio_window: mmio-window@f9000000 {
+        compatible = "hermes,mmio-window";
+        reg = <0xf9000000 0x7000000>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        /* SPI 18. */
+        uart0: serial@ff000000 {
+            compatible = "arm,pl011";
+            reg = <0xff000000 0x1000>;
+            interrupt-parent = <&gic>;
+            interrupts = <50 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        /* The CANFD controllers of the low power domain, SPIs 20 and 21, on QEMU's reference clock of
+         * 24 MHz. Off unless asked for. */
+        can0: can@ff060000 {
+            compatible = "xlnx,canfd-2.0";
+            reg = <0xff060000 0x10000>;
+            status = "disabled";
+            interrupt-parent = <&gic>;
+            interrupts = <52 HERMES_IRQ_PRIO_DEFAULT>;
+            clock-frequency = <24000000>;
+            rx-fifo-depth = <64>;
+        };
+
+        can1: can@ff070000 {
+            compatible = "xlnx,canfd-2.0";
+            reg = <0xff070000 0x10000>;
+            status = "disabled";
+            interrupt-parent = <&gic>;
+            interrupts = <53 HERMES_IRQ_PRIO_DEFAULT>;
+            clock-frequency = <24000000>;
+            rx-fifo-depth = <64>;
+        };
+
+        /* The distributor, then a redistributor for each of the two CPUs. */
+        gic: interrupt-controller@f9000000 {
+            compatible = "arm,gic-v3";
+            reg = <0xf9000000 0x10000>, <0xf9080000 0x80000>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+        };
+
+        gtimer: timer {
+            compatible = "arm,armv8-timer";
+            interrupt-parent = <&gic>;
+            interrupts = <30 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+    };
+};

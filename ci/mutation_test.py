@@ -12,6 +12,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py libs:      # services and libraries
     ci/mutation_test.py net:       # the network stack
     ci/mutation_test.py audio: dsp: # sound, and signal processing
+    ci/mutation_test.py can: isotp: uds: j1939: lin:  # automotive buses and their protocols
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1332,6 +1333,42 @@ MUTATIONS = [
  ("audio: the recording's length not checked", 'tools/qemu_runner/audio_check.py', '    if abs(len(played) - expected) > slack:', '    if False:', '//tools/qemu_runner:audio_check_test'),
  ("audio: the recording's steps not checked", 'tools/qemu_runner/audio_check.py', '        if jump > step:', '        if False:', '//tools/qemu_runner:audio_check_test'),
  ("audio: the recording's order not checked", 'tools/qemu_runner/audio_check.py', '    if [f for f, _ in merged] != [f for f, _ in wanted]:', '    if sorted(f for f, _ in merged) != sorted(f for f, _ in wanted):', '//tools/qemu_runner:audio_check_test'),
+ ('can: a data length code past 8 means the wrong length', 'kernel/kcore/src/can/mod.rs', '[0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64]', '[0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 40, 64]', '//kernel/kcore:kcore_test'),
+ ('can: padding goes past the least that holds it', 'kernel/kcore/src/can/mod.rs', '        if FD_LENGTHS[dlc] as usize >= len {', '        if FD_LENGTHS[dlc] as usize > len {', '//kernel/kcore:kcore_test'),
+ ('can: canfd sends a length for its code', 'kernel/kcore/src/can/xcanfd.rs', 'let mut dlc = u32::from(frame.dlc()) << DLC_SHIFT;', 'let mut dlc = (frame.len() as u32) << DLC_SHIFT;', '//tests/drivers/can:xlnx_canfd_qemu_versal'),
+ ('can: canfd never switches rate', 'kernel/kcore/src/can/xcanfd.rs', '            dlc |= DLC_BRS;\n', '', '//tests/drivers/can:xlnx_canfd_qemu_versal'),
+ ('can: canfd FIFO read index left where it was', 'kernel/kcore/src/can/xcanfd.rs', '        self.regs.write(FSR, FSR_IRI);\n', '', '//tests/drivers/can:xlnx_canfd_qemu_versal'),
+ ('can: canfd filter left shut', 'kernel/kcore/src/can/xcanfd.rs', '        self.regs.write(AFR, 1);\n', '', '//tests/drivers/can:xlnx_canfd_qemu_versal'),
+ ("can: canfd timestamp not taken", 'kernel/kcore/src/can/xcanfd.rs', '        .map(|frame| frame.with_timestamp((dlc & DLC_TIMESTAMP) as u16))\n', '', '//tests/drivers/can:xlnx_canfd_qemu_versal'),
+ ("can: canfd on another line", 'boards/qemu_versal/board.dts', 'interrupts = <52 HERMES_IRQ_PRIO_DEFAULT>;', 'interrupts = <60 HERMES_IRQ_PRIO_DEFAULT>;', '//tests/drivers/can:xlnx_canfd_qemu_versal'),
+ ("can: frames kept outside FD mode", 'drivers/src/can/mod.rs', '        if frame.is_fd() && !self.fd.load(Ordering::Relaxed) {\n            return;\n        }\n', '', '//tests/drivers/can:xlnx_canfd_qemu_versal'),
+ ("can: no stamp without a count of the controller's own", 'drivers/src/can/mod.rs', '        frame.with_timestamp(crate::timer::SysTimer::now() as u16)', '        *frame', '//tests/drivers/can:loopback_fd_qemu_arm64'),
+ ("can: versal's redistributors elsewhere", 'boards/qemu_versal/board.dts', '<0xf9080000 0x80000>', '<0xf90a0000 0x80000>', '//tests/arch_conformance:arch_conformance_qemu_versal'),
+ ('isotp: a CAN FD frame not padded to a length a code says', 'kernel/kcore/src/can/isotp.rs', '    let length = fd_len_at_least(used).unwrap_or(used);', '    let length = used;', '//tests/net:isotp_fd_canfd_qemu_versal'),
+ ('isotp: an escaped length that needed none taken', 'kernel/kcore/src/can/isotp.rs', '                if total as usize <= MAX_MESSAGE {\n                    return Err(IsoTpError::Malformed);\n                }\n', '', '//kernel/kcore:kcore_test'),
+ ("isotp: a consecutive frame's length not checked", 'kernel/kcore/src/can/isotp.rs', 'if frame.len() > self.frame_len || data.len() < length {', 'if false {', '//kernel/kcore:kcore_test'),
+ ('isotp: no escaped single frame', 'kernel/kcore/src/can/isotp.rs', '        if total <= self.frame_len - 2 {', '        if false {', '//tests/net:isotp_fd_qemu_riscv64'),
+ ('isotp: an answer waited for for ever', 'kernel/src/isotp.rs', '        let answer = Timeout::Ticks(millis_to_ticks(ANSWER_TIMEOUT_MS));\n        let mut out = [0; FRAME_BYTES];', '        let answer = Timeout::Forever;\n        let mut out = [0; FRAME_BYTES];', '//tests/net:isotp_qemu_arm64'),
+ ('uds: S3 never runs out', 'kernel/kcore/src/can/uds.rs', 'now.saturating_sub(self.last_request) > u64::from(self.timing.s3_ms)', 'false', '//tests/net:uds_canfd_qemu_versal'),
+ ('uds: response pending said once', 'kernel/kcore/src/can/uds.rs', '            if now >= self.pending_said + u64::from(self.timing.p2_star_ms / PENDING_REPEAT_FRACTION) {', '            if false {', '//kernel/kcore:kcore_test'),
+ ('uds: no first response pending', 'kernel/kcore/src/can/uds.rs', '                    Reply::Send(negative(out, service, Nrc::ResponsePending))\n                } else {', '                    Reply::None\n                } else {', '//tests/net:uds_qemu_riscv32'),
+ ('uds: wrong keys without end', 'kernel/kcore/src/can/uds.rs', '            if self.failed >= MAX_ATTEMPTS {', '            if false {', '//kernel/kcore:kcore_test'),
+ ('uds: a new session stays unlocked', 'kernel/kcore/src/can/uds.rs', '            self.unlocked = None;\n            self.seed = None;\n', '            self.seed = None;\n', '//tests/net:uds_qemu_x86_64'),
+ ("uds: a block counter not checked", 'kernel/kcore/src/can/uds.rs', '        if counter != download.next_counter {', '        if false {', '//kernel/kcore:kcore_test'),
+ ("uds: a download without the key", 'kernel/kcore/src/can/uds.rs', '        if self.unlocked.is_none() {\n            return Err(Nrc::SecurityAccessDenied);\n        }\n        let [format', '        let [format', '//kernel/kcore:kcore_test'),
+ ("uds: flash written past what's erased", 'kernel/src/uds.rs', '            if self.erased < self.size {\n                return Ok(Progress::Pending);\n            }\n', '', '//tests/net:uds_native_sim'),
+ ('j1939: the higher name wins an address', 'kernel/kcore/src/can/j1939.rs', '                if theirs < self.name {', '                if theirs > self.name {', '//tests/net:j1939_canfd_qemu_versal'),
+ ('j1939: a claim not defended', 'kernel/kcore/src/can/j1939.rs', '                    Some(claim_frame(self.name, ours))\n', '                    None\n', '//kernel/kcore:kcore_test'),
+ ('j1939: an address had at once', 'kernel/kcore/src/can/j1939.rs', '            ClaimState::Claiming(address) if now >= self.deadline => {', '            ClaimState::Claiming(address) => {', '//kernel/kcore:kcore_test'),
+ ('j1939: a transfer that stops is never given up', 'kernel/kcore/src/can/j1939.rs', '        if !self.is_busy() || now < self.deadline {\n            return Received::Nothing;', '        if true {\n            return Received::Nothing;', '//kernel/kcore:kcore_test'),
+ ('j1939: a sender waits for ever', 'kernel/kcore/src/can/j1939.rs', '                if now >= self.deadline {\n                    self.state = SenderState::Failed(AbortReason::TimedOut);', '                if false {\n                    self.state = SenderState::Failed(AbortReason::TimedOut);', '//tests/net:j1939_qemu_riscv64'),
+ ('j1939: no clear to send for the next block', 'kernel/kcore/src/can/j1939.rs', '        if self.destination != GLOBAL && sequence == self.until {\n            return Received::Send(self.cts(now));\n        }\n', '', '//tests/net:j1939_canfd_qemu_versal'),
+ ("j1939: groups not kept to", 'kernel/src/j1939.rs', 'self.accepted.iter().all(Option::is_none) || self.accepted.contains(&Some(pgn))', 'true', '//tests/net:j1939_qemu_arm64'),
+ ('lin: enhanced checksum without the identifier', 'kernel/kcore/src/lin.rs', '    sum(protected, data)', '    sum(0, data)', '//kernel/kcore:kcore_test'),
+ ('lin: second parity bit not inverted', 'kernel/kcore/src/lin.rs', 'let p1 = !(id >> 1 ^ id >> 3 ^ id >> 4 ^ id >> 5) & 1;', 'let p1 = (id >> 1 ^ id >> 3 ^ id >> 4 ^ id >> 5) & 1;', '//kernel/kcore:kcore_test'),
+ ('lin: carries not added back', 'kernel/kcore/src/lin.rs', '        if sum > 0xff { sum - 0xff } else { sum }', '        sum & 0xff', '//kernel/kcore:kcore_test'),
+ ('lin: a slot too short taken', 'kernel/kcore/src/lin.rs', '            if slot.delay_ms * 1000 < frame_time_max_us(slot.len, baud) {', '            if false {', '//kernel/kcore:kcore_test'),
+ ('lin: diagnostic frames enhanced', 'kernel/kcore/src/lin.rs', '        if id == MASTER_REQUEST || id == SLAVE_RESPONSE {\n            Self::Classic\n        } else {\n            self\n        }', '        self', '//kernel/kcore:kcore_test'),
 ]
 
 def host_test_limit(target):

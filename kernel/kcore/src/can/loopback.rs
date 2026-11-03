@@ -1,8 +1,9 @@
 //! A CAN controller with no bus at all, as Zephyr's `can_loopback`. In loopback mode what's sent comes back,
 //! and otherwise it goes nowhere and counts as sent. There's nobody else's word for any of this, so
-//! it's for what's above a controller.
+//! it's for what's above a controller. It does CAN FD too, as Zephyr's does, with any data phase's timing that's
+//! not nonsense.
 
-use super::{CanChip, CanError, ErrorCounts, Frame, Mode, State, Timing};
+use super::{CanChip, CanError, Capabilities, ErrorCounts, Frame, Mode, State, Timing};
 
 /// As Zephyr's: any timing that's not nonsense.
 const TIMING_MIN: Timing = Timing {
@@ -27,6 +28,8 @@ pub struct Loopback {
     mode: Mode,
     started: bool,
     timing: Option<Timing>,
+    data_timing: Option<Timing>,
+    fd: bool,
     queue: [Option<Frame>; QUEUE],
     /// The oldest, and how many there are.
     head: usize,
@@ -40,6 +43,8 @@ impl Loopback {
             mode: Mode::Normal,
             started: false,
             timing: None,
+            data_timing: None,
+            fd: false,
             queue: [None; QUEUE],
             head: 0,
             count: 0,
@@ -107,6 +112,9 @@ impl CanChip for Loopback {
         if !self.started {
             return Err(CanError::Stopped);
         }
+        if frame.is_fd() && !self.fd {
+            return Err(CanError::Unsupported);
+        }
         match self.mode {
             Mode::ListenOnly => Err(CanError::Unsupported),
             Mode::Normal => Ok(()),
@@ -151,6 +159,40 @@ impl CanChip for Loopback {
             State::Stopped
         };
         (state, ErrorCounts::default())
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            fd: true,
+            ..Capabilities::CLASSIC
+        }
+    }
+
+    fn data_timing_min(&self) -> Option<Timing> {
+        Some(TIMING_MIN)
+    }
+
+    fn data_timing_max(&self) -> Option<Timing> {
+        Some(TIMING_MAX)
+    }
+
+    fn set_data_timing(&mut self, timing: &Timing) -> Result<(), CanError> {
+        if self.started {
+            return Err(CanError::Started);
+        }
+        if !timing.is_within(&TIMING_MIN, &TIMING_MAX) {
+            return Err(CanError::InvalidTiming);
+        }
+        self.data_timing = Some(*timing);
+        Ok(())
+    }
+
+    fn set_fd(&mut self, on: bool) -> Result<(), CanError> {
+        if self.started {
+            return Err(CanError::Started);
+        }
+        self.fd = on;
+        Ok(())
     }
 }
 
@@ -215,6 +257,27 @@ mod tests {
     }
 
     #[test]
+    fn can_fd_frames_go_round_only_in_fd_mode_and_come_back_whole() {
+        let mut chip = Loopback::new();
+        chip.set_mode(Mode::Loopback).unwrap();
+        chip.start().unwrap();
+        let frame = Frame::fd(Id::Extended(0x1abc_def0), &[0x5a; 64])
+            .unwrap()
+            .with_brs()
+            .unwrap();
+        assert_eq!(chip.begin_send(&frame), Err(CanError::Unsupported));
+        assert_eq!(chip.set_fd(true), Err(CanError::Started));
+        chip.stop().unwrap();
+        chip.set_fd(true).unwrap();
+        chip.start().unwrap();
+        chip.begin_send(&frame).unwrap();
+        let back = chip.receive().unwrap().unwrap();
+        assert_eq!(back, frame);
+        assert!(back.brs() && back.is_fd());
+        assert!(chip.capabilities().fd);
+    }
+
+    #[test]
     fn nothing_can_change_while_it_runs() {
         let mut chip = Loopback::new();
         chip.start().unwrap();
@@ -227,7 +290,9 @@ mod tests {
         };
         assert_eq!(chip.set_timing(&timing), Err(CanError::Started));
         assert_eq!(chip.set_mode(Mode::Normal), Err(CanError::Started));
+        assert_eq!(chip.set_data_timing(&timing), Err(CanError::Started));
         chip.stop().unwrap();
+        assert_eq!(chip.set_data_timing(&timing), Ok(()));
         assert_eq!(chip.set_timing(&timing), Ok(()));
         let bad = Timing { sjw: 0, ..timing };
         assert_eq!(chip.set_timing(&bad), Err(CanError::InvalidTiming));

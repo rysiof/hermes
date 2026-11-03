@@ -22,6 +22,7 @@ import time
 import xml.etree.ElementTree as ET
 
 import audio_check
+import can_peer
 import log_decode
 import net_peer
 
@@ -775,7 +776,13 @@ def main():
         help="Have QEMU record what's played to a WAV file, at {audio_wav} in its arguments, and check it against"
         " this file's tones afterwards: see tools/qemu_runner/audio_check.py.",
     )
+    parser.add_argument(
+        "--can-peer",
+        help="Run in a namespace with a vcan interface, which QEMU's arguments join, and this script on it.",
+    )
     args = parser.parse_args()
+    if args.can_peer and not can_peer.inside():
+        return can_peer.reexec()
     args.transcript_patterns = None
     if args.transcript:
         with open(args.transcript, encoding="utf-8") as f:
@@ -834,6 +841,7 @@ def main():
         ]
     else:
         cmd = [args.image]
+    stranger = can_peer.Peer(args.can_peer, args.timeout) if args.can_peer else None
     session_steps = None
     if args.session:
         with open(args.session, encoding="utf-8") as f:
@@ -868,6 +876,8 @@ def main():
             print(f"net_peer: {note}")
     if raw_peer:
         problems += raw_peer.problems
+    if stranger:
+        problems += stranger.finish()
     log_problems = check_logs(args, output)
 
     if not problems and reset_log:

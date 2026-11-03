@@ -1,12 +1,15 @@
 //! CAN with no hardware in sight: frames, filters, the arithmetic of bit timing, and what every driver
 //! of a controller does the same way. The drivers in `hermes_drivers::can` only open registers.
 //!
-//! Classic CAN only: frames of up to 8 bytes, as nothing here does CAN FD.
+//! Classic frames of up to 8 bytes, and CAN FD's of up to 64, with a data phase at a rate of its own.
 
 pub mod isotp;
+pub mod j1939;
 pub mod loopback;
 pub mod sja1000;
+pub mod uds;
 pub mod xcan;
+pub mod xcanfd;
 
 /// Why a CAN request failed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -63,42 +66,145 @@ impl Id {
     }
 }
 
-/// One frame. Data past `len` is always zero, so that two frames that are the same compare the same.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// The most a CAN FD frame holds.
+pub const MAX_FD_DATA: usize = 64;
+
+/// How many bytes each data length code means in a CAN FD frame, by ISO 11898-1. A classic frame
+/// has 8 for each code past 8.
+const FD_LENGTHS: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64];
+
+/// The length a CAN FD frame with this data length code has. Only the low four bits are a code.
+pub const fn dlc_to_len(dlc: u8) -> usize {
+    FD_LENGTHS[(dlc & 0xf) as usize] as usize
+}
+
+/// The data length code for exactly this many bytes, if a frame can have that many: past 8, only
+/// the lengths in `FD_LENGTHS` can.
+pub const fn len_to_dlc(len: usize) -> Option<u8> {
+    let mut dlc = 0;
+    while dlc < FD_LENGTHS.len() {
+        if FD_LENGTHS[dlc] as usize == len {
+            return Some(dlc as u8);
+        }
+        dlc += 1;
+    }
+    None
+}
+
+/// The shortest length a CAN FD frame can have that holds this many bytes, which is what a protocol
+/// pads to.
+pub const fn fd_len_at_least(len: usize) -> Option<usize> {
+    let mut dlc = 0;
+    while dlc < FD_LENGTHS.len() {
+        if FD_LENGTHS[dlc] as usize >= len {
+            return Some(FD_LENGTHS[dlc] as usize);
+        }
+        dlc += 1;
+    }
+    None
+}
+
+/// One frame, classic or CAN FD. Data past `len` is always zero, so that two frames that are the same
+/// compare the same. When it was received isn't part of what a frame is, so `timestamp` doesn't count
+/// in comparing them.
+#[derive(Clone, Copy, Debug)]
 pub struct Frame {
     id: Id,
     remote: bool,
+    fd: bool,
+    brs: bool,
+    esi: bool,
     len: u8,
-    data: [u8; MAX_DATA],
+    timestamp: u16,
+    data: [u8; MAX_FD_DATA],
 }
 
+impl PartialEq for Frame {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.remote == other.remote
+            && self.fd == other.fd
+            && self.brs == other.brs
+            && self.esi == other.esi
+            && self.len == other.len
+            && self.data == other.data
+    }
+}
+
+impl Eq for Frame {}
+
 impl Frame {
-    /// A data frame.
+    const fn empty(id: Id) -> Self {
+        Self {
+            id,
+            remote: false,
+            fd: false,
+            brs: false,
+            esi: false,
+            len: 0,
+            timestamp: 0,
+            data: [0; MAX_FD_DATA],
+        }
+    }
+
+    /// A classic data frame.
     pub fn data(id: Id, data: &[u8]) -> Result<Self, CanError> {
         if !id.is_valid() || data.len() > MAX_DATA {
             return Err(CanError::InvalidFrame);
         }
-        let mut bytes = [0; MAX_DATA];
-        bytes[..data.len()].copy_from_slice(data);
-        Ok(Self {
-            id,
-            remote: false,
-            len: data.len() as u8,
-            data: bytes,
-        })
+        let mut frame = Self::empty(id);
+        frame.data[..data.len()].copy_from_slice(data);
+        frame.len = data.len() as u8;
+        Ok(frame)
     }
 
-    /// A request for someone else's data. It says how much, and carries none.
+    /// A request for someone else's data. It says how much, and carries none. CAN FD has no such thing.
     pub fn remote(id: Id, len: u8) -> Result<Self, CanError> {
         if !id.is_valid() || usize::from(len) > MAX_DATA {
             return Err(CanError::InvalidFrame);
         }
-        Ok(Self {
-            id,
-            remote: true,
-            len,
-            data: [0; MAX_DATA],
-        })
+        let mut frame = Self::empty(id);
+        frame.remote = true;
+        frame.len = len;
+        Ok(frame)
+    }
+
+    /// A CAN FD frame, at the nominal rate throughout. Its length has to be one a data length code
+    /// says: up to 8, then 12, 16, 20, 24, 32, 48 or 64. `fd_len_at_least` says what to pad to.
+    pub fn fd(id: Id, data: &[u8]) -> Result<Self, CanError> {
+        if !id.is_valid() || len_to_dlc(data.len()).is_none() {
+            return Err(CanError::InvalidFrame);
+        }
+        let mut frame = Self::empty(id);
+        frame.fd = true;
+        frame.data[..data.len()].copy_from_slice(data);
+        frame.len = data.len() as u8;
+        Ok(frame)
+    }
+
+    /// The same CAN FD frame with its data at the data phase's rate. A classic frame can't switch.
+    pub fn with_brs(mut self) -> Result<Self, CanError> {
+        if !self.fd {
+            return Err(CanError::InvalidFrame);
+        }
+        self.brs = true;
+        Ok(self)
+    }
+
+    /// The same CAN FD frame, as from a node that's error passive. A controller says this of what it
+    /// sends by itself, so it's for frames received.
+    pub fn with_esi(mut self) -> Result<Self, CanError> {
+        if !self.fd {
+            return Err(CanError::InvalidFrame);
+        }
+        self.esi = true;
+        Ok(self)
+    }
+
+    /// The same frame, received at this time by the controller's own count.
+    pub const fn with_timestamp(mut self, timestamp: u16) -> Self {
+        self.timestamp = timestamp;
+        self
     }
 
     pub const fn id(&self) -> Id {
@@ -109,9 +215,37 @@ impl Frame {
         self.remote
     }
 
+    pub const fn is_fd(&self) -> bool {
+        self.fd
+    }
+
+    /// Whether its data went at the data phase's rate.
+    pub const fn brs(&self) -> bool {
+        self.brs
+    }
+
+    /// Whether its sender was error passive.
+    pub const fn esi(&self) -> bool {
+        self.esi
+    }
+
+    /// When it was received, by a free-running count that wraps. What a count is depends on the
+    /// controller, as in Zephyr, and it's zero unless `CONFIG_CAN_RX_TIMESTAMP` is on.
+    pub const fn timestamp(&self) -> u16 {
+        self.timestamp
+    }
+
     /// How long it says it is, which for a remote frame is what it's asking for.
     pub const fn len(&self) -> usize {
         self.len as usize
+    }
+
+    /// Its data length code, as it goes on the bus.
+    pub const fn dlc(&self) -> u8 {
+        match len_to_dlc(self.len as usize) {
+            Some(dlc) => dlc,
+            None => 0,
+        }
     }
 
     pub const fn is_empty(&self) -> bool {
@@ -128,6 +262,7 @@ impl Frame {
     }
 
     /// How much of the bus's time it needs, in bits, without stuffing: what a test of sharing a bus needs.
+    /// A CAN FD frame's are counted as if at one rate.
     pub const fn nominal_bits(&self) -> u32 {
         let header = match self.id {
             Id::Standard(_) => 44,
@@ -135,6 +270,27 @@ impl Frame {
         };
         header + if self.remote { 0 } else { self.len as u32 * 8 }
     }
+}
+
+/// What a controller can do, as Zephyr's `can_get_capabilities` says by modes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Capabilities {
+    pub loopback: bool,
+    pub listen_only: bool,
+    /// CAN FD frames, and a data phase's timing.
+    pub fd: bool,
+    /// Frames come with the time they were received.
+    pub rx_timestamp: bool,
+}
+
+impl Capabilities {
+    /// What every controller here can do.
+    pub const CLASSIC: Self = Self {
+        loopback: true,
+        listen_only: true,
+        fd: false,
+        rx_timestamp: false,
+    };
 }
 
 /// What a controller keeps: frames whose identifier matches `id` in the bits of `mask`.
@@ -435,6 +591,26 @@ pub trait CanChip {
         false
     }
     fn state(&mut self) -> (State, ErrorCounts);
+
+    /// What it can do. Every chip has loopback and listening only, and classic frames.
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::CLASSIC
+    }
+    /// The limits of the data phase's timing, for a chip that does CAN FD.
+    fn data_timing_min(&self) -> Option<Timing> {
+        None
+    }
+    fn data_timing_max(&self) -> Option<Timing> {
+        None
+    }
+    /// Only with the chip stopped.
+    fn set_data_timing(&mut self, _timing: &Timing) -> Result<(), CanError> {
+        Err(CanError::Unsupported)
+    }
+    /// Whether CAN FD frames are sent and kept. Only with the chip stopped.
+    fn set_fd(&mut self, on: bool) -> Result<(), CanError> {
+        if on { Err(CanError::Unsupported) } else { Ok(()) }
+    }
 }
 
 /// One frame, start to finish, as drivers do it, each step of which a driver can do with the chip to itself and
@@ -491,6 +667,39 @@ pub trait CanController: Sync {
             &self.timing_max(),
         )?;
         self.set_timing(&timing)
+    }
+
+    /// What it can do, as Zephyr's `can_get_capabilities`.
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::CLASSIC
+    }
+
+    /// The limits of the data phase's timing, on a controller that does CAN FD.
+    fn data_timing_min(&self) -> Option<Timing> {
+        None
+    }
+    fn data_timing_max(&self) -> Option<Timing> {
+        None
+    }
+
+    /// The data phase's timing, as Zephyr's `can_set_timing_data`. Only with the controller stopped.
+    fn set_timing_data(&self, _timing: &Timing) -> Result<(), CanError> {
+        Err(CanError::Unsupported)
+    }
+
+    /// Sending and keeping CAN FD frames, or not, as Zephyr's `CAN_MODE_FD`. Without it, a CAN FD frame is
+    /// refused by `send`, and one received goes to nobody. Only with the controller stopped.
+    fn set_fd_mode(&self, on: bool) -> Result<(), CanError> {
+        if on { Err(CanError::Unsupported) } else { Ok(()) }
+    }
+
+    /// Works out the data phase's timing for a bit rate, and sets it.
+    fn set_bitrate_data(&self, bitrate: u32) -> Result<(), CanError> {
+        let (Some(min), Some(max)) = (self.data_timing_min(), self.data_timing_max()) else {
+            return Err(CanError::Unsupported);
+        };
+        let timing = calc_timing(self.core_clock(), bitrate, 0, DEFAULT_SAMPLE_POINT_MARGIN, &min, &max)?;
+        self.set_timing_data(&timing)
     }
 }
 
@@ -668,5 +877,110 @@ mod tests {
         assert_eq!(timing.quanta(), 16);
         assert_eq!(timing.sample_point(), 875);
         assert_eq!(timing.bitrate(16_000_000), 500_000);
+    }
+
+    #[test]
+    fn data_length_codes_as_iso_11898_1_has_them() {
+        // Table 5 of the standard, for a CAN FD frame.
+        let table = [
+            (0, 0),
+            (1, 1),
+            (7, 7),
+            (8, 8),
+            (9, 12),
+            (10, 16),
+            (11, 20),
+            (12, 24),
+            (13, 32),
+            (14, 48),
+            (15, 64),
+        ];
+        for (dlc, len) in table {
+            assert_eq!(dlc_to_len(dlc), len, "code {dlc}");
+            assert_eq!(len_to_dlc(len), Some(dlc), "length {len}");
+        }
+        for len in [9, 10, 11, 13, 17, 25, 33, 49, 63, 65] {
+            assert_eq!(len_to_dlc(len), None, "length {len}");
+        }
+        assert_eq!(dlc_to_len(0x1f), 64);
+        assert_eq!(fd_len_at_least(0), Some(0));
+        assert_eq!(fd_len_at_least(8), Some(8));
+        assert_eq!(fd_len_at_least(9), Some(12));
+        assert_eq!(fd_len_at_least(13), Some(16));
+        assert_eq!(fd_len_at_least(33), Some(48));
+        assert_eq!(fd_len_at_least(49), Some(64));
+        assert_eq!(fd_len_at_least(65), None);
+        // Every length to 64 pads to the least that holds it.
+        for len in 0..=64usize {
+            let padded = fd_len_at_least(len).unwrap();
+            assert!(padded >= len && len_to_dlc(padded).is_some());
+            assert!((len..padded).all(|shorter| len_to_dlc(shorter).is_none()));
+        }
+    }
+
+    #[test]
+    fn a_can_fd_frame_has_only_the_lengths_a_code_says() {
+        let frame = Frame::fd(Id::Standard(1), &[5; 64]).unwrap();
+        assert_eq!((frame.len(), frame.dlc(), frame.is_fd()), (64, 15, true));
+        assert_eq!(frame.bytes(), &[5; 64]);
+        assert_eq!(Frame::fd(Id::Standard(1), &[0; 13]), Err(CanError::InvalidFrame));
+        assert_eq!(Frame::fd(Id::Standard(1), &[0; 65]), Err(CanError::InvalidFrame));
+        assert_eq!(Frame::fd(Id::Standard(0x800), &[]), Err(CanError::InvalidFrame));
+        assert_eq!(Frame::fd(Id::Extended(1), &[0; 12]).unwrap().dlc(), 9);
+        // Bit rate switching and the error state are CAN FD's alone.
+        assert_eq!(
+            Frame::data(Id::Standard(1), &[]).unwrap().with_brs(),
+            Err(CanError::InvalidFrame)
+        );
+        assert_eq!(
+            Frame::data(Id::Standard(1), &[]).unwrap().with_esi(),
+            Err(CanError::InvalidFrame)
+        );
+        let switched = frame.with_brs().unwrap();
+        assert!(switched.brs() && !switched.esi());
+        assert_ne!(switched, frame);
+        assert_ne!(frame.with_esi().unwrap(), frame);
+        // The same bytes as a classic frame are a different frame.
+        assert_ne!(
+            Frame::fd(Id::Standard(1), &[1]).unwrap(),
+            Frame::data(Id::Standard(1), &[1]).unwrap()
+        );
+    }
+
+    #[test]
+    fn when_a_frame_came_is_not_what_it_is() {
+        let frame = Frame::data(Id::Standard(1), &[1, 2]).unwrap();
+        let stamped = frame.with_timestamp(1234);
+        assert_eq!(stamped.timestamp(), 1234);
+        assert_eq!(frame.timestamp(), 0);
+        assert_eq!(stamped, frame);
+    }
+
+    #[test]
+    fn a_data_phase_comes_to_its_rate_too() {
+        // The limits of Xilinx's CANFD data phase, on QEMU's 24 MHz clock.
+        let min = Timing {
+            sjw: 1,
+            prop: 0,
+            phase1: 1,
+            phase2: 1,
+            prescaler: 1,
+        };
+        let max = Timing {
+            sjw: 16,
+            prop: 0,
+            phase1: 32,
+            phase2: 16,
+            prescaler: 256,
+        };
+        for bitrate in [500_000, 1_000_000, 2_000_000] {
+            let timing = calc_timing(24_000_000, bitrate, 0, 50, &min, &max).unwrap();
+            assert_eq!(timing.bitrate(24_000_000), bitrate);
+            assert!(timing.is_within(&min, &max));
+        }
+        assert_eq!(
+            calc_timing(24_000_000, 5_000_000, 0, 50, &min, &max),
+            Err(CanError::InvalidTiming)
+        );
     }
 }
