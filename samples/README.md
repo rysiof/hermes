@@ -11,31 +11,32 @@ bazel test //samples/...                                 # all of them, on all t
 bazel test //samples/smp:smp_test                        # one, on all its boards
 ```
 
-A board is left out only for what it lacks, and each `BUILD.bazel` says why. There are 41 boards: Cortex-M0 to M55, R52,
-A7 to A76 in 32 and 64 bits, RISC-V from RV32E to RV64 with page tables, x86 and x86_64, Xtensa, SPARC, MIPS, four with
+A board is left out only for what it lacks, and each `BUILD.bazel` says why. There are 42 boards: Cortex-M0 to M55, R52,
+A7 to A76 in 32 and 64 bits, Versal's A72s, RISC-V from RV32E to RV64 with page tables, x86 and x86_64, Xtensa, SPARC, MIPS, four with
 several CPUs, and the host simulator, which runs each sample again under 10 seeds that move its interrupts around.
 
 | Sample | What it shows | Boards |
 |---|---|---|
-| `hello_world` | What an image can tell of where it runs: port, core, word size, byte order, CPUs, tick rate, boot reason, device ID | 41 |
-| `philosophers` | Threads and mutexes, with a fork order that can't deadlock | 41 |
-| `synchronization` | A pipeline through a timer, message queue, pipe, FIFO, LIFO, mailbox, condition variable, event, barrier, rwlock and semaphores | 41 |
-| `sensor` | An interrupt deferring to a work item, which hands a reading to a thread | 41 |
+| `hello_world` | What an image can tell of where it runs: port, core, word size, byte order, CPUs, tick rate, boot reason, device ID | 42 |
+| `philosophers` | Threads and mutexes, with a fork order that can't deadlock | 42 |
+| `synchronization` | A pipeline through a timer, message queue, pipe, FIFO, LIFO, mailbox, condition variable, event, barrier, rwlock and semaphores | 42 |
+| `sensor` | An interrupt deferring to a work item, which hands a reading to a thread | 42 |
 | `smp` | Counting primes on four CPUs, pinned and then unpinned, behind a spinlock | 4 with several CPUs |
-| `fpu` | Floating point in threads that take turns, bit for bit as on one, in hardware or software | 39, not the two with 16 KiB of RAM |
-| `p4wq` | The priority work queue, by priority, then deadline, then age, each item at its own priority | 41 |
-| `zbus` | Publish and subscribe: a validator, a listener, a subscriber and a message subscriber | 41 |
-| `filesystem` | FAT on a RAM disk: files, appends, seeks, directories, renames, and a remount | 39 |
-| `settings` | A JSON configuration with a CRC, kept in NVS on flash across boots, with a base64 backup | 41 |
-| `shell` | Commands of the sample's own, help, completion, history and line editing, driven from a session file | 38, not those whose console has no interrupt, or Cortex-M0 |
-| `logging` | Levels per module and at run time, from an interrupt, immediate and deferred, and dictionary mode | 40 for each of three builds, not Cortex-M0 |
-| `echo_server` | TCP and UDP echo over IPv4 and IPv6 loopback, and over QEMU's network with DHCP on four | 39, and 4 |
-| `http_server` | A page, JSON status and a POST, served and fetched in one image | 39 |
-| `modbus` | A thermostat as a Modbus TCP device, polled and set, with the exceptions it answers | 39 |
-| `can_isotp` | CAN filters on the loopback controller, and ISO-TP's multi-frame transfers with flow control | 41 |
-| `modules` | A service, an app using it, an app that crashes alone, and a driver, all embedded and started at boot | 30 with user mode |
-| `telemetry` | Statistics logged by the kernel, and read by a loaded app through the telemetry service | 30 |
-| `app_store` | Apps and services installed as files and run from them, by a JSON manifest: a crashed app restarted, and a service replaced by its next version while an app is using it, with nothing lost | 30 from RAM, and 4 from an SD card the host fills |
+| `fpu` | Floating point in threads that take turns, bit for bit as on one, in hardware or software | 40, not the two with 16 KiB of RAM |
+| `p4wq` | The priority work queue, by priority, then deadline, then age, each item at its own priority | 42 |
+| `zbus` | Publish and subscribe: a validator, a listener, a subscriber and a message subscriber | 42 |
+| `filesystem` | FAT on a RAM disk: files, appends, seeks, directories, renames, and a remount | 40 |
+| `settings` | A JSON configuration with a CRC, kept in NVS on flash across boots, with a base64 backup | 42 |
+| `shell` | Commands of the sample's own, help, completion, history and line editing, driven from a session file | 39, not those whose console has no interrupt, or Cortex-M0 |
+| `logging` | Levels per module and at run time, from an interrupt, immediate and deferred, and dictionary mode | 41 for each of three builds, not Cortex-M0 |
+| `echo_server` | TCP and UDP echo over IPv4 and IPv6 loopback, and over QEMU's network with DHCP on four | 40, and 4 |
+| `http_server` | A page, JSON status and a POST, served and fetched in one image | 40 |
+| `modbus` | A thermostat as a Modbus TCP device, polled and set, with the exceptions it answers | 40 |
+| `can_isotp` | CAN filters on the loopback controller, and ISO-TP's multi-frame transfers with flow control | 42 |
+| `can_ecu` | An engine ECU and a service tool: J1939's address claiming, engine speed broadcast and faults by BAM, then UDS over ISO-TP, with security access, a routine that answers "response pending", and firmware downloaded into flash | 40 by the loopback controller, not the two with 16 KiB of RAM; and on two controllers on Versal, with CAN FD, ZynqMP, `q35` and `virt` |
+| `modules` | A service, an app using it, an app that crashes alone, and a driver, all embedded and started at boot | 31 with user mode |
+| `telemetry` | Statistics logged by the kernel, and read by a loaded app through the telemetry service | 31 |
+| `app_store` | Apps and services installed as files and run from them, by a JSON manifest: a crashed app restarted, and a service replaced by its next version while an app is using it, with nothing lost | 31 from RAM, and 4 from an SD card the host fills |
 
 ## The app store
 

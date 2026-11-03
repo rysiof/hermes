@@ -1,0 +1,29 @@
+/* The board's two controllers, which QEMU's arguments put on one bus, and flash in RAM for the ECU's
+   firmware: four erase blocks of 1 KiB. */
+&can0 {
+    status = "okay";
+};
+
+&can1 {
+    status = "okay";
+};
+
+/ {
+    sim_flash: sim-flash {
+        compatible = "hermes,sim-flash";
+        reg = <0x0 0x1000>;
+        erase-block-size = <0x400>;
+        write-block-size = <8>;
+
+        partitions {
+            compatible = "fixed-partitions";
+            #address-cells = <1>;
+            #size-cells = <1>;
+
+            firmware_partition: partition@0 {
+                label = "firmware";
+                reg = <0x0 0x1000>;
+            };
+        };
+    };
+};

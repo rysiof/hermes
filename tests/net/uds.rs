@@ -338,8 +338,8 @@ hermes::ktest! {
             assert_eq!(u32::from_be_bytes(crc), hermes::crc::crc32_ieee(&IMAGE));
             assert!(PENDING_SEEN.load(SeqCst) >= 1, "the ECU said it was still working");
             assert_eq!(image_byte(2999), IMAGE[2999]);
-            // A second image over the first.
-            let mut second = [0u8; 700];
+            // A second image over the whole of the first, which has to be erased again, block by block.
+            let mut second = [0u8; 3000];
             for (at, byte) in second.iter_mut().enumerate() {
                 *byte = !IMAGE[at];
             }

@@ -114,22 +114,23 @@ const PER_CTS: u8 = 8;
 /// How many groups a node can be asked to keep to.
 const MAX_ACCEPTED: usize = 8;
 
-/// A J1939 node on a controller.
-pub struct Node {
+/// A J1939 node on a controller, taking and sending messages of up to `N` bytes. It keeps three buffers of
+/// that, so the default of 1785 makes it about 5.5 KiB, on the stack of whatever thread has it.
+pub struct Node<const N: usize = MAX_TP_MESSAGE> {
     inbox: &'static Inbox,
     can: CanRef,
     filter: FilterId,
     claimer: AddressClaimer,
-    receivers: [TpReceiver<MAX_TP_MESSAGE>; RECEIVERS],
+    receivers: [TpReceiver<N>; RECEIVERS],
     sender: Option<TpSender>,
-    outgoing: [u8; MAX_TP_MESSAGE],
+    outgoing: [u8; N],
     outgoing_length: usize,
     /// How the last message sent by the transport protocol ended, once it has.
     sent: Option<Result<(), AbortReason>>,
     accepted: [Option<Pgn>; MAX_ACCEPTED],
 }
 
-impl Node {
+impl<const N: usize> Node<N> {
     /// A node on a controller that's going or about to be, with its NAME and the address it would like.
     pub fn open(inbox: &'static Inbox, can: CanRef, name: Name, preferred: u8) -> Result<Self, Error> {
         while inbox.frames.get(Timeout::NoWait).is_ok() {}
@@ -141,7 +142,7 @@ impl Node {
             claimer: AddressClaimer::new(name, preferred),
             receivers: [TpReceiver::new(NULL_ADDRESS, PER_CTS); RECEIVERS],
             sender: None,
-            outgoing: [0; MAX_TP_MESSAGE],
+            outgoing: [0; N],
             outgoing_length: 0,
             sent: None,
             accepted: [None; MAX_ACCEPTED],
@@ -186,6 +187,14 @@ impl Node {
         Ok(())
     }
 
+    /// How many packets of a transfer to this node it asks for at once, 8 unless told: fewer on a controller
+    /// whose FIFO holds few frames, as the sender sends them all at once.
+    pub fn set_packets_per_cts(&mut self, packets: u8) {
+        self.receivers
+            .iter_mut()
+            .for_each(|receiver| receiver.set_per_cts(packets));
+    }
+
     fn is_accepted(&self, pgn: Pgn) -> bool {
         self.accepted.iter().all(Option::is_none) || self.accepted.contains(&Some(pgn))
     }
@@ -212,6 +221,9 @@ impl Node {
         }
         if self.sender.is_some() {
             return Err(Error::Busy);
+        }
+        if data.len() > N {
+            return Err(Error::TooLong);
         }
         let sender = TpSender::new(pgn, data.len(), source, destination).map_err(|_| Error::TooLong)?;
         self.outgoing[..data.len()].copy_from_slice(data);
@@ -417,7 +429,7 @@ impl Node {
     }
 }
 
-impl Drop for Node {
+impl<const N: usize> Drop for Node<N> {
     fn drop(&mut self) {
         let _ = self.can.remove_rx_filter(self.filter);
     }

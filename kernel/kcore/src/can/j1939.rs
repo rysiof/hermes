@@ -698,6 +698,12 @@ impl<const N: usize> TpReceiver<N> {
         self.own = own;
     }
 
+    /// How many packets it asks for at once, from the next transfer on: fewer for a controller whose FIFO
+    /// holds few, as a sender sends all it's asked for at once.
+    pub fn set_per_cts(&mut self, per_cts: u8) {
+        self.per_cts = per_cts.max(1);
+    }
+
     pub fn is_busy(&self) -> bool {
         self.state != ReceiverState::Idle
     }

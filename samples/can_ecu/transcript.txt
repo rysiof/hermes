@@ -1,0 +1,23 @@
+Hermes ECU sample: J1939 and UDS
+bus: (one loopback controller|two controllers), (classic CAN|CAN FD)
+# J1939: the tool claims its address, and hears the engine's speed broadcast three times, then its faults by BAM.
+j1939: the tool has address 0xf9
+j1939: EEC1 from 0x00: engine speed 800 rpm
+j1939: EEC1 from 0x00: engine speed 850 rpm
+j1939: EEC1 from 0x00: engine speed 900 rpm
+j1939: DM1 from 0x00, 10 bytes: SPN 100 FMI 1 x1 SPN 110 FMI 0 x2
+# UDS over ISO-TP.
+uds: VIN WVWZZZ1JZXW000001
+uds: software 1.0.0
+uds: writing it in the default session: Err\(Negative\(SecurityAccessDenied\)\)
+uds: extended session
+uds: a wrong key: Err\(Negative\(InvalidKey\)\)
+uds: unlocked
+uds: programming session, unlocked
+# 2048 bytes in blocks of 256, after a response pending while the flash is erased.
+uds: downloaded 2048 bytes in 8 blocks
+uds: the ECU's CRC is [0-9a-f]{8}, as sent
+uds: software now 2.0.0
+uds: reset
+uds: and the session's the default again: Err\(Negative\(ServiceNotSupportedInActiveSession\)\)
+done

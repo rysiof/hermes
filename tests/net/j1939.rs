@@ -102,7 +102,7 @@ fn on_b(message: &Message) {
 }
 
 fn node_b() {
-    let mut node = Node::open(&INBOX_B, controllers().1, name_b(), PREFERRED).unwrap();
+    let mut node: Node = Node::open(&INBOX_B, controllers().1, name_b(), PREFERRED).unwrap();
     node.accept(EEC1).unwrap();
     node.accept(DM1).unwrap();
     node.accept(PROPRIETARY_A).unwrap();
@@ -128,7 +128,7 @@ fn both_claimed() -> Node {
     reset_counts();
     STOP.store(false, SeqCst);
     B_ADDRESS.store(0, SeqCst);
-    let mut node = Node::open(&INBOX_A, controllers().0, name_a(), PREFERRED).unwrap();
+    let mut node: Node = Node::open(&INBOX_A, controllers().0, name_a(), PREFERRED).unwrap();
     NODE_B.start();
     B_READY.take(Timeout::from_millis(10_000)).unwrap();
     node.start().unwrap();
@@ -214,7 +214,7 @@ hermes::ktest! {
 
     fn nothing_is_sent_without_an_address() {
         start_controllers();
-        let mut node = Node::open(&INBOX_A, controllers().0, name_a(), PREFERRED).unwrap();
+        let mut node: Node = Node::open(&INBOX_A, controllers().0, name_a(), PREFERRED).unwrap();
         assert_eq!(node.send(6, EEC1, GLOBAL, &[0; 8]), Err(Error::NoAddress));
         node.start().unwrap();
         assert_eq!(node.send(6, EEC1, GLOBAL, &[0; 8]), Err(Error::NoAddress));
