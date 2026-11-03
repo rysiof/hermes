@@ -812,3 +812,28 @@ config DYNAMIC_THREAD
 	  hermes::thread::dynamic.
 
 endmenu
+
+menu "Cryptography"
+
+config CSPRNG
+	bool "Random numbers for keys: hermes::crypto::rng"
+	depends on MULTITHREADING
+	help
+	  An HMAC-DRBG with SHA-256, seeded and reseeded from the board's entropy0. With no entropy device,
+	  or only the simulator's, it refuses to give any. SHA-2, HMAC, HKDF, the AEADs and the curves in
+	  hermes::crypto need no symbol: they're plain code, free if not called.
+
+config CSPRNG_RESEED_INTERVAL
+	int "Requests between reseeds"
+	range 1 1000000
+	default 4096
+	depends on CSPRNG
+
+config TEST_RANDOM_GENERATOR
+	bool "Let hermes::crypto::rng take entropy that isn't, such as the simulator's, for tests"
+	depends on CSPRNG
+	help
+	  The simulator's entropy is the same on every run. With this, the CSPRNG takes it anyway, and its
+	  numbers are as predictable as that. Never for a real device.
+
+endmenu

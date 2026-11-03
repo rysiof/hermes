@@ -22,7 +22,6 @@ pub mod clocks;
 pub mod console;
 #[cfg(CONFIG_CPU_LOAD)]
 pub mod cpu_load;
-#[cfg(CONFIG_CRYPTO)]
 pub mod crypto;
 #[cfg(CONFIG_DAC)]
 pub mod dac;

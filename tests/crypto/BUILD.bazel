@@ -1,0 +1,66 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS", "SMALL_RAM_BOARDS", "VIRTIO_MMIO_ARGS")
+
+# Every primitive against its published answers, on every board there is. See docs/DESIGN.md §7.31.
+hermes_test(
+    name = "kat",
+    srcs = ["kat.rs"],
+    boards = [b for b in ALL_BOARDS + PORT_BOARDS if b not in SMALL_RAM_BOARDS],
+    conf = "kat.conf",
+    timeout_secs = 300,
+    size = "medium",
+    deps = ["//kernel/crypto"],
+)
+
+# With 16 KiB of RAM, there's room for a stack of less.
+hermes_test(
+    name = "kat_small",
+    srcs = ["kat.rs"],
+    boards = SMALL_RAM_BOARDS,
+    conf = "kat_small.conf",
+    timeout_secs = 300,
+    size = "medium",
+    deps = ["//kernel/crypto"],
+)
+
+# The CSPRNG, seeded from virtio-rng, which QEMU gives the host's /dev/urandom, on both transports.
+_RNG_PCI_BOARDS = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_x86_64"]
+
+hermes_test(
+    name = "rng_pci",
+    srcs = ["rng.rs"],
+    boards = _RNG_PCI_BOARDS,
+    conf = "rng.conf",
+    overlay = "rng.overlay",
+    qemu_args = ["-nic", "none", "-device", "virtio-rng-pci"],
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "rng_mmio",
+    srcs = ["rng.rs"],
+    boards = ["qemu_arm64", "qemu_riscv64"],
+    conf = "rng.conf",
+    overlay = "rng.overlay",
+    qemu_args = VIRTIO_MMIO_ARGS + ["-device", "virtio-rng-device"],
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
+# The simulator's entropy, taken only because the test says it may be.
+hermes_test(
+    name = "rng_sim",
+    srcs = ["rng.rs"],
+    boards = ["native_sim"],
+    conf = "rng_sim.conf",
+    timeout_secs = 120,
+)
+
+# No entropy device on the M3, and the simulator's refused without being told otherwise.
+hermes_test(
+    name = "rng_refused",
+    srcs = ["rng_refused.rs"],
+    boards = ["native_sim", "qemu_cortex_m3", "qemu_leon3"],
+    conf = "rng.conf",
+)
