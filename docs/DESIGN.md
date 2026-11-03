@@ -1288,7 +1288,7 @@ stands for a GPIO, which `GpioChipSelect` is for. Nothing else is imitated: the 
 | PL022 on a shared line | By the image, on TX FIFO half-empty. Two PL022s per line, behind QEMU's OR gate | QEMU's model, on lines 11 and 24 |
 | Simulated pins | Callbacks run in the caller, not in an interrupt | A simulation |
 
-No transaction here waits for an interrupt, unless `CONFIG_SPI_PL022_INTERRUPT` has the PL022's move it (§7.31). They're polled
+No transaction here waits for an interrupt, unless `CONFIG_SPI_PL022_INTERRUPT` has the PL022's move it (§7.32). They're polled
 otherwise, including the PL022's, whose interrupt then only offers to tell someone once there's room. Pin callbacks run in the handler, and a level interrupt keeps coming until the callback deals with it, or the
 storm guard masks the line. `configure` turns a pin's interrupt off, as what it was asked for may no longer mean the same.
 
@@ -2281,7 +2281,7 @@ a time, barriers, then `DMASEV`. It's tested by being run, on the host, by a sma
 A program that's too long is an error: 1024 bytes each, by `CONFIG_DMA_PL330_PROGRAM_SIZE`.
 
 **Peripherals.** Nothing on QEMU connects a peripheral's request line to a DMA controller, on any board here. So the asynchronous UART and
-the PL022's interrupt path (§7.31) don't use DMA, as that would be faking pacing. Exactly what was tried, by reading the models and running what could be:
+the PL022's interrupt path (§7.32) don't use DMA, as that would be faking pacing. Exactly what was tried, by reading the models and running what could be:
 
 | What | Finding |
 |---|---|
@@ -2461,7 +2461,7 @@ the 30 or so other tests in `PORT_BOARDS` lists, which are threads, scheduling, 
 queues, device power and the meta-tests of failure. Not `user`, `memprot` or `loader`, as none has user mode.
 Not `qemu_xtensa`'s console input, which has no interrupt, and it's in `NO_CONSOLE_IRQ_BOARDS`; the others
 pass `//tests/services:serial`. `qemu_riscv32_xip` has no `serial` or DMA test, as neither fits in its RAM.
-`qemu_versal` came later, for its CANFD controllers (§7.31), and is in the registry's arm64 boards, so it runs all 76
+`qemu_versal` came later, for its CANFD controllers (§7.35), and is in the registry's arm64 boards, so it runs all 76
 tests that name those; it's not in `RESET_PORT_BOARDS`, as with no firmware nothing answers a reset, as on `qemu_zcu102`.
 
 **`core` from source.** The compiler has every backend here, `rust-src` has `core`, and nothing but the
@@ -2633,7 +2633,7 @@ behind each, and sizes and places every region. `drivers::pcie` opens ECAM. `sto
 then place theirs over it. Its test talks to `edu` behind a root port and behind a root port and a PCI bridge, whose registers can't
 be faked by anything in between. It doesn't do hot plug, prefetchable bridge windows, or 64-bit bridge memory.
 
-**CAN.** Classic frames here, and CAN FD's in §7.31. A `Controller` over a `CanChip` adds filters, which are all in software, as no controller's hardware
+**CAN.** Classic frames here, and CAN FD's in §7.35. A `Controller` over a `CanChip` adds filters, which are all in software, as no controller's hardware
 ones can say what's asked. Each thing done to a chip is one short step behind an `IrqCell`, with waiting for a frame to go between
 steps, so that an interrupt can always get at it: a chip behind a `BusLock` had no way to take a frame out when a sender held it. On a
 level-triggered line, that would have been a storm the sender never got back from. Sending is a blocking `send`, counted in looks at the chip
@@ -2681,7 +2681,7 @@ lies, and only their encoding is host-tested, so they don't have the checks agai
 the surface itself, so that `RESOURCE_FLUSH` is sent and nothing shows it's needed. The firmware's mailbox reaches memory by any alias of an address, so `0xc000_0000` is from the
 manual and unchecked. QEMU's crypto device goes by a session's direction and ignores a request's opcode, which only `kcore` checks, as it does the GEM's management enable, which QEMU doesn't require.
 
-**Limits.** Gauges and chargers are I2C only, and polled, as the sensors here were until §7.31. `gpio-keys` doesn't debounce, as there's no clock this far down. LEDs and regulators have one
+**Limits.** Gauges and chargers are I2C only, and polled, as the sensors here were until §7.33. `gpio-keys` doesn't debounce, as there's no clock this far down. LEDs and regulators have one
 pin a device, and no delay after turning on. FPGAIO only remembers, so nothing's known about a light or a rail. A `can::send` to a bus nobody's on spins for a
 million looks at it.
 
@@ -2861,7 +2861,7 @@ preempting a busy thread, which prints its wake-up lateness and period jitter on
 **What isn't done.** Ticks still default to a millisecond. QEMU's nRF51 TIMER throws away what's left of a count each time
 it's touched, so that clock runs slow by about half a count a reading on QEMU only. No port nests interrupts but Cortex-M.
 The latency gates of §11.3 run as tests, but nothing keeps results per commit.
-### 7.31 Interrupt-driven and asynchronous I/O, and RTIO
+### 7.32 Interrupt-driven and asynchronous I/O, and RTIO
 
 Until this, every serial byte out and every bus transfer was polled: a thread doing I/O spun, and nothing below it ran. What's
 here is Zephyr's `uart_irq_*` and asynchronous UART API, a PL022 whose transactions are moved by its interrupt, and RTIO, with
@@ -2997,7 +2997,7 @@ iodev's `cancel` is where to stop the hardware. Nothing here depends on the sens
 - One worker thread for every blocking iodev, so a slow bus holds back the others. A full worker queue fails a unit with `NoMemory`.
 - RTIO from user mode, and `RTIO_OP_AWAIT`, I3C and `RTIO_OP_I2C_RECOVER`/`CONFIGURE`, aren't here.
 - Under the full suite at once, the SiFive UART has once lost the end of a run's last line after a pass, as §7.30 says it can.
-### 7.31 Sensors that interrupt, batch, and fuse
+### 7.33 Sensors that interrupt, batch, and fuse
 
 What low-power devices, drones and headsets want of a sensor past `fetch` and `get`: to sleep until the part has something,
 to take a FIFO's worth in one go with the time of each sample, to have the IMU on SPI, and an attitude out of it. All of it is
@@ -3068,7 +3068,7 @@ virtual sensors, isn't here.
 **The sample.** `samples/attitude` is the whole path on 39 boards: the LSM6DSO batching at 104 Hz, its watermark interrupt waking the
 sensor thread through the work queue, a batch read and decoded, and the filter stepped once a sample. A thread playing the world turns the
 model and feeds it what a real one would measure.
-### 7.31 Audio and signal processing
+### 7.34 Audio and signal processing
 
 Zephyr's I2S class, its audio codec properties, and the signal processing that `subsys/dsp` hands to CMSIS-DSP, written
 here from the virtio specification's §5.14, Zephyr's documented behaviour and the textbook formulas.
@@ -3155,7 +3155,7 @@ is run on arm64.
 
 **Limits.** One stream each way, 8 slots of at most 4096 bytes, 16 or 32-bit signed samples. No DMIC class, as QEMU has nothing that captures,
 and no I2S controller of any SoC, as QEMU models none that does anything. Nothing has been heard on hardware.
-### 7.31 Automotive: CAN FD, ISO-TP's 2016 edition, UDS, J1939 and LIN
+### 7.35 Automotive: CAN FD, ISO-TP's 2016 edition, UDS, J1939 and LIN
 
 CAN FD in the class of §7.28, a board with real CAN FD controllers, and the protocols a vehicle's ECUs speak
 over them. Everything that decides anything is in `kcore`, with time passed in as milliseconds, and tested on the
@@ -3282,7 +3282,7 @@ on every controller.
 **Limits.** `can_peer` needs `unshare`, and a kernel that makes a vcan interface in a user namespace without root, as
 this host's does; one that won't fails those two tests, saying so. The UDS client's buffers are about 2.5 KiB, so the sample isn't on the two boards with 16 KiB
 of RAM. A J1939 node's thread needs its stack to have room for it.
-### 7.31 Flight: what a drone's flight controller needs
+### 7.36 Flight: what a drone's flight controller needs
 
 The drivers and protocols between a flight controller and what's around it: its receiver, its ESCs, its GNSS, its
 ground station and the rest of its CAN bus, and what it does when one of them goes. The attitude estimate and the IMU
@@ -3624,8 +3624,8 @@ has no remote. Nothing has run on physical hardware.
 | Logging and telemetry (§7.13) | Done |
 | GPIO and buses (§7.14) | Done |
 | Clocks and watchdogs (§7.15) | Done |
-| Virtio (§7.16) | Done, by polling, but sound by interrupt (§7.31); no `virtio-console` |
-| Audio and DSP (§7.31) | Done; capture only of silence on QEMU, and no DMIC |
+| Virtio (§7.16) | Done, by polling, but sound by interrupt (§7.34); no `virtio-console` |
+| Audio and DSP (§7.34) | Done; capture only of silence on QEMU, and no DMIC |
 | Shell, settings and NVS (§7.17) | Done |
 | Services and libraries (§7.18) | Done |
 | Libraries and thread controls (§7.29) | Done; compiler TLS and stack protectors need nightly Rust |
@@ -3634,7 +3634,7 @@ has no remote. Nothing has run on physical hardware.
 | Caches (§7.22) | Done; QEMU has no cache contents, so correctness is shown on the `native_sim` model |
 | Paging (§7.23) | Done on every MMU board; kernel-only API |
 | DMA (§7.24) | Done; no peripheral pacing |
-| Interrupt-driven I/O and RTIO (§7.31) | Done; no DMA under it, and no I2C controller here interrupts |
+| Interrupt-driven I/O and RTIO (§7.32) | Done; no DMA under it, and no I2C controller here interrupts |
 
 ### Where the code differs from this document
 
@@ -3762,7 +3762,7 @@ Each of these passed every test on its own branch, and only showed up in the ful
 
 - **Most of these poll.** All virtio devices and I2C transfers do, and SPI's unless the PL022's interrupt is asked
   for, so a waiting thread spins, and threads below it don't run. Serial input is by interrupt on every board, and
-  with `UART_ASYNC_API` output too, on the six UARTs of §7.31. QEMU's controllers finish a transfer inside the write
+  with `UART_ASYNC_API` output too, on the six UARTs of §7.32. QEMU's controllers finish a transfer inside the write
   that starts it, so even by interrupt, nothing else gets to run during one.
 - **The RISC-V boards and `native_sim` have no real GPIO, I2C or SPI** to test against, only simulations written
   by the same hand as the code. `qemu_arm64` has no I2C or SPI, and `qemu_x86_64` no GPIO or SPI.
@@ -3786,7 +3786,7 @@ Each of these passed every test on its own branch, and only showed up in the ful
   non-coherent layout is backed by a host layout test alone.
 - **Peripheral pacing isn't implemented.** No QEMU model here connects a request line. PL081 paced channels
   wait, and a test holds to that; PL330 to a UART FIFO round-trips unpaced, limited to the model's 16 bytes. So
-  the asynchronous UART of §7.31 moves its bytes by interrupt, not DMA.
+  the asynchronous UART of §7.32 moves its bytes by interrupt, not DMA.
 - **QEMU's PL081, PL330, ZDMA and PDMA finish inside the register write.** So stopping mid-transfer works only on
   `emul`, and "two channels at once" doesn't truly overlap on them.
 - **Error reporting is partly untested.** PL081 and `edu` have no error callback, as their models never report one.

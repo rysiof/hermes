@@ -7,7 +7,7 @@ test runs, not a copy of Zephyr's code or a Kconfig name with nothing behind it.
 
 | | Zephyr | Hermes at the start of this port |
 |---|---|---|
-| Boards | 1,148 | 29 directories under `boards/`, and now 8 more (§7.26 of the design, and `qemu_versal` for its CANFD in §7.31) |
+| Boards | 1,148 | 29 directories under `boards/`, and now 8 more (§7.26 of the design, and `qemu_versal` for its CANFD in §7.35) |
 | Boards QEMU runs | 22 | all of them |
 | Architectures | 13 | 5 (`posix`, `x86`, `arm`, `arm64`, `riscv`), and now 3 more, and 32-bit `x86` |
 | Driver classes | 104 | 18 |
@@ -90,7 +90,7 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `can` | Xilinx CAN | *runs* | `xlnx-zcu102`, its two on one `can-bus`, and its loopback |
 | `can` | Xilinx CANFD, as on Versal | *runs* | `xlnx-versal-virt`'s two on one `can-bus`, classic and CAN FD frames, by interrupt, and Linux's own CAN stack through `can-host-socketcan`. Bus errors, error states, bus-off, taking a frame back and ESI are *model*: QEMU's has none of them |
 | `can` | `can_loopback` | *runs* | Every board, and all software, with CAN FD too |
-| `can` | CAN FD (`CAN_FD_MODE`), RX timestamps (`CAN_RX_TIMESTAMP`), data phase timing, capabilities | *runs* | Versal's CANFD and the loopback controller. §7.31 of the design |
+| `can` | CAN FD (`CAN_FD_MODE`), RX timestamps (`CAN_RX_TIMESTAMP`), data phase timing, capabilities | *runs* | Versal's CANFD and the loopback controller. §7.35 of the design |
 | `sensor` | `tmp105`, `tmp421`, `lsm303dlhc` magnetometer | *runs* | QEMU's models, on its SBCon, with values set by QOM |
 | `sensor` | `bme280`, `lis3dh`, `sht3x`, `ina219` | *model* | Emulators by the same hand on a simulated bus, on every board. Not claimed to work on a part |
 | `sensor` | `lsm6dso`, an accelerometer and gyroscope with a FIFO | *model* | An emulator by the same hand, on the simulated SPI controller, on every board. Without its own FIFO timestamps, or its motion and tap engines |
@@ -128,7 +128,7 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `sdhc` | Under `storage`, on `sdhci-pci` | *runs* | From before: there's no separate class |
 
 **Ported since.** A protocol's label says who's on the other end, as a stack that only agrees with itself proves little. `docs/DESIGN.md` has the detail: §7.25 for SMP, §7.27 for
-networking, §7.32 for interrupt-driven I/O and RTIO, §7.34 for audio, §7.29 for the rest.
+networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.29 for the rest.
 
 | Zephyr | Hermes | Label | Notes |
 |---|---|---|---|
@@ -153,7 +153,7 @@ networking, §7.32 for interrupt-driven I/O and RTIO, §7.34 for audio, §7.29 f
 | Modbus TCP | `net::modbus` | *runs*, against itself | The standard's worked examples on the host |
 | Modbus RTU | `kcore::modbus` | *model* | Known CRCs. There's nothing on a serial line to talk to |
 | ISO-TP | `hermes::isotp` | *runs*, against itself and Linux's | On `can_loopback`, on every threaded board; the 2016 edition's CAN FD frames and 32-bit lengths too, between Versal's two CANFD controllers, and against Linux's `CAN_ISOTP` on Versal and a Kvaser |
-| UDS, ISO 14229-1: not in Zephyr | `hermes::uds` | *runs*, the server against a tester on Linux's ISO-TP, and against its own client | Sessions, S3, security access with a pluggable algorithm, data by identifier, routines, reset, response pending, and downloads into a flash partition. The client's only met this server. §7.31 |
+| UDS, ISO 14229-1: not in Zephyr | `hermes::uds` | *runs*, the server against a tester on Linux's ISO-TP, and against its own client | Sessions, S3, security access with a pluggable algorithm, data by identifier, routines, reset, response pending, and downloads into a flash partition. The client's only met this server. §7.35 |
 | SAE J1939: not in Zephyr | `hermes::j1939` | *runs*, against itself and Linux's `CAN_J1939` | Address claiming with contention, BAM and RTS/CTS. Linux's is a stranger for the transport protocol only, as its addresses here are static |
 | `drivers/lin.h` | `kcore::lin` | *model* | Schedule tables, master and slaves, both checksums, over a UART abstraction. The protocol, not a controller class like Zephyr's, and there's no LIN bus to run on |
 | `TICKLESS_KERNEL`, `sys_clock_set_timeout` | `CONFIG_TICKLESS_KERNEL`, a one-shot `Timer::set_alarm` on every timer | *runs* | Every board, SMP ones too: an idle second is 1 to 4 timer interrupts, and without the symbol one a tick. `tests/timing:tickless`, `tickful`. See `docs/DESIGN.md` §7.31 |
@@ -164,7 +164,7 @@ networking, §7.32 for interrupt-driven I/O and RTIO, §7.34 for audio, §7.29 f
 | `k_busy_wait`, `k_cycle_get_64`, `sys_clock_hw_cycles_per_sec` | `time::busy_wait_us`, `cycles`, `cycles_per_sec` | *runs* | On the system timer's own counter. On `native_sim` it's ticks |
 | Interrupt nesting | Cortex-M's NVIC only | *runs* | `tests/timing:nesting` holds every port to it. Elsewhere *absent*: handlers run masked |
 | Interrupt and timer latency | `tests/timing:latency`, `latency_realtime` | *runs*, on QEMU | Under `-icount`, in QEMU's instructions, not a CPU's: no cycle-accurate emulator here, and no hardware |
-| `uart_irq_*` | `UartIrq`, `uart::Port::irq_driven` (`UART_INTERRUPT_DRIVEN`) | *runs* | PL011, NS16550 by memory and port, CMSDK, SiFive, Cadence, as each board's console: 22 boards. §7.31 |
+| `uart_irq_*` | `UartIrq`, `uart::Port::irq_driven` (`UART_INTERRUPT_DRIVEN`) | *runs* | PL011, NS16550 by memory and port, CMSDK, SiFive, Cadence, as each board's console: 22 boards. §7.32 |
 | `uart_tx`, `uart_rx_enable` and the rest of the asynchronous API | `uart::Port` (`UART_ASYNC_API`) | *runs* | The same 22, with the runner writing down the line at full rate; a buffer swap loses nothing. Not over DMA: nothing on QEMU paces one. Line errors are *model* |
 | `CONFIG_SPI_PL022_INTERRUPT` | The same | *runs* | QEMU's PL022, whose frames all move inside the write that sends them, so nothing else runs during a transaction there |
 | Interrupt-driven I2C | | *absent* | Versatile's SBCon has no interrupt; ICH9's is PCI INTx, which isn't routed here |
