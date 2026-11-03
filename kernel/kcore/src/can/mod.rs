@@ -3,6 +3,7 @@
 //!
 //! Classic CAN only: frames of up to 8 bytes, as nothing here does CAN FD.
 
+pub mod dronecan;
 pub mod isotp;
 pub mod loopback;
 pub mod sja1000;

@@ -1,0 +1,49 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "EVERY_BOARD", "SMALL_RAM_BOARDS")
+
+# Two nodes in one image on the loopback controller, which is all in software, so on every board with the
+# RAM for two nodes and a thread.
+hermes_test(
+    name = "loopback",
+    srcs = ["loopback.rs"],
+    boards = [b for b in EVERY_BOARD if b not in SMALL_RAM_BOARDS],
+    compile_data = ["common.rs"],
+    conf = "dronecan.conf",
+    overlay = "//tests/drivers/can:loopback.overlay",
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
+
+# The same across two of QEMU's SJA1000s on one of its buses, as tests/drivers/can has them.
+hermes_test(
+    name = "kvaser_q35",
+    srcs = ["kvaser.rs"],
+    boards = ["qemu_x86_64"],
+    compile_data = ["common.rs"],
+    conf = "dronecan.conf",
+    overlay = "two_nodes.overlay",
+    qemu_args = [
+        "-object", "can-bus,id=can",
+        "-device", "kvaser_pci,bus=pcie.0,addr=0x6,canbus=can",
+        "-device", "kvaser_pci,bus=pcie.0,addr=0x7,canbus=can",
+    ],
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "kvaser_virt",
+    srcs = ["kvaser.rs"],
+    boards = ["qemu_arm64"],
+    compile_data = ["common.rs"],
+    conf = "dronecan.conf",
+    overlay = "two_nodes.overlay",
+    qemu_args = [
+        "-nic", "none",
+        "-object", "can-bus,id=can",
+        "-device", "kvaser_pci,bus=pcie.0,addr=0x2,canbus=can",
+        "-device", "kvaser_pci,bus=pcie.0,addr=0x3,canbus=can",
+    ],
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)

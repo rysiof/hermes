@@ -1287,6 +1287,21 @@ MUTATIONS = [
  ('flight: mavlink station takes any crc', 'tools/net_peer/net_peer.py', 'if crc != mav_crc(bytes([extra]), mav_crc(data[1:10 + length])):', 'if False:', '//tools/net_peer:net_peer_test'),
  ('flight: mavlink generator orders fields as written', 'tools/mavgen/mavgen.py', 'self.wire = sorted(base, key=lambda f: -f.size) + extensions', 'self.wire = base + extensions', '//tools/mavgen:mavgen_test'),
  ('flight: mavlink generator counts extensions in crc_extra', 'tools/mavgen/mavgen.py', '            if field.extension:\n                continue\n', '', '//tools/mavgen:mavgen_test'),
+ ('flight: dronecan crc not checked', 'kernel/kcore/src/can/dronecan.rs', 'if data_type.transfer_crc(&slot.buffer[..length]) != expected {', 'if false {', '//kernel/kcore:kcore_test'),
+ ('flight: dronecan signature not in the crc', 'kernel/kcore/src/can/dronecan.rs', 'crc16_itu_t(self.crc_seed(), payload)', 'crc16_itu_t(0xffff, payload)', '//kernel/kcore:kcore_test'),
+ ('flight: dronecan toggle not checked', 'kernel/kcore/src/can/dronecan.rs', '} else if tail.toggle != slot.next_toggle {', '} else if false {', '//kernel/kcore:kcore_test'),
+ ('flight: dronecan single frame toggle not checked', 'kernel/kcore/src/can/dronecan.rs', '        if tail.start && tail.end {\n            if tail.toggle {', '        if tail.start && tail.end {\n            if false {', '//kernel/kcore:kcore_test'),
+ ('flight: dronecan transfer id not checked', 'kernel/kcore/src/can/dronecan.rs', '} else if tail.transfer_id != slot.transfer_id {', '} else if false {', '//kernel/kcore:kcore_test'),
+ ('flight: dronecan timeout not applied', 'kernel/kcore/src/can/dronecan.rs', 'let problem = if now_ms.saturating_sub(slot.started_ms) > timeout {', 'let problem = if false {', '//kernel/kcore:kcore_test'),
+ ('flight: dronecan stale slots never freed', 'kernel/kcore/src/can/dronecan.rs', 'slot.header != header && now_ms.saturating_sub(slot.started_ms) > timeout', 'false', '//kernel/kcore:kcore_test'),
+ ('flight: dronecan start of transfer ignored', 'kernel/kcore/src/can/dronecan.rs', 'if tail.start && tail.end {', 'if tail.end {', '//kernel/kcore:kcore_test'),
+ ('flight: dronecan end of transfer ignored', 'kernel/kcore/src/can/dronecan.rs', '        if !tail.end {\n            return Ok(None);\n        }\n', '', '//kernel/kcore:kcore_test'),
+ ('flight: dronecan destination not checked', 'kernel/kcore/src/can/dronecan.rs', 'if header.destination().is_some_and(|destination| destination != self.local) {', 'if false {', '//kernel/kcore:kcore_test'),
+ ('flight: dronecan bits of a short value not at the top', 'kernel/kcore/src/can/dronecan.rs', '        bytes[count - 1] <<= spare;\n', '', '//kernel/kcore:kcore_test'),
+ ('flight: dronecan node hears itself', 'kernel/src/dronecan.rs', 'if Header::from_id(frame.id).source == state.id {', 'if false {', '//tests/flight/dronecan:loopback_native_sim'),
+ ('flight: dronecan status less than once a second', 'kernel/src/dronecan.rs', 'state.next_status_ms = now + STATUS_PERIOD_MS;', 'state.next_status_ms = now + 3 * STATUS_PERIOD_MS;', '//tests/flight/dronecan:loopback_qemu_riscv64'),
+ ('flight: dronecan answer with another transfer id', 'kernel/src/dronecan.rs', 'Self::send(state, header, &GET_NODE_INFO, transfer_id, &out[..length])?;', 'Self::send(state, header, &GET_NODE_INFO, 0, &out[..length])?;', '//tests/flight/dronecan:loopback_qemu_riscv64'),
+ ('flight: dronecan any answer taken', 'kernel/src/dronecan.rs', 'if state.waiting == Some((header.source, transfer_id)) {', 'if true {', '//tests/flight/dronecan:loopback_qemu_riscv64'),
 ]
 
 def host_test_limit(target):

@@ -33,6 +33,8 @@ pub mod display;
 pub mod dma;
 #[cfg(CONFIG_USERSPACE)]
 pub mod domain;
+#[cfg(CONFIG_DRONECAN)]
+pub mod dronecan;
 #[cfg(CONFIG_EEPROM)]
 pub mod eeprom;
 #[cfg(CONFIG_PWM)]

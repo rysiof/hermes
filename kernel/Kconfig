@@ -828,4 +828,13 @@ config FAILSAFE
 	  clock, with a task watchdog channel for the control loop. Takes one of
 	  TASK_WDT_CHANNELS.
 
+# DroneCAN
+
+config DRONECAN
+	bool "DroneCAN nodes, which was UAVCAN v0"
+	depends on CAN && MULTITHREADING
+	help
+	  hermes::dronecan: NodeStatus, GetNodeInfo and ESC raw commands, over a
+	  classic CAN controller, in transfers of as many frames as they take.
+
 endmenu
