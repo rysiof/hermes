@@ -51,6 +51,9 @@ hermes::ktest! {
         assert_eq!(stats.blocks as usize, TONES.len() * blocks_per_tone);
         assert_eq!(stats.device_xruns, 0, "the device said every block was fine");
         assert!(sound.interrupts() - interrupts > 0, "it was woken by its interrupt");
+        // About one a block, as each comes back: an interrupt left unacknowledged comes again and again.
+        let woken = sound.interrupts() - interrupts;
+        assert!(woken as usize <= 4 * TONES.len() * blocks_per_tone, "{woken} interrupts for 50 blocks");
         // Eight 20 ms blocks queued ahead mean each waits for the seven before it.
         assert!(mean > 100_000 && mean < 400_000, "a mean latency of {mean} us");
     }

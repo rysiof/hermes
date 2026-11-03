@@ -2733,6 +2733,94 @@ What they found: networking didn't compile on boards without compare-and-swap, a
 that's only `core`'s, and the samples now run on RV32E. Raising a line twice before its handler runs is one interrupt, which is right, and
 `samples/modules` had counted on two. The log has no hexdump, so `samples/logging` formats its own.
 
+### 7.31 Audio and signal processing
+
+Zephyr's I2S class, its audio codec properties, and the signal processing that `subsys/dsp` hands to CMSIS-DSP, written
+here from the virtio specification's §5.14, Zephyr's documented behaviour and the textbook formulas.
+
+```rust
+let sound = hermes::audio::get("sound0").unwrap();
+sound.configure(Direction::Tx, &Config { format: Format::S16, channels: 2, rate: 48_000, block_size: 1920, timeout_ms: 100, blocks: 4 })?;
+sound.write(&block)?;                                   // copied into a slot, waiting for one if all are full
+sound.trigger(Direction::Tx, Trigger::Start)?;
+sound.set_property(Property::OutputVolume(-12), Channel::All)?;   // half decibels
+sound.apply_properties();
+sound.drain(Direction::Tx, 1000)?;                      // Ready once the last block is gone
+let (least, mean, most) = sound.latency_us(Direction::Tx);
+```
+
+**Where things are.** `kcore::audio` has the types, `Stream`, which is Zephyr's state machine per direction (NotReady, Ready,
+Running, Stopping, Error, and which of Start, Stop, Drain, Drop and Prepare each allows), the `I2s` trait drivers implement, a codec
+in software, and the emulator. `kcore::virtio::snd` is the virtio protocol and the driver's logic, against a model of the device in its
+tests, on both transports. `drivers::audio` has the two drivers behind `IrqCell`s, and `hermes::audio` the waiting. A driver never waits:
+a block with nowhere to go is `Full`, and the kernel waits on a semaphore that the device's interrupt gives, or for a device with none, a
+kernel timer every block's time. `CONFIG_I2S`, `CONFIG_I2S_EMUL` and `CONFIG_I2S_VIRTIO` follow the devicetree, and need threads.
+
+**Blocks and slots.** Zephyr hands a driver blocks from a memory slab and gets them back. Here a block is copied into one of the
+device's slots, which are that slab: everything virtio does goes through its shared memory anyway (§7.16), and a caller's buffer is free
+as soon as `write` returns. `Config::blocks` is the slab's size, how many may be queued, and so the latency a writer chooses. Running out
+while running is an underrun and receiving with nowhere for the next is an overrun, as Zephyr has them: each is counted and puts the
+direction in Error, until `Prepare` or `Drop`.
+
+**Virtio's sound device.** Four queues: commands, polled from the thread that asks, as they're answered at once and are the only thing an
+interrupt can't do; events; and a queue each way, which interrupt. This is the first virtio driver here to wait for interrupts, so the
+transports gained `take_interrupt`: MMIO's status and acknowledge registers, and PCI's ISR byte, which is now found among the capabilities.
+An MMIO slot's line is in the devicetree. PCI's INTx routing is the machine's, and the slot is QEMU's command line, so an image says it with a
+`hermes,virtio-pci-intx` node: slot 6 at the I/O APIC's pin 22 on `q35`, slot 2 at SPI 5 on `virt`, and slot 2 at the PLIC's 34 on RISC-V's.
+The line is shared, and the driver claims it only when the device says it was its. A block is a header naming the stream, the samples, and a
+status on a line of its own; captured samples and their status are one writable buffer. `Stop` is `PCM_STOP`, and a drain finishing in an
+interrupt leaves the device's stream running with nothing to play, which the next command from a thread stops. `Drop` and `Prepare` are
+`STOP`, `RELEASE`, which has the device hand back all it holds, and `SET_PARAMS` and `PREPARE` again.
+
+What the device means by done: QEMU gives a buffer back once it has copied it into its audio backend, not once it's been heard. So a test that
+ends straight after a drain loses the end of its recording: it waits 300 ms first. Latency here is from `write` to that.
+
+**What runs, and against what.**
+
+| What | Against | How it's checked |
+|---|---|---|
+| Playing, on both transports, by interrupt | `virtio-sound-device` on `qemu_arm64`, `qemu_riscv32`, `qemu_riscv64`; `virtio-sound-pci` on those and `qemu_x86_64` | QEMU records it with `-audiodev wav`. `tools/qemu_runner/audio_check.py`, on the host, finds five tones in order and at their lengths by Goertzel, and the whole exactly 48,000 samples long, with no step between samples bigger than the highest tone can make: no block lost, repeated or replaced by silence |
+| Capturing | QEMU's `-audiodev none`, which captures silence at the rate of its clock | 50 blocks of 10 ms in 417 to 495 ms, all zero, none overrun. No backend here can put a signal into capture: `wav` has no input, and the rest need a sound server. What's captured is only *model*, by the emulator's loopback and `kcore`'s model |
+| The class, states, waiting, codec | `hermes,i2s-emul` on all 44 boards | A hash of what it played, against what was written; the loopback; timeouts |
+| Jacks and channel maps | `kcore`'s model only | QEMU's device has none to report by default |
+
+**Latency, as QEMU does it.** `tests/drivers/audio:latency_*` play a tone for 500 ms at each period and depth against `-audiodev none`, and print
+what they find. These are QEMU's numbers, on a host running other things, with a load of 70 on 24 cores when these were taken, and say nothing
+about a real device. Mean latency is the depth times the period, less a little: 18 ms for two of 10 ms, 36 ms for four, 69 to 74 ms for eight.
+The shortest period that played 500 ms without running out:
+
+| | 2 deep | 4 deep |
+|---|---|---|
+| `q35`, PCI, QEMU's audio timer at its default 10 ms | 20 ms | 5 ms |
+| `virt`, arm64, MMIO, 10 ms timer | 20 ms | 10 ms |
+| `q35`, PCI, `timer-period=1000` | 2 ms | 1 ms |
+
+QEMU takes from the queue each time its audio timer fires, so the depth times the period has to be more than its timer's period, with room
+for the host's delays: that's what the table shows, and why only ten milliseconds four deep is held to anything by a test.
+
+**The codec.** Neither device has a codec to send volume to: QEMU's virtio device implements no controls. So `audio::codec::SoftCodec`, one in
+each driver, scales samples as they're copied in or out, in Q15, by Zephyr's properties: set, then applied together.
+
+**DSP.** `kcore::dsp`, re-exported as `hermes::dsp`: Q15 and Q31 that saturate and round to nearest, FIR filters, biquads in cascades with
+the cookbook's designs, a real FFT by a complex one of half the size, Goertzel, a mixer, a linear rate converter, an oscillator on a table of
+1024 sines, and an envelope. Each comes in fixed point, for what has no FPU, and `f32`. `core` has no `sin`, `exp` or `sqrt`, so `dsp::math`
+has them as `const fn`, which makes the tables in flash at compile time. Error bounds are in each module's documentation, and the host tests
+hold them against NumPy's values and the definitions in `f64`: a FIR exact to half a step; a Q31 biquad within 10⁻⁶ of full scale over 4000
+samples of noise; a Q31 FFT of 64 points within 8 steps of Q31 per stage of exact, over `N`; the oscillator within 1.5 steps of a sine. There's no
+`CONFIG_DSP`: it's plain code, free unless called, as §7.29's libraries are.
+
+**The sample.** `samples/synth` plays an arpeggio through an envelope, a fourth-order low-pass and the device's volume, and listens to each
+note on the way out with Goertzel and an FFT, in fixed point: on virtio's device on the four boards that have it, and the emulator, at 8 kHz in
+mono, on the other 37.
+
+**Mutations.** `ci/mutation_test.py audio: dsp:` has 31, and none survives. One did at first: an MMIO interrupt never acknowledged went unseen
+on `qemu_riscv64`, as QEMU's PLIC only takes a rising edge as pending (§7.24), so the line held high raised nothing more and the test still
+passed. On `virt`'s GIC it's a level, and comes again and again, so the tone test now holds the interrupts to four a block, and that mutation
+is run on arm64.
+
+**Limits.** One stream each way, 8 slots of at most 4096 bytes, 16 or 32-bit signed samples. No DMIC class, as QEMU has nothing that captures,
+and no I2S controller of any SoC, as QEMU models none that does anything. Nothing has been heard on hardware.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator
@@ -2988,7 +3076,8 @@ has no remote. Nothing has run on physical hardware.
 | Logging and telemetry (§7.13) | Done |
 | GPIO and buses (§7.14) | Done |
 | Clocks and watchdogs (§7.15) | Done |
-| Virtio (§7.16) | Done, by polling; no `virtio-console` |
+| Virtio (§7.16) | Done, by polling, but sound by interrupt (§7.31); no `virtio-console` |
+| Audio and DSP (§7.31) | Done; capture only of silence on QEMU, and no DMIC |
 | Shell, settings and NVS (§7.17) | Done |
 | Services and libraries (§7.18) | Done, but no RTIO |
 | Libraries and thread controls (§7.29) | Done; compiler TLS and stack protectors need nightly Rust |

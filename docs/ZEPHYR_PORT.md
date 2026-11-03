@@ -102,6 +102,10 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `input` | Keys on GPIO | *runs* | `virt`'s power button on its PL061. No debouncing |
 | `display` | virtio's GPU | *runs* | `virtio-gpu`, on both transports, read back by `screendump` |
 | `crypto` | virtio | *runs* | `virtio-crypto` with its built-in backend, against NIST's AES-CBC vectors. It offers no other mode |
+| `i2s` | virtio's sound device | *runs* | `virtio-sound`, on both transports, by interrupt. Playing recorded by `-audiodev wav` and checked on the host. Capture *runs* only against `-audiodev none`'s silence: nothing here can feed QEMU a signal to capture |
+| `i2s` | `hermes,i2s-emul` | *runs* | Every board, and all software: a loopback, and nothing about timing |
+| `audio_codec` | Volume and mute, in software, on each device | *runs* | QEMU's sound device has no controls to send them to |
+| `audio/dmic` | | *absent* | Nothing in QEMU captures |
 | `otp` | SiFive | *runs* | `sifive_u`, with `serial=` |
 | `bbram` | CMOS RAM | *runs* | `q35`, across a reset |
 | `mdio` | Cadence GEM | *runs* | `sifive_u`'s PHY |
@@ -115,7 +119,7 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `sdhc` | Under `storage`, on `sdhci-pci` | *runs* | From before: there's no separate class |
 
 **Ported since.** A protocol's label says who's on the other end, as a stack that only agrees with itself proves little. `docs/DESIGN.md` has the detail: §7.25 for SMP, §7.27 for
-networking, §7.29 for the rest.
+networking, §7.29 for the rest, §7.31 for audio.
 
 | Zephyr | Hermes | Label | Notes |
 |---|---|---|---|
@@ -140,12 +144,13 @@ networking, §7.29 for the rest.
 | Modbus TCP | `net::modbus` | *runs*, against itself | The standard's worked examples on the host |
 | Modbus RTU | `kcore::modbus` | *model* | Known CRCs. There's nothing on a serial line to talk to |
 | ISO-TP | `hermes::isotp` | *runs*, against itself | On `can_loopback`, on every threaded board |
+| `subsys/dsp` | `hermes::dsp`: Q15/Q31, FIR, biquads, real FFT, Goertzel, mixer, rate converter, oscillator | *runs* | Host tests against NumPy with stated bounds; `samples/synth` on 41 boards, in fixed point on those with no FPU |
 
 **Still absent, of `kernel/`, `lib/` and `subsys/`:** RTIO. `LOG_HEXDUMP`. TLS, and so HTTPS and MQTTS, and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
-POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB, Bluetooth, DFU and MCUmgr, coredump, retention, secure storage, `nvmem`, `kvss`, `mpipe`, IPC service, `dsp`, CPU frequency scaling.
+POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB, Bluetooth, DFU and MCUmgr, coredump, retention, secure storage, `nvmem`, `kvss`, `mpipe`, IPC service, CPU frequency scaling.
 
 **Still absent from that list:** `pinctrl`, as QEMU's models have no pins to move; `led_strip`, `gnss`, `crc` as a device class
-(`kcore::crc` is the library), `w1` and `i3c`, which QEMU only has as register stubs on Aspeed; `video`, `audio`; `ipm`.
+(`kcore::crc` is the library), `w1` and `i3c`, which QEMU only has as register stubs on Aspeed; `video`; `ipm`.
 
 **No emulator here, so *model* at best:** `espi`, `peci`, `usb`, `usb_c`, `wifi`, `bluetooth`, `modem`, `lora`,
 `ieee802154`, `memc`, `mspi`, `mipi_dsi`, `mipi_dbi`, `fpga`, `xen`, and vendor parts of every class above.

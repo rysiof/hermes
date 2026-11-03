@@ -11,6 +11,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py sync:      # the synchronization primitives
     ci/mutation_test.py libs:      # services and libraries
     ci/mutation_test.py net:       # the network stack
+    ci/mutation_test.py audio: dsp: # sound, and signal processing
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1229,6 +1230,37 @@ MUTATIONS = [
  ("samples: a sample's ending not checked", 'tools/qemu_runner/qemu_runner.py', '    return problems + transcript_problems(patterns, output)', '    return transcript_problems(patterns, output)', '//tools/qemu_runner:qemu_runner_test'),
  ("samples: app store doesn't copy what a service holds to its next version", 'samples/app_store/store.rs', '            kv_value(Request::Add(key, *value)).unwrap();\n', '            let _ = (key, value);\n', '//samples/app_store:app_store_test_native_sim'),
  ("samples: app store doesn't restart what crashes", 'samples/app_store/store.rs', '_ if package.restarts > 0 => {', '_ if false => {', '//samples/app_store:app_store_test_qemu_riscv64'),
+ ('dsp: a Q15 product truncates', 'kernel/kcore/src/dsp/fixed.rs', 'Self(sat16(round_shift(self.0 as i64 * other.0 as i64, 15) as i32))', 'Self(sat16(((self.0 as i64 * other.0 as i64) >> 15) as i32))', '//kernel/kcore:kcore_test'),
+ ('dsp: a Q15 sum wraps', 'kernel/kcore/src/dsp/fixed.rs', '    if x > i16::MAX as i32 {\n        i16::MAX\n    } else if x < i16::MIN as i32 {\n        i16::MIN\n    } else {\n        x as i16\n    }', '    x as i16', '//kernel/kcore:kcore_test'),
+ ('dsp: a FIR takes the newest last', 'kernel/kcore/src/dsp/fir.rs', 'for (&x, &h) in recent.iter().rev().chain(oldest.iter().rev()).zip(&self.coefficients) {', 'for (&x, &h) in recent.iter().chain(oldest.iter()).zip(&self.coefficients) {', '//kernel/kcore:kcore_test'),
+ ('dsp: a biquad feeds back the wrong way', 'kernel/kcore/src/dsp/biquad.rs', '- term(a1, self.y1) - term(a2, self.y2)', '+ term(a1, self.y1) - term(a2, self.y2)', '//kernel/kcore:kcore_test'),
+ ('dsp: an FFT without bit reversal', 'kernel/kcore/src/dsp/fft.rs', '        bit_reverse(z);\n        let mut len = 2;\n        while len <= m {\n            let h = len / 2;', '        let mut len = 2;\n        while len <= m {\n            let h = len / 2;', '//kernel/kcore:kcore_test'),
+ ('dsp: a fixed-point FFT not halved', 'kernel/kcore/src/dsp/fft.rs', '                        re: half(i64::from(u.re) + t.re),', '                        re: sat32(i64::from(u.re) + t.re),', '//kernel/kcore:kcore_test'),
+ ('dsp: Goertzel at the wrong frequency', 'kernel/kcore/src/dsp/goertzel.rs', '2.0 * cos(TAU * frequency / rate)', '2.0 * cos(TAU * (frequency + 50.0) / rate)', '//kernel/kcore:kcore_test'),
+ ('dsp: the rate converter forgets the last sample', 'kernel/kcore/src/dsp/mix.rs', '            self.previous = last;\n', '            let _ = last;\n', '//kernel/kcore:kcore_test'),
+ ("dsp: the oscillator's table not interpolated", 'kernel/kcore/src/dsp/osc.rs', 'sat16(a + (((b - a) * fraction + (1 << 15)) >> 16))', 'sat16(a + 0 * (b - a) * fraction)', '//kernel/kcore:kcore_test'),
+ ('dsp: sine by too short a series', 'kernel/kcore/src/dsp/math.rs', '    while n < 9 {', '    while n < 4 {', '//kernel/kcore:kcore_test'),
+ ('audio: running out unnoticed', 'kernel/kcore/src/audio/mod.rs', '(Direction::Tx, State::Running) if queued == 0 => {', '(Direction::Tx, State::Running) if queued == usize::MAX => {', '//tests/drivers/audio:emul_qemu_cortex_m3'),
+ ('audio: a capture overrunning unnoticed', 'kernel/kcore/src/audio/mod.rs', '(Direction::Rx, State::Running) if queued == 0 => {', '(Direction::Rx, State::Running) if queued == usize::MAX => {', '//tests/drivers/audio:emul_native_sim'),
+ ('audio: started with nothing to send', 'kernel/kcore/src/audio/mod.rs', 'if self.direction == Direction::Tx && queued == 0 {', 'if false {', '//tests/drivers/audio:emul_qemu_riscv32'),
+ ('audio: dropped while not ready', 'kernel/kcore/src/audio/mod.rs', '            (Trigger::Drop, State::NotReady) => return Err(AudioError::InvalidState),\n', '', '//kernel/kcore:kcore_test'),
+ ('audio: the emulator past its depth', 'kernel/kcore/src/audio/emul.rs', '        if self.played.count >= config.depth(SLOTS) {', '        if false {', '//kernel/kcore:kcore_test'),
+ ('audio: volume ignored', 'kernel/kcore/src/audio/codec.rs', '                    gain_from_db(f64::from(setting.volume) / 2.0)', '                    Q15::MAX', '//tests/drivers/audio:emul_qemu_x86_64'),
+ ('audio: a write that never waits', 'kernel/src/audio.rs', '                Err(AudioError::Full) => {}\n                other => return other,', '                Err(AudioError::Full) => return Err(AudioError::Timeout),\n                other => return other,', '//tests/drivers/audio:emul_qemu_arm64'),
+ ('audio: a block done wakes nobody', 'kernel/src/audio.rs', '    for _ in 0..events.tx_done.min(WAKEUPS) {\n        context.room.give();\n    }\n', '', '//tests/drivers/audio:tones_pci_x86_64_qemu_x86_64'),
+ ('audio: its interrupt not claimed', 'kernel/src/audio.rs', '    if events.claimed {\n        CONTEXTS[index]', '    if false {\n        CONTEXTS[index]', '//tests/drivers/audio:tones_mmio_qemu_arm64'),
+ ("audio: the emulator's clock not started", 'kernel/src/audio.rs', '                .start(period, period)\n                .map_err(|_| AudioError::Busy)?;', '                .is_running()\n                .then_some(period)\n                .ok_or(AudioError::Busy)\n                .ok();', '//tests/drivers/audio:emul_qemu_cortex_m3'),
+ ('audio: virtio data queues never interrupt', 'kernel/kcore/src/virtio/snd.rs', '        tx.enable_interrupts(&mut memory);\n', '', '//tests/drivers/audio:tones_pci_riscv_qemu_riscv64'),
+ ("audio: virtio PCI's interrupt status not read", 'kernel/kcore/src/virtio/transport.rs', '        u32::from(self.registers.read8(self.layout.isr.offset as usize))', '        0', '//tests/drivers/audio:tones_pci_arm64_qemu_arm64'),
+ ("audio: virtio MMIO's interrupt not acknowledged", 'kernel/kcore/src/virtio/transport.rs', '            self.registers.write32(MMIO_INTERRUPT_ACK, status);\n', '', '//tests/drivers/audio:tones_mmio_qemu_arm64'),
+ ('audio: virtio a drain leaves the device running', 'kernel/kcore/src/virtio/snd.rs', '                self.output.stop_owed = self.output.started;\n', '', '//kernel/kcore:kcore_test'),
+ ('audio: virtio rate told one up', 'kernel/kcore/src/virtio/snd.rs', '    bytes[22] = rate_code(config.rate).ok_or(AudioError::NotSupported)?;', '    bytes[22] = rate_code(config.rate).ok_or(AudioError::NotSupported)? + 1;', '//tests/drivers/audio:tones_mmio_qemu_arm64'),
+ ('audio: virtio stereo told mono', 'kernel/kcore/src/virtio/snd.rs', '    bytes[20] = config.channels;', '    bytes[20] = 1;', '//tests/drivers/audio:tones_pci_x86_64_qemu_x86_64'),
+ ('audio: virtio a block for the wrong stream', 'kernel/kcore/src/virtio/snd.rs', '        self.memory.write(TX_HEADER_AT, &id.to_le_bytes());', '        self.memory.write(TX_HEADER_AT, &(id + 1).to_le_bytes());', '//tests/drivers/audio:tones_mmio_qemu_riscv32'),
+ ('audio: virtio a capture read out of order', 'kernel/kcore/src/virtio/snd.rs', '        self.input.filled_head = (self.input.filled_head + 1) % SLOTS;\n', '', '//kernel/kcore:kcore_test'),
+ ("audio: the recording's length not checked", 'tools/qemu_runner/audio_check.py', '    if abs(len(played) - expected) > slack:', '    if False:', '//tools/qemu_runner:audio_check_test'),
+ ("audio: the recording's steps not checked", 'tools/qemu_runner/audio_check.py', '        if jump > step:', '        if False:', '//tools/qemu_runner:audio_check_test'),
+ ("audio: the recording's order not checked", 'tools/qemu_runner/audio_check.py', '    if [f for f, _ in merged] != [f for f, _ in wanted]:', '    if sorted(f for f, _ in merged) != sorted(f for f, _ in wanted):', '//tools/qemu_runner:audio_check_test'),
 ]
 
 def host_test_limit(target):
