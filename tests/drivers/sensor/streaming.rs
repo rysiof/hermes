@@ -147,9 +147,10 @@ hermes::ktest! {
         // be from before the clock started, unless it's been going a while.
         hermes::thread::sleep(200);
         let before = now_ns();
-        for at in 0..11i16 {
-            CONTROLLER.with_parts(|parts| parts.lsm6dso.model.push([at, 0, 0], [0, 0, -at])).unwrap();
-        }
+        let push = |at: i16| CONTROLLER.with_parts(|parts| parts.lsm6dso.model.push([at, 0, 0], [0, 0, -at])).unwrap();
+        (0..7).for_each(push);
+        assert_eq!(IMU_STREAM.wait(Timeout::from_millis(20)), Err(SensorError::NoData), "not before eight of each");
+        (7..11).for_each(push);
         let mut buffer = [0; read::HEADER_LEN + 32 * 7];
         let length = IMU_STREAM.next(imu, &mut buffer, Timeout::from_millis(1000)).unwrap();
         let buffer = &buffer[..length];

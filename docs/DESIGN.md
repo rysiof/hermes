@@ -2672,7 +2672,7 @@ lies, and only their encoding is host-tested, so they don't have the checks agai
 the surface itself, so that `RESOURCE_FLUSH` is sent and nothing shows it's needed. The firmware's mailbox reaches memory by any alias of an address, so `0xc000_0000` is from the
 manual and unchecked. QEMU's crypto device goes by a session's direction and ignores a request's opcode, which only `kcore` checks, as it does the GEM's management enable, which QEMU doesn't require.
 
-**Limits.** Sensors, gauges and chargers are I2C only, and polled. `gpio-keys` doesn't debounce, as there's no clock this far down. LEDs and regulators have one
+**Limits.** Gauges and chargers are I2C only, and polled, as the sensors here were until §7.31. `gpio-keys` doesn't debounce, as there's no clock this far down. LEDs and regulators have one
 pin a device, and no delay after turning on. FPGAIO only remembers, so nothing's known about a light or a rail. A `can::send` to a bus nobody's on spins for a
 million looks at it.
 
@@ -2732,6 +2732,77 @@ sample's binary is only reached through its images, so `bazel build --config=lin
 What they found: networking didn't compile on boards without compare-and-swap, as `net` asked `hermes_arch_api::atomic` for a type
 that's only `core`'s, and the samples now run on RV32E. Raising a line twice before its handler runs is one interrupt, which is right, and
 `samples/modules` had counted on two. The log has no hexdump, so `samples/logging` formats its own.
+
+### 7.31 Sensors that interrupt, batch, and fuse
+
+What low-power devices, drones and headsets want of a sensor past `fetch` and `get`: to sleep until the part has something,
+to take a FIFO's worth in one go with the time of each sample, to have the IMU on SPI, and an attitude out of it. All of it is
+*model*: the parts are emulators by the same hand, on simulated buses, on every board.
+
+```rust
+static IMU: Stream = Stream::new();
+imu.set_attribute(Channel::AccelXyz, Attribute::FifoWatermark, SensorValue::whole(13))?;
+IMU.start(imu, Trigger::new(TriggerKind::FifoWatermark, Channel::AccelXyz))?;
+loop {
+    let length = IMU.next(imu, &mut buffer, Timeout::Forever)?;      // asleep until the interrupt
+    read::for_each_frame(imu.decoder().unwrap(), &buffer[..length], Channel::GyroXyz, |frame| ...)?;
+}
+```
+
+**Triggers.** As Zephyr's `sensor_trigger_set`: `Sensor::trigger_set(trigger, Some(sink))`, with kinds for data ready, a threshold,
+motion, a FIFO's watermark and its being full. The part's INT1 goes to a GPIO pin, by `irq-gpio-path` and `irq-pin` in its node,
+set to interrupt on the way up. The handler notes the time and sets the sensor's bit in `drivers::sensor::trigger`, and one work item
+on the system queue, for every sensor, sees to each bit raised: it asks the part what it was, which clears what it latched, and
+tells each `TriggerSink` that wanted that kind, in the work queue's thread, where it can use the bus. That's Zephyr's
+`CONFIG_*_TRIGGER_GLOBAL_THREAD`, without the per-driver choice of a thread of its own. Edge, not level: what each part latches
+keeps the line up until it's been seen to, and seeing to it, or reading the data for data ready, brings it down for the next. A
+sink that never reads after data ready hears no more, as in Zephyr. `CONFIG_SENSOR_TRIGGER` builds this, and `CONFIG_SENSOR_TRIGGER_SLOTS`
+is how many sensors can have it. `hermes::sensor::Stream` is a sink with a semaphore, so a thread can sleep in `next` and then read.
+
+**Reading now, decoding later.** As Zephyr's `sensor_read` and its decoders, `Sensor::read` copies what the part has, raw, into the
+caller's buffer behind a 24-byte header: which part, the settings its values depend on, how many samples, when the newest was taken,
+and the period. With the FIFO on, that's all of it, in one burst on the LIS3DH and a word at a time on the LSM6DSO; without, the
+latest sample. A part's `Decoder`, a static, makes `Frame`s of a channel from it, each with its own timestamp, and refuses another
+part's buffer or one cut short. The newest sample is timed by the interrupt, if one came since the last read: it came at the
+watermark, so the newest is a period on for each sample past it. Without one, it's as of the read. The rest are a period apart
+before it. That's no better than the kernel's tick, and `hermes_sensor_now_ns` in `hermes::sensor` is where a finer clock goes.
+
+**The seam for RTIO.** The buffer is the whole contract between reading and decoding. An RTIO backend would be another way to fill
+it: a chain of bus operations that does what `RegisterPart::read_raw` does, completing into the same layout, with `read::newest_at`
+for the time. Decoders wouldn't change, and nor would anything above them. Today `read` runs the bus in the caller's thread, and
+there's no `SENSOR_STREAM` submission that completes on each trigger; `Stream` is what stands in for it.
+
+**On either bus.** `kcore::sensor::transport` has `Transport`, a part's registers wherever they are, and `RegisterPart`, a part written
+over it. `Style` says how an access starts: ST's older parts ask for the pointer to move on by a bit, on I2C the top one of the
+register and on SPI the one under the read bit; the LSM6DSO's and Bosch's move on by themselves, and Bosch's are written with the read
+bit clear. The BME280, LIS3DH and LSM6DSO are `RegisterPart`s, and `drivers::sensor::wired` puts each on whatever its node is under,
+which it finds by asking the parent for an I2C bus and then an SPI controller. On SPI, mode 3 at `spi-max-frequency`, with a chip select
+on a GPIO pin. `OnI2c` makes a `RegisterPart` a `SensorPart` again, for what wants the older trait.
+
+**The parts.** The LIS3DH gains its 32-sample FIFO, in stream mode; a threshold on any axis's magnitude, latched until it's asked
+about; and its rate. The LSM6DSO, from ST's DS12140, is an accelerometer and a gyroscope with a FIFO of tagged words, continuous,
+both at one rate, and its die's temperature, without its own timestamps in the FIFO or its motion, tap and tilt engines. Its emulator
+has 64 words where the part has far more. Where an emulator chose what a datasheet left open, its module says.
+
+**The simulated buses.** `hermes,sim-sensor-spi` has a BME280, a LIS3DH and an LSM6DSO on chip selects 0 to 2, which are pins of a GPIO
+port the drivers move and the controller looks at: none active answers with nothing, and more than one is counted as a violation, as is a
+mode or speed the parts can't take. Both simulated buses drive their parts' interrupt lines onto a simulated port, after every
+transaction and everything done to a model. **A simulated port calls back there and then, in the thread that moved the line**, not
+in an interrupt handler. The driver's half that runs there does only what a handler could, so this shows the deferral works, not that it
+works from a real interrupt. No QEMU board can show that: QEMU's sensor models that have an alert line, such as its TMP105, can't have
+it wired to a GPIO controller from the command line, so it's *absent* on QEMU.
+
+**Fusion.** `kcore::sensor::fusion` is quaternions and Madgwick's filter in its six-axis form, in `f32`, with its own square root and
+trigonometry, as `core` has none. Integration at a fixed rate is exact for a rate held over the step, by the exponential, rather than
+first order, and its tests hold it to a constant rate's angle at any step size, a varying one's integral converging with the square of
+the step, and the order of turns about different axes. The filter's tests fly a body turning about all three axes from a wrong start,
+with a gyroscope that reads high and noise on both, and hold roll and pitch to within 2 degrees after it settles; the gyroscope alone drifts
+more than 20. Yaw has nothing to correct it without a magnetometer, which isn't in yet. Zephyr's sensing subsystem, its sensor manager and
+virtual sensors, isn't here.
+
+**The sample.** `samples/attitude` is the whole path on 39 boards: the LSM6DSO batching at 104 Hz, its watermark interrupt waking the
+sensor thread through the work queue, a batch read and decoded, and the filter stepped once a sample. A thread playing the world turns the
+model and feeds it what a real one would measure.
 
 ## 8. Physical boards
 
@@ -3125,6 +3196,8 @@ Each of these passed every test on its own branch, and only showed up in the ful
 - **The RISC-V boards and `native_sim` have no real GPIO, I2C or SPI** to test against, only simulations written
   by the same hand as the code. `qemu_arm64` has no I2C or SPI, and `qemu_x86_64` no GPIO or SPI.
 - QEMU's EEPROMs have no pages or write cycle, and it's only its model of the PL061 that's met the GPIO driver.
+- Sensor triggers have only come from simulated ports, whose callbacks run in the thread that moved the line,
+  and only from emulators of the parts. Their timestamps are as fine as the kernel's tick.
 - PCI support covers bus 0 and INTx isn't routed: the IOAPIC driver does edge-triggered, active-high pins only.
   Masking one of those at the controller while its device has something to say can lose the interrupt: an edge
   that comes while masked doesn't count, and the device's line stays up with no new one. The same was seen on the
