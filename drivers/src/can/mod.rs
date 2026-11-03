@@ -8,6 +8,8 @@
 
 use crate::bus::{BusLock, IrqCell};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use hermes_arch::Cpu;
+use hermes_arch_api::Arch;
 use hermes_kcore::can::{
     CanChip, CanController, CanError, Capabilities, ErrorCounts, Filter, FilterId, FilterTable, Frame, Mode, RxHandler,
     State, Timing,
@@ -42,6 +44,8 @@ pub struct Controller<C> {
     overruns: AtomicU32,
     /// Whether CAN FD frames are for sending and keeping.
     fd: AtomicBool,
+    /// Whether a drain's handing frames on, which another mustn't overtake.
+    draining: IrqCell<Draining>,
 }
 
 impl<C: CanChip + Send> Controller<C> {
@@ -53,6 +57,10 @@ impl<C: CanChip + Send> Controller<C> {
             core_clock,
             overruns: AtomicU32::new(0),
             fd: AtomicBool::new(false),
+            draining: IrqCell::new(Draining {
+                active: false,
+                again: false,
+            }),
         }
     }
 
@@ -87,23 +95,55 @@ impl<C: CanChip + Send> Controller<C> {
     }
 
     /// Every frame in the hardware goes to who wants it. What to call from an interrupt.
+    ///
+    /// Frames go to their filters in the order they came. So a drain from a thread, as `send` and `poll`
+    /// do, masks interrupts until it's done, as otherwise the interrupt's could take the next frame out
+    /// and hand it on before this hands on the one it's holding, and a transport protocol would see a
+    /// gap. A drain that finds another going, from a handler that sends inside it or on another CPU, leaves
+    /// what's come to that one, which goes round again for it.
     pub fn drain(&self) {
+        let key = Cpu::irq_lock();
+        // Somebody's at it already, on this CPU underneath or on another: they'll go round again.
+        if self.draining.with(|draining| {
+            draining.again = draining.active;
+            core::mem::replace(&mut draining.active, true)
+        }) {
+            Cpu::irq_unlock(key);
+            return;
+        }
         loop {
-            match self.chip.with(|chip| chip.receive()) {
-                Ok(Some(frame)) => self.deliver(&frame),
-                // What's there can't be understood, and it's been taken out, so go on to the next.
-                Err(_) => {}
-                Ok(None) => break,
+            loop {
+                match self.chip.with(|chip| chip.receive()) {
+                    Ok(Some(frame)) => self.deliver(&frame),
+                    // What's there can't be understood, and it's been taken out, so go on to the next.
+                    Err(_) => {}
+                    Ok(None) => break,
+                }
+            }
+            self.chip.with(|chip| {
+                if chip.take_overrun() {
+                    self.overruns.fetch_add(1, Ordering::Relaxed);
+                }
+                // Last, so that one arriving after the look above still interrupts again.
+                chip.acknowledge();
+            });
+            let finished = self.draining.with(|draining| {
+                let finished = !core::mem::take(&mut draining.again);
+                draining.active = !finished;
+                finished
+            });
+            if finished {
+                break;
             }
         }
-        self.chip.with(|chip| {
-            if chip.take_overrun() {
-                self.overruns.fetch_add(1, Ordering::Relaxed);
-            }
-            // Last, so that one arriving after the look above still interrupts again.
-            chip.acknowledge();
-        });
+        Cpu::irq_unlock(key);
     }
+}
+
+/// Whether a drain's handing frames on, and whether another wanted to meanwhile.
+struct Draining {
+    active: bool,
+    again: bool,
 }
 
 impl<C: CanChip + Send> CanController for Controller<C> {
