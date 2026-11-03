@@ -95,8 +95,12 @@ hermes::ktest! {
         can().send(&Frame::data(Id::Standard(1), &[]).unwrap()).unwrap();
         let stamp = next().timestamp();
         let after = hermes::time::now() as u16;
+        // Between the two, as far along as the count's gone since: a stamp of nothing, or of any other
+        // time, is outside that, wrapping or not.
+        let since = after.wrapping_sub(before);
+        assert!(since < 1000, "{before} {after}");
         assert!(stamp.wrapping_sub(before) >= 5, "{before} {stamp} {after}");
-        assert!(after.wrapping_sub(stamp) < 1000, "{before} {stamp} {after}");
+        assert!(stamp.wrapping_sub(before) <= since, "{before} {stamp} {after}");
         can().remove_rx_filter(filter).unwrap();
     }
 }
