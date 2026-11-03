@@ -1,0 +1,7 @@
+load("//build:defs.bzl", "hermes_sample")
+
+hermes_sample(
+    name = "hello_world",
+    srcs = ["main.rs"],
+    transcript = "transcript.txt",
+)

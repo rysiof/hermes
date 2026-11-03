@@ -1,0 +1,10 @@
+{
+  "store": "Hermes app store sample",
+  "packages": [
+    {"name": "kv_v1", "file": "KV_V1.ELF", "kind": "service"},
+    {"name": "kv_v2", "file": "KV_V2.ELF", "kind": "service", "start": false, "replaces": "kv_v1"},
+    {"name": "counter", "file": "COUNTER.ELF", "kind": "app"},
+    {"name": "flaky", "file": "FLAKY.ELF", "kind": "app", "restarts": 1},
+    {"name": "report", "file": "REPORT.ELF", "kind": "app", "start": false}
+  ]
+}

@@ -1,0 +1,11 @@
+Hermes Modbus sample, PLC at 127\.0\.0\.1:502
+poll: temperature 21\.5 C, setpoint 20\.0 C, heater off, writes taken 0
+wrote setpoint 25\.0 C
+poll: temperature 21\.5 C, setpoint 25\.0 C, heater on, writes taken 1
+wrote setpoint 18\.0 C
+poll: temperature 21\.5 C, setpoint 18\.0 C, heater off, writes taken 2
+setpoint 200\.0 C: refused: illegal data value
+write to the temperature: refused: illegal data address
+read of register 4: refused: illegal data address
+poll: temperature 21\.5 C, setpoint 18\.0 C, heater off, writes taken 2
+done

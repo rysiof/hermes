@@ -1,0 +1,14 @@
+load("//build:defs.bzl", "hermes_sample")
+load("//build:registry.bzl", "EVERY_BOARD", "SMALL_RAM_BOARDS")
+
+# Those whose Rust target does floating point in registers of its own, which the kernel has to keep
+# for each thread, are qemu_cortex_m4f (single precision only), qemu_cortex_a15f, qemu_arm64_fp,
+# qemu_x86 (x87) and native_sim (the host's SSE). On the rest it's done in software, in ordinary
+# registers, and the same results hold. Not on the two boards with little RAM, which have no FPU
+# either: five threads' stacks don't fit beside the kernel there.
+hermes_sample(
+    name = "fpu",
+    srcs = ["main.rs"],
+    boards = [b for b in EVERY_BOARD if b not in SMALL_RAM_BOARDS],
+    transcript = "transcript.txt",
+)

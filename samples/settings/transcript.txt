@@ -1,0 +1,19 @@
+Hermes settings sample
+boot 1:
+  nothing stored: defaults
+  boots=1 interval_ms=1000 led=false
+boot 2:
+  loaded \{"version":1,"boots":1,"interval_ms":1000,"led":false\} \(4 members, CRC good\)
+  boots=2 interval_ms=1000 led=false
+  changed: interval_ms=250 led=true
+# The JSON of the second boot's configuration and its CRC-32, which is the same on every board.
+backup: eyJ2ZXJzaW9uIjoxLCJib290cyI6MiwiaW50ZXJ2YWxfbXMiOjI1MCwibGVkIjp0cnVlfRTHv7w=
+boot 3:
+  loaded \{"version":1,"boots":2,"interval_ms":250,"led":true\} \(4 members, CRC good\)
+  boots=3 interval_ms=250 led=true
+restore: refused, BadCrc
+restore: saved \{"version":1,"boots":2,"interval_ms":250,"led":true\}
+boot 4:
+  loaded \{"version":1,"boots":2,"interval_ms":250,"led":true\} \(4 members, CRC good\)
+  boots=3 interval_ms=250 led=true
+done

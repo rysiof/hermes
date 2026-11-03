@@ -1,0 +1,21 @@
+/* Flash in RAM, so that the sample runs on every board: three erase blocks of 1 KiB, which fit
+   beside the image on boards with 16 KiB of RAM. What's on it lasts until the image ends. */
+/ {
+    sim_flash: sim-flash {
+        compatible = "hermes,sim-flash";
+        reg = <0x0 0xc00>;
+        erase-block-size = <0x400>;
+        write-block-size = <4>;
+
+        partitions {
+            compatible = "fixed-partitions";
+            #address-cells = <1>;
+            #size-cells = <1>;
+
+            settings_partition: partition@0 {
+                label = "settings";
+                reg = <0x0 0xc00>;
+            };
+        };
+    };
+};

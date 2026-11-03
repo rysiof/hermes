@@ -1,0 +1,16 @@
+Hermes echo server sample, on port 7
+tcp: connected to 127\.0\.0\.1:7
+tcp: sent "hello", got back "hello"
+tcp: sent "echo, echo", got back "echo, echo"
+tcp: sent "goodbye", got back "goodbye"
+udp: sent "hello", got back "hello" from 127\.0\.0\.1:7
+udp: sent "echo, echo", got back "echo, echo" from 127\.0\.0\.1:7
+udp: sent "goodbye", got back "goodbye" from 127\.0\.0\.1:7
+tcp: connected to \[::1\]:7
+tcp: sent "hello", got back "hello"
+tcp: sent "echo, echo", got back "echo, echo"
+tcp: sent "goodbye", got back "goodbye"
+udp: sent "hello", got back "hello" from \[::1\]:7
+udp: sent "echo, echo", got back "echo, echo" from \[::1\]:7
+udp: sent "goodbye", got back "goodbye" from \[::1\]:7
+6 messages on TCP and 6 on UDP, all back whole

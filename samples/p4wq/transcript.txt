@@ -1,0 +1,20 @@
+Hermes p4wq sample: one worker, 7 jobs
+the worker is busy; submitting:
+  log rotation    priority 14
+  sensor read     priority  8, with a deadline
+  telemetry       priority 12
+  backup          priority 15
+  motor control   priority  8, with a deadline
+  display refresh priority 12
+  watchdog kick   priority  3
+motor control again: refused, it's queued already
+backup: cancelled
+letting the worker go:
+# Most urgent first, then the earlier deadline, then the older.
+  running watchdog kick   at priority 3
+  running motor control   at priority 8
+  running sensor read     at priority 8
+  running telemetry       at priority 12
+  running display refresh at priority 12
+  running log rotation    at priority 14
+6 jobs ran, most urgent first

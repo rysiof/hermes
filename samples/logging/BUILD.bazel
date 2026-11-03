@@ -1,0 +1,32 @@
+load("//build:defs.bzl", "hermes_sample")
+load("//build:registry.bzl", "EVERY_BOARD")
+
+# Logging doesn't fit on qemu_cortex_m0.
+_BOARDS = [b for b in EVERY_BOARD if b != "qemu_cortex_m0"]
+
+# Messages queued for the log's thread, which is the default.
+hermes_sample(
+    name = "logging",
+    srcs = ["main.rs"],
+    boards = _BOARDS,
+    conf = "prj.conf",
+    transcript = "transcript.txt",
+)
+
+# Each message written from the call that logs it.
+hermes_sample(
+    name = "logging_immediate",
+    srcs = ["main.rs"],
+    boards = _BOARDS,
+    conf = "immediate.conf",
+    transcript = "transcript.txt",
+)
+
+# No format strings in the image, and frames on the console for tools/log_decode.
+hermes_sample(
+    name = "logging_binary",
+    srcs = ["main.rs"],
+    boards = _BOARDS,
+    conf = "binary.conf",
+    transcript = "binary_transcript.txt",
+)

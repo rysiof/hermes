@@ -1,0 +1,7 @@
+Hermes HTTP server sample, on port 8080
+GET / -> 200: <html><body><h1>Hello from Hermes</h1><p>See /status\.</p></body></html>
+GET /status -> 200: \{"served":2,"led":false,"name":"hermes \\"http\\" sample"\}
+POST /led -> 200: done
+GET /status -> 200: \{"served":4,"led":true,"name":"hermes \\"http\\" sample"\}
+GET /nothing-here -> 404: Not Found
+done

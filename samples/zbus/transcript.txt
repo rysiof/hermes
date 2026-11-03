@@ -1,0 +1,17 @@
+Hermes zbus sample, 6 readings
+# The sensor's lines and the listener's, which runs inside each publish. The two threads' lines
+# come between them, and where depends on the board: on several CPUs they're really at once.
+sensor: 21\.5 C
+  display: 21\.5 C
+sensor: 22\.3 C
+  display: 22\.3 C
+sensor: 999\.9 C
+  rejected by the validator
+sensor: 31\.8 C
+  display: 31\.8 C
+sensor: -5\.5 C
+  display: -5\.5 C
+sensor: 24\.0 C
+  display: 24\.0 C
+published 5 of 6, last 24\.0 C
+display: 5 updates; logger: 5 changes; alarm: 1 raised

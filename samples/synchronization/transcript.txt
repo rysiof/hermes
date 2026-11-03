@@ -1,0 +1,34 @@
+Hermes synchronization sample, 4 readings through 4 stages
+barrier: main and 4 stages have met
+timer: tick 1
+msgq: main puts reading 1 = 7
+scaler: reading 1 = 7, x10 = 70, into the pipe
+framer: 8 bytes out of the pipe, reading 1, onto the fifo
+courier: reading 1 off the fifo, into the mailbox
+sink: reading 1 = 70 from the mailbox, 4 bytes, sent by the courier
+condvar: main sees 1 delivered, 70 in all
+timer: tick 2
+msgq: main puts reading 2 = 14
+scaler: reading 2 = 14, x10 = 140, into the pipe
+framer: 8 bytes out of the pipe, reading 2, onto the fifo
+courier: reading 2 off the fifo, into the mailbox
+sink: reading 2 = 140 from the mailbox, 4 bytes, sent by the courier
+condvar: main sees 2 delivered, 210 in all
+rwlock: main changes the scale to 100
+timer: tick 3
+msgq: main puts reading 3 = 21
+scaler: reading 3 = 21, x100 = 2100, into the pipe
+framer: 8 bytes out of the pipe, reading 3, onto the fifo
+courier: reading 3 off the fifo, into the mailbox
+sink: reading 3 = 2100 from the mailbox, 4 bytes, sent by the courier
+condvar: main sees 3 delivered, 2310 in all
+timer: tick 4
+msgq: main puts reading 4 = 28
+scaler: reading 4 = 28, x100 = 2800, into the pipe
+framer: 8 bytes out of the pipe, reading 4, onto the fifo
+courier: reading 4 off the fifo, into the mailbox
+sink: reading 4 = 2800 from the mailbox, 4 bytes, sent by the courier
+condvar: main sees 4 delivered, 5110 in all
+event: bits 0x1e, every reading arrived
+semaphore: all 4 stages have finished
+done

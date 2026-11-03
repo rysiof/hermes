@@ -1,0 +1,19 @@
+Hermes CAN and ISO-TP sample
+# Raw frames: each one sent, then what came back through the filters.
+sent 123 \[3\] 01 02 03
+  got 123 \[3\] 01 02 03 through filter exact 0x123
+sent 124 \[1\] ff
+sent 20a \[2\] ca fe
+  got 20a \[2\] ca fe through filter 0x200 to 0x20f
+sent 18daf110 \[3\] 02 10 03
+  got 18daf110 \[3\] 02 10 03 through filter any extended
+sent 300 \[0\]
+# ISO-TP.
+tester: sending request 22 f1 90
+ecu: got request 22 f1 90
+tester: got 20 bytes back, 62 f1 90 and VIN 1HGCM82633A004352
+tester: sending a block of 1000 bytes
+ecu: got a block of 1000 bytes, all as sent
+# The request, a flow control, and a first frame and 142 more; three frames of answer and 18 flow controls.
+frames: 145 from the tester, 21 from the ECU
+done

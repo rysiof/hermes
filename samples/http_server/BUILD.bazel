@@ -1,0 +1,15 @@
+load("//build:defs.bzl", "hermes_sample")
+load("//build:registry.bzl", "EVERY_BOARD", "SMALL_RAM_BOARDS")
+
+# Left out: Kconfig keeps the network stack off ARMv6-M (qemu_cortex_m0), and the small boards
+# haven't the RAM for it.
+BOARDS = [b for b in EVERY_BOARD if b not in ["qemu_cortex_m0"] + SMALL_RAM_BOARDS]
+
+hermes_sample(
+    name = "http_server",
+    srcs = ["main.rs"],
+    boards = BOARDS,
+    conf = "prj.conf",
+    timeout_secs = 120,
+    transcript = "transcript.txt",
+)

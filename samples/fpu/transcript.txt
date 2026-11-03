@@ -1,0 +1,8 @@
+Hermes FPU sample: four threads, each with its own floating point
+worked out alone; now all at once
+# x87 works single precision out in more bits, so the last digits there may be its own.
+pi \(f64, Leibniz\): +3\.14157\d \(error 2\.0e-5\)
+e \(f64, compound interest\): +2\.71825\d \(error 2\.7e-5\)
+pi \(f32, Basel\): +3\.1413\d\d \(error 2\.\de-4\)
+golden ratio \(f32\): +1\.61803\d \(error \d\.\de-\d+\)
+all four match, to the bit, what they were alone

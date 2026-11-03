@@ -1,0 +1,8 @@
+Dining philosophers: 5 at the table, 3 meals each
+# What happens at the table depends on timing, and with several CPUs, on which runs first.
+philosopher 0 ate 3 meals
+philosopher 1 ate 3 meals
+philosopher 2 ate 3 meals
+philosopher 3 ate 3 meals
+philosopher 4 ate 3 meals
+15 meals in all, and nobody starved

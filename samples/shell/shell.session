@@ -1,0 +1,87 @@
+# What's typed, and what a terminal shows for it. Each line sent comes back after the prompt first,
+# as its echo. Once the first has gone, every line that appears has to be here.
+# With several CPUs, the shell may be up before main has said hello. Either way the prompt goes back
+# under what's printed. A PC's firmware leaves the hello at the end of a line of its own.
+<*~ .*Hermes shell sample: try `help`, and `exit` to end it
+<_ hermes:~$ 
+
+# The kernel's commands are there with the sample's. Which others there are depends on the board.
+> help
+< hermes:~$ help
+< Commands:
+<~   device +Devices and their power
+<~   exit +Ends the sample
+<~   help +Says what there is
+<~   kernel +Threads, time and memory
+<*~   thermo +The thermostat
+> help thermo
+< hermes:~$ help thermo
+< thermo: The thermostat
+< Subcommands:
+<   set   Sets the target
+<   show  Says how it stands
+<   step  Runs the control loop, up to 20 times
+> help thermo set
+< hermes:~$ help thermo set
+< thermo set: Sets the target
+< Usage: thermo set <celsius>
+
+# The sample's commands.
+> thermo show
+< hermes:~$ thermo show
+< 18 C, target 21 C, heater off, 0 steps so far
+> thermo set 23
+< hermes:~$ thermo set 23
+< target now 23 C
+> thermo step 8
+< hermes:~$ thermo step 8
+< 19 C  heating
+< 20 C  heating
+< 21 C  heating
+< 22 C  heating
+< 23 C  heating
+< 22 C  idle
+< 23 C  heating
+< 22 C  idle
+
+# What's wrong with a command line is said, and a command's own error comes out as a number.
+> thermo set
+< hermes:~$ thermo set
+< Usage: thermo set <celsius>
+> thermo set 99
+< hermes:~$ thermo set 99
+< a target is 5 to 30 C
+< failed: 2
+> thermo step 50
+< hermes:~$ thermo step 50
+< a count is 1 to 20
+< failed: 2
+> thermo heat
+< hermes:~$ thermo heat
+< no such command: heat. See `help`.
+
+# Tab completes, and up goes back through what's been run.
+>| th\t
+<_ hermes:~$ thermo 
+>| sh\t
+<_ hermes:~$ thermo show 
+>| \r
+< hermes:~$ thermo show 
+< 22 C, target 23 C, heater off, 8 steps so far
+>| \e[A
+<_ hermes:~$ thermo show 
+>| \e[A\e[A
+<_ hermes:~$ thermo step 50
+>| \x7f\x7f2\r
+< hermes:~$ thermo step 2
+< 23 C  heating
+< 22 C  idle
+
+# One of the kernel's.
+> kernel uptime
+< hermes:~$ kernel uptime
+<~ uptime: \d+ ms
+
+> exit
+< hermes:~$ exit
+< bye

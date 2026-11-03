@@ -2712,6 +2712,27 @@ one image. `kcore::modbus` has the specification's worked examples and RTU's CRC
 
 **How this came to be here.** Most of this section's work was done twice, without either knowing, and the two were reconciled at the merge: where both had something, the one with the stronger tests stayed.
 
+### 7.30 Samples, run as tests
+
+Samples were built for every board and never run, so nothing said they still worked. Now `hermes_sample` makes each one a test as
+well as an image, on every board it can run on, and `samples/README.md` lists them. A sample has no test lines: it's held to a
+transcript, a regular expression a line, which has to match the whole of a line of its output or the end of one, as firmware may not
+have finished its own, in order with anything between. Only what has to come in that order goes in one, as threads print as they go. It
+has to end as a test does, too, by `hermes::exit`, which drains the console first, as the SiFive UART loses its last bytes otherwise.
+
+Most run on all 41 boards. A board is left out only for what it lacks, such as RAM, user mode, a console interrupt, or several CPUs,
+and each `BUILD.bazel` says which. `app_store` is the one for loadable modules: a JSON manifest, packages loaded from files on a RAM disk or
+on an SD card the host fills by `disk_put_files`, an app restarted after a crash, and a service replaced by its next version while an app
+is using it, with nothing lost. The store freezes the old version, copies out what it holds, and adds it to the new one, so that a change
+that reaches the new one first still counts.
+
+`ci/lint.sh` lints them too, as each is built for the simulator, for its first QEMU board, and for Cortex-M0, where it runs there. A
+sample's binary is only reached through its images, so `bazel build --config=lint //samples/...` alone checks none of it.
+
+What they found: networking didn't compile on boards without compare-and-swap, as `net` asked `hermes_arch_api::atomic` for a type
+that's only `core`'s, and the samples now run on RV32E. Raising a line twice before its handler runs is one interrupt, which is right, and
+`samples/modules` had counted on two. The log has no hexdump, so `samples/logging` formats its own.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator
@@ -2838,7 +2859,7 @@ pipeline assumes GitHub Actions, but nothing else depends on that.
 
 | Stage | Trigger | Contents | Target time |
 |---|---|---|---|
-| **Fast** | Every push | `rustfmt` and `clippy` aspects, `buildifier`, `ruff`, L0, L1, `bazel build //samples/...` for all boards | < 5 min with cache |
+| **Fast** | Every push | `rustfmt` and `clippy` aspects, `buildifier`, `ruff`, L0, L1, and the samples, run on all their boards (§7.30) | < 5 min with cache |
 | **Pre-merge** | PR / merge queue | Fast, plus L2 arch conformance and kernel suites on five boards, tiny config, size budgets, meta-tests | < 15 min |
 | **Nightly** | Schedule | Fuzz, repeat runs of L2 without icount, seed sweep on L1, seeded randconfig | Hours |
 | **Release** | Tag | Full matrix, plus L3 where available; publish size and latency report | - |

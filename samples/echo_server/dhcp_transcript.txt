@@ -1,0 +1,12 @@
+Hermes echo server sample, on port 7
+# What QEMU's user network always hands out.
+dhcp: got 10\.0\.2\.15/24
+ping: the gateway at 10\.0\.2\.2 answered
+tcp: connected to 10\.0\.2\.15:7
+tcp: sent "hello", got back "hello"
+tcp: sent "echo, echo", got back "echo, echo"
+tcp: sent "goodbye", got back "goodbye"
+udp: sent "hello", got back "hello" from 10\.0\.2\.15:7
+udp: sent "echo, echo", got back "echo, echo" from 10\.0\.2\.15:7
+udp: sent "goodbye", got back "goodbye" from 10\.0\.2\.15:7
+3 messages on TCP and 3 on UDP, all back whole

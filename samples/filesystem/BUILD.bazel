@@ -1,0 +1,11 @@
+load("//build:defs.bzl", "hermes_sample")
+load("//build:registry.bzl", "EVERY_BOARD", "SMALL_RAM_BOARDS")
+
+# A RAM disk of 512 KiB doesn't fit on the boards with the least RAM.
+hermes_sample(
+    name = "filesystem",
+    srcs = ["main.rs"],
+    boards = [b for b in EVERY_BOARD if b not in SMALL_RAM_BOARDS],
+    conf = "prj.conf",
+    transcript = "transcript.txt",
+)

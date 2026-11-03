@@ -1,0 +1,37 @@
+# As transcript.txt, with a frame in place of each message. tools/log_decode turns them back into
+# the same text, given the ELF file.
+Hermes logging sample, binary mode
+-- every level, from one module
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+-- modules declared at different levels
+  app    Debug
+  sensor Info
+  radio  Warn
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+-- app turned down to warnings at run time
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+  the argument was worked out 1 time
+  sensor asked for Debug, got Info
+  app    Warn
+  sensor Info
+  radio  Off
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+-- from an interrupt
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+-- a hex dump
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+HLOG1:[A-Za-z0-9+/]+=*\*[0-9a-f]{4}
+-- totals
+  accepted 18, dropped 0, written 18
+done

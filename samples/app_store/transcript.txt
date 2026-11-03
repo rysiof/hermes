@@ -1,0 +1,28 @@
+# Apps and services print from threads of their own, so only lines that have to come in this order are
+# here. The rest, such as each crash and restart as it happens, are in the output too.
+Hermes app store sample, on a RAM disk
+installed 5 packages in /ram/APPS
+/ram/APPS holds:
+  KV_V1\.ELF +\d+ bytes
+  KV_V2\.ELF +\d+ bytes
+  COUNTER\.ELF +\d+ bytes
+  FLAKY\.ELF +\d+ bytes
+  REPORT\.ELF +\d+ bytes
+  APPS\.JSN +\d+ bytes
+the manifest lists 5 packages
+started kv_v1, a service, from /ram/APPS/KV_V1\.ELF
+started counter, an app, from /ram/APPS/COUNTER\.ELF
+started flaky, an app, from /ram/APPS/FLAKY\.ELF
+replacing kv_v1 with kv_v2
+kv_v1 unloaded, with \d+ keys copied out
+\[counter\] kv is version 2 now
+# Every visit counted made it into the service, across the upgrade.
+\[counter\] counted (\d+) visits, and kv says \1
+counter finished
+flaky needed 1 restart\(s\)
+\[report\] kv version 2 holds:
+\[report\]   flaky\.runs = 2
+\[report\]   visits = \d+
+report finished
+everything unloaded, and the heap is as it was
+done

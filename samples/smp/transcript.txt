@@ -1,0 +1,16 @@
+Hermes SMP sample: 4 CPUs online, counting primes below 200000
+main moved itself to CPU 3
+a quarter for each CPU:
+  CPU 0:      0 to  50000: 5133 primes
+  CPU 1:  50000 to 100000: 4459 primes
+  CPU 2: 100000 to 150000: 4256 primes
+  CPU 3: 150000 to 200000: 4136 primes
+  total 17984
+40 chunks of 5000, to whichever CPU is free:
+# How many each CPU took depends on the host.
+  CPU 0: \d+ chunks
+  CPU 1: \d+ chunks
+  CPU 2: \d+ chunks
+  CPU 3: \d+ chunks
+  total 17984
+17984 primes below 200000, both ways

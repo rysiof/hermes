@@ -1,0 +1,11 @@
+load("//build:defs.bzl", "hermes_sample")
+
+# On every board: the loopback controller is all in software.
+hermes_sample(
+    name = "can_isotp",
+    srcs = ["main.rs"],
+    conf = "prj.conf",
+    overlay = "can.overlay",
+    transcript = "transcript.txt",
+    deps = ["//drivers"],
+)

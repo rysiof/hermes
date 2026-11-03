@@ -1,0 +1,11 @@
+load("//build:defs.bzl", "hermes_sample")
+load("//build:registry.bzl", "SMP_BOARDS")
+
+# Only the boards with several CPUs, which their defconfigs turn on, with CPU masks.
+hermes_sample(
+    name = "smp",
+    srcs = ["main.rs"],
+    boards = SMP_BOARDS,
+    transcript = "transcript.txt",
+    timeout_secs = 120,
+)

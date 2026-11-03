@@ -1,0 +1,57 @@
+# Samples
+
+Each sample is an application to read and to run, and each is also a test: `hermes_sample` builds it for every board it
+can run on, as `<name>_<board>`, and runs it there under QEMU or the simulator as `<name>_test_<board>`. A run passes by
+ending as a test does, having printed the lines of the sample's `transcript.txt` in order. That has one regular expression
+per line, and only what has to come in that order is in it, as threads print as they go.
+
+```sh
+bazel run //samples/app_store:app_store_qemu_riscv64     # run one on a board
+bazel test //samples/...                                 # all of them, on all their boards
+bazel test //samples/smp:smp_test                        # one, on all its boards
+```
+
+A board is left out only for what it lacks, and each `BUILD.bazel` says why. There are 41 boards: Cortex-M0 to M55, R52,
+A7 to A76 in 32 and 64 bits, RISC-V from RV32E to RV64 with page tables, x86 and x86_64, Xtensa, SPARC, MIPS, four with
+several CPUs, and the host simulator, which runs each sample again under 10 seeds that move its interrupts around.
+
+| Sample | What it shows | Boards |
+|---|---|---|
+| `hello_world` | What an image can tell of where it runs: port, core, word size, byte order, CPUs, tick rate, boot reason, device ID | 41 |
+| `philosophers` | Threads and mutexes, with a fork order that can't deadlock | 41 |
+| `synchronization` | A pipeline through a timer, message queue, pipe, FIFO, LIFO, mailbox, condition variable, event, barrier, rwlock and semaphores | 41 |
+| `sensor` | An interrupt deferring to a work item, which hands a reading to a thread | 41 |
+| `smp` | Counting primes on four CPUs, pinned and then unpinned, behind a spinlock | 4 with several CPUs |
+| `fpu` | Floating point in threads that take turns, bit for bit as on one, in hardware or software | 39, not the two with 16 KiB of RAM |
+| `p4wq` | The priority work queue, by priority, then deadline, then age, each item at its own priority | 41 |
+| `zbus` | Publish and subscribe: a validator, a listener, a subscriber and a message subscriber | 41 |
+| `filesystem` | FAT on a RAM disk: files, appends, seeks, directories, renames, and a remount | 39 |
+| `settings` | A JSON configuration with a CRC, kept in NVS on flash across boots, with a base64 backup | 41 |
+| `shell` | Commands of the sample's own, help, completion, history and line editing, driven from a session file | 38, not those whose console has no interrupt, or Cortex-M0 |
+| `logging` | Levels per module and at run time, from an interrupt, immediate and deferred, and dictionary mode | 40 for each of three builds, not Cortex-M0 |
+| `echo_server` | TCP and UDP echo over IPv4 and IPv6 loopback, and over QEMU's network with DHCP on four | 39, and 4 |
+| `http_server` | A page, JSON status and a POST, served and fetched in one image | 39 |
+| `modbus` | A thermostat as a Modbus TCP device, polled and set, with the exceptions it answers | 39 |
+| `can_isotp` | CAN filters on the loopback controller, and ISO-TP's multi-frame transfers with flow control | 41 |
+| `modules` | A service, an app using it, an app that crashes alone, and a driver, all embedded and started at boot | 30 with user mode |
+| `telemetry` | Statistics logged by the kernel, and read by a loaded app through the telemetry service | 30 |
+| `app_store` | Apps and services installed as files and run from them, by a JSON manifest: a crashed app restarted, and a service replaced by its next version while an app is using it, with nothing lost | 30 from RAM, and 4 from an SD card the host fills |
+
+## The app store
+
+`app_store` is the one to read for loadable modules. The packages are a key-value service in two versions, both of which
+register as `kv`, and three apps:
+
+- `counter` adds to a key every few milliseconds, and keeps the service's handle until a call says it's gone.
+- `flaky` panics on its first run, and its manifest gives it one restart.
+- `report` prints what the service holds, at the end.
+
+The store reads `APPS.JSN` from its directory, starts what's marked to start, services first, from their files, and
+watches the apps. Once `counter` is under way, it replaces `kv_v1` with `kv_v2`: it freezes the old one so that it refuses
+changes, copies out what it holds, unloads it, loads the new one from its file, and adds what it copied in. An app's change
+meanwhile is refused or finds the service gone, and is tried again, and adding rather than setting means one that reaches the
+new version first still counts. `counter` checks at the end that the service has every visit it counted. Then everything is
+unloaded, and the heap has to be as it was.
+
+`app_store` builds the packages into the image and installs them on a RAM disk first. `app_store_sd` has none built in: the
+host puts the manifest and packages on an SD card with mtools, by `disk_put_files`, and they're loaded from there.

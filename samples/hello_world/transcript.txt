@@ -1,0 +1,9 @@
+Hello World! This is Hermes\.
+port: (native_sim|Arm|Arm64|RISC-V|x86|x86_64|Xtensa|SPARC|MIPS)(, Cortex-\w+)?
+target: \w+, (32|64)-bit, (big|little) endian
+CPUs: [1-9]\d* online, built for up to [1-9]\d*, main is on CPU \d+
+user mode: (yes|no), floating point: (yes|no)
+ticks per second: \d+
+boot: PowerOn
+device id:( [0-9a-f]{2})+| none \(\w+\)
+uptime: \d+ ms

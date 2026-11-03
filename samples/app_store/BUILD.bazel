@@ -1,0 +1,64 @@
+load("//build:defs.bzl", "hermes_module", "hermes_sample")
+load("//build:registry.bzl", "DISK_ARGS", "EVERY_BOARD_WITH_USER_MODE")
+
+# Two versions of a key-value service, which register the same name.
+[hermes_module(
+    name = "kv_v{}".format(version),
+    srcs = [
+        "kv_v{}.rs".format(version),
+        "kv.rs",
+        "protocol.rs",
+    ],
+) for version in (1, 2)]
+
+# An app that counts in it while it's replaced, one that crashes the first time, and one that
+# prints what it holds.
+[hermes_module(
+    name = app,
+    srcs = [
+        app + ".rs",
+        "client.rs",
+        "protocol.rs",
+    ],
+) for app in ("counter", "flaky", "report")]
+
+_PACKAGES = [":kv_v1", ":kv_v2", ":counter", ":flaky", ":report"]
+
+# Installed from copies in the image onto a RAM disk, then run from there.
+hermes_sample(
+    name = "app_store",
+    srcs = [
+        "ram.rs",
+        "protocol.rs",
+        "store.rs",
+    ],
+    boards = EVERY_BOARD_WITH_USER_MODE,
+    compile_data = ["manifest.json"],
+    conf = "prj.conf",
+    modules = _PACKAGES,
+    transcript = "transcript.txt",
+)
+
+# Nothing built in: the host puts it all on an SD card with mtools, and it's loaded from there.
+hermes_sample(
+    name = "app_store_sd",
+    srcs = [
+        "sd.rs",
+        "protocol.rs",
+        "store.rs",
+    ],
+    boards = sorted(DISK_ARGS["sd"].keys()),
+    conf = "prj.conf",
+    disk = "sd",
+    disk_mkfs = "16",
+    disk_put_files = {
+        ":kv_v1": "APPS/KV_V1.ELF",
+        ":kv_v2": "APPS/KV_V2.ELF",
+        ":counter": "APPS/COUNTER.ELF",
+        ":flaky": "APPS/FLAKY.ELF",
+        ":report": "APPS/REPORT.ELF",
+        "manifest.json": "APPS/APPS.JSN",
+    },
+    disk_size = "64M",
+    transcript = "transcript_sd.txt",
+)

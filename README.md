@@ -43,7 +43,7 @@ storage tests. Bazel fetches Rust and Python
 itself. Alternatively use the image from `ci/Containerfile`.
 
 ```sh
-bazel run //samples/sensor:sensor_qemu_riscv64    # run a sample on a board
+bazel run //samples/sensor:sensor_qemu_riscv64    # run a sample on a board: see samples/README.md
 bazel test //...                                  # everything, on every board
 bazel test //tests/kernel/threads                 # one suite, on every board
 bazel test //tests/kernel/threads:threads_native_sim   # one suite on one board
@@ -166,7 +166,8 @@ The kernel can also load any image it gets hold of, with `hermes::loader::load(b
 services run in user mode, and a service answers others' requests through
 `hermes_user::ipc_receive` and `ipc_reply`. Drivers use `hermes_driver` and run in the kernel, with
 all its privileges, so **only load drivers you trust as much as the kernel**: the loader checks that
-an image is well formed, not who built it. `samples/modules` shows all three kinds working together:
+an image is well formed, not who built it. `samples/modules` shows all three kinds working together, and
+`samples/app_store` installs apps and services as files, restarts what crashes, and replaces a service while it's in use:
 
 ```sh
 bazel run //samples/modules:modules_qemu_arm64

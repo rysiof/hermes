@@ -1,0 +1,2 @@
+Hermes shell sample: try `help`, and `exit` to end it
+bye

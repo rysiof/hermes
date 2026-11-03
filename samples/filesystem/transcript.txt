@@ -1,0 +1,29 @@
+Hermes filesystem sample
+formatted 512 KiB as Fat12
+mounted at /ram
+Fat12, 985 of 985 clusters of 512 bytes free
+LOG.TXT has 26 bytes:
+  \| boot
+  \| sensor up
+  \| reading 42
+at 15: "reading", now at 22 of 26
+last 3: "42\\n"
+moved LOG.TXT to ARCHIVE/OLD.TXT
+LOG.TXT is gone
+/ram:
+  DATA.BIN +3000 bytes
+  ARCHIVE +<dir>
+/ram/ARCHIVE:
+  OLD.TXT +26 bytes
+# The 3000 bytes take 6 clusters, the directory and the moved file one each.
+Fat12, 977 of 985 clusters of 512 bytes free
+unmounted
+/ram is not mounted now
+mounted again
+ARCHIVE/OLD.TXT: 26 bytes, last line "reading 42"
+DATA.BIN unchanged
+/ram:
+  DATA.BIN +3000 bytes
+  ARCHIVE +<dir>
+Fat12, 985 of 985 clusters of 512 bytes free
+done
