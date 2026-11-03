@@ -9,5 +9,6 @@ filegroup(
         "//arch:Kconfig",
         "//drivers:Kconfig",
         "//kernel:Kconfig",
+        "//kernel:Kconfig.net",
     ],
 )

@@ -1,6 +1,6 @@
 load("//build:rust.bzl", "hermes_rust_library")
 
-exports_files(["Kconfig"])
+exports_files(["Kconfig", "Kconfig.net"])
 
 hermes_rust_library(
     name = "kernel",

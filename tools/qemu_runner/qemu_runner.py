@@ -19,6 +19,7 @@ import time
 import xml.etree.ElementTree as ET
 
 import log_decode
+import net_peer
 
 # QEMU exit status meaning success, per exit mechanism.
 SUCCESS_STATUS = {
@@ -433,18 +434,22 @@ class Session:
         return []
 
 
-def run_image(cmd, timeout, env=None, session_steps=None, echo=True, bench=None):
+def run_image(cmd, timeout, env=None, session_steps=None, echo=True, bench=None, monitor=None):
     """Runs an image to its end. With a session, returns that too, for what it made of the output.
     Without one, the image's input is empty, as ever."""
+    fds = (bench.fds() if bench else []) + (monitor[0].fds() if monitor else [])
     process = subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE if session_steps is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         env=env,
-        pass_fds=bench.fds() if bench else (),
+        pass_fds=fds,
     )
     chunks = []
+    if monitor:
+        # It's only a question of what QEMU has already done by the time it shows a prompt.
+        threading.Thread(target=monitor[1], daemon=True).start()
     if bench:
         bench.started()
     session = None
@@ -499,6 +504,46 @@ def run_image(cmd, timeout, env=None, session_steps=None, echo=True, bench=None)
     if session:
         return process.returncode, output, timed_out, session
     return process.returncode, output, timed_out
+
+
+def run_image_with_raw_peer(cmd, timeout, raw_peer):
+    """An image whose flood goes on until it says it's done with it, on its console."""
+
+    def watch(line):
+        if "HERMES-RAW-STOP" in line:
+            raw_peer.stop.set()
+
+    return run_image_watching(cmd, timeout, watch, raw_peer)
+
+
+def run_image_watching(cmd, timeout, watch, raw_peer):
+    process = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    chunks = []
+
+    def pump():
+        fd = process.stdout.fileno()
+        partial = b""
+        while raw := os.read(fd, 65536):
+            chunks.append(raw)
+            sys.stdout.write(raw.decode("utf-8", "replace"))
+            sys.stdout.flush()
+            partial += raw
+            *lines, partial = partial.split(b"\n")
+            for line in lines:
+                watch(line.decode("utf-8", "replace"))
+
+    reader = threading.Thread(target=pump, daemon=True)
+    reader.start()
+    timed_out = False
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        process.kill()
+        process.wait()
+    raw_peer.stop.set()
+    reader.join(timeout=5)
+    return process.returncode, b"".join(chunks).decode("utf-8", "replace"), timed_out
 
 
 def sweep_seeds(cmd, args, session_steps=None):
@@ -656,6 +701,16 @@ def main():
         help="Do what the image asks with HERMES-BENCH lines, through QEMU's qtest and monitor.",
     )
     parser.add_argument("--session", help="A file saying what to feed the image's input, and what must come back.")
+    parser.add_argument(
+        "--net-peer",
+        action="store_true",
+        help="Run tools/net_peer alongside, for the image to reach. {peer_mac} in QEMU's arguments says where.",
+    )
+    parser.add_argument(
+        "--net-raw-peer",
+        action="store_true",
+        help="Run tools/net_peer's frame-level peer for QEMU to connect to, at {raw_port} in its arguments.",
+    )
     parser.add_argument("--disk-arg", action="append", default=[], help="QEMU's arguments for the disk.")
     parser.add_argument("--disk-size")
     parser.add_argument("--disk-mkfs", help="Format the disk with mkfs.fat first, with this FAT size.")
@@ -673,10 +728,23 @@ def main():
         disk, disk_args = prepare_disk(args)
         args.qemu_arg += disk_args
 
+    peer = None
+    raw_peer = None
+    peer_monitor = None
+    if args.net_peer:
+        peer = net_peer.Peer()
+        args.qemu_arg = [arg.replace("{peer_mac}", peer.mac()).replace("{tftp_dir}", peer.directory) for arg in args.qemu_arg]
+    if args.net_raw_peer:
+        raw_peer = net_peer.RawPeer()
+        args.qemu_arg = [arg.replace("{raw_port}", str(raw_peer.port)) for arg in args.qemu_arg]
+
     reset_log = None
     bench = None
     if args.qemu:
         monitor_args = ["-monitor", "none"]
+        if peer:
+            peer_monitor = net_peer.Monitor()
+            monitor_args = peer_monitor.qemu_args()
         if args.bench:
             bench = Bench()
             monitor_args = bench.qemu_args()
@@ -710,7 +778,18 @@ def main():
     started = time.monotonic()
     session = None
     if session_steps is None:
-        status, output, timed_out = run_image(cmd, args.timeout, bench=bench)
+
+        def learn_hostfwd():
+            try:
+                peer.set_hostfwd(peer_monitor.usernet())
+            except OSError as error:
+                peer.problem(f"QEMU's monitor: {error}")
+
+        monitor = (peer_monitor, learn_hostfwd) if peer_monitor else None
+        if raw_peer:
+            status, output, timed_out = run_image_with_raw_peer(cmd, args.timeout, raw_peer)
+        else:
+            status, output, timed_out = run_image(cmd, args.timeout, bench=bench, monitor=monitor)
     else:
         status, output, timed_out, session = run_image(cmd, args.timeout, None, session_steps, bench=bench)
     elapsed = time.monotonic() - started
@@ -720,6 +799,12 @@ def main():
     problems = (session.verdict() if session else []) or verdict(result, status, SUCCESS_STATUS[args.exit_kind], timed_out)
     if bench:
         problems += bench.problems
+    if peer:
+        problems += peer.problems
+        for note in peer.notes:
+            print(f"net_peer: {note}")
+    if raw_peer:
+        problems += raw_peer.problems
     log_problems = check_logs(args, output)
 
     if not problems and reset_log:

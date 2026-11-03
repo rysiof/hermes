@@ -109,7 +109,7 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" --console-serial
                     ("expect-cpu-resets", str(board.get("cpus", 1) * (CPU_RESETS_AT_START + ctx.attr.expect_resets * board.get("cpu_resets_per_reset", CPU_RESETS_PER_RESET)) + (ctx.attr.expect_resets + 1) * board.get("cpu_resets_per_boot", 0)) if ctx.attr.expect_resets else ""),
                 )
                 if value
-            ] + (["--bench"] if ctx.attr.bench else [])),
+            ] + (["--bench"] if ctx.attr.bench else []) + (["--net-peer"] if ctx.attr.net_peer else []) + (["--net-raw-peer"] if ctx.attr.net_raw_peer else [])),
         ),
     )
     expected = [f for f in (ctx.file.log_expect, ctx.file.telemetry_expect, ctx.file.session) if f]
@@ -142,6 +142,8 @@ _hermes_qemu_test = rule(
         "qemu_args": attr.string_list(),
         "disk_fsck": attr.bool(),
         "bench": attr.bool(),
+        "net_peer": attr.bool(),
+        "net_raw_peer": attr.bool(),
         "_runner": attr.label(
             default = "//tools/qemu_runner",
             cfg = "target",
@@ -248,7 +250,7 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
@@ -280,6 +282,10 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
 
     `bench` lets the image ask for what it can't do by itself, such as moving a line outside the
     machine, with `hermes::test::bench`. See `Bench` in `tools/qemu_runner`.
+
+    `net_peer` runs `tools/net_peer` alongside, for an image on QEMU's `-netdev user` to reach, with its port in
+    `{peer_mac}` in `qemu_args`. `net_raw_peer` runs its frame-level half, for `-netdev socket,connect=` at
+    `{raw_port}`.
 
     `session` is a file of lines to feed the image's input, by its real serial port, and the replies
     to check as they'd appear on a terminal: see `parse_session` in `tools/qemu_runner`. Without
@@ -314,6 +320,8 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             qemu_args = qemu_args if "qemu" in BOARDS[board] else [],
             disk_fsck = disk_fsck,
             bench = bench,
+            net_peer = net_peer and "qemu" in BOARDS[board],
+            net_raw_peer = net_raw_peer and "qemu" in BOARDS[board],
             size = size,
             tags = tags + ["qemu"] + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
         )

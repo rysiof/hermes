@@ -71,6 +71,8 @@ pub mod mem;
 pub mod mem_blocks;
 #[cfg(CONFIG_MM)]
 pub mod mm;
+#[cfg(CONFIG_NETWORKING)]
+pub mod net;
 #[cfg(CONFIG_NVS)]
 pub mod nvs;
 #[cfg(CONFIG_OTP)]

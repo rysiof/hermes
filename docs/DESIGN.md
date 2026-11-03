@@ -1788,7 +1788,6 @@ with interrupts counted as whoever they interrupted, and anything shorter than a
 the oldest, with the time from `timing`. There's no CTF, nothing else is hooked, and no tool decodes it:
 `Record::from_bytes` does that.
 
-
 ### 7.19 The M profile of 32-bit Arm
 
 | Board | Rust target | QEMU machine | Memory protection | Timer | RAM |
@@ -1856,6 +1855,7 @@ that for real, by having QEMU put each instruction in a block of its own, as it 
 between them: it fails without the masking, and passes on any host speed. Real nRF51s have no SysTick,
 though QEMU's M0 does, so the timer is TIMER0, in `drivers/src/timer/nrf_timer.rs`. Kconfig's defaults
 fit 16 KiB of RAM when `SMALL_RAM`, as `ARMV6_M` selects: stacks, 12 threads and 33 lines.
+
 ### 7.20 The A and R profiles of 32-bit Arm
 
 `arch/arm32` has a module per profile. `cortex_ar.rs` is what A and R share, and `cortex_a.rs` and
@@ -2196,6 +2196,7 @@ the privileged spec; threads interleaved at every point a real one can block, wi
 on both tracking styles and both policies. `tests/mm`, on every MMU board: `mapping`, `paging` (and `paging_nru` on four),
 `paging_user`, `paging_ram_disk`, `tracking`, the `guard_*` and `refuse_*` images that end in a named panic; `paging_disk` on real
 virtio disks on four boards; `tracking_svade` with QEMU told to fault for A and D.
+
 ### 7.24 DMA
 
 `hermes::dma` is Zephyr's `include/zephyr/drivers/dma.h`, as a trait and a safe layer above it. `dma_config`,
@@ -2433,85 +2434,6 @@ work queues and the other schedulers go by which thread runs before which, which
 shareability (on TCG, memory is just coherent), `CPUECTLR.SMPEN` on a Cortex-A53, which real hardware needs and this doesn't set, and
 timing of an IPI. All four boards run; `kcore::smp` is modelled as well.
 
-### 7.28 More driver classes
-
-The classes `docs/ZEPHYR_PORT.md` lists as having an emulator or a QEMU device, with a table there of what each has
-and how far it's been shown to work. Each has the same shape as the classes of §7.14: a trait and all logic in
-`kcore`, tested on the host against models written from datasheets; a driver in `drivers/src/<class>/` that opens its
-registers; `hermes::<class>::get("label")`. There's a Kconfig option for each class and each driver, and every node is
-`disabled` on a board unless a test's overlay wants it, so that nothing's paid for unless it's used. Parts on the simulated
-I2C bus are *model*, and are not claimed to work on hardware.
-
-```rust
-let can = hermes::can::get("can0").unwrap();
-can.set_bitrate(500_000)?;
-can.add_rx_filter(Filter::exact(Id::Standard(0x123)), on_frame, 0)?;
-can.start()?;
-can.send(&Frame::data(Id::Standard(0x123), &[1, 2, 3])?)?;
-
-let sensor = hermes::sensor::get("temp0").unwrap();
-sensor.fetch()?;
-let degrees = sensor.get(Channel::AmbientTemp)?;
-```
-
-**PCI Express.** `kcore::pcie` walks a hierarchy as firmware would: it numbers bridges, depth first, with a window onto what's
-behind each, and sizes and places every region. `drivers::pcie` opens ECAM. `storage::pci` is still what the older drivers use, on bus
-0 at function 0. The walk rewrites what firmware left, so it only happens with `hermes,enumerate` on the node, and those older drivers
-then place theirs over it. Its test talks to `edu` behind a root port and behind a root port and a PCI bridge, whose registers can't
-be faked by anything in between. It doesn't do hot plug, prefetchable bridge windows, or 64-bit bridge memory.
-
-**CAN.** Classic frames only. A `Controller` over a `CanChip` adds filters, which are all in software, as no controller's hardware
-ones can say what's asked. Each thing done to a chip is one short step behind an `IrqCell`, with waiting for a frame to go between
-steps, so that an interrupt can always get at it: a chip behind a `BusLock` had no way to take a frame out when a sender held it. On a
-level-triggered line, that would have been a storm the sender never got back from. Sending is a blocking `send`, counted in looks at the chip
-rather than time. A handler can reply from where it's called, and gets `Busy` if somebody else is mid-send.
-
-| Found in QEMU's SJA1000 | So |
-|---|---|
-| Leaving reset mode has a test that can't be true, so filters are never loaded | Nothing notices: hardware filters are left open anyway |
-| A remote frame asking for data is stored with that many bytes after it, and let go without them, so the next is read from the wrong place | Remote frames in its test ask for nothing. A real one stores none, and that's `kcore`'s model |
-| Self reception isn't there at all | `Mode::Loopback` is only checked against the model |
-| No frame ever goes unacknowledged | Taking back a frame, and bus-off, are only checked against the model |
-
-| Found in QEMU's Xilinx CAN | So |
-|---|---|
-| The ID register goes on its bus as it is, untranslated | It only works among themselves, and frames aren't compatible with another kind of controller on the bus |
-| Data bytes are the other way round from the manual, but the same way both ways | Only the model checks which way round they are |
-
-Getting INTx from a card to a line was the board's job, as the walk doesn't do it: on `q35` it's `slot % 4 + 20`, past pin 20 which the HPET has, and on
-`virt` `35 + slot % 4`, which their devicetrees say for fixed slots. Nothing yet routes one from `interrupt_pin` by itself.
-
-**Sensors.** `fetch` takes a sample, and `get` says what it was, as Zephyr's, in millionths of the channel's unit. The bench sets what
-QEMU's parts read, by QOM. What's not known from QEMU's models: a TMP421 keeps what it's told at the step below; a LSM303 magnetometer
-keeps its temperature right justified, which the datasheet doesn't, and refuses a negative field as an unsigned number. So neither's asserted against
-QEMU, and each is in `kcore`. BME280's compensation gets the datasheet's own example right, for temperature and pressure; humidity's checked by the same
-formula worked in Python. Emulators are `sensor::emul`, on `hermes,sim-sensor-i2c`, through the real bit-banging.
-
-**ADC, DAC and PWM.** QEMU's XADC holds what's written to its registers and converts nothing, so what its test shows is the interface: an answer
-one command behind, which is easy to get wrong. A test puts values in through that interface itself. There's no DAC in QEMU to speak of.
-SiFive's PWM has one period for its three channels, so changing one under another is refused. There's no output anywhere to look at, so a test
-catches its compare going off and its counter going back, and since those run on QEMU's main thread, without a claim about when: only that
-the counter hadn't reached it when it hadn't gone off.
-
-**Mailbox and firmware.** One answer per request on the property channel, polled, so nothing's connected to its interrupt. A request is in a
-buffer that the firmware answers in place. A real firmware leaves a tag it doesn't know unmarked, and QEMU's marks it with no length, so wanting an answer
-covers both. `clock_control` for the Raspberry Pi is the firmware's: QEMU's own numbers for each, and it doesn't remember a rate it's told.
-
-**Virtio's three.** `virtio-keyboard` is a queue of buffers for events, and needs a transport that can write configuration, which `Transport` now
-can. Its config is `select` and `subselect`, then what those select. `virtio-gpu`'s 2D commands go between a resource in the host and this side's memory.
-The bench has `screen`, which has QEMU's `screendump` read back a pixel and write it into the image's memory, so that its test sees what QEMU would
-draw. `virtio-crypto`'s built-in backend says it can only do AES in CBC mode, and its test only asks that of it, against NIST's vectors, and every other
-mode's refused for that. All three have only been run against QEMU: their protocols aren't in `kcore::virtio::model`, whose job is telling
-lies, and only their encoding is host-tested, so they don't have the checks against a device that lies that disk and network have.
-
-**What no test here can catch**, found by mutations surviving, and so taken out of the list. QEMU's GPU shows a transfer without a flush, as `screendump` reads
-the surface itself, so that `RESOURCE_FLUSH` is sent and nothing shows it's needed. The firmware's mailbox reaches memory by any alias of an address, so `0xc000_0000` is from the
-manual and unchecked. QEMU's crypto device goes by a session's direction and ignores a request's opcode, which only `kcore` checks, as it does the GEM's management enable, which QEMU doesn't require.
-
-**Limits.** Sensors, gauges and chargers are I2C only, and polled. `gpio-keys` doesn't debounce, as there's no clock this far down. LEDs and regulators have one
-pin a device, and no delay after turning on. FPGAIO only remembers, so nothing's known about a light or a rail. A `can::send` to a bus nobody's on spins for a
-million looks at it.
-
 ### 7.26 More architectures, and how Rust gets to them
 
 Four more ports, and three more boards on ports there were. All four architectures stay on the stable
@@ -2607,6 +2529,152 @@ was checked once by hand, with 2-second sleeps against the host's clock: no test
 - `rustc` warns on `+soft-float` and the Xtensa features that it can't vouch for them, on each crate. It's only a warning
   while every crate and `core` agree, which the toolchain sees to.
 - `power_off` on the machines without one, `qemu_malta`, `qemu_leon3` and `qemu_xtensa`, is asking QEMU to stop.
+
+### 7.27 Networking
+
+A port of Zephyr's `subsys/net`, written for Hermes: no C, no third-party stack, and no shape in common with Zephyr's apart from what the protocols dictate. `hermes::net` is all off by default, and an image with none of it has none of it.
+
+**Where things are.** Everything that decides anything is in `kcore::net`, in safe code, with no allocator and no clock: `wire` (parsing and writing every header), `checksum`, `neighbour` (ARP's and NDP's table), `reassembly`, `tcp` (one connection's state machine), `datagram`, `dhcpv4`, and then `stack`, which is interfaces, routing, sockets and everything that joins those up, driven by one `Stack::poll(now, devices, buffers, budget)`. Above that are `dns`, `sntp`, `mqtt`, `coap`, `http`, `tftp` and `websocket`, which are only codecs. `kernel/src/net` holds one `Stack` behind a mutex and runs it on a thread, with `socket` and a client for each of those protocols on top.
+
+So the whole of it runs on the host. `Stack` is generic over `Features`, whose constants fold away, and const generics for all its sizes, which is how Kconfig gets to change what's built: `kernel/src/net/mod.rs` makes both from `CONFIG_*`.
+
+**One thread does everything.** Socket calls change what's in sockets and wake the thread, and only it touches devices. That makes the stack's own state simple, as nothing in it can wait: a datagram whose neighbour isn't known yet stays at the front of its socket's queue, and a TCP segment that can't go hasn't been sent, since sending is a look and then a commit. So there's no pool of packets to run out of, and no frame queues behind ARP. A socket's buffers are the only ones it has.
+
+```rust
+let interface = hermes::net::attach("eth0")?;                 // a device, by its label
+interface.start_dhcp()?;
+interface.wait_for_ipv4(Timeout::from_millis(5000))?;
+
+let mut stream = TcpStream::connect(server, Timeout::from_millis(5000))?;
+stream.write_all(b"hello", Timeout::Forever)?;
+let count = stream.read(&mut buffer, Timeout::from_millis(100))?;  // Ok(0) is the end of the stream
+
+let listener = TcpListener::bind(address, 2)?;
+let (stream, peer) = listener.accept(Timeout::Forever)?;
+
+let socket = UdpSocket::bind(address)?;
+socket.send_to(b"hello", peer, Timeout::Forever)?;
+
+// With CONFIG_POLL, a socket goes in `hermes::poll` with anything else.
+let mut events = [socket.poll_event(READABLE), PollEvent::semaphore(&STOP)];
+poll(&mut events, Timeout::Forever)?;
+```
+
+**Sockets are Rust-shaped.** There's no `socket()`, no file descriptors and no `zsock_*`. Each kind has its own type, which owns it and closes it when dropped, so a listener can't be read from, and what's configured out doesn't exist. Each has an `Event` that always says what could be done with it, which is what blocking calls wait on and what `hermes::poll` can too. It's updated with the stack locked, so finding nothing to read and then waiting can't miss anything arriving between the two.
+
+**A flood can't take the CPU.** The thread takes at most `CONFIG_NET_RX_BUDGET` frames from each device each time round, and if there might be more, it sleeps for at least one whole tick longer than it was just busy. That caps it at half of the time however high its priority is, and however fast frames come. What doesn't get read waits in the device, whose queue fills, and then it's lost, as it should be. `tests/net/flood.rs` has a device with no end of valid frames, so that this can't be made to pass by the host being slow: if the thread doesn't rest, a lower priority thread never finishes and the run times out. Against real devices, a Python flood through `hostfwd` and one on QEMU's socket netdev are also seen not to starve anything, but those can't show that the pacing is what does it: a guest can outrun what reaches it, so it's only the device that never runs out that fails when the pacing is taken away.
+
+**What it's tested against.** `tools/net_peer` is the far end: real sockets on the host's own TCP/IP stack, reached through QEMU's `-netdev user`, which turns 10.0.2.2 and `fec0::2` into the host's loopback, with nothing going near the outside world. Which port is the one thing an image can't know with tests running side by side, so it's in the low two bytes of its MAC address: `{peer_mac}` in `qemu_args`. The port QEMU forwards in with `hostfwd=tcp:127.0.0.1:0-:8080` is read from its monitor, so two tests can never want the same one. Both those are `net_peer = True` on `hermes_test`.
+
+| Test | Boards | The far end |
+|---|---|---|
+| `kcore::net` | The host | Models: scripted segments, two `Tcb`s or `Stack`s with a network that loses, reorders, duplicates and corrupts between them, a reference for each stream and for reassembly, and noise and mutated frames for all the parsers |
+| `//tests/net:slirp` | `qemu_x86_64`, `arm64`, `riscv32`, `riscv64` | QEMU's DHCP, ARP, NDP and ICMP. Slirp's TCP, with the host's behind it: a megabyte each way, with CRCs compared by both ends. Both directions at once, in by `hostfwd`, IPv6, and UDP fragmented both ways |
+| `//tests/net:apps` | The same | Python's own HTTP server and client, slirp's own TFTP server, and small servers in `net_peer` for DNS, SNTP, MQTT, CoAP and WebSocket |
+| `//tests/net:raw` | The same | `net_peer.RawPeer`, on a socket netdev: frames written by hand, ARP and ICMP checked with its own arithmetic, thousands of malformed frames, and a flood |
+| `//tests/net:flood` | The same | A device in the image that never runs out |
+| `//tests/net:loopback` | Those and `native_sim` | Itself, for blocking, timeouts, readiness, polling, and running out |
+| `//tests/net:config` | `native_sim`, `qemu_riscv64` | What each option does, for `ci/config_matrix.sh` to run with each off |
+
+What a slirp far end means: its TCP is in QEMU, derived from BSD's, and relays to a socket of the host's. So this stack has really talked to one that isn't its own, and the host's has had the bytes after that, but what's on the virtual wire was slirp's. Its options are few: in a capture of its IPv4 SYN-ACKs there's only a maximum segment size, so timestamps, selective acknowledgment and window scaling never get offered. It also won't drop or reorder, so that's for the models, and fast retransmit, zero windows and so on have only run on them. It doesn't fragment IPv6, so the IPv6 fragment code has only run against itself. `hostfwd` only carries TCP and UDP, so a ping to this end comes from `RawPeer`.
+
+DNS isn't to slirp's own forwarder, which asks whatever servers the host is configured with, and that's not something a test can say anything about with no internet. It's slirp's address of 10.0.2.2 and `net_peer`'s server instead. What slirp gives through DHCP is checked as its address, 10.0.2.3.
+
+**What testing found.** After retransmitting, a pure ACK has to carry the furthest sequence number sent, not the one it went back to. With both ends retransmitting at once, neither would look at the other's ACK, since it's before what they've had, and the connection would die: only a wire that loses things in both directions at once showed it. A shut window with data in flight mustn't count as lost, or a far end that's only slow gets dropped. Slirp with `ipv6=on` alone turns IPv4 off, which looks a lot like a broken DHCP client.
+
+A full list of out-of-order pieces mustn't stop the very next byte from being taken, or a connection stops for good. That one came from reading the code rather than from a failure: no transfer has been seen to hit it, and it has a test of its own.
+
+**What each thing is, by the rules of `docs/ZEPHYR_PORT.md`.**
+
+- *Runs*: Ethernet on `virtio-net` (PCI on all four boards, MMIO on `qemu_arm64` and `qemu_riscv64`), ARP, IPv4, ICMPv4, IPv4 fragments both ways, UDP, TCP, sockets and poll integration, loopback (with `native_sim`), IPv6, ICMPv6, NDP, SLAAC, duplicate address detection's success path, DHCPv4 (discover to bound, on slirp), DNS with CNAMEs, SNTP, MQTT 3.1.1 at QoS 0 and 1 with keep-alive, CoAP with retransmission, HTTP/1.1 client and server, TFTP both ways, WebSocket client.
+- *Model*: TCP's loss, reordering, fast retransmit, congestion control, zero windows and challenge ACKs. DHCP's renewal, rebinding, expiry and NAK. Duplicate address detection failing, routers expiring. IPv6 fragments from anything but itself. `Ethernet` on anything but `virtio-net`, which is the only device there is.
+- *Absent, of Zephyr's 1,281 Kconfig symbols and 260,000 lines of C in `subsys/net`*:
+  - **L2**: all but Ethernet. PPP, 802.15.4 and 6LoWPAN, Wi-Fi, CAN, OpenThread, virtual interfaces, VLANs, bridging, gPTP, LLDP, TSN, promiscuous mode, zero-copy.
+  - **IP**: forwarding and a routing table of more than a gateway, IGMP and MLD (so joining multicast groups: virtio-net without its control queue gets all frames anyway, and a real switch might not send them), PMTU discovery, IPv4 autoconfiguration and address conflict detection, IPv6 privacy extensions, NAT, packet filters, traffic classes, `net_mgmt` events and `conn_mgr`, DHCPv6, DHCP's server, a shell.
+  - **TCP**: selective acknowledgment, window scaling so windows stop at 64 KiB, timestamps and PAWS, keepalive, ECN. TIME-WAIT is 1.5 s rather than 2 MSL, as Zephyr's is by default, and a socket in it can be taken for a new connection if nothing else is free.
+  - **Sockets**: any POSIX-shaped API, `getaddrinfo`, TLS and DTLS, raw and packet sockets, socketpair, socket services, offloading. And **user mode**: none of this can be called from a user thread or a module.
+  - **Protocols**: LwM2M, QUIC, SSH, FTP, SOCKS, RTP, PTP, MQTT-SN, OCPP, WireGuard, zperf, Prometheus, mDNS and LLMNR, and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will, credentials or TLS; CoAP is a client with no block-wise transfer or Observe; HTTP is one exchange per connection, with no HTTP/2, TLS or chunked requests; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
+
+**Limits.** The driver polls, as all of virtio does, so the thread wakes every `CONFIG_NET_POLL_INTERVAL_MS` for as long as there's a device, and latency is about that, and what can come in is 8 frames per wake-up. `NET_MAX_CONTEXTS` sockets of each kind, each with its buffers all the time: with defaults that's about 130 KiB for TCP. Random numbers for sequence numbers, ports, DHCP and DNS IDs are `hermes::random`'s, which isn't cryptographic and is only as good as what seeded it, and a board with no entropy source seeds it with the clock: that's what RFC 6528 is meant to defend against, and without a real source it doesn't. Nothing here guards against an attacker who can see the traffic: there's no TLS at all. A socket's `Event` is `FAILED` once and for ever, with what went wrong said by the next call. ICMP errors are never acted on, so a host saying a port is unreachable to UDP goes unheard, and TCP finds out by timing out. A neighbour that's stopped answering stays believed until its 60 s are up, as this has only "known" and "being asked", where RFC 4861 has reachability confirmation. Cortex-M0 can't have any of it, for want of both RAM and CAS. `native_sim` has only loopback, as it has no simulated Ethernet device, and a flood there would prove nothing, as time only passes when every thread is asleep.
+
+### 7.28 More driver classes
+
+The classes `docs/ZEPHYR_PORT.md` lists as having an emulator or a QEMU device, with a table there of what each has
+and how far it's been shown to work. Each has the same shape as the classes of §7.14: a trait and all logic in
+`kcore`, tested on the host against models written from datasheets; a driver in `drivers/src/<class>/` that opens its
+registers; `hermes::<class>::get("label")`. There's a Kconfig option for each class and each driver, and every node is
+`disabled` on a board unless a test's overlay wants it, so that nothing's paid for unless it's used. Parts on the simulated
+I2C bus are *model*, and are not claimed to work on hardware.
+
+```rust
+let can = hermes::can::get("can0").unwrap();
+can.set_bitrate(500_000)?;
+can.add_rx_filter(Filter::exact(Id::Standard(0x123)), on_frame, 0)?;
+can.start()?;
+can.send(&Frame::data(Id::Standard(0x123), &[1, 2, 3])?)?;
+
+let sensor = hermes::sensor::get("temp0").unwrap();
+sensor.fetch()?;
+let degrees = sensor.get(Channel::AmbientTemp)?;
+```
+
+**PCI Express.** `kcore::pcie` walks a hierarchy as firmware would: it numbers bridges, depth first, with a window onto what's
+behind each, and sizes and places every region. `drivers::pcie` opens ECAM. `storage::pci` is still what the older drivers use, on bus
+0 at function 0. The walk rewrites what firmware left, so it only happens with `hermes,enumerate` on the node, and those older drivers
+then place theirs over it. Its test talks to `edu` behind a root port and behind a root port and a PCI bridge, whose registers can't
+be faked by anything in between. It doesn't do hot plug, prefetchable bridge windows, or 64-bit bridge memory.
+
+**CAN.** Classic frames only. A `Controller` over a `CanChip` adds filters, which are all in software, as no controller's hardware
+ones can say what's asked. Each thing done to a chip is one short step behind an `IrqCell`, with waiting for a frame to go between
+steps, so that an interrupt can always get at it: a chip behind a `BusLock` had no way to take a frame out when a sender held it. On a
+level-triggered line, that would have been a storm the sender never got back from. Sending is a blocking `send`, counted in looks at the chip
+rather than time. A handler can reply from where it's called, and gets `Busy` if somebody else is mid-send.
+
+| Found in QEMU's SJA1000 | So |
+|---|---|
+| Leaving reset mode has a test that can't be true, so filters are never loaded | Nothing notices: hardware filters are left open anyway |
+| A remote frame asking for data is stored with that many bytes after it, and let go without them, so the next is read from the wrong place | Remote frames in its test ask for nothing. A real one stores none, and that's `kcore`'s model |
+| Self reception isn't there at all | `Mode::Loopback` is only checked against the model |
+| No frame ever goes unacknowledged | Taking back a frame, and bus-off, are only checked against the model |
+
+| Found in QEMU's Xilinx CAN | So |
+|---|---|
+| The ID register goes on its bus as it is, untranslated | It only works among themselves, and frames aren't compatible with another kind of controller on the bus |
+| Data bytes are the other way round from the manual, but the same way both ways | Only the model checks which way round they are |
+
+Getting INTx from a card to a line was the board's job, as the walk doesn't do it: on `q35` it's `slot % 4 + 20`, past pin 20 which the HPET has, and on
+`virt` `35 + slot % 4`, which their devicetrees say for fixed slots. Nothing yet routes one from `interrupt_pin` by itself.
+
+**Sensors.** `fetch` takes a sample, and `get` says what it was, as Zephyr's, in millionths of the channel's unit. The bench sets what
+QEMU's parts read, by QOM. What's not known from QEMU's models: a TMP421 keeps what it's told at the step below; a LSM303 magnetometer
+keeps its temperature right justified, which the datasheet doesn't, and refuses a negative field as an unsigned number. So neither's asserted against
+QEMU, and each is in `kcore`. BME280's compensation gets the datasheet's own example right, for temperature and pressure; humidity's checked by the same
+formula worked in Python. Emulators are `sensor::emul`, on `hermes,sim-sensor-i2c`, through the real bit-banging.
+
+**ADC, DAC and PWM.** QEMU's XADC holds what's written to its registers and converts nothing, so what its test shows is the interface: an answer
+one command behind, which is easy to get wrong. A test puts values in through that interface itself. There's no DAC in QEMU to speak of.
+SiFive's PWM has one period for its three channels, so changing one under another is refused. There's no output anywhere to look at, so a test
+catches its compare going off and its counter going back, and since those run on QEMU's main thread, without a claim about when: only that
+the counter hadn't reached it when it hadn't gone off.
+
+**Mailbox and firmware.** One answer per request on the property channel, polled, so nothing's connected to its interrupt. A request is in a
+buffer that the firmware answers in place. A real firmware leaves a tag it doesn't know unmarked, and QEMU's marks it with no length, so wanting an answer
+covers both. `clock_control` for the Raspberry Pi is the firmware's: QEMU's own numbers for each, and it doesn't remember a rate it's told.
+
+**Virtio's three.** `virtio-keyboard` is a queue of buffers for events, and needs a transport that can write configuration, which `Transport` now
+can. Its config is `select` and `subselect`, then what those select. `virtio-gpu`'s 2D commands go between a resource in the host and this side's memory.
+The bench has `screen`, which has QEMU's `screendump` read back a pixel and write it into the image's memory, so that its test sees what QEMU would
+draw. `virtio-crypto`'s built-in backend says it can only do AES in CBC mode, and its test only asks that of it, against NIST's vectors, and every other
+mode's refused for that. All three have only been run against QEMU: their protocols aren't in `kcore::virtio::model`, whose job is telling
+lies, and only their encoding is host-tested, so they don't have the checks against a device that lies that disk and network have.
+
+**What no test here can catch**, found by mutations surviving, and so taken out of the list. QEMU's GPU shows a transfer without a flush, as `screendump` reads
+the surface itself, so that `RESOURCE_FLUSH` is sent and nothing shows it's needed. The firmware's mailbox reaches memory by any alias of an address, so `0xc000_0000` is from the
+manual and unchecked. QEMU's crypto device goes by a session's direction and ignores a request's opcode, which only `kcore` checks, as it does the GEM's management enable, which QEMU doesn't require.
+
+**Limits.** Sensors, gauges and chargers are I2C only, and polled. `gpio-keys` doesn't debounce, as there's no clock this far down. LEDs and regulators have one
+pin a device, and no delay after turning on. FPGAIO only remembers, so nothing's known about a light or a rail. A `can::send` to a bus nobody's on spins for a
+million looks at it.
 
 ## 8. Physical boards
 

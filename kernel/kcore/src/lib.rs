@@ -40,6 +40,7 @@ pub mod mbox;
 pub mod mdio;
 pub mod mem;
 pub mod mem_blocks;
+pub mod net;
 pub mod onoff;
 pub mod otp;
 pub mod pagetable;

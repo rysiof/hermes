@@ -1,0 +1,16 @@
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
+
+py_library(
+    name = "lib",
+    srcs = ["net_peer.py"],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "net_peer_test",
+    size = "small",
+    srcs = ["net_peer_test.py"],
+    imports = ["."],
+    deps = [":lib"],
+)

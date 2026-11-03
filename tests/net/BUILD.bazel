@@ -1,0 +1,125 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS", "VIRTIO_MMIO_ARGS")
+
+_VIRTIO_BOARDS = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_x86_64"]
+
+hermes_test(
+    name = "loopback",
+    srcs = ["loopback.rs"],
+    boards = ["native_sim"] + _VIRTIO_BOARDS,
+    conf = "loopback.conf",
+    timeout_secs = 120,
+    size = "medium",
+)
+
+# QEMU's default interface on arm64's virt would otherwise be found first.
+_SLIRP = [
+    "-nic",
+    "none",
+    "-netdev",
+    "user,id=n0,ipv4=on,ipv6=on,hostfwd=tcp:127.0.0.1:0-:8080,hostfwd=udp:127.0.0.1:0-:9000,hostfwd=udp:127.0.0.1:0-:9001",
+    "-device",
+    "virtio-net-pci,romfile=,netdev=n0,mac={peer_mac}",
+]
+
+hermes_test(
+    name = "slirp",
+    srcs = ["slirp.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "slirp.conf",
+    net_peer = True,
+    overlay = "net.overlay",
+    qemu_args = _SLIRP,
+    size = "large",
+    timeout_secs = 400,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "flood",
+    srcs = ["flood.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "flood.conf",
+    timeout_secs = 200,
+    size = "medium",
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "raw",
+    srcs = ["raw.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "raw.conf",
+    net_raw_peer = True,
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "socket,id=n0,connect=127.0.0.1:{raw_port}",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    timeout_secs = 400,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "config",
+    srcs = ["config.rs"],
+    boards = ["native_sim", "qemu_riscv64"],
+    conf = "config.conf",
+    timeout_secs = 60,
+)
+
+# A case for what's left of the kernel with the whole of it left out, on everything, as it's cheap.
+hermes_test(
+    name = "off",
+    srcs = ["off.rs"],
+    boards = ALL_BOARDS,
+)
+
+hermes_test(
+    name = "apps",
+    srcs = ["apps.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "apps.conf",
+    net_peer = True,
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off,tftp={tftp_dir},hostfwd=tcp:127.0.0.1:0-:8080",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac={peer_mac}",
+    ],
+    size = "large",
+    timeout_secs = 400,
+    deps = ["//drivers"],
+)
+
+# The same on the MMIO transport, where a board has one.
+hermes_test(
+    name = "slirp_mmio",
+    srcs = ["slirp.rs"],
+    boards = ["qemu_arm64", "qemu_riscv64"],
+    compile_data = ["common.rs"],
+    conf = "slirp.conf",
+    net_peer = True,
+    overlay = "net.overlay",
+    qemu_args = VIRTIO_MMIO_ARGS + [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=on,hostfwd=tcp:127.0.0.1:0-:8080,hostfwd=udp:127.0.0.1:0-:9000,hostfwd=udp:127.0.0.1:0-:9001",
+        "-device",
+        "virtio-net-device,netdev=n0,mac={peer_mac}",
+    ],
+    size = "large",
+    timeout_secs = 400,
+    deps = ["//drivers"],
+)
