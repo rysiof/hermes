@@ -143,3 +143,31 @@ hermes_test(
     timeout_secs = 60,
     deps = ["//drivers"],
 )
+
+# The 2016 edition: CAN FD frames and messages past 4095 bytes, through the loopback controller everywhere,
+# and between Versal's two CANFD controllers on one of QEMU's buses.
+hermes_test(
+    name = "isotp_fd",
+    srcs = ["isotp_fd.rs"],
+    boards = ALL_BOARDS,
+    conf = "isotp_fd.conf",
+    overlay = "//tests/drivers/can:loopback.overlay",
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "isotp_fd_canfd",
+    srcs = ["isotp_fd.rs"],
+    boards = ["qemu_versal"],
+    conf = "isotp_fd.conf",
+    overlay = "//tests/drivers/can:two_nodes.overlay",
+    qemu_args = [
+        "-object",
+        "can-bus,id=can",
+        "-machine",
+        "canbus0=can,canbus1=can",
+    ],
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
