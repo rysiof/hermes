@@ -6,6 +6,7 @@
 pub mod isotp;
 pub mod loopback;
 pub mod sja1000;
+pub mod uds;
 pub mod xcan;
 pub mod xcanfd;
 

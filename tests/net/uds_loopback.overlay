@@ -1,0 +1,24 @@
+/* The loopback controller, and flash in RAM for an ECU's firmware: 16 erase blocks of 1 KiB. */
+/ {
+    loopback0: can-loopback0 {
+        compatible = "zephyr,can-loopback";
+    };
+
+    sim_flash: sim-flash {
+        compatible = "hermes,sim-flash";
+        reg = <0x0 0x4000>;
+        erase-block-size = <0x400>;
+        write-block-size = <8>;
+
+        partitions {
+            compatible = "fixed-partitions";
+            #address-cells = <1>;
+            #size-cells = <1>;
+
+            firmware_partition: partition@0 {
+                label = "firmware";
+                reg = <0x0 0x4000>;
+            };
+        };
+    };
+};

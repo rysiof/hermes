@@ -156,6 +156,35 @@ hermes_test(
     deps = ["//drivers"],
 )
 
+_VERSAL_CAN_BUS = [
+    "-object",
+    "can-bus,id=can",
+    "-machine",
+    "canbus0=can,canbus1=can",
+]
+
+# A UDS tester and an ECU, on the loopback controller everywhere, and on Versal's two controllers.
+hermes_test(
+    name = "uds",
+    srcs = ["uds.rs"],
+    boards = ALL_BOARDS,
+    conf = "uds.conf",
+    overlay = "uds_loopback.overlay",
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "uds_canfd",
+    srcs = ["uds.rs"],
+    boards = ["qemu_versal"],
+    conf = "uds.conf",
+    overlay = "uds_canfd.overlay",
+    qemu_args = _VERSAL_CAN_BUS,
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
 hermes_test(
     name = "isotp_fd_canfd",
     srcs = ["isotp_fd.rs"],
