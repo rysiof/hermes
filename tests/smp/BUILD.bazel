@@ -98,3 +98,12 @@ hermes_test(
     ("fifo_one_cpu", "//tests/kernel/sched:fifo.rs", "one_cpu_fifo.conf"),
     ("cooperative_one_cpu", "//tests/kernel/sched:cooperative.rs", "one_cpu_cooperative.conf"),
 ]]
+
+hermes_test(
+    name = "suspend",
+    srcs = ["suspend.rs"],
+    boards = SMP_BOARDS,
+    conf = "suspend.conf",
+    timeout_secs = 120,
+    size = "medium",
+)

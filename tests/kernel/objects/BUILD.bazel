@@ -1,0 +1,25 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS")
+
+hermes_test(
+    name = "objects",
+    srcs = ["objects.rs"],
+    boards = ALL_BOARDS,
+    conf = "objects.conf",
+    timeout_secs = 60,
+)
+
+# What's plain code, on every CPU, and with no threads at all, which is what tells that it's not
+# depending on them, and that it fits and works in 32 and 64 bits and either alignment rule.
+hermes_test(
+    name = "libs",
+    srcs = ["libs.rs"],
+    boards = ALL_BOARDS,
+)
+
+hermes_test(
+    name = "libs_single",
+    srcs = ["libs.rs"],
+    boards = ALL_BOARDS,
+    conf = "single.conf",
+)

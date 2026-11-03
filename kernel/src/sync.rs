@@ -233,10 +233,17 @@ pub enum MutexError {
 #[cfg(CONFIG_MULTITHREADING)]
 pub use mutex::Mutex;
 #[cfg(CONFIG_MULTITHREADING)]
+pub(crate) use mutex::base_priority_changed as mutex_base_priority_changed;
+#[cfg(CONFIG_MULTITHREADING)]
 pub(crate) use mutex::waiter_left as mutex_waiter_left;
 
 #[cfg(CONFIG_MULTITHREADING)]
 mod mutex {
+    /// A thread's own priority has been changed: it may need to keep something higher, or not any more.
+    pub(crate) fn base_priority_changed(guard: &mut KernelGuard, thread: ThreadId) {
+        pi::propagate(&mut Graph(guard), thread);
+    }
+
     use super::*;
     use crate::thread::{self, WaitData, WaitList};
     use hermes_kcore::sync::pi::{self, LockGraph};

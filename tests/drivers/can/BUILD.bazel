@@ -1,6 +1,8 @@
 load("//build:defs.bzl", "hermes_test")
 load("//build:registry.bzl", "ALL_BOARDS")
 
+exports_files(["loopback.overlay"])
+
 # With no bus, on every board.
 hermes_test(
     name = "loopback",

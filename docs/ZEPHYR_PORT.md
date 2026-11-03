@@ -114,6 +114,36 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `smbus` | Under `i2c`, on `ich9` | *runs* | From before: there's no separate class |
 | `sdhc` | Under `storage`, on `sdhci-pci` | *runs* | From before: there's no separate class |
 
+**Ported since.** A protocol's label says who's on the other end, as a stack that only agrees with itself proves little. `docs/DESIGN.md` has the detail: §7.25 for SMP, §7.27 for
+networking, §7.29 for the rest.
+
+| Zephyr | Hermes | Label | Notes |
+|---|---|---|---|
+| `SMP`, `MP_MAX_NUM_CPUS`, `SCHED_CPU_MASK`, IPIs, ticket spinlocks | `CONFIG_SMP` and those | *runs* | `-smp 4` with one host thread per CPU, on four boards. Never on hardware |
+| `k_fifo`, `k_lifo`, `k_mbox` | `sync::fifo`, `sync::Mailbox` | *runs* | `tests/libs` |
+| `lib/os/onoff`, `sys_notify`, `lib/mem_blocks`, `OBJ_CORE` | `onoff`, `notify`, `mem_blocks`, `obj_core` | *runs* | `tests/libs` |
+| `lib/os/p4wq` | `hermes::p4wq` | *runs* | Declared threads, and a fixed queue |
+| `k_thread_suspend`, `_resume`, `k_wakeup`, `k_thread_priority_set` | `Thread::suspend`, `resume`, `wakeup`, `set_priority` | *runs* | Across CPUs too. A priority change keeps what a mutex lends |
+| `THREAD_NAME`, `INIT_STACKS`, `THREAD_RUNTIME_STATS` | The same options, and `thread::name`, `stack_unused`, `runtime_stats` | *runs* | And in the shell |
+| Per-thread data | `thread::local::ThreadLocal` | *runs* | Not compiler TLS, which stable Rust doesn't have |
+| `k_thread_create` from the heap | `thread::dynamic` | *runs* | |
+| Per-thread and per-priority slices | `thread::slice` | *runs*, one CPU only | Kconfig refuses it with SMP |
+| `sys_hashmap`, `sys_hash32` | `hash_map`, `hash` | *runs* | Open addressing, fixed capacity. FNV-1a, djb2 and MurmurHash3 against known answers |
+| `lib/utils/json` | `json` | *runs* | A reader and a writer. Refuses what RFC 8259 does |
+| `base64`, `cobs`, `hex`, `utf8` | Same names | *runs* | RFC 4648's vectors; the published COBS examples |
+| `lib/utils/rb`, `bitarray`, `min_heap`, `winstream` | Same names | *runs* | |
+| `timeutil`, `getopt`, `lib/uuid` | Same names | *runs* | `uuid` has text and version 4; version 5 needs SHA-1, which isn't here |
+| ARP, IPv4, IPv6, ICMP, NDP, SLAA, UDP, TCP, sockets | `hermes::net` | *runs* | QEMU's libslirp, the host's sockets behind it, and hand-written frames. Loss and congestion control are *model*. `virtio-net` and loopback only |
+| DHCPv4 | `Interface::start_dhcp` | *runs* | libslirp's server. Renewal, rebinding and NAKs are *model* |
+| HTTP, TFTP | `net::http`, `net::tftp` | *runs* | Python's HTTP server and client; libslirp's TFTP server |
+| DNS, SNTP, MQTT, CoAP, WebSocket | `net::dns` and so on | *runs*, against servers in `tools/net_peer` | No third-party implementation here |
+| Modbus TCP | `net::modbus` | *runs*, against itself | The standard's worked examples on the host |
+| Modbus RTU | `kcore::modbus` | *model* | Known CRCs. There's nothing on a serial line to talk to |
+| ISO-TP | `hermes::isotp` | *runs*, against itself | On `can_loopback`, on every threaded board |
+
+**Still absent, of `kernel/`, `lib/` and `subsys/`:** RTIO. TLS, and so HTTPS and MQTTS, and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
+POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB, Bluetooth, DFU and MCUmgr, coredump, retention, secure storage, `nvmem`, `kvss`, `mpipe`, IPC service, `dsp`, CPU frequency scaling.
+
 **Still absent from that list:** `pinctrl`, as QEMU's models have no pins to move; `led_strip`, `gnss`, `crc` as a device class
 (`kcore::crc` is the library), `w1` and `i3c`, which QEMU only has as register stubs on Aspeed; `video`, `audio`; `ipm`.
 

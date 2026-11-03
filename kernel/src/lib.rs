@@ -50,15 +50,13 @@ pub mod input;
 #[cfg(CONFIG_USERSPACE)]
 pub mod ipc;
 pub mod irq;
+#[cfg(all(CONFIG_CAN, CONFIG_MULTITHREADING))]
+pub mod isotp;
 #[cfg(CONFIG_LED)]
 pub mod led;
 #[cfg(CONFIG_LOADER)]
 pub mod loader;
 pub mod lock;
-pub mod notify;
-#[cfg(CONFIG_OBJ_CORE)]
-pub mod obj_core;
-pub mod onoff;
 #[cfg(CONFIG_LOG)]
 pub mod log;
 mod log_macros;
@@ -73,10 +71,16 @@ pub mod mem_blocks;
 pub mod mm;
 #[cfg(CONFIG_NETWORKING)]
 pub mod net;
+pub mod notify;
 #[cfg(CONFIG_NVS)]
 pub mod nvs;
+#[cfg(CONFIG_OBJ_CORE)]
+pub mod obj_core;
+pub mod onoff;
 #[cfg(CONFIG_OTP)]
 pub mod otp;
+#[cfg(CONFIG_MULTITHREADING)]
+pub mod p4wq;
 #[cfg(CONFIG_PCIE)]
 pub mod pcie;
 #[cfg(CONFIG_PM)]
@@ -132,6 +136,9 @@ pub use hermes_kcore::buf;
 pub use hermes_kcore::crc;
 pub use hermes_kcore::smf;
 pub use hermes_kcore::{Instant, Priority, ThreadId, device_define, sys_init};
+pub use hermes_kcore::{
+    base64, cobs, getopt, hash, hash_map, hex, json, min_heap, modbus, rb, timeutil, utf8, uuid, winstream,
+};
 #[cfg(CONFIG_USERSPACE)]
 pub use hermes_user as user;
 #[cfg(CONFIG_USERSPACE)]

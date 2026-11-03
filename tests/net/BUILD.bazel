@@ -123,3 +123,23 @@ hermes_test(
     timeout_secs = 400,
     deps = ["//drivers"],
 )
+
+# Both ends here, on loopback, as nothing else on the host talks it.
+hermes_test(
+    name = "modbus",
+    srcs = ["modbus.rs"],
+    boards = ["native_sim"] + _VIRTIO_BOARDS,
+    conf = "modbus.conf",
+    timeout_secs = 120,
+    size = "medium",
+)
+
+hermes_test(
+    name = "isotp",
+    srcs = ["isotp.rs"],
+    boards = ALL_BOARDS,
+    conf = "isotp.conf",
+    overlay = "//tests/drivers/can:loopback.overlay",
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)

@@ -42,8 +42,8 @@ Five decisions shape everything else:
 
 ### Non-goals for v1
 
-SMP, FPU context, separate address spaces, and networking. The design leaves
-room for SMP and FPU (§14), but v1 pays no cost for them.
+SMP, FPU context, separate address spaces, and networking. The design left
+room for SMP and FPU (§14), and v1 paid no cost for them. All have been added since, each with what it costs when it's off.
 
 ## 2. Requirements mapped to design
 
@@ -2676,6 +2676,42 @@ manual and unchecked. QEMU's crypto device goes by a session's direction and ign
 pin a device, and no delay after turning on. FPGAIO only remembers, so nothing's known about a light or a rail. A `can::send` to a bus nobody's on spins for a
 million looks at it.
 
+### 7.29 Libraries and more for threads
+
+**Libraries.** `kcore` has more that's plain code, free unless called, so no Kconfig symbol: `base64`, `bitarray`, `cobs`, `getopt`, `hash`, `hash_map`, `hex`,
+`json`, `min_heap`, `modbus`, `rb`, `timeutil`, `utf8`, `uuid` and `winstream`. As in §7.18, each is compared with a naive model under random operations, with
+known answers where a standard gives any, and fed nonsense without being allowed to panic. `tests/kernel/objects:libs` runs one answer for each on
+each CPU, with threads and without, since all that's left to go wrong there is 32-bit arithmetic and soft float, in a `timeutil` that needs `i128`, and a `json` that
+parses `f64`.
+
+The shapes differ from Zephyr's where Rust does. `json` is a `Reader` and a `Writer`. Zephyr fills a struct by a table of field descriptors, which Rust could do only with a proc macro,
+and §3 has none of those. `getopt` is an iterator, so `optarg` and `optopt` aren't globals, and a shell command can use it without having a program name.
+`rb::RbTree<K, V, N>` is an array with `u16` links, not intrusive, as the borrow checker has views on links inside other people's data, and it doesn't recurse. `hash_map` moves
+entries back on removal, so there are no tombstones to slow it down over time, where Zephyr's `oa_lp` has them. `timeutil`'s skew is an integer in parts per billion, as a board may have no FPU.
+
+**Objects, all in `tests/libs`.** FIFOs and LIFOs (`sync::fifo`), mailboxes (`sync::Mailbox`), block pools (`mem_blocks`), on-off services (`onoff`), `notify`, and an object
+list (`obj_core`). Then what can be asked about a thread (`thread::name`, `stack_info`, `stack_unused`, `runtime_stats`), a value per thread (`thread::local::ThreadLocal`), threads from the heap
+(`thread::dynamic`), and refusing a mutex wait that could never end (`CONFIG_MUTEX_DEADLOCK_DETECT`).
+
+**Slices that aren't all the same.** `CONFIG_TIMESLICE_PRIORITY` exempts the urgent, and `CONFIG_TIMESLICE_PER_THREAD` gives a thread or a level its own length and a thread a function to call as
+its slice ends. Neither is available with SMP, where each CPU keeps its own clock and goes by one length. A thread's slice starts over each time it gets the CPU back, as Zephyr's
+does, so **a more urgent thread that wakes more often than the slice is long stops those below it from ever taking turns**. Their tests found that the hard way: `join` looks once a tick, so workers below main never gave way.
+
+**Things to do to a thread.** `Thread::set_priority` changes a thread's own priority, by `base_priority` and `pi::propagate`, so lowering a thread that's holding a mutex someone's waiting on
+leaves it with what it inherits until it lets go. `Thread::suspend` takes a thread that could run out of the run queue. A thread waiting for something stays on that list, finishes
+its wait by whatever ends it, keeps what it was handed, and only then stops: so `State::Suspended` is only for threads that have nothing to wait for but a `resume`. A thread running on another CPU
+is reached by the interrupt that goes with the kernel lock, and `suspend` doesn't return until it's off that CPU, unless called from a handler, or unless someone's resumed it meanwhile. `tests/smp:suspend` holds
+that to a count that mustn't move. `wakeup` ends a `sleep`, and it's the same for a poll, which goes back to look. It doesn't touch a thread waiting for something in particular, as that would look like having got it.
+
+**The priority work queue.** `p4wq!` declares a pool of named threads and a fixed heap of items, each with a priority and an optional deadline. An idle worker waits at priority 0, so it takes the next
+and it's then at that item's priority until it's done, so that it can be preempted by what's more urgent, and not by what isn't. Once all the workers are busy, items wait, in order. One finishing goes
+straight on to the most urgent left, before anything else below it runs.
+
+**ISO-TP and Modbus.** `isotp` is on the loopback CAN controller, two threads in one image, so it's only ever met itself. `net::modbus` is Modbus TCP on the sockets of §7.27, behind `CONFIG_MODBUS`, with both ends in
+one image. `kcore::modbus` has the specification's worked examples and RTU's CRCs. RTU has nothing on a serial line to talk to, and its 3.5-character gap isn't kept by anything yet, so it's *model*.
+
+**How this came to be here.** Most of this section's work was done twice, without either knowing, and the two were reconciled at the merge: where both had something, the one with the stronger tests stayed.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator
@@ -2933,7 +2969,8 @@ has no remote. Nothing has run on physical hardware.
 | Clocks and watchdogs (§7.15) | Done |
 | Virtio (§7.16) | Done, by polling; no `virtio-console` |
 | Shell, settings and NVS (§7.17) | Done |
-| Services and libraries (§7.18) | Done, but no `p4wq` or RTIO |
+| Services and libraries (§7.18) | Done, but no RTIO |
+| Libraries and thread controls (§7.29) | Done; compiler TLS and stack protectors need nightly Rust |
 | Cortex-M (§7.19), Cortex-A and R (§7.20) | Done |
 | AArch64 variants (§7.21) | Done; no PAN |
 | Caches (§7.22) | Done; QEMU has no cache contents, so correctness is shown on the `native_sim` model |
@@ -3031,7 +3068,6 @@ Each of these passed every test on its own branch, and only showed up in the ful
   against a waiting writer. Mutexes held by a kernel thread that exits are never released. A cycle of
   mutexes deadlocks undetected. A `Timer` callback runs with the kernel lock held, and pipe writes from
   several threads can interleave.
-- The SMP path of `SpinLock` has never run with a second CPU.
 - `SCHED_FIFO` is unverified for the new primitives: their tests assume a woken urgent thread preempts.
 
 ### Limits of devices and power
@@ -3184,14 +3220,14 @@ Each of these passed every test on its own branch, and only showed up in the ful
   of the device model's levels.
 - Autostarting threads.
 - A RAM filesystem. Zephyr has none either; FAT on a `ram_disk` is what there is. User-mode access to files.
-- `p4wq` and RTIO (§7.18).
+- RTIO (§7.18).
 - Signatures, or any other check of who built a module.
 - Loading a module from a network. From a file works, by reading it to memory first.
 
 **Ports and drivers:**
 - x86_64: the APIC timer's rate is taken from the devicetree rather than calibrated.
 - Everything of Zephyr's that's tied to a SoC Hermes has no port to, which is most of its drivers, and whole
-  classes QEMU can't exercise here, such as ADC, PWM, CAN, USB, displays, sensors and wireless. No network stack.
+  classes QEMU can't exercise here, such as USB and wireless.
 - The `exit` mechanisms are hard-coded to the QEMU machines.
 - Only x86_64 Linux hosts are supported: for `native_sim`, and in the `repository_set`.
 

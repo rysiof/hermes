@@ -766,17 +766,17 @@ config TIMESLICE_PRIORITY
 	int "Threads more urgent than this priority aren't time sliced"
 	range 0 63
 	default 0
-	depends on SCHED_BITMAP
+	depends on SCHED_BITMAP && !SMP
 
 config TIMESLICE_PER_THREAD
 	bool "Time slices for particular threads and priorities, and a function called when one ends"
-	depends on SCHED_BITMAP
+	depends on SCHED_BITMAP && !SMP
 	help
 	  hermes::thread::slice. Costs some RAM per thread and per priority, and a little at each switch.
 
 config TIMESLICING_POLICY
 	def_bool y if TIMESLICE_PER_THREAD || TIMESLICE_PRIORITY != 0
-	depends on SCHED_BITMAP
+	depends on SCHED_BITMAP && !SMP
 
 config THREAD_LOCAL_STORAGE
 	bool "A value per thread"

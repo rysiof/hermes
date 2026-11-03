@@ -47,9 +47,21 @@ mod kernel {
                 ThreadStatus::Ready => "ready",
                 ThreadStatus::Blocked => "blocked",
                 ThreadStatus::Exited => "exited",
+                ThreadStatus::Suspended => "suspend",
             };
             let this = if info.is_current { "  <- this one" } else { "" };
             say!(shell, "{:>4}  {:<7}  {:>4}{}", index, state, info.priority, this);
+            #[cfg(CONFIG_THREAD_NAME)]
+            if let Some(name) = thread::name(hermes_kcore::ThreadId(index as u16)) {
+                say!(shell, "      name: {}", name.as_str());
+            }
+            #[cfg(all(CONFIG_INIT_STACKS, CONFIG_THREAD_STACK_INFO))]
+            if let (Some(info), Some(unused)) = (
+                thread::stack_info(hermes_kcore::ThreadId(index as u16)),
+                thread::stack_unused(hermes_kcore::ThreadId(index as u16)),
+            ) {
+                say!(shell, "      stack: {} of {} used", info.size - unused, info.size);
+            }
         }
         Ok(())
     }

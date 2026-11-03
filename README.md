@@ -29,7 +29,9 @@ filesystem; spinlocks, futexes, barriers, events and message queues; a device mo
 domains and system power states; string and binary logging, with telemetry; GPIO, I2C, SPI,
 EEPROM, RTC, counter, watchdog and virtio drivers; a shell, NVS, settings, zbus and more; cache
 maintenance on every architecture; DMA, with drivers for PL08x, PL330, ZDMA, SiFive PDMA and QEMU's
-`edu`; and page tables that change at runtime, with demand paging to RAM or a disk. See
+`edu`; page tables that change at runtime, with demand paging to RAM or a disk; several CPUs on four
+architectures; IPv4 and IPv6 with TCP, UDP, DHCP, DNS, SNTP, TFTP, HTTP, MQTT, CoAP, WebSocket and Modbus; ISO-TP
+over CAN; and libraries for JSON, base64, COBS, trees, hash maps and more. See
 [docs/DESIGN.md](docs/DESIGN.md), its §16 for what's built and what isn't, and
 [docs/ZEPHYR_PORT.md](docs/ZEPHYR_PORT.md) for how that compares with Zephyr.
 

@@ -40,6 +40,10 @@ config SNTP
 	bool "Asking an SNTP server for the time"
 	depends on NET_SOCKETS && NET_UDP
 
+config MODBUS
+	bool "Modbus TCP, a client and a server"
+	depends on NET_SOCKETS && NET_TCP
+
 config MQTT_LIB
 	bool "An MQTT 3.1.1 client"
 	depends on NET_SOCKETS && NET_TCP

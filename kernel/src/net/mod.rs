@@ -34,6 +34,8 @@ pub mod coap;
 pub mod dns;
 #[cfg(any(CONFIG_HTTP_CLIENT, CONFIG_HTTP_SERVER))]
 pub mod http;
+#[cfg(CONFIG_MODBUS)]
+pub mod modbus;
 #[cfg(CONFIG_MQTT_LIB)]
 pub mod mqtt;
 #[cfg(CONFIG_SNTP)]

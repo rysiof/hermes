@@ -1,0 +1,108 @@
+//! Modbus TCP on a socket, by the MBAP header in front of what `kcore::modbus` makes and reads.
+
+use super::SocketError;
+use super::socket::TcpStream;
+use crate::time::Timeout;
+use core::net::SocketAddr;
+pub use hermes_kcore::modbus::{Device, Exception, ModbusError};
+use hermes_kcore::modbus::{
+    MAX_PDU, MBAP_LEN, READ_HOLDING_REGISTERS, check_response, parse_mbap, parse_registers, serve, write_mbap,
+    write_read_request, write_registers_request,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Error {
+    Socket(SocketError),
+    Modbus(ModbusError),
+    /// The connection ended part way through a message.
+    Closed,
+}
+
+impl From<SocketError> for Error {
+    fn from(error: SocketError) -> Self {
+        Self::Socket(error)
+    }
+}
+
+impl From<ModbusError> for Error {
+    fn from(error: ModbusError) -> Self {
+        Self::Modbus(error)
+    }
+}
+
+fn read_exact(stream: &mut TcpStream, out: &mut [u8], timeout: Timeout) -> Result<(), Error> {
+    if stream.read_full(out, timeout)? == out.len() {
+        Ok(())
+    } else {
+        Err(Error::Closed)
+    }
+}
+
+/// Answers requests on a connection for as long as it lasts, which is `Ok` when the other end ends it.
+pub fn serve_connection<D: Device>(stream: &mut TcpStream, device: &mut D, timeout: Timeout) -> Result<(), Error> {
+    loop {
+        let mut header = [0; MBAP_LEN];
+        if stream.read(&mut header[..1], timeout)? == 0 {
+            return Ok(());
+        }
+        read_exact(stream, &mut header[1..], timeout)?;
+        let (transaction, unit, length) = parse_mbap(&header)?;
+        let mut request = [0; MAX_PDU];
+        read_exact(stream, &mut request[..length], timeout)?;
+        let mut response = [0; MAX_PDU];
+        let answer = serve(device, &request[..length], &mut response);
+        write_mbap(transaction, unit, answer, &mut header);
+        stream.write_all(&header, timeout)?;
+        stream.write_all(&response[..answer], timeout)?;
+    }
+}
+
+/// Asks a server for things, one at a time.
+pub struct Client {
+    stream: TcpStream,
+    transaction: u16,
+    unit: u8,
+}
+
+impl Client {
+    pub fn connect(to: SocketAddr, unit: u8, timeout: Timeout) -> Result<Self, Error> {
+        Ok(Self {
+            stream: TcpStream::connect(to, timeout)?,
+            transaction: 0,
+            unit,
+        })
+    }
+
+    fn exchange(&mut self, request: &[u8], response: &mut [u8; MAX_PDU], timeout: Timeout) -> Result<usize, Error> {
+        self.transaction = self.transaction.wrapping_add(1);
+        let mut header = [0; MBAP_LEN];
+        write_mbap(self.transaction, self.unit, request.len(), &mut header);
+        self.stream.write_all(&header, timeout)?;
+        self.stream.write_all(request, timeout)?;
+        read_exact(&mut self.stream, &mut header, timeout)?;
+        let (transaction, unit, length) = parse_mbap(&header)?;
+        if transaction != self.transaction || unit != self.unit {
+            return Err(Error::Modbus(ModbusError::NotOurs));
+        }
+        read_exact(&mut self.stream, &mut response[..length], timeout)?;
+        Ok(length)
+    }
+
+    /// Reads registers into `out`, as many as it has room for.
+    pub fn read_holding_registers(&mut self, start: u16, out: &mut [u16], timeout: Timeout) -> Result<usize, Error> {
+        let mut request = [0; 5];
+        let length = write_read_request(READ_HOLDING_REGISTERS, start, out.len() as u16, &mut request)?;
+        let mut response = [0; MAX_PDU];
+        let answer = self.exchange(&request[..length], &mut response, timeout)?;
+        Ok(parse_registers(READ_HOLDING_REGISTERS, &response[..answer], out)?)
+    }
+
+    pub fn write_registers(&mut self, start: u16, values: &[u16], timeout: Timeout) -> Result<(), Error> {
+        let mut request = [0; MAX_PDU];
+        let length = write_registers_request(start, values, &mut request)?;
+        let mut response = [0; MAX_PDU];
+        let answer = self.exchange(&request[..length], &mut response, timeout)?;
+        check_response(request[0], &response[..answer])?;
+        Ok(())
+    }
+}

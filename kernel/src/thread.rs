@@ -32,7 +32,12 @@ pub mod local;
 #[cfg(CONFIG_TIMESLICING_POLICY)]
 pub mod slice;
 
-#[cfg(any(CONFIG_INIT_STACKS, CONFIG_THREAD_NAME, CONFIG_THREAD_RUNTIME_STATS, CONFIG_THREAD_STACK_INFO))]
+#[cfg(any(
+    CONFIG_INIT_STACKS,
+    CONFIG_THREAD_NAME,
+    CONFIG_THREAD_RUNTIME_STATS,
+    CONFIG_THREAD_STACK_INFO
+))]
 pub use introspect::*;
 
 const THREADS: usize = MAX_THREADS as usize;
@@ -120,6 +125,8 @@ pub struct UserEntry {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
+    /// It could run, but has been told not to.
+    Suspended,
     Free,
     Ready,
     Blocked,
@@ -155,6 +162,8 @@ struct Slot {
     state: State,
     params: ThreadParams,
     base_priority: Priority,
+    /// Told not to run. A thread that's waiting finishes waiting, and it's only then this takes effect.
+    suspended: bool,
     wait_on: Option<WaitOn>,
     timed_out: bool,
     wait_data: WaitData,
@@ -196,6 +205,7 @@ impl Slot {
             state: State::Free,
             params: ThreadParams::priority(0),
             base_priority: 0,
+            suspended: false,
             wait_on: None,
             timed_out: false,
             wait_data: WaitData::NONE,
@@ -363,6 +373,10 @@ impl Kernel {
 
     fn make_ready(&mut self, id: ThreadId) {
         let slot = &mut self.slots[id.index()];
+        if slot.suspended {
+            slot.state = State::Suspended;
+            return;
+        }
         slot.state = State::Ready;
         let params = slot.params;
         self.sched.insert(id, params);
@@ -646,7 +660,42 @@ impl Kernel {
                     });
                 }
             }
-            State::Free | State::Exited => {}
+            State::Free | State::Exited | State::Suspended => {}
+        }
+    }
+
+    /// Stops a thread being run, now if it could be running, or else when it next could be. One on
+    /// another CPU is told by the interrupt that goes as the kernel lock does.
+    fn suspend(&mut self, id: ThreadId) {
+        let slot = &mut self.slots[id.index()];
+        match slot.state {
+            State::Ready => {
+                slot.suspended = true;
+                slot.state = State::Suspended;
+                self.sched.remove(id);
+                if self.current_or_none() == Some(id) {
+                    self.cpu().yielding = true;
+                }
+                self.choices_changed();
+            }
+            State::Blocked => slot.suspended = true,
+            State::Free | State::Exited | State::Suspended => {}
+        }
+    }
+
+    fn resume(&mut self, id: ThreadId) {
+        let slot = &mut self.slots[id.index()];
+        slot.suspended = false;
+        if slot.state == State::Suspended {
+            self.make_ready(id);
+        }
+    }
+
+    /// Ends a sleep early. Waiting for something in particular isn't a sleep, and goes on.
+    fn wake_sleeper(&mut self, id: ThreadId) {
+        let slot = &self.slots[id.index()];
+        if slot.state == State::Blocked && slot.wait_on.is_none() && slot.blocked_on.is_none() {
+            self.unblock(id);
         }
     }
 
@@ -975,7 +1024,7 @@ pub(crate) fn kill(id: ThreadId) {
                 list.0.remove(&mut k.wait_links, id);
             }
         }
-        State::Ready => {}
+        State::Ready | State::Suspended => {}
     }
     finish(&mut guard, id, ThreadEnd::Killed);
     if let Some(mutex) = mutex {
@@ -1193,6 +1242,61 @@ impl Thread {
         }
     }
 
+    /// Changes its priority from now on, keeping whatever it inherits from mutexes it holds. It lasts until
+    /// the thread is next started, which puts back the one it was declared with.
+    pub fn set_priority(&'static self, priority: Priority) {
+        if let Some(id) = self.id() {
+            set_priority_of(id, priority);
+        }
+    }
+
+    /// Stops it being run until [`Thread::resume`]. A thread in the middle of a wait finishes the wait
+    /// first, by timeout or otherwise, and stops when it could run. It stays in possession of whatever
+    /// it holds, so if that's a mutex, others can be left waiting for it. Other than from an interrupt,
+    /// it doesn't return until the thread is off whichever CPU it was on.
+    pub fn suspend(&'static self) {
+        let Some(id) = self.id() else {
+            return;
+        };
+        {
+            let mut guard = KernelGuard::lock();
+            kernel(&mut guard).suspend(id);
+            reschedule_unless_isr();
+        }
+        #[cfg(CONFIG_SMP)]
+        if !crate::irq::in_isr() {
+            loop {
+                let mut guard = KernelGuard::lock();
+                let k = kernel(&mut guard);
+                // Somebody may have resumed it in the meantime, and then it's staying.
+                if !k.on_other_cpu(id) || k.slots[id.index()].state == State::Ready {
+                    return;
+                }
+                drop(guard);
+                core::hint::spin_loop();
+            }
+        }
+    }
+
+    /// Lets a suspended thread run again.
+    pub fn resume(&'static self) {
+        if let Some(id) = self.id() {
+            let mut guard = KernelGuard::lock();
+            kernel(&mut guard).resume(id);
+            reschedule_unless_isr();
+        }
+    }
+
+    /// Ends a sleep early. Does nothing if it isn't asleep: a thread waiting for something in particular
+    /// goes on waiting.
+    pub fn wakeup(&'static self) {
+        if let Some(id) = self.id() {
+            let mut guard = KernelGuard::lock();
+            kernel(&mut guard).wake_sleeper(id);
+            reschedule_unless_isr();
+        }
+    }
+
     /// How the thread finished, once it has.
     pub fn end(&'static self) -> Option<ThreadEnd> {
         let id = self.id.load(Ordering::Relaxed);
@@ -1394,6 +1498,7 @@ fn spawn(
         slot.kernel_sp = unsafe { stack.add(size) } as usize & !15;
     }
     slot.base_priority = priority;
+    slot.suspended = false;
     slot.params = ThreadParams { priority, deadline };
     slot.blocked_on = None;
     slot.held = None;
@@ -1452,6 +1557,8 @@ pub enum ThreadStatus {
     Blocked,
     /// Finished.
     Exited,
+    /// Would run, but has been suspended.
+    Suspended,
 }
 
 /// What's known about a thread, at the moment of asking.
@@ -1473,6 +1580,7 @@ pub fn info(index: usize) -> Option<ThreadInfo> {
         State::Ready => ThreadStatus::Ready,
         State::Blocked => ThreadStatus::Blocked,
         State::Exited => ThreadStatus::Exited,
+        State::Suspended => ThreadStatus::Suspended,
     };
     Some(ThreadInfo {
         status,
@@ -1559,6 +1667,32 @@ pub fn sleep_ticks(ticks: u64) {
     let mut guard = KernelGuard::lock();
     let k = kernel(&mut guard);
     k.block_current(None, Timeout::Ticks(ticks));
+    Cpu::reschedule();
+}
+
+/// Changes a thread's own priority from now on. As [`Thread::set_priority`], for any thread by its id.
+pub fn set_priority_of(id: ThreadId, priority: Priority) {
+    assert!(priority < IDLE_PRIORITY, "priority out of range");
+    let mut guard = KernelGuard::lock();
+    let k = kernel(&mut guard);
+    k.slots[id.index()].base_priority = priority;
+    crate::sync::mutex_base_priority_changed(&mut guard, id);
+    reschedule_unless_isr();
+}
+
+/// Changes the current thread's priority from now on.
+pub fn set_current_priority(priority: Priority) {
+    set_priority_of(current(), priority);
+}
+
+/// Stops the current thread until something calls [`Thread::resume`] on it.
+pub fn suspend_current() {
+    assert!(!crate::irq::in_isr(), "suspending in an interrupt handler");
+    crate::sync::assert_no_spinlock_held();
+    let mut guard = KernelGuard::lock();
+    let k = kernel(&mut guard);
+    let id = k.current();
+    k.suspend(id);
     Cpu::reschedule();
 }
 
