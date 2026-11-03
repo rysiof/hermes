@@ -1,0 +1,5 @@
+exports_files([
+    "BUILD.crates.bazel",
+    "Cargo.lock",
+    "Cargo.toml",
+])
