@@ -11,6 +11,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py sync:      # the synchronization primitives
     ci/mutation_test.py libs:      # services and libraries
     ci/mutation_test.py net:       # the network stack
+    ci/mutation_test.py crypto:    # signatures, MACs, certificates and the CSPRNG
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1229,6 +1230,26 @@ MUTATIONS = [
  ("samples: a sample's ending not checked", 'tools/qemu_runner/qemu_runner.py', '    return problems + transcript_problems(patterns, output)', '    return transcript_problems(patterns, output)', '//tools/qemu_runner:qemu_runner_test'),
  ("samples: app store doesn't copy what a service holds to its next version", 'samples/app_store/store.rs', '            kv_value(Request::Add(key, *value)).unwrap();\n', '            let _ = (key, value);\n', '//samples/app_store:app_store_test_native_sim'),
  ("samples: app store doesn't restart what crashes", 'samples/app_store/store.rs', '_ if package.restarts > 0 => {', '_ if false => {', '//samples/app_store:app_store_test_qemu_riscv64'),
+ ('crypto: the loader checks no signature', 'kernel/src/loader.rs', '    let image = check_signature(image)?;\n    let machine', '    let _ = check_signature;\n    let machine', '//tests/loader:signed_qemu_riscv64'),
+ ('crypto: an unsigned module taken when one must be signed', 'kernel/src/loader.rs', 'Err(SignatureError::Unsigned) if !cfg!(CONFIG_MODULE_SIG_FORCE) => Ok(image),', 'Err(SignatureError::Unsigned) => Ok(image),', '//tests/loader:autostart_unsigned_qemu_x86_64'),
+ ('crypto: a module signature taken unchecked', 'kernel/crypto/src/module_sig.rs', '    ed25519::verify(public_key, &message(image), &signature).map_err(|_| SignatureError::BadSignature)?;\n', '    let _ = (public_key, signature);\n', '//tests/loader:signed_qemu_cortex_m3'),
+ ("crypto: a module trailer's length not checked", 'kernel/crypto/src/module_sig.rs', 'if version != VERSION || length as usize != image.len() {', 'if version != VERSION || length == u32::MAX {', '//kernel/crypto:crypto_test'),
+ ('crypto: an AEAD tag that is wrong taken', 'kernel/crypto/src/aead.rs', '                result.map_err(|_| Unauthentic)\n', '                result.or(Ok(())).map_err(|()| Unauthentic)\n', '//kernel/crypto:crypto_test'),
+ ('crypto: an HMAC compared with nothing', 'kernel/crypto/src/hmac.rs', 'if crate::ct::eq(&full[..tag.len()], tag) { Ok(()) } else { Err(BadTag) }', 'if crate::ct::eq(&full[..tag.len()], &full[..tag.len()]) { Ok(()) } else { Err(BadTag) }', '//kernel/crypto:crypto_test'),
+ ("crypto: a TLS record's tag not checked", 'kernel/crypto/src/tls/mod.rs', '                    .map_err(|_| TlsError::Sent(Alert::BadRecordMac))?;\n', '                    .ok();\n', '//kernel/crypto:crypto_test'),
+ ("crypto: the server's Finished not checked", 'kernel/crypto/src/tls/client.rs', '        if !crate::ct::eq(body, &expected) {', '        if body.len() != expected.len() {', '//kernel/crypto:crypto_test'),
+ ("crypto: the client's Finished not checked", 'kernel/crypto/src/tls/server.rs', '        if !crate::ct::eq(body, &expected) {', '        if body.len() != expected.len() {', '//kernel/crypto:crypto_test'),
+ ("crypto: the server's CertificateVerify not checked", 'kernel/crypto/src/tls/client.rs', '            .map_err(|_| TlsError::Sent(Alert::DecryptError))?;\n', '            .ok();\n', '//kernel/crypto:crypto_test'),
+ ('crypto: a certificate taken unsigned by its issuer', 'kernel/crypto/src/x509.rs', '        current.check_signed_by(&issuer.public_key.ok_or(X509Error::Unsupported)?)?;\n', '        issuer.public_key.ok_or(X509Error::Unsupported)?;\n', '//kernel/crypto:crypto_test'),
+ ("crypto: a certificate taken unsigned by an anchor", 'kernel/crypto/src/x509.rs', '                && current.check_signed_by(&key).is_ok()\n', '                && current.check_signed_by(&key).is_ok() | true\n', '//kernel/crypto:crypto_test'),
+ ("crypto: a certificate's name not checked", 'kernel/crypto/src/x509.rs', '    leaf.check_name(name)?;\n', '    let _ = name;\n', '//tests/net:tls_qemu_riscv64'),
+ ("crypto: a certificate's validity not checked", 'kernel/crypto/src/x509.rs', '            current.check_time(now)?;\n', '            let _ = now;\n', '//tests/net:tls_qemu_arm64'),
+ ('crypto: an issuer taken that is no CA', 'kernel/crypto/src/x509.rs', 'if !issuer.is_ca || issuer.key_usage', 'if issuer.key_usage', '//kernel/crypto:crypto_test'),
+ ('crypto: a path length not checked', 'kernel/crypto/src/x509.rs', 'if issuer.path_length.is_some_and(|most| below > most) {', 'if issuer.path_length.is_some_and(|most| below > most + 1) {', '//kernel/crypto:crypto_test'),
+ ('crypto: an X25519 key of low order taken', 'kernel/crypto/src/x25519.rs', 'if crate::ct::eq(&shared, &[0; 32]) {', 'if crate::ct::eq(&shared, &[1; 32]) {', '//kernel/crypto:crypto_test'),
+ ("crypto: the CSPRNG never reseeds", 'kernel/src/crypto/rng.rs', 'if state.drbg.is_none() || state.requests >= RESEED_INTERVAL {', 'if state.drbg.is_none() {', '//tests/crypto:rng_pci_qemu_x86_64'),
+ ("crypto: the CSPRNG takes the simulator's entropy", 'kernel/src/crypto/rng.rs', 'if cfg!(CONFIG_ENTROPY_SIM) && !cfg!(CONFIG_TEST_RANDOM_GENERATOR) {', 'if false {', '//tests/crypto:rng_refused_native_sim'),
+ ("crypto: HMAC-DRBG's update skips its second round", 'kernel/crypto/src/drbg.rs', '            if data.iter().all(|piece| piece.is_empty()) {', '            if true {', '//tests/crypto:kat_qemu_leon3'),
 ]
 
 def host_test_limit(target):

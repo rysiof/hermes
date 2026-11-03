@@ -115,7 +115,7 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `sdhc` | Under `storage`, on `sdhci-pci` | *runs* | From before: there's no separate class |
 
 **Ported since.** A protocol's label says who's on the other end, as a stack that only agrees with itself proves little. `docs/DESIGN.md` has the detail: §7.25 for SMP, §7.27 for
-networking, §7.29 for the rest.
+networking, §7.37 for cryptography and TLS, §7.29 for the rest.
 
 | Zephyr | Hermes | Label | Notes |
 |---|---|---|---|
@@ -140,8 +140,13 @@ networking, §7.29 for the rest.
 | Modbus TCP | `net::modbus` | *runs*, against itself | The standard's worked examples on the host |
 | Modbus RTU | `kcore::modbus` | *model* | Known CRCs. There's nothing on a serial line to talk to |
 | ISO-TP | `hermes::isotp` | *runs*, against itself | On `can_loopback`, on every threaded board |
+| Software crypto (mbedTLS's or PSA's): SHA-2, HMAC, HKDF, AES-GCM, ChaCha20-Poly1305, X25519, Ed25519, ECDSA P-256 verify | `hermes::crypto`, from RustCrypto's and dalek's crates | *runs* | Against the RFCs' and NIST's vectors on all 37 boards, SPARC's big end included; Ed25519 and P-256 not on the two with 16 KiB of RAM. Not checked for timing anywhere |
+| `CSPRNG_ENABLED`, `sys_csrand_get`, `TEST_RANDOM_GENERATOR` | `CSPRNG`, `crypto::rng`, the same | *runs* | HMAC-DRBG, against NIST's DRBGVS, seeded by virtio-rng on PCI and MMIO. Refuses with no entropy device |
+| TLS 1.3 on sockets (`NET_SOCKETS_SOCKOPT_TLS`) | `NET_TLS`, `net::tls::TlsStream` | *runs*, against OpenSSL | Python's `ssl`, both as server and as client, on four boards. Two AEAD suites, X25519, Ed25519 and P-256 certificates, no RSA, no resumption. RFC 8448's trace on the host |
+| HTTPS, `MQTT_LIB_TLS` | `http::request_tls`, `MQTT_LIB_TLS` | *runs*, against OpenSSL | Python's HTTP server and the peer's broker, on TLS |
+| Signed loadable modules (llext has none) | `MODULE_SIG`, `MODULE_SIG_FORCE`, `MODULE_SIG_KEY` | *runs*, against itself | Ed25519, signed at build time by `tools/module_sign`; changed, unsigned and other-key modules refused |
 
-**Still absent, of `kernel/`, `lib/` and `subsys/`:** RTIO. `LOG_HEXDUMP`. TLS, and so HTTPS and MQTTS, and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
+**Still absent, of `kernel/`, `lib/` and `subsys/`:** RTIO. `LOG_HEXDUMP`. DTLS, TLS 1.2, RSA, PSA's API and key storage, and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
 POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB, Bluetooth, DFU and MCUmgr, coredump, retention, secure storage, `nvmem`, `kvss`, `mpipe`, IPC service, `dsp`, CPU frequency scaling.
 
 **Still absent from that list:** `pinctrl`, as QEMU's models have no pins to move; `led_strip`, `gnss`, `crc` as a device class

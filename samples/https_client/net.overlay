@@ -1,0 +1,7 @@
+&eth0 {
+    status = "okay";
+};
+
+&entropy0 {
+    status = "okay";
+};

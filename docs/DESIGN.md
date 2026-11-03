@@ -93,8 +93,9 @@ ci/                         # Containerfile, thin workflow files, size budgets
 docs/
 ```
 
-Bazel's module graph is authoritative. The only `Cargo.toml` in the tree is for `kcore`,
-used for `cargo-fuzz` (§10.1), and CI enforces that it declares no dependencies.
+Bazel's module graph is authoritative. The one `Cargo.toml` in the tree is
+`third_party/rust`'s, which cargo only resolves, for `generate.py` to make Bazel targets of the
+crates it names (§7.37). Nothing is built by cargo.
 
 Pins at bootstrap *(verified current)*: Bazel 9.3.1, rules_rust 0.75.0, rules_python 2.4.6,
 Rust 1.99.1. Bazel downloads its own Rust toolchain, so the toolchain on a developer's
@@ -734,9 +735,10 @@ gets a versioned table of functions, `DriverApi`, instead. Precompiled `core` fo
 memory lent to it, W+X segments and pages shared between different access are refused, and it's been
 fed corrupted images by the thousand on the host without a panic. Priority in a manifest is the module's
 own word, so it's capped by `CONFIG_MODULE_MIN_PRIORITY`. That makes a hostile *app or service* safe to
-load, within the limits of §16. It doesn't make a hostile *driver* safe, and **nothing here checks who
-built an image**: there are no signatures, so whatever feeds `loader::load` decides what runs in the
-kernel. User mode has no system call to load anything.
+load, within the limits of §16. It doesn't make a hostile *driver* safe. Without `CONFIG_MODULE_SIG`,
+**nothing checks who built an image**, so whatever feeds `loader::load` decides what runs in the
+kernel. With it, a module has to carry an Ed25519 signature by `CONFIG_MODULE_SIG_KEY` (§7.37), and with
+`CONFIG_MODULE_SIG_FORCE` one with none is refused. User mode has no system call to load anything.
 
 **Services** are named, and a call is a rendezvous: the caller blocks until the reply, and the kernel
 copies both ways, so neither sees the other's memory. A service is a thread on receive and reply, or a
@@ -1774,6 +1776,8 @@ stays apart: it holds values of any type rather than bytes, including `MaybeUnin
 few words it takes to recover the state, everything before and after can be worked out. That's the case
 whatever seeds it. `set_seed_source` takes a function, and otherwise it's the cycle counter and the clock,
 which on the simulator are the same each run. `seed_quality()` says which it got, and doesn't claim more.
+Keys and nonces come from `hermes::crypto::rng` instead, with `CONFIG_CSPRNG` (§7.37), which refuses to give
+anything without a real source.
 
 **Timing.** `hermes::timing` reads `Arch::cycle_count`, and works out frequencies against the kernel's clock.
 Cortex-M's counter is the DWT's `CYCCNT`, and QEMU's M3 hasn't got one: on it `DEMCR` and the DWT read as
@@ -2592,10 +2596,10 @@ A full list of out-of-order pieces mustn't stop the very next byte from being ta
   - **L2**: all but Ethernet. PPP, 802.15.4 and 6LoWPAN, Wi-Fi, CAN, OpenThread, virtual interfaces, VLANs, bridging, gPTP, LLDP, TSN, promiscuous mode, zero-copy.
   - **IP**: forwarding and a routing table of more than a gateway, IGMP and MLD (so joining multicast groups: virtio-net without its control queue gets all frames anyway, and a real switch might not send them), PMTU discovery, IPv4 autoconfiguration and address conflict detection, IPv6 privacy extensions, NAT, packet filters, traffic classes, `net_mgmt` events and `conn_mgr`, DHCPv6, DHCP's server, a shell.
   - **TCP**: selective acknowledgment, window scaling so windows stop at 64 KiB, timestamps and PAWS, keepalive, ECN. TIME-WAIT is 1.5 s rather than 2 MSL, as Zephyr's is by default, and a socket in it can be taken for a new connection if nothing else is free.
-  - **Sockets**: any POSIX-shaped API, `getaddrinfo`, TLS and DTLS, raw and packet sockets, socketpair, socket services, offloading. And **user mode**: none of this can be called from a user thread or a module.
-  - **Protocols**: LwM2M, QUIC, SSH, FTP, SOCKS, RTP, PTP, MQTT-SN, OCPP, WireGuard, zperf, Prometheus, mDNS and LLMNR, and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will, credentials or TLS; CoAP is a client with no block-wise transfer or Observe; HTTP is one exchange per connection, with no HTTP/2, TLS or chunked requests; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
+  - **Sockets**: any POSIX-shaped API, `getaddrinfo`, DTLS, TLS below 1.3, raw and packet sockets, socketpair, socket services, offloading. TLS 1.3 is §7.37's. And **user mode**: none of this can be called from a user thread or a module.
+  - **Protocols**: LwM2M, QUIC, SSH, FTP, SOCKS, RTP, PTP, MQTT-SN, OCPP, WireGuard, zperf, Prometheus, mDNS and LLMNR, and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will or credentials, and TLS only as §7.37 has it; CoAP is a client with no block-wise transfer or Observe; HTTP is one exchange per connection, with no HTTP/2 or chunked requests, and HTTPS only as a client; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
 
-**Limits.** The driver polls, as all of virtio does, so the thread wakes every `CONFIG_NET_POLL_INTERVAL_MS` for as long as there's a device, and latency is about that, and what can come in is 8 frames per wake-up. `NET_MAX_CONTEXTS` sockets of each kind, each with its buffers all the time: with defaults that's about 130 KiB for TCP. Random numbers for sequence numbers, ports, DHCP and DNS IDs are `hermes::random`'s, which isn't cryptographic and is only as good as what seeded it, and a board with no entropy source seeds it with the clock: that's what RFC 6528 is meant to defend against, and without a real source it doesn't. Nothing here guards against an attacker who can see the traffic: there's no TLS at all. A socket's `Event` is `FAILED` once and for ever, with what went wrong said by the next call. ICMP errors are never acted on, so a host saying a port is unreachable to UDP goes unheard, and TCP finds out by timing out. A neighbour that's stopped answering stays believed until its 60 s are up, as this has only "known" and "being asked", where RFC 4861 has reachability confirmation. Cortex-M0 can't have any of it, for want of both RAM and CAS. `native_sim` has only loopback, as it has no simulated Ethernet device, and a flood there would prove nothing, as time only passes when every thread is asleep.
+**Limits.** The driver polls, as all of virtio does, so the thread wakes every `CONFIG_NET_POLL_INTERVAL_MS` for as long as there's a device, and latency is about that, and what can come in is 8 frames per wake-up. `NET_MAX_CONTEXTS` sockets of each kind, each with its buffers all the time: with defaults that's about 130 KiB for TCP. Random numbers for sequence numbers, ports, DHCP and DNS IDs are `hermes::random`'s, which isn't cryptographic and is only as good as what seeded it, and a board with no entropy source seeds it with the clock: that's what RFC 6528 is meant to defend against, and without a real source it doesn't. Nothing here guards against an attacker who can see the traffic but TLS (§7.37), which is TCP only, and only for what's written to use it. A socket's `Event` is `FAILED` once and for ever, with what went wrong said by the next call. ICMP errors are never acted on, so a host saying a port is unreachable to UDP goes unheard, and TCP finds out by timing out. A neighbour that's stopped answering stays believed until its 60 s are up, as this has only "known" and "being asked", where RFC 4861 has reachability confirmation. Cortex-M0 can't have any of it, for want of both RAM and CAS. `native_sim` has only loopback, as it has no simulated Ethernet device, and a flood there would prove nothing, as time only passes when every thread is asleep.
 
 ### 7.28 More driver classes
 
@@ -2732,6 +2736,148 @@ sample's binary is only reached through its images, so `bazel build --config=lin
 What they found: networking didn't compile on boards without compare-and-swap, as `net` asked `hermes_arch_api::atomic` for a type
 that's only `core`'s, and the samples now run on RV32E. Raising a line twice before its handler runs is one interrupt, which is right, and
 `samples/modules` had counted on two. The log has no hexdump, so `samples/logging` formats its own.
+
+### 7.37 Cryptography, TLS and signed modules
+
+Hermes had a virtio-crypto driver that did AES-CBC and nothing else in software: no hash, no MAC, no curve, a `random` that says
+it isn't cryptographic, no TLS, and modules that were trusted for being loadable. Now there's all four of those.
+
+| | Where | Kconfig | Against |
+|---|---|---|---|
+| SHA-256/384/512, HMAC, HKDF, AES-128/256-GCM, ChaCha20-Poly1305, X25519, Ed25519, ECDSA P-256 verification | `hermes::crypto::*`, from `hermes_crypto` | None: plain code, free if not called | FIPS 180-4 and NIST's SHAVS, RFC 4231, RFC 5869, NIST's GCMVS, RFC 8439, RFC 7748, RFC 8032, RFC 6979 |
+| A CSPRNG: HMAC-DRBG with SHA-256 | `hermes::crypto::rng` | `CSPRNG`, `CSPRNG_RESEED_INTERVAL`, `TEST_RANDOM_GENERATOR` | NIST's DRBGVS, then virtio-rng |
+| TLS 1.3, client and server | `hermes_crypto::tls`, and `hermes::net::tls::TlsStream` on TCP | `NET_TLS`, `NET_TLS_SERVER`, three buffer sizes | RFC 8448's trace, then OpenSSL 3.5.9 |
+| HTTPS, and MQTT over TLS | `http::request_tls`, `mqtt::Client::connect_tls` | `NET_TLS` with `HTTP_CLIENT`; `MQTT_LIB_TLS` | Python's HTTP server and the peer's broker, on OpenSSL |
+| Signed modules | `loader::load`, `tools/module_sign`, `hermes_module` | `MODULE_SIG`, `MODULE_SIG_FORCE`, `MODULE_SIG_KEY` | Itself: images signed at build time, and changed |
+
+**Written here, or brought in.** Constant time is the hard part of cryptography, and the part a review is for: field arithmetic for
+two curves, AES without tables, GHASH without branches. So the primitives are RustCrypto's (`sha2` 0.11, `hmac` 0.13, `hkdf` 0.13,
+`aes-gcm` 0.11, `chacha20poly1305` 0.11, `p256` 0.14 with `ecdsa` 0.17) and dalek's (`curve25519-dalek` 5, `x25519-dalek` 3,
+`ed25519-dalek` 3), which are what Rust's ecosystem uses, rather than a fourth implementation by the same hand as everything else.
+What no crate does the way Hermes wants is written here: HMAC-DRBG, a DER and X.509 reader, TLS 1.3 itself, and the module trailer.
+rustls was the other candidate for TLS: it needs `alloc` throughout, a provider for its primitives, and much more than an MCU wants.
+
+**How they're brought in.** There was no Rust crate in the build until now, and `crate_universe` would mean its generated
+`select()`s for target triples, which don't know `riscv64imac`, SPARC, MIPS or Xtensa. So it's done by hand, but not typed by hand:
+`third_party/rust/Cargo.toml` says what's wanted with default features off, cargo resolves it into `Cargo.lock`, and `generate.py`
+turns `cargo metadata` and the lock into `BUILD.crates.bazel`, a `rust_library` for each of the 47 crates, and `crates.lock.bzl`,
+each crate's version and SHA-256. One repository rule fetches each `.crate` from crates.io and checks it, which is three lines of
+`MODULE.bazel`. Build scripts are replaced by the cfgs they'd have set, and every crate gets the flag for its portable backend
+(`sha2_backend="soft"`, `aes_backend="soft"`, `polyval_backend="soft"`, `chacha20_backend="soft"`, `poly1305_backend="soft"`, dalek's
+`serial`): kernel threads don't save vector registers, x86_64's target has no SSE to use, and the portable backends are the ones that
+are constant time on every target. So `cpufeatures` isn't built at all. Everything builds on all fourteen targets, with one exception
+made: LLVM's Xtensa backend runs out of registers in dalek's field arithmetic at `-O1` and above ("cannot scavenge register without
+an emergency spill slot"), so dalek is built at `-Os` there.
+
+**What's constant time, and what's been checked.** Nothing here has been checked for timing: no test measures it, and no one has read
+the generated code for these targets. What can be said is what the code is written to do.
+
+- *Constant time by design*: SHA-2 (no data-dependent branches or indices), HMAC and the comparison of tags, which is `subtle`'s;
+  AES, which is RustCrypto's fixsliced software AES with no tables; GHASH, whose portable POLYVAL multiplies without branching on
+  data; ChaCha20 and Poly1305; X25519's Montgomery ladder and Ed25519's signing, in dalek's serial backend; HMAC-DRBG, which is only
+  HMAC; the TLS Finished and record tags, compared with `ct::eq`. RustCrypto's AES, AES-GCM and ChaCha20-Poly1305 crates say they've had
+  one audit by NCC Group, of earlier versions, with no significant findings. dalek says its logic is constant time and that it believes
+  that survives compilation on x86_64; nothing's known of the 32-bit targets, Xtensa at `-Os` included.
+- *Not constant time, by design*: Ed25519 and P-256 verification, which work on nothing secret. `p256` and `ecdsa` say their arithmetic
+  and ECDSA have never been independently audited. X.509 and DER parsing, the handshake's state machine, and where a record's padding
+  ends, all of which are on public data or, for padding, what RFC 8446 accepts as a length leak.
+- *Wiped*: X25519 secrets, Ed25519 signing keys (dalek's own), the DRBG's state, handshake and application secrets once they're done
+  with, and the keys derived for records. AEAD round keys inside RustCrypto's types are left as they are, with no `zeroize` feature.
+  Nothing stops a secret being copied by the compiler first: that's the usual limit of wiping in Rust.
+
+**The CSPRNG** takes 48 bytes of `entropy0` the first time it's asked: 256 bits of entropy and a 128-bit nonce, as SP 800-90A allows
+from the same source. Then every `CONFIG_CSPRNG_RESEED_INTERVAL` requests, 4096 by default, it takes 32 more, and `reseed()` does
+the same at once. Each request also mixes in the cycle counter and the clock, which aren't entropy, only something to make two images
+seeded alike differ. It's as good as the device: virtio-rng is QEMU reading the host's `/dev/urandom`. With no device it refuses with
+`NoEntropy`, rather than fall back on the clock as `hermes::random` does, so a board with no source has no TLS. The simulator's
+entropy is SplitMix64 from a fixed seed, the same on every run, which is worth nothing as entropy; the CSPRNG refuses it unless
+`CONFIG_TEST_RANDOM_GENERATOR` says otherwise, which is Zephyr's name for the same thing. It holds a mutex, so it's only for threads,
+and it isn't reseeded on a fork or a resume from suspend, as neither exists here. `hermes::random` stays as it was, for jitter and the
+like, and still isn't cryptographic.
+
+**TLS 1.3** is sans-I/O: bytes from the network go in, bytes for it come out, application data in between. That's why it runs on the
+host in full, and why `TlsStream` is only a loop over `TcpStream`. A connection's three buffers are the caller's, and anything that's
+`AsMut<[u8]>`: `TlsStream` puts them on the heap, sized by `NET_TLS_IN_BUFFER` (a whole record, 16 645 bytes, by default),
+`NET_TLS_OUT_BUFFER` and `NET_TLS_HANDSHAKE_BUFFER`, so a connection is about 25 KiB. What's supported:
+
+- TLS 1.3 only, with TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256, and X25519. Not TLS_AES_256_GCM_SHA384, no other group,
+  no HelloRetryRequest, so a server that wants another group fails the handshake, and a client with no X25519 key is refused.
+- The server's chain checked against anchors the application gives it, as DER: Ed25519 and ECDSA P-256 with SHA-256 or SHA-384.
+  **No RSA**, which most of the public web still has somewhere in its chains, and no P-384, which Let's Encrypt's ECDSA root is. So
+  this is for servers whose certificates a project issues itself. Names by `subjectAltName` only; validity checked only if the
+  configuration has the time, which only the application can know, by SNTP or a clock; no revocation of any kind.
+- CertificateVerify by Ed25519 or ECDSA P-256 with SHA-256. A server asking for a client certificate gets an empty one: there's no
+  client authentication. No resumption, PSK or 0-RTT: tickets are read and dropped. No ALPN, OCSP stapling or record size limit.
+- KeyUpdate both ways, close_notify, and every alert RFC 8446 asks for. A plaintext alert during the handshake is heard, as a peer
+  that fails before it has keys can't say why any other way.
+- The server has one Ed25519 key and its chain, ignores what it doesn't do (PSK, early data, SNI), sends a ChangeCipherSpec to a
+  client in middlebox compatibility mode, and no tickets. `CONFIG_NET_TLS_SERVER` decides if it's built at all: `Connection` has a
+  const parameter that takes the server's half of the handshake out of an image that can't reach it.
+
+On the host, the key schedule and record protection are held to RFC 8448 §3 secret by secret and record by record, generated from
+the RFC's text, as the vectors are. Then the two ends are put against each other: both suites, the server's preference, no suite in
+common, an untrusted CA, the wrong name, an impostor's key, every bit of the server's flight flipped in turn, a bad Finished, pieces
+of one byte, 40 KB of data, key updates both ways, a handshake message too big for its buffer, and garbage. In images,
+`//tests/net:tls` runs on the four boards with virtio-net, against `tools/net_peer/tls_peer.py`: Python's `ssl`, which is OpenSSL
+3.5.9 here. Each service there has its own certificate from `tools/net_peer/certs/make.sh`, which OpenSSL made and agrees about:
+
+| Case | OpenSSL's end | What happens |
+|---|---|---|
+| Each suite in turn, 20 KB echoed | An Ed25519 chain | Connects, and OpenSSL's `tls-last` says the same suite |
+| A P-256 chain with an intermediate signed with SHA-384 | Sends both | Connects |
+| An expired certificate | Valid in 2020 | Refused with the time from the peer, and taken without it |
+| A CA nobody trusts, the wrong name | | Refused, and OpenSSL logs `unknown ca`, `bad certificate` |
+| An RSA leaf | | OpenSSL gives up first: no RSA scheme was offered, so it has nothing to sign with |
+| TLS 1.2 only | | Refused, `protocol_version` |
+| Asks for a client certificate | `CERT_OPTIONAL` | Gets none, and carries on |
+| KeyUpdate, asking OpenSSL to update too, three times | | Both keep talking |
+| HTTPS: GET plain, chunked and 100 KB, and a POST | Python's HTTP server on TLS | As over plain HTTP |
+| MQTT: subscribe, publish at QoS 1, receive | The peer's broker on TLS | As over TCP |
+| OpenSSL as the client, 30 KB echoed | `tls-connect`, through `hostfwd` | Connects, and verifies the image's chain and CertificateVerify |
+
+A handshake with OpenSSL took 48 to 149 ms there, wall time under QEMU's TCG on a host that was heavily loaded by other builds at
+the time, so it says little. On the Cortex-M boards there's no network, so `//tests/crypto:handshake` runs both ends in memory with
+fixed randoms and `-icount shift=0`, where QEMU's clock counts instructions, a nanosecond each. Those counts don't depend on the
+host's load, and on an in-order core like an M3 they're near cycles, though QEMU knows nothing of wait states or of the M3's
+two-cycle loads, so a real part will take longer:
+
+| Board | Client's handshake | Server's | 1 KiB each way, AES-GCM / ChaCha20-Poly1305 | Three P-256 verifications |
+|---|---|---|---|---|
+| `qemu_cortex_m3` (and M33, M55, alike) | 6.4 M instructions (1.4 M of it the ClientHello's X25519) | 4.6 M | 0.94 M / 0.20 M | 19.9 M |
+| `qemu_cortex_m4` | 7.1 M | 5.1 M | 0.94 M / 0.21 M | 17.4 M |
+| `qemu_riscv32` | 12.5 M | 8.9 M | 1.09 M / 0.29 M | 26.9 M |
+| `qemu_arm64` | 2.6 M | 2.0 M | 0.43 M / 0.18 M | 5.9 M |
+
+That's an Ed25519 chain of one certificate. A P-256 chain with an intermediate, as most servers have, costs the client three P-256
+verifications more, which is three times its whole handshake again: at 64 MHz, a tenth of a second for Ed25519 and four tenths
+for P-256. AES is the slow AEAD here, as fixsliced software AES is.
+
+Code, on `qemu_cortex_m3`, by `tests/crypto:size_*`, images of nothing, of a client, and of a client and server, whose text the
+linker rounds to 4 KiB: a client adds about 164 KiB of text and 12 KiB of read-only data, and a server 20 KiB more of text. That's
+a lot for a small part. It's built at `-O3` like everything else, with P-256's generic big-integer arithmetic and dalek without
+its tables; trying `-Os` for these crates, and leaving P-256 out where it isn't needed, are the obvious next steps, and neither
+has been tried. RAM is the 25 KiB of buffers per connection, and about 10 KiB of stack for a handshake.
+
+**Signed modules.** `hermes_module` signs every module as it's built: `<name>` is signed, and `<name>_unsigned` is the same without.
+`tools/module_sign` is a host binary on `hermes_crypto::module_sig`, the same code the loader checks with, so the two can't disagree.
+The signature is Ed25519, over a 32-byte context string and SHA-512 of the ELF image, in an 80-byte trailer after it: the signature,
+the image's length, a version and `HERMESIG`. A kernel without `CONFIG_MODULE_SIG` never sees the trailer, as an ELF image is found by
+its headers, and all of the loader's tests pass with every module signed. With it, `loader::load` checks first, before a byte of
+the image is parsed: a module signed by another key, or changed anywhere, or with a trailer from another image, is `BadSignature`;
+one with no trailer is `Unsigned` if `CONFIG_MODULE_SIG_FORCE` is set, and loads otherwise. That's the one way in, so it covers
+modules embedded and started at boot, loaded from files, and the shell's `module load`. `CONFIG_MODULE_SIG_KEY` is the public key, as
+hex, checked at compile time. The default is `tools/module_sign/dev_key.hex`'s, which is in the tree for anyone to sign with: a
+product sets `--//tools/module_sign:key` to its own and the symbol to match. There's no revocation, no expiry, no second key, and
+no rollback protection: an old module, properly signed, loads as well as a new one. A signature says who built a module, not that it's
+any good; and a driver is still as trusted as the kernel, once it's loaded.
+
+**The threat model, then.** Against someone on the network: confidentiality and integrity of TLS connections to servers whose
+chains end at an anchor in the image, with the caveats above about time, revocation and RSA. Against someone who can hand the loader
+an image: with `MODULE_SIG_FORCE`, nothing loads that the key's holder didn't sign. Not covered: anyone who can read memory or
+attach a debugger, which reads every key; timing or power measured on the device, which nothing here has been checked against;
+faults injected into a signature check; the build machine, which holds the signing key; and anything that shares the CPU's caches
+with TLS on a board that has them. `p256` and `ecdsa` are unaudited, and verification isn't constant time, as it needn't be. Nothing
+has run on hardware, and on QEMU, virtio-rng is the host's `/dev/urandom`, which says nothing of a real board's source.
 
 ## 8. Physical boards
 
@@ -2992,6 +3138,7 @@ has no remote. Nothing has run on physical hardware.
 | Shell, settings and NVS (§7.17) | Done |
 | Services and libraries (§7.18) | Done, but no RTIO |
 | Libraries and thread controls (§7.29) | Done; compiler TLS and stack protectors need nightly Rust |
+| Cryptography, TLS and signed modules (§7.37) | Done as listed there; no RSA, TLS 1.2, DTLS or resumption, and nothing checked for timing |
 | Cortex-M (§7.19), Cortex-A and R (§7.20) | Done |
 | AArch64 variants (§7.21) | Done; no PAN |
 | Caches (§7.22) | Done; QEMU has no cache contents, so correctness is shown on the `native_sim` model |
@@ -3177,7 +3324,8 @@ Each of these passed every test on its own branch, and only showed up in the ful
 - **NVS has only met power loss on a host model.** QEMU's reset leaves flash alone. Marginal cells and erases that
   look complete but aren't aren't modelled. A rotted newest slot looks like a torn one, so that key silently
   returns its older value, and entries older than damage are lost as collection passes them.
-- `hermes::random` isn't cryptographic, whatever seeds it. The simulator's entropy isn't used to seed it, as it's
+- `hermes::random` isn't cryptographic, whatever seeds it: `hermes::crypto::rng` is (§7.37), on a board with a real
+  entropy device. The simulator's entropy isn't used to seed it, as it's
   the same on every run.
 - `Poll` has no system call and doesn't consume, so callers can lose a race and must retry. zbus and the task watchdog
   need threads. Task watchdog callbacks run in the timer interrupt with the kernel lock held. Its hardware watchdog
@@ -3242,7 +3390,7 @@ Each of these passed every test on its own branch, and only showed up in the ful
 - Autostarting threads.
 - A RAM filesystem. Zephyr has none either; FAT on a `ram_disk` is what there is. User-mode access to files.
 - RTIO (§7.18).
-- Signatures, or any other check of who built a module.
+- Revocation, expiry or rollback protection for signed modules (§7.37): an old module, properly signed, still loads.
 - Loading a module from a network. From a file works, by reading it to memory first.
 
 **Ports and drivers:**

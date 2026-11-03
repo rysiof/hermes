@@ -31,6 +31,7 @@ several CPUs, and the host simulator, which runs each sample again under 10 seed
 | `logging` | Levels per module and at run time, from an interrupt, immediate and deferred, and dictionary mode | 40 for each of three builds, not Cortex-M0 |
 | `echo_server` | TCP and UDP echo over IPv4 and IPv6 loopback, and over QEMU's network with DHCP on four | 39, and 4 |
 | `http_server` | A page, JSON status and a POST, served and fetched in one image | 39 |
+| `https_client` | TLS 1.3 to OpenSSL on the host: a page over HTTPS, with its chain checked, and a server nobody vouches for refused | 4 with virtio-net and virtio-rng |
 | `modbus` | A thermostat as a Modbus TCP device, polled and set, with the exceptions it answers | 39 |
 | `can_isotp` | CAN filters on the loopback controller, and ISO-TP's multi-frame transfers with flow control | 41 |
 | `modules` | A service, an app using it, an app that crashes alone, and a driver, all embedded and started at boot | 30 with user mode |

@@ -1,0 +1,6 @@
+# The suite is OpenSSL's choice, of the two offered.
+Hermes HTTPS client sample
+handshake with (Aes128GcmSha256|ChaCha20Poly1305Sha256) in \d+ ms
+GET https://peer\.test/hello -> 200: hello from python
+a server nobody vouches for: Tls\(Certificate\(UnknownIssuer\)\)
+done

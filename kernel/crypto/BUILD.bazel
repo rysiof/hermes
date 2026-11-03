@@ -2,7 +2,7 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 # Cryptography in software, and TLS 1.3, as plain code: the primitives are RustCrypto's and dalek's
 # (third_party/rust), and the rest is written here. It sees no Kconfig, so all of it runs on the host;
-# the kernel's `hermes::crypto` and `hermes::net::tls` say what an image gets. See DESIGN.md §7.31.
+# the kernel's `hermes::crypto` and `hermes::net::tls` say what an image gets. See DESIGN.md §7.37.
 rust_library(
     name = "crypto",
     srcs = glob(["src/**/*.rs"]),

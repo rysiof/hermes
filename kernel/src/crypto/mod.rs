@@ -6,7 +6,7 @@
 //! In software there's SHA-2, HMAC, HKDF, AES-GCM, ChaCha20-Poly1305, X25519, Ed25519 and P-256
 //! signatures, from `hermes_crypto`, which are plain code: there whatever the configuration, and free if
 //! nothing calls them. [`rng`] is the one with state, and a Kconfig symbol, `CONFIG_CSPRNG`. See DESIGN.md
-//! §7.31 for what's constant time and what's been checked.
+//! §7.37 for what's constant time and what's been checked.
 
 pub use hermes_crypto::{aead, ct, ed25519, hash, hkdf, hmac, p256, x25519};
 
