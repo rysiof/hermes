@@ -40,7 +40,10 @@ hermes::ktest! {
         let before = spi_apb::CONTROLLER.interrupts();
         let tx = pattern(31);
         let mut rx = [0; 1000];
+        let started = hermes::time::uptime_millis();
         controller("spi_apb").transceive(&LOOP, None, &tx, &mut rx).unwrap();
+        // The last interrupt woke the caller: its two seconds of waiting didn't run out first.
+        assert!(hermes::time::uptime_millis() - started < 1000, "woken by its time running out");
         assert_eq!(rx, tx);
         let interrupts = spi_apb::CONTROLLER.interrupts() - before;
         // Eight frames on their way at most, and the first eight go from the caller.

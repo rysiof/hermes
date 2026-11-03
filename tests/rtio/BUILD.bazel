@@ -12,6 +12,7 @@ hermes_test(
     overlay = "sim.overlay",
     sim_seeds = 20,
     timeout_secs = 60,
+    deps = ["//drivers"],
 )
 
 # The UART's iodev on each board's console, with the runner writing down the line.
@@ -22,4 +23,32 @@ hermes_test(
     conf = "uart.conf",
     session = "uart.session",
     timeout_secs = 60,
+)
+
+# The I2C and SPI iodevs over QEMU's SBCon, with its TMP105 and AT24, and its PL022 in loopback.
+hermes_test(
+    name = "qemu_buses",
+    srcs = ["qemu_buses.rs"],
+    boards = ["qemu_cortex_m3"],
+    conf = "rtio.conf",
+    qemu_args = [
+        "-device",
+        "at24c-eeprom,bus=i2c,address=0x50,rom-size=256",
+        "-device",
+        "tmp105,bus=i2c,address=0x48",
+    ],
+)
+
+# The I2C and SPI iodevs over QEMU's SBCon, with its TMP105 and AT24, and its PL022 in loopback.
+hermes_test(
+    name = "qemu_buses_by_interrupt",
+    srcs = ["qemu_buses.rs"],
+    boards = ["qemu_cortex_m3"],
+    conf = "interrupt.conf",
+    qemu_args = [
+        "-device",
+        "at24c-eeprom,bus=i2c,address=0x50,rom-size=256",
+        "-device",
+        "tmp105,bus=i2c,address=0x48",
+    ],
 )

@@ -1,0 +1,7 @@
+# Fed to the image by the runner. Each line comes back in capitals, from the handler.
+<* ready
+> hello there
+< HELLO THERE
+> one more, please
+< ONE MORE, PLEASE
+<* interrupts: some

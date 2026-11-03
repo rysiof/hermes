@@ -243,9 +243,8 @@ pub trait PoolOwner: Sync {
 /// What one context keeps, besides the rules.
 struct Shared<const N: usize> {
     iodevs: [Option<&'static dyn Iodev>; 32],
-    /// The pump: running, and asked to go round again.
+    /// Someone's running the pump.
     pumping: bool,
-    again: bool,
     /// Delays waiting, by the tick each is due.
     delays: [Option<(u64, Handle)>; N],
 }
@@ -280,7 +279,6 @@ impl<const N: usize, const C: usize, const W: usize, const P: usize> Rtio<N, C, 
             shared: KCell::new(Shared {
                 iodevs: [None; 32],
                 pumping: false,
-                again: false,
                 delays: [None; N],
             }),
             pool: PoolMemory(UnsafeCell::new([0; P])),
@@ -459,17 +457,17 @@ impl<const N: usize, const C: usize, const W: usize, const P: usize> Rtio<N, C, 
     }
 
     /// Starts whatever the rules say can be started, for as long as there's something. One caller at a
-    /// time does it, and anyone who comes along meanwhile has it go round again.
+    /// time does it. Anyone who comes along meanwhile has changed the rules' state with the lock held,
+    /// so the one pumping sees it at its next look, which is with the lock held too, and is also where it
+    /// stops: nothing can come between finding nothing to start and no longer pumping.
     fn pump(&'static self) {
         {
             let mut guard = KernelGuard::lock();
             let shared = self.shared.get(&mut guard.token);
             if shared.pumping {
-                shared.again = true;
                 return;
             }
             shared.pumping = true;
-            shared.again = false;
         }
         loop {
             let (start, iodev, finished_some) = {
@@ -484,31 +482,23 @@ impl<const N: usize, const C: usize, const W: usize, const P: usize> Rtio<N, C, 
                     _ => None,
                 };
                 if start.is_none() {
-                    let shared = self.shared.get(&mut guard.token);
-                    if !core::mem::take(&mut shared.again) {
-                        shared.pumping = false;
-                    }
+                    self.shared.get(&mut guard.token).pumping = false;
                 }
                 (start, iodev, before != after)
             };
             if finished_some {
                 self.signal();
             }
+            let Some(start) = start else { return };
             match start {
-                None => {
-                    let mut guard = KernelGuard::lock();
-                    if !self.shared.get(&mut guard.token).pumping {
-                        return;
-                    }
-                }
-                Some(core_rtio::Start::Iodev { head, .. }) => {
+                core_rtio::Start::Iodev { head, .. } => {
                     iodev.expect("every iodev a request names is known").submit(self, head);
                 }
-                Some(core_rtio::Start::Callback { handle, call, arg, last }) => {
+                core_rtio::Start::Callback { handle, call, arg, last } => {
                     call(last, arg);
                     self.finish(handle, Ok(0));
                 }
-                Some(core_rtio::Start::Delay { handle, ticks }) => self.start_delay(handle, ticks),
+                core_rtio::Start::Delay { handle, ticks } => self.start_delay(handle, ticks),
             }
         }
     }

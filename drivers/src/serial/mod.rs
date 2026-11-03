@@ -34,7 +34,9 @@ pub trait UartIrq: Uart {
     /// Whether the transmitter interrupts while it has room. Its first interrupt may need a byte
     /// written to set it off, so a caller starts with [`UartIrq::fifo_fill`].
     fn tx_irq(&self, enable: bool);
-    /// Whether arriving bytes interrupt, and bytes that have sat there for a while.
+    /// Whether arriving bytes interrupt, and bytes that have sat there for a while. A CMSDK UART's
+    /// interrupt only says a byte came while it was on, so look with [`UartIrq::fifo_read`] after
+    /// turning it on, for any that came before.
     fn rx_irq(&self, enable: bool);
     /// As much of `data` as there's room for now, saying how much that was. It also clears what the
     /// transmitter last said, as that's been dealt with.

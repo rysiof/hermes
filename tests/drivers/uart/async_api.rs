@@ -13,7 +13,7 @@ use hermes::time::Timeout;
 use hermes::uart::{CONSOLE as PORT, IdleTimeout, UartError, UartEvent};
 use hermes::{Arch, Cpu, ExitCode, println, test};
 
-const CASES: usize = 7;
+const CASES: usize = 8;
 const BUFFERS: usize = 4;
 const BUFFER: usize = 16;
 const FLOOD: usize = 1000;
@@ -187,13 +187,42 @@ fn entry() {
         assert_eq!(error, UartError::NotEnabled);
         give_free(buf);
     });
+    // Smaller than what one interrupt brings on a UART with a FIFO, so that several fill in one go,
+    // and each next one has to be asked for and given before the bytes after it are taken.
+    test::case("buffers_smaller_than_a_burst_are_each_swapped_in_time", || {
+        static mut SMALL: [[u8; 4]; BUFFERS] = [[0; 4]; BUFFERS];
+        let mut big: [Option<&'static mut [u8]>; BUFFERS] = [const { None }; BUFFERS];
+        for slot in big.iter_mut() {
+            *slot = take_free();
+        }
+        // SAFETY: only this takes them, once.
+        for buf in unsafe { &mut *(&raw mut SMALL) }.iter_mut() {
+            give_free(buf);
+        }
+        let (from, disabled) = (LEN.load(SeqCst), DISABLED.load(SeqCst));
+        let first = take_free().unwrap();
+        PORT.rx_enable(first, IdleTimeout::AtOnce).map_err(|(e, _)| e).unwrap();
+        println!("small");
+        wait_for("64 bytes", || LEN.load(SeqCst) >= from + 64);
+        for (index, byte) in assembled(from, from + 64).enumerate() {
+            assert_eq!(byte, b'A' + (index % 26) as u8, "byte {}", index);
+        }
+        assert_eq!(DISABLED.load(SeqCst), disabled, "it never ran out of buffers");
+        PORT.rx_disable().unwrap();
+        while take_free().is_some() {}
+        for buf in big.into_iter().flatten() {
+            give_free(buf);
+        }
+        println!("small: 64");
+    });
     test::case("with_nowhere_to_go_it_stops_and_the_rest_wait", || {
         ANSWER.store(false, SeqCst);
         let from = LEN.load(SeqCst);
+        let disabled = DISABLED.load(SeqCst);
         let first = take_free().unwrap();
         PORT.rx_enable(first, IdleTimeout::Never).map_err(|(e, _)| e).unwrap();
         println!("hold");
-        wait_for("running out", || DISABLED.load(SeqCst) == 2);
+        wait_for("running out", || DISABLED.load(SeqCst) == disabled + 1);
         assert_eq!(LEN.load(SeqCst) - from, BUFFER);
         // Nothing's read while it's stopped.
         hermes::time::sleep(50);

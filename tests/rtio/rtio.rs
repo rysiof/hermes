@@ -10,6 +10,7 @@ use hermes_arch_api::atomic::*;
 use hermes::rtio::{CqeBuf, I2cIodev, RtioError, RtioResult, Sqe, SpiIodev};
 use hermes::spi::SpiConfig;
 use hermes::time::Timeout;
+use hermes_drivers::i2c::sim::sim_i2c0::BUS as SIM;
 
 hermes::rtio_define!(R, sqes = 8, cqes = 16, pool = 8 * 16);
 
@@ -74,9 +75,12 @@ hermes::ktest! {
         assert!(matches!(cqe.buf, CqeBuf::Tx(tx) if tx.len() == 9));
         wait_until_written();
         let into = buf!(8);
+        let stops = SIM.with_wires(|wires| wires.stops()).unwrap();
         R.prepare(Sqe::tiny_write(&EEPROM, &[0x10]).unwrap().transaction().userdata(2)).unwrap();
         R.prepare(Sqe::read(&EEPROM, into).userdata(3)).unwrap();
         R.submit(2, SECOND).unwrap();
+        // The simulated chip would answer the same to two transfers; only the wires tell them apart.
+        assert_eq!(SIM.with_wires(|wires| wires.stops()).unwrap() - stops, 1, "one transfer, one STOP");
         assert_eq!(take().userdata, 2);
         let cqe = take();
         assert_eq!(cqe.result, Ok(9), "both of a unit say what the unit moved");
