@@ -1,5 +1,5 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS")
+load("//build:registry.bzl", "ALL_BOARDS", "EVERY_BOARD")
 
 # QEMU's models of a TMP105, a TMP421 and an LSM303DLHC's magnetometer, on QEMU's SBCon.
 hermes_test(
@@ -22,5 +22,16 @@ hermes_test(
     srcs = ["emulated.rs"],
     boards = ALL_BOARDS,
     overlay = "emulated.overlay",
+    deps = ["//drivers"],
+)
+
+# Triggers from interrupt lines, batched and timestamped reads, and SPI, against models by the same hand
+# as the drivers, on every board: *model*.
+hermes_test(
+    name = "streaming",
+    srcs = ["streaming.rs"],
+    boards = EVERY_BOARD,
+    overlay = "streaming.overlay",
+    timeout_secs = 60,
     deps = ["//drivers"],
 )
