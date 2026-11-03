@@ -1,7 +1,10 @@
 //! Pulse width modulation, as Zephyr's class has it, in cycles of a clock. Below are the emulator, which
-//! remembers, and the SiFive part.
+//! remembers, and the SiFive part. Capturing a waveform that comes in is in [`capture`].
+
+pub mod capture;
 
 use crate::regs::Regs;
+pub use capture::{Capture, CaptureCallback, CaptureConfig, CaptureError, CaptureKind, CaptureMode, Capturer};
 
 /// Why a PWM request failed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -11,6 +14,8 @@ pub enum PwmError {
     InvalidCycles,
     /// Something the hardware can't do.
     NotSupported,
+    /// A capture's on, and has to be turned off first.
+    Busy,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -38,6 +43,30 @@ pub trait Pwm: Sync {
         };
         self.set_cycles(channel, period, pulse, polarity)
     }
+
+    /// Sets up a channel to measure what comes in, telling `callback` each time, with `user`. Refused with
+    /// `Busy` while it's capturing, and by a controller that can't.
+    fn configure_capture(
+        &self,
+        channel: u8,
+        config: CaptureConfig,
+        callback: CaptureCallback,
+        user: usize,
+    ) -> Result<(), PwmError> {
+        let _ = (channel, config, callback, user);
+        Err(PwmError::NotSupported)
+    }
+
+    /// Starts measuring, from the next edge.
+    fn enable_capture(&self, channel: u8) -> Result<(), PwmError> {
+        let _ = channel;
+        Err(PwmError::NotSupported)
+    }
+
+    fn disable_capture(&self, channel: u8) -> Result<(), PwmError> {
+        let _ = channel;
+        Err(PwmError::NotSupported)
+    }
 }
 
 /// What one channel was last told, for a test to look at.
@@ -51,14 +80,65 @@ pub struct EmulChannel {
 pub struct Emul<const N: usize> {
     rate: u64,
     channels: [Option<EmulChannel>; N],
+    captures: [Capturer; N],
+    callbacks: [Option<(CaptureCallback, usize)>; N],
 }
+
+/// How far the emulator's capture counts, as many timers do.
+pub const EMUL_CAPTURE_BITS: u32 = 32;
 
 impl<const N: usize> Emul<N> {
     pub const fn new(rate: u64) -> Self {
         Self {
             rate,
             channels: [None; N],
+            captures: [Capturer::new(EMUL_CAPTURE_BITS); N],
+            callbacks: [None; N],
         }
+    }
+
+    pub fn configure_capture(
+        &mut self,
+        channel: u8,
+        config: CaptureConfig,
+        callback: CaptureCallback,
+        user: usize,
+    ) -> Result<(), PwmError> {
+        let index = usize::from(channel);
+        let capture = self.captures.get_mut(index).ok_or(PwmError::InvalidChannel)?;
+        capture.configure(config)?;
+        self.callbacks[index] = Some((callback, user));
+        Ok(())
+    }
+
+    pub fn enable_capture(&mut self, channel: u8) -> Result<(), PwmError> {
+        self.captures
+            .get_mut(usize::from(channel))
+            .ok_or(PwmError::InvalidChannel)?
+            .enable()
+    }
+
+    pub fn disable_capture(&mut self, channel: u8) -> Result<(), PwmError> {
+        self.captures
+            .get_mut(usize::from(channel))
+            .ok_or(PwmError::InvalidChannel)?
+            .disable();
+        Ok(())
+    }
+
+    /// The channel's input went to `level` at `time`, in cycles. Returns who to tell what, if that finished a
+    /// measurement, for the caller to tell them once it's let go of this.
+    #[allow(clippy::type_complexity)]
+    pub fn edge(
+        &mut self,
+        channel: u8,
+        time: u64,
+        level: bool,
+    ) -> Option<(CaptureCallback, usize, Result<Capture, CaptureError>)> {
+        let index = usize::from(channel);
+        let result = self.captures.get_mut(index)?.edge(time, level)?;
+        let (callback, user) = self.callbacks[index]?;
+        Some((callback, user, result))
     }
 
     pub const fn rate(&self) -> u64 {
@@ -303,5 +383,29 @@ mod tests {
         assert_eq!(pwm.set(2, 10, 1, Polarity::Normal), Err(PwmError::InvalidChannel));
         pwm.set(0, 0, 0, Polarity::Normal).unwrap();
         assert_eq!(pwm.level_at(0, 0), Some(false));
+    }
+
+    #[test]
+    fn the_emulator_captures_what_it_is_fed_and_says_who_to_tell() {
+        fn told(_: u8, _: Result<Capture, CaptureError>, _: usize) {}
+        let mut pwm = Emul::<2>::new(1000);
+        assert_eq!(pwm.enable_capture(1), Err(PwmError::NotSupported));
+        let config = CaptureConfig::new(CaptureKind::Both, CaptureMode::Continuous);
+        pwm.configure_capture(1, config, told, 7).unwrap();
+        assert_eq!(pwm.configure_capture(2, config, told, 7), Err(PwmError::InvalidChannel));
+        pwm.enable_capture(1).unwrap();
+        assert_eq!(pwm.configure_capture(1, config, told, 7), Err(PwmError::Busy));
+        let results: std::vec::Vec<_> = capture::edges_of(0, 400, 100, Polarity::Normal, 3)
+            .filter_map(|(time, level)| pwm.edge(1, time, level))
+            .map(|(_, user, result)| (user, result))
+            .collect();
+        let want = Ok(Capture {
+            period: Some(400),
+            pulse: Some(100),
+        });
+        assert_eq!(results, std::vec![(7, want), (7, want)]);
+        assert!(pwm.edge(0, 0, true).is_none());
+        pwm.disable_capture(1).unwrap();
+        assert!(pwm.edge(1, 2000, true).is_none());
     }
 }

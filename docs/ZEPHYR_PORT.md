@@ -102,6 +102,9 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `dac` | `dac_emul` | *runs* | Every board, and all software. QEMU has no DAC that does anything |
 | `pwm` | SiFive | *runs* | `sifive_u`, its counter and compares. There's no output to look at |
 | `pwm` | Fake, that remembers | *runs* | Every board, and all software |
+| `pwm` capture | Period, pulse or both, single or continuous, to a callback; `capture_cycles` waiting for one | *model* | The emulator, fed edges or its own output, on every board. No timer QEMU has can capture an input |
+| `qdec` | A class of its own, with an emulator whose lines software moves: count, rotation from the index, rpm | *model* | Every board. Zephyr's are sensors; here it's two channels short of being one |
+| `gnss` | NMEA 0183 (GGA, RMC, GSV, GSA) and u-blox UBX (NAV-PVT, NAV-SAT, ACK, CFG-RATE and CFG-MSG), `hermes::gnss` on the console's input | *runs*, against published sentences and pyubx2's frames on the host, and a Python-generated stream down the console's UART | 37 boards. No receiver: the console stands in for a second UART. No CFG-VALSET |
 | `mbox` | BCM2835 | *runs* | `raspi3b`, its property channel and QEMU's model of the firmware |
 | `clock_control` | The firmware's clocks; `fixed-clock` | *runs* | `raspi3b` |
 | `input` | virtio | *runs* | `virtio-keyboard`, on both transports, with keys pressed from the monitor |
@@ -170,11 +173,16 @@ networking, §7.32 for interrupt-driven I/O and RTIO, §7.34 for audio, §7.29 f
 | A UART iodev | `rtio_uart_iodev!` | *runs* | 22 consoles, and `samples/serial_rtio` |
 | Sensor fusion, which Zephyr leaves to its sensing subsystem's sensors | `kcore::sensor::fusion`: quaternions, fixed-rate integration, Madgwick's filter | *runs* | Host tests against known rotations and a simulated flight; `samples/attitude` on 39 boards, fed by the LSM6DSO's emulator. No magnetometer, so yaw drifts |
 | `subsys/dsp` | `hermes::dsp`: Q15/Q31, FIR, biquads, real FFT, Goertzel, mixer, rate converter, oscillator | *runs* | Host tests against NumPy with stated bounds; `samples/synth` on 41 boards, in fixed point on those with no FPU |
+| SBUS, as Zephyr's `input_sbus` reads it; CRSF | `kcore::rc`, `hermes::rc` on the console's input | *runs*, against streams `tools/flight_frames` makes from the protocols' descriptions, fed by the host | 39 boards. The line's rate, parity and inversion are a UART's, which QEMU doesn't model, so only the bytes are shown. PPM from PWM capture is *model* |
+| DShot, OneShot125, OneShot42, Multishot (not in Zephyr) | `kcore::esc`, `hermes::esc` | Analog ones *runs* on QEMU's SiFive PWM, by its registers; DShot *model* | DShot's frames, DMA burst buffers and bidirectional GCR answers are held to the protocol's own example and a model of the line. No timer here has DMA to its compares |
+| MAVLink 2 (not in Zephyr) | `kcore::mavlink`, messages generated from MAVLink's XML by `tools/mavgen` | *runs*, against pymavlink 2.4.50's frames on every board, and a Python ground station in `tools/net_peer` over slirp | Signing, with replays refused. Version 1 read, not written. No serial transport, no routing |
+| DroneCAN, UAVCAN v0 (not in Zephyr) | `kcore::can::dronecan`, `hermes::dronecan` | *runs*, against itself | Two nodes on `can_loopback` on 39 boards, and across QEMU's two SJA1000s on q35 and virt. Encoding held to pydronecan 1.0.27's frames on the host. NodeStatus, GetNodeInfo, ESC RawCommand only |
+| Failsafe (not in Zephyr) | `kcore::failsafe`, `hermes::failsafe` on `task_wdt` | *runs* | Hold, land and stop on a lost link, a receiver's flag or lost GNSS; stop on a late loop from the watchdog's interrupt. Every board |
 
 **Still absent, of `kernel/`, `lib/` and `subsys/`:** The sensing subsystem (`subsys/sensing`): its sensor manager and virtual sensors. `LOG_HEXDUMP`. TLS, and so HTTPS and MQTTS, and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
 POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB, Bluetooth, DFU and MCUmgr, coredump, retention, secure storage, `nvmem`, `kvss`, `mpipe`, IPC service, CPU frequency scaling.
 
-**Still absent from that list:** `pinctrl`, as QEMU's models have no pins to move; `led_strip`, `gnss`, `crc` as a device class
+**Still absent from that list:** `pinctrl`, as QEMU's models have no pins to move; `led_strip`, `crc` as a device class
 (`kcore::crc` is the library), `w1` and `i3c`, which QEMU only has as register stubs on Aspeed; `video`; `ipm`.
 
 **No emulator here, so *model* at best:** `espi`, `peci`, `usb`, `usb_c`, `wifi`, `bluetooth`, `modem`, `lora`,

@@ -117,12 +117,12 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" --console-serial
                     ("expect-cpu-resets", str(board.get("cpus", 1) * (CPU_RESETS_AT_START + ctx.attr.expect_resets * board.get("cpu_resets_per_reset", CPU_RESETS_PER_RESET)) + (ctx.attr.expect_resets + 1) * board.get("cpu_resets_per_boot", 0)) if ctx.attr.expect_resets else ""),
                 )
                 if value
-            ] + (["--bench"] if ctx.attr.bench else []) + (["--net-peer"] if ctx.attr.net_peer else []) + (["--net-raw-peer"] if ctx.attr.net_raw_peer else [])),
+            ] + ['--feed="{}"'.format(f.short_path) for f in ctx.files.feed] + (["--bench"] if ctx.attr.bench else []) + (["--net-peer"] if ctx.attr.net_peer else []) + (["--net-raw-peer"] if ctx.attr.net_raw_peer else [])),
         ),
     )
     expected = [f for f in (ctx.file.log_expect, ctx.file.telemetry_expect, ctx.file.session, ctx.file.transcript, ctx.file.audio_expect, ctx.file.can_peer) if f]
     disk_files = [_image_of(target) for target in ctx.attr.disk_put_files]
-    runfiles = ctx.runfiles(files = [image] + expected + disk_files).merge(runner.default_runfiles)
+    runfiles = ctx.runfiles(files = [image] + expected + disk_files + ctx.files.feed).merge(runner.default_runfiles)
     return [DefaultInfo(executable = script, runfiles = runfiles)]
 
 _hermes_qemu_test = rule(
@@ -157,6 +157,7 @@ _hermes_qemu_test = rule(
         "net_peer": attr.bool(),
         "net_raw_peer": attr.bool(),
         "can_peer": attr.label(allow_single_file = True),
+        "feed": attr.label_list(allow_files = True),
         "_runner": attr.label(
             default = "//tools/qemu_runner",
             cfg = "target",
@@ -263,7 +264,7 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = []):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
@@ -309,6 +310,9 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
 
     `audio_expect` is a file of the tones the image has to play, for QEMU to record to `{audio_wav}` in
     `qemu_args` with `-audiodev wav`, and `tools/qemu_runner/audio_check.py` to check afterwards.
+    `feed` is files of bytes for the image's input instead, each sent whole when the image prints a line
+    `HERMES-FEED`, in order: for what isn't text, such as a receiver's frames. See `Feeder` in
+    `tools/qemu_runner`.
     """
     _binary(name + "_bin", srcs, deps, modules, compile_data)
     labels = _config_inputs(name, conf, overlay)
@@ -343,13 +347,14 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             net_peer = net_peer and "qemu" in BOARDS[board],
             net_raw_peer = net_raw_peer and "qemu" in BOARDS[board],
             can_peer = can_peer if "qemu" in BOARDS[board] else None,
+            feed = feed,
             size = size,
             tags = tags + ["qemu"] + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
         )
         tests.append(":" + test_name)
     native.test_suite(name = name, tests = tests)
 
-def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf = None, overlay = None, modules = [], compile_data = [], timeout_secs = 60, size = "small", disk = "", disk_size = "", disk_mkfs = "", disk_put_files = {}, qemu_args = [], session = None, net_peer = False, audio_expect = None):
+def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf = None, overlay = None, modules = [], compile_data = [], timeout_secs = 60, size = "small", disk = "", disk_size = "", disk_mkfs = "", disk_put_files = {}, qemu_args = [], session = None, net_peer = False, audio_expect = None, feed = []):
     """A sample: an image per board to run, as `<name>_<board>`, just as `hermes_image` makes, and a
     test per board, as `<name>_test_<board>`, that runs it and holds what it prints to `transcript`.
 
@@ -358,7 +363,7 @@ def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf 
     passes by ending as its board's tests do, having printed all of it, and without any test lines.
 
     `disk_put_files` puts what targets build, such as modules, on the disk before the run, as a
-    dictionary of the target to the name it has there. The rest are as for `hermes_test`.
+    dictionary of the target to the name it has there. The rest, `feed` among them, are as for `hermes_test`.
     """
     hermes_image(name, srcs, boards = boards, deps = deps, conf = conf, overlay = overlay, modules = modules, compile_data = compile_data)
     conf_label = str(native.package_relative_label(":{}_conf".format(name))) if conf else ""
@@ -385,6 +390,7 @@ def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf 
             disk_put_files = disk_put_files,
             qemu_args = qemu_args if on_qemu else [],
             net_peer = net_peer and on_qemu,
+            feed = feed,
             size = size,
             tags = ["qemu", "sample"] + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
         )

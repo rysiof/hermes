@@ -1,0 +1,11 @@
+/ {
+    pwm_emul0: pwm-emul0 {
+        compatible = "zephyr,pwm-emul";
+        clock-frequency = <1000000>;
+    };
+
+    qdec0: qdec0 {
+        compatible = "hermes,qdec-emul";
+        counts-per-revolution = <1024>;
+    };
+};

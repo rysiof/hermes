@@ -1,0 +1,33 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "EVERY_BOARD")
+
+# kcore's MAVLink on every CPU there is, against frames pymavlink made. It needs nothing of the kernel's.
+hermes_test(
+    name = "codec",
+    srcs = ["codec.rs"],
+    conf = "codec.conf",
+    boards = EVERY_BOARD,
+    timeout_secs = 60,
+)
+
+# A ground station in Python on the host, through QEMU's slirp: see tools/net_peer's MavlinkGcs.
+hermes_test(
+    name = "gcs",
+    srcs = ["gcs.rs"],
+    boards = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_x86_64"],
+    conf = "gcs.conf",
+    net_peer = True,
+    overlay = "net.overlay",
+    # QEMU's default interface on arm64's virt would otherwise be found first.
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac={peer_mac}",
+    ],
+    size = "medium",
+    timeout_secs = 200,
+    deps = ["//drivers"],
+)

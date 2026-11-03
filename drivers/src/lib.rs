@@ -55,6 +55,8 @@ pub mod pcie;
 pub mod power_domain;
 #[cfg(CONFIG_PWM)]
 pub mod pwm;
+#[cfg(CONFIG_QDEC)]
+pub mod qdec;
 #[cfg(CONFIG_REGULATOR)]
 pub mod regulator;
 #[cfg(CONFIG_RESET)]

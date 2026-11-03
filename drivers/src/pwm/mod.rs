@@ -1,6 +1,8 @@
 //! Pulse width modulation. What it is and SiFive's are in `hermes_kcore::pwm`.
 
-pub use hermes_kcore::pwm::{Polarity, Pwm, PwmError};
+pub use hermes_kcore::pwm::{
+    Capture, CaptureCallback, CaptureConfig, CaptureError, CaptureKind, CaptureMode, Polarity, Pwm, PwmError,
+};
 
 /// How to find a controller, by its class alone.
 pub type PwmRef = &'static dyn Pwm;
@@ -31,6 +33,28 @@ pub mod emul {
         pub fn level_at(&self, channel: u8, cycle: u32) -> Option<bool> {
             self.inner.with(|emul| emul.level_at(channel, cycle))
         }
+
+        /// What a capture on `channel` sees: its input going to each level at each time, in cycles of a
+        /// count that doesn't wrap. A finished measurement goes to the callback from here, in the caller,
+        /// as there's no interrupt.
+        pub fn feed_edges(&self, channel: u8, edges: impl IntoIterator<Item = (u64, bool)>) {
+            for (time, level) in edges {
+                if let Some((callback, user, result)) = self.inner.with(|emul| emul.edge(channel, time, level)) {
+                    callback(channel, result, user);
+                }
+            }
+        }
+
+        /// Plays `cycles` periods of what channel `from` is set to put out into the capture on `to`, from
+        /// `start`, as if one were wired to the other. Nothing if `from` was never set.
+        pub fn play(&self, from: u8, to: u8, start: u64, cycles: usize) {
+            if let Some(output) = self.channel(from) {
+                self.feed_edges(
+                    to,
+                    hermes_kcore::pwm::capture::edges_of(start, output.period, output.pulse, output.polarity, cycles),
+                );
+            }
+        }
     }
 
     impl Pwm for Chip {
@@ -43,6 +67,25 @@ pub mod emul {
 
         fn set_cycles(&self, channel: u8, period: u32, pulse: u32, polarity: Polarity) -> Result<(), PwmError> {
             self.inner.with(|emul| emul.set(channel, period, pulse, polarity))
+        }
+
+        fn configure_capture(
+            &self,
+            channel: u8,
+            config: CaptureConfig,
+            callback: CaptureCallback,
+            user: usize,
+        ) -> Result<(), PwmError> {
+            self.inner
+                .with(|emul| emul.configure_capture(channel, config, callback, user))
+        }
+
+        fn enable_capture(&self, channel: u8) -> Result<(), PwmError> {
+            self.inner.with(|emul| emul.enable_capture(channel))
+        }
+
+        fn disable_capture(&self, channel: u8) -> Result<(), PwmError> {
+            self.inner.with(|emul| emul.disable_capture(channel))
         }
     }
 

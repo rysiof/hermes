@@ -743,6 +743,17 @@ config MMU_TABLE_POOL
 	  domain about 6, plus one for each 2 MiB of memory it reaches. On ARMv7-A
 	  each is 1 KiB, and covers 1 MiB, and its 16 KiB roots are counted apart.
 
+# Flight: quadrature decoders, for encoders on motors and wheels.
+
+config QDEC
+	bool "Quadrature decoders"
+	default y
+
+config QDEC_EMUL
+	bool "A quadrature decoder whose lines software moves"
+	default y
+	depends on QDEC && DT_HAS_HERMES_QDEC_EMUL_ENABLED
+
 # Automotive CAN: CAN FD, timestamps, and Versal's controller.
 
 config CAN_FD_MODE

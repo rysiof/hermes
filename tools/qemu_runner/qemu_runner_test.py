@@ -264,5 +264,31 @@ class SessionTest(unittest.TestCase):
             runner.parse_session("what\n")
 
 
+class FeederTest(unittest.TestCase):
+    def test_each_ask_gets_the_next_file_whole(self):
+        sent = []
+        feeder = runner.Feeder([b"\x0f\x00\x01", b"\xc8\x18"], sent.append)
+        feeder.handle("boot noise")
+        self.assertEqual(sent, [])
+        feeder.handle("HERMES-FEED\r")
+        self.assertEqual(sent, [b"\x0f\x00\x01"])
+        feeder.handle("HERMES-FEED")
+        self.assertEqual(sent, [b"\x0f\x00\x01", b"\xc8\x18"])
+        self.assertEqual(feeder.problems(), [])
+
+    def test_asking_too_often_or_too_little_is_a_problem(self):
+        feeder = runner.Feeder([b"a"], lambda _: None)
+        self.assertIn("1 file(s) for it", feeder.problems()[0])
+        feeder.handle("HERMES-FEED")
+        feeder.handle("HERMES-FEED")
+        self.assertIn("only 1 file(s)", feeder.problems()[0])
+
+    def test_only_the_whole_line_asks(self):
+        sent = []
+        feeder = runner.Feeder([b"a"], sent.append)
+        feeder.handle("said HERMES-FEED in passing")
+        self.assertEqual(sent, [])
+
+
 if __name__ == "__main__":
     unittest.main()

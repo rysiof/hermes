@@ -1,0 +1,9 @@
+description: >-
+  A quadrature decoder in software, whose A, B and index lines are moved by whoever has it, with the time
+  of each given too. Nothing about a real decoder is shown by it.
+compatible: "hermes,qdec-emul"
+include: base.yaml
+properties:
+  counts-per-revolution:
+    type: int
+    default: 400

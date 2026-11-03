@@ -1,0 +1,22 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+
+# Makes kernel/kcore/src/mavlink/messages.rs from messages.xml. See mavgen.py.
+py_binary(
+    name = "mavgen",
+    srcs = ["mavgen.py"],
+)
+
+py_test(
+    name = "mavgen_test",
+    size = "small",
+    srcs = [
+        "mavgen.py",
+        "mavgen_test.py",
+    ],
+    data = [
+        "messages.xml",
+        "//kernel/kcore:src/mavlink/messages.rs",
+    ],
+    imports = ["."],
+    main = "mavgen_test.py",
+)

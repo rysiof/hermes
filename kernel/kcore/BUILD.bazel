@@ -27,3 +27,6 @@ rust_test(
         "//conditions:default": [],
     }),
 )
+
+# What tools/mavgen generated, for its test to compare with what it would now.
+exports_files(["src/mavlink/messages.rs"])
