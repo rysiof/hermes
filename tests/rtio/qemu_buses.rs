@@ -4,7 +4,7 @@
 #![no_std]
 #![no_main]
 
-use hermes::rtio::{CqeBuf, I2cIodev, Sqe, SpiIodev};
+use hermes::rtio::{CqeBuf, I2cIodev, SpiIodev, Sqe};
 use hermes::spi::SpiConfig;
 use hermes::time::Timeout;
 
@@ -20,7 +20,7 @@ macro_rules! buf {
     ($n:expr) => {{
         static mut BUF: [u8; $n] = [0; $n];
         // SAFETY: each test runs once, and this is the only place that takes this buffer.
-        unsafe { &mut *(&raw mut BUF) }
+        unsafe { &mut *core::ptr::addr_of_mut!(BUF) }
     }};
 }
 

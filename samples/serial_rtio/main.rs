@@ -12,7 +12,12 @@ use hermes::{ExitCode, println};
 hermes::rtio_define!(R, sqes = 8, cqes = 16, pool = 8 * 16);
 // A read ends when its block's full, or the line's been quiet for 20 ms. Reading and writing are
 // separate iodevs of it, so that the stream doesn't hold back the replies.
-hermes::rtio_uart_iodev!(SERIAL, hermes::uart::ConsoleDevice, &hermes::uart::CONSOLE, Some(20_000));
+hermes::rtio_uart_iodev!(
+    SERIAL,
+    hermes::uart::ConsoleDevice,
+    &hermes::uart::CONSOLE,
+    Some(20_000)
+);
 
 const STREAM: usize = 1;
 const REPLY: usize = 2;
@@ -51,7 +56,9 @@ impl Pending {
 
 fn entry() {
     // Reading starts before anything's said, as a UART's FIFO is cleared when the port is first taken.
-    let stream = R.prepare(Sqe::read_multishot(SERIAL.rx(), 1, 16).userdata(STREAM)).unwrap();
+    let stream = R
+        .prepare(Sqe::read_multishot(SERIAL.rx(), 1, 16).userdata(STREAM))
+        .unwrap();
     R.submit(0, Timeout::NoWait).unwrap();
     println!("Serial RTIO sample: type a line, and `quit` to end it");
 
@@ -97,7 +104,7 @@ fn entry() {
         {
             // Replies finish in the order they're sent, so the slot sent `SLOTS` ago is back.
             // SAFETY: that's the only write that had this slot, and its completion's been seen.
-            let out = unsafe { &mut (*(&raw mut REPLIES))[sent % SLOTS] };
+            let out = unsafe { &mut *core::ptr::addr_of_mut!(REPLIES[sent % SLOTS]) };
             out[..2].copy_from_slice(b"> ");
             for (to, from) in out[2..].iter_mut().zip(&text[..length]) {
                 *to = from.to_ascii_uppercase();
@@ -114,7 +121,12 @@ fn entry() {
             quitting = false;
         }
     }
-    println!("{} lines and {} bytes, by {} RTIO requests", sent, bytes, R.stats().submitted);
+    println!(
+        "{} lines and {} bytes, by {} RTIO requests",
+        sent,
+        bytes,
+        R.stats().submitted
+    );
     println!("bye");
     hermes::exit(ExitCode::Success);
 }

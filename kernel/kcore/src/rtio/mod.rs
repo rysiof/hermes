@@ -257,7 +257,10 @@ pub enum CqeBuf<P: Payload> {
     None,
     Tx(P::Tx),
     Rx(P::Rx),
-    Both { tx: P::Tx, rx: P::Rx },
+    Both {
+        tx: P::Tx,
+        rx: P::Rx,
+    },
     /// A pooled read's, to be [`Rtio::release`]d.
     Pool(PoolBuf),
 }
@@ -497,9 +500,7 @@ impl<P: Payload, const N: usize, const C: usize, const W: usize> Rtio<P, N, C, W
                 return Err(RtioError::Invalid);
             }
             if flags.contains(Flags::MULTISHOT)
-                && (!matches!(op, Op::ReadPool { .. })
-                    || flags.contains(Flags::CHAINED)
-                    || in_unit)
+                && (!matches!(op, Op::ReadPool { .. }) || flags.contains(Flags::CHAINED) || in_unit)
             {
                 return Err(RtioError::Invalid);
             }

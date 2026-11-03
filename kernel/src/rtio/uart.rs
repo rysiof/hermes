@@ -164,9 +164,15 @@ impl<U: UartIrq + Sync> UartIodev<U> {
         match event {
             UartEvent::TxDone(buf) | UartEvent::TxAborted { buf, .. } => {
                 let aborted = matches!(event, UartEvent::TxAborted { .. });
-                let Some(running) = self.with(|s| s.tx.take()) else { return };
+                let Some(running) = self.with(|s| s.tx.take()) else {
+                    return;
+                };
                 running.ctx.restore_op(running.head, Op::Write(buf));
-                let result = if aborted { Err(RtioError::Canceled) } else { Ok(buf.len()) };
+                let result = if aborted {
+                    Err(RtioError::Canceled)
+                } else {
+                    Ok(buf.len())
+                };
                 running.ctx.complete(running.head, result);
             }
             UartEvent::RxReady(bytes) => {

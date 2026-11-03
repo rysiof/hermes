@@ -134,8 +134,10 @@ hermes_dt::dt_chosen_console!(console_type);
 #[cfg(CONFIG_UART_INTERRUPT_DRIVEN)]
 macro_rules! console_tx_irq {
     (arm_cmsdk_uart, $node:ident) => {
-        pub const CONSOLE_TX_IRQ: Option<(u32, u8)> =
-            Some((hermes_dt::nodes::$node::IRQ_1, hermes_dt::nodes::$node::IRQ_PRIORITY_1));
+        pub const CONSOLE_TX_IRQ: Option<(u32, u8)> = Some((
+            hermes_dt::nodes::$node::IRQ_1,
+            hermes_dt::nodes::$node::IRQ_PRIORITY_1,
+        ));
     };
     ($compatible:ident, $node:ident) => {
         pub const CONSOLE_TX_IRQ: Option<(u32, u8)> = None;

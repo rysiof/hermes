@@ -35,15 +35,15 @@
 //! submitted or completed something, which may be a handler: so an iodev's `submit` and a callback
 //! operation can run in a handler. A callback operation's function mustn't block either.
 
-#[cfg(CONFIG_RTIO_WORKQ)]
-mod workq;
 #[cfg(CONFIG_UART_ASYNC_API)]
 mod uart;
-
 #[cfg(CONFIG_RTIO_WORKQ)]
-pub use workq::{BlockingIodev, I2cIodev, SpiIodev};
+mod workq;
+
 #[cfg(CONFIG_UART_ASYNC_API)]
 pub use uart::{Direction, UartIodev};
+#[cfg(CONFIG_RTIO_WORKQ)]
+pub use workq::{BlockingIodev, I2cIodev, SpiIodev};
 
 use crate::lock::{KCell, KernelGuard};
 use crate::sync::{Futex, FutexError, WaitError};
@@ -89,8 +89,9 @@ pub trait Context: Sync {
     fn restore_op(&'static self, handle: Handle, op: Op);
     /// The next request in the unit.
     fn txn_next(&'static self, handle: Handle) -> Option<Handle>;
-    /// Where a started pooled read is to put what it reads. Its for the iodev until it completes the
-    /// unit, and only for it.
+    /// Where a started pooled read is to put what it reads. It's the iodev's until it completes the
+    /// unit, and only the iodev's: the pool's memory is the context's, and its runs never overlap.
+    #[allow(clippy::mut_from_ref)]
     fn pool_buf(&'static self, handle: Handle) -> Option<&'static mut [u8]>;
     /// How much of its pooled read's memory a request filled, if not all of it.
     fn set_filled(&'static self, handle: Handle, len: usize);
@@ -200,7 +201,10 @@ pub enum CqeBuf<'a> {
     None,
     Tx(&'static [u8]),
     Rx(&'static mut [u8]),
-    Both { tx: &'static [u8], rx: &'static mut [u8] },
+    Both {
+        tx: &'static [u8],
+        rx: &'static mut [u8],
+    },
     /// A pooled read's bytes, given back to the pool when this is dropped.
     Pool(PoolRead<'a>),
 }
@@ -306,7 +310,11 @@ impl<const N: usize, const C: usize, const W: usize, const P: usize> Rtio<N, C, 
             let index = match known {
                 Some(index) => index,
                 None => {
-                    let free = shared.iodevs.iter().position(Option::is_none).ok_or(RtioError::NoMemory)?;
+                    let free = shared
+                        .iodevs
+                        .iter()
+                        .position(Option::is_none)
+                        .ok_or(RtioError::NoMemory)?;
                     shared.iodevs[free] = Some(iodev);
                     free
                 }
@@ -494,7 +502,12 @@ impl<const N: usize, const C: usize, const W: usize, const P: usize> Rtio<N, C, 
                 core_rtio::Start::Iodev { head, .. } => {
                     iodev.expect("every iodev a request names is known").submit(self, head);
                 }
-                core_rtio::Start::Callback { handle, call, arg, last } => {
+                core_rtio::Start::Callback {
+                    handle,
+                    call,
+                    arg,
+                    last,
+                } => {
                     call(last, arg);
                     self.finish(handle, Ok(0));
                 }

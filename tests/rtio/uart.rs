@@ -5,15 +5,20 @@
 #![no_main]
 
 use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
-#[cfg(not(target_has_atomic = "ptr"))]
-use hermes_arch_api::atomic::*;
 use hermes::rtio::{CqeBuf, RtioError, Sqe};
 use hermes::time::Timeout;
 use hermes::{Arch, Cpu, ExitCode, println, test};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 
 hermes::rtio_define!(R, sqes = 4, cqes = 8, pool = 8 * 16);
 // Reads end once the line has been quiet for 20 ms after a byte: at least a tick, on every board.
-hermes::rtio_uart_iodev!(SERIAL, hermes::uart::ConsoleDevice, &hermes::uart::CONSOLE, Some(20_000));
+hermes::rtio_uart_iodev!(
+    SERIAL,
+    hermes::uart::ConsoleDevice,
+    &hermes::uart::CONSOLE,
+    Some(20_000)
+);
 
 const CASES: usize = 4;
 const LONG: Timeout = Timeout::from_millis(5000);
@@ -41,7 +46,7 @@ fn entry() {
     test::case("a_read_ends_when_the_line_goes_quiet_and_others_run_meanwhile", || {
         static mut LINE: [u8; 64] = [0; 64];
         // SAFETY: only this takes it, once.
-        let mut line: &'static mut [u8] = unsafe { &mut *(&raw mut LINE) };
+        let mut line: &'static mut [u8] = unsafe { &mut *core::ptr::addr_of_mut!(LINE) };
         let mut text = [0u8; 64];
         let mut length = 0;
         let mut reads = 0;
@@ -53,7 +58,9 @@ fn entry() {
             R.submit(0, LONG).unwrap();
             let cqe = R.consume_block(LONG).unwrap();
             let count = cqe.result.unwrap();
-            let CqeBuf::Rx(buf) = cqe.buf else { panic!("the buffer comes back") };
+            let CqeBuf::Rx(buf) = cqe.buf else {
+                panic!("the buffer comes back")
+            };
             text[length..length + count].copy_from_slice(&buf[..count]);
             length += count;
             reads += 1;
@@ -78,7 +85,9 @@ fn entry() {
             let cqe = R.consume_block(LONG).unwrap();
             assert_eq!(cqe.userdata, 7);
             let count = cqe.result.unwrap();
-            let CqeBuf::Pool(bytes) = cqe.buf else { panic!("each round has its buffer") };
+            let CqeBuf::Pool(bytes) = cqe.buf else {
+                panic!("each round has its buffer")
+            };
             assert_eq!(bytes.len(), count);
             got[length..length + count].copy_from_slice(&bytes);
             length += count;
@@ -99,7 +108,7 @@ fn entry() {
     test::case("a_write_chained_after_a_read_waits_for_it", || {
         static mut WORD: [u8; 4] = [0; 4];
         // SAFETY: only this takes it, once.
-        let word = unsafe { &mut *(&raw mut WORD) };
+        let word = unsafe { &mut *core::ptr::addr_of_mut!(WORD) };
         static REPLY: &[u8] = b"then the reply\n";
         R.prepare(Sqe::read(&SERIAL, word).chained().userdata(1)).unwrap();
         R.prepare(Sqe::write(&SERIAL, REPLY).userdata(2)).unwrap();

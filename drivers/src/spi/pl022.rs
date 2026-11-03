@@ -89,7 +89,7 @@ impl SpiController for Controller {
         #[cfg(CONFIG_SPI_PL022_INTERRUPT)]
         if self.can_wait() {
             let keep_from = command.len() + out.len();
-            return self.exchange(&mut port, config, cs, command, out, input, keep_from, keep_from + input.len());
+            return self.exchange(&mut port, config, cs, [command, out], input, keep_from);
         }
         port.transfer(config, cs, command, out, input)
     }
@@ -104,8 +104,7 @@ impl SpiController for Controller {
         let mut port = self.inner.lock().ok_or(SpiError::Busy)?;
         #[cfg(CONFIG_SPI_PL022_INTERRUPT)]
         if self.can_wait() {
-            let count = tx.len().max(rx.len());
-            return self.exchange(&mut port, config, cs, tx, &[], rx, 0, count);
+            return self.exchange(&mut port, config, cs, [tx, &[]], rx, 0);
         }
         port.transceive(config, cs, tx, rx)
     }
@@ -219,18 +218,19 @@ mod interrupt_driven {
             hermes_bus_can_block()
         }
 
-        /// One transaction, by the interrupt, with the bus already the caller's.
+        /// One transaction, by the interrupt, with the bus already the caller's: `out`'s two parts go,
+        /// then zeros, for as long as either side has frames, and what comes back from frame
+        /// `keep_from` on goes into `rx`.
         pub(super) fn exchange(
             &self,
             port: &mut Pl022<Mmio>,
             config: &SpiConfig,
             cs: Option<&dyn ChipSelect>,
-            first: &[u8],
-            second: &[u8],
+            [first, second]: [&[u8]; 2],
             rx: &mut [u8],
             keep_from: usize,
-            count: usize,
         ) -> Result<(), SpiError> {
+            let count = (first.len() + second.len()).max(keep_from + rx.len());
             port.begin(config)?;
             if let Some(cs) = cs {
                 cs.set_active(true)?;

@@ -5,11 +5,11 @@
 #![no_main]
 
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering::SeqCst};
-#[cfg(not(target_has_atomic = "ptr"))]
-use hermes_arch_api::atomic::*;
-use hermes::rtio::{CqeBuf, I2cIodev, RtioError, RtioResult, Sqe, SpiIodev};
+use hermes::rtio::{CqeBuf, I2cIodev, RtioError, RtioResult, SpiIodev, Sqe};
 use hermes::spi::SpiConfig;
 use hermes::time::Timeout;
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 use hermes_drivers::i2c::sim::sim_i2c0::BUS as SIM;
 
 hermes::rtio_define!(R, sqes = 8, cqes = 16, pool = 8 * 16);
@@ -24,7 +24,7 @@ macro_rules! buf {
     ($n:expr) => {{
         static mut BUF: [u8; $n] = [0; $n];
         // SAFETY: each test runs once, and this is the only place that takes this buffer.
-        unsafe { &mut *(&raw mut BUF) }
+        unsafe { &mut *core::ptr::addr_of_mut!(BUF) }
     }};
 }
 

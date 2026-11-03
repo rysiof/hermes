@@ -130,7 +130,7 @@ mod i2c {
                 let mut messages: [Option<I2cMsg>; MOST] = [const { None }; MOST];
                 for ((slot, (_, op)), pool) in messages.iter_mut().zip(ops.iter_mut()).zip(pools.iter_mut()) {
                     let message = match op {
-                        Op::Write(tx) => I2cMsg::Write(*tx),
+                        Op::Write(tx) => I2cMsg::Write(tx),
                         Op::TinyWrite(tiny) => I2cMsg::Write(tiny.as_slice()),
                         Op::Read(rx) => I2cMsg::Read(rx),
                         Op::ReadPool { .. } => I2cMsg::Read(pool.take().expect("taken above")),
@@ -187,7 +187,11 @@ mod spi {
     }
 
     impl SpiIodev {
-        pub const fn new(controller: &'static str, config: SpiConfig, cs: Option<&'static (dyn ChipSelect + Sync)>) -> Self {
+        pub const fn new(
+            controller: &'static str,
+            config: SpiConfig,
+            cs: Option<&'static (dyn ChipSelect + Sync)>,
+        ) -> Self {
             Self { controller, config, cs }
         }
     }

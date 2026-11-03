@@ -77,12 +77,26 @@ mod irq {
 
         fn tx_irq(&self, enable: bool) {
             let ier = self.read(IER);
-            self.write(IER, if enable { ier | IER_THR_EMPTY } else { ier & !IER_THR_EMPTY });
+            self.write(
+                IER,
+                if enable {
+                    ier | IER_THR_EMPTY
+                } else {
+                    ier & !IER_THR_EMPTY
+                },
+            );
         }
 
         fn rx_irq(&self, enable: bool) {
             let ier = self.read(IER);
-            self.write(IER, if enable { ier | IER_RX_READY } else { ier & !IER_RX_READY });
+            self.write(
+                IER,
+                if enable {
+                    ier | IER_RX_READY
+                } else {
+                    ier & !IER_RX_READY
+                },
+            );
         }
 
         fn fifo_fill(&self, data: &[u8]) -> usize {

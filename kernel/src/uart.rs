@@ -50,6 +50,9 @@ const ASYNC: u8 = 2;
 /// Its lines are connected, which is once and for ever.
 const CONNECTED: u8 = 1 << 7;
 
+/// What [`Port::irq_driven`] makes a port's handler.
+pub type IrqCallback<U> = fn(&IrqUart<U>);
+
 /// A UART with its interrupt lines, made by [`crate::uart_port!`].
 pub struct Port<U: 'static> {
     uart: &'static U,
@@ -58,7 +61,7 @@ pub struct Port<U: 'static> {
     tx_line: Option<(u32, u8)>,
     handler: fn(),
     mode: AtomicU8,
-    irq_callback: KCell<Option<fn(&IrqUart<U>)>>,
+    irq_callback: KCell<Option<IrqCallback<U>>>,
     #[cfg(CONFIG_UART_ASYNC_API)]
     driven: KCell<asynchronous::State>,
     #[cfg(CONFIG_UART_ASYNC_API)]
@@ -322,7 +325,11 @@ mod asynchronous {
         }
 
         fn push(&mut self, item: Item) {
-            let slot = self.items.iter_mut().find(|s| s.is_none()).expect("room for what one call says");
+            let slot = self
+                .items
+                .iter_mut()
+                .find(|s| s.is_none())
+                .expect("room for what one call says");
             *slot = Some(item);
         }
 

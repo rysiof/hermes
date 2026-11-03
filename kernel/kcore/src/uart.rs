@@ -385,7 +385,9 @@ mod tests {
         rx.enable(Buf(0, vec![0; 4]), IdleTimeout::Never, &mut events).unwrap();
         assert_eq!(collect(events), [RxEvent::BufRequest]);
         let mut events = Events::new();
-        let (error, _) = rx.enable(Buf(1, vec![0; 4]), IdleTimeout::Never, &mut events).unwrap_err();
+        let (error, _) = rx
+            .enable(Buf(1, vec![0; 4]), IdleTimeout::Never, &mut events)
+            .unwrap_err();
         assert_eq!(error, UartError::Busy);
         rx.provide(Buf(1, vec![0; 2])).unwrap();
         assert_eq!(rx.provide(Buf(2, vec![0; 2])).unwrap_err().0, UartError::Busy);
@@ -394,7 +396,8 @@ mod tests {
     #[test]
     fn a_full_buffer_is_said_handed_back_and_swapped() {
         let mut rx = AsyncRx::new();
-        rx.enable(Buf(0, vec![0; 3]), IdleTimeout::Never, &mut Events::new()).unwrap();
+        rx.enable(Buf(0, vec![0; 3]), IdleTimeout::Never, &mut Events::new())
+            .unwrap();
         rx.provide(Buf(1, vec![0; 3])).unwrap();
         let mut events = Events::new();
         for byte in b"abc" {
@@ -428,13 +431,18 @@ mod tests {
     #[test]
     fn with_nowhere_to_go_it_stops_and_takes_no_more() {
         let mut rx = AsyncRx::new();
-        rx.enable(Buf(0, vec![0; 2]), IdleTimeout::Never, &mut Events::new()).unwrap();
+        rx.enable(Buf(0, vec![0; 2]), IdleTimeout::Never, &mut Events::new())
+            .unwrap();
         let mut events = Events::new();
         rx.receive(1, &mut events);
         rx.receive(2, &mut events);
         assert_eq!(
             collect(events),
-            [RxEvent::Ready { offset: 0, len: 2 }, RxEvent::Released(Buf(0, vec![1, 2])), RxEvent::Disabled]
+            [
+                RxEvent::Ready { offset: 0, len: 2 },
+                RxEvent::Released(Buf(0, vec![1, 2])),
+                RxEvent::Disabled
+            ]
         );
         assert!(!rx.wants_bytes());
         assert_eq!(rx.provide(Buf(1, vec![0])).unwrap_err().0, UartError::NotEnabled);
@@ -443,7 +451,8 @@ mod tests {
     #[test]
     fn the_idle_timer_says_what_a_burst_left_unsaid() {
         let mut rx = AsyncRx::new();
-        rx.enable(Buf(0, vec![0; 8]), IdleTimeout::Micros(500), &mut Events::new()).unwrap();
+        rx.enable(Buf(0, vec![0; 8]), IdleTimeout::Micros(500), &mut Events::new())
+            .unwrap();
         let mut events = Events::new();
         assert_eq!(rx.end_of_burst(&mut events), Timer::Leave, "no bytes, nothing to time");
         rx.receive(7, &mut events);
@@ -460,20 +469,28 @@ mod tests {
     #[test]
     fn at_once_says_it_at_the_end_of_each_burst() {
         let mut rx = AsyncRx::new();
-        rx.enable(Buf(0, vec![0; 8]), IdleTimeout::AtOnce, &mut Events::new()).unwrap();
+        rx.enable(Buf(0, vec![0; 8]), IdleTimeout::AtOnce, &mut Events::new())
+            .unwrap();
         let mut events = Events::new();
         rx.receive(1, &mut events);
         rx.end_of_burst(&mut events);
         rx.receive(2, &mut events);
         rx.receive(3, &mut events);
         rx.end_of_burst(&mut events);
-        assert_eq!(collect(events), [RxEvent::Ready { offset: 0, len: 1 }, RxEvent::Ready { offset: 1, len: 2 }]);
+        assert_eq!(
+            collect(events),
+            [
+                RxEvent::Ready { offset: 0, len: 1 },
+                RxEvent::Ready { offset: 1, len: 2 }
+            ]
+        );
     }
 
     #[test]
     fn an_error_stops_it_and_says_why() {
         let mut rx = AsyncRx::new();
-        rx.enable(Buf(0, vec![0; 8]), IdleTimeout::Never, &mut Events::new()).unwrap();
+        rx.enable(Buf(0, vec![0; 8]), IdleTimeout::Never, &mut Events::new())
+            .unwrap();
         rx.provide(Buf(1, vec![0; 8])).unwrap();
         let mut events = Events::new();
         rx.receive(5, &mut events);
@@ -493,8 +510,14 @@ mod tests {
     #[test]
     fn empty_buffers_are_refused() {
         let mut rx = AsyncRx::new();
-        assert_eq!(rx.enable(Buf(0, vec![]), IdleTimeout::Never, &mut Events::new()).unwrap_err().0, UartError::Invalid);
-        rx.enable(Buf(0, vec![0]), IdleTimeout::Never, &mut Events::new()).unwrap();
+        assert_eq!(
+            rx.enable(Buf(0, vec![]), IdleTimeout::Never, &mut Events::new())
+                .unwrap_err()
+                .0,
+            UartError::Invalid
+        );
+        rx.enable(Buf(0, vec![0]), IdleTimeout::Never, &mut Events::new())
+            .unwrap();
         assert_eq!(rx.provide(Buf(1, vec![])).unwrap_err().0, UartError::Invalid);
     }
 
@@ -614,7 +637,10 @@ mod tests {
             }
             let mut expected = caller.said.clone();
             expected.extend(fifo);
-            assert_eq!(expected, sent, "seed {seed}: what was said and what's left is what came");
+            assert_eq!(
+                expected, sent,
+                "seed {seed}: what was said and what's left is what came"
+            );
         }
     }
 
@@ -629,10 +655,19 @@ mod tests {
         assert!(!tx.is_busy());
         tx.start(b"abc".as_slice()).unwrap();
         tx.fill(|_| 1);
-        assert_eq!(tx.abort(), Some(TxEvent::Aborted { buf: b"abc".as_slice(), sent: 1 }));
+        assert_eq!(
+            tx.abort(),
+            Some(TxEvent::Aborted {
+                buf: b"abc".as_slice(),
+                sent: 1
+            })
+        );
         assert_eq!(tx.abort(), None);
         // Nothing to send is done at once.
         tx.start(b"".as_slice()).unwrap();
-        assert_eq!(tx.fill(|_| panic!("nothing to fill")), Some(TxEvent::Done(b"".as_slice())));
+        assert_eq!(
+            tx.fill(|_| panic!("nothing to fill")),
+            Some(TxEvent::Done(b"".as_slice()))
+        );
     }
 }

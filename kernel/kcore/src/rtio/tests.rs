@@ -126,7 +126,11 @@ fn a_failure_cancels_the_rest_of_its_chain_and_gives_their_buffers_back() {
     let cqes = drain(&mut rtio);
     assert_eq!(
         results(&cqes),
-        [(1, Err(RtioError::Io(5))), (2, Err(RtioError::Canceled)), (3, Err(RtioError::Canceled))]
+        [
+            (1, Err(RtioError::Io(5))),
+            (2, Err(RtioError::Canceled)),
+            (3, Err(RtioError::Canceled))
+        ]
     );
     assert!(matches!(&cqes[1].buf, CqeBuf::Rx(rx) if rx.len() == 2));
     assert_eq!(rtio.in_use(), 0);
@@ -135,7 +139,8 @@ fn a_failure_cancels_the_rest_of_its_chain_and_gives_their_buffers_back() {
 #[test]
 fn a_transaction_goes_to_its_iodev_as_one_and_each_part_completes() {
     let mut rtio = Ctx::new();
-    rtio.prepare(Sqe::tiny_write(A, &[0x10]).unwrap().transaction().userdata(1)).unwrap();
+    rtio.prepare(Sqe::tiny_write(A, &[0x10]).unwrap().transaction().userdata(1))
+        .unwrap();
     rtio.prepare(Sqe::read(A, vec![0; 3]).userdata(2)).unwrap();
     rtio.submit().unwrap();
     let (_, head) = start_iodev(&mut rtio).unwrap();
@@ -171,11 +176,14 @@ fn a_failed_transaction_says_so_first_and_cancels_the_rest() {
 #[test]
 fn an_iodev_gets_one_unit_at_a_time_the_most_urgent_first() {
     let mut rtio = Ctx::new();
-    rtio.prepare(Sqe::write(A, vec![]).priority(PRIO_LOW).userdata(1)).unwrap();
+    rtio.prepare(Sqe::write(A, vec![]).priority(PRIO_LOW).userdata(1))
+        .unwrap();
     rtio.prepare(Sqe::write(A, vec![]).userdata(2)).unwrap();
-    rtio.prepare(Sqe::write(A, vec![]).priority(PRIO_HIGH).userdata(3)).unwrap();
+    rtio.prepare(Sqe::write(A, vec![]).priority(PRIO_HIGH).userdata(3))
+        .unwrap();
     rtio.prepare(Sqe::write(A, vec![]).userdata(4)).unwrap();
-    rtio.prepare(Sqe::write(B, vec![]).priority(PRIO_LOW).userdata(5)).unwrap();
+    rtio.prepare(Sqe::write(B, vec![]).priority(PRIO_LOW).userdata(5))
+        .unwrap();
     rtio.submit().unwrap();
     let mut order = Vec::new();
     // B's is free to go alongside A's.
@@ -202,7 +210,13 @@ fn a_callback_is_told_how_the_one_before_went() {
     rtio.submit().unwrap();
     let (_, head) = start_iodev(&mut rtio).unwrap();
     rtio.complete(head, Ok(5)).unwrap();
-    let Some(Start::Callback { handle, call, arg, last }) = rtio.next_start() else {
+    let Some(Start::Callback {
+        handle,
+        call,
+        arg,
+        last,
+    }) = rtio.next_start()
+    else {
         panic!("the callback's next")
     };
     assert_eq!((call, arg, last), (42, 9, Ok(5)));
@@ -230,7 +244,9 @@ fn a_pooled_read_holds_its_blocks_until_they_are_released() {
     rtio.set_filled(first, 10);
     rtio.complete(first, Ok(10)).unwrap();
     let cqe = rtio.consume().unwrap();
-    let CqeBuf::Pool(buf) = cqe.buf else { panic!("a pooled read's buffer") };
+    let CqeBuf::Pool(buf) = cqe.buf else {
+        panic!("a pooled read's buffer")
+    };
     assert_eq!(rtio.pool_range(&buf), Some((0, 10)));
     assert_eq!(rtio.pool_capacity(&buf), 48);
     assert_eq!(rtio.pool().unwrap().stats().allocated, 3);
@@ -259,11 +275,17 @@ fn a_multishot_read_goes_round_with_new_memory_until_cancelled() {
         let (_, head) = start_iodev(&mut rtio).unwrap();
         assert_eq!(head, handle, "it's the same request each round");
         let (offset, len) = rtio.pool_grant(head).unwrap();
-        assert_eq!((offset, len), (round * 16, 16), "a new buffer, as the old ones aren't released");
+        assert_eq!(
+            (offset, len),
+            (round * 16, 16),
+            "a new buffer, as the old ones aren't released"
+        );
         rtio.complete(head, Ok(16)).unwrap();
         let cqe = rtio.consume().unwrap();
         assert_eq!((cqe.userdata, cqe.result), (5, Ok(16)));
-        let CqeBuf::Pool(buf) = cqe.buf else { panic!("each round has its buffer") };
+        let CqeBuf::Pool(buf) = cqe.buf else {
+            panic!("each round has its buffer")
+        };
         held.push(buf);
     }
     let (_, head) = start_iodev(&mut rtio).unwrap();
@@ -294,7 +316,9 @@ fn a_multishot_read_goes_round_again_however_its_iodev_handles_the_operation() {
         // Taken, and never given back, as an iodev that only wants the pool's memory might.
         assert!(matches!(rtio.take_op(head), Some(Op::ReadPool { min: 8, max: 8 })));
         rtio.complete(head, Ok(8)).unwrap();
-        let CqeBuf::Pool(buf) = rtio.consume().unwrap().buf else { panic!() };
+        let CqeBuf::Pool(buf) = rtio.consume().unwrap().buf else {
+            panic!()
+        };
         rtio.release(buf);
     }
 }
@@ -308,7 +332,9 @@ fn a_multishot_read_stops_when_the_pool_runs_out() {
     for _ in 0..2 {
         let (_, head) = start_iodev(&mut rtio).unwrap();
         rtio.complete(head, Ok(8)).unwrap();
-        let CqeBuf::Pool(buf) = rtio.consume().unwrap().buf else { panic!() };
+        let CqeBuf::Pool(buf) = rtio.consume().unwrap().buf else {
+            panic!()
+        };
         held.push(buf);
     }
     assert!(rtio.next_start().is_none());
@@ -329,7 +355,10 @@ fn what_is_cancelled_before_it_starts_never_does_and_takes_its_chain_with_it() {
     assert!(rtio.next_start().is_none());
     rtio.complete(head, Ok(1)).unwrap();
     let cqes = drain(&mut rtio);
-    assert_eq!(results(&cqes), [(2, Err(RtioError::Canceled)), (3, Err(RtioError::Canceled)), (1, Ok(1))]);
+    assert_eq!(
+        results(&cqes),
+        [(2, Err(RtioError::Canceled)), (3, Err(RtioError::Canceled)), (1, Ok(1))]
+    );
 }
 
 #[test]
@@ -437,8 +466,12 @@ fn completions_that_find_the_queue_full_are_counted_and_their_memory_returned() 
     rtio.prepare(Sqe::read_pool(A, 8, 8)).unwrap();
     rtio.prepare(Sqe::read_pool(B, 8, 8)).unwrap();
     rtio.submit().unwrap();
-    let Some(Start::Iodev { head: a, .. }) = rtio.next_start() else { panic!() };
-    let Some(Start::Iodev { head: b, .. }) = rtio.next_start() else { panic!() };
+    let Some(Start::Iodev { head: a, .. }) = rtio.next_start() else {
+        panic!()
+    };
+    let Some(Start::Iodev { head: b, .. }) = rtio.next_start() else {
+        panic!()
+    };
     rtio.complete(a, Ok(8)).unwrap();
     rtio.complete(b, Ok(8)).unwrap();
     assert_eq!(rtio.stats().overflowed, 1);
@@ -481,18 +514,16 @@ fn random_work_keeps_to_the_rules() {
         for chain in 0..chains {
             let links = 1 + rng.pick(3);
             for link in 0..links {
-                let iodev = Some(IodevId(rng.pick(3) as u8));
+                let iodev = IodevId(rng.pick(3) as u8);
                 let members = if rng.pick(3) == 0 { 2 + rng.pick(2) } else { 1 };
                 let kind = rng.pick(4);
                 for member in 0..members {
                     let mut sqe: Sqe<Owned> = if members == 1 && kind == 0 {
                         Sqe::nop()
                     } else if kind == 1 {
-                        Sqe::read_pool(iodev.unwrap(), 1, 16)
+                        Sqe::read_pool(iodev, 1, 16)
                     } else {
-                        let mut sqe = Sqe::read(iodev.unwrap(), vec![0; 2]);
-                        sqe.iodev = iodev;
-                        sqe
+                        Sqe::read(iodev, vec![0; 2])
                     };
                     sqe = sqe.userdata(userdata).priority(rng.pick(3) as u8);
                     if member + 1 < members {
@@ -524,7 +555,9 @@ fn random_work_keeps_to_the_rules() {
         let unit_of = |handle: Handle, handles: &[Handle]| handles.iter().position(|&h| h == handle).unwrap();
         for step in 0..1000 {
             while let Some(start) = rtio.next_start() {
-                let Start::Iodev { iodev, head } = start else { panic!("only iodevs here") };
+                let Start::Iodev { iodev, head } = start else {
+                    panic!("only iodevs here")
+                };
                 assert!(!running.contains_key(&iodev.0), "seed {seed}: two units on one iodev");
                 let first = &planned[unit_of(head, &handles)];
                 assert_eq!(first.iodev, Some(iodev));
@@ -533,7 +566,10 @@ fn random_work_keeps_to_the_rules() {
                     // A nop with no iodev is finished by the executor itself, on the way to this.
                     let done = finished.contains_key(&before.unit) || before.iodev.is_none();
                     assert!(done, "seed {seed}: started before its chain");
-                    assert!(!failed_units.contains(&before.unit), "seed {seed}: started after a failure");
+                    assert!(
+                        !failed_units.contains(&before.unit),
+                        "seed {seed}: started after a failure"
+                    );
                 }
                 started.insert(first.unit, step);
                 serve(&mut rtio, head);
@@ -577,7 +613,12 @@ fn random_work_keeps_to_the_rules() {
                 assert!(!failed_units.contains(&p.unit));
             }
             if started.contains_key(&p.unit) && !earlier_failed && !failed_units.contains(&p.unit) {
-                assert!(cqe.result.is_ok(), "seed {seed}: {:?} ran well and says {:?}", p, cqe.result);
+                assert!(
+                    cqe.result.is_ok(),
+                    "seed {seed}: {:?} ran well and says {:?}",
+                    p,
+                    cqe.result
+                );
             }
         }
         for cqe in cqes {
@@ -585,7 +626,11 @@ fn random_work_keeps_to_the_rules() {
                 rtio.release(buf);
             }
         }
-        assert_eq!(rtio.pool().unwrap().stats().allocated, 0, "seed {seed}: pool memory lost");
+        assert_eq!(
+            rtio.pool().unwrap().stats().allocated,
+            0,
+            "seed {seed}: pool memory lost"
+        );
         let _ = canceled_units;
     }
 }

@@ -525,9 +525,11 @@ mod tests {
     fn by_interrupt_it_never_overruns_and_ends_with_everything_masked() {
         let mut rng = Rng::new(0x1022);
         for _ in 0..300 {
-            let mut model = Model::default();
-            model.pace = rng.below(20) as u32;
-            model.cr1 = CR1_SSE;
+            let mut model = Model {
+                pace: rng.below(20) as u32,
+                cr1: CR1_SSE,
+                ..Model::default()
+            };
             let count = 1 + rng.pick(300);
             let tx: Vec<u8> = (0..count).map(|_| rng.next() as u8).collect();
             let mut rx = vec![0; count];
@@ -537,7 +539,10 @@ mod tests {
             assert_eq!(model.overruns, 0);
             assert!(model.most_on_their_way <= FIFO_DEPTH);
             // Each interrupt moves at most a FIFO's worth.
-            assert!(interrupts as usize + 1 >= count.div_ceil(FIFO_DEPTH), "{interrupts} for {count}");
+            assert!(
+                interrupts as usize + 1 >= count.div_ceil(FIFO_DEPTH),
+                "{interrupts} for {count}"
+            );
         }
     }
 

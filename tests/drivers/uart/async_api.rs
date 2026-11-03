@@ -6,12 +6,12 @@
 #![no_main]
 
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering::SeqCst};
-#[cfg(not(target_has_atomic = "ptr"))]
-use hermes_arch_api::atomic::*;
 use hermes::sync::{Semaphore, SpinLock};
 use hermes::time::Timeout;
 use hermes::uart::{CONSOLE as PORT, IdleTimeout, UartError, UartEvent};
 use hermes::{Arch, Cpu, ExitCode, println, test};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 
 const CASES: usize = 8;
 const BUFFERS: usize = 4;
@@ -129,7 +129,7 @@ static TX_LINE: [u8; 200] = {
 fn entry() {
     static mut STORAGE: [[u8; BUFFER]; BUFFERS] = [[0; BUFFER]; BUFFERS];
     // SAFETY: only this takes them, once.
-    let storage = unsafe { &mut *(&raw mut STORAGE) };
+    let storage = unsafe { &mut *core::ptr::addr_of_mut!(STORAGE) };
     for buf in storage.iter_mut() {
         give_free(buf);
     }
@@ -145,7 +145,9 @@ fn entry() {
     });
     test::case("a_short_line_is_said_by_the_idle_timeout", || {
         let first = take_free().unwrap();
-        PORT.rx_enable(first, IdleTimeout::Micros(2000)).map_err(|(e, _)| e).unwrap();
+        PORT.rx_enable(first, IdleTimeout::Micros(2000))
+            .map_err(|(e, _)| e)
+            .unwrap();
         assert_eq!(REQUESTS.load(SeqCst), 1, "it asks for the next at once");
         println!("ready");
         let end = wait_for_line(0);
@@ -162,8 +164,15 @@ fn entry() {
         let end = wait_for_line(from);
         let length = end - from;
         // The thread below this one ran, which it can only do while this was waiting.
-        assert!(BACKGROUND.load(SeqCst) > background_before, "nothing else ran meanwhile");
-        assert!(RELEASED.load(SeqCst) as usize >= length / BUFFER, "{} released", RELEASED.load(SeqCst));
+        assert!(
+            BACKGROUND.load(SeqCst) > background_before,
+            "nothing else ran meanwhile"
+        );
+        assert!(
+            RELEASED.load(SeqCst) as usize >= length / BUFFER,
+            "{} released",
+            RELEASED.load(SeqCst)
+        );
         assert_eq!(DISABLED.load(SeqCst), 0, "it never ran out of buffers");
         println!("long: {} {:#x}", length, checksum(assembled(from, end)));
     });
@@ -196,7 +205,7 @@ fn entry() {
             *slot = take_free();
         }
         // SAFETY: only this takes them, once.
-        for buf in unsafe { &mut *(&raw mut SMALL) }.iter_mut() {
+        for buf in unsafe { &mut *core::ptr::addr_of_mut!(SMALL) }.iter_mut() {
             give_free(buf);
         }
         let (from, disabled) = (LEN.load(SeqCst), DISABLED.load(SeqCst));
@@ -232,12 +241,20 @@ fn entry() {
         PORT.rx_enable(again, IdleTimeout::AtOnce).map_err(|(e, _)| e).unwrap();
         wait_for("the rest", || LEN.load(SeqCst) >= from + 40);
         let mut got = [0; 40];
-        assembled(from, from + 40).zip(got.iter_mut()).for_each(|(b, slot)| *slot = b);
+        assembled(from, from + 40)
+            .zip(got.iter_mut())
+            .for_each(|(b, slot)| *slot = b);
         if got.iter().enumerate().any(|(i, &b)| b != b'0' + (i % 10) as u8) {
             println!("got {:?}", core::str::from_utf8(&got));
         }
         for (index, &byte) in got.iter().enumerate() {
-            assert_eq!(byte, b'0' + (index % 10) as u8, "byte {} of {:?}", index, core::str::from_utf8(&got));
+            assert_eq!(
+                byte,
+                b'0' + (index % 10) as u8,
+                "byte {} of {:?}",
+                index,
+                core::str::from_utf8(&got)
+            );
         }
         println!("held {} then {}", BUFFER, 40 - BUFFER);
     });
