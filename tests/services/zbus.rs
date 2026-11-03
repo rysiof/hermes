@@ -136,7 +136,6 @@ hermes::ktest! {
 }
 
 mod locked {
-    use super::*;
     hermes::zbus_chan!(pub READ: u32 = 5);
     hermes::zbus_chan!(pub PUBLISH: u32 = 5);
     hermes::zbus_chan!(pub HANDLER: u32 = 5);

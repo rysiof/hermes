@@ -24,6 +24,7 @@ type Table = [Option<&'static dyn Backend>; MAX_BACKENDS];
 static TABLE: KCell<Table> = KCell::new(initial());
 
 const fn initial() -> Table {
+    #[allow(unused_mut)] // With no backends, nothing changes it.
     let mut table: Table = [None; MAX_BACKENDS];
     let mut _next = 0;
     #[cfg(CONFIG_LOG_BACKEND_CONSOLE)]

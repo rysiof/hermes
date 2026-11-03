@@ -1,4 +1,7 @@
 common --noenable_workspace
+# The host's C toolchain otherwise links with gold wherever it's installed, and rustc warns at every
+# link that gold is deprecated. The last -fuse-ld given wins.
+common --repo_env=BAZEL_LINKOPTS=-fuse-ld=bfd
 build --compilation_mode=opt
 test --test_output=errors
 

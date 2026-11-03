@@ -26,6 +26,9 @@ hermes_toolchain(
     flags = [
         "-Ctarget-cpu=leon3",
         "-Ctarget-feature=+soft-float",
+        # Its warning above is one no lint controls, and this is all that stops it, once per crate. Lint
+        # says -Dwarnings after this, which puts everything back, so what's real is still found there.
+        "-Awarnings",
     ],
     link_flags = [
         "-Clinker-flavor=ld",
@@ -43,6 +46,8 @@ hermes_toolchain(
     flags = [
         "-Ctarget-cpu=generic",
         "-Ctarget-feature=+density,+mul32,+nsa,+sext,+minmax,+clamps,+loop,+div32,+s32c1i",
+        # rustc calls these unstable, in a warning no lint controls. As for SPARC above.
+        "-Awarnings",
     ],
     link_flags = [
         "-Clinker-flavor=ld",

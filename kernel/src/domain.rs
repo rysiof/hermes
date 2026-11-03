@@ -252,6 +252,7 @@ pub fn grant_zbus<T: Pod, const R: usize>(
 }
 
 /// Takes back every handle to an endpoint, when its service has gone.
+#[cfg_attr(not(CONFIG_LOADER), allow(dead_code))]
 pub(crate) fn revoke_endpoint(token: &mut Token, endpoint: u16) {
     for state in &mut TABLE.get(token).domains {
         for object in &mut state.objects {

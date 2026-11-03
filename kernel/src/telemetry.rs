@@ -127,6 +127,7 @@ struct Builtin {
     read: fn() -> u64,
 }
 
+#[cfg_attr(not(any(CONFIG_MULTITHREADING, CONFIG_LOG)), allow(dead_code))]
 const fn counter(name: &'static str, read: fn() -> u64) -> Builtin {
     Builtin {
         name,

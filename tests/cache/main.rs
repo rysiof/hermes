@@ -34,6 +34,7 @@ fn check() {
     }
 }
 
+#[allow(dead_code)] // Only Arm's tables say what a cache should be.
 const fn g(line_size: usize, sets: usize, ways: usize) -> Geometry {
     Geometry { line_size, sets, ways }
 }

@@ -3,7 +3,7 @@
 #![no_std]
 #![no_main]
 
-use hermes::input::{self, Event, InputDevice, KEY_POWER};
+use hermes::input::{self, Event, KEY_POWER};
 use hermes_drivers::input::InputRef;
 
 const TRIES: u32 = 100_000_000;

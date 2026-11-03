@@ -86,7 +86,7 @@ pub const IDLE_PRIORITY: Priority = (NUM_PRIORITIES - 1) as Priority;
 const MAX_ALARM_TICKS: u64 = hermes_drivers::timer::TICK_HZ / 10;
 
 /// A one-shot timer tick while threads share a level.
-#[cfg(CONFIG_SCHED_BITMAP)]
+#[cfg(all(CONFIG_SCHED_BITMAP, not(CONFIG_TIMESLICING_POLICY)))]
 const SLICE_ALARM_TICKS: u64 = hermes_config::TIMESLICE_TICKS as u64;
 #[cfg(not(CONFIG_SCHED_BITMAP))]
 const SLICE_ALARM_TICKS: u64 = 0;
@@ -1039,6 +1039,7 @@ pub(crate) fn kill(id: ThreadId) {
 
 /// How the thread finished, if it has.
 #[cfg(any(CONFIG_USERSPACE, CONFIG_DYNAMIC_THREAD))]
+#[cfg_attr(not(any(CONFIG_LOADER, CONFIG_DYNAMIC_THREAD)), allow(dead_code))]
 pub(crate) fn end_of(id: ThreadId) -> Option<ThreadEnd> {
     let mut guard = KernelGuard::lock();
     let slot = &kernel(&mut guard).slots[id.index()];
@@ -1047,6 +1048,7 @@ pub(crate) fn end_of(id: ThreadId) -> Option<ThreadEnd> {
 
 /// Gives a finished thread's slot back, after which its stacks can go as well.
 #[cfg(any(CONFIG_USERSPACE, CONFIG_DYNAMIC_THREAD))]
+#[cfg_attr(not(any(CONFIG_LOADER, CONFIG_DYNAMIC_THREAD)), allow(dead_code))]
 pub(crate) fn reap(id: ThreadId) {
     let mut guard = KernelGuard::lock();
     let k = kernel(&mut guard);
@@ -1534,6 +1536,7 @@ extern "C" fn user_trampoline(entry: usize) -> ! {
 
 /// Starts a thread in user mode at `pc`, on a stack in `domain`, and on `kernel_stack`.
 #[cfg(CONFIG_USERSPACE)]
+#[cfg_attr(not(CONFIG_LOADER), allow(dead_code))]
 pub(crate) fn spawn_user(user: UserEntry, kernel_stack: (*mut u8, usize), priority: Priority) -> ThreadId {
     let mut guard = KernelGuard::lock();
     let k = kernel(&mut guard);
@@ -1544,6 +1547,7 @@ pub(crate) fn spawn_user(user: UserEntry, kernel_stack: (*mut u8, usize), priori
 }
 
 #[cfg(CONFIG_USERSPACE)]
+#[cfg_attr(not(CONFIG_LOADER), allow(dead_code))]
 fn unreachable_entry() {
     unreachable!("a user thread ran its kernel entry");
 }

@@ -8,7 +8,7 @@ use hermes_arch::cache::test_bed;
 const SIZE: usize = 256;
 
 #[repr(align(64))]
-struct Memory([u8; SIZE]);
+struct Memory(#[allow(dead_code)] [u8; SIZE]);
 static mut MEMORY: Memory = Memory([0; SIZE]);
 
 hermes::ktest! {

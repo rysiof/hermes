@@ -221,7 +221,7 @@ pub fn set_syscall_test_hook(hook: Option<fn()>) {
     *SYSCALL_TEST_HOOK.get(&mut guard.token) = hook;
 }
 
-#[cfg(CONFIG_IRQ_TEST_HOOK)]
+#[cfg(all(CONFIG_IRQ_TEST_HOOK, CONFIG_USERSPACE))]
 pub(crate) fn run_syscall_test_hook() {
     let hook = {
         let mut guard = KernelGuard::lock();

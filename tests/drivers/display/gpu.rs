@@ -4,7 +4,7 @@
 #![no_main]
 
 use core::cell::UnsafeCell;
-use hermes::display::{self, Display, DisplayError, PixelFormat, Rect};
+use hermes::display::{self, DisplayError, PixelFormat, Rect};
 use hermes_drivers::display::DisplayRef;
 use hermes_drivers::display::virtio_gpu::virtio_gpu0::SCREEN;
 

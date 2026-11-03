@@ -18,6 +18,7 @@ fn invalidates() {
     let address = &raw const own as usize;
     let _ = address;
     // SAFETY: meant to fault.
+    #[allow(unused_unsafe)] // Only some CPUs have anything to run here.
     unsafe {
         #[cfg(target_arch = "aarch64")]
         core::arch::asm!("dc ivac, {}", in(reg) address);
@@ -39,6 +40,7 @@ fn cleans() {
     let address = &raw const own as usize;
     let _ = address;
     // SAFETY: meant to fault.
+    #[allow(unused_unsafe)] // Only some CPUs have anything to run here.
     unsafe {
         #[cfg(target_arch = "aarch64")]
         core::arch::asm!("dc civac, {}", in(reg) address);
@@ -54,6 +56,7 @@ fn cleans() {
 
 fn invalidates_instructions() {
     // SAFETY: meant to fault.
+    #[allow(unused_unsafe)] // Only some CPUs have anything to run here.
     unsafe {
         #[cfg(target_arch = "aarch64")]
         core::arch::asm!("ic iallu");

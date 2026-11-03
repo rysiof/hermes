@@ -11,7 +11,7 @@ const LINE: usize = 64;
 const SIZE: usize = 64 * LINE;
 
 #[repr(align(64))]
-struct Memory([u8; SIZE]);
+struct Memory(#[allow(dead_code)] [u8; SIZE]);
 static mut MEMORY: Memory = Memory([0; SIZE]);
 
 /// Attached for one case, with nothing in memory or in the cache.

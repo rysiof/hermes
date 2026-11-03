@@ -23,6 +23,7 @@ enum Backend {
     /// Threads of this domain answer it.
     Domain(DomainId),
     /// A driver's function does.
+    #[cfg_attr(not(CONFIG_LOADER), allow(dead_code))]
     Function(DriverFunction),
 }
 
@@ -64,6 +65,7 @@ static QUEUES: [Queues; MAX_SERVICES] = [const {
 #[derive(Clone, Copy)]
 struct Call {
     message: IpcCall,
+    #[cfg_attr(not(CONFIG_LOADER), allow(dead_code))]
     service: u16,
     /// Who's working on it, once someone is.
     server: Option<ThreadId>,
@@ -373,6 +375,7 @@ pub fn for_each_service(mut visit: impl FnMut(&[u8])) {
 }
 
 /// A domain is going away. Its services end, and those waiting on them get an error.
+#[cfg_attr(not(CONFIG_LOADER), allow(dead_code))]
 pub(crate) fn domain_ended(domain: DomainId) {
     let mut guard = KernelGuard::lock();
     for index in 0..MAX_SERVICES {
@@ -384,6 +387,7 @@ pub(crate) fn domain_ended(domain: DomainId) {
     reschedule_unless_isr();
 }
 
+#[cfg_attr(not(CONFIG_LOADER), allow(dead_code))]
 fn close(guard: &mut KernelGuard, index: usize) {
     STATE.get(&mut guard.token).services[index] = None;
     domain::revoke_endpoint(&mut guard.token, index as u16);
@@ -407,6 +411,7 @@ fn close(guard: &mut KernelGuard, index: usize) {
 }
 
 /// Offers a driver's function as a service. Returns a handle for [`unregister_function`].
+#[cfg_attr(not(CONFIG_LOADER), allow(dead_code))]
 pub(crate) fn register_function(name: &[u8], handler: DriverServiceHandler, arg: usize) -> Result<usize, Error> {
     if name.is_empty() || name.len() > MANIFEST_NAME_LEN {
         return Err(Error::Invalid);
@@ -422,6 +427,7 @@ pub(crate) fn register_function(name: &[u8], handler: DriverServiceHandler, arg:
     )
 }
 
+#[cfg_attr(not(CONFIG_LOADER), allow(dead_code))]
 pub(crate) fn unregister_function(handle: usize) {
     let mut guard = KernelGuard::lock();
     if handle < MAX_SERVICES {
@@ -430,6 +436,7 @@ pub(crate) fn unregister_function(handle: usize) {
 }
 
 /// True if a service's function is in `start..end`, so its code can't be unloaded yet.
+#[cfg_attr(not(CONFIG_LOADER), allow(dead_code))]
 pub(crate) fn any_function_in(start: usize, end: usize) -> bool {
     let mut guard = KernelGuard::lock();
     STATE

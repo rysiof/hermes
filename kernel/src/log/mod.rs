@@ -38,6 +38,7 @@ const MAX_MESSAGE: usize = hermes_config::LOG_MAX_MESSAGE as usize;
 /// The most one record takes up.
 pub const MAX_RECORD: usize = MAX_MESSAGE + HEADER_MAX;
 
+#[allow(dead_code)] // Only what formats or describes times uses it.
 const TICK_HZ: u64 = hermes_drivers::timer::TICK_HZ;
 
 /// Whether a call stays in the image.

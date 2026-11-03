@@ -11,6 +11,7 @@ fn region() -> (*mut u8, usize) {
 }
 
 #[inline(never)]
+#[allow(unconditional_recursion)] // Going off the end of the stack is the point.
 fn recurse(depth: usize) -> usize {
     let mut frame = [0u8; 128];
     frame[depth % 128] = depth as u8;

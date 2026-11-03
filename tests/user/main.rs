@@ -77,7 +77,11 @@ fn plant_return_instruction(at: usize) {
     let instruction: u32 = 0xd65f_03c0;
     // `bx lr`, twice in Thumb or once in Arm state.
     #[cfg(target_arch = "arm")]
-    let instruction: u32 = if hermes_config::CPU_CORTEX_M { 0x4770_4770 } else { 0xe12f_ff1e };
+    let instruction: u32 = if hermes_config::CPU_CORTEX_M {
+        0x4770_4770
+    } else {
+        0xe12f_ff1e
+    };
     #[cfg(target_arch = "x86_64")]
     let instruction: u32 = 0xc3c3_c3c3;
     // SAFETY: the caller's own writable memory.
@@ -114,6 +118,7 @@ fn privileged_after_being_preempted() {
 // A stack pointer is only a register to user mode, so it can be anything at all when the kernel
 // gets involved. A trap mustn't believe it. Where hardware saves registers on the user's stack
 // that's a fault; elsewhere the kernel never looks, and this can carry on regardless.
+#[allow(unused_unsafe, unreachable_code)] // What's after it is for CPUs with nothing to run in it.
 fn system_call_on_a_wild_stack(wild: usize) {
     // SAFETY: nothing here uses the stack, or returns.
     unsafe {
@@ -139,6 +144,7 @@ fn system_call_on_no_stack() {
     system_call_on_a_wild_stack(usize::MAX - 0xfff);
 }
 
+#[allow(unused_unsafe, unused_variables)] // On CPUs with nothing to run in it.
 fn interrupted_on_a_wild_stack() {
     let wild: usize = hermes_kernel_address();
     // SAFETY: nothing here uses the stack, or returns.

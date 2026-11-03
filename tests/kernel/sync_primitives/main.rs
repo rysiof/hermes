@@ -37,10 +37,6 @@ impl Worker {
     fn join(&self) {
         self.thread.join();
     }
-
-    fn is_finished(&self) -> bool {
-        self.thread.is_finished()
-    }
 }
 
 macro_rules! workers {
@@ -63,7 +59,7 @@ macro_rules! workers {
 
 // Main is at 16, so the first lot run the moment they're started. The last two only run when main
 // lets them.
-workers!(P3 3, P4 4, P5 5, P6 6, P7 7, P8 8, P9 9, P10 10, P20 20, P21 21);
+workers!(P3 3, P4 4, P5 5, P6 6, P8 8, P9 9, P10 10, P20 20, P21 21);
 
 /// Waits for something that takes other threads, or time, to come true.
 fn until(mut condition: impl FnMut() -> bool) {

@@ -225,7 +225,6 @@ impl<const W: usize> BitArray<W> {
 mod tests {
     use super::*;
     use crate::testutil::Rng;
-    use std::vec;
     use std::vec::Vec;
 
     #[test]
