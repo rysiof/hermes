@@ -2756,7 +2756,8 @@ on the system queue, for every sensor, sees to each bit raised: it asks the part
 tells each `TriggerSink` that wanted that kind, in the work queue's thread, where it can use the bus. That's Zephyr's
 `CONFIG_*_TRIGGER_GLOBAL_THREAD`, without the per-driver choice of a thread of its own. Edge, not level: what each part latches
 keeps the line up until it's been seen to, and seeing to it, or reading the data for data ready, brings it down for the next. A
-sink that never reads after data ready hears no more, as in Zephyr. `CONFIG_SENSOR_TRIGGER` builds this, and `CONFIG_SENSOR_TRIGGER_SLOTS`
+sink that never reads after data ready hears no more, as in Zephyr. `CONFIG_SENSOR_TRIGGER` builds this, off by default on the two boards with
+16 KiB of RAM, where its work item and table alone took `tests/dma:emul` past what fits, and `CONFIG_SENSOR_TRIGGER_SLOTS`
 is how many sensors can have it. `hermes::sensor::Stream` is a sink with a semaphore, so a thread can sleep in `next` and then read.
 
 **Reading now, decoding later.** As Zephyr's `sensor_read` and its decoders, `Sensor::read` copies what the part has, raw, into the

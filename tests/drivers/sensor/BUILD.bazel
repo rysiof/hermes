@@ -31,6 +31,7 @@ hermes_test(
     name = "streaming",
     srcs = ["streaming.rs"],
     boards = EVERY_BOARD,
+    conf = "streaming.conf",
     overlay = "streaming.overlay",
     timeout_secs = 60,
     deps = ["//drivers"],

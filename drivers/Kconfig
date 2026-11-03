@@ -750,12 +750,14 @@ config LSM6DSO
 
 config SENSOR_TRIGGER
 	bool "Sensor triggers, from a part's interrupt line to a thread"
-	default y
+	default y if !SMALL_RAM
 	depends on SENSOR && GPIO && WORKQUEUE
 	help
 	  A sensor whose node has an interrupt line gets its triggers: data
 	  ready, thresholds and its FIFO, told in the system work queue's
 	  thread. Without this, the line isn't wired and trigger_set refuses.
+	  Off by default with little RAM, where even its work item and table
+	  are too much for an image that has no use for them.
 
 config SENSOR_TRIGGER_SLOTS
 	int "Sensors that can have triggers"
