@@ -1,0 +1,85 @@
+//! A tickless kernel hears from its timer only when something's due, and when the timer's width needs
+//! it to keep count, so an idle second is a handful of interrupts. Without `CONFIG_TICKLESS_KERNEL`
+//! it's one every tick, which `tickful.conf` checks the same source against.
+#![no_std]
+#![no_main]
+
+use hermes::println;
+use hermes::thread::sleep;
+use hermes::time::{self, Timeout};
+
+const TICK_HZ: u32 = hermes_config::SYS_CLOCK_TICKS_PER_SEC;
+
+/// The interrupts a sleep of `ms` took, from just after the tick it started in.
+fn interrupts_during(ms: u64) -> u32 {
+    // Starting at the start of a tick, so that the count doesn't depend on how far into one this is.
+    let tick = time::now();
+    while time::now() == tick {}
+    let before = time::timer_interrupts();
+    sleep(ms);
+    time::timer_interrupts().wrapping_sub(before)
+}
+
+hermes::ktest! {
+    fn an_idle_second_takes_a_handful_of_timer_interrupts() {
+        let count = interrupts_during(1000);
+        println!(
+            "tickless={}: timer interrupts in an idle second: {}, on a counter at {} Hz",
+            hermes_config::TICKLESS_KERNEL,
+            count,
+            time::cycles_per_sec()
+        );
+        if hermes_config::TICKLESS_KERNEL {
+            // The wake-up, and the timer's own: SysTick reloads every 2^24 counts, 0.52 s at 32 MHz.
+            assert!(count <= 4, "{count} interrupts");
+            assert!(count >= 1);
+        } else {
+            // An interrupt late past the next tick asks for the one after, so a slow emulator sees
+            // fewer, but never more.
+            assert!(count >= TICK_HZ / 2, "{count} interrupts");
+            assert!(count <= TICK_HZ * 11 / 10 + 5, "{count} interrupts");
+        }
+    }
+
+    fn a_short_sleep_is_one_interrupt() {
+        let start = time::uptime_micros();
+        let count = interrupts_during(20);
+        // And it comes when asked: a timer that waited for its own next interrupt would be late by up
+        // to two thirds of a second. Generous, for a busy host.
+        let slept = time::uptime_micros() - start;
+        assert!(slept < 300_000, "a 20 ms sleep took {slept} us");
+        // The wake-up, and perhaps the timer's own reload or the end of the slice it was sleeping in.
+        if hermes_config::TICKLESS_KERNEL {
+            assert!(count <= 3, "{count} interrupts");
+        } else {
+            assert!(count >= 10 * TICK_HZ / 1000, "{count} interrupts");
+        }
+    }
+
+    fn a_wait_that_times_out_is_one_interrupt() {
+        static NEVER: hermes::sync::Semaphore = hermes::sync::Semaphore::new(0, 1);
+        let tick = time::now();
+        while time::now() == tick {}
+        let before = time::timer_interrupts();
+        assert!(NEVER.take(Timeout::from_millis(300)).is_err());
+        let count = time::timer_interrupts().wrapping_sub(before);
+        if hermes_config::TICKLESS_KERNEL {
+            assert!(count <= 3, "{count} interrupts");
+        }
+    }
+
+    fn time_still_goes_by_at_the_right_rate() {
+        // Tickless, nothing counts ticks: they're read from the counter. A second asleep is a second.
+        let start = time::uptime_micros();
+        let ticks = time::now();
+        sleep(500);
+        let slept = time::uptime_micros() - start;
+        let slept_ticks = time::now() - ticks;
+        assert!(slept >= 499_000, "{slept} us");
+        assert!(slept_ticks >= time::millis_to_ticks(499), "{slept_ticks} ticks");
+        let micros = time::ticks_to_micros(slept_ticks);
+        assert!(micros.abs_diff(slept) <= 2_000, "{micros} us by ticks, {slept} by the counter");
+    }
+}
+
+hermes::ktest_main!("tickless");

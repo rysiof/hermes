@@ -1,0 +1,10 @@
+Hermes control loop sample: every 500 us, 400 times, at 100000 ticks a second
+timed on a counter at \d+ Hz
+# The arithmetic is the same however late each wake-up is, so this is exact.
+speed 1000 of 1000, error 0 per mille, peak 1014
+the motor settled on its setpoint
+wake-up lateness: min \d+ us, median \d+ us, max \d+ us
+period jitter: median \d+ us, max \d+ us
+deadlines missed: \d+ of 400
+background work: \d+ rounds, between \d+ timer interrupts
+done

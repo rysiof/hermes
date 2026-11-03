@@ -2,7 +2,7 @@
 //! a microsecond at a time, and the other's the alarm, which is a one-shot. As it wraps in over an
 //! hour, this keeps the rest of it, and always has an interrupt coming in time.
 
-use super::{TICK_HZ, Timer};
+use super::{Timer, cycles_to_ticks, ticks_to_cycles};
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use hermes_arch::Cpu;
 use hermes_arch_api::Arch;
@@ -71,12 +71,12 @@ impl Timer for Gptimer {
     }
 
     fn now() -> u64 {
-        microseconds() * TICK_HZ / MICROSECONDS_PER_SECOND
+        cycles_to_ticks(microseconds(), MICROSECONDS_PER_SECOND)
     }
 
     fn set_alarm(tick: u64) {
         // The first microsecond of that tick: the other way around would be early.
-        let target = tick.saturating_mul(MICROSECONDS_PER_SECOND).div_ceil(TICK_HZ);
+        let target = ticks_to_cycles(tick, MICROSECONDS_PER_SECOND);
         start_alarm(target.saturating_sub(microseconds()));
     }
 
@@ -86,5 +86,13 @@ impl Timer for Gptimer {
         // SAFETY: a register of this device: its pending bit is cleared by writing it as one.
         unsafe { read(ALARM + CONTROL).write_volatile(INTERRUPT_PENDING) };
         start_alarm(LONGEST_WAIT);
+    }
+
+    fn cycles() -> u64 {
+        microseconds()
+    }
+
+    fn frequency() -> u64 {
+        MICROSECONDS_PER_SECOND
     }
 }

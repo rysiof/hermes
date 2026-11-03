@@ -1,11 +1,19 @@
-//! x86 local APIC, as both interrupt controller and periodic tick timer. A line is
-//! the vector minus 32, the first vector free of CPU exceptions.
+//! x86 local APIC, as both interrupt controller and the kernel's alarm. A line is the vector minus
+//! 32, the first vector free of CPU exceptions.
+//!
+//! Its timer only counts down, and each CPU has its own, so the clock is the time stamp counter, which
+//! every CPU can read and which never stops, and the APIC's timer is a one-shot alarm, set in its own
+//! counts from the time stamp counter's. How fast that counts is measured against the APIC's timer,
+//! whose rate the devicetree gives, while booting. See `measure_tsc`.
 
-use super::{TICK_HZ, Timer};
+use super::{Timer, cycles_to_ticks, ticks_to_cycles};
 use crate::intc::Controller;
 use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use hermes_arch::Cpu;
+use hermes_arch_api::Arch;
 use hermes_dt::labels::lapic as node;
+use hermes_kcore::clock::scale_up;
 
 const ID: usize = 0x20;
 const EOI: usize = 0xb0;
@@ -13,13 +21,19 @@ const SVR: usize = 0xf0;
 const ICR_LOW: usize = 0x300;
 const LVT_TIMER: usize = 0x320;
 const TIMER_INITIAL: usize = 0x380;
+const TIMER_CURRENT: usize = 0x390;
 const TIMER_DIVIDE: usize = 0x3e0;
 
 const SVR_ENABLE: u32 = 1 << 8;
 const SPURIOUS_VECTOR: u32 = 0xff;
 const ICR_SELF: u32 = 1 << 18;
-const LVT_PERIODIC: u32 = 1 << 17;
+const LVT_MASKED: u32 = 1 << 16;
 const DIVIDE_BY_1: u32 = 0b1011;
+const APIC_HZ: u64 = node::CLOCK_FREQUENCY as u64;
+/// The time stamp counter is measured over 2 ms of the APIC's timer.
+const MEASURE_COUNTS: u32 = (APIC_HZ / 500) as u32;
+/// From the best of the first readings of the APIC's count, and the best of the last.
+const READINGS: usize = 32;
 
 const FIRST_VECTOR: usize = 32;
 const SOFT_LINE: u32 = 16;
@@ -46,7 +60,8 @@ pub fn id() -> u32 {
     read(ID) >> 24
 }
 
-static TICKS: AtomicU64 = AtomicU64::new(0);
+static TSC_HZ: AtomicU64 = AtomicU64::new(1);
+static TSC_START: AtomicU64 = AtomicU64::new(0);
 static SOFT_MASKED: AtomicBool = AtomicBool::new(true);
 
 pub struct Lapic;
@@ -123,22 +138,101 @@ impl Controller for Lapic {
     }
 }
 
+/// A reading of the APIC's count, and the time stamp counter either side of it.
+#[derive(Clone, Copy)]
+struct Reading {
+    before: u64,
+    count: u32,
+    after: u64,
+}
+
+impl Reading {
+    fn take() -> Self {
+        let before = Cpu::cycle_count();
+        let count = read(TIMER_CURRENT);
+        Self {
+            before,
+            count,
+            after: Cpu::cycle_count(),
+        }
+    }
+
+    /// How sure it is of when the count was what it was: anything that holds it up widens this.
+    fn width(&self) -> u64 {
+        self.after - self.before
+    }
+
+    fn middle(&self) -> u64 {
+        self.before + self.width() / 2
+    }
+}
+
+/// How fast the time stamp counter goes, from how far it goes while the APIC's timer counts down from
+/// a known count with its interrupt masked. Each reading of the count is bracketed by two of the time
+/// stamp counter, and anything that holds one up, such as the host putting QEMU's thread aside, only
+/// widens its bracket, so the narrowest near the start and near the end are what it's measured between.
+fn measure_tsc() -> u64 {
+    write(LVT_TIMER, LVT_MASKED | (node::IRQ + FIRST_VECTOR as u32));
+    write(TIMER_INITIAL, MEASURE_COUNTS);
+    let mut first = Reading::take();
+    let mut recent = [first; READINGS];
+    let mut taken = 0;
+    loop {
+        let reading = Reading::take();
+        if reading.count == 0 {
+            break;
+        }
+        if taken < READINGS && reading.width() < first.width() {
+            first = reading;
+        }
+        recent[taken % READINGS] = reading;
+        taken += 1;
+    }
+    let last = recent
+        .iter()
+        .filter(|reading| reading.count < first.count)
+        .min_by_key(|reading| reading.width())
+        .copied()
+        .unwrap_or(first);
+    let counts = u64::from(first.count - last.count).max(1);
+    hermes_kcore::clock::scale_down(last.middle() - first.middle(), counts, APIC_HZ).max(1)
+}
+
 impl Timer for Lapic {
     const LINE: u32 = node::IRQ;
 
     fn init() {
         write(TIMER_DIVIDE, DIVIDE_BY_1);
-        write(LVT_TIMER, LVT_PERIODIC | (node::IRQ + FIRST_VECTOR as u32));
-        write(TIMER_INITIAL, (node::CLOCK_FREQUENCY as u64 / TICK_HZ) as u32);
+        TSC_HZ.store(measure_tsc(), Ordering::Relaxed);
+        TSC_START.store(Cpu::cycle_count(), Ordering::Relaxed);
+        // One-shot, and stopped until there's an alarm.
+        write(TIMER_INITIAL, 0);
+        write(LVT_TIMER, node::IRQ + FIRST_VECTOR as u32);
     }
 
     fn now() -> u64 {
-        TICKS.load(Ordering::Relaxed)
+        cycles_to_ticks(Self::cycles(), Self::frequency())
     }
 
-    fn set_alarm(_tick: u64) {}
+    /// Writing the initial count starts the countdown. Nothing comes of a count of zero, so the least is
+    /// one, and the most, all 32 bits, a little over four seconds at QEMU's rate. It's a 65,536th later
+    /// than it need be, more than the measurement is out by, as early would cost another interrupt.
+    fn set_alarm(tick: u64) {
+        let tsc_hz = Self::frequency();
+        let wait = ticks_to_cycles(tick, tsc_hz).saturating_sub(Self::cycles());
+        let counts = scale_up(wait, tsc_hz, APIC_HZ);
+        let counts = (counts + counts / 65_536 + 1).clamp(1, u64::from(u32::MAX));
+        write(TIMER_INITIAL, counts as u32);
+    }
 
-    fn on_interrupt() {
-        TICKS.fetch_add(1, Ordering::Relaxed);
+    /// A one-shot needs nothing doing to it. The controller's end of interrupt is in `complete`.
+    fn on_interrupt() {}
+
+    fn cycles() -> u64 {
+        Cpu::cycle_count().wrapping_sub(TSC_START.load(Ordering::Relaxed))
+    }
+
+    fn frequency() -> u64 {
+        TSC_HZ.load(Ordering::Relaxed)
     }
 }

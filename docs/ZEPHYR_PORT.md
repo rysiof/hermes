@@ -63,7 +63,7 @@ Still absent:
 ## Kernel and libraries
 
 Absent at the start: SMP (`SMP`, `MP_MAX_NUM_CPUS`, `SCHED_CPU_MASK`, IPIs, ticket spinlocks), tickless timing
-(`TICKLESS_KERNEL`), per-priority time slices, stack canaries, thread-local storage, thread names and runtime
+(`TICKLESS_KERNEL`, now ported: see below), per-priority time slices, stack canaries, thread-local storage, thread names and runtime
 statistics (`THREAD_RUNTIME_STATS`), object cores (`OBJ_CORE`), `k_mbox`, `k_fifo`/`k_lifo`/`k_stack`,
 `p4wq`, RTIO, `mem_blocks`, `onoff`, `notify`, `ring_buffer`, `spsc_pbuf`/`mpsc_pbuf`, hash maps, JSON, base64,
 COBS, red-black tree, bitarray, `timeutil`, `getopt`, POSIX and CMSIS-RTOS layers.
@@ -140,6 +140,14 @@ networking, §7.29 for the rest.
 | Modbus TCP | `net::modbus` | *runs*, against itself | The standard's worked examples on the host |
 | Modbus RTU | `kcore::modbus` | *model* | Known CRCs. There's nothing on a serial line to talk to |
 | ISO-TP | `hermes::isotp` | *runs*, against itself | On `can_loopback`, on every threaded board |
+| `TICKLESS_KERNEL`, `sys_clock_set_timeout` | `CONFIG_TICKLESS_KERNEL`, a one-shot `Timer::set_alarm` on every timer | *runs* | Every board, SMP ones too: an idle second is 1 to 4 timer interrupts, and without the symbol one a tick. `tests/timing:tickless`, `tickful`. See `docs/DESIGN.md` §7.31 |
+| `cortex_m_systick`, tickless | `drivers/src/timer/systick.rs` over `kcore::clock::Reloading` | *runs*, and *model* for what QEMU can't be made to do | Six M boards. A host held up across a reload is tested only against the model, in `kcore`'s tests |
+| `apic_timer`, one-shot | The LAPIC as alarm, the TSC as clock, measured against it at boot | *runs* | `q35` on 32 and 64 bits, and with 4 CPUs. Zephyr's `apic_tsc` TSC-deadline mode is *absent*: QEMU's TCG doesn't offer it |
+| nRF TIMER as the system timer | `drivers/src/timer/nrf_timer.rs`, free-running with a capture and a compare | *runs* | `microbit`. Zephyr uses the RTC, which QEMU's nRF51 hasn't got |
+| `K_USEC`, `K_TICKS`, `K_TIMEOUT_ABS_TICKS`, `k_usleep` | `Timeout::from_micros`, `from_ticks`, `from_duration`, `time::sleep_us`, `sleep_until`, `sync::Timer::start_us` | *runs* | Rounded up to ticks, a millisecond each unless the image raises the rate, as `tests/timing:micros` does to 100,000 |
+| `k_busy_wait`, `k_cycle_get_64`, `sys_clock_hw_cycles_per_sec` | `time::busy_wait_us`, `cycles`, `cycles_per_sec` | *runs* | On the system timer's own counter. On `native_sim` it's ticks |
+| Interrupt nesting | Cortex-M's NVIC only | *runs* | `tests/timing:nesting` holds every port to it. Elsewhere *absent*: handlers run masked |
+| Interrupt and timer latency | `tests/timing:latency`, `latency_realtime` | *runs*, on QEMU | Under `-icount`, in QEMU's instructions, not a CPU's: no cycle-accurate emulator here, and no hardware |
 
 **Still absent, of `kernel/`, `lib/` and `subsys/`:** RTIO. `LOG_HEXDUMP`. TLS, and so HTTPS and MQTTS, and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
 POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB, Bluetooth, DFU and MCUmgr, coredump, retention, secure storage, `nvmem`, `kvss`, `mpipe`, IPC service, `dsp`, CPU frequency scaling.

@@ -34,7 +34,7 @@ mod source {
     use super::*;
     use crate::lock::KernelGuard;
     use core::sync::atomic::AtomicU8;
-    use hermes_drivers::timer::SysTimer;
+    use hermes_drivers::timer::{SysTimer, Timer};
 
     const UNKNOWN: u8 = 0;
     const CYCLE_COUNTER: u8 = 1;

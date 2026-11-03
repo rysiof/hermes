@@ -81,10 +81,6 @@ const fn new_scheduler() -> ActiveScheduler {
 /// Lowest priority, reserved for the idle thread.
 pub const IDLE_PRIORITY: Priority = (NUM_PRIORITIES - 1) as Priority;
 
-/// How long the CPU can go without a timer interrupt when nothing else is due. Keeps
-/// time slicing and periodic bookkeeping alive on one-shot timers.
-const MAX_ALARM_TICKS: u64 = hermes_drivers::timer::TICK_HZ / 10;
-
 /// A one-shot timer tick while threads share a level.
 #[cfg(all(CONFIG_SCHED_BITMAP, not(CONFIG_TIMESLICING_POLICY)))]
 const SLICE_ALARM_TICKS: u64 = hermes_config::TIMESLICE_TICKS as u64;
@@ -489,6 +485,15 @@ impl Kernel {
         self.program_alarm();
     }
 
+    /// Blocks the current thread until `tick`, by when rather than how long, so that a loop sleeping
+    /// until each of a series of ticks doesn't drift by the time it takes to get to each.
+    fn block_current_until(&mut self, tick: u64) {
+        let id = self.current();
+        self.block_current(None, Timeout::Forever);
+        self.timeouts.arm(Self::timeout_id(id), tick);
+        self.program_alarm();
+    }
+
     pub(crate) fn cancel_timeout(&mut self, slot: usize) -> bool {
         self.timeouts.cancel(TimeoutId((THREADS + slot) as u16))
     }
@@ -518,12 +523,21 @@ impl Kernel {
         let slice_alarm_ticks = u64::from(self.sched.running_slice());
         #[cfg(not(CONFIG_TIMESLICING_POLICY))]
         let slice_alarm_ticks = SLICE_ALARM_TICKS;
-        let limit = if slice_alarm_ticks > 0 {
-            slice_alarm_ticks.min(MAX_ALARM_TICKS)
+        // An idle thread has no slice to end, so a CPU with nothing else to do needn't hear about one.
+        let limit = if slice_alarm_ticks > 0 && self.any_slice_running() {
+            slice_alarm_ticks
         } else {
-            MAX_ALARM_TICKS
+            // Tickless, nothing else: each timer keeps whatever interrupts it needs to keep count.
+            u64::MAX
         };
-        let alarm = self.timeouts.next_deadline().unwrap_or(u64::MAX).min(now + limit);
+        // Otherwise every tick, as a periodic timer would.
+        #[cfg(not(CONFIG_TICKLESS_KERNEL))]
+        let limit = limit.min(1);
+        let alarm = self
+            .timeouts
+            .next_deadline()
+            .unwrap_or(u64::MAX)
+            .min(now.saturating_add(limit));
         self.alarm = alarm;
         // The timer belongs to the boot CPU. Any other asks it, if this is sooner: see `before_unlock`.
         #[cfg(CONFIG_SMP)]
@@ -537,10 +551,19 @@ impl Kernel {
         SysTimer::set_alarm(alarm);
     }
 
+    /// Whether any CPU is running a thread rather than its idle thread, which is what a time slice
+    /// could end. The idle threads have the first slots.
+    fn any_slice_running(&self) -> bool {
+        self.cpus
+            .iter()
+            .any(|cpu| cpu.current.is_some_and(|id| id.index() >= CPUS))
+    }
+
     /// Accounts elapsed time to the current thread, after timeouts have been handled.
     #[cfg(not(CONFIG_SMP))]
     fn finish_tick(&mut self, now: u64) {
-        let elapsed = now.saturating_sub(self.cpu().last_tick) as u32;
+        // Tickless, an idle CPU can go longer than 32 bits of ticks between interrupts.
+        let elapsed = now.saturating_sub(self.cpu().last_tick).min(u32::MAX.into()) as u32;
         self.cpu().last_tick = now;
         if let Some(current) = self.current_or_none() {
             let slot = &self.slots[current.index()];
@@ -566,7 +589,7 @@ impl Kernel {
     fn finish_tick(&mut self, now: u64) {
         let ticks = self.sched.slice_ticks();
         for cpu in 0..CPUS {
-            let elapsed = now.saturating_sub(self.cpus[cpu].last_tick) as u32;
+            let elapsed = now.saturating_sub(self.cpus[cpu].last_tick).min(u32::MAX.into()) as u32;
             self.cpus[cpu].last_tick = now;
             let Some(current) = self.cpus[cpu].current else {
                 continue;
@@ -898,6 +921,10 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
     k.sched.on_switch(next);
     // The time since the last alarm was someone else's, and a fresh slice mustn't pay for it.
     k.cpu().last_tick = SysTimer::now();
+    // Leaving an idle thread, there may be a slice to time where there was none.
+    if current.is_none_or(|id| id.index() < CPUS) && next.index() >= CPUS {
+        k.program_alarm();
+    }
     Cpu::set_stack_limit(stack_limit(&k.slots[next.index()]));
     #[cfg(CONFIG_USERSPACE)]
     if let Some(user) = k.slots[next.index()].user {
@@ -1674,6 +1701,24 @@ pub fn sleep_ticks(ticks: u64) {
     Cpu::reschedule();
 }
 
+/// Blocks for at least `us` microseconds, and less than a tick more: see [`crate::time::tick_after_us`].
+pub fn sleep_us(us: u64) {
+    sleep_until(crate::time::tick_after_us(us));
+}
+
+/// Blocks until the tick `tick`, or not at all if that's passed. As Zephyr's `k_sleep` with
+/// `K_TIMEOUT_ABS_TICKS`: a loop that sleeps until each of a series of ticks keeps to them, however
+/// long each time round takes, as long as it's less than the period.
+pub fn sleep_until(tick: u64) {
+    assert!(!crate::irq::in_isr(), "sleep in an interrupt handler");
+    let mut guard = KernelGuard::lock();
+    if SysTimer::now() >= tick {
+        return;
+    }
+    kernel(&mut guard).block_current_until(tick);
+    Cpu::reschedule();
+}
+
 /// Changes a thread's own priority from now on. As [`Thread::set_priority`], for any thread by its id.
 pub fn set_priority_of(id: ThreadId, priority: Priority) {
     assert!(priority < IDLE_PRIORITY, "priority out of range");
@@ -1811,6 +1856,7 @@ fn main_thread() {
 
 fn on_timer_irq() {
     let mut guard = KernelGuard::lock();
+    crate::time::count_timer_interrupt(&mut guard);
     SysTimer::on_interrupt();
     let now = SysTimer::now();
     // No borrow of the kernel is held across a callback, because a delayed work item

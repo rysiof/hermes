@@ -1,13 +1,13 @@
 //! An Xtensa CPU's CCOUNT and CCOMPARE0 registers, as a one-shot alarm. The count is 32 bits, and wraps in a few
 //! minutes, so this keeps the rest of it, and always has an interrupt coming in time.
 
-use super::{TICK_HZ, Timer};
+use super::{Timer, cycles_to_ticks, ticks_to_cycles};
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use hermes_arch::Cpu;
 use hermes_arch_api::Arch;
 use hermes_dt::chosen::timer as node;
 
-const CYCLES_PER_TICK: u64 = node::CLOCK_FREQUENCY as u64 / TICK_HZ;
+const FREQUENCY: u64 = node::CLOCK_FREQUENCY as u64;
 /// The furthest ahead an alarm goes, so nothing can miss the count wrapping, and its compare can't be
 /// taken to have just passed.
 const LONGEST_WAIT: u32 = 1 << 31;
@@ -55,11 +55,11 @@ impl Timer for XtensaCcountTimer {
     }
 
     fn now() -> u64 {
-        cycles() / CYCLES_PER_TICK
+        cycles_to_ticks(cycles(), FREQUENCY)
     }
 
     fn set_alarm(tick: u64) {
-        let target = tick.saturating_mul(CYCLES_PER_TICK);
+        let target = ticks_to_cycles(tick, FREQUENCY);
         let now = cycles();
         let wait = target.saturating_sub(now);
         set_compare((now as u32).wrapping_add(wait.clamp(SHORTEST_WAIT as u64, LONGEST_WAIT as u64) as u32));
@@ -70,5 +70,13 @@ impl Timer for XtensaCcountTimer {
     fn on_interrupt() {
         cycles();
         set_compare(hermes_arch::ccount().wrapping_add(LONGEST_WAIT));
+    }
+
+    fn cycles() -> u64 {
+        cycles()
+    }
+
+    fn frequency() -> u64 {
+        FREQUENCY
     }
 }

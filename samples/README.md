@@ -24,6 +24,7 @@ several CPUs, and the host simulator, which runs each sample again under 10 seed
 | `smp` | Counting primes on four CPUs, pinned and then unpinned, behind a spinlock | 4 with several CPUs |
 | `fpu` | Floating point in threads that take turns, bit for bit as on one, in hardware or software | 39, not the two with 16 KiB of RAM |
 | `p4wq` | The priority work queue, by priority, then deadline, then age, each item at its own priority | 41 |
+| `control_loop` | A PI loop every 500 microseconds at 100,000 ticks a second, preempting a busy thread, with its wake-up lateness and period jitter | 41 |
 | `zbus` | Publish and subscribe: a validator, a listener, a subscriber and a message subscriber | 41 |
 | `filesystem` | FAT on a RAM disk: files, appends, seeks, directories, renames, and a remount | 39 |
 | `settings` | A JSON configuration with a CRC, kept in NVS on flash across boots, with a base64 backup | 41 |

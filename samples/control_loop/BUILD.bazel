@@ -1,0 +1,9 @@
+load("//build:defs.bzl", "hermes_sample")
+
+# Every board: all it needs is a timer and two threads.
+hermes_sample(
+    name = "control_loop",
+    srcs = ["main.rs"],
+    conf = "prj.conf",
+    transcript = "transcript.txt",
+)

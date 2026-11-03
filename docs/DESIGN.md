@@ -452,8 +452,13 @@ fn uart_isr(dev: &'static Pl011) {
   → table dispatch → `Controller::eoi()` → `irq_exit` → return or switch.
 - **Controller trait:** `enable`, `disable`, `set_priority`, `ack`, `eoi`, `raise` (the last
   exists so tests can fire any line from software).
-- **Nesting.** Natural on Cortex-M. On the others it is off by default, behind
-  `CONFIG_IRQ_NESTING`, since it reopens interrupts inside the handler.
+- **Nesting.** On Cortex-M only, where the NVIC preempts a handler with any more urgent exception,
+  and nothing masks them while a handler runs unless it takes the kernel's lock: the timer's own
+  handler holds that throughout, so it is never interrupted. Every other port runs a handler with
+  interrupts masked to its end. There's no `CONFIG_IRQ_NESTING`: nesting elsewhere would need the
+  entry code of each port to take an interrupt while already on the interrupt stack, and the
+  controller to hold off what isn't more urgent, and no port does yet. `tests/timing:nesting` holds
+  each port to what this says. See §7.31.
 - **ISR-context checking.** Blocking calls from an ISR take a `Timeout`. Passing anything other
   than `NoWait` from an ISR returns an error and asserts under `CONFIG_ASSERT`.
 
@@ -475,8 +480,9 @@ fn sensor_main() -> ! {
 - **Priorities:** 0 is the highest. Values below `CONFIG_NUM_COOP_PRIORITIES` are cooperative
   and are never preempted by another thread. `sched_lock()` covers short critical regions.
 - **Idle thread:** lowest priority, calls `wait_for_interrupt`.
-- **Time:** `Timer` driver with `now()` and `set_alarm()`. `TimeoutQueue` is a sorted delta
-  list. `CONFIG_TICKLESS` programs the next deadline instead of a periodic tick.
+- **Time:** `Timer` driver with `now()`, `set_alarm()`, and the counter `cycles()` it counts
+  from. `TimeoutQueue` is a sorted list. `CONFIG_TICKLESS_KERNEL`, on by default, programs the next
+  deadline instead of a periodic tick, on every timer: §7.31.
 - **Stack checking:** `CONFIG_STACK_SENTINEL` checks a canary at every switch, and
   `CONFIG_STACK_USAGE` adds a high-water mark. MPU guard regions come with MPU support.
 - **Sync primitives in v1:** `Semaphore`, `Mutex` (with priority inheritance), `MsgQueue`, all
@@ -928,7 +934,7 @@ ordinals. A failed `init` marks its device, prints a line and carries on.
 |---|---|---|
 | `Early` | After the console and memory protection | No heap, interrupts or timer |
 | `PreKernel1` | After the heap and interrupt controller | `irq::connect`; interrupts masked |
-| `PreKernel2` | After the timer starts | As above, though the time may not move yet, as SysTick and the LAPIC count by interrupt |
+| `PreKernel2` | After the timer starts | As above. Time moves, as every timer's is read from its counter |
 | `PostKernel` | On the main thread, before `main` | Interrupts and threads; can block |
 | `Application` | After that | The same |
 
@@ -2733,6 +2739,126 @@ What they found: networking didn't compile on boards without compare-and-swap, a
 that's only `core`'s, and the samples now run on RV32E. Raising a line twice before its handler runs is one interrupt, which is right, and
 `samples/modules` had counted on two. The log has no hexdump, so `samples/logging` formats its own.
 
+### 7.31 Time finer than a tick, tickless on every timer, and latency measured
+
+**Ticks and microseconds.** Time is still kept in ticks, `CONFIG_SYS_CLOCK_TICKS_PER_SEC` a second, 1,000 by default
+(1,024 on `qemu_riscv32_xip`), and every timeout and sleep is a whole number of them. That stays the default because
+dozens of tests and every other branch count in ticks a millisecond each; raising it would change what `Timeout::Ticks(n)`
+and a slice of `TIMESLICE_TICKS` mean everywhere at once. What's new is that a finer tick costs nothing while nothing's due,
+as Zephyr found when it raised its own default with `TICKLESS_KERNEL`: so an image that wants microseconds asks for them,
+as `tests/timing/micros.conf` and `samples/control_loop` do with 100,000, ten microseconds a tick. Every conversion between
+a timer's counts and ticks is exact, by `kcore::clock::{scale_down, scale_up}`, whatever the two rates, and a deadline is
+rounded so it's never early: there was integer division by `CLOCK_FREQUENCY / TICK_HZ` in every driver before, which is
+wrong for any rate it doesn't divide.
+
+| API | What it is |
+|---|---|
+| `Timeout::from_micros`, `from_ticks`, `from_duration`, `From<Duration>` | As `from_millis`, rounded up to whole ticks |
+| `time::sleep_us`, `sleep_for(Duration)` | Measured from now on the timer's counter, so never short, and less than a tick long |
+| `time::sleep_until(tick)`, also `thread::sleep_until` | By when, not how long: Zephyr's `K_TIMEOUT_ABS_TICKS`. A loop over deadlines doesn't drift |
+| `sync::Timer::start_us`, `start_ticks` | As `start`, which now calls `start_ticks` |
+| `time::cycles`, `cycles_per_sec`, `cycles_at_tick`, `cycles_to_micros`, `uptime_micros`, `uptime` | The system timer's own counter, which ticks are counted from: Zephyr's `k_cycle_get_64` |
+| `time::busy_wait_us`, `busy_wait(Duration)` | Zephyr's `k_busy_wait`, on that counter. Masked or in a handler too, for as long as the timer can count without its interrupt |
+| `time::timer_interrupts` | How many there have been, which is how being tickless is shown |
+
+A sleep in milliseconds or ticks counts whole ticks from the start of the current one, as it always has, so it can be short
+by up to a tick, which only a microsecond's measure can see; `sleep_us` is measured from the counter instead. Zephyr adds a
+tick to every relative timeout to get the same; changing `sleep` here would have changed every test that counts its ticks.
+
+**Tickless, on every timer.** `Timer` gained `cycles()` and `frequency()`, and every driver now has a one-shot alarm, so
+`MAX_ALARM_TICKS`, which made one-shot timers wake every 100 ms, is gone: each driver keeps whatever interrupts its own
+counter needs to keep count, and the kernel asks for nothing else. `CONFIG_TICKLESS_KERNEL` (on) is the choice: without it,
+the kernel asks for an interrupt every tick, as a periodic timer would give it, which `tests/timing:tickful` checks.
+Nothing else needed one, but the time slice: it was armed even while an idle thread ran, which `tests/timing:tickless`
+found at once as 100 interrupts in an idle second. Now it's only armed while some CPU runs a thread, and leaving an idle
+thread rearms it.
+
+| Timer | How | An idle second, on QEMU |
+|---|---|---|
+| SysTick | A 24-bit down counter that reloads itself. `kcore::clock::Reloading` adds up the counts across reloads, as Zephyr's `cortex_m_systick` does, and sets the length of the *next* period for an alarm after the coming reload, which costs nothing, or restarts the counter for one before it, which loses the restart's few counts. The period after each alarm is the interval between the last two asked for, so a periodic tick settles into reloading by itself, with no restarts | 4: two of its own, every 2^24 counts, two thirds of a second at 25 MHz |
+| LAPIC | Its timer only counts down, and each CPU has its own, so the clock is the TSC and the LAPIC a one-shot alarm, converted from the TSC's counts. The TSC's rate is measured against the LAPIC at boot, between the narrowest-bracketed readings of its count near the start and end of 2 ms: 3.79996 GHz on this host, the same to a few parts per million every run. The simple way, from first to last, was out by 1.5% under load, and every sleep woke early and again. TCG has no TSC-deadline mode (it's in QEMU's list of what TCG lacks) | 2 |
+| nRF51 TIMER | Free-running at 16 MHz for 32 bits, read by capturing into CC[1], CC[0] the alarm, wraps counted by `kcore::clock::Extend32` | 2 |
+| Generic timer, CLINT, A9 global | 64-bit compare, as before, now with exact conversions | 1 |
+| MIPS and Xtensa compare, GPTIMER | 32-bit, wraps counted, as before | 1 or 2 |
+| `native_sim` | Virtual time, as before | 2 |
+
+`tests/timing:tickless` holds every board, SMP ones too, to at most 4 in an idle second, and a short sleep or timeout to 3.
+
+**What QEMU did to SysTick.** Its counter holds at zero, rather than for one count, for QEMU's shortest period, 10
+microseconds, after a write of the current value, and reads as zero past its end until its timer's callback runs, then
+reloads counting from when it should have. Both are modelled in `kcore::clock`'s tests, and the clock waits for a restart
+to load. On the host's time, QEMU can also be held up for longer than anything allows between reading the clock and
+writing the next period's length, so that the reload comes first: the alarm then waited for a whole 2^24-count period,
+and the clock lost one, which showed as a median half a second late in `latency_realtime` and never under `-icount`. Now
+the counter's read again after the write, and if it reloaded meanwhile, the length it took is the one that fits the time
+since, and the alarm is set again.
+
+`ci/mutation_test.py` has 24 mutations of all this, under `timebase:`, and each is caught. Two were taken out: rounding a
+generic timer's deadline down only costs an interrupt, as the kernel never wakes anything early, and nothing could show
+the wait for SysTick to load after a restart, as QEMU's window is ten microseconds without `-icount` and one count with
+it, too short for a read to land in. That wait is `DownCounter::restart`'s contract, which the model in `kcore` keeps.
+
+**Nesting** (§7.1) is Cortex-M's only, as before, and `tests/timing:nesting` checks every port against that: a handler at
+the least urgent priority spins across a timer deadline, and on Cortex-M alone the timer's handler gets in.
+
+**Latency**, measured by `tests/timing:latency` on the system timer's counter, under `-icount shift=4,sleep=off`, so that
+the numbers are QEMU's instructions at 16 ns each, the same every run, and not a real CPU's: QEMU isn't cycle-accurate,
+and nothing here has run on hardware. Microseconds, the median of 64, with the most in brackets:
+
+| Board | Raise to handler | Raise to woken thread | Deadline to thread | Periodic jitter | A count, ns |
+|---|---|---|---|---|---|
+| `native_sim` | 0.0 (1000) | 0.0 (1000) | 0.0 (1000) | 0.0 (0) | 1000000 |
+| `qemu_arm64` | 1.8 (2) | 10.6 (11) | 14.8 (15) | 0.0 (0) | 16 |
+| `qemu_arm64_el2` | 1.8 (2) | 10.6 (11) | 14.8 (15) | 0.0 (0) | 16 |
+| `qemu_arm64_el3` | 1.8 (2) | 10.6 (11) | 14.8 (15) | 0.0 (0) | 16 |
+| `qemu_arm64_fp` | 1.9 (2) | 11.1 (11) | 15.3 (15) | 0.0 (0) | 16 |
+| `qemu_arm64_gicv2` | 1.9 (2) | 10.6 (11) | 14.8 (15) | 0.0 (0) | 16 |
+| `qemu_arm64_max` | 1.8 (2) | 10.6 (11) | 14.8 (15) | 0.0 (0) | 1 |
+| `qemu_cortex_a15` | 1.9 (2) | 15.3 (15) | 38.6 (39) | 0.0 (0) | 16 |
+| `qemu_cortex_a15f` | 1.9 (2) | 15.4 (37) | 38.8 (39) | 0.0 (0) | 16 |
+| `qemu_cortex_a57` | 1.8 (2) | 10.6 (11) | 14.8 (15) | 0.0 (0) | 16 |
+| `qemu_cortex_a7` | 1.9 (2) | 15.3 (15) | 38.6 (39) | 0.0 (0) | 16 |
+| `qemu_cortex_a72` | 1.9 (2) | 10.8 (11) | 15.0 (15) | 0.0 (0) | 16 |
+| `qemu_cortex_a76` | 1.8 (2) | 10.6 (11) | 14.8 (15) | 0.0 (0) | 16 |
+| `qemu_cortex_a9` | 1.9 (2) | 15.5 (37) | 39.4 (40) | 0.0 (0) | 10 |
+| `qemu_cortex_m0` | 2.8 (3) | 19.9 (20) | 101.9 (102) | 0.0 (0) | 63 |
+| `qemu_cortex_m3` | 2.7 (3) | 14.6 (15) | 32.7 (33) | 0.0 (0) | 40 |
+| `qemu_cortex_m33` | 2.7 (3) | 15.6 (16) | 33.7 (34) | 0.0 (0) | 50 |
+| `qemu_cortex_m4` | 2.7 (3) | 15.5 (15) | 33.6 (34) | 0.0 (0) | 40 |
+| `qemu_cortex_m4f` | 2.6 (3) | 15.5 (16) | 33.7 (34) | 0.0 (0) | 40 |
+| `qemu_cortex_m55` | 2.7 (3) | 15.6 (16) | 33.8 (34) | 0.0 (0) | 32 |
+| `qemu_cortex_m7` | 2.7 (3) | 15.5 (15) | 33.6 (34) | 0.0 (0) | 40 |
+| `qemu_cortex_r52` | 1.8 (2) | 15.1 (37) | 38.5 (39) | 0.0 (0) | 16 |
+| `qemu_leon3` | 4.0 (5) | 25.0 (25) | 45.0 (46) | 0.0 (1) | 1000 |
+| `qemu_malta` | 5.7 (6) | 22.3 (48) | 43.1 (43) | 0.0 (6) | 7 |
+| `qemu_raspi3b` | 2.0 (2) | 10.9 (11) | 15.0 (15) | 0.0 (0) | 16 |
+| `qemu_riscv32` | 2.9 (3) | 14.6 (15) | 30.1 (30) | 0.0 (0) | 100 |
+| `qemu_riscv32_sv32` | 2.9 (3) | 14.6 (15) | 31.6 (32) | 0.1 (0) | 100 |
+| `qemu_riscv32_xip` | 0.0 (31) | 0.0 (31) | 30.5 (31) | 0.0 (31) | 30518 |
+| `qemu_riscv32e` | 2.8 (3) | 25.9 (26) | 113.7 (115) | 0.1 (0) | 100 |
+| `qemu_riscv64` | 2.8 (3) | 12.5 (13) | 17.7 (18) | 0.1 (0) | 100 |
+| `qemu_riscv64_sv39` | 2.8 (3) | 12.5 (12) | 19.3 (19) | 0.0 (0) | 100 |
+| `qemu_sifive_u` | 3.0 (3) | 13.0 (13) | 18.0 (18) | 0.0 (1) | 1000 |
+| `qemu_x86` | 1.8 (2) | 15.0 (40) | 50.0 (50) | 0.0 (0) | 1 |
+| `qemu_x86_64` | 1.9 (2) | 11.2 (11) | 22.4 (22) | 0.0 (0) | 2 |
+| `qemu_xtensa` | 6.0 (6) | 25.2 (60) | 58.3 (58) | 0.0 (0) | 100 |
+| `qemu_zcu102` | 1.9 (2) | 10.8 (11) | 15.0 (15) | 0.0 (0) | 16 |
+| `qemu_zynq_a9` | 1.9 (2) | 15.5 (37) | 39.4 (40) | 0.0 (0) | 10 |
+
+On `qemu_riscv32_xip` a count is 30.5 µs, so all of it is under one, and on `native_sim` a count is a tick. Under
+`-icount` a periodic timer has no jitter at all, as the guest's time only moves with its instructions and each period runs
+the same ones: the realtime runs are where jitter shows, and it's the host's. The gates are on the median, at 2 ms, there to
+catch an interrupt that waits for the next tick, not to say how fast anything is; what's strict is that a thread never
+wakes before its deadline. `latency_realtime` runs the same on the host's time, SMP boards too, where the medians are
+tens to hundreds of microseconds and the most can be milliseconds, whatever the host is doing.
+
+`samples/control_loop` is the same thing as an application: a PI loop every 500 microseconds, at 100,000 ticks a second,
+preempting a busy thread, which prints its wake-up lateness and period jitter on every board.
+
+**What isn't done.** Ticks still default to a millisecond. QEMU's nRF51 TIMER throws away what's left of a count each time
+it's touched, so that clock runs slow by about half a count a reading on QEMU only. No port nests interrupts but Cortex-M.
+The latency gates of §11.3 run as tests, but nothing keeps results per commit.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator
@@ -2892,7 +3018,10 @@ A failing randconfig seed gets committed as a regression profile.
 - **Latency:** benchmarks for context switch, IRQ-to-thread, semaphore round trip and work
   submit-to-run. Under `-icount`, the counts are deterministic instruction-based numbers. They
   aren't real time, but they do reveal regressions. Pre-merge fails above a threshold, and
-  results are stored per commit for trends.
+  results are stored per commit for trends. Built so far: `tests/timing:latency`, interrupt to handler and to
+  thread, deadline to thread and periodic jitter, under `-icount` on every board but those with several CPUs,
+  gated at a median of 2 ms (§7.31). Context switch, semaphore round trip and work submit aren't measured, and
+  nothing stores results.
 - **Unsafe report:** per-crate `unsafe` counts appear in the PR summary; `kcore` stays at zero
   by `forbid`.
 
@@ -3011,7 +3140,8 @@ has no remote. Nothing has run on physical hardware.
 | `proptest` (§7.3) | A seeded generator in `kcore`'s tests | Keeps `kcore` free of dependencies. Failures replay by seed, but aren't shrunk. |
 | `sim` interrupts injected "at any preemption point" (§9) | Seeds inject early timer interrupts | Other sources fire only when raised. |
 | Arm64 and x86_64 page tables generated from the devicetree (§5.4) | Built at boot from the devicetree and linker symbols | The boot assembly still holds a coarse map that lasts until then. |
-| `CONFIG_TICKLESS`, `CONFIG_IRQ_NESTING`, `CONFIG_STACK_USAGE`, `CONFIG_WORK_WATCHDOG` (§7) | Not symbols | One-shot timers are always tickless, and periodic ones (SysTick, LAPIC) never are. Nesting happens natively on Cortex-M and nowhere else. The others aren't built. |
+| `CONFIG_TICKLESS` (§7.2) | `CONFIG_TICKLESS_KERNEL`, Zephyr's name | Every timer is one-shot now, so it's a choice: without it, the kernel asks for an interrupt each tick. §7.31. |
+| `CONFIG_IRQ_NESTING`, `CONFIG_STACK_USAGE`, `CONFIG_WORK_WATCHDOG` (§7) | Not symbols | Nesting happens natively on Cortex-M and nowhere else, which a test now holds to (§7.1). The others aren't built. |
 | Single-threaded images hold no switch code (§7.5) | True except on Cortex-M | PendSV stays in the vector table with a stub `hermes_pick_switch`. |
 
 ### Findings worth keeping
@@ -3040,7 +3170,8 @@ Each of these passed every test on its own branch, and only showed up in the ful
   and neither the watermark nor a wait was enough under load, so `Uart::drain` queues blank lines behind them.
   Tests that call `Cpu::exit` or `Cpu::reset` themselves must drain first.
 - **SysTick's pending flag has no test of its own.** Going backwards is caught, by masking for three ticks. But reading
-  the flag only helps a reading be right by a whole period, and QEMU sets it late, so no test can tell.
+  the flag only helps a reading be right by a whole period, and QEMU sets it late, so no test can tell. Since §7.31 the
+  clock reads `COUNTFLAG` and the counter instead, and what QEMU does with them is modelled in `kcore::clock`'s tests.
 - **`qemu_cortex_m0` can't link with a shell or logging, and `qemu_cortex_r52` can't wait for console input.** The
   matrix now leaves those out by tag, rather than a run stopping at a link error.
 
@@ -3096,8 +3227,8 @@ Each of these passed every test on its own branch, and only showed up in the ful
 - **Standby and SuspendToRam do what SuspendToIdle does.** Nothing saves CPU state or RAM, and their
   residency numbers are placeholders. Real states need a port hook that doesn't exist yet. Soft-off is
   real on each board, except that on Cortex-M it's a semihosting exit.
-- There's no real tickless sleep, so residency isn't really achieved: one-shot timers still wake every 100 ms,
-  and SysTick and LAPIC every tick.
+- Tickless sleep is real (§7.31): an idle second is two to four timer interrupts on every board. But residency
+  numbers are still placeholders, as above.
 - Device suspend and resume run with interrupts masked, unmeasured. Without threads, only `time::sleep` goes
   through the policy.
 - `boot::reason()` comes from retained RAM alone, as no machine here has a cause register. It can't tell a
@@ -3133,8 +3264,8 @@ Each of these passed every test on its own branch, and only showed up in the ful
   checks catch bugs and corruption, not a malicious device. `virtio-console`, `lan9118` and `e1000e` aren't built.
 - Watchdogs: the 6300ESB's first stage isn't used, a CMSDK callback runs in an NMI, and the simulated one can't
   catch a `loop {}`, as virtual time needs kernel activity. RTCs work in whole seconds of UTC.
-- Timer accuracy is only checked against other QEMU timers on the same host clock. x86's kernel clock loses ticks
-  under load, because the LAPIC counts by interrupt.
+- Timer accuracy is only checked against other QEMU timers on the same host clock. x86's kernel clock is the TSC,
+  measured against the LAPIC at boot to a few parts per million (§7.31), and no longer loses ticks under load.
 
 ### Limits of DMA
 
@@ -3228,7 +3359,7 @@ Each of these passed every test on its own branch, and only showed up in the ful
 ### Not built yet
 
 **Hardening (Phase 7):**
-- Size budgets and latency gates (§11.3), and the `unsafe` report.
+- Size budgets, the latency gates of §11.3 but the four of §7.31, and the `unsafe` report.
 - Seeded randconfig (§11.2).
 - `cargo-fuzz` over `kcore` (§10.1).
 - `-icount` in the runner (§10.4). Tests currently rely on wall-clock tolerances, and have

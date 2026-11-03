@@ -4,7 +4,7 @@
 //! An event is due once the counter is at or past the comparator, so an alarm already passed fires
 //! at once. That's so from revision r2p0 of the A9, and on QEMU. Before it the two had to be equal.
 
-use super::{TICK_HZ, Timer};
+use super::{Timer, cycles_to_ticks, ticks_to_cycles};
 use hermes_dt::chosen::timer as node;
 
 const COUNTER_LOW: usize = node::REG_ADDR;
@@ -19,7 +19,7 @@ const CONTROL_COMPARE: u32 = 1 << 1;
 const CONTROL_IRQ: u32 = 1 << 2;
 const STATUS_EVENT: u32 = 1;
 
-const COUNTS_PER_TICK: u64 = node::CLOCK_FREQUENCY as u64 / TICK_HZ;
+const FREQUENCY: u64 = node::CLOCK_FREQUENCY as u64;
 
 fn read(addr: usize) -> u32 {
     // SAFETY: only called with this timer's registers from the devicetree.
@@ -55,11 +55,11 @@ impl Timer for GlobalTimer {
     }
 
     fn now() -> u64 {
-        counter() / COUNTS_PER_TICK
+        cycles_to_ticks(counter(), FREQUENCY)
     }
 
     fn set_alarm(tick: u64) {
-        let compare = tick.saturating_mul(COUNTS_PER_TICK);
+        let compare = ticks_to_cycles(tick, FREQUENCY);
         // The comparator is off while its halves change, or it could match halfway through.
         write(CONTROL, CONTROL_TIMER);
         write(COMPARE_LOW, compare as u32);
@@ -72,5 +72,13 @@ impl Timer for GlobalTimer {
         // being past it would only set it again.
         write(CONTROL, CONTROL_TIMER);
         write(STATUS, STATUS_EVENT);
+    }
+
+    fn cycles() -> u64 {
+        counter()
+    }
+
+    fn frequency() -> u64 {
+        FREQUENCY
     }
 }
