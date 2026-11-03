@@ -29,6 +29,8 @@ const MMIO_QUEUE_NUM_MAX: usize = 0x034;
 const MMIO_QUEUE_NUM: usize = 0x038;
 const MMIO_QUEUE_READY: usize = 0x044;
 const MMIO_QUEUE_NOTIFY: usize = 0x050;
+const MMIO_INTERRUPT_STATUS: usize = 0x060;
+const MMIO_INTERRUPT_ACK: usize = 0x064;
 const MMIO_STATUS: usize = 0x070;
 const MMIO_QUEUE_DESC: usize = 0x080;
 const MMIO_QUEUE_AVAIL: usize = 0x090;
@@ -134,6 +136,14 @@ impl<R: Registers> Transport for MmioTransport<R> {
         self.registers.write32(MMIO_QUEUE_NOTIFY, u32::from(queue));
     }
 
+    fn take_interrupt(&mut self) -> u32 {
+        let status = self.registers.read32(MMIO_INTERRUPT_STATUS);
+        if status != 0 {
+            self.registers.write32(MMIO_INTERRUPT_ACK, status);
+        }
+        status
+    }
+
     fn config_generation(&self) -> u32 {
         self.registers.read32(MMIO_GENERATION)
     }
@@ -182,6 +192,7 @@ const CAP_LENGTH: usize = 12;
 const CAP_NOTIFY_MULTIPLIER: usize = 16;
 const CAP_COMMON: u8 = 1;
 const CAP_NOTIFY: u8 = 2;
+const CAP_ISR: u8 = 3;
 const CAP_DEVICE: u8 = 4;
 /// A window is at most this many, of six in a function.
 const BAR_COUNT: u8 = 6;
@@ -206,12 +217,15 @@ pub struct PciLayout {
     pub notify_multiplier: u32,
     /// Empty for a device with no configuration.
     pub device: Area,
+    /// The byte that says why it interrupted, and reading clears. Empty if there's none in the same region,
+    /// which only a driver that waits for interrupts needs.
+    pub isr: Area,
 }
 
 impl PciLayout {
     /// Checks that everything is inside a memory region of this size, as it has been told.
     pub fn check(&self, bar_size: u64) -> Result<(), VirtioError> {
-        for area in [self.common, self.notify, self.device] {
+        for area in [self.common, self.notify, self.device, self.isr] {
             if u64::from(area.offset) + u64::from(area.length) > bar_size {
                 return Err(VirtioError::Corrupt);
             }
@@ -235,6 +249,7 @@ pub fn pci_parse<C: ConfigSpace>(config: &C) -> Result<PciLayout, VirtioError> {
     let mut common = None;
     let mut notify = None;
     let mut device = None;
+    let mut isr = None;
     let mut at = usize::from(config.read8(PCI_CAPABILITIES));
     for _ in 0..PCI_CAP_LIMIT {
         at &= !3;
@@ -258,6 +273,7 @@ pub fn pci_parse<C: ConfigSpace>(config: &C) -> Result<PciLayout, VirtioError> {
                 match kind {
                     CAP_COMMON if common.is_none() => common = Some((bar, area)),
                     CAP_DEVICE if device.is_none() => device = Some((bar, area)),
+                    CAP_ISR if isr.is_none() => isr = Some((bar, area)),
                     CAP_NOTIFY
                         if notify.is_none()
                             && length >= VIRTIO_NOTIFY_CAP_SIZE
@@ -283,12 +299,17 @@ pub fn pci_parse<C: ConfigSpace>(config: &C) -> Result<PciLayout, VirtioError> {
     if notify_bar != bar {
         return Err(VirtioError::Unsupported);
     }
+    let isr = match isr {
+        Some((isr_bar, area)) if isr_bar == bar => area,
+        _ => Area::default(),
+    };
     Ok(PciLayout {
         bar,
         common,
         notify,
         notify_multiplier,
         device,
+        isr,
     })
 }
 
@@ -307,8 +328,8 @@ const COMMON_QUEUE_DESC: usize = 0x20;
 const COMMON_QUEUE_AVAIL: usize = 0x28;
 const COMMON_QUEUE_USED: usize = 0x30;
 
-/// No driver here uses more queues than this: a network device has two.
-const PCI_QUEUES: usize = 2;
+/// No driver here uses more queues than this: a sound device has four.
+const PCI_QUEUES: usize = 4;
 
 /// A device on PCI, with its memory region mapped by whoever made this.
 #[derive(Clone, Copy)]
@@ -419,6 +440,14 @@ impl<R: Registers> Transport for PciTransport<R> {
         }
     }
 
+    fn take_interrupt(&mut self) -> u32 {
+        // Reading it is what clears it, and lowers INTx.
+        if self.layout.isr.length == 0 {
+            return 0;
+        }
+        u32::from(self.registers.read8(self.layout.isr.offset as usize))
+    }
+
     fn config_generation(&self) -> u32 {
         u32::from(self.registers.read8(self.common() + COMMON_GENERATION))
     }
@@ -491,6 +520,10 @@ impl<R: Registers> Transport for AnyTransport<R> {
 
     fn notify(&mut self, queue: u16) {
         either!(self, t => t.notify(queue))
+    }
+
+    fn take_interrupt(&mut self) -> u32 {
+        either!(self, t => t.take_interrupt())
     }
 
     fn config_generation(&self) -> u32 {
@@ -703,6 +736,11 @@ mod tests {
                 Err(VirtioError::Corrupt),
                 "{area:?}"
             );
+            assert_eq!(
+                PciLayout { isr: area, ..good }.check(0x4000),
+                Err(VirtioError::Corrupt),
+                "{area:?}"
+            );
         }
         let short = PciLayout {
             common: Area {
@@ -752,6 +790,45 @@ mod tests {
 
     fn layout() -> PciLayout {
         pci_parse(&config(&GOOD)).unwrap()
+    }
+
+    #[test]
+    fn the_interrupt_status_is_found_only_in_the_same_region() {
+        let mut caps = GOOD.to_vec();
+        caps.push((0x74, CAP_ISR, 4, 0x1000, 4, 0));
+        let layout = pci_parse(&config(&caps)).unwrap();
+        assert_eq!(
+            layout.isr,
+            Area {
+                offset: 0x1000,
+                length: 4
+            }
+        );
+        let mut registers = Recording::default();
+        registers.reads.insert(0x1000, 3);
+        let mut transport = PciTransport::new(registers, layout, 25);
+        assert_eq!(transport.take_interrupt(), 3);
+        // Without one, nothing's claimed.
+        caps[3].2 = 2;
+        let layout = pci_parse(&config(&caps)).unwrap();
+        assert_eq!(layout.isr, Area::default());
+        let mut registers = Recording::default();
+        registers.reads.insert(0, 3);
+        assert_eq!(PciTransport::new(registers, layout, 25).take_interrupt(), 0);
+    }
+
+    #[test]
+    fn an_interrupt_on_mmio_is_acknowledged_with_what_it_was_for() {
+        let mut registers = Recording::default();
+        registers.reads.insert(MMIO_INTERRUPT_STATUS, 1);
+        let mut transport = MmioTransport::new(registers);
+        assert_eq!(transport.take_interrupt(), 1);
+        assert_eq!(transport.registers.written, vec![(MMIO_INTERRUPT_ACK, 1)]);
+        // Nothing to acknowledge is left alone, as the line may be someone else's.
+        transport.registers.reads.insert(MMIO_INTERRUPT_STATUS, 0);
+        transport.registers.written.clear();
+        assert_eq!(transport.take_interrupt(), 0);
+        assert!(transport.registers.written.is_empty());
     }
 
     #[test]

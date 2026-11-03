@@ -131,7 +131,8 @@ impl<const N: usize> SplitQueue<N> {
         for at in (self.offset..self.offset + rings_size(size)).step_by(2) {
             memory.store16(at, 0);
         }
-        // Everything here polls, so an interrupt would only disturb whoever shares its line.
+        // Most of what uses this polls, so an interrupt would only disturb whoever shares its line, until
+        // `enable_interrupts` says otherwise.
         memory.store16(self.avail(), AVAIL_NO_INTERRUPT);
         memory.barrier();
         Ok(())
@@ -152,6 +153,18 @@ impl<const N: usize> SplitQueue<N> {
     /// Descriptors that aren't part of any request.
     pub fn free(&self) -> u16 {
         self.free_count
+    }
+
+    /// Requests the device has and hasn't finished.
+    pub fn outstanding(&self) -> u16 {
+        self.outstanding
+    }
+
+    /// Asks the device to interrupt when it's used a buffer, for a driver that waits for that rather
+    /// than polling. `init` asks it not to.
+    pub fn enable_interrupts<M: SharedMemory>(&mut self, memory: &mut M) {
+        memory.store16(self.avail(), 0);
+        memory.barrier();
     }
 
     /// Where a device finds this queue, given where the memory is.

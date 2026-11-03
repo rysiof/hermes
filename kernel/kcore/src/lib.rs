@@ -10,6 +10,7 @@
 #![cfg_attr(test, allow(clippy::drop_non_drop))]
 
 pub mod adc;
+pub mod audio;
 pub mod base64;
 pub mod bbram;
 pub mod bitarray;
@@ -25,9 +26,9 @@ pub mod crc;
 pub mod crypto;
 pub mod dac;
 pub mod device;
-pub mod dsp;
 pub mod display;
 pub mod dma;
+pub mod dsp;
 pub mod eeprom;
 pub mod elf;
 pub mod fs;

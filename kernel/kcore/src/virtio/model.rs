@@ -4,6 +4,7 @@
 use super::SharedMemory;
 use super::queue::RingAddresses;
 use super::transport::{Area, MmioTransport, PciLayout, PciTransport, Registers};
+use std::boxed::Box;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -270,6 +271,7 @@ pub enum Personality {
         rx_buffers: VecDeque<Chain>,
         tx: Vec<Vec<u8>>,
     },
+    Custom(Box<dyn Device>),
 }
 
 /// A way of lying, used once.
@@ -293,11 +295,13 @@ pub struct State {
     pub status: u8,
     pub resets: u32,
     queue_sel: usize,
-    pub queue_max: [u16; 2],
-    queue_size: [u16; 2],
-    rings: [[u64; 3]; 2],
-    pub queues: [Option<DeviceQueue>; 2],
-    pub notifies: [u32; 2],
+    pub queue_max: [u16; QUEUES],
+    /// How many queues it says it has on PCI.
+    pub queue_count: u16,
+    queue_size: [u16; QUEUES],
+    rings: [[u64; 3]; QUEUES],
+    pub queues: [Option<DeviceQueue>; QUEUES],
+    pub notifies: [u32; QUEUES],
     pub notified_with_unfenced_writes: u32,
     pub config: Vec<u8>,
     pub generation: u32,
@@ -305,9 +309,20 @@ pub struct State {
     pub personality: Personality,
     /// How many barriers go by before it does what it was notified of.
     pub delay: u32,
-    waiting: [bool; 2],
+    waiting: [bool; QUEUES],
     pub lie: Lie,
     pub never_stops_resetting: bool,
+    /// What an interrupt would be for, which reading the status clears, and how many it's raised.
+    pub interrupt: u32,
+    pub interrupts: u32,
+}
+
+/// The most queues a model has, which is a sound device's.
+pub const QUEUES: usize = 4;
+
+/// A device whose behaviour is a test's own, given each chain the driver publishes.
+pub trait Device {
+    fn handle(&mut self, state: &mut State, queue: usize, chain: Chain);
 }
 
 pub const BASE: u64 = 0x4000_0000;
@@ -327,20 +342,23 @@ pub fn new_device(device_id: u32, offered: u64, config: Vec<u8>, personality: Pe
         status: 0,
         resets: 0,
         queue_sel: 0,
-        queue_max: [64, 64],
-        queue_size: [0, 0],
-        rings: [[0; 3]; 2],
-        queues: [None, None],
-        notifies: [0, 0],
+        queue_max: [64, 64, 0, 0],
+        queue_count: 2,
+        queue_size: [0; QUEUES],
+        rings: [[0; 3]; QUEUES],
+        queues: [None, None, None, None],
+        notifies: [0; QUEUES],
         notified_with_unfenced_writes: 0,
         config,
         generation: 0,
         restless_config: false,
         personality,
         delay: 0,
-        waiting: [false, false],
+        waiting: [false; QUEUES],
         lie: Lie::None,
         never_stops_resetting: false,
+        interrupt: 0,
+        interrupts: 0,
     }))
 }
 
@@ -349,8 +367,9 @@ impl State {
         self.resets += 1;
         self.status = u8::from(self.never_stops_resetting);
         self.accepted = 0;
-        self.queues = [None, None];
-        self.waiting = [false, false];
+        self.queues = [None, None, None, None];
+        self.waiting = [false; QUEUES];
+        self.interrupt = 0;
     }
 
     fn set_status(&mut self, value: u8) {
@@ -392,7 +411,7 @@ impl State {
     }
 
     fn service(&mut self) {
-        for queue in 0..2 {
+        for queue in 0..QUEUES {
             if self.waiting[queue] {
                 self.waiting[queue] = false;
                 while let Some(chain) = self.pop(queue) {
@@ -412,6 +431,11 @@ impl State {
         let lie = self.lie;
         self.lie = Lie::None;
         let device = self.queues[queue].as_mut().unwrap();
+        // As a device does, unless the driver's asked it not to.
+        if device.avail_flags(self.memory.bytes()) & 1 == 0 {
+            self.interrupt |= 1;
+            self.interrupts += 1;
+        }
         match lie {
             Lie::None => device.push(self.memory.bytes_mut(), id, len),
             Lie::Id(id) => device.push(self.memory.bytes_mut(), id, len),
@@ -426,7 +450,7 @@ impl State {
         }
     }
 
-    fn slice(&self, address: u64, len: u32) -> std::ops::Range<usize> {
+    pub fn slice(&self, address: u64, len: u32) -> std::ops::Range<usize> {
         let start = (address - BASE) as usize;
         start..start + len as usize
     }
@@ -435,6 +459,10 @@ impl State {
         let personality = core::mem::replace(&mut self.personality, Personality::Silent);
         self.personality = match personality {
             Personality::Silent => Personality::Silent,
+            Personality::Custom(mut device) => {
+                device.handle(self, queue, chain);
+                Personality::Custom(device)
+            }
             Personality::Rng { mut next, limit } => {
                 let (address, len, writes) = chain.segments[0];
                 assert!(writes, "a random number device has nothing to read");
@@ -612,6 +640,7 @@ impl Registers for MmioRegisters {
             0x008 => state.device_id,
             0x010 => (state.offered >> (32 * state.device_sel)) as u32,
             0x034 => u32::from(state.queue_max[state.queue_sel]),
+            0x060 => state.interrupt,
             0x070 => u32::from(state.status),
             0x0fc => {
                 if state.restless_config {
@@ -649,6 +678,7 @@ impl Registers for MmioRegisters {
             0x038 => state.queue_size[q] = value as u16,
             0x044 => state.enable(),
             0x050 => state.notify(value as usize),
+            0x064 => state.interrupt &= !value,
             0x070 => state.set_status(value as u8),
             0x080 => state.rings[q][0] = u64::from(value) | state.rings[q][0] & !0xffff_ffff,
             0x084 => state.rings[q][0] = u64::from(value) << 32 | state.rings[q][0] & 0xffff_ffff,
@@ -661,6 +691,7 @@ impl Registers for MmioRegisters {
     }
 }
 
+const PCI_ISR: usize = 0x1000;
 const PCI_DEVICE: usize = 0x2000;
 const PCI_NOTIFY: usize = 0x3000;
 const PCI_MULTIPLIER: u32 = 4;
@@ -681,6 +712,7 @@ impl Registers for PciRegisters {
                 }
                 state.generation as u8
             }
+            PCI_ISR => core::mem::take(&mut state.interrupt) as u8,
             at if at >= PCI_DEVICE => state.config[at - PCI_DEVICE],
             other => panic!("read of register {other:#x}"),
         }
@@ -689,7 +721,7 @@ impl Registers for PciRegisters {
     fn read16(&self, offset: usize) -> u16 {
         let state = self.0.borrow();
         match offset {
-            0x12 => 2,
+            0x12 => state.queue_count,
             0x18 => state.queue_max[state.queue_sel],
             0x1e => state.queue_sel as u16,
             at if at >= PCI_DEVICE => {
@@ -777,6 +809,10 @@ pub fn pci(state: &Shared) -> PciTransport<PciRegisters> {
         device: Area {
             offset: PCI_DEVICE as u32,
             length: 0x1000,
+        },
+        isr: Area {
+            offset: PCI_ISR as u32,
+            length: 4,
         },
     };
     PciTransport::new(PciRegisters(state.clone()), layout, device_id)

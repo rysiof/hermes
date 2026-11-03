@@ -485,7 +485,7 @@ mod mod_scenarios {
 
     pub fn a_transmit_queue_the_device_lacks_is_noticed<T: Transport>(make: fn(&Shared) -> T) {
         let state = device();
-        state.borrow_mut().queue_max = [8, 0];
+        state.borrow_mut().queue_max = [8, 0, 0, 0];
         assert!(matches!(
             VirtioNet::new(make(&state), ModelMemory(state.clone())),
             Err(VirtioError::Unsupported)
@@ -494,7 +494,7 @@ mod mod_scenarios {
 
     pub fn small_queues_are_enough<T: Transport>(make: fn(&Shared) -> T) {
         let state = device();
-        state.borrow_mut().queue_max = [1, 1];
+        state.borrow_mut().queue_max = [1, 1, 0, 0];
         let mut net = start(&state, make);
         assert_eq!(waiting_buffers(&state), 1);
         let mut out = vec![0; MAX_FRAME];
