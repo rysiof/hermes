@@ -200,6 +200,19 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_out_of_range_loses_its_frame_and_only_that() {
+        let mut decoder = Decoder::new(Limits::DEFAULT);
+        let mut intervals = stream(8);
+        // Too long for a channel and too short for a gap, in frame 5, so the count stays as it was.
+        intervals[9 * 5 + 3] = 2400;
+        let frames = decode(&mut decoder, &intervals);
+        assert!(frames.iter().all(|frame| frame.as_slice() == EIGHT));
+        // 3 and 4 count; 5 is lost, and 6 and 7 have to show the count again.
+        assert_eq!(frames.len(), 2);
+        assert_eq!(decoder.stats().refused, 2 + 1 + 2);
+    }
+
+    #[test]
     fn too_few_channels_is_no_frame() {
         let mut decoder = Decoder::new(Limits::DEFAULT);
         let mut intervals = Vec::new();

@@ -463,8 +463,10 @@ mod tests {
         let mut parser = Parser::new();
         let mut stream = std::vec![0xc8, 0x7f, 0x16, 0xc8, 0x01];
         stream.extend_from_slice(encode_rc_channels(&ticks(4)).as_bytes());
-        let packets = feed(&mut parser, &stream);
-        assert_eq!(packets, std::vec![Packet::RcChannels(ticks(4))]);
+        // The frame after comes out with its own last byte, not held up waiting for 0x7f bytes of nothing.
+        let (last, before) = stream.split_last().unwrap();
+        assert!(feed(&mut parser, before).is_empty());
+        assert_eq!(parser.push(*last), Some(Packet::RcChannels(ticks(4))));
         assert_eq!(parser.stats().bad_frames, 2);
     }
 

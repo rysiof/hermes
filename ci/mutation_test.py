@@ -1237,7 +1237,7 @@ MUTATIONS = [
  ('flight: sbus no search for the next header', 'kernel/kcore/src/rc/sbus.rs', 'let from = next.unwrap_or(FRAME_LEN);', 'let from = FRAME_LEN;', '//tests/flight:rc_qemu_x86_64'),
  ('flight: crsf crc not checked', 'kernel/kcore/src/rc/crsf.rs', 'if crc(body) != self.buffer[end - 1] {', 'if false {', '//tests/flight:rc_qemu_riscv64'),
  ('flight: crsf crc polynomial', 'kernel/kcore/src/rc/crsf.rs', 'crc8(0xd5, 0, false, data)', 'crc8(0x07, 0, false, data)', '//kernel/kcore:kcore_test'),
- ('flight: crsf length not bounded', 'kernel/kcore/src/rc/crsf.rs', 'if !(MIN_LENGTH..=MAX_LENGTH).contains(&length) {', 'if length < MIN_LENGTH {', '//tests/flight:rc_native_sim'),
+ ('flight: crsf length not bounded', 'kernel/kcore/src/rc/crsf.rs', 'if !(MIN_LENGTH..=MAX_LENGTH).contains(&length) {', 'if length < MIN_LENGTH {', '//kernel/kcore:kcore_test'),
  ('flight: crsf address not checked', 'kernel/kcore/src/rc/crsf.rs', '            if self.buffer[0] != self.address {', '            if false {', '//kernel/kcore:kcore_test'),
  ('flight: crsf payload size not checked', 'kernel/kcore/src/rc/crsf.rs', 'let p: &[u8; Self::LEN] = payload.try_into().ok()?;', 'let mut padded = [0; Self::LEN];\n        let length = payload.len().min(Self::LEN);\n        padded[..length].copy_from_slice(&payload[..length]);\n        let p = &padded;', '//kernel/kcore:kcore_test'),
  ('flight: ppm count believed at once', 'kernel/kcore/src/rc/ppm.rs', 'if self.stable_for < self.limits.stable_frames {', 'if false {', '//tests/flight:capture_qemu_riscv64'),
