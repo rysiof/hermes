@@ -185,6 +185,28 @@ hermes_test(
     deps = ["//drivers"],
 )
 
+# Two J1939 nodes, the same way.
+hermes_test(
+    name = "j1939",
+    srcs = ["j1939.rs"],
+    boards = ALL_BOARDS,
+    conf = "j1939.conf",
+    overlay = "//tests/drivers/can:loopback.overlay",
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "j1939_canfd",
+    srcs = ["j1939.rs"],
+    boards = ["qemu_versal"],
+    conf = "j1939.conf",
+    overlay = "//tests/drivers/can:two_nodes.overlay",
+    qemu_args = _VERSAL_CAN_BUS,
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
 hermes_test(
     name = "isotp_fd_canfd",
     srcs = ["isotp_fd.rs"],

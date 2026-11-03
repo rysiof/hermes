@@ -52,6 +52,8 @@ pub mod ipc;
 pub mod irq;
 #[cfg(all(CONFIG_CAN, CONFIG_MULTITHREADING))]
 pub mod isotp;
+#[cfg(CONFIG_J1939)]
+pub mod j1939;
 #[cfg(CONFIG_LED)]
 pub mod led;
 #[cfg(CONFIG_LOADER)]

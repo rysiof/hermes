@@ -4,6 +4,7 @@
 //! Classic frames of up to 8 bytes, and CAN FD's of up to 64, with a data phase at a rate of its own.
 
 pub mod isotp;
+pub mod j1939;
 pub mod loopback;
 pub mod sja1000;
 pub mod uds;
