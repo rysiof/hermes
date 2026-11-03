@@ -8,11 +8,14 @@
 #![no_main]
 
 use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
+// Cortex-M0 and RV32E can't add atomically by themselves, and this does it for them.
 use hermes::sync::{Mutex, Semaphore};
 use hermes::thread::sleep;
 use hermes::time::{Timeout, uptime_millis};
 use hermes::workq::Work;
-use hermes::{Arch, Cpu, ExitCode, irq, println};
+use hermes::{ExitCode, irq, println};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 
 const READINGS: u32 = 5;
 
@@ -54,7 +57,7 @@ fn entry() {
         sleep(10);
     }
     println!("done");
-    Cpu::exit(ExitCode::Success);
+    hermes::exit(ExitCode::Success);
 }
 
 hermes::main!(entry);

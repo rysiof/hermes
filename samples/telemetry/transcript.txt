@@ -1,0 +1,7 @@
+<inf> t\d+ sensor: reading 10
+dashboard:
+  kernel\.uptime_ms: \d+ \(gauge\)
+  sensor\.readings: \d+ \(counter\)
+  sensor\.latest: \d+ \(gauge\)
+<wrn> t\d+ sensor: that's all, after 10 readings
+done

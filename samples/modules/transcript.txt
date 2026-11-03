@@ -1,0 +1,11 @@
+# The modules run in threads of their own, so only what has to come in this order is here.
+\[button\] driver loaded
+\[logger\] 1: hello
+\[logger\] 2: from another
+\[logger\] 3: memory domain
+greeter exited with 0
+# The simulator has nothing to stop a wild read, so there it doesn't try.
+buggy (crashed, cause 0x[0-9a-f]+ at 0x[0-9a-f]+, and that's all|exited with 0)
+\[logger\] 6: memory domain
+the button driver has seen 2 interrupt\(s\)
+done

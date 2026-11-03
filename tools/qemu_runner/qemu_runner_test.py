@@ -116,6 +116,32 @@ class LogTest(unittest.TestCase):
         self.assertIn("missing", self.check("", telemetry="a counter 5\n")[0])
 
 
+class TranscriptTest(unittest.TestCase):
+    def problems(self, transcript, output, status=0, timed_out=False):
+        return runner.sample_verdict(runner.read_transcript(transcript), output, status, 0, timed_out)
+
+    def test_lines_in_order_with_others_between_pass(self):
+        output = "boot\r\nhello\r\nnoise\ncount 3\ndone\n"
+        self.assertEqual(self.problems("# a comment\nhello\n\ncount \\d+\ndone\n", output), [])
+
+    def test_a_pattern_is_for_the_end_of_a_line(self):
+        self.assertIn("'hello'", self.problems("hello", "hello there\n")[0])
+        self.assertEqual(self.problems("hello", "Booting from ROM..hello\n"), [])
+
+    def test_out_of_order_fails(self):
+        self.assertIn("line 2", self.problems("b\na", "a\nb\n")[0])
+
+    def test_one_line_cant_count_twice(self):
+        self.assertTrue(self.problems("a\na", "a\n"))
+
+    def test_how_it_ended_still_counts(self):
+        self.assertIn("exit status 1, expected 0", self.problems("done", "done\n", status=1)[0])
+        self.assertIn("timed out", self.problems("done", "done\n", timed_out=True)[0])
+
+    def test_no_test_lines_needed(self):
+        self.assertEqual(self.problems("", ""), [])
+
+
 def _empty_elf():
     # A section table with only its names, and no dictionary, as a string-mode image has.
     names = b"\0.shstrtab\0"

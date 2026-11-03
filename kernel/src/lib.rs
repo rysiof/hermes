@@ -242,6 +242,15 @@ macro_rules! main {
     };
 }
 
+/// Ends the image, on QEMU or the simulator, once what's been logged and printed is all out: a
+/// UART still sending when the machine stops would lose the end of it.
+pub fn exit(code: ExitCode) -> ! {
+    #[cfg(CONFIG_LOG)]
+    log::flush();
+    console::drain();
+    Cpu::exit(code)
+}
+
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
     // A panic ends the image, so it never needs to be undone.

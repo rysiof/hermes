@@ -7,7 +7,7 @@
 #![no_main]
 
 use hermes::thread::sleep;
-use hermes::{Arch, Cpu, ExitCode, irq, log, log_info, log_warn, println, stat_inc, stat_set};
+use hermes::{ExitCode, irq, log_info, log_warn, println, stat_inc, stat_set};
 
 hermes::log_module!(sensor, Info);
 
@@ -34,9 +34,8 @@ fn entry() {
         sleep(100);
     }
     irq::disconnect(irq::SOFT_LINE);
-    log::flush();
     println!("done");
-    Cpu::exit(ExitCode::Success);
+    hermes::exit(ExitCode::Success);
 }
 
 hermes::main!(entry);

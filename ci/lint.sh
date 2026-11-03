@@ -116,4 +116,18 @@ for board in "${!PLATFORMS[@]}"; do
             "--//build:app_overlay=//tests/dma:${overlay}_overlay" //drivers/... //kernel:kernel || status=1
     done
 done
+# The samples, each as some of its images build it: see ci/sample_lint_targets.py.
+while read -r board conf overlay targets; do
+    echo "=== lint: samples on ${board} with ${conf} ${overlay}"
+    if [[ -z "${PLATFORMS[$board]:-}" ]]; then
+        echo "no platform for ${board} above" >&2
+        status=1
+        continue
+    fi
+    flags=("--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}")
+    [[ "${conf}" != - ]] && flags+=("--//build:app_conf=${conf}")
+    [[ "${overlay}" != - ]] && flags+=("--//build:app_overlay=${overlay}")
+    # shellcheck disable=SC2086 # The targets are a list.
+    bazel build --config=lint --keep_going "${flags[@]}" ${targets} || status=1
+done < <(python3 ci/sample_lint_targets.py)
 exit "${status}"

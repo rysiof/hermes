@@ -1,4 +1,5 @@
-load("//build:defs.bzl", "hermes_image", "hermes_module")
+load("//build:defs.bzl", "hermes_module", "hermes_sample")
+load("//build:registry.bzl", "EVERY_BOARD_WITH_USER_MODE")
 
 # An app in user mode that reads statistics through the service.
 hermes_module(
@@ -6,9 +7,11 @@ hermes_module(
     srcs = ["dashboard.rs"],
 )
 
-hermes_image(
+hermes_sample(
     name = "telemetry",
     srcs = ["main.rs"],
+    boards = EVERY_BOARD_WITH_USER_MODE,
+    transcript = "transcript.txt",
     conf = "prj.conf",
     modules = [":dashboard"],
 )

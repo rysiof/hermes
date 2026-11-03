@@ -427,3 +427,8 @@ DISK_ARGS = {
 
 # QEMU insists a flash image is exactly the size of the machine's flash bank.
 PFLASH_SIZE = {"qemu_arm64": "64M", "qemu_riscv32": "32M", "qemu_riscv64": "32M"}
+
+# Every board there is, once each, as samples run on them all unless they need what a board lacks.
+EVERY_BOARD = sorted(BOARDS.keys())
+# Of those, the ones with user mode, for what loads modules. Not with SMP, as Kconfig has it.
+EVERY_BOARD_WITH_USER_MODE = sorted(ALL_BOARDS + PORT_BOARDS_WITH_USER_MODE)

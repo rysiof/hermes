@@ -5,7 +5,7 @@
 #![no_main]
 
 use hermes::thread::{ThreadEnd, sleep};
-use hermes::{Arch, Cpu, ExitCode, ipc, irq, loader, println};
+use hermes::{ExitCode, ipc, irq, loader, println};
 
 fn report(name: &str) {
     let module = loader::find(name).expect("embedded modules start by themselves");
@@ -32,7 +32,10 @@ fn entry() {
     loader::wait(again);
     loader::unload(again).unwrap();
 
+    // Two presses, far enough apart to be two: raised twice before it's taken, a line is only
+    // pending, once.
     irq::raise_soft();
+    sleep(2);
     irq::raise_soft();
     sleep(5);
     let mut presses = [0u8; 4];
@@ -43,7 +46,7 @@ fn entry() {
     );
 
     println!("done");
-    Cpu::exit(ExitCode::Success);
+    hermes::exit(ExitCode::Success);
 }
 
 hermes::main!(entry);

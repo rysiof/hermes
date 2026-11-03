@@ -4,7 +4,7 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
 load(":module.bzl", "MODULE_RUSTC_FLAGS")
-load(":registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS", "BOARDS", "CPU_RESETS_AT_START", "CPU_RESETS_PER_RESET", "DISK_ARGS", "NO_CONSOLE_IRQ_BOARDS", "PFLASH_SIZE", "SMALL_RAM_BOARDS")
+load(":registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS", "BOARDS", "EVERY_BOARD", "CPU_RESETS_AT_START", "CPU_RESETS_PER_RESET", "DISK_ARGS", "NO_CONSOLE_IRQ_BOARDS", "PFLASH_SIZE", "SMALL_RAM_BOARDS")
 load(":rust.bzl", "hermes_rust_binary")
 
 def _board_transition_impl(_settings, attr):
@@ -25,6 +25,10 @@ _board_transition = transition(
         "//build:app_overlay",
     ],
 )
+
+def _image_of(target):
+    """The one file a module's target makes, which is what goes on a disk."""
+    return target[DefaultInfo].files_to_run.executable or target[DefaultInfo].files.to_list()[0]
 
 def _image_file(ctx):
     return ctx.attr.binary[0][DefaultInfo].files_to_run.executable
@@ -78,6 +82,7 @@ def _hermes_qemu_test_impl(ctx):
             ["--disk-size=" + (PFLASH_SIZE[ctx.attr.board] if ctx.attr.disk == "pflash" else ctx.attr.disk_size)] +
             (["--disk-mkfs=" + ctx.attr.disk_mkfs] if ctx.attr.disk_mkfs else []) +
             ['--disk-put="{}"'.format(f) for f in ctx.attr.disk_put] +
+            ['--disk-put-file="{}={}"'.format(name, _image_of(target).short_path) for target, name in ctx.attr.disk_put_files.items()] +
             ['--disk-expect="{}"'.format(f) for f in ctx.attr.disk_expect] +
             ['--disk-expect-listing="{}"'.format(f) for f in ctx.attr.disk_expect_listing] +
             (["--disk-fsck"] if ctx.attr.disk_fsck else []),
@@ -106,14 +111,16 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" --console-serial
                     ("log-expect", ctx.file.log_expect.short_path if ctx.file.log_expect else ""),
                     ("telemetry-expect", ctx.file.telemetry_expect.short_path if ctx.file.telemetry_expect else ""),
                     ("session", ctx.file.session.short_path if ctx.file.session else ""),
+                    ("transcript", ctx.file.transcript.short_path if ctx.file.transcript else ""),
                     ("expect-cpu-resets", str(board.get("cpus", 1) * (CPU_RESETS_AT_START + ctx.attr.expect_resets * board.get("cpu_resets_per_reset", CPU_RESETS_PER_RESET)) + (ctx.attr.expect_resets + 1) * board.get("cpu_resets_per_boot", 0)) if ctx.attr.expect_resets else ""),
                 )
                 if value
             ] + (["--bench"] if ctx.attr.bench else []) + (["--net-peer"] if ctx.attr.net_peer else []) + (["--net-raw-peer"] if ctx.attr.net_raw_peer else [])),
         ),
     )
-    expected = [f for f in (ctx.file.log_expect, ctx.file.telemetry_expect, ctx.file.session) if f]
-    runfiles = ctx.runfiles(files = [image] + expected).merge(runner.default_runfiles)
+    expected = [f for f in (ctx.file.log_expect, ctx.file.telemetry_expect, ctx.file.session, ctx.file.transcript) if f]
+    disk_files = [_image_of(target) for target in ctx.attr.disk_put_files]
+    runfiles = ctx.runfiles(files = [image] + expected + disk_files).merge(runner.default_runfiles)
     return [DefaultInfo(executable = script, runfiles = runfiles)]
 
 _hermes_qemu_test = rule(
@@ -130,6 +137,8 @@ _hermes_qemu_test = rule(
         "log_expect": attr.label(allow_single_file = True),
         "telemetry_expect": attr.label(allow_single_file = True),
         "session": attr.label(allow_single_file = True),
+        "transcript": attr.label(allow_single_file = True),
+        "disk_put_files": attr.label_keyed_string_dict(allow_files = True, cfg = _board_transition),
         "sim_seeds": attr.int(),
         "expect_resets": attr.int(),
         "power_off": attr.bool(),
@@ -232,10 +241,10 @@ def hermes_module(name, srcs, deps = [], visibility = None):
         deps = ["//arch/api", "//kernel/abi", "//kernel/user"] + deps,
     )
 
-def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overlay = None, modules = []):
+def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overlay = None, modules = [], compile_data = []):
     """An application image, built once per board as `<name>_<board>`. `modules` are embedded
-    in it, and by default started during boot."""
-    _binary(name + "_bin", srcs, deps, modules)
+    in it, and by default started during boot. `compile_data` is what `include!` needs alongside `srcs`."""
+    _binary(name + "_bin", srcs, deps, modules, compile_data)
     labels = _config_inputs(name, conf, overlay)
     for board in boards:
         _hermes_image(
@@ -327,3 +336,44 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
         )
         tests.append(":" + test_name)
     native.test_suite(name = name, tests = tests)
+
+def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf = None, overlay = None, modules = [], compile_data = [], timeout_secs = 60, size = "small", disk = "", disk_size = "", disk_mkfs = "", disk_put_files = {}, qemu_args = [], session = None, net_peer = False):
+    """A sample: an image per board to run, as `<name>_<board>`, just as `hermes_image` makes, and a
+    test per board, as `<name>_test_<board>`, that runs it and holds what it prints to `transcript`.
+
+    A transcript is one regular expression per line, each for a whole line the sample has to print,
+    in order, with anything else allowed between. Lines starting with `#` are comments. A sample
+    passes by ending as its board's tests do, having printed all of it, and without any test lines.
+
+    `disk_put_files` puts what targets build, such as modules, on the disk before the run, as a
+    dictionary of the target to the name it has there. The rest are as for `hermes_test`.
+    """
+    hermes_image(name, srcs, boards = boards, deps = deps, conf = conf, overlay = overlay, modules = modules, compile_data = compile_data)
+    conf_label = str(native.package_relative_label(":{}_conf".format(name))) if conf else ""
+    overlay_label = str(native.package_relative_label(":{}_overlay".format(name))) if overlay else ""
+    tests = []
+    for board in boards:
+        test_name = "{}_test_{}".format(name, board)
+        on_qemu = "qemu" in BOARDS[board]
+        _hermes_qemu_test(
+            name = test_name,
+            board = board,
+            binary = ":{}_bin".format(name),
+            conf = conf_label,
+            overlay = overlay_label,
+            timeout_secs = timeout_secs,
+            transcript = transcript,
+            session = session,
+            # Every sample also goes through the simulator's seeds, as tests do, but fewer of them.
+            sim_seeds = 0 if on_qemu else 10,
+            disk = disk,
+            disk_size = disk_size,
+            disk_mkfs = disk_mkfs,
+            disk_put_files = disk_put_files,
+            qemu_args = qemu_args if on_qemu else [],
+            net_peer = net_peer and on_qemu,
+            size = size,
+            tags = ["qemu", "sample"] + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
+        )
+        tests.append(":" + test_name)
+    native.test_suite(name = name + "_test", tests = tests)

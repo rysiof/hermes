@@ -1224,6 +1224,11 @@ MUTATIONS = [
  ("smp: tickets all the same","kernel/kcore/src/spin.rs","let ticket = self.next.fetch_add(1, Ordering::Relaxed);","let ticket = self.next.load(Ordering::Relaxed);","//kernel/kcore:kcore_test"),
  ("smp: a test-and-set lock always succeeds","kernel/kcore/src/spin.rs","        self.0\n            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)\n            .is_ok()\n","        self.0.store(true, Ordering::Release);\n        true\n","//kernel/kcore:kcore_test"),
  ("smp: ticket locks aren't used by spinlocks","kernel/src/sync/spin.rs","        self.ticket.lock();\n","        let _ = &self.ticket;\n","//tests/smp:smp_ticket_qemu_arm64_smp"),
+ ('samples: a transcript in any order', 'tools/qemu_runner/qemu_runner.py', 'lines = iter(line.rstrip("\\r") for line in output.splitlines())', 'lines = [line.rstrip("\\r") for line in output.splitlines()]', '//tools/qemu_runner:qemu_runner_test'),
+ ('samples: a transcript line anywhere in a line', 'tools/qemu_runner/qemu_runner.py', 're.compile(f"(?:{line})$")', 're.compile(f"(?:{line})")', '//tools/qemu_runner:qemu_runner_test'),
+ ("samples: a sample's ending not checked", 'tools/qemu_runner/qemu_runner.py', '    return problems + transcript_problems(patterns, output)', '    return transcript_problems(patterns, output)', '//tools/qemu_runner:qemu_runner_test'),
+ ("samples: app store doesn't copy what a service holds to its next version", 'samples/app_store/store.rs', '            kv_value(Request::Add(key, *value)).unwrap();\n', '            let _ = (key, value);\n', '//samples/app_store:app_store_test_native_sim'),
+ ("samples: app store doesn't restart what crashes", 'samples/app_store/store.rs', '_ if package.restarts > 0 => {', '_ if false => {', '//samples/app_store:app_store_test_qemu_riscv64'),
 ]
 
 def host_test_limit(target):

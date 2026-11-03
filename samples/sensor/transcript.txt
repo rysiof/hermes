@@ -1,0 +1,7 @@
+Hermes sensor sample, 5 readings
+\[ *\d+ ms\] reading: \d+
+\[ *\d+ ms\] reading: \d+
+\[ *\d+ ms\] reading: \d+
+\[ *\d+ ms\] reading: \d+
+\[ *\d+ ms\] reading: \d+
+done

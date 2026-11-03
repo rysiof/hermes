@@ -3,6 +3,9 @@
 A pass needs all of: the exit mechanism reporting success, a HERMES-TEST-END line
 with failed=0, and as many HERMES-CASE lines as HERMES-TEST-BEGIN announced. An
 image that dies early, hangs, or exits "successfully" without finishing fails.
+
+A sample has no test lines. It passes with `--transcript` instead: by ending as it should, having
+printed lines matching the transcript's, in order.
 """
 
 import argparse
@@ -82,6 +85,41 @@ def verdict(result, status, success_status, timed_out):
     if failed:
         problems.append("failed: " + ", ".join(failed))
     return problems
+
+
+def read_transcript(text):
+    """The patterns of a transcript: one regular expression per line, for the whole of a line of output,
+    or the end of one, as firmware may not have finished its own line. Blank lines and those starting with
+    `#` are left out."""
+    return [re.compile(f"(?:{line})$") for line in text.splitlines() if line.strip() and not line.startswith("#")]
+
+
+def transcript_problems(patterns, output):
+    """What's missing of a transcript, in order. Other lines may come between, as a sample's own
+    threads and the kernel's messages do."""
+    lines = iter(line.rstrip("\r") for line in output.splitlines())
+    for index, pattern in enumerate(patterns):
+        if not any(pattern.search(line) for line in lines):
+            return [f"no line ending in a match for {pattern.pattern[3:-2]!r}, line {index + 1} of the transcript, after what came before it"]
+    return []
+
+
+def sample_verdict(patterns, output, status, success_status, timed_out):
+    """Returns the list of reasons a sample's run failed; empty means it passed."""
+    problems = []
+    if timed_out:
+        problems.append("timed out")
+    elif status != success_status:
+        problems.append(f"exit status {status}, expected {success_status}")
+    return problems + transcript_problems(patterns, output)
+
+
+def judge(args, output, status, timed_out):
+    """The verdict on a run, as a test or as a sample by its transcript."""
+    success = SUCCESS_STATUS[args.exit_kind]
+    if args.transcript_patterns is not None:
+        return sample_verdict(args.transcript_patterns, output, status, success, timed_out)
+    return verdict(parse(output), status, success, timed_out)
 
 
 def write_junit(path, result, problems, output):
@@ -548,7 +586,6 @@ def run_image_watching(cmd, timeout, watch, raw_peer):
 
 def sweep_seeds(cmd, args, session_steps=None):
     """Reruns a simulator image under each seed, stopping at the first failure."""
-    success = SUCCESS_STATUS[args.exit_kind]
     for seed in range(1, args.sim_seeds + 1):
         env = {**os.environ, "HERMES_SIM_SEED": str(seed)}
         if session_steps is None:
@@ -562,10 +599,10 @@ def sweep_seeds(cmd, args, session_steps=None):
                 check=False,
             )
             status, output = process.returncode, process.stdout.decode("utf-8", "replace")
-            problems = verdict(parse(output), status, success, False)
+            problems = judge(args, output, status, False)
         else:
             status, output, timed_out, session = run_image(cmd, args.timeout, env, session_steps, echo=False)
-            problems = session.verdict() or verdict(parse(output), status, success, timed_out)
+            problems = session.verdict() or judge(args, output, status, timed_out)
         problems += check_logs(args, output)
         if problems:
             print(output)
@@ -631,6 +668,12 @@ def prepare_disk(args):
         source = path + ".put"
         with open(source, "w") as f:
             f.write(text)
+        subprocess.run(["mcopy", "-i", path, source, "::" + name], check=True)
+    for item in args.disk_put_file:
+        name, source = item.split("=", 1)
+        for depth in range(1, name.count("/") + 1):
+            directory = "::" + "/".join(name.split("/")[:depth])
+            subprocess.run(["mmd", "-D", "s", "-i", path, directory], check=False, stderr=subprocess.DEVNULL)
         subprocess.run(["mcopy", "-i", path, source, "::" + name], check=True)
     return path, [arg.replace("{file}", path) for arg in args.disk_arg]
 
@@ -700,6 +743,10 @@ def main():
         action="store_true",
         help="Do what the image asks with HERMES-BENCH lines, through QEMU's qtest and monitor.",
     )
+    parser.add_argument(
+        "--transcript",
+        help="Judge the run as a sample: it must end well, having printed lines matching this file's, in order.",
+    )
     parser.add_argument("--session", help="A file saying what to feed the image's input, and what must come back.")
     parser.add_argument(
         "--net-peer",
@@ -715,6 +762,7 @@ def main():
     parser.add_argument("--disk-size")
     parser.add_argument("--disk-mkfs", help="Format the disk with mkfs.fat first, with this FAT size.")
     parser.add_argument("--disk-put", action="append", default=[], help="Copy NAME=text onto the disk first.")
+    parser.add_argument("--disk-put-file", action="append", default=[], help="Copy a file onto the disk first, as NAME=path.")
     parser.add_argument("--disk-expect", action="append", default=[], help="NAME=text must be on the disk after.")
     parser.add_argument(
         "--disk-expect-listing", action="append", default=[], help="mdir must list NAME with this text, as NAME=text."
@@ -722,6 +770,10 @@ def main():
     parser.add_argument("--disk-fsck", action="store_true", help="Run fsck.fat on the disk after.")
     parser.add_argument("--console-serial", type=int, default=0, help="Which of the machine's serial ports is the console.")
     args = parser.parse_args()
+    args.transcript_patterns = None
+    if args.transcript:
+        with open(args.transcript, encoding="utf-8") as f:
+            args.transcript_patterns = read_transcript(f.read())
 
     disk = None
     if args.disk_arg:
@@ -796,7 +848,7 @@ def main():
 
     result = parse(output)
     # What went wrong in a session says more than what that then did to the rest.
-    problems = (session.verdict() if session else []) or verdict(result, status, SUCCESS_STATUS[args.exit_kind], timed_out)
+    problems = (session.verdict() if session else []) or judge(args, output, status, timed_out)
     if bench:
         problems += bench.problems
     if peer:
@@ -832,7 +884,10 @@ def main():
     if problems:
         print(f"FAIL after {elapsed:.2f}s: " + "; ".join(problems), file=sys.stderr)
         return 1
-    print(f"PASS: {len(result.cases)} case(s) in {elapsed:.2f}s")
+    if args.transcript_patterns is not None:
+        print(f"PASS: all {len(args.transcript_patterns)} lines of the transcript in {elapsed:.2f}s")
+    else:
+        print(f"PASS: {len(result.cases)} case(s) in {elapsed:.2f}s")
     return 0
 
 

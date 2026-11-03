@@ -1,7 +1,7 @@
-load("//build:defs.bzl", "hermes_image")
+load("//build:defs.bzl", "hermes_sample")
 
-hermes_image(
+hermes_sample(
     name = "sensor",
     srcs = ["main.rs"],
-    conf = "prj.conf",
+    transcript = "transcript.txt",
 )

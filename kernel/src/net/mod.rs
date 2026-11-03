@@ -23,11 +23,9 @@ use crate::sync::{Event, Locked, Semaphore};
 use crate::thread;
 use crate::time::{self, Timeout};
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-#[cfg(target_has_atomic = "ptr")]
-use core::sync::atomic::AtomicBool;
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicBool, Ordering};
 #[cfg(not(target_has_atomic = "ptr"))]
-use hermes_arch_api::atomic::AtomicBool;
+use hermes_arch_api::atomic::*;
 use hermes_drivers::ethernet::{self, Ethernet, EthernetError};
 use hermes_kcore::net::stack::{Buffers, Features, Link, LinkError, MAX_FRAME, Readiness, Stack};
 pub use hermes_kcore::net::stack::{Ipv4Config, SocketError, Stats};

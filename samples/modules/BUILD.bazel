@@ -1,4 +1,5 @@
-load("//build:defs.bzl", "hermes_image", "hermes_module")
+load("//build:defs.bzl", "hermes_module", "hermes_sample")
+load("//build:registry.bzl", "EVERY_BOARD_WITH_USER_MODE")
 
 # A service in user mode that keeps a log.
 hermes_module(
@@ -26,9 +27,11 @@ hermes_module(
 )
 
 # All of them are in the image, and start by themselves before main.
-hermes_image(
+hermes_sample(
     name = "modules",
     srcs = ["main.rs"],
+    boards = EVERY_BOARD_WITH_USER_MODE,
+    transcript = "transcript.txt",
     modules = [
         ":button",
         ":buggy",
