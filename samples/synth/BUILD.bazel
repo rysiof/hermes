@@ -1,0 +1,37 @@
+load("//build:defs.bzl", "hermes_sample")
+load("//build:registry.bzl", "EVERY_BOARD", "VIRTIO_MMIO_ARGS")
+
+# Virtio's sound device where QEMU has a transport for it: on the MMIO transport on these, and on q35's PCI,
+# at slot 6, whose INTA virtio_pci.overlay says comes in at the I/O APIC's pin 22. QEMU plays to nowhere,
+# with `-audiodev none`, which takes samples at the rate a real device would.
+_MMIO_BOARDS = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64"]
+_PCI_BOARDS = ["qemu_x86_64"]
+_NONE = ["-nic", "none", "-audiodev", "none,id=snd0,out.frequency=48000,out.channels=2,out.format=s16"]
+
+hermes_sample(
+    name = "synth_virtio_mmio",
+    srcs = ["main.rs"],
+    boards = _MMIO_BOARDS,
+    overlay = "virtio_mmio.overlay",
+    qemu_args = _NONE + VIRTIO_MMIO_ARGS + ["-device", "virtio-sound-device,audiodev=snd0"],
+    transcript = "transcript.txt",
+)
+
+hermes_sample(
+    name = "synth_virtio_pci",
+    srcs = ["main.rs"],
+    boards = _PCI_BOARDS,
+    overlay = "virtio_pci.overlay",
+    qemu_args = _NONE + ["-device", "virtio-sound-pci,audiodev=snd0,addr=0x6"],
+    transcript = "transcript.txt",
+)
+
+# Everywhere else, the emulated device, at 8 kHz in mono so that it fits beside the kernel in 16 KiB.
+hermes_sample(
+    name = "synth",
+    srcs = ["main.rs"],
+    boards = [b for b in EVERY_BOARD if b not in _MMIO_BOARDS + _PCI_BOARDS],
+    conf = "emul.conf",
+    overlay = "emul.overlay",
+    transcript = "transcript.txt",
+)

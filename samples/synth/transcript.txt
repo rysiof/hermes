@@ -1,0 +1,8 @@
+# The device and its format come first, and each note is named, heard and found by the FFT, in order.
+Hermes synth sample: (virtio-sound, by interrupt|the emulated device) at \d+ Hz, \d channels?, \d+ ms blocks
+note C5 at 523 Hz: Goertzel hears C5, the FFT.s peak is at \d+ Hz, within a bin
+note E5 at 659 Hz: Goertzel hears E5, the FFT.s peak is at \d+ Hz, within a bin
+note G5 at 783 Hz: Goertzel hears G5, the FFT.s peak is at \d+ Hz, within a bin
+note C6 at 1046 Hz: Goertzel hears C6, the FFT.s peak is at \d+ Hz, within a bin
+played \d+ blocks with 0 underruns, ending Ready: latency \d+ us mean, \d+ us at most
+done
