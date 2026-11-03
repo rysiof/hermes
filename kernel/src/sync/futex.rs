@@ -47,6 +47,8 @@ impl Futex {
 pub(crate) use threaded::thread_killed;
 #[cfg(CONFIG_USERSPACE)]
 pub(crate) use threaded::{wait_from_user, wake_from_user};
+#[cfg(all(CONFIG_MULTITHREADING, CONFIG_SPI_PL022_INTERRUPT))]
+pub(crate) use threaded::{wait_word, wake_word};
 
 #[cfg(CONFIG_MULTITHREADING)]
 mod threaded {
@@ -145,6 +147,18 @@ mod threaded {
         pub fn wake(&'static self, count: usize) -> usize {
             wake_at(&mut KernelGuard::lock(), self.address(), count)
         }
+    }
+
+    /// Blocks on a word that isn't a [`Futex`], for a driver below the kernel waiting on its interrupt.
+    /// The word is the driver's, in a static, so its address stays put.
+    #[cfg(CONFIG_SPI_PL022_INTERRUPT)]
+    pub(crate) fn wait_word(word: &AtomicU32, expected: u32, timeout: Timeout) -> Result<(), FutexError> {
+        wait_at(KernelGuard::lock(), word.as_ptr() as usize, expected, timeout, ())
+    }
+
+    #[cfg(CONFIG_SPI_PL022_INTERRUPT)]
+    pub(crate) fn wake_word(word: &AtomicU32) -> usize {
+        wake_at(&mut KernelGuard::lock(), word.as_ptr() as usize, WAKE_ALL)
     }
 
     #[cfg(CONFIG_USERSPACE)]

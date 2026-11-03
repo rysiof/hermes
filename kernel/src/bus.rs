@@ -17,6 +17,35 @@ fn hermes_bus_wait() -> bool {
     false
 }
 
+/// Whether the caller can sleep until an interrupt wakes it, which a handler can't, nor anything with
+/// no threads.
+#[cfg(CONFIG_SPI_PL022_INTERRUPT)]
+#[unsafe(no_mangle)]
+fn hermes_bus_can_block() -> bool {
+    cfg!(CONFIG_MULTITHREADING) && !crate::irq::in_isr()
+}
+
+/// Sleeps while `word` holds `value`, for up to `ms`, or until [`hermes_bus_wake`]. Only called where
+/// [`hermes_bus_can_block`] said so.
+#[cfg(CONFIG_SPI_PL022_INTERRUPT)]
+#[unsafe(no_mangle)]
+fn hermes_bus_block(word: &core::sync::atomic::AtomicU32, value: u32, ms: u32) {
+    #[cfg(CONFIG_MULTITHREADING)]
+    let _ = crate::sync::wait_word(word, value, crate::time::Timeout::from_millis(u64::from(ms)));
+    #[cfg(not(CONFIG_MULTITHREADING))]
+    let _ = (word, value, ms);
+}
+
+/// Wakes whoever's waiting on `word`, from the interrupt that's changed it.
+#[cfg(CONFIG_SPI_PL022_INTERRUPT)]
+#[unsafe(no_mangle)]
+fn hermes_bus_wake(word: &core::sync::atomic::AtomicU32) {
+    #[cfg(CONFIG_MULTITHREADING)]
+    crate::sync::wake_word(word);
+    #[cfg(not(CONFIG_MULTITHREADING))]
+    let _ = word;
+}
+
 #[unsafe(no_mangle)]
 fn hermes_device_at_path(path: &str) -> Option<&'static hermes_kcore::device::Device> {
     crate::device::get(path)

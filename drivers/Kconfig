@@ -768,4 +768,12 @@ config UART_ASYNC_API
 	  uart_rx_enable and the rest. The idle timeout is a kernel timer, so this
 	  needs threads.
 
+config SPI_PL022_INTERRUPT
+	bool "PL022 transactions moved by its interrupt"
+	depends on SPI_PL022
+	help
+	  A thread doing a transaction sleeps while the PL022's interrupt keeps
+	  its FIFOs moving, rather than polling them. A handler, or an image with
+	  no threads, still polls.
+
 endmenu
