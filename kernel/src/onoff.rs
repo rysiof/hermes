@@ -43,11 +43,13 @@ impl PartialEq for ClientRef {
 /// How many functions can be watching a service.
 const MONITORS: usize = 2;
 
+type Monitor = fn(State, i32);
+
 struct Inner<const Q: usize> {
     manager: Manager<ClientRef, Q>,
     /// A loop is going, which will see to whatever this one has just done.
     busy: bool,
-    monitors: [Option<fn(State, i32)>; MONITORS],
+    monitors: [Option<Monitor>; MONITORS],
 }
 
 /// A service with room for `Q` clients to be waiting at once.
@@ -161,7 +163,11 @@ impl<const Q: usize> OnOff<Q> {
     pub fn add_monitor(&'static self, monitor: fn(State, i32)) -> Result<(), OnOffError> {
         let mut guard = KernelGuard::lock();
         let inner = self.inner.get(&mut guard.token);
-        let slot = inner.monitors.iter_mut().find(|m| m.is_none()).ok_or(OnOffError::TooMany)?;
+        let slot = inner
+            .monitors
+            .iter_mut()
+            .find(|m| m.is_none())
+            .ok_or(OnOffError::TooMany)?;
         *slot = Some(monitor);
         Ok(())
     }

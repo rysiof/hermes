@@ -49,7 +49,11 @@ impl<T: Send + 'static> ThreadLocal<T> {
             let k = kernel(&mut guard);
             let index = k.current().index();
             let generation = k.slots[index].generation;
-            (index, generation, core::mem::replace(&mut self.present.get(&mut guard.token)[index], true))
+            (
+                index,
+                generation,
+                core::mem::replace(&mut self.present.get(&mut guard.token)[index], true),
+            )
         };
         // SAFETY: in bounds, and this thread is the only one using this slot.
         let entry = unsafe { self.values.get().cast::<MaybeUninit<Entry<T>>>().add(index) };

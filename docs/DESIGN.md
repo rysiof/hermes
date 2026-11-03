@@ -2943,7 +2943,7 @@ contract early, and x86_64 has the most complicated boot.
 
 ## 16. Implementation status
 
-The test suite is 2,135 targets, and passes from a clean clone in the `ci/Containerfile`
+The test suite is 2,617 targets, and passes from a clean clone in the `ci/Containerfile`
 image. The GitHub Actions workflow itself has not yet run on GitHub, since the repository
 has no remote. Nothing has run on physical hardware.
 

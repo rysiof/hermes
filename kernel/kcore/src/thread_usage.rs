@@ -92,7 +92,10 @@ mod tests {
         let mut usage = Usage::new();
         usage.start(100);
         let now = usage.report(130, ALL);
-        assert_eq!((now.total, now.current, now.longest, now.average, now.stints), (30, 30, 30, 30, 1));
+        assert_eq!(
+            (now.total, now.current, now.longest, now.average, now.stints),
+            (30, 30, 30, 30, 1)
+        );
         usage.stop(150, ALL);
         let now = usage.report(1000, ALL);
         assert_eq!((now.total, now.current, now.longest, now.stints), (50, 0, 50, 1));
@@ -106,7 +109,10 @@ mod tests {
             usage.stop(off, ALL);
         }
         let report = usage.report(500, ALL);
-        assert_eq!((report.total, report.longest, report.average, report.stints), (60, 30, 20, 3));
+        assert_eq!(
+            (report.total, report.longest, report.average, report.stints),
+            (60, 30, 20, 3)
+        );
     }
 
     #[test]
@@ -140,6 +146,9 @@ mod tests {
             longest = longest.max(stint);
         }
         let report = usage.report(now, ALL);
-        assert_eq!((report.total, report.longest, report.stints), (expected, longest, 10_000));
+        assert_eq!(
+            (report.total, report.longest, report.stints),
+            (expected, longest, 10_000)
+        );
     }
 }

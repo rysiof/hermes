@@ -286,9 +286,8 @@ mod tests {
             find_address(&message, 7, "host.test", TYPE_A),
             Ok(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)))
         );
-        assert_eq!(
+        assert!(
             find_address(&message, 7, "HOST.Test", TYPE_A).is_ok(),
-            true,
             "names have no case"
         );
     }
@@ -346,7 +345,7 @@ mod tests {
     fn answers_to_something_else_are_refused() {
         let question = query("host.test", TYPE_A);
         let answer = record(&POINTER_TO_QUESTION, TYPE_A, &[192, 0, 2, 1]);
-        let message = response(&question, 0x8180, &[answer.clone()]);
+        let message = response(&question, 0x8180, core::slice::from_ref(&answer));
         assert_eq!(
             find_address(&message, 8, "host.test", TYPE_A),
             Err(DnsError::Malformed),

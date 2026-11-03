@@ -518,7 +518,8 @@ fn round_trips_set_the_timeout() {
     assert_eq!(t.on_segment(&seg(5001, sent.seq + 10, TCP_ACK, 4096, &[]), 2000), None);
     // RFC 6298, in integers.
     assert_eq!(t.rttvar, 999 / 4);
-    assert_eq!(t.srtt, Some((7 + 1000) / 8));
+    // Rounded up, by what's added to the 7 of the seven-eighths kept.
+    assert_eq!(t.srtt, Some(1000_u64.div_ceil(8)));
     assert_eq!(t.rto, 125 + 4 * 249);
 }
 

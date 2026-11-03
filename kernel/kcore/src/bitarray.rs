@@ -28,8 +28,12 @@ const WORD_BITS: usize = 32;
 /// The bits of one word that a region covers.
 const fn word_mask(start: usize, end: usize, word: usize) -> u32 {
     let first = word * WORD_BITS;
-    let low = if start > first { start - first } else { 0 };
-    let high = if end < first + WORD_BITS { end - first } else { WORD_BITS };
+    let low = start.saturating_sub(first);
+    let high = if end < first + WORD_BITS {
+        end - first
+    } else {
+        WORD_BITS
+    };
     if low >= high {
         return 0;
     }
@@ -157,7 +161,11 @@ impl<const W: usize> BitArray<W> {
     /// Finds the first clear run of `count` bits, lowest first, and sets it. Says where it is.
     pub fn alloc(&mut self, count: usize) -> Result<usize, BitArrayError> {
         if count == 0 || count > self.bits {
-            return Err(if count == 0 { BitArrayError::OutOfRange } else { BitArrayError::NoSpace });
+            return Err(if count == 0 {
+                BitArrayError::OutOfRange
+            } else {
+                BitArrayError::NoSpace
+            });
         }
         let mut start = 0;
         while let Some(found) = self.next_clear(start) {
@@ -311,7 +319,7 @@ mod tests {
         const BITS: usize = 150;
         let mut rng = Rng::new(0xb17a);
         let mut a = BitArray::<5>::new(BITS);
-        let mut model = vec![false; BITS];
+        let mut model = [false; BITS];
         let mut live: Vec<(usize, usize)> = Vec::new();
         for _ in 0..100_000 {
             match rng.pick(6) {

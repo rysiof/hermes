@@ -326,7 +326,10 @@ mod tests {
         world.take(2, 2);
         world.block(0, 1);
         world.block(1, 2);
-        assert!(would_deadlock(&mut world, ThreadId(2), 0, 3), "2 wanting 0 closes the loop");
+        assert!(
+            would_deadlock(&mut world, ThreadId(2), 0, 3),
+            "2 wanting 0 closes the loop"
+        );
         assert!(would_deadlock(&mut world, ThreadId(2), 1, 3));
     }
 
@@ -336,7 +339,10 @@ mod tests {
         world.take(1, 1);
         world.take(2, 2);
         world.block(1, 2);
-        assert!(!would_deadlock(&mut world, ThreadId(0), 1, 3), "0 only waits behind them");
+        assert!(
+            !would_deadlock(&mut world, ThreadId(0), 1, 3),
+            "0 only waits behind them"
+        );
         assert!(!would_deadlock(&mut world, ThreadId(0), 0, 3), "nobody has lock 0");
     }
 }

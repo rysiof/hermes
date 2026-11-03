@@ -68,13 +68,8 @@ struct SendWait {
 /// Where the data of a message being taken is, and who has to be told when it's done.
 #[derive(Clone, Copy)]
 enum Origin {
-    Blocked {
-        thread: ThreadId,
-        wait: *mut SendWait,
-    },
-    Async {
-        done: Option<&'static Semaphore>,
-    },
+    Blocked { thread: ThreadId, wait: *mut SendWait },
+    Async { done: Option<&'static Semaphore> },
 }
 
 #[derive(Clone, Copy)]
@@ -508,7 +503,14 @@ impl Pending {
     /// Reads what fits into `buffer`, which ends the exchange, and says how much that was.
     pub fn read(self, buffer: &mut [u8]) -> usize {
         // SAFETY: the data's the sender's, and it's held, or it's static. The buffer's this caller's.
-        let copied = unsafe { copy(self.taken.data, self.taken.envelope.size, buffer.as_mut_ptr(), buffer.len()) };
+        let copied = unsafe {
+            copy(
+                self.taken.data,
+                self.taken.envelope.size,
+                buffer.as_mut_ptr(),
+                buffer.len(),
+            )
+        };
         let this = core::mem::ManuallyDrop::new(self);
         Mailbox::<0>::finish(this.taken.origin, copied, this.reply, this.receiver);
         copied

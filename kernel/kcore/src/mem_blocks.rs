@@ -184,7 +184,7 @@ mod tests {
         const COUNT: usize = 70;
         let mut rng = Rng::new(0xb10c);
         let mut pool = Blocks::<3>::new(COUNT);
-        let mut model = vec![false; COUNT];
+        let mut model = [false; COUNT];
         let mut held: Vec<Vec<usize>> = Vec::new();
         let mut peak = 0;
         for _ in 0..50_000 {

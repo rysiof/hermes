@@ -50,6 +50,8 @@ impl<T: 'static> ItemCell<T> {
     }
 
     /// The item, the first time this is called.
+    // The kernel's own flag is what makes it the only reference there'll be.
+    #[allow(clippy::mut_from_ref)]
     pub fn take(&'static self) -> Option<&'static mut Item<T>> {
         let mut guard = KernelGuard::lock();
         let taken = self.taken.get(&mut guard.token);
@@ -149,6 +151,8 @@ impl<T: Send + 'static, const LIFO: bool> List<T, LIFO> {
         self.link(&mut guard, item);
     }
 
+    // An item on the list belongs to the list, and taking it off gives it to whoever did.
+    #[allow(clippy::mut_from_ref)]
     #[cfg(CONFIG_MULTITHREADING)]
     fn get(&'static self, timeout: Timeout) -> Result<&'static mut Item<T>, WaitError> {
         use crate::thread::{self, WaitData};
@@ -185,13 +189,7 @@ impl<T: Send + 'static, const LIFO: bool> List<T, LIFO> {
         // SAFETY: from a live KCell, with the lock held.
         if let Some(reader) = k.first_waiter(unsafe { &*readers }) {
             let data = k.wait_data(reader);
-            k.set_wait_data(
-                reader,
-                WaitData {
-                    a: CANCELLED,
-                    ..data
-                },
-            );
+            k.set_wait_data(reader, WaitData { a: CANCELLED, ..data });
             // SAFETY: as above.
             k.wake_waiter(unsafe { &mut *readers }, reader);
             thread::reschedule_unless_isr();
@@ -218,7 +216,11 @@ impl<T: Send + 'static, const LIFO: bool> List<T, LIFO> {
     /// Looks at what's next, with interrupts masked for as long as `f` takes.
     fn peek<R>(&'static self, f: impl FnOnce(&T) -> R) -> Option<R> {
         let mut guard = KernelGuard::lock();
-        self.items.get(&mut guard.token).head.as_deref().map(|item| f(&item.value))
+        self.items
+            .get(&mut guard.token)
+            .head
+            .as_deref()
+            .map(|item| f(&item.value))
     }
 }
 

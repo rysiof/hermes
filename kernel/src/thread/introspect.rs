@@ -93,7 +93,11 @@ pub(super) fn paint_stack(stack: *mut u8, size: usize) {
 #[cfg(CONFIG_INIT_STACKS)]
 pub fn stack_unused(id: ThreadId) -> Option<usize> {
     let info = stack_info(id)?;
-    let reserved = if cfg!(CONFIG_STACK_SENTINEL) { size_of::<usize>() } else { 0 };
+    let reserved = if cfg!(CONFIG_STACK_SENTINEL) {
+        size_of::<usize>()
+    } else {
+        0
+    };
     let mut unused = 0;
     // Only ever reads downward from the top of what's unused, and the thread only ever goes on to write
     // more of it, so a stale answer is no worse than asking a moment ago. Interrupts stay enabled.
@@ -150,6 +154,10 @@ pub fn runtime_stats_all() -> UsageReport {
         all.longest = all.longest.max(report.longest);
         all.stints = all.stints.saturating_add(report.stints);
     }
-    all.average = if all.stints == 0 { 0 } else { all.total / u64::from(all.stints) };
+    all.average = if all.stints == 0 {
+        0
+    } else {
+        all.total / u64::from(all.stints)
+    };
     all
 }

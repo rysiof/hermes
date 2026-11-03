@@ -1963,12 +1963,10 @@ fn mutate(frame: &mut Vec<u8>, rng: &mut Rng) {
         }
         1 => frame.truncate(rng.below(frame.len() as u64 + 1) as usize),
         2 => frame.extend((0..rng.below(100)).map(|_| rng.next() as u8)),
-        3 => {
-            // Past the Ethernet header, so that it gets as far as the protocol's own checks.
-            if frame.len() > ETHERNET_HEADER {
-                let at = ETHERNET_HEADER + rng.below((frame.len() - ETHERNET_HEADER) as u64) as usize;
-                frame[at] ^= 1 << rng.below(8);
-            }
+        // Past the Ethernet header, so that it gets as far as the protocol's own checks.
+        3 if frame.len() > ETHERNET_HEADER => {
+            let at = ETHERNET_HEADER + rng.below((frame.len() - ETHERNET_HEADER) as u64) as usize;
+            frame[at] ^= 1 << rng.below(8);
         }
         _ => {}
     }

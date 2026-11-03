@@ -37,7 +37,10 @@ pub struct BlockRun<const SIZE: usize, const BYTES: usize, const W: usize> {
 
 impl<const SIZE: usize, const BYTES: usize, const W: usize> MemBlocks<SIZE, BYTES, W> {
     pub const fn new() -> Self {
-        assert!(SIZE > 0 && BYTES.is_multiple_of(SIZE), "a pool holds a whole number of blocks");
+        assert!(
+            SIZE > 0 && BYTES.is_multiple_of(SIZE),
+            "a pool holds a whole number of blocks"
+        );
         Self {
             memory: Aligned(UnsafeCell::new(MaybeUninit::uninit())),
             state: KCell::new(Blocks::new(BYTES / SIZE)),
@@ -78,10 +81,7 @@ impl<const SIZE: usize, const BYTES: usize, const W: usize> MemBlocks<SIZE, BYTE
 
     /// One block for each place in `out`, wherever they are, all or none, in order of address. It's for what
     /// doesn't need them to be together: each is one run.
-    pub fn alloc_scattered(
-        &'static self,
-        out: &mut [Option<BlockRun<SIZE, BYTES, W>>],
-    ) -> Result<(), BlocksError> {
+    pub fn alloc_scattered(&'static self, out: &mut [Option<BlockRun<SIZE, BYTES, W>>]) -> Result<(), BlocksError> {
         const MOST: usize = 32;
         if out.len() > MOST {
             return Err(BlocksError::Invalid);
@@ -146,7 +146,11 @@ impl<const SIZE: usize, const BYTES: usize, const W: usize> BlockRun<SIZE, BYTES
 impl<const SIZE: usize, const BYTES: usize, const W: usize> Drop for BlockRun<SIZE, BYTES, W> {
     fn drop(&mut self) {
         let mut guard = KernelGuard::lock();
-        let freed = self.pool.state.get(&mut guard.token).free_contiguous(self.start, self.count);
+        let freed = self
+            .pool
+            .state
+            .get(&mut guard.token)
+            .free_contiguous(self.start, self.count);
         debug_assert!(freed.is_ok());
     }
 }

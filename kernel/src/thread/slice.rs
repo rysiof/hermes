@@ -20,7 +20,10 @@ pub(super) struct Slices {
 impl Slices {
     pub(super) const fn new() -> Self {
         Self {
-            policy: SlicePolicy::new(hermes_config::TIMESLICE_TICKS, hermes_config::TIMESLICE_PRIORITY as Priority),
+            policy: SlicePolicy::new(
+                hermes_config::TIMESLICE_TICKS,
+                hermes_config::TIMESLICE_PRIORITY as Priority,
+            ),
             #[cfg(CONFIG_TIMESLICE_PER_THREAD)]
             callbacks: [None; THREADS],
             #[cfg(CONFIG_TIMESLICE_PER_THREAD)]

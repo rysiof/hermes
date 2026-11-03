@@ -49,10 +49,17 @@ pub enum Transition {
 pub enum Work<C> {
     /// Tell whoever's watching that the state's changed. `result` is what the transition returned, if
     /// one has just ended.
-    Monitors { state: State, result: i32 },
+    Monitors {
+        state: State,
+        result: i32,
+    },
     /// Tell one client how its request went. Negative `result`s mean the request failed, and the client
     /// doesn't have a hold.
-    Notify { client: C, state: State, result: i32 },
+    Notify {
+        client: C,
+        state: State,
+        result: i32,
+    },
     Transition(Transition),
 }
 
@@ -93,7 +100,11 @@ impl<C: Copy + PartialEq, const Q: usize> Manager<C, Q> {
     }
 
     fn enqueue(&mut self, client: C) -> Result<(), OnOffError> {
-        let slot = self.waiting.iter_mut().find(|s| s.is_none()).ok_or(OnOffError::TooMany)?;
+        let slot = self
+            .waiting
+            .iter_mut()
+            .find(|s| s.is_none())
+            .ok_or(OnOffError::TooMany)?;
         *slot = Some(client);
         Ok(())
     }
@@ -140,7 +151,11 @@ impl<C: Copy + PartialEq, const Q: usize> Manager<C, Q> {
     /// Takes a client off the waiting list, so that it won't be told anything. If it's on its way to being
     /// told, it's too late. Starting isn't stopped: if nobody's left when that's over, it stops again.
     pub fn cancel(&mut self, client: C) -> Result<State, OnOffError> {
-        let slot = self.waiting.iter_mut().find(|s| **s == Some(client)).ok_or(OnOffError::Already)?;
+        let slot = self
+            .waiting
+            .iter_mut()
+            .find(|s| **s == Some(client))
+            .ok_or(OnOffError::Already)?;
         *slot = None;
         Ok(self.state)
     }

@@ -180,7 +180,11 @@ impl<const SLOTS: usize, const SIZE: usize> Reassembler<SLOTS, SIZE> {
         let end = fragment.offset + length;
         // Every fragment but the last has to be a whole number of 8-byte units, and none can be empty
         // or past what this can hold.
-        if length == 0 || end > SIZE || (fragment.more && !length.is_multiple_of(8)) || !fragment.offset.is_multiple_of(8) {
+        if length == 0
+            || end > SIZE
+            || (fragment.more && !length.is_multiple_of(8))
+            || !fragment.offset.is_multiple_of(8)
+        {
             slot.used = false;
             return Outcome::Dropped;
         }

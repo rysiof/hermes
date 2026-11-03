@@ -92,7 +92,11 @@ fn release(id: ThreadId) {
 }
 
 /// Starts `job` on a new thread. It's run right away if it's more urgent than the caller.
-pub fn spawn(stack_size: usize, priority: Priority, job: impl FnOnce() + Send + 'static) -> Result<DynThread, SpawnError> {
+pub fn spawn(
+    stack_size: usize,
+    priority: Priority,
+    job: impl FnOnce() + Send + 'static,
+) -> Result<DynThread, SpawnError> {
     assert!(!crate::irq::in_isr(), "starting a thread in an interrupt handler");
     if stack_size < MIN_STACK || priority >= IDLE_PRIORITY {
         return Err(SpawnError::Invalid);
