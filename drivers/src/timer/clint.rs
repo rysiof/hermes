@@ -1,12 +1,12 @@
 //! RISC-V CLINT `mtime` and `mtimecmp`, as a one-shot alarm.
 
-use super::{TICK_HZ, Timer};
+use super::{Timer, cycles_to_ticks, ticks_to_cycles};
 use hermes_dt::labels::clint as node;
 
 #[cfg(not(CONFIG_RISCV_S_MODE))]
 const MTIMECMP: usize = node::REG_ADDR + 0x4000 + node::HART as usize * 8;
 const MTIME: usize = node::REG_ADDR + 0xbff8;
-const CYCLES_PER_TICK: u64 = node::CLOCK_FREQUENCY as u64 / TICK_HZ;
+const FREQUENCY: u64 = node::CLOCK_FREQUENCY as u64;
 
 #[cfg(target_pointer_width = "64")]
 fn mtime() -> u64 {
@@ -64,16 +64,24 @@ impl Timer for Clint {
     }
 
     fn now() -> u64 {
-        mtime() / CYCLES_PER_TICK
+        cycles_to_ticks(mtime(), FREQUENCY)
     }
 
     fn set_alarm(tick: u64) {
-        set_mtimecmp(tick.saturating_mul(CYCLES_PER_TICK));
+        set_mtimecmp(ticks_to_cycles(tick, FREQUENCY));
     }
 
     fn on_interrupt() {
         // Writing mtimecmp is what clears the interrupt, and the kernel always
         // programs the next alarm, but it mustn't re-fire if that comes later.
         set_mtimecmp(u64::MAX);
+    }
+
+    fn cycles() -> u64 {
+        mtime()
+    }
+
+    fn frequency() -> u64 {
+        FREQUENCY
     }
 }

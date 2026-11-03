@@ -1,6 +1,6 @@
 //! The simulator's virtual-time timer.
 
-use super::Timer;
+use super::{TICK_HZ, Timer};
 
 pub struct SimTimer;
 
@@ -18,4 +18,13 @@ impl Timer for SimTimer {
     }
 
     fn on_interrupt() {}
+
+    /// The simulator's time is in ticks, and nothing finer.
+    fn cycles() -> u64 {
+        hermes_arch::ticks()
+    }
+
+    fn frequency() -> u64 {
+        TICK_HZ
+    }
 }

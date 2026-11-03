@@ -1,7 +1,7 @@
 //! ARM generic timer, EL1 physical, as a one-shot alarm. Its registers are the same on 32-bit
 //! Arm, by other names.
 
-use super::{TICK_HZ, Timer};
+use super::{Timer, cycles_to_ticks, ticks_to_cycles};
 
 const CTL_ENABLE: u32 = 1;
 
@@ -78,15 +78,23 @@ impl Timer for ArmGeneric {
     }
 
     fn now() -> u64 {
-        counter() / (frequency() / TICK_HZ)
+        cycles_to_ticks(counter(), frequency())
     }
 
     fn set_alarm(tick: u64) {
-        set_compare(tick.saturating_mul(frequency() / TICK_HZ));
+        set_compare(ticks_to_cycles(tick, frequency()));
     }
 
     fn on_interrupt() {
         // The line stays asserted until the compare value moves.
-        Self::set_alarm(u64::MAX);
+        set_compare(u64::MAX);
+    }
+
+    fn cycles() -> u64 {
+        counter()
+    }
+
+    fn frequency() -> u64 {
+        frequency()
     }
 }
