@@ -35,6 +35,10 @@ pub mod dma;
 pub mod domain;
 #[cfg(CONFIG_EEPROM)]
 pub mod eeprom;
+#[cfg(CONFIG_PWM)]
+pub mod esc;
+#[cfg(CONFIG_FAILSAFE)]
+pub mod failsafe;
 #[cfg(CONFIG_FLASH_MAP)]
 pub mod flash_map;
 #[cfg(CONFIG_FILE_SYSTEM)]
@@ -89,7 +93,11 @@ pub mod pm;
 pub mod poll;
 #[cfg(CONFIG_PWM)]
 pub mod pwm;
+#[cfg(CONFIG_QDEC)]
+pub mod qdec;
 pub mod random;
+#[cfg(CONFIG_RC_INPUT)]
+pub mod rc;
 #[cfg(CONFIG_REGULATOR)]
 pub mod regulator;
 #[cfg(CONFIG_RESET)]

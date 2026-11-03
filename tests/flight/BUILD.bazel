@@ -19,3 +19,53 @@ hermes_test(
     feed = [":all-bytes.bin"],
     timeout_secs = 60,
 )
+
+# PWM capture, PPM from it, and the quadrature decoder, on emulated controllers.
+hermes_test(
+    name = "capture",
+    srcs = ["capture.rs"],
+    boards = EVERY_BOARD,
+    conf = "capture.conf",
+    overlay = "emul.overlay",
+    deps = ["//drivers"],
+)
+
+# SBUS and CRSF, from the host, down the console's serial line.
+hermes_test(
+    name = "rc",
+    srcs = ["rc.rs"],
+    boards = INPUT_BOARDS,
+    conf = "rc.conf",
+    feed = [
+        ":sbus.bin",
+        ":crsf.bin",
+    ],
+    timeout_secs = 90,
+)
+
+# The failsafe supervisor, with the task watchdog behind it, on the kernel's clock.
+hermes_test(
+    name = "failsafe",
+    srcs = ["failsafe.rs"],
+    boards = EVERY_BOARD,
+    conf = "failsafe.conf",
+    timeout_secs = 90,
+)
+
+# OneShot125 on the emulated PWM, and DShot's frames and buffers worked out on each CPU.
+hermes_test(
+    name = "esc",
+    srcs = ["esc.rs"],
+    boards = EVERY_BOARD,
+    overlay = "emul.overlay",
+    deps = ["//drivers"],
+)
+
+# OneShot125 on QEMU's SiFive PWM, by its registers.
+hermes_test(
+    name = "esc_sifive",
+    srcs = ["esc_sifive.rs"],
+    boards = ["qemu_sifive_u"],
+    overlay = "sifive.overlay",
+    deps = ["//drivers"],
+)

@@ -811,4 +811,21 @@ config DYNAMIC_THREAD
 	help
 	  hermes::thread::dynamic.
 
+# Flight: what a flight controller needs of the kernel.
+
+config RC_INPUT
+	bool "An RC receiver's frames, SBUS or CRSF, from a serial line"
+	help
+	  hermes::rc, over hermes_kcore::rc's parsers. With CONSOLE_INPUT it
+	  reads them from the console's input, as there's no other serial input
+	  yet. PPM, from a PWM capture, is only the parser in kcore.
+
+config FAILSAFE
+	bool "Stopping the motors when the RC link, GNSS or the control loop fails"
+	depends on TASK_WDT
+	help
+	  hermes::failsafe: hermes_kcore::failsafe's stages, on the kernel's
+	  clock, with a task watchdog channel for the control loop. Takes one of
+	  TASK_WDT_CHANNELS.
+
 endmenu

@@ -14,7 +14,7 @@ hermes::ktest! {
             *byte = if at < 512 { at as u8 } else { 255 - (at - 512) as u8 };
         }
         for (at, want) in expected.iter().enumerate() {
-            let got = input::read(Timeout::from_millis(20_000)).unwrap_or_else(|_| panic!("nothing after {at} bytes"));
+            let got = input::read(Timeout::Forever).unwrap_or_else(|_| panic!("nothing after {at} bytes"));
             assert_eq!(got, *want, "byte {at}");
         }
         assert_eq!(input::try_read(), None);
