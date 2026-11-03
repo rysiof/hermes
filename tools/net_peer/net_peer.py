@@ -373,6 +373,8 @@ class Peer:
         self.sntp = Udp(self, self.handle_sntp)
         self.coap = Udp(self, self.handle_coap)
         self.tftp = Udp(self, self.handle_tftp)
+        self.mavlink = MavlinkGcs(self)
+        self.mavlink_udp = Udp(self, self.mavlink.handle)
         self.http = ThreadedHttp((BIND_V4, 0), HttpHandler)
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
         self.http_port = self.http.server_address[1]
@@ -433,6 +435,7 @@ class Peer:
                     ("http", self.http_port),
                     ("mqtt", self.mqtt.port),
                     ("ws", self.websocket.port),
+                    ("mavlink", self.mavlink_udp.port),
                     ("v6", int(self.has_v6)),
                 )
             )
@@ -459,6 +462,8 @@ class Peer:
         if name == "tftp-written":
             data = self.written.get(words[1])
             return "none" if data is None else f"{len(data)} crc={zlib.crc32(data):08x}"
+        if name == "mavlink-verdict":
+            return self.mavlink.verdict()
         if name == "mqtt-publish":
             return self.mqtt_publish_to_clients(words[1], words[2])
         return f"unknown {name}"
@@ -758,6 +763,195 @@ class Peer:
                     self.problem(f"websocket pong said {data!r}")
                 continue
             ws_write_frame(connection, opcode, data)
+
+
+# MAVLink 2, by hand from mavlink.io's description of the frame, for a ground station to the image's vehicle.
+# Each message is its ID, CRC_EXTRA and struct layout in wire order: largest fields first, extensions last.
+MAV_MESSAGES = {
+    "HEARTBEAT": (0, 50, "<IBBBBB"),
+    "SYS_STATUS": (1, 124, "<IIIHHhHHHHHHbIII"),
+    "PARAM_REQUEST_READ": (20, 214, "<hBB16s"),
+    "PARAM_REQUEST_LIST": (21, 159, "<BB"),
+    "PARAM_VALUE": (22, 220, "<fHH16sB"),
+    "PARAM_SET": (23, 168, "<fBB16sB"),
+    "ATTITUDE": (30, 39, "<Iffffff"),
+    "GLOBAL_POSITION_INT": (33, 104, "<IiiiihhhH"),
+    "COMMAND_LONG": (76, 152, "<fffffffHBBB"),
+    "COMMAND_ACK": (77, 143, "<HBBiBB"),
+}
+MAV_BY_ID = {mid: (name, extra, layout) for name, (mid, extra, layout) in MAV_MESSAGES.items()}
+# Both ends sign with this, which the image's test has too.
+MAV_KEY = hashlib.sha256(b"hermes mavlink test key").digest()
+MAV_CMD_REQUEST_MESSAGE = 512
+MAV_RESULT_ACCEPTED = 0
+
+
+def mav_crc(data, crc=0xFFFF):
+    """CRC-16/MCRF4XX, which MAVLink calls X.25's."""
+    for byte in data:
+        tmp = byte ^ (crc & 0xFF)
+        tmp = (tmp ^ (tmp << 4)) & 0xFF
+        crc = ((crc >> 8) ^ (tmp << 8) ^ (tmp << 3) ^ (tmp >> 4)) & 0xFFFF
+    return crc
+
+
+def mav_pack(name, values, seq, system, component, key=None, link_id=0, timestamp=0):
+    """A frame of a message, its trailing zeros left off but for the first byte, signed if there's a key."""
+    mid, extra, layout = MAV_MESSAGES[name]
+    payload = struct.pack(layout, *values).rstrip(b"\0") or b"\0"
+    header = struct.pack("<BBBBBBBBBB", 0xFD, len(payload), 1 if key else 0, 0, seq & 0xFF, system, component,
+                         mid & 0xFF, (mid >> 8) & 0xFF, mid >> 16)
+    crc = mav_crc(bytes([extra]), mav_crc(header[1:] + payload))
+    frame = header + payload + struct.pack("<H", crc)
+    if key:
+        frame += bytes([link_id]) + timestamp.to_bytes(6, "little")
+        frame += hashlib.sha256(key + frame).digest()[:6]
+    return frame
+
+
+def mav_unpack(data, key=None):
+    """The frames in a datagram, each a dict, or raises ValueError at the first thing wrong with one."""
+    frames = []
+    while data:
+        if data[0] != 0xFD or len(data) < 12:
+            raise ValueError(f"not a MAVLink 2 frame: {data[:12].hex()}")
+        length, flags, _compat, seq, system, component = data[1:7]
+        mid = data[7] | data[8] << 8 | data[9] << 16
+        end = 10 + length + 2 + (13 if flags & 1 else 0)
+        if len(data) < end or mid not in MAV_BY_ID:
+            raise ValueError(f"message {mid} of {length} bytes in {len(data)}")
+        name, extra, layout = MAV_BY_ID[mid]
+        payload = data[10:10 + length]
+        (crc,) = struct.unpack_from("<H", data, 10 + length)
+        if crc != mav_crc(bytes([extra]), mav_crc(data[1:10 + length])):
+            raise ValueError(f"{name}: bad CRC")
+        frame = {"name": name, "seq": seq, "system": system, "component": component, "signed": bool(flags & 1)}
+        if flags & 1:
+            signature = data[12 + length:end]
+            frame["link_id"] = signature[0]
+            frame["timestamp"] = int.from_bytes(signature[1:7], "little")
+            if key is not None and hashlib.sha256(key + data[:end - 6]).digest()[:6] != signature[7:]:
+                raise ValueError(f"{name}: bad signature")
+        size = struct.calcsize(layout)
+        frame["fields"] = struct.unpack(layout, payload[:size].ljust(size, b"\0"))
+        frames.append(frame)
+        data = data[end:]
+    return frames
+
+
+class MavlinkGcs:
+    """A ground station, for one vehicle: the image. It answers the vehicle's first heartbeat with its own,
+    asks for GLOBAL_POSITION_INT by COMMAND_LONG and for every parameter, then sets one. In between, it sends a
+    heartbeat with a wrong signature and one it's sent before, which the vehicle has to refuse. Everything it
+    gets has to be signed, rightly, numbered in turn, and say what the test's vehicle says."""
+
+    SYSTEM, COMPONENT, LINK_ID = 255, 190, 2
+    # What the image's vehicle has, as its test does.
+    PARAMS = {b"RATE_RLL_P": 0.15, b"RATE_PIT_P": 0.15, b"THR_HOVER": 0.4}
+
+    def __init__(self, peer):
+        self.peer = peer
+        self.lock = threading.Lock()
+        self.done = threading.Event()
+        self.problems = []
+        self.vehicle = None
+        self.seq = 0
+        self.timestamp = 1000
+        self.first_heartbeat = None
+        self.last_seq = None
+        self.last_timestamp = 0
+        self.seen = {}
+        self.ack = None
+        self.position = None
+        self.params = {}
+        self.set_sent = False
+
+    def problem(self, text):
+        self.problems.append(text)
+        self.peer.problem(f"mavlink: {text}")
+
+    def send(self, bound, name, values, key=MAV_KEY):
+        self.timestamp += 1
+        frame = mav_pack(name, values, self.seq, self.SYSTEM, self.COMPONENT, key, self.LINK_ID, self.timestamp)
+        self.seq += 1
+        bound.sendto(frame, self.vehicle)
+        return frame
+
+    def handle(self, bound, data, source):
+        with self.lock:
+            try:
+                frames = mav_unpack(data, MAV_KEY)
+            except ValueError as error:
+                self.problem(str(error))
+                return
+            for frame in frames:
+                self.take(bound, frame, source)
+
+    def take(self, bound, frame, source):
+        name, fields = frame["name"], frame["fields"]
+        if not frame["signed"]:
+            self.problem(f"{name} wasn't signed")
+        elif frame["timestamp"] <= self.last_timestamp:
+            self.problem(f"{name}'s timestamp {frame['timestamp']} isn't after {self.last_timestamp}")
+        else:
+            self.last_timestamp = frame["timestamp"]
+        if self.last_seq is not None and frame["seq"] != (self.last_seq + 1) & 0xFF:
+            self.problem(f"{name} has sequence {frame['seq']} after {self.last_seq}")
+        self.last_seq = frame["seq"]
+        if (frame["system"], frame["component"]) != (1, 1):
+            self.problem(f"{name} from {frame['system']}/{frame['component']}")
+        self.seen[name] = self.seen.get(name, 0) + 1
+        if name == "HEARTBEAT" and self.vehicle is None:
+            if fields != (0, 2, 3, 0x81, 4, 3):
+                self.problem(f"the vehicle's heartbeat says {fields}")
+            self.vehicle = source
+            self.first_heartbeat = self.send(bound, "HEARTBEAT", (0, 6, 8, 0, 4, 3))
+            self.send(bound, "HEARTBEAT", (0, 6, 8, 0, 4, 3), key=bytes(32))
+            self.send(bound, "COMMAND_LONG", (33.0, 0, 0, 0, 0, 0, 0, MAV_CMD_REQUEST_MESSAGE, 1, 1, 0))
+            bound.sendto(self.first_heartbeat, self.vehicle)
+            self.send(bound, "PARAM_REQUEST_LIST", (1, 1))
+        elif name == "COMMAND_ACK":
+            self.ack = fields
+            if fields[:2] != (MAV_CMD_REQUEST_MESSAGE, MAV_RESULT_ACCEPTED) or fields[4:] != (self.SYSTEM, self.COMPONENT):
+                self.problem(f"COMMAND_ACK says {fields}")
+        elif name == "GLOBAL_POSITION_INT":
+            self.position = fields
+            if fields[1:] != (473977420, 85455940, 488000, 10000, -12, 34, -5, 27000):
+                self.problem(f"GLOBAL_POSITION_INT says {fields}")
+        elif name == "ATTITUDE":
+            if fields[1:4] != (0.5, -0.25, 3.0):
+                self.problem(f"ATTITUDE says {fields}")
+        elif name == "PARAM_VALUE":
+            value, count, index, param_id, kind = fields
+            param_id = param_id.rstrip(b"\0")
+            if count != len(self.PARAMS) or kind != 9 or param_id not in self.PARAMS:
+                self.problem(f"PARAM_VALUE says {fields}")
+                return
+            if self.set_sent and param_id == b"RATE_RLL_P":
+                if abs(value - 0.2) > 1e-6:
+                    self.problem(f"RATE_RLL_P was set to 0.2 and says {value}")
+                self.done.set()
+                return
+            if list(self.PARAMS).index(param_id) != index or abs(value - self.PARAMS[param_id]) > 1e-6:
+                self.problem(f"PARAM_VALUE says {fields}")
+            self.params[index] = value
+            if len(self.params) == len(self.PARAMS) and not self.set_sent:
+                self.set_sent = True
+                self.send(bound, "PARAM_SET", (0.2, 1, 1, b"RATE_RLL_P", 9))
+
+    def verdict(self):
+        """Waits for it all to have happened, and says what didn't."""
+        self.done.wait(timeout=60)
+        with self.lock:
+            wanted = ("HEARTBEAT", "SYS_STATUS", "ATTITUDE", "GLOBAL_POSITION_INT", "COMMAND_ACK")
+            missing = [name for name in wanted if not self.seen.get(name)]
+            if not self.done.is_set():
+                missing.append("PARAM_VALUE after PARAM_SET")
+            if missing:
+                return "missing " + ",".join(missing)
+            if self.problems:
+                return "problems " + "; ".join(self.problems)
+            return f"ok heartbeats={self.seen['HEARTBEAT']} params={len(self.params)}"
 
 
 def flood_main(host, port):

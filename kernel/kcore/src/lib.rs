@@ -45,6 +45,7 @@ pub mod irq;
 pub mod json;
 pub mod list;
 pub mod log;
+pub mod mavlink;
 pub mod mbox;
 pub mod mdio;
 pub mod mem;
