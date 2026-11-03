@@ -744,3 +744,28 @@ config MMU_TABLE_POOL
 	  each is 1 KiB, and covers 1 MiB, and its 16 KiB roots are counted apart.
 
 endmenu
+
+menu "Interrupt-driven and asynchronous I/O"
+
+config UART_INTERRUPT_DRIVEN
+	bool "Serial ports driven by their interrupts"
+	depends on !CONSOLE_INPUT
+	depends on UART_PL011 || UART_NS16550 || UART_NS16550_PIO || UART_CMSDK || UART_SIFIVE || UART_XLNX_PS
+	help
+	  hermes::uart: a port whose handler is the caller's, as Zephyr's
+	  uart_irq_* API, on the console's UART. It takes the console's receive
+	  interrupt, so it can't be had with CONSOLE_INPUT or the shell.
+
+config UART_ASYNC_API
+	bool "Serial ports' asynchronous API"
+	depends on MULTITHREADING
+	depends on UART_PL011 || UART_NS16550 || UART_NS16550_PIO || UART_CMSDK || UART_SIFIVE || UART_XLNX_PS
+	depends on !CONSOLE_INPUT
+	select UART_INTERRUPT_DRIVEN
+	help
+	  Sending from the caller's buffer, and receiving into the caller's,
+	  swapped as each fills, with an idle timeout: Zephyr's uart_tx,
+	  uart_rx_enable and the rest. The idle timeout is a kernel timer, so this
+	  needs threads.
+
+endmenu

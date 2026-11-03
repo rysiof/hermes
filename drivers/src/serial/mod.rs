@@ -16,6 +16,63 @@ pub trait Uart {
     fn drain(&self) {}
 }
 
+/// Why a byte came in wrong, or didn't: what a UART's line status says.
+#[cfg(CONFIG_UART_INTERRUPT_DRIVEN)]
+pub use hermes_kcore::uart::RxStop;
+
+/// A port driven by its interrupts, as Zephyr's `uart_irq_*`: the handler fills and empties the FIFOs
+/// itself. These only touch what they say, so that one direction can be on while the other's off, and
+/// none of them waits.
+#[cfg(CONFIG_UART_INTERRUPT_DRIVEN)]
+pub trait UartIrq: Uart {
+    /// Bytes the transmit FIFO holds, at most. A handler fills no more than this each time, so that
+    /// a port that takes bytes as fast as they come, as QEMU's do, still lets something else run.
+    const TX_FIFO: usize;
+
+    /// What has to be set once before either interrupt, such as turning FIFOs on. Leaves both off.
+    fn irq_init(&self);
+    /// Whether the transmitter interrupts while it has room. Its first interrupt may need a byte
+    /// written to set it off, so a caller starts with [`UartIrq::fifo_fill`].
+    fn tx_irq(&self, enable: bool);
+    /// Whether arriving bytes interrupt, and bytes that have sat there for a while.
+    fn rx_irq(&self, enable: bool);
+    /// As much of `data` as there's room for now, saying how much that was. It also clears what the
+    /// transmitter last said, as that's been dealt with.
+    fn fifo_fill(&self, data: &[u8]) -> usize;
+    /// What's arrived, as far as `buf` goes, saying how many bytes, and what went wrong with the
+    /// next, if anything. A byte that came with an error is dropped, and reading stops there.
+    fn fifo_read(&self, buf: &mut [u8]) -> (usize, Option<RxStop>) {
+        let mut count = 0;
+        while count < buf.len() {
+            let Some(byte) = self.poll_in() else { break };
+            buf[count] = byte;
+            count += 1;
+        }
+        (count, None)
+    }
+}
+
+/// What the line status register says went wrong with the byte it's about, as 16550s number them.
+#[cfg(all(CONFIG_UART_INTERRUPT_DRIVEN, any(CONFIG_UART_NS16550, CONFIG_UART_NS16550_PIO)))]
+pub(crate) fn ns16550_line_error(status: u8) -> Option<crate::serial::RxStop> {
+    use crate::serial::RxStop;
+    const OVERRUN: u8 = 1 << 1;
+    const PARITY: u8 = 1 << 2;
+    const FRAMING: u8 = 1 << 3;
+    const BREAK: u8 = 1 << 4;
+    if status & OVERRUN != 0 {
+        Some(RxStop::Overrun)
+    } else if status & BREAK != 0 {
+        Some(RxStop::Break)
+    } else if status & PARITY != 0 {
+        Some(RxStop::Parity)
+    } else if status & FRAMING != 0 {
+        Some(RxStop::Framing)
+    } else {
+        None
+    }
+}
+
 #[cfg(CONFIG_UART_APBUART)]
 pub mod apbuart;
 #[cfg(CONFIG_UART_CMSDK)]
@@ -39,37 +96,51 @@ pub mod xtensa_sim;
 
 macro_rules! console_type {
     (ns16550, $node:ident) => {
-        type ConsoleDevice = ns16550::Ns16550;
+        pub type ConsoleDevice = ns16550::Ns16550;
     };
     (hermes_ns16550_pio, $node:ident) => {
-        type ConsoleDevice = ns16550_pio::Ns16550Pio;
+        pub type ConsoleDevice = ns16550_pio::Ns16550Pio;
     };
     (arm_pl011, $node:ident) => {
-        type ConsoleDevice = pl011::Pl011;
+        pub type ConsoleDevice = pl011::Pl011;
     };
     (arm_cmsdk_uart, $node:ident) => {
-        type ConsoleDevice = cmsdk::Cmsdk;
+        pub type ConsoleDevice = cmsdk::Cmsdk;
     };
     (xlnx_xuartps, $node:ident) => {
-        type ConsoleDevice = xlnx_ps::XlnxPs;
+        pub type ConsoleDevice = xlnx_ps::XlnxPs;
     };
     (sifive_uart0, $node:ident) => {
-        type ConsoleDevice = sifive::Sifive;
+        pub type ConsoleDevice = sifive::Sifive;
     };
     (nordic_nrf_uart, $node:ident) => {
-        type ConsoleDevice = nrf_uart::NrfUart;
+        pub type ConsoleDevice = nrf_uart::NrfUart;
     };
     (gaisler_apbuart, $node:ident) => {
-        type ConsoleDevice = apbuart::Apbuart;
+        pub type ConsoleDevice = apbuart::Apbuart;
     };
     (hermes_xtensa_sim_console, $node:ident) => {
-        type ConsoleDevice = xtensa_sim::XtensaSimConsole;
+        pub type ConsoleDevice = xtensa_sim::XtensaSimConsole;
     };
     (hermes_sim_console, $node:ident) => {
-        type ConsoleDevice = sim::SimConsole;
+        pub type ConsoleDevice = sim::SimConsole;
     };
 }
 hermes_dt::dt_chosen_console!(console_type);
+
+/// The console's transmit interrupt, where it has a line of its own, as a CMSDK UART does.
+#[cfg(CONFIG_UART_INTERRUPT_DRIVEN)]
+macro_rules! console_tx_irq {
+    (arm_cmsdk_uart, $node:ident) => {
+        pub const CONSOLE_TX_IRQ: Option<(u32, u8)> =
+            Some((hermes_dt::nodes::$node::IRQ_1, hermes_dt::nodes::$node::IRQ_PRIORITY_1));
+    };
+    ($compatible:ident, $node:ident) => {
+        pub const CONSOLE_TX_IRQ: Option<(u32, u8)> = None;
+    };
+}
+#[cfg(CONFIG_UART_INTERRUPT_DRIVEN)]
+hermes_dt::dt_chosen_console!(console_tx_irq);
 
 /// The port named by `chosen { hermes,console }`.
 pub static CONSOLE: ConsoleDevice = ConsoleDevice::new(hermes_dt::chosen::console::REG_ADDR);

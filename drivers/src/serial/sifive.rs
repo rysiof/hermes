@@ -66,3 +66,50 @@ impl Uart for Sifive {
         }
     }
 }
+
+#[cfg(CONFIG_UART_INTERRUPT_DRIVEN)]
+mod irq {
+    use super::*;
+    use crate::serial::UartIrq;
+
+    const IE_TXWM: u32 = 1 << 0;
+    /// The watermark: interrupt while fewer than this are queued, which is when it's empty.
+    const TXCTRL_TXCNT_1: u32 = 1 << 16;
+
+    impl Sifive {
+        fn enable_bit(&self, bit: u32, enable: bool) {
+            let ie = self.read(IE);
+            self.write(IE, if enable { ie | bit } else { ie & !bit });
+        }
+    }
+
+    /// The manual's interrupt is while the queue's below its mark. QEMU's raises it whenever it's
+    /// enabled, full or not, so on QEMU a handler runs again and again while the queue drains on its
+    /// timer, and nothing else does: a handler can't tell, and it's harmless but for the time.
+    impl UartIrq for Sifive {
+        const TX_FIFO: usize = TX_QUEUE;
+
+        fn irq_init(&self) {
+            self.write(IE, 0);
+            self.write(TXCTRL, CTRL_ENABLE | TXCTRL_TXCNT_1);
+            self.write(RXCTRL, CTRL_ENABLE);
+        }
+
+        fn tx_irq(&self, enable: bool) {
+            self.enable_bit(IE_TXWM, enable);
+        }
+
+        fn rx_irq(&self, enable: bool) {
+            self.enable_bit(IE_RXWM, enable);
+        }
+
+        fn fifo_fill(&self, data: &[u8]) -> usize {
+            let mut count = 0;
+            while count < data.len() && self.read(TXDATA) & TXDATA_FULL == 0 {
+                self.write(TXDATA, u32::from(data[count]));
+                count += 1;
+            }
+            count
+        }
+    }
+}

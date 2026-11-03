@@ -203,6 +203,11 @@ impl<B: AsMut<[u8]>> AsyncRx<B> {
         events.push(RxEvent::Disabled);
     }
 
+    /// The buffer being filled.
+    pub fn filling(&self) -> Option<&B> {
+        self.current.as_ref()
+    }
+
     /// Whether there's somewhere for a byte to go. A driver stops taking them from the UART when there
     /// isn't, which is what keeps them.
     pub fn wants_bytes(&self) -> bool {

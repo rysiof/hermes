@@ -56,3 +56,78 @@ impl Uart for Ns16550 {
         }
     }
 }
+
+#[cfg(CONFIG_UART_INTERRUPT_DRIVEN)]
+mod irq {
+    use super::*;
+    use crate::serial::{RxStop, UartIrq, ns16550_line_error as line_error};
+
+    impl Ns16550 {
+        fn read(&self, offset: usize) -> u8 {
+            // SAFETY: a register of this device's block, from the devicetree.
+            unsafe { (self.base as *mut u8).add(offset).read_volatile() }
+        }
+
+        fn write(&self, offset: usize, value: u8) {
+            // SAFETY: as in `read`.
+            unsafe { (self.base as *mut u8).add(offset).write_volatile(value) }
+        }
+    }
+
+    impl UartIrq for Ns16550 {
+        const TX_FIFO: usize = 16;
+
+        fn irq_init(&self) {
+            self.write(IER, 0);
+            self.write(FCR, FCR_ENABLE_AND_CLEAR);
+            self.write(MCR, MCR_DTR_RTS_OUT2);
+        }
+
+        fn tx_irq(&self, enable: bool) {
+            let ier = self.read(IER);
+            self.write(IER, if enable { ier | IER_THR_EMPTY } else { ier & !IER_THR_EMPTY });
+        }
+
+        fn rx_irq(&self, enable: bool) {
+            let ier = self.read(IER);
+            self.write(IER, if enable { ier | IER_RX_READY } else { ier & !IER_RX_READY });
+        }
+
+        /// Only when it's empty, as nothing says how full it is, and then a whole FIFO's worth.
+        fn fifo_fill(&self, data: &[u8]) -> usize {
+            if self.read(LSR) & LSR_THRE == 0 {
+                return 0;
+            }
+            let count = data.len().min(Self::TX_FIFO);
+            for &byte in &data[..count] {
+                self.write(RBR, byte);
+            }
+            count
+        }
+
+        fn fifo_read(&self, buf: &mut [u8]) -> (usize, Option<RxStop>) {
+            let mut count = 0;
+            while count < buf.len() {
+                // Reading this clears what it says, so it's read once a byte.
+                let status = self.read(LSR);
+                if let Some(error) = line_error(status) {
+                    // The byte at the head of the FIFO is the one it's about.
+                    if status & LSR_DATA_READY != 0 {
+                        self.read(RBR);
+                    }
+                    return (count, Some(error));
+                }
+                if status & LSR_DATA_READY == 0 {
+                    break;
+                }
+                buf[count] = self.read(RBR);
+                count += 1;
+            }
+            (count, None)
+        }
+    }
+}
+
+/// Transmit holding register empty, as an interrupt.
+#[cfg(CONFIG_UART_INTERRUPT_DRIVEN)]
+const IER_THR_EMPTY: u8 = 1 << 1;

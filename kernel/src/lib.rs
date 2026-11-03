@@ -124,6 +124,8 @@ pub mod time;
 pub mod timing;
 #[cfg(CONFIG_TRACING)]
 pub mod tracing;
+#[cfg(CONFIG_UART_INTERRUPT_DRIVEN)]
+pub mod uart;
 #[cfg(CONFIG_WORKQUEUE)]
 pub mod workq;
 #[cfg(CONFIG_ZBUS)]
