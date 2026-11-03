@@ -2733,6 +2733,90 @@ What they found: networking didn't compile on boards without compare-and-swap, a
 that's only `core`'s, and the samples now run on RV32E. Raising a line twice before its handler runs is one interrupt, which is right, and
 `samples/modules` had counted on two. The log has no hexdump, so `samples/logging` formats its own.
 
+### 7.31 Flight: what a drone's flight controller needs
+
+The drivers and protocols between a flight controller and what's around it: its receiver, its ESCs, its GNSS, its
+ground station and the rest of its CAN bus, and what it does when one of them goes. The attitude estimate and the IMU
+that it comes from are §7.28's sensors' business, and aren't here, so nothing here closes a control loop. As elsewhere,
+the protocols are in `kcore`, a byte or a frame at a time, and tested on the host; what's in the kernel gives them a
+clock, a line or a bus.
+
+| What | Where | Label | Against |
+|---|---|---|---|
+| PWM capture | `kcore::pwm::capture`, the `Pwm` trait, `hermes::pwm::capture_cycles` | *model* | The emulator, fed edges or its own output. No timer in QEMU captures an input |
+| Quadrature decoder | `kcore::qdec`, `hermes::qdec`, `hermes,qdec-emul` | *model* | The emulator's lines, moved by the test |
+| SBUS, CRSF | `kcore::rc`, `hermes::rc` | *runs*, against generated frames | Streams from `tools/flight_frames/rc_frames.py`, fed down the console by the host, on 39 boards |
+| PPM | `kcore::rc::ppm` | *model* | PWM capture's periods, on the emulator |
+| OneShot125, OneShot42, Multishot, PWM | `kcore::esc::analog`, `hermes::esc::AnalogEsc` | *runs*, in its interface | QEMU's SiFive PWM's registers; the emulator elsewhere |
+| DShot150/300/600, bidirectional | `kcore::esc::dshot` | *model* | The handbook's example and a model of the line |
+| GNSS | `kcore::gnss`, `hermes::gnss` | *runs*, against published sentences and pyubx2's frames | And a generated stream down the console, on 37 boards |
+| MAVLink 2 | `kcore::mavlink`, `tools/mavgen` | *runs*, against pymavlink and a Python station | pymavlink 2.4.50's frames on 41 boards; a station in `tools/net_peer` over slirp on 4 |
+| DroneCAN | `kcore::can::dronecan`, `hermes::dronecan` | *runs*, against itself | pydronecan 1.0.27's frames on the host; two nodes on `can_loopback` on 39 boards and on QEMU's SJA1000 pair |
+| Failsafe | `kcore::failsafe`, `hermes::failsafe` | *runs* | The kernel's clock and a task watchdog channel, on every board |
+
+**Feeding a line.** None of QEMU's UARTs can be told a frame's timing, and the receivers' and GNSS's streams aren't
+text that a session could describe. So `hermes_test` and `hermes_sample` take `feed`: files sent whole to the image's
+console input each time it prints `HERMES-FEED`. Every byte value comes through as it was sent on the 39 boards whose
+console has an interrupt (`tests/flight:feed`). There's no UART class for a second port yet, which the asynchronous I/O work
+is to bring, so receivers and GNSS read the console's input, and keep to parsers fed a byte at a time so that moving them
+is a change of where bytes come from. On the simulator a stream has to fit the console's buffer, as it all comes at once,
+and waits for it are forever, as virtual time can otherwise run past a wait's end before the host has sent anything.
+
+**Receivers.** SBUS has no checksum: a frame is a `0x0f`, its footer (SBUS2's four as well as `0x00`) and four flag bits that are
+always clear, and a frame refused starts the search again at the next `0x0f` in what was taken in, since the gap between frames
+that really marks one isn't seen from a byte stream. The frame-lost and failsafe flags come through, and failsafe is a lost link
+whatever the frames say. CRSF has a CRC-8 with polynomial 0xd5, and a refusal gives up only its address byte. Channels are TBS's
+scale, 172 to 1811 for 988 to 2012 us. Telemetry back to a receiver is encoded, GPS, battery, attitude and flight mode, with the
+flight controller's address first, as Betaflight sends it. What the line is, 100000 baud 8E2 inverted or 420000 8N1, is the
+UART's, and nothing here or in QEMU has shown it. PPM believes a channel count after three frames in a row, after Betaflight.
+
+**ESCs.** A DShot frame is 11 bits of value, a telemetry bit and a CRC of the nibbles, inverted for bidirectional DShot. Its bits are
+compares of a timer's PWM channel at three quarters and three eighths of a bit, moved by DMA a bit at a time, and `burst_buffer`
+interleaves several motors for one timer's DMA burst, with two zero compares after each frame. A bidirectional ESC's answer is 21
+bits of GCR at 5/4 the rate, decoded from the times of its edges as a capture would give them, to the eRPM period or extended
+telemetry by its prefix. No timer here has DMA to its compares, so DShot is a model, held to "DSHOT - the missing handbook"'s worked
+example and a model of the line in both directions. The analog protocols are pulse widths on any `Pwm`; a rate is refused if it leaves
+less than a fiftieth of the longest pulse between pulses.
+
+**Failsafe.** After Betaflight's two stages: a hold, sticks level and throttle at a hover, then a landing at a lower throttle, then
+stop. A link counts as back only after `recover_ms` of good frames, and a landing doesn't come back. A late control loop stops the
+motors at once, from its task watchdog channel's interrupt, which calls the application's function to drive them, so a loop that's
+stopped altogether still stops them. A stop lasts until a disarm and an arm with all well. GNSS loss counts only for a mode that says
+it needs GNSS.
+
+**GNSS.** `kcore::gnss` is Zephyr's `gnss` data in its units, as integers, with NMEA 0183 and u-blox UBX parsers, and a `Receiver` that
+takes both on one line as a u-blox sends them, keeping UBX payloads, which can hold anything, away from the NMEA parser. NMEA's
+checksum is required, a sentence is 82 characters at most, and a GSV set out of order is thrown away. A fix is told of once a GGA and
+an RMC of the same time have both come, where Zephyr's driver publishes at each RMC with the last GGA. NAV-PVT is a fix only with
+gnssFixOK, and its PDOP stands in for HDOP, which it doesn't carry. `hermes::gnss` sets the fix rate by CFG-RATE and waits for the ACK,
+writing wherever the caller says. Host tests use the NMEA examples everyone quotes, u-blox's own, and frames from pyubx2 1.4.1, made once
+in a scratch environment and kept as bytes.
+
+**MAVLink.** MAVLink 2 from its specification: frames read from a byte stream that may hold anything else, version 1's read too, version 2
+written with trailing zeros left off and extensions read back as zero, CRC-16/MCRF4XX with each message's CRC_EXTRA, loss counted by
+sequence for each system and component, and signing, with replays refused, by a SHA-256 of its own until kcore has a cryptography
+library. A message whose CRC_EXTRA isn't known can't be checked, so it's refused unless a router asks for it. The messages are generated
+by `tools/mavgen` from MAVLink's own XML for them, kept in `tools/mavgen/messages.xml`, and a test regenerates them and holds CRC_EXTRA,
+lengths and field order to pymavlink's. Frames pymavlink 2.4.50 made are read, and made again byte for byte, on all 41 boards. A ground
+station in Python in `tools/net_peer` answers a vehicle's heartbeat over QEMU's slirp, asks for a position by COMMAND_LONG, lists and sets
+parameters, and sends a heartbeat with a wrong signature and a replay, which the vehicle refuses. There's no serial transport or routing.
+
+**DroneCAN.** UAVCAN v0: the 29-bit identifiers of messages, anonymous messages and services, the tail byte, transfers split into frames
+with the CRC, seeded by the type's 64-bit signature, first, and a receiver that refuses a wrong toggle, another transfer's ID part way
+through, a frame with no start, a transfer slower than 2 s, a CRC that disagrees and services for other nodes. The encoding is libcanard's.
+NodeStatus, GetNodeInfo and ESC RawCommand are held byte for byte to pydronecan 1.0.27's frames. A `Node` is on a classic CAN controller by
+one extended filter whose callback only queues frames, and whoever calls `spin` does the rest. Both ends of every bus test are this image's.
+
+**The sample.** `samples/flight_controller` puts it together on 37 boards: CRSF fed by the host, one frame each 20 ms time round, a quad X
+mixer straight from the sticks, DShot600 burst buffers, CRSF and MAVLink telemetry read back by a station's parser, a GNSS fix from NMEA,
+and the failsafe holding, landing and stopping when the frames end.
+
+**Found.** A decoder's rpm was worked out in 128-bit arithmetic at first, and on Xtensa it came out as zero while every other
+board was right; in 64 bits it's right there too. That wasn't looked into further. MAVLink's on-target test had never seen a wrong
+signature on SPARC until a mutation survived; a forged GetNodeInfo answer was taken until another did. Two of the receivers'
+checks were the same: PPM's range for a channel was only tested by a glitch that also changed the channel count, which refuses
+a frame anyway, and CRSF's bound on a length only ever held frames up, as a full buffer gets past any length in the end.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator
