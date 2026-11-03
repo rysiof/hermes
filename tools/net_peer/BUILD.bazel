@@ -2,7 +2,11 @@ load("@rules_python//python:defs.bzl", "py_library", "py_test")
 
 py_library(
     name = "lib",
-    srcs = ["net_peer.py"],
+    srcs = [
+        "net_peer.py",
+        "tls_peer.py",
+    ],
+    data = ["//tools/net_peer/certs"],
     imports = ["."],
     visibility = ["//visibility:public"],
 )

@@ -232,11 +232,37 @@ def _config_inputs(name, conf, overlay):
             labels[kind] = ""
     return labels
 
+def _signed_module_impl(ctx):
+    out = ctx.actions.declare_file(ctx.label.name)
+    module = ctx.attr.module[DefaultInfo].files_to_run.executable
+    ctx.actions.run(
+        executable = ctx.executable._sign,
+        arguments = ["sign", ctx.file.key.path, module.path, out.path],
+        inputs = [module, ctx.file.key],
+        outputs = [out],
+        mnemonic = "SignModule",
+        progress_message = "Signing %{label}",
+    )
+    return [DefaultInfo(files = depset([out]), executable = out)]
+
+_signed_module = rule(
+    implementation = _signed_module_impl,
+    executable = True,
+    attrs = {
+        "module": attr.label(mandatory = True),
+        "key": attr.label(default = "//tools/module_sign:key", allow_single_file = True),
+        "_sign": attr.label(default = "//tools/module_sign", executable = True, cfg = "exec"),
+    },
+)
+
 def hermes_module(name, srcs, deps = [], visibility = None):
     """A program the kernel can load from memory: an app, service or driver, depending on which
-    macro of `hermes_user` it uses. Goes in an image's `modules`, or anywhere else."""
+    macro of `hermes_user` it uses. Goes in an image's `modules`, or anywhere else.
+
+    `name` is signed with the key `--//tools/module_sign:key` says, for CONFIG_MODULE_SIG, and
+    `<name>_unsigned` is the same without, which a kernel without CONFIG_MODULE_SIG_FORCE takes too."""
     rust_binary(
-        name = name,
+        name = name + "_unsigned",
         srcs = srcs,
         crate_root = srcs[0],
         edition = "2024",
@@ -244,6 +270,12 @@ def hermes_module(name, srcs, deps = [], visibility = None):
         tags = ["manual"],
         visibility = visibility,
         deps = ["//arch/api", "//kernel/abi", "//kernel/user"] + deps,
+    )
+    _signed_module(
+        name = name,
+        module = ":" + name + "_unsigned",
+        tags = ["manual"],
+        visibility = visibility,
     )
 
 def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overlay = None, modules = [], compile_data = []):

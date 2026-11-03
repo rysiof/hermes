@@ -915,3 +915,48 @@ config RTIO_WORKQ_DEPTH
 	depends on RTIO_WORKQ
 
 endmenu
+
+menu "Cryptography"
+
+config CSPRNG
+	bool "Random numbers for keys: hermes::crypto::rng"
+	depends on MULTITHREADING
+	help
+	  An HMAC-DRBG with SHA-256, seeded and reseeded from the board's entropy0. With no entropy device,
+	  or only the simulator's, it refuses to give any. SHA-2, HMAC, HKDF, the AEADs and the curves in
+	  hermes::crypto need no symbol: they're plain code, free if not called.
+
+config CSPRNG_RESEED_INTERVAL
+	int "Requests between reseeds"
+	range 1 1000000
+	default 4096
+	depends on CSPRNG
+
+config TEST_RANDOM_GENERATOR
+	bool "Let hermes::crypto::rng take entropy that isn't, such as the simulator's, for tests"
+	depends on CSPRNG
+	help
+	  The simulator's entropy is the same on every run. With this, the CSPRNG takes it anyway, and its
+	  numbers are as predictable as that. Never for a real device.
+
+config MODULE_SIG
+	bool "Check the Ed25519 signature on a module before loading it"
+	depends on LOADER
+	help
+	  A module whose signature isn't MODULE_SIG_KEY's is refused. hermes_module signs every module, with
+	  the key --//tools/module_sign:key says. Without MODULE_SIG_FORCE, one with no signature at all is
+	  still loaded.
+
+config MODULE_SIG_FORCE
+	bool "Refuse modules with no signature"
+	depends on MODULE_SIG
+
+config MODULE_SIG_KEY
+	string "The public key modules are signed with, as 64 hex digits"
+	default "20e07c932197bcf4db47de2c1b4fc5a058425fa75b900b91456afa2165e50150"
+	depends on MODULE_SIG
+	help
+	  The default is tools/module_sign/dev_key.hex's, which is in the tree for anyone to sign with: a
+	  kernel that trusts it trusts everyone. `module_sign public-key` gives the hex for another.
+
+endmenu

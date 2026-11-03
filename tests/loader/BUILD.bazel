@@ -37,3 +37,29 @@ hermes_test(
         "//tests/loader/modules:soft_irq_driver",
     ],
 )
+
+# Signed modules, with and without CONFIG_MODULE_SIG_FORCE. Every module is signed as it's built, with the
+# development key the kernel trusts by default, and the tests make the rest of what they need from that.
+[hermes_test(
+    name = name,
+    srcs = ["signed.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS_WITH_USER_MODE,
+    conf = name + ".conf",
+    modules = ["//tests/loader/modules:hello"],
+    timeout_secs = 120,
+    deps = ["//kernel/crypto"],
+) for name in [
+    "signed",
+    "signed_lax",
+]]
+
+hermes_test(
+    name = "autostart_unsigned",
+    srcs = ["autostart_unsigned.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS_WITH_USER_MODE,
+    conf = "autostart_unsigned.conf",
+    modules = [
+        "//tests/loader/modules:hello_unsigned",
+        "//tests/loader/modules:soft_irq_driver",
+    ],
+)

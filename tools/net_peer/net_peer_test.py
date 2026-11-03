@@ -1,11 +1,13 @@
 """The peer on its own, as a test that fails because of this would be hard to read through QEMU."""
 
 import socket
+import ssl
 import struct
 import unittest
 import zlib
 
 import net_peer
+import tls_peer
 
 
 class StreamBytes(unittest.TestCase):
@@ -70,6 +72,29 @@ class Services(unittest.TestCase):
             control.sendall(b"ports\n")
             line = net_peer.read_line(control)
         self.assertIn(f"echo={self.peer.echo.port} ", line)
+
+    def tls_client(self, service, anchor, version=ssl.TLSVersion.TLSv1_3):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.minimum_version = version
+        context.load_verify_locations(tls_peer.cert(anchor))
+        raw = socket.create_connection(("127.0.0.1", self.peer.tls.services[service].port), timeout=10)
+        return context.wrap_socket(raw, server_hostname="peer.test")
+
+    def test_tls_services_are_what_openssl_makes_of_their_certificates(self):
+        for service, anchor in (("tls", "ca-ed25519.pem"), ("tls-p256", "ca-p256.pem")):
+            with self.tls_client(service, anchor) as tls:
+                self.assertEqual(tls.version(), "TLSv1.3")
+                tls.sendall(b"echo me")
+                self.assertEqual(tls.recv(100), b"echo me")
+        with self.tls_client("tls12", "ca-ed25519.pem", ssl.TLSVersion.TLSv1_2) as tls:
+            self.assertEqual(tls.version(), "TLSv1.2")
+        for service in ("tls-other", "tls-expired"):
+            with self.assertRaises(ssl.SSLCertVerificationError):
+                self.tls_client(service, "ca-ed25519.pem")
+        with socket.create_connection(("127.0.0.1", self.peer.control.port)) as control:
+            control.sendall(b"tls-ports\n")
+            line = net_peer.read_line(control)
+        self.assertIn(f"tls={self.peer.tls.services['tls'].port} ", line)
 
 
 class Mavlink(unittest.TestCase):

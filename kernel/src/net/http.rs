@@ -1,7 +1,9 @@
 //! HTTP/1.1, after Zephyr's `net/lib/http`: a client and a server, one exchange per connection, with
-//! the framing from kcore. Keep-alive and pipelining aren't here, nor TLS, nor anything of HTTP/2.
+//! the framing from kcore. Keep-alive and pipelining aren't here, nor anything of HTTP/2. With
+//! `CONFIG_NET_TLS` the client has `request_tls`, which is HTTPS; the server has no TLS.
 
 use super::socket::{SocketError, TcpStream};
+use super::stream::ByteStream;
 use crate::net::Deadline;
 use crate::time::Timeout;
 use core::fmt::Write;
@@ -24,11 +26,21 @@ pub enum ExchangeError {
     TooLong,
     /// It ended before it should.
     Truncated,
+    /// TLS, or the connection under it.
+    #[cfg(CONFIG_NET_TLS)]
+    Tls(super::tls::TlsStreamError),
 }
 
 impl From<SocketError> for ExchangeError {
     fn from(error: SocketError) -> Self {
         Self::Socket(error)
+    }
+}
+
+#[cfg(CONFIG_NET_TLS)]
+impl From<super::tls::TlsStreamError> for ExchangeError {
+    fn from(error: super::tls::TlsStreamError) -> Self {
+        Self::Tls(error)
     }
 }
 
@@ -39,7 +51,14 @@ impl From<HttpError> for ExchangeError {
 }
 
 /// Reads up to the end of a head, and returns how much was read in all, some of which may be past it.
-fn read_head(stream: &mut TcpStream, head: &mut [u8; MAX_HEAD], deadline: Deadline) -> Result<usize, ExchangeError> {
+fn read_head<S: ByteStream>(
+    stream: &mut S,
+    head: &mut [u8; MAX_HEAD],
+    deadline: Deadline,
+) -> Result<usize, ExchangeError>
+where
+    ExchangeError: From<S::Error>,
+{
     let mut used = 0;
     loop {
         if head[..used].windows(4).any(|window| window == b"\r\n\r\n") {
@@ -124,6 +143,46 @@ pub fn request(
     }
     let deadline = Deadline::new(timeout);
     let mut stream = TcpStream::connect(server, deadline.remaining())?;
+    exchange(&mut stream, method, host, path, body, out, deadline)
+}
+
+/// As [`request`], over TLS: HTTPS. The host is the name the certificate has to be for.
+#[cfg(all(CONFIG_HTTP_CLIENT, CONFIG_NET_TLS))]
+pub fn request_tls(
+    server: core::net::SocketAddr,
+    tls: super::tls::ClientConfig<'_>,
+    method: &str,
+    path: &str,
+    body: &[u8],
+    out: &mut [u8],
+    timeout: Timeout,
+) -> Result<Response, ExchangeError> {
+    let host = tls.server_name;
+    if !is_clean(method) || !is_clean(host) || !is_clean(path) || path.contains(' ') || !path.starts_with('/') {
+        return Err(ExchangeError::Http(HttpError::Malformed));
+    }
+    let deadline = Deadline::new(timeout);
+    let mut stream = super::tls::TlsStream::connect(server, tls, deadline.remaining())?;
+    let response = exchange(&mut stream, method, host, path, body, out, deadline)?;
+    // The server's close_notify has already been read, or the body would have been truncated.
+    let _ = stream.close(Timeout::from_millis(100));
+    Ok(response)
+}
+
+/// One request and its response, on a stream that's connected.
+#[cfg(CONFIG_HTTP_CLIENT)]
+fn exchange<S: ByteStream>(
+    stream: &mut S,
+    method: &str,
+    host: &str,
+    path: &str,
+    body: &[u8],
+    out: &mut [u8],
+    deadline: Deadline,
+) -> Result<Response, ExchangeError>
+where
+    ExchangeError: From<S::Error>,
+{
     let mut head = [0; MAX_HEAD];
     let mut writer = Writer {
         buffer: &mut head,
@@ -138,7 +197,7 @@ pub fn request(
     let used = writer.used;
     stream.write_all(&head[..used], deadline.remaining())?;
     stream.write_all(body, deadline.remaining())?;
-    let used = read_head(&mut stream, &mut head, deadline)?;
+    let used = read_head(stream, &mut head, deadline)?;
     let parsed = ResponseHead::parse(&head[..used])?.ok_or(ExchangeError::Truncated)?;
     let status = parsed.status;
     let chunked = parsed.headers.is_chunked();
@@ -146,11 +205,11 @@ pub fn request(
     let extra = &head[parsed.length..used];
     let mut body = Body { out, filled: 0 };
     if chunked {
-        read_chunked(&mut stream, extra, &mut body, deadline)?;
+        read_chunked(stream, extra, &mut body, deadline)?;
     } else if status == 204 || status == 304 {
         // These never have a body, whatever it says.
     } else {
-        read_plain(&mut stream, extra, length, &mut body, deadline)?;
+        read_plain(stream, extra, length, &mut body, deadline)?;
     }
     Ok(Response {
         status,
@@ -159,12 +218,15 @@ pub fn request(
 }
 
 #[cfg(CONFIG_HTTP_CLIENT)]
-fn read_chunked(
-    stream: &mut TcpStream,
+fn read_chunked<S: ByteStream>(
+    stream: &mut S,
     extra: &[u8],
     body: &mut Body<'_>,
     deadline: Deadline,
-) -> Result<(), ExchangeError> {
+) -> Result<(), ExchangeError>
+where
+    ExchangeError: From<S::Error>,
+{
     let mut decoder = ChunkedDecoder::new();
     let mut take = |decoder: &mut ChunkedDecoder, mut piece: &[u8]| -> Result<(), ExchangeError> {
         while !piece.is_empty() && !decoder.is_done() {
@@ -187,13 +249,16 @@ fn read_chunked(
 }
 
 #[cfg(CONFIG_HTTP_CLIENT)]
-fn read_plain(
-    stream: &mut TcpStream,
+fn read_plain<S: ByteStream>(
+    stream: &mut S,
     extra: &[u8],
     length: Option<usize>,
     body: &mut Body<'_>,
     deadline: Deadline,
-) -> Result<(), ExchangeError> {
+) -> Result<(), ExchangeError>
+where
+    ExchangeError: From<S::Error>,
+{
     let first = length.map_or(extra.len(), |total| total.min(extra.len()));
     body.put(&extra[..first])?;
     let mut buffer = [0; 1024];

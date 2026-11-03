@@ -1,0 +1,22 @@
+# What cargo is asked to resolve: see generate.py, which turns the answer into Bazel targets. Nothing
+# builds this package itself.
+[package]
+name = "hermes-third-party"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "generate.py"
+
+[dependencies]
+aes-gcm = { version = "0.11", default-features = false, features = ["aes"] }
+chacha20poly1305 = { version = "0.11", default-features = false }
+ed25519-dalek = { version = "3", default-features = false }
+hkdf = { version = "0.13", default-features = false }
+hmac = { version = "0.13", default-features = false }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+sha2 = { version = "0.11", default-features = false }
+subtle = { version = "2.6", default-features = false }
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets"] }
+zeroize = { version = "1.8", default-features = false }

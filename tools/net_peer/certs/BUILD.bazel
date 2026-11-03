@@ -1,0 +1,18 @@
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+# The certificates TLS is tested with, made by make.sh: for the peer to serve, and images to trust.
+filegroup(
+    name = "certs",
+    srcs = glob(["*.der", "*.pem", "*.key", "*.seed"]),
+    visibility = ["//visibility:public"],
+)
+
+# The same, compiled into an image.
+rust_library(
+    name = "test_certs",
+    srcs = ["lib.rs"],
+    compile_data = glob(["*.der", "*.seed"]),
+    crate_name = "hermes_test_certs",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+)

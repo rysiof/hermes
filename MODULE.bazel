@@ -165,3 +165,8 @@ hermes_xtensa_linker(
 register_toolchains("//build/toolchains:all")
 
 register_toolchains("@rust_toolchains//:all")
+
+# RustCrypto's and dalek's crates, from crates.io at the versions in its Cargo.lock: see third_party/rust.
+hermes_crates = use_repo_rule("//third_party/rust:crates.bzl", "hermes_crates")
+
+hermes_crates(name = "crates")
