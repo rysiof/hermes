@@ -1,0 +1,21 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "EVERY_BOARD", "NO_CONSOLE_IRQ_BOARDS")
+
+# What can be fed from the host: those whose console has an interrupt.
+INPUT_BOARDS = [b for b in EVERY_BOARD if b not in NO_CONSOLE_IRQ_BOARDS]
+
+[genrule(
+    name = stream + "_stream",
+    outs = [stream + ".bin"],
+    cmd = "$(execpath //tools/flight_frames:rc_frames) {} --output $@".format(stream),
+    tools = ["//tools/flight_frames:rc_frames"],
+) for stream in ("all-bytes", "sbus", "crsf")]
+
+hermes_test(
+    name = "feed",
+    srcs = ["feed.rs"],
+    boards = INPUT_BOARDS,
+    conf = "input.conf",
+    feed = [":all-bytes.bin"],
+    timeout_secs = 60,
+)

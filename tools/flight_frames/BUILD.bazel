@@ -1,0 +1,8 @@
+load("@rules_python//python:defs.bzl", "py_binary")
+
+# What tests/flight and samples/flight_controller are fed, made by genrules there.
+py_binary(
+    name = "rc_frames",
+    srcs = ["rc_frames.py"],
+    visibility = ["//visibility:public"],
+)

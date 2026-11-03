@@ -45,6 +45,9 @@ END_RE = re.compile(r"HERMES-TEST-END passed=(\d+) failed=(\d+) skipped=(\d+)")
 BENCH_RE = re.compile(r"HERMES-BENCH (0x[0-9a-f]+) (qtest|monitor|screen) (.*)")
 QOM_TYPE_RE = re.compile(r"\{type:([^}]+)\}")
 
+# An image ready for the next of the files it's to be fed, on its console's input.
+FEED_LINE = "HERMES-FEED"
+
 
 @dataclasses.dataclass
 class Result:
@@ -472,13 +475,47 @@ class Session:
         return []
 
 
-def run_image(cmd, timeout, env=None, session_steps=None, echo=True, bench=None, monitor=None):
+class Feeder:
+    """Bytes for an image's input, a file at a time, each sent whole once the image prints a line saying it's
+    ready for the next. They go in one write, so that what reads them finds them all there together. It's
+    for streams no session could describe, such as a receiver's frames, which needn't be text."""
+
+    def __init__(self, files, write):
+        self.files = list(files)
+        self.write = write
+        self.sent = 0
+
+    def handle(self, line):
+        if line.strip() != FEED_LINE:
+            return
+        if self.sent < len(self.files):
+            self.write(self.files[self.sent])
+        self.sent += 1
+
+    def problems(self):
+        if self.sent > len(self.files):
+            return [f"the image asked to be fed {self.sent} times, with only {len(self.files)} file(s) to give it"]
+        if self.sent < len(self.files):
+            return [f"the image asked to be fed {self.sent} times, with {len(self.files)} file(s) for it"]
+        return []
+
+
+def read_feeds(paths):
+    feeds = []
+    for path in paths:
+        with open(path, "rb") as f:
+            feeds.append(f.read())
+    return feeds
+
+
+def run_image(cmd, timeout, env=None, session_steps=None, echo=True, bench=None, monitor=None, feeds=None):
     """Runs an image to its end. With a session, returns that too, for what it made of the output.
-    Without one, the image's input is empty, as ever."""
+    With `feeds`, the image is given each when it asks for it, and the problems with that are appended
+    to what's returned. Without either, the image's input is empty, as ever."""
     fds = (bench.fds() if bench else []) + (monitor[0].fds() if monitor else [])
     process = subprocess.Popen(
         cmd,
-        stdin=subprocess.PIPE if session_steps is not None else subprocess.DEVNULL,
+        stdin=subprocess.PIPE if session_steps is not None or feeds else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         env=env,
@@ -501,6 +538,17 @@ def run_image(cmd, timeout, env=None, session_steps=None, echo=True, bench=None,
                 pass  # It's gone, which the verdict will say.
 
         session = Session(session_steps, write)
+    feeder = None
+    if feeds:
+
+        def write_feed(data):
+            try:
+                process.stdin.write(data)
+                process.stdin.flush()
+            except OSError:
+                pass  # It's gone, which the verdict will say.
+
+        feeder = Feeder(feeds, write_feed)
 
     def pump():
         # All of the session happens on this thread, starting with anything it can send straight away.
@@ -513,12 +561,15 @@ def run_image(cmd, timeout, env=None, session_steps=None, echo=True, bench=None,
             if echo:
                 sys.stdout.write(raw.decode("utf-8", "replace"))
                 sys.stdout.flush()
-            if bench:
+            if bench or feeder:
                 # It's asked by whole lines, which reads needn't line up with.
                 partial_line += raw
                 *lines, partial_line = partial_line.split(b"\n")
                 for line in lines:
-                    bench.handle(line.decode("utf-8", "replace") + "\n")
+                    if bench:
+                        bench.handle(line.decode("utf-8", "replace") + "\n")
+                    if feeder:
+                        feeder.handle(line.decode("utf-8", "replace"))
             if session and session.feed(raw):
                 # No point in waiting for the rest.
                 process.kill()
@@ -541,6 +592,8 @@ def run_image(cmd, timeout, env=None, session_steps=None, echo=True, bench=None,
     output = b"".join(chunks).decode("utf-8", "replace")
     if session:
         return process.returncode, output, timed_out, session
+    if feeder:
+        return process.returncode, output, timed_out, feeder.problems()
     return process.returncode, output, timed_out
 
 
@@ -584,11 +637,14 @@ def run_image_watching(cmd, timeout, watch, raw_peer):
     return process.returncode, b"".join(chunks).decode("utf-8", "replace"), timed_out
 
 
-def sweep_seeds(cmd, args, session_steps=None):
+def sweep_seeds(cmd, args, session_steps=None, feeds=None):
     """Reruns a simulator image under each seed, stopping at the first failure."""
     for seed in range(1, args.sim_seeds + 1):
         env = {**os.environ, "HERMES_SIM_SEED": str(seed)}
-        if session_steps is None:
+        if feeds:
+            status, output, timed_out, feed_problems = run_image(cmd, args.timeout, env, echo=False, feeds=feeds)
+            problems = feed_problems + judge(args, output, status, timed_out)
+        elif session_steps is None:
             process = subprocess.run(
                 cmd,
                 env=env,
@@ -749,6 +805,12 @@ def main():
     )
     parser.add_argument("--session", help="A file saying what to feed the image's input, and what must come back.")
     parser.add_argument(
+        "--feed",
+        action="append",
+        default=[],
+        help=f"A file of bytes for the image's input, sent whole when it prints {FEED_LINE}; one per time it does.",
+    )
+    parser.add_argument(
         "--net-peer",
         action="store_true",
         help="Run tools/net_peer alongside, for the image to reach. {peer_mac} in QEMU's arguments says where.",
@@ -827,9 +889,15 @@ def main():
     if args.session:
         with open(args.session, encoding="utf-8") as f:
             session_steps = parse_session(f.read())
+    if args.feed and session_steps is not None:
+        parser.error("--feed and --session both want the image's input")
+    feeds = read_feeds(args.feed)
+    feed_problems = []
     started = time.monotonic()
     session = None
-    if session_steps is None:
+    if feeds:
+        status, output, timed_out, feed_problems = run_image(cmd, args.timeout, bench=bench, feeds=feeds)
+    elif session_steps is None:
 
         def learn_hostfwd():
             try:
@@ -849,6 +917,7 @@ def main():
     result = parse(output)
     # What went wrong in a session says more than what that then did to the rest.
     problems = (session.verdict() if session else []) or judge(args, output, status, timed_out)
+    problems += feed_problems
     if bench:
         problems += bench.problems
     if peer:
@@ -863,7 +932,7 @@ def main():
         problems = check_resets(args.expect_cpu_resets, reset_log)
 
     if not problems and not log_problems and args.sim_seeds:
-        problems = sweep_seeds(cmd, args, session_steps)
+        problems = sweep_seeds(cmd, args, session_steps, feeds)
 
     if not problems and disk:
         problems = check_disk(disk, args)
