@@ -27,6 +27,7 @@ rust_library(
 rust_test(
     name = "crypto_test",
     size = "medium",
+    compile_data = ["//tools/net_peer/certs"],
     crate = ":crypto",
     data = glob(["testdata/**"]),
     edition = "2024",

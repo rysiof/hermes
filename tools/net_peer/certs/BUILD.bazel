@@ -1,0 +1,8 @@
+# The certificates TLS is tested with, made by make.sh: for the peer to serve, and images to trust.
+filegroup(
+    name = "certs",
+    srcs = glob(["*.der", "*.pem", "*.key", "*.seed"]),
+    visibility = ["//visibility:public"],
+)
+
+exports_files(glob(["*.der", "*.seed"]))

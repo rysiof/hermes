@@ -13,6 +13,7 @@
 
 pub mod aead;
 pub mod ct;
+pub mod der;
 pub mod drbg;
 pub mod ed25519;
 pub mod hash;
@@ -20,7 +21,9 @@ pub mod hkdf;
 pub mod hmac;
 pub mod kat;
 pub mod p256;
+pub mod tls;
 pub mod x25519;
+pub mod x509;
 
 #[cfg(test)]
 mod testutil;
