@@ -25,6 +25,7 @@ pub mod crc;
 pub mod crypto;
 pub mod dac;
 pub mod device;
+pub mod dsp;
 pub mod display;
 pub mod dma;
 pub mod eeprom;
