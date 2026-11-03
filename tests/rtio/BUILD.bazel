@@ -1,0 +1,54 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS_WITH_RAM", "SMP_BOARDS")
+load("//build:uart_irq_boards.bzl", "UART_IRQ_BOARDS")
+
+# The context and its iodevs on every board with threads, over the simulated buses, which are
+# software on both sides: what it says is about RTIO, not hardware.
+hermes_test(
+    name = "rtio",
+    srcs = ["rtio.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS_WITH_RAM + SMP_BOARDS,
+    conf = "rtio.conf",
+    overlay = "sim.overlay",
+    sim_seeds = 20,
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
+
+# The UART's iodev on each board's console, with the runner writing down the line.
+hermes_test(
+    name = "uart",
+    srcs = ["uart.rs"],
+    boards = UART_IRQ_BOARDS,
+    conf = "uart.conf",
+    session = "uart.session",
+    timeout_secs = 60,
+)
+
+# The I2C and SPI iodevs over QEMU's SBCon, with its TMP105 and AT24, and its PL022 in loopback.
+hermes_test(
+    name = "qemu_buses",
+    srcs = ["qemu_buses.rs"],
+    boards = ["qemu_cortex_m3"],
+    conf = "rtio.conf",
+    qemu_args = [
+        "-device",
+        "at24c-eeprom,bus=i2c,address=0x50,rom-size=256",
+        "-device",
+        "tmp105,bus=i2c,address=0x48",
+    ],
+)
+
+# The I2C and SPI iodevs over QEMU's SBCon, with its TMP105 and AT24, and its PL022 in loopback.
+hermes_test(
+    name = "qemu_buses_by_interrupt",
+    srcs = ["qemu_buses.rs"],
+    boards = ["qemu_cortex_m3"],
+    conf = "interrupt.conf",
+    qemu_args = [
+        "-device",
+        "at24c-eeprom,bus=i2c,address=0x50,rom-size=256",
+        "-device",
+        "tmp105,bus=i2c,address=0x48",
+    ],
+)

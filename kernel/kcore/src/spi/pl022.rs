@@ -224,8 +224,94 @@ impl<R: Regs> Pl022<R> {
     }
 }
 
+impl<R: Regs> Pl022<R> {
+    /// Sets it up for a transaction moved by [`pump`] from its interrupt, with anything left from
+    /// before thrown away. The chip select is the caller's.
+    pub fn begin(&mut self, config: &SpiConfig) -> Result<(), SpiError> {
+        self.apply(config)?;
+        self.drain()
+    }
+}
+
+/// How far a transaction moved by the interrupt has got: `count` frames each way.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Exchange {
+    count: usize,
+    sent: usize,
+    received: usize,
+}
+
+impl Exchange {
+    pub const fn new(count: usize) -> Self {
+        Self {
+            count,
+            sent: 0,
+            received: 0,
+        }
+    }
+
+    pub fn is_done(&self) -> bool {
+        self.received == self.count
+    }
+
+    pub fn received(&self) -> usize {
+        self.received
+    }
+}
+
+/// Receive FIFO half full, and frames left in it for a while.
+const INT_RX_RT: u32 = 0b110;
+
+/// One go at a transaction, from its interrupt, or to start it: takes what's come, and keeps up to a
+/// FIFO's worth on their way, as `exchange` does. Then asks for the interrupt that says there's more to
+/// do: room to send while there's something to, and otherwise frames arriving, or sitting there for a
+/// while, which is the end of a transaction shorter than half a FIFO. It's all masked once it's done,
+/// which is true when this returns true.
+pub fn pump<R: Regs>(
+    regs: &mut R,
+    exchange: &mut Exchange,
+    out: impl Fn(usize) -> u8,
+    mut input: impl FnMut(usize, u8),
+) -> bool {
+    loop {
+        let mut moved = false;
+        while exchange.received < exchange.count && regs.read(SR) & SR_RNE != 0 {
+            input(exchange.received, regs.read(DR) as u8);
+            exchange.received += 1;
+            moved = true;
+        }
+        while exchange.sent < exchange.count
+            && exchange.sent - exchange.received < FIFO_DEPTH
+            && regs.read(SR) & SR_TNF != 0
+        {
+            regs.write(DR, u32::from(out(exchange.sent)));
+            exchange.sent += 1;
+            moved = true;
+        }
+        // Once a FIFO's worth is out, it's for the interrupt to say when to look again.
+        if !moved || exchange.sent - exchange.received == FIFO_DEPTH || exchange.is_done() {
+            break;
+        }
+    }
+    regs.write(ICR, INT_RTIC_RORIC);
+    let wanted = if exchange.is_done() {
+        0
+    } else if exchange.sent < exchange.count {
+        INT_TX | INT_RX_RT
+    } else {
+        INT_RX_RT
+    };
+    regs.write(IMSC, wanted);
+    exchange.is_done()
+}
+
 // These two only touch the interrupt registers, so they don't get in the way of a transaction under
 // way, which is why a handler can call them with whatever has the rest of the port.
+
+/// Whether this port's interrupting, which touches nothing.
+pub fn pending<R: Regs>(regs: &mut R) -> bool {
+    regs.read(MIS) != 0
+}
 
 /// Asks for one interrupt, as soon as the transmit FIFO is half empty.
 pub fn arm_interrupt<R: Regs>(regs: &mut R) {
@@ -316,11 +402,18 @@ mod tests {
                     status
                 }
                 MIS => {
+                    let mut raw = 0;
                     if self.tx.len() <= FIFO_DEPTH / 2 {
-                        self.imsc & INT_TX
-                    } else {
-                        0
+                        raw |= INT_TX;
                     }
+                    if self.rx.len() >= FIFO_DEPTH / 2 {
+                        raw |= 1 << 2;
+                    }
+                    // Frames left with nothing else coming, which a real one says after a while.
+                    if !self.rx.is_empty() && self.tx.is_empty() {
+                        raw |= 1 << 1;
+                    }
+                    self.imsc & raw
                 }
                 0xfe0 => 0x22,
                 0xfe4 => 0x10,
@@ -404,6 +497,53 @@ mod tests {
         // 25 MHz doesn't divide evenly to that, so the next one down.
         assert_eq!(cpsr * (1 + scr), 26);
         assert_eq!(model.written_while_on, 0);
+    }
+
+    /// What an interrupt controller would do: call `pump` whenever the line's up, and otherwise let
+    /// the line go on at its pace, as time passing.
+    fn by_interrupt(model: &mut Model, count: usize, tx: &[u8], rx: &mut [u8]) -> u32 {
+        let mut regs = &mut *model;
+        let mut exchange = Exchange::new(count);
+        let mut interrupts = 0;
+        let mut done = pump(&mut regs, &mut exchange, |at| tx[at], |at, byte| rx[at] = byte);
+        let mut idle = 0;
+        while !done {
+            if regs.read(MIS) != 0 {
+                interrupts += 1;
+                idle = 0;
+                done = pump(&mut regs, &mut exchange, |at| tx[at], |at, byte| rx[at] = byte);
+            } else {
+                idle += 1;
+                assert!(idle < 10_000, "no interrupt came, with {:?}", exchange);
+            }
+        }
+        assert_eq!(regs.imsc, 0, "everything's masked at the end");
+        interrupts
+    }
+
+    #[test]
+    fn by_interrupt_it_never_overruns_and_ends_with_everything_masked() {
+        let mut rng = Rng::new(0x1022);
+        for _ in 0..300 {
+            let mut model = Model {
+                pace: rng.below(20) as u32,
+                cr1: CR1_SSE,
+                ..Model::default()
+            };
+            let count = 1 + rng.pick(300);
+            let tx: Vec<u8> = (0..count).map(|_| rng.next() as u8).collect();
+            let mut rx = vec![0; count];
+            let interrupts = by_interrupt(&mut model, count, &tx, &mut rx);
+            let inverted: Vec<u8> = tx.iter().map(|b| !b).collect();
+            assert_eq!(rx, inverted);
+            assert_eq!(model.overruns, 0);
+            assert!(model.most_on_their_way <= FIFO_DEPTH);
+            // Each interrupt moves at most a FIFO's worth.
+            assert!(
+                interrupts as usize + 1 >= count.div_ceil(FIFO_DEPTH),
+                "{interrupts} for {count}"
+            );
+        }
     }
 
     #[test]

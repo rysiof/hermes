@@ -57,3 +57,76 @@ impl Uart for Ns16550Pio {
         self.write(IER, if enable { IER_RX_READY } else { 0 });
     }
 }
+
+#[cfg(CONFIG_UART_INTERRUPT_DRIVEN)]
+mod irq {
+    use super::*;
+    use crate::serial::{RxStop, UartIrq, ns16550_line_error as line_error};
+
+    const IER_THR_EMPTY: u8 = 1 << 1;
+
+    /// As the memory-mapped one: see `ns16550.rs`.
+    impl UartIrq for Ns16550Pio {
+        const TX_FIFO: usize = 16;
+
+        fn irq_init(&self) {
+            self.write(IER, 0);
+            self.write(FCR, FCR_ENABLE_AND_CLEAR);
+            self.write(MCR, MCR_DTR_RTS_OUT2);
+        }
+
+        fn tx_irq(&self, enable: bool) {
+            let ier = self.read(IER);
+            self.write(
+                IER,
+                if enable {
+                    ier | IER_THR_EMPTY
+                } else {
+                    ier & !IER_THR_EMPTY
+                },
+            );
+        }
+
+        fn rx_irq(&self, enable: bool) {
+            let ier = self.read(IER);
+            self.write(
+                IER,
+                if enable {
+                    ier | IER_RX_READY
+                } else {
+                    ier & !IER_RX_READY
+                },
+            );
+        }
+
+        fn fifo_fill(&self, data: &[u8]) -> usize {
+            if self.read(LSR) & LSR_THRE == 0 {
+                return 0;
+            }
+            let count = data.len().min(Self::TX_FIFO);
+            for &byte in &data[..count] {
+                self.write(RBR, byte);
+            }
+            count
+        }
+
+        fn fifo_read(&self, buf: &mut [u8]) -> (usize, Option<RxStop>) {
+            let mut count = 0;
+            while count < buf.len() {
+                let status = self.read(LSR);
+                if let Some(error) = line_error(status) {
+                    if status & LSR_DATA_READY != 0 {
+                        self.read(RBR);
+                    }
+                    return (count, Some(error));
+                }
+                if status & LSR_DATA_READY == 0 {
+                    break;
+                }
+                buf[count] = self.read(RBR);
+                count += 1;
+            }
+            (count, None)
+        }
+    }
+}

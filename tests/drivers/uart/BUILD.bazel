@@ -1,0 +1,23 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:uart_irq_boards.bzl", "UART_IRQ_BOARDS")
+
+# Real bytes down each board's console line, from the runner's end, by interrupt both ways, into
+# buffers swapped as they fill, at the rate the runner can write them.
+hermes_test(
+    name = "async_api",
+    srcs = ["async_api.rs"],
+    boards = UART_IRQ_BOARDS,
+    conf = "async.conf",
+    session = "async_api.session",
+    timeout_secs = 60,
+)
+
+# The port handed to a handler of the test's own, echoing what comes in.
+hermes_test(
+    name = "irq_driven",
+    srcs = ["irq_driven.rs"],
+    boards = UART_IRQ_BOARDS,
+    conf = "irq.conf",
+    session = "irq_driven.session",
+    timeout_secs = 60,
+)

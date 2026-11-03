@@ -826,3 +826,40 @@ config TICKLESS_KERNEL
 	  asks for an interrupt while it sleeps, either way.
 
 endmenu
+
+menu "RTIO"
+
+config RTIO
+	bool "Queues of I/O requests and of their completions"
+	depends on MULTITHREADING
+	help
+	  hermes::rtio, after Zephyr's subsys/rtio: contexts with requests that
+	  chain, go as transactions, read into a pool, and repeat until
+	  cancelled, and iodevs to send them to. Each context's delays use a
+	  kernel timer, so each takes one of MAX_TIMERS.
+
+config RTIO_WORKQ
+	bool "A thread for iodevs over drivers that block"
+	default y
+	depends on RTIO
+	help
+	  The I2C and SPI iodevs, whose drivers wait, run their requests one at
+	  a time on this thread, taking a slot of MAX_THREADS.
+
+config RTIO_WORKQ_STACK_SIZE
+	int "Stack size of the RTIO worker thread, in bytes"
+	default 4096
+	depends on RTIO_WORKQ
+
+config RTIO_WORKQ_PRIORITY
+	int "Priority of the RTIO worker thread"
+	default 8
+	depends on RTIO_WORKQ
+
+config RTIO_WORKQ_DEPTH
+	int "Units that can wait for the RTIO worker"
+	range 1 256
+	default 8
+	depends on RTIO_WORKQ
+
+endmenu

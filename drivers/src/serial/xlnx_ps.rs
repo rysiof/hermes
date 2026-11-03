@@ -78,3 +78,67 @@ impl Uart for XlnxPs {
         }
     }
 }
+
+#[cfg(CONFIG_UART_INTERRUPT_DRIVEN)]
+mod irq {
+    use super::*;
+    use crate::serial::{RxStop, UartIrq};
+
+    /// The transmit FIFO's empty, latched in `ISR`.
+    const INT_TX_EMPTY: u32 = 1 << 3;
+    /// Receive overrun, latched in `ISR`.
+    const INT_RX_OVERRUN: u32 = 1 << 5;
+    const INT_RX_FRAMING: u32 = 1 << 6;
+    const INT_RX_PARITY: u32 = 1 << 7;
+
+    /// A real one's FIFOs are 64 bytes each way; QEMU's 16, as §7.24 of the design found.
+    impl UartIrq for XlnxPs {
+        const TX_FIFO: usize = 16;
+
+        fn irq_init(&self) {
+            self.write(IDR, INT_ALL);
+            self.write(RXWM, 1);
+            self.write(ISR, INT_ALL);
+        }
+
+        fn tx_irq(&self, enable: bool) {
+            self.write(if enable { IER } else { IDR }, INT_TX_EMPTY);
+        }
+
+        fn rx_irq(&self, enable: bool) {
+            self.write(if enable { IER } else { IDR }, INT_RX_TRIGGER);
+        }
+
+        fn fifo_fill(&self, data: &[u8]) -> usize {
+            self.write(ISR, INT_TX_EMPTY);
+            let mut count = 0;
+            while count < data.len().min(Self::TX_FIFO) && self.read(SR) & SR_TX_FULL == 0 {
+                self.write(FIFO, u32::from(data[count]));
+                count += 1;
+            }
+            count
+        }
+
+        fn fifo_read(&self, buf: &mut [u8]) -> (usize, Option<RxStop>) {
+            let errors = self.read(ISR) & (INT_RX_OVERRUN | INT_RX_FRAMING | INT_RX_PARITY);
+            if errors != 0 {
+                self.write(ISR, errors);
+                let error = if errors & INT_RX_OVERRUN != 0 {
+                    RxStop::Overrun
+                } else if errors & INT_RX_PARITY != 0 {
+                    RxStop::Parity
+                } else {
+                    RxStop::Framing
+                };
+                return (0, Some(error));
+            }
+            let mut count = 0;
+            while count < buf.len() {
+                let Some(byte) = self.poll_in() else { break };
+                buf[count] = byte;
+                count += 1;
+            }
+            (count, None)
+        }
+    }
+}

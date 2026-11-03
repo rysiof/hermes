@@ -50,3 +50,38 @@ hermes_test(
     ],
     timeout_secs = 120,
 )
+
+# The PL022 moved by its interrupt, with the caller asleep: what's new, then the two above again.
+hermes_test(
+    name = "pl022_irq",
+    srcs = ["pl022_irq.rs"],
+    boards = ["qemu_cortex_m3"],
+    conf = "interrupt.conf",
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "pl022_by_interrupt",
+    srcs = ["pl022.rs"],
+    boards = ["qemu_cortex_m3"],
+    conf = "interrupt.conf",
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "nor_pl022_by_interrupt",
+    srcs = ["nor_pl022.rs"],
+    boards = ["qemu_cortex_m3"],
+    bench = True,
+    conf = "interrupt.conf",
+    overlay = "nor.overlay",
+    qemu_args = [
+        "-device",
+        "w25q80bl,id=nor_sfdp,bus=ssi,cs=0",
+        "-device",
+        "n25q128a13,id=nor_plain,bus=ssi,cs=1",
+        "-device",
+        "w25q256,id=nor_big,bus=ssi,cs=2",
+    ],
+    timeout_secs = 120,
+)

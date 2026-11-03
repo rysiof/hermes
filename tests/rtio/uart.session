@@ -1,0 +1,11 @@
+# Fed to the image by the runner, down its console's serial line.
+<* rtio says hello
+< ready
+> hi there
+< read: hi there
+< stream
+>| 0123456789012345678901234567890123456789
+< streamed 40
+< word?
+>| ping
+< then the reply

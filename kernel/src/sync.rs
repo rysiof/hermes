@@ -35,6 +35,8 @@ pub(crate) use futex::thread_killed as futex_thread_killed;
 pub use futex::{Futex, FutexError, WAKE_ALL};
 #[cfg(CONFIG_USERSPACE)]
 pub(crate) use futex::{wait_from_user as futex_wait_from_user, wake_from_user as futex_wake_from_user};
+#[cfg(all(CONFIG_MULTITHREADING, CONFIG_SPI_PL022_INTERRUPT))]
+pub(crate) use futex::{wait_word, wake_word};
 #[cfg(CONFIG_MULTITHREADING)]
 pub use locked::{Locked, LockedGuard};
 #[cfg(CONFIG_MULTITHREADING)]

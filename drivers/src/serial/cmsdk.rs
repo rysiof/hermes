@@ -68,3 +68,64 @@ impl Uart for Cmsdk {
         }
     }
 }
+
+#[cfg(CONFIG_UART_INTERRUPT_DRIVEN)]
+mod irq {
+    use super::*;
+    use crate::serial::UartIrq;
+
+    const CTRL_TX_IRQ_EN: u32 = 1 << 2;
+    const INT_TX: u32 = 1 << 0;
+
+    impl Cmsdk {
+        fn read(&self, word: usize) -> u32 {
+            // SAFETY: a register of this device's block, from the devicetree.
+            unsafe { (self.base as *mut u32).add(word).read_volatile() }
+        }
+
+        fn write(&self, word: usize, value: u32) {
+            // SAFETY: as in `read`.
+            unsafe { (self.base as *mut u32).add(word).write_volatile(value) }
+        }
+
+        fn control(&self, bits: u32, enable: bool) {
+            let ctrl = self.read(CTRL);
+            self.write(CTRL, if enable { ctrl | bits } else { ctrl & !bits });
+        }
+    }
+
+    /// One byte of buffer each way. Its transmit interrupt is on a line of its own, the second in the
+    /// devicetree, and says the buffer's emptied, staying up until it's cleared.
+    impl UartIrq for Cmsdk {
+        const TX_FIFO: usize = 1;
+
+        fn irq_init(&self) {
+            self.control(CTRL_TX_IRQ_EN | CTRL_RX_IRQ_EN, false);
+            self.write(INT_CLEAR, INT_TX | INT_RX);
+        }
+
+        /// Its status stays up, and the line with it, until it's cleared, enabled or not.
+        fn tx_irq(&self, enable: bool) {
+            self.control(CTRL_TX_IRQ_EN, enable);
+            if !enable {
+                self.write(INT_CLEAR, INT_TX);
+            }
+        }
+
+        fn rx_irq(&self, enable: bool) {
+            self.control(CTRL_RX_IRQ_EN, enable);
+            if !enable {
+                self.write(INT_CLEAR, INT_RX);
+            }
+        }
+
+        fn fifo_fill(&self, data: &[u8]) -> usize {
+            self.write(INT_CLEAR, INT_TX);
+            if data.is_empty() || self.read(STATE) & STATE_TX_FULL != 0 {
+                return 0;
+            }
+            self.write(DATA, u32::from(data[0]));
+            1
+        }
+    }
+}
