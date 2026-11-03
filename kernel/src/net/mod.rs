@@ -44,8 +44,12 @@ pub mod mqtt;
 pub mod sntp;
 #[cfg(CONFIG_NET_SOCKETS)]
 pub mod socket;
+#[cfg(all(CONFIG_NET_SOCKETS, CONFIG_NET_TCP))]
+pub mod stream;
 #[cfg(CONFIG_TFTP_LIB)]
 pub mod tftp;
+#[cfg(CONFIG_NET_TLS)]
+pub mod tls;
 #[cfg(CONFIG_WEBSOCKET_CLIENT)]
 pub mod websocket;
 

@@ -28,6 +28,8 @@ import threading
 import time
 import zlib
 
+import tls_peer
+
 BIND_V4 = "127.0.0.1"
 BIND_V6 = "::1"
 MONITOR_PROMPT = b"(qemu) "
@@ -378,6 +380,7 @@ class Peer:
         self.http_port = self.http.server_address[1]
         self.has_v6 = self.echo.socket_v6 is not None
         self.mqtt_subscriptions = {}
+        self.tls = tls_peer.TlsServices(self, Service, ThreadedHttp, HttpHandler, stream_bytes)
         self.control = Service(self, self.handle_control)
         self.raw = None
 
@@ -461,6 +464,8 @@ class Peer:
             return "none" if data is None else f"{len(data)} crc={zlib.crc32(data):08x}"
         if name == "mqtt-publish":
             return self.mqtt_publish_to_clients(words[1], words[2])
+        if name.startswith("tls-"):
+            return self.tls.command(words)
         return f"unknown {name}"
 
     def connect_in(self, guest_port, length, seed):

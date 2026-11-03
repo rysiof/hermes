@@ -229,6 +229,30 @@ pub struct ClientConfig<'a> {
     pub signature_schemes: &'a [SignatureScheme],
 }
 
+/// Both suites, AES first.
+pub const DEFAULT_SUITES: &[CipherSuite] = &[CipherSuite::Aes128GcmSha256, CipherSuite::ChaCha20Poly1305Sha256];
+/// Both signatures.
+pub const DEFAULT_SCHEMES: &[SignatureScheme] = &[SignatureScheme::Ed25519, SignatureScheme::EcdsaP256Sha256];
+
+impl<'a> ClientConfig<'a> {
+    /// For `server_name`, trusting `anchors`, with every suite and signature there is, and no time to
+    /// check validity against: see `at`.
+    pub const fn new(server_name: &'a str, anchors: &'a [&'a [u8]]) -> Self {
+        Self {
+            server_name,
+            trust: Trust { anchors, now: None },
+            cipher_suites: DEFAULT_SUITES,
+            signature_schemes: DEFAULT_SCHEMES,
+        }
+    }
+
+    /// The same, checking certificates' validity at `now`, in seconds since 1970.
+    pub const fn at(mut self, now: i64) -> Self {
+        self.trust.now = Some(now);
+        self
+    }
+}
+
 /// What a server has to show.
 #[derive(Clone, Copy, Debug)]
 pub struct ServerConfig<'a> {

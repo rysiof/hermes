@@ -143,3 +143,32 @@ hermes_test(
     timeout_secs = 60,
     deps = ["//drivers"],
 )
+
+# TLS 1.3 against OpenSSL, by Python's ssl module in net_peer: the image as a client of servers it should
+# and shouldn't trust, HTTPS and MQTT on that, and as a server for OpenSSL. virtio-rng seeds the CSPRNG.
+hermes_test(
+    name = "tls",
+    srcs = ["tls.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "tls.conf",
+    net_peer = True,
+    overlay = "tls.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off,hostfwd=tcp:127.0.0.1:0-:8443",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac={peer_mac}",
+        "-device",
+        "virtio-rng-pci",
+    ],
+    size = "large",
+    timeout_secs = 400,
+    deps = [
+        "//drivers",
+        "//kernel/crypto",
+        "//tools/net_peer/certs:test_certs",
+    ],
+)

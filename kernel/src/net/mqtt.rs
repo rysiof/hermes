@@ -1,8 +1,10 @@
-//! An MQTT 3.1.1 client, after Zephyr's `net/lib/mqtt`, on a TCP stream. It has one buffer each way, of
-//! `N` bytes, as long as the longest packet it's going to see. There's QoS 0 and 1, with clean sessions only,
-//! so a QoS 1 message whose connection is lost isn't sent again by this, and no will or credentials.
+//! An MQTT 3.1.1 client, after Zephyr's `net/lib/mqtt`, on a TCP stream, or with `CONFIG_MQTT_LIB_TLS` on
+//! TLS. It has one buffer each way, of `N` bytes, as long as the longest packet it's going to see. There's
+//! QoS 0 and 1, with clean sessions only, so a QoS 1 message whose connection is lost isn't sent again by
+//! this, and no will or credentials.
 
 use super::socket::{SocketError, TcpStream};
+use super::stream::ByteStream;
 use crate::net::Deadline;
 use crate::time::{self, Timeout};
 use core::net::SocketAddr;
@@ -27,11 +29,25 @@ pub enum ClientError {
     Unresponsive,
     /// The connection has ended.
     Closed,
+    /// TLS went wrong.
+    #[cfg(CONFIG_MQTT_LIB_TLS)]
+    Tls(super::tls::TlsStreamError),
 }
 
 impl From<SocketError> for ClientError {
     fn from(error: SocketError) -> Self {
         Self::Socket(error)
+    }
+}
+
+/// What the socket underneath says stays the socket's, so that a timeout is still a timeout.
+#[cfg(CONFIG_MQTT_LIB_TLS)]
+impl From<super::tls::TlsStreamError> for ClientError {
+    fn from(error: super::tls::TlsStreamError) -> Self {
+        match error {
+            super::tls::TlsStreamError::Socket(error) => Self::Socket(error),
+            other => Self::Tls(other),
+        }
     }
 }
 
@@ -48,9 +64,9 @@ pub struct Message<'a> {
     pub payload: &'a [u8],
 }
 
-/// A connection to a broker.
-pub struct Client<const N: usize> {
-    stream: TcpStream,
+/// A connection to a broker, over TCP unless it says otherwise.
+pub struct Client<const N: usize, S = TcpStream> {
+    stream: S,
     rx: [u8; N],
     rx_used: usize,
     /// How much of the front of `rx` was the last thing handed over, and has to go before reading more.
@@ -73,6 +89,31 @@ impl<const N: usize> Client<N> {
     ) -> Result<Self, ClientError> {
         let deadline = Deadline::new(timeout);
         let stream = TcpStream::connect(server, deadline.remaining())?;
+        Self::start(stream, client_id, keep_alive, deadline)
+    }
+}
+
+#[cfg(CONFIG_MQTT_LIB_TLS)]
+impl<'a, const N: usize> Client<N, super::tls::TlsStream<'a>> {
+    /// As [`Client::connect`], over TLS: MQTTS, with the broker's certificate checked by `tls`.
+    pub fn connect_tls(
+        server: SocketAddr,
+        tls: super::tls::ClientConfig<'a>,
+        client_id: &[u8],
+        keep_alive: u16,
+        timeout: Timeout,
+    ) -> Result<Self, ClientError> {
+        let deadline = Deadline::new(timeout);
+        let stream = super::tls::TlsStream::connect(server, tls, deadline.remaining())?;
+        Self::start(stream, client_id, keep_alive, deadline)
+    }
+}
+
+impl<const N: usize, S: ByteStream> Client<N, S>
+where
+    ClientError: From<S::Error>,
+{
+    fn start(stream: S, client_id: &[u8], keep_alive: u16, deadline: Deadline) -> Result<Self, ClientError> {
         let now = time::uptime_millis();
         let mut client = Self {
             stream,
@@ -183,7 +224,7 @@ impl<const N: usize> Client<N> {
     /// Says goodbye, and has that be the end of it.
     pub fn disconnect(mut self, timeout: Timeout) -> Result<(), ClientError> {
         self.stream.write_all(&DISCONNECT_PACKET, timeout)?;
-        self.stream.shutdown()?;
+        self.stream.shutdown(timeout)?;
         Ok(())
     }
 

@@ -1,0 +1,33 @@
+//! What HTTP and MQTT run over: a TCP stream, or TLS on one.
+
+use super::socket::{SocketError, TcpStream};
+use crate::time::Timeout;
+
+/// A stream of bytes each way, with timeouts.
+pub trait ByteStream {
+    type Error: Copy + core::fmt::Debug;
+
+    /// As much as there is, up to `out`'s length. `Ok(0)` is the end of the stream.
+    fn read(&mut self, out: &mut [u8], timeout: Timeout) -> Result<usize, Self::Error>;
+
+    fn write_all(&mut self, data: &[u8], timeout: Timeout) -> Result<(), Self::Error>;
+
+    /// Says there'll be no more from this end.
+    fn shutdown(&mut self, timeout: Timeout) -> Result<(), Self::Error>;
+}
+
+impl ByteStream for TcpStream {
+    type Error = SocketError;
+
+    fn read(&mut self, out: &mut [u8], timeout: Timeout) -> Result<usize, SocketError> {
+        TcpStream::read(self, out, timeout)
+    }
+
+    fn write_all(&mut self, data: &[u8], timeout: Timeout) -> Result<(), SocketError> {
+        TcpStream::write_all(self, data, timeout)
+    }
+
+    fn shutdown(&mut self, _timeout: Timeout) -> Result<(), SocketError> {
+        TcpStream::shutdown(self)
+    }
+}
