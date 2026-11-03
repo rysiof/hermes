@@ -7,6 +7,8 @@
 
 #[cfg(CONFIG_ADC)]
 pub mod adc;
+#[cfg(CONFIG_I2S)]
+pub mod audio;
 #[cfg(CONFIG_BBRAM)]
 pub mod bbram;
 pub mod bus;

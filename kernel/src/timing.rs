@@ -106,7 +106,7 @@ pub(crate) fn counter_low() -> u32 {
 }
 
 /// The counter as a bare number, and a mask of the bits it has.
-#[cfg(CONFIG_THREAD_RUNTIME_STATS)]
+#[cfg(any(CONFIG_THREAD_RUNTIME_STATS, CONFIG_I2S))]
 pub(crate) fn counter_masked() -> (u64, u64) {
     let bits = source::bits();
     let mask = if bits >= 64 { u64::MAX } else { (1 << bits) - 1 };

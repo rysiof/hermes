@@ -1,0 +1,12 @@
+description: An emulated sound device, which plays a block at each tick of the kernel's clock, and captures what it plays
+compatible: "hermes,i2s-emul"
+include: base.yaml
+properties:
+  blocks:
+    type: int
+    required: true
+    description: How many blocks can be queued each way.
+  block-size:
+    type: int
+    required: true
+    description: The most bytes a block can have.

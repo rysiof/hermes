@@ -280,6 +280,29 @@ pub fn find(device_id: u32) -> Result<Transport, VirtioError> {
     })
 }
 
+/// A line and its priority, as the devicetree gives them.
+pub type Interrupt = (u32, u8);
+
+/// As `find`, with the interrupt the device comes in on, for a driver that waits for one: an MMIO slot's
+/// own, or on PCI, what a `hermes,virtio-pci-intx` node says for its slot, as INTx is routed by the machine.
+/// `None` where the devicetree doesn't say.
+pub fn find_with_interrupt(device_id: u32) -> Result<(Transport, Option<Interrupt>), VirtioError> {
+    let mut search = Search::default();
+    #[cfg(CONFIG_VIRTIO_MMIO)]
+    if let Some((transport, slot)) = mmio::find_slot(device_id, &mut search) {
+        return Ok((transport, mmio::interrupt(slot)));
+    }
+    #[cfg(CONFIG_VIRTIO_PCI)]
+    if let Some((transport, slot)) = pci::find_slot(device_id, &mut search) {
+        return Ok((transport, pci::interrupt(slot)));
+    }
+    Err(if search.unsupported {
+        VirtioError::Unsupported
+    } else {
+        VirtioError::NotFound
+    })
+}
+
 #[cfg(CONFIG_VIRTIO_MMIO)]
 mod mmio {
     use super::{MMIO_CLAIMS, Search, Transport, Window, claim};
@@ -300,6 +323,10 @@ mod mmio {
     }
 
     pub(super) fn find(device_id: u32, search: &mut Search) -> Option<Transport> {
+        find_slot(device_id, search).map(|(transport, _)| transport)
+    }
+
+    pub(super) fn find_slot(device_id: u32, search: &mut Search) -> Option<(Transport, usize)> {
         let mut slot = 0;
         macro_rules! try_node {
             ($node:ident) => {
@@ -310,7 +337,7 @@ mod mmio {
                     device_id,
                     search,
                 ) {
-                    return Some(found);
+                    return Some((found, slot));
                 }
                 slot += 1;
             };
@@ -318,6 +345,26 @@ mod mmio {
         hermes_dt::dt_foreach_okay_virtio_mmio!(try_node);
         let _ = slot;
         None
+    }
+
+    /// The interrupt of the slot this many okay nodes in.
+    pub(super) fn interrupt(slot: usize) -> Option<super::Interrupt> {
+        let mut at = 0;
+        let mut found = None;
+        macro_rules! look {
+            ($node:ident) => {
+                if at == slot {
+                    found = Some((
+                        hermes_dt::nodes::$node::IRQ,
+                        hermes_dt::nodes::$node::IRQ_PRIORITY,
+                    ));
+                }
+                at += 1;
+            };
+        }
+        hermes_dt::dt_foreach_okay_virtio_mmio!(look);
+        let _ = at;
+        found
     }
 }
 
@@ -380,6 +427,29 @@ mod pci {
     }
 
     pub(super) fn find(device_id: u32, search: &mut Search) -> Option<Transport> {
+        find_slot(device_id, search).map(|(transport, _)| transport)
+    }
+
+    /// Where an image says the slot's INTA comes in.
+    pub(super) fn interrupt(slot: usize) -> Option<super::Interrupt> {
+        // Most images say nothing, and then this is never used.
+        #[allow(unused_macros)]
+        macro_rules! look {
+            ($node:ident) => {
+                if hermes_dt::nodes::$node::SLOT as usize == slot {
+                    return Some((
+                        hermes_dt::nodes::$node::IRQ,
+                        hermes_dt::nodes::$node::IRQ_PRIORITY,
+                    ));
+                }
+            };
+        }
+        hermes_dt::dt_foreach_okay_hermes_virtio_pci_intx!(look);
+        let _ = slot;
+        None
+    }
+
+    pub(super) fn find_slot(device_id: u32, search: &mut Search) -> Option<(Transport, usize)> {
         for (slot, device) in pci::devices() {
             if device_type(&device) != Some(device_id)
                 || PCI_CLAIMS.load(core::sync::atomic::Ordering::Relaxed) & 1 << slot != 0
@@ -389,7 +459,7 @@ mod pci {
             match take(slot, device, device_id) {
                 Ok(transport) => {
                     claim(&PCI_CLAIMS, slot);
-                    return Some(transport);
+                    return Some((transport, slot));
                 }
                 Err(_) => search.unsupported = true,
             }

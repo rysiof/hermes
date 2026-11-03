@@ -38,4 +38,9 @@
         compatible = "virtio,device20";
         status = "disabled";
     };
+
+    sound0: virtio-sound0 {
+        compatible = "virtio,device25";
+        status = "disabled";
+    };
 };

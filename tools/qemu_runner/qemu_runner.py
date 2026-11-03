@@ -21,6 +21,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
+import audio_check
 import log_decode
 import net_peer
 
@@ -769,6 +770,11 @@ def main():
     )
     parser.add_argument("--disk-fsck", action="store_true", help="Run fsck.fat on the disk after.")
     parser.add_argument("--console-serial", type=int, default=0, help="Which of the machine's serial ports is the console.")
+    parser.add_argument(
+        "--audio-expect",
+        help="Have QEMU record what's played to a WAV file, at {audio_wav} in its arguments, and check it against"
+        " this file's tones afterwards: see tools/qemu_runner/audio_check.py.",
+    )
     args = parser.parse_args()
     args.transcript_patterns = None
     if args.transcript:
@@ -789,6 +795,11 @@ def main():
     if args.net_raw_peer:
         raw_peer = net_peer.RawPeer()
         args.qemu_arg = [arg.replace("{raw_port}", str(raw_peer.port)) for arg in args.qemu_arg]
+
+    audio_wav = None
+    if args.audio_expect:
+        audio_wav = os.path.join(os.environ.get("TEST_TMPDIR", tempfile.gettempdir()), "audio.wav")
+        args.qemu_arg = [arg.replace("{audio_wav}", audio_wav) for arg in args.qemu_arg]
 
     reset_log = None
     bench = None
@@ -867,6 +878,15 @@ def main():
 
     if not problems and disk:
         problems = check_disk(disk, args)
+
+    if not problems and audio_wav:
+        with open(args.audio_expect, encoding="utf-8") as f:
+            problems = audio_check.check(audio_wav, f.read())
+        if outputs := os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR"):
+            # For listening to, when it's wrong.
+            if os.path.exists(audio_wav):
+                with open(audio_wav, "rb") as source, open(os.path.join(outputs, "audio.wav"), "wb") as copy:
+                    copy.write(source.read())
 
     if args.expect_problem:
         # An image meant to fail still has to log what it should, unless that's how it's meant to

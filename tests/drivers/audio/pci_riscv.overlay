@@ -1,0 +1,13 @@
+&sound0 {
+    status = "okay";
+};
+
+/* Where QEMU's command line puts the device, and where the machine routes that slot's INTA. */
+/ {
+    sound_intx: sound-intx {
+        compatible = "hermes,virtio-pci-intx";
+        slot = <2>;
+        interrupt-parent = <&plic>;
+        interrupts = <34 1>;
+    };
+};

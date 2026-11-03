@@ -2,7 +2,11 @@ load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 
 py_binary(
     name = "qemu_runner",
-    srcs = ["qemu_runner.py"],
+    srcs = [
+        "audio_check.py",
+        "qemu_runner.py",
+    ],
+    imports = ["."],
     visibility = ["//visibility:public"],
     deps = ["//tools/log_decode:lib", "//tools/net_peer:lib"],
 )
@@ -11,10 +15,22 @@ py_test(
     name = "qemu_runner_test",
     size = "small",
     srcs = [
+        "audio_check.py",
         "qemu_runner.py",
         "qemu_runner_test.py",
     ],
     imports = ["."],
     main = "qemu_runner_test.py",
     deps = ["//tools/log_decode:lib", "//tools/net_peer:lib"],
+)
+
+py_test(
+    name = "audio_check_test",
+    size = "small",
+    srcs = [
+        "audio_check.py",
+        "audio_check_test.py",
+    ],
+    imports = ["."],
+    main = "audio_check_test.py",
 )
