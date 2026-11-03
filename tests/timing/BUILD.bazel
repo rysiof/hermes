@@ -1,0 +1,78 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS", "SMP_BOARDS")
+
+# QEMU counting instructions rather than the host's time: 16 ns of the guest's time each, and when the
+# guest is idle, straight on to what's due. So latency is the same on a busy host as on an idle one,
+# though in QEMU's instructions, not a real CPU's. It can't count with several host threads, so not on
+# SMP_BOARDS.
+ICOUNT = ["-icount", "shift=4,align=off,sleep=off"]
+
+# An idle second is a handful of timer interrupts, on every timer there is, and on several CPUs too.
+# Not with the simulator's seeds, which bring timer interrupts early on purpose.
+hermes_test(
+    name = "tickless",
+    srcs = ["tickless.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS + SMP_BOARDS,
+    sim_seeds = 0,
+)
+
+# And one every tick, from the same source, without CONFIG_TICKLESS_KERNEL.
+hermes_test(
+    name = "tickful",
+    srcs = ["tickless.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS + SMP_BOARDS,
+    conf = "tickful.conf",
+    sim_seeds = 0,
+)
+
+# Latency and jitter, printed, under -icount, where the numbers mean the same from run to run.
+hermes_test(
+    name = "latency",
+    srcs = ["latency.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS,
+    qemu_args = ICOUNT,
+    timeout_secs = 60,
+)
+
+# And on the host's time, as everything else runs, where the gates have to allow for a busy host.
+hermes_test(
+    name = "latency_realtime",
+    srcs = ["latency.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS + SMP_BOARDS,
+    timeout_secs = 60,
+)
+
+# Microseconds, at ten of them a tick.
+hermes_test(
+    name = "micros",
+    srcs = ["micros.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS + SMP_BOARDS,
+    conf = "micros.conf",
+    timeout_secs = 60,
+)
+
+# Which ports take an interrupt inside a handler: only Cortex-M. Not the simulator, where a handler
+# can't wait for time to pass, nor several CPUs, where the timer's interrupt goes to another.
+hermes_test(
+    name = "nesting",
+    srcs = ["nesting.rs"],
+    boards = [b for b in ALL_BOARDS + PORT_BOARDS if b != "native_sim"],
+)
+
+# The clock's rate, against the RTC, on the boards that have one: QEMU's pl031, Goldfish and CMOS.
+hermes_test(
+    name = "rate",
+    srcs = ["rate.rs"],
+    boards = ["native_sim", "qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_x86_64"],
+    sim_seeds = 0,
+    timeout_secs = 60,
+)
+
+# An hour and a half asleep, past every 32-bit counter's wrap, which -icount makes take seconds.
+hermes_test(
+    name = "long",
+    srcs = ["long.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS,
+    qemu_args = ICOUNT,
+    timeout_secs = 120,
+)
