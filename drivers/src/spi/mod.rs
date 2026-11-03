@@ -10,6 +10,8 @@ pub mod nor;
 pub mod pl022;
 #[cfg(CONFIG_SPI_SIM)]
 pub mod sim;
+#[cfg(CONFIG_SPI_SIM_SENSORS)]
+pub mod sim_sensors;
 
 /// How to find a controller, by its class alone.
 pub type SpiRef = &'static (dyn SpiController + Sync);

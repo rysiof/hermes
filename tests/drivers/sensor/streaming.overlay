@@ -1,0 +1,56 @@
+/ {
+    /* Chip selects on 0 to 2, and the parts' interrupt lines on 4 to 6. */
+    sensor_gpio: sensor-gpio {
+        compatible = "hermes,sim-gpio";
+        ngpios = <8>;
+        gpio-controller;
+        #gpio-cells = <2>;
+    };
+
+    sim_sensors: sim-sensors {
+        compatible = "hermes,sim-sensor-i2c";
+        #address-cells = <1>;
+        #size-cells = <0>;
+        irq-gpio-path = "/sensor-gpio";
+        irq-pins = <4>;
+
+        accel_i2c: lis3dh@18 {
+            compatible = "st,lis3dh";
+            reg = <0x18>;
+            irq-gpio-path = "/sensor-gpio";
+            irq-pin = <4>;
+        };
+    };
+
+    sim_sensor_spi: sim-sensor-spi {
+        compatible = "hermes,sim-sensor-spi";
+        #address-cells = <1>;
+        #size-cells = <0>;
+        cs-gpio-path = "/sensor-gpio";
+        irq-gpio-path = "/sensor-gpio";
+        irq-pins = <5 6>;
+
+        /* No interrupt line, so no triggers. */
+        env_spi: bme280@0 {
+            compatible = "bosch,bme280";
+            reg = <0>;
+            cs-gpio-path = "/sensor-gpio";
+        };
+
+        accel_spi: lis3dh@1 {
+            compatible = "st,lis3dh";
+            reg = <1>;
+            cs-gpio-path = "/sensor-gpio";
+            irq-gpio-path = "/sensor-gpio";
+            irq-pin = <5>;
+        };
+
+        imu: lsm6dso@2 {
+            compatible = "st,lsm6dso";
+            reg = <2>;
+            cs-gpio-path = "/sensor-gpio";
+            irq-gpio-path = "/sensor-gpio";
+            irq-pin = <6>;
+        };
+    };
+};

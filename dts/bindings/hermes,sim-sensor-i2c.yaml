@@ -1,6 +1,7 @@
 description: >-
   An I2C bus in software only, with models of sensors on it: a BME280 at 0x76, a LIS3DH at 0x18, an SHT3x at
   0x44, an INA219 at 0x40, a smart battery at 0x0b and a charger at 0x09. What's found to work on it hasn't been shown to work on the real parts.
+  The LIS3DH's INT1 is driven on the first of irq-pins of the simulated port at irq-gpio-path, if that's given.
 compatible: "hermes,sim-sensor-i2c"
 include: base.yaml
 bus: i2c
@@ -11,3 +12,9 @@ properties:
   "#size-cells":
     type: int
     const: 0
+  irq-gpio-path:
+    type: string
+    default: ""
+  irq-pins:
+    type: array
+    default: [0]

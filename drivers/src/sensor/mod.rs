@@ -1,9 +1,16 @@
 //! Sensors, as a class. What each part does is in `hermes_kcore::sensor`, generic over its bus. This puts
 //! one on the bus its devicetree node is under, and keeps it to one request at a time.
+//!
+//! Parts written over `hermes_kcore::sensor::transport` go through `wired` instead, which puts them on
+//! I2C or SPI and wires up their interrupt line, for triggers, which `trigger` gets to a thread.
 
 use crate::bus::{BusLock, SetOnce, parent_api};
 use crate::i2c::{I2cError, I2cRef};
 use hermes_kcore::sensor::{Attribute, Channel, Sensor, SensorError, SensorPart, SensorValue};
+
+#[cfg(CONFIG_SENSOR_TRIGGER)]
+pub mod trigger;
+pub mod wired;
 
 /// How to find a sensor, by its class alone.
 pub type SensorRef = &'static dyn Sensor;
@@ -106,19 +113,26 @@ define_part!(
     hermes_kcore::sensor::lsm303::Lsm303Mag,
     |node| { hermes_kcore::sensor::lsm303::Lsm303Mag::new(node::REG_ADDR as u8) }
 );
-define_part!(
+wired::define_wired!(
     CONFIG_BME280,
     bme280,
     dt_foreach_okay_bosch_bme280,
     hermes_kcore::sensor::bme280::Bme280,
-    |node| { hermes_kcore::sensor::bme280::Bme280::new(node::REG_ADDR as u8) }
+    hermes_kcore::sensor::bme280::Bme280::new()
 );
-define_part!(
+wired::define_wired!(
     CONFIG_LIS3DH,
     lis3dh,
     dt_foreach_okay_st_lis3dh,
     hermes_kcore::sensor::lis3dh::Lis3dh,
-    |node| { hermes_kcore::sensor::lis3dh::Lis3dh::new(node::REG_ADDR as u8) }
+    hermes_kcore::sensor::lis3dh::Lis3dh::new()
+);
+wired::define_wired!(
+    CONFIG_LSM6DSO,
+    lsm6dso,
+    dt_foreach_okay_st_lsm6dso,
+    hermes_kcore::sensor::lsm6dso::Lsm6dso,
+    hermes_kcore::sensor::lsm6dso::Lsm6dso::new()
 );
 define_part!(
     CONFIG_SHT3XD,

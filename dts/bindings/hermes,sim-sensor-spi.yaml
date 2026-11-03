@@ -1,0 +1,24 @@
+description: >-
+  An SPI controller in software only, with models of sensors on it: a BME280 on chip select 0, a
+  LIS3DH on 1 and an LSM6DSO on 2. The chip selects are those pins of the port at cs-gpio-path. The
+  LIS3DH's and LSM6DSO's INT1 lines are driven, in that order, on irq-pins of the simulated port at
+  irq-gpio-path. What's found to work on it hasn't been shown to work on the real parts.
+compatible: "hermes,sim-sensor-spi"
+include: base.yaml
+bus: spi
+properties:
+  "#address-cells":
+    type: int
+    const: 1
+  "#size-cells":
+    type: int
+    const: 0
+  cs-gpio-path:
+    type: string
+    required: true
+  irq-gpio-path:
+    type: string
+    default: ""
+  irq-pins:
+    type: array
+    default: [0, 1]

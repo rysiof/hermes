@@ -91,6 +91,10 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `can` | `can_loopback` | *runs* | Every board, and all software |
 | `sensor` | `tmp105`, `tmp421`, `lsm303dlhc` magnetometer | *runs* | QEMU's models, on its SBCon, with values set by QOM |
 | `sensor` | `bme280`, `lis3dh`, `sht3x`, `ina219` | *model* | Emulators by the same hand on a simulated bus, on every board. Not claimed to work on a part |
+| `sensor` | `lsm6dso`, an accelerometer and gyroscope with a FIFO | *model* | An emulator by the same hand, on the simulated SPI controller, on every board. Without its own FIFO timestamps, or its motion and tap engines |
+| `sensor` | SPI for `bme280`, `lis3dh` and `lsm6dso` | *model* | `hermes,sim-sensor-spi`, with chip selects on GPIO pins that the emulators see, on every board |
+| `sensor` | `sensor_trigger_set`: data ready, threshold, FIFO watermark and full, from a part's interrupt line to a thread | *model* | Emulators driving a simulated GPIO port's lines, on every board. A simulated port calls back in the thread that moved the line, not an interrupt. *absent* on QEMU: no sensor model's line can be wired to a GPIO controller from the command line. No motion trigger |
+| `sensor` | `sensor_read` and decoders: raw, timestamped buffers, a FIFO's worth at a time | *model* | Against the same emulators. Synchronous, with no RTIO backend and no `SENSOR_STREAM` submission: `hermes::sensor::Stream` stands in. Timestamps are as fine as the kernel's tick |
 | `adc` | Xilinx XADC | *runs*, in its interface | `xilinx-zynq-a9`. QEMU's converts nothing, so the values are put in its registers by the test |
 | `adc` | `adc_emul` | *runs* | Every board, and all software |
 | `dac` | `dac_emul` | *runs* | Every board, and all software. QEMU has no DAC that does anything |
@@ -155,8 +159,9 @@ networking, §7.31 for interrupt-driven I/O and RTIO, §7.29 for the rest.
 | `subsys/rtio`: SQEs, CQEs, chains, transactions, mempool reads, multishot, cancelling, callback, delay, NOP, tiny writes | `hermes::rtio` (`RTIO`), rules in `kcore::rtio` | *runs* | 39 boards with threads, and the host. `RTIO_OP_AWAIT`, I3C and the I2C configure and recover ops aren't here |
 | `rtio_workq`, I2C and SPI iodevs | `RTIO_WORKQ`, `I2cIodev`, `SpiIodev` | *runs* | QEMU's SBCon with a TMP105 and an AT24, and its PL022 in loopback, on `qemu_cortex_m3`; the simulated buses on 39 boards |
 | A UART iodev | `rtio_uart_iodev!` | *runs* | 22 consoles, and `samples/serial_rtio` |
+| Sensor fusion, which Zephyr leaves to its sensing subsystem's sensors | `kcore::sensor::fusion`: quaternions, fixed-rate integration, Madgwick's filter | *runs* | Host tests against known rotations and a simulated flight; `samples/attitude` on 39 boards, fed by the LSM6DSO's emulator. No magnetometer, so yaw drifts |
 
-**Still absent, of `kernel/`, `lib/` and `subsys/`:** `LOG_HEXDUMP`. TLS, and so HTTPS and MQTTS, and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
+**Still absent, of `kernel/`, `lib/` and `subsys/`:** The sensing subsystem (`subsys/sensing`): its sensor manager and virtual sensors. `LOG_HEXDUMP`. TLS, and so HTTPS and MQTTS, and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
 POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB, Bluetooth, DFU and MCUmgr, coredump, retention, secure storage, `nvmem`, `kvss`, `mpipe`, IPC service, `dsp`, CPU frequency scaling.
 
 **Still absent from that list:** `pinctrl`, as QEMU's models have no pins to move; `led_strip`, `gnss`, `crc` as a device class

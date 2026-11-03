@@ -1,7 +1,8 @@
-description: Bosch BME280 temperature, pressure and humidity sensor
+description: >-
+  Bosch BME280 temperature, pressure and humidity sensor, on I2C, where reg is its address, or on
+  SPI, where reg is its chip select
 compatible: "bosch,bme280"
-include: base.yaml
-on-bus: i2c
+include: [base.yaml, "hermes,sensor-wiring.yaml"]
 properties:
   reg:
     required: true

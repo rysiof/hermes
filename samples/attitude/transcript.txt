@@ -1,0 +1,10 @@
+Hermes attitude sample: an IMU's batches, woken by its interrupt, through Madgwick's filter
+104 Hz, batches of 13, for 4 seconds
+# Each second's attitude, and the truth's. The last digits depend on how each target rounds.
+\[1 s\] roll +-?\d+\.\d pitch +-?\d+\.\d yaw +-?\d+\.\d +truth +-?\d+\.\d +-?\d+\.\d +-?\d+\.\d +tilt off by \d\.\d\d
+\[2 s\] roll +-?\d+\.\d pitch +-?\d+\.\d yaw +-?\d+\.\d +truth +-?\d+\.\d +-?\d+\.\d +-?\d+\.\d +tilt off by \d\.\d\d
+\[3 s\] roll +-?\d+\.\d pitch +-?\d+\.\d yaw +-?\d+\.\d +truth +-?\d+\.\d +-?\d+\.\d +-?\d+\.\d +tilt off by \d\.\d\d
+\[4 s\] roll +-?\d+\.\d pitch +-?\d+\.\d yaw +-?\d+\.\d +truth +-?\d+\.\d +-?\d+\.\d +-?\d+\.\d +tilt off by \d\.\d\d
+416 samples in \d+ batches
+roll and pitch stayed within 2 degrees of the truth
+done

@@ -92,3 +92,19 @@ macro_rules! define_sim_gpio {
 }
 
 hermes_dt::dt_foreach_okay_hermes_sim_gpio!(define_sim_gpio);
+
+/// The port at this devicetree path, for what drives its lines from outside, as the simulated
+/// sensors' interrupt lines do.
+pub fn port_at(path: &str) -> Option<&'static Port> {
+    // Unused when there are none.
+    let _ = path;
+    macro_rules! find {
+        ($node:ident) => {
+            if hermes_dt::nodes::$node::PATH == path {
+                return Some(&$node::PORT);
+            }
+        };
+    }
+    hermes_dt::dt_foreach_okay_hermes_sim_gpio!(find);
+    None
+}
