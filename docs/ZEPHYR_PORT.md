@@ -115,7 +115,7 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `sdhc` | Under `storage`, on `sdhci-pci` | *runs* | From before: there's no separate class |
 
 **Ported since.** A protocol's label says who's on the other end, as a stack that only agrees with itself proves little. `docs/DESIGN.md` has the detail: §7.25 for SMP, §7.27 for
-networking, §7.29 for the rest.
+networking, §7.31 for interrupt-driven I/O and RTIO, §7.29 for the rest.
 
 | Zephyr | Hermes | Label | Notes |
 |---|---|---|---|
@@ -140,8 +140,15 @@ networking, §7.29 for the rest.
 | Modbus TCP | `net::modbus` | *runs*, against itself | The standard's worked examples on the host |
 | Modbus RTU | `kcore::modbus` | *model* | Known CRCs. There's nothing on a serial line to talk to |
 | ISO-TP | `hermes::isotp` | *runs*, against itself | On `can_loopback`, on every threaded board |
+| `uart_irq_*` | `UartIrq`, `uart::Port::irq_driven` (`UART_INTERRUPT_DRIVEN`) | *runs* | PL011, NS16550 by memory and port, CMSDK, SiFive, Cadence, as each board's console: 22 boards. §7.31 |
+| `uart_tx`, `uart_rx_enable` and the rest of the asynchronous API | `uart::Port` (`UART_ASYNC_API`) | *runs* | The same 22, with the runner writing down the line at full rate; a buffer swap loses nothing. Not over DMA: nothing on QEMU paces one. Line errors are *model* |
+| `CONFIG_SPI_PL022_INTERRUPT` | The same | *runs* | QEMU's PL022, whose frames all move inside the write that sends them, so nothing else runs during a transaction there |
+| Interrupt-driven I2C | | *absent* | Versatile's SBCon has no interrupt; ICH9's is PCI INTx, which isn't routed here |
+| `subsys/rtio`: SQEs, CQEs, chains, transactions, mempool reads, multishot, cancelling, callback, delay, NOP, tiny writes | `hermes::rtio` (`RTIO`), rules in `kcore::rtio` | *runs* | 39 boards with threads, and the host. `RTIO_OP_AWAIT`, I3C and the I2C configure and recover ops aren't here |
+| `rtio_workq`, I2C and SPI iodevs | `RTIO_WORKQ`, `I2cIodev`, `SpiIodev` | *runs* | QEMU's SBCon with a TMP105 and an AT24, and its PL022 in loopback, on `qemu_cortex_m3`; the simulated buses on 39 boards |
+| A UART iodev | `rtio_uart_iodev!` | *runs* | 22 consoles, and `samples/serial_rtio` |
 
-**Still absent, of `kernel/`, `lib/` and `subsys/`:** RTIO. `LOG_HEXDUMP`. TLS, and so HTTPS and MQTTS, and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
+**Still absent, of `kernel/`, `lib/` and `subsys/`:** `LOG_HEXDUMP`. TLS, and so HTTPS and MQTTS, and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
 POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB, Bluetooth, DFU and MCUmgr, coredump, retention, secure storage, `nvmem`, `kvss`, `mpipe`, IPC service, `dsp`, CPU frequency scaling.
 
 **Still absent from that list:** `pinctrl`, as QEMU's models have no pins to move; `led_strip`, `gnss`, `crc` as a device class

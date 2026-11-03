@@ -1282,8 +1282,8 @@ stands for a GPIO, which `GpioChipSelect` is for. Nothing else is imitated: the 
 | PL022 on a shared line | By the image, on TX FIFO half-empty. Two PL022s per line, behind QEMU's OR gate | QEMU's model, on lines 11 and 24 |
 | Simulated pins | Callbacks run in the caller, not in an interrupt | A simulation |
 
-No transaction here waits for an interrupt. They're polled, including the PL022's, whose interrupt only offers to tell someone once
-there's room. Pin callbacks run in the handler, and a level interrupt keeps coming until the callback deals with it, or the
+No transaction here waits for an interrupt, unless `CONFIG_SPI_PL022_INTERRUPT` has the PL022's move it (§7.31). They're polled
+otherwise, including the PL022's, whose interrupt then only offers to tell someone once there's room. Pin callbacks run in the handler, and a level interrupt keeps coming until the callback deals with it, or the
 storm guard masks the line. `configure` turns a pin's interrupt off, as what it was asked for may no longer mean the same.
 
 **Sharing.** A transaction takes too long to mask interrupts for, and drivers are below the kernel's mutexes. So `BusLock` is an
@@ -2274,8 +2274,8 @@ blocks. `suspend` is at the next block, except on a chain that the hardware's ru
 a time, barriers, then `DMASEV`. It's tested by being run, on the host, by a small interpreter of what the TRM says, and on QEMU's model. A channel's event is its number.
 A program that's too long is an error: 1024 bytes each, by `CONFIG_DMA_PL330_PROGRAM_SIZE`.
 
-**Peripherals.** Nothing on QEMU connects a peripheral's request line to a DMA controller, on any board here. So there's no `uart_async` or
-`spi_transceive` path, as that would be faking pacing. Exactly what was tried, by reading the models and running what could be:
+**Peripherals.** Nothing on QEMU connects a peripheral's request line to a DMA controller, on any board here. So the asynchronous UART and
+the PL022's interrupt path (§7.31) don't use DMA, as that would be faking pacing. Exactly what was tried, by reading the models and running what could be:
 
 | What | Finding |
 |---|---|
@@ -2733,6 +2733,143 @@ What they found: networking didn't compile on boards without compare-and-swap, a
 that's only `core`'s, and the samples now run on RV32E. Raising a line twice before its handler runs is one interrupt, which is right, and
 `samples/modules` had counted on two. The log has no hexdump, so `samples/logging` formats its own.
 
+### 7.31 Interrupt-driven and asynchronous I/O, and RTIO
+
+Until this, every serial byte out and every bus transfer was polled: a thread doing I/O spun, and nothing below it ran. What's
+here is Zephyr's `uart_irq_*` and asynchronous UART API, a PL022 whose transactions are moved by its interrupt, and RTIO, with
+iodevs for UARTs, I2C and SPI.
+
+```rust
+hermes::rtio_define!(R, sqes = 8, cqes = 16, pool = 8 * 16);
+hermes::rtio_uart_iodev!(SERIAL, hermes::uart::ConsoleDevice, &hermes::uart::CONSOLE, Some(20_000));
+static SENSOR: hermes::rtio::I2cIodev = hermes::rtio::I2cIodev::new("i2c0", 0x48);
+
+R.prepare(Sqe::tiny_write(&SENSOR, &[0x00]).unwrap().transaction())?;   // one transfer: the register,
+R.prepare(Sqe::read(&SENSOR, value).chained())?;                        // then its value, with a repeated START,
+R.prepare(Sqe::write(SERIAL.tx(), b"read it\n"))?;                       // then a line, only if that worked
+R.submit(3, Timeout::Forever)?;
+let stream = R.prepare(Sqe::read_multishot(SERIAL.rx(), 1, 16))?;      // and what's typed, for ever, into the pool
+```
+
+**Where things are.** As everywhere else, the decisions are in `kcore`, in safe code, against models: `kcore::uart` is receiving
+into the caller's buffers with a swap and an idle timeout, and sending from one; `kcore::rtio` is the executor; `kcore::spi::pl022::pump`
+is one step of a transaction from its interrupt. Drivers get `UartIrq`, Zephyr's FIFO-level interface, and the PL022 a job cell for its
+handler. The kernel has `hermes::uart`, `hermes::rtio` and the iodevs.
+
+| Zephyr | Hermes | Kconfig | Label | Against |
+|---|---|---|---|---|
+| `uart_irq_*`, `uart_irq_callback_set` | `UartIrq`, `Port::irq_driven` | `UART_INTERRUPT_DRIVEN` | *runs* | A handler of a test's own, echoing lines, and under the asynchronous API, on 22 boards |
+| `uart_tx`, `uart_tx_abort`, `uart_rx_enable`, `uart_rx_buf_rsp`, `uart_rx_disable`, `uart_callback_set` | `Port::tx`, `tx_abort`, `rx_enable`, `rx_buf_rsp`, `rx_disable`, `set_callback` | `UART_ASYNC_API` | *runs* | PL011, NS16550 by memory and by port, CMSDK, SiFive and Cadence, as each board's console, with the runner writing down the line |
+| `spi_pl022` with `CONFIG_SPI_PL022_INTERRUPT` | The same | `SPI_PL022_INTERRUPT` | *runs* | QEMU's PL022 on MPS2, in loopback and with its NOR chips |
+| `subsys/rtio`: queues, chains, transactions, priorities, the mempool, multishot, cancelling | `kcore::rtio`, `hermes::rtio` | `RTIO` | *runs* | 39 boards, over the simulated buses |
+| `rtio_workq`, `i2c_rtio_default`, `spi_rtio` | The RTIO worker; `I2cIodev`, `SpiIodev` | `RTIO_WORKQ` | *runs* | QEMU's SBCon with its TMP105 and AT24, and its PL022 in loopback, polled and by interrupt, on `qemu_cortex_m3`; the simulated buses everywhere |
+| A UART's RTIO iodev | `rtio_uart_iodev!` | `RTIO` and `UART_ASYNC_API` | *runs* | 22 consoles, and `samples/serial_rtio` |
+| `uart_async` over DMA | | | *absent* | Nothing on QEMU paces a UART's DMA: see §7.24 |
+| Interrupt-driven I2C | | | *absent* | No I2C controller here interrupts a CPU: below |
+
+**Receiving.** A caller gives a buffer, and the next when asked, by `RxBufRequest`. A full one is said, handed back and swapped for
+the next, and what's arrived in one that isn't full is said when the line's been quiet for the timeout given. With no next buffer
+given in time, receiving stops: the rest stay in the UART, and QEMU's models hold back what's still to come rather than lose it, as
+a UART with flow control would. That's tested, and so is a flood of 1,000 bytes at whatever rate the runner can write them, into
+16-byte buffers, with not a byte lost, which the console's own input, with its ring, drops 744 of. A byte the UART reports an
+error with is dropped, and receiving stops, saying why: PL011's data register, a 16550's line status and Cadence's status say it.
+QEMU never reports one, so that's *model*.
+
+**Where callbacks run, and the bug that decided it.** Events go to the callback with the kernel lock held, as a timer's expiry
+does, from the handler, the idle timer, or the call that caused them. Without that, `rx_enable` looking for bytes that came while
+the interrupt was off, and the handler doing the same, interleaved what they said: on every PL011 board, `0123456789012345671890...`.
+A callback can call the port, as the borrow of its state ends before it's called.
+
+**What each UART's model needed.** A CMSDK UART's transmit status says the buffer's emptied only if its interrupt was on as the byte
+went, and it stays up, line and all, until it's cleared, enabled or not, so disabling one clears it too; its receive status is the
+same, so `rx_enable` looks at once for what came while it was off. A 16550's FIFO is cleared as it's turned on, which loses what came
+before a port is first taken. SiFive's QEMU model raises its transmit interrupt whenever it's enabled, full or not, so its handler runs
+over and over while the queue drains on QEMU's timer. QEMU's PL011 has no receive timeout, so its FIFOs stay off, and each byte
+is an interrupt. A PC's console is on the IOAPIC's edge-triggered pin 4, as before.
+
+**The PL022.** A thread's transaction is a job in a cell the handler shares. The caller puts the first FIFO's worth in, which sets the
+interrupt off, and sleeps on a word of the driver's, by a futex the kernel gives drivers through `hermes_bus_block`. Each interrupt takes
+what's arrived and sends no more than keeps eight frames on their way, asking for room to send while there's something to send, and
+otherwise frames arriving or sitting there; the last one wakes the caller. A handler, or an image with no threads, polls as before. A
+timeout takes the job out of the cell first, so that no handler can touch the caller's buffers once it's returned. The host model now
+raises the receive and timeout interrupts as well, and `pump` is held to never overrunning and to ending with everything masked.
+
+**What QEMU can't show.** A transaction that takes time someone else can use. QEMU's PL022 moves each frame inside the write that sends
+it, so the next interrupt is due as soon as the last returns, and a 1,000-byte transaction is over before anything else runs. The same is
+true of its ICH9 SMBus and of every UART's transmitter. Only receiving waits for something real, the runner's end of the line, and that's
+where "a lower-priority thread ran while this one waited" is held to: `tests/drivers/uart` and `tests/rtio:uart` count a background
+thread's loops across the wait. With a 2 ms idle timeout, a read could end at the next tick, before the background thread got a turn,
+so those use 20 ms.
+
+**I2C.** The SBCon on MPS2 has no interrupt at all: it's two lines, bit-banged. The ICH9 SMBus raises one, as PCI INTx, which isn't routed
+here (§16, devices); its model also finishes a transaction inside the write that starts it. So no I2C transfer waits for an interrupt, on
+any board, and that's said rather than faked.
+
+**RTIO.** `kcore::rtio::Rtio` is the executor, over a buffer type the kernel picks: `&'static mut [u8]` to read into and `&'static [u8]` to
+write from, moved into a request and handed back by its completion, as DMA's are (§7.24). A context is slots of requests, each with a
+generation, so a handle to one that's finished refers to nothing; units of one or more requests joined as a transaction; chains of units;
+and a completion queue.
+
+- A unit goes to its iodev whole, one unit per iodev per context at a time, the most urgent first and in order among equals. A failed
+  unit fails its first request with the error and the rest of it and its chain as `Canceled`, without starting them, as Zephyr's documentation
+  says, and each still completes, with its buffers.
+- Pooled reads are given a run of the pool's blocks when they start: the most asked for that fits in one run, and at least the least. A
+  completion holds it until it's released, which in the kernel is when the `PoolRead` drops.
+- Multishot reads start again as each finishes, until they fail or are cancelled. Running out of pool is a failure, as in Zephyr: a reader
+  that falls behind sees the stream stop with `NoMemory`, rather than data dropped unseen. The completion queue should have room for that
+  last one, or it's lost too, and counted as an overflow.
+- Cancelling marks a request, and its unit. What hasn't started finishes as cancelled, taking its chain with it, whether its iodev is free or
+  not. What has is told, through `Iodev::cancel`: the UART's stops a read at once, with what it has.
+- Callback, delay and nop are the executor's own. A delay is a kernel timer per context, with a slot per request.
+
+`hermes::rtio::Rtio` holds that behind the kernel lock and runs one loop per context that starts what's ready, run by whoever submits or
+completes, which can be a handler, so an iodev's `submit` mustn't block. Waiting is on a futex word that counts completions. The I2C and
+SPI iodevs run on one worker thread, as their drivers block: an I2C unit is one transfer, with a message per request; an SPI unit is one
+controller transaction, a transceive or up to two writes and a read, as no controller here can hold a chip selected between its own
+transactions. The UART's needs no thread: the asynchronous UART's handler finishes a request and starts the next. As a context gives an
+iodev one unit at a time, a read waiting for input would hold back a write from the same context, so `SERIAL.rx()` and `SERIAL.tx()` are the
+two directions as iodevs of their own. The sample found that.
+
+**Found by mutation tests surviving.** Reading on past a buffer swap before telling the callback: with 16-byte buffers no burst
+filled more than one, so a case of 4-byte ones was added, which a FIFO's burst fills several of. A wake that never came at the end of a
+PL022 transaction: its caller slept 10 ms at a time and looked, which hid it, so it now sleeps once, and a test holds a transaction to well
+under its timeout. Even so, QEMU can't show a lost wake, as its PL022's transaction is always over before the caller gets to sleep: that
+mutation still survives, so it isn't in the list, and that the wake comes is untested. An I2C transaction split into one transfer for each request: the simulated EEPROM answers both alike, so the test counts
+STOPs on its wires. A flag asking the pump to go round again: it couldn't matter, as the pump's last look and its stopping are under one
+lock, so it's gone. Callbacks told with the lock let go don't make a mutation that puts back what the bug was, so the test that found it is
+what holds to it.
+
+**The seam for streaming sensors.** A sensor's FIFO is an `Iodev` that takes a multishot pooled read: in `submit`, `Context::pool_buf` says where
+to put a round, and from the interrupt that says it's done, `set_filled` and `complete` finish it. The executor starts the next round with new
+memory. A reader takes each completion with `consume_block`, decodes the `PoolRead`, and drops it; `Rtio::cancel` ends the stream, and the
+iodev's `cancel` is where to stop the hardware. Nothing here depends on the sensor class, and nothing in it on this.
+
+| Test | Boards | What |
+|---|---|---|
+| `//kernel/kcore:kcore_test`, `rtio::`, `uart::`, `spi::pl022::` | Host | Chains, transactions, priorities, pools, multishot, cancelling, stale handles, refusals, overflow, and 300 seeds of random chains and transactions against what the rules say; receiving under 500 seeds of random arrival, interrupts, late buffers and stops, with nothing lost or said twice; the PL022 by interrupt against a slow line |
+| `//tests/drivers/uart:async_api` | 22 | Sending by interrupt; a short line said by the idle timeout; a long one through many buffers with a background thread running meanwhile; 1,000 bytes at full rate, all kept; buffers smaller than a burst, each swapped in time; stopping; running out of buffers, and the rest kept until there's another |
+| `//tests/drivers/uart:irq_driven` | 22 | A handler of the test's own that empties and fills the FIFOs, echoing each line; handing the port back |
+| `//tests/rtio:rtio` | 39, all with threads | The executor's own operations and delay; I2C transactions as one transfer; a failure cancelling its chain; SPI as one transaction, and what isn't refused; pooled reads; a stream that outruns its reader stopping with `NoMemory`; cancelling before a turn; refusals; timeouts |
+| `//tests/rtio:uart` | 22 | Writing; reading to a quiet line with a background thread running; a multishot stream of 40 bytes through 16-byte rounds, and cancelling it while it waits; a write chained after a read |
+| `//tests/rtio:qemu_buses`, `qemu_buses_by_interrupt` | `qemu_cortex_m3` | The I2C iodev over QEMU's SBCon, a TMP105's register written and read back as one transfer, an AT24 by a chain, nobody answering; the SPI iodev over the PL022 in loopback |
+| `//tests/drivers/spi:pl022_irq`, `pl022_by_interrupt`, `nor_pl022_by_interrupt` | `qemu_cortex_m3` | The interrupt doing the work, a FIFO at a time; the existing suites again with it on, including QEMU's NOR chips |
+| `//samples/serial_rtio` | 22 | A line service: a multishot read into the pool, and each line back in capitals |
+
+**Limits.**
+
+- One `Port` is made, for the console. A second UART of a kind with `UartIrq` takes a `uart_port!` of its own, with its node's lines, which
+  no board here has had to do. The console's own output is polled, and comes out mixed with an asynchronous send, so don't print meanwhile.
+- No DMA for any of it. §7.24 has why: no QEMU model here connects a request line, and the PL330 that reached a Cadence UART's FIFO on
+  `qemu_zynq_a9` is unpaced, so it would only be the CPU's interrupt pacing a DMA, which is more machinery to send 16 bytes than writing them.
+- Timers count milliseconds, so an idle timeout is at least one tick, and rounded up to them.
+- A transmit is done when the last byte's gone into the UART, not out of it. There's no transmit timeout, as nothing here has flow control.
+- `I2cIodev` and `SpiIodev` have run over QEMU's SBCon and PL022 and the simulated buses, and not the ICH9, which can only do SMBus's shapes
+  of transfer. QEMU's chips answer a repeated START and a STOP then a START alike, so only the simulated bus, which counts STOPs, shows a
+  transaction is one transfer.
+- One worker thread for every blocking iodev, so a slow bus holds back the others. A full worker queue fails a unit with `NoMemory`.
+- RTIO from user mode, and `RTIO_OP_AWAIT`, I3C and `RTIO_OP_I2C_RECOVER`/`CONFIGURE`, aren't here.
+- Under the full suite at once, the SiFive UART has once lost the end of a run's last line after a pass, as §7.30 says it can.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator
@@ -2990,13 +3127,14 @@ has no remote. Nothing has run on physical hardware.
 | Clocks and watchdogs (§7.15) | Done |
 | Virtio (§7.16) | Done, by polling; no `virtio-console` |
 | Shell, settings and NVS (§7.17) | Done |
-| Services and libraries (§7.18) | Done, but no RTIO |
+| Services and libraries (§7.18) | Done |
 | Libraries and thread controls (§7.29) | Done; compiler TLS and stack protectors need nightly Rust |
 | Cortex-M (§7.19), Cortex-A and R (§7.20) | Done |
 | AArch64 variants (§7.21) | Done; no PAN |
 | Caches (§7.22) | Done; QEMU has no cache contents, so correctness is shown on the `native_sim` model |
 | Paging (§7.23) | Done on every MMU board; kernel-only API |
 | DMA (§7.24) | Done; no peripheral pacing |
+| Interrupt-driven I/O and RTIO (§7.31) | Done; no DMA under it, and no I2C controller here interrupts |
 
 ### Where the code differs from this document
 
@@ -3120,8 +3258,10 @@ Each of these passed every test on its own branch, and only showed up in the ful
 
 ### Limits of device classes
 
-- **Most of these poll.** All virtio devices and all bus transfers do, so a waiting thread spins, and threads
-  below it don't run. Serial input is by interrupt on every board.
+- **Most of these poll.** All virtio devices and I2C transfers do, and SPI's unless the PL022's interrupt is asked
+  for, so a waiting thread spins, and threads below it don't run. Serial input is by interrupt on every board, and
+  with `UART_ASYNC_API` output too, on the six UARTs of §7.31. QEMU's controllers finish a transfer inside the write
+  that starts it, so even by interrupt, nothing else gets to run during one.
 - **The RISC-V boards and `native_sim` have no real GPIO, I2C or SPI** to test against, only simulations written
   by the same hand as the code. `qemu_arm64` has no I2C or SPI, and `qemu_x86_64` no GPIO or SPI.
 - QEMU's EEPROMs have no pages or write cycle, and it's only its model of the PL061 that's met the GPIO driver.
@@ -3141,7 +3281,8 @@ Each of these passed every test on its own branch, and only showed up in the ful
 - **Cache correctness is only shown on the `native_sim` model.** QEMU has no cache contents, so virtio's
   non-coherent layout is backed by a host layout test alone.
 - **Peripheral pacing isn't implemented.** No QEMU model here connects a request line. PL081 paced channels
-  wait, and a test holds to that; PL330 to a UART FIFO round-trips unpaced, limited to the model's 16 bytes.
+  wait, and a test holds to that; PL330 to a UART FIFO round-trips unpaced, limited to the model's 16 bytes. So
+  the asynchronous UART of §7.31 moves its bytes by interrupt, not DMA.
 - **QEMU's PL081, PL330, ZDMA and PDMA finish inside the register write.** So stopping mid-transfer works only on
   `emul`, and "two channels at once" doesn't truly overlap on them.
 - **Error reporting is partly untested.** PL081 and `edu` have no error callback, as their models never report one.
@@ -3241,7 +3382,6 @@ Each of these passed every test on its own branch, and only showed up in the ful
   of the device model's levels.
 - Autostarting threads.
 - A RAM filesystem. Zephyr has none either; FAT on a `ram_disk` is what there is. User-mode access to files.
-- RTIO (§7.18).
 - Signatures, or any other check of who built a module.
 - Loading a module from a network. From a file works, by reading it to memory first.
 
