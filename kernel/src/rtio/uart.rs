@@ -3,8 +3,11 @@
 //!
 //! A write is one `tx`, finished when it's all gone into the UART. A read, into a buffer or the pool, is
 //! one `rx_enable` into it alone, finished when it's full, or with what's come when the line's been
-//! quiet for the iodev's timeout, if it has one. What arrives between reads waits in the UART. One of
-//! each can be going at once, from different contexts; a context gives an iodev one unit at a time.
+//! quiet for the iodev's timeout, if it has one. What arrives between reads waits in the UART.
+//!
+//! A context gives an iodev one unit at a time, so a read waiting for input would hold back a write
+//! from the same context. [`UartIodev::rx`] and [`UartIodev::tx`] are the two directions as iodevs of
+//! their own, for reading and writing at once; the port itself does either, one at a time.
 
 use super::{Context, Handle, Iodev, Op, RtioError};
 use crate::lock::{KCell, KernelGuard};
@@ -35,15 +38,39 @@ pub struct UartIodev<U: 'static> {
     timeout: Option<u32>,
     callback: fn(UartEvent),
     state: KCell<State>,
+    reader: Direction<U>,
+    writer: Direction<U>,
+}
+
+/// One direction of a [`UartIodev`], as an iodev of its own.
+pub struct Direction<U: 'static> {
+    iodev: &'static UartIodev<U>,
+}
+
+impl<U: UartIrq + Sync> Iodev for Direction<U> {
+    fn submit(&'static self, ctx: &'static dyn Context, head: Handle) {
+        self.iodev.submit(ctx, head);
+    }
+
+    fn cancel(&'static self, ctx: &'static dyn Context, head: Handle) {
+        self.iodev.cancel(ctx, head);
+    }
 }
 
 impl<U: UartIrq + Sync> UartIodev<U> {
     #[doc(hidden)]
-    pub const fn new(port: &'static Port<U>, timeout_us: Option<u32>, callback: fn(UartEvent)) -> Self {
+    pub const fn new(
+        port: &'static Port<U>,
+        timeout_us: Option<u32>,
+        callback: fn(UartEvent),
+        me: &'static UartIodev<U>,
+    ) -> Self {
         Self {
             port,
             timeout: timeout_us,
             callback,
+            reader: Direction { iodev: me },
+            writer: Direction { iodev: me },
             state: KCell::new(State {
                 tx: None,
                 rx: None,
@@ -53,6 +80,16 @@ impl<U: UartIrq + Sync> UartIodev<U> {
                 claimed: false,
             }),
         }
+    }
+
+    /// Reading, as an iodev that a context can keep busy without holding back [`UartIodev::tx`].
+    pub fn rx(&'static self) -> &'static Direction<U> {
+        &self.reader
+    }
+
+    /// Writing, as an iodev apart from [`UartIodev::rx`].
+    pub fn tx(&'static self) -> &'static Direction<U> {
+        &self.writer
     }
 
     fn with<R>(&'static self, f: impl FnOnce(&mut State) -> R) -> R {
@@ -223,7 +260,7 @@ macro_rules! rtio_uart_iodev {
             fn callback(event: $crate::uart::UartEvent) {
                 $name.on_event(event);
             }
-            $crate::rtio::UartIodev::new($port, $timeout, callback)
+            $crate::rtio::UartIodev::new($port, $timeout, callback, &$name)
         };
     };
 }

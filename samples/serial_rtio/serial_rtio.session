@@ -1,0 +1,15 @@
+# What's typed, and what comes back: each line in capitals. Nothing's echoed as it's typed.
+# A PC's firmware leaves this at the end of a line of its own.
+<*~ .*Serial RTIO sample: type a line, and `quit` to end it
+> hello
+< > HELLO
+> rtio streams this in, sixteen bytes at a time at most
+< > RTIO STREAMS THIS IN, SIXTEEN BYTES AT A TIME AT MOST
+# Three at once, faster than replies go out.
+>| one\rtwo\rthree\r
+< > ONE
+< > TWO
+< > THREE
+> quit
+<~ 5 lines and \d+ bytes, by \d+ RTIO requests
+< bye

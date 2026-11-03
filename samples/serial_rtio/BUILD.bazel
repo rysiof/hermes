@@ -1,0 +1,13 @@
+load("//build:defs.bzl", "hermes_sample")
+load("//build:uart_irq_boards.bzl", "UART_IRQ_BOARDS")
+
+# The boards whose console UART is driven by its interrupt: see the list for which can't, and why.
+hermes_sample(
+    name = "serial_rtio",
+    srcs = ["main.rs"],
+    boards = UART_IRQ_BOARDS,
+    conf = "prj.conf",
+    session = "serial_rtio.session",
+    timeout_secs = 30,
+    transcript = "transcript.txt",
+)

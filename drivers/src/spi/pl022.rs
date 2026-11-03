@@ -254,12 +254,9 @@ mod interrupt_driven {
             });
             let mut result = Ok(());
             if !finished {
-                // Each wait is woken by the interrupt that finishes it, or by its time running out.
-                let mut waited = 0;
-                while self.done.load(Ordering::SeqCst) == 0 && waited < TIMEOUT_MS {
-                    hermes_bus_block(&self.done, 0, 10);
-                    waited += 10;
-                }
+                // Woken by the interrupt that finishes it, or by its time running out. Not by looking
+                // now and then, which would hide a wake that never came.
+                hermes_bus_block(&self.done, 0, TIMEOUT_MS);
                 if self.done.load(Ordering::SeqCst) == 0 {
                     // Nothing can reach the buffers once it's out of the cell.
                     self.job.with(|slot| {

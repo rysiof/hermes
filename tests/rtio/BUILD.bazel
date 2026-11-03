@@ -1,6 +1,6 @@
 load("//build:defs.bzl", "hermes_test")
 load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS_WITH_RAM", "SMP_BOARDS")
-load("//tests/drivers/uart:boards.bzl", "UART_IRQ_BOARDS")
+load("//build:uart_irq_boards.bzl", "UART_IRQ_BOARDS")
 
 # The context and its iodevs on every board with threads, over the simulated buses, which are
 # software on both sides: what it says is about RTIO, not hardware.

@@ -1,0 +1,8 @@
+.*Serial RTIO sample: type a line, and `quit` to end it
+> HELLO
+> RTIO STREAMS THIS IN, SIXTEEN BYTES AT A TIME AT MOST
+> ONE
+> TWO
+> THREE
+5 lines and \d+ bytes, by \d+ RTIO requests
+bye

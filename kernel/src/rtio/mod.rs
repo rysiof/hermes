@@ -43,7 +43,7 @@ mod uart;
 #[cfg(CONFIG_RTIO_WORKQ)]
 pub use workq::{BlockingIodev, I2cIodev, SpiIodev};
 #[cfg(CONFIG_UART_ASYNC_API)]
-pub use uart::UartIodev;
+pub use uart::{Direction, UartIodev};
 
 use crate::lock::{KCell, KernelGuard};
 use crate::sync::{Futex, FutexError, WaitError};

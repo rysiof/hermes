@@ -1,7 +1,5 @@
 load("//build:defs.bzl", "hermes_test")
-load(":boards.bzl", "UART_IRQ_BOARDS")
-
-exports_files(["boards.bzl"])
+load("//build:uart_irq_boards.bzl", "UART_IRQ_BOARDS")
 
 # Real bytes down each board's console line, from the runner's end, by interrupt both ways, into
 # buffers swapped as they fill, at the rate the runner can write them.
