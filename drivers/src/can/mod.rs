@@ -7,9 +7,10 @@
 //! else is sending, it gets `Busy`, as it can't wait.
 
 use crate::bus::{BusLock, IrqCell};
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use hermes_kcore::can::{
-    CanChip, CanController, CanError, ErrorCounts, Filter, FilterId, FilterTable, Frame, Mode, RxHandler, State, Timing,
+    CanChip, CanController, CanError, Capabilities, ErrorCounts, Filter, FilterId, FilterTable, Frame, Mode, RxHandler,
+    State, Timing,
 };
 
 pub use hermes_kcore::can as core_can;
@@ -23,6 +24,8 @@ pub mod kvaser;
 pub mod loopback;
 #[cfg(CONFIG_CAN_XLNX)]
 pub mod xlnx;
+#[cfg(CONFIG_CAN_XLNX_CANFD)]
+pub mod xlnx_canfd;
 
 /// How to find a controller, by its class alone.
 pub type CanRef = &'static (dyn CanController + Sync);
@@ -37,6 +40,8 @@ pub struct Controller<C> {
     filters: IrqCell<FilterTable>,
     core_clock: u32,
     overruns: AtomicU32,
+    /// Whether CAN FD frames are for sending and keeping.
+    fd: AtomicBool,
 }
 
 impl<C: CanChip + Send> Controller<C> {
@@ -47,6 +52,7 @@ impl<C: CanChip + Send> Controller<C> {
             filters: IrqCell::new(FilterTable::new()),
             core_clock,
             overruns: AtomicU32::new(0),
+            fd: AtomicBool::new(false),
         }
     }
 
@@ -55,11 +61,29 @@ impl<C: CanChip + Send> Controller<C> {
     }
 
     fn deliver(&self, frame: &Frame) {
+        // A node that's not in FD mode has no use for them.
+        if frame.is_fd() && !self.fd.load(Ordering::Relaxed) {
+            return;
+        }
+        let frame = &self.stamped(frame);
         let mut next = 0;
         while let Some((handler, arg, after)) = self.filters.with(|filters| filters.next_match(frame, next)) {
             handler(frame, arg);
             next = after;
         }
+    }
+
+    /// The time a frame came, as Zephyr's `CONFIG_CAN_RX_TIMESTAMP` has it: the controller's own, if it keeps
+    /// one, and otherwise the kernel's ticks when it was taken out.
+    fn stamped(&self, frame: &Frame) -> Frame {
+        if !cfg!(CONFIG_CAN_RX_TIMESTAMP) {
+            return frame.with_timestamp(0);
+        }
+        if self.chip.with(|chip| chip.capabilities().rx_timestamp) {
+            return *frame;
+        }
+        use crate::timer::Timer;
+        frame.with_timestamp(crate::timer::SysTimer::now() as u16)
     }
 
     /// Every frame in the hardware goes to who wants it. What to call from an interrupt.
@@ -113,6 +137,9 @@ impl<C: CanChip + Send> CanController for Controller<C> {
     }
 
     fn send(&self, frame: &Frame) -> Result<(), CanError> {
+        if frame.is_fd() && !self.fd.load(Ordering::Relaxed) {
+            return Err(CanError::Unsupported);
+        }
         let sending = self.sending.lock().ok_or(CanError::Busy)?;
         self.chip.with(|chip| chip.begin_send(frame))?;
         let gone = (0..SEND_POLLS).any(|_| self.chip.with(|chip| chip.send_finished()));
@@ -146,5 +173,42 @@ impl<C: CanChip + Send> CanController for Controller<C> {
 
     fn overruns(&self) -> u32 {
         self.overruns.load(Ordering::Relaxed)
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        let chip = self.chip.with(|chip| chip.capabilities());
+        Capabilities {
+            fd: chip.fd && cfg!(CONFIG_CAN_FD_MODE),
+            rx_timestamp: cfg!(CONFIG_CAN_RX_TIMESTAMP),
+            ..chip
+        }
+    }
+
+    fn data_timing_min(&self) -> Option<Timing> {
+        self.chip
+            .with(|chip| chip.data_timing_min())
+            .filter(|_| cfg!(CONFIG_CAN_FD_MODE))
+    }
+
+    fn data_timing_max(&self) -> Option<Timing> {
+        self.chip
+            .with(|chip| chip.data_timing_max())
+            .filter(|_| cfg!(CONFIG_CAN_FD_MODE))
+    }
+
+    fn set_timing_data(&self, timing: &Timing) -> Result<(), CanError> {
+        if !cfg!(CONFIG_CAN_FD_MODE) {
+            return Err(CanError::Unsupported);
+        }
+        self.chip.with(|chip| chip.set_data_timing(timing))
+    }
+
+    fn set_fd_mode(&self, on: bool) -> Result<(), CanError> {
+        if on && !cfg!(CONFIG_CAN_FD_MODE) {
+            return Err(CanError::Unsupported);
+        }
+        self.chip.with(|chip| chip.set_fd(on))?;
+        self.fd.store(on, Ordering::Relaxed);
+        Ok(())
     }
 }

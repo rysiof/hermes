@@ -743,4 +743,25 @@ config MMU_TABLE_POOL
 	  domain about 6, plus one for each 2 MiB of memory it reaches. On ARMv7-A
 	  each is 1 KiB, and covers 1 MiB, and its 16 KiB roots are counted apart.
 
+# Automotive CAN: CAN FD, timestamps, and Versal's controller.
+
+config CAN_FD_MODE
+	bool "CAN FD: frames of up to 64 bytes, with a data phase of its own"
+	depends on CAN
+	help
+	  As Zephyr's. Without it, set_fd_mode refuses, so a controller never sends or keeps a CAN FD
+	  frame, and ISO-TP's channels only hold classic frames.
+
+config CAN_RX_TIMESTAMP
+	bool "Frames received say when"
+	depends on CAN
+	help
+	  As Zephyr's: Frame::timestamp is the controller's own 16-bit count, where it has one, and the
+	  kernel clock's ticks otherwise. Without it, it's 0.
+
+config CAN_XLNX_CANFD
+	bool "Xilinx CANFD, as on Versal"
+	default y
+	depends on CAN && DT_HAS_XLNX_CANFD_2_0_ENABLED
+
 endmenu

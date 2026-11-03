@@ -77,6 +77,23 @@ hermes::ktest! {
         can().set_bitrate(500_000).unwrap();
         assert_eq!(can().set_bitrate(333_333), Err(CanError::InvalidTiming));
     }
+
+    fn without_the_option_there_is_no_can_fd_and_no_timestamp() {
+        stopped();
+        assert_eq!(can().set_fd_mode(true), Err(CanError::Unsupported));
+        assert_eq!(can().set_bitrate_data(2_000_000), Err(CanError::Unsupported));
+        let capabilities = can().capabilities();
+        assert!(!capabilities.fd && !capabilities.rx_timestamp);
+        can().set_mode(Mode::Loopback).unwrap();
+        let id = can().add_rx_filter(Filter::all_standard(), on_frame, 1).unwrap();
+        can().start().unwrap();
+        assert_eq!(
+            can().send(&Frame::fd(Id::Standard(5), &[]).unwrap()),
+            Err(CanError::Unsupported)
+        );
+        assert_eq!(SEEN.load(SeqCst), 0);
+        can().remove_rx_filter(id).unwrap();
+    }
 }
 
 hermes::ktest_main!("can_loopback");

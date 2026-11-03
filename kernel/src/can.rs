@@ -13,6 +13,7 @@ pub use hermes_kcore::can::{
     CanController, CanError, ErrorCounts, Filter, FilterId, Frame, Id, MAX_FILTERS, Mode, RxHandler, State, Timing,
     calc_timing,
 };
+pub use hermes_kcore::can::{Capabilities, MAX_DATA, MAX_FD_DATA, dlc_to_len, fd_len_at_least, len_to_dlc};
 
 /// The controller with this devicetree label or path, if it's started.
 pub fn get(name: &str) -> Option<CanRef> {
@@ -46,3 +47,16 @@ macro_rules! connect_xlnx {
 
 #[cfg(CONFIG_CAN_XLNX)]
 hermes_dt::dt_foreach_okay_xlnx_zynqmp_can_1_0!(connect_xlnx);
+
+#[cfg(CONFIG_CAN_XLNX_CANFD)]
+macro_rules! connect_xlnx_canfd {
+    ($node:ident) => {
+        $crate::irq_connect!(
+            hermes_dt::nodes::$node,
+            hermes_drivers::can::xlnx_canfd::$node::on_interrupt
+        );
+    };
+}
+
+#[cfg(CONFIG_CAN_XLNX_CANFD)]
+hermes_dt::dt_foreach_okay_xlnx_canfd_2_0!(connect_xlnx_canfd);

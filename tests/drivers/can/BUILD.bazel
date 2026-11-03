@@ -12,6 +12,16 @@ hermes_test(
     deps = ["//drivers"],
 )
 
+# CAN FD and timestamps, on every board, with no bus.
+hermes_test(
+    name = "loopback_fd",
+    srcs = ["loopback_fd.rs"],
+    boards = ALL_BOARDS,
+    conf = "fd.conf",
+    overlay = "loopback.overlay",
+    deps = ["//drivers"],
+)
+
 # On each of these, two controllers of QEMU's on one of its buses, with frames going between them.
 hermes_test(
     name = "kvaser_q35",
@@ -47,6 +57,20 @@ hermes_test(
     srcs = ["xlnx.rs"],
     boards = ["qemu_zcu102"],
     compile_data = ["common.rs"],
+    overlay = "two_nodes.overlay",
+    qemu_args = [
+        "-object", "can-bus,id=can",
+        "-machine", "canbus0=can,canbus1=can",
+    ],
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "xlnx_canfd",
+    srcs = ["xlnx_canfd.rs"],
+    boards = ["qemu_versal"],
+    compile_data = ["common.rs"],
+    conf = "fd.conf",
     overlay = "two_nodes.overlay",
     qemu_args = [
         "-object", "can-bus,id=can",
