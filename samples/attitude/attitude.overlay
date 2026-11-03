@@ -1,0 +1,27 @@
+/ {
+    /* The IMU's chip select is pin 2, as it's the third on the controller, and its INT1 is pin 6. */
+    sensor_gpio: sensor-gpio {
+        compatible = "hermes,sim-gpio";
+        ngpios = <8>;
+        gpio-controller;
+        #gpio-cells = <2>;
+    };
+
+    sim_sensor_spi: sim-sensor-spi {
+        compatible = "hermes,sim-sensor-spi";
+        #address-cells = <1>;
+        #size-cells = <0>;
+        cs-gpio-path = "/sensor-gpio";
+        irq-gpio-path = "/sensor-gpio";
+        irq-pins = <5 6>;
+
+        imu: lsm6dso@2 {
+            compatible = "st,lsm6dso";
+            reg = <2>;
+            cs-gpio-path = "/sensor-gpio";
+            spi-max-frequency = <10000000>;
+            irq-gpio-path = "/sensor-gpio";
+            irq-pin = <6>;
+        };
+    };
+};

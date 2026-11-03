@@ -1,0 +1,13 @@
+load("//build:defs.bzl", "hermes_sample")
+load("//build:registry.bzl", "EVERY_BOARD", "SMALL_RAM_BOARDS")
+
+# The IMU is a model on a simulated SPI controller, so it runs wherever threads do. Not on the two
+# boards with 16 KiB of RAM, where the filter's thread and the world's don't fit beside the kernel.
+hermes_sample(
+    name = "attitude",
+    srcs = ["main.rs"],
+    boards = [b for b in EVERY_BOARD if b not in SMALL_RAM_BOARDS],
+    overlay = "attitude.overlay",
+    transcript = "transcript.txt",
+    deps = ["//drivers"],
+)

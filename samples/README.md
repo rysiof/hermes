@@ -21,6 +21,7 @@ several CPUs, and the host simulator, which runs each sample again under 10 seed
 | `philosophers` | Threads and mutexes, with a fork order that can't deadlock | 41 |
 | `synchronization` | A pipeline through a timer, message queue, pipe, FIFO, LIFO, mailbox, condition variable, event, barrier, rwlock and semaphores | 41 |
 | `sensor` | An interrupt deferring to a work item, which hands a reading to a thread | 41 |
+| `attitude` | An IMU's FIFO batches, each woken by its watermark interrupt, read in one go and decoded, through Madgwick's filter to roll, pitch and yaw. The IMU is an emulator on a simulated SPI bus | 39, not the two with 16 KiB of RAM |
 | `smp` | Counting primes on four CPUs, pinned and then unpinned, behind a spinlock | 4 with several CPUs |
 | `fpu` | Floating point in threads that take turns, bit for bit as on one, in hardware or software | 39, not the two with 16 KiB of RAM |
 | `p4wq` | The priority work queue, by priority, then deadline, then age, each item at its own priority | 41 |
