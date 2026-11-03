@@ -1,0 +1,3 @@
+description: A virtio sound device, on whichever transport it turns out to be
+compatible: "virtio,device25"
+include: base.yaml

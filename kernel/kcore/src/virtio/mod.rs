@@ -17,6 +17,7 @@ pub mod input;
 pub mod net;
 pub mod queue;
 pub mod rng;
+pub mod snd;
 pub mod transport;
 
 #[cfg(test)]
@@ -29,6 +30,7 @@ pub const DEVICE_RNG: u32 = 4;
 pub const DEVICE_GPU: u32 = 16;
 pub const DEVICE_INPUT: u32 = 18;
 pub const DEVICE_CRYPTO: u32 = 20;
+pub const DEVICE_SOUND: u32 = 25;
 
 /// The device follows the virtio 1.0 specification, rather than the legacy interface.
 pub const F_VERSION_1: u64 = 1 << 32;
@@ -113,6 +115,12 @@ pub trait Transport {
     fn enable_queue(&mut self, queue: u16, size: u16, rings: queue::RingAddresses) -> Result<(), VirtioError>;
     /// Says that a queue has something new.
     fn notify(&mut self, queue: u16);
+    /// Takes what an interrupt was for, and acknowledges it: bit 0 for a queue used, bit 1 for a change of
+    /// configuration, and 0 if it wasn't this device's. Only a driver that waits for interrupts asks. One
+    /// with no way to tell says 0, so a shared line it's on is never claimed for it.
+    fn take_interrupt(&mut self) -> u32 {
+        0
+    }
     fn config_generation(&self) -> u32;
     fn config8(&self, offset: usize) -> u8;
     fn config16(&self, offset: usize) -> u16;

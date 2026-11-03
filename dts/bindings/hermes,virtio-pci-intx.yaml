@@ -1,0 +1,11 @@
+description: >
+  Where a PCI slot's INTA comes in, for a virtio driver that waits for interrupts. How INTx is routed is
+  the machine's, and a device's place on the bus is QEMU's command line, so it's an image's to say.
+compatible: "hermes,virtio-pci-intx"
+include: base.yaml
+properties:
+  slot:
+    type: int
+    required: true
+  interrupts:
+    required: true

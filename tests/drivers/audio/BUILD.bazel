@@ -1,0 +1,75 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS", "VIRTIO_MMIO_ARGS")
+
+# The class above the emulated device, on every board.
+hermes_test(
+    name = "emul",
+    srcs = ["emul.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS,
+    overlay = "emul.overlay",
+    deps = ["//drivers"],
+)
+
+# QEMU records what's played, at the guest's own rate and format so that nothing is converted on the way,
+# and the runner checks it against tones.txt.
+_WAV = ["-audiodev", "wav,id=snd0,path={audio_wav},out.frequency=48000,out.channels=2,out.format=s16"]
+
+# The machines' own network interfaces would otherwise be on PCI, in the way of the slot asked for.
+_NO_NIC = ["-nic", "none"]
+
+hermes_test(
+    name = "tones_mmio",
+    srcs = ["tones_mmio.rs"],
+    audio_expect = "tones.txt",
+    boards = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64"],
+    compile_data = ["virtio_common.rs", "tones_cases.rs"],
+    overlay = "virtio.overlay",
+    qemu_args = _NO_NIC + _WAV + VIRTIO_MMIO_ARGS + ["-device", "virtio-sound-device,audiodev=snd0"],
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
+
+# On PCI each board needs to be told where the slot's INTA comes in, which is the machine's routing: slot 6
+# is the I/O APIC's pin 22 on q35, as kvaser_pci's tests found, and slot 2 is SPI 5 on arm64's virt and the
+# PLIC's 34 on RISC-V's, by their swizzle of slot plus pin.
+[
+    hermes_test(
+        name = "tones_pci_" + name,
+        srcs = ["tones_pci.rs"],
+        audio_expect = "tones.txt",
+        boards = boards,
+        compile_data = ["virtio_common.rs", "tones_cases.rs"],
+        overlay = "pci_{}.overlay".format(name),
+        qemu_args = _NO_NIC + _WAV + ["-device", "virtio-sound-pci,audiodev=snd0,addr=" + slot],
+        timeout_secs = 60,
+        deps = ["//drivers"],
+    )
+    for name, boards, slot in [
+        ("x86_64", ["qemu_x86_64"], "0x6"),
+        ("arm64", ["qemu_arm64"], "0x2"),
+        ("riscv", ["qemu_riscv32", "qemu_riscv64"], "0x2"),
+    ]
+]
+
+# Timing, against QEMU's `none`, which plays to nowhere and captures silence, both by its audio timer: 10 ms
+# by default, and 1 ms for the second, to see what it does to the shortest period that keeps up.
+_NONE = "none,id=snd0,out.frequency=48000,out.channels=2,out.format=s16,in.frequency=48000,in.channels=2,in.format=s16"
+
+[
+    hermes_test(
+        name = "latency_" + name,
+        srcs = [root],
+        boards = [board],
+        compile_data = ["virtio_common.rs", "latency_cases.rs"],
+        overlay = overlay,
+        qemu_args = _NO_NIC + ["-audiodev", _NONE + timer] + device,
+        size = "medium",
+        timeout_secs = 120,
+        deps = ["//drivers"],
+    )
+    for name, root, board, overlay, timer, device in [
+        ("pci", "latency_pci.rs", "qemu_x86_64", "pci_x86_64.overlay", "", ["-device", "virtio-sound-pci,audiodev=snd0,addr=0x6"]),
+        ("pci_1ms_timer", "latency_pci.rs", "qemu_x86_64", "pci_x86_64.overlay", ",timer-period=1000", ["-device", "virtio-sound-pci,audiodev=snd0,addr=0x6"]),
+        ("mmio", "latency_mmio.rs", "qemu_arm64", "virtio.overlay", "", VIRTIO_MMIO_ARGS + ["-device", "virtio-sound-device,audiodev=snd0"]),
+    ]
+]

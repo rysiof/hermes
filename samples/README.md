@@ -39,6 +39,7 @@ several CPUs, and the host simulator, which runs each sample again under 10 seed
 | `telemetry` | Statistics logged by the kernel, and read by a loaded app through the telemetry service | 30 |
 | `app_store` | Apps and services installed as files and run from them, by a JSON manifest: a crashed app restarted, and a service replaced by its next version while an app is using it, with nothing lost | 30 from RAM, and 4 from an SD card the host fills |
 | `serial_rtio` | A line service on the serial port: a multishot RTIO read streaming into a pool, kept going by the UART's interrupt with no thread of its own, and each line written back in capitals by a separate iodev for writing | 22 whose console UART has an interrupt |
+| `synth` | An arpeggio through an envelope, a low-pass filter and the device's volume, to virtio's sound device by interrupt, or the emulated one, with each note checked by Goertzel and an FFT in fixed point | 4 with virtio-sound, and 37 on the emulator |
 
 ## The app store
 

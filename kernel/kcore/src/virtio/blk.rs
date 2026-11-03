@@ -378,19 +378,19 @@ mod mod_scenarios {
 
     pub fn a_queue_too_small_for_a_request_is_refused<T: Transport>(make: fn(&Shared) -> T) {
         let state = device();
-        state.borrow_mut().queue_max = [2, 2];
+        state.borrow_mut().queue_max = [2, 2, 0, 0];
         assert!(matches!(
             VirtioBlk::new(make(&state), ModelMemory(state.clone())),
             Err(VirtioError::Unsupported)
         ));
         let state = device();
-        state.borrow_mut().queue_max = [3, 3];
+        state.borrow_mut().queue_max = [3, 3, 0, 0];
         assert!(matches!(
             VirtioBlk::new(make(&state), ModelMemory(state.clone())),
             Err(VirtioError::Unsupported)
         ));
         let state = device();
-        state.borrow_mut().queue_max = [4, 4];
+        state.borrow_mut().queue_max = [4, 4, 0, 0];
         start(&state, make).read(0, &mut [0; 512]).unwrap();
     }
 

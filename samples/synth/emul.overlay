@@ -1,0 +1,7 @@
+/ {
+    i2s_emul0: i2s-emul0 {
+        compatible = "hermes,i2s-emul";
+        blocks = <4>;
+        block-size = <128>;
+    };
+};

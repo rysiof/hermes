@@ -1,0 +1,9 @@
+# What virtio_tones.rs plays, which QEMU records and tools/qemu_runner/audio_check.py checks.
+rate 48000
+channels 2
+amplitude 16384
+tone 440 200
+tone 660 200
+tone 880 200
+tone 1320 200
+tone 1760 200

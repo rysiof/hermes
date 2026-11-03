@@ -219,7 +219,7 @@ config STORAGE_CFI_FLASH
 config VIRTIO
 	bool "Virtio devices"
 	default y
-	depends on DT_HAS_VIRTIO_DEVICE1_ENABLED || DT_HAS_VIRTIO_DEVICE2_ENABLED || DT_HAS_VIRTIO_DEVICE4_ENABLED || DT_HAS_VIRTIO_DEVICE16_ENABLED || DT_HAS_VIRTIO_DEVICE18_ENABLED || DT_HAS_VIRTIO_DEVICE20_ENABLED
+	depends on DT_HAS_VIRTIO_DEVICE1_ENABLED || DT_HAS_VIRTIO_DEVICE2_ENABLED || DT_HAS_VIRTIO_DEVICE4_ENABLED || DT_HAS_VIRTIO_DEVICE16_ENABLED || DT_HAS_VIRTIO_DEVICE18_ENABLED || DT_HAS_VIRTIO_DEVICE20_ENABLED || DT_HAS_VIRTIO_DEVICE25_ENABLED
 	help
 	  Found at boot on whichever transport has them. Board devicetrees leave these
 	  devices disabled, for an overlay to enable, as an enabled one that isn't
@@ -770,6 +770,25 @@ config SPI_SIM_SENSORS
 	default y
 	depends on SPI && GPIO && DT_HAS_HERMES_SIM_SENSOR_SPI_ENABLED
 
+config I2S
+	bool "Sound: streams of samples to and from a device, as Zephyr's I2S class"
+	default y
+	depends on MULTITHREADING
+	depends on DT_HAS_HERMES_I2S_EMUL_ENABLED || DT_HAS_VIRTIO_DEVICE25_ENABLED
+	help
+	  A thread waits for room to write a block or for one to read, woken by
+	  the device's interrupt, or for the emulated one, by a kernel timer.
+
+config I2S_EMUL
+	bool "An emulated sound device, which plays to nowhere and captures what it plays"
+	default y
+	depends on I2S && DT_HAS_HERMES_I2S_EMUL_ENABLED
+
+config I2S_VIRTIO
+	bool "Virtio's sound device, by interrupt"
+	default y
+	depends on I2S && VIRTIO && DT_HAS_VIRTIO_DEVICE25_ENABLED
+
 endmenu
 
 menu "Interrupt-driven and asynchronous I/O"
@@ -802,5 +821,4 @@ config SPI_PL022_INTERRUPT
 	  A thread doing a transaction sleeps while the PL022's interrupt keeps
 	  its FIFOs moving, rather than polling them. A handler, or an image with
 	  no threads, still polls.
-
 endmenu
