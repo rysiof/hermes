@@ -39,7 +39,7 @@ use crate::lock::{KCell, KernelGuard};
 use core::sync::atomic::{AtomicU8, Ordering};
 #[cfg(not(target_has_atomic = "ptr"))]
 use hermes_arch_api::atomic::*;
-pub use hermes_drivers::serial::{RxStop, UartIrq};
+pub use hermes_drivers::serial::{ConsoleDevice, RxStop, UartIrq};
 #[cfg(CONFIG_UART_ASYNC_API)]
 pub use hermes_kcore::uart::{IdleTimeout, UartError};
 

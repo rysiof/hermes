@@ -701,9 +701,14 @@ impl<P: Payload, const N: usize, const C: usize, const W: usize> Rtio<P, N, C, W
     }
 
     /// Lends a started request's operation, buffers and all, to whoever's doing it.
+    /// A pooled read has no buffers to lend, so it keeps its own, for its next round if it's multishot.
     pub fn take_op(&mut self, handle: Handle) -> Option<Op<P>> {
         self.running(handle)?;
-        self.slot(handle.index).op.take()
+        let slot = self.slot(handle.index);
+        if let Some(Op::ReadPool { min, max }) = slot.op {
+            return Some(Op::ReadPool { min, max });
+        }
+        slot.op.take()
     }
 
     /// Gives an operation back, for its buffers to go in its completion. One not given back has none.
@@ -726,6 +731,14 @@ impl<P: Payload, const N: usize, const C: usize, const W: usize> Rtio<P, N, C, W
         {
             grant.set_len(len);
         }
+    }
+
+    /// The iodev a request's unit is running on, and the unit's first, so that whoever cancels it can
+    /// tell the iodev.
+    pub fn running_on(&self, handle: Handle) -> Option<(IodevId, Handle)> {
+        let slot = self.running(handle)?;
+        let head = self.slots[usize::from(slot.head)].as_ref()?;
+        Some((head.iodev?, self.handle_of(slot.head)))
     }
 
     /// Whether a request has been cancelled, for an iodev to stop early if it can.

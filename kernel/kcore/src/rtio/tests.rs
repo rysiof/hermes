@@ -285,6 +285,21 @@ fn a_multishot_read_goes_round_with_new_memory_until_cancelled() {
 }
 
 #[test]
+fn a_multishot_read_goes_round_again_however_its_iodev_handles_the_operation() {
+    let mut rtio = Ctx::with_pool(8, 8);
+    rtio.prepare(Sqe::read_multishot(A, 8, 8)).unwrap();
+    rtio.submit().unwrap();
+    for _ in 0..3 {
+        let (_, head) = start_iodev(&mut rtio).unwrap();
+        // Taken, and never given back, as an iodev that only wants the pool's memory might.
+        assert!(matches!(rtio.take_op(head), Some(Op::ReadPool { min: 8, max: 8 })));
+        rtio.complete(head, Ok(8)).unwrap();
+        let CqeBuf::Pool(buf) = rtio.consume().unwrap().buf else { panic!() };
+        rtio.release(buf);
+    }
+}
+
+#[test]
 fn a_multishot_read_stops_when_the_pool_runs_out() {
     let mut rtio = Ctx::with_pool(8, 2);
     rtio.prepare(Sqe::read_multishot(A, 8, 8)).unwrap();
@@ -325,6 +340,7 @@ fn what_is_cancelled_while_running_is_told_and_its_chain_stops() {
     rtio.submit().unwrap();
     let (_, head) = start_iodev(&mut rtio).unwrap();
     assert!(!rtio.is_canceled(head));
+    assert_eq!(rtio.running_on(first), Some((A, head)), "so that the iodev can be told");
     rtio.cancel(first).unwrap();
     assert!(rtio.is_canceled(head));
     // The device finished anyway, which is what it said.

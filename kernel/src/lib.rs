@@ -94,6 +94,8 @@ pub mod random;
 pub mod regulator;
 #[cfg(CONFIG_RESET)]
 pub mod reset;
+#[cfg(CONFIG_RTIO)]
+pub mod rtio;
 #[cfg(CONFIG_SENSOR)]
 pub mod sensor;
 #[cfg(CONFIG_SETTINGS)]
