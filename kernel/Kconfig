@@ -811,4 +811,18 @@ config DYNAMIC_THREAD
 	help
 	  hermes::thread::dynamic.
 
+# The time base: see section 7.31 of the design.
+
+config TICKLESS_KERNEL
+	bool "Interrupt only when something's due"
+	default y
+	depends on MULTITHREADING
+	help
+	  The timer is asked for an interrupt at the next timeout or end of a
+	  time slice, and otherwise only as often as its counter's width needs
+	  to keep count: once in two thirds of a second on SysTick, and far
+	  less on the rest. Without this, the kernel asks for one every tick,
+	  as a periodic timer would give it. Without threads, an image only
+	  asks for an interrupt while it sleeps, either way.
+
 endmenu

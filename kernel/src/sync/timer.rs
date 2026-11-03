@@ -58,13 +58,24 @@ impl Timer {
     /// that's zero. Periods are kept to from each deadline, so it doesn't drift by the time taken
     /// to get to it. Any expiries not yet asked about are forgotten.
     pub fn start(&'static self, delay_ms: u64, period_ms: u64) -> Result<(), TimerError> {
+        self.start_ticks(time::millis_to_ticks(delay_ms), time::millis_to_ticks(period_ms))
+    }
+
+    /// As [`Timer::start`], in microseconds, each rounded up to whole ticks: so a period shorter than
+    /// a tick is one, and one between two ticks is the longer. See [`crate::time`].
+    pub fn start_us(&'static self, delay_us: u64, period_us: u64) -> Result<(), TimerError> {
+        self.start_ticks(time::micros_to_ticks(delay_us), time::micros_to_ticks(period_us))
+    }
+
+    /// As [`Timer::start`], in ticks. A delay of none is one.
+    pub fn start_ticks(&'static self, delay: u64, period: u64) -> Result<(), TimerError> {
         let mut guard = KernelGuard::lock();
         let slot = self.slot(&mut guard)?;
         let now = SysTimer::now();
-        let deadline = now.saturating_add(time::millis_to_ticks(delay_ms).max(1));
+        let deadline = now.saturating_add(delay.max(1));
         let inner = self.inner.get(&mut guard.token);
         inner.running = true;
-        inner.period = time::millis_to_ticks(period_ms);
+        inner.period = period;
         inner.deadline = deadline;
         inner.count = 0;
         thread::kernel(&mut guard).arm_timer_at(slot, deadline);
