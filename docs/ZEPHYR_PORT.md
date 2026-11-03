@@ -7,7 +7,7 @@ test runs, not a copy of Zephyr's code or a Kconfig name with nothing behind it.
 
 | | Zephyr | Hermes at the start of this port |
 |---|---|---|
-| Boards | 1,148 | 29 directories under `boards/`, and now 7 more (§7.26 of the design) |
+| Boards | 1,148 | 29 directories under `boards/`, and now 8 more (§7.26 of the design, and `qemu_versal` for its CANFD in §7.31) |
 | Boards QEMU runs | 22 | all of them |
 | Architectures | 13 | 5 (`posix`, `x86`, `arm`, `arm64`, `riscv`), and now 3 more, and 32-bit `x86` |
 | Driver classes | 104 | 18 |
@@ -88,7 +88,9 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `pcie` | Walking the hierarchy: bridges numbered, windows set, regions placed, capabilities | *runs* | `q35` and `virt`: `pcie-root-port`, `pcie-pci-bridge`, `edu` behind both |
 | `can` | `can_kvaser_pci`, an SJA1000 | *runs* | `kvaser_pci`, two on one `can-bus`, on `q35` and `virt`, by interrupt. Self test mode, bus-off and remote frames asking for data are *model*: QEMU's has none of them right |
 | `can` | Xilinx CAN | *runs* | `xlnx-zcu102`, its two on one `can-bus`, and its loopback |
-| `can` | `can_loopback` | *runs* | Every board, and all software |
+| `can` | Xilinx CANFD, as on Versal | *runs* | `xlnx-versal-virt`'s two on one `can-bus`, classic and CAN FD frames, by interrupt, and Linux's own CAN stack through `can-host-socketcan`. Bus errors, error states, bus-off, taking a frame back and ESI are *model*: QEMU's has none of them |
+| `can` | `can_loopback` | *runs* | Every board, and all software, with CAN FD too |
+| `can` | CAN FD (`CAN_FD_MODE`), RX timestamps (`CAN_RX_TIMESTAMP`), data phase timing, capabilities | *runs* | Versal's CANFD and the loopback controller. §7.31 of the design |
 | `sensor` | `tmp105`, `tmp421`, `lsm303dlhc` magnetometer | *runs* | QEMU's models, on its SBCon, with values set by QOM |
 | `sensor` | `bme280`, `lis3dh`, `sht3x`, `ina219` | *model* | Emulators by the same hand on a simulated bus, on every board. Not claimed to work on a part |
 | `adc` | Xilinx XADC | *runs*, in its interface | `xilinx-zynq-a9`. QEMU's converts nothing, so the values are put in its registers by the test |
@@ -139,7 +141,10 @@ networking, §7.29 for the rest.
 | DNS, SNTP, MQTT, CoAP, WebSocket | `net::dns` and so on | *runs*, against servers in `tools/net_peer` | No third-party implementation here |
 | Modbus TCP | `net::modbus` | *runs*, against itself | The standard's worked examples on the host |
 | Modbus RTU | `kcore::modbus` | *model* | Known CRCs. There's nothing on a serial line to talk to |
-| ISO-TP | `hermes::isotp` | *runs*, against itself | On `can_loopback`, on every threaded board |
+| ISO-TP | `hermes::isotp` | *runs*, against itself and Linux's | On `can_loopback`, on every threaded board; the 2016 edition's CAN FD frames and 32-bit lengths too, between Versal's two CANFD controllers, and against Linux's `CAN_ISOTP` on Versal and a Kvaser |
+| UDS, ISO 14229-1: not in Zephyr | `hermes::uds` | *runs*, the server against a tester on Linux's ISO-TP, and against its own client | Sessions, S3, security access with a pluggable algorithm, data by identifier, routines, reset, response pending, and downloads into a flash partition. The client's only met this server. §7.31 |
+| SAE J1939: not in Zephyr | `hermes::j1939` | *runs*, against itself and Linux's `CAN_J1939` | Address claiming with contention, BAM and RTS/CTS. Linux's is a stranger for the transport protocol only, as its addresses here are static |
+| `drivers/lin.h` | `kcore::lin` | *model* | Schedule tables, master and slaves, both checksums, over a UART abstraction. The protocol, not a controller class like Zephyr's, and there's no LIN bus to run on |
 
 **Still absent, of `kernel/`, `lib/` and `subsys/`:** RTIO. `LOG_HEXDUMP`. TLS, and so HTTPS and MQTTS, and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
 POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB, Bluetooth, DFU and MCUmgr, coredump, retention, secure storage, `nvmem`, `kvss`, `mpipe`, IPC service, `dsp`, CPU frequency scaling.
