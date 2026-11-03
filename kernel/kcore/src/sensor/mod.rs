@@ -9,6 +9,7 @@
 
 pub mod bme280;
 pub mod emul;
+pub mod fusion;
 pub mod ina219;
 pub mod lis3dh;
 pub mod lsm303;
