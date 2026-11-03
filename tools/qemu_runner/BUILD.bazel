@@ -2,7 +2,11 @@ load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 
 py_binary(
     name = "qemu_runner",
-    srcs = ["qemu_runner.py"],
+    srcs = [
+        "can_peer.py",
+        "qemu_runner.py",
+    ],
+    imports = ["."],
     visibility = ["//visibility:public"],
     deps = ["//tools/log_decode:lib", "//tools/net_peer:lib"],
 )
@@ -11,6 +15,7 @@ py_test(
     name = "qemu_runner_test",
     size = "small",
     srcs = [
+        "can_peer.py",
         "qemu_runner.py",
         "qemu_runner_test.py",
     ],

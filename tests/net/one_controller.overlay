@@ -1,0 +1,4 @@
+/* The board's first controller, with Linux on the other end of QEMU's bus. */
+&can0 {
+    status = "okay";
+};

@@ -185,6 +185,47 @@ hermes_test(
     deps = ["//drivers"],
 )
 
+# Linux's own CAN stack on the other end: its ISO-TP and J1939 sockets, and a UDS tester over them, on a
+# vcan interface QEMU's bus is joined to, in a namespace of the run's own.
+_SOCKETCAN = [
+    "-object",
+    "can-host-socketcan,id=host,if=vcan0,canbus=can",
+]
+
+hermes_test(
+    name = "linux_can_canfd",
+    srcs = ["linux_can.rs"],
+    boards = ["qemu_versal"],
+    can_peer = "linux_peer.py",
+    conf = "linux_can.conf",
+    overlay = "one_controller.overlay",
+    qemu_args = [
+        "-object",
+        "can-bus,id=can",
+        "-machine",
+        "canbus0=can",
+    ] + _SOCKETCAN,
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "linux_can_kvaser",
+    srcs = ["linux_can.rs"],
+    boards = ["qemu_x86_64"],
+    can_peer = "linux_peer.py",
+    conf = "linux_can.conf",
+    overlay = "one_controller.overlay",
+    qemu_args = [
+        "-object",
+        "can-bus,id=can",
+        "-device",
+        "kvaser_pci,bus=pcie.0,addr=0x6,canbus=can",
+    ] + _SOCKETCAN,
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
 # Two J1939 nodes, the same way.
 hermes_test(
     name = "j1939",
