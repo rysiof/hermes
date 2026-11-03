@@ -214,7 +214,7 @@ impl<'a> Core<'a> {
                 w.vector(3, |_| Ok(()))
             })?;
         }
-        let finished = schedule::finished(&self.secrets.client_handshake, &self.transcript.peek());
+        let finished = self.finished(&self.secrets.client_handshake);
         out.handshake(self.write.as_mut(), &mut self.transcript, FINISHED, |w| {
             w.bytes(&finished)
         })?;

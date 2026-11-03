@@ -348,6 +348,9 @@ struct Core<'a> {
     peer_closed: bool,
     /// Whether this end has sent close_notify, or a fatal alert.
     closed: bool,
+    /// For tests of the other end: a Finished that's wrong, though sealed as it should be.
+    #[cfg(test)]
+    wrong_finished: bool,
 }
 
 /// Bytes waiting to go to the network, as whole records.
@@ -426,8 +429,9 @@ pub struct Buffers<B> {
     pub hs: B,
 }
 
-/// A TLS connection, as either end.
-pub struct Connection<'a, B> {
+/// A TLS connection, as either end. With `SERVER` false it can only be a client, and a server's half of the
+/// handshake isn't in the image, as nothing can reach it.
+pub struct Connection<'a, B, const SERVER: bool = true> {
     core: Core<'a>,
     rx: B,
     /// What's in `rx`: records from `rx_start` to `rx_end`, and before them, plaintext from `plain.0` to
@@ -509,6 +513,8 @@ impl<'a> Core<'a> {
             certificate_requested: None,
             peer_closed: false,
             closed: false,
+            #[cfg(test)]
+            wrong_finished: false,
         }
     }
 
@@ -535,7 +541,7 @@ impl<'a> Core<'a> {
 
     /// A handshake message, whole, with its header. Says whether the keys it's read with have changed,
     /// as nothing more may follow it in the same record then.
-    fn on_message(&mut self, message: &[u8], out: &mut Out<'_>) -> Result<bool, TlsError> {
+    fn on_message<const SERVER: bool>(&mut self, message: &[u8], out: &mut Out<'_>) -> Result<bool, TlsError> {
         let kind = message[0];
         let body = &message[4..];
         match (self.state, kind) {
@@ -549,13 +555,24 @@ impl<'a> Core<'a> {
             (State::ClientWaitCertificate, CERTIFICATE) => self.client_certificate(message, body),
             (State::ClientWaitCertificateVerify, CERTIFICATE_VERIFY) => self.client_certificate_verify(message, body),
             (State::ClientWaitFinished, FINISHED) => self.client_finished(message, body, out),
-            (State::ServerWaitClientHello, CLIENT_HELLO) => self.server_client_hello(message, body, out),
-            (State::ServerWaitFinished, FINISHED) => self.server_finished(message, body),
+            (State::ServerWaitClientHello, CLIENT_HELLO) if SERVER => self.server_client_hello(message, body, out),
+            (State::ServerWaitFinished, FINISHED) if SERVER => self.server_finished(message, body),
             // Tickets are only for resumption, which isn't done here.
             (State::Connected, NEW_SESSION_TICKET) if self.is_client() => Ok(false),
             (State::Connected, KEY_UPDATE) => self.key_update(body, out),
             _ => Err(TlsError::Sent(Alert::UnexpectedMessage)),
         }
+    }
+
+    /// What this end's Finished says: what it should, unless a test wants it wrong.
+    fn finished(&self, traffic: &Secret) -> [u8; 32] {
+        #[allow(unused_mut)]
+        let mut finished = schedule::finished(traffic, &self.transcript.peek());
+        #[cfg(test)]
+        if self.wrong_finished {
+            finished[0] ^= 1;
+        }
+        finished
     }
 
     /// The traffic secrets this end reads and writes with now, once connected.
@@ -601,7 +618,14 @@ impl<'a> Core<'a> {
     }
 }
 
-impl<'a, B: AsRef<[u8]> + AsMut<[u8]>> Connection<'a, B> {
+impl<'a, B: AsRef<[u8]> + AsMut<[u8]>> Connection<'a, B, true> {
+    /// A server, waiting for a ClientHello. `random` is as for a client.
+    pub fn server(config: ServerConfig<'a>, random: [u8; 64], buffers: Buffers<B>) -> Self {
+        Self::new(Core::new(Role::Server(config), random, State::ServerWaitClientHello), buffers)
+    }
+}
+
+impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SERVER> {
     fn new(core: Core<'a>, buffers: Buffers<B>) -> Self {
         Self {
             core,
@@ -630,14 +654,6 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>> Connection<'a, B> {
         };
         core.send_client_hello(&config, &mut out)?;
         Ok(connection)
-    }
-
-    /// A server, waiting for a ClientHello. `random` is as for a client.
-    pub fn server(config: ServerConfig<'a>, random: [u8; 64], buffers: Buffers<B>) -> Self {
-        Self::new(
-            Core::new(Role::Server(config), random, State::ServerWaitClientHello),
-            buffers,
-        )
     }
 
     pub fn is_handshaking(&self) -> bool {
@@ -955,7 +971,7 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>> Connection<'a, B> {
                 buffer: self.tx.as_mut(),
                 length: &mut self.tx_length,
             };
-            let keys_changed = self.core.on_message(&self.hs.as_ref()[..4 + length], &mut out)?;
+            let keys_changed = self.core.on_message::<SERVER>(&self.hs.as_ref()[..4 + length], &mut out)?;
             self.hs.as_mut().copy_within(4 + length..self.hs_length, 0);
             self.hs_length -= 4 + length;
             // RFC 8446 §5.1: no message may be split across a change of keys.

@@ -59,10 +59,13 @@ impl From<TlsError> for TlsStreamError {
     }
 }
 
+/// Without `CONFIG_NET_TLS_SERVER`, the server's half of the handshake isn't built in.
+const SERVER: bool = cfg!(CONFIG_NET_TLS_SERVER);
+
 /// A TLS connection over TCP, either end of it.
 pub struct TlsStream<'a> {
     tcp: TcpStream,
-    tls: Connection<'a, Box<[u8]>>,
+    tls: Connection<'a, Box<[u8]>, SERVER>,
 }
 
 fn buffers() -> Result<Buffers<Box<[u8]>>, TlsStreamError> {
@@ -105,7 +108,7 @@ impl<'a> TlsStream<'a> {
         Self::handshake(tcp, tls, timeout)
     }
 
-    fn handshake(tcp: TcpStream, tls: Connection<'a, Box<[u8]>>, timeout: Timeout) -> Result<Self, TlsStreamError> {
+    fn handshake(tcp: TcpStream, tls: Connection<'a, Box<[u8]>, SERVER>, timeout: Timeout) -> Result<Self, TlsStreamError> {
         let deadline = Deadline::new(timeout);
         let mut stream = Self { tcp, tls };
         let result = (|| {

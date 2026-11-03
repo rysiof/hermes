@@ -1,7 +1,7 @@
-load("//build:defs.bzl", "hermes_test")
+load("//build:defs.bzl", "hermes_image", "hermes_test")
 load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS", "SMALL_RAM_BOARDS", "VIRTIO_MMIO_ARGS")
 
-# Every primitive against its published answers, on every board there is. See docs/DESIGN.md §7.31.
+# Every primitive against its published answers, on every board there is. See docs/DESIGN.md §7.37.
 hermes_test(
     name = "kat",
     srcs = ["kat.rs"],
@@ -22,6 +22,41 @@ hermes_test(
     size = "medium",
     deps = ["//kernel/crypto"],
 )
+
+# What a handshake costs where there's no network, both ends in memory. With -icount shift=0 an instruction
+# is a nanosecond of QEMU's clock, so what it prints is instructions, close to cycles on an M3.
+hermes_test(
+    name = "handshake",
+    srcs = ["handshake.rs"],
+    boards = ["qemu_cortex_m3", "qemu_cortex_m4", "qemu_cortex_m33", "qemu_cortex_m55", "qemu_riscv32", "qemu_arm64"],
+    conf = "kat.conf",
+    qemu_args = [
+        "-icount",
+        "shift=0",
+    ],
+    timeout_secs = 300,
+    size = "medium",
+    deps = [
+        "//kernel/crypto",
+        "//tools/net_peer/certs:test_certs",
+    ],
+)
+
+# Images to measure, not to run: what a TLS client, and then a server, add to one with neither.
+[hermes_image(
+    name = "size_" + name,
+    srcs = ["size_" + name + ".rs"],
+    boards = ["qemu_cortex_m3", "qemu_cortex_m4", "qemu_riscv32"],
+    compile_data = ["size_common.rs"],
+    deps = [
+        "//kernel/crypto",
+        "//tools/net_peer/certs:test_certs",
+    ],
+) for name in [
+    "none",
+    "client",
+    "both",
+]]
 
 # The CSPRNG, seeded from virtio-rng, which QEMU gives the host's /dev/urandom, on both transports.
 _RNG_PCI_BOARDS = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_x86_64"]

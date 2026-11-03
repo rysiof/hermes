@@ -226,6 +226,26 @@ fn a_wrong_client_finished_is_refused() {
     assert!(!server.is_connected());
 }
 
+/// A Finished that's sealed properly but says the wrong thing, from either end, as only a peer with the
+/// wrong idea of the handshake would send. Each end has to refuse the other's.
+#[test]
+fn a_finished_that_is_wrong_is_refused_by_either_end() {
+    let key = key();
+    let mut client = Tls::client(client_config("peer.test", &[CA_ED25519], BOTH), random(1), buffers()).unwrap();
+    let mut server = Tls::server(server_config(&key, BOTH), random(2), buffers());
+    server.core.wrong_finished = true;
+    handshake(&mut client, &mut server);
+    assert_eq!(client.error(), Some(TlsError::Sent(Alert::DecryptError)));
+    assert!(!client.is_connected());
+
+    let mut client = Tls::client(client_config("peer.test", &[CA_ED25519], BOTH), random(1), buffers()).unwrap();
+    let mut server = Tls::server(server_config(&key, BOTH), random(2), buffers());
+    client.core.wrong_finished = true;
+    handshake(&mut client, &mut server);
+    assert_eq!(server.error(), Some(TlsError::Sent(Alert::DecryptError)));
+    assert!(!server.is_connected());
+}
+
 /// A byte at a time, and records as big as they come.
 #[test]
 fn pieces_of_any_size_and_whole_records() {

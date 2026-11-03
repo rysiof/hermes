@@ -132,7 +132,7 @@ impl<'a> Core<'a> {
             w.u16(SignatureScheme::Ed25519.code())?;
             w.vector(2, |w| w.bytes(&signature))
         })?;
-        let finished = schedule::finished(&self.secrets.server_handshake, &self.transcript.peek());
+        let finished = self.finished(&self.secrets.server_handshake);
         out.handshake(self.write.as_mut(), &mut self.transcript, FINISHED, |w| {
             w.bytes(&finished)
         })?;
