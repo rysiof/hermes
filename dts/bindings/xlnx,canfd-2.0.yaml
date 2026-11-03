@@ -1,0 +1,14 @@
+description: Xilinx CANFD controller, as on Versal
+compatible: "xlnx,canfd-2.0"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  clock-frequency:
+    type: int
+    required: true
+  rx-fifo-depth:
+    type: int
+    default: 64

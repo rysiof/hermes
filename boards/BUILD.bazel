@@ -73,6 +73,8 @@ filegroup(
         "//boards/qemu_riscv32_sv32:defconfig",
         "//boards/qemu_sifive_u:board.dts",
         "//boards/qemu_sifive_u:defconfig",
+        "//boards/qemu_versal:board.dts",
+        "//boards/qemu_versal:defconfig",
         "//boards/qemu_x86_64:board.dts",
         "//boards/qemu_x86_64:defconfig",
         "//boards/qemu_x86:board.dts",

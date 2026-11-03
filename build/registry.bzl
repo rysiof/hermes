@@ -220,6 +220,13 @@ _ARM64_BOARDS = {
         "qemu_args": ["-machine", "xlnx-zcu102", "-m", "256M"] + _SEMIHOSTING,
         "exit": "semihosting",
     },
+    # Versal's APU. QEMU starts an ELF at EL3 with no PSCI, on the first of its two A72s.
+    "qemu_versal": {
+        "platform": "//build/platforms:arm64",
+        "qemu": "qemu-system-aarch64",
+        "qemu_args": ["-machine", "xlnx-versal-virt", "-m", "128M"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
     # No GIC and no PSCI. QEMU runs an ELF's entry on all four CPUs, at EL3, where the firmware it's
     # standing in for would have left the first at EL2. It only has the amount of RAM it has.
     "qemu_raspi3b": {
@@ -376,8 +383,8 @@ BOARDS.update(_SMP_BOARDS)
 BOARDS.update(_NEW_ARCH_BOARDS)
 
 # Other boards that can really reset themselves, as tests of that need. mps3-an536 can't, and
-# nothing answers on zcu102 with no firmware.
-RESET_PORT_BOARDS = [b for b in PORT_BOARDS if b not in ["qemu_cortex_r52", "qemu_leon3", "qemu_riscv32_xip", "qemu_xtensa", "qemu_zcu102"]]
+# nothing answers on zcu102 or Versal with no firmware.
+RESET_PORT_BOARDS = [b for b in PORT_BOARDS if b not in ["qemu_cortex_r52", "qemu_leon3", "qemu_riscv32_xip", "qemu_versal", "qemu_xtensa", "qemu_zcu102"]]
 
 # Runs as a host process, with virtual time.
 SIM_BOARD = "native_sim"
