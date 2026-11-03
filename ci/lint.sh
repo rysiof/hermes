@@ -61,7 +61,7 @@ for board in "${!PLATFORMS[@]}"; do
     for extra in "LOG=y,TELEMETRY=y,TELEMETRY_SNAPSHOT_PERIOD_MS=100,LOG_BACKEND_MEMORY=y,FILE_SYSTEM=y,LOG_BACKEND_FILE=y,ZBUS=y,TASK_WDT=y,POLL=y,CPU_LOAD=y,TRACING=y" \
         "LOG=y,LOG_DICTIONARY_SUPPORT=y,LOG_MODE_IMMEDIATE=y,TELEMETRY=y,FILE_SYSTEM=y,LOG_BACKEND_FILE=y" \
         "MULTITHREADING=n,POLL=y,TRACING=y" \
-        "SHELL=y,SHELL_CMD_REBOOT=y,SHELL_CMD_FS_WRITE=y,SHELL_CMD_MODULE_LOAD=y,LOG=y,TELEMETRY=y,FILE_SYSTEM=y,FLASH_MAP=y,NVS=y,SETTINGS=y" \
+        "SHELL=y,SHELL_CMD_REBOOT=y,SHELL_CMD_FS_WRITE=y,SHELL_CMD_MODULE_LOAD=y,MODULE_SIG=y,MODULE_SIG_FORCE=y,LOG=y,TELEMETRY=y,FILE_SYSTEM=y,FLASH_MAP=y,NVS=y,SETTINGS=y" \
         "CONSOLE_INPUT=y,FLASH_MAP=y,NVS=y,SETTINGS=y,MULTITHREADING=n" \
         "CAN=y,NETWORKING=y,NET_SOCKETS=y,NET_TCP=y,NET_IPV4=y,MODBUS=y"; do
         # Cortex-M0's has room for little of this, and no loader or user mode. The R52's console
@@ -71,7 +71,7 @@ for board in "${!PLATFORMS[@]}"; do
         [[ "${board}" == qemu_cortex_r52 && "${extra}" == *SHELL=y* ]] && continue
         # These have no loader for a shell to have a command for.
         case "${board}" in
-            qemu_malta | qemu_leon3 | qemu_x86 | qemu_riscv32e | qemu_riscv32_xip) extra="${extra/,SHELL_CMD_MODULE_LOAD=y/}" ;;
+            qemu_malta | qemu_leon3 | qemu_x86 | qemu_riscv32e | qemu_riscv32_xip) extra="${extra/,SHELL_CMD_MODULE_LOAD=y,MODULE_SIG=y,MODULE_SIG_FORCE=y/}" ;;
         esac
         [[ "${board}" == qemu_xtensa && "${extra}" == *CONSOLE_INPUT=y* ]] && continue
         [[ "${board}" == qemu_xtensa && "${extra}" == *SHELL=y* ]] && continue
@@ -93,7 +93,7 @@ for board in "${!PLATFORMS[@]}"; do
     if [[ "${board}" != qemu_cortex_m0 ]]; then
         bazel build --config=lint --keep_going \
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
-            "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_DHCPV4=y,NET_IPV4_FRAGMENT=y,NET_IPV6_FRAGMENT=y,NET_IPV6_DAD=y,POLL=y,DNS_RESOLVER=y,SNTP=y,MQTT_LIB=y,COAP=y,HTTP_CLIENT=y,HTTP_SERVER=y,TFTP_LIB=y,WEBSOCKET_CLIENT=y" //kernel:kernel || status=1
+            "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_DHCPV4=y,NET_IPV4_FRAGMENT=y,NET_IPV6_FRAGMENT=y,NET_IPV6_DAD=y,POLL=y,DNS_RESOLVER=y,SNTP=y,MQTT_LIB=y,COAP=y,HTTP_CLIENT=y,HTTP_SERVER=y,TFTP_LIB=y,WEBSOCKET_CLIENT=y,CSPRNG=y,NET_TLS=y,NET_TLS_SERVER=y,MQTT_LIB_TLS=y" //kernel:kernel || status=1
     fi
     # Virtio's drivers only exist in an image that enables their devices, which none does by default.
     if [[ "${board}" != native_sim && "${board}" != qemu_cortex_* && "${board}" != qemu_raspi3b && "${board}" != qemu_zynq_a9 && "${board}" != qemu_zcu102 && "${board}" != qemu_sifive_u && "${board}" != qemu_riscv32e && "${board}" != qemu_riscv32_xip && "${board}" != qemu_malta && "${board}" != qemu_leon3 && "${board}" != qemu_x86 && "${board}" != qemu_xtensa ]]; then

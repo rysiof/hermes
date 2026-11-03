@@ -1,0 +1,21 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+
+# Signs modules as hermes_module builds them: see build/defs.bzl and DESIGN.md §7.9.
+rust_binary(
+    name = "module_sign",
+    srcs = ["main.rs"],
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = ["//kernel/crypto"],
+)
+
+# The key every module is signed with: --//tools/module_sign:key=//your:key for one of your own, a file of
+# 64 hex digits, and CONFIG_MODULE_SIG_KEY to match. The default is for development, and public: a kernel
+# that trusts it trusts anyone.
+label_flag(
+    name = "key",
+    build_setting_default = ":dev_key.hex",
+    visibility = ["//visibility:public"],
+)
+
+exports_files(["dev_key.hex"])

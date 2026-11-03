@@ -836,4 +836,24 @@ config TEST_RANDOM_GENERATOR
 	  The simulator's entropy is the same on every run. With this, the CSPRNG takes it anyway, and its
 	  numbers are as predictable as that. Never for a real device.
 
+config MODULE_SIG
+	bool "Check the Ed25519 signature on a module before loading it"
+	depends on LOADER
+	help
+	  A module whose signature isn't MODULE_SIG_KEY's is refused. hermes_module signs every module, with
+	  the key --//tools/module_sign:key says. Without MODULE_SIG_FORCE, one with no signature at all is
+	  still loaded.
+
+config MODULE_SIG_FORCE
+	bool "Refuse modules with no signature"
+	depends on MODULE_SIG
+
+config MODULE_SIG_KEY
+	string "The public key modules are signed with, as 64 hex digits"
+	default "20e07c932197bcf4db47de2c1b4fc5a058425fa75b900b91456afa2165e50150"
+	depends on MODULE_SIG
+	help
+	  The default is tools/module_sign/dev_key.hex's, which is in the tree for anyone to sign with: a
+	  kernel that trusts it trusts everyone. `module_sign public-key` gives the hex for another.
+
 endmenu

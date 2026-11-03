@@ -6,6 +6,10 @@
 //! code as trusted as the kernel: the loader checks their format, but can't check their intent.
 //!
 //! The image is never used after loading, so it can be anywhere, in any state, and be reused.
+//!
+//! With `CONFIG_MODULE_SIG`, an image's Ed25519 signature is checked before anything else is looked at,
+//! against `CONFIG_MODULE_SIG_KEY`: see `hermes_crypto::module_sig` for the format. That says who built
+//! a module, not that it's any good.
 
 use crate::domain::{self, Access, DomainError, DomainId, Region};
 use crate::lock::{KCell, KernelGuard};
@@ -34,6 +38,28 @@ pub enum LoadError {
     Domain(DomainError),
     /// A driver's init returned this code.
     DriverInit(usize),
+    /// It has no signature, and `CONFIG_MODULE_SIG_FORCE` says it needs one.
+    Unsigned,
+    /// Its signature isn't `CONFIG_MODULE_SIG_KEY`'s, of this image, or its trailer makes no sense.
+    BadSignature,
+}
+
+/// The image to load, once its signature is seen to be right: everything before the trailer.
+#[cfg(CONFIG_MODULE_SIG)]
+fn check_signature(image: &[u8]) -> Result<&[u8], LoadError> {
+    use hermes_crypto::module_sig::{self, SignatureError};
+    const KEY: [u8; 32] = module_sig::public_key_from_hex(hermes_config::MODULE_SIG_KEY);
+    match module_sig::verify(image, &KEY) {
+        Ok(image) => Ok(image),
+        Err(SignatureError::Unsigned) if !cfg!(CONFIG_MODULE_SIG_FORCE) => Ok(image),
+        Err(SignatureError::Unsigned) => Err(LoadError::Unsigned),
+        Err(SignatureError::Malformed | SignatureError::BadSignature) => Err(LoadError::BadSignature),
+    }
+}
+
+#[cfg(not(CONFIG_MODULE_SIG))]
+fn check_signature(image: &[u8]) -> Result<&[u8], LoadError> {
+    Ok(image)
 }
 
 /// Why a module couldn't be unloaded.
@@ -209,6 +235,7 @@ fn layout(plan: &Plan) -> Layout {
 /// Loads the module in `image` and starts it. Returns once an app or service's thread is ready,
 /// which it may already have started on, or when a driver's init has returned.
 pub fn load(image: &[u8]) -> Result<ModuleId, LoadError> {
+    let image = check_signature(image)?;
     let machine = Machine::native();
     let plan = elf::parse(image, machine, hermes_config::MODULE_MAX_SIZE as usize).map_err(LoadError::Image)?;
     let manifest = elf::find_manifest(image, &plan).map_err(LoadError::Image)?;
