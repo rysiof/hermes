@@ -236,7 +236,13 @@ impl<'e> Client<'e> {
         });
     }
 
-    fn build_request(&mut self, request: Request, id: u16, token: &[u8], out: &mut [u8]) -> Result<usize, coap::CoapError> {
+    fn build_request(
+        &mut self,
+        request: Request,
+        id: u16,
+        token: &[u8],
+        out: &mut [u8],
+    ) -> Result<usize, coap::CoapError> {
         let code = match request {
             Request::Deregister => coap::DELETE,
             _ => coap::POST,
@@ -252,10 +258,7 @@ impl<'e> Client<'e> {
         }
         let mut query = [0u8; 80];
         let mut put_query = |b: &mut Builder<'_>, args: core::fmt::Arguments<'_>| -> Result<(), coap::CoapError> {
-            let mut w = SliceWriter {
-                out: &mut query,
-                at: 0,
-            };
+            let mut w = SliceWriter { out: &mut query, at: 0 };
             w.write_fmt(args).map_err(|_| coap::CoapError::TooLong)?;
             let length = w.at;
             b.option(coap::OPTION_URI_QUERY, &query[..length])
@@ -263,18 +266,19 @@ impl<'e> Client<'e> {
         match request {
             Request::Register => {
                 let mut format = [0; 4];
-                b.option(coap::OPTION_CONTENT_FORMAT, uint_bytes(u32::from(FORMAT_LINK), &mut format))?;
+                b.option(
+                    coap::OPTION_CONTENT_FORMAT,
+                    uint_bytes(u32::from(FORMAT_LINK), &mut format),
+                )?;
                 put_query(&mut b, format_args!("ep={}", self.endpoint))?;
                 put_query(&mut b, format_args!("lt={}", self.objects.lifetime))?;
                 put_query(&mut b, format_args!("lwm2m=1.1"))?;
                 put_query(&mut b, format_args!("b=U"))?;
                 let mut links = [0u8; 160];
-                let mut w = SliceWriter {
-                    out: &mut links,
-                    at: 0,
-                };
+                let mut w = SliceWriter { out: &mut links, at: 0 };
                 // Everything but Security, which isn't the server's to see.
-                w.write_str("</>;rt=\"oma.lwm2m\";ct=110").map_err(|_| coap::CoapError::TooLong)?;
+                w.write_str("</>;rt=\"oma.lwm2m\";ct=110")
+                    .map_err(|_| coap::CoapError::TooLong)?;
                 for def in self.objects.defs().filter(|d| d.id != 0) {
                     if let Some(version) = def.version {
                         write!(w, ",</{}>;ver={version}", def.id).map_err(|_| coap::CoapError::TooLong)?;
@@ -298,7 +302,12 @@ impl<'e> Client<'e> {
     pub fn next_deadline(&self) -> Option<u64> {
         let pending = self.pending.as_ref().filter(|p| !p.acked).map(|p| p.next_at);
         let update = self.update_due();
-        let notify = self.observations.iter().flatten().filter_map(|o| self.notify_at(o)).min();
+        let notify = self
+            .observations
+            .iter()
+            .flatten()
+            .filter_map(|o| self.notify_at(o))
+            .min();
         [pending, update, notify].into_iter().flatten().min()
     }
 
@@ -345,10 +354,7 @@ impl<'e> Client<'e> {
             p.next_at = now + p.timeout;
             out(&p.message[..p.length]);
         }
-        if self.pending.is_none()
-            && self.state == State::Registered
-            && (self.update_now || now >= self.update_due)
-        {
+        if self.pending.is_none() && self.state == State::Registered && (self.update_now || now >= self.update_due) {
             self.update_now = false;
             self.state = State::Updating;
             self.send_request(Request::Update, now, out);
@@ -395,10 +401,19 @@ impl<'e> Client<'e> {
             return;
         };
         let built = (|| {
-            let mut b = Builder::new(&mut message, Kind::NonConfirmable, CONTENT, id, &o.token[..o.token_length])?;
+            let mut b = Builder::new(
+                &mut message,
+                Kind::NonConfirmable,
+                CONTENT,
+                id,
+                &o.token[..o.token_length],
+            )?;
             let mut scratch = [0; 4];
             b.option(OPTION_OBSERVE, uint_bytes(o.sequence, &mut scratch))?;
-            b.option(coap::OPTION_CONTENT_FORMAT, uint_bytes(u32::from(o.format), &mut scratch))?;
+            b.option(
+                coap::OPTION_CONTENT_FORMAT,
+                uint_bytes(u32::from(o.format), &mut scratch),
+            )?;
             b.finish(&payload[..length])
         })();
         if let Ok(length) = built {
@@ -441,9 +456,15 @@ impl<'e> Client<'e> {
             Kind::Confirmable | Kind::NonConfirmable if !is_request => {
                 // A response that came separately, or a ping.
                 if message.kind == Kind::Confirmable {
-                    let kind = if message.code == coap::EMPTY { Kind::Reset } else { Kind::Acknowledgement };
+                    let kind = if message.code == coap::EMPTY {
+                        Kind::Reset
+                    } else {
+                        Kind::Acknowledgement
+                    };
                     let mut ack = [0; 4];
-                    if let Ok(length) = Builder::new(&mut ack, kind, coap::EMPTY, message.id, &[]).and_then(|b| b.finish(&[])) {
+                    if let Ok(length) =
+                        Builder::new(&mut ack, kind, coap::EMPTY, message.id, &[]).and_then(|b| b.finish(&[]))
+                    {
                         out(&ack[..length]);
                     }
                 }
@@ -521,7 +542,9 @@ impl<'e> Client<'e> {
         let result: Result<(Code, usize), Error> = (|| {
             let path = Path::parse(options(message, coap::OPTION_URI_PATH)).ok_or(Error::NotFound)?;
             let accept = options(message, OPTION_ACCEPT).next().map(|v| uint(v) as u16);
-            let content_format = options(message, coap::OPTION_CONTENT_FORMAT).next().map(|v| uint(v) as u16);
+            let content_format = options(message, coap::OPTION_CONTENT_FORMAT)
+                .next()
+                .map(|v| uint(v) as u16);
             let observe = options(message, OPTION_OBSERVE).next().map(uint);
             match message.code {
                 coap::GET if accept == Some(FORMAT_LINK) => {
@@ -533,14 +556,19 @@ impl<'e> Client<'e> {
                             .find(|a| a.path == *p)
                             .map_or((None, None), |a| (a.pmin, a.pmax))
                     };
-                    Ok((CONTENT, content::discover(&self.objects, &path, &attributes, &mut payload)?))
+                    Ok((
+                        CONTENT,
+                        content::discover(&self.objects, &path, &attributes, &mut payload)?,
+                    ))
                 }
                 coap::GET => {
-                    let chosen = accept.unwrap_or(if path.depth() >= 3 && !self.objects.resource(&path).is_ok_and(|r| r.multiple) {
-                        FORMAT_TEXT
-                    } else {
-                        FORMAT_TLV
-                    });
+                    let chosen = accept.unwrap_or(
+                        if path.depth() >= 3 && !self.objects.resource(&path).is_ok_and(|r| r.multiple) {
+                            FORMAT_TEXT
+                        } else {
+                            FORMAT_TLV
+                        },
+                    );
                     if ![FORMAT_TEXT, FORMAT_TLV, FORMAT_SENML_JSON, super::FORMAT_OPAQUE].contains(&chosen) {
                         return Err(Error::NotAcceptable);
                     }
@@ -584,11 +612,19 @@ impl<'e> Client<'e> {
                 coap::PUT if message.payload.is_empty() => {
                     // Write-Attributes: pmin and pmax, from the query.
                     self.objects.def(path.object).ok_or(Error::NotFound)?;
-                    let mut found = Attributes { path, pmin: None, pmax: None };
+                    let mut found = Attributes {
+                        path,
+                        pmin: None,
+                        pmax: None,
+                    };
                     for query in options(message, coap::OPTION_URI_QUERY) {
                         let text = core::str::from_utf8(query).map_err(|_| Error::BadRequest)?;
                         let (name, value) = text.split_once('=').unwrap_or((text, ""));
-                        let value = if value.is_empty() { None } else { Some(value.parse().map_err(|_| Error::BadRequest)?) };
+                        let value = if value.is_empty() {
+                            None
+                        } else {
+                            Some(value.parse().map_err(|_| Error::BadRequest)?)
+                        };
                         match name {
                             "pmin" => found.pmin = value,
                             "pmax" => found.pmax = value,
@@ -608,7 +644,9 @@ impl<'e> Client<'e> {
                     let content_format = content_format.ok_or(Error::BadRequest)?;
                     // All of it or none of it: written to a copy, which then replaces the objects.
                     let mut trial = self.objects;
-                    content::decode(&self.objects, &path, content_format, message.payload, &mut |p, v| trial.write(&p, v))?;
+                    content::decode(&self.objects, &path, content_format, message.payload, &mut |p, v| {
+                        trial.write(&p, v)
+                    })?;
                     if trial.lifetime != self.objects.lifetime {
                         self.update_now = true;
                         self.send_lifetime = true;

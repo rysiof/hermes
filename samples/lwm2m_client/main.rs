@@ -32,9 +32,17 @@ fn entry() {
     let config = interface.wait_for_ipv4(Timeout::from_millis(60_000)).unwrap();
     println!("address {} from DHCP", config.address);
     let mac = interface.mac();
-    let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 2, 2)), u16::from_be_bytes([mac[4], mac[5]]));
+    let server = SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::new(10, 0, 2, 2)),
+        u16::from_be_bytes([mac[4], mac[5]]),
+    );
 
-    let objects = Objects::new(b"coap://10.0.2.2", 30, DEVICE, Some(Temperature::new(21.0, -40.0, 85.0)));
+    let objects = Objects::new(
+        b"coap://10.0.2.2",
+        30,
+        DEVICE,
+        Some(Temperature::new(21.0, -40.0, 85.0)),
+    );
     let mut client = Client::new(server, "hermes-node", objects).unwrap();
     client.start();
     let mut reading = 0u32;

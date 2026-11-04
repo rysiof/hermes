@@ -217,7 +217,9 @@ impl Objects {
         if path.instance.is_some_and(|i| i != 0) {
             return Err(Error::NotFound);
         }
-        let resource = def.resource(path.resource.ok_or(Error::NotAllowed)?).ok_or(Error::NotFound)?;
+        let resource = def
+            .resource(path.resource.ok_or(Error::NotAllowed)?)
+            .ok_or(Error::NotFound)?;
         if path.resource_instance.is_some() && !resource.multiple {
             return Err(Error::NotFound);
         }
@@ -275,7 +277,11 @@ impl Objects {
 
     /// Everything readable under a path, in order, each with its full path. A path to one resource that
     /// can't be read is an error; under an instance or object, those are passed over.
-    pub fn visit<'s>(&'s self, path: &Path, f: &mut dyn FnMut(Path, Value<'s>) -> Result<(), Error>) -> Result<(), Error> {
+    pub fn visit<'s>(
+        &'s self,
+        path: &Path,
+        f: &mut dyn FnMut(Path, Value<'s>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let def = self.def(path.object).ok_or(Error::NotFound)?;
         if def.id == SECURITY.id {
             return Err(Error::Unauthorized);

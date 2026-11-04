@@ -172,7 +172,14 @@ mod tests {
         assert_eq!(read[1].value, b"Lightweight M2M Client");
         assert_eq!(read[2].tag, Tag::MultipleResource);
         let instances: Vec<_> = Reader::new(read[2].value).map(Result::unwrap).collect();
-        assert_eq!(instances[1], Tlv { tag: Tag::ResourceInstance, id: 1, value: &[5] });
+        assert_eq!(
+            instances[1],
+            Tlv {
+                tag: Tag::ResourceInstance,
+                id: 1,
+                value: &[5]
+            }
+        );
     }
 
     #[test]
@@ -182,7 +189,14 @@ mod tests {
         let length = write(Tag::Resource, 5700, &value, &mut out).unwrap();
         assert_eq!(&out[..5], &[0xf0, 0x16, 0x44, 0x01, 0x2c]);
         let read: Vec<_> = Reader::new(&out[..length]).collect();
-        assert_eq!(read, [Ok(Tlv { tag: Tag::Resource, id: 5700, value: &value })]);
+        assert_eq!(
+            read,
+            [Ok(Tlv {
+                tag: Tag::Resource,
+                id: 5700,
+                value: &value
+            })]
+        );
     }
 
     #[test]

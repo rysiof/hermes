@@ -19,7 +19,12 @@ const DEVICE: Device = Device {
 };
 
 fn objects() -> Objects {
-    Objects::new(b"coap://10.0.2.2:5683", 30, DEVICE, Some(Temperature::new(21.5, -40.0, 85.0)))
+    Objects::new(
+        b"coap://10.0.2.2:5683",
+        30,
+        DEVICE,
+        Some(Temperature::new(21.5, -40.0, 85.0)),
+    )
 }
 
 struct Server {
@@ -120,13 +125,16 @@ impl Server {
             b.option(8, segment.as_bytes()).unwrap();
         }
         let length = b.finish(&[]).unwrap();
-        self.give(&out[..length].to_vec())
+        self.give(&out[..length])
     }
 
     fn registered(&mut self) {
         self.start();
         let register = self.one();
-        assert_eq!(self.answer(&register, Code(2, 1), &["rd", "Xy12"]), Some(Event::Registered));
+        assert_eq!(
+            self.answer(&register, Code(2, 1), &["rd", "Xy12"]),
+            Some(Event::Registered)
+        );
     }
 
     /// A request from the server, confirmable, and the client's piggybacked answer.
@@ -134,7 +142,14 @@ impl Server {
     fn ask(&mut self, code: Code, path: &str, options: &[(u16, &[u8])], payload: &[u8]) -> (Seen, Option<Event>) {
         self.next_id += 1;
         let mut out = [0; 1024];
-        let mut b = Builder::new(&mut out, Kind::Confirmable, code, self.next_id, &[0xab, self.next_id as u8]).unwrap();
+        let mut b = Builder::new(
+            &mut out,
+            Kind::Confirmable,
+            code,
+            self.next_id,
+            &[0xab, self.next_id as u8],
+        )
+        .unwrap();
         let mut all: Vec<(u16, Vec<u8>)> = path
             .split('/')
             .filter(|s| !s.is_empty())
@@ -146,7 +161,7 @@ impl Server {
             b.option(*n, v).unwrap();
         }
         let length = b.finish(payload).unwrap();
-        let event = self.give(&out[..length].to_vec());
+        let event = self.give(&out[..length]);
         let reply = self.one();
         assert_eq!(reply.kind, Kind::Acknowledgement);
         assert_eq!(reply.id, self.next_id);
@@ -165,11 +180,20 @@ fn registration_says_what_it_has() {
     let register = s.one();
     assert_eq!((register.kind, register.code), (Kind::Confirmable, coap::POST));
     assert_eq!(register.option(coap::OPTION_URI_PATH), ["rd"]);
-    assert_eq!(register.option(coap::OPTION_URI_QUERY), ["ep=hermes-test", "lt=30", "lwm2m=1.1", "b=U"]);
+    assert_eq!(
+        register.option(coap::OPTION_URI_QUERY),
+        ["ep=hermes-test", "lt=30", "lwm2m=1.1", "b=U"]
+    );
     assert_eq!(register.uint(coap::OPTION_CONTENT_FORMAT), Some(u32::from(FORMAT_LINK)));
-    assert_eq!(register.text(), "</>;rt=\"oma.lwm2m\";ct=110,</1>;ver=1.1,</1/0>,</3/0>,</3303/0>");
+    assert_eq!(
+        register.text(),
+        "</>;rt=\"oma.lwm2m\";ct=110,</1>;ver=1.1,</1/0>,</3/0>,</3303/0>"
+    );
     assert!(!register.text().contains("</0"), "Security is never registered");
-    assert_eq!(s.answer(&register, Code(2, 1), &["rd", "Xy12"]), Some(Event::Registered));
+    assert_eq!(
+        s.answer(&register, Code(2, 1), &["rd", "Xy12"]),
+        Some(Event::Registered)
+    );
     assert_eq!(s.client.location(), b"rd/Xy12");
     assert_eq!(s.client.state(), State::Registered);
 }
@@ -188,7 +212,10 @@ fn updates_go_before_the_lifetime_ends() {
     let update = s.one();
     assert_eq!(update.code, coap::POST);
     assert_eq!(update.option(coap::OPTION_URI_PATH), ["rd", "Xy12"]);
-    assert!(update.option(coap::OPTION_URI_QUERY).is_empty(), "nothing's changed to say");
+    assert!(
+        update.option(coap::OPTION_URI_QUERY).is_empty(),
+        "nothing's changed to say"
+    );
     assert_eq!(s.answer(&update, Code(2, 4), &[]), Some(Event::Updated));
     assert_eq!(s.client.update_due(), Some(due + 30_000 - UPDATE_EARLY_MS));
 
@@ -316,7 +343,10 @@ fn writes_in_each_format_all_or_nothing() {
     let (reply, event) = s.ask(coap::PUT, "/3303/0/5750", &[(12, &format(FORMAT_TLV))], &body[..length]);
     assert_eq!(reply.code, Code(2, 4));
     assert_eq!(event, Some(Event::Written(Path::resource(3303, 0, 5750))));
-    assert_eq!(s.client.objects.temperature.unwrap().application.as_bytes(), b"greenhouse");
+    assert_eq!(
+        s.client.objects.temperature.unwrap().application.as_bytes(),
+        b"greenhouse"
+    );
     let senml = br#"[{"bn":"/1/0/","n":"2","v":5},{"n":"3","v":50}]"#;
     let (reply, _) = s.ask(coap::POST, "/1/0", &[(12, &format(FORMAT_SENML_JSON))], senml);
     assert_eq!(reply.code, Code(2, 4));
@@ -396,7 +426,10 @@ fn observe_notifies_on_change_within_its_periods() {
     assert!(s.take().is_empty());
     s.poll_at(2000);
     let notification = s.one();
-    assert_eq!((notification.kind, notification.code), (Kind::NonConfirmable, Code(2, 5)));
+    assert_eq!(
+        (notification.kind, notification.code),
+        (Kind::NonConfirmable, Code(2, 5))
+    );
     assert_eq!(notification.token, token);
     assert_eq!(notification.uint(6), Some(2));
     assert_eq!(notification.text(), "22");
@@ -412,9 +445,12 @@ fn observe_notifies_on_change_within_its_periods() {
     assert!(s.take().is_empty());
     // Reset by the server: no more.
     let mut rst = [0; 8];
-    let length = Builder::new(&mut rst, Kind::Reset, coap::EMPTY, again.id, &[]).unwrap().finish(&[]).unwrap();
+    let length = Builder::new(&mut rst, Kind::Reset, coap::EMPTY, again.id, &[])
+        .unwrap()
+        .finish(&[])
+        .unwrap();
     assert_eq!(
-        s.give(&rst[..length].to_vec()),
+        s.give(&rst[..length]),
         Some(Event::ObserveCancelled(Path::resource(3303, 0, 5700)))
     );
     assert_eq!(s.client.observing(), 0);
@@ -432,14 +468,21 @@ fn observe_cancelled_by_get_and_a_written_value_notifies() {
     s.ask(coap::PUT, "/3303/0/5750", &[(12, &format(FORMAT_TLV))], &body[..length]);
     s.poll_at(1);
     let notification = s.one();
-    assert!(notification.text().contains("\"vs\":\"lab\""), "{}", notification.text());
+    assert!(
+        notification.text().contains("\"vs\":\"lab\""),
+        "{}",
+        notification.text()
+    );
     s.next_id += 1;
     let mut out = [0; 64];
     let mut b = Builder::new(&mut out, Kind::Confirmable, coap::GET, s.next_id, &reply.token).unwrap();
     b.option(6, &[1]).unwrap();
     b.path("/3303/0").unwrap();
     let length = b.finish(&[]).unwrap();
-    assert_eq!(s.give(&out[..length].to_vec()), Some(Event::ObserveCancelled(Path::instance(3303, 0))));
+    assert_eq!(
+        s.give(&out[..length]),
+        Some(Event::ObserveCancelled(Path::instance(3303, 0)))
+    );
     assert_eq!(s.client.observing(), 0);
 }
 
@@ -471,7 +514,7 @@ fn a_separate_response_is_acked() {
         .unwrap()
         .finish(&[])
         .unwrap();
-    s.give(&out[..length].to_vec());
+    s.give(&out[..length]);
     // Acked: nothing more is sent, however long.
     s.poll_at(100_000);
     assert!(s.take().is_empty());
@@ -479,9 +522,12 @@ fn a_separate_response_is_acked() {
     b.option(8, b"rd").unwrap();
     b.option(8, b"sep").unwrap();
     let length = b.finish(&[]).unwrap();
-    assert_eq!(s.give(&out[..length].to_vec()), Some(Event::Registered));
+    assert_eq!(s.give(&out[..length]), Some(Event::Registered));
     let ack = s.one();
-    assert_eq!((ack.kind, ack.code, ack.id), (Kind::Acknowledgement, coap::EMPTY, 0x4242));
+    assert_eq!(
+        (ack.kind, ack.code, ack.id),
+        (Kind::Acknowledgement, coap::EMPTY, 0x4242)
+    );
     assert_eq!(s.client.location(), b"rd/sep");
 }
 

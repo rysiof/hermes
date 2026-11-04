@@ -254,7 +254,9 @@ mod tests {
     #[test]
     fn an_lcp_frame_ignores_what_was_negotiated() {
         // A Configure-Request with ACCM 0 and a magic number, as RFC 1661 §6 lays them out.
-        let payload = [0x01, 0x01, 0x00, 0x0e, 0x02, 0x06, 0x00, 0x00, 0x00, 0x00, 0x05, 0x06, 0x12, 0x34, 0x56, 0x78];
+        let payload = [
+            0x01, 0x01, 0x00, 0x0e, 0x02, 0x06, 0x00, 0x00, 0x00, 0x00, 0x05, 0x06, 0x12, 0x34, 0x56, 0x78,
+        ];
         let mut out = [0; 128];
         let length = encode(
             TxConfig {
@@ -270,7 +272,10 @@ mod tests {
         let wire = &out[..length];
         // LCP ignores what was negotiated: the address and control are there, and control characters escaped.
         assert_eq!(&wire[..4], &[FLAG, ADDRESS, ESCAPE, CONTROL ^ FLIP]);
-        assert!(wire[1..length - 1].iter().all(|b| *b >= 0x20 || *b == FLAG), "{wire:02x?}");
+        assert!(
+            wire[1..length - 1].iter().all(|b| *b >= 0x20 || *b == FLAG),
+            "{wire:02x?}"
+        );
         let (frames, stats) = decode_all(wire);
         assert_eq!(stats.good, 1);
         assert_eq!(parse(&frames[0]), Some((PROTOCOL_LCP, &payload[..])));

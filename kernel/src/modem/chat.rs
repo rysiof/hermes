@@ -23,9 +23,9 @@ pub fn run(pipe: &dyn Pipe, script: Script<'_>, unsolicited: &[Match<'_>], hit: 
         if outcome != Outcome::Running {
             return outcome;
         }
-        let wait = chat
-            .deadline()
-            .map_or(Timeout::from_millis(100), |at| Timeout::from_millis(at.saturating_sub(time::uptime_millis()).max(1)));
+        let wait = chat.deadline().map_or(Timeout::from_millis(100), |at| {
+            Timeout::from_millis(at.saturating_sub(time::uptime_millis()).max(1))
+        });
         let count = pipe::read(pipe, &mut buffer, wait);
         if count > 0 {
             let outcome = chat.feed(&buffer[..count], time::uptime_millis(), &mut send, hit);

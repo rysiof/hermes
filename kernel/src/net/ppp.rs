@@ -23,8 +23,8 @@ use hermes_arch_api::atomic::*;
 use hermes_drivers::ethernet::{Ethernet, EthernetError};
 use hermes_kcore::buf::ring_buffer::RingBuffer;
 use hermes_kcore::net::ppp::hdlc::{self, Decoder, TxConfig};
-pub use hermes_kcore::net::ppp::{Failure, Ipv4Link, Phase};
 use hermes_kcore::net::ppp::{Config, PROTOCOL_IPV4, Ppp};
+pub use hermes_kcore::net::ppp::{Failure, Ipv4Link, Phase};
 
 /// The longest frame taken, unstuffed: an MRU of 1500 and its header and FCS.
 const FRAME: usize = 1512;
@@ -75,9 +75,13 @@ fn ppp_thread() {
     loop {
         let (line, wait) = {
             let guard = lock();
-            let wait = guard.ppp.as_ref().and_then(Ppp::next_deadline).map_or(Timeout::from_millis(100), |at| {
-                Timeout::from_millis(at.saturating_sub(time::uptime_millis()).clamp(1, 100))
-            });
+            let wait = guard
+                .ppp
+                .as_ref()
+                .and_then(Ppp::next_deadline)
+                .map_or(Timeout::from_millis(100), |at| {
+                    Timeout::from_millis(at.saturating_sub(time::uptime_millis()).clamp(1, 100))
+                });
             (guard.pipe, wait)
         };
         let Some(line) = line else {
@@ -92,7 +96,9 @@ fn ppp_thread() {
             let Some(ppp) = link.ppp.as_mut() else { continue };
             let mut delivered = false;
             for byte in &buffer[..count] {
-                let Some(length) = link.decoder.push(*byte) else { continue };
+                let Some(length) = link.decoder.push(*byte) else {
+                    continue;
+                };
                 let config = ppp.tx_config();
                 let tx = &mut link.tx;
                 let mut out = |protocol: u16, packet: &[u8]| send(line, tx, config, protocol, packet);
@@ -290,7 +296,10 @@ pub fn stop(timeout: Timeout) -> Result<(), PppError> {
 
 /// How the link stands, and why it went down if it did.
 pub fn phase() -> (Phase, Option<Failure>) {
-    lock().ppp.as_ref().map_or((Phase::Dead, None), |ppp| (ppp.phase(), ppp.failure()))
+    lock()
+        .ppp
+        .as_ref()
+        .map_or((Phase::Dead, None), |ppp| (ppp.phase(), ppp.failure()))
 }
 
 /// What's been counted: frames with a good FCS, with a bad one, and LCP echo replies.

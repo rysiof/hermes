@@ -46,7 +46,10 @@ crate::uart_port!(
     PORT,
     Device,
     &DEVICE,
-    (hermes_dt::chosen::modem_uart::IRQ, hermes_dt::chosen::modem_uart::IRQ_PRIORITY),
+    (
+        hermes_dt::chosen::modem_uart::IRQ,
+        hermes_dt::chosen::modem_uart::IRQ_PRIORITY
+    ),
     TX_LINE
 );
 

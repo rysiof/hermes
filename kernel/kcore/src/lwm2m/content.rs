@@ -3,9 +3,7 @@
 
 use super::objects::Objects;
 use super::tlv::{self, Tag};
-use super::{
-    Error, FORMAT_OPAQUE, FORMAT_SENML_JSON, FORMAT_TEXT, FORMAT_TLV, Kind, Path, SliceWriter, Value,
-};
+use super::{Error, FORMAT_OPAQUE, FORMAT_SENML_JSON, FORMAT_TEXT, FORMAT_TLV, Kind, Path, SliceWriter, Value};
 use crate::json::{Event, Reader, Writer};
 use core::fmt::Write as _;
 
@@ -113,7 +111,12 @@ fn resources_tlv(items: &[(Path, Value<'_>)], out: &mut [u8]) -> Result<usize, E
         let mut inner = [0; 256];
         let mut length = 0;
         while let Some((p, v)) = items.get(index).filter(|(p, _)| p.resource == Some(resource)) {
-            length += write_value_tlv(Tag::ResourceInstance, p.resource_instance.unwrap_or(0), v, &mut inner[length..])?;
+            length += write_value_tlv(
+                Tag::ResourceInstance,
+                p.resource_instance.unwrap_or(0),
+                v,
+                &mut inner[length..],
+            )?;
             index += 1;
         }
         at += tlv::write(Tag::MultipleResource, resource, &inner[..length], &mut out[at..]).ok_or(Error::TooBig)?;
@@ -155,7 +158,8 @@ fn encode_senml(items: &[(Path, Value<'_>)], out: &mut [u8]) -> Result<usize, Er
         let (name, length) = path_text(path)?;
         w.begin_object().map_err(too_big)?;
         w.key("n").map_err(too_big)?;
-        w.string(core::str::from_utf8(&name[..length]).map_err(|_| Error::TooBig)?).map_err(too_big)?;
+        w.string(core::str::from_utf8(&name[..length]).map_err(|_| Error::TooBig)?)
+            .map_err(too_big)?;
         match value {
             Value::Integer(n) | Value::Time(n) => {
                 w.key("v").map_err(too_big)?;
@@ -171,7 +175,8 @@ fn encode_senml(items: &[(Path, Value<'_>)], out: &mut [u8]) -> Result<usize, Er
             }
             Value::String(s) => {
                 w.key("vs").map_err(too_big)?;
-                w.string(core::str::from_utf8(s).map_err(|_| Error::NotAcceptable)?).map_err(too_big)?;
+                w.string(core::str::from_utf8(s).map_err(|_| Error::NotAcceptable)?)
+                    .map_err(too_big)?;
             }
             Value::ObjLink(o, i) => {
                 let mut buffer = [0; 12];
@@ -182,7 +187,8 @@ fn encode_senml(items: &[(Path, Value<'_>)], out: &mut [u8]) -> Result<usize, Er
                 write!(sw, "{o}:{i}").map_err(|_| Error::TooBig)?;
                 let length = sw.at;
                 w.key("vlo").map_err(too_big)?;
-                w.string(core::str::from_utf8(&buffer[..length]).map_err(|_| Error::TooBig)?).map_err(too_big)?;
+                w.string(core::str::from_utf8(&buffer[..length]).map_err(|_| Error::TooBig)?)
+                    .map_err(too_big)?;
             }
             Value::Opaque(bytes) => {
                 let mut buffer = [0; 96];
@@ -197,7 +203,8 @@ fn encode_senml(items: &[(Path, Value<'_>)], out: &mut [u8]) -> Result<usize, Er
                 }
                 let trimmed = buffer[..length].iter().rposition(|b| *b != b'=').map_or(0, |p| p + 1);
                 w.key("vd").map_err(too_big)?;
-                w.string(core::str::from_utf8(&buffer[..trimmed]).map_err(|_| Error::TooBig)?).map_err(too_big)?;
+                w.string(core::str::from_utf8(&buffer[..trimmed]).map_err(|_| Error::TooBig)?)
+                    .map_err(too_big)?;
             }
         }
         w.end_object().map_err(too_big)?;
@@ -221,7 +228,11 @@ fn typed<'p>(kind: Kind, bytes: &'p [u8], text: bool) -> Result<Value<'p>, Error
             } else {
                 tlv::read_integer(bytes).ok_or(Error::BadRequest)?
             };
-            if kind == Kind::Time { Value::Time(n) } else { Value::Integer(n) }
+            if kind == Kind::Time {
+                Value::Time(n)
+            } else {
+                Value::Integer(n)
+            }
         }
         Kind::Float => Value::Float(if text {
             as_text()?.trim().parse().map_err(|_| Error::BadRequest)?
@@ -241,7 +252,9 @@ fn typed<'p>(kind: Kind, bytes: &'p [u8], text: bool) -> Result<Value<'p>, Error
                     i.parse().map_err(|_| Error::BadRequest)?,
                 )
             } else {
-                let [a, b, c, d] = bytes else { return Err(Error::BadRequest) };
+                let [a, b, c, d] = bytes else {
+                    return Err(Error::BadRequest);
+                };
                 Value::ObjLink(u16::from_be_bytes([*a, *b]), u16::from_be_bytes([*c, *d]))
             }
         }
@@ -364,13 +377,11 @@ fn decode_senml(objects: &Objects, payload: &[u8], f: Sink<'_>) -> Result<(), Er
     }
 }
 
+/// A path's `pmin` and `pmax`, as Write-Attributes set them.
+pub type Attributes<'a> = &'a dyn Fn(&Path) -> (Option<u32>, Option<u32>);
+
 /// CoRE link format for Discover: the path itself, then each resource under it with its attributes.
-pub fn discover(
-    objects: &Objects,
-    path: &Path,
-    attributes: &dyn Fn(&Path) -> (Option<u32>, Option<u32>),
-    out: &mut [u8],
-) -> Result<usize, Error> {
+pub fn discover(objects: &Objects, path: &Path, attributes: Attributes<'_>, out: &mut [u8]) -> Result<usize, Error> {
     let def = objects.def(path.object).ok_or(Error::NotFound)?;
     if def.id == 0 {
         return Err(Error::Unauthorized);

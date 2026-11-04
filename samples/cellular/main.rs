@@ -46,7 +46,12 @@ fn entry() {
     println!("registered on the network, RSSI {}", info.rssi);
     println!("PPP up: {} via {}", modem.link.local, modem.link.peer);
 
-    let objects = Objects::new(b"coap://10.64.0.1", 30, DEVICE, Some(Temperature::new(21.0, -40.0, 85.0)));
+    let objects = Objects::new(
+        b"coap://10.64.0.1",
+        30,
+        DEVICE,
+        Some(Temperature::new(21.0, -40.0, 85.0)),
+    );
     let mut client = Client::new(SERVER, "hermes-cellular", objects).unwrap();
     client.start();
     let mut reading = 0u32;
@@ -61,7 +66,12 @@ fn entry() {
             Some(Event::Registered) => println!("LwM2M: registered"),
             Some(Event::Updated) => println!("LwM2M: updated, lifetime {}", client.objects().lifetime),
             Some(Event::RegistrationFailed) => panic!("registration failed"),
-            Some(Event::ObserveStarted(path)) => println!("LwM2M: observed {}/{}/{}", path.object, path.instance.unwrap_or(0), path.resource.unwrap_or(0)),
+            Some(Event::ObserveStarted(path)) => println!(
+                "LwM2M: observed {}/{}/{}",
+                path.object,
+                path.instance.unwrap_or(0),
+                path.resource.unwrap_or(0)
+            ),
             Some(Event::Executed(path)) if path == REBOOT => break,
             _ => {}
         }

@@ -18,10 +18,10 @@ use super::Deadline;
 use super::socket::{SocketError, UdpSocket};
 use crate::time::{self, Timeout};
 use core::net::{IpAddr, Ipv4Addr, SocketAddr};
+use hermes_kcore::lwm2m::client;
 pub use hermes_kcore::lwm2m::client::{BUFFER, Event, State};
 pub use hermes_kcore::lwm2m::objects::{Device, Objects, Temperature};
 pub use hermes_kcore::lwm2m::{Path, Value};
-use hermes_kcore::lwm2m::client;
 
 /// The Device object's Reboot, which the server executes and the application carries out.
 pub const REBOOT: Path = Path::resource(3, 0, 4);
@@ -94,7 +94,10 @@ impl Client {
             if let Some(event) = self.inner.poll(now, &mut send(&self.socket, self.server)) {
                 return Ok(Some(event));
             }
-            let due = self.inner.next_deadline().map(|at| Timeout::from_millis(at.saturating_sub(now).max(1)));
+            let due = self
+                .inner
+                .next_deadline()
+                .map(|at| Timeout::from_millis(at.saturating_sub(now).max(1)));
             let wait = match (due, deadline.remaining()) {
                 (Some(due), Timeout::Forever) => due,
                 (Some(Timeout::Ticks(a)), Timeout::Ticks(b)) => Timeout::Ticks(a.min(b)),
@@ -107,7 +110,9 @@ impl Client {
                         continue;
                     }
                     let now = time::uptime_millis();
-                    let event = self.inner.input(&datagram[..length], now, &mut send(&self.socket, self.server));
+                    let event = self
+                        .inner
+                        .input(&datagram[..length], now, &mut send(&self.socket, self.server));
                     if event.is_some() {
                         return Ok(event);
                     }

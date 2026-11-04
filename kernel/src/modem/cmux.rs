@@ -159,7 +159,9 @@ static CHANNEL_PIPES: [Channel; CHANNELS] = [channel(1), channel(2), channel(3)]
 
 /// Opens channel `dlci`, from 1 to [`CHANNELS`].
 pub fn open(dlci: u8, timeout: Timeout) -> Result<&'static Channel, CmuxError> {
-    let pipe = CHANNEL_PIPES.get(usize::from(dlci).wrapping_sub(1)).ok_or(CmuxError::BadChannel)?;
+    let pipe = CHANNEL_PIPES
+        .get(usize::from(dlci).wrapping_sub(1))
+        .ok_or(CmuxError::BadChannel)?;
     {
         let mut guard = lock();
         let Some(line) = guard.pipe else {

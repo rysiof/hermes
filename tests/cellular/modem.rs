@@ -8,12 +8,12 @@
 
 use core::net::{IpAddr, Ipv4Addr, SocketAddr};
 use hermes::modem::cellular::{self, Config, Info, Modem};
-use hermes::net::Interface;
-use hermes::net::ppp::Ipv4Link;
-use hermes::sync::Locked;
 use hermes::modem::cmux;
+use hermes::net::Interface;
 use hermes::net::coap;
+use hermes::net::ppp::Ipv4Link;
 use hermes::net::socket::UdpSocket;
+use hermes::sync::Locked;
 use hermes::time::Timeout;
 
 const LONG: Timeout = Timeout::from_millis(60_000);

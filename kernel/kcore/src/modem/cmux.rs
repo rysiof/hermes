@@ -90,7 +90,11 @@ pub fn encode(dlci: u8, command: bool, control: u8, information: &[u8], out: &mu
     }
     let info_at = 1 + header_len;
     out[info_at..info_at + length].copy_from_slice(information);
-    let checked_end = if control & !PF == UIH { info_at } else { info_at + length };
+    let checked_end = if control & !PF == UIH {
+        info_at
+    } else {
+        info_at + length
+    };
     out[info_at + length] = fcs(&out[1..checked_end]);
     out[total - 1] = FLAG;
     Some(total)
@@ -197,7 +201,11 @@ impl<const N: usize> Decoder<N> {
                 self.header[2] = byte;
                 self.header_len = 3;
                 self.length = usize::from(byte >> 1);
-                self.state = if byte & EA != 0 { self.after_length() } else { Rx::Length2 };
+                self.state = if byte & EA != 0 {
+                    self.after_length()
+                } else {
+                    Rx::Length2
+                };
             }
             Rx::Length2 => {
                 self.header[3] = byte;
@@ -265,9 +273,15 @@ impl<const N: usize> Decoder<N> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DlcState {
     Closed,
-    Opening { at: u64, tries: u8 },
+    Opening {
+        at: u64,
+        tries: u8,
+    },
     Open,
-    Closing { at: u64, tries: u8 },
+    Closing {
+        at: u64,
+        tries: u8,
+    },
     /// The modem said DM, or didn't answer at all.
     Refused,
 }
@@ -275,11 +289,17 @@ pub enum DlcState {
 /// What came of the line's bytes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Event<'a> {
-    Data { dlci: u8, data: &'a [u8] },
+    Data {
+        dlci: u8,
+        data: &'a [u8],
+    },
     Opened(u8),
     Closed(u8),
     /// The modem's modem status for a channel: its V.24 signals.
-    Status { dlci: u8, signals: u8 },
+    Status {
+        dlci: u8,
+        signals: u8,
+    },
 }
 
 type Out<'o> = &'o mut dyn FnMut(&[u8]);
@@ -536,7 +556,10 @@ mod tests {
         assert_eq!(&out[..length], &[0xf9, 0x03, 0x3f, 0x01, 0x1c, 0xf9]);
         let length = encode(0, true, UA | PF, &[], &mut out).unwrap();
         assert_eq!(&out[..length], &[0xf9, 0x03, 0x73, 0x01, 0xd7, 0xf9]);
-        assert_eq!(frames(&[0xf9, 0x03, 0x73, 0x01, 0xd7, 0xf9]), [(0, true, UA | PF, Vec::new())]);
+        assert_eq!(
+            frames(&[0xf9, 0x03, 0x73, 0x01, 0xd7, 0xf9]),
+            [(0, true, UA | PF, Vec::new())]
+        );
     }
 
     #[test]
@@ -604,7 +627,11 @@ mod tests {
         sent.clear();
         assert_eq!(modem_says(&mut cmux, 0, UA | PF, &[], &mut sent), ["Opened(0)"]);
         cmux.open(1, 0, &mut |b| sent.extend_from_slice(b));
-        assert_eq!(cmux.write(1, b"AT\r", &mut |b| sent.extend_from_slice(b)), 0, "not open yet");
+        assert_eq!(
+            cmux.write(1, b"AT\r", &mut |b| sent.extend_from_slice(b)),
+            0,
+            "not open yet"
+        );
         sent.clear();
         assert_eq!(modem_says(&mut cmux, 1, UA | PF, &[], &mut sent), ["Opened(1)"]);
         // The MSC that says this end's ready.

@@ -11,8 +11,8 @@
 //! [`client::OBSERVATIONS`] paths at a time.
 
 pub mod client;
-pub mod objects;
 pub mod content;
+pub mod objects;
 pub mod tlv;
 
 /// CoAP Content-Formats, as LwM2M uses them.
@@ -77,11 +77,9 @@ impl Path {
     /// From CoAP's Uri-Path segments, in order: one to four numbers.
     pub fn parse<'s>(segments: impl Iterator<Item = &'s [u8]>) -> Option<Self> {
         let mut ids = [None; 4];
-        let mut count = 0;
-        for segment in segments {
+        for (count, segment) in segments.enumerate() {
             let id: u16 = core::str::from_utf8(segment).ok()?.parse().ok()?;
             *ids.get_mut(count)? = Some(id);
-            count += 1;
         }
         Some(Self {
             object: ids[0]?,
@@ -93,13 +91,21 @@ impl Path {
 
     /// Parses the text form, such as SenML's names: `/3/0/1` or `3/0/1`.
     pub fn parse_text(text: &str) -> Option<Self> {
-        Self::parse(text.trim_start_matches('/').split('/').filter(|s| !s.is_empty()).map(str::as_bytes))
+        Self::parse(
+            text.trim_start_matches('/')
+                .split('/')
+                .filter(|s| !s.is_empty())
+                .map(str::as_bytes),
+        )
     }
 
     /// Writes the text form.
     pub fn write(&self, out: &mut dyn core::fmt::Write) -> core::fmt::Result {
         write!(out, "/{}", self.object)?;
-        for id in [self.instance, self.resource, self.resource_instance].into_iter().flatten() {
+        for id in [self.instance, self.resource, self.resource_instance]
+            .into_iter()
+            .flatten()
+        {
             write!(out, "/{id}")?;
         }
         Ok(())
@@ -218,7 +224,10 @@ pub(crate) struct SliceWriter<'a> {
 impl core::fmt::Write for SliceWriter<'_> {
     fn write_str(&mut self, text: &str) -> core::fmt::Result {
         let end = self.at + text.len();
-        self.out.get_mut(self.at..end).ok_or(core::fmt::Error)?.copy_from_slice(text.as_bytes());
+        self.out
+            .get_mut(self.at..end)
+            .ok_or(core::fmt::Error)?
+            .copy_from_slice(text.as_bytes());
         self.at = end;
         Ok(())
     }

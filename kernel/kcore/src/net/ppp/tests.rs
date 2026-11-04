@@ -87,7 +87,11 @@ fn peer_lcp_request(extra: &[u8]) -> Vec<u8> {
 fn lcp_open(link: &mut Link<'_>, extra: &[u8]) {
     let (code, id, options) = link.sent_one(PROTOCOL_LCP);
     assert_eq!(code, CONFIGURE_REQUEST);
-    assert_eq!(&options[..6], &[LCP_ACCM, 6, 0, 0, 0, 0], "an ACCM of nothing asked for");
+    assert_eq!(
+        &options[..6],
+        &[LCP_ACCM, 6, 0, 0, 0, 0],
+        "an ACCM of nothing asked for"
+    );
     assert_eq!(options[6..8], [LCP_MAGIC, 6]);
     link.give(PROTOCOL_LCP, &peer_lcp_request(extra));
     let (code, ack_id, acked) = link.sent_one(PROTOCOL_LCP);
@@ -103,7 +107,10 @@ fn ipcp_open(link: &mut Link<'_>) {
     let (code, id, options) = link.sent_one(PROTOCOL_IPCP);
     assert_eq!(code, CONFIGURE_REQUEST);
     assert_eq!(options, [IPCP_ADDRESS, 6, 0, 0, 0, 0, IPCP_DNS, 6, 0, 0, 0, 0]);
-    link.give(PROTOCOL_IPCP, &pkt(CONFIGURE_REQUEST, 7, &[IPCP_ADDRESS, 6, 10, 64, 0, 1]));
+    link.give(
+        PROTOCOL_IPCP,
+        &pkt(CONFIGURE_REQUEST, 7, &[IPCP_ADDRESS, 6, 10, 64, 0, 1]),
+    );
     let (code, _, _) = link.sent_one(PROTOCOL_IPCP);
     assert_eq!(code, CONFIGURE_ACK);
     let nak = [IPCP_ADDRESS, 6, 10, 64, 0, 2, IPCP_DNS, 6, 10, 64, 0, 53];
@@ -170,7 +177,10 @@ fn pap_and_its_refusal() {
     assert_eq!(code, 1);
     assert_eq!(data, b"\x06hermes\x06secret");
     // Nothing of IPCP until it's authenticated.
-    link.give(PROTOCOL_IPCP, &pkt(CONFIGURE_REQUEST, 7, &[IPCP_ADDRESS, 6, 10, 64, 0, 1]));
+    link.give(
+        PROTOCOL_IPCP,
+        &pkt(CONFIGURE_REQUEST, 7, &[IPCP_ADDRESS, 6, 10, 64, 0, 1]),
+    );
     assert!(link.take().is_empty());
     // An answer to some other request isn't the answer.
     link.give(PROTOCOL_PAP, &pkt(2, id.wrapping_add(1), b"\x00"));
@@ -289,7 +299,10 @@ fn naks_and_rejects_of_this_ends_request() {
     let (_, id, options) = link.sent_one(PROTOCOL_LCP);
     assert_eq!(options, [LCP_MRU, 4, 0x03, 0xe8, LCP_ACCM, 6, 0, 0x0a, 0, 0]);
     // A Nak for a request that's been replaced is old news.
-    link.give(PROTOCOL_LCP, &pkt(CONFIGURE_NAK, id.wrapping_sub(1), &[LCP_MRU, 4, 0, 200]));
+    link.give(
+        PROTOCOL_LCP,
+        &pkt(CONFIGURE_NAK, id.wrapping_sub(1), &[LCP_MRU, 4, 0, 200]),
+    );
     assert!(link.take().is_empty());
     link.give(PROTOCOL_LCP, &pkt(CONFIGURE_ACK, id, &options));
     assert_eq!(link.ppp.lcp_state(), State::AckRcvd);
@@ -326,7 +339,11 @@ fn a_looped_back_magic_number_is_naked() {
     assert_eq!(code, CONFIGURE_NAK);
     assert_eq!(nak[..2], [LCP_MAGIC, 6]);
     assert_ne!(nak[2..], ours[..]);
-    assert_ne!(link.ppp.magic().0.to_be_bytes()[..], ours[..], "this end picks another too");
+    assert_ne!(
+        link.ppp.magic().0.to_be_bytes()[..],
+        ours[..],
+        "this end picks another too"
+    );
 }
 
 #[test]
@@ -359,7 +376,10 @@ fn echoes_both_ways_and_a_dead_link() {
     });
     lcp_open(&mut link, &[]);
     link.take();
-    link.give(PROTOCOL_LCP, &pkt(ECHO_REQUEST, 5, &[0x11, 0x22, 0x33, 0x44, b'h', b'i']));
+    link.give(
+        PROTOCOL_LCP,
+        &pkt(ECHO_REQUEST, 5, &[0x11, 0x22, 0x33, 0x44, b'h', b'i']),
+    );
     let (code, id, data) = link.sent_one(PROTOCOL_LCP);
     assert_eq!((code, id), (ECHO_REPLY, 5));
     assert_eq!(data[..4], link.ppp.magic().0.to_be_bytes());
@@ -467,12 +487,21 @@ fn a_dns_server_refused_is_no_dns_server() {
     let mut link = Link::new(Config::default());
     lcp_open(&mut link, &[]);
     let (_, id, _) = link.sent_one(PROTOCOL_IPCP);
-    link.give(PROTOCOL_IPCP, &pkt(CONFIGURE_REQUEST, 7, &[IPCP_ADDRESS, 6, 10, 64, 0, 1]));
+    link.give(
+        PROTOCOL_IPCP,
+        &pkt(CONFIGURE_REQUEST, 7, &[IPCP_ADDRESS, 6, 10, 64, 0, 1]),
+    );
     link.give(PROTOCOL_IPCP, &pkt(CONFIGURE_REJECT, id, &[IPCP_DNS, 6, 0, 0, 0, 0]));
     let sent = link.take();
-    let (_, request) = sent.iter().rfind(|(p, d)| *p == PROTOCOL_IPCP && d[0] == CONFIGURE_REQUEST).unwrap();
+    let (_, request) = sent
+        .iter()
+        .rfind(|(p, d)| *p == PROTOCOL_IPCP && d[0] == CONFIGURE_REQUEST)
+        .unwrap();
     assert_eq!(request[4..], [IPCP_ADDRESS, 6, 0, 0, 0, 0]);
-    link.give(PROTOCOL_IPCP, &pkt(CONFIGURE_NAK, request[1], &[IPCP_ADDRESS, 6, 10, 64, 0, 9]));
+    link.give(
+        PROTOCOL_IPCP,
+        &pkt(CONFIGURE_NAK, request[1], &[IPCP_ADDRESS, 6, 10, 64, 0, 9]),
+    );
     let (_, id, options) = link.sent_one(PROTOCOL_IPCP);
     link.give(PROTOCOL_IPCP, &pkt(CONFIGURE_ACK, id, &options));
     assert_eq!(link.ppp.ipv4().unwrap().dns, None);

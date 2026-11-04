@@ -62,7 +62,10 @@ impl Info {
 pub enum CellularError {
     Uart,
     /// A script was aborted, or timed out: which, and how.
-    Script { script: &'static str, outcome: Outcome },
+    Script {
+        script: &'static str,
+        outcome: Outcome,
+    },
     Cmux(CmuxError),
     /// Never registered on the network in the time allowed.
     NotRegistered,
@@ -80,7 +83,13 @@ const OK: [Match<'static>; 1] = [Match::new(b"OK")];
 /// Any line at all: the answer of a command that says only its value, such as AT+CGSN.
 const ANY: [Match<'static>; 1] = [Match::new(b"")];
 
-fn script(name: &'static str, pipe: &dyn Pipe, steps: &[Step<'_>], timeout_ms: u64, hit: &mut dyn FnMut(&Hit<'_>)) -> Result<(), CellularError> {
+fn script(
+    name: &'static str,
+    pipe: &dyn Pipe,
+    steps: &[Step<'_>],
+    timeout_ms: u64,
+    hit: &mut dyn FnMut(&Hit<'_>),
+) -> Result<(), CellularError> {
     let outcome = chat::run(
         pipe,
         Script {
@@ -93,10 +102,7 @@ fn script(name: &'static str, pipe: &dyn Pipe, steps: &[Step<'_>], timeout_ms: u
     );
     match outcome {
         Outcome::Done => Ok(()),
-        _ => Err(CellularError::Script {
-            script: name,
-            outcome,
-        }),
+        _ => Err(CellularError::Script { script: name, outcome }),
     }
 }
 

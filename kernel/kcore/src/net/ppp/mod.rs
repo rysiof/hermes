@@ -324,8 +324,7 @@ impl<O: Options> Layer<O> {
             CONFIGURE_REQUEST => {
                 let mut nak = Writer::new(CONFIGURE_NAK, p.id);
                 let mut reject = Writer::new(CONFIGURE_REJECT, p.id);
-                let Some(verdict) = options(p.data).map(|_| self.options.check(p.data, &mut nak, &mut reject))
-                else {
+                let Some(verdict) = options(p.data).map(|_| self.options.check(p.data, &mut nak, &mut reject)) else {
                     return Some(Changes::default());
                 };
                 self.reply = match verdict {
@@ -608,7 +607,11 @@ impl Options for Ipcp {
 enum AuthState {
     Idle,
     /// A PAP request has gone, and the next goes at this time.
-    PapSent { id: u8, at: u64, tries: u8 },
+    PapSent {
+        id: u8,
+        at: u64,
+        tries: u8,
+    },
     /// Waiting for CHAP's challenge, or its verdict.
     Chap,
     Done,

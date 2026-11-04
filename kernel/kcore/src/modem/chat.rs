@@ -70,7 +70,10 @@ pub struct Script<'a> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     /// The `n`th response of step `step`.
-    Response { step: usize, index: usize },
+    Response {
+        step: usize,
+        index: usize,
+    },
     Abort(usize),
     Unsolicited(usize),
 }
@@ -278,11 +281,19 @@ mod tests {
     use std::vec::Vec;
 
     const OK: Match<'static> = Match::new(b"OK");
-    const ABORTS: [Match<'static>; 3] = [Match::new(b"ERROR"), Match::new(b"+CME ERROR"), Match::new(b"NO CARRIER")];
+    const ABORTS: [Match<'static>; 3] = [
+        Match::new(b"ERROR"),
+        Match::new(b"+CME ERROR"),
+        Match::new(b"NO CARRIER"),
+    ];
 
     fn run<'a>(chat: &mut Chat<'a, 64>, bytes: &[u8], now: u64, sent: &mut Vec<u8>, hits: &mut Vec<String>) -> Outcome {
         chat.feed(bytes, now, &mut |b| sent.extend_from_slice(b), &mut |h| {
-            let args: Vec<String> = h.args().iter().map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+            let args: Vec<String> = h
+                .args()
+                .iter()
+                .map(|a| String::from_utf8_lossy(a).into_owned())
+                .collect();
             hits.push(std::format!("{:?} {}", h.kind, args.join("|")));
         })
     }
@@ -341,7 +352,10 @@ mod tests {
         let mut chat = Chat::<64>::new(&[]);
         let (mut sent, mut hits) = (Vec::new(), Vec::new());
         chat.start(script, 0, &mut |b| sent.extend_from_slice(b));
-        assert_eq!(run(&mut chat, b"+CME ERROR: 10\r\n", 1, &mut sent, &mut hits), Outcome::Aborted(1));
+        assert_eq!(
+            run(&mut chat, b"+CME ERROR: 10\r\n", 1, &mut sent, &mut hits),
+            Outcome::Aborted(1)
+        );
         assert_eq!(hits[0], "Abort(1) : 10");
         // Nothing after counts.
         assert_eq!(run(&mut chat, b"OK\r\n", 2, &mut sent, &mut hits), Outcome::Aborted(1));
@@ -416,8 +430,18 @@ mod tests {
         let mut chat = Chat::<64>::new(&urcs);
         let (mut sent, mut hits) = (Vec::new(), Vec::new());
         chat.start(script, 0, &mut |b| sent.extend_from_slice(b));
-        run(&mut chat, b"+CEREG: 5,\"1A2B\",\"01C3\",7\r\nCONNECT\r\n", 1, &mut sent, &mut hits);
-        assert_eq!(chat.outcome(), Outcome::Running, "CONNECT alone is too short for the wildcards");
+        run(
+            &mut chat,
+            b"+CEREG: 5,\"1A2B\",\"01C3\",7\r\nCONNECT\r\n",
+            1,
+            &mut sent,
+            &mut hits,
+        );
+        assert_eq!(
+            chat.outcome(),
+            Outcome::Running,
+            "CONNECT alone is too short for the wildcards"
+        );
         run(&mut chat, b"CONNECT 9600\r", 2, &mut sent, &mut hits);
         assert_eq!(chat.outcome(), Outcome::Done);
         assert_eq!(hits[0], "Unsolicited(0) 5|\"1A2B\"|\"01C3\"|7");
