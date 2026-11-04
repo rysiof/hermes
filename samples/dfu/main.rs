@@ -16,10 +16,19 @@ use hermes::{ExitCode, println};
 fn entry() {
     let header = mcuboot::read_bank_header(PRIMARY).expect("the bootloader ran this from the primary slot");
     let confirmed = mcuboot::is_img_confirmed().unwrap_or(false);
-    println!("dfu: running {}, {}", header.version, if confirmed { "confirmed" } else { "on trial" });
+    println!(
+        "dfu: running {}, {}",
+        header.version,
+        if confirmed { "confirmed" } else { "on trial" }
+    );
     if let Ok(images) = mcuboot::images() {
         for image in images.iter().flatten() {
-            println!("dfu: slot {} holds {}{}", image.slot, image.version, if image.pending { ", pending" } else { "" });
+            println!(
+                "dfu: slot {} holds {}{}",
+                image.slot,
+                image.version,
+                if image.pending { ", pending" } else { "" }
+            );
         }
     }
     println!("dfu: MCUmgr on the console");

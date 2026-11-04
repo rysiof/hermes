@@ -15,7 +15,9 @@ pub fn serve() -> ! {
     let mut request = [0u8; BUFFER];
     let mut response = [0u8; BUFFER];
     loop {
-        let Ok((length, from)) = socket.recv_from(&mut request, Timeout::Forever) else { continue };
+        let Ok((length, from)) = socket.recv_from(&mut request, Timeout::Forever) else {
+            continue;
+        };
         let (size, action) = handle(&request[..length], &mut response);
         if size == 0 {
             continue;

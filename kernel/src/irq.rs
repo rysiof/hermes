@@ -148,7 +148,7 @@ pub fn disconnect(line: u32) {
 /// Disables every line, for handing the machine to another image. What's connected stays in the table, as
 /// nothing of this image runs again.
 pub(crate) fn disable_all() {
-    for line in 0..hermes_config::NUM_IRQS as u32 {
+    for line in 0..NUM_IRQS {
         Intc::disable(line);
     }
 }

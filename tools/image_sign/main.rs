@@ -99,11 +99,15 @@ fn loaded(elf: &[u8]) -> Result<(u64, Vec<u8>), String> {
     let base = segments.iter().map(|s| s.0).min().ok_or("nothing to load")?;
     let end = segments.iter().map(|s| s.0 + s.2 as u64).max().unwrap();
     if entry != base {
-        return Err(format!("the entry point {entry:#x} isn't where the image starts, {base:#x}"));
+        return Err(format!(
+            "the entry point {entry:#x} isn't where the image starts, {base:#x}"
+        ));
     }
     let mut out = vec![0; (end - base) as usize];
     for (paddr, offset, size) in segments {
-        let from = elf.get(offset..offset + size).ok_or("a segment past the end of the file")?;
+        let from = elf
+            .get(offset..offset + size)
+            .ok_or("a segment past the end of the file")?;
         let at = (paddr - base) as usize;
         out[at..at + size].copy_from_slice(from);
     }
@@ -128,7 +132,10 @@ fn pad(signed: &[u8], size: usize, confirm: bool) -> Result<Vec<u8>, String> {
 fn pem(label: &str, der: &[u8]) -> String {
     let mut text = vec![0; base64::encoded_len(der.len())];
     base64::encode(der, &mut text).unwrap();
-    let body: Vec<String> = text.chunks(64).map(|line| String::from_utf8_lossy(line).into_owned()).collect();
+    let body: Vec<String> = text
+        .chunks(64)
+        .map(|line| String::from_utf8_lossy(line).into_owned())
+        .collect();
     format!("-----BEGIN {label}-----\n{}\n-----END {label}-----\n", body.join("\n"))
 }
 
@@ -215,7 +222,9 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         [command, key, private, public] if command == "pem" => {
             let seed = seed(key)?;
-            let mut pkcs8 = vec![0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
+            let mut pkcs8 = vec![
+                0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
+            ];
             pkcs8.extend_from_slice(&seed);
             let mut spki = image::ED25519_SPKI_PREFIX.to_vec();
             spki.extend_from_slice(&SigningKey::from_seed(&seed).public_key());
@@ -229,8 +238,12 @@ fn run(args: &[String]) -> Result<(), String> {
             let key = hermes_crypto::module_sig::public_key_from_hex(public);
             let bytes = read(input)?;
             let mut flash = FileFlash::new(&bytes);
-            let checked = image::validate(&mut flash, bytes.len(), &key, Body::InSlot).map_err(|e| format!("{input}: {e:?}"))?;
-            println!("{input}: {} signed by the key, {} bytes", checked.header.version, checked.size);
+            let checked =
+                image::validate(&mut flash, bytes.len(), &key, Body::InSlot).map_err(|e| format!("{input}: {e:?}"))?;
+            println!(
+                "{input}: {} signed by the key, {} bytes",
+                checked.header.version, checked.size
+            );
             Ok(())
         }
         [command, input] if command == "info" => {

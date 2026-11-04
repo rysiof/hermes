@@ -77,7 +77,9 @@ impl CfiFlash {
             1..=16 => ((1usize << buffer_log2) * CHIPS).min(MOST_BUFFER),
             _ => 0,
         };
-        Ok(Self { buffer: if buffer >= 2 * WORD { buffer } else { 0 } })
+        Ok(Self {
+            buffer: if buffer >= 2 * WORD { buffer } else { 0 },
+        })
     }
 
     /// Writes whole words at `offset`, all inside one buffer's span, through the write buffer.

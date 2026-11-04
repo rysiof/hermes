@@ -16,7 +16,11 @@ fn serve() {
 fn entry() {
     let header = mcuboot::read_bank_header(PRIMARY).expect("run from the primary slot");
     let confirmed = mcuboot::is_img_confirmed().unwrap_or(false);
-    println!("udp: running {}, {}", header.version, if confirmed { "confirmed" } else { "on trial" });
+    println!(
+        "udp: running {}, {}",
+        header.version,
+        if confirmed { "confirmed" } else { "on trial" }
+    );
     let interface = hermes::net::attach("eth0").unwrap();
     interface.start_dhcp().unwrap();
     let config = interface.wait_for_ipv4(Timeout::from_millis(30_000)).unwrap();
@@ -25,7 +29,9 @@ fn entry() {
     let mut line = [0u8; 8];
     let mut length = 0;
     loop {
-        let Ok(byte) = hermes::console::input::read(Timeout::Forever) else { continue };
+        let Ok(byte) = hermes::console::input::read(Timeout::Forever) else {
+            continue;
+        };
         if byte == b'\n' || byte == b'\r' {
             if &line[..length] == b"exit" {
                 println!("udp: done");

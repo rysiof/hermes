@@ -60,6 +60,8 @@ impl FlashImg {
         }
         self.stream.flush(&mut self.slot)?;
         let capacity = mgmt::capacity(&self.slot);
-        image::check_hash(&mut self.slot, capacity).map(Some).map_err(FlashImgError::Image)
+        image::check_hash(&mut self.slot, capacity)
+            .map(Some)
+            .map_err(FlashImgError::Image)
     }
 }

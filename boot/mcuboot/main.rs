@@ -8,8 +8,8 @@
 #![no_std]
 #![no_main]
 
-use hermes::dfu::bootloader::{self, Event};
 use hermes::dfu::SwapType;
+use hermes::dfu::bootloader::{self, Event};
 use hermes::println;
 use hermes_dfu::swap::Event as Swap;
 
@@ -35,11 +35,24 @@ fn say(event: Event) {
         Event::Swap(Swap::Requested(swap)) => println!("mcuboot: swap type: {}", kind(swap)),
         Event::Swap(Swap::Rejected(error)) => println!("mcuboot: secondary image refused: {error:?}; erased"),
         Event::Swap(Swap::RevertImpossible(error)) => println!("mcuboot: nothing to revert to: {error:?}"),
-        Event::Swap(Swap::Started { kind: swap, sectors, seq }) => {
+        Event::Swap(Swap::Started {
+            kind: swap,
+            sectors,
+            seq,
+        }) => {
             println!("mcuboot: swap {seq} ({}) of {sectors} sectors starting", kind(swap))
         }
-        Event::Swap(Swap::Resumed { kind: swap, sectors, seq, step, steps }) => {
-            println!("mcuboot: swap {seq} ({}) of {sectors} sectors resumed at step {step} of {steps}", kind(swap))
+        Event::Swap(Swap::Resumed {
+            kind: swap,
+            sectors,
+            seq,
+            step,
+            steps,
+        }) => {
+            println!(
+                "mcuboot: swap {seq} ({}) of {sectors} sectors resumed at step {step} of {steps}",
+                kind(swap)
+            )
         }
         Event::Swap(Swap::Step { step, steps }) => println!("mcuboot: step {step} of {steps}"),
         Event::Swap(Swap::Finished(swap)) => println!("mcuboot: swap ({}) done", kind(swap)),
@@ -54,7 +67,10 @@ fn say(event: Event) {
 }
 
 fn entry() {
-    println!("*** Hermes MCUboot-compatible bootloader, key {} ***", Hex(&bootloader::PUBLIC_KEY[..4]));
+    println!(
+        "*** Hermes MCUboot-compatible bootloader, key {} ***",
+        Hex(&bootloader::PUBLIC_KEY[..4])
+    );
     let failure = bootloader::boot(&mut say);
     println!("mcuboot: nothing to boot: {failure:?}");
     // As MCUboot's panic: nothing more is done until something resets the machine.

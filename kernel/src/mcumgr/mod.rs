@@ -20,7 +20,10 @@ pub mod udp;
 /// The largest request, and the largest answer: `CONFIG_MCUMGR_TRANSPORT_NETBUF_SIZE`.
 pub const BUFFER: usize = hermes_config::MCUMGR_TRANSPORT_NETBUF_SIZE as usize;
 
-const GROUPS: Groups = Groups { os: cfg!(CONFIG_MCUMGR_GRP_OS), image: cfg!(CONFIG_MCUMGR_GRP_IMG) };
+const GROUPS: Groups = Groups {
+    os: cfg!(CONFIG_MCUMGR_GRP_OS),
+    image: cfg!(CONFIG_MCUMGR_GRP_IMG),
+};
 
 static SERVER: Locked<Server> = Locked::new(Server::new(GROUPS, BUFFER));
 
@@ -30,7 +33,9 @@ pub fn handle(request: &[u8], response: &mut [u8]) -> (usize, Action) {
     let Ok(mut pair) = mcuboot::pair() else {
         return (0, Action::None);
     };
-    let mut server = SERVER.lock(Timeout::Forever).expect("only transports take it, and never twice");
+    let mut server = SERVER
+        .lock(Timeout::Forever)
+        .expect("only transports take it, and never twice");
     server.handle(&mut pair, request, response)
 }
 

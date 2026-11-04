@@ -38,7 +38,10 @@ pub enum Failure {
 pub enum Event {
     Swap(swap::Event),
     /// Loaded and checked, and about to start.
-    Booting { header: Header, hash: [u8; 32] },
+    Booting {
+        header: Header,
+        hash: [u8; 32],
+    },
 }
 
 type BootSlots = Slots<Partition<FlashDevice>, Partition<FlashDevice>, Partition<FlashDevice>>;
@@ -110,7 +113,10 @@ pub fn boot(observer: &mut impl FnMut(Event)) -> Failure {
     };
     match load(&mut slots, &decision) {
         Ok(checked) => {
-            observer(Event::Booting { header: checked.header, hash: checked.hash });
+            observer(Event::Booting {
+                header: checked.header,
+                hash: checked.hash,
+            });
             // SAFETY: a whole image, signed by the key, is where it was linked to run, and starts at its first byte.
             unsafe { crate::boot::chain_load(checked.header.load_addr as usize) }
         }

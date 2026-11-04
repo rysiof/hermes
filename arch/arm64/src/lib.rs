@@ -1287,7 +1287,13 @@ unsafe impl Arch for Cpu {
     unsafe fn boot_image(entry: usize) -> ! {
         // SAFETY: the caller has an image at `entry`. Nothing after this needs this image's memory.
         unsafe {
-            asm!("msr daifset, #0xf", "msr cntp_ctl_el0, xzr", "msr cntv_ctl_el0, xzr", "isb", options(nostack));
+            asm!(
+                "msr daifset, #0xf",
+                "msr cntp_ctl_el0, xzr",
+                "msr cntv_ctl_el0, xzr",
+                "isb",
+                options(nostack)
+            );
             __boot_image(entry)
         }
     }

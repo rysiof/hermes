@@ -49,7 +49,10 @@ impl From<Rc> for DfuError {
 
 /// The two slots, opened.
 pub(crate) fn pair() -> Result<Pair<Partition<FlashDevice>, Partition<FlashDevice>>, DfuError> {
-    Ok(Pair { primary: flash_map::open(PRIMARY)?, secondary: flash_map::open(SECONDARY)? })
+    Ok(Pair {
+        primary: flash_map::open(PRIMARY)?,
+        secondary: flash_map::open(SECONDARY)?,
+    })
 }
 
 /// The header of the image in a slot, by its partition's name, as `boot_read_bank_header`.

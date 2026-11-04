@@ -22,7 +22,9 @@ pub fn serve_with(mut text: impl FnMut(&[u8])) -> ! {
     let mut length = 0;
     let mut overlong = false;
     loop {
-        let Ok(byte) = input::read(Timeout::Forever) else { continue };
+        let Ok(byte) = input::read(Timeout::Forever) else {
+            continue;
+        };
         if byte != b'\n' {
             if length < LINE {
                 line[length] = byte;
@@ -43,7 +45,9 @@ pub fn serve_with(mut text: impl FnMut(&[u8])) -> ! {
             text(taken.strip_suffix(b"\r").unwrap_or(taken));
             continue;
         }
-        let Some(Ok(packet)) = reassembler.feed(taken) else { continue };
+        let Some(Ok(packet)) = reassembler.feed(taken) else {
+            continue;
+        };
         let (size, action) = handle(packet, &mut response);
         if size == 0 {
             continue;
