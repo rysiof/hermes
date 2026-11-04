@@ -1,0 +1,26 @@
+load("//build:defs.bzl", "hermes_sample")
+
+# The boards with PCI, which is where QEMU's xHCI controllers are, as in samples/usb_host. A serial port's
+# chardev has to be open for QEMU to plug it in, which a ringbuf is and null isn't.
+hermes_sample(
+    name = "usb_shell",
+    srcs = ["main.rs"],
+    boards = ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"],
+    conf = "prj.conf",
+    overlay = "usb.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-device",
+        "qemu-xhci,id=xhci,addr=2",
+        "-device",
+        "usb-kbd,bus=xhci.0,port=1",
+        "-chardev",
+        "ringbuf,id=serial",
+        "-device",
+        "usb-serial,bus=xhci.0,port=2,chardev=serial",
+    ],
+    session = "usb.session",
+    timeout_secs = 30,
+    transcript = "transcript.txt",
+)

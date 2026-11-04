@@ -1,0 +1,14 @@
+Hermes USB host sample
+controller: qemu-xhci
+4 devices:
+  5 +0409:55aa +full speed +hub +QEMU USB Hub
+  6 +0403:6001 +full speed +serial \(FTDI\) +QEMU USB SERIAL
+  5\.1 +0627:0001 +full speed +keyboard +QEMU USB Keyboard
+  5\.2 +46f4:0001 +full speed +mass storage +QEMU USB HARDDRIVE
+stick: 16 MiB
+mounted at /usb
+  README\.TXT +35 bytes
+README\.TXT: Put here by the host, with mtools\.
+HERMES\.TXT: written over USB
+unmounted
+done

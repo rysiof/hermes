@@ -1,0 +1,15 @@
+# What's typed, and what a terminal shows for it. Each line sent comes back after the prompt first, as its echo.
+# A PC's firmware leaves the hello at the end of a line of its own.
+<*~ .*Hermes USB shell sample: try `usb list`, and `exit` to end it
+<_ hermes:~$ 
+
+# The controller's ports, in its own numbers: qemu-xhci's USB 2 ports are 5 to 8.
+> usb list
+< hermes:~$ usb list
+<~ \d: port 5 route 0x0 high speed 0627:0001 keyboard "QEMU" "QEMU USB Keyboard"
+<~ \d: port 6 route 0x0 full speed 0403:6001 serial \(FTDI\) "QEMU" "QEMU USB SERIAL"
+< 2 devices
+
+> exit
+< hermes:~$ exit
+< bye
