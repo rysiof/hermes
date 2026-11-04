@@ -51,6 +51,7 @@ pub mod json;
 pub mod lin;
 pub mod list;
 pub mod log;
+pub mod lwm2m;
 pub mod mavlink;
 pub mod mbox;
 pub mod mdio;
