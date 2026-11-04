@@ -9,6 +9,7 @@ use hermes::thread::sleep;
 static TIMERS: [Timer; 3] = [const { Timer::new(None) }; 3];
 
 hermes::ktest! {
+    // verifies: HRM-TIME-005
     fn starting_too_many_timers_is_refused_and_harms_nothing() {
         assert_eq!(TIMERS[0].start(100_000, 0), Ok(()));
         assert_eq!(TIMERS[1].start(100_000, 0), Ok(()));

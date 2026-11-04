@@ -1,0 +1,36 @@
+# Watchdogs: hardware drivers under `drivers/src/watchdog`, and the task watchdog in `kernel/src/task_wdt.rs`,
+# decided by `kernel/kcore/src/task_wdt.rs`.
+area = "Watchdogs"
+order = 10
+
+[[requirement]]
+id = "HRM-WDT-001"
+title = "An unfed hardware watchdog resets the machine"
+statement = """A hardware watchdog that is installed and not fed within its timeout resets the machine, and after the
+reset the kernel reports the watchdog as the cause; feeding it in time keeps it away."""
+rationale = "The independent last line of defence against a kernel that has stopped."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-WDT-002"
+title = "A watchdog's warning comes before its reset"
+statement = """Where the hardware has one, the watchdog's early warning runs its callback, in an NMI where that's how
+it arrives, with interrupts masked, before the reset; a disabled watchdog doesn't go off."""
+rationale = "Gives an application the chance to record why before the reset."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-WDT-003"
+title = "The task watchdog times each channel"
+statement = """Each task watchdog channel is timed for itself; a channel not fed within its timeout gets its callback
+once, a channel fed in time never does, and a deleted channel's handle is dead even when its slot is reused."""
+rationale = "Detects one stuck thread among many still running."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-WDT-004"
+title = "The task watchdog falls back on the hardware"
+statement = """With a hardware watchdog as fallback, the task watchdog feeds it only while no channel is late, so a
+late channel without a callback ends in a hardware reset."""
+rationale = "A software monitor that has itself stopped must still lead to a reset."
+verification = ["test", "mutation"]

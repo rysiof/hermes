@@ -1,5 +1,6 @@
 //! A channel with no callback that misses a feed resets the machine, for real: QEMU's own log of CPU
 //! resets is what the runner counts. On the second boot there's nothing to do but say so.
+//! verifies: HRM-WDT-004
 #![no_std]
 #![no_main]
 

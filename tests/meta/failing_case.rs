@@ -1,3 +1,4 @@
+//! verifies: HRM-FATAL-002, HRM-TOOL-001
 #![no_std]
 #![no_main]
 

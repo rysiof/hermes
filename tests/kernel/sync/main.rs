@@ -105,11 +105,13 @@ fn not_the_owner() {
 hermes::thread!(NOT_OWNER, stack = THREAD_STACK, priority = 2, not_the_owner);
 
 hermes::ktest! {
+    // verifies: HRM-SEM-001
     fn take_without_a_unit_fails_or_times_out() {
         assert_eq!(SEM.take(Timeout::NoWait), Err(WaitError::WouldBlock));
         assert_eq!(SEM.take(Timeout::from_millis(5)), Err(WaitError::TimedOut));
     }
 
+    // verifies: HRM-SEM-002
     fn count_respects_the_limit() {
         for _ in 0..5 {
             SEM.give();
@@ -121,6 +123,7 @@ hermes::ktest! {
         assert_eq!(SEM.count(), 0);
     }
 
+    // verifies: HRM-SEM-003
     fn a_waiter_gets_a_unit_from_give() {
         WOKEN.store(0, SeqCst);
         TAKER.start();
@@ -130,6 +133,7 @@ hermes::ktest! {
         assert_eq!(SEM.count(), 0, "the unit went straight to the waiter");
     }
 
+    // verifies: HRM-SEM-003
     fn waiters_wake_most_urgent_first() {
         ORDER.store(0, SeqCst);
         ORDERED_LOW.start();
@@ -141,6 +145,7 @@ hermes::ktest! {
         assert_eq!(ORDER.load(SeqCst), 123);
     }
 
+    // verifies: HRM-SEM-003
     fn timed_out_waiter_is_removed_from_the_list() {
         assert_eq!(ORDERED_SEM.take(Timeout::from_millis(1)), Err(WaitError::TimedOut));
         // If the timeout had left it queued, this give would wake nobody real.
@@ -149,6 +154,7 @@ hermes::ktest! {
         ORDERED_SEM.take(Timeout::NoWait).unwrap();
     }
 
+    // verifies: HRM-SEM-004
     fn give_works_from_an_interrupt_handler() {
         irq::connect(irq::SOFT_LINE, 1, give_from_isr).unwrap();
         irq::raise_soft();
@@ -156,6 +162,7 @@ hermes::ktest! {
         irq::disconnect(irq::SOFT_LINE);
     }
 
+    // verifies: HRM-MUTEX-002
     fn mutex_is_recursive() {
         MUTEX.lock(Timeout::Forever).unwrap();
         MUTEX.lock(Timeout::Forever).unwrap();
@@ -164,6 +171,7 @@ hermes::ktest! {
         assert_eq!(MUTEX.unlock(), Err(MutexError::NotOwner));
     }
 
+    // verifies: HRM-MUTEX-001
     fn mutex_excludes_threads_that_yield_while_holding_it() {
         COUNTER.store(0, SeqCst);
         INC_A.start();
@@ -173,6 +181,7 @@ hermes::ktest! {
         assert_eq!(COUNTER.load(SeqCst), 400);
     }
 
+    // verifies: HRM-MUTEX-002
     fn only_the_owner_can_unlock() {
         WOKEN.store(0, SeqCst);
         SHARED.lock(Timeout::Forever).unwrap();
@@ -181,6 +190,7 @@ hermes::ktest! {
         SHARED.unlock().unwrap();
     }
 
+    // verifies: HRM-MUTEX-003
     fn holding_a_mutex_inherits_the_waiters_priority() {
         CONTENDER_GOT_IT.store(false, SeqCst);
         HOLDER.start();

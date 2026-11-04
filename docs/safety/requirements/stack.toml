@@ -1,0 +1,34 @@
+# Stack protection: CONFIG_STACK_SENTINEL in `kernel/src/thread.rs`, ARMv8-M's stack limit registers, guard pages.
+area = "Stack protection"
+order = 8
+
+[[requirement]]
+id = "HRM-STACK-001"
+title = "The sentinel catches an overflow at the next switch"
+statement = """With CONFIG_STACK_SENTINEL, a thread whose stack's lowest word has been overwritten is reported as a
+fatal error, naming the thread, at the next context switch."""
+rationale = "Stack overflow is the most common memory error an RTOS has to detect without an MMU."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-STACK-002"
+title = "Hardware stack limits where the CPU has them"
+statement = """On ARMv8-M (Cortex-M33, M55) the stack limit register is set for each thread, so an overflow faults
+before it writes below the stack."""
+rationale = "Detection at the write rather than at the next switch."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-STACK-003"
+title = "A user thread's overflow ends only that thread"
+statement = """A user thread that overflows its stack is ended, and the kernel and other threads keep running."""
+rationale = "Containment, as for any user fault."
+verification = ["test"]
+
+[[requirement]]
+id = "HRM-STACK-004"
+title = "Guard pages under stacks with an MMU"
+statement = """With CONFIG_MM, the page below a mapped stack is unmapped, so running off it is a fault and reported,
+including on x86-64 where it takes a double fault on a stack of its own."""
+rationale = "Detection at the access, for MMU-based ports."
+verification = ["test", "mutation"]

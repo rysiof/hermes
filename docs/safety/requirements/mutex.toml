@@ -1,0 +1,66 @@
+# Mutexes and priority inheritance: `kernel/src/sync.rs`, decided by `kernel/kcore/src/sync/pi.rs`.
+area = "Mutexes and priority inheritance"
+order = 3
+
+[[requirement]]
+id = "HRM-MUTEX-001"
+title = "A mutex excludes"
+statement = """At most one thread holds a mutex at a time, including while the holder yields or is preempted."""
+rationale = "Mutual exclusion is the reason for a mutex."
+verification = ["test"]
+
+[[requirement]]
+id = "HRM-MUTEX-002"
+title = "A mutex is recursive, and only its owner unlocks it"
+statement = """The owner may lock a mutex it holds again, and it is released after as many unlocks; an unlock by any
+other thread fails with NotOwner and changes nothing."""
+rationale = "Zephyr's k_mutex semantics; an unlock by a stranger would break exclusion."
+verification = ["test"]
+
+[[requirement]]
+id = "HRM-MUTEX-003"
+title = "The holder inherits the most urgent waiter's priority"
+statement = """While a thread waits for a mutex, its holder runs at no worse a priority than the waiter's, and when
+the holder releases it, it returns to the priority it would have without that mutex."""
+rationale = "Bounds priority inversion: a medium-priority thread can't hold off a high one through a low holder."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-MUTEX-004"
+title = "Inheritance follows chains of mutexes"
+statement = """If the holder is itself waiting for another mutex, the inherited priority passes along the whole chain
+of holders, however long."""
+rationale = "Inheritance that stops after one step leaves inversion through nested locks."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-MUTEX-005"
+title = "Releasing one mutex keeps what the others require"
+statement = """When a thread holding several mutexes releases one, its priority becomes the most urgent of its own
+and of the waiters of the mutexes it still holds."""
+rationale = "Dropping all of an inherited priority at the first release reopens the inversion."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-MUTEX-006"
+title = "A waiter that gives up takes its priority with it"
+statement = """When a waiter times out or is otherwise removed, the holder's inherited priority is worked out again
+without it, down to the holder's own when no waiter is left."""
+rationale = "A boost that outlives its reason starves other threads."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-MUTEX-007"
+title = "Inherited priority keeps a thread's place in order"
+statement = """A thread whose priority is raised by inheritance moves up in any wait list it is on, and a change of its
+own base priority keeps what a mutex lends it."""
+rationale = "A boosted thread still queued at its old place would wait behind less urgent ones."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-MUTEX-008"
+title = "A deadlock cycle doesn't hang the kernel"
+statement = """Walking a chain of holders for inheritance terminates when the chain comes back on itself, and a cycle
+of any length is recognised as one, while a chain that doesn't return isn't."""
+rationale = "The kernel's own walk must not turn an application's deadlock into a kernel hang."
+verification = ["test"]

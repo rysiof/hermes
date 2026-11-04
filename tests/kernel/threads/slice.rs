@@ -48,6 +48,7 @@ hermes::thread!(GIVER, stack = THREAD_STACK, priority = 5, giver);
 hermes::thread!(TAKER, stack = THREAD_STACK, priority = 5, taker);
 
 hermes::ktest! {
+    // verifies: HRM-SCHED-004
     fn a_fresh_slice_is_a_whole_one() {
         hermes::thread::sched_lock();
         GIVER.start();

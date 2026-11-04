@@ -1,3 +1,4 @@
+//! verifies: HRM-TOOL-001
 #![no_std]
 #![no_main]
 

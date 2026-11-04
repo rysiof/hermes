@@ -218,6 +218,7 @@ mod tests {
         }
     }
 
+    // verifies: HRM-MUTEX-004
     #[test]
     fn inherits_through_a_chain() {
         // 0 holds lock 0. 1 holds lock 1 and waits on lock 0. 2 waits on lock 1.
@@ -230,6 +231,7 @@ mod tests {
         assert_eq!(world.effective, [10, 10, 10]);
     }
 
+    // verifies: HRM-MUTEX-006
     #[test]
     fn falls_back_when_a_waiter_gives_up() {
         let mut world = World::new(&[30, 20, 10], 2);
@@ -241,6 +243,7 @@ mod tests {
         assert_eq!(world.effective, [20, 20, 10]);
     }
 
+    // verifies: HRM-MUTEX-005
     #[test]
     fn a_release_keeps_what_other_locks_still_require() {
         let mut world = World::new(&[30, 20, 10], 2);
@@ -255,6 +258,7 @@ mod tests {
         assert_eq!(world.effective[0], 30);
     }
 
+    // verifies: HRM-MUTEX-003
     #[test]
     fn a_lock_goes_to_its_most_urgent_waiter_who_inherits_from_the_rest() {
         // Thread 2 is only urgent by inheritance, from thread 3 waiting on a lock it holds, and
@@ -274,6 +278,7 @@ mod tests {
         assert_eq!(world.effective, [30, 25, 25, 10], "now it inherits only from thread 1");
     }
 
+    // verifies: HRM-MUTEX-008
     #[test]
     fn a_deadlock_cycle_does_not_hang_the_walk() {
         let mut world = World::new(&[30, 20], 2);
@@ -285,6 +290,7 @@ mod tests {
         assert!(world.writes < 8, "wrote {} priorities", world.writes);
     }
 
+    // verifies: HRM-MUTEX-003
     #[test]
     fn matches_working_it_out_from_nothing_under_random_operations() {
         const THREADS: usize = 8;
@@ -317,6 +323,7 @@ mod tests {
         }
     }
 
+    // verifies: HRM-MUTEX-008
     #[test]
     fn a_cycle_is_seen_however_long_it_is() {
         // 0 holds lock 0 and waits for 1, held by 1, which waits for 2, held by 2.
@@ -333,6 +340,7 @@ mod tests {
         assert!(would_deadlock(&mut world, ThreadId(2), 1, 3));
     }
 
+    // verifies: HRM-MUTEX-008
     #[test]
     fn a_chain_that_does_not_come_back_is_not_a_deadlock() {
         let mut world = World::new(&[5, 5, 5], 3);

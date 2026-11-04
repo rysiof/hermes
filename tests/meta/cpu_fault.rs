@@ -39,6 +39,7 @@ fn illegal_instruction() {
 }
 
 hermes::ktest! {
+    // verifies: HRM-FATAL-001
     fn faults() {
         illegal_instruction();
     }

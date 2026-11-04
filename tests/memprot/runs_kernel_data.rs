@@ -1,5 +1,6 @@
 //! The kernel is stopped from running its own data, and the fault is reported. What it tries
 //! to run is an instruction that returns, so nothing but the protection could stop this.
+//! verifies: HRM-MPU-008
 #![no_std]
 #![no_main]
 

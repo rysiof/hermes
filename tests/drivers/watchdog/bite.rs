@@ -6,6 +6,7 @@
 //! boards the second follows masking interrupts and spinning, which is what a hung machine does, and
 //! what a watchdog is for. Nothing in software can get out of that. On the simulator, time moves only
 //! with kernel activity, so there it sleeps instead.
+//! verifies: HRM-WDT-001
 #![no_std]
 #![no_main]
 

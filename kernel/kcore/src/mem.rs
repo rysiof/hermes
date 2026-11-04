@@ -207,6 +207,7 @@ mod tests {
         );
     }
 
+    // verifies: HRM-MPU-006
     #[test]
     fn buffers_must_lie_inside_allowed_memory() {
         let s = set();
@@ -218,6 +219,7 @@ mod tests {
         assert!(!s.allows(0x1000, usize::MAX, false), "wraps");
     }
 
+    // verifies: HRM-MPU-006
     #[test]
     fn writing_needs_a_writable_region() {
         let s = set();
@@ -225,6 +227,7 @@ mod tests {
         assert!(s.allows(0x4000, 4, true));
     }
 
+    // verifies: HRM-MPU-006
     #[test]
     fn a_buffer_may_cross_adjacent_regions_but_not_a_hole() {
         let s = set();
@@ -232,6 +235,7 @@ mod tests {
         assert!(!s.allows(0x1ff0, 0x20, false));
     }
 
+    // verifies: HRM-MPU-006
     #[test]
     fn empty_buffers_are_harmless_unless_null() {
         let s = set();
@@ -239,6 +243,7 @@ mod tests {
         assert!(!s.allows(0, 0, false));
     }
 
+    // verifies: HRM-MPU-006
     #[test]
     fn a_removed_region_no_longer_allows_anything() {
         let mut s = set();

@@ -21,6 +21,7 @@ fn overruns_its_stack() {
 static OVERRUN: Thread = Thread::new(overruns_its_stack, region, 16);
 
 hermes::ktest! {
+    // verifies: HRM-STACK-001
     fn overflow_is_detected() {
         OVERRUN.start();
         OVERRUN.join();

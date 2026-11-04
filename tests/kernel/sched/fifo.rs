@@ -35,6 +35,7 @@ fn spin_a_while() {
 hermes::thread!(HOG, stack = THREAD_STACK, priority = 1, spin_a_while);
 
 hermes::ktest! {
+    // verifies: HRM-SCHED-002
     fn start_doesnt_preempt_even_at_a_better_priority() {
         ORDER.store(0, SeqCst);
         FIRST.start();
@@ -44,6 +45,7 @@ hermes::ktest! {
         SECOND.join();
     }
 
+    // verifies: HRM-SCHED-002
     fn threads_run_in_the_order_they_became_runnable() {
         ORDER.store(0, SeqCst);
         SECOND.start();
@@ -52,6 +54,7 @@ hermes::ktest! {
         assert_eq!(ORDER.load(SeqCst), 21);
     }
 
+    // verifies: HRM-SCHED-002
     fn a_running_thread_keeps_the_cpu_through_timer_interrupts() {
         ORDER.store(0, SeqCst);
         HOG.start();

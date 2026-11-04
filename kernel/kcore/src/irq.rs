@@ -296,6 +296,7 @@ mod tests {
         out
     }
 
+    // verifies: HRM-IRQ-002
     #[test]
     fn exclusive_line_refuses_a_second_client_of_either_kind() {
         let mut t = Table::new(0);
@@ -305,6 +306,7 @@ mod tests {
         assert_eq!(run(&t, 1), [10]);
     }
 
+    // verifies: HRM-IRQ-005
     #[test]
     fn shared_line_refuses_an_exclusive_client() {
         let mut t = Table::new(0);
@@ -312,6 +314,7 @@ mod tests {
         assert_eq!(t.connect_exclusive(1, 0, 11), Err(ConnectError::AlreadyConnected));
     }
 
+    // verifies: HRM-IRQ-005
     #[test]
     fn only_the_first_client_enables_and_only_the_last_disables() {
         let mut t = Table::new(0);
@@ -342,6 +345,7 @@ mod tests {
         assert_eq!(t.clients(2), 1);
     }
 
+    // verifies: HRM-IRQ-005
     #[test]
     fn every_client_runs_and_other_lines_are_untouched() {
         let mut t = Table::new(0);
@@ -370,6 +374,7 @@ mod tests {
         assert_eq!(run(&t, 1), [2, 3, 4]);
     }
 
+    // verifies: HRM-IRQ-002
     #[test]
     fn out_of_range_lines_are_refused_everywhere() {
         let mut t = Table::new(1);
@@ -380,6 +385,7 @@ mod tests {
         assert_eq!(t.disconnect_line(8), LineChange::Unchanged);
     }
 
+    // verifies: HRM-IRQ-005
     #[test]
     fn a_client_removed_mid_dispatch_never_runs_and_later_ones_still_do() {
         let mut t = Table::new(0);
@@ -392,6 +398,7 @@ mod tests {
         assert_eq!(t.next(1, cursor).map(|n| n.1), Some(12));
     }
 
+    // verifies: HRM-IRQ-002
     #[test]
     fn a_stale_handle_cannot_remove_a_new_connection() {
         let mut t = Table::new(0);
@@ -415,6 +422,7 @@ mod tests {
         assert_eq!(t.disconnect_line(1), LineChange::Unchanged);
     }
 
+    // verifies: HRM-IRQ-006
     #[test]
     fn storm_needs_consecutive_unclaimed_interrupts() {
         let mut t = Table::new(3);
@@ -428,6 +436,7 @@ mod tests {
         assert_eq!(t.total_unclaimed(1), 5);
     }
 
+    // verifies: HRM-IRQ-006
     #[test]
     fn a_limit_of_zero_never_declares_a_storm() {
         let mut t = Table::new(0);
@@ -437,6 +446,7 @@ mod tests {
         }
     }
 
+    // verifies: HRM-IRQ-005
     #[test]
     fn random_operations_match_a_naive_model() {
         let mut seed = 0x1234_5678_9abc_def0_u64;

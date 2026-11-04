@@ -1,0 +1,66 @@
+# Memory protection and user mode: `drivers/src/memprot`, `kernel/src/syscall.rs`, `kernel/kcore/src/mem.rs`, and the
+# ports' privilege changes. This is the freedom from interference that IEC 61508-3 and ISO 26262-6 ask a
+# partitioning kernel to show.
+area = "Memory protection and user mode"
+order = 7
+
+[[requirement]]
+id = "HRM-MPU-001"
+title = "User mode can't read the kernel"
+statement = """A user thread that reads kernel memory, another domain's memory or a device is ended, and reads nothing."""
+rationale = "Confidentiality of the kernel and of other partitions; the basis of spatial freedom from interference."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-MPU-002"
+title = "User mode can't write the kernel or code"
+statement = """A user thread that writes kernel data or any code is ended, and the memory is unchanged."""
+rationale = "Integrity of the kernel and of other partitions."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-MPU-003"
+title = "Data isn't executable"
+statement = """A user thread that jumps into data is ended; with CONFIG_MM the kernel's own data isn't executable
+either."""
+rationale = "W^X stops a corrupted buffer becoming code."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-MPU-004"
+title = "Domains stay apart"
+statement = """A memory domain's regions are in force only while its threads run, across every switch; a small domain
+gets nothing left over from a big one."""
+rationale = "Stale regions leak one partition's memory to another."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-MPU-005"
+title = "Privilege never comes back"
+statement = """A user thread stays unprivileged after system calls, blocking and preemption, can't run privileged
+instructions, and can't use the kernel's own entry points."""
+rationale = "A single path back to privilege undoes all the protection."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-MPU-006"
+title = "System calls check what they're given"
+statement = """Every buffer a system call is given has to lie inside memory the caller may access, writable when the
+kernel writes it, or the call fails without harm; a call on a wild stack harms only the caller."""
+rationale = "The kernel must not be made to access memory on a user thread's behalf that the thread couldn't."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-MPU-007"
+title = "A user fault ends only that thread"
+statement = """A fault in user mode ends the faulting thread and leaves the kernel and other threads running."""
+rationale = "Containment: the reason to run code in user mode."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-MPU-008"
+title = "The kernel protects itself"
+statement = """With memory protection on, kernel code and read-only data can't be written, kernel data can't be run,
+and a null pointer is a fault, also in the kernel."""
+rationale = "Detects the kernel's own wild writes rather than letting them corrupt code."
+verification = ["test", "mutation"]

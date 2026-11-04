@@ -1,0 +1,35 @@
+# Threads and context switching: `kernel/src/thread.rs` and each arch's switch.
+area = "Threads and context switching"
+order = 2
+
+[[requirement]]
+id = "HRM-THREAD-001"
+title = "A thread's registers survive every switch"
+statement = """Every callee-saved register survives a voluntary switch, and every register survives an asynchronous
+preemption and an interrupt that doesn't switch, on every architecture."""
+rationale = "A corrupted register is a silent wrong result; the switch is hand-written assembly per port."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-THREAD-002"
+title = "Stacks are aligned as the ABI requires"
+statement = """A thread starts with its stack pointer aligned as its ABI requires, and the stack is aligned again
+when an interrupt handler returns to it."""
+rationale = "Misalignment faults, or corrupts data, only on some calls and some architectures."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-THREAD-003"
+title = "A thread's life cycle is start, run, end, and start again"
+statement = """Returning from a thread's entry ends it cleanly with its exit code, a finished thread can be started
+again, and the main thread runs at its configured priority."""
+rationale = "Restarting a failed activity is a common recovery; it must start from a clean state."
+verification = ["test"]
+
+[[requirement]]
+id = "HRM-THREAD-004"
+title = "Sleep and wakeup"
+statement = """A sleeping thread lets other threads run and is ready again when its time is up; `wakeup` ends a sleep
+and no other kind of wait."""
+rationale = "Wakeup ending a semaphore or mutex wait would make that wait return without what it waited for."
+verification = ["test", "mutation"]

@@ -1,4 +1,5 @@
 //! The kernel is stopped from doing this, and the fault is reported.
+//! verifies: HRM-MPU-008
 #![no_std]
 #![no_main]
 

@@ -64,6 +64,7 @@ mod tests {
     const A: ThreadId = ThreadId(0);
     const B: ThreadId = ThreadId(1);
 
+    // verifies: HRM-SCHED-004
     #[test]
     fn the_default_applies_from_the_ceiling_down() {
         let policy = SlicePolicy::<4, 8>::new(10, 3);
@@ -72,6 +73,7 @@ mod tests {
         assert_eq!(policy.ticks_for(A, 7), 10);
     }
 
+    // verifies: HRM-SCHED-004
     #[test]
     fn a_level_beats_the_default_and_the_ceiling() {
         let mut policy = SlicePolicy::<4, 8>::new(10, 3);
@@ -83,6 +85,7 @@ mod tests {
         assert_eq!(policy.ticks_for(A, 5), 10);
     }
 
+    // verifies: HRM-SCHED-004
     #[test]
     fn a_thread_beats_its_level_and_only_for_itself() {
         let mut policy = SlicePolicy::<4, 8>::new(10, 3);
@@ -95,6 +98,7 @@ mod tests {
         assert_eq!(policy.ticks_for(A, 5), 4);
     }
 
+    // verifies: HRM-SCHED-004
     #[test]
     fn the_default_can_be_changed_at_any_time() {
         let mut policy = SlicePolicy::<4, 8>::new(10, 3);

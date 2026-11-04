@@ -46,6 +46,7 @@ hermes::thread!(LOWERS, stack = THREAD_STACK, priority = 5, runs_after_lowering_
 hermes::thread!(WAITING, stack = THREAD_STACK, priority = 5, waiting);
 
 hermes::ktest! {
+    // verifies: HRM-SCHED-005
     fn earliest_deadline_runs_first_whatever_the_start_order() {
         ORDER.store(0, SeqCst);
         thread::sched_lock();
@@ -56,6 +57,7 @@ hermes::ktest! {
         assert_eq!(ORDER.load(SeqCst), 123);
     }
 
+    // verifies: HRM-SCHED-005
     fn priority_outranks_any_deadline() {
         ORDER.store(0, SeqCst);
         thread::sched_lock();
@@ -65,6 +67,7 @@ hermes::ktest! {
         assert_eq!(ORDER.load(SeqCst), 31);
     }
 
+    // verifies: HRM-SCHED-005
     fn no_deadline_runs_after_any_deadline() {
         ORDER.store(0, SeqCst);
         thread::sched_lock();
@@ -74,6 +77,7 @@ hermes::ktest! {
         assert_eq!(ORDER.load(SeqCst), 12);
     }
 
+    // verifies: HRM-SCHED-005
     fn moving_a_deadline_later_gives_way() {
         ORDER.store(0, SeqCst);
         thread::sched_lock();

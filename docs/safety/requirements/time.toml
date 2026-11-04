@@ -1,0 +1,50 @@
+# Time, timeouts and timers: `kernel/src/time.rs`, `kernel/src/sync/timer.rs`, ordered by `kernel/kcore/src/timeout.rs`.
+area = "Timeouts and timers"
+order = 5
+
+[[requirement]]
+id = "HRM-TIME-001"
+title = "Time never goes backwards"
+statement = """The kernel's clock never decreases, advances while alarms are set, and keeps going past every hardware
+counter wrapping."""
+rationale = "Every timeout and deadline is computed from it."
+verification = ["test"]
+
+[[requirement]]
+id = "HRM-TIME-002"
+title = "Nothing ends early"
+statement = """A sleep, timeout or alarm never ends before the time asked for; durations round up to whole ticks."""
+rationale = "An early timeout is a wrong answer, where a late one is a latency."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-TIME-003"
+title = "Timeouts expire in deadline order"
+statement = """Pending timeouts expire in order of deadline, exactly at it and not before, and timeouts with equal
+deadlines in the order they were armed. Re-arming replaces the deadline; cancelling reports whether it was
+pending."""
+rationale = "One ordered queue serves every wait in the kernel."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-TIME-004"
+title = "Timers fire as configured"
+statement = """A one-shot timer fires once after its delay; a periodic timer fires every period until stopped; a timer
+restarted before firing fires only for the new delay; a stopped timer doesn't fire."""
+rationale = "Timers drive periodic safety functions such as monitoring."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-TIME-005"
+title = "Running out of timers is refused"
+statement = """Starting more timers than CONFIG_MAX_TIMERS is refused with an error and harms none of the others."""
+rationale = "Static capacity: exhaustion must be an error the caller sees, not memory corruption."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-TIME-006"
+title = "Latency is bounded on QEMU"
+statement = """An interrupt reaches its handler, and a thread it wakes, within the bound tests/timing gates; a thread
+woken at a deadline runs not long after it, and a periodic timer comes round evenly."""
+rationale = "Measured under -icount, these are regression gates, not real-time guarantees: see the safety manual."
+verification = ["test"]

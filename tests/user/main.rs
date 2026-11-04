@@ -594,14 +594,17 @@ hermes::user_thread!(
 );
 
 hermes::ktest! {
+    // verifies: HRM-THREAD-003
     fn a_user_thread_reports_its_exit_code() {
         assert_eq!(run(&T_EXIT), ThreadEnd::Exited(42));
     }
 
+    // verifies: HRM-THREAD-003
     fn returning_from_the_entry_point_is_a_clean_exit() {
         assert_eq!(run(&T_RETURN), ThreadEnd::Exited(0));
     }
 
+    // verifies: HRM-THREAD-003
     fn a_user_thread_can_be_started_again() {
         assert_eq!(run(&T_RETURN), ThreadEnd::Exited(0));
         assert_eq!(run(&T_RETURN), ThreadEnd::Exited(0));
@@ -616,53 +619,65 @@ hermes::ktest! {
         assert_eq!(run(&T_PRINT), ThreadEnd::Exited(0));
     }
 
+    // verifies: HRM-MPU-001
     fn reading_kernel_data_ends_the_thread() {
         expect_fault(&T_READ_KERNEL);
     }
 
+    // verifies: HRM-MPU-002
     fn writing_kernel_data_ends_the_thread_and_changes_nothing() {
         expect_fault(&T_WRITE_KERNEL);
         assert_eq!(KERNEL_DATA.load(SeqCst), 0x1234_5678);
     }
 
+    // verifies: HRM-MPU-002
     fn writing_code_ends_the_thread() {
         expect_fault(&T_WRITE_CODE);
     }
 
+    // verifies: HRM-MPU-001
     fn reading_another_domain_ends_the_thread() {
         expect_fault(&T_OTHER);
     }
 
+    // verifies: HRM-MPU-001
     fn touching_a_device_ends_the_thread() {
         expect_fault(&T_DEVICE);
     }
 
+    // verifies: HRM-MPU-003
     fn running_data_ends_the_thread() {
         expect_fault(&T_RUN_DATA);
     }
 
+    // verifies: HRM-MPU-005
     fn a_privileged_instruction_ends_the_thread() {
         expect_fault(&T_PRIVILEGED);
     }
 
+    // verifies: HRM-MPU-005
     fn privilege_never_comes_back_after_a_system_call() {
         expect_fault(&T_PRIV_SYSCALL);
     }
 
+    // verifies: HRM-MPU-005
     fn privilege_never_comes_back_after_blocking() {
         expect_fault(&T_PRIV_BLOCK);
     }
 
+    // verifies: HRM-MPU-005
     fn privilege_never_comes_back_after_preemption() {
         expect_fault(&T_PRIV_PREEMPT);
     }
 
+    // verifies: HRM-MPU-005
     fn user_mode_cannot_use_the_kernels_own_entries() {
         if cfg!(any(CONFIG_CPU_CORTEX_M, all(target_arch = "x86_64", target_os = "none"))) {
             expect_fault(&T_KERNEL_ENTRY);
         }
     }
 
+    // verifies: HRM-MPU-006
     fn a_system_call_on_a_wild_stack_harms_nothing_but_the_caller() {
         if ENFORCED {
             let before = KERNEL_DATA.load(SeqCst);
@@ -672,6 +687,7 @@ hermes::ktest! {
         }
     }
 
+    // verifies: HRM-MPU-006
     fn a_system_call_on_no_stack_at_all_harms_nothing_but_the_caller() {
         if ENFORCED {
             let end = run(&T_NO_STACK_CALL);
@@ -679,6 +695,7 @@ hermes::ktest! {
         }
     }
 
+    // verifies: HRM-MPU-007
     fn an_interrupt_on_a_wild_stack_harms_nothing_but_the_thread() {
         if ENFORCED {
             let before = KERNEL_DATA.load(SeqCst);
@@ -692,6 +709,7 @@ hermes::ktest! {
         }
     }
 
+    // verifies: HRM-TIME-002
     fn an_absurd_sleep_is_just_a_long_one() {
         let _ = A.add_data(&A_DATA);
         T_ABSURD_SLEEP.start();
@@ -709,10 +727,12 @@ hermes::ktest! {
         assert!(hermes::time::now() >= start);
     }
 
+    // verifies: HRM-STACK-003
     fn overflowing_the_stack_ends_the_thread() {
         expect_fault(&T_OVERFLOW);
     }
 
+    // verifies: HRM-MPU-006
     fn the_kernel_refuses_bad_arguments_without_harm() {
         A_DATA.store(usize::MAX, SeqCst);
         assert_eq!(run(&T_BAD_ARGS), ThreadEnd::Exited(0));
@@ -760,6 +780,7 @@ hermes::ktest! {
         assert_eq!(REGS_RESULT.load(SeqCst), 20);
     }
 
+    // verifies: HRM-MPU-004
     fn domains_stay_apart_across_switches() {
         for (data, domain) in [(&ROUNDS_A, &PING_DOMAIN), (&PING_A, &PING_DOMAIN), (&PONG_A, &PING_DOMAIN),
                                (&ROUNDS_B, &PONG_DOMAIN), (&PING_B, &PONG_DOMAIN), (&PONG_B, &PONG_DOMAIN)] {
@@ -781,6 +802,7 @@ hermes::ktest! {
         }
     }
 
+    // verifies: HRM-MPU-004
     fn a_small_domain_gets_nothing_left_over_from_a_big_one() {
         if !ENFORCED {
             return;
@@ -813,6 +835,7 @@ hermes::ktest! {
         assert!(SHARE_DONE_A.load(SeqCst) > 0 && SHARE_DONE_B.load(SeqCst) > 0);
     }
 
+    // verifies: HRM-MPU-007
     fn a_crash_leaves_other_threads_running() {
         SURVIVOR_DOMAIN.add_data(&SURVIVOR_COUNT).unwrap();
         SURVIVOR_DOMAIN.add_data(&SURVIVOR_STOP).unwrap();
