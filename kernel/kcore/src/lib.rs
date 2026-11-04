@@ -22,6 +22,7 @@ pub mod clock;
 pub mod clock_control;
 pub mod cobs;
 pub mod counter;
+pub mod coredump;
 pub mod cpu_load;
 pub mod crc;
 pub mod crypto;

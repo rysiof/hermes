@@ -1,0 +1,87 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "DISK_ARGS")
+
+# Every port that saves its registers for a dump, on its first board, and the variants of each whose
+# trap path differs: Cortex-M with an FPU's longer frame, RISC-V in supervisor mode, and several CPUs.
+COREDUMP_BOARDS = [
+    "qemu_arm64",
+    "qemu_cortex_m3",
+    "qemu_cortex_m4f",
+    "qemu_cortex_m33",
+    "qemu_riscv32",
+    "qemu_riscv64",
+    "qemu_riscv64_sv39",
+    "qemu_x86_64",
+]
+
+# A fault with registers and memory the image chose, dumped on the console as Zephyr's logging backend
+# would, then read by tools/coredump, Zephyr's own parser and GDB, all of which have to agree with it.
+hermes_test(
+    name = "fault",
+    srcs = [
+        "fault.rs",
+        "common.rs",
+    ],
+    boards = COREDUMP_BOARDS,
+    conf = "min.conf",
+    coredump = True,
+    timeout_secs = 60,
+)
+
+# All of the image's RAM, so a bigger dump.
+hermes_test(
+    name = "fault_linker_ram",
+    srcs = [
+        "fault.rs",
+        "common.rs",
+    ],
+    boards = ["qemu_cortex_m3", "qemu_riscv32"],
+    conf = "linker_ram.conf",
+    coredump = True,
+    timeout_secs = 120,
+)
+
+# With no threads, so on the boot stack.
+hermes_test(
+    name = "fault_single",
+    srcs = [
+        "fault.rs",
+        "common.rs",
+    ],
+    boards = ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"],
+    conf = "single.conf",
+    coredump = True,
+    timeout_secs = 60,
+)
+
+# Kept in flash in retained RAM, on every board that dumps, through a reboot that the fatal error handler
+# asks for, then printed by the next boot and read as one from the console would be.
+hermes_test(
+    name = "stored_retained",
+    srcs = [
+        "stored.rs",
+        "common.rs",
+    ],
+    boards = COREDUMP_BOARDS,
+    conf = "stored_retained.conf",
+    coredump = True,
+    expect_resets = 1,
+    overlay = "retained.overlay",
+    timeout_secs = 60,
+)
+
+# The same on QEMU's CFI flash, by its real commands, with interrupts masked as the fault left them.
+hermes_test(
+    name = "stored_pflash",
+    srcs = [
+        "stored.rs",
+        "common.rs",
+    ],
+    boards = sorted(DISK_ARGS["pflash"].keys()),
+    conf = "stored_pflash.conf",
+    coredump = True,
+    disk = "pflash",
+    expect_resets = 1,
+    overlay = "pflash.overlay",
+    timeout_secs = 120,
+)

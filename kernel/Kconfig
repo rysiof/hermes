@@ -415,6 +415,69 @@ config RETENTION_BOOT_MODE
 	  hermes::retention::boot_mode: set before a warm reset, for the next
 	  boot to look at, as Zephyr's bootmode_set and bootmode_check.
 
+config ARCH_SUPPORTS_COREDUMP
+	bool
+	default y if ARCH_RISCV && !RISCV_RV32E
+	default y if ARCH_ARM64 || ARCH_X86_64
+	default y if CPU_CORTEX_M && !ARMV6_M
+	help
+	  The port saves every register on its way to a fatal error, in the
+	  layout of the architecture block Zephyr's core dumps have for it.
+
+config DEBUG_COREDUMP
+	bool "Core dumps, in Zephyr's format, on a fatal error"
+	depends on ARCH_SUPPORTS_COREDUMP
+	help
+	  The registers at the fault, the top of the stack and chosen memory,
+	  for Zephyr's coredump_gdbserver.py to give to GDB. See
+	  hermes::coredump.
+
+choice DEBUG_COREDUMP_BACKEND
+	prompt "Where a core dump goes"
+	default DEBUG_COREDUMP_BACKEND_LOGGING
+	depends on DEBUG_COREDUMP
+
+config DEBUG_COREDUMP_BACKEND_LOGGING
+	bool "The console, as Zephyr's logging backend prints it"
+	help
+	  #CD: lines of hex, between #CD:BEGIN# and #CD:END#, which Zephyr's
+	  coredump_serial_log_parser.py reads. Straight to the console, polled,
+	  as nothing else runs once the error has happened.
+
+config DEBUG_COREDUMP_BACKEND_FLASH_PARTITION
+	bool "The flash partition labelled coredump_partition"
+	select FLASH_MAP
+	help
+	  Kept for after the next boot, with a CRC over all of it, and read back
+	  with hermes::coredump::stored. A dump cut short is never found.
+
+endchoice
+
+choice DEBUG_COREDUMP_MEMORY_DUMP
+	prompt "What memory a core dump has"
+	default DEBUG_COREDUMP_MEMORY_DUMP_LINKER_RAM
+	depends on DEBUG_COREDUMP
+
+config DEBUG_COREDUMP_MEMORY_DUMP_MIN
+	bool "The top of the stack in use"
+	help
+	  From the stack pointer up, as far as
+	  DEBUG_COREDUMP_THREAD_STACK_TOP_LIMIT_FOR_CURRENT bytes.
+
+config DEBUG_COREDUMP_MEMORY_DUMP_LINKER_RAM
+	bool "All of the image's RAM, as the linker placed it"
+	help
+	  .data, .bss, and the boot and interrupt stacks: every static
+	  thread's stack is in there. The heap isn't.
+
+endchoice
+
+config DEBUG_COREDUMP_THREAD_STACK_TOP_LIMIT_FOR_CURRENT
+	int "Most of the stack in use to dump, in bytes"
+	default 1024
+	range 16 1048576
+	depends on DEBUG_COREDUMP_MEMORY_DUMP_MIN
+
 config PM
 	bool "Power management"
 	default y

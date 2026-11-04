@@ -56,7 +56,23 @@ pub enum FlashDevice {
 #[cfg(CONFIG_MULTITHREADING)]
 static LOCK: Mutex = Mutex::new();
 
+/// Set once a fatal error is being dealt with, by what writes a core dump to flash: whoever held the
+/// lock then was stopped by the error and won't let go, and nothing else runs any more to need it.
+#[cfg(all(CONFIG_MULTITHREADING, CONFIG_DEBUG_COREDUMP_BACKEND_FLASH_PARTITION))]
+static FATAL: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// From now on, flash is used without its lock. Only for the end of the image.
+#[cfg(CONFIG_DEBUG_COREDUMP_BACKEND_FLASH_PARTITION)]
+pub(crate) fn enter_fatal() {
+    #[cfg(CONFIG_MULTITHREADING)]
+    FATAL.store(true, core::sync::atomic::Ordering::SeqCst);
+}
+
 fn locked<R>(body: impl FnOnce() -> R) -> R {
+    #[cfg(all(CONFIG_MULTITHREADING, CONFIG_DEBUG_COREDUMP_BACKEND_FLASH_PARTITION))]
+    if FATAL.load(core::sync::atomic::Ordering::SeqCst) {
+        return body();
+    }
     #[cfg(CONFIG_MULTITHREADING)]
     LOCK.lock(Timeout::Forever).expect("waiting forever can't fail");
     let result = body();

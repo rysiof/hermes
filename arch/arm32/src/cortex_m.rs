@@ -134,6 +134,27 @@ __fault_entry:
     ite eq
     mrseq r1, msp
     mrsne r1, psp
+    .if {coredump}
+    // Every register as it was, for a core dump, in Zephyr's layout: r0 to r3, r12, lr, pc and xPSR
+    // from the frame, the stack pointer from before it, then r4 to r11, which are as they were, and
+    // a word to say they're there.
+    ldr r0, =hermes_fault_regs
+    add r2, r0, #36
+    stmia r2, {{r4-r11}}
+    ldmia r1, {{r2-r9}}
+    stmia r0, {{r2-r9}}
+    // The frame is 8 words, 26 with the FPU's, and a word more if the hardware aligned the stack.
+    add r2, r1, #32
+    tst lr, #0x10
+    it eq
+    addeq r2, r2, #72
+    tst r9, #0x200
+    it ne
+    addne r2, r2, #4
+    str r2, [r0, #32]
+    movs r2, #1
+    str r2, [r0, #68]
+    .endif
     ldr r1, [r1, #24]
     mrs r0, ipsr
     bl hermes_fatal
@@ -357,6 +378,7 @@ __boot_psp_top:
     vector_align = const VECTOR_ALIGN,
     vector_lines = const VECTOR_LINES,
     fpu = const FPU as u32,
+    coredump = const cfg!(CONFIG_DEBUG_COREDUMP) as u32,
     v8m = const V8M as u32,
     switch_frame_bytes = const (SWITCH_WORDS + FP_SAVED_WORDS) * size_of::<usize>(),
 );
@@ -653,6 +675,16 @@ unsafe impl Arch for Cpu {
         Self::exit(ExitCode::Success)
     }
 
+    fn coredump_target() -> u16 {
+        // Zephyr's COREDUMP_TGT_ARM_CORTEX_M.
+        3
+    }
+
+    #[cfg(CONFIG_DEBUG_COREDUMP)]
+    fn coredump_registers(out: &mut [u8]) -> Option<(u16, usize)> {
+        coredump::registers(out)
+    }
+
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {
         let ok: usize;
         // SAFETY: r6, r7 and r11 can't be asm operands here, so they're saved by hand.
@@ -756,5 +788,29 @@ unsafe impl Arch for Cpu {
             );
         }
         ok != 0
+    }
+}
+
+/// Registers as a fatal exception found them, saved by `__fault_entry`: r0 to r3, r12, lr, pc, xPSR,
+/// sp and r4 to r11, and a word that's non-zero once they're there.
+#[cfg(CONFIG_DEBUG_COREDUMP)]
+mod coredump {
+    const WORDS: usize = 17;
+
+    #[unsafe(no_mangle)]
+    static mut hermes_fault_regs: [u32; WORDS + 1] = [0; WORDS + 1];
+
+    /// Zephyr's architecture block, version 2, which has r4 to r11 as well as what the hardware stacks.
+    pub fn registers(out: &mut [u8]) -> Option<(u16, usize)> {
+        // SAFETY: written only on the way to a fatal error, which doesn't return, and read by that
+        // error's handling. A plain copy of words.
+        let saved = unsafe { core::ptr::read_volatile(&raw const hermes_fault_regs) };
+        if saved[WORDS] == 0 {
+            return None;
+        }
+        for (word, chunk) in saved[..WORDS].iter().zip(out.get_mut(..WORDS * 4)?.chunks_mut(4)) {
+            chunk.copy_from_slice(&word.to_le_bytes());
+        }
+        Some((2, WORDS * 4))
     }
 }

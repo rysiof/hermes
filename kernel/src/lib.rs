@@ -22,6 +22,8 @@ pub mod charger;
 pub mod clock_control;
 pub mod clocks;
 pub mod console;
+#[cfg(CONFIG_DEBUG_COREDUMP)]
+pub mod coredump;
 #[cfg(CONFIG_CPU_LOAD)]
 pub mod cpu_load;
 pub mod crypto;
@@ -282,9 +284,27 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     #[cfg(CONFIG_LOG)]
     log::on_panic();
     println!("PANIC: {}", info);
+    #[cfg(CONFIG_DEBUG_COREDUMP)]
+    coredump::take();
     if test::in_test() {
         test::on_panic(info);
     }
     console::drain();
+    let handler = FATAL_HANDLER.load(core::sync::atomic::Ordering::SeqCst);
+    if !handler.is_null() {
+        // SAFETY: only ever set from a `fn() -> !`, by `on_fatal_error`.
+        let handler: fn() -> ! = unsafe { core::mem::transmute(handler) };
+        handler();
+    }
     Cpu::exit(ExitCode::Failure)
+}
+
+static FATAL_HANDLER: core::sync::atomic::AtomicPtr<()> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+
+/// What to do once a fatal error has been reported, and any core dump taken, instead of ending the
+/// image: Zephyr's `k_sys_fatal_error_handler`, which applications replace, often to reboot. It runs
+/// with interrupts masked, in whatever state the error left the machine, so it should do little more
+/// than that.
+pub fn on_fatal_error(handler: fn() -> !) {
+    FATAL_HANDLER.store(handler as *mut (), core::sync::atomic::Ordering::SeqCst);
 }

@@ -1,0 +1,9 @@
+/* A block of the CFI flash for core dumps, clear of the storage partition. */
+&pflash {
+    partitions {
+        coredump_partition: partition@1100000 {
+            label = "coredump";
+            reg = <0x1100000 0x40000>;
+        };
+    };
+};
