@@ -88,6 +88,12 @@ impl Image {
     }
 }
 
+/// Where entry `index`'s data is in an [`Image`]: for a test that has the Secure image's checks
+/// look at a word of ITS whose value it chose.
+pub const fn data_offset(index: usize) -> usize {
+    core::mem::offset_of!(Image, entries) + index * size_of::<Entry>() + core::mem::offset_of!(Entry, data)
+}
+
 /// How the store came up.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Opened {

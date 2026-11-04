@@ -14,7 +14,8 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py audio: dsp: # sound, and signal processing
     ci/mutation_test.py can: isotp: uds: j1939: lin:  # automotive buses and their protocols
     ci/mutation_test.py crypto:    # signatures, MACs, certificates and the CSPRNG
-    ci/mutation_test.py trustzone: # the Secure image's partitioning, and calls into it
+    ci/mutation_test.py trustzone: # the Secure image's partitioning, calls into it, and PSA's services
+    ci/mutation_test.py psa:       # PSA's services alone: keys, buffers, both stores and attestation
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1493,6 +1494,20 @@ MUTATIONS = [
  ('trustzone: a thread switched out in a Secure call goes back as if it were not', 'arch/arm32/src/cortex_m.rs', '    ldr lr, [sp, #12]\n    .endif\n    .if {fpu}', '    ldr lr, =0xffffffbc\n    .endif\n    .if {fpu}', '//tests/trustzone:calls_qemu_cortex_m33_ns'),
  ('trustzone: calls into the Secure image not one at a time', 'kernel/src/tz.rs', '    let turn = Turn::take();\n', '    let turn = ();\n', '//tests/trustzone:calls_qemu_cortex_m33_ns'),
  ('trustzone: calls into the Secure image not one at a time, by the scheduler lock', 'kernel/src/tz.rs', '    let turn = Turn::take();\n', '    let turn = ();\n', '//tests/trustzone:calls_locked_qemu_cortex_m33_ns'),
+ ('trustzone: psa: a key with a secret exported', 'kernel/psa/src/crypto.rs', '        if !key_type::is_public(key.attributes.key_type) && key.attributes.usage & usage::EXPORT == 0 {\n            return Err(Status::NOT_PERMITTED);\n        }\n        let material = key.material();', '        let material = key.material();', '//tests/trustzone:psa_crypto_qemu_cortex_m33_ns'),
+ ('trustzone: psa: a key with a secret made exportable', 'kernel/psa/src/crypto.rs', 'if !key_type::is_public(attributes.key_type) && attributes.usage & usage::EXPORT != 0 {', 'if false {', '//tests/trustzone:psa_crypto_qemu_cortex_m33_ns'),
+ ('trustzone: psa: a key used beyond its usage', 'kernel/psa/src/crypto.rs', 'if !same || key.attributes.usage & wanted == 0 {', 'if !same {', '//tests/trustzone:psa_crypto_qemu_cortex_m33_ns'),
+ ('trustzone: psa: buffers written for the caller unchecked', 'boards/qemu_cortex_m33_ns/secure/services.rs', '        if !nonsecure_buffer(base, len, true) {\n            return Status::PROGRAMMER_ERROR;\n        }\n', '', '//tests/trustzone:psa_crypto_qemu_cortex_m33_ns'),
+ ('trustzone: psa: buffers read for the caller unchecked', 'boards/qemu_cortex_m33_ns/secure/services.rs', '        if !nonsecure_buffer(base, len, false) {\n            return Status::PROGRAMMER_ERROR;\n        }\n', '', '//tests/trustzone:psa_crypto_qemu_cortex_m33_ns'),
+ ('trustzone: psa: the arrays of buffers unchecked', 'boards/qemu_cortex_m33_ns/secure/services.rs', 'if !address.is_multiple_of(4) || !nonsecure_buffer(address, count * size_of::<IoVec>(), write) {', 'if !address.is_multiple_of(4) {', '//tests/trustzone:psa_crypto_qemu_cortex_m33_ns'),
+ ('trustzone: psa: buffers checked by TT alone, which knows no MPC', 'boards/qemu_cortex_m33_ns/secure/main.rs', '    len == 0 || (given_away(address, len) && cmse::nonsecure_may_access(address, len, write))', '    len == 0 || cmse::nonsecure_may_access(address, len, write)', '//tests/trustzone:psa_crypto_qemu_cortex_m33_ns'),
+ ('trustzone: psa: ITS given to Non-secure state', 'boards/qemu_cortex_m33_ns/secure/main.rs', '    an505::mpc_open(storage.ps.0, storage.ps.1).unwrap_or_else(|e| fatal!("{e}"));\n', '    an505::mpc_open(storage.ps.0, storage.ps.1).unwrap_or_else(|e| fatal!("{e}"));\n    an505::mpc_open(hermes_dt::labels::tfm_its_partition::REG_ADDR & !SECURE_ALIAS, 0x10000).unwrap_or_else(|e| fatal!("{e}"));\n', '//tests/trustzone:psa_storage_qemu_cortex_m33_ns'),
+ ('trustzone: psa: PS believes a slot that does not authenticate', 'kernel/psa/src/ps.rs', '            .open(&nonce, &header, &mut out[..len], &tag)\n            .map_err(|_| Status::INVALID_SIGNATURE)?;', '            .open(&nonce, &header, &mut out[..len], &tag)\n            .ok();', '//tests/trustzone:psa_storage_qemu_cortex_m33_ns'),
+ ('trustzone: psa: PS forgets its rollback counter', 'kernel/psa/src/ps.rs', 'if found.counter != counter || found.flags != flags {', 'if found.flags != flags {', '//tests/trustzone:psa_storage_qemu_cortex_m33_ns'),
+ ('trustzone: psa: ITS forgotten at every reset', 'kernel/psa/src/its.rs', 'let valid = image.magic == MAGIC &&', 'let valid = false && image.magic == MAGIC &&', '//tests/trustzone:psa_persist_qemu_cortex_m33_ns'),
+ ('trustzone: psa: attestation signs the payload alone', 'kernel/psa/src/attest.rs', 'let signature = self.key.sign_sha256(w.written());', 'let signature = self.key.sign_sha256(payload);', '//tests/trustzone:attestation_host'),
+ ('trustzone: psa: attestation ignores the challenge', 'kernel/psa/src/attest.rs', '        w.bytes(challenge)?;', '        w.bytes(&[0; 64][..challenge.len()])?;', '//tests/trustzone:attestation_host'),
+ ('trustzone: psa: attestation measures the Non-secure image short', 'boards/qemu_cortex_m33_ns/secure/main.rs', 'let measured = services::measure(flash, image_end, code.0 | SECURE_ALIAS, code.1);', 'let measured = services::measure(flash, image_end, code.0 | SECURE_ALIAS, code.1 / 2);', '//tests/trustzone:attestation_host'),
 ]
 
 def host_test_limit(target):

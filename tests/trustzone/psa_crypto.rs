@@ -202,6 +202,28 @@ hermes::ktest! {
         assert!(long[2400..].iter().any(|&byte| byte != 0));
     }
 
+    fn the_arrays_of_buffers_are_checked_too() {
+        // An ITS item whose bytes are a good `IoVec`, so that if the array's address weren't checked,
+        // the Secure image would fill the buffer and write its length back into ITS.
+        let mut fine = [0u8; 16];
+        let vector = IoVec { base: fine.as_mut_ptr() as u32, len: 16 };
+        let mut bytes = [0; 8];
+        bytes[..4].copy_from_slice(&vector.base.to_le_bytes());
+        bytes[4..].copy_from_slice(&vector.len.to_le_bytes());
+        hermes::psa::its::set(0x1000, &bytes, 0).unwrap();
+        let inside_its = ITS + hermes_psa::its::data_offset(0);
+        let control = hermes_psa::abi::Control { service: Service::Crypto as u8, function: crypto_fn::GENERATE_RANDOM, ins: 0, outs: 1 };
+        for array in [inside_its, inside_its & !SECURE_ALIAS] {
+            let answer = hermes::tz::call(hermes::tz::Call::Psa, control.to_word(), 0, array as u32).unwrap();
+            assert_eq!(Status::from_answer(answer), Status::PROGRAMMER_ERROR, "an array at {array:#x}");
+        }
+        assert_eq!(fine, [0; 16], "the Secure image filled a buffer an array in ITS named");
+        let mut out = [0; 8];
+        assert_eq!(hermes::psa::its::get(0x1000, 0, &mut out), Ok(8));
+        assert_eq!(out, bytes, "the Secure image wrote into ITS for the caller");
+        hermes::psa::its::remove(0x1000).unwrap();
+    }
+
     fn buffers_the_caller_could_not_use_itself_are_refused() {
         // Written to: the ITS, Secure RAM and the Secure image's code, at either alias; the end of
         // the Non-secure RAM; and Protected Storage's medium, which only the services use.
