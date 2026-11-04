@@ -1,0 +1,69 @@
+"""C on Hermes: a C library, hermes.h's API over the kernel, and a POSIX subset. See docs/DESIGN.md §7.46.
+
+`hermes_c` is the Rust half, exported to C by name: memory, errno, threads, synchronization, time, files,
+sockets and devices, over the kernel. `libc` is the C half, in C as what it does is C's own business:
+strings, conversions, sorting, stdio's streams and formatting, the last by eyalroz/printf. An image gets
+both by having C in its `srcs`: see build/defs.bzl and build/c.bzl.
+"""
+
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("//build:c.bzl", "C_ONLY")
+load("//build:rust.bzl", "hermes_rust_library")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["Kconfig"])
+
+hermes_rust_library(
+    name = "hermes_c",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/lib.rs",
+    # One object, so that whichever of its functions C calls brings in all of them, as with the kernel.
+    rustc_flags = ["-Ccodegen-units=1"],
+    deps = [
+        "//arch",
+        "//arch/api",
+        "//drivers",
+        "//kernel",
+        "//kernel/kcore",
+    ],
+)
+
+# Kconfig's choices as C sees them: `CONFIG_POSIX_THREADS` and the rest, defined as in Zephyr's autoconf.h.
+genrule(
+    name = "autoconf",
+    srcs = ["//build:dotconfig"],
+    outs = ["include/hermes/autoconf.h"],
+    cmd = """(
+        echo '/* Generated from the image'"'"'s Kconfig by //lib/c:autoconf. */'
+        echo '#ifndef HERMES_AUTOCONF_H'
+        echo '#define HERMES_AUTOCONF_H'
+        sed -n -e 's/^CONFIG_\\([A-Za-z0-9_]*\\)=y$$/#define CONFIG_\\1 1/p' \\
+            -e 's/^CONFIG_\\([A-Za-z0-9_]*\\)=\\(.*\\)$$/#define CONFIG_\\1 \\2/p' $<
+        echo '#endif'
+    ) > $@""",
+    target_compatible_with = C_ONLY,
+)
+
+cc_library(
+    name = "headers",
+    hdrs = glob(["include/**/*.h"]) + [":autoconf"],
+    includes = ["include"],
+    target_compatible_with = C_ONLY,
+)
+
+cc_library(
+    name = "libc",
+    srcs = glob(["libc/*.c", "libc/*.h"]),
+    # The library's own code mustn't have a loop in strlen turned into a call of strlen.
+    copts = [
+        "-ffreestanding",
+        "-Wextra",
+        "-Werror",
+    ],
+    target_compatible_with = C_ONLY,
+    deps = [
+        ":headers",
+        "@eyalroz_printf//:printf",
+    ],
+)

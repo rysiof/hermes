@@ -1,0 +1,154 @@
+"""C toolchains, one per CPU a board here has, each the host's clang told the Rust target's ABI: §7.46."""
+
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load(":cc_config.bzl", "hermes_cc_toolchain")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["host_clang.bzl"])
+
+filegroup(name = "empty")
+
+# Set by build/c.bzl's transition for what it compiles, and nowhere else, so that rules_rust, which takes a
+# C toolchain to link with when one resolves, never finds one of these for an image.
+bool_flag(
+    name = "enabled",
+    build_setting_default = False,
+)
+
+config_setting(
+    name = "is_enabled",
+    flag_values = {":enabled": "True"},
+)
+
+# No small data: LLVM's riscv default puts objects of 8 bytes or less in .sdata and .srodata, and the
+# linker script has no .srodata. Rust's riscv64 target has the medium code model, which is medany.
+_RISCV = ["-msmall-data-limit=0"]
+
+hermes_cc_toolchain(
+    name = "riscv64",
+    constraints = ["@platforms//cpu:riscv64"],
+    flags = ["--target=riscv64-unknown-elf", "-march=rv64imac", "-mabi=lp64", "-mcmodel=medany"] + _RISCV,
+)
+
+hermes_cc_toolchain(
+    name = "riscv32",
+    constraints = ["@platforms//cpu:riscv32"],
+    flags = ["--target=riscv32-unknown-elf", "-march=rv32imac", "-mabi=ilp32"] + _RISCV,
+)
+
+# No M, A or C: what Rust's riscv32e target has, with no atomics but plain loads and stores.
+hermes_cc_toolchain(
+    name = "riscv32e",
+    constraints = ["//build/platforms:cpu_riscv32e"],
+    flags = ["--target=riscv32-unknown-elf", "-march=rv32e", "-mabi=ilp32e"] + _RISCV,
+)
+
+# aarch64-unknown-none-softfloat: no FP or SIMD registers, and floats passed in general ones, as clang has
+# it since LLVM 19 as aapcs-soft. Strict alignment, as the MMU may be off.
+hermes_cc_toolchain(
+    name = "aarch64_soft",
+    constraints = [
+        "@platforms//cpu:aarch64",
+        "//build/platforms:aarch64_soft_float",
+    ],
+    flags = ["--target=aarch64-unknown-none-elf", "-march=armv8-a+nofp+nosimd", "-mabi=aapcs-soft", "-mstrict-align"],
+)
+
+hermes_cc_toolchain(
+    name = "aarch64_hard",
+    constraints = [
+        "@platforms//cpu:aarch64",
+        "//build/platforms:aarch64_hard_float",
+    ],
+    flags = ["--target=aarch64-unknown-none-elf", "-march=armv8-a", "-mstrict-align"],
+)
+
+hermes_cc_toolchain(
+    name = "armv6_m",
+    constraints = ["@platforms//cpu:armv6-m"],
+    flags = ["--target=thumbv6m-none-eabi", "-mfloat-abi=soft"],
+)
+
+hermes_cc_toolchain(
+    name = "armv7_m",
+    constraints = ["@platforms//cpu:armv7-m"],
+    flags = ["--target=thumbv7m-none-eabi", "-mfloat-abi=soft"],
+)
+
+hermes_cc_toolchain(
+    name = "armv7e_m",
+    constraints = ["@platforms//cpu:armv7e-m"],
+    flags = ["--target=thumbv7em-none-eabi", "-mfloat-abi=soft"],
+)
+
+hermes_cc_toolchain(
+    name = "armv7e_mf",
+    constraints = ["@platforms//cpu:armv7e-mf"],
+    flags = ["--target=thumbv7em-none-eabihf", "-mfloat-abi=hard", "-mfpu=fpv4-sp-d16"],
+)
+
+hermes_cc_toolchain(
+    name = "armv8_m",
+    constraints = ["@platforms//cpu:armv8-m"],
+    flags = ["--target=thumbv8m.main-none-eabi", "-mfloat-abi=soft"],
+)
+
+hermes_cc_toolchain(
+    name = "armv7_soft",
+    constraints = [
+        "@platforms//cpu:armv7",
+        "//build/platforms:arm_soft_float",
+    ],
+    flags = ["--target=armv7a-none-eabi", "-mfloat-abi=soft", "-mno-unaligned-access"],
+)
+
+hermes_cc_toolchain(
+    name = "armv7_hard",
+    constraints = [
+        "@platforms//cpu:armv7",
+        "//build/platforms:arm_hard_float",
+    ],
+    flags = ["--target=armv7a-none-eabihf", "-mfloat-abi=hard", "-mfpu=vfpv3-d16", "-mno-unaligned-access"],
+)
+
+# Armv8-R, which Rust builds for as Armv7-R.
+hermes_cc_toolchain(
+    name = "cortex_r52",
+    constraints = ["@platforms//cpu:cortex-r52"],
+    flags = ["--target=armv7r-none-eabi", "-mfloat-abi=soft"],
+)
+
+# x86_64-unknown-none: the kernel code model, no red zone, and no SSE, with floats in general registers,
+# which LLVM's soft-float feature does and clang's driver has no flag for. Long double is a double, as the
+# x87's would need __truncxfdf2 and its kind, which compiler_builtins hasn't got; nothing in Rust takes one.
+hermes_cc_toolchain(
+    name = "x86_64",
+    constraints = ["@platforms//cpu:x86_64"],
+    flags = [
+        "--target=x86_64-unknown-none-elf",
+        "-mcmodel=kernel",
+        "-mlong-double-64",
+        "-mno-red-zone",
+        "-mno-mmx",
+        "-mno-sse",
+        "-mno-sse2",
+        "-Xclang",
+        "-target-feature",
+        "-Xclang",
+        "+soft-float",
+    ],
+)
+
+# i586-unknown-linux-gnu's ABI, which is the i386 System V one, with the x87 for floating point.
+hermes_cc_toolchain(
+    name = "i386",
+    constraints = ["@platforms//cpu:i386"],
+    flags = ["--target=i586-unknown-none-elf", "-march=pentium"],
+)
+
+hermes_cc_toolchain(
+    name = "mips32",
+    constraints = ["@platforms//cpu:mips32"],
+    flags = ["--target=mipsel-unknown-none-elf", "-march=mips32r2", "-msoft-float", "-mno-abicalls", "-G0"],
+)

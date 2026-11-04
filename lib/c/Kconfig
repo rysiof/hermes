@@ -1,0 +1,92 @@
+# C on Hermes, and its POSIX subset, by Zephyr's names: docs/DESIGN.md §7.46. What's here is built into an
+# image that has C in its srcs, by //lib/c, and changes what that has: each of POSIX's parts is compiled
+# only with its symbol, and each number is the size of one of the C library's tables.
+
+menu "C library and POSIX"
+
+config DYNAMIC_THREAD_STACK_SIZE
+	int "Stack for a C thread made without a size, in bytes"
+	default 4096
+	range 512 1048576
+	help
+	  What pthread_create gives a thread whose attributes say no other size, and what the C library's
+	  timer thread has.
+
+config POSIX_TIMER_MAX
+	int "Timers C may have at once, by timer_create or hermes_timer_create"
+	default 8
+	range 1 256
+
+config POSIX_OPEN_MAX
+	int "File descriptors, counting the console's three"
+	default 16
+	range 4 256
+
+config POSIX_API
+	bool "POSIX: the parts below, and sysconf, getpid and the rest of <unistd.h>"
+	select POSIX_THREADS
+	select POSIX_SEMAPHORES
+	select POSIX_CLOCK
+	select POSIX_TIMERS
+	select POSIX_MESSAGE_PASSING
+	imply POSIX_FILE_SYSTEM
+	help
+	  As Zephyr's POSIX_API: the base definitions and every option below, for code written for a POSIX
+	  system. The file system's only with FILE_SYSTEM, and sockets are NET_SOCKETS_POSIX_NAMES's.
+
+config POSIX_THREADS
+	bool "pthreads: threads, mutexes, condition variables, keys, barriers, read-write locks"
+	depends on MULTITHREADING
+	select DYNAMIC_THREAD
+	select HEAP
+
+config POSIX_THREAD_KEYS_MAX
+	int "Keys for pthread_key_create"
+	default 8
+	range 1 128
+	depends on POSIX_THREADS
+
+config POSIX_SEMAPHORES
+	bool "Semaphores, unnamed and named"
+	depends on MULTITHREADING
+
+config POSIX_SEM_NAMED_MAX
+	int "Named semaphores at once"
+	default 4
+	range 1 64
+	depends on POSIX_SEMAPHORES
+
+config POSIX_CLOCK
+	bool "clock_gettime, clock_settime, nanosleep, clock_nanosleep, gettimeofday"
+	help
+	  CLOCK_MONOTONIC and CLOCK_REALTIME, both on the system timer's counter.
+
+config POSIX_TIMERS
+	bool "timer_create and the rest, notifying by SIGEV_THREAD or not at all"
+	depends on MULTITHREADING
+	select DYNAMIC_THREAD
+	select HEAP
+
+config POSIX_MESSAGE_PASSING
+	bool "Message queues: mq_open and the rest"
+	depends on MULTITHREADING
+	select HEAP
+
+config POSIX_MQ_OPEN_MAX
+	int "Message queues and their descriptors at once"
+	default 8
+	range 1 64
+	depends on POSIX_MESSAGE_PASSING
+
+config POSIX_FILE_SYSTEM
+	bool "open, read, write, stat, opendir and the rest, on the FAT volumes of FILE_SYSTEM"
+	depends on FILE_SYSTEM
+
+config NET_SOCKETS_POSIX_NAMES
+	bool "BSD sockets: socket, bind, connect, send, recv and the rest, on file descriptors"
+	depends on NET_SOCKETS
+	help
+	  TCP and UDP, over IPv4 and IPv6, on the kernel's sockets, sharing descriptors with files. Zephyr
+	  has since moved these under POSIX_NETWORKING, and this keeps the older name.
+
+endmenu

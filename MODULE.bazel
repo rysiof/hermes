@@ -181,3 +181,20 @@ http_archive(
     strip_prefix = "linuxptp-4.2",
     urls = ["https://downloads.sourceforge.net/project/linuxptp/v4.2/linuxptp-4.2.tgz"],
 )
+
+# C on Hermes, §7.46 of the design: the host's clang, for a C toolchain per CPU in build/toolchains/c, and the
+# third-party C that runs on it.
+hermes_host_clang = use_repo_rule("//build/toolchains/c:host_clang.bzl", "hermes_host_clang")
+
+hermes_host_clang(name = "hermes_host_clang")
+
+register_toolchains("//build/toolchains/c:all")
+
+# Marco Paland's and Eyal Rozenberg's printf, as the C library's printf family: see lib/c.
+http_archive(
+    name = "eyalroz_printf",
+    build_file = "//third_party/c:printf.BUILD",
+    sha256 = "ea55495de1985ef53dbf5c055b032836c25c008df31a36180d25b4a234faa755",
+    strip_prefix = "printf-6.2.0",
+    urls = ["https://github.com/eyalroz/printf/archive/refs/tags/v6.2.0.tar.gz"],
+)
