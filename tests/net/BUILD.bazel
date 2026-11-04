@@ -262,6 +262,8 @@ hermes_test(
     ],
     timeout_secs = 60,
     deps = ["//drivers"],
+)
+
 # TLS 1.3 against OpenSSL, by Python's ssl module in net_peer: the image as a client of servers it should
 # and shouldn't trust, HTTPS and MQTT on that, and as a server for OpenSSL. virtio-rng seeds the CSPRNG.
 hermes_test(
