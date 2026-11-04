@@ -128,13 +128,17 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" {secure}--consol
                     ("expect-cpu-resets", str(board.get("cpus", 1) * (CPU_RESETS_AT_START + ctx.attr.expect_resets * board.get("cpu_resets_per_reset", CPU_RESETS_PER_RESET)) + (ctx.attr.expect_resets + 1) * board.get("cpu_resets_per_boot", 0)) if ctx.attr.expect_resets else ""),
                 )
                 if value
-            ] + ['--feed="{}"'.format(f.short_path) for f in ctx.files.feed] + (["--power-cuts={}".format(ctx.attr.power_cuts)] if ctx.attr.power_cuts else []) + (["--coredump"] if ctx.attr.coredump else []) + (["--bench"] if ctx.attr.bench else []) + (["--net-peer"] if ctx.attr.net_peer else []) + (["--net-raw-peer"] if ctx.attr.net_raw_peer else [])),
+            ] + ['--feed="{}"'.format(f.short_path) for f in ctx.files.feed] + (
+                ['--tap-peer="{}"'.format(ctx.executable.tap_peer.short_path)] if ctx.attr.tap_peer else []
+            ) + ['--tap-peer-arg="{}"'.format(ctx.expand_location(a, ctx.attr.tap_peer_data)) for a in ctx.attr.tap_peer_args] + (["--power-cuts={}".format(ctx.attr.power_cuts)] if ctx.attr.power_cuts else []) + (["--coredump"] if ctx.attr.coredump else []) + (["--bench"] if ctx.attr.bench else []) + (["--net-peer"] if ctx.attr.net_peer else []) + (["--net-raw-peer"] if ctx.attr.net_raw_peer else [])),
         ),
     )
     expected = [f for f in (ctx.file.log_expect, ctx.file.telemetry_expect, ctx.file.session, ctx.file.transcript, ctx.file.audio_expect, ctx.file.can_peer, ctx.file.disk_peer, ctx.file.frame_peer) if f] + ctx.files.peer_data
     disk_files = [_image_of(target) for target in ctx.attr.disk_put_files]
     secure = [ctx.file.secure_image] if ctx.file.secure_image else []
-    runfiles = ctx.runfiles(files = [image] + expected + disk_files + ctx.files.feed + secure).merge(runner.default_runfiles)
+    runfiles = ctx.runfiles(files = [image] + expected + disk_files + ctx.files.feed + secure + ctx.files.tap_peer_data).merge(runner.default_runfiles)
+    if ctx.attr.tap_peer:
+        runfiles = runfiles.merge(ctx.attr.tap_peer[DefaultInfo].default_runfiles)
     return [DefaultInfo(executable = script, runfiles = runfiles)]
 
 _hermes_qemu_test = rule(
@@ -175,6 +179,9 @@ _hermes_qemu_test = rule(
         "can_peer": attr.label(allow_single_file = True),
         "frame_peer": attr.label(allow_single_file = True),
         "peer_data": attr.label_list(allow_files = True),
+        "tap_peer": attr.label(executable = True, cfg = "target"),
+        "tap_peer_args": attr.string_list(),
+        "tap_peer_data": attr.label_list(allow_files = True),
         "feed": attr.label_list(allow_files = True),
         "secure_image": attr.label(allow_single_file = True),
         "_runner": attr.label(
@@ -316,7 +323,7 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = [], disk_peer = None, disk_peer_args = [], power_cuts = 0, coredump = False, frame_peer = None, peer_data = []):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = [], disk_peer = None, disk_peer_args = [], power_cuts = 0, coredump = False, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = []):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
@@ -358,6 +365,11 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
     `frame_peer` is a Python script on the far end of QEMU's `-netdev socket,connect=127.0.0.1:{frame_port}`,
     given Ethernet frames: see `tools/qemu_runner/frame_peer.py`. Both have the runner's imports, python-canopen
     among them, and `peer_data` is files either reads, by their paths from the workspace's root.
+
+    `tap_peer` is a program run on Linux's own network stack, at the far end of a tap device in a namespace of
+    the run's own, which `qemu_args` take with `-netdev tap,id=n0,ifname=tap0,script=no,downscript=no`. It's
+    given `tap_peer_args`, in which `$(rootpath ...)` of `tap_peer_data` is where those are: see
+    `tools/qemu_runner/tap_peer.py`.
 
     `session` is a file of lines to feed the image's input, by its real serial port, and the replies
     to check as they'd appear on a terminal: see `parse_session` in `tools/qemu_runner`. Without
@@ -413,6 +425,9 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             can_peer = can_peer if "qemu" in BOARDS[board] else None,
             frame_peer = frame_peer if "qemu" in BOARDS[board] else None,
             peer_data = peer_data if "qemu" in BOARDS[board] else [],
+            tap_peer = tap_peer if "qemu" in BOARDS[board] else None,
+            tap_peer_args = tap_peer_args if "qemu" in BOARDS[board] else [],
+            tap_peer_data = tap_peer_data if "qemu" in BOARDS[board] else [],
             feed = feed,
             disk_peer = disk_peer,
             disk_peer_args = disk_peer_args,
@@ -425,7 +440,7 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
         tests.append(":" + test_name)
     native.test_suite(name = name, tests = tests)
 
-def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf = None, overlay = None, modules = [], compile_data = [], timeout_secs = 60, size = "small", disk = "", disk_size = "", disk_mkfs = "", disk_put_files = {}, qemu_args = [], session = None, net_peer = False, audio_expect = None, feed = [], boot = None, expect_resets = 0, can_peer = None, frame_peer = None, peer_data = []):
+def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf = None, overlay = None, modules = [], compile_data = [], timeout_secs = 60, size = "small", disk = "", disk_size = "", disk_mkfs = "", disk_put_files = {}, qemu_args = [], session = None, net_peer = False, audio_expect = None, feed = [], boot = None, expect_resets = 0, can_peer = None, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = []):
     """A sample: an image per board to run, as `<name>_<board>`, just as `hermes_image` makes, and a
     test per board, as `<name>_test_<board>`, that runs it and holds what it prints to `transcript`.
 
@@ -434,7 +449,7 @@ def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf 
     passes by ending as its board's tests do, having printed all of it, and without any test lines.
 
     `disk_put_files` puts what targets build, such as modules, on the disk before the run, as a
-    dictionary of the target to the name it has there. The rest, `feed` and `expect_resets` among them, are as
+    dictionary of the target to the name it has there. The rest, `feed`, `expect_resets` and `tap_peer` among them, are as
     for `hermes_test`.
 
     `boot` runs the sample under the bootloader instead, as `hermes_boot_test` does: a dictionary with the
@@ -484,6 +499,9 @@ def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf 
             can_peer = can_peer if on_qemu else None,
             frame_peer = frame_peer if on_qemu else None,
             peer_data = peer_data if on_qemu else [],
+            tap_peer = tap_peer if on_qemu else None,
+            tap_peer_args = tap_peer_args if on_qemu else [],
+            tap_peer_data = tap_peer_data if on_qemu else [],
             feed = feed,
             expect_resets = expect_resets if on_qemu else 0,
             secure_image = BOARDS[board].get("secure_image"),

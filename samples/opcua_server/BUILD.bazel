@@ -1,0 +1,35 @@
+load("//build:defs.bzl", "hermes_sample")
+
+# For tools/opcua_host, which runs the same plant on the host.
+exports_files(["plant.rs"])
+
+# The boards with virtio-net, as tests/net has them. QEMU's network is a tap device in a namespace of the
+# run's own, with asyncua's client on Linux's side of it: see tools/qemu_runner/tap_peer.py.
+hermes_sample(
+    name = "opcua_server",
+    srcs = [
+        "main.rs",
+        "plant.rs",
+    ],
+    boards = [
+        "qemu_arm64",
+        "qemu_riscv32",
+        "qemu_riscv64",
+        "qemu_x86_64",
+    ],
+    conf = "prj.conf",
+    overlay = "net.overlay",
+    # QEMU's default interface on arm64's virt would otherwise be found first.
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "tap,id=n0,ifname=tap0,script=no,downscript=no",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "medium",
+    tap_peer = "//tools/indnet_peer:opcua_peer",
+    timeout_secs = 180,
+    transcript = "transcript.txt",
+)

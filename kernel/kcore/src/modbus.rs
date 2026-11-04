@@ -224,6 +224,36 @@ pub fn write_registers_request(start: u16, values: &[u16], out: &mut [u8]) -> Re
     Ok(length)
 }
 
+/// Writes a request that carries one address and one value: writing a single coil, whose value is 0xff00 for on
+/// and 0 for off, or a single register.
+pub fn write_single_request(function: u8, address: u16, value: u16, out: &mut [u8]) -> Result<usize, ModbusError> {
+    write_read_request(function, address, value, out)
+}
+
+/// Checks that the answer to a single write is its echo, as the standard has a server answer.
+pub fn check_echo(request: &[u8], response: &[u8]) -> Result<(), ModbusError> {
+    check_response(request.first().copied().unwrap_or(0), response)?;
+    if response == request {
+        Ok(())
+    } else {
+        Err(ModbusError::Malformed)
+    }
+}
+
+/// Reads the bits out of a response to reading `out.len()` coils or discrete inputs, the first in the lowest
+/// bit of the first byte.
+pub fn parse_bits(function: u8, response: &[u8], out: &mut [bool]) -> Result<(), ModbusError> {
+    let rest = check_response(function, response)?;
+    let (&bytes, data) = rest.split_first().ok_or(ModbusError::Malformed)?;
+    if usize::from(bytes) != data.len() || data.len() != out.len().div_ceil(8) {
+        return Err(ModbusError::Malformed);
+    }
+    for (index, bit) in out.iter_mut().enumerate() {
+        *bit = data[index / 8] >> (index % 8) & 1 != 0;
+    }
+    Ok(())
+}
+
 /// Checks a response is to this function, and returns what's in it after the function code.
 pub fn check_response(function: u8, response: &[u8]) -> Result<&[u8], ModbusError> {
     let (&got, rest) = response.split_first().ok_or(ModbusError::Malformed)?;
@@ -536,6 +566,56 @@ mod tests {
             write_registers_request(0, &[0; 124], &mut [0; 300]),
             Err(ModbusError::Malformed)
         );
+    }
+
+    #[test]
+    fn a_client_s_requests_and_what_it_reads_are_the_standard_s_examples() {
+        let mut request = [0; 8];
+        // §6.1: coils 20 to 38, and the five bytes of them, the first in the lowest bit.
+        let length = write_read_request(READ_COILS, 19, 19, &mut request).unwrap();
+        assert_eq!(request[..length], [0x01, 0x00, 0x13, 0x00, 0x13]);
+        let mut coils = [false; 19];
+        parse_bits(READ_COILS, &[0x01, 0x03, 0xcd, 0x6b, 0x05], &mut coils).unwrap();
+        let expected = [
+            1, 0, 1, 1, 0, 0, 1, 1, /* 0xcd */ 1, 1, 0, 1, 0, 1, 1, 0, /* 0x6b */ 1, 0, 1, /* 0x05 */
+        ];
+        assert_eq!(coils.map(u8::from), expected);
+        // §6.2: discrete inputs 197 to 218.
+        let mut inputs = [false; 22];
+        parse_bits(READ_DISCRETE_INPUTS, &[0x02, 0x03, 0xac, 0xdb, 0x35], &mut inputs).unwrap();
+        assert!(!inputs[0] && !inputs[1] && inputs[2] && inputs[3] && inputs[20] && inputs[21]);
+        // A byte too few, or too many, for the count asked for.
+        assert_eq!(
+            parse_bits(READ_COILS, &[0x01, 0x02, 0xcd, 0x6b], &mut coils),
+            Err(ModbusError::Malformed)
+        );
+        assert_eq!(
+            parse_bits(READ_COILS, &[0x01, 0x04, 0xcd, 0x6b, 0x05, 0], &mut coils),
+            Err(ModbusError::Malformed)
+        );
+        // §6.4: input register 9 holds 10.
+        let length = write_read_request(READ_INPUT_REGISTERS, 8, 1, &mut request).unwrap();
+        assert_eq!(request[..length], [0x04, 0x00, 0x08, 0x00, 0x01]);
+        let mut registers = [0; 1];
+        assert_eq!(
+            parse_registers(READ_INPUT_REGISTERS, &[0x04, 0x02, 0x00, 0x0a], &mut registers),
+            Ok(1)
+        );
+        assert_eq!(registers, [10]);
+        // §6.5 and §6.6: single writes, answered by their echo.
+        let length = write_single_request(WRITE_SINGLE_COIL, 172, 0xff00, &mut request).unwrap();
+        assert_eq!(request[..length], [0x05, 0x00, 0xac, 0xff, 0x00]);
+        assert_eq!(check_echo(&request[..length], &[0x05, 0x00, 0xac, 0xff, 0x00]), Ok(()));
+        assert_eq!(
+            check_echo(&request[..length], &[0x05, 0x00, 0xac, 0x00, 0x00]),
+            Err(ModbusError::Malformed)
+        );
+        assert_eq!(
+            check_echo(&request[..length], &[0x85, 0x02]),
+            Err(ModbusError::Exception(2))
+        );
+        let length = write_single_request(WRITE_SINGLE_REGISTER, 1, 3, &mut request).unwrap();
+        assert_eq!(request[..length], [0x06, 0x00, 0x01, 0x00, 0x03]);
     }
 
     #[test]

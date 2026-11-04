@@ -1,0 +1,44 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+
+# Strangers for industrial networking's protocols, run on Linux's network stack at the far end of a tap
+# device by tools/qemu_runner/tap_peer.py.
+
+# linuxptp's ptp4l, built from its source, given as the first argument.
+py_binary(
+    name = "ptp_peer",
+    srcs = ["ptp_peer.py"],
+    data = ["@linuxptp//:ptp4l"],
+    visibility = ["//visibility:public"],
+)
+
+# asyncua's client, pinned in third_party/python.
+py_library(
+    name = "opcua_peer_lib",
+    srcs = ["opcua_peer.py"],
+    imports = ["."],
+    deps = ["@pypi//asyncua"],
+)
+
+py_binary(
+    name = "opcua_peer",
+    srcs = ["opcua_peer.py"],
+    visibility = ["//visibility:public"],
+    deps = [":opcua_peer_lib"],
+)
+
+# asyncua against kcore's server on the host, with no QEMU in the way.
+py_test(
+    name = "opcua_host_test",
+    size = "small",
+    srcs = ["opcua_host_test.py"],
+    data = ["//tools/opcua_host"],
+    deps = [":opcua_peer_lib"],
+)
+
+# pymodbus, pinned in third_party/python.
+py_binary(
+    name = "modbus_peer",
+    srcs = ["modbus_peer.py"],
+    visibility = ["//visibility:public"],
+    deps = ["@pypi//pymodbus"],
+)

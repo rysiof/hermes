@@ -1,0 +1,2 @@
+# linuxptp's ptp4l, built from its source by linuxptp.BUILD, for PTP and gPTP to be run against.
+exports_files(["linuxptp.BUILD"])

@@ -100,6 +100,8 @@ pub mod nvs;
 #[cfg(CONFIG_OBJ_CORE)]
 pub mod obj_core;
 pub mod onoff;
+#[cfg(CONFIG_OPCUA_SERVER)]
+pub mod opcua;
 #[cfg(CONFIG_OTP)]
 pub mod otp;
 #[cfg(CONFIG_MULTITHREADING)]
@@ -112,6 +114,10 @@ pub mod pm;
 pub mod poll;
 #[cfg(CONFIG_TRUSTED_EXECUTION_NONSECURE)]
 pub mod psa;
+#[cfg(CONFIG_PTP)]
+pub mod ptp;
+#[cfg(CONFIG_PTP_CLOCK)]
+pub mod ptp_clock;
 #[cfg(CONFIG_PWM)]
 pub mod pwm;
 #[cfg(CONFIG_QDEC)]

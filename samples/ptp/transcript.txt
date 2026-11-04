@@ -1,0 +1,10 @@
+Hermes PTP sample: an ordinary clock on eth0, UDP over IPv4 from 192\.0\.2\.2, end to end
+clock identity 525400\.fffe\.123456
+following [0-9a-f]{6}\.fffe\.[0-9a-f]{6}
+port: (LISTENING|MASTER) to UNCALIBRATED
+clock stepped by -?\d+ ns
+port: UNCALIBRATED to SLAVE
+locked to [0-9a-f]{6}\.fffe\.[0-9a-f]{6}: within 200 us for 5 s, the crystal's \+150 ppm found as \+\d+\.\d+ ppm
+port: SLAVE to MASTER
+grandmaster now, serving the time it kept for 30 s
+done

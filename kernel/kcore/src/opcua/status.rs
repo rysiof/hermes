@@ -1,0 +1,47 @@
+//! The status codes this server says, from Part 6's StatusCode.csv.
+
+pub type StatusCode = u32;
+
+pub const GOOD: StatusCode = 0;
+pub const BAD_UNEXPECTED_ERROR: StatusCode = 0x8001_0000;
+pub const BAD_INTERNAL_ERROR: StatusCode = 0x8002_0000;
+pub const BAD_ENCODING_LIMITS_EXCEEDED: StatusCode = 0x8008_0000;
+pub const BAD_DECODING_ERROR: StatusCode = 0x8007_0000;
+pub const BAD_TIMEOUT: StatusCode = 0x800a_0000;
+pub const BAD_SERVICE_UNSUPPORTED: StatusCode = 0x800b_0000;
+pub const BAD_NOTHING_TO_DO: StatusCode = 0x800f_0000;
+pub const BAD_TOO_MANY_OPERATIONS: StatusCode = 0x8010_0000;
+pub const BAD_USER_ACCESS_DENIED: StatusCode = 0x801f_0000;
+pub const BAD_IDENTITY_TOKEN_INVALID: StatusCode = 0x8020_0000;
+pub const BAD_IDENTITY_TOKEN_REJECTED: StatusCode = 0x8021_0000;
+pub const BAD_SECURE_CHANNEL_ID_INVALID: StatusCode = 0x8022_0000;
+pub const BAD_SESSION_ID_INVALID: StatusCode = 0x8025_0000;
+pub const BAD_SESSION_NOT_ACTIVATED: StatusCode = 0x8027_0000;
+pub const BAD_SUBSCRIPTION_ID_INVALID: StatusCode = 0x8028_0000;
+pub const BAD_TIMESTAMPS_TO_RETURN_INVALID: StatusCode = 0x802b_0000;
+pub const BAD_NODE_ID_UNKNOWN: StatusCode = 0x8034_0000;
+pub const BAD_ATTRIBUTE_ID_INVALID: StatusCode = 0x8035_0000;
+pub const BAD_INDEX_RANGE_INVALID: StatusCode = 0x8036_0000;
+pub const BAD_NOT_WRITABLE: StatusCode = 0x803b_0000;
+pub const BAD_OUT_OF_RANGE: StatusCode = 0x803c_0000;
+pub const BAD_MONITORING_MODE_INVALID: StatusCode = 0x8041_0000;
+pub const BAD_MONITORED_ITEM_ID_INVALID: StatusCode = 0x8042_0000;
+pub const BAD_CONTINUATION_POINT_INVALID: StatusCode = 0x804a_0000;
+pub const BAD_NO_CONTINUATION_POINTS: StatusCode = 0x804b_0000;
+pub const BAD_REFERENCE_TYPE_ID_INVALID: StatusCode = 0x804c_0000;
+pub const BAD_BROWSE_DIRECTION_INVALID: StatusCode = 0x804d_0000;
+pub const BAD_SECURITY_MODE_REJECTED: StatusCode = 0x8054_0000;
+pub const BAD_SECURITY_POLICY_REJECTED: StatusCode = 0x8055_0000;
+pub const BAD_TOO_MANY_SESSIONS: StatusCode = 0x8056_0000;
+pub const BAD_NO_MATCH: StatusCode = 0x806f_0000;
+pub const BAD_TYPE_MISMATCH: StatusCode = 0x8074_0000;
+pub const BAD_TOO_MANY_SUBSCRIPTIONS: StatusCode = 0x8077_0000;
+pub const BAD_TOO_MANY_PUBLISH_REQUESTS: StatusCode = 0x8078_0000;
+pub const BAD_NO_SUBSCRIPTION: StatusCode = 0x8079_0000;
+pub const BAD_SEQUENCE_NUMBER_UNKNOWN: StatusCode = 0x807a_0000;
+pub const BAD_MESSAGE_NOT_AVAILABLE: StatusCode = 0x807b_0000;
+pub const BAD_TCP_MESSAGE_TYPE_INVALID: StatusCode = 0x807e_0000;
+pub const BAD_TCP_MESSAGE_TOO_LARGE: StatusCode = 0x8080_0000;
+pub const BAD_TOO_MANY_MONITORED_ITEMS: StatusCode = 0x80db_0000;
+pub const BAD_RESPONSE_TOO_LARGE: StatusCode = 0x80b9_0000;
+pub const BAD_PROTOCOL_VERSION_UNSUPPORTED: StatusCode = 0x80be_0000;

@@ -19,6 +19,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py trustzone: # the Secure image's partitioning, calls into it, and PSA's services
     ci/mutation_test.py psa:       # PSA's services alone: keys, buffers, both stores and attestation
     ci/mutation_test.py canopen: ethercat:  # industrial fieldbuses
+    ci/mutation_test.py ptp: gptp: opcua: modbus:  # industrial networking
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1631,6 +1632,55 @@ MUTATIONS = [
  ("ethercat: a clock's offset without its delay, as the simulator judges", 'kernel/kcore/src/ethercat/mod.rs', 'let offset = latches[0].ecat.wrapping_sub(latch.ecat).wrapping_add(u64::from(delay));', 'let offset = latches[0].ecat.wrapping_sub(latch.ecat);', '//tests/ethercat:master_qemu_x86_64'),
  ("ethercat: the simulator counts an LRW's write as one", 'tools/ethercat_sim/ethercat_sim.py', 'return (1 if read else 0) + (2 if written else 0)', 'return (1 if read else 0) + (1 if written else 0)', '//tools/ethercat_sim:ethercat_sim_test'),
  ('ethercat: the simulator goes to SAFEOP with its outputs unmapped', 'tools/ethercat_sim/ethercat_sim.py', 'if not (self.sm_ok(self.out_sm) and self.fmmu_ok(self.out_sm, 2)):', 'if False:', '//tools/ethercat_sim:ethercat_sim_test'),
+ ('ptp: the worse grandmaster wins', 'kernel/kcore/src/ptp/bmca.rs', 'return if a_key < b_key {', 'return if a_key > b_key {', '//kernel/kcore:kcore_test'),
+ ('ptp: steps removed not compared', 'kernel/kcore/src/ptp/bmca.rs', '    if a_steps > b_steps + 1 {\n        return Comparison::BBetter;\n    }\n', '', '//kernel/kcore:kcore_test'),
+ ('ptp: topology by the wrong port', 'kernel/kcore/src/ptp/bmca.rs', 'Ordering::Greater => match a.receiver.cmp(&a.sender) {', 'Ordering::Greater => match a.sender.cmp(&a.receiver) {', '//kernel/kcore:kcore_test'),
+ ('ptp: a primary clock follows another', 'kernel/kcore/src/ptp/bmca.rs', '(true, false) => Recommended::Passive,', '(true, false) => Recommended::Slave,', '//kernel/kcore:kcore_test'),
+ ('ptp: one Announce qualifies a master', 'kernel/kcore/src/ptp/port.rs', 'self.count >= FOREIGN_MASTER_THRESHOLD && now', 'self.count >= 1 && now', '//kernel/kcore:kcore_test'),
+ ('ptp: listening ends at any Announce', 'kernel/kcore/src/ptp/port.rs', 'if best.is_none() && self.state == State::Listening && !timed_out {', 'if false {', '//kernel/kcore:kcore_test'),
+ ("ptp: the master's timescale forgotten", 'kernel/kcore/src/ptp/port.rs', '                self.time_flags = foreign.flags & TIME_PROPERTY_FLAGS;\n', '', '//kernel/kcore:kcore_test'),
+ ("ptp: the master's Announces never given up on", 'kernel/kcore/src/ptp/port.rs', 'if self.state != State::Master && now >= self.announce_deadline {', 'if false {', '//kernel/kcore:kcore_test'),
+ ('ptp: a two-step Sync taken for one step', 'kernel/kcore/src/ptp/port.rs', 'if header.flags & FLAG_TWO_STEP != 0 {', 'if false {', '//kernel/kcore:kcore_test'),
+ ('ptp: corrections ignored', 'kernel/kcore/src/ptp/port.rs', 'let t1 = precise_origin.to_nanos() + correction + header.correction_nanos();', 'let t1 = precise_origin.to_nanos();', '//kernel/kcore:kcore_test'),
+ ('ptp: offset without the delay', 'kernel/kcore/src/ptp/port.rs', 'let offset = t2 - t1 - delay;', 'let offset = t2 - t1;', '//kernel/kcore:kcore_test'),
+ ('ptp: a Delay_Resp for anyone', 'kernel/kcore/src/ptp/port.rs', 'if !self.is_from_parent(header) || requesting != self.identity {', 'if !self.is_from_parent(header) {', '//kernel/kcore:kcore_test'),
+ ("ptp: the Delay_Resp's correction ignored", 'kernel/kcore/src/ptp/port.rs', 'let t4 = receive.to_nanos() - header.correction_nanos();', 'let t4 = receive.to_nanos();', '//kernel/kcore:kcore_test'),
+ ('ptp: delay from the wrong pairs', 'kernel/kcore/src/ptp/port.rs', 'let delay = ((t2 - t1) + (t4 - t3)) / 2;', 'let delay = ((t2 - t1) - (t4 - t3)) / 2;', '//kernel/kcore:kcore_test'),
+ ('ptp: holdover at the last output', 'kernel/kcore/src/ptp/port.rs', 'clock.set_rate_ppb(now, -self.servo.drift());', 'let _ = clock;', '//kernel/kcore:kcore_test'),
+ ("gptp: the link without the neighbour's rate", 'kernel/kcore/src/ptp/port.rs', 'let turnaround = (t4 - t1) as f64 * self.neighbor_rate_ratio;', 'let turnaround = (t4 - t1) as f64;', '//kernel/kcore:kcore_test'),
+ ('gptp: asCapable however far', 'kernel/kcore/src/ptp/port.rs', 'let capable = (!self.config.gptp || delay <= self.config.neighbor_prop_delay_thresh) && self.rate_count > 1;', 'let capable = self.rate_count > 1;', '//kernel/kcore:kcore_test'),
+ ('gptp: a silent neighbour stays asCapable', 'kernel/kcore/src/ptp/port.rs', '                    self.set_as_capable(false);\n', '', '//kernel/kcore:kcore_test'),
+ ('ptp: the servo never steps', 'kernel/kcore/src/ptp/servo.rs', '                        {\n                            ServoState::Jump\n', '                        {\n                            ServoState::Locked\n', '//kernel/kcore:kcore_test'),
+ ("ptp: the servo's integral not kept", 'kernel/kcore/src/ptp/servo.rs', '                        self.drift += ki_term;\n', '', '//kernel/kcore:kcore_test'),
+ ('ptp: the clock jumps when its rate changes', 'kernel/kcore/src/ptp/clock.rs', '        let now = self.at(local);\n        self.set(local, now);\n', '', '//kernel/kcore:kcore_test'),
+ ('ptp: nanoseconds past a second taken', 'kernel/kcore/src/ptp/message.rs', '    if nanos >= NANOS as u32 {\n        return None;\n    }\n', '', '//kernel/kcore:kcore_test'),
+ ('ptp: its own frames heard', 'kernel/kcore/src/ptp/transport.rs', '    if ethernet.src == mac {\n        return None;\n    }\n', '', '//kernel/kcore:kcore_test'),
+ ('ptp: general messages to the event port', 'kernel/kcore/src/ptp/transport.rs', 'let port = if tx.event { EVENT_PORT } else { GENERAL_PORT };', 'let port = EVENT_PORT;', '//kernel/kcore:kcore_test'),
+ ('ptp: departures not told', 'kernel/src/ptp.rs', '        if sent.event {\n', '        if false {\n', '//samples/ptp:ptp_test_qemu_x86_64'),
+ ('gptp: departures not told', 'kernel/src/ptp.rs', '        if sent.event {\n', '        if false {\n', '//samples/ptp:gptp_test_qemu_riscv64'),
+ ('opcua: any authentication token', 'kernel/kcore/src/opcua/server.rs', '.filter(|s| matches!(auth.id, Identifier::Opaque(t) if t == s.token));', ';', '//kernel/kcore:kcore_test'),
+ ("opcua: a session used before it's activated", 'kernel/kcore/src/opcua/server.rs', 'Some(s) if !s.activated && kind != ACTIVATE_SESSION_REQUEST => {', 'Some(s) if s.activated && !s.activated => {', '//kernel/kcore:kcore_test'),
+ ('opcua: any identity taken for anonymous', 'kernel/kcore/src/opcua/server.rs', '                        _ => Err(status::BAD_IDENTITY_TOKEN_INVALID),\n', '                        _ => Ok(()),\n', '//kernel/kcore:kcore_test'),
+ ('opcua: any security policy', 'kernel/kcore/src/opcua/server.rs', 'if policy != Some(SECURITY_POLICY_NONE) {', 'if false {', '//kernel/kcore:kcore_test'),
+ ("opcua: another channel's messages", 'kernel/kcore/src/opcua/server.rs', '        if r.u32()? != id {\n            return Err(status::BAD_SECURE_CHANNEL_ID_INVALID);\n        }\n', '        r.u32()?;\n', '//kernel/kcore:kcore_test'),
+ ('opcua: any token on the channel', 'kernel/kcore/src/opcua/server.rs', 'if used != token && used != previous {', 'if false {', '//kernel/kcore:kcore_test'),
+ ('opcua: a second Hello', 'kernel/kcore/src/opcua/server.rs', '(b"HEL", Channel::New) =>', '(b"HEL", _) =>', '//kernel/kcore:kcore_test'),
+ ('opcua: continuation points used again', 'kernel/kcore/src/opcua/server.rs', '                                session.continuation = None;\n', '', '//kernel/kcore:kcore_test'),
+ ("opcua: browsing forward whatever's asked", 'kernel/kcore/src/opcua/server.rs', 'let forward = filter.direction != 1;', 'let forward = true;', '//kernel/kcore:kcore_test'),
+ ("opcua: subtypes whatever's asked", 'kernel/kcore/src/opcua/ids.rs', '    if !subtypes {\n        return false;\n    }\n', '', '//kernel/kcore:kcore_test'),
+ ('opcua: read-only variables written', 'kernel/kcore/src/opcua/space.rs', '        if !node.writable {\n            return status::BAD_NOT_WRITABLE;\n        }\n', '', '//kernel/kcore:kcore_test'),
+ ('opcua: a value of another type written', 'kernel/kcore/src/opcua/space.rs', '_ => return Err(status::BAD_TYPE_MISMATCH),', '_ => *self,', '//kernel/kcore:kcore_test'),
+ ('opcua: unchanged values notified', 'kernel/kcore/src/opcua/server.rs', 'if item.reporting && sample != item.last {', 'if item.reporting {', '//kernel/kcore:kcore_test'),
+ ('opcua: no keep-alives', 'kernel/kcore/src/opcua/server.rs', 'if subscription.since_publish >= subscription.keepalive', 'if subscription.since_publish >= u32::MAX', '//kernel/kcore:kcore_test'),
+ ('opcua: subscriptions outlive their lifetimes', 'kernel/kcore/src/opcua/server.rs', 'if subscription.since_request >= subscription.lifetime {', 'if false {', '//kernel/kcore:kcore_test'),
+ ('opcua: any acknowledgement taken', 'kernel/kcore/src/opcua/server.rs', 'None => status::BAD_SEQUENCE_NUMBER_UNKNOWN,', 'None => status::GOOD,', '//kernel/kcore:kcore_test'),
+ ('opcua: sessions never time out', 'kernel/kcore/src/opcua/server.rs', '&& now > session.last_used + (session.timeout_ms as i64) * TICKS_PER_MS', '&& now < 0', '//kernel/kcore:kcore_test'),
+ ('opcua: subscriptions never sampled on the image', 'kernel/src/opcua.rs', 'let Some(n) = server.poll(now(), tx) else { return Ok(()) };', 'let Some(n) = None::<usize> else { return Ok(()) };', '//samples/opcua_server:opcua_server_test_qemu_arm64'),
+ ('modbus: bits from the high end', 'kernel/kcore/src/modbus.rs', '*bit = data[index / 8] >> (index % 8) & 1 != 0;', '*bit = data[index / 8] << (index % 8) & 0x80 != 0;', '//kernel/kcore:kcore_test'),
+ ('modbus: a short read of bits taken', 'kernel/kcore/src/modbus.rs', 'data.len() != out.len().div_ceil(8)', 'data.len() > out.len().div_ceil(8)', '//kernel/kcore:kcore_test'),
+ ('modbus: any echo taken', 'kernel/kcore/src/modbus.rs', '    if response == request {\n', '    if true {\n', '//kernel/kcore:kcore_test'),
+ ("modbus: the client's coil on as 0x00ff", 'kernel/src/net/modbus.rs', 'if on { 0xff00 } else { 0 }', 'if on { 0x00ff } else { 0 }', '//samples/modbus:modbus_pymodbus_test_qemu_riscv32'),
+ ("runner: a tap peer's failure ignored", 'tools/qemu_runner/tap_peer.py', 'if self.process.returncode not in (0, None) and not self.problems:', 'if False:', '//tools/qemu_runner:qemu_runner_test'),
 ]
 
 def host_test_limit(target):

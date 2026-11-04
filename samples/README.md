@@ -67,6 +67,10 @@ several CPUs, and the host simulator, which runs each sample again under 10 seed
 | `crash_report` | A crash kept as a core dump in flash in retained RAM, a reboot from the fatal error handler, and the next boot reading the dump, counting crashes in a retention area, and printing it for Zephyr's tools and GDB | 25 whose port saves its registers and that can reset themselves |
 | `flight_controller` | A flight controller's loop: CRSF fed down the console by the host, a quad X mixer, DShot600 buffers, CRSF and MAVLink telemetry read back, a GNSS fix from NMEA, and failsafe holding, landing and stopping when the transmitter goes off | 37, not those whose console has no interrupt or with 16 KiB of RAM |
 | `dfu` | An update under the bootloader: a new version uploaded by MCUmgr on the console, tested, reset into and confirmed; another never confirmed, and reverted. Run as a scenario with the host's SMP client: see `tests/boot` | 3 whose flash QEMU keeps in a file |
+| `ptp` | An ordinary PTP clock in UDP over IPv4, end to end: it follows linuxptp's `ptp4l` as grandmaster, finds a crystal set 150 ppm fast, locks, and takes over when that `ptp4l` goes, for a second `ptp4l` to measure it | 4 with virtio-net, against `ptp4l` on a tap device |
+| `gptp` | The same with 802.1AS's profile, on Ethernet, peer to peer, with the neighbour's delay and rate | 4 with virtio-net, against `ptp4l` with `gPTP.cfg` |
+| `opcua_server` | A heated tank as an OPC UA server that asyncua's client browses, reads, writes and subscribes to, watching the tank warm and cool | 4 with virtio-net, against asyncua on a tap device |
+| `modbus_pymodbus` | The Modbus PLC with pymodbus's client on it by every function code it has and the exceptions it gives, then the image's client on pymodbus's server | 4 with virtio-net, against pymodbus on a tap device |
 
 ## The app store
 

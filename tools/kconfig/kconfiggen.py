@@ -88,7 +88,8 @@ def _rust_const(sym):
 
 
 def render_rust(kconf):
-    lines = ["//! Generated from Kconfig. Do not edit.", "#![no_std]", ""]
+    # Zephyr's names aren't all upper case: PTP_UDP_IPv4_PROTOCOL is one.
+    lines = ["//! Generated from Kconfig. Do not edit.", "#![no_std]", "#![allow(non_upper_case_globals)]", ""]
     lines += filter(None, map(_rust_const, symbols(kconf)))
     return "\n".join(lines) + "\n"
 
