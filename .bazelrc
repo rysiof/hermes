@@ -13,3 +13,7 @@ build:lint --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect
 build:lint --output_groups=+clippy_checks,+rustfmt_checks
 build:lint --@rules_rust//rust/settings:clippy_flags=-Dwarnings,-Dclippy::undocumented_unsafe_blocks,-Dunsafe_op_in_unsafe_fn
 build:lint --@rules_rust//rust/settings:rustfmt.toml=//:rustfmt.toml
+
+# Options for this checkout only, such as a smaller heap where several worktrees each run a server:
+# `startup --host_jvm_args=-Xmx4g` there comes after the line above, so it wins.
+try-import %workspace%/user.bazelrc
