@@ -1,0 +1,21 @@
+/* Zephyr's example P-states: fast at 80% load and over, medium at 30%, slow below. sifive_u's PLL
+ * reaches each from its 33.33 MHz, to within a step; elsewhere the stub takes them as they are. */
+/ {
+    performance-states {
+        pstate_fast: fast {
+            compatible = "hermes,pstate";
+            load-threshold = <80>;
+            frequency-hz = <1000000000>;
+        };
+        pstate_medium: medium {
+            compatible = "hermes,pstate";
+            load-threshold = <30>;
+            frequency-hz = <500000000>;
+        };
+        pstate_slow: slow {
+            compatible = "hermes,pstate";
+            load-threshold = <0>;
+            frequency-hz = <100000000>;
+        };
+    };
+};

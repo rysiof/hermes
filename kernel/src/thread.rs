@@ -1846,6 +1846,8 @@ fn main_thread() {
     crate::log::init();
     #[cfg(CONFIG_TELEMETRY)]
     crate::telemetry::init();
+    #[cfg(CONFIG_CPU_FREQ)]
+    crate::cpu_freq::init();
     crate::device::run_level(InitLevel::PostKernel);
     crate::device::run_level(InitLevel::Application);
     crate::device::boot_finished();

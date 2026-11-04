@@ -19,6 +19,8 @@ pub mod charger;
 #[cfg(CONFIG_CLOCK_CONTROL)]
 pub mod clock_control;
 pub mod counter;
+#[cfg(CONFIG_CPU_FREQ)]
+pub mod cpu_freq;
 #[cfg(CONFIG_CRYPTO)]
 pub mod crypto;
 #[cfg(CONFIG_DAC)]

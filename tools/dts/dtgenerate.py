@@ -138,6 +138,28 @@ def _power_module(nodes):
     ]
 
 
+PSTATE_COMPAT = "hermes,pstate"
+
+
+def _cpu_freq_module(nodes):
+    """The P-states, in the devicetree's order, which is the policies': each threshold below the last."""
+    states = [n for n in nodes if n["okay"] and n["matching_compat"] == PSTATE_COMPAT]
+    thresholds = [n["props"]["load-threshold"]["value"] for n in states]
+    for before, after in zip(thresholds, thresholds[1:]):
+        if after >= before:
+            raise ValueError(f"P-states must be in order of decreasing load-threshold: {thresholds}")
+    if any(t > 100 for t in thresholds):
+        raise ValueError(f"a P-state's load-threshold is a percentage: {thresholds}")
+    rows = [f'({n["props"]["load-threshold"]["value"]}, {n["props"]["frequency-hz"]["value"]})' for n in states]
+    return [
+        "/// CPU frequency scaling's P-states: each one's load threshold in percent, then its frequency.",
+        "pub mod cpu_freq {",
+        f"    pub const PSTATES: [(u8, u32); {len(rows)}] = [{', '.join(rows)}];",
+        "}",
+        "",
+    ]
+
+
 PARTITIONS_COMPAT = "fixed-partitions"
 
 
@@ -216,6 +238,7 @@ def generate_rust(edt):
         lines.append(f"    pub use super::nodes::{node_ident(path)} as {_chosen_ident(name)};")
     lines += ["}", ""]
     lines += _power_module(edt["nodes"])
+    lines += _cpu_freq_module(edt["nodes"])
     lines += _flash_map_module(edt["nodes"])
 
     for name, path in sorted(edt["chosen"].items()):

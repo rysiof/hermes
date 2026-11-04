@@ -213,6 +213,29 @@ class PowerTest(Base):
         self.assertIn("pub const STATES: [(&str, u32, u32); 0] = [];", rust)
         self.assertIn("pub const DOMAIN_EDGES: [(u32, u32); 0] = [];", rust)
 
+    PSTATES = BASE.replace(
+        "    off: dev@4000 {",
+        """\
+    performance-states {
+        fast { compatible = "hermes,pstate"; load-threshold = <80>; frequency-hz = <1000000000>; };
+        slow { compatible = "hermes,pstate"; load-threshold = <0>; frequency-hz = <100000000>; };
+    };
+    off: dev@4000 {""",
+    )
+
+    def test_pstates_are_a_table_in_the_devicetrees_order(self):
+        rust = generate.generate_rust(self.compile(self.PSTATES))
+        self.assertIn("pub const PSTATES: [(u8, u32); 2] = [(80, 1000000000), (0, 100000000)];", rust)
+        rust = generate.generate_rust(self.compile(BASE))
+        self.assertIn("pub const PSTATES: [(u8, u32); 0] = [];", rust)
+
+    def test_pstates_out_of_order_are_an_error(self):
+        text = self.PSTATES.replace("<80>", "<0>", 1).replace("load-threshold = <0>; frequency-hz = <100000000>", "load-threshold = <80>; frequency-hz = <100000000>")
+        with self.assertRaisesRegex(ValueError, "decreasing load-threshold"):
+            generate.generate_rust(self.compile(text))
+        with self.assertRaisesRegex(ValueError, "percentage"):
+            generate.generate_rust(self.compile(self.PSTATES.replace("<80>", "<180>")))
+
     def test_a_state_described_twice_is_an_error(self):
         text = POWER.replace('"suspend-to-ram"', '"runtime-idle"')
         with self.assertRaisesRegex(ValueError, "described twice"):

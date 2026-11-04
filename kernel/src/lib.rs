@@ -26,6 +26,8 @@ pub mod clocks;
 pub mod console;
 #[cfg(CONFIG_DEBUG_COREDUMP)]
 pub mod coredump;
+#[cfg(CONFIG_CPU_FREQ)]
+pub mod cpu_freq;
 #[cfg(CONFIG_CPU_LOAD)]
 pub mod cpu_load;
 pub mod crypto;
