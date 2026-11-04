@@ -787,6 +787,8 @@ code, treating what it reads as untrusted, with one lock over all volumes in the
 | `drivers/flash/flash_simulator.c` | `kcore::storage::sim::SimFlash`, enforcing flash's rules | Every board |
 | `drivers/disk/ramdisk.c`, `flashdisk.c` | `RamDisk`, and `FlashDisk` with an LRU of erase blocks | Every board, and QEMU's flash |
 | `subsys/fs/fat_fs.c` | `kcore::fs::fat`, 8.3 names only | A model, corruption, and the host's `mkfs.fat`, `fsck.fat` and `mtools` |
+| `subsys/fs/littlefs_fs.c`, littlefs | `kcore::fs::littlefs`, littlefs 2.1's own format, written here | littlefs 2.11's C, through `littlefs-python`, and power cut at every operation: §7.39 |
+| `subsys/kvss/zms` | `kcore::storage::zms`, ZMS's own layout | Itself, losing power at every operation: §7.39 |
 
 **Other systems judge the result.** Tests with a `disk` get a real image: `mkfs.fat` and `mcopy` can
 prepare it, and `fsck.fat` and `mtype` check it after the image has finished. An image Hermes
@@ -799,8 +801,8 @@ SoCs: STM32, nRF, ESP32, NXP, Microchip, Renesas, Infineon, Silicon Labs, TI and
 port to those SoCs, so such a driver could neither be linked into an image nor run, and writing one
 untested from a datasheet would be worse than not having it. Each becomes reasonable alongside a port
 to its SoC. The table above is everything that isn't tied to one. Not built, though not tied to a SoC:
-NAND and its FTL (`ftl_dhara`), SD over SPI (`sdhc_spi`), SDIO, NVMe, LittleFS, long file
-names, and DMA or interrupt-driven transfers.
+NAND and its FTL (`ftl_dhara`), SD over SPI (`sdhc_spi`), SDIO, NVMe, long file
+names, and DMA or interrupt-driven transfers. littlefs and ZMS are in §7.39.
 
 ### 7.11 Synchronization
 
@@ -3511,6 +3513,196 @@ faults injected into a signature check; the build machine, which holds the signi
 with TLS on a board that has them. `p256` and `ecdsa` are unaudited, and verification isn't constant time, as it needn't be. Nothing
 has run on hardware, and on QEMU, virtio-rng is the host's `/dev/urandom`, which says nothing of a real board's source.
 
+### 7.39 Field reliability: core dumps, retention, littlefs and ZMS
+
+A device in the field that crashes should say why, keep what it needs across the reset that follows, and not lose its files or
+its settings when the power goes in the middle of writing them. Hermes had a fatal error that printed a cause and a PC, a block of
+retained RAM with a boot count and reason (§7.15), FAT, which doesn't survive losing power, and NVS. Now it has these:
+
+| | Where | Kconfig | Against |
+|---|---|---|---|
+| Core dumps, in Zephyr's format, to the console or a flash partition | `hermes::coredump`, `hermes_kcore::coredump`, each port's fatal path | `DEBUG_COREDUMP`, `DEBUG_COREDUMP_BACKEND_LOGGING`, `DEBUG_COREDUMP_BACKEND_FLASH_PARTITION`, `DEBUG_COREDUMP_MEMORY_DUMP_MIN`, `DEBUG_COREDUMP_MEMORY_DUMP_LINKER_RAM`, `DEBUG_COREDUMP_THREAD_STACK_TOP_LIMIT_FOR_CURRENT` | Zephyr's own `coredump_serial_log_parser.py`, its parser and GDB stubs, and GDB through its `coredump_gdbserver.py` |
+| What to do after a fatal error | `hermes::on_fatal_error` | None | Rebooting from it, on 25 boards |
+| Retained memory, as a class | `hermes::boot::retained_mem` | `RETAINED_MEM`, on by default | As before, in `tests/pm:reboot` |
+| Retention areas, and the boot mode | `hermes::retention`, `hermes::retention::boot_mode`, `hermes_kcore::retention` | `RETENTION`, `RETENTION_BOOT_MODE`, and `zephyr,retention`, `zephyr,retained-ram` and `zephyr,boot-mode` in the devicetree | Real resets on QEMU, the image's own and QEMU's `system_reset` |
+| littlefs | see below | `FILE_SYSTEM_LITTLEFS`, `FILE_SYSTEM_LITTLEFS_BLOCK_CYCLES` | littlefs's C, 2.11, as `littlefs-python` 0.19 |
+| ZMS, and settings on it | see below | `ZMS`, `SETTINGS_ZMS` | Itself, losing power at every operation |
+| Losing power on QEMU | `power_cuts` in `hermes_test`, `tools/qemu_runner/power_cut.py` | None | QEMU killed while it writes to a flash image that outlives it |
+
+**Core dumps are Zephyr's, byte for byte**, so that Zephyr's tools are what they're held to, being by other hands than the code that
+makes them: a header of `"ZE"`, version 2, the target code and pointer size and the reason; an architecture block of the registers,
+laid out as Zephyr's `arch_coredump_info_dump` lays them out for the target; and memory blocks of a start, an end and the bytes. On
+the console it's `#CD:BEGIN#`, lines of `#CD:` and hex, and `#CD:END#`, which `coredump_serial_log_parser.py` reads, and
+`coredump_gdbserver.py` serves that to GDB with the image. Zephyr's `scripts/coredump` is in `third_party/zephyr_coredump`,
+unchanged, under its Apache-2.0 licence.
+
+The registers are the hard part, as a fatal error reached `hermes_fatal` with a cause and a PC, and nothing else. Each port that
+can now saves every register on its way there, before any Rust runs, into a static the kernel reads, in the order of Zephyr's
+block for it:
+
+| Port | Zephyr's target and block | Saved from |
+|---|---|---|
+| RISC-V, 32 and 64 bits, machine and supervisor mode | `RISC_V`, version 3 or 4: x0 to x31 and the PC | The trap frame for what the entry saved, and s1 to s11 as they still are |
+| AArch64 | `ARM64`, version 2: x0 to x18, LR, SPSR, ELR, FP and SP | All of them as they are on entry to `__fatal_entry`, with x0 kept in `TPIDRRO_EL0` meanwhile |
+| x86_64 | `X86_64`, version 1, with `CONFIG_EXCEPTION_DEBUG`'s callee-saved registers | The trap frame, and rbp and r12 to r15 as they are |
+| Armv7-M and later | `ARM_CORTEX_M`, version 2: the hardware's frame, SP, r4 to r11 | The frame on MSP or PSP; SP from where the frame ends, past the FPU's 18 words if it stacked them and the word it may have added to align |
+
+The others save nothing, and a dump from them would have no registers: Armv6-M, which has the same frame but no way to store
+r8 to r11 without more care than it's had; RV32E; 32-bit Arm's A and R profiles, for which Zephyr has no target code; MIPS, SPARC,
+Xtensa and 32-bit x86, which Zephyr has a target code for and Hermes no fatal frame to take it from. Kconfig says which with
+`ARCH_SUPPORTS_COREDUMP`, which `DEBUG_COREDUMP` needs. A fault that a page fault handler couldn't resolve, on AArch64 with
+paging, reaches `hermes_fatal` another way, without its registers. On a machine with several CPUs the static is shared, and a
+second CPU faulting at the same moment would overwrite the first.
+
+A panic has no registers, as Zephyr's `k_panic()` has no exception frame either, and its header gives `K_ERR_KERNEL_PANIC`. A CPU
+exception's gives `K_ERR_CPU_EXCEPTION`. Either way the memory is the top of the stack in use, from the stack pointer up, as far as
+`DEBUG_COREDUMP_THREAD_STACK_TOP_LIMIT_FOR_CURRENT` bytes (1 KiB) or the end of RAM, with `MEMORY_DUMP_MIN`; or all of `.data`,
+`.bss` and the boot and interrupt stacks, where every static thread's stack is, with `MEMORY_DUMP_LINKER_RAM`, Zephyr's default and
+this one's; and in both, what `coredump::add_region` was given. The stack pointer's from the dumped registers, or for a panic, where
+the panic handler is. A dump is taken once a boot, from the panic handler that every fatal error ends in, with interrupts masked.
+
+**The flash backend** writes to the partition with the node label `coredump_partition`, as Zephyr's does. It erases the partition, streams
+the dump into it a write unit at a time, and only then writes a header of its own at the partition's end: `"CD"`, a version, the
+length, a CRC-32 of the dump, and a CRC-32 of the header. Zephyr's header is at the start, with a 16-bit sum of the bytes; this keeps
+the idea and is stricter about it, as losing power in the middle of a dump is just when one is wanted. So a dump that was cut short,
+didn't fit, or met a flash error is never found, and `kcore`'s tests cut the power at every write and erase of one to see that it
+isn't. `coredump::stored` has Zephyr's queries and commands as functions: `find`, `verify`, `copy`, `print`, which prints it as the
+console would have had it, `invalidate`, which programs the header to zeroes, and `erase`. The flash is used without its lock once a
+fatal error has begun, as whoever held the lock then won't let go. On QEMU's CFI flash that's its real commands, with interrupts
+masked as the fault left them; on every other board it's flash simulated in retained RAM (§7.17), which a warm reset leaves alone.
+
+**`on_fatal_error`** is Zephyr's `k_sys_fatal_error_handler`: what to do once the error's been reported and the dump taken, instead of
+ending the image. An application reboots from it, as `samples/crash_report` does.
+
+**What it's held to.** `tests/coredump:fault` faults on purpose, in a thread, with registers it set by hand at an instruction that isn't
+one, at a symbol of its own, `hermes_coredump_fault_here`. Before faulting it prints what the dump has to show: those registers, the
+stack pointer, that the PC is that symbol, the bytes of a marker on its stack at an address one register holds, and the bytes of a
+region it added. The runner's `coredump_check.py` then has three readers agree with all of it: `tools/coredump`'s decoder, written from
+the format's description; Zephyr's serial log parser, which has to make the same bytes of the console, and Zephyr's parser and GDB stub,
+whose registers are Zephyr's reading of the block; and GDB itself, through `coredump_gdbserver.py --pipe`, whose `info registers` and
+`x` have to say the same. GDB also unwinds the stack, through `fault` and `faults` to `hermes_thread_main`, from what's in the dump and
+the image. That's 8 boards for the console: `qemu_riscv32`, `qemu_riscv64`, `qemu_riscv64_sv39`, `qemu_arm64`, `qemu_x86_64`,
+`qemu_cortex_m3`, `qemu_cortex_m33` and `qemu_cortex_m4f`; `fault_single` on three with no threads, so the boot stack; and
+`fault_linker_ram` on two, with all of RAM. `stored_retained` keeps the dump in flash in retained RAM on the same 8 boards, reboots
+from the fatal error handler, and prints it from the next boot, which is held to the same expectations; `stored_pflash` does the same
+on the CFI flash of `qemu_arm64`, `qemu_riscv32` and `qemu_riscv64`. GDB is the host's, Fedora's 17.2, which has all of these targets.
+
+**Retention, as Zephyr has it.** `hermes::boot`'s retained block has the boot count and reason, and the application's share of the rest,
+which is Zephyr's `retained_mem` class under another name: `RETAINED_MEM` is a symbol for it now, on by default, which flash in retained
+RAM and retention need. A `zephyr,retention` node is an area in that share, laid out as Zephyr's `subsys/retention` lays it out: a
+prefix, the data, and a checksum of the data, CRC-8 with polynomial 0x12, CRC-16/ITU-T or CRC-32 as its size of 1, 2 or 4 says, each
+from zero. It's valid when the prefix is there and the checksum matches, and one with neither can't say, which `is_valid` returns as
+`NotSupported`, Zephyr's `-ENOTSUP`. Writing puts the data down, then the prefix, then the checksum, so a reset in between leaves
+one that isn't valid. The boot mode is the first byte of the area that `zephyr,boot-mode` chooses, as in Zephyr's `bootmode.c`, with
+`check`, `set` and `clear`; a bootloader would read it, and there's no bootloader here, so it's for an application's own boots. Areas
+are in the devicetree under a `zephyr,retained-ram` node, whose own `reg` means nothing, as the memory is always the retained block.
+Offsets are in the application's share, which flash in retained RAM also starts at, so an overlay puts areas after it.
+
+`tests/retention:retention` writes an area and sets the boot mode, reboots, finds both, damages the area behind its back and sees it
+noticed, then has QEMU's monitor `system_reset` the machine, as a reset button would, which the image doesn't see coming, and finds
+both again, with the reason `Unexplained` and `hwinfo::reset_cause()` `Unknown`. QEMU's log of CPU resets is the witness that both
+resets happened. That's 32 boards: every QEMU board that can reset itself. `external` does only the second on Cortex-R52, RV32 in
+place, Xtensa, ZynqMP and Versal, which can't reset themselves, and shows that their RAM survives one from outside. On LEON3, QEMU
+crashes when asked for qtest, which the bench needs, so that's untested there.
+
+**`hwinfo`'s reset cause** is still what retained RAM and a watchdog's own flag say (§7.15): no machine Hermes runs on has a reset
+cause register that QEMU models, so `PowerOn`, `Software`, `Watchdog` and `Unknown` are all it can tell, and a reset button or
+`system_reset` is `Unknown`. A cold boot is told from a warm one by whether the block's checksum holds, which is a model of power
+failing that QEMU never gives: its resets never lose RAM, so `SoftwareCold` and `Damaged` are only ever seen because the image wiped
+or damaged the block itself, as `tests/pm:reboot` does.
+
+**littlefs** is littlefs's own on-disk format, version 2.1, as littlefs 2.11 writes it, in `kcore::fs::littlefs`, written from littlefs's
+`SPEC.md`, `DESIGN.md` and `lfs.c`. Everything about files and directories is in metadata pairs, two erase blocks each logging commits,
+the one with the newer revision count current; a commit is XOR-chained tags and their data, ended by a CRC, and littlefs 2.1's forward
+CRC of what follows says whether a block may be appended to. A full block is compacted into its pair's other block, and a pair too full
+for that is split, onto the list of tails every pair is on. Files of up to `inline_max` bytes are in their directory's pair; bigger ones
+are CTZ skip lists, written copy-on-write, so new contents become a file's only in the commit that points at them. A rename between
+directories notes the entry to delete in the global state in the same commit that adds it to the new directory, and anything that
+changes the list of pairs notes it may leave an orphan; mounting, or the first write after, finishes either. A pair whose revision count
+reaches a multiple of `FILE_SYSTEM_LITTLEFS_BLOCK_CYCLES` moves to fresh blocks, and data blocks are allocated in a sweep across the
+device from a random start, so wear spreads over all of it. There's no allocation in kcore: open files have slots, each with a cache.
+
+`hermes::littlefs` mounts a flash partition at `/name`, formatting it if asked, with one lock over its volumes, as `hermes::fs` has over
+FAT's, beside which they sit with a table of their own rather than in it. A file's changes are kept by syncing or closing it, as one
+commit; until then, losing power leaves it as it was.
+
+What it's held to is the C library, littlefs 2.11, through `littlefs-python` 0.19.0 from PyPI, in `third_party/python`, which is
+a stranger to this code. `tools/littlefs_peer` is a host tool over kcore, and its test has each side make an image by a random workload,
+directories, inline and multi-block files, appends, writes in the middle, truncation, removes and renames within and between
+directories, for the other to read, and then write more, for the first to read back: 150 operations each way in five geometries, 512-byte
+blocks programmed by 4 and 16, 4 KiB by 4 and 1, and QEMU's 256 KiB by 4. The C side runs with `block_cycles` of 5, so that it moves
+pairs and grows the superblock's chain, which this has to follow. A littlefs 2.0 image that C made is read, written to and upgraded to
+2.1. On QEMU's CFI flash, `tests/littlefs:pflash`'s `disk_peer` has littlefs's C put files on the partition before the run, among them
+600 KB across three blocks, and check after it what the guest did, a rename between directories, a remove and an append among them.
+
+One difference from C was found and kept: while a rename between directories is half done, with the power gone between its two commits,
+C hides the entry *after* the moved one until the next write, which cutting C's own writes reproduces; this hides only the moved
+entry. The format is the same either way. Left out: setting or reading user attributes (those C wrote are kept), relocating bad blocks
+(a program that reads back wrong is an error), littlefs 1, `lfs_fs_grow` and `lfs_fs_gc`, and an open directory handle, as listing is a
+callback over a snapshot.
+
+On the host, every program and erase of a 26-step workload is cut in turn, the four ways NVS's tests cut (§7.17), on 512-byte blocks
+and on 256-byte blocks with `block_cycles` of 2, so that pairs move during it: 423 operations, 1,692 crashes, 866 more in the first write
+after recovering, and 4,250 remounts, each of which has to show the tree from before the step that was cut or after it, with no move or
+orphan left over once it's written to again. A model, wear across every block, a bit flipped in metadata only ever rolling the tree back,
+and a cut during format, as well. On QEMU, `tests/littlefs:power_cut` is killed 10 times mid-write on each of the three CFI flash boards,
+and all 30 cuts landed while it was writing; afterwards littlefs's C finds the flash consistent. `retained` keeps files on flash in
+retained RAM through two real warm resets on the first six boards, where a write never synced isn't there afterwards.
+
+**ZMS** is Zephyr Memory Storage's layout, as `zms_priv.h` and `zms.c` have it with 32-bit IDs, in `kcore::storage::zms`, over the
+same `Flash` trait as NVS. A partition is a ring of sectors; in each, 16-byte allocation table entries grow down from the end and data
+grows up from the start. An entry is a CRC-8 (polynomial 7, seed 0xff) over the rest, a cycle count, a length, the ID, and eight
+bytes: the value itself if it's that short, or its offset and CRC-32. A sector's last entry, its *empty* entry, carries its erase count
+and ZMS's version and magic; the one before, its *close* entry, says where its last entry is; a *GC done* entry says a garbage
+collection finished. An entry whose cycle count isn't its sector's is left from before, which is how ZMS reuses a sector without
+erasing it on memory written in place, RRAM and the like, which `Options::needs_erase` says. Writing puts the data down, then its
+entry, whose CRC is the moment of commitment; a full sector is closed, the next opened, the oldest's live entries copied into it, GC
+done written and the oldest erased. Data CRCs are always on, as with `ZMS_DATA_CRC`, writing what's there already writes nothing,
+as with `ZMS_NO_DOUBLE_WRITE`, and there's no lookup cache, so a read walks the log.
+
+What it's held to is itself: there's no other implementation of ZMS on the host, and nothing that reads its flash but Zephyr. On the
+host, every write and erase of a workload is cut in turn, four ways (none of it, half, all but a torn last unit with random bits, all
+of it), in five geometries, among them memory written in place: about 1,600 operations, 6,300 crashes, 87,700 more cuts during the
+recovery that follows them and 105,000 remounts, each held to what had been promised. A model, wear across sectors, cycle counts
+wrapping past 256, and damage, bit by bit, as well. What those cuts found where this follows Zephyr's description of recovery is in
+the module's documentation, each with a mutation: recovery that starts one entry too low, data whose entry never got written being
+programmed over again, a close entry torn by the power going, which on NOR flash can't be written a second time, a sector left without
+its empty entry, and a CRC-8 alone being too little to believe an entry by, so an entry also has to have its unused bytes zero and its
+data below it. Those are differences from Zephyr's code as read, not found by running Zephyr's, which nothing here does.
+
+**Settings on ZMS**, with `SETTINGS_ZMS`, are `settings_zms.c`'s: MurmurHash3 of a key, seed 0, as Zephyr's `sys_hash32`, gives the IDs
+of its name and its value; up to 16 keys whose hashes collide take the next IDs; and a list of names, linked through ZMS entries of
+their own, lets `load` find them all, which it repairs if a deletion was cut short, and from which it drops entries half made. An empty
+value is a deletion, as in Zephyr, where NVS keeps one. `settings::use_zms(partition)` chooses it.
+
+On QEMU: `tests/zms:zms` and `settings_zms` on all six of the first boards, in flash simulated in RAM; `settings_reset_zms_retained`
+across real warm resets, on flash in retained RAM; `pflash_zms` and `settings_reset_zms_pflash` on the CFI flash of `qemu_arm64`,
+`qemu_riscv32` and `qemu_riscv64`, by its real commands. And `power_cut` there, below.
+
+**Losing power on QEMU.** A test with `power_cuts = N` is run N + 1 times on one flash image: the runner kills QEMU with SIGKILL at a
+moment after the image prints `HERMES-POWER-CUT-WINDOW`, chosen from a fixed seed, uniformly in the two seconds after, and the last
+run is left alone to be judged. Each boot first checks what the last left: every key holds a whole old or new value, never a mix. QEMU's
+CFI flash writes each command's effect to the image's file as it happens, so what's in the file when it's killed is what the flash
+held at that moment, to the word. A cut only counts if it came before the image said `HERMES-POWER-CUT-DONE`, and most have to, or the
+test fails. That's coarser than the host's tests, which cut inside a write; it's the real driver and the real image, and a flash that
+was never told the power would go. For ZMS, each boot fills its open sector nearly full first, so that a cut can land in a sector's
+closing and a garbage collection, and all 6 cuts on each of the three boards landed while it was writing.
+
+**Mutations.** `ci/mutation_test.py reliability:` has one for each protection, 49 in all: for core dumps, each CRC of a stored dump, the
+erase before one, a dump too big or a write that failed never getting a header, a register of each port's in the wrong place or left out,
+Cortex-M's frame with the FPU's words and with the word of alignment, the stack dumped from the wrong place, and a fault taken for a
+panic; for retention, the prefix, the checksum, its polynomial, and the boot mode believed from an area that isn't valid; for ZMS and
+its settings, the 19 in its documentation; for littlefs, 13. Two survived their first run, and found the tests' gaps they were for: a
+failed write that wasn't the power going could still have been followed by a header, and no test had made a Cortex-M fault on a stack
+the hardware had to align. littlefs's forward CRC check, its orphan fix and its finishing of a half-done move, and five of ZMS's, were
+also found by mutations first. One of littlefs's was dropped as uncatchable: perturbing the valid bit of the next commit changes nothing,
+as this only appends to flash it has checked is erased.
+
+**What isn't here.** No thread metadata block in a dump, no `MEMORY_DUMP_THREADS`, and no snapshots of other CPUs, so GDB sees the one
+thread that faulted; no in-memory, UDP or shell backend for dumps; no `blinfo`, as there's no MCUboot; no hardware reset cause; ZMS's
+64-bit IDs and lookup cache. Nothing here has run on hardware, and QEMU's flash never fails, wears out or loses power in the middle of a
+word, which only the host's models do.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator
@@ -3689,6 +3881,9 @@ tests will run outside the container:
   `libsystemc-2.3.3.so` is missing.
 
 The toolchain rule (§10.4) prevents these from affecting builds silently.
+
+Core dump tests (§7.39) need the host's GDB with the AArch64, Arm, RISC-V and x86_64 targets in it, as Fedora's
+`gdb` has, and fail without it rather than pass with less checked.
 
 ## 12. Implementation plan
 
@@ -3980,11 +4175,11 @@ Each of these passed every test on its own branch, and only showed up in the ful
 ### Limits of storage and files
 
 - **FAT doesn't survive losing power during a write.** Files can end up with the wrong size, and
-  clusters can be lost. `sync` narrows the window, and nothing closes it. NVS (§7.17) is what's
-  built to survive that.
+  clusters can be lost. `sync` narrows the window, and nothing closes it. NVS (§7.17), ZMS and littlefs
+  (§7.39) are what's built to survive that.
 - **Flash as a disk wears out, and can lose a block.** `FlashDisk` keeps blocks in fixed places, with
   no wear levelling, and a power cut between erase and rewrite loses that whole block. It suits data
-  that changes rarely. Zephyr would use LittleFS here, which Hermes doesn't have.
+  that changes rarely. littlefs (§7.39) is what's built for flash, and survives both.
 - **eMMC has never met a real or emulated device**, only a model written from the standard by the same
   hand as the code. Expect it to need work on first contact with hardware. SPI NOR has met QEMU's chip
   models, but those don't wrap pages or clear write enable, so those rules are only checked against
