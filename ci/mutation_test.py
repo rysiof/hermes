@@ -1480,6 +1480,7 @@ MUTATIONS = [
  ("crypto: the CSPRNG never reseeds", 'kernel/src/crypto/rng.rs', 'if state.drbg.is_none() || state.requests >= RESEED_INTERVAL {', 'if state.drbg.is_none() {', '//tests/crypto:rng_pci_qemu_x86_64'),
  ("crypto: the CSPRNG takes the simulator's entropy", 'kernel/src/crypto/rng.rs', 'if cfg!(CONFIG_ENTROPY_SIM) && !cfg!(CONFIG_TEST_RANDOM_GENERATOR) {', 'if false {', '//tests/crypto:rng_refused_native_sim'),
  ("crypto: HMAC-DRBG's update skips its second round", 'kernel/crypto/src/drbg.rs', '            if data.iter().all(|piece| piece.is_empty()) {', '            if true {', '//tests/crypto:kat_qemu_leon3'),
+ ('can: a thread draining frames switched away from, when one it hands a frame to wakes', 'kernel/src/bus.rs', '    #[cfg(CONFIG_MULTITHREADING)]\n    if !crate::irq::in_isr() {\n        if hold {', '    #[cfg(CONFIG_MULTITHREADING)]\n    if false {\n        if hold {', '//tests/flight/dronecan:loopback_qemu_riscv64'),
 ]
 
 def host_test_limit(target):

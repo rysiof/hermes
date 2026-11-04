@@ -46,6 +46,22 @@ fn hermes_bus_wake(word: &core::sync::atomic::AtomicU32) {
     let _ = word;
 }
 
+/// Holds off switching to another thread on this CPU while the caller hands things on, and lets
+/// it go, switching then to whoever was woken meanwhile. Nests. A handler doesn't switch anyway.
+#[unsafe(no_mangle)]
+fn hermes_bus_hold_switches(hold: bool) {
+    #[cfg(CONFIG_MULTITHREADING)]
+    if !crate::irq::in_isr() {
+        if hold {
+            crate::thread::sched_lock();
+        } else {
+            crate::thread::sched_unlock();
+        }
+    }
+    #[cfg(not(CONFIG_MULTITHREADING))]
+    let _ = hold;
+}
+
 #[unsafe(no_mangle)]
 fn hermes_device_at_path(path: &str) -> Option<&'static hermes_kcore::device::Device> {
     crate::device::get(path)

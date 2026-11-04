@@ -36,6 +36,11 @@ pub type CanRef = &'static (dyn CanController + Sync);
 /// host that's stalled would otherwise make a frame late, and there's no clock this far down.
 const SEND_POLLS: u32 = 1_000_000;
 
+unsafe extern "Rust" {
+    /// Holds off switching threads on this CPU while frames are handed on, or lets it go: see `drain`.
+    safe fn hermes_bus_hold_switches(hold: bool);
+}
+
 pub struct Controller<C> {
     chip: IrqCell<C>,
     sending: BusLock<()>,
@@ -101,7 +106,13 @@ impl<C: CanChip + Send> Controller<C> {
     /// and hand it on before this hands on the one it's holding, and a transport protocol would see a
     /// gap. A drain that finds another going, from a handler that sends inside it or on another CPU, leaves
     /// what's come to that one, which goes round again for it.
+    ///
+    /// Nor may a thread's drain be switched away from while it's handing frames on, which a filter's waking
+    /// a thread that comes first would do: a drain after it would then leave what's come to one that isn't
+    /// running, and a loopback controller's frames, sent meanwhile, would fill it and go nowhere. So it
+    /// holds off switching until it's done, and the thread woken runs then.
     pub fn drain(&self) {
+        hermes_bus_hold_switches(true);
         let key = Cpu::irq_lock();
         // Somebody's at it already, on this CPU underneath or on another: they'll go round again.
         if self.draining.with(|draining| {
@@ -109,6 +120,7 @@ impl<C: CanChip + Send> Controller<C> {
             core::mem::replace(&mut draining.active, true)
         }) {
             Cpu::irq_unlock(key);
+            hermes_bus_hold_switches(false);
             return;
         }
         loop {
@@ -137,6 +149,7 @@ impl<C: CanChip + Send> Controller<C> {
             }
         }
         Cpu::irq_unlock(key);
+        hermes_bus_hold_switches(false);
     }
 }
 
