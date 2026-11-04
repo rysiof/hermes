@@ -11,7 +11,8 @@ bazel test //samples/...                                 # all of them, on all t
 bazel test //samples/smp:smp_test                        # one, on all its boards
 ```
 
-A board is left out only for what it lacks, and each `BUILD.bazel` says why. There are 42 boards: Cortex-M0 to M55, R52,
+A board is left out only for what it lacks, and each `BUILD.bazel` says why. The three real boards on Renode, `stm32f4_disco`,
+`nrf52840dk` and `hifive1_revb`, are only in the samples that name them, so far `hello_world` and `shell` (docs/DESIGN.md §7.47). There are 42 boards: Cortex-M0 to M55, R52,
 A7 to A76 in 32 and 64 bits, Versal's A72s, RISC-V from RV32E to RV64 with page tables, x86 and x86_64, Xtensa, SPARC, MIPS, four with
 several CPUs, and the host simulator, which runs each sample again under 10 seeds that move its interrupts around.
 
@@ -42,7 +43,7 @@ several CPUs, and the host simulator, which runs each sample again under 10 seed
 | `serial_rtio` | A line service on the serial port: a multishot RTIO read streaming into a pool, kept going by the UART's interrupt with no thread of its own, and each line written back in capitals by a separate iodev for writing | 22 whose console UART has an interrupt |
 | `synth` | An arpeggio through an envelope, a low-pass filter and the device's volume, to virtio's sound device by interrupt, or the emulated one, with each note checked by Goertzel and an FFT in fixed point | 4 with virtio-sound, and 37 on the emulator |
 | `psa` | PSA's secure services from Non-secure state: a P-256 key made and used in the TrustZone-M Secure image and never given out, Internal Trusted and Protected Storage, random bytes, and an attestation token | 1, `qemu_cortex_m33_ns`, which has a Secure image beside it |
-| `hello_world` | What an image can tell of where it runs: port, core, word size, byte order, CPUs, tick rate, boot reason, device ID | 42 |
+| `hello_world` | What an image can tell of where it runs: port, core, word size, byte order, CPUs, tick rate, boot reason, device ID | 42, and the 3 real boards on Renode |
 | `philosophers` | Threads and mutexes, with a fork order that can't deadlock | 42 |
 | `synchronization` | A pipeline through a timer, message queue, pipe, FIFO, LIFO, mailbox, condition variable, event, barrier, rwlock and semaphores | 42 |
 | `sensor` | An interrupt deferring to a work item, which hands a reading to a thread | 42 |
@@ -52,7 +53,7 @@ several CPUs, and the host simulator, which runs each sample again under 10 seed
 | `zbus` | Publish and subscribe: a validator, a listener, a subscriber and a message subscriber | 42 |
 | `filesystem` | FAT on a RAM disk: files, appends, seeks, directories, renames, and a remount | 40 |
 | `settings` | A JSON configuration with a CRC, kept in NVS on flash across boots, with a base64 backup | 42 |
-| `shell` | Commands of the sample's own, help, completion, history and line editing, driven from a session file | 39, not those whose console has no interrupt, or Cortex-M0 |
+| `shell` | Commands of the sample's own, help, completion, history and line editing, driven from a session file | 39, not those whose console has no interrupt, or Cortex-M0, and the 3 real boards on Renode |
 | `logging` | Levels per module and at run time, from an interrupt, immediate and deferred, and dictionary mode | 41 for each of three builds, not Cortex-M0 |
 | `echo_server` | TCP and UDP echo over IPv4 and IPv6 loopback, and over QEMU's network with DHCP on four | 40, and 4 |
 | `http_server` | A page, JSON status and a POST, served and fetched in one image | 40 |

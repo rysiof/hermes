@@ -4372,7 +4372,129 @@ servo's integral, the rate and timescale held in holdover. The
 kernel's own mutations, a departure never told to the port and subscriptions never sampled, are caught by the samples on QEMU, and
 a client coil written as 0x00ff by pymodbus's server refusing it.
 
+### 7.47 Renode, and the first real boards
+
+Every board until now has been a QEMU machine, and QEMU models about 22 of Zephyr's boards. Renode, Antmicro's emulator,
+models SoCs: an STM32F407's RCC, USARTs and timers at their addresses, an nRF52840's peripherals with their tasks and events,
+an FE310's PRCI and UARTs. So an image built for a real board, at its addresses, with its drivers, runs there as built. This adds
+Renode beside QEMU, and three real boards on it, each running the tests of what a port is responsible for.
+
+| Board | SoC | Renode's platform | Timer | Console | Ends by | State |
+|---|---|---|---|---|---|---|
+| `stm32f4_disco` | STM32F407VG, Cortex-M4F, 1 MiB flash, 128 KiB SRAM | `stm32f4_discovery.repl` | SysTick, at the HSI's 16 MHz | USART2 on PA2 and PA3 | semihosting | runs |
+| `nrf52840dk` | nRF52840, Cortex-M4F, 1 MiB flash, 256 KiB RAM | `nrf52840dk_nrf52840.repl` | RTC1, at 32768 Hz, as Zephyr's | UARTE0 on P0.06 and P0.08 | semihosting | runs |
+| `hifive1_revb` | FE310-G002, E31, in place from 0x20010000, 16 KiB DTIM | `sifive-fe310.repl` | CLINT, mtime at 32768 Hz | UART0 | a finisher of the harness's | runs |
+
+**Fetched, not installed.** Renode 1.17.0's portable package for Linux is an `http_archive` with its sha256 in `MODULE.bazel`, 63 MB,
+and `third_party/renode` makes its launcher a target, with the rest of the package, less its tests, as its data. The package has
+its own .NET 8 in it, so the host needs nothing: no Mono and no `dotnet`. The runner sets `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT`,
+so it doesn't need the host's ICU either, and a `HOME` and `--config` of the run's own, as a test's home may not be writable.
+`--disable-gui --plain --port -1` is headless, with no monitor on a port and none on stdin; the log goes to stdout.
+
+**A board's platform.** `boards/<board>/renode.repl` is Renode's own description of the board, by `using`, with what Hermes needs
+on top: SysTick at the rate the devicetree says, as Renode's NVIC has a rate of its own; the nRF52840's 3 bits of priority, which
+Renode's NVIC would otherwise give all 8 of; mtime at 32768 Hz, where Renode's FE310 counts at 62 MHz; and a
+`CPU.SemihostingHandler`. Each also replaces its `sysbus` `init`, which in Renode's tree starts with `ApplySVD @https://...`: it
+fetches the chip's SVD from the network every time the machine is made, which a test can't, and it only names registers in
+the log. The registry has the board's `emulator` as `renode`, its `renode_platform`, its `renode_console`, and `renode_commands`,
+here only `cpu PerformanceInMips` at the clock it really has, 16 MHz and 64 MHz, rather than Renode's 100.
+
+**A run, as QEMU's.** `tools/qemu_runner/renode_run.py` makes Renode look to the runner like QEMU with `-serial stdio`: the console's
+bytes on stdout, stdin to it, and an exit status by how the image ended, so `hermes_test`, `hermes_sample` and `hermes_image`'s
+`bazel run` work unchanged, and so does all of `qemu_runner`'s judging of a run: the test lines, transcripts, sessions and feeds.
+
+1. It writes a script that makes the machine, loads the ELF, sets `SetGlobalAdvanceImmediately`, so idle time passes at once, as under
+   QEMU's `-icount sleep=off`, puts the console UART on a pseudo-terminal by `CreateUartPtyTerminal`, and doesn't start it.
+2. It opens the terminal raw. Then it makes a file that the script, in IronPython in Renode's monitor, has been waiting for,
+   and the script starts the machine: so nothing the image prints comes before anyone is listening.
+3. It reads Renode's log for the end. Renode never exits by itself, as QEMU does with semihosting: its `SemihostingHandler` logs
+   `Program exited with reason ADP_Stopped_ApplicationExit(0x20026)`, and the machine stops, and Renode waits. Any other reason is
+   failure, status 1. Renode has no semihosting for RISC-V, so the FE310's platform has a Python peripheral at 0x100000, where QEMU's
+   `virt` has its finisher and where `arch/riscv` writes without `RISCV_SEMIHOSTING_EXIT`: 0x5555 is 0, and 0x3333 with a code above
+   it is that code, as on QEMU. The FE310 has nothing there, so on the board itself that's a store that faults; on the boards with
+   semihosting, `bkpt 0xab` with no debugger is a HardFault. Neither is a way to end on hardware, which ends by its test lines alone.
+4. Once it's heard, it reads what's left on the terminal until it's been quiet for 200 ms, kills Renode, and exits with that status.
+   Renode is started with `PR_SET_PDEATHSIG`, so when the runner kills this at a timeout, Renode goes too.
+
+Renode's log is the test's `renode.log` among its outputs. Two things found on the way: Renode deletes directories named `renode-*`
+in the temporary directory that it takes to be stale ones of its own, so a run's own directory there called that was deleted
+under it, and its config lock with it; and with its monitor on a pipe rather than a terminal, its shell crashes on the first
+control sequence, which is why the monitor's off and the script waits on a file.
+
+**Drivers.** Each is written from the reference manual or product specification, and Zephyr's driver of the same name for its
+behaviour.
+
+- `serial/stm32_usart.rs` (`UART_STM32`): the F1, F2 and F4 USART, with one data register for both ways, which the F7 and later
+  haven't, so it depends on `SOC_SERIES_STM32F4X`. Its divider comes from the bus's `clock-frequency` and `current-speed`. A byte
+  that came with a parity, framing or noise error, or after an overrun, is read, which clears it, and dropped. `drain` waits for TC,
+  as TXE only says the data register's free.
+- `soc/stm32.rs` (`SOC_FAMILY_STM32`): RCC's clock gates and the GPIO ports' alternate functions, from a node's `clock-gate` and
+  `pinmux`, which a driver asks for as it starts. That's Zephyr's `clock_control_on` and `pinctrl` in the least that does.
+- `serial/nrf_uarte.rs` (`UART_NRFX_UARTE`): the UARTE by EasyDMA, which only reaches RAM, so each direction has a byte of RAM as
+  its buffer. ENDRX says a byte is there, and starting the receiver again is what taking it does: what comes in between waits in its FIFO.
+- `timer/nrf_rtc.rs` (`NRF_RTC_TIMER`): RTC1 as the system timer, as Zephyr has it on every nRF52, rather than SysTick, which stops
+  in sleep. It's 24 bits at 32768 Hz, so it wraps every 512 seconds, and an alarm is never more than half of that ahead. A compare
+  only fires on a match, and the specification says one written as N+1 while the counter's at N may not fire at all. Both rules
+  are `kcore::clock`'s `update_narrow` and `compare_will_fire`, with host tests. The tick is 1024 Hz, 32 counts each.
+- `soc/nrf.rs` (`SOC_FAMILY_NORDIC_NRF`): the LFCLK, started from its crystal on the DK (`CLOCK_CONTROL_NRF_K32SRC_XTAL`, Zephyr's
+  name), and waited for, before the RTC counts.
+- The FE310 needs nothing new: QEMU's `sifive_e` is a HiFive1 too, and its UART, CLINT and PLIC drivers are §7.26's.
+
+**Kconfig.** A real board's defconfig sets its `BOARD_` symbol, which selects its SoC, which selects its core and what its
+peripherals need: `BOARD_STM32F4_DISCO` selects `SOC_STM32F407XG`, which selects `CPU_CORTEX_M4`, `FPU` and `SOC_SERIES_STM32F4X`,
+which selects `SOC_FAMILY_STM32`. `BOARD_NRF52840DK`, `SOC_NRF52840`, `SOC_SERIES_NRF52X` and `SOC_FAMILY_NORDIC_NRF` go the same
+way; `BOARD_HIFIVE1_REVB` selects `SOC_SIFIVE_FREEDOM_FE310_G002`, which selects `SMALL_RAM`. All are in `boards/Kconfig`. QEMU's
+machines have none: a QEMU machine isn't a SoC anyone makes, and what it is is its devicetree's.
+
+**What runs where.** `RENODE_BOARDS` in the registry, kept out of `EVERY_BOARD` and `PORT_BOARDS`, so nothing builds for them that
+doesn't name them. On all three: `smoke`; `arch_conformance`; the eight meta-tests of failure, as how a run ends is now the harness's
+own; the kernel's `threads`, `slice`, the five of `sched`, `sync`, `sync_primitives`, `workq`, `irq_shared`, `irq_storm`, `single` and
+`sync_single`; `timing`'s `tickless`, `tickful`, `latency`, `latency_realtime`, `micros`, `nesting`, `timer_limit` and `emulator_rate`;
+`samples/hello_world`; and `samples/shell`, whose session goes in through Renode's terminal. On the two Cortex-M boards,
+`irq_priority`, with 4 bits of priority and 3. That's 112 runs, and they pass. Not on them: the heap's tests, which want 1 MiB of RAM,
+and `timing:long`, whose 5,000 seconds asleep take minutes even with idle time skipped, as Renode only advances by its quantum.
+
+**Time against something else.** Every other test measures time with the clock it's testing, so a SysTick whose rate in the
+devicetree is wrong, or an RTC's prescaler, passed them all, as mutations showed. `tests/timing:emulator_rate` reads Renode's own
+elapsed time from a Python peripheral of the harness's at 0x101000, which the test's overlay names `hermes,emulator-clock` and
+no board has, and holds a 2-second sleep by the kernel's clock to it, within 1%. Renode's time is what its peripherals count by,
+so this is the board's crystal, as far as Renode goes. They agree to some 20 microseconds.
+
+**What Renode can't show.** Renode's STM32 USART sends whatever its divider and whether or not it's clocked or has its pins, so the
+divider, the clock gates and the pin muxing are written as the manual says and nothing here can tell if they're right; on the board
+itself, a wrong one is no console at all. The same goes for the UARTE's BAUDRATE and PSEL, which Renode logs it ignores. Nothing
+sends a byte with a line error, so their handling is unrun. There's no DWT on Renode's Cortex-M, so `cycles` is SysTick's or the
+RTC's. Renode warns that PendSV's priority of 0xFF has bits the NVIC hasn't got, which is so, and harmless: the chip ignores them. Its RTC1 has
+3 compares, where the nRF52840's has 4. The clocks are as reset leaves them: no PLL on the STM32F4, so 16 MHz rather than 168, and
+the FE310's PRCI and UART divider as its bootloader leaves them. Interrupt and timer latency is in Renode's instructions, as it is in
+QEMU's under `-icount`, not a chip's cycles.
+
+**Next: Bluetooth LE and 802.15.4.** Renode's `NRF52840_Radio` models the nRF52's RADIO in its BLE 1M and IEEE 802.15.4 modes, and
+Renode connects several machines' radios through a wireless medium: `emulation CreateBLEMedium "air"` or
+`CreateIEEE802_15_4Medium`, `connector Connect sysbus.radio air`, and the medium's `SetRangeWirelessFunction` and each node's
+`SetPosition` for who hears whom.
+What wave 5 needs for that:
+
+- A RADIO driver: packet pointers in RAM by EasyDMA, as the UARTE's, its tasks, events and SHORTS, its timing by TIMER0 and PPI, which
+  Renode's platform has, and BLE's whitening and CRC set up as the link layer wants, or 802.15.4's CCA, energy detect and ACKs.
+- Several machines in one run. The runner's one Renode would make a machine for each node, `mach create` for each with its own image,
+  its console on its own terminal, and the run judged on all of them: a registry kind of its own, as `can_peer` and `tap_peer` are.
+  Their time is kept in step by Renode's quantum, which then matters, `emulation SetGlobalQuantum`, and the radio's timing with it.
+- A peer that isn't Hermes, as §7.42 held protocols to strangers: Zephyr's own BLE controller in another machine, or the frames
+  Renode's `LogBLETraffic` and its Wireshark capture give, so that what goes over the air is held to more than a stack agreeing with itself.
+- 802.15.4's stack on top, with Thread or Zigbee left for later still.
+
+**What mutations found.** `ci/mutation_test.py renode:` has 18, and each is caught: the USART's receiver and its interrupt, the
+UARTE's buffers, its interrupt and its receiver not started again, the RTC's interrupt, its prescaler, the N+2 rule and its 24-bit
+wraps, the LFCLK never started, the NVIC's priorities below the nRF52's 3 bits, SysTick's and mtime's rates in the devicetree, and
+the runner's hearing of each kind of end. Of the 21 first tried, five survived. Two were the gap `emulator_rate` now fills. Three are
+Renode's and aren't kept, as no test on it can catch them: its USART sends with its transmitter off; an RTC compare event left set
+raises no second interrupt, where on the chip it's a level and the handler would never stop; and the terminal keeps what the image
+writes before anyone opens it, so starting only once the runner listens isn't shown to matter, though it's kept.
+
 ## 8. Physical boards
+
+None yet. The nearest are the three real boards of §7.47, built for the boards themselves and run on Renode's models of their SoCs.
 
 ## 9. The `native_sim` simulator
 
@@ -4554,6 +4676,9 @@ The toolchain rule (§10.4) prevents these from affecting builds silently.
 `tests/boot:imgtool_test` and `:imgtool_images_*` need MCUboot's imgtool for the host's `/usr/bin/python3`, with its
 `cryptography`, `click` and `intelhex` (`pip install --user imgtool`), found where pip puts it or at
 `HERMES_IMGTOOL_PATH`. Without it they fail, saying so (§7.38).
+
+Renode (§7.47) needs nothing of the host: its portable package has its own .NET, Bazel fetches it, and the runner turns off
+.NET's use of ICU. It does need `/dev/ptmx` and `/dev/pts`, for the console's pseudo-terminal, which Bazel's sandbox has.
 
 Core dump tests (§7.39) need the host's GDB with the AArch64, Arm, RISC-V and x86_64 targets in it, as Fedora's
 `gdb` has, and fail without it rather than pass with less checked.
