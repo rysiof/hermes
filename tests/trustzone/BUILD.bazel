@@ -1,4 +1,5 @@
-load("//build:defs.bzl", "hermes_test")
+load("@rules_python//python:defs.bzl", "py_test")
+load("//build:defs.bzl", "hermes_image", "hermes_test")
 load("//build:registry.bzl", "TRUSTZONE_NS_BOARDS")
 
 # TrustZone-M's split, from the Non-secure side: see docs/DESIGN.md §7.40.
@@ -38,4 +39,46 @@ hermes_test(
         "//kernel/crypto",
         "//kernel/psa",
     ],
+)
+
+# PSA's stores: ITS out of Non-secure state's reach, and PS refusing what's changed or put back.
+hermes_test(
+    name = "psa_storage",
+    srcs = ["psa_storage.rs"],
+    boards = TRUSTZONE_NS_BOARDS,
+    timeout_secs = 120,
+    deps = [
+        "//arch/arm32/tz",
+        "//kernel/psa",
+    ],
+)
+
+# A persistent key and both stores across a real reset, which a volatile key doesn't survive.
+hermes_test(
+    name = "psa_persist",
+    srcs = ["psa_persist.rs"],
+    boards = TRUSTZONE_NS_BOARDS,
+    expect_resets = 1,
+    timeout_secs = 120,
+    deps = ["//kernel/crypto"],
+)
+
+# Initial Attestation, verified on the host: the image asks for a challenge and prints the token,
+# and attestation_check.py, with its own CBOR, COSE and P-256, checks it. Run by the py_test, not
+# by the usual runner, as the challenge is the host's.
+hermes_image(
+    name = "attestation",
+    srcs = ["attestation.rs"],
+    boards = TRUSTZONE_NS_BOARDS,
+    conf = "attestation.conf",
+)
+
+py_test(
+    name = "attestation_host",
+    size = "medium",
+    srcs = ["attestation_check.py"],
+    args = ["$(rootpaths :attestation_qemu_cortex_m33_ns)"],
+    data = [":attestation_qemu_cortex_m33_ns"],
+    main = "attestation_check.py",
+    tags = ["qemu"],
 )

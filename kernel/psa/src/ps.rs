@@ -30,11 +30,14 @@ pub const MAX_DATA: usize = 512;
 pub const SLOT: usize = 576;
 pub const MAX_SLOTS: usize = 32;
 
-const MAGIC: u32 = 0x3153_5048; // "HPS1"
-const HEADER: usize = 24;
-const NONCE_AT: usize = HEADER;
-const TAG_AT: usize = NONCE_AT + NONCE_LEN;
-const DATA_AT: usize = TAG_AT + TAG_LEN;
+/// The slot's layout, which anyone reaching the medium can see anyway: its magic number, flags,
+/// UID, length and counter, little-endian, then the nonce, the tag and the sealed data.
+pub const MAGIC: u32 = 0x3153_5048; // "HPS1"
+pub const HEADER: usize = 24;
+pub const UID_AT: usize = 8;
+pub const NONCE_AT: usize = HEADER;
+pub const TAG_AT: usize = NONCE_AT + NONCE_LEN;
+pub const DATA_AT: usize = TAG_AT + TAG_LEN;
 const _: () = assert!(DATA_AT + MAX_DATA <= SLOT);
 
 /// The generation, in ITS under `OWNER_PS` at UID 0.
