@@ -282,6 +282,21 @@ fn a_press_redraws_only_its_button() {
 }
 
 #[test]
+fn hiding_a_widget_redraws_where_it_was() {
+    let mut thermostat = Thermostat::new(Theme::LIGHT).unwrap();
+    settle(&mut thermostat);
+    let mut panel = Panel::new(ColorFormat::Rgb565, 320, 240);
+    panel.render(&mut thermostat.screen, 10);
+    // The bottom row's last: nothing moves into its place, so only where it was shows it's gone.
+    thermostat.screen.set_hidden(thermostat.power, true);
+    panel.render(&mut thermostat.screen, 10);
+    let mut fresh = Panel::new(ColorFormat::Rgb565, 320, 240);
+    thermostat.screen.invalidate_all();
+    fresh.render(&mut thermostat.screen, 240);
+    assert!(panel.rgb() == fresh.rgb());
+}
+
+#[test]
 fn a_widget_is_clipped_to_its_parent() {
     use crate::layout::{Place, Size};
     use crate::widget::Kind;
@@ -387,6 +402,52 @@ fn focus_skips_what_is_disabled_or_hidden_and_a_click_moves_it() {
     let keys = &thermostat.keys;
     keys.key(&mut thermostat.screen, Key::Prev);
     assert_eq!(thermostat.screen.focused(), Some(thermostat.modes));
+}
+
+#[test]
+fn a_widget_disabled_while_it_has_focus_takes_no_keys() {
+    let mut thermostat = Thermostat::new(Theme::LIGHT).unwrap();
+    thermostat.screen.focus(Some(thermostat.slider));
+    thermostat.screen.set_disabled(thermostat.slider, true);
+    thermostat.screen.key(Key::Right);
+    assert_eq!(thermostat.screen.value(thermostat.slider), Some(220));
+    thermostat.screen.set_disabled(thermostat.slider, false);
+    thermostat.screen.key(Key::Right);
+    assert_eq!(thermostat.screen.value(thermostat.slider), Some(225));
+}
+
+#[test]
+fn the_topmost_of_two_that_overlap_takes_the_press() {
+    use crate::layout::{Place, Size};
+    use crate::screen::Event;
+    use crate::widget::Kind;
+    let mut screen: Screen<4> = Screen::new(320, 240, Theme::LIGHT);
+    let under = screen
+        .add(
+            Kind::button("under"),
+            None,
+            Place::at(10, 10, Size::Px(100), Size::Px(40)),
+        )
+        .unwrap();
+    let over = screen
+        .add(
+            Kind::button("over"),
+            None,
+            Place::at(50, 20, Size::Px(100), Size::Px(40)),
+        )
+        .unwrap();
+    screen.layout();
+    assert_eq!(screen.hit_test(Point::new(60, 30)), Some(over));
+    assert_eq!(screen.hit_test(Point::new(20, 15)), Some(under));
+    screen.pointer(Point::new(60, 30), true);
+    screen.pointer(Point::new(60, 30), false);
+    let mut clicked = None;
+    while let Some((id, event)) = screen.next_event() {
+        if event == Event::Clicked {
+            clicked = Some(id);
+        }
+    }
+    assert_eq!(clicked, Some(over));
 }
 
 #[test]

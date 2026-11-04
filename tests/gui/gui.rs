@@ -95,11 +95,15 @@ impl Rig {
     }
 }
 
+/// Where QMP's absolute axis is for the middle of a pixel: QEMU's axes run from 0 to 0x7fff over the whole screen
+/// (`INPUT_EVENT_ABS_MAX`), worked out here rather than by `Calibration`, which is what's under test.
+fn axis(pixel: i32, pixels: i32) -> i32 {
+    (2 * pixel + 1) * 0x8000 / (2 * pixels)
+}
+
 /// A touch of the tablet at a pixel, and its release, by QMP.
 fn touch(at: Point) {
-    let calibration = Calibration::qemu(WIDTH, HEIGHT);
-    let x = Calibration::axis_for(at.x, calibration.x_range, WIDTH);
-    let y = Calibration::axis_for(at.y, calibration.y_range, HEIGHT);
+    let (x, y) = (axis(at.x, WIDTH), axis(at.y, HEIGHT));
     hermes::test::bench(
         "qmp",
         format_args!(
