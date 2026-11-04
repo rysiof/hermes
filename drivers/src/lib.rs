@@ -66,6 +66,7 @@ pub mod rtc;
 pub mod sensor;
 pub mod serial;
 pub mod shared;
+pub mod soc;
 #[cfg(CONFIG_SPI)]
 pub mod spi;
 pub mod storage;

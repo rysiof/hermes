@@ -1,0 +1,10 @@
+description: STM32 GPIO ports, for their alternate functions
+compatible: "st,stm32-pinctrl"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  clock-gate:
+    type: int
+    required: true
+    description: The offset in RCC of the register with a clock enable bit for each port, A in bit 0.

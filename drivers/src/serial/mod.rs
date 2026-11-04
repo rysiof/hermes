@@ -81,6 +81,8 @@ pub mod apbuart;
 pub mod cmsdk;
 #[cfg(CONFIG_UART_NRF)]
 pub mod nrf_uart;
+#[cfg(CONFIG_UART_NRFX_UARTE)]
+pub mod nrf_uarte;
 #[cfg(CONFIG_UART_NS16550)]
 pub mod ns16550;
 #[cfg(CONFIG_UART_NS16550_PIO)]
@@ -91,6 +93,8 @@ pub mod pl011;
 pub mod sifive;
 #[cfg(CONFIG_SIM_DEVICES)]
 pub mod sim;
+#[cfg(CONFIG_UART_STM32)]
+pub mod stm32_usart;
 #[cfg(CONFIG_UART_XLNX_PS)]
 pub mod xlnx_ps;
 #[cfg(CONFIG_UART_XTENSA_SIM)]
@@ -117,6 +121,12 @@ macro_rules! console_type {
     };
     (nordic_nrf_uart, $node:ident) => {
         pub type ConsoleDevice = nrf_uart::NrfUart;
+    };
+    (st_stm32_usart, $node:ident) => {
+        pub type ConsoleDevice = stm32_usart::Stm32Usart;
+    };
+    (nordic_nrf_uarte, $node:ident) => {
+        pub type ConsoleDevice = nrf_uarte::NrfUarte;
     };
     (gaisler_apbuart, $node:ident) => {
         pub type ConsoleDevice = apbuart::Apbuart;

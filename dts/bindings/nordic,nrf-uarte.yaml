@@ -1,0 +1,19 @@
+description: Nordic nRF UARTE, the UART with EasyDMA
+compatible: "nordic,nrf-uarte"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  current-speed:
+    type: int
+    required: true
+  tx-pin:
+    type: int
+    required: true
+    description: PSEL.TXD, the pin and port, as P1.02 is 34.
+  rx-pin:
+    type: int
+    required: true
+    description: PSEL.RXD, as tx-pin.

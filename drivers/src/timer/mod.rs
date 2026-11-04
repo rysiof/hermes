@@ -53,6 +53,8 @@ pub mod gptimer;
 pub mod lapic;
 #[cfg(CONFIG_TIMER_MIPS_CP0)]
 pub mod mips_cp0;
+#[cfg(CONFIG_NRF_RTC_TIMER)]
+pub mod nrf_rtc;
 #[cfg(CONFIG_TIMER_NRF)]
 pub mod nrf_timer;
 #[cfg(CONFIG_SIM_DEVICES)]
@@ -94,6 +96,10 @@ macro_rules! timer_type {
     (nordic_nrf_timer, $node:ident) => {
         /// The timer named by `chosen { hermes,timer }`.
         pub type SysTimer = nrf_timer::NrfTimer;
+    };
+    (nordic_nrf_rtc, $node:ident) => {
+        /// The timer named by `chosen { hermes,timer }`.
+        pub type SysTimer = nrf_rtc::NrfRtc;
     };
     (intel_lapic_timer, $node:ident) => {
         /// The timer named by `chosen { hermes,timer }`.

@@ -1,0 +1,6 @@
+description: STM32 reset and clock control
+compatible: "st,stm32-rcc"
+include: base.yaml
+properties:
+  reg:
+    required: true

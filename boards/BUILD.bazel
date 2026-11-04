@@ -1,3 +1,5 @@
+exports_files(["Kconfig"])
+
 filegroup(
     name = "all_board_files",
     srcs = [
@@ -87,6 +89,12 @@ filegroup(
         "//boards/qemu_zcu102:defconfig",
         "//boards/qemu_zynq_a9:board.dts",
         "//boards/qemu_zynq_a9:defconfig",
+        "//boards/stm32f4_disco:board.dts",
+        "//boards/stm32f4_disco:defconfig",
+        "//boards/nrf52840dk:board.dts",
+        "//boards/nrf52840dk:defconfig",
+        "//boards/hifive1_revb:board.dts",
+        "//boards/hifive1_revb:defconfig",
     ],
     visibility = ["//visibility:public"],
 )

@@ -1,0 +1,6 @@
+description: Nordic nRF CLOCK, the high and low frequency clocks
+compatible: "nordic,nrf-clock"
+include: base.yaml
+properties:
+  reg:
+    required: true
