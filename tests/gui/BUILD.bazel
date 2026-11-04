@@ -27,7 +27,7 @@ hermes_test(
     name = "virtio_gpu_mmio",
     srcs = ["gui.rs"],
     bench = True,
-    boards = ["qemu_arm64"],
+    boards = ["qemu_arm64", "qemu_riscv64"],
     conf = "gui.conf",
     golden = _GOLDEN,
     overlay = "virtio.overlay",

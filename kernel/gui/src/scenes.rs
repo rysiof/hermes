@@ -273,6 +273,15 @@ impl Thermostat {
         )
     }
 
+    /// A mode, by its row in the list, as if it had been chosen there.
+    pub fn set_mode(&mut self, row: u8) {
+        let mode = MODES[usize::from(row).min(MODES.len() - 1)];
+        self.mode = mode;
+        self.screen.select(self.modes, Some(row));
+        self.screen.set_text(self.mode_label, mode);
+        self.power_now();
+    }
+
     /// The room is at this, in tenths of a degree.
     pub fn reading(&mut self, room: i32) {
         self.room = room;

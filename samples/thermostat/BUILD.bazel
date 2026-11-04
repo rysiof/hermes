@@ -1,0 +1,50 @@
+load("//build:defs.bzl", "hermes_sample")
+load("//build:registry.bzl", "VIRTIO_MMIO_ARGS")
+
+# Only where QEMU has a display Hermes drives and a virtio tablet and keyboard: bochs-display on the PCI bus of
+# `virt` and `q35`, in RGB565, and virtio's GPU on `virt`'s MMIO transport, in XRGB8888. The bench is the operator,
+# and holds QEMU's screen to kernel/gui's golden images.
+
+_GOLDEN = ["//kernel/gui:golden"]
+
+hermes_sample(
+    name = "thermostat",
+    srcs = ["main.rs"],
+    bench = True,
+    boards = ["qemu_arm64", "qemu_x86_64"],
+    conf = "thermostat.conf",
+    golden = _GOLDEN,
+    overlay = "bochs.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-vga",
+        "none",
+        "-device",
+        "bochs-display",
+        "-device",
+        "virtio-tablet-pci",
+        "-device",
+        "virtio-keyboard-pci",
+    ],
+    transcript = "transcript.txt",
+)
+
+hermes_sample(
+    name = "thermostat_virtio",
+    srcs = ["main.rs"],
+    bench = True,
+    boards = ["qemu_arm64", "qemu_riscv64"],
+    conf = "thermostat.conf",
+    golden = _GOLDEN,
+    overlay = "virtio.overlay",
+    qemu_args = VIRTIO_MMIO_ARGS + [
+        "-device",
+        "virtio-gpu-device,xres=320,yres=240",
+        "-device",
+        "virtio-tablet-device",
+        "-device",
+        "virtio-keyboard-device",
+    ],
+    transcript = "transcript.txt",
+)
