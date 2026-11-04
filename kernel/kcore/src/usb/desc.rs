@@ -46,7 +46,11 @@ impl DeviceDescriptor {
         let value = head[7];
         // USB 3 gives it as a power of two, and only 9 is allowed.
         if u16::from_le_bytes([head[2], head[3]]) >= 0x0300 {
-            return if value == 9 { Ok(512) } else { Err(UsbError::BadDescriptor) };
+            return if value == 9 {
+                Ok(512)
+            } else {
+                Err(UsbError::BadDescriptor)
+            };
         }
         match value {
             8 | 16 | 32 | 64 => Ok(u16::from(value)),
@@ -122,7 +126,10 @@ impl Interface {
 
     /// The first endpoint of this kind and direction.
     pub fn find(&self, kind: TransferKind, is_in: bool) -> Option<Endpoint> {
-        self.endpoints().iter().copied().find(|e| e.kind == kind && e.is_in() == is_in)
+        self.endpoints()
+            .iter()
+            .copied()
+            .find(|e| e.kind == kind && e.is_in() == is_in)
     }
 }
 
@@ -143,7 +150,8 @@ impl Configuration {
 
     /// wTotalLength, from the first 9 bytes, for the read of all of it.
     pub fn total_length(head: &[u8]) -> Result<usize, UsbError> {
-        if head.len() < CONFIGURATION_LENGTH || usize::from(head[0]) < CONFIGURATION_LENGTH || head[1] != CONFIGURATION {
+        if head.len() < CONFIGURATION_LENGTH || usize::from(head[0]) < CONFIGURATION_LENGTH || head[1] != CONFIGURATION
+        {
             return Err(UsbError::BadDescriptor);
         }
         let total = usize::from(u16::from_le_bytes([head[2], head[3]]));
@@ -255,7 +263,7 @@ fn string_content(bytes: &[u8]) -> Result<&[u8], UsbError> {
 /// isn't UTF-16 comes out as U+FFFD.
 pub fn string(bytes: &[u8], out: &mut [u8]) -> Result<usize, UsbError> {
     let content = string_content(bytes)?;
-    let units = content.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+    let units = content.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes(*pair));
     let mut written = 0;
     for c in char::decode_utf16(units) {
         let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
@@ -320,8 +328,14 @@ mod tests {
         bytes[32..].copy_from_slice(&[7, 5, 0x83, 3, 8, 0, 10, 0]);
         let configuration = Configuration::parse(&bytes).unwrap();
         assert_eq!(configuration.interfaces()[0].endpoint_count, 2);
-        assert_eq!(Configuration::total_length(&[9, 2, 8, 0, 1, 1, 0, 0, 0]), Err(UsbError::BadDescriptor));
-        assert_eq!(Configuration::total_length(&[9, 4, 32, 0]), Err(UsbError::BadDescriptor));
+        assert_eq!(
+            Configuration::total_length(&[9, 2, 8, 0, 1, 1, 0, 0, 0]),
+            Err(UsbError::BadDescriptor)
+        );
+        assert_eq!(
+            Configuration::total_length(&[9, 4, 32, 0]),
+            Err(UsbError::BadDescriptor)
+        );
     }
 
     #[test]
@@ -335,7 +349,9 @@ mod tests {
         ];
         let configuration = Configuration::parse(&bytes).unwrap();
         assert_eq!(configuration.interface_count, 1);
-        let endpoint = configuration.interfaces()[0].find(TransferKind::Interrupt, true).unwrap();
+        let endpoint = configuration.interfaces()[0]
+            .find(TransferKind::Interrupt, true)
+            .unwrap();
         assert_eq!((endpoint.max_packet, endpoint.interval), (8, 10));
     }
 

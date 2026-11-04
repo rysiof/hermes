@@ -35,7 +35,10 @@ pub fn key_code(usage: u8) -> Option<u16> {
 /// Puts a keyboard in the boot protocol, and has it report only when something changes.
 pub fn start_boot_keyboard<P: Pipes>(pipes: &mut P, interface: u8) -> Result<(), UsbError> {
     let index = u16::from(interface);
-    pipes.control_out(Setup::new(CLASS | INTERFACE, SET_PROTOCOL, BOOT_PROTOCOL, index, 0), &[])?;
+    pipes.control_out(
+        Setup::new(CLASS | INTERFACE, SET_PROTOCOL, BOOT_PROTOCOL, index, 0),
+        &[],
+    )?;
     // Optional for a keyboard to do, so one that refuses is still used.
     match pipes.control_out(Setup::new(CLASS | INTERFACE, SET_IDLE, 0, index, 0), &[]) {
         Ok(()) | Err(UsbError::Stall) => Ok(()),
@@ -82,10 +85,11 @@ impl BootKeyboard {
             }
         }
         for &usage in &self.held[2..] {
-            if usage > ROLLOVER && !report[2..].contains(&usage) {
-                if let Some(code) = key_code(usage) {
-                    send(code, false);
-                }
+            if usage > ROLLOVER
+                && !report[2..].contains(&usage)
+                && let Some(code) = key_code(usage)
+            {
+                send(code, false);
             }
         }
         for (bit, code) in MODIFIERS.iter().enumerate() {
@@ -94,10 +98,11 @@ impl BootKeyboard {
             }
         }
         for &usage in &report[2..] {
-            if usage > ROLLOVER && !self.held[2..].contains(&usage) {
-                if let Some(code) = key_code(usage) {
-                    send(code, true);
-                }
+            if usage > ROLLOVER
+                && !self.held[2..].contains(&usage)
+                && let Some(code) = key_code(usage)
+            {
+                send(code, true);
             }
         }
         self.held = report;
@@ -124,10 +129,16 @@ mod tests {
     #[test]
     fn a_press_and_its_release() {
         let mut keyboard = BootKeyboard::new();
-        assert_eq!(events(&mut keyboard, [0, 0, 4, 0, 0, 0, 0, 0]), [Event::key(KEY_A, true), Event::sync()]);
+        assert_eq!(
+            events(&mut keyboard, [0, 0, 4, 0, 0, 0, 0, 0]),
+            [Event::key(KEY_A, true), Event::sync()]
+        );
         // The same report again is nothing new.
         assert_eq!(events(&mut keyboard, [0, 0, 4, 0, 0, 0, 0, 0]), []);
-        assert_eq!(events(&mut keyboard, [0, 0, 0, 0, 0, 0, 0, 0]), [Event::key(KEY_A, false), Event::sync()]);
+        assert_eq!(
+            events(&mut keyboard, [0, 0, 0, 0, 0, 0, 0, 0]),
+            [Event::key(KEY_A, false), Event::sync()]
+        );
     }
 
     #[test]
@@ -135,8 +146,14 @@ mod tests {
         let mut keyboard = BootKeyboard::new();
         events(&mut keyboard, [0, 0, 4, 0, 0, 0, 0, 0]);
         // B joins A, in another place in the report: only B is new.
-        assert_eq!(events(&mut keyboard, [0, 0, 5, 4, 0, 0, 0, 0]), [Event::key(KEY_B, true), Event::sync()]);
-        assert_eq!(events(&mut keyboard, [0, 0, 5, 0, 0, 0, 0, 0]), [Event::key(KEY_A, false), Event::sync()]);
+        assert_eq!(
+            events(&mut keyboard, [0, 0, 5, 4, 0, 0, 0, 0]),
+            [Event::key(KEY_B, true), Event::sync()]
+        );
+        assert_eq!(
+            events(&mut keyboard, [0, 0, 5, 0, 0, 0, 0, 0]),
+            [Event::key(KEY_A, false), Event::sync()]
+        );
     }
 
     #[test]
@@ -148,7 +165,11 @@ mod tests {
         );
         assert_eq!(
             events(&mut keyboard, [0, 0, 0, 0, 0, 0, 0, 0]),
-            [Event::key(KEY_LEFTSHIFT, false), Event::key(KEY_A, false), Event::sync()]
+            [
+                Event::key(KEY_LEFTSHIFT, false),
+                Event::key(KEY_A, false),
+                Event::sync()
+            ]
         );
     }
 
@@ -161,7 +182,10 @@ mod tests {
         keyboard.report(&[0, 0, 0], |event| out.push(event));
         assert_eq!(out, []);
         // A is still held, as far as anyone knows.
-        assert_eq!(events(&mut keyboard, [0, 0, 0, 0, 0, 0, 0, 0]), [Event::key(KEY_A, false), Event::sync()]);
+        assert_eq!(
+            events(&mut keyboard, [0, 0, 0, 0, 0, 0, 0, 0]),
+            [Event::key(KEY_A, false), Event::sync()]
+        );
     }
 
     #[test]

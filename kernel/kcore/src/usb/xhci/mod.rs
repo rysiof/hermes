@@ -185,7 +185,7 @@ impl InterruptRegisters {
 impl<R: Regs, M: SharedMemory> Xhci<R, M> {
     /// Reads what the controller is, and takes the memory. Nothing's changed until [`Xhci::start`].
     pub fn new(mut regs: R, memory: M) -> Result<Self, UsbError> {
-        if memory.size() < MEMORY || memory.base() % ALIGNMENT != 0 {
+        if memory.size() < MEMORY || !memory.base().is_multiple_of(ALIGNMENT) {
             return Err(UsbError::NoResources);
         }
         let operational = (regs.read(CAPLENGTH) & 0xff) as usize;
@@ -239,7 +239,11 @@ impl<R: Regs, M: SharedMemory> Xhci<R, M> {
         self.regs.write(register + 4, (value >> 32) as u32);
     }
 
-    fn until(&mut self, mut done: impl FnMut(&mut Self) -> bool, wait: &mut dyn FnMut() -> bool) -> Result<(), UsbError> {
+    fn until(
+        &mut self,
+        mut done: impl FnMut(&mut Self) -> bool,
+        wait: &mut dyn FnMut() -> bool,
+    ) -> Result<(), UsbError> {
         while !done(self) {
             if !wait() {
                 return Err(UsbError::Timeout);
@@ -319,7 +323,8 @@ impl<R: Regs, M: SharedMemory> Xhci<R, M> {
 
     fn doorbell(&mut self, slot: u8, target: u8) {
         self.memory.barrier();
-        self.regs.write(self.doorbells + 4 * usize::from(slot), u32::from(target));
+        self.regs
+            .write(self.doorbells + 4 * usize::from(slot), u32::from(target));
     }
 
     /// Whether it's stopped by an error of its own, after which nothing it says can be believed.
@@ -354,7 +359,10 @@ impl<R: Regs, M: SharedMemory> Xhci<R, M> {
         let Some(index) = self.slot_index(event.slot()) else {
             return;
         };
-        let Some(pipe) = self.slots[index].pipes.iter_mut().find(|pipe| pipe.dci != 0 && pipe.dci == event.endpoint())
+        let Some(pipe) = self.slots[index]
+            .pipes
+            .iter_mut()
+            .find(|pipe| pipe.dci != 0 && pipe.dci == event.endpoint())
         else {
             return;
         };
@@ -507,7 +515,10 @@ impl<R: Regs, M: SharedMemory> Xhci<R, M> {
         for at in (area..area + RINGS).step_by(4) {
             self.memory.store32(at, 0);
         }
-        self.store64(DCBAA + 8 * usize::from(id), self.memory.base() + (area + OUTPUT_CONTEXT) as u64);
+        self.store64(
+            DCBAA + 8 * usize::from(id),
+            self.memory.base() + (area + OUTPUT_CONTEXT) as u64,
+        );
         self.slots[index] = Slot {
             id,
             ..Default::default()
@@ -520,7 +531,8 @@ impl<R: Regs, M: SharedMemory> Xhci<R, M> {
         let index = self.slot_index(id).ok_or(UsbError::Disconnected)?;
         self.slots[index] = Slot::default();
         self.store64(DCBAA + 8 * usize::from(id), 0);
-        self.command_ok(Trb::new(trb::DISABLE_SLOT, 0, 0, 0).with_slot(id), wait).map(|_| ())
+        self.command_ok(Trb::new(trb::DISABLE_SLOT, 0, 0, 0).with_slot(id), wait)
+            .map(|_| ())
     }
 
     fn clear_input(&mut self) {
@@ -690,13 +702,18 @@ impl<R: Regs, M: SharedMemory> Xhci<R, M> {
         let (id, dci) = (self.slots[index].id, self.slots[index].pipes[pipe].dci);
         let mut state = self.endpoint_state(index, dci);
         if state == ENDPOINT_HALTED {
-            self.command_ok(Trb::new(trb::RESET_ENDPOINT, 0, 0, 0).with_slot(id).with_endpoint(dci), wait)?;
+            self.command_ok(
+                Trb::new(trb::RESET_ENDPOINT, 0, 0, 0).with_slot(id).with_endpoint(dci),
+                wait,
+            )?;
             state = self.endpoint_state(index, dci);
         }
         if state == ENDPOINT_STOPPED || state == ENDPOINT_ERROR {
             let dequeue = self.slots[index].pipes[pipe].ring.dequeue_pointer(&self.memory);
             self.command_ok(
-                Trb::new(trb::SET_TR_DEQUEUE, dequeue, 0, 0).with_slot(id).with_endpoint(dci),
+                Trb::new(trb::SET_TR_DEQUEUE, dequeue, 0, 0)
+                    .with_slot(id)
+                    .with_endpoint(dci),
                 wait,
             )?;
         }
@@ -708,7 +725,10 @@ impl<R: Regs, M: SharedMemory> Xhci<R, M> {
     fn cancel(&mut self, index: usize, pipe: usize, wait: &mut dyn FnMut() -> bool) -> Result<(), UsbError> {
         let (id, dci) = (self.slots[index].id, self.slots[index].pipes[pipe].dci);
         // An endpoint that's halted or stopped already says so, and is recovered the same either way.
-        let _ = self.command(Trb::new(trb::STOP_ENDPOINT, 0, 0, 0).with_slot(id).with_endpoint(dci), wait)?;
+        let _ = self.command(
+            Trb::new(trb::STOP_ENDPOINT, 0, 0, 0).with_slot(id).with_endpoint(dci),
+            wait,
+        )?;
         self.recover(index, pipe, wait)
     }
 
@@ -782,7 +802,13 @@ impl<R: Regs, M: SharedMemory> Xhci<R, M> {
         Ok(moved)
     }
 
-    pub fn control_out(&mut self, id: u8, setup: Setup, data: &[u8], wait: &mut dyn FnMut() -> bool) -> Result<(), UsbError> {
+    pub fn control_out(
+        &mut self,
+        id: u8,
+        setup: Setup,
+        data: &[u8],
+        wait: &mut dyn FnMut() -> bool,
+    ) -> Result<(), UsbError> {
         let setup = Setup {
             length: data.len() as u16,
             ..setup
@@ -791,14 +817,25 @@ impl<R: Regs, M: SharedMemory> Xhci<R, M> {
     }
 
     /// Reads a bulk or interrupt endpoint until `buffer` is full or a packet comes short.
-    pub fn bulk_in(&mut self, id: u8, endpoint: u8, buffer: &mut [u8], wait: &mut dyn FnMut() -> bool) -> Result<usize, UsbError> {
+    pub fn bulk_in(
+        &mut self,
+        id: u8,
+        endpoint: u8,
+        buffer: &mut [u8],
+        wait: &mut dyn FnMut() -> bool,
+    ) -> Result<usize, UsbError> {
         let index = self.slot_index(id).ok_or(UsbError::Disconnected)?;
         let pipe = self.pipe_index(index, endpoint)?;
         let bounce = Self::buffer_offset(index, pipe);
         let mut total = 0;
         for chunk in buffer.chunks_mut(BUFFER_SIZE) {
             let address = self.memory.base() + bounce as u64;
-            self.start_td(index, pipe, &[Trb::normal(address, chunk.len() as u32)], chunk.len() as u32)?;
+            self.start_td(
+                index,
+                pipe,
+                &[Trb::normal(address, chunk.len() as u32)],
+                chunk.len() as u32,
+            )?;
             let moved = self.wait_td(index, pipe, wait)?.min(chunk.len());
             self.memory.read(bounce, &mut chunk[..moved]);
             total += moved;
@@ -809,14 +846,25 @@ impl<R: Regs, M: SharedMemory> Xhci<R, M> {
         Ok(total)
     }
 
-    pub fn bulk_out(&mut self, id: u8, endpoint: u8, data: &[u8], wait: &mut dyn FnMut() -> bool) -> Result<(), UsbError> {
+    pub fn bulk_out(
+        &mut self,
+        id: u8,
+        endpoint: u8,
+        data: &[u8],
+        wait: &mut dyn FnMut() -> bool,
+    ) -> Result<(), UsbError> {
         let index = self.slot_index(id).ok_or(UsbError::Disconnected)?;
         let pipe = self.pipe_index(index, endpoint)?;
         let bounce = Self::buffer_offset(index, pipe);
         for chunk in data.chunks(BUFFER_SIZE) {
             self.memory.write(bounce, chunk);
             let address = self.memory.base() + bounce as u64;
-            self.start_td(index, pipe, &[Trb::normal(address, chunk.len() as u32)], chunk.len() as u32)?;
+            self.start_td(
+                index,
+                pipe,
+                &[Trb::normal(address, chunk.len() as u32)],
+                chunk.len() as u32,
+            )?;
             if self.wait_td(index, pipe, wait)? != chunk.len() {
                 return Err(UsbError::Transaction);
             }
@@ -882,4 +930,3 @@ impl<R: Regs, M: SharedMemory> Xhci<R, M> {
         self.interrupts
     }
 }
-

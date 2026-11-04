@@ -293,7 +293,10 @@ macro_rules! define_xhci {
                 take(
                     &BLOCK,
                     hermes_dt::nodes::$node::BAR_ADDRESS as usize,
-                    (hermes_dt::nodes::$node::IRQ, hermes_dt::nodes::$node::IRQ_PRIORITY),
+                    (
+                        hermes_dt::nodes::$node::IRQ,
+                        hermes_dt::nodes::$node::IRQ_PRIORITY,
+                    ),
                 )
             }
         }

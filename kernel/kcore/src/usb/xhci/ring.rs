@@ -17,7 +17,7 @@ pub struct ProducerRing {
 
 impl ProducerRing {
     pub fn new<M: SharedMemory>(memory: &mut M, offset: usize, size: usize) -> Self {
-        assert!(size >= 2 && offset % 64 == 0);
+        assert!(size >= 2 && offset.is_multiple_of(64));
         for index in 0..size {
             write(memory, offset + index * trb::SIZE, Trb::default());
         }

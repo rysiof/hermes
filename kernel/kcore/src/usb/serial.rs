@@ -48,7 +48,15 @@ impl LineCoding {
     /// CDC's 7 bytes: the rate, stop bits as 0 for one and 2 for two, parity, and data bits.
     pub fn to_cdc(self) -> [u8; 7] {
         let [a, b, c, d] = self.baud.to_le_bytes();
-        [a, b, c, d, if self.stop_bits == 2 { 2 } else { 0 }, self.parity, self.data_bits]
+        [
+            a,
+            b,
+            c,
+            d,
+            if self.stop_bits == 2 { 2 } else { 0 },
+            self.parity,
+            self.data_bits,
+        ]
     }
 }
 
@@ -79,7 +87,10 @@ pub fn start_ftdi<P: Pipes>(pipes: &mut P, line: LineCoding) -> Result<(), UsbEr
     pipes.control_out(out(FTDI_SET_BAUD_RATE, value, index), &[])?;
     let parity = u16::from(line.parity.min(2));
     let stop = if line.stop_bits == 2 { 2u16 } else { 0 };
-    pipes.control_out(out(FTDI_SET_DATA, u16::from(line.data_bits) | parity << 8 | stop << 11, 0), &[])?;
+    pipes.control_out(
+        out(FTDI_SET_DATA, u16::from(line.data_bits) | parity << 8 | stop << 11, 0),
+        &[],
+    )?;
     pipes.control_out(out(FTDI_SET_FLOW_CTRL, 0, 0), &[])?;
     pipes.control_out(out(FTDI_MODEM_CTRL, FTDI_DTR_RTS_ON, 0), &[])?;
     // Data that's waiting is sent within a millisecond, rather than the default 16.
@@ -89,7 +100,10 @@ pub fn start_ftdi<P: Pipes>(pipes: &mut P, line: LineCoding) -> Result<(), UsbEr
 /// Sets a CDC ACM port's line, and turns DTR and RTS on.
 pub fn start_cdc_acm<P: Pipes>(pipes: &mut P, control: u8, line: LineCoding) -> Result<(), UsbError> {
     let index = u16::from(control);
-    pipes.control_out(Setup::new(CLASS | INTERFACE, SET_LINE_CODING, 0, index, 7), &line.to_cdc())?;
+    pipes.control_out(
+        Setup::new(CLASS | INTERFACE, SET_LINE_CODING, 0, index, 7),
+        &line.to_cdc(),
+    )?;
     pipes.control_out(
         Setup::new(CLASS | INTERFACE, SET_CONTROL_LINE_STATE, CONTROL_LINES_ON, index, 0),
         &[],

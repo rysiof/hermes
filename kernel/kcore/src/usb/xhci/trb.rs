@@ -121,7 +121,12 @@ impl Trb {
     }
 
     pub fn words(&self) -> [u32; 4] {
-        [self.parameter as u32, (self.parameter >> 32) as u32, self.status, self.control]
+        [
+            self.parameter as u32,
+            (self.parameter >> 32) as u32,
+            self.status,
+            self.control,
+        ]
     }
 
     pub fn from_words(words: [u32; 4]) -> Self {

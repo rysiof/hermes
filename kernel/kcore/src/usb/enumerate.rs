@@ -112,11 +112,20 @@ pub enum Class {
     /// Bulk-Only Transport, SCSI's transparent command set.
     MassStorage { interface: u8, bulk_in: u8, bulk_out: u8 },
     /// A keyboard's boot protocol.
-    Keyboard { interface: u8, endpoint: u8, max_packet: u16 },
+    Keyboard {
+        interface: u8,
+        endpoint: u8,
+        max_packet: u16,
+    },
     /// FTDI's FT232, which is what QEMU's `usb-serial` is.
     Ftdi { bulk_in: u8, bulk_out: u8, max_packet: u16 },
     /// CDC's abstract control model: a modem, or anything that looks like a serial port.
-    CdcAcm { control: u8, bulk_in: u8, bulk_out: u8, max_packet: u16 },
+    CdcAcm {
+        control: u8,
+        bulk_in: u8,
+        bulk_out: u8,
+        max_packet: u16,
+    },
     /// A hub, with its status change endpoint.
     Hub { endpoint: u8 },
     /// Nothing here drives it.
@@ -138,8 +147,10 @@ pub fn classify(info: &DeviceInfo) -> Class {
     if info.device.vendor == FTDI_VENDOR
         && FTDI_PRODUCTS.contains(&info.device.product)
         && let Some(first) = interfaces.first()
-        && let (Some(bulk_in), Some(bulk_out)) =
-            (first.find(TransferKind::Bulk, true), first.find(TransferKind::Bulk, false))
+        && let (Some(bulk_in), Some(bulk_out)) = (
+            first.find(TransferKind::Bulk, true),
+            first.find(TransferKind::Bulk, false),
+        )
     {
         return Class::Ftdi {
             bulk_in: bulk_in.address,
@@ -182,8 +193,10 @@ pub fn classify(info: &DeviceInfo) -> Class {
             // Abstract control model, with its data interface somewhere after.
             (CLASS_CDC, 0x02, _) => {
                 if let Some(data) = data_interface(interfaces)
-                    && let (Some(bulk_in), Some(bulk_out)) =
-                        (data.find(TransferKind::Bulk, true), data.find(TransferKind::Bulk, false))
+                    && let (Some(bulk_in), Some(bulk_out)) = (
+                        data.find(TransferKind::Bulk, true),
+                        data.find(TransferKind::Bulk, false),
+                    )
                 {
                     return Class::CdcAcm {
                         control: interface.number,
@@ -252,10 +265,16 @@ mod tests {
     fn a_device_giving_less_than_it_says_is_refused() {
         let mut descriptors = Descriptors::storage();
         descriptors.config_short_by = 7;
-        assert_eq!(describe(&mut FakeDevice::new(descriptors)), Err(UsbError::BadDescriptor));
+        assert_eq!(
+            describe(&mut FakeDevice::new(descriptors)),
+            Err(UsbError::BadDescriptor)
+        );
         let mut descriptors = Descriptors::storage();
         descriptors.device_short_by = 1;
-        assert_eq!(describe(&mut FakeDevice::new(descriptors)), Err(UsbError::BadDescriptor));
+        assert_eq!(
+            describe(&mut FakeDevice::new(descriptors)),
+            Err(UsbError::BadDescriptor)
+        );
     }
 
     #[test]

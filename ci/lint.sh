@@ -118,6 +118,18 @@ for board in "${!PLATFORMS[@]}"; do
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
             "--//build:app_overlay=//tests/dma:${overlay}_overlay" //drivers/... //kernel:kernel || status=1
     done
+    # Nor does the USB host: tests/usb's overlay enables the controller, on the boards with PCI. Then with
+    # each class driver, and without any.
+    case "${board}" in
+        qemu_x86_64 | qemu_arm64 | qemu_riscv64)
+            for extra in "SHELL=y,FILE_SYSTEM=y" "USBH_MSC_CLASS=n,USBH_HID=n,USBH_FTDI=n,USBH_CDC_ACM=n,USBH_HUB=n"; do
+                bazel build --config=lint --keep_going \
+                    "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                    --//build:app_overlay=//tests/usb:storage_overlay "--//build:kconfig_extra=${extra}" \
+                    //drivers/... //kernel:kernel || status=1
+            done
+            ;;
+    esac
 done
 # The TrustZone-M Secure image, in its own configuration: the Non-secure board's, as its Secure side.
 # Calls held by the scheduler lock rather than a mutex, which is the other half of hermes::tz.

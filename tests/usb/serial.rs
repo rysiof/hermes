@@ -62,7 +62,7 @@ hermes::ktest! {
     fn a_long_line_comes_back_whole_across_many_packets() {
         let port = port();
         // Many times the 64 bytes of a packet, each of which has its own two bytes of status.
-        let sent: Vec<u8> = (0..2000).map(|i| b'a' + (i % 26) as u8).chain([b'\n']).collect();
+        let sent: Vec<u8> = (0..2000).map(|i| b'a' + (i % 26) as u8).chain(*b"\n").collect();
         port.write(&sent).unwrap();
         assert_eq!(line(port), reply(&sent));
     }

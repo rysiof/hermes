@@ -40,7 +40,10 @@ pub const fn speed_from_id(id: u32) -> Option<Speed> {
 impl SlotContext {
     pub fn words(&self) -> [u32; 4] {
         [
-            self.route & 0xf_ffff | u32::from(self.speed) << 20 | u32::from(self.hub) << 26 | u32::from(self.entries) << 27,
+            self.route & 0xf_ffff
+                | u32::from(self.speed) << 20
+                | u32::from(self.hub) << 26
+                | u32::from(self.entries) << 27,
             u32::from(self.root_port) << 16 | u32::from(self.ports) << 24,
             0,
             0,
@@ -146,7 +149,10 @@ mod tests {
         let keyboard = endpoint(0x81, TransferKind::Interrupt, 8, 10);
         assert_eq!(interval(&keyboard, Speed::Full), 6);
         assert_eq!(interval(&endpoint(0x81, TransferKind::Interrupt, 8, 1), Speed::Full), 3);
-        assert_eq!(interval(&endpoint(0x81, TransferKind::Interrupt, 8, 255), Speed::Low), 10);
+        assert_eq!(
+            interval(&endpoint(0x81, TransferKind::Interrupt, 8, 255), Speed::Low),
+            10
+        );
         // A high speed one says its exponent.
         assert_eq!(interval(&endpoint(0x81, TransferKind::Interrupt, 8, 4), Speed::High), 3);
         assert_eq!(interval(&endpoint(0x81, TransferKind::Bulk, 512, 0), Speed::High), 0);
@@ -175,7 +181,10 @@ mod tests {
             root_port: 2,
             ports: 8,
         };
-        assert_eq!(slot.words(), [0x13 | 1 << 20 | 1 << 26 | 3 << 27, 2 << 16 | 8 << 24, 0, 0]);
+        assert_eq!(
+            slot.words(),
+            [0x13 | 1 << 20 | 1 << 26 | 3 << 27, 2 << 16 | 8 << 24, 0, 0]
+        );
         assert_eq!(speed_from_id(3), Some(Speed::High));
         assert_eq!(speed_from_id(0), None);
     }

@@ -145,7 +145,11 @@ impl Bot {
         match moved {
             Ok(_) => {}
             Err(UsbError::Stall) => {
-                let endpoint = if matches!(data, Data::Out(_)) { self.bulk_out } else { self.bulk_in };
+                let endpoint = if matches!(data, Data::Out(_)) {
+                    self.bulk_out
+                } else {
+                    self.bulk_in
+                };
                 pipes.clear_halt(endpoint)?;
             }
             Err(error) => {
@@ -214,7 +218,9 @@ impl Bot {
     pub fn inquiry<P: Pipes>(&mut self, pipes: &mut P) -> Result<Inquiry, UsbError> {
         let mut answer = [0u8; 36];
         let cdb = [INQUIRY, 0, 0, 0, answer.len() as u8, 0];
-        let residue = self.passed(pipes, &cdb, Data::In(&mut answer)).map_err(CommandError::usb)?;
+        let residue = self
+            .passed(pipes, &cdb, Data::In(&mut answer))
+            .map_err(CommandError::usb)?;
         // Short of the vendor and product, it hasn't said what it is.
         if residue as usize > answer.len() - 32 {
             return Err(UsbError::Protocol);
@@ -247,7 +253,9 @@ impl Bot {
     pub fn read_capacity<P: Pipes>(&mut self, pipes: &mut P) -> Result<(u64, u32), UsbError> {
         let mut answer = [0u8; 8];
         let cdb = [READ_CAPACITY_10, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        let residue = self.passed(pipes, &cdb, Data::In(&mut answer)).map_err(CommandError::usb)?;
+        let residue = self
+            .passed(pipes, &cdb, Data::In(&mut answer))
+            .map_err(CommandError::usb)?;
         if residue != 0 {
             return Err(UsbError::Protocol);
         }
@@ -262,7 +270,7 @@ impl Bot {
 
     fn check_range(&self, block: u64, length: usize) -> Result<usize, UsbError> {
         let size = self.block_size as usize;
-        if size == 0 || length % size != 0 {
+        if size == 0 || !length.is_multiple_of(size) {
             return Err(UsbError::Unsupported);
         }
         let count = (length / size) as u64;
@@ -353,7 +361,7 @@ pub fn check_csw(csw: &[u8], tag: u32, length: usize) -> Result<Status, UsbError
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::usb::fake::{Descriptors, Fault, FakeDevice};
+    use crate::usb::fake::{Descriptors, FakeDevice, Fault};
 
     fn started() -> (FakeDevice, Bot) {
         let mut device = FakeDevice::new(Descriptors::storage());
@@ -388,18 +396,31 @@ mod tests {
     fn the_end_of_the_disk_is_kept_to() {
         let (mut device, mut bot) = started();
         let mut buffer = [0u8; 1024];
-        assert_eq!(bot.read(&mut device, bot.blocks - 1, &mut buffer), Err(UsbError::Unsupported));
+        assert_eq!(
+            bot.read(&mut device, bot.blocks - 1, &mut buffer),
+            Err(UsbError::Unsupported)
+        );
         assert_eq!(bot.read(&mut device, 0, &mut buffer[..100]), Err(UsbError::Unsupported));
         bot.read(&mut device, bot.blocks - 2, &mut buffer).unwrap();
     }
 
     #[test]
     fn a_csw_with_the_wrong_signature_tag_or_size_is_not_believed() {
-        for fault in [Fault::CswSignature, Fault::CswTag, Fault::CswShort, Fault::CswResidue, Fault::PhaseError] {
+        for fault in [
+            Fault::CswSignature,
+            Fault::CswTag,
+            Fault::CswShort,
+            Fault::CswResidue,
+            Fault::PhaseError,
+        ] {
             let (mut device, mut bot) = started();
             device.fault = Some(fault);
             let mut buffer = [0u8; 512];
-            assert_eq!(bot.read(&mut device, 0, &mut buffer), Err(UsbError::Protocol), "{fault:?}");
+            assert_eq!(
+                bot.read(&mut device, 0, &mut buffer),
+                Err(UsbError::Protocol),
+                "{fault:?}"
+            );
             // And the device is reset, then works again.
             assert_eq!(device.resets, 1, "{fault:?}");
             bot.read(&mut device, 0, &mut buffer).unwrap();

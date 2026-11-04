@@ -1,10 +1,9 @@
 // A keyboard on the controller, with keys pressed from QEMU's monitor as a person at its console would, and
 // reported by its boot protocol on its interrupt endpoint. Included by each test, which says how fast it is.
 
-
 use hermes::input::{self, EV_SYN, Event, KEY_A, KEY_B};
-use hermes_drivers::input::InputRef;
 use hermes::usb::{self, Class, ClassKind};
+use hermes_drivers::input::InputRef;
 
 const KEY_LEFTSHIFT: u16 = 42;
 const KEY_ENTER: u16 = 28;

@@ -27,7 +27,26 @@ fn string(text: &str) -> Vec<u8> {
 fn device(vendor: u16, product: u16, class: u8, max_packet0: u8) -> [u8; 18] {
     let [v0, v1] = vendor.to_le_bytes();
     let [p0, p1] = product.to_le_bytes();
-    [18, 1, 0x00, 0x02, class, 0, 0, max_packet0, v0, v1, p0, p1, 0, 0, 1, 2, 3, 1]
+    [
+        18,
+        1,
+        0x00,
+        0x02,
+        class,
+        0,
+        0,
+        max_packet0,
+        v0,
+        v1,
+        p0,
+        p1,
+        0,
+        0,
+        1,
+        2,
+        3,
+        1,
+    ]
 }
 
 impl Descriptors {
@@ -246,13 +265,29 @@ impl FakeDevice {
     fn csw(&mut self) -> Vec<u8> {
         let fault = self.now.take();
         let mut csw = Vec::new();
-        let signature: u32 = if fault == Some(Fault::CswSignature) { 0x5342_5356 } else { 0x5342_5355 };
+        let signature: u32 = if fault == Some(Fault::CswSignature) {
+            0x5342_5356
+        } else {
+            0x5342_5355
+        };
         csw.extend_from_slice(&signature.to_le_bytes());
-        let tag = if fault == Some(Fault::CswTag) { self.tag + 1 } else { self.tag };
+        let tag = if fault == Some(Fault::CswTag) {
+            self.tag + 1
+        } else {
+            self.tag
+        };
         csw.extend_from_slice(&tag.to_le_bytes());
-        let residue = if fault == Some(Fault::CswResidue) { self.length + 1 } else { self.residue };
+        let residue = if fault == Some(Fault::CswResidue) {
+            self.length + 1
+        } else {
+            self.residue
+        };
         csw.extend_from_slice(&residue.to_le_bytes());
-        csw.push(if fault == Some(Fault::PhaseError) { 2 } else { self.status });
+        csw.push(if fault == Some(Fault::PhaseError) {
+            2
+        } else {
+            self.status
+        });
         if fault == Some(Fault::CswShort) {
             csw.pop();
         }
@@ -262,7 +297,11 @@ impl FakeDevice {
 
 fn reply(source: &[u8], setup: Setup, buffer: &mut [u8], short_by: usize) -> usize {
     let length = source.len().min(usize::from(setup.length)).min(buffer.len());
-    let length = if usize::from(setup.length) > 9 { length - short_by.min(length) } else { length };
+    let length = if usize::from(setup.length) > 9 {
+        length - short_by.min(length)
+    } else {
+        length
+    };
     buffer[..length].copy_from_slice(&source[..length]);
     length
 }
@@ -284,7 +323,12 @@ impl Pipes for FakeDevice {
                 if self.descriptors.strings_stall {
                     return Err(UsbError::Stall);
                 }
-                let found = self.descriptors.strings.iter().find(|(i, _)| *i == index).map(|(_, s)| s.clone());
+                let found = self
+                    .descriptors
+                    .strings
+                    .iter()
+                    .find(|(i, _)| *i == index)
+                    .map(|(_, s)| s.clone());
                 found.map(|s| reply(&s, setup, buffer, 0)).ok_or(UsbError::Stall)
             }
             (0xa1, 0xfe, _) => {

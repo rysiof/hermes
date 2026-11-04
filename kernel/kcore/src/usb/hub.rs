@@ -36,7 +36,8 @@ pub struct HubDescriptor {
 
 impl HubDescriptor {
     pub fn parse(bytes: &[u8]) -> Result<Self, UsbError> {
-        if bytes.len() < 7 || usize::from(bytes[0]) < 7 || usize::from(bytes[0]) > bytes.len() || bytes[1] != desc::HUB {
+        if bytes.len() < 7 || usize::from(bytes[0]) < 7 || usize::from(bytes[0]) > bytes.len() || bytes[1] != desc::HUB
+        {
             return Err(UsbError::BadDescriptor);
         }
         let ports = bytes[2];
@@ -60,11 +61,17 @@ impl HubDescriptor {
 /// A port's status, then what's changed.
 pub fn port_status<P: Pipes>(pipes: &mut P, port: u8) -> Result<(u16, u16), UsbError> {
     let mut status = [0u8; 4];
-    let length = pipes.control_in(Setup::new(IN | CLASS | OTHER, GET_STATUS, 0, u16::from(port), 4), &mut status)?;
+    let length = pipes.control_in(
+        Setup::new(IN | CLASS | OTHER, GET_STATUS, 0, u16::from(port), 4),
+        &mut status,
+    )?;
     if length != 4 {
         return Err(UsbError::Protocol);
     }
-    Ok((u16::from_le_bytes([status[0], status[1]]), u16::from_le_bytes([status[2], status[3]])))
+    Ok((
+        u16::from_le_bytes([status[0], status[1]]),
+        u16::from_le_bytes([status[2], status[3]]),
+    ))
 }
 
 pub fn set_port_feature<P: Pipes>(pipes: &mut P, port: u8, feature: u16) -> Result<(), UsbError> {
@@ -72,7 +79,10 @@ pub fn set_port_feature<P: Pipes>(pipes: &mut P, port: u8, feature: u16) -> Resu
 }
 
 pub fn clear_port_feature<P: Pipes>(pipes: &mut P, port: u8, feature: u16) -> Result<(), UsbError> {
-    pipes.control_out(Setup::new(CLASS | OTHER, CLEAR_FEATURE, feature, u16::from(port), 0), &[])
+    pipes.control_out(
+        Setup::new(CLASS | OTHER, CLEAR_FEATURE, feature, u16::from(port), 0),
+        &[],
+    )
 }
 
 /// A device's speed behind a full or high speed hub, from its port's status.
@@ -103,9 +113,18 @@ mod tests {
         // QEMU's usb-hub.
         let hub = HubDescriptor::parse(&[0x0a, 0x29, 8, 0x0a, 0, 1, 0, 0, 0xff, 0xff]).unwrap();
         assert_eq!(hub.ports, 8);
-        assert_eq!(HubDescriptor::parse(&[0x0a, 0x29, 8, 0, 0, 1, 0]), Err(UsbError::BadDescriptor));
-        assert_eq!(HubDescriptor::parse(&[7, 0x29, 0, 0, 0, 1, 0]), Err(UsbError::Unsupported));
-        assert_eq!(HubDescriptor::parse(&[7, 0x29, 16, 0, 0, 1, 0]), Err(UsbError::Unsupported));
+        assert_eq!(
+            HubDescriptor::parse(&[0x0a, 0x29, 8, 0, 0, 1, 0]),
+            Err(UsbError::BadDescriptor)
+        );
+        assert_eq!(
+            HubDescriptor::parse(&[7, 0x29, 0, 0, 0, 1, 0]),
+            Err(UsbError::Unsupported)
+        );
+        assert_eq!(
+            HubDescriptor::parse(&[7, 0x29, 16, 0, 0, 1, 0]),
+            Err(UsbError::Unsupported)
+        );
     }
 
     #[test]

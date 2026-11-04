@@ -100,7 +100,10 @@ fn run() -> Result<(), Error> {
         println!("  {:<12} {:>5} bytes", entry.name(), entry.size);
     }
     let readme = fs::read("/usb/README.TXT")?;
-    println!("README.TXT: {}", core::str::from_utf8(&readme).unwrap_or("?").trim_end());
+    println!(
+        "README.TXT: {}",
+        core::str::from_utf8(&readme).unwrap_or("?").trim_end()
+    );
     fs::write("/usb/HERMES.TXT", b"written over USB\n")?;
     let back = fs::read("/usb/HERMES.TXT")?;
     println!("HERMES.TXT: {}", core::str::from_utf8(&back).unwrap_or("?").trim_end());

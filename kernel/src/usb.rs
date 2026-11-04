@@ -11,18 +11,18 @@
 //! hermes::fs::mount("usb", hermes::usb::disk(0)?)?;
 //! ```
 
-use hermes_drivers::bus::IrqCell as KCell;
 use crate::sync::{Locked, Semaphore};
 use crate::thread;
 use crate::time::{self, Timeout};
 use core::sync::atomic::{AtomicU32, Ordering};
+use hermes_drivers::bus::IrqCell as KCell;
 use hermes_drivers::usb::xhci::{self as hw, Controller, Mmio};
 use hermes_kcore::irq::IrqClaim;
+use hermes_kcore::usb::Pipes;
+pub use hermes_kcore::usb::Setup;
 use hermes_kcore::usb::desc::{self, DeviceDescriptor, Endpoint};
 use hermes_kcore::usb::enumerate::{self, describe};
 use hermes_kcore::usb::xhci::{InterruptRegisters, PORT_CONNECTED, SLOTS};
-use hermes_kcore::usb::Pipes;
-pub use hermes_kcore::usb::Setup;
 
 pub use hermes_kcore::usb::enumerate::{Class, DeviceInfo, Name};
 pub use hermes_kcore::usb::{Speed, UsbError};
@@ -81,6 +81,7 @@ struct Record {
     root_port: u8,
     route: u32,
     /// Hubs between it and the root port.
+    #[cfg_attr(not(CONFIG_USBH_HUB), allow(dead_code))]
     depth: u8,
     /// Its hub's slot and port, or 0 for a root port.
     parent: u8,
@@ -102,6 +103,8 @@ struct Host {
     scanned: bool,
 }
 
+// Only ever the one, in a static, where its size is what it is whichever it holds.
+#[allow(clippy::large_enum_variant)]
 enum Stack {
     Unopened,
     Open(Host),
@@ -188,25 +191,30 @@ struct DevicePipes<'a> {
 
 impl Pipes for DevicePipes<'_> {
     fn control_in(&mut self, setup: Setup, buffer: &mut [u8]) -> Result<usize, UsbError> {
-        self.xhci.control_in(self.slot, setup, buffer, &mut waiter(self.interrupts, CONTROL_MS))
+        self.xhci
+            .control_in(self.slot, setup, buffer, &mut waiter(self.interrupts, CONTROL_MS))
     }
 
     fn control_out(&mut self, setup: Setup, data: &[u8]) -> Result<(), UsbError> {
-        self.xhci.control_out(self.slot, setup, data, &mut waiter(self.interrupts, CONTROL_MS))
+        self.xhci
+            .control_out(self.slot, setup, data, &mut waiter(self.interrupts, CONTROL_MS))
     }
 
     fn bulk_in(&mut self, endpoint: u8, buffer: &mut [u8]) -> Result<usize, UsbError> {
-        self.xhci.bulk_in(self.slot, endpoint, buffer, &mut waiter(self.interrupts, BULK_MS))
+        self.xhci
+            .bulk_in(self.slot, endpoint, buffer, &mut waiter(self.interrupts, BULK_MS))
     }
 
     fn bulk_out(&mut self, endpoint: u8, data: &[u8]) -> Result<(), UsbError> {
-        self.xhci.bulk_out(self.slot, endpoint, data, &mut waiter(self.interrupts, BULK_MS))
+        self.xhci
+            .bulk_out(self.slot, endpoint, data, &mut waiter(self.interrupts, BULK_MS))
     }
 
     fn clear_halt(&mut self, endpoint: u8) -> Result<(), UsbError> {
         let mut wait = waiter(self.interrupts, CONTROL_MS);
         self.xhci.reset_endpoint(self.slot, endpoint, &mut wait)?;
-        self.xhci.control_out(self.slot, Setup::clear_halt(endpoint), &[], &mut wait)
+        self.xhci
+            .control_out(self.slot, Setup::clear_halt(endpoint), &[], &mut wait)
     }
 }
 
@@ -251,11 +259,14 @@ impl Host {
 
     fn set_up(&mut self, slot: u8, place: Place) -> Result<Record, UsbError> {
         let mut wait = self.wait(CONTROL_MS);
-        self.xhci.address_device(slot, place.root_port, place.route, place.speed, &mut wait)?;
+        self.xhci
+            .address_device(slot, place.root_port, place.route, place.speed, &mut wait)?;
         // At low and full speed EP0's packets might be bigger than 8, which the descriptor's start says.
         if matches!(place.speed, Speed::Low | Speed::Full) {
             let mut head = [0u8; 8];
-            let length = self.xhci.control_in(slot, Setup::get_descriptor(desc::DEVICE, 0, 0, 8), &mut head, &mut wait)?;
+            let length =
+                self.xhci
+                    .control_in(slot, Setup::get_descriptor(desc::DEVICE, 0, 0, 8), &mut head, &mut wait)?;
             let max_packet = DeviceDescriptor::max_packet0(&head[..length])?;
             if max_packet != place.speed.initial_max_packet0() {
                 self.xhci.set_max_packet0(slot, max_packet, &mut wait)?;
@@ -266,9 +277,11 @@ impl Host {
         let (endpoints, count) = class_endpoints(&info, class);
         let hub_ports = self.hub_ports(slot, class)?;
         if count > 0 || hub_ports.is_some() {
-            self.xhci.configure_endpoints(slot, &endpoints[..count], hub_ports, &mut wait)?;
+            self.xhci
+                .configure_endpoints(slot, &endpoints[..count], hub_ports, &mut wait)?;
         }
-        self.pipes(slot).control_out(Setup::set_configuration(info.configuration.value), &[])?;
+        self.pipes(slot)
+            .control_out(Setup::set_configuration(info.configuration.value), &[])?;
         // A class driver that can't start the device leaves it listed, as nothing but.
         let state = self.start_class(slot, class, hub_ports).unwrap_or(State::None);
         Ok(Record {
@@ -288,7 +301,9 @@ impl Host {
     #[cfg(CONFIG_USBH_HUB)]
     fn hub_ports(&mut self, slot: u8, class: Class) -> Result<Option<u8>, UsbError> {
         match class {
-            Class::Hub { .. } => Ok(Some(hermes_kcore::usb::hub::HubDescriptor::read(&mut self.pipes(slot))?.ports)),
+            Class::Hub { .. } => Ok(Some(
+                hermes_kcore::usb::hub::HubDescriptor::read(&mut self.pipes(slot))?.ports,
+            )),
             _ => Ok(None),
         }
     }
@@ -300,7 +315,7 @@ impl Host {
 
     #[allow(unused_variables)]
     fn start_class(&mut self, slot: u8, class: Class, hub_ports: Option<u8>) -> Result<State, UsbError> {
-        let mut pipes = self.pipes(slot);
+        let pipes = &mut self.pipes(slot);
         Ok(match class {
             #[cfg(CONFIG_USBH_MSC_CLASS)]
             Class::MassStorage {
@@ -309,15 +324,16 @@ impl Host {
                 bulk_out,
             } => {
                 let mut bot = hermes_kcore::usb::msc::Bot::new(interface, bulk_in, bulk_out);
-                bot.start(&mut pipes)?;
+                bot.start(pipes)?;
                 State::Disk(bot)
             }
             #[cfg(CONFIG_USBH_HID)]
             Class::Keyboard {
                 interface, endpoint, ..
             } => {
-                hermes_kcore::usb::hid::start_boot_keyboard(&mut pipes, interface)?;
-                self.xhci.start_in(slot, endpoint, hermes_kcore::usb::hid::REPORT_LENGTH)?;
+                hermes_kcore::usb::hid::start_boot_keyboard(pipes, interface)?;
+                self.xhci
+                    .start_in(slot, endpoint, hermes_kcore::usb::hid::REPORT_LENGTH)?;
                 State::Keyboard {
                     keyboard: hermes_kcore::usb::hid::BootKeyboard::new(),
                     endpoint,
@@ -329,7 +345,7 @@ impl Host {
                 bulk_out,
                 max_packet,
             } => {
-                hermes_kcore::usb::serial::start_ftdi(&mut pipes, Default::default())?;
+                hermes_kcore::usb::serial::start_ftdi(pipes, Default::default())?;
                 State::Serial(SerialState::new(bulk_in, bulk_out, max_packet, true))
             }
             #[cfg(CONFIG_USBH_CDC_ACM)]
@@ -339,14 +355,14 @@ impl Host {
                 bulk_out,
                 max_packet,
             } => {
-                hermes_kcore::usb::serial::start_cdc_acm(&mut pipes, control, Default::default())?;
+                hermes_kcore::usb::serial::start_cdc_acm(pipes, control, Default::default())?;
                 State::Serial(SerialState::new(bulk_in, bulk_out, max_packet, false))
             }
             #[cfg(CONFIG_USBH_HUB)]
             Class::Hub { .. } => {
                 let ports = hub_ports.unwrap_or(0);
                 for port in 1..=ports {
-                    hermes_kcore::usb::hub::set_port_feature(&mut pipes, port, hermes_kcore::usb::hub::PORT_POWER)?;
+                    hermes_kcore::usb::hub::set_port_feature(pipes, port, hermes_kcore::usb::hub::PORT_POWER)?;
                 }
                 State::Hub { ports }
             }
@@ -356,8 +372,11 @@ impl Host {
 
     /// Gives back a device's slot, and those of everything behind it if it's a hub.
     fn detach(&mut self, slot: u8) {
-        let children: [Option<u8>; SLOTS] =
-            core::array::from_fn(|index| self.devices[index].filter(|record| record.parent == slot).map(|r| r.slot));
+        let children: [Option<u8>; SLOTS] = core::array::from_fn(|index| {
+            self.devices[index]
+                .filter(|record| record.parent == slot)
+                .map(|r| r.slot)
+        });
         for child in children.into_iter().flatten() {
             self.detach(child);
         }
@@ -369,7 +388,14 @@ impl Host {
         self.devices
             .iter()
             .flatten()
-            .find(|record| record.parent == parent && (if parent == 0 { record.root_port } else { record.parent_port }) == port)
+            .find(|record| {
+                record.parent == parent
+                    && (if parent == 0 {
+                        record.root_port
+                    } else {
+                        record.parent_port
+                    }) == port
+            })
             .map(|record| record.slot)
     }
 
@@ -642,7 +668,10 @@ pub fn no_ops(count: usize) -> Result<(), UsbError> {
 /// A control transfer to the `nth` device's EP0, for what a class driver doesn't do.
 pub fn control_in(nth: usize, setup: Setup, buffer: &mut [u8]) -> Result<usize, UsbError> {
     with_host(|host| {
-        let index = (0..SLOTS).filter(|index| host.devices[*index].is_some()).nth(nth).ok_or(UsbError::Disconnected)?;
+        let index = (0..SLOTS)
+            .filter(|index| host.devices[*index].is_some())
+            .nth(nth)
+            .ok_or(UsbError::Disconnected)?;
         let slot = index as u8 + 1;
         host.pipes(slot).control_in(setup, buffer)
     })
@@ -672,7 +701,9 @@ mod disk {
     pub fn disk(nth: usize) -> Result<UsbDisk, StorageError> {
         with_host(|host| {
             host.rescan();
-            let index = host.nth(nth, |state| matches!(state, State::Disk(_))).ok_or(UsbError::Disconnected)?;
+            let index = host
+                .nth(nth, |state| matches!(state, State::Disk(_)))
+                .ok_or(UsbError::Disconnected)?;
             let Some(Record {
                 slot,
                 state: State::Disk(bot),
@@ -723,7 +754,7 @@ mod disk {
         }
 
         fn check(&self, sector: u64, length: usize) -> Result<(), StorageError> {
-            if length % SECTOR_SIZE != 0 || length == 0 {
+            if !length.is_multiple_of(SECTOR_SIZE) || length == 0 {
                 return Err(StorageError::Misaligned);
             }
             let count = (length / SECTOR_SIZE) as u64;
@@ -796,12 +827,10 @@ mod keyboard {
                 return Err(UsbError::Disconnected);
             };
             let mut report = [0u8; hermes_kcore::usb::hid::REPORT_LENGTH];
-            match xhci.poll_in(*slot, *endpoint, &mut report, &mut waiter(interrupts, CONTROL_MS)) {
-                Some(Ok(length)) => {
-                    self.events.with(|events| keyboard.report(&report[..length], |event| events.push(event)));
-                }
-                // A NAK never ends a transfer, so an error is the device's, and the next is tried.
-                Some(Err(_)) | None => {}
+            // A NAK never ends a transfer, so an error is the device's, and the next is tried.
+            if let Some(Ok(length)) = xhci.poll_in(*slot, *endpoint, &mut report, &mut waiter(interrupts, CONTROL_MS)) {
+                self.events
+                    .with(|events| keyboard.report(&report[..length], |event| events.push(event)));
             }
             xhci.start_in(*slot, *endpoint, report.len())
         }
@@ -823,7 +852,9 @@ mod keyboard {
     /// The `nth` keyboard, as an input device. It's there whether or not a keyboard is, and says nothing
     /// until one is.
     pub fn keyboard(nth: usize) -> Option<hermes_drivers::input::InputRef> {
-        KEYBOARDS.get(nth).map(|keyboard| keyboard as hermes_drivers::input::InputRef)
+        KEYBOARDS
+            .get(nth)
+            .map(|keyboard| keyboard as hermes_drivers::input::InputRef)
     }
 }
 
@@ -883,10 +914,15 @@ mod serial {
     }
 
     impl UsbSerial {
-        fn with<R>(&self, f: impl FnOnce(&mut SerialState, &mut DevicePipes<'_>) -> Result<R, UsbError>) -> Result<R, UsbError> {
+        fn with<R>(
+            &self,
+            f: impl FnOnce(&mut SerialState, &mut DevicePipes<'_>) -> Result<R, UsbError>,
+        ) -> Result<R, UsbError> {
             let nth = self.nth;
             with_host(|host| {
-                let index = host.nth(nth, |state| matches!(state, State::Serial(_))).ok_or(UsbError::Disconnected)?;
+                let index = host
+                    .nth(nth, |state| matches!(state, State::Serial(_)))
+                    .ok_or(UsbError::Disconnected)?;
                 let Host {
                     xhci,
                     devices,
@@ -929,10 +965,14 @@ mod serial {
                     let mut data = [0u8; RECEIVED];
                     let length = length.min(data.len());
                     let mut wait = waiter(pipes.interrupts, CONTROL_MS);
-                    if let Some(result) = pipes.xhci.poll_in(pipes.slot, serial.bulk_in, &mut data[..length], &mut wait) {
+                    if let Some(result) = pipes
+                        .xhci
+                        .poll_in(pipes.slot, serial.bulk_in, &mut data[..length], &mut wait)
+                    {
                         let mut length = result?;
                         if serial.ftdi {
-                            length = hermes_kcore::usb::serial::ftdi_strip(&mut data[..length], usize::from(serial.packet));
+                            length =
+                                hermes_kcore::usb::serial::ftdi_strip(&mut data[..length], usize::from(serial.packet));
                         }
                         serial.put(&data[..length]);
                     }
