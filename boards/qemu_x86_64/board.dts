@@ -11,6 +11,7 @@
         hermes,sram = &ram0;
         hermes,memprot = &paging;
         hermes,console = &uart0;
+        hermes,modem-uart = &uart1;
         hermes,intc = &lapic;
         hermes,timer = &lapic;
     };
@@ -116,6 +117,14 @@
             reg = <0x3f8 0x8>;
             interrupt-parent = <&ioapic>;
             interrupts = <4 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        /* COM2, QEMU's second -serial: a modem's line, see docs/DESIGN.md §7.43. */
+        uart1: serial@2f8 {
+            compatible = "hermes,ns16550-pio";
+            reg = <0x2f8 0x8>;
+            interrupt-parent = <&ioapic>;
+            interrupts = <3 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
         rtc0: rtc@70 {

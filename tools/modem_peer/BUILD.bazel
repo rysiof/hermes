@@ -1,0 +1,26 @@
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
+
+# The far ends of a modem's line, for tests/cellular: our own PPP, AT and CMUX, written from the RFCs and
+# 3GPP's specifications, and Leshan's LwM2M server driven by its REST API. See docs/DESIGN.md §7.43.
+py_library(
+    name = "lib",
+    srcs = [
+        "line.py",
+        "modem.py",
+        "ppp.py",
+    ],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+)
+
+exports_files([
+    "cellular_peer.py",
+    "ppp_link_peer.py",
+])
+
+py_test(
+    name = "modem_peer_test",
+    size = "small",
+    srcs = ["modem_peer_test.py"],
+    deps = [":lib"],
+)

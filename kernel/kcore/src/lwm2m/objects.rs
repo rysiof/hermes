@@ -337,7 +337,7 @@ impl Objects {
         let resource = self.writable(path)?;
         let integer = |value: Value<'_>| match value {
             Value::Integer(n) | Value::Time(n) => Ok(n),
-            Value::Float(f) if f.fract() == 0.0 && f.abs() < 9.0e15 => Ok(f as i64),
+            Value::Float(f) if f % 1.0 == 0.0 && f > -9.0e15 && f < 9.0e15 => Ok(f as i64),
             _ => Err(Error::BadRequest),
         };
         let positive = |value: Value<'_>| u32::try_from(integer(value)?).map_err(|_| Error::BadRequest);

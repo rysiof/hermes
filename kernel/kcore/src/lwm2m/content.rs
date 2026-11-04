@@ -350,7 +350,7 @@ fn decode_senml(objects: &Objects, payload: &[u8], f: Sink<'_>) -> Result<(), Er
         let (kind, number, boolean, length) = value.ok_or(Error::BadRequest)?;
         let given = match kind {
             b'v' if matches!(resource.kind, Kind::Integer | Kind::Time) => {
-                if number.fract() != 0.0 {
+                if number % 1.0 != 0.0 {
                     return Err(Error::BadRequest);
                 }
                 Value::Integer(number as i64)

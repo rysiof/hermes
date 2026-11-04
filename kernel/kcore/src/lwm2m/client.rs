@@ -310,7 +310,7 @@ impl<'e> Client<'e> {
         for (slot, a) in found.iter_mut().zip(self.attributes.iter()) {
             *slot = a.filter(|a| a.path.contains(path));
         }
-        found.sort_by_key(|a| a.map_or(0, |a| a.path.depth()));
+        found.sort_unstable_by_key(|a| a.map_or(0, |a| a.path.depth()));
         for a in found.iter().flatten() {
             pmin = a.pmin.unwrap_or(pmin);
             pmax = a.pmax.unwrap_or(pmax);

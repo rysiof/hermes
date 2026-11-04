@@ -11,6 +11,7 @@
         hermes,sram = &ram0;
         hermes,memprot = &mpu;
         hermes,console = &uart0;
+        hermes,modem-uart = &uart1;
         hermes,intc = &nvic;
         hermes,timer = &systick;
     };
@@ -42,6 +43,14 @@
             interrupt-parent = <&nvic>;
             /* Receive, then transmit: UART 0's lines on the AN385. */
             interrupts = <0 HERMES_IRQ_PRIO_DEFAULT>, <1 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        /* UART 1, QEMU's second -serial: a modem's line, see docs/DESIGN.md §7.43. */
+        uart1: serial@40005000 {
+            compatible = "arm,cmsdk-uart";
+            reg = <0x40005000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <2 HERMES_IRQ_PRIO_DEFAULT>, <3 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
         /* QEMU models neither the buttons being pressed, nor these LEDs doing anything but remembering. */

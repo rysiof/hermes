@@ -85,6 +85,8 @@ pub mod mcumgr;
 pub mod mdio;
 #[cfg(CONFIG_HEAP)]
 pub mod mem;
+#[cfg(CONFIG_MODEM_MODULES)]
+pub mod modem;
 pub mod mem_blocks;
 #[cfg(CONFIG_MM)]
 pub mod mm;

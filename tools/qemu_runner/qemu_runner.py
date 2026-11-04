@@ -29,6 +29,7 @@ import coredump_check
 import log_decode
 import net_peer
 import power_cut
+import serial_peer
 
 # QEMU exit status meaning success, per exit mechanism.
 SUCCESS_STATUS = {
@@ -913,6 +914,9 @@ def main():
     parser.add_argument("--layout", help="The board's devicetree, compiled, for the flash's partitions.")
     parser.add_argument("--flash-size", help="How big the flash is.")
     parser.add_argument("--flash-arg", action="append", default=[], help="QEMU's arguments for the flash, with {file}.")
+    parser.add_argument("--serial-peer", help="A script for the far end of a serial line or network: see serial_peer.py.")
+    parser.add_argument("--serial-peer-arg", action="append", default=[], help="What the serial peer is told.")
+    parser.add_argument("--serial-peer-data", action="append", default=[], help="A file the serial peer is given.")
     args = parser.parse_args()
     if args.scenario:
         return run_scenario(args)
@@ -940,6 +944,11 @@ def main():
     if args.net_raw_peer:
         raw_peer = net_peer.RawPeer()
         args.qemu_arg = [arg.replace("{raw_port}", str(raw_peer.port)) for arg in args.qemu_arg]
+
+    line_peer = None
+    if args.serial_peer:
+        line_peer = serial_peer.SerialPeer(args.serial_peer, args.serial_peer_arg, args.serial_peer_data)
+        args.qemu_arg = line_peer.substitute(args.qemu_arg)
 
     audio_wav = None
     if args.audio_expect:
@@ -1028,6 +1037,8 @@ def main():
             print(f"net_peer: {note}")
     if raw_peer:
         problems += raw_peer.problems
+    if line_peer:
+        problems += line_peer.finish()
     if stranger:
         problems += stranger.finish()
     log_problems = check_logs(args, output)

@@ -168,6 +168,8 @@ struct V6Router {
 struct Interface {
     present: bool,
     failed: bool,
+    /// A link with only one other end and no link-layer addresses, such as PPP's: its frames are IP packets.
+    point_to_point: bool,
     mac: [u8; 6],
     ipv4: Option<Ipv4Config>,
     dhcp: Option<dhcpv4::Client>,
@@ -190,6 +192,7 @@ impl Interface {
         Self {
             present: false,
             failed: false,
+            point_to_point: false,
             mac: [0; 6],
             ipv4: None,
             dhcp: None,
@@ -376,6 +379,7 @@ pub struct PollReport {
 enum Next {
     Loopback,
     Ethernet { iface: usize, mac: [u8; 6] },
+    PointToPoint { iface: usize },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -652,6 +656,18 @@ impl<
         if F::IPV6 {
             self.add_v6_address(index, ipv6_link_local(mac), 64, u64::MAX, now);
         }
+        Some(index)
+    }
+
+    /// Adds a point-to-point interface, such as PPP's, whose device sends and receives IP packets with nothing
+    /// in front, and says which it is. Everything routed to it goes to the other end, so nothing is resolved.
+    /// It's IPv4 only, as IPV6CP isn't here.
+    pub fn add_point_to_point(&mut self) -> Option<usize> {
+        let index = self.ifaces.iter().position(|i| !i.present)?;
+        let interface = &mut self.ifaces[index];
+        *interface = Interface::new();
+        interface.present = true;
+        interface.point_to_point = true;
         Some(index)
     }
 
@@ -1290,7 +1306,11 @@ impl<
                         taken += 1;
                         self.stats.frames_in = self.stats.frames_in.wrapping_add(1);
                         let frame = &buffers.rx[..length.min(buffers.rx.len())];
-                        self.input_frame(&mut ctx, index, frame);
+                        if self.ifaces[index].point_to_point {
+                            self.input_ip(&mut ctx, Some(index), frame);
+                        } else {
+                            self.input_frame(&mut ctx, index, frame);
+                        }
                     }
                     Ok(None) => break,
                     Err(LinkError::Busy | LinkError::BadFrame) => break,
@@ -1338,7 +1358,7 @@ impl<
             if F::DHCPV4 && F::IPV4 && F::UDP {
                 self.poll_dhcp(ctx, index);
             }
-            if F::IPV6 {
+            if F::IPV6 && !self.ifaces[index].point_to_point {
                 self.poll_ndp(ctx, index);
             }
         }
@@ -1542,6 +1562,12 @@ impl<
                     });
                 }
                 let (iface, config) = self.iface_for_v4(dst).ok_or(TxError::NoRoute)?;
+                if self.ifaces[iface].point_to_point {
+                    return Ok(Route {
+                        next: Next::PointToPoint { iface },
+                        src,
+                    });
+                }
                 let mac = if dst.is_broadcast() || (config.prefix < 31 && dst == config.broadcast()) {
                     BROADCAST_MAC
                 } else if dst.is_multicast() {
@@ -1769,6 +1795,12 @@ impl<
                     ctx.blocked = true;
                     Err(TxError::Busy)
                 }
+            }
+            Next::PointToPoint { iface } => {
+                let tx = core::mem::take(&mut ctx.tx);
+                let result = self.send_link(ctx, iface, &tx[start..start + length]);
+                ctx.tx = tx;
+                result
             }
             Next::Ethernet { iface, mac } => {
                 let from = start - ETHERNET_HEADER;

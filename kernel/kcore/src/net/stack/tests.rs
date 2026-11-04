@@ -2161,3 +2161,52 @@ fn pure_noise_breaks_nothing_either() {
         host.take_sent();
     }
 }
+
+/// A PPP link's interface: IP packets with nothing in front, no ARP, and everything to the far end.
+#[test]
+fn a_point_to_point_interface_sends_and_takes_bare_ip() {
+    let mut net = Box::new(Net::new());
+    net.set_secret([1, 2]);
+    assert_eq!(net.add_point_to_point(), Some(0));
+    let local = Ipv4Addr::new(10, 64, 0, 2);
+    let peer = Ipv4Addr::new(10, 64, 0, 1);
+    net.set_ipv4(
+        0,
+        Some(Ipv4Config {
+            address: local,
+            prefix: 32,
+            gateway: Some(peer),
+            dns: None,
+        }),
+    )
+    .unwrap();
+    let mut host = Host {
+        net,
+        link: TestLink::default(),
+        rx: vec![0; MAX_FRAME],
+        tx: vec![0; Net::TX_BUFFER],
+        reassembly: vec![0; 4096],
+        now: 0,
+    };
+    let udp = host.net.udp_open().unwrap();
+    host.net.udp_bind(udp, sa(Ipv4Addr::UNSPECIFIED, 4000)).unwrap();
+    // To the far end itself, and to somewhere beyond it, both straight out with no ARP.
+    host.net.udp_send(udp, Some(sa(peer, 7)), b"near").unwrap();
+    host.net.udp_send(udp, Some(sa(FAR, 7)), b"far").unwrap();
+    host.poll();
+    let sent = host.take_sent();
+    assert_eq!(sent.len(), 2, "{sent:02x?}");
+    for (packet, (dst, data)) in sent.iter().zip([(peer, &b"near"[..]), (FAR, &b"far"[..])]) {
+        let ip = Ipv4::parse(packet).unwrap();
+        assert_eq!((ip.src, ip.dst, ip.protocol), (local, dst, PROTO_UDP));
+        assert_eq!(&ip.payload[UDP_HEADER..], data);
+    }
+    // And what comes back is IP too, with no Ethernet header to look for.
+    host.give(ipv4(FAR, local, PROTO_UDP, &udp4(FAR, local, 7, 4000, b"back")));
+    let mut out = [0; 16];
+    assert_eq!(host.net.udp_recv(udp, &mut out), Ok((4, sa(FAR, 7))));
+    // Nothing of IPv6 starts on it.
+    host.now = 10_000;
+    host.poll();
+    assert!(host.take_sent().is_empty());
+}
