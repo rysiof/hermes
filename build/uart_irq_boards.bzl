@@ -23,6 +23,7 @@ UART_IRQ_BOARDS = [
     "qemu_riscv64_sv39",
     "qemu_sifive_u",
     "qemu_x86",
+    "qemu_x86_lakemont",
     "qemu_x86_64",
     "qemu_zcu102",
     "qemu_zynq_a9",

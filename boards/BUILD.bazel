@@ -81,6 +81,8 @@ filegroup(
         "//boards/qemu_x86_64:defconfig",
         "//boards/qemu_x86:board.dts",
         "//boards/qemu_x86:defconfig",
+        "//boards/qemu_x86_lakemont:board.dts",
+        "//boards/qemu_x86_lakemont:defconfig",
         "//boards/qemu_xtensa:board.dts",
         "//boards/qemu_xtensa:defconfig",
         "//boards/qemu_zcu102:board.dts",

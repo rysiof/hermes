@@ -343,6 +343,25 @@ _NEW_ARCH_BOARDS = {
         "exit": "isa_debug_exit",
         "cpu_resets_per_reset": 2,
     },
+    # Quark's Lakemont core is a Pentium's instruction set with a local APIC. QEMU has no Lakemont, and
+    # Zephyr's qemu_x86_lakemont ran on qemu32, a Pentium Pro, as qemu_x86 does: CMOV and the rest of
+    # i686 there run without complaint. A Pentium with its APIC refuses them, as a Lakemont would.
+    "qemu_x86_lakemont": {
+        "platform": "//build/platforms:x86_32",
+        "qemu": "qemu-system-i386",
+        "qemu_args": [
+            "-machine",
+            "q35",
+            "-cpu",
+            "pentium,+apic",
+            "-m",
+            "64M",
+            "-device",
+            "isa-debug-exit,iobase=0xf4,iosize=0x04",
+        ],
+        "exit": "isa_debug_exit",
+        "cpu_resets_per_reset": 2,
+    },
     # With no semihosting, this has a software trap for it: see the port.
     "qemu_leon3": {
         "platform": "//build/platforms:sparc32",
