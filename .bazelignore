@@ -1,0 +1,3 @@
+# Agents' worktrees live here, each a full checkout with its own bazel-* links into an output base:
+# without this, //... loads their packages, and the external repos behind those links, as this workspace's.
+.claude
