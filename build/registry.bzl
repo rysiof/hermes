@@ -447,6 +447,8 @@ DISK_ARGS = {
     "virtio_pci": {b: _VIRTIO_BLK_PCI for b in _VIRTIO_MMIO_BOARDS + ["qemu_x86_64"]},
     # A USB stick, on an xHCI controller the test's own arguments add first, with `id=xhci`.
     "usb": {b: ["-device", "usb-storage,bus=xhci.0,drive=disk0"] + _VIRTIO_DRIVE for b in ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"]},
+    # The same behind port 2 of a hub the test's arguments put on root port 1.
+    "usb_hub": {b: ["-device", "usb-storage,bus=xhci.0,port=1.2,drive=disk0"] + _VIRTIO_DRIVE for b in ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"]},
     "virtio_read_only": {
         "qemu_riscv64": VIRTIO_MMIO_ARGS + ["-device", "virtio-blk-device,drive=disk0", "-drive", "if=none,id=disk0,format=raw,readonly=on,file={file}"],
         "qemu_x86_64": ["-device", "virtio-blk-pci,drive=disk0", "-drive", "if=none,id=disk0,format=raw,readonly=on,file={file}"],

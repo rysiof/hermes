@@ -42,6 +42,30 @@ hermes_test(
 )
 
 hermes_test(
+    name = "hub",
+    srcs = ["hub.rs"],
+    bench = True,
+    boards = _BOARDS,
+    conf = "storage.conf",
+    disk = "usb_hub",
+    disk_expect = ["HUB.TXT=written through a hub\n"],
+    disk_fsck = True,
+    disk_mkfs = "16",
+    disk_put = ["FROMHOST.TXT=from the host\n"],
+    disk_size = "16M",
+    overlay = "usb.overlay",
+    qemu_args = _XHCI + [
+        "-device",
+        "usb-hub,bus=xhci.0,port=1,id=hub",
+        "-device",
+        "usb-kbd,bus=xhci.0,port=1.1",
+    ],
+    size = "medium",
+    timeout_secs = 180,
+    deps = ["//drivers"],
+)
+
+hermes_test(
     name = "hotplug",
     srcs = [
         "hotplug.rs",
