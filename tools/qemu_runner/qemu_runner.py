@@ -25,6 +25,7 @@ import audio_check
 import can_peer
 import log_decode
 import net_peer
+import tap_peer
 
 # QEMU exit status meaning success, per exit mechanism.
 SUCCESS_STATUS = {
@@ -842,9 +843,16 @@ def main():
         "--can-peer",
         help="Run in a namespace with a vcan interface, which QEMU's arguments join, and this script on it.",
     )
+    parser.add_argument(
+        "--tap-peer",
+        help="Run in a namespace with a tap device, which QEMU's arguments take as tap0, and this program on it.",
+    )
+    parser.add_argument("--tap-peer-arg", action="append", default=[], help="An argument for the tap peer.")
     args = parser.parse_args()
     if args.can_peer and not can_peer.inside():
         return can_peer.reexec()
+    if args.tap_peer and not tap_peer.inside():
+        return tap_peer.reexec()
     args.transcript_patterns = None
     if args.transcript:
         with open(args.transcript, encoding="utf-8") as f:
@@ -904,6 +912,8 @@ def main():
     else:
         cmd = [args.image]
     stranger = can_peer.Peer(args.can_peer, args.timeout) if args.can_peer else None
+    if args.tap_peer:
+        stranger = tap_peer.Peer(args.tap_peer, args.tap_peer_arg, args.timeout)
     session_steps = None
     if args.session:
         with open(args.session, encoding="utf-8") as f:
