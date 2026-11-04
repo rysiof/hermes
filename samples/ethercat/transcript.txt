@@ -1,0 +1,23 @@
+Hermes EtherCAT sample: a master and a line of three
+scan: 3 slaves
+slave 0 at 0x1000: HRM-DO8, vendor 0x48524d53, product 0x0d08, distributed clocks yes
+slave 1 at 0x1001: HRM-DI8, vendor 0x48524d53, product 0x0108, distributed clocks yes
+slave 2 at 0x1002: HRM-AIO, vendor 0x48524d53, product 0x0a10, distributed clocks yes
+# Each refuses INIT to OP with 0x0011, invalid requested state change, and is acknowledged.
+esm: PREOP; straight to OP: Err\(State \{ position: 0, status: 18, code: 17 \}\)
+image: 3 bytes out, 5 in, working counter 6
+esm: SAFEOP
+dc: delays 500 and 1000 ns, clocks within 0 ns
+esm: OP
+# DI8 is wired to DO8; AIO answers last frame's setpoint, inverted.
+cycle 0: DO8 0x00, DI8 0x00, AIO 0xffff
+cycle 100: DO8 0x64, DI8 0x64, AIO 0xd953
+# The simulator's 200th frame of process data breaks the line after DI8, for 20 frames, and meanwhile the inputs
+# are the last that counted, from cycle 197.
+cycle 198: working counter 3, not 6
+cycle 200: DO8 0xc8, DI8 0xc5, AIO 0xb36f
+cycle 218: the line's whole again, after 20 cycles
+# And the one in SAFEOP before OP.
+301 cycles, 20 with the wrong working counter, 0 frames lost
+esm: INIT
+done

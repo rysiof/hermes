@@ -1,0 +1,22 @@
+load("//build:defs.bzl", "hermes_sample")
+
+# The four boards with virtio-net, each with a line of three slaves simulated by tools/ethercat_sim on the
+# other end of QEMU's -netdev socket.
+hermes_sample(
+    name = "ethercat",
+    srcs = ["main.rs"],
+    boards = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_x86_64"],
+    conf = "prj.conf",
+    frame_peer = "//tools/ethercat_sim:ethercat_sim.py",
+    overlay = "eth.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "socket,id=n0,connect=127.0.0.1:{frame_port}",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    transcript = "transcript.txt",
+    deps = ["//drivers"],
+)
