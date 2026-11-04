@@ -18,6 +18,7 @@ declare -A PLATFORMS=(
     [qemu_x86_64_smp]=//build/platforms:x86_64
     [qemu_cortex_m0]=//build/platforms:cortex_m0
     [qemu_arm64_el3]=//build/platforms:arm64
+    [qemu_arm64_el2]=//build/platforms:arm64
     [qemu_arm64_fp]=//build/platforms:arm64_fp
     [qemu_arm64_gicv2]=//build/platforms:arm64
     [qemu_zcu102]=//build/platforms:arm64
