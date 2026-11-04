@@ -379,12 +379,27 @@ PORT_BOARDS_WITH_RAM = [b for b in PORT_BOARDS if b not in SMALL_RAM_BOARDS]
 # own tests ask for. A U54's eight PMP entries hold an image and a stack and little else.
 PORT_BOARDS_WITH_MANY_REGIONS = [b for b in PORT_BOARDS_WITH_USER_MODE if b != "qemu_sifive_u"]
 
+# Boards that run beside a TrustZone-M Secure image, as their `secure_image`, which QEMU starts: see
+# docs/DESIGN.md §7.40. Not in EVERY_BOARD, so samples and the usual lists leave them out: tests that
+# want one name it.
+_TRUSTZONE_NS_BOARDS = {
+    "qemu_cortex_m33_ns": {
+        "platform": "//build/platforms:cortex_m33",
+        "qemu": "qemu-system-arm",
+        "qemu_args": ["-machine", "mps2-an505"] + _SEMIHOSTING,
+        "exit": "semihosting",
+        "secure_image": "//boards/qemu_cortex_m33_ns/secure",
+    },
+}
+TRUSTZONE_NS_BOARDS = sorted(_TRUSTZONE_NS_BOARDS.keys())
+
 BOARDS.update(_ARM32_M_BOARDS)
 BOARDS.update(_ARM32_AR_BOARDS)
 BOARDS.update(_ARM64_BOARDS)
 BOARDS.update(_RISCV_BOARDS)
 BOARDS.update(_SMP_BOARDS)
 BOARDS.update(_NEW_ARCH_BOARDS)
+BOARDS.update(_TRUSTZONE_NS_BOARDS)
 
 # Other boards that can really reset themselves, as tests of that need. mps3-an536 can't, and
 # nothing answers on zcu102 or Versal with no firmware.
@@ -440,6 +455,6 @@ DISK_ARGS = {
 PFLASH_SIZE = {"qemu_arm64": "64M", "qemu_riscv32": "32M", "qemu_riscv64": "32M"}
 
 # Every board there is, once each, as samples run on them all unless they need what a board lacks.
-EVERY_BOARD = sorted(BOARDS.keys())
+EVERY_BOARD = sorted([b for b in BOARDS.keys() if b not in TRUSTZONE_NS_BOARDS])
 # Of those, the ones with user mode, for what loads modules. Not with SMP, as Kconfig has it.
 EVERY_BOARD_WITH_USER_MODE = sorted(ALL_BOARDS + PORT_BOARDS_WITH_USER_MODE)

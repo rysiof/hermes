@@ -106,6 +106,8 @@ pub mod pcie;
 pub mod pm;
 #[cfg(CONFIG_POLL)]
 pub mod poll;
+#[cfg(CONFIG_TRUSTED_EXECUTION_NONSECURE)]
+pub mod psa;
 #[cfg(CONFIG_PWM)]
 pub mod pwm;
 #[cfg(CONFIG_QDEC)]
@@ -151,6 +153,8 @@ pub mod time;
 pub mod timing;
 #[cfg(CONFIG_TRACING)]
 pub mod tracing;
+#[cfg(CONFIG_TRUSTED_EXECUTION_NONSECURE)]
+pub mod tz;
 #[cfg(CONFIG_UART_INTERRUPT_DRIVEN)]
 pub mod uart;
 #[cfg(CONFIG_UDS)]

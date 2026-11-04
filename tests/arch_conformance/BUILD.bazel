@@ -1,5 +1,5 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_QEMU_BOARDS", "ARM32_M_BOARDS", "PORT_BOARDS", "PORT_BOARDS_WITH_USER_MODE")
+load("//build:registry.bzl", "ALL_QEMU_BOARDS", "ARM32_M_BOARDS", "PORT_BOARDS", "PORT_BOARDS_WITH_USER_MODE", "TRUSTZONE_NS_BOARDS")
 
 # The definition of a working port. A new architecture is done when this passes.
 hermes_test(
@@ -10,12 +10,21 @@ hermes_test(
     timeout_secs = 60,
 )
 
+# The same, of a kernel in Non-secure state, beside its Secure image: see docs/DESIGN.md §7.40.
+hermes_test(
+    name = "arch_conformance_nonsecure",
+    srcs = ["main.rs"],
+    boards = TRUSTZONE_NS_BOARDS,
+    conf = "prj.conf",
+    timeout_secs = 60,
+)
+
 # Only Armv8-M has the registers. It ends in the fault they cause, a UsageFault: without them, it
 # would run on down through memory until something else stopped it, if anything did.
 hermes_test(
     name = "stack_limit",
     srcs = ["stack_limit.rs"],
-    boards = ["qemu_cortex_m33", "qemu_cortex_m55"],
+    boards = ["qemu_cortex_m33", "qemu_cortex_m55"] + TRUSTZONE_NS_BOARDS,
     expect_problem = "failed: breaks_the_rule",
     expect_output = "fatal CPU exception: cause 0x6",
 )

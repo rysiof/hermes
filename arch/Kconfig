@@ -125,6 +125,98 @@ config CPU_CORTEX_M55
 	depends on ARCH_ARM32
 	select ARMV8_1_M_MAIN
 
+config ARM_TRUSTZONE_M
+	bool
+	depends on ARMV8_M_MAIN
+	help
+	  TrustZone-M's split into a Secure and a Non-secure image is in use. Selected by either side
+	  of it. Builds `hermes_tz`'s ABI between the two, and its queries of the TT instruction.
+	  A board staying in Secure state alone, as qemu_cortex_m33 does, has none of it.
+
+config TRUSTED_EXECUTION_SECURE
+	bool "This is the Secure image, which partitions memory and peripherals and starts the Non-secure one"
+	depends on ARMV8_M_MAIN
+	select ARM_TRUSTZONE_M
+	help
+	  Builds `hermes_tz::secure`: the SAU, the Non-secure state's setup, the jump to it, and what a
+	  fault from it says. Set by the Secure image's own configuration, not by a board. See
+	  `docs/DESIGN.md` §7.40.
+
+config TRUSTED_EXECUTION_NONSECURE
+	bool "The kernel runs in Non-secure state, beside a Secure image"
+	depends on ARMV8_M_MAIN && !TRUSTED_EXECUTION_SECURE
+	select ARM_TRUSTZONE_M
+	help
+	  Set by the board. Each thread keeps its own EXC_RETURN, as one switched out during a call
+	  into the Secure image has to go back to Secure state, and `hermes::tz` calls that image's
+	  entry points.
+
+config ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS
+	bool "A thread may be switched out while in a Secure call"
+	default y
+	depends on TRUSTED_EXECUTION_NONSECURE
+	help
+	  The Secure image has one stack for calls into it, so only one thread may be inside at a time.
+	  With this, calls are serialized by a mutex, and the thread inside may be preempted, to come
+	  back to Secure state by its own EXC_RETURN. Without, a call holds the scheduler lock for as
+	  long as it takes: interrupts are still taken, but no other thread runs.
+
+config TFM_PARTITION_CRYPTO
+	bool "PSA Crypto, in the Secure image"
+	default y
+	depends on ARM_TRUSTZONE_M
+	help
+	  As TF-M's partition of the name: keys kept in Secure state and used by
+	  their IDs. In the Secure image, builds the crypto service's dispatch, and
+	  without it calls to it are refused. In the Non-secure one, with
+	  PSA_CRYPTO_CLIENT, the API that calls it. See `docs/DESIGN.md` §7.40.
+
+config TFM_PARTITION_INTERNAL_TRUSTED_STORAGE
+	bool "PSA Internal Trusted Storage, in the Secure image"
+	default y
+	depends on ARM_TRUSTZONE_M
+	help
+	  Items in Secure memory, which persistent keys and Protected Storage's
+	  counters are kept in too. In the Secure image, builds the store and its
+	  service; without it there are no persistent keys. In the Non-secure one,
+	  with SECURE_STORAGE, `hermes::psa::its`.
+
+config TFM_PARTITION_PROTECTED_STORAGE
+	bool "PSA Protected Storage, in the Secure image"
+	default y
+	depends on TFM_PARTITION_INTERNAL_TRUSTED_STORAGE
+	help
+	  Items encrypted and authenticated by a key derived in Secure state,
+	  kept in memory Non-secure state can reach, with a rollback counter in
+	  Internal Trusted Storage. In the Non-secure image, with SECURE_STORAGE,
+	  `hermes::psa::ps`.
+
+config TFM_PARTITION_INITIAL_ATTESTATION
+	bool "PSA Initial Attestation, in the Secure image"
+	default y
+	depends on ARM_TRUSTZONE_M
+	help
+	  A token, an EAT as COSE_Sign1 with ES256 in the PSA profile, for a
+	  challenge, saying what the device is and the hashes of both images. In
+	  the Non-secure image, builds `hermes::psa::initial_attestation`.
+
+config PSA_CRYPTO_CLIENT
+	bool "The PSA Crypto API, served by the Secure image"
+	default y
+	depends on TRUSTED_EXECUTION_NONSECURE && TFM_PARTITION_CRYPTO
+	help
+	  As Zephyr's: PSA Crypto's functions are calls into another image, here
+	  the Secure one. Builds `hermes::psa::crypto`.
+
+config SECURE_STORAGE
+	bool "PSA's Secure Storage API, served by the Secure image"
+	default y
+	depends on TRUSTED_EXECUTION_NONSECURE && TFM_PARTITION_INTERNAL_TRUSTED_STORAGE
+	help
+	  `psa_its_*` and `psa_ps_*` as `hermes::psa::its` and `hermes::psa::ps`,
+	  each with its partition, called in the Secure image rather than kept
+	  here, which is what Zephyr's own SECURE_STORAGE does instead.
+
 config FPU
 	bool "The floating point unit, with a context per thread"
 	depends on ARCH_ARM32

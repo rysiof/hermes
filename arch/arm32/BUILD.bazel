@@ -28,5 +28,9 @@ hermes_rust_library(
     deps = [
         "//arch/api",
         "//kernel/kcore",
-    ],
+    ] + select({
+        # TrustZone-M, for what a Non-secure kernel does differently: see tz/.
+        "//build/platforms:is_armv8_m": ["//arch/arm32/tz"],
+        "//conditions:default": [],
+    }),
 )

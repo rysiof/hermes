@@ -1,0 +1,19 @@
+load("//build:defs.bzl", "hermes_secure_image")
+
+# The Secure image beside every image built for qemu_cortex_m33_ns: see docs/DESIGN.md §7.40.
+hermes_secure_image(
+    name = "secure",
+    srcs = [
+        "main.rs",
+        "an505.rs",
+        "services.rs",
+    ],
+    board = "qemu_cortex_m33_ns",
+    conf = "secure.conf",
+    linker_script = "secure.ld",
+    deps = [
+        "//kernel/crypto",
+        "//kernel/psa",
+        "@crates//:zeroize",
+    ],
+)

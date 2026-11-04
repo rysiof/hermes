@@ -20,5 +20,11 @@ hermes_rust_library(
         "//kernel/dfu",
         "//kernel/kcore",
         "//kernel/user",
-    ],
+    ] + select({
+        "//build/platforms:is_armv8_m": [
+            "//arch/arm32/tz",
+            "//kernel/psa",
+        ],
+        "//conditions:default": [],
+    }),
 )

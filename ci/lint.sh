@@ -30,6 +30,7 @@ declare -A PLATFORMS=(
     [qemu_cortex_m4f]=//build/platforms:cortex_m4f
     [qemu_cortex_m7]=//build/platforms:cortex_m7
     [qemu_cortex_m33]=//build/platforms:cortex_m33
+    [qemu_cortex_m33_ns]=//build/platforms:cortex_m33
     [qemu_cortex_m55]=//build/platforms:cortex_m55
     [qemu_x86_64]=//build/platforms:x86_64
     [qemu_cortex_a15]=//build/platforms:cortex_a
@@ -118,6 +119,15 @@ for board in "${!PLATFORMS[@]}"; do
             "--//build:app_overlay=//tests/dma:${overlay}_overlay" //drivers/... //kernel:kernel || status=1
     done
 done
+# The TrustZone-M Secure image, in its own configuration: the Non-secure board's, as its Secure side.
+# Calls held by the scheduler lock rather than a mutex, which is the other half of hermes::tz.
+echo "=== lint: the Secure image of qemu_cortex_m33_ns"
+bazel build --config=lint --keep_going --platforms=//build/platforms:cortex_m33 \
+    --//build:board=//boards/qemu_cortex_m33_ns --//build:app_conf=//boards/qemu_cortex_m33_ns/secure:secure_conf \
+    //boards/qemu_cortex_m33_ns/secure:secure_bin //arch/arm32/tz || status=1
+bazel build --config=lint --keep_going --platforms=//build/platforms:cortex_m33 \
+    --//build:board=//boards/qemu_cortex_m33_ns --//build:kconfig_extra=ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS=n \
+    //kernel:kernel || status=1
 # The samples, each as some of its images build it: see ci/sample_lint_targets.py.
 while read -r board conf overlay targets; do
     echo "=== lint: samples on ${board} with ${conf} ${overlay}"

@@ -34,16 +34,20 @@ def _image_of(target):
 def _image_file(ctx):
     return ctx.attr.binary[0][DefaultInfo].files_to_run.executable
 
-def _emulator_command(ctx, board, image):
-    """The command line that runs `image` on `board`, with the console on stdout."""
+def _emulator_command(ctx, board, image, secure = None):
+    """The command line that runs `image` on `board`, with the console on stdout. With `secure`, the
+    board's TrustZone-M Secure image, that's what QEMU starts, and `image` is only loaded beside it."""
     if "qemu" not in board:
         return '"{}"'.format(image.short_path)
-    return '"{}/{}" -nographic -monitor none {}-serial stdio -no-reboot {} -kernel "{}"'.format(
+    loading = '-kernel "{}"'.format(image.short_path)
+    if secure:
+        loading = '-kernel "{}" -device loader,file="{}"'.format(secure.short_path, image.short_path)
+    return '"{}/{}" -nographic -monitor none {}-serial stdio -no-reboot {} {}'.format(
         ctx.attr._qemu_dir[BuildSettingInfo].value,
         board["qemu"],
         "-serial null " * board.get("console_serial", 0),
         " ".join(board["qemu_args"]),
-        image.short_path,
+        loading,
     )
 
 def _hermes_image_impl(ctx):
@@ -54,9 +58,9 @@ def _hermes_image_impl(ctx):
     ctx.actions.write(
         output = script,
         is_executable = True,
-        content = "#!/bin/bash\nexec {} \"$@\"\n".format(_emulator_command(ctx, BOARDS[ctx.attr.board], out)),
+        content = "#!/bin/bash\nexec {} \"$@\"\n".format(_emulator_command(ctx, BOARDS[ctx.attr.board], out, ctx.file.secure_image)),
     )
-    return [DefaultInfo(files = depset([out]), executable = script, runfiles = ctx.runfiles(files = [out]))]
+    return [DefaultInfo(files = depset([out]), executable = script, runfiles = ctx.runfiles(files = [out] + ([ctx.file.secure_image] if ctx.file.secure_image else [])))]
 
 _hermes_image = rule(
     implementation = _hermes_image_impl,
@@ -67,6 +71,8 @@ _hermes_image = rule(
         "binary": attr.label(mandatory = True, cfg = _board_transition),
         "conf": attr.string(),
         "overlay": attr.string(),
+        # The board's TrustZone-M Secure image, which runs first: BOARDS' `secure_image`.
+        "secure_image": attr.label(allow_single_file = True),
     },
 )
 
@@ -94,7 +100,7 @@ def _hermes_qemu_test_impl(ctx):
         output = script,
         is_executable = True,
         content = """#!/bin/bash
-exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" --console-serial {console_serial} \\
+exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" {secure}--console-serial {console_serial} \\
     --timeout {timeout} {qemu_args} {disk_flags} {extra} "$@"
 """.format(
             runner = runner.files_to_run.executable.short_path,
@@ -102,6 +108,7 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" --console-serial
             exit = "power_off" if ctx.attr.power_off else board["exit"],
             console_serial = board.get("console_serial", 0),
             image = image.short_path,
+            secure = '--secure-image "{}" '.format(ctx.file.secure_image.short_path) if ctx.file.secure_image else "",
             timeout = ctx.attr.timeout_secs,
             qemu_args = qemu_args,
             disk_flags = disk_flags,
@@ -125,7 +132,8 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" --console-serial
     )
     expected = [f for f in (ctx.file.log_expect, ctx.file.telemetry_expect, ctx.file.session, ctx.file.transcript, ctx.file.audio_expect, ctx.file.can_peer, ctx.file.disk_peer) if f]
     disk_files = [_image_of(target) for target in ctx.attr.disk_put_files]
-    runfiles = ctx.runfiles(files = [image] + expected + disk_files + ctx.files.feed).merge(runner.default_runfiles)
+    secure = [ctx.file.secure_image] if ctx.file.secure_image else []
+    runfiles = ctx.runfiles(files = [image] + expected + disk_files + ctx.files.feed + secure).merge(runner.default_runfiles)
     return [DefaultInfo(executable = script, runfiles = runfiles)]
 
 _hermes_qemu_test = rule(
@@ -165,6 +173,7 @@ _hermes_qemu_test = rule(
         "net_raw_peer": attr.bool(),
         "can_peer": attr.label(allow_single_file = True),
         "feed": attr.label_list(allow_files = True),
+        "secure_image": attr.label(allow_single_file = True),
         "_runner": attr.label(
             default = "//tools/qemu_runner",
             cfg = "target",
@@ -297,6 +306,7 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
             binary = ":{}_bin".format(name),
             conf = labels["conf"],
             overlay = labels["overlay"],
+            secure_image = BOARDS[board].get("secure_image"),
         )
     native.filegroup(
         name = name,
@@ -400,6 +410,7 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             disk_peer_args = disk_peer_args,
             power_cuts = power_cuts if "qemu" in BOARDS[board] else 0,
             coredump = coredump,
+            secure_image = BOARDS[board].get("secure_image"),
             size = size,
             tags = tags + ["qemu"] + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
         )
@@ -464,8 +475,32 @@ def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf 
             net_peer = net_peer and on_qemu,
             feed = feed,
             expect_resets = expect_resets if on_qemu else 0,
+            secure_image = BOARDS[board].get("secure_image"),
             size = size,
             tags = ["qemu", "sample"] + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
         )
         tests.append(":" + test_name)
     native.test_suite(name = name + "_test", tests = tests)
+
+def hermes_secure_image(name, srcs, board, conf, linker_script, deps = []):
+    """The TrustZone-M Secure image of `board`, which QEMU starts, and which starts the board's own
+    image in Non-secure state: see `docs/DESIGN.md` §7.40. It's built against that board's devicetree
+    and Kconfig, with `conf` on top to say it's the Secure side, but with none of the kernel: it's
+    `srcs` and `hermes_tz` alone, laid out by `linker_script`. The board names it in BOARDS as its
+    `secure_image`."""
+    hermes_rust_binary(
+        name = name + "_bin",
+        srcs = srcs,
+        crate_root = srcs[0],
+        linker_script = linker_script,
+        tags = ["manual"],
+        deps = ["//arch/arm32/tz"] + deps,
+    )
+    labels = _config_inputs(name, conf, None)
+    _hermes_image(
+        name = name,
+        board = board,
+        binary = ":" + name + "_bin",
+        conf = labels["conf"],
+        visibility = ["//visibility:public"],
+    )
