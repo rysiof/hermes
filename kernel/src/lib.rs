@@ -16,6 +16,8 @@ mod bus;
 pub mod cache;
 #[cfg(CONFIG_CAN)]
 pub mod can;
+#[cfg(CONFIG_CANOPEN)]
+pub mod canopen;
 #[cfg(CONFIG_CHARGER)]
 pub mod charger;
 #[cfg(CONFIG_CLOCK_CONTROL)]

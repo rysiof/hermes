@@ -863,6 +863,24 @@ config J1939
 	  hermes::j1939: a node on a controller, with a thread for its timers. The machines are
 	  kcore::can::j1939.
 
+# Industrial fieldbuses: see section 7.41 of the design.
+
+config CANOPEN
+	bool "CANopen, CiA 301: a node whose object dictionary is its EDS"
+	depends on CAN && MULTITHREADING
+	help
+	  hermes::canopen: NMT, heartbeats, SDO (expedited, segmented and block),
+	  PDOs on SYNC and on events, SYNC and EMCY, on a controller, polled by a
+	  thread of the application's. The machines are kcore::can::canopen.
+	  Zephyr's is CANOPENNODE, a module; this is written for Hermes.
+
+config CANOPEN_STORAGE
+	bool "Store a CANopen node's dictionary through the settings subsystem"
+	depends on CANOPEN && SETTINGS
+	help
+	  0x1010 and 0x1011: values saved as settings under canopen/, and put
+	  back at start and at each reset. Without it, both are refused.
+
 # The time base: see section 7.31 of the design.
 
 config TICKLESS_KERNEL
