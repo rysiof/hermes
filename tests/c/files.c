@@ -67,6 +67,15 @@ static void creating_and_appending(void) {
     struct stat st;
     CHECK_EQ(stat("/ram/LOG.TXT", &st), 0);
     CHECK_EQ(st.st_size, 8);
+    /* Appending set afterwards, by fcntl, is appending too. */
+    fd = open("/ram/LOG.TXT", O_WRONLY);
+    CHECK_EQ(fcntl(fd, F_SETFL, O_APPEND), 0);
+    CHECK(fcntl(fd, F_GETFL) & O_APPEND);
+    CHECK_EQ(lseek(fd, 0, SEEK_SET), 0);
+    CHECK_EQ(write(fd, "3\n", 2), 2);
+    CHECK_EQ(close(fd), 0);
+    CHECK_EQ(stat("/ram/LOG.TXT", &st), 0);
+    CHECK_EQ(st.st_size, 10);
     fd = open("/ram/LOG.TXT", O_WRONLY | O_TRUNC);
     CHECK_EQ(close(fd), 0);
     CHECK_EQ(stat("/ram/LOG.TXT", &st), 0);
@@ -179,6 +188,8 @@ static void descriptors_run_out(void) {
         fds[opened] = fd;
     }
     /* All but the console's three, and the lowest free is the next one given. */
+    CHECK_EQ(fds[0], 3);
+    CHECK_EQ(fds[1], 4);
     CHECK_EQ(opened, CONFIG_POSIX_OPEN_MAX - 3);
     CHECK_EQ(close(fds[2]), 0);
     int again = open("/ram/N2.TXT", O_RDONLY);

@@ -64,7 +64,7 @@ static void threads_return_and_exit_with_values(void) {
 }
 
 static void *nap_then_return(void *arg) {
-    usleep(30000);
+    usleep(5000);
     return arg;
 }
 
@@ -72,13 +72,16 @@ static void stale_handles_name_nobody(void) {
     /* The next thread takes the slot the last one freed: its handle is another, and the old one is nobody's. */
     pthread_t first = start(add_one, NULL);
     CHECK_EQ(pthread_join(first, NULL), 0);
-    pthread_t second = start(nap_then_return, (void *)9);
-    CHECK(!pthread_equal(first, second));
-    CHECK_EQ(pthread_join(first, NULL), ESRCH);
-    CHECK_EQ(pthread_detach(first), ESRCH);
-    void *value;
-    CHECK_EQ(pthread_join(second, &value), 0);
-    CHECK_EQ((intptr_t)value, 9);
+    /* The kernel gives slots out in turn, so going round them all puts a thread in first's slot. */
+    for (int i = 0; i <= CONFIG_MAX_THREADS; i++) {
+        pthread_t second = start(nap_then_return, (void *)9);
+        CHECK(!pthread_equal(first, second));
+        CHECK_EQ(pthread_join(first, NULL), ESRCH);
+        CHECK_EQ(pthread_detach(first), ESRCH);
+        void *value;
+        CHECK_EQ(pthread_join(second, &value), 0);
+        CHECK_EQ((intptr_t)value, 9);
+    }
 }
 
 static volatile int detached_ran;
@@ -307,6 +310,11 @@ static void *errno_of_its_own(void *arg) {
     return (void *)(intptr_t)errno;
 }
 
+static void *errno_at_start(void *arg) {
+    (void)arg;
+    return (void *)(intptr_t)errno;
+}
+
 static void errno_is_per_thread(void) {
     errno = 0;
     pthread_t a = start(errno_of_its_own, (void *)(intptr_t)EIO);
@@ -318,11 +326,14 @@ static void errno_is_per_thread(void) {
     CHECK_EQ((intptr_t)got_a, EIO);
     CHECK_EQ((intptr_t)got_b, ENOENT);
     CHECK_EQ(errno, EAGAIN);
-    /* A new thread starts with none, whatever its slot's last thread left. */
-    pthread_t c = start(errno_of_its_own, (void *)0);
-    void *got_c;
-    pthread_join(c, &got_c);
-    CHECK_EQ((intptr_t)got_c, 0);
+    /* A new thread starts with none, whatever its slot's last thread left: round all the slots, as the
+     * kernel gives them out in turn. */
+    for (int i = 0; i <= CONFIG_MAX_THREADS; i++) {
+        pthread_t c = start(errno_at_start, NULL);
+        void *got_c;
+        pthread_join(c, &got_c);
+        CHECK_EQ((intptr_t)got_c, 0);
+    }
 }
 
 static pthread_key_t key;
@@ -386,6 +397,15 @@ static void *try_read(void *arg) {
     return (void *)(intptr_t)result;
 }
 
+static void *write_then_unlock(void *arg) {
+    (void)arg;
+    int result = pthread_rwlock_wrlock(&rwlock);
+    if (result == 0) {
+        pthread_rwlock_unlock(&rwlock);
+    }
+    return (void *)(intptr_t)result;
+}
+
 static void barriers_and_rwlocks(void) {
     CHECK_EQ(pthread_barrier_init(&barrier, NULL, 0), EINVAL);
     CHECK_EQ(pthread_barrier_init(&barrier, NULL, 3), 0);
@@ -412,6 +432,15 @@ static void barriers_and_rwlocks(void) {
     CHECK_EQ(pthread_rwlock_wrlock(&rwlock), EDEADLK);
     CHECK_EQ(pthread_rwlock_unlock(&rwlock), 0);
     CHECK_EQ(pthread_rwlock_unlock(&rwlock), EPERM);
+    /* A writer of the same priority waiting keeps new readers out, so that readers can't starve it. */
+    CHECK_EQ(pthread_rwlock_rdlock(&rwlock), 0);
+    pthread_t writer = start(write_then_unlock, NULL);
+    usleep(10000);
+    pthread_join(start(try_read, NULL), &result);
+    CHECK_EQ((intptr_t)result, EBUSY);
+    CHECK_EQ(pthread_rwlock_unlock(&rwlock), 0);
+    pthread_join(writer, &result);
+    CHECK_EQ((intptr_t)result, 0);
 }
 
 static sem_t sem;

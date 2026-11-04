@@ -4372,7 +4372,7 @@ servo's integral, the rate and timescale held in holdover. The
 kernel's own mutations, a departure never told to the port and subscriptions never sampled, are caught by the samples on QEMU, and
 a client coil written as 0x00ff by pymodbus's server refusing it.
 
-### 7.46 C interoperability: a C toolchain per board, a C library, hermes.h, and POSIX
+### 7.46 C interoperability: a C toolchain per board, a C library, hermes.h, POSIX and CMSIS-RTOS v2
 
 C, compiled for the board an image is for and linked into it, with a C library of Hermes' own, a C API over the kernel,
 and a POSIX subset by Zephyr's option names. What C there is runs on Hermes threads, and third-party C that knows
@@ -4521,6 +4521,19 @@ waited behind any waiting writer, which the suite's priority tests showed POSIX 
 their own priority or more, on one condition variable, so that the most urgent wakes first. `pthread_getschedparam` said
 SCHED_RR of every thread, whatever it was created with. The suite's `exit` from a helper thread of one program was taken for
 the next program's, until the runner waited for each program's threads. The kernel gained `thread::exit`, for `pthread_exit`.
+
+**What mutations found.** `ci/mutation_test.py` has 42 under `capi:`, one for each protection: join and detach rules,
+stale handles, the order a thread and its record start in, POSIX's priorities, errno per thread and its reset, each mutex
+type, unlocking another's, destroying a locked one, timed locks and waits, a condition variable's clock, nanosleep, hermes.h's
+timeouts, message queues' order and sizes, timer overruns and time left, SIGEV_SIGNAL, keys' destructors, `pthread_once`,
+policies, O_EXCL on names and files, readers and waiting writers, O_APPEND, the lowest descriptor, sockets' byte order,
+`realloc`, `strtol`'s overflow, x86_64's `va_arg`, the ABI check, GPIO's active low, I2C's NACK, and CMSIS's start gate,
+mutexes, flags, semaphores and pools. Each is caught. Five survived the first time, each a test that couldn't see it: the
+kernel gives thread slots out in turn, so a stale handle and a slot's last errno were only met by going round all the slots,
+which the tests now do; O_APPEND set by `fcntl` after `open`, which the kernel's own append doesn't follow; the first
+descriptor's number; and an overflow past 64 bits, where `strtol` had only been given one past the type. One more, readers
+let past a waiting writer, was only seen by the suite's priority tests as a pass either way, and `tests/c:posix` now has a
+writer of the readers' own priority waiting.
 
 **Limits.**
 

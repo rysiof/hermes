@@ -1708,7 +1708,7 @@ MUTATIONS = [
  ('capi: pthread_once runs more than once', 'lib/c/src/posix/pthread.rs', '            if state == 0 {\n                once.state = 1;\n            }\n', '', '//tests/c:posix_qemu_cortex_m3'),
  ("capi: a thread's policy forgotten", 'lib/c/src/posix/pthread.rs', 'policy.write(thread::policy(handle, None).unwrap_or(SCHED_RR));', 'policy.write(SCHED_RR);', '//tests/c:opts_attr_qemu_riscv64'),
  ('capi: a named semaphore made again over O_EXCL', 'lib/c/src/posix/semaphore.rs', '        Some(_) if flags & O_CREAT != 0 && flags & O_EXCL != 0 => return fail(code::EEXIST),\n', '', '//tests/c:posix_qemu_riscv64'),
- ('capi: readers ahead of a waiting writer of their priority', 'lib/c/libc/posix.c', '    while (lock->__writer != 0 || writer_waiting_at(lock, priority)) {', '    while (lock->__writer != 0) {', '//tests/c:opts_rwlock_barrier_spin_qemu_riscv64'),
+ ('capi: readers ahead of a waiting writer of their priority', 'lib/c/libc/posix.c', '    while (lock->__writer != 0 || writer_waiting_at(lock, priority)) {', '    while (lock->__writer != 0 || (writer_waiting_at(lock, priority) && 0)) {', '//tests/c:posix_qemu_riscv64'),
  ('capi: O_APPEND ignored', 'lib/c/src/posix/fs.rs', '        if flags & O_APPEND != 0 {', '        if false {', '//tests/c:files_qemu_riscv64'),
  ('capi: O_EXCL ignored', 'lib/c/src/posix/fs.rs', 'if flags & O_CREAT != 0 && flags & O_EXCL != 0 && kfs::metadata(path).is_ok() {', 'if false {', '//tests/c:files_qemu_arm64'),
  ('capi: not the lowest free descriptor', 'lib/c/src/fd.rs', 'let index = (FIRST..OPEN_MAX).find(|&index| table[index].is_none());', 'let index = (FIRST..OPEN_MAX).rev().find(|&index| table[index].is_none());', '//tests/c:files_qemu_riscv64'),
@@ -1723,7 +1723,7 @@ MUTATIONS = [
  ("capi: a CMSIS mutex that isn't recursive taken twice", 'lib/c/libc/cmsis_os2.c', '    if (m->owner == me && !m->recursive) {', '    if (0) {', '//tests/c:cmsis_qemu_arm64'),
  ('capi: CMSIS flags waited for all as any', 'lib/c/libc/cmsis_os2.c', 'int ready = (options & osFlagsWaitAll) ? (now & flags) == flags : (now & flags) != 0;', 'int ready = (now & flags) != 0;', '//tests/c:cmsis_qemu_riscv64'),
  ('capi: a CMSIS semaphore released past its most', 'lib/c/libc/cmsis_os2.c', '    if (hermes_sem_count(&s->sem) >= s->max) {', '    if (0) {', '//tests/c:cmsis_qemu_cortex_m3'),
- ('capi: a CMSIS pool takes back what it never gave', 'lib/c/libc/cmsis_os2.c', '    if (at < start || at >= start', '    if (0 && at >= start', '//tests/c:cmsis_qemu_x86_64'),
+ ('capi: a CMSIS pool takes back what it never gave', 'lib/c/libc/cmsis_os2.c', '    if (at < start || at >= start + (size_t)p->count * stride || (size_t)(at - start) % stride != 0) {', '    if (at == NULL && stride != 0 && start != NULL) {', '//tests/c:cmsis_qemu_x86_64'),
 ]
 
 def host_test_limit(target):

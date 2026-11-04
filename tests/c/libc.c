@@ -70,6 +70,13 @@ static void conversions(void) {
     errno = 0;
     CHECK(strtoull("18446744073709551615", NULL, 10) == ULLONG_MAX);
     CHECK_EQ(errno, 0);
+    /* Past what 64 bits hold at all, not only past what the type does. */
+    errno = 0;
+    CHECK(strtoull("18446744073709551616", NULL, 10) == ULLONG_MAX);
+    CHECK_EQ(errno, ERANGE);
+    errno = 0;
+    CHECK_EQ(strtoll("-99999999999999999999", NULL, 10), LLONG_MIN);
+    CHECK_EQ(errno, ERANGE);
     CHECK_EQ(strtol("junk", &end, 10), 0);
     CHECK(strcmp(end, "junk") == 0);
     double d = strtod("  3.25e2rest", &end);
