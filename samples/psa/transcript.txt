@@ -1,0 +1,16 @@
+# The Secure image's own line, as it starts the services.
+hermes secure: PSA services in the SFN model: crypto its ps attestation; ITS new, with a new HUK
+Hermes PSA sample, in Non-secure state
+# Volatile keys are given IDs from PSA's vendor range.
+key 0x4[0-9a-f]{7}: P-256, made in the Secure image
+signed 23 bytes: a 64 byte signature, which the Secure image verifies: Ok\(\(\)\)
+public key: 04[0-9a-f]{16}
+verified here, with the public key alone: Ok\(\(\)\)
+# PSA_ERROR_NOT_PERMITTED.
+the key itself: Err\(Status\(-133\)\)
+ITS: "kept in Secure RAM"
+PS: "kept encrypted"
+random: [0-9a-f]{32}
+# Tag 18, an array of four, the protected header { 1: -7 }, ES256, no unprotected one, then the payload.
+attestation token, [0-9]+ bytes, COSE_Sign1: d28443a10126a059[0-9a-f]{8}
+done
