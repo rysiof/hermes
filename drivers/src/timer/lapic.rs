@@ -171,9 +171,24 @@ impl Reading {
 /// a known count with its interrupt masked. Each reading of the count is bracketed by two of the time
 /// stamp counter, and anything that holds one up, such as the host putting QEMU's thread aside, only
 /// widens its bracket, so the narrowest near the start and near the end are what it's measured between.
+///
+/// A hold-up can be longer than the whole countdown, too: under QEMU's TCG one at the start of the loop
+/// has left a single reading before the count ran out, which measured nothing and made the counter 1 Hz.
+/// So a countdown with no second reading is done again, over twice as long.
 fn measure_tsc() -> u64 {
+    let mut counts = MEASURE_COUNTS;
+    loop {
+        if let Some(hz) = measure_tsc_over(counts) {
+            return hz;
+        }
+        counts = counts.saturating_mul(2);
+    }
+}
+
+/// One countdown from `counts`, or `None` if no reading came after the first before it ran out.
+fn measure_tsc_over(counts: u32) -> Option<u64> {
     write(LVT_TIMER, LVT_MASKED | (node::IRQ + FIRST_VECTOR as u32));
-    write(TIMER_INITIAL, MEASURE_COUNTS);
+    write(TIMER_INITIAL, counts);
     let mut first = Reading::take();
     let mut recent = [first; READINGS];
     let mut taken = 0;
@@ -192,10 +207,10 @@ fn measure_tsc() -> u64 {
         .iter()
         .filter(|reading| reading.count < first.count)
         .min_by_key(|reading| reading.width())
-        .copied()
-        .unwrap_or(first);
-    let counts = u64::from(first.count - last.count).max(1);
-    hermes_kcore::clock::scale_down(last.middle() - first.middle(), counts, APIC_HZ).max(1)
+        .copied()?;
+    let counted = u64::from(first.count - last.count);
+    let hz = hermes_kcore::clock::scale_down(last.middle() - first.middle(), counted, APIC_HZ);
+    (hz > 0).then_some(hz)
 }
 
 impl Timer for Lapic {
