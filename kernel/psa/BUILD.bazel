@@ -1,0 +1,29 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# PSA's secure services, Crypto, Internal Trusted Storage, Protected Storage and Initial Attestation,
+# and the ABI the Non-secure side calls them by. Plain code, with no Kconfig and no unsafe, on
+# kernel/crypto's primitives, so all of it runs on the host: the Secure image of a TrustZone-M board
+# checks the caller's buffers and calls it. See DESIGN.md §7.40.
+rust_library(
+    name = "psa",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "hermes_psa",
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//kernel/crypto",
+        "@crates//:zeroize",
+    ],
+)
+
+rust_test(
+    name = "psa_test",
+    size = "small",
+    crate = ":psa",
+    edition = "2024",
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)
