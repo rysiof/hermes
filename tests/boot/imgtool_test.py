@@ -6,7 +6,7 @@ imgtool isn't in this repository's Python. It's found where pip put it for the h
 HERMES_IMGTOOL_PATH, and run by the host's python3, which needs `cryptography`, `click` and `intelhex` as
 imgtool does. Without it this test fails, saying so, rather than passing having checked nothing.
 
-    usage: imgtool_test.py <image_sign> <dev key> <image.elf>...
+    usage: imgtool_test.py <image_sign> <dev key> <image.elf, or a hermes_image's script>...
 """
 
 import glob
@@ -16,7 +16,9 @@ import sys
 import tempfile
 import unittest
 
-IMAGE_SIGN, KEY, *ELVES = sys.argv[1:]
+IMAGE_SIGN, KEY, *IMAGES = sys.argv[1:]
+# A hermes_image runs as its script; the ELF file is beside it.
+ELVES = [path[: -len(".sh")] + ".elf" if path.endswith(".sh") else path for path in IMAGES]
 SLOT = 0x400000
 
 
@@ -104,7 +106,8 @@ class AgainstImgtool(unittest.TestCase):
     def test_each_refuses_the_other_changed(self):
         elf = ELVES[0]
         ours, theirs, ours_bytes, theirs_bytes = self.both(elf, ["--version", "1.0.0"], ["--version", "1.0.0"], "changed")
-        for at in (0x10, 0x20, 0x100, len(ours_bytes) - 70, len(ours_bytes) - 1):
+        # Header, image, signature. (imgtool's verify doesn't look at KEYHASH, which image_sign does.)
+        for at in (0x10, 0x20, 0x100, len(ours_bytes) - 60, len(ours_bytes) - 1):
             changed = bytearray(ours_bytes)
             changed[at] ^= 0x04
             path = self.path("changed.bin")

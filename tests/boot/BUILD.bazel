@@ -1,4 +1,5 @@
 load("//build:boot.bzl", "BOOT_BOARDS", "hermes_boot_test", "hermes_signed_images")
+load("@rules_python//python:defs.bzl", "py_test")
 load("//build:defs.bzl", "hermes_image")
 
 # The bootloader, and an application's side of it, on each board whose flash QEMU keeps in a file. Each test
@@ -52,4 +53,53 @@ hermes_boot_test(
     name = "test_revert",
     files = _IMAGES,
     scenario = "test_revert.py",
+)
+
+# MCUboot's own imgtool, a different implementation, against image_sign: the same images byte for byte, each
+# verifying the other's, and each refusing what's been changed. imgtool is the host's: see imgtool_test.py.
+py_test(
+    name = "imgtool_test",
+    size = "small",
+    srcs = ["imgtool_test.py"],
+    args = [
+        "$(rootpath //tools/image_sign)",
+        "$(rootpath //tools/image_sign:dev_key.hex)",
+    ] + ["$(rootpath :app_a_{})".format(board) for board in BOOT_BOARDS],
+    data = [
+        "//tools/image_sign",
+        "//tools/image_sign:dev_key.hex",
+    ] + [":app_a_" + board for board in BOOT_BOARDS],
+)
+
+hermes_boot_test(
+    name = "power_cut",
+    files = _IMAGES,
+    scenario = "power_cut.py",
+    timeout_secs = 400,
+    size = "large",
+)
+
+hermes_boot_test(
+    name = "refusals",
+    files = _IMAGES,
+    scenario = "refusals.py",
+)
+
+hermes_boot_test(
+    name = "downgrade_allowed",
+    bootloader = "//boot/mcuboot:mcuboot_allow_downgrade",
+    files = _IMAGES,
+    scenario = "downgrade.py",
+)
+
+# Signed by MCUboot's imgtool, which the host has to have: see imgtool_test.py.
+hermes_boot_test(
+    name = "imgtool_images",
+    files = {
+        ":app_a_{board}": "app_a",
+        ":app_b_{board}": "app_b",
+        "//tools/image_sign": "image_sign",
+        "//tools/image_sign:dev_key.hex": "key",
+    },
+    scenario = "imgtool_boot.py",
 )
