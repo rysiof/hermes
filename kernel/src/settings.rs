@@ -13,6 +13,9 @@
 //! settings::save_one("net/ip/addr", b"10.0.0.1")?;               // and it's kept
 //! ```
 //!
+//! On ZMS, with `CONFIG_SETTINGS_ZMS` and `use_zms`, a key and its value are two entries named by the
+//! key's hash, as in Zephyr's `settings_zms`, so a read finds them straight away.
+//!
 //! On NVS, a setting is one value holding its key too, so saving one survives losing power at any
 //! point. In a file, it's no safer than FAT, which isn't very: see `hermes_kcore::settings::file_log`.
 //!
@@ -78,6 +81,8 @@ enum Backend {
     None,
     #[cfg(CONFIG_FLASH_MAP)]
     Nvs(nvs_backend::Store),
+    #[cfg(CONFIG_SETTINGS_ZMS)]
+    Zms(zms_backend::Store),
     #[cfg(CONFIG_FILE_SYSTEM)]
     File(file_backend::Store),
 }
@@ -124,6 +129,17 @@ pub fn use_nvs(partition: &str) -> Result<(), SettingsError> {
     })
 }
 
+/// Keeps settings in a ZMS store on this partition from now on, as Zephyr's `settings_zms` does. If
+/// there's nothing on it that ZMS can use it's started afresh. An empty value is a deletion here.
+#[cfg(CONFIG_SETTINGS_ZMS)]
+pub fn use_zms(partition: &str) -> Result<(), SettingsError> {
+    let store = zms_backend::open(partition)?;
+    with_backend(|backend| {
+        *backend = Backend::Zms(store);
+        Ok(())
+    })
+}
+
 /// Keeps settings in this file from now on, which has to be on a mounted volume.
 #[cfg(CONFIG_FILE_SYSTEM)]
 pub fn use_file(path: &'static str) -> Result<(), SettingsError> {
@@ -151,6 +167,8 @@ fn save_in(backend: &mut Backend, key: &str, value: &[u8]) -> Result<(), Setting
         }
         #[cfg(CONFIG_FLASH_MAP)]
         Backend::Nvs(store) => store.save(key, value),
+        #[cfg(CONFIG_SETTINGS_ZMS)]
+        Backend::Zms(store) => store.save(key, value),
         #[cfg(CONFIG_FILE_SYSTEM)]
         Backend::File(store) => store.save(key, value),
     }
@@ -163,6 +181,8 @@ pub fn delete(key: &str) -> Result<(), SettingsError> {
         Backend::None => Err(SettingsError::NoBackend),
         #[cfg(CONFIG_FLASH_MAP)]
         Backend::Nvs(store) => store.delete(key),
+        #[cfg(CONFIG_SETTINGS_ZMS)]
+        Backend::Zms(store) => store.delete(key),
         #[cfg(CONFIG_FILE_SYSTEM)]
         Backend::File(store) => store.delete(key),
     })
@@ -178,6 +198,8 @@ pub fn read_one(key: &str, buffer: &mut [u8]) -> Result<usize, SettingsError> {
         }
         #[cfg(CONFIG_FLASH_MAP)]
         Backend::Nvs(store) => store.read(key, buffer),
+        #[cfg(CONFIG_SETTINGS_ZMS)]
+        Backend::Zms(store) => store.read(key, buffer),
         #[cfg(CONFIG_FILE_SYSTEM)]
         Backend::File(store) => store.read(key, buffer),
     })
@@ -220,6 +242,8 @@ fn load_inner(subtree: Option<&str>) -> Result<(), SettingsError> {
             Backend::None => Err(SettingsError::NoBackend),
             #[cfg(CONFIG_FLASH_MAP)]
             Backend::Nvs(store) => store.for_each(&mut visit),
+            #[cfg(CONFIG_SETTINGS_ZMS)]
+            Backend::Zms(store) => store.for_each(&mut visit),
             #[cfg(CONFIG_FILE_SYSTEM)]
             Backend::File(store) => store.for_each(&mut visit),
         };
@@ -275,6 +299,22 @@ mod nvs_backend {
     pub(super) fn open(partition: &str) -> Result<Store, SettingsError> {
         let flash = flash_map::open(partition).map_err(|_| SettingsError::Storage)?;
         NvsSettings::new(flash, [0; MEMORY])
+    }
+}
+
+#[cfg(CONFIG_SETTINGS_ZMS)]
+mod zms_backend {
+    use super::MAX_VALUE;
+    use crate::flash_map::{self, FlashDevice, Partition};
+    use hermes_kcore::settings::SettingsError;
+    use hermes_kcore::settings::zms_store::ZmsSettings;
+    use hermes_kcore::storage::zms::Zms;
+
+    pub(super) type Store = ZmsSettings<Partition<FlashDevice>, MAX_VALUE>;
+
+    pub(super) fn open(partition: &str) -> Result<Store, SettingsError> {
+        let flash = flash_map::open(partition).map_err(|_| SettingsError::Storage)?;
+        ZmsSettings::new(Zms::new(flash)?)
     }
 }
 

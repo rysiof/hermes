@@ -290,3 +290,11 @@ hermes_test(
     expect_resets = 3,
     timeout_secs = 60,
 )
+
+# For tests/zms, which runs the same over ZMS.
+exports_files([
+    "settings.rs",
+    "settings_reset.rs",
+    "sim_flash.overlay",
+    "sim_flash_retained.overlay",
+])

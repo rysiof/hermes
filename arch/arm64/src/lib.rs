@@ -47,6 +47,7 @@ global_asm!(
     .equ HERMES_FP, {fp}
     .equ HERMES_MM, {mm}
     .equ HERMES_PAGING, {paging}
+    .equ HERMES_COREDUMP, {coredump}
     .equ HERMES_LOW_RAM, {low_ram}
     .equ BOOT_DEVICES, {boot_devices}
     .equ GICD, {gicd}
@@ -374,6 +375,35 @@ __vectors:
     .endr
 
 __fatal_entry:
+    .if HERMES_COREDUMP
+    // Every register as it was, for a core dump, in Zephyr's layout: x0 to x18, the link register,
+    // SPSR, ELR, the frame pointer and the stack pointer, and then a word to say they're there.
+    // TPIDRRO_EL0 is nothing to the kernel, and somewhere to keep x0 meanwhile.
+    msr tpidrro_el0, x0
+    adrp x0, hermes_fault_regs
+    add x0, x0, :lo12:hermes_fault_regs
+    stp x1, x2, [x0, #8]
+    stp x3, x4, [x0, #24]
+    stp x5, x6, [x0, #40]
+    stp x7, x8, [x0, #56]
+    stp x9, x10, [x0, #72]
+    stp x11, x12, [x0, #88]
+    stp x13, x14, [x0, #104]
+    stp x15, x16, [x0, #120]
+    stp x17, x18, [x0, #136]
+    str x30, [x0, #152]
+    mrs x1, spsr_el1
+    str x1, [x0, #160]
+    mrs x1, elr_el1
+    str x1, [x0, #168]
+    str x29, [x0, #176]
+    mov x1, sp
+    str x1, [x0, #184]
+    mrs x1, tpidrro_el0
+    str x1, [x0, #0]
+    mov x1, #1
+    str x1, [x0, #192]
+    .endif
     mrs x0, esr_el1
     mrs x1, elr_el1
     IRQ_STACK_TOP x2, x3
@@ -837,6 +867,7 @@ __boot_l2_table:
     fp = const cfg!(target_feature = "neon") as u32,
     mm = const cfg!(CONFIG_MM) as u32,
     paging = const cfg!(CONFIG_DEMAND_PAGING) as u32,
+    coredump = const cfg!(CONFIG_DEBUG_COREDUMP) as u32,
     low_ram = const LOW_RAM as u32,
     boot_devices = const BOOT_DEVICES,
     gicd = const boot_gic::DIST,
@@ -1322,6 +1353,16 @@ unsafe impl Arch for Cpu {
         })
     }
 
+    fn coredump_target() -> u16 {
+        // Zephyr's COREDUMP_TGT_ARM64.
+        6
+    }
+
+    #[cfg(CONFIG_DEBUG_COREDUMP)]
+    fn coredump_registers(out: &mut [u8]) -> Option<(u16, usize)> {
+        coredump::registers(out)
+    }
+
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {
         let ok: usize;
         // SAFETY: x18 and x19 are off limits to asm operands, so x19 is saved by hand
@@ -1482,5 +1523,29 @@ unsafe impl Arch for Cpu {
             );
         }
         ok != 0
+    }
+}
+
+/// Registers as a fatal exception found them, saved by `__fatal_entry`: x0 to x18, the link register,
+/// SPSR, ELR, the frame pointer and the stack pointer, and a word that's non-zero once they're there.
+#[cfg(CONFIG_DEBUG_COREDUMP)]
+mod coredump {
+    const WORDS: usize = 24;
+
+    #[unsafe(no_mangle)]
+    static mut hermes_fault_regs: [u64; WORDS + 1] = [0; WORDS + 1];
+
+    /// Zephyr's architecture block, version 2.
+    pub fn registers(out: &mut [u8]) -> Option<(u16, usize)> {
+        // SAFETY: written only on the way to a fatal error, which doesn't return, and read by that
+        // error's handling. A plain copy of words.
+        let saved = unsafe { core::ptr::read_volatile(&raw const hermes_fault_regs) };
+        if saved[WORDS] == 0 {
+            return None;
+        }
+        for (word, chunk) in saved[..WORDS].iter().zip(out.get_mut(..WORDS * 8)?.chunks_mut(8)) {
+            chunk.copy_from_slice(&word.to_le_bytes());
+        }
+        Some((2, WORDS * 8))
     }
 }

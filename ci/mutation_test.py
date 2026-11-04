@@ -15,6 +15,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py can: isotp: uds: j1939: lin:  # automotive buses and their protocols
     ci/mutation_test.py crypto:    # signatures, MACs, certificates and the CSPRNG
     ci/mutation_test.py boot: mcumgr: # the bootloader, its swap, and MCUmgr
+    ci/mutation_test.py reliability:  # core dumps, retention, littlefs and ZMS
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1506,6 +1507,55 @@ MUTATIONS = [
  ('mcumgr: a damaged image asked for', 'kernel/dfu/src/mgmt.rs', '    image::check_hash(&mut pair.secondary, capacity).map_err(|_| Rc::Corrupt)?;\n', '', '//tests/boot:refusals_qemu_riscv64'),
  ('mcumgr: confirming writes nothing', 'kernel/dfu/src/mgmt.rs', 'Flag::Unset => trailer::write_image_ok(&mut pair.primary).map_err(|_| Rc::Unknown),', 'Flag::Unset => Ok(()),', '//samples/dfu:dfu_test_qemu_riscv64'),
  ('mcumgr: an upload over what a revert needs', 'kernel/dfu/src/mgmt.rs', '            // The secondary holds what the next boot goes back to, which isn\'t to be written over.\n            if trailer::swap_type(&trailer::read(&mut pair.primary)?, &trailer::read(&mut pair.secondary)?)\n                == SwapType::Revert', '            if false', '//samples/dfu:dfu_test_qemu_arm64'),
+ ("reliability: coredump a stored header's own CRC unchecked", 'kernel/kcore/src/coredump.rs', '            || crc32_ieee_update(0, &header[..12]) != word(12)\n', '', '//kernel/kcore:kcore_reliability_test'),
+ ("reliability: coredump a stored dump's CRC unchecked", 'kernel/kcore/src/coredump.rs', 'Ok(crc == info.crc)', 'Ok(crc == info.crc || true)', '//kernel/kcore:kcore_reliability_test'),
+ ('reliability: coredump an old dump not erased first', 'kernel/kcore/src/coredump.rs', '} else if let Err(failed) = flash.erase(0, geometry.size) {', '} else if let Err(failed) = flash.erase(0, 0) {', '//kernel/kcore:kcore_reliability_test'),
+ ('reliability: coredump a dump too big stored anyway', 'kernel/kcore/src/coredump.rs', '            if self.overflowed {\n                return (Err(StorageError::OutOfRange), self.flash);\n            }\n', '', '//kernel/kcore:kcore_reliability_test'),
+ ('reliability: coredump a failed write stored anyway', 'kernel/kcore/src/coredump.rs', '            if let Some(error) = self.error {\n                return (Err(error), self.flash);\n            }\n', '', '//kernel/kcore:kcore_reliability_test'),
+ ('reliability: coredump a risc-v register in the wrong place', 'arch/riscv/src/lib.rs', '    FAULT_COPY 8, 10\n', '    FAULT_COPY 9, 10\n', '//tests/coredump:fault_qemu_riscv64'),
+ ("reliability: coredump risc-v's callee-saved left out", 'arch/riscv/src/lib.rs', '    SX s2, 18*XLEN(t1)\n', '', '//tests/coredump:fault_qemu_riscv32'),
+ ("reliability: coredump aarch64's stack pointer not the one that faulted", 'arch/arm64/src/lib.rs', '    mov x1, sp\n    str x1, [x0, #184]', '    mov x1, x29\n    str x1, [x0, #184]', '//tests/coredump:fault_qemu_arm64'),
+ ("reliability: coredump x86_64's rsp from the wrong slot", 'arch/x86_64/src/lib.rs', '    movq 128(%rsp), %rcx', '    movq 136(%rsp), %rcx', '//tests/coredump:fault_qemu_x86_64'),
+ ("reliability: coredump cortex-m's frame taken as never having the fpu's", 'arch/arm32/src/cortex_m.rs', '    addeq r2, r2, #72\n', '    addeq r2, r2, #0\n', '//tests/coredump:fault_qemu_cortex_m4f'),
+ ("reliability: coredump cortex-m's alignment padding ignored", 'arch/arm32/src/cortex_m.rs', '    addne r2, r2, #4\n', '    addne r2, r2, #0\n', '//tests/coredump:fault_qemu_cortex_m3'),
+ ('reliability: coredump the stack dumped from the wrong place', 'kernel/src/coredump.rs', 'if let Some(stack) = format::stack_top(sp, ram(), limit) {', 'if let Some(stack) = format::stack_top(sp + 64, ram(), limit) {', '//tests/coredump:fault_qemu_cortex_m33'),
+ ('reliability: coredump a fault taken for a panic', 'kernel/src/irq.rs', '    crate::coredump::cpu_exception();\n', '', '//tests/coredump:fault_qemu_riscv64_sv39'),
+ ('reliability: retention prefix unchecked', 'kernel/kcore/src/retention.rs', '            if piece[..expected.len()] != *expected {', '            if false {', '//kernel/kcore:kcore_reliability_test'),
+ ('reliability: retention checksum unchecked', 'kernel/kcore/src/retention.rs', '        if self.checksum != 0 && self.checksum_of(memory) != self.stored_checksum(memory) {', '        if false {', '//tests/retention:retention_qemu_cortex_m0'),
+ ("reliability: retention a boot mode believed from an area that isn't valid", 'kernel/kcore/src/retention.rs', 'Ok(true) | Err(RetentionError::NotSupported) => {', '_ => {', '//tests/retention:retention_qemu_riscv32'),
+ ('reliability: retention crc-8 with the wrong polynomial', 'kernel/kcore/src/retention.rs', '1 => u32::from(crc8(0x12, crc as u8, false, &piece[..length])),', '1 => u32::from(crc8(0x07, crc as u8, false, &piece[..length])),', '//kernel/kcore:kcore_reliability_test'),
+ ('reliability: zms ate crc8 unchecked', 'kernel/kcore/src/storage/zms.rs', 'ate.cycle == cycle && ate.crc_ok()', 'ate.cycle == cycle', '//kernel/kcore:kcore_zms_test'),
+ ('reliability: zms cycle count unchecked', 'kernel/kcore/src/storage/zms.rs', 'ate.cycle == cycle && ate.crc_ok()', 'ate.crc_ok()', '//kernel/kcore:kcore_zms_test'),
+ ('reliability: zms data crc unchecked', 'kernel/kcore/src/storage/zms.rs', 'Ok(crc == ate.data_crc())', 'Ok(true)', '//kernel/kcore:kcore_zms_test'),
+ ('reliability: zms data range unchecked', 'kernel/kcore/src/storage/zms.rs', 'if end + u64::from(self.ate_size) > u64::from(offset_of(at)) {', 'if false {', '//kernel/kcore:kcore_zms_test'),
+ ('reliability: zms unused bytes of a small value unchecked', 'kernel/kcore/src/storage/zms.rs', 'return Ok(ate.data[len..].iter().all(|byte| *byte == 0));', 'return Ok(true);', '//kernel/kcore:kcore_zms_test'),
+ ('reliability: zms torn close ate leaves its sector open', 'kernel/kcore/src/storage/zms.rs', 'if !self.needs_erase || !self.empty_ate_valid(&empty) || close.to_bytes().iter().all(|byte| *byte == ERASED) {', 'if true {', '//kernel/kcore:kcore_zms_test'),
+ ('reliability: zms gc done marker ignored', 'kernel/kcore/src/storage/zms.rs', '        if done {\n', '        if false {\n', '//kernel/kcore:kcore_zms_test'),
+ ('reliability: zms open sector without its empty ate kept', 'kernel/kcore/src/storage/zms.rs', '} else if self.sector_cycle_of(addr)?.is_none() {', '} else if false {', '//kernel/kcore:kcore_zms_test'),
+ ('reliability: zms dirty data not skipped', 'kernel/kcore/src/storage/zms.rs', '            self.skip_dirty_data()?;\n', '', '//kernel/kcore:kcore_zms_test'),
+ ("reliability: zms next cycle can be the close ate's", 'kernel/kcore/src/storage/zms.rs', '        if close.cycle == cycle {\n', '        if false {\n', '//kernel/kcore:kcore_zms_test'),
+ ('reliability: zms recovery starts below the first ate', 'kernel/kcore/src/storage/zms.rs', 'let mut last = addr - u64::from(self.ate_size);', 'let mut last = addr - 2 * u64::from(self.ate_size);', '//kernel/kcore:kcore_zms_test'),
+ ('reliability: zms interrupted gc not restarted', 'kernel/kcore/src/storage/zms.rs', '        self.ate_wra = base_of(self.ate_wra) + u64::from(self.sector_size - 3 * self.ate_size);\n        self.data_wra = base_of(self.ate_wra);\n        self.gc()', '        Ok(())', '//kernel/kcore:kcore_zms_test'),
+ ('reliability: settings zms a colliding key taken for this one', 'kernel/kcore/src/settings/zms_store.rs', 'Some(found) if found == key.as_bytes() => {', 'Some(_) => {', '//kernel/kcore:kcore_zms_test'),
+ ('reliability: settings zms a read takes any name at the hash', 'kernel/kcore/src/settings/zms_store.rs', 'if self.read_name(id, &mut name)? == Some(key.as_bytes()) {', 'if self.read_name(id, &mut name)?.is_some() {', '//kernel/kcore:kcore_zms_test'),
+ ('reliability: settings zms half made entries not cleaned', 'kernel/kcore/src/settings/zms_store.rs', '                _ => self.remove(key_id)?,\n', '                _ => {}\n', '//kernel/kcore:kcore_zms_test'),
+ ('reliability: settings zms list not mended after an unlink cut short', 'kernel/kcore/src/settings/zms_store.rs', '            if node.previous != previous {', '            if false {', '//kernel/kcore:kcore_zms_test'),
+ ('reliability: settings zms deletion leaves the node linked', 'kernel/kcore/src/settings/zms_store.rs', '        self.store.delete(data_of_name(name))?;\n        self.unlink(name)', '        self.store.delete(data_of_name(name))?;\n        Ok(())', '//kernel/kcore:kcore_zms_test'),
+ ("reliability: settings zms the kernel's backend saves nothing", 'kernel/src/settings.rs', 'Backend::Zms(store) => store.save(key, value),', 'Backend::Zms(_) => Ok(()),', '//tests/zms:settings_zms_qemu_riscv64'),
+ ('reliability: settings zms across resets nothing kept', 'kernel/src/settings.rs', 'Backend::Zms(store) => store.save(key, value),', 'Backend::Zms(_) => Ok(()),', '//tests/zms:settings_reset_zms_pflash_qemu_arm64'),
+ ("reliability: littlefs a commit's CRC not checked", 'kernel/kcore/src/fs/littlefs/disk.rs', '                    if crc != stored {\n                        break;\n                    }\n', '', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs what follows a commit taken as erased without its FCRC', 'kernel/kcore/src/fs/littlefs/disk.rs', 'Ok(found) => dir.erased = found == expected,', 'Ok(_) => dir.erased = true,', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs the older block of a pair taken', 'kernel/kcore/src/fs/littlefs/disk.rs', 'if read.is_ok() && (revs[i].wrapping_sub(revs[(i + 1) % 2]) as i32) > 0 {', 'if read.is_ok() && (revs[i].wrapping_sub(revs[(i + 1) % 2]) as i32) < 0 {', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs a rename between directories notes no move', 'kernel/kcore/src/fs/littlefs/ops.rs', '            self.prep_move(u32::from(newoldid), oldcwd.pair);\n', '', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs a move left half done never finished', 'kernel/kcore/src/fs/littlefs/commit.rs', '        self.demove()?;\n', '', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs a moved entry not hidden while the move is under way', 'kernel/kcore/src/fs/littlefs/disk.rs', 'if gdisk.has_move_here(dir.pair) && tag_id(gmask) != 0 && tag_id(gdisk.tag) <= tag_id(gtag) {', 'if false {', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs orphans left on the list', 'kernel/kcore/src/fs/littlefs/commit.rs', 'if pass == 1 && found.is_none() && powerloss {', 'if false {', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs removing a directory flags no orphan', 'kernel/kcore/src/fs/littlefs/ops.rs', '                return Err(Error::NotEmpty);\n            }\n            self.prep_orphans(1);\n', '                return Err(Error::NotEmpty);\n            }\n', '//kernel/kcore:kcore_littlefs_test'),
+ ("reliability: littlefs a skip list's block has one pointer", 'kernel/kcore/src/fs/littlefs/file.rs', 'let skips = ctz_index.trailing_zeros() + 1;', 'let skips = 1;', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs a skip list jumped too far', 'kernel/kcore/src/fs/littlefs/mod.rs', '.min(current.trailing_zeros());', '.min(current.trailing_zeros() + 1);', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs worn pairs never move', 'kernel/kcore/src/fs/littlefs/commit.rs', 'if tired && !pair_overlaps(dir.pair, [0, 1]) {', 'if false {', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs names sorted unlike littlefs C', 'kernel/kcore/src/fs/littlefs/ops.rs', 'return Ok(if name.len() < size { Cmp::Lt } else { Cmp::Gt });', 'return Ok(if name.len() < size { Cmp::Gt } else { Cmp::Lt });', '//tools/littlefs_peer:littlefs_peer_test'),
+ ("reliability: littlefs a skip list's block has one pointer, on a board against littlefs C", 'kernel/kcore/src/fs/littlefs/file.rs', 'let skips = ctz_index.trailing_zeros() + 1;', 'let skips = 1;', '//tests/littlefs:pflash_qemu_arm64'),
 ]
 
 def host_test_limit(target):

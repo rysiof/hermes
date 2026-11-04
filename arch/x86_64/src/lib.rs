@@ -266,6 +266,52 @@ __trap_common:
     jnz 1f
 
     # A CPU exception in the kernel is always fatal. Cause is the vector, address the saved RIP.
+    .if {coredump}
+    # Every register as it was, for a core dump, in Zephyr's layout: the vector, the error code, then
+    # rax, rcx, rdx, rsi, rdi, rsp, r8 to r11, rip, rflags, cs, ss, rbp, rbx and r12 to r15, from the
+    # frame or as they still are, and a word to say they're there. rax and rcx are in the frame.
+    leaq hermes_fault_regs(%rip), %rax
+    movq 88(%rsp), %rcx
+    movq %rcx, 0(%rax)
+    movq 96(%rsp), %rcx
+    movq %rcx, 8(%rax)
+    movq 72(%rsp), %rcx
+    movq %rcx, 16(%rax)
+    movq 64(%rsp), %rcx
+    movq %rcx, 24(%rax)
+    movq 56(%rsp), %rcx
+    movq %rcx, 32(%rax)
+    movq 48(%rsp), %rcx
+    movq %rcx, 40(%rax)
+    movq 40(%rsp), %rcx
+    movq %rcx, 48(%rax)
+    movq 128(%rsp), %rcx
+    movq %rcx, 56(%rax)
+    movq 32(%rsp), %rcx
+    movq %rcx, 64(%rax)
+    movq 24(%rsp), %rcx
+    movq %rcx, 72(%rax)
+    movq 16(%rsp), %rcx
+    movq %rcx, 80(%rax)
+    movq 8(%rsp), %rcx
+    movq %rcx, 88(%rax)
+    movq 104(%rsp), %rcx
+    movq %rcx, 96(%rax)
+    movq 120(%rsp), %rcx
+    movq %rcx, 104(%rax)
+    movq 112(%rsp), %rcx
+    movq %rcx, 112(%rax)
+    movq 136(%rsp), %rcx
+    movq %rcx, 120(%rax)
+    movq %rbp, 128(%rax)
+    movq 0(%rsp), %rcx
+    movq %rcx, 136(%rax)
+    movq %r12, 144(%rax)
+    movq %r13, 152(%rax)
+    movq %r14, 160(%rax)
+    movq %r15, 168(%rax)
+    movq $1, 176(%rax)
+    .endif
     movq SLOT_RIP(%rsp), %rsi
     IRQ_STACK_TOP
     call hermes_fatal
@@ -363,6 +409,7 @@ __boot_pd:
     .text
     "#,
     paging = const cfg!(CONFIG_DEMAND_PAGING) as u32,
+    coredump = const cfg!(CONFIG_DEBUG_COREDUMP) as u32,
     dcache = const cfg!(CONFIG_DCACHE) as u32,
     smp = const cfg!(CONFIG_SMP) as u32,
     isr_stack_size = const hermes_config::ISR_STACK_SIZE,
@@ -882,6 +929,16 @@ unsafe impl Arch for Cpu {
         Self::exit(ExitCode::Failure)
     }
 
+    fn coredump_target() -> u16 {
+        // Zephyr's COREDUMP_TGT_X86_64.
+        2
+    }
+
+    #[cfg(CONFIG_DEBUG_COREDUMP)]
+    fn coredump_registers(out: &mut [u8]) -> Option<(u16, usize)> {
+        coredump::registers(out)
+    }
+
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {
         let ok: usize;
         // SAFETY: rbx and rbp can't be asm operands, so they're saved by hand and the
@@ -996,5 +1053,29 @@ unsafe impl Arch for Cpu {
             );
         }
         ok != 0
+    }
+}
+
+/// Registers as a fatal exception found them, saved by the trap path, as Zephyr lays them out with
+/// `CONFIG_EXCEPTION_DEBUG`, and a word that's non-zero once they're there.
+#[cfg(CONFIG_DEBUG_COREDUMP)]
+mod coredump {
+    const WORDS: usize = 22;
+
+    #[unsafe(no_mangle)]
+    static mut hermes_fault_regs: [u64; WORDS + 1] = [0; WORDS + 1];
+
+    /// Zephyr's architecture block, version 1.
+    pub fn registers(out: &mut [u8]) -> Option<(u16, usize)> {
+        // SAFETY: written only on the way to a fatal error, which doesn't return, and read by that
+        // error's handling. A plain copy of words.
+        let saved = unsafe { core::ptr::read_volatile(&raw const hermes_fault_regs) };
+        if saved[WORDS] == 0 {
+            return None;
+        }
+        for (word, chunk) in saved[..WORDS].iter().zip(out.get_mut(..WORDS * 8)?.chunks_mut(8)) {
+            chunk.copy_from_slice(&word.to_le_bytes());
+        }
+        Some((1, WORDS * 8))
     }
 }

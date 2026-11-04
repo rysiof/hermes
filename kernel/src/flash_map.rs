@@ -56,7 +56,23 @@ pub enum FlashDevice {
 #[cfg(CONFIG_MULTITHREADING)]
 static LOCK: Mutex = Mutex::new();
 
+/// Set once a fatal error is being dealt with, by what writes a core dump to flash: whoever held the
+/// lock then was stopped by the error and won't let go, and nothing else runs any more to need it.
+#[cfg(all(CONFIG_MULTITHREADING, CONFIG_DEBUG_COREDUMP_BACKEND_FLASH_PARTITION))]
+static FATAL: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// From now on, flash is used without its lock. Only for the end of the image.
+#[cfg(CONFIG_DEBUG_COREDUMP_BACKEND_FLASH_PARTITION)]
+pub(crate) fn enter_fatal() {
+    #[cfg(CONFIG_MULTITHREADING)]
+    FATAL.store(true, core::sync::atomic::Ordering::SeqCst);
+}
+
 fn locked<R>(body: impl FnOnce() -> R) -> R {
+    #[cfg(all(CONFIG_MULTITHREADING, CONFIG_DEBUG_COREDUMP_BACKEND_FLASH_PARTITION))]
+    if FATAL.load(core::sync::atomic::Ordering::SeqCst) {
+        return body();
+    }
     #[cfg(CONFIG_MULTITHREADING)]
     LOCK.lock(Timeout::Forever).expect("waiting forever can't fail");
     let result = body();
@@ -156,6 +172,10 @@ pub mod sim {
         !node::RETAINED || SIZE < hermes_config::RETAINED_RAM_SIZE as usize,
         "CONFIG_RETAINED_RAM_SIZE has to have room for the simulated flash"
     );
+    const _: () = assert!(
+        !node::RETAINED || cfg!(CONFIG_RETAINED_MEM),
+        "flash in retained RAM needs CONFIG_RETAINED_MEM"
+    );
 
     static MEMORY: KCell<[u8; IN_STATIC]> = KCell::new([0; IN_STATIC]);
 
@@ -164,6 +184,7 @@ pub mod sim {
 
     fn stored_read(offset: usize, out: &mut [u8]) {
         if node::RETAINED {
+            #[cfg(CONFIG_RETAINED_MEM)]
             crate::boot::retained_mem::read(offset, out).expect("checked as fitting at build time");
         } else {
             let mut guard = KernelGuard::lock();
@@ -173,6 +194,7 @@ pub mod sim {
 
     fn stored_write(offset: usize, bytes: &[u8]) {
         if node::RETAINED {
+            #[cfg(CONFIG_RETAINED_MEM)]
             crate::boot::retained_mem::write(offset, bytes).expect("checked as fitting at build time");
         } else {
             let mut guard = KernelGuard::lock();

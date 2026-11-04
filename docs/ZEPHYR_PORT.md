@@ -123,12 +123,12 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `led` | On GPIO | *runs* | `mps2-fpgaio`, which only remembers |
 | `regulator` | `regulator-fixed` | *runs* | `mps2-fpgaio`, which only remembers |
 | `fuel_gauge`, `charger` | Smart battery | *model* | Emulators on the simulated bus |
-| `retained_mem` | `hermes::boot::retained_mem` | *runs* | From before: not a separate class here, as it's the same thing |
+| `retained_mem` | `hermes::boot::retained_mem` (`RETAINED_MEM`) | *runs* | The application's share of the retained block, not a separate class here; `zephyr,retained-ram` in the devicetree is where retention areas go. §7.39 |
 | `smbus` | Under `i2c`, on `ich9` | *runs* | From before: there's no separate class |
 | `sdhc` | Under `storage`, on `sdhci-pci` | *runs* | From before: there's no separate class |
 
 **Ported since.** A protocol's label says who's on the other end, as a stack that only agrees with itself proves little. `docs/DESIGN.md` has the detail: §7.25 for SMP, §7.27 for
-networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.38 for the bootloader and MCUmgr, §7.29 for the rest.
+networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.38 for the bootloader and MCUmgr, §7.39 for core dumps, retention, littlefs and ZMS, §7.29 for the rest.
 
 | Zephyr | Hermes | Label | Notes |
 |---|---|---|---|
@@ -192,9 +192,18 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | `MCUMGR_TRANSPORT_UART` | `mcumgr::uart` | *runs* | On the console, sharing it with text. `samples/dfu` |
 | `MCUMGR_TRANSPORT_UDP` | `mcumgr::udp` | *runs* | Port 1337, through QEMU's user network from the host |
 | DFU over USB | | *absent* | No USB device |
+| `subsys/debug/coredump`: Zephyr's format, the logging backend's `#CD:` lines | `hermes::coredump` (`DEBUG_COREDUMP`, `DEBUG_COREDUMP_BACKEND_LOGGING`, `DEBUG_COREDUMP_MEMORY_DUMP_MIN`, `_LINKER_RAM`, `DEBUG_COREDUMP_THREAD_STACK_TOP_LIMIT_FOR_CURRENT`) | *runs*, against Zephyr's own `coredump_serial_log_parser.py`, parser and GDB stubs, and GDB through `coredump_gdbserver.py` | Registers saved by RISC-V (32 and 64, M and S mode), AArch64, x86_64 and Armv7-M and later, on 8 boards. Armv6-M, RV32E, 32-bit Arm A and R, MIPS, SPARC, Xtensa and 32-bit x86 save none: *absent* there. No thread metadata block, no `MEMORY_DUMP_THREADS`, no SMP snapshots |
+| `DEBUG_COREDUMP_BACKEND_FLASH_PARTITION` | `coredump::stored`, on `coredump_partition` | *runs* | A header of its own, written last, with a CRC-32, so a dump cut short is never found: power cut at every operation on the host. QEMU's CFI flash on 3 boards, flash in retained RAM on 8. No in-memory, UDP or shell backend |
+| `k_sys_fatal_error_handler` | `hermes::on_fatal_error` | *runs* | Rebooting from it, in `samples/crash_report` on 25 boards |
+| `subsys/retention`, `zephyr,retention` | `hermes::retention` (`RETENTION`) | *runs* | Zephyr's layout, prefix, data, CRC-8/16/32; through a reset the image asks for and one from QEMU's `system_reset`, on 32 boards, and the second alone on 5 that can't reset themselves. Not on LEON3, whose QEMU crashes with qtest |
+| `RETENTION_BOOT_MODE`, `bootmode_set`, `bootmode_check` | `retention::boot_mode` | *runs*, with no bootloader to read it | The area `zephyr,boot-mode` chooses. No `blinfo`: there's no MCUboot |
+| `FILE_SYSTEM_LITTLEFS`, littlefs | `hermes::littlefs`, `kcore::fs::littlefs` | *runs*, against littlefs 2.11's C | littlefs 2.1's own format, written here, not littlefs's C linked in: images made by C read here and by this read in C, 150 operations each way in five geometries, on the host and on QEMU's CFI flash on 3 boards. Power cut at every program and erase on the host, and QEMU killed mid-write 10 times on each of 3 boards. No user attributes set or read, no bad-block relocation, no littlefs 1 |
+| `subsys/kvss/zms`, `ZMS` | `hermes::zms`, `kcore::storage::zms` | *runs*, against itself | ZMS's layout with 32-bit IDs: ATEs with CRC-8 and cycle counts, values of 8 bytes in their ATE, data CRCs always on, memory written in place. Power cut at every operation four ways on the host, and QEMU killed mid-write 6 times on each of 3 boards' CFI flash. No lookup cache, no 64-bit IDs. Nothing else reads its flash here, so the format is held to Zephyr's code as read, not as run |
+| `SETTINGS_ZMS` | `settings::use_zms` | *runs*, against itself | `settings_zms.c`'s hashed names, collision chain and linked list, repaired after a cut. Across real resets on 6 boards |
+| `hwinfo_get_reset_cause` | `hwinfo::reset_cause` | *model* of a reset cause register, from retained RAM | No QEMU machine here models one; power-on, software, watchdog (by its own flag) and unknown, which a reset button or `system_reset` is. QEMU's resets never lose RAM, so a power failure is only ever the image wiping its own block |
 
 **Still absent, of `kernel/`, `lib/` and `subsys/`:** The sensing subsystem (`subsys/sensing`): its sensor manager and virtual sensors. `LOG_HEXDUMP`. DTLS, TLS 1.2, RSA, PSA's API and key storage, and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
-POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB (and so DFU over USB), Bluetooth, coredump, retention, secure storage, `nvmem`, `kvss`, `mpipe`, IPC service, CPU frequency scaling.
+POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB (and so DFU over USB), Bluetooth, secure storage, `nvmem`, `kvss` as a layer over stores, `mpipe`, IPC service, CPU frequency scaling.
 
 **Still absent from that list:** `pinctrl`, as QEMU's models have no pins to move; `led_strip`, `crc` as a device class
 (`kcore::crc` is the library), `w1` and `i3c`, which QEMU only has as register stubs on Aspeed; `video`; `ipm`.

@@ -73,8 +73,19 @@ fn fresh() {
     let mut part = hermes::flash_map::open("first").unwrap();
     let size = part.geometry().size;
     part.erase(0, size).unwrap();
-    settings::use_nvs("first").unwrap();
+    use_flash();
     reset_counts();
+}
+
+/// NVS on the partition, or with `CONFIG_SETTINGS_ZMS`, ZMS: see `tests/zms`.
+#[cfg(all(not(CONFIG_FILE_SYSTEM), not(CONFIG_SETTINGS_ZMS)))]
+fn use_flash() {
+    settings::use_nvs("first").unwrap();
+}
+
+#[cfg(all(not(CONFIG_FILE_SYSTEM), CONFIG_SETTINGS_ZMS))]
+fn use_flash() {
+    settings::use_zms("first").unwrap();
 }
 
 fn reset_counts() {
@@ -92,7 +103,7 @@ fn reopen() {
 
 #[cfg(not(CONFIG_FILE_SYSTEM))]
 fn reopen() {
-    settings::use_nvs("first").unwrap();
+    use_flash();
 }
 
 hermes::ktest! {

@@ -1,0 +1,50 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS", "DISK_ARGS")
+
+_PFLASH_BOARDS = sorted(DISK_ARGS["pflash"].keys())
+
+# On QEMU's CFI flash, with littlefs's C library putting files there first and checking afterwards
+# what the image did: see disk_peer.py.
+hermes_test(
+    name = "pflash",
+    srcs = ["pflash.rs"],
+    boards = _PFLASH_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "littlefs.conf",
+    disk = "pflash",
+    disk_peer = "disk_peer.py",
+    disk_peer_args = ["scenario=pflash"],
+    overlay = "pflash.overlay",
+    size = "medium",
+    timeout_secs = 240,
+)
+
+# QEMU killed while the image writes, again and again on the same flash, and then a boot that's left
+# to finish, after which littlefs's C library checks the flash too.
+hermes_test(
+    name = "power_cut",
+    srcs = ["power_cut.rs"],
+    boards = _PFLASH_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "littlefs.conf",
+    disk = "pflash",
+    disk_peer = "disk_peer.py",
+    disk_peer_args = ["scenario=power_cut"],
+    overlay = "pflash.overlay",
+    power_cuts = 10,
+    size = "medium",
+    timeout_secs = 240,
+)
+
+# Flash in retained RAM, on every board, across warm resets.
+hermes_test(
+    name = "retained",
+    srcs = ["retained.rs"],
+    boards = ALL_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "retained.conf",
+    expect_resets = 2,
+    overlay = "sim_flash_retained.overlay",
+    sim_seeds = 5,
+    timeout_secs = 120,
+)

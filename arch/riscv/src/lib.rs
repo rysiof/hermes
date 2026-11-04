@@ -76,6 +76,7 @@ xlen_asm!(
     .equ HERMES_RV32E, {rv32e}
     .equ HERMES_MM, {mm}
     .equ HERMES_PAGING, {paging}
+    .equ HERMES_COREDUMP, {coredump}
     .equ STATUS_IE, {status_ie}
     .equ HERMES_SMP, {smp}
     .equ HERMES_CPUS, {cpus}
@@ -83,6 +84,12 @@ xlen_asm!(
     .equ CLINT_MSIP, {clint}
 
     # Sets sp to the top of this hart's interrupt stack. Changes t0 and t1.
+    # Copies a word of the trap frame at s0 into the core dump's registers at t1: frame slot, then register.
+    .macro FAULT_COPY slot, register
+    LX t0, \slot*XLEN(s0)
+    SX t0, \register*XLEN(t1)
+    .endm
+
     .macro IRQ_STACK_TOP
     .if HERMES_SMP
     csrr t0, mhartid
@@ -298,6 +305,48 @@ __trap_entry:
     csrr a0, {cause}
     .endif
     # A synchronous exception in the kernel is otherwise always fatal.
+    .if HERMES_COREDUMP
+    # Every register as it was, for a core dump, x0 to x31 and then the PC: Zephyr's layout. What the
+    # trap saved is in the frame, and s1 to s11 are still as they were. t0 and t1 are in the frame.
+    la t1, hermes_fault_regs
+    SX zero, 0*XLEN(t1)
+    FAULT_COPY 0, 1
+    FAULT_COPY 21, 2
+    FAULT_COPY 19, 3
+    FAULT_COPY 20, 4
+    FAULT_COPY 1, 5
+    FAULT_COPY 2, 6
+    FAULT_COPY 3, 7
+    FAULT_COPY 16, 8
+    FAULT_COPY 8, 10
+    FAULT_COPY 9, 11
+    FAULT_COPY 10, 12
+    FAULT_COPY 11, 13
+    FAULT_COPY 12, 14
+    FAULT_COPY 13, 15
+    FAULT_COPY 17, 32
+    SX s1, 9*XLEN(t1)
+    .if !HERMES_RV32E
+    FAULT_COPY 14, 16
+    FAULT_COPY 15, 17
+    FAULT_COPY 4, 28
+    FAULT_COPY 5, 29
+    FAULT_COPY 6, 30
+    FAULT_COPY 7, 31
+    SX s2, 18*XLEN(t1)
+    SX s3, 19*XLEN(t1)
+    SX s4, 20*XLEN(t1)
+    SX s5, 21*XLEN(t1)
+    SX s6, 22*XLEN(t1)
+    SX s7, 23*XLEN(t1)
+    SX s8, 24*XLEN(t1)
+    SX s9, 25*XLEN(t1)
+    SX s10, 26*XLEN(t1)
+    SX s11, 27*XLEN(t1)
+    .endif
+    li t0, 1
+    SX t0, 33*XLEN(t1)
+    .endif
     csrr a1, {epc}
     IRQ_STACK_TOP
     call hermes_fatal
@@ -449,6 +498,7 @@ __thread_start:
     rv32e = const cfg!(CONFIG_RISCV_RV32E) as u32,
     mm = const cfg!(CONFIG_MM) as u32,
     paging = const cfg!(CONFIG_DEMAND_PAGING) as u32,
+    coredump = const cfg!(CONFIG_DEBUG_COREDUMP) as u32,
     status = const csr::STATUS,
     scratch = const csr::SCRATCH,
     epc = const csr::EPC,
@@ -1006,6 +1056,16 @@ unsafe impl Arch for Cpu {
         Self::exit(ExitCode::Success)
     }
 
+    fn coredump_target() -> u16 {
+        // Zephyr's COREDUMP_TGT_RISC_V.
+        4
+    }
+
+    #[cfg(all(CONFIG_DEBUG_COREDUMP, not(CONFIG_RISCV_RV32E)))]
+    fn coredump_registers(out: &mut [u8]) -> Option<(u16, usize)> {
+        coredump::registers(out)
+    }
+
     #[cfg(CONFIG_RISCV_RV32E)]
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {
         let ok: usize;
@@ -1273,5 +1333,32 @@ unsafe impl Arch for Cpu {
             );
         }
         ok != 0
+    }
+}
+
+/// Registers as a fatal exception found them, saved by the trap path: x0 to x31, the PC, and a word
+/// that's non-zero once they've been saved.
+#[cfg(CONFIG_DEBUG_COREDUMP)]
+mod coredump {
+    const WORDS: usize = 33;
+
+    #[unsafe(no_mangle)]
+    static mut hermes_fault_regs: [usize; WORDS + 1] = [0; WORDS + 1];
+
+    /// Zephyr's architecture block, version 3 with 32-bit registers and 4 with 64-bit: all 33 of them.
+    #[cfg_attr(CONFIG_RISCV_RV32E, allow(dead_code))]
+    pub fn registers(out: &mut [u8]) -> Option<(u16, usize)> {
+        // SAFETY: written only by the trap path on its way to a fatal error, which doesn't return, and
+        // read by that error's handling. A plain copy of words.
+        let saved = unsafe { core::ptr::read_volatile(&raw const hermes_fault_regs) };
+        if saved[WORDS] == 0 {
+            return None;
+        }
+        let width = size_of::<usize>();
+        let length = WORDS * width;
+        for (word, chunk) in saved[..WORDS].iter().zip(out.get_mut(..length)?.chunks_mut(width)) {
+            chunk.copy_from_slice(&word.to_le_bytes());
+        }
+        Some((if width == 4 { 3 } else { 4 }, length))
     }
 }

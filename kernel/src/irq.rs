@@ -324,6 +324,8 @@ extern "C" fn hermes_irq_exit() {
 /// An unrecoverable CPU exception.
 #[unsafe(no_mangle)]
 extern "C" fn hermes_fatal(cause: usize, address: usize) -> ! {
+    #[cfg(CONFIG_DEBUG_COREDUMP)]
+    crate::coredump::cpu_exception();
     panic!("fatal CPU exception: cause {:#x} at {:#x}", cause, address);
 }
 

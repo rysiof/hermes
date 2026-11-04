@@ -4,9 +4,12 @@
 pub mod flash_disk;
 pub mod nvs;
 pub mod partition;
+#[cfg(test)]
+pub(crate) mod power_flash;
 pub mod sdmmc;
 pub mod sim;
 pub mod spi_nor;
+pub mod zms;
 
 /// All disks here use this sector size. 4 KiB native disks aren't handled.
 pub const SECTOR_SIZE: usize = 512;

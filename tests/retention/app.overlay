@@ -1,0 +1,32 @@
+/* Three retention areas: a boot mode, as Zephyr's samples have it, some state with a CRC-32, and one
+ * with neither prefix nor checksum. */
+/ {
+    chosen {
+        zephyr,boot-mode = &boot_mode0;
+    };
+
+    retainedmem {
+        compatible = "zephyr,retained-ram";
+        #address-cells = <1>;
+        #size-cells = <1>;
+
+        boot_mode0: retention@0 {
+            compatible = "zephyr,retention";
+            reg = <0x0 0x4>;
+            prefix = [08 04];
+            checksum = <1>;
+        };
+
+        state: retention@10 {
+            compatible = "zephyr,retention";
+            reg = <0x10 0x30>;
+            prefix = [52 45 54 4e];
+            checksum = <4>;
+        };
+
+        bare: retention@40 {
+            compatible = "zephyr,retention";
+            reg = <0x40 0x8>;
+        };
+    };
+};

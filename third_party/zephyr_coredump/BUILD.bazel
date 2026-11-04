@@ -1,0 +1,19 @@
+load("@rules_python//python:defs.bzl", "py_library")
+
+# Zephyr's own core dump tools, from scripts/coredump at Zephyr 0534e997e (2026-10-30), unchanged:
+# Apache-2.0, as LICENSE says. They're what a dump from Hermes is held to, being written by other hands
+# than the code that makes it: coredump_serial_log_parser.py takes the console's #CD: lines to the raw
+# dump, and coredump_gdbserver.py serves that, with the image, to GDB.
+py_library(
+    name = "zephyr_coredump",
+    srcs = glob(["**/*.py"]),
+    data = ["LICENSE"],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+    deps = ["@pypi//pyelftools"],
+)
+
+exports_files([
+    "coredump_gdbserver.py",
+    "coredump_serial_log_parser.py",
+])

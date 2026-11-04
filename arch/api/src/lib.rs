@@ -248,6 +248,20 @@ pub unsafe trait Arch {
         Self::exit(ExitCode::Failure)
     }
 
+    /// Zephyr's target code for a core dump of this CPU, as `enum coredump_tgt_code` has it, or 0 where
+    /// Zephyr's core dumps have none.
+    fn coredump_target() -> u16 {
+        0
+    }
+
+    /// With `CONFIG_DEBUG_COREDUMP`: the registers the port saved on its way to [`hermes_fatal`],
+    /// copied into `out` as Zephyr's architecture block for the target lays them out. Returns the
+    /// block's version and length, or `None` if nothing was saved, as after a panic, or the port
+    /// doesn't save them.
+    fn coredump_registers(_out: &mut [u8]) -> Option<(u16, usize)> {
+        None
+    }
+
     /// Conformance probe: fills every general register with a pattern derived from
     /// `seed`, spins for `iterations` checking them, and reports whether they
     /// survived. Anything that interrupts this must restore all of them.

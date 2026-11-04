@@ -28,5 +28,47 @@ rust_test(
     }),
 )
 
+# ZMS and settings on it alone, losing power at each of thousands of operations, for mutations to be quick about.
+rust_test(
+    name = "kcore_zms_test",
+    size = "small",
+    args = ["zms"],
+    crate = ":kcore",
+    edition = "2024",
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)
+
+# littlefs alone, for its mutations: losing power at every program and erase of its workloads.
+rust_test(
+    name = "kcore_littlefs_test",
+    size = "medium",
+    args = ["fs::littlefs"],
+    crate = ":kcore",
+    edition = "2024",
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)
+
+# Core dumps and retention alone, for their mutations to be quick about.
+rust_test(
+    name = "kcore_reliability_test",
+    size = "small",
+    args = [
+        "coredump::",
+        "retention::",
+    ],
+    crate = ":kcore",
+    edition = "2024",
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)
+
 # What tools/mavgen generated, for its test to compare with what it would now.
 exports_files(["src/mavlink/messages.rs"])

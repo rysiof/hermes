@@ -4,6 +4,7 @@
 
 pub mod file_log;
 pub mod nvs_store;
+pub mod zms_store;
 
 /// Why a key or a value can't be used, or a setting can't be found.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
