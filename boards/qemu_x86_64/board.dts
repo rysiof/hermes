@@ -100,6 +100,15 @@
         interrupts = <40 HERMES_IRQ_PRIO_DEFAULT>;
     };
 
+    /* On the machine if it's asked for, with `-device qemu-xhci`. Its MSI is sent to this line's vector. */
+    usb0: xhci {
+        compatible = "hermes,xhci-pci";
+        status = "disabled";
+        bar-address = <0xc0600000>;
+        interrupt-parent = <&lapic>;
+        interrupts = <41 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
     virtio_pci: virtio-pci {
         compatible = "hermes,virtio-pci";
         bar-address = <0xc0200000>;

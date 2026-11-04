@@ -534,6 +534,22 @@ config INPUT_GPIO_KEYS
 	default y
 	depends on INPUT && GPIO && DT_HAS_HERMES_GPIO_KEY_ENABLED
 
+config UHC_DRIVER
+	bool "USB host controllers"
+	default y
+	depends on DT_HAS_HERMES_XHCI_PCI_ENABLED
+	help
+	  What a USB host stack runs on. Board devicetrees leave controllers
+	  disabled, for an overlay to enable.
+
+config UHC_XHCI
+	bool "xHCI host controllers on PCI: QEMU's qemu-xhci and nec-usb-xhci"
+	default y
+	depends on UHC_DRIVER && PCI_ECAM && DT_HAS_HERMES_XHCI_PCI_ENABLED
+	help
+	  Command and event rings, slots, contexts and a transfer ring for each
+	  endpoint, with interrupter 0 by MSI on x86 and INTx elsewhere.
+
 config DISPLAY
 	bool "Displays"
 	default y

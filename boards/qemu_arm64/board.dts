@@ -122,6 +122,15 @@
         interrupts = <38 HERMES_IRQ_PRIO_DEFAULT>;
     };
 
+    /* On the machine if it's asked for, with `-device qemu-xhci,addr=2`, whose INTA comes in here. */
+    usb0: xhci {
+        compatible = "hermes,xhci-pci";
+        status = "disabled";
+        bar-address = <0x10600000>;
+        interrupt-parent = <&gic>;
+        interrupts = <37 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
     virtio_pci: virtio-pci {
         compatible = "hermes,virtio-pci";
         bar-address = <0x10200000>;

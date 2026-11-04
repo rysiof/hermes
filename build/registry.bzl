@@ -445,6 +445,8 @@ DISK_ARGS = {
     # What's natural for the board: q35 has no MMIO transport.
     "virtio": dict({b: _VIRTIO_BLK_MMIO for b in _VIRTIO_MMIO_BOARDS}, qemu_x86_64 = _VIRTIO_BLK_PCI),
     "virtio_pci": {b: _VIRTIO_BLK_PCI for b in _VIRTIO_MMIO_BOARDS + ["qemu_x86_64"]},
+    # A USB stick, on an xHCI controller the test's own arguments add first, with `id=xhci`.
+    "usb": {b: ["-device", "usb-storage,bus=xhci.0,drive=disk0"] + _VIRTIO_DRIVE for b in ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"]},
     "virtio_read_only": {
         "qemu_riscv64": VIRTIO_MMIO_ARGS + ["-device", "virtio-blk-device,drive=disk0", "-drive", "if=none,id=disk0,format=raw,readonly=on,file={file}"],
         "qemu_x86_64": ["-device", "virtio-blk-pci,drive=disk0", "-drive", "if=none,id=disk0,format=raw,readonly=on,file={file}"],

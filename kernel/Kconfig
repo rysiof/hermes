@@ -1078,4 +1078,42 @@ config MODULE_SIG_KEY
 	  The default is tools/module_sign/dev_key.hex's, which is in the tree for anyone to sign with: a
 	  kernel that trusts it trusts everyone. `module_sign public-key` gives the hex for another.
 
+config USB_HOST_STACK
+	bool "USB host stack: enumeration, and class drivers"
+	default y
+	depends on UHC_DRIVER && MULTITHREADING
+	help
+	  Devices on the controller's root ports found when they're asked for, given an address and their
+	  configuration, and handed to the class driver their interfaces match. See docs/DESIGN.md §7.44.
+
+config USBH_MSC_CLASS
+	bool "USB mass storage: Bulk-Only Transport with SCSI, as a disk"
+	default y
+	depends on USB_HOST_STACK && STORAGE
+
+config USBH_HID
+	bool "USB keyboards, by their boot protocol, as input devices"
+	default y
+	depends on USB_HOST_STACK && INPUT
+
+config USBH_FTDI
+	bool "FTDI's FT232 USB serial ports"
+	default y
+	depends on USB_HOST_STACK
+
+config USBH_CDC_ACM
+	bool "CDC ACM USB serial ports"
+	default y
+	depends on USB_HOST_STACK
+
+config USBH_HUB
+	bool "USB hubs, and devices behind them"
+	default y
+	depends on USB_HOST_STACK
+
+config USBH_SHELL
+	bool "A usb command in the shell, listing devices"
+	default y
+	depends on USB_HOST_STACK && SHELL
+
 endmenu

@@ -1,0 +1,27 @@
+load("//build:defs.bzl", "hermes_test")
+
+# QEMU's own USB device models are the other end of everything here: qemu-xhci, usb-storage, usb-kbd,
+# usb-serial and usb-hub, on the three boards with PCI. On q35 the controller's interrupt is an MSI, so
+# its slot is anyone's; on virt INTx is routed by slot, and the devicetree says slot 2's line. arm64's
+# virt has a NIC of its own unless told otherwise, which would take that slot.
+_BOARDS = ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"]
+
+_XHCI = ["-nic", "none", "-device", "qemu-xhci,id=xhci,addr=2"]
+
+hermes_test(
+    name = "storage",
+    srcs = ["storage.rs"],
+    boards = _BOARDS,
+    conf = "storage.conf",
+    disk = "usb",
+    disk_expect = ["WRITTEN.TXT=written by hermes over usb\n"],
+    disk_fsck = True,
+    disk_mkfs = "16",
+    disk_put = ["FROMHOST.TXT=from the host\n"],
+    disk_size = "64M",
+    overlay = "usb.overlay",
+    qemu_args = _XHCI,
+    size = "medium",
+    timeout_secs = 180,
+    deps = ["//drivers"],
+)

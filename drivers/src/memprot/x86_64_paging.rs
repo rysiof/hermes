@@ -123,6 +123,8 @@ impl MmuHardware for Paging {
         (virtio_pci::BAR_ADDRESS as usize, MIB2),
         #[cfg(CONFIG_DMA_EDU)]
         (hermes_dt::labels::dma_edu::BAR_ADDRESS as usize, MIB2),
+        #[cfg(CONFIG_UHC_XHCI)]
+        (hermes_dt::labels::usb0::BAR_ADDRESS as usize, MIB2),
         #[cfg(CONFIG_PCIE)]
         (pcie::MEMORY_WINDOW as usize, pcie::MEMORY_WINDOW_SIZE as usize),
     ];

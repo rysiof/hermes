@@ -69,7 +69,7 @@ fn hermes_device_at_path(path: &str) -> Option<&'static hermes_kcore::device::De
 
 /// Writes back what a driver's written to memory for a device to read: what `hermes_drivers` can't
 /// reach `hermes::cache` to say.
-#[cfg(any(CONFIG_DMA, CONFIG_VIRTIO, CONFIG_MBOX_BCM2835))]
+#[cfg(any(CONFIG_DMA, CONFIG_VIRTIO, CONFIG_MBOX_BCM2835, CONFIG_UHC_XHCI))]
 #[unsafe(no_mangle)]
 fn hermes_dma_clean(_address: usize, _size: usize) {
     #[cfg(CONFIG_CACHE_MANAGEMENT)]
@@ -79,7 +79,7 @@ fn hermes_dma_clean(_address: usize, _size: usize) {
 
 /// Makes the next read of this come from memory, whatever a cache has of it, keeping what's dirty. Every line of this
 /// is either the device's or the caller's, at this moment. So nothing dirty's in the way of anything.
-#[cfg(any(CONFIG_VIRTIO, CONFIG_MBOX_BCM2835))]
+#[cfg(any(CONFIG_VIRTIO, CONFIG_MBOX_BCM2835, CONFIG_UHC_XHCI))]
 #[unsafe(no_mangle)]
 fn hermes_dma_forget(_address: usize, _size: usize) {
     #[cfg(CONFIG_CACHE_MANAGEMENT)]
