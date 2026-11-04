@@ -255,6 +255,14 @@ fn sdo_through_the_node_holds_to_its_dictionary() {
 }
 
 #[test]
+fn a_segmented_write_to_what_cant_be_written_is_refused_before_any_segment() {
+    let mut node = node();
+    frames(&mut node);
+    let abort = sdo(&mut node, [0x21, 0x08, 0x10, 0, 15, 0, 0, 0], 0).unwrap();
+    assert_eq!(abort, abort_frame(0x1008, 0, Abort::ReadOnly.code()));
+}
+
+#[test]
 fn a_synchronous_tpdo_goes_at_each_sync_when_operational() {
     let mut node = node();
     frames(&mut node);
@@ -362,11 +370,7 @@ fn pdo_identifiers_change_only_with_the_pdo_invalid() {
 #[test]
 fn mapping_follows_cia_301s_order_and_rules() {
     let mut node = operational();
-    assert_eq!(
-        write_u32(&mut node, 0x1a00, 1, 0x2000_0020),
-        Err(Abort::State.code()),
-        "in use"
-    );
+    assert_eq!(write_u32(&mut node, 0x1a00, 0, 0), Err(Abort::State.code()), "in use");
     write_u32(&mut node, 0x1800, 1, 0x8000_0185).unwrap();
     assert_eq!(
         write_u32(&mut node, 0x1a00, 1, 0x2000_0020),

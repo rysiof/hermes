@@ -126,7 +126,7 @@ def pdos(network, node):
     expect("TPDO 3's first", node.sdo[0x1A02][1].raw, 0x21000010)
 
     # The rules python-canopen's own sequence keeps to, broken.
-    expect_abort("a map changed in use", 0x08000022, lambda: node.sdo.download(0x1A02, 1, (0x20000020).to_bytes(4, "little")))
+    expect_abort("a map changed in use", 0x08000022, lambda: node.sdo.download(0x1A02, 0, b"\0"))
     expect_abort("a COB-ID changed in use", 0x06090030, lambda: node.sdo.download(0x1802, 1, (0x3A0).to_bytes(4, "little")))
     node.sdo.download(0x1802, 1, (0x80000385).to_bytes(4, "little"))
     expect_abort("an entry with sub-index 0 set", 0x08000022, lambda: node.sdo.download(0x1A02, 1, (0x20000020).to_bytes(4, "little")))

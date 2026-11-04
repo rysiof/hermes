@@ -776,6 +776,24 @@ mod tests {
     }
 
     #[test]
+    fn an_upload_segments_toggle_not_alternated_is_aborted() {
+        let mut server = SdoServer::<1024>::default();
+        let mut values = Values::new();
+        *values.at(0x2001, 0).unwrap() = (0..20).collect();
+        assert_eq!(
+            exchange(&mut server, &mut values, [0x40, 0x01, 0x20, 0, 0, 0, 0, 0]).unwrap()[0],
+            0x41
+        );
+        assert_eq!(
+            exchange(&mut server, &mut values, [0x60, 0, 0, 0, 0, 0, 0, 0]).unwrap()[0],
+            0x00
+        );
+        let abort = exchange(&mut server, &mut values, [0x60, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+        assert_eq!(abort, abort_frame(0x2001, 0, Abort::Toggle.code()));
+        assert!(server.is_idle());
+    }
+
+    #[test]
     fn a_segment_with_nothing_under_way_is_aborted() {
         let mut server = SdoServer::<1024>::default();
         let mut values = Values::new();
