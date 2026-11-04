@@ -82,6 +82,15 @@ config POSIX_FILE_SYSTEM
 	bool "open, read, write, stat, opendir and the rest, on the FAT volumes of FILE_SYSTEM"
 	depends on FILE_SYSTEM
 
+config CMSIS_RTOS_V2
+	bool "CMSIS-RTOS v2, over hermes.h"
+	depends on MULTITHREADING
+	select DYNAMIC_THREAD
+	select HEAP
+	help
+	  Arm's RTOS API: threads and their flags, delays, timers, event flags, mutexes, semaphores, memory
+	  pools and message queues, as lib/c/libc/cmsis_os2.c has them, not from interrupt handlers.
+
 config NET_SOCKETS_POSIX_NAMES
 	bool "BSD sockets: socket, bind, connect, send, recv and the rest, on file descriptors"
 	depends on NET_SOCKETS

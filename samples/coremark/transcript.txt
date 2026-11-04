@@ -1,0 +1,14 @@
+# CoreMark's own known CRCs for its seeds, which it checks itself, and its verdict, which needs ten seconds.
+2K performance run parameters for coremark\.
+Total time \(secs\): \d+\.\d+
+Iterations/Sec   : \d+\.\d+
+Parallel PThreads : 2
+seedcrc          : 0xe9f5
+\[0\]crclist       : 0xe714
+\[1\]crclist       : 0xe714
+\[0\]crcmatrix     : 0x1fd7
+\[1\]crcmatrix     : 0x1fd7
+\[0\]crcstate      : 0x8e3a
+\[1\]crcstate      : 0x8e3a
+Correct operation validated\. See readme\.txt for run and reporting rules\.
+CoreMark 1\.0 : \d+\.\d+ / .* / Heap / 2:PThreads

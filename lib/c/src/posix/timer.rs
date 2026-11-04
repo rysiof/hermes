@@ -72,13 +72,22 @@ extern "C" fn timer_delete(timer: c_int) -> c_int {
 
 fn clock_of(index: usize) -> Option<c_int> {
     let mut guard = hermes::lock::KernelGuard::lock();
-    timer::SLOTS.get(&mut guard.token).get(index).filter(|slot| slot.in_use).map(|slot| slot.clock)
+    timer::SLOTS
+        .get(&mut guard.token)
+        .get(index)
+        .filter(|slot| slot.in_use)
+        .map(|slot| slot.clock)
 }
 
 /// # Safety
 /// `value` is an `itimerspec` C can read, and `old` null or one it can write.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn timer_settime(timer: c_int, flags: c_int, value: *const Itimerspec, old: *mut Itimerspec) -> c_int {
+unsafe extern "C" fn timer_settime(
+    timer: c_int,
+    flags: c_int,
+    value: *const Itimerspec,
+    old: *mut Itimerspec,
+) -> c_int {
     let index = timer as usize;
     let Some(clock) = clock_of(index) else {
         return errno::fail(code::EINVAL);

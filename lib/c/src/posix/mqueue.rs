@@ -121,7 +121,9 @@ unsafe extern "C" fn __hermes_mq_open(name: *const c_char, flags: c_int, _mode: 
         Some(index) => index,
         None if flags & O_CREAT == 0 => return errno::fail(code::ENOENT),
         None => {
-            if !attr.is_null() && (maxmsg == 0 || msgsize == 0 || maxmsg > c_long::MAX as usize || msgsize > c_long::MAX as usize) {
+            if !attr.is_null()
+                && (maxmsg == 0 || msgsize == 0 || maxmsg > c_long::MAX as usize || msgsize > c_long::MAX as usize)
+            {
                 return errno::fail(code::EINVAL);
             }
             let Some(queue) = Queue::new(msgsize, maxmsg) else {
@@ -177,7 +179,11 @@ fn descriptor(fd: c_int) -> Result<(&'static Queue, c_int), c_int> {
 extern "C" fn mq_close(fd: c_int) -> c_int {
     let mut guard = KernelGuard::lock();
     let tables = TABLES.get(&mut guard.token);
-    let Some(descriptor) = usize::try_from(fd).ok().and_then(|fd| tables.descriptors.get_mut(fd)).and_then(Option::take) else {
+    let Some(descriptor) = usize::try_from(fd)
+        .ok()
+        .and_then(|fd| tables.descriptors.get_mut(fd))
+        .and_then(Option::take)
+    else {
         return errno::fail(code::EBADF);
     };
     if let Some(named) = &mut tables.queues[descriptor.queue] {
@@ -210,7 +216,13 @@ unsafe extern "C" fn mq_unlink(name: *const c_char) -> c_int {
 
 /// # Safety
 /// `message` is `length` bytes C can read, and `abstime` null or a `struct timespec`.
-unsafe fn send(fd: c_int, message: *const c_char, length: usize, priority: u32, abstime: Option<*const Timespec>) -> c_int {
+unsafe fn send(
+    fd: c_int,
+    message: *const c_char,
+    length: usize,
+    priority: u32,
+    abstime: Option<*const Timespec>,
+) -> c_int {
     let (queue, flags) = match descriptor(fd) {
         Ok(found) => found,
         Err(error) => return errno::fail(error),
@@ -237,9 +249,11 @@ unsafe fn send(fd: c_int, message: *const c_char, length: usize, priority: u32, 
                 Err(code::EAGAIN) => {
                     // SAFETY: as the caller says.
                     match unsafe { super::deadline(abstime) } {
-                        Ok(deadline) => time::wait_until(CLOCK_REALTIME, deadline, |timeout| match queue.send(message, priority, timeout) {
-                            Err(code::EAGAIN) => Err(code::ETIMEDOUT),
-                            result => result,
+                        Ok(deadline) => time::wait_until(CLOCK_REALTIME, deadline, |timeout| {
+                            match queue.send(message, priority, timeout) {
+                                Err(code::EAGAIN) => Err(code::ETIMEDOUT),
+                                result => result,
+                            }
                         }),
                         Err(error) => Err(error),
                     }
@@ -257,7 +271,13 @@ unsafe fn send(fd: c_int, message: *const c_char, length: usize, priority: u32, 
 /// # Safety
 /// `buffer` is `length` bytes C can write, `priority` null or somewhere it can write a priority, and
 /// `abstime` null or a `struct timespec`.
-unsafe fn receive(fd: c_int, buffer: *mut c_char, length: usize, priority: *mut u32, abstime: Option<*const Timespec>) -> isize {
+unsafe fn receive(
+    fd: c_int,
+    buffer: *mut c_char,
+    length: usize,
+    priority: *mut u32,
+    abstime: Option<*const Timespec>,
+) -> isize {
     let (queue, flags) = match descriptor(fd) {
         Ok(found) => found,
         Err(error) => return errno::fail(error),
@@ -279,10 +299,12 @@ unsafe fn receive(fd: c_int, buffer: *mut c_char, length: usize, priority: *mut 
                 Err(code::EAGAIN) => {
                     // SAFETY: as the caller says.
                     match unsafe { super::deadline(abstime) } {
-                        Ok(deadline) => time::wait_until(CLOCK_REALTIME, deadline, |timeout| match queue.receive(out, timeout) {
-                            Err(code::EAGAIN) => Err(code::ETIMEDOUT),
-                            result => result,
-                        }),
+                        Ok(deadline) => {
+                            time::wait_until(CLOCK_REALTIME, deadline, |timeout| match queue.receive(out, timeout) {
+                                Err(code::EAGAIN) => Err(code::ETIMEDOUT),
+                                result => result,
+                            })
+                        }
                         Err(error) => Err(error),
                     }
                 }
@@ -313,7 +335,13 @@ unsafe extern "C" fn mq_send(fd: c_int, message: *const c_char, length: usize, p
 /// # Safety
 /// As for `send`.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn mq_timedsend(fd: c_int, message: *const c_char, length: usize, priority: u32, abstime: *const Timespec) -> c_int {
+unsafe extern "C" fn mq_timedsend(
+    fd: c_int,
+    message: *const c_char,
+    length: usize,
+    priority: u32,
+    abstime: *const Timespec,
+) -> c_int {
     // SAFETY: as the caller says.
     unsafe { send(fd, message, length, priority, Some(abstime)) }
 }
@@ -329,7 +357,13 @@ unsafe extern "C" fn mq_receive(fd: c_int, buffer: *mut c_char, length: usize, p
 /// # Safety
 /// As for `receive`.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn mq_timedreceive(fd: c_int, buffer: *mut c_char, length: usize, priority: *mut u32, abstime: *const Timespec) -> isize {
+unsafe extern "C" fn mq_timedreceive(
+    fd: c_int,
+    buffer: *mut c_char,
+    length: usize,
+    priority: *mut u32,
+    abstime: *const Timespec,
+) -> isize {
     // SAFETY: as the caller says.
     unsafe { receive(fd, buffer, length, priority, Some(abstime)) }
 }

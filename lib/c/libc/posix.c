@@ -475,7 +475,9 @@ int pthread_barrier_wait(pthread_barrier_t *barrier) {
     return 0;
 }
 
-/* A read-write lock that prefers writers: a reader waits while one's waiting, so they can't be starved. */
+/* A read-write lock, by POSIX's Thread Execution Scheduling: whoever's waiting wakes most urgent first, as
+ * they all wait on one condition variable, and a reader waits while a writer of its own priority or more is
+ * waiting, so equal priorities go to writers first and readers can't starve a writer of their priority. */
 int pthread_rwlock_init(pthread_rwlock_t *restrict lock, const pthread_rwlockattr_t *restrict attr) {
     if (attr != NULL && attr->__initialized != ATTR_SET) {
         return EINVAL;
@@ -504,22 +506,50 @@ int pthread_rwlock_destroy(pthread_rwlock_t *lock) {
     return 0;
 }
 
+static int my_priority(void) {
+    int policy;
+    struct sched_param param;
+    pthread_getschedparam(pthread_self(), &policy, &param);
+    return param.sched_priority;
+}
+
+#define WRITER_SLOTS (int)(sizeof(((pthread_rwlock_t *)0)->__writer_priorities) / sizeof(int))
+
+/* Whether a writer of `priority` or more is waiting. More waiting than there are slots for counts as yes. */
+static int writer_waiting_at(pthread_rwlock_t *lock, int priority) {
+    int kept = 0;
+    for (int i = 0; i < WRITER_SLOTS; i++) {
+        if (lock->__writer_priorities[i] != 0) {
+            kept++;
+            if (lock->__writer_priorities[i] - 1 >= priority) {
+                return 1;
+            }
+        }
+    }
+    return lock->__writers_waiting > kept;
+}
+
+static int wait_changed(pthread_rwlock_t *lock, const struct timespec *abstime) {
+    return abstime ? pthread_cond_timedwait(&lock->__changed, &lock->__mutex, abstime) : pthread_cond_wait(&lock->__changed, &lock->__mutex);
+}
+
 static int rwlock_rd(pthread_rwlock_t *lock, int wait, const struct timespec *abstime) {
     if (rwlock_check(lock) != 0) {
         return EINVAL;
     }
+    int priority = my_priority();
     pthread_mutex_lock(&lock->__mutex);
     if (lock->__writer == pthread_self()) {
         pthread_mutex_unlock(&lock->__mutex);
         return EDEADLK;
     }
     int error = 0;
-    while (lock->__writer != 0 || lock->__writers_waiting > 0) {
+    while (lock->__writer != 0 || writer_waiting_at(lock, priority)) {
         if (!wait) {
             error = EBUSY;
             break;
         }
-        error = abstime ? pthread_cond_timedwait(&lock->__readers_go, &lock->__mutex, abstime) : pthread_cond_wait(&lock->__readers_go, &lock->__mutex);
+        error = wait_changed(lock, abstime);
         if (error != 0) {
             break;
         }
@@ -535,28 +565,40 @@ static int rwlock_wr(pthread_rwlock_t *lock, int wait, const struct timespec *ab
     if (rwlock_check(lock) != 0) {
         return EINVAL;
     }
+    int priority = my_priority();
     pthread_mutex_lock(&lock->__mutex);
     if (lock->__writer == pthread_self()) {
         pthread_mutex_unlock(&lock->__mutex);
         return EDEADLK;
     }
-    int error = 0;
-    lock->__writers_waiting++;
-    while (lock->__writer != 0 || lock->__readers > 0) {
+    int error = 0, slot = -1;
+    if (lock->__writer != 0 || lock->__readers > 0) {
         if (!wait) {
-            error = EBUSY;
-            break;
+            pthread_mutex_unlock(&lock->__mutex);
+            return EBUSY;
         }
-        error = abstime ? pthread_cond_timedwait(&lock->__writers_go, &lock->__mutex, abstime) : pthread_cond_wait(&lock->__writers_go, &lock->__mutex);
-        if (error != 0) {
-            break;
+        lock->__writers_waiting++;
+        for (int i = 0; i < WRITER_SLOTS && slot < 0; i++) {
+            if (lock->__writer_priorities[i] == 0) {
+                slot = i;
+                lock->__writer_priorities[i] = priority + 1;
+            }
         }
+        while (lock->__writer != 0 || lock->__readers > 0) {
+            error = wait_changed(lock, abstime);
+            if (error != 0) {
+                break;
+            }
+        }
+        lock->__writers_waiting--;
+        if (slot >= 0) {
+            lock->__writer_priorities[slot] = 0;
+        }
+        /* Readers this one was keeping out may go now. */
+        pthread_cond_broadcast(&lock->__changed);
     }
-    lock->__writers_waiting--;
     if (error == 0) {
         lock->__writer = pthread_self();
-    } else if (lock->__writers_waiting == 0) {
-        pthread_cond_broadcast(&lock->__readers_go);
     }
     pthread_mutex_unlock(&lock->__mutex);
     return error;
@@ -583,11 +625,7 @@ int pthread_rwlock_unlock(pthread_rwlock_t *lock) {
         error = EPERM;
     }
     if (error == 0 && lock->__readers == 0) {
-        if (lock->__writers_waiting > 0) {
-            pthread_cond_signal(&lock->__writers_go);
-        } else {
-            pthread_cond_broadcast(&lock->__readers_go);
-        }
+        pthread_cond_broadcast(&lock->__changed);
     }
     pthread_mutex_unlock(&lock->__mutex);
     return error;

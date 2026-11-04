@@ -56,7 +56,9 @@ impl Queue {
     }
 
     fn lock(&'static self) -> LockedGuard<Messages> {
-        self.messages.lock(Timeout::Forever).expect("waiting forever can't fail")
+        self.messages
+            .lock(Timeout::Forever)
+            .expect("waiting forever can't fail")
     }
 
     /// Waits on `condvar` with `guard`, as a POSIX error.
@@ -83,8 +85,14 @@ impl Queue {
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(message.len()).map_err(|_| code::ENOMEM)?;
         bytes.extend_from_slice(message);
-        let at = guard.queue.iter().position(|(p, _, _)| *p < priority).unwrap_or(guard.queue.len());
-        guard.queue.insert(at, (priority, message.len(), bytes.into_boxed_slice()));
+        let at = guard
+            .queue
+            .iter()
+            .position(|(p, _, _)| *p < priority)
+            .unwrap_or(guard.queue.len());
+        guard
+            .queue
+            .insert(at, (priority, message.len(), bytes.into_boxed_slice()));
         drop(guard);
         self.not_empty.notify_one();
         Ok(())

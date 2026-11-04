@@ -98,7 +98,9 @@ unsafe extern "C" fn sem_timedwait(sem: *mut CSem, abstime: *const Timespec) -> 
         Ok(deadline) => deadline,
         Err(error) => return errno::fail(error),
     };
-    match time::wait_until(CLOCK_REALTIME, deadline, |timeout| kernel.take(timeout).map_err(sync::wait_error)) {
+    match time::wait_until(CLOCK_REALTIME, deadline, |timeout| {
+        kernel.take(timeout).map_err(sync::wait_error)
+    }) {
         Ok(()) => 0,
         Err(error) => errno::fail(error),
     }
@@ -207,7 +209,9 @@ unsafe extern "C" fn __hermes_sem_open(name: *const c_char, flags: c_int, _mode:
     };
     let mut guard = KernelGuard::lock();
     let names = NAMES.get(&mut guard.token);
-    let found = names.iter().position(|n| n.in_use && !n.unlinked && &n.name[..n.length] == name);
+    let found = names
+        .iter()
+        .position(|n| n.in_use && !n.unlinked && &n.name[..n.length] == name);
     let index = match found {
         Some(_) if flags & O_CREAT != 0 && flags & O_EXCL != 0 => return fail(code::EEXIST),
         Some(index) => index,
@@ -277,7 +281,10 @@ unsafe extern "C" fn sem_unlink(name: *const c_char) -> c_int {
     };
     let mut guard = KernelGuard::lock();
     let names = NAMES.get(&mut guard.token);
-    let Some(index) = names.iter().position(|n| n.in_use && !n.unlinked && &n.name[..n.length] == name) else {
+    let Some(index) = names
+        .iter()
+        .position(|n| n.in_use && !n.unlinked && &n.name[..n.length] == name)
+    else {
         return errno::fail(code::ENOENT);
     };
     names[index].unlinked = true;

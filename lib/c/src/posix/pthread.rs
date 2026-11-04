@@ -48,6 +48,7 @@ unsafe extern "C" fn pthread_create(
     let mut stack = hermes_config::DYNAMIC_THREAD_STACK_SIZE as usize;
     let mut detached = false;
     let mut priority = hermes::thread::current_priority();
+    let mut policy = thread::policy(thread::current_handle(), None).unwrap_or(SCHED_RR);
     if !attr.is_null() {
         // SAFETY: as the caller says.
         let attr = unsafe { &*attr };
@@ -58,12 +59,15 @@ unsafe extern "C" fn pthread_create(
         detached = attr.detachstate == PTHREAD_CREATE_DETACHED;
         if attr.inheritsched == PTHREAD_EXPLICIT_SCHED {
             match thread::kernel_priority(attr.priority) {
-                Some(explicit) => priority = explicit,
+                Some(explicit) => {
+                    priority = explicit;
+                    policy = attr.policy;
+                }
                 None => return code::EINVAL,
             }
         }
     }
-    match thread::create(Entry::Posix(start), arg as usize, stack, priority, detached) {
+    match thread::create(Entry::Posix(start), arg as usize, stack, priority, policy, detached) {
         Ok(handle) => {
             // SAFETY: as the caller says.
             unsafe { out.write(handle) };
@@ -202,7 +206,11 @@ unsafe extern "C" fn sched_rr_get_interval(_pid: c_int, interval: *mut crate::ti
     if interval.is_null() {
         return crate::errno::fail(code::EINVAL);
     }
-    let ticks = if cfg!(CONFIG_SCHED_BITMAP) { hermes_config::TIMESLICE_TICKS as u64 } else { 0 };
+    let ticks = if cfg!(CONFIG_SCHED_BITMAP) {
+        hermes_config::TIMESLICE_TICKS as u64
+    } else {
+        0
+    };
     let nanos = ticks * 1_000_000_000 / hermes_config::SYS_CLOCK_TICKS_PER_SEC as u64;
     // SAFETY: as the caller says.
     unsafe { interval.write(crate::time::Timespec::from_nanos(nanos as i64)) };
@@ -221,7 +229,7 @@ unsafe extern "C" fn pthread_getschedparam(handle: u32, policy: *mut c_int, para
     }
     // SAFETY: as the caller says.
     unsafe {
-        policy.write(SCHED_RR);
+        policy.write(thread::policy(handle, None).unwrap_or(SCHED_RR));
         param.write(SchedParam {
             sched_priority: thread::posix_priority(info.priority),
         });
@@ -237,7 +245,13 @@ unsafe extern "C" fn pthread_setschedparam(handle: u32, policy: c_int, param: *c
         return code::EINVAL;
     }
     // SAFETY: as the caller says.
-    pthread_setschedprio(handle, unsafe { (*param).sched_priority })
+    match pthread_setschedprio(handle, unsafe { (*param).sched_priority }) {
+        0 => {
+            thread::policy(handle, Some(policy));
+            0
+        }
+        error => error,
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -272,7 +286,11 @@ static KEY_TABLE: KCell<[Key; KEYS]> = KCell::new(
 fn key_index(key: u32) -> Option<usize> {
     let index = (key as usize).checked_sub(1)?;
     let mut guard = KernelGuard::lock();
-    KEY_TABLE.get(&mut guard.token).get(index).filter(|k| k.in_use).map(|_| index)
+    KEY_TABLE
+        .get(&mut guard.token)
+        .get(index)
+        .filter(|k| k.in_use)
+        .map(|_| index)
 }
 
 /// # Safety
@@ -288,7 +306,10 @@ unsafe extern "C" fn pthread_key_create(out: *mut u32, destructor: Option<unsafe
         let Some(index) = keys.iter().position(|key| !key.in_use) else {
             return code::EAGAIN;
         };
-        keys[index] = Key { in_use: true, destructor };
+        keys[index] = Key {
+            in_use: true,
+            destructor,
+        };
         // Every thread's value starts as null, for a key that's new.
         for record in TABLE.get(&mut guard.token).iter_mut() {
             record.keys[index] = 0;

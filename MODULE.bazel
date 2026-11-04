@@ -198,3 +198,22 @@ http_archive(
     strip_prefix = "printf-6.2.0",
     urls = ["https://github.com/eyalroz/printf/archive/refs/tags/v6.2.0.tar.gz"],
 )
+
+# EEMBC's CoreMark 1.01, its own Linux port with pthreads, unchanged: samples/coremark.
+http_archive(
+    name = "coremark",
+    build_file = "//third_party/c:coremark.BUILD",
+    sha256 = "99c5a6d63af85a281b4e4d6ccb522c446653c435dfec9455ad73ef9e71f28bde",
+    strip_prefix = "coremark-1.01",
+    urls = ["https://github.com/eembc/coremark/archive/refs/tags/v1.01.tar.gz"],
+)
+
+# The Open POSIX Test Suite, from the Linux Test Project's release: its conformance tests of what lib/c has,
+# as a test of POSIX by others' reading of it, in tests/c.
+http_archive(
+    name = "open_posix_testsuite",
+    build_file = "//third_party/c:open_posix_testsuite.BUILD",
+    sha256 = "048fa4d69ddbe8a94aa15da9bdc85713ab07a0abbc3de2b8bdd9757644aef1e4",
+    strip_prefix = "ltp-full-20250930/testcases/open_posix_testsuite",
+    urls = ["https://github.com/linux-test-project/ltp/releases/download/20250930/ltp-full-20250930.tar.xz"],
+)

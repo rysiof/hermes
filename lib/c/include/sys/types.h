@@ -89,14 +89,17 @@ typedef struct {
     int __pshared;
 } pthread_barrierattr_t;
 
+/* Waiters, readers and writers alike, wait on one condition variable, so that they're woken most urgent
+ * first; a reader waits while a writer of its priority or more is waiting, as POSIX's Thread Execution
+ * Scheduling has it, and the priorities of up to 8 waiting writers are kept for that. */
 typedef struct {
     pthread_mutex_t __mutex;
-    pthread_cond_t __readers_go;
-    pthread_cond_t __writers_go;
+    pthread_cond_t __changed;
     int __readers;
     int __writers_waiting;
     pthread_t __writer;
     int __initialized;
+    int __writer_priorities[8];
 } pthread_rwlock_t;
 
 typedef struct {

@@ -116,7 +116,9 @@ unsafe fn lock(mutex: *mut CMutex, wait: Wait) -> c_int {
     let result = match wait {
         Wait::No => kernel.lock(Timeout::NoWait).map_err(mutex_error),
         Wait::Forever => kernel.lock(Timeout::Forever).map_err(mutex_error),
-        Wait::Until(deadline) => time::wait_until(CLOCK_REALTIME, deadline, |timeout| kernel.lock(timeout).map_err(mutex_error)),
+        Wait::Until(deadline) => time::wait_until(CLOCK_REALTIME, deadline, |timeout| {
+            kernel.lock(timeout).map_err(mutex_error)
+        }),
     };
     match result {
         Ok(()) => 0,
@@ -259,7 +261,11 @@ unsafe extern "C" fn pthread_cond_wait(cond: *mut CCondVar, mutex: *mut CMutex) 
 /// # Safety
 /// As for `wait`, and `abstime` is a `struct timespec` C can read.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pthread_cond_timedwait(cond: *mut CCondVar, mutex: *mut CMutex, abstime: *const Timespec) -> c_int {
+unsafe extern "C" fn pthread_cond_timedwait(
+    cond: *mut CCondVar,
+    mutex: *mut CMutex,
+    abstime: *const Timespec,
+) -> c_int {
     // SAFETY: as the caller says.
     match unsafe { super::deadline(abstime) } {
         // SAFETY: as the caller says.

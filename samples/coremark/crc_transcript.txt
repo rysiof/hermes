@@ -1,0 +1,14 @@
+# 200 iterations on two pthreads: the known CRCs of each algorithm, and the final one, which the host's
+# own build of the same CoreMark gives for these arguments. Too short for CoreMark to call it valid.
+2K performance run parameters for coremark\.
+ERROR! Must execute for at least 10 secs for a valid result!
+Parallel PThreads : 2
+seedcrc          : 0xe9f5
+\[0\]crclist       : 0xe714
+\[1\]crclist       : 0xe714
+\[0\]crcmatrix     : 0x1fd7
+\[1\]crcmatrix     : 0x1fd7
+\[0\]crcstate      : 0x8e3a
+\[1\]crcstate      : 0x8e3a
+\[0\]crcfinal      : 0x382f
+\[1\]crcfinal      : 0x382f

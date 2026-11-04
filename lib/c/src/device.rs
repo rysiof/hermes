@@ -204,7 +204,11 @@ mod gpio {
             let port = port(handle)?;
             let function = function.ok_or(-code::EINVAL)?;
             // Registrations last for good, as there's no call to take one away.
-            let callback = Box::leak(Box::new(Callback { function, port: handle, arg }));
+            let callback = Box::leak(Box::new(Callback {
+                function,
+                port: handle,
+                arg,
+            }));
             port.add_callback(pins, trampoline, core::ptr::from_ref(callback) as usize)
                 .map(|_| ())
                 .map_err(error)
@@ -293,12 +297,21 @@ mod i2c {
     }
 
     #[unsafe(no_mangle)]
-    unsafe extern "C" fn hermes_i2c_reg_read_byte(handle: *const Device, to: u16, register: u8, value: *mut u8) -> c_int {
+    unsafe extern "C" fn hermes_i2c_reg_read_byte(
+        handle: *const Device,
+        to: u16,
+        register: u8,
+        value: *mut u8,
+    ) -> c_int {
         if value.is_null() {
             return -code::EINVAL;
         }
         let mut byte = [0];
-        let mut run = || bus(handle)?.write_read(address(to)?, &[register], &mut byte).map_err(error);
+        let mut run = || {
+            bus(handle)?
+                .write_read(address(to)?, &[register], &mut byte)
+                .map_err(error)
+        };
         match run() {
             Ok(()) => {
                 // SAFETY: as hermes.h says the caller gives it.

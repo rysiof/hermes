@@ -291,7 +291,10 @@ pub struct Stat {
 }
 
 fn stat_of(mode: c_uint, size: u64, modified: i64) -> Stat {
-    let time = Timespec { tv_sec: modified, tv_nsec: 0 };
+    let time = Timespec {
+        tv_sec: modified,
+        tv_nsec: 0,
+    };
     Stat {
         st_dev: 1,
         st_ino: 0,

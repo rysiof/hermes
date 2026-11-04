@@ -256,7 +256,7 @@ def _binary(name, srcs, deps, modules = [], compile_data = [], c = None):
     c_srcs = [s for s in srcs if is_c(s)]
     srcs = [s for s in srcs if not is_c(s)]
     link_deps = []
-    if c_srcs:
+    if c_srcs or (c and c.get("deps")):
         c = c or {}
         hermes_c_library(
             name = name + "_c",
@@ -348,7 +348,7 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
     """An application image, built once per board as `<name>_<board>`. `modules` are embedded
     in it, and by default started during boot. `compile_data` is what `include!` needs alongside `srcs`.
     `srcs` can be C, or have C in them, as `_binary` says, on the boards build/c.bzl's C_BOARDS lists."""
-    if [s for s in srcs if is_c(s)]:
+    if [s for s in srcs if is_c(s)] or c:
         check_c_boards(name, boards)
     _binary(name + "_bin", srcs, deps, modules, compile_data, c)
     labels = _config_inputs(name, conf, overlay)
@@ -436,7 +436,7 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
     `srcs` can be C, which `c` says more about, as for `hermes_image`. A test in C reports its cases as
     `hermes/test.h` has it.
     """
-    if [s for s in srcs if is_c(s)]:
+    if [s for s in srcs if is_c(s)] or c:
         check_c_boards(name, boards)
     _binary(name + "_bin", srcs, deps, modules, compile_data, c)
     labels = _config_inputs(name, conf, overlay)

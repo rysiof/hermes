@@ -159,7 +159,9 @@ pub fn set(index: usize, value: i64, interval: i64) -> Result<(i64, i64), c_int>
         timer.stop();
     } else {
         let micros = |nanos: i64| (nanos as u64).div_ceil(1000);
-        timer.start_us(micros(value), micros(interval)).map_err(|_| code::EAGAIN)?;
+        timer
+            .start_us(micros(value), micros(interval))
+            .map_err(|_| code::EAGAIN)?;
     }
     // What expired before this was set is forgotten, as the kernel's start forgets it.
     let _ = timer.status();
@@ -195,7 +197,11 @@ fn native_index(timer: c_int) -> usize {
 /// # Safety
 /// `out` is somewhere C can write a handle, and `expiry` a function of hermes.h's type.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn hermes_timer_create(out: *mut c_int, expiry: Option<unsafe extern "C" fn(*mut c_void)>, arg: *mut c_void) -> c_int {
+unsafe extern "C" fn hermes_timer_create(
+    out: *mut c_int,
+    expiry: Option<unsafe extern "C" fn(*mut c_void)>,
+    arg: *mut c_void,
+) -> c_int {
     if out.is_null() {
         return -code::EINVAL;
     }

@@ -9,7 +9,7 @@
 
 use crate::errno::{self, code};
 use alloc::boxed::Box;
-use core::ffi::{c_char, c_int, c_long, c_void};
+use core::ffi::{c_int, c_long, c_void};
 use hermes::lock::{KCell, KernelGuard};
 use hermes::sync::{Locked, LockedGuard};
 use hermes::time::Timeout;
@@ -135,6 +135,7 @@ pub fn release(fd: c_int) -> Result<(), c_int> {
         Using(open)
     };
     #[cfg(all(CONFIG_POSIX_FILE_SYSTEM, CONFIG_FILE_SYSTEM))]
+    #[allow(irrefutable_let_patterns)]
     if let Kind::File(file) = &mut *open.lock() {
         file.close()?;
     }
@@ -274,7 +275,7 @@ extern "C" fn lseek(fd: c_int, offset: c_long, whence: c_int) -> c_long {
     };
     let result: Result<i64, c_int> = match &mut *open.lock() {
         #[cfg(all(CONFIG_POSIX_FILE_SYSTEM, CONFIG_FILE_SYSTEM))]
-        Kind::File(file) => file.seek(offset as i64, whence),
+        Kind::File(file) => file.seek(crate::time::wide(offset), whence),
         #[allow(unreachable_patterns)]
         _ => {
             let _ = (offset, whence);
@@ -317,7 +318,13 @@ extern "C" fn __hermes_fcntl(fd: c_int, command: c_int, argument: c_long) -> c_i
     const F_SETFL: c_int = 4;
     if (0..3).contains(&fd) {
         return match command {
-            F_GETFL => if fd == 0 { 0 } else { O_WRONLY },
+            F_GETFL => {
+                if fd == 0 {
+                    0
+                } else {
+                    O_WRONLY
+                }
+            }
             F_GETFD | F_SETFD | F_SETFL => 0,
             _ => errno::fail(code::EINVAL),
         };
@@ -343,6 +350,7 @@ extern "C" fn __hermes_fcntl(fd: c_int, command: c_int, argument: c_long) -> c_i
 mod no_files {
     //! Without files, what names one finds none, so that C's stdio still links.
     use super::*;
+    use core::ffi::c_char;
 
     #[unsafe(no_mangle)]
     extern "C" fn __hermes_open(_path: *const c_char, _flags: c_int, _mode: u32) -> c_int {

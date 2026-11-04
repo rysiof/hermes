@@ -10,11 +10,11 @@ use crate::fd::{self, Kind, O_NONBLOCK, Using};
 use crate::time;
 use core::ffi::{c_int, c_long, c_void};
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
-#[cfg(CONFIG_NET_TCP)]
-use hermes::net::socket::{TcpListener, TcpStream};
+use hermes::net::socket::SocketError;
 #[cfg(CONFIG_NET_UDP)]
 use hermes::net::socket::UdpSocket;
-use hermes::net::socket::SocketError;
+#[cfg(CONFIG_NET_TCP)]
+use hermes::net::socket::{TcpListener, TcpStream};
 use hermes::time::Timeout;
 
 const AF_INET: c_int = 2;
@@ -36,7 +36,9 @@ const MSG_WAITALL: c_int = 0x100;
 const SLICE_MS: u64 = 10;
 
 pub enum State {
-    Unbound { local: Option<SocketAddr> },
+    Unbound {
+        local: Option<SocketAddr>,
+    },
     #[cfg(CONFIG_NET_TCP)]
     Listener(TcpListener),
     #[cfg(CONFIG_NET_TCP)]
@@ -79,7 +81,12 @@ pub fn is_socket(open: &Using) -> bool {
 /// Runs `call` on the socket in slices of time, until it does something other than wait, or `timeout`
 /// nanoseconds have gone, or at once for one that's nonblocking. Running out of time is EAGAIN, as it is
 /// for sockets.
-fn waiting<T>(open: &Using, nonblocking: bool, timeout: Option<i64>, mut call: impl FnMut(&mut Socket, Timeout) -> Result<T, SocketError>) -> Result<T, c_int> {
+fn waiting<T>(
+    open: &Using,
+    nonblocking: bool,
+    timeout: Option<i64>,
+    mut call: impl FnMut(&mut Socket, Timeout) -> Result<T, SocketError>,
+) -> Result<T, c_int> {
     let nonblocking = nonblocking || open.nonblocking();
     let deadline = timeout.map(|t| time::monotonic_nanos().saturating_add(t));
     loop {
@@ -262,7 +269,11 @@ extern "C" fn listen(fd: c_int, backlog: c_int) -> c_int {
         };
         #[cfg(CONFIG_NET_TCP)]
         {
-            let any = if socket.family == AF_INET6 { IpAddr::V6(Ipv6Addr::UNSPECIFIED) } else { IpAddr::V4(Ipv4Addr::UNSPECIFIED) };
+            let any = if socket.family == AF_INET6 {
+                IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+            } else {
+                IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+            };
             let local = local.unwrap_or(SocketAddr::new(any, 0));
             socket.state = State::Listener(TcpListener::bind(local, backlog.clamp(1, 8) as usize).map_err(error)?);
             Ok(())
@@ -334,7 +345,14 @@ unsafe extern "C" fn connect(fd: c_int, address: *const c_void, length: u32) -> 
         #[cfg(CONFIG_NET_UDP)]
         return result(with_socket(fd, |socket| {
             if let State::Unbound { local } = socket.state {
-                let any = SocketAddr::new(if remote.is_ipv6() { IpAddr::V6(Ipv6Addr::UNSPECIFIED) } else { IpAddr::V4(Ipv4Addr::UNSPECIFIED) }, 0);
+                let any = SocketAddr::new(
+                    if remote.is_ipv6() {
+                        IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+                    } else {
+                        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+                    },
+                    0,
+                );
                 socket.state = State::Datagram(UdpSocket::bind(local.unwrap_or(any)).map_err(error)?);
             }
             match &socket.state {
@@ -350,6 +368,7 @@ unsafe extern "C" fn connect(fd: c_int, address: *const c_void, length: u32) -> 
         // Connecting waits as long as the kernel's connect does, which is its own timeout, all at once.
         let made = {
             let mut guard = open.lock();
+            #[allow(irrefutable_let_patterns)]
             let Kind::Socket(socket) = &mut *guard else {
                 return errno::fail(code::ENOTSOCK);
             };
@@ -358,7 +377,11 @@ unsafe extern "C" fn connect(fd: c_int, address: *const c_void, length: u32) -> 
                 State::Stream(_) => return errno::fail(code::EISCONN),
                 _ => return errno::fail(code::EINVAL),
             }
-            let timeout = if open.nonblocking() { Timeout::NoWait } else { Timeout::Forever };
+            let timeout = if open.nonblocking() {
+                Timeout::NoWait
+            } else {
+                Timeout::Forever
+            };
             TcpStream::connect(remote, timeout).map(|stream| {
                 if socket.nodelay {
                     let mut stream = stream;
@@ -403,27 +426,49 @@ pub fn send(open: &Using, data: &[u8], flags: c_int, to: Option<SocketAddr>) -> 
                 && !socket.stream
                 && let State::Unbound { local } = socket.state
             {
-                let any = SocketAddr::new(if to.is_ipv6() { IpAddr::V6(Ipv6Addr::UNSPECIFIED) } else { IpAddr::V4(Ipv4Addr::UNSPECIFIED) }, 0);
+                let any = SocketAddr::new(
+                    if to.is_ipv6() {
+                        IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+                    } else {
+                        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+                    },
+                    0,
+                );
                 socket.state = State::Datagram(UdpSocket::bind(local.unwrap_or(any)).map_err(error)?);
             }
         }
-        return waiting(open, flags & MSG_DONTWAIT != 0, timeout, |socket, slice| match &socket.state {
-            State::Datagram(udp) => udp.send_to(data, to, slice).map(|()| data.len()),
-            _ => Err(SocketError::NotConnected),
-        });
+        return waiting(
+            open,
+            flags & MSG_DONTWAIT != 0,
+            timeout,
+            |socket, slice| match &socket.state {
+                State::Datagram(udp) => udp.send_to(data, to, slice).map(|()| data.len()),
+                _ => Err(SocketError::NotConnected),
+            },
+        );
     }
     let _ = to;
-    waiting(open, flags & MSG_DONTWAIT != 0, timeout, |socket, slice| match &mut socket.state {
-        #[cfg(CONFIG_NET_TCP)]
-        State::Stream(stream) => stream.write(data, slice),
-        #[cfg(CONFIG_NET_UDP)]
-        State::Datagram(udp) => udp.send(data, slice).map(|()| data.len()),
-        _ => Err(SocketError::NotConnected),
-    })
+    waiting(
+        open,
+        flags & MSG_DONTWAIT != 0,
+        timeout,
+        |socket, slice| match &mut socket.state {
+            #[cfg(CONFIG_NET_TCP)]
+            State::Stream(stream) => stream.write(data, slice),
+            #[cfg(CONFIG_NET_UDP)]
+            State::Datagram(udp) => udp.send(data, slice).map(|()| data.len()),
+            _ => Err(SocketError::NotConnected),
+        },
+    )
 }
 
 /// Receives into `out`, and says who from, for UDP. 0 is the far end of a stream having finished.
-pub fn receive(open: &Using, out: &mut [u8], flags: c_int, from: Option<&mut Option<SocketAddr>>) -> Result<usize, c_int> {
+pub fn receive(
+    open: &Using,
+    out: &mut [u8],
+    flags: c_int,
+    from: Option<&mut Option<SocketAddr>>,
+) -> Result<usize, c_int> {
     if flags & MSG_PEEK != 0 {
         return Err(code::EOPNOTSUPP);
     }
@@ -439,16 +484,21 @@ pub fn receive(open: &Using, out: &mut [u8], flags: c_int, from: Option<&mut Opt
     let mut got = 0;
     // MSG_WAITALL waits for all of it on a stream, or its end.
     loop {
-        let n = waiting(open, flags & MSG_DONTWAIT != 0, timeout, |socket, slice| match &mut socket.state {
-            #[cfg(CONFIG_NET_TCP)]
-            State::Stream(stream) => stream.read(&mut out[got..], slice),
-            #[cfg(CONFIG_NET_UDP)]
-            State::Datagram(udp) => udp.recv_from(&mut out[got..], slice).map(|(n, peer)| {
-                sender = Some(peer);
-                n
-            }),
-            _ => Err(SocketError::NotConnected),
-        });
+        let n = waiting(
+            open,
+            flags & MSG_DONTWAIT != 0,
+            timeout,
+            |socket, slice| match &mut socket.state {
+                #[cfg(CONFIG_NET_TCP)]
+                State::Stream(stream) => stream.read(&mut out[got..], slice),
+                #[cfg(CONFIG_NET_UDP)]
+                State::Datagram(udp) => udp.recv_from(&mut out[got..], slice).map(|(n, peer)| {
+                    sender = Some(peer);
+                    n
+                }),
+                _ => Err(SocketError::NotConnected),
+            },
+        );
         let n = match n {
             Ok(n) => n,
             Err(error) if got > 0 && error == code::EAGAIN => break,
@@ -468,7 +518,14 @@ pub fn receive(open: &Using, out: &mut [u8], flags: c_int, from: Option<&mut Opt
 /// # Safety
 /// `data` is `length` bytes C can read.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn sendto(fd: c_int, data: *const c_void, length: usize, flags: c_int, to: *const c_void, to_length: u32) -> isize {
+unsafe extern "C" fn sendto(
+    fd: c_int,
+    data: *const c_void,
+    length: usize,
+    flags: c_int,
+    to: *const c_void,
+    to_length: u32,
+) -> isize {
     let to = if to.is_null() {
         None
     } else {
@@ -506,7 +563,14 @@ unsafe extern "C" fn send_c(fd: c_int, data: *const c_void, length: usize, flags
 /// # Safety
 /// `buffer` is `length` bytes C can write, and `from` and `from_length` null or as `to_c` says.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn recvfrom(fd: c_int, buffer: *mut c_void, length: usize, flags: c_int, from: *mut c_void, from_length: *mut u32) -> isize {
+unsafe extern "C" fn recvfrom(
+    fd: c_int,
+    buffer: *mut c_void,
+    length: usize,
+    flags: c_int,
+    from: *mut c_void,
+    from_length: *mut u32,
+) -> isize {
     if buffer.is_null() && length > 0 {
         return errno::fail(code::EFAULT);
     }
@@ -581,7 +645,10 @@ unsafe extern "C" fn setsockopt(fd: c_int, level: c_int, name: c_int, value: *co
         if tv.tv_sec < 0 || !(0..1_000_000).contains(&tv.tv_usec) {
             return Err(code::EDOM);
         }
-        let nanos = tv.tv_sec.saturating_mul(1_000_000_000).saturating_add(tv.tv_usec as i64 * 1000);
+        let nanos = tv
+            .tv_sec
+            .saturating_mul(1_000_000_000)
+            .saturating_add(time::wide(tv.tv_usec) * 1000);
         Ok((nanos != 0).then_some(nanos))
     };
     result(with_socket(fd, |socket| match (level, name) {

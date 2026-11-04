@@ -50,7 +50,9 @@ unsafe extern "C" fn clock_getres(clock: c_int, out: *mut Timespec) -> c_int {
         return errno::fail(code::EINVAL);
     }
     if !out.is_null() {
-        let nanos = (NANOS_PER_SEC as u64).div_ceil(hermes::time::cycles_per_sec().max(1)).max(1);
+        let nanos = (NANOS_PER_SEC as u64)
+            .div_ceil(hermes::time::cycles_per_sec().max(1))
+            .max(1);
         // SAFETY: as the caller says.
         unsafe { out.write(Timespec::from_nanos(nanos as i64)) };
     }
@@ -73,7 +75,12 @@ unsafe extern "C" fn nanosleep(duration: *const Timespec, remaining: *mut Timesp
 /// # Safety
 /// As for `nanosleep`.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn clock_nanosleep(clock: c_int, flags: c_int, time: *const Timespec, remaining: *mut Timespec) -> c_int {
+unsafe extern "C" fn clock_nanosleep(
+    clock: c_int,
+    flags: c_int,
+    time: *const Timespec,
+    remaining: *mut Timespec,
+) -> c_int {
     if time::now(clock).is_none() {
         return code::EINVAL;
     }

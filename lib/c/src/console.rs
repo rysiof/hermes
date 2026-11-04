@@ -70,7 +70,11 @@ unsafe extern "C" fn __hermes_log_write(level: c_int, data: *const c_char, lengt
 /// Ends the image: 0 as success, anything else as failure, once what's printed has gone out.
 #[unsafe(no_mangle)]
 extern "C" fn __hermes_exit(status: c_int) -> ! {
-    hermes::exit(if status == 0 { ExitCode::Success } else { ExitCode::Failure })
+    hermes::exit(if status == 0 {
+        ExitCode::Success
+    } else {
+        ExitCode::Failure
+    })
 }
 
 #[unsafe(no_mangle)]

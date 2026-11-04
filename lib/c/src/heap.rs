@@ -122,7 +122,7 @@ extern "C" fn aligned_alloc(alignment: usize, size: usize) -> *mut c_void {
 /// `out` is somewhere C can write a pointer.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn posix_memalign(out: *mut *mut c_void, alignment: usize, size: usize) -> c_int {
-    if !alignment.is_power_of_two() || alignment % size_of::<*mut c_void>() != 0 {
+    if !alignment.is_power_of_two() || !alignment.is_multiple_of(size_of::<*mut c_void>()) {
         return code::EINVAL;
     }
     let memory = allocate(size, alignment.max(ALIGN));

@@ -24,7 +24,15 @@ int atexit(void (*function)(void)) {
     return 0;
 }
 
+/* What exit does instead of ending the image, if something's set it: a harness running several programs in
+ * one image, as tests/c's of the Open POSIX Test Suite does, where each one's exit ends only that one. It
+ * mustn't return. */
+void (*__hermes_exit_hook)(int status);
+
 void exit(int status) {
+    if (__hermes_exit_hook != NULL) {
+        __hermes_exit_hook(status);
+    }
     while (atexit_count > 0) {
         atexit_functions[--atexit_count]();
     }

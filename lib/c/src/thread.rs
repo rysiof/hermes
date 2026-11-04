@@ -17,6 +17,7 @@ use hermes::{Priority, ThreadId};
 
 pub const SLOTS: usize = hermes_config::MAX_THREADS as usize;
 const INDEX_BITS: u32 = 12;
+pub const SCHED_RR: c_int = 2;
 const _: () = assert!(SLOTS < 1 << INDEX_BITS);
 
 /// What a thread runs: POSIX's entry, which returns its value, or hermes.h's, which doesn't.
@@ -47,6 +48,8 @@ pub struct Record {
     pub entry: Option<Entry>,
     pub arg: usize,
     pub value: usize,
+    /// The POSIX policy it was given, which the kernel's one scheduler doesn't tell apart, for asking.
+    pub policy: c_int,
     #[cfg(CONFIG_POSIX_THREADS)]
     pub keys: [usize; crate::posix::pthread::KEYS],
 }
@@ -62,6 +65,7 @@ impl Record {
             entry: None,
             arg: 0,
             value: 0,
+            policy: SCHED_RR,
             #[cfg(CONFIG_POSIX_THREADS)]
             keys: [0; crate::posix::pthread::KEYS],
         }
@@ -96,6 +100,7 @@ pub fn current_handle() -> u32 {
         record.detached = false;
         record.handle = None;
         record.value = 0;
+        record.policy = SCHED_RR;
         #[cfg(CONFIG_POSIX_THREADS)]
         {
             record.keys = [0; crate::posix::pthread::KEYS];
@@ -116,7 +121,14 @@ pub fn posix_priority(kernel: Priority) -> c_int {
 }
 
 /// Starts `entry` on a new thread, as `pthread_create` and `hermes_thread_create` do, and gives its handle.
-pub fn create(entry: Entry, arg: usize, stack: usize, priority: Priority, detached: bool) -> Result<u32, c_int> {
+pub fn create(
+    entry: Entry,
+    arg: usize,
+    stack: usize,
+    priority: Priority,
+    policy: c_int,
+    detached: bool,
+) -> Result<u32, c_int> {
     // Ahead of it starting, so that it can't start before its own record is there.
     let thread = dynamic::spawn(stack, priority, start).map_err(|error| match error {
         SpawnError::NoSlot => code::EAGAIN,
@@ -124,6 +136,7 @@ pub fn create(entry: Entry, arg: usize, stack: usize, priority: Priority, detach
         SpawnError::Invalid => code::EINVAL,
     })?;
     let index = thread.id().index();
+    let mut thread = Some(thread);
     errno::reset(index);
     let handle = {
         let mut guard = KernelGuard::lock();
@@ -135,14 +148,18 @@ pub fn create(entry: Entry, arg: usize, stack: usize, priority: Priority, detach
         record.entry = Some(entry);
         record.arg = arg;
         record.value = 0;
+        record.policy = policy;
         #[cfg(CONFIG_POSIX_THREADS)]
         {
             record.keys = [0; crate::posix::pthread::KEYS];
         }
-        record.handle = (!detached).then_some(thread);
+        if !detached {
+            record.handle = thread.take();
+        }
         handle_of(index, record.generation)
     };
-    // A detached thread's handle was dropped above, so that the kernel frees its stack once it's done.
+    // A detached thread's handle goes now, outside the lock, so that the kernel frees its stack once it's done.
+    drop(thread);
     STARTED[index].give();
     Ok(handle)
 }
@@ -151,7 +168,9 @@ pub fn create(entry: Entry, arg: usize, stack: usize, priority: Priority, detach
 /// returned.
 fn start() {
     let index = hermes::thread::current().index();
-    STARTED[index].take(Timeout::Forever).expect("waiting forever can't fail");
+    STARTED[index]
+        .take(Timeout::Forever)
+        .expect("waiting forever can't fail");
     let (entry, arg) = {
         let mut guard = KernelGuard::lock();
         let record = &TABLE.get(&mut guard.token)[index];
@@ -243,6 +262,17 @@ pub fn thread_of(handle: u32) -> Option<ThreadId> {
     index_of(handle, records).map(|index| ThreadId(index as u16))
 }
 
+/// The POSIX policy a handle's thread was given, and to give it another.
+pub fn policy(handle: u32, set: Option<c_int>) -> Option<c_int> {
+    let mut guard = KernelGuard::lock();
+    let records = TABLE.get(&mut guard.token);
+    let index = index_of(handle, records)?;
+    if let Some(policy) = set {
+        records[index].policy = policy;
+    }
+    Some(records[index].policy)
+}
+
 /// Whether any thread C made is still running, which `pthread_exit` on main waits for.
 pub fn any_running() -> bool {
     let me = hermes::thread::current().index();
@@ -252,6 +282,20 @@ pub fn any_running() -> bool {
         .iter()
         .enumerate()
         .any(|(index, record)| index != me && record.created && record.state == State::Running)
+}
+
+/// How many threads C made are still running, but for the caller: for a harness that runs one program after
+/// another, as `tests/c/opts_runner.c` does, to wait for one's threads to end before the next starts.
+#[unsafe(no_mangle)]
+extern "C" fn __hermes_c_threads_running() -> usize {
+    let me = hermes::thread::current().index();
+    let mut guard = KernelGuard::lock();
+    TABLE
+        .get(&mut guard.token)
+        .iter()
+        .enumerate()
+        .filter(|(index, record)| *index != me && record.created && record.state == State::Running)
+        .count()
 }
 
 /// # Safety
@@ -270,7 +314,14 @@ unsafe extern "C" fn hermes_thread_create(
     if out.is_null() || !(0..hermes_config::NUM_PRIORITIES as c_int - 1).contains(&priority) {
         return -code::EINVAL;
     }
-    match create(Entry::Native(entry), arg as usize, stack_size, priority as Priority, false) {
+    match create(
+        Entry::Native(entry),
+        arg as usize,
+        stack_size,
+        priority as Priority,
+        SCHED_RR,
+        false,
+    ) {
         Ok(handle) => {
             // SAFETY: as the caller says.
             unsafe { out.write(handle) };
@@ -303,6 +354,24 @@ extern "C" fn hermes_thread_detach(thread: u32) -> c_int {
 #[unsafe(no_mangle)]
 extern "C" fn hermes_thread_self() -> u32 {
     current_handle()
+}
+
+/// Ends the calling thread, which a C library function made, from wherever it is in its calls.
+#[unsafe(no_mangle)]
+extern "C" fn hermes_thread_exit() -> ! {
+    let index = hermes::thread::current().index();
+    finish(index, 0);
+    hermes::thread::exit(0)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn hermes_sched_lock() {
+    hermes::thread::sched_lock();
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn hermes_sched_unlock() {
+    hermes::thread::sched_unlock();
 }
 
 #[unsafe(no_mangle)]

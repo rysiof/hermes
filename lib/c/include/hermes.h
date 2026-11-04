@@ -36,6 +36,11 @@ int hermes_thread_create(hermes_thread_t *out, hermes_thread_entry_t entry, void
 int hermes_thread_join(hermes_thread_t thread, hermes_timeout_t timeout);
 int hermes_thread_detach(hermes_thread_t thread);
 hermes_thread_t hermes_thread_self(void);
+/* Ends the calling thread, which hermes_thread_create made, as returning from its entry would. */
+__HERMES_NORETURN void hermes_thread_exit(void);
+/* Keeps other threads from preempting this one until the unlock, which they nest with. */
+void hermes_sched_lock(void);
+void hermes_sched_unlock(void);
 int hermes_thread_priority_get(hermes_thread_t thread);
 int hermes_thread_priority_set(hermes_thread_t thread, int priority);
 void hermes_yield(void);

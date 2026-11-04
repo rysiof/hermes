@@ -33,6 +33,7 @@ pub mod code {
     pub const ESPIPE: c_int = 29;
     pub const EROFS: c_int = 30;
     pub const EPIPE: c_int = 32;
+    pub const EDOM: c_int = 33;
     pub const ERANGE: c_int = 34;
     pub const EDEADLK: c_int = 35;
     pub const ENAMETOOLONG: c_int = 36;

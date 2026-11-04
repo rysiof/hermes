@@ -8,7 +8,8 @@
 #define CLOCKS_PER_SEC 1000000L
 
 /* CLOCK_MONOTONIC is time since boot, on the system timer's counter. CLOCK_REALTIME is that plus an
- * offset, which clock_settime moves, and which starts at the Unix epoch: there's no RTC behind it. */
+ * offset, which clock_settime moves, and which starts from the board's RTC, rtc0, if it has one, or else
+ * from the Unix epoch at boot. */
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
 #define CLOCK_PROCESS_CPUTIME_ID 2

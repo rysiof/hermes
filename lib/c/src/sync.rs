@@ -222,7 +222,10 @@ unsafe extern "C" {
 pub fn check_abi() {
     // SAFETY: a constant C defines.
     let c = unsafe { __hermes_c_sizes };
-    assert_eq!(c, __hermes_abi_sizes, "C's sizes of pthread_mutex_t, pthread_cond_t and sem_t aren't Rust's");
+    assert_eq!(
+        c, __hermes_abi_sizes,
+        "C's sizes of pthread_mutex_t, pthread_cond_t and sem_t aren't Rust's"
+    );
 }
 
 #[unsafe(no_mangle)]

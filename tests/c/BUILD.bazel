@@ -1,0 +1,70 @@
+"""C on Hermes: the C library, hermes.h, POSIX, and third-party C, as tests. See docs/DESIGN.md §7.46."""
+
+load("//build:c.bzl", "C_BOARDS")
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_QEMU_BOARDS")
+load(":opts.bzl", "opts_test")
+load(":opts_cases.bzl", "CASES")
+
+# The C library's own C, on every board with a C toolchain: what's most sensitive to each target's ABI.
+hermes_test(
+    name = "libc",
+    srcs = ["libc.c"],
+    boards = C_BOARDS,
+    conf = "c.conf",
+)
+
+# hermes.h, from an image that's part Rust, which drives the simulated devices' far side.
+hermes_test(
+    name = "api",
+    srcs = [
+        "api_main.rs",
+        "api.c",
+    ],
+    boards = ALL_QEMU_BOARDS,
+    conf = "api.conf",
+    overlay = "devices.overlay",
+    deps = ["//drivers"],
+)
+
+# POSIX's threads, synchronization, clocks, timers and message queues.
+hermes_test(
+    name = "posix",
+    srcs = ["posix.c"],
+    boards = ALL_QEMU_BOARDS,
+    conf = "posix.conf",
+    timeout_secs = 60,
+)
+
+# POSIX's files and stdio's streams, on a FAT RAM disk.
+hermes_test(
+    name = "files",
+    srcs = ["files.c"],
+    boards = ALL_QEMU_BOARDS,
+    conf = "files.conf",
+)
+
+# BSD sockets over loopback, both ends in the image.
+hermes_test(
+    name = "sockets",
+    srcs = ["sockets.c"],
+    boards = ALL_QEMU_BOARDS,
+    conf = "sockets.conf",
+    timeout_secs = 60,
+)
+
+# The Open POSIX Test Suite, a group of its programs to an image.
+[opts_test(
+    name = "opts_" + group,
+    boards = ALL_QEMU_BOARDS,
+    cases = cases,
+    conf = "opts.conf",
+) for group, cases in CASES.items()]
+
+# CMSIS-RTOS v2, as a CMSIS application uses it.
+hermes_test(
+    name = "cmsis",
+    srcs = ["cmsis.c"],
+    boards = ALL_QEMU_BOARDS,
+    conf = "cmsis.conf",
+)

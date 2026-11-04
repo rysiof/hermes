@@ -2607,7 +2607,7 @@ A full list of out-of-order pieces mustn't stop the very next byte from being ta
   - **L2**: all but Ethernet. PPP, 802.15.4 and 6LoWPAN, Wi-Fi, CAN, OpenThread, virtual interfaces, VLANs, bridging, LLDP, TSN, promiscuous mode, zero-copy. gPTP is §7.42's, on a device of its own.
   - **IP**: forwarding and a routing table of more than a gateway, IGMP and MLD (so joining multicast groups: virtio-net without its control queue gets all frames anyway, and a real switch might not send them), PMTU discovery, IPv4 autoconfiguration and address conflict detection, IPv6 privacy extensions, NAT, packet filters, traffic classes, `net_mgmt` events and `conn_mgr`, DHCPv6, DHCP's server, a shell.
   - **TCP**: selective acknowledgment, window scaling so windows stop at 64 KiB, timestamps and PAWS, keepalive, ECN. TIME-WAIT is 1.5 s rather than 2 MSL, as Zephyr's is by default, and a socket in it can be taken for a new connection if nothing else is free.
-  - **Sockets**: any POSIX-shaped API, `getaddrinfo`, DTLS, TLS below 1.3, raw and packet sockets, socketpair, socket services, offloading. TLS 1.3 is §7.37's. And **user mode**: none of this can be called from a user thread or a module.
+  - **Sockets**: a POSIX-shaped API in Rust (C has BSD sockets on these now: §7.46), `getaddrinfo`, DTLS, TLS below 1.3, raw and packet sockets, socketpair, socket services, offloading. TLS 1.3 is §7.37's. And **user mode**: none of this can be called from a user thread or a module.
   - **Protocols**: LwM2M, QUIC, SSH, FTP, SOCKS, RTP, MQTT-SN, OCPP, WireGuard, zperf, Prometheus, mDNS and LLMNR, and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will or credentials, and TLS only as §7.37 has it; CoAP is a client with no block-wise transfer or Observe; HTTP is one exchange per connection, with no HTTP/2 or chunked requests, and HTTPS only as a client; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
 
 **Limits.** The driver polls, as all of virtio does, so the thread wakes every `CONFIG_NET_POLL_INTERVAL_MS` for as long as there's a device, and latency is about that, and what can come in is 8 frames per wake-up. `NET_MAX_CONTEXTS` sockets of each kind, each with its buffers all the time: with defaults that's about 130 KiB for TCP. Random numbers for sequence numbers, ports, DHCP and DNS IDs are `hermes::random`'s, which isn't cryptographic and is only as good as what seeded it, and a board with no entropy source seeds it with the clock: that's what RFC 6528 is meant to defend against, and without a real source it doesn't. Nothing here guards against an attacker who can see the traffic but TLS (§7.37), which is TCP only, and only for what's written to use it. A socket's `Event` is `FAILED` once and for ever, with what went wrong said by the next call. ICMP errors are never acted on, so a host saying a port is unreachable to UDP goes unheard, and TCP finds out by timing out. A neighbour that's stopped answering stays believed until its 60 s are up, as this has only "known" and "being asked", where RFC 4861 has reachability confirmation. Cortex-M0 can't have any of it, for want of both RAM and CAS. `native_sim` has only loopback, as it has no simulated Ethernet device, and a flood there would prove nothing, as time only passes when every thread is asleep.
@@ -4372,6 +4372,166 @@ servo's integral, the rate and timescale held in holdover. The
 kernel's own mutations, a departure never told to the port and subscriptions never sampled, are caught by the samples on QEMU, and
 a client coil written as 0x00ff by pymodbus's server refusing it.
 
+### 7.46 C interoperability: a C toolchain per board, a C library, hermes.h, and POSIX
+
+C, compiled for the board an image is for and linked into it, with a C library of Hermes' own, a C API over the kernel,
+and a POSIX subset by Zephyr's option names. What C there is runs on Hermes threads, and third-party C that knows
+nothing of Hermes runs unchanged: EEMBC's CoreMark, its own Linux port with pthreads, and 363 of the Open POSIX Test
+Suite's conformance tests.
+
+```python
+hermes_sample(name = "c_hello", srcs = ["main.c"], boards = C_BOARDS, conf = "prj.conf", transcript = "transcript.txt")
+hermes_test(name = "api", srcs = ["api_main.rs", "api.c"], ...)          # Rust and C in one image
+hermes_sample(name = "coremark", srcs = [], c = {"deps": ["@coremark"]}, ...)
+```
+
+```c
+#include <hermes.h>
+#include <pthread.h>
+hermes_thread_t t;
+hermes_thread_create(&t, entry, arg, 2048, 5);          /* the kernel's dynamic threads */
+hermes_mutex_lock(&mutex, 20);                          /* -EAGAIN at 20 ms */
+const hermes_device_t *bus = hermes_device_get("i2c0");
+hermes_i2c_reg_read_byte(bus, 0x48, 0, &value);         /* -ENXIO for nobody there */
+pthread_create(&p, NULL, start, NULL);                  /* and the rest of POSIX's */
+```
+
+**The toolchain.** `build/toolchains/c` has a `cc_toolchain` for each CPU a board has: the host's clang, `--target=` the Rust
+target's LLVM triple, and the flags that make its objects agree with that target's ABI, which were read off each
+target's `--print target-spec-json`. RISC-V's `lp64` or `ilp32` or `ilp32e` with `medany` on RV64 and no small data,
+which LLVM would otherwise put where the linker script has no `.srodata`; AArch64's `aapcs-soft` and no FP registers for
+`aarch64-unknown-none-softfloat`; Armv7-A and Cortex-M4F's hard float where Rust's is; x86_64's kernel code model, no
+red zone and LLVM's `soft-float` feature, which clang's driver has no flag for and Rust's target has, and long double as
+double; MIPS's soft float, no `abicalls` and no small data. Its headers are Hermes' own, `lib/c/include`, and clang's
+freestanding ones from its resource directory (`stddef.h`, `stdint.h`, `stdarg.h`, `float.h`, `limits.h`), with
+`-nostdinc`: no host libc, no crt files, no compiler-rt and no linker. The runtime functions clang calls are Rust's
+`compiler_builtins`, in every image already, and the image is linked by rust-lld as every image is.
+
+A toolchain is only chosen with `//build/toolchains/c:enabled`, which `build/c.bzl`'s transition sets for the C an image
+has and nothing else. rules_rust links a binary with a C toolchain when one resolves for it, which would change how every
+image links; gated, an image is in the configuration it always was, and the C reaches it as a `CcInfo` in
+`link_deps`, an archive on rust-lld's command line. `hermes_image`, `hermes_test` and `hermes_sample` take `.c` in `srcs`,
+and `c = {"copts", "includes", "deps", "args"}` for the rest; an image that's all C gets a crate root that runs C's `main`
+on the main thread with `args` as its `argv`, and ends the image with what it returns. An image can be part Rust, as
+`tests/c:api` is, and calls `hermes_c::run_main` itself. `//lib/c:autoconf` makes `hermes/autoconf.h` from the image's
+Kconfig, as Zephyr's is.
+
+It isn't hermetic, and §11.4 says so: `build/toolchains/c/host_clang.bzl` finds `clang`, `llvm-ar` and `llvm-objcopy` on the
+host's `PATH`, refuses a clang older than 18, and takes the resource directory clang reports. Downloading an LLVM release,
+over a gigabyte, would make it so. Rust's own LLVM has no clang.
+
+`C_BOARDS` is every board but three, which `C_UNSUPPORTED_BOARDS` names: 40 of 43. Not `native_sim`, whose image is a Linux
+process linked with glibc, which has its own `malloc`, `printf` and `pthread_create` under the same names as the C library here.
+Not `qemu_leon3`, linked by GNU ld in one pass, so the C archive's calls of the Rust it's linked with would need archives
+grouped, which rustc doesn't do. Not `qemu_xtensa`: clang has no Xtensa.
+
+**The ABI.** Every export of `lib/c/src` is `extern "C"`, by the name the header gives it, and not `pub`: C calls it, and Rust
+doesn't. A callback C gives, a thread's entry, a timer's or a GPIO pin's, is a plain C function the kernel calls, on a thread
+for threads and timers, in the port's interrupt for GPIO. Nothing unwinds: C here is compiled with no exceptions and no unwind
+tables, and a Rust panic under a C call ends the image as any panic does, with `panic=abort` on every target. What the C types
+are is a contract: a mutex, condition variable or semaphore is a C struct with a state word and room for the kernel's object,
+which is used where it is, so there's no limit on how many there are and a zeroed one, as the static initializers make, is set
+up at its first use under the kernel lock. `lib/c/src/sync.rs` refuses to compile if a kernel object outgrows its room, and
+before `main` runs compares C's `sizeof`s with Rust's. Threads, timers, message queue descriptors and keys are handles: a
+thread's is its slot in the kernel's table and how many threads that slot has had, so a handle to one that's been joined isn't
+taken for the next in its slot.
+
+Two targets needed more than flags. x86_64 here passes floating point in general registers, and so does clang's code for a
+call, but its `va_arg` of a double reads where SSE registers would have been saved by a callee, which nothing saved: printf's
+`%f` printed 0. `lib/c/include/stdarg.h`, which comes before clang's on the include path, makes `va_arg` of a double or long
+double on x86_64 read the next general register's or stack slot's 64 bits, which is where the caller put them. A struct holding
+a double still goes wrong through `...`. RV32E's `core` is built from source without f128, so `long double`, binary128 on
+RISC-V, had no `__trunctfdf2` for printf's `%Lf`; `lib/c/libc/softfp.c` has one, for RV32E alone.
+
+**The C library.** Hermes' own, rather than newlib's or picolibc's, because most of what a C library does here is the kernel's:
+memory, threads, time, files and sockets are Rust, over the kernel, exported by name, and fetching a libc would mean
+replacing its system layer anyway. What's left is C's own business and is in C, `lib/c/libc`: strings, conversions, `strtod`
+(exact to 19 significant digits, within an ulp or so past that), heapsort for `qsort`, `sscanf`, the calendar in UTC, `getopt`,
+`inet_pton` and `inet_ntop`, and stdio's streams on file descriptors. The printf family is eyalroz/printf 6.2.0 (MIT), fetched
+with its sha256, as stable Rust can't define a variadic function or read a `va_list`; `vfprintf` on top of it gathers a call's
+output into a buffer and writes it to the descriptor a buffer at a time, so a thread's line isn't split by another's. Its
+two departures from glibc are kept and said: `%g` of exactly 1e-4 is `1e-04`, and `%f` of 1e9 or more is printed as `%e`.
+`memcpy`, `memmove`, `memset` and `memcmp` are compiler_builtins', and `strlen` is the C library's, as compiler_builtins has it
+on some targets and not others.
+
+`malloc` is the kernel's heap, with a header before each block of where the kernel's allocation starts and how big C's was, which
+`free` and `realloc` need; blocks are 16-aligned, and `aligned_alloc` and `posix_memalign` take more. `errno` is a word per slot
+of the kernel's thread table, found by the calling thread's slot, and a thread C makes starts with it at 0. `exit` runs
+`atexit`'s functions, which there are 32 of, and ends the image, success for 0. There's no environment, no locale but "C", no
+wide characters, no `math.h`, no `setjmp`, and no C++ library.
+
+**hermes.h.** The kernel's own, for C ported from Zephyr's `k_` and device APIs: dynamic threads with join timeouts and
+priorities, the recursive priority-inheriting mutex, semaphores with a limit, condition variables, message queues of any message
+size, timers whose expiry runs on a thread, uptime, cycles, sleeping and busy waiting, `printk` and the log, and devices by
+devicetree label: GPIO with Zephyr's flags and interrupt callbacks, I2C, and the console's UART polled. Errors are negative
+errnos, as Zephyr's are. A timer's expiry can't say which timer it was, as the kernel's take no argument, so every C timer has
+the same one, which wakes one thread of the library's, which asks each timer how often it's expired since last asked, and runs
+the callbacks. POSIX's `SIGEV_THREAD` timers are the same.
+
+**POSIX.** By Zephyr's names, each compiling only its part, and `POSIX_API` selecting them all:
+
+| Option | What | Semantics kept |
+|---|---|---|
+| `POSIX_THREADS` | Threads, attributes, mutexes, condition variables, keys, `pthread_once`, barriers, read-write locks, spin locks, priorities | Join and detach rules (ESRCH, EINVAL, EDEADLK), `pthread_exit` from any depth, NORMAL, ERRORCHECK and RECURSIVE mutexes, timed waits on either clock, reads that wait for writers of their priority or more |
+| `POSIX_SEMAPHORES` | Unnamed and named semaphores | `sem_timedwait`'s deadline only looked at when it would wait, EOVERFLOW, O_EXCL, unlink with opens left |
+| `POSIX_CLOCK` | `clock_gettime`, `settime`, `getres`, `nanosleep`, `clock_nanosleep`, `gettimeofday` | Never sleeping short; CLOCK_REALTIME from `rtc0` where there is one |
+| `POSIX_TIMERS` | `timer_create` and the rest, `SIGEV_THREAD` and `SIGEV_NONE` | Overruns, `timer_gettime`'s time left, absolute times |
+| `POSIX_MESSAGE_PASSING` | `mq_open` and the rest | Priority order, O_NONBLOCK per descriptor, EMSGSIZE both ways, unlink with opens left |
+| `POSIX_FILE_SYSTEM` | `open`, `read`, `write`, `lseek`, `stat`, `mkdir`, `opendir`, `rename` and stdio's `fopen`, on §7.10's FAT | Lowest free descriptor, O_APPEND, O_EXCL, EISDIR, ENOTEMPTY |
+| `NET_SOCKETS_POSIX_NAMES` | BSD sockets over §7.27's TCP and UDP, IPv4 and IPv6, on the same descriptors | A blocking call waits in 10 ms slices with the descriptor let go between, so a `recv` doesn't hold up a `send` on the same socket |
+
+Not here, and so not declared, so a program that wants them doesn't compile rather than misbehaving: signals, processes
+(`fork`, `wait`), cancellation, `PTHREAD_PRIO_PROTECT` (refused, as setting it), CPU-time clocks, `mq_notify`, `select` and `poll`,
+`getaddrinfo`, shared memory and `mmap`. Every mutex inherits priority, as the kernel's does, whatever its protocol says. A
+pthread's stack is from the heap, whatever `pthread_attr_setstack` gave. Files are FAT's, 8.3 and open once at a time.
+
+**Third-party C that runs.** The Open POSIX Test Suite, from the Linux Test Project's 20250930 release, fetched with its
+sha256. Its conformance directories for the interfaces lib/c has hold 600 programs, and 363 of them compile and pass, on all
+five boards of `ALL_QEMU_BOARDS`, in eight images by area, `tests/c:opts_*`. 220 don't compile, for what isn't here, as
+`tests/c/opts_cases.bzl` counts them by reason: 64 for signals, 64 for processes, 63 for cancellation, 17 for users and system
+headers, 8 for mapped memory, and four others. 16 compile and are left out, each listed with why: two that use `sigaction`;
+`PTHREAD_PRIO_PROTECT`, SCHED_SPORADIC, CPU-time clocks and CPU affinity, which aren't here; timers with no sigevent, which is
+SIGALRM's; a time of day of 0 taken as not filled in, on boards without an RTC; and three whose own code is wrong for any
+implementation that takes the latitude POSIX gives it. One only builds. Each program is compiled on its own with its `main`
+renamed, and everything else in it made local by `llvm-objcopy`, so that several can be in one image without their globals
+meeting; `tests/c/opts_runner.c` runs them one after another on threads of their own, takes `exit` as the end of that program
+alone, waits for its threads, and puts back what a process's end would: its keys, timers and message queue descriptors.
+
+EEMBC's CoreMark 1.01, its own Linux port, unchanged, with two contexts on pthreads, data from `malloc` and time from
+`clock_gettime(CLOCK_REALTIME)`. `samples/coremark` is a run by its rules, ten seconds or more, ending "Correct operation
+validated", on `ALL_QEMU_BOARDS`; `samples/coremark_crc` is 200 iterations on the 38 boards with a C toolchain and more than 16 KiB of RAM, too few for
+CoreMark to call valid, and whose every CRC is still its known one and the final one what the host's own build of the same
+CoreMark gives. That's every target's code generation and ABI, the heap, threads and the clock, held to numbers nobody here
+chose. eyalroz/printf is third-party C too, and `tests/c:libc` holds it to what glibc prints, on all 40.
+
+**CMSIS-RTOS v2.** `CMSIS_RTOS_V2`, as Zephyr names it: `cmsis_os2.h`, written from Arm's documentation by its names and
+values, and `lib/c/libc/cmsis_os2.c`, in C over hermes.h. Threads with names, joinable or detached, priorities from `osPriorityIdle`
+to `osPriorityRealtime7` spread over the kernel's, and thread flags; `osDelay` and `osDelayUntil` in ticks; timers, once and
+periodic, on the timer thread; event flags; mutexes, recursive or refusing their owner a second time; semaphores; memory pools
+of fixed blocks; message queues; and the kernel's state, lock, ticks and counter. Threads made before `osKernelStart` wait for it,
+and `osKernelStart` doesn't return, as the API has it. What CMSIS keeps beside the kernel's objects, flags and a mutex's owner,
+is under one mutex, with one condition variable every change of flags is broadcast on. Not from interrupt handlers, but
+`osSemaphoreRelease`, which is the kernel's give; `osThreadTerminate`, `osThreadSuspend` and `osThreadResume` are `osError`, as
+the kernel's dynamic threads can't be ended or stopped from outside; a message's priority isn't ordered by. `tests/c:cmsis` is a
+CMSIS application as one is written, main starting the kernel, on `ALL_QEMU_BOARDS`.
+
+**What was found.** clang knows `malloc`: a test that checked a huge allocation failed found it non-null, as an allocation
+nothing uses is taken to have succeeded and removed, so the test keeps it in a volatile. Readers of a read-write lock first
+waited behind any waiting writer, which the suite's priority tests showed POSIX doesn't allow; they wait now behind writers of
+their own priority or more, on one condition variable, so that the most urgent wakes first. `pthread_getschedparam` said
+SCHED_RR of every thread, whatever it was created with. The suite's `exit` from a helper thread of one program was taken for
+the next program's, until the runner waited for each program's threads. The kernel gained `thread::exit`, for `pthread_exit`.
+
+**Limits.**
+
+- The host's clang, and its version, decide what C compiles to: §11.4.
+- Not on `native_sim`, `qemu_leon3` or `qemu_xtensa`, as above.
+- A struct with a double in it through `...` on x86_64, as above.
+- Sockets are only held to the kernel's own stack, over loopback, both ends in the image: *runs*, against itself.
+- The suite's programs share one image, so what one leaves running, a thread blocked for good, is still there for the next.
+- CMSIS-RTOS v2 is held to the API's documentation by tests of this repository's, not to Arm's validation suite: *runs*,
+  against itself.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator
@@ -4554,6 +4714,11 @@ The toolchain rule (§10.4) prevents these from affecting builds silently.
 `tests/boot:imgtool_test` and `:imgtool_images_*` need MCUboot's imgtool for the host's `/usr/bin/python3`, with its
 `cryptography`, `click` and `intelhex` (`pip install --user imgtool`), found where pip puts it or at
 `HERMES_IMGTOOL_PATH`. Without it they fail, saying so (§7.38).
+
+C (§7.46) needs the host's clang, 18 or later, with `llvm-ar` and `llvm-objcopy`, found on `PATH` by
+`build/toolchains/c/host_clang.bzl`, which fails the build without them rather than taking another compiler. What C
+compiles to is that clang's, with its freestanding headers; Fedora 43's clang 21.1.8 is what's been run. No host libc,
+crt files, compiler-rt or linker is used.
 
 Core dump tests (§7.39) need the host's GDB with the AArch64, Arm, RISC-V and x86_64 targets in it, as Fedora's
 `gdb` has, and fail without it rather than pass with less checked.

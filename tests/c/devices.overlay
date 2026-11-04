@@ -1,0 +1,19 @@
+/* The simulated GPIO port and I2C EEPROM of tests/drivers, together, for api.c. */
+/ {
+    sim_gpio0: sim-gpio0 {
+        compatible = "hermes,sim-gpio";
+        ngpios = <8>;
+        gpio-controller;
+        #gpio-cells = <2>;
+    };
+    sim_i2c0: sim-i2c0 {
+        compatible = "hermes,sim-i2c";
+        target-address = <0x50>;
+        target-size = <256>;
+        target-page-size = <8>;
+        target-address-width = <8>;
+        target-write-polls = <3>;
+        #address-cells = <1>;
+        #size-cells = <0>;
+    };
+};

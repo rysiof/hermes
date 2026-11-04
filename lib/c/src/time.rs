@@ -11,6 +11,13 @@ pub const CLOCK_REALTIME: c_int = 0;
 pub const CLOCK_MONOTONIC: c_int = 1;
 pub const CLOCK_BOOTTIME: c_int = 7;
 
+/// C's `long` as 64 bits: it's 32 on some targets here and 64 on others, so this is a conversion on some and
+/// nothing on others.
+#[allow(clippy::useless_conversion)]
+pub fn wide(value: c_long) -> i64 {
+    i64::from(value)
+}
+
 /// C's `struct timespec`, with a 64-bit `time_t` everywhere.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -25,7 +32,11 @@ impl Timespec {
         if !(0..NANOS_PER_SEC as c_long).contains(&self.tv_nsec) {
             return None;
         }
-        Some(self.tv_sec.saturating_mul(NANOS_PER_SEC).saturating_add(self.tv_nsec as i64))
+        Some(
+            self.tv_sec
+                .saturating_mul(NANOS_PER_SEC)
+                .saturating_add(wide(self.tv_nsec)),
+        )
     }
 
     pub fn from_nanos(nanos: i64) -> Self {
@@ -37,7 +48,26 @@ impl Timespec {
 }
 
 /// How far `CLOCK_REALTIME` is ahead of `CLOCK_MONOTONIC`.
-static REALTIME_OFFSET: KCell<i64> = KCell::new(0);
+/// How far `CLOCK_REALTIME` is ahead of `CLOCK_MONOTONIC`: from the board's RTC, `rtc0`, when it's first
+/// asked, if it has one, and otherwise from the Unix epoch at boot, until `clock_settime` says otherwise.
+static REALTIME_OFFSET: KCell<Option<i64>> = KCell::new(None);
+
+fn realtime_offset() -> i64 {
+    let known = {
+        let mut guard = KernelGuard::lock();
+        *REALTIME_OFFSET.get(&mut guard.token)
+    };
+    if let Some(offset) = known {
+        return offset;
+    }
+    let from_rtc = hermes::rtc::system_time()
+        .and_then(|time| time.to_unix())
+        .map_or(0, |seconds| {
+            (seconds as i64).saturating_mul(NANOS_PER_SEC) - monotonic_nanos()
+        });
+    let mut guard = KernelGuard::lock();
+    *REALTIME_OFFSET.get(&mut guard.token).get_or_insert(from_rtc)
+}
 
 pub fn monotonic_nanos() -> i64 {
     time::cycles_to_nanos(time::cycles()) as i64
@@ -47,13 +77,7 @@ pub fn monotonic_nanos() -> i64 {
 pub fn now(clock: c_int) -> Option<i64> {
     match clock {
         CLOCK_MONOTONIC | CLOCK_BOOTTIME => Some(monotonic_nanos()),
-        CLOCK_REALTIME => {
-            let offset = {
-                let mut guard = KernelGuard::lock();
-                *REALTIME_OFFSET.get(&mut guard.token)
-            };
-            Some(monotonic_nanos().saturating_add(offset))
-        }
+        CLOCK_REALTIME => Some(monotonic_nanos().saturating_add(realtime_offset())),
         _ => None,
     }
 }
@@ -61,7 +85,7 @@ pub fn now(clock: c_int) -> Option<i64> {
 pub fn set_realtime(nanos: i64) {
     let offset = nanos - monotonic_nanos();
     let mut guard = KernelGuard::lock();
-    *REALTIME_OFFSET.get(&mut guard.token) = offset;
+    *REALTIME_OFFSET.get(&mut guard.token) = Some(offset);
 }
 
 /// How long until `deadline` on `clock`, as a kernel timeout: none at all once it's passed.
@@ -81,7 +105,11 @@ pub fn passed(clock: c_int, deadline: i64) -> bool {
 /// Waits for `wait` to stop timing out, giving it the time left until `deadline` each go, and only
 /// saying ETIMEDOUT once that's really passed: a kernel timeout is in whole ticks, and comes back at a
 /// tick, which can be a little before a deadline between them.
-pub fn wait_until<T>(clock: c_int, deadline: i64, mut wait: impl FnMut(Timeout) -> Result<T, c_int>) -> Result<T, c_int> {
+pub fn wait_until<T>(
+    clock: c_int,
+    deadline: i64,
+    mut wait: impl FnMut(Timeout) -> Result<T, c_int>,
+) -> Result<T, c_int> {
     loop {
         let timeout = until(clock, deadline);
         match wait(timeout) {
