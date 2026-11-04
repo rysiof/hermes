@@ -1,0 +1,25 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+
+py_library(
+    name = "lib",
+    srcs = ["coredump_decode.py"],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+)
+
+py_binary(
+    name = "coredump_decode",
+    srcs = ["coredump_decode.py"],
+    visibility = ["//visibility:public"],
+)
+
+# Dumps made by hand from the format's description, read by this and by Zephyr's own parser.
+py_test(
+    name = "coredump_decode_test",
+    size = "small",
+    srcs = ["coredump_decode_test.py"],
+    deps = [
+        ":lib",
+        "//third_party/zephyr_coredump",
+    ],
+)

@@ -85,7 +85,9 @@ def _hermes_qemu_test_impl(ctx):
             ['--disk-put-file="{}={}"'.format(name, _image_of(target).short_path) for target, name in ctx.attr.disk_put_files.items()] +
             ['--disk-expect="{}"'.format(f) for f in ctx.attr.disk_expect] +
             ['--disk-expect-listing="{}"'.format(f) for f in ctx.attr.disk_expect_listing] +
-            (["--disk-fsck"] if ctx.attr.disk_fsck else []),
+            (["--disk-fsck"] if ctx.attr.disk_fsck else []) +
+            (['--disk-peer="{}"'.format(ctx.file.disk_peer.short_path)] if ctx.file.disk_peer else []) +
+            ['--disk-peer-arg="{}"'.format(a) for a in ctx.attr.disk_peer_args],
         )
     ctx.actions.write(
         output = script,
@@ -117,10 +119,10 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" --console-serial
                     ("expect-cpu-resets", str(board.get("cpus", 1) * (CPU_RESETS_AT_START + ctx.attr.expect_resets * board.get("cpu_resets_per_reset", CPU_RESETS_PER_RESET)) + (ctx.attr.expect_resets + 1) * board.get("cpu_resets_per_boot", 0)) if ctx.attr.expect_resets else ""),
                 )
                 if value
-            ] + ['--feed="{}"'.format(f.short_path) for f in ctx.files.feed] + (["--bench"] if ctx.attr.bench else []) + (["--net-peer"] if ctx.attr.net_peer else []) + (["--net-raw-peer"] if ctx.attr.net_raw_peer else [])),
+            ] + ['--feed="{}"'.format(f.short_path) for f in ctx.files.feed] + (["--power-cuts={}".format(ctx.attr.power_cuts)] if ctx.attr.power_cuts else []) + (["--coredump"] if ctx.attr.coredump else []) + (["--bench"] if ctx.attr.bench else []) + (["--net-peer"] if ctx.attr.net_peer else []) + (["--net-raw-peer"] if ctx.attr.net_raw_peer else [])),
         ),
     )
-    expected = [f for f in (ctx.file.log_expect, ctx.file.telemetry_expect, ctx.file.session, ctx.file.transcript, ctx.file.audio_expect, ctx.file.can_peer) if f]
+    expected = [f for f in (ctx.file.log_expect, ctx.file.telemetry_expect, ctx.file.session, ctx.file.transcript, ctx.file.audio_expect, ctx.file.can_peer, ctx.file.disk_peer) if f]
     disk_files = [_image_of(target) for target in ctx.attr.disk_put_files]
     runfiles = ctx.runfiles(files = [image] + expected + disk_files + ctx.files.feed).merge(runner.default_runfiles)
     return [DefaultInfo(executable = script, runfiles = runfiles)]
@@ -153,6 +155,10 @@ _hermes_qemu_test = rule(
         "disk_expect_listing": attr.string_list(),
         "qemu_args": attr.string_list(),
         "disk_fsck": attr.bool(),
+        "disk_peer": attr.label(allow_single_file = True),
+        "disk_peer_args": attr.string_list(),
+        "power_cuts": attr.int(),
+        "coredump": attr.bool(),
         "bench": attr.bool(),
         "net_peer": attr.bool(),
         "net_raw_peer": attr.bool(),
@@ -296,7 +302,7 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = []):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = [], disk_peer = None, disk_peer_args = [], power_cuts = 0, coredump = False):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
@@ -345,6 +351,15 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
     `feed` is files of bytes for the image's input instead, each sent whole when the image prints a line
     `HERMES-FEED`, in order: for what isn't text, such as a receiver's frames. See `Feeder` in
     `tools/qemu_runner`.
+
+    `disk_peer` is a Python script with `prepare(path, args)` and `check(path, args)`, run on the disk before
+    and after, for filesystems the host's FAT tools don't know; `disk_peer_args` are its `args`.
+
+    `power_cuts` kills QEMU that many times while the image writes to its disk, which outlives each, and then
+    judges one last boot on that disk: see `tools/qemu_runner/power_cut.py`. QEMU boards only.
+
+    `coredump` expects the image to end in a fatal error, with a core dump on its console that decodes, by
+    Zephyr's parser and by GDB, to what the image said: see `tools/qemu_runner/coredump_check.py`.
     """
     _binary(name + "_bin", srcs, deps, modules, compile_data)
     labels = _config_inputs(name, conf, overlay)
@@ -380,6 +395,10 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             net_raw_peer = net_raw_peer and "qemu" in BOARDS[board],
             can_peer = can_peer if "qemu" in BOARDS[board] else None,
             feed = feed,
+            disk_peer = disk_peer,
+            disk_peer_args = disk_peer_args,
+            power_cuts = power_cuts if "qemu" in BOARDS[board] else 0,
+            coredump = coredump,
             size = size,
             tags = tags + ["qemu"] + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
         )

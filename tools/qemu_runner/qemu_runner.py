@@ -10,6 +10,7 @@ printed lines matching the transcript's, in order.
 
 import argparse
 import dataclasses
+import importlib.util
 import difflib
 import os
 import re
@@ -23,8 +24,10 @@ import xml.etree.ElementTree as ET
 
 import audio_check
 import can_peer
+import coredump_check
 import log_decode
 import net_peer
+import power_cut
 
 # QEMU exit status meaning success, per exit mechanism.
 SUCCESS_STATUS = {
@@ -122,6 +125,8 @@ def sample_verdict(patterns, output, status, success_status, timed_out):
 def judge(args, output, status, timed_out):
     """The verdict on a run, as a test or as a sample by its transcript."""
     success = SUCCESS_STATUS[args.exit_kind]
+    if getattr(args, "coredump", False):
+        return coredump_check.verdict(args.image, output, status, success, timed_out)
     if args.transcript_patterns is not None:
         return sample_verdict(args.transcript_patterns, output, status, success, timed_out)
     return verdict(parse(output), status, success, timed_out)
@@ -736,6 +741,16 @@ def prepare_disk(args):
     return path, [arg.replace("{file}", path) for arg in args.disk_arg]
 
 
+def load_disk_peer(path):
+    """A script that prepares a disk before the run and checks it after, with tools of its own: for
+    filesystems that the host's FAT tools don't know. It has `prepare(path, args)` and `check(path, args)`,
+    which returns a list of problems."""
+    spec = importlib.util.spec_from_file_location("disk_peer", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def parse_size(text):
     units = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30}
     return int(text[:-1]) * units[text[-1]] if text[-1] in units else int(text)
@@ -832,6 +847,22 @@ def main():
         "--disk-expect-listing", action="append", default=[], help="mdir must list NAME with this text, as NAME=text."
     )
     parser.add_argument("--disk-fsck", action="store_true", help="Run fsck.fat on the disk after.")
+    parser.add_argument("--disk-peer", help="A script with prepare(path, args) and check(path, args) for the disk.")
+    parser.add_argument("--disk-peer-arg", action="append", default=[], help="What the disk's script is told.")
+    parser.add_argument(
+        "--power-cuts",
+        type=int,
+        default=0,
+        help=f"Kill the emulator this many times while the image writes, after it prints {power_cut.WINDOW_LINE},"
+        " then judge one last boot on the same disk. See tools/qemu_runner/power_cut.py.",
+    )
+    parser.add_argument("--power-cut-longest", type=float, default=2.0, help="The latest a cut comes, in seconds after the window.")
+    parser.add_argument(
+        "--coredump",
+        action="store_true",
+        help="The image ends in a fatal error with a core dump on its console, which has to decode, by Zephyr's own"
+        " parser too, to what the image said it would be: see tools/qemu_runner/coredump_check.py.",
+    )
     parser.add_argument("--console-serial", type=int, default=0, help="Which of the machine's serial ports is the console.")
     parser.add_argument(
         "--audio-expect",
@@ -851,9 +882,12 @@ def main():
             args.transcript_patterns = read_transcript(f.read())
 
     disk = None
+    disk_peer = load_disk_peer(args.disk_peer) if args.disk_peer else None
     if args.disk_arg:
         disk, disk_args = prepare_disk(args)
         args.qemu_arg += disk_args
+        if disk_peer:
+            disk_peer.prepare(disk, args.disk_peer_arg)
 
     peer = None
     raw_peer = None
@@ -912,6 +946,10 @@ def main():
         parser.error("--feed and --session both want the image's input")
     feeds = read_feeds(args.feed)
     feed_problems = []
+    cut_problems = []
+    if args.power_cuts:
+        cut_problems = power_cut.run(cmd, args.power_cuts, args.power_cut_longest, args.timeout)
+        print("--- the last boot, left alone")
     started = time.monotonic()
     session = None
     if feeds:
@@ -936,7 +974,7 @@ def main():
     result = parse(output)
     # What went wrong in a session says more than what that then did to the rest.
     problems = (session.verdict() if session else []) or judge(args, output, status, timed_out)
-    problems += feed_problems
+    problems += feed_problems + cut_problems
     if bench:
         problems += bench.problems
     if peer:
@@ -957,6 +995,8 @@ def main():
 
     if not problems and disk:
         problems = check_disk(disk, args)
+        if disk_peer:
+            problems += disk_peer.check(disk, args.disk_peer_arg)
 
     if not problems and audio_wav:
         with open(args.audio_expect, encoding="utf-8") as f:

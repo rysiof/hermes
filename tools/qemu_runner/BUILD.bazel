@@ -5,11 +5,21 @@ py_binary(
     srcs = [
         "audio_check.py",
         "can_peer.py",
+        "coredump_check.py",
+        "power_cut.py",
         "qemu_runner.py",
     ],
     imports = ["."],
     visibility = ["//visibility:public"],
-    deps = ["//tools/log_decode:lib", "//tools/net_peer:lib"],
+    # Disk peers are scripts of their own, loaded by path, so what they import has to be here.
+    deps = [
+        "//tools/log_decode:lib",
+        "//tools/net_peer:lib",
+        "//third_party/zephyr_coredump",
+        "//tools/coredump:lib",
+        "@pypi//littlefs_python",
+        "@pypi//pyelftools",
+    ],
 )
 
 py_test(
@@ -18,12 +28,21 @@ py_test(
     srcs = [
         "audio_check.py",
         "can_peer.py",
+        "coredump_check.py",
+        "power_cut.py",
         "qemu_runner.py",
         "qemu_runner_test.py",
     ],
     imports = ["."],
     main = "qemu_runner_test.py",
-    deps = ["//tools/log_decode:lib", "//tools/net_peer:lib"],
+    deps = [
+        "//tools/log_decode:lib",
+        "//tools/net_peer:lib",
+        "//third_party/zephyr_coredump",
+        "//tools/coredump:lib",
+        "@pypi//littlefs_python",
+        "@pypi//pyelftools",
+    ],
 )
 
 py_test(
