@@ -1,0 +1,51 @@
+menu "Industrial networking"
+
+config PTP_CLOCK
+	bool "A PTP clock, from the system timer's counter, that can be set, stepped and slewed"
+	depends on MULTITHREADING
+	help
+	  hermes::ptp_clock: Zephyr's ptp_clock class, as the one clock a software PTP stack has. It's
+	  the system timer's counter in nanoseconds, through an offset and a rate that PTP's servo moves.
+	  Kernel time, in ticks, is never touched.
+
+config PTP
+	bool "PTP: IEEE 1588-2019, as an ordinary clock"
+	depends on MULTITHREADING && !ARMV6_M
+	select PTP_CLOCK
+	help
+	  hermes::ptp: one port on an Ethernet device of its own, run by a thread of its own, with the
+	  best master clock algorithm, E2E or P2P delay, and a PI servo steering hermes::ptp_clock.
+	  Timestamps are software's, taken by that thread as frames leave and arrive.
+
+if PTP
+
+config PTP_UDP_IPv4_PROTOCOL
+	bool "PTP in UDP over IPv4 (annex C)"
+	default y
+
+config NET_L2_PTP
+	bool "PTP on Ethernet itself, by its EtherType (annex E)"
+
+config NET_GPTP
+	bool "gPTP: IEEE 802.1AS-2020's profile, on Ethernet, peer to peer"
+	select NET_L2_PTP
+
+config PTP_POLL_INTERVAL_US
+	int "How often the device is looked at, in microseconds"
+	range 10 100000
+	default 50
+	help
+	  A frame's arrival is timestamped when it's found, so this is how late a timestamp can be.
+	  Under it, sleeps are as fine as SYS_CLOCK_TICKS_PER_SEC lets them be.
+
+config PTP_THREAD_PRIORITY
+	int "Priority of PTP's thread"
+	default 4
+
+config PTP_STACK_SIZE
+	int "Stack of PTP's thread, in bytes"
+	default 8192
+
+endif # PTP
+
+endmenu

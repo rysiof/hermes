@@ -1,0 +1,53 @@
+load("//build:defs.bzl", "hermes_sample")
+
+# The boards with virtio-net, as tests/net has them. QEMU's network is a tap device in a namespace of the
+# run's own, with linuxptp's ptp4l on Linux's side of it: see tools/qemu_runner/tap_peer.py.
+BOARDS = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_x86_64"]
+
+# QEMU's default interface on arm64's virt would otherwise be found first.
+TAP = [
+    "-nic",
+    "none",
+    "-netdev",
+    "tap,id=n0,ifname=tap0,script=no,downscript=no",
+    "-device",
+    "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+]
+
+# IEEE 1588's default profile, in UDP over IPv4, end to end.
+hermes_sample(
+    name = "ptp",
+    srcs = ["main.rs"],
+    boards = BOARDS,
+    conf = "prj.conf",
+    overlay = "net.overlay",
+    qemu_args = TAP,
+    size = "medium",
+    tap_peer = "//tools/indnet_peer:ptp_peer",
+    tap_peer_args = [
+        "$(rootpath @linuxptp//:ptp4l)",
+        "udp",
+    ],
+    tap_peer_data = ["@linuxptp//:ptp4l"],
+    timeout_secs = 240,
+    transcript = "transcript.txt",
+)
+
+# 802.1AS's profile: on Ethernet, peer to peer.
+hermes_sample(
+    name = "gptp",
+    srcs = ["main.rs"],
+    boards = BOARDS,
+    conf = "gptp.conf",
+    overlay = "net.overlay",
+    qemu_args = TAP,
+    size = "medium",
+    tap_peer = "//tools/indnet_peer:ptp_peer",
+    tap_peer_args = [
+        "$(rootpath @linuxptp//:ptp4l)",
+        "gptp",
+    ],
+    tap_peer_data = ["@linuxptp//:ptp4l"],
+    timeout_secs = 240,
+    transcript = "gptp_transcript.txt",
+)

@@ -1,0 +1,12 @@
+load("@rules_python//python:defs.bzl", "py_binary")
+
+# Strangers for industrial networking's protocols, run on Linux's network stack at the far end of a tap
+# device by tools/qemu_runner/tap_peer.py.
+
+# linuxptp's ptp4l, built from its source, given as the first argument.
+py_binary(
+    name = "ptp_peer",
+    srcs = ["ptp_peer.py"],
+    data = ["@linuxptp//:ptp4l"],
+    visibility = ["//visibility:public"],
+)

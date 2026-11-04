@@ -98,6 +98,10 @@ pub mod pcie;
 pub mod pm;
 #[cfg(CONFIG_POLL)]
 pub mod poll;
+#[cfg(CONFIG_PTP)]
+pub mod ptp;
+#[cfg(CONFIG_PTP_CLOCK)]
+pub mod ptp_clock;
 #[cfg(CONFIG_PWM)]
 pub mod pwm;
 #[cfg(CONFIG_QDEC)]
