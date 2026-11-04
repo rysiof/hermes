@@ -98,6 +98,8 @@ struct Host {
     devices: [Option<Record>; SLOTS],
     /// Root ports whose device couldn't be set up, so that it isn't tried again until it's plugged in again.
     failed: u32,
+    /// Whether every root port has been looked at once.
+    scanned: bool,
 }
 
 enum Stack {
@@ -150,6 +152,7 @@ fn open() -> Result<Host, UsbError> {
         interrupts,
         devices: [None; SLOTS],
         failed: 0,
+        scanned: false,
     })
 }
 
@@ -372,8 +375,14 @@ impl Host {
 
     /// Compares each root port, and each hub's ports, with what's known of them.
     fn rescan(&mut self) {
-        let _ = self.xhci.take_port_changes();
+        // Every port the first time, and after that those a port status change event has named.
+        let changes = self.xhci.take_port_changes();
+        let wanted = if self.scanned { changes } else { u32::MAX };
+        self.scanned = true;
         for port in 1..=self.xhci.ports() {
+            if wanted & 1 << (port - 1) == 0 {
+                continue;
+            }
             let status = self.xhci.port_status(port);
             let changed = Controller::port_connect_changed(status);
             if changed {

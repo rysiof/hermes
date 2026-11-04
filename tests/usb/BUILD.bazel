@@ -25,3 +25,63 @@ hermes_test(
     timeout_secs = 180,
     deps = ["//drivers"],
 )
+
+hermes_test(
+    name = "keyboard",
+    srcs = [
+        "keyboard.rs",
+        "keyboard_common.rs",
+    ],
+    bench = True,
+    boards = _BOARDS,
+    conf = "usb.conf",
+    overlay = "usb.overlay",
+    qemu_args = _XHCI + ["-device", "usb-kbd,bus=xhci.0"],
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "hotplug",
+    srcs = [
+        "hotplug.rs",
+        "hotplug_common.rs",
+    ],
+    bench = True,
+    boards = _BOARDS,
+    conf = "usb.conf",
+    overlay = "usb.overlay",
+    qemu_args = _XHCI,
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "hotplug_nec",
+    srcs = [
+        "hotplug_nec.rs",
+        "hotplug_common.rs",
+    ],
+    bench = True,
+    boards = _BOARDS,
+    conf = "usb.conf",
+    overlay = "usb.overlay",
+    qemu_args = ["-nic", "none", "-device", "nec-usb-xhci,id=xhci,addr=2"],
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "keyboard_full_speed",
+    srcs = [
+        "keyboard_full_speed.rs",
+        "keyboard_common.rs",
+    ],
+    bench = True,
+    boards = ["qemu_arm64"],
+    conf = "usb.conf",
+    overlay = "usb.overlay",
+    qemu_args = _XHCI + ["-device", "usb-kbd,bus=xhci.0,usb_version=1"],
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
