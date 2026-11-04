@@ -141,6 +141,12 @@ for board in "${!PLATFORMS[@]}"; do
             ;;
     esac
 done
+# The safety profile (§7.51), with what it turns off really off, on the boards its tests run on.
+for board in native_sim qemu_arm64 qemu_cortex_m3 qemu_riscv64; do
+    echo "=== lint: the safety profile on ${board}"
+    bazel build --config=lint --keep_going "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+        --//build:app_conf=//tests/safety:sync_conf //kernel:kernel //drivers/... || status=1
+done
 # The TrustZone-M Secure image, in its own configuration: the Non-secure board's, as its Secure side.
 # Calls held by the scheduler lock rather than a mutex, which is the other half of hermes::tz.
 echo "=== lint: the Secure image of qemu_cortex_m33_ns"

@@ -1,0 +1,48 @@
+load("@rules_python//python:defs.bzl", "py_test")
+load("//build:defs.bzl", "hermes_image", "hermes_test")
+
+# The safety profile (docs/safety/SAFETY_MANUAL.md): one board of each kind of memory protection, and the simulator.
+SAFETY_BOARDS = ["native_sim", "qemu_arm64", "qemu_cortex_m3", "qemu_riscv64"]
+
+exports_files(["safety.conf"])
+
+# The kernel's semantic suites, run on the profile as they run on the default configuration.
+hermes_test(
+    name = "sync",
+    srcs = ["//tests/kernel/sync:main.rs"],
+    boards = SAFETY_BOARDS,
+    conf = "safety.conf",
+)
+
+hermes_test(
+    name = "threads",
+    srcs = ["//tests/kernel/threads:main.rs"],
+    boards = SAFETY_BOARDS,
+    conf = "safety.conf",
+)
+
+# The same application on the profile, and on the default configuration as a control: the check has to find in
+# the second what it says is absent from the first, or it proves nothing.
+hermes_image(
+    name = "profile",
+    srcs = ["//tests/kernel/sync:main.rs"],
+    boards = SAFETY_BOARDS,
+    conf = "safety.conf",
+)
+
+hermes_image(
+    name = "control",
+    srcs = ["//tests/kernel/sync:main.rs"],
+    boards = SAFETY_BOARDS,
+)
+
+py_test(
+    name = "profile_symbols_test",
+    size = "small",
+    srcs = ["profile_symbols.py"],
+    # The images' ELF files, beside the scripts that `$(rootpath)` would give.
+    args = ["--profile"] + ["tests/safety/profile_{}.elf".format(b) for b in SAFETY_BOARDS] + ["--control"] + ["tests/safety/control_{}.elf".format(b) for b in SAFETY_BOARDS],
+    data = [":profile_{}".format(b) for b in SAFETY_BOARDS] + [":control_{}".format(b) for b in SAFETY_BOARDS],
+    main = "profile_symbols.py",
+    deps = ["@pypi//pyelftools"],
+)
