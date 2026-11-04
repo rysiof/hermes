@@ -12,6 +12,7 @@ pub mod dns;
 pub mod http;
 pub mod mqtt;
 pub mod neighbour;
+pub mod ppp;
 pub mod reassembly;
 pub mod sntp;
 pub mod stack;

@@ -54,6 +54,23 @@ rust_test(
     }),
 )
 
+# PPP, the modem's chat scripts and CMUX, and LwM2M alone, for their mutations to be quick about.
+rust_test(
+    name = "kcore_cellular_test",
+    size = "small",
+    args = [
+        "net::ppp",
+        "modem",
+        "lwm2m",
+    ],
+    crate = ":kcore",
+    edition = "2024",
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)
+
 # Core dumps and retention alone, for their mutations to be quick about.
 rust_test(
     name = "kcore_reliability_test",
