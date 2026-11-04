@@ -1,0 +1,46 @@
+load("@rules_python//python:defs.bzl", "py_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+
+# Signs images for the bootloader, as MCUboot's imgtool does: see build/boot.bzl and DESIGN.md §7.38.
+rust_binary(
+    name = "image_sign",
+    srcs = ["main.rs"],
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//kernel/crypto",
+        "//kernel/dfu",
+        "//kernel/kcore",
+    ],
+)
+
+# The key images are signed with: --//tools/image_sign:key=//your:key for one of your own, a file of 64 hex
+# digits, and CONFIG_BOOT_SIGNATURE_PUBLIC_KEY to match. The default is for development, and public: a
+# bootloader that trusts it runs anyone's image.
+label_flag(
+    name = "key",
+    build_setting_default = ":dev_key.hex",
+    visibility = ["//visibility:public"],
+)
+
+exports_files(["dev_key.hex"])
+
+# MCUboot's own imgtool, a different implementation, against this one: the same images byte for byte, each
+# verifying the other's, and each refusing what's been changed. imgtool is the host's: see imgtool_test.py.
+py_test(
+    name = "imgtool_test",
+    size = "small",
+    srcs = ["imgtool_test.py"],
+    args = [
+        "$(rootpath :image_sign)",
+        "$(rootpath :dev_key.hex)",
+        "$(rootpath //samples/hello_world:hello_world_qemu_arm64)",
+        "$(rootpath //samples/hello_world:hello_world_qemu_riscv32)",
+    ],
+    data = [
+        ":dev_key.hex",
+        ":image_sign",
+        "//samples/hello_world:hello_world_qemu_arm64",
+        "//samples/hello_world:hello_world_qemu_riscv32",
+    ],
+)

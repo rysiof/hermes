@@ -1,0 +1,55 @@
+load("//build:boot.bzl", "BOOT_BOARDS", "hermes_boot_test", "hermes_signed_images")
+load("//build:defs.bzl", "hermes_image")
+
+# The bootloader, and an application's side of it, on each board whose flash QEMU keeps in a file. Each test
+# is a scenario of boots against one flash: see tools/qemu_runner/boot_bench.py and DESIGN.md §7.38.
+
+# Two applications, different throughout, each about 420 KiB, so a swap takes two sectors of 256 KiB.
+[
+    hermes_image(
+        name = "app_" + which,
+        srcs = ["app_{}.rs".format(which)],
+        boards = BOOT_BOARDS,
+        compile_data = ["app_common.rs"],
+        conf = "app.conf",
+    )
+    for which in ("a", "b")
+]
+
+hermes_signed_images(
+    name = "a",
+    image = ":app_a",
+    versions = {
+        "v0_9": "0.9.0",
+        "v1": "1.0.0",
+        "v3": "3.0.0",
+    },
+)
+
+hermes_signed_images(
+    name = "b",
+    image = ":app_b",
+    versions = {"v2": "2.0.0"},
+)
+
+# By a key the bootloader doesn't know.
+hermes_signed_images(
+    name = "stranger",
+    image = ":app_b",
+    key = "stranger_key.hex",
+    versions = {"v2": "2.0.0"},
+)
+
+_IMAGES = {
+    ":a_v0_9_{board}": "a_v0_9",
+    ":a_v1_{board}": "a_v1",
+    ":a_v3_{board}": "a_v3",
+    ":b_v2_{board}": "b_v2",
+    ":stranger_v2_{board}": "stranger_v2",
+}
+
+hermes_boot_test(
+    name = "test_revert",
+    files = _IMAGES,
+    scenario = "test_revert.py",
+)

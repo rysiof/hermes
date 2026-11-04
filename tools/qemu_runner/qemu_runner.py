@@ -22,6 +22,7 @@ import time
 import xml.etree.ElementTree as ET
 
 import audio_check
+import boot_bench
 import can_peer
 import log_decode
 import net_peer
@@ -762,6 +763,31 @@ def check_disk(path, args):
     return problems
 
 
+def elf_entry(path):
+    """An ELF file's entry point, for QEMU's arguments to start at."""
+    with open(path, "rb") as f:
+        header = f.read(64)
+    wide = header[4] == 2
+    return int.from_bytes(header[24 : 24 + (8 if wide else 4)], "little")
+
+
+def run_scenario(args):
+    """A scenario's verdict: what it found wrong, and what's missing of the transcript, if there is one."""
+    args.qemu_arg = [arg.replace("{entry}", hex(elf_entry(args.image))) for arg in args.qemu_arg]
+    command = [args.qemu, "-nographic", "-monitor", "none", *["-serial", "null"] * args.console_serial, "-serial", "stdio", *args.qemu_arg]
+    started = time.monotonic()
+    problems, text = boot_bench.run(args, command, SUCCESS_STATUS[args.exit_kind])
+    if args.transcript:
+        with open(args.transcript, encoding="utf-8") as f:
+            problems += transcript_problems(read_transcript(f.read()), text)
+    elapsed = time.monotonic() - started
+    if problems:
+        print(f"FAIL after {elapsed:.2f}s: " + "; ".join(problems), file=sys.stderr)
+        return 1
+    print(f"PASS: the scenario in {elapsed:.2f}s")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--qemu", help="The emulator. Without it the image runs as a host process.")
@@ -842,7 +868,18 @@ def main():
         "--can-peer",
         help="Run in a namespace with a vcan interface, which QEMU's arguments join, and this script on it.",
     )
+    parser.add_argument(
+        "--scenario",
+        help="A device's life in Python, with --image as the bootloader and a flash kept across runs of QEMU:"
+        " see tools/qemu_runner/boot_bench.py.",
+    )
+    parser.add_argument("--scenario-file", action="append", default=[], help="A file for the scenario, as NAME=path.")
+    parser.add_argument("--layout", help="The board's devicetree, compiled, for the flash's partitions.")
+    parser.add_argument("--flash-size", help="How big the flash is.")
+    parser.add_argument("--flash-arg", action="append", default=[], help="QEMU's arguments for the flash, with {file}.")
     args = parser.parse_args()
+    if args.scenario:
+        return run_scenario(args)
     if args.can_peer and not can_peer.inside():
         return can_peer.reexec()
     args.transcript_patterns = None
