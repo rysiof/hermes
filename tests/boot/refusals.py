@@ -35,6 +35,13 @@ def run(m):
         m.place("image-0", flipped(a, at))
         nothing_runs(m, rf"Image\({why}\)")
 
+    # To be loaded over the bootloader itself, which is where its RAM starts, just past where images may go.
+    # That's seen before anything's copied, so before the changed header's hash could be.
+    fresh(m)
+    load = int.from_bytes(a[4:8], "little") + 0x3000000
+    m.place("image-0", a[:4] + load.to_bytes(4, "little") + a[8:])
+    nothing_runs(m, rf"LoadAddress\({load}, \d+\)")
+
     # As secondaries, with a good primary: each refused, erased, and the primary run.
     for secondary, why in (
         (flipped(b, 0x2000), "BadHash"),
