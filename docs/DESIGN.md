@@ -4037,6 +4037,123 @@ because the Secure image then faulted on its own store, as the MPC refuses its S
 its Non-secure alias as well, which works, and `psa_storage` reading it is what fails. Not done: TF-M itself, MCUboot and a measured or secure boot, client identities beyond
 "Non-secure", IPC, PSA's Firmware Update API, and isolation of the services from each other.
 
+### 7.41 Industrial fieldbuses: CANopen and an EtherCAT master
+
+A CANopen node, CiA 301, on the CAN controllers of §7.28 and §7.35, and an EtherCAT master, ETG.1000, on a network interface
+of its own. As in §7.35, everything that decides anything is in `kcore`, with time passed in, and tested on the host; the kernel
+has the controller, the interface and the clock.
+
+```rust
+static INBOX: Inbox = Inbox::new();
+let mut node: Node = Node::new(&INBOX, can::get("can0").unwrap());
+node.open(include_str!("node.eds"), 5, Options { storage: true, block_size: 16 })?;
+node.start()?;                                         // what's stored, then its boot-up message
+node.poll(100, &mut |core, event| { /* Event::Rpdo(0), Event::Sync(_), ... */ })?;
+
+let mut master = hermes::ethercat::open("eth0")?;
+master.scan()?;                                        // positions, station addresses, EEPROMs
+master.request(State::PreOp)?;
+master.configure()?;                                   // sync managers and FMMUs, one image
+master.request(State::SafeOp)?;
+master.setup_clocks()?;
+let cycle = master.cycle(&outputs, &mut inputs)?;      // one LRW, held to its working counter
+```
+
+**The dictionary is the EDS.** CiA 306's electronic data sheet is what a master's given to know a node by, so here it's also
+what the node's dictionary is read from, at `open`: one description, which `kcore`'s tests, the board tests, `samples/canopen` and
+python-canopen on the far end all read, `kernel/kcore/src/can/canopen/node.eds`. `od::Dictionary` takes its sections for variables
+and for arrays' and records' members, with their types (BOOLEAN, the 8, 16, 32 and 64-bit integers, REAL32, strings and domains), access, defaults
+with `$NODEID` in them, PDO mapping and 32-bit limits, into fixed tables of `E` entries and `B` bytes, sorted for finding by halves.
+A string has the room its default takes; a domain the room its `HermesCapacity` says, a key of this repository's that other tools
+pass over. Writes from the bus are held to access, length and limits with CiA 301's abort codes. Defaults are read again from the
+text when they're needed, by a reset or by storing, so there's no second copy of the values. A node is several KiB, so it's made
+empty and filled where it is: built by value and returned, its copies overran a thread's 16 KiB stack on RISC-V and Cortex-M3 as it opened.
+
+**The node.** `kcore::can::canopen::Node` has NMT's states and commands, broadcast or to its ID; its boot-up message; heartbeats
+at 0x1017's period, sent in every state but initialising; 0x1016's consumers, each watched from its first heartbeat, a silence of
+its time an EMCY 0x8130 and an event, and its return the EMCY that says the errors are over; node guarding's answer, with its toggle.
+The SDO server does expedited and segmented transfers both ways, and block transfers both ways with CiA 301's CRC, the block size it
+asks for set by the application, out-of-order segments acknowledged to the last good one and sent again, and the timeout, toggle,
+length, sequence and CRC aborts. It answers a write to 0x1010 or 0x1011 only once the kernel's stored or forgotten the values,
+with 0x08000020 if that failed. PDOs are read from 0x1400 to 0x1BFF, four each way: TPDOs every n-th SYNC, with a start value
+against the SYNC's counter; acyclic on the next SYNC once triggered; and event driven, on the application's trigger, when a value
+mapped into them changes, and by event timer, each held to its inhibit time. RPDOs are taken at once or at the next SYNC, a short one
+refused with EMCY 0x8210 until a whole one comes, and one that doesn't come within its event timer is EMCY 0x8250. SYNC is consumed,
+or produced by 0x1005's bit 30 at 0x1006's period with 0x1019's counter, a producer's own PDOs answering it. EMCY keeps the error
+register, the history in 0x1003, which writing 0 empties, and 0x1015's inhibit time. A master's changes are held to CiA 301's rules:
+a PDO's COB-ID, inhibit time and SYNC start value change only with it invalid, its mapping only with it invalid and sub-index 0 at 0,
+each entry has to be there, be mappable, be the length it says and be readable for a TPDO or writable for an RPDO, and no more than
+8 bytes; 0x1016 can't watch one node twice; remote frame transmission types, 252 and 253, are refused.
+
+**Storing.** With `CONFIG_CANOPEN_STORAGE`, "save" written to 0x1010's subindex 1 to 4 saves the writable values of all of the
+dictionary, its communication area, its application area or its manufacturer's, through the settings subsystem of §7.17, each as
+`canopen/iiii/ss`, and deletes those back at their default, so that only what's changed is kept; domains aren't, as they're data.
+"load" to 0x1011 forgets them, which takes effect at the next reset, as CiA 301 says. At start and at each NMT reset, the defaults
+over the reset's range come back and then whatever's stored. Without the symbol, both are refused, and read 0, "doesn't".
+
+**A stranger on the bus.** `tests/canopen:python_canopen_*` run python-canopen 2.4.1, on python-can 4.6.1 and Linux's own CAN
+stack, as the master, through `can_peer` and `can-host-socketcan` as in §7.35, with both from PyPI by `rules_python`, pinned by
+hash. The runner gives peer scripts its own imports for that. `tests/canopen/master.py` loads the node's EDS, and uses python-canopen's
+own SDO client, with its block transfers, its PDO configuration, which reads every PDO's parameters and writes a new mapping in its
+own order, its NMT master, its EMCY consumer, and `store` and `restore` with resets between. It checks every answer and abort, and
+the node checks the process data it's sent. It runs on Versal's CANFD in classic mode and on a Kvaser PCIcan on `q35` and on `virt`.
+
+What it showed: a node is too big to build by value on a 16 KiB stack, as above; a controller whose FIFO holds five classic frames,
+the SJA1000, needs a block size of 4 when python-canopen sends a block, for the reason §7.35 found with ISO-TP; and on ZynqMP's
+Xilinx CAN, with `can-host-socketcan` on its bus, not one frame went either way in 25 seconds, though its two controllers hear each
+other, which `samples/canopen` shows. That board is left out of the stranger's tests for it.
+
+**EtherCAT.** `kcore::ethercat::frame` builds and reads frames of EtherType 0x88A4 with any of ETG.1000.4's fifteen commands,
+several datagrams to a frame. `Master` is over a `Link` that sends and takes raw frames, which `hermes::ethercat` makes of an
+`Ethernet` device with no network stack between, behind `CONFIG_ETHERCAT`. `scan` counts the slaves by a broadcast read's working
+counter, sends them all to INIT with their FMMUs and sync managers cleared, gives each a station address by its auto-increment
+position, and reads its SII EEPROM through 0x0502: the configuration area, refused if its CRC-8 is wrong, the identity, and the
+strings, general and SyncM categories, for its name and its process data. `request` asks for a state of ETG.1000.6's and waits for
+each slave to be in it; each that refuses has its error acknowledged, and the first refusal, with its AL status code, is the error.
+`configure` lays the outputs out and then the inputs in one logical image and maps each slave's into it by an FMMU to the right
+sync manager. `cycle` exchanges the whole image by one LRW, and takes the inputs only when the working counter is what the slaves
+add up to, one for each that's read and two for each that's written; otherwise they're left as they were, and the cycle says so.
+`setup_clocks`, for slaves that have distributed clocks, latches every receive time by a broadcast write to 0x0900, works out each
+one's delay from the first by halving the difference of their loops, and its offset from the first's time at the same frame, writes
+both, and sends the reference's time round by FRMW; each cycle's frame then carries another. It assumes a line, with the last slave's
+second port closed and nothing branching. A master sends from its interface's address with the second bit clear, as the first slave
+sets that bit on each frame's way back, and so an answer is told from a frame that went nowhere.
+
+**The slaves are a simulator.** There's no EtherCAT slave here, and no third-party slave to run, so `tools/ethercat_sim` is this
+repository's own: three slaves written from ETG.1000.3, .4 and .6 and ETG.2010, as this reads them, on the far end of QEMU's `-netdev
+socket` by `frame_peer`, which hands a Python script a listening socket QEMU connects to. They're a digital output module, a digital
+input module wired to its outputs, and an analogue module that answers its setpoint inverted and counts, each with an ESC's
+registers, an SII image of its own with its checksum and categories, the state machine's checks of sync managers and FMMUs before
+SAFEOP and of outputs before OP, every addressing mode and working counter, and a 64-bit clock at an offset of its own, 500 ns a hop
+along the line. At the 200th frame of process data it breaks the line after the second slave for 20 frames, and at the end it fails
+the run if the line never reached OP or if a clock is more than 100 ns from the reference's. It has a test of its own against
+frames written out by hand, `//tools/ethercat_sim:ethercat_sim_test`. That's all it is: it shows the master doing what the
+specification says to slaves doing what this reading of it says, and nothing about a real ESC's timing, its errata, or anything a
+second reading would have read differently.
+
+| Test | Boards | Against |
+|---|---|---|
+| `kcore::can::canopen` | The host | CiA 301's frame layouts written out by hand; the EDS; a client of its own; nonsense |
+| `//tests/canopen:loopback` | 40 | A master of kcore's on the loopback controller, storage on NVS in RAM across resets |
+| `//tests/canopen:python_canopen_*` | `qemu_versal`, `qemu_x86_64`, `qemu_arm64` | python-canopen 2.4.1 on Linux's CAN stack |
+| `//samples/canopen` | 40 by loopback; Versal, ZynqMP, `q35` and `virt` on two controllers | Itself |
+| `kcore::ethercat` | The host | ETG.1000.4's layouts and ETG.2010's checksum by hand; a model of a line's clocks |
+| `//tools/ethercat_sim:ethercat_sim_test` | The host | Frames written out by hand |
+| `//tests/ethercat:master`, `master_mmio`, `//samples/ethercat` | The four with virtio-net, and its MMIO transport on two | `tools/ethercat_sim` |
+
+**What each thing is.** *Runs*: the CANopen node against python-canopen, NMT, heartbeats both ways, SDO of every kind, PDOs on SYNC
+and on events, EMCY, and storing through the settings subsystem; the EtherCAT master against the simulator, which is ours, so
+its label says so. *Model*, or on the host only: node guarding, as QEMU's controllers don't do remote frames right (§7.28); producing SYNC,
+its counter and start values, TPDOs' inhibit times and RPDOs' event timers, which only `kcore`'s tests have; everything EtherCAT that the simulator models and no real
+slave has been seen to agree with. *Absent*: LSS (CiA 305), the TIME object, SDO clients beyond expedited and segmented, dynamic
+PDO mapping beyond four each way, multiple SDO servers, CiA 302's NMT master and boot-up; and for EtherCAT, mailboxes and so CoE,
+FoE, EoE and SoE, slaves with mailboxes at all, which need SM0 and SM1 for PREOP, topologies other than a line, redundancy, DC's
+SYNC0 and SYNC1 signals and drift compensation over time, hot connect, and a cycle paced by anything but the caller.
+
+**Limits.** A node takes about 9 KiB, built in place, and its thread's stack has to have room for it: the samples and tests give it
+48 KiB, and leave out the two boards with 16 KiB of RAM. `can_peer` needs what §7.35 says it needs. The master's 50 ms timeout and
+three tries are generous for QEMU and slow for a real line; a cycle is as regular as its caller's thread is.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator

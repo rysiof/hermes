@@ -1,0 +1,54 @@
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "EVERY_BOARD", "SMALL_RAM_BOARDS")
+
+# The node's EDS, which the image and python-canopen both read: here, for include_str!.
+copy_file(
+    name = "eds",
+    src = "//kernel/kcore:src/can/canopen/node.eds",
+    out = "node.eds",
+)
+
+_EDS = ":eds"
+
+# A node and a master of kcore's on the loopback controller, on every board with room for a dictionary.
+hermes_test(
+    name = "loopback",
+    srcs = ["loopback.rs"],
+    boards = [b for b in EVERY_BOARD if b not in SMALL_RAM_BOARDS],
+    compile_data = [_EDS],
+    conf = "canopen.conf",
+    overlay = "loopback.overlay",
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
+# python-canopen as the master, on Linux's own CAN stack through can-host-socketcan: Versal's CANFD in classic
+# mode, and Kvaser's SJA1000 on q35 and virt. Not the ZynqMP's Xilinx CAN: with can-host-socketcan on its bus,
+# not one frame went either way in 25 seconds, though its two controllers hear each other.
+_SOCKETCAN = [
+    "-object",
+    "can-host-socketcan,id=host,if=vcan0,canbus=can",
+]
+
+_PEER = {
+    "qemu_arm64": ["-nic", "none", "-object", "can-bus,id=can", "-device", "kvaser_pci,bus=pcie.0,addr=0x2,canbus=can"],
+    "qemu_versal": ["-object", "can-bus,id=can", "-machine", "canbus0=can"],
+    "qemu_x86_64": ["-object", "can-bus,id=can", "-device", "kvaser_pci,bus=pcie.0,addr=0x6,canbus=can"],
+}
+
+[hermes_test(
+    name = "python_canopen_" + board.removeprefix("qemu_"),
+    srcs = ["peer.rs"],
+    boards = [board],
+    can_peer = "master.py",
+    compile_data = [_EDS],
+    conf = "canopen.conf",
+    overlay = "peer.overlay",
+    peer_data = ["//kernel/kcore:src/can/canopen/node.eds"],
+    qemu_args = args + _SOCKETCAN,
+    size = "medium",
+    timeout_secs = 200,
+    deps = ["//drivers"],
+) for board, args in _PEER.items()]
+

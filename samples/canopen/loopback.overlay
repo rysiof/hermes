@@ -1,0 +1,24 @@
+/* The loopback controller, which hears itself, and flash in RAM for settings. */
+/ {
+    loopback0: can-loopback0 {
+        compatible = "zephyr,can-loopback";
+    };
+
+    sim_flash: sim-flash {
+        compatible = "hermes,sim-flash";
+        reg = <0x0 0x8000>;
+        erase-block-size = <0x1000>;
+        write-block-size = <4>;
+
+        partitions {
+            compatible = "fixed-partitions";
+            #address-cells = <1>;
+            #size-cells = <1>;
+
+            canopen_partition: partition@0 {
+                label = "canopen";
+                reg = <0x0 0x8000>;
+            };
+        };
+    };
+};

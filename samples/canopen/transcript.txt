@@ -1,0 +1,18 @@
+Hermes CANopen sample: an I/O module and its PLC
+bus: (one loopback controller|two controllers)
+nmt: node 5 booted
+# Its identity, by SDO: the name segmented, the rest expedited, then two of CiA 301's aborts.
+sdo: device name "Hermes I/O node"
+sdo: vendor 0x48524d53, product 1, serial 0x12345678
+sdo: writing the device type: abort 0x06010002
+sdo: parameter past its limit: abort 0x06090031
+nmt: heartbeat 0x7f
+nmt: heartbeat 0x05, operational
+# The outputs come back as inputs by TPDO 1; TPDO 2 at each SYNC has the SYNCs before it and 1000 - 2.
+cycle 1: outputs 0x11, inputs 0x11, counter 0, sum 998
+cycle 2: outputs 0x22, inputs 0x22, counter 1, sum 998
+cycle 3: outputs 0x33, inputs 0x33, counter 2, sum 998
+emcy: 0x8210, error register 0x11
+storage: parameter 321 after a reset
+storage: restored, parameter 100 after a reset
+done

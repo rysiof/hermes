@@ -1,0 +1,15 @@
+load("@rules_python//python:defs.bzl", "py_test")
+
+# A peer script for tests' frame_peer: one file, as the runner runs it.
+exports_files(["ethercat_sim.py"])
+
+py_test(
+    name = "ethercat_sim_test",
+    size = "small",
+    srcs = [
+        "ethercat_sim.py",
+        "ethercat_sim_test.py",
+    ],
+    imports = ["."],
+    main = "ethercat_sim_test.py",
+)

@@ -3,6 +3,8 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 rust_library(
     name = "kcore",
     srcs = glob(["src/**/*.rs"]),
+    # What tests read with include_str!, such as a CANopen node's EDS.
+    compile_data = glob(["src/**/*.eds"]),
     crate_name = "hermes_kcore",
     crate_root = "src/lib.rs",
     edition = "2024",
@@ -71,4 +73,8 @@ rust_test(
 )
 
 # What tools/mavgen generated, for its test to compare with what it would now.
-exports_files(["src/mavlink/messages.rs"])
+exports_files([
+    "src/mavlink/messages.rs",
+    # The CANopen node that tests, the sample and python-canopen on the far end all read.
+    "src/can/canopen/node.eds",
+])

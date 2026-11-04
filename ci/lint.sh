@@ -66,7 +66,8 @@ for board in "${!PLATFORMS[@]}"; do
         "MULTITHREADING=n,POLL=y,TRACING=y" \
         "SHELL=y,SHELL_CMD_REBOOT=y,SHELL_CMD_FS_WRITE=y,SHELL_CMD_MODULE_LOAD=y,MODULE_SIG=y,MODULE_SIG_FORCE=y,LOG=y,TELEMETRY=y,FILE_SYSTEM=y,FLASH_MAP=y,NVS=y,SETTINGS=y" \
         "CONSOLE_INPUT=y,FLASH_MAP=y,NVS=y,SETTINGS=y,MULTITHREADING=n" \
-        "CAN=y,NETWORKING=y,NET_SOCKETS=y,NET_TCP=y,NET_IPV4=y,MODBUS=y"; do
+        "CAN=y,NETWORKING=y,NET_SOCKETS=y,NET_TCP=y,NET_IPV4=y,MODBUS=y" \
+        "CAN=y,CANOPEN=y,FLASH_MAP=y,NVS=y,SETTINGS=y,CANOPEN_STORAGE=y,ETHERCAT=y"; do
         # Cortex-M0's has room for little of this, and no loader or user mode. The R52's console
         # has no interrupt line, which input needs.
         [[ "${board}" == qemu_cortex_m0 && "${extra}" != MULTITHREADING=n,POLL=y,TRACING=y ]] && continue

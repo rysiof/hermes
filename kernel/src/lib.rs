@@ -16,6 +16,8 @@ mod bus;
 pub mod cache;
 #[cfg(CONFIG_CAN)]
 pub mod can;
+#[cfg(CONFIG_CANOPEN)]
+pub mod canopen;
 #[cfg(CONFIG_CHARGER)]
 pub mod charger;
 #[cfg(CONFIG_CLOCK_CONTROL)]
@@ -44,6 +46,8 @@ pub mod dronecan;
 pub mod eeprom;
 #[cfg(CONFIG_PWM)]
 pub mod esc;
+#[cfg(CONFIG_ETHERCAT)]
+pub mod ethercat;
 #[cfg(CONFIG_FAILSAFE)]
 pub mod failsafe;
 #[cfg(CONFIG_FLASH_MAP)]

@@ -1,0 +1,42 @@
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
+load("//build:defs.bzl", "hermes_sample")
+load("//build:registry.bzl", "EVERY_BOARD", "SMALL_RAM_BOARDS")
+
+# The node's EDS, kcore's, here for include_str!.
+copy_file(
+    name = "eds",
+    src = "//kernel/kcore:src/can/canopen/node.eds",
+    out = "node.eds",
+)
+
+# The loopback controller, on every board but those with 16 KiB of RAM, as the node's thread alone needs more.
+hermes_sample(
+    name = "canopen",
+    srcs = ["main.rs"],
+    boards = [b for b in EVERY_BOARD if b not in SMALL_RAM_BOARDS],
+    compile_data = [":eds"],
+    conf = "prj.conf",
+    overlay = "loopback.overlay",
+    transcript = "transcript.txt",
+    deps = ["//drivers"],
+)
+
+# Two real controllers on one of QEMU's buses, the node on one and the PLC on the other.
+_TWO = {
+    "kvaser_q35": ("qemu_x86_64", ["-object", "can-bus,id=can", "-device", "kvaser_pci,bus=pcie.0,addr=0x6,canbus=can", "-device", "kvaser_pci,bus=pcie.0,addr=0x7,canbus=can"]),
+    "kvaser_virt": ("qemu_arm64", ["-nic", "none", "-object", "can-bus,id=can", "-device", "kvaser_pci,bus=pcie.0,addr=0x2,canbus=can", "-device", "kvaser_pci,bus=pcie.0,addr=0x3,canbus=can"]),
+    "versal_canfd": ("qemu_versal", ["-object", "can-bus,id=can", "-machine", "canbus0=can,canbus1=can"]),
+    "xlnx": ("qemu_zcu102", ["-object", "can-bus,id=can", "-machine", "canbus0=can,canbus1=can"]),
+}
+
+[hermes_sample(
+    name = "canopen_" + name,
+    srcs = ["main.rs"],
+    boards = [board],
+    compile_data = [":eds"],
+    conf = "prj.conf",
+    overlay = "two_controllers.overlay",
+    qemu_args = args,
+    transcript = "transcript.txt",
+    deps = ["//drivers"],
+) for name, (board, args) in _TWO.items()]

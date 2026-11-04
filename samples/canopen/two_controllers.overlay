@@ -1,0 +1,28 @@
+/* The board's two controllers, which QEMU's arguments put on one bus, and flash in RAM for settings. */
+&can0 {
+    status = "okay";
+};
+
+&can1 {
+    status = "okay";
+};
+
+/ {
+    sim_flash: sim-flash {
+        compatible = "hermes,sim-flash";
+        reg = <0x0 0x8000>;
+        erase-block-size = <0x1000>;
+        write-block-size = <4>;
+
+        partitions {
+            compatible = "fixed-partitions";
+            #address-cells = <1>;
+            #size-cells = <1>;
+
+            canopen_partition: partition@0 {
+                label = "canopen";
+                reg = <0x0 0x8000>;
+            };
+        };
+    };
+};

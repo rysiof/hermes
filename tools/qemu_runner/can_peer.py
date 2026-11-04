@@ -29,6 +29,23 @@ def reexec():
         return 1
 
 
+# Runs a peer script as `python -I script args...` would, but with the runner's own imports to hand, so
+# that a script can use what the runner has from PyPI, such as python-canopen. -I keeps out the rest: the
+# user's site-packages, PYTHON* variables, and the script's directory.
+_PRELUDE = """
+import runpy, sys
+sys.path[:0] = {paths!r}
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def python_command(script, *args):
+    """The command that runs a peer script with these arguments."""
+    paths = [path for path in sys.path if path and os.path.isdir(path)]
+    return [sys.executable, "-I", "-c", _PRELUDE.format(paths=paths), os.path.abspath(script), *args]
+
+
 def make_interface():
     """A virtual CAN interface that takes CAN FD frames too. Returns what went wrong, if anything."""
     for command in (
@@ -55,7 +72,7 @@ class Peer:
             self.problems.append(f"CAN peer: {problem}")
             return
         self.process = subprocess.Popen(
-            [sys.executable, "-I", os.path.abspath(script), INTERFACE],
+            python_command(script, INTERFACE),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
