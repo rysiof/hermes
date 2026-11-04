@@ -1,0 +1,60 @@
+menu "SoCs and boards"
+
+# Real boards and the SoCs on them, by Zephyr's names, which so far only Renode runs: see docs/DESIGN.md §7.47.
+# A board's defconfig sets its BOARD_ symbol, which selects its SoC, which selects its core and what its
+# peripherals need. QEMU's machines have no symbols here: what they are is their devicetree's.
+
+config SOC_FAMILY_STM32
+	bool
+	help
+	  STM32's RCC and GPIO alternate functions, which its peripherals' drivers ask for as they start:
+	  drivers/src/soc/stm32.rs.
+
+# Its USART's layout, with one data register for both ways, which the F7 and later haven't.
+config SOC_SERIES_STM32F4X
+	bool
+	select SOC_FAMILY_STM32
+
+config SOC_STM32F407XG
+	bool
+	depends on ARCH_ARM32
+	select SOC_SERIES_STM32F4X
+	select CPU_CORTEX_M4
+	select FPU
+
+config BOARD_STM32F4_DISCO
+	bool "ST STM32F4 Discovery"
+	select SOC_STM32F407XG
+
+config SOC_FAMILY_NORDIC_NRF
+	bool
+	help
+	  Nordic's CLOCK, for the low-frequency clock its RTCs count: drivers/src/soc/nrf.rs.
+
+# EasyDMA, which only reaches RAM, for the UARTE.
+config SOC_SERIES_NRF52X
+	bool
+	select SOC_FAMILY_NORDIC_NRF
+
+config SOC_NRF52840
+	bool
+	depends on ARCH_ARM32
+	select SOC_SERIES_NRF52X
+	select CPU_CORTEX_M4
+	select FPU
+
+config BOARD_NRF52840DK
+	bool "Nordic nRF52840 DK"
+	select SOC_NRF52840
+
+# 16 KiB of data memory, which is all there is for stacks, data and the heap.
+config SOC_SIFIVE_FREEDOM_FE310_G002
+	bool
+	depends on ARCH_RISCV
+	select SMALL_RAM
+
+config BOARD_HIFIVE1_REVB
+	bool "SiFive HiFive1 Rev B"
+	select SOC_SIFIVE_FREEDOM_FE310_G002
+
+endmenu

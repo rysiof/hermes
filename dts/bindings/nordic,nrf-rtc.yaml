@@ -1,0 +1,11 @@
+description: Nordic nRF RTC, a 24-bit counter of the 32768 Hz clock
+compatible: "nordic,nrf-rtc"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  clock-frequency:
+    type: int
+    required: true

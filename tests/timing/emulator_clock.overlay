@@ -1,0 +1,8 @@
+/* The harness's clock, which each Renode board's platform has at this address, and the board itself hasn't: see
+ * emulator_rate.rs. */
+/ {
+    emulator_clock: clock@101000 {
+        compatible = "hermes,emulator-clock";
+        reg = <0x101000 0x4>;
+    };
+};

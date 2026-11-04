@@ -1,0 +1,74 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* Nordic's nRF52840 DK, an nRF52840: a Cortex-M4F with 1 MiB of flash and 256 KiB of RAM, as Zephyr's
+ * nrf52840dk/nrf52840. It runs on Renode's model, from boards/nrf52840dk/renode.repl: see docs/DESIGN.md
+ * §7.47. The system timer is RTC1 on the 32768 Hz clock, as Zephyr has it, rather than SysTick, which
+ * stops in sleep. The console is UARTE0 on P0.06 and P0.08, which the DK's debugger has as its serial port.
+ * The peripherals' interrupt lines are their base address's bits 12 to 17. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,flash = &flash0;
+        hermes,sram = &sram0;
+        hermes,memprot = &mpu;
+        hermes,console = &uart0;
+        hermes,intc = &nvic;
+        hermes,timer = &rtc1;
+    };
+
+    flash0: memory@0 {
+        compatible = "mmio-sram";
+        reg = <0x0 0x100000>;
+    };
+
+    sram0: memory@20000000 {
+        compatible = "mmio-sram";
+        reg = <0x20000000 0x40000>;
+    };
+
+    mpu: memprot {
+        compatible = "arm,armv7m-mpu";
+        regions = <8>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        clock: clock@40000000 {
+            compatible = "nordic,nrf-clock";
+            reg = <0x40000000 0x1000>;
+        };
+
+        uart0: uart@40002000 {
+            compatible = "nordic,nrf-uarte";
+            reg = <0x40002000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <2 HERMES_IRQ_PRIO_DEFAULT>;
+            current-speed = <115200>;
+            tx-pin = <6>;
+            rx-pin = <8>;
+        };
+
+        rtc1: rtc@40011000 {
+            compatible = "nordic,nrf-rtc";
+            reg = <0x40011000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <17 0>;
+            clock-frequency = <32768>;
+        };
+
+        nvic: interrupt-controller@e000e100 {
+            compatible = "arm,armv7m-nvic";
+            reg = <0xe000e100 0xc00>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+        };
+    };
+};

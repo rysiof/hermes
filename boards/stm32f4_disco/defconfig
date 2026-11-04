@@ -1,0 +1,4 @@
+CONFIG_ARCH_ARM32=y
+CONFIG_BOARD_STM32F4_DISCO=y
+# 82 lines, and SysTick after them.
+CONFIG_NUM_IRQS=83

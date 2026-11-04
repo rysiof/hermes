@@ -1,0 +1,26 @@
+// nRF52840 DK on Renode: Renode's own nRF52840 and its board, with what differs for Hermes. See
+// docs/DESIGN.md §7.47.
+using "platforms/boards/nrf52840dk_nrf52840.repl"
+
+// The nRF52840 has 3 bits of priority, which Renode's NVIC otherwise gives all 8 of.
+nvic:
+    priorityMask: 0xE0
+
+// For SYS_EXIT, which is how a run ends. On the board itself, with no debugger, it would be a HardFault.
+semihosting: CPU.SemihostingHandler @ cpu
+
+// The harness's clock: Renode's own time, in microseconds, for tests/timing:emulator_rate to hold the kernel's to.
+// Nothing on the board is here.
+hermes_clock: Python.PythonPeripheral @ sysbus 0x101000
+    size: 0x4
+    initable: false
+    script: "request.Value = int(self.GetMachine().ElapsedVirtualTime.TimeElapsed.TotalMicroseconds) & 0xFFFFFFFF"
+
+// Renode's own has the chip's SVD here too, which it fetches from the network as the machine's made: a test
+// can't. It only gives registers Renode has no model of their names in its log.
+sysbus:
+    init:
+        Tag <0x10000000, 0x10000FFF> "FICR"
+        Tag <0x100000a0, 0x100000a3> "DEVICEADDRTYPE" 0x1
+        Tag <0x100000a4, 0x100000a7> "DEVICEADDR[0]" 0xAABBCCDD
+        Tag <0x10001200, 0x10001203> "PSELRESET"

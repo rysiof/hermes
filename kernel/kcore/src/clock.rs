@@ -232,6 +232,27 @@ impl Extend32 {
         self.last = count;
         u64::from(self.wraps) << 32 | u64::from(count)
     }
+
+    /// The whole count of a counter only `bits` wide, as nRF's 24-bit RTC: its value as the top of 32,
+    /// so that its wraps are a 32-bit counter's. The same counter has to be given the same `bits` each time.
+    pub fn update_narrow(&mut self, count: u32, bits: u32) -> u64 {
+        let shift = 32 - bits;
+        self.update(count << shift) >> shift
+    }
+}
+
+/// How far a compare at `compare` is ahead of a counter at `now` that's `bits` wide and wraps.
+pub const fn compare_ahead(compare: u32, now: u32, bits: u32) -> u32 {
+    let mask = if bits >= 32 { u32::MAX } else { (1 << bits) - 1 };
+    compare.wrapping_sub(now) & mask
+}
+
+/// Whether a compare at `compare` is sure to fire, on a counter at `now` that's `bits` wide and fires only on
+/// a match, as nRF's RTC: not nearer than `shortest`, as a match that close can be missed while the compare's
+/// written, nor further than `longest`, as one that far is really behind, and the counter has passed it.
+pub const fn compare_will_fire(compare: u32, now: u32, bits: u32, shortest: u32, longest: u32) -> bool {
+    let ahead = compare_ahead(compare, now, bits);
+    ahead >= shortest && ahead <= longest
 }
 
 #[cfg(test)]
@@ -292,6 +313,35 @@ mod tests {
         assert_eq!(clock.update(3), (1 << 32) + 3);
         assert_eq!(clock.update(3), (1 << 32) + 3);
         assert_eq!(clock.update(2), (2 << 32) + 2);
+    }
+
+    #[test]
+    fn a_24_bit_counter_extends_by_its_own_wraps() {
+        let mut clock = Extend32::new();
+        assert_eq!(clock.update_narrow(5, 24), 5);
+        assert_eq!(clock.update_narrow(0xff_ffff, 24), 0xff_ffff);
+        assert_eq!(clock.update_narrow(3, 24), (1 << 24) + 3);
+        assert_eq!(clock.update_narrow(3, 24), (1 << 24) + 3);
+        assert_eq!(clock.update_narrow(0x80_0000, 24), (1 << 24) + 0x80_0000);
+        assert_eq!(clock.update_narrow(1, 24), (2 << 24) + 1);
+    }
+
+    #[test]
+    fn a_match_compare_fires_only_far_enough_ahead() {
+        // nRF's RTC: N+2 while the counter's at N is the nearest that's sure, half a wrap the furthest.
+        let (bits, shortest, longest) = (24, 2, 1 << 23);
+        assert!(!compare_will_fire(100, 100, bits, shortest, longest));
+        assert!(!compare_will_fire(101, 100, bits, shortest, longest));
+        assert!(compare_will_fire(102, 100, bits, shortest, longest));
+        assert!(compare_will_fire(100 + (1 << 23), 100, bits, shortest, longest));
+        assert!(!compare_will_fire(101 + (1 << 23), 100, bits, shortest, longest));
+        // Behind, by one: that's a whole wrap ahead, which never comes in time.
+        assert!(!compare_will_fire(99, 100, bits, shortest, longest));
+        // Across the wrap, and with bits above the counter's, which it hasn't got.
+        assert!(compare_will_fire(1, 0xff_fffe, bits, shortest, longest));
+        assert!(compare_will_fire(0x0100_0005, 3, bits, shortest, longest));
+        assert_eq!(compare_ahead(1, 0xff_ffff, bits), 2);
+        assert_eq!(compare_ahead(1, u32::MAX, 32), 2);
     }
 
     /// SysTick as the manual has it: each access takes a count, a write of the current value leaves it

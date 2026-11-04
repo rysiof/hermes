@@ -7,6 +7,7 @@ filegroup(
     srcs = [
         "Kconfig",
         "//arch:Kconfig",
+        "//boards:Kconfig",
         "//drivers:Kconfig",
         "//kernel:Kconfig",
         "//kernel:Kconfig.cellular",

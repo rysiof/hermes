@@ -1,0 +1,14 @@
+load("//build:board.bzl", "hermes_board")
+
+exports_files([
+    "board.dts",
+    "defconfig",
+    "renode.repl",
+])
+
+hermes_board(
+    name = "hifive1_revb",
+    defconfig = "defconfig",
+    dts = "board.dts",
+    visibility = ["//visibility:public"],
+)

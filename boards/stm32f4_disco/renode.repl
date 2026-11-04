@@ -1,0 +1,26 @@
+// STM32F4 Discovery on Renode: Renode's own STM32F4 and its board, with what differs for Hermes. See
+// docs/DESIGN.md §7.47.
+using "platforms/boards/stm32f4_discovery.repl"
+
+// Renode's SysTick counts at a rate of its own, not what RCC says. The chip comes out of reset on its 16 MHz
+// HSI, with no prescalers, which is what Hermes leaves it on, and what the devicetree says.
+nvic:
+    systickFrequency: 16000000
+
+// For SYS_EXIT, which is how a run ends. On the board itself, with no debugger, it would be a HardFault.
+semihosting: CPU.SemihostingHandler @ cpu
+
+// The harness's clock: Renode's own time, in microseconds, for tests/timing:emulator_rate to hold the kernel's to.
+// Nothing on the board is here.
+hermes_clock: Python.PythonPeripheral @ sysbus 0x101000
+    size: 0x4
+    initable: false
+    script: "request.Value = int(self.GetMachine().ElapsedVirtualTime.TimeElapsed.TotalMicroseconds) & 0xFFFFFFFF"
+
+// Renode's own has the chip's SVD here too, which it fetches from the network as the machine's made: a test
+// can't. It only gives registers Renode has no model of their names in its log.
+sysbus:
+    init:
+        Tag <0x40021000, 0x40021003> "GPIOE_MODER" 0xFFFFFFFF
+        Tag <0x40021004, 0x40021007> "GPIOE_OTYPER" 0x00000008
+        Tag <0x50000010, 0x5000003f> "USB:RESET" 0x80000000

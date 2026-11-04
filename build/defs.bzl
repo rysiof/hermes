@@ -34,9 +34,28 @@ def _image_of(target):
 def _image_file(ctx):
     return ctx.attr.binary[0][DefaultInfo].files_to_run.executable
 
+def _renode_flags(ctx, board, runner):
+    """What tells the runner, with `runner`, or else renode_run.py, to run a board on Renode."""
+    prefix = "renode-" if runner else ""
+    return " ".join([
+        '--renode "{}"'.format(ctx.executable._renode.short_path),
+        '--{}platform "{}"'.format(prefix, ctx.file.renode_platform.short_path),
+        '--{}console "{}"'.format(prefix, board["renode_console"]),
+    ] + ['--{}command="{}"'.format(prefix, c) for c in board.get("renode_commands", [])])
+
+def _renode_runfiles(ctx):
+    return ctx.runfiles(files = [ctx.file.renode_platform, ctx.executable._renode]).merge(ctx.attr._renode[DefaultInfo].default_runfiles)
+
 def _emulator_command(ctx, board, image, secure = None):
     """The command line that runs `image` on `board`, with the console on stdout. With `secure`, the
     board's TrustZone-M Secure image, that's what QEMU starts, and `image` is only loaded beside it."""
+    if board.get("emulator") == "renode":
+        return '"{}" {} --image "{}" --exit-kind {}'.format(
+            ctx.executable._renode_run.short_path,
+            _renode_flags(ctx, board, False),
+            image.short_path,
+            board["exit"],
+        )
     if "qemu" not in board:
         return '"{}"'.format(image.short_path)
     loading = '-kernel "{}"'.format(image.short_path)
@@ -60,7 +79,16 @@ def _hermes_image_impl(ctx):
         is_executable = True,
         content = "#!/bin/bash\nexec {} \"$@\"\n".format(_emulator_command(ctx, BOARDS[ctx.attr.board], out, ctx.file.secure_image)),
     )
-    return [DefaultInfo(files = depset([out]), executable = script, runfiles = ctx.runfiles(files = [out] + ([ctx.file.secure_image] if ctx.file.secure_image else [])))]
+    runfiles = ctx.runfiles(files = [out] + ([ctx.file.secure_image] if ctx.file.secure_image else []))
+    if BOARDS[ctx.attr.board].get("emulator") == "renode":
+        runfiles = runfiles.merge(_renode_runfiles(ctx)).merge(ctx.attr._renode_run[DefaultInfo].default_runfiles)
+    return [DefaultInfo(files = depset([out]), executable = script, runfiles = runfiles)]
+
+# Renode itself, and its board's platform, for boards it runs: BOARDS' `renode_platform`. See docs/DESIGN.md §7.47.
+_RENODE_ATTRS = {
+    "renode_platform": attr.label(allow_single_file = True),
+    "_renode": attr.label(default = "@renode//:bin", allow_single_file = True, executable = True, cfg = "target"),
+}
 
 _hermes_image = rule(
     implementation = _hermes_image_impl,
@@ -73,7 +101,8 @@ _hermes_image = rule(
         "overlay": attr.string(),
         # The board's TrustZone-M Secure image, which runs first: BOARDS' `secure_image`.
         "secure_image": attr.label(allow_single_file = True),
-    },
+        "_renode_run": attr.label(default = "//tools/qemu_runner:renode_run", executable = True, cfg = "target"),
+    } | _RENODE_ATTRS,
 )
 
 def _hermes_qemu_test_impl(ctx):
@@ -104,7 +133,9 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" {secure}--consol
     --timeout {timeout} {qemu_args} {disk_flags} {extra} "$@"
 """.format(
             runner = runner.files_to_run.executable.short_path,
-            emulator = '--qemu "{}/{}"'.format(ctx.attr._qemu_dir[BuildSettingInfo].value, board["qemu"]) if "qemu" in board else "",
+            emulator = '--qemu "{}/{}"'.format(ctx.attr._qemu_dir[BuildSettingInfo].value, board["qemu"]) if "qemu" in board else (
+                _renode_flags(ctx, board, True) if board.get("emulator") == "renode" else ""
+            ),
             exit = "power_off" if ctx.attr.power_off else board["exit"],
             console_serial = board.get("console_serial", 0),
             image = image.short_path,
@@ -144,6 +175,8 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" {secure}--consol
     runfiles = ctx.runfiles(files = [image] + expected + disk_files + ctx.files.feed + ctx.files.golden + secure + ctx.files.tap_peer_data + ctx.files.serial_peer_data).merge(runner.default_runfiles)
     if ctx.attr.tap_peer:
         runfiles = runfiles.merge(ctx.attr.tap_peer[DefaultInfo].default_runfiles)
+    if board.get("emulator") == "renode":
+        runfiles = runfiles.merge(_renode_runfiles(ctx))
     return [DefaultInfo(executable = script, runfiles = runfiles)]
 
 _hermes_qemu_test = rule(
@@ -201,7 +234,7 @@ _hermes_qemu_test = rule(
             executable = True,
         ),
         "_qemu_dir": attr.label(default = "//build:qemu_dir"),
-    },
+    } | _RENODE_ATTRS,
 )
 
 _LINKER_SCRIPT = select({
@@ -328,6 +361,7 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
             conf = labels["conf"],
             overlay = labels["overlay"],
             secure_image = BOARDS[board].get("secure_image"),
+            renode_platform = BOARDS[board].get("renode_platform"),
         )
     native.filegroup(
         name = name,
@@ -429,7 +463,7 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             telemetry_expect = telemetry_expect,
             session = session,
             audio_expect = audio_expect if "qemu" in BOARDS[board] else None,
-            sim_seeds = sim_seeds if "qemu" not in BOARDS[board] else 0,
+            sim_seeds = sim_seeds if BOARDS[board]["exit"] == "process" else 0,
             expect_resets = expect_resets if "qemu" in BOARDS[board] else 0,
             power_off = power_off,
             disk = disk,
@@ -461,8 +495,9 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             serial_peer_args = serial_peer_args,
             serial_peer_data = serial_peer_data if "qemu" in BOARDS[board] else [],
             secure_image = BOARDS[board].get("secure_image"),
+            renode_platform = BOARDS[board].get("renode_platform"),
             size = size,
-            tags = tags + ["qemu"] + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
+            tags = tags + ["qemu"] + (["renode"] if BOARDS[board].get("emulator") == "renode" else []) + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
         )
         tests.append(":" + test_name)
     native.test_suite(name = name, tests = tests)
@@ -517,7 +552,7 @@ def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf 
             session = session,
             audio_expect = audio_expect if on_qemu else None,
             # Every sample also goes through the simulator's seeds, as tests do, but fewer of them.
-            sim_seeds = 0 if on_qemu else 10,
+            sim_seeds = 10 if BOARDS[board]["exit"] == "process" else 0,
             disk = disk,
             disk_size = disk_size,
             disk_mkfs = disk_mkfs,
@@ -538,8 +573,9 @@ def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf 
             golden = golden if on_qemu else [],
             expect_resets = expect_resets if on_qemu else 0,
             secure_image = BOARDS[board].get("secure_image"),
+            renode_platform = BOARDS[board].get("renode_platform"),
             size = size,
-            tags = ["qemu", "sample"] + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
+            tags = ["qemu", "sample"] + (["renode"] if BOARDS[board].get("emulator") == "renode" else []) + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
         )
         tests.append(":" + test_name)
     native.test_suite(name = name + "_test", tests = tests)

@@ -1,0 +1,23 @@
+description: STM32 USART, in the F1, F2 and F4 layout
+compatible: "st,stm32-usart"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  current-speed:
+    type: int
+    required: true
+  clock-frequency:
+    type: int
+    required: true
+    description: The clock of the bus it is on, which its divider is worked out from.
+  clock-gate:
+    type: array
+    required: true
+    description: The offset in RCC of its clock enable register, and its bit there.
+  pinmux:
+    type: array
+    required: true
+    description: Its pins, as port (A is 0), pin and alternate function for each.

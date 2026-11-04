@@ -12,6 +12,7 @@ py_binary(
         "qemu_runner.py",
         "echo_peer.py",
         "serial_peer.py",
+        "renode_run.py",
         "tap_peer.py",
     ],
     imports = ["."],
@@ -44,6 +45,7 @@ py_test(
         "echo_peer.py",
         "qemu_runner_test.py",
         "serial_peer.py",
+        "renode_run.py",
         "tap_peer.py",
     ],
     imports = ["."],
@@ -58,6 +60,25 @@ py_test(
         "@pypi//littlefs_python",
         "@pypi//pyelftools",
     ],
+)
+
+# An image on Renode, as QEMU would run it: what `hermes_image` runs for a Renode board, and the runner too. See
+# docs/DESIGN.md §7.47.
+py_binary(
+    name = "renode_run",
+    srcs = ["renode_run.py"],
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "renode_run_test",
+    size = "small",
+    srcs = [
+        "renode_run.py",
+        "renode_run_test.py",
+    ],
+    imports = ["."],
+    main = "renode_run_test.py",
 )
 
 py_test(

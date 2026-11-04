@@ -7,8 +7,9 @@ test runs, not a copy of Zephyr's code or a Kconfig name with nothing behind it.
 
 | | Zephyr | Hermes at the start of this port |
 |---|---|---|
-| Boards | 1,148 | 29 directories under `boards/`, and now 8 more (§7.26 of the design, and `qemu_versal` for its CANFD in §7.35, and `qemu_cortex_m33_ns` in Non-secure state in §7.40) |
-| Boards QEMU runs | 22 | all of them |
+| Boards | 1,148 | 29 directories under `boards/`, and now 11 more (§7.26 of the design, and `qemu_versal` for its CANFD in §7.35, `qemu_cortex_m33_ns` in Non-secure state in §7.40, and three real boards on Renode in §7.47) |
+| Boards QEMU runs | 22 | all of them but the 3 on Renode |
+| Real boards, run on Renode | (Renode 1.17.0 describes some 120 SoCs and 60 boards) | 3: `stm32f4_disco`, `nrf52840dk`, `hifive1_revb` (§7.47) |
 | Architectures | 13 | 5 (`posix`, `x86`, `arm`, `arm64`, `riscv`), and now 3 more, and 32-bit `x86` |
 | Driver classes | 104 | 18 |
 | Kconfig symbols | 26,238 | 228 |
@@ -23,7 +24,7 @@ shown to work.
 ## Rules
 
 1. **Run it or say so.** Every entry is one of:
-   - *runs*: exercised on QEMU's model of the device or on `native_sim`;
+   - *runs*: exercised on QEMU's model of the device, Renode's (§7.47), or on `native_sim`;
    - *model*: the logic is tested against a host model of the device, and the driver has only been compiled;
    - *absent*.
    A driver no emulator can run is never described as working.
@@ -131,7 +132,7 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `sdhc` | Under `storage`, on `sdhci-pci` | *runs* | From before: there's no separate class |
 
 **Ported since.** A protocol's label says who's on the other end, as a stack that only agrees with itself proves little. `docs/DESIGN.md` has the detail: §7.25 for SMP, §7.27 for
-networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.38 for the bootloader and MCUmgr, §7.39 for core dumps, retention, littlefs and ZMS, §7.40 for TrustZone-M and PSA's services, §7.41 for CANopen and EtherCAT, §7.42 for PTP, gPTP, OPC UA and Modbus TCP against strangers, §7.43 for PPP, the modem subsystem and LwM2M, §7.44 for the USB host, §7.45 for the GUI and its displays, §7.29 for the rest.
+networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.38 for the bootloader and MCUmgr, §7.39 for core dumps, retention, littlefs and ZMS, §7.40 for TrustZone-M and PSA's services, §7.41 for CANopen and EtherCAT, §7.42 for PTP, gPTP, OPC UA and Modbus TCP against strangers, §7.43 for PPP, the modem subsystem and LwM2M, §7.44 for the USB host, §7.45 for the GUI and its displays, §7.47 for Renode and real boards, §7.29 for the rest.
 
 | Zephyr | Hermes | Label | Notes |
 |---|---|---|---|
@@ -257,7 +258,31 @@ POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB's device 
 `ieee802154`, `memc`, `mspi`, `mipi_dsi`, `mipi_dbi`, `fpga`, `xen`, and vendor parts of every class above. `modem` runs against our own simulator of 3GPP's AT commands and CMUX (§7.43), as no
 emulator here has a modem; every vendor's modem driver is absent.
 
+## Real boards, on Renode
+
+Renode 1.17.0 models whole SoCs, so a real board's image runs there as built for the board, at its addresses, with its
+peripherals: see §7.47 of the design. Each runs `smoke`, `arch_conformance`, the meta-tests of failure, the kernel's suites of
+threads, scheduling, sync, work queues and shared interrupts, `timing` but `long` and `rate`, `timing:emulator_rate`, which holds the
+kernel's clock to Renode's own, `samples/hello_world` and
+`samples/shell` with its session; the Cortex-M two `irq_priority` too.
+
+| Zephyr | Hermes | Label | Notes |
+|---|---|---|---|
+| `stm32f4_disco`, `SOC_STM32F407XG` | `boards/stm32f4_disco`, `BOARD_STM32F4_DISCO` | *runs* | Renode's `stm32f4_discovery`, its SVD left out. On the HSI's 16 MHz: no PLL is set up, *absent* |
+| `uart_stm32` (`UART_STM32`), F1, F2 and F4 layout | `serial/stm32_usart.rs` | *runs*, polled, with its receive interrupt | Its divider is worked out from the bus clock but Renode doesn't pace by it, so a wrong one would go unseen, and Renode sends with TE off too: neither is checked. Line errors are dropped as the manual says, which nothing has been seen to send: *model*. No `UART_INTERRUPT_DRIVEN` or async API, *absent*. The F7/H7 layout *absent* |
+| `clock_control_stm32` gates, `pinctrl_stm32` | `soc/stm32.rs`: `clock-gate` and `pinmux` | compiled, and *not checked* | Renode's USART works unclocked and with its pins as inputs, so these are done as the manual says and nothing here can tell if they're right |
+| `nrf52840dk/nrf52840`, `SOC_NRF52840` | `boards/nrf52840dk`, `BOARD_NRF52840DK` | *runs* | Renode's `nrf52840dk_nrf52840`, with its NVIC held to the chip's 3 bits of priority |
+| `uart_nrfx_uarte` (`UART_NRFX_UARTE`) | `serial/nrf_uarte.rs` | *runs*, polled, with its receive interrupt | EasyDMA from a byte of RAM each way. BAUDRATE is from the product specification's table, and PSEL isn't modelled: neither is checked. Errors *model*, as for STM32 |
+| `nrf_rtc_timer` (`NRF_RTC_TIMER`) | `timer/nrf_rtc.rs`, RTC1 | *runs*, tickless | 24-bit wraps and the N+2 rule held to `kcore::clock`'s host tests; a wrap, at 512 s, isn't reached on Renode, *model* |
+| `clock_control_nrf`, `CLOCK_CONTROL_NRF_K32SRC_XTAL` | `soc/nrf.rs`, the same symbol | *runs* | LFCLK started and waited for. The HFCLK, *absent* |
+| `hifive1_revb`, FE310-G002 | `boards/hifive1_revb`, `BOARD_HIFIVE1_REVB`, `SOC_SIFIVE_FREEDOM_FE310_G002` | *runs* | Renode's `sifive-fe310`, with mtime at 32768 Hz. Ends by a finisher of the harness's own where QEMU's `virt` has one, as Renode has no RISC-V semihosting. PRCI and the UART's divider are left as the bootloader leaves them |
+| `stm32h7`, `mimxrt1064_evk`, `nucleo_f767zi` and Renode's other Cortex-M boards | | *absent* | Renode has them; each needs the F7/H7 USART layout, NXP's LPUART and its clocks, and so on |
+| `esp32c3_devkitm` | | *absent* | Renode 1.17.0 has no ESP32-C3 |
+| BLE and 802.15.4 between nRF52 nodes | | *absent* | Renode's `NRF52840_Radio` and its wireless media could have them: what that needs is in §7.47 |
+
 ## Not attempted
 
-The roughly 1,100 boards with no emulator, and SoC support for them. With nothing to run a board on, adding one
-here would claim more than it could show.
+The roughly 1,100 boards with no emulator, and SoC support for them, less the three Renode runs above. With nothing to run a
+board on, adding one here would claim more than it could show. Renode makes the line between the two its own list of SoCs, not
+QEMU's machines: its tree describes some 120 SoCs and 60 boards, many of them Zephyr's, and those are what could come next, one
+driver at a time.

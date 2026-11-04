@@ -25,6 +25,16 @@ config UART_CMSDK
 	default y
 	depends on DT_HAS_ARM_CMSDK_UART_ENABLED
 
+config UART_STM32
+	bool "STM32 USART, as on the F1, F2 and F4"
+	default y
+	depends on DT_HAS_ST_STM32_USART_ENABLED && SOC_SERIES_STM32F4X
+
+config UART_NRFX_UARTE
+	bool "Nordic nRF UARTE, with EasyDMA"
+	default y
+	depends on DT_HAS_NORDIC_NRF_UARTE_ENABLED && SOC_SERIES_NRF52X
+
 config UART_NRF
 	bool "Nordic nRF51 UART"
 	default y
@@ -138,6 +148,18 @@ config TIMER_NRF
 	bool "Nordic nRF51 TIMER"
 	default y
 	depends on DT_HAS_NORDIC_NRF_TIMER_ENABLED
+
+config NRF_RTC_TIMER
+	bool "Nordic nRF RTC as the system timer"
+	default y
+	depends on DT_HAS_NORDIC_NRF_RTC_ENABLED && SOC_FAMILY_NORDIC_NRF
+	help
+	  A 24-bit counter of the 32768 Hz clock, as Zephyr has RTC1 on the nRF52.
+
+config CLOCK_CONTROL_NRF_K32SRC_XTAL
+	bool "The 32768 Hz clock from its crystal, rather than the RC oscillator"
+	depends on SOC_FAMILY_NORDIC_NRF
+	default y if BOARD_NRF52840DK
 
 config SIM_DEVICES
 	bool "Simulator console, interrupt controller and timer"

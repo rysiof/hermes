@@ -1,0 +1,6 @@
+CONFIG_ARCH_ARM32=y
+CONFIG_BOARD_NRF52840DK=y
+# 48 lines, and the one the NVIC driver keeps for SysTick, which this has no use for.
+CONFIG_NUM_IRQS=49
+# A whole number of the RTC's counts, 32, in each.
+CONFIG_SYS_CLOCK_TICKS_PER_SEC=1024

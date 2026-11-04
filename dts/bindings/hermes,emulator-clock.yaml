@@ -1,0 +1,6 @@
+description: The emulator's own time in microseconds, at a register of the harness's, for tests/timing/emulator_rate.rs
+compatible: "hermes,emulator-clock"
+include: base.yaml
+properties:
+  reg:
+    required: true

@@ -23,6 +23,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py cellular:  # PPP, the modem's chat scripts and CMUX, and LwM2M
     ci/mutation_test.py gui:       # the GUI's clipping, dirty areas, hit-testing and focus
     ci/mutation_test.py usb:       # the USB host: xHCI's rings and ports, descriptors, and the classes
+    ci/mutation_test.py renode:    # Renode's boards, their drivers and how a run on Renode ends
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1796,6 +1797,24 @@ MUTATIONS = [
  ('usb: unplugged device kept', 'kernel/src/usb.rs', '            {\n                self.detach(slot);\n            }\n            if connected', '            {\n                let _ = slot;\n            }\n            if connected', '//tests/usb:hotplug_qemu_x86_64'),
  ('usb: port status change events ignored', 'kernel/src/usb.rs', 'let wanted = if self.scanned { changes } else { u32::MAX };', 'let wanted = if self.scanned { changes & 0 } else { u32::MAX };', '//tests/usb:hotplug_nec_qemu_x86_64'),
  ('usb: xhci port changes never cleared', 'kernel/kcore/src/usb/xhci/mod.rs', 'self.write_port(port, changes);', 'let _ = changes;', '//kernel/kcore:kcore_usb_test'),
+ ('renode: stm32 usart receive interrupt never on', 'drivers/src/serial/stm32_usart.rs', 'self.write(CR1, if enable { cr1 | CR1_RXNEIE } else { cr1 & !CR1_RXNEIE });', 'self.write(CR1, cr1 & !CR1_RXNEIE);', '//samples/shell:shell_test_stm32f4_disco'),
+ ('renode: stm32 usart receiver left off', 'drivers/src/serial/stm32_usart.rs', 'self.write(CR1, CR1_UE | CR1_TE | CR1_RE);', 'self.write(CR1, CR1_UE | CR1_TE);', '//samples/shell:shell_test_stm32f4_disco'),
+ ("renode: stm32 systick at the PLL's rate", 'boards/stm32f4_disco/board.dts', 'reg = <0xe000e010 0x10>;\n            clock-frequency = <16000000>;', 'reg = <0xe000e010 0x10>;\n            clock-frequency = <168000000>;', '//tests/timing:emulator_rate_stm32f4_disco'),
+ ('renode: uarte receiver not started again', 'drivers/src/serial/nrf_uarte.rs', '            self.start_rx();\n            if received == 1', '            if received == 1', '//samples/shell:shell_test_nrf52840dk'),
+ ('renode: uarte receives nothing', 'drivers/src/serial/nrf_uarte.rs', 'self.write(RXD_MAXCNT, 1);', 'self.write(RXD_MAXCNT, 0);', '//samples/shell:shell_test_nrf52840dk'),
+ ('renode: uarte sends nothing', 'drivers/src/serial/nrf_uarte.rs', 'self.write(TXD_MAXCNT, 1);', 'self.write(TXD_MAXCNT, 0);', '//tests/smoke:smoke_nrf52840dk'),
+ ('renode: uarte receive interrupt never on', 'drivers/src/serial/nrf_uarte.rs', 'self.write(if enable { INTENSET } else { INTENCLR }, INT_ENDRX);', 'self.write(INTENCLR, INT_ENDRX);', '//samples/shell:shell_test_nrf52840dk'),
+ ('renode: rtc compare never interrupts', 'drivers/src/timer/nrf_rtc.rs', '    write(INTENSET, INT_COMPARE0);', '    write(INTENCLR, INT_COMPARE0);', '//tests/arch_conformance:arch_conformance_nrf52840dk'),
+ ('renode: rtc counts at half the rate', 'drivers/src/timer/nrf_rtc.rs', 'const PRESCALER_NONE: u32 = 0;', 'const PRESCALER_NONE: u32 = 1;', '//tests/timing:emulator_rate_nrf52840dk'),
+ ('renode: rtc compare as near as N+1', 'kernel/kcore/src/clock.rs', 'ahead >= shortest && ahead <= longest', 'ahead >= 1 && ahead <= longest', '//kernel/kcore:kcore_test'),
+ ('renode: rtc compare behind taken as ahead', 'kernel/kcore/src/clock.rs', 'ahead >= shortest && ahead <= longest', 'ahead >= shortest', '//kernel/kcore:kcore_test'),
+ ('renode: rtc 24-bit wraps counted as 32-bit ones', 'kernel/kcore/src/clock.rs', 'self.update(count << shift) >> shift', 'self.update(count)', '//kernel/kcore:kcore_test'),
+ ('renode: lfclk never started', 'drivers/src/soc/nrf.rs', '    write(TASKS_LFCLKSTART, 1);\n', '', '//tests/arch_conformance:arch_conformance_nrf52840dk'),
+ ("renode: nvic priorities below an nrf52's 3 bits", 'drivers/src/intc/nvic.rs', 'priority.min(6) << 5', 'priority.min(6) << 3', '//tests/arch_conformance:irq_priority_nrf52840dk'),
+ ("renode: hifive1 time by the core's clock", 'boards/hifive1_revb/board.dts', 'clock-frequency = <32768>;', 'clock-frequency = <16000000>;', '//tests/arch_conformance:arch_conformance_hifive1_revb'),
+ ("renode: semihosting's failure taken as success", 'tools/qemu_runner/renode_run.py', 'return 0 if reason == ADP_STOPPED_APPLICATION_EXIT and code == 0 else 1', 'return 0', '//tests/meta:exits_failure_after_finishing_stm32f4_disco'),
+ ("renode: the finisher's failure taken as success", 'tools/qemu_runner/renode_run.py', '                return value >> 16\n', '                return 0\n', '//tests/meta:exits_failure_after_finishing_hifive1_revb'),
+ ('renode: the end not heard', 'tools/qemu_runner/renode_run.py', '                    status[0] = code\n                    ended.set()\n', '                    pass\n', '//tests/smoke:smoke_nrf52840dk'),
 ]
 
 def host_test_limit(target):

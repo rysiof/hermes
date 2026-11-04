@@ -46,6 +46,9 @@ declare -A PLATFORMS=(
     [qemu_leon3]=//build/platforms:sparc32
     [qemu_x86]=//build/platforms:x86_32
     [qemu_xtensa]=//build/platforms:xtensa
+    [stm32f4_disco]=//build/platforms:cortex_m4f
+    [nrf52840dk]=//build/platforms:cortex_m4f
+    [hifive1_revb]=//build/platforms:riscv32
 )
 
 for board in "${!PLATFORMS[@]}"; do
@@ -75,7 +78,7 @@ for board in "${!PLATFORMS[@]}"; do
         [[ "${board}" == qemu_cortex_r52 && "${extra}" == *SHELL=y* ]] && continue
         # These have no loader for a shell to have a command for.
         case "${board}" in
-            qemu_malta | qemu_leon3 | qemu_x86 | qemu_riscv32e | qemu_riscv32_xip) extra="${extra/,SHELL_CMD_MODULE_LOAD=y,MODULE_SIG=y,MODULE_SIG_FORCE=y/}" ;;
+            qemu_malta | qemu_leon3 | qemu_x86 | qemu_riscv32e | qemu_riscv32_xip | hifive1_revb) extra="${extra/,SHELL_CMD_MODULE_LOAD=y,MODULE_SIG=y,MODULE_SIG_FORCE=y/}" ;;
         esac
         [[ "${board}" == qemu_xtensa && "${extra}" == *CONSOLE_INPUT=y* ]] && continue
         [[ "${board}" == qemu_xtensa && "${extra}" == *SHELL=y* ]] && continue
@@ -109,7 +112,7 @@ for board in "${!PLATFORMS[@]}"; do
             ;;
     esac
     # Virtio's drivers only exist in an image that enables their devices, which none does by default.
-    if [[ "${board}" != native_sim && "${board}" != qemu_cortex_* && "${board}" != qemu_raspi3b && "${board}" != qemu_zynq_a9 && "${board}" != qemu_zcu102 && "${board}" != qemu_versal && "${board}" != qemu_sifive_u && "${board}" != qemu_riscv32e && "${board}" != qemu_riscv32_xip && "${board}" != qemu_malta && "${board}" != qemu_leon3 && "${board}" != qemu_x86 && "${board}" != qemu_xtensa ]]; then
+    if [[ "${board}" != native_sim && "${board}" != qemu_cortex_* && "${board}" != qemu_raspi3b && "${board}" != qemu_zynq_a9 && "${board}" != qemu_zcu102 && "${board}" != qemu_versal && "${board}" != qemu_sifive_u && "${board}" != qemu_riscv32e && "${board}" != qemu_riscv32_xip && "${board}" != qemu_malta && "${board}" != qemu_leon3 && "${board}" != qemu_x86 && "${board}" != qemu_xtensa && "${board}" != stm32f4_disco && "${board}" != nrf52840dk && "${board}" != hifive1_revb ]]; then
         bazel build --config=lint --keep_going \
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
             --//build:app_overlay=//tests/drivers/virtio:absent_overlay //drivers/... //kernel:kernel || status=1

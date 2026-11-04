@@ -1,0 +1,33 @@
+// SiFive's HiFive1 Rev B on Renode: Renode's own FE310, with what differs for Hermes. See docs/DESIGN.md §7.47.
+using "platforms/cpus/sifive-fe310.repl"
+
+// mtime counts the always-on domain's 32768 Hz clock on the FE310-G002, not the core's, as Renode has it.
+clint:
+    frequency: 32768
+
+// Renode has no semihosting for RISC-V, so a run ends by a write here, where QEMU's `virt` has its test
+// finisher, which `arch/riscv` writes to on a board without semihosting. The FE310 has nothing at this address:
+// on the board itself, this is a store that faults. The runner reads what it says from Renode's log.
+hermes_finisher: Python.PythonPeripheral @ sysbus 0x100000
+    size: 0x1000
+    initable: false
+    script: '''
+if request.IsWrite:
+    self.InfoLog("hermes-finisher: 0x%x" % request.Value)
+else:
+    request.Value = 0
+'''
+
+// The harness's clock: Renode's own time, in microseconds, for tests/timing:emulator_rate to hold the kernel's to.
+// Nothing on the board is here.
+hermes_clock: Python.PythonPeripheral @ sysbus 0x101000
+    size: 0x4
+    initable: false
+    script: "request.Value = int(self.GetMachine().ElapsedVirtualTime.TimeElapsed.TotalMicroseconds) & 0xFFFFFFFF"
+
+// Renode's own has the chip's SVD here, which it fetches from the network as the machine's made: a test can't.
+// It only gives registers Renode has no model of their names in its log.
+sysbus:
+    init:
+        Tag <0x10008000, 0x10008003> "PRCI_HFROSCCFG" 0xFFFFFFFF
+        Tag <0x10008008, 0x1000800B> "PRCI_PLLCFG" 0xFFFFFFFF

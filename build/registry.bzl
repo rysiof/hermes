@@ -370,7 +370,7 @@ PORT_BOARDS = sorted(
 # for what most tests take: tests such as those of the heap ask for 1 MiB, others for dozens of threads.
 NEW_ARCH_BOARDS = sorted(_NEW_ARCH_BOARDS.keys())
 _NO_USER_MODE_BOARDS = ["qemu_cortex_m0", "qemu_riscv32e", "qemu_riscv32_xip"] + NEW_ARCH_BOARDS
-SMALL_RAM_BOARDS = ["qemu_cortex_m0", "qemu_riscv32_xip"]
+SMALL_RAM_BOARDS = ["qemu_cortex_m0", "qemu_riscv32_xip", "hifive1_revb"]
 # The console on these has no interrupt in the devicetree, so nothing can wait for input on it.
 NO_CONSOLE_IRQ_BOARDS = ["qemu_cortex_r52", "qemu_xtensa"]
 PORT_BOARDS_WITH_USER_MODE = [b for b in PORT_BOARDS if b not in _NO_USER_MODE_BOARDS]
@@ -393,6 +393,44 @@ _TRUSTZONE_NS_BOARDS = {
 }
 TRUSTZONE_NS_BOARDS = sorted(_TRUSTZONE_NS_BOARDS.keys())
 
+# Real boards, on Renode's models of their SoCs rather than on QEMU: see docs/DESIGN.md §7.47. Their `emulator`
+# says so, as the others' `qemu` or `exit` of `process` does for them. `renode_platform` is the board's platform
+# description, `renode_console` the UART in it that's the console, and `renode_commands` what else the monitor's
+# told before the machine starts. They're not in
+# EVERY_BOARD or PORT_BOARDS, so only the tests and samples that name them build for them.
+_RENODE_BOARDS = {
+    # STM32F407VG, a Cortex-M4F, on its 16 MHz HSI.
+    "stm32f4_disco": {
+        "platform": "//build/platforms:cortex_m4f",
+        "emulator": "renode",
+        "renode_platform": "//boards/stm32f4_disco:renode.repl",
+        "renode_console": "sysbus.usart2",
+        # An instruction a cycle, more or less, at the HSI's 16 MHz, rather than Renode's 100 MIPS.
+        "renode_commands": ["cpu PerformanceInMips 16"],
+        "exit": "semihosting",
+    },
+    # nRF52840, a Cortex-M4F, with RTC1 as its timer.
+    "nrf52840dk": {
+        "platform": "//build/platforms:cortex_m4f",
+        "emulator": "renode",
+        "renode_platform": "//boards/nrf52840dk:renode.repl",
+        "renode_console": "sysbus.uart0",
+        # Its 64 MHz, which it always runs at.
+        "renode_commands": ["cpu PerformanceInMips 64"],
+        "exit": "semihosting",
+    },
+    # FE310-G002, an E31, running in place from flash with 16 KiB of RAM. Renode has no semihosting for
+    # RISC-V, so its platform has a finisher where QEMU's `virt` has one.
+    "hifive1_revb": {
+        "platform": "//build/platforms:riscv32",
+        "emulator": "renode",
+        "renode_platform": "//boards/hifive1_revb:renode.repl",
+        "renode_console": "sysbus.uart0",
+        "exit": "sifive_test",
+    },
+}
+RENODE_BOARDS = sorted(_RENODE_BOARDS.keys())
+
 BOARDS.update(_ARM32_M_BOARDS)
 BOARDS.update(_ARM32_AR_BOARDS)
 BOARDS.update(_ARM64_BOARDS)
@@ -400,9 +438,14 @@ BOARDS.update(_RISCV_BOARDS)
 BOARDS.update(_SMP_BOARDS)
 BOARDS.update(_NEW_ARCH_BOARDS)
 BOARDS.update(_TRUSTZONE_NS_BOARDS)
+BOARDS.update(_RENODE_BOARDS)
 
 # Other boards that can really reset themselves, as tests of that need. mps3-an536 can't, and
 # nothing answers on zcu102 or Versal with no firmware.
+# Renode's Cortex-M boards, for what's of the M profile and its NVIC, and those with more than a few KiB of RAM.
+RENODE_ARM32_M_BOARDS = [b for b in RENODE_BOARDS if "cortex_m" in BOARDS[b]["platform"]]
+RENODE_BOARDS_WITH_RAM = [b for b in RENODE_BOARDS if b not in SMALL_RAM_BOARDS]
+
 RESET_PORT_BOARDS = [b for b in PORT_BOARDS if b not in ["qemu_cortex_r52", "qemu_leon3", "qemu_riscv32_xip", "qemu_versal", "qemu_xtensa", "qemu_zcu102"]]
 
 # Runs as a host process, with virtual time.
@@ -459,6 +502,6 @@ DISK_ARGS = {
 PFLASH_SIZE = {"qemu_arm64": "64M", "qemu_riscv32": "32M", "qemu_riscv64": "32M"}
 
 # Every board there is, once each, as samples run on them all unless they need what a board lacks.
-EVERY_BOARD = sorted([b for b in BOARDS.keys() if b not in TRUSTZONE_NS_BOARDS])
+EVERY_BOARD = sorted([b for b in BOARDS.keys() if b not in TRUSTZONE_NS_BOARDS and b not in RENODE_BOARDS])
 # Of those, the ones with user mode, for what loads modules. Not with SMP, as Kconfig has it.
 EVERY_BOARD_WITH_USER_MODE = sorted(ALL_BOARDS + PORT_BOARDS_WITH_USER_MODE)

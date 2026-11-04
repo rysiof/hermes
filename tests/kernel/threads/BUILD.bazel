@@ -1,17 +1,17 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS", "PORT_BOARDS")
+load("//build:registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS", "PORT_BOARDS", "RENODE_BOARDS")
 
 hermes_test(
     name = "threads",
     srcs = ["main.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS + RENODE_BOARDS,
 )
 
 # Only where time passes while a thread runs. On the simulator it waits for them all to be idle.
 hermes_test(
     name = "slice",
     srcs = ["slice.rs"],
-    boards = ALL_QEMU_BOARDS + PORT_BOARDS,
+    boards = ALL_QEMU_BOARDS + PORT_BOARDS + RENODE_BOARDS,
 )
 
 exports_files(["main.rs", "slice.rs"])

@@ -1,12 +1,12 @@
 load("//build:defs.bzl", "hermes_sample")
-load("//build:registry.bzl", "EVERY_BOARD", "NO_CONSOLE_IRQ_BOARDS")
+load("//build:registry.bzl", "EVERY_BOARD", "NO_CONSOLE_IRQ_BOARDS", "RENODE_BOARDS")
 
 # A shell needs the console's input interrupt, which some boards can't give, and qemu_cortex_m0 can't
-# fit one.
+# fit one. Renode's real boards too, whose console input comes through Renode's terminal: see docs/DESIGN.md §7.47.
 hermes_sample(
     name = "shell",
     srcs = ["main.rs"],
-    boards = [b for b in EVERY_BOARD if b not in NO_CONSOLE_IRQ_BOARDS + ["qemu_cortex_m0"]],
+    boards = [b for b in EVERY_BOARD if b not in NO_CONSOLE_IRQ_BOARDS + ["qemu_cortex_m0"]] + RENODE_BOARDS,
     conf = "prj.conf",
     session = "shell.session",
     timeout_secs = 30,
