@@ -3,10 +3,12 @@ import base64
 import binascii
 import os
 import struct
+import subprocess
 import tempfile
 import unittest
 
 import qemu_runner as runner
+import tap_peer
 
 GOOD = """\
 HERMES-TEST-BEGIN suite=s cases=2
@@ -288,6 +290,32 @@ class FeederTest(unittest.TestCase):
         feeder = runner.Feeder([b"a"], sent.append)
         feeder.handle("said HERMES-FEED in passing")
         self.assertEqual(sent, [])
+
+
+class TapPeerTest(unittest.TestCase):
+    """What a peer said and how it ended decide the run, without the namespace and tap device around it."""
+
+    def peer(self, script):
+        peer = tap_peer.Peer.__new__(tap_peer.Peer)
+        peer.problems = []
+        peer.output = ""
+        peer.timeout = 10
+        peer.process = subprocess.Popen(
+            ["python3", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        )
+        return peer
+
+    def test_a_peer_that_ends_well_is_no_problem(self):
+        self.assertEqual(self.peer("print('ok: all of it')").finish(), [])
+
+    def test_a_peer_that_fails_fails_the_run_with_its_last_line(self):
+        problems = self.peer("print('ok: some'); print('FAIL: the rest'); raise SystemExit(1)").finish()
+        self.assertEqual(problems, ["tap peer failed: FAIL: the rest"])
+
+    def test_a_peer_that_never_ends_fails_the_run(self):
+        peer = self.peer("import time; time.sleep(60)")
+        peer.timeout = 0.5
+        self.assertEqual(peer.finish(), ["tap peer: didn't finish"])
 
 
 if __name__ == "__main__":
