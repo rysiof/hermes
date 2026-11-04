@@ -7,7 +7,7 @@ test runs, not a copy of Zephyr's code or a Kconfig name with nothing behind it.
 
 | | Zephyr | Hermes at the start of this port |
 |---|---|---|
-| Boards | 1,148 | 29 directories under `boards/`, and now 8 more (§7.26 of the design, and `qemu_versal` for its CANFD in §7.35, and `qemu_cortex_m33_ns` in Non-secure state in §7.40) |
+| Boards | 1,148 | 29 directories under `boards/`, and now 8 more (§7.26 of the design, and `qemu_versal` for its CANFD in §7.35, and `qemu_cortex_m33_ns` in Non-secure state in §7.40, and `qemu_x86_lakemont` and `qemu_riscv64_hyp` in §7.48) |
 | Boards QEMU runs | 22 | all of them |
 | Architectures | 13 | 5 (`posix`, `x86`, `arm`, `arm64`, `riscv`), and now 3 more, and 32-bit `x86` |
 | Driver classes | 104 | 18 |
@@ -38,6 +38,8 @@ shown to work.
 |---|---|---|---|
 | `posix`, `x86` (64), `arm`, `arm64`, `riscv` | | prebuilt `core` | runs |
 | `x86` (32) | `q35`, `qemu32` | `i586-unknown-linux-gnu`'s prebuilt `core`, on stable: no nightly, no target file | runs, with no user mode |
+| `x86` (32), Lakemont: `qemu_x86_lakemont` | `q35`, `pentium,+apic` | as `x86` (32) | runs, with no user mode (§7.48). QEMU has no Lakemont; a Pentium refuses i686's instructions, as a Lakemont would, and qemu32 doesn't |
+| `riscv` with the hypervisor extension (H) and Sstc: `qemu_riscv64_hyp` | `virt`, `rv64,h=true,sstc=true` | as `riscv` | runs: the kernel in HS-mode as a hypervisor of guests in VS-mode (§7.48) |
 | `mips` | `malta`, 24Kc | `mipsel-unknown-none`; `core` from source | runs, with no user mode |
 | `sparc` | `leon3_generic` | `sparc-unknown-none-elf`; `core` from source; GNU ld, as LLD has no 32-bit SPARC | runs, with no user mode |
 | `xtensa` | `sim`, dc233c | `xtensa-esp32-none-elf` with the call0 ABI; `core` from source; Espressif's GNU ld, as LLD has none and Fedora's is big-endian | runs, with no user mode |
@@ -48,15 +50,20 @@ shown to work.
 
 `qemu_cortex_a53` is what `qemu_arm64` is, under another name, so it isn't another board. All of these now run (§7.26
 of the design has what each passes): `qemu_cortex_a72` (`raspi4b`), `qemu_riscv32e`, `qemu_riscv32_xip` (`sifive_e`),
-`qemu_x86`, `qemu_malta`, `qemu_leon3`, `qemu_xtensa`.
+`qemu_x86`, `qemu_malta`, `qemu_leon3`, `qemu_xtensa`, and `qemu_x86_lakemont` (§7.48), which passes the 86 tests and
+samples that `qemu_x86` does, and found the CMOV that `qemu_x86`'s Pentium Pro had let through.
 
 Still absent:
 
 - `qemu_cortex_r5`: Fedora's QEMU has no `arm-generic-fdt`, which is Xilinx's fork, and on `xlnx-zcu102`, which does
   have R5s and can start one with `-smp 6 -global xlnx-zynqmp.boot-cpu=rpu-cpu[0]`, the GIC isn't wired to them. Run,
   an R5 with a GIC set up and an SGI raised to itself takes no interrupt, and an R5 has no timer of its own either.
-  With no interrupts, nothing a port is responsible for can pass.
-- `qemu_x86_lakemont`: no more than a different `-cpu` to `qemu_x86`, which hasn't been tried.
+  With no interrupts, nothing a port is responsible for can pass. Looked at again with this host's QEMU 10.1.5
+  (§7.48): `xlnx-zynqmp.c` and `xlnx-versal.c` both connect their GIC's outputs to the A-profile CPUs alone and create
+  the R5Fs with no interrupt line at all; `-machine none -cpu cortex-r5` starts one with nothing else, as no GIC,
+  timer or UART is a device `-device` can add there; `virt` and `mps3-an536` refuse `-cpu cortex-r5`; QEMU has no
+  Cortex-R4 or R7. `qemu_cortex_r52` (`mps3-an536`) runs, and is Armv8-R, with the PMSAv8 MPU, not an R5's PMSAv7, so it
+  shows nothing of an R5's port. Still absent.
 - `qemu_kvm_arm64` can't run on an x86 host. `qemu_arc`, `qemu_or1k`, `qemu_rx`, `qemu_tricore` and `qemu_hexagon`
   follow the table above.
 
@@ -232,9 +239,17 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | `MODEM_CELLULAR` | `hermes::modem::cellular` | *runs*, against our own modem simulator | AT identity (+CGMI, +CGMM, +CGSN, +CIMI), +CFUN, +CGDCONT, +CEREG/+CREG polled, +CSQ, `AT+CMUX=0`, `ATD*99***1#` on channel 2, then PPP with PAP; shut down and up again, on 3 boards. A simulator, not any vendor's modem: no power or reset lines, no vendor quirks |
 | `LWM2M`, `LWM2M_IPSO_TEMP_SENSOR`: registration, Update, De-register; Read, Write, Execute, Discover, Write-Attributes, Observe; TLV, SenML-JSON, text; objects 0, 1, 3, 3303 | `hermes::net::lwm2m`, `kcore::lwm2m` | *runs*, against Eclipse Leshan | Leshan's demo server 2.0.0-M18, fetched with its sha256, driven by its REST API: by slirp on 3 boards, and through the modem and PPP on 3 more, Cortex-M3 among them (`samples/cellular`). NoSec only: no DTLS, bootstrap, queue mode, Send, composite operations, Create or Delete, CBOR or block-wise transfer |
 | DTLS, `LWM2M_DTLS_SUPPORT`, LwM2M bootstrap | | *absent* | |
+| A hypervisor on RISC-V's H extension (Zephyr has none; its `xen` is a guest's side): VMs in VS-mode, Sv39x4 G-stage tables, VMIDs | `RISCV_ISA_EXT_H`, `hermes::hyp`, `kcore::riscv_gstage` | *runs* | `qemu_riscv64_hyp`. Two guests, each a small program copied into its own memory, not Hermes images. A guest's load, store or jump to the other's memory, by its host address, is a guest-page fault to the hypervisor at that address; its pages' permissions hold. No two VMs can be given the same bytes |
+| Virtual interrupts: software and external by `hvip`, each guest's own across switches | `hyp::Lines` | *runs* | A line raised for one guest is never taken by another, even with both pending in the hart's CSRs at a switch. External lines are level, raised from the host's timer interrupt here, until the guest's hypercall lowers them: no virtual PLIC or AIA |
+| A guest's own timer and clock: Sstc's `vstimecmp`, `htimedelta` | `RISCV_ISA_EXT_SSTC`, and with it the kernel's own `stimecmp` | *runs* | A guest's `wfi` traps (`hstatus.VTW`) and blocks its thread until its timer is due, so a critical guest at 1 ms periods and one counting for ever share a hart: 50 periods met, within the host's tick, with the other running in between |
+| Hermes images as guests, a guest's VS-stage paging, SBI for guests, several harts of guests, device pass-through, IOMMU | | *absent* | The guests run bare, with `vsatp` off, and talk by `ecall` to the hypervisor's own functions, not SBI |
+| `CPU_FREQ`, `CPU_FREQ_INTERVAL_MS`, `CPU_FREQ_POLICY_ON_DEMAND`, `CPU_FREQ_POLICY_PRESSURE`, `zephyr,pstate`'s `load-threshold` | `hermes::cpu_freq`, `kcore::cpu_freq`, `hermes,pstate` | *runs*, as policy | On five boards, by real load and real threads. Zephyr's order of P-states is checked, when the devicetree is compiled and at boot. The driver is asked only for a change; a cap stands in for `CPU_FREQ_THERMAL_CAP`'s limit |
+| `CPU_FREQ_PSTATE_SET_SOC`, `CPU_FREQ_PSTATE_SET_STUB` | The FU540's core PLL by its PRCI on `sifive_u`, and a stub | *model*, for the frequency | The driver runs against QEMU's PRCI, which keeps what's written and always says it's locked; QEMU's CPUs run no faster or slower for it, and nothing here measures power. Divider choice is held to the FU540 manual's VCO and reference limits on the host |
 
 **Still absent, of `kernel/`, `lib/` and `subsys/`:** The sensing subsystem (`subsys/sensing`): its sensor manager and virtual sensors. `LOG_HEXDUMP`. DTLS, TLS 1.2, RSA, PSA's API beyond §7.40's subset (its API and key storage run, through the Secure image on `qemu_cortex_m33_ns`), and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
-POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB (and so DFU over USB), Bluetooth, Zephyr's own `secure_storage` for boards without TF-M (PSA's ITS and PS run, served by the Secure image), `nvmem`, `kvss` as a layer over stores, `mpipe`, IPC service, CPU frequency scaling.
+POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB (and so DFU over USB), Bluetooth, Zephyr's own `secure_storage` for boards without TF-M (PSA's ITS and PS run, served by the Secure image), `nvmem`, `kvss` as a layer over stores, `mpipe`, IPC service. CPU frequency scaling is a *model* now (§7.48), and
+`CPU_FREQ_THERMAL_CAP` and `CPU_FREQ_POLICY_TIMING_NOISE`, with no thermal sensor here and no point to noise in an
+emulator, are absent. User mode on 32-bit x86, MIPS, SPARC and Xtensa: none is cheap (§7.48).
 
 **Still absent from that list:** `pinctrl`, as QEMU's models have no pins to move; `led_strip`, `crc` as a device class
 (`kcore::crc` is the library), `w1` and `i3c`, which QEMU only has as register stubs on Aspeed; `video`; `ipm`.

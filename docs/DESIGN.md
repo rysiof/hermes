@@ -4479,6 +4479,145 @@ Observe's sequence and Reset, CoAP's back-off, TLV's signs and lengths, SenML's 
 confirmable request sent again and done again, as the test's request was the Registration Update Trigger, which only
 sets a flag that's as set twice as once; it's now Reboot, whose second delivery mustn't reach the application.
 
+### 7.48 Architectures again: Lakemont, a hypervisor on RISC-V's H extension, Cortex-R5, and CPU frequency scaling
+
+Two more boards, a kernel that partitions a hart between guests, a subsystem that can only be a model under QEMU,
+and one board looked for again and still not there.
+
+| Board | Machine | Rust target | What's new | State |
+|---|---|---|---|---|
+| `qemu_x86_lakemont` | `q35 -cpu pentium,+apic` | as `qemu_x86` | A Pentium's instruction set, which is what Lakemont's is | runs |
+| `qemu_riscv64_hyp` | `virt -cpu rv64,h=true,sstc=true` | as `qemu_riscv64_sv39` | The kernel in HS-mode, with Sstc's `stimecmp`, and guests in VS-mode | runs |
+
+**Lakemont.** QEMU has no Lakemont, and Zephyr's `qemu_x86_lakemont`, while it had one, ran on `qemu32,+nx,+pae`,
+which is what `qemu_x86` runs on: so Zephyr's Lakemont board was its Atom board under another name, a Pentium Pro
+with everything i686 added. Quark's Lakemont core is a Pentium's instruction set with a local APIC, and QEMU's
+`pentium`, given `+apic`, is that: no CMOV, no FCOMI, no SYSENTER, no SSE. QEMU's decoder refuses an instruction whose
+CPUID bit the CPU hasn't got, which `//tests/arch_conformance:i586` holds it to: a CMOV is a #UD, vector 6, on
+`qemu_x86_lakemont`, and `i686` shows it running on `qemu_x86`. Without that, this board would show nothing the other
+doesn't. It's in `_NEW_ARCH_BOARDS`, with `qemu_x86`'s lists (its UART's interrupt, `serial`, `x87`, core dumps), and
+runs all 86 tests and samples `qemu_x86` does. One failed, and found something: crypto's known answers took a #UD
+inside ChaCha20-Poly1305's tag check, from RustCrypto's `cmov` crate, whose x86 backend is CMOV by inline assembly,
+whatever the target. Rust's `i586` target emits none, so every 32-bit x86 image had them only by that crate, and only
+`qemu32`'s generosity let them run. `cmov` has no switch to its portable backend but `miri`, which changes nothing else
+in it, so `third_party/rust/generate.py` gives it `--cfg=miri` on `@platforms//cpu:i386`. There's no `CPU_LAKEMONT`
+symbol: nothing a Lakemont build would do differently from the Pentium build there already was, and a symbol that
+changes nothing isn't added (rule 2 of `docs/ZEPHYR_PORT.md`).
+
+**The hypervisor.** `RISCV_ISA_EXT_H`, set by `qemu_riscv64_hyp`'s defconfig, needs the kernel in supervisor mode (§7.23),
+which with H is HS-mode. The shim hands guests' traps to the kernel too (`medeleg` bits 10, 20 to 23: a guest's ecall,
+its guest-page faults and virtual instructions); without them, the first guest-page fault reaches the shim, which has
+nothing to do with it but end the test as failed. `RISCV_ISA_EXT_SSTC`, which H selects, is because a guest's own
+timer, `vstimecmp`, needs `menvcfg.STCE`, and with that set, `mip.STIP` is `stimecmp`'s and no longer the shim's to raise.
+So the kernel sets its own `stimecmp` (`drivers/src/timer/clint.rs`), with no ecall, and the shim's timer path isn't used.
+
+`kcore::riscv_gstage` is Sv39x4: 41-bit guest-physical addresses, a root of 2048 entries and 16 KiB, every leaf with
+U set, as the G-stage takes every access as a user's, and A and D set, as nothing tracks them. It has the walk the hardware
+does as well, which host tests hold the tables to, and which the hypervisor reads a guest's instruction by. `Claims`
+is the rule that no two VMs have the same host bytes: `Vm::new` claims a VM's memory, refuses it if another VM has any of
+it, and gives it back on drop. `hermes::hyp` is the rest:
+
+```rust
+let vm = Vm::new(1, &mut TABLES_A, &[
+    Region { gpa: 0x8000_0000, host: code, size: 4096, perm: Perm::RX },
+    Region { gpa: 0x8000_1000, host: data, size: 4096, perm: Perm::RW },
+])?;
+let mut vcpu = Vcpu::new(&vm, &LINES_A, 0x8000_0000, [scenario, arg, 0]);
+loop {
+    match vcpu.run() {
+        Exit::Hypercall { function, args } => vcpu.set_result(answer(function, args)),
+        Exit::GuestPageFault { fault, pc } => break, // at fault.gpa, for fault.access
+        ...
+    }
+}
+```
+
+A vCPU is run by a thread of the kernel's: `run` turns the thread into the guest until the guest does something only
+the caller can answer. `arch/riscv/src/hyp.rs`'s world switch keeps the kernel's callee-saved registers and `stvec`, points
+`stvec` at its own way back, loads all 31 of the guest's registers and `sret`s with `hstatus.SPV`. Every trap from VS-mode
+comes back there, and so does every interrupt of the host's, which while a guest runs is taken whatever `sstatus.SIE`
+says: so the kernel's timer and devices interrupt a guest as they do a thread, `run` turns interrupts back on, the kernel
+takes the interrupt, may switch threads, and the guest goes on when its thread does. `sscratch` is the kernel's zero
+outside a guest and the guest's registers inside one, as nothing else traps in between. Guests are scheduled as their
+threads are, by priority, and that's the partition: what's critical is a more urgent thread.
+
+What's each guest's own is put back on every entry, from the vCPU and not from the hart: every VS CSR, `hvip`,
+`vstimecmp` and `htimedelta` (so each guest's clock starts at zero), `hgatp` with its VMID, after which `hfence.gvma`.
+`hideleg` gives guests their own three interrupts. Interrupts come by `Lines`: a software interrupt, pending until the
+guest clears its `sip.SSIP`, which clears `hvip`'s bit, which is read back at exit; and an external one, level, held
+until whatever stands for the guest's interrupt controller lowers it, here the guest's hypercall. `wfi` traps
+(`hstatus.VTW`), and the vCPU's thread then waits on a semaphore until one of the guest's enabled interrupts is due: its
+timer, by `vstimecmp` against its clock, or a line raised, which rings the semaphore. Without that, a guest waiting
+would hold the hart, and nothing below it would ever run.
+
+**What's tested.** `//tests/hyp` runs two guests, each the same 150 or so instructions copied into its own three pages
+(code, read-execute; data and stack, read-write; one read-only), at the same guest-physical addresses, so neither runs
+code the other or the host can reach. Ten cases: each guest runs and reads and writes its own memory; A's load, store and
+jump to B's memory by B's host address each come back as a guest-page fault at that address, with B's word unchanged,
+and B reads it; the G-stage holds each page to its permissions, including a page past the last; a VM given another's
+memory is refused; a software interrupt sent to A isn't taken by B, run in between with every interrupt enabled; B
+leaving with its software interrupt and its timer both pending in the hart's CSRs, as it has them masked, leaves A, run
+next, with neither, and B then takes both; an external line raised from the host's timer interrupt reaches the guest no
+more often than raised; a guest's timer at 2 ms periods, by its own clock, waiting by `wfi`. And mixed criticality: a
+guest keeping a 1 ms period on a thread at priority 10, beside one counting for ever at 20, on one hart. The critical one
+keeps all 50 periods, late by 0.8 ms at worst, as a waiting guest is woken by the host's 1 ms tick, and the other
+counts some 20 million times in the time between. The test holds the lateness to two ticks and a half period, and
+the other guest to having run. `qemu_riscv64_hyp` is in `_RISCV_BOARDS`, so it also runs the 91 tests and samples of
+the other RISC-V boards in supervisor mode, on Sstc's timer.
+
+**What isn't.** The guests aren't Hermes images. A Hermes image as a guest needs SBI, as the kernel in supervisor mode
+asks its shim for what a guest would ask the hypervisor, and an image built for a guest-physical address of its own;
+neither is hard, and neither is here. No VS-stage paging (`vsatp` stays off), so `htval` and `stval` say the same and
+nothing tests that the address in a fault came from `htval`. One hart of guests: vCPUs can't be on two harts at once,
+and the VMID's translations are fenced on each entry rather than per hart. No virtual PLIC or AIA's IMSIC, no device
+pass-through, no IOMMU. A guest's `wfi` is woken at the host's tick, not at `vstimecmp` itself.
+
+**Cortex-R5, again, and still absent.** With QEMU 10.1.5, as `docs/ZEPHYR_PORT.md` lists: zcu102's and Versal's R5Fs
+are created with no interrupt line connected, their GICs being the A-profile CPUs' alone (`xlnx-zynqmp.c`,
+`xlnx-versal.c`); `-machine none -cpu cortex-r5` is an R5 with nothing, and no GIC, timer or UART can be added there by
+`-device`; `virt` and `mps3-an536` refuse an R5; and there's no Cortex-R4 or R7 in QEMU at all. The R52 of `mps3-an536`
+runs already (`qemu_cortex_r52`), and it's Armv8-R with PMSAv8: an R5's MPU is PMSAv7's regions and sizes, so passing
+there says nothing of an R5. Half an hour, and nothing to run.
+
+**CPU frequency scaling.** Zephyr's `subsys/cpu_freq`: P-states in the devicetree (`hermes,pstate` here, with Zephyr's
+`load-threshold` and a frequency), a policy that picks one every `CPU_FREQ_INTERVAL_MS`, and a driver that sets it.
+`kcore::cpu_freq` has the policies, Zephyr's two: on demand, by the CPU's load since the last run (`cpu_load`, §7.13),
+and pressure, by the share of the threads' weight that's ready, a thread at priority p weighing
+`CPU_FREQ_POLICY_PRESSURE_LOWEST_PRIO + 1 - p`. Each takes the first state whose threshold it reaches, or the last,
+slowest, one; Zephyr only says in a comment that thresholds must decrease, and here the devicetree's compiler refuses
+any other order, and `cpu_freq::init` checks again. `Governor` asks the driver only for a change, as a PLL relocks each
+time, and has a cap, where `CPU_FREQ_THERMAL_CAP` would put its limit, with no thermal sensor to drive it. The policy
+runs from a kernel timer, so in interrupt context, as its driver's work is a few register writes.
+
+The driver is the honest part. QEMU has no frequency to scale: its CPUs run as fast whatever any register says. The one
+machine here with a clock register for the CPUs is `sifive_u`, whose PRCI QEMU keeps: `CPU_FREQ_PSTATE_SET_SOC` moves the
+CPUs to the 33.33 MHz reference (`CORECLKSEL`), writes the core PLL's `COREPLLCFG0` with dividers that
+`kcore::cpu_freq::fu540_pll` chose within the FU540 manual's limits (VCO 2.4 to 4.8 GHz, 7 to 200 MHz after the
+reference divider, the filter range to match), waits for the lock, which QEMU always says it has, and moves them back.
+That runs, against QEMU's model of the registers; what it does to the clock and to power is a model, and labelled so.
+Elsewhere `CPU_FREQ_PSTATE_SET_STUB` remembers the frequency, as Zephyr's stub does. `//tests/cpu_freq` runs both
+policies on five boards: busy goes to the fastest state, asleep to the slowest, half of each to the one between, a cap
+holds it down; the pressure policy's measure matches the threads the kernel reports, falls when a more urgent thread
+waits, and comes back when it ends. On `sifive_u` it reads the PLL's fields back from the PRCI.
+
+**User mode on 32-bit x86, MIPS, SPARC or Xtensa.** Not cheap on any of them, so not done. The `user` and `memprot`
+suites need memory protection per domain with no-execute, system calls, and a kernel stack per thread on the way in.
+x86 needs 32-bit paging (and PAE for no-execute), a TSS and a gate; MIPS and Xtensa a TLB refilled by software; SPARC
+the SRMMU's own tables. Each is a port's worth of memory protection, larger than everything else here.
+
+**Mutations.** 35 in `ci/mutation_test.py`, `archs2:`: G-stage leaves made writable, executable or not a user's, the
+root indexed as Sv39's, the walk ignoring U or permissions, a mapping over a mapping, two VMs sharing memory by either
+check, `hvip` or `vstimecmp` left as the last guest had them, a line not delegated or not routed, a guest's clock the
+host's, `wfi` left to the guest, a waiting guest's timeout or wake condition, guests' traps left to the shim, the
+kernel's timer through the shim under Sstc; thresholds reached only above, no state reached being the fastest, P-states
+in any order in kcore or the devicetree, the driver asked every time, the cap ignored, the load not reset between runs,
+pressure weighing all alike, counting the idle thread or ended threads, the PLL past its VCO or rounded up past its target, the
+CPUs left on the reference, a divider field misplaced; and Lakemont's board a Pentium Pro, and `cmov` given CMOV again.
+All 35 are caught. Three survived at first, and each was a gap: the devicetree's test had P-states out of order but
+none equal, which a check of `>` for `>=` let through; the pressure policy's host test had nothing just past the lowest
+priority counted; and the PLL's check of going over its target was dead code, as `divf` is rounded down, so it's gone,
+and the mutation rounds `divf` up instead.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator

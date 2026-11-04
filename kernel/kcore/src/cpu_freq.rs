@@ -165,10 +165,8 @@ pub fn fu540_pll(reference_hz: u64, target_hz: u64) -> Option<Fu540Pll> {
             if !(VCO_MIN_HZ..=VCO_MAX_HZ).contains(&vco) {
                 continue;
             }
+            // divf rounded down, so this is never over the target.
             let frequency_hz = vco >> divq;
-            if frequency_hz > target_hz {
-                continue;
-            }
             if best.is_none_or(|b| frequency_hz > b.frequency_hz) {
                 best = Some(Fu540Pll {
                     divr,
@@ -258,6 +256,8 @@ mod tests {
             8
         );
         assert_eq!(pressure_percent([(31, true)].into_iter(), 20), 0);
+        // Just past the lowest counted weighs nothing either.
+        assert_eq!(pressure_percent([(21, true), (20, false)].into_iter(), 20), 0);
         assert_eq!(pressure_percent([(0, true), (0, true)].into_iter(), 0), 100);
     }
 

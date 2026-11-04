@@ -233,6 +233,9 @@ class PowerTest(Base):
         text = self.PSTATES.replace("<80>", "<0>", 1).replace("load-threshold = <0>; frequency-hz = <100000000>", "load-threshold = <80>; frequency-hz = <100000000>")
         with self.assertRaisesRegex(ValueError, "decreasing load-threshold"):
             generate.generate_rust(self.compile(text))
+        # Two the same is no order either: the second could never be chosen.
+        with self.assertRaisesRegex(ValueError, "decreasing load-threshold"):
+            generate.generate_rust(self.compile(self.PSTATES.replace("<80>", "<0>", 1)))
         with self.assertRaisesRegex(ValueError, "percentage"):
             generate.generate_rust(self.compile(self.PSTATES.replace("<80>", "<180>")))
 
