@@ -60,6 +60,8 @@ pub mod fuel_gauge;
 pub mod gnss;
 #[cfg(CONFIG_GPIO)]
 pub mod gpio;
+#[cfg(CONFIG_RISCV_ISA_EXT_H)]
+pub mod hyp;
 #[cfg(CONFIG_I2C)]
 pub mod i2c;
 #[cfg(CONFIG_INPUT)]

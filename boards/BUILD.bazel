@@ -71,6 +71,8 @@ filegroup(
         "//boards/qemu_riscv64:defconfig",
         "//boards/qemu_riscv64_sv39:board.dts",
         "//boards/qemu_riscv64_sv39:defconfig",
+        "//boards/qemu_riscv64_hyp:board.dts",
+        "//boards/qemu_riscv64_hyp:defconfig",
         "//boards/qemu_riscv32_sv32:board.dts",
         "//boards/qemu_riscv32_sv32:defconfig",
         "//boards/qemu_sifive_u:board.dts",

@@ -277,6 +277,15 @@ _RISCV_BOARDS = {
         "qemu_args": ["-machine", "sifive_e"] + _SEMIHOSTING,
         "exit": "semihosting",
     },
+    # As qemu_riscv64_sv39, with the hypervisor extension and Sstc, which QEMU's rv64 has, asked for
+    # by name so a change of default can't take them away: the kernel in HS-mode, as a hypervisor of
+    # guests in VS-mode. See §7.48 of the design.
+    "qemu_riscv64_hyp": {
+        "platform": "//build/platforms:riscv64",
+        "qemu": "qemu-system-riscv64",
+        "qemu_args": ["-machine", "virt", "-bios", "none", "-cpu", "rv64,h=true,sstc=true", "-m", "64M"],
+        "exit": "sifive_test",
+    },
     "qemu_riscv32_sv32": {
         "platform": "//build/platforms:riscv32",
         "qemu": "qemu-system-riscv32",
@@ -436,6 +445,9 @@ ALL_BOARDS = ALL_QEMU_BOARDS + [SIM_BOARD]
 
 # RISC-V with the kernel in supervisor mode, and so page tables. The others are in machine mode, with PMP.
 RISCV_S_BOARDS = ["qemu_riscv32_sv32", "qemu_riscv64_sv39"]
+
+# With the hypervisor extension, which the kernel has guests by: see §7.48 of the design.
+HYP_BOARDS = ["qemu_riscv64_hyp"]
 
 # Boards whose MMU keeps even the kernel's code and data apart.
 MMU_BOARDS = (

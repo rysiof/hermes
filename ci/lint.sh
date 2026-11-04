@@ -10,6 +10,7 @@ declare -A PLATFORMS=(
     [native_sim]=@platforms//host
     [qemu_riscv64]=//build/platforms:riscv64
     [qemu_riscv64_sv39]=//build/platforms:riscv64
+    [qemu_riscv64_hyp]=//build/platforms:riscv64
     [qemu_riscv32_sv32]=//build/platforms:riscv32
     [qemu_riscv32]=//build/platforms:riscv32
     [qemu_arm64]=//build/platforms:arm64
@@ -86,7 +87,7 @@ for board in "${!PLATFORMS[@]}"; do
     done
     # Mapping by pages and paging are off by default too, and only for what has an MMU.
     case "${board}" in
-        qemu_arm64 | qemu_x86_64 | qemu_cortex_a15 | qemu_cortex_a15f | qemu_arm64_fp | qemu_riscv64_sv39 | qemu_riscv32_sv32)
+        qemu_arm64 | qemu_x86_64 | qemu_cortex_a15 | qemu_cortex_a15f | qemu_arm64_fp | qemu_riscv64_sv39 | qemu_riscv64_hyp | qemu_riscv32_sv32)
             for extra in "MM=y" "MM=y,DEMAND_PAGING=y,DEMAND_PAGING_THREAD_STATS=y"; do
                 bazel build --config=lint --keep_going \
                     "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \

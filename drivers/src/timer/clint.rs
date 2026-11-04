@@ -31,9 +31,17 @@ fn mtime() -> u64 {
 }
 
 /// Only machine mode can have this, so it has to be asked.
-#[cfg(CONFIG_RISCV_S_MODE)]
+#[cfg(all(CONFIG_RISCV_S_MODE, not(CONFIG_RISCV_ISA_EXT_SSTC)))]
 fn set_mtimecmp(value: u64) {
     hermes_arch::shim_set_timer(value);
+}
+
+/// With Sstc, supervisor mode has a compare register of its own, against the same `time`, and setting
+/// it raises or clears the pending interrupt by itself.
+#[cfg(CONFIG_RISCV_ISA_EXT_SSTC)]
+fn set_mtimecmp(value: u64) {
+    // SAFETY: stimecmp is this mode's own, which the shim's menvcfg.STCE made it.
+    unsafe { core::arch::asm!("csrw 0x14d, {}", in(reg) value, options(nomem, nostack)) };
 }
 
 #[cfg(all(target_pointer_width = "64", not(CONFIG_RISCV_S_MODE)))]
