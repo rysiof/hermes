@@ -1,0 +1,9 @@
+description: >
+  The Secure image's table of entry points for the Non-secure one, in memory the SAU marks
+  Non-secure callable: one 8-byte veneer per call, an SG and a branch, in the order hermes_tz's ABI
+  numbers them. See docs/DESIGN.md §7.40.
+compatible: "hermes,tz-secure-calls"
+include: base.yaml
+properties:
+  reg:
+    required: true

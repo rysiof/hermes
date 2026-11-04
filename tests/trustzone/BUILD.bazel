@@ -1,0 +1,29 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "TRUSTZONE_NS_BOARDS")
+
+# TrustZone-M's split, from the Non-secure side: see docs/DESIGN.md §7.40.
+
+# What Non-secure state can't reach, and that the Secure image hears of it.
+hermes_test(
+    name = "isolation",
+    srcs = ["isolation.rs"],
+    boards = TRUSTZONE_NS_BOARDS,
+    deps = ["//arch/arm32/tz"],
+)
+
+# Calls into the Secure image from several threads, preemptible inside, as by default.
+hermes_test(
+    name = "calls",
+    srcs = ["calls.rs"],
+    boards = TRUSTZONE_NS_BOARDS,
+    timeout_secs = 60,
+)
+
+# The same, with each call holding the scheduler lock instead.
+hermes_test(
+    name = "calls_locked",
+    srcs = ["calls.rs"],
+    boards = TRUSTZONE_NS_BOARDS,
+    conf = "locked.conf",
+    timeout_secs = 60,
+)

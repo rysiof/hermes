@@ -765,7 +765,12 @@ def check_disk(path, args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--qemu", help="The emulator. Without it the image runs as a host process.")
-    parser.add_argument("--image", required=True)
+    parser.add_argument("--image", required=True, help="The image under test, whose log is decoded.")
+    parser.add_argument(
+        "--secure-image",
+        help="A TrustZone-M Secure image for QEMU to start instead, with --image only loaded beside it, where its"
+        " ELF says: the Secure image starts it in Non-secure state. See docs/DESIGN.md §7.40.",
+    )
     parser.add_argument("--exit-kind", required=True, choices=sorted(SUCCESS_STATUS))
     parser.add_argument("--timeout", type=float, default=30)
     parser.add_argument("--qemu-arg", action="append", default=[])
@@ -898,8 +903,11 @@ def main():
             "stdio",
             *reset_args,
             *args.qemu_arg,
-            "-kernel",
-            args.image,
+            *(
+                ["-kernel", args.secure_image, "-device", f"loader,file={args.image}"]
+                if args.secure_image
+                else ["-kernel", args.image]
+            ),
         ]
     else:
         cmd = [args.image]

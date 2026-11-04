@@ -37,6 +37,8 @@ filegroup(
         "//boards/qemu_cortex_m0:defconfig",
         "//boards/qemu_cortex_m33:board.dts",
         "//boards/qemu_cortex_m33:defconfig",
+        "//boards/qemu_cortex_m33_ns:board.dts",
+        "//boards/qemu_cortex_m33_ns:defconfig",
         "//boards/qemu_cortex_m3:board.dts",
         "//boards/qemu_cortex_m3:defconfig",
         "//boards/qemu_cortex_m4:board.dts",

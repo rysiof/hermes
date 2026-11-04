@@ -1,0 +1,89 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* Cortex-M33 on QEMU mps2-an505, in Non-secure state, with a Secure image beside it: see
+ * docs/DESIGN.md §7.40. Addresses are from Arm's AN505 application note, and each was checked in
+ * the guest. The Secure image is built against this same devicetree, and gives Non-secure state
+ * exactly what's here: the two memories chosen below, the enabled devices in the peripheral
+ * window at 0x40000000, and every interrupt line but the security controllers' own.
+ *
+ * The upper half of SSRAM1 at its Non-secure alias, and SSRAM3, the second of the two on the
+ * expansion bus. The lower half of SSRAM1 at 0x10000000 and SSRAM2 at 0x38000000 are the Secure
+ * image's, as are the MPCs and the security controller. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,flash = &flash0;
+        hermes,sram = &ram0;
+        hermes,memprot = &mpu;
+        hermes,console = &uart0;
+        hermes,intc = &nvic;
+        hermes,timer = &systick;
+    };
+
+    flash0: memory@200000 {
+        compatible = "mmio-sram";
+        reg = <0x00200000 0x200000>;
+    };
+
+    ram0: memory@28200000 {
+        compatible = "mmio-sram";
+        reg = <0x28200000 0x200000>;
+    };
+
+    /* The Secure image's: its code, then its entry points in the last 4 KiB of that half of
+     * SSRAM1, and its data in SSRAM2. */
+    secure_flash: memory@10000000 {
+        compatible = "mmio-sram";
+        reg = <0x10000000 0x1ff000>;
+    };
+
+    secure_calls: secure-calls@101ff000 {
+        compatible = "hermes,tz-secure-calls";
+        reg = <0x101ff000 0x1000>;
+    };
+
+    secure_sram: memory@38000000 {
+        compatible = "mmio-sram";
+        reg = <0x38000000 0x200000>;
+    };
+
+    /* The Non-secure MPU, which has as many regions as the Secure one. */
+    mpu: memprot {
+        compatible = "arm,armv8m-mpu";
+        regions = <8>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        uart0: serial@40200000 {
+            compatible = "arm,cmsdk-uart";
+            reg = <0x40200000 0x1000>;
+            interrupt-parent = <&nvic>;
+            /* Receive, then transmit, as on qemu_cortex_m33. */
+            interrupts = <32 HERMES_IRQ_PRIO_DEFAULT>, <33 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        /* The Non-secure state's own: these are banked, and Non-secure software sees its copy at the
+         * usual addresses. */
+        nvic: interrupt-controller@e000e100 {
+            compatible = "arm,armv7m-nvic";
+            reg = <0xe000e100 0xc00>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+        };
+
+        systick: timer@e000e010 {
+            compatible = "arm,armv7m-systick";
+            reg = <0xe000e010 0x10>;
+            clock-frequency = <20000000>;
+        };
+    };
+};
