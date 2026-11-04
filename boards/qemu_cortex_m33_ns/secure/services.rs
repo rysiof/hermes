@@ -9,7 +9,7 @@ use core::cell::UnsafeCell;
 use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use hermes_crypto::hash::sha256;
-use hermes_psa::abi::{Control, IoVec, MAX_BUFFER, MAX_IOVEC, NONSECURE_CLIENT_ID, Service, Status};
+use hermes_psa::abi::{Control, IoVec, MAX_BUFFER, MAX_IOVEC, Service, Status};
 use hermes_psa::{Partitions, Services, attest, its, ps};
 use zeroize::Zeroize;
 
@@ -259,6 +259,15 @@ fn vectors(address: usize, count: usize, write: bool) -> Result<[IoVec; MAX_IOVE
     Ok(vectors)
 }
 
+// With no partitions at all, nothing is dispatched to, and what's checked goes unused.
+#[cfg_attr(
+    not(any(
+        CONFIG_TFM_PARTITION_CRYPTO,
+        CONFIG_TFM_PARTITION_INTERNAL_TRUSTED_STORAGE,
+        CONFIG_TFM_PARTITION_INITIAL_ATTESTATION
+    )),
+    allow(unused_variables)
+)]
 fn call_with(
     services: &mut Services<'static, Medium>,
     scratch: &mut [[u8; MAX_BUFFER]; 2 * MAX_IOVEC],
@@ -302,15 +311,19 @@ fn call_with(
     let mut out_slices: [&mut [u8]; MAX_IOVEC] = core::array::from_fn(|i| &mut out_iter.next().unwrap()[..out_lens[i]]);
     let (ins_used, outs_used) = (&in_slices[..control.ins], &mut out_slices[..control.outs]);
     let function = control.function;
-    let result = match Service::from_u8(control.service) {
+    let result: Result<hermes_psa::Written, Status> = match Service::from_u8(control.service) {
         #[cfg(CONFIG_TFM_PARTITION_CRYPTO)]
         Some(Service::Crypto) => services.crypto(function, ins_used, outs_used),
         #[cfg(CONFIG_TFM_PARTITION_INTERNAL_TRUSTED_STORAGE)]
-        Some(Service::InternalTrustedStorage) => services.its(NONSECURE_CLIENT_ID, function, ins_used, outs_used),
+        Some(Service::InternalTrustedStorage) => {
+            services.its(hermes_psa::abi::NONSECURE_CLIENT_ID, function, ins_used, outs_used)
+        }
         #[cfg(CONFIG_TFM_PARTITION_PROTECTED_STORAGE)]
         Some(Service::ProtectedStorage) => services.ps(function, ins_used, outs_used),
         #[cfg(CONFIG_TFM_PARTITION_INITIAL_ATTESTATION)]
-        Some(Service::InitialAttestation) => services.attest(NONSECURE_CLIENT_ID, function, ins_used, outs_used),
+        Some(Service::InitialAttestation) => {
+            services.attest(hermes_psa::abi::NONSECURE_CLIENT_ID, function, ins_used, outs_used)
+        }
         _ => Err(Status::CONNECTION_REFUSED),
     };
     let written = match result {

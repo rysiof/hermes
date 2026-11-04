@@ -9,7 +9,7 @@
 //! configuration sets for both images. See `docs/DESIGN.md` §7.40.
 
 use crate::tz::{self, Call};
-use hermes_psa::abi::{Control, MAX_IOVEC};
+use hermes_psa::abi::Control;
 pub use hermes_psa::abi::{
     IoVec, KeyAttributes, Service, Status, StorageInfo, alg, attest_fn, crypto_fn, key_id, key_type, lifetime,
     storage_flags, storage_fn, usage,
@@ -44,7 +44,18 @@ pub fn call_vectors(service: Service, function: u8, ins: &[IoVec], outs: &mut [I
 }
 
 /// One call, with its buffers: answers how much of each `out` it filled.
-fn call(service: Service, function: u8, ins: &[&[u8]], outs: &mut [&mut [u8]]) -> Result<[usize; MAX_IOVEC], Status> {
+#[cfg(any(
+    CONFIG_PSA_CRYPTO_CLIENT,
+    CONFIG_SECURE_STORAGE,
+    CONFIG_TFM_PARTITION_INITIAL_ATTESTATION
+))]
+fn call(
+    service: Service,
+    function: u8,
+    ins: &[&[u8]],
+    outs: &mut [&mut [u8]],
+) -> Result<[usize; hermes_psa::abi::MAX_IOVEC], Status> {
+    use hermes_psa::abi::MAX_IOVEC;
     assert!(ins.len() <= MAX_IOVEC && outs.len() <= MAX_IOVEC);
     let in_vecs: [IoVec; MAX_IOVEC] = core::array::from_fn(|i| {
         ins.get(i).map_or(IoVec::default(), |b| IoVec {
