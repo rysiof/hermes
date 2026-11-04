@@ -19,5 +19,8 @@ hermes_rust_library(
         "//kernel/crypto",
         "//kernel/kcore",
         "//kernel/user",
-    ],
+    ] + select({
+        "//build/platforms:is_armv8_m": ["//arch/arm32/tz"],
+        "//conditions:default": [],
+    }),
 )

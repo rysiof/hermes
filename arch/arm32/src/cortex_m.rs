@@ -6,6 +6,10 @@
 //!
 //! Armv8-M here means Secure state and nothing else: it resets there, and with no Non-secure
 //! world to talk to, it behaves as the older architectures do, but for the stack limit registers.
+//! With `CONFIG_TRUSTED_EXECUTION_NONSECURE` it's the other way round: the kernel runs in
+//! Non-secure state, started by a Secure image, and each thread keeps its own EXC_RETURN, as one
+//! switched out during a call into that image has to go back to Secure state. See
+//! `docs/DESIGN.md` §7.40.
 //!
 //! With the floating point ABI, each thread has its own FP context, for as long as it uses
 //! floating point at all, which the hardware keeps track of as CONTROL.FPCA, and shows to handlers
@@ -266,21 +270,26 @@ __pendsv_entry:
     tst r1, #1
     it eq
     moveq r12, r0
+    .if {exc_return_saved}
+    // EXC_RETURN goes in the frame, as it's what says how to go back. With an FPU, it says whether
+    // there's an FP context here; in Non-secure state, whether the thread was in the Secure image.
+    ldr lr, [sp, #12]
+    .endif
     .if {fpu}
     // Saving s16-s31 is an FP instruction, so it also has the hardware write out any of s0-s15
-    // it has so far only made room for. EXC_RETURN says whether there's an FP context here, and
-    // goes in the frame as it's what will say so on the way back.
-    ldr lr, [sp, #12]
+    // it has so far only made room for.
     tst lr, #0x10
     it eq
     vstmdbeq r12!, {{s16-s31}}
+    .endif
+    .if {exc_return_saved}
     stmdb r12!, {{r0, r1, r4-r11, lr}}
     .else
     stmdb r12!, {{r0, r1, r4-r11}}
     .endif
     str r12, [r2]
     ldr r0, [r3]
-    .if {fpu}
+    .if {exc_return_saved}
     ldmia r0!, {{r1, r2, r4-r11, lr}}
     .else
     ldmia r0!, {{r1, r2, r4-r11}}
@@ -326,7 +335,7 @@ __pendsv_entry:
     msr msp, r0
     .endif
     cpsie i
-    .if {fpu}
+    .if {exc_return_saved}
     bx lr
     .else
     // Return to thread mode on PSP, including on the first switch out of boot.
@@ -358,6 +367,7 @@ __boot_psp_top:
     vector_lines = const VECTOR_LINES,
     fpu = const FPU as u32,
     v8m = const V8M as u32,
+    exc_return_saved = const EXC_RETURN_SAVED as u32,
     switch_frame_bytes = const (SWITCH_WORDS + FP_SAVED_WORDS) * size_of::<usize>(),
 );
 
@@ -365,6 +375,9 @@ __boot_psp_top:
 const FPU: bool = cfg!(target_abi = "eabihf");
 /// Whether this is Armv8-M, whose stacks have limit registers.
 const V8M: bool = cfg!(arm32_v8m);
+/// Whether each thread keeps its own EXC_RETURN in its switch frame, rather than every thread
+/// going back by the same one.
+const EXC_RETURN_SAVED: bool = FPU || cfg!(CONFIG_TRUSTED_EXECUTION_NONSECURE);
 
 /// Exception lines the vector table has room for, which is at least all that QEMU's machines have:
 /// 124 on the AN505, and 128 on the AN547, and only 32 on the older images.
@@ -422,15 +435,19 @@ const SHCSR_ENABLE_FAULTS: u32 = (1 << 16) | (1 << 17) | (1 << 18);
 const FPCCR: *mut u32 = 0xe000_ef34 as *mut u32;
 const FPCCR_LSPEN: u32 = 1 << 30;
 
-/// PSP, CONTROL, r4-r11, and with floating point, EXC_RETURN.
-const SWITCH_WORDS: usize = if FPU { 11 } else { 10 };
+/// PSP, CONTROL, r4-r11, and with floating point or in Non-secure state, EXC_RETURN.
+const SWITCH_WORDS: usize = if EXC_RETURN_SAVED { 11 } else { 10 };
 /// What's below the switch frame in a thread with an FP context: s16-s31.
 const FP_SAVED_WORDS: usize = if FPU { 16 } else { 0 };
 const SWITCH_PSP: usize = 0;
 const SWITCH_EXC_RETURN: usize = 10;
 /// To thread mode on PSP, as a thread with no FP context, with no regard to the security state:
 /// a thread in Secure state has every bit set that this doesn't otherwise explain.
+#[cfg(not(CONFIG_TRUSTED_EXECUTION_NONSECURE))]
 const EXC_RETURN_THREAD_PSP: usize = 0xffff_fffd;
+/// The same in Non-secure state, which a new thread starts in: S and ES clear.
+#[cfg(CONFIG_TRUSTED_EXECUTION_NONSECURE)]
+const EXC_RETURN_THREAD_PSP: usize = hermes_tz::nonsecure::EXC_RETURN_THREAD_PSP;
 const R0: usize = 0;
 const LR: usize = 5;
 const PC: usize = 6;
@@ -509,7 +526,7 @@ unsafe impl Arch for Cpu {
             frame.write_bytes(0, SWITCH_WORDS + HARDWARE_FRAME);
             let hardware = frame.add(SWITCH_WORDS);
             frame.add(SWITCH_PSP).write(hardware as usize);
-            if FPU {
+            if EXC_RETURN_SAVED {
                 frame.add(SWITCH_EXC_RETURN).write(EXC_RETURN_THREAD_PSP);
             }
             hardware.add(R0).write(arg);

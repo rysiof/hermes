@@ -125,6 +125,42 @@ config CPU_CORTEX_M55
 	depends on ARCH_ARM32
 	select ARMV8_1_M_MAIN
 
+config ARM_TRUSTZONE_M
+	bool
+	depends on ARMV8_M_MAIN
+	help
+	  TrustZone-M's split into a Secure and a Non-secure image is in use. Selected by either side
+	  of it. Builds `hermes_tz`'s ABI between the two, and its queries of the TT instruction.
+	  A board staying in Secure state alone, as qemu_cortex_m33 does, has none of it.
+
+config TRUSTED_EXECUTION_SECURE
+	bool "This is the Secure image, which partitions memory and peripherals and starts the Non-secure one"
+	depends on ARMV8_M_MAIN
+	select ARM_TRUSTZONE_M
+	help
+	  Builds `hermes_tz::secure`: the SAU, the Non-secure state's setup, the jump to it, and what a
+	  fault from it says. Set by the Secure image's own configuration, not by a board. See
+	  `docs/DESIGN.md` §7.40.
+
+config TRUSTED_EXECUTION_NONSECURE
+	bool "The kernel runs in Non-secure state, beside a Secure image"
+	depends on ARMV8_M_MAIN && !TRUSTED_EXECUTION_SECURE
+	select ARM_TRUSTZONE_M
+	help
+	  Set by the board. Each thread keeps its own EXC_RETURN, as one switched out during a call
+	  into the Secure image has to go back to Secure state, and `hermes::tz` calls that image's
+	  entry points.
+
+config ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS
+	bool "A thread may be switched out while in a Secure call"
+	default y
+	depends on TRUSTED_EXECUTION_NONSECURE
+	help
+	  The Secure image has one stack for calls into it, so only one thread may be inside at a time.
+	  With this, calls are serialized by a mutex, and the thread inside may be preempted, to come
+	  back to Secure state by its own EXC_RETURN. Without, a call holds the scheduler lock for as
+	  long as it takes: interrupts are still taken, but no other thread runs.
+
 config FPU
 	bool "The floating point unit, with a context per thread"
 	depends on ARCH_ARM32
