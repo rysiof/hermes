@@ -358,6 +358,15 @@ fn the_same_grandmaster_by_figure_35() {
         bmca::compare(&dataset(1, 1, 5, 3, 6, 1), &dataset(1, 1, 5, 1, 7, 1)),
         Comparison::BBetter
     );
+    // Two or more apart is the nearer outright, not by topology, whichever way the further one came.
+    assert_eq!(
+        bmca::compare(&dataset(1, 1, 5, 3, 1, 6), &dataset(1, 1, 5, 1, 7, 1)),
+        Comparison::BBetter
+    );
+    assert_eq!(
+        bmca::compare(&dataset(1, 1, 5, 1, 7, 1), &dataset(1, 1, 5, 3, 1, 6)),
+        Comparison::ABetter
+    );
     // One step apart: by topology, if the further came through the receiver.
     assert_eq!(
         bmca::compare(&dataset(1, 1, 5, 2, 6, 1), &dataset(1, 1, 5, 1, 7, 1)),
