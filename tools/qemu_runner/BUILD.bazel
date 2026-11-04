@@ -4,12 +4,13 @@ py_binary(
     name = "qemu_runner",
     srcs = [
         "audio_check.py",
+        "boot_bench.py",
         "can_peer.py",
         "qemu_runner.py",
     ],
     imports = ["."],
     visibility = ["//visibility:public"],
-    deps = ["//tools/log_decode:lib", "//tools/net_peer:lib"],
+    deps = ["//tools/log_decode:lib", "//tools/mcumgr:lib", "//tools/net_peer:lib"],
 )
 
 py_test(
@@ -17,13 +18,14 @@ py_test(
     size = "small",
     srcs = [
         "audio_check.py",
+        "boot_bench.py",
         "can_peer.py",
         "qemu_runner.py",
         "qemu_runner_test.py",
     ],
     imports = ["."],
     main = "qemu_runner_test.py",
-    deps = ["//tools/log_decode:lib", "//tools/net_peer:lib"],
+    deps = ["//tools/log_decode:lib", "//tools/mcumgr:lib", "//tools/net_peer:lib"],
 )
 
 py_test(

@@ -971,6 +971,26 @@ unsafe impl Arch for Cpu {
         }
     }
 
+    /// In machine mode, with the hart's number in a0 as from reset, as `_start` reads it. From
+    /// supervisor mode there's no way back to machine mode's view of the machine, so not there.
+    #[cfg(not(CONFIG_RISCV_S_MODE))]
+    unsafe fn boot_image(entry: usize) -> ! {
+        // SAFETY: the caller has an image at `entry`; `fence.i` makes what was written there fetchable.
+        unsafe {
+            asm!(
+                "csrw mie, zero",
+                "csrci mstatus, 8",
+                "fence rw, rw",
+                "fence.i",
+                "csrr a0, mhartid",
+                "li a1, 0",
+                "jr t0",
+                in("t0") entry,
+                options(noreturn, nostack),
+            )
+        }
+    }
+
     /// There's the one reset either way, so the two kinds are the same here.
     fn reset(_kind: ResetKind) -> ! {
         board::reset();

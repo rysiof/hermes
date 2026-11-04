@@ -1,0 +1,25 @@
+# The first boot: version 1.0.0, put there by the host, as by a programmer.
+--- power on, run 1
+\*\*\* Hermes MCUboot-compatible bootloader, key [0-9a-f]{8} \*\*\*
+mcuboot: swap type: none
+mcuboot: booting 1\.0\.0 at 0x[0-9a-f]+, \d+ bytes, hash [0-9a-f]{64}
+dfu: running 1\.0\.0, confirmed
+dfu: slot 0 holds 1\.0\.0
+dfu: MCUmgr on the console
+# 1.1.0 uploaded by SMP, tested, and reset into.
+mcuboot: swap type: test
+mcuboot: swap 1 \(test\) of \d+ sectors starting
+mcuboot: swap \(test\) done
+mcuboot: booting 1\.1\.0 .*
+dfu: running 1\.1\.0, on trial
+# Confirmed, so the next boot keeps it.
+mcuboot: swap type: none
+dfu: running 1\.1\.0, confirmed
+# 1.2.0, never confirmed: run once, then reverted.
+mcuboot: swap type: test
+dfu: running 1\.2\.0, on trial
+mcuboot: swap type: revert
+mcuboot: swap \(revert\) done
+mcuboot: booting 1\.1\.0 .*
+dfu: running 1\.1\.0, confirmed
+dfu: done

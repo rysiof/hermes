@@ -3,6 +3,7 @@
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
+load(":boot.bzl", "hermes_boot_test_for", "hermes_signed_images")
 load(":module.bzl", "MODULE_RUSTC_FLAGS")
 load(":registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS", "BOARDS", "EVERY_BOARD", "CPU_RESETS_AT_START", "CPU_RESETS_PER_RESET", "DISK_ARGS", "NO_CONSOLE_IRQ_BOARDS", "PFLASH_SIZE", "SMALL_RAM_BOARDS")
 load(":rust.bzl", "hermes_rust_binary")
@@ -386,7 +387,7 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
         tests.append(":" + test_name)
     native.test_suite(name = name, tests = tests)
 
-def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf = None, overlay = None, modules = [], compile_data = [], timeout_secs = 60, size = "small", disk = "", disk_size = "", disk_mkfs = "", disk_put_files = {}, qemu_args = [], session = None, net_peer = False, audio_expect = None, feed = []):
+def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf = None, overlay = None, modules = [], compile_data = [], timeout_secs = 60, size = "small", disk = "", disk_size = "", disk_mkfs = "", disk_put_files = {}, qemu_args = [], session = None, net_peer = False, audio_expect = None, feed = [], boot = None):
     """A sample: an image per board to run, as `<name>_<board>`, just as `hermes_image` makes, and a
     test per board, as `<name>_test_<board>`, that runs it and holds what it prints to `transcript`.
 
@@ -396,8 +397,27 @@ def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf 
 
     `disk_put_files` puts what targets build, such as modules, on the disk before the run, as a
     dictionary of the target to the name it has there. The rest, `feed` among them, are as for `hermes_test`.
+
+    `boot` runs the sample under the bootloader instead, as `hermes_boot_test` does: a dictionary with the
+    `scenario` that drives it and `versions`, a name for each version of the sample to sign, as the scenario
+    reads it, to that version. The transcript is then held to all the runs' text. See build/boot.bzl.
     """
     hermes_image(name, srcs, boards = boards, deps = deps, conf = conf, overlay = overlay, modules = modules, compile_data = compile_data)
+    if boot:
+        hermes_signed_images(name = name + "_signed", image = ":" + name, versions = boot["versions"], boards = boards)
+        for board in boards:
+            hermes_boot_test_for(
+                name = "{}_test_{}".format(name, board),
+                board = board,
+                scenario = boot["scenario"],
+                files = {":{}_signed_{}_{}".format(name, version, board): version for version in boot["versions"]},
+                transcript = transcript,
+                timeout_secs = timeout_secs,
+                size = size,
+                tags = ["sample"],
+            )
+        native.test_suite(name = name + "_test", tests = [":{}_test_{}".format(name, board) for board in boards])
+        return
     conf_label = str(native.package_relative_label(":{}_conf".format(name))) if conf else ""
     overlay_label = str(native.package_relative_label(":{}_overlay".format(name))) if overlay else ""
     tests = []

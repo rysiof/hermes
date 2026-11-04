@@ -1,0 +1,21 @@
+load("//build:boot.bzl", "BOOT_BOARDS")
+load("//build:defs.bzl", "hermes_sample")
+
+# Under the bootloader, so only on the boards whose flash QEMU keeps in a file: see build/boot.bzl.
+hermes_sample(
+    name = "dfu",
+    srcs = ["main.rs"],
+    boards = BOOT_BOARDS,
+    boot = {
+        "scenario": "update.py",
+        "versions": {
+            "v1": "1.0.0",
+            "v2": "1.1.0",
+            "v3": "1.2.0",
+        },
+    },
+    conf = "dfu.conf",
+    size = "medium",
+    timeout_secs = 180,
+    transcript = "transcript.txt",
+)

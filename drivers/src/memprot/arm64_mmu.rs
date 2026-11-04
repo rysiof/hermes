@@ -136,6 +136,12 @@ impl MmuHardware for Mmu {
         hermes_dt::labels::mmio_window::REG_SIZE,
     )];
     const RAM: (usize, usize) = (sram::REG_ADDR, sram::REG_SIZE);
+    /// The bootloader's, enabled by its overlay: see `hermes::dfu::bootloader`.
+    #[cfg(CONFIG_DT_HAS_HERMES_MCUBOOT_LOAD_ENABLED)]
+    const EXTRA_RAM: &'static [(usize, usize)] = &[(
+        hermes_dt::labels::mcuboot_load::REG_ADDR,
+        hermes_dt::labels::mcuboot_load::REG_SIZE,
+    )];
 
     fn set_root(root: u64) {
         // SAFETY: every root the kernel makes maps the kernel at the same addresses, so

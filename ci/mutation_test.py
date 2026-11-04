@@ -14,6 +14,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py audio: dsp: # sound, and signal processing
     ci/mutation_test.py can: isotp: uds: j1939: lin:  # automotive buses and their protocols
     ci/mutation_test.py crypto:    # signatures, MACs, certificates and the CSPRNG
+    ci/mutation_test.py boot: mcumgr: # the bootloader, its swap, and MCUmgr
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1481,6 +1482,30 @@ MUTATIONS = [
  ("crypto: the CSPRNG takes the simulator's entropy", 'kernel/src/crypto/rng.rs', 'if cfg!(CONFIG_ENTROPY_SIM) && !cfg!(CONFIG_TEST_RANDOM_GENERATOR) {', 'if false {', '//tests/crypto:rng_refused_native_sim'),
  ("crypto: HMAC-DRBG's update skips its second round", 'kernel/crypto/src/drbg.rs', '            if data.iter().all(|piece| piece.is_empty()) {', '            if true {', '//tests/crypto:kat_qemu_leon3'),
  ('can: a thread draining frames switched away from, when one it hands a frame to wakes', 'kernel/src/bus.rs', '    #[cfg(CONFIG_MULTITHREADING)]\n    if !crate::irq::in_isr() {\n        if hold {', '    #[cfg(CONFIG_MULTITHREADING)]\n    if false {\n        if hold {', '//tests/flight/dronecan:loopback_qemu_riscv64'),
+ ('boot: the signature not checked', 'kernel/dfu/src/image.rs', 'signed |= ed25519::verify(public_key, &digest, &signature).is_ok();', 'signed = true;', '//kernel/dfu:dfu_test'),
+ ('boot: the signature not checked, on a board', 'kernel/dfu/src/image.rs', 'signed |= ed25519::verify(public_key, &digest, &signature).is_ok();', 'signed = true;', '//tests/boot:refusals_qemu_arm64'),
+ ('boot: the hash not checked', 'kernel/dfu/src/image.rs', 'hash_ok = Some(hash_ok.unwrap_or(true) && stated == digest);', 'hash_ok = Some(hash_ok.unwrap_or(true));', '//tests/boot:refusals_qemu_riscv64'),
+ ('boot: any key taken by its hash', 'kernel/dfu/src/image.rs', 'key_named |= stated == wanted_key_hash;', 'key_named = true;', '//tests/boot:refusals_qemu_riscv32'),
+ ('boot: the copy in RAM not what is hashed', 'kernel/dfu/src/image.rs', '            hash.update(bytes);\n', '            hash_slot(slot, &mut hash, body_start, body_end)?;\n', '//kernel/dfu:dfu_test'),
+ ('boot: a TLV past its area taken', 'kernel/dfu/src/image.rs', 'if value + length > end {', 'if false {', '//kernel/dfu:dfu_test'),
+ ('boot: an image bigger than its slot taken', 'kernel/dfu/src/image.rs', 'if hashed_end > capacity {', 'if false {', '//kernel/dfu:dfu_test'),
+ ('boot: a resumed swap forgets the steps done', 'kernel/dfu/src/swap.rs', '            log.done += 1;\n', '', '//tests/boot:power_cut_qemu_riscv32'),
+ ('boot: a resumed swap forgets the steps done, on the host', 'kernel/dfu/src/swap.rs', '            log.done += 1;\n', '', '//kernel/dfu:dfu_test'),
+ ('boot: a new log erases the one before', 'kernel/dfu/src/swap.rs', 'Some(log) => (log.sector.other(), log.seq.wrapping_add(1)),', 'Some(log) => (log.sector, log.seq.wrapping_add(1)),', '//kernel/dfu:dfu_test'),
+ ('boot: the primary written over unerased', 'kernel/dfu/src/swap.rs', '                slots.primary.erase(at, size)?;\n', '', '//kernel/dfu:dfu_test'),
+ ('boot: a test made permanent', 'kernel/dfu/src/swap.rs', 'if log.kind != SwapType::Test {', 'if true {', '//tests/boot:test_revert_qemu_riscv64'),
+ ('boot: an unconfirmed image never reverted', 'kernel/dfu/src/trailer.rs', 'if primary.magic == Magic::Good && primary.image_ok == Flag::Unset && primary.copy_done == Flag::Set {', 'if false {', '//tests/boot:test_revert_qemu_riscv32'),
+ ('boot: a refused secondary left to be asked for again', 'kernel/dfu/src/swap.rs', '                    reject_secondary(slots, &geometry)?;\n', '', '//tests/boot:refusals_qemu_arm64'),
+ ('boot: an older image taken', 'kernel/dfu/src/swap.rs', '&& checked.header.version.release() < primary.version.release()', '&& checked.header.version.release() < primary.version.release() && false', '//tests/boot:refusals_qemu_riscv64'),
+ ('boot: MCUBOOT_DOWNGRADE_PREVENTION does nothing', 'kernel/src/dfu/bootloader.rs', 'downgrade_prevention: cfg!(CONFIG_MCUBOOT_DOWNGRADE_PREVENTION),', 'downgrade_prevention: false,', '//tests/boot:refusals_qemu_arm64'),
+ ('boot: an image loaded anywhere', 'kernel/src/dfu/bootloader.rs', 'inside && header.flags & image::flags::RAM_LOAD != 0', 'header.flags & image::flags::RAM_LOAD != 0 || inside', '//tests/boot:refusals_qemu_riscv32'),
+ ('boot: CFI buffer count one too many', 'drivers/src/storage/cfi_flash.rs', 'both_chips(words.len() as u32 - 1)', 'both_chips(words.len() as u32)', '//tests/storage:pflash_qemu_arm64'),
+ ('boot: a stream written over unerased flash', 'kernel/dfu/src/stream_flash.rs', '            flash.erase(self.erased_to, erase)?;\n', '', '//kernel/dfu:dfu_test'),
+ ('mcumgr: a frame with a bad CRC taken', 'kernel/dfu/src/smp.rs', 'if crc(packet).to_be_bytes() != *check {', 'if false {', '//kernel/dfu:dfu_test'),
+ ("mcumgr: an upload whose SHA-256 is wrong kept", 'kernel/dfu/src/mgmt.rs', 'let matched = upload.sha.is_none_or(|sha| sha == upload.hash.finish());', 'let matched = true;', '//tests/boot:smp_udp_test_qemu_arm64'),
+ ('mcumgr: a damaged image asked for', 'kernel/dfu/src/mgmt.rs', '    image::check_hash(&mut pair.secondary, capacity).map_err(|_| Rc::Corrupt)?;\n', '', '//tests/boot:refusals_qemu_riscv64'),
+ ('mcumgr: confirming writes nothing', 'kernel/dfu/src/mgmt.rs', 'Flag::Unset => trailer::write_image_ok(&mut pair.primary).map_err(|_| Rc::Unknown),', 'Flag::Unset => Ok(()),', '//samples/dfu:dfu_test_qemu_riscv64'),
+ ('mcumgr: an upload over what a revert needs', 'kernel/dfu/src/mgmt.rs', '            // The secondary holds what the next boot goes back to, which isn\'t to be written over.\n            if trailer::swap_type(&trailer::read(&mut pair.primary)?, &trailer::read(&mut pair.secondary)?)\n                == SwapType::Revert', '            if false', '//samples/dfu:dfu_test_qemu_arm64'),
 ]
 
 def host_test_limit(target):

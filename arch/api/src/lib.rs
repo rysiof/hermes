@@ -236,6 +236,18 @@ pub unsafe trait Arch {
     /// no way to do that, this ends the image with a failure, rather than pretending.
     fn power_off() -> !;
 
+    /// Starts another image at `entry`, as a bootloader does once it's put one in memory: interrupts
+    /// masked, and the CPU as near as it can be to how reset leaves it, with what's been written to
+    /// memory there for the new image to fetch. With interrupts masked, and every line disabled.
+    /// A port that can't ends the image with a failure.
+    ///
+    /// # Safety
+    /// `entry` has to be the entry point of a whole image, already in memory, that expects to start
+    /// as it would from reset. Nothing of this image is used again.
+    unsafe fn boot_image(_entry: usize) -> ! {
+        Self::exit(ExitCode::Failure)
+    }
+
     /// Conformance probe: fills every general register with a pattern derived from
     /// `seed`, spins for `iterations` checking them, and reports whether they
     /// survived. Anything that interrupts this must restore all of them.

@@ -145,6 +145,14 @@ pub fn disconnect(line: u32) {
     apply(line, 0, change);
 }
 
+/// Disables every line, for handing the machine to another image. What's connected stays in the table, as
+/// nothing of this image runs again.
+pub(crate) fn disable_all() {
+    for line in 0..NUM_IRQS {
+        Intc::disable(line);
+    }
+}
+
 /// How many interrupts on `line` no handler has claimed.
 pub fn unclaimed_count(line: u32) -> u32 {
     let mut guard = KernelGuard::lock();

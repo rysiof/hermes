@@ -128,7 +128,7 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `sdhc` | Under `storage`, on `sdhci-pci` | *runs* | From before: there's no separate class |
 
 **Ported since.** A protocol's label says who's on the other end, as a stack that only agrees with itself proves little. `docs/DESIGN.md` has the detail: §7.25 for SMP, §7.27 for
-networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.29 for the rest.
+networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.38 for the bootloader and MCUmgr, §7.29 for the rest.
 
 | Zephyr | Hermes | Label | Notes |
 |---|---|---|---|
@@ -183,9 +183,18 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | TLS 1.3 on sockets (`NET_SOCKETS_SOCKOPT_TLS`) | `NET_TLS`, `net::tls::TlsStream` | *runs*, against OpenSSL | Python's `ssl`, both as server and as client, on four boards. Two AEAD suites, X25519, Ed25519 and P-256 certificates, no RSA, no resumption. RFC 8448's trace on the host |
 | HTTPS, `MQTT_LIB_TLS` | `http::request_tls`, `MQTT_LIB_TLS` | *runs*, against OpenSSL | Python's HTTP server and the peer's broker, on TLS |
 | Signed loadable modules (llext has none) | `MODULE_SIG`, `MODULE_SIG_FORCE`, `MODULE_SIG_KEY` | *runs*, against itself | Ed25519, signed at build time by `tools/module_sign`; changed, unsigned and other-key modules refused |
+| MCUboot: signed images, swap using scratch, test and confirm, revert | `boot/mcuboot` (`MCUBOOT`), `hermes_dfu::{image, trailer, swap}` | *runs*, against MCUboot's imgtool 2.1.0 | `qemu_arm64`, `qemu_riscv32`, `qemu_riscv64`, whose CFI flash QEMU keeps in a file; QEMU killed mid-swap and resumed. MCUboot's image format and trailers; progress in a log in the scratch partition rather than the trailers. RAM load only, Ed25519 only, one image. Swap using move, direct-XIP, encryption, ECDSA, RSA: *absent*. Not on SMP boards or hardware |
+| `MCUBOOT_DOWNGRADE_PREVENTION` | The same | *runs* | By major, minor and revision |
+| `imgtool sign` | `tools/image_sign`, `hermes_signed_image` | *runs*, against imgtool | The same bytes as imgtool's, `--pad` and `--confirm` too |
+| `BOOTLOADER_MCUBOOT`, `dfu/mcuboot.h`: `boot_request_upgrade`, `boot_write_img_confirmed` and the rest | `hermes::dfu::mcuboot` | *runs* | Under the bootloader, on the same three boards |
+| `IMG_MANAGER` (`flash_img`), `STREAM_FLASH` | `hermes::dfu::{flash_img, stream_flash}` | *runs* | Erasing as it goes, as with `STREAM_FLASH_ERASE` |
+| `MCUMGR`, `MCUMGR_GRP_IMG`, `MCUMGR_GRP_OS`: list, upload, test, confirm, erase, echo, reset, parameters | `hermes::mcumgr`, `hermes_dfu::{cbor, smp, mgmt}` | *runs*, against a client written from the SMP documentation | `tools/mcumgr`, Python's standard library, as no third-party client is on this host. Zephyr's error numbers in `rc`, not SMP 2's `err`. Filesystem, shell, statistics and settings groups *absent* |
+| `MCUMGR_TRANSPORT_UART` | `mcumgr::uart` | *runs* | On the console, sharing it with text. `samples/dfu` |
+| `MCUMGR_TRANSPORT_UDP` | `mcumgr::udp` | *runs* | Port 1337, through QEMU's user network from the host |
+| DFU over USB | | *absent* | No USB device |
 
 **Still absent, of `kernel/`, `lib/` and `subsys/`:** The sensing subsystem (`subsys/sensing`): its sensor manager and virtual sensors. `LOG_HEXDUMP`. DTLS, TLS 1.2, RSA, PSA's API and key storage, and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
-POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB, Bluetooth, DFU and MCUmgr, coredump, retention, secure storage, `nvmem`, `kvss`, `mpipe`, IPC service, CPU frequency scaling.
+POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB (and so DFU over USB), Bluetooth, coredump, retention, secure storage, `nvmem`, `kvss`, `mpipe`, IPC service, CPU frequency scaling.
 
 **Still absent from that list:** `pinctrl`, as QEMU's models have no pins to move; `led_strip`, `crc` as a device class
 (`kcore::crc` is the library), `w1` and `i3c`, which QEMU only has as register stubs on Aspeed; `video`; `ipm`.

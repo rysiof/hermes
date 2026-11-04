@@ -1,0 +1,23 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+
+# An MCUmgr client, from the protocol's documentation, on Python's standard library: the other end of the
+# image tests, and a tool. See DESIGN.md §7.38.
+py_library(
+    name = "lib",
+    srcs = ["smp.py"],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+)
+
+py_binary(
+    name = "mcumgr",
+    srcs = ["mcumgr.py"],
+    deps = [":lib"],
+)
+
+py_test(
+    name = "smp_test",
+    size = "small",
+    srcs = ["smp_test.py"],
+    deps = [":lib"],
+)

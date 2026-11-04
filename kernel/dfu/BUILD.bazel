@@ -1,0 +1,29 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# MCUboot's image format, trailers and swap, a stream into flash, and MCUmgr's SMP and handlers, as plain
+# code: no Kconfig, no hardware, so all of it runs on the host. See DESIGN.md §7.38.
+rust_library(
+    name = "dfu",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "hermes_dfu",
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//kernel/crypto",
+        "//kernel/kcore",
+    ],
+)
+
+rust_test(
+    name = "dfu_test",
+    # A swap loses power at each of its operations, each way, and again during each recovery: 30,000
+    # boots or so, in a second or two.
+    size = "small",
+    crate = ":dfu",
+    edition = "2024",
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)

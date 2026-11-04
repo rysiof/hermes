@@ -1,0 +1,25 @@
+load("//build:boot.bzl", "BOOT_BOARDS")
+load("//build:defs.bzl", "hermes_image")
+
+package(default_visibility = ["//visibility:public"])
+
+# The bootloader, for each board whose flash QEMU keeps in a file: see DESIGN.md §7.38. It refuses images
+# older than the one they'd replace.
+hermes_image(
+    name = "mcuboot",
+    srcs = ["main.rs"],
+    boards = BOOT_BOARDS,
+    conf = "mcuboot.conf",
+    overlay = "mcuboot.overlay",
+    deps = ["//kernel/dfu"],
+)
+
+# The same, taking older images too.
+hermes_image(
+    name = "mcuboot_allow_downgrade",
+    srcs = ["main.rs"],
+    boards = BOOT_BOARDS,
+    conf = "allow_downgrade.conf",
+    overlay = "mcuboot.overlay",
+    deps = ["//kernel/dfu"],
+)

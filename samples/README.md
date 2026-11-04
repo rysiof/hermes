@@ -62,6 +62,7 @@ several CPUs, and the host simulator, which runs each sample again under 10 seed
 | `telemetry` | Statistics logged by the kernel, and read by a loaded app through the telemetry service | 31 |
 | `app_store` | Apps and services installed as files and run from them, by a JSON manifest: a crashed app restarted, and a service replaced by its next version while an app is using it, with nothing lost | 31 from RAM, and 4 from an SD card the host fills |
 | `flight_controller` | A flight controller's loop: CRSF fed down the console by the host, a quad X mixer, DShot600 buffers, CRSF and MAVLink telemetry read back, a GNSS fix from NMEA, and failsafe holding, landing and stopping when the transmitter goes off | 37, not those whose console has no interrupt or with 16 KiB of RAM |
+| `dfu` | An update under the bootloader: a new version uploaded by MCUmgr on the console, tested, reset into and confirmed; another never confirmed, and reverted. Run as a scenario with the host's SMP client: see `tests/boot` | 3 whose flash QEMU keeps in a file |
 
 ## The app store
 

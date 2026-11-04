@@ -3511,6 +3511,132 @@ faults injected into a signature check; the build machine, which holds the signi
 with TLS on a board that has them. `p256` and `ecdsa` are unaudited, and verification isn't constant time, as it needn't be. Nothing
 has run on hardware, and on QEMU, virtio-rng is the host's `/dev/urandom`, which says nothing of a real board's source.
 
+### 7.38 A bootloader, updates and MCUmgr
+
+Hermes had no bootloader, so an image was whatever QEMU's `-kernel` loaded, and nothing could replace it in the field. Now
+there's MCUboot's job done by a Hermes image, the application's side of it, and MCUmgr to send it new images.
+
+| | Where | Kconfig | Against |
+|---|---|---|---|
+| MCUboot's image format: header, protected and unprotected TLVs, Ed25519 over SHA-256 | `hermes_dfu::image`, `tools/image_sign` | None: plain code | MCUboot's imgtool 2.1.0: the same bytes, each verifying the other's |
+| Trailers, swap types, swap through scratch with a log, recovery | `hermes_dfu::{trailer, swap}` | | Itself, on the host, with power lost at every operation twice; then QEMU killed mid-swap |
+| The bootloader | `boot/mcuboot`, `hermes::dfu::bootloader` | `MCUBOOT`, `MCUBOOT_DOWNGRADE_PREVENTION`, `BOOT_SIGNATURE_PUBLIC_KEY` | Images from image_sign and from imgtool, on three boards |
+| The application's side | `hermes::dfu::{mcuboot, flash_img, stream_flash}` | `BOOTLOADER_MCUBOOT`, `IMG_MANAGER`, `STREAM_FLASH` | The bootloader |
+| MCUmgr: image and OS groups, over the console and UDP | `hermes_dfu::{cbor, smp, mgmt}`, `hermes::mcumgr` | `MCUMGR`, `MCUMGR_GRP_IMG`, `MCUMGR_GRP_OS`, `MCUMGR_TRANSPORT_UART`, `MCUMGR_TRANSPORT_UDP`, `MCUMGR_TRANSPORT_NETBUF_SIZE` | `tools/mcumgr`, a client written from Zephyr's SMP documentation on Python's standard library |
+
+**Where it runs.** QEMU's `virt` machines have CFI flash kept in a file, which is what a bootloader needs: something that outlives
+QEMU, so that the runner can kill it and start it again on the same flash. So `qemu_arm64`, `qemu_riscv32` and `qemu_riscv64`
+(`BOOT_BOARDS` in `build/boot.bzl`) have MCUboot's partitions in their devicetrees, with Zephyr's names: `image-0` and `image-1`
+of 4 MiB each and `image-scratch` of three sectors, all of 256 KiB, past where tests put a filesystem. The other boards don't have it:
+`q35`'s flash is its firmware's, the MPS2 and MPS3 machines' "flash" is RAM to QEMU with no command set, and the rest have no flash
+QEMU can keep. `qemu_arm64_smp` has the same flash, but starting an image from a bootloader with four CPUs means parking three and
+handing them over, which isn't done: *absent*. Nothing has run on hardware.
+
+**The bootloader is in RAM, and so is what it starts.** MCUboot normally sits in flash at the reset vector and runs the
+application in place. Every Hermes image is linked to run from the bottom of RAM, so the bootloader uses MCUboot's `RAM_LOAD`
+mode: it copies the image's body to its `ih_load_addr` and starts it there. The bootloader itself runs from `mcuboot_ram`, 8 MiB
+at 48 MiB into RAM, chosen as its `hermes,sram` by `boot/mcuboot/mcuboot.overlay`, and may load into `mcuboot_load`, the 48 MiB
+below, which its overlay enables and its MMU then maps (`MmuHardware::EXTRA_RAM`). QEMU loads the bootloader's ELF with `-kernel`
+and puts it back at every reset, which is what ROM does; on RISC-V, whose `virt` with `-bios none` starts at the bottom of RAM,
+the loader device puts the program counter at the bootloader's entry at each reset instead. The image it starts is the same image
+`hermes_image` builds for the board, unchanged: `_start` is at its load address, so the entry is the load address.
+
+Starting it is `Arch::boot_image`, a new method with a default that fails. On AArch64 the timers are stopped, the data cache is
+turned off and cleaned and invalidated by set and way, then the MMU and instruction cache go off, the TLBs and instruction cache are
+invalidated, and it branches: where `_start` expects to be after reset. On RISC-V in machine mode, interrupts off, `fence.i`, the hart
+in a0. The kernel's `boot::chain_load` first empties the console and disables every interrupt line. QEMU models no caches, so the
+cache maintenance has only been read against the architecture's manual, as in §7.22; RISC-V in supervisor mode can't do it at all.
+
+**The format** is MCUboot's, so that imgtool's images boot and image_sign's verify with imgtool: a 32-byte header (magic
+0x96f3b83d, load address, header size, protected TLV size, image size, flags, version as major, minor, revision and build), the
+image, a protected TLV area (0x6908) if there's a security counter, then the TLVs (0x6907): `SHA256` of everything before them,
+`KEYHASH`, SHA-256 of the Ed25519 key as DER SubjectPublicKeyInfo, and `ED25519`, the signature of the digest, which is how
+imgtool's `sign_digest` and MCUboot's `bootutil_verify_sig` do Ed25519. Only `RAM_LOAD`, unencrypted, bootable images are taken.
+Every length is checked against the slot before it's used, and a signature only counts after the key it's by has been named by
+`KEYHASH` or `PUBKEY`, as in MCUboot. The bootloader hashes the body from RAM, after copying it, so what's checked is what runs.
+`tools/image_sign` takes a board's ELF file, lays out its loadable segments from the lowest physical address, and signs it with
+`hermes_dfu::image::sign`, the code the bootloader checks with; `--pad` and `--confirm` make a whole slot with the trailer as
+imgtool's do. `hermes_signed_image` in `build/boot.bzl` runs it; the key is `--//tools/image_sign:key`, by default the public
+`tools/image_sign/dev_key.hex`, with `BOOT_SIGNATURE_PUBLIC_KEY` to match.
+
+| imgtool 2.1.0 against image_sign (`tests/boot:imgtool_test`) | |
+|---|---|
+| Same key, version, header size and input, with and without a security counter, `--pad`, `--confirm` | The same bytes, on images for all three boards |
+| Each one's image verified by the other | Accepted |
+| A bit changed in the header, the image or the signature | Refused by both. imgtool's `verify` doesn't look at `KEYHASH`; image_sign's does |
+| Signed by another key, from imgtool's `keygen` | Refused by both |
+| Signed by imgtool, booted (`tests/boot:imgtool_images`) | Swapped as a test, confirmed, then another for good, and imgtool verifies what's in the primary afterwards |
+
+**The trailer** is MCUboot's, at the end of each slot with an alignment of 8: magic in the last 16 bytes, then `image_ok`,
+`copy_done` and `swap_info` 8 bytes apart. The decision is MCUboot's `boot_swap_type` table: the secondary's magic with `image_ok`
+unset is a test, with it set a permanent swap; the primary's magic with `copy_done` set and `image_ok` unset is a revert; anything else
+is nothing. `hermes::dfu::mcuboot` has Zephyr's `boot_request_upgrade`, `boot_write_img_confirmed`, `boot_is_img_confirmed`,
+`mcuboot_swap_type`, `boot_read_bank_header` and `boot_erase_img_bank`, which write the same bytes.
+
+**The swap differs from MCUboot's in one thing: where it keeps its progress.** MCUboot's swap-using-scratch keeps a status area
+in the trailers, moving it into the scratch area while the sector that holds it is being swapped, which is the hardest part of
+MCUboot to get right. Here the slots' last sector holds the trailer alone, so an image can have all the others, and the progress
+is a log in the scratch partition, whose first sector is the scratch and whose other two take turns holding the log. A swap is
+3 steps a sector, each starting by erasing where it writes: the secondary's sector into scratch, the primary's into the secondary,
+scratch into the primary; then the secondary's trailer erased, and then the primary's erased and written with magic, `image_ok` for a
+permanent swap or a revert, and `copy_done` last. Each step only reads what nothing since has written, so it can be done again from
+the top as often as power fails during it. The log is a header (sequence number, swap type, sector count) and an entry per step
+once it's done, each with a CRC and the sequence number, programmed once onto erased flash; an entry cut short is passed over and
+the next goes after it. A new swap erases the log sector that doesn't hold the latest log, so the latest is never the one being
+erased, and an erase cut short can only leave an older log, or noise, which its CRCs refuse. MCUboot's behaviour is kept where it
+shows: after a test swap the primary's trailer says to revert, so a reset before the new image confirms itself goes back, even if
+the reset came before it ever ran.
+
+**How that's been shown.** On the host, `//kernel/dfu:dfu_test` swaps through flash that loses power, the same model as NVS's (§7.17)
+with the three partitions sharing one supply: at every write and erase of a test swap, a permanent one and a revert, each cut four
+ways (nothing done, half, all but a torn last unit, all of it but unreported; an erase half done or noise), and then at every operation
+of the recovery the same ways again, 14,000 boots for the test swap alone. After each, the next boot has to run the right image,
+signed, with both slots holding the two images byte for byte and the trailers as they should be. That found a test's mistake, not the
+swap's: a cut after the last step's log entry has finished the swap, and the next boot reverts. On QEMU, `tests/boot` runs scenarios
+in `tools/qemu_runner/boot_bench.py`, which keeps the flash in a file across runs of QEMU and cuts the power by killing it:
+
+| Scenario (each on the three boards) | What's shown |
+|---|---|
+| `test_revert` | A test swap asked for by the host's trailer, the new image unconfirmed, the next boot reverting it; asked for by the application, confirmed, and staying; a permanent one staying unconfirmed. The slots read back byte for byte from the file afterwards |
+| `power_cut` | QEMU killed after each step's line, then resumed: it says where it was, never before that step, and every one of the 8 cuts landed mid-swap. Twice, in the swap and in its recovery; at random moments; during a revert. Each time the right image runs and both slots hold both images exactly |
+| `refusals` | Nothing in flash; a stranger's key; a bit changed in the image, the signature, the version; an image whose load address is the bootloader's own RAM; and as secondaries, damaged, a stranger's, a bad signature, an older version: each refused, the secondary erased, the primary run. The application won't ask for a damaged image |
+| `downgrade_allowed` | The bootloader built without `MCUBOOT_DOWNGRADE_PREVENTION` takes the older image `refusals` refuses |
+| `imgtool_images` | imgtool's images, as above |
+| `smp_udp_test` | MCUmgr over UDP, below |
+
+`ci/mutation_test.py boot: mcumgr:` breaks each protection in turn: 24 mutations, all caught. One survived at first, a swap
+step writing the primary without erasing it, against `test_revert` on QEMU: QEMU's CFI model stores what's programmed rather than
+only clearing bits, so programming over old data can't be seen there. It's caught by the host's model, which refuses to program
+anything twice, and that's the test it's held to now. The same goes for CFI's buffered writes, which QEMU's model takes a buffer at a
+time where a part may be stricter about alignment and timing than it.
+
+**MCUmgr.** SMP is an 8-byte header and a CBOR map. `hermes_dfu::cbor` writes definite lengths and reads anything well-formed,
+held to RFC 8949's Appendix A; `hermes_dfu::smp` has the header and the serial framing (length, packet and CRC-16/XMODEM in base64,
+lines of at most 127 bytes starting 0x06 0x09 or 0x04 0x14); `hermes_dfu::mgmt` has Zephyr's image group (state read and write, upload,
+erase) and OS group (echo, reset, parameters), with Zephyr's `MGMT_ERR` numbers in `{"rc": n}` under both versions of SMP. An upload
+erases the secondary's trailer, then streams into the slot through `stream_flash`, which erases each sector before its first write;
+at the end the whole file's SHA-256 is compared with the `sha` sent, if one was, and the image's own hash TLV is checked, and
+either failing erases the image's first sector and answers `ECORRUPT`. Uploading over, or erasing, the secondary while a revert is
+pending is refused with `EBADSTATE`, as it holds what the next boot goes back to. `MCUMGR_TRANSPORT_UART` answers on the console,
+which SMP shares with text, each side picking out the lines that start with SMP's markers; `MCUMGR_TRANSPORT_UDP` takes a packet a
+datagram on port 1337. `samples/dfu` is an update end to end on the console: 1.1.0 uploaded, tested, reset into, confirmed; 1.2.0
+tested, never confirmed, and reverted, with an upload over 1.1.0 refused meanwhile. `tests/boot:smp_udp_test` does the refusals over UDP,
+with QEMU forwarding a host port to the guest's DHCP address: unknown group, unknown hash, testing what's running, an upload that's not
+an image, one whose SHA-256 is wrong, erasing the revert's image.
+
+The client on the other end, `tools/mcumgr`, is from Zephyr's SMP documentation and RFC 8949 on Python's standard library, with its
+own tests against the RFC's appendix, and works as a command-line tool against a pty or UDP. It's the one stranger here for SMP: no
+third-party MCUmgr client (`mcumgr`, `smpclient`, `smpmgr`) is on this host, so it's never been run against one, and the server has
+never met Zephyr's.
+
+**What isn't here.** Swap using move, overwrite-only, direct-XIP and multi-image are *absent*: one image, swapped through scratch,
+and run from RAM. Encrypted images, ECDSA and RSA signatures, `SEC_CNT` enforcement (it's carried and hashed, not compared),
+hardware rollback counters, measured boot and the shared-data boot record are *absent*. MCUmgr's filesystem, shell, statistics and
+settings groups, image slot info, SMP over Bluetooth or shell, and `"err"` group errors are *absent*. DFU over USB (`USB_DFU_CLASS`)
+has no USB device to run on: *absent*. The threat model is §7.37's, plus: anyone who can write flash can't make the bootloader run
+what the key's holder didn't sign, or an older version with `MCUBOOT_DOWNGRADE_PREVENTION`; they can always erase it, and nothing here
+stops a debugger, a fault injected into the check, or the build machine.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator
@@ -3689,6 +3815,10 @@ tests will run outside the container:
   `libsystemc-2.3.3.so` is missing.
 
 The toolchain rule (§10.4) prevents these from affecting builds silently.
+
+`tests/boot:imgtool_test` and `:imgtool_images_*` need MCUboot's imgtool for the host's `/usr/bin/python3`, with its
+`cryptography`, `click` and `intelhex` (`pip install --user imgtool`), found where pip puts it or at
+`HERMES_IMGTOOL_PATH`. Without it they fail, saying so (§7.38).
 
 ## 12. Implementation plan
 

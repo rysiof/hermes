@@ -89,6 +89,21 @@ pub fn sys_reboot(kind: ResetKind) -> ! {
     Cpu::reset(kind)
 }
 
+/// Starts another image at `entry`, as a bootloader does once it's loaded and checked one: the console
+/// emptied, interrupts masked and every line disabled, then the port puts the CPU as near as it can to how
+/// reset leaves it, and jumps. A port that can't ends the image with a failure.
+///
+/// # Safety
+/// `entry` has to be the entry point of a whole image, already in memory where it was linked to run, that
+/// starts as from reset. Nothing of this image is used again, so the new one may have its memory.
+pub unsafe fn chain_load(entry: usize) -> ! {
+    crate::console::drain();
+    let _guard = KernelGuard::lock();
+    crate::irq::disable_all();
+    // SAFETY: as the caller promises.
+    unsafe { Cpu::boot_image(entry) }
+}
+
 /// Turns the machine off, with no notifiers and no devices told. `pm::system::soft_off` does those
 /// first. Never returns: if the board can't, the image ends with a failure.
 pub fn power_off() -> ! {

@@ -28,6 +28,8 @@ pub mod crypto;
 #[cfg(CONFIG_DAC)]
 pub mod dac;
 pub mod device;
+#[cfg(any(CONFIG_MCUBOOT, CONFIG_BOOTLOADER_MCUBOOT, CONFIG_STREAM_FLASH))]
+pub mod dfu;
 #[cfg(CONFIG_DISPLAY)]
 pub mod display;
 #[cfg(CONFIG_DMA)]
@@ -73,6 +75,8 @@ pub mod log;
 mod log_macros;
 #[cfg(CONFIG_MBOX)]
 pub mod mbox;
+#[cfg(CONFIG_MCUMGR)]
+pub mod mcumgr;
 #[cfg(CONFIG_MDIO)]
 pub mod mdio;
 #[cfg(CONFIG_HEAP)]

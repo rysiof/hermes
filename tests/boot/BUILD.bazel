@@ -1,0 +1,140 @@
+load("//build:boot.bzl", "BOOT_BOARDS", "hermes_boot_test", "hermes_signed_images")
+load("@rules_python//python:defs.bzl", "py_test")
+load("//build:defs.bzl", "hermes_image")
+
+# The bootloader, and an application's side of it, on each board whose flash QEMU keeps in a file. Each test
+# is a scenario of boots against one flash: see tools/qemu_runner/boot_bench.py and DESIGN.md §7.38.
+
+# Two applications, different throughout, each about 420 KiB, so a swap takes two sectors of 256 KiB.
+[
+    hermes_image(
+        name = "app_" + which,
+        srcs = ["app_{}.rs".format(which)],
+        boards = BOOT_BOARDS,
+        compile_data = ["app_common.rs"],
+        conf = "app.conf",
+    )
+    for which in ("a", "b")
+]
+
+hermes_signed_images(
+    name = "a",
+    image = ":app_a",
+    versions = {
+        "v0_9": "0.9.0",
+        "v1": "1.0.0",
+        "v3": "3.0.0",
+    },
+)
+
+hermes_signed_images(
+    name = "b",
+    image = ":app_b",
+    versions = {"v2": "2.0.0"},
+)
+
+# By a key the bootloader doesn't know.
+hermes_signed_images(
+    name = "stranger",
+    image = ":app_b",
+    key = "stranger_key.hex",
+    versions = {"v2": "2.0.0"},
+)
+
+_IMAGES = {
+    ":a_v0_9_{board}": "a_v0_9",
+    ":a_v1_{board}": "a_v1",
+    ":a_v3_{board}": "a_v3",
+    ":b_v2_{board}": "b_v2",
+    ":stranger_v2_{board}": "stranger_v2",
+}
+
+hermes_boot_test(
+    name = "test_revert",
+    files = _IMAGES,
+    scenario = "test_revert.py",
+)
+
+# MCUboot's own imgtool, a different implementation, against image_sign: the same images byte for byte, each
+# verifying the other's, and each refusing what's been changed. imgtool is the host's: see imgtool_test.py.
+py_test(
+    name = "imgtool_test",
+    size = "small",
+    srcs = ["imgtool_test.py"],
+    args = [
+        "$(rootpath //tools/image_sign)",
+        "$(rootpath //tools/image_sign:dev_key.hex)",
+    ] + ["$(rootpath :app_a_{})".format(board) for board in BOOT_BOARDS],
+    data = [
+        "//tools/image_sign",
+        "//tools/image_sign:dev_key.hex",
+    ] + [":app_a_" + board for board in BOOT_BOARDS],
+)
+
+hermes_boot_test(
+    name = "power_cut",
+    files = _IMAGES,
+    scenario = "power_cut.py",
+    timeout_secs = 400,
+    size = "large",
+)
+
+hermes_boot_test(
+    name = "refusals",
+    files = _IMAGES,
+    scenario = "refusals.py",
+)
+
+hermes_boot_test(
+    name = "downgrade_allowed",
+    bootloader = "//boot/mcuboot:mcuboot_allow_downgrade",
+    files = _IMAGES,
+    scenario = "downgrade.py",
+)
+
+# MCUmgr over UDP, on QEMU's user network, forwarded from a port on the host.
+hermes_image(
+    name = "smp_udp",
+    srcs = ["smp_udp.rs"],
+    boards = BOOT_BOARDS,
+    conf = "smp_udp.conf",
+    overlay = "net.overlay",
+)
+
+hermes_signed_images(
+    name = "smp_udp",
+    image = ":smp_udp",
+    versions = {
+        "v1": "1.0.0",
+        "v2": "1.1.0",
+    },
+)
+
+hermes_boot_test(
+    name = "smp_udp_test",
+    files = {
+        ":smp_udp_v1_{board}": "v1",
+        ":smp_udp_v2_{board}": "v2",
+    },
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off,hostfwd=udp:127.0.0.1:{udp_port}-:1337",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    scenario = "smp_udp.py",
+)
+
+# Signed by MCUboot's imgtool, which the host has to have: see imgtool_test.py.
+hermes_boot_test(
+    name = "imgtool_images",
+    files = {
+        ":app_a_{board}": "app_a",
+        ":app_b_{board}": "app_b",
+        "//tools/image_sign": "image_sign",
+        "//tools/image_sign:dev_key.hex": "key",
+    },
+    scenario = "imgtool_boot.py",
+)

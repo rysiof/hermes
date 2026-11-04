@@ -1,0 +1,9 @@
+description: >
+  RAM the bootloader loads application images into, besides its own: where an image may be loaded,
+  and what its memory protection lets it reach. Disabled on boards, and enabled by the bootloader's
+  overlay. See section 7.38 of the design.
+compatible: "hermes,mcuboot-load"
+include: base.yaml
+properties:
+  reg:
+    required: true

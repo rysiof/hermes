@@ -20,6 +20,20 @@
         reg = <0x40000000 0x4000000>;
     };
 
+    /* Where the bootloader runs, in RAM the application's image is clear of, as QEMU puts it back at
+     * each reset. Its chosen hermes,sram, in boot/mcuboot's overlay. See section 7.38 of the design. */
+    mcuboot_ram: memory@43000000 {
+        compatible = "mmio-sram";
+        reg = <0x43000000 0x800000>;
+    };
+
+    /* Where the bootloader may load an image: RAM below its own. */
+    mcuboot_load: mcuboot-load@40000000 {
+        compatible = "hermes,mcuboot-load";
+        reg = <0x40000000 0x3000000>;
+        status = "disabled";
+    };
+
     mmu: memprot {
         compatible = "arm,armv8-vmsa";
     };
@@ -39,6 +53,23 @@
             storage_partition: partition@1000000 {
                 label = "storage";
                 reg = <0x1000000 0x100000>;
+            };
+
+            /* MCUboot's slots, with Zephyr's names: what runs, what's to come, and the scratch for
+             * swapping them, with two more sectors for its log. */
+            slot0_partition: partition@1200000 {
+                label = "image-0";
+                reg = <0x1200000 0x400000>;
+            };
+
+            slot1_partition: partition@1600000 {
+                label = "image-1";
+                reg = <0x1600000 0x400000>;
+            };
+
+            scratch_partition: partition@1a00000 {
+                label = "image-scratch";
+                reg = <0x1a00000 0xc0000>;
             };
         };
     };
