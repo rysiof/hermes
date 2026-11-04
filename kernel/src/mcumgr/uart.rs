@@ -11,6 +11,11 @@ const LINE: usize = serial::MAX_FRAME + 2;
 
 /// Answers SMP on the console, for ever. Needs `CONFIG_CONSOLE_INPUT`'s buffer to hold a line at least.
 pub fn serve() -> ! {
+    serve_with(|_| {})
+}
+
+/// As `serve`, handing each line of text that isn't SMP's to `text`, without its newline.
+pub fn serve_with(mut text: impl FnMut(&[u8])) -> ! {
     let mut reassembler = Reassembler::<BUFFER>::new();
     let mut response = [0u8; BUFFER];
     let mut line = [0u8; LINE];
@@ -31,7 +36,11 @@ pub fn serve() -> ! {
         let whole = !overlong;
         length = 0;
         overlong = false;
-        if !whole || !Reassembler::<BUFFER>::is_frame(taken) {
+        if !whole {
+            continue;
+        }
+        if !Reassembler::<BUFFER>::is_frame(taken) {
+            text(taken.strip_suffix(b"\r").unwrap_or(taken));
             continue;
         }
         let Some(Ok(packet)) = reassembler.feed(taken) else { continue };
