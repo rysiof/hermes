@@ -30,3 +30,26 @@ hermes_test(
     size = "medium",
     timeout_secs = 180,
 )
+
+# LwM2M against Eclipse Leshan through QEMU's slirp, on the boards with virtio-net: tools/modem_peer/leshan.py.
+hermes_test(
+    name = "lwm2m",
+    srcs = ["lwm2m.rs"],
+    boards = ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"],
+    conf = "lwm2m.conf",
+    overlay = "net.overlay",
+    # QEMU's default interface on arm64's virt would otherwise be found first.
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac={peer:mac}",
+    ],
+    serial_peer = "//tools/modem_peer:lwm2m_peer.py",
+    serial_peer_args = ["--endpoint=hermes-lwm2m"],
+    serial_peer_data = ["@leshan_server_demo//file"],
+    size = "large",
+    timeout_secs = 420,
+)

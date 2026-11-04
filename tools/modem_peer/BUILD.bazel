@@ -5,7 +5,9 @@ load("@rules_python//python:defs.bzl", "py_library", "py_test")
 py_library(
     name = "lib",
     srcs = [
+        "leshan.py",
         "line.py",
+        "lwm2m_checks.py",
         "modem.py",
         "ppp.py",
     ],
@@ -15,6 +17,7 @@ py_library(
 
 exports_files([
     "cellular_peer.py",
+    "lwm2m_peer.py",
     "ppp_link_peer.py",
 ])
 

@@ -1,0 +1,23 @@
+load("//build:defs.bzl", "hermes_sample")
+
+# On the boards with a second UART for the modem's line: COM2 on q35, virt's second PL011 and the AN385's
+# UART 1. The modem is our own simulator, and the LwM2M server Eclipse Leshan, behind its data call.
+hermes_sample(
+    name = "cellular",
+    srcs = ["main.rs"],
+    boards = ["qemu_arm64", "qemu_cortex_m3", "qemu_x86_64"],
+    conf = "prj.conf",
+    qemu_args = [
+        "-serial",
+        "unix:{serial_peer}",
+    ],
+    serial_peer = "//tools/modem_peer:cellular_peer.py",
+    serial_peer_args = [
+        "--leshan",
+        "--endpoint=hermes-cellular",
+    ],
+    serial_peer_data = ["@leshan_server_demo//file"],
+    size = "large",
+    timeout_secs = 400,
+    transcript = "transcript.txt",
+)

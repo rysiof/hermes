@@ -170,3 +170,13 @@ register_toolchains("@rust_toolchains//:all")
 hermes_crates = use_repo_rule("//third_party/rust:crates.bzl", "hermes_crates")
 
 hermes_crates(name = "crates")
+
+# Eclipse Leshan's LwM2M server, for the LwM2M client to register with: see tools/modem_peer/leshan.py.
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+http_file(
+    name = "leshan_server_demo",
+    downloaded_file_path = "leshan-demo-server.jar",
+    sha256 = "734b5b8487aa208847b676e7f543744998c6b6ab7bc154551220336d633b02da",
+    url = "https://repo1.maven.org/maven2/org/eclipse/leshan/leshan-demo-server/2.0.0-M18/leshan-demo-server-2.0.0-M18-jar-with-dependencies.jar",
+)

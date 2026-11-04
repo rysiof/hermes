@@ -1,0 +1,26 @@
+load("//build:defs.bzl", "hermes_sample")
+
+# Where there's a network to the host: virtio-net, on the boards tests/net has it going. The server is
+# Eclipse Leshan, on the host.
+hermes_sample(
+    name = "lwm2m_client",
+    srcs = ["main.rs"],
+    boards = ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"],
+    conf = "prj.conf",
+    overlay = "net.overlay",
+    # QEMU's default interface on arm64's virt would otherwise be found first.
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac={peer:mac}",
+    ],
+    serial_peer = "//tools/modem_peer:lwm2m_peer.py",
+    serial_peer_args = ["--endpoint=hermes-node"],
+    serial_peer_data = ["@leshan_server_demo//file"],
+    size = "large",
+    timeout_secs = 400,
+    transcript = "transcript.txt",
+)
