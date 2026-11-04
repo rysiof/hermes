@@ -14,7 +14,7 @@ use alloc::boxed::Box;
 use alloc::vec;
 use hermes::crypto::ed25519::SigningKey;
 use hermes::println;
-use hermes_crypto::tls::{Buffers, ClientConfig, Connection, MAX_RECORD, ServerConfig, DEFAULT_SUITES};
+use hermes_crypto::tls::{Buffers, ClientConfig, Connection, DEFAULT_SUITES, MAX_RECORD, ServerConfig};
 use hermes_test_certs::{ANCHORS, SERVER_ED25519, SERVER_ED25519_SEED};
 
 type Tls<'a> = Connection<'a, Box<[u8]>>;

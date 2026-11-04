@@ -127,7 +127,10 @@ mod tests {
         assert_eq!(verify(&image, &key.public_key()), Err(SignatureError::Unsigned));
         assert_eq!(verify(&[], &key.public_key()), Err(SignatureError::Unsigned));
         assert_eq!(verify(MAGIC, &key.public_key()), Err(SignatureError::Unsigned));
-        assert_eq!(verify(&signed(&image, &other), &key.public_key()), Err(SignatureError::BadSignature));
+        assert_eq!(
+            verify(&signed(&image, &other), &key.public_key()),
+            Err(SignatureError::BadSignature)
+        );
         // Cut short, or added to, before the trailer.
         let both = signed(&image, &key);
         let short = [&image[..99], &both[100..]].concat();

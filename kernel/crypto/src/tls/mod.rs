@@ -621,7 +621,10 @@ impl<'a> Core<'a> {
 impl<'a, B: AsRef<[u8]> + AsMut<[u8]>> Connection<'a, B, true> {
     /// A server, waiting for a ClientHello. `random` is as for a client.
     pub fn server(config: ServerConfig<'a>, random: [u8; 64], buffers: Buffers<B>) -> Self {
-        Self::new(Core::new(Role::Server(config), random, State::ServerWaitClientHello), buffers)
+        Self::new(
+            Core::new(Role::Server(config), random, State::ServerWaitClientHello),
+            buffers,
+        )
     }
 }
 
@@ -971,7 +974,9 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
                 buffer: self.tx.as_mut(),
                 length: &mut self.tx_length,
             };
-            let keys_changed = self.core.on_message::<SERVER>(&self.hs.as_ref()[..4 + length], &mut out)?;
+            let keys_changed = self
+                .core
+                .on_message::<SERVER>(&self.hs.as_ref()[..4 + length], &mut out)?;
             self.hs.as_mut().copy_within(4 + length..self.hs_length, 0);
             self.hs_length -= 4 + length;
             // RFC 8446 §5.1: no message may be split across a change of keys.

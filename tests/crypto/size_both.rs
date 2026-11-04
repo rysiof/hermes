@@ -12,7 +12,11 @@ fn entry() {
         key: &key,
         cipher_suites: hermes_crypto::tls::DEFAULT_SUITES,
     };
-    reach(&mut Connection::server(config, core::hint::black_box([2; 64]), buffers()));
+    reach(&mut Connection::server(
+        config,
+        core::hint::black_box([2; 64]),
+        buffers(),
+    ));
     hermes::exit(hermes::ExitCode::Success);
 }
 

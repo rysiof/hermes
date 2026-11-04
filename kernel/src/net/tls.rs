@@ -108,7 +108,11 @@ impl<'a> TlsStream<'a> {
         Self::handshake(tcp, tls, timeout)
     }
 
-    fn handshake(tcp: TcpStream, tls: Connection<'a, Box<[u8]>, SERVER>, timeout: Timeout) -> Result<Self, TlsStreamError> {
+    fn handshake(
+        tcp: TcpStream,
+        tls: Connection<'a, Box<[u8]>, SERVER>,
+        timeout: Timeout,
+    ) -> Result<Self, TlsStreamError> {
         let deadline = Deadline::new(timeout);
         let mut stream = Self { tcp, tls };
         let result = (|| {
