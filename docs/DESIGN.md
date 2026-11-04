@@ -3511,6 +3511,120 @@ faults injected into a signature check; the build machine, which holds the signi
 with TLS on a board that has them. `p256` and `ecdsa` are unaudited, and verification isn't constant time, as it needn't be. Nothing
 has run on hardware, and on QEMU, virtio-rng is the host's `/dev/urandom`, which says nothing of a real board's source.
 
+### 7.40 TrustZone-M: a Secure image, and the kernel in Non-secure state
+
+`qemu_cortex_m33` stays in Secure state with nothing partitioned, so everything can reach everything. Now there's
+`qemu_cortex_m33_ns`: the same AN505, with the kernel in Non-secure state and a small Secure image beside it that owns
+the rest. This is the split with no secure services yet: PSA's crypto, storage and attestation come next.
+
+| | Where | Kconfig | Against |
+|---|---|---|---|
+| What the two images share: the table of calls, what the answers mean, TT | `hermes_tz::{abi, cmse}`, in `arch/arm32/tz` | `ARM_TRUSTZONE_M`, chosen by either of the next two | Both images, built apart |
+| The Secure image: SAU, MPCs, PPCs, the security controller, interrupts, BXNS, faults | `boards/qemu_cortex_m33_ns/secure`, on `hermes_tz::secure` | `TRUSTED_EXECUTION_SECURE`, from its `secure.conf` | QEMU's `mps2-an505`, each address checked in the guest |
+| The kernel in Non-secure state: EXC_RETURN per thread | `arch/arm32/src/cortex_m.rs` | `TRUSTED_EXECUTION_NONSECURE`, from the board's defconfig | `arch_conformance` and `stack_limit` in Non-secure state |
+| Calls into the Secure image from threads | `hermes::tz`, on `hermes_tz::nonsecure` | `ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS`, on by default | `tests/trustzone:calls` and `calls_locked` |
+
+**The layout**, from Arm's AN505 application note, with each address confirmed in the guest before it's used: the
+security controller's peripheral ID says part 0x852 at 0x5008_0000, each MPC's says 0x860 at 0x5800_7000, 0x5800_8000 and
+0x5800_9000, and an MPC's own BLK_MAX and BLK_CFG have to multiply out to the size AN505 gives its SSRAM, or the Secure
+image stops. QEMU's MPCs have 1 KiB blocks, so SSRAM1's LUT is 128 words and the others' 64.
+
+| | Secure | Non-secure |
+|---|---|---|
+| Code, SSRAM1 (4 MiB) | lower half at 0x1000_0000; the last 4 KiB of it the veneers, at 0x101f_f000 | upper half at 0x0020_0000 |
+| Data, SSRAM2 and SSRAM3 (2 MiB each) | SSRAM2 at 0x3800_0000 | SSRAM3 at 0x2820_0000 |
+| Peripherals | everything but what's given away, the MPCs and the security controller always | the devicetree's enabled devices: UART0 at 0x4020_0000 |
+| Interrupts | 9 and 10, the MPCs' and PPCs' combined lines | every other line, by ITNS |
+| BusFault, HardFault, NMI; SecureFault | all of them: AIRCR.BFHFNMINS clear | MemManage and UsageFault, which are banked |
+
+The Secure image is built against the Non-secure board's devicetree, so that one file says what's given away: its chosen
+flash and SRAM, its enabled devices, and `secure_flash`, `secure_calls` and `secure_sram`, which the image compares with
+its linker script at boot. A device in the Non-secure peripheral window that isn't in the image's table of AN505's PPC
+ports stops the boot, rather than being left out silently.
+
+**Three layers, each tried where it's the one that decides.** What's Secure is the more secure of what the SoC's IDAU and
+the SAU say, and then the MPC or PPC behind the address has its own say. The IDAU here is fixed: bit 28 set is Secure,
+and 0x1xxx_xxxx is Non-secure callable only if the security controller's NSCCFG says so, which it has to, or every
+veneer is an INVEP. The SAU opens the Non-secure image's code exactly, both expansion SSRAMs' Non-secure window
+(0x2800_0000 to 0x283f_ffff), the whole peripheral window (0x4000_0000 to 0x4fff_ffff), as TF-M does on this board, and
+the veneers as Non-secure callable. Within those windows, the MPCs give away SSRAM1's upper half and SSRAM3, and the
+PPCs give away UART0. `tests/trustzone:isolation` reaches for each:
+
+| A Non-secure thread reads or writes | Refused by | Reported to the Secure image as |
+|---|---|---|
+| Secure RAM at its Secure alias, 0x3800_0000 | the IDAU | SecureFault, SFSR.AUVIOL |
+| The Secure image's code at its Non-secure alias, 0x0000_0000 | the SAU | SecureFault, SFSR.AUVIOL |
+| Secure RAM at its Non-secure alias, SSRAM2's first and last block | SSRAM2's MPC | BusFault, PRECISERR, BFAR the address |
+| UART1 at its Secure alias, 0x5020_1000 | the IDAU | SecureFault, SFSR.AUVIOL |
+| UART1 at its Non-secure alias, 0x4020_1000 | APB expansion PPC 1 | its interrupt, SECPPCINTSTAT bit 5 |
+
+A fault from Non-secure state that the Secure image wasn't told to expect stops the machine with a line saying what
+and where. To be expected, the Non-secure side calls `tz::expect_fault()` first; the Secure image then records the
+fault, steps the stacked PC over the instruction, by its first halfword's width, and goes back. That's a test's
+convenience, not a recovery policy: a product's Secure image would end the Non-secure one. The test asks for the record
+with `tz::last_fault()`. Its own memory and console, with an expectation set, raise nothing.
+
+Two things QEMU 10.1 does that a real SSE-200 wouldn't, both found in the guest. Its PPCs read as zero and ignore
+writes even with SECRESPCFG asking for bus errors, though the register reads back set and its line reaches each PPC;
+so the PPC layer is reported here by its interrupt, which QEMU does raise. And SECPPCINTCLR clears only the security
+controller's copy of the status, then drives each PPC's clear line from that copy, now clear, so the PPC's interrupt
+stays up for ever: the handler writes nothing twice before writing the bits, which clears them on QEMU and does nothing
+on hardware. Its MPCs, the other way, answer a bus error whether or not CTRL.SEC_RESP is set, which a mutation that
+left it clear showed; the Secure image sets it anyway, as on hardware that's what makes them fault.
+
+**Calls.** The veneers are written in assembly: stable Rust refuses `extern "C-cmse-nonsecure-entry"`. Each is an SG and
+a `b.w`, 8 bytes, at the table's base plus eight times its number in `hermes_tz::abi::Call`, alone in `.gnu.sgstubs`,
+which the linker script puts in the 4 KiB the SAU marks callable, so no other word there can be taken for an SG. Each
+goes to an entry that calls the Rust function, clears r2, r3, r12 and the flags, so that nothing of the Secure image's
+leaves in them, and returns by BXNS. Every call is `fn(u32, u32, u32) -> u64`. There are six: `Version`, `CounterAdd`
+(which reads, spins, then writes, so two calls inside at once lose an addition, and counts them), `WaitFlag` (polls a
+Non-secure word), `ExpectFault`, `LastFault` and `Overlaps`. A pointer from Non-secure state is checked twice before
+it's read: TTA says what the SAU, the IDAU and the Non-secure MPU allow Non-secure state at both ends, but TT knows
+nothing of the SoC's MPCs, so the word has to be in the memory the image gave away, too. Without that, the Secure image
+would read SSRAM2's Non-secure alias for a caller and take the bus error itself, which a mutation showed. The table's
+address reaches the kernel by the devicetree, and the version call checks it's the table this kernel was built for.
+
+**Calls from several threads**, which is what Zephyr's `ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS` is about. Secure
+thread mode runs on PSP_S, a 16 KiB stack set up before BXNS, and its handlers on MSP_S. A Non-secure interrupt during a
+call stacks the Secure context on PSP_S, and its handler gets an EXC_RETURN with S set. If the kernel then switches
+threads, the one it switched out has to go back by that EXC_RETURN, to Secure state, so with
+`TRUSTED_EXECUTION_NONSECURE` every thread keeps its own EXC_RETURN in its switch frame, as with an FPU, and a new thread
+starts with 0xffff_ffbc, Non-secure thread mode on PSP. Without the symbol `cortex_m.rs` builds exactly as before. But
+PSP_S is one stack: a second thread calling in while the first is preempted there would push its frames below the
+first's stacked state, and whichever came back first would unstack the other's. So `hermes::tz` lets one thread in at a
+time:
+
+- With `ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS`, the default, by a mutex, which has priority inheritance. The thread
+  inside can be preempted, by a more urgent one that doesn't call in, and comes back to Secure state.
+  `calls:a_thread_inside_the_secure_image_and_what_runs_meanwhile` has the Secure image poll a flag that only a more
+  urgent thread sets, 20 ms later, so it returns at all only because the caller was switched out in Secure state and
+  back.
+- Without, by the scheduler lock. Interrupts are still taken, and PendSV, finding nothing it may switch to, goes back to
+  Secure state by the hardware's own EXC_RETURN. The same test then finds the flag never set while it was inside, and
+  the setter run after.
+
+Both run `calls_from_several_threads_are_one_at_a_time`: three threads at three priorities add 150 times each, with
+30,000 spins inside and a millisecond's sleep after, so that one waking finds another inside, and the counter has to come
+out exact with no overlap counted. An interrupt handler is refused, as it would be on the same stack, and so is user
+mode, which has no system call for it. Calls only ever take the Non-secure caller's word for what it's owed: there's no
+client identity, which PSA's services will need.
+
+**The runner** starts the Secure image as `-kernel`, and loads the board's image with `-device loader,file=`, which puts
+its ELF's segments in place and leaves the CPU alone; `--image` stays the Non-secure ELF, for decoding the log. A
+board's `secure_image` in `build/registry.bzl` is what does it, for tests, images and samples alike. `qemu_cortex_m33_ns`
+is in `TRUSTZONE_NS_BOARDS` and not in `EVERY_BOARD`, so nothing runs on it unless it asks to. Loading before reset
+works because QEMU's MPCs treat a transaction with unspecified attributes, as the loader's are, as Secure, and
+everything is Secure out of reset.
+
+What's tried: the eight cases of `isolation`, the four of `calls` and of `calls_locked`, the arch conformance suite and
+the stack limit test in Non-secure state, and 11 mutations in `ci/mutation_test.py`, `trustzone:`, each of which fails a
+test: the SAU and MPCs left as they reset, the SAU opening all of SSRAM1, an MPC giving away a block of SSRAM2, the
+PPC giving away UART1, no PPC interrupt, NSCCFG left clear, a pointer read unchecked, a pointer checked by TT alone, a
+thread switched out in a Secure call going back as if it weren't, and calls not one at a time, under each lock. Not done:
+the Non-secure MPU is the kernel's as before, and isn't set by the Secure image; there's no FPU on this board, so
+nothing about the FP context across states (CPACR_NS, NSACR, lazy stacking's Secure half) is tried; nothing of the
+SysTick but the Non-secure one; and no hardware: this has run only on QEMU's model of the AN505.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator

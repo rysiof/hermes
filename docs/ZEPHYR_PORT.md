@@ -7,7 +7,7 @@ test runs, not a copy of Zephyr's code or a Kconfig name with nothing behind it.
 
 | | Zephyr | Hermes at the start of this port |
 |---|---|---|
-| Boards | 1,148 | 29 directories under `boards/`, and now 8 more (§7.26 of the design, and `qemu_versal` for its CANFD in §7.35) |
+| Boards | 1,148 | 29 directories under `boards/`, and now 8 more (§7.26 of the design, and `qemu_versal` for its CANFD in §7.35, and `qemu_cortex_m33_ns` in Non-secure state in §7.40) |
 | Boards QEMU runs | 22 | all of them |
 | Architectures | 13 | 5 (`posix`, `x86`, `arm`, `arm64`, `riscv`), and now 3 more, and 32-bit `x86` |
 | Driver classes | 104 | 18 |
@@ -128,7 +128,7 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `sdhc` | Under `storage`, on `sdhci-pci` | *runs* | From before: there's no separate class |
 
 **Ported since.** A protocol's label says who's on the other end, as a stack that only agrees with itself proves little. `docs/DESIGN.md` has the detail: §7.25 for SMP, §7.27 for
-networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.29 for the rest.
+networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.40 for TrustZone-M, §7.29 for the rest.
 
 | Zephyr | Hermes | Label | Notes |
 |---|---|---|---|
@@ -183,6 +183,12 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | TLS 1.3 on sockets (`NET_SOCKETS_SOCKOPT_TLS`) | `NET_TLS`, `net::tls::TlsStream` | *runs*, against OpenSSL | Python's `ssl`, both as server and as client, on four boards. Two AEAD suites, X25519, Ed25519 and P-256 certificates, no RSA, no resumption. RFC 8448's trace on the host |
 | HTTPS, `MQTT_LIB_TLS` | `http::request_tls`, `MQTT_LIB_TLS` | *runs*, against OpenSSL | Python's HTTP server and the peer's broker, on TLS |
 | Signed loadable modules (llext has none) | `MODULE_SIG`, `MODULE_SIG_FORCE`, `MODULE_SIG_KEY` | *runs*, against itself | Ed25519, signed at build time by `tools/module_sign`; changed, unsigned and other-key modules refused |
+| `TRUSTED_EXECUTION_SECURE`, `ARM_TRUSTZONE_M`: a Secure image that sets up the SAU, the SoC's MPCs and PPCs, NSCCFG and ITNS, and starts Non-secure state by BXNS | `boards/qemu_cortex_m33_ns/secure` on `hermes_tz::secure` | *runs* | QEMU's `mps2-an505`, every address from AN505 and checked in the guest by its ID registers. Not TF-M, which Zephyr uses and which isn't ported. QEMU's PPCs don't raise the bus error SECRESPCFG asks for, so a PPC's refusal is reported by its interrupt |
+| `TRUSTED_EXECUTION_NONSECURE`, a `_ns` board | `qemu_cortex_m33_ns`, EXC_RETURN per thread | *runs* | The arch conformance suite and the stack limit test in Non-secure state. Not in `EVERY_BOARD` |
+| Faults from Non-secure state taken by the Secure image | SecureFault, BusFault, and the PPCs' interrupt | *runs* | `tests/trustzone:isolation`: the IDAU, the SAU, an MPC and a PPC, each where it decides |
+| CMSE entry functions, `cmse_check_address_range` | Veneers in assembly; `hermes_tz::cmse` | *runs* | Stable Rust has no `cmse-nonsecure-entry`. TT knows no MPC, so pointers are also checked against what was given away |
+| `ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS` | `hermes::tz`: a mutex, or without the symbol the scheduler lock | *runs* | A thread switched out in Secure state and back; three threads calling at once. Not from interrupts or user mode |
+| TF-M, PSA crypto, storage and attestation | | *absent* | The next step, on this split |
 
 **Still absent, of `kernel/`, `lib/` and `subsys/`:** The sensing subsystem (`subsys/sensing`): its sensor manager and virtual sensors. `LOG_HEXDUMP`. DTLS, TLS 1.2, RSA, PSA's API and key storage, and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
 POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB, Bluetooth, DFU and MCUmgr, coredump, retention, secure storage, `nvmem`, `kvss`, `mpipe`, IPC service, CPU frequency scaling.
