@@ -151,6 +151,9 @@ fn background() {
             x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         }
         core::hint::black_box(x);
+        // A look at the clock: on native_sim simulated time only passes as the kernel's called, so a
+        // thread that never calls it stops time there, and the loop it's under never wakes.
+        core::hint::black_box(time::cycles());
         BACKGROUND_ROUNDS.store(BACKGROUND_ROUNDS.load(SeqCst) + 1, SeqCst);
     }
 }
