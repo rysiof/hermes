@@ -42,6 +42,27 @@ hermes_test(
 )
 
 hermes_test(
+    name = "serial",
+    srcs = ["serial.rs"],
+    boards = _BOARDS,
+    conf = "usb.conf",
+    overlay = "usb.overlay",
+    qemu_args = _XHCI + [
+        "-chardev",
+        "socket,id=usbserial,fd={serial_peer_fd}",
+        "-device",
+        "usb-serial,bus=xhci.0,chardev=usbserial",
+    ],
+    serial_peer = True,
+    serial_peer_expect = [
+        "hello from hermes\\n",
+        "by the byte\\n",
+    ],
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
+hermes_test(
     name = "hub",
     srcs = ["hub.rs"],
     bench = True,
