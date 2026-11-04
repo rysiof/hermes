@@ -233,7 +233,11 @@ pub fn write_single_request(function: u8, address: u16, value: u16, out: &mut [u
 /// Checks that the answer to a single write is its echo, as the standard has a server answer.
 pub fn check_echo(request: &[u8], response: &[u8]) -> Result<(), ModbusError> {
     check_response(request.first().copied().unwrap_or(0), response)?;
-    if response == request { Ok(()) } else { Err(ModbusError::Malformed) }
+    if response == request {
+        Ok(())
+    } else {
+        Err(ModbusError::Malformed)
+    }
 }
 
 /// Reads the bits out of a response to reading `out.len()` coils or discrete inputs, the first in the lowest
@@ -593,14 +597,23 @@ mod tests {
         let length = write_read_request(READ_INPUT_REGISTERS, 8, 1, &mut request).unwrap();
         assert_eq!(request[..length], [0x04, 0x00, 0x08, 0x00, 0x01]);
         let mut registers = [0; 1];
-        assert_eq!(parse_registers(READ_INPUT_REGISTERS, &[0x04, 0x02, 0x00, 0x0a], &mut registers), Ok(1));
+        assert_eq!(
+            parse_registers(READ_INPUT_REGISTERS, &[0x04, 0x02, 0x00, 0x0a], &mut registers),
+            Ok(1)
+        );
         assert_eq!(registers, [10]);
         // §6.5 and §6.6: single writes, answered by their echo.
         let length = write_single_request(WRITE_SINGLE_COIL, 172, 0xff00, &mut request).unwrap();
         assert_eq!(request[..length], [0x05, 0x00, 0xac, 0xff, 0x00]);
         assert_eq!(check_echo(&request[..length], &[0x05, 0x00, 0xac, 0xff, 0x00]), Ok(()));
-        assert_eq!(check_echo(&request[..length], &[0x05, 0x00, 0xac, 0x00, 0x00]), Err(ModbusError::Malformed));
-        assert_eq!(check_echo(&request[..length], &[0x85, 0x02]), Err(ModbusError::Exception(2)));
+        assert_eq!(
+            check_echo(&request[..length], &[0x05, 0x00, 0xac, 0x00, 0x00]),
+            Err(ModbusError::Malformed)
+        );
+        assert_eq!(
+            check_echo(&request[..length], &[0x85, 0x02]),
+            Err(ModbusError::Exception(2))
+        );
         let length = write_single_request(WRITE_SINGLE_REGISTER, 1, 3, &mut request).unwrap();
         assert_eq!(request[..length], [0x06, 0x00, 0x01, 0x00, 0x03]);
     }

@@ -37,23 +37,38 @@ struct Plc {
 
 impl Device for Plc {
     fn read_coil(&mut self, address: u16) -> Result<bool, Exception> {
-        self.coils.get(usize::from(address)).copied().ok_or(Exception::IllegalAddress)
+        self.coils
+            .get(usize::from(address))
+            .copied()
+            .ok_or(Exception::IllegalAddress)
     }
 
     fn read_discrete_input(&mut self, address: u16) -> Result<bool, Exception> {
-        self.sensors.get(usize::from(address)).copied().ok_or(Exception::IllegalAddress)
+        self.sensors
+            .get(usize::from(address))
+            .copied()
+            .ok_or(Exception::IllegalAddress)
     }
 
     fn read_holding_register(&mut self, address: u16) -> Result<u16, Exception> {
-        self.holding.get(usize::from(address)).copied().ok_or(Exception::IllegalAddress)
+        self.holding
+            .get(usize::from(address))
+            .copied()
+            .ok_or(Exception::IllegalAddress)
     }
 
     fn read_input_register(&mut self, address: u16) -> Result<u16, Exception> {
-        self.input.get(usize::from(address)).copied().ok_or(Exception::IllegalAddress)
+        self.input
+            .get(usize::from(address))
+            .copied()
+            .ok_or(Exception::IllegalAddress)
     }
 
     fn write_coil(&mut self, address: u16, value: bool) -> Result<(), Exception> {
-        *self.coils.get_mut(usize::from(address)).ok_or(Exception::IllegalAddress)? = value;
+        *self
+            .coils
+            .get_mut(usize::from(address))
+            .ok_or(Exception::IllegalAddress)? = value;
         Ok(())
     }
 
@@ -141,7 +156,11 @@ fn client() {
     let mut back = [0; 3];
     client.read_holding_registers(20, &mut back, WAIT).unwrap();
     client.read_coils(0, &mut coils, WAIT).unwrap();
-    println!("wrote: register 10, registers 20 to 22 read back as {:?}, coils now {}", back, Bits(&coils));
+    println!(
+        "wrote: register 10, registers 20 to 22 read back as {:?}, coils now {}",
+        back,
+        Bits(&coils)
+    );
     let mut beyond = [0; 1];
     println!(
         "read of register 1000: {}",

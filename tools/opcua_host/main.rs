@@ -72,7 +72,9 @@ fn main() {
                 }
                 Err(_) => break,
             }
-            let Ok(Some(length)) = read_message(&mut stream, &mut rx) else { break };
+            let Ok(Some(length)) = read_message(&mut stream, &mut rx) else {
+                break;
+            };
             match server.receive(now(), &rx[..length], &mut tx) {
                 Outcome::Reply(n) => stream.write_all(&tx[..n]).unwrap(),
                 Outcome::Close(n) => {

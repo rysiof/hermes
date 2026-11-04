@@ -91,11 +91,12 @@ for board in "${!PLATFORMS[@]}"; do
             done
             ;;
     esac
-    # Networking's off by default, with most of its code in what it turns on. Cortex-M0 can't have it.
+    # Networking's off by default, with most of its code in what it turns on, and industrial networking's
+    # with it. Cortex-M0 can't have it.
     if [[ "${board}" != qemu_cortex_m0 ]]; then
         bazel build --config=lint --keep_going \
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
-            "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_DHCPV4=y,NET_IPV4_FRAGMENT=y,NET_IPV6_FRAGMENT=y,NET_IPV6_DAD=y,POLL=y,DNS_RESOLVER=y,SNTP=y,MQTT_LIB=y,COAP=y,HTTP_CLIENT=y,HTTP_SERVER=y,TFTP_LIB=y,WEBSOCKET_CLIENT=y,CSPRNG=y,NET_TLS=y,NET_TLS_SERVER=y,MQTT_LIB_TLS=y" //kernel:kernel || status=1
+            "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_DHCPV4=y,NET_IPV4_FRAGMENT=y,NET_IPV6_FRAGMENT=y,NET_IPV6_DAD=y,POLL=y,DNS_RESOLVER=y,SNTP=y,MQTT_LIB=y,COAP=y,HTTP_CLIENT=y,HTTP_SERVER=y,TFTP_LIB=y,WEBSOCKET_CLIENT=y,CSPRNG=y,NET_TLS=y,NET_TLS_SERVER=y,MQTT_LIB_TLS=y,MODBUS=y,OPCUA_SERVER=y,PTP=y,NET_L2_PTP=y,NET_GPTP=y" //kernel:kernel || status=1
     fi
     # Virtio's drivers only exist in an image that enables their devices, which none does by default.
     if [[ "${board}" != native_sim && "${board}" != qemu_cortex_* && "${board}" != qemu_raspi3b && "${board}" != qemu_zynq_a9 && "${board}" != qemu_zcu102 && "${board}" != qemu_versal && "${board}" != qemu_sifive_u && "${board}" != qemu_riscv32e && "${board}" != qemu_riscv32_xip && "${board}" != qemu_malta && "${board}" != qemu_leon3 && "${board}" != qemu_x86 && "${board}" != qemu_xtensa ]]; then

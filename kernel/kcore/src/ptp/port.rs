@@ -114,7 +114,10 @@ impl Config {
 /// Something that happened, for whoever's watching to hear about once.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Event {
-    State { from: State, to: State },
+    State {
+        from: State,
+        to: State,
+    },
     /// Following another master.
     Parent(PortIdentity),
     /// The clock was stepped by this many nanoseconds.
@@ -243,10 +246,26 @@ impl<const N: usize> Median<N> {
 /// A message waiting to go, made from one that came or one that went.
 #[derive(Clone, Copy)]
 enum Pending {
-    FollowUp { sequence: u16, origin: i64 },
-    DelayResp { requesting: PortIdentity, sequence: u16, correction: i64, receive: i64 },
-    PdelayResp { requesting: PortIdentity, sequence: u16, receipt: i64 },
-    PdelayRespFollowUp { requesting: PortIdentity, sequence: u16, origin: i64 },
+    FollowUp {
+        sequence: u16,
+        origin: i64,
+    },
+    DelayResp {
+        requesting: PortIdentity,
+        sequence: u16,
+        correction: i64,
+        receive: i64,
+    },
+    PdelayResp {
+        requesting: PortIdentity,
+        sequence: u16,
+        receipt: i64,
+    },
+    PdelayRespFollowUp {
+        requesting: PortIdentity,
+        sequence: u16,
+        origin: i64,
+    },
 }
 
 /// What the event message `transmit` last wrote was, for `transmitted` to finish.
@@ -451,7 +470,12 @@ impl Port {
     // The best master clock algorithm.
 
     fn own_dataset(&self) -> Dataset {
-        Dataset::own(self.config.priority1, self.config.quality, self.config.priority2, self.identity)
+        Dataset::own(
+            self.config.priority1,
+            self.config.quality,
+            self.config.priority2,
+            self.identity,
+        )
     }
 
     fn best_foreign(&self, now: i64) -> Option<(Foreign, Dataset)> {
@@ -473,7 +497,11 @@ impl Port {
         if best.is_none() && self.state == State::Listening && !timed_out {
             return;
         }
-        match bmca::recommend(&self.own_dataset(), best.as_ref().map(|(_, d)| d), self.config.slave_only) {
+        match bmca::recommend(
+            &self.own_dataset(),
+            best.as_ref().map(|(_, d)| d),
+            self.config.slave_only,
+        ) {
             Some(Recommended::Master) => self.become_master(clock, now),
             Some(Recommended::Slave) => {
                 let Some((foreign, dataset)) = best else { return };
@@ -532,7 +560,8 @@ impl Port {
         self.delays.clear();
         self.offset = None;
         self.servo = PiServo::new(self.config.servo, -clock.rate_ppb());
-        self.servo.set_interval(interval(self.config.log_sync_interval) as f64 / 1e9);
+        self.servo
+            .set_interval(interval(self.config.log_sync_interval) as f64 / 1e9);
         self.servo_state = ServoState::Unlocked;
     }
 
@@ -633,12 +662,12 @@ impl Port {
         self.decide(clock, rx, false);
     }
 
-    fn from_parent(&self, header: &Header) -> bool {
+    fn is_from_parent(&self, header: &Header) -> bool {
         matches!(self.state, State::Slave | State::Uncalibrated) && self.parent == Some(header.source)
     }
 
     fn on_sync(&mut self, clock: &mut SoftClock, header: &Header, origin: Timestamp, rx: i64) {
-        if !self.from_parent(header) {
+        if !self.is_from_parent(header) {
             return;
         }
         self.syncs = self.syncs.wrapping_add(1);
@@ -651,10 +680,12 @@ impl Port {
     }
 
     fn on_follow_up(&mut self, clock: &mut SoftClock, header: &Header, precise_origin: Timestamp, now: i64) {
-        if !self.from_parent(header) {
+        if !self.is_from_parent(header) {
             return;
         }
-        let Some((sequence, t2, correction)) = self.sync_waiting else { return };
+        let Some((sequence, t2, correction)) = self.sync_waiting else {
+            return;
+        };
         if sequence != header.sequence {
             return;
         }
@@ -717,10 +748,12 @@ impl Port {
     }
 
     fn on_delay_resp(&mut self, clock: &SoftClock, header: &Header, receive: Timestamp, requesting: PortIdentity) {
-        if !self.from_parent(header) || requesting != self.identity {
+        if !self.is_from_parent(header) || requesting != self.identity {
             return;
         }
-        let Some((sequence, Some(t3_local))) = self.delay_req else { return };
+        let Some((sequence, Some(t3_local))) = self.delay_req else {
+            return;
+        };
         if sequence != header.sequence {
             return;
         }
@@ -878,7 +911,11 @@ impl Port {
                 sequence: self.sequence_pdelay,
                 ..PdelayExchange::default()
             };
-            let header = self.header(message::PDELAY_REQ, self.sequence_pdelay, self.config.log_pdelay_req_interval);
+            let header = self.header(
+                message::PDELAY_REQ,
+                self.sequence_pdelay,
+                self.config.log_pdelay_req_interval,
+            );
             let body = Body::PdelayReq {
                 origin: Timestamp::from_nanos(clock.at(now)),
             };
@@ -904,7 +941,11 @@ impl Port {
 
     fn write_announce(&mut self, clock: &SoftClock, now: i64, out: &mut [u8]) -> Tx {
         self.sequence_announce = self.sequence_announce.wrapping_add(1);
-        let mut header = self.header(message::ANNOUNCE, self.sequence_announce, self.config.log_announce_interval);
+        let mut header = self.header(
+            message::ANNOUNCE,
+            self.sequence_announce,
+            self.config.log_announce_interval,
+        );
         header.flags = self.time_flags;
         let mut path = [[0; 8]; MAX_PATH_TRACE];
         path[0] = self.identity.clock;

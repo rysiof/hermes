@@ -53,7 +53,11 @@ fn setup() -> (Transport, Config, &'static str) {
         ..Config::DEFAULT
     };
     let address = core::net::Ipv4Addr::new(192, 0, 2, 2);
-    (Transport::UdpIpv4(address), config, "UDP over IPv4 from 192.0.2.2, end to end")
+    (
+        Transport::UdpIpv4(address),
+        config,
+        "UDP over IPv4 from 192.0.2.2, end to end",
+    )
 }
 
 struct Identity([u8; 8]);
@@ -119,7 +123,11 @@ fn entry() {
         let status = now();
         show(&status);
         let near = status.offset.is_some_and(|offset| offset.abs() < LOCKED_NS);
-        good = if status.state == State::Slave && near { good + 1 } else { 0 };
+        good = if status.state == State::Slave && near {
+            good + 1
+        } else {
+            0
+        };
         waited += 1;
         if waited > PATIENCE {
             println!("never locked");

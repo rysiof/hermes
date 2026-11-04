@@ -43,7 +43,9 @@ fn plant() -> AddressSpace<48> {
         ("Plant.Mode", "Mode", Stored::String(Text::new("auto").unwrap()), true),
         ("Plant.Writes", "Writes", Stored::UInt32(0), false),
     ] {
-        space.add_variable(&plant, 1, Key::String(id), name, value, writable).unwrap();
+        space
+            .add_variable(&plant, 1, Key::String(id), name, value, writable)
+            .unwrap();
     }
     space
 }
@@ -113,7 +115,7 @@ fn skip_variant(r: &mut Reader<'_>) {
     let count = if mask & 0x80 != 0 { r.i32().unwrap() } else { 1 };
     for _ in 0..count {
         match mask & 0x3f {
-            1 | 2 | 3 => {
+            1..=3 => {
                 r.u8().unwrap();
             }
             4 | 5 => {
@@ -161,7 +163,9 @@ fn asyncua_s_whole_session_is_answered_as_it_was() {
         let outcome = server.receive(now, &message, &mut out);
         match *name {
             "HEL:-" => {
-                let Outcome::Reply(n) = outcome else { panic!("{outcome:?}") };
+                let Outcome::Reply(n) = outcome else {
+                    panic!("{outcome:?}")
+                };
                 assert_eq!(&out[..4], b"ACKF");
                 let mut r = Reader::new(&out[8..n]);
                 // Version, buffers, then one chunk to a message.
@@ -172,13 +176,17 @@ fn asyncua_s_whole_session_is_answered_as_it_was() {
                 assert_eq!(r.u32().unwrap(), 1);
             }
             "OPN:-" => {
-                let Outcome::Reply(_) = outcome else { panic!("{outcome:?}") };
+                let Outcome::Reply(_) = outcome else {
+                    panic!("{outcome:?}")
+                };
                 assert_eq!(&out[..4], b"OPNF");
             }
             "CLO:-" => assert_eq!(outcome, Outcome::Close(0)),
             "MSG:826" => assert_eq!(outcome, Outcome::Nothing, "a Publish waits"),
             _ => {
-                let Outcome::Reply(n) = outcome else { panic!("{name}: {outcome:?}") };
+                let Outcome::Reply(n) = outcome else {
+                    panic!("{name}: {outcome:?}")
+                };
                 let r = response(&out[..n]);
                 let request: u32 = name[4..].parse().unwrap();
                 assert_eq!(r.kind, request + 3, "{name}");
@@ -187,7 +195,10 @@ fn asyncua_s_whole_session_is_answered_as_it_was() {
                     writes.extend(codes(&r.body));
                 }
                 if request == ids::READ_REQUEST {
-                    unknown_reads += read_codes(&r.body).iter().filter(|c| **c == status::BAD_NODE_ID_UNKNOWN).count();
+                    unknown_reads += read_codes(&r.body)
+                        .iter()
+                        .filter(|c| **c == status::BAD_NODE_ID_UNKNOWN)
+                        .count();
                 }
             }
         }
@@ -212,7 +223,9 @@ fn asyncua_s_whole_session_is_answered_as_it_was() {
     while let Some(event) = server.take_event() {
         events.push(event);
     }
-    let Event::Subscribed { subscription, items: 2 } = events[1] else { panic!("{events:?}") };
+    let Event::Subscribed { subscription, items: 2 } = events[1] else {
+        panic!("{events:?}")
+    };
     assert_eq!(
         events,
         [
@@ -248,7 +261,9 @@ fn open_session() -> (Server<48>, Opened, i64) {
     };
     for (name, data) in &MESSAGES[..4] {
         now += MS;
-        let Outcome::Reply(n) = server.receive(now, &hex(data), &mut out) else { panic!() };
+        let Outcome::Reply(n) = server.receive(now, &hex(data), &mut out) else {
+            panic!()
+        };
         match *name {
             "OPN:-" => {
                 opened.channel = u32::from_le_bytes(out[8..12].try_into().unwrap());
@@ -330,7 +345,9 @@ fn read_value(w: &mut Writer<'_>, node: &NodeId<'_>, attribute: u32) {
 
 fn answer(server: &mut Server<48>, now: i64, message: &[u8]) -> Response {
     let mut out = [0; BUFFER];
-    let Outcome::Reply(n) = server.receive(now, message, &mut out) else { panic!() };
+    let Outcome::Reply(n) = server.receive(now, message, &mut out) else {
+        panic!()
+    };
     response(&out[..n])
 }
 
@@ -338,11 +355,15 @@ fn answer(server: &mut Server<48>, now: i64, message: &[u8]) -> Response {
 fn a_session_s_token_has_to_be_its_own() {
     let (mut server, opened, now) = open_session();
     let setpoint = NodeId::string(1, "Plant.Setpoint");
-    let read = request(&opened, ids::READ_REQUEST, None, |w| read_value(w, &setpoint, ids::ATTRIBUTE_VALUE));
+    let read = request(&opened, ids::READ_REQUEST, None, |w| {
+        read_value(w, &setpoint, ids::ATTRIBUTE_VALUE)
+    });
     assert_eq!(answer(&mut server, now, &read).kind, ids::READ_RESPONSE);
     let mut other = opened.auth;
     other[0] ^= 1;
-    let forged = request(&opened, ids::READ_REQUEST, Some(other), |w| read_value(w, &setpoint, ids::ATTRIBUTE_VALUE));
+    let forged = request(&opened, ids::READ_REQUEST, Some(other), |w| {
+        read_value(w, &setpoint, ids::ATTRIBUTE_VALUE)
+    });
     let r = answer(&mut server, now, &forged);
     assert_eq!((r.kind, r.result), (ids::SERVICE_FAULT, status::BAD_SESSION_ID_INVALID));
 }
@@ -357,7 +378,9 @@ fn a_session_does_nothing_until_it_s_activated() {
         auth: [0; 16],
     };
     for (name, data) in &MESSAGES[..3] {
-        let Outcome::Reply(n) = server.receive(START, &hex(data), &mut out) else { panic!() };
+        let Outcome::Reply(n) = server.receive(START, &hex(data), &mut out) else {
+            panic!()
+        };
         if *name == "OPN:-" {
             opened.channel = u32::from_le_bytes(out[8..12].try_into().unwrap());
         }
@@ -376,9 +399,14 @@ fn a_session_does_nothing_until_it_s_activated() {
         }
     }
     let setpoint = NodeId::string(1, "Plant.Setpoint");
-    let read = request(&opened, ids::READ_REQUEST, None, |w| read_value(w, &setpoint, ids::ATTRIBUTE_VALUE));
+    let read = request(&opened, ids::READ_REQUEST, None, |w| {
+        read_value(w, &setpoint, ids::ATTRIBUTE_VALUE)
+    });
     let r = answer(&mut server, START, &read);
-    assert_eq!((r.kind, r.result), (ids::SERVICE_FAULT, status::BAD_SESSION_NOT_ACTIVATED));
+    assert_eq!(
+        (r.kind, r.result),
+        (ids::SERVICE_FAULT, status::BAD_SESSION_NOT_ACTIVATED)
+    );
     assert!(!server.has_session());
 }
 
@@ -393,9 +421,14 @@ fn a_user_name_isn_t_taken_for_anonymous() {
     let mut activate = hex(MESSAGES[3].1);
     let at = activate.windows(9).position(|w| w == b"anonymous").unwrap();
     activate[at] = b'A';
-    let Outcome::Reply(n) = server.receive(START, &activate, &mut out) else { panic!() };
+    let Outcome::Reply(n) = server.receive(START, &activate, &mut out) else {
+        panic!()
+    };
     let r = response(&out[..n]);
-    assert_eq!((r.kind, r.result), (ids::SERVICE_FAULT, status::BAD_IDENTITY_TOKEN_INVALID));
+    assert_eq!(
+        (r.kind, r.result),
+        (ids::SERVICE_FAULT, status::BAD_IDENTITY_TOKEN_INVALID)
+    );
     assert!(!server.has_session());
 }
 
@@ -411,12 +444,18 @@ fn only_security_policy_none_and_only_on_its_own_channel() {
     let outcome = server.receive(START, &open, &mut out);
     assert!(matches!(outcome, Outcome::Close(_)));
     assert_eq!(&out[..4], b"ERRF");
-    assert_eq!(u32::from_le_bytes(out[8..12].try_into().unwrap()), status::BAD_SECURITY_POLICY_REJECTED);
+    assert_eq!(
+        u32::from_le_bytes(out[8..12].try_into().unwrap()),
+        status::BAD_SECURITY_POLICY_REJECTED
+    );
     // A message before the channel's open.
     let mut server = server_after(1);
     let outcome = server.receive(START, &hex(MESSAGES[2].1), &mut out);
     assert!(matches!(outcome, Outcome::Close(_)));
-    assert_eq!(u32::from_le_bytes(out[8..12].try_into().unwrap()), status::BAD_TCP_MESSAGE_TYPE_INVALID);
+    assert_eq!(
+        u32::from_le_bytes(out[8..12].try_into().unwrap()),
+        status::BAD_TCP_MESSAGE_TYPE_INVALID
+    );
     // Another channel's ID, and another token's.
     let (mut server, opened, now) = open_session();
     for (channel, token) in [(opened.channel ^ 1, opened.token), (opened.channel, opened.token + 5)] {
@@ -428,11 +467,17 @@ fn only_security_policy_none_and_only_on_its_own_channel() {
         let read = request(&other, ids::READ_REQUEST, None, |w| read_value(w, &NodeId::NULL, 1));
         let outcome = server.receive(now, &read, &mut out);
         assert!(matches!(outcome, Outcome::Close(_)));
-        assert_eq!(u32::from_le_bytes(out[8..12].try_into().unwrap()), status::BAD_SECURE_CHANNEL_ID_INVALID);
+        assert_eq!(
+            u32::from_le_bytes(out[8..12].try_into().unwrap()),
+            status::BAD_SECURE_CHANNEL_ID_INVALID
+        );
     }
     // A second Hello on a channel that's had one.
     let mut server = server_after(2);
-    assert!(matches!(server.receive(START, &hex(MESSAGES[0].1), &mut out), Outcome::Close(_)));
+    assert!(matches!(
+        server.receive(START, &hex(MESSAGES[0].1), &mut out),
+        Outcome::Close(_)
+    ));
 }
 
 fn server_after(messages: usize) -> Server<48> {
@@ -462,14 +507,18 @@ fn a_renewed_channel_takes_its_old_token_and_its_new() {
         }
     }
     assert!(fixed);
-    let Outcome::Reply(_) = server.receive(now, &renew, &mut out) else { panic!() };
+    let Outcome::Reply(_) = server.receive(now, &renew, &mut out) else {
+        panic!()
+    };
     for token in [opened.token, opened.token + 1] {
         let with = Opened {
             token,
             channel: opened.channel,
             auth: opened.auth,
         };
-        let read = request(&with, ids::READ_REQUEST, None, |w| read_value(w, &NodeId::string(1, "Plant.Mode"), 13));
+        let read = request(&with, ids::READ_REQUEST, None, |w| {
+            read_value(w, &NodeId::string(1, "Plant.Mode"), 13)
+        });
         assert_eq!(answer(&mut server, now, &read).kind, ids::READ_RESPONSE);
     }
 }
@@ -483,18 +532,28 @@ fn attributes_read_as_part_3_has_them() {
         (&setpoint, ids::ATTRIBUTE_VALUE, status::GOOD),
         (&setpoint, ids::ATTRIBUTE_DATA_TYPE, status::GOOD),
         (&setpoint, ids::ATTRIBUTE_ACCESS_LEVEL, status::GOOD),
-        (&setpoint, ids::ATTRIBUTE_EVENT_NOTIFIER, status::BAD_ATTRIBUTE_ID_INVALID),
+        (
+            &setpoint,
+            ids::ATTRIBUTE_EVENT_NOTIFIER,
+            status::BAD_ATTRIBUTE_ID_INVALID,
+        ),
         (&plant, ids::ATTRIBUTE_EVENT_NOTIFIER, status::GOOD),
         (&plant, ids::ATTRIBUTE_VALUE, status::BAD_ATTRIBUTE_ID_INVALID),
         (&plant, 99, status::BAD_ATTRIBUTE_ID_INVALID),
-        (&NodeId::numeric(1, 9), ids::ATTRIBUTE_VALUE, status::BAD_NODE_ID_UNKNOWN),
+        (
+            &NodeId::numeric(1, 9),
+            ids::ATTRIBUTE_VALUE,
+            status::BAD_NODE_ID_UNKNOWN,
+        ),
     ] {
         let read = request(&opened, ids::READ_REQUEST, None, |w| read_value(w, node, attribute));
         let r = answer(&mut server, now, &read);
         assert_eq!(read_codes(&r.body), [expected], "{node:?} {attribute}");
     }
     // A value's timestamps are as asked for: both here.
-    let read = request(&opened, ids::READ_REQUEST, None, |w| read_value(w, &setpoint, ids::ATTRIBUTE_VALUE));
+    let read = request(&opened, ids::READ_REQUEST, None, |w| {
+        read_value(w, &setpoint, ids::ATTRIBUTE_VALUE)
+    });
     let r = answer(&mut server, now, &read);
     assert_eq!(r.body[4], 0x01 | 0x04 | 0x08);
     // An array index on a scalar, and a TimestampsToReturn that's none of them.
@@ -507,13 +566,19 @@ fn attributes_read_as_part_3_has_them() {
         w.string("1");
         w.qualified_name(0, "");
     });
-    assert_eq!(read_codes(&answer(&mut server, now, &ranged).body), [status::BAD_INDEX_RANGE_INVALID]);
+    assert_eq!(
+        read_codes(&answer(&mut server, now, &ranged).body),
+        [status::BAD_INDEX_RANGE_INVALID]
+    );
     let bad = request(&opened, ids::READ_REQUEST, None, |w| {
         w.f64(0.0);
         w.u32(4);
         w.i32(0);
     });
-    assert_eq!(answer(&mut server, now, &bad).result, status::BAD_TIMESTAMPS_TO_RETURN_INVALID);
+    assert_eq!(
+        answer(&mut server, now, &bad).result,
+        status::BAD_TIMESTAMPS_TO_RETURN_INVALID
+    );
     let none = request(&opened, ids::READ_REQUEST, None, |w| {
         w.f64(0.0);
         w.u32(2);
@@ -561,23 +626,43 @@ fn browsing_by_direction_type_and_a_few_at_a_time() {
     let (mut server, opened, now) = open_session();
     let plant = NodeId::string(1, "Plant");
     let all = ["Temperature", "Setpoint", "HeaterOn", "Mode", "Writes", "FolderType"];
-    let b = request(&opened, ids::BROWSE_REQUEST, None, |w| browse(w, &plant, 0, 0, false, 0));
+    let b = request(&opened, ids::BROWSE_REQUEST, None, |w| {
+        browse(w, &plant, 0, 0, false, 0)
+    });
     let (code, point, names) = browse_result(&answer(&mut server, now, &b).body);
     assert_eq!((code, point), (status::GOOD, None));
     assert_eq!(names, all);
     // Only hierarchical ones, which the type definition isn't; and backwards, its parent.
-    let b = request(&opened, ids::BROWSE_REQUEST, None, |w| browse(w, &plant, 0, ids::HIERARCHICAL_REFERENCES, true, 0));
+    let b = request(&opened, ids::BROWSE_REQUEST, None, |w| {
+        browse(w, &plant, 0, ids::HIERARCHICAL_REFERENCES, true, 0)
+    });
     assert_eq!(browse_result(&answer(&mut server, now, &b).body).2, all[..5]);
-    let b = request(&opened, ids::BROWSE_REQUEST, None, |w| browse(w, &plant, 0, ids::HIERARCHICAL_REFERENCES, false, 0));
+    let b = request(&opened, ids::BROWSE_REQUEST, None, |w| {
+        browse(w, &plant, 0, ids::HIERARCHICAL_REFERENCES, false, 0)
+    });
     assert_eq!(browse_result(&answer(&mut server, now, &b).body).2.len(), 0);
-    let b = request(&opened, ids::BROWSE_REQUEST, None, |w| browse(w, &plant, 1, 0, false, 0));
+    let b = request(&opened, ids::BROWSE_REQUEST, None, |w| {
+        browse(w, &plant, 1, 0, false, 0)
+    });
     assert_eq!(browse_result(&answer(&mut server, now, &b).body).2, ["Objects"]);
-    let b = request(&opened, ids::BROWSE_REQUEST, None, |w| browse(w, &plant, 3, 0, false, 0));
-    assert_eq!(browse_result(&answer(&mut server, now, &b).body).0, status::BAD_BROWSE_DIRECTION_INVALID);
-    let b = request(&opened, ids::BROWSE_REQUEST, None, |w| browse(w, &plant, 0, 12345, false, 0));
-    assert_eq!(browse_result(&answer(&mut server, now, &b).body).0, status::BAD_REFERENCE_TYPE_ID_INVALID);
+    let b = request(&opened, ids::BROWSE_REQUEST, None, |w| {
+        browse(w, &plant, 3, 0, false, 0)
+    });
+    assert_eq!(
+        browse_result(&answer(&mut server, now, &b).body).0,
+        status::BAD_BROWSE_DIRECTION_INVALID
+    );
+    let b = request(&opened, ids::BROWSE_REQUEST, None, |w| {
+        browse(w, &plant, 0, 12345, false, 0)
+    });
+    assert_eq!(
+        browse_result(&answer(&mut server, now, &b).body).0,
+        status::BAD_REFERENCE_TYPE_ID_INVALID
+    );
     // Two at a time, and then the rest by BrowseNext.
-    let b = request(&opened, ids::BROWSE_REQUEST, None, |w| browse(w, &plant, 0, 0, false, 2));
+    let b = request(&opened, ids::BROWSE_REQUEST, None, |w| {
+        browse(w, &plant, 0, 0, false, 2)
+    });
     let (_, point, names) = browse_result(&answer(&mut server, now, &b).body);
     assert_eq!(names, all[..2]);
     let mut seen = names;
@@ -603,7 +688,10 @@ fn browsing_by_direction_type_and_a_few_at_a_time() {
         w.i32(1);
         w.byte_string(Some(&point));
     });
-    assert_eq!(browse_result(&answer(&mut server, now, &again).body).0, status::BAD_CONTINUATION_POINT_INVALID);
+    assert_eq!(
+        browse_result(&answer(&mut server, now, &again).body).0,
+        status::BAD_CONTINUATION_POINT_INVALID
+    );
 }
 
 /// Translates a path of browse names in namespace 1 from Objects, and says what code it got.
@@ -629,7 +717,10 @@ fn translate(server: &mut Server<48>, opened: &Opened, now: i64, names: &[&str])
 fn browse_paths_go_by_name_and_namespace() {
     let (mut server, opened, now) = open_session();
     assert_eq!(translate(&mut server, &opened, now, &["Plant", "Mode"]), status::GOOD);
-    assert_eq!(translate(&mut server, &opened, now, &["Plant", "Pressure"]), status::BAD_NO_MATCH);
+    assert_eq!(
+        translate(&mut server, &opened, now, &["Plant", "Pressure"]),
+        status::BAD_NO_MATCH
+    );
     // "Server" is in namespace 0, not 1.
     assert_eq!(translate(&mut server, &opened, now, &["Server"]), status::BAD_NO_MATCH);
     assert_eq!(translate(&mut server, &opened, now, &[]), status::BAD_NOTHING_TO_DO);
@@ -656,18 +747,59 @@ fn writes_are_of_the_variable_s_own_type_and_only_where_allowed() {
     let mode = NodeId::string(1, "Plant.Mode");
     for (node, attribute, value, expected) in [
         (&setpoint, ids::ATTRIBUTE_VALUE, Some(Value::Double(30.5)), status::GOOD),
-        (&setpoint, ids::ATTRIBUTE_VALUE, Some(Value::Float(30.5)), status::BAD_TYPE_MISMATCH),
+        (
+            &setpoint,
+            ids::ATTRIBUTE_VALUE,
+            Some(Value::Float(30.5)),
+            status::BAD_TYPE_MISMATCH,
+        ),
         (&setpoint, ids::ATTRIBUTE_VALUE, None, status::BAD_TYPE_MISMATCH),
-        (&setpoint, ids::ATTRIBUTE_DISPLAY_NAME, Some(Value::String("x")), status::BAD_NOT_WRITABLE),
-        (&setpoint, 99, Some(Value::Double(1.0)), status::BAD_ATTRIBUTE_ID_INVALID),
-        (&mode, ids::ATTRIBUTE_VALUE, Some(Value::String("a mode longer than thirty-two bytes")), status::BAD_OUT_OF_RANGE),
+        (
+            &setpoint,
+            ids::ATTRIBUTE_DISPLAY_NAME,
+            Some(Value::String("x")),
+            status::BAD_NOT_WRITABLE,
+        ),
+        (
+            &setpoint,
+            99,
+            Some(Value::Double(1.0)),
+            status::BAD_ATTRIBUTE_ID_INVALID,
+        ),
+        (
+            &mode,
+            ids::ATTRIBUTE_VALUE,
+            Some(Value::String("a mode longer than thirty-two bytes")),
+            status::BAD_OUT_OF_RANGE,
+        ),
         (&mode, ids::ATTRIBUTE_VALUE, Some(Value::String("manual")), status::GOOD),
-        (&NodeId::string(1, "Plant"), ids::ATTRIBUTE_VALUE, Some(Value::Double(1.0)), status::BAD_NOT_WRITABLE),
-        (&NodeId::numeric(0, ids::SERVER_STATUS_STATE), ids::ATTRIBUTE_VALUE, Some(Value::Int32(1)), status::BAD_NOT_WRITABLE),
-        (&NodeId::numeric(1, 1234), ids::ATTRIBUTE_VALUE, Some(Value::Double(1.0)), status::BAD_NODE_ID_UNKNOWN),
+        (
+            &NodeId::string(1, "Plant"),
+            ids::ATTRIBUTE_VALUE,
+            Some(Value::Double(1.0)),
+            status::BAD_NOT_WRITABLE,
+        ),
+        (
+            &NodeId::numeric(0, ids::SERVER_STATUS_STATE),
+            ids::ATTRIBUTE_VALUE,
+            Some(Value::Int32(1)),
+            status::BAD_NOT_WRITABLE,
+        ),
+        (
+            &NodeId::numeric(1, 1234),
+            ids::ATTRIBUTE_VALUE,
+            Some(Value::Double(1.0)),
+            status::BAD_NODE_ID_UNKNOWN,
+        ),
     ] {
-        let write = request(&opened, ids::WRITE_REQUEST, None, |w| write_one(w, node, attribute, value));
-        assert_eq!(codes(&answer(&mut server, now, &write).body), [expected], "{node:?} {value:?}");
+        let write = request(&opened, ids::WRITE_REQUEST, None, |w| {
+            write_one(w, node, attribute, value)
+        });
+        assert_eq!(
+            codes(&answer(&mut server, now, &write).body),
+            [expected],
+            "{node:?} {value:?}"
+        );
     }
     let index = server.space.find(&setpoint).unwrap();
     assert_eq!(server.space.get(Handle(index)), Some(Stored::Double(30.5)));
@@ -676,7 +808,14 @@ fn writes_are_of_the_variable_s_own_type_and_only_where_allowed() {
 
 /// Creates a subscription at `interval` ms with a keep-alive of `keepalive` intervals, and items on `nodes`, and
 /// returns its ID.
-fn subscribe(server: &mut Server<48>, opened: &Opened, now: i64, interval: f64, keepalive: u32, nodes: &[NodeId<'_>]) -> u32 {
+fn subscribe(
+    server: &mut Server<48>,
+    opened: &Opened,
+    now: i64,
+    interval: f64,
+    keepalive: u32,
+    nodes: &[NodeId<'_>],
+) -> u32 {
     let create = request(opened, ids::CREATE_SUBSCRIPTION_REQUEST, None, |w| {
         w.f64(interval);
         w.u32(keepalive * 3);
@@ -767,7 +906,10 @@ fn a_subscription_tells_of_changes_then_keeps_alive_then_lapses() {
     now += 100 * MS;
     assert_eq!(server.poll(now, &mut out), None);
     let mut sink = [0; BUFFER];
-    assert_eq!(server.receive(now, &publish_request(&opened, &[]), &mut sink), Outcome::Nothing);
+    assert_eq!(
+        server.receive(now, &publish_request(&opened, &[]), &mut sink),
+        Outcome::Nothing
+    );
     // The first values of both go at once, as they're new.
     now += 100 * MS;
     let n = server.poll(now, &mut out).unwrap();
@@ -817,12 +959,18 @@ fn subscriptions_and_items_are_limited_and_refused_by_name() {
         w.bool(true);
         w.u8(0);
     });
-    assert_eq!(answer(&mut server, now, &third).result, status::BAD_TOO_MANY_SUBSCRIPTIONS);
+    assert_eq!(
+        answer(&mut server, now, &third).result,
+        status::BAD_TOO_MANY_SUBSCRIPTIONS
+    );
     let missing = request(&opened, ids::DELETE_SUBSCRIPTIONS_REQUEST, None, |w| {
         w.i32(1);
         w.u32(424242);
     });
-    assert_eq!(codes(&answer(&mut server, now, &missing).body), [status::BAD_SUBSCRIPTION_ID_INVALID]);
+    assert_eq!(
+        codes(&answer(&mut server, now, &missing).body),
+        [status::BAD_SUBSCRIPTION_ID_INVALID]
+    );
     // A Publish with no subscription at all is refused rather than kept.
     let (mut server, opened, now) = open_session();
     let r = answer(&mut server, now, &publish_request(&opened, &[]));
@@ -886,14 +1034,23 @@ fn the_address_space_keeps_what_it_has_straight() {
         Err(SpaceError::Duplicate)
     );
     assert_eq!(
-        space.add_variable(&NodeId::string(1, "Plant.Mode"), 1, Key::Numeric(7), "Under", Stored::Int32(0), false),
+        space.add_variable(
+            &NodeId::string(1, "Plant.Mode"),
+            1,
+            Key::Numeric(7),
+            "Under",
+            Stored::Int32(0),
+            false
+        ),
         Err(SpaceError::NoParent)
     );
     assert_eq!(
         space.add_variable(&objects, 0, Key::Numeric(7), "Mine", Stored::Int32(0), false),
         Err(SpaceError::ReservedNamespace)
     );
-    let handle = space.add_variable(&plant, 1, Key::Numeric(7), "Count", Stored::Int32(0), false).unwrap();
+    let handle = space
+        .add_variable(&plant, 1, Key::Numeric(7), "Count", Stored::Int32(0), false)
+        .unwrap();
     assert_eq!(space.set(handle, Stored::Double(1.0), 0), Err(SpaceError::Mismatch));
     space.set(handle, Stored::Int32(5), 0).unwrap();
     assert_eq!(space.get(handle), Some(Stored::Int32(5)));
@@ -902,7 +1059,17 @@ fn the_address_space_keeps_what_it_has_straight() {
     assert!(space.find(&NodeId::string(1, "7")).is_none());
     // It fills up.
     let mut added = 0;
-    while space.add_variable(&plant, 1, Key::Numeric(100 + added), "More", Stored::Boolean(true), false).is_ok() {
+    while space
+        .add_variable(
+            &plant,
+            1,
+            Key::Numeric(100 + added),
+            "More",
+            Stored::Boolean(true),
+            false,
+        )
+        .is_ok()
+    {
         added += 1;
     }
     assert_eq!(space.len(), 48);
@@ -915,11 +1082,23 @@ fn the_address_space_keeps_what_it_has_straight() {
 
 #[test]
 fn reference_types_are_subtypes_as_part_5_has_them() {
-    assert!(ids::is_reference(ids::HAS_COMPONENT, ids::HIERARCHICAL_REFERENCES, true));
+    assert!(ids::is_reference(
+        ids::HAS_COMPONENT,
+        ids::HIERARCHICAL_REFERENCES,
+        true
+    ));
     assert!(ids::is_reference(ids::HAS_PROPERTY, ids::AGGREGATES, true));
     assert!(ids::is_reference(ids::ORGANIZES, ids::REFERENCES, true));
-    assert!(!ids::is_reference(ids::HAS_COMPONENT, ids::HIERARCHICAL_REFERENCES, false));
-    assert!(!ids::is_reference(ids::HAS_TYPE_DEFINITION, ids::HIERARCHICAL_REFERENCES, true));
+    assert!(!ids::is_reference(
+        ids::HAS_COMPONENT,
+        ids::HIERARCHICAL_REFERENCES,
+        false
+    ));
+    assert!(!ids::is_reference(
+        ids::HAS_TYPE_DEFINITION,
+        ids::HIERARCHICAL_REFERENCES,
+        true
+    ));
     assert!(!ids::is_reference(ids::ORGANIZES, ids::HAS_CHILD, true));
 }
 

@@ -119,7 +119,10 @@ impl Fit {
             0.0
         };
         let intercept = (self.sy - slope * self.sx) / self.n;
-        (slope, self.offset0.saturating_add((intercept + slope * self.last_x) as i64))
+        (
+            slope,
+            self.offset0.saturating_add((intercept + slope * self.last_x) as i64),
+        )
     }
 }
 

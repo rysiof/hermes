@@ -28,14 +28,26 @@ pub const NODES: usize = hermes_config::OPCUA_MAX_NODES as usize;
 
 pub type Space = AddressSpace<NODES>;
 
+/// Nothing's said of a server until [`init`].
+const UNSET: Config = Config {
+    endpoint_url: "",
+    application_name: "",
+    product_uri: "",
+    manufacturer: "",
+    software_version: "",
+};
+
 struct Shared {
-    server: Option<Server<NODES>>,
+    /// Made in place, as its address space is kilobytes: a stack needn't hold it.
+    server: Server<NODES>,
+    ready: bool,
     rx: [u8; BUFFER],
     tx: [u8; BUFFER],
 }
 
 static SHARED: Locked<Shared> = Locked::new(Shared {
-    server: None,
+    server: Server::idle(UNSET),
+    ready: false,
     rx: [0; BUFFER],
     tx: [0; BUFFER],
 });
@@ -57,33 +69,39 @@ pub fn now() -> DateTime {
 }
 
 /// Sets up the server, with namespace 1 named `namespace_uri`, and whatever `build` adds to it.
-pub fn init(config: Config, namespace_uri: &'static str, application_uri: &'static str, build: impl FnOnce(&mut Space)) {
-    let mut space = Space::new(namespace_uri, application_uri);
-    build(&mut space);
+pub fn init(
+    config: Config,
+    namespace_uri: &'static str,
+    application_uri: &'static str,
+    build: impl FnOnce(&mut Space),
+) {
     let mut seed = [0; 8];
     crate::random::fill(&mut seed);
-    lock().server = Some(Server::new(space, config, now(), u64::from_le_bytes(seed)));
+    let mut shared = lock();
+    shared.server.space.reset(namespace_uri, application_uri);
+    build(&mut shared.server.space);
+    shared.server.set_config(config);
+    shared.server.start(now(), u64::from_le_bytes(seed));
+    shared.ready = true;
 }
 
 /// Runs something on the address space, with the time, as the application does to set or look at values.
 pub fn with_space<T>(action: impl FnOnce(&mut Space, DateTime) -> T) -> T {
     let mut shared = lock();
-    let space = &mut shared.server.as_mut().expect("hermes::opcua::init first").space;
-    action(space, now())
+    assert!(shared.ready, "hermes::opcua::init first");
+    action(&mut shared.server.space, now())
 }
 
 /// The oldest thing a client's done that hasn't been asked for.
 pub fn take_event() -> Option<Event> {
-    lock().server.as_mut()?.take_event()
+    lock().server.take_event()
 }
 
 /// Whether a client has a session that's been activated, and the subscriptions and items it has.
 pub fn clients() -> (bool, usize, usize) {
     let shared = lock();
-    shared.server.as_ref().map_or((false, 0, 0), |s| {
-        let (subscriptions, items) = s.subscription_count();
-        (s.has_session(), subscriptions, items)
-    })
+    let (subscriptions, items) = shared.server.subscription_count();
+    (shared.server.has_session(), subscriptions, items)
 }
 
 /// Why a connection ended.
@@ -101,7 +119,7 @@ pub fn serve(port: u16, mut more: impl FnMut(Ended) -> bool) -> Result<(), Socke
     loop {
         let (mut stream, _) = listener.accept(Timeout::Forever)?;
         let ended = connection(&mut stream);
-        lock().server.as_mut().map(Server::disconnected);
+        lock().server.disconnected();
         let _ = stream.shutdown();
         if !more(ended) {
             return Ok(());
@@ -118,7 +136,7 @@ fn connection(stream: &mut TcpStream) -> Ended {
         // Until a message starts, or a subscription is due.
         let wait_ms = {
             let shared = lock();
-            let due = shared.server.as_ref().and_then(Server::next_due);
+            let due = shared.server.next_due();
             due.map_or(MOST_WAIT_MS, |due| ((due - now()).max(0) / 10_000) as u64)
                 .clamp(1, MOST_WAIT_MS)
         };
@@ -142,8 +160,7 @@ fn connection(stream: &mut TcpStream) -> Ended {
         }
         let length = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
         let mut guard = lock();
-        let Shared { server, rx, tx } = &mut *guard;
-        let Some(server) = server.as_mut() else { return Ended::Closed };
+        let Shared { server, rx, tx, .. } = &mut *guard;
         let outcome = if (8..=BUFFER).contains(&length) {
             rx[..8].copy_from_slice(&header);
             match stream.read_full(&mut rx[8..length], wait) {
@@ -179,7 +196,6 @@ fn publish(stream: &mut TcpStream) -> Result<(), SocketError> {
     loop {
         let mut guard = lock();
         let Shared { server, tx, .. } = &mut *guard;
-        let Some(server) = server.as_mut() else { return Ok(()) };
         let Some(n) = server.poll(now(), tx) else { return Ok(()) };
         stream.write_all(&tx[..n], Timeout::from_millis(10_000))?;
     }

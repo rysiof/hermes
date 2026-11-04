@@ -89,7 +89,9 @@ impl Timestamp {
     }
 
     pub fn to_nanos(self) -> i64 {
-        (self.seconds as i64).saturating_mul(NANOS).saturating_add(i64::from(self.nanos))
+        (self.seconds as i64)
+            .saturating_mul(NANOS)
+            .saturating_add(i64::from(self.nanos))
     }
 }
 
@@ -307,9 +309,9 @@ pub fn parse(data: &[u8]) -> Option<Message> {
             };
             for (kind, value) in tlvs(&data[at + 30..]) {
                 if kind == TLV_PATH_TRACE {
-                    for identity in value.chunks_exact(8) {
+                    for identity in value.as_chunks::<8>().0 {
                         if announce.path_len < MAX_PATH_TRACE {
-                            announce.path[announce.path_len].copy_from_slice(identity);
+                            announce.path[announce.path_len] = *identity;
                         }
                         announce.path_len += 1;
                     }
@@ -334,7 +336,11 @@ fn tlvs(mut data: &[u8]) -> impl Iterator<Item = (u16, &[u8])> {
 }
 
 fn follow_up_info((kind, value): (u16, &[u8])) -> Option<FollowUpInfo> {
-    if kind != TLV_ORGANIZATION_EXTENSION || value.len() < 28 || value[..3] != IEEE_802_1 || value[3..6] != FOLLOW_UP_INFO_SUBTYPE {
+    if kind != TLV_ORGANIZATION_EXTENSION
+        || value.len() < 28
+        || value[..3] != IEEE_802_1
+        || value[3..6] != FOLLOW_UP_INFO_SUBTYPE
+    {
         return None;
     }
     Some(FollowUpInfo {

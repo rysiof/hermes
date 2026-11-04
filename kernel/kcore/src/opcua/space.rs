@@ -186,60 +186,150 @@ pub struct AddressSpace<const N: usize> {
     pub application_uri: &'static str,
 }
 
-/// The nodes every server here has, in this order, which `new` relies on.
+/// The nodes every server here has, in this order, which their parents' indices rely on.
 const STANDARD: usize = 12;
+
+const fn object(id: u32, name: &'static str, parent: Option<usize>, reference: u32, type_definition: u32) -> Node {
+    Node {
+        ns: 0,
+        key: Key::Numeric(id),
+        class: NodeClass::Object,
+        name_ns: 0,
+        name,
+        parent,
+        reference,
+        type_definition,
+        content: Content::None,
+        data_type: 0,
+        value_rank: -1,
+        writable: false,
+        changed_at: 0,
+        writes: 0,
+    }
+}
+
+/// One of the server's own, under `parent` by `reference`, of `data_type`, worked out when it's read.
+const fn property(
+    id: u32,
+    name: &'static str,
+    parent: usize,
+    reference: u32,
+    computed: Computed,
+    data_type: u32,
+) -> Node {
+    let type_definition = if reference == ids::HAS_PROPERTY {
+        ids::PROPERTY_TYPE
+    } else if id == ids::SERVER_STATUS {
+        ids::SERVER_STATUS_TYPE
+    } else {
+        ids::BASE_DATA_VARIABLE_TYPE
+    };
+    let mut node = object(id, name, Some(parent), reference, type_definition);
+    node.class = NodeClass::Variable;
+    node.content = Content::Computed(computed);
+    node.data_type = data_type;
+    node.value_rank = if data_type == ids::STRING { 1 } else { -1 };
+    node
+}
+
+/// A table rather than code, so that making a space puts no more than one node at a time on the stack: LLVM's
+/// Xtensa backend can't build a frame the size of twelve of them.
+const STANDARD_NODES: [Node; STANDARD] = {
+    use ids::*;
+    [
+        object(ROOT_FOLDER, "Root", None, 0, FOLDER_TYPE),
+        object(OBJECTS_FOLDER, "Objects", Some(0), ORGANIZES, FOLDER_TYPE),
+        object(TYPES_FOLDER, "Types", Some(0), ORGANIZES, FOLDER_TYPE),
+        object(VIEWS_FOLDER, "Views", Some(0), ORGANIZES, FOLDER_TYPE),
+        object(SERVER, "Server", Some(1), ORGANIZES, SERVER_TYPE),
+        property(
+            SERVER_SERVER_ARRAY,
+            "ServerArray",
+            4,
+            HAS_PROPERTY,
+            Computed::ServerArray,
+            STRING,
+        ),
+        property(
+            SERVER_NAMESPACE_ARRAY,
+            "NamespaceArray",
+            4,
+            HAS_PROPERTY,
+            Computed::NamespaceArray,
+            STRING,
+        ),
+        property(
+            SERVER_STATUS,
+            "ServerStatus",
+            4,
+            HAS_COMPONENT,
+            Computed::ServerStatus,
+            SERVER_STATUS_DATA_TYPE,
+        ),
+        property(
+            SERVER_STATUS_START_TIME,
+            "StartTime",
+            7,
+            HAS_COMPONENT,
+            Computed::StartTime,
+            UTC_TIME,
+        ),
+        property(
+            SERVER_STATUS_CURRENT_TIME,
+            "CurrentTime",
+            7,
+            HAS_COMPONENT,
+            Computed::CurrentTime,
+            UTC_TIME,
+        ),
+        property(
+            SERVER_STATUS_STATE,
+            "State",
+            7,
+            HAS_COMPONENT,
+            Computed::State,
+            SERVER_STATE,
+        ),
+        property(
+            SERVER_SERVICE_LEVEL,
+            "ServiceLevel",
+            4,
+            HAS_PROPERTY,
+            Computed::ServiceLevel,
+            BYTE,
+        ),
+    ]
+};
 
 impl<const N: usize> AddressSpace<N> {
     /// Namespace 0's nodes, and namespace 1 named `namespace_uri`. `N` has to have room for more than them: twelve.
     pub fn new(namespace_uri: &'static str, application_uri: &'static str) -> Self {
-        assert!(N > STANDARD);
-        let mut space = Self {
+        let mut space = Self::empty();
+        space.reset(namespace_uri, application_uri);
+        space
+    }
+
+    /// Nothing at all, not even namespace 0's nodes, for a static to start as: see [`AddressSpace::reset`].
+    pub const fn empty() -> Self {
+        Self {
             nodes: [None; N],
             len: 0,
-            namespace_uri,
-            application_uri,
-        };
-        let object = |id, name, parent, reference, type_definition| Node {
-            ns: 0,
-            key: Key::Numeric(id),
-            class: NodeClass::Object,
-            name_ns: 0,
-            name,
-            parent,
-            reference,
-            type_definition,
-            content: Content::None,
-            data_type: 0,
-            value_rank: -1,
-            writable: false,
-            changed_at: 0,
-            writes: 0,
-        };
-        let variable = |id, name, parent, reference, type_definition, computed, data_type, value_rank| Node {
-            class: NodeClass::Variable,
-            content: Content::Computed(computed),
-            data_type,
-            value_rank,
-            ..object(id, name, parent, reference, type_definition)
-        };
-        use ids::*;
-        for node in [
-            object(ROOT_FOLDER, "Root", None, 0, FOLDER_TYPE),
-            object(OBJECTS_FOLDER, "Objects", Some(0), ORGANIZES, FOLDER_TYPE),
-            object(TYPES_FOLDER, "Types", Some(0), ORGANIZES, FOLDER_TYPE),
-            object(VIEWS_FOLDER, "Views", Some(0), ORGANIZES, FOLDER_TYPE),
-            object(SERVER, "Server", Some(1), ORGANIZES, SERVER_TYPE),
-            variable(SERVER_SERVER_ARRAY, "ServerArray", Some(4), HAS_PROPERTY, PROPERTY_TYPE, Computed::ServerArray, STRING, 1),
-            variable(SERVER_NAMESPACE_ARRAY, "NamespaceArray", Some(4), HAS_PROPERTY, PROPERTY_TYPE, Computed::NamespaceArray, STRING, 1),
-            variable(SERVER_STATUS, "ServerStatus", Some(4), HAS_COMPONENT, SERVER_STATUS_TYPE, Computed::ServerStatus, SERVER_STATUS_DATA_TYPE, -1),
-            variable(SERVER_STATUS_START_TIME, "StartTime", Some(7), HAS_COMPONENT, BASE_DATA_VARIABLE_TYPE, Computed::StartTime, UTC_TIME, -1),
-            variable(SERVER_STATUS_CURRENT_TIME, "CurrentTime", Some(7), HAS_COMPONENT, BASE_DATA_VARIABLE_TYPE, Computed::CurrentTime, UTC_TIME, -1),
-            variable(SERVER_STATUS_STATE, "State", Some(7), HAS_COMPONENT, BASE_DATA_VARIABLE_TYPE, Computed::State, SERVER_STATE, -1),
-            variable(SERVER_SERVICE_LEVEL, "ServiceLevel", Some(4), HAS_PROPERTY, PROPERTY_TYPE, Computed::ServiceLevel, BYTE, -1),
-        ] {
-            space.push(node);
+            namespace_uri: "",
+            application_uri: "",
         }
-        space
+    }
+
+    /// Only namespace 0's nodes, and namespace 1 named `namespace_uri`, made where it is: a space of more than a
+    /// few nodes is kilobytes, which a stack shouldn't have to hold to move it.
+    pub fn reset(&mut self, namespace_uri: &'static str, application_uri: &'static str) {
+        assert!(N > STANDARD);
+        self.nodes.fill(None);
+        self.len = 0;
+        self.namespace_uri = namespace_uri;
+        self.application_uri = application_uri;
+        for node in STANDARD_NODES {
+            self.push(node);
+        }
     }
 
     fn push(&mut self, node: Node) -> Option<usize> {
@@ -266,7 +356,9 @@ impl<const N: usize> AddressSpace<N> {
     }
 
     pub fn find(&self, id: &NodeId<'_>) -> Option<usize> {
-        self.nodes[..self.len].iter().position(|node| node.as_ref().is_some_and(|n| n.is(id)))
+        self.nodes[..self.len]
+            .iter()
+            .position(|node| node.as_ref().is_some_and(|n| n.is(id)))
     }
 
     /// The nodes whose parent this is, in the order they were added.
@@ -293,7 +385,13 @@ impl<const N: usize> AddressSpace<N> {
     }
 
     /// Adds a folder under an object: Objects is `NodeId::numeric(0, ids::OBJECTS_FOLDER)`.
-    pub fn add_folder(&mut self, parent: &NodeId<'_>, ns: u16, key: Key, name: &'static str) -> Result<Handle, SpaceError> {
+    pub fn add_folder(
+        &mut self,
+        parent: &NodeId<'_>,
+        ns: u16,
+        key: Key,
+        name: &'static str,
+    ) -> Result<Handle, SpaceError> {
         self.add_object(parent, ns, key, name, ids::FOLDER_TYPE, ids::ORGANIZES)
     }
 

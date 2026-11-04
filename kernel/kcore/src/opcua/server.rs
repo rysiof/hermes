@@ -43,8 +43,13 @@ pub enum Event {
     /// By the client, by the connection going, or by its timing out.
     SessionClosed,
     /// Monitored items were added to a subscription, which now has this many.
-    Subscribed { subscription: u32, items: usize },
-    Unsubscribed { subscription: u32 },
+    Subscribed {
+        subscription: u32,
+        items: usize,
+    },
+    Unsubscribed {
+        subscription: u32,
+    },
     /// A client wrote a variable's value.
     Written(Handle),
 }
@@ -67,7 +72,11 @@ enum Channel {
     /// Nothing yet: Hello comes first.
     New,
     Hello,
-    Open { id: u32, token: u32, previous: u32 },
+    Open {
+        id: u32,
+        token: u32,
+        previous: u32,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -179,19 +188,45 @@ enum Out<'a> {
 
 impl<const N: usize> Server<N> {
     pub fn new(space: AddressSpace<N>, config: Config, now: DateTime, seed: u64) -> Self {
+        let mut server = Self::idle(config);
+        server.space = space;
+        server.start(now, seed);
+        server
+    }
+
+    /// A server with nothing in its address space, for a static to start as: [`AddressSpace::reset`] its space,
+    /// then [`Server::start`] it.
+    pub const fn idle(config: Config) -> Self {
         Self {
-            space,
+            space: AddressSpace::empty(),
             config,
             channel: Channel::New,
             send_sequence: 0,
             session: None,
             subscriptions: [None; SUBSCRIPTIONS],
             publishes: [None; PUBLISH_QUEUE],
-            random: seed | 1,
-            start_time: now,
+            random: 1,
+            start_time: 0,
             next_id: 1,
             events: [None; EVENTS],
         }
+    }
+
+    /// Starts afresh at `now`, with what's in the address space and nothing else.
+    pub fn start(&mut self, now: DateTime, seed: u64) {
+        self.channel = Channel::New;
+        self.send_sequence = 0;
+        self.session = None;
+        self.subscriptions = [None; SUBSCRIPTIONS];
+        self.publishes = [None; PUBLISH_QUEUE];
+        self.random = seed | 1;
+        self.start_time = now;
+        self.next_id = 1;
+        self.events = [None; EVENTS];
+    }
+
+    pub fn set_config(&mut self, config: Config) {
+        self.config = config;
     }
 
     /// The oldest thing a client's done that hasn't been asked for. If nobody asks, the newest are lost.
@@ -261,7 +296,9 @@ impl<const N: usize> Server<N> {
     /// Takes one whole message, from its header on, and writes the answer, if there is one, to `out`, which has
     /// room for [`BUFFER`] bytes.
     pub fn receive(&mut self, now: DateTime, message: &[u8], out: &mut [u8]) -> Outcome {
-        let declared = message.get(4..8).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+        let declared = message
+            .get(4..8)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
         if declared != Some(message.len()) || message.len() > BUFFER {
             return Outcome::Close(self.error(out, status::BAD_TCP_MESSAGE_TOO_LARGE, "bad length"));
         }
@@ -403,7 +440,9 @@ impl<const N: usize> Server<N> {
 
     /// The start of a MSG with a response of type `response` in it, to the request `request_id`.
     fn begin(&mut self, w: &mut Writer<'_>, request_id: u32, response: u32) {
-        let Channel::Open { id, token, .. } = self.channel else { return };
+        let Channel::Open { id, token, .. } = self.channel else {
+            return;
+        };
         w.bytes(b"MSGF");
         w.u32(0);
         w.u32(id);
@@ -443,13 +482,32 @@ impl<const N: usize> Server<N> {
             Err(code) => return Ok(Some(self.fault(out, now, request_id, 0, code))),
         };
         // Everything but these needs a session that's been activated, and its token.
-        let open = matches!(kind, GET_ENDPOINTS_REQUEST | FIND_SERVERS_REQUEST | CREATE_SESSION_REQUEST);
+        let open = matches!(
+            kind,
+            GET_ENDPOINTS_REQUEST | FIND_SERVERS_REQUEST | CREATE_SESSION_REQUEST
+        );
         if !open {
-            let session = self.session.filter(|s| matches!(auth.id, Identifier::Opaque(t) if t == s.token));
+            let session = self
+                .session
+                .filter(|s| matches!(auth.id, Identifier::Opaque(t) if t == s.token));
             match session {
-                None => return Ok(Some(self.fault(out, now, request_id, handle, status::BAD_SESSION_ID_INVALID))),
+                None => {
+                    return Ok(Some(self.fault(
+                        out,
+                        now,
+                        request_id,
+                        handle,
+                        status::BAD_SESSION_ID_INVALID,
+                    )));
+                }
                 Some(s) if !s.activated && kind != ACTIVATE_SESSION_REQUEST => {
-                    return Ok(Some(self.fault(out, now, request_id, handle, status::BAD_SESSION_NOT_ACTIVATED)));
+                    return Ok(Some(self.fault(
+                        out,
+                        now,
+                        request_id,
+                        handle,
+                        status::BAD_SESSION_NOT_ACTIVATED,
+                    )));
                 }
                 Some(_) => {}
             }
@@ -461,7 +519,13 @@ impl<const N: usize> Server<N> {
         let result = self.service(now, kind, request_id, handle, &mut r, &mut w);
         match result {
             Ok(true) if !w.full() => Ok(Some(finish(&mut w))),
-            Ok(true) => Ok(Some(self.fault(out, now, request_id, handle, status::BAD_RESPONSE_TOO_LARGE))),
+            Ok(true) => Ok(Some(self.fault(
+                out,
+                now,
+                request_id,
+                handle,
+                status::BAD_RESPONSE_TOO_LARGE,
+            ))),
             Ok(false) => Ok(None),
             Err(code) => Ok(Some(self.fault(out, now, request_id, handle, code))),
         }
@@ -510,7 +574,11 @@ impl<const N: usize> Server<N> {
                 let mut token = [0; 16];
                 self.random_bytes(&mut token);
                 let id = self.fresh_id();
-                let timeout_ms = if timeout.is_nan() { 60_000.0 } else { timeout.clamp(10_000.0, 3_600_000.0) };
+                let timeout_ms = if timeout.is_nan() {
+                    60_000.0
+                } else {
+                    timeout.clamp(10_000.0, 3_600_000.0)
+                };
                 self.session = Some(Session {
                     token,
                     activated: false,
@@ -611,8 +679,12 @@ impl<const N: usize> Server<N> {
                 w.i32(count as i32);
                 for _ in 0..count {
                     let point = r.byte_string()?.unwrap_or(&[]);
-                    let wanted = (point.len() == 4).then(|| u32::from_le_bytes([point[0], point[1], point[2], point[3]]));
-                    let continuation = self.session.and_then(|s| s.continuation).filter(|c| Some(c.id) == wanted);
+                    let wanted =
+                        (point.len() == 4).then(|| u32::from_le_bytes([point[0], point[1], point[2], point[3]]));
+                    let continuation = self
+                        .session
+                        .and_then(|s| s.continuation)
+                        .filter(|c| Some(c.id) == wanted);
                     match continuation {
                         None => {
                             w.u32(status::BAD_CONTINUATION_POINT_INVALID);
@@ -643,7 +715,11 @@ impl<const N: usize> Server<N> {
                     let start = r.node_id()?;
                     let elements = r.array_len()?;
                     let mut at = self.space.find(&start);
-                    let mut code = if at.is_some() { status::GOOD } else { status::BAD_NODE_ID_UNKNOWN };
+                    let mut code = if at.is_some() {
+                        status::GOOD
+                    } else {
+                        status::BAD_NODE_ID_UNKNOWN
+                    };
                     if elements == 0 && code == status::GOOD {
                         code = status::BAD_NOTHING_TO_DO;
                     }
@@ -723,7 +799,9 @@ impl<const N: usize> Server<N> {
                     let value = r.data_value()?;
                     let code = match (self.space.find(&node), attribute, value) {
                         (None, _, _) => status::BAD_NODE_ID_UNKNOWN,
-                        (Some(_), _, _) if range.is_some_and(|range| !range.is_empty()) => status::BAD_INDEX_RANGE_INVALID,
+                        (Some(_), _, _) if range.is_some_and(|range| !range.is_empty()) => {
+                            status::BAD_INDEX_RANGE_INVALID
+                        }
                         (Some(_), ATTRIBUTE_VALUE, None) => status::BAD_TYPE_MISMATCH,
                         (Some(index), ATTRIBUTE_VALUE, Some(value)) => {
                             let code = self.space.write(index, &value, now);
@@ -890,7 +968,10 @@ impl<const N: usize> Server<N> {
                 }
                 w.i32(0);
                 let items = self.subscriptions[at].map_or(0, |s| s.items.iter().flatten().count());
-                self.note(Event::Subscribed { subscription: id, items });
+                self.note(Event::Subscribed {
+                    subscription: id,
+                    items,
+                });
             }
             DELETE_MONITORED_ITEMS_REQUEST => {
                 let id = r.u32()?;
@@ -991,7 +1072,7 @@ impl<const N: usize> Server<N> {
     fn references(&self, node: usize, filter: Filter) -> impl Iterator<Item = Reference> + '_ {
         let forward = filter.direction != 1;
         let inverse = filter.direction != 0;
-        let this = self.space.node(node).copied();
+        let this = self.space.node(node);
         let children = self.space.children(node).filter(move |_| forward).map(Reference::Child);
         let parent = this.and_then(|n| n.parent).filter(|_| inverse).map(Reference::Parent);
         let type_definition = this
@@ -1024,7 +1105,9 @@ impl<const N: usize> Server<N> {
 
     fn wanted(&self, node: usize, reference: Reference, filter: Filter) -> bool {
         let kind = self.reference_type(node, reference);
-        let by_kind = filter.kind.is_none_or(|of| ids::is_reference(kind, of, filter.subtypes));
+        let by_kind = filter
+            .kind
+            .is_none_or(|of| ids::is_reference(kind, of, filter.subtypes));
         let by_class = filter.class_mask == 0 || filter.class_mask & self.target_class(node, reference) != 0;
         by_kind && by_class
     }
@@ -1033,7 +1116,9 @@ impl<const N: usize> Server<N> {
         let code = match self.space.find(node) {
             None => status::BAD_NODE_ID_UNKNOWN,
             Some(_) if filter.direction > 2 => status::BAD_BROWSE_DIRECTION_INVALID,
-            Some(_) if filter.kind.is_some_and(|k| !ids::is_known_reference(k)) => status::BAD_REFERENCE_TYPE_ID_INVALID,
+            Some(_) if filter.kind.is_some_and(|k| !ids::is_known_reference(k)) => {
+                status::BAD_REFERENCE_TYPE_ID_INVALID
+            }
             Some(index) => {
                 self.write_references(w, index, filter, 0, max);
                 return;
@@ -1047,15 +1132,14 @@ impl<const N: usize> Server<N> {
     /// A BrowseResult: references from `offset` on, at most `max` of them if that's not zero, with a
     /// continuation point for the rest.
     fn write_references(&mut self, w: &mut Writer<'_>, node: usize, filter: Filter, offset: usize, max: usize) {
-        let mut found = [Reference::TypeDefinition(0); MAX_REFERENCES];
-        let mut total = 0;
-        for reference in self.references(node, filter).skip(offset) {
-            if total < MAX_REFERENCES {
-                found[total] = reference;
-            }
-            total += 1;
-        }
-        let limit = if max == 0 { MAX_REFERENCES } else { max.min(MAX_REFERENCES) };
+        // Counted, then written as they're found again, rather than kept: LLVM's Xtensa backend can't build a frame
+        // with room for them all.
+        let total = self.references(node, filter).skip(offset).count();
+        let limit = if max == 0 {
+            MAX_REFERENCES
+        } else {
+            max.min(MAX_REFERENCES)
+        };
         let shown = total.min(limit);
         w.u32(status::GOOD);
         if total > shown {
@@ -1074,11 +1158,11 @@ impl<const N: usize> Server<N> {
             w.byte_string(None);
         }
         w.i32(shown as i32);
-        for reference in &found[..shown] {
-            let kind = self.reference_type(node, *reference);
+        for reference in self.references(node, filter).skip(offset).take(shown) {
+            let kind = self.reference_type(node, reference);
             w.node_id(&NodeId::numeric(0, kind));
             w.bool(!matches!(reference, Reference::Parent(_)));
-            match *reference {
+            match reference {
                 Reference::Child(i) | Reference::Parent(i) => {
                     let Some(target) = self.space.node(i) else { continue };
                     w.expanded_node_id(&target.node_id());
@@ -1091,7 +1175,7 @@ impl<const N: usize> Server<N> {
                     w.expanded_node_id(&NodeId::numeric(0, id));
                     w.qualified_name(0, ids::type_name(id));
                     w.localized_text(Some(ids::type_name(id)));
-                    w.u32(self.target_class(node, *reference));
+                    w.u32(self.target_class(node, reference));
                     w.expanded_node_id(&NodeId::NULL);
                 }
             }
@@ -1109,7 +1193,9 @@ impl<const N: usize> Server<N> {
             // Running.
             Content::Computed(Computed::State) => Sample::Int32(0),
             Content::Computed(Computed::ServiceLevel) => Sample::Byte(255),
-            Content::Computed(Computed::NamespaceArray | Computed::ServerArray | Computed::ServerStatus) => return None,
+            Content::Computed(Computed::NamespaceArray | Computed::ServerArray | Computed::ServerStatus) => {
+                return None;
+            }
         })
     }
 
@@ -1148,9 +1234,11 @@ impl<const N: usize> Server<N> {
             },
             ATTRIBUTE_DATA_TYPE if variable => Out::NodeId(NodeId::numeric(0, node.data_type)),
             ATTRIBUTE_VALUE_RANK if variable => Out::Scalar(Value::Int32(node.value_rank)),
-            ATTRIBUTE_ARRAY_DIMENSIONS if variable => {
-                Out::UInt32Array(if node.value_rank == 1 { &one_dimension } else { &no_dimensions })
-            }
+            ATTRIBUTE_ARRAY_DIMENSIONS if variable => Out::UInt32Array(if node.value_rank == 1 {
+                &one_dimension
+            } else {
+                &no_dimensions
+            }),
             ATTRIBUTE_ACCESS_LEVEL | ATTRIBUTE_USER_ACCESS_LEVEL if variable => {
                 Out::Scalar(Value::Byte(1 | u8::from(node.writable) << 1))
             }
@@ -1174,7 +1262,11 @@ impl<const N: usize> Server<N> {
         w.u8(mask);
         self.write_out(w, now, &out);
         if source {
-            w.i64(if node.changed_at != 0 { node.changed_at } else { self.start_time });
+            w.i64(if node.changed_at != 0 {
+                node.changed_at
+            } else {
+                self.start_time
+            });
         }
         if server {
             w.i64(now);
@@ -1229,9 +1321,7 @@ impl<const N: usize> Server<N> {
     /// When `poll` next has something to do, if anything.
     pub fn next_due(&self) -> Option<DateTime> {
         let subscriptions = self.subscriptions.iter().flatten().map(|s| s.next_due);
-        let session = self
-            .session
-            .map(|s| s.last_used + (s.timeout_ms as i64) * TICKS_PER_MS);
+        let session = self.session.map(|s| s.last_used + (s.timeout_ms as i64) * TICKS_PER_MS);
         subscriptions.chain(session).min()
     }
 
@@ -1245,7 +1335,9 @@ impl<const N: usize> Server<N> {
             return None;
         }
         for slot in 0..SUBSCRIPTIONS {
-            let Some(mut subscription) = self.subscriptions[slot] else { continue };
+            let Some(mut subscription) = self.subscriptions[slot] else {
+                continue;
+            };
             if now < subscription.next_due {
                 continue;
             }
@@ -1303,7 +1395,9 @@ impl<const N: usize> Server<N> {
         notify: bool,
         out: &mut [u8],
     ) -> usize {
-        let Some(pending) = self.publishes[request].take() else { return 0 };
+        let Some(pending) = self.publishes[request].take() else {
+            return 0;
+        };
         self.publishes[request..].rotate_left(1);
         subscription.since_publish = 0;
         subscription.since_request = 0;
@@ -1333,7 +1427,13 @@ impl<const N: usize> Server<N> {
             } else {
                 subscription.max_notifications as usize
             };
-            let count = subscription.items.iter().flatten().filter(|i| i.pending).count().min(limit);
+            let count = subscription
+                .items
+                .iter()
+                .flatten()
+                .filter(|i| i.pending)
+                .count()
+                .min(limit);
             w.i32(count as i32);
             let timestamps = subscription.timestamps;
             let mut sent = 0;
@@ -1377,7 +1477,11 @@ fn filter_supported(kind: Option<u32>, body: Option<&[u8]>) -> bool {
 }
 
 fn revise(subscription: &mut Subscription, interval: f64, lifetime: u32, keepalive: u32, max_notifications: u32) {
-    subscription.interval_ms = if interval.is_nan() { 100.0 } else { interval.clamp(50.0, 60_000.0) };
+    subscription.interval_ms = if interval.is_nan() {
+        100.0
+    } else {
+        interval.clamp(50.0, 60_000.0)
+    };
     subscription.keepalive = if keepalive == 0 { 10 } else { keepalive.min(1000) };
     subscription.lifetime = lifetime.clamp(3 * subscription.keepalive, 100_000);
     subscription.max_notifications = max_notifications;

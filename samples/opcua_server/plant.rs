@@ -22,13 +22,21 @@ pub fn build<const N: usize>(space: &mut AddressSpace<N>) -> Plant {
     let plant = NodeId::string(1, "Plant");
     space.add_folder(&objects, 1, Key::String("Plant"), "Plant").unwrap();
     let variable = |space: &mut AddressSpace<N>, id: &'static str, name, value, writable| {
-        space.add_variable(&plant, 1, Key::String(id), name, value, writable).unwrap()
+        space
+            .add_variable(&plant, 1, Key::String(id), name, value, writable)
+            .unwrap()
     };
     Plant {
         temperature: variable(space, "Plant.Temperature", "Temperature", Stored::Double(15.0), false),
         setpoint: variable(space, "Plant.Setpoint", "Setpoint", Stored::Double(20.0), true),
         heater: variable(space, "Plant.HeaterOn", "HeaterOn", Stored::Boolean(false), false),
-        mode: variable(space, "Plant.Mode", "Mode", Stored::String(Text::new("auto").unwrap()), true),
+        mode: variable(
+            space,
+            "Plant.Mode",
+            "Mode",
+            Stored::String(Text::new("auto").unwrap()),
+            true,
+        ),
         writes: variable(space, "Plant.Writes", "Writes", Stored::UInt32(0), false),
     }
 }
@@ -50,7 +58,11 @@ impl Plant {
         let heating = auto && temperature < setpoint;
         // In hundredths, so that it's the same everywhere.
         let hundredths = (temperature * 100.0 + 0.5) as i64;
-        let next = if heating { hundredths + 10 } else { (hundredths - 5).max(1500) };
+        let next = if heating {
+            hundredths + 10
+        } else {
+            (hundredths - 5).max(1500)
+        };
         let next = next as f64 / 100.0;
         let writes = space.writes(self.setpoint) + space.writes(self.mode);
         let _ = space.set(self.temperature, Stored::Double(next), now);

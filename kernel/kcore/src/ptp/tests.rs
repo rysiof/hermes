@@ -126,7 +126,9 @@ fn ptp4l_sync_and_follow_up_are_read() {
     assert_eq!(sync.header.log_interval, -2);
     let follow_up = message::parse(&message_of(L2_FOLLOW_UP)).unwrap();
     assert_eq!(follow_up.header.sequence, sync.header.sequence);
-    let Body::FollowUp { precise_origin, info } = follow_up.body else { panic!() };
+    let Body::FollowUp { precise_origin, info } = follow_up.body else {
+        panic!()
+    };
     // The host's clock, as ptp4l reads it with software timestamps: early November 2026.
     assert_eq!(precise_origin.seconds, 0x6aeb_7c42);
     assert_eq!(precise_origin.nanos, 0x2d1a_6773);
@@ -141,7 +143,9 @@ fn ptp4l_gptp_messages_are_read() {
     assert_eq!(a.path_len, 1);
     assert_eq!(a.path[0], PTP4L_GPTP);
     let follow_up = message::parse(&message_of(GPTP_FOLLOW_UP)).unwrap();
-    let Body::FollowUp { info, .. } = follow_up.body else { panic!() };
+    let Body::FollowUp { info, .. } = follow_up.body else {
+        panic!()
+    };
     assert_eq!(info, Some(message::FollowUpInfo::default()));
     let response = message::parse(&message_of(GPTP_PDELAY_RESP)).unwrap();
     let Body::PdelayResp {
@@ -160,7 +164,9 @@ fn ptp4l_gptp_messages_are_read() {
     );
     assert_eq!(response.header.flags, message::FLAG_TWO_STEP);
     let follow_up = message::parse(&message_of(GPTP_PDELAY_RESP_FOLLOW_UP)).unwrap();
-    let Body::PdelayRespFollowUp { response_origin, .. } = follow_up.body else { panic!() };
+    let Body::PdelayRespFollowUp { response_origin, .. } = follow_up.body else {
+        panic!()
+    };
     // The responder's turnaround: from taking the request in to sending its answer.
     let turnaround = response_origin.to_nanos() - request_receipt.to_nanos();
     assert!((0..10_000_000).contains(&turnaround), "{turnaround}");
@@ -301,10 +307,7 @@ fn timestamps_and_corrections() {
 }
 
 fn dataset(priority1: u8, class: u8, grandmaster: u8, steps: u16, sender: u8, receiver: u8) -> Dataset {
-    let identity = |n: u8| PortIdentity {
-        clock: [n; 8],
-        port: 1,
-    };
+    let identity = |n: u8| PortIdentity { clock: [n; 8], port: 1 };
     Dataset {
         priority1,
         quality: ClockQuality {
@@ -403,7 +406,10 @@ fn what_the_algorithm_recommends() {
     // A clock of class 1 to 127 is passive, not a slave.
     let primary = dataset(128, 6, 3, 0, 3, 3);
     let better = dataset(100, 6, 9, 0, 9, 3);
-    assert_eq!(bmca::recommend(&primary, Some(&better), false), Some(Recommended::Passive));
+    assert_eq!(
+        bmca::recommend(&primary, Some(&better), false),
+        Some(Recommended::Passive)
+    );
 }
 
 #[test]
@@ -449,6 +455,12 @@ fn the_servo_estimates_then_steps_then_holds() {
     let (ppb, state) = servo.sample(100, 2_000_000_000);
     assert_eq!(state, ServoState::Locked);
     assert!((ppb - (50_000.0 + 0.7 * 100.0 + 0.3 * 100.0)).abs() < 1e-6, "{ppb}");
+    // The integral's kept: the same offset again moves it further.
+    let (again, _) = servo.sample(100, 2_125_000_000);
+    assert!(
+        (again - (50_000.0 + 0.3 * 100.0 + 0.7 * 100.0 + 0.3 * 100.0)).abs() < 1e-6,
+        "{again}"
+    );
     // But never past the most it may.
     let (ppb, _) = servo.sample(1_000_000_000, 3_000_000_000);
     assert_eq!(ppb, 500_000.0);
@@ -562,7 +574,8 @@ impl Wire {
                         } else {
                             0
                         };
-                        self.in_flight.push((t + self.delay + extra, to, buffer[..tx.length].to_vec()));
+                        self.in_flight
+                            .push((t + self.delay + extra, to, buffer[..tx.length].to_vec()));
                     }
                 }
             }
@@ -644,15 +657,15 @@ fn the_slave_tells_what_happened() {
         events.push(event);
     }
     // Both their announce timers ran out together, so it was master for a moment, until it heard a better one.
-    let parent = PortIdentity {
-        clock: [1; 8],
-        port: 1,
-    };
+    let parent = PortIdentity { clock: [1; 8], port: 1 };
     let state = |from, to| Event::State { from, to };
     assert_eq!(events[0], state(State::Listening, State::Master));
     assert_eq!(events[1], Event::Parent(parent));
     assert_eq!(events[2], state(State::Master, State::Uncalibrated));
-    assert!(matches!(events[3], Event::Stepped(step) if (step - EPOCH).abs() < 1_000_000), "{events:?}");
+    assert!(
+        matches!(events[3], Event::Stepped(step) if (step - EPOCH).abs() < 1_000_000),
+        "{events:?}"
+    );
     assert_eq!(events[4], state(State::Uncalibrated, State::Slave));
     assert_eq!(events.len(), 5);
 }
@@ -806,16 +819,10 @@ fn a_delay_resp_for_another_port_is_ignored() {
     node.port.transmitted(&node.clock, now);
     let mut header = request.header;
     header.kind = message::DELAY_RESP;
-    header.source = PortIdentity {
-        clock: [1; 8],
-        port: 1,
-    };
+    header.source = PortIdentity { clock: [1; 8], port: 1 };
     let body = Body::DelayResp {
         receive: Timestamp::from_nanos(EPOCH),
-        requesting: PortIdentity {
-            clock: [3; 8],
-            port: 1,
-        },
+        requesting: PortIdentity { clock: [3; 8], port: 1 },
     };
     let length = message::write(&header, &body, &mut buffer);
     node.port.receive(&mut node.clock, &buffer[..length], now + 1);
@@ -896,7 +903,16 @@ fn gptp_needs_a_neighbour_that_answers_and_is_near() {
     };
     let mut wire = Wire::new(
         vec![
-            Node::new(Config { neighbor_prop_delay_thresh: 800, ..gm }, 1, 0, 0, EPOCH),
+            Node::new(
+                Config {
+                    neighbor_prop_delay_thresh: 800,
+                    ..gm
+                },
+                1,
+                0,
+                0,
+                EPOCH,
+            ),
             Node::new(near, 2, 0, 0, 0),
         ],
         25_000,
@@ -910,7 +926,10 @@ fn gptp_needs_a_neighbour_that_answers_and_is_near() {
         neighbor_prop_delay_thresh: 100_000,
         ..Config::GPTP
     };
-    let gm = Config { priority1: 100, ..far_enough };
+    let gm = Config {
+        priority1: 100,
+        ..far_enough
+    };
     let mut wire = Wire::new(
         vec![Node::new(gm, 1, 0, 0, EPOCH), Node::new(far_enough, 2, 0, 0, 0)],
         25_000,
@@ -931,7 +950,10 @@ fn e2e_and_p2p_are_not_mixed() {
         ..fast(Config::DEFAULT)
     };
     let mut wire = Wire::new(
-        vec![Node::new(p2p, 1, 0, 0, EPOCH), Node::new(fast(Config::DEFAULT), 2, 0, 0, 0)],
+        vec![
+            Node::new(p2p, 1, 0, 0, EPOCH),
+            Node::new(fast(Config::DEFAULT), 2, 0, 0, 0),
+        ],
         10_000,
         0,
     );
@@ -940,4 +962,141 @@ fn e2e_and_p2p_are_not_mixed() {
     let slave = &wire.nodes[1];
     assert_eq!(slave.port.state(), State::Uncalibrated);
     assert_eq!(slave.port.status(&slave.clock).path_delay, None);
+}
+
+// A master and a neighbour written by hand, for what the simulated wire never does: corrections from
+// transparent clocks on the way, Sync's origin left rough for its Follow_Up to say exactly, and a neighbour that
+// takes its time to answer on a clock of its own rate.
+
+fn ptp4l_header(kind: u8, sequence: u16, correction_ns: i64, flags: u16, sdo: u8) -> message::Header {
+    message::Header {
+        sdo,
+        kind,
+        version: message::VERSION,
+        length: 0,
+        domain: 0,
+        flags,
+        correction: correction_ns << 16,
+        source: PortIdentity {
+            clock: PTP4L_L2,
+            port: 1,
+        },
+        sequence,
+        log_interval: -3,
+    }
+}
+
+fn deliver(node: &mut Node, header: &message::Header, body: &Body, local: i64) {
+    let mut buffer = [0; message::MAX_MESSAGE];
+    let length = message::write(header, body, &mut buffer);
+    node.port.receive(&mut node.clock, &buffer[..length], local);
+}
+
+#[test]
+fn corrections_on_the_way_are_taken_off_and_a_two_step_sync_waits_for_its_follow_up() {
+    let mut slave = Node::new(fast(Config::DEFAULT), 2, 0, 0, 0);
+    let announce = message_of(L2_ANNOUNCE);
+    slave.port.receive(&mut slave.clock, &announce, 1);
+    slave.port.receive(&mut slave.clock, &announce, 2);
+    assert_eq!(slave.port.state(), State::Uncalibrated);
+    let delay = 30_000;
+    // Transparent clocks held the Sync for 7 us, said in its correction and its Follow_Up's, and the Delay_Req
+    // for 3 us, which the Delay_Resp's says.
+    let (sync_residence, follow_up_residence, request_residence) = (2_000, 5_000, 3_000);
+    let mut buffer = [0; message::MAX_MESSAGE];
+    for round in 1..100u16 {
+        let t = i64::from(round) * 125_000_000;
+        let arrival = t + delay + sync_residence + follow_up_residence;
+        let sync = ptp4l_header(message::SYNC, round, sync_residence, message::FLAG_TWO_STEP, 0);
+        // A two-step Sync's own origin is only roughly when it went: here, not at all.
+        deliver(
+            &mut slave,
+            &sync,
+            &Body::Sync {
+                origin: Timestamp::default(),
+            },
+            arrival,
+        );
+        let follow_up = ptp4l_header(message::FOLLOW_UP, round, follow_up_residence, 0, 0);
+        let precise = Body::FollowUp {
+            precise_origin: Timestamp::from_nanos(EPOCH + t),
+            info: None,
+        };
+        deliver(&mut slave, &follow_up, &precise, arrival + 1_000);
+        let now = arrival + 2_000;
+        slave.port.poll(&mut slave.clock, now);
+        while let Some(tx) = slave.port.transmit(&slave.clock, now, &mut buffer) {
+            slave.port.transmitted(&slave.clock, now);
+            let request = message::parse(&buffer[..tx.length]).unwrap();
+            assert_eq!(request.header.kind, message::DELAY_REQ);
+            let response = ptp4l_header(message::DELAY_RESP, request.header.sequence, request_residence, 0, 0);
+            let body = Body::DelayResp {
+                receive: Timestamp::from_nanos(EPOCH + now + delay + request_residence),
+                requesting: request.header.source,
+            };
+            deliver(&mut slave, &response, &body, now + 2 * delay);
+        }
+        let status = slave.port.status(&slave.clock);
+        if let Some(offset) = status.offset {
+            // The first offset, before anything's been stepped: the slave's clock reads its local time, and the
+            // master's is the epoch on, so it's that far behind, exactly, and the delay is the wire's alone.
+            assert_eq!(offset, -EPOCH);
+            assert_eq!(status.path_delay, Some(delay));
+            return;
+        }
+    }
+    panic!("no offset");
+}
+
+#[test]
+fn a_slow_neighbour_on_a_fast_clock_is_measured_by_its_rate() {
+    let config = Config {
+        neighbor_prop_delay_thresh: 1_000_000,
+        ..Config::GPTP
+    };
+    let mut node = Node::new(config, 2, 0, 0, 0);
+    let delay = 20_000;
+    // The neighbour's clock runs 100 ppm fast, and it takes 10 ms of it to answer.
+    let neighbour = |local: i64| local + local / 10_000;
+    let turnaround = 10_000_000;
+    let mut buffer = [0; message::MAX_MESSAGE];
+    for exchange in 1..8 {
+        let t1 = exchange * 1_000_000_000;
+        node.port.poll(&mut node.clock, t1);
+        let tx = loop {
+            let tx = node.port.transmit(&node.clock, t1, &mut buffer).unwrap();
+            if tx.kind == message::PDELAY_REQ {
+                break tx;
+            }
+        };
+        node.port.transmitted(&node.clock, t1);
+        let request = message::parse(&buffer[..tx.length]).unwrap();
+        let t2 = neighbour(t1 + delay);
+        let t3 = t2 + turnaround;
+        // When it left, by the local clock, and when it got here.
+        let t4 = t3 * 10_000 / 10_001 + delay;
+        let sequence = request.header.sequence;
+        let requesting = request.header.source;
+        let resp = ptp4l_header(message::PDELAY_RESP, sequence, 0, message::FLAG_TWO_STEP, 1);
+        let body = Body::PdelayResp {
+            request_receipt: Timestamp::from_nanos(t2),
+            requesting,
+        };
+        deliver(&mut node, &resp, &body, t4);
+        let follow_up = ptp4l_header(message::PDELAY_RESP_FOLLOW_UP, sequence, 0, 0, 1);
+        let body = Body::PdelayRespFollowUp {
+            response_origin: Timestamp::from_nanos(t3),
+            requesting,
+        };
+        deliver(&mut node, &follow_up, &body, t4 + 1);
+    }
+    let status = node.port.status(&node.clock);
+    assert!(
+        (status.neighbor_rate_ratio - 1.0001).abs() < 1e-7,
+        "{}",
+        status.neighbor_rate_ratio
+    );
+    let measured = status.path_delay.unwrap();
+    assert!((measured - delay).abs() < 10, "{measured}");
+    assert!(status.as_capable);
 }

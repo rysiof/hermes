@@ -136,11 +136,7 @@ pub fn take_event() -> Option<Event> {
 fn run_once(shared: &mut Shared) {
     let Shared { running, rx, tx } = shared;
     let Some(running) = running.as_mut() else { return };
-    loop {
-        let length = match running.device.receive(rx) {
-            Ok(Some(length)) => length,
-            Ok(None) | Err(_) => break,
-        };
+    while let Ok(Some(length)) = running.device.receive(rx) {
         // As soon as it's known to be here: that's this timestamp's whole error.
         let arrived = ptp_clock::local_nanos();
         if let Some(message) = transport::unframe(running.transport, running.mac, &rx[..length]) {
