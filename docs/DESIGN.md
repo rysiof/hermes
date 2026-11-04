@@ -3515,7 +3515,7 @@ has run on hardware, and on QEMU, virtio-rng is the host's `/dev/urandom`, which
 
 `qemu_cortex_m33` stays in Secure state with nothing partitioned, so everything can reach everything. Now there's
 `qemu_cortex_m33_ns`: the same AN505, with the kernel in Non-secure state and a small Secure image beside it that owns
-the rest. This is the split with no secure services yet: PSA's crypto, storage and attestation come next.
+the rest, and serves PSA's Crypto, Internal Trusted Storage, Protected Storage and Initial Attestation APIs to it.
 
 | | Where | Kconfig | Against |
 |---|---|---|---|
@@ -3523,6 +3523,9 @@ the rest. This is the split with no secure services yet: PSA's crypto, storage a
 | The Secure image: SAU, MPCs, PPCs, the security controller, interrupts, BXNS, faults | `boards/qemu_cortex_m33_ns/secure`, on `hermes_tz::secure` | `TRUSTED_EXECUTION_SECURE`, from its `secure.conf` | QEMU's `mps2-an505`, each address checked in the guest |
 | The kernel in Non-secure state: EXC_RETURN per thread | `arch/arm32/src/cortex_m.rs` | `TRUSTED_EXECUTION_NONSECURE`, from the board's defconfig | `arch_conformance` and `stack_limit` in Non-secure state |
 | Calls into the Secure image from threads | `hermes::tz`, on `hermes_tz::nonsecure` | `ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS`, on by default | `tests/trustzone:calls` and `calls_locked` |
+| PSA's secure services, their logic | `hermes_psa`, in `kernel/psa`: no Kconfig, no unsafe | | 20 host tests |
+| The services in the Secure image: buffers checked and copied, stores placed, images measured, entropy | `boards/qemu_cortex_m33_ns/secure/services.rs` | `TFM_PARTITION_CRYPTO`, `_INTERNAL_TRUSTED_STORAGE`, `_PROTECTED_STORAGE`, `_INITIAL_ATTESTATION` | `tests/trustzone:psa_crypto`, `psa_storage`, `psa_persist` |
+| PSA's APIs from Non-secure state | `hermes::psa::{crypto, its, ps, initial_attestation}` | `PSA_CRYPTO_CLIENT`, `SECURE_STORAGE`, and the partitions' | the same, `attestation_host` on the host, and `samples/psa` |
 
 **The layout**, from Arm's AN505 application note, with each address confirmed in the guest before it's used: the
 security controller's peripheral ID says part 0x852 at 0x5008_0000, each MPC's says 0x860 at 0x5800_7000, 0x5800_8000 and
@@ -3576,16 +3579,16 @@ left it clear showed; the Secure image sets it anyway, as on hardware that's wha
 a `b.w`, 8 bytes, at the table's base plus eight times its number in `hermes_tz::abi::Call`, alone in `.gnu.sgstubs`,
 which the linker script puts in the 4 KiB the SAU marks callable, so no other word there can be taken for an SG. Each
 goes to an entry that calls the Rust function, clears r2, r3, r12 and the flags, so that nothing of the Secure image's
-leaves in them, and returns by BXNS. Every call is `fn(u32, u32, u32) -> u64`. There are six: `Version`, `CounterAdd`
+leaves in them, and returns by BXNS. Every call is `fn(u32, u32, u32) -> u64`. There are seven: `Version`, `CounterAdd`
 (which reads, spins, then writes, so two calls inside at once lose an addition, and counts them), `WaitFlag` (polls a
-Non-secure word), `ExpectFault`, `LastFault` and `Overlaps`. A pointer from Non-secure state is checked twice before
+Non-secure word), `ExpectFault`, `LastFault`, `Overlaps`, and `Psa`, for the services below. A pointer from Non-secure state is checked twice before
 it's read: TTA says what the SAU, the IDAU and the Non-secure MPU allow Non-secure state at both ends, but TT knows
 nothing of the SoC's MPCs, so the word has to be in the memory the image gave away, too. Without that, the Secure image
 would read SSRAM2's Non-secure alias for a caller and take the bus error itself, which a mutation showed. The table's
 address reaches the kernel by the devicetree, and the version call checks it's the table this kernel was built for.
 
 **Calls from several threads**, which is what Zephyr's `ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS` is about. Secure
-thread mode runs on PSP_S, a 16 KiB stack set up before BXNS, and its handlers on MSP_S. A Non-secure interrupt during a
+thread mode runs on PSP_S, a 64 KiB stack set up before BXNS, and its handlers on MSP_S. A Non-secure interrupt during a
 call stacks the Secure context on PSP_S, and its handler gets an EXC_RETURN with S set. If the kernel then switches
 threads, the one it switched out has to go back by that EXC_RETURN, to Secure state, so with
 `TRUSTED_EXECUTION_NONSECURE` every thread keeps its own EXC_RETURN in its switch frame, as with an FPU, and a new thread
@@ -3607,7 +3610,7 @@ Both run `calls_from_several_threads_are_one_at_a_time`: three threads at three 
 30,000 spins inside and a millisecond's sleep after, so that one waking finds another inside, and the counter has to come
 out exact with no overlap counted. An interrupt handler is refused, as it would be on the same stack, and so is user
 mode, which has no system call for it. Calls only ever take the Non-secure caller's word for what it's owed: there's no
-client identity, which PSA's services will need.
+client identity, so PSA's services below see every Non-secure caller as FF-M's client -1.
 
 **The runner** starts the Secure image as `-kernel`, and loads the board's image with `-device loader,file=`, which puts
 its ELF's segments in place and leaves the CPU alone; `--image` stays the Non-secure ELF, for decoding the log. A
@@ -3624,6 +3627,97 @@ thread switched out in a Secure call going back as if it weren't, and calls not 
 the Non-secure MPU is the kernel's as before, and isn't set by the Secure image; there's no FPU on this board, so
 nothing about the FP context across states (CPACR_NS, NSACR, lazy stacking's Secure half) is tried; nothing of the
 SysTick but the Non-secure one; and no hardware: this has run only on QEMU's model of the AN505.
+
+**PSA's secure services.** The Secure image serves four of PSA's APIs to the Non-secure kernel, in FF-M's *SFN*
+model rather than IPC: a call runs the service's function on the caller's own thread, on PSP_S, and returns, with no
+partition threads and no messages, as the Secure image has no scheduler to run them. That's FF-M's isolation level 1:
+the services are one image, apart from Non-secure state but not from each other. The logic is `hermes_psa`, plain
+code over memory it's handed, with no Kconfig and no unsafe code, so its 20 tests run on the host; the Secure image's
+`services.rs` is what it can't do itself.
+
+*The call.* `Call::Psa` takes three words, as FF-M's `psa_call` does: a control word with the service, the function and
+the number of buffers each way (up to four), then the addresses of the `in` and `out` arrays of `IoVec`, 32-bit base and
+length. It answers a PSA status, PSA's own codes, with FF-M's `PROGRAMMER_ERROR` for a malformed call and
+`CONNECTION_REFUSED` for a service that isn't built. The Secure image takes one call at a time by a flag of its own,
+whatever the Non-secure side promises, and answers `CONNECTION_BUSY` to a second. It reads each array once, into
+Secure memory, so that what's checked is what's used, and checks it, then every buffer in it, with step 1's check:
+TTA at both ends, for writing too if it's an `out`, and inside the memory it gave away. Each `in` is copied into
+Secure memory before the service sees it, each `out` is filled in Secure memory and copied out after, with its length
+written back into its `IoVec`, and all of it is zeroed after. A buffer is 1 KiB at most. Protected Storage's medium
+isn't memory given away, so it's no buffer either.
+
+*Crypto*, on kernel/crypto's primitives (§7.37), with keys by ID. Volatile keys get IDs from PSA's vendor range and
+live in the service; persistent ones are the caller's ID from the user range, kept in ITS, and survive a reset.
+Operations: import, generate, destroy, get attributes, export, export the public key; sign and verify, message or
+hash, with ECDSA on P-256 and SHA-256 (`k` from RFC 6979, by p256's signer and a small wrapper beside
+`kernel/crypto/src/p256.rs`, for either `ECDSA` or `DETERMINISTIC_ECDSA`) and with Ed25519 (`PURE_EDDSA`); AEAD with
+AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305; SHA-256, -384 and -512; and `generate_random`. A key's policy is its
+usage flags and its one algorithm, checked on every use. No key with a secret in it is made with `EXPORT`, so
+`export_key` gives out public keys alone, and a key pair's public half comes out by `export_public_key`. Not here: key
+derivation, MACs, unauthenticated ciphers, multipart operations, copying keys, RSA, and any curve but these two.
+
+*Internal Trusted Storage* is the last 64 KiB of SSRAM2, `tfm_its_partition`, at its Secure alias: the linker script
+reserves it outside every section, so neither QEMU's loader nor the startup's zeroing touches it, and SSRAM2's MPC
+keeps it Secure. A SHA-256 over the store says whether what's there is a store, as after power-on it's whatever RAM
+held; if it isn't, the store starts empty, with a new hardware unique key from the generator. 48 items of up to 512
+bytes, each with an owner, so the Non-secure client's UIDs, persistent keys and PS's counters can't name each other's.
+`WRITE_ONCE` is kept; PSA's other two flags are taken and have nothing to do here, as ITS is neither readable nor
+replayable from outside.
+
+*Protected Storage* is the last 64 KiB of SSRAM3, `tfm_ps_partition`, given to Non-secure state as external flash
+would be reachable, so that only cryptography protects it. A slot is a header (magic, flags, UID, length, counter),
+a nonce, a tag and the data, sealed with AES-256-GCM under a key HKDF derives from the HUK in Secure state, a fresh
+random nonce each write, the header as additional data. The counter is the store's generation at the write, which
+only rises, and ITS keeps the counter and flags each item must have. A slot that doesn't authenticate is
+`INVALID_SIGNATURE`; one that does but is older than ITS says, or that ITS says exists but can't be found, is
+`DATA_CORRUPT`. ITS is written before the slot, so a write cut short leaves an item refused as old, not an old copy
+believed.
+
+*Initial Attestation* answers a token for a challenge of 32, 48 or 64 bytes: an EAT as COSE_Sign1 (RFC 9052 §4.2,
+tag 18) with ES256, `{1: -7}` as the protected header and nothing unprotected, signed over the `Signature1` structure.
+The claims are the PSA token's, profile `PSA_2_0_0`, with the keys TF-M uses for it: the nonce (10), the instance ID
+(256: 0x01 and SHA-256 of the IAK's public key), the profile (265), the client ID (2394, -1), the security lifecycle
+(2395), the implementation ID (2396), the boot seed (2397: 32 random bytes per boot), and the software components
+(2399): `SPE`, SHA-256 of the Secure image's code and initialized data, which is also the implementation ID, and
+`NSPE`, SHA-256 of the whole 2 MiB of the Non-secure image's code memory, both measured at boot before the MPCs give
+any of it away. `tests/trustzone:attestation_host` is a `py_test` that runs the image, gives it a random challenge on
+its console, and checks the token with `attestation_check.py`: CBOR from RFC 8949, COSE_Sign1 from RFC 9052 and ECDSA
+on P-256 from FIPS 186-5, all in plain Python, as the tests' Python 3.13 has no `cbor2` or `cryptography`, and a
+self-test against RFC 6979's signature of "sample" so that a verifier refusing everything can't pass. The signature has
+to verify with the IAK's public key, which the checker holds and doesn't take from the device; the nonce has to be
+the challenge; the instance ID the key's; the `NSPE` measurement the hash of what QEMU's loader put there, computed
+from the ELF's segments on the host; and every byte of the token flipped by 0x01 and by 0x80, 936 tokens, has to fail.
+
+| What | Label | Why |
+|---|---|---|
+| The call, its checks, Crypto, ITS and PS from Non-secure state | *runs* | `psa_crypto`, 11 cases, and `psa_storage`, 6, on QEMU's AN505 |
+| Persistence of keys and items across a reset that keeps power | *runs* | `psa_persist`: a real reset by `sys_reboot`, counted in QEMU's log, with the Secure image starting again and keeping its store |
+| Persistence across power off, or a QEMU restart | *model* | The AN505 under QEMU has no non-volatile memory: SSRAM is gone when QEMU stops. A host file by semihosting would persist, but the Non-secure image could open it by semihosting as well, so it'd be persistence with no isolation |
+| Entropy | *model* | The AN505 has no TRNG. The Secure image reads 48 bytes of the host's `/dev/urandom` by semihosting at boot to seed its HMAC-DRBG, which the Non-secure side could do too |
+| The HUK | *model* | No fuse: it's made with the store, from that entropy, and lives in ITS |
+| The IAK | *model* | A development key built into the Secure image, SHA-256 of a fixed string, the same in every image, as TF-M's development builds have one; a product's would be provisioned. The lifecycle is "unknown", and each component's signer ID is zeros, as nothing is signed at boot |
+| Attestation tokens | *runs*, verified independently | `attestation_host`, on the host |
+
+Kconfig, with Zephyr's and TF-M's names, as the same board configuration builds both images. In the Secure image,
+`TFM_PARTITION_CRYPTO`, `TFM_PARTITION_INTERNAL_TRUSTED_STORAGE`, `TFM_PARTITION_PROTECTED_STORAGE` (which needs ITS) and
+`TFM_PARTITION_INITIAL_ATTESTATION` each gate that service's arm of the dispatch, so that without it, it isn't built,
+`hermes_psa` being generic over PS's medium and so compiled only where it's called, and calls are refused; without ITS
+there are no persistent keys. In the Non-secure image, `PSA_CRYPTO_CLIENT` builds `hermes::psa::crypto`, and
+`SECURE_STORAGE` with each storage partition `hermes::psa::its` and `ps`, and attestation's partition its client.
+Zephyr's own `SECURE_STORAGE` implements ITS and PS in the same image, for boards without TF-M; here the name means the
+API, served by the Secure image, as with TF-M.
+
+What's tried: `psa_crypto`, `psa_storage`, `psa_persist`, `attestation_host`, `samples/psa`, and 14 mutations in
+`ci/mutation_test.py`, `psa:`, each of which fails one of them: a key with a secret exported, or made exportable, or used
+beyond its usage; buffers written or read for the caller unchecked, the arrays of them unchecked, or buffers checked by
+TT alone; ITS kept where Non-secure state can reach it; PS believing a slot that doesn't authenticate, or forgetting its rollback
+counter; ITS forgotten at every reset; and attestation signing the payload rather than `Signature1`, ignoring the
+challenge, or measuring half the Non-secure image. The arrays of buffers needed a case of their own: `psa_crypto` stores
+a good `IoVec` as an ITS item and names it as the `out` array, which unchecked would have the Secure image fill a buffer
+and write its length into ITS. And the mutation giving ITS's blocks to Non-secure state was at first caught only
+because the Secure image then faulted on its own store, as the MPC refuses its Secure alias too; it's now ITS moved to
+its Non-secure alias as well, which works, and `psa_storage` reading it is what fails. Not done: TF-M itself, MCUboot and a measured or secure boot, client identities beyond
+"Non-secure", IPC, PSA's Firmware Update API, and isolation of the services from each other.
 
 ## 8. Physical boards
 
