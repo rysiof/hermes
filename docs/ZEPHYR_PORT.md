@@ -257,6 +257,25 @@ POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB's device 
 `ieee802154`, `memc`, `mspi`, `mipi_dsi`, `mipi_dbi`, `fpga`, `xen`, and vendor parts of every class above. `modem` runs against our own simulator of 3GPP's AT commands and CMUX (§7.43), as no
 emulator here has a modem; every vendor's modem driver is absent.
 
+## Functional safety
+
+Zephyr's safety committee works toward certifying a subset of its kernel to IEC 61508, with requirements kept apart from the
+code, coding guidelines drawn from MISRA C, and static analysis in CI. Hermes has the evidence below for its kernel core
+(`docs/DESIGN.md` §7.51, `docs/safety/SAFETY_MANUAL.md`). Here *runs* means a CI check produces or holds it; nothing is
+certified.
+
+| Zephyr's safety work | Hermes | Label | Notes |
+|---|---|---|---|
+| Requirements, traced to tests | `docs/safety/requirements/*.toml`, `// verifies:` tags, `docs/safety/TRACE_MATRIX.md` | *runs* | `//tools/safety:repo_test` fails on an untested requirement, an unknown ID, a tagged file no target builds, or a stale matrix |
+| A failure modes analysis | `docs/safety/fmea.toml`, each row's detection shown by entries of `ci/mutation_test.py` | *runs* | The same test holds each entry to exist and to fail a test of the row's requirements |
+| Statement coverage of the kernel | `ci/coverage.sh` over kcore's host tests, thresholds in `docs/safety/coverage.toml` | *runs* | Line and function coverage, test code left out |
+| Coverage on the target, of the kernel shell and the ports | | *absent* | Images built through the board transition aren't instrumented, and bare-metal targets have no profiler runtime |
+| Branch coverage, MC/DC | | *absent* | Nightly rustc only |
+| Coding guidelines and their deviations | clippy `-Dwarnings`, `undocumented_unsafe_blocks`, `unsafe_op_in_unsafe_fn`; `docs/safety/unsafe_budget.toml` | *runs* | Every `unsafe` site per crate held to an exact budget |
+| A safety manual, and a configuration for certification | `docs/safety/SAFETY_MANUAL.md`, `tests/safety/safety.conf` | *runs* | Kernel suites on the profile on four boards; its images' symbols checked against a control; the manual's profile table against the `.conf` |
+| Tool qualification | | *absent* | Classified in the manual's §8, with what would qualify each tool; `tests/meta` is the start for the runner |
+| Certification | | *absent* | |
+
 ## Not attempted
 
 The roughly 1,100 boards with no emulator, and SoC support for them. With nothing to run a board on, adding one
