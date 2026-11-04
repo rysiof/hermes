@@ -147,6 +147,8 @@ pub struct FakeDevice {
     pub fault: Option<Fault>,
     pub resets: usize,
     pub halts_cleared: Vec<u8>,
+    /// Reads of bulk IN that it's STALLed.
+    pub stalls: usize,
     pub largest_transfer: usize,
     attention: bool,
     halted_in: bool,
@@ -170,6 +172,7 @@ impl FakeDevice {
             fault: None,
             resets: 0,
             halts_cleared: Vec::new(),
+            stalls: 0,
             largest_transfer: 0,
             attention: true,
             halted_in: false,
@@ -352,6 +355,7 @@ impl Pipes for FakeDevice {
     fn bulk_in(&mut self, endpoint: u8, buffer: &mut [u8]) -> Result<usize, UsbError> {
         assert_eq!(endpoint, 0x81);
         if self.halted_in {
+            self.stalls += 1;
             return Err(UsbError::Stall);
         }
         match core::mem::replace(&mut self.state, State::Cbw) {
@@ -362,6 +366,7 @@ impl Pipes for FakeDevice {
                     self.status = 1;
                     self.residue = self.length;
                     self.state = State::Csw;
+                    self.stalls += 1;
                     return Err(UsbError::Stall);
                 }
                 let length = data.len().min(buffer.len());
@@ -376,6 +381,7 @@ impl Pipes for FakeDevice {
                     self.now = None;
                     self.halted_in = true;
                     self.state = State::Csw;
+                    self.stalls += 1;
                     return Err(UsbError::Stall);
                 }
                 let csw = self.csw();

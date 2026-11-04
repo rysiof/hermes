@@ -435,6 +435,8 @@ mod tests {
         // The device says it failed, after the halt's cleared, and the sense is what it says.
         assert_eq!(bot.read(&mut device, 0, &mut buffer), Err(UsbError::Transaction));
         assert_eq!(device.halts_cleared, [0x81]);
+        // Cleared before the CSW's asked for, so that isn't STALLed too.
+        assert_eq!(device.stalls, 1);
         assert_eq!(device.resets, 0);
         bot.read(&mut device, 0, &mut buffer).unwrap();
     }

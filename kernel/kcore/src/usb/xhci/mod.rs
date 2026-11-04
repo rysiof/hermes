@@ -930,3 +930,6 @@ impl<R: Regs, M: SharedMemory> Xhci<R, M> {
         self.interrupts
     }
 }
+
+#[cfg(test)]
+mod model;

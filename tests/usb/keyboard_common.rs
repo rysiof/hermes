@@ -82,6 +82,16 @@ hermes::ktest! {
         assert_eq!(next_key(), Event::key(KEY_LEFTSHIFT, false));
     }
 
+    fn a_key_held_while_another_is_pressed_stays_held() {
+        keyboard();
+        // A, then B with A held, then B let go, then A: A isn't let go when B comes.
+        press("a-b");
+        assert_eq!(next_key(), Event::key(KEY_A, true));
+        assert_eq!(next_key(), Event::key(KEY_B, true));
+        assert_eq!(next_key(), Event::key(KEY_B, false));
+        assert_eq!(next_key(), Event::key(KEY_A, false));
+    }
+
     fn keys_keep_coming_past_the_end_of_the_endpoints_ring() {
         keyboard();
         // A TD each report, two reports a key: the ring of 63 goes round more than once.
