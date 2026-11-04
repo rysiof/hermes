@@ -2604,11 +2604,11 @@ A full list of out-of-order pieces mustn't stop the very next byte from being ta
 - *Runs*: Ethernet on `virtio-net` (PCI on all four boards, MMIO on `qemu_arm64` and `qemu_riscv64`), ARP, IPv4, ICMPv4, IPv4 fragments both ways, UDP, TCP, sockets and poll integration, loopback (with `native_sim`), IPv6, ICMPv6, NDP, SLAAC, duplicate address detection's success path, DHCPv4 (discover to bound, on slirp), DNS with CNAMEs, SNTP, MQTT 3.1.1 at QoS 0 and 1 with keep-alive, CoAP with retransmission, HTTP/1.1 client and server, TFTP both ways, WebSocket client.
 - *Model*: TCP's loss, reordering, fast retransmit, congestion control, zero windows and challenge ACKs. DHCP's renewal, rebinding, expiry and NAK. Duplicate address detection failing, routers expiring. IPv6 fragments from anything but itself. `Ethernet` on anything but `virtio-net`, which is the only device there is.
 - *Absent, of Zephyr's 1,281 Kconfig symbols and 260,000 lines of C in `subsys/net`*:
-  - **L2**: all but Ethernet. PPP, 802.15.4 and 6LoWPAN, Wi-Fi, CAN, OpenThread, virtual interfaces, VLANs, bridging, LLDP, TSN, promiscuous mode, zero-copy. gPTP is §7.42's, on a device of its own.
+  - **L2**: all but Ethernet and PPP, which is §7.43's. 802.15.4 and 6LoWPAN, Wi-Fi, CAN, OpenThread, virtual interfaces, VLANs, bridging, LLDP, TSN, promiscuous mode, zero-copy. gPTP is §7.42's, on a device of its own.
   - **IP**: forwarding and a routing table of more than a gateway, IGMP and MLD (so joining multicast groups: virtio-net without its control queue gets all frames anyway, and a real switch might not send them), PMTU discovery, IPv4 autoconfiguration and address conflict detection, IPv6 privacy extensions, NAT, packet filters, traffic classes, `net_mgmt` events and `conn_mgr`, DHCPv6, DHCP's server, a shell.
   - **TCP**: selective acknowledgment, window scaling so windows stop at 64 KiB, timestamps and PAWS, keepalive, ECN. TIME-WAIT is 1.5 s rather than 2 MSL, as Zephyr's is by default, and a socket in it can be taken for a new connection if nothing else is free.
   - **Sockets**: any POSIX-shaped API, `getaddrinfo`, DTLS, TLS below 1.3, raw and packet sockets, socketpair, socket services, offloading. TLS 1.3 is §7.37's. And **user mode**: none of this can be called from a user thread or a module.
-  - **Protocols**: LwM2M, QUIC, SSH, FTP, SOCKS, RTP, MQTT-SN, OCPP, WireGuard, zperf, Prometheus, mDNS and LLMNR, and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will or credentials, and TLS only as §7.37 has it; CoAP is a client with no block-wise transfer or Observe; HTTP is one exchange per connection, with no HTTP/2 or chunked requests, and HTTPS only as a client; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
+  - **Protocols**: LwM2M's client is §7.43's. QUIC, SSH, FTP, SOCKS, RTP, MQTT-SN, OCPP, WireGuard, zperf, Prometheus, mDNS and LLMNR, and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will or credentials, and TLS only as §7.37 has it; CoAP is a client with no block-wise transfer or Observe; HTTP is one exchange per connection, with no HTTP/2 or chunked requests, and HTTPS only as a client; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
 
 **Limits.** The driver polls, as all of virtio does, so the thread wakes every `CONFIG_NET_POLL_INTERVAL_MS` for as long as there's a device, and latency is about that, and what can come in is 8 frames per wake-up. `NET_MAX_CONTEXTS` sockets of each kind, each with its buffers all the time: with defaults that's about 130 KiB for TCP. Random numbers for sequence numbers, ports, DHCP and DNS IDs are `hermes::random`'s, which isn't cryptographic and is only as good as what seeded it, and a board with no entropy source seeds it with the clock: that's what RFC 6528 is meant to defend against, and without a real source it doesn't. Nothing here guards against an attacker who can see the traffic but TLS (§7.37), which is TCP only, and only for what's written to use it. A socket's `Event` is `FAILED` once and for ever, with what went wrong said by the next call. ICMP errors are never acted on, so a host saying a port is unreachable to UDP goes unheard, and TCP finds out by timing out. A neighbour that's stopped answering stays believed until its 60 s are up, as this has only "known" and "being asked", where RFC 4861 has reachability confirmation. Cortex-M0 can't have any of it, for want of both RAM and CAS. `native_sim` has only loopback, as it has no simulated Ethernet device, and a flood there would prove nothing, as time only passes when every thread is asleep.
 
@@ -4371,6 +4371,113 @@ first, by hand, as the simulated wire never does them: corrections, a two-step S
 servo's integral, the rate and timescale held in holdover. The
 kernel's own mutations, a departure never told to the port and subscriptions never sampled, are caught by the samples on QEMU, and
 a client coil written as 0x00ff by pymodbus's server refusing it.
+
+### 7.43 Cellular and constrained-IoT device management: PPP, the modem subsystem and LwM2M
+
+A device on a cellular modem gets to the network the way Zephyr's `modem_cellular` takes it: AT commands on a UART to
+learn what the modem is and to register, 3GPP TS 27.010's multiplexer splitting the line into channels, a PDP context
+and `ATD*99***1#` on one of them, and PPP over the data call, which is a network interface like any other. What it
+then usually talks is OMA's LwM2M, to a management server that reads, writes, executes and observes its objects.
+
+**Where things are.** As with networking (§7.27), everything that decides anything is in kcore, in safe code with no
+clock or device: `kcore::net::ppp` (RFC 1662's framing and FCS in `hdlc`, RFC 1661's automaton in `fsm`, LCP, PAP,
+CHAP with its own MD5, IPCP), `kcore::modem::chat` and `kcore::modem::cmux`, and `kcore::lwm2m` (TLV, SenML-JSON,
+plain text and link format in `content`, the objects in `objects`, the client in `client`, which is CoAP as bytes
+over §7.27's codec). The kernel holds and waits: `hermes::modem::pipe` is a byte stream to a modem;
+`hermes::modem::uart` is the board's modem UART as one, by its receive interrupt into a ring; `hermes::modem::cmux`
+is a thread that reads the line and gives each channel a pipe of its own; `hermes::modem::chat` runs a script on a
+pipe in the caller's thread; `hermes::modem::cellular` puts them together; `hermes::net::ppp` is a thread running
+PPP on any pipe; and `hermes::net::lwm2m` runs the client on a UDP socket in the caller's thread.
+
+```rust
+let modem = hermes::modem::cellular::bring_up(&Config { apn: "internet", ..Config::default() })?;
+// modem.interface is up, with the address IPCP gave: sockets reach the network through it.
+let mut client = lwm2m::Client::new(server, "node-1", objects)?;
+client.start();
+loop {
+    match client.step(Timeout::from_millis(1000))? {
+        Some(Event::Executed(path)) if path == lwm2m::REBOOT => break,
+        _ => client.set_temperature(read_sensor()),
+    }
+}
+```
+
+**PPP is an L2 with no addresses.** The stack (§7.27) had only Ethernet. It now has point-to-point interfaces,
+`Stack::add_point_to_point`: what's sent on one is the IP packet with nothing in front, nothing is resolved, and
+everything routed to it goes to the far end, as IPCP's address comes with a prefix of 32 and the far end as gateway.
+IPv6 doesn't start on one, as IPV6CP isn't here. The PPP thread hands the stack packets through a queue, the stack's
+thread sends with the link's lock, and the PPP thread tells the interface its address only after letting go of its
+own lock, as the two threads take them in opposite orders. LCP's packets always go with every control character
+escaped and nothing compressed, whatever was agreed, as RFC 1662 §7 says; the map this end asked for is what it then
+drops bare control characters by, so that's followed as soon as it's acked.
+
+**The modem's line.** Boards get `chosen { hermes,modem-uart }`, a second UART that is QEMU's second `-serial`: COM2
+on `qemu_x86_64`'s q35, the second PL011 `virt` makes when given two, and UART 1 of `qemu_cortex_m3`'s AN385.
+`MODEM_BACKEND_UART` is that UART driven by its interrupts; the CMSDK UART's one-byte buffer means QEMU holds back
+what the guest hasn't taken, so nothing's lost to it, only slowed. A channel and the line are both pipes, so chat and
+PPP don't know which they're on. A pipe's reader has to be one thread: CMUX stops reading the line when it's closed
+down, and PPP its pipe when it's stopped, as otherwise each eats the AT replies of the next bring-up, which is how
+`shut_down_and_up_again` failed first.
+
+**LwM2M's lifetime.** A server forgets a client that hasn't updated within its lifetime, so the Update goes 10 s
+early, or halfway through a lifetime under 20 s. A Write of the Server object's lifetime sends an Update with the new
+`lt` at once; an Update answered 4.04 registers again. A Write to an instance is all or nothing: it's written to a
+copy of the objects, which replaces them only if every resource took it. Security is neither registered nor readable:
+4.01. Observations notify on change, no sooner than `pmin` after the last, and at `pmax` regardless, with pmin and
+pmax from Write-Attributes on the path or what's above it, or else the Server object's defaults. Notifications are
+non-confirmable; a Reset to one cancels its observation. A confirmable request sent again gets the same answer again,
+not the same thing done twice.
+
+**What it's tested against.** pppd is on the host, but it needs `/dev/ppp`, which is root's alone: in a user
+namespace it gets "Couldn't open the /dev/ppp device: Permission denied", and with `noauth` outside one it refuses to
+run unprivileged at all. So the far end of PPP and the modem are ours, in Python, written from the RFCs and 3GPP's
+specifications rather than from this code: `tools/modem_peer/ppp.py` is the network's end, the authenticator and
+the end with the addresses, with an IPv4 host of its own behind it, and `tools/modem_peer/modem.py` is a modem's
+command interpreter and multiplexer, as the responder. Their own framing is checked against the specifications'
+numbers in `modem_peer_test`, and they reach the guest through the runner's new serial peers:
+`tools/qemu_runner/serial_peer.py` runs a test's script beside QEMU on a Unix socket for `-serial unix:`, and judges
+the run by what the script says when told to stop. LwM2M's far end is not ours: it's Eclipse Leshan's demo server,
+2.0.0-M18, fetched as a jar with its sha256 by `http_file` and run on the host's Java, and driven by its REST API
+from `tools/modem_peer/lwm2m_checks.py`.
+
+| Test | Boards | The far end |
+|---|---|---|
+| `kcore::net::ppp`, `kcore::modem`, `kcore::lwm2m` (`kcore_cellular_test`, 64 cases) | The host | Packets and frames written out by hand from the RFCs' and 27.010's layouts; the frames every 27.010 trace starts with, byte for byte; RFC 1321's MD5 suite; LwM2M's TLV example; a CoAP server in the test |
+| `//tests/cellular:ppp` | `qemu_x86_64`, `qemu_arm64`, `qemu_cortex_m3` | Our Python PPP on the modem UART: LCP with ACCM 0 and magic numbers, CHAP-MD5, IPCP by Nak with a DNS server, a ping, UDP echo of every byte value and of 1400 bytes, LCP echoes both ways, one frame with a bad FCS that must go unanswered, then Terminate and up again |
+| `//tests/cellular:modem` | The same | Our modem simulator: AT identity and registration, CMUX with MSC both ways and one frame with a bad FCS, a PDP context, the dial, PPP with PAP, then UDP and CoAP to the far end; shut down by Terminate and CLD, and brought up again |
+| `//tests/cellular:lwm2m`, `samples/lwm2m_client` | `qemu_x86_64`, `qemu_arm64`, `qemu_riscv64`, by slirp | Leshan: registration, reads in text, TLV and SenML-JSON, Security refused, a write in TLV read back, Discover, Write-Attributes, Observe with three notifications of changing values, cancelled, a new lifetime and its Update, the next Update before it runs out, and Reboot executed, which de-registers |
+| `samples/cellular` | `qemu_x86_64`, `qemu_arm64`, `qemu_cortex_m3` | All of it: our modem simulator and PPP, with UDP to the PPP peer's port 5683 relayed to Leshan on the host, which does what it does in the row above. So a Cortex-M3 with no Ethernet is managed by Leshan through a modem |
+
+**What testing found.** IPCP gives the address by Nak, and IMSI only with the radio on: our modem refused `AT+CIMI`
+before `AT+CFUN=1`, as real ones do, and the driver asked in the other order. ktest's cases run in the order the
+linker leaves them, not as written, so a case that stopped the link ran before the ping. Two readers of one pipe, as
+above. Leshan 2.0.0-M18 binds its CoAP-over-TLS endpoint with its TCP endpoint's port when given an address, so it's
+given only a port; and its event stream says nothing unless asked for `text/event-stream`. In 27.010's basic option,
+DLCI 62 as a response is an address byte that is the flag, so DLCIs stop at 61, as the specification reserves the
+rest.
+
+**What each thing is, by the rules of `docs/ZEPHYR_PORT.md`.**
+
+- *Runs*: PPP's framing, LCP, PAP, CHAP-MD5 and IPCP with DNS, as a client, against our own Python peer; the modem
+  UART on three boards; chat scripts, CMUX and the cellular driver against our own modem simulator; LwM2M 1.1's
+  registration, Update and De-register, Read, Write, Execute, Discover, Write-Attributes and Observe, in TLV,
+  SenML-JSON and text, with objects 0, 1, 3 and 3303, against Leshan, by slirp and through the modem.
+- *Model*: none of it is a model of a device: the modem is simulated, and labelled as ours wherever it's used. What
+  the simulator doesn't do, no test does: real modems' URCs at odd moments, their quirks, power and reset lines.
+- *Absent*: DTLS, so LwM2M's security modes other than NoSec, and CoAPS; bootstrap; queue mode, SMS binding, Send,
+  composite operations, Create and Delete; LwM2M-JSON, CBOR and SenML-CBOR; block-wise transfer, so a read must fit
+  in one datagram of 1152 bytes; PPP as the end that authenticates, PPP's server side, IPV6CP, Van Jacobson
+  compression, multilink, callback, LCP's Max-Failure; CMUX's advanced option, flow control by FCon and FCoff, and
+  PN negotiation; modem power, reset and ring lines; GNSS, SMS and every vendor's modem driver; the modem shell.
+
+**Mutations.** 47 in `ci/mutation_test.py`, under `cellular:`: PPP's FCS and its map both ways, the automaton
+opening on one Ack, renegotiation, the restart counter and Terminate-Ack, an Ack of something else, magic loopback,
+echoes, IPv4 before IPCP, PAP skipped, CHAP's identifier, the address from IPCP's Nak; the stack's point-to-point
+routes; chat's aborts, timeouts and wildcards; CMUX's FCS and what it covers, MSC, SABM's retries, closed channels,
+and both pipes' readers; LwM2M's lifetime, its Update, Security, all-or-nothing writes, duplicates, pmin and pmax,
+Observe's sequence and Reset, CoAP's back-off, TLV's signs and lengths, SenML's base name. All 47 are caught. One survived at first: a
+confirmable request sent again and done again, as the test's request was the Registration Update Trigger, which only
+sets a flag that's as set twice as once; it's now Reboot, whose second delivery mustn't reach the application.
 
 ## 8. Physical boards
 

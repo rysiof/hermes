@@ -100,6 +100,14 @@ for board in "${!PLATFORMS[@]}"; do
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
             "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_DHCPV4=y,NET_IPV4_FRAGMENT=y,NET_IPV6_FRAGMENT=y,NET_IPV6_DAD=y,POLL=y,DNS_RESOLVER=y,SNTP=y,MQTT_LIB=y,COAP=y,HTTP_CLIENT=y,HTTP_SERVER=y,TFTP_LIB=y,WEBSOCKET_CLIENT=y,CSPRNG=y,NET_TLS=y,NET_TLS_SERVER=y,MQTT_LIB_TLS=y,MODBUS=y,OPCUA_SERVER=y,PTP=y,NET_L2_PTP=y,NET_GPTP=y" //kernel:kernel || status=1
     fi
+    # The modem subsystem, PPP and LwM2M, on the boards with a modem UART in their devicetree: §7.43.
+    case "${board}" in
+        qemu_x86_64 | qemu_arm64 | qemu_cortex_m3)
+            bazel build --config=lint --keep_going \
+                "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,UART_INTERRUPT_DRIVEN=y,MODEM_MODULES=y,NET_L2_PPP=y,NET_PPP=y,MODEM_CELLULAR=y,LWM2M=y,LWM2M_IPSO_TEMP_SENSOR=y" //kernel:kernel || status=1
+            ;;
+    esac
     # Virtio's drivers only exist in an image that enables their devices, which none does by default.
     if [[ "${board}" != native_sim && "${board}" != qemu_cortex_* && "${board}" != qemu_raspi3b && "${board}" != qemu_zynq_a9 && "${board}" != qemu_zcu102 && "${board}" != qemu_versal && "${board}" != qemu_sifive_u && "${board}" != qemu_riscv32e && "${board}" != qemu_riscv32_xip && "${board}" != qemu_malta && "${board}" != qemu_leon3 && "${board}" != qemu_x86 && "${board}" != qemu_xtensa ]]; then
         bazel build --config=lint --keep_going \

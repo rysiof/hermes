@@ -20,6 +20,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py psa:       # PSA's services alone: keys, buffers, both stores and attestation
     ci/mutation_test.py canopen: ethercat:  # industrial fieldbuses
     ci/mutation_test.py ptp: gptp: opcua: modbus:  # industrial networking
+    ci/mutation_test.py cellular:  # PPP, the modem's chat scripts and CMUX, and LwM2M
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1681,6 +1682,53 @@ MUTATIONS = [
  ('modbus: any echo taken', 'kernel/kcore/src/modbus.rs', '    if response == request {\n', '    if true {\n', '//kernel/kcore:kcore_test'),
  ("modbus: the client's coil on as 0x00ff", 'kernel/src/net/modbus.rs', 'if on { 0xff00 } else { 0 }', 'if on { 0x00ff } else { 0 }', '//samples/modbus:modbus_pymodbus_test_qemu_riscv32'),
  ("runner: a tap peer's failure ignored", 'tools/qemu_runner/tap_peer.py', 'if self.process.returncode not in (0, None) and not self.problems:', 'if False:', '//tools/qemu_runner:qemu_runner_test'),
+ ('cellular: ppp FCS not checked', 'kernel/kcore/src/net/ppp/hdlc.rs', 'if fcs16(FCS_INIT, &self.buffer[..length]) != FCS_GOOD {', 'if false {', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: ppp FCS not checked, on QEMU', 'kernel/kcore/src/net/ppp/hdlc.rs', 'if fcs16(FCS_INIT, &self.buffer[..length]) != FCS_GOOD {', 'if false {', '//tests/cellular:ppp_qemu_cortex_m3'),
+ ('cellular: ppp control characters not escaped', 'kernel/kcore/src/net/ppp/hdlc.rs', 'if byte == FLAG || byte == ESCAPE || (byte < 0x20 && self.accm & (1 << byte) != 0) {', 'if byte == FLAG || byte == ESCAPE {', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: ppp received map not followed', 'kernel/kcore/src/net/ppp/mod.rs', '    pub fn rx_accm(&self) -> u32 {\n        self.rx_accm\n    }', '    pub fn rx_accm(&self) -> u32 {\n        hdlc::DEFAULT_ACCM\n    }', '//tests/cellular:ppp_qemu_cortex_m3'),
+ ('cellular: lcp open on our ack alone', 'kernel/kcore/src/net/ppp/fsm.rs', '            (Rca, ReqSent) => {\n                self.irc_configure();\n                self.go(AckRcvd, now, &[])\n            }', '            (Rca, ReqSent) => {\n                self.irc_configure();\n                self.go(Opened, now, &[Tlu])\n            }', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lcp request when open not renegotiated', 'kernel/kcore/src/net/ppp/fsm.rs', '(RcrGood, Opened) => self.go(AckSent, now, &[Tld, Scr, Sca]),', '(RcrGood, Opened) => self.go(Opened, now, &[Sca]),', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lcp restart counter never runs out', 'kernel/kcore/src/net/ppp/fsm.rs', '        let plus = self.counter > 0;', '        let plus = true;', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lcp terminate request not acked', 'kernel/kcore/src/net/ppp/fsm.rs', '                let actions = self.go(Stopping, now, &[Tld, Sta]);', '                let actions = self.go(Stopping, now, &[Tld]);', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lcp ack of something else taken', 'kernel/kcore/src/net/ppp/mod.rs', 'if p.id != self.request_id || &expected.finish()[4..] != p.data {', 'if p.id != self.request_id {', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lcp magic loopback not seen', 'kernel/kcore/src/net/ppp/mod.rs', 'if magic == self.magic && self.ask_magic {', 'if false {', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lcp echo of our own magic counted', 'kernel/kcore/src/net/ppp/mod.rs', 'if p.id == self.echo_id && magic != Some(self.lcp.options.magic) {', 'if p.id == self.echo_id {', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lcp dead link never noticed', 'kernel/kcore/src/net/ppp/mod.rs', '            if self.echo_unanswered >= self.config.echo_failures {', '            if false {', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: ppp IPv4 before IPCP', 'kernel/kcore/src/net/ppp/mod.rs', '            PROTOCOL_IPV4 if self.ipcp.fsm.is_opened() => {', '            PROTOCOL_IPV4 => {', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: ppp network before PAP', 'kernel/kcore/src/net/ppp/mod.rs', '                Auth::Pap => {\n                    self.phase = Phase::Authenticate;\n                    self.send_pap(now, 1, out);\n                }', '                Auth::Pap => self.network(now, out),', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: chap without the identifier', 'kernel/kcore/src/net/ppp/mod.rs', 'let digest = md5::md5(&[&[p.id], self.config.password, challenge]);', 'let digest = md5::md5(&[self.config.password, challenge]);', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: chap without the identifier, on QEMU', 'kernel/kcore/src/net/ppp/mod.rs', 'let digest = md5::md5(&[&[p.id], self.config.password, challenge]);', 'let digest = md5::md5(&[self.config.password, challenge]);', '//tests/cellular:ppp_qemu_cortex_m3'),
+ ('cellular: ipcp address never taken from the nak', 'kernel/kcore/src/net/ppp/mod.rs', '            (IPCP_ADDRESS, [a, b, c, d]) => self.local = [*a, *b, *c, *d],', '            (IPCP_ADDRESS, [..]) => {}', '//tests/cellular:ppp_qemu_cortex_m3'),
+ ('cellular: md5 rotation', 'kernel/kcore/src/net/ppp/md5.rs', '                .rotate_left(S[i]);', '                .rotate_left(S[i] + 1);', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: point to point resolves its neighbour', 'kernel/kcore/src/net/stack.rs', '                if self.ifaces[iface].point_to_point {\n                    return Ok(Route {', '                if false {\n                    return Ok(Route {', '//kernel/kcore:kcore_test'),
+ ('cellular: point to point input as ethernet', 'kernel/kcore/src/net/stack.rs', '                        if self.ifaces[index].point_to_point {\n                            self.input_ip(&mut ctx, Some(index), frame);', '                        if false {\n                            self.input_ip(&mut ctx, Some(index), frame);', '//kernel/kcore:kcore_test'),
+ ('cellular: chat abort ignored', 'kernel/kcore/src/modem/chat.rs', 'if let Some(index) = script.aborts.iter().position(|m| m.matches(line)) {', 'if let Some(index) = script.aborts.iter().position(|m| m.matches(line) && false) {', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: chat step timeout ignored', 'kernel/kcore/src/modem/chat.rs', '        } else if now >= self.step_deadline {', '        } else if false {', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: chat script timeout ignored', 'kernel/kcore/src/modem/chat.rs', '        if now >= self.script_deadline {', '        if false {', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: chat wildcards match nothing', 'kernel/kcore/src/modem/chat.rs', ".all(|(want, got)| want == got || (self.wildcards && *want == b'?'))", '.all(|(want, got)| want == got)', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: cmux FCS not checked', 'kernel/kcore/src/modem/cmux.rs', 'if crc_run(crc, &[self.fcs]) != FCS_GOOD {', 'if false {', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: cmux FCS not checked, on QEMU', 'kernel/kcore/src/modem/cmux.rs', 'if crc_run(crc, &[self.fcs]) != FCS_GOOD {', 'if false {', '//tests/cellular:modem_qemu_x86_64'),
+ ('cellular: cmux UIH FCS over its information', 'kernel/kcore/src/modem/cmux.rs', '    let checked_end = if control & !PF == UIH {\n        info_at\n', '    let checked_end = if control & !PF == 0xff {\n        info_at\n', '//tests/cellular:modem_qemu_x86_64'),
+ ("cellular: cmux modem's MSC unanswered", 'kernel/kcore/src/modem/cmux.rs', '                        send_frame(0, true, UIH, &reply[..2 + value.len().min(6)], out);', '', '//tests/cellular:modem_qemu_x86_64'),
+ ('cellular: cmux SABM not sent again', 'kernel/kcore/src/modem/cmux.rs', '                    self.dlcs[dlci] = if tries >= N2 {\n                        DlcState::Refused', '                    self.dlcs[dlci] = if tries >= 1 {\n                        DlcState::Refused', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: cmux data for a closed channel delivered', 'kernel/kcore/src/modem/cmux.rs', 'UIH | UI if self.dlcs[index] == DlcState::Open => event(Event::Data {', 'UIH | UI => event(Event::Data {', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: cmux still reads the line after disconnecting', 'kernel/src/modem/cmux.rs', '    lock().pipe = None;\n    result', '    result', '//tests/cellular:modem_qemu_x86_64'),
+ ('cellular: ppp still reads the pipe after stopping', 'kernel/src/net/ppp.rs', '    lock().pipe = None;\n    result', '    result', '//tests/cellular:modem_qemu_x86_64'),
+ ('cellular: lwm2m update when the lifetime has run out', 'kernel/kcore/src/lwm2m/client.rs', '        lifetime - UPDATE_EARLY_MS.min(lifetime / 2)', '        lifetime', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lwm2m update when the lifetime has run out, against Leshan', 'kernel/kcore/src/lwm2m/client.rs', '        lifetime - UPDATE_EARLY_MS.min(lifetime / 2)', '        lifetime', '//tests/cellular:lwm2m_qemu_x86_64'),
+ ('cellular: lwm2m new lifetime not said', 'kernel/kcore/src/lwm2m/client.rs', '                        self.send_lifetime = true;\n', '', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lwm2m Security registered', 'kernel/kcore/src/lwm2m/client.rs', 'for def in self.objects.defs().filter(|d| d.id != 0) {', 'for def in self.objects.defs() {', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lwm2m Security readable', 'kernel/kcore/src/lwm2m/objects.rs', '    ) -> Result<(), Error> {\n        let def = self.def(path.object).ok_or(Error::NotFound)?;\n        if def.id == SECURITY.id {', '    ) -> Result<(), Error> {\n        let def = self.def(path.object).ok_or(Error::NotFound)?;\n        if false {', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lwm2m write not all or nothing', 'kernel/kcore/src/lwm2m/client.rs', '                        trial.write(&p, v)\n                    })?;', '                        trial.write(&p, v)\n                    })\n                    .ok();', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lwm2m request sent twice done twice', 'kernel/kcore/src/lwm2m/client.rs', 'if message.kind == Kind::Confirmable && self.reply_id == Some(message.id) {', 'if false {', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lwm2m notified sooner than pmin', 'kernel/kcore/src/lwm2m/client.rs', '            (true, _) => Some(earliest),', '            (true, _) => Some(o.sent_at),', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lwm2m nothing at pmax', 'kernel/kcore/src/lwm2m/client.rs', '            (false, latest) => latest,', '            (false, _) => None,', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lwm2m observe sequence stands still', 'kernel/kcore/src/lwm2m/client.rs', '        o.sequence = (o.sequence + 1) & 0xff_ffff;', '', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lwm2m reset leaves the observation', 'kernel/kcore/src/lwm2m/client.rs', '                        if slot.is_some_and(|o| o.last_id == message.id) {', '                        if slot.is_some_and(|o| o.last_id == message.id.wrapping_add(1)) {', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lwm2m retransmission never backs off', 'kernel/kcore/src/lwm2m/client.rs', '            p.timeout *= 2;\n', '', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lwm2m tlv integers unsigned', 'kernel/kcore/src/lwm2m/tlv.rs', '        1 => i64::from(value[0] as i8),', '        1 => i64::from(value[0]),', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lwm2m tlv long lengths', 'kernel/kcore/src/lwm2m/tlv.rs', '            kind |= 2 << 3;', '            kind |= 1 << 3;', '//kernel/kcore:kcore_cellular_test'),
+ ('cellular: lwm2m senml base name ignored', 'kernel/kcore/src/lwm2m/content.rs', '        full[..base_length].copy_from_slice(&base[..base_length]);', '        let base_length = 0;', '//kernel/kcore:kcore_cellular_test'),
 ]
 
 def host_test_limit(target):

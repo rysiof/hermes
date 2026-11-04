@@ -1,0 +1,10 @@
+Hermes cellular sample
+modem: Hermes Modem Simulator HMS-1, IMEI 490154203237518
+registered on the network, RSSI 20
+PPP up: 10\.64\.0\.2 via 10\.64\.0\.1
+LwM2M: registered
+LwM2M: observed 3303/0/5700
+LwM2M: updated, lifetime 45
+LwM2M: reboot asked for
+LwM2M: de-registered
+modem shut down

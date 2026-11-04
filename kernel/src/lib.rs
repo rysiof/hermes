@@ -92,6 +92,8 @@ pub mod mem;
 pub mod mem_blocks;
 #[cfg(CONFIG_MM)]
 pub mod mm;
+#[cfg(CONFIG_MODEM_MODULES)]
+pub mod modem;
 #[cfg(CONFIG_NETWORKING)]
 pub mod net;
 pub mod notify;

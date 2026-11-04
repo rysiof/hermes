@@ -1,0 +1,55 @@
+load("//build:defs.bzl", "hermes_test")
+
+# The boards with a second UART for a modem's line: COM2 on q35, virt's second PL011 and the AN385's UART 1,
+# each QEMU's second -serial. See docs/DESIGN.md §7.43.
+MODEM_BOARDS = ["qemu_arm64", "qemu_cortex_m3", "qemu_x86_64"]
+
+_LINE = ["-serial", "unix:{serial_peer}"]
+
+# PPP on the line itself, against our own Python PPP: tools/modem_peer/ppp.py.
+hermes_test(
+    name = "ppp",
+    srcs = ["ppp.rs"],
+    boards = MODEM_BOARDS,
+    conf = "ppp.conf",
+    qemu_args = _LINE,
+    serial_peer = "//tools/modem_peer:ppp_link_peer.py",
+    size = "medium",
+    timeout_secs = 120,
+)
+
+# The modem's whole path: AT, CMUX, a data call and PPP with PAP, then UDP and CoAP, against our own modem
+# simulator with our own PPP behind it: tools/modem_peer/modem.py.
+hermes_test(
+    name = "modem",
+    srcs = ["modem.rs"],
+    boards = MODEM_BOARDS,
+    conf = "modem.conf",
+    qemu_args = _LINE,
+    serial_peer = "//tools/modem_peer:cellular_peer.py",
+    size = "medium",
+    timeout_secs = 180,
+)
+
+# LwM2M against Eclipse Leshan through QEMU's slirp, on the boards with virtio-net: tools/modem_peer/leshan.py.
+hermes_test(
+    name = "lwm2m",
+    srcs = ["lwm2m.rs"],
+    boards = ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"],
+    conf = "lwm2m.conf",
+    overlay = "net.overlay",
+    # QEMU's default interface on arm64's virt would otherwise be found first.
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac={peer:mac}",
+    ],
+    serial_peer = "//tools/modem_peer:lwm2m_peer.py",
+    serial_peer_args = ["--endpoint=hermes-lwm2m"],
+    serial_peer_data = ["@leshan_server_demo//file"],
+    size = "large",
+    timeout_secs = 420,
+)

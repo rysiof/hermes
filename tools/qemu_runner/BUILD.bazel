@@ -10,6 +10,7 @@ py_binary(
         "power_cut.py",
         "frame_peer.py",
         "qemu_runner.py",
+        "serial_peer.py",
         "tap_peer.py",
     ],
     imports = ["."],
@@ -18,6 +19,7 @@ py_binary(
     deps = [
         "//tools/log_decode:lib",
         "//tools/mcumgr:lib",
+        "//tools/modem_peer:lib",
         "//tools/net_peer:lib",
         "//third_party/zephyr_coredump",
         "//tools/coredump:lib",
@@ -39,6 +41,7 @@ py_test(
         "frame_peer.py",
         "qemu_runner.py",
         "qemu_runner_test.py",
+        "serial_peer.py",
         "tap_peer.py",
     ],
     imports = ["."],
@@ -46,6 +49,7 @@ py_test(
     deps = [
         "//tools/log_decode:lib",
         "//tools/mcumgr:lib",
+        "//tools/modem_peer:lib",
         "//tools/net_peer:lib",
         "//third_party/zephyr_coredump",
         "//tools/coredump:lib",

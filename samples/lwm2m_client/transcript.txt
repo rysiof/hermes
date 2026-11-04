@@ -1,0 +1,7 @@
+Hermes LwM2M client sample
+address 10\.0\.2\.\d+ from DHCP
+LwM2M: registered with 10\.0\.2\.2:\d+
+LwM2M: observed 3303/0/5700
+LwM2M: updated, lifetime 45
+LwM2M: reboot asked for
+LwM2M: de-registered

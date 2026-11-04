@@ -1,0 +1,109 @@
+menu "Cellular and device management"
+
+config MODEM_MODULES
+	bool "The modem subsystem: hermes::modem"
+	depends on MULTITHREADING && !ARMV6_M
+	help
+	  Zephyr's subsys/modem: pipes, chat scripts, CMUX and a cellular
+	  modem's driver, over a board's modem UART, chosen in its devicetree as
+	  hermes,modem-uart. See docs/DESIGN.md §7.43.
+
+if MODEM_MODULES
+
+config MODEM_PIPE
+	bool "Pipes: a byte stream to and from a modem"
+	help
+	  hermes::modem::pipe, which the backends below are, and everything
+	  above them uses.
+
+config MODEM_BACKEND_UART
+	bool "A pipe on the board's modem UART, driven by its interrupts"
+	select MODEM_PIPE
+	depends on UART_INTERRUPT_DRIVEN
+	help
+	  The UART chosen as hermes,modem-uart, which on QEMU is the second
+	  -serial. Boards without one can't have this.
+
+config MODEM_BACKEND_UART_RX_SIZE
+	int "Bytes kept from the modem's UART until they're read"
+	depends on MODEM_BACKEND_UART
+	default 4096
+
+config MODEM_CHAT
+	bool "Chat scripts of AT commands"
+	select MODEM_PIPE
+	help
+	  hermes::modem::chat: requests, the responses expected of them, aborts
+	  and timeouts, run over any pipe.
+
+config MODEM_CMUX
+	bool "3GPP TS 27.010's multiplexer, in its basic option"
+	select MODEM_PIPE
+	help
+	  hermes::modem::cmux: channels over one pipe, each a pipe of its own,
+	  on a thread that reads the line.
+
+config MODEM_CMUX_STACK_SIZE
+	int "The CMUX thread's stack"
+	depends on MODEM_CMUX
+	default 4096
+
+config MODEM_CELLULAR
+	bool "A generic cellular modem: AT, CMUX and a PPP data call"
+	select MODEM_CHAT
+	select MODEM_CMUX
+	select MODEM_BACKEND_UART
+	depends on NET_PPP
+	help
+	  hermes::modem::cellular, as Zephyr's modem_cellular: the modem's
+	  identity, registration on the network, a PDP context, then ATD*99***1#
+	  on a CMUX channel, with PPP over it as a network interface.
+
+config MODEM_CELLULAR_APN
+	string "The access point name to dial"
+	depends on MODEM_CELLULAR
+	default "internet"
+
+endif # MODEM_MODULES
+
+config NET_L2_PPP
+	bool "PPP's protocols, and a point-to-point interface for them"
+	depends on NETWORKING && NET_IPV4
+	help
+	  LCP, PAP, CHAP and IPCP from kcore::net::ppp, and an interface in the
+	  stack that takes IPv4 packets with nothing in front.
+
+config NET_PPP
+	bool "PPP over a modem pipe, with RFC 1662's framing"
+	depends on NET_L2_PPP && MODEM_MODULES
+	select MODEM_PIPE
+	help
+	  hermes::net::ppp: a thread that runs PPP over a pipe, such as a modem's
+	  UART or a CMUX channel, and a network interface for the stack.
+
+config NET_PPP_STACK_SIZE
+	int "The PPP thread's stack"
+	depends on NET_PPP
+	default 8192
+
+config NET_L2_PPP_ECHO_INTERVAL_MS
+	int "How often an open link sends LCP's Echo-Request, or 0 for never"
+	depends on NET_L2_PPP
+	default 10000
+
+config LWM2M
+	bool "An LwM2M 1.1 client"
+	depends on NET_SOCKETS && NET_UDP
+	help
+	  hermes::net::lwm2m: registration with a server, the Security, Server
+	  and Device objects, Read, Write, Execute, Discover and Observe, in TLV,
+	  SenML-JSON and text, over CoAP on UDP. No DTLS or bootstrap.
+
+config LWM2M_IPSO_TEMP_SENSOR
+	bool "IPSO's Temperature object, 3303"
+	depends on LWM2M
+	help
+	  An instance of 3303 for the application to give readings to, by
+	  hermes::net::lwm2m::Client::set_temperature.
+
+endmenu

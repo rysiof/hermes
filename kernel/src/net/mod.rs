@@ -36,10 +36,14 @@ pub mod coap;
 pub mod dns;
 #[cfg(any(CONFIG_HTTP_CLIENT, CONFIG_HTTP_SERVER))]
 pub mod http;
+#[cfg(CONFIG_LWM2M)]
+pub mod lwm2m;
 #[cfg(CONFIG_MODBUS)]
 pub mod modbus;
 #[cfg(CONFIG_MQTT_LIB)]
 pub mod mqtt;
+#[cfg(CONFIG_NET_PPP)]
+pub mod ppp;
 #[cfg(CONFIG_SNTP)]
 pub mod sntp;
 #[cfg(CONFIG_NET_SOCKETS)]
@@ -320,7 +324,7 @@ pub fn start() {
 }
 
 /// Wakes the thread, as something's happened that it should see.
-fn kick() {
+pub(crate) fn kick() {
     KICK.give();
 }
 
@@ -367,6 +371,20 @@ pub fn attach_device(device: &'static dyn Ethernet) -> Result<Interface, Interfa
     start();
     let index = with_stack_shared(|shared| {
         let index = shared.stack.add_interface(device.mac_address(), now_ms())?;
+        shared.links[index] = Some(device);
+        shared.polled = true;
+        Some(index)
+    });
+    index.map(Interface).ok_or(InterfaceError::TooMany)
+}
+
+/// Adds a point-to-point interface, such as PPP's, whose device sends and receives IPv4 packets with nothing
+/// in front of them: everything routed to it goes to the one other end, with nothing to resolve.
+#[cfg(CONFIG_NET_L2_PPP)]
+pub fn attach_point_to_point(device: &'static dyn Ethernet) -> Result<Interface, InterfaceError> {
+    start();
+    let index = with_stack_shared(|shared| {
+        let index = shared.stack.add_point_to_point()?;
         shared.links[index] = Some(device);
         shared.polled = true;
         Some(index)
