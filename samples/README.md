@@ -62,6 +62,10 @@ several CPUs, and the host simulator, which runs each sample again under 10 seed
 | `telemetry` | Statistics logged by the kernel, and read by a loaded app through the telemetry service | 31 |
 | `app_store` | Apps and services installed as files and run from them, by a JSON manifest: a crashed app restarted, and a service replaced by its next version while an app is using it, with nothing lost | 31 from RAM, and 4 from an SD card the host fills |
 | `flight_controller` | A flight controller's loop: CRSF fed down the console by the host, a quad X mixer, DShot600 buffers, CRSF and MAVLink telemetry read back, a GNSS fix from NMEA, and failsafe holding, landing and stopping when the transmitter goes off | 37, not those whose console has no interrupt or with 16 KiB of RAM |
+| `ptp` | An ordinary PTP clock in UDP over IPv4, end to end: it follows linuxptp's `ptp4l` as grandmaster, finds a crystal set 150 ppm fast, locks, and takes over when that `ptp4l` goes, for a second `ptp4l` to measure it | 4 with virtio-net, against `ptp4l` on a tap device |
+| `gptp` | The same with 802.1AS's profile, on Ethernet, peer to peer, with the neighbour's delay and rate | 4 with virtio-net, against `ptp4l` with `gPTP.cfg` |
+| `opcua_server` | A heated tank as an OPC UA server that asyncua's client browses, reads, writes and subscribes to, watching the tank warm and cool | 4 with virtio-net, against asyncua on a tap device |
+| `modbus_pymodbus` | The Modbus PLC with pymodbus's client on it by every function code it has and the exceptions it gives, then the image's client on pymodbus's server | 4 with virtio-net, against pymodbus on a tap device |
 
 ## The app store
 

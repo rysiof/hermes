@@ -128,7 +128,7 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `sdhc` | Under `storage`, on `sdhci-pci` | *runs* | From before: there's no separate class |
 
 **Ported since.** A protocol's label says who's on the other end, as a stack that only agrees with itself proves little. `docs/DESIGN.md` has the detail: §7.25 for SMP, §7.27 for
-networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.29 for the rest.
+networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.42 for PTP, gPTP, OPC UA and Modbus TCP against strangers, §7.29 for the rest.
 
 | Zephyr | Hermes | Label | Notes |
 |---|---|---|---|
@@ -150,8 +150,14 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | DHCPv4 | `Interface::start_dhcp` | *runs* | libslirp's server. Renewal, rebinding and NAKs are *model* |
 | HTTP, TFTP | `net::http`, `net::tftp` | *runs* | Python's HTTP server and client; libslirp's TFTP server |
 | DNS, SNTP, MQTT, CoAP, WebSocket | `net::dns` and so on | *runs*, against servers in `tools/net_peer` | No third-party implementation here |
-| Modbus TCP | `net::modbus` | *runs*, against itself | The standard's worked examples on the host |
+| Modbus TCP | `net::modbus` | *runs*, against pymodbus | pymodbus 3.16.2's client on the PLC by function codes 1 to 6, 15 and 16 and its exceptions, and the image's client on pymodbus's server, on four boards |
 | Modbus RTU | `kcore::modbus` | *model* | Known CRCs. There's nothing on a serial line to talk to |
+| `PTP`: an ordinary clock, BMCA, E2E delay, two-step Sync, in UDP over IPv4 (`PTP_UDP_IPv4_PROTOCOL`) and on Ethernet (`NET_L2_PTP`) | `kcore::ptp`, `hermes::ptp` | *runs*, against linuxptp's `ptp4l` | linuxptp 4.2, built from source by Bazel, on a tap device: the image follows it as grandmaster, then serves time to a second `ptp4l` as slave, which measures it. Four boards. Software timestamps at both ends. One port, ordinary clock only; no unicast, IPv6, management or boundary clock. §7.42 |
+| `NET_GPTP`: 802.1AS-2020, Pdelay, P2P, asCapable, Follow_Up information and path trace | `Config::GPTP` | *runs*, against `ptp4l` with linuxptp's `gPTP.cfg` | The same, but with a neighbour delay threshold of 10 ms rather than 800 ns, which software timestamps on QEMU don't meet. One domain; no `syncReceiptTimeout` |
+| `PTP_CLOCK`, `ptp_clock_get`, `_set`, `_adjust`, `_rate_adjust` | `hermes::ptp_clock` | *runs* | One software clock, over the system timer's counter. No PTP hardware clock driver: QEMU's `e1000e` and `igb` model SYSTIM, but Hermes has no driver for either |
+| Hardware timestamps | | *absent* | Nothing here has a timestamping unit; virtio-net has none |
+| PTP and the IP stack on one device, transparent and boundary clocks, `PTP_UDP_IPv6_PROTOCOL` | | *absent* | Transparent clocks' corrections are taken off, and *model*: only hand-written messages have had them |
+| OPC UA server (not in Zephyr): UA TCP, UA Binary, SecurityPolicy None, anonymous sessions, GetEndpoints, FindServers, Browse, BrowseNext, TranslateBrowsePathsToNodeIds, Read, Write, data change subscriptions | `kcore::opcua`, `hermes::opcua` (`OPCUA_SERVER`) | *runs*, against asyncua's client | asyncua 2.1.0 on a tap device, on four boards, and against the same server on the host. After the Micro Embedded Device Server profile, but one session at a time, not two; no security policies, chunking, methods, events or history |
 | ISO-TP | `hermes::isotp` | *runs*, against itself and Linux's | On `can_loopback`, on every threaded board; the 2016 edition's CAN FD frames and 32-bit lengths too, between Versal's two CANFD controllers, and against Linux's `CAN_ISOTP` on Versal and a Kvaser |
 | UDS, ISO 14229-1: not in Zephyr | `hermes::uds` | *runs*, the server against a tester on Linux's ISO-TP, and against its own client | Sessions, S3, security access with a pluggable algorithm, data by identifier, routines, reset, response pending, and downloads into a flash partition. The client's only met this server. §7.35 |
 | SAE J1939: not in Zephyr | `hermes::j1939` | *runs*, against itself and Linux's `CAN_J1939` | Address claiming with contention, BAM and RTS/CTS. Linux's is a stranger for the transport protocol only, as its addresses here are static |

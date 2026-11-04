@@ -2602,11 +2602,11 @@ A full list of out-of-order pieces mustn't stop the very next byte from being ta
 - *Runs*: Ethernet on `virtio-net` (PCI on all four boards, MMIO on `qemu_arm64` and `qemu_riscv64`), ARP, IPv4, ICMPv4, IPv4 fragments both ways, UDP, TCP, sockets and poll integration, loopback (with `native_sim`), IPv6, ICMPv6, NDP, SLAAC, duplicate address detection's success path, DHCPv4 (discover to bound, on slirp), DNS with CNAMEs, SNTP, MQTT 3.1.1 at QoS 0 and 1 with keep-alive, CoAP with retransmission, HTTP/1.1 client and server, TFTP both ways, WebSocket client.
 - *Model*: TCP's loss, reordering, fast retransmit, congestion control, zero windows and challenge ACKs. DHCP's renewal, rebinding, expiry and NAK. Duplicate address detection failing, routers expiring. IPv6 fragments from anything but itself. `Ethernet` on anything but `virtio-net`, which is the only device there is.
 - *Absent, of Zephyr's 1,281 Kconfig symbols and 260,000 lines of C in `subsys/net`*:
-  - **L2**: all but Ethernet. PPP, 802.15.4 and 6LoWPAN, Wi-Fi, CAN, OpenThread, virtual interfaces, VLANs, bridging, gPTP, LLDP, TSN, promiscuous mode, zero-copy.
+  - **L2**: all but Ethernet. PPP, 802.15.4 and 6LoWPAN, Wi-Fi, CAN, OpenThread, virtual interfaces, VLANs, bridging, LLDP, TSN, promiscuous mode, zero-copy. gPTP is §7.42's, on a device of its own.
   - **IP**: forwarding and a routing table of more than a gateway, IGMP and MLD (so joining multicast groups: virtio-net without its control queue gets all frames anyway, and a real switch might not send them), PMTU discovery, IPv4 autoconfiguration and address conflict detection, IPv6 privacy extensions, NAT, packet filters, traffic classes, `net_mgmt` events and `conn_mgr`, DHCPv6, DHCP's server, a shell.
   - **TCP**: selective acknowledgment, window scaling so windows stop at 64 KiB, timestamps and PAWS, keepalive, ECN. TIME-WAIT is 1.5 s rather than 2 MSL, as Zephyr's is by default, and a socket in it can be taken for a new connection if nothing else is free.
   - **Sockets**: any POSIX-shaped API, `getaddrinfo`, DTLS, TLS below 1.3, raw and packet sockets, socketpair, socket services, offloading. TLS 1.3 is §7.37's. And **user mode**: none of this can be called from a user thread or a module.
-  - **Protocols**: LwM2M, QUIC, SSH, FTP, SOCKS, RTP, PTP, MQTT-SN, OCPP, WireGuard, zperf, Prometheus, mDNS and LLMNR, and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will or credentials, and TLS only as §7.37 has it; CoAP is a client with no block-wise transfer or Observe; HTTP is one exchange per connection, with no HTTP/2 or chunked requests, and HTTPS only as a client; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
+  - **Protocols**: LwM2M, QUIC, SSH, FTP, SOCKS, RTP, MQTT-SN, OCPP, WireGuard, zperf, Prometheus, mDNS and LLMNR, and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will or credentials, and TLS only as §7.37 has it; CoAP is a client with no block-wise transfer or Observe; HTTP is one exchange per connection, with no HTTP/2 or chunked requests, and HTTPS only as a client; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
 
 **Limits.** The driver polls, as all of virtio does, so the thread wakes every `CONFIG_NET_POLL_INTERVAL_MS` for as long as there's a device, and latency is about that, and what can come in is 8 frames per wake-up. `NET_MAX_CONTEXTS` sockets of each kind, each with its buffers all the time: with defaults that's about 130 KiB for TCP. Random numbers for sequence numbers, ports, DHCP and DNS IDs are `hermes::random`'s, which isn't cryptographic and is only as good as what seeded it, and a board with no entropy source seeds it with the clock: that's what RFC 6528 is meant to defend against, and without a real source it doesn't. Nothing here guards against an attacker who can see the traffic but TLS (§7.37), which is TCP only, and only for what's written to use it. A socket's `Event` is `FAILED` once and for ever, with what went wrong said by the next call. ICMP errors are never acted on, so a host saying a port is unreachable to UDP goes unheard, and TCP finds out by timing out. A neighbour that's stopped answering stays believed until its 60 s are up, as this has only "known" and "being asked", where RFC 4861 has reachability confirmation. Cortex-M0 can't have any of it, for want of both RAM and CAS. `native_sim` has only loopback, as it has no simulated Ethernet device, and a flood there would prove nothing, as time only passes when every thread is asleep.
 
@@ -2721,7 +2721,7 @@ and it's then at that item's priority until it's done, so that it can be preempt
 straight on to the most urgent left, before anything else below it runs.
 
 **ISO-TP and Modbus.** `isotp` is on the loopback CAN controller, two threads in one image, so it's only ever met itself. `net::modbus` is Modbus TCP on the sockets of §7.27, behind `CONFIG_MODBUS`, with both ends in
-one image. `kcore::modbus` has the specification's worked examples and RTU's CRCs. RTU has nothing on a serial line to talk to, and its 3.5-character gap isn't kept by anything yet, so it's *model*.
+one image. `kcore::modbus` has the specification's worked examples and RTU's CRCs. RTU has nothing on a serial line to talk to, and its 3.5-character gap isn't kept by anything yet, so it's *model*. Modbus TCP has since met pymodbus, both ways round: §7.42.
 
 **How this came to be here.** Most of this section's work was done twice, without either knowing, and the two were reconciled at the merge: where both had something, the one with the stronger tests stayed.
 
@@ -3511,6 +3511,224 @@ faults injected into a signature check; the build machine, which holds the signi
 with TLS on a board that has them. `p256` and `ecdsa` are unaudited, and verification isn't constant time, as it needn't be. Nothing
 has run on hardware, and on QEMU, virtio-rng is the host's `/dev/urandom`, which says nothing of a real board's source.
 
+### 7.42 Industrial networking: PTP, gPTP, OPC UA, and Modbus TCP against strangers
+
+What a controller on a factory network is asked to speak: precise time, IEEE 1588's PTP and its 802.1AS profile gPTP; OPC UA, which
+is how SCADA and MES software reads and sets a machine; and Modbus TCP, which is older than both and everywhere. Modbus was here
+already (§7.29) but had only met itself. Each is now run against an implementation nobody here wrote, over a real link.
+
+| | Where | Kconfig | Against |
+|---|---|---|---|
+| PTP: an ordinary clock, slave and master, BMCA, E2E and P2P delay, a PI servo | `kcore::ptp`, `hermes::ptp` | `PTP`, `PTP_UDP_IPv4_PROTOCOL`, `NET_L2_PTP`, `PTP_POLL_INTERVAL_US`, `PTP_THREAD_PRIORITY`, `PTP_STACK_SIZE` | linuxptp 4.2's `ptp4l`, built from its source, as grandmaster and then as slave; frames it sent, on the host |
+| gPTP, IEEE 802.1AS-2020 on full-duplex Ethernet | the same, with `Config::GPTP` | `NET_GPTP` | `ptp4l` with linuxptp's own `gPTP.cfg`, but for one threshold |
+| A PTP clock | `hermes::ptp_clock` | `PTP_CLOCK` | What the servo makes of it, and `ptp4l`'s measure of it |
+| An OPC UA server, after the Micro Embedded Device Server profile | `kcore::opcua`, `hermes::opcua` | `OPCUA_SERVER`, `OPCUA_MAX_NODES` | asyncua 2.1.0's client (FreeOpcUa), on QEMU and on the host; a whole session it had, replayed |
+| Modbus TCP, client and server | `kcore::modbus`, `net::modbus`, as before | `MODBUS` | pymodbus 3.16.2, as client and as server |
+
+**The far end.** Slirp can't carry any of this: PTP is multicast, gPTP isn't IP at all, and a host program behind `hostfwd` can't use
+ports below 1024 or timestamp anything. So `tap_peer` on `hermes_test` and `hermes_sample` does as the CAN peer of §7.35 does: the run
+moves into a user and network namespace of its own, makes `tap0` there with no privileges, gives Linux 192.0.2.1/24 on it, and
+QEMU's network is `-netdev tap,ifname=tap0`. The image takes 192.0.2.2. The peer is any program, run on Linux's own stack at the far
+end: here, a script that runs `ptp4l` with the right configuration, asyncua's client, or pymodbus. In the namespace it's root, so
+`ptp4l` can open raw sockets and bind 319 and 320, and nothing it does reaches the host: `ptp4l` can't adjust the host's clock from
+there, and is never asked to. Runs side by side can't see each other's frames. The tap device has software timestamps, transmit and
+receive, as `ethtool -T` says, which is what `ptp4l -S` uses. Three things only running it found: `/sys/class/net` is the host's
+namespace's, so the peer asks `ip link` whether QEMU has the tap open; Unix sockets' paths are 108 bytes at most, and Bazel's
+temporary directories are longer, so `ptp4l`'s management sockets are under `/tmp`, which Bazel's sandbox makes the run's own; and
+veth leaves UDP's checksum for hardware to finish, so frames captured there have it wrong, which the tests' copies of them fix.
+
+linuxptp is fetched as its 4.2 tarball from SourceForge, checked by SHA-256, and built by `rules_cc` with the defines its makefile's
+`incdefs.sh` gives on Linux 5 and later: `@linuxptp//:ptp4l`, in about six seconds. asyncua and pymodbus come from PyPI through
+`rules_python`'s `pip.parse`, pinned by hash in `third_party/python/requirements.txt` with what they need: cryptography and its cffi
+among asyncua's, which have wheels. Nothing on the host is used but QEMU, `ip` and `unshare`.
+
+#### PTP
+
+**Where things are.** `kcore::ptp` decides everything, with no clock and no device: `message` reads and writes every message IEEE
+1588-2019 §13 has that an ordinary clock uses, with 802.1AS's Follow_Up information and path trace TLVs; `bmca` is §9.3.4's
+comparison of data sets, figures 34 and 35, and §9.3.3's recommended state; `port` is one port's states and timers, the delay
+request-response mechanism and the peer delay mechanism, with gPTP's rules on top; `servo` is linuxptp's PI servo; `clock` is the
+clock it steers; `transport` puts messages in Ethernet frames by annex E's EtherType or in UDP over IPv4 by annex C. The port is told
+the local time each message came in and each event message went, and that's all it knows of time. `hermes::ptp` holds it, on a
+thread of its own, and steers `hermes::ptp_clock`.
+
+```rust
+ptp_clock::rate_adjust(150_000.0);                 // parts per billion, as a crystal might be off
+ptp::start("eth0", Transport::UdpIpv4(Ipv4Addr::new(192, 0, 2, 2)), Config::DEFAULT)?;
+let status = ptp::status().unwrap();               // state, offset, path delay, frequency, grandmaster
+while let Some(event) = ptp::take_event() { ... } // LISTENING to UNCALIBRATED, following ..., stepped by ...
+let now: i64 = ptp_clock::now();                   // PTP's time, nanoseconds from its epoch
+```
+
+**The device is the port's.** PTP's thread is the only thing that takes frames from its Ethernet device, looking every
+`CONFIG_PTP_POLL_INTERVAL_US`, 50 by default, which with 100,000 ticks a second (§7.31) it can. It isn't shared with the IP stack
+of §7.27, as a frame one takes is gone from the other: an image with both needs two devices, and the virtio-net driver only finds one,
+so that's *absent*. In UDP, the port writes and reads its own IPv4 and UDP headers, with `kcore::net::wire`'s code: everything goes to
+224.0.1.129 or 224.0.0.107, with a TTL of 1, so it needs no ARP and no routing. Joining multicast groups, IGMP, isn't needed on a link
+with no switch that snoops, and isn't done.
+
+**Timestamps are software's.** A frame's arrival is the local time the thread finds it, which is up to the poll interval late, plus
+however long QEMU took to hand it from the tap to the virtio queue; an event message's departure is the local time just before it's
+handed to the device. Linux's are the tap driver's software timestamps. As for hardware: QEMU 10.1's `e1000e` and `igb` have a
+SYSTIM clock and TIMINCA (`e1000x_set_timinca` and `e1000x_timestamp` are among its trace events), and `e1000e` says it has no
+transmit timestamping (`e1000e_wrn_no_ts_support`). Hermes has no driver for either, so none of that's been tried; and SYSTIM is
+QEMU's virtual clock, which is the host's, so a "hardware" timestamp there would be QEMU's device model's, not a PHY's.
+
+**Local time is the system timer's counter**, in nanoseconds, from `time::cycles`. **PTP's time** is
+`kcore::ptp::clock::SoftClock`: a line through local time, with an offset that can be set or stepped and a rate, in parts per
+trillion, that can be slewed, rebased at each change so that the time never jumps for it. That's what `hermes::ptp_clock` is, after
+Zephyr's `ptp_clock` class (`get`, `set`, `adjust`, `rate_adjust`), as the one PTP clock a software stack has. Kernel time, in
+ticks, is never touched: sleeps and timeouts don't jump when PTP steps, and nothing yet sleeps until a PTP time.
+
+**The servo** is linuxptp's `pi.c`, with its defaults for hardware timestamps (`kp` 0.7 and `ki` 0.3 a second, scaled by the
+interval to the powers −0.3 and 0.4) and for software (0.1 and 0.001), a first step past 20 µs, and 500 ppm at most. It works out the
+frequency from samples over a first wait of 0.016/`ki` seconds, then steps once, then runs proportional and integral terms on each
+offset. Where linuxptp estimates from the first sample of that wait and the last, this fits a line to all of them by least squares
+and steps by where the line is at the end: with two samples it's the same, and with software timestamps on QEMU, where one sample can
+be hundreds of microseconds out, the first runs started tens of ppm wrong, and the slave spent twenty seconds working it off. A clock
+that loses its master holds to the servo's integral, not its last output, which has the last sample's noise in it times `kp`: that
+was 11 ppm of drift in holdover until it changed. Offsets only count once three delays have been measured, as one delay is too few
+to step by. The sample's constants are 0.2 and 0.005, between linuxptp's two sets: its set for software timestamps waits 40 s
+before it does anything at a Sync interval of 125 ms.
+
+**The port.** LISTENING until a master qualifies, by two Announces within four intervals (§9.3.2.4.4), or until its own Announce
+receipt timeout runs out, three intervals, when it's the grandmaster: there's no PRE_MASTER, as an ordinary clock's one port can't be
+anyone's master but the grandmaster's. A better master makes it UNCALIBRATED, and the servo's first lock SLAVE. As master: Announce,
+two-step Sync and Follow_Up at their intervals, and a Delay_Resp to every Delay_Req. As slave: a Delay_Req every
+`logMinDelayReqInterval` the master's Delay_Resp says, corrections taken off both ways, and the median of the last eight delays.
+P2P: Pdelay_Req every interval in every state, Pdelay_Resp and Pdelay_Resp_Follow_Up to anyone's, the neighbour's rate ratio from
+the oldest and newest of the last eight exchanges, and the link delay by 802.1AS's `(r(t4 − t1) − (t3 − t2))/2`. gPTP adds:
+`majorSdoId` 1, everything to 01-80-C2-00-00-0E, a Follow_Up information TLV on every Follow_Up and a path trace on every Announce,
+Announces from a path that's been through this clock refused, and nothing sent to or heard from a neighbour that isn't `asCapable`:
+one whose delay is under the threshold, that's answered twice, and that hasn't missed more than three answers. A grandmaster that
+started as a slave goes on saying what its master said of UTC and the timescale, as a clock in holdover would: before that, it said
+PTP's timescale where `ptp4l`'s software clock had said otherwise, and the second `ptp4l` found it 37 s out.
+
+**Against ptp4l.** `samples/ptp` is the test, on the four boards with virtio-net: `ptp` in UDP over IPv4 with E2E, and `gptp` with
+802.1AS's profile. The image's clock starts 150 ppm fast, on purpose: QEMU's guest clock is the host's, so there'd be no frequency to
+find otherwise. `tools/indnet_peer/ptp_peer.py` runs `ptp4l -S` as a grandmaster that can't be anything else (`serverOnly`, priority1
+100), with Sync and Delay_Req at eight a second and Announce at one. The image follows it, steps, locks, and holds within 200 µs
+for five seconds. Then that `ptp4l` goes, and another starts that's only a slave (`clientOnly`, `free_running`, so it measures
+without moving the host's clock, and `freq_est_interval` −3, so it says so at every Sync). The image's Announces stop being
+answered, it takes over as grandmaster, and the second `ptp4l` follows it and says how far the image's clock is from the host's: an
+independent measure of what the image's servo did, by the clock the first `ptp4l` served. Both ends' timestamps are software's,
+and everything is on one host, under load from other builds, so these numbers are QEMU's and the host's, not anything a board
+would do:
+
+| Board | Profile | 150 ppm found as | `ptp4l`'s offset of the image's clock, median | Worst | Path delay, median |
+|---|---|---|---|---|---|
+| `qemu_arm64` | UDP, E2E | +150.9 ppm | +1.2 µs | +239 µs | 70 µs |
+| `qemu_arm64` | gPTP | +147.8 ppm | −75.0 µs | −123 µs | 80 µs |
+| `qemu_riscv32` | UDP, E2E | +151.3 ppm | +26.7 µs | +55 µs | 51 µs |
+| `qemu_riscv32` | gPTP | +148.2 ppm | −7.6 µs | +23 µs | 61 µs |
+| `qemu_riscv64` | UDP, E2E | +155.1 ppm | +55.3 µs | +110 µs | 63 µs |
+| `qemu_riscv64` | gPTP | +152.6 ppm | +25.8 µs | +98 µs | 68 µs |
+| `qemu_x86_64` | UDP, E2E | +145.7 ppm | −20.8 µs | +1.05 ms | 63 µs |
+| `qemu_x86_64` | gPTP | +148.7 ppm | +30.3 µs | +92 µs | 44 µs |
+
+That's the median of the 56 or 57 offsets `ptp4l` took in each run, after its first eight, and the worst of them; the peer fails a run whose median is past 1 ms. An earlier run on the same boards had medians from +2 to −120 µs, and frequencies from 117 to 155 ppm; the frequency is what the
+servo's integral found of the 150 ppm, and what's left over is the host's clock against the counter the guest was given, which is
+a few ppm and differs between runs. The path delays are mostly QEMU's. Three things came from the first runs: linuxptp 4.2 sends zero in every message's controlField, which 1588-2019 has only for version 1's
+sake, so now so does this; the timescale in holdover, above; and the holdover rate.
+
+**On the host,** `kcore::ptp`'s tests read what `ptp4l` sent, captured on a veth pair in a namespace: Announce, Sync and Follow_Up by
+UDP and on Ethernet, and gPTP's Pdelay_Req, Pdelay_Resp, Pdelay_Resp_Follow_Up, Announce with its path trace, Sync, and Follow_Up with
+its TLV, between two `ptp4l`s. Each is read as it was meant and written back byte for byte. Then clocks on a simulated wire, whose
+local clocks run at different rates from different times: a slave follows by E2E to within the simulation's step and finds its
+rate, and takes over when its master goes; three equal clocks settle on the lowest identity after the listening interval; a master
+with up to 200 µs of jitter on each message is followed to within 50 µs, and held to its rate in holdover; gPTP measures the link,
+its rate and its neighbour; a neighbour too far, or gone silent, isn't `asCapable`; E2E and P2P don't mix. And by hand: transparent
+clocks' corrections on Sync, Follow_Up and Delay_Resp, a two-step Sync with no origin of its own, a neighbour 100 ppm fast that takes
+10 ms to answer, figures 34 and 35 case by case, and the servo's arithmetic against linuxptp's.
+
+**What's *model* or *absent*.**
+
+- *Model*: transparent clocks, by corrections in hand-written messages; a neighbour on a clock of its own rate; jitter, loss of a
+  master, three clocks at once. Each is only on the simulated wire.
+- *Absent*: boundary clocks and transparent clocks of its own (one port only); unicast negotiation and hybrid E2E; one-step
+  clocks as master (it reads one-step Syncs, but sends two-step); PTP over IPv6 (`PTP_UDP_IPv6_PROTOCOL`); management messages and
+  `pmc`; signaling; alternate timescales and leap seconds acted on; IGMP; PTP and the IP stack on one device; hardware timestamps,
+  as above; 802.1AS's multiple domains, `gmTimeBaseIndicator` changes, and its `syncReceiptTimeout`; Zephyr's `ptp_clock` for any
+  hardware; PTP time as a timeout. `PTP_CLOCK_TYPE_BC` and the rest of Zephyr's PTP options aren't here.
+
+#### OPC UA
+
+`kcore::opcua` is a server for one connection: UA TCP's Hello and Acknowledge, a secure channel with SecurityPolicy None, opened and
+renewed, sessions, and Part 4's services, with UA Binary from Part 6. It's sans-I/O, as TLS is: a whole message goes in with the time,
+and what goes back comes out. Every message is one chunk: the Acknowledge says so, with a MaxChunkCount of 1 and 8 KiB buffers, so
+there's no reassembly and no buffer past 16 KiB. `hermes::opcua` holds one server, made in place in its static, accepts one
+connection at a time on TCP, and looks at subscriptions between messages.
+
+```rust
+opcua::init(config, "urn:my:plant", "urn:my:app", |space| {
+    let tank = space.add_folder(&NodeId::numeric(0, ids::OBJECTS_FOLDER), 1, Key::String("Tank"), "Tank").unwrap();
+    space.add_variable(&NodeId::string(1, "Tank"), 1, Key::String("Tank.Level"), "Level", Stored::Double(0.0), false).unwrap();
+});
+opcua::with_space(|space, now| space.set(level, Stored::Double(42.0), now));
+opcua::serve(4840, |ended| true)?;           // on a thread of its own
+while let Some(event) = opcua::take_event() { /* activated, subscribed, written, closed */ }
+```
+
+| The Micro Embedded Device Server profile (Part 7) | Here |
+|---|---|
+| UA-TCP, UA-SC, UA Binary; SecurityPolicy None | Yes; one chunk to a message |
+| Core Server Facet: GetEndpoints, FindServers, sessions, Browse, BrowseNext, TranslateBrowsePathsToNodeIds, Read | Yes; one continuation point, and RegisterNodes isn't here |
+| Attribute Write | Value only, of the variable's own type, as Part 4 §5.10.4 has it: an Int64 for a Double is refused |
+| Embedded DataChange Subscription Server Facet | Two subscriptions, eight items in each, four Publish requests queued, keep-alives and lifetimes, sampling at the publishing interval, and a DataChangeFilter only without a deadband |
+| At least two sessions at once | *Absent*: one connection, one session on it |
+| The server's own nodes: Server, ServerStatus and its State, CurrentTime and StartTime, NamespaceArray, ServerArray, ServiceLevel | Yes, worked out when they're read. ServerCapabilities, the type tree and the rest of namespace 0 aren't here: a browse names type definitions, which can't be read |
+
+An address space is a table of objects and variables of fixed size, `OPCUA_MAX_NODES`: namespace 0's twelve, and namespace 1's. Its
+references are a tree's: each node's from its parent, by Organizes, HasComponent or HasProperty, and its HasTypeDefinition. A browse
+filters by direction, reference type with its subtypes, and node class. Variables hold Boolean, Byte, Int32, UInt32, Int64, Float,
+Double, DateTime or a String of up to 32 bytes; a write of another type is BadTypeMismatch and one too long BadOutOfRange. The
+application sets values, and hears what clients did, in order, by `take_event`. Times are `ptp_clock`'s with `PTP_CLOCK`, and
+otherwise time since boot from 1970, as an image knows no date.
+
+**Against asyncua.** `samples/opcua_server` is a heated tank at `opc.tcp://192.0.2.2:4840`, on the four boards with virtio-net,
+and `tools/indnet_peer/opcua_peer.py` is asyncua's `Client`: it connects, reads the endpoints and the namespace array, reads the
+server's state as its own watchdog does, browses Objects and the plant, follows a browse path, reads values and attributes (data type,
+display name, node class, access level, type definition, the parent by an inverse browse), writes the setpoint and is refused an
+Int64 for it, a write to the temperature, and a read of a node that isn't there. It subscribes to the temperature and the heater at
+100 ms and watches the tank warm to the new setpoint, with 30 notifications in 3 s on QEMU, then sets the mode to manual and watches it
+cool, deletes the subscription, puts things back, and closes the session and the channel. The image says what it saw the client do, in
+order, and ends. The same client runs against `tools/opcua_host`, the same server and plant on the host's TCP, as
+`//tools/indnet_peer:opcua_host_test`, in six seconds. asyncua was what was found to differ: none of what it does failed against this,
+the first time; the one thing it says is that the subscription's lifetime and keep-alive were revised down from what it asked for.
+
+**On the host,** a whole session asyncua had with the host's server, 53 messages captured between the two, is replayed against a
+server with the same seed and checked: every answer of the type asked for and Good, the writes' six results, the one unknown read,
+and what the application's told. Then requests changed from those or written here: another session's token, a session used before
+it's activated, a user name for an anonymous token, another policy, another channel or token, a message before the channel's open, a
+second Hello, a renewed channel with both tokens, attributes Part 3 has and hasn't for each node class, a browse two at a time with
+BrowseNext, a used continuation point, browse paths across namespaces, writes of every kind refused, a subscription's first values,
+then only what's changed, acknowledgements, a keep-alive and a lifetime running out, the limits on subscriptions, a session timing
+out, and 300 runs of the session with bits flipped, lengths cut and bytes changed.
+
+**Not here.** Security policies other than None, so nothing is signed or encrypted, and nothing about certificates; user names and
+X.509 identities; more than one connection or session; chunking; events, alarms and conditions; methods; history; queues of more than
+one value per item; deadbands; RegisterNodes; Republish, which says BadMessageNotAvailable; transferring subscriptions; discovery
+servers; PubSub. OPC UA isn't in Zephyr, so `OPCUA_SERVER` is Hermes's name.
+
+#### Modbus TCP
+
+The gap was the far end. `//samples/modbus:modbus_pymodbus` is a PLC that pymodbus's client reads and writes by function codes 1
+to 6, 15 and 16, and is refused by with exceptions 3 for a setpoint out of range, 2 for registers past the end, across it and
+read-only, and 1 for function 7, which the PLC hasn't got. Then the image's client reads input registers, holding registers, coils
+and discrete inputs from pymodbus's server, writes a register, three registers and a coil, which pymodbus checks with its own
+client, and is refused a register past the end. The client gained the function codes it hadn't had for that, held on the host to
+the standard's own examples for coils, discrete inputs, input registers and single writes. Modbus TCP is *runs*, against pymodbus,
+on four boards; RTU is still *model*.
+
+**What mutations found.** `ci/mutation_test.py` has 49 mutations under `ptp:`, `gptp:`, `opcua:` and `modbus:`, and one of the
+tap peer, and each is caught. Only one survived the first time: BMCA's comparison with
+steps removed two or more apart was taken out, and the tests still passed, as every case of it had the topology branch give the
+same winner by another name. Now a further clock that came through the receiver is among them. Some had needed tests written for them
+first, by hand, as the simulated wire never does them: corrections, a two-step Sync's rough origin, the neighbour's rate, the
+servo's integral, the rate and timescale held in holdover. The
+kernel's own mutations, a departure never told to the port and subscriptions never sampled, are caught by the samples on QEMU, and
+a client coil written as 0x00ff by pymodbus's server refusing it.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator
@@ -3775,6 +3993,7 @@ has no remote. Nothing has run on physical hardware.
 | Services and libraries (§7.18) | Done |
 | Libraries and thread controls (§7.29) | Done; compiler TLS and stack protectors need nightly Rust |
 | Cryptography, TLS and signed modules (§7.37) | Done as listed there; no RSA, TLS 1.2, DTLS or resumption, and nothing checked for timing |
+| Industrial networking (§7.42) | PTP and gPTP against `ptp4l`, OPC UA against asyncua, Modbus TCP against pymodbus, on four boards; software timestamps, one PTP port, one OPC UA session, SecurityPolicy None only |
 | Cortex-M (§7.19), Cortex-A and R (§7.20) | Done |
 | AArch64 variants (§7.21) | Done; no PAN |
 | Caches (§7.22) | Done; QEMU has no cache contents, so correctness is shown on the `native_sim` model |
