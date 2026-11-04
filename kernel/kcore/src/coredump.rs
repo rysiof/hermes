@@ -784,7 +784,10 @@ mod tests {
         // A flash error that isn't the power going: what comes after works, the header included, and
         // still it mustn't be written, as the dump isn't whole.
         for refuse in 1..20 {
-            let flash = Refusing { flash: SimFlash::new(vec![0; 4096], 4096, 4), refuse };
+            let flash = Refusing {
+                flash: SimFlash::new(vec![0; 4096], 4096, 4),
+                refuse,
+            };
             let (result, mut flash) = sample(stored::StoredSink::new(flash), 8).finish();
             assert_eq!(result, Err(StorageError::Device), "write {refuse}");
             assert_eq!(stored::find(&mut flash).unwrap(), None, "write {refuse}");

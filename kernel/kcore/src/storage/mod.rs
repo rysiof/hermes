@@ -4,6 +4,8 @@
 pub mod flash_disk;
 pub mod nvs;
 pub mod partition;
+#[cfg(test)]
+pub(crate) mod power_flash;
 pub mod sdmmc;
 pub mod sim;
 pub mod spi_nor;

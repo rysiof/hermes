@@ -400,6 +400,24 @@ config SETTINGS_FILE_MAX_SIZE
 	default 4096
 	depends on SETTINGS && FILE_SYSTEM
 
+config FILE_SYSTEM_LITTLEFS
+	bool "littlefs, on a flash partition, which survives losing power"
+	depends on FILE_SYSTEM && FLASH_MAP
+	help
+	  littlefs's own on-disk format, version 2.1, so that the host's littlefs
+	  reads and writes the same images. Copy-on-write metadata pairs, files as
+	  skip lists, and wear spread across every block. Mounted under a name
+	  alongside FAT volumes.
+
+config FILE_SYSTEM_LITTLEFS_BLOCK_CYCLES
+	int "Erases of a metadata pair before it moves elsewhere"
+	default 512
+	range -1 1000000
+	depends on FILE_SYSTEM_LITTLEFS
+	help
+	  As littlefs's block_cycles: -1 never moves one, which leaves wear to
+	  pile up on the busiest directories.
+
 config RETAINED_RAM_SIZE
 	int "RAM kept across a warm reset, in bytes"
 	range 32 1048576

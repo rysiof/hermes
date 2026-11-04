@@ -1518,6 +1518,19 @@ MUTATIONS = [
  ('reliability: settings zms deletion leaves the node linked', 'kernel/kcore/src/settings/zms_store.rs', '        self.store.delete(data_of_name(name))?;\n        self.unlink(name)', '        self.store.delete(data_of_name(name))?;\n        Ok(())', '//kernel/kcore:kcore_zms_test'),
  ("reliability: settings zms the kernel's backend saves nothing", 'kernel/src/settings.rs', 'Backend::Zms(store) => store.save(key, value),', 'Backend::Zms(_) => Ok(()),', '//tests/zms:settings_zms_qemu_riscv64'),
  ('reliability: settings zms across resets nothing kept', 'kernel/src/settings.rs', 'Backend::Zms(store) => store.save(key, value),', 'Backend::Zms(_) => Ok(()),', '//tests/zms:settings_reset_zms_pflash_qemu_arm64'),
+ ("reliability: littlefs a commit's CRC not checked", 'kernel/kcore/src/fs/littlefs/disk.rs', '                    if crc != stored {\n                        break;\n                    }\n', '', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs what follows a commit taken as erased without its FCRC', 'kernel/kcore/src/fs/littlefs/disk.rs', 'Ok(found) => dir.erased = found == expected,', 'Ok(_) => dir.erased = true,', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs the older block of a pair taken', 'kernel/kcore/src/fs/littlefs/disk.rs', 'if read.is_ok() && (revs[i].wrapping_sub(revs[(i + 1) % 2]) as i32) > 0 {', 'if read.is_ok() && (revs[i].wrapping_sub(revs[(i + 1) % 2]) as i32) < 0 {', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs a rename between directories notes no move', 'kernel/kcore/src/fs/littlefs/ops.rs', '            self.prep_move(u32::from(newoldid), oldcwd.pair);\n', '', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs a move left half done never finished', 'kernel/kcore/src/fs/littlefs/commit.rs', '        self.demove()?;\n', '', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs a moved entry not hidden while the move is under way', 'kernel/kcore/src/fs/littlefs/disk.rs', 'if gdisk.has_move_here(dir.pair) && tag_id(gmask) != 0 && tag_id(gdisk.tag) <= tag_id(gtag) {', 'if false {', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs orphans left on the list', 'kernel/kcore/src/fs/littlefs/commit.rs', 'if pass == 1 && found.is_none() && powerloss {', 'if false {', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs removing a directory flags no orphan', 'kernel/kcore/src/fs/littlefs/ops.rs', '                return Err(Error::NotEmpty);\n            }\n            self.prep_orphans(1);\n', '                return Err(Error::NotEmpty);\n            }\n', '//kernel/kcore:kcore_littlefs_test'),
+ ("reliability: littlefs a skip list's block has one pointer", 'kernel/kcore/src/fs/littlefs/file.rs', 'let skips = ctz_index.trailing_zeros() + 1;', 'let skips = 1;', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs a skip list jumped too far', 'kernel/kcore/src/fs/littlefs/mod.rs', '.min(current.trailing_zeros());', '.min(current.trailing_zeros() + 1);', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs worn pairs never move', 'kernel/kcore/src/fs/littlefs/commit.rs', 'if tired && !pair_overlaps(dir.pair, [0, 1]) {', 'if false {', '//kernel/kcore:kcore_littlefs_test'),
+ ('reliability: littlefs names sorted unlike littlefs C', 'kernel/kcore/src/fs/littlefs/ops.rs', 'return Ok(if name.len() < size { Cmp::Lt } else { Cmp::Gt });', 'return Ok(if name.len() < size { Cmp::Gt } else { Cmp::Lt });', '//tools/littlefs_peer:littlefs_peer_test'),
+ ("reliability: littlefs a skip list's block has one pointer, on a board against littlefs C", 'kernel/kcore/src/fs/littlefs/file.rs', 'let skips = ctz_index.trailing_zeros() + 1;', 'let skips = 1;', '//tests/littlefs:pflash_qemu_arm64'),
 ]
 
 def host_test_limit(target):

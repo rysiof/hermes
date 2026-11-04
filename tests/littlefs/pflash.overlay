@@ -1,0 +1,9 @@
+/* Sixteen of the CFI flash's 256 KiB blocks for littlefs, after the board's own storage partition. */
+&pflash {
+    partitions {
+        lfs_partition: partition@1100000 {
+            label = "lfs";
+            reg = <0x1100000 0x400000>;
+        };
+    };
+};

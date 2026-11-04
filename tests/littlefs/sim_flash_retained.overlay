@@ -1,0 +1,21 @@
+/* Eight 4 KiB blocks of flash in retained RAM, for littlefs to survive a warm reset on every board. */
+/ {
+    sim_flash: sim-flash {
+        compatible = "hermes,sim-flash";
+        reg = <0x0 0x8000>;
+        erase-block-size = <0x1000>;
+        write-block-size = <4>;
+        retained;
+
+        partitions {
+            compatible = "fixed-partitions";
+            #address-cells = <1>;
+            #size-cells = <1>;
+
+            lfs_partition: partition@0 {
+                label = "lfs";
+                reg = <0x0 0x8000>;
+            };
+        };
+    };
+};

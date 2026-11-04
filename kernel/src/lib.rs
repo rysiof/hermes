@@ -67,6 +67,8 @@ pub mod isotp;
 pub mod j1939;
 #[cfg(CONFIG_LED)]
 pub mod led;
+#[cfg(CONFIG_FILE_SYSTEM_LITTLEFS)]
+pub mod littlefs;
 #[cfg(CONFIG_LOADER)]
 pub mod loader;
 pub mod lock;

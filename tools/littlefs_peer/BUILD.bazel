@@ -1,0 +1,23 @@
+load("@rules_python//python:defs.bzl", "py_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+
+# kcore's littlefs on an image file, on the host: see main.rs.
+rust_binary(
+    name = "lfs_tool",
+    srcs = ["main.rs"],
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = ["//kernel/kcore"],
+)
+
+# The C library, through littlefs-python, and kcore's littlefs, each reading and writing what the other
+# wrote, on several geometries.
+py_test(
+    name = "littlefs_peer_test",
+    size = "medium",
+    srcs = ["littlefs_peer_test.py"],
+    data = [":lfs_tool"],
+    env = {"LFS_TOOL": "$(rootpath :lfs_tool)"},
+    main = "littlefs_peer_test.py",
+    deps = ["@pypi//littlefs_python"],
+)
