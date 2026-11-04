@@ -1,0 +1,41 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "VIRTIO_MMIO_ARGS")
+
+_VIRTIO_BOARDS = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_x86_64"]
+
+# The far end of QEMU's -netdev socket: a line of three slaves simulated by tools/ethercat_sim, from ETG.1000.
+_SIM = "//tools/ethercat_sim:ethercat_sim.py"
+
+_NETDEV = [
+    "-nic",
+    "none",
+    "-netdev",
+    "socket,id=n0,connect=127.0.0.1:{frame_port}",
+]
+
+hermes_test(
+    name = "master",
+    srcs = ["master.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "ethercat.conf",
+    frame_peer = _SIM,
+    overlay = "eth.overlay",
+    qemu_args = _NETDEV + ["-device", "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56"],
+    size = "medium",
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
+# The same on virtio's MMIO transport, where a board has one.
+hermes_test(
+    name = "master_mmio",
+    srcs = ["master.rs"],
+    boards = ["qemu_arm64", "qemu_riscv64"],
+    conf = "ethercat.conf",
+    frame_peer = _SIM,
+    overlay = "eth.overlay",
+    qemu_args = VIRTIO_MMIO_ARGS + _NETDEV + ["-device", "virtio-net-device,netdev=n0,mac=52:54:00:12:34:56"],
+    size = "medium",
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)

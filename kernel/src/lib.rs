@@ -42,6 +42,8 @@ pub mod dronecan;
 pub mod eeprom;
 #[cfg(CONFIG_PWM)]
 pub mod esc;
+#[cfg(CONFIG_ETHERCAT)]
+pub mod ethercat;
 #[cfg(CONFIG_FAILSAFE)]
 pub mod failsafe;
 #[cfg(CONFIG_FLASH_MAP)]

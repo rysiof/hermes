@@ -881,6 +881,14 @@ config CANOPEN_STORAGE
 	  0x1010 and 0x1011: values saved as settings under canopen/, and put
 	  back at start and at each reset. Without it, both are refused.
 
+config ETHERCAT
+	bool "An EtherCAT master, ETG.1000, on a network interface"
+	help
+	  hermes::ethercat: raw frames of EtherType 0x88A4 on an interface of its
+	  own, with no network stack. Scanning, the slaves' EEPROMs, the state
+	  machine, sync managers and FMMUs, cyclic LRW held to its working counter,
+	  and distributed clocks. The master is kcore::ethercat. Not in Zephyr.
+
 # The time base: see section 7.31 of the design.
 
 config TICKLESS_KERNEL
