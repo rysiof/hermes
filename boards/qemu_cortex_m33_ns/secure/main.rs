@@ -222,15 +222,42 @@ extern "C" fn secure_main() -> ! {
     let block = an505::identify().unwrap_or_else(|e| fatal!("not an AN505: {e}"));
     let code = (chosen::flash::REG_ADDR, chosen::flash::REG_SIZE);
     let data = (chosen::sram::REG_ADDR, chosen::sram::REG_SIZE);
-    for (base, size) in [code, data] {
+    for (base, _) in [code, data] {
         if base & SECURE_ALIAS != 0 {
             fatal!("Non-secure memory at {base:#x} is at a Secure alias");
         }
-        an505::mpc_open(base, size).unwrap_or_else(|e| fatal!("{e}"));
     }
     if data.0 < an505::SRAM_WINDOW.0 || data.0 + data.1 > an505::SRAM_WINDOW.1 {
         fatal!("Non-secure data at {:#x} isn't in the expansion SSRAMs", data.0);
     }
+    // Attribution opens windows: all of the Non-secure image's code, both expansion SSRAMs, every
+    // peripheral, and the veneers as Non-secure callable. The MPCs then give away the memory in
+    // the window that's really Non-secure state's, and the PPCs the peripherals.
+    let regions = [
+        secure::SauRegion {
+            base: code.0,
+            end: code.0 + code.1,
+            callable: false,
+        },
+        secure::SauRegion {
+            base: an505::SRAM_WINDOW.0,
+            end: an505::SRAM_WINDOW.1,
+            callable: false,
+        },
+        secure::SauRegion {
+            base: an505::PERIPHERAL_WINDOW.0,
+            end: an505::PERIPHERAL_WINDOW.1,
+            callable: false,
+        },
+        secure::SauRegion {
+            base: calls,
+            end: calls + secure_calls::REG_SIZE,
+            callable: true,
+        },
+    ];
+    an505::mpc_open(code.0, code.1).unwrap_or_else(|e| fatal!("{e}"));
+    an505::mpc_open(data.0, data.1).unwrap_or_else(|e| fatal!("{e}"));
+    secure::sau_configure(&regions).unwrap_or_else(|e| fatal!("SAU: {e:?}"));
     an505::mpc_bus_errors();
     an505::secctl_setup();
     let mut given = 0;
@@ -241,14 +268,6 @@ extern "C" fn secure_main() -> ! {
         an505::ppc_open(address).unwrap_or_else(|e| fatal!("{path}: {e}"));
         given += 1;
     });
-
-    let regions = [
-        secure::SauRegion { base: code.0, end: code.0 + code.1, callable: false },
-        secure::SauRegion { base: an505::SRAM_WINDOW.0, end: an505::SRAM_WINDOW.1, callable: false },
-        secure::SauRegion { base: an505::PERIPHERAL_WINDOW.0, end: an505::PERIPHERAL_WINDOW.1, callable: false },
-        secure::SauRegion { base: calls, end: calls + secure_calls::REG_SIZE, callable: true },
-    ];
-    secure::sau_configure(&regions).unwrap_or_else(|e| fatal!("SAU: {e:?}"));
     secure::setup_exceptions(an505::IRQ_LINES, &[an505::MPC_IRQ, an505::PPC_IRQ]);
     // The console is Non-secure state's from here, and so at its Non-secure alias, as is all of it.
     CONSOLE_BASE.store(console as u32, SeqCst);
@@ -310,7 +329,11 @@ extern "C" fn secure_exception(exc_return: usize, ipsr: u32) {
         if !EXPECTING.swap(false, SeqCst) {
             fatal!("a PPC refused an access from {from} state: SECPPCINTSTAT {violations:#x}");
         }
-        record(Fault { kind: FaultKind::PpcViolation, status: violations, address: 0 });
+        record(Fault {
+            kind: FaultKind::PpcViolation,
+            status: violations,
+            address: 0,
+        });
         return;
     }
     let name = match ipsr {
@@ -331,17 +354,33 @@ extern "C" fn secure_exception(exc_return: usize, ipsr: u32) {
         && EXPECTING.swap(false, SeqCst)
     {
         let (bits, address) = match kind {
-            FaultKind::SecureFault => {
-                (status.sfsr, if status.sfsr & abi::sfsr::SFARVALID != 0 { status.sfar } else { 0 })
-            }
+            FaultKind::SecureFault => (
+                status.sfsr,
+                if status.sfsr & abi::sfsr::SFARVALID != 0 {
+                    status.sfar
+                } else {
+                    0
+                },
+            ),
             _ => {
                 let bfsr = status.cfsr >> 8 & 0xff;
-                (bfsr, if bfsr & abi::bfsr::BFARVALID != 0 { status.bfar } else { 0 })
+                (
+                    bfsr,
+                    if bfsr & abi::bfsr::BFARVALID != 0 {
+                        status.bfar
+                    } else {
+                        0
+                    },
+                )
             }
         };
         // SAFETY: a precise fault from Non-secure state, by its frame.
         unsafe { secure::step_over(frame) };
-        record(Fault { kind, status: bits, address });
+        record(Fault {
+            kind,
+            status: bits,
+            address,
+        });
         return;
     }
     // SAFETY: the frame is Non-secure state's, and its PC is what faulted, or near it.
@@ -395,7 +434,7 @@ extern "C" fn call_wait_flag(address: u32, limit: u32, _: u32) -> u64 {
     let address = address as usize;
     // Never read on the caller's behalf what the caller couldn't read itself. TT knows what the SAU
     // and IDAU say, but not the MPCs, so it has to be in memory this image gave away, too.
-    if address % 4 != 0 || !given_away(address, 4) || !cmse::nonsecure_may_access(address, 4, false) {
+    if !address.is_multiple_of(4) || !given_away(address, 4) || !cmse::nonsecure_may_access(address, 4, false) {
         return abi::REFUSED;
     }
     for looked in 1..=limit {
@@ -420,8 +459,7 @@ extern "C" fn call_expect_fault(_: u32, _: u32, _: u32) -> u64 {
 extern "C" fn call_last_fault(_: u32, _: u32, _: u32) -> u64 {
     // Nothing here can fault in between: the fault expected came before this call, or never will.
     EXPECTING.store(false, SeqCst);
-    let word = u64::from(LAST_HIGH.swap(0, SeqCst)) << 32 | u64::from(LAST_LOW.swap(0, SeqCst));
-    word
+    u64::from(LAST_HIGH.swap(0, SeqCst)) << 32 | u64::from(LAST_LOW.swap(0, SeqCst))
 }
 
 #[unsafe(no_mangle)]

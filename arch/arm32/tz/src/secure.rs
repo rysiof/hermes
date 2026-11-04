@@ -69,7 +69,10 @@ pub fn sau_regions() -> usize {
 pub fn sau_configure(regions: &[SauRegion]) -> Result<(), SauError> {
     let has = sau_regions();
     if regions.len() > has {
-        return Err(SauError::TooMany { wanted: regions.len(), has });
+        return Err(SauError::TooMany {
+            wanted: regions.len(),
+            has,
+        });
     }
     for region in regions {
         if region.base % SAU_GRANULE != 0 || region.end % SAU_GRANULE != 0 || region.end <= region.base {

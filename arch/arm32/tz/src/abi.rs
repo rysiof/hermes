@@ -79,7 +79,11 @@ impl Fault {
             3 => FaultKind::PpcViolation,
             _ => return None,
         };
-        Some(Self { kind, status: (word as u32) >> 8, address: (word >> 32) as u32 })
+        Some(Self {
+            kind,
+            status: (word as u32) >> 8,
+            address: (word >> 32) as u32,
+        })
     }
 }
 

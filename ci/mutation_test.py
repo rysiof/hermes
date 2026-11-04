@@ -14,6 +14,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py audio: dsp: # sound, and signal processing
     ci/mutation_test.py can: isotp: uds: j1939: lin:  # automotive buses and their protocols
     ci/mutation_test.py crypto:    # signatures, MACs, certificates and the CSPRNG
+    ci/mutation_test.py trustzone: # the Secure image's partitioning, and calls into it
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1481,6 +1482,17 @@ MUTATIONS = [
  ("crypto: the CSPRNG takes the simulator's entropy", 'kernel/src/crypto/rng.rs', 'if cfg!(CONFIG_ENTROPY_SIM) && !cfg!(CONFIG_TEST_RANDOM_GENERATOR) {', 'if false {', '//tests/crypto:rng_refused_native_sim'),
  ("crypto: HMAC-DRBG's update skips its second round", 'kernel/crypto/src/drbg.rs', '            if data.iter().all(|piece| piece.is_empty()) {', '            if true {', '//tests/crypto:kat_qemu_leon3'),
  ('can: a thread draining frames switched away from, when one it hands a frame to wakes', 'kernel/src/bus.rs', '    #[cfg(CONFIG_MULTITHREADING)]\n    if !crate::irq::in_isr() {\n        if hold {', '    #[cfg(CONFIG_MULTITHREADING)]\n    if false {\n        if hold {', '//tests/flight/dronecan:loopback_qemu_riscv64'),
+ ('trustzone: the SAU and the MPCs left as they reset', 'boards/qemu_cortex_m33_ns/secure/main.rs', '    an505::mpc_open(code.0, code.1).unwrap_or_else(|e| fatal!("{e}"));\n    an505::mpc_open(data.0, data.1).unwrap_or_else(|e| fatal!("{e}"));\n    secure::sau_configure(&regions).unwrap_or_else(|e| fatal!("SAU: {e:?}"));\n', '    let _ = &regions;\n', '//tests/trustzone:isolation_qemu_cortex_m33_ns'),
+ ('trustzone: the SAU opens all of SSRAM1', 'boards/qemu_cortex_m33_ns/secure/main.rs', '            base: code.0,\n            end: code.0 + code.1,\n', '            base: 0,\n            end: code.0 + code.1,\n', '//tests/trustzone:isolation_qemu_cortex_m33_ns'),
+ ('trustzone: the MPC gives away a block of SSRAM2 too', 'boards/qemu_cortex_m33_ns/secure/main.rs', '    an505::mpc_open(data.0, data.1).unwrap_or_else(|e| fatal!("{e}"));\n', '    an505::mpc_open(data.0, data.1).unwrap_or_else(|e| fatal!("{e}"));\n    an505::mpc_open(an505::MPCS[1].memory + an505::MPCS[1].size - 0x400, 0x400).unwrap_or_else(|e| fatal!("{e}"));\n', '//tests/trustzone:isolation_qemu_cortex_m33_ns'),
+ ('trustzone: the PPC gives away UART1 too', 'boards/qemu_cortex_m33_ns/secure/an505.rs', 'write(SECCTL, offset, read(SECCTL, offset) | 1 << bit);', 'write(SECCTL, offset, read(SECCTL, offset) | 1 << bit | 1 << 6);', '//tests/trustzone:isolation_qemu_cortex_m33_ns'),
+ ('trustzone: the PPCs raise no interrupt', 'boards/qemu_cortex_m33_ns/secure/an505.rs', 'write(SECCTL, SECPPCINTEN, 0x00f0_00f0);', 'write(SECCTL, SECPPCINTEN, 0);', '//tests/trustzone:isolation_qemu_cortex_m33_ns'),
+ ('trustzone: the code region not Non-secure callable to the IDAU', 'boards/qemu_cortex_m33_ns/secure/an505.rs', '    write(SECCTL, NSCCFG, NSCCFG_CODENSC);\n', '', '//tests/trustzone:isolation_qemu_cortex_m33_ns'),
+ ('trustzone: the Secure image reads any pointer it is given', 'boards/qemu_cortex_m33_ns/secure/main.rs', 'if !address.is_multiple_of(4) || !given_away(address, 4) || !cmse::nonsecure_may_access(address, 4, false) {', 'if !address.is_multiple_of(4) {', '//tests/trustzone:isolation_qemu_cortex_m33_ns'),
+ ('trustzone: the Secure image trusts TT alone, which knows no MPC', 'boards/qemu_cortex_m33_ns/secure/main.rs', 'if !address.is_multiple_of(4) || !given_away(address, 4) || !cmse::nonsecure_may_access(address, 4, false) {', 'if !address.is_multiple_of(4) || !cmse::nonsecure_may_access(address, 4, false) {', '//tests/trustzone:isolation_qemu_cortex_m33_ns'),
+ ('trustzone: a thread switched out in a Secure call goes back as if it were not', 'arch/arm32/src/cortex_m.rs', '    ldr lr, [sp, #12]\n    .endif\n    .if {fpu}', '    ldr lr, =0xffffffbc\n    .endif\n    .if {fpu}', '//tests/trustzone:calls_qemu_cortex_m33_ns'),
+ ('trustzone: calls into the Secure image not one at a time', 'kernel/src/tz.rs', '    let turn = Turn::take();\n', '    let turn = ();\n', '//tests/trustzone:calls_qemu_cortex_m33_ns'),
+ ('trustzone: calls into the Secure image not one at a time, by the scheduler lock', 'kernel/src/tz.rs', '    let turn = Turn::take();\n', '    let turn = ();\n', '//tests/trustzone:calls_locked_qemu_cortex_m33_ns'),
 ]
 
 def host_test_limit(target):

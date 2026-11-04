@@ -18,7 +18,9 @@ pub const IREGION_VALID: u32 = 1 << 23;
 pub fn tt(address: usize) -> u32 {
     let response: u32;
     // SAFETY: only asks the attribution units; it accesses nothing.
-    unsafe { asm!("tt {r}, {a}", r = out(reg) response, a = in(reg) address, options(nomem, nostack, preserves_flags)) };
+    unsafe {
+        asm!("tt {r}, {a}", r = out(reg) response, a = in(reg) address, options(nomem, nostack, preserves_flags))
+    };
     response
 }
 
@@ -27,7 +29,9 @@ pub fn tt(address: usize) -> u32 {
 pub fn tta(address: usize) -> u32 {
     let response: u32;
     // SAFETY: as in `tt`. TTA is only defined in Secure state, which is what this build is for.
-    unsafe { asm!("tta {r}, {a}", r = out(reg) response, a = in(reg) address, options(nomem, nostack, preserves_flags)) };
+    unsafe {
+        asm!("tta {r}, {a}", r = out(reg) response, a = in(reg) address, options(nomem, nostack, preserves_flags))
+    };
     response
 }
 

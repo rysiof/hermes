@@ -49,9 +49,24 @@ pub struct Mpc {
 }
 
 pub const MPCS: [Mpc; 3] = [
-    Mpc { name: "SSRAM1", regs: 0x5800_7000, memory: 0x0000_0000, size: 0x40_0000 },
-    Mpc { name: "SSRAM2", regs: 0x5800_8000, memory: 0x2800_0000, size: 0x20_0000 },
-    Mpc { name: "SSRAM3", regs: 0x5800_9000, memory: 0x2820_0000, size: 0x20_0000 },
+    Mpc {
+        name: "SSRAM1",
+        regs: 0x5800_7000,
+        memory: 0x0000_0000,
+        size: 0x40_0000,
+    },
+    Mpc {
+        name: "SSRAM2",
+        regs: 0x5800_8000,
+        memory: 0x2800_0000,
+        size: 0x20_0000,
+    },
+    Mpc {
+        name: "SSRAM3",
+        regs: 0x5800_9000,
+        memory: 0x2820_0000,
+        size: 0x20_0000,
+    },
 ];
 
 /// The window the SAU opens for data: both expansion SSRAMs' Non-secure aliases, of which the MPCs
@@ -69,33 +84,33 @@ pub enum Bus {
 }
 
 pub const PPC_PORTS: [(usize, Bus, u32); 27] = [
-    (0x4020_0000, Bus::Apb(1), 5), // UART0
-    (0x4020_1000, Bus::Apb(1), 6), // UART1
-    (0x4020_2000, Bus::Apb(1), 7), // UART2
-    (0x4020_3000, Bus::Apb(1), 8), // UART3
-    (0x4020_4000, Bus::Apb(1), 9), // UART4
-    (0x4020_5000, Bus::Apb(1), 0), // SPI0
-    (0x4020_6000, Bus::Apb(1), 1), // SPI1
-    (0x4020_9000, Bus::Apb(1), 2), // SPI2
-    (0x4020_a000, Bus::Apb(1), 3), // SPI3
-    (0x4020_b000, Bus::Apb(1), 4), // SPI4
+    (0x4020_0000, Bus::Apb(1), 5),  // UART0
+    (0x4020_1000, Bus::Apb(1), 6),  // UART1
+    (0x4020_2000, Bus::Apb(1), 7),  // UART2
+    (0x4020_3000, Bus::Apb(1), 8),  // UART3
+    (0x4020_4000, Bus::Apb(1), 9),  // UART4
+    (0x4020_5000, Bus::Apb(1), 0),  // SPI0
+    (0x4020_6000, Bus::Apb(1), 1),  // SPI1
+    (0x4020_9000, Bus::Apb(1), 2),  // SPI2
+    (0x4020_a000, Bus::Apb(1), 3),  // SPI3
+    (0x4020_b000, Bus::Apb(1), 4),  // SPI4
     (0x4020_7000, Bus::Apb(1), 10), // I2C0, touchscreen
     (0x4020_8000, Bus::Apb(1), 11), // I2C1, audio configuration
     (0x4020_c000, Bus::Apb(1), 12), // I2C2, shield 0
     (0x4020_d000, Bus::Apb(1), 13), // I2C3, shield 1
-    (0x4030_0000, Bus::Apb(2), 0), // SCC
-    (0x4030_1000, Bus::Apb(2), 1), // I2S audio
-    (0x4030_2000, Bus::Apb(2), 2), // FPGA I/O
-    (0x4100_0000, Bus::Ahb(0), 0), // VGA
-    (0x4010_0000, Bus::Ahb(0), 1), // GPIO0
-    (0x4010_1000, Bus::Ahb(0), 2), // GPIO1
-    (0x4010_2000, Bus::Ahb(0), 3), // GPIO2
-    (0x4010_3000, Bus::Ahb(0), 4), // GPIO3
-    (0x4200_0000, Bus::Ahb(0), 5), // Ethernet
-    (0x4011_0000, Bus::Ahb(1), 0), // DMA0
-    (0x4011_1000, Bus::Ahb(1), 1), // DMA1
-    (0x4011_2000, Bus::Ahb(1), 2), // DMA2
-    (0x4011_3000, Bus::Ahb(1), 3), // DMA3
+    (0x4030_0000, Bus::Apb(2), 0),  // SCC
+    (0x4030_1000, Bus::Apb(2), 1),  // I2S audio
+    (0x4030_2000, Bus::Apb(2), 2),  // FPGA I/O
+    (0x4100_0000, Bus::Ahb(0), 0),  // VGA
+    (0x4010_0000, Bus::Ahb(0), 1),  // GPIO0
+    (0x4010_1000, Bus::Ahb(0), 2),  // GPIO1
+    (0x4010_2000, Bus::Ahb(0), 3),  // GPIO2
+    (0x4010_3000, Bus::Ahb(0), 4),  // GPIO3
+    (0x4200_0000, Bus::Ahb(0), 5),  // Ethernet
+    (0x4011_0000, Bus::Ahb(1), 0),  // DMA0
+    (0x4011_1000, Bus::Ahb(1), 1),  // DMA1
+    (0x4011_2000, Bus::Ahb(1), 2),  // DMA2
+    (0x4011_3000, Bus::Ahb(1), 3),  // DMA3
 ];
 
 fn reg(base: usize, offset: usize) -> *mut u32 {
@@ -146,7 +161,10 @@ impl core::fmt::Display for Error {
 /// MPCs' block size.
 pub fn identify() -> Result<usize, Error> {
     if part_number(SECCTL) != (SECCTL_PART, true) {
-        return Err(Error::WrongPart { at: SECCTL, part: part_number(SECCTL).0 });
+        return Err(Error::WrongPart {
+            at: SECCTL,
+            part: part_number(SECCTL).0,
+        });
     }
     let mut block = 0;
     for mpc in &MPCS {
@@ -157,7 +175,10 @@ pub fn identify() -> Result<usize, Error> {
         block = 1 << (read(mpc.regs, MPC_BLK_CFG) + 5);
         let words = read(mpc.regs, MPC_BLK_MAX) as usize + 1;
         if words * 32 * block != mpc.size {
-            return Err(Error::WrongSize { mpc: mpc.name, size: words * 32 * block });
+            return Err(Error::WrongSize {
+                mpc: mpc.name,
+                size: words * 32 * block,
+            });
         }
     }
     Ok(block)
@@ -172,7 +193,7 @@ pub fn mpc_open(base: usize, size: usize) -> Result<(), Error> {
         .find(|m| base >= m.memory && base + size <= m.memory + m.size)
         .ok_or(Error::NoMpc { base, size })?;
     let block = 1 << (read(mpc.regs, MPC_BLK_CFG) + 5);
-    if (base - mpc.memory) % block != 0 || size % block != 0 {
+    if !(base - mpc.memory).is_multiple_of(block) || !size.is_multiple_of(block) {
         return Err(Error::NoMpc { base, size });
     }
     let first = (base - mpc.memory) / block;
@@ -186,6 +207,8 @@ pub fn mpc_open(base: usize, size: usize) -> Result<(), Error> {
     Ok(())
 }
 
+/// QEMU 10.1's MPCs answer with a bus error whether or not this is set, as was found by leaving it
+/// out: a real one reads as zero and ignores writes until it is.
 pub fn mpc_bus_errors() {
     for mpc in &MPCS {
         write(mpc.regs, MPC_CTRL, read(mpc.regs, MPC_CTRL) | MPC_CTRL_SEC_RESP);
@@ -194,7 +217,10 @@ pub fn mpc_bus_errors() {
 
 /// Gives Non-secure state the expansion peripheral at `address`.
 pub fn ppc_open(address: usize) -> Result<(), Error> {
-    let &(_, bus, bit) = PPC_PORTS.iter().find(|p| p.0 == address).ok_or(Error::NoPpc { at: address })?;
+    let &(_, bus, bit) = PPC_PORTS
+        .iter()
+        .find(|p| p.0 == address)
+        .ok_or(Error::NoPpc { at: address })?;
     let offset = match bus {
         Bus::Apb(n) => APBNSPPCEXP0 + 4 * n,
         Bus::Ahb(n) => AHBNSPPCEXP0 + 4 * n,

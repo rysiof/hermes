@@ -74,9 +74,11 @@ hermes::ktest! {
     }
 
     fn secure_ram_at_its_nonsecure_alias_is_a_busfault_from_its_mpc() {
-        // The SAU marks both expansion SSRAMs Non-secure, and SSRAM2's MPC keeps it Secure.
-        let address = SECURE_SRAM & !SECURE_ALIAS;
-        for write in [false, true] {
+        // The SAU marks both expansion SSRAMs Non-secure, and SSRAM2's MPC keeps it Secure: its
+        // first block, and its last, which the Secure image doesn't use.
+        let first = SECURE_SRAM & !SECURE_ALIAS;
+        let last = first + hermes_dt::labels::secure_sram::REG_SIZE - 4;
+        for (address, write) in [(first, false), (first, true), (last, false), (last, true)] {
             let fault = fault_of(|| {
                 if write {
                     store(address, 0xdead_beef);

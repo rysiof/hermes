@@ -10,8 +10,8 @@
 //! be on that same stack. Neither can user mode, which has no system call for it.
 //! See `docs/DESIGN.md` §7.40.
 
-pub use hermes_tz::abi::{Call, Fault, FaultKind};
 use hermes_tz::abi::{self, MAGIC, REFUSED, TIMED_OUT};
+pub use hermes_tz::abi::{Call, Fault, FaultKind};
 
 /// The Secure image's table of veneers, from the devicetree.
 const TABLE: usize = hermes_dt::labels::secure_calls::REG_ADDR;
@@ -30,22 +30,40 @@ pub enum Error {
 #[cfg(all(CONFIG_MULTITHREADING, CONFIG_ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS))]
 static INSIDE: crate::sync::Mutex = crate::sync::Mutex::new();
 
+/// This thread's turn in the Secure image, for as long as it's held.
+struct Turn;
+
+impl Turn {
+    fn take() -> Self {
+        #[cfg(all(CONFIG_MULTITHREADING, CONFIG_ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS))]
+        INSIDE
+            .lock(crate::time::Timeout::Forever)
+            .expect("a thread can always wait for the Secure image");
+        #[cfg(all(CONFIG_MULTITHREADING, not(CONFIG_ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS)))]
+        crate::thread::sched_lock();
+        Self
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        #[cfg(all(CONFIG_MULTITHREADING, CONFIG_ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS))]
+        INSIDE.unlock().expect("this thread holds it");
+        #[cfg(all(CONFIG_MULTITHREADING, not(CONFIG_ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS)))]
+        crate::thread::sched_unlock();
+    }
+}
+
 /// Makes `call`, one thread at a time, and answers its two words as one.
 pub fn call(call: Call, a0: u32, a1: u32, a2: u32) -> Result<u64, Error> {
     if crate::irq::in_isr() {
         return Err(Error::InInterrupt);
     }
-    #[cfg(all(CONFIG_MULTITHREADING, CONFIG_ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS))]
-    INSIDE.lock(crate::time::Timeout::Forever).expect("a thread can always wait for the Secure image");
-    #[cfg(all(CONFIG_MULTITHREADING, not(CONFIG_ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS)))]
-    crate::thread::sched_lock();
+    let turn = Turn::take();
     // SAFETY: the table the devicetree says the Secure image has, and one thread inside at a time,
-    // by the lock above, or with no threads, by there being one.
+    // by the turn taken, or with no threads, by there being one.
     let answer = unsafe { hermes_tz::nonsecure::call(TABLE, call, a0, a1, a2) };
-    #[cfg(all(CONFIG_MULTITHREADING, CONFIG_ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS))]
-    INSIDE.unlock().expect("this thread holds it");
-    #[cfg(all(CONFIG_MULTITHREADING, not(CONFIG_ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS)))]
-    crate::thread::sched_unlock();
+    drop(turn);
     match answer {
         REFUSED => Err(Error::Refused),
         TIMED_OUT => Err(Error::TimedOut),
