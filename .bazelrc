@@ -1,3 +1,5 @@
+# Analysing every board's tests at once needs more than the default heap: at 6 GB it ran out.
+startup --host_jvm_args=-Xmx16g
 common --noenable_workspace
 # The host's C toolchain otherwise links with gold wherever it's installed, and rustc warns at every
 # link that gold is deprecated. The last -fuse-ld given wins.
