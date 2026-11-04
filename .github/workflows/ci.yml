@@ -24,6 +24,8 @@ jobs:
         run: podman run --rm -v "$PWD:/src:Z" -w /src hermes-ci ci/test.sh
       - name: Test with features turned off
         run: podman run --rm -v "$PWD:/src:Z" -w /src hermes-ci ci/config_matrix.sh
+      - name: Coverage of the kernel's decisions, against its thresholds
+        run: podman run --rm -v "$PWD:/src:Z" -w /src hermes-ci ci/coverage.sh
 
   stress:
     name: Repeat runs under load

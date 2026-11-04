@@ -1,0 +1,58 @@
+# Coverage thresholds for the safety-relevant modules of kcore, measured by `ci/coverage.sh`: `bazel coverage` of
+# //kernel/kcore:kcore_test with LLVM's -C instrument-coverage, test code left out. A module under its threshold fails
+# the gate. Thresholds sit a little under what is measured, so they catch a regression rather than demand
+# perfection; raise them as tests improve, never lower them without saying why in the same change.
+#
+# What this doesn't measure (see docs/safety/SAFETY_MANUAL.md): branch coverage and MC/DC, which stable rustc can't
+# produce, and the kernel shell and ports, which run only on QEMU and the simulator, with no profiler runtime there.
+
+[gate]
+min_line = 85
+min_function = 75
+# Of all the modules below together.
+min_total_line = 90
+
+[[module]]
+path = "kernel/kcore/src/sched/"
+
+[[module]]
+path = "kernel/kcore/src/preempt.rs"
+
+[[module]]
+path = "kernel/kcore/src/sync/pi.rs"
+
+[[module]]
+path = "kernel/kcore/src/sync/futex.rs"
+
+[[module]]
+path = "kernel/kcore/src/sync/event.rs"
+
+[[module]]
+path = "kernel/kcore/src/sync/barrier.rs"
+
+[[module]]
+path = "kernel/kcore/src/sync/rwlock.rs"
+
+[[module]]
+path = "kernel/kcore/src/sync/ring.rs"
+
+[[module]]
+path = "kernel/kcore/src/sync/pool.rs"
+
+[[module]]
+path = "kernel/kcore/src/timeout.rs"
+
+[[module]]
+path = "kernel/kcore/src/list.rs"
+
+[[module]]
+path = "kernel/kcore/src/irq.rs"
+
+[[module]]
+path = "kernel/kcore/src/mem.rs"
+
+[[module]]
+path = "kernel/kcore/src/task_wdt.rs"
+
+[[module]]
+path = "kernel/kcore/src/spin.rs"

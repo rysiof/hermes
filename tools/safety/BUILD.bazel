@@ -1,0 +1,60 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+
+# Functional-safety evidence (docs/DESIGN.md §7.51): the trace matrix, the unsafe budget and the coverage gate.
+
+py_library(
+    name = "lib",
+    srcs = [
+        "coverage_gate.py",
+        "manual_check.py",
+        "starlark.py",
+        "traceability.py",
+        "unsafe_audit.py",
+    ],
+    imports = ["."],
+)
+
+# `bazel run //tools/safety:trace -- --write` rewrites docs/safety/TRACE_MATRIX.md.
+py_binary(
+    name = "trace",
+    srcs = ["traceability.py"],
+    main = "traceability.py",
+    deps = [":lib"],
+)
+
+# `bazel run //tools/safety:unsafe_audit -- --update` rewrites docs/safety/unsafe_budget.toml.
+py_binary(
+    name = "unsafe_audit",
+    srcs = ["unsafe_audit.py"],
+    deps = [":lib"],
+)
+
+# Run by ci/coverage.sh on the report `bazel coverage` writes.
+py_binary(
+    name = "coverage_gate",
+    srcs = ["coverage_gate.py"],
+    deps = [":lib"],
+)
+
+# The tools on small workspaces made up for each case: what each must catch, and what it mustn't.
+py_test(
+    name = "safety_test",
+    size = "small",
+    srcs = ["safety_test.py"],
+    deps = [":lib"],
+)
+
+# The checks on this tree. What they read, every test's source and BUILD file, can't be declared as inputs from
+# here, so the test reads the workspace its data links back to, and `external` has it run every time rather
+# than pass from a cache on inputs that never change.
+py_test(
+    name = "repo_test",
+    size = "small",
+    srcs = ["repo_test.py"],
+    data = ["//docs/safety:evidence"],
+    tags = [
+        "external",
+        "no-remote",
+    ],
+    deps = [":lib"],
+)
