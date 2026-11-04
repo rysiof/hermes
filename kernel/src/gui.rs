@@ -22,6 +22,8 @@ pub use hermes_gui::*;
 use crate::display::{DisplayError, PixelFormat};
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 use hermes_drivers::display::DisplayRef;
 
 const BUFFER_SIZE: usize = hermes_config::GUI_BUFFER_SIZE as usize;
