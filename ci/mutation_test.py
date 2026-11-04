@@ -21,6 +21,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py canopen: ethercat:  # industrial fieldbuses
     ci/mutation_test.py ptp: gptp: opcua: modbus:  # industrial networking
     ci/mutation_test.py cellular:  # PPP, the modem's chat scripts and CMUX, and LwM2M
+    ci/mutation_test.py gui:       # the GUI's clipping, dirty areas, hit-testing and focus
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1729,6 +1730,29 @@ MUTATIONS = [
  ('cellular: lwm2m tlv integers unsigned', 'kernel/kcore/src/lwm2m/tlv.rs', '        1 => i64::from(value[0] as i8),', '        1 => i64::from(value[0]),', '//kernel/kcore:kcore_cellular_test'),
  ('cellular: lwm2m tlv long lengths', 'kernel/kcore/src/lwm2m/tlv.rs', '            kind |= 2 << 3;', '            kind |= 1 << 3;', '//kernel/kcore:kcore_cellular_test'),
  ('cellular: lwm2m senml base name ignored', 'kernel/kcore/src/lwm2m/content.rs', '        full[..base_length].copy_from_slice(&base[..base_length]);', '        let base_length = 0;', '//kernel/kcore:kcore_cellular_test'),
+ # The GUI: clipping, dirty areas, hit-testing and focus, on the host, and some of each on QEMU's displays.
+ ('gui: a pixel blended outside the clip', 'kernel/gui/src/buf.rs', 'if opa == 0 || !self.clip.contains(crate::geom::Point::new(x, y)) {', 'if opa == 0 || !self.area.contains(crate::geom::Point::new(x, y)) {', '//kernel/gui:gui_test'),
+ ('gui: a fill outside the clip', 'kernel/gui/src/buf.rs', 'let rect = rect.intersect(&self.clip);', 'let rect = rect.intersect(&self.area);', '//kernel/gui:gui_test'),
+ ("gui: a clip past the buffer's area taken", 'kernel/gui/src/buf.rs', 'self.clip = clip.intersect(&self.area);', 'self.clip = clip;', '//kernel/gui:gui_test'),
+ ('gui: a child not clipped to its parent', 'kernel/gui/src/screen.rs', 'area = area.intersect(&self.widgets[usize::from(i)].area);', 'area = area.union(&Rect::EMPTY);', '//kernel/gui:gui_test'),
+ ('gui: a widget drawn outside its area, on bochs-display', 'kernel/gui/src/screen.rs', 'let clip = buf.set_clip(buf.clip().intersect(&area));', 'let clip = buf.clip();', '//tests/gui:bochs_qemu_x86_64'),
+ ('gui: dirty areas never merged', 'kernel/gui/src/dirty.rs', '        self.merge();\n', '', '//kernel/gui:gui_test'),
+ ('gui: dirty neighbours not merged', 'kernel/gui/src/dirty.rs', 'if union.area() <= self.rects[i].area() + self.rects[j].area() {', 'if union.area() < self.rects[i].area() + self.rects[j].area() {', '//kernel/gui:gui_test'),
+ ('gui: a dirty area lost when they are all taken', 'kernel/gui/src/dirty.rs', 'self.rects[index] = self.rects[index].union(&rect);', 'let _ = (index, rect);', '//kernel/gui:gui_test'),
+ ('gui: where a widget was not redrawn', 'kernel/gui/src/screen.rs', '        self.invalidate(was);', '        let _ = was;', '//kernel/gui:gui_test'),
+ ('gui: only the first dirty area drawn, on bochs-display', 'kernel/gui/src/screen.rs', 'for area in &areas[..count] {', 'for area in &areas[..count.min(1)] {', '//tests/gui:bochs_qemu_arm64'),
+ ('gui: the bottom of two takes the press', 'kernel/gui/src/screen.rs', 'for index in (0..self.len).rev() {', 'for index in 0..self.len {', '//kernel/gui:gui_test'),
+ ('gui: a press outside its parent hits a child', 'kernel/gui/src/screen.rs', 'if widget.kind.is_interactive() && self.visible_area(index).contains(at) {', 'if widget.kind.is_interactive() && self.widgets[index].area.contains(at) {', '//kernel/gui:gui_test'),
+ ('gui: a disabled widget takes a press', 'kernel/gui/src/screen.rs', 'return (!widget.disabled).then_some(Id(index as u8));', 'return Some(Id(index as u8));', '//kernel/gui:gui_test'),
+ ('gui: a release off the button still clicks', 'kernel/gui/src/screen.rs', '                if inside {\n                    self.activate(id);', '                if true {\n                    self.activate(id);', '//kernel/gui:gui_test'),
+ ("gui: the tablet's range taken as twice what it is, on virtio's GPU", 'kernel/gui/src/input.rs', '            x_range: (0, 0x7fff),\n            y_range: (0, 0x7fff),', '            x_range: (0, 0xffff),\n            y_range: (0, 0xffff),', '//tests/gui:virtio_gpu_mmio_qemu_riscv64'),
+ ('gui: focus onto a disabled widget', 'kernel/gui/src/screen.rs', 'if !widget.disabled && screen.is_visible(id.index()) {', 'if screen.is_visible(id.index()) {', '//kernel/gui:gui_test'),
+ ('gui: focus onto a hidden widget', 'kernel/gui/src/screen.rs', 'if !widget.disabled && screen.is_visible(id.index()) {', 'if !widget.disabled {', '//kernel/gui:gui_test'),
+ ('gui: focus never wraps round', 'kernel/gui/src/screen.rs', '(Some(_), true) => 0,', '(Some(_), true) => return,', '//kernel/gui:gui_test'),
+ ("gui: a click doesn't focus", 'kernel/gui/src/screen.rs', 'if self.widgets[id.index()].focusable {', 'if false {', '//kernel/gui:gui_test'),
+ ('gui: what loses focus keeps its ring, on bochs-display', 'kernel/gui/src/screen.rs', 'self.update(old, |w| w.focused = false);', 'self.update(old, |_| {});', '//tests/gui:bochs_qemu_x86_64'),
+ ('gui: keys go to a disabled widget', 'kernel/gui/src/screen.rs', '        if widget.disabled {\n            return;\n        }\n', '', '//kernel/gui:gui_test'),
+ ('gui: the bench finds no pixel different', 'tools/qemu_runner/qemu_runner.py', 'differ += sum(row[i : i + 3] != ref_row[i : i + 3] for i in range(0, len(row), 3))', 'differ += 0', '//tools/qemu_runner:qemu_runner_test'),
 ]
 
 def host_test_limit(target):

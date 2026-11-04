@@ -1,0 +1,21 @@
+menu "Graphics"
+
+config GUI
+	bool "A GUI on a display: widgets, layout, themes, input and animation"
+	depends on DISPLAY
+	help
+	  hermes::gui: the hermes_gui library (kernel/gui), in the part LVGL plays for Zephyr, and what
+	  puts it on a display, feeds it input devices' events, and steps its animations by the kernel's
+	  clock. Drawing goes through one buffer of GUI_BUFFER_SIZE bytes, a few rows of the screen at a
+	  time, so a screen needs no framebuffer of its own in RAM. See DESIGN.md §7.45.
+
+config GUI_BUFFER_SIZE
+	int "Bytes in the buffer the GUI draws through"
+	default 20480
+	depends on GUI
+	help
+	  What's dirty is drawn in strips of as many rows as fit: 20 KiB is 32 rows of 320 pixels in
+	  RGB565, or 16 in XRGB8888. Smaller means more strips, each a write to the display; it has to
+	  hold at least one row.
+
+endmenu

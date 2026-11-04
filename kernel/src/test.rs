@@ -66,6 +66,26 @@ pub fn bench(interface: &str, command: core::fmt::Arguments) {
     panic!("the test bench never answered");
 }
 
+/// As `bench`, for an image that has to run as well with no bench, as a sample does under `bazel run`: waits at most
+/// `ms` milliseconds of the kernel's clock, and says whether the bench answered.
+pub fn bench_within(ms: u64, interface: &str, command: core::fmt::Arguments) -> bool {
+    let before = BENCH_ACK.load(Ordering::Acquire);
+    println!(
+        "HERMES-BENCH {:#x} {} {}",
+        (&raw const BENCH_ACK) as usize,
+        interface,
+        command
+    );
+    let deadline = crate::time::uptime_millis() + ms;
+    while crate::time::uptime_millis() < deadline {
+        if BENCH_ACK.load(Ordering::Acquire) != before {
+            return true;
+        }
+        core::hint::spin_loop();
+    }
+    false
+}
+
 #[doc(hidden)]
 pub fn in_test() -> bool {
     IN_TEST.load(Ordering::Relaxed)

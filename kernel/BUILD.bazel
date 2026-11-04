@@ -1,6 +1,6 @@
 load("//build:rust.bzl", "hermes_rust_library")
 
-exports_files(["Kconfig", "Kconfig.cellular", "Kconfig.dfu", "Kconfig.industrial", "Kconfig.net"])
+exports_files(["Kconfig", "Kconfig.cellular", "Kconfig.dfu", "Kconfig.gui", "Kconfig.industrial", "Kconfig.net"])
 
 hermes_rust_library(
     name = "kernel",
@@ -18,6 +18,7 @@ hermes_rust_library(
         "//kernel/abi",
         "//kernel/crypto",
         "//kernel/dfu",
+        "//kernel/gui",
         "//kernel/kcore",
         "//kernel/user",
     ] + select({

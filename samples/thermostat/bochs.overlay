@@ -1,0 +1,14 @@
+&display_bochs {
+    status = "okay";
+};
+
+&input0 {
+    status = "okay";
+};
+
+/ {
+    /* The keyboard, beside the tablet. */
+    input1: virtio-input1 {
+        compatible = "virtio,device18";
+    };
+};

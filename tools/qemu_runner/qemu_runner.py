@@ -12,6 +12,7 @@ import argparse
 import dataclasses
 import importlib.util
 import difflib
+import json
 import os
 import re
 import socket
@@ -51,7 +52,7 @@ END_RE = re.compile(r"HERMES-TEST-END passed=(\d+) failed=(\d+) skipped=(\d+)")
 
 # An image asking for something from outside itself, as there's no other way to get it: the address
 # to write to when that's been done, which of QEMU's interfaces to ask, and what to ask.
-BENCH_RE = re.compile(r"HERMES-BENCH (0x[0-9a-f]+) (qtest|monitor|screen) (.*)")
+BENCH_RE = re.compile(r"HERMES-BENCH (0x[0-9a-f]+) (qtest|monitor|screen|qmp|golden) (.*)")
 QOM_TYPE_RE = re.compile(r"\{type:([^}]+)\}")
 
 # An image ready for the next of the files it's to be fed, on its console's input.
@@ -189,18 +190,26 @@ def qom_path_of_type(tree, wanted):
 class Bench:
     """What an image can't do to itself: moving a line that's outside the machine, or a button.
 
-    QEMU has two ways in. Its qtest protocol sets any GPIO input, and keeps working alongside TCG, and
-    its monitor does what a person at its console could. An image asks by printing a line, then waits
-    for the address it gave to change, which this writes through qtest when it's all done.
+    QEMU has three ways in. Its qtest protocol sets any GPIO input, and keeps working alongside TCG, its
+    monitor does what a person at its console could, and QMP, the machine protocol, does what a program
+    driving it would: input events with `input-send-event`, which the monitor has no command for. An image
+    asks by printing a line, then waits for the address it gave to change, which this writes through qtest
+    when it's all done.
+
+    `golden` compares the screen, by QMP's `screendump`, with a reference PPM given by `--golden`.
     """
 
-    def __init__(self):
+    def __init__(self, golden=()):
         self.qtest, self.qtest_theirs = socket.socketpair()
         self.monitor, self.monitor_theirs = socket.socketpair()
+        self.qmp, self.qmp_theirs = socket.socketpair()
         self.qtest_file = self.qtest.makefile("rw")
+        self.qmp_file = self.qmp.makefile("rw")
         self.acks = 0
         self.problems = []
         self.qom_tree = None
+        # A reference's name is its file's, without the directory or `.ppm`.
+        self.golden = {os.path.splitext(os.path.basename(path))[0]: path for path in golden}
 
     def qemu_args(self):
         qtest = self.qtest_theirs.fileno()
@@ -219,15 +228,66 @@ class Bench:
             f"socket,id=bench-monitor,fd={monitor}",
             "-mon",
             "chardev=bench-monitor,mode=readline",
+            "-chardev",
+            f"socket,id=bench-qmp,fd={self.qmp_theirs.fileno()}",
+            "-mon",
+            "chardev=bench-qmp,mode=control",
         ]
 
     def fds(self):
-        return [self.qtest_theirs.fileno(), self.monitor_theirs.fileno()]
+        return [self.qtest_theirs.fileno(), self.monitor_theirs.fileno(), self.qmp_theirs.fileno()]
 
     def started(self):
         self.qtest_theirs.close()
         self.monitor_theirs.close()
+        self.qmp_theirs.close()
         self.read_monitor()
+        self.qmp.settimeout(10)
+        greeting = json.loads(self.qmp_file.readline())
+        if "QMP" not in greeting:
+            raise RuntimeError(f"QMP said {greeting!r}")
+        self.ask_qmp({"execute": "qmp_capabilities"})
+
+    def ask_qmp(self, command):
+        """A QMP command, as an object or its JSON. Returns what it returned; events on the way are passed over."""
+        if isinstance(command, str):
+            command = json.loads(command)
+        self.qmp_file.write(json.dumps(command) + "\n")
+        self.qmp_file.flush()
+        while True:
+            line = self.qmp_file.readline()
+            if not line:
+                raise RuntimeError("QMP went away")
+            answer = json.loads(line)
+            if "error" in answer:
+                raise RuntimeError(f"QMP said {answer['error']!r} to {command!r}")
+            if "return" in answer:
+                return answer["return"]
+
+    def compare_screen(self, command):
+        """Holds the screen to a reference: `<address> <name>` has the number of pixels that differ written at that
+        address, as four bytes, little-endian. The reference's size is what's compared, from the top left, as a
+        display's scanout can be bigger than what's drawn on it. A screen that differs is kept in the test's outputs,
+        as `<name>.ppm`, and is a problem whatever the image makes of it."""
+        address, name = command.split()
+        if name not in self.golden:
+            raise RuntimeError(f"no reference called {name}: --golden gave {sorted(self.golden)}")
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "screen.ppm")
+            self.ask_qmp({"execute": "screendump", "arguments": {"filename": path}})
+            with open(path, "rb") as image:
+                screen = read_ppm(image.read())
+        with open(self.golden[name], "rb") as image:
+            reference = read_ppm(image.read())
+        differ = count_differences(screen, reference)
+        outputs = os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR")
+        if differ and outputs:
+            with open(os.path.join(outputs, f"{name}.ppm"), "wb") as image:
+                image.write(write_ppm(*screen))
+        if differ:
+            self.problems.append(f"the screen differs from {name} in {differ} pixels")
+        for index, value in enumerate(differ.to_bytes(4, "little")):
+            self.ask_qtest(f"writeb {int(address, 16) + index:#x} {value:#x}")
 
     def read_monitor(self):
         text = b""
@@ -290,12 +350,44 @@ class Bench:
                 self.ask_qtest(command)
             elif interface == "screen":
                 self.read_screen(command)
+            elif interface == "qmp":
+                self.ask_qmp(command)
+            elif interface == "golden":
+                self.compare_screen(command)
             else:
                 self.ask_monitor(command)
             self.acks += 1
             self.ask_qtest(f"writel {ack} {self.acks:#x}")
-        except (OSError, RuntimeError) as error:
+        except (OSError, RuntimeError, ValueError) as error:
             self.problems.append(f"the bench couldn't do {command!r}: {error}")
+
+
+def read_ppm(content):
+    """A binary PPM's width, height and pixels, as QEMU's `screendump` writes them."""
+    fields = content.split(maxsplit=4)
+    if fields[0] != b"P6" or fields[3] != b"255":
+        raise RuntimeError(f"what's this? {fields[:4]}")
+    width, height = int(fields[1]), int(fields[2])
+    return width, height, content[len(content) - width * height * 3 :]
+
+
+def write_ppm(width, height, pixels):
+    return b"P6\n%d %d\n255\n" % (width, height) + pixels
+
+
+def count_differences(screen, reference):
+    """How many of the reference's pixels the screen has otherwise, from the top left. All of them if it's smaller."""
+    width, height, pixels = screen
+    ref_width, ref_height, ref_pixels = reference
+    if width < ref_width or height < ref_height:
+        return ref_width * ref_height
+    differ = 0
+    for y in range(ref_height):
+        row = pixels[y * width * 3 : (y * width + ref_width) * 3]
+        ref_row = ref_pixels[y * ref_width * 3 : (y + 1) * ref_width * 3]
+        if row != ref_row:
+            differ += sum(row[i : i + 3] != ref_row[i : i + 3] for i in range(0, len(row), 3))
+    return differ
 
 
 class Terminal:
@@ -848,7 +940,13 @@ def main():
     parser.add_argument(
         "--bench",
         action="store_true",
-        help="Do what the image asks with HERMES-BENCH lines, through QEMU's qtest and monitor.",
+        help="Do what the image asks with HERMES-BENCH lines, through QEMU's qtest, monitor and QMP.",
+    )
+    parser.add_argument(
+        "--golden",
+        action="append",
+        default=[],
+        help="A reference PPM, for the bench's `golden` to compare the screen with, by its name without `.ppm`.",
     )
     parser.add_argument(
         "--transcript",
@@ -980,7 +1078,7 @@ def main():
             peer_monitor = net_peer.Monitor()
             monitor_args = peer_monitor.qemu_args()
         if args.bench:
-            bench = Bench()
+            bench = Bench(args.golden)
             monitor_args = bench.qemu_args()
         if args.exit_kind == "power_off":
             # With -no-reboot a reset would end the run just as turning off does, and pass for it.

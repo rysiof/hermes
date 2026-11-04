@@ -4479,6 +4479,131 @@ Observe's sequence and Reset, CoAP's back-off, TLV's signs and lengths, SenML's 
 confirmable request sent again and done again, as the test's request was the Registration Update Trigger, which only
 sets a flag that's as set twice as once; it's now Reboot, whose second delivery mustn't reach the application.
 
+### 7.45 Graphics and HMI: a GUI library, on QEMU's displays, with golden images
+
+Zephyr's GUI is LVGL, a C library it builds as a module over its display and input classes. Hermes has its own, in Rust, as plain
+code: `kernel/gui`, the crate `hermes_gui`. LVGL's C through Bazel for all thirteen targets, five of them with `core` built from
+source and two linked by GNU ld, wasn't worth what it would cost, and a Rust API can be shaped as the rest of Hermes is. It does
+what LVGL is for, in fewer widgets, and none of LVGL's code or API.
+
+```rust
+let display = gui::Display::get("display_bochs").unwrap();          // the devicetree's label
+let mut screen: Screen<24> = Screen::new(320, 240, Theme::DARK);
+let column = screen.add(Kind::Container, None, Place::at(0, 0, Size::Pct(100), Size::Pct(100)))?;
+screen.set_flex(column, Flex::column().gap(6).cross(Align::Stretch));
+let plus = screen.add(Kind::button("+"), Some(column), Place::sized(Size::Px(40), Size::Px(28)))?;
+let reading = screen.add(Kind::big_label("21.5°C"), Some(column), Place::CONTENT)?;
+let mut keys: Group<4> = Group::new();
+keys.add(&mut screen, plus)?;
+let mut tablet = gui::Indev::get("input0", Calibration::qemu(320, 240)).unwrap();
+loop {
+    tablet.poll(|input| keys.input(&mut screen, input));               // pointer to the screen, keys through the group
+    while let Some((id, event)) = screen.next_event() { /* Clicked, ValueChanged, Focused... */ }
+    gui::refresh(&display, &mut screen)?;                               // animations to the kernel's clock; what's dirty drawn
+    hermes::thread::sleep(10);
+}
+```
+
+**Where things are.** `hermes_gui` has no Kconfig, no allocation, no `unsafe` and no floating point, so all of it runs in host tests,
+and every target draws the same pixels, which is what lets one golden image hold on all of them. `hermes::gui` (`CONFIG_GUI`, which
+needs `DISPLAY`) is what's not plain code: a display by its label, one buffer of `CONFIG_GUI_BUFFER_SIZE` bytes that drawing goes
+through, the kernel's clock for animations, and input devices' events turned into the GUI's input. `drivers::display::bochs`
+(`CONFIG_DISPLAY_BOCHS`) is a second display driver beside virtio's GPU (§7.28). `tools/qemu_runner` gained QMP and a screen
+compared with a reference, `tests/gui` runs it all on QEMU, and `samples/thermostat` is an HMI on it.
+
+**Rendering.** A `DrawBuf` is some rows of the screen in a display's own format: RGB565, ARGB8888, XRGB8888 (blue first, as virtio's
+GPU has it) or one bit a pixel, white for 1, as Zephyr's `MONO01`. It says which part of the screen its bytes are, and has a clip
+inside that, which every write goes through: nothing outside the clip is ever touched, and a widget is drawn with the clip narrowed to
+its area and every parent's. A change to a widget marks where it was and, once laid out again, where it is; `DirtyAreas` keeps eight
+rectangles and joins two whenever one rectangle around both is no bigger than the two, as LVGL's `lv_inv_area` does, and when all eight
+are taken, a new one goes into whichever it makes least bigger. `Screen::render` draws each dirty rectangle in strips of as many rows
+as fit in the caller's buffer and hands each strip to `flush`, which `hermes::gui` sends to the display's `write`. So a screen needs no
+framebuffer in RAM: 20 KiB by default, 32 rows of 320 in RGB565. A monochrome strip is widened to whole bytes.
+
+**Drawing.** Rounded rectangles with borders, lines of any width with round ends, text and images, all anti-aliased by coverage: a pixel
+on an edge is sampled at 4 by 4 points, in eighths of a pixel, and blended by how many are inside, in integers that round exactly (a
+product divided by 255 rounds to nearest for every pair of bytes, which a test checks). Only edge pixels are sampled; inside and outside,
+rows are filled or skipped. Images are RGB565, ARGB8888, or an 8-bit mask drawn in a colour, as C arrays in flash would hold them;
+the sample's sun is one the compiler makes. The fonts are DejaVu Sans at 14 pixels, all of ASCII and `°`, and DejaVu Sans Bold at 28 for
+readings, at 4 bits of coverage a pixel: 3.3 and 2.6 KiB of bitmap. `tools/gui_font/make_font.py` makes them with FreeType through Pillow,
+from the fonts' Bitstream Vera licence, which is beside them, and its output is checked in rather than made by Bazel, as that would
+need Pillow and the font on every machine that builds, and another FreeType hints differently and would change every golden image.
+No kerning, one line to a label.
+
+**Widgets, layout, styles.** Container, label, button, slider, checkbox, bar, list, chart and image, each with what it holds in a
+`Kind`: text of up to 31 bytes, values, a list's rows as `&'static str`s, a chart's last 32 points. A widget is at a place in its parent,
+or the parent lays its children out as flexbox does: a row or column, a gap, alignment along it (start, centre, end, space between, space
+evenly) and across it (start, centre, end, stretch), and sizes in pixels, the content's own, a percentage, or a weighted share of
+what's left. A `Theme` gives every widget a style by its kind (light, dark, and black on white for monochrome), and a style of its own
+replaces that; a state changes it: pressed darkens, disabled fades, focused puts the theme's focus colour on the border.
+
+**Input and focus.** `Screen::pointer` takes where the pointer is and whether it's pressed. A press goes to the topmost widget that
+takes input whose area, clipped by its parents, has the point: a disabled one takes it and does nothing. A slider follows the pointer
+while it's held, even off it, a list chooses the row pressed, and a release on the widget pressed is a click, on a checkbox a toggle;
+off it, nothing. Keys go to what has focus: Enter clicks, arrows move a slider by its step or a list's choice. A `Group` is LVGL's
+focus group: its members in order, and Tab and Shift-Tab move focus through them, skipping what's disabled or hidden, round from the
+last to the first unless it says not to. Clicking a member focuses it too. A screen can have several groups, and whichever the keypad's
+input goes through decides. `Decoder` turns Linux's and virtio's events into all this: a tablet's absolute axes, a mouse's relative
+ones, `BTN_LEFT` or `BTN_TOUCH`, and keys, a report counting at its `EV_SYN`.
+
+**Animation.** A slider's or bar's value, or a widget's place, from one value to another over a time, linearly, easing in, out or both,
+or in one step at the end, and back and forth for ever if asked. `Screen::tick` steps them to a time in milliseconds, which
+`hermes::gui::refresh` takes from the kernel's clock. The thermostat's heater bar moves to its new power this way.
+
+**Displays.** Virtio's GPU, as §7.28 has it, in XRGB8888, with its scanout set to the screen's size by `xres` and `yres`. And
+`bochs-display`, new here: QEMU's display with Bochs' VBE registers in memory at 0x500 of its second region and a linear framebuffer in
+its first, no VGA and no BIOS. The driver finds it on bus 0, places both regions where the devicetree says, sets the mode to the
+node's size and depth, 16 bits for RGB565 or 32, checks what the device says it took, and copies pixels straight into video memory,
+each as one aligned store, since on Arm it's device memory. There's nothing to flush: QEMU looks at the framebuffer when it refreshes.
+QEMU's standard VGA has the same registers and IDs, so the driver should drive it too, but that hasn't been tried. Blanking is
+`NotSupported`: turning the mode off is all the device has, and QEMU then shows no screen at all. Its node is on `qemu_arm64` and
+`qemu_x86_64`, disabled; x86_64's page tables map its windows when it's on.
+
+**Golden images.** `kernel/gui/golden` has seven PPMs, 320 by 240: the widgets in the light theme in XRGB8888, in the dark one in
+RGB565, and in monochrome; the thermostat as it starts and after its user, in RGB565 and XRGB8888. The host's test draws each as a
+display would get it, a strip at a time into a panel in memory, and holds it to its reference pixel for pixel, with no tolerance; one that
+differs is written to the test's outputs to look at and, if the change is meant, to copy over. Around them: strips of 1, 7 and 33 rows
+draw what the whole screen does in every format; after a change, redrawing only what's dirty gives what redrawing everything does,
+half way through an animation and at its end; a press redraws only its button.
+
+On QEMU, the bench's new `golden` asks QEMU for `screendump` by QMP and counts the pixels that differ from the reference, from the top
+left; the image is told the count and asserts it's 0, and a screen that differs is a problem for the run whatever the image makes of it,
+and is kept in the test's outputs. RGB565 is compared after QEMU's own widening to eight bits, which repeats each channel's top bits in
+its bottom ones, as pixman does: `Color::from_rgb565` does the same, so the 565 references are exact too. Input is QMP's
+`input-send-event`, which the human monitor has no command for: absolute moves and the left button for `virtio-tablet`, and keys by
+QEMU's names for `virtio-keyboard`. The bench had qtest and the monitor (§7.14); QMP is a third socket beside them, given
+`qmp_capabilities` at the start, its events passed over.
+
+| Test | Boards and devices | How it's checked |
+|---|---|---|
+| `//kernel/gui:gui_test` | The host | Seven golden images; strips; dirty areas; clipping; layout; hit-testing; focus; animation; 51 cases |
+| `//tests/gui:bochs_*` | `bochs-display` in RGB565 on `qemu_arm64` and `qemu_x86_64` | `screendump` held to the thermostat's references before and after a tablet's touches and a keyboard's keys, all by QMP; drawing in strips through the kernel's 20 KiB |
+| `//tests/gui:virtio_gpu_pci_*` | `virtio-gpu-pci` in XRGB8888 on `qemu_arm64` and `qemu_x86_64` | The same |
+| `//tests/gui:virtio_gpu_mmio_*` | `virtio-gpu-device` on `qemu_arm64` and `qemu_riscv64` | The same |
+| `//samples/thermostat` | `bochs-display` on `qemu_arm64` and `qemu_x86_64`; `virtio-gpu-device` on `qemu_arm64` and `qemu_riscv64` | Its transcript, and the screen held to the same references by the bench, which is its operator |
+
+The sample is an HMI with a bench for its user: under its test it asks the bench, by `hermes::test::bench_within`, to touch + twice,
+Cool and Eco, and to press Tab three times and Right, and to check the screen before and after, then warms the room by what the heater
+gives it. `bench_within` waits for a bench for at most a time, so run by hand, with no bench, the sample waits five seconds at each check,
+does nothing by itself, and warms the room.
+
+**What each thing is.** *Runs*: everything above on the two displays and their input, on `virt`, `q35` and RISC-V's `virt`, on both
+virtio transports. *Model*, the host only: the monochrome and ARGB8888 formats, which no display QEMU has here takes; a mouse's relative
+moves and Shift-Tab, which no test sends on QEMU; Calibration other than QEMU's 0 to 0x7fff, which a device's `ABS_INFO` would give, and
+`Indev` doesn't read. *Absent*: touchscreen controllers, which QEMU doesn't have (virtio's tablet stands in for one); a display on any
+other board; LVGL's other widgets (text areas and keyboards, tables, menus, tabs, arcs, spinners, rollers, dropdowns), scrolling,
+grid layout, shadows, gradients, transforms, image decoders, bidirectional text and fonts at run time; and `video`.
+
+**Mutations.** `ci/mutation_test.py gui:` has 22, of clipping, dirty areas, hit-testing and focus, five of them run on QEMU's displays,
+and one of the bench's comparison. None survives. Two did at first. A widget's old place not redrawn when it changed went unseen, as
+every change that moves one is redrawn by layout anyway, except hiding it: a test now hides one and holds what's redrawn to drawing it
+all. And the tablet's range taken as twice what it is passed on QEMU, as the test worked out QMP's axis values with the same
+`Calibration` it was testing: it now uses QEMU's own 0 to 0x7fff.
+
+**Limits.** A screen holds a fixed number of widgets, `Screen<N>`, at most 255, each about 200 bytes, so the thermostat's 24 take about
+5 KiB and its tests give the main thread 32 KiB of stack. Eight dirty rectangles, sixteen events waiting, eight animations. Rows of a
+list don't scroll. `Indev` polls, as virtio's input is polled (§7.16). Nothing has been seen on a real panel.
+
 ## 8. Physical boards
 
 ## 9. The `native_sim` simulator

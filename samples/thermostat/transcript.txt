@@ -1,0 +1,14 @@
+# The display and its inputs, the screen as the host draws it, what the bench as operator changed, and the
+# screen again; then the room warming, by what the heater gives it.
+Hermes thermostat sample: 320x240 in (RGB565|XRGB8888), 2 input devices
+screen: 0 pixels differ from thermostat_(565|888)
+setpoint 22.5 C
+setpoint 23.0 C
+mode Cool
+eco on
+setpoint 23.5 C
+screen: 0 pixels differ from thermostat_after_(565|888)
+room \d+\.\d C, heater at \d+%
+room \d+\.\d C, heater at \d+%
+room \d+\.\d C, heater at \d+%
+done

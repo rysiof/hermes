@@ -15,12 +15,15 @@ pub enum DisplayError {
 pub enum PixelFormat {
     /// Four bytes to a pixel, blue first in memory, with the fourth unused.
     Xrgb8888,
+    /// Two bytes to a pixel, little-endian, red in the top five bits, then six of green and five of blue.
+    Rgb565,
 }
 
 impl PixelFormat {
     pub const fn bytes_per_pixel(self) -> usize {
         match self {
             PixelFormat::Xrgb8888 => 4,
+            PixelFormat::Rgb565 => 2,
         }
     }
 }
@@ -106,6 +109,19 @@ mod tests {
         );
         assert_eq!(
             check(&CAPABILITIES, &rect(0, 0, 0, 1), 1, 8),
+            Err(DisplayError::OutOfBounds)
+        );
+    }
+
+    #[test]
+    fn rgb565_takes_two_bytes_a_pixel() {
+        let capabilities = Capabilities {
+            format: PixelFormat::Rgb565,
+            ..CAPABILITIES
+        };
+        assert_eq!(check(&capabilities, &rect(0, 0, 2, 2), 2, 8), Ok(()));
+        assert_eq!(
+            check(&capabilities, &rect(0, 0, 2, 2), 2, 7),
             Err(DisplayError::OutOfBounds)
         );
     }

@@ -1,0 +1,16 @@
+&screen0 {
+    status = "okay";
+    width = <320>;
+    height = <240>;
+};
+
+&input0 {
+    status = "okay";
+};
+
+/ {
+    /* The keyboard, beside the tablet. */
+    input1: virtio-input1 {
+        compatible = "virtio,device18";
+    };
+};

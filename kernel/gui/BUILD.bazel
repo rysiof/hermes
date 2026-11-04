@@ -1,0 +1,33 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# The GUI: widgets, layout, styles, drawing into a framebuffer of a few rows, input and animation, in the part LVGL
+# plays for Zephyr. Plain code, with no Kconfig, no allocation and no floating point, so all of it runs on the host,
+# and every target draws the same pixels. `hermes::gui` puts it on a display. See DESIGN.md §7.45.
+rust_library(
+    name = "gui",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "hermes_gui",
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "golden",
+    srcs = glob(["golden/*.ppm"], allow_empty = True),
+    visibility = ["//visibility:public"],
+)
+
+rust_test(
+    name = "gui_test",
+    size = "small",
+    crate = ":gui",
+    data = [":golden"],
+    edition = "2024",
+    # The golden images, from the runfiles' root.
+    rustc_env = {"HERMES_GUI_GOLDEN": "kernel/gui/golden"},
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)

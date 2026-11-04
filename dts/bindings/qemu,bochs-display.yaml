@@ -1,0 +1,22 @@
+description: QEMU's bochs-display, or its standard VGA, on the PCI bus, by the Bochs VBE registers, as a screen of this size
+compatible: "qemu,bochs-display"
+include: base.yaml
+properties:
+  width:
+    type: int
+    required: true
+  height:
+    type: int
+    required: true
+  bits-per-pixel:
+    type: int
+    required: true
+    description: 16 for RGB565, or 32 for XRGB8888.
+  framebuffer-address:
+    type: int
+    required: true
+    description: Where in the PCI memory window to place its video memory, aligned to its size, 16 MiB unless vgamem says.
+  bar-address:
+    type: int
+    required: true
+    description: Where to place its registers, a window of 4 KiB.

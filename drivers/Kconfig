@@ -543,6 +543,11 @@ config DISPLAY_VIRTIO_GPU
 	default y
 	depends on DISPLAY && VIRTIO && DT_HAS_VIRTIO_DEVICE16_ENABLED
 
+config DISPLAY_BOCHS
+	bool "QEMU's bochs-display, or its standard VGA, by the Bochs VBE registers"
+	default y
+	depends on DISPLAY && PCIE && DT_HAS_QEMU_BOCHS_DISPLAY_ENABLED
+
 config CRYPTO
 	bool "Encryption by a device"
 	default y

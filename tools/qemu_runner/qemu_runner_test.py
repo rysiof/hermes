@@ -318,5 +318,30 @@ class TapPeerTest(unittest.TestCase):
         self.assertEqual(peer.finish(), ["tap peer: didn't finish"])
 
 
+class ScreenTest(unittest.TestCase):
+    def test_a_ppm_round_trips(self):
+        pixels = bytes(range(2 * 3 * 3))
+        self.assertEqual(runner.read_ppm(runner.write_ppm(2, 3, pixels)), (2, 3, pixels))
+
+    def test_only_the_references_corner_of_a_bigger_screen_counts(self):
+        reference = (2, 2, bytes([1, 2, 3] * 4))
+        screen = bytearray([9, 9, 9] * 3 * 3)
+        for y in range(2):
+            for x in range(2):
+                at = (y * 3 + x) * 3
+                screen[at : at + 3] = bytes([1, 2, 3])
+        self.assertEqual(runner.count_differences((3, 3, bytes(screen)), reference), 0)
+        screen[(1 * 3 + 1) * 3] = 0
+        self.assertEqual(runner.count_differences((3, 3, bytes(screen)), reference), 1)
+
+    def test_a_screen_smaller_than_its_reference_differs_everywhere(self):
+        self.assertEqual(runner.count_differences((1, 1, bytes(3)), (2, 2, bytes(12))), 4)
+
+    def test_bench_lines_for_qmp_and_golden_are_understood(self):
+        line = 'HERMES-BENCH 0x1000 qmp {"execute": "input-send-event"}'
+        self.assertEqual(runner.BENCH_RE.search(line)[2], "qmp")
+        self.assertEqual(runner.BENCH_RE.search("HERMES-BENCH 0x10 golden 0x20 name")[3], "0x20 name")
+
+
 if __name__ == "__main__":
     unittest.main()

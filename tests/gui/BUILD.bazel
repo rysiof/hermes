@@ -1,0 +1,58 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "VIRTIO_MMIO_ARGS")
+
+# The GUI on two of QEMU's displays, each at 320 by 240, with a virtio tablet and keyboard, held by `screendump`
+# to the golden images kernel/gui's host test draws. See DESIGN.md §7.45.
+
+_GOLDEN = ["//kernel/gui:golden"]
+_NO_DEFAULT_NIC = ["-nic", "none"]
+# The tablet first, so it's found first: input0.
+_PCI_INPUT = ["-device", "virtio-tablet-pci", "-device", "virtio-keyboard-pci"]
+
+# virtio's GPU, in XRGB8888, its scanout the screen's size.
+hermes_test(
+    name = "virtio_gpu_pci",
+    srcs = ["gui.rs"],
+    bench = True,
+    boards = ["qemu_arm64", "qemu_x86_64"],
+    conf = "gui.conf",
+    golden = _GOLDEN,
+    overlay = "virtio.overlay",
+    qemu_args = _NO_DEFAULT_NIC + ["-vga", "none", "-device", "virtio-gpu-pci,xres=320,yres=240"] + _PCI_INPUT,
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "virtio_gpu_mmio",
+    srcs = ["gui.rs"],
+    bench = True,
+    boards = ["qemu_arm64", "qemu_riscv64"],
+    conf = "gui.conf",
+    golden = _GOLDEN,
+    overlay = "virtio.overlay",
+    qemu_args = VIRTIO_MMIO_ARGS + [
+        "-device",
+        "virtio-gpu-device,xres=320,yres=240",
+        "-device",
+        "virtio-tablet-device",
+        "-device",
+        "virtio-keyboard-device",
+    ],
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
+# bochs-display, in RGB565, its mode set by the Bochs VBE registers.
+hermes_test(
+    name = "bochs",
+    srcs = ["gui.rs"],
+    bench = True,
+    boards = ["qemu_arm64", "qemu_x86_64"],
+    conf = "gui.conf",
+    golden = _GOLDEN,
+    overlay = "bochs.overlay",
+    qemu_args = _NO_DEFAULT_NIC + ["-vga", "none", "-device", "bochs-display"] + _PCI_INPUT,
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
