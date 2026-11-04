@@ -492,16 +492,18 @@ fn a_request_sent_twice_is_answered_twice_and_done_once() {
     s.registered();
     let mut out = [0; 64];
     let mut b = Builder::new(&mut out, Kind::Confirmable, coap::POST, 0x999, &[1]).unwrap();
-    b.path("/1/0/8").unwrap();
+    b.path("/3/0/4").unwrap();
     let length = b.finish(&[]).unwrap();
     let request = out[..length].to_vec();
-    s.give(&request);
+    // Reboot executed once: the application hears of it the first time only.
+    assert_eq!(s.give(&request), Some(Event::Executed(Path::resource(3, 0, 4))));
     let first = s.one();
-    s.give(&request);
+    assert_eq!(s.give(&request), None);
     let second = s.one();
-    assert_eq!((first.id, first.code), (second.id, second.code));
-    s.poll_at(1);
-    assert_eq!(s.take().len(), 1, "one update, not two");
+    assert_eq!(
+        (first.id, first.code, first.token),
+        (second.id, second.code, second.token)
+    );
 }
 
 #[test]

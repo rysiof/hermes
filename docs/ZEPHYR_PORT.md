@@ -128,7 +128,7 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `sdhc` | Under `storage`, on `sdhci-pci` | *runs* | From before: there's no separate class |
 
 **Ported since.** A protocol's label says who's on the other end, as a stack that only agrees with itself proves little. `docs/DESIGN.md` has the detail: §7.25 for SMP, §7.27 for
-networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.38 for the bootloader and MCUmgr, §7.39 for core dumps, retention, littlefs and ZMS, §7.40 for TrustZone-M and PSA's services, §7.29 for the rest.
+networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.38 for the bootloader and MCUmgr, §7.39 for core dumps, retention, littlefs and ZMS, §7.40 for TrustZone-M and PSA's services, §7.43 for PPP, the modem subsystem and LwM2M, §7.29 for the rest.
 
 | Zephyr | Hermes | Label | Notes |
 |---|---|---|---|
@@ -212,6 +212,13 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | `TFM_PARTITION_PROTECTED_STORAGE`: `psa_ps_*` | `hermes::psa::ps`, on the last 64 KiB of SSRAM3 | *runs* | AES-256-GCM under a key from the HUK, with a rollback counter in ITS: each byte changed, and an old copy put back, refused, from Non-secure state. The HUK is made at first boot, *model* |
 | `TFM_PARTITION_INITIAL_ATTESTATION`: `psa_initial_attest_get_token` | `hermes::psa::initial_attestation` | *runs*, verified on the host by its own CBOR, COSE and P-256 in Python | EAT as COSE_Sign1 with ES256, profile `PSA_2_0_0`, the challenge, instance ID, boot seed, implementation ID and both images' hashes. The IAK is a development key built in, *model* of provisioning |
 | TF-M itself, PSA Firmware Update, MCUboot ahead of the Secure image | | *absent* | The services are Hermes' own Secure image's, not TF-M's code; §7.38's MCUboot doesn't run on the AN505 |
+| `NET_L2_PPP`, `NET_PPP`: LCP with MRU, ACCM, magic number, PFC, ACFC and echo; PAP; CHAP-MD5; IPCP with DNS; RFC 1662's framing and FCS | `hermes::net::ppp`, `kcore::net::ppp`, the stack's point-to-point interfaces | *runs*, against our own Python PPP | `tools/modem_peer/ppp.py`, written from RFCs 1661, 1662, 1332, 1334 and 1994, as the host's pppd needs root for `/dev/ppp`. On the modem UART of 3 boards: ping, UDP of every byte value, a bad FCS dropped, Terminate and up again. Client side only; no IPV6CP, VJ compression or multilink |
+| `MODEM_MODULES`, `MODEM_PIPE`, `MODEM_BACKEND_UART` | `hermes::modem::pipe`, `hermes::modem::uart` on `chosen { hermes,modem-uart }` | *runs* | QEMU's second `-serial`: COM2 on `qemu_x86_64`, `virt`'s second PL011 on `qemu_arm64`, UART 1 on `qemu_cortex_m3`, by its receive interrupt |
+| `MODEM_CHAT` | `hermes::modem::chat`, `kcore::modem::chat` | *runs*, against our own modem simulator | Requests, responses with arguments and wildcards, aborts, step and script timeouts, unsolicited lines |
+| `MODEM_CMUX`: 27.010's basic option | `hermes::modem::cmux`, `kcore::modem::cmux` | *runs*, against our own modem simulator | `tools/modem_peer/modem.py`, written from 27.010: SABM/UA, DISC, UIH, MSC both ways, CLD, a bad FCS dropped. No advanced option, FCon/FCoff or PN |
+| `MODEM_CELLULAR` | `hermes::modem::cellular` | *runs*, against our own modem simulator | AT identity (+CGMI, +CGMM, +CGSN, +CIMI), +CFUN, +CGDCONT, +CEREG/+CREG polled, +CSQ, `AT+CMUX=0`, `ATD*99***1#` on channel 2, then PPP with PAP; shut down and up again, on 3 boards. A simulator, not any vendor's modem: no power or reset lines, no vendor quirks |
+| `LWM2M`, `LWM2M_IPSO_TEMP_SENSOR`: registration, Update, De-register; Read, Write, Execute, Discover, Write-Attributes, Observe; TLV, SenML-JSON, text; objects 0, 1, 3, 3303 | `hermes::net::lwm2m`, `kcore::lwm2m` | *runs*, against Eclipse Leshan | Leshan's demo server 2.0.0-M18, fetched with its sha256, driven by its REST API: by slirp on 3 boards, and through the modem and PPP on 3 more, Cortex-M3 among them (`samples/cellular`). NoSec only: no DTLS, bootstrap, queue mode, Send, composite operations, Create or Delete, CBOR or block-wise transfer |
+| DTLS, `LWM2M_DTLS_SUPPORT`, LwM2M bootstrap | | *absent* | |
 
 **Still absent, of `kernel/`, `lib/` and `subsys/`:** The sensing subsystem (`subsys/sensing`): its sensor manager and virtual sensors. `LOG_HEXDUMP`. DTLS, TLS 1.2, RSA, PSA's API beyond §7.40's subset (its API and key storage run, through the Secure image on `qemu_cortex_m33_ns`), and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
 POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB (and so DFU over USB), Bluetooth, Zephyr's own `secure_storage` for boards without TF-M (PSA's ITS and PS run, served by the Secure image), `nvmem`, `kvss` as a layer over stores, `mpipe`, IPC service, CPU frequency scaling.
@@ -219,8 +226,9 @@ POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB (and so D
 **Still absent from that list:** `pinctrl`, as QEMU's models have no pins to move; `led_strip`, `crc` as a device class
 (`kcore::crc` is the library), `w1` and `i3c`, which QEMU only has as register stubs on Aspeed; `video`; `ipm`.
 
-**No emulator here, so *model* at best:** `espi`, `peci`, `usb`, `usb_c`, `wifi`, `bluetooth`, `modem`, `lora`,
-`ieee802154`, `memc`, `mspi`, `mipi_dsi`, `mipi_dbi`, `fpga`, `xen`, and vendor parts of every class above.
+**No emulator here, so *model* at best:** `espi`, `peci`, `usb`, `usb_c`, `wifi`, `bluetooth`, `lora`,
+`ieee802154`, `memc`, `mspi`, `mipi_dsi`, `mipi_dbi`, `fpga`, `xen`, and vendor parts of every class above. `modem` runs against our own simulator of 3GPP's AT commands and CMUX (§7.43), as no
+emulator here has a modem; every vendor's modem driver is absent.
 
 ## Not attempted
 
