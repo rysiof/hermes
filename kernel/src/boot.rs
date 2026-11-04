@@ -96,7 +96,9 @@ pub fn power_off() -> ! {
     Cpu::power_off()
 }
 
-/// The application's share of retained RAM. It's zeroes after a cold boot.
+/// The application's share of retained RAM, as Zephyr's `retained_mem` class gives it. It's zeroes after a
+/// cold boot. Optional: `CONFIG_RETAINED_MEM`, on unless turned off.
+#[cfg(CONFIG_RETAINED_MEM)]
 pub mod retained_mem {
     use super::*;
 

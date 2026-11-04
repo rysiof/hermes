@@ -393,6 +393,28 @@ config RETAINED_RAM_SIZE
 	  count and reason, and what's left is for the application, through
 	  boot::retained_mem.
 
+config RETAINED_MEM
+	bool "The application's share of retained RAM, as Zephyr's retained_mem"
+	default y
+	help
+	  boot::retained_mem: what's left of the block at the top of RAM after
+	  the boot count and reason, for anything to keep across a warm reset.
+	  Flash simulated in retained RAM and retention areas are on it.
+
+config RETENTION
+	bool "Retention areas, from the devicetree's zephyr,retention nodes"
+	depends on RETAINED_MEM
+	help
+	  Pieces of retained RAM with a prefix and a CRC to say whether to
+	  believe them, laid out as Zephyr's are. hermes::retention.
+
+config RETENTION_BOOT_MODE
+	bool "A boot mode, in the area the devicetree's zephyr,boot-mode chooses"
+	depends on RETENTION
+	help
+	  hermes::retention::boot_mode: set before a warm reset, for the next
+	  boot to look at, as Zephyr's bootmode_set and bootmode_check.
+
 config PM
 	bool "Power management"
 	default y

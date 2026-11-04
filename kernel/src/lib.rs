@@ -109,6 +109,8 @@ pub mod rc;
 pub mod regulator;
 #[cfg(CONFIG_RESET)]
 pub mod reset;
+#[cfg(CONFIG_RETENTION)]
+pub mod retention;
 #[cfg(CONFIG_RTIO)]
 pub mod rtio;
 #[cfg(CONFIG_SENSOR)]

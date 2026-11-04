@@ -219,6 +219,8 @@ _ARM64_BOARDS = {
         "qemu": "qemu-system-aarch64",
         "qemu_args": ["-machine", "xlnx-zcu102", "-m", "256M"] + _SEMIHOSTING,
         "exit": "semihosting",
+        # Its four A53s, which QEMU's log of resets counts. The R5s stay off.
+        "cpus": 4,
     },
     # Versal's APU. QEMU starts an ELF at EL3 with no PSCI, on the first of its two A72s.
     "qemu_versal": {
@@ -226,6 +228,8 @@ _ARM64_BOARDS = {
         "qemu": "qemu-system-aarch64",
         "qemu_args": ["-machine", "xlnx-versal-virt", "-m", "128M"] + _SEMIHOSTING,
         "exit": "semihosting",
+        # As QEMU's log of resets counts them: two A72s and the two R5Fs.
+        "cpus": 4,
     },
     # No GIC and no PSCI. QEMU runs an ELF's entry on all four CPUs, at EL3, where the firmware it's
     # standing in for would have left the first at EL2. It only has the amount of RAM it has.

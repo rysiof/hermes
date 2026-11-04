@@ -1,0 +1,36 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_QEMU_BOARDS", "PORT_BOARDS", "RESET_PORT_BOARDS")
+
+# A reset the image asks for, and one from QEMU's monitor, which it doesn't, on every board that can
+# reset itself. The simulator has no monitor to ask.
+hermes_test(
+    name = "retention",
+    srcs = [
+        "retention.rs",
+        "body.rs",
+    ],
+    bench = True,
+    boards = ALL_QEMU_BOARDS + RESET_PORT_BOARDS,
+    compile_data = ["body.rs"],
+    conf = "prj.conf",
+    expect_resets = 2,
+    overlay = "app.overlay",
+    timeout_secs = 60,
+)
+
+# Only the one from outside, on the boards that have no way to reset themselves.
+hermes_test(
+    name = "external",
+    srcs = [
+        "external.rs",
+        "body.rs",
+    ],
+    bench = True,
+    # QEMU crashes on leon3 when asked for qtest, which the bench needs.
+    boards = [b for b in PORT_BOARDS if b not in RESET_PORT_BOARDS and b != "qemu_leon3"],
+    compile_data = ["body.rs"],
+    conf = "prj.conf",
+    expect_resets = 1,
+    overlay = "app.overlay",
+    timeout_secs = 60,
+)

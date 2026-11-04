@@ -75,6 +75,7 @@ pub mod regs;
 pub mod regulator;
 pub mod reset;
 pub mod retained;
+pub mod retention;
 pub mod riscv_sv;
 pub mod rtio;
 pub mod sched;

@@ -1,0 +1,5 @@
+description: |
+  Retained RAM, as Zephyr's retained_mem driver for it: here, always the application's share of the
+  block at the top of RAM that boot doesn't clear, whatever reg says. Retention areas are its children.
+compatible: "zephyr,retained-ram"
+include: base.yaml

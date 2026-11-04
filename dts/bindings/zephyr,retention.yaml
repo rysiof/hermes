@@ -1,0 +1,18 @@
+description: |
+  A retention area, as Zephyr's subsys/retention has one: in the retained memory of its parent, with a
+  prefix that says something was put there and a checksum of its data. reg is its offset and size in
+  the application's share of retained RAM, all of it included.
+compatible: "zephyr,retention"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  prefix:
+    type: uint8-array
+    default: []
+    description: Bytes at its start that say it was written.
+  checksum:
+    type: int
+    default: 0
+    enum: [0, 1, 2, 4]
+    description: "Bytes of checksum at its end, which say which CRC it is: 1 for CRC-8, 2 for CRC-16/ITU-T, 4 for CRC-32."
