@@ -13,3 +13,31 @@ hermes_sample(
     timeout_secs = 120,
     transcript = "transcript.txt",
 )
+
+# The PLC with pymodbus's client polling and setting it, and this image's client on pymodbus's server, on the
+# far side of a tap device, on the boards with virtio-net: see tools/indnet_peer/modbus_peer.py.
+hermes_sample(
+    name = "modbus_pymodbus",
+    srcs = ["peer.rs"],
+    boards = [
+        "qemu_arm64",
+        "qemu_riscv32",
+        "qemu_riscv64",
+        "qemu_x86_64",
+    ],
+    conf = "pymodbus.conf",
+    overlay = "net.overlay",
+    # QEMU's default interface on arm64's virt would otherwise be found first.
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "tap,id=n0,ifname=tap0,script=no,downscript=no",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "medium",
+    tap_peer = "//tools/indnet_peer:modbus_peer",
+    timeout_secs = 180,
+    transcript = "pymodbus_transcript.txt",
+)

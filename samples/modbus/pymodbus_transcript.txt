@@ -1,0 +1,9 @@
+Hermes Modbus TCP sample, with pymodbus as client and as server
+PLC listening on 192\.0\.2\.2:502
+pymodbus connected from 192\.0\.2\.1
+pymodbus gone: setpoint 250, mode 2, alarm 750, 3 writes taken, coils 01001010
+connected to pymodbus's server at 192\.0\.2\.1:5020
+read: input registers \[11, 22, 33\], holding registers \[7, 70, 700\], coils 10110001, discrete inputs 0110
+wrote: register 10, registers 20 to 22 read back as \[111, 222, 333\], coils now 10110101
+read of register 1000: refused: illegal data address
+done

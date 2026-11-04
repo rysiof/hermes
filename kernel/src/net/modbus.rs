@@ -1,4 +1,5 @@
-//! Modbus TCP on a socket, by the MBAP header in front of what `kcore::modbus` makes and reads.
+//! Modbus TCP on a socket, by the MBAP header in front of what `kcore::modbus` makes and reads. The client has
+//! function codes 1 to 6 and 16; the server, those and 15.
 
 use super::SocketError;
 use super::socket::TcpStream;
@@ -6,8 +7,9 @@ use crate::time::Timeout;
 use core::net::SocketAddr;
 pub use hermes_kcore::modbus::{Device, Exception, ModbusError};
 use hermes_kcore::modbus::{
-    MAX_PDU, MBAP_LEN, READ_HOLDING_REGISTERS, check_response, parse_mbap, parse_registers, serve, write_mbap,
-    write_read_request, write_registers_request,
+    MAX_PDU, MBAP_LEN, READ_COILS, READ_DISCRETE_INPUTS, READ_HOLDING_REGISTERS, READ_INPUT_REGISTERS,
+    WRITE_SINGLE_COIL, WRITE_SINGLE_REGISTER, check_echo, check_response, parse_bits, parse_mbap, parse_registers,
+    serve, write_mbap, write_read_request, write_registers_request, write_single_request,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -95,6 +97,49 @@ impl Client {
         let mut response = [0; MAX_PDU];
         let answer = self.exchange(&request[..length], &mut response, timeout)?;
         Ok(parse_registers(READ_HOLDING_REGISTERS, &response[..answer], out)?)
+    }
+
+    /// Reads input registers into `out`, as many as it has room for.
+    pub fn read_input_registers(&mut self, start: u16, out: &mut [u16], timeout: Timeout) -> Result<usize, Error> {
+        let mut request = [0; 5];
+        let length = write_read_request(READ_INPUT_REGISTERS, start, out.len() as u16, &mut request)?;
+        let mut response = [0; MAX_PDU];
+        let answer = self.exchange(&request[..length], &mut response, timeout)?;
+        Ok(parse_registers(READ_INPUT_REGISTERS, &response[..answer], out)?)
+    }
+
+    /// Reads `out.len()` coils from `start`.
+    pub fn read_coils(&mut self, start: u16, out: &mut [bool], timeout: Timeout) -> Result<(), Error> {
+        self.read_bits(READ_COILS, start, out, timeout)
+    }
+
+    /// Reads `out.len()` discrete inputs from `start`.
+    pub fn read_discrete_inputs(&mut self, start: u16, out: &mut [bool], timeout: Timeout) -> Result<(), Error> {
+        self.read_bits(READ_DISCRETE_INPUTS, start, out, timeout)
+    }
+
+    fn read_bits(&mut self, function: u8, start: u16, out: &mut [bool], timeout: Timeout) -> Result<(), Error> {
+        let mut request = [0; 5];
+        let length = write_read_request(function, start, out.len() as u16, &mut request)?;
+        let mut response = [0; MAX_PDU];
+        let answer = self.exchange(&request[..length], &mut response, timeout)?;
+        Ok(parse_bits(function, &response[..answer], out)?)
+    }
+
+    pub fn write_coil(&mut self, address: u16, on: bool, timeout: Timeout) -> Result<(), Error> {
+        self.write_single(WRITE_SINGLE_COIL, address, if on { 0xff00 } else { 0 }, timeout)
+    }
+
+    pub fn write_register(&mut self, address: u16, value: u16, timeout: Timeout) -> Result<(), Error> {
+        self.write_single(WRITE_SINGLE_REGISTER, address, value, timeout)
+    }
+
+    fn write_single(&mut self, function: u8, address: u16, value: u16, timeout: Timeout) -> Result<(), Error> {
+        let mut request = [0; 5];
+        let length = write_single_request(function, address, value, &mut request)?;
+        let mut response = [0; MAX_PDU];
+        let answer = self.exchange(&request[..length], &mut response, timeout)?;
+        Ok(check_echo(&request[..length], &response[..answer])?)
     }
 
     pub fn write_registers(&mut self, start: u16, values: &[u16], timeout: Timeout) -> Result<(), Error> {

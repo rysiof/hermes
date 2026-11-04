@@ -34,3 +34,11 @@ py_test(
     data = ["//tools/opcua_host"],
     deps = [":opcua_peer_lib"],
 )
+
+# pymodbus, pinned in third_party/python.
+py_binary(
+    name = "modbus_peer",
+    srcs = ["modbus_peer.py"],
+    visibility = ["//visibility:public"],
+    deps = ["@pypi//pymodbus"],
+)
