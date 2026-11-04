@@ -78,3 +78,12 @@ hermes_test(
     qemu_args = ICOUNT,
     timeout_secs = 120,
 )
+
+# The kernel's clock against Renode's own time, which every other test can't tell it from: a timer's rate
+# wrong in the devicetree, or its prescaler, passes the rest. See emulator_rate.rs.
+hermes_test(
+    name = "emulator_rate",
+    srcs = ["emulator_rate.rs"],
+    boards = RENODE_BOARDS,
+    overlay = "emulator_clock.overlay",
+)

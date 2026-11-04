@@ -18,6 +18,13 @@ else:
     request.Value = 0
 '''
 
+// The harness's clock: Renode's own time, in microseconds, for tests/timing:emulator_rate to hold the kernel's to.
+// Nothing on the board is here.
+hermes_clock: Python.PythonPeripheral @ sysbus 0x101000
+    size: 0x4
+    initable: false
+    script: "request.Value = int(self.GetMachine().ElapsedVirtualTime.TimeElapsed.TotalMicroseconds) & 0xFFFFFFFF"
+
 // Renode's own has the chip's SVD here, which it fetches from the network as the machine's made: a test can't.
 // It only gives registers Renode has no model of their names in its log.
 sysbus:
