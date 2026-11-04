@@ -128,7 +128,7 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `sdhc` | Under `storage`, on `sdhci-pci` | *runs* | From before: there's no separate class |
 
 **Ported since.** A protocol's label says who's on the other end, as a stack that only agrees with itself proves little. `docs/DESIGN.md` has the detail: §7.25 for SMP, §7.27 for
-networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.38 for the bootloader and MCUmgr, §7.39 for core dumps, retention, littlefs and ZMS, §7.40 for TrustZone-M and PSA's services, §7.29 for the rest.
+networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.38 for the bootloader and MCUmgr, §7.39 for core dumps, retention, littlefs and ZMS, §7.40 for TrustZone-M and PSA's services, §7.44 for the USB host, §7.29 for the rest.
 
 | Zephyr | Hermes | Label | Notes |
 |---|---|---|---|
@@ -191,7 +191,7 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | `MCUMGR`, `MCUMGR_GRP_IMG`, `MCUMGR_GRP_OS`: list, upload, test, confirm, erase, echo, reset, parameters | `hermes::mcumgr`, `hermes_dfu::{cbor, smp, mgmt}` | *runs*, against a client written from the SMP documentation | `tools/mcumgr`, Python's standard library, as no third-party client is on this host. Zephyr's error numbers in `rc`, not SMP 2's `err`. Filesystem, shell, statistics and settings groups *absent* |
 | `MCUMGR_TRANSPORT_UART` | `mcumgr::uart` | *runs* | On the console, sharing it with text. `samples/dfu` |
 | `MCUMGR_TRANSPORT_UDP` | `mcumgr::udp` | *runs* | Port 1337, through QEMU's user network from the host |
-| DFU over USB | | *absent* | No USB device |
+| DFU over USB | | *absent* | No USB device side: the host is §7.44 |
 | `subsys/debug/coredump`: Zephyr's format, the logging backend's `#CD:` lines | `hermes::coredump` (`DEBUG_COREDUMP`, `DEBUG_COREDUMP_BACKEND_LOGGING`, `DEBUG_COREDUMP_MEMORY_DUMP_MIN`, `_LINKER_RAM`, `DEBUG_COREDUMP_THREAD_STACK_TOP_LIMIT_FOR_CURRENT`) | *runs*, against Zephyr's own `coredump_serial_log_parser.py`, parser and GDB stubs, and GDB through `coredump_gdbserver.py` | Registers saved by RISC-V (32 and 64, M and S mode), AArch64, x86_64 and Armv7-M and later, on 8 boards. Armv6-M, RV32E, 32-bit Arm A and R, MIPS, SPARC, Xtensa and 32-bit x86 save none: *absent* there. No thread metadata block, no `MEMORY_DUMP_THREADS`, no SMP snapshots |
 | `DEBUG_COREDUMP_BACKEND_FLASH_PARTITION` | `coredump::stored`, on `coredump_partition` | *runs* | A header of its own, written last, with a CRC-32, so a dump cut short is never found: power cut at every operation on the host. QEMU's CFI flash on 3 boards, flash in retained RAM on 8. No in-memory, UDP or shell backend |
 | `k_sys_fatal_error_handler` | `hermes::on_fatal_error` | *runs* | Rebooting from it, in `samples/crash_report` on 25 boards |
@@ -212,14 +212,22 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | `TFM_PARTITION_PROTECTED_STORAGE`: `psa_ps_*` | `hermes::psa::ps`, on the last 64 KiB of SSRAM3 | *runs* | AES-256-GCM under a key from the HUK, with a rollback counter in ITS: each byte changed, and an old copy put back, refused, from Non-secure state. The HUK is made at first boot, *model* |
 | `TFM_PARTITION_INITIAL_ATTESTATION`: `psa_initial_attest_get_token` | `hermes::psa::initial_attestation` | *runs*, verified on the host by its own CBOR, COSE and P-256 in Python | EAT as COSE_Sign1 with ES256, profile `PSA_2_0_0`, the challenge, instance ID, boot seed, implementation ID and both images' hashes. The IAK is a development key built in, *model* of provisioning |
 | TF-M itself, PSA Firmware Update, MCUboot ahead of the Secure image | | *absent* | The services are Hermes' own Secure image's, not TF-M's code; §7.38's MCUboot doesn't run on the AN505 |
+| `usb/host`, `USB_HOST_STACK`: enumeration, descriptors and strings, class matching, hot-plug | `hermes::usb`, `hermes_kcore::usb::{desc, enumerate}` | *runs*, against QEMU's USB devices | Devices found when asked for, by port status change events, with no thread of the stack's own. Up to 8 devices, configuration 1, alternate setting 0. Malformed descriptors on the host only. §7.44 |
+| `uhc`, `UHC_DRIVER`; an xHCI driver, which Zephyr hasn't got (`UHC_XHCI`) | `hermes_drivers::usb::xhci` over `hermes_kcore::usb::xhci` | *runs* | `qemu-xhci` and `nec-usb-xhci` on q35 by MSI-X and MSI, and on arm64's and riscv64's `virt` by INTx: command and event rings, slots, contexts, control, bulk and interrupt transfers, STALL recovery, `device_add` and `device_del`. A transfer taken back after a timeout is *model*: nothing QEMU has holds one up. Isochronous, streams and a TT are *absent* |
+| `USBH_MSC_CLASS`: Bulk-Only Transport and SCSI | `hermes::usb::UsbDisk`, a `BlockDevice` | *runs*, against `usb-storage` and the host's `mkfs.fat`, `mtools` and `fsck.fat` | FAT the host made, read and written, at super speed and behind a hub at full speed. BOT's error recovery is *model*: on the host, against a disk that gets each step wrong, as QEMU's doesn't. LUN 0, 512-byte blocks, READ(10) and WRITE(10) only |
+| `USBH_HID`: a keyboard's boot protocol | `hermes::usb::UsbKeyboard`, `input::get("usbkbd0")` | *runs*, against `usb-kbd` | Keys from the monitor's `sendkey`, at high and full speed. Report protocol, mice and other HID devices *absent* |
+| FTDI's FT232 (`USBH_FTDI`, not in Zephyr) | `hermes::usb::UsbSerial`, a `Uart` | *runs*, against `usb-serial` and a peer on the host | `tools/qemu_runner/serial_peer.py` on its chardev, answering each line; 115200 8N1 by FTDI's divisor encoding |
+| `USBH_CDC_ACM` | `hermes::usb::UsbSerial` | *model* | Against a device on the host: QEMU has no CDC ACM function |
+| Hubs (`USBH_HUB`) | `hermes::usb` | *runs*, against `usb-hub` | Its ports by GET_STATUS, not its status change endpoint; route strings. QEMU's hub is full speed, so a TT for a slower device behind a high speed hub is *absent* |
+| USB's device side, `usb/device_next` and `udc` | | *absent* | Nothing in QEMU is a USB host for a guest's device controller to talk to |
 
 **Still absent, of `kernel/`, `lib/` and `subsys/`:** The sensing subsystem (`subsys/sensing`): its sensor manager and virtual sensors. `LOG_HEXDUMP`. DTLS, TLS 1.2, RSA, PSA's API beyond §7.40's subset (its API and key storage run, through the Secure image on `qemu_cortex_m33_ns`), and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
-POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB (and so DFU over USB), Bluetooth, Zephyr's own `secure_storage` for boards without TF-M (PSA's ITS and PS run, served by the Secure image), `nvmem`, `kvss` as a layer over stores, `mpipe`, IPC service, CPU frequency scaling.
+POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB's device side (and so DFU over USB): the USB host now runs, §7.44. Bluetooth, Zephyr's own `secure_storage` for boards without TF-M (PSA's ITS and PS run, served by the Secure image), `nvmem`, `kvss` as a layer over stores, `mpipe`, IPC service, CPU frequency scaling.
 
 **Still absent from that list:** `pinctrl`, as QEMU's models have no pins to move; `led_strip`, `crc` as a device class
 (`kcore::crc` is the library), `w1` and `i3c`, which QEMU only has as register stubs on Aspeed; `video`; `ipm`.
 
-**No emulator here, so *model* at best:** `espi`, `peci`, `usb`, `usb_c`, `wifi`, `bluetooth`, `modem`, `lora`,
+**No emulator here, so *model* at best:** `espi`, `peci`, `usb`'s device controllers (`udc`; its host controllers run, §7.44), `usb_c`, `wifi`, `bluetooth`, `modem`, `lora`,
 `ieee802154`, `memc`, `mspi`, `mipi_dsi`, `mipi_dbi`, `fpga`, `xen`, and vendor parts of every class above.
 
 ## Not attempted
