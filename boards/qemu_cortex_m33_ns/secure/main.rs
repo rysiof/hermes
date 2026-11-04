@@ -1,11 +1,13 @@
 //! The Secure image of `qemu_cortex_m33_ns`: partitions the AN505 between Secure and Non-secure
 //! state, starts the Non-secure image, takes its calls, and hears about its faults. It has no
 //! kernel and no threads; it's built against the Non-secure board's devicetree, which says what to
-//! give away. See `docs/DESIGN.md` §7.40.
+//! give away. It runs PSA's secure services, `hermes_psa`, behind one more veneer, after checking
+//! and copying in every buffer the caller passes. See `docs/DESIGN.md` §7.40.
 #![no_std]
 #![no_main]
 
 mod an505;
+mod services;
 
 use core::arch::{asm, global_asm};
 use core::fmt::{self, Write};
@@ -91,6 +93,7 @@ __secure_exception:
     secure_entry __entry_expect_fault, call_expect_fault
     secure_entry __entry_last_fault, call_last_fault
     secure_entry __entry_overlaps, call_overlaps
+    secure_entry __entry_psa, call_psa
 
     // The veneers, in hermes_tz::abi::Call's order, alone in the memory the SAU marks Non-secure
     // callable. Each is the only place an SG is.
@@ -108,6 +111,8 @@ __secure_exception:
     b.w __entry_last_fault
     sg
     b.w __entry_overlaps
+    sg
+    b.w __entry_psa
     "#,
     lines = const an505::IRQ_LINES,
 );
@@ -119,6 +124,9 @@ unsafe extern "C" {
     static __secure_sram_start: u8;
     static __call_stack_top: u8;
     static __call_stack_limit: u8;
+    static __secure_image_end: u8;
+    static __its_start: u8;
+    static __its_end: u8;
 }
 
 /// The console, which is the Non-secure image's: at its Secure alias until that's handed over.
@@ -230,6 +238,18 @@ extern "C" fn secure_main() -> ! {
     if data.0 < an505::SRAM_WINDOW.0 || data.0 + data.1 > an505::SRAM_WINDOW.1 {
         fatal!("Non-secure data at {:#x} isn't in the expansion SSRAMs", data.0);
     }
+    // What's measured for attestation, before any of it is Non-secure state's: this image's code
+    // and what it loads, and all of the Non-secure image's code memory, as QEMU's loader left it,
+    // at its Secure alias while the MPC still says it's Secure.
+    // SAFETY: symbols from the linker script, only for their addresses.
+    let image_end = unsafe { address_of(&__secure_image_end) };
+    let measured = services::measure(flash, image_end, code.0 | SECURE_ALIAS, code.1);
+    let storage = services::Storage::from_devicetree(
+        // SAFETY: as above.
+        unsafe { (address_of(&__its_start), address_of(&__its_end)) },
+    )
+    .unwrap_or_else(|e| fatal!("{e}"));
+    an505::mpc_open(storage.ps.0, storage.ps.1).unwrap_or_else(|e| fatal!("{e}"));
     // Attribution opens windows: all of the Non-secure image's code, both expansion SSRAMs, every
     // peripheral, and the veneers as Non-secure callable. The MPCs then give away the memory in
     // the window that's really Non-secure state's, and the PPCs the peripherals.
@@ -271,6 +291,7 @@ extern "C" fn secure_main() -> ! {
     secure::setup_exceptions(an505::IRQ_LINES, &[an505::MPC_IRQ, an505::PPC_IRQ]);
     // The console is Non-secure state's from here, and so at its Non-secure alias, as is all of it.
     CONSOLE_BASE.store(console as u32, SeqCst);
+    let started = services::start(storage, measured).unwrap_or_else(|e| fatal!("{e}"));
 
     say!(
         "hermes secure: security controller {:#x}, MPCs {:#x} with {} byte blocks, SAU of {} regions",
@@ -289,6 +310,7 @@ extern "C" fn secure_main() -> ! {
         (calls_end - calls) / abi::VENEER_BYTES,
         calls
     );
+    say!("hermes secure: {started}");
     // SAFETY: the Non-secure image's table is at the start of its code, which is now its own, and
     // the call stack is this image's alone. Secure interrupts, the PPCs', are wanted from now on.
     unsafe {
@@ -421,7 +443,8 @@ extern "C" fn call_counter_add(add: u32, spin: u32, _: u32) -> u64 {
     u64::from(after)
 }
 
-/// Whether all of `address..address + len` is in the memory the MPCs give Non-secure state.
+/// Whether all of `address..address + len` is in the memory the MPCs give Non-secure state for
+/// its code and data: not Protected Storage's medium, which only the services use.
 fn given_away(address: usize, len: usize) -> bool {
     use hermes_dt::chosen::{flash, sram};
     [(flash::REG_ADDR, flash::REG_SIZE), (sram::REG_ADDR, sram::REG_SIZE)]
@@ -467,4 +490,17 @@ extern "C" fn call_overlaps(_: u32, _: u32, _: u32) -> u64 {
     u64::from(OVERLAPS.load(SeqCst))
 }
 
-const _: () = assert!(abi::CALLS == 6 && Call::Overlaps as usize == 5);
+/// Whether Non-secure state could itself read, or with `write` write, all of `address..address +
+/// len`, and it's in memory this image gave away. Nothing is read or written for a caller without
+/// this: TT knows the SAU and the IDAU, and the given memory stands for the MPCs, which TT doesn't
+/// know.
+fn nonsecure_buffer(address: usize, len: usize, write: bool) -> bool {
+    len == 0 || (given_away(address, len) && cmse::nonsecure_may_access(address, len, write))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn call_psa(control: u32, in_vec: u32, out_vec: u32) -> u64 {
+    services::call(control, in_vec as usize, out_vec as usize).to_answer()
+}
+
+const _: () = assert!(abi::CALLS == 7 && Call::Psa as usize == 6);

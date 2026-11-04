@@ -108,4 +108,4 @@ pub fn last_fault() -> Result<Option<Fault>, Error> {
     call(Call::LastFault, 0, 0, 0).map(Fault::from_word)
 }
 
-const _: () = assert!(abi::CALLS == 6);
+const _: () = assert!(abi::CALLS == 7);

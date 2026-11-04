@@ -6,8 +6,14 @@ hermes_secure_image(
     srcs = [
         "main.rs",
         "an505.rs",
+        "services.rs",
     ],
     board = "qemu_cortex_m33_ns",
     conf = "secure.conf",
     linker_script = "secure.ld",
+    deps = [
+        "//kernel/crypto",
+        "//kernel/psa",
+        "@crates//:zeroize",
+    ],
 )

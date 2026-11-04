@@ -27,3 +27,15 @@ hermes_test(
     conf = "locked.conf",
     timeout_secs = 60,
 )
+
+# PSA Crypto from Non-secure state: keys used by ID and never read, and buffers checked.
+hermes_test(
+    name = "psa_crypto",
+    srcs = ["psa_crypto.rs"],
+    boards = TRUSTZONE_NS_BOARDS,
+    timeout_secs = 120,
+    deps = [
+        "//kernel/crypto",
+        "//kernel/psa",
+    ],
+)

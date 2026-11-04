@@ -31,7 +31,14 @@
 
     ram0: memory@28200000 {
         compatible = "mmio-sram";
-        reg = <0x28200000 0x200000>;
+        reg = <0x28200000 0x1f0000>;
+    };
+
+    /* Protected Storage's medium: the last 64 KiB of SSRAM3, given to Non-secure state as external
+     * flash would be, so that only its encryption protects what's in it. */
+    tfm_ps_partition: memory@283f0000 {
+        compatible = "mmio-sram";
+        reg = <0x283f0000 0x10000>;
     };
 
     /* The Secure image's: its code, then its entry points in the last 4 KiB of that half of
@@ -49,6 +56,13 @@
     secure_sram: memory@38000000 {
         compatible = "mmio-sram";
         reg = <0x38000000 0x200000>;
+    };
+
+    /* Internal Trusted Storage: the last 64 KiB of the Secure image's SSRAM2, which its linker
+     * script leaves out of every section, so that it outlives a reset. */
+    tfm_its_partition: memory@381f0000 {
+        compatible = "mmio-sram";
+        reg = <0x381f0000 0x10000>;
     };
 
     /* The Non-secure MPU, which has as many regions as the Secure one. */

@@ -7,7 +7,7 @@
 pub const VENEER_BYTES: usize = 8;
 
 /// What `Call::Version` answers: "HTZ" and the version of this table.
-pub const MAGIC: u64 = 0x4854_5a01;
+pub const MAGIC: u64 = 0x4854_5a02;
 
 /// An answer that means the arguments were refused, such as a pointer the caller can't read.
 pub const REFUSED: u64 = u64::MAX;
@@ -36,10 +36,13 @@ pub enum Call {
     LastFault = 4,
     /// How many times `CounterAdd` found another call already inside.
     Overlaps = 5,
+    /// A call to one of PSA's secure services, as `hermes_psa::abi` lays it out: the control word,
+    /// then the addresses of the `in` and `out` arrays of `IoVec`. Answers a PSA status.
+    Psa = 6,
 }
 
 /// The number of entry points.
-pub const CALLS: usize = 6;
+pub const CALLS: usize = 7;
 
 /// What took a fault from Non-secure state, as the Secure side saw it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

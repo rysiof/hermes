@@ -98,6 +98,8 @@ pub mod pcie;
 pub mod pm;
 #[cfg(CONFIG_POLL)]
 pub mod poll;
+#[cfg(CONFIG_TRUSTED_EXECUTION_NONSECURE)]
+pub mod psa;
 #[cfg(CONFIG_PWM)]
 pub mod pwm;
 #[cfg(CONFIG_QDEC)]
