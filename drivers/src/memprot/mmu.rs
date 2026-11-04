@@ -98,6 +98,8 @@ pub trait MmuHardware {
     const DEVICES: &'static [(usize, usize)];
     /// All the RAM there is. Everything in it that's not otherwise spoken for is kernel data.
     const RAM: (usize, usize);
+    /// RAM besides, that's the kernel's data too: where a bootloader loads an image, if it's one.
+    const EXTRA_RAM: &'static [(usize, usize)] = &[];
     /// Starts using the table at `root`, discarding whatever was cached from the last one.
     fn set_root(root: u64);
 
@@ -238,6 +240,9 @@ fn build_kernel<H: MmuHardware>(
         map(start, size, Attr::KernelDevice)?;
     }
     map(H::RAM.0, H::RAM.1, Attr::KernelData)?;
+    for &(start, size) in H::EXTRA_RAM {
+        map(start, size, Attr::KernelData)?;
+    }
     for (start, size, attr) in image_layout() {
         map(start, size, attr)?;
     }

@@ -1,0 +1,12 @@
+/* The bootloader runs in RAM of its own, clear of where the application is loaded: see the board's
+ * mcuboot_ram. */
+/ {
+    chosen {
+        hermes,sram = &mcuboot_ram;
+    };
+};
+
+/* Where it may load an image, and reach to do so. */
+&mcuboot_load {
+    status = "okay";
+};

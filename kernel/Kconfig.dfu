@@ -1,0 +1,89 @@
+# Device firmware update: the bootloader, the application's side of it, and MCUmgr. See section 7.38 of the
+# design. The logic is all in hermes_dfu, which has no Kconfig; these say what an image is built with.
+menu "Device firmware update"
+
+config MCUBOOT
+	bool "This image is the bootloader"
+	select FLASH_MAP
+	depends on !MULTITHREADING
+	help
+	  As Zephyr's symbol of the same name, set when building MCUboot itself: hermes::dfu::bootloader,
+	  which checks the slots, swaps them as their trailers ask, finishes a swap cut short, loads the
+	  primary's image into RAM, checks its signature there and starts it. Needs partitions labelled
+	  image-0, image-1 and image-scratch.
+
+config MCUBOOT_DOWNGRADE_PREVENTION
+	bool "Refuse an image older than the one it would replace"
+	depends on MCUBOOT
+	help
+	  By major, minor and revision, as MCUboot's of the same name. A refused image is erased.
+
+config BOOT_SIGNATURE_PUBLIC_KEY
+	string "The Ed25519 public key images are signed with, as 64 hex digits"
+	default "25cca8f6916157b33e5dcacc026cc51a5bfdd147bcc3816efc69b13b11fefef6"
+	depends on MCUBOOT
+	help
+	  The default is tools/image_sign/dev_key.hex's, which is in the tree for anyone to sign with: a
+	  bootloader that trusts it boots anyone's image. `image_sign public-key` gives the hex for another.
+	  Zephyr's MCUboot takes a file, BOOT_SIGNATURE_KEY_FILE; this takes the key.
+
+config BOOTLOADER_MCUBOOT
+	bool "Run under the bootloader"
+	select FLASH_MAP
+	help
+	  The application's side, as Zephyr's dfu/mcuboot: hermes::dfu::mcuboot, to read the slots'
+	  headers, ask for the secondary's image at the next boot, once or for good, confirm the running
+	  one, and say what the next boot will do. The image itself is the same either way: the bootloader
+	  loads it into RAM where it's linked.
+
+config STREAM_FLASH
+	bool "Writing a stream into flash as it comes"
+	help
+	  hermes::dfu::stream_flash, erasing each sector before the first write into it, as Zephyr's
+	  with STREAM_FLASH_ERASE. Plain code in hermes_dfu: this is the kernel's door to it.
+
+config IMG_MANAGER
+	bool "Writing an image into the secondary slot"
+	depends on BOOTLOADER_MCUBOOT
+	select STREAM_FLASH
+	help
+	  hermes::dfu::flash_img, as Zephyr's flash_img: an image written in pieces of any size, its hash
+	  checked at the end, before the bootloader's asked for it.
+
+config MCUMGR
+	bool "MCUmgr: device management over SMP"
+	depends on IMG_MANAGER
+	help
+	  hermes::mcumgr: SMP requests answered by its groups, over whichever transports are on.
+
+config MCUMGR_GRP_IMG
+	bool "MCUmgr's image group: list, upload, test, confirm, erase"
+	default y
+	depends on MCUMGR
+
+config MCUMGR_GRP_OS
+	bool "MCUmgr's OS group: echo, reset, parameters"
+	default y
+	depends on MCUMGR
+
+config MCUMGR_TRANSPORT_UART
+	bool "SMP on the console, framed as MCUmgr's serial protocol"
+	depends on MCUMGR && CONSOLE_INPUT && MULTITHREADING
+	help
+	  SMP's lines start with bytes no text has, so text and SMP share the console, each side picking
+	  out what's its own.
+
+config MCUMGR_TRANSPORT_UDP
+	bool "SMP over UDP, on port 1337"
+	depends on MCUMGR && NET_SOCKETS && NET_UDP && MULTITHREADING
+
+config MCUMGR_TRANSPORT_NETBUF_SIZE
+	int "The largest SMP request, header included"
+	default 1024
+	range 128 8192
+	depends on MCUMGR
+	help
+	  As Zephyr's: what a client asks for with the OS group's parameters command, and sizes its
+	  uploads by.
+
+endmenu

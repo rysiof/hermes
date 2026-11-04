@@ -926,7 +926,40 @@ unsafe extern "C" {
     static __vectors: u8;
     fn __thread_start();
     fn hermes_switch(from: *mut Context, to: *const Context);
+    fn __boot_image(entry: usize) -> !;
 }
+
+// Goes to another image's entry with the data cache off and written back, then the MMU and the instruction
+// cache off, and the TLBs and instruction cache invalidated, which is where `_start` expects to begin. The
+// cache maintenance uses no memory, and nothing after it does either: the MMU's map was the identity.
+global_asm!(
+    r#"
+    .section .text.__boot_image, "ax"
+    .global __boot_image
+    .type __boot_image, %function
+__boot_image:
+    mov x19, x0
+    mrs x0, sctlr_el1
+    bic x0, x0, #(1 << 2)
+    msr sctlr_el1, x0
+    isb
+    mov x0, #1
+    bl __dcache_by_set_way
+    mrs x0, sctlr_el1
+    mov x1, #((1 << 12) | 1)
+    bic x0, x0, x1
+    msr sctlr_el1, x0
+    isb
+    ic iallu
+    tlbi vmalle1
+    dsb nsh
+    isb
+    mov x0, xzr
+    mov x1, xzr
+    br x19
+    .size __boot_image, . - __boot_image
+    "#
+);
 
 /// Works out what a fault was, and sends those that page tables could have caused to the kernel.
 #[cfg(CONFIG_DEMAND_PAGING)]
@@ -1246,6 +1279,16 @@ unsafe impl Arch for Cpu {
         loop {
             // SAFETY: wfi has no memory effects.
             unsafe { asm!("wfi") };
+        }
+    }
+
+    /// The timers stopped, so that nothing's pending that the image didn't ask for, then caches and
+    /// MMU off as `_start` expects to find them, with what's in the data cache written back first.
+    unsafe fn boot_image(entry: usize) -> ! {
+        // SAFETY: the caller has an image at `entry`. Nothing after this needs this image's memory.
+        unsafe {
+            asm!("msr daifset, #0xf", "msr cntp_ctl_el0, xzr", "msr cntv_ctl_el0, xzr", "isb", options(nostack));
+            __boot_image(entry)
         }
     }
 
