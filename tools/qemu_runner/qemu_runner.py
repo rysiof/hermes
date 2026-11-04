@@ -23,6 +23,7 @@ import xml.etree.ElementTree as ET
 
 import audio_check
 import can_peer
+import frame_peer
 import log_decode
 import net_peer
 
@@ -839,6 +840,10 @@ def main():
         " this file's tones afterwards: see tools/qemu_runner/audio_check.py.",
     )
     parser.add_argument(
+        "--frame-peer",
+        help="Run this script on the far end of QEMU's -netdev socket, at {frame_port} in its arguments.",
+    )
+    parser.add_argument(
         "--can-peer",
         help="Run in a namespace with a vcan interface, which QEMU's arguments join, and this script on it.",
     )
@@ -864,6 +869,10 @@ def main():
     if args.net_raw_peer:
         raw_peer = net_peer.RawPeer()
         args.qemu_arg = [arg.replace("{raw_port}", str(raw_peer.port)) for arg in args.qemu_arg]
+    frames = None
+    if args.frame_peer:
+        frames = frame_peer.FramePeer(args.frame_peer, args.timeout)
+        args.qemu_arg = [arg.replace("{frame_port}", str(frames.port)) for arg in args.qemu_arg]
 
     audio_wav = None
     if args.audio_expect:
@@ -947,6 +956,8 @@ def main():
         problems += raw_peer.problems
     if stranger:
         problems += stranger.finish()
+    if frames:
+        problems += frames.finish()
     log_problems = check_logs(args, output)
 
     if not problems and reset_log:

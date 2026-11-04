@@ -5,11 +5,17 @@ py_binary(
     srcs = [
         "audio_check.py",
         "can_peer.py",
+        "frame_peer.py",
         "qemu_runner.py",
     ],
     imports = ["."],
     visibility = ["//visibility:public"],
-    deps = ["//tools/log_decode:lib", "//tools/net_peer:lib"],
+    # python-canopen is for peer scripts, which run with the runner's imports.
+    deps = [
+        "//tools/log_decode:lib",
+        "//tools/net_peer:lib",
+        "@pypi//canopen",
+    ],
 )
 
 py_test(
@@ -18,6 +24,7 @@ py_test(
     srcs = [
         "audio_check.py",
         "can_peer.py",
+        "frame_peer.py",
         "qemu_runner.py",
         "qemu_runner_test.py",
     ],
