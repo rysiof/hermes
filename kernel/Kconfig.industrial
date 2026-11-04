@@ -48,4 +48,18 @@ config PTP_STACK_SIZE
 
 endif # PTP
 
+config OPCUA_SERVER
+	bool "An OPC UA server: UA TCP, UA Binary, SecurityPolicy None, as a Micro Embedded Device's"
+	depends on NET_SOCKETS && NET_TCP
+	help
+	  hermes::opcua: kcore::opcua's server, on TCP, one connection and one anonymous session at a
+	  time, with discovery, session, browse, read, write and data change subscriptions. Not in
+	  Zephyr. No security policy but None, so nothing is signed or encrypted.
+
+config OPCUA_MAX_NODES
+	int "How many nodes the address space has room for, namespace 0's twelve among them"
+	depends on OPCUA_SERVER
+	range 13 1024
+	default 48
+
 endmenu

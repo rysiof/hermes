@@ -88,6 +88,8 @@ pub mod nvs;
 #[cfg(CONFIG_OBJ_CORE)]
 pub mod obj_core;
 pub mod onoff;
+#[cfg(CONFIG_OPCUA_SERVER)]
+pub mod opcua;
 #[cfg(CONFIG_OTP)]
 pub mod otp;
 #[cfg(CONFIG_MULTITHREADING)]

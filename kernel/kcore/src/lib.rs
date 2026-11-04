@@ -59,6 +59,7 @@ pub mod min_heap;
 pub mod modbus;
 pub mod net;
 pub mod onoff;
+pub mod opcua;
 pub mod otp;
 pub mod pagetable;
 pub mod paging;

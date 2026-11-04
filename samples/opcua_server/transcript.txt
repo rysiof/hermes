@@ -1,0 +1,13 @@
+Hermes OPC UA sample: a heated tank at opc\.tcp://192\.0\.2\.2:4840
+listening
+a client's session is active
+subscribed to 2 items
+setpoint written: 25\.0 C
+mode written: manual
+unsubscribed
+setpoint written: 20\.0 C
+mode written: auto
+the session's closed
+client gone: it closed the connection
+temperature \d+\.\d C, setpoint 20\.0 C, heater (on|off), mode auto, 4 writes taken
+done

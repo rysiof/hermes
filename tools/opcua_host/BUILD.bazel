@@ -1,0 +1,15 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+
+# kcore's OPC UA server, with samples/opcua_server's plant, on the host: tools/indnet_peer's asyncua
+# client is run against it by //tools/indnet_peer:opcua_host_test, with no QEMU in the way.
+rust_binary(
+    name = "opcua_host",
+    srcs = [
+        "main.rs",
+        "//samples/opcua_server:plant.rs",
+    ],
+    crate_root = "main.rs",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = ["//kernel/kcore"],
+)
