@@ -576,7 +576,7 @@ mod tests {
             state ^= state << 13;
             state ^= state >> 17;
             state ^= state << 5;
-            let byte = if state % 5 == 0 {
+            let byte = if state.is_multiple_of(5) {
                 ADDRESS_FLIGHT_CONTROLLER
             } else {
                 state as u8

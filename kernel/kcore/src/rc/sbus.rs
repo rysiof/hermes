@@ -177,7 +177,7 @@ mod tests {
         Frame {
             ticks,
             ch17: seed % 2 == 1,
-            ch18: seed % 3 == 0,
+            ch18: seed.is_multiple_of(3),
             frame_lost: false,
             failsafe: false,
         }
@@ -287,7 +287,7 @@ mod tests {
             state ^= state << 13;
             state ^= state >> 17;
             state ^= state << 5;
-            let byte = if state % 7 == 0 { HEADER } else { state as u8 };
+            let byte = if state.is_multiple_of(7) { HEADER } else { state as u8 };
             let _ = parser.push(byte);
         }
     }
