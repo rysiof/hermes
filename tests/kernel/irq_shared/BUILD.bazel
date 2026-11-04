@@ -1,16 +1,16 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS", "SIM_BOARD")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS", "RENODE_BOARDS", "SIM_BOARD")
 
 hermes_test(
     name = "irq_shared",
     srcs = ["main.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS + RENODE_BOARDS,
 )
 
 hermes_test(
     name = "irq_storm",
     srcs = ["storm.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS + RENODE_BOARDS,
     conf = "storm.conf",
 )
 

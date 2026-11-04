@@ -1,7 +1,10 @@
 load("//build:defs.bzl", "hermes_sample")
+load("//build:registry.bzl", "EVERY_BOARD", "RENODE_BOARDS")
 
 hermes_sample(
     name = "hello_world",
     srcs = ["main.rs"],
+    # And the real boards Renode runs, which have to be named: see docs/DESIGN.md §7.47.
+    boards = EVERY_BOARD + RENODE_BOARDS,
     transcript = "transcript.txt",
 )

@@ -1,9 +1,9 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS", "RENODE_BOARDS")
 
 hermes_test(
     name = "sync_single",
     srcs = ["main.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS + RENODE_BOARDS,
     conf = "prj.conf",
 )

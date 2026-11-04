@@ -1,11 +1,11 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_QEMU_BOARDS", "ARM32_M_BOARDS", "PORT_BOARDS", "PORT_BOARDS_WITH_USER_MODE", "TRUSTZONE_NS_BOARDS")
+load("//build:registry.bzl", "ALL_QEMU_BOARDS", "ARM32_M_BOARDS", "PORT_BOARDS", "PORT_BOARDS_WITH_USER_MODE", "RENODE_ARM32_M_BOARDS", "RENODE_BOARDS", "TRUSTZONE_NS_BOARDS")
 
 # The definition of a working port. A new architecture is done when this passes.
 hermes_test(
     name = "arch_conformance",
     srcs = ["main.rs"],
-    boards = ALL_QEMU_BOARDS + PORT_BOARDS,
+    boards = ALL_QEMU_BOARDS + PORT_BOARDS + RENODE_BOARDS,
     conf = "prj.conf",
     timeout_secs = 60,
 )
@@ -33,7 +33,8 @@ hermes_test(
 hermes_test(
     name = "irq_priority",
     srcs = ["irq_priority.rs"],
-    boards = ["qemu_cortex_m3"] + ARM32_M_BOARDS,
+    # And the nRF52840's 3 bits of priority, and STM32F4's 4, as Renode has them.
+    boards = ["qemu_cortex_m3"] + ARM32_M_BOARDS + RENODE_ARM32_M_BOARDS,
     conf = "prj.conf",
 )
 
