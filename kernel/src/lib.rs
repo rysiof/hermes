@@ -26,6 +26,8 @@ pub mod clocks;
 pub mod console;
 #[cfg(CONFIG_DEBUG_COREDUMP)]
 pub mod coredump;
+#[cfg(CONFIG_CPU_FREQ)]
+pub mod cpu_freq;
 #[cfg(CONFIG_CPU_LOAD)]
 pub mod cpu_load;
 pub mod crypto;
@@ -62,6 +64,8 @@ pub mod gnss;
 pub mod gpio;
 #[cfg(CONFIG_GUI)]
 pub mod gui;
+#[cfg(CONFIG_RISCV_ISA_EXT_H)]
+pub mod hyp;
 #[cfg(CONFIG_I2C)]
 pub mod i2c;
 #[cfg(CONFIG_INPUT)]

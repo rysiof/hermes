@@ -1,0 +1,23 @@
+load("//build:defs.bzl", "hermes_test")
+
+# CPU frequency scaling's policies, with sifive_u's PLL as the driver, and the stub's on the others:
+# see docs/DESIGN.md §7.48. The P-states are the application's, by the overlay, and the same on each
+# board: sifive_u's PLL reaches each of them.
+_BOARDS = ["native_sim", "qemu_cortex_m3", "qemu_riscv64", "qemu_sifive_u", "qemu_x86_64"]
+
+hermes_test(
+    name = "on_demand",
+    srcs = ["on_demand.rs"],
+    boards = _BOARDS,
+    conf = "on_demand.conf",
+    overlay = "pstates.overlay",
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "pressure",
+    srcs = ["pressure.rs"],
+    boards = _BOARDS,
+    conf = "pressure.conf",
+    overlay = "pstates.overlay",
+)

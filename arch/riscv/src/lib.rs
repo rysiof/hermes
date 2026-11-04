@@ -8,6 +8,8 @@
 #![no_std]
 
 mod cache;
+#[cfg(CONFIG_RISCV_ISA_EXT_H)]
+pub mod hyp;
 
 use core::arch::{asm, global_asm};
 use hermes_arch_api::{Arch, Context, ExitCode, ResetKind, hermes_pick_switch, hermes_thread_main};
@@ -578,6 +580,9 @@ global_asm!(
     .equ MIDELEG_ALL_SUPERVISOR, (1 << 1) | (1 << 5) | (1 << 9)
     # Exceptions: all but what comes from supervisor mode by ecall and what's only ever machine mode's.
     .equ MEDELEG_ALL, 0xb1ff
+    .equ MEDELEG_GUEST, (1 << 10) | (1 << 20) | (1 << 21) | (1 << 22) | (1 << 23)
+    .equ HERMES_HYP, {hyp}
+    .equ HERMES_SSTC, {sstc}
     .equ MIP_STIP, 1 << 5
     .equ MIE_MTIE, 1 << 7
     .equ MSTATUS_MPP_S, 1 << 11
@@ -596,9 +601,22 @@ __shim_start:
     li t0, MIDELEG_ALL_SUPERVISOR
     csrw mideleg, t0
     li t0, MEDELEG_ALL
+    .if HERMES_HYP
+    # And what guests in VS-mode cause, for the hypervisor: their ecalls, their guest-page faults, and
+    # what's a virtual instruction.
+    li t1, MEDELEG_GUEST
+    or t0, t0, t1
+    .endif
     csrw medeleg, t0
     li t0, 7
     csrw mcounteren, t0
+    .if HERMES_SSTC
+    # stimecmp, and vstimecmp, become supervisor mode's and guests' own. From here on, mip.STIP is
+    # what stimecmp says, and not this shim's to set.
+    li t0, 1
+    slli t0, t0, 63
+    csrs menvcfg, t0
+    .endif
     la t0, __shim_stack_top
     csrw mscratch, t0
     la t0, __shim_trap
@@ -673,6 +691,8 @@ __shim_stack_top:
     .section .text.boot, "ax"
     "#,
     mtimecmp = const MTIMECMP_ADDRESS,
+    hyp = const cfg!(CONFIG_RISCV_ISA_EXT_H) as u32,
+    sstc = const cfg!(CONFIG_RISCV_ISA_EXT_SSTC) as u32,
 );
 
 /// As the machine's timer compare register is the shim's alone, this is the way to set it.

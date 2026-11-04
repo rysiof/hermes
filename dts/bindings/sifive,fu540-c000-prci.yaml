@@ -1,0 +1,10 @@
+description: The FU540-C000's power, reset, clock and interrupt block, whose core PLL clocks the CPUs
+compatible: "sifive,fu540-c000-prci"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  clock-frequency:
+    type: int
+    required: true
+    description: The PLLs' reference, from the board's oscillator.

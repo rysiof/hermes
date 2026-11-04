@@ -1,0 +1,10 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "HYP_BOARDS")
+
+# Two guests in VS-mode under the kernel in HS-mode: see docs/DESIGN.md §7.48.
+hermes_test(
+    name = "hyp",
+    srcs = ["main.rs"],
+    boards = HYP_BOARDS,
+    timeout_secs = 60,
+)

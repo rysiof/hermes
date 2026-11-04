@@ -35,6 +35,12 @@ RUSTC_FLAGS = {
 # Flags that depend on the target, as Starlark. LLVM's Xtensa backend runs out of registers in dalek's field
 # arithmetic at -O1, -O2 and -O3 ("Cannot scavenge register without an emergency spill slot"), and not at -Os.
 RUSTC_FLAGS_SELECT = {
+    # cmov's x86 backend is CMOV, which a Pentium hasn't got, and its only way to the portable backend is
+    # `miri`, which changes nothing else in it. qemu_x86's Pentium Pro had hidden this: §7.48.
+    "cmov": """select({
+        "@platforms//cpu:i386": ["--cfg=miri"],
+        "//conditions:default": [],
+    })""",
     "curve25519-dalek": """select({
         "@platforms//cpu:aarch64": ['--cfg=curve25519_dalek_bits="64"'],
         "@platforms//cpu:riscv64": ['--cfg=curve25519_dalek_bits="64"'],

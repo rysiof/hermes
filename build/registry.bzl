@@ -277,6 +277,15 @@ _RISCV_BOARDS = {
         "qemu_args": ["-machine", "sifive_e"] + _SEMIHOSTING,
         "exit": "semihosting",
     },
+    # As qemu_riscv64_sv39, with the hypervisor extension and Sstc, which QEMU's rv64 has, asked for
+    # by name so a change of default can't take them away: the kernel in HS-mode, as a hypervisor of
+    # guests in VS-mode. See §7.48 of the design.
+    "qemu_riscv64_hyp": {
+        "platform": "//build/platforms:riscv64",
+        "qemu": "qemu-system-riscv64",
+        "qemu_args": ["-machine", "virt", "-bios", "none", "-cpu", "rv64,h=true,sstc=true", "-m", "64M"],
+        "exit": "sifive_test",
+    },
     "qemu_riscv32_sv32": {
         "platform": "//build/platforms:riscv32",
         "qemu": "qemu-system-riscv32",
@@ -335,6 +344,25 @@ _NEW_ARCH_BOARDS = {
             "q35",
             "-cpu",
             "qemu32",
+            "-m",
+            "64M",
+            "-device",
+            "isa-debug-exit,iobase=0xf4,iosize=0x04",
+        ],
+        "exit": "isa_debug_exit",
+        "cpu_resets_per_reset": 2,
+    },
+    # Quark's Lakemont core is a Pentium's instruction set with a local APIC. QEMU has no Lakemont, and
+    # Zephyr's qemu_x86_lakemont ran on qemu32, a Pentium Pro, as qemu_x86 does: CMOV and the rest of
+    # i686 there run without complaint. A Pentium with its APIC refuses them, as a Lakemont would.
+    "qemu_x86_lakemont": {
+        "platform": "//build/platforms:x86_32",
+        "qemu": "qemu-system-i386",
+        "qemu_args": [
+            "-machine",
+            "q35",
+            "-cpu",
+            "pentium,+apic",
             "-m",
             "64M",
             "-device",
@@ -460,6 +488,9 @@ ALL_BOARDS = ALL_QEMU_BOARDS + [SIM_BOARD]
 
 # RISC-V with the kernel in supervisor mode, and so page tables. The others are in machine mode, with PMP.
 RISCV_S_BOARDS = ["qemu_riscv32_sv32", "qemu_riscv64_sv39"]
+
+# With the hypervisor extension, which the kernel has guests by: see §7.48 of the design.
+HYP_BOARDS = ["qemu_riscv64_hyp"]
 
 # Boards whose MMU keeps even the kernel's code and data apart.
 MMU_BOARDS = (

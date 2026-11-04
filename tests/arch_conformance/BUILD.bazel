@@ -51,8 +51,23 @@ hermes_test(
 hermes_test(
     name = "x87",
     srcs = ["x87.rs"],
-    boards = ["qemu_x86"],
+    boards = ["qemu_x86", "qemu_x86_lakemont"],
     conf = "prj.conf",
+)
+
+# Lakemont's Pentium refuses what came after it, by the CPU's #UD, vector 6. qemu_x86's runs it.
+hermes_test(
+    name = "i586",
+    srcs = ["i586.rs"],
+    boards = ["qemu_x86_lakemont"],
+    expect_output = "fatal CPU exception: cause 0x6",
+    expect_problem = "failed: cmov_is_a_pentium_pros",
+)
+
+hermes_test(
+    name = "i686",
+    srcs = ["i586.rs"],
+    boards = ["qemu_x86"],
 )
 
 hermes_test(

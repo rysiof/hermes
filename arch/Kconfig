@@ -305,6 +305,24 @@ config ARM64_SECURE_POWER_GPIO
 	default y
 	depends on ARCH_ARM64 && DT_HAS_QEMU_VIRT_SECURE_POWER_ENABLED
 
+config RISCV_ISA_EXT_SSTC
+	bool "Sstc: supervisor mode's own timer compare register, stimecmp"
+	depends on RISCV_S_MODE && RISCV_64BIT
+	help
+	  Set by the board's defconfig, or selected by RISCV_ISA_EXT_H. The kernel in supervisor mode
+	  sets stimecmp itself, rather than asking the shim to set the machine's, and the shim turns on
+	  menvcfg.STCE, after which machine mode can no longer raise a supervisor timer interrupt by hand.
+	  On a core without Sstc, the first write of stimecmp is an illegal instruction.
+
+config RISCV_ISA_EXT_H
+	bool "The hypervisor extension: the kernel in HS-mode, with guests in VS-mode"
+	depends on RISCV_S_MODE && RISCV_64BIT
+	select RISCV_ISA_EXT_SSTC
+	help
+	  Set by the board's defconfig. The shim hands guests' exceptions to the kernel, and hermes::hyp
+	  has virtual machines with two-stage translation (Sv39x4), virtual interrupts by hvip, and each
+	  guest's own timer, Sstc's vstimecmp. See section 7.48 of docs/DESIGN.md.
+
 config RISCV_ZICBOM
 	bool "RISC-V core with Zicbom, the cache block maintenance extension"
 	depends on ARCH_RISCV

@@ -24,6 +24,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py gui:       # the GUI's clipping, dirty areas, hit-testing and focus
     ci/mutation_test.py usb:       # the USB host: xHCI's rings and ports, descriptors, and the classes
     ci/mutation_test.py renode:    # Renode's boards, their drivers and how a run on Renode ends
+    ci/mutation_test.py archs2:    # the hypervisor's partitions, CPU frequency scaling, and Lakemont's Pentium
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1815,6 +1816,46 @@ MUTATIONS = [
  ("renode: semihosting's failure taken as success", 'tools/qemu_runner/renode_run.py', 'return 0 if reason == ADP_STOPPED_APPLICATION_EXIT and code == 0 else 1', 'return 0', '//tests/meta:exits_failure_after_finishing_stm32f4_disco'),
  ("renode: the finisher's failure taken as success", 'tools/qemu_runner/renode_run.py', '                return value >> 16\n', '                return 0\n', '//tests/meta:exits_failure_after_finishing_hifive1_revb'),
  ('renode: the end not heard', 'tools/qemu_runner/renode_run.py', '                    status[0] = code\n                    ended.set()\n', '                    pass\n', '//tests/smoke:smoke_nrf52840dk'),
+ # §7.48: RISC-V's hypervisor extension. The G-stage's tables, as QEMU's hardware walk takes them, and as kcore's.
+ ('archs2: hyp: g-stage leaves always writable', 'kernel/kcore/src/riscv_gstage.rs', 'VALID | USER | ACCESSED | DIRTY | perm.bits();', 'VALID | USER | ACCESSED | DIRTY | perm.bits() | WRITE;', '//tests/hyp:hyp_qemu_riscv64_hyp'),
+ ('archs2: hyp: g-stage leaves always executable', 'kernel/kcore/src/riscv_gstage.rs', 'VALID | USER | ACCESSED | DIRTY | perm.bits();', 'VALID | USER | ACCESSED | DIRTY | perm.bits() | EXECUTE;', '//tests/hyp:hyp_qemu_riscv64_hyp'),
+ ('archs2: hyp: g-stage leaves not a users', 'kernel/kcore/src/riscv_gstage.rs', 'VALID | USER | ACCESSED | DIRTY | perm.bits();', 'VALID | ACCESSED | DIRTY | perm.bits();', '//tests/hyp:hyp_qemu_riscv64_hyp'),
+ ('archs2: hyp: g-stage root as sv39s', 'kernel/kcore/src/riscv_gstage.rs', 'let bits = if level == 2 { GPA_BITS - 30 } else { 9 };', 'let bits = 9;', '//kernel/kcore:kcore_archs2_test'),
+ ('archs2: hyp: g-stage walk ignores the user bit', 'kernel/kcore/src/riscv_gstage.rs', 'if entry & USER == 0 || !allowed || !tracked {', 'if !allowed || !tracked {', '//kernel/kcore:kcore_archs2_test'),
+ ('archs2: hyp: g-stage walk ignores permissions', 'kernel/kcore/src/riscv_gstage.rs', 'if entry & USER == 0 || !allowed || !tracked {', 'if entry & USER == 0 || !tracked {', '//kernel/kcore:kcore_archs2_test'),
+ ('archs2: hyp: g-stage maps over a mapping', 'kernel/kcore/src/riscv_gstage.rs', '        if *leaf & VALID != 0 {\n            return Err(MapError::Overlap);\n        }\n', '', '//kernel/kcore:kcore_archs2_test'),
+ ('archs2: hyp: two guests share memory', 'kernel/kcore/src/riscv_gstage.rs', 'if owner != vm && start < other_end && other_start < end {', 'if owner != vm && start < other_end && other_start < end && false {', '//tests/hyp:hyp_qemu_riscv64_hyp'),
+ ('archs2: hyp: memory not claimed', 'kernel/src/hyp.rs', '                if let Err(error) = claims.claim(vmid, region.host, region.size) {', '                if let Err(error) = Ok::<(), ClaimError>(()) {', '//tests/hyp:hyp_qemu_riscv64_hyp'),
+ # Each guest's own CSRs, put back on every entry.
+ ('archs2: hyp: hvip left as the last guest had it', 'kernel/src/hyp.rs', 'hyp::write::<{ csr::HVIP }>(vs.hvip & VSSIP | external);', 'hyp::set::<{ csr::HVIP }>(vs.hvip & VSSIP | external);', '//tests/hyp:hyp_qemu_riscv64_hyp'),
+ ('archs2: hyp: vstimecmp left as the last guest had it', 'kernel/src/hyp.rs', '            hyp::write::<{ csr::VSTIMECMP }>(vs.vstimecmp);\n', '', '//tests/hyp:hyp_qemu_riscv64_hyp'),
+ ('archs2: hyp: software interrupt not delegated', 'kernel/src/hyp.rs', 'const HIDELEG: usize = VSSIP | VSTIP | VSEIP;', 'const HIDELEG: usize = VSTIP | VSEIP;', '//tests/hyp:hyp_qemu_riscv64_hyp'),
+ ('archs2: hyp: external interrupt not routed', 'kernel/src/hyp.rs', 'let external = if self.lines.external.load(SeqCst) { VSEIP } else { 0 };', 'let external = 0;', '//tests/hyp:hyp_qemu_riscv64_hyp'),
+ ('archs2: hyp: a guest clock is the hosts', 'kernel/src/hyp.rs', 'htimedelta: host_time().wrapping_neg(),', 'htimedelta: 0,', '//tests/hyp:hyp_qemu_riscv64_hyp'),
+ # The partition of the CPU: a guest's wfi is its thread's wait, until its timer or a line wakes it.
+ ('archs2: hyp: wfi held by the guest', 'kernel/src/hyp.rs', 'HSTATUS_VSXL_64 | HSTATUS_SPV | HSTATUS_VTW', 'HSTATUS_VSXL_64 | HSTATUS_SPV', '//tests/hyp:hyp_qemu_riscv64_hyp'),
+ ('archs2: hyp: a waiting guest waits for ever', 'kernel/src/hyp.rs', 'Timeout::from_micros(cycles_to_micros(left as u64) + 1)', 'Timeout::Forever', '//tests/hyp:hyp_qemu_riscv64_hyp'),
+ ('archs2: hyp: a waiting guest wakes for nothing', 'kernel/src/hyp.rs', '        (pending >> 1) & self.vs.vsie != 0\n', '        true\n', '//tests/hyp:hyp_qemu_riscv64_hyp'),
+ ('archs2: hyp: guest traps left to machine mode', 'arch/riscv/src/lib.rs', '    li t1, MEDELEG_GUEST\n    or t0, t0, t1\n', '', '//tests/hyp:hyp_qemu_riscv64_hyp'),
+ ('archs2: sstc: supervisor timer by the shim', 'drivers/src/timer/clint.rs', '    unsafe { core::arch::asm!("csrw 0x14d, {}", in(reg) value, options(nomem, nostack)) };', '    hermes_arch::shim_set_timer(value);', '//tests/arch_conformance:arch_conformance_qemu_riscv64_hyp'),
+ # §7.48: CPU frequency scaling.
+ ('archs2: cpu_freq: threshold not reached by equal', 'kernel/kcore/src/cpu_freq.rs', '.position(|state| percent >= u32::from(state.load_threshold))', '.position(|state| percent > u32::from(state.load_threshold))', '//kernel/kcore:kcore_archs2_test'),
+ ('archs2: cpu_freq: no state reached is the fastest', 'kernel/kcore/src/cpu_freq.rs', '        .unwrap_or(states.len() - 1)', '        .unwrap_or(0)', '//kernel/kcore:kcore_archs2_test'),
+ ('archs2: cpu_freq: states in any order', 'kernel/kcore/src/cpu_freq.rs', 'if index > 0 && state.load_threshold >= states[index - 1].load_threshold {', 'if index > 0 && state.load_threshold > states[index - 1].load_threshold {', '//kernel/kcore:kcore_archs2_test'),
+ ('archs2: cpu_freq: devicetree states in any order', 'tools/dts/dtgenerate.py', '        if after >= before:', '        if after > before:', '//tools/dts:dts_test'),
+ ('archs2: cpu_freq: driver asked every time', 'kernel/kcore/src/cpu_freq.rs', '        if self.current == Some(wanted) {\n            return None;\n        }\n', '', '//kernel/kcore:kcore_archs2_test'),
+ ('archs2: cpu_freq: cap ignored', 'kernel/kcore/src/cpu_freq.rs', 'let wanted = select(states, percent).max(self.cap.min(states.len() - 1));', 'let wanted = select(states, percent);', '//tests/cpu_freq:on_demand_qemu_riscv64'),
+ ('archs2: cpu_freq: load not reset between runs', 'kernel/src/cpu_freq.rs', 'crate::cpu_load::permille(true)', 'crate::cpu_load::permille(false)', '//tests/cpu_freq:on_demand_qemu_cortex_m3'),
+ ('archs2: cpu_freq: pressure weighs all alike', 'kernel/kcore/src/cpu_freq.rs', '        let weight = u32::from(lowest - priority) + 1;', '        let weight = 1;', '//kernel/kcore:kcore_archs2_test'),
+ ('archs2: cpu_freq: pressure counts the idle thread', 'kernel/kcore/src/cpu_freq.rs', '        if priority > lowest {\n            continue;\n        }\n', '        if priority > lowest + 1 {\n            continue;\n        }\n', '//kernel/kcore:kcore_archs2_test'),
+ ('archs2: cpu_freq: pressure counts ended threads', 'kernel/src/cpu_freq.rs', '        .filter(|info| info.status != ThreadStatus::Exited)\n', '', '//tests/cpu_freq:pressure_qemu_riscv64'),
+ ('archs2: cpu_freq: pll past the vco', 'kernel/kcore/src/cpu_freq.rs', '            if !(VCO_MIN_HZ..=VCO_MAX_HZ).contains(&vco) {', '            if false {', '//kernel/kcore:kcore_archs2_test'),
+ ('archs2: cpu_freq: pll rounded up past the target', 'kernel/kcore/src/cpu_freq.rs', 'let divf = (vco_target / (2 * post)).saturating_sub(1).min(511) as u32;', 'let divf = (vco_target / (2 * post)).min(511) as u32;', '//kernel/kcore:kcore_archs2_test'),
+ ('archs2: cpu_freq: cpus left on the reference', 'drivers/src/cpu_freq.rs', '        write(CORECLKSEL, 0);\n', '', '//tests/cpu_freq:on_demand_qemu_sifive_u'),
+ ('archs2: cpu_freq: pll divq in divf', 'kernel/kcore/src/cpu_freq.rs', 'self.divr | self.divf << 6 | self.divq << 15 | self.range << 18 | FSE', 'self.divr | self.divf << 6 | self.divq << 14 | self.range << 18 | FSE', '//tests/cpu_freq:on_demand_qemu_sifive_u'),
+ # §7.48: Lakemont's Pentium, which refuses i686's instructions, and what had used them.
+ ('archs2: lakemont: a pentium pro', 'build/registry.bzl', '            "pentium,+apic",', '            "qemu32",', '//tests/arch_conformance:i586_qemu_x86_lakemont'),
+ ('archs2: lakemont: cmov by cmov', 'third_party/rust/BUILD.crates.bazel', '        "@platforms//cpu:i386": ["--cfg=miri"],', '        "@platforms//cpu:i386": [],', '//tests/crypto:kat_qemu_x86_lakemont'),
 ]
 
 def host_test_limit(target):

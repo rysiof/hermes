@@ -19,6 +19,7 @@ _NO_COREDUMP = [
     "qemu_riscv32e",
     "qemu_versal",
     "qemu_x86",
+    "qemu_x86_lakemont",
     "qemu_xtensa",
     "qemu_zcu102",
     "qemu_zynq_a9",

@@ -1,0 +1,12 @@
+description: One of the CPU's performance states, as a child of /performance-states, in order of decreasing performance
+compatible: "hermes,pstate"
+include: base.yaml
+properties:
+  load-threshold:
+    type: int
+    required: true
+    description: The load, in percent, at or above which this state is wanted. Each is below the one before.
+  frequency-hz:
+    type: int
+    required: true
+    description: The CPU clock the state asks the driver for.

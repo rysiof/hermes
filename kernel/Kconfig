@@ -786,6 +786,64 @@ config CPU_LOAD
 	  hermes::cpu_load, from the CPU time telemetry already keeps per thread,
 	  so counted in ticks of the system clock.
 
+config HAS_CPU_FREQ
+	bool
+	default y if DT_HAS_SIFIVE_FU540_C000_PRCI_ENABLED
+	help
+	  The SoC has a clock the kernel can set the CPU's frequency by: on QEMU, sifive_u's PRCI, whose
+	  PLL register QEMU keeps, though its CPUs run no faster or slower for it.
+
+menuconfig CPU_FREQ
+	bool "CPU frequency scaling: a policy choosing among the devicetree's P-states"
+	depends on MULTITHREADING && DT_HAS_HERMES_PSTATE_ENABLED
+	help
+	  hermes::cpu_freq: every CPU_FREQ_INTERVAL_MS, the policy measures, picks a P-state, and asks
+	  the driver for it if it's not the one set. See section 7.48 of docs/DESIGN.md.
+
+if CPU_FREQ
+
+config CPU_FREQ_INTERVAL_MS
+	int "How often the policy is run, in milliseconds"
+	default 1000
+	range 1 3600000
+
+choice CPU_FREQ_POLICY
+	prompt "CPU frequency scaling policy"
+	default CPU_FREQ_POLICY_ON_DEMAND
+
+config CPU_FREQ_POLICY_ON_DEMAND
+	bool "On demand: by the CPU's load since the last time"
+	depends on TELEMETRY
+	select CPU_LOAD
+
+config CPU_FREQ_POLICY_PRESSURE
+	bool "Pressure: by how much of the threads' weight, the urgent ones' most, is ready"
+
+endchoice
+
+config CPU_FREQ_POLICY_PRESSURE_LOWEST_PRIO
+	int "The least urgent priority the pressure policy counts"
+	depends on CPU_FREQ_POLICY_PRESSURE
+	default 30
+	help
+	  Threads less urgent than this weigh nothing, the idle thread always among them.
+
+choice CPU_FREQ_PSTATE_SET
+	prompt "What sets a P-state"
+	default CPU_FREQ_PSTATE_SET_SOC if HAS_CPU_FREQ
+	default CPU_FREQ_PSTATE_SET_STUB
+
+config CPU_FREQ_PSTATE_SET_STUB
+	bool "A stub, which only remembers what it was asked for"
+
+config CPU_FREQ_PSTATE_SET_SOC
+	bool "The SoC's clock: sifive_u's core PLL"
+	depends on HAS_CPU_FREQ
+
+endchoice
+
+endif
+
 config TRACING
 	bool "Record thread switches and interrupts in a ring of binary records"
 	help

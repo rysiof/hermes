@@ -89,6 +89,23 @@ rust_test(
     }),
 )
 
+# The G-stage of RISC-V's hypervisor extension, and CPU frequency scaling's policies, alone, for their
+# mutations to be quick about: §7.48.
+rust_test(
+    name = "kcore_archs2_test",
+    size = "small",
+    args = [
+        "riscv_gstage",
+        "cpu_freq",
+    ],
+    crate = ":kcore",
+    edition = "2024",
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)
+
 # What tools/mavgen generated, for its test to compare with what it would now.
 exports_files([
     "src/mavlink/messages.rs",
