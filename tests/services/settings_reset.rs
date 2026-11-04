@@ -4,7 +4,8 @@
 //!
 //! It's built three ways, by `.conf`. Real flash under QEMU, on the boards with some: this is what
 //! says flash contents really do survive QEMU's reset. Flash simulated in retained RAM, on every
-//! board, which a cold reset takes with it. And a file on a real SD card.
+//! board, which a cold reset takes with it. And a file on a real SD card. With `CONFIG_SETTINGS_ZMS`,
+//! the flash has ZMS on it rather than NVS: see `tests/zms`.
 #![no_std]
 #![no_main]
 
@@ -61,13 +62,22 @@ fn open() {
 }
 
 #[cfg(not(CONFIG_FILE_SYSTEM))]
-fn open() {
-    settings::use_nvs(if cfg!(CONFIG_FLASH_SIMULATOR) {
+fn partition() -> &'static str {
+    if cfg!(CONFIG_FLASH_SIMULATOR) {
         "sim_storage"
     } else {
         "storage"
-    })
-    .unwrap();
+    }
+}
+
+#[cfg(all(not(CONFIG_FILE_SYSTEM), not(CONFIG_SETTINGS_ZMS)))]
+fn open() {
+    settings::use_nvs(partition()).unwrap();
+}
+
+#[cfg(all(not(CONFIG_FILE_SYSTEM), CONFIG_SETTINGS_ZMS))]
+fn open() {
+    settings::use_zms(partition()).unwrap();
 }
 
 fn seen() -> (u32, u32, u32, u32) {

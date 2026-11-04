@@ -7,6 +7,7 @@ pub mod partition;
 pub mod sdmmc;
 pub mod sim;
 pub mod spi_nor;
+pub mod zms;
 
 /// All disks here use this sector size. 4 KiB native disks aren't handled.
 pub const SECTOR_SIZE: usize = 512;

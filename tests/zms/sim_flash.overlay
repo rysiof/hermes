@@ -1,0 +1,20 @@
+/* Flash in RAM, so that ZMS can be tested on every board: four sectors of 4 KiB. */
+/ {
+    sim_flash: sim-flash {
+        compatible = "hermes,sim-flash";
+        reg = <0x0 0x4000>;
+        erase-block-size = <0x1000>;
+        write-block-size = <4>;
+
+        partitions {
+            compatible = "fixed-partitions";
+            #address-cells = <1>;
+            #size-cells = <1>;
+
+            zms_partition: partition@0 {
+                label = "zms";
+                reg = <0x0 0x4000>;
+            };
+        };
+    };
+};

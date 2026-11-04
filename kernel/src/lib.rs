@@ -153,6 +153,8 @@ pub mod uds;
 pub mod workq;
 #[cfg(CONFIG_ZBUS)]
 pub mod zbus;
+#[cfg(CONFIG_ZMS)]
+pub mod zms;
 
 pub use clocks::{counter, hwinfo, rtc, watchdog};
 pub use hermes_arch::Cpu;

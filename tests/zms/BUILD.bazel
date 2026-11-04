@@ -1,0 +1,70 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS", "DISK_ARGS")
+
+_PFLASH_BOARDS = sorted(DISK_ARGS["pflash"].keys())
+
+# ZMS on flash in RAM, on every board.
+hermes_test(
+    name = "zms",
+    srcs = ["zms.rs"],
+    boards = ALL_BOARDS,
+    conf = "zms.conf",
+    overlay = "sim_flash.overlay",
+    timeout_secs = 120,
+)
+
+# On QEMU's CFI flash, by its real commands, with sectors of 256 KiB, starting from a file of zeroes.
+hermes_test(
+    name = "pflash_zms",
+    srcs = ["pflash_zms.rs"],
+    boards = _PFLASH_BOARDS,
+    conf = "zms.conf",
+    disk = "pflash",
+    size = "medium",
+    timeout_secs = 240,
+)
+
+# The power going for real, while writing: QEMU killed on the same flash file again and again.
+hermes_test(
+    name = "power_cut",
+    srcs = ["power_cut.rs"],
+    boards = _PFLASH_BOARDS,
+    conf = "zms.conf",
+    disk = "pflash",
+    power_cuts = 6,
+    size = "large",
+    timeout_secs = 300,
+)
+
+# Settings' own tests, over ZMS rather than NVS, on every board.
+hermes_test(
+    name = "settings_zms",
+    srcs = ["//tests/services:settings.rs"],
+    boards = ALL_BOARDS,
+    conf = "settings_zms.conf",
+    overlay = "//tests/services:sim_flash.overlay",
+    timeout_secs = 120,
+)
+
+# Settings over ZMS across real resets: in retained RAM on every board, and on CFI flash.
+hermes_test(
+    name = "settings_reset_zms_retained",
+    srcs = ["//tests/services:settings_reset.rs"],
+    boards = ALL_BOARDS,
+    conf = "settings_zms_retained.conf",
+    overlay = "//tests/services:sim_flash_retained.overlay",
+    expect_resets = 3,
+    sim_seeds = 10,
+    timeout_secs = 60,
+)
+
+hermes_test(
+    name = "settings_reset_zms_pflash",
+    srcs = ["//tests/services:settings_reset.rs"],
+    boards = _PFLASH_BOARDS,
+    conf = "settings_zms.conf",
+    disk = "pflash",
+    expect_resets = 3,
+    size = "medium",
+    timeout_secs = 120,
+)

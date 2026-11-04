@@ -363,6 +363,22 @@ config SETTINGS
 	  Hierarchical string keys, on an NVS store on a partition, which survives
 	  losing power, or in a file, which is only as safe as FAT.
 
+config ZMS
+	bool "Zephyr Memory Storage: a key-value store on flash for 32-bit keys"
+	help
+	  ZMS's own layout of sectors and allocation table entries, with cycle
+	  counts instead of erasing where it can, values of up to 8 bytes kept in
+	  their entry, and CRCs on entries and data. Survives losing power at any
+	  point. All in kcore, as NVS is.
+
+config SETTINGS_ZMS
+	bool "Keep settings in a ZMS store"
+	depends on SETTINGS && ZMS && FLASH_MAP
+	help
+	  settings::use_zms(partition), as Zephyr's settings_zms backend does it:
+	  a hash of each key names its value and its key, so a read needs no
+	  walk of everything stored.
+
 config SETTINGS_MAX_VALUE
 	int "Longest value of a setting, in bytes"
 	range 1 32768
