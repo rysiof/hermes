@@ -72,3 +72,16 @@ rust_test(
 
 # What tools/mavgen generated, for its test to compare with what it would now.
 exports_files(["src/mavlink/messages.rs"])
+
+# The USB host alone: descriptors, the xHCI rings and contexts, and the class drivers against fake devices.
+rust_test(
+    name = "kcore_usb_test",
+    size = "small",
+    args = ["usb::"],
+    crate = ":kcore",
+    edition = "2024",
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)
