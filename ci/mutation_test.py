@@ -22,6 +22,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py ptp: gptp: opcua: modbus:  # industrial networking
     ci/mutation_test.py cellular:  # PPP, the modem's chat scripts and CMUX, and LwM2M
     ci/mutation_test.py gui:       # the GUI's clipping, dirty areas, hit-testing and focus
+    ci/mutation_test.py usb:       # the USB host: xHCI's rings and ports, descriptors, and the classes
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1753,6 +1754,48 @@ MUTATIONS = [
  ('gui: what loses focus keeps its ring, on bochs-display', 'kernel/gui/src/screen.rs', 'self.update(old, |w| w.focused = false);', 'self.update(old, |_| {});', '//tests/gui:bochs_qemu_x86_64'),
  ('gui: keys go to a disabled widget', 'kernel/gui/src/screen.rs', '        if widget.disabled {\n            return;\n        }\n', '', '//kernel/gui:gui_test'),
  ('gui: the bench finds no pixel different', 'tools/qemu_runner/qemu_runner.py', 'differ += sum(row[i : i + 3] != ref_row[i : i + 3] for i in range(0, len(row), 3))', 'differ += 0', '//tools/qemu_runner:qemu_runner_test'),
+ ('usb: xhci event ring never flips its cycle state', 'kernel/kcore/src/usb/xhci/ring.rs', '            self.dequeue = 0;\n            self.cycle = !self.cycle;\n', '            self.dequeue = 0;\n', '//tests/usb:storage_qemu_arm64'),
+ ('usb: xhci event taken whatever its cycle bit', 'kernel/kcore/src/usb/xhci/ring.rs', 'if (control & trb::CYCLE != 0) != self.cycle {', 'if false {', '//kernel/kcore:kcore_usb_test'),
+ ('usb: xhci producer ring never flips its cycle state', 'kernel/kcore/src/usb/xhci/ring.rs', '            self.enqueue = 0;\n            self.cycle = !self.cycle;\n', '            self.enqueue = 0;\n', '//tests/usb:keyboard_qemu_x86_64'),
+ ('usb: xhci link TRB without toggle cycle', 'kernel/kcore/src/usb/xhci/ring.rs', 'trb::TOGGLE_CYCLE | entry.control & trb::CHAIN | cycle,', 'entry.control & trb::CHAIN | cycle,', '//tests/usb:storage_qemu_x86_64'),
+ ('usb: xhci event ring dequeue never told', 'kernel/kcore/src/usb/xhci/mod.rs', '            self.write64(self.runtime + INTERRUPTER0 + ERDP, dequeue | ERDP_BUSY);\n', '            let _ = dequeue;\n', '//tests/usb:storage_qemu_x86_64'),
+ ('usb: xhci event handler busy never cleared', 'kernel/kcore/src/usb/xhci/mod.rs', 'dequeue | ERDP_BUSY);', 'dequeue);', '//tests/usb:storage_qemu_x86_64'),
+ ('usb: xhci interrupter never enabled', 'kernel/kcore/src/usb/xhci/mod.rs', 'IMAN_PENDING | if interrupts { IMAN_ENABLE } else { 0 },', 'IMAN_PENDING,', '//tests/usb:storage_qemu_riscv64'),
+ ('usb: xhci interrupt pending never cleared', 'kernel/kcore/src/usb/xhci/mod.rs', 'regs.write(self.runtime + INTERRUPTER0 + IMAN, iman | IMAN_PENDING);', 'let _ = iman;', '//tests/usb:storage_qemu_arm64'),
+ ('usb: xhci MSI-X entry left masked', 'drivers/src/usb/xhci.rs', 'entry.write(12, 0);', 'entry.write(12, 1);', '//tests/usb:storage_qemu_x86_64'),
+ ('usb: xhci short packet residue ignored', 'kernel/kcore/src/usb/xhci/mod.rs', '                td.residue = event.residue();\n', '', '//tests/usb:storage_qemu_riscv64'),
+ ('usb: xhci stale events finish a TD', 'kernel/kcore/src/usb/xhci/mod.rs', ' || !td.trbs[..td.count].contains(&event.parameter)', '', '//kernel/kcore:kcore_usb_test'),
+ ('usb: xhci error leaves the endpoint halted', 'kernel/kcore/src/usb/xhci/mod.rs', '                if result.is_err() {\n                    self.recover(index, pipe, wait)?;\n                }\n', '', '//tests/usb:storage_qemu_arm64'),
+ ('usb: xhci halted endpoint not reset', 'kernel/kcore/src/usb/xhci/mod.rs', 'if state == ENDPOINT_HALTED {', 'if false {', '//tests/usb:storage_qemu_x86_64'),
+ ('usb: xhci USB 2 port never reset', 'kernel/kcore/src/usb/xhci/mod.rs', '        if status & PORT_ENABLED == 0 {\n            self.write_port(port, status & PORT_CHANGES | PORT_RESET);', '        if false {\n            self.write_port(port, status & PORT_CHANGES | PORT_RESET);', '//tests/usb:keyboard_qemu_arm64'),
+ ('usb: xhci port write clears what it means to keep', 'kernel/kcore/src/usb/xhci/mod.rs', 'now & PORT_PRESERVE | bits);', 'now | bits);', '//kernel/kcore:kcore_usb_test'),
+ ('usb: xhci slot never given back', 'kernel/kcore/src/usb/xhci/mod.rs', '        self.command_ok(Trb::new(trb::DISABLE_SLOT, 0, 0, 0).with_slot(id), wait)\n            .map(|_| ())', '        let _ = wait;\n        Ok(())', '//tests/usb:hotplug_qemu_riscv64'),
+ ('usb: xhci IN and OUT endpoints share a context', 'kernel/kcore/src/usb/xhci/context.rs', 'number * 2 + (address >> 7)', 'number * 2', '//kernel/kcore:kcore_usb_test'),
+ ('usb: xhci full speed interval in frames taken as an exponent', 'kernel/kcore/src/usb/xhci/context.rs', '(31 - microframes.leading_zeros()).clamp(3, 10) as u8', 'endpoint.interval.clamp(1, 16) - 1', '//kernel/kcore:kcore_usb_test'),
+ ('usb: descriptor past the end of the configuration', 'kernel/kcore/src/usb/desc.rs', 'if length < 2 || at + length > bytes.len() {', 'if length < 2 {', '//kernel/kcore:kcore_usb_test'),
+ ('usb: wTotalLength more than came', 'kernel/kcore/src/usb/desc.rs', 'if total > bytes.len() {', 'if false {', '//kernel/kcore:kcore_usb_test'),
+ ('usb: string bLength more than came', 'kernel/kcore/src/usb/desc.rs', 'if length < 2 || length > bytes.len() || length % 2 != 0 {', 'if length < 2 || length % 2 != 0 {', '//kernel/kcore:kcore_usb_test'),
+ ('usb: device descriptor shorter than one taken', 'kernel/kcore/src/usb/desc.rs', 'if bytes.len() < DEVICE_LENGTH || usize::from(bytes[0]) < DEVICE_LENGTH || bytes[1] != DEVICE {', 'if bytes.len() < DEVICE_LENGTH || bytes[1] != DEVICE {', '//kernel/kcore:kcore_usb_test'),
+ ('usb: msc CSW signature not checked', 'kernel/kcore/src/usb/msc.rs', 'if word(0) != CSW_SIGNATURE || word(4) != tag {', 'if word(4) != tag {', '//kernel/kcore:kcore_usb_test'),
+ ('usb: msc CSW tag not checked', 'kernel/kcore/src/usb/msc.rs', 'if word(0) != CSW_SIGNATURE || word(4) != tag {', 'if word(0) != CSW_SIGNATURE {', '//kernel/kcore:kcore_usb_test'),
+ ('usb: msc CSW residue beyond the transfer believed', 'kernel/kcore/src/usb/msc.rs', 'if residue as usize > length {', 'if false {', '//kernel/kcore:kcore_usb_test'),
+ ('usb: msc phase error taken as a failure', 'kernel/kcore/src/usb/msc.rs', '        1 => Ok(Status::Failed),\n        _ => Err(UsbError::Protocol),', '        _ => Ok(Status::Failed),', '//kernel/kcore:kcore_usb_test'),
+ ('usb: msc no reset recovery after a bad CSW', 'kernel/kcore/src/usb/msc.rs', '            Err(error) => {\n                self.reset_recovery(pipes)?;\n                Err(error)\n            }', '            Err(error) => Err(error),', '//kernel/kcore:kcore_usb_test'),
+ ('usb: msc stalled data stage not cleared', 'kernel/kcore/src/usb/msc.rs', '                pipes.clear_halt(endpoint)?;\n', '                let _ = endpoint;\n', '//kernel/kcore:kcore_usb_test'),
+ ('usb: msc unit attention not waited out', 'kernel/kcore/src/usb/msc.rs', 'if sense.key == SENSE_UNIT_ATTENTION || sense.key == SENSE_NOT_READY => {}', 'if false => {}', '//kernel/kcore:kcore_usb_test'),
+ ('usb: msc stalled CSW not asked for again', 'kernel/kcore/src/usb/msc.rs', '                pipes.clear_halt(self.bulk_in)?;\n                pipes.bulk_in(self.bulk_in, &mut csw)\n', '                Err(UsbError::Stall)\n', '//kernel/kcore:kcore_usb_test'),
+ ('usb: hid release never seen', 'kernel/kcore/src/usb/hid.rs', '                && !report[2..].contains(&usage)\n', '', '//tests/usb:keyboard_qemu_x86_64'),
+ ('usb: hid rollover taken as keys', 'kernel/kcore/src/usb/hid.rs', 'if report[2..].contains(&ROLLOVER) {', 'if false {', '//kernel/kcore:kcore_usb_test'),
+ ('usb: hid modifier release never seen', 'kernel/kcore/src/usb/hid.rs', 'if changed & 1 << bit != 0 && report[0] & 1 << bit == 0 {', 'if false {', '//tests/usb:keyboard_qemu_arm64'),
+ ('usb: ftdi status bytes left in', 'kernel/src/usb.rs', 'if serial.ftdi {', 'if false {', '//tests/usb:serial_qemu_x86_64'),
+ ('usb: ftdi status only taken from the first packet', 'kernel/kcore/src/usb/serial.rs', 'let end = (at + packet).min(data.len());', 'let end = data.len();', '//kernel/kcore:kcore_usb_test'),
+ ("usb: ftdi divisor's fraction lost", 'kernel/kcore/src/usb/serial.rs', 'let mut divisor = eighths >> 3 | FRACTIONS[(eighths & 7) as usize] << 14;', 'let mut divisor = eighths >> 3;', '//kernel/kcore:kcore_usb_test'),
+ ('usb: cdc acm two stop bits sent as one', 'kernel/kcore/src/usb/serial.rs', 'if self.stop_bits == 2 { 2 } else { 0 }', '0', '//kernel/kcore:kcore_usb_test'),
+ ('usb: hub route string tiers misplaced', 'kernel/kcore/src/usb/hub.rs', 'Ok(parent | u32::from(port) << (4 * depth))', 'Ok(parent | u32::from(port) << (4 * (depth + 1)))', '//tests/usb:hub_qemu_x86_64'),
+ ('usb: hub port never reset', 'kernel/src/usb.rs', '        hub::set_port_feature(&mut self.pipes(hub.slot), port, hub::PORT_RESET)?;\n', '', '//tests/usb:hub_qemu_arm64'),
+ ('usb: unplugged device kept', 'kernel/src/usb.rs', '            {\n                self.detach(slot);\n            }\n            if connected', '            {\n                let _ = slot;\n            }\n            if connected', '//tests/usb:hotplug_qemu_x86_64'),
+ ('usb: port status change events ignored', 'kernel/src/usb.rs', 'let wanted = if self.scanned { changes } else { u32::MAX };', 'let wanted = if self.scanned { changes & 0 } else { u32::MAX };', '//tests/usb:hotplug_nec_qemu_x86_64'),
+ ('usb: xhci port changes never cleared', 'kernel/kcore/src/usb/xhci/mod.rs', 'self.write_port(port, changes);', 'let _ = changes;', '//kernel/kcore:kcore_usb_test'),
 ]
 
 def host_test_limit(target):

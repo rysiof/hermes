@@ -1,0 +1,13 @@
+description: >
+  An xHCI USB host controller on PCI, found by its ID on bus 0: QEMU's qemu-xhci or nec-usb-xhci, with
+  -device qemu-xhci. Its interrupt is the machine's to route, so on boards with INTx it's where the slot
+  QEMU's command line puts it at comes in, and on x86 the vector its MSI is sent to.
+compatible: "hermes,xhci-pci"
+include: base.yaml
+properties:
+  bar-address:
+    type: int
+    required: true
+    description: Where to place its registers, in a window of 1 MiB.
+  interrupts:
+    required: true

@@ -33,6 +33,7 @@ import net_peer
 import power_cut
 import tap_peer
 import serial_peer
+import echo_peer
 
 # QEMU exit status meaning success, per exit mechanism.
 SUCCESS_STATUS = {
@@ -611,11 +612,15 @@ def read_feeds(paths):
     return feeds
 
 
+# Descriptors every run of QEMU inherits, for peers made before it starts: see echo_peer.
+EXTRA_FDS = []
+
+
 def run_image(cmd, timeout, env=None, session_steps=None, echo=True, bench=None, monitor=None, feeds=None):
     """Runs an image to its end. With a session, returns that too, for what it made of the output.
     With `feeds`, the image is given each when it asks for it, and the problems with that are appended
     to what's returned. Without either, the image's input is empty, as ever."""
-    fds = (bench.fds() if bench else []) + (monitor[0].fds() if monitor else [])
+    fds = (bench.fds() if bench else []) + (monitor[0].fds() if monitor else []) + EXTRA_FDS
     process = subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE if session_steps is not None or feeds else subprocess.DEVNULL,
@@ -969,6 +974,18 @@ def main():
         action="store_true",
         help="Run tools/net_peer's frame-level peer for QEMU to connect to, at {raw_port} in its arguments.",
     )
+    parser.add_argument(
+        "--echo-peer",
+        action="store_true",
+        help="Give QEMU a serial line, at {echo_peer_fd} in its arguments, with tools/qemu_runner/echo_peer.py"
+        " on the other end.",
+    )
+    parser.add_argument(
+        "--echo-peer-expect",
+        action="append",
+        default=[],
+        help="Text, with \\n for a newline, that the serial peer has to have been sent.",
+    )
     parser.add_argument("--disk-arg", action="append", default=[], help="QEMU's arguments for the disk.")
     parser.add_argument("--disk-size")
     parser.add_argument("--disk-mkfs", help="Format the disk with mkfs.fat first, with this FAT size.")
@@ -1052,6 +1069,11 @@ def main():
     if args.net_peer:
         peer = net_peer.Peer()
         args.qemu_arg = [arg.replace("{peer_mac}", peer.mac()).replace("{tftp_dir}", peer.directory) for arg in args.qemu_arg]
+    serial = None
+    if args.echo_peer:
+        serial = echo_peer.Peer()
+        EXTRA_FDS.append(serial.fd())
+        args.qemu_arg = [arg.replace("{echo_peer_fd}", str(serial.fd())) for arg in args.qemu_arg]
     if args.net_raw_peer:
         raw_peer = net_peer.RawPeer()
         args.qemu_arg = [arg.replace("{raw_port}", str(raw_peer.port)) for arg in args.qemu_arg]
@@ -1148,6 +1170,8 @@ def main():
     problems += feed_problems + cut_problems
     if bench:
         problems += bench.problems
+    if serial:
+        problems += serial.problems(args.echo_peer_expect)
     if peer:
         problems += peer.problems
         for note in peer.notes:

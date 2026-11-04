@@ -14,13 +14,13 @@ const BAR0: usize = 0x10;
 const COMMAND_IO: u16 = 1 << 0;
 const COMMAND_MEMORY: u16 = 1 << 1;
 const BAR_64_BIT: u32 = 0b100;
-#[cfg(CONFIG_VIRTIO_PCI)]
+#[cfg(any(CONFIG_VIRTIO_PCI, CONFIG_UHC_XHCI))]
 const COMMAND_BUS_MASTER: u16 = 1 << 2;
-#[cfg(CONFIG_VIRTIO_PCI)]
+#[cfg(any(CONFIG_VIRTIO_PCI, CONFIG_UHC_XHCI))]
 const BAR_IO: u32 = 0b1;
-#[cfg(CONFIG_VIRTIO_PCI)]
+#[cfg(any(CONFIG_VIRTIO_PCI, CONFIG_UHC_XHCI))]
 const BAR_ADDRESS_MASK: u32 = !0xf;
-#[cfg(CONFIG_VIRTIO_PCI)]
+#[cfg(any(CONFIG_VIRTIO_PCI, CONFIG_UHC_XHCI))]
 const SUBSYSTEM_ID: usize = 0x2c;
 
 /// A device on bus 0.
@@ -66,7 +66,7 @@ pub fn devices() -> impl Iterator<Item = (usize, Device)> {
     })
 }
 
-#[cfg(CONFIG_VIRTIO_PCI)]
+#[cfg(any(CONFIG_VIRTIO_PCI, CONFIG_UHC_XHCI))]
 impl Device {
     /// The vendor, and the device.
     pub fn id(&self) -> (u16, u16) {

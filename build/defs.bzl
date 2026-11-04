@@ -135,7 +135,7 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" {secure}--consol
             ) + ['--serial-peer-arg="{}"'.format(a) for a in ctx.attr.serial_peer_args] + [
                 '--serial-peer-data="{}"'.format(f.short_path)
                 for f in ctx.files.serial_peer_data
-            ] + (["--power-cuts={}".format(ctx.attr.power_cuts)] if ctx.attr.power_cuts else []) + (["--coredump"] if ctx.attr.coredump else []) + (["--bench"] if ctx.attr.bench else []) + (["--net-peer"] if ctx.attr.net_peer else []) + (["--net-raw-peer"] if ctx.attr.net_raw_peer else [])),
+            ] + (["--power-cuts={}".format(ctx.attr.power_cuts)] if ctx.attr.power_cuts else []) + (["--coredump"] if ctx.attr.coredump else []) + (["--echo-peer"] if ctx.attr.echo_peer else []) + ['--echo-peer-expect="{}"'.format(e) for e in ctx.attr.echo_peer_expect] + (["--bench"] if ctx.attr.bench else []) + (["--net-peer"] if ctx.attr.net_peer else []) + (["--net-raw-peer"] if ctx.attr.net_raw_peer else [])),
         ),
     )
     expected = [f for f in (ctx.file.log_expect, ctx.file.telemetry_expect, ctx.file.session, ctx.file.transcript, ctx.file.audio_expect, ctx.file.can_peer, ctx.file.disk_peer, ctx.file.frame_peer, ctx.file.serial_peer) if f] + ctx.files.peer_data
@@ -179,6 +179,8 @@ _hermes_qemu_test = rule(
         "power_cuts": attr.int(),
         "coredump": attr.bool(),
         "bench": attr.bool(),
+        "echo_peer": attr.bool(),
+        "echo_peer_expect": attr.string_list(),
         "net_peer": attr.bool(),
         "net_raw_peer": attr.bool(),
         "can_peer": attr.label(allow_single_file = True),
@@ -332,7 +334,7 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = [], disk_peer = None, disk_peer_args = [], power_cuts = 0, coredump = False, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], golden = []):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = [], disk_peer = None, disk_peer_args = [], power_cuts = 0, coredump = False, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], golden = [], echo_peer = False, echo_peer_expect = []):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
@@ -361,6 +363,9 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
     `compile_data` is what `include!` needs alongside `srcs`.
 
     `qemu_args` adds to QEMU's command line, for what a test needs on the machine with it.
+
+    `echo_peer` gives QEMU a serial line, at `{echo_peer_fd}` in `qemu_args`, with
+    `tools/qemu_runner/echo_peer.py` on the other end, which has to have been sent each of `echo_peer_expect`.
 
     `bench` lets the image ask for what it can't do by itself, such as moving a line outside the
     machine, with `hermes::test::bench`. See `Bench` in `tools/qemu_runner`. `golden` is reference PPMs, for the
@@ -436,6 +441,8 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             qemu_args = qemu_args if "qemu" in BOARDS[board] else [],
             disk_fsck = disk_fsck,
             bench = bench,
+            echo_peer = echo_peer,
+            echo_peer_expect = echo_peer_expect,
             net_peer = net_peer and "qemu" in BOARDS[board],
             net_raw_peer = net_raw_peer and "qemu" in BOARDS[board],
             can_peer = can_peer if "qemu" in BOARDS[board] else None,

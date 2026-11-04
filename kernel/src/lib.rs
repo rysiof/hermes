@@ -173,6 +173,8 @@ pub mod tz;
 pub mod uart;
 #[cfg(CONFIG_UDS)]
 pub mod uds;
+#[cfg(CONFIG_USB_HOST_STACK)]
+pub mod usb;
 #[cfg(CONFIG_WORKQUEUE)]
 pub mod workq;
 #[cfg(CONFIG_ZBUS)]

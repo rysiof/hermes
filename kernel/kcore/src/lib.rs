@@ -105,6 +105,7 @@ pub mod timeutil;
 pub mod timing;
 pub mod trace;
 pub mod uart;
+pub mod usb;
 pub mod utf8;
 pub mod uuid;
 pub mod virtio;

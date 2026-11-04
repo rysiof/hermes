@@ -95,3 +95,16 @@ exports_files([
     # The CANopen node that tests, the sample and python-canopen on the far end all read.
     "src/can/canopen/node.eds",
 ])
+
+# The USB host alone: descriptors, the xHCI rings and contexts, and the class drivers against fake devices.
+rust_test(
+    name = "kcore_usb_test",
+    size = "small",
+    args = ["usb::"],
+    crate = ":kcore",
+    edition = "2024",
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)

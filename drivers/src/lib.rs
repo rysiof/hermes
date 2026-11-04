@@ -72,6 +72,8 @@ pub mod storage;
 #[cfg(CONFIG_SYSCON)]
 pub mod syscon;
 pub mod timer;
+#[cfg(CONFIG_UHC_DRIVER)]
+pub mod usb;
 #[cfg(CONFIG_VIRTIO)]
 pub mod virtio;
 pub mod watchdog;

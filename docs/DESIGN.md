@@ -789,6 +789,7 @@ code, treating what it reads as untrusted, with one lock over all volumes in the
 | `subsys/fs/fat_fs.c` | `kcore::fs::fat`, 8.3 names only | A model, corruption, and the host's `mkfs.fat`, `fsck.fat` and `mtools` |
 | `subsys/fs/littlefs_fs.c`, littlefs | `kcore::fs::littlefs`, littlefs 2.1's own format, written here | littlefs 2.11's C, through `littlefs-python`, and power cut at every operation: §7.39 |
 | `subsys/kvss/zms` | `kcore::storage::zms`, ZMS's own layout | Itself, losing power at every operation: §7.39 |
+| `subsys/usb/host`, mass storage | `kcore::usb::msc`, Bulk-Only Transport and SCSI, as `hermes::usb::UsbDisk` | QEMU's `usb-storage` on its xHCI, with FAT the host's tools made and check: §7.44 |
 
 **Other systems judge the result.** Tests with a `disk` get a real image: `mkfs.fat` and `mcopy` can
 prepare it, and `fsck.fat` and `mtype` check it after the image has finished. An image Hermes
@@ -4479,6 +4480,136 @@ Observe's sequence and Reset, CoAP's back-off, TLV's signs and lengths, SenML's 
 confirmable request sent again and done again, as the test's request was the Registration Update Trigger, which only
 sets a flag that's as set twice as once; it's now Reboot, whose second delivery mustn't reach the application.
 
+### 7.44 A USB host: xHCI, enumeration, and disks, keyboards and serial ports
+
+Hermes had no USB at all. Now it has Zephyr's host role, `usb/host` and `uhc`: an xHCI controller on PCI, devices on its
+root ports and behind hubs given an address and a configuration, and class drivers that make a USB stick a disk for FAT, a
+keyboard an input device and a USB serial adapter a UART. The other end of everything is QEMU's own device models, which
+were written by other people from the same specifications: `qemu-xhci` and `nec-usb-xhci`, `usb-storage`, `usb-kbd`,
+`usb-serial` and `usb-hub`. The device side, Zephyr's `usb/device_next` and `udc`, is still absent.
+
+| | Where | Kconfig | Against |
+|---|---|---|---|
+| xHCI: registers, command ring, event ring on interrupter 0, slots, contexts, a transfer ring per endpoint | `hermes_kcore::usb::xhci`, `hermes_drivers::usb::xhci` | `UHC_DRIVER`, `UHC_XHCI` | `qemu-xhci` and `nec-usb-xhci` on q35, arm64's `virt` and riscv64's `virt` |
+| Descriptors, enumeration, class matching | `hermes_kcore::usb::{desc, enumerate}`, `hermes::usb` | `USB_HOST_STACK` | Every QEMU device above; malformed descriptors on the host |
+| Mass storage: Bulk-Only Transport, SCSI's INQUIRY, TEST UNIT READY, REQUEST SENSE, READ CAPACITY(10), READ(10), WRITE(10) | `hermes_kcore::usb::msc`, `hermes::usb::UsbDisk` | `USBH_MSC_CLASS` | `usb-storage` holding FAT that `mkfs.fat` and `mtools` made, checked by `mtools` and `fsck.fat` after; a disk on the host that gets each step wrong |
+| A keyboard's boot protocol, as input events | `hermes_kcore::usb::hid`, `hermes::usb::UsbKeyboard` | `USBH_HID` | `usb-kbd` at high and full speed, keys pressed by the monitor's `sendkey` |
+| FTDI's FT232 | `hermes_kcore::usb::serial`, `hermes::usb::UsbSerial` | `USBH_FTDI` | `usb-serial` with its chardev a socket to `tools/qemu_runner/echo_peer.py` |
+| CDC ACM | the same | `USBH_CDC_ACM` | A device on the host only: QEMU has no CDC ACM device |
+| Hubs | `hermes_kcore::usb::hub`, `hermes::usb` | `USBH_HUB` | `usb-hub`, with a keyboard and a stick behind it |
+| `usb list` | `hermes::usb` | `USBH_SHELL` | `samples/usb_shell`'s session |
+
+Each symbol builds what it names and nothing else does: without `USBH_MSC_CLASS` there's no `UsbDisk` and a stick is
+listed as a device with no driver, and so on for each class, which `ci/lint.sh` builds both ways on the three boards. The
+controller's node is `usb0`, `hermes,xhci-pci`, disabled in each board's devicetree for an overlay to enable, with where
+to place its registers and its interrupt. Zephyr has no xHCI driver and so no symbol for one; `UHC_XHCI` is this one's.
+
+**The controller.** It's found on bus 0 by its PCI ID, Red Hat's `1b36:000d` or NEC's `1033:0194`, its first region placed
+at the devicetree's `bar-address` and bus mastering turned on. Everything it shares with the CPU is one static block of
+288 KiB, aligned to 64 KiB so that no TRB's buffer can cross the boundary xHCI forbids: the DCBAA, the event ring's segment
+table, up to four scratchpad pages, a command ring and an event ring of 256 TRBs, an input context, and for each of 8 slots
+an output context, four transfer rings of 64 TRBs and a buffer for each, 2 KiB for EP0 and 8 KiB for the others. Every
+transfer goes through its endpoint's buffer, so what a caller hands over can be anywhere, at the cost of a copy, and a
+bigger bulk transfer is several TDs. Contexts are 32 or 64 bytes as `HCCPARAMS1.CSZ` says. Starting it is the
+specification's order: halt, `HCRST`, `MaxSlotsEn`, `DCBAAP`, `CRCR` with the ring's cycle state, then `ERSTSZ`, `ERDP` and
+`ERSTBA`, low halves before high as QEMU takes a register when its high half's written, `IMAN`, and `RS`.
+
+**Interrupts.** On q35 interrupter 0 is a message to the local APIC: by MSI on `nec-usb-xhci`, and by entry 0 of the MSI-X
+table on `qemu-xhci`, which has MSI turned off. On `virt` it's INTx, which the machine routes by slot: QEMU's command line
+puts the controller at slot 2, whose INTA is the GIC's SPI 5 on arm64 and the PLIC's source 34 on riscv64, as the devicetree
+node says. The handler clears `IMAN.IP` and `USBSTS.EINT` and gives a semaphore. QEMU clears `IP` itself when it sends a
+message, so with MSI or MSI-X a handler can't tell the interrupt was its own by `IP`, and doesn't try: a message is never
+shared. Whoever's waiting on the controller sleeps on that semaphore for a tick at most between looks at the event ring,
+and with no interrupt connected yields instead. `tests/usb:storage` counts the interrupts a read takes, on each board.
+
+**Rings and cycle bits.** A producer ring is written TRB by TRB with the producer's cycle bit, the control word last after a
+barrier; at its last slot a link TRB back to the start, with Toggle Cycle, and chained if the TD before it is, so a TD can
+go round the end. The event ring is read while the cycle bit of the next event is the consumer's, which flips each time
+round, and `ERDP` is written after each batch with `EHB` to clear it, without which QEMU raises no more interrupts. Each TD
+remembers its TRBs' addresses, and an event that names none of them is passed over, so a late event for a TD that was
+taken back can't finish the next.
+
+**Devices.** A device found on a root port is reset if it's on a USB 2 port, which USB 3 ports do for themselves; then
+Enable Slot, Address Device with the slot's speed and root port and EP0 at the packet size its speed starts with, and for
+low and full speed the first 8 bytes of the device descriptor and Evaluate Context if EP0's packets are bigger. Then the
+descriptors and strings, the class, Configure Endpoint with a context for each endpoint the class driver uses, and
+SET_CONFIGURATION. Periodic endpoints' intervals are converted: frames at low and full speed to the nearest power of two
+below in microframes, an exponent at high speed. `qemu-xhci` puts its four USB 3 ports first, so a USB 2 device on what
+QEMU's command line calls port 1 is port 5, and `usb-storage` is a super speed device on a USB 3 port.
+
+**Transfers.** A control transfer is a setup stage with its 8 bytes in the TRB, a data stage with Interrupt on Short Packet,
+and a status stage the other way with Interrupt on Completion; how much came is the length asked for less the residue of a
+short packet's event. A bulk or interrupt transfer is a Normal TRB with both. When a transfer ends in an error the
+endpoint's state is read from the output context: if it's halted, Reset Endpoint, then Set TR Dequeue Pointer to the next
+TRB on the ring with its cycle state. A STALL on EP0 is a request refused, after which EP0 goes on, which
+`tests/usb:storage` asks for with a descriptor type no device has; a STALL on a bulk endpoint is the class driver's to
+clear with CLEAR_FEATURE(ENDPOINT_HALT), which `Pipes::clear_halt` does along with the controller's side. A transfer that
+takes too long is taken back by Stop Endpoint and Set TR Dequeue Pointer, which only `hermes_kcore::usb::xhci::model` shows:
+QEMU's devices answer. That's a controller on the host, written from the specification, with one device on a port, which
+follows rings by cycle bits and links, halts an endpoint on a STALL, fills its event ring if `ERDP` isn't moved, takes
+`PED` written as a one to disable the port, and can report a stopped TD late.
+
+**Plugged in and out.** There's no thread of the stack's own. Each call that wants a device takes the controller, takes
+its events, and looks at the ports a Port Status Change event has named since, or every port the first time: a port that's
+connected and unknown is set up, a known one that's gone or changed is detached, its slot disabled and given back, with
+everything behind it if it's a hub. Change bits are cleared by writing them back, keeping `PP`, `PIC` and the wake bits as
+they are and never writing `PED`, which would disable the port; QEMU sends no new event while a change bit is still set.
+A port whose device couldn't be set up isn't tried again until it's plugged in again. `tests/usb:hotplug` plugs keyboards
+in and out with the monitor's `device_add` and `device_del`, 12 times running so that slots have to be given back, on both
+of QEMU's controllers and all three boards.
+
+**Hubs.** A hub's descriptor is read before Configure Endpoint, which says it's a hub and how many ports it has; its ports
+are powered, and looked at by GET_STATUS on each when a rescan comes, rather than through its status change endpoint. A
+device on one is reset by SET_FEATURE(PORT_RESET), and addressed by its route string, the hub's with the port in the next
+four bits, and the hub's root port. QEMU's `usb-hub` is a full speed hub, so nothing behind it is faster and no
+transaction translator is needed; the TT fields of a slot context are never written, so a full or low speed device behind
+a high speed hub is *absent*, as QEMU has no high speed hub to show it on.
+
+**Classes.** Mass storage is Bulk-Only Transport: a 31-byte CBW, the data, and a 13-byte CSW, which is believed only if it's
+valid and meaningful as section 6.3 has it, its size, signature, the CBW's tag, a status of 0 or 1 and a residue no more
+than was asked for. A STALL in the data stage is cleared and the CSW still read; a STALLed CSW is cleared and read once
+more; anything else wrong, a CBW refused, a CSW not valid or a phase error, is reset recovery: Bulk-Only Mass Storage
+Reset and both endpoints' halts cleared. Starting a disk is GET MAX LUN, which a device with one may STALL, INQUIRY, TEST
+UNIT READY until it is, with REQUEST SENSE between, as a device just attached says it's been reset, then READ
+CAPACITY(10). READ(10) and WRITE(10) go 128 blocks at a time. Only LUN 0, 512-byte blocks and 2 TiB are used. A keyboard is
+put in the boot protocol with SET_PROTOCOL, and SET_IDLE 0 so it reports only on a change, and each 8-byte report is compared
+with the last: releases, then presses, modifiers as their own keys, then `EV_SYN`, in Linux's codes as virtio's keyboard
+gives them, with a report of rollover ignored. Its interrupt endpoint always has a TD waiting, which the next look finishes.
+`hermes::input::get("usbkbd0")` finds it. An FT232 is reset, given 115200 8N1 by FTDI's divisor encoding, DTR and RTS and a
+latency of 1 ms, and the two status bytes that start each packet it sends are taken out. CDC ACM is SET_LINE_CODING and
+SET_CONTROL_LINE_STATE, then the data interface's two bulk endpoints. A serial port is `hermes_drivers::serial::Uart` and has
+`write`, `read` with a timeout and `try_read`.
+
+| What | Label | How it's shown |
+|---|---|---|
+| xHCI on q35, arm64's and riscv64's `virt`: rings, events, slots, contexts, control, bulk and interrupt transfers | *runs* | Every test below, with `qemu-xhci`; hot-plugging with `nec-usb-xhci` too |
+| MSI-X, MSI and INTx | *runs* | `qemu-xhci`'s MSI-X and `nec-usb-xhci`'s MSI on q35, INTx at slot 2 on both `virt`s |
+| Ring wrap | *runs* | 600 no-ops round the command ring, 50 key presses round an interrupt endpoint's ring, more than its 256 events round the event ring |
+| STALL on EP0, and going on after it | *runs* | `usb-storage` refusing a descriptor type |
+| Port status changes, hot-plug and unplug | *runs* | `device_add` and `device_del`, at the root and behind a hub |
+| Hubs | *runs* | `usb-hub` with a keyboard and a stick behind it, and a keyboard plugged into it |
+| Mass storage | *runs* | `usb-storage` at super speed on a root port and full speed behind the hub, FAT read and written and checked by the host's tools |
+| Each way BOT can go wrong, and its recovery | *model* | QEMU's `usb-storage` never does: a disk on the host with a CSW with the wrong signature, tag, size or residue, a phase error, a STALLed data stage or CSW, and a failed command |
+| Boot keyboard | *runs* | `usb-kbd` at high speed on three boards and full speed on one, `sendkey` from the monitor |
+| FTDI serial | *runs* | `usb-serial`, lines both ways against a peer on the host, one of 2000 bytes across more than 30 packets, and a byte at a time |
+| CDC ACM | *model* | Against a device on the host: QEMU has no CDC ACM function |
+| A transfer taken back after a timeout | *model* | Against `usb::xhci::model` on the host, whose device NAKs for longer than anyone waits: nothing QEMU has holds a transfer up |
+| Isochronous endpoints, streams, USB 3 hubs, a TT, several configurations or alternate settings, suspend and resume, several controllers, more than 8 devices | *absent* | |
+| EHCI, OHCI and UHCI, which QEMU also has | *absent* | xHCI takes every speed |
+| The device side, `udc`, and so DFU over USB | *absent* | |
+
+What's tried: `tests/usb:storage`, `keyboard`, `keyboard_full_speed`, `hotplug`, `hotplug_nec`, `serial` and `hub`, 19 runs
+on the three boards; `samples/usb_host` and `samples/usb_shell` on the same three; `//kernel/kcore:kcore_usb_test`, 44
+cases on the host, 7 of them against the model; and 42 mutations in `ci/mutation_test.py`, `usb:`, each of which fails one of
+those, 20 of them on QEMU. Seven survived at first, and what they found was mostly how forgiving QEMU is. It follows a link
+TRB without Toggle Cycle into last time round's TRBs, which on a keyboard's ring are the same as the new ones, so it's a bulk
+OUT ring, whose TDs differ, that shows it. It takes an endpoint's direction from its context's type rather than its index,
+ignores `PED` written as a one, and clears a port's change bits itself whenever a device comes or goes, so those are held to
+the host's model and the contexts' own tests, and whether a rescan clears the change bits it's seen isn't shown at all. A
+stale event can't come from QEMU, which says a TD's stopped before the command that stopped it completes, so the model can
+say so late. A data stage's STALL left uncleared was put right by the CSW's retry, so the fake disk now counts the STALLs it
+gives; and a key let go as another's pressed needed `sendkey a-b`, as `sendkey` otherwise never holds two.
+
 ### 7.45 Graphics and HMI: a GUI library, on QEMU's displays, with golden images
 
 Zephyr's GUI is LVGL, a C library it builds as a module over its display and input classes. Hermes has its own, in Rust, as plain
@@ -5140,7 +5271,7 @@ Each of these passed every test on its own branch, and only showed up in the ful
 **Ports and drivers:**
 - x86_64: the APIC timer's rate is taken from the devicetree rather than calibrated.
 - Everything of Zephyr's that's tied to a SoC Hermes has no port to, which is most of its drivers, and whole
-  classes QEMU can't exercise here, such as USB and wireless.
+  classes QEMU can't exercise here, such as USB's device side and wireless.
 - The `exit` mechanisms are hard-coded to the QEMU machines.
 - Only x86_64 Linux hosts are supported: for `native_sim`, and in the `repository_set`.
 
