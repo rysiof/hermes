@@ -181,3 +181,14 @@ http_archive(
     strip_prefix = "linuxptp-4.2",
     urls = ["https://downloads.sourceforge.net/project/linuxptp/v4.2/linuxptp-4.2.tgz"],
 )
+
+# Renode, Antmicro's emulator of whole SoCs, as the second emulator beside QEMU: its portable Linux package,
+# which has its own .NET in it, so nothing of it has to be on the host. See third_party/renode and
+# docs/DESIGN.md §7.47.
+http_archive(
+    name = "renode",
+    build_file = "//third_party/renode:renode.BUILD",
+    sha256 = "4ba7c68b59e2447f188ef4b4b112fcccd2802582c460beedceb63b84e5605a5f",
+    strip_prefix = "renode_1.17.0-portable",
+    urls = ["https://github.com/renode/renode/releases/download/v1.17.0/renode-1.17.0.linux-portable.tar.gz"],
+)

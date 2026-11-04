@@ -805,6 +805,20 @@ def run_scenario(args):
     return 0
 
 
+def renode_command(args):
+    """What runs the image on Renode, as QEMU would be run: the console on stdout and stdin, and an exit status."""
+    return [
+        sys.executable,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "renode_run.py"),
+        f"--renode={args.renode}",
+        f"--platform={args.renode_platform}",
+        f"--console={args.renode_console}",
+        f"--image={args.image}",
+        f"--exit-kind={args.exit_kind}",
+        *[f"--command={c}" for c in args.renode_command],
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--qemu", help="The emulator. Without it the image runs as a host process.")
@@ -924,6 +938,14 @@ def main():
         help="Run in a namespace with a tap device, which QEMU's arguments take as tap0, and this program on it.",
     )
     parser.add_argument("--tap-peer-arg", action="append", default=[], help="An argument for the tap peer.")
+    parser.add_argument(
+        "--renode",
+        help="Run on Renode instead, this launcher, through renode_run.py, which makes it look like QEMU to the rest"
+        " of this: see docs/DESIGN.md §7.47.",
+    )
+    parser.add_argument("--renode-platform", help="The board's platform description for Renode, a .repl file.")
+    parser.add_argument("--renode-console", help="The console UART's name in the platform, such as sysbus.usart2.")
+    parser.add_argument("--renode-command", action="append", default=[], help="A monitor command, after loading.")
     args = parser.parse_args()
     if args.scenario:
         return run_scenario(args)
@@ -997,6 +1019,8 @@ def main():
                 else ["-kernel", args.image]
             ),
         ]
+    elif args.renode:
+        cmd = renode_command(args)
     else:
         cmd = [args.image]
     stranger = can_peer.Peer(args.can_peer, args.timeout) if args.can_peer else None

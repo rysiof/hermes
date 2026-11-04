@@ -1,0 +1,2 @@
+# Renode's portable Linux package, unpacked as it comes, by renode.BUILD: see MODULE.bazel.
+exports_files(["renode.BUILD"])
