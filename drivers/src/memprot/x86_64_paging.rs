@@ -123,6 +123,18 @@ impl MmuHardware for Paging {
         (virtio_pci::BAR_ADDRESS as usize, MIB2),
         #[cfg(CONFIG_DMA_EDU)]
         (hermes_dt::labels::dma_edu::BAR_ADDRESS as usize, MIB2),
+        // bochs-display's registers, and as much of its video memory as the screen uses.
+        #[cfg(CONFIG_DISPLAY_BOCHS)]
+        (hermes_dt::labels::display_bochs::BAR_ADDRESS as usize, MIB2),
+        #[cfg(CONFIG_DISPLAY_BOCHS)]
+        (
+            hermes_dt::labels::display_bochs::FRAMEBUFFER_ADDRESS as usize,
+            (hermes_dt::labels::display_bochs::WIDTH as usize
+                * hermes_dt::labels::display_bochs::HEIGHT as usize
+                * hermes_dt::labels::display_bochs::BITS_PER_PIXEL as usize
+                / 8)
+            .next_multiple_of(MIB2),
+        ),
         #[cfg(CONFIG_PCIE)]
         (pcie::MEMORY_WINDOW as usize, pcie::MEMORY_WINDOW_SIZE as usize),
     ];

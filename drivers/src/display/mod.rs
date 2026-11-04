@@ -5,6 +5,9 @@ pub use hermes_kcore::display::{Capabilities, Display, DisplayError, PixelFormat
 /// How to find a display, by its class alone.
 pub type DisplayRef = &'static dyn Display;
 
+#[cfg(CONFIG_DISPLAY_BOCHS)]
+pub mod bochs;
+
 #[cfg(CONFIG_DISPLAY_VIRTIO_GPU)]
 pub mod virtio_gpu {
     //! A screen on virtio's GPU, of the size its node says, at the top left of the device's first scanout.

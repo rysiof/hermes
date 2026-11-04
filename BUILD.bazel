@@ -10,6 +10,7 @@ filegroup(
         "//drivers:Kconfig",
         "//kernel:Kconfig",
         "//kernel:Kconfig.dfu",
+        "//kernel:Kconfig.gui",
         "//kernel:Kconfig.net",
     ],
 )

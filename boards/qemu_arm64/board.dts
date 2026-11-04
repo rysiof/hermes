@@ -122,6 +122,17 @@
         interrupts = <38 HERMES_IRQ_PRIO_DEFAULT>;
     };
 
+    /* With -device bochs-display: a screen in RGB565 that a GUI test or sample turns on. */
+    display_bochs: bochs-display {
+        compatible = "qemu,bochs-display";
+        status = "disabled";
+        width = <320>;
+        height = <240>;
+        bits-per-pixel = <16>;
+        framebuffer-address = <0x14000000>;
+        bar-address = <0x10600000>;
+    };
+
     virtio_pci: virtio-pci {
         compatible = "hermes,virtio-pci";
         bar-address = <0x10200000>;
