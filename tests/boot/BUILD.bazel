@@ -92,6 +92,41 @@ hermes_boot_test(
     scenario = "downgrade.py",
 )
 
+# MCUmgr over UDP, on QEMU's user network, forwarded from a port on the host.
+hermes_image(
+    name = "smp_udp",
+    srcs = ["smp_udp.rs"],
+    boards = BOOT_BOARDS,
+    conf = "smp_udp.conf",
+    overlay = "net.overlay",
+)
+
+hermes_signed_images(
+    name = "smp_udp",
+    image = ":smp_udp",
+    versions = {
+        "v1": "1.0.0",
+        "v2": "1.1.0",
+    },
+)
+
+hermes_boot_test(
+    name = "smp_udp_test",
+    files = {
+        ":smp_udp_v1_{board}": "v1",
+        ":smp_udp_v2_{board}": "v2",
+    },
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off,hostfwd=udp:127.0.0.1:{udp_port}-:1337",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    scenario = "smp_udp.py",
+)
+
 # Signed by MCUboot's imgtool, which the host has to have: see imgtool_test.py.
 hermes_boot_test(
     name = "imgtool_images",

@@ -21,6 +21,7 @@ Hermes's code. The scenario's text, without SMP's lines, is what a sample's tran
 import importlib.util
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -73,7 +74,11 @@ def find_imgtool():
 
 class Machine:
     def __init__(self, qemu_command, kernel, flash_args, flash_size, layout, files, success_status, timeout):
-        self.qemu_command = qemu_command
+        # A port on the host for QEMU's user network to forward UDP from, at {udp_port} in its arguments.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.udp_port = probe.getsockname()[1]
+        self.qemu_command = [arg.replace("{udp_port}", str(self.udp_port)) for arg in qemu_command]
         self.kernel = kernel
         self.directory = os.environ.get("TEST_TMPDIR") or tempfile.mkdtemp()
         self.flash = os.path.join(self.directory, "flash.img")
@@ -264,6 +269,10 @@ class Machine:
     def smp(self):
         return smp.Client(_ConsoleTransport(self))
 
+    def smp_udp(self):
+        """SMP to the image's UDP port 1337, through QEMU's forwarding from {udp_port} on the host."""
+        return smp.Client(_UdpTransport(self))
+
     # --- tools ---
 
     def imgtool(self, *args):
@@ -305,6 +314,23 @@ class _ConsoleTransport:
                 if left <= 0 or machine.process.poll() is not None:
                     raise ScenarioFailure(f"no SMP answer; last lines: {machine.lines[-8:]!r}")
                 machine.condition.wait(min(left, 0.2))
+
+
+class _UdpTransport:
+    def __init__(self, machine):
+        self.machine = machine
+        self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.peer = ("127.0.0.1", machine.udp_port)
+
+    def send(self, data):
+        self.socket.sendto(data, self.peer)
+
+    def receive(self, timeout):
+        self.socket.settimeout(self.machine._remaining(timeout))
+        try:
+            return self.socket.recvfrom(65536)[0]
+        except TimeoutError:
+            raise ScenarioFailure(f"no SMP answer on UDP; last lines: {self.machine.lines[-8:]!r}") from None
 
 
 def run(args, qemu_command, success_status):
