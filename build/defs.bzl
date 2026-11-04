@@ -405,7 +405,7 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
         tests.append(":" + test_name)
     native.test_suite(name = name, tests = tests)
 
-def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf = None, overlay = None, modules = [], compile_data = [], timeout_secs = 60, size = "small", disk = "", disk_size = "", disk_mkfs = "", disk_put_files = {}, qemu_args = [], session = None, net_peer = False, audio_expect = None, feed = []):
+def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf = None, overlay = None, modules = [], compile_data = [], timeout_secs = 60, size = "small", disk = "", disk_size = "", disk_mkfs = "", disk_put_files = {}, qemu_args = [], session = None, net_peer = False, audio_expect = None, feed = [], expect_resets = 0):
     """A sample: an image per board to run, as `<name>_<board>`, just as `hermes_image` makes, and a
     test per board, as `<name>_test_<board>`, that runs it and holds what it prints to `transcript`.
 
@@ -414,7 +414,8 @@ def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf 
     passes by ending as its board's tests do, having printed all of it, and without any test lines.
 
     `disk_put_files` puts what targets build, such as modules, on the disk before the run, as a
-    dictionary of the target to the name it has there. The rest, `feed` among them, are as for `hermes_test`.
+    dictionary of the target to the name it has there. The rest, `feed` and `expect_resets` among them, are as
+    for `hermes_test`.
     """
     hermes_image(name, srcs, boards = boards, deps = deps, conf = conf, overlay = overlay, modules = modules, compile_data = compile_data)
     conf_label = str(native.package_relative_label(":{}_conf".format(name))) if conf else ""
@@ -442,6 +443,7 @@ def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf 
             qemu_args = qemu_args if on_qemu else [],
             net_peer = net_peer and on_qemu,
             feed = feed,
+            expect_resets = expect_resets if on_qemu else 0,
             size = size,
             tags = ["qemu", "sample"] + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
         )

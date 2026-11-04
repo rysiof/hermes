@@ -259,7 +259,10 @@ mod tests {
         assert_eq!(area.data_size(), 4);
         let mut memory = Memory(vec![0; 8]);
         assert_eq!(area.write(&mut memory, 1, &[1; 4]), Err(RetentionError::OutOfRange));
-        assert_eq!(area.write(&mut memory, usize::MAX, &[1]), Err(RetentionError::OutOfRange));
+        assert_eq!(
+            area.write(&mut memory, usize::MAX, &[1]),
+            Err(RetentionError::OutOfRange)
+        );
         assert!(memory.0.iter().all(|byte| *byte == 0));
         assert_eq!(area.read(&mut memory, 4, &mut [0]), Err(RetentionError::OutOfRange));
         assert!(Area::new(0, 3, PREFIX, 1).is_none(), "no room for data");
@@ -270,12 +273,18 @@ mod tests {
     fn a_boot_mode_is_set_checked_and_cleared() {
         let area = Area::new(0, 4, PREFIX, 1).unwrap();
         let mut memory = Memory(vec![0; 4]);
-        assert!(!boot_mode_is(&area, &mut memory, boot_mode::NORMAL), "zeroes aren't a valid area");
+        assert!(
+            !boot_mode_is(&area, &mut memory, boot_mode::NORMAL),
+            "zeroes aren't a valid area"
+        );
         area.write(&mut memory, 0, &[boot_mode::BOOTLOADER]).unwrap();
         assert!(boot_mode_is(&area, &mut memory, boot_mode::BOOTLOADER));
         assert!(!boot_mode_is(&area, &mut memory, boot_mode::NORMAL));
         memory.0[2] = boot_mode::NORMAL;
-        assert!(!boot_mode_is(&area, &mut memory, boot_mode::NORMAL), "the checksum no longer matches");
+        assert!(
+            !boot_mode_is(&area, &mut memory, boot_mode::NORMAL),
+            "the checksum no longer matches"
+        );
         area.clear(&mut memory);
         assert!(!boot_mode_is(&area, &mut memory, boot_mode::BOOTLOADER));
     }

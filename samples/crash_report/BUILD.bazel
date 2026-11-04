@@ -1,0 +1,35 @@
+load("//build:defs.bzl", "hermes_sample")
+load("//build:registry.bzl", "EVERY_BOARD")
+
+# Where the port saves its registers for a core dump, and the board can reset itself: not 32-bit Arm's
+# A and R profiles, Cortex-M0, RV32E, MIPS, SPARC, Xtensa or 32-bit x86, which save none, nor the
+# simulator, nor the boards with no way to reset themselves.
+_NO_COREDUMP = [
+    "native_sim",
+    "qemu_cortex_a15",
+    "qemu_cortex_a15_smp",
+    "qemu_cortex_a15f",
+    "qemu_cortex_a7",
+    "qemu_cortex_a9",
+    "qemu_cortex_m0",
+    "qemu_cortex_r52",
+    "qemu_leon3",
+    "qemu_malta",
+    "qemu_riscv32_xip",
+    "qemu_riscv32e",
+    "qemu_versal",
+    "qemu_x86",
+    "qemu_xtensa",
+    "qemu_zcu102",
+    "qemu_zynq_a9",
+]
+
+hermes_sample(
+    name = "crash_report",
+    srcs = ["main.rs"],
+    boards = [b for b in EVERY_BOARD if b not in _NO_COREDUMP],
+    conf = "prj.conf",
+    expect_resets = 1,
+    overlay = "prj.overlay",
+    transcript = "transcript.txt",
+)
