@@ -64,6 +64,8 @@ def script(platform, image, console, pty, listening, commands):
         'mach create "hermes"',
         f"machine LoadPlatformDescription @{platform}",
         f"sysbus LoadELF @{image}",
+        # Idle time passes at once, as with QEMU's -icount sleep=off, so that an hour asleep takes no time.
+        "emulation SetGlobalAdvanceImmediately true",
         *commands,
         f'emulation CreateUartPtyTerminal "console" "{pty}" true',
         f"connector Connect {console} console",

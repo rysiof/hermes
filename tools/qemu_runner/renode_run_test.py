@@ -50,7 +50,7 @@ class Script(unittest.TestCase):
     def test_board_commands_come_after_loading(self):
         text = renode_run.script("/p.repl", "/i.elf", "sysbus.uart0", "/c", "/l", ["cpu PerformanceInMips 320"])
         lines = text.splitlines()
-        self.assertEqual(lines[3], "cpu PerformanceInMips 320")
+        self.assertEqual(lines[4], "cpu PerformanceInMips 320")
 
 
 if __name__ == "__main__":
