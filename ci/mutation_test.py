@@ -14,6 +14,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py audio: dsp: # sound, and signal processing
     ci/mutation_test.py can: isotp: uds: j1939: lin:  # automotive buses and their protocols
     ci/mutation_test.py crypto:    # signatures, MACs, certificates and the CSPRNG
+    ci/mutation_test.py reliability:  # core dumps, retention, littlefs and ZMS
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1481,6 +1482,23 @@ MUTATIONS = [
  ("crypto: the CSPRNG takes the simulator's entropy", 'kernel/src/crypto/rng.rs', 'if cfg!(CONFIG_ENTROPY_SIM) && !cfg!(CONFIG_TEST_RANDOM_GENERATOR) {', 'if false {', '//tests/crypto:rng_refused_native_sim'),
  ("crypto: HMAC-DRBG's update skips its second round", 'kernel/crypto/src/drbg.rs', '            if data.iter().all(|piece| piece.is_empty()) {', '            if true {', '//tests/crypto:kat_qemu_leon3'),
  ('can: a thread draining frames switched away from, when one it hands a frame to wakes', 'kernel/src/bus.rs', '    #[cfg(CONFIG_MULTITHREADING)]\n    if !crate::irq::in_isr() {\n        if hold {', '    #[cfg(CONFIG_MULTITHREADING)]\n    if false {\n        if hold {', '//tests/flight/dronecan:loopback_qemu_riscv64'),
+ ("reliability: coredump a stored header's own CRC unchecked", 'kernel/kcore/src/coredump.rs', '            || crc32_ieee_update(0, &header[..12]) != word(12)\n', '', '//kernel/kcore:kcore_reliability_test'),
+ ("reliability: coredump a stored dump's CRC unchecked", 'kernel/kcore/src/coredump.rs', 'Ok(crc == info.crc)', 'Ok(crc == info.crc || true)', '//kernel/kcore:kcore_reliability_test'),
+ ('reliability: coredump an old dump not erased first', 'kernel/kcore/src/coredump.rs', '} else if let Err(failed) = flash.erase(0, geometry.size) {', '} else if let Err(failed) = flash.erase(0, 0) {', '//kernel/kcore:kcore_reliability_test'),
+ ('reliability: coredump a dump too big stored anyway', 'kernel/kcore/src/coredump.rs', '            if self.overflowed {\n                return (Err(StorageError::OutOfRange), self.flash);\n            }\n', '', '//kernel/kcore:kcore_reliability_test'),
+ ('reliability: coredump a failed write stored anyway', 'kernel/kcore/src/coredump.rs', '            if let Some(error) = self.error {\n                return (Err(error), self.flash);\n            }\n', '', '//kernel/kcore:kcore_reliability_test'),
+ ('reliability: coredump a risc-v register in the wrong place', 'arch/riscv/src/lib.rs', '    FAULT_COPY 8, 10\n', '    FAULT_COPY 9, 10\n', '//tests/coredump:fault_qemu_riscv64'),
+ ("reliability: coredump risc-v's callee-saved left out", 'arch/riscv/src/lib.rs', '    SX s2, 18*XLEN(t1)\n', '', '//tests/coredump:fault_qemu_riscv32'),
+ ("reliability: coredump aarch64's stack pointer not the one that faulted", 'arch/arm64/src/lib.rs', '    mov x1, sp\n    str x1, [x0, #184]', '    mov x1, x29\n    str x1, [x0, #184]', '//tests/coredump:fault_qemu_arm64'),
+ ("reliability: coredump x86_64's rsp from the wrong slot", 'arch/x86_64/src/lib.rs', '    movq 128(%rsp), %rcx', '    movq 136(%rsp), %rcx', '//tests/coredump:fault_qemu_x86_64'),
+ ("reliability: coredump cortex-m's frame taken as never having the fpu's", 'arch/arm32/src/cortex_m.rs', '    addeq r2, r2, #72\n', '    addeq r2, r2, #0\n', '//tests/coredump:fault_qemu_cortex_m4f'),
+ ("reliability: coredump cortex-m's alignment padding ignored", 'arch/arm32/src/cortex_m.rs', '    addne r2, r2, #4\n', '    addne r2, r2, #0\n', '//tests/coredump:fault_qemu_cortex_m3'),
+ ('reliability: coredump the stack dumped from the wrong place', 'kernel/src/coredump.rs', 'if let Some(stack) = format::stack_top(sp, ram(), limit) {', 'if let Some(stack) = format::stack_top(sp + 64, ram(), limit) {', '//tests/coredump:fault_qemu_cortex_m33'),
+ ('reliability: coredump a fault taken for a panic', 'kernel/src/irq.rs', '    crate::coredump::cpu_exception();\n', '', '//tests/coredump:fault_qemu_riscv64_sv39'),
+ ('reliability: retention prefix unchecked', 'kernel/kcore/src/retention.rs', '            if piece[..expected.len()] != *expected {', '            if false {', '//kernel/kcore:kcore_reliability_test'),
+ ('reliability: retention checksum unchecked', 'kernel/kcore/src/retention.rs', '        if self.checksum != 0 && self.checksum_of(memory) != self.stored_checksum(memory) {', '        if false {', '//tests/retention:retention_qemu_cortex_m0'),
+ ("reliability: retention a boot mode believed from an area that isn't valid", 'kernel/kcore/src/retention.rs', 'Ok(true) | Err(RetentionError::NotSupported) => {', '_ => {', '//tests/retention:retention_qemu_riscv32'),
+ ('reliability: retention crc-8 with the wrong polynomial', 'kernel/kcore/src/retention.rs', '1 => u32::from(crc8(0x12, crc as u8, false, &piece[..length])),', '1 => u32::from(crc8(0x07, crc as u8, false, &piece[..length])),', '//kernel/kcore:kcore_reliability_test'),
 ]
 
 def host_test_limit(target):

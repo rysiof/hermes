@@ -19,15 +19,69 @@ fn value(index: u64) -> u64 {
 }
 
 #[cfg(target_arch = "riscv64")]
-const REGISTERS: &[(&str, u64)] = &[("s2", 18), ("s3", 19), ("s4", 20), ("s5", 21), ("s6", 22), ("s7", 23), ("s8", 24), ("s9", 25), ("s10", 26), ("s11", 27), ("t3", 28), ("t4", 29), ("a1", 11), ("a2", 12)];
+const REGISTERS: &[(&str, u64)] = &[
+    ("s2", 18),
+    ("s3", 19),
+    ("s4", 20),
+    ("s5", 21),
+    ("s6", 22),
+    ("s7", 23),
+    ("s8", 24),
+    ("s9", 25),
+    ("s10", 26),
+    ("s11", 27),
+    ("t3", 28),
+    ("t4", 29),
+    ("a1", 11),
+    ("a2", 12),
+];
 #[cfg(target_arch = "riscv32")]
-const REGISTERS: &[(&str, u64)] = &[("s2", 18), ("s3", 19), ("s4", 20), ("s5", 21), ("s6", 22), ("s7", 23), ("s8", 24), ("s9", 25), ("s10", 26), ("s11", 27), ("t3", 28), ("t4", 29), ("a1", 11), ("a2", 12)];
+const REGISTERS: &[(&str, u64)] = &[
+    ("s2", 18),
+    ("s3", 19),
+    ("s4", 20),
+    ("s5", 21),
+    ("s6", 22),
+    ("s7", 23),
+    ("s8", 24),
+    ("s9", 25),
+    ("s10", 26),
+    ("s11", 27),
+    ("t3", 28),
+    ("t4", 29),
+    ("a1", 11),
+    ("a2", 12),
+];
 #[cfg(target_arch = "aarch64")]
 const REGISTERS: &[(&str, u64)] = &[("x1", 1), ("x2", 2), ("x9", 9), ("x15", 15), ("x16", 16), ("x17", 17)];
 #[cfg(target_arch = "arm")]
-const REGISTERS: &[(&str, u64)] = &[("r1", 1), ("r2", 2), ("r3", 3), ("r4", 4), ("r5", 5), ("r8", 8), ("r9", 9), ("r10", 10), ("r11", 11), ("r12", 12)];
+const REGISTERS: &[(&str, u64)] = &[
+    ("r1", 1),
+    ("r2", 2),
+    ("r3", 3),
+    ("r4", 4),
+    ("r5", 5),
+    ("r8", 8),
+    ("r9", 9),
+    ("r10", 10),
+    ("r11", 11),
+    ("r12", 12),
+];
 #[cfg(target_arch = "x86_64")]
-const REGISTERS: &[(&str, u64)] = &[("rbx", 1), ("rcx", 2), ("rdx", 3), ("rsi", 4), ("r8", 8), ("r9", 9), ("r10", 10), ("r11", 11), ("r12", 12), ("r13", 13), ("r14", 14), ("r15", 15)];
+const REGISTERS: &[(&str, u64)] = &[
+    ("rbx", 1),
+    ("rcx", 2),
+    ("rdx", 3),
+    ("rsi", 4),
+    ("r8", 8),
+    ("r9", 9),
+    ("r10", 10),
+    ("r11", 11),
+    ("r12", 12),
+    ("r13", 13),
+    ("r14", 14),
+    ("r15", 15),
+];
 
 /// The stack pointer, by its name in the dump.
 #[cfg(not(target_arch = "x86_64"))]
@@ -65,6 +119,9 @@ fn fault(marker: *const u8) -> ! {
         #[cfg(target_arch = "x86_64")]
         core::arch::asm!("mov {}, rsp", out(reg) sp, options(nomem, nostack));
     }
+    // Cortex-M's fault comes a word below that, so that the hardware has to align the stack it stacks its
+    // frame on, and say so in xPSR, which the dump has to take into account.
+    let sp = if cfg!(target_arch = "arm") { sp - 4 } else { sp };
     println!("HERMES-COREDUMP-EXPECT register {}={:#x}", STACK_POINTER, sp);
     hermes::console::drain();
     // SAFETY: never returns: the instruction it ends in is undefined, and the fault is fatal. Every
@@ -92,6 +149,7 @@ fn fault(marker: *const u8) -> ! {
         // r7 is the frame pointer in Thumb, so it isn't an operand.
         #[cfg(target_arch = "arm")]
         core::arch::asm!(
+            "sub sp, #4",
             ".globl hermes_coredump_fault_here",
             ".thumb_func",
             "hermes_coredump_fault_here:",
@@ -141,7 +199,11 @@ pub fn faults() -> ! {
     println!("HERMES-COREDUMP-EXPECT pc=hermes_coredump_fault_here");
     println!("HERMES-COREDUMP-EXPECT memory {:#x}={}", at, hex(&marker));
     // SAFETY: only read, and nothing writes it.
-    println!("HERMES-COREDUMP-EXPECT memory {:#x}={}", region as usize, hex(unsafe { &*region }));
+    println!(
+        "HERMES-COREDUMP-EXPECT memory {:#x}={}",
+        region as usize,
+        hex(unsafe { &*region })
+    );
     println!("HERMES-COREDUMP-EXPECT reason=0");
     // With an FPU, so that a thread that's used it faults with the longer frame that has its registers.
     let _ = core::hint::black_box(core::hint::black_box(1.5f32) * 3.0);

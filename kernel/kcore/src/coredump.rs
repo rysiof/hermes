@@ -257,7 +257,10 @@ pub mod stored {
 
     fn header_offset(flash: &impl Flash) -> Option<usize> {
         let geometry = flash.geometry();
-        let unit = geometry.write_size.max(HEADER_SIZE).next_multiple_of(geometry.write_size.max(1));
+        let unit = geometry
+            .write_size
+            .max(HEADER_SIZE)
+            .next_multiple_of(geometry.write_size.max(1));
         geometry.size.checked_sub(unit)
     }
 
@@ -342,7 +345,10 @@ pub mod stored {
             let mut unit = [0xff; HEADER_SIZE + MAX_WRITE_UNIT];
             unit[..HEADER_SIZE].copy_from_slice(&header);
             let span = HEADER_SIZE.next_multiple_of(size);
-            let result = self.flash.write(at, &unit[..span]).map(|()| Info { length, crc: self.crc });
+            let result = self
+                .flash
+                .write(at, &unit[..span])
+                .map(|()| Info { length, crc: self.crc });
             (result, self.flash)
         }
     }
@@ -546,7 +552,9 @@ mod tests {
 
     #[test]
     fn the_header_is_zephyrs_byte_for_byte() {
-        let dump = Writer::begin(Collect(Vec::new()), target::ARM_CORTEX_M, 4, reason::KERNEL_PANIC).finish().0;
+        let dump = Writer::begin(Collect(Vec::new()), target::ARM_CORTEX_M, 4, reason::KERNEL_PANIC)
+            .finish()
+            .0;
         // As Zephyr's `struct coredump_hdr_t`, packed, for a 32-bit Cortex-M after k_panic().
         assert_eq!(dump, [b'Z', b'E', 2, 0, 3, 0, 5, 0, 4, 0, 0, 0]);
     }
@@ -576,9 +584,27 @@ mod tests {
             assert_eq!(header.pointer_bytes, width);
             assert_eq!(header.target, target::RISC_V);
             assert_eq!(count, 3);
-            assert_eq!(blocks[0], Some(Block::Arch { version: 4, registers: &[0x11; 33 * 8] }));
-            assert_eq!(blocks[1], Some(Block::Memory { start: 0x8000_1000, bytes: b"stack contents here" }));
-            assert_eq!(blocks[2], Some(Block::Memory { start: 0x8000_2000, bytes: b"abc" }));
+            assert_eq!(
+                blocks[0],
+                Some(Block::Arch {
+                    version: 4,
+                    registers: &[0x11; 33 * 8]
+                })
+            );
+            assert_eq!(
+                blocks[1],
+                Some(Block::Memory {
+                    start: 0x8000_1000,
+                    bytes: b"stack contents here"
+                })
+            );
+            assert_eq!(
+                blocks[2],
+                Some(Block::Memory {
+                    start: 0x8000_2000,
+                    bytes: b"abc"
+                })
+            );
             // Cut anywhere but between blocks, it's refused rather than read past.
             let arch_end = HEADER_SIZE + ARCH_HEADER_SIZE + 33 * 8;
             let first_end = arch_end + 3 + 2 * width + 19;
@@ -613,7 +639,10 @@ mod tests {
         for line in &lines[1..lines.len() - 1] {
             let hex = line.strip_prefix(LOG_PREFIX).unwrap();
             assert!(hex.len() <= 2 * LOG_LINE_BYTES && hex.len() % 2 == 0);
-            assert!(hex.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()));
+            assert!(
+                hex.bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            );
             for pair in hex.as_bytes().chunks(2) {
                 decoded.push(u8::from_str_radix(core::str::from_utf8(pair).unwrap(), 16).unwrap());
             }
@@ -643,7 +672,9 @@ mod tests {
         let mut block = vec![0; 33 * 8];
         block[16..24].copy_from_slice(&0x8000_1230u64.to_le_bytes());
         assert_eq!(stack_pointer(target::RISC_V, &block), Some(0x8000_1230));
-        assert_eq!(stack_pointer(target::RISC_V, &block[..33 * 4]), Some(0x8000_1230 & 0xffff_ffff));
+        let mut block = vec![0; 33 * 4];
+        block[8..12].copy_from_slice(&0x8000_1230u32.to_le_bytes());
+        assert_eq!(stack_pointer(target::RISC_V, &block), Some(0x8000_1230));
         let mut block = vec![0; 24 * 8];
         block[23 * 8..].copy_from_slice(&0x4000_8000u64.to_le_bytes());
         assert_eq!(stack_pointer(target::ARM64, &block), Some(0x4000_8000));
@@ -664,7 +695,10 @@ mod tests {
         assert_eq!(stack_top(0x1f80, 0x800..0x2000, 0x100), Some(0x1f80..0x2000));
         assert_eq!(stack_top(0x2000, 0x800..0x2000, 0x100), None);
         assert_eq!(stack_top(0x10, 0x800..0x2000, 0x100), None);
-        assert_eq!(stack_top(u64::MAX - 1, 0..u64::MAX, 0x100), Some(u64::MAX - 1..u64::MAX));
+        assert_eq!(
+            stack_top(u64::MAX - 1, 0..u64::MAX, 0x100),
+            Some(u64::MAX - 1..u64::MAX)
+        );
     }
 
     #[test]
@@ -718,6 +752,43 @@ mod tests {
         let (result, mut flash) = sink.finish();
         assert_eq!(result, Err(StorageError::OutOfRange));
         assert_eq!(stored::find(&mut flash).unwrap(), None);
+    }
+
+    /// Flash that refuses one write, and takes everything else.
+    struct Refusing {
+        flash: SimFlash<Vec<u8>>,
+        refuse: usize,
+    }
+
+    impl Flash for Refusing {
+        fn geometry(&self) -> crate::storage::FlashGeometry {
+            self.flash.geometry()
+        }
+        fn read(&mut self, offset: usize, buffer: &mut [u8]) -> Result<(), StorageError> {
+            self.flash.read(offset, buffer)
+        }
+        fn write(&mut self, offset: usize, data: &[u8]) -> Result<(), StorageError> {
+            self.refuse = self.refuse.wrapping_sub(1);
+            if self.refuse == 0 {
+                return Err(StorageError::Device);
+            }
+            self.flash.write(offset, data)
+        }
+        fn erase(&mut self, offset: usize, length: usize) -> Result<(), StorageError> {
+            self.flash.erase(offset, length)
+        }
+    }
+
+    #[test]
+    fn a_write_that_failed_leaves_no_header() {
+        // A flash error that isn't the power going: what comes after works, the header included, and
+        // still it mustn't be written, as the dump isn't whole.
+        for refuse in 1..20 {
+            let flash = Refusing { flash: SimFlash::new(vec![0; 4096], 4096, 4), refuse };
+            let (result, mut flash) = sample(stored::StoredSink::new(flash), 8).finish();
+            assert_eq!(result, Err(StorageError::Device), "write {refuse}");
+            assert_eq!(stored::find(&mut flash).unwrap(), None, "write {refuse}");
+        }
     }
 
     #[test]
@@ -774,7 +845,11 @@ mod tests {
         sample(&mut expected, 8);
         let mut cuts = 0;
         for budget in 0.. {
-            let flash = Cutting { memory: vec![0; 2048], budget, cut: false };
+            let flash = Cutting {
+                memory: vec![0; 2048],
+                budget,
+                cut: false,
+            };
             let (result, mut flash) = sample(stored::StoredSink::new(flash), 8).finish();
             let reached = !flash.cut;
             flash.budget = usize::MAX;
@@ -831,7 +906,13 @@ mod tests {
         }
         fn write(&mut self, offset: usize, data: &[u8]) -> Result<(), StorageError> {
             let whole = self.spend();
-            let length = if whole { data.len() } else if self.cut { data.len() / 2 } else { 0 };
+            let length = if whole {
+                data.len()
+            } else if self.cut {
+                data.len() / 2
+            } else {
+                0
+            };
             for (byte, new) in self.memory[offset..offset + length].iter_mut().zip(data) {
                 *byte &= new;
             }
@@ -839,7 +920,13 @@ mod tests {
         }
         fn erase(&mut self, offset: usize, length: usize) -> Result<(), StorageError> {
             let whole = self.spend();
-            let done = if whole { length } else if self.cut { length / 2 } else { 0 };
+            let done = if whole {
+                length
+            } else if self.cut {
+                length / 2
+            } else {
+                0
+            };
             self.memory[offset..offset + done].fill(0xff);
             if whole { Ok(()) } else { Err(StorageError::Device) }
         }
