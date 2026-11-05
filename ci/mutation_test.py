@@ -24,6 +24,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py gui:       # the GUI's clipping, dirty areas, hit-testing and focus
     ci/mutation_test.py usb:       # the USB host: xHCI's rings and ports, descriptors, and the classes
     ci/mutation_test.py renode:    # Renode's boards, their drivers and how a run on Renode ends
+    ci/mutation_test.py bluetooth: # Bluetooth LE: the link layer, HCI, L2CAP, ATT, SMP and the nRF52's radio
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1815,6 +1816,41 @@ MUTATIONS = [
  ("renode: semihosting's failure taken as success", 'tools/qemu_runner/renode_run.py', 'return 0 if reason == ADP_STOPPED_APPLICATION_EXIT and code == 0 else 1', 'return 0', '//tests/meta:exits_failure_after_finishing_stm32f4_disco'),
  ("renode: the finisher's failure taken as success", 'tools/qemu_runner/renode_run.py', '                return value >> 16\n', '                return 0\n', '//tests/meta:exits_failure_after_finishing_hifive1_revb'),
  ('renode: the end not heard', 'tools/qemu_runner/renode_run.py', '                    status[0] = code\n                    ended.set()\n', '                    pass\n', '//tests/smoke:smoke_nrf52840dk'),
+ # Bluetooth LE, §7.49: the link layer's, HCI's and the host's protections on the host, and on Renode against
+ # Zephyr's own, which is what catches those that both ends of Hermes's would get wrong alike.
+ ('bluetooth: a bad crc taken as good', 'kernel/kcore/src/bluetooth/ll.rs', 'let good = crc_ok && header.is_some();', 'let good = header.is_some();', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: a packet seen before taken again', 'kernel/kcore/src/bluetooth/ll.rs', "        if h.sn != c.nesn {\n            // Seen it before: its acknowledgement didn't get there.\n            return;\n        }\n", '', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: what was sent taken as acknowledged', 'kernel/kcore/src/bluetooth/ll.rs', 'if h.nesn != c.sn {', 'if true {', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: a full receiver acknowledges anyway', 'kernel/kcore/src/bluetooth/ll.rs', 'if taken && let State::Connection(c) = &mut self.state {', 'if let State::Connection(c) = &mut self.state {', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: no supervision timeout', 'kernel/kcore/src/bluetooth/ll.rs', '(now.since(c.last_heard) > timeout_us as i32).then_some(error::CONNECTION_TIMEOUT)', 'None', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: the supervision timeout twice as long', 'kernel/kcore/src/bluetooth/ll.rs', '(now.since(c.last_heard) > timeout_us as i32)', '(now.since(c.last_heard) > 2 * timeout_us as i32)', '//tests/bluetooth:supervision_test'),
+ ('bluetooth: never established, never given up', 'kernel/kcore/src/bluetooth/ll.rs', '(c.counter >= 6).then_some', '(c.counter >= 60).then_some', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: csa2 without its last xor', 'kernel/kcore/src/bluetooth/chsel.rs', 'let prn_e = x ^ channel_id;', 'let prn_e = x;', '//samples/bluetooth/central_hr:central_hr_test'),
+ ('bluetooth: csa1 remaps by 37', 'kernel/kcore/src/bluetooth/chsel.rs', 'map.nth(unmapped % map.count())', 'map.nth(unmapped % 37)', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: csa2 though the initiator never said', 'kernel/kcore/src/bluetooth/ll.rs', 'self.become_slave(initiator, ll, chsel && self.csa2, end, now)', 'self.become_slave(initiator, ll, self.csa2, end, now)', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: csa1 hops by the wrong hop', 'kernel/kcore/src/bluetooth/chsel.rs', 'let unmapped = (*last_unmapped + hop) % 37;', 'let unmapped = (*last_unmapped + hop + 1) % 37;', '//tests/bluetooth:csa1_test'),
+ ('bluetooth: an update an event early', 'kernel/kcore/src/bluetooth/ll.rs', '                && u.instant == c.counter\n', '                && u.instant == c.counter.wrapping_add(1)\n', '//samples/bluetooth/peripheral_hr:peripheral_hr_test'),
+ ('bluetooth: a channel map an event early', 'kernel/kcore/src/bluetooth/ll.rs', '                && instant == c.counter\n            {\n                c.map = map;', '                && instant == c.counter.wrapping_add(1)\n            {\n                c.map = map;', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: an instant already gone taken', 'kernel/kcore/src/bluetooth/ll.rs', 'ahead == 0 || ahead >= 32767', 'false', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: heard before the receiver listened', 'kernel/kcore/src/bluetooth/ll.rs', 'address.since(enabled) >= ADDRESS_US as i32', 'address.since(enabled) >= 0', '//kernel/kcore:kcore_bluetooth_test'),
+ ("bluetooth: the master outside the update's window", 'kernel/kcore/src/bluetooth/ll.rs', 'Role::Master => c.anchor = start.add(WINDOW_SEND_US.min(u32::from(u.win_size) * 1250 / 2)),', 'Role::Master => c.anchor = start.add(WINDOW_SEND_US.min(u32::from(u.win_size) * 1250 / 2) + 3000),', '//samples/bluetooth/central_hr:central_hr_test'),
+ ('bluetooth: att range not checked', 'kernel/kcore/src/bluetooth/gatt.rs', 'if start == 0 || start > end {', 'if start == 0 {', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: att writes longer than the characteristic takes', 'kernel/kcore/src/bluetooth/gatt.rs', 'if value.len() > usize::from(c.max_len).min(MAX_VALUE) {', 'if value.len() > MAX_VALUE {', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: att reads not cut to the mtu', 'kernel/kcore/src/bluetooth/gatt.rs', 'r.extend(&rest[..rest.len().min(mtu - 1)]);', 'r.extend(rest);', '//kernel/kcore:kcore_bluetooth_test'),
+ ("bluetooth: a cccd notifies what can't", 'kernel/kcore/src/bluetooth/gatt.rs', '                    || (notify && c.properties & NOTIFY == 0)\n', '', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: l2cap frame longer than any taken', 'kernel/kcore/src/bluetooth/l2cap.rs', 'if 4 + len > MAX_FRAME {', 'if false {', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: the host sends without credits', 'kernel/kcore/src/bluetooth/host.rs', 'while self.acl_credits > 0 && !self.to_controller.is_full() {', 'while !self.to_controller.is_full() {', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: completed packets never counted', 'kernel/kcore/src/bluetooth/host.rs', 'self.acl_credits = (self.acl_credits + p[3]).min(ACL_PACKETS);', '', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: any parameters a peripheral asks for taken', 'kernel/kcore/src/bluetooth/host.rs', 'let accepted = params.is_valid() && u16_at(0) <= u16_at(2) && u16_at(0) >= 6;', 'let accepted = true;', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: smp commitment not checked', 'kernel/kcore/src/bluetooth/smp.rs', 'if expected != self.peer_confirm {', 'if false {', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: smp dhkey check not checked', 'kernel/kcore/src/bluetooth/smp.rs', 'if check != self.check_value(!initiator, local, peer) {', 'if false {', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: smp its own key reflected taken', 'kernel/kcore/src/bluetooth/smp.rs', 'if key == self.public {', 'if false {', '//kernel/kcore:kcore_bluetooth_test'),
+ ('bluetooth: smp f5 by the wrong key id', 'kernel/kcore/src/bluetooth/smp.rs', 'm[1..5].copy_from_slice(b"btle");', 'm[1..5].copy_from_slice(b"btlf");', '//tests/bluetooth:pairing_central_test'),
+ ('bluetooth: smp commitment to the keys the wrong way round', 'kernel/kcore/src/bluetooth/smp.rs', '                        &x_of(&self.public),\n                        &x_of(&self.peer_public),\n                        &self.nonce,', '                        &x_of(&self.peer_public),\n                        &x_of(&self.public),\n                        &self.nonce,', '//tests/bluetooth:pairing_peripheral_test'),
+ ('bluetooth: radio end not captured on transmit', 'drivers/src/bluetooth/nrf_radio.rs', '        self.ppi.write(PPI_CHENSET, PPI_END_CAPTURE2);\n', '', '//samples/bluetooth/central_hr:central_hr_test'),
+ ('bluetooth: radio receiver never gives up', 'drivers/src/bluetooth/nrf_radio.rs', '            self.ppi.write(PPI_CHENSET, PPI_CC1_DISABLE);\n', '', '//samples/bluetooth/peripheral_hr:peripheral_hr_test'),
+ ('bluetooth: slave answers late', 'kernel/kcore/src/bluetooth/ll.rs', '            Role::Slave if c.crc_errors < 2 => {\n                let air = Self::air(c);\n                self.build_data_pdu();\n                Step {\n                    action: Action::Transmit {\n                        at: end.add(TIFS_US),', '            Role::Slave if c.crc_errors < 2 => {\n                let air = Self::air(c);\n                self.build_data_pdu();\n                Step {\n                    action: Action::Transmit {\n                        at: end.add(TIFS_US + 200),', '//samples/bluetooth/peripheral_hr:peripheral_hr_test'),
+ ('bluetooth: air check csa2 without its last xor', 'tools/qemu_runner/ble_air_check.py', '    prn_e = x ^ ident\n', '    prn_e = x\n', '//tools/qemu_runner:ble_air_check_test'),
 ]
 
 def host_test_limit(target):

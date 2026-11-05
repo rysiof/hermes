@@ -547,3 +547,64 @@ fn bad_parameters_are_refused() {
     l.set_advertising(true, Instant(0)).unwrap();
     assert_eq!(l.set_scanning(true, false, Instant(0)), Err(error::COMMAND_DISALLOWED));
 }
+
+#[test]
+fn the_channel_map_changes_at_its_instant_and_not_an_event_before() {
+    let mut sim = pair((false, false));
+    connect(&mut sim);
+    sim.run_for(100_000);
+    let low = ChannelMap([0x0f, 0, 0, 0, 0]);
+    sim.ll(1).set_host_channel_map(low).unwrap();
+    sim.run_for(600_000);
+    let aa = access_address_of(&sim);
+    let ll = connect_ind(&sim);
+    // The instant, from the LL_CHANNEL_MAP_IND as it went on air.
+    let ind = sim
+        .sent
+        .iter()
+        .find(|s| {
+            s.from == 1 && s.access_address == aa && s.pdu[0] & 3 == 3 && s.pdu.get(2) == Some(&op::CHANNEL_MAP_IND)
+        })
+        .expect("an LL_CHANNEL_MAP_IND");
+    let instant = u16::from_le_bytes([ind.pdu[8], ind.pdu[9]]);
+    let seen = first_channels(&sim, 1, aa);
+    assert!(seen.len() > usize::from(instant) + 5);
+    let mut last = 0;
+    let all = ChannelMap(ll.channel_map);
+    let expected: Vec<u8> = (0..seen.len())
+        .map(|n| chsel::csa1(&mut last, ll.hop, if n < usize::from(instant) { &all } else { &low }))
+        .collect();
+    assert_eq!(seen, expected, "the instant is event {}", instant);
+}
+
+#[test]
+fn a_scannable_advertiser_answers_scans_but_takes_no_connection() {
+    let mut sim = pair((true, true));
+    advertise(&mut sim, AdvType::AdvScanInd);
+    sim.ll(1).set_scan_params(SCAN).unwrap();
+    let now = sim.now;
+    sim.ll(1).set_scanning(true, true, now).unwrap();
+    sim.run_for(300_000);
+    let kinds: Vec<u8> = events(&mut sim, 1)
+        .into_iter()
+        .filter_map(|e| {
+            if let LlEvent::AdvReport { kind, .. } = e {
+                Some(kind)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![0x02, 0x04],
+        "ADV_SCAN_IND's report, then its scan response's"
+    );
+    // An initiator only connects to what's connectable.
+    sim.ll(1).set_scanning(false, false, now).unwrap();
+    let now = sim.now;
+    sim.ll(1).create_connection(PERIPHERAL, SCAN, PARAMS, now).unwrap();
+    sim.run_for(500_000);
+    assert!(sim.ll(0).connection().is_none() && sim.ll(1).connection().is_none());
+    assert!(!sim.sent.iter().any(|s| s.pdu[0] & 0xf == 5), "no CONNECT_IND");
+}

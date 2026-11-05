@@ -652,6 +652,11 @@ mod tests {
             ask(&mut s, &[0x12, 4, 0, 2, 0]),
             [0x01, 0x12, 4, 0, err::CCCD_IMPROPERLY_CONFIGURED]
         );
+        // And notifications of a characteristic that only indicates.
+        assert_eq!(
+            ask(&mut s, &[0x12, 12, 0, 1, 0]),
+            [0x01, 0x12, 12, 0, err::CCCD_IMPROPERLY_CONFIGURED]
+        );
         assert_eq!(
             ask(&mut s, &[0x12, 4, 0, 1]),
             [0x01, 0x12, 4, 0, err::INVALID_ATTRIBUTE_VALUE_LENGTH]
