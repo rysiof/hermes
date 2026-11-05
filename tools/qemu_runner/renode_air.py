@@ -29,6 +29,7 @@ import threading
 import time
 import tty
 
+import ble_air_check
 import qemu_runner
 import renode_run
 
@@ -138,6 +139,12 @@ def main():
     parser.add_argument("--quantum", default="0.00001")
     parser.add_argument("--timeout", type=float, default=120)
     parser.add_argument("--capture", help="Where the medium's frames go, a line each.")
+    parser.add_argument(
+        "--air-check",
+        choices=["any", "csa1", "csa2"],
+        help="Check what went on air against the Core Specification, by ble_air_check.py, and that a connection by"
+        " CSA #1 or #2 was among it.",
+    )
     args = parser.parse_args()
 
     nodes = parse_nodes(args.node, args.judge)
@@ -152,7 +159,9 @@ def main():
     outputs = os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR", work)
     ptys = {name: os.path.join(work, f"{name}.console") for name, _, _, _ in nodes}
     listening = os.path.join(work, "listening")
-    capture = args.capture or (os.path.join(outputs, "air.txt") if "TEST_UNDECLARED_OUTPUTS_DIR" in os.environ else None)
+    # Kept with a test's outputs, and wherever it is when it's to be checked.
+    keep = "TEST_UNDECLARED_OUTPUTS_DIR" in os.environ or args.air_check
+    capture = args.capture or (os.path.join(outputs, "air.txt") if keep else None)
     resc = os.path.join(work, "run.resc")
     with open(resc, "w", encoding="utf-8") as f:
         f.write(
@@ -263,6 +272,11 @@ def main():
     problems = []
     for node in by_name.values():
         problems += [f"{node.name}: {p}" for p in node.verdict(timed_out)]
+    if args.air_check:
+        with open(capture, encoding="utf-8") as f:
+            air_problems, summary = ble_air_check.check(f.read(), None if args.air_check == "any" else args.air_check)
+        print(f"air: {summary}")
+        problems += [f"air: {p}" for p in air_problems]
     if "TEST_TMPDIR" not in os.environ:
         shutil.rmtree(work, ignore_errors=True)
     if problems:

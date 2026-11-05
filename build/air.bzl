@@ -24,6 +24,8 @@ def _hermes_air_test_impl(ctx):
             flags.append('--judge="{}={}:{}"'.format(name, kind, transcripts[name].short_path))
         flags += ['--node-command="{}={}"'.format(name, c) for c in ctx.attr.node_commands.get(name, [])]
     flags += ['--command="{}"'.format(c) for c in board.get("renode_commands", [])]
+    if ctx.attr.air_check:
+        flags.append("--air-check=" + ctx.attr.air_check)
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
     ctx.actions.write(
         output = script,
@@ -57,6 +59,9 @@ _hermes_air_test = rule(
         # Monitor commands for one machine, after its image is loaded.
         "node_commands": attr.string_list_dict(),
         "timeout_secs": attr.int(default = 120),
+        # Whether what went on air is checked against the Core Specification, and which channel selection algorithm
+        # a connection has to have used: "any", "csa1" or "csa2".
+        "air_check": attr.string(values = ["", "any", "csa1", "csa2"]),
         "renode_platform": attr.label(allow_single_file = True, mandatory = True),
         "_renode": attr.label(default = "@renode//:bin", allow_single_file = True, executable = True, cfg = "target"),
         "_runner": attr.label(default = "//tools/qemu_runner:renode_air", executable = True, cfg = "target"),
@@ -71,12 +76,14 @@ def ficr_address(low, high = 0):
         'sysbus Tag <0x100000a8, 0x100000ab> \\"DEVICEADDR[1]\\" {}'.format(high),
     ]
 
-def hermes_air_test(name, board, nodes, kinds = {}, transcripts = {}, node_commands = {}, timeout_secs = 120, size = "medium", tags = []):
+def hermes_air_test(name, board, nodes, kinds = {}, transcripts = {}, node_commands = {}, air_check = "any", timeout_secs = 120, size = "medium", tags = []):
     """A test of several machines on one of Renode's boards, with their radios on one BLE medium, `nodes` a
     dictionary of each image to the node's name. Each node's console is judged as `kinds` says, by name: as a
     test, by its test lines and how it ended; as a sample, by a transcript and how it ended; or as a stranger,
     an image that isn't Hermes', by a transcript alone. `transcripts` are the samples' and strangers', each to its
-    node's name. The run passes only if every node does. See tools/qemu_runner/renode_air.py."""
+    node's name. The run passes only if every node does, and what went over the medium meets the Core Specification
+    by tools/qemu_runner/ble_air_check.py, with a connection by `air_check`'s algorithm among it if that's "csa1" or
+    "csa2". See tools/qemu_runner/renode_air.py."""
     _hermes_air_test(
         name = name,
         board = board,
@@ -84,6 +91,7 @@ def hermes_air_test(name, board, nodes, kinds = {}, transcripts = {}, node_comma
         kinds = kinds,
         transcripts = transcripts,
         node_commands = node_commands,
+        air_check = air_check,
         timeout_secs = timeout_secs,
         renode_platform = BOARDS[board]["renode_platform"],
         size = size,

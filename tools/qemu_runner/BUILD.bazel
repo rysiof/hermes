@@ -98,6 +98,7 @@ py_binary(
     name = "renode_air",
     srcs = [
         "audio_check.py",
+        "ble_air_check.py",
         "boot_bench.py",
         "can_peer.py",
         "coredump_check.py",
@@ -131,6 +132,7 @@ py_test(
     size = "small",
     srcs = [
         "audio_check.py",
+        "ble_air_check.py",
         "boot_bench.py",
         "can_peer.py",
         "coredump_check.py",
@@ -157,4 +159,15 @@ py_test(
         "@pypi//littlefs_python",
         "@pypi//pyelftools",
     ],
+)
+
+py_test(
+    name = "ble_air_check_test",
+    size = "small",
+    srcs = [
+        "ble_air_check.py",
+        "ble_air_check_test.py",
+    ],
+    imports = ["."],
+    main = "ble_air_check_test.py",
 )
