@@ -1,0 +1,482 @@
+//! Two whole stacks, a host and a controller each, on `air`'s simulated channels: a heart-rate sensor as a
+//! peripheral and a central that finds it, discovers its GATT and subscribes.
+
+use super::*;
+use crate::bluetooth::Instant;
+use crate::bluetooth::air::{Fate, Sim, Station};
+use crate::bluetooth::controller::Controller;
+use crate::bluetooth::gap::{self, ad};
+use crate::bluetooth::gatt::{Characteristic, INDICATE, NOTIFY, READ, WRITE};
+use crate::bluetooth::ll::{Config, LinkLayer};
+use crate::bluetooth::{Rng, Uuid};
+use std::boxed::Box;
+use std::vec;
+use std::vec::Vec;
+
+pub(crate) struct Node {
+    pub controller: Controller,
+    pub host: Host,
+    pub events: Vec<HostEvent>,
+}
+
+impl Node {
+    fn pump(&mut self, now: Instant) {
+        loop {
+            let mut moved = false;
+            while let Some((kind, packet)) = self.host.to_controller() {
+                self.controller.from_host(kind, packet.as_slice(), now);
+                moved = true;
+            }
+            while let Some((kind, packet)) = self.controller.to_host() {
+                self.host.from_controller(kind, packet.as_slice());
+                moved = true;
+            }
+            if !moved {
+                break;
+            }
+        }
+        while let Some(e) = self.host.take_event() {
+            self.events.push(e);
+        }
+    }
+}
+
+impl Station for Node {
+    fn ll(&mut self) -> &mut LinkLayer {
+        &mut self.controller.ll
+    }
+
+    fn after(&mut self, now: Instant) {
+        self.pump(now);
+    }
+
+    fn any(&mut self) -> &mut dyn core::any::Any {
+        self
+    }
+}
+
+const HRS: Uuid = Uuid::U16(0x180d);
+const MEASUREMENT: Uuid = Uuid::U16(0x2a37);
+const LOCATION: Uuid = Uuid::U16(0x2a38);
+const CONTROL_POINT: Uuid = Uuid::U16(0x2a39);
+const ALERT: Uuid = Uuid::U128([0xa5; 16]);
+
+static HEART: [Characteristic; 3] = [
+    Characteristic {
+        uuid: MEASUREMENT,
+        properties: NOTIFY,
+        initial: &[0, 60],
+        max_len: 0,
+    },
+    Characteristic {
+        uuid: LOCATION,
+        properties: READ,
+        initial: &[1],
+        max_len: 0,
+    },
+    Characteristic {
+        uuid: CONTROL_POINT,
+        properties: WRITE,
+        initial: &[],
+        max_len: 1,
+    },
+];
+static ALERTS: [Characteristic; 1] = [Characteristic {
+    uuid: ALERT,
+    properties: READ | INDICATE,
+    initial: &[0],
+    max_len: 0,
+}];
+static DB: [Service; 2] = [
+    Service {
+        uuid: HRS,
+        characteristics: &HEART,
+    },
+    Service {
+        uuid: Uuid::U16(0x1811),
+        characteristics: &ALERTS,
+    },
+];
+static NONE: [Service; 0] = [];
+
+const PERIPHERAL: Address = Address::new([1, 2, 3, 4, 5, 0xc1], true);
+const CENTRAL: Address = Address::new([9, 8, 7, 6, 5, 0xc2], true);
+
+fn random(out: &mut [u8]) {
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = i as u8 ^ 0x5a;
+    }
+}
+
+fn node(address: Address, services: &'static [Service], seed: u32) -> Box<dyn Station> {
+    Box::new(Node {
+        controller: Controller::new(Config {
+            address,
+            seed,
+            csa2: true,
+        }),
+        host: Host::new(HostConfig {
+            address,
+            services,
+            smp: false,
+            random,
+        }),
+        events: Vec::new(),
+    })
+}
+
+fn at(sim: &mut Sim, i: usize) -> &mut Node {
+    sim.nodes[i].station.any().downcast_mut::<Node>().unwrap()
+}
+
+/// Lets each node's host and controller talk, as they would after an application's call, and the radios act on it.
+fn settle(sim: &mut Sim) {
+    let now = sim.now;
+    for i in 0..sim.nodes.len() {
+        at(sim, i).pump(now);
+    }
+    sim.kick();
+}
+
+/// Runs until node `i` has had an event that `want` takes, returning it, and leaves the events after it.
+fn wait(sim: &mut Sim, i: usize, us: u32, want: impl Fn(&HostEvent) -> bool) -> HostEvent {
+    settle(sim);
+    let until = sim.now.add(us);
+    let found = |s: &mut Sim| at(s, i).events.iter().position(&want);
+    let ok = sim.run_until(until, |s| found(s).is_some()) || found(sim).is_some();
+    assert!(
+        ok,
+        "node {} never had what was wanted; it had {:?}",
+        i,
+        at(sim, i).events
+    );
+    let n = at(sim, i);
+    let index = n.events.iter().position(&want).unwrap();
+    let e = n.events[index];
+    n.events.drain(..=index);
+    e
+}
+
+fn done(sim: &mut Sim) -> Result<(), u8> {
+    match wait(sim, 1, 3_000_000, |e| matches!(e, HostEvent::ClientDone { .. })) {
+        HostEvent::ClientDone { result } => result,
+        _ => unreachable!(),
+    }
+}
+
+fn ready_pair() -> Sim {
+    let mut sim = Sim::new(vec![node(PERIPHERAL, &DB, 3), node(CENTRAL, &NONE, 5)]);
+    wait(&mut sim, 0, 100_000, |e| *e == HostEvent::Ready);
+    wait(&mut sim, 1, 100_000, |e| *e == HostEvent::Ready);
+    sim
+}
+
+const PARAMS: ConnParams = ConnParams {
+    interval: 24,
+    latency: 0,
+    timeout: 400,
+};
+
+/// The central finds the peripheral by its advertised service, and connects.
+fn connect(sim: &mut Sim) {
+    let mut data = gap::AdData::new();
+    gap::push(&mut data, ad::FLAGS, &[ad::GENERAL_DISCOVERABLE]);
+    gap::push(&mut data, ad::UUID16_ALL, &[0x0d, 0x18]);
+    let mut name = gap::AdData::new();
+    gap::push(&mut name, ad::NAME_COMPLETE, b"Hermes HR");
+    at(sim, 0).host.advertise(100, true, data.as_slice(), name.as_slice());
+    at(sim, 1).host.scan(true, 60, 30, true);
+    let report = wait(sim, 1, 2_000_000, |e| {
+        matches!(e, HostEvent::AdvReport { kind: 0x04, .. })
+    });
+    let HostEvent::AdvReport { address, data, .. } = report else {
+        unreachable!()
+    };
+    assert_eq!(gap::name(data.as_slice()), Some(&b"Hermes HR"[..]));
+    let adv = at(sim, 1)
+        .events
+        .drain(..)
+        .find(|e| matches!(e, HostEvent::AdvReport { kind: 0x00, .. }));
+    let _ = adv;
+    assert_eq!(address, PERIPHERAL);
+    at(sim, 1).host.stop_scan();
+    at(sim, 1).host.connect(address, PARAMS);
+    assert!(matches!(
+        wait(sim, 1, 2_000_000, |e| matches!(e, HostEvent::Connected { .. })),
+        HostEvent::Connected { role: Role::Master, .. }
+    ));
+    assert_eq!(
+        wait(sim, 0, 100_000, |e| matches!(e, HostEvent::Connected { .. })),
+        HostEvent::Connected {
+            role: Role::Slave,
+            peer: CENTRAL,
+            params: PARAMS
+        }
+    );
+}
+
+/// Discovery of the heart-rate service, its measurement's CCCD, and a subscription to it: the value handle and
+/// the CCCD's.
+fn subscribe(sim: &mut Sim) -> (u16, u16) {
+    assert!(at(sim, 1).host.discover_service(HRS));
+    assert_eq!(done(sim), Ok(()));
+    let services: Vec<Found> = at(sim, 1).host.found().collect();
+    let [Found::Service { start, end }] = services[..] else {
+        panic!("{:?}", services)
+    };
+    assert!(at(sim, 1).host.discover_characteristics(start, end));
+    assert_eq!(done(sim), Ok(()));
+    let found: Vec<Found> = at(sim, 1).host.found().collect();
+    assert_eq!(found.len(), 3, "{:?}", found);
+    let (value, properties) = find_characteristic(found.iter().copied(), MEASUREMENT).unwrap();
+    assert_eq!(properties & SUBSCRIBABLE, NOTIFY);
+    assert!(at(sim, 1).host.discover_descriptors(value + 1, end));
+    assert_eq!(done(sim), Ok(()));
+    let cccd = cccd_of(at(sim, 1).host.found(), value).unwrap();
+    assert!(at(sim, 1).host.write(cccd, &[1, 0]));
+    assert_eq!(done(sim), Ok(()));
+    assert_eq!(
+        wait(sim, 0, 100_000, |e| matches!(e, HostEvent::Server(_))),
+        HostEvent::Server(ServerEvent::Subscribed {
+            handle: value,
+            notify: true,
+            indicate: false
+        })
+    );
+    (value, cccd)
+}
+
+fn notifications(sim: &mut Sim, value: u16, count: u8) {
+    for beat in 0..count {
+        assert!(at(sim, 0).host.notify(value, &[0, 60 + beat]));
+        let e = wait(sim, 1, 1_000_000, |e| matches!(e, HostEvent::Notification { .. }));
+        let HostEvent::Notification { handle, data } = e else {
+            unreachable!()
+        };
+        assert_eq!((handle, data.as_slice()), (value, &[0, 60 + beat][..]));
+    }
+}
+
+#[test]
+fn a_central_finds_a_heart_rate_sensor_discovers_and_subscribes() {
+    let mut sim = ready_pair();
+    connect(&mut sim);
+    assert!(at(&mut sim, 1).host.exchange_mtu());
+    assert_eq!(done(&mut sim), Ok(()));
+    assert_eq!(at(&mut sim, 1).host.connection().unwrap().2, att::MAX_MTU);
+    assert_eq!(
+        wait(&mut sim, 0, 100_000, |e| matches!(e, HostEvent::MtuExchanged { .. })),
+        HostEvent::MtuExchanged { mtu: 65 }
+    );
+    let (value, _) = subscribe(&mut sim);
+    notifications(&mut sim, value, 5);
+
+    // The body sensor's location, read, and the control point written.
+    let found: Vec<Found> = at(&mut sim, 1).host.found().collect();
+    let _ = found;
+    let location = at(&mut sim, 0).host.server.handle_of(HRS, LOCATION).unwrap();
+    assert!(at(&mut sim, 1).host.read(location));
+    assert_eq!(done(&mut sim), Ok(()));
+    assert_eq!(at(&mut sim, 1).host.read_value(), &[1]);
+    let control = at(&mut sim, 0).host.server.handle_of(HRS, CONTROL_POINT).unwrap();
+    assert!(at(&mut sim, 1).host.write(control, &[1]));
+    assert_eq!(done(&mut sim), Ok(()));
+    assert_eq!(
+        wait(&mut sim, 0, 100_000, |e| matches!(e, HostEvent::Server(_))),
+        HostEvent::Server(ServerEvent::Written { handle: control })
+    );
+    assert!(at(&mut sim, 1).host.write(control, &[1, 2]));
+    assert_eq!(done(&mut sim), Err(err::INVALID_ATTRIBUTE_VALUE_LENGTH));
+    assert!(at(&mut sim, 1).host.read(value));
+    assert_eq!(done(&mut sim), Err(err::READ_NOT_PERMITTED));
+
+    // Notifications longer than a data PDU, in two of them, now the MTU's 65.
+    let long: Vec<u8> = (0..32).collect();
+    assert!(at(&mut sim, 0).host.notify(value, &long));
+    let HostEvent::Notification { data, .. } =
+        wait(&mut sim, 1, 1_000_000, |e| matches!(e, HostEvent::Notification { .. }))
+    else {
+        unreachable!()
+    };
+    assert_eq!(data.as_slice(), &long[..]);
+
+    // An indication, confirmed.
+    let alert = at(&mut sim, 0).host.server.handle_of(Uuid::U16(0x1811), ALERT).unwrap();
+    assert!(!at(&mut sim, 0).host.indicate(alert, &[9]), "not subscribed");
+    assert!(at(&mut sim, 1).host.write(alert + 1, &[2, 0]));
+    assert_eq!(done(&mut sim), Ok(()));
+    assert!(at(&mut sim, 0).host.indicate(alert, &[9]));
+    assert!(!at(&mut sim, 0).host.indicate(alert, &[10]), "one at a time");
+    let e = wait(&mut sim, 1, 1_000_000, |e| matches!(e, HostEvent::Indication { .. }));
+    assert!(matches!(e, HostEvent::Indication { handle, .. } if handle == alert));
+    wait(&mut sim, 0, 1_000_000, |e| {
+        *e == HostEvent::Server(ServerEvent::Confirmed)
+    });
+    assert!(at(&mut sim, 0).host.indicate(alert, &[10]));
+
+    // The peripheral asks for other parameters by L2CAP; the central takes them and its controller moves to them.
+    let slower = ConnParams {
+        interval: 40,
+        latency: 0,
+        timeout: 400,
+    };
+    at(&mut sim, 0).host.update_connection(slower);
+    assert_eq!(
+        wait(&mut sim, 1, 1_000_000, |e| matches!(
+            e,
+            HostEvent::ConnParamsRequested { .. }
+        )),
+        HostEvent::ConnParamsRequested {
+            params: slower,
+            accepted: true
+        }
+    );
+    assert_eq!(
+        wait(&mut sim, 0, 1_000_000, |e| matches!(
+            e,
+            HostEvent::ConnParamsUpdated { .. }
+        )),
+        HostEvent::ConnParamsUpdated { params: slower }
+    );
+    assert_eq!(
+        wait(&mut sim, 1, 1_000_000, |e| matches!(
+            e,
+            HostEvent::ConnParamsUpdated { .. }
+        )),
+        HostEvent::ConnParamsUpdated { params: slower }
+    );
+    notifications(&mut sim, value, 2);
+
+    // Fewer channels, and still going.
+    at(&mut sim, 1)
+        .host
+        .set_channel_map(ChannelMap([0x00, 0xff, 0x00, 0x00, 0x00]));
+    sim.run_for(600_000);
+    assert_eq!(
+        sim.ll(0).connection().unwrap().channel_map,
+        ChannelMap([0x00, 0xff, 0x00, 0x00, 0x00])
+    );
+    notifications(&mut sim, value, 2);
+
+    at(&mut sim, 1).host.disconnect(0x13);
+    assert_eq!(
+        wait(&mut sim, 0, 1_000_000, |e| matches!(e, HostEvent::Disconnected { .. })),
+        HostEvent::Disconnected { reason: 0x13 }
+    );
+    assert_eq!(
+        wait(&mut sim, 1, 1_000_000, |e| matches!(e, HostEvent::Disconnected { .. })),
+        HostEvent::Disconnected { reason: 0x16 }
+    );
+    assert!(!at(&mut sim, 0).host.notify(value, &[0, 1]), "no one to notify");
+}
+
+#[test]
+fn the_same_through_a_lossy_air() {
+    let mut sim = ready_pair();
+    let mut rng = Rng::new(42);
+    sim.fate = Box::new(move |_, _, _| match rng.below(20) {
+        0..=2 => Fate::Lose,
+        3 => Fate::Corrupt,
+        _ => Fate::Deliver,
+    });
+    connect(&mut sim);
+    let (value, _) = subscribe(&mut sim);
+    notifications(&mut sim, value, 20);
+}
+
+#[test]
+fn the_controller_and_host_agree_on_credits() {
+    let mut sim = ready_pair();
+    connect(&mut sim);
+    let (value, _) = subscribe(&mut sim);
+    // More notifications at once than the controller has buffers for: the host holds them back, and none are lost.
+    for beat in 0..12u8 {
+        assert!(at(&mut sim, 0).host.notify(value, &[0, beat]));
+    }
+    settle(&mut sim);
+    sim.run_for(1_000_000);
+    let got: Vec<u8> = at(&mut sim, 1)
+        .events
+        .iter()
+        .filter_map(|e| {
+            if let HostEvent::Notification { data, .. } = e {
+                Some(data.as_slice()[1])
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(got, (0..12).collect::<Vec<u8>>());
+}
+
+#[test]
+fn a_peripheral_never_takes_an_update_request_and_sig_rejects_what_it_doesnt_know() {
+    let mut sim = ready_pair();
+    connect(&mut sim);
+    // The central sends an update request, which only a central may take: the peripheral rejects it.
+    let s = l2cap::signal(
+        sig::CONNECTION_PARAMETER_UPDATE_REQUEST,
+        9,
+        &[40, 0, 40, 0, 0, 0, 0x90, 1],
+    );
+    at(&mut sim, 1).host.send(CID_SIGNALING, s.as_slice());
+    let s = l2cap::signal(0x77, 10, &[]);
+    at(&mut sim, 1).host.send(CID_SIGNALING, s.as_slice());
+    settle(&mut sim);
+    sim.run_for(300_000);
+    assert!(
+        !at(&mut sim, 0)
+            .events
+            .iter()
+            .any(|e| matches!(e, HostEvent::ConnParamsRequested { .. }))
+    );
+    assert_eq!(sim.ll(0).connection().unwrap().params, PARAMS);
+    // And an invalid request to a central is answered, and rejected.
+    let bad = ConnParams {
+        interval: 3,
+        latency: 0,
+        timeout: 400,
+    };
+    at(&mut sim, 0).host.update_connection(bad);
+    assert_eq!(
+        wait(&mut sim, 1, 1_000_000, |e| matches!(
+            e,
+            HostEvent::ConnParamsRequested { .. }
+        )),
+        HostEvent::ConnParamsRequested {
+            params: bad,
+            accepted: false
+        }
+    );
+    assert_eq!(
+        wait(&mut sim, 0, 1_000_000, |e| matches!(
+            e,
+            HostEvent::ConnParamsRequested { .. }
+        )),
+        HostEvent::ConnParamsRequested {
+            params: PARAMS,
+            accepted: false
+        }
+    );
+}
+
+#[test]
+fn without_smp_a_pairing_request_is_refused() {
+    let mut sim = ready_pair();
+    connect(&mut sim);
+    at(&mut sim, 1)
+        .host
+        .send(CID_SMP, &[smp::code::PAIRING_REQUEST, 3, 0, 1, 16, 0, 0]);
+    settle(&mut sim);
+    sim.run_for(200_000);
+    let answer = sim
+        .sent
+        .iter()
+        .rev()
+        .find(|s| s.from == 0 && s.pdu.len() > 6 && s.pdu[4] == 6)
+        .map(|s| s.pdu[6..].to_vec());
+    assert_eq!(
+        answer,
+        Some(vec![smp::code::PAIRING_FAILED, smp::reason::PAIRING_NOT_SUPPORTED])
+    );
+}

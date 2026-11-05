@@ -14,6 +14,7 @@ pub mod audio;
 pub mod base64;
 pub mod bbram;
 pub mod bitarray;
+pub mod bluetooth;
 pub mod buf;
 pub mod cache;
 pub mod calendar;
