@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 pub mod aead;
+pub mod cmac;
 pub mod ct;
 pub mod der;
 pub mod drbg;

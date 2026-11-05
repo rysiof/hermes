@@ -100,6 +100,33 @@ pub fn is_valid_key(public_key: &[u8]) -> bool {
     key(public_key).is_ok()
 }
 
+/// Key agreement's public key for a secret scalar: `x` then `y`, 32 bytes each, big-endian, as Bluetooth's SMP
+/// takes them. None if the secret isn't a scalar in 1..n.
+pub fn ecdh_public_key(secret: &[u8; 32]) -> Option<[u8; 64]> {
+    use p256::elliptic_curve::sec1::ToSec1Point;
+    let secret = p256::SecretKey::from_slice(secret).ok()?;
+    let point = secret.public_key().to_sec1_point(false);
+    let mut out = [0; 64];
+    out.copy_from_slice(&point.as_bytes()[1..]);
+    Some(out)
+}
+
+/// ECDH, SP 800-56A's primitive: the `x` coordinate of the peer's point times the secret, big-endian. None if the
+/// secret isn't a scalar, or the peer's key isn't a point on the curve, which a peer could otherwise use to learn the
+/// secret a bit at a time.
+pub fn ecdh(secret: &[u8; 32], peer: &[u8; 64]) -> Option<[u8; 32]> {
+    use p256::elliptic_curve::point::AffineCoordinates;
+    let secret = p256::SecretKey::from_slice(secret).ok()?;
+    let mut sec1 = [0u8; 65];
+    sec1[0] = 0x04;
+    sec1[1..].copy_from_slice(peer);
+    let peer = p256::PublicKey::from_sec1_bytes(&sec1).ok()?;
+    let shared = (peer.to_projective() * *secret.to_nonzero_scalar()).to_affine();
+    let mut out = [0; 32];
+    out.copy_from_slice(shared.x().as_ref());
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,6 +135,30 @@ mod tests {
     #[test]
     fn rfc_6979() {
         crate::kat::p256().unwrap();
+    }
+
+    /// Bluetooth's SMP debug keys, Vol 3 Part H 2.3.5.6.1: each private key's public key, and their DHKey.
+    #[test]
+    fn ecdh_agrees_on_the_smp_debug_keys() {
+        use crate::testutil::hex;
+        let a: [u8; 32] = hex("3f49f6d4 a3c55f38 74c9b3e3 d2103f50 4aff607b eb40b799 5899b8a6 cd3c1abd");
+        let b: [u8; 32] = hex("55188b3d 32f6bb9a 900afcfb eed4e72a 59cb9ac2 f19d7cfb 6b4fdd49 f47fc5fd");
+        let public_a = super::ecdh_public_key(&a).unwrap();
+        let public_b = super::ecdh_public_key(&b).unwrap();
+        assert_eq!(
+            public_a,
+            hex::<64>(concat!(
+                "20b003d2 f297be2c 5e2c83a7 e9f9a5b9 eff49111 acf4fddb cc030148 0e359de6",
+                "dc809c49 652aeb6d 63329abf 5a52155c 766345c2 8fed3024 741c8ed0 1589d28b"
+            ))
+        );
+        let dhkey: [u8; 32] = hex("ec0234a3 57c8ad05 341010a6 0a397d9b 99796b13 b4f866f1 868d34f3 73bfa698");
+        assert_eq!(super::ecdh(&a, &public_b), Some(dhkey));
+        assert_eq!(super::ecdh(&b, &public_a), Some(dhkey));
+        let mut off_curve = public_b;
+        off_curve[63] ^= 1;
+        assert_eq!(super::ecdh(&a, &off_curve), None, "a point not on the curve");
+        assert_eq!(super::ecdh_public_key(&[0; 32]), None, "zero isn't a scalar");
     }
 
     /// RFC 6979's signatures are deterministic, so p256's signer has to come up with exactly them.
