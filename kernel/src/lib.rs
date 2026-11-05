@@ -10,6 +10,8 @@ pub mod adc;
 pub mod audio;
 #[cfg(CONFIG_BBRAM)]
 pub mod bbram;
+#[cfg(all(CONFIG_BT, CONFIG_BT_CTLR))]
+pub mod bluetooth;
 pub mod boot;
 mod bus;
 #[cfg(CONFIG_CACHE_MANAGEMENT)]

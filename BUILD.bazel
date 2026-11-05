@@ -13,6 +13,7 @@ filegroup(
         "//kernel:Kconfig.cellular",
         "//kernel:Kconfig.dfu",
         "//kernel:Kconfig.industrial",
+        "//kernel:Kconfig.bluetooth",
         "//kernel:Kconfig.gui",
         "//kernel:Kconfig.net",
     ],

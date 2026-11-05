@@ -1,0 +1,35 @@
+description: >-
+  Nordic nRF52 RADIO, in its BLE 1M mode, as the link layer's radio. Its timing is a TIMER's, through the PPI's
+  fixed channels, and its link layer's wake-ups another TIMER's, counting alongside it.
+compatible: "nordic,nrf-radio"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  timer:
+    type: phandle
+    required: true
+    description: >-
+      TIMER0, which the PPI's fixed channels 20 to 27 connect to the RADIO: CC0 enables it, CC1 disables a
+      receiver that's heard no address, and captures when one is heard, and CC2 captures a packet's end.
+  wake-timer:
+    type: phandle
+    required: true
+    description: A TIMER started with the first, whose CC0 wakes the link layer. Its interrupt is its node's.
+  ppi:
+    type: phandle
+    required: true
+  rng:
+    type: phandle
+    required: true
+    description: The RNG, for the link layer's seed.
+  clock:
+    type: phandle
+    required: true
+    description: The CLOCK, whose HFXO the RADIO needs running.
+  ficr:
+    type: phandle
+    required: true
+    description: The FICR, whose DEVICEADDR is the 48 bits of the chip's random static address.

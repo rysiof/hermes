@@ -1,0 +1,78 @@
+menu "Bluetooth"
+
+config BT
+	bool "Bluetooth Low Energy: hermes::bluetooth"
+	depends on MULTITHREADING
+	help
+	  Zephyr's subsys/bluetooth: a host over HCI, with GAP, L2CAP, ATT
+	  and a GATT server, and a controller beside it in the same image. See
+	  docs/DESIGN.md §7.49.
+
+if BT
+
+config BT_CTLR
+	bool "The link layer, on the board's radio"
+	default y
+	depends on DT_HAS_NORDIC_NRF_RADIO_ENABLED
+	help
+	  hermes_kcore::bluetooth::ll on an nRF52's RADIO, with HCI to the
+	  host in the same image, as Zephyr's BT_CTLR with its HCI driver
+	  in-process.
+
+config BT_CTLR_CHAN_SEL_2
+	bool "Channel selection algorithm #2"
+	default y
+	depends on BT_CTLR
+	help
+	  Said in advertising and CONNECT_IND, and used when the peer says it
+	  too. Without, every connection hops by algorithm #1.
+
+config BT_BROADCASTER
+	bool "Advertising"
+	default y
+	help
+	  hermes::bluetooth::advertise and stop_advertising.
+
+config BT_OBSERVER
+	bool "Scanning"
+	help
+	  hermes::bluetooth::scan and stop_scan, and their reports.
+
+config BT_PERIPHERAL
+	bool "The peripheral role: connectable advertising"
+	select BT_BROADCASTER
+	help
+	  Connections that a central makes to this, and asking it for other
+	  parameters by L2CAP's LE signalling.
+
+config BT_CENTRAL
+	bool "The central role: making connections"
+	select BT_OBSERVER
+	help
+	  hermes::bluetooth::connect, and a central's updates to its
+	  connection's parameters and channel map.
+
+config BT_GATT_CLIENT
+	bool "GATT's client: discovery, reads, writes and subscriptions"
+	help
+	  hermes::bluetooth::gatt's client side. The server's always there.
+
+config BT_SMP
+	bool "SMP: LE Secure Connections pairing"
+	depends on BT_CTLR
+	help
+	  Pairing by Just Works, with P-256 and AES-CMAC from kernel/crypto,
+	  and keys and nonces from the radio's chip's RNG. Without it, a
+	  request to pair is answered with Pairing Not Supported.
+
+config BT_RX_STACK_SIZE
+	int "The host's thread's stack"
+	default 8192
+
+config BT_RX_PRIO
+	int "The host's thread's priority"
+	default 2
+
+endif
+
+endmenu

@@ -451,6 +451,11 @@ impl LinkLayer {
         self.rx.pop()
     }
 
+    /// Whether there's anything for the controller to tell its host.
+    pub fn has_news(&self) -> bool {
+        !self.events.is_empty() || !self.rx.is_empty()
+    }
+
     pub fn is_advertising(&self) -> bool {
         matches!(self.state, State::Advertising(_))
     }

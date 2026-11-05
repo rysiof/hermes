@@ -56,6 +56,50 @@
             rx-pin = <8>;
         };
 
+        /* The RADIO, and what its link layer uses beside it: see docs/DESIGN.md §7.49. Those are "reserved", as
+         * Zephyr has a peripheral that another's driver owns, so that no driver of their own is built for them. */
+        radio: radio@40001000 {
+            compatible = "nordic,nrf-radio";
+            reg = <0x40001000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <1 0>;
+            timer = <&timer0>;
+            wake-timer = <&timer1>;
+            ppi = <&ppi>;
+            rng = <&rng>;
+            clock = <&clock>;
+            ficr = <&ficr>;
+        };
+
+        timer0: timer@40008000 {
+            compatible = "nordic,nrf-timer";
+            reg = <0x40008000 0x1000>;
+            status = "reserved";
+        };
+
+        timer1: timer@40009000 {
+            compatible = "nordic,nrf-timer";
+            reg = <0x40009000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <9 0>;
+            status = "reserved";
+        };
+
+        rng: rng@4000d000 {
+            reg = <0x4000d000 0x1000>;
+            status = "reserved";
+        };
+
+        ppi: ppi@4001f000 {
+            reg = <0x4001f000 0x1000>;
+            status = "reserved";
+        };
+
+        ficr: ficr@10000000 {
+            reg = <0x10000000 0x1000>;
+            status = "reserved";
+        };
+
         rtc1: rtc@40011000 {
             compatible = "nordic,nrf-rtc";
             reg = <0x40011000 0x1000>;
