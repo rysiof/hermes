@@ -4,6 +4,8 @@ udp: 19 bytes to \[fe80::f6ce:3600:0:2\]:4242, and back
 udp: 300 bytes, in 4 fragments, and back
 node1: coap: 2\.05 from \[fe80::f6ce:3600:0:1\]:\d+
 coap: GET /lowpan: 2\.05 "hello from the server, over 6LoWPAN"
+scapy: 1 frame with a bad FCS dropped
+scapy: "from scapy" from \[fe80::f6ce:3600:0:5\]:1111
 unreachable: no acknowledgement, after 3 retries
-radio: \d+ frames out, \d+ in, \d+ acknowledgements sent, \d+ received, 0 with a bad FCS
+radio: \d+ frames out, \d+ in, \d+ acknowledgements sent, \d+ received, 1 with a bad FCS
 done

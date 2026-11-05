@@ -6,6 +6,8 @@ use core::net::{Ipv6Addr, SocketAddr};
 
 pub const ECHO_PORT: u16 = 4242;
 pub const COAP_PORT: u16 = hermes_kcore::net::coap::PORT;
+/// Where the frames scapy made are sent.
+pub const SCAPY_PORT: u16 = 4243;
 pub const CLIENT: u64 = 0xf4ce_3600_0000_0001;
 pub const SERVER: u64 = 0xf4ce_3600_0000_0002;
 /// Nobody: frames to it are never acknowledged.

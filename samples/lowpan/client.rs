@@ -95,6 +95,28 @@ fn entry() {
         }
     }
 
+    // Two frames scapy made, which the runner puts on the air when it sees each line below: a datagram from
+    // a node of its own with its FCS wrong, which is dropped, and then the same as it should be, compressed
+    // by scapy's IPHC.
+    let scapy = UdpSocket::bind(anywhere(SCAPY_PORT)).unwrap();
+    let before = ieee802154::stats();
+    println!("inject: a bad FCS");
+    let mut buffer = [0; 64];
+    if scapy.recv_from(&mut buffer, Timeout::from_millis(500)).is_ok() {
+        fail("a frame with a bad FCS was taken");
+    }
+    let after = ieee802154::stats();
+    println!("scapy: {} frame with a bad FCS dropped", after.radio.rx_bad_fcs - before.radio.rx_bad_fcs);
+    println!("inject: a good one");
+    match scapy.recv_from(&mut buffer, Timeout::from_millis(5000)) {
+        Ok((count, from)) => println!(
+            "scapy: \"{}\" from {}",
+            core::str::from_utf8(&buffer[..count]).unwrap_or("?"),
+            from
+        ),
+        Err(_) => fail("nothing from scapy"),
+    }
+
     // Nobody's there: the frame goes out four times, and is given up on.
     let before = ieee802154::stats();
     let _ = socket.send_to(b"anyone?", at(NOBODY, ECHO_PORT), Timeout::from_millis(5000));

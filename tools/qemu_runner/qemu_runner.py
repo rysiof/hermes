@@ -929,6 +929,7 @@ def renode_command(args):
             f"--image={args.image}",
             *[f"--peer-image={image}" for image in args.renode_peer_image],
             f"--capture={air_capture()}",
+            *[f"--inject={spec}" for spec in args.renode_inject],
             f"--exit-kind={args.exit_kind}",
             *[f"--command={c}" for c in args.renode_command],
         ]
@@ -1105,6 +1106,7 @@ def main():
         " run by its exit status.",
     )
     parser.add_argument("--air-check-arg", action="append", default=[])
+    parser.add_argument("--renode-inject", action="append", default=[], help="For renode_radio.py's --inject.")
     args = parser.parse_args()
     if args.scenario:
         return run_scenario(args)

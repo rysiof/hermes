@@ -29,6 +29,13 @@ hermes_sample(
         "--coap",
         "--unanswered=f4ce360000000063",
     ],
+    # By scapy 2.8.0, from fe80::f6ce:3600:0:5 to the client, port 4243: Dot15d4FCS, LoWPAN_IPHC and
+    # LoWPAN_NHC_UDP over IPv6 and UDP, "from scapy", first with the last byte of its FCS changed. A frame
+    # each, as two at once on Renode's medium would be one over the other in the RADIO's buffer.
+    renode_inject = [
+        "inject: a bad FCS=41cc50cdab010000000036cef4050000000036cef47e33f004571093ca0c66726f6d2073636170798d93",
+        "inject: a good one=41cc50cdab010000000036cef4050000000036cef47e33f004571093ca0c66726f6d2073636170798dc9",
+    ],
     renode_peers = [":lowpan_server"],
     timeout_secs = 180,
     transcript = "transcript.txt",

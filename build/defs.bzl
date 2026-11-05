@@ -169,7 +169,7 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" {secure}--consol
             ] + (["--power-cuts={}".format(ctx.attr.power_cuts)] if ctx.attr.power_cuts else []) + (["--coredump"] if ctx.attr.coredump else []) + (["--echo-peer"] if ctx.attr.echo_peer else []) + ['--echo-peer-expect="{}"'.format(e) for e in ctx.attr.echo_peer_expect] + (["--bench"] if ctx.attr.bench else []) + (["--net-peer"] if ctx.attr.net_peer else []) + (["--net-raw-peer"] if ctx.attr.net_raw_peer else []) + [
                 '--renode-peer-image="{}"'.format(f.short_path)
                 for f in ctx.files.renode_peers
-            ] + (['--air-check="{}"'.format(ctx.executable.air_check.short_path)] if ctx.attr.air_check else []) + ['--air-check-arg="{}"'.format(a) for a in ctx.attr.air_check_args]),
+            ] + (['--air-check="{}"'.format(ctx.executable.air_check.short_path)] if ctx.attr.air_check else []) + ['--air-check-arg="{}"'.format(a) for a in ctx.attr.air_check_args] + ['--renode-inject="{}"'.format(a) for a in ctx.attr.renode_inject]),
         ),
     )
     expected = [f for f in (ctx.file.log_expect, ctx.file.telemetry_expect, ctx.file.session, ctx.file.transcript, ctx.file.audio_expect, ctx.file.can_peer, ctx.file.disk_peer, ctx.file.frame_peer, ctx.file.serial_peer) if f] + ctx.files.peer_data
@@ -239,6 +239,7 @@ _hermes_qemu_test = rule(
         "renode_peers": attr.label_list(allow_files = True),
         "air_check": attr.label(executable = True, cfg = "target"),
         "air_check_args": attr.string_list(),
+        "renode_inject": attr.string_list(),
         "_runner": attr.label(
             default = "//tools/qemu_runner",
             cfg = "target",
@@ -379,7 +380,7 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = [], disk_peer = None, disk_peer_args = [], power_cuts = 0, coredump = False, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], golden = [], echo_peer = False, echo_peer_expect = [], renode_peers = [], air_check = None, air_check_args = []):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = [], disk_peer = None, disk_peer_args = [], power_cuts = 0, coredump = False, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], golden = [], echo_peer = False, echo_peer_expect = [], renode_peers = [], air_check = None, air_check_args = [], renode_inject = []):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
@@ -460,7 +461,8 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
     in a machine of its own beside the test's, their radios on one IEEE 802.15.4 medium, their consoles' lines
     in the output as `nodeN: ...`, and what's on the air captured: see `tools/qemu_runner/renode_radio.py`.
     `air_check` is a program given that capture, `--pcap PATH`, and `air_check_args`, which fails the run by
-    its exit status: see `tools/lowpan_peer/air_check.py`.
+    its exit status: see `tools/lowpan_peer/air_check.py`. `renode_inject` are frames made elsewhere, as
+    `TEXT=PSDU,...` in hex, put on the air when the test's node prints a line with TEXT in it.
     """
     _binary(name + "_bin", srcs, deps, modules, compile_data)
     labels = _config_inputs(name, conf, overlay)
@@ -514,6 +516,7 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             renode_peers = ["{}_{}".format(p, board) for p in renode_peers],
             air_check = air_check,
             air_check_args = air_check_args,
+            renode_inject = renode_inject,
             secure_image = BOARDS[board].get("secure_image"),
             renode_platform = BOARDS[board].get("renode_platform"),
             size = size,
@@ -522,7 +525,7 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
         tests.append(":" + test_name)
     native.test_suite(name = name, tests = tests)
 
-def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf = None, overlay = None, modules = [], compile_data = [], timeout_secs = 60, size = "small", disk = "", disk_size = "", disk_mkfs = "", disk_put_files = {}, qemu_args = [], session = None, net_peer = False, audio_expect = None, feed = [], boot = None, expect_resets = 0, can_peer = None, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], bench = False, golden = [], renode_peers = [], air_check = None, air_check_args = []):
+def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf = None, overlay = None, modules = [], compile_data = [], timeout_secs = 60, size = "small", disk = "", disk_size = "", disk_mkfs = "", disk_put_files = {}, qemu_args = [], session = None, net_peer = False, audio_expect = None, feed = [], boot = None, expect_resets = 0, can_peer = None, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], bench = False, golden = [], renode_peers = [], air_check = None, air_check_args = [], renode_inject = []):
     """A sample: an image per board to run, as `<name>_<board>`, just as `hermes_image` makes, and a
     test per board, as `<name>_test_<board>`, that runs it and holds what it prints to `transcript`.
 
@@ -599,6 +602,7 @@ def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf 
             renode_peers = ["{}_{}".format(p, board) for p in renode_peers],
             air_check = air_check,
             air_check_args = air_check_args,
+            renode_inject = renode_inject,
             secure_image = BOARDS[board].get("secure_image"),
             renode_platform = BOARDS[board].get("renode_platform"),
             size = size,

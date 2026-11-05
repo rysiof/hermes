@@ -7,7 +7,10 @@ docs/DESIGN.md §7.50.
 - The other nodes' consoles are read too, and their lines go to stdout as `nodeN: ...`, between node 0's.
 - A SLIP radio of Renode's own, `CreateSlipRadio`, on the same medium and channel, hears every frame that
   goes on the air and writes it to a pcap file, link type 195 (IEEE 802.15.4 with its FCS), for a check on
-  the host to decode. It never sends.
+  the host to decode.
+- It sends only what `--inject` gives it, frames made elsewhere, each when node 0 prints a line with a text
+  in it. Renode's SLIP radio passes on what's written to it as it is, its END byte and all, without undoing
+  SLIP's escapes, so a frame given here mustn't have 0xC0 in it.
 
 This is the least that runs two nodes: a multi-machine mode for the runner in general, with BLE's medium
 too, is another branch's.
@@ -127,6 +130,12 @@ def main():
     parser.add_argument("--exit-kind", required=True, choices=["semihosting"])
     parser.add_argument("--channel", type=int, default=26, help="The 802.15.4 channel the sniffer listens on.")
     parser.add_argument("--capture", help="Where the pcap of what was on the air goes.")
+    parser.add_argument(
+        "--inject",
+        action="append",
+        default=[],
+        help="TEXT=PSDU,PSDU...: when node 0 prints a line with TEXT in it, these PSDUs, in hex, go on the air.",
+    )
     parser.add_argument("--command", action="append", default=[])
     parser.add_argument("--log")
     args = parser.parse_args()
@@ -215,10 +224,30 @@ def main():
     partial = [b""] * len(consoles)
     raw_frame = bytearray()
 
+    injections = []
+    for spec in args.inject:
+        text, _, frames = spec.partition("=")
+        injections.append((text.encode(), [bytes.fromhex(f) for f in frames.split(",") if f]))
+
+    def inject(line):
+        for text, frames in list(injections):
+            if text in line:
+                injections.remove((text, frames))
+                for psdu in frames:
+                    # As the RADIO puts it on the medium: an address byte, the PHR, the PSDU.
+                    raw = bytes([0, len(psdu)]) + psdu
+                    if SLIP_END in raw:
+                        sys.stderr.write(f"renode: can't inject {psdu.hex()}: Renode's SLIP radio would cut it at 0xC0\n")
+                        continue
+                    os.write(slip, raw + bytes([SLIP_END]))
+                sys.stderr.write(f"renode: injected {len(frames)} frames on {text.decode()!r}\n")
+
     def take(index, data):
         partial[index] += data
         *lines, partial[index] = partial[index].split(b"\n")
         for line in lines:
+            if index == 0:
+                inject(line)
             out.write((f"node{index}: ".encode() if index else b"") + line + b"\n")
         out.flush()
 
