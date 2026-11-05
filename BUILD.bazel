@@ -15,5 +15,6 @@ filegroup(
         "//kernel:Kconfig.industrial",
         "//kernel:Kconfig.gui",
         "//kernel:Kconfig.net",
+        "//lib/c:Kconfig",
     ],
 )

@@ -1000,6 +1000,15 @@ pub(crate) fn exit_with_code(code: usize) -> ! {
     unreachable!("exited thread was rescheduled");
 }
 
+/// Ends the current thread from wherever it is in its calls, as returning from its entry would, with
+/// `code` as what [`Thread::end`] and a dynamic thread's `join` say it left. Nothing on its stack is
+/// dropped: that's the caller's to see to, as it is for C's `pthread_exit`, which this is for.
+pub fn exit(code: usize) -> ! {
+    assert!(!crate::irq::in_isr(), "ending a thread from an interrupt handler");
+    crate::sync::assert_no_spinlock_held();
+    exit_with_code(code)
+}
+
 /// Marks the current thread finished. It keeps running until the next reschedule, which the
 /// caller has to do, with interrupts masked and no more use of this thread's user state.
 pub(crate) fn end_current(end: ThreadEnd) {

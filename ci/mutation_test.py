@@ -25,6 +25,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py usb:       # the USB host: xHCI's rings and ports, descriptors, and the classes
     ci/mutation_test.py renode:    # Renode's boards, their drivers and how a run on Renode ends
     ci/mutation_test.py archs2:    # the hypervisor's partitions, CPU frequency scaling, and Lakemont's Pentium
+    ci/mutation_test.py capi:      # C: its library, hermes.h and POSIX
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1856,6 +1857,48 @@ MUTATIONS = [
  # §7.48: Lakemont's Pentium, which refuses i686's instructions, and what had used them.
  ('archs2: lakemont: a pentium pro', 'build/registry.bzl', '            "pentium,+apic",', '            "qemu32",', '//tests/arch_conformance:i586_qemu_x86_lakemont'),
  ('archs2: lakemont: cmov by cmov', 'third_party/rust/BUILD.crates.bazel', '        "@platforms//cpu:i386": ["--cfg=miri"],', '        "@platforms//cpu:i386": [],', '//tests/crypto:kat_qemu_x86_lakemont'),
+ ('capi: a joined thread joined again', 'lib/c/src/thread.rs', '    record.state = State::Free;\n    Ok(record.value)', '    Ok(record.value)', '//tests/c:posix_qemu_riscv64'),
+ ('capi: a thread joins itself', 'lib/c/src/thread.rs', '        if index == me {\n            return Err(code::EDEADLK);\n        }\n', '', '//tests/c:posix_qemu_riscv32'),
+ ('capi: a thread detached twice', 'lib/c/src/thread.rs', '        if record.detached {\n            return Err(code::EINVAL);\n        }\n        record.detached = true;', '        record.detached = true;', '//tests/c:posix_qemu_arm64'),
+ ("capi: a handle to a thread that's gone names the next in its slot", 'lib/c/src/thread.rs', '(record.state != State::Free && handle_of(index, record.generation) == handle)', '(record.state != State::Free)', '//tests/c:posix_qemu_x86_64'),
+ ('capi: a thread starts before its record', 'lib/c/src/thread.rs', '    STARTED[index]\n        .take(Timeout::Forever)\n        .expect("waiting forever can\'t fail");\n', '', '//tests/c:posix_qemu_riscv64'),
+ ('capi: POSIX priorities the wrong way up', 'lib/c/src/thread.rs', '(most - posix) as Priority', 'posix as Priority', '//tests/c:posix_qemu_cortex_m3'),
+ ('capi: one errno for every thread', 'lib/c/src/errno.rs', '    ERRNO.0[slot()].get()', '    ERRNO.0[0].get()', '//tests/c:posix_qemu_riscv64'),
+ ("capi: a new thread has its slot's last errno", 'lib/c/src/thread.rs', '    errno::reset(index);\n', '', '//tests/c:posix_qemu_riscv64'),
+ ('capi: a NORMAL mutex counts its owner', 'lib/c/src/posix/mutex.rs', '    if kernel.holder() == Some(me) {', '    if kernel.holder() == Some(me) && kind == ERRORCHECK {', '//tests/c:posix_qemu_riscv64'),
+ ('capi: an ERRORCHECK mutex locked twice', 'lib/c/src/posix/mutex.rs', '            ERRORCHECK => return code::EDEADLK,', '            ERRORCHECK => {}', '//tests/c:posix_qemu_arm64'),
+ ("capi: unlocking another's mutex not refused", 'lib/c/src/sync.rs', '        MutexError::NotOwner => code::EPERM,', '        MutexError::NotOwner => 0,', '//tests/c:posix_qemu_x86_64'),
+ ('capi: a locked mutex destroyed', 'lib/c/src/posix/mutex.rs', '    if kernel.holder().is_some() {\n        return code::EBUSY;\n    }\n', '', '//tests/c:posix_qemu_riscv32'),
+ ("capi: a timed lock waits past its deadline", 'lib/c/src/posix/mutex.rs', 'Wait::Until(deadline) => time::wait_until(CLOCK_REALTIME, deadline, |timeout| {\n            kernel.lock(timeout).map_err(mutex_error)\n        }),', 'Wait::Until(_) => kernel.lock(Timeout::Forever).map_err(mutex_error),', '//tests/c:opts_mutex_qemu_riscv64'),
+ ("capi: a condition variable's clock ignored", 'lib/c/src/posix/mutex.rs', '            let clock = unsafe { (*cond).clock };', '            let clock = unsafe { (*cond).clock } * 0 + time::CLOCK_REALTIME;', '//tests/c:posix_qemu_arm64'),
+ ('capi: nanosleep sleeps short', 'lib/c/src/posix/clock.rs', '        time::sleep_nanos(nanos);', '        time::sleep_nanos(nanos / 2);', '//tests/c:posix_qemu_riscv64'),
+ ("capi: hermes.h's forever is no wait", 'lib/c/src/sync.rs', '        ms if ms < 0 => Timeout::Forever,', '        ms if ms < 0 => Timeout::NoWait,', '//tests/c:api_qemu_riscv64'),
+ ('capi: message queues in order, not by priority', 'lib/c/src/msgq.rs', '.position(|(p, _, _)| *p < priority)', '.position(|_| false)', '//tests/c:posix_qemu_riscv64'),
+ ('capi: a message too big for the queue taken', 'lib/c/src/msgq.rs', '        if message.len() > guard.size {\n            return Err(code::EMSGSIZE);\n        }\n', '', '//tests/c:posix_qemu_riscv32'),
+ ("capi: a buffer smaller than the queue's messages taken", 'lib/c/src/msgq.rs', '        if out.len() < guard.size {', '        if false {', '//tests/c:posix_qemu_riscv64'),
+ ('capi: timer overruns not counted', 'lib/c/src/timer.rs', 'slot.overrun = (count - 1).min(i32::MAX as u32) as c_int;', 'slot.overrun = 0;', '//tests/c:posix_qemu_riscv64'),
+ ("capi: a timer's time left is none", 'lib/c/src/timer.rs', '            return self.value - since;', '            return 0;', '//tests/c:posix_qemu_x86_64'),
+ ('capi: a signal taken for SIGEV_NONE', 'lib/c/src/posix/timer.rs', '            SIGEV_SIGNAL => return errno::fail(code::ENOTSUP),', '            SIGEV_SIGNAL => Notify::None,', '//tests/c:posix_qemu_riscv64'),
+ ("capi: keys' destructors not run", 'lib/c/src/thread.rs', '    crate::posix::pthread::run_destructors(index);\n', '', '//tests/c:posix_qemu_riscv64'),
+ ('capi: pthread_once runs more than once', 'lib/c/src/posix/pthread.rs', '            if state == 0 {\n                once.state = 1;\n            }\n', '', '//tests/c:posix_qemu_cortex_m3'),
+ ("capi: a thread's policy forgotten", 'lib/c/src/posix/pthread.rs', 'policy.write(thread::policy(handle, None).unwrap_or(SCHED_RR));', 'policy.write(SCHED_RR);', '//tests/c:opts_attr_qemu_riscv64'),
+ ('capi: a named semaphore made again over O_EXCL', 'lib/c/src/posix/semaphore.rs', '        Some(_) if flags & O_CREAT != 0 && flags & O_EXCL != 0 => return fail(code::EEXIST),\n', '', '//tests/c:posix_qemu_riscv64'),
+ ('capi: readers ahead of a waiting writer of their priority', 'lib/c/libc/posix.c', '    while (lock->__writer != 0 || writer_waiting_at(lock, priority)) {', '    while (lock->__writer != 0 || (writer_waiting_at(lock, priority) && 0)) {', '//tests/c:posix_qemu_riscv64'),
+ ('capi: O_APPEND ignored', 'lib/c/src/posix/fs.rs', '        if flags & O_APPEND != 0 {', '        if false {', '//tests/c:files_qemu_riscv64'),
+ ('capi: O_EXCL ignored', 'lib/c/src/posix/fs.rs', 'if flags & O_CREAT != 0 && flags & O_EXCL != 0 && kfs::metadata(path).is_ok() {', 'if false {', '//tests/c:files_qemu_arm64'),
+ ('capi: not the lowest free descriptor', 'lib/c/src/fd.rs', 'let index = (FIRST..OPEN_MAX).find(|&index| table[index].is_none());', 'let index = (FIRST..OPEN_MAX).rev().find(|&index| table[index].is_none());', '//tests/c:files_qemu_riscv64'),
+ ("capi: a socket address's port in the host's order", 'lib/c/src/posix/socket.rs', 'bytes[2..4].copy_from_slice(&v4.port().to_be_bytes());', 'bytes[2..4].copy_from_slice(&v4.port().to_le_bytes());', '//tests/c:sockets_qemu_riscv64'),
+ ('capi: realloc loses what was there', 'lib/c/src/heap.rs', 'core::ptr::copy_nonoverlapping(ptr.cast::<u8>(), new.cast::<u8>(), old.min(size));', 'core::ptr::copy_nonoverlapping(ptr.cast::<u8>(), new.cast::<u8>(), 0);', '//tests/c:libc_qemu_riscv64'),
+ ('capi: strtol overflow not said', 'lib/c/libc/stdlib.c', '            *overflow = 1;\n', '', '//tests/c:libc_qemu_cortex_m3'),
+ ("capi: x86_64's va_arg of a double from where SSE would be", 'lib/c/include/stdarg.h', '        double: __hermes_va_double(__builtin_va_arg(ap, unsigned long long)),             \\', '        double: __builtin_va_arg(ap, double),             \\', '//tests/c:libc_qemu_x86_64'),
+ ("capi: C's mutex smaller than Rust's", 'lib/c/include/hermes/_cdefs.h', '#define __HERMES_KMUTEX_WORDS 6', '#define __HERMES_KMUTEX_WORDS 5', '//samples/c_hello:c_hello_test_qemu_riscv64'),
+ ('capi: GPIO active low ignored', 'lib/c/src/device.rs', '                active_low: flags & ACTIVE_LOW != 0,', '                active_low: false,', '//tests/c:api_qemu_cortex_m3'),
+ ('capi: nobody at an I2C address is EIO', 'lib/c/src/device.rs', '            I2cError::AddressNack => -code::ENXIO,', '            I2cError::AddressNack => -code::EIO,', '//tests/c:api_qemu_riscv32'),
+ ('capi: CMSIS threads run before osKernelStart', 'lib/c/libc/cmsis_os2.c', '    if (state == osKernelReady || state == osKernelInactive) {', '    if (0) {', '//tests/c:cmsis_qemu_riscv64'),
+ ("capi: a CMSIS mutex that isn't recursive taken twice", 'lib/c/libc/cmsis_os2.c', '    if (m->owner == me && !m->recursive) {', '    if (0) {', '//tests/c:cmsis_qemu_arm64'),
+ ('capi: CMSIS flags waited for all as any', 'lib/c/libc/cmsis_os2.c', 'int ready = (options & osFlagsWaitAll) ? (now & flags) == flags : (now & flags) != 0;', 'int ready = (now & flags) != 0;', '//tests/c:cmsis_qemu_riscv64'),
+ ('capi: a CMSIS semaphore released past its most', 'lib/c/libc/cmsis_os2.c', '    if (hermes_sem_count(&s->sem) >= s->max) {', '    if (0) {', '//tests/c:cmsis_qemu_cortex_m3'),
+ ('capi: a CMSIS pool takes back what it never gave', 'lib/c/libc/cmsis_os2.c', '    if (at < start || at >= start + (size_t)p->count * stride || (size_t)(at - start) % stride != 0) {', '    if (at == NULL && stride != 0 && start != NULL) {', '//tests/c:cmsis_qemu_x86_64'),
 ]
 
 def host_test_limit(target):

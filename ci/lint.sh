@@ -98,6 +98,20 @@ for board in "${!PLATFORMS[@]}"; do
             done
             ;;
     esac
+    # The C library's Rust half, on the boards with a C toolchain (build/c.bzl's C_BOARDS): with the least an image
+    # with C has, and with every option of POSIX's and CMSIS's, sockets too where there's networking.
+    case "${board}" in
+        native_sim | qemu_leon3 | qemu_xtensa) ;;
+        *)
+            c_all="POSIX_API=y,CMSIS_RTOS_V2=y,FILE_SYSTEM=y"
+            [[ "${board}" != qemu_cortex_m0 ]] && c_all="${c_all},NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_SOCKETS_POSIX_NAMES=y"
+            for extra in "DYNAMIC_THREAD=y" "${c_all}"; do
+                bazel build --config=lint --keep_going \
+                    "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                    "--//build:kconfig_extra=${extra}" //lib/c:hermes_c || status=1
+            done
+            ;;
+    esac
     # Networking's off by default, with most of its code in what it turns on, and industrial networking's
     # with it. Cortex-M0 can't have it.
     if [[ "${board}" != qemu_cortex_m0 ]]; then

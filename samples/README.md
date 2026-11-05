@@ -77,6 +77,9 @@ several CPUs, and the host simulator, which runs each sample again under 10 seed
 | `gptp` | The same with 802.1AS's profile, on Ethernet, peer to peer, with the neighbour's delay and rate | 4 with virtio-net, against `ptp4l` with `gPTP.cfg` |
 | `opcua_server` | A heated tank as an OPC UA server that asyncua's client browses, reads, writes and subscribes to, watching the tank warm and cool | 4 with virtio-net, against asyncua on a tap device |
 | `modbus_pymodbus` | The Modbus PLC with pymodbus's client on it by every function code it has and the exceptions it gives, then the image's client on pymodbus's server | 4 with virtio-net, against pymodbus on a tap device |
+| `c_hello` | C: what clang built it for, the heap, printf's floating point, and a thread of hermes.h's, joined | 40 with a C toolchain, all but `native_sim`, `qemu_leon3` and `qemu_xtensa` |
+| `coremark` | EEMBC's CoreMark 1.01, its own Linux port unchanged, on two pthreads: a run by its rules, ten seconds or more, "Correct operation validated" | 5, one of each main architecture |
+| `coremark_crc` | The same for 200 iterations, too few to time, with every CRC CoreMark knows, and the final one the host's own build gives | 38 with a C toolchain, not the two with 16 KiB of RAM |
 
 ## The app store
 

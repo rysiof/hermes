@@ -1,0 +1,8 @@
+Hello World! This is C on Hermes\.
+program: c_hello, with 0 argument\(s\)
+compiled by clang \d+\.\d+ for (aarch64|arm|riscv64|riscv32|x86_64|x86|mips), (32|64)-bit, little endian
+from, the heap, 14 bytes
+pi is about 3\.14159, and e about 2\.718e\+00
+on another thread: doubled to 42
+joined it: 42
+uptime: \d+ ms
