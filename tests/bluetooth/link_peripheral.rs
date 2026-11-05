@@ -3,16 +3,13 @@
 #![no_std]
 #![no_main]
 
-use core::sync::atomic::{AtomicU32, Ordering};
 use hermes::bluetooth::{self, Event, Service, gap};
 use hermes::time::uptime_millis;
 
 static NONE: [Service; 0] = [];
 
-static CONNECTED_AT: AtomicU32 = AtomicU32::new(0);
-
 hermes::ktest! {
-    fn advertises_and_is_connected() {
+    fn is_connected_and_times_out_when_the_central_goes() {
         bluetooth::enable(&NONE).unwrap();
         let mut data = gap::AdData::new();
         gap::push(&mut data, gap::ad::FLAGS, &[gap::ad::GENERAL_DISCOVERABLE]);
@@ -22,12 +19,10 @@ hermes::ktest! {
             Some(Event::Connected { params, .. }) => assert_eq!(params.timeout, 100),
             other => panic!("{:?}", other),
         }
-        CONNECTED_AT.store(uptime_millis() as u32, Ordering::Relaxed);
-    }
+        let connected_at = uptime_millis();
 
-    fn the_central_going_is_a_supervision_timeout() {
         let e = bluetooth::wait_for(10_000, |e| matches!(e, Event::Disconnected { .. }));
-        let took = uptime_millis() as u32 - CONNECTED_AT.load(Ordering::Relaxed);
+        let took = uptime_millis() - connected_at;
         assert_eq!(e, Some(Event::Disconnected { reason: 0x08 }));
         // Its half second, then the 1 s timeout from the last packet heard, and an event or two either way.
         assert!((1_400..1_700).contains(&took), "{} ms", took);

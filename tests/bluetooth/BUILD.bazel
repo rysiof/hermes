@@ -92,3 +92,57 @@ hermes_air_test(
         "//samples/bluetooth/peripheral_hr:zephyr_central.txt": "zephyr",
     },
 )
+
+# SMP's LE Secure Connections pairing, Just Works, from either end against Zephyr's own, whose SMP checks this one's
+# commitment and DHKey check as this checks its, and between two of Hermes's. Encryption isn't tried: Renode has no
+# model of the nRF52840's CCM, which Zephyr's controller would need, and this link layer has none of its own.
+hermes_image(
+    name = "pairing_central",
+    srcs = ["pairing_central.rs"],
+    boards = _BOARD,
+    conf = "pairing_central.conf",
+)
+
+hermes_image(
+    name = "pairing_peripheral",
+    srcs = ["pairing_peripheral.rs"],
+    boards = _BOARD,
+    conf = "pairing_peripheral.conf",
+)
+
+hermes_air_test(
+    name = "pairing_central_test",
+    board = "nrf52840dk",
+    kinds = {"zephyr": "stranger"},
+    node_commands = {"central": ficr_address("0x55667788")},
+    nodes = {
+        ":pairing_central_nrf52840dk": "central",
+        "@zephyr_peripheral_hr//file": "zephyr",
+    },
+    transcripts = {"zephyr_paired_peripheral.txt": "zephyr"},
+)
+
+hermes_air_test(
+    name = "pairing_peripheral_test",
+    board = "nrf52840dk",
+    kinds = {"zephyr": "stranger"},
+    node_commands = {"peripheral": ficr_address("0x11223344")},
+    nodes = {
+        ":pairing_peripheral_nrf52840dk": "peripheral",
+        "@zephyr_central_hr//file": "zephyr",
+    },
+    transcripts = {"zephyr_paired_central.txt": "zephyr"},
+)
+
+hermes_air_test(
+    name = "pairing_test",
+    board = "nrf52840dk",
+    node_commands = {
+        "central": ficr_address("0x55667788"),
+        "peripheral": ficr_address("0x11223344"),
+    },
+    nodes = {
+        ":pairing_central_nrf52840dk": "central",
+        ":pairing_peripheral_nrf52840dk": "peripheral",
+    },
+)

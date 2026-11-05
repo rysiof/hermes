@@ -8,12 +8,10 @@ use hermes::bluetooth::{self, Error, Service, gap};
 static NONE: [Service; 0] = [];
 
 hermes::ktest! {
-    fn connectable_advertising_isnt_built() {
+    fn broadcasts_for_three_seconds_and_isnt_connectable() {
         bluetooth::enable(&NONE).unwrap();
         assert_eq!(bluetooth::advertise(100, true, &[], &[]), Err(Error::NotSupported));
-    }
 
-    fn broadcasts_for_three_seconds() {
         let mut data = gap::AdData::new();
         gap::push(&mut data, gap::ad::FLAGS, &[0x04]);
         gap::push(&mut data, gap::ad::NAME_COMPLETE, b"beacon");

@@ -14,7 +14,7 @@ const PARAMS: ConnParams = ConnParams {
 };
 
 hermes::ktest! {
-    fn connects_to_the_peripheral() {
+    fn connects_stays_half_a_second_and_goes() {
         bluetooth::enable(&NONE).unwrap();
         bluetooth::scan(false, 30, 30, true).unwrap();
         let peer = loop {
@@ -29,9 +29,7 @@ hermes::ktest! {
         bluetooth::stop_scan().unwrap();
         bluetooth::connect(peer, PARAMS).unwrap();
         assert!(matches!(bluetooth::wait_for(10_000, |e| matches!(e, Event::Connected { .. })), Some(Event::Connected { .. })));
-    }
 
-    fn stays_half_a_second_and_goes() {
         hermes::thread::sleep(500);
         assert!(bluetooth::connection().is_some());
     }
