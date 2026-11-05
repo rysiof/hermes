@@ -7,7 +7,7 @@
 use hermes::boot::{self, BootReason};
 use hermes::thread::sleep;
 use hermes::time::{millis_to_ticks, now};
-use hermes::{Arch, Cpu, ExitCode, task_wdt, test};
+use hermes::{ExitCode, task_wdt, test};
 
 const TIMEOUT_MS: u32 = 100;
 
@@ -52,7 +52,7 @@ fn after_reset() {
         assert_eq!(boot::warm_boots(), 0);
     });
     test::finish(3);
-    Cpu::exit(ExitCode::Success)
+    hermes::exit(ExitCode::Success)
 }
 
 hermes::main!(entry);

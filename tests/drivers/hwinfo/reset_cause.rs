@@ -33,7 +33,7 @@ fn entry() {
                 assert_eq!(hwinfo::reset_cause(), ResetCause::Unknown);
             });
             test::finish(CASES);
-            Cpu::exit(hermes::ExitCode::Success)
+            hermes::exit(hermes::ExitCode::Success)
         }
         reason => panic!("unexpected boot: {:?}", reason),
     }

@@ -21,7 +21,6 @@ fn entry() {
     }
     hermes::test::begin("x", 0);
     hermes::test::finish(0);
-    hermes::Cpu::exit(hermes::ExitCode::Success)
+    hermes::exit(hermes::ExitCode::Success)
 }
-use hermes::Arch;
 hermes::main!(entry);

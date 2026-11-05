@@ -8,7 +8,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst};
 use hermes::sync::Semaphore;
 use hermes::time::Timeout;
 use hermes::uart::{CONSOLE as PORT, ConsoleDevice, IrqUart, PortError};
-use hermes::{Arch, Cpu, ExitCode, println, test};
+use hermes::{ExitCode, println, test};
 #[cfg(not(target_has_atomic = "ptr"))]
 use hermes_arch_api::atomic::*;
 
@@ -93,7 +93,7 @@ fn entry() {
         if INTERRUPTS.load(SeqCst) > 0 { "some" } else { "none" }
     );
     test::finish(CASES);
-    Cpu::exit(ExitCode::Success)
+    hermes::exit(ExitCode::Success)
 }
 
 hermes::main!(entry);

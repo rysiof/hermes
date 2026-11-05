@@ -158,7 +158,7 @@ fn after_damage() {
     });
     test::finish(CASES);
     hermes::console::drain();
-    Cpu::exit(hermes::ExitCode::Success)
+    hermes::exit(hermes::ExitCode::Success)
 }
 
 hermes::main!(entry);

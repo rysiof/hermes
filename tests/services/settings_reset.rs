@@ -12,7 +12,7 @@
 use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use hermes::boot::{self, BootReason};
 use hermes::settings::{self, SettingsError};
-use hermes::{Arch, Cpu, ExitCode, ResetKind, println, test};
+use hermes::{ExitCode, ResetKind, println, test};
 
 const CASES: usize = 4;
 /// Nothing in it survives a cold reset. That's its whole difference from real storage.
@@ -140,7 +140,7 @@ fn last_boot() {
         }
     });
     test::finish(CASES);
-    Cpu::exit(ExitCode::Success)
+    hermes::exit(ExitCode::Success)
 }
 
 fn entry() {

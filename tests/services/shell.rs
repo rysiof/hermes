@@ -9,7 +9,7 @@ use hermes::irq;
 use hermes::shell::{self, Shell, parse_u32};
 use hermes::sync::Semaphore;
 use hermes::time::Timeout;
-use hermes::{Arch, Cpu, ExitCode, print, println, test};
+use hermes::{ExitCode, print, println, test};
 
 static DONE: Semaphore = Semaphore::new(0, 1);
 static POKED: Semaphore = Semaphore::new(0, 1);
@@ -149,7 +149,7 @@ fn entry() {
         assert_eq!(shell::typed_length(), 0);
     });
     test::finish(1);
-    Cpu::exit(ExitCode::Success)
+    hermes::exit(ExitCode::Success)
 }
 
 hermes::main!(entry);

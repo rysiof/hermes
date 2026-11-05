@@ -9,7 +9,7 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering:
 use hermes::sync::{Semaphore, SpinLock};
 use hermes::time::Timeout;
 use hermes::uart::{CONSOLE as PORT, IdleTimeout, UartError, UartEvent};
-use hermes::{Arch, Cpu, ExitCode, println, test};
+use hermes::{ExitCode, println, test};
 #[cfg(not(target_has_atomic = "ptr"))]
 use hermes_arch_api::atomic::*;
 
@@ -268,7 +268,7 @@ fn entry() {
         assert_eq!(free_count(), BUFFERS);
     });
     test::finish(CASES);
-    Cpu::exit(ExitCode::Success)
+    hermes::exit(ExitCode::Success)
 }
 
 hermes::main!(entry);

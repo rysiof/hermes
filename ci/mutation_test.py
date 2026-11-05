@@ -773,6 +773,7 @@ MUTATIONS = [
  ("virtio: refused PCI device reported as missing","drivers/src/virtio/mod.rs","Err(_) => search.unsupported = true,","Err(_) => {}","//tests/drivers/virtio:absent_legacy_pci_qemu_arm64"),
  ("virtio: refused MMIO device reported as missing","drivers/src/virtio/mod.rs","                search.unsupported = true;\n","","//tests/drivers/virtio:absent_legacy_mmio_qemu_riscv64"),
  ("virtio: rng takes what the device didn't write","kernel/kcore/src/virtio/rng.rs","let got = used.len as usize;","let got = out.len();","//kernel/kcore:kcore_test"),
+ ("virtio: rng takes an answer for another request","kernel/kcore/src/virtio/rng.rs","if used.head != head || used.len as usize > out.len() {","if false {","//kernel/kcore:kcore_test"),
  ("virtio: rng output stays in shared memory","kernel/kcore/src/virtio/rng.rs","        self.memory.read(BUFFER_OFFSET, &mut out[..got]);\n        self.memory.write(BUFFER_OFFSET, &[0; BUFFER_SIZE][..out.len()]);\n","        self.memory.read(BUFFER_OFFSET, &mut out[..got]);\n","//kernel/kcore:kcore_test"),
  ("virtio: rng waits for ever on nothing","kernel/kcore/src/virtio/rng.rs","                if empty == EMPTY_ANSWERS {\n                    self.stop();\n                    return Err(VirtioError::Device);\n                }\n","","//kernel/kcore:kcore_test"),
  ("virtio: rng keeps using a device it gave up on","kernel/kcore/src/virtio/rng.rs","        self.transport.set_status(0);\n","","//kernel/kcore:kcore_test"),

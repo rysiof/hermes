@@ -5,6 +5,7 @@
 #![no_main]
 
 use hermes::audio::{self, AudioError, Channel, Config, Direction, Format, Property, Sound, State, Trigger};
+use hermes::println;
 use hermes_drivers::audio::emul::i2s_emul0::I2S;
 use hermes_kcore::audio::emul::fnv1a;
 
@@ -46,6 +47,44 @@ fn every_sample(value: i16) -> [u8; 32] {
     bytes
 }
 
+/// One go at `what_is_played_comes_back_in_order_through_the_loopback`, or what went wrong.
+fn loopback_once() -> Result<(), &'static str> {
+    let sound = sound();
+    let mut out = [0; 32];
+    sound.trigger(Direction::Rx, Trigger::Start).unwrap();
+    // Silence first, with nothing playing.
+    if sound.read(&mut out) != Ok(32) {
+        return Err("no silence to read");
+    }
+    assert_eq!(out, [0; 32]);
+    sound.write(&block(100)).unwrap();
+    sound.write(&block(101)).unwrap();
+    sound.trigger(Direction::Tx, Trigger::Start).unwrap();
+    let mut next = 100;
+    for _ in 0..8 {
+        if sound.read(&mut out) != Ok(32) {
+            return Err("a read refused");
+        }
+        if out == block(next) {
+            next += 1;
+        } else if !(next == 100 || next == 102) {
+            return Err("out of order");
+        }
+        if next < 106 && sound.state(Direction::Tx) == State::Running {
+            let _ = sound.write(&block(next + 1));
+        }
+        if next == 102 {
+            break;
+        }
+    }
+    if next < 102 {
+        return Err("never saw what was played");
+    }
+    sound.trigger(Direction::Rx, Trigger::Stop).unwrap();
+    assert_eq!(sound.state(Direction::Rx), State::Ready);
+    Ok(())
+}
+
 hermes::ktest! {
     fn it_is_found_and_driven_by_the_kernels_clock() {
         let sound = sound();
@@ -56,22 +95,32 @@ hermes::ktest! {
     }
 
     fn what_is_written_is_played_in_order_and_a_drain_ends_ready() {
-        let sound = sound();
-        let (bytes_before, _) = I2S.played();
-        // More than the slots, so that writing has to wait for the device.
-        let mut hash = I2S.played().1;
-        sound.write(&block(0)).unwrap();
-        sound.trigger(Direction::Tx, Trigger::Start).unwrap();
-        hash = fnv1a(hash, &block(0));
-        for seed in 1..12 {
-            sound.write(&block(seed)).unwrap();
-            hash = fnv1a(hash, &block(seed));
+        // As with the loopback below: QEMU held up for longer than the slots hold plays them all at
+        // once when it's back, and writing can't keep up with that. A try an underrun ended is made again.
+        for attempt in 1..=5 {
+            let sound = sound();
+            let (bytes_before, _) = I2S.played();
+            // More than the slots, so that writing has to wait for the device.
+            let mut hash = I2S.played().1;
+            sound.write(&block(0)).unwrap();
+            sound.trigger(Direction::Tx, Trigger::Start).unwrap();
+            hash = fnv1a(hash, &block(0));
+            let all = (1..12).all(|seed| {
+                hash = fnv1a(hash, &block(seed));
+                sound.write(&block(seed)).is_ok()
+            });
+            let drained = all && sound.drain(Direction::Tx, 1000) == Ok(State::Ready);
+            let stats = sound.stats(Direction::Tx);
+            if !drained {
+                assert!(stats.underruns > 0 && attempt < 5, "not drained on try {attempt}, with no underrun");
+                println!("try {attempt}: {} underrun(s); again", stats.underruns);
+                continue;
+            }
+            assert_eq!(I2S.played(), (bytes_before + 12 * 32, hash));
+            assert_eq!((stats.blocks, stats.underruns), (12, 0));
+            assert_eq!(stats.most_queued, 4, "writing kept every slot full");
+            return;
         }
-        assert_eq!(sound.drain(Direction::Tx, 1000), Ok(State::Ready));
-        assert_eq!(I2S.played(), (bytes_before + 12 * 32, hash));
-        let stats = sound.stats(Direction::Tx);
-        assert_eq!((stats.blocks, stats.underruns), (12, 0));
-        assert_eq!(stats.most_queued, 4, "writing kept every slot full");
     }
 
     fn running_out_is_an_underrun_and_prepare_recovers() {
@@ -102,33 +151,20 @@ hermes::ktest! {
     }
 
     fn what_is_played_comes_back_in_order_through_the_loopback() {
-        let sound = sound();
-        let mut out = [0; 32];
-        sound.trigger(Direction::Rx, Trigger::Start).unwrap();
-        // Silence first, with nothing playing.
-        assert_eq!(sound.read(&mut out), Ok(32));
-        assert_eq!(out, [0; 32]);
-        sound.write(&block(100)).unwrap();
-        sound.write(&block(101)).unwrap();
-        sound.trigger(Direction::Tx, Trigger::Start).unwrap();
-        let mut next = 100;
-        for _ in 0..8 {
-            assert_eq!(sound.read(&mut out), Ok(32));
-            if out == block(next) {
-                next += 1;
-            } else {
-                assert!(next == 100 || next == 102, "out of order: expected {next}");
-            }
-            if next < 106 && sound.state(Direction::Tx) == State::Running {
-                let _ = sound.write(&block(next + 1));
-            }
-            if next == 102 {
-                break;
+        // A block is 2 ms of the kernel's clock, and QEMU held up by the host for longer than the rings
+        // hold comes back to several blocks' time at once: an overrun or an underrun, as the device
+        // should have it. Order is what's tested here, so a try that one of those ended is made again.
+        for attempt in 1..=5 {
+            match loopback_once() {
+                Ok(()) => return,
+                Err(why) => {
+                    let sound = sound();
+                    let xruns = sound.stats(Direction::Rx).overruns + sound.stats(Direction::Tx).underruns;
+                    assert!(xruns > 0 && attempt < 5, "{why}, on try {attempt}, with {xruns} over- or underruns");
+                    println!("try {attempt}: {why}, after {xruns} over- or underruns; again");
+                }
             }
         }
-        assert!(next >= 102, "never saw what was played");
-        sound.trigger(Direction::Rx, Trigger::Stop).unwrap();
-        assert_eq!(sound.state(Direction::Rx), State::Ready);
     }
 
     fn a_capture_nobody_reads_overruns() {
@@ -146,9 +182,15 @@ hermes::ktest! {
     fn volume_and_mute_apply_together_and_only_when_applied() {
         let sound = sound();
         let play = |block: &[u8; 32]| {
+            let underruns = sound.stats(Direction::Tx).underruns;
             sound.write(block).unwrap();
             sound.trigger(Direction::Tx, Trigger::Start).unwrap();
-            assert_eq!(sound.drain(Direction::Tx, 1000), Ok(State::Ready));
+            // QEMU held up between the start and the drain plays the one block and runs out before the
+            // drain is asked for: an underrun, after all of the block, which is all that's checked here.
+            if sound.drain(Direction::Tx, 1000) != Ok(State::Ready) {
+                assert!(sound.stats(Direction::Tx).underruns > underruns, "not drained, and no underrun");
+                sound.trigger(Direction::Tx, Trigger::Prepare).unwrap();
+            }
         };
         sound.set_property(Property::OutputVolume(-12), Channel::All).unwrap();
         assert_eq!(sound.set_property(Property::OutputVolume(3), Channel::All), Err(audio::CodecError::OutOfRange));

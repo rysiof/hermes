@@ -216,7 +216,7 @@ fn after_asking_for_a_reset() {
         assert_eq!(hwinfo::reset_cause(), ResetCause::Software);
     });
     test::finish(CASES);
-    Cpu::exit(hermes::ExitCode::Success)
+    hermes::exit(hermes::ExitCode::Success)
 }
 
 hermes::main!(entry);

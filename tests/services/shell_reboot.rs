@@ -7,7 +7,7 @@ use core::fmt::Write;
 use hermes::shell::Shell;
 use hermes::sync::Semaphore;
 use hermes::time::Timeout;
-use hermes::{Arch, Cpu, ExitCode, boot, println, test};
+use hermes::{ExitCode, boot, println, test};
 
 static DONE: Semaphore = Semaphore::new(0, 1);
 
@@ -37,7 +37,7 @@ fn entry() {
         assert_eq!(boot::reason(), boot::BootReason::SoftwareCold);
     });
     test::finish(1);
-    Cpu::exit(ExitCode::Success)
+    hermes::exit(ExitCode::Success)
 }
 
 hermes::main!(entry);

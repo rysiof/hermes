@@ -5,7 +5,7 @@
 use hermes::bbram::{self, BbramError};
 use hermes::boot::{self, BootReason};
 use hermes::test;
-use hermes::{Arch, Cpu, ResetKind};
+use hermes::ResetKind;
 
 const CASES: usize = 3;
 const PATTERN: [u8; 8] = [0xde, 0xad, 0xbe, 0xef, 0x01, 0x23, 0x45, 0x67];
@@ -45,7 +45,7 @@ fn entry() {
             });
             test::finish(CASES);
             hermes::console::drain();
-            Cpu::exit(hermes::ExitCode::Success)
+            hermes::exit(hermes::ExitCode::Success)
         }
         reason => panic!("unexpected boot: {:?}", reason),
     }

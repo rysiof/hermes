@@ -8,7 +8,7 @@ extern crate alloc;
 use hermes::shell::Shell;
 use hermes::sync::Semaphore;
 use hermes::time::Timeout;
-use hermes::{Arch, Cpu, ExitCode, fs, println, storage, test};
+use hermes::{ExitCode, fs, println, storage, test};
 
 hermes::log_module!(chatter, Debug);
 
@@ -90,7 +90,7 @@ fn entry() {
         assert_eq!(fs::read("/ram/A.TXT"), Err(fs::FsError::NotFound));
     });
     test::finish(1);
-    Cpu::exit(ExitCode::Success)
+    hermes::exit(ExitCode::Success)
 }
 
 hermes::main!(entry);

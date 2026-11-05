@@ -8,7 +8,7 @@
 use hermes::console::input;
 use hermes::sync::WaitError;
 use hermes::time::Timeout;
-use hermes::{Arch, Cpu, ExitCode, println, test};
+use hermes::{ExitCode, println, test};
 
 const CASES: usize = 5;
 const BUFFER: usize = hermes_config::CONSOLE_INPUT_BUFFER_SIZE as usize;
@@ -89,7 +89,7 @@ fn entry() {
         println!("kept {} of {}", BUFFER, FLOOD);
     });
     test::finish(CASES);
-    Cpu::exit(ExitCode::Success)
+    hermes::exit(ExitCode::Success)
 }
 
 hermes::main!(entry);

@@ -35,7 +35,7 @@ fn after_reset() {
     test::resume();
     test::case("the_device_resets_the_machine_once_interrupts_stop", || {});
     test::finish(2);
-    Cpu::exit(ExitCode::Success)
+    hermes::exit(ExitCode::Success)
 }
 
 hermes::main!(entry);

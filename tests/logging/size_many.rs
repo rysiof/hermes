@@ -615,8 +615,7 @@ fn entry() {
     hermes::log::flush();
     hermes::println!("done");
     {
-        use hermes::Arch;
-        hermes::Cpu::exit(hermes::ExitCode::Success);
+        hermes::exit(hermes::ExitCode::Success);
     }
 }
 

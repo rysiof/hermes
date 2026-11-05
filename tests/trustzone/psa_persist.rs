@@ -10,7 +10,7 @@
 use hermes::boot::{self, BootReason, retained_mem};
 use hermes::psa::crypto::*;
 use hermes::psa::{KeyAttributes, Status, alg, its, key_type, lifetime, ps, usage};
-use hermes::{Arch, Cpu, ResetKind, test};
+use hermes::{ResetKind, test};
 
 const CASES: usize = 6;
 const PERSISTENT: u32 = 0x77;
@@ -107,7 +107,7 @@ fn after_the_reset() {
     });
     test::finish(CASES);
     hermes::console::drain();
-    Cpu::exit(hermes::ExitCode::Success)
+    hermes::exit(hermes::ExitCode::Success)
 }
 
 hermes::main!(entry);

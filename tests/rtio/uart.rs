@@ -7,7 +7,7 @@
 use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use hermes::rtio::{CqeBuf, RtioError, Sqe};
 use hermes::time::Timeout;
-use hermes::{Arch, Cpu, ExitCode, println, test};
+use hermes::{ExitCode, println, test};
 #[cfg(not(target_has_atomic = "ptr"))]
 use hermes_arch_api::atomic::*;
 
@@ -121,7 +121,7 @@ fn entry() {
         assert_eq!(R.consume().unwrap().result, Ok(REPLY.len()));
     });
     test::finish(CASES);
-    Cpu::exit(ExitCode::Success)
+    hermes::exit(ExitCode::Success)
 }
 
 hermes::main!(entry);

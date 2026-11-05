@@ -122,8 +122,7 @@ fn entry() {
     });
 
     test::finish(7);
-    use hermes::Arch;
-    hermes::Cpu::exit(hermes::ExitCode::Success)
+    hermes::exit(hermes::ExitCode::Success)
 }
 
 hermes::main!(entry);

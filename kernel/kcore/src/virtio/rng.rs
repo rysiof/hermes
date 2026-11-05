@@ -70,11 +70,16 @@ impl<T: Transport, M: SharedMemory> VirtioRng<T, M> {
             len: out.len() as u32,
             device_writes: true,
         };
-        self.queue.add(&mut self.memory, &[buffer])?;
+        let head = self.queue.add(&mut self.memory, &[buffer])?;
         if self.queue.should_notify(&self.memory) {
             self.transport.notify(QUEUE);
         }
         let used = wait_used::<T, M, QUEUE_SIZE>(&mut self.queue, &self.memory)?;
+        // The queue holds a length to what the chain it names could take, so an answer for another
+        // chain than this one, which only one in flight beside it could be, says nothing of `out`.
+        if used.head != head || used.len as usize > out.len() {
+            return Err(self.queue.break_queue());
+        }
         let got = used.len as usize;
         self.memory.read(BUFFER_OFFSET, &mut out[..got]);
         self.memory.write(BUFFER_OFFSET, &[0; BUFFER_SIZE][..out.len()]);
@@ -174,6 +179,21 @@ mod mod_scenarios {
         assert_eq!(rng.fill(&mut [0; 8]), Err(VirtioError::Corrupt));
         assert_eq!(state.borrow().resets, resets + 1);
         assert_eq!(rng.fill(&mut [0; 8]), Err(VirtioError::Broken));
+    }
+
+    pub fn an_answer_for_another_request_is_refused<T: Transport>(make: fn(&Shared) -> T) {
+        let state = device();
+        let mut rng = start(&state, make);
+        // Another request in flight, a longer one, as only a second caller inside at once could leave.
+        let other = super::Buffer {
+            offset: super::BUFFER_OFFSET,
+            len: 64,
+            device_writes: true,
+        };
+        rng.queue.add(&mut rng.memory, &[other]).unwrap();
+        let mut out = [0; 8];
+        assert_eq!(rng.fill(&mut out), Err(VirtioError::Corrupt));
+        assert_eq!(rng.fill(&mut out), Err(VirtioError::Broken));
     }
 
     pub fn nothing_is_handed_over_from_a_refused_answer<T: Transport>(make: fn(&Shared) -> T) {
@@ -300,6 +320,7 @@ mod tests {
     on_both_transports!(a_device_with_nothing_to_give_ends_in_an_error);
     on_both_transports!(a_length_too_long_stops_the_device);
     on_both_transports!(nothing_is_handed_over_from_a_refused_answer);
+    on_both_transports!(an_answer_for_another_request_is_refused);
     on_both_transports!(old_output_isnt_left_in_shared_memory);
     on_both_transports!(a_silent_device_times_out_and_is_stopped);
     on_both_transports!(a_slow_device_is_waited_for);
