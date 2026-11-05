@@ -108,11 +108,16 @@ hermes::ktest! {
             "a 250 us timer came round {count} times in {} us, from tick {first} to {last}, started at {start}",
             time::ticks_to_micros(last - first),
         );
-        // Kept to its deadlines, so however late each one is, it doesn't drift: the count is what the
-        // span of them says. One that rearmed from when it ran would lose a few percent at least. The
-        // span is the expiries' own, as QEMU can be held up anywhere, such as just after the stop.
-        let expected = (last - first) / period + 1;
-        assert!(count.abs_diff(expected) <= expected / 50 + 2, "{count} expiries from tick {first} to {last}");
+        // Kept to its deadlines, so however late each one is, it doesn't drift: the count is how many
+        // deadlines, `start` plus whole periods, had come by the last. One that rearmed from when it ran
+        // would lose a few percent at least. Up to the last expiry, as QEMU can be held up anywhere, such
+        // as just after the stop; and from `start`, not the first, as QEMU held up before the first makes
+        // it late, and the deadlines it missed come at once after it, all as late as it.
+        let expected = (last - start) / period;
+        assert!(
+            count.abs_diff(expected) <= expected / 50 + 2,
+            "{count} expiries by tick {last}, of deadlines every {period} from {start} (first ran at {first})"
+        );
     }
 
     fn sleeping_until_each_deadline_keeps_to_them() {

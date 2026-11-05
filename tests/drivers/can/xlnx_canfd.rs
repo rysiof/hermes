@@ -147,20 +147,30 @@ hermes::ktest! {
 
     fn frames_say_when_they_came_by_the_controllers_count() {
         let filters = on_the_bus();
-        a().send(&Frame::data(Id::Standard(1), &[1]).unwrap()).unwrap();
-        wait_for(1);
         // QEMU's count is of its reference clock, at 24 MHz, and wraps every 2.7 ms: a millisecond's
-        // wait is about 24,000 of it.
-        let edge = hermes::time::now();
-        while hermes::time::now() == edge {}
-        let start = hermes::time::now();
-        while hermes::time::now() - start < hermes::time::millis_to_ticks(1) {}
-        a().send(&Frame::data(Id::Standard(1), &[2]).unwrap()).unwrap();
-        wait_for(2);
-        let first = received(0).timestamp();
-        let second = received(1).timestamp();
-        let between = second.wrapping_sub(first);
-        assert!((4_000..=60_000).contains(&between), "{first} then {second}");
+        // wait is about 24,000 of it. The host can hold QEMU up for longer than the count can say, so
+        // a pair whose sends the kernel's clock saw more than 2 ms apart is tried again.
+        for attempt in 1.. {
+            COUNT.store(0, SeqCst);
+            let sent = hermes::time::now();
+            a().send(&Frame::data(Id::Standard(1), &[1]).unwrap()).unwrap();
+            wait_for(1);
+            let edge = hermes::time::now();
+            while hermes::time::now() == edge {}
+            let start = hermes::time::now();
+            while hermes::time::now() - start < hermes::time::millis_to_ticks(1) {}
+            a().send(&Frame::data(Id::Standard(1), &[2]).unwrap()).unwrap();
+            wait_for(2);
+            let took = hermes::time::now() - sent;
+            if took > hermes::time::millis_to_ticks(2) && attempt < 10 {
+                continue;
+            }
+            let first = received(0).timestamp();
+            let second = received(1).timestamp();
+            let between = second.wrapping_sub(first);
+            assert!((4_000..=60_000).contains(&between), "{first} then {second}, on try {attempt}");
+            break;
+        }
         done(filters);
     }
 
