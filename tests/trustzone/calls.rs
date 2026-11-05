@@ -74,7 +74,11 @@ hermes::ktest! {
             assert_eq!(looked, Err(tz::Error::TimedOut));
             assert!(elapsed >= 30, "the call took {elapsed} ms, too short to tell");
             SETTER.join();
-            assert!(SET_AT.load(SeqCst) as u64 >= started + elapsed);
+            // That it ran only after is the timeout above: the Secure image looked at FLAG all
+            // through the call and never saw it set. Its clock can't say more, as the setter, more
+            // urgent, runs the moment the lock goes, before this thread reads the clock for
+            // `elapsed`, and the host can hold QEMU any time between the two.
+            assert!(SET_AT.load(SeqCst) as u64 >= started + 20);
         }
         assert_eq!(FLAG.load(SeqCst), 1);
     }

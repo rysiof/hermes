@@ -20,6 +20,9 @@ hermes_rust_library(
     crate_root = "src/lib.rs",
     # One object, so that whichever of its functions C calls brings in all of them, as with the kernel.
     rustc_flags = ["-Ccodegen-units=1"],
+    # Only for an image with C in it, whose Kconfig C needs, so not under `bazel build //...`, whose default
+    # Kconfig hasn't DYNAMIC_THREAD or HEAP. ci/lint.sh builds it with them.
+    tags = ["manual"],
     deps = [
         "//arch",
         "//arch/api",
