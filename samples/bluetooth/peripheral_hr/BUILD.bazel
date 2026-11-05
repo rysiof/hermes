@@ -4,7 +4,12 @@ load("//build:defs.bzl", "hermes_image")
 # The central sample's test of the two together uses this image and its transcript.
 package(default_visibility = ["//samples/bluetooth:__subpackages__"])
 
-exports_files(["transcript.txt"])
+exports_files([
+    "main.rs",
+    "prj.conf",
+    "transcript.txt",
+    "zephyr_central.txt",
+])
 
 # Only on the nRF52840 DK, on Renode, the one board here with a radio: see docs/DESIGN.md §7.49.
 hermes_image(

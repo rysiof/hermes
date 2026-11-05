@@ -1,0 +1,4 @@
+# Zephyr's central_hr, v2.6.0, hearing the beacon: an ADV_NONCONN_IND, event type 3, with its 18 bytes of data,
+# which it doesn't try to connect to.
+Scanning successfully started
+\[DEVICE\]: C0:00:0B:EA:0C:01 \(random\), AD evt type 3, AD data len 18, RSSI -\d+
