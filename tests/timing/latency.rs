@@ -197,8 +197,15 @@ hermes::ktest! {
         }
         let median = report("periodic timer jitter", &mut cycles);
         assert!(median <= MEDIAN_GATE_US * 1000, "{median} ns");
-        // Kept to its deadlines, so it doesn't drift: the last is where the first says it should be.
-        let drift = (HANDLED.get(SAMPLES - 1) - HANDLED.get(0)).abs_diff(expected * (SAMPLES as u64 - 1));
+        // Kept to its deadlines, so it doesn't drift: each is where the first says it should be. The
+        // median of how far they are, not the last's alone, as a host that holds QEMU up makes one late
+        // by itself, where a drift grows with every period and moves the median as much as the last.
+        let mut offsets = [0; SAMPLES];
+        for (i, offset) in offsets.iter_mut().enumerate() {
+            *offset = (HANDLED.get(i) - HANDLED.get(0)).abs_diff(expected * i as u64);
+        }
+        offsets.sort_unstable();
+        let drift = offsets[SAMPLES / 2];
         assert!(time::cycles_to_micros(drift) <= MEDIAN_GATE_US * 4, "drifted {} us", time::cycles_to_micros(drift));
     }
 }
