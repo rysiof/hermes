@@ -1,0 +1,45 @@
+//! A central that finds a heart-rate sensor, connects and pairs by LE Secure Connections and Just Works: Zephyr's
+//! peripheral_hr, or `pairing_peripheral`. Each end checks the other's DHKey check, so a key agreed is one both
+//! made. Encryption, which would come next, the link layer hasn't got: see docs/DESIGN.md §7.49. One case, as the
+//! steps have to be in order and cases needn't be.
+#![no_std]
+#![no_main]
+
+use hermes::bluetooth::{self, ConnParams, Event, Service, gap};
+
+static NONE: [Service; 0] = [];
+const PARAMS: ConnParams = ConnParams {
+    interval: 24,
+    latency: 0,
+    timeout: 400,
+};
+
+hermes::ktest! {
+    fn connects_pairs_by_just_works_and_disconnects() {
+        bluetooth::enable(&NONE).unwrap();
+        bluetooth::scan(true, 60, 30, true).unwrap();
+        let peer = loop {
+            match bluetooth::next_event(10_000) {
+                Some(Event::AdvReport { kind: 0x00, address, data, .. }) if gap::has_uuid16(data.as_slice(), 0x180d) => {
+                    break address;
+                }
+                Some(_) => {}
+                None => panic!("no sensor"),
+            }
+        };
+        bluetooth::stop_scan().unwrap();
+        bluetooth::connect(peer, PARAMS).unwrap();
+        assert!(matches!(bluetooth::wait_for(10_000, |e| matches!(e, Event::Connected { .. })), Some(Event::Connected { .. })));
+
+        bluetooth::pair().unwrap();
+        let e = bluetooth::wait_for(20_000, |e| matches!(e, Event::Paired { .. }));
+        assert_eq!(e, Some(Event::Paired { result: Ok(()) }));
+        assert!(bluetooth::ltk().is_some());
+
+        bluetooth::disconnect(0x13).unwrap();
+        let e = bluetooth::wait_for(5_000, |e| matches!(e, Event::Disconnected { .. }));
+        assert_eq!(e, Some(Event::Disconnected { reason: 0x16 }));
+    }
+}
+
+hermes::ktest_main!("pairing_central");

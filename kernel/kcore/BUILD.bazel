@@ -23,7 +23,7 @@ rust_test(
     size = "medium",
     crate = ":kcore",
     edition = "2024",
-    # Thread's MLE is tested with the kernel's own crypto.
+    # Thread's MLE is tested with the kernel's own crypto, and Bluetooth's SMP is given it by its tests.
     deps = ["//kernel/crypto"],
     # Host builds are the point of this crate, so never run on a bare-metal platform.
     target_compatible_with = select({
@@ -156,4 +156,19 @@ rust_test(
         "@platforms//os:none": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),
+)
+
+# Bluetooth LE's link layer, HCI, host and SMP alone, for their mutations to be quick about. SMP's tests have the
+# kernel's cryptography, as the kernel gives it.
+rust_test(
+    name = "kcore_bluetooth_test",
+    size = "small",
+    args = ["bluetooth::"],
+    crate = ":kcore",
+    edition = "2024",
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = ["//kernel/crypto"],
 )

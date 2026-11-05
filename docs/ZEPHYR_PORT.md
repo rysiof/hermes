@@ -139,7 +139,7 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `sdhc` | Under `storage`, on `sdhci-pci` | *runs* | From before: there's no separate class |
 
 **Ported since.** A protocol's label says who's on the other end, as a stack that only agrees with itself proves little. `docs/DESIGN.md` has the detail: §7.25 for SMP, §7.27 for
-networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.38 for the bootloader and MCUmgr, §7.39 for core dumps, retention, littlefs and ZMS, §7.40 for TrustZone-M and PSA's services, §7.41 for CANopen and EtherCAT, §7.42 for PTP, gPTP, OPC UA and Modbus TCP against strangers, §7.43 for PPP, the modem subsystem and LwM2M, §7.44 for the USB host, §7.45 for the GUI and its displays, §7.46 for C, POSIX and CMSIS-RTOS v2, §7.47 for Renode and real boards, §7.48 for Lakemont, the RISC-V hypervisor and CPU frequency scaling, §7.50 for IEEE 802.15.4, 6LoWPAN and Thread, §7.29 for the rest.
+networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.38 for the bootloader and MCUmgr, §7.39 for core dumps, retention, littlefs and ZMS, §7.40 for TrustZone-M and PSA's services, §7.41 for CANopen and EtherCAT, §7.42 for PTP, gPTP, OPC UA and Modbus TCP against strangers, §7.43 for PPP, the modem subsystem and LwM2M, §7.44 for the USB host, §7.45 for the GUI and its displays, §7.46 for C, POSIX and CMSIS-RTOS v2, §7.47 for Renode and real boards, §7.48 for Lakemont, the RISC-V hypervisor and CPU frequency scaling, §7.49 for Bluetooth LE, §7.50 for IEEE 802.15.4, 6LoWPAN and Thread, §7.29 for the rest.
 
 | Zephyr | Hermes | Label | Notes |
 |---|---|---|---|
@@ -283,14 +283,14 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | Third-party C, unchanged | EEMBC's CoreMark 1.01, its Linux port with pthreads | *runs* | "Correct operation validated" on 5 boards, and its CRCs for 200 iterations on 38 (`samples/coremark`) |
 
 **Still absent, of `kernel/`, `lib/` and `subsys/`:** The sensing subsystem (`subsys/sensing`): its sensor manager and virtual sensors. `LOG_HEXDUMP`. DTLS, TLS 1.2, RSA, PSA's API beyond §7.40's subset (its API and key storage run, through the Secure image on `qemu_cortex_m33_ns`), and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
-POSIX's signals, processes, cancellation, shared memory and asynchronous I/O, and CMSIS-RTOS v1: C runs on Hermes threads now, with POSIX's threads, synchronization, clocks, timers, message queues, files and sockets, and CMSIS-RTOS v2 (§7.46). USB's device side (and so DFU over USB): the USB host now runs, §7.44, and Renode's nRF52840 USBD can't be written to, §7.50. Bluetooth, Zephyr's own `secure_storage` for boards without TF-M (PSA's ITS and PS run, served by the Secure image), `nvmem`, `kvss` as a layer over stores, `mpipe`, IPC service. CPU frequency scaling is a *model* now (§7.48), and
+POSIX's signals, processes, cancellation, shared memory and asynchronous I/O, and CMSIS-RTOS v1: C runs on Hermes threads now, with POSIX's threads, synchronization, clocks, timers, message queues, files and sockets, and CMSIS-RTOS v2 (§7.46). USB's device side (and so DFU over USB): the USB host now runs, §7.44, and Renode's nRF52840 USBD can't be written to, §7.50. Bluetooth's BR/EDR, Mesh and LE Audio (LE runs on Renode, §7.49), Zephyr's own `secure_storage` for boards without TF-M (PSA's ITS and PS run, served by the Secure image), `nvmem`, `kvss` as a layer over stores, `mpipe`, IPC service. CPU frequency scaling is a *model* now (§7.48), and
 `CPU_FREQ_THERMAL_CAP` and `CPU_FREQ_POLICY_TIMING_NOISE`, with no thermal sensor here and no point to noise in an
 emulator, are absent. User mode on 32-bit x86, MIPS, SPARC and Xtensa: none is cheap (§7.48).
 
 **Still absent from that list:** `pinctrl`, as QEMU's models have no pins to move; `led_strip`, `crc` as a device class
 (`kcore::crc` is the library), `w1` and `i3c`, which QEMU only has as register stubs on Aspeed; `video`; `ipm`.
 
-**No emulator here, so *model* at best:** `espi`, `peci`, `usb`'s device controllers (`udc`; its host controllers run, §7.44, and Renode's nRF52840 USBD has no OUT path, §7.50), `usb_c`, `wifi`, `bluetooth`, `lora`,
+**No emulator here, so *model* at best:** `espi`, `peci`, `usb`'s device controllers (`udc`; its host controllers run, §7.44, and Renode's nRF52840 USBD has no OUT path, §7.50), `usb_c`, `wifi`, `bluetooth`'s controllers but the nRF52's RADIO (which runs on Renode, §7.49), `lora`,
 `memc`, `mspi`, `mipi_dsi`, `mipi_dbi`, `fpga`, `xen`, and vendor parts of every class above. `modem` runs against our own simulator of 3GPP's AT commands and CMUX (§7.43), as no
 emulator here has a modem; every vendor's modem driver is absent.
 
@@ -315,7 +315,39 @@ kernel's clock to Renode's own, `samples/hello_world` and
 | `stm32h7`, `mimxrt1064_evk`, `nucleo_f767zi` and Renode's other Cortex-M boards | | *absent* | Renode has them; each needs the F7/H7 USART layout, NXP's LPUART and its clocks, and so on |
 | `esp32c3_devkitm` | | *absent* | Renode 1.17.0 has no ESP32-C3 |
 | 802.15.4 between nRF52840 nodes: `nrf52840dk` machines on `CreateIEEE802_15_4Medium` | `tools/qemu_runner/renode_radio.py`, `samples/lowpan`, `samples/thread` | *runs* | A machine per node, each with its own FICR DEVICEID, and a SLIP radio of Renode's as the sniffer, whose capture scapy decodes: §7.50 |
-| BLE between nRF52 nodes | | *absent* | Renode's `NRF52840_Radio` and its wireless media could have them: what that needs is in §7.47 |
+| BLE between nRF52 nodes | `drivers/src/bluetooth/nrf_radio.rs`, `BT_CTLR` | *runs* | Several machines in one Renode on its BLE medium, against Zephyr's own: see Bluetooth LE below, and §7.49 |
+
+## Bluetooth LE, on Renode
+
+A link layer on the nRF52840's RADIO, a controller behind HCI, and a host with GAP, L2CAP, ATT, GATT and SMP's
+pairing, between nRF52840 DKs on Renode's BLE medium, several machines in one run: see §7.49 of the design. The other
+end is Zephyr's own `central_hr` and `peripheral_hr`, v2.6.0, controller and host, prebuilt for the nRF52840 by Antmicro
+and fetched with their sha256, and what goes on air is held to the Core Specification by `tools/qemu_runner/ble_air_check.py`,
+a reading of it of its own. Renode computes and checks no CRC, ignores whitening, matches no access address, ramps up at
+once and reports a packet's end 32 µs early, so those are set up as the specification says and not checked.
+
+| Zephyr | Hermes | Label | Against |
+|---|---|---|---|
+| `BT_CTLR`, Nordic's nRF5 link layer | `hermes_kcore::bluetooth::ll`, `drivers/src/bluetooth/nrf_radio.rs` | *runs* | Zephyr's controller, in both roles |
+| `BT_BROADCASTER`: ADV_IND, ADV_NONCONN_IND, scan responses | `hermes::bluetooth::advertise` | *runs* | Zephyr's `central_hr`, scanning actively, and a passive observer of Hermes's. ADV_SCAN_IND is built and *model*; ADV_DIRECT_IND and extended and periodic advertising *absent* |
+| `BT_OBSERVER`: passive and active scanning, duplicate filtering | `scan` | *runs* | Zephyr's `peripheral_hr`, and a beacon of Hermes's. Filter accept lists *absent* |
+| `BT_CENTRAL`, `BT_PERIPHERAL`: initiating, a connection in either role | `connect`, connectable `advertise` | *runs* | each of Zephyr's. One connection at a time; several *absent* |
+| `BT_CTLR_CHAN_SEL_2`, and channel selection #1 | `hermes_kcore::bluetooth::chsel` | *runs* | Zephyr, either way, each event's channel checked on air |
+| SN and NESN, MD, flow control | `ll.rs` | *runs* | checked on air; loss and bad CRCs *model*, on a simulated air, as Renode loses nothing |
+| Supervision timeout | `ll.rs` | *runs* | Hermes's peer's machine stopped mid-connection. Six events with nothing, 0x3E, *model* |
+| LL_CONNECTION_UPDATE_IND and LL_CHANNEL_MAP_IND, at their instants | `ll.rs` | *runs* | Zephyr's master updating, and Zephyr's slave following Hermes's update and map; a map as slave, between Hermes's |
+| LL_FEATURE_REQ, LL_PERIPHERAL_FEATURE_REQ | `ll.rs` | *runs* | Zephyr, from either role |
+| LL_VERSION_IND, LE Ping, LL_UNKNOWN_RSP | `ll.rs` | *model* | Zephyr didn't use them with this link layer |
+| `BT_CTLR_CONN_PARAM_REQ`, Data Length Extension, 2M and Coded PHYs, privacy, encryption (`LL_ENC_REQ`), isochronous channels | | *absent* | LL_UNKNOWN_RSP answers each; Renode has no CCM for encryption anyway |
+| CRC and whitening | `nrf_radio.rs` | *model* | set as the specification says; Renode neither computes nor checks them |
+| RSSI | `nrf_radio.rs` | *runs* | Renode's is always −10 dBm |
+| HCI, with the controller in the same image | `hermes_kcore::bluetooth::{hci, controller}` | *runs* | itself: H4's packets by function call. HCI over UART, IPC or USB *absent* |
+| L2CAP's fixed channels, LE signalling's connection parameter update | `hermes_kcore::bluetooth::l2cap` | *runs* | Zephyr's request taken, and Zephyr's answer to Hermes's. Credit-based channels *absent* |
+| ATT, and a GATT server: services, characteristics, CCCDs, notifications | `hermes_kcore::bluetooth::{att, gatt}` | *runs* | Zephyr's GATT client discovering, subscribing and notified. Indications *model*; prepared writes, Read Multiple, Service Changed and caching *absent* |
+| `BT_GATT_CLIENT`: Exchange MTU, discovery, reads, writes, subscriptions | `hermes::bluetooth::client` | *runs* | Zephyr's GATT server, its refusal of a write among it. Confirming indications *model* |
+| GAP's advertising data | `hermes_kcore::bluetooth::gap` | *runs* | Zephyr's |
+| `BT_SMP`: LE Secure Connections, Just Works | `hermes_kcore::bluetooth::smp`, on `kernel/crypto`'s AES-CMAC and P-256 ECDH | *runs*, to the LTK | Zephyr's SMP from either end, each checking the other's commitment and DHKey check. Encryption with the LTK *absent*; legacy pairing, passkeys, numeric comparison, OOB, bonding and key distribution *absent* |
+| BR/EDR, Mesh, LE Audio | | *absent* | |
 
 ## Not attempted
 

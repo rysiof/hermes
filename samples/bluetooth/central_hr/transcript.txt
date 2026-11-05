@@ -1,0 +1,22 @@
+# What the central says, whichever sensor it finds: see BUILD.bazel for what each says.
+Bluetooth initialized: C0:00:55:66:77:88 \(random\)
+Scanning successfully started
+\[DEVICE\]: C0:00:[0-9A-F:]+ \(random\), AD evt type 0, AD data len 11, RSSI -\d+
+Connected: C0:00:[0-9A-F:]+ \(random\)
+ATT MTU \d+
+\[SERVICE\] Heart Rate at handles \d+ to \d+
+\[ATTRIBUTE\] handle \d+, heart rate measurement
+\[ATTRIBUTE\] handle \d+, its CCCD
+\[SUBSCRIBED\]
+Body sensor location: 1
+Control point (written|refused: Att\(0x0?3\)|refused: Att\(3\))
+\[NOTIFICATION\] heart rate \d+ bpm
+\[NOTIFICATION\] heart rate \d+ bpm
+Moved to data channels 0 to 7 and 16 to 23
+The sensor asked for an interval of \d+ x 1\.25 ms: accepted
+Connection interval now \d+ x 1\.25 ms
+Asked for an interval of 64 x 1\.25 ms
+Connection interval now 64 x 1\.25 ms
+\[NOTIFICATION\] heart rate \d+ bpm
+Disconnected \(reason 0x16\)
+radio: \d+ sent, \d+ heard, \d+ listens timed out, \d+ late, \d+ stale

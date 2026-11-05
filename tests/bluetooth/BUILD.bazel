@@ -1,0 +1,148 @@
+load("//build:air.bzl", "ficr_address", "hermes_air_test")
+load("//build:defs.bzl", "hermes_image")
+
+# Bluetooth LE between machines on Renode's BLE medium, on the nRF52840 DK, the one board here with a radio: see
+# docs/DESIGN.md §7.49. Each image is a test, and is held to its own test lines; Zephyr's, where it's there, to a
+# transcript. The samples' tests have the rest.
+
+_BOARD = ["nrf52840dk"]
+
+hermes_image(
+    name = "link_peripheral",
+    srcs = ["link_peripheral.rs"],
+    boards = _BOARD,
+    conf = "peripheral.conf",
+)
+
+hermes_image(
+    name = "vanishing_central",
+    srcs = ["vanishing_central.rs"],
+    boards = _BOARD,
+    conf = "central.conf",
+)
+
+# The central's image ends, and its machine stops, half a second into the connection: the peripheral's supervision
+# timeout ends it from the last packet heard.
+hermes_air_test(
+    name = "supervision_test",
+    board = "nrf52840dk",
+    node_commands = {"central": ficr_address("0x55667788")},
+    nodes = {
+        ":link_peripheral_nrf52840dk": "peripheral",
+        ":vanishing_central_nrf52840dk": "central",
+    },
+)
+
+hermes_image(
+    name = "beacon",
+    srcs = ["beacon.rs"],
+    boards = _BOARD,
+    conf = "beacon.conf",
+)
+
+hermes_image(
+    name = "observer",
+    srcs = ["observer.rs"],
+    boards = _BOARD,
+    conf = "observer.conf",
+)
+
+# A broadcaster heard by a passive observer of Hermes's and by Zephyr's central_hr, scanning actively, which
+# reports what isn't connectable and leaves it be: three machines.
+hermes_air_test(
+    name = "broadcast_test",
+    board = "nrf52840dk",
+    kinds = {"zephyr": "stranger"},
+    node_commands = {
+        "beacon": ficr_address("0x0bea0c01"),
+        "observer": ficr_address("0x0b5e0001"),
+    },
+    nodes = {
+        ":beacon_nrf52840dk": "beacon",
+        ":observer_nrf52840dk": "observer",
+        "@zephyr_central_hr//file": "zephyr",
+    },
+    transcripts = {"zephyr_beacon.txt": "zephyr"},
+)
+
+# The heart-rate sensor with channel selection algorithm #2 left out, so that its connection with Zephyr's central
+# hops by #1, as the check of what's on air holds it to.
+hermes_image(
+    name = "peripheral_hr_csa1",
+    srcs = ["//samples/bluetooth/peripheral_hr:main.rs"],
+    boards = _BOARD,
+    conf = "csa1.conf",
+)
+
+hermes_air_test(
+    name = "csa1_test",
+    air_check = "csa1",
+    board = "nrf52840dk",
+    kinds = {
+        "sensor": "sample",
+        "zephyr": "stranger",
+    },
+    node_commands = {"sensor": ficr_address("0x11223344")},
+    nodes = {
+        ":peripheral_hr_csa1_nrf52840dk": "sensor",
+        "@zephyr_central_hr//file": "zephyr",
+    },
+    transcripts = {
+        "//samples/bluetooth/peripheral_hr:transcript.txt": "sensor",
+        "//samples/bluetooth/peripheral_hr:zephyr_central.txt": "zephyr",
+    },
+)
+
+# SMP's LE Secure Connections pairing, Just Works, from either end against Zephyr's own, whose SMP checks this one's
+# commitment and DHKey check as this checks its, and between two of Hermes's. Encryption isn't tried: Renode has no
+# model of the nRF52840's CCM, which Zephyr's controller would need, and this link layer has none of its own.
+hermes_image(
+    name = "pairing_central",
+    srcs = ["pairing_central.rs"],
+    boards = _BOARD,
+    conf = "pairing_central.conf",
+)
+
+hermes_image(
+    name = "pairing_peripheral",
+    srcs = ["pairing_peripheral.rs"],
+    boards = _BOARD,
+    conf = "pairing_peripheral.conf",
+)
+
+hermes_air_test(
+    name = "pairing_central_test",
+    board = "nrf52840dk",
+    kinds = {"zephyr": "stranger"},
+    node_commands = {"central": ficr_address("0x55667788")},
+    nodes = {
+        ":pairing_central_nrf52840dk": "central",
+        "@zephyr_peripheral_hr//file": "zephyr",
+    },
+    transcripts = {"zephyr_paired_peripheral.txt": "zephyr"},
+)
+
+hermes_air_test(
+    name = "pairing_peripheral_test",
+    board = "nrf52840dk",
+    kinds = {"zephyr": "stranger"},
+    node_commands = {"peripheral": ficr_address("0x11223344")},
+    nodes = {
+        ":pairing_peripheral_nrf52840dk": "peripheral",
+        "@zephyr_central_hr//file": "zephyr",
+    },
+    transcripts = {"zephyr_paired_central.txt": "zephyr"},
+)
+
+hermes_air_test(
+    name = "pairing_test",
+    board = "nrf52840dk",
+    node_commands = {
+        "central": ficr_address("0x55667788"),
+        "peripheral": ficr_address("0x11223344"),
+    },
+    nodes = {
+        ":pairing_central_nrf52840dk": "central",
+        ":pairing_peripheral_nrf52840dk": "peripheral",
+    },
+)

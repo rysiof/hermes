@@ -1,0 +1,4 @@
+# Zephyr's peripheral_hr, v2.6.0, paired with: connected, and let go once the central has its key.
+Advertising successfully started
+Connected
+Disconnected \(reason 0x13\)

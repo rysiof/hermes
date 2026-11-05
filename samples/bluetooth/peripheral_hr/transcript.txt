@@ -1,0 +1,13 @@
+# What the sensor says, whichever central it has: see BUILD.bazel for what each says.
+Bluetooth initialized: C0:00:11:22:33:44 \(random\)
+Advertising successfully started
+Connected: C0:00:[0-9A-F:]+ \(random\), interval \d+ x 1\.25 ms
+HRS notifications enabled
+Heart rate 91 bpm, notified
+Heart rate 93 bpm, notified
+Asked for an interval of 56 x 1\.25 ms
+The central accepted the longer interval
+Connection interval now 56 x 1\.25 ms
+Heart rate 98 bpm, notified
+Disconnected \(reason 0x(13|16)\).*
+radio: \d+ sent, \d+ heard, \d+ listens timed out, \d+ late, \d+ stale

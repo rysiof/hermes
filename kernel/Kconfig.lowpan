@@ -12,10 +12,12 @@ config IEEE802154_NRF5
 	bool "The nRF52840's RADIO in its 802.15.4 mode"
 	default y
 	depends on IEEE802154 && DT_HAS_NORDIC_NRF_IEEE802154_ENABLED && SOC_SERIES_NRF52X
+	depends on !BT_CTLR
 	help
 	  hermes_drivers::ieee802154::nrf5, on a nordic,nrf-ieee802154 node
 	  under the RADIO's. Only the 802.15.4 mode: Bluetooth LE on the same
-	  RADIO is another driver's.
+	  RADIO is another driver's, BT_CTLR, and the two don't share it, as
+	  there's nothing here to arbitrate between them (Zephyr's MPSL).
 
 config NET_L2_IEEE802154
 	bool "IEEE 802.15.4 as a network interface, with 6LoWPAN"

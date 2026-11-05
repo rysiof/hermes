@@ -11,6 +11,8 @@ pub mod adc;
 pub mod audio;
 #[cfg(CONFIG_BBRAM)]
 pub mod bbram;
+#[cfg(CONFIG_BT_CTLR)]
+pub mod bluetooth;
 pub mod bus;
 #[cfg(CONFIG_CAN)]
 pub mod can;

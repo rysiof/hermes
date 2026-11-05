@@ -1,0 +1,428 @@
+//! Bluetooth Low Energy, as Zephyr's `subsys/bluetooth`: GAP's roles, a GATT server and client, over a host that
+//! talks HCI to a controller in the same image, the link layer on the board's radio. See docs/DESIGN.md §7.49.
+//!
+//! The host runs on a thread of its own, woken when the controller has something for it, so a GATT server
+//! answers whatever the application is doing. Calls here hold the host for as long as it takes to hand the
+//! controller its commands, which it answers at once, and a GATT client's waits for the server's answer.
+//!
+//! ```ignore
+//! static HEART_RATE: [Characteristic; 1] = [...];
+//! static SERVICES: [Service; 1] = [Service { uuid: Uuid::U16(0x180d), characteristics: &HEART_RATE }];
+//! let me = hermes::bluetooth::enable(&SERVICES)?;
+//! hermes::bluetooth::advertise(100, true, &data, &[])?;
+//! while let Some(event) = hermes::bluetooth::next_event(10_000) { ... }
+//! ```
+
+use crate::sync::{Locked, Semaphore};
+use crate::time::Timeout;
+use hermes_drivers::bluetooth::nrf_radio::{self, Peripherals};
+use hermes_kcore::bluetooth::Queue;
+use hermes_kcore::bluetooth::host::{Host, HostConfig};
+
+pub use hermes_drivers::bluetooth::nrf_radio::Stats;
+pub use hermes_kcore::bluetooth::chsel::ChannelMap;
+pub use hermes_kcore::bluetooth::gap;
+pub use hermes_kcore::bluetooth::gatt::{
+    Characteristic, INDICATE, NOTIFY, READ, ServerEvent, Service, WRITE, WRITE_WITHOUT_RESPONSE,
+};
+pub use hermes_kcore::bluetooth::host::{Found, HostEvent as Event, cccd_of, find_characteristic};
+pub use hermes_kcore::bluetooth::ll::{ConnParams, Role};
+pub use hermes_kcore::bluetooth::{Address, Uuid};
+
+/// What a call can come to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Error {
+    /// [`enable`] hasn't been called, or no connection's up for what needs one.
+    NotReady,
+    /// A procedure's already under way, or what was asked can't be done in this state.
+    Busy,
+    /// The controller refused a command: its opcode, and HCI's status.
+    Hci {
+        opcode: u16,
+        status: u8,
+    },
+    /// The ATT server's error code for a request.
+    Att(u8),
+    /// What was asked for wasn't built: its role's Kconfig symbol is off.
+    NotSupported,
+    TimedOut,
+}
+
+macro_rules! radio_peripherals {
+    ($node:ident) => {
+        const RADIO: Peripherals = {
+            use hermes_dt::nodes::$node as n;
+            Peripherals {
+                radio: n::REG_ADDR,
+                timer: n::TIMER::REG_ADDR,
+                wake_timer: n::WAKE_TIMER::REG_ADDR,
+                ppi: n::PPI::REG_ADDR,
+                rng: n::RNG::REG_ADDR,
+                clock: n::CLOCK::REG_ADDR,
+                ficr: n::FICR::REG_ADDR,
+            }
+        };
+        crate::irq_connect!(hermes_dt::nodes::$node, nrf_radio::on_radio_interrupt);
+        crate::irq_connect!(hermes_dt::nodes::$node::WAKE_TIMER, nrf_radio::on_wake_interrupt);
+    };
+}
+
+hermes_dt::dt_foreach_okay_nordic_nrf_radio!(radio_peripherals);
+
+static HOST: Locked<Option<Host>> = Locked::new(None);
+/// Given when the controller has something for the host.
+static NEWS: Semaphore = Semaphore::new(0, 1);
+/// What the application's to hear, and how much of it there is.
+static EVENTS: Locked<Queue<Event, 32>> = Locked::new(Queue::new());
+static EVENT_COUNT: Semaphore = Semaphore::new(0, 32);
+/// The end of a GATT client's procedure, and its result.
+static DONE: Semaphore = Semaphore::new(0, 1);
+static DONE_RESULT: Locked<Option<Result<(), u8>>> = Locked::new(None);
+/// A command that failed while a call was handing them over.
+static FAILED: Locked<Option<(u16, u8)>> = Locked::new(None);
+
+/// How long a GATT client's procedure may take: the server answers in a connection event or two.
+#[cfg(CONFIG_BT_GATT_CLIENT)]
+const PROCEDURE_MS: u64 = 10_000;
+
+/// SMP's cryptography: kernel/crypto's AES-CMAC and P-256.
+#[cfg(CONFIG_BT_SMP)]
+const SMP: Option<hermes_kcore::bluetooth::smp::Crypto> = Some(hermes_kcore::bluetooth::smp::Crypto {
+    cmac: hermes_crypto::cmac::aes_cmac,
+    public_key: hermes_crypto::p256::ecdh_public_key,
+    dh: hermes_crypto::p256::ecdh,
+});
+#[cfg(not(CONFIG_BT_SMP))]
+const SMP: Option<hermes_kcore::bluetooth::smp::Crypto> = None;
+
+fn news() {
+    NEWS.give();
+}
+
+fn random(out: &mut [u8]) {
+    nrf_radio::random_from(RADIO.rng, out);
+}
+
+fn rx_thread() {
+    loop {
+        let _ = NEWS.take(Timeout::Forever);
+        if let Ok(mut host) = HOST.lock(Timeout::Forever)
+            && let Some(host) = host.as_mut()
+        {
+            pump(host);
+        }
+    }
+}
+
+crate::thread!(
+    BT_RX,
+    stack = hermes_config::BT_RX_STACK_SIZE as usize,
+    priority = hermes_config::BT_RX_PRIO as u8,
+    rx_thread
+);
+
+/// Moves packets between the host and the controller until neither has any, and hands on what the host says.
+fn pump(host: &mut Host) {
+    loop {
+        let mut moved = false;
+        while let Some((kind, packet)) = host.to_controller() {
+            nrf_radio::with(|c, now| c.from_host(kind, packet.as_slice(), now));
+            moved = true;
+        }
+        while let Some((kind, packet)) = nrf_radio::with(|c, _| c.to_host()) {
+            host.from_controller(kind, packet.as_slice());
+            moved = true;
+        }
+        if !moved {
+            break;
+        }
+    }
+    while let Some(e) = host.take_event() {
+        match e {
+            Event::Ready => {}
+            Event::CommandFailed { opcode, status } => {
+                if let Ok(mut f) = FAILED.lock(Timeout::Forever) {
+                    *f = Some((opcode, status));
+                }
+            }
+            Event::ClientDone { result } => {
+                if let Ok(mut d) = DONE_RESULT.lock(Timeout::Forever) {
+                    *d = Some(result);
+                }
+                DONE.give();
+            }
+            e => {
+                if let Ok(mut q) = EVENTS.lock(Timeout::Forever) {
+                    if q.is_full() {
+                        // The oldest goes, as a controller's queue loses advertising reports.
+                        q.pop();
+                    } else {
+                        EVENT_COUNT.give();
+                    }
+                    let _ = q.push(e);
+                }
+            }
+        }
+    }
+}
+
+/// Does `body` to the host, and hands whatever commands it made to the controller, which answers them at once.
+fn run<R>(body: impl FnOnce(&mut Host) -> R) -> Result<R, Error> {
+    let mut guard = HOST.lock(Timeout::Forever).map_err(|_| Error::NotReady)?;
+    let host = guard.as_mut().ok_or(Error::NotReady)?;
+    if let Ok(mut f) = FAILED.lock(Timeout::Forever) {
+        *f = None;
+    }
+    let result = body(host);
+    pump(host);
+    drop(guard);
+    match FAILED.lock(Timeout::Forever).ok().and_then(|mut f| f.take()) {
+        Some((opcode, status)) => Err(Error::Hci { opcode, status }),
+        None => Ok(result),
+    }
+}
+
+/// Starts the radio, the controller and the host, with `services` as the GATT server's database. Returns the
+/// chip's own address, which it advertises and connects with.
+pub fn enable(services: &'static [Service]) -> Result<Address, Error> {
+    let address = nrf_radio::init(&RADIO, cfg!(CONFIG_BT_CTLR_CHAN_SEL_2), news);
+    {
+        let mut host = HOST.lock(Timeout::Forever).map_err(|_| Error::NotReady)?;
+        *host = Some(Host::new(HostConfig {
+            address,
+            services,
+            smp: SMP,
+            random,
+        }));
+    }
+    BT_RX.start();
+    // The first hands over the commands that bring the controller up, and takes its answers.
+    run(|_| ())?;
+    if !run(|h| h.is_ready())? {
+        return Err(Error::NotReady);
+    }
+    Ok(address)
+}
+
+/// The next thing that's happened, waiting up to `timeout_ms` for it.
+pub fn next_event(timeout_ms: u64) -> Option<Event> {
+    EVENT_COUNT.take(Timeout::from_millis(timeout_ms)).ok()?;
+    EVENTS.lock(Timeout::Forever).ok()?.pop()
+}
+
+/// Waits up to `timeout_ms` for an event that `want` takes, returning it; the others are dropped.
+pub fn wait_for(timeout_ms: u64, want: impl Fn(&Event) -> bool) -> Option<Event> {
+    let deadline = crate::time::uptime_millis() + timeout_ms;
+    loop {
+        let left = deadline.saturating_sub(crate::time::uptime_millis());
+        let e = next_event(left)?;
+        if want(&e) {
+            return Some(e);
+        }
+    }
+}
+
+/// What the radio's driver has seen.
+pub fn radio_stats() -> Stats {
+    nrf_radio::stats()
+}
+
+/// Advertises every `interval_ms`, with `data` and, to an active scanner's request, `scan_response`: connectable
+/// if `connectable`, which needs the peripheral role.
+#[cfg(CONFIG_BT_BROADCASTER)]
+pub fn advertise(interval_ms: u32, connectable: bool, data: &[u8], scan_response: &[u8]) -> Result<(), Error> {
+    if connectable && !cfg!(CONFIG_BT_PERIPHERAL) {
+        return Err(Error::NotSupported);
+    }
+    run(|h| h.advertise(interval_ms, connectable, data, scan_response))
+}
+
+#[cfg(CONFIG_BT_BROADCASTER)]
+pub fn stop_advertising() -> Result<(), Error> {
+    run(|h| h.stop_advertising())
+}
+
+/// Scans every `interval_ms` for `window_ms`, actively, asking advertisers for their scan responses, or not.
+#[cfg(CONFIG_BT_OBSERVER)]
+pub fn scan(active: bool, interval_ms: u32, window_ms: u32, filter_duplicates: bool) -> Result<(), Error> {
+    run(|h| h.scan(active, interval_ms, window_ms, filter_duplicates))
+}
+
+#[cfg(CONFIG_BT_OBSERVER)]
+pub fn stop_scan() -> Result<(), Error> {
+    run(|h| h.stop_scan())
+}
+
+/// Connects to an advertiser; [`Event::Connected`] says when it has.
+#[cfg(CONFIG_BT_CENTRAL)]
+pub fn connect(peer: Address, params: ConnParams) -> Result<(), Error> {
+    run(|h| h.connect(peer, params))
+}
+
+/// Moves the central's connection to these channels, by LL_CHANNEL_MAP_IND.
+#[cfg(CONFIG_BT_CENTRAL)]
+pub fn set_channel_map(map: ChannelMap) -> Result<(), Error> {
+    run(|h| h.set_channel_map(map))
+}
+
+/// Other parameters for the connection: a central's controller changes them; a peripheral asks its central, by
+/// L2CAP's connection parameter update, which [`Event::ConnParamsRequested`] answers.
+pub fn update_connection(params: ConnParams) -> Result<(), Error> {
+    let role = run(|h| h.connection().map(|c| c.0))?.ok_or(Error::NotReady)?;
+    let built = match role {
+        Role::Master => cfg!(CONFIG_BT_CENTRAL),
+        Role::Slave => cfg!(CONFIG_BT_PERIPHERAL),
+    };
+    if !built {
+        return Err(Error::NotSupported);
+    }
+    run(|h| h.update_connection(params))
+}
+
+pub fn disconnect(reason: u8) -> Result<(), Error> {
+    run(|h| h.disconnect(reason))
+}
+
+/// The connection's role, parameters and ATT_MTU, if there is one.
+pub fn connection() -> Option<(Role, ConnParams, u16)> {
+    run(|h| h.connection()).ok().flatten()
+}
+
+/// GATT's server, which answers a client by itself: its values, and telling a client of them.
+pub mod server {
+    use super::*;
+
+    /// The value handle of a characteristic of the database, by its service's UUID and its own.
+    pub fn handle_of(service: Uuid, characteristic: Uuid) -> Option<u16> {
+        run(|h| h.server.handle_of(service, characteristic)).ok().flatten()
+    }
+
+    pub fn set_value(handle: u16, value: &[u8]) -> Result<bool, Error> {
+        run(|h| h.server.set_value(handle, value))
+    }
+
+    /// The value as a client last wrote it, or as it was set.
+    pub fn value(handle: u16, out: &mut [u8]) -> Option<usize> {
+        run(|h| {
+            h.server.value(handle).map(|v| {
+                let n = v.len().min(out.len());
+                out[..n].copy_from_slice(&v[..n]);
+                n
+            })
+        })
+        .ok()
+        .flatten()
+    }
+
+    /// Sets the value and notifies the client, returning whether it had asked to be.
+    pub fn notify(handle: u16, value: &[u8]) -> Result<bool, Error> {
+        run(|h| h.notify(handle, value))
+    }
+
+    /// Sets the value and indicates it, returning whether the client had asked for that, and there was no
+    /// indication unconfirmed. [`ServerEvent::Confirmed`] says when it's confirmed.
+    pub fn indicate(handle: u16, value: &[u8]) -> Result<bool, Error> {
+        run(|h| h.indicate(handle, value))
+    }
+}
+
+/// GATT's client: each call waits for the server's answer, or for the whole of a discovery.
+#[cfg(CONFIG_BT_GATT_CLIENT)]
+pub mod client {
+    use super::*;
+
+    /// What a discovery found.
+    pub struct FoundList {
+        items: [Option<Found>; 16],
+    }
+
+    impl FoundList {
+        pub fn iter(&self) -> impl Iterator<Item = Found> + '_ {
+            self.items.iter().flatten().copied()
+        }
+    }
+
+    fn procedure(start: impl FnOnce(&mut Host) -> bool) -> Result<(), Error> {
+        while DONE.take(Timeout::NoWait).is_ok() {}
+        if !run(start)? {
+            return Err(Error::Busy);
+        }
+        DONE.take(Timeout::from_millis(PROCEDURE_MS))
+            .map_err(|_| Error::TimedOut)?;
+        match DONE_RESULT.lock(Timeout::Forever).ok().and_then(|mut d| d.take()) {
+            Some(Ok(())) => Ok(()),
+            Some(Err(code)) => Err(Error::Att(code)),
+            None => Err(Error::TimedOut),
+        }
+    }
+
+    fn found() -> Result<FoundList, Error> {
+        run(|h| {
+            let mut items = [None; 16];
+            for (slot, f) in items.iter_mut().zip(h.found()) {
+                *slot = Some(f);
+            }
+            FoundList { items }
+        })
+    }
+
+    /// Exchange MTU: the ATT_MTU agreed.
+    pub fn exchange_mtu() -> Result<u16, Error> {
+        procedure(|h| h.exchange_mtu())?;
+        run(|h| h.connection().map_or(23, |c| c.2))
+    }
+
+    /// The first primary service with this UUID: its handle range.
+    pub fn discover_service(uuid: Uuid) -> Result<(u16, u16), Error> {
+        procedure(|h| h.discover_service(uuid))?;
+        found()?
+            .iter()
+            .find_map(|f| match f {
+                Found::Service { start, end } => Some((start, end)),
+                _ => None,
+            })
+            .ok_or(Error::Att(0x0a))
+    }
+
+    pub fn discover_characteristics(start: u16, end: u16) -> Result<FoundList, Error> {
+        procedure(|h| h.discover_characteristics(start, end))?;
+        found()
+    }
+
+    pub fn discover_descriptors(start: u16, end: u16) -> Result<FoundList, Error> {
+        procedure(|h| h.discover_descriptors(start, end))?;
+        found()
+    }
+
+    /// Reads a value into `out`, returning how much there was of it.
+    pub fn read(handle: u16, out: &mut [u8]) -> Result<usize, Error> {
+        procedure(|h| h.read(handle))?;
+        run(|h| {
+            let v = h.read_value();
+            let n = v.len().min(out.len());
+            out[..n].copy_from_slice(&v[..n]);
+            n
+        })
+    }
+
+    pub fn write(handle: u16, value: &[u8]) -> Result<(), Error> {
+        procedure(|h| h.write(handle, value))
+    }
+
+    /// Writes a CCCD: notifications, indications, both or neither.
+    pub fn subscribe(cccd: u16, notify: bool, indicate: bool) -> Result<(), Error> {
+        write(cccd, &(u16::from(notify) | u16::from(indicate) << 1).to_le_bytes())
+    }
+}
+
+/// Asks the peer to pair, by LE Secure Connections and Just Works: [`Event::Paired`] says how it went.
+#[cfg(CONFIG_BT_SMP)]
+pub fn pair() -> Result<(), Error> {
+    if run(|h| h.pair())? { Ok(()) } else { Err(Error::Busy) }
+}
+
+/// The key the last pairing agreed, most significant byte first, which encryption would start with.
+#[cfg(CONFIG_BT_SMP)]
+pub fn ltk() -> Option<[u8; 16]> {
+    run(|h| h.ltk()).ok().flatten()
+}

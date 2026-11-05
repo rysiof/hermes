@@ -1,0 +1,51 @@
+load("//build:air.bzl", "ficr_address", "hermes_air_test")
+load("//build:defs.bzl", "hermes_image")
+
+# Only on the nRF52840 DK, on Renode, the one board here with a radio: see docs/DESIGN.md §7.49.
+hermes_image(
+    name = "central_hr",
+    srcs = ["main.rs"],
+    boards = ["nrf52840dk"],
+    conf = "prj.conf",
+)
+
+_ADDRESS = {"central": ficr_address("0x55667788")}
+
+# Against Zephyr's own peripheral_hr, v2.6.0, prebuilt for the nRF52840 by Antmicro: its host and controller in
+# another machine on Renode's BLE medium, with the address Renode's FICR gives it.
+hermes_air_test(
+    name = "central_hr_test",
+    board = "nrf52840dk",
+    kinds = {
+        "central": "sample",
+        "zephyr": "stranger",
+    },
+    node_commands = _ADDRESS,
+    nodes = {
+        ":central_hr_nrf52840dk": "central",
+        "@zephyr_peripheral_hr//file": "zephyr",
+    },
+    transcripts = {
+        "transcript.txt": "central",
+        "zephyr_peripheral.txt": "zephyr",
+    },
+)
+
+# And against Hermes's own peripheral_hr, each held to its own transcript.
+hermes_air_test(
+    name = "central_hr_hermes_test",
+    board = "nrf52840dk",
+    kinds = {
+        "central": "sample",
+        "sensor": "sample",
+    },
+    node_commands = _ADDRESS | {"sensor": ficr_address("0x11223344")},
+    nodes = {
+        ":central_hr_nrf52840dk": "central",
+        "//samples/bluetooth/peripheral_hr:peripheral_hr_nrf52840dk": "sensor",
+    },
+    transcripts = {
+        "transcript.txt": "central",
+        "//samples/bluetooth/peripheral_hr:transcript.txt": "sensor",
+    },
+)

@@ -94,3 +94,83 @@ py_test(
     imports = ["."],
     main = "audio_check_test.py",
 )
+
+# Several images on Renode at once, their radios on one BLE medium, each node's console judged: what
+# hermes_air_test runs. See docs/DESIGN.md §7.49. It judges by qemu_runner's own rules, so has what that imports.
+py_binary(
+    name = "renode_air",
+    srcs = [
+        "audio_check.py",
+        "ble_air_check.py",
+        "boot_bench.py",
+        "can_peer.py",
+        "coredump_check.py",
+        "echo_peer.py",
+        "frame_peer.py",
+        "power_cut.py",
+        "qemu_runner.py",
+        "renode_air.py",
+        "renode_run.py",
+        "serial_peer.py",
+        "tap_peer.py",
+    ],
+    imports = ["."],
+    main = "renode_air.py",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//tools/log_decode:lib",
+        "//tools/mcumgr:lib",
+        "//tools/modem_peer:lib",
+        "//tools/net_peer:lib",
+        "//third_party/zephyr_coredump",
+        "//tools/coredump:lib",
+        "@pypi//canopen",
+        "@pypi//littlefs_python",
+        "@pypi//pyelftools",
+    ],
+)
+
+py_test(
+    name = "renode_air_test",
+    size = "small",
+    srcs = [
+        "audio_check.py",
+        "ble_air_check.py",
+        "boot_bench.py",
+        "can_peer.py",
+        "coredump_check.py",
+        "echo_peer.py",
+        "frame_peer.py",
+        "power_cut.py",
+        "qemu_runner.py",
+        "renode_air.py",
+        "renode_air_test.py",
+        "renode_run.py",
+        "serial_peer.py",
+        "tap_peer.py",
+    ],
+    imports = ["."],
+    main = "renode_air_test.py",
+    deps = [
+        "//tools/log_decode:lib",
+        "//tools/mcumgr:lib",
+        "//tools/modem_peer:lib",
+        "//tools/net_peer:lib",
+        "//third_party/zephyr_coredump",
+        "//tools/coredump:lib",
+        "@pypi//canopen",
+        "@pypi//littlefs_python",
+        "@pypi//pyelftools",
+    ],
+)
+
+py_test(
+    name = "ble_air_check_test",
+    size = "small",
+    srcs = [
+        "ble_air_check.py",
+        "ble_air_check_test.py",
+    ],
+    imports = ["."],
+    main = "ble_air_check_test.py",
+)

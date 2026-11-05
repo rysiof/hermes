@@ -238,3 +238,21 @@ http_archive(
     strip_prefix = "ltp-full-20250930/testcases/open_posix_testsuite",
     urls = ["https://github.com/linux-test-project/ltp/releases/download/20250930/ltp-full-20250930.tar.xz"],
 )
+
+# Zephyr's own Bluetooth samples, built for the nRF52840 by Antmicro for Renode's tests, as the other end of a BLE
+# connection that isn't Hermes: central_hr finds a heart-rate sensor and subscribes to it, peripheral_hr is one.
+# Their names end in their size and SHA-1, as Renode's tests fetch them; their sha256 is ours. See docs/DESIGN.md
+# §7.49.
+http_file(
+    name = "zephyr_central_hr",
+    downloaded_file_path = "central_hr.elf",
+    sha256 = "ea17b005cc961d076cc0c1e0018a37e80a837cb0dd89c7689bff5876f5031102",
+    url = "https://dl.antmicro.com/projects/renode/nrf52840--zephyr-bluetooth_central_hr.elf-s_3380332-316e27f81dcda3c2b0e7f2c3516001e7b27ad051",
+)
+
+http_file(
+    name = "zephyr_peripheral_hr",
+    downloaded_file_path = "peripheral_hr.elf",
+    sha256 = "d7f877adb963f24310f2a989c9012ac5cf295e80160745f2fa5b180752d83a82",
+    url = "https://dl.antmicro.com/projects/renode/nrf52840--zephyr-bluetooth_peripheral_hr.elf-s_3217940-7b59adc9629f8be90067b131e663a13d2d4bb711",
+)

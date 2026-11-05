@@ -153,6 +153,16 @@ for board in "${!PLATFORMS[@]}"; do
             done
             ;;
     esac
+    # Bluetooth LE, on the one board with a radio, §7.49: every role and SMP, the least, and an observer alone with
+    # channel selection #1.
+    if [[ "${board}" == nrf52840dk ]]; then
+        for extra in "BT=y,BT_PERIPHERAL=y,BT_CENTRAL=y,BT_GATT_CLIENT=y,BT_SMP=y" "BT=y" \
+            "BT=y,BT_OBSERVER=y,BT_CTLR_CHAN_SEL_2=n,BT_BROADCASTER=n"; do
+            bazel build --config=lint --keep_going \
+                "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                "--//build:kconfig_extra=${extra}" //kernel:kernel //drivers:drivers || status=1
+        done
+    fi
     # Virtio's drivers only exist in an image that enables their devices, which none does by default.
     if [[ "${board}" != native_sim && "${board}" != qemu_cortex_* && "${board}" != qemu_raspi3b && "${board}" != qemu_zynq_a9 && "${board}" != qemu_zcu102 && "${board}" != qemu_versal && "${board}" != qemu_sifive_u && "${board}" != qemu_riscv32e && "${board}" != qemu_riscv32_xip && "${board}" != qemu_malta && "${board}" != qemu_leon3 && "${board}" != qemu_x86 && "${board}" != qemu_x86_lakemont && "${board}" != qemu_xtensa && "${board}" != stm32f4_disco && "${board}" != nrf52840dk && "${board}" != hifive1_revb ]]; then
         bazel build --config=lint --keep_going \

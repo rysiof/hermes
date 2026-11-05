@@ -12,7 +12,8 @@ bazel test //samples/smp:smp_test                        # one, on all its board
 ```
 
 A board is left out only for what it lacks, and each `BUILD.bazel` says why. The three real boards on Renode, `stm32f4_disco`,
-`nrf52840dk` and `hifive1_revb`, are only in the samples that name them, so far `hello_world` and `shell` (docs/DESIGN.md §7.47). There are 42 boards: Cortex-M0 to M55, R52,
+`nrf52840dk` and `hifive1_revb`, are only in the samples that name them, so far `hello_world` and `shell` (docs/DESIGN.md §7.47), and Bluetooth's two, which are
+for the nRF52840 DK alone, as it's the one with a radio, and whose tests are several machines in one Renode (§7.49). There are 42 boards: Cortex-M0 to M55, R52,
 A7 to A76 in 32 and 64 bits, Versal's A72s, RISC-V from RV32E to RV64 with page tables, x86 and x86_64, Xtensa, SPARC, MIPS, four with
 several CPUs, and the host simulator, which runs each sample again under 10 seeds that move its interrupts around.
 
@@ -47,6 +48,8 @@ several CPUs, and the host simulator, which runs each sample again under 10 seed
 | `psa` | PSA's secure services from Non-secure state: a P-256 key made and used in the TrustZone-M Secure image and never given out, Internal Trusted and Protected Storage, random bytes, and an attestation token | 1, `qemu_cortex_m33_ns`, which has a Secure image beside it |
 | `usb_host` | A USB host on QEMU's xHCI: a hub with a keyboard and a stick behind it and a serial port beside it, enumerated and listed, and the stick's FAT, which the host made, mounted, read and written | 3 with PCI |
 | `usb_shell` | The shell's `usb list`, driven from a session file | 3 with PCI |
+| `bluetooth/peripheral_hr` | A heart-rate sensor: advertised, connected to, discovered, subscribed to and notifying once a second, asking its central for a longer interval by L2CAP. Its test has Zephyr's own `central_hr` as the central, in another machine on Renode's BLE medium | 1, `nrf52840dk`, on Renode |
+| `bluetooth/central_hr` | A central that finds a heart-rate sensor by its advertising, connects, discovers it by GATT, subscribes, moves the connection to fewer channels and slower, and disconnects. Its tests have Zephyr's own `peripheral_hr` as the sensor, and Hermes's | 1, `nrf52840dk`, on Renode |
 | `hello_world` | What an image can tell of where it runs: port, core, word size, byte order, CPUs, tick rate, boot reason, device ID | 42, and the 3 real boards on Renode |
 | `philosophers` | Threads and mutexes, with a fork order that can't deadlock | 42 |
 | `synchronization` | A pipeline through a timer, message queue, pipe, FIFO, LIFO, mailbox, condition variable, event, barrier, rwlock and semaphores | 42 |

@@ -5006,7 +5006,8 @@ RTC's. Renode warns that PendSV's priority of 0xFF has bits the NVIC hasn't got,
 the FE310's PRCI and UART divider as its bootloader leaves them. Interrupt and timer latency is in Renode's instructions, as it is in
 QEMU's under `-icount`, not a chip's cycles.
 
-**Next: Bluetooth LE and 802.15.4.** Renode's `NRF52840_Radio` models the nRF52's RADIO in its BLE 1M and IEEE 802.15.4 modes, and
+**Next: Bluetooth LE and 802.15.4.** Both are done now, Bluetooth LE as §7.49 and 802.15.4 as §7.50, and what follows was their plan.
+Renode's `NRF52840_Radio` models the nRF52's RADIO in its BLE 1M and IEEE 802.15.4 modes, and
 Renode connects several machines' radios through a wireless medium: `emulation CreateBLEMedium "air"` or
 `CreateIEEE802_15_4Medium`, `connector Connect sysbus.radio air`, and the medium's `SetRangeWirelessFunction` and each node's
 `SetPosition` for who hears whom.
@@ -5168,6 +5169,188 @@ none equal, which a check of `>` for `>=` let through; the pressure policy's hos
 priority counted; and the PLL's check of going over its target was dead code, as `divf` is rounded down, so it's gone,
 and the mutation rounds `divf` up instead.
 
+### 7.49 Bluetooth LE: a link layer on the nRF52840's radio, a host over HCI, and Zephyr's own on the other end
+
+Zephyr's `subsys/bluetooth` is a host and a controller, with HCI between them. This is the same split: a link layer
+on the nRF52840's RADIO, a controller that takes HCI's commands for it, and a host with GAP, L2CAP, ATT, GATT and SMP's
+pairing over HCI, all in one image. It runs between nRF52840 DKs on Renode (§7.47), several machines in one run, and
+the other end is Zephyr's own `central_hr` and `peripheral_hr`, controller and host, prebuilt for the nRF52840.
+
+| What | Where | Against | State |
+|---|---|---|---|
+| Advertising, connectable or not, and scan responses | `ll.rs`, `nrf_radio.rs` | Zephyr's `central_hr`, scanning actively | runs |
+| Scanning, passive and active, and initiating | the same | Zephyr's `peripheral_hr`, and Hermes's beacon | runs |
+| A connection as master or slave | the same | each of Zephyr's | runs |
+| Channel selection #1 and #2 | `chsel.rs` | Zephyr, either way, and `ble_air_check.py` | runs |
+| SN, NESN, MD, flow control | `ll.rs` | Zephyr, and checked on air | runs; loss and bad CRCs *model* |
+| Connection and channel map updates at their instants | `ll.rs` | Zephyr as master and as slave | runs; a map as slave between Hermes's |
+| Supervision timeout | `ll.rs` | Hermes's peer's machine stopped | runs; 0x3E *model* |
+| HCI, in-process | `hci.rs`, `controller.rs`, `host.rs` | itself | runs |
+| L2CAP's fixed channels, LE signalling's parameter update | `l2cap.rs`, `host.rs` | Zephyr's request, and Zephyr's answer to ours | runs |
+| ATT and a GATT server | `att.rs`, `gatt.rs` | Zephyr's GATT client | runs |
+| A GATT client | `host.rs` | Zephyr's GATT server | runs; indications *model* |
+| SMP, LE Secure Connections, Just Works | `smp.rs`, `kernel/crypto` | Zephyr's SMP, either end starting | runs to the LTK; encryption *absent* |
+
+**The link layer** (`hermes_kcore::bluetooth::ll`) has no radio and no clock. A driver tells it what the radio did and
+when, `transmitted`, `received`, `timed_out`, or that it's time, `wake`, and it answers with a `Step`: transmit at a time
+on a channel and access address, listen from a time until an access address has to have come by a deadline, or nothing,
+and when to wake it. Times are microseconds on a 32-bit clock, compared by their difference. So the same code is
+driven by the nRF52840's interrupts, and on the host by `air.rs`, a simulated air of several link layers in virtual time,
+where a receiver hears a packet that starts while it's ready on that channel, and a test can lose or corrupt any. One
+state at a time: standby, advertising, scanning or initiating, or one connection.
+
+- Advertising sends on each enabled channel, 37 first, listens at TIFS for SCAN_REQ or CONNECT_IND unless it's
+  ADV_NONCONN_IND, answers a SCAN_REQ for it with SCAN_RSP, and every interval adds advDelay's 0 to 10 ms.
+- Scanning listens through each window on the next channel; active scanning sends one SCAN_REQ to each scannable
+  advertiser until it's had its SCAN_RSP. Initiating sends CONNECT_IND at TIFS after its peer's ADV_IND, if it fits in
+  the window, with a random access address as 2.1.2 allows them, CRC init, hop of 5 to 16, a window of 2.5 ms at offset 0,
+  and ChSel set if it has #2; the first packet goes 0.5 ms into the window.
+- In a connection, the master sends at each anchor and the slave answers at TIFS, and they go on while either says MD
+  and another exchange fits before the next event. The slave's anchor is the first packet it hears, whatever its CRC,
+  and it opens its receiver early by both ends' drift since then, 50 ppm here and the master's SCA, plus 16 µs. Two bad
+  CRCs in a row end an event. SN and NESN are 4.5.9's, and a PDU that can't be queued for the host isn't acknowledged,
+  so it comes again: that's the flow control. A connection is lost after the supervision timeout with nothing heard,
+  or after six events with nothing at all, 0x08 and 0x3E.
+- Instants: an LL_CONNECTION_UPDATE_IND's new interval starts with a transmit window an old interval after the last old
+  anchor, and an LL_CHANNEL_MAP_IND's map is used from its event on. A master sends either six events ahead, one at a
+  time, from HCI's LE Connection Update and LE Set Host Channel Classification. An instant gone by drops the connection,
+  0x28.
+- Control PDUs answered: LL_FEATURE_REQ and LL_PERIPHERAL_FEATURE_REQ, LL_VERSION_IND, LL_PING_REQ, LL_TERMINATE_IND, and
+  LL_UNKNOWN_RSP for anything else, LL_LENGTH_REQ, LL_CONNECTION_PARAM_REQ and LL_ENC_REQ among them. The features said
+  are #2, if it's built, the peripheral-initiated feature exchange and LE Ping.
+
+**The radio** (`drivers/src/bluetooth/nrf_radio.rs`, `BT_CTLR`) is the nRF52840's RADIO in BLE 1M, with the PDU in RAM
+for EasyDMA as S0 of a byte, an 8-bit LENGTH and no S1, a 3-byte base address and its prefix, whitening by channel, and
+BLE's CRC over the PDU from CONNECT_IND's CRC init. Its timing is TIMER0's at 1 MHz, through the PPI's fixed channels,
+with no software between: CC0 enables the radio by channel 20 or 21, 40 µs early for the fast ramp-up; channel 22
+disables a receiver at CC1 if no access address has come; 26 captures the address into CC1, which also stops that;
+27 captures a packet's end into CC2, which an answer at TIFS is timed from. READY starts and END disables by SHORTS,
+and ADDRESS starts an RSSI sample. All is done in the DISABLED interrupt, at the end of each packet or listen, and in
+TIMER1's, which counts beside TIMER0 for the link layer's wake-ups, as TIMER0's four CCs are taken. A start asked for
+too soon for its compare, which only fires on being reached, is started by hand and counted as late. The link layer's
+seed is the RNG's, and the address is the FICR's DEVICEADDR as a random static one, as Zephyr makes it.
+
+**What Renode's radio does.** Renode's `NRF52840_Radio`, read in its source for 1.17.0 and seen in what it carries:
+
+- It delivers a frame to every radio on the sender's channel at the moment the sender starts, and its END comes
+  `(header + payload + 4) × 8` µs later: 32 µs sooner than a real packet's. Ramp-up is instant, so every packet here starts
+  40 µs before the time asked for. Zephyr's own answers at TIFS start 126 µs after Renode's END, by its capture; this
+  link layer's 110. Receivers on both sides open early enough for either. TIFS is not faithful, and isn't checked.
+- It computes no CRC and checks none: CRCSTATUS is always 1, and no CRC goes on the medium. Whitening is ignored too.
+  So both are set up as the specification says and nothing here can tell if they're right: *model*. A bad CRC's handling
+  is the simulated air's.
+- It matches no access address: anything on the channel is received. And a radio that isn't listening keeps what comes
+  on its channel and hands it over at its next START. A packet whose address came less than the preamble and access
+  address after the receiver started can't have been heard, so the driver drops it and listens on; between packets it
+  parks the radio on 2401 MHz, which is no channel, so nothing's queued. Neither matters on the chip.
+- RSSI is always −10 dBm. There's no CCM, at 0x4000F000, so no encryption, Zephyr's either. DISABLED_TXEN and
+  DISABLED_RXEN, the shorts a radio could turn round with, are unhandled, which is why the turnaround is by the PPI.
+
+**HCI** (`hci.rs`, `controller.rs`) is the controller's side: commands taken apart and done by the link layer, its
+reports made into events, and data both ways as ACL packets, in a queue of H4 packets a transport would carry. Here the
+transport is a function call, so another controller, or this one on another chip, could stand in. It has Reset, the
+event masks, the local version, features and address, LE Read Buffer Size (27 bytes, 4 packets), LE Set Random Address,
+advertising's parameters, data, scan response and enable, scanning's, LE Create Connection and its cancel, Disconnect,
+LE Connection Update, LE Set Host Channel Classification and LE Read Channel Map; LE Meta's Connection Complete,
+Advertising Report, Connection Update Complete and Channel Selection Algorithm; and Number of Completed Packets. A
+peripheral's controller refuses LE Connection Update, as that would need the parameters request procedure.
+
+**The host** (`host.rs`) is a state machine with no threads: packets from the controller go in, packets for it come out,
+and the application takes `HostEvent`s. It brings the controller up, gives commands one at a time as HCI's credits allow
+and ACL packets as Number of Completed Packets does, and puts L2CAP frames back together. On its fixed channels:
+
+- ATT (`att.rs`, `gatt.rs`): a GATT server laid out from a static description, each service's declaration then each
+  characteristic's declaration, value and a CCCD if it notifies or indicates, from handle 1. It answers Exchange MTU (65
+  here), Find Information, Find By Type Value, Read By Type, Read By Group Type, Read and Read Blob, Write and Write
+  Command, and Handle Value Confirmation, with ATT's errors for a range that's backwards or starts at 0, a handle that
+  isn't there, what the properties don't allow, a value longer than the characteristic takes, a CCCD bit its
+  characteristic hasn't, and a PDU that's malformed; values longer than the MTU are cut to it. The client discovers
+  primary services by UUID, characteristics and descriptors, each until Attribute Not Found or the end of the range,
+  refusing a server's answer that doesn't move on; reads, writes, and writes CCCDs, and confirms indications.
+- LE signalling (`l2cap.rs`): a peripheral asks for other parameters by Connection Parameter Update Request; a central
+  takes any that are valid, answers, and has its controller move to them. Anything else is Command Rejected.
+- SMP (`smp.rs`), with `BT_SMP`: below.
+
+`hermes::bluetooth` (`kernel/src/bluetooth.rs`) runs the host on a thread of its own, `BT_RX_PRIO`, woken by the radio's
+interrupts when the controller has news, so a GATT server answers whatever the application does. Calls hand the
+controller their commands, which it answers at once, and a client's call waits for the server.
+
+**SMP**: LE Secure Connections by Just Works, Vol 3 Part H, from either end: a central sends Pairing Request, a
+peripheral Security Request, and a Security Request that crosses a Pairing Request is left be. Public keys are P-256,
+from the RNG; the responder commits to its nonce by f4, both check each other's DHKey by f6 with f5's MacKey, and f5's
+LTK is kept. f4, f5 and f6 are on `kernel/crypto`'s AES-CMAC, new here, on RustCrypto's AES, and its ECDH, new too, on
+p256, which refuses a point not on the curve; a peer's key that's this end's own reflected is refused as well. Against
+Zephyr's SMP it runs from either end: Zephyr checks this one's commitment and DHKey check, and this checks its. What
+comes next, encryption by that LTK, isn't there: the link layer has no LL_ENC_REQ, Renode has no CCM for Zephyr's
+controller either, and Zephyr's central's LL_ENC_REQ gets LL_UNKNOWN_RSP. No legacy pairing, passkey, numeric
+comparison, OOB, bonding or key distribution.
+
+**Several machines in one Renode** (`tools/qemu_runner/renode_air.py`, `build/air.bzl`). `hermes_air_test` takes a node
+for each image, a `hermes_image` for the board or another ELF for it, and makes a machine for each in one Renode, its
+radio on one `CreateBLEMedium`, its console on a terminal of its own, with time in step by `SetGlobalQuantum` at 10 µs, as
+Renode's BLE medium wants, and idle time passing at once. Each node's judged: a test by its test lines and how it ended,
+a sample by its transcript and how it ended, a stranger, an image that isn't Hermes's, by its transcript alone, as it
+never ends. The run passes only if all do. A node's address is its FICR's, set by `ficr_address`'s monitor commands. When
+one machine's image ends, by semihosting, only that machine stops: which is how a peer goes silent for the supervision
+timeout's test. What the medium carries is captured, every frame as the sender handed it over, from a hook on the
+medium's `FrameProcessed` in Renode's IronPython, and `ble_air_check.py` holds it to the Core Specification by its own
+reading, nothing of Hermes's or Zephyr's: each connection's CONNECT_IND, that each event is on the channel #1 or #2 gives
+it, through each update and channel map at its instant, which it reads off the air too, and both ends' SN and NESN. Every
+`hermes_air_test` runs it. On Zephyr talking to Zephyr it finds nothing wrong, which is the check of the checker.
+
+**The stranger.** Zephyr's `samples/bluetooth/central_hr` and `peripheral_hr`, v2.6.0, built for the nRF52840 by
+Antmicro for Renode's own tests, are on dl.antmicro.com; `MODULE.bazel` fetches each as an `http_file` with its sha256.
+`central_hr` scans actively for the Heart Rate service, connects, discovers the measurement and its CCCD, subscribes and
+prints each notification; `peripheral_hr` advertises, is subscribed to, and notifies once a second. Each is Zephyr's
+host and its controller, a link layer of Nordic's design that this one has never seen.
+
+| Test | Nodes | What it shows |
+|---|---|---|
+| `samples/bluetooth/peripheral_hr:peripheral_hr_test` | Hermes's sensor, Zephyr's `central_hr` | Found by its advertising and SCAN_RSP, connected, discovered, subscribed, eight notifications; its L2CAP request taken by Zephyr's host, whose controller's update it follows at the instant; disconnected |
+| `samples/bluetooth/central_hr:central_hr_test` | Hermes's central, Zephyr's `peripheral_hr` | MTU, discovery, a read, a refused write, a subscription, notifications; a channel map, Zephyr's L2CAP request taken, an update of its own; disconnected |
+| `samples/bluetooth/central_hr:central_hr_hermes_test` | both Hermes's | The same of each, held to each transcript |
+| `tests/bluetooth:csa1_test` | the sensor without #2, Zephyr's `central_hr` | Algorithm #1, all 185 events by `ble_air_check` |
+| `tests/bluetooth:broadcast_test` | a beacon, a passive observer, Zephyr's `central_hr` | ADV_NONCONN_IND heard by both and asked nothing; connectable advertising not built |
+| `tests/bluetooth:supervision_test` | two of Hermes's | The central's machine stops half a second in; the peripheral's 0x08 comes 1 s after the last packet |
+| `tests/bluetooth:pairing_central_test`, `pairing_peripheral_test`, `pairing_test` | Hermes's against each of Zephyr's, and each other | LE Secure Connections from either end, to an LTK both checked |
+
+Each runs in 5 to 13 seconds. On the host, `kernel/kcore:kcore_bluetooth_test` has 62 cases, the link layer's among them
+against a simulated air that loses a third of what's sent and corrupts some, two whole stacks through the heart-rate
+service's discovery and subscription there, and SMP against Appendix D's sample data; and
+`tools/qemu_runner:ble_air_check_test` and `renode_air_test`.
+
+**Kconfig**, Zephyr's names: `BT`; `BT_CTLR`, the link layer on the radio, which needs `nordic,nrf-radio` in the
+devicetree; `BT_CTLR_CHAN_SEL_2`; `BT_BROADCASTER` for `advertise`, `BT_OBSERVER` for `scan`; `BT_PERIPHERAL`, which selects
+the first, for connectable advertising and a peripheral's request for parameters; `BT_CENTRAL`, which selects the second,
+for `connect`, a central's updates and channel map; `BT_GATT_CLIENT` for `hermes::bluetooth::client`; `BT_SMP` for `pair`;
+and `BT_RX_STACK_SIZE`, `BT_RX_PRIO`. The nRF52840 DK's devicetree has the RADIO, with TIMER0, TIMER1, the PPI, the RNG,
+the CLOCK and the FICR by phandle, those `reserved` as Zephyr has a peripheral another's driver owns.
+
+**What mutations found.** `ci/mutation_test.py bluetooth:` has 33, each a protection broken: the CRC check, duplicates,
+acknowledgements, flow control, the supervision timeout and its length, the six events to establish, CSA #1's hop and
+remapping, CSA #2's last step and its negotiation, both instants, an instant gone by, the master's transmit window, the
+receiver's rule against what came before it listened, in the link layer and in the driver, the END capture and the
+receiver's deadline in the driver, a late answer at TIFS, ATT's range, value length, MTU and CCCD, L2CAP's frame length,
+HCI's credits both ways, LE signalling's validation, SMP's commitment, DHKey check, reflected key, f5's key ID and f4's
+order, and the air check's own CSA #2. Those both ends of Hermes's would get wrong alike, CSA #2, the instants, the
+transmit window, f5 and f4, are tried against Zephyr, which is what catches them. All 33 are caught. Of
+34 first tried, three survived. Two were tests' gaps, now filled: a channel map taken an event early went unseen whenever
+that event's channel was in both maps, and Zephyr's slave missing one event doesn't drop it, so a test of the host's holds
+every event's channel to the map changing at the instant exactly; and a CCCD's notification bit was only ever tried on a
+characteristic that notifies. The third was the driver's own use of the rule against what came before the receiver
+listened, which nothing on Renode can show, as the radio's parked between packets and nothing stale reaches it, which
+each run's count of zero says; it isn't kept, and the link layer's rule is, caught on the host.
+
+**Next: 802.15.4, Thread, and a USB device.** 802.15.4 and Thread are §7.50's now, which found the model as this says, and what follows was the plan. Renode's `NRF52840_Radio` is 802.15.4's radio as well, on
+`CreateIEEE802_15_4Medium`, and the driver's shape would carry it, with the PPI's timing as here. But its model has less of
+802.15.4 than of BLE: no CCASTART task, and the CCA shorts, `RXREADY_CCASTART` and `CCAIDLE_TXEN`, kept but never acted
+on; no energy detection; and no FCS computed or checked, as it has no CRC for BLE. The same queue of what came while it
+wasn't listening would want the same rule. Renode's own tests have OpenThread on Silicon Labs' SLTB004A and Contiki's RPL
+on the CC2538, and nothing of 802.15.4 on the nRF52840, so its stranger would be one of those boards, as Zephyr's are for
+BLE here, which `renode_air` could run beside an nRF52840 on one medium, once a node can have a platform of its own. The
+nRF52840's USBD isn't in Renode 1.17.0's platform at all: a USB device on Renode would need another SoC's controller, or
+this one written as a Python peripheral.
+
 ### 7.50 IEEE 802.15.4, 6LoWPAN and a native subset of Thread, between nRF52840s on Renode
 
 §7.47 left 802.15.4 between nRF52 nodes for later. Here it is: the nRF52840's RADIO in its 802.15.4 mode, the MAC's
@@ -5326,8 +5509,8 @@ its own, would be a test of Renode's shortcuts. So `usb/device_next`, `udc` and 
 
 **Overlap with Bluetooth LE.** The RADIO is one peripheral for both: this driver is only for the `nordic,nrf-ieee802154` node
 and its own module, `drivers/src/ieee802154/`; the RADIO's node and its `nordic,nrf-radio` compatible are in the board's
-devicetree for BLE's driver to bind. `renode_radio.py` is a runner of 802.15.4's own beside `renode_run.py`, which a
-multi-machine mode for BLE's medium would take in.
+devicetree for BLE's driver to bind. Nothing arbitrates the RADIO between them, as Zephyr's MPSL does, so `IEEE802154_NRF5` depends on `!BT_CTLR`. `renode_radio.py` is a runner of 802.15.4's own
+beside `renode_run.py`, and §7.49's `renode_air.py` is BLE's: the two came at once, and folding them into one is left for later.
 
 **Mutations.** `ci/mutation_test.py lowpan: thread:`, and `renode: radio` and `renode: sniffer`: 39 of them, for the FCS
 (not checked, the wrong polynomial, an acknowledgement's taken with a bad one, the RADIO's software check gone, its length a
