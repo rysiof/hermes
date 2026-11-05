@@ -1,0 +1,17 @@
+# Zephyr's samples/bluetooth/central_hr, v2.6.0: it finds the sensor by the Heart Rate service in its
+# advertising, connects, discovers the measurement and its CCCD, subscribes, and prints each notification.
+Bluetooth initialized
+Scanning successfully started
+\[DEVICE\]: C0:00:11:22:33:44 \(random\), AD evt type 0, AD data len 11, RSSI -\d+
+Connected: C0:00:11:22:33:44 \(random\)
+\[ATTRIBUTE\] handle \d+
+\[ATTRIBUTE\] handle \d+
+\[ATTRIBUTE\] handle \d+
+\[SUBSCRIBED\]
+\[NOTIFICATION\] data 0x[0-9a-f]+ length 2
+\[NOTIFICATION\] data 0x[0-9a-f]+ length 2
+\[NOTIFICATION\] data 0x[0-9a-f]+ length 2
+\[NOTIFICATION\] data 0x[0-9a-f]+ length 2
+\[NOTIFICATION\] data 0x[0-9a-f]+ length 2
+\[NOTIFICATION\] data 0x[0-9a-f]+ length 2
+Disconnected: C0:00:11:22:33:44 \(random\) \(reason 0x13\)

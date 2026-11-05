@@ -1,0 +1,7 @@
+# Zephyr's samples/bluetooth/peripheral_hr, v2.6.0: it advertises, is connected to, is subscribed to, and notifies
+# its heart rate each second until the central goes.
+Bluetooth initialized
+Advertising successfully started
+Connected
+.*hrs: HRS notifications enabled.*
+Disconnected \(reason 0x13\)
