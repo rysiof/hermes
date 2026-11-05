@@ -52,7 +52,6 @@ const POWER: usize = 0xffc;
 const SHORT_READY_START: u32 = 1 << 0;
 const SHORT_END_DISABLE: u32 = 1 << 1;
 const SHORT_ADDRESS_RSSISTART: u32 = 1 << 4;
-const SHORT_DISABLED_RSSISTOP: u32 = 1 << 8;
 const INT_DISABLED: u32 = 1 << 4;
 const MODE_BLE_1MBIT: u32 = 3;
 /// LENGTH of 8 bits, S0 of a byte, no S1, an 8-bit preamble.
@@ -394,10 +393,9 @@ impl Radio {
         self.ppi.write(PPI_CHENCLR, PPI_ALL);
         self.tune(air);
         self.radio.write(PACKETPTR, RX_BUFFER.0.get() as u32);
-        self.radio.write(
-            SHORTS,
-            SHORT_READY_START | SHORT_END_DISABLE | SHORT_ADDRESS_RSSISTART | SHORT_DISABLED_RSSISTOP,
-        );
+        // On the nRF52840 RSSISTART takes one sample, at the address, so there's no RSSISTOP to short to anything.
+        self.radio
+            .write(SHORTS, SHORT_READY_START | SHORT_END_DISABLE | SHORT_ADDRESS_RSSISTART);
         if let Some(d) = deadline {
             self.timer.write(TIMER_CC1, d.0);
             self.ppi.write(PPI_CHENSET, PPI_CC1_DISABLE);
