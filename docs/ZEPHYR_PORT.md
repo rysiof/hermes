@@ -249,12 +249,12 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | USB's device side, `usb/device_next` and `udc` | | *absent* | Nothing in QEMU is a USB host for a guest's device controller to talk to |
 
 **Still absent, of `kernel/`, `lib/` and `subsys/`:** The sensing subsystem (`subsys/sensing`): its sensor manager and virtual sensors. `LOG_HEXDUMP`. DTLS, TLS 1.2, RSA, PSA's API beyond §7.40's subset (its API and key storage run, through the Secure image on `qemu_cortex_m33_ns`), and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
-POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB's device side (and so DFU over USB): the USB host now runs, §7.44. Bluetooth, Zephyr's own `secure_storage` for boards without TF-M (PSA's ITS and PS run, served by the Secure image), `nvmem`, `kvss` as a layer over stores, `mpipe`, IPC service, CPU frequency scaling.
+POSIX and CMSIS-RTOS, as C APIs with no C threads to give them to. USB's device side (and so DFU over USB): the USB host now runs, §7.44. Bluetooth's BR/EDR, Mesh and LE Audio (LE runs on Renode, §7.49), Zephyr's own `secure_storage` for boards without TF-M (PSA's ITS and PS run, served by the Secure image), `nvmem`, `kvss` as a layer over stores, `mpipe`, IPC service, CPU frequency scaling.
 
 **Still absent from that list:** `pinctrl`, as QEMU's models have no pins to move; `led_strip`, `crc` as a device class
 (`kcore::crc` is the library), `w1` and `i3c`, which QEMU only has as register stubs on Aspeed; `video`; `ipm`.
 
-**No emulator here, so *model* at best:** `espi`, `peci`, `usb`'s device controllers (`udc`; its host controllers run, §7.44), `usb_c`, `wifi`, `bluetooth`, `lora`,
+**No emulator here, so *model* at best:** `espi`, `peci`, `usb`'s device controllers (`udc`; its host controllers run, §7.44), `usb_c`, `wifi`, `bluetooth`'s controllers but the nRF52's RADIO (which runs on Renode, §7.49), `lora`,
 `ieee802154`, `memc`, `mspi`, `mipi_dsi`, `mipi_dbi`, `fpga`, `xen`, and vendor parts of every class above. `modem` runs against our own simulator of 3GPP's AT commands and CMUX (§7.43), as no
 emulator here has a modem; every vendor's modem driver is absent.
 
@@ -278,7 +278,40 @@ kernel's clock to Renode's own, `samples/hello_world` and
 | `hifive1_revb`, FE310-G002 | `boards/hifive1_revb`, `BOARD_HIFIVE1_REVB`, `SOC_SIFIVE_FREEDOM_FE310_G002` | *runs* | Renode's `sifive-fe310`, with mtime at 32768 Hz. Ends by a finisher of the harness's own where QEMU's `virt` has one, as Renode has no RISC-V semihosting. PRCI and the UART's divider are left as the bootloader leaves them |
 | `stm32h7`, `mimxrt1064_evk`, `nucleo_f767zi` and Renode's other Cortex-M boards | | *absent* | Renode has them; each needs the F7/H7 USART layout, NXP's LPUART and its clocks, and so on |
 | `esp32c3_devkitm` | | *absent* | Renode 1.17.0 has no ESP32-C3 |
-| BLE and 802.15.4 between nRF52 nodes | | *absent* | Renode's `NRF52840_Radio` and its wireless media could have them: what that needs is in §7.47 |
+| BLE between nRF52 nodes | `drivers/src/bluetooth/nrf_radio.rs`, `BT_CTLR` | *runs* | Several machines in one Renode on its BLE medium, against Zephyr's own: see Bluetooth LE below, and §7.49 |
+| 802.15.4 between nRF52 nodes | | *absent* | Renode's radio has its mode, but no CCA or energy detection, nor an FCS: §7.49 says what it would take |
+
+## Bluetooth LE, on Renode
+
+A link layer on the nRF52840's RADIO, a controller behind HCI, and a host with GAP, L2CAP, ATT, GATT and SMP's
+pairing, between nRF52840 DKs on Renode's BLE medium, several machines in one run: see §7.49 of the design. The other
+end is Zephyr's own `central_hr` and `peripheral_hr`, v2.6.0, controller and host, prebuilt for the nRF52840 by Antmicro
+and fetched with their sha256, and what goes on air is held to the Core Specification by `tools/qemu_runner/ble_air_check.py`,
+a reading of it of its own. Renode computes and checks no CRC, ignores whitening, matches no access address, ramps up at
+once and reports a packet's end 32 µs early, so those are set up as the specification says and not checked.
+
+| Zephyr | Hermes | Label | Against |
+|---|---|---|---|
+| `BT_CTLR`, Nordic's nRF5 link layer | `hermes_kcore::bluetooth::ll`, `drivers/src/bluetooth/nrf_radio.rs` | *runs* | Zephyr's controller, in both roles |
+| `BT_BROADCASTER`: ADV_IND, ADV_NONCONN_IND, scan responses | `hermes::bluetooth::advertise` | *runs* | Zephyr's `central_hr`, scanning actively, and a passive observer of Hermes's. ADV_SCAN_IND is built and *model*; ADV_DIRECT_IND and extended and periodic advertising *absent* |
+| `BT_OBSERVER`: passive and active scanning, duplicate filtering | `scan` | *runs* | Zephyr's `peripheral_hr`, and a beacon of Hermes's. Filter accept lists *absent* |
+| `BT_CENTRAL`, `BT_PERIPHERAL`: initiating, a connection in either role | `connect`, connectable `advertise` | *runs* | each of Zephyr's. One connection at a time; several *absent* |
+| `BT_CTLR_CHAN_SEL_2`, and channel selection #1 | `hermes_kcore::bluetooth::chsel` | *runs* | Zephyr, either way, each event's channel checked on air |
+| SN and NESN, MD, flow control | `ll.rs` | *runs* | checked on air; loss and bad CRCs *model*, on a simulated air, as Renode loses nothing |
+| Supervision timeout | `ll.rs` | *runs* | Hermes's peer's machine stopped mid-connection. Six events with nothing, 0x3E, *model* |
+| LL_CONNECTION_UPDATE_IND and LL_CHANNEL_MAP_IND, at their instants | `ll.rs` | *runs* | Zephyr's master updating, and Zephyr's slave following Hermes's update and map; a map as slave, between Hermes's |
+| LL_FEATURE_REQ, LL_PERIPHERAL_FEATURE_REQ | `ll.rs` | *runs* | Zephyr, from either role |
+| LL_VERSION_IND, LE Ping, LL_UNKNOWN_RSP | `ll.rs` | *model* | Zephyr didn't use them with this link layer |
+| `BT_CTLR_CONN_PARAM_REQ`, Data Length Extension, 2M and Coded PHYs, privacy, encryption (`LL_ENC_REQ`), isochronous channels | | *absent* | LL_UNKNOWN_RSP answers each; Renode has no CCM for encryption anyway |
+| CRC and whitening | `nrf_radio.rs` | *model* | set as the specification says; Renode neither computes nor checks them |
+| RSSI | `nrf_radio.rs` | *runs* | Renode's is always −10 dBm |
+| HCI, with the controller in the same image | `hermes_kcore::bluetooth::{hci, controller}` | *runs* | itself: H4's packets by function call. HCI over UART, IPC or USB *absent* |
+| L2CAP's fixed channels, LE signalling's connection parameter update | `hermes_kcore::bluetooth::l2cap` | *runs* | Zephyr's request taken, and Zephyr's answer to Hermes's. Credit-based channels *absent* |
+| ATT, and a GATT server: services, characteristics, CCCDs, notifications | `hermes_kcore::bluetooth::{att, gatt}` | *runs* | Zephyr's GATT client discovering, subscribing and notified. Indications *model*; prepared writes, Read Multiple, Service Changed and caching *absent* |
+| `BT_GATT_CLIENT`: Exchange MTU, discovery, reads, writes, subscriptions | `hermes::bluetooth::client` | *runs* | Zephyr's GATT server, its refusal of a write among it. Confirming indications *model* |
+| GAP's advertising data | `hermes_kcore::bluetooth::gap` | *runs* | Zephyr's |
+| `BT_SMP`: LE Secure Connections, Just Works | `hermes_kcore::bluetooth::smp`, on `kernel/crypto`'s AES-CMAC and P-256 ECDH | *runs*, to the LTK | Zephyr's SMP from either end, each checking the other's commitment and DHKey check. Encryption with the LTK *absent*; legacy pairing, passkeys, numeric comparison, OOB, bonding and key distribution *absent* |
+| BR/EDR, Mesh, LE Audio | | *absent* | |
 
 ## Not attempted
 
