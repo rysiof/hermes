@@ -47,6 +47,7 @@ pub mod hash_map;
 pub mod heap;
 pub mod hex;
 pub mod i2c;
+pub mod ieee802154;
 pub mod input;
 pub mod irq;
 pub mod json;
