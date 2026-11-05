@@ -1,0 +1,13 @@
+load("@rules_python//python:defs.bzl", "py_binary")
+
+# What holds the frames on Renode's 802.15.4 medium to the protocols, by scapy and pyca/cryptography rather
+# than anything of Hermes': see air_check.py and docs/DESIGN.md §7.50.
+py_binary(
+    name = "air_check",
+    srcs = ["air_check.py"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@pypi//cryptography",
+        "@pypi//scapy",
+    ],
+)

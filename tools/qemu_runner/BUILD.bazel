@@ -12,6 +12,7 @@ py_binary(
         "qemu_runner.py",
         "echo_peer.py",
         "serial_peer.py",
+        "renode_radio.py",
         "renode_run.py",
         "tap_peer.py",
     ],
@@ -45,6 +46,7 @@ py_test(
         "echo_peer.py",
         "qemu_runner_test.py",
         "serial_peer.py",
+        "renode_radio.py",
         "renode_run.py",
         "tap_peer.py",
     ],
@@ -74,6 +76,7 @@ py_test(
     name = "renode_run_test",
     size = "small",
     srcs = [
+        "renode_radio.py",
         "renode_run.py",
         "renode_run_test.py",
     ],

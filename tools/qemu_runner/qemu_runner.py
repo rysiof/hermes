@@ -903,8 +903,35 @@ def run_scenario(args):
     return 0
 
 
+def air_capture():
+    """Where renode_radio.py puts what it heard on the air."""
+    return os.path.join(os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR", tempfile.gettempdir()), "air.pcap")
+
+
+def check_air(args):
+    """What the air check found wrong with what went over the medium."""
+    result = subprocess.run([args.air_check, "--pcap", air_capture(), *args.air_check_arg], capture_output=True, text=True)
+    print(result.stdout, end="")
+    if result.returncode != 0:
+        return ["the air check: " + "; ".join(line for line in (result.stdout + result.stderr).splitlines() if line.startswith(("PROBLEM", "Traceback", "Error")))]
+    return []
+
+
 def renode_command(args):
     """What runs the image on Renode, as QEMU would be run: the console on stdout and stdin, and an exit status."""
+    if args.renode_peer_image:
+        return [
+            sys.executable,
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "renode_radio.py"),
+            f"--renode={args.renode}",
+            f"--platform={args.renode_platform}",
+            f"--console={args.renode_console}",
+            f"--image={args.image}",
+            *[f"--peer-image={image}" for image in args.renode_peer_image],
+            f"--capture={air_capture()}",
+            f"--exit-kind={args.exit_kind}",
+            *[f"--command={c}" for c in args.renode_command],
+        ]
     return [
         sys.executable,
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "renode_run.py"),
@@ -1065,6 +1092,19 @@ def main():
     parser.add_argument("--renode-platform", help="The board's platform description for Renode, a .repl file.")
     parser.add_argument("--renode-console", help="The console UART's name in the platform, such as sysbus.usart2.")
     parser.add_argument("--renode-command", action="append", default=[], help="A monitor command, after loading.")
+    parser.add_argument(
+        "--renode-peer-image",
+        action="append",
+        default=[],
+        help="Another node's image, in a machine of its own on the same 802.15.4 medium, through renode_radio.py:"
+        " see docs/DESIGN.md §7.50.",
+    )
+    parser.add_argument(
+        "--air-check",
+        help="A program given --pcap, what renode_radio.py heard on the air, then each --air-check-arg; it fails the"
+        " run by its exit status.",
+    )
+    parser.add_argument("--air-check-arg", action="append", default=[])
     args = parser.parse_args()
     if args.scenario:
         return run_scenario(args)
@@ -1208,6 +1248,8 @@ def main():
         problems += stranger.finish()
     if frames:
         problems += frames.finish()
+    if args.air_check:
+        problems += check_air(args)
     log_problems = check_logs(args, output)
 
     if not problems and reset_log:

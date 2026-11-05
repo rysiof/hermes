@@ -1,0 +1,35 @@
+load("//build:defs.bzl", "hermes_image", "hermes_sample")
+
+# Two nRF52840 DKs on Renode's 802.15.4 medium: the client is the test's own node, and the server is a
+# second machine beside it. See docs/DESIGN.md §7.50.
+hermes_image(
+    name = "lowpan_server",
+    srcs = [
+        "server.rs",
+        "common.rs",
+    ],
+    boards = ["nrf52840dk"],
+    conf = "prj.conf",
+    overlay = "radio.overlay",
+)
+
+hermes_sample(
+    name = "lowpan",
+    srcs = [
+        "client.rs",
+        "common.rs",
+    ],
+    boards = ["nrf52840dk"],
+    conf = "prj.conf",
+    overlay = "radio.overlay",
+    air_check = "//tools/lowpan_peer:air_check",
+    air_check_args = [
+        "--udp=4242:19",
+        "--udp=4242:300",
+        "--coap",
+        "--unanswered=f4ce360000000063",
+    ],
+    renode_peers = [":lowpan_server"],
+    timeout_secs = 180,
+    transcript = "transcript.txt",
+)

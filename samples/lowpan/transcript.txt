@@ -1,0 +1,9 @@
+# Node 0, the client, and node 1, the server, on two nRF52840 DKs on Renode, frame by frame on its 802.15.4 medium.
+lowpan client f4ce360000000001, channel 26, PAN 0xabcd
+udp: 19 bytes to \[fe80::f6ce:3600:0:2\]:4242, and back
+udp: 300 bytes, in 4 fragments, and back
+node1: coap: 2\.05 from \[fe80::f6ce:3600:0:1\]:\d+
+coap: GET /lowpan: 2\.05 "hello from the server, over 6LoWPAN"
+unreachable: no acknowledgement, after 3 retries
+radio: \d+ frames out, \d+ in, \d+ acknowledgements sent, \d+ received, 0 with a bad FCS
+done
