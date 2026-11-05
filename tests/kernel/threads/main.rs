@@ -109,8 +109,13 @@ hermes::ktest! {
     // verifies: HRM-THREAD-004
     fn sleeping_thread_lets_others_run_then_preempts_them() {
         RAN.store(false, SeqCst);
+        let before = hermes::time::now();
         SLEEPER.start();
-        assert!(!RAN.load(SeqCst), "should be asleep, leaving main running");
+        let ran = RAN.load(SeqCst);
+        // Its 20 ms can only have gone if the host held this up that long, which says nothing.
+        if hermes::time::now() - before < hermes::time::millis_to_ticks(20) {
+            assert!(!ran, "should be asleep, leaving main running");
+        }
         let deadline = hermes::time::now() + hermes::time::millis_to_ticks(5000);
         while !RAN.load(SeqCst) {
             assert!(hermes::time::now() < deadline, "never woke");

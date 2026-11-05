@@ -80,7 +80,9 @@ fn loopback_once() -> Result<(), &'static str> {
     if next < 102 {
         return Err("never saw what was played");
     }
-    sound.trigger(Direction::Rx, Trigger::Stop).unwrap();
+    if sound.trigger(Direction::Rx, Trigger::Stop).is_err() {
+        return Err("the capture had stopped itself");
+    }
     assert_eq!(sound.state(Direction::Rx), State::Ready);
     Ok(())
 }
@@ -158,7 +160,8 @@ hermes::ktest! {
             match loopback_once() {
                 Ok(()) => return,
                 Err(why) => {
-                    let sound = sound();
+                    // Not `sound()`, which configures it again, and that starts its counts over.
+                    let sound = audio::get("i2s_emul0").unwrap();
                     let xruns = sound.stats(Direction::Rx).overruns + sound.stats(Direction::Tx).underruns;
                     assert!(xruns > 0 && attempt < 5, "{why}, on try {attempt}, with {xruns} over- or underruns");
                     println!("try {attempt}: {why}, after {xruns} over- or underruns; again");

@@ -32,13 +32,18 @@ fn safe(action: Action) {
 }
 
 /// The loop, at 10 ms a time round, for `ms`, with a frame every other time if `link`.
+/// For `ms` of the kernel's clock, not a count of 10 ms sleeps, each of which can run long on a busy host:
+/// sixty of them adding up past a window is a test of the host.
 fn fly_for(ms: u64, link: bool) -> failsafe::Status {
     let mut status = failsafe::loop_done();
-    for round in 0..ms / 10 {
+    let end = hermes::time::uptime_millis() + ms;
+    let mut round = 0;
+    while hermes::time::uptime_millis() < end {
         if link && round % 2 == 0 {
             failsafe::rc_frame(false);
         }
-        sleep(10);
+        round += 1;
+        sleep(10.min(end.saturating_sub(hermes::time::uptime_millis())).max(1));
         status = failsafe::loop_done();
     }
     status

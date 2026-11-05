@@ -423,6 +423,14 @@ def hermes_image(name, srcs, boards = ALL_BOARDS, deps = [], conf = None, overla
         srcs = [":{}_{}".format(name, b) for b in boards],
     )
 
+def _cpu_tags(board, tags):
+    """A board's CPUs each run on a host thread of their own, so a run of it books as many of Bazel's: a
+    host running more emulated CPUs than it has makes their clocks jump, and tests of time then fail."""
+    cpus = BOARDS[board].get("cpus", 1)
+    if cpus <= 1 or [t for t in tags if t.startswith("cpu:")]:
+        return []
+    return ["cpu:{}".format(cpus)]
+
 def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = [], disk_peer = None, disk_peer_args = [], power_cuts = 0, coredump = False, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], golden = [], echo_peer = False, echo_peer_expect = [], c = None, renode_peers = [], air_check = None, air_check_args = [], renode_inject = []):
     """A test image run once per board, as `<name>_<board>`.
 
@@ -568,7 +576,7 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             secure_image = BOARDS[board].get("secure_image"),
             renode_platform = BOARDS[board].get("renode_platform"),
             size = size,
-            tags = tags + ["qemu"] + (["renode"] if BOARDS[board].get("emulator") == "renode" else []) + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
+            tags = tags + _cpu_tags(board, tags) + ["qemu"] + (["renode"] if BOARDS[board].get("emulator") == "renode" else []) + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
         )
         tests.append(":" + test_name)
     native.test_suite(name = name, tests = tests)
@@ -656,7 +664,7 @@ def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf 
             secure_image = BOARDS[board].get("secure_image"),
             renode_platform = BOARDS[board].get("renode_platform"),
             size = size,
-            tags = tags + ["qemu", "sample"] + (["renode"] if BOARDS[board].get("emulator") == "renode" else []) + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
+            tags = tags + _cpu_tags(board, tags) + ["qemu", "sample"] + (["renode"] if BOARDS[board].get("emulator") == "renode" else []) + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
         )
         tests.append(":" + test_name)
     native.test_suite(name = name + "_test", tests = tests)
