@@ -118,7 +118,7 @@ fn node(address: Address, services: &'static [Service], seed: u32) -> Box<dyn St
         host: Host::new(HostConfig {
             address,
             services,
-            smp: false,
+            smp: None,
             random,
         }),
         events: Vec::new(),
@@ -479,4 +479,71 @@ fn without_smp_a_pairing_request_is_refused() {
         answer,
         Some(vec![smp::code::PAIRING_FAILED, smp::reason::PAIRING_NOT_SUPPORTED])
     );
+}
+
+const CRYPTO: smp::Crypto = smp::Crypto {
+    cmac: hermes_crypto::cmac::aes_cmac,
+    public_key: hermes_crypto::p256::ecdh_public_key,
+    dh: hermes_crypto::p256::ecdh,
+};
+
+fn random_other(out: &mut [u8]) {
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = (i as u8).wrapping_mul(7) ^ 0xa3;
+    }
+}
+
+fn pairing_pair() -> Sim {
+    let stations: Vec<Box<dyn Station>> = vec![
+        Box::new(Node {
+            controller: Controller::new(Config {
+                address: PERIPHERAL,
+                seed: 3,
+                csa2: true,
+            }),
+            host: Host::new(HostConfig {
+                address: PERIPHERAL,
+                services: &DB,
+                smp: Some(CRYPTO),
+                random,
+            }),
+            events: Vec::new(),
+        }),
+        Box::new(Node {
+            controller: Controller::new(Config {
+                address: CENTRAL,
+                seed: 5,
+                csa2: true,
+            }),
+            host: Host::new(HostConfig {
+                address: CENTRAL,
+                services: &NONE,
+                smp: Some(CRYPTO),
+                random: random_other,
+            }),
+            events: Vec::new(),
+        }),
+    ];
+    let mut sim = Sim::new(stations);
+    wait(&mut sim, 0, 100_000, |e| *e == HostEvent::Ready);
+    wait(&mut sim, 1, 100_000, |e| *e == HostEvent::Ready);
+    sim
+}
+
+#[test]
+fn pairing_over_the_air_agrees_on_a_key_from_either_end() {
+    for central_asks in [true, false] {
+        let mut sim = pairing_pair();
+        connect(&mut sim);
+        assert!(at(&mut sim, if central_asks { 1 } else { 0 }).host.pair());
+        for node in [0, 1] {
+            assert_eq!(
+                wait(&mut sim, node, 3_000_000, |e| matches!(e, HostEvent::Paired { .. })),
+                HostEvent::Paired { result: Ok(()) }
+            );
+        }
+        let (a, b) = (at(&mut sim, 0).host.ltk(), at(&mut sim, 1).host.ltk());
+        assert!(a.is_some());
+        assert_eq!(a, b, "the same LTK at both ends");
+    }
 }

@@ -23,6 +23,8 @@ rust_test(
     size = "medium",
     crate = ":kcore",
     edition = "2024",
+    # Bluetooth's SMP is given its cryptography; its tests give it the kernel's.
+    deps = ["//kernel/crypto"],
     # Host builds are the point of this crate, so never run on a bare-metal platform.
     target_compatible_with = select({
         "@platforms//os:none": ["@platforms//:incompatible"],

@@ -11,7 +11,7 @@ use super::hci::{self, event, le_event, opcode, pb};
 use super::l2cap::{self, CID_ATT, CID_SIGNALING, CID_SMP, Reassembler, sig};
 use super::ll::{ConnParams, HANDLE, Role};
 use super::pdu::{MAX_ADV_DATA, MAX_DATA_PAYLOAD};
-use super::smp::{self, Pairing};
+use super::smp::{self, Crypto, Pairing};
 use super::{Address, Buf, Queue, Uuid};
 
 /// What an application hears.
@@ -111,6 +111,7 @@ struct Connection {
     procedure: Option<Procedure>,
     indicating: bool,
     signal_id: u8,
+    peer: Address,
     pairing: Option<Pairing>,
 }
 
@@ -119,8 +120,8 @@ struct Connection {
 pub struct HostConfig {
     pub address: Address,
     pub services: &'static [Service],
-    /// Whether SMP pairing's built: without, every request for it is answered with Pairing Not Supported.
-    pub smp: bool,
+    /// SMP's cryptography, if pairing's built: without, every request for it is answered with Pairing Not Supported.
+    pub smp: Option<Crypto>,
     /// Where SMP's private keys and nonces come from: the chip's random number generator.
     pub random: fn(&mut [u8]),
 }
@@ -140,6 +141,8 @@ pub struct Host {
     found: Queue<Found, 16>,
     read: Buf<{ att::MAX_MTU as usize }>,
     events: Queue<HostEvent, 24>,
+    /// The key the last pairing agreed, most significant byte first.
+    ltk: Option<[u8; 16]>,
 }
 
 /// The events this host asks for: Disconnection Complete, Number of Completed Packets and LE Meta among the rest.
@@ -163,6 +166,7 @@ impl Host {
             found: Queue::new(),
             read: Buf::new(),
             events: Queue::new(),
+            ltk: None,
         };
         h.command(opcode::RESET, &[]);
         h.command(opcode::SET_EVENT_MASK, &EVENT_MASK.to_le_bytes());
@@ -565,22 +569,29 @@ impl Host {
 
     // SMP: Vol 3 Part H.
 
-    /// Asks the peer to pair: a central sends Pairing Request, a peripheral Security Request.
+    /// Asks the peer to pair: a central sends Pairing Request, a peripheral Security Request. If the peer's already
+    /// begun, that's the pairing asked for, and it's left to go on. False with no connection, or no SMP.
     pub fn pair(&mut self) -> bool {
         let Some(c) = &mut self.connection else { return false };
-        if !self.config.smp || c.pairing.is_some() {
-            return false;
+        let Some(crypto) = self.config.smp else { return false };
+        if c.pairing.is_some_and(|p| !p.is_done()) {
+            return true;
         }
-        let mut p = Pairing::new(c.role == Role::Master, self.config.random);
+        let mut p = Pairing::new(c.role == Role::Master, crypto, self.config.random);
         let out = p.start();
         c.pairing = Some(p);
         self.send(CID_SMP, out.as_slice());
         true
     }
 
+    /// The key the last pairing agreed, most significant byte first.
+    pub fn ltk(&self) -> Option<[u8; 16]> {
+        self.ltk
+    }
+
     fn smp(&mut self, pdu: &[u8]) {
         let Some(c) = &mut self.connection else { return };
-        if !self.config.smp {
+        let Some(crypto) = self.config.smp else {
             // Vol 3 Part H 3.5.5: anything asking to pair is told it's not supported.
             if matches!(
                 pdu.first(),
@@ -592,17 +603,21 @@ impl Host {
                 );
             }
             return;
-        }
-        let (initiator, random) = (c.role == Role::Master, self.config.random);
-        let pairing = c.pairing.get_or_insert_with(|| Pairing::new(initiator, random));
-        let (out, result) = pairing.receive(pdu, self.config.address, Address::default());
-        if result.is_some() {
+        };
+        let (initiator, random, peer) = (c.role == Role::Master, self.config.random, c.peer);
+        let pairing = c.pairing.get_or_insert_with(|| Pairing::new(initiator, crypto, random));
+        let outcome = pairing.receive(pdu, self.config.address, peer);
+        let ltk = pairing.ltk;
+        if outcome.result.is_some() {
             c.pairing = None;
         }
-        if let Some(out) = out {
-            self.send(CID_SMP, out.as_slice());
+        for p in outcome.send.iter().flatten() {
+            self.send(CID_SMP, p.as_slice());
         }
-        if let Some(result) = result {
+        if let Some(result) = outcome.result {
+            if result.is_ok() {
+                self.ltk = Some(ltk);
+            }
             self.event(HostEvent::Paired { result });
         }
     }
@@ -700,6 +715,7 @@ impl Host {
                 let role = if p[3] == 0 { Role::Master } else { Role::Slave };
                 let mut address = [0; 6];
                 address.copy_from_slice(&p[5..11]);
+                let peer = Address::new(address, p[4] & 1 != 0);
                 let params = ConnParams {
                     interval: u16_at(11),
                     latency: u16_at(13),
@@ -713,15 +729,13 @@ impl Host {
                     procedure: None,
                     indicating: false,
                     signal_id: 0,
+                    peer,
                     pairing: None,
                 });
                 self.server.reset();
                 self.acl_credits = ACL_PACKETS;
-                self.event(HostEvent::Connected {
-                    role,
-                    peer: Address::new(address, p[4] & 1 != 0),
-                    params,
-                });
+                self.ltk = None;
+                self.event(HostEvent::Connected { role, peer, params });
             }
             le_event::CONNECTION_UPDATE_COMPLETE if p.len() == 9 && p[0] == 0 => {
                 let params = ConnParams {

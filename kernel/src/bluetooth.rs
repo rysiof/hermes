@@ -85,6 +85,16 @@ static FAILED: Locked<Option<(u16, u8)>> = Locked::new(None);
 #[cfg(CONFIG_BT_GATT_CLIENT)]
 const PROCEDURE_MS: u64 = 10_000;
 
+/// SMP's cryptography: kernel/crypto's AES-CMAC and P-256.
+#[cfg(CONFIG_BT_SMP)]
+const SMP: Option<hermes_kcore::bluetooth::smp::Crypto> = Some(hermes_kcore::bluetooth::smp::Crypto {
+    cmac: hermes_crypto::cmac::aes_cmac,
+    public_key: hermes_crypto::p256::ecdh_public_key,
+    dh: hermes_crypto::p256::ecdh,
+});
+#[cfg(not(CONFIG_BT_SMP))]
+const SMP: Option<hermes_kcore::bluetooth::smp::Crypto> = None;
+
 fn news() {
     NEWS.give();
 }
@@ -181,7 +191,7 @@ pub fn enable(services: &'static [Service]) -> Result<Address, Error> {
         *host = Some(Host::new(HostConfig {
             address,
             services,
-            smp: cfg!(CONFIG_BT_SMP),
+            smp: SMP,
             random,
         }));
     }
@@ -409,4 +419,10 @@ pub mod client {
 #[cfg(CONFIG_BT_SMP)]
 pub fn pair() -> Result<(), Error> {
     if run(|h| h.pair())? { Ok(()) } else { Err(Error::Busy) }
+}
+
+/// The key the last pairing agreed, most significant byte first, which encryption would start with.
+#[cfg(CONFIG_BT_SMP)]
+pub fn ltk() -> Option<[u8; 16]> {
+    run(|h| h.ltk()).ok().flatten()
 }
