@@ -1,5 +1,10 @@
 load("//build:defs.bzl", "hermes_sample")
 
+# Locking to within 200 us is a test of the guest's clock against the host's, which a host with more emulators
+# than cores to run them makes jump by milliseconds: so each run has cores of its own, which Bazel's `cpu:N`
+# keeps other tests off.
+TIMING = ["cpu:6"]
+
 # The boards with virtio-net, as tests/net has them. QEMU's network is a tap device in a namespace of the
 # run's own, with linuxptp's ptp4l on Linux's side of it: see tools/qemu_runner/tap_peer.py.
 BOARDS = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_x86_64"]
@@ -23,6 +28,7 @@ hermes_sample(
     overlay = "net.overlay",
     qemu_args = TAP,
     size = "medium",
+    tags = TIMING,
     tap_peer = "//tools/indnet_peer:ptp_peer",
     tap_peer_args = [
         "$(rootpath @linuxptp//:ptp4l)",
@@ -42,6 +48,7 @@ hermes_sample(
     overlay = "net.overlay",
     qemu_args = TAP,
     size = "medium",
+    tags = TIMING,
     tap_peer = "//tools/indnet_peer:ptp_peer",
     tap_peer_args = [
         "$(rootpath @linuxptp//:ptp4l)",
