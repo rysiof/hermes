@@ -1,0 +1,35 @@
+load("//build:defs.bzl", "hermes_image", "hermes_sample")
+
+# A leader and a child, two nRF52840 DKs on Renode's 802.15.4 medium: Thread, natively, not OpenThread. See
+# docs/DESIGN.md §7.50.
+hermes_image(
+    name = "thread_leader",
+    srcs = [
+        "leader.rs",
+        "common.rs",
+    ],
+    boards = ["nrf52840dk"],
+    conf = "prj.conf",
+    overlay = "radio.overlay",
+)
+
+hermes_sample(
+    name = "thread",
+    srcs = [
+        "child.rs",
+        "common.rs",
+    ],
+    boards = ["nrf52840dk"],
+    conf = "prj.conf",
+    overlay = "radio.overlay",
+    air_check = "//tools/lowpan_peer:air_check",
+    air_check_args = [
+        "--mle",
+        "--network-key=00112233445566778899aabbccddeeff",
+        "--context=fdde:ad00:beef::/64",
+        "--udp=4242:37",
+    ],
+    renode_peers = [":thread_leader"],
+    timeout_secs = 180,
+    transcript = "transcript.txt",
+)

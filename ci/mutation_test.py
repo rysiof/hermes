@@ -26,6 +26,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py renode:    # Renode's boards, their drivers and how a run on Renode ends
     ci/mutation_test.py archs2:    # the hypervisor's partitions, CPU frequency scaling, and Lakemont's Pentium
     ci/mutation_test.py capi:      # C: its library, hermes.h and POSIX
+    ci/mutation_test.py lowpan: thread:  # 802.15.4's FCS and acknowledgements, 6LoWPAN, and Thread's MLE
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1899,6 +1900,45 @@ MUTATIONS = [
  ('capi: CMSIS flags waited for all as any', 'lib/c/libc/cmsis_os2.c', 'int ready = (options & osFlagsWaitAll) ? (now & flags) == flags : (now & flags) != 0;', 'int ready = (now & flags) != 0;', '//tests/c:cmsis_qemu_riscv64'),
  ('capi: a CMSIS semaphore released past its most', 'lib/c/libc/cmsis_os2.c', '    if (hermes_sem_count(&s->sem) >= s->max) {', '    if (0) {', '//tests/c:cmsis_qemu_cortex_m3'),
  ('capi: a CMSIS pool takes back what it never gave', 'lib/c/libc/cmsis_os2.c', '    if (at < start || at >= start + (size_t)p->count * stride || (size_t)(at - start) % stride != 0) {', '    if (at == NULL && stride != 0 && start != NULL) {', '//tests/c:cmsis_qemu_x86_64'),
+ ('lowpan: fcs not checked', 'kernel/kcore/src/ieee802154/frame.rs', '        if !fcs_ok(psdu) {\n            return Err(FrameError::Fcs);', '        if false {\n            return Err(FrameError::Fcs);', '//kernel/kcore:kcore_lowpan_test'),
+ ('lowpan: fcs by the unreflected polynomial', 'kernel/kcore/src/ieee802154/frame.rs', '(crc >> 1) ^ 0x8408', '(crc >> 1) ^ 0x1021', '//kernel/kcore:kcore_lowpan_test'),
+ ('lowpan: an acknowledgement with a bad fcs taken', 'kernel/kcore/src/ieee802154/frame.rs', 'if psdu.len() != ACK_LEN || !fcs_ok(psdu) {', 'if psdu.len() != ACK_LEN {', '//kernel/kcore:kcore_lowpan_test'),
+ ('renode: radio takes a frame whose fcs is wrong', 'drivers/src/ieee802154/nrf5.rs', 'if !crc_ok || !frame::fcs_ok(psdu) {', 'if !crc_ok {', '//samples/lowpan:lowpan_test_nrf52840dk'),
+ ("renode: radio's length a byte short", 'drivers/src/ieee802154/nrf5.rs', 'tx[0] = psdu.len() as u8;', 'tx[0] = psdu.len() as u8 - 1;', '//samples/lowpan:lowpan_test_nrf52840dk'),
+ ('lowpan: broadcast acknowledged', 'kernel/kcore/src/ieee802154/mac.rs', 'let ack = header.ack_request && unicast;', 'let ack = header.ack_request;', '//kernel/kcore:kcore_lowpan_test'),
+ ('lowpan: duplicates taken again', 'kernel/kcore/src/ieee802154/mac.rs', 'let duplicate = entry.1 == seq;', 'let duplicate = false;', '//kernel/kcore:kcore_lowpan_test'),
+ ('lowpan: no retransmission', 'kernel/kcore/src/ieee802154/mac.rs', 'if transmissions > params.max_retries {', 'if true {', '//kernel/kcore:kcore_lowpan_test'),
+ ('lowpan: one retransmission too few', 'kernel/kcore/src/ieee802154/mac.rs', 'if transmissions > params.max_retries {', 'if transmissions >= params.max_retries {', '//kernel/kcore:kcore_lowpan_test'),
+ ('lowpan: csma never gives up', 'kernel/kcore/src/ieee802154/mac.rs', 'self.nb <= self.params.max_backoffs', 'true', '//kernel/kcore:kcore_lowpan_test'),
+ ("lowpan: another pan's frames taken", 'kernel/kcore/src/ieee802154/mac.rs', '            && pan != self.pan\n', '', '//kernel/kcore:kcore_lowpan_test'),
+ ('renode: radio never acknowledges', 'drivers/src/ieee802154/nrf5.rs', 'verdict.ack.then_some(psdu[2])', 'verdict.ack.then_some(psdu[2]).filter(|_| false)', '//samples/lowpan:lowpan_test_nrf52840dk'),
+ ('renode: radio deaf to acknowledgements', 'drivers/src/ieee802154/nrf5.rs', 'if s.awaiting == Some(seq) && s.tx == TxState::AwaitingAck {', 'if false {', '//samples/lowpan:lowpan_test_nrf52840dk'),
+ ('renode: radio on the wrong channel', 'drivers/src/ieee802154/nrf5.rs', 'Some(5 + 5 * (channel as u32 - 11))', 'Some(5 * (channel as u32 - 11))', '//samples/lowpan:lowpan_test_nrf52840dk'),
+ ('lowpan: unknown context read as zeros', 'kernel/kcore/src/net/sixlowpan/iphc.rs', 'contexts[usize::from(index & 0xf)].ok_or(Error::UnknownContext)', 'Ok(contexts[usize::from(index & 0xf)].unwrap_or([0; 8]))', '//kernel/kcore:kcore_lowpan_test'),
+ ('lowpan: compressed against any context', 'kernel/kcore/src/net/sixlowpan/iphc.rs', 'contexts.iter().position(|c| *c == Some(prefix))', 'contexts.iter().position(|c| c.is_some())', '//kernel/kcore:kcore_lowpan_test'),
+ ('lowpan: no cid byte for a context other than 0', 'kernel/kcore/src/net/sixlowpan/iphc.rs', 'let cid = sci != 0 || dci != 0;', 'let cid = false;', '//kernel/kcore:kcore_lowpan_test'),
+ ('thread: no context for the mesh-local prefix', 'kernel/src/net/thread_native.rs', '    work.lowpan.contexts[0] = Some(dataset.mesh_local_prefix);\n', '', '//samples/thread:thread_test_nrf52840dk'),
+ ("lowpan: a fragment past its datagram's end taken", 'kernel/kcore/src/net/sixlowpan/frag.rs', 'if end > size || (!end.is_multiple_of(8) && end != size) || data.is_empty() {', 'if (!end.is_multiple_of(8) && end != size) || data.is_empty() {', '//kernel/kcore:kcore_lowpan_test'),
+ ('lowpan: a fragment not in eighths taken', 'kernel/kcore/src/net/sixlowpan/frag.rs', 'if end > size || (!end.is_multiple_of(8) && end != size) || data.is_empty() {', 'if end > size || data.is_empty() {', '//kernel/kcore:kcore_lowpan_test'),
+ ('lowpan: a first fragment past the end taken', 'kernel/kcore/src/net/sixlowpan/frag.rs', 'if end > size || (!end.is_multiple_of(8) && end != size) {', 'if false {', '//kernel/kcore:kcore_lowpan_test'),
+ ('lowpan: overlapping fragments taken', 'kernel/kcore/src/net/sixlowpan/frag.rs', 'if units.clone().any(|u| self.have[u / 32] & 1 << (u % 32) != 0) {', 'if false {', '//kernel/kcore:kcore_lowpan_test'),
+ ('lowpan: a datagram bigger than the buffer started', 'kernel/kcore/src/net/sixlowpan/frag.rs', '        if size > SIZE {\n            return Err(Refused::TooBig);', '        if false {\n            return Err(Refused::TooBig);', '//kernel/kcore:kcore_lowpan_test'),
+ ('lowpan: reassembly never times out', 'kernel/kcore/src/net/sixlowpan/frag.rs', 'if slot.key.is_some() && now >= slot.deadline {', 'if false {', '//kernel/kcore:kcore_lowpan_test'),
+ ('lowpan: another size under the same tag kept', 'kernel/kcore/src/net/sixlowpan/frag.rs', 'Some(index) if self.slots[index].key.is_some_and(|k| usize::from(k.size) == size) => index,', 'Some(index) => index,', '//kernel/kcore:kcore_lowpan_test'),
+ ('thread: mic not checked', 'kernel/kcore/src/net/thread/mle.rs', '    if !crypto.ccm_open(key, &n, &a, body, &tag) {\n        return Err(MleError::Unauthentic);', '    if !crypto.ccm_open(key, &n, &a, body, &tag) && false {\n        return Err(MleError::Unauthentic);', '//kernel/kcore:kcore_lowpan_test'),
+ ('thread: replays taken', 'kernel/kcore/src/net/thread/mle.rs', 'if last.is_some_and(|last| counter <= last) {', 'if false {', '//kernel/kcore:kcore_lowpan_test'),
+ ('thread: nonce without the sender', 'kernel/kcore/src/net/thread/mle.rs', '    n[..8].copy_from_slice(&sender);\n', '', '//kernel/kcore:kcore_lowpan_test'),
+ ('thread: key sequence not checked', 'kernel/kcore/src/net/thread/mle.rs', 'if sequence != key_sequence || payload[10] != (key_sequence & 0x7f) as u8 + 1 {', 'if false {', '//kernel/kcore:kcore_lowpan_test'),
+ ('thread: the mle key is the mac key', 'kernel/kcore/src/net/thread/mod.rs', 'mle.copy_from_slice(&hash[..16]);', 'mle.copy_from_slice(&hash[16..]);', '//kernel/kcore:kcore_lowpan_test'),
+ ("thread: leader doesn't check the child's answer", 'kernel/kcore/src/net/thread/mod.rs', 'if message.get(tlv::RESPONSE) != Some(&child.challenge[..]) {', 'if false {', '//kernel/kcore:kcore_lowpan_test'),
+ ("thread: child doesn't check the leader's answer", 'kernel/kcore/src/net/thread/mod.rs', 'if message.get(tlv::RESPONSE) != Some(&self.challenge[..]) {', 'if false {', '//kernel/kcore:kcore_lowpan_test'),
+ ('thread: child keeps no short address', 'kernel/src/net/thread_native.rs', '    work.identity.short = node.rloc16();\n', '', '//samples/thread:thread_test_nrf52840dk'),
+ ("lowpan: ccm's tag not compared", 'kernel/crypto/src/ccm.rs', 'if bool::from(want[..tag.len()].ct_eq(tag)) {', 'if true {', '//kernel/crypto:crypto_test'),
+ ('lowpan: ip interface waits for dad', 'kernel/kcore/src/net/stack.rs', 'let detect = F::IPV6_DAD && !interface.point_to_point;', 'let detect = F::IPV6_DAD;', '//kernel/kcore:kcore_test'),
+ ('renode: sniffer on the wrong channel', 'tools/qemu_runner/renode_radio.py', '        return 39\n', '        return 38\n', '//samples/lowpan:lowpan_test_nrf52840dk'),
+ ('lowpan: air check takes any fcs', 'tools/lowpan_peer/air_check.py', 'if raw[-2:] != want:', 'if False:', '//tools/lowpan_peer:air_check_test'),
+ ('lowpan: air check takes no acknowledgement', 'tools/lowpan_peer/air_check.py', 'if after is None or after[2].fcf_frametype != 2 or after[2].seqnum != pkt.seqnum:', 'if False:', '//tools/lowpan_peer:air_check_test'),
+ ('lowpan: air check takes any udp checksum', 'tools/lowpan_peer/air_check.py', 'if udp.chksum != expect:', 'if False:', '//tools/lowpan_peer:air_check_test'),
 ]
 
 def host_test_limit(target):

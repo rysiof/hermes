@@ -2,6 +2,7 @@
 
 import unittest
 
+import renode_radio
 import renode_run
 
 
@@ -51,6 +52,30 @@ class Script(unittest.TestCase):
         text = renode_run.script("/p.repl", "/i.elf", "sysbus.uart0", "/c", "/l", ["cpu PerformanceInMips 320"])
         lines = text.splitlines()
         self.assertEqual(lines[4], "cpu PerformanceInMips 320")
+
+
+class Radio(unittest.TestCase):
+    """What renode_radio.py makes of Renode's 802.15.4 medium and SLIP radio, without Renode."""
+
+    def test_channels_are_renodes_ble_numbers(self):
+        # 2480 MHz is BLE's 39, 2410 its 3, 2450 its 22; 2405 is no BLE channel, which Renode calls -1.
+        self.assertEqual(renode_radio.ble_channel(26), 39)
+        self.assertEqual(renode_radio.ble_channel(12), 3)
+        self.assertEqual(renode_radio.ble_channel(20), 22)
+        self.assertEqual(renode_radio.ble_channel(11), -1)
+
+    def test_a_slip_frame_is_unescaped_and_cut_to_its_phr(self):
+        psdu = bytes([0x41, 0xC0, 0xDB, 0x02])
+        escaped = bytes([0x00, len(psdu), 0x41, 0xDB, 0xDC, 0xDB, 0xDD, 0x02]) + bytes(5)
+        self.assertEqual(renode_radio.unslip(escaped + b"crc!"), psdu)
+        self.assertIsNone(renode_radio.unslip(bytes([0, 20, 1, 2]) + b"crc!"))
+
+    def test_each_node_has_its_own_deviceid_and_console(self):
+        text = renode_radio.script("/p.repl", ["/a.elf", "/b.elf"], "sysbus.uart0", ["/c0", "/c1"], "/s", 26, "/l", [])
+        self.assertIn('mach create "node1"', text)
+        self.assertIn('"DEVICEID[0]" 0x2', text)
+        self.assertIn("sniffer Channel 39", text)
+        self.assertLess(text.index("connector Connect sniffer air"), text.index("start"))
 
 
 if __name__ == "__main__":

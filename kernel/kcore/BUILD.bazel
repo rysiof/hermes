@@ -23,6 +23,8 @@ rust_test(
     size = "medium",
     crate = ":kcore",
     edition = "2024",
+    # Thread's MLE is tested with the kernel's own crypto.
+    deps = ["//kernel/crypto"],
     # Host builds are the point of this crate, so never run on a bare-metal platform.
     target_compatible_with = select({
         "@platforms//os:none": ["@platforms//:incompatible"],
@@ -37,6 +39,8 @@ rust_test(
     args = ["zms"],
     crate = ":kcore",
     edition = "2024",
+    # Every test binary holds Thread's, whose MLE is tested with the kernel's own crypto.
+    deps = ["//kernel/crypto"],
     target_compatible_with = select({
         "@platforms//os:none": ["@platforms//:incompatible"],
         "//conditions:default": [],
@@ -50,6 +54,8 @@ rust_test(
     args = ["fs::littlefs"],
     crate = ":kcore",
     edition = "2024",
+    # Every test binary holds Thread's, whose MLE is tested with the kernel's own crypto.
+    deps = ["//kernel/crypto"],
     target_compatible_with = select({
         "@platforms//os:none": ["@platforms//:incompatible"],
         "//conditions:default": [],
@@ -67,6 +73,8 @@ rust_test(
     ],
     crate = ":kcore",
     edition = "2024",
+    # Every test binary holds Thread's, whose MLE is tested with the kernel's own crypto.
+    deps = ["//kernel/crypto"],
     target_compatible_with = select({
         "@platforms//os:none": ["@platforms//:incompatible"],
         "//conditions:default": [],
@@ -83,6 +91,8 @@ rust_test(
     ],
     crate = ":kcore",
     edition = "2024",
+    # Every test binary holds Thread's, whose MLE is tested with the kernel's own crypto.
+    deps = ["//kernel/crypto"],
     target_compatible_with = select({
         "@platforms//os:none": ["@platforms//:incompatible"],
         "//conditions:default": [],
@@ -100,6 +110,8 @@ rust_test(
     ],
     crate = ":kcore",
     edition = "2024",
+    # Every test binary holds Thread's, whose MLE is tested with the kernel's own crypto.
+    deps = ["//kernel/crypto"],
     target_compatible_with = select({
         "@platforms//os:none": ["@platforms//:incompatible"],
         "//conditions:default": [],
@@ -120,6 +132,26 @@ rust_test(
     args = ["usb::"],
     crate = ":kcore",
     edition = "2024",
+    # Every test binary holds Thread's, whose MLE is tested with the kernel's own crypto.
+    deps = ["//kernel/crypto"],
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)
+
+# IEEE 802.15.4, 6LoWPAN and Thread's MLE alone, for their mutations to be quick about: §7.50.
+rust_test(
+    name = "kcore_lowpan_test",
+    size = "small",
+    args = [
+        "ieee802154",
+        "net::sixlowpan",
+        "net::thread",
+    ],
+    crate = ":kcore",
+    edition = "2024",
+    deps = ["//kernel/crypto"],
     target_compatible_with = select({
         "@platforms//os:none": ["@platforms//:incompatible"],
         "//conditions:default": [],

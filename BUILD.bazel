@@ -14,6 +14,7 @@ filegroup(
         "//kernel:Kconfig.dfu",
         "//kernel:Kconfig.industrial",
         "//kernel:Kconfig.gui",
+        "//kernel:Kconfig.lowpan",
         "//kernel:Kconfig.net",
         "//lib/c:Kconfig",
     ],

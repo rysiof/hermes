@@ -2605,7 +2605,7 @@ A full list of out-of-order pieces mustn't stop the very next byte from being ta
 - *Runs*: Ethernet on `virtio-net` (PCI on all four boards, MMIO on `qemu_arm64` and `qemu_riscv64`), ARP, IPv4, ICMPv4, IPv4 fragments both ways, UDP, TCP, sockets and poll integration, loopback (with `native_sim`), IPv6, ICMPv6, NDP, SLAAC, duplicate address detection's success path, DHCPv4 (discover to bound, on slirp), DNS with CNAMEs, SNTP, MQTT 3.1.1 at QoS 0 and 1 with keep-alive, CoAP with retransmission, HTTP/1.1 client and server, TFTP both ways, WebSocket client.
 - *Model*: TCP's loss, reordering, fast retransmit, congestion control, zero windows and challenge ACKs. DHCP's renewal, rebinding, expiry and NAK. Duplicate address detection failing, routers expiring. IPv6 fragments from anything but itself. `Ethernet` on anything but `virtio-net`, which is the only device there is.
 - *Absent, of Zephyr's 1,281 Kconfig symbols and 260,000 lines of C in `subsys/net`*:
-  - **L2**: all but Ethernet and PPP, which is §7.43's. 802.15.4 and 6LoWPAN, Wi-Fi, CAN, OpenThread, virtual interfaces, VLANs, bridging, LLDP, TSN, promiscuous mode, zero-copy. gPTP is §7.42's, on a device of its own.
+  - **L2**: all but Ethernet, PPP, which is §7.43's, and 802.15.4 with 6LoWPAN, §7.50's, with a native subset of Thread. Wi-Fi, CAN, OpenThread, virtual interfaces, VLANs, bridging, LLDP, TSN, promiscuous mode, zero-copy. gPTP is §7.42's, on a device of its own.
   - **IP**: forwarding and a routing table of more than a gateway, IGMP and MLD (so joining multicast groups: virtio-net without its control queue gets all frames anyway, and a real switch might not send them), PMTU discovery, IPv4 autoconfiguration and address conflict detection, IPv6 privacy extensions, NAT, packet filters, traffic classes, `net_mgmt` events and `conn_mgr`, DHCPv6, DHCP's server, a shell.
   - **TCP**: selective acknowledgment, window scaling so windows stop at 64 KiB, timestamps and PAWS, keepalive, ECN. TIME-WAIT is 1.5 s rather than 2 MSL, as Zephyr's is by default, and a socket in it can be taken for a new connection if nothing else is free.
   - **Sockets**: a POSIX-shaped API in Rust (C has BSD sockets on these now: §7.46), `getaddrinfo`, DTLS, TLS below 1.3, raw and packet sockets, socketpair, socket services, offloading. TLS 1.3 is §7.37's. And **user mode**: none of this can be called from a user thread or a module.
@@ -4486,7 +4486,8 @@ Hermes had no USB at all. Now it has Zephyr's host role, `usb/host` and `uhc`: a
 root ports and behind hubs given an address and a configuration, and class drivers that make a USB stick a disk for FAT, a
 keyboard an input device and a USB serial adapter a UART. The other end of everything is QEMU's own device models, which
 were written by other people from the same specifications: `qemu-xhci` and `nec-usb-xhci`, `usb-storage`, `usb-kbd`,
-`usb-serial` and `usb-hub`. The device side, Zephyr's `usb/device_next` and `udc`, is still absent.
+`usb-serial` and `usb-hub`. The device side, Zephyr's `usb/device_next` and `udc`, is still absent: §7.50 has why Renode's
+USBD doesn't change that.
 
 | | Where | Kconfig | Against |
 |---|---|---|---|
@@ -4596,7 +4597,7 @@ SET_CONTROL_LINE_STATE, then the data interface's two bulk endpoints. A serial p
 | A transfer taken back after a timeout | *model* | Against `usb::xhci::model` on the host, whose device NAKs for longer than anyone waits: nothing QEMU has holds a transfer up |
 | Isochronous endpoints, streams, USB 3 hubs, a TT, several configurations or alternate settings, suspend and resume, several controllers, more than 8 devices | *absent* | |
 | EHCI, OHCI and UHCI, which QEMU also has | *absent* | xHCI takes every speed |
-| The device side, `udc`, and so DFU over USB | *absent* | |
+| The device side, `udc`, and so DFU over USB | *absent* | Renode 1.17.0's nRF52840 USBD has no OUT path: §7.50 |
 
 What's tried: `tests/usb:storage`, `keyboard`, `keyboard_full_speed`, `hotplug`, `hotplug_nec`, `serial` and `hub`, 19 runs
 on the three boards; `samples/usb_host` and `samples/usb_shell` on the same three; `//kernel/kcore:kcore_usb_test`, 44
@@ -5166,6 +5167,182 @@ All 35 are caught. Three survived at first, and each was a gap: the devicetree's
 none equal, which a check of `>` for `>=` let through; the pressure policy's host test had nothing just past the lowest
 priority counted; and the PLL's check of going over its target was dead code, as `divf` is rounded down, so it's gone,
 and the mutation rounds `divf` up instead.
+
+### 7.50 IEEE 802.15.4, 6LoWPAN and a native subset of Thread, between nRF52840s on Renode
+
+§7.47 left 802.15.4 between nRF52 nodes for later. Here it is: the nRF52840's RADIO in its 802.15.4 mode, the MAC's
+CSMA-CA, acknowledgements and retransmission, 6LoWPAN under the IPv6 stack, and enough of Thread for a child to attach to
+a leader, all between two nRF52840 DKs that are machines of one Renode on its 802.15.4 medium. What goes over the air is
+captured and held to decoders that aren't Hermes': scapy's, and pyca's AES-CCM.
+
+| Layer | Where | Against | State |
+|---|---|---|---|
+| 802.15.4-2006 frames, FCS, addressing, PAN ID compression | `kcore::ieee802154::frame` | scapy 2.8.0's `Dot15d4FCS`, on the host and on every frame on the air | runs |
+| Unslotted CSMA-CA, acknowledgements, retransmission, duplicates, frame filtering | `kcore::ieee802154::mac`, `hermes::net::ieee802154` | a scripted channel on the host; on Renode, the other node and a node that isn't there | runs, CCA *model* |
+| The RADIO in IEEE 802.15.4 mode (`IEEE802154_NRF5`) | `drivers/src/ieee802154/nrf5.rs` | Renode 1.17.0's `NRF52840_Radio` | runs, with what Renode lacks below |
+| RFC 6282's IPHC and NHC for UDP, with contexts | `kcore::net::sixlowpan::iphc` | scapy's IPHC both ways, on the host and on the air; frames scapy made, put on the air | runs |
+| RFC 4944's fragments and reassembly | `kcore::net::sixlowpan::frag` | the air check's own reassembly, then scapy's IPHC | runs |
+| UDP and CoAP between two nodes | `samples/lowpan` | the other node, and the air check | runs |
+| Thread's keys, MLE's security, a child attaching to a leader | `kcore::net::thread`, `hermes::net::thread_native` | Python's `hmac` and pyca's AES-CCM, from Thread's description, on the host and on the air | runs, between two Hermes nodes |
+| OpenThread | | | absent |
+| USB's device side, `usb/device_next`, `udc` | | | absent: Renode 1.17.0's USBD has no OUT path, below |
+
+**The radio.** `nordic,nrf-ieee802154` is a child of the RADIO's node, `nordic,nrf-radio`, as Zephyr's `nrf52840.dtsi` has
+it, and disabled until an image's overlay enables it, so that Bluetooth LE's driver can have the RADIO otherwise; the
+driver takes its registers and interrupt from the parent. MODE is `Ieee802154_250Kbit`; PCNF0 an 8-bit length, a 32-bit
+zero preamble and the CRC counted in the length; CRCCNF two bytes from after the PHR, ITU-T's polynomial and nothing to
+start with. EasyDMA reads and writes a buffer of the PHR and the PSDU, and SHORTS run RXREADY to START and END to DISABLE,
+so DISABLED is the one interrupt that moves the driver on: a frame received is checked, queued, and acknowledged at once
+from the interrupt if it asked to be and was for this device alone, as Nordic's driver does with TIFS; a frame sent that
+wants an acknowledgement goes back to listening for it. The extended address is Nordic's OUI and the FICR's DEVICEID, as
+Zephyr's driver makes it.
+
+**What Renode's RADIO does and doesn't.** Read from renode-infrastructure at 066a7f1, the commit Renode 1.17.0 has, and
+seen on it:
+
+- It's BLE's model: MODE is only stored. A frame on the medium is the address BLE's mode would have, one byte with BALEN 0,
+  then the PHR and MAXLEN bytes of PSDU, at 8 µs a byte rather than 802.15.4's 32. Two nodes agree, and the sniffer takes
+  the first two bytes off.
+- CRCSTATUS is always 1 and no CRC is worked out or checked. So the FCS is the driver's own, in software, on the way out
+  and in: on the chip the RADIO's would be checked too. A frame with a bad FCS never happens between two Hermes nodes, so
+  `samples/lowpan` has one injected (below).
+- There's no CCA and no energy detection: TASKS_CCASTART and EDSTART aren't there, and CCAIDLE never comes. CCA here is
+  carrier sense from the receiver, a frame's start (ADDRESS or FRAMESTART) to its END being a busy channel, which is CCA mode
+  2's sense; CSMA-CA's backoffs and giving up are host-tested against a channel that's busy, as Renode's medium has no
+  collisions to make one so. *model*.
+- A frame arriving while the radio's receiving another is written over the first in RAM, as nothing moves the model out of
+  RxIdle; frames coming at once from the sniffer are spaced for that. Acknowledgements are sent as soon as the interrupt
+  runs, not aTurnaroundTime after: Renode has no RADIO timing to hold that to.
+- The medium matches radios by `Channel`, which for this model is the BLE channel of FREQUENCY. Channel 26, 2480 MHz, is
+  BLE's 39; the odd 802.15.4 channels aren't on BLE's grid and are all -1, so they'd hear each other.
+
+**The MAC** is `kcore::ieee802154::mac::transmit` on a `Phy`: unslotted CSMA-CA with macMinBE 3, macMaxBE 5 and
+macMaxCSMABackoffs 4, and up to macMaxFrameRetries, 3, more transmissions while no acknowledgement comes within
+macAckWaitDuration, 864 µs, and a tick, as waits are in ticks. The receiving side is the third level of filtering, a frame
+for another PAN or device dropped, broadcast never acknowledged, and a frame whose sequence number is the last from its
+source acknowledged but not taken again. The kernel's `Phy` is the radio, the clock and `random`, seeded from the extended
+address so that two nodes back off differently. Backoffs are in ticks, too, 1/1024 s, not unit backoff periods.
+
+**6LoWPAN as an interface.** The stack has a third kind of interface now, `add_ip_interface`: its device sends and receives
+bare IPv6, as PPP's does IPv4, but it has a link-local address and others beside it, every one usable at once, as there's no
+neighbour discovery and so no duplicate address detection. `hermes::net::ieee802154` is that device: two queues of
+datagrams and a thread that compresses, fragments and sends them by the MAC, and takes frames in, reassembles and
+decompresses them. Where a datagram goes on the link is its destination's interface identifier read back into a
+link-layer address, short for 0000:00ff:fe00:XXXX and extended otherwise, or broadcast for multicast, unless a datagram
+from that address has come from somewhere else, which is remembered: RFC 6775 has no address resolution for hosts like
+these. IPHC is all of RFC 6282's forms but the multicast ones by context, with any of 16 contexts; UDP's NHC with every
+port form, and a checksum left out worked out again. A context an address names that isn't configured drops the packet.
+Reassembly is bounded by its slots, each of the stack's MTU, 1500 bytes: a size bigger is never started, a fragment past
+its datagram's size, not in eighths, or over another ends the datagram, as RFC 4944 §5.3 says, another size under the
+same tag starts it again, and five seconds, Zephyr's default, is all a datagram has.
+
+**Thread, natively.** Zephyr's Thread is OpenThread, which is C++. Hermes has a C toolchain on `agent/capi` (§7.46) from
+the host's clang, with its own C library and no C++ library, and none of it is on this branch: OpenThread would need clang++
+freestanding, mbedTLS, and OpenThread's platform layer of radio, alarms, entropy and settings over this radio. That's a
+port of its own, so this is a native subset instead, in kcore, and labelled so: `NET_L2_THREAD`, not `NET_L2_OPENTHREAD`.
+
+- Keys: Thread's KeyGen, HMAC-SHA256 under the network key of the key sequence and "Thread", the first half the MLE key and
+  the second the MAC key, as OpenThread's `KeyManager::ComputeKeys`. Held to Python's `hmac` and to the keys Wireshark's
+  Thread documentation gives for the example network key.
+- MLE's security: security suite 0, an auxiliary header of level 5 with key ID mode 2, the key sequence as the key source,
+  AES-CCM with a 4-byte MIC, the nonce the sender's extended address from its link-local address, the frame counter and the
+  level, and the additional data both addresses and the auxiliary header, OpenThread's `AesCcmAuthData`. A message with a
+  frame counter no higher than the last from its sender is a replay. AES-CCM is `hermes_crypto::ccm`, held to OpenSSL's
+  through pyca and to 802.15.4-2006's Annex C vectors.
+- Attach: the child sends Parent Request to ff02::2 with its challenge; the leader answers with Parent Response, its own
+  challenge and the child's back; the child, if that's its own, sends Child ID Request answering the leader's; and the leader,
+  if that's its, gives the child an RLOC16 of its own with a child ID, in Child ID Response. Both are given the same dataset,
+  network key, PAN ID and mesh-local prefix, as OpenThread's `dataset` commands give it; the mesh-local prefix is context 0.
+  Then the child's MAC short address is its RLOC16, and its routing locator an address of the interface.
+- MLE runs in the link's own thread, on UDP port 19788 taken off before the stack sees it, as Zephyr's L2 for OpenThread runs
+  OpenThread below the stack.
+- Not here: routers other than the leader, and so the mesh, routing, REEDs, Link Request and Advertisement; MAC frame
+  security, which Thread has on every data frame and this sends without; key rotation; child supervision, Child Update and
+  timeouts; sleepy children; network data beyond context 0; commissioning, MeshCoP and DTLS; and everything above.
+
+**Two machines in one Renode.** `tools/qemu_runner/renode_radio.py` is the least that runs two nodes, as §7.47 sketched:
+`CreateIEEE802_15_4Medium`, a global quantum of 100 µs, which keeps a frame and its acknowledgement well inside
+macAckWaitDuration, a machine per node from the same platform with its own image, and for each its FICR's DEVICEID set to
+its number, so that each has an extended address of its own, f4ce36000000000N. Node 0's console is the run's; the others'
+lines come between as `nodeN: ...`. A run ends when node 0 does. `hermes_test` and `hermes_sample` take `renode_peers`, other
+images of the board, and `air_check`.
+
+**The peer: what's on the air, decoded by strangers.** Of the two kinds of peer there could be:
+
+1. Renode's own capture. Renode's `LogIEEE802_15_4Traffic` writes pcap only to a Wireshark it starts, and its frames from this
+   RADIO would have BLE's address byte and the PHR in front. So the runner puts a SLIP radio of Renode's own,
+   `CreateSlipRadio`, on the medium as a sniffer on the same channel, and writes what it hears as pcap, link type 195. Every
+   frame of every run is then held to `tools/lowpan_peer/air_check.py`: scapy 2.8.0's `Dot15d4FCS` for the frame and the FCS,
+   which scapy works out, every frame asking for an acknowledgement followed by it, RFC 4944's fragments put back together,
+   scapy's `LoWPAN_IPHC` and `LoWPAN_NHC_UDP` for the headers, every UDP checksum, CoAP's GET and 2.05, four transmissions of
+   the frame to a node that isn't there and no acknowledgement, and for Thread, each MLE message decrypted by pyca's AES-CCM
+   under the key the check works out from the network key itself, in the attach's order. There's no `tshark` here, so scapy,
+   pinned in `third_party/python` by its hash, is the stranger. Two things it doesn't do, which the check does from RFC 6282:
+   it takes dispatch 0x7f for RFC 4944's ESC, though RFC 6282 made all of 011xxxxx IPHC and every MLE message is 0x7f; and
+   it reads what's inline of an address compressed by a context but not the context, whose prefix the check puts on.
+   `air_check_test` holds the check to captures scapy makes, good and bad.
+2. A prebuilt Zephyr or OpenThread nRF52840 ELF from Renode's test assets as the other node. Renode's tests have none for
+   802.15.4 on the nRF52840 (`tests/platforms/NRF52840.robot` runs Bluetooth samples on the same medium type), and a Zephyr
+   one would need its RADIO's CCA, energy detection and TIMER-timed acknowledgements, which Renode's model hasn't got. Its
+   CC2538 Contiki node is another SoC whose radio's `Channel` is an 802.15.4 number, never equal to this one's BLE number,
+   so the medium would never connect the two. Not used.
+
+And scapy as a sender: the sniffer also puts frames on the air that scapy made, when node 0 asks with a line on its
+console. `samples/lowpan`'s client takes a UDP datagram compressed by scapy's IPHC from a node of scapy's, and drops the
+same frame with its FCS changed, which nothing between two Hermes nodes on Renode would ever send. Renode's SLIP radio
+passes on what's written to it with its END byte and without undoing SLIP's escapes, so such a frame can't have 0xC0 in it,
+and its own CRC on what it sends out isn't zlib's CRC-32, so it isn't checked.
+
+**Samples.** `samples/lowpan`, on two `nrf52840dk`s: the client sends the server 19 bytes of UDP, one frame each way,
+then 300, four fragments each way, each echoed; makes a CoAP GET of `/lowpan`, which the server answers; takes scapy's
+frames; and sends to a node that isn't there, whose frame goes out four times and is given up on. `samples/thread`: the
+child attaches to the leader and echoes 37 bytes of UDP off its routing locator, compressed by context 0 to two bytes of
+IPHC. Both pass, each in about 4 seconds, as Renode passes idle time at once.
+
+**Kconfig**, in `kernel/Kconfig.lowpan`: `IEEE802154` (the class), `IEEE802154_NRF5`, `NET_L2_IEEE802154`, `NET_6LO`
+(without it, RFC 4944's uncompressed IPv6 dispatch), `NET_L2_IEEE802154_FRAGMENT` (without it, no reassembly buffers and a
+datagram bigger than a frame dropped), `NET_L2_IEEE802154_REASSEMBLY_SLOTS`, `NET_L2_IEEE802154_STACK_SIZE`,
+`NET_CONFIG_IEEE802154_PAN_ID` and `_CHANNEL`, Zephyr's names; and `NET_L2_THREAD`, which isn't Zephyr's, as Zephyr's is
+OpenThread's. No USB device symbol: there's nothing behind one.
+
+**USB's device side, and why it's absent.** Renode 1.17.0 has a USB/IP server, `emulation CreateUSBIPServer`, which would
+let a host enumerate an emulated device, and an nRF52840 USBD model, `NRF_USBD`. Read at 066a7f1:
+
+- `NRF_USBD` isn't in Renode's `nrf52840.repl`, though a board's platform could add it at 0x40027000.
+- It does EP0's SETUP stage by EP0SETUP and the IN data stage from EPIN0's EasyDMA, so a device descriptor could come from
+  firmware. But SET_ADDRESS and SET_CONFIGURATION are answered by the model, and the configuration the host sees is one the
+  model makes up, an interface of 8 IN and 8 OUT bulk endpoints, whatever the firmware's descriptors say. Every EPINn's
+  data goes to the one bulk IN endpoint of that configuration.
+- There's no OUT path at all: `EPOUT0` to `EPOUT8` are tagged flags, there's no TASKS_STARTEPOUT and no EPOUT[n].PTR or
+  MAXCNT, and the data stage of a control OUT is the setup handler's argument, which it ignores. So nothing the host sends
+  reaches the firmware: not CDC-ACM's bulk OUT, and not SET_LINE_CODING.
+- The STM32F4's OTG_FS isn't in Renode's `stm32f4.repl` (only `Tag <0x50000010, 0x5000003f> "USB:RESET"`), and the 1.17.0
+  package has no DesignWare OTG model to add: its `Infrastructure.dll` names `NRF_USBD` and no `DesignWare_USB_OTG` or
+  `STM32_USB`.
+- On the host, `vhci-hcd` is a module here but not loaded, and loading it and attaching through its sysfs take root.
+
+A UDC driver could enumerate on that model, but a CDC-ACM device that can't be written to, under a configuration that isn't
+its own, would be a test of Renode's shortcuts. So `usb/device_next`, `udc` and `UDC_NRF` stay *absent*.
+
+**Overlap with Bluetooth LE.** The RADIO is one peripheral for both: this driver is only for the `nordic,nrf-ieee802154` node
+and its own module, `drivers/src/ieee802154/`; the RADIO's node and its `nordic,nrf-radio` compatible are in the board's
+devicetree for BLE's driver to bind. `renode_radio.py` is a runner of 802.15.4's own beside `renode_run.py`, which a
+multi-machine mode for BLE's medium would take in.
+
+**Mutations.** `ci/mutation_test.py lowpan: thread:`, and `renode: radio` and `renode: sniffer`: 39 of them, for the FCS
+(not checked, the wrong polynomial, an acknowledgement's taken with a bad one, the RADIO's software check gone, its length a
+byte short), acknowledgements and retries (broadcast acknowledged, duplicates taken, no retransmission and one too few,
+CSMA-CA never giving up, another PAN's frames taken, the RADIO never acknowledging or deaf to acknowledgements, on another
+channel), IPHC's contexts (an unknown one read as zeros, any compressed against, no CID byte, Thread without context 0),
+reassembly's bounds (past the end, not in eighths, a first fragment past the end, overlaps, too big, no timeout, another
+size under a tag), MLE's security (the MIC, replays, the nonce's sender, the key sequence, the MAC key for the MLE key,
+either side's challenge, the child's short address), AES-CCM's tag, the interface waiting on DAD, the sniffer's channel,
+and the air check taking any FCS, no acknowledgement or any UDP checksum. All 39 are caught. Two survived at first, and
+each was a gap: the reassembly test's fragment past the end wasn't in eighths either, so the other check caught it, and
+a middle fragment moved past the end now is; and with no context for the mesh-local prefix the child's datagram went with
+both prefixes inline and still arrived, so the air check now needs a datagram compressed by context 0 when it's given one.
+The radio's own FCS check is only caught because of the frame scapy made with a bad one: between two nodes on Renode,
+nothing else could have shown it.
 
 ## 8. Physical boards
 

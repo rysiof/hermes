@@ -671,6 +671,19 @@ impl<
         Some(index)
     }
 
+    /// Adds an interface such as 6LoWPAN's, whose device sends and receives IPv6 packets with nothing in
+    /// front, and works out for itself where on its link each goes, as its link-layer addresses are in its
+    /// interface identifiers: so nothing is resolved here, and there's no neighbour discovery or duplicate
+    /// address detection. It starts with the link-local address given. See DESIGN.md §7.50.
+    pub fn add_ip_interface(&mut self, link_local: Ipv6Addr) -> Option<usize> {
+        if !F::IPV6 {
+            return None;
+        }
+        let index = self.add_point_to_point()?;
+        self.add_v6_address(index, link_local, 64, u64::MAX, 0);
+        Some(index)
+    }
+
     fn iface(&self, index: usize) -> Option<&Interface> {
         self.ifaces.get(index).filter(|i| i.present)
     }
@@ -724,10 +737,12 @@ impl<
         let Some(slot) = interface.v6.iter().position(|a| a.state == V6State::Free) else {
             return false;
         };
+        // An interface with no neighbour discovery has no duplicate address detection either.
+        let detect = F::IPV6_DAD && !interface.point_to_point;
         interface.v6[slot] = V6Address {
             address,
             prefix,
-            state: if F::IPV6_DAD {
+            state: if detect {
                 V6State::Tentative {
                     until: now + DAD_WAIT_MS,
                     asked: false,
@@ -1593,6 +1608,12 @@ impl<
                     });
                 }
                 let iface = self.iface_for_v6(dst).ok_or(TxError::NoRoute)?;
+                if self.ifaces[iface].point_to_point {
+                    return Ok(Route {
+                        next: Next::PointToPoint { iface },
+                        src,
+                    });
+                }
                 let mac = if dst.is_multicast() {
                     ipv6_multicast_mac(dst)
                 } else {

@@ -1,0 +1,4 @@
+/* The RADIO in its 802.15.4 mode. */
+&ieee802154 {
+    status = "okay";
+};
