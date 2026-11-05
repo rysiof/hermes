@@ -113,6 +113,20 @@ for board in "${!PLATFORMS[@]}"; do
                 "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,UART_INTERRUPT_DRIVEN=y,MODEM_MODULES=y,NET_L2_PPP=y,NET_PPP=y,MODEM_CELLULAR=y,LWM2M=y,LWM2M_IPSO_TEMP_SENSOR=y" //kernel:kernel || status=1
             ;;
     esac
+    # IEEE 802.15.4, 6LoWPAN and Thread: on the nRF52840 with its RADIO's 802.15.4 node enabled, with compression and
+    # fragments and without, and on a 64-bit board with no radio, where only the stack's side builds. §7.50.
+    case "${board}" in
+        nrf52840dk | qemu_riscv64)
+            lowpan="NETWORKING=y,NET_IPV6=y,NET_UDP=y,NET_SOCKETS=y,COAP=y,IEEE802154=y,NET_L2_IEEE802154=y"
+            for extra in "${lowpan},NET_L2_THREAD=y" "${lowpan},NET_6LO=n,NET_L2_IEEE802154_FRAGMENT=n"; do
+                overlay=()
+                [[ "${board}" == nrf52840dk ]] && overlay=(--//build:app_overlay=//samples/lowpan:lowpan_overlay)
+                bazel build --config=lint --keep_going \
+                    "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" "${overlay[@]}" \
+                    "--//build:kconfig_extra=${extra}" //kernel:kernel //drivers/... || status=1
+            done
+            ;;
+    esac
     # CPU frequency scaling needs P-states, from its tests' overlay, and has both policies: sifive_u's PLL as the
     # driver, and the stub on the others. §7.48.
     case "${board}" in
