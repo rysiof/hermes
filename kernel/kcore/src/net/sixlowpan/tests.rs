@@ -435,6 +435,16 @@ fn a_fragment_past_its_datagrams_end_drops_the_datagram() {
         Err(Refused::OutOfBounds)
     );
     assert_eq!(r.in_progress(), 0);
+    // A middle one, a whole number of eighths, put where it ends past the size.
+    r.input(&pieces[0], A, B, &NO_CONTEXTS, 0, 5000, |_| panic!()).unwrap();
+    let mut beyond = pieces[1].clone();
+    let eighths = (beyond.len() - FRAGN_HEADER) / 8;
+    beyond[4] = (packet.len() / 8 - eighths + 1) as u8;
+    assert_eq!(
+        r.input(&beyond, A, B, &NO_CONTEXTS, 0, 5000, |_| panic!()),
+        Err(Refused::OutOfBounds)
+    );
+    assert_eq!(r.in_progress(), 0);
     // A middle one that isn't a whole number of eighths.
     r.input(&pieces[0], A, B, &NO_CONTEXTS, 0, 5000, |_| panic!()).unwrap();
     let mut odd = pieces[1].clone();

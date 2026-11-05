@@ -88,6 +88,11 @@ class AirCheckTest(unittest.TestCase):
         self.assertEqual(status, 0, out)
         self.assertIn("4 frames, 2 of them acknowledgements", out)
 
+    def test_a_context_nobody_compressed_by_is_a_problem(self):
+        status, out = check(GOOD, "--context=fdde:ad00:beef::/64")
+        self.assertEqual(status, 1)
+        self.assertIn("no datagram compressed by context 0", out)
+
     def test_a_bad_fcs_is_a_problem(self):
         bad = GOOD[0][:-1] + bytes([GOOD[0][-1] ^ 0x80])
         status, out = check([bad] + GOOD[1:])

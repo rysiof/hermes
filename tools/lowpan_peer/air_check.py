@@ -14,7 +14,8 @@ What's checked is what every capture must have, and then what's asked:
 - `--udp PORT:LENGTH` a UDP datagram to that port of that length, `--coap` a CoAP GET answered 2.05, `--mle`
   MLE's attach, Parent Request, Parent Response, Child ID Request and Child ID Response in that order, each
   decrypted under the MLE key that comes from `--network-key`, and `--context` the prefix of context 0, which
-  scapy's IPHC doesn't do: what it reads inline is put on it here.
+  scapy's IPHC doesn't do: what it reads inline is put on it here, and some
+  datagram has to have been compressed by it.
 """
 
 import argparse
@@ -81,6 +82,7 @@ class Check:
         self.problems = []
         self.datagrams = []
         self.notes = []
+        self.by_context = 0
 
     def problem(self, text):
         self.problems.append(text)
@@ -183,6 +185,8 @@ class Check:
                     iid = b"\x00\x00\x00\xff\xfe\x00" + iid[-2:]
                 return str(ipaddress.IPv6Address(prefix + iid))
 
+            if (iphc.sac and iphc.sam) or (iphc.dac and not iphc.m):
+                self.by_context += 1
             if iphc.sac and iphc.sam:
                 src = by_context(src, iphc.sam, "src")
             if iphc.dac and not iphc.m:
@@ -272,6 +276,8 @@ def main():
         check.coap()
     if args.mle:
         check.mle()
+    if args.context and not check.by_context:
+        check.problem("no datagram compressed by context 0, though there's a context")
     acks = sum(1 for _, _, p in frames if p.fcf_frametype == 2)
     print(f"air: {len(frames)} frames, {acks} of them acknowledgements, {len(check.datagrams)} datagrams, as scapy reads them")
     for note in check.notes:

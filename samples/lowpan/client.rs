@@ -106,7 +106,10 @@ fn entry() {
         fail("a frame with a bad FCS was taken");
     }
     let after = ieee802154::stats();
-    println!("scapy: {} frame with a bad FCS dropped", after.radio.rx_bad_fcs - before.radio.rx_bad_fcs);
+    println!(
+        "scapy: {} frame with a bad FCS dropped",
+        after.radio.rx_bad_fcs - before.radio.rx_bad_fcs
+    );
     println!("inject: a good one");
     match scapy.recv_from(&mut buffer, Timeout::from_millis(5000)) {
         Ok((count, from)) => println!(
