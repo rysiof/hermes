@@ -68,6 +68,7 @@ impl State {
 
 static ROLE: AtomicU8 = AtomicU8::new(0);
 static RLOC16: AtomicU32 = AtomicU32::new(0xfffe);
+static PARENT: AtomicU32 = AtomicU32::new(0xfffe);
 static CHILD_COUNT: AtomicU32 = AtomicU32::new(0);
 static REFUSED: AtomicU32 = AtomicU32::new(0);
 static CHANGED: Semaphore = Semaphore::new(0, 1);
@@ -94,6 +95,11 @@ pub fn role() -> Role {
 /// Its RLOC16, once it's a leader or a child.
 pub fn rloc16() -> Option<u16> {
     matches!(role(), Role::Child | Role::Leader).then(|| RLOC16.load(Ordering::Acquire) as u16)
+}
+
+/// A child's parent's RLOC16, once it's attached.
+pub fn parent() -> Option<u16> {
+    (role() == Role::Child).then(|| PARENT.load(Ordering::Acquire) as u16)
 }
 
 /// How many children have attached to this leader.
@@ -245,7 +251,10 @@ fn handle(work: &mut Work, radio: &'static dyn Radio, event: Event) {
         return;
     };
     match event {
-        Event::Attached { .. } => take_rloc(work, radio, &node),
+        Event::Attached { parent, .. } => {
+            PARENT.store(u32::from(parent), Ordering::Release);
+            take_rloc(work, radio, &node);
+        }
         Event::Refused(_) => {
             REFUSED.fetch_add(1, Ordering::AcqRel);
         }

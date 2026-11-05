@@ -40,8 +40,16 @@ def main():
     ).stdout.split()
     chosen = collections.OrderedDict()
     seen_on_qemu = set()
-    for image in images():
+    all_images = list(images())
+    # An image only for boards Renode runs, as samples/lowpan's are, is linted on the first of them.
+    linted = {i["binary"] for i in all_images if i["board"].startswith("qemu_") or i["board"] in ("native_sim", "qemu_cortex_m0")}
+    for image in all_images:
         binary, board = image["binary"], image["board"]
+        if binary not in linted:
+            linted.add(binary)
+            key = (board, image["conf"] or "-", image["overlay"] or "-")
+            chosen.setdefault(key, set()).add(binary)
+            continue
         first_qemu = board.startswith("qemu_") and binary not in seen_on_qemu
         if first_qemu:
             seen_on_qemu.add(binary)

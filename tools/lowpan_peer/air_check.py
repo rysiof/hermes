@@ -35,11 +35,35 @@ conf.dot15d4_protocol = "sixlowpan"
 from scapy.layers.dot15d4 import Dot15d4Ack, Dot15d4Data, Dot15d4FCS  # noqa: E402
 from scapy.layers.inet import UDP  # noqa: E402
 from scapy.layers.inet6 import IPv6, in6_chksum  # noqa: E402
-from scapy.layers.sixlowpan import LoWPAN_IPHC, LoWPANFragmentationFirst, LoWPANFragmentationSubsequent  # noqa: E402
+from scapy.layers.sixlowpan import LoWPAN_IPHC, LoWPANFragmentationFirst, LoWPANFragmentationSubsequent, SixLoWPAN  # noqa: E402
 from scapy.utils import rdpcap  # noqa: E402
+
+_dispatch = SixLoWPAN.dispatch_hook.__func__
+
+
+def _iphc_dispatch(cls, _pkt=b"", *args, **kargs):
+    """RFC 6282 gives all of 011xxxxx to IPHC, so 0x7f is IPHC with its traffic class and flow label left out,
+    UDP's NHC and a hop limit of 255, as every MLE message has. scapy 2.8.0 still takes it for RFC 4944's ESC."""
+    if _pkt and _pkt[0] == 0x7F:
+        return LoWPAN_IPHC
+    return _dispatch(cls, _pkt, *args, **kargs)
+
+
+SixLoWPAN.dispatch_hook = classmethod(_iphc_dispatch)
 
 MLE_PORT = 19788
 MLE_COMMANDS = {9: "Parent Request", 10: "Parent Response", 11: "Child ID Request", 12: "Child ID Response"}
+
+
+def interface_id(pkt, which):
+    """The interface identifier a frame's link-layer source or destination stands for, by RFC 6282 §3.2.2."""
+    mode = pkt.fcf_srcaddrmode if which == "src" else pkt.fcf_destaddrmode
+    value = address(pkt, which)
+    if mode == 3:
+        iid = bytearray(struct.pack(">Q", value))
+        iid[0] ^= 2
+        return bytes(iid)
+    return b"\x00\x00\x00\xff\xfe\x00" + struct.pack(">H", value)
 
 
 def address(pkt, which):
@@ -147,11 +171,22 @@ class Check:
         ip = pkt[IPv6]
         src, dst = ip.src, ip.dst
         if self.args.context:
+            # scapy reads what's inline of an address compressed by a context, but not the context: the
+            # prefix is put on here, and an interface identifier from the link layer, or from 16 bits inline.
             prefix = ipaddress.IPv6Network(self.args.context).network_address.packed[:8]
+
+            def by_context(text, mode, which):
+                iid = ipaddress.IPv6Address(text).packed[8:]
+                if mode == 3:
+                    iid = interface_id(pkt, which)
+                elif mode == 2:
+                    iid = b"\x00\x00\x00\xff\xfe\x00" + iid[-2:]
+                return str(ipaddress.IPv6Address(prefix + iid))
+
             if iphc.sac and iphc.sam:
-                src = str(ipaddress.IPv6Address(prefix + ipaddress.IPv6Address(src).packed[8:]))
+                src = by_context(src, iphc.sam, "src")
             if iphc.dac and not iphc.m:
-                dst = str(ipaddress.IPv6Address(prefix + ipaddress.IPv6Address(dst).packed[8:]))
+                dst = by_context(dst, iphc.dam, "dst")
         elif iphc.sac and iphc.sam or iphc.dac:
             self.problem(f"frame {index}: compressed by a context, with none given")
         if not pkt.haslayer(UDP):

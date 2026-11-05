@@ -1,0 +1,9 @@
+# Node 0, the child, attaching to node 1, the leader, on two nRF52840 DKs on Renode.
+node1: leader: rloc16 0x[0-9a-f]{2}00, at fdde:ad00:beef::ff:fe00:[0-9a-f]+
+child: attached as 0x[0-9a-f]{2}01, to the leader 0x[0-9a-f]{2}00
+child: at fdde:ad00:beef::ff:fe00:[0-9a-f]+, the leader at fdde:ad00:beef::ff:fe00:[0-9a-f]+
+node1: leader: echo 37 bytes to \[fdde:ad00:beef::ff:fe00:[0-9a-f]+\]:\d+
+child: 37 bytes to \[fdde:ad00:beef::ff:fe00:[0-9a-f]+\]:4242, and back
+child: 0 MLE messages refused
+radio: \d+ frames out, \d+ in, 0 with a bad FCS
+done
