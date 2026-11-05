@@ -241,13 +241,19 @@ impl Sim {
                     if listening != air || deadline.is_some_and(|d| d.is_before(address)) {
                         continue;
                     }
+                    let mut heard = pdu.clone();
                     let crc_ok = match (self.fate)(i, j, &pdu) {
                         Fate::Lose => continue,
                         Fate::Deliver => true,
-                        Fate::Corrupt => false,
+                        Fate::Corrupt => {
+                            // A bit gone wrong in the payload, or the header if there's none, as noise does.
+                            let at = if heard.len() > 2 { heard.len() - 1 } else { 0 };
+                            heard[at] ^= 0x10;
+                            false
+                        }
                     };
                     self.nodes[j].radio = Radio::Hearing {
-                        pdu: pdu.clone(),
+                        pdu: heard,
                         crc_ok,
                         address,
                         end,
