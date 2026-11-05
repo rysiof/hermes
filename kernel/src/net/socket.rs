@@ -12,7 +12,9 @@
 //! [`WRITABLE`]: super::WRITABLE
 //! [`FAILED`]: super::FAILED
 
-use super::{Deadline, EVENTS, FAILED, READABLE, WRITABLE, lock, now_ms, start, with_stack};
+#[cfg(CONFIG_NET_TCP)]
+use super::now_ms;
+use super::{Deadline, EVENTS, FAILED, READABLE, WRITABLE, lock, start, with_stack};
 #[cfg(CONFIG_POLL)]
 use crate::poll::PollEvent;
 use crate::sync::{Event, EventMode};

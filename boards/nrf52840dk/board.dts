@@ -56,6 +56,20 @@
             rx-pin = <8>;
         };
 
+        /* The RADIO, for Bluetooth LE or IEEE 802.15.4. Its 802.15.4 mode is the child node, which an
+         * image that wants it enables, as Zephyr's nrf52840.dtsi has it: docs/DESIGN.md §7.50. */
+        radio: radio@40001000 {
+            compatible = "nordic,nrf-radio";
+            reg = <0x40001000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <1 HERMES_IRQ_PRIO_DEFAULT>;
+
+            ieee802154: ieee802154 {
+                compatible = "nordic,nrf-ieee802154";
+                status = "disabled";
+            };
+        };
+
         rtc1: rtc@40011000 {
             compatible = "nordic,nrf-rtc";
             reg = <0x40011000 0x1000>;

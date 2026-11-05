@@ -1,0 +1,3 @@
+description: The nRF52840 RADIO in its IEEE 802.15.4 mode, as Zephyr has it, a child of the RADIO's node
+compatible: "nordic,nrf-ieee802154"
+include: base.yaml

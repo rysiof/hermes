@@ -40,6 +40,8 @@ pub mod gpio;
 pub mod hwinfo;
 #[cfg(CONFIG_I2C)]
 pub mod i2c;
+#[cfg(CONFIG_IEEE802154)]
+pub mod ieee802154;
 #[cfg(CONFIG_INPUT)]
 pub mod input;
 pub mod intc;

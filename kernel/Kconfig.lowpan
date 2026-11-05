@@ -1,0 +1,78 @@
+# IEEE 802.15.4 radios, 6LoWPAN on them, and a native subset of Thread: see docs/DESIGN.md §7.50.
+
+menu "IEEE 802.15.4, 6LoWPAN and Thread"
+
+config IEEE802154
+	bool "IEEE 802.15.4 radios"
+	help
+	  The radio class, hermes_drivers::ieee802154, and the drivers for the
+	  radios a board's devicetree has enabled.
+
+config IEEE802154_NRF5
+	bool "The nRF52840's RADIO in its 802.15.4 mode"
+	default y
+	depends on IEEE802154 && DT_HAS_NORDIC_NRF_IEEE802154_ENABLED && SOC_SERIES_NRF52X
+	help
+	  hermes_drivers::ieee802154::nrf5, on a nordic,nrf-ieee802154 node
+	  under the RADIO's. Only the 802.15.4 mode: Bluetooth LE on the same
+	  RADIO is another driver's.
+
+config NET_L2_IEEE802154
+	bool "IEEE 802.15.4 as a network interface, with 6LoWPAN"
+	depends on IEEE802154 && NETWORKING && NET_IPV6 && MULTITHREADING
+	help
+	  hermes::net::ieee802154: a thread that runs the MAC's CSMA-CA and
+	  retransmissions on the radio, and 6LoWPAN between it and an IPv6
+	  interface of the stack's.
+
+config NET_6LO
+	bool "6LoWPAN: RFC 6282's header compression"
+	default y
+	depends on NET_L2_IEEE802154
+	help
+	  IPv6 headers compressed by IPHC, from kcore::net::sixlowpan, on the
+	  interfaces that have it. Without it they go as RFC 4944's
+	  uncompressed IPv6 dispatch.
+
+config NET_L2_IEEE802154_FRAGMENT
+	bool "RFC 4944's fragmentation and reassembly"
+	default y
+	depends on NET_L2_IEEE802154
+	help
+	  Datagrams too big for one frame go as fragments, and come back
+	  together in reassembly buffers. Without it they're dropped.
+
+config NET_L2_IEEE802154_REASSEMBLY_SLOTS
+	int "How many datagrams can be reassembled at once"
+	default 2
+	range 1 8
+	depends on NET_L2_IEEE802154_FRAGMENT
+
+config NET_L2_IEEE802154_STACK_SIZE
+	int "The 802.15.4 interface's thread's stack"
+	default 6144
+	depends on NET_L2_IEEE802154
+
+config NET_CONFIG_IEEE802154_PAN_ID
+	hex "The PAN ID an interface starts on"
+	default 0xabcd
+	depends on NET_L2_IEEE802154
+
+config NET_CONFIG_IEEE802154_CHANNEL
+	int "The channel an interface starts on"
+	default 26
+	range 11 26
+	depends on NET_L2_IEEE802154
+
+config NET_L2_THREAD
+	bool "Thread, natively: MLE's attach of a child to a leader"
+	depends on NET_L2_IEEE802154
+	help
+	  kcore::net::thread and hermes::net::thread: a native subset of
+	  Thread, not OpenThread, which is Zephyr's NET_L2_OPENTHREAD. A
+	  network key and the MLE and MAC keys from it, the mesh-local prefix
+	  and its context, and a leader taking children by MLE's Parent and
+	  Child ID exchanges, secured as Thread secures MLE. No routers, mesh,
+	  MAC frame security or commissioning.
+
+endmenu

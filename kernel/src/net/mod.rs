@@ -36,6 +36,8 @@ pub mod coap;
 pub mod dns;
 #[cfg(any(CONFIG_HTTP_CLIENT, CONFIG_HTTP_SERVER))]
 pub mod http;
+#[cfg(CONFIG_NET_L2_IEEE802154)]
+pub mod ieee802154;
 #[cfg(CONFIG_LWM2M)]
 pub mod lwm2m;
 #[cfg(CONFIG_MODBUS)]
@@ -52,6 +54,8 @@ pub mod socket;
 pub mod stream;
 #[cfg(CONFIG_TFTP_LIB)]
 pub mod tftp;
+#[cfg(CONFIG_NET_L2_THREAD)]
+pub mod thread_native;
 #[cfg(CONFIG_NET_TLS)]
 pub mod tls;
 #[cfg(CONFIG_WEBSOCKET_CLIENT)]
@@ -177,6 +181,8 @@ fn bits(readiness: Readiness) -> u8 {
 
 /// Makes every socket's event say what's so. Called with the stack locked, so a thread that's found
 /// nothing to read can't then miss being told otherwise.
+// With no TCP there are no TCP sockets, and the first comparison is always false.
+#[allow(clippy::absurd_extreme_comparisons)]
 fn refresh(shared: &mut Shared) {
     for (index, event) in EVENTS.iter().enumerate() {
         let readiness = if index < tcp_sizes::SOCKETS {
@@ -385,6 +391,21 @@ pub fn attach_point_to_point(device: &'static dyn Ethernet) -> Result<Interface,
     start();
     let index = with_stack_shared(|shared| {
         let index = shared.stack.add_point_to_point()?;
+        shared.links[index] = Some(device);
+        shared.polled = true;
+        Some(index)
+    });
+    index.map(Interface).ok_or(InterfaceError::TooMany)
+}
+
+/// Adds an interface such as 6LoWPAN's, whose device sends and receives IPv6 packets with nothing in front
+/// and works out itself where each goes on its link: there's nothing to resolve, and no neighbour discovery.
+/// It starts with `link_local`.
+#[cfg(CONFIG_NET_L2_IEEE802154)]
+pub fn attach_ip_interface(device: &'static dyn Ethernet, link_local: Ipv6Addr) -> Result<Interface, InterfaceError> {
+    start();
+    let index = with_stack_shared(|shared| {
+        let index = shared.stack.add_ip_interface(link_local)?;
         shared.links[index] = Some(device);
         shared.polled = true;
         Some(index)

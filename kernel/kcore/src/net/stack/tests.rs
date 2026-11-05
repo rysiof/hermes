@@ -2210,3 +2210,58 @@ fn a_point_to_point_interface_sends_and_takes_bare_ip() {
     host.poll();
     assert!(host.take_sent().is_empty());
 }
+
+/// 6LoWPAN's interface: IPv6 packets with nothing in front, every address usable at once, and nothing
+/// resolved, as the link works out where each goes from its interface identifier.
+#[test]
+fn an_ip_interface_sends_and_takes_bare_ipv6_with_nothing_resolved() {
+    let mut net = Box::new(Net::new());
+    net.set_secret([1, 2]);
+    let mine: Ipv6Addr = "fe80::f6ce:3600:0:1".parse().unwrap();
+    let theirs: Ipv6Addr = "fe80::f6ce:3600:0:2".parse().unwrap();
+    let mesh: Ipv6Addr = "fdde:ad00:beef:0:0:ff:fe00:401".parse().unwrap();
+    let far_mesh: Ipv6Addr = "fdde:ad00:beef:0:0:ff:fe00:400".parse().unwrap();
+    assert_eq!(net.add_ip_interface(mine), Some(0));
+    // No duplicate address detection, as there's no neighbour discovery to do it with.
+    net.add_ipv6(0, mesh, 64, 0).unwrap();
+    assert!(net.has_ipv6(0, mine));
+    assert!(net.has_ipv6(0, mesh));
+    let mut host = Host {
+        net,
+        link: TestLink::default(),
+        rx: vec![0; MAX_FRAME],
+        tx: vec![0; Net::TX_BUFFER],
+        reassembly: vec![0; 4096],
+        now: 0,
+    };
+    let udp = host.net.udp_open().unwrap();
+    host.net.udp_bind(udp, sa6(Ipv6Addr::UNSPECIFIED, 4000)).unwrap();
+    host.net.udp_send(udp, Some(sa6(theirs, 7)), b"near").unwrap();
+    host.net.udp_send(udp, Some(sa6(far_mesh, 7)), b"mesh").unwrap();
+    host.net
+        .udp_send(udp, Some(sa6("ff02::1".parse().unwrap(), 7)), b"all")
+        .unwrap();
+    host.poll();
+    let sent = host.take_sent();
+    assert_eq!(sent.len(), 3, "{sent:02x?}");
+    let expect = [
+        (mine, theirs, &b"near"[..]),
+        (mesh, far_mesh, &b"mesh"[..]),
+        (mine, "ff02::1".parse().unwrap(), &b"all"[..]),
+    ];
+    for (packet, (src, dst, data)) in sent.iter().zip(expect) {
+        let ip = Ipv6::parse(packet).unwrap();
+        assert_eq!((ip.src, ip.dst, ip.next_header), (src, dst, PROTO_UDP));
+        assert_eq!(&ip.payload[UDP_HEADER..], data);
+    }
+    let mut back = vec![0; UDP_HEADER];
+    back.extend_from_slice(b"back");
+    write_udp(&mut back, IpAddr::V6(far_mesh), IpAddr::V6(mesh), 7, 4000);
+    host.give(ipv6_packet(far_mesh, mesh, PROTO_UDP, 64, &back));
+    let mut out = [0; 16];
+    assert_eq!(host.net.udp_recv(udp, &mut out), Ok((4, sa6(far_mesh, 7))));
+    // And no neighbour discovery or router solicitation, ever.
+    host.now = 20_000;
+    host.poll();
+    assert!(host.take_sent().is_empty());
+}
