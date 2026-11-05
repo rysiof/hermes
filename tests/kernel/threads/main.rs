@@ -67,6 +67,7 @@ hermes::thread!(SPIN_A, stack = THREAD_STACK, priority = 20, spin_a);
 hermes::thread!(SPIN_B, stack = THREAD_STACK, priority = 20, spin_b);
 
 hermes::ktest! {
+    // verifies: HRM-SCHED-001
     fn higher_priority_preempts_on_start() {
         RAN.store(false, SeqCst);
         HIGH.start();
@@ -74,6 +75,7 @@ hermes::ktest! {
         assert!(HIGH.is_finished());
     }
 
+    // verifies: HRM-SCHED-001
     fn lower_priority_waits_for_the_cpu() {
         RAN.store(false, SeqCst);
         LOW.start();
@@ -82,6 +84,7 @@ hermes::ktest! {
         assert!(RAN.load(SeqCst));
     }
 
+    // verifies: HRM-SCHED-002
     fn equal_priorities_alternate_on_yield() {
         ORDER.store(0, SeqCst);
         // Stops them starting until both are queued.
@@ -94,6 +97,7 @@ hermes::ktest! {
         assert_eq!(ORDER.load(SeqCst), 1234);
     }
 
+    // verifies: HRM-TIME-002
     fn sleep_lasts_at_least_as_long_as_asked() {
         let before = hermes::time::now();
         sleep(10);
@@ -102,6 +106,7 @@ hermes::ktest! {
         assert!(elapsed < hermes::time::millis_to_ticks(5000), "slept {} ticks", elapsed);
     }
 
+    // verifies: HRM-THREAD-004
     fn sleeping_thread_lets_others_run_then_preempts_them() {
         RAN.store(false, SeqCst);
         SLEEPER.start();
@@ -112,6 +117,7 @@ hermes::ktest! {
         }
     }
 
+    // verifies: HRM-SCHED-004
     fn time_slicing_shares_the_cpu_between_equals() {
         // Below main, so the sleep lets them run. Both must make progress even though
         // neither ever blocks or yields, which takes preemption by the timer.
@@ -126,6 +132,7 @@ hermes::ktest! {
         assert_eq!(SPINNING.load(SeqCst), 3);
     }
 
+    // verifies: HRM-SCHED-006
     fn sched_lock_defers_preemption() {
         RAN.store(false, SeqCst);
         thread::sched_lock();
@@ -135,6 +142,7 @@ hermes::ktest! {
         assert!(RAN.load(SeqCst));
     }
 
+    // verifies: HRM-THREAD-003
     fn a_finished_thread_can_be_started_again() {
         for _ in 0..3 {
             RAN.store(false, SeqCst);
@@ -143,6 +151,7 @@ hermes::ktest! {
         }
     }
 
+    // verifies: HRM-THREAD-003
     fn main_has_its_configured_priority() {
         assert_eq!(current_priority() as u32, hermes_config::MAIN_THREAD_PRIORITY);
     }

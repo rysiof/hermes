@@ -162,10 +162,12 @@ fn check_alignment_as_interrupts_end() {
 fn check_alignment_as_interrupts_end() {}
 
 hermes::ktest! {
+    // verifies: HRM-THREAD-002
     fn the_stack_is_aligned_for_calls_as_an_interrupt_ends() {
         check_alignment_as_interrupts_end();
     }
 
+    // verifies: HRM-THREAD-001
     fn callee_saved_registers_survive_a_voluntary_switch() {
         SWITCH_PARTNER.start();
         for _ in 0..50 {
@@ -174,6 +176,7 @@ hermes::ktest! {
         SWITCH_PARTNER.join();
     }
 
+    // verifies: HRM-THREAD-001
     fn all_registers_survive_asynchronous_preemption() {
         // Three threads below main's priority, sharing the CPU only through timer
         // preemption, each checking its registers continuously.
@@ -189,6 +192,7 @@ hermes::ktest! {
         assert!(!PREEMPT_FAILED.load(SeqCst), "a register was corrupted by preemption");
     }
 
+    // verifies: HRM-THREAD-001
     fn registers_survive_interrupts_that_dont_switch() {
         // Main stays the best thread throughout, so timer interrupts return straight
         // here without switching. Keeps going until enough of them have really hit.
@@ -202,6 +206,7 @@ hermes::ktest! {
         irq::set_test_hook(None);
     }
 
+    // verifies: HRM-IRQ-001
     fn irq_lock_nests_and_restores() {
         let outer = Cpu::irq_lock();
         let inner = Cpu::irq_lock();
@@ -220,6 +225,7 @@ hermes::ktest! {
     }
 
     // An interrupt that's arrived while masked can't be slept through: nothing else is coming to wake this.
+    // verifies: HRM-IRQ-001
     fn idle_wait_returns_for_an_interrupt_already_pending() {
         irq::connect(irq::SOFT_LINE, SOFT_PRIORITY, on_soft).unwrap();
         SOFT_COUNT.store(0, SeqCst);
@@ -239,6 +245,7 @@ hermes::ktest! {
 
     // Which lines are enabled is the machine's, not a thread's, even on a CPU that keeps that in a
     // register with what is: a thread coming back from being preempted can't put it back as it was.
+    // verifies: HRM-IRQ-001
     fn a_line_enabled_while_a_thread_is_preempted_stays_enabled() {
         SPINNER_STOP.store(false, SeqCst);
         SPINNER_RAN.store(false, SeqCst);
@@ -257,6 +264,7 @@ hermes::ktest! {
         SPINNER.join();
     }
 
+    // verifies: HRM-IRQ-002
     fn soft_interrupt_dispatches_to_its_handler_repeatedly() {
         irq::connect(irq::SOFT_LINE, SOFT_PRIORITY, on_soft).unwrap();
         SOFT_COUNT.store(0, SeqCst);
@@ -267,6 +275,7 @@ hermes::ktest! {
         irq::disconnect(irq::SOFT_LINE);
     }
 
+    // verifies: HRM-IRQ-002
     fn connecting_a_line_twice_is_refused() {
         irq::connect(irq::SOFT_LINE, SOFT_PRIORITY, on_soft).unwrap();
         assert_eq!(
@@ -276,10 +285,12 @@ hermes::ktest! {
         irq::disconnect(irq::SOFT_LINE);
     }
 
+    // verifies: HRM-IRQ-002
     fn out_of_range_lines_are_refused() {
         assert_eq!(irq::connect(u32::MAX, SOFT_PRIORITY, on_soft), Err(irq::ConnectError::OutOfRange));
     }
 
+    // verifies: HRM-IRQ-003
     fn handlers_run_on_their_own_stack() {
         irq::connect(irq::SOFT_LINE, SOFT_PRIORITY, on_soft).unwrap();
         SOFT_COUNT.store(0, SeqCst);
@@ -290,6 +301,7 @@ hermes::ktest! {
         assert!(distance > 1024, "handler stack is only {} bytes from main's", distance);
     }
 
+    // verifies: HRM-IRQ-004
     fn an_interrupt_waking_a_thread_switches_on_exit() {
         irq::connect(irq::SOFT_LINE, SOFT_PRIORITY, on_soft_wakes).unwrap();
         PRIORITY_THREAD_RAN.store(false, SeqCst);
@@ -300,12 +312,14 @@ hermes::ktest! {
         irq::disconnect(irq::SOFT_LINE);
     }
 
+    // verifies: HRM-THREAD-002
     fn stacks_are_aligned_at_thread_entry() {
         ALIGN_OK.store(false, SeqCst);
         ALIGNMENT.start();
         assert!(ALIGN_OK.load(SeqCst));
     }
 
+    // verifies: HRM-TIME-001
     fn time_never_goes_backwards_and_advances() {
         let start = hermes::time::now();
         let mut last = start;
@@ -317,6 +331,7 @@ hermes::ktest! {
         }
     }
 
+    // verifies: HRM-TIME-002
     fn timer_alarms_are_not_early() {
         for ms in [1, 2, 5, 10] {
             let before = hermes::time::now();

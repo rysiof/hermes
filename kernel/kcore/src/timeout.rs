@@ -88,6 +88,7 @@ mod tests {
         TimeoutId(i)
     }
 
+    // verifies: HRM-TIME-003
     #[test]
     fn fires_in_deadline_order() {
         let mut q = TimeoutQueue::<4>::new();
@@ -102,6 +103,7 @@ mod tests {
         assert_eq!(q.next_deadline(), Some(30));
     }
 
+    // verifies: HRM-TIME-003
     #[test]
     fn fires_exactly_on_the_deadline() {
         let mut q = TimeoutQueue::<1>::new();
@@ -110,6 +112,7 @@ mod tests {
         assert_eq!(q.pop_expired(10), Some(id(0)));
     }
 
+    // verifies: HRM-TIME-003
     #[test]
     fn equal_deadlines_fire_in_arming_order() {
         let mut q = TimeoutQueue::<3>::new();
@@ -121,6 +124,7 @@ mod tests {
         assert_eq!(q.pop_expired(10), Some(id(1)));
     }
 
+    // verifies: HRM-TIME-003
     #[test]
     fn rearming_replaces_the_deadline() {
         let mut q = TimeoutQueue::<2>::new();
@@ -131,6 +135,7 @@ mod tests {
         assert_eq!(q.pop_expired(25), None);
     }
 
+    // verifies: HRM-TIME-003
     #[test]
     fn cancel_reports_whether_it_was_pending() {
         let mut q = TimeoutQueue::<1>::new();
@@ -141,6 +146,7 @@ mod tests {
         assert_eq!(q.next_deadline(), None);
     }
 
+    // verifies: HRM-TIME-003
     #[test]
     fn agrees_with_sorting() {
         const N: usize = 16;

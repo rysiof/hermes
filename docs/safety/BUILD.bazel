@@ -1,0 +1,10 @@
+# The safety evidence's inputs: requirements, failure modes, budgets and thresholds. Checked by //tools/safety.
+filegroup(
+    name = "evidence",
+    srcs = glob([
+        "*.md",
+        "*.toml",
+        "requirements/*.toml",
+    ]),
+    visibility = ["//tools/safety:__pkg__"],
+)

@@ -79,21 +79,25 @@ fn contract<S: Scheduler>(mut new: impl FnMut() -> S) {
     assert_eq!(seen.len(), N);
 }
 
+// verifies: HRM-SCHED-009
 #[test]
 fn fifo_meets_the_contract() {
     contract(Fifo::<N>::new);
 }
 
+// verifies: HRM-SCHED-009
 #[test]
 fn bitmap_meets_the_contract() {
     contract(|| Bitmap::<N, 8>::new(0));
 }
 
+// verifies: HRM-SCHED-009
 #[test]
 fn edf_meets_the_contract() {
     contract(Edf::<N>::new);
 }
 
+// verifies: HRM-SCHED-002
 #[test]
 fn fifo_ignores_priority() {
     let mut s = Fifo::<N>::new();
@@ -102,6 +106,7 @@ fn fifo_ignores_priority() {
     assert_eq!(s.peek(), Some(t(0)));
 }
 
+// verifies: HRM-SCHED-001
 #[test]
 fn bitmap_prefers_lower_priority_value() {
     let mut s = Bitmap::<N, 8>::new(0);
@@ -113,6 +118,7 @@ fn bitmap_prefers_lower_priority_value() {
     assert_eq!(s.peek(), Some(t(0)));
 }
 
+// verifies: HRM-SCHED-001
 #[test]
 fn bitmap_handles_the_highest_level() {
     let mut s = Bitmap::<N, 64>::new(0);
@@ -122,6 +128,7 @@ fn bitmap_handles_the_highest_level() {
     assert_eq!(s.peek(), None);
 }
 
+// verifies: HRM-SCHED-001
 #[test]
 fn bitmap_update_moves_between_levels() {
     let mut s = Bitmap::<N, 8>::new(0);
@@ -135,12 +142,14 @@ fn bitmap_update_moves_between_levels() {
     assert_eq!(s.peek(), Some(t(0)));
 }
 
+// verifies: HRM-SCHED-001
 #[test]
 #[should_panic(expected = "priority out of range")]
 fn bitmap_rejects_out_of_range_priority() {
     Bitmap::<N, 8>::new(0).insert(t(0), p(8));
 }
 
+// verifies: HRM-SCHED-004
 #[test]
 fn bitmap_slice_expires_only_with_peers() {
     let mut s = Bitmap::<N, 8>::new(3);
@@ -158,6 +167,7 @@ fn bitmap_slice_expires_only_with_peers() {
     assert!(!s.on_tick(t(1), 2), "switching grants a fresh slice");
 }
 
+// verifies: HRM-SCHED-004
 #[test]
 fn bitmap_with_slicing_off_never_expires() {
     let mut s = Bitmap::<N, 8>::new(0);
@@ -166,6 +176,7 @@ fn bitmap_with_slicing_off_never_expires() {
     assert!(!s.on_tick(t(0), 1000));
 }
 
+// verifies: HRM-SCHED-005
 #[test]
 fn edf_orders_deadline_within_priority_only() {
     let params = |priority, deadline: Instant| ThreadParams {
@@ -190,6 +201,7 @@ fn edf_orders_deadline_within_priority_only() {
     assert_eq!(s.peek(), Some(t(4)));
 }
 
+// verifies: HRM-SCHED-005
 #[test]
 fn edf_update_reorders_in_both_directions() {
     let params = |deadline: Instant| ThreadParams {
@@ -301,16 +313,19 @@ fn agrees_with_model<S: Scheduler>(mut new: impl FnMut() -> S, use_priority: boo
     }
 }
 
+// verifies: HRM-SCHED-009
 #[test]
 fn fifo_agrees_with_model() {
     agrees_with_model(Fifo::<N>::new, false, false);
 }
 
+// verifies: HRM-SCHED-009
 #[test]
 fn bitmap_agrees_with_model() {
     agrees_with_model(|| Bitmap::<N, 8>::new(0), true, false);
 }
 
+// verifies: HRM-SCHED-009
 #[test]
 fn edf_agrees_with_model() {
     agrees_with_model(Edf::<N>::new, true, true);

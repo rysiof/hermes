@@ -1,5 +1,6 @@
 //! A kernel thread's stack from `hermes::mm` has a guard page: overflowing it ends the image, with the
 //! real reason, however it was going to go on.
+//! verifies: HRM-STACK-004
 #![no_std]
 #![no_main]
 

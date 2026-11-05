@@ -1,0 +1,57 @@
+# Interrupts: `kernel/src/irq.rs`, `kernel/kcore/src/irq.rs`, and each port's controller.
+area = "Interrupts"
+order = 6
+
+[[requirement]]
+id = "HRM-IRQ-001"
+title = "Interrupt locks nest"
+statement = """irq_lock and irq_unlock nest, each unlock restoring the state its lock found; interrupts raised while
+masked stay pending and are taken on unlock."""
+rationale = "Critical sections are entered from code that may already be in one."
+verification = ["test"]
+
+[[requirement]]
+id = "HRM-IRQ-002"
+title = "Each line reaches its own handler"
+statement = """An interrupt on a connected line runs that line's handler, every time it's raised; a line connected
+twice, or out of range, is refused."""
+rationale = "A misrouted interrupt runs the wrong code."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-IRQ-003"
+title = "Handlers run on the interrupt stack"
+statement = """Interrupt handlers run on a stack of their own, so a thread with a small stack survives a deep handler."""
+rationale = "Stack budgets per thread are only sound if handlers don't use them."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-IRQ-004"
+title = "A handler that wakes a better thread switches on exit"
+statement = """When a handler makes a thread more urgent than the interrupted one ready, that thread runs as the
+interrupt ends, not at the next tick."""
+rationale = "Interrupt-to-thread latency."
+verification = ["test"]
+
+[[requirement]]
+id = "HRM-IRQ-005"
+title = "Shared lines serve every source"
+statement = """On a shared line every connected client is asked, every asserting source is serviced, sources asserting
+together are all serviced by one interrupt, and a disconnected client is never called."""
+rationale = "A lost interrupt on a shared line is a device that silently stops."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-IRQ-006"
+title = "An interrupt storm is masked"
+statement = """A line that keeps interrupting with no client claiming it is masked after CONFIG_IRQ_STORM_LIMIT
+consecutive unclaimed interrupts, and recovers on reconnect."""
+rationale = "A stuck line otherwise starves every thread for ever."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-IRQ-007"
+title = "Interrupt priorities are honoured"
+statement = """Of pending lines, the more urgent is taken first, within and across controller registers."""
+rationale = "Urgent interrupts must not wait behind others."
+verification = ["test"]

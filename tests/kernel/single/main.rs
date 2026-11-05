@@ -63,6 +63,7 @@ hermes::ktest! {
         assert!(elapsed < millis_to_ticks(5000), "slept {} ticks", elapsed);
     }
 
+    // verifies: HRM-SEM-004
     fn a_semaphore_can_be_taken_after_an_interrupt_gives_it() {
         irq::connect(irq::SOFT_LINE, 1, on_soft_gives).unwrap();
         irq::raise_soft();

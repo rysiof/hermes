@@ -46,12 +46,14 @@ fn wait_ms(ms: u64) {
 }
 
 hermes::ktest! {
+    // verifies: HRM-WDT-002
     fn it_is_registered_by_the_device_model() {
         let device = hermes::device::get("watchdog0").unwrap();
         assert!(device.is_ready());
         assert!(device.api::<&'static dyn Watchdog>().is_some());
     }
 
+    // verifies: HRM-WDT-002
     fn not_being_fed_is_noticed_and_being_fed_isnt() {
         FIRED.store(0, SeqCst);
         let channel = device()
@@ -76,6 +78,7 @@ hermes::ktest! {
         device().disable().unwrap();
     }
 
+    // verifies: HRM-WDT-002
     fn disabling_it_means_it_doesnt_go_off() {
         FIRED.store(0, SeqCst);
         device()
@@ -87,6 +90,7 @@ hermes::ktest! {
         assert_eq!(FIRED.load(SeqCst), 0);
     }
 
+    // verifies: HRM-WDT-002
     fn it_has_to_be_used_in_order() {
         let d = device();
         assert_eq!(d.setup(), Err(WatchdogError::NotInstalled));
@@ -97,6 +101,7 @@ hermes::ktest! {
 
 #[cfg(CONFIG_WATCHDOG_CMSDK)]
 hermes::ktest! {
+    // verifies: HRM-WDT-002
     fn the_callback_runs_in_the_nmi() {
         FIRED.store(0, SeqCst);
         WHERE.store(0, SeqCst);
@@ -114,6 +119,7 @@ hermes::ktest! {
     }
 
     // Masked interrupts are what a stuck machine has, and it's why this is an NMI.
+    // verifies: HRM-WDT-002
     fn it_goes_off_with_interrupts_masked() {
         use hermes::{Arch, Cpu};
         FIRED.store(0, SeqCst);

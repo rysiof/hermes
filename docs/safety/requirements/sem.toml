@@ -1,0 +1,33 @@
+# Semaphores: `kernel/src/sync.rs`.
+area = "Semaphores"
+order = 4
+
+[[requirement]]
+id = "HRM-SEM-001"
+title = "A take with nothing to take fails or times out"
+statement = """Taking a semaphore with no unit fails at once with WouldBlock under NoWait, and with TimedOut after no
+less than the timeout otherwise."""
+rationale = "A caller must be able to tell a unit it has from one it hasn't."
+verification = ["test"]
+
+[[requirement]]
+id = "HRM-SEM-002"
+title = "The count never exceeds the limit"
+statement = """Giving a semaphore at its limit leaves the count at the limit."""
+rationale = "A semaphore counting resources must not count ones that don't exist."
+verification = ["test"]
+
+[[requirement]]
+id = "HRM-SEM-003"
+title = "A give wakes the most urgent waiter"
+statement = """A give with threads waiting hands the unit to the most urgent of them, and among equals to the one that
+has waited longest. A waiter that timed out is no longer on the list."""
+rationale = "Priority order among waiters, as for the CPU; a waiter that left must not receive a unit."
+verification = ["test"]
+
+[[requirement]]
+id = "HRM-SEM-004"
+title = "Interrupt handlers can give"
+statement = """A give from an interrupt handler wakes a waiting thread, with and without threads in the image."""
+rationale = "Deferring from an interrupt to a thread is the usual shape of a driver."
+verification = ["test"]

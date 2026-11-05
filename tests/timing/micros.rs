@@ -37,6 +37,7 @@ static PERIODIC: Timer = Timer::new(Some(count_expiry));
 static ALARMS: Timer = Timer::new(None);
 
 hermes::ktest! {
+    // verifies: HRM-TIME-002
     fn durations_round_up_to_whole_ticks() {
         assert_eq!(TICK_HZ, 100_000, "micros.conf sets the rate");
         assert_eq!(Timeout::from_micros(10), Timeout::Ticks(1));
@@ -49,6 +50,7 @@ hermes::ktest! {
         assert_eq!(time::ticks_to_micros(25), 250);
     }
 
+    // verifies: HRM-TIME-002
     fn a_microsecond_sleep_is_never_short() {
         for us in [15, 50, 120, 1000, 2500] {
             let start = time::cycles();
@@ -82,6 +84,7 @@ hermes::ktest! {
         }
     }
 
+    // verifies: HRM-TIME-002
     fn a_microsecond_timeout_times_out_in_time() {
         static NEVER: Semaphore = Semaphore::new(0, 1);
         let start = time::cycles();
@@ -125,6 +128,7 @@ hermes::ktest! {
         assert!(time::ticks_to_micros(late) <= LATE_GATE_US, "{late} ticks late at the end");
     }
 
+    // verifies: HRM-TIME-002
     fn a_sleep_waits_for_the_first_tick_after_it_ends() {
         for us in [1, 7, 10, 15, 333, 1_000] {
             for _ in 0..20 {
@@ -136,6 +140,7 @@ hermes::ktest! {
         }
     }
 
+    // verifies: HRM-TIME-001
     fn the_clock_never_goes_back_while_alarms_are_set() {
         // A timer started sets an alarm, which on SysTick can start the counter again: read straight
         // after, it mustn't look like the end of a period.
@@ -152,6 +157,7 @@ hermes::ktest! {
         ALARMS.stop();
     }
 
+    // verifies: HRM-TIME-001
     fn the_counter_and_the_ticks_agree() {
         for _ in 0..1000 {
             let ticks = time::now();

@@ -147,6 +147,7 @@ hermes::ktest! {
         irq::disconnect(irq::SOFT_LINE);
     }
 
+    // verifies: HRM-SEM-004
     fn a_semaphore_waits_for_an_interrupt_handler_to_give() {
         while_waiting(gives_semaphore, || {
             assert_eq!(SEMAPHORE.take(Timeout::Forever), Ok(()));

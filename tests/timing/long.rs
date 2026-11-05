@@ -13,6 +13,7 @@ const SECONDS: u64 = 5_000;
 const STEP_SECONDS: u64 = 50;
 
 hermes::ktest! {
+    // verifies: HRM-TIME-001
     fn time_keeps_going_past_every_counter_wrapping() {
         let start_ticks = time::now();
         let start_cycles = time::cycles();

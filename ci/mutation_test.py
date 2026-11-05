@@ -28,6 +28,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py capi:      # C: its library, hermes.h and POSIX
     ci/mutation_test.py lowpan: thread:  # 802.15.4's FCS and acknowledgements, 6LoWPAN, and Thread's MLE
     ci/mutation_test.py bluetooth: # Bluetooth LE: the link layer, HCI, L2CAP, ATT, SMP and the nRF52's radio
+    ci/mutation_test.py safety:    # the kernel core's failure modes, and the safety evidence's own checks
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1975,6 +1976,27 @@ MUTATIONS = [
  ('bluetooth: radio receiver never gives up', 'drivers/src/bluetooth/nrf_radio.rs', '            self.ppi.write(PPI_CHENSET, PPI_CC1_DISABLE);\n', '', '//samples/bluetooth/peripheral_hr:peripheral_hr_test'),
  ('bluetooth: slave answers late', 'kernel/kcore/src/bluetooth/ll.rs', '            Role::Slave if c.crc_errors < 2 => {\n                let air = Self::air(c);\n                self.build_data_pdu();\n                Step {\n                    action: Action::Transmit {\n                        at: end.add(TIFS_US),', '            Role::Slave if c.crc_errors < 2 => {\n                let air = Self::air(c);\n                self.build_data_pdu();\n                Step {\n                    action: Action::Transmit {\n                        at: end.add(TIFS_US + 200),', '//samples/bluetooth/peripheral_hr:peripheral_hr_test'),
  ('bluetooth: air check csa2 without its last xor', 'tools/qemu_runner/ble_air_check.py', '    prn_e = x ^ ident\n', '    prn_e = x\n', '//tools/qemu_runner:ble_air_check_test'),
+ # Safety evidence (§7.51): failure modes of the kernel core that docs/safety/fmea.toml names and nothing else injected.
+ ('safety: sched: bitmap picks the least urgent', 'kernel/kcore/src/sched/bitmap.rs', 'self.levels[self.occupied.trailing_zeros() as usize].head()', 'self.levels[(63 - self.occupied.leading_zeros()) as usize].head()', '//kernel/kcore:kcore_test'),
+ ('safety: stack: sentinel never checked', 'kernel/src/thread.rs', 'assert!(canary == STACK_CANARY, "stack overflow in thread {}", id.0);', 'let _ = (canary, id);', '//tests/meta:stack_overflow_qemu_riscv64'),
+ ('safety: sem: counts past its limit', 'kernel/src/sync.rs', '        let count = self.count.get(&mut guard.token);\n        if *count < self.limit {', '        let count = self.count.get(&mut guard.token);\n        if *count < u32::MAX {', '//tests/kernel/sync:sync_qemu_riscv64'),
+ ('safety: mutex: anyone may unlock', 'kernel/src/sync.rs', '            let me = thread::kernel(&mut guard).current();\n            let inner = self.inner.get(&mut guard.token);\n            if inner.owner != Some(me) {', '            let me = thread::kernel(&mut guard).current();\n            let inner = self.inner.get(&mut guard.token);\n            if inner.owner.is_none() {', '//tests/kernel/sync:sync_qemu_arm64'),
+ ('safety: timeout: equal deadlines out of arming order', 'kernel/kcore/src/timeout.rs', '|other| deadlines[other.index()] > deadline);', '|other| deadlines[other.index()] >= deadline);', '//kernel/kcore:kcore_test'),
+ ('safety: runner: case count not compared', 'tools/qemu_runner/qemu_runner.py', 'if result.announced is not None and len(result.cases) != result.announced:', 'if False:', '//tests/meta:case_count_mismatch_qemu_riscv64'),
+ ('safety: runner: a missing end line passes', 'tools/qemu_runner/qemu_runner.py', '    if result.end is None:\n        problems.append("no HERMES-TEST-END line")\n', '    if result.end is None:\n        pass\n', '//tests/meta:exits_success_without_finishing_qemu_riscv64'),
+ # The safety evidence's own checks (§7.51): each made blind, or each kind of record broken, has to fail them.
+ ('safety: trace: a requirement loses its only test', 'tests/kernel/threads/main.rs', '    // verifies: HRM-SCHED-006\n', '', '//tools/safety:repo_test'),
+ ('safety: trace: a test cites an unknown requirement', 'tests/kernel/sync/main.rs', '// verifies: HRM-SEM-002', '// verifies: HRM-SEM-099', '//tools/safety:repo_test'),
+ ('safety: trace: the matrix is edited by hand', 'docs/safety/TRACE_MATRIX.md', "BUILD files and `docs/safety/fmea.toml`. Don't edit it:", 'BUILD files and `docs/safety/fmea.toml`. Edit it freely:', '//tools/safety:repo_test'),
+ ('safety: trace: a tag in a file no test builds goes unnoticed', 'tools/safety/traceability.py', '            problems.add(f"{where}: {path} is tagged but no test target builds it")', '            pass', '//tools/safety:safety_test'),
+ ('safety: fmea: a failure mode names a mutation not in the suite', 'docs/safety/fmea.toml', 'mutations = ["safety: sem: counts past its limit"]', 'mutations = ["safety: sem: counts past its limit, renamed"]', '//tools/safety:repo_test'),
+ ('safety: fmea: a mutation caught by a test of something else', 'docs/safety/fmea.toml', 'requirements = ["HRM-STACK-001"]', 'requirements = ["HRM-STACK-003"]', '//tools/safety:repo_test'),
+ ('safety: unsafe: one more unsafe block than the budget', 'kernel/src/lib.rs', 'let handler: fn() -> ! = unsafe { core::mem::transmute(handler) };', 'let handler: fn() -> ! = unsafe { unsafe { core::mem::transmute(handler) } };', '//tools/safety:repo_test'),
+ ('safety: unsafe: blocks not counted', 'tools/safety/unsafe_audit.py', '"block": re.compile(r"\\bunsafe\\s*\\{"),', '"block": re.compile(r"\\bunsafe\\s*\\{\\{"),', '//tools/safety:safety_test'),
+ ('safety: coverage: thresholds not enforced', 'tools/safety/coverage_gate.py', '            if value < minimum:', '            if False:', '//tools/safety:safety_test'),
+ ('safety: coverage: test code counted', 'tools/safety/coverage_gate.py', 'lines = {n: h for n, h in data["lines"].items() if n not in excluded}', 'lines = dict(data["lines"])', '//tools/safety:safety_test'),
+ ('safety: profile: the heap in the safety profile', 'tests/safety/safety.conf', '# CONFIG_HEAP is not set', 'CONFIG_HEAP=y', '//tests/safety:profile_symbols_test'),
+ ('safety: manual: the profile table says the heap is on', 'docs/safety/SAFETY_MANUAL.md', '| `HEAP` | off |', '| `HEAP` | on |', '//tools/safety:repo_test'),
 ]
 
 def host_test_limit(target):

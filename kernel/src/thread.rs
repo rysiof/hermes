@@ -479,6 +479,8 @@ impl Kernel {
         mutex
     }
 
+    // Delayable work's, so only with work queues: the safety profile has none.
+    #[cfg(CONFIG_WORKQUEUE)]
     pub(crate) fn arm_timeout(&mut self, slot: usize, ticks: u64) {
         let deadline = SysTimer::now() + ticks.max(1);
         self.timeouts.arm(TimeoutId((THREADS + slot) as u16), deadline);
@@ -494,6 +496,7 @@ impl Kernel {
         self.program_alarm();
     }
 
+    #[cfg(CONFIG_WORKQUEUE)]
     pub(crate) fn cancel_timeout(&mut self, slot: usize) -> bool {
         self.timeouts.cancel(TimeoutId((THREADS + slot) as u16))
     }

@@ -1,0 +1,28 @@
+# Fatal errors: the panic handler in `kernel/src/lib.rs`, each port's exception reporting, and the test harness that
+# has to report them. The harness rows are the qualification evidence for the runner as a test tool.
+area = "Fatal errors and the test harness"
+order = 9
+
+[[requirement]]
+id = "HRM-FATAL-001"
+title = "A CPU exception is reported, never a hang"
+statement = """An exception the kernel can't handle, such as an illegal access in the kernel, produces a fatal report
+on the console and ends the image with a failure status, on every port."""
+rationale = "A fault that hangs is indistinguishable from slowness; a safe state needs a detected fault."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-FATAL-002"
+title = "A panic ends the image with a failure"
+statement = """A panic, including a failed assertion, masks interrupts, reports where it happened, runs the handler
+on_fatal_error installed if any, and otherwise ends the image with a failure status."""
+rationale = "The kernel's panic policy: a broken invariant goes to the safe state, never on."
+verification = ["test"]
+
+[[requirement]]
+id = "HRM-TOOL-001"
+title = "The runner can't pass what failed"
+statement = """tools/qemu_runner reports as failed an image that fails a case, hangs, dies before any output, ends
+successfully without finishing, ends with failure after finishing, or reports fewer cases than announced."""
+rationale = "Tool qualification (IEC 61508-3 7.4.4, ISO 26262-8 11): the runner decides every verdict here."
+verification = ["test", "mutation"]

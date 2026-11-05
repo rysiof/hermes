@@ -774,6 +774,7 @@ hermes::ktest! {
         assert!(SPIN.try_lock().is_some());
     }
 
+    // verifies: HRM-MUTEX-004
     fn inheritance_goes_all_the_way_along_a_chain() {
         take_order();
         P8.run(chain_tail);
@@ -789,6 +790,7 @@ hermes::ktest! {
         assert_eq!(take_order(), 123);
     }
 
+    // verifies: HRM-MUTEX-007
     fn a_thread_that_inherits_moves_up_its_wait_list() {
         take_order();
         // Main holds the first. Below it on the list: the thread that will inherit, behind another.
@@ -800,6 +802,7 @@ hermes::ktest! {
         assert_eq!(take_order(), 12, "it was boosted above the one that had been ahead of it");
     }
 
+    // verifies: HRM-MUTEX-006
     fn a_waiter_that_gives_up_takes_its_priority_with_it() {
         P8.run(holds_m1_until_go);
         P6.run(waits_m1_forever);
@@ -811,6 +814,7 @@ hermes::ktest! {
         P6.join();
     }
 
+    // verifies: HRM-MUTEX-006
     fn the_last_waiter_giving_up_leaves_the_holder_its_own_priority() {
         P8.run(holds_m1_until_go);
         P4.run(tries_m1_briefly);
@@ -820,6 +824,7 @@ hermes::ktest! {
         assert_eq!(SAW[0].load(SeqCst), 8);
     }
 
+    // verifies: HRM-MUTEX-005, HRM-MUTEX-003
     fn a_release_keeps_what_the_other_mutexes_still_require() {
         P8.run(holds_both_until_go);
         P4.run(waits_m1);
@@ -1444,6 +1449,7 @@ hermes::ktest! {
         assert_eq!(WORDS.available(), 4);
     }
 
+    // verifies: HRM-TIME-004
     fn a_one_shot_timer_fires_once_in_an_interrupt_after_its_delay() {
         TIMER_FIRED.store(0, SeqCst);
         while TIMER_SEM.take(Timeout::NoWait).is_ok() {}
@@ -1460,6 +1466,7 @@ hermes::ktest! {
         assert_eq!(TIMER_NOT_IN_ISR.load(SeqCst), 0);
     }
 
+    // verifies: HRM-TIME-004
     fn a_periodic_timer_keeps_going_until_stopped() {
         TIMER_FIRED.store(0, SeqCst);
         while TIMER_SEM.take(Timeout::NoWait).is_ok() {}
@@ -1478,6 +1485,7 @@ hermes::ktest! {
         assert_eq!(PERIODIC.status(), 0);
     }
 
+    // verifies: HRM-TIME-004
     fn a_timer_restarted_before_it_fires_only_fires_for_the_new_delay() {
         TIMER_FIRED.store(0, SeqCst);
         while TIMER_SEM.take(Timeout::NoWait).is_ok() {}

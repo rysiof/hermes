@@ -55,6 +55,7 @@ fn suspends_itself() {
 hermes::thread!(SELF_SUSPEND, stack = THREAD_STACK, priority = 5, suspends_itself);
 
 hermes::ktest! {
+    // verifies: HRM-SCHED-007
     fn a_suspended_thread_stops_until_its_resumed() {
         TICKER.start();
         sleep(10);
@@ -80,6 +81,7 @@ hermes::ktest! {
         assert!(COUNTER.load(SeqCst) > at);
     }
 
+    // verifies: HRM-SCHED-007
     fn a_thread_can_suspend_itself() {
         STEP.store(0, SeqCst);
         SELF_SUSPEND.start();
@@ -90,6 +92,7 @@ hermes::ktest! {
         assert_eq!(STEP.load(SeqCst), 31);
     }
 
+    // verifies: HRM-SCHED-007
     fn a_thread_suspended_during_a_wait_keeps_what_it_was_given() {
         STEP.store(0, SeqCst);
         GATED.start();
@@ -106,6 +109,7 @@ hermes::ktest! {
         assert_eq!(STEP.load(SeqCst), 20);
     }
 
+    // verifies: HRM-THREAD-004
     fn wakeup_ends_a_sleep_and_nothing_else() {
         STEP.store(0, SeqCst);
         NAPPER.start();
@@ -159,6 +163,7 @@ fn spin_at_priority() {
 hermes::thread!(OWN_PRIORITY, stack = THREAD_STACK, priority = 5, spin_at_priority);
 
 hermes::ktest! {
+    // verifies: HRM-SCHED-008
     fn priority_can_be_changed_and_order_goes_by_it() {
         GOT.store(0, SeqCst);
         OWN_PRIORITY.start();
@@ -174,6 +179,7 @@ hermes::ktest! {
         OWN_PRIORITY.join();
     }
 
+    // verifies: HRM-MUTEX-007
     fn a_change_of_priority_keeps_what_a_mutex_lends() {
         STEP.store(0, SeqCst);
         HOLDER.start();

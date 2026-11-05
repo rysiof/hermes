@@ -43,6 +43,7 @@ fn polite() {
 hermes::thread!(POLITE, stack = THREAD_STACK, priority = 3, polite);
 
 hermes::ktest! {
+    // verifies: HRM-SCHED-003
     fn a_cooperative_thread_isnt_preempted_by_a_better_one() {
         ORDER.store(0, SeqCst);
         COOP.start();
@@ -51,6 +52,7 @@ hermes::ktest! {
         assert_eq!(ORDER.load(SeqCst), 132);
     }
 
+    // verifies: HRM-SCHED-003
     fn a_yield_is_when_it_gives_way() {
         ORDER.store(0, SeqCst);
         POLITE.start();
@@ -59,6 +61,7 @@ hermes::ktest! {
         assert_eq!(ORDER.load(SeqCst), 123);
     }
 
+    // verifies: HRM-SCHED-003
     fn main_is_preemptible_so_it_loses_the_cpu_at_once() {
         ORDER.store(0, SeqCst);
         URGENT.start();

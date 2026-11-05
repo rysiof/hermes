@@ -82,12 +82,14 @@ fn polls() -> [u32; SOURCES + 1] {
 }
 
 hermes::ktest! {
+    // verifies: HRM-IRQ-005
     fn a_boot_record_serves_its_source() {
         let before = counts();
         assert_line(&[BOOT_DEVICE]);
         assert_eq!(counts()[BOOT_DEVICE], before[BOOT_DEVICE] + 1);
     }
 
+    // verifies: HRM-IRQ-005
     fn only_the_asserting_source_is_serviced_but_all_are_asked() {
         with_runtime_clients(|| {
             let before = counts();
@@ -104,6 +106,7 @@ hermes::ktest! {
         });
     }
 
+    // verifies: HRM-IRQ-005
     fn sources_asserting_together_are_all_serviced_by_one_interrupt() {
         with_runtime_clients(|| {
             let before = counts();
@@ -124,6 +127,7 @@ hermes::ktest! {
         assert_eq!(irq::unclaimed_count(irq::SOFT_LINE), unclaimed + 1);
     }
 
+    // verifies: HRM-IRQ-005
     fn a_disconnected_source_is_not_asked_again_and_the_rest_keep_working() {
         let first = irq::connect_shared(irq::SOFT_LINE, PRIORITY, on_device, 0).unwrap();
         let second = irq::connect_shared(irq::SOFT_LINE, PRIORITY, on_device, 1).unwrap();
@@ -140,6 +144,7 @@ hermes::ktest! {
         assert_eq!(counts()[BOOT_DEVICE], before[BOOT_DEVICE] + 1);
     }
 
+    // verifies: HRM-IRQ-005
     fn a_shared_line_refuses_exclusive_clients_and_other_priorities() {
         fn exclusive() {}
         assert_eq!(irq::connect(irq::SOFT_LINE, PRIORITY, exclusive), Err(ConnectError::AlreadyConnected));

@@ -5526,6 +5526,93 @@ a middle fragment moved past the end now is; and with no context for the mesh-lo
 both prefixes inline and still arrived, so the air check now needs a datagram compressed by context 0 when it's given one.
 The radio's own FCS check is only caught because of the frame scapy made with a bad one: between two nodes on Renode,
 nothing else could have shown it.
+### 7.51 Functional-safety evidence: requirements traced to tests, coverage, an unsafe budget, and a safety profile
+
+What an assessor for IEC 61508, ISO 26262 or IEC 62304 asks of an RTOS is evidence: requirements, tests traced to them,
+coverage, a coding standard with its deviations recorded, a safety manual, and a configuration the evidence is for. This is
+that evidence for the kernel core, generated from the repository and checked by CI, so none of it can go stale without a test
+failing. It is not a certification, and `docs/safety/SAFETY_MANUAL.md` says so first.
+
+```
+docs/safety/requirements/*.toml ──┐
+// verifies: HRM-…  in tests ─────┼─ tools/safety/traceability.py ── docs/safety/TRACE_MATRIX.md
+BUILD files, build/registry.bzl ──┤                                 (requirement → tests → targets → boards)
+docs/safety/fmea.toml ────────────┤
+ci/mutation_test.py ──────────────┘
+kernel/kcore under bazel coverage ── tools/safety/coverage_gate.py ── docs/safety/coverage.toml thresholds
+every crate's `unsafe` ───────────── tools/safety/unsafe_audit.py ─── docs/safety/unsafe_budget.toml
+tests/safety/safety.conf ─────────── tests/safety: suites on it, and its images' symbols against a control
+```
+
+**Requirements.** Ten areas of the kernel core, from the scheduler to the watchdog, each a TOML file of requirements with
+an ID (`HRM-SCHED-001`), a statement, a rationale and how it's verified (`test`, `mutation`, `analysis`, `inspection`). The
+statements describe what the tests show, not what one would like to be true: a requirement no test verifies fails the check,
+so writing one is a commitment to a test.
+
+**Tags, not attributes.** A test says what it verifies with `// verifies: HRM-…` before its `fn`, inside `ktest!` or on a
+kcore `#[test]`, or `//! verifies:` for an image that is one test as a whole, such as `tests/meta`'s. That ties a requirement
+to a test case rather than to a target, which `hermes_test(requirements = …)` would; and a target's boards are worked out
+from its BUILD file, so the matrix goes requirement → case → target → boards. `tools/safety/starlark.py` gets those by
+running BUILD files as Python with every rule replaced by a recorder, after rewriting `d.keys()` and friends into lists as
+Starlark has them; `build/registry.bzl` runs for real. It reads every package in the tree without failing, or the check
+fails.
+
+**What fails the trace.** A requirement with no test; a tag naming an unknown ID; a tagged file that no test target builds;
+a requirement naming a target (`tests = […]`) no BUILD file makes; a requirement claiming `mutation` with no failure mode's
+mutation caught by its tests; and the checked-in matrix differing from what the tool writes. The matrix is checked in, and
+held to the tree by `//tools/safety:repo_test`, rather than built into `bazel-bin`, because what it's built from (every test
+source and BUILD file) can't be declared as one target's inputs without an `exports_files` in every test package. The test
+instead finds the workspace through its data's link back to `docs/safety`, and is tagged `external` so it runs every time
+rather than pass from a cache keyed on inputs it doesn't declare. A matrix in review shows the change in coverage of the
+requirements, too.
+
+**Failure modes are the mutation suite as evidence.** `ci/mutation_test.py`, 1,749 entries before this, is the strongest
+evidence here that the tests detect what they claim to: each entry is a failure put into the code, and the test that must
+then fail. `docs/safety/fmea.toml` gives the kernel core's failure modes, each with its effect, severity, the requirements it
+violates and the entries that inject it. The check holds each entry to exist by name and its test to be one that verifies a
+requirement of the row, so a failure mode can't be shown detected by a test of something else. Writing it found gaps: no
+entry broke the scheduler's choice of thread, the stack sentinel, a semaphore's limit, a mutex's owner check, the timeout
+queue's order of equal deadlines, or the runner's checks for a case count and an end line. Seven `safety:` entries add them,
+and each fails its test.
+
+**Coverage.** rules_rust instruments with LLVM's `-C instrument-coverage` under `bazel coverage` as it is, for host tests:
+`ci/coverage.sh` runs `//kernel/kcore:kcore_test` so and hands the LCOV report to `tools/safety/coverage_gate.py`, which
+leaves out lines in `#[cfg(test)]` modules and test-only files (`sched/conformance.rs`), counts a generic's instantiations
+once, and holds each safety-relevant module to `docs/safety/coverage.toml`. At this commit those modules have 91.1% of
+their 1,102 lines run; the thresholds are 85% per module for lines, 75% for functions and 90% together, a little under what's
+measured, to catch regressions. The table the gate prints lists the lines not run, and they are what only the kernel shell
+calls: slice accessors, handle conversions for loaded code, `Default`s. Branch coverage and MC/DC are *absent*: stable
+rustc emits regions and lines, and branches and MC/DC only under nightly's `-Z coverage-options`. Coverage of the kernel
+shell and the ports is *absent* too: their images are built through the board transition by rules that give `bazel coverage`
+nothing to instrument (built with `--collect_code_coverage`, a simulator image has no counters), the bare-metal targets have
+no profiler runtime, and the simulator leaves by `_exit`, which writes no profile. `minicov` and a semihosting dump of the
+counters would be the way, as an image of its own.
+
+**Unsafe, as a deviation record.** `tools/safety/unsafe_audit.py` counts in each crate linked into an image, from its BUILD
+file's sources with comments and literals taken out, `unsafe` blocks, `unsafe fn`, `impl`, `trait`, `extern` blocks and
+`#[unsafe(…)]` attributes, and reports `asm!` beside them, as cargo-geiger would with no network. The budget in
+`docs/safety/unsafe_budget.toml` is exact: over it fails, and so does under it, so the file always says what's there and a
+new site is a visible change beside its `// SAFETY:` comment. 1,554 sites in 22 crates once every branch was merged, 306
+of them in the kernel and 498 in `lib/c`, C's library, whose every entry point takes C's pointers; kcore's two are the `#[unsafe(link_section)]` in its exported `device!` macro, which expands in the crate using it.
+
+**The safety profile.** `tests/safety/safety.conf` turns on what the requirements cover and off what they don't: no loader,
+heap, storage, power management, work queues, logging, shell, networking, paging or SMP. `//tests/safety:sync` and
+`:threads` run the kernel suites on it on four boards, one of each kind of protection and the simulator.
+`profile_symbols_test` decodes the v0-mangled symbols of the profile's images with pyelftools and fails on any under a module
+the profile turns off, or from `alloc`, and on a profile image missing the core's own modules; and it builds the same
+application on the default configuration as a control, which has to show the modules it looks for, or the check proves
+nothing. Building it found a dead-code warning: two timeout methods only work queues use, now under `CONFIG_WORKQUEUE`.
+
+**The manual** is prose, but what it says about the tree is checked: `tools/safety/manual_check.py` holds its profile table
+to the `.conf`, each symbol to a Kconfig definition, and each requirement ID it names to the requirements.
+
+**The checks are checked.** Twelve more `safety:` entries in the mutation suite remove a requirement's only test, cite an
+unknown ID, edit the matrix, name a missing mutation, pin a mutation on the wrong requirement, add an unsafe block, blind the
+counter, the coverage threshold and the test-code filter, put the heap in the profile, and have the manual say it's on; each fails `repo_test`,
+`safety_test` or `profile_symbols_test`. `ci/mutation_test.py safety:` runs them.
+
+Limits: no hardware, so every *runs* here is QEMU's or the simulator's; timing measured under `-icount`; the tools are
+unqualified, which §8 of the manual sets out with what would qualify each; and the requirements cover the kernel core only.
 
 ## 8. Physical boards
 
@@ -5692,8 +5779,9 @@ A failing randconfig seed gets committed as a regression profile.
   thread, deadline to thread and periodic jitter, under `-icount` on every board but those with several CPUs,
   gated at a median of 2 ms (§7.31). Context switch, semaphore round trip and work submit aren't measured, and
   nothing stores results.
-- **Unsafe report:** per-crate `unsafe` counts appear in the PR summary; `kcore` stays at zero
-  by `forbid`.
+- **Unsafe report:** per-crate `unsafe` counts, held to an exact budget by `//tools/safety:repo_test` (§7.51);
+  `kcore` stays at zero by `forbid`, but for an attribute in a macro it exports.
+- **Coverage:** `ci/coverage.sh`, kcore's host tests against per-module thresholds (§7.51).
 
 ### 11.4 Host prerequisites
 
@@ -5749,7 +5837,7 @@ contract early, and x86_64 has the most complicated boot.
 | Icount hides real timing races | Medium | Medium | Nightly non-icount repeats; L3 later. |
 | Kernel rebuild cost across configs grows | Medium | Low | Shared profiles; remote cache. §5.6. |
 | Compile-time `MAX_THREADS` wastes RAM on tiny targets | Low | Low | Table size is one Kconfig int; IDs narrow to `u8` under 256. |
-| Safe `kcore` boundary leaks: shell grows unsafe logic | Medium | Medium | Review rule: decisions go in `kcore`, and the shell only applies them. Unsafe report makes growth visible. |
+| Safe `kcore` boundary leaks: shell grows unsafe logic | Medium | Medium | Review rule: decisions go in `kcore`, and the shell only applies them. The unsafe budget fails on any new site until it's recorded (§7.51). |
 | Cortex-M's asynchronous PendSV breaks the switch contract | Low | High | Cortex-M in Phase 4, not last, so the contract can still change cheaply. |
 
 ## 14. Designed-in future work

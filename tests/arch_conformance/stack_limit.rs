@@ -1,4 +1,5 @@
 //! A thread running off its stack on Armv8-M is stopped there and then, by the stack limit register.
+//! verifies: HRM-STACK-002
 #![no_std]
 #![no_main]
 

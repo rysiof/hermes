@@ -3,6 +3,7 @@
 //! just as the console would have had it. See `common.rs` for what it has to show.
 //!
 //! The runner's count of CPU resets is the witness that the machine really did reset in between.
+//! verifies: HRM-FATAL-002
 #![no_std]
 #![no_main]
 

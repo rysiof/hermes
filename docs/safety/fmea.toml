@@ -1,0 +1,422 @@
+# Failure modes of the kernel core, each with the requirements it would violate and the entries of
+# ci/mutation_test.py that inject it. A mutation is the failure mode put into the code on purpose; that a test
+# then fails is the evidence that the failure is detected. tools/safety/traceability.py checks every name below is an
+# entry there, and that the test it must fail verifies one of the row's requirements.
+#
+# Severity is of the effect on a safety function relying on the kernel: high is a wrong result or lost
+# protection without notice, medium a missed deadline or detection, low a degraded diagnostic.
+
+[[failure_mode]]
+id = "FM-SCHED-01"
+item = "scheduler"
+failure = "a less urgent thread is chosen over a more urgent one"
+effect = "priority inversion without bound; a safety function misses its deadline"
+severity = "high"
+detection = "kcore's conformance suite, and the thread tests on every board"
+requirements = ["HRM-SCHED-001"]
+mutations = ["safety: sched: bitmap picks the least urgent"]
+
+[[failure_mode]]
+id = "FM-SCHED-02"
+item = "scheduler"
+failure = "a suspended thread runs, or a resumed one doesn't"
+effect = "an activity stopped for being faulty goes on; or one never comes back"
+severity = "high"
+detection = "tests/kernel/objects"
+requirements = ["HRM-SCHED-007"]
+mutations = ["sched: suspended runs anyway", "sched: resume leaves it"]
+
+[[failure_mode]]
+id = "FM-THREAD-01"
+item = "context switch"
+failure = "a register is not saved or restored by a switch or an interrupt"
+effect = "silent corruption of a thread's computation"
+severity = "high"
+detection = "the arch conformance suite, which fills registers with patterns"
+requirements = ["HRM-THREAD-001"]
+mutations = [
+    "armar: a switch forgets r5-r11",
+    "armm: m0 r8 not restored",
+    "archs: rv32e: s1 not switched",
+    "archs: sparc: g5 not restored",
+    "archs: x86: ecx not restored",
+    "archs: xtensa: a11 not restored",
+]
+
+[[failure_mode]]
+id = "FM-THREAD-02"
+item = "context switch"
+failure = "the stack is left misaligned after an interrupt"
+effect = "faults or wrong data on calls that need alignment"
+severity = "medium"
+detection = "the arch conformance suite"
+requirements = ["HRM-THREAD-002"]
+mutations = ["armar: stack left misaligned on the way out of an interrupt"]
+
+[[failure_mode]]
+id = "FM-THREAD-03"
+item = "thread state"
+failure = "wakeup ends a wait other than a sleep"
+effect = "a semaphore or mutex wait returns without what it waited for"
+severity = "high"
+detection = "tests/kernel/objects"
+requirements = ["HRM-THREAD-004"]
+mutations = ["sched: wakeup ends any wait"]
+
+[[failure_mode]]
+id = "FM-MUTEX-01"
+item = "mutex"
+failure = "a thread other than the owner unlocks a mutex"
+effect = "two threads in a critical section at once"
+severity = "high"
+detection = "tests/kernel/sync"
+requirements = ["HRM-MUTEX-002"]
+mutations = ["safety: mutex: anyone may unlock"]
+
+[[failure_mode]]
+id = "FM-MUTEX-02"
+item = "priority inheritance"
+failure = "inheritance stops after the first holder of a chain"
+effect = "unbounded priority inversion through nested locks"
+severity = "high"
+detection = "kcore's pi tests and tests/kernel/sync_primitives"
+requirements = ["HRM-MUTEX-004"]
+mutations = ["sync: inheritance stops after one step", "sync: inheritance stops after one step, kcore"]
+
+[[failure_mode]]
+id = "FM-MUTEX-03"
+item = "priority inheritance"
+failure = "a release drops or keeps the wrong inherited priority"
+effect = "inversion reopens, or a boosted thread starves others"
+severity = "high"
+detection = "tests/kernel/sync_primitives"
+requirements = ["HRM-MUTEX-003", "HRM-MUTEX-005", "HRM-MUTEX-006"]
+mutations = [
+    "sync: inheritance looks at one held mutex",
+    "sync: releasing a mutex keeps the boost",
+    "sync: a waiter that gives up leaves its boost",
+]
+
+[[failure_mode]]
+id = "FM-MUTEX-04"
+item = "priority inheritance"
+failure = "a boosted thread keeps its old place, or a priority change forgets the boost"
+effect = "the boosted thread waits behind less urgent ones"
+severity = "medium"
+detection = "tests/kernel/sync_primitives and tests/kernel/objects"
+requirements = ["HRM-MUTEX-007"]
+mutations = ["sync: a thread that inherits keeps its place", "sched: priority change forgets what it inherits"]
+
+[[failure_mode]]
+id = "FM-SEM-01"
+item = "semaphore"
+failure = "the count goes past its limit"
+effect = "more holders of a resource than exist"
+severity = "high"
+detection = "tests/kernel/sync"
+requirements = ["HRM-SEM-002"]
+mutations = ["safety: sem: counts past its limit"]
+
+[[failure_mode]]
+id = "FM-TIME-01"
+item = "timeout queue"
+failure = "timeouts with equal deadlines expire out of order"
+effect = "nondeterministic wake order"
+severity = "low"
+detection = "kcore's timeout tests"
+requirements = ["HRM-TIME-003"]
+mutations = ["safety: timeout: equal deadlines out of arming order"]
+
+[[failure_mode]]
+id = "FM-TIME-02"
+item = "time"
+failure = "a long sleep overflows and ends early"
+effect = "an action taken before its time"
+severity = "high"
+detection = "tests/user"
+requirements = ["HRM-TIME-002"]
+mutations = ["time: sleep overflows"]
+
+[[failure_mode]]
+id = "FM-TIME-03"
+item = "timers"
+failure = "a timer fires at the wrong time, too seldom, after being stopped, or overruns the table"
+effect = "a periodic safety function stops, or runs when it shouldn't"
+severity = "high"
+detection = "tests/kernel/sync_primitives"
+requirements = ["HRM-TIME-004", "HRM-TIME-005"]
+mutations = [
+    "sync: timer fires once though periodic",
+    "sync: stopped timer still fires",
+    "sync: timer delay ignored",
+    "sync: timer table overrun not refused",
+]
+
+[[failure_mode]]
+id = "FM-IRQ-01"
+item = "shared interrupts"
+failure = "a client of a shared line isn't called"
+effect = "a device stops being serviced, silently"
+severity = "high"
+detection = "tests/kernel/irq_shared"
+requirements = ["HRM-IRQ-005"]
+mutations = ["irq: shared line's first client lost", "irq: stops at first claim"]
+
+[[failure_mode]]
+id = "FM-IRQ-04"
+item = "interrupt controllers"
+failure = "an interrupt is never acknowledged or cleared, or arrives on another line"
+effect = "the line's handler runs for ever, or never"
+severity = "high"
+detection = "the arch conformance suite's soft-interrupt cases, on each controller"
+requirements = ["HRM-IRQ-002"]
+mutations = [
+    "archs: mips: soft line never cleared",
+    "archs: xtensa: soft line never cleared",
+    "armar: gicv2 never completes",
+    "archs: a72: soft line above what the machine has",
+]
+
+[[failure_mode]]
+id = "FM-IRQ-02"
+item = "interrupts"
+failure = "a line that never stops interrupting isn't masked"
+effect = "every thread starves for ever"
+severity = "high"
+detection = "tests/kernel/irq_shared's storm test"
+requirements = ["HRM-IRQ-006"]
+mutations = ["irq: storm never masks"]
+
+[[failure_mode]]
+id = "FM-IRQ-03"
+item = "interrupts"
+failure = "handlers run on the interrupted thread's stack"
+effect = "a thread's stack overflows under interrupt load"
+severity = "high"
+detection = "the arch conformance suite"
+requirements = ["HRM-IRQ-003"]
+mutations = ["armar: handlers stay on the thread's stack"]
+
+[[failure_mode]]
+id = "FM-MPU-01"
+item = "memory protection"
+failure = "user mode can read kernel memory"
+effect = "loss of spatial freedom from interference"
+severity = "high"
+detection = "tests/user, on each kind of MPU and MMU"
+requirements = ["HRM-MPU-001"]
+mutations = [
+    "arm64: kernel data readable by user",
+    "x86: kernel data readable by user",
+    "armar: mmu kernel data readable by user",
+    "armar: r52 user may read everything",
+    "paging: sv: user mode can read kernel data",
+]
+
+[[failure_mode]]
+id = "FM-MPU-02"
+item = "memory protection"
+failure = "user mode can write code"
+effect = "a partition can change what another runs"
+severity = "high"
+detection = "tests/user"
+requirements = ["HRM-MPU-002"]
+mutations = ["mpu: code writable", "pmp: code writable", "armar: mmu user code writable"]
+
+[[failure_mode]]
+id = "FM-MPU-03"
+item = "memory protection"
+failure = "data is executable"
+effect = "a corrupted buffer runs as code"
+severity = "high"
+detection = "tests/user"
+requirements = ["HRM-MPU-003"]
+mutations = [
+    "mpu: data executable",
+    "pmp: data executable",
+    "arm64: user data executable",
+    "x86: user data executable",
+    "armar: mmu user data executable",
+    "paging: sv: user data is executable",
+]
+
+[[failure_mode]]
+id = "FM-MPU-04"
+item = "memory domains"
+failure = "a previous domain's regions stay on after a switch"
+effect = "one partition sees another's memory"
+severity = "high"
+detection = "tests/user"
+requirements = ["HRM-MPU-004"]
+mutations = ["mpu: stale regions left on"]
+
+[[failure_mode]]
+id = "FM-MPU-05"
+item = "user mode"
+failure = "a user thread regains privilege"
+effect = "all protection is lost"
+severity = "high"
+detection = "tests/user, on each port with user mode"
+requirements = ["HRM-MPU-005"]
+mutations = [
+    "m3: syscall return stays privileged",
+    "m3: drop to user keeps privilege",
+    "m3: preemption loses privilege state",
+    "m3: user may use kernel return",
+    "riscv: mret stays in machine mode",
+    "armar: user mode stays in SVC mode",
+    "x86: every gate open to user",
+    "x86: user may do I/O",
+]
+
+[[failure_mode]]
+id = "FM-MPU-06"
+item = "system calls"
+failure = "a system call uses a buffer the caller couldn't access"
+effect = "user mode reads or writes kernel memory through the kernel"
+severity = "high"
+detection = "tests/user"
+requirements = ["HRM-MPU-006"]
+mutations = ["syscall: buffers unchecked"]
+
+[[failure_mode]]
+id = "FM-MPU-07"
+item = "fault handling"
+failure = "a user fault ends the whole image"
+effect = "one partition's fault takes down the others"
+severity = "high"
+detection = "tests/user"
+requirements = ["HRM-MPU-007"]
+mutations = ["fault: kernel dies with user", "armar: a user fault ends the image"]
+
+[[failure_mode]]
+id = "FM-MPU-08"
+item = "kernel protection"
+failure = "kernel code is writable, or kernel data executable"
+effect = "the kernel's own wild writes corrupt its code undetected"
+severity = "medium"
+detection = "tests/memprot"
+requirements = ["HRM-MPU-008"]
+mutations = ["x86: NX left off", "x86: write protect left off", "x86: kernel code writable"]
+
+[[failure_mode]]
+id = "FM-STACK-01"
+item = "stack protection"
+failure = "a stack overflow isn't noticed"
+effect = "another thread's data or the kernel's is overwritten"
+severity = "high"
+detection = "tests/meta's stack_overflow, which damages the sentinel on purpose"
+requirements = ["HRM-STACK-001"]
+mutations = ["safety: stack: sentinel never checked"]
+
+[[failure_mode]]
+id = "FM-STACK-02"
+item = "stack protection"
+failure = "the hardware stack limit isn't set for a thread"
+effect = "an overflow on ARMv8-M is caught late or not at all"
+severity = "medium"
+detection = "tests/arch_conformance's stack_limit"
+requirements = ["HRM-STACK-002"]
+mutations = ["armm: m33 no stack limit", "armm: m55 stack limit from no thread"]
+
+[[failure_mode]]
+id = "FM-STACK-03"
+item = "stack protection"
+failure = "running off a stack's guard page on x86-64 isn't reported"
+effect = "a triple fault resets the machine with no report"
+severity = "medium"
+detection = "tests/mm's guard_stack"
+requirements = ["HRM-STACK-004"]
+mutations = ["paging: x86 double fault on the stack that's gone"]
+
+[[failure_mode]]
+id = "FM-FATAL-01"
+item = "fatal errors"
+failure = "a kernel fault is handled as a user fault"
+effect = "the kernel goes on in a corrupt state"
+severity = "high"
+detection = "tests/meta's cpu_fault"
+requirements = ["HRM-FATAL-001"]
+mutations = ["armar: a kernel fault is taken for a user fault"]
+
+[[failure_mode]]
+id = "FM-TOOL-01"
+item = "test runner"
+failure = "the runner passes an image that didn't finish, or reported fewer cases"
+effect = "every verdict in this evidence is in doubt"
+severity = "high"
+detection = "tests/meta, images broken on purpose"
+requirements = ["HRM-TOOL-001"]
+mutations = ["safety: runner: case count not compared", "safety: runner: a missing end line passes"]
+
+[[failure_mode]]
+id = "FM-WDT-01"
+item = "hardware watchdog"
+failure = "the watchdog doesn't reset, can't be fed, or its reset isn't recognised"
+effect = "a hung system stays hung"
+severity = "high"
+detection = "tests/drivers/watchdog's bite tests"
+requirements = ["HRM-WDT-001"]
+mutations = [
+    "time: CMSDK watchdog never resets",
+    "time: CMSDK watchdog feeding does nothing",
+    "time: CMSDK watchdog takes twice too long",
+    "time: simulated watchdog never bites",
+    "time: simulated watchdog can't be fed",
+    "time: TCO told not to reset",
+    "time: TCO feeding does nothing",
+    "time: 6300ESB never enabled",
+    "time: watchdogs aren't asked about resets",
+]
+
+[[failure_mode]]
+id = "FM-WDT-02"
+item = "hardware watchdog"
+failure = "the early warning doesn't come, or keeps coming"
+effect = "no record of why the reset happened"
+severity = "low"
+detection = "tests/drivers/watchdog's callback test"
+requirements = ["HRM-WDT-002"]
+mutations = [
+    "time: CMSDK watchdog's callback goes on being called",
+    "time: CMSDK watchdog stays locked",
+    "time: an NMI is still fatal",
+]
+
+[[failure_mode]]
+id = "FM-WDT-03"
+item = "task watchdog"
+failure = "a late channel isn't reported, is reported again and again, or a stale handle feeds another"
+effect = "a stuck thread goes unnoticed"
+severity = "high"
+detection = "kcore's task_wdt tests and tests/services' task_wdt"
+requirements = ["HRM-WDT-003"]
+mutations = [
+    "libs: task_wdt feed gives no more time",
+    "libs: task_wdt feed gives no more time, kcore",
+    "libs: task_wdt fires over and over",
+    "libs: task_wdt stale handle feeds the next user",
+    "libs: task_wdt generation never moves, kcore",
+    "libs: task_wdt callback not called",
+    "libs: task_wdt stops timing after the first",
+    "libs: task_wdt new channel not timed",
+    "libs: task_wdt fed late channel not timed again",
+]
+
+[[failure_mode]]
+id = "FM-WDT-04"
+item = "task watchdog"
+failure = "the hardware fallback is fed while a channel is late, or not fed at all"
+effect = "no reset for a stuck thread, or a reset for none"
+severity = "high"
+detection = "tests/services' task_wdt_hw and task_wdt_reset"
+requirements = ["HRM-WDT-004"]
+mutations = [
+    "libs: task_wdt hardware fed while late",
+    "libs: task_wdt hardware not fed by the timer",
+    "libs: task_wdt hardware not fed by a task",
+    "libs: task_wdt hardware window not its timeout",
+    "libs: task_wdt no reset without a callback",
+    "libs: task_wdt no reset without a callback, m3",
+    "libs: task_wdt resets early",
+]

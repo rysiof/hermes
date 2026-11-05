@@ -121,6 +121,7 @@ fn clear() {
 }
 
 hermes::ktest! {
+    // verifies: HRM-TIME-006
     fn an_interrupt_reaches_its_handler() {
         clear();
         irq::connect(irq::SOFT_LINE, 1, on_soft).unwrap();
@@ -137,6 +138,7 @@ hermes::ktest! {
         assert!(median <= MEDIAN_GATE_US * 1000, "{median} ns");
     }
 
+    // verifies: HRM-TIME-006
     fn an_interrupt_reaches_the_thread_it_wakes() {
         clear();
         WAITER_DONE.store(false, SeqCst);
@@ -159,6 +161,7 @@ hermes::ktest! {
         assert!(median <= MEDIAN_GATE_US * 1000, "{median} ns");
     }
 
+    // verifies: HRM-TIME-006
     fn a_thread_wakes_after_its_deadline_and_not_long_after() {
         let mut cycles = [0; SAMPLES];
         let mut tick = time::now() + 2;
@@ -174,6 +177,7 @@ hermes::ktest! {
         assert!(median <= MEDIAN_GATE_US * 1000, "{median} ns");
     }
 
+    // verifies: HRM-TIME-006
     fn a_periodic_timer_comes_round_evenly() {
         clear();
         PERIODS.store(0, SeqCst);

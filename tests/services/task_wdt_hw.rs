@@ -53,6 +53,7 @@ fn feeds_during(ms: u64) -> u32 {
 
 // These go in one case, since the watchdog can only start once.
 hermes::ktest! {
+    // verifies: HRM-WDT-004
     fn the_hardware_is_fed_only_while_nothing_is_late() {
         HARDWARE.refuse.store(-7, SeqCst);
         assert_eq!(task_wdt::init(Some(&HARDWARE)), Err(TaskWdtError::Hardware(-7)));

@@ -34,6 +34,7 @@ fn reset_notes() {
 // Only one case can run at a time and each deletes what it adds, so they don't get in each other's way.
 
 hermes::ktest! {
+    // verifies: HRM-WDT-003
     fn a_missed_feed_gets_the_callback_once_from_the_timer() {
         reset_notes();
         let start = now();
@@ -49,6 +50,7 @@ hermes::ktest! {
 }
 
 hermes::ktest! {
+    // verifies: HRM-WDT-003
     fn feeding_keeps_it_away_and_stopping_doesnt() {
         reset_notes();
         let channel = task_wdt::add(200, Some(note)).unwrap();
@@ -68,6 +70,7 @@ hermes::ktest! {
 }
 
 hermes::ktest! {
+    // verifies: HRM-WDT-003
     fn a_late_channel_fed_is_timed_again() {
         reset_notes();
         let channel = task_wdt::add(20, Some(note)).unwrap();
@@ -100,6 +103,7 @@ mod many {
 }
 
 hermes::ktest! {
+    // verifies: HRM-WDT-003
     fn each_channel_is_timed_for_itself_by_its_own_thread() {
         use many::*;
         // This thread goes on feeding its channel, on its own schedule, through it all.
@@ -133,6 +137,7 @@ hermes::ktest! {
 }
 
 hermes::ktest! {
+    // verifies: HRM-WDT-003
     fn a_new_channel_sooner_than_the_rest_gets_timed() {
         reset_notes();
         let distant = task_wdt::add(100_000, Some(|_| panic!("far off"))).unwrap();
@@ -146,6 +151,7 @@ hermes::ktest! {
 }
 
 hermes::ktest! {
+    // verifies: HRM-WDT-003
     fn a_deleted_channel_doesnt_fire_and_its_handle_is_dead() {
         reset_notes();
         let old = task_wdt::add(20, Some(note)).unwrap();

@@ -30,6 +30,7 @@ fn raise_and_settle() {
 }
 
 hermes::ktest! {
+    // verifies: HRM-IRQ-006
     fn a_claim_resets_the_count() {
         CALLS.store(0, SeqCst);
         let handle = irq::connect_shared(irq::SOFT_LINE, 1, never_mine, 0).unwrap();
@@ -48,6 +49,7 @@ hermes::ktest! {
         irq::disconnect_handle(handle);
     }
 
+    // verifies: HRM-IRQ-006
     fn an_unclaimed_line_is_masked_at_the_limit_and_recovers_on_reconnect() {
         CALLS.store(0, SeqCst);
         let handle = irq::connect_shared(irq::SOFT_LINE, 1, never_mine, 0).unwrap();

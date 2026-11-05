@@ -40,31 +40,37 @@ mod tests {
         }
     }
 
+    // verifies: HRM-SCHED-001
     #[test]
     fn stays_when_already_the_best() {
         assert_eq!(next_thread(cur(true, true), Some(A), true), None);
     }
 
+    // verifies: HRM-SCHED-001
     #[test]
     fn preempts_when_allowed() {
         assert_eq!(next_thread(cur(true, true), Some(B), true), Some(B));
     }
 
+    // verifies: HRM-SCHED-003
     #[test]
     fn cooperative_threads_keep_the_cpu() {
         assert_eq!(next_thread(cur(true, false), Some(B), true), None);
     }
 
+    // verifies: HRM-SCHED-003
     #[test]
     fn cooperative_schedulers_never_preempt() {
         assert_eq!(next_thread(cur(true, true), Some(B), false), None);
     }
 
+    // verifies: HRM-SCHED-001
     #[test]
     fn blocked_threads_always_give_way() {
         assert_eq!(next_thread(cur(false, false), Some(B), false), Some(B));
     }
 
+    // verifies: HRM-SCHED-001
     #[test]
     fn nothing_runnable_means_no_switch() {
         assert_eq!(next_thread(cur(false, true), None, true), None);

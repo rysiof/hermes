@@ -139,7 +139,7 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `sdhc` | Under `storage`, on `sdhci-pci` | *runs* | From before: there's no separate class |
 
 **Ported since.** A protocol's label says who's on the other end, as a stack that only agrees with itself proves little. `docs/DESIGN.md` has the detail: §7.25 for SMP, §7.27 for
-networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.38 for the bootloader and MCUmgr, §7.39 for core dumps, retention, littlefs and ZMS, §7.40 for TrustZone-M and PSA's services, §7.41 for CANopen and EtherCAT, §7.42 for PTP, gPTP, OPC UA and Modbus TCP against strangers, §7.43 for PPP, the modem subsystem and LwM2M, §7.44 for the USB host, §7.45 for the GUI and its displays, §7.46 for C, POSIX and CMSIS-RTOS v2, §7.47 for Renode and real boards, §7.48 for Lakemont, the RISC-V hypervisor and CPU frequency scaling, §7.49 for Bluetooth LE, §7.50 for IEEE 802.15.4, 6LoWPAN and Thread, §7.29 for the rest.
+networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.38 for the bootloader and MCUmgr, §7.39 for core dumps, retention, littlefs and ZMS, §7.40 for TrustZone-M and PSA's services, §7.41 for CANopen and EtherCAT, §7.42 for PTP, gPTP, OPC UA and Modbus TCP against strangers, §7.43 for PPP, the modem subsystem and LwM2M, §7.44 for the USB host, §7.45 for the GUI and its displays, §7.46 for C, POSIX and CMSIS-RTOS v2, §7.47 for Renode and real boards, §7.48 for Lakemont, the RISC-V hypervisor and CPU frequency scaling, §7.49 for Bluetooth LE, §7.50 for IEEE 802.15.4, 6LoWPAN and Thread, §7.51 for functional-safety evidence, §7.29 for the rest.
 
 | Zephyr | Hermes | Label | Notes |
 |---|---|---|---|
@@ -348,6 +348,25 @@ once and reports a packet's end 32 µs early, so those are set up as the specifi
 | GAP's advertising data | `hermes_kcore::bluetooth::gap` | *runs* | Zephyr's |
 | `BT_SMP`: LE Secure Connections, Just Works | `hermes_kcore::bluetooth::smp`, on `kernel/crypto`'s AES-CMAC and P-256 ECDH | *runs*, to the LTK | Zephyr's SMP from either end, each checking the other's commitment and DHKey check. Encryption with the LTK *absent*; legacy pairing, passkeys, numeric comparison, OOB, bonding and key distribution *absent* |
 | BR/EDR, Mesh, LE Audio | | *absent* | |
+
+## Functional safety
+
+Zephyr's safety committee works toward certifying a subset of its kernel to IEC 61508, with requirements kept apart from the
+code, coding guidelines drawn from MISRA C, and static analysis in CI. Hermes has the evidence below for its kernel core
+(`docs/DESIGN.md` §7.51, `docs/safety/SAFETY_MANUAL.md`). Here *runs* means a CI check produces or holds it; nothing is
+certified.
+
+| Zephyr's safety work | Hermes | Label | Notes |
+|---|---|---|---|
+| Requirements, traced to tests | `docs/safety/requirements/*.toml`, `// verifies:` tags, `docs/safety/TRACE_MATRIX.md` | *runs* | `//tools/safety:repo_test` fails on an untested requirement, an unknown ID, a tagged file no target builds, or a stale matrix |
+| A failure modes analysis | `docs/safety/fmea.toml`, each row's detection shown by entries of `ci/mutation_test.py` | *runs* | The same test holds each entry to exist and to fail a test of the row's requirements |
+| Statement coverage of the kernel | `ci/coverage.sh` over kcore's host tests, thresholds in `docs/safety/coverage.toml` | *runs* | Line and function coverage, test code left out |
+| Coverage on the target, of the kernel shell and the ports | | *absent* | Images built through the board transition aren't instrumented, and bare-metal targets have no profiler runtime |
+| Branch coverage, MC/DC | | *absent* | Nightly rustc only |
+| Coding guidelines and their deviations | clippy `-Dwarnings`, `undocumented_unsafe_blocks`, `unsafe_op_in_unsafe_fn`; `docs/safety/unsafe_budget.toml` | *runs* | Every `unsafe` site per crate held to an exact budget |
+| A safety manual, and a configuration for certification | `docs/safety/SAFETY_MANUAL.md`, `tests/safety/safety.conf` | *runs* | Kernel suites on the profile on four boards; its images' symbols checked against a control; the manual's profile table against the `.conf` |
+| Tool qualification | | *absent* | Classified in the manual's §8, with what would qualify each tool; `tests/meta` is the start for the runner |
+| Certification | | *absent* | |
 
 ## Not attempted
 

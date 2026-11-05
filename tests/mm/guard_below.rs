@@ -1,4 +1,5 @@
 //! The page before a mapping is never mapped, so running off its start faults.
+//! verifies: HRM-STACK-004
 #![no_std]
 #![no_main]
 

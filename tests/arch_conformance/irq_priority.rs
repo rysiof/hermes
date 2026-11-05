@@ -49,10 +49,12 @@ fn more_urgent_goes_first(lower: u32, higher: u32) {
 }
 
 hermes::ktest! {
+    // verifies: HRM-IRQ-007
     fn the_more_urgent_line_goes_first_within_a_register() {
         more_urgent_goes_first(29, 30);
     }
 
+    // verifies: HRM-IRQ-007
     fn the_more_urgent_line_goes_first_across_registers() {
         more_urgent_goes_first(27, 28);
     }

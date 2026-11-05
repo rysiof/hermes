@@ -1,0 +1,79 @@
+# The scheduler: which thread runs. kcore holds the decisions (`kernel/kcore/src/sched`, `preempt.rs`), the
+# kernel shell (`kernel/src/thread.rs`) applies them. Each requirement is verified by the tests whose source
+# says `verifies: <ID>`; tools/safety/traceability.py checks that, and that every ID here has at least one.
+area = "Scheduler"
+order = 1
+
+[[requirement]]
+id = "HRM-SCHED-001"
+title = "The most urgent ready thread runs"
+statement = """Whenever the scheduler chooses, the thread that runs is a ready thread of the numerically lowest
+priority value among all ready threads. A thread made ready at a better priority than the running preemptible
+thread preempts it at once."""
+rationale = "Priority is how a safety function is given precedence over everything else; Zephyr's model."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-SCHED-002"
+title = "Equal priorities are served first come, first served"
+statement = """Ready threads of equal priority run in the order they became ready, and a thread that yields goes
+behind the others of its priority."""
+rationale = "Determinism: the order of equals must not depend on anything but the order of events."
+verification = ["test"]
+
+[[requirement]]
+id = "HRM-SCHED-003"
+title = "Cooperative threads are not preempted"
+statement = """A thread at a cooperative (negative) priority keeps the CPU until it blocks, yields or exits, whatever
+becomes ready meanwhile, and so does every thread under a cooperative-only scheduler."""
+rationale = "Code written for cooperative scheduling relies on not being interleaved."
+verification = ["test"]
+
+[[requirement]]
+id = "HRM-SCHED-004"
+title = "Time slices share the CPU between equals only"
+statement = """With time slicing on, a preemptible thread that has used its slice gives way to another ready thread of
+the same priority, and never to a less urgent one; with slicing off, a slice never expires. A thread's slice
+is, in order of precedence, its own, its priority level's, then the default."""
+rationale = "Slicing must not break priority order, and its configuration must mean what it says."
+verification = ["test"]
+
+[[requirement]]
+id = "HRM-SCHED-005"
+title = "EDF orders by deadline within a priority"
+statement = """Under CONFIG_SCHED_EDF, among ready threads of the same priority the one with the earliest deadline
+runs; priority still outranks any deadline, and a thread with no deadline runs after those with one."""
+rationale = "Deadline scheduling is offered as a refinement of priority, not a replacement for it."
+verification = ["test"]
+
+[[requirement]]
+id = "HRM-SCHED-006"
+title = "The scheduler lock defers preemption"
+statement = """While a thread holds the scheduler lock, no other thread preempts it; a preemption that became due
+happens when the lock is released."""
+rationale = "Short critical sections between threads that must not mask interrupts."
+verification = ["test"]
+
+[[requirement]]
+id = "HRM-SCHED-007"
+title = "A suspended thread does not run until resumed"
+statement = """A suspended thread is not scheduled, whether it was ready or blocked when suspended; on resume it is
+ready again, and what a wait it was in gave it is kept."""
+rationale = "Suspension is used to stop a misbehaving activity; a suspended thread that runs defeats that."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-SCHED-008"
+title = "A change of priority takes effect at once"
+statement = """Changing a thread's priority re-sorts it among the ready threads and in any wait list it is on, and
+the next scheduling decision goes by the new priority."""
+rationale = "Priorities are changed at run time by applications and by priority inheritance."
+verification = ["test"]
+
+[[requirement]]
+id = "HRM-SCHED-009"
+title = "Every scheduler meets one contract"
+statement = """The bitmap, FIFO and EDF schedulers each pass the same conformance suite, and each agrees with a
+reference model under random sequences of operations."""
+rationale = "The scheduler is chosen by Kconfig; whichever is chosen must be equally correct."
+verification = ["test"]

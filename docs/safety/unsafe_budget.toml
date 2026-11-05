@@ -1,0 +1,28 @@
+# The unsafe sites each crate linked into an image may have: blocks, fns, impls, traits, extern blocks
+# and unsafe attributes. tools/safety/unsafe_audit.py fails over or under, so this is an exact record.
+# Raise a number only with the new site's `// SAFETY:` argument in the same change:
+#   bazel run //tools/safety:unsafe_audit -- --update
+
+[budget]
+"//arch/api:api" = 16
+"//arch/arm32/tz:tz" = 13
+"//arch/arm32:arm32" = 117
+"//arch/arm64:arm64" = 58
+"//arch/mips:mips" = 21
+"//arch/riscv:riscv" = 57
+"//arch/sim:sim" = 40
+"//arch/sparc:sparc" = 16
+"//arch/x86:x86" = 25
+"//arch/x86_64:x86_64" = 47
+"//arch/xtensa:xtensa" = 22
+"//drivers:drivers" = 281
+"//kernel/abi:abi" = 0
+"//kernel/crypto:crypto" = 0
+"//kernel/dfu:dfu" = 0
+"//kernel/driver:driver" = 3
+"//kernel/gui:gui" = 0
+"//kernel/kcore:kcore" = 2
+"//kernel/psa:psa" = 0
+"//kernel/user:user" = 32
+"//kernel:kernel" = 306
+"//lib/c:hermes_c" = 498

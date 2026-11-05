@@ -171,6 +171,7 @@ mod tests {
     use crate::testutil::Rng;
     use std::vec::Vec;
 
+    // verifies: HRM-WDT-003
     #[test]
     fn a_channel_fed_in_time_is_never_reported() {
         let mut table = Table::<2>::new();
@@ -182,6 +183,7 @@ mod tests {
         assert_eq!(table.take_missed(118), None);
     }
 
+    // verifies: HRM-WDT-003
     #[test]
     fn a_late_channel_is_reported_once_until_fed() {
         let mut table = Table::<2>::new();
@@ -196,6 +198,7 @@ mod tests {
         assert_eq!(table.take_missed(1010), Some(channel));
     }
 
+    // verifies: HRM-WDT-003
     #[test]
     fn the_latest_is_reported_first_and_the_others_keep_going() {
         let mut table = Table::<3>::new();
@@ -210,6 +213,7 @@ mod tests {
         assert_eq!(table.feed(fine, 50), Ok(Fed { revived: false }));
     }
 
+    // verifies: HRM-WDT-003
     #[test]
     fn a_deleted_channels_handle_is_dead_even_when_its_slot_is_reused() {
         let mut table = Table::<1>::new();
@@ -227,6 +231,7 @@ mod tests {
         assert_eq!(table.feed(new, 5), Ok(Fed { revived: false }));
     }
 
+    // verifies: HRM-WDT-004
     #[test]
     fn deleting_a_late_channel_lets_the_hardware_be_fed_again() {
         let mut table = Table::<1>::new();
@@ -237,11 +242,13 @@ mod tests {
         assert!(table.all_on_time());
     }
 
+    // verifies: HRM-WDT-003
     #[test]
     fn refuses_a_zero_timeout() {
         assert_eq!(Table::<1>::new().add(0, 0), Err(AddError::ZeroTimeout));
     }
 
+    // verifies: HRM-WDT-004
     #[test]
     fn wakes_for_the_first_of_a_channel_and_the_hardware() {
         let mut table = Table::<1>::new();
@@ -253,6 +260,7 @@ mod tests {
         assert_eq!(table.wake_at(5, Some(3)), Some(8));
     }
 
+    // verifies: HRM-WDT-003
     #[test]
     fn matches_a_model_under_random_operations() {
         // Each channel the model knows of is (handle, period, deadline or None if reported).
