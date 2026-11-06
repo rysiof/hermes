@@ -6,7 +6,7 @@ and `//tools/safety:repo_test` fails when it's out of date.
 
 - Requirements: 57
 - Tagged test cases: 199
-- Test targets: 63, on 49 boards (`host` is the build machine)
+- Test targets: 64, on 49 boards (`host` is the build machine)
 - Failure modes: 35, shown caught by 100 mutations
 
 ## Scheduler
@@ -104,7 +104,7 @@ and `//tools/safety:repo_test` fails when it's out of date.
 | ID | Requirement | Verified by | Targets | Boards | Mutations |
 |---|---|---|---|---|---|
 | HRM-FATAL-001 | A CPU exception is reported, never a hang | `tests/meta/cpu_fault.rs` `faults` | `//tests/meta:cpu_fault` | 42: hifive1_revb, nrf52840dk, qemu_arm64, qemu_arm64_el2, qemu_arm64_el3, qemu_arm64_fp, qemu_arm64_gicv2, qemu_arm64_max, qemu_cortex_a15, qemu_cortex_a15f, qemu_cortex_a57, qemu_cortex_a7, qemu_cortex_a72, qemu_cortex_a76, qemu_cortex_a9, qemu_cortex_m0, qemu_cortex_m3, qemu_cortex_m33, qemu_cortex_m4, qemu_cortex_m4f, qemu_cortex_m55, qemu_cortex_m7, qemu_cortex_r52, qemu_leon3, qemu_malta, qemu_raspi3b, qemu_riscv32, qemu_riscv32_sv32, qemu_riscv32_xip, qemu_riscv32e, qemu_riscv64, qemu_riscv64_hyp, qemu_riscv64_sv39, qemu_sifive_u, qemu_versal, qemu_x86, qemu_x86_64, qemu_x86_lakemont, qemu_xtensa, qemu_zcu102, qemu_zynq_a9, stm32f4_disco | 1 |
-| HRM-FATAL-002 | A panic ends the image with a failure | `tests/coredump/stored.rs`<br>`tests/meta/failing_case.rs` | `//tests/coredump:stored_pflash`<br>`//tests/coredump:stored_retained`<br>`//tests/meta:failing_case` | 11: hifive1_revb, nrf52840dk, qemu_arm64, qemu_cortex_m3, qemu_cortex_m33, qemu_cortex_m4f, qemu_riscv32, qemu_riscv64, qemu_riscv64_sv39, qemu_x86_64, stm32f4_disco | 0 |
+| HRM-FATAL-002 | A panic ends the image with a failure | `tests/coredump/stored.rs`<br>`tests/meta/failing_case.rs` | `//tests/coredump:stored_pflash`<br>`//tests/coredump:stored_retained`<br>`//tests/coredump:stored_retained_small`<br>`//tests/meta:failing_case` | 15: hifive1_revb, nrf52840dk, qemu_arm64, qemu_cortex_m0, qemu_cortex_m3, qemu_cortex_m33, qemu_cortex_m4f, qemu_riscv32, qemu_riscv32e, qemu_riscv64, qemu_riscv64_sv39, qemu_x86, qemu_x86_64, qemu_x86_lakemont, stm32f4_disco | 0 |
 | HRM-TOOL-001 | The runner can't pass what failed | `tests/meta/case_count_mismatch.rs`<br>`tests/meta/dies_before_any_output.rs`<br>`tests/meta/exits_failure_after_finishing.rs`<br>`tests/meta/exits_success_without_finishing.rs`<br>`tests/meta/failing_case.rs`<br>`tests/meta/hang.rs` | `//tests/meta:case_count_mismatch`<br>`//tests/meta:dies_before_any_output`<br>`//tests/meta:exits_failure_after_finishing`<br>`//tests/meta:exits_success_without_finishing`<br>`//tests/meta:failing_case`<br>`//tests/meta:hang` | 42: hifive1_revb, nrf52840dk, qemu_arm64, qemu_arm64_el2, qemu_arm64_el3, qemu_arm64_fp, qemu_arm64_gicv2, qemu_arm64_max, qemu_cortex_a15, qemu_cortex_a15f, qemu_cortex_a57, qemu_cortex_a7, qemu_cortex_a72, qemu_cortex_a76, qemu_cortex_a9, qemu_cortex_m0, qemu_cortex_m3, qemu_cortex_m33, qemu_cortex_m4, qemu_cortex_m4f, qemu_cortex_m55, qemu_cortex_m7, qemu_cortex_r52, qemu_leon3, qemu_malta, qemu_raspi3b, qemu_riscv32, qemu_riscv32_sv32, qemu_riscv32_xip, qemu_riscv32e, qemu_riscv64, qemu_riscv64_hyp, qemu_riscv64_sv39, qemu_sifive_u, qemu_versal, qemu_x86, qemu_x86_64, qemu_x86_lakemont, qemu_xtensa, qemu_zcu102, qemu_zynq_a9, stm32f4_disco | 2 |
 
 ## Watchdogs
