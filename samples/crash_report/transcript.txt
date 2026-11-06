@@ -5,7 +5,7 @@ PANIC: .*
 coredump: \d+ bytes stored in coredump_partition
 # The second finds it, whole, and tells what's in it.
 Boot 2: SoftwareWarm by Software, after a crash
-The report is \d+ bytes, whole: a CPU exception on (Cortex-M|RISC-V|AArch64|x86_64), at pc 0x[0-9a-f]+, sp 0x[0-9a-f]+, with 10\d\d bytes of memory
+The report is \d+ bytes, whole: a CPU exception on (Cortex-M|RISC-V|AArch64|x86_64|x86), at pc 0x[0-9a-f]+, sp 0x[0-9a-f]+, with 10\d\d bytes of memory
 Crashes so far: 1
 For the host's tools:
 #CD:BEGIN#

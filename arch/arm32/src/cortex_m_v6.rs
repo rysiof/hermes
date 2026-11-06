@@ -88,6 +88,18 @@ _start:
     // Report the faulting PC, from whichever stack the hardware pushed its frame on.
     .thumb_func
 __fault_entry:
+    .if {coredump}
+    // Every register as it was, for a core dump, in Zephyr's layout, as `cortex_m` has it. r4 to r11
+    // first, while they still are: r0 to r3 are in the frame, so free to work with, but Thumb-1 stores
+    // only low registers, so r8 to r11 go by way of r4 to r7 once those are saved.
+    ldr r0, =hermes_fault_regs + 36
+    stmia r0!, {{r4-r7}}
+    mov r4, r8
+    mov r5, r9
+    mov r6, r10
+    mov r7, r11
+    stmia r0!, {{r4-r7}}
+    .endif
     mov r0, lr
     movs r1, #4
     tst r0, r1
@@ -95,7 +107,26 @@ __fault_entry:
     mrs r1, msp
     b 8f
 7:  mrs r1, psp
-8:  ldr r1, [r1, #24]
+8:
+    .if {coredump}
+    // Then r0 to r3, r12, lr, pc and xPSR from the frame, and the stack pointer from before it: 8 words
+    // on, and a word more if the hardware aligned the stack, as xPSR's bit 9 says. There's no FPU.
+    ldr r0, =hermes_fault_regs
+    ldmia r1!, {{r4-r7}}
+    stmia r0!, {{r4-r7}}
+    ldmia r1!, {{r4-r7}}
+    stmia r0!, {{r4-r7}}
+    movs r2, #1
+    lsls r3, r2, #9
+    tst r7, r3
+    beq 9f
+    adds r1, r1, #4
+9:  str r1, [r0, #0]
+    str r2, [r0, #36]
+    mov r1, r6
+    .else
+    ldr r1, [r1, #24]
+    .endif
     mrs r0, ipsr
     bl hermes_fatal
 
@@ -161,7 +192,8 @@ __pendsv_entry:
     .balign 8
     .skip 32
 __boot_psp_top:
-    "#
+    "#,
+    coredump = const cfg!(CONFIG_DEBUG_COREDUMP) as u32,
 );
 
 static NMI_HANDLER: AtomicUsize = AtomicUsize::new(0);
@@ -509,6 +541,16 @@ unsafe impl Arch for Cpu {
         Self::exit(ExitCode::Success)
     }
 
+    fn coredump_target() -> u16 {
+        // Zephyr's COREDUMP_TGT_ARM_CORTEX_M, whose block is the same on Armv6-M.
+        3
+    }
+
+    #[cfg(CONFIG_DEBUG_COREDUMP)]
+    fn coredump_registers(out: &mut [u8]) -> Option<(u16, usize)> {
+        coredump::registers(out)
+    }
+
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {
         // SAFETY: follows the C ABI, which is all the registers it changes are for.
         unsafe { regs_survive_preemption(seed, iterations) != 0 }
@@ -522,5 +564,29 @@ unsafe impl Arch for Cpu {
     fn probe_regs_survive_switch(seed: usize, f: extern "C" fn()) -> bool {
         // SAFETY: as above.
         unsafe { regs_survive_call(seed, f) != 0 }
+    }
+}
+
+/// Registers as a fatal exception found them, saved by `__fault_entry`: r0 to r3, r12, lr, pc, xPSR,
+/// sp and r4 to r11, and a word that's non-zero once they're there. As `cortex_m` has them.
+#[cfg(CONFIG_DEBUG_COREDUMP)]
+mod coredump {
+    const WORDS: usize = 17;
+
+    #[unsafe(no_mangle)]
+    static mut hermes_fault_regs: [u32; WORDS + 1] = [0; WORDS + 1];
+
+    /// Zephyr's architecture block, version 2, which has r4 to r11 as well as what the hardware stacks.
+    pub fn registers(out: &mut [u8]) -> Option<(u16, usize)> {
+        // SAFETY: written only on the way to a fatal error, which doesn't return, and read by that
+        // error's handling. A plain copy of words.
+        let saved = unsafe { core::ptr::read_volatile(&raw const hermes_fault_regs) };
+        if saved[WORDS] == 0 {
+            return None;
+        }
+        for (word, chunk) in saved[..WORDS].iter().zip(out.get_mut(..WORDS * 4)?.chunks_mut(4)) {
+            chunk.copy_from_slice(&word.to_le_bytes());
+        }
+        Some((2, WORDS * 4))
     }
 }

@@ -132,6 +132,11 @@ fn stack_pointer_slot(target: u16, block_length: usize) -> Option<(usize, usize)
         target::ARM64 if block_length == 24 * 8 => Some((23, 8)),
         // After the vector, the error code, and rax, rcx, rdx, rsi and rdi.
         target::X86_64 => Some((7, 8)),
+        // ia32's, after the vector, the error code, and eax, ecx, edx and ebx.
+        target::X86 => Some((6, 4)),
+        // a1, after a word of SoC, version and toolchain, then the PC, EXCCAUSE, EXCVADDR, SAR, PS,
+        // SCOMPARE1 and a0: the block as the dc233c has it, with SCOMPARE1 and the loop registers.
+        target::XTENSA if block_length == 4 + 25 * 4 => Some((8, 4)),
         _ => None,
     }
 }
@@ -687,6 +692,12 @@ mod tests {
         block[56..64].copy_from_slice(&0x0010_0000u64.to_le_bytes());
         assert_eq!(stack_pointer(target::X86_64, &block), Some(0x0010_0000));
         assert_eq!(stack_pointer(target::XTENSA, &block), None);
+        let mut block = vec![0; 13 * 4];
+        block[24..28].copy_from_slice(&0x0020_0000u32.to_le_bytes());
+        assert_eq!(stack_pointer(target::X86, &block), Some(0x0020_0000));
+        let mut block = vec![0; 4 + 25 * 4];
+        block[32..36].copy_from_slice(&0x0010_8000u32.to_le_bytes());
+        assert_eq!(stack_pointer(target::XTENSA, &block), Some(0x0010_8000));
     }
 
     #[test]

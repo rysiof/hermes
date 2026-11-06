@@ -21,7 +21,7 @@ menu "General Architecture Options"
 config ARM
 	bool "Arm, 32-bit (AArch32)"
 	select ARCH_IS_SET
-	select ARCH_SUPPORTS_COREDUMP if CPU_CORTEX_M && !ARMV6_M_ARMV8_M_BASELINE
+	select ARCH_SUPPORTS_COREDUMP if CPU_CORTEX_M
 	select ARCH_SUPPORTS_SMP if CPU_AARCH32_CORTEX_A && INTC_GICV2 && !CPU_CORTEX_A9 && !ARM32_ZYNQ_SLCR && !FPU
 	help
 	  The Rust target is the board's platform's, thumbv6m to armv7a: Kconfig runs after the
@@ -40,7 +40,7 @@ config ARM64
 config RISCV
 	bool "RISC-V"
 	select ARCH_IS_SET
-	select ARCH_SUPPORTS_COREDUMP if !RISCV_ISA_RV32E
+	select ARCH_SUPPORTS_COREDUMP
 	select ARCH_SUPPORTS_SMP if !RISCV_S_MODE
 	# fence.i, which every core here has.
 	select CPU_HAS_ICACHE
@@ -48,6 +48,7 @@ config RISCV
 config X86
 	bool "x86, 32-bit or, with X86_64, 64-bit"
 	select ARCH_IS_SET
+	select ARCH_SUPPORTS_COREDUMP
 	# x87 on 32-bit, which i586's Rust target uses for floating point; SSE on 64-bit.
 	select CPU_HAS_FPU
 	select NEW_ARCH_NO_CACHE if !X86_64
@@ -55,6 +56,8 @@ config X86
 config XTENSA
 	bool "Xtensa, by the call0 ABI"
 	select ARCH_IS_SET
+	# Zephyr's dc233c SoC selects it. Hermes's one Xtensa is QEMU's dc233c, with no SoC symbol.
+	select ARCH_SUPPORTS_COREDUMP
 	select NEW_ARCH_NO_CACHE
 
 config MIPS

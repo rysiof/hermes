@@ -10,8 +10,12 @@ fn faults() {
     common::faults()
 }
 
+/// Less on Armv6-M, whose Cortex-M0 has 16 KiB of RAM in all.
 #[cfg(CONFIG_MULTITHREADING)]
-hermes::thread!(FAULTS, stack = 8192, priority = 5, faults);
+const FAULTS_STACK: usize = if cfg!(CONFIG_ARMV6_M_ARMV8_M_BASELINE) { 4096 } else { 8192 };
+
+#[cfg(CONFIG_MULTITHREADING)]
+hermes::thread!(FAULTS, stack = FAULTS_STACK, priority = 5, faults);
 
 fn entry() {
     #[cfg(CONFIG_MULTITHREADING)]

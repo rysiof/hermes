@@ -180,6 +180,16 @@ unsafe impl Arch for Cpu {
         Self::exit(ExitCode::Success)
     }
 
+    fn coredump_target() -> u16 {
+        // Zephyr's COREDUMP_TGT_XTENSA.
+        5
+    }
+
+    #[cfg(CONFIG_DEBUG_COREDUMP)]
+    fn coredump_registers(out: &mut [u8]) -> Option<(u16, usize)> {
+        coredump::registers(out)
+    }
+
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {
         // SAFETY: saves and restores what the ABI says it must, and only then fills them.
         unsafe { hermes_xtensa_probe_preempt(seed, iterations) != 0 }
@@ -199,3 +209,76 @@ unsafe impl Arch for Cpu {
 /// With the MMU as it's left at reset, there's nothing here that's cached, and `CPU_HAS_DCACHE` isn't set.
 // SAFETY: says it has none, by the trait's defaults.
 unsafe impl Cache for Cpu {}
+
+/// Registers as a fatal exception found them. `__exception` saves every one of them in its frame on the
+/// stack that was in use, before it knows whether it's an interrupt, and on its way to a fatal error
+/// says where that is, with EXCCAUSE and EXCVADDR, which aren't in it. That's all Zephyr's block has.
+#[cfg(CONFIG_DEBUG_COREDUMP)]
+mod coredump {
+    unsafe extern "C" {
+        /// The frame's address, EXCCAUSE and EXCVADDR: in `port.s`, as it's written there. The address
+        /// is non-zero once a fatal exception has written them.
+        static hermes_xtensa_fault: [u32; 3];
+    }
+
+    // Where `__exception` keeps each register in its frame, as `port.s`'s F_ offsets have it.
+    const F_A0: usize = 0;
+    const F_A2: usize = 4;
+    const F_SP: usize = 60;
+    const F_SAR: usize = 64;
+    const F_EPC: usize = 68;
+    const F_PS: usize = 72;
+    const F_SCOMPARE1: usize = 76;
+    const F_LBEG: usize = 80;
+    const F_LEND: usize = 84;
+    const F_LCOUNT: usize = 88;
+
+    /// Zephyr's `enum xtensa_soc_code`: XTENSA_SOC_DC233C.
+    const SOC_DC233C: u8 = 6;
+    /// Zephyr's XTENSA_BLOCK_HDR_VER, of the block's own header.
+    const BLOCK_VERSION: u16 = 2;
+    /// Zephyr's XTENSA_TOOLCHAIN_VARIANT, which is 0 for a toolchain other than the Zephyr SDK's GCC
+    /// or Cadence's XCC, as LLVM is. Only Intel's ADSP has registers numbered by toolchain.
+    const TOOLCHAIN_OTHER: u8 = 0;
+    /// The registers: PC, EXCCAUSE, EXCVADDR, SAR, PS, SCOMPARE1, a0 to a15, LBEG, LEND and LCOUNT,
+    /// as Zephyr has them for a core with S32C1I and loops, as the dc233c is.
+    const REGISTERS: usize = 25;
+    const LENGTH: usize = 4 + REGISTERS * 4;
+
+    /// Zephyr's Xtensa architecture block, version 1, with block header version 2.
+    pub fn registers(out: &mut [u8]) -> Option<(u16, usize)> {
+        // SAFETY: written only on the way to a fatal error, which doesn't return, and read by that
+        // error's handling.
+        let [frame, exccause, excvaddr] = unsafe { core::ptr::read_volatile(&raw const hermes_xtensa_fault) };
+        if frame == 0 {
+            return None;
+        }
+        let frame = frame as usize;
+        // SAFETY: the frame `__exception` wrote, on a stack nothing has run on since.
+        let word = |offset: usize| unsafe { ((frame + offset) as *const u32).read_volatile() };
+        let out = out.get_mut(..LENGTH)?;
+        out[0] = SOC_DC233C;
+        out[1..3].copy_from_slice(&BLOCK_VERSION.to_le_bytes());
+        out[3] = TOOLCHAIN_OTHER;
+        let mut registers = [0u32; REGISTERS];
+        registers[0] = word(F_EPC);
+        registers[1] = exccause;
+        registers[2] = excvaddr;
+        registers[3] = word(F_SAR);
+        registers[4] = word(F_PS);
+        registers[5] = word(F_SCOMPARE1);
+        registers[6] = word(F_A0);
+        registers[7] = word(F_SP);
+        // a2 to a15 are one after the other.
+        for (index, register) in registers[8..22].iter_mut().enumerate() {
+            *register = word(F_A2 + index * 4);
+        }
+        registers[22] = word(F_LBEG);
+        registers[23] = word(F_LEND);
+        registers[24] = word(F_LCOUNT);
+        for (register, chunk) in registers.iter().zip(out[4..].chunks_mut(4)) {
+            chunk.copy_from_slice(&register.to_le_bytes());
+        }
+        Some((1, LENGTH))
+    }
+}

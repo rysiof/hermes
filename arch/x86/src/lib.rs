@@ -89,8 +89,15 @@ __idt_stubs:
 
     # What the C ABI lets a handler clobber, and ebx to remember the stack in. The CPU has
     # done its frame without aligning anything, so that's up to this, for each of the calls.
+    .equ SLOT_EBX, 0
+    .equ SLOT_EDX, 4
+    .equ SLOT_ECX, 8
+    .equ SLOT_EAX, 12
     .equ SLOT_VECTOR, 16
+    .equ SLOT_CODE, 20
     .equ SLOT_EIP, 24
+    .equ SLOT_CS, 28
+    .equ SLOT_EFLAGS, 32
 __trap_common:
     pushl %eax
     pushl %ecx
@@ -104,6 +111,36 @@ __trap_common:
     jae 1f
 
     # A CPU exception is always fatal. Cause is the vector, address the saved EIP.
+    .if {coredump}
+    # Every register as it was, for a core dump, in Zephyr's ia32 layout: the vector, the error code,
+    # eax, ecx, edx, ebx, esp, ebp, esi, edi, eip, eflags and cs, and a word to say they're there. The
+    # first four are in the frame, at ebx; ebp, esi and edi are as they were. In ring 0 the CPU pushes
+    # no stack pointer, so the one before the fault is just past its frame, of eip, cs and eflags.
+    movl SLOT_VECTOR(%ebx), %edx
+    movl %edx, hermes_fault_regs
+    movl SLOT_CODE(%ebx), %edx
+    movl %edx, hermes_fault_regs+4
+    movl SLOT_EAX(%ebx), %edx
+    movl %edx, hermes_fault_regs+8
+    movl SLOT_ECX(%ebx), %edx
+    movl %edx, hermes_fault_regs+12
+    movl SLOT_EDX(%ebx), %edx
+    movl %edx, hermes_fault_regs+16
+    movl SLOT_EBX(%ebx), %edx
+    movl %edx, hermes_fault_regs+20
+    leal SLOT_EFLAGS+4(%ebx), %edx
+    movl %edx, hermes_fault_regs+24
+    movl %ebp, hermes_fault_regs+28
+    movl %esi, hermes_fault_regs+32
+    movl %edi, hermes_fault_regs+36
+    movl SLOT_EIP(%ebx), %edx
+    movl %edx, hermes_fault_regs+40
+    movl SLOT_EFLAGS(%ebx), %edx
+    movl %edx, hermes_fault_regs+44
+    movzwl SLOT_CS(%ebx), %edx
+    movl %edx, hermes_fault_regs+48
+    movl $1, hermes_fault_regs+52
+    .endif
     movl $__irq_stack_top, %esp
     subl $8, %esp
     pushl %ecx
@@ -255,6 +292,7 @@ __boot_gdt_ptr:
     .long __boot_gdt
     .text
     "#,
+    coredump = const cfg!(CONFIG_DEBUG_COREDUMP) as u32,
     options(att_syntax)
 );
 
@@ -568,6 +606,16 @@ unsafe impl Arch for Cpu {
         Self::exit(ExitCode::Failure)
     }
 
+    fn coredump_target() -> u16 {
+        // Zephyr's COREDUMP_TGT_X86.
+        1
+    }
+
+    #[cfg(CONFIG_DEBUG_COREDUMP)]
+    fn coredump_registers(out: &mut [u8]) -> Option<(u16, usize)> {
+        coredump::registers(out)
+    }
+
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {
         // SAFETY: saves and restores what the ABI says it must, and only then fills them.
         unsafe { hermes_x86_probe_preempt(seed, iterations) != 0 }
@@ -588,3 +636,28 @@ unsafe impl Arch for Cpu {
 /// of it is done: `CPU_HAS_DCACHE` isn't set for this port.
 // SAFETY: says it has none, by the trait's defaults.
 unsafe impl Cache for Cpu {}
+
+/// Registers as a fatal exception found them, saved by `__trap_common`: the vector, the error code,
+/// eax, ecx, edx, ebx, esp, ebp, esi, edi, eip, eflags and cs, and a word that's non-zero once they're
+/// there.
+#[cfg(CONFIG_DEBUG_COREDUMP)]
+mod coredump {
+    const WORDS: usize = 13;
+
+    #[unsafe(no_mangle)]
+    static mut hermes_fault_regs: [u32; WORDS + 1] = [0; WORDS + 1];
+
+    /// Zephyr's ia32 architecture block, version 1.
+    pub fn registers(out: &mut [u8]) -> Option<(u16, usize)> {
+        // SAFETY: written only on the way to a fatal error, which doesn't return, and read by that
+        // error's handling. A plain copy of words.
+        let saved = unsafe { core::ptr::read_volatile(&raw const hermes_fault_regs) };
+        if saved[WORDS] == 0 {
+            return None;
+        }
+        for (word, chunk) in saved[..WORDS].iter().zip(out.get_mut(..WORDS * 4)?.chunks_mut(4)) {
+            chunk.copy_from_slice(&word.to_le_bytes());
+        }
+        Some((1, WORDS * 4))
+    }
+}

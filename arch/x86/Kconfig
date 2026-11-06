@@ -7,7 +7,6 @@ menu "X86 Architecture Options"
 config X86_64
 	bool "Run in 64-bit mode"
 	select 64BIT
-	select ARCH_SUPPORTS_COREDUMP
 	select ARCH_SUPPORTS_SMP
 	select CPU_HAS_DCACHE
 	select CPU_HAS_ICACHE

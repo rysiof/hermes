@@ -32,6 +32,15 @@ LAYOUTS = {
     (4, 4): ("<33Q", _RISCV),
     (6, 1): ("<22Q", [f"x{i}" for i in range(19)] + ["lr", "spsr", "pc"]),
     (6, 2): ("<24Q", [f"x{i}" for i in range(19)] + ["lr", "spsr", "pc", "fp", "sp"]),
+    (1, 1): ("<13I", ["vector", "code", "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "eip", "eflags", "cs"]),
+    # The SoC, the block's own version and the toolchain, then the registers as a dc233c has them, with
+    # SCOMPARE1 and the loop registers.
+    (5, 1): (
+        "<BHB25I",
+        ["soc", "block_version", "toolchain", "pc", "exccause", "excvaddr", "sar", "ps", "scompare1"]
+        + [f"a{i}" for i in range(16)]
+        + ["lbeg", "lend", "lcount"],
+    ),
     (2, 1): (
         "<22Q",
         ["vector", "code", "rax", "rcx", "rdx", "rsi", "rdi", "rsp", "r8", "r9", "r10", "r11", "rip", "eflags", "cs", "ss", "rbp", "rbx", "r12", "r13", "r14", "r15"],
@@ -61,7 +70,10 @@ class Dump:
         return None
 
     def pc(self):
-        return self.registers.get("pc", self.registers.get("rip"))
+        for name in ("pc", "rip", "eip"):
+            if name in self.registers:
+                return self.registers[name]
+        return None
 
 
 def from_console(text):
