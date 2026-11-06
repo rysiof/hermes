@@ -5624,6 +5624,77 @@ counter, the coverage threshold and the test-code filter, put the heap in the pr
 Limits: no hardware, so every *runs* here is QEMU's or the simulator's; timing measured under `-icount`; the tools are
 unqualified, which §8 of the manual sets out with what would qualify each; and the requirements cover the kernel core only.
 
+### 7.53 Stack guards by the memory protection: Armv7-M's MPU, and RISC-V's PMP in machine mode
+
+Item 2c of `docs/ARCH_ALIGNMENT.md`. Before this, `HW_STACK_PROTECTION` meant Armv8-M's PSPLIM, and a kernel thread
+running off its stack anywhere else went on writing below it, into whatever was there, until `STACK_SENTINEL` found the
+canary gone at the next switch, if the kernel lasted that long. Now the memory protection guards the bottom of the
+running thread's stack on Armv7-M and on RISC-V in machine mode, as Zephyr's `MPU_STACK_GUARD` and `PMP_STACK_GUARD` do.
+
+| | Symbol | How | Boards it runs on |
+|---|---|---|---|
+| Armv8-M | `BUILTIN_STACK_GUARD` | PSPLIM at each switch, MSPLIM at boot, as before | `qemu_cortex_m33`, `m33_ns`, `m55` |
+| Armv7-M | `MPU_STACK_GUARD` | the MPU's highest region, no access, moved at each switch | `qemu_cortex_m3`, `m4`, `m4f`, `m7` |
+| RISC-V, machine mode | `PMP_STACK_GUARD` | PMP entries 0 and 1, with `mstatus.MPRV` set and MPP user mode | `qemu_riscv32`, `riscv64`, `riscv64_smp`, `sifive_u` |
+
+**Kconfig, as Zephyr's.** `HW_STACK_PROTECTION` still `depends on ARCH_HAS_STACK_PROTECTION`, which `CPU_CORTEX_M` now
+selects `if (ARM_MPU && !ARMV8_M_MAINLINE) || CPU_CORTEX_M_HAS_SPLIM`, and `RISCV_PMP` `if !RISCV_S_MODE`. On Arm, Zephyr's
+hidden `ARM_STACK_PROTECTION` (in `arch/arm32/Kconfig`) is `default y if HW_STACK_PROTECTION`, implies
+`BUILTIN_STACK_GUARD` where there are limit registers, and otherwise selects `MPU_STACK_GUARD` (`Kconfig.mpu`); the
+PSPLIM code is now under `BUILTIN_STACK_GUARD`, so the two are never both on. `MPU_STACK_GUARD_MIN_SIZE_FLOAT`, 128, is
+the guard's size with `FPU`. On RISC-V, `PMP_STACK_GUARD` is `def_bool y` on `RISCV_PMP && HW_STACK_PROTECTION`, in
+machine mode, with `PMP_STACK_GUARD_MIN_SIZE`. Both guards select `THREAD_STACK_INFO`, as Zephyr's do, and need
+`MULTITHREADING`.
+
+**One hook, in the memory protection.** `MemProtect` has `STACK_GUARD_SIZE` and `set_stack_guard(start)`, which
+`hermes_pick_switch` calls beside the port's `set_stack_limit`, with the guard's start for a kernel thread and 0 for a
+user thread or a thread without a stack of its own. The guard is inside the thread's stack, at the first multiple of its
+size above the canary, so a stack loses up to twice the guard to it; `stack_unused` doesn't count that part, and doesn't
+read it either, as the current thread can't. A stack too small to keep as much again above the guard gets none. Zephyr
+adds the guard to the stack object instead; Hermes's `Stack<N>` is a byte array with no alignment, used by threads,
+dynamic threads and POSIX's alike, and growing it would change every stack's size.
+
+**Armv7-M.** The guard is region `REGIONS - 1`, the highest, which wins where regions overlap: no access for privileged
+code too, `XN`, over the guard's 32 bytes, the smallest region and the 8 words an exception stacks, or 128 with an FP
+context, whose frame is 26 words and an alignment word, so no part of a frame stacked at the guard lands below it. User
+mode's domains have the other seven. A thread that reaches the guard takes MemManage, exception 4, often a stacking
+error, with its frame in the guard; the kernel's fatal path turns the MPU off before reading that frame, as reading it
+would fault again in the handler, then in HardFault, and lock the core up.
+
+**RISC-V.** Machine mode isn't held to PMP entries that aren't locked, and a locked one can't be moved until reset. So,
+as Zephyr's: entry 0 is the guard, a naturally aligned power of two with no permissions, entry 1 all of memory with every
+permission, and while a kernel thread runs, `mstatus.MPRV` is set with MPP user mode, so its loads and stores are checked
+as user mode's would be, by those two, which decide every access as they come first, whatever domain is still loaded
+behind them. A trap sets MPP to machine mode, so handlers run unchecked under MPRV; the trap frame's `mstatus` puts it
+back, and an `mret` to machine mode leaves MPP user mode again by itself, so a preempted kernel thread resumes guarded.
+For a user thread both entries go off and MPRV clear, as an `mret` to user mode would leave it anyway; `activate` and
+`deactivate` keep the guard's two configuration bytes as they find them, as a kernel thread can change the domain
+that's loaded, and domains have two entries fewer: 14 on `virt`, 6 on a U54. An access fault in the kernel, under MPRV,
+within 4 KiB of the stack pointer, is the guard's, and the trap path goes to the interrupt stack before it saves
+anything, as the stack it came on is what's at fault; with no frame saved, that fault has no registers for a core dump,
+as the MMU's guard page fault doesn't either. So `PMP_STACK_GUARD_MIN_SIZE` doesn't have to hold a trap frame, as
+Zephyr's 1024 and 512 do: it's 128 on RV64 and 64 on RV32. At 256, with what aligning it costs, a 1 KiB stack, as
+some tests' threads have, overflowed into it in `tests/libs:thread_info` on `qemu_riscv64`: the guard caught it.
+
+**The test.** `tests/arch_conformance/stack_guard.rs` has a thread call itself down to 1 KiB above its stack's bottom,
+then write on down a word at a time to the bottom, where the canary is, as deeper calls would, and if it gets back, sleep,
+which is a switch. `stack_guard_mpu` expects `fatal CPU exception: cause 0x4` on the four Armv7-M boards,
+`stack_guard_pmp` `cause 0x7`, a store access fault, on the four RISC-V boards, and `stack_guard_off`, the same image
+without `HW_STACK_PROTECTION`, expects the thread to come back and `STACK_SENTINEL`'s `stack overflow in thread` on all
+eight: so each guard test tells the guard from the sentinel, and fails if what catches the overflow is the sentinel. The
+writes are what a thread's own stores would be, not pushes, so this isn't a test of PSPLIM, which only checks the stack
+pointer: `stack_limit` stays that, on Armv8-M. `ci/mutation_test.py` has `arch: MPU_STACK_GUARD, and the guard lets the
+kernel in` (the region read-write) and `arch: PMP_STACK_GUARD, and machine mode not held to it` (MPRV cleared where it's
+set), both caught, beside the PSPLIM one, now on `BUILTIN_STACK_GUARD`. `HRM-STACK-002` says so, with `FM-STACK-04`.
+
+**Absent.** User threads' kernel stacks have no guard, as with PSPLIM: their user stacks are their domain's to protect.
+Cortex-R52's PMSAv8-R MPU has no guard: its regions are base and limit at 64-byte granules, so it would be cheap, but the
+R port takes faults on a stack of its own mode and would need its fatal path changed as v7-M's was, which wasn't done
+here. No guard in supervisor mode, where the MMU's guard pages are the protection with `MM`, nor on the Renode boards
+(`stm32f4_disco`, `nrf52840dk`), whose builds have it but which this host can't run, nor on `qemu_riscv32_xip` and `hifive1_revb`, whose devicetrees have
+no PMP, as `sifive_e`'s QEMU model and Renode's FE310 don't. A frame bigger than the guard that
+skips over it isn't caught, as in Zephyr.
+
 ## 8. Physical boards
 
 None yet. The nearest are the three real boards of §7.47, built for the boards themselves and run on Renode's models of their SoCs.

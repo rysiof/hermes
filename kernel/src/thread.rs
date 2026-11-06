@@ -929,6 +929,11 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
         k.program_alarm();
     }
     Cpu::set_stack_limit(stack_limit(&k.slots[next.index()]));
+    #[cfg(any(CONFIG_MPU_STACK_GUARD, CONFIG_PMP_STACK_GUARD))]
+    {
+        use hermes_drivers::memprot::{MemProtect, Protection};
+        Protection::set_stack_guard(stack_guard(&k.slots[next.index()]));
+    }
     #[cfg(CONFIG_USERSPACE)]
     if let Some(user) = k.slots[next.index()].user {
         Cpu::set_kernel_stack(k.slots[next.index()].kernel_sp);
@@ -950,6 +955,53 @@ fn stack_limit(slot: &Slot) -> usize {
         return 0;
     }
     slot.stack_bottom + size_of::<usize>()
+}
+
+/// Where the memory protection's stack guard goes in a thread's stack: the first place above the
+/// canary it can be aligned to. Or 0 for none, for a user thread, as for `stack_limit`, or for a
+/// stack too small to have one and still be of use.
+#[cfg(any(CONFIG_MPU_STACK_GUARD, CONFIG_PMP_STACK_GUARD))]
+fn stack_guard(slot: &Slot) -> usize {
+    #[cfg(CONFIG_USERSPACE)]
+    if slot.user.is_some() {
+        return 0;
+    }
+    if slot.stack_bottom == 0 {
+        return 0;
+    }
+    let start = guard_start(slot.stack_bottom);
+    if start + 2 * guard_size() > slot.stack_bottom + slot.stack_size {
+        return 0;
+    }
+    start
+}
+
+#[cfg(any(CONFIG_MPU_STACK_GUARD, CONFIG_PMP_STACK_GUARD))]
+fn guard_size() -> usize {
+    use hermes_drivers::memprot::{MemProtect, Protection};
+    Protection::STACK_GUARD_SIZE
+}
+
+#[cfg(any(CONFIG_MPU_STACK_GUARD, CONFIG_PMP_STACK_GUARD))]
+fn guard_start(stack_bottom: usize) -> usize {
+    (stack_bottom + size_of::<usize>()).next_multiple_of(guard_size())
+}
+
+/// How much of the bottom of a stack starting at `stack_bottom` is never the thread's to use: the
+/// canary, and the stack guard, with what aligning it leaves between them.
+#[cfg(all(CONFIG_INIT_STACKS, any(CONFIG_MPU_STACK_GUARD, CONFIG_PMP_STACK_GUARD)))]
+pub(crate) fn reserved_bottom(stack_bottom: usize) -> usize {
+    guard_start(stack_bottom) + guard_size() - stack_bottom
+}
+
+/// How much of the bottom of a stack is never the thread's to use: the canary, if there's one.
+#[cfg(all(CONFIG_INIT_STACKS, not(any(CONFIG_MPU_STACK_GUARD, CONFIG_PMP_STACK_GUARD))))]
+pub(crate) fn reserved_bottom(_stack_bottom: usize) -> usize {
+    if cfg!(CONFIG_STACK_SENTINEL) {
+        size_of::<usize>()
+    } else {
+        0
+    }
 }
 
 #[cfg(CONFIG_STACK_SENTINEL)]

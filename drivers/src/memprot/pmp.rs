@@ -2,6 +2,15 @@
 //! it says only what user mode can do, and with any entry implemented, user mode can do
 //! nothing outside the entries. Each region takes two entries in top-of-range mode, or one if
 //! it starts where the one before it ended, as most of an image does: a U54 only has eight.
+//!
+//! With PMP_STACK_GUARD, the first two entries are the stack guard's, and a domain's start after
+//! them. While a kernel thread runs, the first is a naturally aligned power of two with no access
+//! over the bottom of its stack, the second all of memory with every access, and mstatus.MPRV is
+//! set with MPP user mode, so that machine mode's loads and stores are held to them as user mode's
+//! would be. Being first, they decide every access, whatever domain is still loaded behind them.
+//! A trap sets MPP to machine mode, so handlers aren't held to anything, and an `mret` to a kernel
+//! thread puts MPP back to user mode by itself. While a user thread runs both are off, and MPRV
+//! clear, as an `mret` to user mode leaves it anyway.
 
 use super::{Access, MemError, MemProtect, Region};
 use core::arch::asm;
@@ -17,6 +26,41 @@ const CFG_R: u8 = 1 << 0;
 const CFG_W: u8 = 1 << 1;
 const CFG_X: u8 = 1 << 2;
 const CFG_TOR: u8 = 1 << 3;
+#[cfg(CONFIG_PMP_STACK_GUARD)]
+const CFG_NAPOT: u8 = 3 << 3;
+
+/// Entries the stack guard keeps for itself, ahead of any domain's.
+const GUARD_ENTRIES: usize = if cfg!(CONFIG_PMP_STACK_GUARD) { 2 } else { 0 };
+/// What's left for user mode's domains.
+const DOMAIN_ENTRIES: usize = ENTRIES - GUARD_ENTRIES;
+#[cfg(CONFIG_PMP_STACK_GUARD)]
+const GUARD_SIZE: usize = hermes_config::PMP_STACK_GUARD_MIN_SIZE as usize;
+#[cfg(CONFIG_PMP_STACK_GUARD)]
+const _: () = assert!(
+    GUARD_SIZE.is_power_of_two() && GUARD_SIZE >= 8,
+    "PMP_STACK_GUARD_MIN_SIZE is a power of two, of 8 bytes or more"
+);
+#[cfg(CONFIG_PMP_STACK_GUARD)]
+const MSTATUS_MPRV: usize = 1 << 17;
+#[cfg(CONFIG_PMP_STACK_GUARD)]
+const MSTATUS_MPP: usize = 3 << 11;
+/// The guard's two configuration bytes, in the low bits of `pmpcfg0`.
+#[cfg(CONFIG_PMP_STACK_GUARD)]
+const GUARD_CFG_BITS: usize = 0xffff;
+
+/// The guard's configuration bytes as they are, for a domain's to be written beside.
+#[cfg(CONFIG_PMP_STACK_GUARD)]
+fn guard_cfg() -> [u8; GUARD_ENTRIES] {
+    let word: usize;
+    // SAFETY: reads a CSR.
+    unsafe { asm!("csrr {}, pmpcfg0", out(reg) word) };
+    [word as u8, (word >> 8) as u8]
+}
+
+#[cfg(not(CONFIG_PMP_STACK_GUARD))]
+fn guard_cfg() -> [u8; GUARD_ENTRIES] {
+    []
+}
 
 /// One entry's address register. They can't be indexed, as CSR numbers are immediates.
 fn write_addr(index: usize, value: usize) {
@@ -80,7 +124,7 @@ impl MemProtect for Pmp {
     }
 
     fn update_domain(_domain: u16, regions: &[Region]) -> Result<(), MemError> {
-        if regions.len() > MAX_REGIONS {
+        if regions.len() > DOMAIN_ENTRIES {
             return Err(MemError::TooManyRegions);
         }
         let (sorted, count) = in_order(regions);
@@ -90,7 +134,7 @@ impl MemProtect for Pmp {
             used += if end == Some(region.start) { 1 } else { 2 };
             end = Some(region.start + region.size);
         }
-        if used > ENTRIES {
+        if used > DOMAIN_ENTRIES {
             return Err(MemError::TooManyRegions);
         }
         Ok(())
@@ -100,10 +144,12 @@ impl MemProtect for Pmp {
 
     fn activate(_domain: u16, regions: &[Region]) {
         let mut cfg = [0; CFG_BYTES];
+        // The guard's entries stay as they are: a kernel thread can change the domain it's in.
+        cfg[..GUARD_ENTRIES].copy_from_slice(&guard_cfg());
         // Off first, so no half-programmed entry is ever in force.
         write_cfg(&cfg);
         let (sorted, count) = in_order(regions);
-        let mut index = 0;
+        let mut index = GUARD_ENTRIES;
         let mut end = None;
         for region in &sorted[..count] {
             // Whatever's in the entry before a top-of-range entry is where it starts from.
@@ -125,11 +171,53 @@ impl MemProtect for Pmp {
     }
 
     fn deactivate() {
-        write_cfg(&[0; CFG_BYTES]);
+        let mut cfg = [0; CFG_BYTES];
+        cfg[..GUARD_ENTRIES].copy_from_slice(&guard_cfg());
+        write_cfg(&cfg);
     }
 
     /// Machine mode can run anything, and PMP can't take that away without locking entries.
     fn set_kernel_executable(_start: usize, _size: usize, _executable: bool) -> Result<(), MemError> {
         Ok(())
+    }
+
+    #[cfg(CONFIG_PMP_STACK_GUARD)]
+    const STACK_GUARD_SIZE: usize = GUARD_SIZE;
+
+    #[cfg(CONFIG_PMP_STACK_GUARD)]
+    fn set_stack_guard(start: usize) {
+        // SAFETY: machine mode's own loads and stores stop being held to anything, the guard's two
+        // entries go off, and the stack this runs on isn't the one about to be guarded.
+        unsafe {
+            asm!(
+                "csrc mstatus, {mprv}",
+                "csrc pmpcfg0, {bits}",
+                mprv = in(reg) MSTATUS_MPRV,
+                bits = in(reg) GUARD_CFG_BITS,
+            )
+        };
+        if start == 0 {
+            return;
+        }
+        debug_assert!(start.is_multiple_of(GUARD_SIZE));
+        let guard_cfg = usize::from(CFG_NAPOT) | usize::from(CFG_NAPOT | CFG_R | CFG_W | CFG_X) << 8;
+        // A naturally aligned power of two is its start with the low bits set, but for the one
+        // above them, the size: so says NAPOT. All ones is all of memory.
+        write_addr(0, (start | (GUARD_SIZE / 2 - 1)) >> 2);
+        write_addr(1, usize::MAX);
+        // SAFETY: the guard is only over the bottom of the stack of the thread about to run, and
+        // every other access is allowed, so nothing here or after can be refused but that. MPP
+        // stays as it's set here until a trap, whose handler doesn't run under it, and whose `mret`
+        // back to this mode sets it to user mode again.
+        unsafe {
+            asm!(
+                "csrs pmpcfg0, {cfg}",
+                "csrc mstatus, {mpp}",
+                "csrs mstatus, {mprv}",
+                cfg = in(reg) guard_cfg,
+                mpp = in(reg) MSTATUS_MPP,
+                mprv = in(reg) MSTATUS_MPRV,
+            )
+        };
     }
 }

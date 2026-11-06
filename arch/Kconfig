@@ -178,8 +178,10 @@ config HW_STACK_PROTECTION
 	depends on ARCH_HAS_STACK_PROTECTION
 	help
 	  A stack that overflows in privileged mode faults at once, rather than being found by
-	  STACK_SENTINEL at the next switch. On Armv8-M, PSPLIM and MSPLIM. Zephyr's defaults to
-	  off; it's on here, as it costs a register write at a switch.
+	  STACK_SENTINEL at the next switch. On Armv8-M, PSPLIM and MSPLIM (BUILTIN_STACK_GUARD);
+	  on Armv7-M, an MPU region (MPU_STACK_GUARD); on RISC-V in machine mode, a PMP entry
+	  (PMP_STACK_GUARD). Zephyr's defaults to off; it's on here, as it costs a few register
+	  writes at a switch.
 
 config FPU
 	bool "The floating point unit, with a context per thread"

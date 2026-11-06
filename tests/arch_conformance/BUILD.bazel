@@ -29,6 +29,45 @@ hermes_test(
     expect_output = "fatal CPU exception: cause 0x6",
 )
 
+# Armv7-M's stack guard, an MPU region, and RISC-V's, a PMP entry, stop a thread as it reaches the
+# bottom of its stack: MemManage, exception 4, and a store access fault, cause 7.
+hermes_test(
+    name = "stack_guard_mpu",
+    srcs = ["stack_guard.rs"],
+    boards = ["qemu_cortex_m3", "qemu_cortex_m4", "qemu_cortex_m4f", "qemu_cortex_m7"],
+    expect_problem = "failed: breaks_the_rule",
+    expect_output = "fatal CPU exception: cause 0x4",
+)
+
+hermes_test(
+    name = "stack_guard_pmp",
+    srcs = ["stack_guard.rs"],
+    boards = ["qemu_riscv32", "qemu_riscv64", "qemu_riscv64_smp", "qemu_sifive_u"],
+    expect_problem = "failed: breaks_the_rule",
+    expect_output = "fatal CPU exception: cause 0x7",
+)
+
+# The same thread on the same boards without the guard gets to the canary, and back, and only
+# STACK_SENTINEL finds it, at the next switch: what the two above would see, guard or no guard,
+# if the guard didn't work.
+hermes_test(
+    name = "stack_guard_off",
+    srcs = ["stack_guard.rs"],
+    boards = [
+        "qemu_cortex_m3",
+        "qemu_cortex_m4",
+        "qemu_cortex_m4f",
+        "qemu_cortex_m7",
+        "qemu_riscv32",
+        "qemu_riscv64",
+        "qemu_riscv64_smp",
+        "qemu_sifive_u",
+    ],
+    conf = "stack_guard_off.conf",
+    expect_problem = "failed: breaks_the_rule",
+    expect_output = "stack overflow in thread",
+)
+
 # What's in the NVIC's priority registers, by the effect it has.
 hermes_test(
     name = "irq_priority",

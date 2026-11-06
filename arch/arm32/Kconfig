@@ -9,6 +9,15 @@ rsource "Kconfig.cortex_a_r"
 rsource "Kconfig.mpu"
 rsource "Kconfig.mmu"
 
+config ARM_STACK_PROTECTION
+	bool
+	default y if HW_STACK_PROTECTION
+	imply BUILTIN_STACK_GUARD if CPU_CORTEX_M_HAS_SPLIM
+	select MPU_STACK_GUARD if !BUILTIN_STACK_GUARD && ARM_MPU && CPU_CORTEX_M && !ARMV8_M_MAINLINE && MULTITHREADING
+	help
+	  HW_STACK_PROTECTION on Arm, by one of the two ways, as Zephyr's: the stack limit
+	  registers where there are any, or else an MPU region.
+
 config ARM32_ZYNQ_SLCR
 	bool "Reset by a Zynq's system-level control registers"
 	default y

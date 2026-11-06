@@ -24,6 +24,29 @@ const AP_ALL_READ_ONLY: u32 = 0b110;
 
 const REGIONS: usize = node::REGIONS as usize;
 const SMALLEST: usize = 32;
+/// The stack guard's region, the highest, which takes precedence wherever it overlaps another.
+#[cfg(CONFIG_MPU_STACK_GUARD)]
+const GUARD: usize = REGIONS - 1;
+/// What's left for user mode's domains.
+const DOMAIN_REGIONS: usize = if cfg!(CONFIG_MPU_STACK_GUARD) {
+    REGIONS - 1
+} else {
+    REGIONS
+};
+/// The guard: the smallest region, which is as big as the frame an exception stacks, or with an FP
+/// context, Zephyr's MPU_STACK_GUARD_MIN_SIZE_FLOAT, for the 27 words of that frame.
+#[cfg(all(CONFIG_MPU_STACK_GUARD, CONFIG_FPU))]
+const GUARD_SIZE: usize = hermes_config::MPU_STACK_GUARD_MIN_SIZE_FLOAT as usize;
+#[cfg(all(CONFIG_MPU_STACK_GUARD, not(CONFIG_FPU)))]
+const GUARD_SIZE: usize = SMALLEST;
+#[cfg(CONFIG_MPU_STACK_GUARD)]
+const _: () = assert!(
+    GUARD_SIZE.is_power_of_two() && GUARD_SIZE >= SMALLEST,
+    "an MPU region is a power of two, of 32 bytes or more"
+);
+/// No access, privileged or not.
+#[cfg(CONFIG_MPU_STACK_GUARD)]
+const AP_NO_ACCESS: u32 = 0b000;
 
 /// A region's blocks. The image's own region, at the bottom of the address space, rounds up
 /// to one block: past the image is unused flash, so there's nothing to hide.
@@ -79,7 +102,7 @@ impl MemProtect for Mpu {
 
     fn update_domain(_domain: u16, regions: &[Region]) -> Result<(), MemError> {
         let needed: usize = regions.iter().map(|r| blocks(*r).count()).sum();
-        if needed > REGIONS {
+        if needed > DOMAIN_REGIONS {
             return Err(MemError::TooManyRegions);
         }
         Ok(())
@@ -95,14 +118,14 @@ impl MemProtect for Mpu {
                 index += 1;
             }
         }
-        while index < REGIONS {
+        while index < DOMAIN_REGIONS {
             disable_region(index);
             index += 1;
         }
     }
 
     fn deactivate() {
-        for index in 0..REGIONS {
+        for index in 0..DOMAIN_REGIONS {
             disable_region(index);
         }
     }
@@ -111,5 +134,34 @@ impl MemProtect for Mpu {
     /// made read-only for it without using up registers user mode needs.
     fn set_kernel_executable(_start: usize, _size: usize, _executable: bool) -> Result<(), MemError> {
         Ok(())
+    }
+
+    #[cfg(CONFIG_MPU_STACK_GUARD)]
+    const STACK_GUARD_SIZE: usize = GUARD_SIZE;
+
+    #[cfg(CONFIG_MPU_STACK_GUARD)]
+    fn set_stack_guard(start: usize) {
+        if start == 0 {
+            disable_region(GUARD);
+            return;
+        }
+        debug_assert!(start.is_multiple_of(GUARD_SIZE));
+        let size_field = GUARD_SIZE.trailing_zeros() - 1;
+        // SAFETY: MPU registers. This runs in PendSV, on MSP, and the region is only ever over the
+        // stack of the thread about to run, not the one this is on. Off while its base changes, and
+        // the barriers have it in force before that thread runs.
+        unsafe {
+            RNR.write_volatile(GUARD as u32);
+            RASR.write_volatile(0);
+            RBAR.write_volatile(start as u32);
+            RASR.write_volatile(
+                RASR_ENABLE
+                    | size_field << RASR_SIZE_SHIFT
+                    | RASR_NORMAL_WRITE_BACK
+                    | AP_NO_ACCESS << RASR_AP_SHIFT
+                    | RASR_XN,
+            );
+            core::arch::asm!("dsb", "isb", options(nostack));
+        }
     }
 }

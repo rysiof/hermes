@@ -62,9 +62,35 @@ config RISCV_PMP
 	select CPU_HAS_MPU
 	select MPU
 	select ARCH_HAS_USERSPACE
+	select ARCH_HAS_STACK_PROTECTION if !RISCV_S_MODE
 	help
 	  Physical memory protection, from machine mode: regions for the kernel's code and data,
 	  and for each user thread's domain.
+
+config PMP_STACK_GUARD
+	def_bool y
+	depends on RISCV_PMP && HW_STACK_PROTECTION && !RISCV_S_MODE
+	depends on MULTITHREADING
+	select THREAD_STACK_INFO
+	help
+	  A PMP entry with no access over the bottom of the running thread's stack, moved there at
+	  every switch, and one after it that allows the rest. Machine mode isn't held to unlocked
+	  entries, so, as Zephyr's, a kernel thread runs with mstatus.MPRV set and MPP user mode:
+	  its loads and stores are checked as user mode's would be, and trap handlers' aren't,
+	  as a trap makes MPP machine mode. User threads run without it, and their domains have two
+	  entries fewer. An access fault in the kernel goes to the interrupt stack before anything
+	  is saved, as the stack it came from may be what's at fault.
+
+config PMP_STACK_GUARD_MIN_SIZE
+	int "The stack guard's size"
+	default 128 if 64BIT
+	default 64
+	depends on PMP_STACK_GUARD
+	help
+	  A power of two, at least 8, aligned to its size above the STACK_SENTINEL canary. A
+	  function whose frame is bigger can step over it. Zephyr's are 1024 and 512, as its
+	  exception frame goes on the thread's stack, below where the fault was; here a fault the
+	  guard caught goes straight to the interrupt stack.
 
 config RISCV_MMU
 	bool "RISC-V page tables: Sv39 on RV64, Sv32 on RV32, with the kernel in supervisor mode"

@@ -3,8 +3,10 @@
 
 config CPU_CORTEX_M
 	bool
+	select ARCH_HAS_STACK_PROTECTION if (ARM_MPU && !ARMV8_M_MAINLINE) || CPU_CORTEX_M_HAS_SPLIM
 	help
-	  The M profile of 32-bit Arm, whichever core. Selected by the core.
+	  The M profile of 32-bit Arm, whichever core. Selected by the core. Its stacks can be
+	  guarded by PSPLIM on Armv8-M, or by an MPU region on Armv7-M: see ARM_STACK_PROTECTION.
 
 config CPU_CORTEX_M0
 	bool "Cortex-M0: Armv6-M"
@@ -60,10 +62,15 @@ config ARMV8_1_M_MAINLINE
 
 config CPU_CORTEX_M_HAS_SPLIM
 	bool
-	select ARCH_HAS_STACK_PROTECTION
 	help
-	  PSPLIM and MSPLIM: a stack pointer below its limit faults. With HW_STACK_PROTECTION,
-	  each thread's limit is set at every switch, and the boot and interrupt stacks' at boot.
+	  PSPLIM and MSPLIM: a stack pointer below its limit faults.
+
+config BUILTIN_STACK_GUARD
+	bool "Thread stack guards, by the stack limit registers"
+	depends on CPU_CORTEX_M_HAS_SPLIM
+	help
+	  Each thread's PSPLIM is set at every switch, and MSPLIM for the boot and interrupt
+	  stacks at boot. Implied by ARM_STACK_PROTECTION where there are the registers.
 
 if CPU_CORTEX_M
 rsource "tz/Kconfig"

@@ -17,3 +17,25 @@ config ARM_MPU
 	select ARCH_HAS_USERSPACE
 	help
 	  Regions for the kernel's code and data, and for each user thread's domain.
+
+config MPU_STACK_GUARD
+	bool "Thread stack guards, by an MPU region"
+	depends on ARM_MPU
+	depends on CPU_CORTEX_M && !ARMV8_M_MAINLINE
+	depends on MULTITHREADING
+	select THREAD_STACK_INFO
+	help
+	  A region nothing may access, privileged code included, at the bottom of the running
+	  thread's stack, moved there at every switch, and so the fault a thread runs into when it
+	  overflows. On the Armv7-M MPU, as Zephyr's: the highest region, which wins where it
+	  overlaps another, so user mode's domains have one region fewer. 32 bytes, the smallest
+	  region and the size of the frame an exception stacks, aligned to its size above the
+	  STACK_SENTINEL canary. Armv8-M has BUILTIN_STACK_GUARD instead; PMSAv8-R has neither yet.
+
+config MPU_STACK_GUARD_MIN_SIZE_FLOAT
+	int "The stack guard's size, with an FP context to stack"
+	default 128
+	depends on MPU_STACK_GUARD && FPU
+	help
+	  An exception taken by a thread with an FP context stacks 26 words, or 27 aligned, not 8,
+	  and none of it may go past the guard to what's below the stack. A power of two.
