@@ -2,16 +2,22 @@ load("//build:defs.bzl", "hermes_test")
 load("//build:registry.bzl", "DISK_ARGS")
 
 # Every port that saves its registers for a dump, on its first board, and the variants of each whose
-# trap path differs: Cortex-M with an FPU's longer frame, RISC-V in supervisor mode, and several CPUs.
+# trap path differs: Cortex-M with an FPU's longer frame and Armv6-M's Thumb-1, RISC-V in supervisor
+# mode and RV32E's half of the registers, and 32-bit x86 on both of its CPUs.
 COREDUMP_BOARDS = [
     "qemu_arm64",
+    "qemu_cortex_m0",
     "qemu_cortex_m3",
     "qemu_cortex_m4f",
     "qemu_cortex_m33",
     "qemu_riscv32",
+    "qemu_riscv32e",
     "qemu_riscv64",
     "qemu_riscv64_sv39",
+    "qemu_x86",
     "qemu_x86_64",
+    "qemu_x86_lakemont",
+    "qemu_xtensa",
 ]
 
 # A fault with registers and memory the image chose, dumped on the console as Zephyr's logging backend
@@ -54,19 +60,35 @@ hermes_test(
     timeout_secs = 60,
 )
 
-# Kept in flash in retained RAM, on every board that dumps, through a reboot that the fatal error handler
-# asks for, then printed by the next boot and read as one from the console would be.
+# Kept in flash in retained RAM, on every board that dumps and can reset itself, through a reboot that
+# the fatal error handler asks for, then printed by the next boot and read as one from the console would
+# be. QEMU's Xtensa `sim` has nothing that resets it.
 hermes_test(
     name = "stored_retained",
     srcs = [
         "stored.rs",
         "common.rs",
     ],
-    boards = COREDUMP_BOARDS,
+    boards = [b for b in COREDUMP_BOARDS if b not in ["qemu_cortex_m0", "qemu_xtensa"]],
     conf = "stored_retained.conf",
     coredump = True,
     expect_resets = 1,
     overlay = "retained.overlay",
+    timeout_secs = 60,
+)
+
+# The same on a Cortex-M0, whose 16 KiB of RAM has room for 4 KiB of flash.
+hermes_test(
+    name = "stored_retained_small",
+    srcs = [
+        "stored.rs",
+        "common.rs",
+    ],
+    boards = ["qemu_cortex_m0"],
+    conf = "stored_retained_small.conf",
+    coredump = True,
+    expect_resets = 1,
+    overlay = "retained_small.overlay",
     timeout_secs = 60,
 )
 

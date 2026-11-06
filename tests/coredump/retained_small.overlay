@@ -1,0 +1,21 @@
+/* Flash in retained RAM, as retained.overlay has it, in one erase block of 4 KiB, for a board with little RAM. */
+/ {
+    sim_flash: sim-flash {
+        compatible = "hermes,sim-flash";
+        reg = <0x0 0x1000>;
+        erase-block-size = <0x1000>;
+        write-block-size = <4>;
+        retained;
+
+        partitions {
+            compatible = "fixed-partitions";
+            #address-cells = <1>;
+            #size-cells = <1>;
+
+            coredump_partition: partition@0 {
+                label = "coredump";
+                reg = <0x0 0x1000>;
+            };
+        };
+    };
+};

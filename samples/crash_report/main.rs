@@ -29,7 +29,7 @@ fn parse_reading(_reading: &[u8]) -> u32 {
         core::arch::asm!("unimp", options(noreturn));
         #[cfg(any(target_arch = "arm", target_arch = "aarch64"))]
         core::arch::asm!("udf #0", options(noreturn));
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         core::arch::asm!("ud2", options(noreturn));
     }
 }
@@ -74,6 +74,8 @@ fn target_name(code: u16) -> &'static str {
         target::RISC_V => "RISC-V",
         target::ARM64 => "AArch64",
         target::X86_64 => "x86_64",
+        target::X86 => "x86",
+        target::XTENSA => "Xtensa",
         _ => "an unknown CPU",
     }
 }
@@ -86,6 +88,10 @@ fn pc_of(code: u16, registers: &[u8]) -> Option<u64> {
         (target::RISC_V, _) => (32, 8),
         (target::ARM64, _) => (21, 8),
         (target::X86_64, _) => (12, 8),
+        // After the vector, the error code and eax to edi.
+        (target::X86, _) => (10, 4),
+        // After the word of SoC, version and toolchain.
+        (target::XTENSA, _) => (1, 4),
         _ => return None,
     };
     let mut word = [0; 8];

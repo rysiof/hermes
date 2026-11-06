@@ -3684,9 +3684,9 @@ block for it:
 | x86_64 | `X86_64`, version 1, with `CONFIG_EXCEPTION_DEBUG`'s callee-saved registers | The trap frame, and rbp and r12 to r15 as they are |
 | Armv7-M and later | `ARM_CORTEX_M`, version 2: the hardware's frame, SP, r4 to r11 | The frame on MSP or PSP; SP from where the frame ends, past the FPU's 18 words if it stacked them and the word it may have added to align |
 
-The others save nothing, and a dump from them would have no registers: Armv6-M, which has the same frame but no way to store
-r8 to r11 without more care than it's had; RV32E; 32-bit Arm's A and R profiles, for which Zephyr has no target code; MIPS, SPARC,
-Xtensa and 32-bit x86, which Zephyr has a target code for and Hermes no fatal frame to take it from. Kconfig says which with
+Armv6-M, RV32E, 32-bit x86 and Xtensa followed, in §7.54. The others save nothing, and a dump from them would have no
+registers: 32-bit Arm's A and R profiles, for which Zephyr has no target code, and MIPS and SPARC, for which it has none
+either. Kconfig says which with
 `ARCH_SUPPORTS_COREDUMP`, which `DEBUG_COREDUMP` needs. A fault that a page fault handler couldn't resolve, on AArch64 with
 paging, reaches `hermes_fatal` another way, without its registers. On a machine with several CPUs the static is shared, and a
 second CPU faulting at the same moment would overwrite the first.
@@ -3825,7 +3825,7 @@ test fails. That's coarser than the host's tests, which cut inside a write; it's
 was never told the power would go. For ZMS, each boot fills its open sector nearly full first, so that a cut can land in a sector's
 closing and a garbage collection, and all 6 cuts on each of the three boards landed while it was writing.
 
-**Mutations.** `ci/mutation_test.py reliability:` has one for each protection, 49 in all: for core dumps, each CRC of a stored dump, the
+**Mutations.** `ci/mutation_test.py reliability:` has one for each protection, 55 in all, six of them §7.54's: for core dumps, each CRC of a stored dump, the
 erase before one, a dump too big or a write that failed never getting a header, a register of each port's in the wrong place or left out,
 Cortex-M's frame with the FPU's words and with the word of alignment, the stack dumped from the wrong place, and a fault taken for a
 panic; for retention, the prefix, the checksum, its polynomial, and the boot mode believed from an area that isn't valid; for ZMS and
@@ -5624,6 +5624,44 @@ counter, the coverage threshold and the test-code filter, put the heap in the pr
 Limits: no hardware, so every *runs* here is QEMU's or the simulator's; timing measured under `-icount`; the tools are
 unqualified, which §8 of the manual sets out with what would qualify each; and the requirements cover the kernel core only.
 
+### 7.54 Core dumps on Armv6-M, RV32E, 32-bit x86 and Xtensa
+
+Item 2d of `docs/ARCH_ALIGNMENT.md`. §7.39's core dumps had registers from four ports; these four now save theirs too, each
+in Zephyr's own block for it, and `ARCH_SUPPORTS_COREDUMP` is selected as Zephyr selects it: by `ARM` for any `CPU_CORTEX_M`,
+by `RISCV` and by `X86` unconditionally, and for Xtensa by the arch, as Zephyr's dc233c SoC does, there being no SoC symbol
+for QEMU's. All are *runs*.
+
+| Port, board | Zephyr's target and block | Saved from |
+|---|---|---|
+| Armv6-M, `qemu_cortex_m0` | `ARM_CORTEX_M`, version 2, as on v7-M | r4 to r11 first, as they still are: Thumb-1 stores only r0 to r7, so `stmia` takes r4 to r7, then r8 to r11 are moved into r4 to r7 and stored after them. r0 to r3 are free for that, being in the hardware's frame. Then the frame's 8 words are copied through r4 to r7, and SP is where the frame ends, plus the word xPSR's bit 9 says was added to align it. No FPU, so no longer frame |
+| RV32E, `qemu_riscv32e` | `RISC_V`, version 3: Zephyr's 33 slots, with x16 to x31 zero, as Zephyr's `memset` leaves them | The trap path already saved what RV32E has, and only that; only its Kconfig and the port's `cfg` kept it from being used |
+| 32-bit x86, `qemu_x86` and `qemu_x86_lakemont` | `X86`, version 1: vector, error code, eax, ecx, edx, ebx, esp, ebp, esi, edi, eip, eflags, cs | `__trap_common`'s frame for the vector, the code and eax to edx; ebp, esi and edi as they are; ESP is just past the CPU's frame of eip, cs and eflags, as in ring 0 it pushes no stack pointer |
+| Xtensa, `qemu_xtensa` (dc233c) | `XTENSA`, version 1, block header version 2: SoC `DC233C`, toolchain 0, then PC, EXCCAUSE, EXCVADDR, SAR, PS, SCOMPARE1, a0 to a15, LBEG, LEND, LCOUNT | `__exception` already saves every register in its frame before it knows whether it's an interrupt. On the fatal path it now stores where the frame is, with EXCCAUSE and EXCVADDR, and the port builds the block from the frame. Toolchain 0 is what Zephyr's build writes for a compiler that's neither the SDK's GCC nor XCC, as LLVM is |
+
+The Xtensa fault path saves enough because windows are off (call0, §7.26): a0 to a15 are all the address registers there are,
+and none of them is left for a window overflow to spill. Nothing is conditional in `port.s`, which has no preprocessor; the three
+words are written on every fatal exception, and read only with `DEBUG_COREDUMP`.
+
+**Tests.** `tests/coredump`'s `COREDUMP_BOARDS` has the five boards, so `fault` runs on 13. Each image says what its dump
+must hold, and `tools/coredump`, Zephyr's parser and GDB through `coredump_gdbserver.py` each have to agree: the PC at
+`hermes_coredump_fault_here`, the stack pointer, every register the fault set and the marker on the stack. Thumb-1 can't take
+r8 to r12 as `asm!` operands, nor RV32E s1, nor i586 esi and ebp, so those are loaded inside the assembly; RV32E's dump is also
+held to a6, a7, s2, s11, t3 and t6 being zero. Stable Rust has no `asm!` for Xtensa, so `port.s` has
+`hermes_xtensa_probe_coredump_fault`, which loads a3 to a15 from a table and faults, and `hermes_xtensa_probe_sp`.
+`stored_retained` runs on the x86 boards and RV32E; the Cortex-M0's 16 KiB of RAM has room only for 4 KiB of retained flash,
+`stored_retained_small`, and Xtensa's `sim` can't reset. `samples/crash_report` runs on the three that have the room and
+a reset, and names ia32's target and finds its PC.
+
+Two readers needed changes. `coredump_check.py` knows `EM_386` and `EM_XTENSA`, and the registers' numbers in Zephyr's x86 and
+dc233c GDB stubs. GDB reads none of Xtensa's: it numbers an Xtensa's registers by the core configuration built into it, and only
+Zephyr's SDK has a GDB for the dc233c, so that board's dump is held to by the two parsers, and the check says so. And GDB 17
+hangs after connecting to an RV32E image's dump, with the stub's 33-register `g` packet against a description of x0 to x15, so
+it's given a copy of the image with `EF_RISCV_RVE` cleared, which it reads by RV32I's numbering, the block's own.
+
+**Mutations.** Six, in `reliability:`: Armv6-M's r4 to r11 a slot out, and its alignment word ignored; RV32E's a5 taken from
+a4's slot; ia32's ebp slot given esi, and its ESP without the CPU's frame; and Xtensa's a2 to a15 read a word out. Each is caught
+by the board's `fault` test.
+
 ## 8. Physical boards
 
 None yet. The nearest are the three real boards of §7.47, built for the boards themselves and run on Renode's models of their SoCs.
@@ -5818,7 +5856,7 @@ C (§7.46) needs the host's clang, 18 or later, with `llvm-ar` and `llvm-objcopy
 compiles to is that clang's, with its freestanding headers; Fedora 43's clang 21.1.8 is what's been run. No host libc,
 crt files, compiler-rt or linker is used.
 
-Core dump tests (§7.39) need the host's GDB with the AArch64, Arm, RISC-V and x86_64 targets in it, as Fedora's
+Core dump tests (§7.39, §7.54) need the host's GDB with the AArch64, Arm, RISC-V, i386 and x86_64 targets in it, as Fedora's
 `gdb` has, and fail without it rather than pass with less checked.
 
 ## 12. Implementation plan

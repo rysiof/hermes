@@ -131,6 +131,8 @@ __xtensa_vectors:
     .long hermes_irq_exit
 .Lhermes_fatal:
     .long hermes_fatal
+.Lfault:
+    .long hermes_xtensa_fault
     .balign 4
 __exception:
     addi a1, a1, -FRAME
@@ -230,7 +232,12 @@ __exception:
     rfe
 
     # Any exception that isn't an interrupt: with no user mode, always the kernel's own, and fatal.
+    # Where its frame is, with every register as it was, and EXCCAUSE and EXCVADDR, for a core dump.
 1:  rsr a3, excvaddr
+    l32r a4, .Lfault
+    s32i a2, a4, 4
+    s32i a3, a4, 8
+    s32i a12, a4, 0
     # An illegal instruction has nothing to say of an address but where it is.
     bnez a2, 5f
     rsr a3, epc1
@@ -484,3 +491,41 @@ hermes_xtensa_probe_switch:
     l32i a15, a1, 16
     addi a1, a1, 32
     ret
+
+    # hermes_xtensa_probe_sp() -> its caller's stack pointer, which call0 doesn't move.
+    .balign 4
+    .global hermes_xtensa_probe_sp
+hermes_xtensa_probe_sp:
+    mov a2, a1
+    ret
+
+    # hermes_xtensa_probe_coredump_fault(marker, values) -> !: keeps the marker in a2, loads a4 to a15
+    # and then a3 from the 13 words at values, and faults at hermes_coredump_fault_here, for a core
+    # dump to be held to them. There's no asm! for Xtensa, so tests/coredump can't do this itself.
+    .balign 4
+    .global hermes_xtensa_probe_coredump_fault
+hermes_xtensa_probe_coredump_fault:
+    l32i a4, a3, 0
+    l32i a5, a3, 4
+    l32i a6, a3, 8
+    l32i a7, a3, 12
+    l32i a8, a3, 16
+    l32i a9, a3, 20
+    l32i a10, a3, 24
+    l32i a11, a3, 28
+    l32i a12, a3, 32
+    l32i a13, a3, 36
+    l32i a14, a3, 40
+    l32i a15, a3, 44
+    l32i a3, a3, 48
+    .global hermes_coredump_fault_here
+hermes_coredump_fault_here:
+    ill
+1:  j 1b
+
+    # Saved by a fatal exception: where its frame is, then EXCCAUSE and EXCVADDR. See `lib.rs`.
+    .section .bss.xtensa_fault, "aw", @nobits
+    .balign 4
+    .global hermes_xtensa_fault
+hermes_xtensa_fault:
+    .skip 12

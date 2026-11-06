@@ -1089,7 +1089,7 @@ unsafe impl Arch for Cpu {
         4
     }
 
-    #[cfg(all(CONFIG_DEBUG_COREDUMP, not(CONFIG_RISCV_ISA_RV32E)))]
+    #[cfg(CONFIG_DEBUG_COREDUMP)]
     fn coredump_registers(out: &mut [u8]) -> Option<(u16, usize)> {
         coredump::registers(out)
     }
@@ -1374,7 +1374,8 @@ mod coredump {
     static mut hermes_fault_regs: [usize; WORDS + 1] = [0; WORDS + 1];
 
     /// Zephyr's architecture block, version 3 with 32-bit registers and 4 with 64-bit: all 33 of them.
-    #[cfg_attr(CONFIG_RISCV_ISA_RV32E, allow(dead_code))]
+    /// RV32E's is version 3 too, as Zephyr's: x16 to x31 aren't there, and their slots stay zero, as
+    /// the trap path never writes them.
     pub fn registers(out: &mut [u8]) -> Option<(u16, usize)> {
         // SAFETY: written only by the trap path on its way to a fatal error, which doesn't return, and
         // read by that error's handling. A plain copy of words.

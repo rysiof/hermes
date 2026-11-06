@@ -33,7 +33,7 @@ EXPECT_RE = re.compile(r"HERMES-COREDUMP-EXPECT (?:(register) (\w+)=(0x[0-9a-f]+
 STORED_LINE = "HERMES-COREDUMP-FROM-STORAGE"
 
 # Which target an ELF machine is, in a dump's header.
-MACHINES = {"EM_RISCV": 4, "EM_AARCH64": 6, "EM_ARM": 3, "EM_X86_64": 2}
+MACHINES = {"EM_RISCV": 4, "EM_AARCH64": 6, "EM_ARM": 3, "EM_X86_64": 2, "EM_386": 1, "EM_XTENSA": 5}
 
 # Zephyr's gdbstubs number registers as GDB does, which isn't the order of a dump's block.
 _RISCV = {name: index for index, name in enumerate(coredump_decode._RISCV)}
@@ -45,9 +45,18 @@ ZEPHYR_REGISTER_NUMBERS = {
         "rax": 0, "rbx": 1, "rcx": 2, "rdx": 3, "rsi": 4, "rdi": 5, "rbp": 6, "rsp": 7,
         **{f"r{i}": i for i in range(8, 16)}, "rip": 16, "eflags": 17,
     },
+    1: {"eax": 0, "ecx": 1, "edx": 2, "ebx": 3, "esp": 4, "ebp": 5, "esi": 6, "edi": 7, "eip": 8, "eflags": 9, "cs": 10},
+    # As Zephyr's gdbstub has the dc233c's, which is the only Xtensa a dump here is for.
+    5: {
+        "pc": 0, "exccause": 93, "excvaddr": 99, "sar": 36, "ps": 42, "scompare1": 44,
+        **{f"a{i}": 105 + i for i in range(16)}, "lbeg": 33, "lend": 34, "lcount": 35,
+    },
 }
 # What GDB calls the PC, and the registers a dump calls otherwise.
-GDB_NAMES = {2: {"pc": "rip"}, 6: {"lr": "x30", "fp": "x29"}}
+GDB_NAMES = {2: {"pc": "rip"}, 1: {"pc": "eip"}, 6: {"lr": "x30", "fp": "x29"}}
+# Targets no GDB on the host can read a dump of, and why. GDB numbers an Xtensa's registers by its core's
+# configuration, built into it: Zephyr's SDK has one for the dc233c, and no GDB that's packaged does.
+NO_GDB = {5: "no GDB on the host is built for the dc233c's Xtensa configuration, so only the two parsers read it"}
 
 
 class Expectations:
@@ -152,6 +161,8 @@ def zephyr_reading(log_path, bin_path, image):
             reading.registers = {name: stub.registers[number] for name, number in numbers.items() if number in stub.registers}
             if target == 2:
                 reading.registers["pc"] = reading.registers.get("rip")
+            if target == 1:
+                reading.registers["pc"] = reading.registers.get("eip")
             reading.memory = [(region["start"], region["data"]) for region in log.get_memory_regions()]
             return reading, []
         finally:
@@ -160,8 +171,38 @@ def zephyr_reading(log_path, bin_path, image):
         log.close()
 
 
+# The ELF header's flag for RV32E's ABI, and where e_flags is in a 32-bit ELF header.
+EF_RISCV_RVE = 0x8
+E_FLAGS_32 = 0x24
+
+
+def image_for_gdb(image, directory):
+    """The image as GDB is given it. GDB 17 hangs once it's connected, on an RV32E image, whose
+    description has x0 to x15 where Zephyr's block, and so its GDB stub's `g` packet, has all 33 slots:
+    a copy without the RVE flag is read by RV32I's numbering, which is the block's."""
+    with open(image, "rb") as f:
+        data = bytearray(f.read())
+    # Only a 32-bit ELF can be RV32E.
+    if data[4] != 1:
+        return image
+    with open(image, "rb") as f:
+        elf = ELFFile(f)
+        if elf["e_machine"] != "EM_RISCV" or not elf["e_flags"] & EF_RISCV_RVE:
+            return image
+    flags = int.from_bytes(data[E_FLAGS_32 : E_FLAGS_32 + 4], "little") & ~EF_RISCV_RVE
+    data[E_FLAGS_32 : E_FLAGS_32 + 4] = flags.to_bytes(4, "little")
+    copy = os.path.join(directory, "image_rv32i.elf")
+    with open(copy, "wb") as f:
+        f.write(data)
+    print("GDB is given the image without its RVE flag: see image_for_gdb")
+    return copy
+
+
 def gdb_reading(image, bin_path, target, expected, pc_address):
     """What GDB says, through Zephyr's GDB server: the PC, the registers, and memory."""
+    if target in NO_GDB:
+        print(f"Not read by GDB: {NO_GDB[target]}")
+        return []
     gdb = shutil.which("gdb")
     if gdb is None:
         return ["GDB isn't on this host, and it's what a dump is for"]
@@ -245,5 +286,5 @@ def verdict(image, output, status, success, timed_out):
                 if f.read() != raw:
                     problems.append("Zephyr's serial log parser made other bytes of the console than tools/coredump")
             problems += check_dump(zephyr, expected, machine, pc_address, "Zephyr's parser")
-            problems += gdb_reading(image, bin_path, zephyr.target, expected, pc_address)
+            problems += gdb_reading(image_for_gdb(image, directory), bin_path, zephyr.target, expected, pc_address)
     return problems

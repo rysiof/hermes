@@ -65,7 +65,7 @@ building; `ci/mutation_test.py` has `arch: HW_STACK_PROTECTION, and still no PSP
 | User mode | Cortex-M, Cortex-R, arm64, RISC-V (PMP), x86 32 and 64, Xtensa (MMU/MPU) | Cortex-M (not v6-M), Cortex-A, Cortex-R52, arm64, RISC-V (PMP, Sv32/39), x86_64, sim | **2a**: 32-bit x86, by paging. **2b**: Xtensa dc233c, by its MMU |
 | Demand paging | arm64, x86 32 | Cortex-A, arm64, RISC-V Sv, x86_64 | **2a**: 32-bit x86 |
 | HW stack protection | Cortex-M (PSPLIM or MPU guard), arm64-R, RISC-V (PMP guard), x86 (guard pages) | v8-M PSPLIM; guard pages for mapped stacks | **2c**: an MPU guard on v7-M, a PMP guard on RISC-V in M-mode |
-| Core dumps | Cortex-M, arm64, RISC-V, x86 32 and 64, Xtensa | Cortex-M (not v6-M), arm64, RISC-V (not RV32E), x86_64 | **2d**: v6-M, RV32E, 32-bit x86, Xtensa |
+| Core dumps | Cortex-M, arm64, RISC-V, x86 32 and 64, Xtensa | Cortex-M (not v6-M), arm64, RISC-V (not RV32E), x86_64 | **2d**, done: v6-M, RV32E, 32-bit x86 (and Lakemont) and Xtensa run, in Zephyr's block for each, on all 13 boards of `tests/coredump`; GDB doesn't read Xtensa's, for want of a dc233c GDB on the host. `DESIGN.md` §7.54 |
 | FPU sharing | Cortex-M4F/M7/M33/M55, A/R, arm64, RISC-V F/D, x86, Xtensa, SPARC (by SoC) | M4F, A15F, arm64 FP, x86 x87 | **2e**: RISC-V F/D, on a `riscv64gc` board; M33 and M55 with FP |
 | Semihosting API | Arm, arm64, RISC-V, Xtensa | used only to exit | **2f**: `SEMIHOST` and its calls, on those four |
 | Zero-latency and direct interrupts | Cortex-M (`ZERO_LATENCY_IRQS`), direct on Arm, RISC-V, x86 32, posix | none: Cortex-M masks by PRIMASK | **2g**: BASEPRI on v7-M and later, and `irq::connect_direct` |

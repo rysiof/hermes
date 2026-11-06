@@ -22,7 +22,10 @@ fn faults() {
 }
 
 #[cfg(CONFIG_MULTITHREADING)]
-hermes::thread!(FAULTS, stack = 8192, priority = 5, faults);
+/// Less on Armv6-M, whose Cortex-M0 has 16 KiB of RAM in all, a quarter of it kept for the dump.
+const FAULTS_STACK: usize = if cfg!(CONFIG_ARMV6_M_ARMV8_M_BASELINE) { 2048 } else { 8192 };
+
+hermes::thread!(FAULTS, stack = FAULTS_STACK, priority = 5, faults);
 
 fn first_boot() {
     // A partition that's never had a dump, or one left from another run, has none to find.
