@@ -46,6 +46,14 @@ pub trait MemProtect {
     /// Sets whether the kernel can run code in a range: loaded drivers need this. Writable
     /// or executable, not both, where the hardware can enforce that.
     fn set_kernel_executable(start: usize, size: usize, executable: bool) -> Result<(), MemError>;
+    /// With MPU_STACK_GUARD or PMP_STACK_GUARD: the size of the stack guard, a power of two that
+    /// its start is aligned to. Zero where the hardware doesn't guard stacks.
+    const STACK_GUARD_SIZE: usize = 0;
+    /// With interrupts masked, at a switch: makes `[start, start + STACK_GUARD_SIZE)`, the bottom of
+    /// the stack of the thread about to run, a place the kernel can't touch either, so a thread that
+    /// runs into it faults. Zero takes the guard away, as for a user thread, whose kernel stack this
+    /// doesn't guard. Replaces the one before, wherever it was.
+    fn set_stack_guard(_start: usize) {}
 }
 
 #[cfg(CONFIG_ARM_MMU)]

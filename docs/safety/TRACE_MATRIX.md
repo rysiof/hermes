@@ -5,9 +5,9 @@ BUILD files and `docs/safety/fmea.toml`. Don't edit it: `bazel run //tools/safet
 and `//tools/safety:repo_test` fails when it's out of date.
 
 - Requirements: 57
-- Tagged test cases: 198
-- Test targets: 60, on 49 boards (`host` is the build machine)
-- Failure modes: 34, shown caught by 98 mutations
+- Tagged test cases: 199
+- Test targets: 63, on 49 boards (`host` is the build machine)
+- Failure modes: 35, shown caught by 100 mutations
 
 ## Scheduler
 
@@ -95,7 +95,7 @@ and `//tools/safety:repo_test` fails when it's out of date.
 | ID | Requirement | Verified by | Targets | Boards | Mutations |
 |---|---|---|---|---|---|
 | HRM-STACK-001 | The sentinel catches an overflow at the next switch | `tests/meta/stack_overflow.rs` `overflow_is_detected` | `//tests/meta:stack_overflow` | 42: hifive1_revb, nrf52840dk, qemu_arm64, qemu_arm64_el2, qemu_arm64_el3, qemu_arm64_fp, qemu_arm64_gicv2, qemu_arm64_max, qemu_cortex_a15, qemu_cortex_a15f, qemu_cortex_a57, qemu_cortex_a7, qemu_cortex_a72, qemu_cortex_a76, qemu_cortex_a9, qemu_cortex_m0, qemu_cortex_m3, qemu_cortex_m33, qemu_cortex_m4, qemu_cortex_m4f, qemu_cortex_m55, qemu_cortex_m7, qemu_cortex_r52, qemu_leon3, qemu_malta, qemu_raspi3b, qemu_riscv32, qemu_riscv32_sv32, qemu_riscv32_xip, qemu_riscv32e, qemu_riscv64, qemu_riscv64_hyp, qemu_riscv64_sv39, qemu_sifive_u, qemu_versal, qemu_x86, qemu_x86_64, qemu_x86_lakemont, qemu_xtensa, qemu_zcu102, qemu_zynq_a9, stm32f4_disco | 1 |
-| HRM-STACK-002 | Hardware stack limits where the CPU has them | `tests/arch_conformance/stack_limit.rs` | `//tests/arch_conformance:stack_limit` | 3: qemu_cortex_m33, qemu_cortex_m33_ns, qemu_cortex_m55 | 2 |
+| HRM-STACK-002 | Hardware stack limits where the CPU has them | `tests/arch_conformance/stack_guard.rs`<br>`tests/arch_conformance/stack_limit.rs` | `//tests/arch_conformance:stack_guard_mpu`<br>`//tests/arch_conformance:stack_guard_off`<br>`//tests/arch_conformance:stack_guard_pmp`<br>`//tests/arch_conformance:stack_limit` | 11: qemu_cortex_m3, qemu_cortex_m33, qemu_cortex_m33_ns, qemu_cortex_m4, qemu_cortex_m4f, qemu_cortex_m55, qemu_cortex_m7, qemu_riscv32, qemu_riscv64, qemu_riscv64_smp, qemu_sifive_u | 4 |
 | HRM-STACK-003 | A user thread's overflow ends only that thread | `tests/user/main.rs` `overflowing_the_stack_ends_the_thread` | `//tests/user:user` | 31: native_sim, qemu_arm64, qemu_arm64_el2, qemu_arm64_el3, qemu_arm64_fp, qemu_arm64_gicv2, qemu_arm64_max, qemu_cortex_a15, qemu_cortex_a15f, qemu_cortex_a57, qemu_cortex_a7, qemu_cortex_a72, qemu_cortex_a76, qemu_cortex_a9, qemu_cortex_m3, qemu_cortex_m33, qemu_cortex_m4, qemu_cortex_m4f, qemu_cortex_m55, qemu_cortex_m7, qemu_cortex_r52, qemu_raspi3b, qemu_riscv32, qemu_riscv32_sv32, qemu_riscv64, qemu_riscv64_hyp, qemu_riscv64_sv39, qemu_versal, qemu_x86_64, qemu_zcu102, qemu_zynq_a9 | 0 |
 | HRM-STACK-004 | Guard pages under stacks with an MMU | `tests/mm/guard_below.rs`<br>`tests/mm/guard_stack.rs` | `//tests/mm:guard_below`<br>`//tests/mm:guard_stack`<br>`//tests/mm:guard_stack_paging` | 19: qemu_arm64, qemu_arm64_el2, qemu_arm64_el3, qemu_arm64_fp, qemu_arm64_gicv2, qemu_arm64_max, qemu_cortex_a15, qemu_cortex_a15f, qemu_cortex_a57, qemu_cortex_a7, qemu_cortex_a72, qemu_cortex_a76, qemu_cortex_a9, qemu_raspi3b, qemu_riscv32_sv32, qemu_riscv64_sv39, qemu_versal, qemu_x86_64, qemu_zcu102 | 1 |
 
@@ -148,6 +148,7 @@ and `//tools/safety:repo_test` fails when it's out of date.
 | FM-STACK-01 | stack protection | a stack overflow isn't noticed | HRM-STACK-001 | `safety: stack: sentinel never checked` |
 | FM-STACK-02 | stack protection | the hardware stack limit isn't set for a thread | HRM-STACK-002 | `armm: m33 no stack limit`<br>`armm: m55 stack limit from no thread` |
 | FM-STACK-03 | stack protection | running off a stack's guard page on x86-64 isn't reported | HRM-STACK-004 | `paging: x86 double fault on the stack that's gone` |
+| FM-STACK-04 | stack protection | the MPU or PMP stack guard doesn't stop the kernel | HRM-STACK-002 | `arch: MPU_STACK_GUARD, and the guard lets the kernel in`<br>`arch: PMP_STACK_GUARD, and machine mode not held to it` |
 | FM-FATAL-01 | fatal errors | a kernel fault is handled as a user fault | HRM-FATAL-001 | `armar: a kernel fault is taken for a user fault` |
 | FM-TOOL-01 | test runner | the runner passes an image that didn't finish, or reported fewer cases | HRM-TOOL-001 | `safety: runner: case count not compared`<br>`safety: runner: a missing end line passes` |
 | FM-WDT-01 | hardware watchdog | the watchdog doesn't reset, can't be fed, or its reset isn't recognised | HRM-WDT-001 | `time: CMSDK watchdog never resets`<br>`time: CMSDK watchdog feeding does nothing`<br>`time: CMSDK watchdog takes twice too long`<br>`time: simulated watchdog never bites`<br>`time: simulated watchdog can't be fed`<br>`time: TCO told not to reset`<br>`time: TCO feeding does nothing`<br>`time: 6300ESB never enabled`<br>`time: watchdogs aren't asked about resets` |

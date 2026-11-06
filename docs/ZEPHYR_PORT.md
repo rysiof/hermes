@@ -148,6 +148,7 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | `lib/os/onoff`, `sys_notify`, `lib/mem_blocks`, `OBJ_CORE` | `onoff`, `notify`, `mem_blocks`, `obj_core` | *runs* | `tests/libs` |
 | `lib/os/p4wq` | `hermes::p4wq` | *runs* | Declared threads, and a fixed queue |
 | `k_thread_suspend`, `_resume`, `k_wakeup`, `k_thread_priority_set` | `Thread::suspend`, `resume`, `wakeup`, `set_priority` | *runs* | Across CPUs too. A priority change keeps what a mutex lends |
+| `HW_STACK_PROTECTION`: `ARM_STACK_PROTECTION`, `BUILTIN_STACK_GUARD`, `MPU_STACK_GUARD`, `MPU_STACK_GUARD_MIN_SIZE_FLOAT`, `PMP_STACK_GUARD`, `PMP_STACK_GUARD_MIN_SIZE` | PSPLIM on Armv8-M; an MPU region on Armv7-M; a PMP entry under `mstatus.MPRV` on RISC-V in machine mode | *runs* | A thread's overflow faults at its stack's bottom, on 3 + 4 + 4 boards, where without it `STACK_SENTINEL` finds it later (`tests/arch_conformance:stack_guard_*`). Kernel threads only: user threads' kernel stacks, Cortex-R52's MPU, arm64 and RISC-V in S-mode *absent*. §7.53 |
 | `THREAD_NAME`, `INIT_STACKS`, `THREAD_RUNTIME_STATS` | The same options, and `thread::name`, `stack_unused`, `runtime_stats` | *runs* | And in the shell |
 | Per-thread data | `thread::local::ThreadLocal` | *runs* | Not compiler TLS, which stable Rust doesn't have |
 | `k_thread_create` from the heap | `thread::dynamic` | *runs* | |

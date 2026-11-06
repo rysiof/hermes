@@ -14,7 +14,9 @@ verification = ["test", "mutation"]
 id = "HRM-STACK-002"
 title = "Hardware stack limits where the CPU has them"
 statement = """On ARMv8-M (Cortex-M33, M55) the stack limit register is set for each thread, so an overflow faults
-before it writes below the stack."""
+before it writes below the stack. On ARMv7-M with an MPU (Cortex-M3, M4, M4F, M7) and on RISC-V with PMP in machine mode,
+a region no code may access is put over the bottom of each kernel thread's stack at every switch, so reaching it faults
+before the stack's lowest word is written."""
 rationale = "Detection at the write rather than at the next switch."
 verification = ["test", "mutation"]
 

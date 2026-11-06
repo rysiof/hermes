@@ -133,6 +133,15 @@ __fault_entry:
     pop {{r4, lr}}
     bx lr
 7:
+    .if {mpu_guard}
+    // The frame may be in the stack guard, which the kernel can't read either: the MPU goes off,
+    // which on the way to a fatal error costs nothing, rather than faulting again until lockup.
+    ldr r0, =0xe000ed94
+    movs r2, #0
+    str r2, [r0]
+    dsb
+    isb
+    .endif
     // Report the faulting PC, from whichever stack the hardware pushed its frame on.
     tst lr, #4
     ite eq
@@ -389,6 +398,7 @@ __boot_psp_top:
     fpu = const FPU as u32,
     coredump = const cfg!(CONFIG_DEBUG_COREDUMP) as u32,
     splim = const SPLIM as u32,
+    mpu_guard = const cfg!(CONFIG_MPU_STACK_GUARD) as u32,
     exc_return_saved = const EXC_RETURN_SAVED as u32,
     switch_frame_bytes = const (SWITCH_WORDS + FP_SAVED_WORDS) * size_of::<usize>(),
 );
@@ -397,9 +407,10 @@ __boot_psp_top:
 const FPU: bool = cfg!(target_abi = "eabihf");
 /// Whether this is Armv8-M, whose stacks have limit registers.
 const V8M: bool = cfg!(arm32_v8m);
-/// Whether the stack limit registers are set, as HW_STACK_PROTECTION asks: Armv8-M's
-/// CPU_CORTEX_M_HAS_SPLIM is what lets it be asked for.
-const SPLIM: bool = cfg!(CONFIG_HW_STACK_PROTECTION);
+/// Whether the stack limit registers are set, as BUILTIN_STACK_GUARD asks: Armv8-M's
+/// CPU_CORTEX_M_HAS_SPLIM is what lets it be asked for. Armv7-M's guard is the MPU's, in
+/// `hermes_drivers::memprot::armv7m_mpu`, with MPU_STACK_GUARD.
+const SPLIM: bool = cfg!(CONFIG_BUILTIN_STACK_GUARD);
 /// Whether each thread keeps its own EXC_RETURN in its switch frame, rather than every thread
 /// going back by the same one.
 const EXC_RETURN_SAVED: bool = FPU || cfg!(CONFIG_TRUSTED_EXECUTION_NONSECURE);
@@ -604,7 +615,7 @@ unsafe impl Arch for Cpu {
         unsafe { HERMES_KERNEL_SP = kernel_sp };
     }
 
-    #[cfg(CONFIG_HW_STACK_PROTECTION)]
+    #[cfg(CONFIG_BUILTIN_STACK_GUARD)]
     fn set_stack_limit(lowest: usize) {
         // The hardware ignores the low 3 bits, so this must not go down to meet them.
         let limit = lowest.next_multiple_of(8);

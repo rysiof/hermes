@@ -330,6 +330,16 @@ requirements = ["HRM-STACK-004"]
 mutations = ["paging: x86 double fault on the stack that's gone"]
 
 [[failure_mode]]
+id = "FM-STACK-04"
+item = "stack protection"
+failure = "the MPU or PMP stack guard doesn't stop the kernel"
+effect = "an overflow on ARMv7-M or RISC-V is found by the sentinel at the next switch, if at all, after it has written below the stack"
+severity = "medium"
+detection = "tests/arch_conformance's stack_guard_mpu and stack_guard_pmp, against stack_guard_off"
+requirements = ["HRM-STACK-002"]
+mutations = ["arch: MPU_STACK_GUARD, and the guard lets the kernel in", "arch: PMP_STACK_GUARD, and machine mode not held to it"]
+
+[[failure_mode]]
 id = "FM-FATAL-01"
 item = "fatal errors"
 failure = "a kernel fault is handled as a user fault"

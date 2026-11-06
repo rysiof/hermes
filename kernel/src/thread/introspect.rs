@@ -89,15 +89,12 @@ pub(super) fn paint_stack(stack: *mut u8, size: usize) {
 /// How many bytes of a thread's stack have never been used, so far: its low-water mark, in Zephyr
 /// `k_thread_stack_space_get`. It's from the first byte not holding the pattern, so what skipped over
 /// bytes, or wrote the pattern, is counted wrongly, always on the side of saying there's more left.
-/// The word at the bottom that the canary and stack limit take isn't available, and isn't counted.
+/// The word at the bottom that the canary and stack limit take isn't available, and isn't counted, nor
+/// is the stack guard, which can't be read, nor what's between the two.
 #[cfg(CONFIG_INIT_STACKS)]
 pub fn stack_unused(id: ThreadId) -> Option<usize> {
     let info = stack_info(id)?;
-    let reserved = if cfg!(CONFIG_STACK_SENTINEL) {
-        size_of::<usize>()
-    } else {
-        0
-    };
+    let reserved = super::reserved_bottom(info.start).min(info.size);
     let mut unused = 0;
     // Only ever reads downward from the top of what's unused, and the thread only ever goes on to write
     // more of it, so a stale answer is no worse than asking a moment ago. Interrupts stay enabled.

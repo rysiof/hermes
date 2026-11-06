@@ -85,6 +85,7 @@ xlen_asm!(
     # RV32E has no registers from x16 up, and ilp32e's a0 to a5 are all that it passes in registers.
     .equ HERMES_RV32E, {rv32e}
     .equ HERMES_MM, {mm}
+    .equ HERMES_PMP_GUARD, {pmp_guard}
     .equ HERMES_PAGING, {paging}
     .equ HERMES_COREDUMP, {coredump}
     .equ STATUS_IE, {status_ie}
@@ -241,6 +242,33 @@ __trap_entry:
     csrr t0, {tval}
     xor t0, t0, sp
     srli t0, t0, 12
+    bnez t0, 8f
+    csrrw t0, {scratch}, zero
+    csrr a0, {cause}
+    csrr a1, {epc}
+    IRQ_STACK_TOP
+    call hermes_fatal
+8:  csrrw t0, {scratch}, zero
+    .endif
+    .if HERMES_PMP_GUARD
+    # A load or store access fault by a thread under the stack guard, mstatus.MPRV, near its stack
+    # pointer, is the guard's: the stack it came on is what's at fault, so nothing is saved on it,
+    # and it's straight to the interrupt stack. Anything else, a bus error included, is as before.
+    csrw {scratch}, t0
+    csrr t0, {status}
+    srli t0, t0, 17
+    andi t0, t0, 1
+    beqz t0, 8f
+    csrr t0, {cause}
+    addi t0, t0, -5
+    beqz t0, 9f
+    addi t0, t0, -2
+    bnez t0, 8f
+9:  csrr t0, {tval}
+    sub t0, sp, t0
+    addi t0, t0, 2047
+    addi t0, t0, 2047
+    srli t0, t0, 13
     bnez t0, 8f
     csrrw t0, {scratch}, zero
     csrr a0, {cause}
@@ -507,6 +535,7 @@ __thread_start:
     s_mode = const cfg!(CONFIG_RISCV_S_MODE) as u32,
     rv32e = const cfg!(CONFIG_RISCV_ISA_RV32E) as u32,
     mm = const cfg!(CONFIG_MM) as u32,
+    pmp_guard = const cfg!(CONFIG_PMP_STACK_GUARD) as u32,
     paging = const cfg!(CONFIG_DEMAND_PAGING) as u32,
     coredump = const cfg!(CONFIG_DEBUG_COREDUMP) as u32,
     status = const csr::STATUS,
