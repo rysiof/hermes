@@ -54,11 +54,12 @@ fn compare_goes_off_at(high_from: u32) {
     let mut seen_before = 0;
     for _ in 0..1000 {
         wait_for_wrap();
+        let at_write = read(COUNT);
         write(CONFIG, read(CONFIG) & !CHANNEL_0_IP);
         let at_clear = read(COUNT);
         let config = read(CONFIG);
         let after = read(COUNT);
-        if at_clear < after && after < high_from {
+        if at_write <= at_clear && at_clear < after && after < high_from {
             assert_eq!(
                 config & CHANNEL_0_IP,
                 0,
@@ -68,20 +69,23 @@ fn compare_goes_off_at(high_from: u32) {
             );
             seen_before += 1;
         }
-        // Now let it go up, and catch it as soon as it says.
+        // Now let it go up, and catch it as soon as it says. Gone off by the count read after the flag,
+        // with the count before it short of `high_from`, is early, but only if it's not gone round since
+        // the clearing: a host that holds QEMU up between two reads can let it go off and go round.
+        let mut last = after;
         for _ in 0..TRIES {
+            let before = read(COUNT);
             let config = read(CONFIG);
             let count = read(COUNT);
+            if before < last || count < before {
+                break;
+            }
+            last = count;
             if config & CHANNEL_0_IP != 0 {
-                if count >= high_from && seen_before >= 3 {
+                assert!(count >= high_from, "it went off at {} before {}", count, high_from);
+                if seen_before >= 3 {
                     return;
                 }
-                // Unless it wrapped since that look, it's not gone off early.
-                if count >= high_from {
-                    break;
-                }
-                let next = read(COUNT);
-                assert!(next < count, "it went off at {} before {}", count, high_from);
                 break;
             }
         }

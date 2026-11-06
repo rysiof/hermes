@@ -1657,6 +1657,7 @@ MUTATIONS = [
  ("ptp: the Delay_Resp's correction ignored", 'kernel/kcore/src/ptp/port.rs', 'let t4 = receive.to_nanos() - header.correction_nanos();', 'let t4 = receive.to_nanos();', '//kernel/kcore:kcore_test'),
  ('ptp: delay from the wrong pairs', 'kernel/kcore/src/ptp/port.rs', 'let delay = ((t2 - t1) + (t4 - t3)) / 2;', 'let delay = ((t2 - t1) - (t4 - t3)) / 2;', '//kernel/kcore:kcore_test'),
  ('ptp: holdover at the last output', 'kernel/kcore/src/ptp/port.rs', 'clock.set_rate_ppb(now, -self.servo.drift());', 'let _ = clock;', '//kernel/kcore:kcore_test'),
+ ('gptp: holdover 300 ppm off, seen by the peer (100 is not: its first window is 8 s, 0.8 ms)', 'kernel/kcore/src/ptp/port.rs', 'clock.set_rate_ppb(now, -self.servo.drift());', 'clock.set_rate_ppb(now, -self.servo.drift() + 300_000.0);', '//samples/ptp:gptp_test_qemu_riscv64'),
  ("gptp: the link without the neighbour's rate", 'kernel/kcore/src/ptp/port.rs', 'let turnaround = (t4 - t1) as f64 * self.neighbor_rate_ratio;', 'let turnaround = (t4 - t1) as f64;', '//kernel/kcore:kcore_test'),
  ('gptp: asCapable however far', 'kernel/kcore/src/ptp/port.rs', 'let capable = (!self.config.gptp || delay <= self.config.neighbor_prop_delay_thresh) && self.rate_count > 1;', 'let capable = self.rate_count > 1;', '//kernel/kcore:kcore_test'),
  ('gptp: a silent neighbour stays asCapable', 'kernel/kcore/src/ptp/port.rs', '                    self.set_as_capable(false);\n', '', '//kernel/kcore:kcore_test'),

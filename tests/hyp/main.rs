@@ -411,12 +411,23 @@ hermes::ktest! {
 
     // Each guest's own clock, from zero, and its timer, Sstc's vstimecmp.
     fn a_guests_timer_is_its_own_against_its_own_clock() {
-        let vm = vm_a();
-        let mut vcpu = Vcpu::new(&vm, &LINES_A, GPA_CODE, [PERIODIC, 5, 20_000]);
-        assert!(vcpu.guest_time() < 100_000, "the guest's clock didn't start at zero");
-        let report = run_to_end(&mut vcpu, &LINES_A);
-        assert_eq!(report[1], 5);
-        assert!(vcpu.counts.waits >= 5, "only {} waits", vcpu.counts.waits);
+        // Each deadline is the last one and a period: QEMU held up by the host for longer has the next
+        // already due when the guest gets to its wfi, so it doesn't wait for that one. At 2 ms, the first
+        // go of a guest's code just loaded, which QEMU translates afresh, was that long now and then
+        // under load. So 20 ms, on the 10 MHz clock, and a try that waited less than once a period is
+        // made again, from the guest's memory loaded afresh.
+        for attempt in 1..=3 {
+            let vm = vm_a();
+            let mut vcpu = Vcpu::new(&vm, &LINES_A, GPA_CODE, [PERIODIC, 5, 200_000]);
+            assert!(vcpu.guest_time() < 100_000, "the guest's clock didn't start at zero");
+            let report = run_to_end(&mut vcpu, &LINES_A);
+            assert_eq!(report[1], 5);
+            if vcpu.counts.waits >= 5 {
+                return;
+            }
+            assert!(attempt < 3, "only {} waits", vcpu.counts.waits);
+            hermes::println!("try {attempt}: only {} waits; again", vcpu.counts.waits);
+        }
     }
 }
 

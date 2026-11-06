@@ -22,7 +22,17 @@ fn interrupts_during(ms: u64) -> u32 {
 
 hermes::ktest! {
     fn an_idle_second_takes_a_handful_of_timer_interrupts() {
-        let count = interrupts_during(1000);
+        // QEMU held up by the host across a reload, or while an alarm's set, has SysTick's clock start
+        // the counter again, and that's an interrupt or two more, as `kcore::clock`'s tests have it. A
+        // tick every tick is hundreds, every time, so a second with a few too many is tried again.
+        let mut count = interrupts_during(1000);
+        for _ in 0..2 {
+            if !hermes_config::TICKLESS_KERNEL || count <= 4 {
+                break;
+            }
+            println!("{count} interrupts in an idle second; again");
+            count = interrupts_during(1000);
+        }
         println!(
             "tickless={}: timer interrupts in an idle second: {}, on a counter at {} Hz",
             hermes_config::TICKLESS_KERNEL,

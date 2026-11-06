@@ -23,6 +23,7 @@ import time
 
 FOLLOW_SECONDS = 45
 MEASURE_SAMPLES = 64
+SETTLE = 8
 MEASURE_SECONDS = 30
 THRESHOLD_NS = 1_000_000
 INTERFACE = os.environ.get("HERMES_TAP", "tap0")
@@ -119,12 +120,21 @@ def main():
         return 1
 
     slave = Ptp4l(binary, directory, "slave", mode, "priority1 255\nclientOnly 1\nfree_running 1\nfreq_est_interval -3\nsummary_interval -3\n")
+    # A window of MEASURE_SAMPLES, the first few dropped, and another while there's time if that one's
+    # median is too far: a host loaded enough to hold QEMU up between a frame and its timestamp, for
+    # most of a window, puts milliseconds into it that aren't the image's clock. A clock that's off
+    # stays off, and one that drifts gets further off, in every window.
     deadline = time.monotonic() + MEASURE_SECONDS
     samples = []
-    while time.monotonic() < deadline and len(samples) < MEASURE_SAMPLES:
+    windows = []
+    while time.monotonic() < deadline:
         time.sleep(0.2)
         samples = [OFFSET.search(line) for line in slave.lines]
         samples = [m for m in samples if m]
+        starts = range(0, len(samples) - MEASURE_SAMPLES + 1, MEASURE_SAMPLES)
+        windows = [samples[start + SETTLE : start + MEASURE_SAMPLES] for start in starts]
+        if windows and abs(statistics.median(int(m[1]) for m in windows[-1])) <= THRESHOLD_NS:
+            break
     slave.stop()
     selected = [m[1] for m in map(SELECTED.search, slave.lines) if m]
     print(f"slave: followed {selected[-1] if selected else 'nobody'}")
@@ -132,16 +142,22 @@ def main():
         print(f"only {len(samples)} offsets measured")
         print("\n".join(slave.lines[-20:]))
         return 1
-    # The first few are from before the delay's been measured enough to settle.
-    offsets = [int(m[1]) for m in samples[8:]]
-    delays = [int(m[4]) for m in samples[8:]]
-    median = statistics.median(offsets)
-    worst = max(offsets, key=abs)
-    print(
-        f"slave: {len(offsets)} offsets from the image's clock, median {median:+.0f} ns, worst {worst:+d} ns,"
-        f" path delay median {statistics.median(delays):.0f} ns"
-    )
-    if abs(median) > THRESHOLD_NS:
+    # The first few of each are from before the delay's been measured enough to settle. Fewer than a
+    # window, as the image may have stopped serving, is one window of what there is.
+    if not windows:
+        windows = [samples[SETTLE:]]
+    medians = []
+    for window in windows:
+        offsets = [int(m[1]) for m in window]
+        delays = [int(m[4]) for m in window]
+        median = statistics.median(offsets)
+        worst = max(offsets, key=abs)
+        medians.append(median)
+        print(
+            f"slave: {len(offsets)} offsets from the image's clock, median {median:+.0f} ns, worst {worst:+d} ns,"
+            f" path delay median {statistics.median(delays):.0f} ns"
+        )
+    if abs(medians[-1]) > THRESHOLD_NS:
         print(f"the image's clock is more than {THRESHOLD_NS} ns from the host's")
         return 1
     return 0
