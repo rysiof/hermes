@@ -108,14 +108,14 @@ impl Reloading {
     pub fn now(&mut self, counter: &mut impl DownCounter) -> u64 {
         let before = counter.value();
         let flagged = counter.take_wrapped();
-        let after = counter.value();
+        let mut after = counter.value();
         // The flag says it reloaded before it was looked at, and going up says it did since.
         if flagged || after > before {
             self.start += u64::from(self.period);
             self.period = self.next;
             if !flagged {
                 // The reload between looking at the flag and the counter set it again.
-                counter.take_wrapped();
+                after = self.clear_counted_flag(counter, after);
             }
         }
         // Past zero and not yet reloaded, which is a count on hardware and longer on QEMU, it reads
@@ -203,6 +203,28 @@ impl Reloading {
         self.period = length;
         self.next = next;
         false
+    }
+
+    /// Clears the flag of a reload that's been counted, as the counter going up from `after`, its
+    /// last reading, has it, and says what it reads now. Held up for a period or more between that
+    /// reading and the clearing, as a host can hold QEMU up, the next reload comes first, and its
+    /// flag would go with this one's: the clock would have one period fewer than the counter, and go
+    /// back by it from what was read with `after`. (Setting an alarm clears a flag the same way, but
+    /// reads nothing before the clearing that a period lost would take it back from: only behind, by
+    /// no more than the hold-up.) So the counter's looked at again, and gone up is another reload,
+    /// counted here whether its flag went or is still to be cleared. Two or more in that time are
+    /// one, which the clock falls behind by, as it does by any it doesn't see.
+    fn clear_counted_flag(&mut self, counter: &mut impl DownCounter, mut after: u32) -> u32 {
+        loop {
+            counter.take_wrapped();
+            let again = counter.value();
+            if again <= after {
+                return again;
+            }
+            self.start += u64::from(self.period);
+            self.period = self.next;
+            after = again;
+        }
     }
 
     /// When the coming reload is, in counts.
@@ -702,6 +724,40 @@ mod tests {
                 };
                 clock.set_alarm(&mut model, at, SHORTEST, LONGEST);
                 interrupt(&mut model, &mut clock, 1 + rng.below(30));
+            }
+        }
+    }
+
+    /// As `tests/timing:micros` has it, on QEMU, whose reload is late by its 10 microseconds: an
+    /// alarm a few hundred microseconds off set again and again, and the clock read between, with
+    /// interrupts only now and then, all on a host that holds QEMU up.
+    #[test]
+    fn alarms_set_again_and_again_while_held_up_never_take_it_back() {
+        for seed in 0..200 {
+            let mut rng = Rng::new(7000 + seed);
+            let mut model = Model::new(LONGEST);
+            model.lag = 250;
+            model.hold_ups = Some((Rng::new(8000 + seed), 40, 50_000));
+            let mut clock = Reloading::new(LONGEST);
+            let mut last = 0;
+            for step in 0..2000 {
+                let now = clock.now(&mut model);
+                let at = now + 5000 + rng.below(17_500);
+                clock.set_alarm(&mut model, at, SHORTEST, LONGEST);
+                for _ in 0..3 {
+                    model.advance(rng.below(200));
+                    let now = clock.now(&mut model);
+                    assert!(now >= last, "seed {seed}, step {step}: back from {last} to {now}");
+                    assert!(
+                        now <= model.time,
+                        "seed {seed}, step {step}: ahead, {now} at {}",
+                        model.time
+                    );
+                    last = now;
+                }
+                if rng.below(4) == 0 {
+                    interrupt(&mut model, &mut clock, 1 + rng.below(30));
+                }
             }
         }
     }

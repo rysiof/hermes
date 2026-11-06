@@ -117,6 +117,9 @@ fn entry() {
     // Following.
     let mut good = 0;
     let mut waited = 0;
+    // The servo's estimate each of the locked seconds. QEMU held up by the host moves one a long way,
+    // so the crystal's taken as their median.
+    let mut estimates = [0.0; LOCKED_SECONDS as usize];
     while good < LOCKED_SECONDS {
         time::sleep(1000);
         show_events();
@@ -124,6 +127,7 @@ fn entry() {
         show(&status);
         let near = status.offset.is_some_and(|offset| offset.abs() < LOCKED_NS);
         good = if status.state == State::Slave && near {
+            estimates[good as usize] = status.frequency_estimate;
             good + 1
         } else {
             0
@@ -135,7 +139,8 @@ fn entry() {
         }
     }
     let status = now();
-    let found = (CRYSTAL_PPB - status.frequency_estimate) / 1000.0;
+    estimates.sort_unstable_by(f64::total_cmp);
+    let found = (CRYSTAL_PPB - estimates[estimates.len() / 2]) / 1000.0;
     println!(
         "locked to {}: within {} us for {} s, the crystal's {:+.0} ppm found as {:+.3} ppm",
         Identity(status.grandmaster),

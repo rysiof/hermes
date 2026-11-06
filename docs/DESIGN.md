@@ -2803,7 +2803,17 @@ and the clock lost one, which showed as a median half a second late in `latency_
 the counter's read again after the write, and if it reloaded meanwhile, the length it took is the one that fits the time
 since, and the alarm is set again.
 
-`ci/mutation_test.py` has 24 mutations of all this, under `timebase:`, and each is caught. Two were taken out: rounding a
+Held up for a whole period between seeing a reload by the counter going up and clearing the flag it set, as
+`micros_qemu_cortex_m7` was once in 20 runs under load, the clearing took the next reload's flag too, and the clock went
+back by a period from what it had just read: 1,704 counts there. Zephyr's `elapsed()` clears it the same way, which on
+hardware is a few cycles against a period of at least 1,024 counts. Now the counter's read again after the clearing, and
+gone up is a reload counted then. Setting an alarm clears a flag the same way, but reads nothing before it to go back
+from, so a reload lost there is only time behind, by less than the hold-up, as any reload unseen is. `kcore`'s
+`alarms_set_again_and_again_while_held_up_never_take_it_back` is the test's pattern on the model, with hold-ups; it
+went back in its first 10 seeds before, and keeps to 3,000 now.
+
+`ci/mutation_test.py` has 24 mutations of all this, under `timebase:`, and one under `clock:`, and each is caught.
+Two were taken out: rounding a
 generic timer's deadline down only costs an interrupt, as the kernel never wakes anything early, and nothing could show
 the wait for SysTick to load after a restart, as QEMU's window is ten microseconds without `-icount` and one count with
 it, too short for a read to land in. That wait is `DownCounter::restart`'s contract, which the model in `kcore` keeps.

@@ -1668,6 +1668,7 @@ MUTATIONS = [
  ('ptp: general messages to the event port', 'kernel/kcore/src/ptp/transport.rs', 'let port = if tx.event { EVENT_PORT } else { GENERAL_PORT };', 'let port = EVENT_PORT;', '//kernel/kcore:kcore_test'),
  ('ptp: departures not told', 'kernel/src/ptp.rs', '        if sent.event {\n', '        if false {\n', '//samples/ptp:ptp_test_qemu_x86_64'),
  ('gptp: departures not told', 'kernel/src/ptp.rs', '        if sent.event {\n', '        if false {\n', '//samples/ptp:gptp_test_qemu_riscv64'),
+ ('clock: a reload held up past swallowed with the one before', 'kernel/kcore/src/clock.rs', '                after = self.clear_counted_flag(counter, after);', '                counter.take_wrapped();', '//kernel/kcore:kcore_test'),
  ('opcua: any authentication token', 'kernel/kcore/src/opcua/server.rs', '.filter(|s| matches!(auth.id, Identifier::Opaque(t) if t == s.token));', ';', '//kernel/kcore:kcore_test'),
  ("opcua: a session used before it's activated", 'kernel/kcore/src/opcua/server.rs', 'Some(s) if !s.activated && kind != ACTIVATE_SESSION_REQUEST => {', 'Some(s) if s.activated && !s.activated => {', '//kernel/kcore:kcore_test'),
  ('opcua: any identity taken for anonymous', 'kernel/kcore/src/opcua/server.rs', '                        _ => Err(status::BAD_IDENTITY_TOKEN_INVALID),\n', '                        _ => Ok(()),\n', '//kernel/kcore:kcore_test'),

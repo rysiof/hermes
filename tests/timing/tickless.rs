@@ -70,11 +70,23 @@ hermes::ktest! {
 
     fn time_still_goes_by_at_the_right_rate() {
         // Tickless, nothing counts ticks: they're read from the counter. A second asleep is a second.
-        let start = time::uptime_micros();
-        let ticks = time::now();
+        // The two clocks are read one after the other, so QEMU held up by the host between the reads puts
+        // the hold-up in one and not the other. A pair of reads that far apart is taken again.
+        let read = || {
+            for _ in 0..10 {
+                let before = time::uptime_micros();
+                let ticks = time::now();
+                if time::uptime_micros() - before < 1_000 {
+                    return (before, ticks);
+                }
+            }
+            panic!("never two reads of the clock within a millisecond");
+        };
+        let (start, ticks) = read();
         sleep(500);
-        let slept = time::uptime_micros() - start;
-        let slept_ticks = time::now() - ticks;
+        let (end, end_ticks) = read();
+        let slept = end - start;
+        let slept_ticks = end_ticks - ticks;
         assert!(slept >= 499_000, "{slept} us");
         assert!(slept_ticks >= time::millis_to_ticks(499), "{slept_ticks} ticks");
         let micros = time::ticks_to_micros(slept_ticks);
