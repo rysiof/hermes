@@ -63,7 +63,7 @@ __nmi_entry:
     .global _start
 _start:
     cpsid i
-    .if {v8m}
+    .if {splim}
     ldr r0, =__stack_top
     ldr r1, =__stack_size
     subs r0, r0, r1
@@ -347,7 +347,7 @@ __pendsv_entry:
     // PendSV has the lowest priority, so nothing else is on MSP. Resetting it moves
     // handlers from the boot stack to the interrupt stack on the first switch.
     ldr r0, =__irq_stack_top
-    .if {v8m}
+    .if {splim}
     msr msp, r0
     ldr r1, =__irq_stack_size
     subs r0, r0, r1
@@ -388,7 +388,7 @@ __boot_psp_top:
     vector_lines = const VECTOR_LINES,
     fpu = const FPU as u32,
     coredump = const cfg!(CONFIG_DEBUG_COREDUMP) as u32,
-    v8m = const V8M as u32,
+    splim = const SPLIM as u32,
     exc_return_saved = const EXC_RETURN_SAVED as u32,
     switch_frame_bytes = const (SWITCH_WORDS + FP_SAVED_WORDS) * size_of::<usize>(),
 );
@@ -397,6 +397,9 @@ __boot_psp_top:
 const FPU: bool = cfg!(target_abi = "eabihf");
 /// Whether this is Armv8-M, whose stacks have limit registers.
 const V8M: bool = cfg!(arm32_v8m);
+/// Whether the stack limit registers are set, as HW_STACK_PROTECTION asks: Armv8-M's
+/// CPU_CORTEX_M_HAS_SPLIM is what lets it be asked for.
+const SPLIM: bool = cfg!(CONFIG_HW_STACK_PROTECTION);
 /// Whether each thread keeps its own EXC_RETURN in its switch frame, rather than every thread
 /// going back by the same one.
 const EXC_RETURN_SAVED: bool = FPU || cfg!(CONFIG_TRUSTED_EXECUTION_NONSECURE);
@@ -601,7 +604,7 @@ unsafe impl Arch for Cpu {
         unsafe { HERMES_KERNEL_SP = kernel_sp };
     }
 
-    #[cfg(arm32_v8m)]
+    #[cfg(CONFIG_HW_STACK_PROTECTION)]
     fn set_stack_limit(lowest: usize) {
         // The hardware ignores the low 3 bits, so this must not go down to meet them.
         let limit = lowest.next_multiple_of(8);

@@ -22,9 +22,6 @@ config ISR_STACK_SIZE
 config NUM_IRQS
 	int "Number of interrupt lines"
 	default 33 if SMALL_RAM
-	default 8 if ARCH_MIPS
-	default 32 if ARCH_XTENSA
-	default 16 if ARCH_SPARC
 	default 128
 
 config IRQ_MAX_HANDLERS
@@ -88,7 +85,7 @@ config MAIN_THREAD_PRIORITY
 config IDLE_STACK_SIZE
 	int "Idle thread stack size in bytes"
 	default 512 if SMALL_RAM
-	default 4096 if PM || ARM64_HARD_FLOAT
+	default 4096 if PM || (ARM64 && FPU)
 	default 2048
 	help
 	  With PM, the idle thread runs notifiers and devices' power callbacks.
@@ -122,7 +119,7 @@ endchoice
 
 config SMP
 	bool "Several CPUs, running threads at the same time"
-	depends on (ARCH_ARM64 && INTC_GICV3 && !ARM64_HARD_FLOAT) || (ARCH_RISCV && !RISCV_S_MODE) || ARCH_X86_64 || (CPU_CORTEX_A && INTC_GICV2 && !CPU_CORTEX_A9 && !ARM32_ZYNQ_SLCR && !FPU)
+	depends on ARCH_SUPPORTS_SMP
 	help
 	  Every CPU runs threads. The kernel's lock, the one that makes all its state safe, also becomes
 	  a real spinlock, held by one CPU at a time. The boot CPU takes the timer and device
@@ -151,7 +148,7 @@ config STACK_SENTINEL
 config MM
 	bool "Mapping memory by pages at runtime"
 	depends on !SMP
-	depends on MEMPROT_ARM64_MMU || MEMPROT_X86_64_PAGING || MEMPROT_ARMV7A_MMU || MEMPROT_RISCV_SV
+	depends on MMU
 	help
 	  hermes::mm: virtual memory mapped and unmapped by pages, away from the identity map,
 	  with guard pages either side, from frames of RAM the image and heap aren't using. Boards with
@@ -161,10 +158,10 @@ if MM
 
 config MM_VIRT_BASE
 	hex "Where the virtual addresses of mappings start"
-	default 0x4000000000 if MEMPROT_ARM64_MMU
-	default 0x8000000000 if MEMPROT_X86_64_PAGING
-	default 0xc0000000 if MEMPROT_ARMV7A_MMU
-	default 0x2000000000 if MEMPROT_RISCV_SV && RISCV_64BIT
+	default 0x4000000000 if ARM_MMU
+	default 0x8000000000 if X86_MMU
+	default 0xc0000000 if ARM_AARCH32_MMU
+	default 0x2000000000 if RISCV_MMU && 64BIT
 	default 0xc0000000
 	help
 	  On a boundary of a root table's entries, in a part of the address space the MMU's root
@@ -188,7 +185,7 @@ config MM_MAX_MAPPINGS
 
 config DEMAND_PAGING
 	bool "Demand paging: more pages of memory than frames"
-	depends on HEAP && MULTITHREADING
+	depends on ARCH_HAS_DEMAND_PAGING && HEAP && MULTITHREADING
 	help
 	  Pages from hermes::mm::map_anon, unless locked, come into memory when they're touched and go
 	  to a backing store when frames run out, for threads and system calls alike. A fault from
@@ -224,7 +221,7 @@ config USERSPACE
 	bool "User mode"
 	default y
 	depends on !SMP
-	depends on MEMPROT_PMP || MEMPROT_ARMV7M_MPU || MEMPROT_ARMV8M_MPU || MEMPROT_ARMV7A_MMU || MEMPROT_PMSAV8R_MPU || MEMPROT_ARM64_MMU || MEMPROT_X86_64_PAGING || MEMPROT_RISCV_SV || MEMPROT_SIM
+	depends on ARCH_HAS_USERSPACE && SRAM_REGION_PERMISSIONS
 	help
 	  Threads that run unprivileged in a memory domain, reach the kernel only
 	  through system calls, and when they fault are ended without harm to
@@ -250,7 +247,7 @@ config DOMAIN_MAX_OBJECTS
 config USER_KERNEL_STACK_SIZE
 	int "Size of each user thread's kernel stack, in bytes"
 	default 16384 if DEMAND_PAGING
-	default 8192 if ARM64_HARD_FLOAT
+	default 8192 if ARM64 && FPU
 	default 4096
 	help
 	  What system calls and interrupted user threads run on.
@@ -448,15 +445,6 @@ config RETENTION_BOOT_MODE
 	help
 	  hermes::retention::boot_mode: set before a warm reset, for the next
 	  boot to look at, as Zephyr's bootmode_set and bootmode_check.
-
-config ARCH_SUPPORTS_COREDUMP
-	bool
-	default y if ARCH_RISCV && !RISCV_RV32E
-	default y if ARCH_ARM64 || ARCH_X86_64
-	default y if CPU_CORTEX_M && !ARMV6_M
-	help
-	  The port saves every register on its way to a fatal error, in the
-	  layout of the architecture block Zephyr's core dumps have for it.
 
 config DEBUG_COREDUMP
 	bool "Core dumps, in Zephyr's format, on a fatal error"

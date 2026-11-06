@@ -9,7 +9,7 @@ use hermes::loader::{self, Kind, LoadError, UnloadError};
 use hermes::thread::{ThreadEnd, sleep};
 use hermes::{ipc, irq, mem, user};
 
-const ENFORCED: bool = !hermes_config::ARCH_SIM;
+const ENFORCED: bool = !hermes_config::ARCH_POSIX;
 
 fn image(name: &str) -> &'static [u8] {
     loader::embedded(name).expect("the module isn't embedded in this image")

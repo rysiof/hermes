@@ -1,0 +1,19 @@
+# Arm's MPUs, as Zephyr's arch/arm/core/mpu/Kconfig: the Armv7-M one, the Armv8-M one and Armv8-R's
+# PMSAv8, all ARM_MPU, each by the core's architecture. That the devicetree names the same one is
+# what says the board has it.
+
+config CPU_HAS_ARM_MPU
+	bool
+	default y if ARMV7_M_ARMV8_M_MAINLINE && !ARMV8_M_MAINLINE && DT_HAS_ARM_ARMV7M_MPU_ENABLED
+	default y if ARMV8_M_MAINLINE && DT_HAS_ARM_ARMV8M_MPU_ENABLED
+	default y if CPU_CORTEX_R52 && DT_HAS_ARM_ARMV8R_MPU_ENABLED
+	select CPU_HAS_MPU
+
+config ARM_MPU
+	bool "Arm MPU"
+	default y
+	depends on CPU_HAS_ARM_MPU
+	select MPU
+	select ARCH_HAS_USERSPACE
+	help
+	  Regions for the kernel's code and data, and for each user thread's domain.

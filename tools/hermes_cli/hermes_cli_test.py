@@ -26,7 +26,7 @@ class CliTest(unittest.TestCase):
     def test_config_follows_the_board_and_its_devicetree(self):
         status, out = run("config", "--board", "qemu_arm64")
         self.assertEqual(status, 0)
-        self.assertIn("CONFIG_ARCH_ARM64=y", out)
+        self.assertIn("CONFIG_ARM64=y", out)
         self.assertIn("CONFIG_UART_PL011=y", out)
         self.assertNotIn("CONFIG_UART_NS16550=y", out)
 

@@ -140,7 +140,7 @@ fn start_it() {
     device().feed(channel).unwrap();
 }
 
-#[cfg(not(CONFIG_ARCH_SIM))]
+#[cfg(not(CONFIG_ARCH_POSIX))]
 fn hang() -> ! {
     let _ = Cpu::irq_lock();
     loop {
@@ -149,7 +149,7 @@ fn hang() -> ! {
 }
 
 /// Nothing runs but the clock, which jumps to the next event, and the only one left is the bite.
-#[cfg(CONFIG_ARCH_SIM)]
+#[cfg(CONFIG_ARCH_POSIX)]
 fn hang() -> ! {
     let end = time::uptime_millis() + TIMEOUT_MS * 100;
     while time::uptime_millis() < end {
@@ -158,12 +158,12 @@ fn hang() -> ! {
     panic!("the watchdog never went off");
 }
 
-#[cfg(all(CONFIG_ARCH_SIM, CONFIG_MULTITHREADING))]
+#[cfg(all(CONFIG_ARCH_POSIX, CONFIG_MULTITHREADING))]
 fn sleep_ms(ms: u64) {
     hermes::thread::sleep(ms);
 }
 
-#[cfg(all(CONFIG_ARCH_SIM, not(CONFIG_MULTITHREADING)))]
+#[cfg(all(CONFIG_ARCH_POSIX, not(CONFIG_MULTITHREADING)))]
 fn sleep_ms(ms: u64) {
     time::sleep_until(time::now() + time::millis_to_ticks(ms));
 }

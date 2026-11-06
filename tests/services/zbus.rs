@@ -268,7 +268,7 @@ hermes::ktest! {
         let spent = now() - start;
         assert!(spent >= millis_to_ticks(20));
         // Only the simulator's time can be held to this, as a host can stall a QEMU for longer.
-        assert!(!hermes_config::ARCH_SIM || spent < millis_to_ticks(30), "waited for each in turn: {}", spent);
+        assert!(!hermes_config::ARCH_POSIX || spent < millis_to_ticks(30), "waited for each in turn: {}", spent);
         // The message went out anyway.
         assert_eq!(SEEN.load(SeqCst), 3);
         assert_eq!(CHANNEL.read(LONG), Ok(3));

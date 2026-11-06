@@ -21,7 +21,7 @@ pub use hermes_kcore::retained::{BootInfo, BootKind, BootReason};
 const WORDS: usize = hermes_config::RETAINED_RAM_SIZE as usize / 4;
 const _: () = assert!(WORDS >= retained::MIN_WORDS, "CONFIG_RETAINED_RAM_SIZE is too small");
 
-#[cfg(not(CONFIG_ARCH_SIM))]
+#[cfg(not(CONFIG_ARCH_POSIX))]
 fn region() -> *mut u32 {
     unsafe extern "C" {
         // Only the address matters, so the type is an opaque placeholder.
@@ -30,7 +30,7 @@ fn region() -> *mut u32 {
     (&raw mut __retained_start).cast()
 }
 
-#[cfg(CONFIG_ARCH_SIM)]
+#[cfg(CONFIG_ARCH_POSIX)]
 fn region() -> *mut u32 {
     hermes_arch::retained_region(WORDS * 4).cast()
 }

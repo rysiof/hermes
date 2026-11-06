@@ -67,7 +67,7 @@ pub(crate) fn start_secondaries() {
 #[unsafe(no_mangle)]
 extern "C" fn hermes_secondary_main() -> ! {
     Cpu::init_secondary();
-    #[cfg(not(CONFIG_NO_MEMPROT))]
+    #[cfg(CONFIG_SRAM_REGION_PERMISSIONS)]
     {
         use hermes_drivers::memprot::{MemProtect, Protection};
         Protection::init_secondary();

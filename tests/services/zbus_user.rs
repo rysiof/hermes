@@ -16,7 +16,7 @@ use hermes::zbus::{ChannelRef, Listener, Subscriber, ZbusError};
 
 /// The simulator is one process, so nothing there can fault, but all the kernel checks by itself
 /// still gets checked.
-const ENFORCED: bool = !hermes_config::ARCH_SIM;
+const ENFORCED: bool = !hermes_config::ARCH_POSIX;
 
 macro_rules! must {
     ($condition:expr) => {

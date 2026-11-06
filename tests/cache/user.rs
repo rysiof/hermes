@@ -22,7 +22,7 @@ fn invalidates() {
     unsafe {
         #[cfg(target_arch = "aarch64")]
         core::arch::asm!("dc ivac, {}", in(reg) address);
-        #[cfg(all(target_arch = "arm", any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R)))]
+        #[cfg(all(target_arch = "arm", any(CONFIG_CPU_AARCH32_CORTEX_A, CONFIG_CPU_AARCH32_CORTEX_R)))]
         core::arch::asm!("mcr p15, 0, {}, c7, c6, 1", in(reg) address);
         #[cfg(all(target_arch = "arm", CONFIG_CPU_CORTEX_M))]
         (0xe000_ef5c as *mut usize).write_volatile(address);
@@ -44,7 +44,7 @@ fn cleans() {
     unsafe {
         #[cfg(target_arch = "aarch64")]
         core::arch::asm!("dc civac, {}", in(reg) address);
-        #[cfg(all(target_arch = "arm", any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R)))]
+        #[cfg(all(target_arch = "arm", any(CONFIG_CPU_AARCH32_CORTEX_A, CONFIG_CPU_AARCH32_CORTEX_R)))]
         core::arch::asm!("mcr p15, 0, {}, c7, c14, 1", in(reg) address);
         #[cfg(all(target_arch = "arm", CONFIG_CPU_CORTEX_M))]
         (0xe000_ef70 as *mut usize).write_volatile(address);
@@ -60,7 +60,7 @@ fn invalidates_instructions() {
     unsafe {
         #[cfg(target_arch = "aarch64")]
         core::arch::asm!("ic iallu");
-        #[cfg(all(target_arch = "arm", any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R)))]
+        #[cfg(all(target_arch = "arm", any(CONFIG_CPU_AARCH32_CORTEX_A, CONFIG_CPU_AARCH32_CORTEX_R)))]
         core::arch::asm!("mcr p15, 0, {}, c7, c5, 0", in(reg) 0);
         #[cfg(all(target_arch = "arm", CONFIG_CPU_CORTEX_M))]
         (0xe000_ef50 as *mut u32).write_volatile(0);

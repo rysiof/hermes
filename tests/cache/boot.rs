@@ -11,7 +11,7 @@ hermes::ktest! {
     fn caches_are_as_boot_should_have_left_them() {
         let on = if cfg!(any(CONFIG_CPU_CORTEX_M7, CONFIG_CPU_CORTEX_M55)) {
             Some(false)
-        } else if cfg!(any(target_arch = "aarch64", CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R, target_arch = "x86_64")) {
+        } else if cfg!(any(target_arch = "aarch64", CONFIG_CPU_AARCH32_CORTEX_A, CONFIG_CPU_AARCH32_CORTEX_R, target_arch = "x86_64")) {
             Some(true)
         } else {
             None

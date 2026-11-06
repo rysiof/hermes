@@ -158,7 +158,7 @@ hermes::ktest! {
         }
         // Ports whose wait takes the interrupt there and then wake in its handler. On the others the
         // interrupt is still pending, so the idle thread gets there first.
-        let in_handler = cfg!(any(CONFIG_ARCH_X86_64, CONFIG_ARCH_SIM));
+        let in_handler = cfg!(any(CONFIG_X86_64, CONFIG_ARCH_POSIX));
         assert_eq!(RESUMED_IN_INTERRUPT.load(SeqCst), in_handler);
     }
 

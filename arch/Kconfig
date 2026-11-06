@@ -1,350 +1,198 @@
-menu "Architecture"
+# General architecture options, laid out as Zephyr's arch/Kconfig: the arch symbols; the capabilities that an
+# arch, a core or a piece of hardware selects; and the generic options that depend on those. What each arch
+# has of its own is in its own file, each a menu that depends on its arch, read first as Zephyr reads them,
+# so that the defaults an arch gives a generic symbol come before the generic ones. See docs/ARCH_ALIGNMENT.md.
 
-choice ARCH
-	prompt "CPU architecture"
+source "arch/arm32/Kconfig"
+source "arch/arm64/Kconfig"
+source "arch/riscv/Kconfig"
+source "arch/x86/Kconfig"
+source "arch/xtensa/Kconfig"
+source "arch/mips/Kconfig"
+source "arch/sparc/Kconfig"
+source "arch/sim/Kconfig"
+
+menu "General Architecture Options"
+
+# Architecture symbols. Zephyr's are selected by a SoC, and so are these where Hermes has one, in
+# boards/Kconfig. QEMU's machines have no SoC here, so a board's defconfig names its arch, which is why these
+# have prompts. tools/kconfig refuses a configuration that hasn't exactly one.
+
+config ARM
+	bool "Arm, 32-bit (AArch32)"
+	select ARCH_IS_SET
+	select ARCH_SUPPORTS_COREDUMP if CPU_CORTEX_M && !ARMV6_M_ARMV8_M_BASELINE
+	select ARCH_SUPPORTS_SMP if CPU_AARCH32_CORTEX_A && INTC_GICV2 && !CPU_CORTEX_A9 && !ARM32_ZYNQ_SLCR && !FPU
 	help
-	  Set by the board's defconfig. The Rust target itself comes from the
-	  board's platform, because Kconfig runs after the toolchain is chosen.
+	  The Rust target is the board's platform's, thumbv6m to armv7a: Kconfig runs after the
+	  toolchain is chosen, so this has to agree with it, not choose it.
 
-config ARCH_RISCV
-	bool "RISC-V"
-
-config ARCH_ARM64
+config ARM64
 	bool "AArch64"
+	select ARCH_IS_SET
+	select 64BIT
+	select ARCH_SUPPORTS_COREDUMP
+	select ARCH_SUPPORTS_SMP if INTC_GICV3 && !FPU
+	select CPU_HAS_FPU
+	select CPU_HAS_DCACHE
+	select CPU_HAS_ICACHE
 
-config ARCH_ARM32
-	bool "32-bit Arm"
+config RISCV
+	bool "RISC-V"
+	select ARCH_IS_SET
+	select ARCH_SUPPORTS_COREDUMP if !RISCV_ISA_RV32E
+	select ARCH_SUPPORTS_SMP if !RISCV_S_MODE
+	# fence.i, which every core here has.
+	select CPU_HAS_ICACHE
 
-config ARCH_X86_64
-	bool "x86_64"
+config X86
+	bool "x86, 32-bit or, with X86_64, 64-bit"
+	select ARCH_IS_SET
+	# x87 on 32-bit, which i586's Rust target uses for floating point; SSE on 64-bit.
+	select CPU_HAS_FPU
+	select NEW_ARCH_NO_CACHE if !X86_64
 
-config ARCH_MIPS
-	bool "MIPS32r2"
-	select NEW_ARCH_NO_CACHE
-
-config ARCH_SPARC
-	bool "SPARC V8, as a LEON3"
-	select NEW_ARCH_NO_CACHE
-
-config ARCH_X86
-	bool "32-bit x86"
-	select NEW_ARCH_NO_CACHE
-
-config ARCH_XTENSA
+config XTENSA
 	bool "Xtensa, by the call0 ABI"
+	select ARCH_IS_SET
 	select NEW_ARCH_NO_CACHE
 
-config ARCH_SIM
-	bool "Host simulator"
+config MIPS
+	bool "MIPS32r2"
+	select ARCH_IS_SET
+	select NEW_ARCH_NO_CACHE
 
-endchoice
+config SPARC
+	bool "SPARC V8, as a LEON3"
+	select ARCH_IS_SET
+	select NEW_ARCH_NO_CACHE
 
-config RISCV_S_MODE
-	bool "RISC-V kernel in supervisor mode, on a tiny machine-mode shim"
-	depends on ARCH_RISCV
+config ARCH_POSIX
+	bool "The host, as native_sim"
+	select ARCH_IS_SET
+	# A model of a cache, which the cache tests drive.
+	select CPU_HAS_DCACHE
+	select CPU_HAS_ICACHE
+
+config ARCH_IS_SET
+	bool
 	help
-	  Selected by what needs it: page tables. The shim hands everything it can to supervisor mode,
-	  and is called with ecall for what it can't, which is the machine timer and leaving.
+	  Selected by the arch symbols, so that a configuration without one can be told.
 
-config RISCV_RV32E
-	bool "RV32E: 16 registers"
-	depends on ARCH_RISCV
+config 64BIT
+	bool
 	help
-	  Set by the board's defconfig, whose Rust target has to agree.
+	  An LP64 address space. Selected by ARM64, X86_64 and RISCV_ISA_RV64I.
 
-config RISCV_64BIT
-	bool "RV64, for what Kconfig has to know of it"
-	depends on ARCH_RISCV
+# Capabilities, selected by what has them, and only ever depended on.
+
+config ARCH_HAS_USERSPACE
+	bool
 	help
-	  Set by the defconfig of a board that needs it, as the Rust target is what really decides.
+	  The memory protection, an MPU, MMU or PMP, can keep user threads to their domains.
+
+config ARCH_HAS_STACK_PROTECTION
+	bool
+	help
+	  Hardware can catch a stack overflowing in privileged mode.
+
+config ARCH_HAS_DEMAND_PAGING
+	bool
+	help
+	  The port's page tables and page-fault path can bring pages in when they're touched.
+
+config ARCH_SUPPORTS_COREDUMP
+	bool
+	help
+	  The port saves every register on its way to a fatal error, in the layout of the
+	  architecture block Zephyr's core dumps have for it.
+
+config ARCH_SUPPORTS_SMP
+	bool
+	help
+	  The port can start the other CPUs and the interrupt controller can interrupt them. Not
+	  Zephyr's: it gates SMP on USE_SWITCH, which has no meaning here.
+
+config CPU_HAS_FPU
+	bool
+	help
+	  The core has a floating point unit. Whether it's used is FPU's to say.
+
+config CPU_HAS_MPU
+	bool
+	help
+	  The core has an MPU, or a PMP, that this port drives.
+
+config CPU_HAS_MMU
+	bool
+	help
+	  The core has an MMU that this port drives.
+
+config CPU_HAS_DCACHE
+	bool
+	help
+	  The core has a data cache this port knows how to look after. Cortex-M0, M3, M4 and M33
+	  have none, and the simulator's is a model of one.
+
+config CPU_HAS_ICACHE
+	bool
+	help
+	  As CPU_HAS_DCACHE. On RISC-V it means that fence.i is what's to be used, and on
+	  x86-64, which keeps it coherent itself, that there's nothing to do.
 
 config NEW_ARCH_NO_CACHE
 	bool
 	help
-	  A port with no cache maintenance, as QEMU has no caches of these CPUs to model, for tests to know
-	  that nothing is there.
+	  A port with no cache maintenance, as QEMU has no caches of these CPUs to model, for tests
+	  to know that nothing is there.
 
-config CPU_CORTEX_M
-	bool
-	help
-	  The M profile of 32-bit Arm, whichever core. Selected by the core.
+# Generic options.
 
 config SMALL_RAM
 	bool "A few KiB of RAM, and stacks and tables to suit"
 	help
 	  Selected by what only ever has that, or set by the board.
 
-config ARMV6_M
+config MPU
 	bool
-	select CPU_CORTEX_M
-	select SMALL_RAM
+	help
+	  An MPU or PMP is in use: ARM_MPU or RISCV_PMP.
 
-config ARMV7_M
+config MMU
 	bool
-	select CPU_CORTEX_M
+	help
+	  An MMU is in use: ARM_MMU, ARM_AARCH32_MMU, RISCV_MMU or X86_MMU.
 
-config ARMV7E_M
+config SRAM_REGION_PERMISSIONS
 	bool
-	select ARMV7_M
-
-config ARMV8_M_MAIN
-	bool
-	select CPU_CORTEX_M
-
-config ARMV8_1_M_MAIN
-	bool
-	select ARMV8_M_MAIN
-
-config CPU_CORTEX_M0
-	bool "Cortex-M0: Armv6-M"
-	depends on ARCH_ARM32
-	select ARMV6_M
-
-config CPU_CORTEX_M3
-	bool "Cortex-M3: Armv7-M"
-	depends on ARCH_ARM32
-	select ARMV7_M
-
-config CPU_CORTEX_M4
-	bool "Cortex-M4: Armv7E-M"
-	depends on ARCH_ARM32
-	select ARMV7E_M
-
-config CPU_CORTEX_M7
-	bool "Cortex-M7: Armv7E-M"
-	depends on ARCH_ARM32
-	select ARMV7E_M
-
-config CPU_CORTEX_M33
-	bool "Cortex-M33: Armv8-M Mainline"
-	depends on ARCH_ARM32
-	select ARMV8_M_MAIN
-
-config CPU_CORTEX_M55
-	bool "Cortex-M55: Armv8.1-M Mainline"
-	depends on ARCH_ARM32
-	select ARMV8_1_M_MAIN
-
-config ARM_TRUSTZONE_M
-	bool
-	depends on ARMV8_M_MAIN
-	help
-	  TrustZone-M's split into a Secure and a Non-secure image is in use. Selected by either side
-	  of it. Builds `hermes_tz`'s ABI between the two, and its queries of the TT instruction.
-	  A board staying in Secure state alone, as qemu_cortex_m33 does, has none of it.
-
-config TRUSTED_EXECUTION_SECURE
-	bool "This is the Secure image, which partitions memory and peripherals and starts the Non-secure one"
-	depends on ARMV8_M_MAIN
-	select ARM_TRUSTZONE_M
-	help
-	  Builds `hermes_tz::secure`: the SAU, the Non-secure state's setup, the jump to it, and what a
-	  fault from it says. Set by the Secure image's own configuration, not by a board. See
-	  `docs/DESIGN.md` §7.40.
-
-config TRUSTED_EXECUTION_NONSECURE
-	bool "The kernel runs in Non-secure state, beside a Secure image"
-	depends on ARMV8_M_MAIN && !TRUSTED_EXECUTION_SECURE
-	select ARM_TRUSTZONE_M
-	help
-	  Set by the board. Each thread keeps its own EXC_RETURN, as one switched out during a call
-	  into the Secure image has to go back to Secure state, and `hermes::tz` calls that image's
-	  entry points.
-
-config ARM_NONSECURE_PREEMPTIBLE_SECURE_CALLS
-	bool "A thread may be switched out while in a Secure call"
 	default y
-	depends on TRUSTED_EXECUTION_NONSECURE
+	depends on MMU || MPU || ARCH_POSIX_MEMPROT
 	help
-	  The Secure image has one stack for calls into it, so only one thread may be inside at a time.
-	  With this, calls are serialized by a mutex, and the thread inside may be preempted, to come
-	  back to Secure state by its own EXC_RETURN. Without, a call holds the scheduler lock for as
-	  long as it takes: interrupts are still taken, but no other thread runs.
+	  The kernel's code is read-only and its data not executable, by the memory protection,
+	  set up at boot. The simulator's model records it and enforces nothing. Without it, as on a
+	  board with no protection, there's no user mode.
 
-config TFM_PARTITION_CRYPTO
-	bool "PSA Crypto, in the Secure image"
+config HW_STACK_PROTECTION
+	bool "Hardware stack protection"
 	default y
-	depends on ARM_TRUSTZONE_M
+	depends on ARCH_HAS_STACK_PROTECTION
 	help
-	  As TF-M's partition of the name: keys kept in Secure state and used by
-	  their IDs. In the Secure image, builds the crypto service's dispatch, and
-	  without it calls to it are refused. In the Non-secure one, with
-	  PSA_CRYPTO_CLIENT, the API that calls it. See `docs/DESIGN.md` §7.40.
-
-config TFM_PARTITION_INTERNAL_TRUSTED_STORAGE
-	bool "PSA Internal Trusted Storage, in the Secure image"
-	default y
-	depends on ARM_TRUSTZONE_M
-	help
-	  Items in Secure memory, which persistent keys and Protected Storage's
-	  counters are kept in too. In the Secure image, builds the store and its
-	  service; without it there are no persistent keys. In the Non-secure one,
-	  with SECURE_STORAGE, `hermes::psa::its`.
-
-config TFM_PARTITION_PROTECTED_STORAGE
-	bool "PSA Protected Storage, in the Secure image"
-	default y
-	depends on TFM_PARTITION_INTERNAL_TRUSTED_STORAGE
-	help
-	  Items encrypted and authenticated by a key derived in Secure state,
-	  kept in memory Non-secure state can reach, with a rollback counter in
-	  Internal Trusted Storage. In the Non-secure image, with SECURE_STORAGE,
-	  `hermes::psa::ps`.
-
-config TFM_PARTITION_INITIAL_ATTESTATION
-	bool "PSA Initial Attestation, in the Secure image"
-	default y
-	depends on ARM_TRUSTZONE_M
-	help
-	  A token, an EAT as COSE_Sign1 with ES256 in the PSA profile, for a
-	  challenge, saying what the device is and the hashes of both images. In
-	  the Non-secure image, builds `hermes::psa::initial_attestation`.
-
-config PSA_CRYPTO_CLIENT
-	bool "The PSA Crypto API, served by the Secure image"
-	default y
-	depends on TRUSTED_EXECUTION_NONSECURE && TFM_PARTITION_CRYPTO
-	help
-	  As Zephyr's: PSA Crypto's functions are calls into another image, here
-	  the Secure one. Builds `hermes::psa::crypto`.
-
-config SECURE_STORAGE
-	bool "PSA's Secure Storage API, served by the Secure image"
-	default y
-	depends on TRUSTED_EXECUTION_NONSECURE && TFM_PARTITION_INTERNAL_TRUSTED_STORAGE
-	help
-	  `psa_its_*` and `psa_ps_*` as `hermes::psa::its` and `hermes::psa::ps`,
-	  each with its partition, called in the Secure image rather than kept
-	  here, which is what Zephyr's own SECURE_STORAGE does instead.
+	  A stack that overflows in privileged mode faults at once, rather than being found by
+	  STACK_SENTINEL at the next switch. On Armv8-M, PSPLIM and MSPLIM. Zephyr's defaults to
+	  off; it's on here, as it costs a register write at a switch.
 
 config FPU
 	bool "The floating point unit, with a context per thread"
-	depends on ARCH_ARM32
+	depends on CPU_HAS_FPU
 	help
-	  Set by the board's defconfig, and only where its Rust target uses
-	  floating point registers for the C ABI: the build has to agree with it.
-
-config CPU_CORTEX_A
-	bool "Cortex-A: the A profile, with an MMU"
-	depends on ARCH_ARM32
-	help
-	  Set by the board's defconfig.
-
-config CPU_CORTEX_A7
-	bool "Cortex-A7"
-	depends on CPU_CORTEX_A
-
-config CPU_CORTEX_A9
-	bool "Cortex-A9, which has no generic timer, and only short-descriptor page tables"
-	depends on CPU_CORTEX_A
-
-config CPU_CORTEX_A15
-	bool "Cortex-A15"
-	depends on CPU_CORTEX_A
-
-config CPU_CORTEX_R
-	bool "Cortex-R: the R profile, with an MPU"
-	depends on ARCH_ARM32
-	help
-	  Set by the board's defconfig.
-
-config CPU_CORTEX_R52
-	bool "Cortex-R52, Armv8-R AArch32, which starts at EL2"
-	depends on CPU_CORTEX_R
-config ARM64_HARD_FLOAT
-	bool "AArch64 with FP registers, on aarch64-unknown-none"
-	depends on ARCH_ARM64
-	help
-	  Set by the board's defconfig, for a board whose Rust target has them. It only makes stacks
-	  bigger, as each thread's holds its FP state, and a user thread's holds two of them. What the
-	  port does comes from the target.
-
-config ARM64_NO_FIRMWARE
-	bool "Nothing to ask to reset or turn off the machine"
-	depends on ARCH_ARM64
-	help
-	  Set by the board. QEMU's zcu102 answers no PSCI, and with no EL2 even asking for it is an
-	  undefined instruction. So turning off is by asking QEMU, and there's no reset.
-
-config RISCV_BOOT_HART
-	int "The hart this runs on"
-	depends on ARCH_RISCV
-	default 0
-	help
-	  Any other is parked at boot, on machines that start them all at the same place.
-
-config RISCV_SEMIHOSTING_EXIT
-	bool "End the machine by semihosting"
-	depends on ARCH_RISCV
-	help
-	  Set by the board, for a machine without `virt`'s test device. QEMU only answers if it's
-	  run with semihosting on. Reset is then by the devicetree's `sifive,gpio-restart`, if it has one.
-
-config RISCV_GPIO_RESTART
-	bool "Reset by a line of the GPIO controller"
-	default y
-	depends on ARCH_RISCV && DT_HAS_SIFIVE_GPIO_RESTART_ENABLED
+	  Set by a board whose Rust target uses floating point registers: eabihf on 32-bit Arm,
+	  aarch64-unknown-none on arm64, i586 on 32-bit x86. The target decides, as Kconfig runs
+	  after it's chosen, so each port refuses to build if this doesn't agree with it.
 
 config MMIO_WINDOW
 	bool "Devices in one window of the address space, from the devicetree"
 	default y
 	depends on DT_HAS_HERMES_MMIO_WINDOW_ENABLED
-
-config ARM32_ZYNQ_SLCR
-	bool "Reset by a Zynq's system-level control registers"
-	default y
-	depends on ARCH_ARM32 && DT_HAS_XLNX_ZYNQ_SLCR_ENABLED
-
-config ARM64_BCM2835_PM
-	bool "Reset and power off by the BCM2835's power manager"
-	default y
-	depends on ARCH_ARM64 && DT_HAS_BRCM_BCM2835_PM_ENABLED
-
-config ARM64_SECURE_POWER_GPIO
-	bool "Power lines on a PL061 that EL3 reaches, as firmware"
-	default y
-	depends on ARCH_ARM64 && DT_HAS_QEMU_VIRT_SECURE_POWER_ENABLED
-
-config RISCV_ISA_EXT_SSTC
-	bool "Sstc: supervisor mode's own timer compare register, stimecmp"
-	depends on RISCV_S_MODE && RISCV_64BIT
-	help
-	  Set by the board's defconfig, or selected by RISCV_ISA_EXT_H. The kernel in supervisor mode
-	  sets stimecmp itself, rather than asking the shim to set the machine's, and the shim turns on
-	  menvcfg.STCE, after which machine mode can no longer raise a supervisor timer interrupt by hand.
-	  On a core without Sstc, the first write of stimecmp is an illegal instruction.
-
-config RISCV_ISA_EXT_H
-	bool "The hypervisor extension: the kernel in HS-mode, with guests in VS-mode"
-	depends on RISCV_S_MODE && RISCV_64BIT
-	select RISCV_ISA_EXT_SSTC
-	help
-	  Set by the board's defconfig. The shim hands guests' exceptions to the kernel, and hermes::hyp
-	  has virtual machines with two-stage translation (Sv39x4), virtual interrupts by hvip, and each
-	  guest's own timer, Sstc's vstimecmp. See section 7.48 of docs/DESIGN.md.
-
-config RISCV_ZICBOM
-	bool "RISC-V core with Zicbom, the cache block maintenance extension"
-	depends on ARCH_RISCV
-	help
-	  Set by the board's defconfig, as RISC-V has no way to ask. The block size is
-	  DCACHE_LINE_SIZE. Without it, data cache maintenance does nothing, as far as
-	  this kernel can do any. With it on a core without Zicbom, it takes an illegal
-	  instruction.
-
-config CPU_HAS_DCACHE
-	bool
-	default y if CPU_CORTEX_M7 || CPU_CORTEX_M55 || CPU_CORTEX_A || CPU_CORTEX_R || ARCH_ARM64 || ARCH_X86_64 || ARCH_SIM || RISCV_ZICBOM
-	help
-	  The core has a data cache this port knows how to look after. Cortex-M0,
-	  M3, M4 and M33 have none, and the simulator's is a model of one.
-
-config CPU_HAS_ICACHE
-	bool
-	default y if CPU_CORTEX_M7 || CPU_CORTEX_M55 || CPU_CORTEX_A || CPU_CORTEX_R || ARCH_ARM64 || ARCH_X86_64 || ARCH_SIM || ARCH_RISCV
-	help
-	  As CPU_HAS_DCACHE. On RISC-V it means that fence.i is what's to be used,
-	  and on x86-64, which keeps it coherent itself, that there's nothing to do.
 
 config DCACHE
 	bool "Data cache"
@@ -382,7 +230,7 @@ config CACHE_MANAGEMENT
 
 config DMA_COHERENT
 	bool "Devices on this board can see into the CPU's caches"
-	default y if !CPU_HAS_DCACHE || ARCH_X86_64 || ARCH_RISCV
+	default y if !CPU_HAS_DCACHE || X86_64 || RISCV
 	help
 	  Set by the board. If so, or if there's no data cache, nothing need be done for
 	  a device to read or write a buffer. x86-64 has this by design, and RISC-V

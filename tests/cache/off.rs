@@ -23,7 +23,7 @@ hermes::ktest! {
     fn boot_left_them_off() {
         let data = cache::data_is_enabled();
         let instructions = cache::instr_is_enabled();
-        #[cfg(any(target_arch = "aarch64", CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R, CONFIG_CPU_CORTEX_M7, CONFIG_CPU_CORTEX_M55))]
+        #[cfg(any(target_arch = "aarch64", CONFIG_CPU_AARCH32_CORTEX_A, CONFIG_CPU_AARCH32_CORTEX_R, CONFIG_CPU_CORTEX_M7, CONFIG_CPU_CORTEX_M55))]
         assert_eq!((data, instructions), (Some(false), Some(false)));
         #[cfg(all(target_arch = "x86_64", target_os = "none"))]
         assert_eq!((data, instructions), (Some(false), Some(false)));
@@ -35,7 +35,7 @@ hermes::ktest! {
     fn the_api_does_nothing_and_says_so() {
         cache::data_enable();
         cache::instr_enable();
-        #[cfg(any(target_arch = "aarch64", CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R))]
+        #[cfg(any(target_arch = "aarch64", CONFIG_CPU_AARCH32_CORTEX_A, CONFIG_CPU_AARCH32_CORTEX_R))]
         assert_eq!((cache::data_is_enabled(), cache::instr_is_enabled()), (Some(false), Some(false)));
         cache::data_flush_all();
         cache::data_invalidate_all();

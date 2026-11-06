@@ -10,7 +10,7 @@ config PTP_CLOCK
 
 config PTP
 	bool "PTP: IEEE 1588-2019, as an ordinary clock"
-	depends on MULTITHREADING && !ARMV6_M
+	depends on MULTITHREADING && !ARMV6_M_ARMV8_M_BASELINE
 	select PTP_CLOCK
 	help
 	  hermes::ptp: one port on an Ethernet device of its own, run by a thread of its own, with the

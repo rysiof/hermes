@@ -1860,14 +1860,14 @@ doesn't work. `tests/fpu` has all of this; the short stack cases are what fail w
 **Armv6-M** has no BASEPRI, CBZ, IT, STMDB or MPU here, which only matters to the assembly, and no
 configurable faults. Priority has 2 bits and the NVIC and SHPR are word access only (which works on
 every other version as well, so `nvic.rs` is shared). There's no VTOR: the table has to be at 0, where the
-linker script puts it. There's no user mode: `CONFIG_NO_MEMPROT` leaves out memory protection and
+linker script puts it. There's no user mode: with no memory protection in its devicetree, `SRAM_REGION_PERMISSIONS` is off, which leaves out memory protection and
 `CONFIG_USERSPACE` with it. `core` has no read-modify-write atomics on this target, so
 `hermes_arch_api::atomic` provides them, by masking interrupts, as traits to import where they're used
 (`#[cfg(not(target_has_atomic = "ptr"))] use hermes_arch_api::atomic::*;`). `tests/kernel/atomics` tests
 that for real, by having QEMU put each instruction in a block of its own, as it only looks for interrupts
 between them: it fails without the masking, and passes on any host speed. Real nRF51s have no SysTick,
 though QEMU's M0 does, so the timer is TIMER0, in `drivers/src/timer/nrf_timer.rs`. Kconfig's defaults
-fit 16 KiB of RAM when `SMALL_RAM`, as `ARMV6_M` selects: stacks, 12 threads and 33 lines.
+fit 16 KiB of RAM when `SMALL_RAM`, as `ARMV6_M_ARMV8_M_BASELINE` selects: stacks, 12 threads and 33 lines.
 
 ### 7.20 The A and R profiles of 32-bit Arm
 
@@ -1963,7 +1963,7 @@ too: no code can be assumed to leave them alone.
   last true of what they call, a switch asked for during `hermes_irq_exit` is held back to the end
   of `__irq_entry`, where no Rust is left to have kept something in `d8`-`d15` across the switch.
 
-Stacks are larger on that board by `ARM64_HARD_FLOAT`. Soft float boards leave the unit off, where
+Stacks are larger on that board by `FPU`, which an arm64 board with FP registers sets. Soft float boards leave the unit off, where
 a thread using it faults.
 
 **PAN isn't used**, deliberately: SCTLR has SPAN set everywhere. PSTATE.PAN makes the kernel fault on
@@ -2432,7 +2432,7 @@ this; data is eight bytes more.
 | `USERSPACE`, so `LOADER` | A domain's map and its active state are global, and changing a map another CPU's on needs an interrupt that's waited for, for TLBs too. RISC-V PMP is per hart and has the same question. |
 | `MM`, `DEMAND_PAGING` | Page tables shared between CPUs: as above. |
 | `PM` | Idle holds the lock while it runs devices' callbacks, and system states mean every CPU. |
-| `ARM64_HARD_FLOAT` | `__fp_state` is one set of registers. |
+| `FPU` on arm64 | `__fp_state` is one set of registers. |
 | `FPU` on 32-bit Arm | Not tried, so not allowed. |
 | The Cortex-A9 and Zynq | `CPU_ON` isn't there to start the others: no PSCI, and each needs its own way, with no timer for all of them. |
 | `RISCV_S_MODE` | It's `mhartid` that says which hart this is, and the shim has one stack. |
@@ -2523,7 +2523,7 @@ leaves it takes `s32c1i` on uncached memory as an error. `SCOMPARE1` is a thread
 
 **RV32E and in place.** `arch/riscv` with `.if` around the registers it hasn't got. It has no atomic read-modify-write, so
 `hermes_arch_api::atomic` does the same as for Armv6-M, by masking, which makes that for machine mode only, so there's no user mode.
-`qemu_riscv32_xip` takes `CONFIG_SMALL_RAM`, what `ARMV6_M` used to imply, as a HiFive1 has 16 KiB.
+`qemu_riscv32_xip` takes `CONFIG_SMALL_RAM`, what `ARMV6_M_ARMV8_M_BASELINE` used to imply, as a HiFive1 has 16 KiB.
 QEMU refuses any other amount. Its timer is 32768 Hz, so its tick is 1024 Hz, to be a whole number of them.
 
 **What QEMU can't show.** No caches on any of these (`CONFIG_NEW_ARCH_NO_CACHE`, for the tests that ask). QEMU has none to

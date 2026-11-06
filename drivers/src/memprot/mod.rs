@@ -48,35 +48,30 @@ pub trait MemProtect {
     fn set_kernel_executable(start: usize, size: usize, executable: bool) -> Result<(), MemError>;
 }
 
-#[cfg(CONFIG_MEMPROT_ARM64_MMU)]
+#[cfg(CONFIG_ARM_MMU)]
 pub mod arm64_mmu;
-#[cfg(CONFIG_MEMPROT_ARMV7A_MMU)]
+#[cfg(CONFIG_ARM_AARCH32_MMU)]
 pub mod armv7a_mmu;
-#[cfg(CONFIG_MEMPROT_ARMV7M_MPU)]
+#[cfg(all(CONFIG_ARM_MPU, not(CONFIG_ARMV8_M_MAINLINE), not(CONFIG_CPU_AARCH32_CORTEX_R)))]
 pub mod armv7m_mpu;
-#[cfg(CONFIG_MEMPROT_ARMV8M_MPU)]
+#[cfg(all(CONFIG_ARM_MPU, CONFIG_ARMV8_M_MAINLINE))]
 pub mod armv8m_mpu;
-#[cfg(any(
-    CONFIG_MEMPROT_ARM64_MMU,
-    CONFIG_MEMPROT_ARMV7A_MMU,
-    CONFIG_MEMPROT_X86_64_PAGING,
-    CONFIG_MEMPROT_RISCV_SV
-))]
+#[cfg(any(CONFIG_ARM_MMU, CONFIG_ARM_AARCH32_MMU, CONFIG_X86_MMU, CONFIG_RISCV_MMU))]
 mod mmu;
 #[cfg(CONFIG_MM)]
 pub use mmu::window;
-#[cfg(CONFIG_MEMPROT_PMP)]
+#[cfg(CONFIG_RISCV_PMP)]
 pub mod pmp;
-#[cfg(CONFIG_MEMPROT_PMSAV8R_MPU)]
+#[cfg(all(CONFIG_ARM_MPU, CONFIG_CPU_AARCH32_CORTEX_R))]
 pub mod pmsav8r_mpu;
-#[cfg(CONFIG_MEMPROT_RISCV_SV)]
+#[cfg(CONFIG_RISCV_MMU)]
 pub mod riscv_sv;
-#[cfg(CONFIG_MEMPROT_SIM)]
+#[cfg(CONFIG_ARCH_POSIX_MEMPROT)]
 pub mod sim;
-#[cfg(CONFIG_MEMPROT_X86_64_PAGING)]
+#[cfg(CONFIG_X86_MMU)]
 pub mod x86_64_paging;
 
-#[cfg(not(CONFIG_NO_MEMPROT))]
+#[cfg(CONFIG_SRAM_REGION_PERMISSIONS)]
 macro_rules! memprot_type {
     (riscv_sv, $node:ident) => {
         /// The hardware named by `chosen { hermes,memprot }`.
@@ -115,12 +110,12 @@ macro_rules! memprot_type {
         pub type Protection = sim::SimProtection;
     };
 }
-#[cfg(not(CONFIG_NO_MEMPROT))]
+#[cfg(CONFIG_SRAM_REGION_PERMISSIONS)]
 hermes_dt::dt_chosen_memprot!(memprot_type);
 
 /// The image's code and read-only data, which all of user mode can read and run. The linker
 /// script lays it out in whole pages.
-#[cfg(not(CONFIG_ARCH_SIM))]
+#[cfg(not(CONFIG_ARCH_POSIX))]
 pub fn image_region() -> (usize, usize) {
     unsafe extern "C" {
         // Only the addresses matter, so the type is an opaque placeholder.
@@ -133,7 +128,7 @@ pub fn image_region() -> (usize, usize) {
 
 /// On the simulator the host's linker lays out the image, in its own way. There's no real
 /// protection, so this is only what system calls check their pointers against.
-#[cfg(CONFIG_ARCH_SIM)]
+#[cfg(CONFIG_ARCH_POSIX)]
 pub fn image_region() -> (usize, usize) {
     unsafe extern "C" {
         static __executable_start: u8;

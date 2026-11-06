@@ -1,0 +1,33 @@
+# The A and R profiles, as Zephyr's arch/arm/core/cortex_a_r/Kconfig.
+
+config CPU_AARCH32_CORTEX_A
+	bool
+	select CPU_HAS_FPU
+	select CPU_HAS_DCACHE
+	select CPU_HAS_ICACHE
+	help
+	  The A profile, with an MMU. Selected by the core.
+
+config CPU_AARCH32_CORTEX_R
+	bool
+	select CPU_HAS_FPU
+	select CPU_HAS_DCACHE
+	select CPU_HAS_ICACHE
+	help
+	  The R profile, with an MPU. Selected by the core.
+
+config CPU_CORTEX_A7
+	bool "Cortex-A7"
+	select CPU_AARCH32_CORTEX_A
+
+config CPU_CORTEX_A9
+	bool "Cortex-A9, which has no generic timer, and only short-descriptor page tables"
+	select CPU_AARCH32_CORTEX_A
+
+config CPU_CORTEX_A15
+	bool "Cortex-A15"
+	select CPU_AARCH32_CORTEX_A
+
+config CPU_CORTEX_R52
+	bool "Cortex-R52, Armv8-R AArch32, which starts at EL2"
+	select CPU_AARCH32_CORTEX_R

@@ -1,0 +1,12 @@
+# The A profile's MMU, as Zephyr's arch/arm/core/mmu/Kconfig, by short-descriptor tables.
+
+config CPU_HAS_MMU
+	default y if CPU_AARCH32_CORTEX_A && DT_HAS_ARM_ARMV7A_VMSA_ENABLED
+
+config ARM_AARCH32_MMU
+	bool "ARMv7-A MMU, with short-descriptor tables"
+	default y
+	depends on CPU_HAS_MMU
+	select MMU
+	select ARCH_HAS_USERSPACE
+	select ARCH_HAS_DEMAND_PAGING

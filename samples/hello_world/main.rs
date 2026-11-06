@@ -9,23 +9,23 @@ use hermes::time::uptime_millis;
 use hermes::{Arch, Cpu, ExitCode, boot, hwinfo, print, println};
 
 /// The kernel's port, as Kconfig chose it for the board.
-const PORT: &str = if hermes_config::ARCH_SIM {
+const PORT: &str = if hermes_config::ARCH_POSIX {
     "native_sim"
-} else if hermes_config::ARCH_ARM32 {
+} else if hermes_config::ARM {
     "Arm"
-} else if hermes_config::ARCH_ARM64 {
+} else if hermes_config::ARM64 {
     "Arm64"
-} else if hermes_config::ARCH_RISCV {
+} else if hermes_config::RISCV {
     "RISC-V"
-} else if hermes_config::ARCH_X86 {
-    "x86"
-} else if hermes_config::ARCH_X86_64 {
+} else if hermes_config::X86_64 {
     "x86_64"
-} else if hermes_config::ARCH_XTENSA {
+} else if hermes_config::X86 {
+    "x86"
+} else if hermes_config::XTENSA {
     "Xtensa"
-} else if hermes_config::ARCH_SPARC {
+} else if hermes_config::SPARC {
     "SPARC"
-} else if hermes_config::ARCH_MIPS {
+} else if hermes_config::MIPS {
     "MIPS"
 } else {
     "unknown"

@@ -1,0 +1,30 @@
+# x86, as Zephyr's arch/x86/Kconfig: one arch, with X86_64 for 64-bit mode. The 32-bit port is the
+# x86 crate, the 64-bit one the x86_64 crate.
+
+menu "X86 Architecture Options"
+	depends on X86
+
+config X86_64
+	bool "Run in 64-bit mode"
+	select 64BIT
+	select ARCH_SUPPORTS_COREDUMP
+	select ARCH_SUPPORTS_SMP
+	select CPU_HAS_DCACHE
+	select CPU_HAS_ICACHE
+	help
+	  Set by the board's defconfig, whose Rust target is x86_64-unknown-none. Without it, the
+	  target is i586's.
+
+config X86_MMU
+	bool "x86 paging"
+	default y
+	depends on X86_64 && DT_HAS_INTEL_X86_64_PAGING_ENABLED
+	select CPU_HAS_MMU
+	select MMU
+	select ARCH_HAS_USERSPACE
+	select ARCH_HAS_DEMAND_PAGING
+	help
+	  Four-level page tables, for the kernel and each domain. Zephyr's X86_MMU, so far on
+	  64-bit only.
+
+endmenu

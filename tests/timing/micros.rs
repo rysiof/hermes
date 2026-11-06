@@ -75,7 +75,7 @@ hermes::ktest! {
         }
         // With interrupts masked, too, which is what it's for. Not on the simulator, where time only
         // passes as interrupts are let in.
-        if !hermes_config::ARCH_SIM {
+        if !hermes_config::ARCH_POSIX {
             let start = time::cycles();
             let key = Cpu::irq_lock();
             time::busy_wait(Duration::from_micros(300));

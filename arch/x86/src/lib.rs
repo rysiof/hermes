@@ -9,6 +9,10 @@
 //! can't use floating point, which they don't otherwise: there's no saving of it on the way in.
 #![no_std]
 
+// i586's Rust target keeps floats in x87 registers, which every switch saves: Kconfig has to say so.
+#[cfg(not(CONFIG_FPU))]
+compile_error!("the 32-bit x86 Rust target uses x87 registers: the board's defconfig needs CONFIG_FPU=y");
+
 use core::arch::{asm, global_asm};
 use hermes_arch_api::cache::Cache;
 use hermes_arch_api::{Arch, Context, ExitCode, ResetKind, hermes_pick_switch};

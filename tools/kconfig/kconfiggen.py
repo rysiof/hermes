@@ -57,9 +57,22 @@ def resolve(kconfig_root, fragments):
                 f"{where}: CONFIG_{name}={value} did not take effect, "
                 f"resolved to '{sym.str_value}' (depends on: {why})"
             )
+    errors += _arch_errors(kconf)
     if errors:
         raise ConfigError("\n".join(errors))
     return kconf
+
+
+def _arch_errors(kconf):
+    """Exactly one arch, as Zephyr's ARCH_IS_SET is there to check: the symbols that select it."""
+    if "ARCH_IS_SET" not in kconf.syms:
+        return []
+    arches = [s for s in kconf.unique_defined_syms if any(t.name == "ARCH_IS_SET" for t, _ in s.selects)]
+    chosen = [s.name for s in arches if s.str_value == "y"]
+    if len(chosen) == 1:
+        return []
+    names = ", ".join(sorted(s.name for s in arches))
+    return [f"exactly one of {names} must be set, not {', '.join(chosen) or 'none'}"]
 
 
 def symbols(kconf):
@@ -70,20 +83,26 @@ def symbols(kconf):
     )
 
 
+def _rust_name(name):
+    """Zephyr's 64BIT isn't an identifier, so it's _64BIT in Rust; its cfg is still CONFIG_64BIT."""
+    return f"_{name}" if name[0].isdigit() else name
+
+
 def _rust_const(sym):
+    name = _rust_name(sym.name)
     if sym.orig_type in (kconfiglib.BOOL, kconfiglib.TRISTATE):
-        return f"pub const {sym.name}: bool = {'true' if sym.str_value == 'y' else 'false'};"
+        return f"pub const {name}: bool = {'true' if sym.str_value == 'y' else 'false'};"
     if not sym.str_value:
         return None
     if sym.orig_type == kconfiglib.INT:
         value = int(sym.str_value)
         kind = "u32" if 0 <= value <= 0xFFFF_FFFF else "i64"
-        return f"pub const {sym.name}: {kind} = {value};"
+        return f"pub const {name}: {kind} = {value};"
     if sym.orig_type == kconfiglib.HEX:
-        return f"pub const {sym.name}: usize = {int(sym.str_value, 16):#x};"
+        return f"pub const {name}: usize = {int(sym.str_value, 16):#x};"
     if sym.orig_type == kconfiglib.STRING:
         escaped = sym.str_value.replace("\\", "\\\\").replace('"', '\\"')
-        return f'pub const {sym.name}: &str = "{escaped}";'
+        return f'pub const {name}: &str = "{escaped}";'
     return None
 
 

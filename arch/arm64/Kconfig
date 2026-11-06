@@ -1,0 +1,35 @@
+# AArch64, as Zephyr's arch/arm64/Kconfig.
+
+menu "ARM64 Options"
+	depends on ARM64
+
+config CPU_HAS_MMU
+	default y if DT_HAS_ARM_ARMV8_VMSA_ENABLED
+
+config ARM_MMU
+	bool "ARMv8-A MMU"
+	default y
+	depends on CPU_HAS_MMU
+	select MMU
+	select ARCH_HAS_USERSPACE
+	select ARCH_HAS_DEMAND_PAGING
+	help
+	  Zephyr's name for arm64's MMU: translation tables for the kernel and for each domain.
+
+config ARM64_NO_FIRMWARE
+	bool "Nothing to ask to reset or turn off the machine"
+	help
+	  Set by the board. QEMU's zcu102 answers no PSCI, and with no EL2 even asking for it is an
+	  undefined instruction. So turning off is by asking QEMU, and there's no reset.
+
+config ARM64_BCM2835_PM
+	bool "Reset and power off by the BCM2835's power manager"
+	default y
+	depends on DT_HAS_BRCM_BCM2835_PM_ENABLED
+
+config ARM64_SECURE_POWER_GPIO
+	bool "Power lines on a PL061 that EL3 reaches, as firmware"
+	default y
+	depends on DT_HAS_QEMU_VIRT_SECURE_POWER_ENABLED
+
+endmenu

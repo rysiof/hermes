@@ -8,7 +8,7 @@ fn data_enable_bit() -> Option<bool> {
         unsafe { core::arch::asm!("mrs {}, sctlr_el1", out(reg) sctlr) };
         Some(sctlr & (1 << 2) != 0)
     }
-    #[cfg(all(target_arch = "arm", any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R)))]
+    #[cfg(all(target_arch = "arm", any(CONFIG_CPU_AARCH32_CORTEX_A, CONFIG_CPU_AARCH32_CORTEX_R)))]
     {
         let sctlr: u32;
         // SAFETY: reads a register.
@@ -32,8 +32,8 @@ fn data_enable_bit() -> Option<bool> {
         all(
             target_arch = "arm",
             any(
-                CONFIG_CPU_CORTEX_A,
-                CONFIG_CPU_CORTEX_R,
+                CONFIG_CPU_AARCH32_CORTEX_A,
+                CONFIG_CPU_AARCH32_CORTEX_R,
                 CONFIG_CPU_CORTEX_M7,
                 CONFIG_CPU_CORTEX_M55
             )
@@ -53,7 +53,7 @@ fn instr_enable_bit() -> Option<bool> {
         unsafe { core::arch::asm!("mrs {}, sctlr_el1", out(reg) sctlr) };
         Some(sctlr & (1 << 12) != 0)
     }
-    #[cfg(all(target_arch = "arm", any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R)))]
+    #[cfg(all(target_arch = "arm", any(CONFIG_CPU_AARCH32_CORTEX_A, CONFIG_CPU_AARCH32_CORTEX_R)))]
     {
         let sctlr: u32;
         // SAFETY: reads a register.
@@ -70,8 +70,8 @@ fn instr_enable_bit() -> Option<bool> {
         all(
             target_arch = "arm",
             any(
-                CONFIG_CPU_CORTEX_A,
-                CONFIG_CPU_CORTEX_R,
+                CONFIG_CPU_AARCH32_CORTEX_A,
+                CONFIG_CPU_AARCH32_CORTEX_R,
                 CONFIG_CPU_CORTEX_M7,
                 CONFIG_CPU_CORTEX_M55
             )

@@ -85,7 +85,7 @@ fn expected() -> Expected {
             has_enable_bit: true,
         }
     }
-    #[cfg(all(target_arch = "arm", any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R)))]
+    #[cfg(all(target_arch = "arm", any(CONFIG_CPU_AARCH32_CORTEX_A, CONFIG_CPU_AARCH32_CORTEX_R)))]
     {
         let midr: u32;
         // SAFETY: reads a register.

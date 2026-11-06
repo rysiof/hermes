@@ -1,0 +1,92 @@
+# RISC-V, as Zephyr's arch/riscv/Kconfig and Kconfig.isa. Zephyr reads the ISA from the devicetree; here
+# the board's defconfig says it, as its Rust target has to agree.
+
+menu "RISCV Options"
+	depends on RISCV
+
+config RISCV_ISA_RV32E
+	bool "RV32E: 16 registers"
+	help
+	  Set by the board's defconfig, whose Rust target has to agree.
+
+config RISCV_ISA_RV64I
+	bool "RV64I"
+	select 64BIT
+	help
+	  Set by the board's defconfig. The port refuses to build if the Rust target's pointers
+	  aren't 64 bits with it, or are without it.
+
+config RISCV_ISA_EXT_ZICBOM
+	bool "Zicbom, the cache block maintenance extension"
+	select CPU_HAS_DCACHE
+	help
+	  Set by the board's defconfig, as RISC-V has no way to ask. The block size is
+	  DCACHE_LINE_SIZE. Without it, data cache maintenance does nothing, as far as
+	  this kernel can do any. With it on a core without Zicbom, it takes an illegal
+	  instruction. Zephyr has none.
+
+config RISCV_ISA_EXT_SSTC
+	bool "Sstc: supervisor mode's own timer compare register, stimecmp"
+	depends on RISCV_S_MODE && RISCV_ISA_RV64I
+	help
+	  Set by the board's defconfig, or selected by RISCV_ISA_EXT_H. The kernel in supervisor mode
+	  sets stimecmp itself, rather than asking the shim to set the machine's, and the shim turns on
+	  menvcfg.STCE, after which machine mode can no longer raise a supervisor timer interrupt by hand.
+	  On a core without Sstc, the first write of stimecmp is an illegal instruction.
+
+config RISCV_ISA_EXT_H
+	bool "The hypervisor extension: the kernel in HS-mode, with guests in VS-mode"
+	depends on RISCV_S_MODE && RISCV_ISA_RV64I
+	select RISCV_ISA_EXT_SSTC
+	help
+	  Set by the board's defconfig. The shim hands guests' exceptions to the kernel, and hermes::hyp
+	  has virtual machines with two-stage translation (Sv39x4), virtual interrupts by hvip, and each
+	  guest's own timer, Sstc's vstimecmp. See section 7.48 of docs/DESIGN.md.
+
+config RISCV_S_MODE
+	bool "RISC-V kernel in supervisor mode, on a tiny machine-mode shim"
+	help
+	  Selected by what needs it: page tables. The shim hands everything it can to supervisor mode,
+	  and is called with ecall for what it can't, which is the machine timer and leaving.
+
+config RV_BOOT_HART
+	int "The hart this runs on"
+	default 0
+	help
+	  Any other is parked at boot, on machines that start them all at the same place.
+
+config RISCV_PMP
+	bool "RISC-V PMP"
+	default y
+	depends on DT_HAS_RISCV_PMP_ENABLED
+	select CPU_HAS_MPU
+	select MPU
+	select ARCH_HAS_USERSPACE
+	help
+	  Physical memory protection, from machine mode: regions for the kernel's code and data,
+	  and for each user thread's domain.
+
+config RISCV_MMU
+	bool "RISC-V page tables: Sv39 on RV64, Sv32 on RV32, with the kernel in supervisor mode"
+	default y
+	depends on DT_HAS_RISCV_SV_ENABLED
+	select RISCV_S_MODE
+	select CPU_HAS_MMU
+	select MMU
+	select ARCH_HAS_USERSPACE
+	select ARCH_HAS_DEMAND_PAGING
+	help
+	  Not Zephyr's, which has no RISC-V MMU.
+
+config RISCV_SEMIHOSTING_EXIT
+	bool "End the machine by semihosting"
+	help
+	  Set by the board, for a machine without `virt`'s test device. QEMU only answers if it's
+	  run with semihosting on. Reset is then by the devicetree's `sifive,gpio-restart`, if it has one.
+
+config RISCV_GPIO_RESTART
+	bool "Reset by a line of the GPIO controller"
+	default y
+	depends on DT_HAS_SIFIVE_GPIO_RESTART_ENABLED
+
+endmenu

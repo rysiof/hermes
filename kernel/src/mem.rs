@@ -52,7 +52,7 @@ static STATE: KCell<State> = KCell::new(State {
     },
 });
 
-#[cfg(not(CONFIG_ARCH_SIM))]
+#[cfg(not(CONFIG_ARCH_POSIX))]
 fn raw_region() -> (*mut u8, usize) {
     unsafe extern "C" {
         // Only the addresses matter, so the type is an opaque placeholder.
@@ -68,7 +68,7 @@ fn raw_region() -> (*mut u8, usize) {
     (start, end.saturating_sub(start as usize))
 }
 
-#[cfg(CONFIG_ARCH_SIM)]
+#[cfg(CONFIG_ARCH_POSIX)]
 fn raw_region() -> (*mut u8, usize) {
     hermes_arch::heap_region()
 }

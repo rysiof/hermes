@@ -31,3 +31,10 @@ hermes_rust_library(
         "//kernel/kcore",
     ],
 )
+
+# Its Kconfig, which //arch:Kconfig sources.
+filegroup(
+    name = "kconfig",
+    srcs = ["Kconfig"],
+    visibility = ["//arch:__pkg__"],
+)

@@ -1,0 +1,17 @@
+# 32-bit Arm, as Zephyr's arch/arm/Kconfig: its cores in Kconfig.cortex_m and Kconfig.cortex_a_r, its
+# memory protection in Kconfig.mpu and Kconfig.mmu, and TrustZone-M in tz/Kconfig.
+
+menu "ARM Options"
+	depends on ARM
+
+rsource "Kconfig.cortex_m"
+rsource "Kconfig.cortex_a_r"
+rsource "Kconfig.mpu"
+rsource "Kconfig.mmu"
+
+config ARM32_ZYNQ_SLCR
+	bool "Reset by a Zynq's system-level control registers"
+	default y
+	depends on DT_HAS_XLNX_ZYNQ_SLCR_ENABLED
+
+endmenu

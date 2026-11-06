@@ -2,7 +2,7 @@ menu "Cellular and device management"
 
 config MODEM_MODULES
 	bool "The modem subsystem: hermes::modem"
-	depends on MULTITHREADING && !ARMV6_M
+	depends on MULTITHREADING && !ARMV6_M_ARMV8_M_BASELINE
 	help
 	  Zephyr's subsys/modem: pipes, chat scripts, CMUX and a cellular
 	  modem's driver, over a board's modem UART, chosen in its devicetree as

@@ -1,0 +1,9 @@
+# Xtensa, as Zephyr's arch/xtensa/Kconfig: a dc233c on QEMU's sim machine.
+
+menu "XTENSA Options"
+	depends on XTENSA
+
+config NUM_IRQS
+	default 32
+
+endmenu

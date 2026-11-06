@@ -16,7 +16,20 @@ alias(
     }),
 )
 
-exports_files([
-    "Kconfig",
-    "linker_common.ld",
-])
+exports_files(["linker_common.ld"])
+
+# The arch Kconfig and every arch's own, which it sources.
+filegroup(
+    name = "kconfig",
+    srcs = [
+        "Kconfig",
+        "//arch/arm32:kconfig",
+        "//arch/arm64:kconfig",
+        "//arch/mips:kconfig",
+        "//arch/riscv:kconfig",
+        "//arch/sim:kconfig",
+        "//arch/sparc:kconfig",
+        "//arch/x86:kconfig",
+        "//arch/xtensa:kconfig",
+    ],
+)

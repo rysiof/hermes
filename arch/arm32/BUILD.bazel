@@ -34,3 +34,10 @@ hermes_rust_library(
         "//conditions:default": [],
     }),
 )
+
+# Its Kconfig, which //arch:Kconfig sources.
+filegroup(
+    name = "kconfig",
+    srcs = glob(["Kconfig*"]) + ["//arch/arm32/tz:Kconfig"],
+    visibility = ["//arch:__pkg__"],
+)

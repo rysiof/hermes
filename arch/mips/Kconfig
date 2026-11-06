@@ -1,0 +1,9 @@
+# MIPS, as Zephyr's arch/mips/Kconfig: a 24Kc on QEMU's malta.
+
+menu "MIPS Options"
+	depends on MIPS
+
+config NUM_IRQS
+	default 8
+
+endmenu

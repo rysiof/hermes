@@ -35,7 +35,8 @@ def profile(text):
 
 def kconfig_symbols(root):
     symbols = set()
-    for path in [root / "Kconfig", *root.glob("*/Kconfig*"), *root.glob("kernel/Kconfig*")]:
+    paths = [root / "Kconfig", *root.glob("*/Kconfig*"), *root.glob("kernel/Kconfig*"), *root.glob("arch/**/Kconfig*")]
+    for path in paths:
         if path.is_file():
             symbols |= set(DEFINED.findall(path.read_text(errors="replace")))
     return symbols

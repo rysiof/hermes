@@ -90,5 +90,55 @@ class KconfigTest(unittest.TestCase):
         self.assertEqual(kconf.syms["ADDR"].str_value, "0x20")
 
 
+ARCH_TREE = """\
+config ARCH_IS_SET
+	bool
+
+config ONE
+	bool "one"
+	select ARCH_IS_SET
+	select 64BIT
+
+config TWO
+	bool "two"
+	select ARCH_IS_SET
+
+config 64BIT
+	bool
+"""
+
+
+class ArchTest(unittest.TestCase):
+    """As Zephyr's ARCH_IS_SET: exactly one of the symbols that select it."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = pathlib.Path(self.dir.name)
+        (self.root / "Kconfig").write_text(ARCH_TREE)
+        os.environ["srctree"] = self.dir.name
+
+    def resolve(self, text):
+        path = self.root / "frag"
+        path.write_text(text)
+        return kconfiggen.resolve(str(self.root / "Kconfig"), [str(path)])
+
+    def test_one_arch_resolves(self):
+        self.assertEqual(self.resolve("CONFIG_ONE=y\n").syms["ONE"].str_value, "y")
+
+    def test_no_arch_is_an_error(self):
+        with self.assertRaisesRegex(kconfiggen.ConfigError, "exactly one of ONE, TWO must be set, not none"):
+            self.resolve("")
+
+    def test_two_arches_are_an_error(self):
+        with self.assertRaisesRegex(kconfiggen.ConfigError, "not ONE, TWO"):
+            self.resolve("CONFIG_ONE=y\nCONFIG_TWO=y\n")
+
+    def test_a_name_starting_with_a_digit_is_prefixed_in_rust_only(self):
+        kconf = self.resolve("CONFIG_ONE=y\n")
+        self.assertIn("pub const _64BIT: bool = true;", kconfiggen.render_rust(kconf))
+        self.assertIn("--cfg=CONFIG_64BIT", kconfiggen.render_cfg_args(kconf).splitlines())
+
+
 if __name__ == "__main__":
     unittest.main()

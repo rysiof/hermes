@@ -127,12 +127,12 @@ fn clobber_during_interrupts() {
 
 /// The Arm ABI wants 8 bytes at a call, but a thread can be interrupted with only 4, which the way
 /// out of an interrupt has to allow for before it calls anything.
-#[cfg(any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R))]
+#[cfg(any(CONFIG_CPU_AARCH32_CORTEX_A, CONFIG_CPU_AARCH32_CORTEX_R))]
 static MISALIGNED_ON_EXIT: AtomicBool = AtomicBool::new(false);
-#[cfg(any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R))]
+#[cfg(any(CONFIG_CPU_AARCH32_CORTEX_A, CONFIG_CPU_AARCH32_CORTEX_R))]
 static EXITS_SEEN: AtomicU32 = AtomicU32::new(0);
 
-#[cfg(any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R))]
+#[cfg(any(CONFIG_CPU_AARCH32_CORTEX_A, CONFIG_CPU_AARCH32_CORTEX_R))]
 fn check_stack_on_exit() {
     let sp: usize;
     // SAFETY: only reads the stack pointer.
@@ -143,7 +143,7 @@ fn check_stack_on_exit() {
     EXITS_SEEN.fetch_add(1, SeqCst);
 }
 
-#[cfg(any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R))]
+#[cfg(any(CONFIG_CPU_AARCH32_CORTEX_A, CONFIG_CPU_AARCH32_CORTEX_R))]
 fn check_alignment_as_interrupts_end() {
     // The probe spins with an odd number of words pushed, so it's interrupted 4-aligned.
     irq::set_exit_test_hook(Some(check_stack_on_exit));
@@ -158,7 +158,7 @@ fn check_alignment_as_interrupts_end() {
 }
 
 // Other ports' hardware or trap paths don't leave them a choice about this.
-#[cfg(not(any(CONFIG_CPU_CORTEX_A, CONFIG_CPU_CORTEX_R)))]
+#[cfg(not(any(CONFIG_CPU_AARCH32_CORTEX_A, CONFIG_CPU_AARCH32_CORTEX_R)))]
 fn check_alignment_as_interrupts_end() {}
 
 hermes::ktest! {

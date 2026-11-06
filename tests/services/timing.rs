@@ -86,7 +86,7 @@ hermes::ktest! {
                 }
             }
             // The simulator's only count is of steps, which interrupt handlers aren't made of.
-            assert!(moved || hermes_config::ARCH_SIM);
+            assert!(moved || hermes_config::ARCH_POSIX);
             DONE.give();
         }
         irq::connect(irq::SOFT_LINE, 1, handler).unwrap();
@@ -103,7 +103,7 @@ hermes::ktest! {
     fn it_goes_forward_with_interrupts_masked_across_a_tick() {
         static MASK: SpinLock<()> = SpinLock::new(());
         // The simulator's count doesn't move with interrupts masked.
-        if hermes_config::ARCH_SIM {
+        if hermes_config::ARCH_POSIX {
             return;
         }
         let three_ticks = timing::frequency() * 3 / hermes_drivers::timer::TICK_HZ;

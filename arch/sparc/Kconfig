@@ -1,0 +1,9 @@
+# SPARC, as Zephyr's arch/sparc/Kconfig: a LEON3.
+
+menu "SPARC Options"
+	depends on SPARC
+
+config NUM_IRQS
+	default 16
+
+endmenu

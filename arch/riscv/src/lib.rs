@@ -7,6 +7,14 @@
 //! and goes straight to the kernel's map, and back on the way out: see `CONFIG_RISCV_S_MODE` in §7.23.
 #![no_std]
 
+// RISCV_ISA_RV64I and FPU say what the Rust target does, which Kconfig can't choose: they have to agree.
+#[cfg(all(target_pointer_width = "64", not(CONFIG_RISCV_ISA_RV64I)))]
+compile_error!("an RV64 Rust target: the board's defconfig needs CONFIG_RISCV_ISA_RV64I=y");
+#[cfg(all(target_pointer_width = "32", CONFIG_RISCV_ISA_RV64I))]
+compile_error!("CONFIG_RISCV_ISA_RV64I=y, but the Rust target is RV32");
+#[cfg(all(target_feature = "f", not(CONFIG_FPU)))]
+compile_error!("the Rust target has F: the board's defconfig needs CONFIG_FPU=y");
+
 mod cache;
 #[cfg(CONFIG_RISCV_ISA_EXT_H)]
 pub mod hyp;
@@ -497,7 +505,7 @@ __thread_start:
     "#,
     thread_main = sym hermes_thread_main,
     s_mode = const cfg!(CONFIG_RISCV_S_MODE) as u32,
-    rv32e = const cfg!(CONFIG_RISCV_RV32E) as u32,
+    rv32e = const cfg!(CONFIG_RISCV_ISA_RV32E) as u32,
     mm = const cfg!(CONFIG_MM) as u32,
     paging = const cfg!(CONFIG_DEMAND_PAGING) as u32,
     coredump = const cfg!(CONFIG_DEBUG_COREDUMP) as u32,
@@ -508,7 +516,7 @@ __thread_start:
     tval = const csr::TVAL,
     status_ie = const csr::STATUS_IE,
     status_pp = const csr::STATUS_PP,
-    boot_hart = const hermes_config::RISCV_BOOT_HART,
+    boot_hart = const hermes_config::RV_BOOT_HART,
     smp = const cfg!(CONFIG_SMP) as u32,
     cpus = const hermes_config::MP_MAX_NUM_CPUS,
     isr_stack_size = const hermes_config::ISR_STACK_SIZE,
@@ -524,7 +532,7 @@ const CLINT_MSIP: usize = 0;
 
 #[cfg(CONFIG_SMP)]
 const _: () = assert!(
-    hermes_config::RISCV_BOOT_HART == 0,
+    hermes_config::RV_BOOT_HART == 0,
     "CPU numbers are hart numbers, and the first has to be 0"
 );
 
@@ -961,12 +969,12 @@ unsafe impl Arch for Cpu {
         }
     }
 
-    #[cfg(CONFIG_RISCV_RV32E)]
+    #[cfg(CONFIG_RISCV_ISA_RV32E)]
     unsafe fn enter_user(_pc: usize, _arg: usize, _user_sp: usize, _kernel_sp: usize) -> ! {
         unreachable!("this port has no user mode on RV32E: CONFIG_USERSPACE isn't set")
     }
 
-    #[cfg(not(any(CONFIG_RISCV_S_MODE, CONFIG_RISCV_RV32E)))]
+    #[cfg(not(any(CONFIG_RISCV_S_MODE, CONFIG_RISCV_ISA_RV32E)))]
     unsafe fn enter_user(pc: usize, arg: usize, user_sp: usize, kernel_sp: usize) -> ! {
         // SAFETY: mret goes to `pc` in user mode with interrupts on, per mstatus below, and
         // from there on traps use `kernel_sp`. Nothing of the kernel's stays in a register.
@@ -1081,12 +1089,12 @@ unsafe impl Arch for Cpu {
         4
     }
 
-    #[cfg(all(CONFIG_DEBUG_COREDUMP, not(CONFIG_RISCV_RV32E)))]
+    #[cfg(all(CONFIG_DEBUG_COREDUMP, not(CONFIG_RISCV_ISA_RV32E)))]
     fn coredump_registers(out: &mut [u8]) -> Option<(u16, usize)> {
         coredump::registers(out)
     }
 
-    #[cfg(CONFIG_RISCV_RV32E)]
+    #[cfg(CONFIG_RISCV_ISA_RV32E)]
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {
         let ok: usize;
         // SAFETY: as in the other version of this, with the registers there are. a5 and a4 hold the
@@ -1135,7 +1143,7 @@ unsafe impl Arch for Cpu {
         ok != 0
     }
 
-    #[cfg(CONFIG_RISCV_RV32E)]
+    #[cfg(CONFIG_RISCV_ISA_RV32E)]
     fn probe_clobber_caller_saved() {
         // SAFETY: every register written is declared as clobbered.
         unsafe {
@@ -1148,7 +1156,7 @@ unsafe impl Arch for Cpu {
         }
     }
 
-    #[cfg(CONFIG_RISCV_RV32E)]
+    #[cfg(CONFIG_RISCV_ISA_RV32E)]
     fn probe_regs_survive_switch(seed: usize, f: extern "C" fn()) -> bool {
         let ok: usize;
         // SAFETY: as in the other version of this: s0 and s1 are all that's callee-saved here.
@@ -1176,7 +1184,7 @@ unsafe impl Arch for Cpu {
         ok != 0
     }
 
-    #[cfg(not(CONFIG_RISCV_RV32E))]
+    #[cfg(not(CONFIG_RISCV_ISA_RV32E))]
     fn probe_regs_survive_preemption(seed: usize, iterations: usize) -> bool {
         let ok: usize;
         // SAFETY: saves and restores what it uses that the compiler can't be told
@@ -1269,7 +1277,7 @@ unsafe impl Arch for Cpu {
         ok != 0
     }
 
-    #[cfg(not(CONFIG_RISCV_RV32E))]
+    #[cfg(not(CONFIG_RISCV_ISA_RV32E))]
     fn probe_clobber_caller_saved() {
         // SAFETY: every register written is declared as clobbered.
         unsafe {
@@ -1295,7 +1303,7 @@ unsafe impl Arch for Cpu {
         }
     }
 
-    #[cfg(not(CONFIG_RISCV_RV32E))]
+    #[cfg(not(CONFIG_RISCV_ISA_RV32E))]
     fn probe_regs_survive_switch(seed: usize, f: extern "C" fn()) -> bool {
         let ok: usize;
         // SAFETY: as in probe_regs_survive_preemption; `f` follows the C ABI, so it
@@ -1366,7 +1374,7 @@ mod coredump {
     static mut hermes_fault_regs: [usize; WORDS + 1] = [0; WORDS + 1];
 
     /// Zephyr's architecture block, version 3 with 32-bit registers and 4 with 64-bit: all 33 of them.
-    #[cfg_attr(CONFIG_RISCV_RV32E, allow(dead_code))]
+    #[cfg_attr(CONFIG_RISCV_ISA_RV32E, allow(dead_code))]
     pub fn registers(out: &mut [u8]) -> Option<(u16, usize)> {
         // SAFETY: written only by the trap path on its way to a fatal error, which doesn't return, and
         // read by that error's handling. A plain copy of words.

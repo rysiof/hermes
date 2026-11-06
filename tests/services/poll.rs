@@ -341,7 +341,7 @@ hermes::ktest! {
             let spent = now() - start;
             assert!(spent >= millis_to_ticks(100));
             // Only the simulator's time can be held to this, as a host can stall a QEMU for longer.
-            assert!(!hermes_config::ARCH_SIM || spent < millis_to_ticks(130), "{}", spent);
+            assert!(!hermes_config::ARCH_POSIX || spent < millis_to_ticks(130), "{}", spent);
         });
         P5.run(|| {
             for _ in 0..12 {

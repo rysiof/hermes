@@ -5,6 +5,14 @@
 //! comment on `__fp_take`.
 #![no_std]
 
+// Kconfig's FPU says what the Rust target does, which Kconfig can't choose: they have to agree.
+#[cfg(all(target_feature = "neon", not(CONFIG_FPU)))]
+compile_error!(
+    "the Rust target uses the FP registers (aarch64-unknown-none): the board's defconfig needs CONFIG_FPU=y"
+);
+#[cfg(all(not(target_feature = "neon"), CONFIG_FPU))]
+compile_error!("CONFIG_FPU=y, but the Rust target is aarch64-unknown-none-softfloat");
+
 mod cache;
 
 use core::arch::{asm, global_asm};

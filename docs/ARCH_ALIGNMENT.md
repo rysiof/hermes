@@ -1,0 +1,81 @@
+# Architecture Kconfig and features, aligned with Zephyr
+
+Measured against Zephyr mainline `d1d74eba22d` (2026-10-26), `arch/Kconfig` and `arch/<arch>/**/Kconfig*`. The
+rules of `docs/ZEPHYR_PORT.md` hold here too: a symbol must change what gets built, Zephyr's name is used where
+the meaning is the same, and each feature is *runs*, *model* or *absent*.
+
+## How Zephyr does it
+
+- `arch/Kconfig` declares the arch symbols, `ARM`, `ARM64`, `RISCV`, `X86`, `XTENSA`, `MIPS`, `SPARC` and
+  `ARCH_POSIX`. They are hidden bools, selected by a SoC, and each selects `ARCH_IS_SET`. `X86_64` is an option
+  of `X86`, in `arch/x86/Kconfig`, not an arch of its own.
+- Each arch has its own `arch/<arch>/Kconfig`, all of them parsed, each in a `menu "<X> Options"` with
+  `depends on <ARCH>`. That is also how an arch sets its own defaults for a generic symbol: by declaring the
+  symbol again inside its menu, with a `default`. The per-arch files are loaded before the generic ones, so
+  that their defaults come first. `arch/arm` is split further: `core/`, `cortex_m/` (with `tz/`), `cortex_a_r/`,
+  `mpu/` and `mmu/`. `arch/x86` has `Kconfig.ia32` and `Kconfig.intel64` under `if !X86_64` and `if X86_64`.
+- Two layers. Hidden capability symbols, `ARCH_HAS_*`, `ARCH_SUPPORTS_*` and `CPU_HAS_*`, are selected by
+  the arch, the core or the memory-protection hardware: `ARCH_HAS_USERSPACE` comes from `ARM_MPU`, `ARM_MMU`,
+  `RISCV_PMP`, `X86_MMU` or `XTENSA_MMU`, never from a list of arches. The generic options then `depends on`
+  the capability: `USERSPACE` on `ARCH_HAS_USERSPACE`, `HW_STACK_PROTECTION` on `ARCH_HAS_STACK_PROTECTION`,
+  `DEMAND_PAGING` on `ARCH_HAS_DEMAND_PAGING`, `DEBUG_COREDUMP` on `ARCH_SUPPORTS_COREDUMP`, `FPU` on
+  `CPU_HAS_FPU`, `MPU` on `CPU_HAS_MPU`, `MMU` on `CPU_HAS_MMU`, `DCACHE` on `CPU_HAS_DCACHE`, `GDBSTUB` on
+  `ARCH_HAS_GDBSTUB`, `SEMIHOST` on `ARCH_HAS_SEMIHOST`.
+
+## What Hermes had
+
+One `arch/Kconfig` of 392 lines, with a `choice` of `ARCH_RISCV`, `ARCH_ARM32`, `ARCH_ARM64`, `ARCH_X86_64`,
+`ARCH_X86`, `ARCH_MIPS`, `ARCH_SPARC`, `ARCH_XTENSA` and `ARCH_SIM`, set by each board's defconfig. No
+capability layer: what an arch can do was decided by
+
+- lists of arches in the options themselves: `SMP`'s `depends on (ARCH_ARM64 && INTC_GICV3 &&
+  !ARM64_HARD_FLOAT) || (ARCH_RISCV && !RISCV_S_MODE) || ...`, `ARCH_SUPPORTS_COREDUMP`'s `default y if`
+  arches, `CPU_HAS_DCACHE`'s list of cores;
+- a choice of memory protection in `drivers/Kconfig`, `MEMPROT_PMP`, `MEMPROT_ARMV7M_MPU` and seven more,
+  each from the devicetree, which `USERSPACE` and `MM` listed one by one, and `NO_MEMPROT` set by hand;
+- the Rust target, read as `target_abi` or `target_feature`, with nothing in Kconfig to agree with it. `FPU`
+  was read by no code at all, and `qemu_cortex_a15f`, whose target uses the FP registers, didn't set it.
+  `RISCV_64BIT` wasn't set on three of the five RV64 boards.
+
+## Phase 1: the structure
+
+| | Zephyr | Hermes now |
+|---|---|---|
+| Arch symbols | `ARM`, `ARM64`, `RISCV`, `X86` + `X86_64`, `XTENSA`, `MIPS`, `SPARC`, `ARCH_POSIX`; `ARCH_IS_SET`; `ARCH` string | the same. A QEMU board has no SoC in Hermes, so its defconfig sets the arch, which is why they have prompts; a SoC selects it, as in Zephyr. `tools/kconfig` refuses a configuration without exactly one |
+| Per-arch files | `arch/<arch>/Kconfig`, each a `menu` that `depends on` its arch, loaded before the generic options | `arch/{arm32,arm64,riscv,x86,xtensa,mips,sparc,sim}/Kconfig`, the same way. `arch/arm32/` splits as Zephyr's `arch/arm` does: `Kconfig.cortex_m`, `Kconfig.cortex_a_r`, `Kconfig.mpu`, `Kconfig.mmu`, `tz/Kconfig`. `arch/x86/Kconfig` has `X86_64`, as Zephyr's does, for both the `x86` and `x86_64` crates |
+| Cores | `CPU_CORTEX_M0`…, selecting `CPU_CORTEX_M`, `ARMV6_M_ARMV8_M_BASELINE`, `ARMV7_M_ARMV8_M_MAINLINE`, `ARMV8_M_MAINLINE`, `ARMV8_1_M_MAINLINE`; `CPU_AARCH32_CORTEX_A`, `CPU_AARCH32_CORTEX_R` | the same names, selected by the core a board sets |
+| Memory protection | `CPU_HAS_MPU`/`CPU_HAS_MMU`; `ARM_MPU`, `ARM_AARCH32_MMU`, `ARM_MMU` (arm64), `RISCV_PMP`, `X86_MMU`; `MPU`, `MMU`, `SRAM_REGION_PERMISSIONS` | the same, each from the devicetree's `hermes,memprot` as before. Zephyr has no RISC-V MMU: `RISCV_MMU` (Sv32/Sv39) is Hermes's, as is `ARCH_POSIX_MEMPROT`, the simulator's model. `NO_MEMPROT` goes: it's `!SRAM_REGION_PERMISSIONS` |
+| Capabilities | `ARCH_HAS_USERSPACE`, `ARCH_HAS_STACK_PROTECTION`, `ARCH_HAS_DEMAND_PAGING`, `ARCH_SUPPORTS_COREDUMP`, `CPU_HAS_FPU`, `CPU_HAS_DCACHE`/`ICACHE`, `64BIT` | the same, selected by the arch, core or hardware that has them. SMP has no capability in Zephyr (it `depends on USE_SWITCH`, which has no meaning here), so Hermes keeps its own, `ARCH_SUPPORTS_SMP` |
+| Options on them | `USERSPACE`, `HW_STACK_PROTECTION`, `DEMAND_PAGING`, `DEBUG_COREDUMP`, `FPU`, `MM`, `SMP` | `depends on` the capability, as Zephyr's. `HW_STACK_PROTECTION` is new, and now what turns PSPLIM on |
+| FP and the target | `FPU` | must agree with the Rust target: each port checks it at compile time, so a board can't say one thing and build another. `ARM64_HARD_FLOAT` becomes `FPU` on arm64. So does `RISCV_ISA_RV64I`, Zephyr's name for what was `RISCV_64BIT`, against the target's pointer width |
+| Other renames | | `RISCV_RV32E` is `RISCV_ISA_RV32E`, `RISCV_BOOT_HART` is `RV_BOOT_HART`, `RISCV_ZICBOM` is `RISCV_ISA_EXT_ZICBOM` (Zephyr has none, so the name follows its pattern), `ARCH_SIM` is `ARCH_POSIX` |
+
+Checked by resolving all 49 boards' configurations before and after, with the old names mapped to the new: the
+only differences are the three fixes above (`FPU` on `qemu_x86`, `qemu_x86_lakemont` and `qemu_cortex_a15f`,
+`RISCV_ISA_RV64I` on `qemu_riscv64`, `qemu_riscv64_smp` and `qemu_sifive_u`) and `ARMV7_M_ARMV8_M_MAINLINE` now
+being set on Armv8-M too, which is what Zephyr's name means. The compile-time checks are tested by every board
+building; `ci/mutation_test.py` has `arch: HW_STACK_PROTECTION, and still no PSPLIM`.
+
+## The features, per arch
+
+*Y* runs, *–* not provided. Zephyr's column is what its arch Kconfig offers; Hermes's what runs before this work.
+
+| Feature | Zephyr | Hermes before | Plan |
+|---|---|---|---|
+| User mode | Cortex-M, Cortex-R, arm64, RISC-V (PMP), x86 32 and 64, Xtensa (MMU/MPU) | Cortex-M (not v6-M), Cortex-A, Cortex-R52, arm64, RISC-V (PMP, Sv32/39), x86_64, sim | **2a**: 32-bit x86, by paging. **2b**: Xtensa dc233c, by its MMU |
+| Demand paging | arm64, x86 32 | Cortex-A, arm64, RISC-V Sv, x86_64 | **2a**: 32-bit x86 |
+| HW stack protection | Cortex-M (PSPLIM or MPU guard), arm64-R, RISC-V (PMP guard), x86 (guard pages) | v8-M PSPLIM; guard pages for mapped stacks | **2c**: an MPU guard on v7-M, a PMP guard on RISC-V in M-mode |
+| Core dumps | Cortex-M, arm64, RISC-V, x86 32 and 64, Xtensa | Cortex-M (not v6-M), arm64, RISC-V (not RV32E), x86_64 | **2d**: v6-M, RV32E, 32-bit x86, Xtensa |
+| FPU sharing | Cortex-M4F/M7/M33/M55, A/R, arm64, RISC-V F/D, x86, Xtensa, SPARC (by SoC) | M4F, A15F, arm64 FP, x86 x87 | **2e**: RISC-V F/D, on a `riscv64gc` board; M33 and M55 with FP |
+| Semihosting API | Arm, arm64, RISC-V, Xtensa | used only to exit | **2f**: `SEMIHOST` and its calls, on those four |
+| Zero-latency and direct interrupts | Cortex-M (`ZERO_LATENCY_IRQS`), direct on Arm, RISC-V, x86 32, posix | none: Cortex-M masks by PRIMASK | **2g**: BASEPRI on v7-M and later, and `irq::connect_direct` |
+| GDB stub | x86 32, Cortex-A (AArch32), Xtensa SoCs | none | **2h**: 32-bit x86 and Cortex-A, over a UART |
+| User mode with SMP | arm64, x86_64, RISC-V | not allowed together | **2i**: arm64, x86_64 and RISC-V |
+| Thread-local storage | an arch register, by the compiler | every arch, by a lookup | nothing: `#[thread_local]` is nightly-only, and the lookup works everywhere |
+| Stack canaries | x86, RISC-V (TLS canaries), any by the compiler | none | absent: `-Zstack-protector` is nightly-only |
+| SMP on Xtensa | by SoC (ESP32, ADSP) | none | absent: QEMU has no SMP Xtensa machine |
+| User mode on MIPS, SPARC, v6-M | none | none | nothing to align |
+
+Each item of Phase 2 is done as the earlier sections of `docs/DESIGN.md` were: the port's code, its Kconfig in
+the arch's own file with Zephyr's names, a test that runs it on the QEMU board, a mutation in
+`ci/mutation_test.py` for each protection, and its row here and in `docs/ZEPHYR_PORT.md` set to what runs.

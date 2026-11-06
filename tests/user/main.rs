@@ -14,7 +14,7 @@ const PRIORITY: u8 = 10;
 
 /// The simulator is one process with no hardware to enforce anything. Its faults can't
 /// happen, though everything the kernel itself checks still gets checked.
-const ENFORCED: bool = !hermes_config::ARCH_SIM;
+const ENFORCED: bool = !hermes_config::ARCH_POSIX;
 
 static KERNEL_DATA: AtomicU32 = AtomicU32::new(0x1234_5678);
 

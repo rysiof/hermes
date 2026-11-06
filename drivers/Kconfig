@@ -166,58 +166,6 @@ config SIM_DEVICES
 	default y
 	depends on DT_HAS_HERMES_SIM_INTC_ENABLED
 
-config NO_MEMPROT
-	bool "The board has no memory protection hardware"
-	help
-	  Set by the board's defconfig, whose devicetree then has no
-	  hermes,memprot, and user mode can't be had.
-
-config MEMPROT_PMP
-	bool "RISC-V PMP"
-	default y
-	depends on DT_HAS_RISCV_PMP_ENABLED
-
-config MEMPROT_ARMV8M_MPU
-	bool "Armv8-M MPU"
-	default y
-	depends on DT_HAS_ARM_ARMV8M_MPU_ENABLED
-
-config MEMPROT_ARMV7M_MPU
-	bool "ARMv7-M MPU"
-	default y
-	depends on DT_HAS_ARM_ARMV7M_MPU_ENABLED
-
-config MEMPROT_ARM64_MMU
-	bool "ARMv8-A MMU"
-	default y
-	depends on DT_HAS_ARM_ARMV8_VMSA_ENABLED
-
-config MEMPROT_ARMV7A_MMU
-	bool "ARMv7-A MMU, with short-descriptor tables"
-	default y
-	depends on DT_HAS_ARM_ARMV7A_VMSA_ENABLED
-
-config MEMPROT_PMSAV8R_MPU
-	bool "Armv8-R MPU"
-	default y
-	depends on DT_HAS_ARM_ARMV8R_MPU_ENABLED
-
-config MEMPROT_X86_64_PAGING
-	bool "x86_64 paging"
-	default y
-	depends on DT_HAS_INTEL_X86_64_PAGING_ENABLED
-
-config MEMPROT_RISCV_SV
-	bool "RISC-V page tables: Sv39 on RV64, Sv32 on RV32, with the kernel in supervisor mode"
-	default y
-	depends on DT_HAS_RISCV_SV_ENABLED
-	select RISCV_S_MODE
-
-config MEMPROT_SIM
-	bool "Simulator memory protection, which enforces nothing"
-	default y
-	depends on DT_HAS_HERMES_SIM_MEMPROT_ENABLED
-
 config PCI_ECAM
 	bool "PCI Express, for finding devices"
 	default y
@@ -394,7 +342,7 @@ config DMA_EMUL_WORKER_STACK_SIZE
 	int "Stack of the simulated controller's thread"
 	depends on DMA_EMUL
 	default 768 if SMALL_RAM
-	default 4096 if ARM64_HARD_FLOAT
+	default 4096 if ARM64 && FPU
 	default 2048
 
 config DMA_EMUL_WORKER_PRIORITY
@@ -780,7 +728,7 @@ config HWINFO_SIM
 config MMU_TABLE_POOL
 	int "Page tables available, each one page"
 	default 128
-	depends on MEMPROT_ARM64_MMU || MEMPROT_X86_64_PAGING || MEMPROT_ARMV7A_MMU || MEMPROT_RISCV_SV
+	depends on MMU
 	help
 	  Set aside at build time. The kernel's own map takes about 8, and each
 	  domain about 6, plus one for each 2 MiB of memory it reaches. On ARMv7-A

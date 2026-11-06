@@ -5,6 +5,10 @@
 //! takes the CPU to long mode before any Rust runs.
 #![no_std]
 
+// x86_64-unknown-none is soft-float, and this port keeps no FP context: Kconfig has to agree.
+#[cfg(CONFIG_FPU)]
+compile_error!("CONFIG_FPU=y, but the x86_64 port's Rust target is soft-float and it keeps no FP context");
+
 mod cache;
 
 pub use cache::has_clflushopt;

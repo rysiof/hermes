@@ -1,4 +1,4 @@
-//! `-cpu rv64,zicbom=false` and without `CONFIG_RISCV_ZICBOM`: any `cbo` is an illegal instruction, so
+//! `-cpu rv64,zicbom=false` and without `CONFIG_RISCV_ISA_EXT_ZICBOM`: any `cbo` is an illegal instruction, so
 //! that this gets to the end is what shows the port has none left. All that's left is `fence.i`.
 #![no_std]
 #![no_main]

@@ -21,7 +21,7 @@ const SOFT_LINE: u32 = 31;
 /// Only the top bits of each priority exist, and the lowest priority is PendSV's. There are 2 of
 /// them in Armv6-M, and it's 3 on the Cortex-M3, so at least that on anything later.
 fn hw_priority(priority: u8) -> u8 {
-    if hermes_config::ARMV6_M {
+    if hermes_config::ARMV6_M_ARMV8_M_BASELINE {
         priority.min(2) << 6
     } else {
         priority.min(6) << 5

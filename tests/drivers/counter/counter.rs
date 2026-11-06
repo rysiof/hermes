@@ -298,7 +298,7 @@ hermes::ktest! {
 
 // A handler held off finds the hardware already well into its next period, and a count read meanwhile
 // has to take that into account. Time doesn't move on the simulator with interrupts masked.
-#[cfg(not(CONFIG_ARCH_SIM))]
+#[cfg(not(CONFIG_ARCH_POSIX))]
 hermes::ktest! {
     fn a_count_held_up_by_masked_interrupts_goes_on_counting() {
         use hermes::{Arch, Cpu};

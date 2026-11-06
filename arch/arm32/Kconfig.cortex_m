@@ -1,0 +1,70 @@
+# The M profile, as Zephyr's arch/arm/core/cortex_m/Kconfig: a board sets its core, which selects the
+# profile and the architecture version, by Zephyr's names.
+
+config CPU_CORTEX_M
+	bool
+	help
+	  The M profile of 32-bit Arm, whichever core. Selected by the core.
+
+config CPU_CORTEX_M0
+	bool "Cortex-M0: Armv6-M"
+	select ARMV6_M_ARMV8_M_BASELINE
+
+config CPU_CORTEX_M3
+	bool "Cortex-M3: Armv7-M"
+	select ARMV7_M_ARMV8_M_MAINLINE
+
+config CPU_CORTEX_M4
+	bool "Cortex-M4: Armv7E-M"
+	select ARMV7_M_ARMV8_M_MAINLINE
+	select CPU_HAS_FPU
+
+config CPU_CORTEX_M7
+	bool "Cortex-M7: Armv7E-M"
+	select ARMV7_M_ARMV8_M_MAINLINE
+	select CPU_HAS_FPU
+	select CPU_HAS_DCACHE
+	select CPU_HAS_ICACHE
+
+config CPU_CORTEX_M33
+	bool "Cortex-M33: Armv8-M Mainline"
+	select ARMV8_M_MAINLINE
+	select CPU_HAS_FPU
+
+config CPU_CORTEX_M55
+	bool "Cortex-M55: Armv8.1-M Mainline"
+	select ARMV8_1_M_MAINLINE
+	select CPU_HAS_FPU
+	select CPU_HAS_DCACHE
+	select CPU_HAS_ICACHE
+
+config ARMV6_M_ARMV8_M_BASELINE
+	bool
+	select CPU_CORTEX_M
+	select SMALL_RAM
+	help
+	  Armv6-M: no MPU here, no BASEPRI and no exclusive accesses, so no atomics but loads and stores.
+
+config ARMV7_M_ARMV8_M_MAINLINE
+	bool
+	select CPU_CORTEX_M
+
+config ARMV8_M_MAINLINE
+	bool
+	select ARMV7_M_ARMV8_M_MAINLINE
+	select CPU_CORTEX_M_HAS_SPLIM
+
+config ARMV8_1_M_MAINLINE
+	bool
+	select ARMV8_M_MAINLINE
+
+config CPU_CORTEX_M_HAS_SPLIM
+	bool
+	select ARCH_HAS_STACK_PROTECTION
+	help
+	  PSPLIM and MSPLIM: a stack pointer below its limit faults. With HW_STACK_PROTECTION,
+	  each thread's limit is set at every switch, and the boot and interrupt stacks' at boot.
+
+if CPU_CORTEX_M
+rsource "tz/Kconfig"
+endif

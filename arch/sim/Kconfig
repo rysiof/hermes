@@ -1,0 +1,15 @@
+# The host, as Zephyr's arch/posix/Kconfig: native_sim.
+
+menu "Native (POSIX) Architecture Options"
+	depends on ARCH_POSIX
+
+config ARCH_POSIX_MEMPROT
+	bool "Simulator memory protection, which enforces nothing"
+	default y
+	depends on DT_HAS_HERMES_SIM_MEMPROT_ENABLED
+	select ARCH_HAS_USERSPACE
+	help
+	  A model of an MPU's bookkeeping, for user mode's logic to run on the host. Zephyr's
+	  native_sim has no user mode at all.
+
+endmenu

@@ -15,7 +15,7 @@ use hermes::user::{self, Error, WAIT_FOREVER, event_flags};
 
 /// The simulator is one process, so no fault can happen there, but all the kernel checks by itself
 /// still gets checked.
-const ENFORCED: bool = !hermes_config::ARCH_SIM;
+const ENFORCED: bool = !hermes_config::ARCH_POSIX;
 
 /// Ends a user thread reporting the line, unless this is so.
 macro_rules! must {

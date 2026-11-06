@@ -13,3 +13,5 @@ hermes_rust_library(
     }),
     visibility = ["//visibility:public"],
 )
+
+exports_files(["Kconfig"], visibility = ["//arch/arm32:__pkg__"])
