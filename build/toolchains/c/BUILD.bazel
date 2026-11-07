@@ -27,8 +27,21 @@ _RISCV = ["-msmall-data-limit=0"]
 
 hermes_cc_toolchain(
     name = "riscv64",
-    constraints = ["@platforms//cpu:riscv64"],
+    constraints = [
+        "@platforms//cpu:riscv64",
+        "//build/platforms:riscv_soft_float",
+    ],
     flags = ["--target=riscv64-unknown-elf", "-march=rv64imac", "-mabi=lp64", "-mcmodel=medany"] + _RISCV,
+)
+
+# riscv64gc-unknown-none-elf: F and D, with floats passed in FP registers.
+hermes_cc_toolchain(
+    name = "riscv64_fp",
+    constraints = [
+        "@platforms//cpu:riscv64",
+        "//build/platforms:riscv_hard_float",
+    ],
+    flags = ["--target=riscv64-unknown-elf", "-march=rv64gc", "-mabi=lp64d", "-mcmodel=medany"] + _RISCV,
 )
 
 hermes_cc_toolchain(
@@ -90,8 +103,21 @@ hermes_cc_toolchain(
 
 hermes_cc_toolchain(
     name = "armv8_m",
-    constraints = ["@platforms//cpu:armv8-m"],
+    constraints = [
+        "@platforms//cpu:armv8-m",
+        "//build/platforms:arm_soft_float",
+    ],
     flags = ["--target=thumbv8m.main-none-eabi", "-mfloat-abi=soft"],
+)
+
+# thumbv8m.main-none-eabihf: single precision, 32 of its registers, as Rust's target has it.
+hermes_cc_toolchain(
+    name = "armv8_mf",
+    constraints = [
+        "@platforms//cpu:armv8-m",
+        "//build/platforms:arm_hard_float",
+    ],
+    flags = ["--target=thumbv8m.main-none-eabihf", "-mfloat-abi=hard", "-mfpu=fpv5-sp-d16"],
 )
 
 hermes_cc_toolchain(

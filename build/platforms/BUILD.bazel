@@ -10,6 +10,32 @@ platform(
     ],
 )
 
+# Telling apart the two Rust targets for RV64: riscv64imac, and riscv64gc with F and D, whose ABI
+# passes floats in FP registers.
+constraint_setting(
+    name = "riscv_float",
+    default_constraint_value = ":riscv_soft_float",
+)
+
+constraint_value(
+    name = "riscv_soft_float",
+    constraint_setting = ":riscv_float",
+)
+
+constraint_value(
+    name = "riscv_hard_float",
+    constraint_setting = ":riscv_float",
+)
+
+platform(
+    name = "riscv64_fp",
+    constraint_values = [
+        "@platforms//cpu:riscv64",
+        "@platforms//os:none",
+        ":riscv_hard_float",
+    ],
+)
+
 platform(
     name = "riscv32",
     constraint_values = [
@@ -201,6 +227,25 @@ platform(
     ],
 )
 
+# Armv8-M with its FPU in the ABI, thumbv8m.main-none-eabihf, told apart by the float ABI as Armv7-A is.
+platform(
+    name = "cortex_m33f",
+    constraint_values = [
+        "@platforms//cpu:armv8-m",
+        "@platforms//os:none",
+        ":arm_hard_float",
+    ],
+)
+
+platform(
+    name = "cortex_m55f",
+    constraint_values = [
+        "@platforms//cpu:armv8-m",
+        "@platforms//os:none",
+        ":arm_hard_float",
+    ],
+)
+
 platform(
     name = "x86_64",
     constraint_values = [
@@ -214,6 +259,16 @@ config_setting(
     constraint_values = [
         "@platforms//cpu:riscv64",
         "@platforms//os:none",
+    ],
+)
+
+# riscv64gc, whose F and D stable Rust doesn't say in its cfg, so the port is told by a cfg of its own.
+config_setting(
+    name = "is_riscv_hard_float",
+    constraint_values = [
+        "@platforms//cpu:riscv64",
+        "@platforms//os:none",
+        ":riscv_hard_float",
     ],
 )
 

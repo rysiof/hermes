@@ -40,6 +40,7 @@ rust.repository_set(
     target_compatible_with = [
         "@platforms//cpu:riscv64",
         "@platforms//os:none",
+        "@@//build/platforms:riscv_soft_float",
     ],
     target_triple = "riscv64imac-unknown-none-elf",
     versions = [RUST_VERSION],
@@ -68,9 +69,33 @@ rust.repository_set(
     ("thumbv7m-none-eabi", "armv7-m"),
     ("thumbv7em-none-eabi", "armv7e-m"),
     ("thumbv7em-none-eabihf", "armv7e-mf"),
-    ("thumbv8m.main-none-eabi", "armv8-m"),
     ("x86_64-unknown-none", "x86_64"),
 ]]
+# RV64 with F and D, whose ABI is lp64d, beside riscv64imac above.
+rust.repository_set(
+    name = "hermes_bare_metal",
+    target_compatible_with = [
+        "@platforms//cpu:riscv64",
+        "@platforms//os:none",
+        "@@//build/platforms:riscv_hard_float",
+    ],
+    target_triple = "riscv64gc-unknown-none-elf",
+)
+
+# Armv8-M Mainline, as Armv7-A below, has a target for each float ABI, told apart the same way.
+[rust.repository_set(
+    name = "hermes_bare_metal",
+    target_compatible_with = [
+        "@platforms//cpu:armv8-m",
+        "@platforms//os:none",
+        "//build/platforms:" + float_abi,
+    ],
+    target_triple = triple,
+) for triple, float_abi in [
+    ("thumbv8m.main-none-eabi", "arm_soft_float"),
+    ("thumbv8m.main-none-eabihf", "arm_hard_float"),
+]]
+
 # Armv7-A needs a float ABI as well as a CPU to tell its two targets apart, and there's no target
 # for Armv8-R, whose port says what Armv7-R can't by assembler directives.
 [rust.repository_set(

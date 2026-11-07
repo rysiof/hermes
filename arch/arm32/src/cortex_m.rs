@@ -281,7 +281,9 @@ __pendsv_entry:
     sub sp, sp, #8
     mov r0, sp
     bl hermes_pick_switch
-    cbz r0, 6f
+    // Not cbz, which reaches only 126 bytes: with an FPU and stack limits, what's between is longer.
+    cmp r0, #0
+    beq 6f
 
     ldr r2, [sp, #0]
     ldr r3, [sp, #4]

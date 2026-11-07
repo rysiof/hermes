@@ -41,7 +41,7 @@ config RISCV
 	bool "RISC-V"
 	select ARCH_IS_SET
 	select ARCH_SUPPORTS_COREDUMP
-	select ARCH_SUPPORTS_SMP if !RISCV_S_MODE
+	select ARCH_SUPPORTS_SMP if !RISCV_S_MODE && !FPU
 	# fence.i, which every core here has.
 	select CPU_HAS_ICACHE
 
@@ -121,6 +121,13 @@ config CPU_HAS_FPU
 	help
 	  The core has a floating point unit. Whether it's used is FPU's to say.
 
+config CPU_HAS_FPU_DOUBLE_PRECISION
+	bool
+	depends on CPU_HAS_FPU
+	help
+	  The FPU's registers hold doubles. On RISC-V, D's, selected by RISCV_ISA_EXT_D, which
+	  is what makes saving them 64 bits a register.
+
 config CPU_HAS_MPU
 	bool
 	help
@@ -189,7 +196,9 @@ config FPU
 	depends on CPU_HAS_FPU
 	help
 	  Set by a board whose Rust target uses floating point registers: eabihf on 32-bit Arm,
-	  aarch64-unknown-none on arm64, i586 on 32-bit x86. The target decides, as Kconfig runs
+	  aarch64-unknown-none on arm64, riscv64gc on RISC-V, i586 on 32-bit x86. There's no
+	  FPU_SHARING apart from it, as Zephyr has: with FPU, each thread's FP registers are its
+	  own, which with the ABI using them is the only way it can be. The target decides, as Kconfig runs
 	  after it's chosen, so each port refuses to build if this doesn't agree with it.
 
 config MMIO_WINDOW

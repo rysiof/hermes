@@ -104,6 +104,19 @@ _ARM32_M_BOARDS = {
         "qemu_args": ["-machine", "mps3-an547"] + _SEMIHOSTING,
         "exit": "semihosting",
     },
+    # As qemu_cortex_m33 and qemu_cortex_m55, with their FPUs in the ABI: thumbv8m.main-none-eabihf.
+    "qemu_cortex_m33f": {
+        "platform": "//build/platforms:cortex_m33f",
+        "qemu": "qemu-system-arm",
+        "qemu_args": ["-machine", "mps2-an505"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
+    "qemu_cortex_m55f": {
+        "platform": "//build/platforms:cortex_m55f",
+        "qemu": "qemu-system-arm",
+        "qemu_args": ["-machine", "mps3-an547"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
 }
 _ARM32_A_VIRT_ARGS = [
     "-machine",
@@ -284,6 +297,13 @@ _RISCV_BOARDS = {
         "platform": "//build/platforms:riscv64",
         "qemu": "qemu-system-riscv64",
         "qemu_args": ["-machine", "virt", "-bios", "none", "-cpu", "rv64,h=true,sstc=true", "-m", "64M"],
+        "exit": "sifive_test",
+    },
+    # As qemu_riscv64, on riscv64gc-unknown-none-elf: F and D, which QEMU's rv64 has, asked for by name.
+    "qemu_riscv64_fp": {
+        "platform": "//build/platforms:riscv64_fp",
+        "qemu": "qemu-system-riscv64",
+        "qemu_args": ["-machine", "virt", "-bios", "none", "-cpu", "rv64,f=true,d=true", "-m", "64M"],
         "exit": "sifive_test",
     },
     "qemu_riscv32_sv32": {

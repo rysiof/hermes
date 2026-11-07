@@ -16,6 +16,22 @@ config RISCV_ISA_RV64I
 	  Set by the board's defconfig. The port refuses to build if the Rust target's pointers
 	  aren't 64 bits with it, or are without it.
 
+config RISCV_ISA_EXT_F
+	bool "F: single precision floating point, f0 to f31 and fcsr"
+	select CPU_HAS_FPU
+	help
+	  Set by the board's defconfig, whose Rust target has to agree. With FPU, each thread
+	  has its own f0 to f31 and fcsr, as Zephyr's FPU_SHARING has it: see section 7.55 of
+	  docs/DESIGN.md.
+
+config RISCV_ISA_EXT_D
+	bool "D: double precision floating point, which makes f0 to f31 64 bits wide"
+	depends on RISCV_ISA_EXT_F
+	select CPU_HAS_FPU_DOUBLE_PRECISION
+	help
+	  Set by the board's defconfig. What's saved of each register is then 64 bits, and the
+	  port refuses to build if this doesn't agree with the Rust target's D.
+
 config RISCV_ISA_EXT_ZICBOM
 	bool "Zicbom, the cache block maintenance extension"
 	select CPU_HAS_DCACHE
