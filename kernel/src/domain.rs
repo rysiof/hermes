@@ -8,6 +8,8 @@
 
 use crate::lock::{KCell, KernelGuard, Token};
 use crate::sync::{Event, MsgQueue, Pod, Semaphore, UserQueue};
+use crate::thread::CPUS;
+use crate::{Arch, Cpu};
 use core::cell::UnsafeCell;
 use core::ops::Deref;
 use core::sync::atomic::{AtomicU16, Ordering};
@@ -69,12 +71,13 @@ impl State {
 
 struct Table {
     domains: [State; MAX_DOMAINS],
-    active: Option<u16>,
+    /// The domain each CPU's memory protection has in force, which a kernel thread leaves as it was.
+    active: [Option<u16>; CPUS],
 }
 
 static TABLE: KCell<Table> = KCell::new(Table {
     domains: [const { State::new() }; MAX_DOMAINS],
-    active: None,
+    active: [None; CPUS],
 });
 
 fn regions_of(state: &State) -> ([Region; MAX_REGIONS], usize) {
@@ -86,11 +89,99 @@ fn regions_of(state: &State) -> ([Region; MAX_REGIONS], usize) {
 fn publish(table: &mut Table, index: usize) -> Result<(), DomainError> {
     let (regions, count) = regions_of(&table.domains[index]);
     Protection::update_domain(index as u16, &regions[..count]).map_err(|_| DomainError::Hardware)?;
-    // On a page table the old tables have just gone, so a domain in use needs the new ones.
-    if table.active == Some(index as u16) {
+    // On a page table the old tables have just gone, so a domain in use needs the new ones, here and on
+    // every other CPU that's in it, before they can be reused.
+    if table.active[Cpu::cpu_id()] == Some(index as u16) {
         Protection::activate(index as u16, &regions[..count]);
     }
+    tell_others(table, Some(index as u16));
+    Protection::retire();
     Ok(())
+}
+
+/// Has every other CPU whose memory protection is in `domain`, or every one at all for `None`, put what's
+/// in force now for it in force for itself, and waits until they have. Under the lock. On one CPU there
+/// are none.
+#[cfg_attr(not(CONFIG_SMP), allow(unused_variables))]
+fn tell_others(table: &Table, domain: Option<u16>) {
+    #[cfg(CONFIG_SMP)]
+    {
+        let me = Cpu::cpu_id();
+        let online = crate::smp::online_mask();
+        let mut others = 0;
+        for (cpu, active) in table.active.iter().enumerate() {
+            let bit = hermes_kcore::smp::cpu_bit(cpu);
+            if cpu != me && online & bit != 0 && (domain.is_none() || *active == domain) {
+                others |= bit;
+            }
+        }
+        shootdown::others(others);
+    }
+}
+
+/// A CPU holding the lock changes a domain's map, or its regions, while another CPU is in that domain:
+/// a thread of it running in user mode there, or making a system call, or a kernel thread there after one,
+/// which leaves the map as it was. The other CPU is told by an interrupt, and the first waits until it's
+/// put the new map in force, which discards what its TLB had of the old, as `MemProtect::reload` says,
+/// before the old tables can go: it could be walking them. Zephyr does this for x86 with
+/// `z_x86_tlb_ipi`. Waiting with the lock held is safe as long as nothing this needs from another CPU
+/// is behind the lock or a masked interrupt, so a CPU spinning for a lock answers as it spins, and an
+/// interrupt answers before it takes the lock.
+#[cfg(CONFIG_SMP)]
+mod shootdown {
+    use super::CPUS;
+    use crate::{Arch, Cpu};
+    use core::sync::atomic::{AtomicU32, Ordering};
+    use hermes_drivers::intc::{Controller, Intc};
+    use hermes_drivers::memprot::{MemProtect, Protection};
+    use hermes_kcore::smp::{CpuMask, cpu_bit};
+
+    /// How many times each CPU has been asked, and how many it's answered.
+    static ASKED: [AtomicU32; CPUS] = [const { AtomicU32::new(0) }; CPUS];
+    static ANSWERED: [AtomicU32; CPUS] = [const { AtomicU32::new(0) }; CPUS];
+
+    /// Under the lock: asks each of `cpus`, then waits for all of them.
+    pub(super) fn others(cpus: CpuMask) {
+        let asked = |cpu| cpus & cpu_bit(cpu) != 0;
+        for cpu in (0..CPUS).filter(|&cpu| asked(cpu)) {
+            // After what the driver published, which this orders before the question.
+            ASKED[cpu].fetch_add(1, Ordering::Release);
+            Intc::send_ipi(cpu);
+        }
+        for cpu in (0..CPUS).filter(|&cpu| asked(cpu)) {
+            while ANSWERED[cpu].load(Ordering::Acquire) != ASKED[cpu].load(Ordering::Relaxed) {
+                core::hint::spin_loop();
+            }
+        }
+    }
+
+    /// With interrupts masked, on any CPU but the one asking: answers, if it's been asked.
+    pub(crate) fn answer() {
+        let me = Cpu::cpu_id();
+        let asked = ASKED[me].load(Ordering::Acquire);
+        if ANSWERED[me].load(Ordering::Relaxed) != asked {
+            Protection::reload();
+            ANSWERED[me].store(asked, Ordering::Release);
+        }
+    }
+}
+
+/// Answers a shootdown this CPU's been asked for, if there's one: see `shootdown`. With interrupts masked,
+/// without the lock: at the start of each interrupt, and while spinning for a lock.
+#[cfg(CONFIG_SMP)]
+pub(crate) fn answer_shootdown() {
+    shootdown::answer();
+}
+
+/// Lets the kernel run code in a range, or stops it, on every CPU: see `MemProtect::set_kernel_executable`.
+#[cfg(CONFIG_LOADER)]
+pub(crate) fn set_kernel_executable(start: usize, size: usize, executable: bool) -> Result<(), memprot::MemError> {
+    let mut guard = KernelGuard::lock();
+    let result = Protection::set_kernel_executable(start, size, executable);
+    // The kernel's map is in every CPU's, whatever domain it's in.
+    tell_others(TABLE.get(&mut guard.token), None);
+    Protection::retire();
+    result
 }
 
 /// Makes a new domain, which starts out with the image's code and read-only data.
@@ -182,11 +273,20 @@ pub fn destroy(id: DomainId) -> Result<(), DomainError> {
         return Err(DomainError::InUse);
     }
     let table = TABLE.get(&mut guard.token);
-    if table.active == Some(id.0) {
+    let me = Cpu::cpu_id();
+    if table.active[me] == Some(id.0) {
         Protection::deactivate();
-        table.active = None;
+        table.active[me] = None;
     }
     Protection::destroy_domain(id.0);
+    // Others still in it find it gone, and go to none.
+    tell_others(table, Some(id.0));
+    Protection::retire();
+    for active in &mut table.active {
+        if *active == Some(id.0) {
+            *active = None;
+        }
+    }
     table.domains[index] = State::new();
     Ok(())
 }
@@ -294,10 +394,11 @@ pub(crate) fn thread_ended(token: &mut Token, id: DomainId, own_stack: Option<Re
 /// Runs in the switch to a user thread, with the lock held.
 pub(crate) fn activate(token: &mut Token, id: DomainId) {
     let table = TABLE.get(token);
-    if table.active != Some(id.0) {
+    let active = &mut table.active[Cpu::cpu_id()];
+    if *active != Some(id.0) {
         let (regions, count) = regions_of(&table.domains[id.0 as usize]);
         Protection::activate(id.0, &regions[..count]);
-        table.active = Some(id.0);
+        *active = Some(id.0);
     }
 }
 

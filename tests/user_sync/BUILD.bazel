@@ -1,10 +1,22 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS_WITH_MANY_REGIONS")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS_WITH_MANY_REGIONS", "USER_SMP_BOARDS")
 
 hermes_test(
     name = "user_sync",
     srcs = ["main.rs"],
     boards = ALL_BOARDS + PORT_BOARDS_WITH_MANY_REGIONS,
     conf = "prj.conf",
+    timeout_secs = 60,
+)
+
+# Its cases go by which thread runs before which, by priority, which is only so on one CPU. So on the boards
+# with user mode and SMP it's one CPU of those on the machine, with all the rest of what SMP changes, as
+# tests/smp's `*_one_cpu` targets are: see §7.25 and §7.60 of the design. User mode on several CPUs at once
+# is tests/user's and tests/user_smp's.
+hermes_test(
+    name = "user_sync_one_cpu",
+    srcs = ["main.rs"],
+    boards = USER_SMP_BOARDS,
+    conf = "one_cpu.conf",
     timeout_secs = 60,
 )

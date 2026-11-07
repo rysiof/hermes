@@ -2,11 +2,13 @@ load("//build:defs.bzl", "hermes_test")
 load("//build:registry.bzl", "MMU_BOARDS")
 
 # Where there's an MMU the kernel is held to its own rules too. Each image here breaks one
-# on purpose, which ends it, and passes only if it was stopped by a CPU exception.
+# on purpose, which ends it, and passes only if it was stopped by a CPU exception. With several CPUs as
+# well, and user mode beside, where each CPU's map is its own: RISC-V's PMP in machine mode keeps nothing
+# from the kernel, so there it's only the MMUs.
 [hermes_test(
     name = name,
     srcs = [name + ".rs"],
-    boards = MMU_BOARDS,
+    boards = MMU_BOARDS + ["qemu_arm64_smp", "qemu_cortex_a15_smp", "qemu_x86_64_smp"],
     expect_problem = "failed: breaks_the_rule",
     expect_output = "fatal CPU exception",
 ) for name in [

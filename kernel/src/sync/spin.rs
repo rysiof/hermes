@@ -85,6 +85,8 @@ impl<T> SpinLock<T> {
                 self.holder.load(Ordering::Relaxed) != holder_tag(),
                 "spinlock locked again by its holder, which would be a deadlock"
             );
+            #[cfg(CONFIG_SMP)]
+            crate::smp::while_spinning();
             core::hint::spin_loop();
         }
         self.guard(key)
@@ -100,7 +102,7 @@ impl<T> SpinLock<T> {
             self.holder.load(Ordering::Relaxed) != holder_tag(),
             "spinlock locked again by its holder, which would be a deadlock"
         );
-        self.ticket.lock();
+        self.ticket.lock_with(crate::smp::while_spinning);
         self.guard(key)
     }
 

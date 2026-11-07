@@ -1,0 +1,11 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "USER_SMP_BOARDS")
+
+# User threads of different domains at once on different CPUs, and a domain changed while its thread runs
+# on another CPU: see §7.60 of the design.
+hermes_test(
+    name = "user_smp",
+    srcs = ["main.rs"],
+    boards = USER_SMP_BOARDS,
+    timeout_secs = 120,
+)

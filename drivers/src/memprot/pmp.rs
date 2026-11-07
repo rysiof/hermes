@@ -51,20 +51,36 @@ const MSTATUS_MPP: usize = 3 << 11;
 #[cfg(CONFIG_PMP_STACK_GUARD)]
 const GUARD_CFG_BITS: usize = 0xffff;
 
-/// Whether the guard has the first two entries now, rather than the domain.
+/// Each hart has its own PMP, and so its own guard and its own domain behind it.
 #[cfg(CONFIG_PMP_STACK_GUARD)]
-static GUARD_ON: AtomicBool = AtomicBool::new(false);
-/// The domain's first two entries, their addresses and their configuration bytes, kept for when the
-/// guard gives them back.
+const HARTS: usize = hermes_config::MP_MAX_NUM_CPUS as usize;
+/// Whether the guard has the first two entries of this hart's PMP now, rather than the domain.
 #[cfg(CONFIG_PMP_STACK_GUARD)]
-static DOMAIN_LOW: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+static GUARD_ON: [AtomicBool; HARTS] = [const { AtomicBool::new(false) }; HARTS];
+/// This hart's domain's first two entries, their addresses and their configuration bytes, kept for
+/// when the guard gives them back.
+#[cfg(CONFIG_PMP_STACK_GUARD)]
+static DOMAIN_LOW: [[AtomicUsize; 3]; HARTS] = [const { [const { AtomicUsize::new(0) }; 3] }; HARTS];
+
+/// This hart's slot in the guard's state. Only this hart touches it, with interrupts masked or from
+/// its own trap.
+#[cfg(CONFIG_PMP_STACK_GUARD)]
+fn here() -> usize {
+    #[cfg(CONFIG_SMP)]
+    {
+        use hermes_arch_api::Arch;
+        hermes_arch::Cpu::cpu_id()
+    }
+    #[cfg(not(CONFIG_SMP))]
+    0
+}
 
 /// A domain's entry `index`'s address, kept aside if it's one the guard has.
 fn write_domain_addr(index: usize, value: usize) {
     #[cfg(CONFIG_PMP_STACK_GUARD)]
     if index < GUARD_ENTRIES {
-        DOMAIN_LOW[index].store(value, Relaxed);
-        if GUARD_ON.load(Relaxed) {
+        DOMAIN_LOW[here()][index].store(value, Relaxed);
+        if GUARD_ON[here()].load(Relaxed) {
             return;
         }
     }
@@ -75,8 +91,8 @@ fn write_domain_addr(index: usize, value: usize) {
 /// two while it has them, which are kept aside.
 #[cfg(CONFIG_PMP_STACK_GUARD)]
 fn with_guard(cfg: &mut [u8; CFG_BYTES]) {
-    DOMAIN_LOW[2].store(usize::from(cfg[0]) | usize::from(cfg[1]) << 8, Relaxed);
-    if GUARD_ON.load(Relaxed) {
+    DOMAIN_LOW[here()][2].store(usize::from(cfg[0]) | usize::from(cfg[1]) << 8, Relaxed);
+    if GUARD_ON[here()].load(Relaxed) {
         let word: usize;
         // SAFETY: reads a CSR.
         unsafe { asm!("csrr {}, pmpcfg0", out(reg) word) };
@@ -136,6 +152,120 @@ fn in_order(regions: &[Region]) -> ([Region; MAX_REGIONS], usize) {
     (sorted, count)
 }
 
+/// Puts a domain's regions in force for user mode, on this hart.
+fn load(regions: &[Region]) {
+    let mut cfg = [0; CFG_BYTES];
+    // Off first, so no half-programmed entry is ever in force. The guard's stay as they are: a
+    // kernel thread can change the domain that's loaded.
+    with_guard(&mut cfg);
+    write_cfg(&cfg);
+    cfg = [0; CFG_BYTES];
+    let (sorted, count) = in_order(regions);
+    let mut index = 0;
+    let mut end = None;
+    for region in &sorted[..count] {
+        // Whatever's in the entry before a top-of-range entry is where it starts from.
+        if end != Some(region.start) {
+            write_domain_addr(index, region.start >> 2);
+            index += 1;
+        }
+        end = Some(region.start + region.size);
+        write_domain_addr(index, (region.start + region.size) >> 2);
+        cfg[index] = CFG_TOR
+            | match region.access {
+                Access::ReadExecute => CFG_R | CFG_X,
+                Access::ReadOnly => CFG_R,
+                Access::ReadWrite => CFG_R | CFG_W,
+            };
+        index += 1;
+    }
+    with_guard(&mut cfg);
+    write_cfg(&cfg);
+}
+
+/// No domain's regions in force on this hart, so user mode can reach nothing.
+fn unload() {
+    let mut cfg = [0; CFG_BYTES];
+    with_guard(&mut cfg);
+    write_cfg(&cfg);
+}
+
+/// With several harts, what each needs to put its domain's entries back by itself, from an interrupt the
+/// hart holding the kernel's lock is waiting for: see `MemProtect::reload`. Each hart has its own PMP, so
+/// a domain changing on one says nothing to the others until they're told.
+#[cfg(all(CONFIG_SMP, CONFIG_USERSPACE))]
+mod published {
+    use super::{Access, MAX_REGIONS, Region};
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    const DOMAINS: usize = hermes_config::MAX_DOMAINS as usize;
+    const HARTS: usize = hermes_config::MP_MAX_NUM_CPUS as usize;
+
+    /// A region as two words: where it starts, and where it ends with its access in the low bits, which
+    /// the end of a region, a multiple of the granule, doesn't use.
+    struct Domain {
+        count: AtomicUsize,
+        regions: [[AtomicUsize; 2]; MAX_REGIONS],
+    }
+
+    static DOMAINS_NOW: [Domain; DOMAINS] = [const {
+        Domain {
+            count: AtomicUsize::new(0),
+            regions: [const { [AtomicUsize::new(0), AtomicUsize::new(0)] }; MAX_REGIONS],
+        }
+    }; DOMAINS];
+
+    /// Each hart's domain, plus one, or zero for none: written only by that hart.
+    static ACTIVE: [AtomicUsize; HARTS] = [const { AtomicUsize::new(0) }; HARTS];
+
+    fn hart() -> usize {
+        use hermes_arch_api::Arch;
+        hermes_arch::Cpu::cpu_id()
+    }
+
+    /// Under the kernel's lock, before any hart is told. A domain that's gone has none.
+    pub fn set(domain: u16, regions: &[Region]) {
+        let domain = &DOMAINS_NOW[domain as usize];
+        for (slot, region) in domain.regions.iter().zip(regions) {
+            let access = match region.access {
+                Access::ReadExecute => 0,
+                Access::ReadOnly => 1,
+                Access::ReadWrite => 2,
+            };
+            slot[0].store(region.start, Ordering::Relaxed);
+            slot[1].store((region.start + region.size) | access, Ordering::Relaxed);
+        }
+        domain.count.store(regions.len(), Ordering::Release);
+    }
+
+    pub fn active(domain: Option<u16>) {
+        ACTIVE[hart()].store(domain.map_or(0, |d| d as usize + 1), Ordering::Relaxed);
+    }
+
+    /// This hart's domain's regions as they are now, or none if it's gone, which also forgets it.
+    pub fn now(out: &mut [Region; MAX_REGIONS]) -> Option<usize> {
+        let hart = hart();
+        let domain = ACTIVE[hart].load(Ordering::Relaxed).checked_sub(1)?;
+        let domain = &DOMAINS_NOW[domain];
+        let count = domain.count.load(Ordering::Acquire);
+        if count == 0 {
+            ACTIVE[hart].store(0, Ordering::Relaxed);
+            return None;
+        }
+        for (region, slot) in out.iter_mut().zip(&domain.regions).take(count) {
+            let start = slot[0].load(Ordering::Relaxed);
+            let end = slot[1].load(Ordering::Relaxed);
+            let access = match end & 3 {
+                0 => Access::ReadExecute,
+                1 => Access::ReadOnly,
+                _ => Access::ReadWrite,
+            };
+            *region = Region::new(start, (end & !3) - start, access);
+        }
+        Some(count)
+    }
+}
+
 pub struct Pmp;
 
 impl MemProtect for Pmp {
@@ -163,45 +293,35 @@ impl MemProtect for Pmp {
         if used > ENTRIES {
             return Err(MemError::TooManyRegions);
         }
+        #[cfg(all(CONFIG_SMP, CONFIG_USERSPACE))]
+        published::set(_domain, regions);
         Ok(())
     }
 
-    fn destroy_domain(_domain: u16) {}
+    fn destroy_domain(_domain: u16) {
+        #[cfg(all(CONFIG_SMP, CONFIG_USERSPACE))]
+        published::set(_domain, &[]);
+    }
 
     fn activate(_domain: u16, regions: &[Region]) {
-        let mut cfg = [0; CFG_BYTES];
-        // Off first, so no half-programmed entry is ever in force. The guard's stay as they are: a
-        // kernel thread can change the domain that's loaded.
-        with_guard(&mut cfg);
-        write_cfg(&cfg);
-        cfg = [0; CFG_BYTES];
-        let (sorted, count) = in_order(regions);
-        let mut index = 0;
-        let mut end = None;
-        for region in &sorted[..count] {
-            // Whatever's in the entry before a top-of-range entry is where it starts from.
-            if end != Some(region.start) {
-                write_domain_addr(index, region.start >> 2);
-                index += 1;
-            }
-            end = Some(region.start + region.size);
-            write_domain_addr(index, (region.start + region.size) >> 2);
-            cfg[index] = CFG_TOR
-                | match region.access {
-                    Access::ReadExecute => CFG_R | CFG_X,
-                    Access::ReadOnly => CFG_R,
-                    Access::ReadWrite => CFG_R | CFG_W,
-                };
-            index += 1;
-        }
-        with_guard(&mut cfg);
-        write_cfg(&cfg);
+        #[cfg(all(CONFIG_SMP, CONFIG_USERSPACE))]
+        published::active(Some(_domain));
+        load(regions);
     }
 
     fn deactivate() {
-        let mut cfg = [0; CFG_BYTES];
-        with_guard(&mut cfg);
-        write_cfg(&cfg);
+        #[cfg(all(CONFIG_SMP, CONFIG_USERSPACE))]
+        published::active(None);
+        unload();
+    }
+
+    #[cfg(all(CONFIG_SMP, CONFIG_USERSPACE))]
+    fn reload() {
+        let mut regions = [Region::new(0, 0, Access::ReadOnly); MAX_REGIONS];
+        match published::now(&mut regions) {
+            Some(count) => load(&regions[..count]),
+            None => unload(),
+        }
     }
 
     /// Machine mode can run anything, and PMP can't take that away without locking entries.
@@ -226,15 +346,16 @@ impl MemProtect for Pmp {
         };
         if start == 0 {
             // The domain's own, for a user thread.
-            GUARD_ON.store(false, Relaxed);
-            write_addr(0, DOMAIN_LOW[0].load(Relaxed));
-            write_addr(1, DOMAIN_LOW[1].load(Relaxed));
+            let low = &DOMAIN_LOW[here()];
+            GUARD_ON[here()].store(false, Relaxed);
+            write_addr(0, low[0].load(Relaxed));
+            write_addr(1, low[1].load(Relaxed));
             // SAFETY: as the domain had them, for user mode.
-            unsafe { asm!("csrs pmpcfg0, {}", in(reg) DOMAIN_LOW[2].load(Relaxed)) };
+            unsafe { asm!("csrs pmpcfg0, {}", in(reg) low[2].load(Relaxed)) };
             return;
         }
         debug_assert!(start.is_multiple_of(GUARD_SIZE));
-        GUARD_ON.store(true, Relaxed);
+        GUARD_ON[here()].store(true, Relaxed);
         let guard_cfg = usize::from(CFG_NAPOT) | usize::from(CFG_NAPOT | CFG_R | CFG_W | CFG_X) << 8;
         // A naturally aligned power of two is its start with the low bits set, but for the one
         // above them, the size: so says NAPOT. All ones is all of memory.

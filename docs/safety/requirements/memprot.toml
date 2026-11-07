@@ -64,3 +64,19 @@ statement = """With memory protection on, kernel code and read-only data can't b
 and a null pointer is a fault, also in the kernel."""
 rationale = "Detects the kernel's own wild writes rather than letting them corrupt code."
 verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-MPU-009"
+title = "Domains stay apart across CPUs"
+statement = """With several CPUs, user threads of different domains running at the same time on different CPUs each
+reach only their own domain's memory: each CPU has its own domain in force."""
+rationale = "One CPU's domain in force on another leaks one partition's memory to another while both run."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-MPU-010"
+title = "A domain's change is in force on every CPU when it returns"
+statement = """Memory given to or taken from a domain is reachable, or not, by its threads on every CPU by the time the
+call that changed it returns, whatever those CPUs had cached of the domain's map."""
+rationale = "A stale map or TLB entry on another CPU keeps memory reachable after it's been taken away."
+verification = ["test", "mutation"]

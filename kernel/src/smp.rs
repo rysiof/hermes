@@ -31,6 +31,15 @@ pub(crate) fn online_mask() -> CpuMask {
     ONLINE.load(Ordering::Acquire)
 }
 
+/// What a CPU does each time round while it spins for a lock, with interrupts masked: answering what
+/// the CPU holding the kernel's lock may be waiting for, which an interrupt can't bring it now. That's a
+/// memory domain's shootdown, from `domain`: without this, a CPU spinning for the lock and the CPU
+/// holding it, waiting for the first to leave a map, would wait for each other forever.
+pub(crate) fn while_spinning() {
+    #[cfg(CONFIG_USERSPACE)]
+    crate::domain::answer_shootdown();
+}
+
 const SECONDARY_BOOT_STACK: usize = 8192;
 /// The first CPU's are those it always has, so these are one short.
 const OTHERS: usize = CPUS - 1;
