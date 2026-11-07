@@ -4,7 +4,11 @@
 
 use hermes::thread::{Stack, Thread, yield_now};
 
-static STACK: Stack<1024> = Stack::new();
+// The sentinel's panic runs on this stack, as the switch that finds the canary gone does: on RV64, formatting
+// its message goes 1376 bytes down. At 1 KiB that ran off the bottom, over .data, with no guard, and into the
+// guard with HW_STACK_PROTECTION, which sits just above the canary: the run ended "fatal CPU exception" with the
+// message lost. 2 KiB holds it, with the guard and what aligning it costs below.
+static STACK: Stack<2048> = Stack::new();
 
 fn region() -> (*mut u8, usize) {
     STACK.region()
