@@ -99,6 +99,8 @@ __idt_stubs:
     .equ SLOT_EDX, 8
     .equ SLOT_ECX, 12
     .equ SLOT_EAX, 16
+    .equ SLOT_ES, 20
+    .equ SLOT_DS, 24
     .equ SLOT_VECTOR, 28
     .equ SLOT_ERROR, 32
     .equ SLOT_EIP, 36
@@ -143,6 +145,75 @@ __trap_common:
 
     testb $3, SLOT_CS(%ebx)
     jnz 1f
+
+    .if {gdbstub}
+    # A step (1) or int3 (3) in the kernel stops in GDB's stub, with the registers in GDB's i386 order
+    # just below the frame: eax, ecx, edx, ebx, esp, ebp, esi, edi, eip, eflags, cs, ss, ds, es, fs, gs.
+    # ESP is as for a core dump, below. The stub may change them, and those the frame has, with ebp
+    # and esi, are put back; the stack and the segments stay as they are.
+    cmpl $1, %eax
+    je 7f
+    cmpl $3, %eax
+    jne 8f
+7:  subl $64, %esp
+    movl SLOT_EAX(%ebx), %edx
+    movl %edx, 0(%esp)
+    movl SLOT_ECX(%ebx), %edx
+    movl %edx, 4(%esp)
+    movl SLOT_EDX(%ebx), %edx
+    movl %edx, 8(%esp)
+    movl SLOT_EBX(%ebx), %edx
+    movl %edx, 12(%esp)
+    leal SLOT_EFLAGS+4(%ebx), %edx
+    movl %edx, 16(%esp)
+    movl %ebp, 20(%esp)
+    movl %esi, 24(%esp)
+    movl SLOT_EDI(%ebx), %edx
+    movl %edx, 28(%esp)
+    movl SLOT_EIP(%ebx), %edx
+    movl %edx, 32(%esp)
+    movl SLOT_EFLAGS(%ebx), %edx
+    movl %edx, 36(%esp)
+    movzwl SLOT_CS(%ebx), %edx
+    movl %edx, 40(%esp)
+    movw %ss, %dx
+    movzwl %dx, %edx
+    movl %edx, 44(%esp)
+    movzwl SLOT_DS(%ebx), %edx
+    movl %edx, 48(%esp)
+    movzwl SLOT_ES(%ebx), %edx
+    movl %edx, 52(%esp)
+    movw %fs, %dx
+    movzwl %dx, %edx
+    movl %edx, 56(%esp)
+    movw %gs, %dx
+    movzwl %dx, %edx
+    movl %edx, 60(%esp)
+    movl %esp, %eax
+    andl $-16, %esp
+    subl $12, %esp
+    pushl %eax
+    call hermes_gdbstub_trap
+    leal -64(%ebx), %eax
+    movl 0(%eax), %edx
+    movl %edx, SLOT_EAX(%ebx)
+    movl 4(%eax), %edx
+    movl %edx, SLOT_ECX(%ebx)
+    movl 8(%eax), %edx
+    movl %edx, SLOT_EDX(%ebx)
+    movl 12(%eax), %edx
+    movl %edx, SLOT_EBX(%ebx)
+    movl 20(%eax), %ebp
+    movl 24(%eax), %esi
+    movl 28(%eax), %edx
+    movl %edx, SLOT_EDI(%ebx)
+    movl 32(%eax), %edx
+    movl %edx, SLOT_EIP(%ebx)
+    movl 36(%eax), %edx
+    movl %edx, SLOT_EFLAGS(%ebx)
+    jmp 5f
+8:
+    .endif
 
     .if {coredump}
     # Every register as it was, for a core dump, in Zephyr's ia32 layout: the vector, the error code,
@@ -365,6 +436,7 @@ __boot_gdt_ptr:
     .text
     "#,
     coredump = const cfg!(CONFIG_DEBUG_COREDUMP) as u32,
+    gdbstub = const cfg!(CONFIG_GDBSTUB) as u32,
     paging = const cfg!(CONFIG_DEMAND_PAGING) as u32,
     options(att_syntax)
 );
@@ -916,5 +988,85 @@ mod coredump {
             chunk.copy_from_slice(&word.to_le_bytes());
         }
         Some((1, WORDS * 4))
+    }
+}
+
+/// What GDB's stub needs of this port: `__trap_common` stops in it on vectors 1 and 3 from the kernel,
+/// with the registers in GDB's i386 order, and a step is EFLAGS.TF. See §7.58 of the design.
+#[cfg(CONFIG_GDBSTUB)]
+pub mod gdb {
+    use core::arch::asm;
+    use hermes_kcore::gdbstub::Slot;
+
+    /// eax, ecx, edx, ebx, esp, ebp, esi, edi, eip, eflags, cs, ss, ds, es, fs and gs: GDB's numbers
+    /// for i386, and its `g` packet up to the x87's, which aren't saved.
+    pub const FRAME_WORDS: usize = 16;
+    pub const LAYOUT: &[Slot] = &{
+        let mut layout = [Slot::Word(0); FRAME_WORDS];
+        let mut n = 0;
+        while n < FRAME_WORDS {
+            layout[n] = Slot::Word(n);
+            n += 1;
+        }
+        layout
+    };
+    pub const PC: usize = 8;
+    const EFLAGS: usize = 9;
+    const TRAP_FLAG: u32 = 1 << 8;
+    /// What GDB may change of EFLAGS: CF, PF, AF, ZF, SF, TF, DF and OF. Not IF, IOPL, NT or VM, which
+    /// are the kernel's.
+    const GDB_FLAGS: u32 = 0x0dd5;
+    const CR0_WP: u32 = 1 << 16;
+
+    /// What GDB's `Z0` of kind 1 is: int3.
+    pub fn breakpoint_instruction(kind: usize) -> Option<&'static [u8]> {
+        (kind == 1).then_some(&[0xcc])
+    }
+
+    /// The breakpoint compiled in, to stop in the stub. It's past it, as int3 leaves EIP.
+    #[inline(always)]
+    pub fn breakpoint() {
+        // SAFETY: traps to the stub, which returns here as it found everything.
+        unsafe { asm!("int3", options(nomem, nostack)) };
+    }
+
+    /// Nothing to do at a stop: int3 has left EIP after itself, which is what GDB expects of x86.
+    pub fn entered(_frame: &mut [u32]) {}
+
+    /// Puts back what GDB mayn't change.
+    pub fn leaving(frame: &mut [u32], before: &[u32]) {
+        frame[EFLAGS] = frame[EFLAGS] & GDB_FLAGS | before[EFLAGS] & !GDB_FLAGS;
+    }
+
+    pub fn hardware_step(frame: &mut [u32], on: bool) -> bool {
+        if on {
+            frame[EFLAGS] |= TRAP_FLAG;
+        } else {
+            frame[EFLAGS] &= !TRAP_FLAG;
+        }
+        true
+    }
+
+    /// Never needed, as there's a step in hardware.
+    pub fn next_pcs(_frame: &[u32], _read: impl FnMut(u32) -> Option<u32>) -> [Option<(usize, usize)>; 2] {
+        [None, None]
+    }
+
+    /// Writes `data`, which may be code that paging has made read-only to the kernel too, by WP.
+    ///
+    /// # Safety
+    /// With interrupts masked; `address` has to be RAM, mapped, and nothing running from it but what
+    /// expects the change.
+    pub unsafe fn write_code(address: usize, data: &[u8]) {
+        let cr0: u32;
+        // SAFETY: only WP changes, with interrupts masked, and back before anything else runs.
+        unsafe {
+            asm!("mov {}, cr0", out(reg) cr0, options(nomem, nostack, preserves_flags));
+            asm!("mov cr0, {}", in(reg) cr0 & !CR0_WP, options(nostack, preserves_flags));
+            for (offset, byte) in data.iter().enumerate() {
+                ((address + offset) as *mut u8).write_volatile(*byte);
+            }
+            asm!("mov cr0, {}", in(reg) cr0, options(nostack, preserves_flags));
+        }
     }
 }

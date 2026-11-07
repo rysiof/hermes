@@ -6,13 +6,13 @@
 [budget]
 "//arch/api:api" = 17
 "//arch/arm32/tz:tz" = 13
-"//arch/arm32:arm32" = 119
+"//arch/arm32:arm32" = 123
 "//arch/arm64:arm64" = 58
 "//arch/mips:mips" = 21
 "//arch/riscv:riscv" = 57
 "//arch/sim:sim" = 40
 "//arch/sparc:sparc" = 16
-"//arch/x86:x86" = 35
+"//arch/x86:x86" = 38
 "//arch/x86_64:x86_64" = 47
 "//arch/xtensa:xtensa" = 25
 "//drivers:drivers" = 290
@@ -24,5 +24,5 @@
 "//kernel/kcore:kcore" = 2
 "//kernel/psa:psa" = 0
 "//kernel/user:user" = 32
-"//kernel:kernel" = 306
+"//kernel:kernel" = 314
 "//lib/c:hermes_c" = 498

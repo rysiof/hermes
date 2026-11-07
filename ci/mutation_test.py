@@ -29,6 +29,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py lowpan: thread:  # 802.15.4's FCS and acknowledgements, 6LoWPAN, and Thread's MLE
     ci/mutation_test.py bluetooth: # Bluetooth LE: the link layer, HCI, L2CAP, ATT, SMP and the nRF52's radio
     ci/mutation_test.py safety:    # the kernel core's failure modes, and the safety evidence's own checks
+    ci/mutation_test.py gdbstub:   # GDB's stub: packets, breakpoints, steps and each port's registers
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1564,7 +1565,7 @@ MUTATIONS = [
  ("reliability: coredump armv6-m's alignment padding ignored", 'arch/arm32/src/cortex_m_v6.rs', '    adds r1, r1, #4\n9:  str r1, [r0, #0]\n', '    adds r1, r1, #0\n9:  str r1, [r0, #0]\n', '//tests/coredump:fault_qemu_cortex_m0'),
  ("reliability: coredump rv32e's a5 from a4's slot", 'arch/riscv/src/lib.rs', '    FAULT_COPY 13, 15\n', '    FAULT_COPY 12, 15\n', '//tests/coredump:fault_qemu_riscv32e'),
  ("reliability: coredump ia32's ebp where esi is", 'arch/x86/src/lib.rs', '    movl %ebp, hermes_fault_regs+28\n', '    movl %esi, hermes_fault_regs+28\n', '//tests/coredump:fault_qemu_x86'),
- ("reliability: coredump ia32's esp without the cpu's frame", 'arch/x86/src/lib.rs', '    leal SLOT_EFLAGS+4(%ebx), %edx\n', '    leal SLOT_EFLAGS(%ebx), %edx\n', '//tests/coredump:fault_qemu_x86_lakemont'),
+ ("reliability: coredump ia32's esp without the cpu's frame", 'arch/x86/src/lib.rs', '    leal SLOT_EFLAGS+4(%ebx), %edx\n    movl %edx, hermes_fault_regs+24\n', '    leal SLOT_EFLAGS(%ebx), %edx\n    movl %edx, hermes_fault_regs+24\n', '//tests/coredump:fault_qemu_x86_lakemont'),
  ("reliability: coredump xtensa's a2 to a15 a word out", 'arch/xtensa/src/lib.rs', '*register = word(F_A2 + index * 4);', '*register = word(F_A2 + index * 4 + 4);', '//tests/coredump:fault_qemu_xtensa'),
  ('reliability: coredump the stack dumped from the wrong place', 'kernel/src/coredump.rs', 'if let Some(stack) = format::stack_top(sp, ram(), limit) {', 'if let Some(stack) = format::stack_top(sp + 64, ram(), limit) {', '//tests/coredump:fault_qemu_cortex_m33'),
  ('reliability: coredump a fault taken for a panic', 'kernel/src/irq.rs', '    crate::coredump::cpu_exception();\n', '', '//tests/coredump:fault_qemu_riscv64_sv39'),
@@ -2034,6 +2035,21 @@ MUTATIONS = [
  ('safety: coverage: test code counted', 'tools/safety/coverage_gate.py', 'lines = {n: h for n, h in data["lines"].items() if n not in excluded}', 'lines = dict(data["lines"])', '//tools/safety:safety_test'),
  ('safety: profile: the heap in the safety profile', 'tests/safety/safety.conf', '# CONFIG_HEAP is not set', 'CONFIG_HEAP=y', '//tests/safety:profile_symbols_test'),
  ('safety: manual: the profile table says the heap is on', 'docs/safety/SAFETY_MANUAL.md', '| `HEAP` | off |', '| `HEAP` | on |', '//tools/safety:repo_test'),
+ ('gdbstub: a wrong checksum accepted', 'kernel/kcore/src/gdbstub/mod.rs', 'high << 4 | low == sum);', 'high << 4 | low == sum || true);', '//kernel/kcore:kcore_gdbstub_test'),
+ ('gdbstub: a packet too long taken in part', 'kernel/kcore/src/gdbstub/mod.rs', '        if good && !overflow {\n', '        if good || overflow {\n', '//kernel/kcore:kcore_gdbstub_test'),
+ ('gdbstub: a reply refused not sent again', 'kernel/kcore/src/gdbstub/mod.rs', "                b'-' => break,\n", "                b'-' => return,\n", '//kernel/kcore:kcore_gdbstub_test'),
+ ('gdbstub: a breakpoint not restored', 'kernel/kcore/src/gdbstub/mod.rs', '        let Some(patch) = self.slots[index].take() else {\n            return true;\n        };\n        machine.write_code(patch.address, &patch.saved[..patch.len])\n', '        let Some(patch) = self.slots[index].take() else {\n            return true;\n        };\n        let _ = patch;\n        true\n', '//kernel/kcore:kcore_gdbstub_test'),
+ ("gdbstub: a step's breakpoints left in", 'kernel/kcore/src/gdbstub/mod.rs', '        self.stepping.remove_all(machine);\n', '', '//kernel/kcore:kcore_gdbstub_test'),
+ ('gdbstub: a stop reported that nobody waits for', 'kernel/kcore/src/gdbstub/mod.rs', '        if self.running {\n            self.running = false;\n', '        if true {\n            self.running = false;\n', '//kernel/kcore:kcore_gdbstub_test'),
+ ('gdbstub: arm a pop of the pc read from a word too low', 'kernel/kcore/src/gdbstub/arm.rs', '(false, true) => base.wrapping_add(4 * (count - 1)),', '(false, true) => base.wrapping_add(4 * (count - 2)),', '//kernel/kcore:kcore_gdbstub_test'),
+ ('gdbstub: arm a branch taken from the instruction, not PC + 8', 'kernel/kcore/src/gdbstub/arm.rs', '        Some((pc.wrapping_add(8).wrapping_add(offset), KIND_ARM))', '        Some((pc.wrapping_add(offset), KIND_ARM))', '//kernel/kcore:kcore_gdbstub_test'),
+ ('gdbstub: arm r0 and r1 swapped in the g packet', 'arch/arm32/src/cortex_ar.rs', '        Slot::Word(0),\n        Slot::Word(1),\n', '        Slot::Word(1),\n        Slot::Word(0),\n', '//tests/gdbstub:gdb_qemu_cortex_a15'),
+ ('gdbstub: arm the compiled-in breakpoint not gone on from', 'arch/arm32/src/cortex_ar.rs', '                frame[PC] += 4;\n', '', '//tests/gdbstub:gdb_qemu_cortex_a15f'),
+ ("gdbstub: ia32 esp in the g packet without the cpu's frame", 'arch/x86/src/lib.rs', '    leal SLOT_EFLAGS+4(%ebx), %edx\n    movl %edx, 16(%esp)\n', '    leal SLOT_EFLAGS(%ebx), %edx\n    movl %edx, 16(%esp)\n', '//tests/gdbstub:gdb_qemu_x86'),
+ ("gdbstub: ia32 eip as gdb left it not put back", 'arch/x86/src/lib.rs', '    movl 32(%eax), %edx\n    movl %edx, SLOT_EIP(%ebx)\n', '', '//tests/gdbstub:gdb_qemu_x86'),
+ ('gdbstub: ia32 no trap flag for a step', 'arch/x86/src/lib.rs', '            frame[EFLAGS] |= TRAP_FLAG;\n', '', '//tests/gdbstub:gdb_qemu_x86_lakemont'),
+ ('gdbstub: ia32 code written with paging still read-only', 'arch/x86/src/lib.rs', 'in(reg) cr0 & !CR0_WP,', 'in(reg) cr0,', '//tests/gdbstub:gdb_qemu_x86'),
+ ('gdbstub: memory outside ram read', 'kernel/src/gdbstub.rs', '        if !in_ram(address, out.len()) {\n            return false;\n        }\n', '', '//tests/gdbstub:gdb_qemu_x86'),
 ]
 
 def host_test_limit(target):

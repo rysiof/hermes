@@ -60,6 +60,8 @@ pub mod flash_map;
 pub mod fs;
 #[cfg(CONFIG_FUEL_GAUGE)]
 pub mod fuel_gauge;
+#[cfg(CONFIG_GDBSTUB)]
+pub mod gdbstub;
 #[cfg(CONFIG_GNSS)]
 pub mod gnss;
 #[cfg(CONFIG_GPIO)]

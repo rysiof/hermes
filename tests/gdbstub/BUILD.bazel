@@ -1,0 +1,31 @@
+load("//build:defs.bzl", "hermes_test")
+
+exports_files(["gdb_peer.py"])
+
+# The boards whose arch has a GDB stub, each with a second UART for it, chosen as hermes,gdbstub-uart: COM2
+# on q35, virt's second PL011, and the Versatile Express motherboard's UART 1. See docs/DESIGN.md §7.58.
+GDBSTUB_BOARDS = [
+    "qemu_cortex_a9",
+    "qemu_cortex_a15",
+    "qemu_cortex_a15f",
+    "qemu_x86",
+    "qemu_x86_lakemont",
+]
+
+# The host's own GDB, through the stub on the second -serial: a breakpoint, a register, memory read and
+# written, a step, and the image seeing what was written.
+hermes_test(
+    name = "gdb",
+    srcs = ["gdb.rs"],
+    boards = GDBSTUB_BOARDS,
+    conf = "gdb.conf",
+    expect_output = "gdbstub: value 0xfeedf00d",
+    qemu_args = [
+        "-serial",
+        "unix:{serial_peer}",
+    ],
+    serial_peer = ":gdb_peer.py",
+    serial_peer_args = ["--image={image}"],
+    size = "medium",
+    timeout_secs = 90,
+)

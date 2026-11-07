@@ -1148,7 +1148,9 @@ def main():
 
     line_peer = None
     if args.serial_peer:
-        line_peer = serial_peer.SerialPeer(args.serial_peer, args.serial_peer_arg, args.serial_peer_data)
+        # `{image}` in what it's told is the image QEMU runs, for a peer such as GDB that reads it.
+        peer_args = [arg.replace("{image}", os.path.abspath(args.image)) for arg in args.serial_peer_arg]
+        line_peer = serial_peer.SerialPeer(args.serial_peer, peer_args, args.serial_peer_data)
         args.qemu_arg = line_peer.substitute(args.qemu_arg)
 
     audio_wav = None

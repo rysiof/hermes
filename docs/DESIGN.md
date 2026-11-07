@@ -5883,6 +5883,96 @@ kept only when Dirty, the trap leaving FS Dirty, and a new thread starting with 
 A new thread's switch frame not being cleared isn't, as every static stack starts as zeroes, so nothing tests it: it's for a
 stack that's used again.
 
+### 7.58 A GDB stub on 32-bit x86 and Cortex-A
+
+Item 2h of `docs/ARCH_ALIGNMENT.md`, after Zephyr's `subsys/debug/gdbstub` and its ia32 and Cortex-A parts. The image talks
+GDB's remote serial protocol on a UART of its own, so a host's GDB can stop it at breakpoints, read and write its registers and
+memory and step it, with no JTAG and nothing of QEMU's own gdbserver. *Runs*, against the host's GDB 17, on `qemu_x86`,
+`qemu_x86_lakemont`, `qemu_cortex_a9`, `qemu_cortex_a15` and `qemu_cortex_a15f`.
+
+**Kconfig.** As Zephyr's. `ARCH_HAS_GDBSTUB`, new in `arch/Kconfig`, is selected by `X86` if `!X86_64` and by
+`CPU_AARCH32_CORTEX_A` in `arch/arm32/Kconfig.cortex_a_r`, and `GDBSTUB`, in `kernel/Kconfig`, depends on it. It also depends on
+`!SMP`, as only the CPU that traps stops, and on `!DEMAND_PAGING`, as the stub reads memory with interrupts masked, where a page
+fault can't wait for its page. Under it: `GDBSTUB_SERIAL_BACKEND`, the only backend of the choice, which builds the polled UART
+link; `GDBSTUB_BUF_SZ`, the packet buffer's size, 256, and 350 on Arm by a default in `arch/arm32/Kconfig`, as Zephyr's, since
+Arm's `g` packet is 336 digits (the kernel refuses to build with less than its arch's `g` needs); and
+`GDBSTUB_ENTER_IMMEDIATELY`, default y, which puts a breakpoint at `PRE_KERNEL_2`, for GDB to connect to. Without it, the first
+stop is the image's own call of `hermes::gdbstub::breakpoint()`. Off by default, so `ci/lint.sh` builds it on the five boards, stopping at boot and not, and without threads; it now also takes the boards to lint, for a change that's only theirs.
+
+**The UART.** The devicetree's chosen `hermes,gdbstub-uart`, Zephyr's `zephyr,gdbstub-uart`: on QEMU the second `-serial`, so
+the console is left to the image. The boards have it as `uart1`: COM2 at 0x2f8 on `q35`, `virt`'s second PL011 at 0x9040000
+(which QEMU 10 creates when given a second `-serial`), and the Versatile Express motherboard's UART 1 at 0x1000a000. It's polled,
+with its interrupt off: nothing else runs while GDB has the CPU, and there's no Ctrl-C while it doesn't.
+
+**The protocol**, `kernel/kcore/src/gdbstub`, host-tested with a model of a CPU and of GDB:
+
+- Packets: `$`, data, `#` and two digits of checksum. One whose checksum is wrong, isn't hex, or doesn't fit the buffer is
+  refused with `-`, for GDB to send again, and only a good one is acknowledged with `+`. A reply is sent again for as long as
+  GDB answers it with `-`. No run-length encoding is sent and no binary `X` is taken: GDB falls back on `M`.
+- `?`; `g` and `G`; `p` and `P`; `m` and `M`, of RAM only, the devicetree's `hermes,sram`, and `E14` elsewhere, so a GDB that
+  reads address 0 gets an error rather than a fault in the stub; `c` and `s`, with or without an address; `Z0` and `z0`; `D`,
+  which takes every breakpoint out first; `k`; `H`; `qSupported`, with `PacketSize`; `qAttached`; and `vCont` with `c` and `s`, which GDB uses for `c` once `vCont?` says so. Anything else is answered
+  empty, which GDB takes as not there: hardware breakpoints and watchpoints (`Z1` to `Z4`), threads.
+- A port's registers are a frame of words and a layout, GDB's register numbers in order, each a word of the frame or one that
+  isn't saved, of so many bytes, sent as `x`s. `P` to one of those, or to a number past the end, is taken and dropped: GDB writes
+  `orig_eax` before resuming an i386 it takes for Linux, as the image's Rust target is i586's Linux, and won't resume if it's
+  refused. Zephyr's ia32 stub takes that one register the same way.
+- Only the stop of a `c` or `s` is reported, with `S05`: before GDB has said to go on, it isn't waiting for one, and a packet
+  it didn't ask for would be taken for the reply to `qSupported`. As Zephyr's `not_first_start`.
+- Up to 16 of GDB's breakpoints, each the instruction it replaced kept, put back by `z0`, `D` or `k`.
+
+**Steps.** x86 has one in hardware: EFLAGS.TF, set in the frame for `s` and cleared at the next stop. Zephyr's Cortex-A stub
+steps by a breakpoint that matches any address but the PC's, which QEMU doesn't have ("address mismatch breakpoint types not
+implemented"). So on Arm the stub puts breakpoints of its own where the instruction can go next, and takes them out at the next
+stop, wherever that is. `kcore::gdbstub::arm::next_pcs` says where: after it, and for B, BL, BLX, BX, LDR into the PC, LDM and
+POP with it, and data processing into it, by an immediate or a shifted register, where it branches to, by the registers and
+memory as they are. A conditional one gets both; one that always branches, only its target. In Thumb state, which nothing the
+kernel builds is in, only the next instruction is found, by its length, so a step of a Thumb branch runs on.
+But GDB 17 never asks an Arm to step: it steps one by breakpoints of its own, `Z0` where its `arm_software_single_step` says
+the instruction goes and then `vCont;c`, even with `vCont?` saying `s` is there. So on Arm what runs against GDB is that, by the
+stub's `Z0` and `c`, and the stub's own step, for any other client, is *model*: `next_pcs` is held to hand-assembled
+instructions on the host, and the stub's breakpoints for it to a model of a CPU.
+
+**x86.** `__trap_common` sends vectors 1 and 3 from ring 0 to the stub, with the registers in GDB's i386 order just below its
+frame: eax, ecx, edx, ebx, esp, ebp, esi, edi, eip, eflags, cs, ss, ds, es, fs and gs, which is what GDB's `g` has before the
+x87's. ESP is as for a core dump (§7.54), just past the CPU's frame. Back from the stub, the general registers, EIP and EFLAGS are
+put back as GDB left them, but only EFLAGS' status flags and TF: not IF, IOPL, NT or VM. The stack and segments stay. int3
+leaves EIP after itself, which is what GDB expects of x86: it moves the PC back itself, and writes it with `G`. Breakpoints are
+written to code that paging (§7.52) has made read-only to the kernel too, by WP, which is cleared for the write.
+
+**Cortex-A.** `bkpt` is a prefetch abort whose IFSR says debug event, 0b00010. `__prefetch_abort_entry` looks at that first, on
+ABT mode's scrap of stack, which the port now sets up with `GDBSTUB` as well as `MM`, and sends the kernel's to `__gdb_entry`;
+a user thread's goes on to be a fault, as before. That `srs`es PC and CPSR onto the stack it came from and pushes r0 to r12, SP
+and LR below them, which is GDB's order, then saves the FP registers as for any trap on `qemu_cortex_a15f`, whose stub may use
+them. GDB's layout for Arm without a target description is r0 to r15, f0 to f7 and FPS, of the FPA, which nothing has, sent as
+`x`s, then CPSR at 25: Zephyr's too. GDB may change the flags, Q and GE of CPSR, not its mode, masks or state; SP stays. GDB's
+breakpoint is `bkpt #0`, and the one compiled in is `bkpt #1`, which the stub goes on from, so that both arches stop past the
+breakpoint the image calls. Code is written with domain 0, which every mapping is in, made a manager's for the write,
+then cleaned to the point of unification and the I-cache invalidated.
+
+**Tests.** `tests/gdbstub:gdb`, on the five boards, with `gdb_peer.py` as its serial peer: QEMU's second `-serial` connects to
+it, it gives the image to the host's GDB and passes every byte between QEMU and GDB, and keeps them in `gdbstub_rsp.log`. GDB
+connects at the stop at boot, is refused address 0, sets a breakpoint on `gdbstub_target` and continues to it, and there reads
+the PC, which has to be the function's, and the argument, from r0 on Arm and from the stack by ESP on x86, which has to be what
+the image passed. It reads `GDBSTUB_VALUE` and writes it, steps an instruction, which has to end where GDB's own disassembly says
+the next one is, then breaks on the function's return, found by disassembling the image beforehand, and steps that, which has to
+end at the caller: on Arm a `pop {r11, pc}`, which GDB steps by a breakpoint where it loads the PC from. Then it continues, and the image has to
+see what GDB wrote. `serial_peer.py`'s arguments may now name `{image}`, which the runner replaces with the image's path.
+
+**Mutations**, in `gdbstub:`, fifteen: a wrong checksum accepted; a packet too long taken in part; a refused reply not sent
+again; a breakpoint not restored; a step's breakpoints left in; a stop reported that nobody waits for; Arm's POP of the PC read a
+word low, and a branch taken from the instruction rather than PC + 8, all caught by `kcore_gdbstub_test`. Then, by GDB on
+QEMU: Arm's r0 and r1 swapped in the layout, and the compiled-in breakpoint not gone on from;
+ia32's ESP without the CPU's frame, its EIP not put back as GDB left it, no TF for a step, and code written with WP still on;
+and memory outside RAM read. All fifteen are caught. Arm's step by the stub's breakpoints never being put in survived the
+test on QEMU, which is how GDB was found to step an Arm itself, and it's left out, as only the host tests could catch it. `reliability: coredump ia32's esp without the cpu's frame` now names the line after, as
+the stub's frame has the same `leal` first.
+
+**Not done.** Xtensa's stub, which Zephyr has for its SoCs: no GDB on this host has the dc233c's registers (§7.54), so there's
+nothing to test it with. Hardware breakpoints and watchpoints, which QEMU models on x86 and Armv7 and could be added with
+`Z1` to `Z4`. The R profile, which Zephyr hasn't tried either. Ctrl-C while the image runs, which would need the UART's
+interrupt. A user thread's breakpoint, which is a fault, as before.
+
 ## 8. Physical boards
 
 None yet. The nearest are the three real boards of §7.47, built for the boards themselves and run on Renode's models of their SoCs.

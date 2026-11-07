@@ -2,6 +2,8 @@
 
 config CPU_AARCH32_CORTEX_A
 	bool
+	# As Zephyr's: not tried on the R profile.
+	select ARCH_HAS_GDBSTUB
 	select CPU_HAS_FPU
 	select CPU_HAS_DCACHE
 	select CPU_HAS_ICACHE

@@ -194,7 +194,25 @@ __undefined_entry:
     .equ HERMES_PAGING, {paging}
     .equ MODE_ABT, 0x17
 
+    .equ HERMES_GDBSTUB, {gdbstub}
+
 __prefetch_abort_entry:
+    .if HERMES_GDBSTUB
+    // A bkpt is a debug event by IFSR rather than a fault, and the stub's if it's the kernel's. Looked
+    // at on ABT mode's scrap of stack, before anything else, as nothing else is wrong.
+    stmia sp, {{r0, r1}}
+    mrc p15, 0, r0, c5, c0, 1   // IFSR: FS is bits 10 and 3 to 0
+    and r1, r0, #0xf
+    and r0, r0, #0x400
+    orr r0, r0, r1
+    mrs r1, spsr
+    and r1, r1, #MODE_MASK
+    cmp r1, #MODE_USR
+    moveq r0, #0
+    cmp r0, #0x2                // a debug event
+    ldmia sp, {{r0, r1}}
+    beq __gdb_entry
+    .endif
     .if HERMES_MM
     CHECK_STACK_GUARD c6, 2
     .endif
@@ -271,6 +289,31 @@ __page_fault:
     bl hermes_user_fault
     // It doesn't return here: this thread never runs again.
     udf #0
+    .endif
+
+    .if HERMES_GDBSTUB
+    // On the stack it came from, as `srs` leaves PC and CPSR: r0 to r12, then SP and LR as they were,
+    // then those two, which is GDB's order. GDB may change any; SP stays where it is. A soft-float
+    // image's stub uses no FP register, and a hard-float one's may, so they're kept as for a trap.
+__gdb_entry:
+    sub lr, lr, #4
+    srsdb sp!, #MODE_SVC
+    cps #MODE_SVC
+    sub sp, sp, #8
+    push {{r0-r12}}
+    add r0, sp, #68
+    str r0, [sp, #52]
+    str lr, [sp, #56]
+    mov r6, sp
+    SAVE_FP_TRAP
+    mov r0, r6
+    CALL_ALIGNED hermes_gdbstub_trap
+    sub sp, r6, #FP_TRAP_FRAME
+    RESTORE_FP_TRAP
+    ldr lr, [sp, #56]
+    pop {{r0-r12}}
+    add sp, sp, #8
+    rfeia sp!
     .endif
 
     // Saved on the thread's kernel stack, or its only stack if it's a kernel thread: all that a
@@ -387,6 +430,7 @@ __thread_start:
     bl hermes_thread_main
     "#,
     mm = const cfg!(CONFIG_MM) as u32,
+    gdbstub = const cfg!(CONFIG_GDBSTUB) as u32,
     paging = const cfg!(CONFIG_DEMAND_PAGING) as u32,
     smp = const cfg!(CONFIG_SMP) as u32,
     isr_stack_size = const hermes_config::ISR_STACK_SIZE,
@@ -404,7 +448,7 @@ static mut __smp_irq_stacks: IrqStacks =
     IrqStacks([[0; hermes_config::ISR_STACK_SIZE as usize]; hermes_config::MP_MAX_NUM_CPUS as usize]);
 
 /// For when ABT mode has to look at a fault before there's anywhere safe to save anything.
-#[cfg(CONFIG_MM)]
+#[cfg(any(CONFIG_MM, CONFIG_GDBSTUB))]
 static mut ABORT_SCRATCH: [u32; 4] = [0; 4];
 
 /// Works out what a fault was, and sends those that page tables could have caused to the kernel.
@@ -498,7 +542,7 @@ unsafe impl Arch for Cpu {
         // the way it's meant to be from now on.
         unsafe {
             asm!("mcr p15, 0, {}, c12, c0, 0", "isb", in(reg) &raw const __vectors);
-            #[cfg(CONFIG_MM)]
+            #[cfg(any(CONFIG_MM, CONFIG_GDBSTUB))]
             asm!(
                 "cps #0x17",
                 "mov sp, {}",
@@ -739,5 +783,128 @@ unsafe impl Arch for Cpu {
             );
         }
         ok != 0
+    }
+}
+
+/// What GDB's stub needs of this port: a `bkpt` in the kernel, a prefetch abort with IFSR's debug event,
+/// stops in it with r0 to r15 and CPSR, and a step is by breakpoints, as QEMU has no mismatch breakpoint
+/// for one: see `hermes_kcore::gdbstub::arm`. See §7.58 of the design.
+#[cfg(CONFIG_GDBSTUB)]
+pub mod gdb {
+    use core::arch::asm;
+    use hermes_arch_api::Arch;
+    use hermes_kcore::gdbstub::Slot;
+    use hermes_kcore::gdbstub::arm::{CPSR_THUMB, KIND_ARM, KIND_THUMB};
+
+    /// r0 to r15, and CPSR.
+    pub const FRAME_WORDS: usize = 17;
+    pub const PC: usize = 15;
+    const CPSR: usize = 16;
+    /// GDB's numbers for Arm without a target description: r0 to r15, then f0 to f7 and FPS, of the
+    /// FPA, which nothing has, then CPSR at 25. As Zephyr's, which fills the FPA's with `x`s too.
+    pub const LAYOUT: &[Slot] = &[
+        Slot::Word(0),
+        Slot::Word(1),
+        Slot::Word(2),
+        Slot::Word(3),
+        Slot::Word(4),
+        Slot::Word(5),
+        Slot::Word(6),
+        Slot::Word(7),
+        Slot::Word(8),
+        Slot::Word(9),
+        Slot::Word(10),
+        Slot::Word(11),
+        Slot::Word(12),
+        Slot::Word(13),
+        Slot::Word(14),
+        Slot::Word(15),
+        Slot::Absent(12),
+        Slot::Absent(12),
+        Slot::Absent(12),
+        Slot::Absent(12),
+        Slot::Absent(12),
+        Slot::Absent(12),
+        Slot::Absent(12),
+        Slot::Absent(12),
+        Slot::Absent(4),
+        Slot::Word(CPSR),
+    ];
+    /// `bkpt #0`, GDB's, and `bkpt #1`, the one compiled in, which is gone on from.
+    const BKPT_ARM: [u8; 4] = 0xe120_0070u32.to_le_bytes();
+    const BKPT_COMPILED: u32 = 0xe120_0071;
+    const BKPT_THUMB: [u8; 2] = 0xbe00u16.to_le_bytes();
+    /// What GDB may change of CPSR: the flags, the Q bit and GE. Not the mode, the masks or the state.
+    const GDB_FLAGS: u32 = 0xf80f_0000;
+    const DOMAIN_0_MANAGER: u32 = 0b11;
+
+    pub fn breakpoint_instruction(kind: usize) -> Option<&'static [u8]> {
+        match kind {
+            KIND_ARM => Some(&BKPT_ARM),
+            // A 32-bit Thumb instruction's first half is enough.
+            KIND_THUMB | 3 => Some(&BKPT_THUMB),
+            _ => None,
+        }
+    }
+
+    /// The breakpoint compiled in, to stop in the stub, which goes on after it.
+    #[inline(always)]
+    pub fn breakpoint() {
+        // SAFETY: traps to the stub, which returns past it as it found everything.
+        unsafe { asm!("bkpt #1", options(nomem, nostack)) };
+    }
+
+    /// A stop at the breakpoint compiled in goes on after it, as on x86: the PC GDB sees is past it.
+    pub fn entered(frame: &mut [u32]) {
+        if frame[CPSR] & CPSR_THUMB == 0 {
+            // SAFETY: the PC is where the kernel was running, so mapped and readable.
+            let insn = unsafe { (frame[PC] as *const u32).read_volatile() };
+            if insn == BKPT_COMPILED {
+                frame[PC] += 4;
+            }
+        }
+    }
+
+    /// Puts back what GDB mayn't change.
+    pub fn leaving(frame: &mut [u32], before: &[u32]) {
+        frame[CPSR] = frame[CPSR] & GDB_FLAGS | before[CPSR] & !GDB_FLAGS;
+        frame[13] = before[13];
+    }
+
+    /// There's none QEMU has: its DBGBCR has no mismatch.
+    pub fn hardware_step(_frame: &mut [u32], _on: bool) -> bool {
+        false
+    }
+
+    pub fn next_pcs(frame: &[u32], mut read: impl FnMut(u32) -> Option<u32>) -> [Option<(usize, usize)>; 2] {
+        let mut regs = [0; 16];
+        regs.copy_from_slice(&frame[..16]);
+        let pc = frame[PC];
+        let Some(insn) = read(pc) else {
+            return [None, None];
+        };
+        hermes_kcore::gdbstub::arm::next_pcs(pc, insn, &regs, frame[CPSR], read)
+            .map(|next| next.map(|(address, kind)| (address as usize, kind)))
+    }
+
+    /// Writes `data`, which may be code the MMU has made read-only, by making domain 0, which every
+    /// mapping is in, a manager's while it does, then makes it what the CPU fetches.
+    ///
+    /// # Safety
+    /// With interrupts masked; `address` has to be RAM, mapped, and nothing running from it but what
+    /// expects the change.
+    pub unsafe fn write_code(address: usize, data: &[u8]) {
+        let dacr: u32;
+        // SAFETY: only domain 0's checks change, with interrupts masked, and back before anything else
+        // runs.
+        unsafe {
+            asm!("mrc p15, 0, {}, c3, c0, 0", out(reg) dacr, options(nomem, nostack, preserves_flags));
+            asm!("mcr p15, 0, {}, c3, c0, 0", "isb", in(reg) dacr | DOMAIN_0_MANAGER, options(nostack, preserves_flags));
+            for (offset, byte) in data.iter().enumerate() {
+                ((address + offset) as *mut u8).write_volatile(*byte);
+            }
+            asm!("mcr p15, 0, {}, c3, c0, 0", "isb", in(reg) dacr, options(nostack, preserves_flags));
+        }
+        super::Cpu::sync_icache(address, data.len());
     }
 }

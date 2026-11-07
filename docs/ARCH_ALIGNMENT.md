@@ -69,7 +69,7 @@ building; `ci/mutation_test.py` has `arch: HW_STACK_PROTECTION, and still no PSP
 | FPU sharing | Cortex-M4F/M7/M33/M55, A/R, arm64, RISC-V F/D, x86, Xtensa, SPARC (by SoC) | M4F, A15F, arm64 FP, x86 x87 | **2e**, done: RISC-V F/D runs on `qemu_riscv64_fp` (`riscv64gc`), lazy by `mstatus.FS`; the M33 and M55 with FP run as `qemu_cortex_m33f` and `qemu_cortex_m55f` (`thumbv8m.main-none-eabihf`), lazily stacked as the M4F. `DESIGN.md` §7.55 |
 | Semihosting API | Arm, arm64, RISC-V, Xtensa | used only to exit | **2f**: `SEMIHOST` and its calls, on those four |
 | Zero-latency and direct interrupts | Cortex-M (`ZERO_LATENCY_IRQS`), direct on Arm, RISC-V, x86 32, posix | none: Cortex-M masks by PRIMASK | **2g**: BASEPRI on v7-M and later, and `irq::connect_direct` |
-| GDB stub | x86 32, Cortex-A (AArch32), Xtensa SoCs | none | **2h**: 32-bit x86 and Cortex-A, over a UART |
+| GDB stub | x86 32, Cortex-A (AArch32), Xtensa SoCs | none | **2h**, done, *runs*: 32-bit x86 (and Lakemont) and Cortex-A (A9, A15, A15 with FP), over a second UART, against the host's GDB, in `tests/gdbstub`. Xtensa's is *absent*, as no GDB here knows the dc233c's registers (as for 2d). `DESIGN.md` §7.58 |
 | User mode with SMP | arm64, x86_64, RISC-V | not allowed together | **2i**: arm64, x86_64 and RISC-V |
 | Thread-local storage | an arch register, by the compiler | every arch, by a lookup | nothing: `#[thread_local]` is nightly-only, and the lookup works everywhere |
 | Stack canaries | x86, RISC-V (TLS canaries), any by the compiler | none | absent: `-Zstack-protector` is nightly-only |

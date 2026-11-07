@@ -1,6 +1,9 @@
 #!/bin/bash
 # Lints the code for each board. Bazel aspects don't cross the board transition, so a
 # plain `bazel build --config=lint //...` would only ever check the simulator.
+#
+#     ci/lint.sh                  # every board, and what isn't a board's
+#     ci/lint.sh qemu_x86 ...     # only these boards' own part
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -56,8 +59,15 @@ declare -A PLATFORMS=(
     [hifive1_revb]=//build/platforms:riscv32
 )
 
-for board in "${!PLATFORMS[@]}"; do
+boards=("$@")
+[[ ${#boards[@]} -eq 0 ]] && boards=("${!PLATFORMS[@]}")
+for board in "${boards[@]}"; do
     echo "=== lint: ${board}"
+    if [[ -z "${PLATFORMS[$board]:-}" ]]; then
+        echo "no platform for ${board} above" >&2
+        status=1
+        continue
+    fi
     bazel build --config=lint --keep_going \
         "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
         //arch/... //drivers/... //kernel/... || status=1
@@ -130,6 +140,17 @@ for board in "${!PLATFORMS[@]}"; do
                 "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,UART_INTERRUPT_DRIVEN=y,MODEM_MODULES=y,NET_L2_PPP=y,NET_PPP=y,MODEM_CELLULAR=y,LWM2M=y,LWM2M_IPSO_TEMP_SENSOR=y" //kernel:kernel || status=1
             ;;
     esac
+    # GDB's stub is off by default, and only for the arches that have one, on the boards with a UART for it: §7.58.
+    # Stopping at boot and not, and with no threads.
+    case "${board}" in
+        qemu_x86 | qemu_x86_lakemont | qemu_cortex_a9 | qemu_cortex_a15 | qemu_cortex_a15f)
+            for extra in "GDBSTUB=y" "GDBSTUB=y,GDBSTUB_ENTER_IMMEDIATELY=n,MULTITHREADING=n"; do
+                bazel build --config=lint --keep_going \
+                    "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                    "--//build:kconfig_extra=${extra}" //arch/... //kernel:kernel || status=1
+            done
+            ;;
+    esac
     # IEEE 802.15.4, 6LoWPAN and Thread: on the nRF52840 with its RADIO's 802.15.4 node enabled, with compression and
     # fragments and without, and on a 64-bit board with no radio, where only the stack's side builds. §7.50.
     case "${board}" in
@@ -199,6 +220,9 @@ for board in "${!PLATFORMS[@]}"; do
             ;;
     esac
 done
+if [[ $# -gt 0 ]]; then
+    exit "${status}"
+fi
 # The safety profile (§7.51), with what it turns off really off, on the boards its tests run on.
 for board in native_sim qemu_arm64 qemu_cortex_m3 qemu_riscv64; do
     echo "=== lint: the safety profile on ${board}"
