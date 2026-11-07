@@ -1837,7 +1837,7 @@ register would have to serve the kernel stack too. MSPLIM is set to the boot sta
 stack. The switch frame itself is written by software, which the limit doesn't check, and is what the
 canary is still for.
 
-**Floating point**, on `qemu_cortex_m4f`, is the first thing here that's in the ABI, so a build
+**Floating point**, on `qemu_cortex_m4f`, and on Armv8-M as `qemu_cortex_m33f` and `qemu_cortex_m55f` (§7.55), is the first thing here that's in the ABI, so a build
 either has it or doesn't: FP is on from the first instruction of `_start`. A thread has an FP context
 from its first FP instruction, for the rest of its life, which the hardware tracks in CONTROL.FPCA, and
 which shows up to a handler as EXC_RETURN bit 4 being clear. The hardware's exception frame then
@@ -2434,6 +2434,7 @@ this; data is eight bytes more.
 | `PM` | Idle holds the lock while it runs devices' callbacks, and system states mean every CPU. |
 | `FPU` on arm64 | `__fp_state` is one set of registers. |
 | `FPU` on 32-bit Arm | Not tried, so not allowed. |
+| `FPU` on RISC-V | Nothing is shared, as FS is each hart's and the frames each thread's, but no board has both, so not tried, so not allowed (§7.55). |
 | The Cortex-A9 and Zynq | `CPU_ON` isn't there to start the others: no PSCI, and each needs its own way, with no timer for all of them. |
 | `RISCV_S_MODE` | It's `mhartid` that says which hart this is, and the shim has one stack. |
 | `CPU_LOAD`, `TELEMETRY` | They account all of time to one current thread. |
@@ -5733,6 +5734,70 @@ it's given a copy of the image with `EF_RISCV_RVE` cleared, which it reads by RV
 a4's slot; ia32's ebp slot given esi, and its ESP without the CPU's frame; and Xtensa's a2 to a15 read a word out. Each is caught
 by the board's `fault` test.
 
+### 7.55 Floating point on RISC-V, Cortex-M33 and Cortex-M55
+
+Item 2e of `docs/ARCH_ALIGNMENT.md`. Three boards, each a variant of one that was already here, with a Rust target whose ABI
+passes floats in FP registers, so that each thread's are its own: Zephyr's `FPU_SHARING`, which Hermes has no symbol for apart
+from `FPU`, as with the ABI using them there's no other way to be. All three are *runs*.
+
+| Board | Rust target | QEMU | Kconfig |
+|---|---|---|---|
+| `qemu_riscv64_fp` | `riscv64gc-unknown-none-elf`: F and D, lp64d | `virt`, `rv64,f=true,d=true` | `RISCV_ISA_EXT_F`, `RISCV_ISA_EXT_D`, `FPU` |
+| `qemu_cortex_m33f` | `thumbv8m.main-none-eabihf`: FPv5, single precision, 32 registers | `mps2-an505` | `CPU_CORTEX_M33`, `FPU` |
+| `qemu_cortex_m55f` | the same | `mps3-an547` | `CPU_CORTEX_M55`, `FPU` |
+
+**The build.** Each target is its prebuilt stable toolchain, as the others, told apart from its soft-float twin by a constraint
+rather than the CPU: `riscv_float`, new, with `riscv_soft_float` the default and riscv64imac's, and Armv8-M by `arm_float`, as
+Armv7-A already was. The C toolchains have the same two, `-march=rv64gc -mabi=lp64d` and `-mfpu=fpv5-sp-d16 -mfloat-abi=hard`.
+Stable Rust's `cfg` has no `target_feature = "f"` or `"d"` on RISC-V, which made the check that was there a no-op, so the build
+gives the port `--cfg=riscv_hard_float` from the constraint, and it refuses to build if `FPU` or `CPU_HAS_FPU_DOUBLE_PRECISION`
+disagrees with it either way. Zephyr's `RISCV_ISA_EXT_F` selects `CPU_HAS_FPU`, which `FPU` depends on; `RISCV_ISA_EXT_D` selects
+`CPU_HAS_FPU_DOUBLE_PRECISION`, new in `arch/Kconfig` as in Zephyr's, which makes what's saved of each register 64 bits rather than
+32, so both change what's built. `FPU` with `RISCV_ISA_EXT_H` is refused, as guests' FP registers aren't kept apart from the
+host's, and with SMP isn't offered, as it hasn't been tried (§7.25).
+
+**Armv8-M** needed nothing of its own beyond the target: §7.19's lazy stacking, FPCCR.LSPEN off in user mode and on in the kernel,
+and s16-s31 in the switch frame by EXC_RETURN's bit 4, are the same in Secure state with FPCCR.TS clear. The M55's frame has VPR,
+MVE's predicate register, in the word an M4F leaves reserved after FPSCR, so it's kept with the rest; nothing Rust builds for this
+target uses MVE. A new FP context's FPSCR on Armv8.1-M has LTPSIZE, bits 16 to 18, at 4, whatever was there before, which is all
+that `tests/fpu` had to learn. PendSV's branch past the switch became `cmp` and `beq`, as with an FPU and stack limits it's more
+than `cbz`'s 126 bytes.
+
+**RISC-V.** Kept as the integer registers are, by the calling convention:
+
+- A trap frame has the 20 that a call may change, ft0 to ft11 and fa0 to fa7, and fcsr: 168 more bytes, after the rest.
+- `hermes_switch` keeps fs0 to fs11 and fcsr, always, in the switch frame: nothing else has them, so FS can't say they're
+  already kept. A new thread's switch frame is all zeroes, and `__thread_start` clears the other 20, so it starts with nothing of
+  anyone's. `enter_user` clears all 32 and fcsr, and sets FS to Initial.
+- FS, in `mstatus` or `sstatus`, is what makes the trap path lazy, as in Zephyr's. A trap saves those 20 only if FS was Dirty, which
+  the SD bit says in one `bltz`, or if it's from user mode, which is to see only its own. Having saved them, it sets FS to Clean.
+  Otherwise everything in them that anyone needs is already kept: by an outer trap's frame, or by being what a call keeps. A
+  switch sets FS to Clean on the way out of `hermes_switch`, as a call has just returned and nothing it may change is in use. So an
+  interrupt of a kernel thread that hasn't written an FP register since its last switch or trap costs two branches, and saves
+  nothing.
+- The way back restores them by the same test of the status in the frame, and puts FS back as it was.
+- `_start` sets FS to Initial before any Rust, with every register cleared; the supervisor-mode shim does the same in `mstatus`.
+
+Interrupt handlers on RISC-V run masked, so aren't interrupted, and system calls, which can, run with FS Clean after their trap, so a nested
+interrupt saves nothing unless the system call has written an FP register since, in which case it does.
+
+**Tests.** `tests/fpu:fpu` runs on `qemu_cortex_m4f`, `qemu_cortex_m33f` and `qemu_cortex_m55f`, all nine of its cases. The
+new `tests/fpu:fpu_riscv`, on `qemu_riscv64_fp`, has the same shape in RISC-V's terms, in nine cases: every register and fcsr
+through interrupts whose handler writes the 20 and fcsr; through preemption by three threads with their own and one with none;
+fs0 to fs11 and fcsr through a voluntary switch; a new thread finding all 32 and fcsr zero after one that had them all full; FS
+never Dirty in a handler, as the trap that kept them says so; and user mode keeping its own across yields, sleeps and
+preemption, and, having used none, seeing nothing of a kernel thread's that fills every register before each switch. The three
+boards are in `PORT_BOARDS`, so `tests/arch_conformance` and `tests/kernel` run on them, as do the samples, and
+`qemu_riscv64_fp` and `qemu_cortex_m33f` are in `tests/coredump`'s `COREDUMP_BOARDS`, for the longer trap frame and
+Armv8-M's FP frame.
+
+**Mutations.** In `armm:`, five for the M33F and M55F like the M4F's: s16-s31 not restored, not saved, s0-s15 and FPSCR not wiped
+for the next thread, and lazy stacking left on for user mode, at entry and after a switch. In `riscv: fp:`, nine: f31 and fa0
+each left out of the trap frame, fcsr out of it, fs11 and fcsr not switched, Dirty not looked at from the kernel, user mode's
+kept only when Dirty, the trap leaving FS Dirty, and a new thread starting with the last one's. All are caught by `fpu_riscv`.
+A new thread's switch frame not being cleared isn't, as every static stack starts as zeroes, so nothing tests it: it's for a
+stack that's used again.
+
 ## 8. Physical boards
 
 None yet. The nearest are the three real boards of §7.47, built for the boards themselves and run on Renode's models of their SoCs.
@@ -5964,7 +6029,7 @@ contract early, and x86_64 has the most complicated boot.
 | Feature | What v1 does to keep the door open | What will be needed |
 |---|---|---|
 | SMP | Done: see §7.25 | User mode, paging and power management alongside it |
-| FPU | Soft-float triples keep this off; frames are arch-private | Hard-float board variants, eager or lazy save in `Context` |
+| FPU | Done: hard-float board variants of Cortex-M, Cortex-A, arm64, RISC-V and 32-bit x86 (§7.19 to §7.21, §7.55) | Xtensa and SPARC, whose targets here are soft-float |
 | Scoped kernel objects | `'static` APIs stay valid | Additional scoped constructors |
 
 ## 15. Decisions recap

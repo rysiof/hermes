@@ -1,0 +1,1 @@
+#include "../qemu_cortex_m55/board.dts"

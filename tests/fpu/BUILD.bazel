@@ -1,10 +1,24 @@
 load("//build:defs.bzl", "hermes_test")
 
 # Floating point registers are a thread's own, on hardware that has them and an ABI that uses them.
+# On Cortex-M, where the hardware stacks them, and lazily.
 hermes_test(
     name = "fpu",
     srcs = ["main.rs"],
-    boards = ["qemu_cortex_m4f"],
+    boards = [
+        "qemu_cortex_m4f",
+        "qemu_cortex_m33f",
+        "qemu_cortex_m55f",
+    ],
+    conf = "prj.conf",
+    timeout_secs = 60,
+)
+
+# The same of RISC-V's F and D, where the trap path and the switch keep them, by what FS says.
+hermes_test(
+    name = "fpu_riscv",
+    srcs = ["riscv.rs"],
+    boards = ["qemu_riscv64_fp"],
     conf = "prj.conf",
     timeout_secs = 60,
 )

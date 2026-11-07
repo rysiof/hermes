@@ -5,6 +5,11 @@
 //! in supervisor mode is that it can't run code user mode can reach, not ever. So a trap from user
 //! mode arrives on user mode's map, in code in pages of their own that map shows only to the kernel,
 //! and goes straight to the kernel's map, and back on the way out: see `CONFIG_RISCV_S_MODE` in §7.23.
+//!
+//! With `CONFIG_FPU`, on a target with F, each thread's f0 to f31 and fcsr are its own, kept as its
+//! integer registers are: those a call may change in the trap frame, and those it has to keep at a
+//! switch. `status.FS` says whether a trap has to save any: only if they've been written since the
+//! last time something saved them, or the trap is from user mode. See `docs/DESIGN.md` §7.55.
 #![no_std]
 
 // RISCV_ISA_RV64I and FPU say what the Rust target does, which Kconfig can't choose: they have to agree.
@@ -12,8 +17,24 @@
 compile_error!("an RV64 Rust target: the board's defconfig needs CONFIG_RISCV_ISA_RV64I=y");
 #[cfg(all(target_pointer_width = "32", CONFIG_RISCV_ISA_RV64I))]
 compile_error!("CONFIG_RISCV_ISA_RV64I=y, but the Rust target is RV32");
-#[cfg(all(target_feature = "f", not(CONFIG_FPU)))]
+// Stable Rust leaves F and D out of its cfg, so the build says which target this is, as riscv_hard_float:
+// riscv64gc, with both, and the lp64d ABI.
+#[cfg(all(any(riscv_hard_float, target_feature = "f"), not(CONFIG_FPU)))]
 compile_error!("the Rust target has F: the board's defconfig needs CONFIG_FPU=y");
+#[cfg(all(not(any(riscv_hard_float, target_feature = "f")), CONFIG_FPU))]
+compile_error!("CONFIG_FPU=y, but the Rust target has no F: riscv64gc is the target with it");
+#[cfg(all(
+    any(riscv_hard_float, target_feature = "d"),
+    not(CONFIG_CPU_HAS_FPU_DOUBLE_PRECISION)
+))]
+compile_error!("the Rust target has D: the board's defconfig needs CONFIG_RISCV_ISA_EXT_D=y");
+#[cfg(all(
+    not(any(riscv_hard_float, target_feature = "d")),
+    CONFIG_CPU_HAS_FPU_DOUBLE_PRECISION
+))]
+compile_error!("CONFIG_RISCV_ISA_EXT_D=y, but the Rust target has no D");
+#[cfg(all(CONFIG_FPU, CONFIG_RISCV_ISA_EXT_H))]
+compile_error!("CONFIG_FPU=y with the hypervisor extension: guests' FP registers aren't kept apart from the host's");
 
 mod cache;
 #[cfg(CONFIG_RISCV_ISA_EXT_H)]
@@ -33,6 +54,7 @@ macro_rules! xlen_asm {
             ".macro LX a, b",
             "ld \\a, \\b",
             ".endm",
+            fp_macros!(),
             $($body)*
         );
     };
@@ -49,8 +71,47 @@ macro_rules! xlen_asm {
             ".macro LX a, b",
             "lw \\a, \\b",
             ".endm",
+            fp_macros!(),
             $($body)*
         );
+    };
+}
+
+/// Floating point registers' width, and loads and stores of them, FSX and FLX, with FZERO to clear
+/// one and FS_SET to set `status.FS`. Nothing in them is used without `HERMES_FPU`.
+#[cfg(CONFIG_CPU_HAS_FPU_DOUBLE_PRECISION)]
+macro_rules! fp_macros {
+    () => {
+        concat!(
+            ".equ FLEN, 8\n",
+            ".macro FSX a, b\n fsd \\a, \\b\n.endm\n",
+            ".macro FLX a, b\n fld \\a, \\b\n.endm\n",
+            ".macro FZERO a\n fcvt.d.w \\a, zero\n.endm\n",
+            fs_set_macro!(),
+        )
+    };
+}
+#[cfg(not(CONFIG_CPU_HAS_FPU_DOUBLE_PRECISION))]
+macro_rules! fp_macros {
+    () => {
+        concat!(
+            ".equ FLEN, 4\n",
+            ".macro FSX a, b\n fsw \\a, \\b\n.endm\n",
+            ".macro FLX a, b\n flw \\a, \\b\n.endm\n",
+            ".macro FZERO a\n fcvt.s.w \\a, zero\n.endm\n",
+            fs_set_macro!(),
+        )
+    };
+}
+/// `status.FS` to `state`, by way of t0: 1 Initial, 2 Clean, 3 Dirty.
+macro_rules! fs_set_macro {
+    () => {
+        concat!(
+            ".macro FS_SET csr, state\n",
+            " li t0, 3 << 13\n csrc \\csr, t0\n",
+            " li t0, \\state << 13\n csrs \\csr, t0\n",
+            ".endm\n",
+        )
     };
 }
 
@@ -90,9 +151,74 @@ xlen_asm!(
     .equ HERMES_COREDUMP, {coredump}
     .equ STATUS_IE, {status_ie}
     .equ HERMES_SMP, {smp}
+    .equ HERMES_FPU, {fpu}
+    .equ FS_INITIAL, 1
+    .equ FS_CLEAN, 2
     .equ HERMES_CPUS, {cpus}
     .equ ISR_STACK_SIZE, {isr_stack_size}
     .equ CLINT_MSIP, {clint}
+
+    # Every floating point register and fcsr cleared, as a new thread or user mode is to find them.
+    .macro FP_ZERO_ALL
+    .irp r, f0,f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13,f14,f15,f16,f17,f18,f19,f20,f21,f22,f23,f24,f25,f26,f27,f28,f29,f30,f31
+    FZERO \r
+    .endr
+    fscsr zero
+    .endm
+
+    # Those a call may change, ft0 to ft11 and fa0 to fa7, and fcsr, which a trap frame keeps. op is
+    # FSX or FLX, and t1 goes through fcsr.
+    .macro FP_CALLER_SAVED op, base
+    \op f0, FP_TRAP + 0*FLEN(\base)
+    \op f1, FP_TRAP + 1*FLEN(\base)
+    \op f2, FP_TRAP + 2*FLEN(\base)
+    \op f3, FP_TRAP + 3*FLEN(\base)
+    \op f4, FP_TRAP + 4*FLEN(\base)
+    \op f5, FP_TRAP + 5*FLEN(\base)
+    \op f6, FP_TRAP + 6*FLEN(\base)
+    \op f7, FP_TRAP + 7*FLEN(\base)
+    \op f10, FP_TRAP + 8*FLEN(\base)
+    \op f11, FP_TRAP + 9*FLEN(\base)
+    \op f12, FP_TRAP + 10*FLEN(\base)
+    \op f13, FP_TRAP + 11*FLEN(\base)
+    \op f14, FP_TRAP + 12*FLEN(\base)
+    \op f15, FP_TRAP + 13*FLEN(\base)
+    \op f16, FP_TRAP + 14*FLEN(\base)
+    \op f17, FP_TRAP + 15*FLEN(\base)
+    \op f28, FP_TRAP + 16*FLEN(\base)
+    \op f29, FP_TRAP + 17*FLEN(\base)
+    \op f30, FP_TRAP + 18*FLEN(\base)
+    \op f31, FP_TRAP + 19*FLEN(\base)
+    .endm
+
+    # Those a call has to keep, fs0 to fs11, which a switch frame keeps.
+    .macro FP_CALLEE_SAVED op, base
+    \op f8, FP_SWITCH + 0*FLEN(\base)
+    \op f9, FP_SWITCH + 1*FLEN(\base)
+    \op f18, FP_SWITCH + 2*FLEN(\base)
+    \op f19, FP_SWITCH + 3*FLEN(\base)
+    \op f20, FP_SWITCH + 4*FLEN(\base)
+    \op f21, FP_SWITCH + 5*FLEN(\base)
+    \op f22, FP_SWITCH + 6*FLEN(\base)
+    \op f23, FP_SWITCH + 7*FLEN(\base)
+    \op f24, FP_SWITCH + 8*FLEN(\base)
+    \op f25, FP_SWITCH + 9*FLEN(\base)
+    \op f26, FP_SWITCH + 10*FLEN(\base)
+    \op f27, FP_SWITCH + 11*FLEN(\base)
+    .endm
+
+    # Whether a trap whose status is in \reg has the floating point registers in its frame, as a
+    # branch to \label if not. They're there if they'd been written since they were last saved, which
+    # status.SD says, as FS being Dirty: otherwise all of what's in them that anyone needs is kept
+    # elsewhere already, by an outer trap's frame or by being what a call keeps. And from user mode
+    # always, as it's to see only its own. Changes t1.
+    .macro FP_IF_IN_FRAME reg, label
+    bltz \reg, 1001f
+    li t1, MSTATUS_MPP
+    and t1, \reg, t1
+    bnez t1, \label
+1001:
+    .endm
 
     # Sets sp to the top of this hart's interrupt stack. Changes t0 and t1.
     # Copies a word of the trap frame at s0 into the core dump's registers at t1: frame slot, then register.
@@ -127,6 +253,12 @@ xlen_asm!(
 _start:
     csrw mie, zero
     csrw mstatus, zero
+    .if HERMES_FPU
+    # On, from the first instruction of Rust, which may use it anywhere, and with nothing in it.
+    FS_SET mstatus, FS_INITIAL
+    FP_ZERO_ALL
+    FS_SET mstatus, FS_INITIAL
+    .endif
     # A machine can start every hart here, and the kernel uses one. This is the end of the others.
     csrr t0, mhartid
     li t1, {boot_hart}
@@ -199,7 +331,11 @@ __s_start:
     # Saved on the interrupted stack: every register a Rust handler may clobber, s0 to
     # remember that stack, the trap CSRs, and what may hold anything after user mode.
     .equ TRAP_REGS, 22
-    .equ TRAP_FRAME, ((TRAP_REGS * XLEN + 15) / 16) * 16
+    # The floating point registers after the rest: 20 of them, then fcsr in a word of its own.
+    .equ FP_TRAP, ((TRAP_REGS * XLEN + 7) / 8) * 8
+    .equ FP_TRAP_FCSR, FP_TRAP + 20 * FLEN
+    .equ FP_TRAP_SIZE, HERMES_FPU * (20 * FLEN + 8)
+    .equ TRAP_FRAME, ((FP_TRAP + FP_TRAP_SIZE + 15) / 16) * 16
     .equ SLOT_T0, 1 * XLEN
     .equ SLOT_A0, 8 * XLEN
     .equ SLOT_A1, 9 * XLEN
@@ -326,6 +462,16 @@ __trap_entry:
     SX t0, SLOT_MEPC(sp)
     csrr t0, {status}
     SX t0, SLOT_MSTATUS(sp)
+    .if HERMES_FPU
+    FP_IF_IN_FRAME t0, 9f
+    FP_CALLER_SAVED FSX, sp
+    frcsr t1
+    sw t1, FP_TRAP_FCSR(sp)
+    # What's in them now is saved, until something writes them again.
+    FS_SET {status}, FS_CLEAN
+    LX t0, SLOT_MSTATUS(sp)
+9:
+    .endif
 
     mv s0, sp
     csrr a0, {cause}
@@ -428,6 +574,13 @@ __trap_entry:
     LX t0, SLOT_MEPC(sp)
     csrw {epc}, t0
     LX t0, SLOT_MSTATUS(sp)
+    .if HERMES_FPU
+    FP_IF_IN_FRAME t0, 9f
+    FP_CALLER_SAVED FLX, sp
+    lw t1, FP_TRAP_FCSR(sp)
+    fscsr t1
+9:
+    .endif
     csrw {status}, t0
     li t1, MSTATUS_MPP
     and t0, t0, t1
@@ -484,7 +637,11 @@ __trap_page_end:
     # Its own section, so images without threads can drop it.
     .section .text.switch, "ax"
     .equ SWITCH_REGS, 13
-    .equ SWITCH_FRAME, ((SWITCH_REGS * XLEN + 15) / 16) * 16
+    # fs0 to fs11 after the rest, then fcsr in a word of its own.
+    .equ FP_SWITCH, ((SWITCH_REGS * XLEN + 7) / 8) * 8
+    .equ FP_SWITCH_FCSR, FP_SWITCH + 12 * FLEN
+    .equ FP_SWITCH_SIZE, HERMES_FPU * (12 * FLEN + 8)
+    .equ SWITCH_FRAME, ((FP_SWITCH + FP_SWITCH_SIZE + 15) / 16) * 16
 
     .global hermes_switch
 hermes_switch:
@@ -504,6 +661,13 @@ hermes_switch:
     SX s10, 11*XLEN(sp)
     SX s11, 12*XLEN(sp)
     .endif
+    .if HERMES_FPU
+    # Always: FS can't say whether they're already where this thread keeps them, as nothing else
+    # keeps these but this frame.
+    FP_CALLEE_SAVED FSX, sp
+    frcsr t0
+    sw t0, FP_SWITCH_FCSR(sp)
+    .endif
     SX sp, 0(a0)
     LX sp, 0(a1)
     LX ra, 0*XLEN(sp)
@@ -521,12 +685,26 @@ hermes_switch:
     LX s10, 11*XLEN(sp)
     LX s11, 12*XLEN(sp)
     .endif
+    .if HERMES_FPU
+    FP_CALLEE_SAVED FLX, sp
+    lw t0, FP_SWITCH_FCSR(sp)
+    fscsr t0
+    # A call has just returned, so nothing that's not kept is in use: a trap needn't save any.
+    FS_SET {status}, FS_CLEAN
+    .endif
     addi sp, sp, SWITCH_FRAME
     ret
 
     # First run of a thread: s0 holds its argument.
     .global __thread_start
 __thread_start:
+    .if HERMES_FPU
+    # What a call may change, which may be the last thread's: the switch frame had zeroes for the rest.
+    .irp r, f0,f1,f2,f3,f4,f5,f6,f7,f10,f11,f12,f13,f14,f15,f16,f17,f28,f29,f30,f31
+    FZERO \r
+    .endr
+    FS_SET {status}, FS_CLEAN
+    .endif
     mv a0, s0
     csrsi {status}, STATUS_IE
     call {thread_main}
@@ -547,6 +725,7 @@ __thread_start:
     status_pp = const csr::STATUS_PP,
     boot_hart = const hermes_config::RV_BOOT_HART,
     smp = const cfg!(CONFIG_SMP) as u32,
+    fpu = const FPU as u32,
     cpus = const hermes_config::MP_MAX_NUM_CPUS,
     isr_stack_size = const hermes_config::ISR_STACK_SIZE,
     clint = const CLINT_MSIP,
@@ -665,6 +844,10 @@ __shim_start:
     csrw mstatus, t0
     li t0, SSTATUS_SUM
     csrs mstatus, t0
+    .if {fpu}
+    li t0, 1 << 13
+    csrs mstatus, t0
+    .endif
     mret
 
     .balign 4
@@ -730,6 +913,7 @@ __shim_stack_top:
     mtimecmp = const MTIMECMP_ADDRESS,
     hyp = const cfg!(CONFIG_RISCV_ISA_EXT_H) as u32,
     sstc = const cfg!(CONFIG_RISCV_ISA_EXT_SSTC) as u32,
+    fpu = const FPU as u32,
 );
 
 /// As the machine's timer compare register is the shim's alone, this is the way to set it.
@@ -885,7 +1069,16 @@ mod board {
 
 const SWITCH_REGS: usize = 13;
 const XLEN: usize = size_of::<usize>();
-const SWITCH_FRAME: usize = (SWITCH_REGS * XLEN).next_multiple_of(16);
+/// Whether each thread has floating point registers of its own: the ABI uses them.
+const FPU: bool = cfg!(CONFIG_FPU);
+const FLEN: usize = if cfg!(CONFIG_CPU_HAS_FPU_DOUBLE_PRECISION) {
+    8
+} else {
+    4
+};
+/// fs0 to fs11 and fcsr, after the rest, as the assembly has them.
+const FP_SWITCH_SIZE: usize = if FPU { 12 * FLEN + 8 } else { 0 };
+const SWITCH_FRAME: usize = ((SWITCH_REGS * XLEN).next_multiple_of(8) + FP_SWITCH_SIZE).next_multiple_of(16);
 
 pub struct Cpu;
 
@@ -962,7 +1155,8 @@ unsafe impl Arch for Cpu {
         let frame = sp as *mut usize;
         // SAFETY: the caller owns the stack, and the frame fits below its top.
         unsafe {
-            frame.write_bytes(0, SWITCH_REGS);
+            // All of it, so that a thread's floating point registers start as zeroes.
+            frame.cast::<u8>().write_bytes(0, SWITCH_FRAME);
             frame.add(0).write(__thread_start as *const () as usize);
             frame.add(1).write(arg);
         }
@@ -975,6 +1169,16 @@ unsafe impl Arch for Cpu {
         unsafe {
             asm!(
                 "csrci sstatus, 2",
+                ".if {fpu}",
+                ".irp r, f0,f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13,f14,f15,f16,f17,f18,f19,f20,f21,f22,f23,f24,f25,f26,f27,f28,f29,f30,f31",
+                ".if {flen} == 8", "fcvt.d.w \\r, zero", ".else", "fcvt.s.w \\r, zero", ".endif",
+                ".endr",
+                "fscsr zero",
+                "li t0, 0x6000",
+                "csrc sstatus, t0",
+                "li t0, 0x2000",
+                "csrs sstatus, t0",
+                ".endif",
                 "csrw sepc, {pc}",
                 "csrw sscratch, {kernel_sp}",
                 "li t0, 0x100",
@@ -993,6 +1197,8 @@ unsafe impl Arch for Cpu {
                 user_sp = in(reg) user_sp,
                 in("t6") __enter_user_tail as *const () as usize,
                 in("a0") arg,
+                fpu = const FPU as u32,
+                flen = const FLEN,
                 options(noreturn),
             )
         }
@@ -1010,6 +1216,16 @@ unsafe impl Arch for Cpu {
         unsafe {
             asm!(
                 "csrci mstatus, 8",
+                ".if {fpu}",
+                ".irp r, f0,f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13,f14,f15,f16,f17,f18,f19,f20,f21,f22,f23,f24,f25,f26,f27,f28,f29,f30,f31",
+                ".if {flen} == 8", "fcvt.d.w \\r, zero", ".else", "fcvt.s.w \\r, zero", ".endif",
+                ".endr",
+                "fscsr zero",
+                "li t0, 0x6000",
+                "csrc mstatus, t0",
+                "li t0, 0x2000",
+                "csrs mstatus, t0",
+                ".endif",
                 "csrw mepc, {pc}",
                 "csrw mscratch, {kernel_sp}",
                 "li t0, 0x1800",
@@ -1027,6 +1243,8 @@ unsafe impl Arch for Cpu {
                 kernel_sp = in(reg) kernel_sp,
                 user_sp = in(reg) user_sp,
                 in("a0") arg,
+                fpu = const FPU as u32,
+                flen = const FLEN,
                 options(noreturn),
             )
         }

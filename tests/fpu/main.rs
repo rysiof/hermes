@@ -1,5 +1,6 @@
 //! Each thread's floating point registers stay its own, whatever happens around them. On a Cortex-M
-//! with an FPU, which saves them only when something is about to change them.
+//! with an FPU, which saves them only when something is about to change them: an M4F, an M33 or an
+//! M55, the last of which also has MVE, whose VPR the hardware's frame keeps with FPSCR.
 #![no_std]
 #![no_main]
 
@@ -16,6 +17,9 @@ const FPCCR: *const u32 = 0xe000_ef34 as *const u32;
 const FPCCR_LSPACT: u32 = 1;
 const CONTROL_FPCA: u32 = 1 << 2;
 const REGISTERS: usize = 32;
+/// What FPSCR is in a new FP context: zero, but on Armv8.1-M, where LTPSIZE, bits 16 to 18, reads
+/// as 4, for no tail predication, whatever was there before.
+const FRESH_FPSCR: u32 = if cfg!(CONFIG_ARMV8_1_M_MAINLINE) { 4 << 16 } else { 0 };
 
 /// An assembly block, declaring that it overwrites every floating point register.
 macro_rules! fp_asm {
@@ -245,7 +249,7 @@ fn fresh_thread() {
     assert!(!thread_has_fp_context(), "this thread hasn't used floating point yet");
     let (registers, fpscr) = read_all_registers();
     assert_eq!(registers, [0; REGISTERS], "another thread's registers can be read");
-    assert_eq!(fpscr, 0, "another thread's FPSCR can be read");
+    assert_eq!(fpscr, FRESH_FPSCR, "another thread's FPSCR can be read");
     assert!(thread_has_fp_context(), "the hardware should be keeping count of this");
     HOLDER_MAY_GO.give();
 }
