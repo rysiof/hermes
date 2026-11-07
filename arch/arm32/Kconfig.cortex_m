@@ -50,6 +50,7 @@ config ARMV6_M_ARMV8_M_BASELINE
 config ARMV7_M_ARMV8_M_MAINLINE
 	bool
 	select CPU_CORTEX_M
+	select CPU_CORTEX_M_HAS_BASEPRI
 
 config ARMV8_M_MAINLINE
 	bool
@@ -59,6 +60,42 @@ config ARMV8_M_MAINLINE
 config ARMV8_1_M_MAINLINE
 	bool
 	select ARMV8_M_MAINLINE
+
+config CPU_CORTEX_M_HAS_BASEPRI
+	bool
+	help
+	  BASEPRI, which masks only the exceptions of a priority at or below its own. irq_lock
+	  raises it to _EXC_IRQ_DEFAULT_PRIO, as Zephyr's does, rather than setting PRIMASK, which
+	  masks everything: what's more urgent than that, the zero-latency interrupts, the SVC and
+	  the faults, still gets in. Selected by ARMV7_M_ARMV8_M_MAINLINE, as Armv6-M hasn't got it.
+
+config ZERO_LATENCY_IRQS
+	bool "Zero-latency interrupts"
+	depends on ARMV7_M_ARMV8_M_MAINLINE
+	select SRAM_VECTOR_TABLE
+	help
+	  Reserves the most urgent priority for interrupts that irq_lock never masks:
+	  irq::connect_with_flags and irq::connect_direct with IRQ_ZERO_LATENCY. Every other
+	  interrupt, and the SVC, moves down by ZERO_LATENCY_LEVELS. Such a handler runs in the
+	  middle of the kernel's critical sections, so it must not call into the kernel at all.
+
+config ZERO_LATENCY_LEVELS
+	int "Number of interrupt priority levels reserved for zero latency"
+	depends on ZERO_LATENCY_IRQS
+	range 1 2
+	default 1
+	help
+	  With more than one, a zero-latency interrupt's priority, 0 up to this less one, is its
+	  own, so they can preempt each other. Hermes uses 3 bits of priority, what every M core
+	  here has, so it's 2 at most, to leave the SysTick between the others.
+
+config SRAM_VECTOR_TABLE
+	bool "Vector table in RAM"
+	depends on ARMV7_M_ARMV8_M_MAINLINE
+	help
+	  The vector table is copied to RAM at boot, and VTOR pointed at the copy, so that
+	  irq::connect_direct can put a handler straight in a line's entry, with nothing of the
+	  kernel's between the hardware and it. Zephyr's IRQ_DIRECT_CONNECT does that at build time.
 
 config CPU_CORTEX_M_HAS_SPLIM
 	bool

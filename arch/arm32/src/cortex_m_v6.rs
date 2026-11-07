@@ -220,6 +220,9 @@ const ICSR: *mut u32 = 0xe000_ed04 as *mut u32;
 const ICSR_PENDSVSET: u32 = 1 << 28;
 const SHPR3: *mut u32 = 0xe000_ed20 as *mut u32;
 const PENDSV_LOWEST_PRIORITY: u32 = 0xff << 16;
+/// Zephyr's _IRQ_PRIO_OFFSET. Armv6-M has no BASEPRI, so the lock is PRIMASK, which masks every priority
+/// alike, and none is kept back from the kernel's interrupts.
+pub const IRQ_PRIO_OFFSET: u8 = 0;
 const AIRCR: *mut u32 = 0xe000_ed0c as *mut u32;
 const AIRCR_VECTKEY: u32 = 0x05fa << 16;
 const AIRCR_SYSRESETREQ: u32 = 1 << 2;

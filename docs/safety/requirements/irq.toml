@@ -55,3 +55,20 @@ title = "Interrupt priorities are honoured"
 statement = """Of pending lines, the more urgent is taken first, within and across controller registers."""
 rationale = "Urgent interrupts must not wait behind others."
 verification = ["test"]
+
+[[requirement]]
+id = "HRM-IRQ-008"
+title = "Zero-latency interrupts are never masked by the kernel"
+statement = """With CONFIG_ZERO_LATENCY_IRQS on Armv7-M and Armv8-M Mainline, a line connected with IRQ_ZERO_LATENCY is
+taken while irq_lock is held, at any depth and inside another handler that holds it, at the reserved priority above it;
+every other line stays masked until the outermost unlock."""
+rationale = "A zero-latency handler's deadline can't wait for the kernel's critical sections."
+verification = ["test", "mutation"]
+
+[[requirement]]
+id = "HRM-IRQ-009"
+title = "Direct interrupts run without the kernel's wrapper"
+statement = """A handler connected by irq::connect_direct is in the vector table, and is called by the hardware with no
+common handler in between; it reschedules on its way out only when it asks to."""
+rationale = "A direct handler's latency is the hardware's, with nothing of the kernel's added."
+verification = ["test", "mutation"]

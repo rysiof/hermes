@@ -22,6 +22,8 @@ pub enum Handler {
     Shared(fn(usize) -> IrqClaim, usize),
     /// As `Shared`, from a loaded driver: non-zero means it handled the interrupt.
     SharedC(extern "C" fn(usize) -> u32, usize),
+    /// In the vector table itself, by [`connect_direct`]: the table here only keeps the line taken.
+    Direct(extern "C" fn()),
 }
 
 impl Handler {
@@ -31,12 +33,17 @@ impl Handler {
             Handler::Exclusive(f) => f as *const () as usize,
             Handler::Shared(f, _) => f as *const () as usize,
             Handler::SharedC(f, _) => f as *const () as usize,
+            Handler::Direct(f) => f as *const () as usize,
         }
     }
 
     fn call(self) -> bool {
         match self {
             Handler::Exclusive(f) => {
+                f();
+                true
+            }
+            Handler::Direct(f) => {
                 f();
                 true
             }
@@ -93,9 +100,156 @@ static SENTINEL: IrqRecord = IrqRecord {
 fn apply(line: u32, priority: u8, change: LineChange) {
     match change {
         LineChange::Enable => Intc::enable(line, priority),
-        LineChange::Disable => Intc::disable(line),
+        LineChange::Disable => {
+            Intc::disable(line);
+            // A line connected directly or above the lock goes back to the kernel's entry, now that
+            // nothing can take its interrupt. Doing it for any other line does nothing.
+            #[cfg(CONFIG_SRAM_VECTOR_TABLE)]
+            {
+                hermes_arch::reset_irq_vector(line);
+                #[cfg(CONFIG_ZERO_LATENCY_IRQS)]
+                zero_latency::forget(line);
+            }
+        }
         LineChange::Unchanged => {}
     }
+}
+
+/// Zephyr's IRQ_ZERO_LATENCY, for [`connect_with_flags`] and [`connect_direct`]: the line goes above
+/// irq_lock, so its handler runs even in the kernel's critical sections, and must not call into the
+/// kernel at all, nor take its lock.
+#[cfg(CONFIG_ZERO_LATENCY_IRQS)]
+pub const IRQ_ZERO_LATENCY: u32 = 1 << 0;
+
+/// As [`connect`], with Zephyr's IRQ_CONNECT flags: [`IRQ_ZERO_LATENCY`], or 0 for none.
+pub fn connect_with_flags(line: u32, priority: u8, handler: fn(), flags: u32) -> Result<IrqHandle, ConnectError> {
+    #[cfg(CONFIG_ZERO_LATENCY_IRQS)]
+    if flags & IRQ_ZERO_LATENCY != 0 {
+        return zero_latency::connect(line, priority, handler);
+    }
+    let _ = flags;
+    connect(line, priority, handler)
+}
+
+/// Zero-latency lines connected by [`connect_with_flags`]. Their entry in the vector table is
+/// [`zero_latency::entry`], which finds the handler here, by no lock: nothing of the kernel's is safe to
+/// look at from above its lock.
+#[cfg(CONFIG_ZERO_LATENCY_IRQS)]
+mod zero_latency {
+    use super::{ConnectError, Handler, IrqHandle, LINES, TABLE, take_vector};
+    use crate::lock::KernelGuard;
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    static HANDLERS: [AtomicUsize; LINES] = [const { AtomicUsize::new(0) }; LINES];
+
+    pub(super) fn connect(line: u32, priority: u8, handler: fn()) -> Result<IrqHandle, ConnectError> {
+        let mut guard = KernelGuard::lock();
+        let (handle, _) = TABLE
+            .get(&mut guard.token)
+            .connect_exclusive(line, priority, Handler::Exclusive(handler))?;
+        HANDLERS[line as usize].store(handler as usize, Ordering::Release);
+        take_vector(&mut guard, handle, entry)?;
+        hermes_drivers::intc::nvic::enable_zero_latency(line, priority);
+        Ok(handle)
+    }
+
+    pub(super) fn forget(line: u32) {
+        if let Some(slot) = HANDLERS.get(line as usize) {
+            slot.store(0, Ordering::Release);
+        }
+    }
+
+    /// What the hardware calls for every such line.
+    pub(super) extern "C" fn entry() {
+        let line = hermes_arch::active_irq_line() as usize;
+        let handler = HANDLERS.get(line).map_or(0, |slot| slot.load(Ordering::Acquire));
+        if handler != 0 {
+            // SAFETY: only `connect` stores anything but 0 here, and it's a `fn()`.
+            let handler: fn() = unsafe { core::mem::transmute(handler) };
+            handler();
+        }
+    }
+}
+
+/// Puts `isr` in the vector table for the line `handle` has just taken, or gives the line back if it
+/// can't be there: the SysTick, or a line beyond the table.
+#[cfg(CONFIG_SRAM_VECTOR_TABLE)]
+fn take_vector(guard: &mut KernelGuard, handle: IrqHandle, isr: extern "C" fn()) -> Result<(), ConnectError> {
+    if handle.line != hermes_drivers::intc::nvic::TIMER_LINE && hermes_arch::set_irq_vector(handle.line, isr) {
+        return Ok(());
+    }
+    TABLE.get(&mut guard.token).disconnect(handle);
+    Err(ConnectError::OutOfRange)
+}
+
+/// Zephyr's IRQ_DIRECT_CONNECT, at run time: `isr` goes in the vector table, and the hardware calls it
+/// with nothing of the kernel's in between, so none of what [`connect`]'s handlers have done for them is
+/// done. Declare it with [`isr_direct_declare!`](crate::isr_direct_declare), which does what it asks of
+/// that. `flags` is [`IRQ_ZERO_LATENCY`] or 0. The line is disconnected as any other.
+#[cfg(CONFIG_SRAM_VECTOR_TABLE)]
+pub fn connect_direct(line: u32, priority: u8, isr: extern "C" fn(), flags: u32) -> Result<IrqHandle, ConnectError> {
+    let mut guard = KernelGuard::lock();
+    let (handle, change) = TABLE
+        .get(&mut guard.token)
+        .connect_exclusive(line, priority, Handler::Direct(isr))?;
+    take_vector(&mut guard, handle, isr)?;
+    #[cfg(CONFIG_ZERO_LATENCY_IRQS)]
+    if flags & IRQ_ZERO_LATENCY != 0 {
+        hermes_drivers::intc::nvic::enable_zero_latency(line, priority);
+        return Ok(handle);
+    }
+    let _ = flags;
+    apply(line, priority, change);
+    Ok(handle)
+}
+
+/// Zephyr's ISR_DIRECT_HEADER, which [`isr_direct_declare!`](crate::isr_direct_declare) runs first: from
+/// here on [`in_isr`] says so, as kernel calls from the handler need it to.
+#[doc(hidden)]
+pub fn direct_header() {
+    nesting().fetch_add(1, Ordering::Relaxed);
+}
+
+/// Zephyr's ISR_DIRECT_FOOTER: with `reschedule`, the switch the handler may have made due happens as it
+/// returns, as at the end of any other handler. Without it, not until something else asks.
+#[doc(hidden)]
+pub fn direct_footer(reschedule: bool) {
+    nesting().fetch_sub(1, Ordering::Relaxed);
+    #[cfg(CONFIG_MULTITHREADING)]
+    if reschedule && !in_isr() {
+        crate::thread::irq_exit_reschedule();
+    }
+    #[cfg(not(CONFIG_MULTITHREADING))]
+    let _ = reschedule;
+}
+
+/// Zephyr's ISR_DIRECT_PM: tells power management the system's awake, which a direct handler that may
+/// wake it from idle has to do itself, first.
+pub fn direct_pm() {
+    #[cfg(CONFIG_PM)]
+    crate::pm::system::wake();
+}
+
+/// Declares a handler for [`connect_direct`], as Zephyr's ISR_DIRECT_DECLARE: the body returns whether
+/// to reschedule on the way out, which it should if it's woken a thread.
+///
+/// ```ignore
+/// hermes::isr_direct_declare!(fn my_isr() -> bool {
+///     hermes::irq::direct_pm();
+///     SEM.give();
+///     true
+/// });
+/// ```
+#[macro_export]
+macro_rules! isr_direct_declare {
+    ($vis:vis fn $name:ident() -> bool $body:block) => {
+        $vis extern "C" fn $name() {
+            fn body() -> bool $body
+            $crate::irq::direct_header();
+            let reschedule = body();
+            $crate::irq::direct_footer(reschedule);
+        }
+    };
 }
 
 /// Connects the only handler of a line and enables it. Devicetree-described devices should

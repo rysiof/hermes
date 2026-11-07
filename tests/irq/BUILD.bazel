@@ -1,0 +1,29 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ARM32_M_BOARDS", "TRUSTZONE_NS_BOARDS")
+
+# Every QEMU core with BASEPRI: Armv7-M and Armv8-M Mainline, in Secure state and in Non-secure.
+MAINLINE_BOARDS = ["qemu_cortex_m3"] + [b for b in ARM32_M_BOARDS if b != "qemu_cortex_m0"] + TRUSTZONE_NS_BOARDS
+
+# ZERO_LATENCY_IRQS: a line above irq_lock runs under it. See docs/DESIGN.md §7.57.
+hermes_test(
+    name = "zero_latency",
+    srcs = ["zero_latency.rs"],
+    boards = MAINLINE_BOARDS,
+    conf = "zero_latency.conf",
+)
+
+# Two levels kept for them, so a zero-latency line's own priority is among those.
+hermes_test(
+    name = "zero_latency_levels",
+    srcs = ["zero_latency.rs"],
+    boards = ["qemu_cortex_m3", "qemu_cortex_m33"],
+    conf = "zero_latency_levels.conf",
+)
+
+# irq::connect_direct: a handler in the vector table, with nothing of the kernel's around it.
+hermes_test(
+    name = "direct",
+    srcs = ["direct.rs"],
+    boards = MAINLINE_BOARDS,
+    conf = "direct.conf",
+)

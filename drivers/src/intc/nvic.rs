@@ -20,11 +20,33 @@ const SOFT_LINE: u32 = 31;
 
 /// Only the top bits of each priority exist, and the lowest priority is PendSV's. There are 2 of
 /// them in Armv6-M, and it's 3 on the Cortex-M3, so at least that on anything later.
-fn hw_priority(priority: u8) -> u8 {
+///
+/// Elsewhere than on Armv6-M the kernel's priority 0 is Zephyr's _IRQ_PRIO_OFFSET: below the faults' level,
+/// which BASEPRI then never masks, and with `ZERO_LATENCY_IRQS` below the zero-latency ones and the SVC.
+pub(crate) fn hw_priority(priority: u8) -> u8 {
     if hermes_config::ARMV6_M_ARMV8_M_BASELINE {
         priority.min(2) << 6
     } else {
+        let priority = priority.saturating_add(hermes_arch::IRQ_PRIO_OFFSET);
         priority.min(6) << 5
+    }
+}
+
+/// Programs and unmasks a line above irq_lock, at Zephyr's _EXC_ZERO_LATENCY_IRQS_PRIO, or with more
+/// than one level kept for them, at `priority` among those.
+#[cfg(CONFIG_ZERO_LATENCY_IRQS)]
+pub fn enable_zero_latency(line: u32, priority: u8) {
+    let level = zero_latency_level(priority, hermes_arch::ZERO_LATENCY_LEVELS);
+    write_priority(line, hermes_arch::exc_prio(level));
+    write_bit(ISER, line);
+}
+
+#[cfg(CONFIG_ZERO_LATENCY_IRQS)]
+fn zero_latency_level(priority: u8, levels: u8) -> u8 {
+    if levels == 1 {
+        hermes_arch::EXC_ZERO_LATENCY_IRQS_PRIO
+    } else {
+        priority.min(levels - 1)
     }
 }
 

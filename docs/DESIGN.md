@@ -404,8 +404,8 @@ fn irq_exit(guard: KernelGuard) -> Option<(FromCtx, ToCtx)> {
 ```
 
 On Cortex-M, PendSV runs at the lowest exception priority, so the actual switch always occurs
-after all ISRs unwind. `irq_lock` uses `BASEPRI` so that a future zero-latency IRQ tier stays
-possible. Each CPU has a dedicated interrupt stack, using `MSP` on M and IST via TSS on x86_64.
+after all ISRs unwind. `irq_lock` uses `BASEPRI` on Armv7-M and later, so that zero-latency
+interrupts above it are never masked (§7.57); Armv6-M has only `PRIMASK`. Each CPU has a dedicated interrupt stack, using `MSP` on M and IST via TSS on x86_64.
 
 ### 6.4 Arch-specific gotchas to design for
 
@@ -5924,6 +5924,87 @@ Arm semihosting writes an `a` mode file from its start.
 (arm64), the RISC-V sequence with `srai` first, so the `ebreak` is a breakpoint (riscv32), Xtensa's `open` with GDB's flag
 values, which QEMU passes to Linux as they are, and the runner leaving the host's file empty. Each is caught.
 
+### 7.57 Zero-latency and direct interrupts on Cortex-M
+
+Item 2g of `docs/ARCH_ALIGNMENT.md`. Three things, as Zephyr has them on Armv7-M and Armv8-M Mainline: the kernel's lock
+moved from PRIMASK to BASEPRI, `ZERO_LATENCY_IRQS` above it, and `irq::connect_direct`. Armv6-M, which has no BASEPRI, keeps
+PRIMASK, in its own `cortex_m_v6.rs`, untouched. All of it is in `arch/arm32/Kconfig.cortex_m`, by Zephyr's names.
+
+**BASEPRI.** `CPU_CORTEX_M_HAS_BASEPRI`, selected by `ARMV7_M_ARMV8_M_MAINLINE` as in Zephyr, makes the lock BASEPRI in
+`cortex_m.rs`; without it the port is the PRIMASK one it was, which only a mutation now builds. The priorities are Zephyr's,
+in 3 bits, what every M core here has (`NUM_IRQ_PRIO_BITS`):
+
+| Level | What | Zephyr's name |
+|---|---|---|
+| 0 | the faults, and the zero-latency lines | `_EXC_FAULT_PRIO`, `_EXC_ZERO_LATENCY_IRQS_PRIO` |
+| 0 to `ZERO_LATENCY_LEVELS` − 1 | the zero-latency lines, with more than one level | |
+| `ZERO_LATENCY_LEVELS` | the SVC: 0 without them | `_EXC_SVC_PRIO` |
+| 1 + that | the kernel's priority 0, and what irq_lock raises BASEPRI to | `_IRQ_PRIO_OFFSET`, `_EXC_IRQ_DEFAULT_PRIO` |
+| up to 6 | the kernel's priorities 1 and on; the SysTick at its 2 | |
+| 7 | PendSV | `_EXC_PENDSV_PRIO` |
+
+So a priority the kernel is asked for is moved down by `_IRQ_PRIO_OFFSET` in `nvic.rs`, and with ZERO_LATENCY_LEVELS at 2
+those from 3 on are all one. The order of the kernel's own lines and the SysTick among themselves is as before. What changed
+with the lock:
+
+- `irq_lock` is `mrs` BASEPRI, `msr basepri_max`, `isb`, as Zephyr's: the key is what BASEPRI was, and `irq_unlock` puts it
+  back, so locks nest by the key alone.
+- PRIMASK is set from reset to the end of `Arch::init`, which raises BASEPRI and clears it. From there on it's set only around
+  `wfi`: BASEPRI counts for what wakes `wfi` and PRIMASK doesn't, so `idle_wait` swaps the one for the other for the wait, as
+  Zephyr's `arch_cpu_idle` does, and what woke it waits for the caller's unlock as before.
+- PendSV raises BASEPRI for the switch and lowers it to 0 on the way out, where it cleared PRIMASK. It's only ever entered at
+  0, so that's what every thread is switched back in with; a thread in `reschedule`'s window puts its own key back after.
+  A zero-latency interrupt may come in during the switch, on MSP, which is all the switch's assembly has to allow for.
+- The faults now come as themselves in a locked section, rather than escalated to HardFault, and the SVC isn't masked: neither
+  is something the kernel does, but both are what Zephyr's port does.
+
+**`ZERO_LATENCY_IRQS`** and `ZERO_LATENCY_LEVELS` (1 or 2) keep the top levels for lines irq_lock never masks.
+`irq::connect_with_flags(line, priority, handler, IRQ_ZERO_LATENCY)` is Zephyr's `IRQ_CONNECT` with its flag. The kernel's
+common handler can't be what runs such a line: it takes the lock for the table and the hooks, and ends in the scheduler. So
+the line's entry in the vector table becomes `zero_latency::entry`, which finds the handler in a table of atomics by IPSR and
+calls it, and that's all. The flag only exists with the symbol, so asking for one without it doesn't build, as Zephyr's
+`BUILD_ASSERT` has it. A zero-latency handler mustn't call into the kernel at all; nothing checks that it doesn't. It selects
+`SRAM_VECTOR_TABLE`.
+
+**`irq::connect_direct(line, priority, isr, flags)`** is Zephyr's `IRQ_DIRECT_CONNECT`, but at run time: Zephyr writes the
+entry at build time, and Hermes, whose `irq_connect!` records are applied at boot, does it into a copy of the vector table in
+RAM, Zephyr's `SRAM_VECTOR_TABLE`, which `Arch::init` makes and points VTOR at. `isr` is an `extern "C" fn()`, which the
+hardware can call as it is, having stacked what the calling convention lets it change. `isr_direct_declare!` is
+`ISR_DIRECT_DECLARE`: its body returns whether to reschedule, and around it `direct_header` makes `in_isr` true, for the kernel
+calls the body makes, and `direct_footer` pends the switch only if asked. `direct_pm` is `ISR_DIRECT_PM`. With
+`IRQ_ZERO_LATENCY` the line goes above the lock as well. The kernel's table keeps the line taken, as `Handler::Direct`, so
+connecting it twice is refused and `disconnect` works as for any other, putting `__irq_entry` back in its entry. The SysTick and
+lines beyond the table are refused.
+
+**RISC-V** is *absent*: Hermes takes every trap through one `mtvec` in direct mode, and every PLIC line arrives as the one
+machine external interrupt, so a line has no entry of its own to put a handler in; vectored mode would only split the causes.
+Per-line vectors need the CLIC, which QEMU's `virt` and `sifive_u` don't have. Cortex-R, 32-bit x86 and posix, which Zephyr
+also has direct interrupts on, aren't in this item.
+
+**Tests.** `tests/irq`, on `qemu_cortex_m3`, `m4`, `m4f`, `m7`, `m33`, `m33f`, `m55`, `m55f` and `m33_ns`, by lines with
+nothing attached, pended through the NVIC's STIR:
+
+- `zero_latency`, six cases: a zero-latency line runs under irq_lock where an ordinary line at the kernel's most urgent
+  priority waits for the unlock; under three nested locks, where letting the inner two go doesn't unmask it; inside an
+  ordinary handler that holds the lock; connected directly with the flag; its priority, the SVC's and the SysTick's as read
+  back; and disconnected, the line is an ordinary one again. `zero_latency_levels` runs it with 2 levels, on the M3 and M33.
+- `direct`, three cases, with `IRQ_TEST_HOOK`, whose hook the common handler runs for every interrupt it takes, here counting
+  those of the direct line: three interrupts reach the handler and the hook counts none, then the same line connected the
+  ordinary way is counted, which shows the hook would; the direct line is masked by the lock as any other; and a handler that
+  gives a semaphore to a better thread switches to it on the way out if it asks, and not until the next yield if it doesn't.
+
+Entry overhead isn't measured: QEMU's M profile has no cycle counter, and the hook says whether the wrapper ran, which is the
+point. Everything of `tests/kernel`, `tests/arch_conformance`, `tests/fpu`, `tests/user`, `tests/timing` and `tests/trustzone`
+on the Cortex-M boards ran again on BASEPRI; `tests/smp` has no Cortex-M board.
+
+**Mutations.** In `irq:`, the lock left on PRIMASK and a zero-latency line given the default priority, each on the M3 and the
+M33; the SVC above the zero-latency lines; two levels made one; a zero-latency handler left in the table after a disconnect; the
+direct handler through the wrapper, on both; a direct handler that always reschedules, one that never does, and one whose header
+doesn't make it an ISR. In `armm:`, threads switched in under the lock; a thread's reschedule never letting PendSV in; and
+the SysTick's priority not moved with the others. All are caught. The idle wait with BASEPRI left raised for the `wfi` isn't
+in the list, as it can't be: QEMU's `wfi` wakes for any pending interrupt, whatever BASEPRI says, so on QEMU the swap to
+PRIMASK changes nothing, and it's there for hardware.
+
 ## 8. Physical boards
 
 None yet. The nearest are the three real boards of §7.47, built for the boards themselves and run on Renode's models of their SoCs.
@@ -6219,7 +6300,6 @@ has no remote. Nothing has run on physical hardware.
 | Design said | Code does | Why |
 |---|---|---|
 | `Arch::switch(from, to, key)` (§6.2) | `Arch::reschedule()`, which calls back into `hermes_pick_switch` | Cortex-M defers the switch to PendSV, and an interrupt can get in first, so a pair chosen in advance can be stale. The decision has to be made at the moment of the switch. |
-| `irq_lock` uses `BASEPRI` on Cortex-M (§6.3) | `PRIMASK` | Simpler while there's no zero-latency tier to protect. |
 | Proc macros: `#[ktest]`, `thread!`, `irq_connect!` (§3, §10.2) | `macro_rules!`, so `ktest! { fn name() { ... } }` | Enough for the job, and proc macros would need a host C linker for every board's build. |
 | One driver crate per class (§3) | One `drivers` crate with a module per class | Crates would add nothing while every driver is compiled out by `cfg` anyway. |
 | Handlers take an argument (§7.1) | `fn()`; handlers use statics directly | Everything is static, so an argument would only add casts. |
