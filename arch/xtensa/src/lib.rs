@@ -80,6 +80,93 @@ pub fn console_write(byte: u8) {
     unsafe { hermes_xtensa_simcall(SYS_WRITE, STDOUT, byte.as_ptr() as usize, 1) };
 }
 
+/// Zephyr's `semihost_exec`, with Arm's calls and Arm's answers, made of the simulator's own:
+/// `simcall`, which is what QEMU's `-semihosting` answers on Xtensa. Its calls are POSIX's, by
+/// number in a2 and arguments in a3 to a5, and QEMU passes `open`'s flags to the host's `open`
+/// unchanged, so they're Linux's here. A call Arm has and this can't make answers -1.
+///
+/// # Safety
+///
+/// `args` is the block `op` reads, and whatever it names the host may write: a buffer for a read.
+#[cfg(CONFIG_SEMIHOST)]
+pub unsafe fn semihost_exec(op: usize, args: *mut usize) -> isize {
+    const SYS_READ: usize = 3;
+    const SYS_OPEN: usize = 5;
+    const SYS_CLOSE: usize = 6;
+    const SYS_LSEEK: usize = 19;
+    const STDIN: usize = 0;
+    const SEEK_SET: usize = 0;
+    const SEEK_CUR: usize = 1;
+    const SEEK_END: usize = 2;
+    // QEMU hands `open` its flags as they are, so they're the host's: Linux's.
+    const O_WRONLY: usize = 0x1;
+    const O_RDWR: usize = 0x2;
+    const O_CREAT: usize = 0x40;
+    const O_TRUNC: usize = 0x200;
+    const O_APPEND: usize = 0x400;
+    // SAFETY: the caller's: `args` has as many words as `op` reads.
+    let arg = |i: usize| unsafe { args.add(i).read() };
+    // SAFETY: each call is the simulator's, on memory the caller has handed over for it.
+    let call = |what, a, b, c| unsafe { hermes_xtensa_simcall(what, a, b, c) } as isize;
+    match op {
+        // SYS_OPEN: Arm's modes, r, r+, w, w+, a and a+, each with and without b, as POSIX's flags.
+        0x01 => {
+            // SAFETY: the name is `arg(2)` bytes long, as the caller says.
+            let name = unsafe { core::slice::from_raw_parts(arg(0) as *const u8, arg(2)) };
+            let mode = arg(1);
+            if name == b":tt" {
+                return if mode < 4 { STDIN as isize } else { STDOUT as isize };
+            }
+            let access = match mode >> 1 {
+                0 => 0,
+                1 => O_RDWR,
+                2 => O_WRONLY | O_CREAT | O_TRUNC,
+                3 => O_RDWR | O_CREAT | O_TRUNC,
+                4 => O_WRONLY | O_CREAT | O_APPEND,
+                5 => O_RDWR | O_CREAT | O_APPEND,
+                _ => return -1,
+            };
+            call(SYS_OPEN, arg(0), access, 0o644)
+        }
+        0x02 => call(SYS_CLOSE, arg(0), 0, 0).min(0),
+        // SYS_WRITEC and SYS_WRITE0: a character, or a string up to its NUL.
+        0x03 => call(SYS_WRITE, STDOUT, args as usize, 1).min(0),
+        0x04 => {
+            // SAFETY: the caller's string ends in a NUL.
+            let length = unsafe { core::ffi::CStr::from_ptr(args as *const core::ffi::c_char) }.count_bytes();
+            call(SYS_WRITE, STDOUT, args as usize, length).min(0)
+        }
+        // SYS_WRITE and SYS_READ answer what's left over, not what was done.
+        0x05 | 0x06 => {
+            let what = if op == 0x05 { SYS_WRITE } else { SYS_READ };
+            let done = call(what, arg(0), arg(1), arg(2));
+            if done < 0 { -1 } else { arg(2) as isize - done }
+        }
+        // SYS_READC.
+        0x07 => {
+            let mut byte = 0u8;
+            if call(SYS_READ, STDIN, &raw mut byte as usize, 1) == 1 {
+                byte as isize
+            } else {
+                -1
+            }
+        }
+        // SYS_SEEK, to an offset from the start.
+        0x0a => call(SYS_LSEEK, arg(0), arg(1), SEEK_SET).min(0),
+        // SYS_FLEN, by seeking to the end and back.
+        0x0c => {
+            let here = call(SYS_LSEEK, arg(0), 0, SEEK_CUR);
+            if here < 0 {
+                return -1;
+            }
+            let length = call(SYS_LSEEK, arg(0), 0, SEEK_END);
+            call(SYS_LSEEK, arg(0), here as usize, SEEK_SET);
+            length
+        }
+        _ => -1,
+    }
+}
+
 const SWITCH_FRAME: usize = 32;
 const WORD: usize = size_of::<usize>();
 const A12_SLOT: usize = 1;

@@ -170,7 +170,10 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" {secure}--consol
             ] + (["--power-cuts={}".format(ctx.attr.power_cuts)] if ctx.attr.power_cuts else []) + (["--coredump"] if ctx.attr.coredump else []) + (["--echo-peer"] if ctx.attr.echo_peer else []) + ['--echo-peer-expect="{}"'.format(e) for e in ctx.attr.echo_peer_expect] + (["--bench"] if ctx.attr.bench else []) + (["--net-peer"] if ctx.attr.net_peer else []) + (["--net-raw-peer"] if ctx.attr.net_raw_peer else []) + [
                 '--renode-peer-image="{}"'.format(f.short_path)
                 for f in ctx.files.renode_peers
-            ] + (['--air-check="{}"'.format(ctx.executable.air_check.short_path)] if ctx.attr.air_check else []) + ['--air-check-arg="{}"'.format(a) for a in ctx.attr.air_check_args] + ['--renode-inject="{}"'.format(a) for a in ctx.attr.renode_inject]),
+            ] + (['--air-check="{}"'.format(ctx.executable.air_check.short_path)] if ctx.attr.air_check else []) + ['--air-check-arg="{}"'.format(a) for a in ctx.attr.air_check_args] + ['--renode-inject="{}"'.format(a) for a in ctx.attr.renode_inject] + [
+                '--semihost-put="{}"'.format(f)
+                for f in ctx.attr.semihost_put
+            ] + ['--semihost-expect="{}"'.format(f) for f in ctx.attr.semihost_expect]),
         ),
     )
     expected = [f for f in (ctx.file.log_expect, ctx.file.telemetry_expect, ctx.file.session, ctx.file.transcript, ctx.file.audio_expect, ctx.file.can_peer, ctx.file.disk_peer, ctx.file.frame_peer, ctx.file.serial_peer) if f] + ctx.files.peer_data
@@ -241,6 +244,8 @@ _hermes_qemu_test = rule(
         "air_check": attr.label(executable = True, cfg = "target"),
         "air_check_args": attr.string_list(),
         "renode_inject": attr.string_list(),
+        "semihost_put": attr.string_list(),
+        "semihost_expect": attr.string_list(),
         "_runner": attr.label(
             default = "//tools/qemu_runner",
             cfg = "target",
@@ -431,7 +436,7 @@ def _cpu_tags(board, tags):
         return []
     return ["cpu:{}".format(cpus)]
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = [], disk_peer = None, disk_peer_args = [], power_cuts = 0, coredump = False, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], golden = [], echo_peer = False, echo_peer_expect = [], c = None, renode_peers = [], air_check = None, air_check_args = [], renode_inject = []):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = [], disk_peer = None, disk_peer_args = [], power_cuts = 0, coredump = False, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], golden = [], echo_peer = False, echo_peer_expect = [], c = None, renode_peers = [], air_check = None, air_check_args = [], renode_inject = [], semihost_put = [], semihost_expect = []):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
@@ -492,6 +497,10 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
     `feed` is files of bytes for the image's input instead, each sent whole when the image prints a line
     `HERMES-FEED`, in order: for what isn't text, such as a receiver's frames. See `Feeder` in
     `tools/qemu_runner`.
+
+    `semihost_put` is `NAME=text` files that QEMU's directory has before the run, a directory of the test's
+    own in `TEST_TMPDIR` where the paths an image opens by semihosting are, and `semihost_expect` is
+    `NAME=text` files it must have after. See `prepare_semihost` in `tools/qemu_runner`.
 
     `disk_peer` is a Python script with `prepare(path, args)` and `check(path, args)`, run on the disk before
     and after, for filesystems the host's FAT tools don't know; `disk_peer_args` are its `args`.
@@ -573,6 +582,8 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             air_check = air_check,
             air_check_args = air_check_args,
             renode_inject = renode_inject,
+            semihost_put = semihost_put,
+            semihost_expect = semihost_expect,
             secure_image = BOARDS[board].get("secure_image"),
             renode_platform = BOARDS[board].get("renode_platform"),
             size = size,

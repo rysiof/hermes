@@ -1,0 +1,52 @@
+load("//build:defs.bzl", "hermes_test")
+
+# Each arch's trap: bkpt on Cortex-M, svc in Arm state on Cortex-A and R, hlt on arm64, ebreak in
+# its sequence on RISC-V, simcall on Xtensa. The runner is the host's end: it puts from_host.txt in
+# QEMU's directory first, and reads to_host.txt there after. QEMU's RISC-V virt ends by its test
+# device, and has no semihosting unless asked.
+[hermes_test(
+    name = name,
+    srcs = ["main.rs"],
+    boards = boards,
+    conf = "prj.conf",
+    qemu_args = qemu_args,
+    semihost_expect = ["to_host.txt=Written by Hermes, by semihosting.\n"],
+    semihost_put = ["from_host.txt=Written by the test's runner, on the host.\n"],
+) for name, boards, qemu_args in [
+    (
+        "semihost",
+        [
+            "qemu_arm64",
+            "qemu_cortex_a15",
+            "qemu_cortex_a9",
+            "qemu_cortex_m0",
+            "qemu_cortex_m3",
+            "qemu_cortex_r52",
+            "qemu_xtensa",
+        ],
+        [],
+    ),
+    (
+        "semihost_riscv",
+        [
+            "qemu_riscv32",
+            "qemu_riscv64",
+        ],
+        [
+            "-semihosting-config",
+            "enable=on,target=native",
+        ],
+    ),
+]]
+
+# The console by semihosting, not the UART: QEMU's standard error, which the runner reads too.
+hermes_test(
+    name = "console",
+    srcs = ["console.rs"],
+    boards = [
+        "qemu_arm64",
+        "qemu_cortex_m3",
+        "qemu_cortex_r52",
+    ],
+    conf = "console.conf",
+)

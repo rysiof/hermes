@@ -98,6 +98,14 @@ for board in "${!PLATFORMS[@]}"; do
             done
             ;;
     esac
+    # Semihosting is off by default, and only for the arches with its trap, §7.56: each trap, and the console by it.
+    case "${board}" in
+        qemu_cortex_m0 | qemu_cortex_m3 | qemu_cortex_a9 | qemu_cortex_a15 | qemu_cortex_r52 | qemu_arm64 | qemu_riscv32 | qemu_riscv64 | qemu_xtensa)
+            bazel build --config=lint --keep_going \
+                "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                "--//build:kconfig_extra=SEMIHOST=y,SEMIHOST_CONSOLE=y" //kernel:kernel || status=1
+            ;;
+    esac
     # The C library's Rust half, on the boards with a C toolchain (build/c.bzl's C_BOARDS): with the least an image
     # with C has, and with every option of POSIX's and CMSIS's, sockets too where there's networking.
     case "${board}" in

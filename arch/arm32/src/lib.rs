@@ -33,3 +33,24 @@ mod cortex_r;
 pub use cortex_ar::*;
 #[cfg(arm32_cortex_r)]
 use cortex_r as machine;
+
+/// Zephyr's `semihost_exec`: the call `op`, on the block of words at `args`, and what the host
+/// answered. Thumb's `bkpt 0xab` on the M profile; on A and R, which run in Arm state here, the Arm
+/// state's `svc 0x123456`, which QEMU takes before the exception would be.
+///
+/// # Safety
+///
+/// `args` is the block `op` reads, and whatever it names the host may write: a buffer for a read.
+#[cfg(CONFIG_SEMIHOST)]
+pub unsafe fn semihost_exec(op: usize, args: *mut usize) -> isize {
+    let result: isize;
+    // SAFETY: a semihosting call; the host reads the block and what it points to, as the caller
+    // says it may, and writes only r0, so this isn't `nomem`.
+    unsafe {
+        #[cfg(arm32_cortex_m)]
+        core::arch::asm!("bkpt #0xab", inout("r0") op => result, in("r1") args, options(nostack));
+        #[cfg(not(arm32_cortex_m))]
+        core::arch::asm!("svc #0x123456", inout("r0") op => result, in("r1") args, options(nostack));
+    }
+    result
+}
