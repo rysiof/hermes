@@ -5780,13 +5780,27 @@ pointer: `stack_limit` stays that, on Armv8-M. `ci/mutation_test.py` has `arch: 
 kernel in` (the region read-write) and `arch: PMP_STACK_GUARD, and machine mode not held to it` (MPRV cleared where it's
 set), both caught, beside the PSPLIM one, now on `BUILTIN_STACK_GUARD`. `HRM-STACK-002` says so, with `FM-STACK-04`.
 
+**What the guards found.** Once they were on everywhere, four stacks were too small. None of these overflows was new,
+but nothing had caught them before. The nRF52840's Bluetooth images build the host and controller on the main
+thread's stack, and `bluetooth::enable` and `Host::new` take some 35 KiB between them. At 32 KiB that ran into the
+idle thread's stack below, and the MPU guard faulted (`cause 0x4`) as soon as Renode booted them: they have 40 KiB
+now. `tests/drivers/crypto`'s case with 16 KiB of buffers had a 16 KiB main stack and went off the bottom in the
+`memset` that clears them: its conf gives it 32 KiB. `tests/meta:stack_overflow`'s thread had 1 KiB, and the panic the
+sentinel raises in it goes 1376 bytes down on RV64. With no guard that ran over `.data`; with the guard it ran into the
+guard, and the run ended `cause 0x7` with the sentinel's message lost. It has 2 KiB, and the guard stays on there.
+A cost QEMU adds: it keeps no TLB entry for a page that a PMP entry covers only part of, so under MPRV every
+access to the page the guard is in takes a fill and a PMP walk. That costs nothing on hardware, but CoreMark's
+data sits in that page, just below its pthread's stack, and on `qemu_riscv64` it ran 9 times slower, past
+Bazel's 60 s. `samples/coremark` turns `HW_STACK_PROTECTION` off, as a benchmark may, and as Zephyr's default
+has it.
+
 **Absent.** User threads' kernel stacks have no guard, as with PSPLIM: their user stacks are their domain's to protect.
 Cortex-R52's PMSAv8-R MPU has no guard: its regions are base and limit at 64-byte granules, so it would be cheap, but the
 R port takes faults on a stack of its own mode and would need its fatal path changed as v7-M's was, which wasn't done
-here. No guard in supervisor mode, where the MMU's guard pages are the protection with `MM`, nor on the Renode boards
-(`stm32f4_disco`, `nrf52840dk`), whose builds have it but which this host can't run, nor on `qemu_riscv32_xip` and `hifive1_revb`, whose devicetrees have
+here. No guard in supervisor mode, where the MMU's guard pages are the protection with `MM`, nor on `qemu_riscv32_xip` and `hifive1_revb`, whose devicetrees have
 no PMP, as `sifive_e`'s QEMU model and Renode's FE310 don't. A frame bigger than the guard that
-skips over it isn't caught, as in Zephyr.
+skips over it isn't caught, as in Zephyr. The Renode boards (`stm32f4_disco`, `nrf52840dk`) have the MPU guard, and the
+Bluetooth tests run with it on the nRF52840, but `stack_guard_mpu` isn't run on them.
 
 ### 7.54 Core dumps on Armv6-M, RV32E, 32-bit x86 and Xtensa
 

@@ -150,6 +150,9 @@ pub(crate) fn idle(next_due: Option<u64>) {
 
 fn turn_off_now() -> ! {
     enter(SystemState::SoftOff);
+    // What the notifiers printed goes out first, as `exit` has it: on sifive_u, QEMU's UART sends its
+    // 8 bytes on a timer, and the end of HERMES-TEST-END went with the machine.
+    crate::console::drain();
     Cpu::power_off()
 }
 
