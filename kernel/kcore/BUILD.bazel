@@ -118,6 +118,22 @@ rust_test(
     }),
 )
 
+# GDB's remote serial protocol and Arm's next instructions for a step, alone, for their mutations to be
+# quick about: §7.58.
+rust_test(
+    name = "kcore_gdbstub_test",
+    size = "small",
+    args = ["gdbstub::"],
+    crate = ":kcore",
+    edition = "2024",
+    # Every test binary holds Thread's, whose MLE is tested with the kernel's own crypto.
+    deps = ["//kernel/crypto"],
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)
+
 # What tools/mavgen generated, for its test to compare with what it would now.
 exports_files([
     "src/mavlink/messages.rs",

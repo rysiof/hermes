@@ -501,6 +501,54 @@ config DEBUG_COREDUMP_THREAD_STACK_TOP_LIMIT_FOR_CURRENT
 	range 16 1048576
 	depends on DEBUG_COREDUMP_MEMORY_DUMP_MIN
 
+menuconfig GDBSTUB
+	bool "GDB's remote serial protocol, for a host GDB to debug the image"
+	depends on ARCH_HAS_GDBSTUB
+	# One CPU stops; there's no stopping the others.
+	depends on !SMP
+	# The stub reads memory with interrupts masked, where a page fault can't wait for a page.
+	depends on !DEMAND_PAGING
+	help
+	  hermes::gdbstub, as Zephyr's subsys/debug/gdbstub: a breakpoint or a
+	  step stops the CPU in the stub, which talks to GDB until it says to go
+	  on. Breakpoints are GDB's Z0, patched into the code; steps are the
+	  hardware's or, without one, breakpoints where the instruction can go.
+	  See docs/DESIGN.md §7.58.
+
+if GDBSTUB
+
+choice GDBSTUB_BACKEND
+	prompt "How GDB is reached"
+	default GDBSTUB_SERIAL_BACKEND
+
+config GDBSTUB_SERIAL_BACKEND
+	bool "The UART chosen as hermes,gdbstub-uart, polled"
+	help
+	  The devicetree's chosen hermes,gdbstub-uart, Zephyr's
+	  zephyr,gdbstub-uart: on QEMU, a second -serial, which leaves the
+	  console to the image.
+
+endchoice
+
+config GDBSTUB_BUF_SZ
+	int "Bytes a packet to or from GDB can have"
+	default 256
+	range 64 4096
+	help
+	  The stub keeps one packet from GDB and one reply. GDB's g packet,
+	  every register, has to fit, as does the G that writes them all back:
+	  the arch says how many it needs.
+
+config GDBSTUB_ENTER_IMMEDIATELY
+	bool "Stop in the stub at boot, and wait for GDB"
+	default y
+	help
+	  As QEMU's -S: before the application starts, a breakpoint, for GDB
+	  to connect to and set its own. Without it, only a call of
+	  hermes::gdbstub::breakpoint() stops it the first time.
+
+endif # GDBSTUB
+
 config PM
 	bool "Power management"
 	default y

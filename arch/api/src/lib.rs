@@ -74,6 +74,10 @@ unsafe extern "C" {
     /// access needs to be tried again saved. Returns true, masked again, once it can be. False leaves
     /// it to be reported as any other fault would be.
     pub fn hermes_page_fault(address: usize, flags: usize) -> bool;
+    /// With `CONFIG_GDBSTUB`: a breakpoint or a step in the kernel, with every register at `frame`, in the
+    /// order of the port's `gdb::LAYOUT`, and interrupts masked. The port restores them from the frame
+    /// when it returns, as GDB has left them. Called from assembly only.
+    pub fn hermes_gdbstub_trap(frame: *mut u32);
 }
 
 /// See [`hermes_page_fault`]: the access was a write, as far as the hardware says.

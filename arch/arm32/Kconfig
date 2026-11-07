@@ -18,6 +18,11 @@ config ARM_STACK_PROTECTION
 	  HW_STACK_PROTECTION on Arm, by one of the two ways, as Zephyr's: the stack limit
 	  registers where there are any, or else an MPU region.
 
+config GDBSTUB_BUF_SZ
+	# As Zephyr's: GDB's g packet for Arm has 16 words, f0 to f7 of 12 bytes each, FPS and
+	# CPSR, 336 digits, and the G that writes them back one more.
+	default 350 if GDBSTUB
+
 config ARM32_ZYNQ_SLCR
 	bool "Reset by a Zynq's system-level control registers"
 	default y

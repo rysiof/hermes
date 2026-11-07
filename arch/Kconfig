@@ -52,6 +52,7 @@ config X86
 	bool "x86, 32-bit or, with X86_64, 64-bit"
 	select ARCH_IS_SET
 	select ARCH_SUPPORTS_COREDUMP
+	select ARCH_HAS_GDBSTUB if !X86_64
 	# x87 on 32-bit, which i586's Rust target uses for floating point; SSE on 64-bit.
 	select CPU_HAS_FPU
 	select NEW_ARCH_NO_CACHE if !X86_64
@@ -114,6 +115,12 @@ config ARCH_SUPPORTS_COREDUMP
 	help
 	  The port saves every register on its way to a fatal error, in the layout of the
 	  architecture block Zephyr's core dumps have for it.
+
+config ARCH_HAS_GDBSTUB
+	bool
+	help
+	  The port's trap path stops in GDB's stub on a breakpoint or a step, with every register
+	  saved in a frame the stub can read and change, and returns to what that frame says.
 
 config ARCH_SUPPORTS_SMP
 	bool

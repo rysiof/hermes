@@ -40,6 +40,7 @@ pub mod ethercat;
 pub mod failsafe;
 pub mod fs;
 pub mod fuel_gauge;
+pub mod gdbstub;
 pub mod getopt;
 pub mod gnss;
 pub mod gpio;

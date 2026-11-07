@@ -4,8 +4,9 @@ run alongside QEMU, which judges what it saw when told to stop.
 The script is run as `python3 SCRIPT --socket PATH [args...] [--data PATH ...]`, with this runner's own
 `sys.path`, so that what the runner can import it can too. It listens on PATH, a Unix socket, for QEMU's
 `-serial unix:{serial_peer}`, and prints `READY key=value ...` once it does: each `{peer:key}` in QEMU's
-arguments is then replaced by its value. Its other lines are shown as they come. When QEMU's finished it's
-sent SIGTERM, and the lines it prints `PROBLEM ...` before ending are what it found wrong; so is ending badly.
+arguments is then replaced by its value. `{image}` in its own arguments is the image's path. Its other
+lines are shown as they come. When QEMU's finished it's sent SIGTERM, and the lines it prints `PROBLEM ...`
+before ending are what it found wrong; so is ending badly.
 """
 
 import os

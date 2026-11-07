@@ -13,6 +13,7 @@
         hermes,sram = &ram0;
         hermes,memprot = &mmu;
         hermes,console = &uart0;
+        hermes,gdbstub-uart = &uart1;
         hermes,intc = &gic;
         hermes,timer = &gtimer;
     };
@@ -39,6 +40,14 @@
             reg = <0x10009000 0x1000>;
             interrupt-parent = <&gic>;
             interrupts = <37 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        /* The motherboard's UART 1, QEMU's second -serial: GDB's line to the stub, see docs/DESIGN.md §7.58. */
+        uart1: serial@1000a000 {
+            compatible = "arm,pl011";
+            reg = <0x1000a000 0x1000>;
+            interrupt-parent = <&gic>;
+            interrupts = <38 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
         /* A GICv1: the distributor, then the CPU interface. */
