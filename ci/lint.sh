@@ -144,6 +144,16 @@ for board in "${!PLATFORMS[@]}"; do
             done
             ;;
     esac
+    # Zero-latency and direct interrupts, on BASEPRI's cores, with one level kept and two: §7.57.
+    case "${board}" in
+        qemu_cortex_m3 | qemu_cortex_m33 | qemu_cortex_m4f | qemu_cortex_m33_ns)
+            for extra in "SRAM_VECTOR_TABLE=y,IRQ_TEST_HOOK=y" "ZERO_LATENCY_IRQS=y,PM=y" "ZERO_LATENCY_IRQS=y,ZERO_LATENCY_LEVELS=2"; do
+                bazel build --config=lint --keep_going \
+                    "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                    "--//build:kconfig_extra=${extra}" //arch/... //drivers/... //kernel:kernel || status=1
+            done
+            ;;
+    esac
     # CPU frequency scaling needs P-states, from its tests' overlay, and has both policies: sifive_u's PLL as the
     # driver, and the stub on the others. §7.48.
     case "${board}" in

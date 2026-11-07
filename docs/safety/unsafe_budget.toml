@@ -6,7 +6,7 @@
 [budget]
 "//arch/api:api" = 16
 "//arch/arm32/tz:tz" = 13
-"//arch/arm32:arm32" = 119
+"//arch/arm32:arm32" = 129
 "//arch/arm64:arm64" = 58
 "//arch/mips:mips" = 21
 "//arch/riscv:riscv" = 57
@@ -24,5 +24,5 @@
 "//kernel/kcore:kcore" = 2
 "//kernel/psa:psa" = 0
 "//kernel/user:user" = 32
-"//kernel:kernel" = 306
+"//kernel:kernel" = 307
 "//lib/c:hermes_c" = 498

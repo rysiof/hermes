@@ -22,7 +22,15 @@ const CSR_COUNTFLAG: u32 = 1 << 16;
 const CVR_MASK: u32 = 0x00ff_ffff;
 const SHPR3: *mut u32 = 0xe000_ed20 as *mut u32;
 const SYSTICK_PRIORITY_SHIFT: u32 = 24;
-const SYSTICK_PRIORITY: u32 = 0x40;
+/// What the NVIC's lines get for the kernel's priority 2: behind the devices' default of 1, ahead of
+/// PendSV and of a line at the least urgent, and masked by irq_lock wherever that's BASEPRI.
+fn systick_priority() -> u32 {
+    if hermes_config::ARMV6_M_ARMV8_M_BASELINE {
+        0x40
+    } else {
+        u32::from(crate::intc::nvic::hw_priority(2))
+    }
+}
 
 const FREQUENCY: u64 = node::CLOCK_FREQUENCY as u64;
 /// The most a period can be, which is all 24 bits.
@@ -71,7 +79,7 @@ impl Timer for SysTick {
         // SAFETY: system control registers. SysTick must outrank PendSV, which stays at the lowest
         // priority. It starts with a zero count, then loads, which is when the clock starts.
         unsafe {
-            SHPR3.write_volatile(SHPR3.read_volatile() & 0x00ff_ffff | SYSTICK_PRIORITY << SYSTICK_PRIORITY_SHIFT);
+            SHPR3.write_volatile(SHPR3.read_volatile() & 0x00ff_ffff | systick_priority() << SYSTICK_PRIORITY_SHIFT);
             RVR.write_volatile(LONGEST - 1);
             CVR.write_volatile(0);
             CSR.write_volatile(CSR_ENABLE_TICKINT_CLKCPU);

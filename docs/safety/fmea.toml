@@ -198,6 +198,41 @@ requirements = ["HRM-IRQ-003"]
 mutations = ["armar: handlers stay on the thread's stack"]
 
 [[failure_mode]]
+id = "FM-IRQ-05"
+item = "zero-latency interrupts"
+failure = "a zero-latency line is masked by irq_lock, or the lock lets an ordinary line in"
+effect = "a zero-latency deadline waits for the kernel, or a handler runs inside the kernel's critical section"
+severity = "high"
+detection = "tests/irq:zero_latency and zero_latency_levels"
+requirements = ["HRM-IRQ-008"]
+mutations = [
+    "irq: zero-latency, the lock left on PRIMASK",
+    "irq: zero-latency, the lock left on PRIMASK on Armv8-M",
+    "irq: zero-latency line given the default priority",
+    "irq: zero-latency line given the default priority on Armv8-M",
+    "irq: zero-latency, the SVC above them",
+    "irq: zero-latency, nested levels all one",
+    "irq: zero-latency handler left in the table",
+    "armm: systick's priority not moved with the others",
+]
+
+[[failure_mode]]
+id = "FM-IRQ-06"
+item = "direct interrupts"
+failure = "a direct handler goes through the kernel's common handler, or reschedules other than when it asks"
+effect = "a direct line's latency is the kernel's, or a woken thread waits, or one runs that shouldn't yet"
+severity = "medium"
+detection = "tests/irq:direct"
+requirements = ["HRM-IRQ-009"]
+mutations = [
+    "irq: direct handler through the wrapper",
+    "irq: direct handler through the wrapper on Armv8-M",
+    "irq: direct handler always reschedules",
+    "irq: direct handler never reschedules",
+    "irq: direct handler not an ISR",
+]
+
+[[failure_mode]]
 id = "FM-MPU-01"
 item = "memory protection"
 failure = "user mode can read kernel memory"

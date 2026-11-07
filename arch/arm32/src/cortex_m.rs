@@ -15,6 +15,11 @@
 //! floating point at all, which the hardware keeps track of as CONTROL.FPCA, and shows to handlers
 //! as bit 4 of EXC_RETURN being clear. The caller-saved half, s0-s15 and FPSCR, is in the exception
 //! frame, and the other half goes in the thread's switch frame. See `docs/DESIGN.md` §7.19.
+//!
+//! The kernel's lock is BASEPRI, as Zephyr's is on these cores (`CPU_CORTEX_M_HAS_BASEPRI`): raised
+//! to [`EXC_IRQ_DEFAULT_PRIO`], it masks every interrupt the kernel connects, and leaves the faults,
+//! the SVC and, with `ZERO_LATENCY_IRQS`, the zero-latency interrupts above it free to come in.
+//! PRIMASK is used only for a few instructions, around `wfi`. See `docs/DESIGN.md` §7.57.
 
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -281,7 +286,13 @@ __irq_entry:
     // empty while it's in user mode. That also keeps this write off a user-chosen address.
     .thumb_func
 __pendsv_entry:
+    .if {basepri}
+    movs r0, #{default_prio}
+    msr basepri_max, r0
+    isb
+    .else
     cpsid i
+    .endif
     // Taken now, as the thread picked next may have its own. Two words follow for
     // hermes_pick_switch's out-parameter, which with lr keep the stack aligned.
     ldr r0, =HERMES_KERNEL_SP
@@ -366,7 +377,12 @@ __pendsv_entry:
     .else
     msr msp, r0
     .endif
+    .if {basepri}
+    movs r0, #0
+    msr basepri, r0
+    .else
     cpsie i
+    .endif
     .if {exc_return_saved}
     bx lr
     .else
@@ -377,7 +393,12 @@ __pendsv_entry:
 6:
     add sp, sp, #8
     pop {{r0, lr}}
+    .if {basepri}
+    movs r0, #0
+    msr basepri, r0
+    .else
     cpsie i
+    .endif
     bx lr
 
     .ltorg
@@ -402,6 +423,8 @@ __boot_psp_top:
     splim = const SPLIM as u32,
     mpu_guard = const cfg!(CONFIG_MPU_STACK_GUARD) as u32,
     exc_return_saved = const EXC_RETURN_SAVED as u32,
+    basepri = const BASEPRI as u32,
+    default_prio = const EXC_IRQ_DEFAULT_PRIO,
     switch_frame_bytes = const (SWITCH_WORDS + FP_SAVED_WORDS) * size_of::<usize>(),
 );
 
@@ -416,6 +439,35 @@ const SPLIM: bool = cfg!(CONFIG_BUILTIN_STACK_GUARD);
 /// Whether each thread keeps its own EXC_RETURN in its switch frame, rather than every thread
 /// going back by the same one.
 const EXC_RETURN_SAVED: bool = FPU || cfg!(CONFIG_TRUSTED_EXECUTION_NONSECURE);
+
+/// Whether the kernel's lock is BASEPRI, rather than PRIMASK: Zephyr's CPU_CORTEX_M_HAS_BASEPRI, which
+/// every core this file is for has.
+const BASEPRI: bool = cfg!(CONFIG_CPU_CORTEX_M_HAS_BASEPRI);
+#[cfg(all(CONFIG_ZERO_LATENCY_IRQS, not(CONFIG_CPU_CORTEX_M_HAS_BASEPRI)))]
+compile_error!("ZERO_LATENCY_IRQS needs BASEPRI: with PRIMASK, irq_lock masks them too");
+
+/// The bits of priority the kernel uses, the top ones of each priority register: as many as every M
+/// core here has, and Zephyr's NUM_IRQ_PRIO_BITS for QEMU's MPS2 and MPS3 boards.
+pub const NUM_IRQ_PRIO_BITS: u32 = 3;
+/// Zephyr's Z_EXC_PRIO: a level, 0 the most urgent, as the value of a priority register.
+pub const fn exc_prio(level: u8) -> u8 {
+    level << (8 - NUM_IRQ_PRIO_BITS)
+}
+/// The levels kept for interrupts that irq_lock doesn't mask, at the top.
+#[cfg(CONFIG_ZERO_LATENCY_IRQS)]
+pub const ZERO_LATENCY_LEVELS: u8 = hermes_config::ZERO_LATENCY_LEVELS as u8;
+#[cfg(not(CONFIG_ZERO_LATENCY_IRQS))]
+pub const ZERO_LATENCY_LEVELS: u8 = 0;
+/// Zephyr's _EXCEPTION_RESERVED_PRIO: the faults' level, 0, which nothing else irq_lock masks has.
+const EXCEPTION_RESERVED_PRIO: u8 = 1;
+/// Zephyr's _EXC_ZERO_LATENCY_IRQS_PRIO, which with one level is every zero-latency interrupt's.
+pub const EXC_ZERO_LATENCY_IRQS_PRIO: u8 = 0;
+/// Zephyr's _EXC_SVC_PRIO: below the zero-latency interrupts, so that they preempt a system call's way in.
+const EXC_SVC_PRIO: u8 = ZERO_LATENCY_LEVELS;
+/// Zephyr's _IRQ_PRIO_OFFSET: the level of the kernel's priority 0, and the most urgent irq_lock masks.
+pub const IRQ_PRIO_OFFSET: u8 = EXCEPTION_RESERVED_PRIO + EXC_SVC_PRIO;
+/// Zephyr's _EXC_IRQ_DEFAULT_PRIO, what irq_lock raises BASEPRI to.
+pub const EXC_IRQ_DEFAULT_PRIO: u8 = exc_prio(IRQ_PRIO_OFFSET);
 
 /// Exception lines the vector table has room for, which is at least all that QEMU's machines have:
 /// 124 on the AN505, and 128 on the AN547, and only 32 on the older images.
@@ -456,6 +508,8 @@ const DWT_CTRL_CYCCNTENA: u32 = 1;
 const DWT_CYCCNT: *mut u32 = 0xe000_1004 as *mut u32;
 const ICSR_PENDSVSET: u32 = 1 << 28;
 const SHPR3: *mut u32 = 0xe000_ed20 as *mut u32;
+const SHPR2: *mut u32 = 0xe000_ed1c as *mut u32;
+const SHPR2_SVC_SHIFT: u32 = 24;
 const PENDSV_LOWEST_PRIORITY: u32 = 0xff << 16;
 
 const SEMIHOSTING_SYS_EXIT: u32 = 0x18;
@@ -521,6 +575,7 @@ unsafe impl Arch for Cpu {
         unsafe {
             VTOR.write_volatile(&raw const __vectors as u32);
             SHPR3.write_volatile(SHPR3.read_volatile() | PENDSV_LOWEST_PRIORITY);
+            SHPR2.write_volatile(u32::from(exc_prio(EXC_SVC_PRIO)) << SHPR2_SVC_SHIFT);
             // Faults from user mode are separate from HardFault, and so can be survived.
             SHCSR.write_volatile(SHCSR.read_volatile() | SHCSR_ENABLE_FAULTS);
             // The cycle counter, if the chip has one. It doesn't matter if not: writes are ignored.
@@ -532,19 +587,53 @@ unsafe impl Arch for Cpu {
         <Self as hermes_arch_api::cache::Cache>::instr_enable();
         #[cfg(CONFIG_DCACHE)]
         <Self as hermes_arch_api::cache::Cache>::data_enable();
+        #[cfg(CONFIG_SRAM_VECTOR_TABLE)]
+        sram_vectors::init();
+        if BASEPRI {
+            // From here on the lock is BASEPRI, raised as far as irq_lock would, and PRIMASK, set since
+            // reset, is clear, so that the faults and what's above the lock can come in.
+            // SAFETY: only says which exceptions are masked: the same ones the kernel expects to be.
+            unsafe {
+                asm!(
+                    "msr basepri, {}",
+                    "isb",
+                    "cpsie i",
+                    in(reg) u32::from(EXC_IRQ_DEFAULT_PRIO),
+                    options(nostack),
+                )
+            };
+        }
     }
 
     fn irq_lock() -> u32 {
-        let primask: u32;
-        // Not `nomem`: this has to be a barrier to the compiler as well, or memory the lock protects
-        // could be accessed outside it, and values cached across a wait for an interrupt to change them.
-        // SAFETY: reads PRIMASK and masks interrupts.
-        unsafe { asm!("mrs {}, primask", "cpsid i", out(reg) primask, options(nostack)) };
-        primask
+        let key: u32;
+        if BASEPRI {
+            // BASEPRI_MAX only ever raises it, so a lock inside another keeps the outer one's.
+            // Not `nomem`: this has to be a barrier to the compiler as well, or memory the lock protects
+            // could be accessed outside it, and values cached across a wait for an interrupt to change them.
+            // SAFETY: reads BASEPRI and masks what the kernel connects; the isb makes it so at once.
+            unsafe {
+                asm!(
+                    "mrs {key}, basepri",
+                    "msr basepri_max, {prio}",
+                    "isb",
+                    key = out(reg) key,
+                    prio = in(reg) u32::from(EXC_IRQ_DEFAULT_PRIO),
+                    options(nostack),
+                )
+            };
+        } else {
+            // SAFETY: reads PRIMASK and masks interrupts. Not `nomem`, as above.
+            unsafe { asm!("mrs {}, primask", "cpsid i", out(reg) key, options(nostack)) };
+        }
+        key
     }
 
     fn irq_unlock(key: u32) {
-        if key == 0 {
+        if BASEPRI {
+            // SAFETY: puts BASEPRI back as `irq_lock` found it. Not `nomem`, as there.
+            unsafe { asm!("msr basepri, {}", "isb", in(reg) key, options(nostack)) };
+        } else if key == 0 {
             Self::irq_enable();
         }
     }
@@ -552,8 +641,13 @@ unsafe impl Arch for Cpu {
     fn irq_enable() {
         // Not `nomem`: this has to be a barrier to the compiler as well, or memory the lock protects
         // could be accessed outside it, and values cached across a wait for an interrupt to change them.
-        // SAFETY: unmasks interrupts.
-        unsafe { asm!("cpsie i", options(nostack)) };
+        if BASEPRI {
+            // SAFETY: unmasks interrupts. PRIMASK is clear after `init` already.
+            unsafe { asm!("msr basepri, {}", "isb", in(reg) 0u32, options(nostack)) };
+        } else {
+            // SAFETY: unmasks interrupts.
+            unsafe { asm!("cpsie i", options(nostack)) };
+        }
     }
 
     fn init_context(stack_top: *mut u8, arg: usize) -> Context {
@@ -649,15 +743,54 @@ unsafe impl Arch for Cpu {
         if !in_handler_mode() {
             // Open the window for PendSV to run. It returns here when this thread is
             // next scheduled, and the caller expects interrupts masked again.
-            // SAFETY: the barriers make sure the pended exception is taken at once.
-            unsafe { asm!("dsb", "cpsie i", "isb", "cpsid i", options(nostack)) };
+            if BASEPRI {
+                // SAFETY: as below. The key is in a register, which the switch keeps for this thread.
+                unsafe {
+                    asm!(
+                        "dsb",
+                        "mrs {key}, basepri",
+                        "msr basepri, {zero}",
+                        "isb",
+                        "msr basepri, {key}",
+                        "isb",
+                        key = out(reg) _,
+                        zero = in(reg) 0u32,
+                        options(nostack),
+                    )
+                };
+            } else {
+                // SAFETY: the barriers make sure the pended exception is taken at once.
+                unsafe { asm!("dsb", "cpsie i", "isb", "cpsid i", options(nostack)) };
+            }
         }
     }
 
     fn idle_wait() {
-        // SAFETY: wfi wakes on a pending interrupt even with PRIMASK set, so one that
-        // arrived before this point isn't lost.
-        unsafe { asm!("wfi", options(nostack)) };
+        if BASEPRI {
+            // wfi wakes only for what could preempt if PRIMASK were clear, and BASEPRI counts, so for the
+            // wait BASEPRI goes and PRIMASK masks instead, as in Zephyr's arch_cpu_idle. What woke it
+            // stays pending, until the caller lets the lock go.
+            // SAFETY: only changes which mask is in force for the length of the wfi; each is put back.
+            unsafe {
+                asm!(
+                    "cpsid i",
+                    "mrs {key}, basepri",
+                    "msr basepri, {zero}",
+                    "isb",
+                    "wfi",
+                    "msr basepri, {key}",
+                    "cpsie i",
+                    "isb",
+                    key = out(reg) _,
+                    zero = in(reg) 0u32,
+                    options(nostack),
+                )
+            };
+        } else {
+            // SAFETY: wfi wakes on a pending interrupt even with PRIMASK set, so one that
+            // arrived before this point isn't lost.
+            unsafe { asm!("wfi", options(nostack)) };
+        }
     }
 
     /// The DWT's cycle counter, 32 bits wide. It's zero where there's no DWT, as on QEMU's Cortex-M3,
@@ -821,6 +954,79 @@ unsafe impl Arch for Cpu {
             );
         }
         ok != 0
+    }
+}
+
+/// The exception being handled, as an NVIC line: IPSR less the 16 before the first. For a handler in the
+/// vector table itself, which isn't told which line it's for.
+pub fn active_irq_line() -> u32 {
+    let ipsr: u32;
+    // SAFETY: reads a read-only special register.
+    unsafe { asm!("mrs {}, ipsr", out(reg) ipsr, options(nomem, nostack, preserves_flags)) };
+    ipsr.wrapping_sub(16)
+}
+
+#[cfg(CONFIG_SRAM_VECTOR_TABLE)]
+pub use sram_vectors::{reset_irq_vector, set_irq_vector};
+
+/// `SRAM_VECTOR_TABLE`: a copy of the vector table in RAM, where VTOR points, so that a line's entry can be
+/// a handler of its own rather than the kernel's `__irq_entry`.
+#[cfg(CONFIG_SRAM_VECTOR_TABLE)]
+mod sram_vectors {
+    use super::{__vectors, VECTOR_ALIGN, VECTOR_LINES, VTOR};
+    use core::arch::asm;
+    use core::sync::atomic::{AtomicU32, Ordering};
+
+    const ENTRIES: usize = 16 + VECTOR_LINES;
+
+    // Aligned as VTOR needs it to be, which `repr(align)` takes only as a literal: checked below.
+    #[cfg_attr(arm32_v8m, repr(C, align(1024)))]
+    #[cfg_attr(not(arm32_v8m), repr(C, align(256)))]
+    struct Table([AtomicU32; ENTRIES]);
+    const _: () = assert!(align_of::<Table>() == VECTOR_ALIGN);
+
+    static TABLE: Table = Table([const { AtomicU32::new(0) }; ENTRIES]);
+
+    fn flash_entry(index: usize) -> u32 {
+        debug_assert!(index < ENTRIES);
+        // SAFETY: `__vectors` is ENTRIES words long, aligned, in memory that's always there.
+        unsafe { (&raw const __vectors).cast::<u32>().add(index).read_volatile() }
+    }
+
+    fn sync() {
+        // SAFETY: barriers only: what was written to the table is what the next exception's fetch sees.
+        unsafe { asm!("dsb", "isb", options(nostack, preserves_flags)) };
+    }
+
+    pub fn init() {
+        for (index, entry) in TABLE.0.iter().enumerate() {
+            entry.store(flash_entry(index), Ordering::Relaxed);
+        }
+        sync();
+        // SAFETY: the copy is complete, and aligned as VTOR requires.
+        unsafe { VTOR.write_volatile(&raw const TABLE as u32) };
+        sync();
+    }
+
+    /// Makes `isr` the entry of `line`, so the hardware calls it, and nothing else, for that line's
+    /// interrupts. False if the table has no such line.
+    pub fn set_irq_vector(line: u32, isr: extern "C" fn()) -> bool {
+        let Some(entry) = TABLE.0.get(16 + line as usize) else {
+            return false;
+        };
+        // A function's address has the Thumb bit already; an entry must.
+        entry.store(isr as usize as u32 | 1, Ordering::Release);
+        sync();
+        true
+    }
+
+    /// Gives `line` back to the kernel's `__irq_entry`.
+    pub fn reset_irq_vector(line: u32) {
+        let index = 16 + line as usize;
+        if let Some(entry) = TABLE.0.get(index) {
+            entry.store(flash_entry(index), Ordering::Release);
+            sync();
+        }
     }
 }
 
