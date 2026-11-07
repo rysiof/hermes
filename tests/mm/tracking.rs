@@ -9,7 +9,7 @@ use hermes::mm::{self, MapFlags};
 
 /// Whether a write to a clean page in memory faults, for software to note it, on this hardware.
 fn writes_fault() -> bool {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
         false
     }

@@ -25,6 +25,8 @@ pub enum Machine {
     ArmThumb,
     /// 32-bit Arm in Arm state, as on the A and R profiles.
     Arm,
+    /// 32-bit x86.
+    X86,
     X86_64,
 }
 
@@ -41,17 +43,20 @@ impl Machine {
         return Self::ArmThumb;
         #[cfg(all(target_arch = "arm", arm_state))]
         return Self::Arm;
+        #[cfg(target_arch = "x86")]
+        return Self::X86;
         #[cfg(not(any(
             target_arch = "riscv32",
             target_arch = "riscv64",
             target_arch = "aarch64",
-            target_arch = "arm"
+            target_arch = "arm",
+            target_arch = "x86"
         )))]
         return Self::X86_64;
     }
 
     const fn is_64(self) -> bool {
-        !matches!(self, Self::Riscv32 | Self::ArmThumb | Self::Arm)
+        !matches!(self, Self::Riscv32 | Self::ArmThumb | Self::Arm | Self::X86)
     }
 
     const fn elf_machine(self) -> u16 {
@@ -59,6 +64,7 @@ impl Machine {
             Self::Riscv32 | Self::Riscv64 => 243,
             Self::Aarch64 => 183,
             Self::ArmThumb | Self::Arm => 40,
+            Self::X86 => 3,
             Self::X86_64 => 62,
         }
     }
@@ -80,6 +86,9 @@ impl Machine {
             (Self::Aarch64, 257 | 1025 | 1026) => DynamicReloc::Symbol,
             (Self::ArmThumb | Self::Arm, 23) => DynamicReloc::Relative,
             (Self::ArmThumb | Self::Arm, 2 | 21 | 22) => DynamicReloc::Symbol,
+            // R_386_RELATIVE, and R_386_32, GLOB_DAT and JUMP_SLOT, with their addends in place.
+            (Self::X86, 8) => DynamicReloc::Relative,
+            (Self::X86, 1 | 6 | 7) => DynamicReloc::Symbol,
             (Self::X86_64, 8) => DynamicReloc::Relative,
             (Self::X86_64, 1 | 6 | 7) => DynamicReloc::Symbol,
             (_, 0) => DynamicReloc::None,
@@ -861,12 +870,13 @@ mod tests {
         Ok((plan, memory))
     }
 
-    const ALL: [Machine; 6] = [
+    const ALL: [Machine; 7] = [
         Machine::Riscv32,
         Machine::Riscv64,
         Machine::Aarch64,
         Machine::ArmThumb,
         Machine::Arm,
+        Machine::X86,
         Machine::X86_64,
     ];
 
@@ -875,7 +885,7 @@ mod tests {
             Machine::Riscv32 | Machine::Riscv64 => 3,
             Machine::Aarch64 => 1027,
             Machine::ArmThumb | Machine::Arm => 23,
-            Machine::X86_64 => 8,
+            Machine::X86 | Machine::X86_64 => 8,
         }
     }
 

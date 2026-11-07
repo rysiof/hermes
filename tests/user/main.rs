@@ -82,7 +82,7 @@ fn plant_return_instruction(at: usize) {
     } else {
         0xe12f_ff1e
     };
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     let instruction: u32 = 0xc3c3_c3c3;
     // SAFETY: the caller's own writable memory.
     unsafe { (at as *mut u32).write_volatile(instruction) };
@@ -130,6 +130,8 @@ fn system_call_on_a_wild_stack(wild: usize) {
         core::arch::asm!("mov sp, {}", "svc #0", in(reg) wild, in("r12") user::sys::EXIT, in("r0") 0x600d, options(noreturn));
         #[cfg(all(target_arch = "x86_64", target_os = "none"))]
         core::arch::asm!("mov rsp, {}", "int 0x80", in(reg) wild, in("rax") user::sys::EXIT, in("rdi") 0x600d, options(noreturn));
+        #[cfg(target_arch = "x86")]
+        core::arch::asm!("mov esp, {}", "int 0x80", in(reg) wild, in("eax") user::sys::EXIT, in("ecx") 0x600d, options(noreturn));
     }
     let _ = wild;
 }
@@ -157,6 +159,8 @@ fn interrupted_on_a_wild_stack() {
         core::arch::asm!("mov sp, {}", "2:", "subs {n}, {n}, #1", "bne 2b", "svc #0", in(reg) wild, n = in(reg) 3_000_000usize, in("r12") user::sys::EXIT, in("r0") 0x600d, options(noreturn));
         #[cfg(all(target_arch = "x86_64", target_os = "none"))]
         core::arch::asm!("mov rsp, {}", "2:", "dec {n}", "jnz 2b", "int 0x80", in(reg) wild, n = in(reg) 300_000_000usize, in("rax") user::sys::EXIT, in("rdi") 0x600d, options(noreturn));
+        #[cfg(target_arch = "x86")]
+        core::arch::asm!("mov esp, {}", "2:", "dec {n}", "jnz 2b", "int 0x80", in(reg) wild, n = in(reg) 300_000_000usize, in("eax") user::sys::EXIT, in("ecx") 0x600d, options(noreturn));
     }
 }
 
@@ -214,7 +218,7 @@ fn uses_a_kernel_only_entry() {
         core::arch::asm!("svc #1", in("r0") 0, in("r1") 0x2000_0000);
     }
     // SAFETY: as above.
-    #[cfg(all(target_arch = "x86_64", target_os = "none"))]
+    #[cfg(any(target_arch = "x86", all(target_arch = "x86_64", target_os = "none")))]
     unsafe {
         // The timer's vector, which only the CPU may enter by.
         core::arch::asm!("int 0x20");
@@ -672,7 +676,7 @@ hermes::ktest! {
 
     // verifies: HRM-MPU-005
     fn user_mode_cannot_use_the_kernels_own_entries() {
-        if cfg!(any(CONFIG_CPU_CORTEX_M, all(target_arch = "x86_64", target_os = "none"))) {
+        if cfg!(any(CONFIG_CPU_CORTEX_M, target_arch = "x86", all(target_arch = "x86_64", target_os = "none"))) {
             expect_fault(&T_KERNEL_ENTRY);
         }
     }

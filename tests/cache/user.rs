@@ -30,6 +30,8 @@ fn invalidates() {
         core::arch::asm!(".insn i 0x0f, 2, x0, {}, 0", in(reg) address);
         #[cfg(target_arch = "x86_64")]
         core::arch::asm!("mov cr0, {}", in(reg) 1u64 << 30);
+        #[cfg(target_arch = "x86")]
+        core::arch::asm!("mov cr0, {}", in(reg) 1u32 << 30);
     }
     hermes::user::exit(0xbad);
 }
@@ -97,7 +99,7 @@ hermes::ktest! {
     }
 
     fn cleaning_and_invalidating_data_is_for_the_kernel() {
-        if !cfg!(target_arch = "x86_64") {
+        if !cfg!(any(target_arch = "x86", target_arch = "x86_64")) {
             expect_fault(&T_CLEANS);
         }
     }

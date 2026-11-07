@@ -70,6 +70,11 @@ pub trait Format {
     }
 
     fn table_entry(phys: u64) -> u64;
+    /// An entry at `level` linking to the table at `phys`. The same at every level, unless a format's
+    /// root differs: PAE's four root entries have no permissions in them at all.
+    fn table_entry_at(phys: u64, _level: usize) -> u64 {
+        Self::table_entry(phys)
+    }
     fn leaf_entry(phys: u64, level: usize, attr: Attr) -> u64;
     fn is_table(entry: u64, level: usize) -> bool;
     fn is_present(entry: u64) -> bool;
@@ -358,7 +363,7 @@ impl<'a, F: Format> Pool<'a, F> {
             }
             fresh
         };
-        let link = F::table_entry(self.phys(child));
+        let link = F::table_entry_at(self.phys(child), level);
         F::set(&mut self.tables[table], index, link);
         Ok(child)
     }
@@ -392,7 +397,7 @@ impl<'a, F: Format> Pool<'a, F> {
         }
         assert!(!F::is_present(entry), "a window can't overlap a block");
         let child = self.fresh_table(owner, sink)?;
-        let link = F::table_entry(self.phys(child));
+        let link = F::table_entry_at(self.phys(child), 0);
         F::set(&mut self.tables[root], index, link);
         sink.written(self.entry_phys(root, index), F::entry_size());
         Ok(child)
@@ -437,7 +442,7 @@ impl<'a, F: Format> Pool<'a, F> {
             } else {
                 assert!(!F::is_present(walk), "a window can't overlap a block");
                 let child = self.fresh_table(owner, sink)?;
-                let link = F::table_entry(self.phys(child));
+                let link = F::table_entry_at(self.phys(child), level);
                 F::set(&mut self.tables[table], index, link);
                 sink.written(self.entry_phys(table, index), F::entry_size());
                 child

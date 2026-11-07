@@ -17,13 +17,14 @@ config X86_64
 config X86_MMU
 	bool "x86 paging"
 	default y
-	depends on X86_64 && DT_HAS_INTEL_X86_64_PAGING_ENABLED
+	depends on (X86_64 && DT_HAS_INTEL_X86_64_PAGING_ENABLED) || (!X86_64 && DT_HAS_INTEL_IA32_PAGING_ENABLED)
 	select CPU_HAS_MMU
 	select MMU
 	select ARCH_HAS_USERSPACE
 	select ARCH_HAS_DEMAND_PAGING
 	help
-	  Four-level page tables, for the kernel and each domain. Zephyr's X86_MMU, so far on
-	  64-bit only.
+	  Page tables, for the kernel and each domain: four levels in 64-bit mode, and on 32-bit
+	  PAE's three, which have NX. Zephyr's X86_MMU. Zephyr's ia32 can do without PAE, as
+	  X86_PAE=n; Hermes has PAE only, so there's no X86_PAE to set.
 
 endmenu

@@ -159,7 +159,8 @@ if MM
 config MM_VIRT_BASE
 	hex "Where the virtual addresses of mappings start"
 	default 0x4000000000 if ARM_MMU
-	default 0x8000000000 if X86_MMU
+	default 0x8000000000 if X86_MMU && X86_64
+	default 0x40000000 if X86_MMU
 	default 0xc0000000 if ARM_AARCH32_MMU
 	default 0x2000000000 if RISCV_MMU && 64BIT
 	default 0xc0000000

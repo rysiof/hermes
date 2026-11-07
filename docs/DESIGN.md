@@ -667,6 +667,7 @@ devices and other domains all fault.
 | `qemu_cortex_m3` | ARMv7-M MPU | `memprot/armv7m_mpu.rs` | 8 aligned blocks | No: the default map stays on for privileged code |
 | `qemu_arm64` and others (§7.19) | VMSA, 39-bit, 4 KiB pages | `memprot/arm64_mmu.rs` | limited by the table pool | Yes: code is read-only, data doesn't execute, null faults |
 | `qemu_x86_64` | 4-level paging, NX, WP | `memprot/x86_64_paging.rs` | limited by the table pool | Yes: as above, and MMIO is uncached |
+| `qemu_x86`, `qemu_x86_lakemont` (§7.52) | PAE paging, NX, WP | `memprot/ia32_paging.rs` | limited by the table pool | Yes: as `qemu_x86_64` |
 | `native_sim` | none | `memprot/sim.rs` | no limit | No: see below |
 
 The MMU drivers share `memprot/mmu.rs`, over `kcore::pagetable`, in safe code. A domain's map is a
@@ -687,6 +688,7 @@ own stack, which the kernel never trusts.
 | RISC-V | U-mode | `mscratch`, which is zero in the kernel so the entry path can tell | `ecall` |
 | arm64 | EL0 | `SP_EL1`, by the architecture | `svc #0` |
 | x86_64 | Ring 3 | RSP0 in the TSS, set on each switch to a user thread | `int 0x80`, the only gate open to ring 3 |
+| 32-bit x86 | Ring 3 | ESP0 in the TSS, as x86_64 | `int 0x80`, as x86_64; a double fault is a task of its own (§7.52) |
 | Cortex-M | Unprivileged thread | Handlers use MSP; a system call rebuilds its frame on the kernel stack, and returns to thread mode there, privileged | `svc #0`, back with `svc #1`, which only privileged code may use |
 
 All paths then call `hermes_syscall` with interrupts enabled, as a thread, so a call can block and be
@@ -2539,7 +2541,8 @@ was checked once by hand, with 2-second sleeps against the host's clock: no test
   `qemu_riscv32e` or `qemu_riscv32_xip`. On the first and the fourth that'd be a TLB refilled by software. The LEON3 has
   an SRMMU, with tables of its own kind. 32-bit x86 needs 32-bit page tables and a TSS, with no way to deny execution
   without PAE. On RV32E, atomics mask interrupts, which user mode can't do. None is impossible, or simple, so they're left.
-- `kcore::elf::Machine::native()` says x86-64 for these, which only matters for a loader they don't have.
+  32-bit x86 has all of them now, by PAE (§7.52).
+- `kcore::elf::Machine::native()` says x86-64 for these, which only matters for a loader they don't have. 32-bit x86 is `Machine::X86` now (§7.52).
 - `Arch::reset` on `qemu_leon3`, `qemu_xtensa` and `qemu_riscv32_xip` ends the image as failed: the machines have nothing that resets them.
 - `qemu_leon3`'s failure is QEMU aborting, by the CPU's error state, which is how it can end with anything but success. It says
   `qemu: fatal: Trap 0x81` and makes a core dump where the system's set up for that.
@@ -5165,7 +5168,7 @@ waits, and comes back when it ends. On `sifive_u` it reads the PLL's fields back
 **User mode on 32-bit x86, MIPS, SPARC or Xtensa.** Not cheap on any of them, so not done. The `user` and `memprot`
 suites need memory protection per domain with no-execute, system calls, and a kernel stack per thread on the way in.
 x86 needs 32-bit paging (and PAE for no-execute), a TSS and a gate; MIPS and Xtensa a TLB refilled by software; SPARC
-the SRMMU's own tables. Each is a port's worth of memory protection, larger than everything else here.
+the SRMMU's own tables. Each is a port's worth of memory protection, larger than everything else here. 32-bit x86 has it since, in §7.52.
 
 **Mutations.** 35 in `ci/mutation_test.py`, `archs2:`: G-stage leaves made writable, executable or not a user's, the
 root indexed as Sv39's, the walk ignoring U or permissions, a mapping over a mapping, two VMs sharing memory by either
@@ -5624,6 +5627,88 @@ counter, the coverage threshold and the test-code filter, put the heap in the pr
 
 Limits: no hardware, so every *runs* here is QEMU's or the simulator's; timing measured under `-icount`; the tools are
 unqualified, which §8 of the manual sets out with what would qualify each; and the requirements cover the kernel core only.
+
+### 7.52 User mode, memory protection and demand paging on 32-bit x86
+
+Item 2a of `docs/ARCH_ALIGNMENT.md`: what Zephyr's ia32 has by `X86_MMU`, on `qemu_x86` and `qemu_x86_lakemont`. Both
+were in ring 0 with paging off (§7.26, §7.48); both now keep the kernel from itself and user threads from it, as
+`qemu_x86_64` does, and page on demand.
+
+| | State | Where |
+|---|---|---|
+| PAE page tables, NX and WP, for the kernel and each domain | *runs* | `drivers/src/memprot/ia32_paging.rs` |
+| Ring 3, a TSS, `int 0x80` | *runs* | `arch/x86/src/lib.rs` |
+| A double fault on a task of its own, so a kernel stack overflow onto a guard page is reported | *runs* | the same |
+| `hermes::mm`, demand paging | *runs* | the generic `memprot/mmu.rs` and `hermes::mm`, through this port's page faults |
+| Loaded modules, `kcore::elf::Machine::X86` | *runs* | `kernel/kcore/src/elf.rs`, `build/module.bzl` |
+| 32-bit paging without PAE, Zephyr's `X86_PAE=n` | *absent* | no NX there, and every CPU here has PAE |
+
+**Kconfig and the devicetree.** `X86_MMU` in `arch/x86/Kconfig` now `depends on (X86_64 &&
+DT_HAS_INTEL_X86_64_PAGING_ENABLED) || (!X86_64 && DT_HAS_INTEL_IA32_PAGING_ENABLED)`, and selects what it did:
+`CPU_HAS_MMU`, `MMU`, `ARCH_HAS_USERSPACE`, `ARCH_HAS_DEMAND_PAGING`. The boards' `chosen { hermes,memprot }` is a node
+of `intel,ia32-paging`. Zephyr has `X86_PAE` too, default y; with only PAE here it would change nothing, so it isn't
+added (rule 2 of `docs/ZEPHYR_PORT.md`). Nothing else is new: `MM_VIRT_BASE` gets a 32-bit default.
+
+**The tables.** PAE has the long mode's 64-bit entries, so its leaves are bit for bit `x86_64_paging`'s, NX included,
+in three levels: a root of four entries of 1 GiB, then 2 MiB blocks and 4 KiB pages. The root's entries are unlike
+any other format's here: they hold no permissions, and the bits that would be are reserved, so a root entry made like
+the others makes the `mov cr3` fault. `kcore::pagetable::Format` got `table_entry_at(phys, level)`, by default
+`table_entry`, which PAE overrides at level 0. The CPU reads those four entries only when CR3 is written, so when a
+domain's window is given its root entry, which can be on the root in use, `tables_changed` writes CR3 again. A root
+entry being 1 GiB, the window is at 1 GiB for the kernel and 2 GiB for domains (`MM_VIRT_BASE` 0x40000000), clear of RAM
+below and the APICs at the top. Paging starts off on this port, so `init` sets CR4.PAE and EFER.NXE, builds the
+kernel's map, loads it and only then sets CR0.PG and WP, on a map that's the identity for everything the kernel uses.
+
+**Ring 3.** The GDT gains flat user code and data at DPL 3, a TSS whose ESP0 is the thread's kernel stack, set at each
+switch to a user thread, with no I/O map, and IOPL 0, so `in`, `out`, `cli` and `sti` are #GP in user mode. 32-bit
+segments still mean something, so the trap path saves DS and ES and loads the kernel's before any C, and puts them back.
+`int 0x80` is the only gate at DPL 3; the timer's `int 0x20` from user mode is a #GP, as `//tests/user` checks. A system
+call's number is in EAX and its four arguments in ECX, EDX, EBX and EDI: Rust's `asm!` can't name ESI or EBP on this
+target, as LLVM may want them. The result is EAX. `enter_user` writes the argument on the user stack under a return
+address of 0, as the C ABI on i386 has it, with the stack aligned to 16 at the argument.
+
+**Double faults.** A kernel thread's stack running onto its guard page faults, and with no change of privilege the CPU
+pushes that fault's frame on the same stack, which faults again: a double fault, and its frame would be a triple fault
+and a reset. x86_64 has an IST stack for that; 32-bit x86 has task gates, so vector 8 switches to a second TSS with its
+own stack, which reports the EIP the first TSS was left at. A task switch loads CR3 from the TSS, so `ia32_paging`'s
+`set_root` tells the arch crate each root it loads (`hermes_arch::set_fault_root`). `//tests/mm:guard_stack` shows
+cause 0x8 on both boards.
+
+**Lakemont.** A Pentium has no PAE and no NX; Quark's core has both (its XD bit is on Intel's product sheet for the Quark
+SoC X1000), so `qemu_x86_lakemont` runs on `pentium,+apic,+pae,+nx`, still refusing i686's instructions, which
+`//tests/arch_conformance:i586` still shows. `qemu_x86` adds `+nx` to `qemu32`, as Zephyr's `qemu_x86` does.
+
+**Modules.** User mode on a board brings the loader's tests with it. `kcore::elf` had no i386; `Machine::X86` is
+`EM_386`, 32-bit and REL, with `R_386_RELATIVE`, `R_386_32`, `GLOB_DAT` and `JUMP_SLOT`, and a module links with
+`--no-pie`, as on x86_64, since the i586 Linux target asks for a PIE and LLD won't have both that and `-shared`.
+
+**Tests.** `IA32_PAGING_BOARDS` in `build/registry.bzl` takes both boards out of the boards with no user mode and into
+`MMU_BOARDS`, which puts them in `tests/user`, `user_sync`, `memprot`, `mm`, `loader`, `cache:user` and
+`arch_conformance:syscall_interrupts`, and in the samples that load modules. The tests' own assembly got its 32-bit
+lines: a system call on a wild stack, `mov cr0` from user mode, and `mov eax, 42; ret` as code to map. `loader`'s own
+timeout went from 60 s to 120 s, as this Pentium takes 45 s over it where x86_64 takes 13.
+
+All 238 tests and samples on the two boards pass with paging on, which every image of theirs now has, including
+`user` (31 cases), `user_sync`, the four of `memprot`, the 14 of `mm` the boards are in, `loader`'s five and
+`cache:user`; so do the 1,717 of `tests/user`, `mm`, `memprot`, `user_sync`, `arch_conformance`, `kernel`, `loader`,
+`cache`, kcore's host tests and `tools/safety` on every board. Paging's own tests run on the PAE format through the
+generic `mmu.rs`; `Pae` has no host test of its own, as `Paging4` hasn't.
+
+**Mutations.** Eleven `ia32:` entries in `ci/mutation_test.py`, each caught: user code writable from ring 3, kernel data
+with the U/S bit set, user data executable (on `qemu_x86_lakemont`), kernel data executable, kernel code writable, WP
+left off, `invlpg` left out, IOPL 3 for user mode, every gate open to ring 3, a user fault taken for the kernel's, and
+no task gate for a double fault. `archs2: lakemont: a pentium pro` now swaps in `qemu32,+nx`. A twelfth, CR3 not
+written again after a domain's window gets its root entry, survived: no test prepares a window for the domain that's
+active, so it isn't in the list, and the reload stays as what the architecture asks for.
+
+**Limits.**
+- No PAE-less paging, and so no board without PAE can have any of this.
+- The x87 isn't saved on a trap, as before for interrupts: kernel code reached by a system call mustn't use floating
+  point, or a user thread's x87 state would be the kernel's afterwards.
+- No SMEP or SMAP: a Pentium and `qemu32` have neither, and the kernel's checks of user addresses are in software, as on
+  every other port (see Limits of user mode above).
+- No SMP, as before on this port, so `USERSPACE` with `SMP` (2i) doesn't arise here. Core dumps (§7.54) are taken of kernel
+  faults only: a user fault kills its thread, and a page fault that paging resolves returns.
 
 ### 7.53 Stack guards by the memory protection: Armv7-M's MPU, and RISC-V's PMP in machine mode
 

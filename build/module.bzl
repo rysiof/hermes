@@ -37,6 +37,7 @@ MODULE_RUSTC_FLAGS = select({
         "-Clink-arg=-Wl,-z,max-page-size=4096",
     ],
     "//build/platforms:is_x86_64": _SHARED + ["-Clink-arg=--no-pie"],
+    "//build/platforms:is_x86_32": _SHARED + ["-Clink-arg=--no-pie"],
     "//build/platforms:is_cortex_m": _LINKED_AT_ZERO,
     "//build/platforms:is_cortex_ar": _LINKED_AT_ZERO,
     "//build/platforms:is_riscv32": _LINKED_AT_ZERO,

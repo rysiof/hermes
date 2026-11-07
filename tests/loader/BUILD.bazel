@@ -24,7 +24,8 @@ hermes_test(
     boards = ALL_BOARDS + PORT_BOARDS_WITH_USER_MODE,
     conf = "manual.conf",
     modules = _MODULES,
-    timeout_secs = 60,
+    # qemu_x86's Pentium takes 45 s over it, where x86_64 takes 13.
+    timeout_secs = 120,
 )
 
 # Loading is on by default, so nothing here asks for it.

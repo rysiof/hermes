@@ -62,8 +62,8 @@ building; `ci/mutation_test.py` has `arch: HW_STACK_PROTECTION, and still no PSP
 
 | Feature | Zephyr | Hermes before | Plan |
 |---|---|---|---|
-| User mode | Cortex-M, Cortex-R, arm64, RISC-V (PMP), x86 32 and 64, Xtensa (MMU/MPU) | Cortex-M (not v6-M), Cortex-A, Cortex-R52, arm64, RISC-V (PMP, Sv32/39), x86_64, sim | **2a**: 32-bit x86, by paging. **2b**: Xtensa dc233c, by its MMU |
-| Demand paging | arm64, x86 32 | Cortex-A, arm64, RISC-V Sv, x86_64 | **2a**: 32-bit x86 |
+| User mode | Cortex-M, Cortex-R, arm64, RISC-V (PMP), x86 32 and 64, Xtensa (MMU/MPU) | Cortex-M (not v6-M), Cortex-A, Cortex-R52, arm64, RISC-V (PMP, Sv32/39), x86_64, sim | **2a**, done, *runs*: 32-bit x86 by PAE paging, ring 3 and `int 0x80`, on `qemu_x86` and `qemu_x86_lakemont` (§7.52 of the design). **2b**: Xtensa dc233c, by its MMU |
+| Demand paging | arm64, x86 32 | Cortex-A, arm64, RISC-V Sv, x86_64 | **2a**, done, *runs*: 32-bit x86, on both boards (§7.52) |
 | HW stack protection | Cortex-M (PSPLIM or MPU guard), arm64-R, RISC-V (PMP guard), x86 (guard pages) | v8-M PSPLIM; guard pages for mapped stacks | **2c, done** (§7.53): `MPU_STACK_GUARD` *runs* on `qemu_cortex_m3`, `m4`, `m4f` and `m7`, `PMP_STACK_GUARD` on `qemu_riscv32`, `riscv64`, `riscv64_smp` and `sifive_u`, in machine mode; PSPLIM is now `BUILTIN_STACK_GUARD`, chosen by `ARM_STACK_PROTECTION` as in Zephyr. Cortex-R52's PMSAv8-R guard and the guard on user threads' kernel stacks are *absent* |
 | Core dumps | Cortex-M, arm64, RISC-V, x86 32 and 64, Xtensa | Cortex-M (not v6-M), arm64, RISC-V (not RV32E), x86_64 | **2d**, done: v6-M, RV32E, 32-bit x86 (and Lakemont) and Xtensa run, in Zephyr's block for each, on all 13 boards of `tests/coredump`; GDB doesn't read Xtensa's, for want of a dc233c GDB on the host. `DESIGN.md` §7.54 |
 | FPU sharing | Cortex-M4F/M7/M33/M55, A/R, arm64, RISC-V F/D, x86, Xtensa, SPARC (by SoC) | M4F, A15F, arm64 FP, x86 x87 | **2e**, done: RISC-V F/D runs on `qemu_riscv64_fp` (`riscv64gc`), lazy by `mstatus.FS`; the M33 and M55 with FP run as `qemu_cortex_m33f` and `qemu_cortex_m55f` (`thumbv8m.main-none-eabihf`), lazily stacked as the M4F. `DESIGN.md` §7.55 |
