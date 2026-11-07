@@ -99,7 +99,6 @@ pub unsafe fn syscall(number: usize, a0: usize, a1: usize, a2: usize, a3: usize)
         target_arch = "mips",
         target_arch = "sparc",
         target_arch = "xtensa",
-        target_arch = "x86",
         all(target_arch = "riscv32", not(target_has_atomic = "ptr"))
     ))]
     {
@@ -131,6 +130,12 @@ pub unsafe fn syscall(number: usize, a0: usize, a1: usize, a2: usize, a3: usize)
     // SAFETY: as above.
     unsafe {
         core::arch::asm!("int 0x80", inlateout("rax") number => result, in("rdi") a0, in("rsi") a1, in("rdx") a2, in("r10") a3)
+    };
+    // esi and ebp can't be named, so the arguments are in what can be. The trap path keeps all of them.
+    #[cfg(target_arch = "x86")]
+    // SAFETY: as above.
+    unsafe {
+        core::arch::asm!("int 0x80", inlateout("eax") number => result, in("ecx") a0, in("edx") a1, in("ebx") a2, in("edi") a3)
     };
     // The simulator has no user mode to trap out of, just a call, set up by `set_sim_syscall`.
     #[cfg(all(target_arch = "x86_64", not(target_os = "none")))]

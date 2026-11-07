@@ -1,0 +1,3 @@
+description: 32-bit x86 paging, by PAE
+compatible: "intel,ia32-paging"
+include: base.yaml

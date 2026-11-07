@@ -136,7 +136,7 @@ hermes::ktest! {
         // A function that returns a number, for each of these CPUs.
         #[cfg(target_arch = "aarch64")]
         const CODE: &[u8] = &[0x40, 0x05, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6]; // mov w0, #42; ret
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         const CODE: &[u8] = &[0xb8, 42, 0, 0, 0, 0xc3]; // mov eax, 42; ret
         #[cfg(target_arch = "arm")]
         const CODE: &[u8] = &[0x2a, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1]; // mov r0, #42; bx lr

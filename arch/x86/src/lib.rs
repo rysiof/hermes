@@ -1,8 +1,11 @@
-//! 32-bit x86 port, on QEMU's `q35` with `-cpu qemu32`, in ring 0 throughout, with paging off.
+//! 32-bit x86 port, on QEMU's `q35` with `-cpu qemu32`. The kernel is in ring 0 and user threads in
+//! ring 3, with PAE's page tables between them, which `memprot::ia32_paging` makes and turns on: until
+//! then paging is off. System calls are `int 0x80`, as on x86_64, and traps from user mode arrive on
+//! the thread's kernel stack, from the TSS. A double fault has a task of its own. See §7.52 of the
+//! design.
 //!
-//! There's no user mode: it'd need 32-bit page tables, which `memprot` hasn't got, and everything that
-//! goes with them. PVH enters in the protected mode this all runs in, so there's little to boot: see
-//! §7.26 of the design for the rest, including how it does without a target of its own.
+//! PVH enters in the protected mode this all runs in, so there's little to boot: see §7.26 of the
+//! design for the rest, including how it does without a target of its own.
 //!
 //! This compiles for a Pentium, which has an x87 and nothing newer, and its floating point is what
 //! Rust's `f32` and `f64` are here. So a thread's x87 state is its own, in `hermes_switch`. Interrupt handlers
@@ -87,29 +90,99 @@ __idt_stubs:
     .set vector, vector + 1
     .endr
 
-    # What the C ABI lets a handler clobber, and ebx to remember the stack in. The CPU has
-    # done its frame without aligning anything, so that's up to this, for each of the calls.
-    .equ SLOT_VECTOR, 16
-    .equ SLOT_EIP, 24
+    # What the C ABI lets a handler clobber, the two that system calls take their last arguments in,
+    # and the data segments, which user mode has its own of. ebx remembers the frame. The CPU has done
+    # its part without aligning anything, so that's up to this, for each of the calls. A trap from user
+    # mode arrived on the kernel stack in the TSS, and an IDT gate won't let user mode arrive any other way.
+    .equ SLOT_EDI, 0
+    .equ SLOT_EBX, 4
+    .equ SLOT_EDX, 8
+    .equ SLOT_ECX, 12
+    .equ SLOT_EAX, 16
+    .equ SLOT_VECTOR, 28
+    .equ SLOT_ERROR, 32
+    .equ SLOT_EIP, 36
+    .equ SLOT_CS, 40
+    .equ SLOT_EFLAGS, 44
+    .equ VECTOR_SYSCALL, 0x80
+    .equ VECTOR_PAGE_FAULT, 14
+    .equ KERNEL_DS, 0x10
 __trap_common:
+    pushl %ds
+    pushl %es
     pushl %eax
     pushl %ecx
     pushl %edx
     pushl %ebx
+    pushl %edi
+    movw $KERNEL_DS, %ax
+    movw %ax, %ds
+    movw %ax, %es
     cld
     movl %esp, %ebx
     movl SLOT_VECTOR(%esp), %eax
-    movl SLOT_EIP(%esp), %ecx
     cmpl $32, %eax
-    jae 1f
+    jae 3f
 
-    # A CPU exception is always fatal. Cause is the vector, address the saved EIP.
+    .if {paging}
+    cmpl $VECTOR_PAGE_FAULT, %eax
+    jne 6f
+    andl $-16, %esp
+    subl $4, %esp
+    pushl SLOT_EFLAGS(%ebx)
+    movl %cr2, %eax
+    pushl %eax
+    pushl SLOT_ERROR(%ebx)
+    call hermes_arch_page_fault
+    movl %ebx, %esp
+    testb %al, %al
+    jnz 5f
+    movl SLOT_VECTOR(%ebx), %eax
+6:
+    .endif
+
+    testb $3, SLOT_CS(%ebx)
+    jnz 1f
+
+    # A CPU exception in the kernel is always fatal. Cause is the vector, address the saved EIP.
+    movl SLOT_EIP(%ebx), %ecx
     movl $__irq_stack_top, %esp
     subl $8, %esp
     pushl %ecx
     pushl %eax
     call hermes_fatal
 1:
+    movl SLOT_EIP(%ebx), %ecx
+    cmpl $VECTOR_PAGE_FAULT, %eax
+    jne 2f
+    movl %cr2, %ecx
+2:
+    andl $-16, %esp
+    subl $8, %esp
+    pushl %ecx
+    pushl %eax
+    call hermes_user_fault
+    # It doesn't return here: this thread never runs again.
+    ud2
+3:
+    cmpl $VECTOR_SYSCALL, %eax
+    jne 4f
+
+    # A system call runs like any kernel code, preemptible on the thread's kernel stack. The number is
+    # in eax and the arguments in ecx, edx, ebx and edi, as the caller left them.
+    andl $-16, %esp
+    subl $12, %esp
+    pushl SLOT_EDI(%ebx)
+    pushl SLOT_EBX(%ebx)
+    pushl SLOT_EDX(%ebx)
+    pushl SLOT_ECX(%ebx)
+    pushl SLOT_EAX(%ebx)
+    sti
+    call hermes_syscall
+    cli
+    movl %eax, SLOT_EAX(%ebx)
+    jmp 5f
+4:
     movl $__irq_stack_top, %esp
     subl $12, %esp
     pushl %eax
@@ -117,11 +190,15 @@ __trap_common:
     movl %ebx, %esp
     andl $-16, %esp
     call hermes_irq_exit
+5:
     movl %ebx, %esp
+    popl %edi
     popl %ebx
     popl %edx
     popl %ecx
     popl %eax
+    popl %es
+    popl %ds
     addl $8, %esp
     iret
 
@@ -255,6 +332,7 @@ __boot_gdt_ptr:
     .long __boot_gdt
     .text
     "#,
+    paging = const cfg!(CONFIG_DEMAND_PAGING) as u32,
     options(att_syntax)
 );
 
@@ -370,7 +448,126 @@ const FLAGS_IF: usize = 1 << 9;
 const VECTORS: usize = 256;
 const STUB_SIZE: usize = 16;
 const KERNEL_CS: u64 = 0x08;
+const KERNEL_DS: u32 = 0x10;
 const INTERRUPT_GATE: u64 = 0x8e;
+/// An interrupt gate user mode may use as well, with `int`.
+const USER_INTERRUPT_GATE: u64 = 0xee;
+/// A gate that switches to the task in a TSS.
+const TASK_GATE: u64 = 0x85;
+const VECTOR_SYSCALL: usize = 0x80;
+const VECTOR_DOUBLE_FAULT: usize = 8;
+
+const USER_CS: u32 = 0x18 | 3;
+const USER_DS: u32 = 0x20 | 3;
+const TSS_SELECTOR: u16 = 0x28;
+const DOUBLE_FAULT_TSS_SELECTOR: u16 = 0x30;
+/// Interrupts on, and no I/O privilege.
+const USER_FLAGS: u32 = 1 << 9 | 1 << 1;
+
+/// A 32-bit TSS, by its words. The one the CPU runs on is only for the stack it loads on entering the
+/// kernel; the other is a whole task, for double faults.
+#[repr(C, align(16))]
+struct Tss([u32; TSS_WORDS]);
+
+const TSS_WORDS: usize = 26;
+const TSS_ESP0: usize = 1;
+const TSS_SS0: usize = 2;
+const TSS_CR3: usize = 7;
+const TSS_EIP: usize = 8;
+const TSS_EFLAGS: usize = 9;
+const TSS_ESP: usize = 14;
+const TSS_ES: usize = 18;
+const TSS_CS: usize = 19;
+const TSS_SS: usize = 20;
+const TSS_DS: usize = 21;
+/// The I/O map's base, in the top half of the last word: past the end, so user mode gets no ports.
+const TSS_IOMAP: usize = 25;
+const TSS_NO_IOMAP: u32 = (TSS_WORDS as u32 * 4) << 16;
+
+// For the CPU, and for `init`, `set_kernel_stack` and `set_fault_root`, which only run with interrupts
+// masked.
+static mut TSS: Tss = Tss([0; TSS_WORDS]);
+static mut DOUBLE_FAULT_TSS: Tss = Tss([0; TSS_WORDS]);
+
+/// Where a double fault runs, as what causes one could be a stack that's gone, on a guard page: with
+/// no change of privilege, the CPU would push its frame there again, and reset. 32-bit x86 has no
+/// interrupt stacks, so it's a task of its own.
+#[repr(C, align(16))]
+struct DoubleFaultStack(#[allow(dead_code)] [u8; 4096]);
+
+static mut DOUBLE_FAULT_STACK: DoubleFaultStack = DoubleFaultStack([0; 4096]);
+
+/// The boot flow's descriptors, the same again for user mode, and the two TSSs', filled in by `init`.
+static mut GDT: [u64; GDT_ENTRIES] = [
+    0,
+    0x00cf_9a00_0000_ffff,
+    0x00cf_9200_0000_ffff,
+    0x00cf_fa00_0000_ffff,
+    0x00cf_f200_0000_ffff,
+    0,
+    0,
+];
+const GDT_ENTRIES: usize = 7;
+
+#[repr(C, packed)]
+struct GdtPointer {
+    limit: u16,
+    base: u32,
+}
+
+/// A descriptor for a 32-bit TSS that isn't busy.
+fn tss_descriptor(tss: *const Tss) -> u64 {
+    let base = tss as u64;
+    let limit = size_of::<Tss>() as u64 - 1;
+    limit & 0xffff | (base & 0xff_ffff) << 16 | 0x89 << 40 | (base >> 24 & 0xff) << 56
+}
+
+/// Where a double fault goes, as its task's first instruction: the task it left is in `TSS`, as the
+/// CPU saved it on the way. Doesn't return, as a task gate's task never can.
+extern "C" fn double_fault() -> ! {
+    // SAFETY: written by the CPU, and nothing else runs now.
+    let eip = unsafe { (&raw const TSS.0[TSS_EIP]).read_volatile() };
+    // SAFETY: as for any fatal exception.
+    unsafe { hermes_arch_api::hermes_fatal(VECTOR_DOUBLE_FAULT, eip as usize) }
+}
+
+/// With paging: the root a double fault's task is to run on, which must map the kernel. Memory
+/// protection keeps this up to date with the root it last loaded.
+pub fn set_fault_root(root: u32) {
+    // SAFETY: interrupts are masked, as for everything memory protection does, and the CPU only reads
+    // this on a double fault.
+    unsafe { (&raw mut DOUBLE_FAULT_TSS.0[TSS_CR3]).write_volatile(root) };
+}
+
+/// Works out what a page fault was, and sends it to the kernel.
+#[cfg(CONFIG_DEMAND_PAGING)]
+#[unsafe(no_mangle)]
+extern "C" fn hermes_arch_page_fault(error: u32, address: usize, eflags: u32) -> bool {
+    use hermes_arch_api::{FAULT_EXECUTE, FAULT_INTERRUPTS_ON, FAULT_USER, FAULT_WRITE, hermes_page_fault};
+    const WRITE: u32 = 1 << 1;
+    const USER: u32 = 1 << 2;
+    const RESERVED_BITS: u32 = 1 << 3;
+    const INSTRUCTION: u32 = 1 << 4;
+    // That's a page table that's wrong, and nothing paging could do about it.
+    if error & RESERVED_BITS != 0 {
+        return false;
+    }
+    let mut flags = 0;
+    if error & WRITE != 0 {
+        flags |= FAULT_WRITE;
+    }
+    if error & INSTRUCTION != 0 {
+        flags |= FAULT_EXECUTE;
+    }
+    if error & USER != 0 {
+        flags |= FAULT_USER;
+    }
+    if eflags as usize & FLAGS_IF != 0 {
+        flags |= FAULT_INTERRUPTS_ON;
+    }
+    // SAFETY: the trap path saved everything, so this is thread level on this thread's stack.
+    unsafe { hermes_page_fault(address, flags) }
+}
 
 /// Saved by `hermes_switch`: x87 state, four registers, and the address it returns to.
 const X87_STATE: usize = 108;
@@ -438,11 +635,43 @@ unsafe impl Arch for Cpu {
     type IrqKey = usize;
 
     fn init() {
+        // SAFETY: interrupts are masked and nothing's using these yet.
+        unsafe {
+            let tss = &raw mut TSS;
+            (*tss).0[TSS_SS0] = KERNEL_DS;
+            (*tss).0[TSS_IOMAP] = TSS_NO_IOMAP;
+            let task = &raw mut DOUBLE_FAULT_TSS;
+            let top = (&raw mut DOUBLE_FAULT_STACK) as u32 + size_of::<DoubleFaultStack>() as u32;
+            // As a call would have left it, with a return address that's never used.
+            (*task).0[TSS_ESP] = top - WORD as u32;
+            (*task).0[TSS_EIP] = double_fault as *const () as u32;
+            (*task).0[TSS_EFLAGS] = 1 << 1;
+            (*task).0[TSS_CS] = KERNEL_CS as u32;
+            for segment in [TSS_SS, TSS_DS, TSS_ES] {
+                (*task).0[segment] = KERNEL_DS;
+            }
+            (*task).0[TSS_IOMAP] = TSS_NO_IOMAP;
+            let gdt = &raw mut GDT;
+            (*gdt)[TSS_SELECTOR as usize / 8] = tss_descriptor(tss);
+            (*gdt)[DOUBLE_FAULT_TSS_SELECTOR as usize / 8] = tss_descriptor(task);
+            let pointer = GdtPointer {
+                limit: (size_of::<[u64; GDT_ENTRIES]>() - 1) as u16,
+                base: gdt as u32,
+            };
+            // The table holds what the CPU's segment registers already refer to, at the same places.
+            asm!("lgdt [{}]", in(reg) &raw const pointer, options(nostack));
+            asm!("ltr {:x}", in(reg) TSS_SELECTOR, options(nostack));
+        }
+
         let stubs = &raw const __idt_stubs as u64;
         let idt = &raw mut IDT;
         for vector in 0..VECTORS {
             let stub = stubs + (vector * STUB_SIZE) as u64;
-            let gate = (stub & 0xffff) | KERNEL_CS << 16 | INTERRUPT_GATE << 40 | (stub >> 16) << 48;
+            let gate = match vector {
+                VECTOR_DOUBLE_FAULT => (DOUBLE_FAULT_TSS_SELECTOR as u64) << 16 | TASK_GATE << 40,
+                VECTOR_SYSCALL => (stub & 0xffff) | KERNEL_CS << 16 | USER_INTERRUPT_GATE << 40 | (stub >> 16) << 48,
+                _ => (stub & 0xffff) | KERNEL_CS << 16 | INTERRUPT_GATE << 40 | (stub >> 16) << 48,
+            };
             // SAFETY: interrupts are masked and no other code touches the table.
             unsafe { (*idt).0[vector] = gate };
         }
@@ -489,11 +718,44 @@ unsafe impl Arch for Cpu {
         Context { sp }
     }
 
-    unsafe fn enter_user(_pc: usize, _arg: usize, _user_sp: usize, _kernel_sp: usize) -> ! {
-        unreachable!("this port has no user mode: CONFIG_USERSPACE isn't set")
+    /// The argument goes on the user stack, as the C ABI has it, under a return address of 0: what
+    /// starts there never returns.
+    unsafe fn enter_user(pc: usize, arg: usize, user_sp: usize, _kernel_sp: usize) -> ! {
+        // Aligned as a call would leave it, to 16 at the argument.
+        let sp = (user_sp & !15) - 16 - WORD;
+        // SAFETY: the stack is the thread's, in its domain, which is active, and the kernel may write
+        // there. iret goes to `pc` in ring 3 with interrupts on, and from there on traps use the
+        // stack in the TSS, set when this thread was switched to. Nothing of the kernel's stays in a
+        // register.
+        unsafe {
+            (sp as *mut usize).write(0);
+            (sp as *mut usize).add(1).write(arg);
+            asm!(
+                "cli",
+                "mov ds, {ds:e}",
+                "mov es, {ds:e}",
+                "push {ds}",
+                "push {sp}",
+                "push {flags}",
+                "push {cs}",
+                "push {pc}",
+                "xor eax, eax", "xor ebx, ebx", "xor ecx, ecx", "xor edx, edx",
+                "xor esi, esi", "xor edi, edi", "xor ebp, ebp",
+                "iretd",
+                ds = in(reg) USER_DS,
+                flags = const USER_FLAGS,
+                cs = const USER_CS,
+                pc = in(reg) pc,
+                sp = in(reg) sp,
+                options(noreturn),
+            )
+        }
     }
 
-    fn set_kernel_stack(_kernel_sp: usize) {}
+    fn set_kernel_stack(kernel_sp: usize) {
+        // SAFETY: interrupts are masked, and the CPU only reads this on a trap from user mode.
+        unsafe { (&raw mut TSS.0[TSS_ESP0]).write_volatile(kernel_sp as u32) };
+    }
 
     /// Nothing, but for what the compiler might do: hardware notices writes to code.
     fn sync_icache(_start: usize, _size: usize) {

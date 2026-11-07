@@ -38,8 +38,8 @@ shown to work.
 | Zephyr | QEMU machine | Rust target | Plan |
 |---|---|---|---|
 | `posix`, `x86` (64), `arm`, `arm64`, `riscv` | | prebuilt `core` | runs |
-| `x86` (32) | `q35`, `qemu32` | `i586-unknown-linux-gnu`'s prebuilt `core`, on stable: no nightly, no target file | runs, with no user mode |
-| `x86` (32), Lakemont: `qemu_x86_lakemont` | `q35`, `pentium,+apic` | as `x86` (32) | runs, with no user mode (§7.48). QEMU has no Lakemont; a Pentium refuses i686's instructions, as a Lakemont would, and qemu32 doesn't |
+| `x86` (32) | `q35`, `qemu32,+nx` | `i586-unknown-linux-gnu`'s prebuilt `core`, on stable: no nightly, no target file | runs, with user mode and demand paging by PAE paging, `X86_MMU` (§7.52) |
+| `x86` (32), Lakemont: `qemu_x86_lakemont` | `q35`, `pentium,+apic,+pae,+nx` | as `x86` (32) | runs (§7.48), with user mode and demand paging as `x86` (32), given the PAE and XD a Lakemont has (§7.52). QEMU has no Lakemont; a Pentium refuses i686's instructions, as a Lakemont would, and qemu32 doesn't |
 | `riscv` with the hypervisor extension (H) and Sstc: `qemu_riscv64_hyp` | `virt`, `rv64,h=true,sstc=true` | as `riscv` | runs: the kernel in HS-mode as a hypervisor of guests in VS-mode (§7.48) |
 | `mips` | `malta`, 24Kc | `mipsel-unknown-none`; `core` from source | runs, with no user mode |
 | `sparc` | `leon3_generic` | `sparc-unknown-none-elf`; `core` from source; GNU ld, as LLD has no 32-bit SPARC | runs, with no user mode |
@@ -139,7 +139,7 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `sdhc` | Under `storage`, on `sdhci-pci` | *runs* | From before: there's no separate class |
 
 **Ported since.** A protocol's label says who's on the other end, as a stack that only agrees with itself proves little. `docs/DESIGN.md` has the detail: §7.25 for SMP, §7.27 for
-networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.38 for the bootloader and MCUmgr, §7.39 for core dumps, retention, littlefs and ZMS, §7.40 for TrustZone-M and PSA's services, §7.41 for CANopen and EtherCAT, §7.42 for PTP, gPTP, OPC UA and Modbus TCP against strangers, §7.43 for PPP, the modem subsystem and LwM2M, §7.44 for the USB host, §7.45 for the GUI and its displays, §7.46 for C, POSIX and CMSIS-RTOS v2, §7.47 for Renode and real boards, §7.48 for Lakemont, the RISC-V hypervisor and CPU frequency scaling, §7.49 for Bluetooth LE, §7.50 for IEEE 802.15.4, 6LoWPAN and Thread, §7.51 for functional-safety evidence, §7.29 for the rest.
+networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.38 for the bootloader and MCUmgr, §7.39 for core dumps, retention, littlefs and ZMS, §7.40 for TrustZone-M and PSA's services, §7.41 for CANopen and EtherCAT, §7.42 for PTP, gPTP, OPC UA and Modbus TCP against strangers, §7.43 for PPP, the modem subsystem and LwM2M, §7.44 for the USB host, §7.45 for the GUI and its displays, §7.46 for C, POSIX and CMSIS-RTOS v2, §7.47 for Renode and real boards, §7.48 for Lakemont, the RISC-V hypervisor and CPU frequency scaling, §7.49 for Bluetooth LE, §7.50 for IEEE 802.15.4, 6LoWPAN and Thread, §7.51 for functional-safety evidence, §7.52 for user mode and paging on 32-bit x86, §7.29 for the rest.
 
 | Zephyr | Hermes | Label | Notes |
 |---|---|---|---|
@@ -285,7 +285,7 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 **Still absent, of `kernel/`, `lib/` and `subsys/`:** The sensing subsystem (`subsys/sensing`): its sensor manager and virtual sensors. `LOG_HEXDUMP`. DTLS, TLS 1.2, RSA, PSA's API beyond §7.40's subset (its API and key storage run, through the Secure image on `qemu_cortex_m33_ns`), and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
 POSIX's signals, processes, cancellation, shared memory and asynchronous I/O, and CMSIS-RTOS v1: C runs on Hermes threads now, with POSIX's threads, synchronization, clocks, timers, message queues, files and sockets, and CMSIS-RTOS v2 (§7.46). USB's device side (and so DFU over USB): the USB host now runs, §7.44, and Renode's nRF52840 USBD can't be written to, §7.50. Bluetooth's BR/EDR, Mesh and LE Audio (LE runs on Renode, §7.49), Zephyr's own `secure_storage` for boards without TF-M (PSA's ITS and PS run, served by the Secure image), `nvmem`, `kvss` as a layer over stores, `mpipe`, IPC service. CPU frequency scaling is a *model* now (§7.48), and
 `CPU_FREQ_THERMAL_CAP` and `CPU_FREQ_POLICY_TIMING_NOISE`, with no thermal sensor here and no point to noise in an
-emulator, are absent. User mode on 32-bit x86, MIPS, SPARC and Xtensa: none is cheap (§7.48).
+emulator, are absent. User mode on MIPS, SPARC and Xtensa: none is cheap (§7.48). On 32-bit x86 it runs now (§7.52).
 
 **Still absent from that list:** `pinctrl`, as QEMU's models have no pins to move; `led_strip`, `crc` as a device class
 (`kcore::crc` is the library), `w1` and `i3c`, which QEMU only has as register stubs on Aspeed; `video`; `ipm`.

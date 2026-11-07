@@ -343,7 +343,8 @@ _NEW_ARCH_BOARDS = {
             "-machine",
             "q35",
             "-cpu",
-            "qemu32",
+            # qemu32 has PAE, but no NX without being asked, as Zephyr's qemu_x86 asks.
+            "qemu32,+nx",
             "-m",
             "64M",
             "-device",
@@ -354,7 +355,8 @@ _NEW_ARCH_BOARDS = {
     },
     # Quark's Lakemont core is a Pentium's instruction set with a local APIC. QEMU has no Lakemont, and
     # Zephyr's qemu_x86_lakemont ran on qemu32, a Pentium Pro, as qemu_x86 does: CMOV and the rest of
-    # i686 there run without complaint. A Pentium with its APIC refuses them, as a Lakemont would.
+    # i686 there run without complaint. A Pentium with its APIC refuses them, as a Lakemont would. A
+    # Lakemont has PAE and the XD bit too, which a Pentium hadn't, and paging needs: see §7.52.
     "qemu_x86_lakemont": {
         "platform": "//build/platforms:x86_32",
         "qemu": "qemu-system-i386",
@@ -362,7 +364,7 @@ _NEW_ARCH_BOARDS = {
             "-machine",
             "q35",
             "-cpu",
-            "pentium,+apic",
+            "pentium,+apic,+pae,+nx",
             "-m",
             "64M",
             "-device",
@@ -397,7 +399,9 @@ PORT_BOARDS = sorted(
 # PORT_BOARDS without those that have no way to do user mode, and without those with too little RAM
 # for what most tests take: tests such as those of the heap ask for 1 MiB, others for dozens of threads.
 NEW_ARCH_BOARDS = sorted(_NEW_ARCH_BOARDS.keys())
-_NO_USER_MODE_BOARDS = ["qemu_cortex_m0", "qemu_riscv32e", "qemu_riscv32_xip"] + NEW_ARCH_BOARDS
+# 32-bit x86 with PAE paging, and so user mode: see §7.52 of the design.
+IA32_PAGING_BOARDS = ["qemu_x86", "qemu_x86_lakemont"]
+_NO_USER_MODE_BOARDS = ["qemu_cortex_m0", "qemu_riscv32e", "qemu_riscv32_xip"] + [b for b in NEW_ARCH_BOARDS if b not in IA32_PAGING_BOARDS]
 SMALL_RAM_BOARDS = ["qemu_cortex_m0", "qemu_riscv32_xip", "hifive1_revb"]
 # The console on these has no interrupt in the devicetree, so nothing can wait for input on it.
 NO_CONSOLE_IRQ_BOARDS = ["qemu_cortex_r52", "qemu_xtensa"]
@@ -497,7 +501,8 @@ MMU_BOARDS = (
     ["qemu_arm64", "qemu_x86_64"] +
     [b for b in _ARM32_AR_BOARDS if "cortex_a" in b] +
     sorted(_ARM64_BOARDS.keys()) +
-    RISCV_S_BOARDS
+    RISCV_S_BOARDS +
+    IA32_PAGING_BOARDS
 )
 
 _SD_ARGS = ["-device", "sdhci-pci", "-device", "sd-card,drive=disk0", "-drive", "if=none,id=disk0,format=raw,file={file}"]
