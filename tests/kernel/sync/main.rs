@@ -56,11 +56,13 @@ static ISR_SEM: Semaphore = Semaphore::new(0, 1);
 static MUTEX: Mutex = Mutex::new();
 static HOLDER_SAW_PRIORITY: AtomicU32 = AtomicU32::new(0);
 static HOLDER_GO: Semaphore = Semaphore::new(0, 1);
+static HOLDER_HAS_IT: Semaphore = Semaphore::new(0, 1);
 static COUNTER: AtomicU32 = AtomicU32::new(0);
 
 // Starts below main and takes the mutex, then main's high-priority thread contends.
 fn holder() {
     MUTEX.lock(Timeout::Forever).unwrap();
+    HOLDER_HAS_IT.give();
     HOLDER_GO.take(Timeout::Forever).unwrap();
     HOLDER_SAW_PRIORITY.store(current_priority() as u32, SeqCst);
     MUTEX.unlock().unwrap();
@@ -194,8 +196,9 @@ hermes::ktest! {
     fn holding_a_mutex_inherits_the_waiters_priority() {
         CONTENDER_GOT_IT.store(false, SeqCst);
         HOLDER.start();
-        // Below main, so give it time to run and take the mutex.
-        sleep(5);
+        // Below main, so wait for it to take the mutex: by a signal, not a sleep, which a host that
+        // stalls the guest past it would turn into the contender coming first.
+        HOLDER_HAS_IT.take(Timeout::from_millis(1000)).unwrap();
         CONTENDER.start();
         assert!(!CONTENDER_GOT_IT.load(SeqCst), "the holder still has it");
         HOLDER_GO.give();
