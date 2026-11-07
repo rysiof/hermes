@@ -3,6 +3,8 @@
 //! otherwise, so only user mode's view is limited.
 
 use super::{Access, MemError, MemProtect, Region};
+#[cfg(CONFIG_MPU_STACK_GUARD)]
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use hermes_dt::chosen::memprot as node;
 use hermes_kcore::mem::pow2_blocks;
 
@@ -24,15 +26,12 @@ const AP_ALL_READ_ONLY: u32 = 0b110;
 
 const REGIONS: usize = node::REGIONS as usize;
 const SMALLEST: usize = 32;
-/// The stack guard's region, the highest, which takes precedence wherever it overlaps another.
+/// The stack guard's region, the highest, which takes precedence wherever it overlaps another. It's
+/// also a domain's last, as Zephyr's supervisor threads run with none of their domain's regions and
+/// its user threads have no guard here: the guard borrows it while a kernel thread runs, and gives
+/// it back for a user thread. See `set_stack_guard`.
 #[cfg(CONFIG_MPU_STACK_GUARD)]
 const GUARD: usize = REGIONS - 1;
-/// What's left for user mode's domains.
-const DOMAIN_REGIONS: usize = if cfg!(CONFIG_MPU_STACK_GUARD) {
-    REGIONS - 1
-} else {
-    REGIONS
-};
 /// The guard: the smallest region, which is as big as the frame an exception stacks, or with an FP
 /// context, Zephyr's MPU_STACK_GUARD_MIN_SIZE_FLOAT, for the 27 words of that frame.
 #[cfg(all(CONFIG_MPU_STACK_GUARD, CONFIG_FPU))]
@@ -48,6 +47,13 @@ const _: () = assert!(
 #[cfg(CONFIG_MPU_STACK_GUARD)]
 const AP_NO_ACCESS: u32 = 0b000;
 
+/// What the loaded domain has in the guard's region, RBAR and RASR, while the guard has it.
+#[cfg(CONFIG_MPU_STACK_GUARD)]
+static DOMAIN_TOP: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+/// Whether the guard's in the region now, rather than the domain.
+#[cfg(CONFIG_MPU_STACK_GUARD)]
+static GUARD_ON: AtomicBool = AtomicBool::new(false);
+
 /// A region's blocks. The image's own region, at the bottom of the address space, rounds up
 /// to one block: past the image is unused flash, so there's nothing to hide.
 fn blocks(region: Region) -> impl Iterator<Item = (usize, usize)> {
@@ -59,31 +65,47 @@ fn blocks(region: Region) -> impl Iterator<Item = (usize, usize)> {
     pow2_blocks(start, size, SMALLEST)
 }
 
-fn write_region(index: usize, base: usize, size: usize, access: Access) {
+/// A region's RBAR and RASR.
+fn region_words(base: usize, size: usize, access: Access) -> (u32, u32) {
     let (ap, xn) = match access {
         Access::ReadExecute => (AP_ALL_READ_ONLY, 0),
         Access::ReadOnly => (AP_ALL_READ_ONLY, RASR_XN),
         Access::ReadWrite => (AP_ALL_READ_WRITE, RASR_XN),
     };
     let size_field = size.trailing_zeros() - 1;
-    // SAFETY: MPU registers; these only change what user mode may access, and it's not
-    // running. The region is off while its base changes.
+    (
+        base as u32,
+        RASR_ENABLE | size_field << RASR_SIZE_SHIFT | RASR_NORMAL_WRITE_BACK | ap << RASR_AP_SHIFT | xn,
+    )
+}
+
+fn program(index: usize, rbar: u32, rasr: u32) {
+    // SAFETY: MPU registers; these only change what user mode may access, and it's not running,
+    // or what the stack guard covers, which isn't the stack this is on. The region is off while
+    // its base changes.
     unsafe {
         RNR.write_volatile(index as u32);
         RASR.write_volatile(0);
-        RBAR.write_volatile(base as u32);
-        RASR.write_volatile(
-            RASR_ENABLE | size_field << RASR_SIZE_SHIFT | RASR_NORMAL_WRITE_BACK | ap << RASR_AP_SHIFT | xn,
-        );
+        RBAR.write_volatile(rbar);
+        RASR.write_volatile(rasr);
     }
 }
 
-fn disable_region(index: usize) {
-    // SAFETY: as in `write_region`.
-    unsafe {
-        RNR.write_volatile(index as u32);
-        RASR.write_volatile(0);
+/// A domain's region `index`: the guard's is kept aside while the guard has it.
+fn write_domain_region(index: usize, rbar: u32, rasr: u32) {
+    #[cfg(CONFIG_MPU_STACK_GUARD)]
+    if index == GUARD {
+        DOMAIN_TOP[0].store(rbar, Relaxed);
+        DOMAIN_TOP[1].store(rasr, Relaxed);
+        if GUARD_ON.load(Relaxed) {
+            return;
+        }
     }
+    program(index, rbar, rasr);
+}
+
+fn disable_region(index: usize) {
+    write_domain_region(index, 0, 0);
 }
 
 pub struct Mpu;
@@ -102,7 +124,7 @@ impl MemProtect for Mpu {
 
     fn update_domain(_domain: u16, regions: &[Region]) -> Result<(), MemError> {
         let needed: usize = regions.iter().map(|r| blocks(*r).count()).sum();
-        if needed > DOMAIN_REGIONS {
+        if needed > REGIONS {
             return Err(MemError::TooManyRegions);
         }
         Ok(())
@@ -114,18 +136,19 @@ impl MemProtect for Mpu {
         let mut index = 0;
         for region in regions {
             for (base, size) in blocks(*region) {
-                write_region(index, base, size, region.access);
+                let (rbar, rasr) = region_words(base, size, region.access);
+                write_domain_region(index, rbar, rasr);
                 index += 1;
             }
         }
-        while index < DOMAIN_REGIONS {
+        while index < REGIONS {
             disable_region(index);
             index += 1;
         }
     }
 
     fn deactivate() {
-        for index in 0..DOMAIN_REGIONS {
+        for index in 0..REGIONS {
             disable_region(index);
         }
     }
@@ -139,29 +162,28 @@ impl MemProtect for Mpu {
     #[cfg(CONFIG_MPU_STACK_GUARD)]
     const STACK_GUARD_SIZE: usize = GUARD_SIZE;
 
+    /// The guard takes the highest region from the domain while a kernel thread runs, as nothing a
+    /// domain has there is for the kernel, and gives it back for a user thread, which has no guard.
     #[cfg(CONFIG_MPU_STACK_GUARD)]
     fn set_stack_guard(start: usize) {
         if start == 0 {
-            disable_region(GUARD);
-            return;
-        }
-        debug_assert!(start.is_multiple_of(GUARD_SIZE));
-        let size_field = GUARD_SIZE.trailing_zeros() - 1;
-        // SAFETY: MPU registers. This runs in PendSV, on MSP, and the region is only ever over the
-        // stack of the thread about to run, not the one this is on. Off while its base changes, and
-        // the barriers have it in force before that thread runs.
-        unsafe {
-            RNR.write_volatile(GUARD as u32);
-            RASR.write_volatile(0);
-            RBAR.write_volatile(start as u32);
-            RASR.write_volatile(
+            GUARD_ON.store(false, Relaxed);
+            program(GUARD, DOMAIN_TOP[0].load(Relaxed), DOMAIN_TOP[1].load(Relaxed));
+        } else {
+            debug_assert!(start.is_multiple_of(GUARD_SIZE));
+            GUARD_ON.store(true, Relaxed);
+            let size_field = GUARD_SIZE.trailing_zeros() - 1;
+            program(
+                GUARD,
+                start as u32,
                 RASR_ENABLE
                     | size_field << RASR_SIZE_SHIFT
                     | RASR_NORMAL_WRITE_BACK
                     | AP_NO_ACCESS << RASR_AP_SHIFT
                     | RASR_XN,
             );
-            core::arch::asm!("dsb", "isb", options(nostack));
         }
+        // SAFETY: barriers only, so the region is in force before the thread runs.
+        unsafe { core::arch::asm!("dsb", "isb", options(nostack)) };
     }
 }

@@ -60,8 +60,38 @@ unsafe impl Cache for Cpu {
             LineOp::CleanInvalidate
         };
         Self::data_begin();
+        #[cfg(not(CONFIG_PMP_STACK_GUARD))]
         for line in hermes_kcore::cache::lines(sram::REG_ADDR, sram::REG_SIZE, Self::data_line_size()) {
             Self::data_line(op, line);
+        }
+        // All of RAM takes in the running thread's stack guard, which a block operation of machine
+        // mode's under mstatus.MPRV is held to, and faults on. So it's done without, a few lines at a
+        // time with interrupts masked, as a switch puts MPRV back for the thread it switches to.
+        #[cfg(CONFIG_PMP_STACK_GUARD)]
+        {
+            use hermes_arch_api::Arch;
+            const MPRV: usize = 1 << 17;
+            let mut lines = hermes_kcore::cache::lines(sram::REG_ADDR, sram::REG_SIZE, Self::data_line_size());
+            let mut done = false;
+            while !done {
+                let key = Self::irq_lock();
+                let status: usize;
+                // SAFETY: only stops machine mode's loads and stores being checked as user mode's,
+                // until it's put back below, with nothing switched to in between.
+                unsafe { asm!("csrrc {}, mstatus, {}", out(reg) status, in(reg) MPRV, options(nostack)) };
+                for _ in 0..64 {
+                    match lines.next() {
+                        Some(line) => Self::data_line(op, line),
+                        None => {
+                            done = true;
+                            break;
+                        }
+                    }
+                }
+                // SAFETY: as it was.
+                unsafe { asm!("csrs mstatus, {}", in(reg) status & MPRV, options(nostack)) };
+                Self::irq_unlock(key);
+            }
         }
         Self::data_finish();
         true
