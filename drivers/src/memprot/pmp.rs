@@ -110,6 +110,118 @@ fn in_order(regions: &[Region]) -> ([Region; MAX_REGIONS], usize) {
     (sorted, count)
 }
 
+/// Puts a domain's regions in force for user mode, on this hart.
+fn load(regions: &[Region]) {
+    let mut cfg = [0; CFG_BYTES];
+    // The guard's entries stay as they are: a kernel thread can change the domain it's in.
+    cfg[..GUARD_ENTRIES].copy_from_slice(&guard_cfg());
+    // Off first, so no half-programmed entry is ever in force.
+    write_cfg(&cfg);
+    let (sorted, count) = in_order(regions);
+    let mut index = GUARD_ENTRIES;
+    let mut end = None;
+    for region in &sorted[..count] {
+        // Whatever's in the entry before a top-of-range entry is where it starts from.
+        if end != Some(region.start) {
+            write_addr(index, region.start >> 2);
+            index += 1;
+        }
+        end = Some(region.start + region.size);
+        write_addr(index, (region.start + region.size) >> 2);
+        cfg[index] = CFG_TOR
+            | match region.access {
+                Access::ReadExecute => CFG_R | CFG_X,
+                Access::ReadOnly => CFG_R,
+                Access::ReadWrite => CFG_R | CFG_W,
+            };
+        index += 1;
+    }
+    write_cfg(&cfg);
+}
+
+/// No domain's regions in force on this hart, so user mode can reach nothing.
+fn unload() {
+    let mut cfg = [0; CFG_BYTES];
+    cfg[..GUARD_ENTRIES].copy_from_slice(&guard_cfg());
+    write_cfg(&cfg);
+}
+
+/// With several harts, what each needs to put its domain's entries back by itself, from an interrupt the
+/// hart holding the kernel's lock is waiting for: see `MemProtect::reload`. Each hart has its own PMP, so
+/// a domain changing on one says nothing to the others until they're told.
+#[cfg(all(CONFIG_SMP, CONFIG_USERSPACE))]
+mod published {
+    use super::{Access, MAX_REGIONS, Region};
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    const DOMAINS: usize = hermes_config::MAX_DOMAINS as usize;
+    const HARTS: usize = hermes_config::MP_MAX_NUM_CPUS as usize;
+
+    /// A region as two words: where it starts, and where it ends with its access in the low bits, which
+    /// the end of a region, a multiple of the granule, doesn't use.
+    struct Domain {
+        count: AtomicUsize,
+        regions: [[AtomicUsize; 2]; MAX_REGIONS],
+    }
+
+    static DOMAINS_NOW: [Domain; DOMAINS] = [const {
+        Domain {
+            count: AtomicUsize::new(0),
+            regions: [const { [AtomicUsize::new(0), AtomicUsize::new(0)] }; MAX_REGIONS],
+        }
+    }; DOMAINS];
+
+    /// Each hart's domain, plus one, or zero for none: written only by that hart.
+    static ACTIVE: [AtomicUsize; HARTS] = [const { AtomicUsize::new(0) }; HARTS];
+
+    fn hart() -> usize {
+        use hermes_arch_api::Arch;
+        hermes_arch::Cpu::cpu_id()
+    }
+
+    /// Under the kernel's lock, before any hart is told. A domain that's gone has none.
+    pub fn set(domain: u16, regions: &[Region]) {
+        let domain = &DOMAINS_NOW[domain as usize];
+        for (slot, region) in domain.regions.iter().zip(regions) {
+            let access = match region.access {
+                Access::ReadExecute => 0,
+                Access::ReadOnly => 1,
+                Access::ReadWrite => 2,
+            };
+            slot[0].store(region.start, Ordering::Relaxed);
+            slot[1].store((region.start + region.size) | access, Ordering::Relaxed);
+        }
+        domain.count.store(regions.len(), Ordering::Release);
+    }
+
+    pub fn active(domain: Option<u16>) {
+        ACTIVE[hart()].store(domain.map_or(0, |d| d as usize + 1), Ordering::Relaxed);
+    }
+
+    /// This hart's domain's regions as they are now, or none if it's gone, which also forgets it.
+    pub fn now(out: &mut [Region; MAX_REGIONS]) -> Option<usize> {
+        let hart = hart();
+        let domain = ACTIVE[hart].load(Ordering::Relaxed).checked_sub(1)?;
+        let domain = &DOMAINS_NOW[domain];
+        let count = domain.count.load(Ordering::Acquire);
+        if count == 0 {
+            ACTIVE[hart].store(0, Ordering::Relaxed);
+            return None;
+        }
+        for (region, slot) in out.iter_mut().zip(&domain.regions).take(count) {
+            let start = slot[0].load(Ordering::Relaxed);
+            let end = slot[1].load(Ordering::Relaxed);
+            let access = match end & 3 {
+                0 => Access::ReadExecute,
+                1 => Access::ReadOnly,
+                _ => Access::ReadWrite,
+            };
+            *region = Region::new(start, (end & !3) - start, access);
+        }
+        Some(count)
+    }
+}
+
 pub struct Pmp;
 
 impl MemProtect for Pmp {
@@ -137,43 +249,35 @@ impl MemProtect for Pmp {
         if used > DOMAIN_ENTRIES {
             return Err(MemError::TooManyRegions);
         }
+        #[cfg(all(CONFIG_SMP, CONFIG_USERSPACE))]
+        published::set(_domain, regions);
         Ok(())
     }
 
-    fn destroy_domain(_domain: u16) {}
+    fn destroy_domain(_domain: u16) {
+        #[cfg(all(CONFIG_SMP, CONFIG_USERSPACE))]
+        published::set(_domain, &[]);
+    }
 
     fn activate(_domain: u16, regions: &[Region]) {
-        let mut cfg = [0; CFG_BYTES];
-        // The guard's entries stay as they are: a kernel thread can change the domain it's in.
-        cfg[..GUARD_ENTRIES].copy_from_slice(&guard_cfg());
-        // Off first, so no half-programmed entry is ever in force.
-        write_cfg(&cfg);
-        let (sorted, count) = in_order(regions);
-        let mut index = GUARD_ENTRIES;
-        let mut end = None;
-        for region in &sorted[..count] {
-            // Whatever's in the entry before a top-of-range entry is where it starts from.
-            if end != Some(region.start) {
-                write_addr(index, region.start >> 2);
-                index += 1;
-            }
-            end = Some(region.start + region.size);
-            write_addr(index, (region.start + region.size) >> 2);
-            cfg[index] = CFG_TOR
-                | match region.access {
-                    Access::ReadExecute => CFG_R | CFG_X,
-                    Access::ReadOnly => CFG_R,
-                    Access::ReadWrite => CFG_R | CFG_W,
-                };
-            index += 1;
-        }
-        write_cfg(&cfg);
+        #[cfg(all(CONFIG_SMP, CONFIG_USERSPACE))]
+        published::active(Some(_domain));
+        load(regions);
     }
 
     fn deactivate() {
-        let mut cfg = [0; CFG_BYTES];
-        cfg[..GUARD_ENTRIES].copy_from_slice(&guard_cfg());
-        write_cfg(&cfg);
+        #[cfg(all(CONFIG_SMP, CONFIG_USERSPACE))]
+        published::active(None);
+        unload();
+    }
+
+    #[cfg(all(CONFIG_SMP, CONFIG_USERSPACE))]
+    fn reload() {
+        let mut regions = [Region::new(0, 0, Access::ReadOnly); MAX_REGIONS];
+        match published::now(&mut regions) {
+            Some(count) => load(&regions[..count]),
+            None => unload(),
+        }
     }
 
     /// Machine mode can run anything, and PMP can't take that away without locking entries.

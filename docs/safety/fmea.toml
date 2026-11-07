@@ -322,7 +322,7 @@ effect = "one partition's fault takes down the others"
 severity = "high"
 detection = "tests/user"
 requirements = ["HRM-MPU-007"]
-mutations = ["fault: kernel dies with user", "armar: a user fault ends the image"]
+mutations = ["fault: kernel dies with user", "armar: a user fault ends the image", "user-smp: a fault ends the thread in two holds of the lock"]
 
 [[failure_mode]]
 id = "FM-MPU-08"
@@ -333,6 +333,35 @@ severity = "medium"
 detection = "tests/memprot"
 requirements = ["HRM-MPU-008"]
 mutations = ["x86: NX left off", "x86: write protect left off", "x86: kernel code writable"]
+
+[[failure_mode]]
+id = "FM-MPU-09"
+item = "user mode with SMP"
+failure = "a CPU has another CPU's domain in force, or none, for the user thread it runs"
+effect = "one partition reaches another's memory while both run, or faults on its own"
+severity = "high"
+detection = "tests/user_smp"
+requirements = ["HRM-MPU-009"]
+mutations = [
+    "user-smp: a CPU's domain switch recorded as the first CPU's",
+    "user-smp: a CPU's map recorded in the next CPU's slot",
+]
+
+[[failure_mode]]
+id = "FM-MPU-10"
+item = "user mode with SMP"
+failure = "a domain's change isn't put in force on another CPU in it: no shootdown, or one answered with the old map"
+effect = "memory taken from a partition stays reachable from its thread on another CPU, and its old tables are reused under it"
+severity = "high"
+detection = "tests/user_smp"
+requirements = ["HRM-MPU-010"]
+mutations = [
+    "user-smp: shootdown IPI skipped, x86_64",
+    "user-smp: shootdown IPI skipped, arm64",
+    "user-smp: shootdown IPI skipped, riscv64 PMP",
+    "user-smp: a shootdown answered without loading the new map",
+    "user-smp: a hart answers with its old PMP entries",
+]
 
 [[failure_mode]]
 id = "FM-STACK-01"

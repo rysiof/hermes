@@ -30,6 +30,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py bluetooth: # Bluetooth LE: the link layer, HCI, L2CAP, ATT, SMP and the nRF52's radio
     ci/mutation_test.py safety:    # the kernel core's failure modes, and the safety evidence's own checks
     ci/mutation_test.py gdbstub:   # GDB's stub: packets, breakpoints, steps and each port's registers
+    ci/mutation_test.py user-smp:  # user mode with several CPUs: each CPU's domain, and the shootdown
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -2070,6 +2071,15 @@ MUTATIONS = [
  ('gdbstub: ia32 no trap flag for a step', 'arch/x86/src/lib.rs', '            frame[EFLAGS] |= TRAP_FLAG;\n', '', '//tests/gdbstub:gdb_qemu_x86_lakemont'),
  ('gdbstub: ia32 code written with paging still read-only', 'arch/x86/src/lib.rs', 'in(reg) cr0 & !CR0_WP,', 'in(reg) cr0,', '//tests/gdbstub:gdb_qemu_x86'),
  ('gdbstub: memory outside ram read', 'kernel/src/gdbstub.rs', '        if !in_ram(address, out.len()) {\n            return false;\n        }\n', '', '//tests/gdbstub:gdb_qemu_x86'),
+ # User mode with SMP: §7.60 of the design.
+ ('user-smp: shootdown IPI skipped, x86_64', 'kernel/src/domain.rs', '        shootdown::others(others);\n', '        let _ = others;\n', '//tests/user_smp:user_smp_qemu_x86_64_smp'),
+ ('user-smp: shootdown IPI skipped, arm64', 'kernel/src/domain.rs', '        shootdown::others(others);\n', '        let _ = others;\n', '//tests/user_smp:user_smp_qemu_arm64_smp'),
+ ('user-smp: shootdown IPI skipped, riscv64 PMP', 'kernel/src/domain.rs', '        shootdown::others(others);\n', '        let _ = others;\n', '//tests/user_smp:user_smp_qemu_riscv64_smp'),
+ ("user-smp: a CPU's domain switch recorded as the first CPU's", 'kernel/src/domain.rs', '    let active = &mut table.active[Cpu::cpu_id()];\n', '    let active = &mut table.active[0];\n', '//tests/user_smp:user_smp_qemu_arm64_smp'),
+ ("user-smp: a CPU's map recorded in the next CPU's slot", 'drivers/src/memprot/mmu.rs', '    PUBLISHED.active[this_cpu()].store(domain.map_or(0, |d| d + 1), Ordering::Relaxed);\n', '    PUBLISHED.active[(this_cpu() + 1) % CPUS].store(domain.map_or(0, |d| d + 1), Ordering::Relaxed);\n', '//tests/user_smp:user_smp_qemu_x86_64_smp'),
+ ("user-smp: a shootdown answered without loading the new map", 'drivers/src/memprot/mmu.rs', '    H::set_root(H::Format::root_phys(root - 1));\n}\n', '    let _ = root;\n}\n', '//tests/user_smp:user_smp_qemu_arm64_smp'),
+ ("user-smp: a hart answers with its old PMP entries", 'drivers/src/memprot/pmp.rs', '            Some(count) => load(&regions[..count]),\n', '            Some(_) => {}\n', '//tests/user_smp:user_smp_qemu_riscv64_smp'),
+ ('user-smp: a fault ends the thread in two holds of the lock', 'kernel/src/syscall.rs', '    let _guard = KernelGuard::lock();\n    thread::end_current(thread::ThreadEnd::Faulted { cause, address });\n', '    thread::end_current(thread::ThreadEnd::Faulted { cause, address });\n', '//tests/user:user_qemu_arm64_smp'),
 ]
 
 def host_test_limit(target):

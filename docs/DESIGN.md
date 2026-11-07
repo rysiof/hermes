@@ -2431,8 +2431,7 @@ this; data is eight bytes more.
 
 | | Why |
 |---|---|
-| `USERSPACE`, so `LOADER` | A domain's map and its active state are global, and changing a map another CPU's on needs an interrupt that's waited for, for TLBs too. RISC-V PMP is per hart and has the same question. |
-| `MM`, `DEMAND_PAGING` | Page tables shared between CPUs: as above. |
+| `MM`, `DEMAND_PAGING` | The window's tables are edited in place, under entries other CPUs' MMUs are setting accessed and dirty bits in, and each change needs a shootdown: see §7.60. `USERSPACE` was here too, until §7.60. |
 | `PM` | Idle holds the lock while it runs devices' callbacks, and system states mean every CPU. |
 | `FPU` on arm64 | `__fp_state` is one set of registers. |
 | `FPU` on 32-bit Arm | Not tried, so not allowed. |
@@ -6095,6 +6094,118 @@ nothing to test it with. Hardware breakpoints and watchpoints, which QEMU models
 `Z1` to `Z4`. The R profile, which Zephyr hasn't tried either. Ctrl-C while the image runs, which would need the UART's
 interrupt. A user thread's breakpoint, which is a fault, as before.
 
+### 7.60 User mode with several CPUs
+
+Item 2i of `docs/ARCH_ALIGNMENT.md`: `USERSPACE` together with `SMP`, which Zephyr allows on arm64, x86_64 and RISC-V. *Runs* on
+`qemu_arm64_smp` (the MMU), `qemu_x86_64_smp` (4-level paging) and `qemu_riscv64_smp` (each hart's PMP, in machine mode), and,
+as it shares `memprot/mmu.rs` and cost nothing more, `qemu_cortex_a15_smp` (the short-descriptor MMU), all as `USER_SMP_BOARDS`.
+`USERSPACE` no longer `depends on !SMP`, and is on by default there as everywhere else, so `LOADER` comes with it, and runs.
+
+**Why it was refused.** §7.25 said: a domain's map and its active state are global, and changing a map another CPU is on needs
+an interrupt that's waited for, for TLBs too; a PMP is per hart, with the same question. Trying it showed all of that, and
+more:
+
+- `domain`'s `active`, and the MMU drivers' in `memprot/mmu.rs`, were one each. A CPU taking up a thread of the domain another
+  had just put in force skipped its own switch, and ran on whatever map it was on: the user tests faulted where they shouldn't,
+  or didn't where they should.
+- `update_domain` freed a domain's old tables once the CPU doing it was off them. Another CPU still on them was then walking
+  tables that the pool could hand out again: `qemu_x86_64_smp` reset itself on a triple fault.
+- A user fault ended the thread in one hold of the lock and switched away in another, so another CPU could find it finished,
+  and start it again, on the stack this one was still on: the "a switch without the kernel lock held" assertion. It's one hold
+  now, as `exit_with_code` already was.
+- The loader's `unload` kills a module's thread and reaps its slot at once. On one CPU the thread is then off the CPU; on
+  several it can still be in a system call on another, until that takes the interrupt `kill` sent, and it went on with a slot
+  that had been cleared: "a system call from a thread with no domain". `reap` now waits until it's off every other CPU, as
+  `Thread::abort` does.
+- A thread on its way to ending itself, by a fault or `exit`, could be killed by another CPU first, and then end again,
+  counting its domain's threads down twice: `destroy` found it "in use" for ever. `end_current` leaves a thread that's
+  already ended as it is.
+
+**Each CPU's domain.** `domain`'s table keeps which domain each CPU has in force, and the switch to a user thread compares
+with this CPU's. The drivers keep theirs per CPU too, in `PUBLISHED`, apart from the pool's bookkeeping: what a CPU needs to
+get onto the maps now in force (the kernel's root, each domain's, and which domain this CPU is in), as atomics, because
+another CPU reads it without the lock. Nothing uses ASIDs or PCIDs, as before: a change of root flushes the TLB, on arm64 by
+`tlbi vmalle1`, on x86 by writing CR3, so a CPU's domain switch is its own business, and every CPU flushes only its own TLB.
+
+**The shootdown.** When the CPU holding the lock changes a domain, `domain::publish` has the driver build the new map (or, on a
+PMP, publish the new regions), puts it in force on this CPU if this CPU is in it, and then `tell_others`: every other online
+CPU whose domain it is, a thread of it running there in user mode, or making a system call, or a kernel thread there after one,
+which leaves the map as it was, is sent an IPI and waited for. Each answers with `MemProtect::reload`, which puts in force for
+its domain whatever is published now, or nothing if the domain has gone, and says so. Only then does `MemProtect::retire` free
+the old tables, which `discard` had kept under an owner of their own, `OWNER_RETIRED`, rather than freeing. A domain destroyed
+while a CPU still has it in force (a kernel thread there after one of its threads ended) goes the same way, and that CPU ends up
+in none. `set_kernel_executable`, for a loaded driver, changes every map, so it tells every CPU, and with several CPUs the
+old maps all stay until then, beside the new ones: the pool needs room for both. With one CPU, `discard` frees at once and
+nothing is sent, as before.
+
+This is Zephyr's `z_x86_tlb_ipi` and `arch_mem_domain_*` done on every CPU, in one place for every driver. Zephyr's arm64 uses
+`TLBI ... IS`, which broadcasts, because it edits tables in place. Hermes never edits a table in use (§7.8): a change is a new
+map, so what the other CPU needs is to be moved to it, which a broadcast can't do, and that move is what flushes. The order is
+what makes it safe: published before asked, with a release that the answer's acquire pairs with; the answer after the new root
+or the PMP entries are written, with the barriers `set_root` has; and freeing after every answer, still under the lock, so that
+no table can be reused before then.
+
+**Waiting with the lock held** is safe only if nothing the waited-for CPU needs is behind the lock or a masked interrupt. Two
+places answer, so neither is:
+
+| Where | Why |
+|---|---|
+| The start of `hermes_irq`, before the claim, and before anything takes the lock | Answering an IPI can't wait for the lock the asker holds |
+| Each time round a spin for the kernel lock or a `SpinLock`: `kcore::spin`'s `lock_with`, and `smp::while_spinning` | A CPU spinning for the lock, interrupts masked, would never take the IPI. One spinning for a `SpinLock` whose holder is spinning for the kernel lock would wait on it too |
+
+The second alone would do, as every interrupt takes the lock in `dispatch`, and answers while it spins for it there. The first is
+the IPI's own answer, straight away, and doesn't depend on that.
+
+**Stacks for traps and system calls** were already each CPU's. x86_64's RSP0 is in each CPU's own TSS (§7.25), and
+`set_kernel_stack` writes this CPU's. On arm64 `SP_EL1` is each CPU's register, and on RISC-V `mscratch` each hart's, and the
+switch swaps both with the thread, as it does `sp_svc` on 32-bit Arm. The interrupt stacks were an array already. Nothing
+changed there; the user tests on four boards with four CPUs are what says so.
+
+**The system call layer** needed nothing more. One lock for the whole kernel (§7.25) covers domains' regions, their handles and
+their threads, so a check of a buffer, or the lookup of a handle, is as it was on one CPU. What was a window on one CPU is a
+window on several: a buffer checked, then copied without the lock, can lose its region between the two, to another thread of
+the domain. The kernel then reads or writes memory the domain no longer has, through the identity map that every root has for
+the kernel, and doesn't fault. That was so already, from preemption between the two.
+
+**MM and DEMAND_PAGING stay `!SMP`**: *absent*. Their window's tables are edited in place, where a page's entry is read and
+written back while another CPU's MMU can be setting its accessed and dirty bits, so a write back would lose them, and a dirty
+page could be evicted without being written out. That needs atomic swaps of entries in `kcore::pagetable`, a shootdown for
+every map, unmap and change (TLBI IS on arm64; an IPI with `invlpg` on x86), and the paging code's faults made safe for two
+CPUs faulting on one page. That's much more than this, so it's left. So are ASIDs and PCIDs, which would keep TLB entries across
+switches.
+
+**Tests.** `tests/user` and `tests/loader` (all of its targets) run on the four boards as well, with all four CPUs.
+`tests/user_sync` goes by which thread runs first, by priority, which is only so on one, so there it's `user_sync_one_cpu`,
+`MP_MAX_NUM_CPUS=1` on the same kernel, as `tests/smp`'s `*_one_cpu` targets are (§7.25). `tests/memprot` runs on
+`qemu_arm64_smp`, `qemu_cortex_a15_smp` and `qemu_x86_64_smp` too; there's nothing for it on a PMP in machine mode.
+`tests/user_smp`, on the four, pins threads to CPUs:
+
+- two user threads of different domains, on CPUs 1 and 2, count in their own memory while CPU 0 watches both counts go up, so all
+  three run at once; then each writes the other's, and is ended, faulting at exactly that address, while the other carries on;
+- a thread on CPU 1 counts in a region that CPU 0 takes from its domain. When `remove_region` returns, the count must have
+  stopped, and the thread end by a fault at that address, twenty times over: without the shootdown it would count on, on the
+  old map;
+- a thread on CPU 2 waits, then uses a region CPU 0 has just given its domain, which it must be able to, twenty times.
+
+`tests/smp`, `tests/kernel` (as the `*_one_cpu` targets of `tests/smp`) and `tests/arch_conformance` still pass on the SMP
+boards, now built with `USERSPACE` and `LOADER`, as do all 288 tests and samples on the four SMP boards (`can_ecu` and
+`synth` failed once each under load, and then passed four times of four); `tests/user` still passes on every board it did.
+`tests/loader` fails on `qemu_cortex_m3`, `m4`, `m4f` and `qemu_sifive_u` (`Domain(Hardware)`), as it does on the tree this
+started from: that's not this.
+
+**Mutations**, in `ci/mutation_test.py` as `user-smp:`: the shootdown not sent, on each of the three boards; a CPU's domain
+switch recorded as CPU 0's in `domain`; a CPU's map recorded in the next CPU's slot in `mmu.rs`; a shootdown answered without
+loading the new root; a hart answering with its old PMP entries; and a user fault ended in two holds of the lock. All eight
+are caught. The safety case has them as `FM-MPU-09` and `FM-MPU-10`, for the new requirements `HRM-MPU-009` (domains stay apart
+across CPUs) and `HRM-MPU-010` (a domain's change is in force on every CPU when it returns).
+
+**What it costs when it's off.** Without `SMP`, `tell_others` and the shootdown are compiled out, `discard` frees at once as
+before, and `reload` and `retire` are empty. What's left is `PUBLISHED`, a word for the kernel's root, one for each domain's and
+one for the one CPU, written as the maps change.
+
+**Not done.** `MM` and `DEMAND_PAGING` with `SMP`, as above. ASIDs and PCIDs. SMEP, SMAP and PAN, as before (§ "Limits of user
+mode and the loader").
+
 ## 8. Physical boards
 
 None yet. The nearest are the three real boards of §7.47, built for the boards themselves and run on Renode's models of their SoCs.
@@ -6325,7 +6436,7 @@ contract early, and x86_64 has the most complicated boot.
 
 | Feature | What v1 does to keep the door open | What will be needed |
 |---|---|---|
-| SMP | Done: see §7.25 | User mode, paging and power management alongside it |
+| SMP | Done: see §7.25, and user mode alongside it in §7.60 | Paging and power management alongside it |
 | FPU | Done: hard-float board variants of Cortex-M, Cortex-A, arm64, RISC-V and 32-bit x86 (§7.19 to §7.21, §7.55) | Xtensa and SPARC, whose targets here are soft-float |
 | Scoped kernel objects | `'static` APIs stay valid | Additional scoped constructors |
 

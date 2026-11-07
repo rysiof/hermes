@@ -1,5 +1,5 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS_WITH_USER_MODE")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS_WITH_USER_MODE", "USER_SMP_BOARDS")
 
 _MODULES = ["//tests/loader/modules:" + name for name in [
     "hello",
@@ -21,7 +21,7 @@ _MODULES = ["//tests/loader/modules:" + name for name in [
 hermes_test(
     name = "loader",
     srcs = ["main.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS_WITH_USER_MODE,
+    boards = ALL_BOARDS + PORT_BOARDS_WITH_USER_MODE + USER_SMP_BOARDS,
     conf = "manual.conf",
     modules = _MODULES,
     # qemu_x86's Pentium takes 45 s over it, where x86_64 takes 13.
@@ -32,7 +32,7 @@ hermes_test(
 hermes_test(
     name = "autostart",
     srcs = ["autostart.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS_WITH_USER_MODE,
+    boards = ALL_BOARDS + PORT_BOARDS_WITH_USER_MODE + USER_SMP_BOARDS,
     modules = [
         "//tests/loader/modules:hello",
         "//tests/loader/modules:soft_irq_driver",
@@ -44,7 +44,7 @@ hermes_test(
 [hermes_test(
     name = name,
     srcs = ["signed.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS_WITH_USER_MODE,
+    boards = ALL_BOARDS + PORT_BOARDS_WITH_USER_MODE + USER_SMP_BOARDS,
     conf = name + ".conf",
     modules = ["//tests/loader/modules:hello"],
     timeout_secs = 120,
@@ -57,7 +57,7 @@ hermes_test(
 hermes_test(
     name = "autostart_unsigned",
     srcs = ["autostart_unsigned.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS_WITH_USER_MODE,
+    boards = ALL_BOARDS + PORT_BOARDS_WITH_USER_MODE + USER_SMP_BOARDS,
     conf = "autostart_unsigned.conf",
     modules = [
         "//tests/loader/modules:hello_unsigned",

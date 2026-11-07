@@ -46,6 +46,15 @@ pub trait MemProtect {
     /// Sets whether the kernel can run code in a range: loaded drivers need this. Writable
     /// or executable, not both, where the hardware can enforce that.
     fn set_kernel_executable(start: usize, size: usize, executable: bool) -> Result<(), MemError>;
+    /// With `CONFIG_SMP` and `CONFIG_USERSPACE`: on a CPU that the one holding the kernel's lock has
+    /// interrupted, having just changed a domain, or the kernel's map, that this CPU may be using. Puts
+    /// in force here what's now in force for the domain this CPU last activated, or nothing if that's
+    /// gone, discarding anything cached of the old, and so off any table about to be reused. With
+    /// interrupts masked, without the lock, so it can only read what the driver publishes for it.
+    fn reload() {}
+    /// After `update_domain`, `destroy_domain` or `set_kernel_executable`, once every CPU that could
+    /// have been using what they replaced has called `reload` or `activate`: frees what was replaced.
+    fn retire() {}
     /// With MPU_STACK_GUARD or PMP_STACK_GUARD: the size of the stack guard, a power of two that
     /// its start is aligned to. Zero where the hardware doesn't guard stacks.
     const STACK_GUARD_SIZE: usize = 0;

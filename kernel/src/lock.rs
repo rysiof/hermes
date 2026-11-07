@@ -59,7 +59,7 @@ mod smp {
         let depth = &DEPTH[Cpu::cpu_id()];
         let held = depth.load(Ordering::Relaxed);
         if held == 0 {
-            LOCK.lock();
+            LOCK.lock_with(crate::smp::while_spinning);
         }
         depth.store(held + 1, Ordering::Relaxed);
     }

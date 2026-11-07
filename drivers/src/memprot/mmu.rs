@@ -2,6 +2,7 @@
 
 use super::{Access, MemError, Region};
 use core::cell::UnsafeCell;
+use core::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(CONFIG_MM)]
 use hermes_kcore::pagetable::Track;
 use hermes_kcore::pagetable::{Attr, Format, PAGE_SIZE, PageTables, Pool, Table};
@@ -19,10 +20,15 @@ const MAX_REGIONS: usize = 1;
 /// How many pieces of loaded code the kernel can run at once.
 const MAX_KERNEL_CODE: usize = 8;
 
+const CPUS: usize = hermes_config::MP_MAX_NUM_CPUS as usize;
+
 // Owners of tables. Domains take the numbers after these.
 const OWNER_KERNEL: u16 = 1;
 const OWNER_SPARE: u16 = 2;
-const FIRST_DOMAIN_OWNER: u16 = 3;
+/// Tables no map in force uses any more, but that another CPU may still be on until it's been told:
+/// see [`retire`].
+const OWNER_RETIRED: u16 = 3;
+const FIRST_DOMAIN_OWNER: u16 = 4;
 /// The kernel's window, and then a domain's, in owners that last through any rebuild of their maps.
 #[cfg(any(CONFIG_MM, CONFIG_RISCV_S_MODE))]
 const OWNER_KERNEL_WINDOW: u16 = FIRST_DOMAIN_OWNER + MAX_DOMAINS as u16;
@@ -141,7 +147,8 @@ pub trait MmuHardware {
 
 struct Pools(UnsafeCell<PoolStorage>);
 
-// SAFETY: the kernel only calls the driver with interrupts masked, on the single CPU.
+// SAFETY: the kernel only calls the driver with interrupts masked and its lock held, so on one CPU at a
+// time. What other CPUs read without the lock is apart, in `PUBLISHED`.
 unsafe impl Sync for Pools {}
 
 /// The tables themselves, apart from the bookkeeping. They're zero, and in a static of their own
@@ -160,7 +167,6 @@ struct PoolStorage {
     domain_roots: [Option<usize>; MAX_DOMAINS],
     domain_regions: [[Option<Region>; MAX_REGIONS]; MAX_DOMAINS],
     kernel_code: [Option<(usize, usize)>; MAX_KERNEL_CODE],
-    active: Option<usize>,
     /// The roots no hardware's pointed at, that the windows' tables hang from.
     #[cfg(CONFIG_MM)]
     kernel_window: usize,
@@ -177,7 +183,6 @@ static POOLS: Pools = Pools(UnsafeCell::new(PoolStorage {
     domain_roots: [None; MAX_DOMAINS],
     domain_regions: [[None; MAX_REGIONS]; MAX_DOMAINS],
     kernel_code: [None; MAX_KERNEL_CODE],
-    active: None,
     #[cfg(CONFIG_MM)]
     kernel_window: 0,
     #[cfg(CONFIG_MM)]
@@ -185,6 +190,54 @@ static POOLS: Pools = Pools(UnsafeCell::new(PoolStorage {
     #[cfg(CONFIG_RISCV_S_MODE)]
     domain_views: [None; MAX_DOMAINS],
 }));
+
+/// What a CPU needs to get onto the maps in force, kept where any CPU can read it without the kernel's
+/// lock, from an interrupt that the CPU holding the lock is waiting for: see [`reload`]. Roots are their
+/// table's number plus one, so zero is none, and so is each CPU's domain. That is written only by its
+/// own CPU, in `activate` and `deactivate`, or by `reload`.
+struct Published {
+    kernel: AtomicUsize,
+    domains: [AtomicUsize; MAX_DOMAINS],
+    active: [AtomicUsize; CPUS],
+}
+
+static PUBLISHED: Published = Published {
+    kernel: AtomicUsize::new(0),
+    domains: [const { AtomicUsize::new(0) }; MAX_DOMAINS],
+    active: [const { AtomicUsize::new(0) }; CPUS],
+};
+
+fn this_cpu() -> usize {
+    use hermes_arch_api::Arch;
+    hermes_arch::Cpu::cpu_id()
+}
+
+/// The domain whose map this CPU is on, if any.
+fn active() -> Option<usize> {
+    PUBLISHED.active[this_cpu()].load(Ordering::Relaxed).checked_sub(1)
+}
+
+fn set_active(domain: Option<usize>) {
+    PUBLISHED.active[this_cpu()].store(domain.map_or(0, |d| d + 1), Ordering::Relaxed);
+}
+
+fn publish_kernel(root: usize) {
+    PUBLISHED.kernel.store(root + 1, Ordering::Release);
+}
+
+fn publish_domain(domain: usize, root: Option<usize>) {
+    PUBLISHED.domains[domain].store(root.map_or(0, |r| r + 1), Ordering::Release);
+}
+
+/// Tables an old map was made of. With several CPUs another may still be on them, so they're kept until
+/// [`retire`], after the kernel has had every CPU [`reload`]. With one, nothing is on them by now.
+fn discard(pool: &mut impl PageTables, owner: u16) {
+    if CPUS > 1 {
+        pool.rename_owner(owner, OWNER_RETIRED);
+    } else {
+        pool.free_owner(owner);
+    }
+}
 
 fn tables() -> &'static mut [Table] {
     // SAFETY: as for `storage`. The MMU reads these too, but never through a reference.
@@ -328,6 +381,7 @@ pub fn init<H: MmuHardware>() {
     )
     .expect("CONFIG_MMU_TABLE_POOL is too small for the kernel");
     s.kernel_root = root;
+    publish_kernel(root);
     H::set_root(H::Format::root_phys(root));
 }
 
@@ -335,6 +389,30 @@ pub fn init<H: MmuHardware>() {
 #[cfg(CONFIG_SMP)]
 pub fn init_secondary<H: MmuHardware>() {
     H::set_root(H::Format::root_phys(storage().kernel_root));
+}
+
+/// On a CPU other than the one holding the kernel's lock, which has just changed the maps and is waiting
+/// for this: gets this CPU onto the map now in force for the domain it was in, or onto the kernel's if
+/// that's gone, and so off any table about to be reused. Reads nothing but what's published. Changing
+/// the root discards the TLB, as nothing here uses ASIDs, so that's the shootdown as well.
+#[cfg(CONFIG_SMP)]
+pub fn reload<H: MmuHardware>() {
+    let cpu = this_cpu();
+    let mut root = PUBLISHED.kernel.load(Ordering::Acquire);
+    if let Some(domain) = PUBLISHED.active[cpu].load(Ordering::Relaxed).checked_sub(1) {
+        match PUBLISHED.domains[domain].load(Ordering::Acquire) {
+            0 => PUBLISHED.active[cpu].store(0, Ordering::Relaxed),
+            mapped => root = mapped,
+        }
+    }
+    H::set_root(H::Format::root_phys(root - 1));
+}
+
+/// Frees what [`discard`] kept, once no CPU can be on it.
+#[cfg(CONFIG_SMP)]
+pub fn retire<H: MmuHardware>() {
+    let s = storage();
+    H::Format::pool(&mut s.owners).free_owner(OWNER_RETIRED);
 }
 
 /// Replaces a domain's map. The old one survives if the new one doesn't fit.
@@ -367,12 +445,13 @@ pub fn update_domain<H: MmuHardware>(domain: u16, regions: &[Region]) -> Result<
         #[cfg(CONFIG_RISCV_S_MODE)]
         install_window::<H>(&mut pool, s.domain_windows[domain], view);
     }
-    // The hardware mustn't be left on tables about to be reused.
-    if s.active == Some(domain) {
+    // The hardware mustn't be left on tables about to be reused. Any other CPU on them is the kernel's
+    // to move, before `retire`.
+    if active() == Some(domain) {
         H::set_root(H::Format::root_phys(kernel_root));
-        s.active = None;
+        set_active(None);
     }
-    pool.free_owner(domain_owner(domain));
+    discard(&mut pool, domain_owner(domain));
     pool.rename_owner(OWNER_SPARE, domain_owner(domain));
     #[cfg(CONFIG_RISCV_S_MODE)]
     {
@@ -381,6 +460,7 @@ pub fn update_domain<H: MmuHardware>(domain: u16, regions: &[Region]) -> Result<
         s.domain_views[domain] = Some(view);
     }
     s.domain_roots[domain] = Some(root);
+    publish_domain(domain, Some(root));
     s.domain_regions[domain] = [None; MAX_REGIONS];
     for (slot, region) in s.domain_regions[domain].iter_mut().zip(regions) {
         *slot = Some(*region);
@@ -393,11 +473,11 @@ pub fn destroy_domain<H: MmuHardware>(domain: u16) {
     let s = storage();
     let kernel_root = s.kernel_root;
     let mut pool = H::Format::pool(&mut s.owners);
-    if s.active == Some(domain) {
+    if active() == Some(domain) {
         H::set_root(H::Format::root_phys(kernel_root));
-        s.active = None;
+        set_active(None);
     }
-    pool.free_owner(domain_owner(domain));
+    discard(&mut pool, domain_owner(domain));
     #[cfg(CONFIG_MM)]
     {
         pool.free_owner(FIRST_WINDOW_OWNER + domain as u16);
@@ -409,6 +489,7 @@ pub fn destroy_domain<H: MmuHardware>(domain: u16) {
         s.domain_views[domain] = None;
     }
     s.domain_roots[domain] = None;
+    publish_domain(domain, None);
     s.domain_regions[domain] = [None; MAX_REGIONS];
 }
 
@@ -422,14 +503,14 @@ pub fn activate<H: MmuHardware>(domain: u16) {
             s.domain_views[domain].expect("a domain with a map has a view")
         };
         H::set_root(H::Format::root_phys(root));
-        s.active = Some(domain);
+        set_active(Some(domain));
     }
 }
 
 pub fn deactivate<H: MmuHardware>() {
     let s = storage();
     H::set_root(H::Format::root_phys(s.kernel_root));
-    s.active = None;
+    set_active(None);
 }
 
 /// Changes what the kernel may run. This needs a new kernel map, and domains share parts of
@@ -466,16 +547,19 @@ pub fn set_kernel_executable<H: MmuHardware>(start: usize, size: usize, executab
             return Err(error);
         }
     };
-    // Off every old table, then the old tables go, then the new owners get their names.
+    // Off every old table, then the old tables go, then the new owners get their names. With several
+    // CPUs the others are still on old tables, so those stay while the new ones are built beside them,
+    // and the pool needs room for both.
     H::set_root(H::Format::root_phys(new_root));
-    pool.free_owner(OWNER_KERNEL);
+    discard(&mut pool, OWNER_KERNEL);
     for domain in 0..MAX_DOMAINS {
-        pool.free_owner(domain_owner(domain));
+        discard(&mut pool, domain_owner(domain));
         #[cfg(CONFIG_RISCV_S_MODE)]
         pool.free_owner(FIRST_VIEW_OWNER + domain as u16);
     }
     pool.rename_owner(OWNER_SPARE, OWNER_KERNEL);
     s.kernel_root = new_root;
+    publish_kernel(new_root);
     for domain in 0..MAX_DOMAINS {
         if s.domain_roots[domain].is_some() {
             let regions = s.domain_regions[domain];
@@ -488,6 +572,7 @@ pub fn set_kernel_executable<H: MmuHardware>(start: usize, size: usize, executab
             // It fitted before, and the kernel's new map differs by at most one split.
             .expect("CONFIG_MMU_TABLE_POOL is too small to rebuild the domains");
             s.domain_roots[domain] = Some(root);
+            publish_domain(domain, Some(root));
             #[cfg(CONFIG_MM)]
             install_window::<H>(&mut pool, s.domain_windows[domain], root);
             #[cfg(CONFIG_RISCV_S_MODE)]
@@ -501,7 +586,7 @@ pub fn set_kernel_executable<H: MmuHardware>(start: usize, size: usize, executab
             }
         }
     }
-    if let Some(domain) = s.active {
+    if let Some(domain) = active() {
         activate::<H>(domain as u16);
     }
     Ok(())

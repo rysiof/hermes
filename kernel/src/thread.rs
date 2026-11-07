@@ -1069,6 +1069,11 @@ pub fn exit(code: usize) -> ! {
 pub(crate) fn end_current(end: ThreadEnd) {
     let mut guard = KernelGuard::lock();
     let id = kernel(&mut guard).current();
+    // With several CPUs, another can have killed it while it was on its way here: it's ended already, and
+    // ending it twice would count its domain's threads down twice. All that's left is to switch away.
+    if kernel(&mut guard).slots[id.index()].state == State::Exited {
+        return;
+    }
     finish(&mut guard, id, end);
 }
 
@@ -1141,6 +1146,17 @@ pub(crate) fn end_of(id: ThreadId) -> Option<ThreadEnd> {
 #[cfg(any(CONFIG_USERSPACE, CONFIG_DYNAMIC_THREAD))]
 #[cfg_attr(not(any(CONFIG_LOADER, CONFIG_DYNAMIC_THREAD)), allow(dead_code))]
 pub(crate) fn reap(id: ThreadId) {
+    // Killed, it can still be on another CPU, in a system call, until that CPU takes the interrupt `kill`
+    // sent, and it's on its stack, and goes by its slot, until it's switched away. See §7.60.
+    #[cfg(CONFIG_SMP)]
+    loop {
+        let mut guard = KernelGuard::lock();
+        if !kernel(&mut guard).on_other_cpu(id) {
+            break;
+        }
+        drop(guard);
+        core::hint::spin_loop();
+    }
     let mut guard = KernelGuard::lock();
     let k = kernel(&mut guard);
     assert!(k.current_or_none() != Some(id), "a thread can't free its own stack");

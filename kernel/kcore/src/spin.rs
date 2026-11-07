@@ -14,6 +14,11 @@ impl TestAndSet {
     }
 
     pub fn lock(&self) {
+        self.lock_with(|| {});
+    }
+
+    /// As `lock`, calling `wait` each time round while it waits: for what a CPU has to answer even then.
+    pub fn lock_with(&self, mut wait: impl FnMut()) {
         while self
             .0
             .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
@@ -21,6 +26,7 @@ impl TestAndSet {
         {
             // Only reading while it's held, which leaves the line to whoever's about to let go.
             while self.0.load(Ordering::Relaxed) {
+                wait();
                 core::hint::spin_loop();
             }
         }
@@ -64,9 +70,15 @@ impl Ticket {
     }
 
     pub fn lock(&self) {
+        self.lock_with(|| {});
+    }
+
+    /// As `lock`, calling `wait` each time round while it waits: for what a CPU has to answer even then.
+    pub fn lock_with(&self, mut wait: impl FnMut()) {
         // Nothing needs ordering yet: all that's being taken here is a place in the queue.
         let ticket = self.next.fetch_add(1, Ordering::Relaxed);
         while self.serving.load(Ordering::Acquire) != ticket {
+            wait();
             core::hint::spin_loop();
         }
     }

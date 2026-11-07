@@ -154,6 +154,9 @@ config MM
 	  with guard pages either side, from frames of RAM the image and heap aren't using. Boards with
 	  an MPU or nothing can't have it, and can't have asked for it: see tools/kconfig.
 
+	  Not with SMP: its tables are edited in place, under accessed and dirty bits other CPUs'
+	  MMUs set, and every change would need a shootdown. See section 7.60 of the design.
+
 if MM
 
 config MM_VIRT_BASE
@@ -221,12 +224,16 @@ endif # MM
 config USERSPACE
 	bool "User mode"
 	default y
-	depends on !SMP
 	depends on ARCH_HAS_USERSPACE && SRAM_REGION_PERMISSIONS
 	help
 	  Threads that run unprivileged in a memory domain, reach the kernel only
 	  through system calls, and when they fault are ended without harm to
 	  anything else.
+
+	  With SMP each CPU has its own domain in force, and a domain changed
+	  while another CPU is in it is put in force there, by an interrupt
+	  that's waited for, before the change returns. See section 7.60 of the
+	  design.
 
 if USERSPACE
 

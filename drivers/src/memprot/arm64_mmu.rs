@@ -229,6 +229,16 @@ impl MemProtect for Mmu {
         mmu::init_secondary::<Self>();
     }
 
+    #[cfg(CONFIG_SMP)]
+    fn reload() {
+        mmu::reload::<Self>();
+    }
+
+    #[cfg(CONFIG_SMP)]
+    fn retire() {
+        mmu::retire::<Self>();
+    }
+
     fn update_domain(domain: u16, regions: &[Region]) -> Result<(), MemError> {
         mmu::update_domain::<Self>(domain, regions)
     }

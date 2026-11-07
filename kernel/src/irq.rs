@@ -437,6 +437,9 @@ fn dispatch(line: u32) {
 #[unsafe(no_mangle)]
 extern "C" fn hermes_irq(cause: usize) {
     nesting().fetch_add(1, Ordering::Relaxed);
+    // Before anything that takes the lock: the CPU holding it may be waiting for this. See `domain`.
+    #[cfg(all(CONFIG_SMP, CONFIG_USERSPACE))]
+    crate::domain::answer_shootdown();
     // On ports whose idle wait takes interrupts straight away, this is the first the system hears
     // of waking up, and the handler may need the devices it's about to touch.
     #[cfg(CONFIG_PM)]

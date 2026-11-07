@@ -367,16 +367,12 @@ fn driver_entry(memory: NonNull<u8>, entry: usize) -> DriverEntry {
 
 fn start_driver(plan: &Plan, memory: NonNull<u8>, span: usize, manifest: Manifest) -> Result<Module, LoadError> {
     let (code_start, code_size) = code_range(plan, memory.as_ptr() as usize);
-    let hardware = {
-        let _guard = KernelGuard::lock();
-        Protection::set_kernel_executable(code_start, code_size, true)
-    };
+    let hardware = domain::set_kernel_executable(code_start, code_size, true);
     hardware.map_err(|_| LoadError::Domain(DomainError::Hardware))?;
 
     let status = driver_entry(memory, plan.entry)(driver_op::INIT, &DRIVER_API);
     if status != 0 {
-        let _guard = KernelGuard::lock();
-        let _ = Protection::set_kernel_executable(code_start, code_size, false);
+        let _ = domain::set_kernel_executable(code_start, code_size, false);
         return Err(LoadError::DriverInit(status));
     }
     Ok(Module {
@@ -462,8 +458,7 @@ pub fn unload(id: ModuleId) -> Result<(), UnloadError> {
             if irq::any_handler_in(start, end) || ipc::any_function_in(start, end) {
                 return Err(UnloadError::StillInUse);
             }
-            let _guard = KernelGuard::lock();
-            Protection::set_kernel_executable(module.code.0, module.code.1, false)
+            domain::set_kernel_executable(module.code.0, module.code.1, false)
                 .expect("taking away access can't need more resources");
         }
     }
