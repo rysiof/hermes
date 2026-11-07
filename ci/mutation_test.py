@@ -25,6 +25,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py usb:       # the USB host: xHCI's rings and ports, descriptors, and the classes
     ci/mutation_test.py renode:    # Renode's boards, their drivers and how a run on Renode ends
     ci/mutation_test.py archs2:    # the hypervisor's partitions, CPU frequency scaling, and Lakemont's Pentium
+    ci/mutation_test.py xtensa_mmu: # Xtensa's MMU: its rings and attributes, the TLB's ways, and ring 3
     ci/mutation_test.py capi:      # C: its library, hermes.h and POSIX
     ci/mutation_test.py lowpan: thread:  # 802.15.4's FCS and acknowledgements, 6LoWPAN, and Thread's MLE
     ci/mutation_test.py bluetooth: # Bluetooth LE: the link layer, HCI, L2CAP, ATT, SMP and the nRF52's radio
@@ -259,6 +260,17 @@ MUTATIONS = [
  ("ia32: every gate open to user","arch/x86/src/lib.rs","_ => (stub & 0xffff) | KERNEL_CS << 16 | INTERRUPT_GATE << 40","_ => (stub & 0xffff) | KERNEL_CS << 16 | USER_INTERRUPT_GATE << 40","//tests/user:user_qemu_x86"),
  ("ia32: a user fault taken for the kernel's","arch/x86/src/lib.rs","    testb $3, SLOT_CS(%ebx)\n","    testb $0, SLOT_CS(%ebx)\n","//tests/user:user_qemu_x86"),
  ("ia32: no task for a double fault","arch/x86/src/lib.rs","                VECTOR_DOUBLE_FAULT => (DOUBLE_FAULT_TSS_SELECTOR as u64) << 16 | TASK_GATE << 40,\n","","//tests/mm:guard_stack_qemu_x86"),
+ ('xtensa_mmu: user code writable from ring 3','kernel/kcore/src/xtensa_mmu.rs','        Attr::UserCode => SW_USER | SW_EXECUTE,','        Attr::UserCode => SW_USER | SW_EXECUTE | SW_WRITE,','//tests/user:user_qemu_xtensa'),
+ ('xtensa_mmu: user data executable','kernel/kcore/src/xtensa_mmu.rs','        Attr::UserData => SW_USER | SW_WRITE,','        Attr::UserData => SW_USER | SW_WRITE | SW_EXECUTE,','//tests/user:user_qemu_xtensa'),
+ ("xtensa_mmu: kernel pages in the user's ring",'kernel/kcore/src/xtensa_mmu.rs','    let ring = if sw & SW_USER != 0 { USER_RING } else { 0 };','    let ring = USER_RING;','//tests/user:user_qemu_xtensa'),
+ ('xtensa_mmu: kernel data executable','kernel/kcore/src/xtensa_mmu.rs','        Attr::KernelData => SW_WRITE,','        Attr::KernelData => SW_WRITE | SW_EXECUTE,','//tests/memprot:runs_kernel_data_qemu_xtensa'),
+ ('xtensa_mmu: kernel code writable','kernel/kcore/src/xtensa_mmu.rs','        Attr::KernelCode => SW_EXECUTE,','        Attr::KernelCode => SW_EXECUTE | SW_WRITE,','//tests/memprot:writes_kernel_code_qemu_xtensa'),
+ ('xtensa_mmu: a clean page writable','kernel/kcore/src/xtensa_mmu.rs','        let write = if sw & SW_WRITE != 0 && sw & SW_DIRTY != 0 {','        let write = if sw & SW_WRITE != 0 {','//tests/mm:tracking_qemu_xtensa'),
+ ("xtensa_mmu: reset's identity map left in way 6",'drivers/src/memprot/xtensa_mmu.rs','        cpu::finish();\n','','//tests/memprot:writes_kernel_rodata_qemu_xtensa'),
+ ('xtensa_mmu: the auto-refill ways kept from the last map','arch/xtensa/src/port.s','    # Falls through.\n','    ret\n','//tests/user_sync:user_sync_qemu_xtensa'),
+ ("xtensa_mmu: a user fault taken for the kernel's",'arch/xtensa/src/port.s','    movi a4, PS_RING\n','    movi a4, 0\n','//tests/user:user_qemu_xtensa'),
+ ('xtensa_mmu: user threads in ring 0','arch/xtensa/src/port.s','    .equ PS_USER, 0xf0','    .equ PS_USER, 0x30','//tests/user:user_qemu_xtensa'),
+ ('xtensa_mmu: user faults not paged','arch/xtensa/src/lib.rs','        if ps & PS_RING != 0 {\n            flags |= FAULT_USER;\n        }\n','        if ps & PS_RING != 0 {\n            return false;\n        }\n','//tests/mm:paging_user_qemu_xtensa'),
  ("mpu: data executable","drivers/src/memprot/armv7m_mpu.rs","Access::ReadWrite => (AP_ALL_READ_WRITE, RASR_XN),","Access::ReadWrite => (AP_ALL_READ_WRITE, 0),","//tests/user:user_qemu_cortex_m3"),
  ("mpu: code writable","drivers/src/memprot/armv7m_mpu.rs","Access::ReadExecute => (AP_ALL_READ_ONLY, 0),","Access::ReadExecute => (AP_ALL_READ_WRITE, 0),","//tests/user:user_qemu_cortex_m3"),
  ("mpu: stale regions left on","drivers/src/memprot/armv7m_mpu.rs","        while index < REGIONS {\n            disable_region(index);\n            index += 1;\n        }\n","","//tests/user:user_qemu_cortex_m3"),

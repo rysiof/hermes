@@ -2541,7 +2541,8 @@ was checked once by hand, with 2-second sleeps against the host's clock: no test
   `qemu_riscv32e` or `qemu_riscv32_xip`. On the first and the fourth that'd be a TLB refilled by software. The LEON3 has
   an SRMMU, with tables of its own kind. 32-bit x86 needs 32-bit page tables and a TSS, with no way to deny execution
   without PAE. On RV32E, atomics mask interrupts, which user mode can't do. None is impossible, or simple, so they're left.
-  32-bit x86 has all of them now, by PAE (§7.52).
+  32-bit x86 has all of them now, by PAE (§7.52), and Xtensa its memory protection and user mode, by its MMU, whose TLB the
+  hardware refills from page tables after all (§7.59); not the loader or modules.
 - `kcore::elf::Machine::native()` says x86-64 for these, which only matters for a loader they don't have. 32-bit x86 is `Machine::X86` now (§7.52).
 - `Arch::reset` on `qemu_leon3`, `qemu_xtensa` and `qemu_riscv32_xip` ends the image as failed: the machines have nothing that resets them.
 - `qemu_leon3`'s failure is QEMU aborting, by the CPU's error state, which is how it can end with anything but success. It says
@@ -5168,7 +5169,8 @@ waits, and comes back when it ends. On `sifive_u` it reads the PLL's fields back
 **User mode on 32-bit x86, MIPS, SPARC or Xtensa.** Not cheap on any of them, so not done. The `user` and `memprot`
 suites need memory protection per domain with no-execute, system calls, and a kernel stack per thread on the way in.
 x86 needs 32-bit paging (and PAE for no-execute), a TSS and a gate; MIPS and Xtensa a TLB refilled by software; SPARC
-the SRMMU's own tables. Each is a port's worth of memory protection, larger than everything else here. 32-bit x86 has it since, in §7.52.
+the SRMMU's own tables. Each is a port's worth of memory protection, larger than everything else here. 32-bit x86 has it since, in §7.52,
+and Xtensa in §7.59, whose MMU turned out to refill its TLB from tables by itself.
 
 **Mutations.** 35 in `ci/mutation_test.py`, `archs2:`: G-stage leaves made writable, executable or not a user's, the
 root indexed as Sv39's, the walk ignoring U or permissions, a mapping over a mapping, two VMs sharing memory by either
@@ -6004,6 +6006,126 @@ doesn't make it an ISR. In `armm:`, threads switched in under the lock; a thread
 the SysTick's priority not moved with the others. All are caught. The idle wait with BASEPRI left raised for the `wfi` isn't
 in the list, as it can't be: QEMU's `wfi` wakes for any pending interrupt, whatever BASEPRI says, so on QEMU the swap to
 PRIMASK changes nothing, and it's there for hardware.
+
+### 7.59 Memory protection, user mode and demand paging on Xtensa, by its MMU
+
+Item 2b of `docs/ARCH_ALIGNMENT.md`: what Zephyr's `XTENSA_MMU` does, on `qemu_xtensa`, a dc233c on QEMU's `sim`. That core
+has the MMU option at version 3, with four rings and 8-bit ASIDs (QEMU's `core-dc233c/core-isa.h`: `XCHAL_HAVE_PTP_MMU`,
+`XCHAL_MMU_RINGS` 4, `XCHAL_HAVE_SPANNING_WAY`). §7.26 left it at reset, where way 6 of both TLBs maps all 4 GiB to itself, for
+ring 0, readable, writable and executable. Now the kernel runs in ring 0 on page tables and user threads in ring 3.
+
+| | State | Where |
+|---|---|---|
+| Zephyr's two levels, the kernel's map and one per domain, with the kernel's code read-only and its data not executable | *runs* | `kernel/kcore/src/xtensa_mmu.rs`, `drivers/src/memprot/xtensa_mmu.rs` |
+| The TLB refilled from them by the hardware, through PTEVADDR, and the misses it can't refill resolved in the vectors | *runs* | `arch/xtensa/src/port.s` |
+| Ring 3, `syscall`, and user faults ending the thread | *runs* | the same, and `arch/api`'s `xtensa_syscall.s` |
+| A domain's ASID for ring 3 | *runs*, but adds nothing over the flush at each switch of maps: see below | `drivers/src/memprot/xtensa_mmu.rs` |
+| `hermes::mm` and demand paging, accessed and dirty by faults | *runs* | the generic `memprot/mmu.rs` and `hermes::mm`, through this port's faults |
+| Loaded modules | *absent*: nothing links an Xtensa module to be loaded anywhere | |
+| Caching: write-back or write-through pages, Zephyr's `XTENSA_MMU_DOUBLE_MAP` | *absent*: every page bypasses the cache, as at reset | |
+
+**Kconfig and the devicetree.** `XTENSA_MMU` in `arch/xtensa/Kconfig` `depends on DT_HAS_CDNS_XTENSA_MMU_ENABLED`, the board's
+`chosen { hermes,memprot }` being a node of `cdns,xtensa-mmu`, and selects `CPU_HAS_MMU`, `MMU`, `ARCH_HAS_USERSPACE` and
+`ARCH_HAS_DEMAND_PAGING`. Zephyr's `XTENSA_MMU_NUM_L2_TABLES` is what `MMU_TABLE_POOL` is for every MMU here, so it isn't added;
+nor `XTENSA_MMU_DOUBLE_MAP`, `XTENSA_MMU_FLUSH_AUTOREFILL_DTLBS_ON_SWAP` or `PRIVILEGED_STACK_SIZE`, which would change nothing
+built. PTEVADDR is Zephyr's default, 0x20000000.
+
+**The tables.** An entry is 32 bits: the page in 31 to 12, the ring in 5 and 4, the attribute in 3 to 0, of which bit 0 is
+executable and bit 1 writable, 2 and 3 the cache, and 12, 14 and 15 no access. So there is no NX bit as such, but code is
+attribute 1 and data 2, and read-only data 0, which holds the kernel to them as much as user mode. Bits 11 to 6 are the
+hardware's to ignore, and say what was asked for: writable, executable, user, device, accessed, dirty. The hardware reads
+only L2 entries, so an L1 entry is always a table, and there are no blocks; RAM's 63 MiB take 16 L2 tables and an L1. An entry
+of zeros is a readable kernel page of physical page 0, so `kcore::xtensa_mmu` hands the generic code entries with the ring and
+bits 3 and 2 flipped: what the generic code calls nothing is ring 3 and attribute 12 to the hardware. `Format` got
+`clear_table`, by default zeros, which this format fills with that, in place: by value, a 4 KiB `Table` was on the stack
+of whatever made a domain's map, and that ran the idle thread's 2 KiB stack over in `tests/user`. Ring 3 rather than 0 for
+nothing at all, because a user access to a ring-0 page is a privilege fault that doesn't say whether it was a write, and demand
+paging has to know.
+
+**Refills.** On a miss the hardware loads the entry at `PTEVADDR + (vaddr >> 10)`, a virtual address, but only if the TLB
+already has that page of the window, without a refill of its own; otherwise it's a miss exception. Each L1 entry is the L2
+entry that maps its region's page of the window to the region's L2 table, and DTLB way 7, one fixed entry of 4 KiB, maps the L1
+table where the window would show it, at `PTEVADDR + (PTEVADDR >> 10)`. So the vector, on a miss, reads the L1 entry through way
+7, and if it's a table loads from the entry's address, which `rsr ptevaddr` gives: that load refills the page of the window by
+itself, through way 7, and the access, tried again, is refilled by the hardware. If the L1 entry is nothing, it's a fault.
+That's Zephyr's scheme, in `RESOLVE_MISS`, on two registers, a0 in EXCSAVE1 and a2 in MISC0.
+
+A miss in the exception mode, in a vector's own work, is a double exception, at a vector of its own, which resolves it as any
+other with MISC1 and EXCSAVE2. It also overwrites EXCCAUSE and EXCVADDR, so the vectors put those in EXCSAVE3 and EXCSAVE4
+before their first store to a stack, levels 3 and 4 having no interrupts enabled. And a vector that missed would miss again,
+without end: the vectors are fetched at an alias, 0x30000000, a megabyte that ITLB and DTLB way 4 map for good to the megabyte
+they're in, for ring 0, and jump out by register. Nothing in user mode reaches there, and nothing else is mapped there, so the
+fixed entries can't hit alongside a refilled one, which would be a multi-hit exception. The kernel's own code can't be pinned
+at its address that way: it's user code in every domain, ring 3 there.
+
+Changing maps writes way 7 and empties the auto-refill ways, 0 to 3 of four entries each, of both TLBs, as what's there may be
+from the last map, its pages of L2 tables included. That runs at the alias too. Run at its own address, the loop refilled its own
+page part way through, from a page of the old tables it hadn't yet taken out, and left a ring-0 entry for the kernel's code in a
+domain where it's ring 3: `tests/user_sync` found that, as an instruction fetch privilege fault in ring 3.
+
+`init` moves VECBASE to the alias, takes way 6's entry for 0x20000000 to 0x3fffffff away from both TLBs, so the window and the
+alias aren't mapped twice, builds the kernel's map and loads it, and then takes the rest of way 6. The next fetch misses, and the
+vector resolves it.
+
+**Rings and ASIDs.** RASID gives ring 0 ASID 1, as it must, ring 1 ASID 2 and ring 2 ASID 3, neither used, and ring 3 ASID 4
+with no domain active, or 5 plus the domain's number. A domain's pages are ring 3, the kernel's ring 0, and ring 0 reaches both.
+Maps are flushed at every switch anyway, as the pages of a domain's L2 tables are ring 0's and differ from the kernel's, so the
+ASID only means that a ring-3 entry of another domain could never match if one were left. A mutation giving every domain the
+same ASID would survive, so there isn't one.
+
+**Ring 3.** A user thread runs with PS's RING 3 and UM set, so its exceptions come to the user vector, which takes the thread's
+kernel stack from `hermes_xtensa_kernel_sp`, set by `set_kernel_stack` at each switch to a user thread and by `enter_user`, and
+never reads through the user's a1. The frame is the kernel's, with EXCCAUSE and EXCVADDR added, 112 bytes. Whose an exception
+was is what the saved PS's ring says. A system call is `syscall`, with the number in a2 and four arguments in a3 to a6, where
+the call0 ABI has `hermes_syscall`'s own, and the result in a2; it runs with interrupts on, EPC1 moved past the 3-byte
+instruction. There's no `asm!` on Xtensa, so `syscall()` in `arch/api` calls `hermes_xtensa_syscall`, two instructions in a
+library of that crate's own, which a module would have a copy of. Any other exception from ring 3 goes to `hermes_user_fault`,
+with EXCVADDR, or EPC for an illegal or privileged instruction or a division by zero. `enter_user` sets PS to ring 3 in the
+exception mode first, so a miss on the way is a double exception, which leaves EPC1 alone, and clears every register.
+
+**Paging.** The hardware sets no accessed or dirty bits, so a page that hasn't been used is attribute 12, and a clean one isn't
+writable; `tests/mm:tracking` says so. Load, store and fetch prohibited (28, 29 and 20) from the kernel or ring 3 go to
+`hermes_xtensa_page_fault`, always there, as `port.s` has no `cfg`, which with `DEMAND_PAGING` asks `hermes_page_fault` and
+otherwise says no; a yes tries the access again. `invalidate_page` empties the auto-refill ways' slot for the page, in all four
+ways: an entry of nothing is cached as well. A freed table flushes them all.
+
+**Semihosting.** QEMU finds the memory a `simcall` names through the TLB as it stands, without a refill, so a buffer whose page
+isn't there, nor its page of tables, is a call that writes nothing. `console_write` and `semihost_exec` read each buffer's first
+and last byte just before.
+
+**Modules** are *absent*: the loader needs an image linked to be put anywhere, by `-shared` or at zero with its relocations
+kept, as `build/module.bzl` does with LLD's `--image-base`. Espressif's GNU ld, the only linker here for Xtensa, has no such
+option, a shared link of this target wasn't tried, and `kcore::elf` has none of Xtensa's relocations, whose literal pools and
+`l32r` would want more than the others' do. That's a port of its own. So `_NO_MODULE_BOARDS` in `build/registry.bzl` keeps
+`qemu_xtensa` out of `PORT_BOARDS_WITH_MODULES` and `EVERY_BOARD_WITH_MODULES`, which `tests/loader` and the samples that load
+modules now use, where they used the user-mode lists.
+
+**Tests.** `XTENSA_MMU_BOARDS` puts `qemu_xtensa` in `PORT_BOARDS_WITH_USER_MODE` and `MMU_BOARDS`, so in `tests/user` (31
+cases), `user_sync` (28), the four of `memprot`, the 14 of `mm` it can be in, `cache:user` and
+`arch_conformance:syscall_interrupts`. The tests' assembly got Xtensa's lines through the port, as there's no `asm!`:
+`hermes_xtensa_probe_syscall_on_stack`, a system call on a wild stack, after spinning for an interrupt to find it there;
+`hermes_xtensa_probe_privileged`, which reads PS; and `hermes_xtensa_probe_dhi`, data invalidated, by its encoding, for
+`cache:user` (`dhwbi` writes back first and is anyone's, as `clflush` is). `ret` is 0x000080 as code to plant, and
+`movi a2, 42; ret` as code to map. `kcore::xtensa_mmu` has host tests: entries as the hardware reads them, by QEMU's rules,
+for the kernel and a domain, and a window against the model. All 95 tests and samples on `qemu_xtensa` pass with the MMU on,
+which every image of its now has: the 20 of `tests/kernel`, `arch_conformance`, `coredump:fault`, `semihost`, `timing`, `meta`,
+the rest of `tests` and 21 samples, as before, and the new ones above. A miss is cheap enough not to show: `arch_conformance` takes about 250 of them, none of them double.
+
+**Mutations.** Twelve `xtensa_mmu:` entries in `ci/mutation_test.py`, each caught: user code writable from ring 3, user data
+executable, kernel pages in the user's ring, kernel data executable, kernel code writable, a clean page writable (by
+`mm:tracking`), reset's identity map left in way 6, the auto-refill ways kept from the last map (by `user_sync`), a user fault
+taken for the kernel's, user threads in ring 0, and user faults not paged (by `mm:paging_user`). The six `archs: xtensa:` ones of
+§7.26 still apply to the new trap path and are caught. Two more survived and aren't in the list: EXCCAUSE read again where it's
+saved, rather than from EXCSAVE3, as no test takes a fault in the vectors' own prologue whose miss is a double exception, and
+every domain given the same ASID, as above. `docs/safety/fmea.toml` has seven of the twelve under FM-MPU-01, 02, 03, 05, 07 and
+08.
+
+**Limits.**
+- Every page bypasses the cache, as at reset, so `CPU_HAS_DCACHE` stays unset, as before.
+- No modules, as above.
+- No SMP, as QEMU has no SMP Xtensa machine, so `USERSPACE` with `SMP` doesn't arise. Core dumps (§7.54) are of kernel faults,
+  as before: a user fault ends its thread, and a fault paging sees to returns.
+- A `simcall` buffer of more than two pages may still find a page in the middle missing from the TLB.
 
 ## 8. Physical boards
 

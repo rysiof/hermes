@@ -183,7 +183,7 @@ config MPU
 config MMU
 	bool
 	help
-	  An MMU is in use: ARM_MMU, ARM_AARCH32_MMU, RISCV_MMU or X86_MMU.
+	  An MMU is in use: ARM_MMU, ARM_AARCH32_MMU, RISCV_MMU, X86_MMU or XTENSA_MMU.
 
 config SRAM_REGION_PERMISSIONS
 	bool

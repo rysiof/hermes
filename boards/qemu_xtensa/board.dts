@@ -3,14 +3,15 @@
 #include <power_states.dtsi>
 
 /* QEMU's `sim`, with a dc233c. It has no devices at all: not even a console, but for what it can be
- * asked by `simcall`. So there's no interrupt for input, and the timer and interrupts are the CPU's own.
- * The MMU's left at reset, which is the identity map. */
+ * asked by `simcall`. So there's no interrupt for input, and the timer and interrupts are the CPU's own,
+ * as is the MMU, which the kernel moves off the identity map reset leaves and onto page tables. */
 / {
     #address-cells = <1>;
     #size-cells = <1>;
 
     chosen {
         hermes,sram = &ram0;
+        hermes,memprot = &mmu;
         hermes,console = &console0;
         hermes,intc = &cpu_intc;
         hermes,timer = &cpu_timer;
@@ -25,6 +26,10 @@
     console0: console@0 {
         compatible = "hermes,xtensa-sim-console";
         reg = <0x0 0x1>;
+    };
+
+    mmu: memprot {
+        compatible = "cdns,xtensa-mmu";
     };
 
     cpu_intc: interrupt-controller {

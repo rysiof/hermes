@@ -84,6 +84,9 @@ fn plant_return_instruction(at: usize) {
     };
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     let instruction: u32 = 0xc3c3_c3c3;
+    // `ret`, in its three bytes, as call0 has it.
+    #[cfg(target_arch = "xtensa")]
+    let instruction: u32 = 0x0000_0080;
     // SAFETY: the caller's own writable memory.
     unsafe { (at as *mut u32).write_volatile(instruction) };
 }
@@ -132,8 +135,16 @@ fn system_call_on_a_wild_stack(wild: usize) {
         core::arch::asm!("mov rsp, {}", "int 0x80", in(reg) wild, in("rax") user::sys::EXIT, in("rdi") 0x600d, options(noreturn));
         #[cfg(target_arch = "x86")]
         core::arch::asm!("mov esp, {}", "int 0x80", in(reg) wild, in("eax") user::sys::EXIT, in("ecx") 0x600d, options(noreturn));
+        #[cfg(target_arch = "xtensa")]
+        hermes_xtensa_probe_syscall_on_stack(wild, user::sys::EXIT, 0x600d, 0);
     }
     let _ = wild;
+}
+
+// No asm! on Xtensa: the port's, which sets a1 to the stack it's given, spins, and makes the call.
+#[cfg(target_arch = "xtensa")]
+unsafe extern "C" {
+    fn hermes_xtensa_probe_syscall_on_stack(sp: usize, number: usize, arg: usize, spins: usize) -> !;
 }
 
 // Pointing at the kernel, if anything were to write through it, and then at nothing at all,
@@ -161,6 +172,8 @@ fn interrupted_on_a_wild_stack() {
         core::arch::asm!("mov rsp, {}", "2:", "dec {n}", "jnz 2b", "int 0x80", in(reg) wild, n = in(reg) 300_000_000usize, in("rax") user::sys::EXIT, in("rdi") 0x600d, options(noreturn));
         #[cfg(target_arch = "x86")]
         core::arch::asm!("mov esp, {}", "2:", "dec {n}", "jnz 2b", "int 0x80", in(reg) wild, n = in(reg) 300_000_000usize, in("eax") user::sys::EXIT, in("ecx") 0x600d, options(noreturn));
+        #[cfg(target_arch = "xtensa")]
+        hermes_xtensa_probe_syscall_on_stack(wild, user::sys::EXIT, 0x600d, 30_000_000);
     }
 }
 

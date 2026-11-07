@@ -98,7 +98,6 @@ pub unsafe fn syscall(number: usize, a0: usize, a1: usize, a2: usize, a3: usize)
     #[cfg(any(
         target_arch = "mips",
         target_arch = "sparc",
-        target_arch = "xtensa",
         all(target_arch = "riscv32", not(target_has_atomic = "ptr"))
     ))]
     {
@@ -137,6 +136,12 @@ pub unsafe fn syscall(number: usize, a0: usize, a1: usize, a2: usize, a3: usize)
     unsafe {
         core::arch::asm!("int 0x80", inlateout("eax") number => result, in("ecx") a0, in("edx") a1, in("ebx") a2, in("edi") a3)
     };
+    // No asm! here, so it's a function of two instructions, `syscall` and `ret`: see xtensa_syscall.s.
+    #[cfg(target_arch = "xtensa")]
+    // SAFETY: as above, and the function follows the call0 ABI, with the result where it has it.
+    unsafe {
+        result = hermes_xtensa_syscall(number, a0, a1, a2, a3)
+    };
     // The simulator has no user mode to trap out of, just a call, set up by `set_sim_syscall`.
     #[cfg(all(target_arch = "x86_64", not(target_os = "none")))]
     // SAFETY: only ever set to the kernel's `hermes_syscall`.
@@ -146,6 +151,12 @@ pub unsafe fn syscall(number: usize, a0: usize, a1: usize, a2: usize, a3: usize)
         result = entry(number, a0, a1, a2, a3)
     };
     result
+}
+
+#[cfg(target_arch = "xtensa")]
+#[link(name = "hermes_xtensa_syscall", kind = "static")]
+unsafe extern "C" {
+    fn hermes_xtensa_syscall(number: usize, a0: usize, a1: usize, a2: usize, a3: usize) -> usize;
 }
 
 #[cfg(all(target_arch = "x86_64", not(target_os = "none")))]

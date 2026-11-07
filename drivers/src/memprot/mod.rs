@@ -66,7 +66,13 @@ pub mod armv7m_mpu;
 pub mod armv8m_mpu;
 #[cfg(all(CONFIG_X86_MMU, not(CONFIG_X86_64)))]
 pub mod ia32_paging;
-#[cfg(any(CONFIG_ARM_MMU, CONFIG_ARM_AARCH32_MMU, CONFIG_X86_MMU, CONFIG_RISCV_MMU))]
+#[cfg(any(
+    CONFIG_ARM_MMU,
+    CONFIG_ARM_AARCH32_MMU,
+    CONFIG_X86_MMU,
+    CONFIG_RISCV_MMU,
+    CONFIG_XTENSA_MMU
+))]
 mod mmu;
 #[cfg(CONFIG_MM)]
 pub use mmu::window;
@@ -80,6 +86,8 @@ pub mod riscv_sv;
 pub mod sim;
 #[cfg(all(CONFIG_X86_MMU, CONFIG_X86_64))]
 pub mod x86_64_paging;
+#[cfg(CONFIG_XTENSA_MMU)]
+pub mod xtensa_mmu;
 
 #[cfg(CONFIG_SRAM_REGION_PERMISSIONS)]
 macro_rules! memprot_type {
@@ -118,6 +126,10 @@ macro_rules! memprot_type {
     (intel_ia32_paging, $node:ident) => {
         /// The hardware named by `chosen { hermes,memprot }`.
         pub type Protection = ia32_paging::Paging;
+    };
+    (cdns_xtensa_mmu, $node:ident) => {
+        /// The hardware named by `chosen { hermes,memprot }`.
+        pub type Protection = xtensa_mmu::Mmu;
     };
     (hermes_sim_memprot, $node:ident) => {
         /// The hardware named by `chosen { hermes,memprot }`.
