@@ -93,8 +93,8 @@ config PMP_STACK_GUARD
 	  every switch, and one after it that allows the rest. Machine mode isn't held to unlocked
 	  entries, so, as Zephyr's, a kernel thread runs with mstatus.MPRV set and MPP user mode:
 	  its loads and stores are checked as user mode's would be, and trap handlers' aren't,
-	  as a trap makes MPP machine mode. User threads run without it, and their domains have two
-	  entries fewer. An access fault in the kernel goes to the interrupt stack before anything
+	  as a trap makes MPP machine mode. User threads run without it, with their domain's
+	  first two entries back, so domains keep every entry. An access fault in the kernel goes to the interrupt stack before anything
 	  is saved, as the stack it came from may be what's at fault.
 
 config PMP_STACK_GUARD_MIN_SIZE

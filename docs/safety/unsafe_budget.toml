@@ -9,7 +9,7 @@
 "//arch/arm32:arm32" = 135
 "//arch/arm64:arm64" = 60
 "//arch/mips:mips" = 21
-"//arch/riscv:riscv" = 59
+"//arch/riscv:riscv" = 61
 "//arch/sim:sim" = 40
 "//arch/sparc:sparc" = 16
 "//arch/x86:x86" = 38

@@ -3,17 +3,21 @@
 //! nothing outside the entries. Each region takes two entries in top-of-range mode, or one if
 //! it starts where the one before it ended, as most of an image does: a U54 only has eight.
 //!
-//! With PMP_STACK_GUARD, the first two entries are the stack guard's, and a domain's start after
-//! them. While a kernel thread runs, the first is a naturally aligned power of two with no access
-//! over the bottom of its stack, the second all of memory with every access, and mstatus.MPRV is
-//! set with MPP user mode, so that machine mode's loads and stores are held to them as user mode's
-//! would be. Being first, they decide every access, whatever domain is still loaded behind them.
-//! A trap sets MPP to machine mode, so handlers aren't held to anything, and an `mret` to a kernel
-//! thread puts MPP back to user mode by itself. While a user thread runs both are off, and MPRV
-//! clear, as an `mret` to user mode leaves it anyway.
+//! With PMP_STACK_GUARD, the first two entries are the stack guard's while a kernel thread runs. The
+//! first is a naturally aligned power of two with no access over the bottom of its stack, the second
+//! all of memory with every access, and mstatus.MPRV is set with MPP user mode, so that machine mode's
+//! loads and stores are held to them as user mode's would be. Being first, they decide every access,
+//! whatever domain is still loaded behind them. A trap sets MPP to machine mode, so handlers aren't
+//! held to anything, and an `mret` to a kernel thread puts MPP back to user mode by itself. For a user
+//! thread, which has no guard, the domain gets its own first two entries back, and MPRV is clear, as
+//! an `mret` to user mode leaves it anyway. So a domain has every entry, as in Zephyr, whose
+//! supervisor threads run with only the guard's entries, and whose user threads with only their
+//! domain's and their own stack's.
 
 use super::{Access, MemError, MemProtect, Region};
 use core::arch::asm;
+#[cfg(CONFIG_PMP_STACK_GUARD)]
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use hermes_dt::chosen::memprot as node;
 
 const ENTRIES: usize = node::REGIONS as usize;
@@ -29,10 +33,9 @@ const CFG_TOR: u8 = 1 << 3;
 #[cfg(CONFIG_PMP_STACK_GUARD)]
 const CFG_NAPOT: u8 = 3 << 3;
 
-/// Entries the stack guard keeps for itself, ahead of any domain's.
-const GUARD_ENTRIES: usize = if cfg!(CONFIG_PMP_STACK_GUARD) { 2 } else { 0 };
-/// What's left for user mode's domains.
-const DOMAIN_ENTRIES: usize = ENTRIES - GUARD_ENTRIES;
+/// Entries the stack guard borrows from the domain while a kernel thread runs.
+#[cfg(CONFIG_PMP_STACK_GUARD)]
+const GUARD_ENTRIES: usize = 2;
 #[cfg(CONFIG_PMP_STACK_GUARD)]
 const GUARD_SIZE: usize = hermes_config::PMP_STACK_GUARD_MIN_SIZE as usize;
 #[cfg(CONFIG_PMP_STACK_GUARD)]
@@ -48,19 +51,42 @@ const MSTATUS_MPP: usize = 3 << 11;
 #[cfg(CONFIG_PMP_STACK_GUARD)]
 const GUARD_CFG_BITS: usize = 0xffff;
 
-/// The guard's configuration bytes as they are, for a domain's to be written beside.
+/// Whether the guard has the first two entries now, rather than the domain.
 #[cfg(CONFIG_PMP_STACK_GUARD)]
-fn guard_cfg() -> [u8; GUARD_ENTRIES] {
-    let word: usize;
-    // SAFETY: reads a CSR.
-    unsafe { asm!("csrr {}, pmpcfg0", out(reg) word) };
-    [word as u8, (word >> 8) as u8]
+static GUARD_ON: AtomicBool = AtomicBool::new(false);
+/// The domain's first two entries, their addresses and their configuration bytes, kept for when the
+/// guard gives them back.
+#[cfg(CONFIG_PMP_STACK_GUARD)]
+static DOMAIN_LOW: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+
+/// A domain's entry `index`'s address, kept aside if it's one the guard has.
+fn write_domain_addr(index: usize, value: usize) {
+    #[cfg(CONFIG_PMP_STACK_GUARD)]
+    if index < GUARD_ENTRIES {
+        DOMAIN_LOW[index].store(value, Relaxed);
+        if GUARD_ON.load(Relaxed) {
+            return;
+        }
+    }
+    write_addr(index, value);
+}
+
+/// A domain's configuration bytes, as they're to be written: with the guard's in place of its first
+/// two while it has them, which are kept aside.
+#[cfg(CONFIG_PMP_STACK_GUARD)]
+fn with_guard(cfg: &mut [u8; CFG_BYTES]) {
+    DOMAIN_LOW[2].store(usize::from(cfg[0]) | usize::from(cfg[1]) << 8, Relaxed);
+    if GUARD_ON.load(Relaxed) {
+        let word: usize;
+        // SAFETY: reads a CSR.
+        unsafe { asm!("csrr {}, pmpcfg0", out(reg) word) };
+        cfg[0] = word as u8;
+        cfg[1] = (word >> 8) as u8;
+    }
 }
 
 #[cfg(not(CONFIG_PMP_STACK_GUARD))]
-fn guard_cfg() -> [u8; GUARD_ENTRIES] {
-    []
-}
+fn with_guard(_cfg: &mut [u8; CFG_BYTES]) {}
 
 /// One entry's address register. They can't be indexed, as CSR numbers are immediates.
 fn write_addr(index: usize, value: usize) {
@@ -124,7 +150,7 @@ impl MemProtect for Pmp {
     }
 
     fn update_domain(_domain: u16, regions: &[Region]) -> Result<(), MemError> {
-        if regions.len() > DOMAIN_ENTRIES {
+        if regions.len() > ENTRIES {
             return Err(MemError::TooManyRegions);
         }
         let (sorted, count) = in_order(regions);
@@ -134,7 +160,7 @@ impl MemProtect for Pmp {
             used += if end == Some(region.start) { 1 } else { 2 };
             end = Some(region.start + region.size);
         }
-        if used > DOMAIN_ENTRIES {
+        if used > ENTRIES {
             return Err(MemError::TooManyRegions);
         }
         Ok(())
@@ -144,21 +170,22 @@ impl MemProtect for Pmp {
 
     fn activate(_domain: u16, regions: &[Region]) {
         let mut cfg = [0; CFG_BYTES];
-        // The guard's entries stay as they are: a kernel thread can change the domain it's in.
-        cfg[..GUARD_ENTRIES].copy_from_slice(&guard_cfg());
-        // Off first, so no half-programmed entry is ever in force.
+        // Off first, so no half-programmed entry is ever in force. The guard's stay as they are: a
+        // kernel thread can change the domain that's loaded.
+        with_guard(&mut cfg);
         write_cfg(&cfg);
+        cfg = [0; CFG_BYTES];
         let (sorted, count) = in_order(regions);
-        let mut index = GUARD_ENTRIES;
+        let mut index = 0;
         let mut end = None;
         for region in &sorted[..count] {
             // Whatever's in the entry before a top-of-range entry is where it starts from.
             if end != Some(region.start) {
-                write_addr(index, region.start >> 2);
+                write_domain_addr(index, region.start >> 2);
                 index += 1;
             }
             end = Some(region.start + region.size);
-            write_addr(index, (region.start + region.size) >> 2);
+            write_domain_addr(index, (region.start + region.size) >> 2);
             cfg[index] = CFG_TOR
                 | match region.access {
                     Access::ReadExecute => CFG_R | CFG_X,
@@ -167,12 +194,13 @@ impl MemProtect for Pmp {
                 };
             index += 1;
         }
+        with_guard(&mut cfg);
         write_cfg(&cfg);
     }
 
     fn deactivate() {
         let mut cfg = [0; CFG_BYTES];
-        cfg[..GUARD_ENTRIES].copy_from_slice(&guard_cfg());
+        with_guard(&mut cfg);
         write_cfg(&cfg);
     }
 
@@ -186,7 +214,7 @@ impl MemProtect for Pmp {
 
     #[cfg(CONFIG_PMP_STACK_GUARD)]
     fn set_stack_guard(start: usize) {
-        // SAFETY: machine mode's own loads and stores stop being held to anything, the guard's two
+        // SAFETY: machine mode's own loads and stores stop being held to anything, the first two
         // entries go off, and the stack this runs on isn't the one about to be guarded.
         unsafe {
             asm!(
@@ -197,9 +225,16 @@ impl MemProtect for Pmp {
             )
         };
         if start == 0 {
+            // The domain's own, for a user thread.
+            GUARD_ON.store(false, Relaxed);
+            write_addr(0, DOMAIN_LOW[0].load(Relaxed));
+            write_addr(1, DOMAIN_LOW[1].load(Relaxed));
+            // SAFETY: as the domain had them, for user mode.
+            unsafe { asm!("csrs pmpcfg0, {}", in(reg) DOMAIN_LOW[2].load(Relaxed)) };
             return;
         }
         debug_assert!(start.is_multiple_of(GUARD_SIZE));
+        GUARD_ON.store(true, Relaxed);
         let guard_cfg = usize::from(CFG_NAPOT) | usize::from(CFG_NAPOT | CFG_R | CFG_W | CFG_X) << 8;
         // A naturally aligned power of two is its start with the low bits set, but for the one
         // above them, the size: so says NAPOT. All ones is all of memory.

@@ -5742,8 +5742,11 @@ dynamic threads and POSIX's alike, and growing it would change every stack's siz
 
 **Armv7-M.** The guard is region `REGIONS - 1`, the highest, which wins where regions overlap: no access for privileged
 code too, `XN`, over the guard's 32 bytes, the smallest region and the 8 words an exception stacks, or 128 with an FP
-context, whose frame is 26 words and an alignment word, so no part of a frame stacked at the guard lands below it. User
-mode's domains have the other seven. A thread that reaches the guard takes MemManage, exception 4, often a stacking
+context, whose frame is 26 words and an alignment word, so no part of a frame stacked at the guard lands below it. It's
+also a domain's last region: the guard borrows it while a kernel thread runs, keeping what the domain had there aside, and
+gives it back for a user thread, so a domain still has all eight. That's how Zephyr comes out too, whose supervisor threads
+run with no domain regions at all, only the guard's, and its user threads with theirs; and the loader's modules, which
+need all eight on an M3, fit as before (`tests/loader` found it, when the guard first took one away for good). A thread that reaches the guard takes MemManage, exception 4, often a stacking
 error, with its frame in the guard; the kernel's fatal path turns the MPU off before reading that frame, as reading it
 would fault again in the handler, then in HardFault, and lock the core up.
 
@@ -5753,9 +5756,12 @@ permission, and while a kernel thread runs, `mstatus.MPRV` is set with MPP user 
 as user mode's would be, by those two, which decide every access as they come first, whatever domain is still loaded
 behind them. A trap sets MPP to machine mode, so handlers run unchecked under MPRV; the trap frame's `mstatus` puts it
 back, and an `mret` to machine mode leaves MPP user mode again by itself, so a preempted kernel thread resumes guarded.
-For a user thread both entries go off and MPRV clear, as an `mret` to user mode would leave it anyway; `activate` and
-`deactivate` keep the guard's two configuration bytes as they find them, as a kernel thread can change the domain
-that's loaded, and domains have two entries fewer: 14 on `virt`, 6 on a U54. An access fault in the kernel, under MPRV,
+The two are borrowed from the loaded domain, as Armv7-M's region is: for a user thread the domain gets them back, with
+MPRV clear, as an `mret` to user mode would leave it anyway, and while the guard has them `activate` and `deactivate`
+keep the domain's aside, as a kernel thread can change the domain that's loaded. So domains keep all 16 entries on
+`virt` and all 8 on a U54, which `tests/loader`'s modules need there. A whole-cache operation goes over all of RAM, the
+guard included, and Zicbom's `cbo.*` are held to PMP as stores are, so on a Zicbom board the kernel's `data_all` runs
+with MPRV clear, 64 lines at a time with interrupts masked, as a switch in between would set it again. An access fault in the kernel, under MPRV,
 within 4 KiB of the stack pointer, is the guard's, and the trap path goes to the interrupt stack before it saves
 anything, as the stack it came on is what's at fault; with no frame saved, that fault has no registers for a core dump,
 as the MMU's guard page fault doesn't either. So `PMP_STACK_GUARD_MIN_SIZE` doesn't have to hold a trap frame, as

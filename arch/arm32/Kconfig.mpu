@@ -28,7 +28,8 @@ config MPU_STACK_GUARD
 	  A region nothing may access, privileged code included, at the bottom of the running
 	  thread's stack, moved there at every switch, and so the fault a thread runs into when it
 	  overflows. On the Armv7-M MPU, as Zephyr's: the highest region, which wins where it
-	  overlaps another, so user mode's domains have one region fewer. 32 bytes, the smallest
+	  overlaps another, borrowed from the loaded domain while a kernel thread runs and given back
+	  for a user thread, which has no guard, so domains keep every region. 32 bytes, the smallest
 	  region and the size of the frame an exception stacks, aligned to its size above the
 	  STACK_SENTINEL canary. Armv8-M has BUILTIN_STACK_GUARD instead; PMSAv8-R has neither yet.
 
