@@ -143,6 +143,8 @@ pub mod reset;
 pub mod retention;
 #[cfg(CONFIG_RTIO)]
 pub mod rtio;
+#[cfg(CONFIG_SEMIHOST)]
+pub mod semihost;
 #[cfg(CONFIG_SENSOR)]
 pub mod sensor;
 #[cfg(CONFIG_SETTINGS)]

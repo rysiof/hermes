@@ -961,6 +961,21 @@ pub fn boot_el() -> u8 {
 const SEMIHOSTING_SYS_EXIT: u64 = 0x18;
 const ADP_STOPPED_APPLICATION_EXIT: u64 = 0x20026;
 
+/// Zephyr's `semihost_exec`: the call `op`, on the block of 64-bit words at `args`, by A64's
+/// `hlt 0xf000`, and what the host answered.
+///
+/// # Safety
+///
+/// `args` is the block `op` reads, and whatever it names the host may write: a buffer for a read.
+#[cfg(CONFIG_SEMIHOST)]
+pub unsafe fn semihost_exec(op: usize, args: *mut usize) -> isize {
+    let result: isize;
+    // SAFETY: a semihosting call; the host reads the block and what it points to, as the caller
+    // says it may, and writes only x0.
+    unsafe { asm!("hlt #0xf000", inout("x0") op => result, in("x1") args, options(nostack)) };
+    result
+}
+
 unsafe extern "C" {
     static __vectors: u8;
     fn __thread_start();

@@ -23,6 +23,7 @@ config ARM
 	select ARCH_IS_SET
 	select ARCH_SUPPORTS_COREDUMP if CPU_CORTEX_M
 	select ARCH_SUPPORTS_SMP if CPU_AARCH32_CORTEX_A && INTC_GICV2 && !CPU_CORTEX_A9 && !ARM32_ZYNQ_SLCR && !FPU
+	select ARCH_HAS_SEMIHOST
 	help
 	  The Rust target is the board's platform's, thumbv6m to armv7a: Kconfig runs after the
 	  toolchain is chosen, so this has to agree with it, not choose it.
@@ -33,6 +34,7 @@ config ARM64
 	select 64BIT
 	select ARCH_SUPPORTS_COREDUMP
 	select ARCH_SUPPORTS_SMP if INTC_GICV3 && !FPU
+	select ARCH_HAS_SEMIHOST
 	select CPU_HAS_FPU
 	select CPU_HAS_DCACHE
 	select CPU_HAS_ICACHE
@@ -42,6 +44,7 @@ config RISCV
 	select ARCH_IS_SET
 	select ARCH_SUPPORTS_COREDUMP
 	select ARCH_SUPPORTS_SMP if !RISCV_S_MODE && !FPU
+	select ARCH_HAS_SEMIHOST
 	# fence.i, which every core here has.
 	select CPU_HAS_ICACHE
 
@@ -58,6 +61,8 @@ config XTENSA
 	select ARCH_IS_SET
 	# Zephyr's dc233c SoC selects it. Hermes's one Xtensa is QEMU's dc233c, with no SoC symbol.
 	select ARCH_SUPPORTS_COREDUMP
+	# By the simulator's own calls, simcall, which QEMU's -semihosting answers.
+	select ARCH_HAS_SEMIHOST
 	select NEW_ARCH_NO_CACHE
 
 config MIPS
@@ -115,6 +120,13 @@ config ARCH_SUPPORTS_SMP
 	help
 	  The port can start the other CPUs and the interrupt controller can interrupt them. Not
 	  Zephyr's: it gates SMP on USE_SWITCH, which has no meaning here.
+
+config ARCH_HAS_SEMIHOST
+	bool
+	help
+	  The port has semihosting's trap, for a debugger or emulator on the host to answer: bkpt 0xab
+	  on Cortex-M, svc 0x123456 on Cortex-A and R, hlt 0xf000 on arm64, ebreak between slli and
+	  srai on RISC-V, and simcall on Xtensa.
 
 config CPU_HAS_FPU
 	bool
@@ -192,6 +204,15 @@ config HW_STACK_PROTECTION
 	  on Armv7-M, an MPU region (MPU_STACK_GUARD); on RISC-V in machine mode, a PMP entry
 	  (PMP_STACK_GUARD). Zephyr's defaults to off; it's on here, as it costs a few register
 	  writes at a switch.
+
+config SEMIHOST
+	bool "Semihosting: the host's files and console"
+	depends on ARCH_HAS_SEMIHOST
+	help
+	  hermes::semihost, Zephyr's semihost_exec and its calls: open, read, write, seek, flen and
+	  close a file on the host, and read and write its console. Only with a debugger or an
+	  emulator that answers, such as QEMU with -semihosting-config enable=on: without one the trap
+	  is a fault, or a breakpoint that's never taken.
 
 config FPU
 	bool "The floating point unit, with a context per thread"

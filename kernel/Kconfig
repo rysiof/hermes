@@ -531,6 +531,14 @@ config CONSOLE_INPUT_BUFFER_SIZE
 	default 256
 	depends on CONSOLE_INPUT
 
+config SEMIHOST_CONSOLE
+	bool "The console by semihosting, not the chosen UART"
+	depends on SEMIHOST && !CONSOLE_INPUT && !SHELL
+	help
+	  What's printed goes to the host by SYS_WRITEC, a byte a call, as Zephyr's semihosting
+	  console does: QEMU writes it to its standard error, or to a -semihosting-config chardev.
+	  Output only, so not with what reads the console. The UART is still set up, and unused.
+
 config WORKQUEUE
 	bool "Work queues"
 	default y

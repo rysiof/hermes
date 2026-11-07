@@ -614,6 +614,8 @@ def read_feeds(paths):
 
 # Descriptors every run of QEMU inherits, for peers made before it starts: see echo_peer.
 EXTRA_FDS = []
+# Where QEMU runs, if not here: the directory semihosting's relative paths name. See prepare_semihost.
+RUN_DIR = None
 
 
 def run_image(cmd, timeout, env=None, session_steps=None, echo=True, bench=None, monitor=None, feeds=None):
@@ -628,6 +630,7 @@ def run_image(cmd, timeout, env=None, session_steps=None, echo=True, bench=None,
         stderr=subprocess.STDOUT,
         env=env,
         pass_fds=fds,
+        cwd=RUN_DIR,
     )
     chunks = []
     if monitor:
@@ -842,6 +845,39 @@ def prepare_disk(args):
     return path, [arg.replace("{file}", path) for arg in args.disk_arg]
 
 
+def prepare_semihost(args):
+    """A directory of the test's own for QEMU to run in, so that the paths an image opens by semihosting
+    are in it, with the files `--semihost-put` asks for: the host's side of the image's files."""
+    global RUN_DIR
+    RUN_DIR = os.path.join(os.environ.get("TEST_TMPDIR", tempfile.gettempdir()), "semihost")
+    os.makedirs(RUN_DIR, exist_ok=True)
+    for item in args.semihost_put:
+        name, text = item.split("=", 1)
+        with open(os.path.join(RUN_DIR, name), "w", encoding="utf-8") as f:
+            f.write(text)
+    # What the command names, it names from here.
+    args.image = os.path.abspath(args.image)
+    if args.secure_image:
+        args.secure_image = os.path.abspath(args.secure_image)
+
+
+def check_semihost(args):
+    """What the image left in the files it wrote on the host."""
+    problems = []
+    for item in args.semihost_expect:
+        name, text = item.split("=", 1)
+        path = os.path.join(RUN_DIR, name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                found = f.read()
+        except OSError as error:
+            problems.append(f"expected the image to have written {name} on the host: {error}")
+            continue
+        if found != text:
+            problems.append(f"expected {name} on the host to hold {text!r}, and it holds {found!r}")
+    return problems
+
+
 def load_disk_peer(path):
     """A script that prepares a disk before the run and checks it after, with tools of its own: for
     filesystems that the host's FAT tools don't know. It has `prepare(path, args)` and `check(path, args)`,
@@ -1038,6 +1074,12 @@ def main():
         "--disk-expect-listing", action="append", default=[], help="mdir must list NAME with this text, as NAME=text."
     )
     parser.add_argument("--disk-fsck", action="store_true", help="Run fsck.fat on the disk after.")
+    parser.add_argument(
+        "--semihost-put", action="append", default=[], help="NAME=text in QEMU's directory, for semihosting, first."
+    )
+    parser.add_argument(
+        "--semihost-expect", action="append", default=[], help="NAME=text must be in QEMU's directory after."
+    )
     parser.add_argument("--disk-peer", help="A script with prepare(path, args) and check(path, args) for the disk.")
     parser.add_argument("--disk-peer-arg", action="append", default=[], help="What the disk's script is told.")
     parser.add_argument(
@@ -1118,6 +1160,9 @@ def main():
     if args.transcript:
         with open(args.transcript, encoding="utf-8") as f:
             args.transcript_patterns = read_transcript(f.read())
+
+    if args.semihost_put or args.semihost_expect:
+        prepare_semihost(args)
 
     disk = None
     disk_peer = load_disk_peer(args.disk_peer) if args.disk_peer else None
@@ -1264,6 +1309,9 @@ def main():
         problems = check_disk(disk, args)
         if disk_peer:
             problems += disk_peer.check(disk, args.disk_peer_arg)
+
+    if not problems and RUN_DIR:
+        problems = check_semihost(args)
 
     if not problems and audio_wav:
         with open(args.audio_expect, encoding="utf-8") as f:

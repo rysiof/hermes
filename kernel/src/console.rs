@@ -18,6 +18,9 @@ impl Console {
     }
 
     fn put(&mut self, byte: u8) {
+        #[cfg(CONFIG_SEMIHOST_CONSOLE)]
+        crate::semihost::poll_out(byte);
+        #[cfg(not(CONFIG_SEMIHOST_CONSOLE))]
         CONSOLE.putc(byte);
         #[cfg(CONFIG_SHELL)]
         {

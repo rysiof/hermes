@@ -972,6 +972,36 @@ unsafe extern "C" {
 
 const STATUS_IE: usize = csr::STATUS_IE;
 
+/// Zephyr's `semihost_exec`: the call `op`, on the block of words at `args`, and what the host
+/// answered. The trap is `ebreak` between `slli x0, x0, 0x1f` and `srai x0, x0, 7`, which is what
+/// tells QEMU, or a debugger, that it's a call and not a breakpoint: all three uncompressed, and in
+/// one page, which the alignment sees to.
+///
+/// # Safety
+///
+/// `args` is the block `op` reads, and whatever it names the host may write: a buffer for a read.
+#[cfg(CONFIG_SEMIHOST)]
+pub unsafe fn semihost_exec(op: usize, args: *mut usize) -> isize {
+    let result: isize;
+    // SAFETY: a semihosting call; the host reads the block and what it points to, as the caller
+    // says it may, and writes only a0.
+    unsafe {
+        asm!(
+            ".option push",
+            ".option norvc",
+            ".balign 16",
+            "slli x0, x0, 0x1f",
+            "ebreak",
+            "srai x0, x0, 7",
+            ".option pop",
+            inout("a0") op => result,
+            in("a1") args,
+            options(nostack),
+        );
+    }
+    result
+}
+
 /// The test device on QEMU's `virt`.
 #[cfg(not(CONFIG_RISCV_SEMIHOSTING_EXIT))]
 mod board {

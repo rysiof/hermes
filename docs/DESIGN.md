@@ -5883,6 +5883,47 @@ kept only when Dirty, the trap leaving FS Dirty, and a new thread starting with 
 A new thread's switch frame not being cleared isn't, as every static stack starts as zeroes, so nothing tests it: it's for a
 stack that's used again.
 
+### 7.56 Semihosting: the host's files and console
+
+Item 2f of `docs/ARCH_ALIGNMENT.md`. Semihosting was how a run ended, and the TrustZone Secure image's entropy (§7.40): a
+trap at each place, with nothing to call it by. Now it's Zephyr's API. `ARCH_HAS_SEMIHOST`, hidden, is selected by `ARM`,
+`ARM64`, `RISCV` and `XTENSA`; `SEMIHOST` depends on it and builds `hermes::semihost`, which is Zephyr's
+`arch/common/semihost.c`; each port's `semihost_exec(op, args)` is its trap, compiled only with `SEMIHOST`. All *runs*.
+
+| Port | Trap | Notes |
+|---|---|---|
+| Cortex-M | `bkpt 0xab` | Thumb, v6-M included |
+| Cortex-A and R | `svc 0x123456` | They run in Arm state here. QEMU takes the call before the SVC exception, in the kernel's mode |
+| arm64 | `hlt 0xf000` | The block is of 64-bit words |
+| RISC-V | `slli x0, x0, 0x1f`; `ebreak`; `srai x0, x0, 7` | Uncompressed (`.option norvc`) and 16-byte aligned, so the three are in one page, which is what QEMU checks before it reads the words either side of the `ebreak` |
+| Xtensa | `simcall` | QEMU's `-semihosting` on Xtensa answers the simulator's own calls, POSIX's by number (`open` 5, `read` 3, `write` 4, `close` 6, `lseek` 19), not Arm's. The port maps Arm's onto them: `SYS_OPEN`'s modes to `O_` flags, `SYS_READ` and `SYS_WRITE`'s answers to what's left over, `SYS_FLEN` to seeking to the end and back, `:tt` to descriptors 0 and 1. QEMU hands `open`'s flags to the host unchanged, so they're Linux's. Zephyr's `break 1, 14`, OpenOCD's convention, only raises a debug exception in QEMU |
+
+The wrappers are Zephyr's, with Rust's results: `open(path, OpenMode) -> Result<Fd, Error>`, `close`, `flen`, `seek(fd,
+offset)`, `read(fd, &mut [u8])`, `write(fd, &[u8])`, `poll_in`, `poll_out`, and `exec(Instr, args)` for the rest. `read`
+answers what it read, where Zephyr's answers what was left on a short read; nothing left is `Error::EndOfFile`. An error
+is `Error::Host(errno)`, by `SYS_ERRNO`, or -1 on Xtensa, whose calls have none to ask for.
+
+`SEMIHOST_CONSOLE`, in `kernel/Kconfig`, is Zephyr's console backend: `console::Console::put`, which all printing goes
+through, calls `semihost::poll_out` instead of the chosen UART's `putc`. QEMU writes it to its standard error, which the
+runner reads with standard output. It's output only, so it depends on `!CONSOLE_INPUT && !SHELL`.
+
+**The host's end.** QEMU resolves a relative path against its own working directory, which under Bazel is the test's runfiles
+tree. So `hermes_test` has `semihost_put` and `semihost_expect`, `NAME=text` each: with either, `tools/qemu_runner` makes
+`$TEST_TMPDIR/semihost`, writes the files to put there, runs QEMU in it (with the image's path made absolute) and afterwards
+holds the files to expect to their text. The test stays hermetic, and the host, not the image, is the other end of each file.
+
+**Tests.** `tests/semihost:semihost` on `qemu_cortex_m0`, `m3`, `a9`, `a15`, `r52`, `arm64` and `xtensa`, and
+`semihost_riscv` on `qemu_riscv32` and `riscv64`, with `-semihosting-config enable=on,target=native` added, as `virt` ends by
+its test device and has no semihosting otherwise: a file written, measured and read back; seeking into one, a short read at its
+end and then `EndOfFile`, and `flen` not moving the position; reading `from_host.txt`, which the runner put there; writing
+`to_host.txt`, which the runner checks; a missing file's `ENOENT`; and the host's console by `poll_out` and `:tt`.
+`tests/semihost:console` runs with `SEMIHOST_CONSOLE` on `qemu_cortex_m3`, `r52` and `arm64`. Not tested: append, as QEMU's
+Arm semihosting writes an `a` mode file from its start.
+
+**Mutations.** Five, in `arch:`: a write of no bytes (Cortex-M3), a read answering what it left rather than what it read
+(arm64), the RISC-V sequence with `srai` first, so the `ebreak` is a breakpoint (riscv32), Xtensa's `open` with GDB's flag
+values, which QEMU passes to Linux as they are, and the runner leaving the host's file empty. Each is caught.
+
 ## 8. Physical boards
 
 None yet. The nearest are the three real boards of §7.47, built for the boards themselves and run on Renode's models of their SoCs.
