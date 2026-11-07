@@ -30,6 +30,11 @@ fn writes_fault() -> bool {
         // image knows by what's written here by its test.
         hermes_config::MM_USER_VIRT_PAGES == 17
     }
+    // The MMU notes neither, so a clean page is mapped read-only until it's written.
+    #[cfg(target_arch = "xtensa")]
+    {
+        true
+    }
 }
 
 hermes::ktest! {

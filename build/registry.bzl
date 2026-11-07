@@ -421,11 +421,16 @@ PORT_BOARDS = sorted(
 NEW_ARCH_BOARDS = sorted(_NEW_ARCH_BOARDS.keys())
 # 32-bit x86 with PAE paging, and so user mode: see §7.52 of the design.
 IA32_PAGING_BOARDS = ["qemu_x86", "qemu_x86_lakemont"]
-_NO_USER_MODE_BOARDS = ["qemu_cortex_m0", "qemu_riscv32e", "qemu_riscv32_xip"] + [b for b in NEW_ARCH_BOARDS if b not in IA32_PAGING_BOARDS]
+# Xtensa's dc233c with its MMU, and so user mode: see §7.59 of the design.
+XTENSA_MMU_BOARDS = ["qemu_xtensa"]
+_NO_USER_MODE_BOARDS = ["qemu_cortex_m0", "qemu_riscv32e", "qemu_riscv32_xip"] + [b for b in NEW_ARCH_BOARDS if b not in IA32_PAGING_BOARDS + XTENSA_MMU_BOARDS]
+# User mode, but no loadable modules: nothing links Xtensa's to be loaded anywhere. See §7.59.
+_NO_MODULE_BOARDS = XTENSA_MMU_BOARDS
 SMALL_RAM_BOARDS = ["qemu_cortex_m0", "qemu_riscv32_xip", "hifive1_revb"]
 # The console on these has no interrupt in the devicetree, so nothing can wait for input on it.
 NO_CONSOLE_IRQ_BOARDS = ["qemu_cortex_r52", "qemu_xtensa"]
 PORT_BOARDS_WITH_USER_MODE = [b for b in PORT_BOARDS if b not in _NO_USER_MODE_BOARDS]
+PORT_BOARDS_WITH_MODULES = [b for b in PORT_BOARDS_WITH_USER_MODE if b not in _NO_MODULE_BOARDS]
 PORT_BOARDS_WITH_RAM = [b for b in PORT_BOARDS if b not in SMALL_RAM_BOARDS]
 # Without those whose memory protection can't hold many separate regions in a domain, as user mode's
 # own tests ask for. A U54's eight PMP entries hold an image and a stack and little else.
@@ -522,7 +527,8 @@ MMU_BOARDS = (
     [b for b in _ARM32_AR_BOARDS if "cortex_a" in b] +
     sorted(_ARM64_BOARDS.keys()) +
     RISCV_S_BOARDS +
-    IA32_PAGING_BOARDS
+    IA32_PAGING_BOARDS +
+    XTENSA_MMU_BOARDS
 )
 
 _SD_ARGS = ["-device", "sdhci-pci", "-device", "sd-card,drive=disk0", "-drive", "if=none,id=disk0,format=raw,file={file}"]
@@ -559,5 +565,5 @@ PFLASH_SIZE = {"qemu_arm64": "64M", "qemu_riscv32": "32M", "qemu_riscv64": "32M"
 
 # Every board there is, once each, as samples run on them all unless they need what a board lacks.
 EVERY_BOARD = sorted([b for b in BOARDS.keys() if b not in TRUSTZONE_NS_BOARDS and b not in RENODE_BOARDS])
-# Of those, the ones with user mode, for what loads modules. Not with SMP, as Kconfig has it.
-EVERY_BOARD_WITH_USER_MODE = sorted(ALL_BOARDS + PORT_BOARDS_WITH_USER_MODE)
+# Of those, the ones that load modules, which run in user mode. Not with SMP, as Kconfig has it.
+EVERY_BOARD_WITH_MODULES = sorted(ALL_BOARDS + PORT_BOARDS_WITH_MODULES)

@@ -1,5 +1,5 @@
 load("//build:defs.bzl", "hermes_module", "hermes_sample")
-load("//build:registry.bzl", "DISK_ARGS", "EVERY_BOARD_WITH_USER_MODE")
+load("//build:registry.bzl", "DISK_ARGS", "EVERY_BOARD_WITH_MODULES")
 
 # Two versions of a key-value service, which register the same name.
 [hermes_module(
@@ -32,7 +32,7 @@ hermes_sample(
         "protocol.rs",
         "store.rs",
     ],
-    boards = EVERY_BOARD_WITH_USER_MODE,
+    boards = EVERY_BOARD_WITH_MODULES,
     compile_data = ["manifest.json"],
     conf = "prj.conf",
     modules = _PACKAGES,

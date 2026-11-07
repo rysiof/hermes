@@ -1,8 +1,10 @@
-//! Xtensa port, on QEMU's `sim` with a dc233c, in the kernel's mode throughout, with the MMU as reset
-//! leaves it, which is the identity. It's the call0 ABI rather than the usual windowed one, which
-//! the compiler has by being told not to have windows. That's a choice: see §7.26 of the design.
+//! Xtensa port, on QEMU's `sim` with a dc233c. It's the call0 ABI rather than the usual windowed one,
+//! which the compiler has by being told not to have windows. That's a choice: see §7.26 of the design.
 //!
-//! It has no user mode: that'd want the TLB refilled from tables by software, which is a port of its own.
+//! With `XTENSA_MMU` the kernel runs in ring 0 on page tables and user threads in ring 3, entering the
+//! kernel by `syscall`; without it everything is ring 0 on the identity map reset leaves. The tables
+//! are `drivers/src/memprot/xtensa_mmu.rs`'s; the misses the hardware can't refill by itself are
+//! resolved by the vectors in `port.s`. See §7.59 of the design.
 //! Stable Rust has no `asm!` for this architecture, so everything that needs an instruction is
 //! a function in `port.s`, which LLVM's assembler makes into a library of this crate's.
 #![no_std]
@@ -29,6 +31,98 @@ unsafe extern "C" {
     fn hermes_xtensa_probe_preempt(seed: usize, iterations: usize) -> usize;
     fn hermes_xtensa_probe_clobber();
     fn hermes_xtensa_probe_switch(seed: usize, f: extern "C" fn()) -> usize;
+    fn hermes_xtensa_probe_privileged();
+    fn hermes_xtensa_enter_user(pc: usize, arg: usize, user_sp: usize, kernel_sp: usize) -> !;
+    static mut hermes_xtensa_kernel_sp: usize;
+}
+
+/// What the MMU's driver needs of the CPU, each an instruction or two in `port.s`.
+#[cfg(CONFIG_XTENSA_MMU)]
+pub mod mmu {
+    #[link(name = "hermes_xtensa_asm", kind = "static")]
+    unsafe extern "C" {
+        fn hermes_xtensa_mmu_prepare(vecbase: usize, alias_entry: u32);
+        fn hermes_xtensa_mmu_set_l1(root: u32);
+        fn hermes_xtensa_mmu_finish();
+        fn hermes_xtensa_set_rasid(rasid: u32);
+        fn hermes_xtensa_tlb_flush();
+        fn hermes_xtensa_tlb_invalidate(addr: usize);
+        static __xtensa_vectors: u8;
+    }
+
+    /// Where the vectors' alias starts: a megabyte that ITLB and DTLB way 4 map for good, to the
+    /// megabyte the vectors are in. Nothing else is there.
+    pub const VECTOR_ALIAS: usize = 0x3000_0000;
+    const MIB: usize = 1 << 20;
+    /// Readable and executable, for ring 0, the cache bypassed.
+    const ALIAS_ATTR: u32 = 1;
+
+    /// The window and the alias, and the vectors at the alias. The identity map of reset is still
+    /// what's used for everything else.
+    pub fn prepare() {
+        let vectors = &raw const __xtensa_vectors as usize;
+        let alias = VECTOR_ALIAS + (vectors & (MIB - 1));
+        // SAFETY: the alias is of the vectors' own megabyte, so VECBASE there finds them, and nothing
+        // else uses either address range.
+        unsafe { hermes_xtensa_mmu_prepare(alias, (vectors & !(MIB - 1)) as u32 | ALIAS_ATTR) };
+    }
+
+    /// The same function at the vectors' alias, where its fetches never miss. What changes the
+    /// auto-refill ways runs there: a fetch refilled in the middle of it, from a page of tables not yet
+    /// taken away, would put back an entry of the map being left.
+    fn at_alias(function: usize) -> usize {
+        let vectors = &raw const __xtensa_vectors as usize;
+        debug_assert!(function & !(MIB - 1) == vectors & !(MIB - 1));
+        VECTOR_ALIAS + (function & (MIB - 1))
+    }
+
+    /// Starts using the L1 table at `root`, which maps the kernel as every other does.
+    pub fn set_l1(root: u32) {
+        // SAFETY: the same code, in `.text.vectors`, at the alias `prepare` made. What's mapped for the
+        // kernel is the same in every map, so the caller goes on running.
+        unsafe {
+            let set: unsafe extern "C" fn(u32) =
+                core::mem::transmute(at_alias(hermes_xtensa_mmu_set_l1 as *const () as usize));
+            set(root)
+        };
+    }
+
+    /// From here on only the tables map anything, but for the alias and the L1 table.
+    pub fn finish() {
+        // SAFETY: as above. The tables in use map all the kernel does, and the vectors resolve the misses.
+        unsafe {
+            let finish: unsafe extern "C" fn() =
+                core::mem::transmute(at_alias(hermes_xtensa_mmu_finish as *const () as usize));
+            finish()
+        };
+    }
+
+    /// The ASIDs of the four rings: ring 0's must be 1, and all four differ.
+    pub fn set_rasid(rasid: u32) {
+        // SAFETY: the kernel's ring keeps its ASID, and nothing is cached for the others that a change
+        // would make wrong: `set_l1` flushes what was.
+        unsafe { hermes_xtensa_set_rasid(rasid) };
+    }
+
+    /// Drops everything the auto-refill ways have.
+    pub fn flush() {
+        // SAFETY: as for `set_l1`, and it only makes the hardware refill what it had.
+        unsafe {
+            let flush: unsafe extern "C" fn() =
+                core::mem::transmute(at_alias(hermes_xtensa_tlb_flush as *const () as usize));
+            flush()
+        };
+    }
+
+    /// Drops what the auto-refill ways have where this page would go.
+    pub fn invalidate(addr: usize) {
+        // SAFETY: as above.
+        unsafe {
+            let invalidate: unsafe extern "C" fn(usize) =
+                core::mem::transmute(at_alias(hermes_xtensa_tlb_invalidate as *const () as usize));
+            invalidate(addr)
+        };
+    }
 }
 
 /// With interrupts masked.
@@ -73,9 +167,23 @@ const SYS_EXIT: usize = 1;
 const SYS_WRITE: usize = 4;
 const STDOUT: usize = 1;
 
+/// With the MMU, QEMU finds the memory a `simcall` names through the TLB as it stands, without a
+/// refill: a page the TLB doesn't have, nor the page of tables for it, is a call that fails. So the
+/// first and last bytes are read just before, which puts their pages there.
+fn touch(start: usize, len: usize) {
+    if len > 0 {
+        // SAFETY: the caller's memory, which it's about to hand to the simulator.
+        unsafe {
+            (start as *const u8).read_volatile();
+            ((start + len - 1) as *const u8).read_volatile();
+        }
+    }
+}
+
 /// By what QEMU has `sim` do, which is all the console the machine has.
 pub fn console_write(byte: u8) {
     let byte = [byte];
+    touch(byte.as_ptr() as usize, 1);
     // SAFETY: QEMU reads the one byte, and it's there.
     unsafe { hermes_xtensa_simcall(SYS_WRITE, STDOUT, byte.as_ptr() as usize, 1) };
 }
@@ -113,6 +221,7 @@ pub unsafe fn semihost_exec(op: usize, args: *mut usize) -> isize {
         0x01 => {
             // SAFETY: the name is `arg(2)` bytes long, as the caller says.
             let name = unsafe { core::slice::from_raw_parts(arg(0) as *const u8, arg(2)) };
+            touch(arg(0), arg(2) + 1);
             let mode = arg(1);
             if name == b":tt" {
                 return if mode < 4 { STDIN as isize } else { STDOUT as isize };
@@ -130,21 +239,27 @@ pub unsafe fn semihost_exec(op: usize, args: *mut usize) -> isize {
         }
         0x02 => call(SYS_CLOSE, arg(0), 0, 0).min(0),
         // SYS_WRITEC and SYS_WRITE0: a character, or a string up to its NUL.
-        0x03 => call(SYS_WRITE, STDOUT, args as usize, 1).min(0),
+        0x03 => {
+            touch(args as usize, 1);
+            call(SYS_WRITE, STDOUT, args as usize, 1).min(0)
+        }
         0x04 => {
             // SAFETY: the caller's string ends in a NUL.
             let length = unsafe { core::ffi::CStr::from_ptr(args as *const core::ffi::c_char) }.count_bytes();
+            touch(args as usize, length);
             call(SYS_WRITE, STDOUT, args as usize, length).min(0)
         }
         // SYS_WRITE and SYS_READ answer what's left over, not what was done.
         0x05 | 0x06 => {
             let what = if op == 0x05 { SYS_WRITE } else { SYS_READ };
+            touch(arg(1), arg(2));
             let done = call(what, arg(0), arg(1), arg(2));
             if done < 0 { -1 } else { arg(2) as isize - done }
         }
         // SYS_READC.
         0x07 => {
             let mut byte = 0u8;
+            touch(&raw mut byte as usize, 1);
             if call(SYS_READ, STDIN, &raw mut byte as usize, 1) == 1 {
                 byte as isize
             } else {
@@ -208,11 +323,17 @@ unsafe impl Arch for Cpu {
         Context { sp }
     }
 
-    unsafe fn enter_user(_pc: usize, _arg: usize, _user_sp: usize, _kernel_sp: usize) -> ! {
-        unreachable!("this port has no user mode: CONFIG_USERSPACE isn't set")
+    /// Ring 3, with the argument in a2 and a return address of 0, so what returns faults.
+    unsafe fn enter_user(pc: usize, arg: usize, user_sp: usize, kernel_sp: usize) -> ! {
+        // SAFETY: the caller's: the thread's domain is active, and `kernel_sp` is the top of the stack
+        // this runs on. Aligned to 16, as call0 has a stack at a call.
+        unsafe { hermes_xtensa_enter_user(pc, arg, user_sp & !15, kernel_sp) }
     }
 
-    fn set_kernel_stack(_kernel_sp: usize) {}
+    fn set_kernel_stack(kernel_sp: usize) {
+        // SAFETY: interrupts are masked, and only a trap from ring 3 reads it.
+        unsafe { (&raw mut hermes_xtensa_kernel_sp).write_volatile(kernel_sp) };
+    }
 
     /// With the MMU as it's left at reset, nothing here is cached. So there's only this CPU's own
     /// fetching to wait for.
@@ -221,8 +342,10 @@ unsafe impl Arch for Cpu {
         unsafe { hermes_xtensa_isync() };
     }
 
+    /// Reads PS, which ring 3 can't.
     fn probe_privileged_operation() {
-        // There's no less privileged mode for this to fail in.
+        // SAFETY: only reads a register.
+        unsafe { hermes_xtensa_probe_privileged() };
     }
 
     fn reschedule() {
@@ -290,6 +413,42 @@ unsafe impl Arch for Cpu {
     fn probe_regs_survive_switch(seed: usize, f: extern "C" fn()) -> bool {
         // SAFETY: as for the other probes, and `f` follows the C ABI.
         unsafe { hermes_xtensa_probe_switch(seed, f) != 0 }
+    }
+}
+
+/// What the trap path asks of an exception the tables could have caused, with interrupts masked, on
+/// the stack of the thread that took it, with everything saved: whether paging has seen to it, so the
+/// access can be tried again. Always there, as `port.s` has no `cfg`, and false without paging.
+#[unsafe(no_mangle)]
+extern "C" fn hermes_xtensa_page_fault(cause: usize, address: usize, ps: usize) -> bool {
+    #[cfg(CONFIG_DEMAND_PAGING)]
+    {
+        use hermes_arch_api::{FAULT_EXECUTE, FAULT_INTERRUPTS_ON, FAULT_USER, FAULT_WRITE, hermes_page_fault};
+        const INSTRUCTION_PROHIBITED: usize = 20;
+        const LOAD_PROHIBITED: usize = 28;
+        const STORE_PROHIBITED: usize = 29;
+        const PS_INTLEVEL: usize = 0xf;
+        const PS_RING: usize = 0xc0;
+        let mut flags = match cause {
+            INSTRUCTION_PROHIBITED => FAULT_EXECUTE,
+            LOAD_PROHIBITED => 0,
+            STORE_PROHIBITED => FAULT_WRITE,
+            // A miss or a ring the tables can't have made right.
+            _ => return false,
+        };
+        if ps & PS_RING != 0 {
+            flags |= FAULT_USER;
+        }
+        if ps & PS_INTLEVEL == 0 {
+            flags |= FAULT_INTERRUPTS_ON;
+        }
+        // SAFETY: the trap path saved everything, so this is thread level on this thread's stack.
+        unsafe { hermes_page_fault(address, flags) }
+    }
+    #[cfg(not(CONFIG_DEMAND_PAGING))]
+    {
+        let _ = (cause, address, ps);
+        false
     }
 }
 

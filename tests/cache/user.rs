@@ -32,8 +32,17 @@ fn invalidates() {
         core::arch::asm!("mov cr0, {}", in(reg) 1u64 << 30);
         #[cfg(target_arch = "x86")]
         core::arch::asm!("mov cr0, {}", in(reg) 1u32 << 30);
+        #[cfg(target_arch = "xtensa")]
+        hermes_xtensa_probe_dhi(address);
     }
     hermes::user::exit(0xbad);
+}
+
+// `dhi`, by the port, as there's no asm! on Xtensa. `dhwbi` writes back first, so loses nothing, and
+// is anyone's, as `clflush` is on x86.
+#[cfg(target_arch = "xtensa")]
+unsafe extern "C" {
+    fn hermes_xtensa_probe_dhi(address: usize);
 }
 
 fn cleans() {
@@ -99,7 +108,7 @@ hermes::ktest! {
     }
 
     fn cleaning_and_invalidating_data_is_for_the_kernel() {
-        if !cfg!(any(target_arch = "x86", target_arch = "x86_64")) {
+        if !cfg!(any(target_arch = "x86", target_arch = "x86_64", target_arch = "xtensa")) {
             expect_fault(&T_CLEANS);
         }
     }

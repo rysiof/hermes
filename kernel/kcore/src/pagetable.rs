@@ -68,6 +68,12 @@ pub trait Format {
     fn entry_size() -> usize {
         size_of::<u64>()
     }
+    /// Makes a table one of entries that all read back as zero, as a new table is: memory of zeros,
+    /// unless zero means something to the hardware, as an Xtensa entry of zeros maps page 0 for the
+    /// kernel to read. In place, as a table on the stack would be a page of it.
+    fn clear_table(table: &mut Table) {
+        table.0.fill(0);
+    }
 
     fn table_entry(phys: u64) -> u64;
     /// An entry at `level` linking to the table at `phys`. The same at every level, unless a format's
@@ -281,7 +287,7 @@ impl<'a, F: Format> Pool<'a, F> {
     fn allocate(&mut self, owner: u16) -> Result<usize, OutOfTables> {
         let index = self.owners.iter().position(|o| *o == FREE).ok_or(OutOfTables)?;
         self.owners[index] = owner;
-        self.tables[index] = Table::empty();
+        F::clear_table(&mut self.tables[index]);
         Ok(index)
     }
 

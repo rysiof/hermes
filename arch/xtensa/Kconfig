@@ -6,4 +6,20 @@ menu "XTENSA Options"
 config NUM_IRQS
 	default 32
 
+config XTENSA_MMU
+	bool "Xtensa MMU"
+	default y
+	depends on DT_HAS_CDNS_XTENSA_MMU_ENABLED
+	select CPU_HAS_MMU
+	select MMU
+	select ARCH_HAS_USERSPACE
+	select ARCH_HAS_DEMAND_PAGING
+	help
+	  The MMU of Xtensa's MMU option, version 3, as on the dc233c: two levels of page tables, for
+	  the kernel and each domain, which the TLB refills from by itself through PTEVADDR, the kernel
+	  in ring 0 and user threads in ring 3, with an ASID of their domain's. System calls are by
+	  `syscall`. Zephyr's XTENSA_MMU. Its XTENSA_MMU_NUM_L2_TABLES is MMU_TABLE_POOL here, which
+	  every MMU shares. The hardware keeps no accessed or dirty bits, so demand paging has them
+	  by faults.
+
 endmenu

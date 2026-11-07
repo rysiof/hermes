@@ -308,6 +308,8 @@ hermes::ktest! {
         const CODE: &[u8] = &[0x2a, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1]; // mov r0, #42; bx lr
         #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
         const CODE: &[u8] = &[0x13, 0x05, 0xa0, 0x02, 0x67, 0x80, 0x00, 0x00]; // li a0, 42; ret
+        #[cfg(target_arch = "xtensa")]
+        const CODE: &[u8] = &[0x22, 0xa0, 0x2a, 0x80, 0x00, 0x00]; // movi a2, 42; ret
         let memory = map(1);
         // SAFETY: just mapped, for this.
         unsafe { core::ptr::copy_nonoverlapping(CODE.as_ptr(), memory, CODE.len()) };

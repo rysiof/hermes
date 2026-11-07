@@ -118,6 +118,7 @@ pub mod vmem;
 pub mod watchdog;
 pub mod winstream;
 pub mod work;
+pub mod xtensa_mmu;
 pub mod zbus;
 
 #[cfg(test)]

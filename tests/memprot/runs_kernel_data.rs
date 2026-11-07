@@ -18,6 +18,9 @@ const RETURN: u32 = 0xd65f_03c0;
 const RETURN: u32 = 0xe12f_ff1e;
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 const RETURN: u32 = 0xc3c3_c3c3;
+// `ret`, as call0 has it.
+#[cfg(target_arch = "xtensa")]
+const RETURN: u32 = 0x0000_0080;
 // `ret`.
 #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
 const RETURN: u32 = 0x0000_8067;

@@ -1,5 +1,5 @@
 load("//build:defs.bzl", "hermes_module", "hermes_sample")
-load("//build:registry.bzl", "EVERY_BOARD_WITH_USER_MODE")
+load("//build:registry.bzl", "EVERY_BOARD_WITH_MODULES")
 
 # A service in user mode that keeps a log.
 hermes_module(
@@ -30,7 +30,7 @@ hermes_module(
 hermes_sample(
     name = "modules",
     srcs = ["main.rs"],
-    boards = EVERY_BOARD_WITH_USER_MODE,
+    boards = EVERY_BOARD_WITH_MODULES,
     transcript = "transcript.txt",
     modules = [
         ":button",

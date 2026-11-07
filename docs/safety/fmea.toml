@@ -246,6 +246,7 @@ mutations = [
     "armar: mmu kernel data readable by user",
     "armar: r52 user may read everything",
     "paging: sv: user mode can read kernel data",
+    "xtensa_mmu: kernel pages in the user's ring",
 ]
 
 [[failure_mode]]
@@ -256,7 +257,7 @@ effect = "a partition can change what another runs"
 severity = "high"
 detection = "tests/user"
 requirements = ["HRM-MPU-002"]
-mutations = ["mpu: code writable", "pmp: code writable", "armar: mmu user code writable"]
+mutations = ["mpu: code writable", "pmp: code writable", "armar: mmu user code writable", "xtensa_mmu: user code writable from ring 3"]
 
 [[failure_mode]]
 id = "FM-MPU-03"
@@ -273,6 +274,7 @@ mutations = [
     "x86: user data executable",
     "armar: mmu user data executable",
     "paging: sv: user data is executable",
+    "xtensa_mmu: user data executable",
 ]
 
 [[failure_mode]]
@@ -302,6 +304,7 @@ mutations = [
     "armar: user mode stays in SVC mode",
     "x86: every gate open to user",
     "x86: user may do I/O",
+    "xtensa_mmu: user threads in ring 0",
 ]
 
 [[failure_mode]]
@@ -322,7 +325,7 @@ effect = "one partition's fault takes down the others"
 severity = "high"
 detection = "tests/user"
 requirements = ["HRM-MPU-007"]
-mutations = ["fault: kernel dies with user", "armar: a user fault ends the image"]
+mutations = ["fault: kernel dies with user", "armar: a user fault ends the image", "xtensa_mmu: a user fault taken for the kernel's"]
 
 [[failure_mode]]
 id = "FM-MPU-08"
@@ -332,7 +335,13 @@ effect = "the kernel's own wild writes corrupt its code undetected"
 severity = "medium"
 detection = "tests/memprot"
 requirements = ["HRM-MPU-008"]
-mutations = ["x86: NX left off", "x86: write protect left off", "x86: kernel code writable"]
+mutations = [
+    "x86: NX left off",
+    "x86: write protect left off",
+    "x86: kernel code writable",
+    "xtensa_mmu: kernel code writable",
+    "xtensa_mmu: kernel data executable",
+]
 
 [[failure_mode]]
 id = "FM-STACK-01"
