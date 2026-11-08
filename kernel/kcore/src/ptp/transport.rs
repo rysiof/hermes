@@ -1,7 +1,8 @@
 //! PTP's messages in Ethernet frames, by IEEE 1588-2019's annex E (on Ethernet itself) or annex C (in UDP
 //! over IPv4), to the multicast addresses each has.
 
-use super::port::Tx;
+use super::message::{DELAY_REQ, PDELAY_REQ, PDELAY_RESP, SYNC};
+use super::port::{DelayMechanism, State, Tx};
 use crate::net::wire::{
     ETHERNET_HEADER, ETHERTYPE_IPV4, Ethernet, IPV4_HEADER, Ipv4, Ipv4Write, MIN_FRAME, PROTO_UDP, UDP_HEADER, Udp,
     write_ethernet, write_ipv4, write_udp,
@@ -120,5 +121,41 @@ pub fn unframe(transport: Transport, mac: [u8; 6], frame: &[u8]) -> Option<&[u8]
             let udp = Udp::parse(ip.payload, IpAddr::V4(ip.src), IpAddr::V4(ip.dst))?;
             matches!(udp.dst_port, EVENT_PORT | GENERAL_PORT).then_some(udp.payload)
         }
+    }
+}
+
+/// Which message a controller that timestamps only one kind on arrival, as QEMU's 82576 does, is to watch for
+/// next, as the first byte of its header: transportSpecific, 1 for gPTP, and messageType. The one whose arrival
+/// is a measurement this port is waiting on: a Pdelay_Resp just after asking for one, a Sync while following a
+/// master, and otherwise what a master's asked for, Delay_Req or Pdelay_Req.
+pub fn stamp_kind(gptp: bool, delay: DelayMechanism, state: State, awaiting_pdelay_resp: bool) -> u8 {
+    let kind = if awaiting_pdelay_resp && delay == DelayMechanism::P2P {
+        PDELAY_RESP
+    } else if matches!(state, State::Slave | State::Uncalibrated) {
+        SYNC
+    } else if delay == DelayMechanism::P2P {
+        PDELAY_REQ
+    } else {
+        DELAY_REQ
+    };
+    u8::from(gptp) << 4 | kind
+}
+
+#[cfg(test)]
+mod stamp_kind_tests {
+    use super::*;
+
+    #[test]
+    fn the_kind_watched_for_is_the_measurement_waited_on() {
+        use DelayMechanism::{E2E, P2P};
+        assert_eq!(stamp_kind(true, P2P, State::Slave, true), 0x13);
+        assert_eq!(stamp_kind(true, P2P, State::Slave, false), 0x10);
+        assert_eq!(stamp_kind(true, P2P, State::Uncalibrated, false), 0x10);
+        assert_eq!(stamp_kind(true, P2P, State::Master, false), 0x12);
+        assert_eq!(stamp_kind(true, P2P, State::Listening, true), 0x13);
+        assert_eq!(stamp_kind(false, E2E, State::Slave, false), 0x00);
+        // E2E has no Pdelay_Resp to wait on, whatever it's told.
+        assert_eq!(stamp_kind(false, E2E, State::Slave, true), 0x00);
+        assert_eq!(stamp_kind(false, E2E, State::Master, false), 0x01);
     }
 }

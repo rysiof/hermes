@@ -1,0 +1,6 @@
+/* The 82576, QEMU's igb, as eth0 instead of virtio-net, for its clock and timestamps. */
+/delete-node/ &eth0;
+
+eth0: &igb0 {
+    status = "okay";
+};

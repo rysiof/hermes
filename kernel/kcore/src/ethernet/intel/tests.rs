@@ -499,13 +499,20 @@ fn a_jump_of_systim_on_a_rate_change_is_taken_out_of_the_time_by_reads_around_it
     let after = systim.read(read_systim(&nic));
     tick(&nic);
     tick(&nic);
-    let again = systim.read(read_systim(&nic));
+    let again_raw = read_systim(&nic);
+    let again = systim.read(again_raw);
     // 2 x 80 ppm x 40 s of it.
     assert!((after - before - 6_400_000).abs() < 1_000, "{}", after - before);
     systim.take_out_jump(before, after, again);
-    let time_again = systim.time(again);
-    // What's left is only how long the reads took, and the error in guessing that from their spacing.
-    assert!((time_again - time_before - 480).abs() < 300, "{}", time_again - time_before);
+    // The counter carries on from where it was: what's left is how long the reads took, and the error in
+    // guessing that from their spacing.
+    let counter_again = systim.read(again_raw);
+    assert!((counter_again - before - 480).abs() < 300, "{}", counter_again - before);
+    assert!((systim.time(counter_again) - time_before - 480).abs() < 300);
+    // And on from there at the new rate.
+    nic.borrow_mut().now += 1_000_000_000;
+    let later = systim.read(read_systim(&nic));
+    assert!((later - counter_again - 1_000_080_000).abs() < 300, "{}", later - counter_again);
 }
 
 #[test]

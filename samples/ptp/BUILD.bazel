@@ -58,3 +58,55 @@ hermes_sample(
     timeout_secs = 240,
     transcript = "gptp_transcript.txt",
 )
+
+# The same with QEMU's 82576 as eth0, whose SYSTIM is the clock and whose timestamps are used where it has them:
+# every event message it sends, and on arrival, on Ethernet only, one kind of message at a time. In UDP nothing
+# is stamped on arrival, which is what QEMU's model does.
+IGB_TAP = [
+    "-nic",
+    "none",
+    "-netdev",
+    "tap,id=n0,ifname=tap0,script=no,downscript=no",
+    "-device",
+    "igb,addr=6,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+]
+
+IGB_BOARDS = ["qemu_arm64", "qemu_x86_64"]
+
+hermes_sample(
+    name = "ptp_igb",
+    srcs = ["main.rs"],
+    boards = IGB_BOARDS,
+    conf = "prj_hw.conf",
+    overlay = "igb.overlay",
+    qemu_args = IGB_TAP,
+    size = "medium",
+    tags = TIMING,
+    tap_peer = "//tools/indnet_peer:ptp_peer",
+    tap_peer_args = [
+        "$(rootpath @linuxptp//:ptp4l)",
+        "udp",
+    ],
+    tap_peer_data = ["@linuxptp//:ptp4l"],
+    timeout_secs = 240,
+    transcript = "hw_transcript.txt",
+)
+
+hermes_sample(
+    name = "gptp_igb",
+    srcs = ["main.rs"],
+    boards = IGB_BOARDS,
+    conf = "gptp_hw.conf",
+    overlay = "igb.overlay",
+    qemu_args = IGB_TAP,
+    size = "medium",
+    tags = TIMING,
+    tap_peer = "//tools/indnet_peer:ptp_peer",
+    tap_peer_args = [
+        "$(rootpath @linuxptp//:ptp4l)",
+        "gptp",
+    ],
+    tap_peer_data = ["@linuxptp//:ptp4l"],
+    timeout_secs = 240,
+    transcript = "gptp_hw_transcript.txt",
+)

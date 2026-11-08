@@ -8,6 +8,15 @@ config PTP_CLOCK
 	  the system timer's counter in nanoseconds, through an offset and a rate that PTP's servo moves.
 	  Kernel time, in ticks, is never touched.
 
+config NET_PKT_TIMESTAMP
+	bool "The Ethernet device's own clock and timestamps, where it has them"
+	depends on PTP_CLOCK
+	help
+	  hermes::ptp_clock is the first ready Ethernet device's PTP hardware
+	  clock, if one has one (ETH_IGB_PTP_CLOCK, ETH_E1000E_PTP_CLOCK), rather
+	  than the system timer's counter, and PTP takes the device's
+	  timestamps of the frames it sends and receives wherever it has them.
+
 config PTP
 	bool "PTP: IEEE 1588-2019, as an ordinary clock"
 	depends on MULTITHREADING && !ARMV6_M_ARMV8_M_BASELINE

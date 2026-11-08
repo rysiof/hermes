@@ -3,11 +3,12 @@
 //! the peer delay mechanism (P2P), and, for 802.1AS-2020, gPTP's own rules on top of P2P.
 //!
 //! It has no clock and no device of its own. Everything is told the local time, in nanoseconds of a clock
-//! nothing steers: `receive` with the time a message came in, and `transmitted` with the time an event
-//! message went. PTP's time is the [`SoftClock`] it's handed, which it steers by a [`PiServo`].
+//! nothing steps: `receive` with the time a message came in, and `transmitted` with the time an event
+//! message went. PTP's time is the [`Clock`] it's handed, which it steers by a [`PiServo`]: a
+//! [`super::clock::SoftClock`] over the system timer, or a hardware clock whose counter the local time is.
 
 use super::bmca::{self, Dataset, Recommended};
-use super::clock::SoftClock;
+use super::clock::Clock;
 use super::message::{
     self, Announce, Body, ClockIdentity, ClockQuality, FLAG_PTP_TIMESCALE, FLAG_TWO_STEP, FLAG_UTC_OFFSET_VALID,
     FollowUpInfo, Header, MAX_PATH_TRACE, Message, PortIdentity, TIME_PROPERTY_FLAGS, Timestamp,
@@ -337,7 +338,7 @@ pub struct Port {
 
 impl Port {
     /// A port numbered 1 on the clock `identity`, starting at local time `now`, listening.
-    pub fn new(config: Config, identity: ClockIdentity, clock: &SoftClock, now: i64) -> Self {
+    pub fn new(config: Config, identity: ClockIdentity, clock: &dyn Clock, now: i64) -> Self {
         let mut servo = PiServo::new(config.servo, -clock.rate_ppb());
         servo.set_interval(interval(config.log_sync_interval) as f64 / 1e9);
         let mut port = Self {
@@ -393,11 +394,15 @@ impl Port {
         self.identity
     }
 
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
     pub fn state(&self) -> State {
         self.state
     }
 
-    pub fn status(&self, clock: &SoftClock) -> Status {
+    pub fn status(&self, clock: &dyn Clock) -> Status {
         Status {
             state: self.state,
             identity: self.identity,
@@ -492,7 +497,7 @@ impl Port {
     /// §9.2.6.8's state decision event: the algorithm, and the state it recommends.
     /// A port that's listening stays so until a master qualifies or its time to hear one runs out, as figure
     /// 26 has it: `timed_out` says it has.
-    fn decide(&mut self, clock: &mut SoftClock, now: i64, timed_out: bool) {
+    fn decide(&mut self, clock: &mut dyn Clock, now: i64, timed_out: bool) {
         let best = self.best_foreign(now);
         if best.is_none() && self.state == State::Listening && !timed_out {
             return;
@@ -534,7 +539,7 @@ impl Port {
         }
     }
 
-    fn become_master(&mut self, clock: &mut SoftClock, now: i64) {
+    fn become_master(&mut self, clock: &mut dyn Clock, now: i64) {
         // A clock that's lost its master holds to the servo's estimate of the frequency, not to its last
         // output, which has the last sample's noise in it, times the proportional term.
         if matches!(self.state, State::Slave | State::Uncalibrated) && self.servo_state == ServoState::Locked {
@@ -552,7 +557,7 @@ impl Port {
     }
 
     /// Starts afresh with a new master: nothing measured against the last one carries over.
-    fn forget_master(&mut self, clock: &SoftClock) {
+    fn forget_master(&mut self, clock: &dyn Clock) {
         self.sync_waiting = None;
         self.last_sync = None;
         self.delay_req = None;
@@ -566,7 +571,7 @@ impl Port {
     }
 
     /// Timers: the master's Announces given up on, foreign masters forgotten.
-    pub fn poll(&mut self, clock: &mut SoftClock, now: i64) {
+    pub fn poll(&mut self, clock: &mut dyn Clock, now: i64) {
         let mut changed = false;
         for slot in &mut self.foreign {
             if let Some(foreign) = slot {
@@ -598,7 +603,7 @@ impl Port {
     // Coming in.
 
     /// Takes a message that came in at local time `rx`.
-    pub fn receive(&mut self, clock: &mut SoftClock, data: &[u8], rx: i64) {
+    pub fn receive(&mut self, clock: &mut dyn Clock, data: &[u8], rx: i64) {
         let Some(Message { header, body }) = message::parse(data) else {
             return;
         };
@@ -625,7 +630,7 @@ impl Port {
         }
     }
 
-    fn on_announce(&mut self, clock: &mut SoftClock, header: &Header, announce: &Announce, rx: i64) {
+    fn on_announce(&mut self, clock: &mut dyn Clock, header: &Header, announce: &Announce, rx: i64) {
         // §9.5.3: an Announce that's come round through this clock, or from too far, isn't a master.
         if announce.steps_removed >= 255 {
             return;
@@ -666,7 +671,7 @@ impl Port {
         matches!(self.state, State::Slave | State::Uncalibrated) && self.parent == Some(header.source)
     }
 
-    fn on_sync(&mut self, clock: &mut SoftClock, header: &Header, origin: Timestamp, rx: i64) {
+    fn on_sync(&mut self, clock: &mut dyn Clock, header: &Header, origin: Timestamp, rx: i64) {
         if !self.is_from_parent(header) {
             return;
         }
@@ -679,7 +684,7 @@ impl Port {
         }
     }
 
-    fn on_follow_up(&mut self, clock: &mut SoftClock, header: &Header, precise_origin: Timestamp, now: i64) {
+    fn on_follow_up(&mut self, clock: &mut dyn Clock, header: &Header, precise_origin: Timestamp, now: i64) {
         if !self.is_from_parent(header) {
             return;
         }
@@ -695,7 +700,7 @@ impl Port {
     }
 
     /// A Sync whose times are known: `t2` the local time it came, `t1` the master's when it went, corrected.
-    fn synchronize(&mut self, clock: &mut SoftClock, t2_local: i64, t1: i64, now: i64) {
+    fn synchronize(&mut self, clock: &mut dyn Clock, t2_local: i64, t1: i64, now: i64) {
         let t2 = clock.at(t2_local);
         self.last_sync = Some((t2_local, t1));
         let delay = match self.config.delay {
@@ -735,7 +740,7 @@ impl Port {
         self.config.log_min_delay_req_interval
     }
 
-    fn on_delay_req(&mut self, clock: &SoftClock, header: &Header, rx: i64) {
+    fn on_delay_req(&mut self, clock: &dyn Clock, header: &Header, rx: i64) {
         if self.state != State::Master || self.config.delay != DelayMechanism::E2E {
             return;
         }
@@ -747,7 +752,7 @@ impl Port {
         });
     }
 
-    fn on_delay_resp(&mut self, clock: &SoftClock, header: &Header, receive: Timestamp, requesting: PortIdentity) {
+    fn on_delay_resp(&mut self, clock: &dyn Clock, header: &Header, receive: Timestamp, requesting: PortIdentity) {
         if !self.is_from_parent(header) || requesting != self.identity {
             return;
         }
@@ -769,7 +774,7 @@ impl Port {
         self.mean_path_delay = Some(self.delays.push(delay));
     }
 
-    fn on_pdelay_req(&mut self, clock: &SoftClock, header: &Header, rx: i64) {
+    fn on_pdelay_req(&mut self, clock: &dyn Clock, header: &Header, rx: i64) {
         if self.config.delay != DelayMechanism::P2P {
             return;
         }
@@ -861,7 +866,7 @@ impl Port {
 
     /// Writes the next message that should go now into `out`, which has room for [`message::MAX_MESSAGE`].
     /// If it's an event message, `transmitted` has to be told when it went, before this is asked again.
-    pub fn transmit(&mut self, clock: &SoftClock, now: i64, out: &mut [u8]) -> Option<Tx> {
+    pub fn transmit(&mut self, clock: &dyn Clock, now: i64, out: &mut [u8]) -> Option<Tx> {
         if let Some(pending) = self.pending[0].take() {
             self.pending.rotate_left(1);
             return Some(self.write_pending(pending, out));
@@ -939,7 +944,7 @@ impl Port {
         }
     }
 
-    fn write_announce(&mut self, clock: &SoftClock, now: i64, out: &mut [u8]) -> Tx {
+    fn write_announce(&mut self, clock: &dyn Clock, now: i64, out: &mut [u8]) -> Tx {
         self.sequence_announce = self.sequence_announce.wrapping_add(1);
         let mut header = self.header(
             message::ANNOUNCE,
@@ -1019,7 +1024,7 @@ impl Port {
     }
 
     /// Says when the event message `transmit` last wrote went, in local time.
-    pub fn transmitted(&mut self, clock: &SoftClock, tx: i64) {
+    pub fn transmitted(&mut self, clock: &dyn Clock, tx: i64) {
         match self.sent.take() {
             Some(Sent::Sync(sequence)) => self.queue(Pending::FollowUp {
                 sequence,

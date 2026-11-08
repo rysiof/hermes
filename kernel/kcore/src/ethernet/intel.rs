@@ -639,6 +639,8 @@ pub struct Systim {
     offset: i64,
     /// The rate asked for, in scaled parts per million: 2^-16 ppm.
     scaled_ppm: i64,
+    /// Taken off its nanoseconds, so that they don't jump where QEMU's model jumps: see [`Self::take_out_jump`].
+    correction: i64,
 }
 
 /// SYSTIM's fraction of a nanosecond, in bits.
@@ -659,6 +661,7 @@ impl Systim {
             wraps: 0,
             offset: 0,
             scaled_ppm: 0,
+            correction: 0,
         }
     }
 
@@ -672,7 +675,9 @@ impl Systim {
         } else {
             self.wraps
         };
-        (wraps << (64 - SYSTIM_SHIFT)).wrapping_add((raw >> SYSTIM_SHIFT) as i64)
+        (wraps << (64 - SYSTIM_SHIFT))
+            .wrapping_add((raw >> SYSTIM_SHIFT) as i64)
+            .wrapping_sub(self.correction)
     }
 
     /// Takes a fresh read of SYSTIM, and gives its nanoseconds, counting each wrap since the last.
@@ -723,11 +728,14 @@ impl Systim {
     /// QEMU's model moves SYSTIM when TIMINCA's written, by twice the change in rate times all of its
     /// virtual time so far, the wrong way: its `e1000x_set_timinca` adds to its offset what it ought to
     /// take away. Given the nanoseconds of three reads, one just before the write, one just after and one
-    /// more after that, this takes the jump out of the time, as near as the spacing of the reads can say
-    /// how long the first two were apart. Real parts don't jump, and nothing calls this for them.
+    /// more after that, this takes the jump out of the counter itself, as near as the spacing of the reads can
+    /// say how long the first two were apart: what PTP measures with is the counter, which mustn't jump. A
+    /// timestamp latched before the write and read after it is out by the jump, which a frame has to arrive in
+    /// the few microseconds between the servo and the write to be. Real parts don't jump, and nothing calls
+    /// this for them.
     pub fn take_out_jump(&mut self, before: i64, after: i64, again: i64) {
         let jump = (after - before) - (again - after);
-        self.offset = self.offset.saturating_sub(jump);
+        self.correction = self.correction.wrapping_add(jump);
     }
 
     /// Records the rate that's been set.

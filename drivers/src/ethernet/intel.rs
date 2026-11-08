@@ -47,6 +47,8 @@ pub struct Card {
     line: u32,
     mode: InterruptMode,
     timinca_jumps: bool,
+    /// Whether its clock's built, so that frames are to be timestamped.
+    timestamps: bool,
     nic: BusLock<Option<Intel<Mmio, Memory>>>,
     /// Where its registers are, once it's running, for the interrupt handler and the clock, which mustn't
     /// wait for whoever has the controller.
@@ -77,7 +79,15 @@ const fn mode_of(name: &str) -> InterruptMode {
 }
 
 impl Card {
-    pub const fn new(part: Part, instance: usize, bar_address: usize, line: u32, mode: InterruptMode, timinca_jumps: bool) -> Self {
+    pub const fn new(
+        part: Part,
+        instance: usize,
+        bar_address: usize,
+        line: u32,
+        mode: InterruptMode,
+        timinca_jumps: bool,
+        timestamps: bool,
+    ) -> Self {
         Self {
             part,
             instance,
@@ -85,6 +95,7 @@ impl Card {
             line,
             mode,
             timinca_jumps,
+            timestamps,
             nic: BusLock::new(None),
             registers: AtomicUsize::new(0),
             mac_low: AtomicU32::new(0),
@@ -116,7 +127,11 @@ impl Card {
         let mode = self.route(bdf, table)?;
         let memory = block.take().ok_or(EIO)?;
         let regs = Mmio(self.bar_address + REGISTERS);
-        let nic = Intel::start(regs, memory, self.part, mode).map_err(|error| error.code())?;
+        let mut nic = Intel::start(regs, memory, self.part, mode).map_err(|error| error.code())?;
+        if self.timestamps {
+            // gPTP's Sync to begin with, which is what a slave measures with; PTP changes it as it goes.
+            nic.enable_timestamps(hermes_kcore::ptp::transport::ETHERTYPE_PTP, 0x10);
+        }
         let mac = nic.mac();
         self.mac_low.store(u32::from_le_bytes([mac[0], mac[1], mac[2], mac[3]]), Relaxed);
         self.mac_high.store(u32::from_le_bytes([mac[4], mac[5], 0, 0]), Relaxed);
@@ -365,6 +380,7 @@ macro_rules! define_card {
                 node::IRQ,
                 mode_of(node::INTERRUPT_MODE),
                 node::HERMES_SYSTIM_JUMPS_ON_TIMINCA,
+                $clock,
             );
             static API: &'static dyn Ethernet = &Clocked(&CARD);
 

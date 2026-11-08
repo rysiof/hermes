@@ -368,6 +368,31 @@ _SLIRP_NETDEV = [
     "igb_intx",
 ]]
 
+# Two different controllers in one image, on two networks: the stack has had room for several interfaces all
+# along, and a driver per kind of controller is all that it takes.
+hermes_test(
+    name = "two_nics",
+    srcs = ["two_nics.rs"],
+    boards = ["qemu_arm64", "qemu_x86_64"],
+    conf = "two_nics.conf",
+    overlay = "two_nics.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,net=10.0.2.0/24",
+        "-device",
+        "e1000e,addr=5,romfile=,netdev=n0,mac=52:54:00:00:00:01",
+        "-netdev",
+        "user,id=n1,net=10.0.3.0/24",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n1,mac=52:54:00:00:00:02",
+    ],
+    size = "medium",
+    timeout_secs = 200,
+    deps = ["//drivers"],
+)
+
 # The boards' own controllers, which QEMU's -nic is given to: Cadence's GEM on sifive_u, the Zynq-7000 and the
 # ZynqMP.
 _GEM_BOARDS = ["qemu_sifive_u", "qemu_zcu102", "qemu_zynq_a9"]

@@ -8,6 +8,9 @@
 //! fast on purpose, as a crystal might be, and what the servo finds is that, less whatever the host's clock
 //! is doing against the one ptp4l reads.
 //!
+//! With `CONFIG_NET_PKT_TIMESTAMP` and QEMU's 82576 as `eth0`, the clock is the 82576's SYSTIM and its
+//! timestamps are used wherever it has them, and it says how many it had.
+//!
 //!     bazel test //samples/ptp:ptp_test_qemu_x86_64
 #![no_std]
 #![no_main]
@@ -110,6 +113,9 @@ fn now() -> Status {
 fn entry() {
     let (transport, config, how) = setup();
     println!("Hermes PTP sample: an ordinary clock on eth0, {}", how);
+    if ptp_clock::is_hardware() {
+        println!("the clock is eth0's own");
+    }
     ptp_clock::rate_adjust(CRYSTAL_PPB);
     ptp::start("eth0", transport, config).unwrap();
     println!("clock identity {}", Identity(now().identity.clock));
@@ -171,6 +177,11 @@ fn entry() {
         time::sleep(1000);
         show_events();
         show(&now());
+    }
+    #[cfg(CONFIG_NET_PKT_TIMESTAMP)]
+    {
+        let (received, sent) = ptp::hardware_timestamps();
+        println!("eth0's timestamps: {} on arrival, {} on leaving", received, sent);
     }
     println!("done");
     hermes::exit(ExitCode::Success);

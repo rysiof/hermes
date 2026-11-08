@@ -7,10 +7,13 @@
 //! while let Some(event) = hermes::ptp::take_event() { /* state changes, steps */ }
 //! ```
 //!
-//! **Timestamps are software's.** The device is the port's alone, looked at by its thread every
-//! `CONFIG_PTP_POLL_INTERVAL_US`: a frame's arrival is the local time it's found, and an event message's
-//! departure is the local time just before it's handed to the device. Neither QEMU's virtio-net nor anything
-//! else this runs on has a timestamping unit to do better with.
+//! **Timestamps.** The device is the port's alone, looked at by its thread every `CONFIG_PTP_POLL_INTERVAL_US`.
+//! In software, a frame's arrival is the local time it's found, and an event message's departure is the local
+//! time just before it's handed to the device. With `CONFIG_NET_PKT_TIMESTAMP` and a device with a clock of
+//! its own, `hermes::ptp_clock` is that clock, and the device's timestamps are used wherever it has them: on
+//! QEMU's 82576, every event message sent, and on arrival one kind of message at a time, on Ethernet only,
+//! which [`stamp_kind`](hermes_kcore::ptp::transport::stamp_kind) picks. What it doesn't stamp is stamped in
+//! software, by the same clock.
 //!
 //! **The device isn't shared.** Nothing else may take frames from it while PTP runs, the IP stack included,
 //! as a frame taken by one is gone from the other. In UDP, the port makes and reads its own IPv4 and UDP headers,
@@ -18,6 +21,9 @@
 
 use crate::ptp_clock;
 use crate::sync::Locked;
+use core::sync::atomic::{AtomicU32, Ordering};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
 use crate::time::{self, Timeout};
 use hermes_drivers::ethernet::{self, Ethernet};
 use hermes_kcore::ptp::message::MAX_MESSAGE;
@@ -54,6 +60,24 @@ struct Running {
     transport: transport::Transport,
     mac: [u8; 6],
     ip_id: u16,
+    /// Whether the device's clock is the one PTP steers, so that its timestamps are good.
+    hardware: bool,
+    /// Since when a Pdelay_Req that's gone has been waiting for its Pdelay_Resp, in local nanoseconds.
+    awaiting_pdelay_resp: Option<i64>,
+    /// What the device was last told to timestamp on arrival.
+    stamp_kind: Option<u8>,
+}
+
+/// How long a Pdelay_Resp is waited for before the device goes back to stamping something else.
+const PDELAY_RESP_WAIT_NS: i64 = 20_000_000;
+
+/// How many of the timestamps used were the device's, received and sent.
+static HARDWARE_RX: AtomicU32 = AtomicU32::new(0);
+static HARDWARE_TX: AtomicU32 = AtomicU32::new(0);
+
+/// How many of the timestamps used have been the device's own, received and sent.
+pub fn hardware_timestamps() -> (u32, u32) {
+    (HARDWARE_RX.load(Ordering::Relaxed), HARDWARE_TX.load(Ordering::Relaxed))
 }
 
 struct Shared {
@@ -102,6 +126,7 @@ pub fn start(label: &str, how: Transport, config: Config) -> Result<(), Error> {
         return Err(Error::NotBuilt);
     }
     let mac = device.mac_address();
+    let hardware = uses_device_clock(device);
     {
         let mut shared = lock();
         if shared.running.is_some() {
@@ -114,6 +139,9 @@ pub fn start(label: &str, how: Transport, config: Config) -> Result<(), Error> {
             transport,
             mac,
             ip_id: 0,
+            hardware,
+            awaiting_pdelay_resp: None,
+            stamp_kind: None,
         });
     }
     PTP_THREAD.start();
@@ -132,28 +160,94 @@ pub fn take_event() -> Option<Event> {
     lock().running.as_mut()?.port.take_event()
 }
 
+/// Whether a device's clock is the one `ptp_clock` is, so that what it stamps is in PTP's local time.
+fn uses_device_clock(device: &'static dyn Ethernet) -> bool {
+    #[cfg(CONFIG_NET_PKT_TIMESTAMP)]
+    if let (Some(mine), Some(steered)) = (device.ptp_clock(), ptp_clock::hardware()) {
+        return core::ptr::addr_eq(mine, steered);
+    }
+    let _ = device;
+    false
+}
+
+/// Tells a device that stamps one kind of message on arrival which to watch for, when that changes.
+fn choose_stamp_kind(running: &mut Running) {
+    if !running.hardware {
+        return;
+    }
+    let config = running.port.config();
+    if let Some(since) = running.awaiting_pdelay_resp
+        && ptp_clock::local_nanos() - since > PDELAY_RESP_WAIT_NS
+    {
+        running.awaiting_pdelay_resp = None;
+    }
+    let kind = transport::stamp_kind(
+        config.gptp,
+        config.delay,
+        running.port.state(),
+        running.awaiting_pdelay_resp.is_some(),
+    );
+    if running.stamp_kind != Some(kind) {
+        running.stamp_kind = Some(kind);
+        running.device.timestamp_kind(kind);
+    }
+}
+
 /// Takes in everything that's come, then sends everything that's due.
 fn run_once(shared: &mut Shared) {
     let Shared { running, rx, tx } = shared;
     let Some(running) = running.as_mut() else { return };
-    while let Ok(Some(length)) = running.device.receive(rx) {
-        // As soon as it's known to be here: that's this timestamp's whole error.
-        let arrived = ptp_clock::local_nanos();
-        if let Some(message) = transport::unframe(running.transport, running.mac, &rx[..length]) {
+    loop {
+        let found = if running.hardware {
+            running.device.receive_timestamped(rx)
+        } else {
+            running.device.receive(rx).map(|length| length.map(|length| ethernet::Arrival { length, timestamp: None }))
+        };
+        let Ok(Some(arrival)) = found else { break };
+        // As soon as it's known to be here, if the device didn't say: that's this timestamp's whole error.
+        let arrived = match arrival.timestamp {
+            Some(stamp) => {
+                HARDWARE_RX.fetch_add(1, Ordering::Relaxed);
+                stamp
+            }
+            None => ptp_clock::local_nanos(),
+        };
+        if let Some(message) = transport::unframe(running.transport, running.mac, &rx[..arrival.length]) {
+            if message.first().is_some_and(|byte| byte & 0x0f == hermes_kcore::ptp::message::PDELAY_RESP) {
+                running.awaiting_pdelay_resp = None;
+            }
             ptp_clock::with(|clock, _| running.port.receive(clock, message, arrived));
         }
+        choose_stamp_kind(running);
     }
     ptp_clock::with(|clock, now| running.port.poll(clock, now));
+    choose_stamp_kind(running);
     let at = transport::offset(running.transport);
     loop {
         let sent = ptp_clock::with(|clock, now| running.port.transmit(clock, now, &mut tx[at..at + MAX_MESSAGE]));
         let Some(sent) = sent else { break };
         running.ip_id = running.ip_id.wrapping_add(1);
         let length = transport::frame(running.transport, running.mac, &sent, running.ip_id, tx);
+        if sent.kind == hermes_kcore::ptp::message::PDELAY_REQ {
+            running.awaiting_pdelay_resp = Some(ptp_clock::local_nanos());
+            choose_stamp_kind(running);
+        }
         let leaving = ptp_clock::local_nanos();
         // A device that's full loses this one, which PTP gets over as a network would.
-        let _ = running.device.send(&tx[..length]);
+        let stamped = if running.hardware && sent.event {
+            running.device.send_timestamped(&tx[..length]).ok().flatten()
+        } else {
+            let _ = running.device.send(&tx[..length]);
+            None
+        };
         if sent.event {
+            let leaving = match stamped {
+                Some(stamp) => {
+                    HARDWARE_TX.fetch_add(1, Ordering::Relaxed);
+                    stamp
+                }
+                None => leaving,
+            };
             ptp_clock::with(|clock, _| running.port.transmitted(clock, leaving));
         }
     }
