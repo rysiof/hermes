@@ -25,9 +25,14 @@ hermes::ktest! {
         // QEMU held up by the host across a reload, or while an alarm's set, has SysTick's clock start
         // the counter again, and that's an interrupt or two more, as `kcore::clock`'s tests have it. A
         // tick every tick is hundreds, every time, so a second with a few too many is tried again.
+        // SysTick has to be heard from at each of its reloads, every 2^24 counts, to keep count: two a second at
+        // up to 32 MHz, which the 4 allows for with the wake-up and one more, and so at 80 or 168 MHz, as the real
+        // boards on QEMU have it (§7.62), that many more.
+        let reloads = if hermes_config::TIMER_SYSTICK { time::cycles_per_sec().div_ceil(1 << 24) as u32 } else { 0 };
+        let most = (2 + reloads).max(4);
         let mut count = interrupts_during(1000);
         for _ in 0..2 {
-            if !hermes_config::TICKLESS_KERNEL || count <= 4 {
+            if !hermes_config::TICKLESS_KERNEL || count <= most {
                 break;
             }
             println!("{count} interrupts in an idle second; again");
@@ -41,7 +46,7 @@ hermes::ktest! {
         );
         if hermes_config::TICKLESS_KERNEL {
             // The wake-up, and the timer's own: SysTick reloads every 2^24 counts, 0.52 s at 32 MHz.
-            assert!(count <= 4, "{count} interrupts");
+            assert!(count <= most, "{count} interrupts, with {reloads} reloads");
             assert!(count >= 1);
         } else {
             // An interrupt late past the next tick asks for the one after, so a slow emulator sees

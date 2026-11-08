@@ -1,0 +1,5 @@
+CONFIG_BOARD_RPI_4B=y
+# 32 private lines and 192 SPIs.
+CONFIG_NUM_IRQS=224
+# The mini UART's registers are 4 bytes apart.
+CONFIG_UART_NS16550_REG_SHIFT=2

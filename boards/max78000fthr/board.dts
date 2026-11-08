@@ -1,0 +1,82 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* Analog Devices' MAX78000FTHR, a MAX78000: a Cortex-M4F with 512 KiB of flash and 128 KiB of SRAM, and a RISC-V
+ * core that isn't used, as Zephyr's max78000fthr/max78000/m4. It runs on QEMU's max78000fthr, which models GCR,
+ * the UARTs, the AES block and the TRNG, and not the timers or GPIO: see docs/DESIGN.md §7.62. The console is UART0
+ * on P0.0 and P0.1, the CMSIS-DAP serial port, Zephyr's too, which is QEMU's first serial port.
+ *
+ * The system clock is the 60 MHz ISO, which reset leaves it on and which is QEMU's fixed rate. Zephyr's board
+ * moves it to the 100 MHz IPO, which QEMU's GCR can't. The peripheral clock is half of it. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,flash = &flash0;
+        hermes,sram = &sram0;
+        hermes,memprot = &mpu;
+        hermes,console = &uart0;
+        hermes,intc = &nvic;
+        hermes,timer = &systick;
+    };
+
+    flash0: memory@10000000 {
+        compatible = "mmio-sram";
+        reg = <0x10000000 0x80000>;
+    };
+
+    sram0: memory@20000000 {
+        compatible = "mmio-sram";
+        reg = <0x20000000 0x20000>;
+    };
+
+    mpu: memprot {
+        compatible = "arm,armv7m-mpu";
+        regions = <8>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        gcr: gcr@40000000 {
+            compatible = "adi,max32-gcr";
+            reg = <0x40000000 0x400>;
+        };
+
+        pinctrl: pin-controller@40008000 {
+            compatible = "adi,max32-pinctrl";
+            reg = <0x40008000 0x2000>;
+        };
+
+        uart0: serial@40042000 {
+            compatible = "adi,max32-uart";
+            reg = <0x40042000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <14 HERMES_IRQ_PRIO_DEFAULT>;
+            current-speed = <115200>;
+            clock-frequency = <30000000>;
+            /* UART0's bit, 9, in PCLKDIS0. */
+            clock-gate = <0x24 9>;
+            /* P0.0 as RX and P0.1 as TX, each AF1. */
+            pinmux = <0 0 1>, <0 1 1>;
+        };
+
+        nvic: interrupt-controller@e000e100 {
+            compatible = "arm,armv7m-nvic";
+            reg = <0xe000e100 0xc00>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+        };
+
+        systick: timer@e000e010 {
+            compatible = "arm,armv7m-systick";
+            reg = <0xe000e010 0x10>;
+            clock-frequency = <60000000>;
+        };
+    };
+};

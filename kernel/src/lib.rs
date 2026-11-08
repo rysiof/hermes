@@ -219,6 +219,7 @@ pub extern "C" fn hermes_boot() -> ! {
     use hermes_drivers::serial::{CONSOLE, Uart};
     use hermes_kcore::device::InitLevel;
     Cpu::init();
+    hermes_drivers::soc::early_init();
     CONSOLE.init();
     boot::init();
     device::link();

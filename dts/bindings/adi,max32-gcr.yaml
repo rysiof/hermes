@@ -1,0 +1,6 @@
+description: Analog Devices MAX32 global control registers, for the peripherals' clock gates
+compatible: "adi,max32-gcr"
+include: base.yaml
+properties:
+  reg:
+    required: true

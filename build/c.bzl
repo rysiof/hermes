@@ -8,7 +8,7 @@ in the configuration without it, so it links with rust-lld alone, as every other
 
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
-load(":registry.bzl", "BOARDS")
+load(":registry.bzl", "BOARDS", "TINY_RAM_BOARDS")
 
 def _c_enabled_impl(_settings, _attr):
     return {"//build/toolchains/c:enabled": True}
@@ -36,8 +36,8 @@ hermes_c = rule(
 # `native_sim`, whose image is a Linux process linked with glibc, which has its own malloc, printf and
 # pthread_create under the same names as the C library here. Not `qemu_leon3`, whose image GNU ld links
 # in one pass, so C calling the Rust it's linked with would need the archives grouped, which rustc doesn't
-# do. Not `qemu_xtensa`, as clang has no Xtensa target.
-C_UNSUPPORTED_BOARDS = ["native_sim", "qemu_leon3", "qemu_xtensa"]
+# do. Not `qemu_xtensa`, as clang has no Xtensa target. Not the boards with 8 KiB of RAM, where C's tests don't fit.
+C_UNSUPPORTED_BOARDS = ["native_sim", "qemu_leon3", "qemu_xtensa"] + TINY_RAM_BOARDS
 C_BOARDS = sorted([b for b in BOARDS if b not in C_UNSUPPORTED_BOARDS])
 
 # Only in a configuration with a C toolchain: anywhere else, such as `bazel build //...` on the host, these

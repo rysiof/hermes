@@ -26,14 +26,19 @@ config UART_CMSDK
 	depends on DT_HAS_ARM_CMSDK_UART_ENABLED
 
 config UART_STM32
-	bool "STM32 USART, as on the F1, F2 and F4"
+	bool "STM32 USART, in the F1 and F4 layout or the L4's, as the SoC's series has it"
 	default y
-	depends on DT_HAS_ST_STM32_USART_ENABLED && SOC_SERIES_STM32F4X
+	depends on DT_HAS_ST_STM32_USART_ENABLED && (SOC_SERIES_STM32F1X || SOC_SERIES_STM32F4X || SOC_SERIES_STM32L4X)
 
 config UART_NRFX_UARTE
 	bool "Nordic nRF UARTE, with EasyDMA"
 	default y
 	depends on DT_HAS_NORDIC_NRF_UARTE_ENABLED && SOC_SERIES_NRF52X
+
+config UART_MAX32
+	bool "Analog Devices MAX32 UART"
+	default y
+	depends on DT_HAS_ADI_MAX32_UART_ENABLED && SOC_FAMILY_MAX32
 
 config UART_NRF
 	bool "Nordic nRF51 UART"

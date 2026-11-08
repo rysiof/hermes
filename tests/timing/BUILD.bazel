@@ -1,5 +1,5 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS", "RENODE_BOARDS", "SMP_BOARDS")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS", "QEMU_REAL_BOARDS", "REAL_BOARDS", "RENODE_BOARDS", "SMP_BOARDS")
 
 # QEMU counting instructions rather than the host's time: 16 ns of the guest's time each, and when the
 # guest is idle, straight on to what's due. So latency is the same on a busy host as on an idle one,
@@ -12,7 +12,7 @@ ICOUNT = ["-icount", "shift=4,align=off,sleep=off"]
 hermes_test(
     name = "tickless",
     srcs = ["tickless.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS + SMP_BOARDS + RENODE_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS + SMP_BOARDS + REAL_BOARDS,
     sim_seeds = 0,
 )
 
@@ -20,7 +20,7 @@ hermes_test(
 hermes_test(
     name = "tickful",
     srcs = ["tickless.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS + SMP_BOARDS + RENODE_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS + SMP_BOARDS + REAL_BOARDS,
     conf = "tickful.conf",
     sim_seeds = 0,
 )
@@ -29,7 +29,7 @@ hermes_test(
 hermes_test(
     name = "latency",
     srcs = ["latency.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS + RENODE_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS + REAL_BOARDS,
     qemu_args = ICOUNT,
     timeout_secs = 60,
 )
@@ -38,7 +38,7 @@ hermes_test(
 hermes_test(
     name = "latency_realtime",
     srcs = ["latency.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS + SMP_BOARDS + RENODE_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS + SMP_BOARDS + REAL_BOARDS,
     timeout_secs = 60,
 )
 
@@ -46,7 +46,7 @@ hermes_test(
 hermes_test(
     name = "micros",
     srcs = ["micros.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS + SMP_BOARDS + RENODE_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS + SMP_BOARDS + REAL_BOARDS,
     conf = "micros.conf",
     timeout_secs = 60,
 )
@@ -56,7 +56,7 @@ hermes_test(
 hermes_test(
     name = "nesting",
     srcs = ["nesting.rs"],
-    boards = [b for b in ALL_BOARDS + PORT_BOARDS if b != "native_sim"] + RENODE_BOARDS,
+    boards = [b for b in ALL_BOARDS + PORT_BOARDS if b != "native_sim"] + REAL_BOARDS,
 )
 
 # The clock's rate, against the RTC, on the boards that have one: QEMU's pl031, Goldfish and CMOS.
@@ -86,4 +86,14 @@ hermes_test(
     srcs = ["emulator_rate.rs"],
     boards = RENODE_BOARDS,
     overlay = "emulator_clock.overlay",
+)
+
+# And against the host's clock, which is QEMU's when it isn't counting instructions, on QEMU's real boards, whose
+# models of the clock tree say what their timers count at: a PLL not moved onto, or a rate wrong in the
+# devicetree, passes the rest. See host_rate.rs.
+hermes_test(
+    name = "host_rate",
+    srcs = ["host_rate.rs"],
+    boards = QEMU_REAL_BOARDS,
+    conf = "host_rate.conf",
 )

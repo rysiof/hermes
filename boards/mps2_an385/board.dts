@@ -1,0 +1,5 @@
+/* Arm's V2M-MPS2 with the AN385 FPGA image, a Cortex-M3, as Zephyr's mps2/an385: see docs/DESIGN.md §7.62. Its
+ * devicetree is qemu_cortex_m3's, which has always been this board, at its addresses, with its CMSDK UARTs and
+ * timers: Zephyr's qemu_cortex_m3 is a Stellaris LM3S6965, which Hermes's isn't. What this board adds is the
+ * board's and the SoC's own Kconfig symbols, and the tests a real board runs. */
+#include "../qemu_cortex_m3/board.dts"

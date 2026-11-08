@@ -1,6 +1,7 @@
 menu "SoCs and boards"
 
-# Real boards and the SoCs on them, by Zephyr's names, which so far only Renode runs: see docs/DESIGN.md §7.47.
+# Real boards and the SoCs on them, by Zephyr's names, on Renode's models of their SoCs (docs/DESIGN.md §7.47) and
+# on QEMU's of whole boards (§7.62).
 # A board's defconfig sets its BOARD_ symbol, which selects its SoC, which selects its arch, as Zephyr's do,
 # its core and what its peripherals need. QEMU's machines have no symbols here: what they are is their devicetree's.
 
@@ -25,6 +26,125 @@ config SOC_STM32F407XG
 config BOARD_STM32F4_DISCO
 	bool "ST STM32F4 Discovery"
 	select SOC_STM32F407XG
+
+config SOC_STM32F405XX
+	bool
+	select ARM
+	select SOC_SERIES_STM32F4X
+	select CPU_CORTEX_M4
+	select FPU
+
+config BOARD_OLIMEX_STM32_H405
+	bool "Olimex STM32-H405"
+	select SOC_STM32F405XX
+
+# The F4's USART, but GPIO ports configured by CRL and CRH, four bits a pin, with no alternate function numbers.
+config SOC_SERIES_STM32F1X
+	bool
+	select SOC_FAMILY_STM32
+
+# 8 KiB of SRAM.
+config SOC_STM32F100XB
+	bool
+	select ARM
+	select SOC_SERIES_STM32F1X
+	select CPU_CORTEX_M3
+	select SMALL_RAM
+
+config BOARD_STM32VL_DISCO
+	bool "ST STM32VLDISCOVERY"
+	select SOC_STM32F100XB
+
+# The USART of the F7 and after, with a register each for status, clearing it, receiving and sending, and RCC's
+# enables in other registers. Its GPIO is the F4's.
+config SOC_SERIES_STM32L4X
+	bool
+	select SOC_FAMILY_STM32
+
+config SOC_STM32L475XX
+	bool
+	select ARM
+	select SOC_SERIES_STM32L4X
+	select CPU_CORTEX_M4
+	select FPU
+
+config BOARD_DISCO_L475_IOT1
+	bool "ST B-L475E-IOT01A Discovery kit"
+	select SOC_STM32L475XX
+
+config CLOCK_STM32_SYSCLK_PLL
+	bool "SYSCLK from the PLL, as the devicetree's st,stm32l4-pll-clock has it"
+	default y
+	depends on SOC_SERIES_STM32L4X && DT_HAS_ST_STM32L4_PLL_CLOCK_ENABLED
+	help
+	  Starts the PLL's source, the PLL, gives flash the wait states the new rate needs, and moves
+	  SYSCLK onto it, before the console starts: drivers/src/soc/stm32.rs. Zephyr's clock_control_stm32
+	  decides the same from the devicetree, with no symbol of its own. Without it the chip stays on the
+	  4 MHz MSI that reset leaves it on.
+
+# Arm's MPS2 FPGA images, by Zephyr's names. What they are is their devicetree's, which qemu_cortex_m3's and
+# qemu_cortex_m33's were already: these only say which board it is.
+config SOC_SERIES_MPS2
+	bool
+
+config SOC_AN385
+	bool
+	select ARM
+	select SOC_SERIES_MPS2
+	select CPU_CORTEX_M3
+
+config SOC_AN521
+	bool
+	select SOC_SERIES_MPS2
+
+config SOC_AN521_CPU0
+	bool
+	select ARM
+	select SOC_AN521
+	select CPU_CORTEX_M33
+
+config BOARD_MPS2
+	bool
+
+config BOARD_MPS2_AN385
+	bool "Arm V2M-MPS2, AN385"
+	select BOARD_MPS2
+	select SOC_AN385
+
+config BOARD_MPS2_AN521_CPU0
+	bool "Arm V2M-MPS2+, AN521, CPU 0"
+	select BOARD_MPS2
+	select SOC_AN521_CPU0
+
+config SOC_FAMILY_MAX32
+	bool
+	help
+	  Analog Devices MAX32's GCR, whose clock gates its peripherals' drivers open as they start:
+	  drivers/src/soc/max32.rs.
+
+config SOC_MAX78000
+	bool
+	select SOC_FAMILY_MAX32
+
+# The MAX78000's Cortex-M4F. Its RISC-V core, which QEMU doesn't model, isn't here.
+config SOC_MAX78000_M4
+	bool
+	select ARM
+	select SOC_MAX78000
+	select CPU_CORTEX_M4
+	select FPU
+
+config BOARD_MAX78000FTHR
+	bool "Analog Devices MAX78000FTHR"
+	select SOC_MAX78000_M4
+
+config SOC_BCM2711
+	bool
+	select ARM64
+
+config BOARD_RPI_4B
+	bool "Raspberry Pi 4 Model B"
+	select SOC_BCM2711
 
 config SOC_FAMILY_NORDIC_NRF
 	bool

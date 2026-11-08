@@ -1,0 +1,105 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* ST's B-L475E-IOT01A Discovery kit, an STM32L475VG: a Cortex-M4F with 1 MiB of flash and 96 KiB of SRAM1, as
+ * Zephyr's disco_l475_iot1. It runs on QEMU's b-l475e-iot01a, which models the L4's RCC, its clock tree with it,
+ * the USARTs, GPIO, EXTI and SYSCFG: see docs/DESIGN.md §7.62. The system clock is moved onto the PLL from the
+ * 16 MHz HSI, at 80 MHz, as Zephyr's board has it. The console is USART1 on PB6 and PB7, Zephyr's too, which is
+ * QEMU's first serial port. Zephyr's system timer here is LPTIM1, which QEMU doesn't model, so it's SysTick. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,flash = &flash0;
+        hermes,sram = &sram0;
+        hermes,memprot = &mpu;
+        hermes,console = &usart1;
+        hermes,intc = &nvic;
+        hermes,timer = &systick;
+    };
+
+    flash0: memory@8000000 {
+        compatible = "mmio-sram";
+        reg = <0x08000000 0x100000>;
+    };
+
+    /* SRAM1. The 32 KiB of SRAM2 at 0x10000000 isn't used. */
+    sram0: memory@20000000 {
+        compatible = "mmio-sram";
+        reg = <0x20000000 0x18000>;
+    };
+
+    mpu: memprot {
+        compatible = "arm,armv7m-mpu";
+        regions = <8>;
+    };
+
+    clk_hsi: clk-hsi {
+        compatible = "fixed-clock";
+        clock-frequency = <16000000>;
+    };
+
+    /* 16 MHz / 1 x 20 / 4. */
+    pll: pll {
+        compatible = "st,stm32l4-pll-clock";
+        clocks = <&clk_hsi>;
+        div-m = <1>;
+        mul-n = <20>;
+        div-r = <4>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        rcc: rcc@40021000 {
+            compatible = "st,stm32-rcc";
+            reg = <0x40021000 0x400>;
+            clock-frequency = <80000000>;
+        };
+
+        flash_controller: flash-controller@40022000 {
+            compatible = "st,stm32-flash-controller";
+            reg = <0x40022000 0x400>;
+        };
+
+        /* GPIOA to GPIOH, 0x400 apart, each clocked by its bit of AHB2ENR. */
+        pinctrl: pin-controller@48000000 {
+            compatible = "st,stm32-pinctrl";
+            reg = <0x48000000 0x2000>;
+            clock-gate = <0x4c>;
+        };
+
+        usart1: serial@40013800 {
+            compatible = "st,stm32-usart";
+            reg = <0x40013800 0x400>;
+            interrupt-parent = <&nvic>;
+            interrupts = <37 HERMES_IRQ_PRIO_DEFAULT>;
+            current-speed = <115200>;
+            /* APB2's, which is SYSCLK's with no prescaler. */
+            clock-frequency = <80000000>;
+            /* USART1EN, in APB2ENR. */
+            clock-gate = <0x60 0x00004000>;
+            /* PB6 as TX and PB7 as RX, each AF7. */
+            pinmux = <1 6 7>, <1 7 7>;
+        };
+
+        nvic: interrupt-controller@e000e100 {
+            compatible = "arm,armv7m-nvic";
+            reg = <0xe000e100 0xc00>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+        };
+
+        /* On the processor's clock, HCLK. */
+        systick: timer@e000e010 {
+            compatible = "arm,armv7m-systick";
+            reg = <0xe000e010 0x10>;
+            clock-frequency = <80000000>;
+        };
+    };
+};

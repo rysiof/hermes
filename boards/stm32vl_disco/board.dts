@@ -1,0 +1,82 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* ST's STM32VLDISCOVERY, an STM32F100RB: a Cortex-M3 with 128 KiB of flash and 8 KiB of SRAM, as Zephyr's
+ * stm32vl_disco. It runs on QEMU's stm32vldiscovery: see docs/DESIGN.md §7.62. The console is USART1 on PA9 and
+ * PA10, Zephyr's too, which is QEMU's first serial port.
+ *
+ * The clock is the 24 MHz Zephyr's board makes with the PLL, from the HSI halved, times 6, which is also what
+ * QEMU's machine runs at from the start: it has no RCC at all, and reads of it are zero, so nothing that waits
+ * for a clock to be ready could run there, and nothing here sets one up. On the board itself the chip would
+ * still be on its 8 MHz HSI.
+ *
+ * The F100 has no MPU, though QEMU's Cortex-M3 has, so there's none here, and so no user mode or stack guards. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,flash = &flash0;
+        hermes,sram = &sram0;
+        hermes,console = &usart1;
+        hermes,intc = &nvic;
+        hermes,timer = &systick;
+    };
+
+    flash0: memory@8000000 {
+        compatible = "mmio-sram";
+        reg = <0x08000000 0x20000>;
+    };
+
+    sram0: memory@20000000 {
+        compatible = "mmio-sram";
+        reg = <0x20000000 0x2000>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        rcc: rcc@40021000 {
+            compatible = "st,stm32-rcc";
+            reg = <0x40021000 0x400>;
+        };
+
+        /* GPIOA to GPIOE, 0x400 apart, each clocked by its bit of APB2ENR, from bit 2. */
+        pinctrl: pin-controller@40010800 {
+            compatible = "st,stm32-pinctrl";
+            reg = <0x40010800 0x1400>;
+            clock-gate = <0x18>;
+        };
+
+        usart1: serial@40013800 {
+            compatible = "st,stm32-usart";
+            reg = <0x40013800 0x400>;
+            interrupt-parent = <&nvic>;
+            interrupts = <37 HERMES_IRQ_PRIO_DEFAULT>;
+            current-speed = <115200>;
+            /* APB2's, which is SYSCLK's with no prescaler. */
+            clock-frequency = <24000000>;
+            /* USART1EN, in APB2ENR. */
+            clock-gate = <0x18 0x00004000>;
+            /* PA9 as TX, which the USART drives, and PA10 as RX, an input. */
+            pinmux = <0 9 1>, <0 10 0>;
+        };
+
+        nvic: interrupt-controller@e000e100 {
+            compatible = "arm,armv7m-nvic";
+            reg = <0xe000e100 0xc00>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+        };
+
+        systick: timer@e000e010 {
+            compatible = "arm,armv7m-systick";
+            reg = <0xe000e010 0x10>;
+            clock-frequency = <24000000>;
+        };
+    };
+};

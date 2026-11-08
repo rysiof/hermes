@@ -1,0 +1,87 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* Olimex's STM32-H405, an STM32F405RG: a Cortex-M4F with 1 MiB of flash and 128 KiB of SRAM in one run, as
+ * Zephyr's olimex_stm32_h405. It runs on QEMU's olimex-stm32-h405: see docs/DESIGN.md §7.62. The console is
+ * USART2 on PA2 and PA3, Zephyr's too, which is QEMU's second serial port.
+ *
+ * The clocks are those Zephyr's board sets up, 168 MHz from the PLL off an 8 MHz crystal, with APB1 at a
+ * quarter of it, which is also what QEMU's machine runs at from the start: its RCC keeps what's written and
+ * never says a clock is ready, so nothing that waits for the PLL could run there, and nothing here sets it up.
+ * On the board itself the chip would still be on its 16 MHz HSI. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,flash = &flash0;
+        hermes,sram = &sram0;
+        hermes,memprot = &mpu;
+        hermes,console = &usart2;
+        hermes,intc = &nvic;
+        hermes,timer = &systick;
+    };
+
+    flash0: memory@8000000 {
+        compatible = "mmio-sram";
+        reg = <0x08000000 0x100000>;
+    };
+
+    /* SRAM1 and SRAM2, which follow each other. The 64 KiB of CCM at 0x10000000 isn't used. */
+    sram0: memory@20000000 {
+        compatible = "mmio-sram";
+        reg = <0x20000000 0x20000>;
+    };
+
+    mpu: memprot {
+        compatible = "arm,armv7m-mpu";
+        regions = <8>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        rcc: rcc@40023800 {
+            compatible = "st,stm32-rcc";
+            reg = <0x40023800 0x400>;
+        };
+
+        /* GPIOA to GPIOI, 0x400 apart, each clocked by its bit of AHB1ENR. */
+        pinctrl: pin-controller@40020000 {
+            compatible = "st,stm32-pinctrl";
+            reg = <0x40020000 0x2400>;
+            clock-gate = <0x30>;
+        };
+
+        usart2: serial@40004400 {
+            compatible = "st,stm32-usart";
+            reg = <0x40004400 0x400>;
+            interrupt-parent = <&nvic>;
+            interrupts = <38 HERMES_IRQ_PRIO_DEFAULT>;
+            current-speed = <115200>;
+            /* APB1's, at a quarter of 168 MHz. */
+            clock-frequency = <42000000>;
+            /* USART2EN, in APB1ENR. */
+            clock-gate = <0x40 0x00020000>;
+            /* PA2 as TX and PA3 as RX, each AF7. */
+            pinmux = <0 2 7>, <0 3 7>;
+        };
+
+        nvic: interrupt-controller@e000e100 {
+            compatible = "arm,armv7m-nvic";
+            reg = <0xe000e100 0xc00>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+        };
+
+        systick: timer@e000e010 {
+            compatible = "arm,armv7m-systick";
+            reg = <0xe000e010 0x10>;
+            clock-frequency = <168000000>;
+        };
+    };
+};

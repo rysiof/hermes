@@ -1,0 +1,10 @@
+CONFIG_BOARD_STM32VL_DISCO=y
+# 56 lines, to TIM7 at 55, and SysTick after them.
+CONFIG_NUM_IRQS=57
+# What fits in 8 KiB, with what SMALL_RAM leaves the rest at: 8 threads rather than 12, and the boot,
+# interrupt and work queue stacks at three quarters of SMALL_RAM's, and 64 bytes kept across a reset, not 256.
+CONFIG_MAX_THREADS=8
+CONFIG_BOOT_STACK_SIZE=768
+CONFIG_ISR_STACK_SIZE=768
+CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=768
+CONFIG_RETAINED_RAM_SIZE=64
