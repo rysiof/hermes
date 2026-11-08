@@ -368,6 +368,24 @@ _SLIRP_NETDEV = [
     "igb_intx",
 ]]
 
+# Each one's SYSTIM as a PTP hardware clock: set, stepped and slewed, against the system timer.
+[hermes_test(
+    name = "ptp_clock_" + nic,
+    srcs = ["ptp_clock.rs"],
+    boards = ["qemu_arm64", "qemu_x86_64"],
+    conf = "ptp_clock.conf",
+    overlay = nic + ".overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-device",
+        device + ",romfile=",
+    ],
+    size = "medium",
+    timeout_secs = 120,
+    deps = ["//drivers"],
+) for nic, device in _NICS.items()]
+
 # Two different controllers in one image, on two networks: the stack has had room for several interfaces all
 # along, and a driver per kind of controller is all that it takes.
 hermes_test(
