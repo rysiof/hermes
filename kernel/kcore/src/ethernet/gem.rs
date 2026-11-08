@@ -216,7 +216,8 @@ impl<R: Regs, M: SharedMemory> Gem<R, M> {
         let wrap = if index == TX_RING - 1 { TX_WRAP } else { 0 };
         // The buffer's in memory before the descriptor says it's the controller's, and both before it's told.
         self.memory.barrier();
-        self.memory.store32(TX_RING_AT + index * DESCRIPTOR + 4, frame.len() as u32 | TX_LAST | wrap);
+        self.memory
+            .store32(TX_RING_AT + index * DESCRIPTOR + 4, frame.len() as u32 | TX_LAST | wrap);
         self.memory.barrier();
         self.tx_next = next;
         let control = self.regs.read(NWCTRL);

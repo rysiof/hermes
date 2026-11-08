@@ -14,7 +14,9 @@ fn started() -> (Rc<RefCell<Chip>>, Lan9118<ChipRegs>) {
 }
 
 fn frame(length: usize, seed: u8) -> Vec<u8> {
-    (0..length).map(|i| (i as u8).wrapping_mul(37).wrapping_add(seed)).collect()
+    (0..length)
+        .map(|i| (i as u8).wrapping_mul(37).wrapping_add(seed))
+        .collect()
 }
 
 #[test]
@@ -42,16 +44,25 @@ fn starting_resets_it_and_takes_the_address_its_eeprom_loaded_or_else_the_config
 fn a_chip_that_is_not_there_or_has_no_address_does_not_start() {
     let chip = Chip::new(Some(MAC));
     chip.borrow_mut().absent = true;
-    assert_eq!(Lan9118::start(ChipRegs(chip), MAC).err(), Some(StartError::NotResponding));
+    assert_eq!(
+        Lan9118::start(ChipRegs(chip), MAC).err(),
+        Some(StartError::NotResponding)
+    );
     let chip = Chip::new(None);
-    assert_eq!(Lan9118::start(ChipRegs(chip), [0; 6]).err(), Some(StartError::NotResponding));
+    assert_eq!(
+        Lan9118::start(ChipRegs(chip), [0; 6]).err(),
+        Some(StartError::NotResponding)
+    );
 }
 
 #[test]
 fn frames_go_out_whole_with_both_command_words_and_every_length_survives() {
     let (chip, mut driver) = started();
     let mut expected = Vec::new();
-    for length in (MIN_FRAME..=MAX_FRAME).step_by(37).chain([MIN_FRAME + 1, MIN_FRAME + 2, MIN_FRAME + 3, MAX_FRAME]) {
+    for length in (MIN_FRAME..=MAX_FRAME)
+        .step_by(37)
+        .chain([MIN_FRAME + 1, MIN_FRAME + 2, MIN_FRAME + 3, MAX_FRAME])
+    {
         let frame = frame(length, length as u8);
         driver.send(&frame).unwrap();
         expected.push(frame);

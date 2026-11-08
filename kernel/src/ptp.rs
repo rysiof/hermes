@@ -21,10 +21,10 @@
 
 use crate::ptp_clock;
 use crate::sync::Locked;
+use crate::time::{self, Timeout};
 use core::sync::atomic::{AtomicU32, Ordering};
 #[cfg(not(target_has_atomic = "ptr"))]
 use hermes_arch_api::atomic::*;
-use crate::time::{self, Timeout};
 use hermes_drivers::ethernet::{self, Ethernet};
 use hermes_kcore::ptp::message::MAX_MESSAGE;
 use hermes_kcore::ptp::port::Port;
@@ -201,7 +201,12 @@ fn run_once(shared: &mut Shared) {
         let found = if running.hardware {
             running.device.receive_timestamped(rx)
         } else {
-            running.device.receive(rx).map(|length| length.map(|length| ethernet::Arrival { length, timestamp: None }))
+            running.device.receive(rx).map(|length| {
+                length.map(|length| ethernet::Arrival {
+                    length,
+                    timestamp: None,
+                })
+            })
         };
         let Ok(Some(arrival)) = found else { break };
         // As soon as it's known to be here, if the device didn't say: that's this timestamp's whole error.
@@ -213,7 +218,10 @@ fn run_once(shared: &mut Shared) {
             None => ptp_clock::local_nanos(),
         };
         if let Some(message) = transport::unframe(running.transport, running.mac, &rx[..arrival.length]) {
-            if message.first().is_some_and(|byte| byte & 0x0f == hermes_kcore::ptp::message::PDELAY_RESP) {
+            if message
+                .first()
+                .is_some_and(|byte| byte & 0x0f == hermes_kcore::ptp::message::PDELAY_RESP)
+            {
                 running.awaiting_pdelay_resp = None;
             }
             ptp_clock::with(|clock, _| running.port.receive(clock, message, arrived));

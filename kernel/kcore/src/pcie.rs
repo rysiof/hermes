@@ -573,7 +573,11 @@ pub const fn msix_entry(address: u64, data: u32) -> [u32; 4] {
 fn set_command_bit(config: &mut impl ConfigSpace, bdf: Bdf, bit: u16, on: bool) {
     // Status is the top half, whose error bits clear by being written with ones: none are written.
     let command = config.read32(bdf, COMMAND) & 0xffff;
-    let command = if on { command | u32::from(bit) } else { command & !u32::from(bit) };
+    let command = if on {
+        command | u32::from(bit)
+    } else {
+        command & !u32::from(bit)
+    };
     config.write32(bdf, COMMAND, command);
 }
 
@@ -798,7 +802,11 @@ mod tests {
                             .map_or(0, |(_, word)| (*word >> 8) as u16 & 0xfc);
                     }
                     if let Some((_, word)) = function.capabilities.iter_mut().find(|(at, _)| *at == other) {
-                        *word = if is_header { *word & 0xffff | value & 0xffff_0000 } else { value };
+                        *word = if is_header {
+                            *word & 0xffff | value & 0xffff_0000
+                        } else {
+                            value
+                        };
                     }
                 }
             }
@@ -1018,7 +1026,16 @@ mod tests {
     fn capabilities_are_found_and_a_list_that_loops_ends() {
         let mut device = ModelFunction::new(0, 1, 0, 0x1000_8086);
         device.capability_pointer = 0x40;
-        device.capabilities = [(0x40, 0x5001), (0x50, 0x4005), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0)];
+        device.capabilities = [
+            (0x40, 0x5001),
+            (0x50, 0x4005),
+            (0, 0),
+            (0, 0),
+            (0, 0),
+            (0, 0),
+            (0, 0),
+            (0, 0),
+        ];
         let mut model = Model::new(&[device]);
         let bdf = Bdf::new(0, 1, 0);
         assert_eq!(capability(&mut model, bdf, 0x01), Some(0x40));
@@ -1134,7 +1151,14 @@ mod tests {
         enable_msi(&mut model, bdf, 0xfee0_0000, 64).unwrap();
         model.write32(bdf, 0x70, 0x4004_0011);
         let table = enable_msix(&mut model, bdf).unwrap();
-        assert_eq!(table, MsixTable { bar: 3, offset: 0x2000, entries: 5 });
+        assert_eq!(
+            table,
+            MsixTable {
+                bar: 3,
+                offset: 0x2000,
+                entries: 5
+            }
+        );
         let control = cap(&mut model, bdf, 0x70);
         assert_ne!(control & MSIX_ENABLE, 0);
         assert_eq!(control & MSIX_FUNCTION_MASK, 0);
@@ -1152,13 +1176,18 @@ mod tests {
         assert_eq!(model.read32(bdf, COMMAND) & u32::from(COMMAND_INTX_DISABLE), 0);
         // A function without them has nothing to do it with.
         let mut plain = Model::new(&[ModelFunction::new(0, 1, 0, 0x1000_8086)]);
-        assert_eq!(enable_msi(&mut plain, Bdf::new(0, 1, 0), 0xfee0_0000, 64), Err(PcieError::NotFound));
+        assert_eq!(
+            enable_msi(&mut plain, Bdf::new(0, 1, 0), 0xfee0_0000, 64),
+            Err(PcieError::NotFound)
+        );
         assert_eq!(enable_msix(&mut plain, Bdf::new(0, 1, 0)), Err(PcieError::NotFound));
     }
 
     #[test]
     fn a_region_is_placed_only_where_its_alignment_and_width_allow() {
-        let device = ModelFunction::new(0, 1, 0, 0x1000_8086).bar32(0, 0x2_0000, 0).bar64(2, 0x1000);
+        let device = ModelFunction::new(0, 1, 0, 0x1000_8086)
+            .bar32(0, 0x2_0000, 0)
+            .bar64(2, 0x1000);
         let mut model = Model::new(&[device]);
         let bdf = Bdf::new(0, 1, 0);
         let bar = place_bar(&mut model, bdf, 0, 0xc0a0_0000).unwrap();
@@ -1166,7 +1195,10 @@ mod tests {
         assert_eq!(read_bar(&mut model, bdf, 0).unwrap().0.unwrap().address, 0xc0a0_0000);
         assert_eq!(place_bar(&mut model, bdf, 0, 0xc0a1_0000), Err(PcieError::Malformed));
         assert_eq!(place_bar(&mut model, bdf, 0, 0x1_0000_0000), Err(PcieError::Malformed));
-        assert_eq!(place_bar(&mut model, bdf, 2, 0x8_0000_1000).unwrap().address, 0x8_0000_1000);
+        assert_eq!(
+            place_bar(&mut model, bdf, 2, 0x8_0000_1000).unwrap().address,
+            0x8_0000_1000
+        );
         assert_eq!(place_bar(&mut model, bdf, 4, 0x1000), Err(PcieError::NotFound));
     }
 }

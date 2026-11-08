@@ -276,7 +276,10 @@ pub mod intel {
                 EERD => {
                     let word = (value >> 2) as usize & 0x3fff;
                     if value & EERD_START != 0 && word < self.eeprom.len() {
-                        self.regs.insert(EERD, u32::from(self.eeprom[word]) << 16 | (word as u32) << 2 | EERD_DONE);
+                        self.regs.insert(
+                            EERD,
+                            u32::from(self.eeprom[word]) << 16 | (word as u32) << 2 | EERD_DONE,
+                        );
                     } else {
                         self.regs.insert(EERD, 0);
                     }
@@ -309,7 +312,8 @@ pub mod intel {
                 }
                 // Bits the controller owns keep what it says.
                 TSYNCTXCTL | TSYNCRXCTL => {
-                    self.regs.insert(offset, value & !TSYNC_VALID | self.reg(offset) & TSYNC_VALID);
+                    self.regs
+                        .insert(offset, value & !TSYNC_VALID | self.reg(offset) & TSYNC_VALID);
                 }
                 _ if offset == tx_tail => {
                     self.regs.insert(offset, value);
@@ -476,7 +480,8 @@ pub mod intel {
             self.regs.insert(RXSTMPH, (systim >> 32) as u32);
             // Where QEMU's struct, with C's padding in it, has them.
             let ptp = &frame[14..];
-            self.regs.insert(RXSATRL, u32::from_le_bytes([ptp[24], ptp[25], ptp[26], ptp[27]]));
+            self.regs
+                .insert(RXSATRL, u32::from_le_bytes([ptp[24], ptp[25], ptp[26], ptp[27]]));
             let sequence = u16::from_le_bytes([ptp[32], ptp[33]]);
             let high = u16::from_le_bytes([ptp[28], ptp[29]]);
             self.regs.insert(RXSATRH, u32::from(high) | u32::from(sequence) << 16);
@@ -556,7 +561,8 @@ pub mod gem {
         fn refresh_rx(&mut self) {
             self.rx_copy = [self.memory.u32_at(self.rx_at), self.memory.u32_at(self.rx_at + 4)];
             if self.rx_copy[0] & 1 != 0 {
-                self.regs.insert(RXSTATUS, self.reg(RXSTATUS) | RXSTATUS_BUFFER_NOT_AVAILABLE);
+                self.regs
+                    .insert(RXSTATUS, self.reg(RXSTATUS) | RXSTATUS_BUFFER_NOT_AVAILABLE);
                 self.raise(ISR_RX_USED);
             }
         }
@@ -627,13 +633,21 @@ pub mod gem {
                     self.sent_from_nowhere += 1;
                     continue;
                 }
-                assert_ne!(self.memory.u32_at(u64::from(pointer) + 4) & 1 << 31, 0, "an idle queue had something to send");
+                assert_ne!(
+                    self.memory.u32_at(u64::from(pointer) + 4) & 1 << 31,
+                    0,
+                    "an idle queue had something to send"
+                );
             }
             let mut pending: usize = 0;
             let mut at = self.tx_at;
             while self.memory.u32_at(at + 4) & 1 << 31 == 0 {
                 pending += 1;
-                at = if self.memory.u32_at(at + 4) & 1 << 30 != 0 { u64::from(self.reg(TXQBASE)) } else { at + 8 };
+                at = if self.memory.u32_at(at + 4) & 1 << 30 != 0 {
+                    u64::from(self.reg(TXQBASE))
+                } else {
+                    at + 8
+                };
                 if pending > 64 {
                     break;
                 }
@@ -645,7 +659,11 @@ pub mod gem {
                 let length = (word1 & 0x1fff) as usize;
                 self.sent.push(self.memory.slice(u64::from(word0), length).to_vec());
                 self.memory.put_u32(self.tx_at + 4, word1 | 1 << 31);
-                self.tx_at = if word1 & 1 << 30 != 0 { u64::from(self.reg(TXQBASE)) } else { self.tx_at + 8 };
+                self.tx_at = if word1 & 1 << 30 != 0 {
+                    u64::from(self.reg(TXQBASE))
+                } else {
+                    self.tx_at + 8
+                };
                 self.raise(ISR_TX_COMPLETE);
             }
         }
@@ -661,7 +679,8 @@ pub mod gem {
             let chunk = data.len().div_ceil(pieces);
             for (index, piece) in data.chunks(chunk).enumerate() {
                 if self.rx_copy[0] & 1 != 0 {
-                    self.regs.insert(RXSTATUS, self.reg(RXSTATUS) | RXSTATUS_BUFFER_NOT_AVAILABLE);
+                    self.regs
+                        .insert(RXSTATUS, self.reg(RXSTATUS) | RXSTATUS_BUFFER_NOT_AVAILABLE);
                     self.raise(ISR_RX_USED);
                     return false;
                 }
@@ -677,7 +696,11 @@ pub mod gem {
                 let wrap = self.rx_copy[0] & 2 != 0;
                 self.memory.put_u32(self.rx_at + 4, status);
                 self.memory.put_u32(self.rx_at, self.rx_copy[0] | 1);
-                self.rx_at = if wrap { u64::from(self.reg(RXQBASE)) } else { self.rx_at + 8 };
+                self.rx_at = if wrap {
+                    u64::from(self.reg(RXQBASE))
+                } else {
+                    self.rx_at + 8
+                };
                 self.refresh_rx();
             }
             self.raise(ISR_RX_COMPLETE);

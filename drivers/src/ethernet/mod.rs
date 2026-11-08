@@ -72,7 +72,10 @@ pub trait Ethernet: Sync {
 
     /// Takes a frame, with when it came by the clock's counter, if the interface timestamped it.
     fn receive_timestamped(&self, buffer: &mut [u8]) -> Result<Option<Arrival>, EthernetError> {
-        Ok(self.receive(buffer)?.map(|length| Arrival { length, timestamp: None }))
+        Ok(self.receive(buffer)?.map(|length| Arrival {
+            length,
+            timestamp: None,
+        }))
     }
 
     /// Which PTP messages to timestamp on arrival, if it can only do some, by the first byte of their header:

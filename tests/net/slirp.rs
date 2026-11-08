@@ -312,7 +312,10 @@ hermes::ktest! {
     fn a_controller_with_an_interrupt_has_had_it() {
         let _ = interface();
         let device = hermes::device::get("eth0").unwrap();
-        let interrupts = hermes_drivers::ethernet::of(device).unwrap().interrupts();
+        let ethernet = hermes_drivers::ethernet::of(device).unwrap();
+        // And its link is up, by whatever it asks: STATUS, or its PHY.
+        assert!(ethernet.link_up());
+        let interrupts = ethernet.interrupts();
         if cfg!(any(CONFIG_ETH_E1000E, CONFIG_ETH_IGB, CONFIG_ETH_XLNX_GEM, CONFIG_ETH_SMSC911X)) {
             assert!(interrupts > 10, "only {interrupts} interrupts");
             hermes::println!("{interrupts} interrupts");

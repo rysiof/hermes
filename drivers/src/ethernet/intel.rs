@@ -15,7 +15,7 @@ use crate::bus::{BusLock, IrqCell, Mmio, SetOnce};
 use crate::pcie;
 use crate::ptp_clock::{PtpClock, PtpClockError};
 use core::sync::atomic::{AtomicU8, AtomicU32, AtomicUsize, Ordering::Relaxed};
-use hermes_kcore::ethernet::intel::{self as logic, INTEL, InterruptMode, Intel, MEMORY, Part, Systim};
+use hermes_kcore::ethernet::intel::{self as logic, INTEL, Intel, InterruptMode, MEMORY, Part, Systim};
 use hermes_kcore::irq::IrqClaim;
 use hermes_kcore::regs::Regs;
 
@@ -133,7 +133,8 @@ impl Card {
             nic.enable_timestamps(hermes_kcore::ptp::transport::ETHERTYPE_PTP, 0x10);
         }
         let mac = nic.mac();
-        self.mac_low.store(u32::from_le_bytes([mac[0], mac[1], mac[2], mac[3]]), Relaxed);
+        self.mac_low
+            .store(u32::from_le_bytes([mac[0], mac[1], mac[2], mac[3]]), Relaxed);
         self.mac_high.store(u32::from_le_bytes([mac[4], mac[5], 0, 0]), Relaxed);
         *self.nic.try_lock().ok_or(EIO)? = Some(nic);
         self.registers.store(self.bar_address + REGISTERS, Relaxed);
@@ -142,7 +143,11 @@ impl Card {
     }
 
     /// Sends its interrupt where the mode says, as far as it can.
-    fn route(&self, bdf: hermes_kcore::pcie::Bdf, table: Option<hermes_kcore::pcie::MsixTable>) -> Result<InterruptMode, i32> {
+    fn route(
+        &self,
+        bdf: hermes_kcore::pcie::Bdf,
+        table: Option<hermes_kcore::pcie::MsixTable>,
+    ) -> Result<InterruptMode, i32> {
         let _ = table;
         match self.mode {
             #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]

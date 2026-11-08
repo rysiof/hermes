@@ -258,7 +258,10 @@ pub fn phy_read(regs: &mut impl Regs, register: u8) -> Option<u16> {
 
 /// Writes one of its PHY's registers, by MDIC.
 pub fn phy_write(regs: &mut impl Regs, register: u8, value: u16) -> Option<()> {
-    regs.write(MDIC, u32::from(register) << MDIC_REG_SHIFT | MDIC_PHY | MDIC_OP_WRITE | u32::from(value));
+    regs.write(
+        MDIC,
+        u32::from(register) << MDIC_REG_SHIFT | MDIC_PHY | MDIC_OP_WRITE | u32::from(value),
+    );
     mdic_done(regs).map(|_| ())
 }
 
@@ -513,7 +516,13 @@ impl<R: Regs, M: SharedMemory> Intel<R, M> {
                     let status = word as u8;
                     let errors = (word >> 8) as u8;
                     let length = usize::from(self.memory.load16(at + LEGACY_LENGTH));
-                    (status & STATUS_DD != 0, status & STATUS_EOP != 0, errors & LEGACY_ERRORS != 0, length, false)
+                    (
+                        status & STATUS_DD != 0,
+                        status & STATUS_EOP != 0,
+                        errors & LEGACY_ERRORS != 0,
+                        length,
+                        false,
+                    )
                 }
                 Part::I82576 => {
                     let status = self.memory.load32(at + ADV_RX_STATUS);
@@ -581,7 +590,8 @@ impl<R: Regs, M: SharedMemory> Intel<R, M> {
             return;
         }
         self.regs.write(TSYNCTXCTL, TSYNC_ENABLED);
-        self.regs.write(ETQF0, u32::from(ether_type) | ETQF_FILTER_ENABLE | ETQF_1588);
+        self.regs
+            .write(ETQF0, u32::from(ether_type) | ETQF_FILTER_ENABLE | ETQF_1588);
         self.regs.write(TSYNCRXCFG, u32::from(first_byte) << 8);
         self.regs.write(TSYNCRXCTL, TSYNC_ENABLED | TSYNCRXCTL_L2_V2);
         // Anything left latched from before would stop the next being.
@@ -721,7 +731,11 @@ impl Systim {
         let denominator = 1_000_000i128 * i128::from(SCALED_PPM_ONE);
         let numerator = i128::from(INCVALUE_NOMINAL) * i128::from(scaled_ppm);
         let half = denominator / 2;
-        let delta = if numerator >= 0 { (numerator + half) / denominator } else { (numerator - half) / denominator };
+        let delta = if numerator >= 0 {
+            (numerator + half) / denominator
+        } else {
+            (numerator - half) / denominator
+        };
         Some(1 << 24 | (i128::from(INCVALUE_NOMINAL) + delta) as u32)
     }
 
@@ -754,7 +768,11 @@ impl Default for Systim {
 /// `ptp_clock_scaled_ppm_to_ppb` is the other way round.
 pub fn ppb_to_scaled_ppm(ppb: f64) -> i64 {
     let scaled = ppb * (SCALED_PPM_ONE as f64) / 1000.0;
-    if scaled >= 0.0 { (scaled + 0.5) as i64 } else { (scaled - 0.5) as i64 }
+    if scaled >= 0.0 {
+        (scaled + 0.5) as i64
+    } else {
+        (scaled - 0.5) as i64
+    }
 }
 
 /// Scaled parts per million as parts per billion, rounded to the nearest: Zephyr's

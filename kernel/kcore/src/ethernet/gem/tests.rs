@@ -17,7 +17,9 @@ fn started(extra_queues: usize) -> (Rc<RefCell<Model>>, Driver) {
 }
 
 fn frame(length: usize, seed: u8) -> Vec<u8> {
-    (0..length).map(|i| (i as u8).wrapping_mul(29).wrapping_add(seed)).collect()
+    (0..length)
+        .map(|i| (i as u8).wrapping_mul(29).wrapping_add(seed))
+        .collect()
 }
 
 #[test]
@@ -126,7 +128,10 @@ fn a_full_ring_that_it_stopped_on_is_taken_up_again_once_there_is_room() {
     assert_eq!(driver.receive(&mut buffer), Ok(None));
     assert_eq!(model.borrow().reg(RXSTATUS) & RXSTATUS_BUFFER_NOT_AVAILABLE, 0);
     for index in 0..RX_RING * 2 {
-        assert!(model.borrow_mut().deliver(&frame(90, index as u8)), "frame {index} after the stop");
+        assert!(
+            model.borrow_mut().deliver(&frame(90, index as u8)),
+            "frame {index} after the stop"
+        );
         let got = driver.receive(&mut buffer).unwrap().unwrap();
         assert_eq!(&buffer[..got], &frame(90, index as u8)[..]);
     }

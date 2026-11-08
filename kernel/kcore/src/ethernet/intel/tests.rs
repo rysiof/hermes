@@ -19,7 +19,9 @@ fn started(part: Part) -> (Rc<RefCell<Nic>>, Driver) {
 }
 
 fn frame(length: usize, seed: u8) -> Vec<u8> {
-    (0..length).map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed)).collect()
+    (0..length)
+        .map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed))
+        .collect()
 }
 
 const PARTS: [Part; 2] = [Part::I82574, Part::I82576];
@@ -85,7 +87,12 @@ fn memory_that_is_too_small_or_misaligned_is_refused() {
     );
     assert_eq!(result.err(), Some(StartError::BadMemory));
     let crooked = Rc::new(RefCell::new(Bytes::new(BASE + 64, MEMORY)));
-    let result = Intel::start(NicRegs(nic), SharedBytes(crooked, |b| b, |b| b), Part::I82574, InterruptMode::None);
+    let result = Intel::start(
+        NicRegs(nic),
+        SharedBytes(crooked, |b| b, |b| b),
+        Part::I82574,
+        InterruptMode::None,
+    );
     assert_eq!(result.err(), Some(StartError::BadMemory));
 }
 
@@ -125,7 +132,10 @@ fn frames_go_out_whole_in_order_and_round_the_ring_many_times() {
                 Part::I82574 => assert_eq!(command >> 24 & 0x0b, 0x0b),
                 Part::I82576 => assert_eq!(command & 0x2b30_0000, 0x2b30_0000),
             }
-            assert_eq!(command & ADV_MAC_TSTAMP & if part == Part::I82576 { u32::MAX } else { 0 }, 0);
+            assert_eq!(
+                command & ADV_MAC_TSTAMP & if part == Part::I82576 { u32::MAX } else { 0 },
+                0
+            );
         }
         assert_eq!(driver.counts().sent as usize, expected.len());
     }
@@ -174,7 +184,11 @@ fn a_descriptor_is_only_reused_once_the_controller_says_it_is_done_with_it() {
         let sent = nic.borrow().sent.clone();
         assert_eq!(sent.len(), 200);
         for (index, frame_sent) in sent.iter().enumerate() {
-            assert_eq!(frame_sent, &frame(100, index as u8), "{part:?}: frame {index} was overwritten before it went");
+            assert_eq!(
+                frame_sent,
+                &frame(100, index as u8),
+                "{part:?}: frame {index} was overwritten before it went"
+            );
         }
     }
 }
@@ -187,7 +201,10 @@ fn frames_come_in_whole_and_in_order_round_the_ring_many_times() {
         for index in 0..RX_RING * 4 + 5 {
             let length = MIN_FRAME + (index * 131) % (MAX_FRAME - MIN_FRAME + 1);
             let frame = frame(length, index as u8);
-            assert!(nic.borrow_mut().deliver(&frame), "{part:?}: frame {index} found no room");
+            assert!(
+                nic.borrow_mut().deliver(&frame),
+                "{part:?}: frame {index} found no room"
+            );
             let got = driver.receive(&mut buffer).unwrap().unwrap();
             assert_eq!(got.length, length);
             assert_eq!(&buffer[..length], &frame[..]);
@@ -247,7 +264,10 @@ fn frames_with_errors_or_in_pieces_are_dropped_and_the_next_is_taken() {
         assert_eq!(driver.receive(&mut buffer), Ok(None));
         // And every descriptor's been given back.
         for index in 0..RX_RING - 1 {
-            assert!(nic.borrow_mut().deliver(&frame(64, index as u8)), "descriptor {index} wasn't given back");
+            assert!(
+                nic.borrow_mut().deliver(&frame(64, index as u8)),
+                "descriptor {index} wasn't given back"
+            );
         }
     }
 }
@@ -354,18 +374,27 @@ fn the_82576_timestamps_one_kind_of_ptp_message_on_arrival_and_each_is_read_once
     nic.borrow_mut().deliver(&ptp_frame(0, 3));
     nic.borrow_mut().now = 3_500;
     nic.borrow_mut().deliver(&ptp_frame(0, 4));
-    assert_eq!(driver.receive(&mut buffer).unwrap().unwrap().timestamp, Some(3_000 << SYSTIM_SHIFT));
+    assert_eq!(
+        driver.receive(&mut buffer).unwrap().unwrap().timestamp,
+        Some(3_000 << SYSTIM_SHIFT)
+    );
     // The second came while the first was still latched, so the part had nowhere to put it.
     assert_eq!(driver.receive(&mut buffer).unwrap().unwrap().timestamp, None);
     nic.borrow_mut().now = 4_000;
     nic.borrow_mut().deliver(&ptp_frame(0, 5));
-    assert_eq!(driver.receive(&mut buffer).unwrap().unwrap().timestamp, Some(4_000 << SYSTIM_SHIFT));
+    assert_eq!(
+        driver.receive(&mut buffer).unwrap().unwrap().timestamp,
+        Some(4_000 << SYSTIM_SHIFT)
+    );
 
     // Another kind can be asked for instead.
     driver.set_rx_stamp_kind(0x13);
     nic.borrow_mut().now = 5_000;
     nic.borrow_mut().deliver(&ptp_frame(3, 6));
-    assert_eq!(driver.receive(&mut buffer).unwrap().unwrap().timestamp, Some(5_000 << SYSTIM_SHIFT));
+    assert_eq!(
+        driver.receive(&mut buffer).unwrap().unwrap().timestamp,
+        Some(5_000 << SYSTIM_SHIFT)
+    );
     assert_eq!(nic.borrow().rx_stamps, 4);
 }
 
@@ -494,7 +523,8 @@ fn a_jump_of_systim_on_a_rate_change_is_taken_out_of_the_time_by_reads_around_it
     let before = systim.read(read_systim(&nic));
     let time_before = systim.time(before);
     tick(&nic);
-    nic.borrow_mut().write(TIMINCA, Systim::timinca(80 * SCALED_PPM_ONE).unwrap());
+    nic.borrow_mut()
+        .write(TIMINCA, Systim::timinca(80 * SCALED_PPM_ONE).unwrap());
     tick(&nic);
     let after = systim.read(read_systim(&nic));
     tick(&nic);
@@ -512,7 +542,11 @@ fn a_jump_of_systim_on_a_rate_change_is_taken_out_of_the_time_by_reads_around_it
     // And on from there at the new rate.
     nic.borrow_mut().now += 1_000_000_000;
     let later = systim.read(read_systim(&nic));
-    assert!((later - counter_again - 1_000_080_000).abs() < 300, "{}", later - counter_again);
+    assert!(
+        (later - counter_again - 1_000_080_000).abs() < 300,
+        "{}",
+        later - counter_again
+    );
 }
 
 #[test]

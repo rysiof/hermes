@@ -39,7 +39,8 @@ impl Chip {
         const EIO: i32 = -5;
         let chip = Lan9118::start(Mmio(self.base), self.configured_mac).map_err(|error| error.code())?;
         let mac = chip.mac();
-        self.mac_low.store(u32::from_le_bytes([mac[0], mac[1], mac[2], mac[3]]), Relaxed);
+        self.mac_low
+            .store(u32::from_le_bytes([mac[0], mac[1], mac[2], mac[3]]), Relaxed);
         self.mac_high.store(u32::from_le_bytes([mac[4], mac[5], 0, 0]), Relaxed);
         *self.chip.try_lock().ok_or(EIO)? = Some(chip);
         self.running.store(1, Relaxed);

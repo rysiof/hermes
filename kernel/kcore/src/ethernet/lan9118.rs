@@ -88,7 +88,9 @@ pub struct Lan9118<R> {
 }
 
 fn mac_wait(regs: &mut impl Regs) -> Option<()> {
-    (0..POLLS).any(|_| regs.read(MAC_CSR_CMD) & MAC_CSR_BUSY == 0).then_some(())
+    (0..POLLS)
+        .any(|_| regs.read(MAC_CSR_CMD) & MAC_CSR_BUSY == 0)
+        .then_some(())
 }
 
 /// One of the MAC's registers.
@@ -113,7 +115,11 @@ pub fn phy_read(regs: &mut impl Regs, register: u8) -> Option<u16> {
             break;
         }
     }
-    mac_write(regs, MAC_MII_ACC, MII_PHY | u32::from(register) << MII_REGISTER_SHIFT | MII_BUSY)?;
+    mac_write(
+        regs,
+        MAC_MII_ACC,
+        MII_PHY | u32::from(register) << MII_REGISTER_SHIFT | MII_BUSY,
+    )?;
     for _ in 0..POLLS {
         if mac_read(regs, MAC_MII_ACC)? & MII_BUSY == 0 {
             return mac_read(regs, MAC_MII_DATA).map(|value| value as u16);
@@ -137,8 +143,12 @@ impl<R: Regs> Lan9118<R> {
         }
         regs.write(INT_EN, 0);
         regs.write(INT_STS, INT_ALL);
-        let low = mac_read(&mut regs, MAC_ADDRL).ok_or(StartError::NotResponding)?.to_le_bytes();
-        let high = mac_read(&mut regs, MAC_ADDRH).ok_or(StartError::NotResponding)?.to_le_bytes();
+        let low = mac_read(&mut regs, MAC_ADDRL)
+            .ok_or(StartError::NotResponding)?
+            .to_le_bytes();
+        let high = mac_read(&mut regs, MAC_ADDRH)
+            .ok_or(StartError::NotResponding)?
+            .to_le_bytes();
         let found = [low[0], low[1], low[2], low[3], high[0], high[1]];
         let mac = if usable_mac(found) { found } else { configured };
         if !usable_mac(mac) {
@@ -191,7 +201,8 @@ impl<R: Regs> Lan9118<R> {
             return Err(FrameError::Full);
         }
         let length = frame.len() as u32;
-        self.regs.write(TX_DATA_FIFO, TX_COMMAND_A_FIRST | TX_COMMAND_A_LAST | length);
+        self.regs
+            .write(TX_DATA_FIFO, TX_COMMAND_A_FIRST | TX_COMMAND_A_LAST | length);
         self.regs.write(TX_DATA_FIFO, length);
         for chunk in frame.chunks(4) {
             let mut word = [0; 4];

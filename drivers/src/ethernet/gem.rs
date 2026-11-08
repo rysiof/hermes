@@ -49,7 +49,8 @@ impl Controller {
         let memory = block.take().ok_or(EIO)?;
         let gem = Gem::start(Mmio(self.base), memory, self.configured_mac).map_err(|error| error.code())?;
         let mac = gem.mac();
-        self.mac_low.store(u32::from_le_bytes([mac[0], mac[1], mac[2], mac[3]]), Relaxed);
+        self.mac_low
+            .store(u32::from_le_bytes([mac[0], mac[1], mac[2], mac[3]]), Relaxed);
         self.mac_high.store(u32::from_le_bytes([mac[4], mac[5], 0, 0]), Relaxed);
         *self.gem.try_lock().ok_or(EIO)? = Some(gem);
         self.running.store(1, Relaxed);
