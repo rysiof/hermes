@@ -6377,7 +6377,9 @@ said what it really models, and what it leaves as an `unimplemented-device` that
   SYSCFG and EXTI. Their SYSCLK is fixed by the machine, at 168 and 24 MHz. The F405's `stm32.rcc` keeps what's written and has
   only its enables do anything; the F100 has no RCC at all, and reading it gives zero. GPIO is unimplemented on both.
 - `max78000fthr` is GCR, the UARTs, the AES block, the TRNG and the instruction caches, at a fixed 60 MHz. The timers, GPIO and
-  the watchdog are unimplemented. Its RISC-V core isn't modelled.
+  the watchdog are unimplemented. Its RISC-V core isn't modelled. Nor is the chip's ROM, which starts what's in flash with VTOR
+  at 0x10000000: QEMU's VTOR starts at 0, where nothing is, and the CPU locks up reading its first vector. So the registry
+  gives the board `-global armv7m.init-nsvtor=0x10000000`, which is where the ROM leaves it.
 - `mps2-an385` and `mps2-an521` are what `qemu_cortex_m3` and `qemu_cortex_m33` (on AN505) already run on; `raspi4b` is
   `qemu_cortex_a72`'s.
 
@@ -6446,7 +6448,19 @@ test and sample that named them, but `emulator_rate`. So each board runs `smoke`
 failure, the kernel's `threads`, `slice`, the five of `sched`, `sync`, `sync_primitives`, `workq`, `irq_shared`, `irq_storm`,
 `single` and `sync_single`, `timing`'s `tickless`, `tickful`, `latency`, `latency_realtime`, `micros`, `nesting` and
 `timer_limit`, `host_rate`, `samples/hello_world` and `samples/shell`; the Cortex-M ones `irq_priority`. Not `long` or `rate`.
-`RESULTS_PLACEHOLDER`
+`stm32vl_disco`'s 8 KiB, with 8 threads, 768-byte boot, interrupt and work queue stacks and 64 bytes kept across a reset, holds
+`smoke`, `hello_world`, `irq_storm`, `host_rate` and the meta-tests but `stack_overflow` (there's no MPU to guard with), and no
+more: the rest's own threads' stacks don't fit, by 0.1 to 6 KiB. So it's `TINY_RAM_BOARDS`, out of `REAL_BOARDS`, and named by
+those, and out of C's boards. All 300 runs on the seven pass: 119 on the three STM32s first, then 181 with the others. On the way:
+
+- `tickless` allowed 4 interrupts in an idle second and 3 in a 300 ms wait, which is SysTick's reloads, every 2^24 counts, at up to
+  32 MHz. At 80 MHz that's five reloads a second and at 168 MHz ten, and both boards saw 7 and 12. The bound is now worked out
+  from the counter's rate on SysTick, with the old numbers as its floor, so it's no looser on the boards that had it.
+- `max78000fthr` locked up on its first vector: see QEMU's VTOR above.
+- `threads:equal_priorities_alternate_on_yield` failed once on `olimex_stm32_h405` under the full batch's load and passed 20 runs
+  of 20 alone, and again in the second batch. It wasn't found out; it hasn't been seen again.
+
+`host_rate` finds the kernel's clock and the host's agreeing to between 50 and 400 microseconds in two seconds, on all seven.
 
 **Not done, and why.**
 
@@ -6459,8 +6473,15 @@ failure, the kernel's `threads`, `slice`, the five of `sched`, `sync`, `sync_pri
   doesn't model; GPIO and EXTI drivers for the L4, which QEMU does model, as nothing in this set needs them; Zephyr's
   `max78000fthr/max78000/rv32`, as QEMU has no RISC-V core there.
 
-**What mutations found.** `ci/mutation_test.py qemuboards:` has 16.
-`MUTATIONS_PLACEHOLDER`
+**What mutations found.** `ci/mutation_test.py qemuboards:` has 16, and each is caught: the L4 USART enabled at the F4's bit,
+which QEMU's model still sends by but won't receive by; its receive interrupt never on; SYSCLK never moved onto the PLL; the SoC's
+early set-up never called; SysTick's rate in the devicetree as reset's MSI, the F405's and F100's HSI, and the MAX78000's IPO, each
+by `host_rate`; PLLR encoded as its divider; the VCO allowed past 344 MHz; flash's wait states one short; the H405's and the Pi's
+consoles on QEMU's first serial port; and the MAX32's receive flags never cleared, its baud clock never on and its receive interrupt
+never on. One survived at first, the VCO's ceiling, as no case had a VCO too fast with everything else in range: there's one now.
+Not kept, as no test on QEMU can catch them: the L4's TEACK and REACK not waited for, which QEMU sets at once; the L4's errors not
+cleared by ICR, as QEMU's USART never overruns from its chardev, which waits for RXNE to clear; and the F1's pins, the MAX32's pins
+and flash's ACR, which QEMU doesn't model.
 
 ## 8. Physical boards
 

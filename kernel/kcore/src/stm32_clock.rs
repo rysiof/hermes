@@ -106,6 +106,8 @@ mod tests {
         assert_eq!(L4 { n: 12, r: 2, ..DISCO_L475_IOT1 }.output(), None);
         // 32 MHz into the VCO, more than 16.
         assert_eq!(L4 { input: 32_000_000, n: 10, r: 4, ..DISCO_L475_IOT1 }.output(), None);
+        // A VCO of 352 MHz, past 344, though 44 MHz out of it would be allowed.
+        assert_eq!(L4 { n: 22, r: 8, ..DISCO_L475_IOT1 }.output(), None);
         // 2 MHz into it, less than 4.
         assert_eq!(L4 { m: 8, n: 86, r: 2, ..DISCO_L475_IOT1 }.output(), None);
         assert_eq!(L4 { m: 0, ..DISCO_L475_IOT1 }.output(), None);

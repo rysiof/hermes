@@ -534,7 +534,9 @@ _QEMU_REAL_BOARDS = {
     "max78000fthr": {
         "platform": "//build/platforms:cortex_m4f",
         "qemu": "qemu-system-arm",
-        "qemu_args": ["-machine", "max78000fthr"] + _SEMIHOSTING,
+        # The chip's ROM starts what's in flash, with VTOR there; QEMU has no ROM, and its VTOR starts at 0, where
+        # nothing is, so it's given flash's address, which is what the ROM leaves it at.
+        "qemu_args": ["-machine", "max78000fthr", "-global", "armv7m.init-nsvtor=0x10000000"] + _SEMIHOSTING,
         "exit": "semihosting",
     },
     # BCM2711, four Cortex-A72s of which one runs, with its mini UART, QEMU's second serial port, as the console.
