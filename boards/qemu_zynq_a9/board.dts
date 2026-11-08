@@ -41,6 +41,17 @@
             status = "disabled";
         };
 
+        /* GEM 0, which QEMU's first -nic gets, with its PHY at 7. */
+        gem0: ethernet@e000b000 {
+            compatible = "cdns,gem";
+            reg = <0xe000b000 0x1000>;
+            status = "disabled";
+            interrupt-parent = <&gic>;
+            interrupts = <54 HERMES_IRQ_PRIO_DEFAULT>;
+            local-mac-address = [02 00 00 fe 70 00];
+            phy-address = <7>;
+        };
+
         uart0: serial@e0000000 {
             compatible = "xlnx,xuartps";
             reg = <0xe0000000 0x1000>;

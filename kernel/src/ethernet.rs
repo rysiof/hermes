@@ -28,3 +28,31 @@ macro_rules! connect_igb {
 
 #[cfg(CONFIG_ETH_IGB)]
 hermes_dt::dt_foreach_okay_intel_igb!(connect_igb);
+
+#[cfg(CONFIG_ETH_XLNX_GEM)]
+macro_rules! connect_gem {
+    ($node:ident) => {
+        $crate::irq_connect_shared!(
+            hermes_dt::nodes::$node,
+            hermes_drivers::ethernet::gem::$node::on_interrupt,
+            0
+        );
+    };
+}
+
+#[cfg(CONFIG_ETH_XLNX_GEM)]
+hermes_dt::dt_foreach_okay_cdns_gem!(connect_gem);
+
+#[cfg(CONFIG_ETH_SMSC911X)]
+macro_rules! connect_smsc911x {
+    ($node:ident) => {
+        $crate::irq_connect_shared!(
+            hermes_dt::nodes::$node,
+            hermes_drivers::ethernet::smsc911x::$node::on_interrupt,
+            0
+        );
+    };
+}
+
+#[cfg(CONFIG_ETH_SMSC911X)]
+hermes_dt::dt_foreach_okay_smsc_lan9220!(connect_smsc911x);

@@ -42,6 +42,17 @@
             clock-frequency = <33333333>;
         };
 
+        /* Its GEM, which QEMU's -nic gets, with its PHY at 0. Its MDIO bus is in these registers too. */
+        gem0: ethernet@10090000 {
+            compatible = "cdns,gem";
+            reg = <0x10090000 0x2000>;
+            status = "disabled";
+            interrupt-parent = <&plic>;
+            interrupts = <53 HERMES_IRQ_PRIO_DEFAULT>;
+            local-mac-address = [02 00 00 fe 05 40];
+            phy-address = <0>;
+        };
+
         uart0: serial@10010000 {
             compatible = "sifive,uart0";
             reg = <0x10010000 0x1000>;

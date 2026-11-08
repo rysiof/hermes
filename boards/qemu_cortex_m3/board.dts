@@ -53,6 +53,16 @@
             interrupts = <2 HERMES_IRQ_PRIO_DEFAULT>, <3 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
+        /* The AN385's LAN9220, which QEMU models as a LAN9118 and gives the first -nic, at line 13. */
+        eth_lan9118: ethernet@40200000 {
+            compatible = "smsc,lan9220";
+            reg = <0x40200000 0x100>;
+            status = "disabled";
+            interrupt-parent = <&nvic>;
+            interrupts = <13 HERMES_IRQ_PRIO_DEFAULT>;
+            local-mac-address = [02 00 00 91 18 00];
+        };
+
         /* QEMU models neither the buttons being pressed, nor these LEDs doing anything but remembering. */
         fpgaio_led: gpio@40028000 {
             compatible = "arm,mps2-fpgaio-gpio";

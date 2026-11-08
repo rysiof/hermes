@@ -307,13 +307,13 @@ hermes::ktest! {
         assert_eq!(from, echo);
     }
 
-    // Intel's controllers interrupt for what comes in, by whichever way the devicetree said: all of the
+    // Intel's, Cadence's and SMSC's controllers interrupt for what comes in, as the devicetree says: all of the
     // above has happened with them doing so. Virtio's is only looked at.
     fn a_controller_with_an_interrupt_has_had_it() {
         let _ = interface();
         let device = hermes::device::get("eth0").unwrap();
         let interrupts = hermes_drivers::ethernet::of(device).unwrap().interrupts();
-        if cfg!(any(CONFIG_ETH_E1000E, CONFIG_ETH_IGB)) {
+        if cfg!(any(CONFIG_ETH_E1000E, CONFIG_ETH_IGB, CONFIG_ETH_XLNX_GEM, CONFIG_ETH_SMSC911X)) {
             assert!(interrupts > 10, "only {interrupts} interrupts");
             hermes::println!("{interrupts} interrupts");
         } else {

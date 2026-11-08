@@ -367,3 +367,74 @@ _SLIRP_NETDEV = [
     "e1000e_intx",
     "igb_intx",
 ]]
+
+# The boards' own controllers, which QEMU's -nic is given to: Cadence's GEM on sifive_u, the Zynq-7000 and the
+# ZynqMP.
+_GEM_BOARDS = ["qemu_sifive_u", "qemu_zcu102", "qemu_zynq_a9"]
+
+hermes_test(
+    name = "slirp_gem",
+    srcs = ["slirp.rs"],
+    boards = _GEM_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "slirp.conf",
+    net_peer = True,
+    overlay = "gem.overlay",
+    qemu_args = [
+        "-nic",
+        "user,ipv4=on,ipv6=on,hostfwd=tcp:127.0.0.1:0-:8080,hostfwd=udp:127.0.0.1:0-:9000,hostfwd=udp:127.0.0.1:0-:9001,mac={peer_mac}",
+    ],
+    size = "large",
+    timeout_secs = 400,
+    deps = ["//drivers"],
+)
+
+# SMSC's LAN9118 on the Cortex-M3's MPS2 AN385: a Cortex-M board's own networking.
+hermes_test(
+    name = "slirp_lan9118",
+    srcs = ["slirp.rs"],
+    boards = ["qemu_cortex_m3"],
+    compile_data = ["common.rs"],
+    conf = "slirp.conf",
+    net_peer = True,
+    overlay = "lan9118.overlay",
+    qemu_args = [
+        "-nic",
+        "user,ipv4=on,ipv6=on,hostfwd=tcp:127.0.0.1:0-:8080,hostfwd=udp:127.0.0.1:0-:9000,hostfwd=udp:127.0.0.1:0-:9001,mac={peer_mac}",
+    ],
+    size = "large",
+    timeout_secs = 400,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "raw_lan9118",
+    srcs = ["raw.rs"],
+    boards = ["qemu_cortex_m3"],
+    conf = "raw.conf",
+    net_raw_peer = True,
+    overlay = "lan9118.overlay",
+    qemu_args = [
+        "-nic",
+        "socket,connect=127.0.0.1:{raw_port},mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    timeout_secs = 400,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "raw_gem",
+    srcs = ["raw.rs"],
+    boards = _GEM_BOARDS,
+    conf = "raw.conf",
+    net_raw_peer = True,
+    overlay = "gem.overlay",
+    qemu_args = [
+        "-nic",
+        "socket,connect=127.0.0.1:{raw_port},mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    timeout_secs = 400,
+    deps = ["//drivers"],
+)
