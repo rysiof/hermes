@@ -6448,7 +6448,9 @@ test and sample that named them, but `emulator_rate`. So each board runs `smoke`
 failure, the kernel's `threads`, `slice`, the five of `sched`, `sync`, `sync_primitives`, `workq`, `irq_shared`, `irq_storm`,
 `single` and `sync_single`, `timing`'s `tickless`, `tickful`, `latency`, `latency_realtime`, `micros`, `nesting` and
 `timer_limit`, `host_rate`, `samples/hello_world` and `samples/shell`; the Cortex-M ones `irq_priority`. Not `long` or `rate`.
-`stm32vl_disco`'s 8 KiB, with 8 threads, 768-byte boot, interrupt and work queue stacks and 64 bytes kept across a reset, holds
+`stm32vl_disco`'s 8 KiB, with 8 threads, 768-byte boot, interrupt and work queue stacks and 64 bytes kept across a reset (defaults
+in `boards/Kconfig` ahead of `kernel/Kconfig`'s, as a Zephyr board's `Kconfig.defconfig` has them, since a defconfig's would be an
+error in an image without threads, which hasn't those symbols), holds
 `smoke`, `hello_world`, `irq_storm`, `host_rate` and the meta-tests but `stack_overflow` (there's no MPU to guard with), and no
 more: the rest's own threads' stacks don't fit, by 0.1 to 6 KiB. So it's `TINY_RAM_BOARDS`, out of `REAL_BOARDS`, and named by
 those, and out of C's boards. All 300 runs on the seven pass: 119 on the three STM32s first, then 181 with the others. On the way:
