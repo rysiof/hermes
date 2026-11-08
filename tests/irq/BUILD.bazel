@@ -1,5 +1,5 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ARM32_M_BOARDS", "TRUSTZONE_NS_BOARDS")
+load("//build:registry.bzl", "ARM32_M_BOARDS", "GIC_NESTED_BOARDS", "RENODE_ARM32_M_BOARDS", "RISCV_VIRT_NESTED_BOARDS", "TRUSTZONE_NS_BOARDS")
 
 # Every QEMU core with BASEPRI: Armv7-M and Armv8-M Mainline, in Secure state and in Non-secure.
 MAINLINE_BOARDS = ["qemu_cortex_m3"] + [b for b in ARM32_M_BOARDS if b != "qemu_cortex_m0"] + TRUSTZONE_NS_BOARDS
@@ -26,4 +26,59 @@ hermes_test(
     srcs = ["direct.rs"],
     boards = MAINLINE_BOARDS,
     conf = "direct.conf",
+)
+
+# Nested interrupts: a more urgent line gets into a handler, an equal or less urgent one waits, and the
+# interrupt stack holds a handler at every priority. See docs/DESIGN.md §7.63. Cortex-M's NVIC nests
+# by itself.
+hermes_test(
+    name = "nesting",
+    srcs = ["nesting.rs"],
+    boards = ["qemu_cortex_m3"] + ARM32_M_BOARDS + RENODE_ARM32_M_BOARDS,
+)
+
+# RISCV_NESTED_INTERRUPTS, with the Goldfish RTC as a PLIC source to raise.
+hermes_test(
+    name = "nesting_riscv",
+    srcs = ["nesting.rs"],
+    boards = RISCV_VIRT_NESTED_BOARDS,
+    conf = "riscv_nested.conf",
+)
+
+# And without, where nothing gets in.
+hermes_test(
+    name = "nesting_riscv_off",
+    srcs = ["nesting.rs"],
+    boards = ["qemu_riscv32", "qemu_riscv64"],
+    conf = "riscv.conf",
+)
+
+# NESTED_INTERRUPTS on a GIC, with SGI 2 as the second line.
+hermes_test(
+    name = "nesting_gic",
+    srcs = ["nesting.rs"],
+    boards = GIC_NESTED_BOARDS,
+    conf = "nested.conf",
+)
+
+# With several CPUs, on the first: RISC-V's PLIC and timer are only there. The GIC's SGIs go to each.
+hermes_test(
+    name = "nesting_riscv_smp",
+    srcs = ["nesting.rs"],
+    boards = ["qemu_riscv64_smp"],
+    conf = "riscv_nested_smp.conf",
+)
+
+hermes_test(
+    name = "nesting_gic_smp",
+    srcs = ["nesting.rs"],
+    boards = ["qemu_arm64_smp", "qemu_cortex_a15_smp"],
+    conf = "nested_smp.conf",
+)
+
+# And without.
+hermes_test(
+    name = "nesting_gic_off",
+    srcs = ["nesting.rs"],
+    boards = ["qemu_arm64", "qemu_cortex_a15"],
 )

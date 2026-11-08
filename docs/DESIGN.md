@@ -453,13 +453,13 @@ fn uart_isr(dev: &'static Pl011) {
   → table dispatch → `Controller::eoi()` → `irq_exit` → return or switch.
 - **Controller trait:** `enable`, `disable`, `set_priority`, `ack`, `eoi`, `raise` (the last
   exists so tests can fire any line from software).
-- **Nesting.** On Cortex-M only, where the NVIC preempts a handler with any more urgent exception,
+- **Nesting.** On Cortex-M always, where the NVIC preempts a handler with any more urgent exception,
   and nothing masks them while a handler runs unless it takes the kernel's lock: the timer's own
-  handler holds that throughout, so it is never interrupted. Every other port runs a handler with
-  interrupts masked to its end. There's no `CONFIG_IRQ_NESTING`: nesting elsewhere would need the
-  entry code of each port to take an interrupt while already on the interrupt stack, and the
-  controller to hold off what isn't more urgent, and no port does yet. `tests/timing:nesting` holds
-  each port to what this says. See §7.31.
+  handler holds that throughout, so it is never interrupted. On RISC-V and the GIC ports with
+  `NESTED_INTERRUPTS` (`RISCV_NESTED_INTERRUPTS` on RISC-V), by the PLIC's threshold or the GIC's
+  running priority: §7.63. Every other port, and those without the symbol, runs a handler with
+  interrupts masked to its end. `tests/timing:nesting` and `tests/irq:nesting` hold each port to
+  what this says. See §7.31.
 - **ISR-context checking.** Blocking calls from an ISR take a `Timeout`. Passing anything other
   than `NoWait` from an ISR returns an error and asserts under `CONFIG_ASSERT`.
 
@@ -2822,8 +2822,9 @@ generic timer's deadline down only costs an interrupt, as the kernel never wakes
 the wait for SysTick to load after a restart, as QEMU's window is ten microseconds without `-icount` and one count with
 it, too short for a read to land in. That wait is `DownCounter::restart`'s contract, which the model in `kcore` keeps.
 
-**Nesting** (§7.1) is Cortex-M's only, as before, and `tests/timing:nesting` checks every port against that: a handler at
-the least urgent priority spins across a timer deadline, and on Cortex-M alone the timer's handler gets in.
+**Nesting** (§7.1) was Cortex-M's only, and `tests/timing:nesting` checks every port against what it is now: a handler at
+the least urgent priority spins across a timer deadline, and the timer's handler gets in on Cortex-M, and wherever
+`NESTED_INTERRUPTS` is on (§7.63).
 
 **Latency**, measured by `tests/timing:latency` on the system timer's counter, under `-icount shift=4,sleep=off`, so that
 the numbers are QEMU's instructions at 16 ns each, the same every run, and not a real CPU's: QEMU isn't cycle-accurate,
@@ -6347,6 +6348,97 @@ one for the one CPU, written as the maps change.
 
 **Not done.** `MM` and `DEMAND_PAGING` with `SMP`, as above. ASIDs and PCIDs. SMEP, SMAP and PAN, as before (§ "Limits of user
 mode and the loader").
+
+### 7.63 Nested interrupts on RISC-V and the GIC ports
+
+Until this, only Cortex-M nested: its NVIC preempts a handler with anything more urgent by itself. Every other port ran a
+handler masked to its end (§7.1). Now `NESTED_INTERRUPTS` lets a more urgent line into a running handler on RISC-V, by the
+PLIC's threshold, as Zephyr's new `RISCV_NESTED_INTERRUPTS`, and on every GIC port, v1, v2 and v3, AArch64 and Cortex-A/R,
+by the GIC's running priority, as Zephyr's arm64 and Cortex-A/R always do. It's off unless asked.
+
+**Symbols.** Zephyr's three RISC-V ones: `RISCV_HAS_NESTED_INTERRUPTS`, selected by `INTC_PLIC`, and
+`RISCV_NESTED_INTERRUPTS`, which asks, and selects the generic `NESTED_INTERRUPTS`. That's Zephyr's IA-32 name, where it's
+on by default; here it's the kernel's switch, prompted on the GIC ports, and it `depends on` the hidden
+`ARCH_HAS_NESTED_INTERRUPTS`, which `RISCV_HAS_NESTED_INTERRUPTS` and the two GIC drivers select. Zephyr's
+`RISCV_HAS_CUSTOM_NESTED_INTERRUPTS`, for a SoC's own controller to bring assembler macros, is *absent*: no SoC here has one
+(no CLIC on QEMU), so the symbol would build nothing.
+
+**How a handler is let in.** The kernel's `hermes_irq` claims the line as before, then, with the symbol, calls the
+controller's new `Controller::nest_enter(line)`, enables interrupts, runs the handlers, masks them again, calls
+`nest_exit` with what `nest_enter` returned, and only then completes the line. All of the CPU's state, its `mepc`,
+`mstatus`, `mcause` and the rest, is already in the trap frame each trap pushes, on whatever stack it came on, so a nested
+trap saves its own. What each port's entry needed was one thing: a trap taken on the interrupt stack stays on it, rather than
+starting again at its top on top of the handler it interrupted. The frame is on this CPU's interrupt stack if it's below the
+top by less than `ISR_STACK_SIZE`; then `sp` goes on from the frame. That's four instructions on RISC-V, a `csel` on
+AArch64, and a `movlo` on Cortex-A/R, where `hermes_irq` is then called aligned, as a nested trap leaves the stack 4-aligned.
+Cortex-A/R's entry moves straight to SVC mode with `srs`, so IRQ mode's own registers are free again, and the outer
+handler's `lr_svc` is in its frame.
+
+**Rescheduling** stays at the end of the outermost handler alone: `hermes_irq_exit` already switched only when `in_isr()` was
+false, and the per-CPU count `hermes_irq` keeps is still above 0 at the end of a nested one. The kernel's lock masks every
+interrupt as before, so the timer's handler, which holds it throughout, is never interrupted; neither is any critical section.
+
+**RISC-V.** The PLIC lets a source through only above its context's threshold, so a handler's bar is its line's PLIC
+priority, written to the threshold. The mode's software and timer interrupts have no priority in hardware. Zephyr ranks those
+by their number, MEI over MSI over MTI, and masks the lower ones in `mie`; that would keep the timer out of a software
+interrupt's handler, which `tests/timing:nesting` asks for. Here each keeps the priority it was enabled with, as every line
+has one, and is masked in `mie` (or `sie`) while it isn't above the bar: its own line always, and so a line raised again in
+its own handler waits. `nest_enter` raises the bar and `nest_exit` puts the outer one back, recomputing the bits from what's
+enabled rather than restoring saved ones, so a line enabled or disabled meanwhile ends up as asked. With several harts the
+software interrupt carries the IPI too, and is held off for the less urgent of the two; only the first hart has the PLIC's
+sources, and only it writes the threshold.
+
+That needed one change of meaning: the kernel's priority 0 is the most urgent everywhere, NVIC and GIC alike, and a PLIC's most
+urgent is its highest, with 0 meaning never. The PLIC driver wrote the kernel's priority straight in, so it ran the other way.
+It now writes `max - min(p, max - 1)`, with `max` the binding's new `riscv,max-priority` (Zephyr's, default 7): 0 is 7, and 6
+and on are 1. Every devicetree here gives `HERMES_IRQ_PRIO_DEFAULT`, so nothing that ran changes order.
+
+S-mode is the same code with `sie` and the S context, so the three supervisor boards have it too. Zephyr's PLIC selects
+`RISCV_HAS_NESTED_INTERRUPTS` only in M-mode.
+
+**GIC.** The GIC holds off what isn't more urgent than its running priority by itself, and priority drops at the EOI that
+`complete` writes, after the handler. The binary point is set to its least, so every bit of the kernel's priorities, 16 apart,
+counts for preemption. GICv2 with several CPUs remembers which CPU an SGI came from, from claim to EOI, in one word per CPU,
+which a nested claim would replace: its `nest_enter` returns it and `nest_exit` puts it back. Not on AArch64 with FP
+(`qemu_arm64_fp`): there a handler's FP registers are nobody's, as it "can't be interrupted" (`__fp_take`), and a nested
+handler would take them. The GIC drivers don't select the symbol there, and the port refuses to build with both. BCM2836
+(`qemu_raspi3b`) has no priorities, and stays masked.
+
+**Tests.** `tests/timing:nesting` now asserts that the timer gets into a least urgent handler exactly where interrupts nest,
+and runs as before, plus `nesting_riscv` on the 10 RISC-V boards (`RISCV_NESTED_BOARDS`: M-mode, S-mode, RV32E, FP, the
+hypervisor board, `sifive_u`, `sifive_e` and Renode's HiFive1), `nesting_gic` on the 16 GIC boards, and `nesting_smp` and
+`nesting_gic_smp` on the three SMP boards, pinned to the first CPU, which takes the timer. `tests/irq:nesting` raises a second
+line from a handler: the Goldfish RTC's alarm set in the past, a PLIC source, on `virt`; SGI 2 to itself on a GIC; another
+NVIC line on Cortex-M, which checks the test against hardware that nests by itself. It holds:
+
+- a more urgent line gets in, each way round (local inside external and the reverse, on RISC-V), two deep;
+- a less urgent line, and one of the same priority, wait for the handler's end;
+- a line raised again in its own handler, five times, waits each time: one deep, never six;
+- a thread a nested handler wakes, more urgent than the one interrupted, hasn't run when the outer handler ends, and has once
+  it's out;
+- what one level of nesting costs of the interrupt stack, times the controller's number of priorities (7 on the PLIC and NVIC,
+  15 on the GIC), after what the outermost handler uses already, fits in `ISR_STACK_SIZE`. A level is 136 bytes on Cortex-M
+  and Cortex-A/R, 152 with the A15's FP, 196 on RV32, 344 on RV64, 520 with RV64's FP, and 400 to 432 on AArch64: at most
+  15 × 432, some 6.3 KiB, of the default 8 KiB. `qemu_cortex_m0`'s 1 KiB, with `SMALL_RAM`, holds 7 levels with 40 bytes over.
+
+With the symbol forced on by `--//build:kconfig_extra`, `tests/kernel`, `irq`, `timing`, `smp`, `user` and `arch_conformance`
+pass on `qemu_riscv32`, `qemu_riscv64`, `qemu_riscv64_sv39` and `qemu_riscv64_smp` (131 tests), and on `qemu_arm64`,
+`qemu_arm64_gicv2`, `qemu_cortex_a15`, `qemu_cortex_a9`, `qemu_cortex_r52`, `qemu_arm64_smp` and `qemu_cortex_a15_smp`
+(214); without it, `tests/irq` and `tests/timing` pass on every board (432).
+
+The same test without the symbol (`nesting_riscv_off`, `nesting_gic_off`) sees nothing get in.
+
+**Mutations**, under `nesting:` in `ci/mutation_test.py`, 15 of them, all caught: a nested trap starting again at the top of
+the interrupt stack, on RISC-V, AArch64 and Cortex-A; handlers left masked, on the PLIC and a GIC; the outer bar not put back;
+a reschedule at the end of a nested handler; the PLIC's threshold left alone, in M-mode and S-mode; a local line of the same
+priority let in; a line raised in its own handler let in; the timer held off in every handler; the kernel's priorities written
+to the PLIC as they are; and each GIC's binary point at 7, where nothing preempts. The GICv2 SGI source put back after a nested claim isn't
+mutation-tested: it only matters for an SGI from another CPU with another nested inside its handler, which nothing here can
+arrange on demand.
+
+**Not done.** x86, where a line's vector is fixed by its number, so the LAPIC's priority classes order lines by number, not by
+the priority they're connected with: nesting there needs vectors given out by priority, as Zephyr's `IRQ_CONNECT` does.
+Xtensa, MIPS, SPARC and the simulator, whose controllers this didn't touch. AArch64 with FP, above.
 
 ## 8. Physical boards
 

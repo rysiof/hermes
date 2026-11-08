@@ -3,6 +3,9 @@
 
 use super::Controller;
 use core::arch::asm;
+#[cfg(CONFIG_NESTED_INTERRUPTS)]
+use core::sync::atomic::AtomicUsize;
+use core::sync::atomic::{AtomicU32, Ordering};
 #[cfg(not(CONFIG_RISCV_S_MODE))]
 use hermes_dt::labels::clint;
 use hermes_dt::labels::plic as node;
@@ -31,6 +34,16 @@ const THRESHOLD: usize = PLIC + 0x20_0000 + CONTEXT * 0x1000;
 const CLAIM: usize = THRESHOLD + 4;
 #[cfg(all(not(CONFIG_RISCV_S_MODE), not(CONFIG_SMP)))]
 const MSIP: *mut u32 = (clint::REG_ADDR + clint::HART as usize * 4) as *mut u32;
+
+/// The PLIC's most urgent priority. 0 there means never.
+const MAX_PRIORITY: u32 = node::RISCV_MAX_PRIORITY;
+
+/// What the PLIC calls the kernel's `priority`. The kernel's 0 is the most urgent, as the NVIC's and the
+/// GIC's are, and the PLIC's most urgent is its highest, so they go opposite ways, and everything from
+/// one less than the PLIC's most urgent on is its least.
+fn level(priority: u8) -> u32 {
+    MAX_PRIORITY - u32::from(priority).min(MAX_PRIORITY - 1)
+}
 
 const MIE_MSIE: usize = 1 << CAUSE_SOFT;
 const MIE_MTIE: usize = 1 << CAUSE_TIMER;
@@ -113,6 +126,98 @@ fn clear_mie(bits: usize) {
     unsafe { asm!("csrc sie, {}", in(reg) bits) };
 }
 
+/// A local line on, at the kernel's `priority`, unless that's [`nest::UNCHANGED`].
+fn local_on(bit: usize, level_of: &AtomicU32, priority: u8) {
+    if priority != nest::UNCHANGED {
+        level_of.store(level(priority), Ordering::Relaxed);
+    }
+    #[cfg(CONFIG_NESTED_INTERRUPTS)]
+    {
+        let hart = nest::hart();
+        nest::ENABLED[hart].store(nest::ENABLED[hart].load(Ordering::Relaxed) | bit, Ordering::Relaxed);
+        nest::raise_bar(nest::BAR[hart].load(Ordering::Relaxed));
+    }
+    #[cfg(not(CONFIG_NESTED_INTERRUPTS))]
+    set_mie(bit);
+}
+
+fn local_off(bit: usize) {
+    #[cfg(CONFIG_NESTED_INTERRUPTS)]
+    {
+        let hart = nest::hart();
+        nest::ENABLED[hart].store(nest::ENABLED[hart].load(Ordering::Relaxed) & !bit, Ordering::Relaxed);
+    }
+    clear_mie(bit);
+}
+
+/// What holds off lines while a handler runs with interrupts on: Zephyr's RISCV_NESTED_INTERRUPTS. Each
+/// hart has a bar, the PLIC priority of the handler it's running, or 0 outside them, and nothing gets
+/// in that isn't above it. For the PLIC's own sources that's its threshold. The mode's software and
+/// timer interrupts have no priority in hardware, so they keep the one they were enabled with here, and
+/// each is masked in mie, or sie, while it isn't above the bar. Zephyr ranks those by number instead,
+/// external over software over timer, which would keep the timer out of a software interrupt's handler.
+mod nest {
+    use super::*;
+
+    /// For [`local_on`](super::local_on): keep the line's priority as it was.
+    pub const UNCHANGED: u8 = u8::MAX;
+    #[cfg(CONFIG_NESTED_INTERRUPTS)]
+    const HARTS: usize = hermes_config::MP_MAX_NUM_CPUS as usize;
+
+    /// Each local line's PLIC-equivalent priority. The most urgent until it's enabled, so that a line
+    /// that isn't, sharing a bit with one that is, holds nothing back.
+    pub static SOFT_LEVEL: AtomicU32 = AtomicU32::new(MAX_PRIORITY);
+    pub static TIMER_LEVEL: AtomicU32 = AtomicU32::new(MAX_PRIORITY);
+    #[cfg(CONFIG_SMP)]
+    pub static IPI_LEVEL: AtomicU32 = AtomicU32::new(MAX_PRIORITY);
+    #[cfg(CONFIG_NESTED_INTERRUPTS)]
+    pub static BAR: [AtomicU32; HARTS] = [const { AtomicU32::new(0) }; HARTS];
+    /// The local lines each hart has enabled, of mie's or sie's bits.
+    #[cfg(CONFIG_NESTED_INTERRUPTS)]
+    pub static ENABLED: [AtomicUsize; HARTS] = [const { AtomicUsize::new(0) }; HARTS];
+
+    #[cfg(CONFIG_NESTED_INTERRUPTS)]
+    pub fn hart() -> usize {
+        #[cfg(CONFIG_SMP)]
+        return <hermes_arch::Cpu as hermes_arch_api::Arch>::cpu_id();
+        #[cfg(not(CONFIG_SMP))]
+        0
+    }
+
+    /// The software interrupt's bit carries the line between harts too, with several. It's held off for
+    /// whichever of the two is less urgent, so that neither gets in where it shouldn't.
+    #[cfg(CONFIG_NESTED_INTERRUPTS)]
+    fn soft_level() -> u32 {
+        let level = SOFT_LEVEL.load(Ordering::Relaxed);
+        #[cfg(CONFIG_SMP)]
+        let level = level.min(IPI_LEVEL.load(Ordering::Relaxed));
+        level
+    }
+
+    /// Lets in only what's above `bar` on this hart, from now on, of all that it has enabled.
+    #[cfg(CONFIG_NESTED_INTERRUPTS)]
+    pub fn raise_bar(bar: u32) {
+        let hart = hart();
+        BAR[hart].store(bar, Ordering::Relaxed);
+        let enabled = ENABLED[hart].load(Ordering::Relaxed);
+        let mut open = 0;
+        if soft_level() > bar {
+            open |= MIE_MSIE;
+        }
+        if TIMER_LEVEL.load(Ordering::Relaxed) > bar {
+            open |= MIE_MTIE;
+        }
+        clear_mie((MIE_MSIE | MIE_MTIE) & !open);
+        set_mie(open & enabled);
+        // Only the first hart has the PLIC's sources, with several, and its context is the
+        // devicetree's.
+        if hart == 0 {
+            // SAFETY: PLIC register from the devicetree: this context's threshold.
+            unsafe { (THRESHOLD as *mut u32).write_volatile(bar) };
+        }
+    }
+}
+
 pub struct Plic;
 
 impl Controller for Plic {
@@ -123,7 +228,27 @@ impl Controller for Plic {
 
     #[cfg(CONFIG_SMP)]
     fn init_secondary() {
-        set_mie(MIE_MSIE);
+        local_on(MIE_MSIE, &nest::IPI_LEVEL, nest::UNCHANGED);
+    }
+
+    #[cfg(CONFIG_NESTED_INTERRUPTS)]
+    fn nest_enter(line: u32) -> usize {
+        let bar = match line {
+            #[cfg(CONFIG_SMP)]
+            IPI => nest::IPI_LEVEL.load(Ordering::Relaxed),
+            SOFT_LINE => nest::SOFT_LEVEL.load(Ordering::Relaxed),
+            TIMER_LINE => nest::TIMER_LEVEL.load(Ordering::Relaxed),
+            // SAFETY: PLIC register of the line just claimed, which the kernel checked the range of.
+            _ => unsafe { ((PRIORITY + line as usize * 4) as *const u32).read_volatile() },
+        };
+        let outer = nest::BAR[nest::hart()].load(Ordering::Relaxed);
+        nest::raise_bar(bar.max(outer));
+        outer as usize
+    }
+
+    #[cfg(CONFIG_NESTED_INTERRUPTS)]
+    fn nest_exit(outer: usize) {
+        nest::raise_bar(outer as u32);
     }
 
     #[cfg(CONFIG_SMP)]
@@ -140,16 +265,15 @@ impl Controller for Plic {
     fn enable(line: u32, priority: u8) {
         match line {
             #[cfg(CONFIG_SMP)]
-            IPI => set_mie(MIE_MSIE),
-            SOFT_LINE => set_mie(MIE_MSIE),
-            TIMER_LINE => set_mie(MIE_MTIE),
+            IPI => local_on(MIE_MSIE, &nest::IPI_LEVEL, priority),
+            SOFT_LINE => local_on(MIE_MSIE, &nest::SOFT_LEVEL, priority),
+            TIMER_LINE => local_on(MIE_MTIE, &nest::TIMER_LEVEL, priority),
             _ => {
                 let word = (ENABLE + (line as usize / 32) * 4) as *mut u32;
                 let priority_reg = (PRIORITY + line as usize * 4) as *mut u32;
                 // SAFETY: PLIC registers, and the kernel checks the line's range.
                 unsafe {
-                    // A PLIC priority of 0 means never; higher values are more urgent.
-                    priority_reg.write_volatile(u32::from(priority).max(1));
+                    priority_reg.write_volatile(level(priority));
                     word.write_volatile(word.read_volatile() | 1 << (line % 32));
                 }
             }
@@ -162,8 +286,8 @@ impl Controller for Plic {
             #[cfg(CONFIG_SMP)]
             SOFT_LINE | IPI => {}
             #[cfg(not(CONFIG_SMP))]
-            SOFT_LINE => clear_mie(MIE_MSIE),
-            TIMER_LINE => clear_mie(MIE_MTIE),
+            SOFT_LINE => local_off(MIE_MSIE),
+            TIMER_LINE => local_off(MIE_MTIE),
             _ => {
                 let word = (ENABLE + (line as usize / 32) * 4) as *mut u32;
                 // SAFETY: PLIC register, and the kernel checks the line's range.

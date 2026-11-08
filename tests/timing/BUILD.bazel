@@ -1,5 +1,5 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS", "RENODE_BOARDS", "SMP_BOARDS")
+load("//build:registry.bzl", "ALL_BOARDS", "GIC_NESTED_BOARDS", "PORT_BOARDS", "RENODE_BOARDS", "RISCV_NESTED_BOARDS", "SMP_BOARDS")
 
 # QEMU counting instructions rather than the host's time: 16 ns of the guest's time each, and when the
 # guest is idle, straight on to what's due. So latency is the same on a busy host as on an idle one,
@@ -57,6 +57,37 @@ hermes_test(
     name = "nesting",
     srcs = ["nesting.rs"],
     boards = [b for b in ALL_BOARDS + PORT_BOARDS if b != "native_sim"] + RENODE_BOARDS,
+)
+
+# And with RISCV_NESTED_INTERRUPTS, where the timer gets in, in machine mode and in supervisor mode.
+hermes_test(
+    name = "nesting_riscv",
+    srcs = ["nesting.rs"],
+    boards = RISCV_NESTED_BOARDS,
+    conf = "riscv_nested.conf",
+)
+
+# With several CPUs, on the first, which takes the timer's interrupt.
+hermes_test(
+    name = "nesting_smp",
+    srcs = ["nesting.rs"],
+    boards = ["qemu_riscv64_smp"],
+    conf = "riscv_nested_smp.conf",
+)
+
+hermes_test(
+    name = "nesting_gic_smp",
+    srcs = ["nesting.rs"],
+    boards = ["qemu_arm64_smp", "qemu_cortex_a15_smp"],
+    conf = "nested_smp.conf",
+)
+
+# And with NESTED_INTERRUPTS on a GIC, whose running priority holds off what isn't more urgent.
+hermes_test(
+    name = "nesting_gic",
+    srcs = ["nesting.rs"],
+    boards = GIC_NESTED_BOARDS,
+    conf = "nested.conf",
 )
 
 # The clock's rate, against the RTC, on the boards that have one: QEMU's pl031, Goldfish and CMOS.

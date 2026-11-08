@@ -2,9 +2,11 @@
 //! spins across a deadline of the timer's, and either the timer's handler gets in, or it waits.
 //!
 //! On Cortex-M the NVIC preempts a handler with any more urgent exception, and nothing masks them
-//! while a handler runs unless it takes the kernel's lock, so the timer gets in. Every other port runs
-//! a handler with interrupts masked to its end, so it doesn't. Section 7.1 of the design says so, and
-//! this is what holds it to that.
+//! while a handler runs unless it takes the kernel's lock, so the timer gets in. With
+//! `NESTED_INTERRUPTS`, or `RISCV_NESTED_INTERRUPTS`, which asks for it, every other port that has it
+//! lets the timer in too, as it's the most urgent. Without, a handler runs with interrupts masked to
+//! its end, so it doesn't. Sections 7.1 and 7.63 of the design say so, and this is what holds them to
+//! that.
 #![no_std]
 #![no_main]
 
@@ -31,7 +33,7 @@ fn spin_across_the_deadline() {
 }
 
 hermes::ktest! {
-    fn only_cortex_m_takes_an_interrupt_inside_a_handler() {
+    fn a_handler_takes_the_timer_only_where_interrupts_nest() {
         // QEMU held up by the host between setting the alarm and the handler starting lets the alarm,
         // or a tick, come before the handler does, and then nothing is due inside it: a try that says
         // nothing either way, made again.
@@ -41,7 +43,7 @@ hermes::ktest! {
             if late && !nested && attempt < 10 {
                 continue;
             }
-            assert_eq!(nested, hermes_config::CPU_CORTEX_M);
+            assert_eq!(nested, hermes_config::CPU_CORTEX_M || hermes_config::NESTED_INTERRUPTS);
             return;
         }
     }
@@ -49,6 +51,9 @@ hermes::ktest! {
 
 /// Whether the timer got into the handler, and whether a timer interrupt came before it began.
 fn one_try() -> (bool, bool) {
+    // With several CPUs, on the one that takes the timer's interrupt.
+    #[cfg(CONFIG_SCHED_CPU_MASK)]
+    hermes::thread::set_current_cpu_mask(1);
     DONE.store(false, SeqCst);
     irq::connect(irq::SOFT_LINE, LEAST_URGENT, spin_across_the_deadline).unwrap();
     let before = time::timer_interrupts();
