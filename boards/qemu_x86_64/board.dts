@@ -121,6 +121,28 @@
         interrupts = <41 HERMES_IRQ_PRIO_DEFAULT>;
     };
 
+    /* With `-device e1000e,addr=5` and `-device igb,addr=6`. Their MSI-X goes to their lines' vectors; by INTx,
+     * slot 5's INTA comes in at pin 21 of the I/O APIC and slot 6's at 22, which an overlay can choose. */
+    e1000e0: ethernet-e1000e0 {
+        compatible = "intel,e1000e";
+        status = "disabled";
+        bar-address = <0xc0a00000>;
+        interrupt-mode = "msix";
+        interrupt-parent = <&lapic>;
+        interrupts = <42 HERMES_IRQ_PRIO_DEFAULT>;
+        hermes,systim-jumps-on-timinca;
+    };
+
+    igb0: ethernet-igb0 {
+        compatible = "intel,igb";
+        status = "disabled";
+        bar-address = <0xc0c00000>;
+        interrupt-mode = "msix";
+        interrupt-parent = <&lapic>;
+        interrupts = <43 HERMES_IRQ_PRIO_DEFAULT>;
+        hermes,systim-jumps-on-timinca;
+    };
+
     virtio_pci: virtio-pci {
         compatible = "hermes,virtio-pci";
         bar-address = <0xc0200000>;

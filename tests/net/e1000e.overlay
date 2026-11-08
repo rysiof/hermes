@@ -1,0 +1,6 @@
+/* The 82574L, as eth0, instead of virtio-net. */
+/delete-node/ &eth0;
+
+eth0: &e1000e0 {
+    status = "okay";
+};

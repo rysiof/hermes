@@ -1,0 +1,6 @@
+/* The 82576, as eth0, instead of virtio-net. */
+/delete-node/ &eth0;
+
+eth0: &igb0 {
+    status = "okay";
+};

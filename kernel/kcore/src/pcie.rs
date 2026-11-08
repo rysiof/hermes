@@ -520,6 +520,113 @@ impl<C: ConfigSpace, V: FnMut(&mut C, Function)> Walk<'_, C, V> {
     }
 }
 
+/// Places a memory region at `address`, which has to be aligned to its size and, for a 32-bit region, below
+/// 4 GiB. Decoding is left as it was. Returns the region as it now is.
+pub fn place_bar(config: &mut impl ConfigSpace, bdf: Bdf, index: u8, address: u64) -> Result<Bar, PcieError> {
+    let (bar, _) = read_bar(config, bdf, index)?;
+    let bar = bar.ok_or(PcieError::NotFound)?;
+    let fits = match bar.kind {
+        BarKind::Io => false,
+        BarKind::Memory32 { .. } => address + bar.size <= 1 << 32,
+        BarKind::Memory64 { .. } => true,
+    };
+    if !fits || address % bar.size != 0 {
+        return Err(PcieError::Malformed);
+    }
+    set_bar(config, bdf, &bar, address);
+    Ok(Bar { address, ..bar })
+}
+
+pub const CAPABILITY_MSI: u8 = 0x05;
+pub const CAPABILITY_MSIX: u8 = 0x11;
+const MSI_ENABLE: u32 = 1 << 16;
+const MSI_64_BIT: u32 = 1 << 23;
+const MSI_MULTIPLE_ENABLE: u32 = 0x7 << 20;
+const MSIX_ENABLE: u32 = 1 << 31;
+const MSIX_FUNCTION_MASK: u32 = 1 << 30;
+
+/// Where a function's MSI-X table is: in which of its regions, how far in, and how many entries it has.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MsixTable {
+    pub bar: u8,
+    pub offset: u32,
+    pub entries: u16,
+}
+
+/// A function's MSI-X table, if it has the capability.
+pub fn msix_table(config: &mut impl ConfigSpace, bdf: Bdf) -> Option<MsixTable> {
+    let at = capability(config, bdf, CAPABILITY_MSIX)?;
+    let control = config.read32(bdf, at);
+    let table = config.read32(bdf, at + 4);
+    Some(MsixTable {
+        bar: (table & 7) as u8,
+        offset: table & !7,
+        entries: ((control >> 16) & 0x7ff) as u16 + 1,
+    })
+}
+
+/// The four words of an MSI-X table entry that sends `data` to `address`, unmasked.
+pub const fn msix_entry(address: u64, data: u32) -> [u32; 4] {
+    [address as u32, (address >> 32) as u32, data, 0]
+}
+
+fn set_command_bit(config: &mut impl ConfigSpace, bdf: Bdf, bit: u16, on: bool) {
+    // Status is the top half, whose error bits clear by being written with ones: none are written.
+    let command = config.read32(bdf, COMMAND) & 0xffff;
+    let command = if on { command | u32::from(bit) } else { command & !u32::from(bit) };
+    config.write32(bdf, COMMAND, command);
+}
+
+fn set_msi(config: &mut impl ConfigSpace, bdf: Bdf, on: bool) {
+    if let Some(at) = capability(config, bdf, CAPABILITY_MSI) {
+        let word = config.read32(bdf, at) & !MSI_MULTIPLE_ENABLE;
+        config.write32(bdf, at, if on { word | MSI_ENABLE } else { word & !MSI_ENABLE });
+    }
+}
+
+fn set_msix(config: &mut impl ConfigSpace, bdf: Bdf, on: bool) {
+    if let Some(at) = capability(config, bdf, CAPABILITY_MSIX) {
+        let word = config.read32(bdf, at) & !MSIX_FUNCTION_MASK;
+        config.write32(bdf, at, if on { word | MSIX_ENABLE } else { word & !MSIX_ENABLE });
+    }
+}
+
+/// Has the function interrupt by MSI, one message of `data` to `address`, with MSI-X and INTx off.
+pub fn enable_msi(config: &mut impl ConfigSpace, bdf: Bdf, address: u64, data: u16) -> Result<(), PcieError> {
+    let at = capability(config, bdf, CAPABILITY_MSI).ok_or(PcieError::NotFound)?;
+    set_msix(config, bdf, false);
+    let control = config.read32(bdf, at);
+    config.write32(bdf, at + 4, address as u32);
+    if control & MSI_64_BIT != 0 {
+        config.write32(bdf, at + 8, (address >> 32) as u32);
+        config.write32(bdf, at + 12, u32::from(data));
+    } else if address >> 32 != 0 {
+        return Err(PcieError::Malformed);
+    } else {
+        config.write32(bdf, at + 8, u32::from(data));
+    }
+    set_msi(config, bdf, true);
+    set_command_bit(config, bdf, COMMAND_INTX_DISABLE, true);
+    Ok(())
+}
+
+/// Turns MSI-X on, with MSI and INTx off. Its table's entries are the driver's to fill, in the region the
+/// table says; each starts masked, as an entry's own bit says until it's written.
+pub fn enable_msix(config: &mut impl ConfigSpace, bdf: Bdf) -> Result<MsixTable, PcieError> {
+    let table = msix_table(config, bdf).ok_or(PcieError::NotFound)?;
+    set_msi(config, bdf, false);
+    set_msix(config, bdf, true);
+    set_command_bit(config, bdf, COMMAND_INTX_DISABLE, true);
+    Ok(table)
+}
+
+/// Has the function interrupt by its INTx pin, with MSI and MSI-X off.
+pub fn enable_intx(config: &mut impl ConfigSpace, bdf: Bdf) {
+    set_msi(config, bdf, false);
+    set_msix(config, bdf, false);
+    set_command_bit(config, bdf, COMMAND_INTX_DISABLE, false);
+}
+
 /// Which of the four INTx lines a function raises, A to D as 1 to 4, and 0 for none.
 pub fn interrupt_pin(config: &mut impl ConfigSpace, bdf: Bdf) -> u8 {
     (config.read32(bdf, INTERRUPT) >> 8) as u8
@@ -544,7 +651,7 @@ mod tests {
         memory: u32,
         io: u32,
         capability_pointer: u32,
-        capabilities: [(u16, u32); 3],
+        capabilities: [(u16, u32); 8],
     }
 
     impl ModelFunction {
@@ -561,7 +668,7 @@ mod tests {
                 memory: 0,
                 io: 0,
                 capability_pointer: 0,
-                capabilities: [(0, 0); 3],
+                capabilities: [(0, 0); 8],
             }
         }
 
@@ -676,7 +783,24 @@ mod tests {
                 BUS_NUMBERS => function.numbers = value,
                 BRIDGE_MEMORY => function.memory = value,
                 BRIDGE_IO => function.io = value,
-                _ => {}
+                other => {
+                    // Only the control half of a capability's first word can be written.
+                    let mut header = function.capability_pointer as u16;
+                    let mut is_header = false;
+                    for _ in 0..function.capabilities.len() {
+                        if header == other {
+                            is_header = true;
+                        }
+                        header = function
+                            .capabilities
+                            .iter()
+                            .find(|(at, _)| *at == header)
+                            .map_or(0, |(_, word)| (*word >> 8) as u16 & 0xfc);
+                    }
+                    if let Some((_, word)) = function.capabilities.iter_mut().find(|(at, _)| *at == other) {
+                        *word = if is_header { *word & 0xffff | value & 0xffff_0000 } else { value };
+                    }
+                }
             }
         }
     }
@@ -894,7 +1018,7 @@ mod tests {
     fn capabilities_are_found_and_a_list_that_loops_ends() {
         let mut device = ModelFunction::new(0, 1, 0, 0x1000_8086);
         device.capability_pointer = 0x40;
-        device.capabilities = [(0x40, 0x5001), (0x50, 0x4005), (0, 0)];
+        device.capabilities = [(0x40, 0x5001), (0x50, 0x4005), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0)];
         let mut model = Model::new(&[device]);
         let bdf = Bdf::new(0, 1, 0);
         assert_eq!(capability(&mut model, bdf, 0x01), Some(0x40));
@@ -963,5 +1087,86 @@ mod tests {
         });
         assert_eq!(seen, 1);
         assert_eq!(model.read32(Bdf::new(0, 7, 0), COMMAND), 0);
+    }
+
+    /// A function with MSI, 64-bit, at 0x50, and MSI-X at 0x70 with 5 entries in region 3 at 0x2000.
+    fn with_interrupts() -> (Model, Bdf) {
+        let mut device = ModelFunction::new(0, 4, 0, 0x10d3_8086);
+        device.capability_pointer = 0x50;
+        device.capabilities = [
+            (0x50, 0x0080_7005),
+            (0x54, 0),
+            (0x58, 0),
+            (0x5c, 0),
+            (0x70, 0x0004_0011),
+            (0x74, 0x2003),
+            (0, 0),
+            (0, 0),
+        ];
+        (Model::new(&[device]), Bdf::new(0, 4, 0))
+    }
+
+    fn cap(model: &mut Model, bdf: Bdf, at: u16) -> u32 {
+        model.read32(bdf, at)
+    }
+
+    #[test]
+    fn msi_is_pointed_at_its_address_with_its_data_and_msix_and_intx_are_turned_off() {
+        let (mut model, bdf) = with_interrupts();
+        enable_msix(&mut model, bdf).unwrap();
+        assert_ne!(cap(&mut model, bdf, 0x70) & MSIX_ENABLE, 0);
+        enable_msi(&mut model, bdf, 0xfee0_1000, 74).unwrap();
+        assert_eq!(cap(&mut model, bdf, 0x54), 0xfee0_1000);
+        assert_eq!(cap(&mut model, bdf, 0x58), 0);
+        assert_eq!(cap(&mut model, bdf, 0x5c), 74);
+        assert_ne!(cap(&mut model, bdf, 0x50) & MSI_ENABLE, 0);
+        // One message only.
+        assert_eq!(cap(&mut model, bdf, 0x50) & MSI_MULTIPLE_ENABLE, 0);
+        assert_eq!(cap(&mut model, bdf, 0x70) & MSIX_ENABLE, 0);
+        assert_ne!(model.read32(bdf, COMMAND) & u32::from(COMMAND_INTX_DISABLE), 0);
+        // The capability's ID and where the next is aren't touched.
+        assert_eq!(cap(&mut model, bdf, 0x50) & 0xffff, 0x7005);
+    }
+
+    #[test]
+    fn msix_says_where_its_table_is_and_turning_it_on_turns_msi_off_and_unmasks_the_function() {
+        let (mut model, bdf) = with_interrupts();
+        enable_msi(&mut model, bdf, 0xfee0_0000, 64).unwrap();
+        model.write32(bdf, 0x70, 0x4004_0011);
+        let table = enable_msix(&mut model, bdf).unwrap();
+        assert_eq!(table, MsixTable { bar: 3, offset: 0x2000, entries: 5 });
+        let control = cap(&mut model, bdf, 0x70);
+        assert_ne!(control & MSIX_ENABLE, 0);
+        assert_eq!(control & MSIX_FUNCTION_MASK, 0);
+        assert_eq!(cap(&mut model, bdf, 0x50) & MSI_ENABLE, 0);
+        assert_eq!(msix_entry(0x1_fee0_0000, 75), [0xfee0_0000, 1, 75, 0]);
+    }
+
+    #[test]
+    fn intx_is_what_is_left_with_both_messages_off() {
+        let (mut model, bdf) = with_interrupts();
+        enable_msix(&mut model, bdf).unwrap();
+        enable_intx(&mut model, bdf);
+        assert_eq!(cap(&mut model, bdf, 0x70) & MSIX_ENABLE, 0);
+        assert_eq!(cap(&mut model, bdf, 0x50) & MSI_ENABLE, 0);
+        assert_eq!(model.read32(bdf, COMMAND) & u32::from(COMMAND_INTX_DISABLE), 0);
+        // A function without them has nothing to do it with.
+        let mut plain = Model::new(&[ModelFunction::new(0, 1, 0, 0x1000_8086)]);
+        assert_eq!(enable_msi(&mut plain, Bdf::new(0, 1, 0), 0xfee0_0000, 64), Err(PcieError::NotFound));
+        assert_eq!(enable_msix(&mut plain, Bdf::new(0, 1, 0)), Err(PcieError::NotFound));
+    }
+
+    #[test]
+    fn a_region_is_placed_only_where_its_alignment_and_width_allow() {
+        let device = ModelFunction::new(0, 1, 0, 0x1000_8086).bar32(0, 0x2_0000, 0).bar64(2, 0x1000);
+        let mut model = Model::new(&[device]);
+        let bdf = Bdf::new(0, 1, 0);
+        let bar = place_bar(&mut model, bdf, 0, 0xc0a0_0000).unwrap();
+        assert_eq!((bar.address, bar.size), (0xc0a0_0000, 0x2_0000));
+        assert_eq!(read_bar(&mut model, bdf, 0).unwrap().0.unwrap().address, 0xc0a0_0000);
+        assert_eq!(place_bar(&mut model, bdf, 0, 0xc0a1_0000), Err(PcieError::Malformed));
+        assert_eq!(place_bar(&mut model, bdf, 0, 0x1_0000_0000), Err(PcieError::Malformed));
+        assert_eq!(place_bar(&mut model, bdf, 2, 0x8_0000_1000).unwrap().address, 0x8_0000_1000);
+        assert_eq!(place_bar(&mut model, bdf, 4, 0x1000), Err(PcieError::NotFound));
     }
 }

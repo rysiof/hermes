@@ -1,0 +1,9 @@
+/* The 82576 as eth0, interrupting by INTx: slot 6 INTA, at pin 22 of the I/O APIC on q35. */
+/delete-node/ &eth0;
+
+eth0: &igb0 {
+    status = "okay";
+    interrupt-mode = "intx";
+    interrupt-parent = <&ioapic>;
+    interrupts = <22 HERMES_IRQ_PRIO_DEFAULT>;
+};

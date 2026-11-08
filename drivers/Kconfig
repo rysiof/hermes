@@ -215,6 +215,57 @@ config VIRTIO_NET
 	default y
 	depends on VIRTIO && DT_HAS_VIRTIO_DEVICE1_ENABLED
 
+config ETH_E1000E
+	bool "Intel 82574L Ethernet on PCI: QEMU's e1000e"
+	default y
+	depends on PCIE && DT_HAS_INTEL_E1000E_ENABLED
+	help
+	  Descriptor rings both ways, the address from receive address 0 or the
+	  EEPROM, the link from STATUS, and its interrupt by MSI-X, MSI or INTx,
+	  as the node's interrupt-mode says. Zephyr's ETH_E1000 is for the
+	  older 82540EM, QEMU's e1000.
+
+config ETH_E1000E_PTP_CLOCK
+	bool "The 82574L's SYSTIM as a PTP clock"
+	default y
+	depends on ETH_E1000E && PTP_CLOCK
+	help
+	  Set and stepped in software, slewed by TIMINCA. QEMU's model
+	  timestamps no frames for this part, so this is the clock alone.
+
+config ETH_IGB
+	bool "Intel 82576 Ethernet on PCI: QEMU's igb"
+	default y
+	depends on PCIE && DT_HAS_INTEL_IGB_ENABLED
+	help
+	  As ETH_E1000E, with the 82576's advanced descriptors and queue 0.
+
+config ETH_IGB_PTP_CLOCK
+	bool "The 82576's SYSTIM as a PTP clock, with timestamps of frames"
+	default y
+	depends on ETH_IGB && PTP_CLOCK
+	help
+	  SYSTIM as ETH_E1000E_PTP_CLOCK has it, and frames timestamped by it:
+	  every one sent with a timestamp asked for, and on arrival, PTP on
+	  Ethernet of one message type at a time, as QEMU's model does it.
+
+config ETH_XLNX_GEM
+	bool "Cadence GEM Ethernet: the FU540's, Zynq-7000's and ZynqMP's"
+	default y
+	depends on DT_HAS_CDNS_GEM_ENABLED
+	help
+	  Zephyr's name, for its eth_xlnx_gem. Descriptor rings both ways in
+	  memory, the address from the devicetree, and the link from the PHY
+	  on its MDIO bus.
+
+config ETH_SMSC911X
+	bool "SMSC LAN9118 family Ethernet, as on Arm's MPS2 boards"
+	default y
+	depends on DT_HAS_SMSC_LAN9220_ENABLED
+	help
+	  Zephyr's name, for its eth_smsc911x. Frames go through the chip's
+	  FIFOs, a word at a time.
+
 config VIRTIO_RNG
 	bool "Virtio random number devices"
 	default y

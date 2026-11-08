@@ -143,6 +143,25 @@
         interrupts = <37 HERMES_IRQ_PRIO_DEFAULT>;
     };
 
+    /* With `-device e1000e,addr=5` and `-device igb,addr=6`, whose INTA come in here. */
+    e1000e0: ethernet-e1000e0 {
+        compatible = "intel,e1000e";
+        status = "disabled";
+        bar-address = <0x10a00000>;
+        interrupt-parent = <&gic>;
+        interrupts = <36 HERMES_IRQ_PRIO_DEFAULT>;
+        hermes,systim-jumps-on-timinca;
+    };
+
+    igb0: ethernet-igb0 {
+        compatible = "intel,igb";
+        status = "disabled";
+        bar-address = <0x10c00000>;
+        interrupt-parent = <&gic>;
+        interrupts = <37 HERMES_IRQ_PRIO_DEFAULT>;
+        hermes,systim-jumps-on-timinca;
+    };
+
     virtio_pci: virtio-pci {
         compatible = "hermes,virtio-pci";
         bar-address = <0x10200000>;

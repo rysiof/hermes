@@ -968,7 +968,7 @@ def flood_main(host, port):
             try:
                 sock.sendto(payload, address)
             except OSError:
-                time.sleep(0.001)
+                time.sleep(0.003)
 
 
 class RawPeer:
@@ -1106,8 +1106,10 @@ class RawPeer:
         # Everything malformed that can be thought of, and then randomly so, with no answer expected,
         # and the proof that it's come to no harm being that it's still answering.
         self.send_hostile(3000)
-        self.send_frame(self.ethernet(0x0800, self.ipv4(17, self.udp(self.GUEST_PORT, b"second"))))
-        self.expect_udp(b"second")
+        # Asked until it's answered: a controller that drops what overruns its ring, as QEMU's igb does and real
+        # ones do, may still be full of the garbage when this comes.
+        second = self.ethernet(0x0800, self.ipv4(17, self.udp(self.GUEST_PORT, b"second")))
+        self.expect_udp(b"second", self.asking_until(second, self.is_udp_echo(b"second"), "the echo of b'second'"))
         # Then a flood of what's valid, for as long as the image is busy showing that it can do other things.
         frame = self.ethernet(0x0800, self.ipv4(17, self.udp(self.GUEST_PORT + 1, b"f" * 32)))
         while not self.stop.is_set():
@@ -1142,10 +1144,13 @@ class RawPeer:
                 self.connection.setblocking(True)
                 self.connection.settimeout(60)
 
-    def expect_udp(self, data):
-        frame = self.frame_matching(
-            lambda f: f[12:14] == b"\x08\x00" and f[23] == 17 and f[42:42 + len(data)] == data, f"the echo of {data!r}"
-        )
+    @staticmethod
+    def is_udp_echo(data):
+        return lambda f: f[12:14] == b"\x08\x00" and f[23] == 17 and f[42 : 42 + len(data)] == data
+
+    def expect_udp(self, data, frame=None):
+        if frame is None:
+            frame = self.frame_matching(self.is_udp_echo(data), f"the echo of {data!r}")
         length = struct.unpack("!H", frame[38:40])[0]
         carried = frame[34:34 + length]
         pseudo = frame[26:34] + struct.pack("!BBH", 0, 17, length)
@@ -1185,6 +1190,11 @@ class RawPeer:
                 self.send_frame(bytes(frame))
             if index % 8 == 0:
                 self.drain()
+                # A breath for the image to take them in, at about the most its network thread takes when it's
+                # pacing itself (CONFIG_NET_RX_BUDGET a round, then a rest): these are to be looked at, not to
+                # overrun a ring that drops, as QEMU's igb does, rather than holding QEMU back, as virtio-net and
+                # e1000e do. The flood afterwards is for overrunning.
+                time.sleep(0.003)
 
 
 def parse_usernet(text):

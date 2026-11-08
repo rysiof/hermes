@@ -1,0 +1,22 @@
+description: >
+  A Cadence GEM Ethernet controller, as on the FU540 (QEMU's sifive_u), the Zynq-7000 (xilinx-zynq-a9) and
+  the ZynqMP (xlnx-zcu102). Its MDIO bus is its own registers too, which `cdns,gem-mdio` is; the PHY on it
+  says what the link is. Zephyr's binding for this driver is `xlnx,gem`, with what a real board's clocks and
+  PHY need, which QEMU's model has no use for.
+compatible: "cdns,gem"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  local-mac-address:
+    type: uint8-array
+    required: true
+    description: Its address, as QEMU's model has none to give and starts with whatever it's told.
+  phy-address:
+    type: int
+    default: 0
+    description: >
+      Which address its PHY answers at on its MDIO bus, or the first that answers if it's 32. QEMU's
+      sifive_u and Zynq models put one at 0; the ZynqMP's at 23.

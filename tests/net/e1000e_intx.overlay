@@ -1,0 +1,9 @@
+/* The 82574L as eth0, interrupting by INTx: slot 5 INTA, at pin 21 of the I/O APIC on q35. */
+/delete-node/ &eth0;
+
+eth0: &e1000e0 {
+    status = "okay";
+    interrupt-mode = "intx";
+    interrupt-parent = <&ioapic>;
+    interrupts = <21 HERMES_IRQ_PRIO_DEFAULT>;
+};

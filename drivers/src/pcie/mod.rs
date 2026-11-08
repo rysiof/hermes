@@ -78,6 +78,31 @@ pub fn interrupt_pin(bdf: Bdf) -> u8 {
     hermes_kcore::pcie::interrupt_pin(&mut Ecam, bdf)
 }
 
+/// Places a memory region at `address`, aligned to its size. Decoding is left as it was.
+pub fn place_bar(bdf: Bdf, index: u8, address: u64) -> Result<Bar, PcieError> {
+    hermes_kcore::pcie::place_bar(&mut Ecam, bdf, index, address)
+}
+
+/// Where the function's MSI-X table is, if it has one.
+pub fn msix_table(bdf: Bdf) -> Option<hermes_kcore::pcie::MsixTable> {
+    hermes_kcore::pcie::msix_table(&mut Ecam, bdf)
+}
+
+/// Interrupts by MSI, to `address` with `data`, with MSI-X and INTx off.
+pub fn enable_msi(bdf: Bdf, address: u64, data: u16) -> Result<(), PcieError> {
+    hermes_kcore::pcie::enable_msi(&mut Ecam, bdf, address, data)
+}
+
+/// Interrupts by MSI-X, with MSI and INTx off. The table's entries are the caller's to fill.
+pub fn enable_msix(bdf: Bdf) -> Result<hermes_kcore::pcie::MsixTable, PcieError> {
+    hermes_kcore::pcie::enable_msix(&mut Ecam, bdf)
+}
+
+/// Interrupts by INTx, with MSI and MSI-X off.
+pub fn enable_intx(bdf: Bdf) {
+    hermes_kcore::pcie::enable_intx(&mut Ecam, bdf)
+}
+
 /// Turns on these command bits, leaving the status and any others alone.
 pub fn enable(bdf: Bdf, command: u16) {
     const COMMAND: u16 = 0x04;
@@ -97,24 +122,24 @@ pub fn place_io(bdf: Bdf, index: u8, port: u16) {
 pub struct IoRegs(pub u16);
 
 impl Regs for IoRegs {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
     fn read(&mut self, offset: usize) -> u32 {
         u32::from(crate::shared::port::read8(self.0 + offset as u16))
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
     fn write(&mut self, offset: usize, value: u32) {
         crate::shared::port::write8(self.0 + offset as u16, value as u8);
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
     fn read(&mut self, offset: usize) -> u32 {
         let address = node::IO_MMIO as usize + usize::from(self.0) + offset;
         // SAFETY: the window the devicetree says I/O space is in.
         u32::from(unsafe { (address as *const u8).read_volatile() })
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
     fn write(&mut self, offset: usize, value: u32) {
         let address = node::IO_MMIO as usize + usize::from(self.0) + offset;
         // SAFETY: as in `read`.
@@ -125,9 +150,9 @@ impl Regs for IoRegs {
 impl IoRegs {
     /// The registers of some cards are only ever whole words.
     pub fn write32(&self, offset: usize, value: u32) {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
         crate::shared::port::write32(self.0 + offset as u16, value);
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
         // SAFETY: as in `read`.
         unsafe {
             ((node::IO_MMIO as usize + usize::from(self.0) + offset) as *mut u32).write_volatile(value)
@@ -135,9 +160,9 @@ impl IoRegs {
     }
 
     pub fn read32(&self, offset: usize) -> u32 {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
         return crate::shared::port::read32(self.0 + offset as u16);
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
         // SAFETY: as in `read`.
         unsafe {
             ((node::IO_MMIO as usize + usize::from(self.0) + offset) as *const u32).read_volatile()

@@ -1,6 +1,7 @@
 /dts-v1/;
 #include <dt-bindings/hermes.h>
 #include <power_states.dtsi>
+#include <virtio.dtsi>
 
 /* QEMU's q35, with a 32-bit CPU. */
 / {
@@ -24,6 +25,33 @@
 
     paging: memprot {
         compatible = "intel,ia32-paging";
+    };
+
+    /* q35's, where SeaBIOS puts it: the first 16 buses of it, as nothing here has more. */
+    pcie: pcie@b0000000 {
+        compatible = "pci-host-ecam-generic";
+        reg = <0xb0000000 0x1000000>;
+    };
+
+    /* With `-device e1000e,addr=5` and `-device igb,addr=6`, as on qemu_x86_64. */
+    e1000e0: ethernet-e1000e0 {
+        compatible = "intel,e1000e";
+        status = "disabled";
+        bar-address = <0xc0a00000>;
+        interrupt-mode = "msix";
+        interrupt-parent = <&lapic>;
+        interrupts = <42 HERMES_IRQ_PRIO_DEFAULT>;
+        hermes,systim-jumps-on-timinca;
+    };
+
+    igb0: ethernet-igb0 {
+        compatible = "intel,igb";
+        status = "disabled";
+        bar-address = <0xc0c00000>;
+        interrupt-mode = "msix";
+        interrupt-parent = <&lapic>;
+        interrupts = <43 HERMES_IRQ_PRIO_DEFAULT>;
+        hermes,systim-jumps-on-timinca;
     };
 
     soc {
