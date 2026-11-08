@@ -92,8 +92,8 @@ impl Uart for Max32Uart {
     }
 
     fn rx_interrupt(&self, enable: bool) {
-        let int_en = self.read(INT_EN);
-        self.write(INT_EN, if enable { int_en | INT_RX_THD } else { int_en & !INT_RX_THD });
+        let others = self.read(INT_EN) & !INT_RX_THD;
+        self.write(INT_EN, others | if enable { INT_RX_THD } else { 0 });
     }
 
     fn drain(&self) {

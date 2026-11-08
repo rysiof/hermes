@@ -78,43 +78,54 @@ const fn same(a: &[u8], b: &[u8]) -> bool {
 mod tests {
     use super::*;
 
-    const DISCO_L475_IOT1: L4 = L4 { input: 16_000_000, m: 1, n: 20, r: 4 };
+    /// A PLL off the 16 MHz HSI, as M, N and R.
+    const fn hsi(m: u32, n: u32, r: u32) -> L4 {
+        L4 {
+            input: 16_000_000,
+            m,
+            n,
+            r,
+        }
+    }
 
     #[test]
     fn the_b_l475e_iot01a_pll_makes_80_mhz() {
-        assert_eq!(DISCO_L475_IOT1.output(), Some(80_000_000));
+        assert_eq!(hsi(1, 20, 4).output(), Some(80_000_000));
         // PLLM 0, PLLN 20 and PLLR 0b01.
-        assert_eq!(DISCO_L475_IOT1.pllcfgr(), (20 << 8) | (1 << 25));
+        assert_eq!(hsi(1, 20, 4).pllcfgr(), (20 << 8) | (1 << 25));
     }
 
     #[test]
     fn each_field_is_where_rm0351_puts_it() {
-        let pll = L4 { input: 16_000_000, m: 4, n: 86, r: 8 };
-        assert_eq!(pll.pllcfgr(), (3 << 4) | (86 << 8) | (3 << 25));
-        assert_eq!(L4 { r: 2, ..DISCO_L475_IOT1 }.pllcfgr() >> 25, 0);
-        assert_eq!(L4 { r: 6, ..DISCO_L475_IOT1 }.pllcfgr() >> 25, 2);
+        assert_eq!(hsi(4, 86, 8).pllcfgr(), (3 << 4) | (86 << 8) | (3 << 25));
+        assert_eq!(hsi(1, 20, 2).pllcfgr() >> 25, 0);
+        assert_eq!(hsi(1, 20, 6).pllcfgr() >> 25, 2);
     }
 
     #[test]
     fn settings_out_of_range_are_refused() {
         // R must be even, from 2 to 8.
-        assert_eq!(L4 { r: 3, ..DISCO_L475_IOT1 }.output(), None);
-        assert_eq!(L4 { r: 10, ..DISCO_L475_IOT1 }.output(), None);
+        assert_eq!(hsi(1, 20, 3).output(), None);
+        assert_eq!(hsi(1, 20, 10).output(), None);
         // 160 MHz, twice what the chip runs at.
-        assert_eq!(L4 { r: 2, ..DISCO_L475_IOT1 }.output(), None);
+        assert_eq!(hsi(1, 20, 2).output(), None);
         // A VCO of 48 MHz, below 64.
-        assert_eq!(L4 { n: 12, r: 2, ..DISCO_L475_IOT1 }.output(), None);
-        // 32 MHz into the VCO, more than 16.
-        assert_eq!(L4 { input: 32_000_000, n: 10, r: 4, ..DISCO_L475_IOT1 }.output(), None);
+        assert_eq!(hsi(1, 12, 2).output(), None);
         // A VCO of 352 MHz, past 344, though 44 MHz out of it would be allowed.
-        assert_eq!(L4 { n: 22, r: 8, ..DISCO_L475_IOT1 }.output(), None);
+        assert_eq!(hsi(1, 22, 8).output(), None);
+        // 32 MHz into the VCO, more than 16.
+        let fast = L4 {
+            input: 32_000_000,
+            ..hsi(1, 10, 4)
+        };
+        assert_eq!(fast.output(), None);
         // 2 MHz into it, less than 4.
-        assert_eq!(L4 { m: 8, n: 86, r: 2, ..DISCO_L475_IOT1 }.output(), None);
-        assert_eq!(L4 { m: 0, ..DISCO_L475_IOT1 }.output(), None);
-        assert_eq!(L4 { n: 87, ..DISCO_L475_IOT1 }.output(), None);
-        assert_eq!(L4 { n: 7, ..DISCO_L475_IOT1 }.output(), None);
+        assert_eq!(hsi(8, 86, 2).output(), None);
+        assert_eq!(hsi(0, 20, 4).output(), None);
+        assert_eq!(hsi(1, 87, 4).output(), None);
+        assert_eq!(hsi(1, 7, 4).output(), None);
         // The edges themselves are allowed: a VCO of exactly 64 MHz and 4 MHz into it.
-        assert_eq!(L4 { m: 4, n: 16, r: 2, ..DISCO_L475_IOT1 }.output(), Some(32_000_000));
+        assert_eq!(hsi(4, 16, 2).output(), Some(32_000_000));
     }
 
     #[test]

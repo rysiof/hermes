@@ -55,6 +55,24 @@ config BOARD_STM32VL_DISCO
 	bool "ST STM32VLDISCOVERY"
 	select SOC_STM32F100XB
 
+# What fits in the F100's 8 KiB, with what SMALL_RAM leaves the rest at: 8 threads rather than 12, the boot,
+# interrupt and work queue stacks at three quarters of SMALL_RAM's, and 64 bytes kept across a reset, not 256.
+# These come before kernel/Kconfig's own defaults, so they're taken first, as a Zephyr board's Kconfig.defconfig.
+config MAX_THREADS
+	default 8 if SOC_STM32F100XB
+
+config BOOT_STACK_SIZE
+	default 768 if SOC_STM32F100XB && MULTITHREADING
+
+config ISR_STACK_SIZE
+	default 768 if SOC_STM32F100XB
+
+config SYSTEM_WORKQUEUE_STACK_SIZE
+	default 768 if SOC_STM32F100XB
+
+config RETAINED_RAM_SIZE
+	default 64 if SOC_STM32F100XB
+
 # The USART of the F7 and after, with a register each for status, clearing it, receiving and sending, and RCC's
 # enables in other registers. Its GPIO is the F4's.
 config SOC_SERIES_STM32L4X

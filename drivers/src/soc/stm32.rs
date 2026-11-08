@@ -82,7 +82,11 @@ pub fn pinmux(pins: &[u32]) {
 pub fn pinmux(pins: &[u32]) {
     for &[port, number, output] in pins.as_chunks::<3>().0 {
         clock_enable(pinctrl::CLOCK_GATE, 1 << (port + FIRST_PORT_GATE));
-        let config = if output != 0 { F1_ALTERNATE_PUSH_PULL } else { F1_INPUT_FLOATING };
+        let config = if output != 0 {
+            F1_ALTERNATE_PUSH_PULL
+        } else {
+            F1_INPUT_FLOATING
+        };
         let register = pinctrl::REG_ADDR + port as usize * PORT_STRIDE + CRL + (number as usize / 8) * 4;
         // SAFETY: as in `modify`.
         unsafe {
@@ -128,8 +132,14 @@ mod l4_clocks {
         n: pll::MUL_N,
         r: pll::DIV_R,
     };
-    const _: () = assert!(matches!(PLL.output(), Some(rate) if rate == rcc::CLOCK_FREQUENCY), "the PLL's settings don't make rcc's clock-frequency");
-    const _: () = assert!(stm32_clock::labelled(pll::CLOCKS::LABELS, "clk_hsi"), "only the HSI is a source of the L4's PLL here");
+    const _: () = assert!(
+        matches!(PLL.output(), Some(rate) if rate == rcc::CLOCK_FREQUENCY),
+        "the PLL's settings don't make rcc's clock-frequency"
+    );
+    const _: () = assert!(
+        stm32_clock::labelled(pll::CLOCKS::LABELS, "clk_hsi"),
+        "only the HSI is a source of the L4's PLL here"
+    );
 
     fn read(offset: usize) -> u32 {
         // SAFETY: a register of RCC, from the devicetree.
@@ -140,7 +150,11 @@ mod l4_clocks {
         modify(rcc::REG_ADDR + CR, 0, CR_HSION);
         while read(CR) & CR_HSIRDY == 0 {}
         // Flash slows before the clock speeds up, so it's never read too fast.
-        modify(flash_controller::REG_ADDR + ACR, 0b111, stm32_clock::l4_flash_wait_states(rcc::CLOCK_FREQUENCY));
+        modify(
+            flash_controller::REG_ADDR + ACR,
+            0b111,
+            stm32_clock::l4_flash_wait_states(rcc::CLOCK_FREQUENCY),
+        );
         // The PLL can only be set up while it's off, which it is from reset, unless a bootloader left it on.
         modify(rcc::REG_ADDR + CR, CR_PLLON, 0);
         while read(CR) & CR_PLLRDY != 0 {}
