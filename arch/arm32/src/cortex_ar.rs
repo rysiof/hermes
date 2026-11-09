@@ -98,6 +98,7 @@ global_asm!(
     .equ MODE_USR, 0x10
     .equ MODE_SVC, 0x13
     .equ HERMES_SMP, {smp}
+    .equ HERMES_NESTED, {nested}
     .equ ISR_STACK_SIZE, {isr_stack_size}
 
     // Sets the stack pointer to the top of this CPU's interrupt stack. Changes the two it's given.
@@ -331,8 +332,20 @@ __irq_entry:
     SAVE_FRAME
     mov r4, sp
     IRQ_STACK_TOP r0, r1
+    .if HERMES_NESTED
+    // A handler that's let this in is on the interrupt stack already, in SVC mode, and goes on from
+    // where it is: its lr_svc is in the frame, and IRQ mode's own registers are free again once `srs`
+    // has been. The frame's on this CPU's stack if it's below the top by less than the stack's size.
+    sub r0, sp, r4
+    ldr r1, =ISR_STACK_SIZE
+    cmp r0, r1
+    movlo sp, r4
+    mov r0, #0
+    CALL_ALIGNED hermes_irq
+    .else
     mov r0, #0
     bl hermes_irq
+    .endif
     mov sp, r4
     CALL_ALIGNED hermes_irq_exit
     // Falls through.
@@ -433,6 +446,7 @@ __thread_start:
     gdbstub = const cfg!(CONFIG_GDBSTUB) as u32,
     paging = const cfg!(CONFIG_DEMAND_PAGING) as u32,
     smp = const cfg!(CONFIG_SMP) as u32,
+    nested = const cfg!(CONFIG_NESTED_INTERRUPTS) as u32,
     isr_stack_size = const hermes_config::ISR_STACK_SIZE,
 );
 

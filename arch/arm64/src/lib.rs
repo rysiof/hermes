@@ -64,6 +64,7 @@ global_asm!(
     .equ DCACHE_ON, {dcache}
     .equ ICACHE_ON, {icache}
     .equ HERMES_SMP, {smp}
+    .equ HERMES_NESTED, {nested}
     .equ ISR_STACK_SIZE, {isr_stack_size}
 
     // The top of this CPU's interrupt stack, in `reg`. Changes `tmp` too.
@@ -526,6 +527,15 @@ __irq_entry:
     .endif
     mov x19, sp
     IRQ_STACK_TOP x0, x1
+    .if HERMES_NESTED
+    // A handler that's let this in is on the interrupt stack already, and goes on from where it is.
+    // The frame's on this CPU's stack if it's below the top by less than the stack's size. Not with
+    // FP, whose handlers have nowhere to keep what's in its registers: see `__fp_take`.
+    sub x1, x0, x19
+    ldr x2, =ISR_STACK_SIZE
+    cmp x1, x2
+    csel x0, x19, x0, lo
+    .endif
     mov sp, x0
     mov x0, xzr
     bl hermes_irq
@@ -884,6 +894,7 @@ __boot_l2_table:
     dcache = const cfg!(CONFIG_DCACHE) as u32,
     icache = const cfg!(CONFIG_ICACHE) as u32,
     smp = const cfg!(CONFIG_SMP) as u32,
+    nested = const cfg!(CONFIG_NESTED_INTERRUPTS) as u32,
     isr_stack_size = const hermes_config::ISR_STACK_SIZE,
 );
 
@@ -914,6 +925,9 @@ struct FpArea([u8; FP_AREA]);
 
 #[cfg(target_feature = "neon")]
 const FP_AREA: usize = 528;
+
+#[cfg(all(target_feature = "neon", CONFIG_NESTED_INTERRUPTS))]
+compile_error!("nested interrupts on AArch64 need handlers that leave FP alone, which this target doesn't");
 
 /// What the assembly above uses, as `FP_OWNER` and so on.
 #[cfg(target_feature = "neon")]

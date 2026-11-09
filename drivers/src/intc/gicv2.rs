@@ -36,6 +36,7 @@ const GICC_CTLR: usize = GICC;
 const GICC_PMR: usize = GICC + 0x4;
 const GICC_IAR: usize = GICC + 0xc;
 const GICC_EOIR: usize = GICC + 0x10;
+const GICC_BPR: usize = GICC + 0x8;
 const CTLR_ENABLE: u32 = 1;
 const PMR_ADMIT_ALL: u32 = 0xff;
 const IAR_INTID: u32 = 0x3ff;
@@ -73,6 +74,7 @@ impl Controller for GicV2 {
     #[cfg(CONFIG_SMP)]
     fn init_secondary() {
         gic::write(GICC_PMR, PMR_ADMIT_ALL);
+        gic::write(GICC_BPR, 0);
         gic::write(GICC_CTLR, CTLR_ENABLE);
         gic::enable_in(GICD, Self::SOFT_LINE, 0);
         gic::enable_in(GICD, Self::IPI_LINE, 0);
@@ -86,7 +88,21 @@ impl Controller for GicV2 {
     fn init() {
         gic::write(GICD + gic::GICD_CTLR, CTLR_ENABLE);
         gic::write(GICC_PMR, PMR_ADMIT_ALL);
+        // As many bits of priority as preempt as the GIC lets: the kernel's priorities are 16 apart.
+        gic::write(GICC_BPR, 0);
         gic::write(GICC_CTLR, CTLR_ENABLE);
+    }
+
+    /// The GIC's running priority holds off what isn't more urgent by itself. What's kept is which CPU
+    /// this line's SGI came from, which a claim nested inside its handler replaces, for its end.
+    #[cfg(all(CONFIG_NESTED_INTERRUPTS, CONFIG_SMP))]
+    fn nest_enter(_line: u32) -> usize {
+        own_sgi_source().load(core::sync::atomic::Ordering::Relaxed) as usize
+    }
+
+    #[cfg(all(CONFIG_NESTED_INTERRUPTS, CONFIG_SMP))]
+    fn nest_exit(outer: usize) {
+        own_sgi_source().store(outer as u32, core::sync::atomic::Ordering::Relaxed);
     }
 
     fn enable(line: u32, priority: u8) {

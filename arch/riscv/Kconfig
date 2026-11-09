@@ -65,6 +65,25 @@ config RISCV_S_MODE
 	  Selected by what needs it: page tables. The shim hands everything it can to supervisor mode,
 	  and is called with ecall for what it can't, which is the machine timer and leaving.
 
+config RISCV_HAS_NESTED_INTERRUPTS
+	bool
+	select ARCH_HAS_NESTED_INTERRUPTS
+	help
+	  Selected by an interrupt controller driver that supports nested interrupts: INTC_PLIC.
+
+config RISCV_NESTED_INTERRUPTS
+	bool "Nested interrupts"
+	depends on RISCV_HAS_NESTED_INTERRUPTS
+	select NESTED_INTERRUPTS
+	help
+	  Allow an ISR to be preempted by an interrupt of higher priority, as Zephyr's. The PLIC's
+	  threshold, for this hart's context, is raised to the running line's priority, and the
+	  mode's own software and timer interrupts are masked in mie, or sie, if their priority,
+	  the one they were connected with, is no more urgent: Zephyr's fixed order of local
+	  interrupts, MEI > MSI > MTI, would keep the timer out of a software interrupt's handler.
+	  Then interrupts are enabled for the handler, and all of it is put back as it ends. A
+	  trap taken on the interrupt stack stays on it. See section 7.63 of docs/DESIGN.md.
+
 config RV_BOOT_HART
 	int "The hart this runs on"
 	default 0

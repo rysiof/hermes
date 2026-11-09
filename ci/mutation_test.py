@@ -2126,6 +2126,21 @@ MUTATIONS = [
  ("eth: ptp the device's stamps not used", 'kernel/src/ptp.rs', '        let arrived = match arrival.timestamp {', '        let arrived = match None::<i64> {', '//samples/ptp:gptp_igb_test_qemu_x86_64'),
  ("eth: ptp_clock never the device's", 'kernel/src/ptp_clock.rs', '                .find_map(|device| device.ptp_clock())', '                .find_map(|_| None)', '//tests/net:ptp_clock_igb_qemu_arm64'),
  ("eth: ptp stamp kind not what's waited on", 'kernel/kcore/src/ptp/transport.rs', '    let kind = if awaiting_pdelay_resp && delay == DelayMechanism::P2P {\n        PDELAY_RESP', '    let kind = if false {\n        PDELAY_RESP', '//kernel/kcore:kcore_test'),
+ ('nesting: a nested trap on RISC-V starts again at the top of the interrupt stack', 'arch/riscv/src/lib.rs', '    bgeu t0, t1, 1002f\n    mv sp, s0\n', '    bgeu t0, t1, 1002f\n', '//tests/irq:nesting_riscv_qemu_riscv32'),
+ ('nesting: a nested trap on AArch64 starts again at the top of the interrupt stack', 'arch/arm64/src/lib.rs', '    csel x0, x19, x0, lo\n', '', '//tests/irq:nesting_gic_qemu_arm64'),
+ ('nesting: a nested trap on Cortex-A starts again at the top of the interrupt stack', 'arch/arm32/src/cortex_ar.rs', '    movlo sp, r4\n', '', '//tests/irq:nesting_gic_qemu_cortex_a15'),
+ ('nesting: handlers left masked', 'kernel/src/irq.rs', '            Cpu::irq_enable();\n            outer\n', '            outer\n', '//tests/timing:nesting_riscv_qemu_riscv64'),
+ ('nesting: handlers left masked on a GIC', 'kernel/src/irq.rs', '            Cpu::irq_enable();\n            outer\n', '            outer\n', '//tests/timing:nesting_gic_qemu_arm64'),
+ ('nesting: the outer bar not put back', 'kernel/src/irq.rs', '            Intc::nest_exit(outer);\n', '            let _ = outer;\n', '//tests/irq:nesting_riscv_qemu_riscv32'),
+ ('nesting: a reschedule at the end of a nested handler', 'kernel/src/irq.rs', '    #[cfg(CONFIG_MULTITHREADING)]\n    if !in_isr() {\n        crate::thread::irq_exit_reschedule();', '    #[cfg(CONFIG_MULTITHREADING)]\n    if true {\n        crate::thread::irq_exit_reschedule();', '//tests/irq:nesting_riscv_qemu_riscv32'),
+ ("nesting: the PLIC's threshold left alone", 'drivers/src/intc/plic.rs', '            unsafe { (THRESHOLD as *mut u32).write_volatile(bar) };\n        }\n    }\n', '            unsafe { (THRESHOLD as *mut u32).write_volatile(0) };\n        }\n    }\n', '//tests/irq:nesting_riscv_qemu_riscv32'),
+ ('nesting: a local line of the same priority let in', 'drivers/src/intc/plic.rs', '        if soft_level() > bar {', '        if soft_level() >= bar {', '//tests/irq:nesting_riscv_qemu_riscv32'),
+ ("nesting: the timer held off in every handler", 'drivers/src/intc/plic.rs', '        if TIMER_LEVEL.load(Ordering::Relaxed) > bar {', '        if TIMER_LEVEL.load(Ordering::Relaxed) > MAX_PRIORITY {', '//tests/timing:nesting_riscv_qemu_riscv32'),
+ ("nesting: the kernel's priorities written to the PLIC as they are", 'drivers/src/intc/plic.rs', '    MAX_PRIORITY - u32::from(priority).min(MAX_PRIORITY - 1)\n', '    u32::from(priority).clamp(1, MAX_PRIORITY)\n', '//tests/irq:nesting_riscv_qemu_riscv64'),
+ ('nesting: a line raised in its own handler let in', 'drivers/src/intc/plic.rs', '        nest::raise_bar(bar.max(outer));\n', '        nest::raise_bar(bar.max(outer) - 1);\n', '//tests/irq:nesting_riscv_qemu_riscv32'),
+ ('nesting: the S-mode threshold left alone', 'drivers/src/intc/plic.rs', '            unsafe { (THRESHOLD as *mut u32).write_volatile(bar) };\n        }\n    }\n', '            unsafe { (THRESHOLD as *mut u32).write_volatile(0) };\n        }\n    }\n', '//tests/irq:nesting_riscv_qemu_riscv64_sv39'),
+ ("nesting: GICv2's binary point leaves nothing to preempt by", 'drivers/src/intc/gicv2.rs', '        gic::write(GICC_BPR, 0);\n        gic::write(GICC_CTLR, CTLR_ENABLE);\n    }\n', '        gic::write(GICC_BPR, 7);\n        gic::write(GICC_CTLR, CTLR_ENABLE);\n    }\n', '//tests/irq:nesting_gic_qemu_cortex_a15'),
+ ("nesting: GICv3's binary point leaves nothing to preempt by", 'drivers/src/intc/gicv3.rs', '            asm!("msr ICC_BPR1_EL1, {}", in(reg) 0u64);\n', '            asm!("msr ICC_BPR1_EL1, {}", in(reg) 7u64);\n', '//tests/irq:nesting_gic_qemu_arm64'),
 ]
 
 def host_test_limit(target):

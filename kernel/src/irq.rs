@@ -433,7 +433,8 @@ fn dispatch(line: u32) {
     }
 }
 
-/// Runs on the interrupt stack with interrupts masked.
+/// Runs on the interrupt stack with interrupts masked, and with `CONFIG_NESTED_INTERRUPTS` takes them
+/// for the handlers of `line`, from only what's more urgent: see §7.63 of the design.
 #[unsafe(no_mangle)]
 extern "C" fn hermes_irq(cause: usize) {
     nesting().fetch_add(1, Ordering::Relaxed);
@@ -451,7 +452,18 @@ extern "C" fn hermes_irq(cause: usize) {
         crate::telemetry::on_irq(line);
         #[cfg(CONFIG_TRACING)]
         crate::tracing::on_irq_enter(line);
+        #[cfg(CONFIG_NESTED_INTERRUPTS)]
+        let outer = {
+            let outer = Intc::nest_enter(line);
+            Cpu::irq_enable();
+            outer
+        };
         dispatch(line);
+        #[cfg(CONFIG_NESTED_INTERRUPTS)]
+        {
+            let _ = Cpu::irq_lock();
+            Intc::nest_exit(outer);
+        }
         #[cfg(CONFIG_TRACING)]
         crate::tracing::on_irq_exit(line);
         Intc::complete(line);

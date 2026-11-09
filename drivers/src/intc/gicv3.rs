@@ -49,6 +49,9 @@ mod icc {
         unsafe {
             asm!("msr ICC_SRE_EL1, {}", "isb", in(reg) 1u64 | 0b110);
             asm!("msr ICC_PMR_EL1, {}", in(reg) 0xffu64);
+            // Every bit of priority says what preempts what, as far as this GIC lets it: the
+            // kernel's priorities are 16 apart.
+            asm!("msr ICC_BPR1_EL1, {}", in(reg) 0u64);
             asm!("msr ICC_IGRPEN1_EL1, {}", "isb", in(reg) 1u64);
         }
     }
@@ -82,6 +85,7 @@ mod icc {
         unsafe {
             asm!("mcr p15, 0, {}, c12, c12, 5", "isb", in(reg) 1u32 | 0b110);
             asm!("mcr p15, 0, {}, c4, c6, 0", in(reg) 0xffu32);
+            asm!("mcr p15, 0, {}, c12, c12, 3", in(reg) 0u32);
             asm!("mcr p15, 0, {}, c12, c12, 7", "isb", in(reg) 1u32);
         }
     }

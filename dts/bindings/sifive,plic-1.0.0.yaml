@@ -13,6 +13,10 @@ properties:
   riscv,ndev:
     type: int
     required: true
+  riscv,max-priority:
+    type: int
+    default: 7
+    description: The most urgent priority a source can have, as Zephyr's. Every SiFive PLIC here has 7.
   context:
     type: int
     default: 0

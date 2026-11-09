@@ -151,6 +151,7 @@ xlen_asm!(
     .equ HERMES_COREDUMP, {coredump}
     .equ STATUS_IE, {status_ie}
     .equ HERMES_SMP, {smp}
+    .equ HERMES_NESTED, {nested}
     .equ HERMES_FPU, {fpu}
     .equ FS_INITIAL, 1
     .equ FS_CLEAN, 2
@@ -565,6 +566,16 @@ __trap_entry:
     j 6f
 5:
     IRQ_STACK_TOP
+    .if HERMES_NESTED
+    # A handler that's let this in is on the interrupt stack already, and goes on from where it is.
+    # The frame is just below the stack pointer the trap came with: it's on this hart's stack if it's
+    # below the top by less than the stack's size.
+    sub t0, sp, s0
+    li t1, ISR_STACK_SIZE
+    bgeu t0, t1, 1002f
+    mv sp, s0
+1002:
+    .endif
     slli a0, a0, 1
     srli a0, a0, 1
     call hermes_irq
@@ -725,6 +736,7 @@ __thread_start:
     status_pp = const csr::STATUS_PP,
     boot_hart = const hermes_config::RV_BOOT_HART,
     smp = const cfg!(CONFIG_SMP) as u32,
+    nested = const cfg!(CONFIG_NESTED_INTERRUPTS) as u32,
     fpu = const FPU as u32,
     cpus = const hermes_config::MP_MAX_NUM_CPUS,
     isr_stack_size = const hermes_config::ISR_STACK_SIZE,

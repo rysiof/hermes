@@ -94,16 +94,19 @@ config INTC_PLIC
 	bool "RISC-V PLIC"
 	default y
 	depends on DT_HAS_SIFIVE_PLIC_1_0_0_ENABLED
+	select RISCV_HAS_NESTED_INTERRUPTS
 
 config INTC_GICV3
 	bool "ARM GICv3"
 	default y
 	depends on DT_HAS_ARM_GIC_V3_ENABLED
+	select ARCH_HAS_NESTED_INTERRUPTS if !(ARM64 && FPU)
 
 config INTC_GICV2
 	bool "ARM GICv2, and GICv1 as far as that's the same"
 	default y
 	depends on DT_HAS_ARM_GIC_V2_ENABLED
+	select ARCH_HAS_NESTED_INTERRUPTS if !(ARM64 && FPU)
 config INTC_BCM2836
 	bool "BCM2836 local interrupt controller and BCM2835 interrupt controller"
 	default y

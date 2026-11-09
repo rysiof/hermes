@@ -21,6 +21,16 @@ pub trait Controller {
     /// Marks the soft line pending.
     fn raise_soft();
 
+    /// With `CONFIG_NESTED_INTERRUPTS`: holds off every line that isn't more urgent than `line`, whose
+    /// handler is about to run with interrupts on, and returns what puts that back. A controller whose
+    /// running priority does this by itself, as a GIC's and a LAPIC's do, needs nothing here.
+    fn nest_enter(_line: u32) -> usize {
+        0
+    }
+    /// Puts back what [`Controller::nest_enter`] returned, with interrupts masked again, before
+    /// [`Controller::complete`].
+    fn nest_exit(_outer: usize) {}
+
     /// With `CONFIG_SMP`: the line [`Controller::send_ipi`] arrives on.
     const IPI_LINE: u32 = u32::MAX;
     /// With `CONFIG_SMP`: what [`Controller::init`] does for each CPU after the first.

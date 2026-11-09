@@ -523,6 +523,19 @@ RISCV_S_BOARDS = ["qemu_riscv32_sv32", "qemu_riscv64_sv39"]
 # With the hypervisor extension, which the kernel has guests by: see §7.48 of the design.
 HYP_BOARDS = ["qemu_riscv64_hyp"]
 
+# RISC-V with a PLIC, one hart to the kernel, and RISCV_NESTED_INTERRUPTS to ask for: see §7.63.
+RISCV_NESTED_BOARDS = ["qemu_riscv32", "qemu_riscv64"] + sorted(_RISCV_BOARDS.keys()) + ["hifive1_revb"]
+# Those of QEMU's `virt`, with the Goldfish RTC as a PLIC source that software can raise.
+RISCV_VIRT_NESTED_BOARDS = [b for b in RISCV_NESTED_BOARDS if b not in ["qemu_riscv32_xip", "qemu_sifive_u", "hifive1_revb"]]
+
+# Those with a GIC, v1, v2 or v3, and NESTED_INTERRUPTS to ask for: not AArch64 with FP, whose handlers
+# have nowhere to keep FP registers. See §7.63.
+GIC_NESTED_BOARDS = ["qemu_arm64"] + [
+    b
+    for b in sorted(_ARM64_BOARDS.keys()) + sorted(_ARM32_AR_BOARDS.keys())
+    if b not in ["qemu_arm64_fp", "qemu_raspi3b"]
+]
+
 # Boards whose MMU keeps even the kernel's code and data apart.
 MMU_BOARDS = (
     ["qemu_arm64", "qemu_x86_64"] +

@@ -43,6 +43,27 @@ config SYS_CLOCK_TICKS_PER_SEC
 	int "Kernel ticks per second"
 	default 1000
 
+config ARCH_HAS_NESTED_INTERRUPTS
+	bool
+	help
+	  Selected where the port's entry code and the interrupt controller can let a more
+	  urgent interrupt into a running handler: RISCV_HAS_NESTED_INTERRUPTS, and the GIC
+	  and LAPIC ports. Cortex-M's NVIC nests by itself, and has no need of this.
+
+config NESTED_INTERRUPTS
+	bool "Nested interrupts" if !RISCV
+	depends on ARCH_HAS_NESTED_INTERRUPTS
+	help
+	  Zephyr's name, from IA-32, where it's on by default; Zephyr's arm64 and Cortex-A/R
+	  always nest. Here it's off unless asked. A handler runs with interrupts on, and the
+	  controller holds off every line that isn't more urgent than its own: its own, those
+	  of the same priority, and the less urgent. The kernel's lock still masks them all, so
+	  the timer's handler, which holds it, is never interrupted. Rescheduling happens only
+	  as the outermost handler ends. Each level of nesting takes a trap frame and a
+	  handler's own frames from ISR_STACK_SIZE, and there can be as many as there are
+	  priorities in use. On RISC-V, RISCV_NESTED_INTERRUPTS asks for it. See section 7.63
+	  of docs/DESIGN.md.
+
 config IRQ_TEST_HOOK
 	bool "Let tests run a function during every interrupt"
 	help
