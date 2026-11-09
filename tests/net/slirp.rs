@@ -1,4 +1,4 @@
-//! A real virtio network interface on QEMU's slirp, with the far end being the host's own sockets: DHCP from
+//! A real network interface on QEMU's slirp, virtio's or Intel's, with the far end being the host's own sockets: DHCP from
 //! slirp's server, ICMP to its gateway, and TCP and UDP to `tools/net_peer` through it, in both directions.
 //! Every byte is checked here and there, with what each end makes of it compared at the end.
 #![no_std]
@@ -305,6 +305,23 @@ hermes::ktest! {
         let (count, from) = socket.recv_from(&mut out, LONG).unwrap();
         assert_eq!(&out[..count], b"over six");
         assert_eq!(from, echo);
+    }
+
+    // Intel's, Cadence's and SMSC's controllers interrupt for what comes in, as the devicetree says: all of the
+    // above has happened with them doing so. Virtio's is only looked at.
+    fn a_controller_with_an_interrupt_has_had_it() {
+        let _ = interface();
+        let device = hermes::device::get("eth0").unwrap();
+        let ethernet = hermes_drivers::ethernet::of(device).unwrap();
+        // And its link is up, by whatever it asks: STATUS, or its PHY.
+        assert!(ethernet.link_up());
+        let interrupts = ethernet.interrupts();
+        if cfg!(any(CONFIG_ETH_E1000E, CONFIG_ETH_IGB, CONFIG_ETH_XLNX_GEM, CONFIG_ETH_SMSC911X)) {
+            assert!(interrupts > 10, "only {interrupts} interrupts");
+            hermes::println!("{interrupts} interrupts");
+        } else {
+            assert_eq!(interrupts, 0);
+        }
     }
 }
 

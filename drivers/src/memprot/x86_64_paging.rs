@@ -137,6 +137,10 @@ impl MmuHardware for Paging {
         ),
         #[cfg(CONFIG_UHC_XHCI)]
         (hermes_dt::labels::usb0::BAR_ADDRESS as usize, MIB2),
+        #[cfg(CONFIG_ETH_E1000E)]
+        (hermes_dt::labels::e1000e0::BAR_ADDRESS as usize, MIB2),
+        #[cfg(CONFIG_ETH_IGB)]
+        (hermes_dt::labels::igb0::BAR_ADDRESS as usize, MIB2),
         #[cfg(CONFIG_PCIE)]
         (pcie::MEMORY_WINDOW as usize, pcie::MEMORY_WINDOW_SIZE as usize),
     ];

@@ -1,0 +1,14 @@
+description: >
+  An SMSC LAN9118-family Ethernet controller, as on Arm's MPS2 FPGA images: QEMU's lan9118, on mps2-an385.
+  Zephyr's binding has the same name.
+compatible: "smsc,lan9220"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  local-mac-address:
+    type: uint8-array
+    required: true
+    description: Its address, if its EEPROM didn't load one, as QEMU's model always does.

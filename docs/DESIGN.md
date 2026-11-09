@@ -2607,7 +2607,7 @@ A full list of out-of-order pieces mustn't stop the very next byte from being ta
 **What each thing is, by the rules of `docs/ZEPHYR_PORT.md`.**
 
 - *Runs*: Ethernet on `virtio-net` (PCI on all four boards, MMIO on `qemu_arm64` and `qemu_riscv64`), ARP, IPv4, ICMPv4, IPv4 fragments both ways, UDP, TCP, sockets and poll integration, loopback (with `native_sim`), IPv6, ICMPv6, NDP, SLAAC, duplicate address detection's success path, DHCPv4 (discover to bound, on slirp), DNS with CNAMEs, SNTP, MQTT 3.1.1 at QoS 0 and 1 with keep-alive, CoAP with retransmission, HTTP/1.1 client and server, TFTP both ways, WebSocket client.
-- *Model*: TCP's loss, reordering, fast retransmit, congestion control, zero windows and challenge ACKs. DHCP's renewal, rebinding, expiry and NAK. Duplicate address detection failing, routers expiring. IPv6 fragments from anything but itself. `Ethernet` on anything but `virtio-net`, which is the only device there is.
+- *Model*: TCP's loss, reordering, fast retransmit, congestion control, zero windows and challenge ACKs. DHCP's renewal, rebinding, expiry and NAK. Duplicate address detection failing, routers expiring. IPv6 fragments from anything but itself. Since §7.61 `Ethernet` runs on Intel's `e1000e` and `igb`, Cadence's GEM and SMSC's LAN9118 too, and on two of them at once.
 - *Absent, of Zephyr's 1,281 Kconfig symbols and 260,000 lines of C in `subsys/net`*:
   - **L2**: all but Ethernet, PPP, which is §7.43's, and 802.15.4 with 6LoWPAN, §7.50's, with a native subset of Thread. Wi-Fi, CAN, OpenThread, virtual interfaces, VLANs, bridging, LLDP, TSN, promiscuous mode, zero-copy. gPTP is §7.42's, on a device of its own.
   - **IP**: forwarding and a routing table of more than a gateway, IGMP and MLD (so joining multicast groups: virtio-net without its control queue gets all frames anyway, and a real switch might not send them), PMTU discovery, IPv4 autoconfiguration and address conflict detection, IPv6 privacy extensions, NAT, packet filters, traffic classes, `net_mgmt` events and `conn_mgr`, DHCPv6, DHCP's server, a shell.
@@ -2615,7 +2615,7 @@ A full list of out-of-order pieces mustn't stop the very next byte from being ta
   - **Sockets**: a POSIX-shaped API in Rust (C has BSD sockets on these now: §7.46), `getaddrinfo`, DTLS, TLS below 1.3, raw and packet sockets, socketpair, socket services, offloading. TLS 1.3 is §7.37's. And **user mode**: none of this can be called from a user thread or a module.
   - **Protocols**: LwM2M's client is §7.43's. QUIC, SSH, FTP, SOCKS, RTP, MQTT-SN, OCPP, WireGuard, zperf, Prometheus, mDNS and LLMNR, and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will or credentials, and TLS only as §7.37 has it; CoAP is a client with no block-wise transfer or Observe; HTTP is one exchange per connection, with no HTTP/2 or chunked requests, and HTTPS only as a client; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
 
-**Limits.** The driver polls, as all of virtio does, so the thread wakes every `CONFIG_NET_POLL_INTERVAL_MS` for as long as there's a device, and latency is about that, and what can come in is 8 frames per wake-up. `NET_MAX_CONTEXTS` sockets of each kind, each with its buffers all the time: with defaults that's about 130 KiB for TCP. Random numbers for sequence numbers, ports, DHCP and DNS IDs are `hermes::random`'s, which isn't cryptographic and is only as good as what seeded it, and a board with no entropy source seeds it with the clock: that's what RFC 6528 is meant to defend against, and without a real source it doesn't. Nothing here guards against an attacker who can see the traffic but TLS (§7.37), which is TCP only, and only for what's written to use it. A socket's `Event` is `FAILED` once and for ever, with what went wrong said by the next call. ICMP errors are never acted on, so a host saying a port is unreachable to UDP goes unheard, and TCP finds out by timing out. A neighbour that's stopped answering stays believed until its 60 s are up, as this has only "known" and "being asked", where RFC 4861 has reachability confirmation. Cortex-M0 can't have any of it, for want of both RAM and CAS. `native_sim` has only loopback, as it has no simulated Ethernet device, and a flood there would prove nothing, as time only passes when every thread is asleep.
+**Limits.** The virtio driver polls, as all of virtio does, so the thread wakes every `CONFIG_NET_POLL_INTERVAL_MS` for as long as there's a device, and latency is about that, and what can come in is 8 frames per wake-up. §7.61's controllers interrupt as well, which wakes the thread at once, but it still looks every interval. `NET_MAX_CONTEXTS` sockets of each kind, each with its buffers all the time: with defaults that's about 130 KiB for TCP. Random numbers for sequence numbers, ports, DHCP and DNS IDs are `hermes::random`'s, which isn't cryptographic and is only as good as what seeded it, and a board with no entropy source seeds it with the clock: that's what RFC 6528 is meant to defend against, and without a real source it doesn't. Nothing here guards against an attacker who can see the traffic but TLS (§7.37), which is TCP only, and only for what's written to use it. A socket's `Event` is `FAILED` once and for ever, with what went wrong said by the next call. ICMP errors are never acted on, so a host saying a port is unreachable to UDP goes unheard, and TCP finds out by timing out. A neighbour that's stopped answering stays believed until its 60 s are up, as this has only "known" and "being asked", where RFC 4861 has reachability confirmation. Cortex-M0 can't have any of it, for want of both RAM and CAS. `native_sim` has only loopback, as it has no simulated Ethernet device, and a flood there would prove nothing, as time only passes when every thread is asleep.
 
 ### 7.28 More driver classes
 
@@ -4220,8 +4220,8 @@ let now: i64 = ptp_clock::now();                   // PTP's time, nanoseconds fr
 
 **The device is the port's.** PTP's thread is the only thing that takes frames from its Ethernet device, looking every
 `CONFIG_PTP_POLL_INTERVAL_US`, 50 by default, which with 100,000 ticks a second (§7.31) it can. It isn't shared with the IP stack
-of §7.27, as a frame one takes is gone from the other: an image with both needs two devices, and the virtio-net driver only finds one,
-so that's *absent*. In UDP, the port writes and reads its own IPv4 and UDP headers, with `kcore::net::wire`'s code: everything goes to
+of §7.27, as a frame one takes is gone from the other: an image with both needs two devices, which since §7.61 it can have (one
+virtio-net and one of Intel's, say), but no image has run PTP and the IP stack side by side yet, so that's *absent*. In UDP, the port writes and reads its own IPv4 and UDP headers, with `kcore::net::wire`'s code: everything goes to
 224.0.1.129 or 224.0.0.107, with a TTL of 1, so it needs no ARP and no routing. Joining multicast groups, IGMP, isn't needed on a link
 with no switch that snoops, and isn't done.
 
@@ -4229,8 +4229,9 @@ with no switch that snoops, and isn't done.
 however long QEMU took to hand it from the tap to the virtio queue; an event message's departure is the local time just before it's
 handed to the device. Linux's are the tap driver's software timestamps. As for hardware: QEMU 10.1's `e1000e` and `igb` have a
 SYSTIM clock and TIMINCA (`e1000x_set_timinca` and `e1000x_timestamp` are among its trace events), and `e1000e` says it has no
-transmit timestamping (`e1000e_wrn_no_ts_support`). Hermes has no driver for either, so none of that's been tried; and SYSTIM is
-QEMU's virtual clock, which is the host's, so a "hardware" timestamp there would be QEMU's device model's, not a PHY's.
+transmit timestamping (`e1000e_wrn_no_ts_support`). §7.61 has drivers for both, the 82576's SYSTIM as the clock this steers and
+its timestamps where QEMU makes them; SYSTIM is QEMU's virtual clock, which is the host's, so a "hardware" timestamp there is QEMU's
+device model's, not a PHY's.
 
 **Local time is the system timer's counter**, in nanoseconds, from `time::cycles`. **PTP's time** is
 `kcore::ptp::clock::SoftClock`: a line through local time, with an offset that can be set or stepped and a rate, in parts per
@@ -6347,6 +6348,153 @@ one for the one CPU, written as the maps change.
 
 **Not done.** `MM` and `DEMAND_PAGING` with `SMP`, as above. ASIDs and PCIDs. SMEP, SMAP and PAN, as before (§ "Limits of user
 mode and the loader").
+
+### 7.61 Ethernet controllers: Intel's e1000e and igb, Cadence's GEM, SMSC's LAN9118, and a PTP hardware clock
+
+Until this, the only Ethernet device was virtio-net (§7.27). Now there are four real controllers, each on QEMU's model of the
+part, each off unless the devicetree enables its node, with a Kconfig symbol each:
+
+| Part | QEMU | Boards | Kconfig | Compatible | Interrupt | Zephyr's |
+|---|---|---|---|---|---|---|
+| Intel 82574L | `-device e1000e` | `qemu_x86_64`, `qemu_x86`, `qemu_arm64`, `qemu_riscv64` (and `qemu_riscv32`, untried) | `ETH_E1000E`, `ETH_E1000E_PTP_CLOCK` | `intel,e1000e` | MSI-X, MSI or INTx | `eth_e1000`, for the older 82540EM, as `ETH_E1000` and `intel,e1000` |
+| Intel 82576 | `-device igb` | The same | `ETH_IGB`, `ETH_IGB_PTP_CLOCK` | `intel,igb` | MSI-X, MSI or INTx | None; `eth_intel_igc` is the i225's |
+| Cadence GEM | the machine's own | `qemu_sifive_u`, `qemu_zynq_a9`, `qemu_zcu102` | `ETH_XLNX_GEM` | `cdns,gem` | its line | `eth_xlnx_gem`, `xlnx,gem` |
+| SMSC LAN9118 (the AN385's LAN9220) | the machine's own | `qemu_cortex_m3` | `ETH_SMSC911X` | `smsc,lan9220` | its line | `eth_smsc911x`, `smsc,lan9220` |
+
+`qemu_x86` had no PCI before this: it has q35's ECAM now, its first 16 buses, mapped by its PAE tables with the regions placed.
+Zephyr's GEM binding asks for a real board's clocks, PHY handle and buffer sizes; QEMU's model has no use for them, so `cdns,gem`
+has what this driver uses: its registers, interrupt, an address in case it has none, and its PHY's address on its own MDIO.
+
+**Where things are.** As virtio's are: everything that decides anything is in `kcore::ethernet` (`intel`, `gem`, `lan9118`), over
+`Regs` and the `SharedMemory` that virtio's rings use, tested on the host against models of each part as QEMU has it (in
+`kcore::ethernet::models`), which can be told to misbehave: lag behind with descriptors, split frames, set error bits, never come out
+of reset, have no PHY, lose their link, fill up. `hermes_drivers::ethernet::{intel, gem, smsc911x}` find the part, place its PCI
+regions where the devicetree says, route its interrupt and open its registers; `ethernet::dma` is one block of shared memory for all
+three that DMA, whose cache maintenance is the kernel's (`hermes_dma_clean`). `kcore::pcie` gained `place_bar` and MSI and MSI-X's
+capabilities, with tests on its model function.
+
+**Rings.** Intel's: a ring each way, with a head the part moves and a tail the driver does; the 82574L's legacy descriptors, and the
+82576's advanced ones, as QEMU's igb has no other (its `igb_rx_use_legacy_descriptor` is `false` and its legacy transmit a TODO).
+32 receive and 16 transmit descriptors, each with its own 2 KiB buffer, and one always the driver's so that head meeting tail is only
+ever empty. The GEM's: two-word descriptors with an ownership bit and no tail register, the same sizes in 1536-byte buffers. The
+LAN9118 has no DMA: frames are written to and read from its FIFOs a word at a time, after command and status words. A frame is one
+descriptor everywhere: one in pieces, or with an error the part reports, is thrown away whole, and a checksum the part checked being
+wrong doesn't count, as the stack checks again.
+
+**Interrupts.** Each driver's handler only reads and clears what its part says, and calls what `Ethernet::set_wake` was given, which
+`hermes::net::attach_device` makes its thread's `kick`. The thread still looks every `CONFIG_NET_POLL_INTERVAL_MS`, so a lost
+interrupt costs latency, not frames. On x86 the Intel parts interrupt by message to the local APIC, at the vector of the node's line:
+MSI-X from vector 0 (the 82574L's IVAR has every cause sent there, and the 82576 in its default mode sends everything there itself),
+or MSI, or INTx through the I/O APIC, as the node's `interrupt-mode` says, each falling back to the next the function has. Elsewhere
+it's INTx, at the GIC or PLIC line the slot's INTA comes in at. `tests/net:slirp_*` checks that the interrupts came: 1191 to 2801 of
+them in a run, by MSI-X, MSI and INTx, on `q35`.
+
+**What QEMU's models do that a driver has to know.** Each of these was found by a test failing, or by reading QEMU 10.1's source
+after one did, and none is in Zephyr's drivers, which haven't met these models:
+
+- **The 82576 comes out of a software reset with its link down**, and only autonegotiating brings it up, which nothing starts: its
+  reset values have no `STATUS.LU`, unlike the 82574L's, and its PHY's are reset too. So the driver restarts autonegotiation through
+  MDIC, as Linux's igb asks its PHY to, when the link's down after reset; QEMU's link comes up half a second later.
+- **The 82576 drops what overruns its ring; the 82574L and virtio-net hold QEMU back.** QEMU's network layer delivers a queue of
+  frames without asking the device again in between, and stops only when the device's receive returns 0: e1000e's does when it's out
+  of descriptors, and igb's raises `RXO` and drops it. A real controller drops too, so the driver is right as it is, but
+  `net_peer.RawPeer` assumed a link that loses nothing after its burst of 3,000 malformed frames, and sent its last datagram once.
+  It now paces that burst at about what the network thread takes when it's pacing itself, and asks for the last one until it's
+  answered. The flood after it is for overrunning, and is run as before.
+- **QEMU's GEM keeps a copy of the receive descriptor it's at**, and only reads it again after taking a frame, or when `NWCTRL` is
+  written with receiving on. One it found taken stays taken to it, as "buffer not available", however many are given back. The driver
+  writes `NWCTRL` again when it's given back what was waited for, as Linux's macb does on that interrupt; the model does the same, and
+  the test that fills its ring fails without it.
+- **QEMU's ZynqMP GEM has two queues each way and sends from both**, from wherever their pointers are, which is address 0 after
+  reset. Every queue past the first that `DESCONF6` says there is gets a descriptor of its own that's always used and owned.
+- **The LAN9118's interrupt is active low until it's told otherwise**, which an NVIC takes as asserted from boot: the kernel masked
+  line 13 as nobody's before the driver had started. It starts at `PreKernel1` now, before interrupts are on.
+- **Writing TIMINCA moves SYSTIM the wrong way.** QEMU's `e1000x_set_timinca` keeps SYSTIM continuous by adding
+  `(new − old) × t / 16` to its offset, where it should take that away, so SYSTIM jumps by twice the change of rate times all of the
+  virtual time since QEMU started: 18 ms for a change of 150 ppm a minute in. It's still so on QEMU's master. A clock whose counter
+  jumps makes PTP's measurements across a change of rate meaningless, and the port's timers with them: the first runs went from
+  SLAVE to MASTER every few seconds with negative path delays. The node's `hermes,systim-jumps-on-timinca` has the driver read
+  SYSTIM just before each write, just after, and once more, and take the jump, less the reads' spacing, out of the counter itself;
+  `tests/net:ptp_clock` then sees a rate of +200 ppm as +199.8 to +200.1 ppm, and −300 as −300.0 to −300.2, on both parts and both
+  boards. A frame stamped before the write and read after it is out by the jump: it would have to arrive in the microseconds between
+  the servo deciding and the write.
+- **Writing SYSTIM does nothing in QEMU**, as each read works it out afresh. The time is set and stepped as an offset to SYSTIM in
+  software, as Linux's timecounter does for this part; only the rate is the hardware's.
+- **RXSATRL and RXSATRH don't hold the source and sequence ID** they're meant to: QEMU reads them through a C struct with padding
+  in it, so they're other bytes of the header. Which frame a receive timestamp belongs to is the descriptor's `TS` bit, which is right.
+
+**What QEMU timestamps, and so what "hardware timestamps" means here.** igb: a frame sent with `TSTAMP` in its descriptor, when
+`TSYNCTXCTL` is on and nothing's latched, at the moment its TDT write is handled, which on TCG is the guest's write itself. A frame
+received only if it's PTP version 2 on Ethernet, by an EtherType `ETQF` filters with its 1588 bit, whose first header byte
+(transportSpecific and messageType) is what `TSYNCRXCFG` says, when nothing's latched: never in UDP, and one kind of message at a
+time. e1000e: SYSTIM and TIMINCA, and no timestamps either way (`e1000e_wrn_no_ts_support`). In both, SYSTIM is QEMU's virtual
+clock, so a timestamp is when QEMU's model handled the frame, which takes out the guest's poll latency on arrival and nothing else:
+it's not a PHY's. Which one kind igb watches for is `kcore::ptp::transport::stamp_kind`'s: a Pdelay_Resp just after a Pdelay_Req
+has gone, a Sync while following a master, and otherwise what a master's asked for. What isn't stamped by the part is stamped in
+software, by the same clock.
+
+**A PTP hardware clock.** `hermes_drivers::ptp_clock::PtpClock` is Zephyr's class: `get`, `set`, `adjust`, `adjust_rate` in scaled
+parts per million (Zephyr's newest, from `5a9b7ad8352`, which deprecates the ratio) and the ratio's `rate_adjust` on top of it,
+with Zephyr's own conversions. A clock also has the counter its timestamps are in, `local`, which steps never move. A device has
+one through `Ethernet::ptp_clock`, as Zephyr's `net_eth_get_ptp_clock`. SYSTIM counts 2^-19 ns with Linux's TIMINCA for the part,
+so its rate goes in steps of 2^-23, 0.12 ppm, and it wraps every 9.8 hours, which reads near each other count across. With
+`CONFIG_NET_PKT_TIMESTAMP` (Zephyr's name), `hermes::ptp_clock` is the first ready device's clock rather than the software one, and
+`kcore::ptp::port` takes it through `kcore::ptp::clock::Clock`, which `SoftClock` is too; `hermes::ptp` then uses the device's
+timestamps wherever it has them.
+
+**Against ptp4l.** `samples/ptp`'s `ptp_igb` and `gptp_igb` are its `ptp` and `gptp` with the 82576 as `eth0`, the clock its SYSTIM,
+and the same `ptp4l`s on the tap device (§7.42): the image follows the first, starting 150 ppm fast by TIMINCA, and serves time to
+the second, which measures it. In one afternoon's runs, with virtio-net beside them as a baseline:
+
+| Board | Device, profile | 150 ppm found as | `ptp4l`'s offset of the image, median | Worst | Path delay, median | The part's stamps, in / out |
+|---|---|---|---|---|---|---|
+| `qemu_x86_64` | igb, UDP, E2E | +147.8 ppm | −85.0 µs | −121 µs | 43 µs | 0 / 594 |
+| `qemu_x86_64` | igb, gPTP | +152.9 ppm | −72.2 µs | −124 µs | 17 µs | 383 / 262 |
+| `qemu_arm64` | igb, UDP, E2E | +131.1 ppm | −9.4 µs | −26 µs | 57 µs | 0 / 600 |
+| `qemu_arm64` | igb, gPTP | +151.2 ppm | −56.7 µs | −96 µs | 16 µs | 396 / 264 |
+| `qemu_x86_64` | virtio-net, UDP, E2E | +155.2 ppm | −93.5 µs | +168 µs | 69 µs | |
+| `qemu_x86_64` | virtio-net, gPTP | +160.1 ppm | +93.1 µs | +320 µs | 54 µs | |
+
+What's plain is the path delay `ptp4l` measures to the image on gPTP, where both of a Pdelay's arrivals are the part's: 16 µs rather
+than 54, as the image's stamps no longer wait for its thread to look. The offsets aren't better in any way these runs can tell from
+QEMU and the host: `ptp4l`'s own timestamps are software's, and the offsets lean one way by tens of microseconds, which is the
+asymmetry of stamping at QEMU's model on one side and in Linux's tap driver on the other. These are QEMU's numbers, not a board's.
+
+**More than one interface.** The stack had room for `NET_IF_MAX_COUNT` interfaces from the start (§7.27); what an image lacked was a
+second kind of controller. `tests/net:two_nics` has the 82574L as `eth0` on one slirp network and virtio-net as `eth1` on another,
+on `qemu_x86_64` and `qemu_arm64`: each gets its own address by DHCP, each gateway's pinged, and is found on its own interface only.
+
+**Tests.**
+
+| Test | Boards | The far end |
+|---|---|---|
+| `kcore::ethernet` | The host | Models of the 82574L, 82576, GEM and LAN9118 as QEMU has them, misbehaving as above: rings round many times, rings full, frames split or with errors, buffers too small, stale timestamps, TIMINCA's jump, SYSTIM's wrap |
+| `kcore::pcie` | The host | Its model function, with MSI and MSI-X capabilities |
+| `//tests/net:slirp_e1000e`, `slirp_igb` | `qemu_x86_64`, `qemu_x86`, `qemu_arm64`, `qemu_riscv64` | All of §7.27's slirp test: DHCP, ICMP, TCP a megabyte each way and both at once, UDP fragmented, IPv6, a flood |
+| `//tests/net:raw_e1000e`, `raw_igb` | The same | `RawPeer`: frames written by hand, thousands malformed, and a flood |
+| `//tests/net:slirp_e1000e_msi`, `slirp_e1000e_intx`, `slirp_igb_intx` | `qemu_x86_64` | The same as `slirp`, by MSI and by INTx through the I/O APIC |
+| `//tests/net:slirp_gem`, `raw_gem` | `qemu_sifive_u`, `qemu_zynq_a9`, `qemu_zcu102` | The same |
+| `//tests/net:slirp_lan9118`, `raw_lan9118` | `qemu_cortex_m3` | The same: a Cortex-M board's own networking |
+| `//tests/net:two_nics` | `qemu_x86_64`, `qemu_arm64` | Two slirp networks at once |
+| `//tests/net:ptp_clock_e1000e`, `ptp_clock_igb` | `qemu_x86_64`, `qemu_arm64` | The system timer: set, stepped, slewed in scaled ppm and by ratio, refused past 1000 ppm, and the counter not moved by a change of rate |
+| `//samples/ptp:ptp_igb`, `gptp_igb` | `qemu_x86_64`, `qemu_arm64` | linuxptp's `ptp4l`, as in §7.42 |
+
+`ci/mutation_test.py eth:` breaks 30 of these protections, each of which a test then has to catch.
+
+**What each thing is, by the rules of `docs/ZEPHYR_PORT.md`.**
+
+- *Runs*: the four drivers, on the boards above, through the whole of `tests/net`'s slirp and raw tests; MSI-X, MSI and INTx on
+  `q35`, INTx on `virt`; the 82574L's address from receive address 0, which QEMU fills from its EEPROM; SYSTIM as a PTP hardware
+  clock on both Intel parts; the 82576's timestamps for PTP, against `ptp4l`, on Ethernet both ways and in UDP on the way out; two
+  different controllers in one image.
+- *Model*: the 82574L's address from the EEPROM itself, by EERD, as QEMU always has receive address 0 loaded; a PHY that doesn't answer;
+  `qemu_riscv32`'s nodes, which no test runs; the GEM's and LAN9118's links going down; frames in pieces and with errors, which
+  none of QEMU's models make.
+- *Absent*: checksum offload, segmentation offload, VLANs, more than one queue, jumbo frames, multicast filters (every multicast frame
+  comes in, as nothing here joins groups), Wake-on-LAN, power management, flow control, and a real PHY's management. Timestamps on
+  the GEM, whose QEMU model has none. MSI on `virt`: there's no ITS or IMSIC driver for a message to go to. PTP and the IP stack
+  running side by side on two of these in one image, which nothing has tried. The Zynq-7000's second GEM and the ZynqMP's other
+  three.
 
 ## 8. Physical boards
 

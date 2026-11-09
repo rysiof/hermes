@@ -372,9 +372,14 @@ pub fn attach(label: &str) -> Result<Interface, InterfaceError> {
     attach_device(ethernet::of(device).ok_or(InterfaceError::NoDevice)?)
 }
 
+/// What a device with an interrupt is given to call when frames may have come, so that they're taken then
+/// rather than at the next look.
+static WAKE: fn() = kick;
+
 /// Adds a network interface given anything that behaves like one, which a test can provide.
 pub fn attach_device(device: &'static dyn Ethernet) -> Result<Interface, InterfaceError> {
     start();
+    device.set_wake(&WAKE);
     let index = with_stack_shared(|shared| {
         let index = shared.stack.add_interface(device.mac_address(), now_ms())?;
         shared.links[index] = Some(device);

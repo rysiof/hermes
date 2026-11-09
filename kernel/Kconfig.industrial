@@ -4,9 +4,18 @@ config PTP_CLOCK
 	bool "A PTP clock, from the system timer's counter, that can be set, stepped and slewed"
 	depends on MULTITHREADING
 	help
-	  hermes::ptp_clock: Zephyr's ptp_clock class, as the one clock a software PTP stack has. It's
-	  the system timer's counter in nanoseconds, through an offset and a rate that PTP's servo moves.
-	  Kernel time, in ticks, is never touched.
+	  hermes::ptp_clock: Zephyr's ptp_clock class, as the one clock PTP steers. It's the system
+	  timer's counter in nanoseconds, through an offset and a rate that PTP's servo moves, or with
+	  NET_PKT_TIMESTAMP an Ethernet device's own. Kernel time, in ticks, is never touched.
+
+config NET_PKT_TIMESTAMP
+	bool "The Ethernet device's own clock and timestamps, where it has them"
+	depends on PTP_CLOCK
+	help
+	  hermes::ptp_clock is the first ready Ethernet device's PTP hardware
+	  clock, if one has one (ETH_IGB_PTP_CLOCK, ETH_E1000E_PTP_CLOCK), rather
+	  than the system timer's counter, and PTP takes the device's
+	  timestamps of the frames it sends and receives wherever it has them.
 
 config PTP
 	bool "PTP: IEEE 1588-2019, as an ordinary clock"
@@ -15,7 +24,8 @@ config PTP
 	help
 	  hermes::ptp: one port on an Ethernet device of its own, run by a thread of its own, with the
 	  best master clock algorithm, E2E or P2P delay, and a PI servo steering hermes::ptp_clock.
-	  Timestamps are software's, taken by that thread as frames leave and arrive.
+	  Timestamps are software's, taken by that thread as frames leave and arrive, or with
+	  NET_PKT_TIMESTAMP the device's, where it has them.
 
 if PTP
 

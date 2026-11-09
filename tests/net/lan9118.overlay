@@ -1,0 +1,4 @@
+/* The board's LAN9118, as eth0. */
+eth0: &eth_lan9118 {
+    status = "okay";
+};

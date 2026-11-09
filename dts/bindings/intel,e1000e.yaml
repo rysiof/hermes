@@ -1,0 +1,35 @@
+description: >
+  An Intel 82574L gigabit Ethernet controller on PCI, as QEMU's -device e1000e, found by its ID. Its
+  registers, flash window and MSI-X table go at bar-address, +0x20000 and +0x40000, which must be a
+  window of 1 MiB that's mapped. Its interrupt is where interrupt-mode sends it: by MSI-X or MSI, on
+  x86, to the vector for its line under the local APIC; by INTx, to the pin its slot comes in at.
+compatible: "intel,e1000e"
+include: base.yaml
+properties:
+  instance:
+    type: int
+    default: 0
+    description: Which controller of that kind this is, counting from the top of the hierarchy.
+  bar-address:
+    type: int
+    required: true
+    description: Where to place its regions, in a window of 1 MiB.
+  interrupt-mode:
+    type: string
+    default: "intx"
+    enum:
+      - "msix"
+      - "msi"
+      - "intx"
+      - "none"
+    description: >
+      How it interrupts: by MSI-X, by MSI, or by INTx, or not at all, to be looked at instead. A message
+      needs x86's local APIC; elsewhere it's INTx. Each falls back to the next the function has.
+  interrupts:
+    required: true
+  hermes,systim-jumps-on-timinca:
+    type: boolean
+    description: >
+      SYSTIM jumps when TIMINCA is written, as on QEMU's model, whose e1000x_set_timinca moves it the
+      wrong way by twice the change of rate times the time since it started: the clock takes the jump
+      out by reads around each write.

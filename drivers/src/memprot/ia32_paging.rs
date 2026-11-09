@@ -131,10 +131,19 @@ impl MmuHardware for Paging {
     type Format = Pae;
 
     /// The I/O APIC and local APIC, in the 2 MiB blocks around them.
-    const DEVICES: &'static [(usize, usize)] = &[(
-        ioapic::REG_ADDR & !(MIB2 - 1),
-        (lapic::REG_ADDR + lapic::REG_SIZE).next_multiple_of(MIB2) - (ioapic::REG_ADDR & !(MIB2 - 1)),
-    )];
+    const DEVICES: &'static [(usize, usize)] = &[
+        (
+            ioapic::REG_ADDR & !(MIB2 - 1),
+            (lapic::REG_ADDR + lapic::REG_SIZE).next_multiple_of(MIB2) - (ioapic::REG_ADDR & !(MIB2 - 1)),
+        ),
+        // PCI's configuration space, and the regions of what's on it that a driver places.
+        #[cfg(CONFIG_PCI_ECAM)]
+        (hermes_dt::labels::pcie::REG_ADDR, hermes_dt::labels::pcie::REG_SIZE),
+        #[cfg(CONFIG_ETH_E1000E)]
+        (hermes_dt::labels::e1000e0::BAR_ADDRESS as usize, MIB2),
+        #[cfg(CONFIG_ETH_IGB)]
+        (hermes_dt::labels::igb0::BAR_ADDRESS as usize, MIB2),
+    ];
     const RAM: (usize, usize) = (sram::REG_ADDR, sram::REG_SIZE);
 
     fn set_root(root: u64) {

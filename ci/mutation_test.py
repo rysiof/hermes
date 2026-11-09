@@ -32,6 +32,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py safety:    # the kernel core's failure modes, and the safety evidence's own checks
     ci/mutation_test.py gdbstub:   # GDB's stub: packets, breakpoints, steps and each port's registers
     ci/mutation_test.py user-smp:  # user mode with several CPUs: each CPU's domain, and the shootdown
+    ci/mutation_test.py eth:       # Ethernet controllers: Intel's rings, MSI-X and SYSTIM, the GEM, the LAN9118
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -2095,6 +2096,36 @@ MUTATIONS = [
  ("user-smp: a shootdown answered without loading the new map", 'drivers/src/memprot/mmu.rs', '    H::set_root(H::Format::root_phys(root - 1));\n}\n', '    let _ = root;\n}\n', '//tests/user_smp:user_smp_qemu_arm64_smp'),
  ("user-smp: a hart answers with its old PMP entries", 'drivers/src/memprot/pmp.rs', '            Some(count) => load(&regions[..count]),\n', '            Some(_) => {}\n', '//tests/user_smp:user_smp_qemu_riscv64_smp'),
  ('user-smp: a fault ends the thread in two holds of the lock', 'kernel/src/syscall.rs', '    let _guard = KernelGuard::lock();\n    thread::end_current(thread::ThreadEnd::Faulted { cause, address });\n', '    thread::end_current(thread::ThreadEnd::Faulted { cause, address });\n', '//tests/user:user_qemu_arm64_smp'),
+ ("eth: intel transmit descriptor reused before it's done", 'kernel/kcore/src/ethernet/intel.rs', '            if !done {\n                break;\n            }\n', '', '//kernel/kcore:kcore_test'),
+ ('eth: intel transmit ring filled to the last', 'kernel/kcore/src/ethernet/intel.rs', '        if next == self.tx_clean {\n            return Err(FrameError::Full);', '        if false {\n            return Err(FrameError::Full);', '//kernel/kcore:kcore_test'),
+ ('eth: intel the rest of a frame in pieces taken', 'kernel/kcore/src/ethernet/intel.rs', 'rest_of_pieces || !whole || bad', '!whole || bad', '//kernel/kcore:kcore_test'),
+ ('eth: intel receive descriptor not given back', 'kernel/kcore/src/ethernet/intel.rs', '            self.regs.write(self.part.rx_queue() + DT, index as u32);\n', '', '//kernel/kcore:kcore_test'),
+ ("eth: intel tail written before the descriptor's seen", 'kernel/kcore/src/ethernet/intel.rs', "        // The descriptor and its buffer are in memory before the controller's told to look.\n        self.memory.barrier();\n", '', '//kernel/kcore:kcore_test'),
+ ('eth: intel 82576 never autonegotiates after reset', 'kernel/kcore/src/ethernet/intel.rs', '            phy_write(&mut regs, PHY_CONTROL, control).ok_or(StartError::NotResponding)?;\n', '', '//tests/net:slirp_igb_qemu_x86_64'),
+ ('eth: intel address never from the EEPROM', 'kernel/kcore/src/ethernet/intel.rs', '        if usable_mac(mac) {\n            return Some(mac);\n        }\n    }\n    let mut mac', '    }\n    if true {\n        return None;\n    }\n    let mut mac', '//kernel/kcore:kcore_test'),
+ ('eth: intel frames with errors taken', 'kernel/kcore/src/ethernet/intel.rs', 'errors & LEGACY_ERRORS != 0', 'false', '//kernel/kcore:kcore_test'),
+ ('eth: intel stale transmit stamp left latched', 'kernel/kcore/src/ethernet/intel.rs', '        if self.regs.read(TSYNCTXCTL) & TSYNC_VALID != 0 {\n            let _ = self.regs.read(TXSTMPL);\n            let _ = self.regs.read(TXSTMPH);\n        }\n', '', '//kernel/kcore:kcore_test'),
+ ('eth: intel receive stamp never unlatched', 'kernel/kcore/src/ethernet/intel.rs', '        let _ = self.regs.read(RXSATRL);\n        let _ = self.regs.read(RXSATRH);\n', '        let _ = self.regs.read(RXSATRL);\n', '//kernel/kcore:kcore_test'),
+ ('eth: intel TIMINCA rounded down', 'kernel/kcore/src/ethernet/intel.rs', '(numerator + half) / denominator', 'numerator / denominator', '//kernel/kcore:kcore_test'),
+ ("eth: intel SYSTIM's jump left in the counter", 'kernel/kcore/src/ethernet/intel.rs', '        self.correction = self.correction.wrapping_add(jump);\n', '        let _ = jump;\n', '//tests/net:ptp_clock_igb_qemu_x86_64'),
+ ("eth: intel SYSTIM's wraps not counted", 'kernel/kcore/src/ethernet/intel.rs', '            self.wraps += 1;\n', '', '//kernel/kcore:kcore_test'),
+ ('eth: intel MSI-X entry not written', 'drivers/src/ethernet/intel.rs', '                    entry.write(4 * index, *word);\n', '                    let _ = (index, word);\n', '//tests/net:slirp_e1000e_qemu_x86_64'),
+ ('eth: intel INTx at the wrong pin', 'tests/net/e1000e_intx.overlay', 'interrupts = <21 HERMES_IRQ_PRIO_DEFAULT>;', 'interrupts = <20 HERMES_IRQ_PRIO_DEFAULT>;', '//tests/net:slirp_e1000e_intx_qemu_x86_64'),
+ ("eth: intel clock's rate never set", 'drivers/src/ethernet/intel.rs', '            regs.write(logic::TIMINCA, timinca);\n', '            let _ = timinca;\n', '//tests/net:ptp_clock_igb_qemu_arm64'),
+ ('eth: intel frames not timestamped', 'drivers/src/ethernet/intel.rs', '            nic.enable_timestamps(hermes_kcore::ptp::transport::ETHERTYPE_PTP, 0x10);\n', '', '//samples/ptp:gptp_igb_test_qemu_x86_64'),
+ ('eth: pcie MSI data not written', 'kernel/kcore/src/pcie.rs', '        config.write32(bdf, at + 12, u32::from(data));\n', '', '//kernel/kcore:kcore_test'),
+ ('eth: pcie region placed off its alignment', 'kernel/kcore/src/pcie.rs', '    if !fits || address % bar.size != 0 {', '    if !fits {', '//kernel/kcore:kcore_test'),
+ ('eth: gem never told to look again after running out', 'kernel/kcore/src/ethernet/gem.rs', '                if !kicked && self.regs.read(RXSTATUS) & RXSTATUS_BUFFER_NOT_AVAILABLE != 0 {', '                if false {', '//kernel/kcore:kcore_test'),
+ ('eth: gem idle queues pointed nowhere', 'kernel/kcore/src/ethernet/gem.rs', '                regs.write(TRANSMIT_Q1_PTR + 4 * queue, (base + IDLE_TX_AT as u64) as u32);\n', '', '//kernel/kcore:kcore_test'),
+ ('eth: gem frame never handed over', 'kernel/kcore/src/ethernet/gem.rs', 'frame.len() as u32 | TX_LAST | wrap);', 'frame.len() as u32 | TX_LAST | wrap | TX_USED);', '//kernel/kcore:kcore_test'),
+ ('eth: gem PHY at the wrong address', 'boards/qemu_zynq_a9/board.dts', '            phy-address = <7>;', '            phy-address = <0>;', '//tests/net:slirp_gem_qemu_zynq_a9'),
+ ('eth: lan9118 check sequence kept', 'kernel/kcore/src/ethernet/lan9118.rs', 'let length = with_fcs.saturating_sub(FCS);', 'let length = with_fcs;', '//kernel/kcore:kcore_test'),
+ ('eth: lan9118 interrupt left active low', 'kernel/kcore/src/ethernet/lan9118.rs', 'pub const IRQ_CFG_ACTIVE_HIGH: u32 = 1 << 4 | 1 << 0;', 'pub const IRQ_CFG_ACTIVE_HIGH: u32 = 1 << 0;', '//tests/net:slirp_lan9118_qemu_cortex_m3'),
+ ('eth: lan9118 started after interrupts are on', 'drivers/src/ethernet/smsc911x.rs', '                level = PreKernel1,', '                level = PostKernel,', '//tests/net:slirp_lan9118_qemu_cortex_m3'),
+ ("eth: lan9118 a bad frame's words left behind", 'kernel/kcore/src/ethernet/lan9118.rs', '                self.drop_frame(words);\n', '', '//kernel/kcore:kcore_test'),
+ ("eth: ptp the device's stamps not used", 'kernel/src/ptp.rs', '        let arrived = match arrival.timestamp {', '        let arrived = match None::<i64> {', '//samples/ptp:gptp_igb_test_qemu_x86_64'),
+ ("eth: ptp_clock never the device's", 'kernel/src/ptp_clock.rs', '                .find_map(|device| device.ptp_clock())', '                .find_map(|_| None)', '//tests/net:ptp_clock_igb_qemu_arm64'),
+ ("eth: ptp stamp kind not what's waited on", 'kernel/kcore/src/ptp/transport.rs', '    let kind = if awaiting_pdelay_resp && delay == DelayMechanism::P2P {\n        PDELAY_RESP', '    let kind = if false {\n        PDELAY_RESP', '//kernel/kcore:kcore_test'),
 ]
 
 def host_test_limit(target):

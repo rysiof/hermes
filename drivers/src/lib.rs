@@ -59,6 +59,7 @@ pub mod otp;
 #[cfg(CONFIG_PCIE)]
 pub mod pcie;
 pub mod power_domain;
+pub mod ptp_clock;
 #[cfg(CONFIG_PWM)]
 pub mod pwm;
 #[cfg(CONFIG_QDEC)]

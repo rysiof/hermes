@@ -1,0 +1,4 @@
+/* The board's Cadence GEM, as eth0. */
+eth0: &gem0 {
+    status = "okay";
+};

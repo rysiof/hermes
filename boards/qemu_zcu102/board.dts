@@ -37,6 +37,18 @@
         #size-cells = <1>;
         ranges;
 
+        /* GEM 0, which QEMU's first -nic gets, with its PHY at 23 and two queues each way. A ZCU102's own
+         * port is on GEM 3; QEMU gives each GEM a NIC in order. */
+        gem0: ethernet@ff0b0000 {
+            compatible = "cdns,gem";
+            reg = <0xff0b0000 0x1000>;
+            status = "disabled";
+            interrupt-parent = <&gic>;
+            interrupts = <89 HERMES_IRQ_PRIO_DEFAULT>;
+            local-mac-address = [02 00 00 fe 01 02];
+            phy-address = <23>;
+        };
+
         uart0: serial@ff000000 {
             compatible = "xlnx,xuartps";
             reg = <0xff000000 0x1000>;

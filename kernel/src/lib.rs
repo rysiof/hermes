@@ -48,6 +48,8 @@ pub mod domain;
 pub mod dronecan;
 #[cfg(CONFIG_EEPROM)]
 pub mod eeprom;
+#[cfg(any(CONFIG_ETH_E1000E, CONFIG_ETH_IGB, CONFIG_ETH_XLNX_GEM, CONFIG_ETH_SMSC911X))]
+mod ethernet;
 #[cfg(CONFIG_PWM)]
 pub mod esc;
 #[cfg(CONFIG_ETHERCAT)]
