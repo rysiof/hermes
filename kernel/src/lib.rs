@@ -83,10 +83,10 @@ pub mod ipc_service;
 #[cfg(CONFIG_IPM)]
 pub mod ipm;
 pub mod irq;
-#[cfg(CONFIG_IVSHMEM)]
-pub mod ivshmem;
 #[cfg(all(CONFIG_CAN, CONFIG_MULTITHREADING))]
 pub mod isotp;
+#[cfg(CONFIG_IVSHMEM)]
+pub mod ivshmem;
 #[cfg(CONFIG_J1939)]
 pub mod j1939;
 #[cfg(CONFIG_LED)]
