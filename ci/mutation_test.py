@@ -2114,7 +2114,7 @@ MUTATIONS = [
  ("eth: intel clock's rate never set", 'drivers/src/ethernet/intel.rs', '            regs.write(logic::TIMINCA, timinca);\n', '            let _ = timinca;\n', '//tests/net:ptp_clock_igb_qemu_arm64'),
  ('eth: intel frames not timestamped', 'drivers/src/ethernet/intel.rs', '            nic.enable_timestamps(hermes_kcore::ptp::transport::ETHERTYPE_PTP, 0x10);\n', '', '//samples/ptp:gptp_igb_test_qemu_x86_64'),
  ('eth: pcie MSI data not written', 'kernel/kcore/src/pcie.rs', '        config.write32(bdf, at + 12, u32::from(data));\n', '', '//kernel/kcore:kcore_test'),
- ('eth: pcie region placed off its alignment', 'kernel/kcore/src/pcie.rs', '    if !fits || address % bar.size != 0 {', '    if !fits {', '//kernel/kcore:kcore_test'),
+ ('eth: pcie region placed off its alignment', 'kernel/kcore/src/pcie.rs', '    if !fits || !address.is_multiple_of(bar.size) {', '    if !fits {', '//kernel/kcore:kcore_test'),
  ('eth: gem never told to look again after running out', 'kernel/kcore/src/ethernet/gem.rs', '                if !kicked && self.regs.read(RXSTATUS) & RXSTATUS_BUFFER_NOT_AVAILABLE != 0 {', '                if false {', '//kernel/kcore:kcore_test'),
  ('eth: gem idle queues pointed nowhere', 'kernel/kcore/src/ethernet/gem.rs', '                regs.write(TRANSMIT_Q1_PTR + 4 * queue, (base + IDLE_TX_AT as u64) as u32);\n', '', '//kernel/kcore:kcore_test'),
  ('eth: gem frame never handed over', 'kernel/kcore/src/ethernet/gem.rs', 'frame.len() as u32 | TX_LAST | wrap);', 'frame.len() as u32 | TX_LAST | wrap | TX_USED);', '//kernel/kcore:kcore_test'),

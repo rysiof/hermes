@@ -112,7 +112,7 @@ impl<R: Regs, M: SharedMemory> Gem<R, M> {
     /// with, or else `configured`.
     pub fn start(mut regs: R, mut memory: M, configured: [u8; 6]) -> Result<Self, StartError> {
         let base = memory.base();
-        if memory.size() < MEMORY || base % 64 != 0 || base + MEMORY as u64 > 1 << 32 {
+        if memory.size() < MEMORY || !base.is_multiple_of(64) || base + MEMORY as u64 > 1 << 32 {
             return Err(StartError::BadMemory);
         }
         regs.write(NWCTRL, 0);

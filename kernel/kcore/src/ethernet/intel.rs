@@ -291,7 +291,7 @@ impl<R: Regs, M: SharedMemory> Intel<R, M> {
     /// Resets it, finds its address, and sets up both rings with everything off but what's asked for.
     /// The link's up when the controller says, which on QEMU's 82576 is half a second after reset.
     pub fn start(mut regs: R, mut memory: M, part: Part, interrupts: InterruptMode) -> Result<Self, StartError> {
-        if memory.size() < MEMORY || memory.base() % 128 != 0 {
+        if memory.size() < MEMORY || !memory.base().is_multiple_of(128) {
             return Err(StartError::BadMemory);
         }
         regs.write(IMC, u32::MAX);

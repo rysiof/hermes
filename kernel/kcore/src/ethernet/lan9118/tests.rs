@@ -130,7 +130,7 @@ fn full_fifos_turn_frames_away_and_take_them_again_once_read() {
     while chip.borrow_mut().deliver(&frame(60, taken as u8)) {
         taken += 1;
     }
-    assert!(taken >= DATA_WORDS / 17 && taken <= STATUSES, "{taken}");
+    assert!((DATA_WORDS / 17..=STATUSES).contains(&taken), "{taken}");
     let mut buffer = [0; MAX_FRAME];
     for index in 0..taken {
         let got = driver.receive(&mut buffer).unwrap().unwrap();

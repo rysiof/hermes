@@ -530,7 +530,7 @@ pub fn place_bar(config: &mut impl ConfigSpace, bdf: Bdf, index: u8, address: u6
         BarKind::Memory32 { .. } => address + bar.size <= 1 << 32,
         BarKind::Memory64 { .. } => true,
     };
-    if !fits || address % bar.size != 0 {
+    if !fits || !address.is_multiple_of(bar.size) {
         return Err(PcieError::Malformed);
     }
     set_bar(config, bdf, &bar, address);
