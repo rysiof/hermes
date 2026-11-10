@@ -1,0 +1,36 @@
+description: >
+  An instance of Zephyr's IPC service with the RPMsg backend on static virtio rings in shared memory, laid out as
+  Zephyr's: written from the virtio and RPMsg specifications, not OpenAMP. Zephyr's mboxes and mbox-names are a
+  mailbox and its tx-channel and rx-channel here.
+compatible: "zephyr,ipc-openamp-static-vrings"
+include: base.yaml
+properties:
+  role:
+    type: string
+    required: true
+    enum:
+      - "host"
+      - "remote"
+  memory-region:
+    type: phandle
+    required: true
+    description: The shared memory, a node with reg.
+  mbox:
+    type: phandle
+    required: true
+  tx-channel:
+    type: int
+    required: true
+  rx-channel:
+    type: int
+    required: true
+  zephyr,buffer-size:
+    type: int
+    default: 512
+    description: Each buffer's size, the same at both ends.
+  hermes,device-address:
+    type: int
+    default: 0
+    description: >
+      What both ends call the region's start in a descriptor, where each sees it somewhere else, as two machines
+      on ivshmem do. Not in Zephyr, where it's the region's address.

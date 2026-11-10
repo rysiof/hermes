@@ -1,0 +1,18 @@
+description: >
+  A mailbox, Zephyr's mbox class, on an ivshmem doorbell between two machines: channel n is vector n, and a
+  message, which carries no data, rings the other machine. Each machine says its ID in its slot of a table of
+  two words in the shared memory, at peer-table, and rings whoever's in the other. Not in Zephyr.
+compatible: "hermes,ivshmem-mbox"
+include: base.yaml
+properties:
+  ivshmem:
+    type: phandle
+    required: true
+  peer-table:
+    type: int
+    required: true
+    description: Where the table of the two machines' IDs is, as an offset in the shared memory.
+  slot:
+    type: int
+    required: true
+    description: This machine's slot in the table, 0 or 1; the other machine's devicetree has the other.

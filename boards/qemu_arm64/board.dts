@@ -173,6 +173,23 @@
         interrupts = <39 HERMES_IRQ_PRIO_DEFAULT>;
     };
 
+    /* Parts of ivshmem0's memory, for the IPC service: two packet buffers for ICMsg, one each way, and a region
+     * for RPMsg's rings. Its first 4 KiB are for the doorbell's mailbox's table of IDs. */
+    ivshmem0_shm_a: ivshmem-shm-a {
+        compatible = "hermes,shared-memory";
+        reg = <0x11001000 0x1000>;
+    };
+
+    ivshmem0_shm_b: ivshmem-shm-b {
+        compatible = "hermes,shared-memory";
+        reg = <0x11002000 0x1000>;
+    };
+
+    ivshmem0_shm_rpmsg: ivshmem-shm-rpmsg {
+        compatible = "hermes,shared-memory";
+        reg = <0x11010000 0x10000>;
+    };
+
     virtio_pci: virtio-pci {
         compatible = "hermes,virtio-pci";
         bar-address = <0x10200000>;

@@ -1,0 +1,8 @@
+description: >
+  Memory another processor or machine shares, at reg, for the IPC service's backends to name by phandle: a part
+  of an ivshmem's shared memory, say. Nothing's built for it by itself.
+compatible: "hermes,shared-memory"
+include: base.yaml
+properties:
+  reg:
+    required: true

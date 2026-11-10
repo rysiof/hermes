@@ -1,0 +1,84 @@
+load("//build:defs.bzl", "hermes_image", "hermes_test")
+
+# Zephyr's IPC service between two machines, each in a QEMU of its own, on one ivshmem: ICMsg and RPMsg in the
+# shared memory, signalled through a mailbox on the doorbell's vector 1. QEMU's ivshmem is the stranger between
+# them; tools/ivshmem is the server. See docs/DESIGN.md §7.65.
+BOARDS = ["qemu_arm64", "qemu_x86_64"]
+
+_DOORBELL = [
+    "-chardev",
+    "socket,id=ivsh,path={ivshmem_socket}",
+    "-device",
+    "ivshmem-doorbell,chardev=ivsh,vectors=2,addr=7",
+]
+
+# Each remote's image, by the overlay that makes it one.
+[
+    hermes_image(
+        name = name,
+        srcs = [src],
+        boards = BOARDS,
+        compile_data = ["inbox.rs"],
+        conf = src.split("_")[0] + ".conf",
+        overlay = overlay,
+    )
+    for name, src, overlay in [
+        ("icmsg_remote", "icmsg_remote.rs", "icmsg_side1.overlay"),
+        ("icmsg_remote_disable", "icmsg_remote.rs", "icmsg_disable_side1.overlay"),
+        ("rpmsg_remote", "rpmsg_remote.rs", "rpmsg_remote.overlay"),
+    ]
+]
+
+# ICMsg with sessions on both sides, and detecting a side that binds by the magic packet.
+[
+    hermes_test(
+        name = name,
+        srcs = ["icmsg.rs"],
+        boards = [board],
+        compile_data = ["inbox.rs"],
+        conf = "icmsg.conf",
+        ivshmem = "0x100000:2",
+        overlay = overlay,
+        peer_machine = ":" + remote + "_" + peer,
+        peer_machine_args = _DOORBELL,
+        peer_machine_expect = [
+            "bound",
+            "answered 100 messages",
+        ],
+        qemu_args = _DOORBELL,
+        size = "medium",
+        timeout_secs = 120,
+    )
+    for name, board, peer, overlay, remote in [
+        ("icmsg", "qemu_x86_64", "qemu_x86_64", "icmsg_side0.overlay", "icmsg_remote"),
+        ("icmsg_from_arm64", "qemu_x86_64", "qemu_arm64", "icmsg_side0.overlay", "icmsg_remote"),
+        ("icmsg_detect", "qemu_arm64", "qemu_x86_64", "icmsg_detect_side0.overlay", "icmsg_remote_disable"),
+    ]
+]
+
+# RPMsg: this machine the host, the other the remote, with the name service between.
+[
+    hermes_test(
+        name = name,
+        srcs = ["rpmsg.rs"],
+        boards = [board],
+        compile_data = ["inbox.rs"],
+        conf = "rpmsg.conf",
+        ivshmem = "0x100000:2",
+        overlay = "rpmsg_host.overlay",
+        peer_machine = ":rpmsg_remote_" + peer,
+        peer_machine_args = _DOORBELL,
+        peer_machine_expect = [
+            "both bound",
+            "answered 100 messages",
+        ],
+        qemu_args = _DOORBELL,
+        size = "medium",
+        timeout_secs = 120,
+    )
+    for name, board, peer in [
+        ("rpmsg", "qemu_x86_64", "qemu_x86_64"),
+        ("rpmsg_to_arm64", "qemu_x86_64", "qemu_arm64"),
+        ("rpmsg_from_arm64", "qemu_arm64", "qemu_x86_64"),
+    ]
+]

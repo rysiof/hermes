@@ -1,6 +1,6 @@
 load("//build:rust.bzl", "hermes_rust_library")
 
-exports_files(["Kconfig", "Kconfig.bluetooth", "Kconfig.cellular", "Kconfig.dfu", "Kconfig.gui", "Kconfig.industrial", "Kconfig.lowpan", "Kconfig.net", "Kconfig.usbd"])
+exports_files(["Kconfig", "Kconfig.bluetooth", "Kconfig.cellular", "Kconfig.dfu", "Kconfig.gui", "Kconfig.industrial", "Kconfig.lowpan", "Kconfig.net", "Kconfig.usbd", "Kconfig.ipc"])
 
 hermes_rust_library(
     name = "kernel",

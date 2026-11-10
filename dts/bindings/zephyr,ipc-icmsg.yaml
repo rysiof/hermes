@@ -1,0 +1,34 @@
+description: >
+  An instance of Zephyr's IPC service with the ICMsg backend: one endpoint, a packet buffer each way in
+  shared memory, and a mailbox channel each way to signal it. Zephyr's mboxes and mbox-names are a mailbox and
+  its tx-channel and rx-channel here.
+compatible: "zephyr,ipc-icmsg"
+include: base.yaml
+properties:
+  tx-region:
+    type: phandle
+    required: true
+    description: The memory this end writes to, a node with reg; the other end's rx-region.
+  rx-region:
+    type: phandle
+    required: true
+  mbox:
+    type: phandle
+    required: true
+  tx-channel:
+    type: int
+    required: true
+  rx-channel:
+    type: int
+    required: true
+  dcache-alignment:
+    type: int
+    default: 0
+  unbound:
+    type: string
+    default: "disable"
+    enum:
+      - "disable"
+      - "enable"
+      - "detect"
+    description: How the two ends find each other, and whether one can start again.

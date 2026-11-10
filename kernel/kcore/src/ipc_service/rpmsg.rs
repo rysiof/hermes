@@ -252,6 +252,15 @@ pub enum Event {
     Received(usize, usize),
 }
 
+/// What [`Rpmsg::step`] came to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Step {
+    /// Nothing had come.
+    Idle,
+    /// Something came: what it was for an endpoint, if anything, and whether the other end is to be signalled.
+    Took { event: Option<Event>, notify: bool },
+}
+
 /// One end of an instance, with up to `E` endpoints.
 pub struct Rpmsg<const E: usize> {
     role: Role,
@@ -612,74 +621,89 @@ impl<const E: usize> Rpmsg<E> {
         result
     }
 
-    /// Looks at what's come, after a signal: each event to `on_event`, a message's payload in `buffer` while
-    /// it's called. Says whether the other end is to be signalled.
+    /// Takes the next thing that's come, if anything has: what it was for an endpoint, if anything, with a
+    /// message's payload in `buffer`, and whether the other end is to be signalled. One at a time, so that whoever
+    /// calls can let go of this before the endpoint's told, and the endpoint can send.
+    pub fn step(&mut self, mem: &mut impl Regs, buffer: &mut [u8]) -> Result<Step, RpmsgError> {
+        if !self.ready {
+            self.start(mem)?;
+        }
+        let Some((header, len)) = self.next(mem, buffer)? else {
+            return Ok(Step::Idle);
+        };
+        // Each buffer taken goes back, which the other end may be waiting for.
+        let notify = true;
+        if header.dst == NS_ADDR {
+            let mut event = None;
+            if self.role == Role::Host
+                && let Some((name, addr, flags)) = parse_ns(&buffer[..len])
+                && flags == NS_CREATE
+            {
+                event = self.announced(mem, name, addr)?;
+            }
+            return Ok(Step::Took { event, notify });
+        }
+        let Some(slot) = self
+            .endpoints
+            .iter()
+            .position(|e| e.registered && e.local == header.dst)
+        else {
+            return Ok(Step::Took { event: None, notify });
+        };
+        let endpoint = &mut self.endpoints[slot];
+        if endpoint.dest == ADDR_ANY {
+            endpoint.dest = header.src;
+        }
+        if len == 0 {
+            if endpoint.bound {
+                return Ok(Step::Took { event: None, notify });
+            }
+            endpoint.bound = true;
+            let (local, dest) = (endpoint.local, endpoint.dest);
+            self.send_raw(mem, local, dest, &[])?;
+            return Ok(Step::Took {
+                event: Some(Event::Bound(slot)),
+                notify,
+            });
+        }
+        Ok(Step::Took {
+            event: Some(Event::Received(slot, len)),
+            notify,
+        })
+    }
+
+    /// Takes everything that's come, after a signal: each event to `on_event`, with a message's payload. Says
+    /// whether the other end is to be signalled.
     pub fn process(
         &mut self,
         mem: &mut impl Regs,
         buffer: &mut [u8],
         mut on_event: impl FnMut(Event, &[u8]),
     ) -> Result<bool, RpmsgError> {
-        if !self.ready {
-            self.start(mem)?;
-        }
         let mut notify = false;
-        while let Some((header, len)) = self.next(mem, buffer)? {
-            // Each buffer taken goes back, which the other end may be waiting for.
-            notify = true;
-            if header.dst == NS_ADDR {
-                if self.role == Role::Host
-                    && let Some((name, addr, flags)) = parse_ns(&buffer[..len])
-                    && flags == NS_CREATE
-                {
-                    notify |= self.announced(mem, name, addr, &mut on_event)?;
-                }
-                continue;
+        while let Step::Took { event, notify: more } = self.step(mem, buffer)? {
+            notify |= more;
+            match event {
+                Some(Event::Received(slot, len)) => on_event(Event::Received(slot, len), &buffer[..len]),
+                Some(event) => on_event(event, &[]),
+                None => {}
             }
-            let Some(slot) = self
-                .endpoints
-                .iter()
-                .position(|e| e.registered && e.local == header.dst)
-            else {
-                continue;
-            };
-            let endpoint = &mut self.endpoints[slot];
-            if endpoint.dest == ADDR_ANY {
-                endpoint.dest = header.src;
-            }
-            if len == 0 {
-                if !endpoint.bound {
-                    endpoint.bound = true;
-                    let (local, dest) = (endpoint.local, endpoint.dest);
-                    self.send_raw(mem, local, dest, &[])?;
-                    on_event(Event::Bound(slot), &[]);
-                }
-                continue;
-            }
-            on_event(Event::Received(slot, len), &buffer[..len]);
         }
         Ok(notify)
     }
 
     /// The host's, for the name service's announcement of one of the remote's endpoints.
-    fn announced(
-        &mut self,
-        mem: &mut impl Regs,
-        name: &[u8],
-        addr: u32,
-        on_event: &mut impl FnMut(Event, &[u8]),
-    ) -> Result<bool, RpmsgError> {
+    fn announced(&mut self, mem: &mut impl Regs, name: &[u8], addr: u32) -> Result<Option<Event>, RpmsgError> {
         if name.is_empty() {
-            return Ok(false);
+            return Ok(None);
         }
         if let Some(slot) = self.endpoints.iter().position(|e| e.in_use() && e.name() == name) {
             self.endpoints[slot].dest = addr;
             if self.endpoints[slot].registered {
                 self.advertise(mem, slot)?;
-                on_event(Event::Bound(slot), &[]);
-                return Ok(true);
+                return Ok(Some(Event::Bound(slot)));
             }
-            return Ok(false);
+            return Ok(None);
         }
         // Remembered until an endpoint of that name is registered here.
         if let Some(slot) = self.endpoints.iter().position(|e| !e.in_use()) {
@@ -689,7 +713,7 @@ impl<const E: usize> Rpmsg<E> {
             endpoint.registered = false;
             endpoint.dest = addr;
         }
-        Ok(false)
+        Ok(None)
     }
 }
 

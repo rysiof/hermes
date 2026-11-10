@@ -18,6 +18,7 @@ filegroup(
         "//kernel:Kconfig.lowpan",
         "//kernel:Kconfig.net",
         "//kernel:Kconfig.usbd",
+        "//kernel:Kconfig.ipc",
         "//lib/c:Kconfig",
     ],
 )
