@@ -79,6 +79,8 @@ pub(crate) fn ns16550_line_error(status: u8) -> Option<crate::serial::RxStop> {
 pub mod apbuart;
 #[cfg(CONFIG_UART_CMSDK)]
 pub mod cmsdk;
+#[cfg(CONFIG_UART_MAX32)]
+pub mod max32_uart;
 #[cfg(CONFIG_UART_NRF)]
 pub mod nrf_uart;
 #[cfg(CONFIG_UART_NRFX_UARTE)]
@@ -127,6 +129,9 @@ macro_rules! console_type {
     };
     (nordic_nrf_uarte, $node:ident) => {
         pub type ConsoleDevice = nrf_uarte::NrfUarte;
+    };
+    (adi_max32_uart, $node:ident) => {
+        pub type ConsoleDevice = max32_uart::Max32Uart;
     };
     (gaisler_apbuart, $node:ident) => {
         pub type ConsoleDevice = apbuart::Apbuart;

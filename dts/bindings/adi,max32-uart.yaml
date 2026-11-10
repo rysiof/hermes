@@ -1,0 +1,23 @@
+description: Analog Devices MAX32 UART
+compatible: "adi,max32-uart"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  current-speed:
+    type: int
+    required: true
+  clock-frequency:
+    type: int
+    required: true
+    description: Its baud clock's, the peripheral clock, which its divider is worked out from.
+  clock-gate:
+    type: array
+    required: true
+    description: The offset in GCR of its PCLKDIS register, and its bit there.
+  pinmux:
+    type: array
+    required: true
+    description: Its pins, as port, pin and alternate function, 1 or 2, for each.

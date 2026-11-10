@@ -1,8 +1,9 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_QEMU_BOARDS", "PORT_BOARDS", "RENODE_BOARDS")
+load("//build:registry.bzl", "ALL_QEMU_BOARDS", "PORT_BOARDS", "REAL_BOARDS", "TINY_RAM_BOARDS")
 
-# Renode's boards too, as the way a run ends there is the harness's own: see docs/DESIGN.md §7.47.
-_BOARDS = ALL_QEMU_BOARDS + RENODE_BOARDS
+# The real boards too, on Renode and on QEMU, as the way a run ends there is the harness's own: see docs/DESIGN.md
+# §7.47 and §7.62. All but stack_overflow fit in 8 KiB.
+_BOARDS = ALL_QEMU_BOARDS + REAL_BOARDS + TINY_RAM_BOARDS
 
 # Each image here is broken on purpose, and the run passes only if the harness says so.
 # A harness that quietly passes everything is the worst failure a test system can have.
@@ -62,7 +63,7 @@ hermes_test(
 hermes_test(
     name = "stack_overflow",
     srcs = ["stack_overflow.rs"],
-    boards = _BOARDS + PORT_BOARDS,
+    boards = [b for b in _BOARDS + PORT_BOARDS if b not in TINY_RAM_BOARDS],
     expect_output = "stack overflow in thread",
     expect_problem = "no HERMES-TEST-END line",
 )

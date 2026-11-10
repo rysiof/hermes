@@ -1,0 +1,6 @@
+description: STM32 flash interface, for the wait states a faster clock needs
+compatible: "st,stm32-flash-controller"
+include: base.yaml
+properties:
+  reg:
+    required: true

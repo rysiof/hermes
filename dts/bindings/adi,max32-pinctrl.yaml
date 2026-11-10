@@ -1,0 +1,6 @@
+description: Analog Devices MAX32 GPIO ports 0 and 1, for their alternate functions
+compatible: "adi,max32-pinctrl"
+include: base.yaml
+properties:
+  reg:
+    required: true

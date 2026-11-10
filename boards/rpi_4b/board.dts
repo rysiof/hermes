@@ -1,0 +1,73 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* The Raspberry Pi 4 Model B, a BCM2711 with four Cortex-A72s, as Zephyr's rpi_4b: see docs/DESIGN.md §7.62. It's
+ * the machine qemu_cortex_a72 runs on, QEMU's raspi4b, as Zephyr has the board: its console is UART1, the
+ * auxiliary mini UART, a 16550 with its registers a word apart, which is QEMU's second serial port, where
+ * qemu_cortex_a72's is the PL011; and its RAM is from 0x200000, above what the VideoCore keeps, where
+ * qemu_cortex_a72's is from 0x80000. One CPU: the other three stay in the firmware's spin table, as QEMU and the
+ * board's firmware leave them. The mini UART's baud rate is the firmware's, as the board's config.txt sets it. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,sram = &dram0;
+        hermes,memprot = &mmu;
+        hermes,console = &uart1;
+        hermes,intc = &gic;
+        hermes,timer = &gtimer;
+    };
+
+    /* Zephyr's 8 MiB, from 0x200000. */
+    dram0: memory@200000 {
+        compatible = "mmio-sram";
+        reg = <0x200000 0x800000>;
+    };
+
+    mmu: memprot {
+        compatible = "arm,armv8-vmsa";
+    };
+
+    /* The peripherals and, at the top of them, the GIC, as 2 MiB blocks. */
+    mmio_window: mmio-window@fe000000 {
+        compatible = "hermes,mmio-window";
+        reg = <0xfe000000 0x1a00000>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        gic: interrupt-controller@ff841000 {
+            compatible = "arm,gic-v2";
+            reg = <0xff841000 0x1000>, <0xff842000 0x2000>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+            /* QEMU has no device on the last of its 192 SPIs. */
+            soft-line = <223>;
+        };
+
+        pm: power-management@fe100000 {
+            compatible = "brcm,bcm2835-pm";
+            reg = <0xfe100000 0x28>;
+        };
+
+        /* SPI 93, which the mini UART shares with the auxiliary SPIs. */
+        uart1: serial@fe215040 {
+            compatible = "ns16550";
+            reg = <0xfe215040 0x40>;
+            interrupt-parent = <&gic>;
+            interrupts = <125 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+
+        gtimer: timer {
+            compatible = "arm,armv8-timer";
+            interrupt-parent = <&gic>;
+            interrupts = <30 HERMES_IRQ_PRIO_DEFAULT>;
+        };
+    };
+};

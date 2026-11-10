@@ -1,0 +1,3 @@
+CONFIG_BOARD_STM32VL_DISCO=y
+# 56 lines, to TIM7 at 55, and SysTick after them.
+CONFIG_NUM_IRQS=57

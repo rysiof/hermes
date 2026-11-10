@@ -1,0 +1,6 @@
+/* Arm's V2M-MPS2+ with the AN521 FPGA image, an SSE-200 with two Cortex-M33s, as Zephyr's mps2/an521/cpu0: the
+ * first of them, in Secure state, with the second held waiting, as the SSE-200 leaves it. See docs/DESIGN.md
+ * §7.62. What CPU 0 sees is what AN505's one CPU does, at the same addresses, which QEMU's mps2-an521 and Zephyr's
+ * devicetree agree on: code in SSRAM1 at 0x10000000, data in SSRAM2 and 3 at 0x38000000, and UART0 at 0x50200000.
+ * So its devicetree is qemu_cortex_m33's, on mps2-an505. */
+#include "../qemu_cortex_m33/board.dts"

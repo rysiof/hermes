@@ -1,20 +1,48 @@
-//! STM32 USART, in the layout of the F1, F2 and F4 series, whose status register and one data register do
-//! for both directions: Zephyr's `uart_stm32`. It has to be clocked and its pins given to it first, which
-//! `crate::soc::stm32` does from the devicetree, and its divider is worked out from the clock of its bus.
+//! STM32 USART: Zephyr's `uart_stm32`. Two layouts of it, by the SoC's series. The F1, F2 and F4 have a status
+//! register and one data register for both directions, and what went wrong with a byte is cleared by reading the
+//! status and then the data. The L4, as the F7 and later, has a register each for the status, for clearing it, for
+//! what came in and for what goes out, and its enable bit at the other end of CR1. The bits of the status and the
+//! enables are where they were. It has to be clocked and its pins given to it first, which `crate::soc::stm32` does
+//! from the devicetree, and its divider is worked out from the clock of its bus.
 //!
-//! What went wrong with a byte is in the status register beside it, and reading the status and then the data
-//! is what clears it, so a byte that came with an error is read and dropped.
+//! A byte that came with an error is read and dropped.
 
 use super::Uart;
 use crate::soc::stm32;
 use hermes_dt::chosen::console as node;
 
-const SR: usize = 0x00;
-const DR: usize = 0x04;
-const BRR: usize = 0x08;
-const CR1: usize = 0x0c;
-const CR2: usize = 0x10;
-const CR3: usize = 0x14;
+/// The F1, F2 and F4's.
+#[cfg(not(CONFIG_SOC_SERIES_STM32L4X))]
+mod layout {
+    pub const SR: usize = 0x00;
+    pub const RDR: usize = 0x04;
+    pub const TDR: usize = 0x04;
+    pub const BRR: usize = 0x08;
+    pub const CR1: usize = 0x0c;
+    pub const CR2: usize = 0x10;
+    pub const CR3: usize = 0x14;
+    pub const CR1_UE: u32 = 1 << 13;
+}
+
+/// The L4's, as RM0351 has it.
+#[cfg(CONFIG_SOC_SERIES_STM32L4X)]
+mod layout {
+    pub const CR1: usize = 0x00;
+    pub const CR2: usize = 0x04;
+    pub const CR3: usize = 0x08;
+    pub const BRR: usize = 0x0c;
+    pub const SR: usize = 0x1c;
+    /// Writing a status bit's place here clears it.
+    pub const ICR: usize = 0x20;
+    pub const RDR: usize = 0x24;
+    pub const TDR: usize = 0x28;
+    pub const CR1_UE: u32 = 1 << 0;
+    /// The transmitter and the receiver, saying they've seen TE and RE.
+    pub const SR_TEACK: u32 = 1 << 21;
+    pub const SR_REACK: u32 = 1 << 22;
+}
+
+use layout::*;
 
 const SR_PE: u32 = 1 << 0;
 const SR_FE: u32 = 1 << 1;
@@ -29,7 +57,6 @@ pub(crate) const SR_ERRORS: u32 = SR_PE | SR_FE | SR_NE | SR_ORE;
 const CR1_RE: u32 = 1 << 2;
 const CR1_TE: u32 = 1 << 3;
 const CR1_RXNEIE: u32 = 1 << 5;
-const CR1_UE: u32 = 1 << 13;
 
 /// The divider for `baud` from a clock at `clock`, oversampling by 16: the 12 bits of mantissa and 4 of
 /// fraction that BRR holds are the clock over the rate, rounded to the nearest sixteenth.
@@ -62,8 +89,13 @@ impl Stm32Usart {
         if status & (SR_RXNE | SR_ORE) == 0 {
             return None;
         }
-        // Reading DR after SR is what clears the errors, as well as RXNE.
-        let byte = self.read(DR) as u8;
+        // Reading the data after the status is what clears RXNE, and on the F1 and F4 the errors too. The L4's
+        // are cleared by ICR, and until they are, an overrun keeps the interrupt raised.
+        let byte = self.read(RDR) as u8;
+        #[cfg(CONFIG_SOC_SERIES_STM32L4X)]
+        if status & SR_ERRORS != 0 {
+            self.write(ICR, status & SR_ERRORS);
+        }
         Some((byte, status & SR_ERRORS))
     }
 }
@@ -78,11 +110,14 @@ impl Uart for Stm32Usart {
         self.write(CR3, 0);
         self.write(BRR, divider(node::CLOCK_FREQUENCY, node::CURRENT_SPEED));
         self.write(CR1, CR1_UE | CR1_TE | CR1_RE);
+        // The L4's transmitter and receiver take a moment to see that they're on.
+        #[cfg(CONFIG_SOC_SERIES_STM32L4X)]
+        while self.read(SR) & (SR_TEACK | SR_REACK) != SR_TEACK | SR_REACK {}
     }
 
     fn putc(&self, byte: u8) {
         while self.read(SR) & SR_TXE == 0 {}
-        self.write(DR, u32::from(byte));
+        self.write(TDR, u32::from(byte));
     }
 
     /// A byte with a parity, framing or noise error is thrown away, and so is what an overrun left: what

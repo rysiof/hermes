@@ -1,0 +1,18 @@
+description: The STM32L4's main PLL, which the system clock is moved onto as the kernel starts
+compatible: "st,stm32l4-pll-clock"
+include: base.yaml
+properties:
+  clocks:
+    type: phandle
+    required: true
+    description: Its source, a fixed-clock. Only the HSI, labelled clk_hsi, is handled.
+  div-m:
+    type: int
+    required: true
+  mul-n:
+    type: int
+    required: true
+  div-r:
+    type: int
+    required: true
+    description: Its R output's divider, for the system clock.

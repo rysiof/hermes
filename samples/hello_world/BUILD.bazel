@@ -1,10 +1,10 @@
 load("//build:defs.bzl", "hermes_sample")
-load("//build:registry.bzl", "EVERY_BOARD", "RENODE_BOARDS")
+load("//build:registry.bzl", "EVERY_BOARD", "REAL_BOARDS", "TINY_RAM_BOARDS")
 
 hermes_sample(
     name = "hello_world",
     srcs = ["main.rs"],
-    # And the real boards Renode runs, which have to be named: see docs/DESIGN.md §7.47.
-    boards = EVERY_BOARD + RENODE_BOARDS,
+    # And the real boards, on Renode and on QEMU, which have to be named: see docs/DESIGN.md §7.47 and §7.62.
+    boards = EVERY_BOARD + REAL_BOARDS + TINY_RAM_BOARDS,
     transcript = "transcript.txt",
 )

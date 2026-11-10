@@ -1,0 +1,3 @@
+CONFIG_BOARD_DISCO_L475_IOT1=y
+# 82 lines, and SysTick after them.
+CONFIG_NUM_IRQS=83

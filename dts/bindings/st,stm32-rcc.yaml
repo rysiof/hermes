@@ -4,3 +4,6 @@ include: base.yaml
 properties:
   reg:
     required: true
+  clock-frequency:
+    type: int
+    description: The system clock's rate, where the devicetree moves it off reset's, onto a PLL.

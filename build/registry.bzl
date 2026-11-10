@@ -490,6 +490,66 @@ _RENODE_BOARDS = {
 }
 RENODE_BOARDS = sorted(_RENODE_BOARDS.keys())
 
+# Real boards on QEMU's models of the whole board, built for the board's addresses and peripherals, by Zephyr's
+# names: see docs/DESIGN.md §7.62. As RENODE_BOARDS, they're not in EVERY_BOARD or PORT_BOARDS: the tests and
+# samples that run on real boards name them, as REAL_BOARDS.
+_QEMU_REAL_BOARDS = {
+    # STM32L475VG, a Cortex-M4F, moved onto its PLL at 80 MHz. QEMU models its RCC and clock tree.
+    "disco_l475_iot1": {
+        "platform": "//build/platforms:cortex_m4f",
+        "qemu": "qemu-system-arm",
+        "qemu_args": ["-machine", "b-l475e-iot01a"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
+    # STM32F405RG, a Cortex-M4F, whose console is QEMU's second serial port.
+    "olimex_stm32_h405": {
+        "platform": "//build/platforms:cortex_m4f",
+        "qemu": "qemu-system-arm",
+        "qemu_args": ["-machine", "olimex-stm32-h405"] + _SEMIHOSTING,
+        "exit": "semihosting",
+        "console_serial": 1,
+    },
+    # STM32F100RB, a Cortex-M3 with 8 KiB of SRAM and no MPU.
+    "stm32vl_disco": {
+        "platform": "//build/platforms:cortex_m3",
+        "qemu": "qemu-system-arm",
+        "qemu_args": ["-machine", "stm32vldiscovery"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
+    # Arm's MPS2 with AN385, a Cortex-M3: qemu_cortex_m3's machine and devicetree, by Zephyr's board name.
+    "mps2_an385": {
+        "platform": "//build/platforms:cortex_m3",
+        "qemu": "qemu-system-arm",
+        "qemu_args": ["-machine", "mps2-an385"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
+    # And MPS2+ with AN521, its first Cortex-M33 in Secure state, the second held waiting.
+    "mps2_an521_cpu0": {
+        "platform": "//build/platforms:cortex_m33",
+        "qemu": "qemu-system-arm",
+        "qemu_args": ["-machine", "mps2-an521"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
+    # MAX78000, a Cortex-M4F with 3 bits of priority, on its 60 MHz ISO, which QEMU's is fixed at.
+    "max78000fthr": {
+        "platform": "//build/platforms:cortex_m4f",
+        "qemu": "qemu-system-arm",
+        # The chip's ROM starts what's in flash, with VTOR there; QEMU has no ROM, and its VTOR starts at 0, where
+        # nothing is, so it's given flash's address, which is what the ROM leaves it at.
+        "qemu_args": ["-machine", "max78000fthr", "-global", "armv7m.init-nsvtor=0x10000000"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
+    # BCM2711, four Cortex-A72s of which one runs, with its mini UART, QEMU's second serial port, as the console.
+    "rpi_4b": {
+        "platform": "//build/platforms:arm64",
+        "qemu": "qemu-system-aarch64",
+        "qemu_args": ["-machine", "raspi4b"] + _SEMIHOSTING,
+        "exit": "semihosting",
+        "console_serial": 1,
+    },
+}
+QEMU_REAL_BOARDS = sorted(_QEMU_REAL_BOARDS.keys())
+
 BOARDS.update(_ARM32_M_BOARDS)
 BOARDS.update(_ARM32_AR_BOARDS)
 BOARDS.update(_ARM64_BOARDS)
@@ -498,12 +558,23 @@ BOARDS.update(_SMP_BOARDS)
 BOARDS.update(_NEW_ARCH_BOARDS)
 BOARDS.update(_TRUSTZONE_NS_BOARDS)
 BOARDS.update(_RENODE_BOARDS)
+BOARDS.update(_QEMU_REAL_BOARDS)
 
 # Other boards that can really reset themselves, as tests of that need. mps3-an536 can't, and
 # nothing answers on zcu102 or Versal with no firmware.
 # Renode's Cortex-M boards, for what's of the M profile and its NVIC, and those with more than a few KiB of RAM.
 RENODE_ARM32_M_BOARDS = [b for b in RENODE_BOARDS if "cortex_m" in BOARDS[b]["platform"]]
 RENODE_BOARDS_WITH_RAM = [b for b in RENODE_BOARDS if b not in SMALL_RAM_BOARDS]
+
+# Boards with 8 KiB of RAM, which is less than most of a port's tests take even at SMALL_RAM's sizes: their own
+# threads' stacks alone are more. They run what fits, which names them as TINY_RAM_BOARDS: see §7.62.
+TINY_RAM_BOARDS = ["stm32vl_disco"]
+
+# Every real board, on Renode or on QEMU, but those with 8 KiB, for what a port's tests are on each: and the same of
+# the M profile, and with more than a few KiB of RAM.
+REAL_BOARDS = sorted([b for b in RENODE_BOARDS + QEMU_REAL_BOARDS if b not in TINY_RAM_BOARDS])
+REAL_ARM32_M_BOARDS = [b for b in REAL_BOARDS if "cortex_m" in BOARDS[b]["platform"]]
+REAL_BOARDS_WITH_RAM = [b for b in REAL_BOARDS if b not in SMALL_RAM_BOARDS]
 
 RESET_PORT_BOARDS = [b for b in PORT_BOARDS if b not in ["qemu_cortex_r52", "qemu_leon3", "qemu_riscv32_xip", "qemu_versal", "qemu_xtensa", "qemu_zcu102"]]
 
@@ -579,6 +650,6 @@ DISK_ARGS = {
 PFLASH_SIZE = {"qemu_arm64": "64M", "qemu_riscv32": "32M", "qemu_riscv64": "32M"}
 
 # Every board there is, once each, as samples run on them all unless they need what a board lacks.
-EVERY_BOARD = sorted([b for b in BOARDS.keys() if b not in TRUSTZONE_NS_BOARDS and b not in RENODE_BOARDS])
+EVERY_BOARD = sorted([b for b in BOARDS.keys() if b not in TRUSTZONE_NS_BOARDS + RENODE_BOARDS + QEMU_REAL_BOARDS])
 # Of those, the ones that load modules, which run in user mode. Not with SMP, as Kconfig has it.
 EVERY_BOARD_WITH_MODULES = sorted(ALL_BOARDS + PORT_BOARDS_WITH_MODULES)

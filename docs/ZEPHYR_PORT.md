@@ -7,9 +7,10 @@ test runs, not a copy of Zephyr's code or a Kconfig name with nothing behind it.
 
 | | Zephyr | Hermes at the start of this port |
 |---|---|---|
-| Boards | 1,148 | 29 directories under `boards/`, and now 16 more (§7.26 of the design, and `qemu_versal` for its CANFD in §7.35, `qemu_cortex_m33_ns` in Non-secure state in §7.40, three real boards on Renode in §7.47, `qemu_x86_lakemont` and `qemu_riscv64_hyp` in §7.48, and `qemu_riscv64_fp`, `qemu_cortex_m33f` and `qemu_cortex_m55f` with floating point in §7.55) |
+| Boards | 1,148 | 29 directories under `boards/`, and now 16 more (§7.26 of the design, and `qemu_versal` for its CANFD in §7.35, `qemu_cortex_m33_ns` in Non-secure state in §7.40, three real boards on Renode in §7.47, `qemu_x86_lakemont` and `qemu_riscv64_hyp` in §7.48, `qemu_riscv64_fp`, `qemu_cortex_m33f` and `qemu_cortex_m55f` with floating point in §7.55, and seven real boards on QEMU in §7.62) |
 | Boards QEMU runs | 22 | all of them but the 3 on Renode |
 | Real boards, run on Renode | (Renode 1.17.0 describes some 120 SoCs and 60 boards) | 3: `stm32f4_disco`, `nrf52840dk`, `hifive1_revb` (§7.47) |
+| Real boards, run on QEMU's models of whole boards | (QEMU 10.1.5's machines that are whole boards Zephyr has) | 7: `disco_l475_iot1`, `olimex_stm32_h405`, `stm32vl_disco`, `mps2_an385`, `mps2_an521_cpu0`, `max78000fthr`, `rpi_4b` (§7.62) |
 | Architectures | 13 | 5 (`posix`, `x86`, `arm`, `arm64`, `riscv`), and now 3 more, and 32-bit `x86` |
 | Driver classes | 104 | 18 |
 | Kconfig symbols | 26,238 | 228 |
@@ -147,7 +148,7 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `sdhc` | Under `storage`, on `sdhci-pci` | *runs* | From before: there's no separate class |
 
 **Ported since.** A protocol's label says who's on the other end, as a stack that only agrees with itself proves little. `docs/DESIGN.md` has the detail: §7.25 for SMP, §7.27 for
-networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.38 for the bootloader and MCUmgr, §7.39 for core dumps, retention, littlefs and ZMS, §7.40 for TrustZone-M and PSA's services, §7.41 for CANopen and EtherCAT, §7.42 for PTP, gPTP, OPC UA and Modbus TCP against strangers, §7.43 for PPP, the modem subsystem and LwM2M, §7.44 for the USB host, §7.45 for the GUI and its displays, §7.46 for C, POSIX and CMSIS-RTOS v2, §7.47 for Renode and real boards, §7.48 for Lakemont, the RISC-V hypervisor and CPU frequency scaling, §7.49 for Bluetooth LE, §7.50 for IEEE 802.15.4, 6LoWPAN and Thread, §7.51 for functional-safety evidence, §7.52 for user mode and paging on 32-bit x86, §7.53 for stack guards by the MPU and PMP, §7.54 for core dumps on Armv6-M, RV32E, 32-bit x86 and Xtensa, §7.55 for floating point on RISC-V, the Cortex-M33 and the Cortex-M55, §7.56 for semihosting, §7.57 for zero-latency and direct interrupts, §7.58 for the GDB stub on 32-bit x86 and Cortex-A, §7.59 for memory protection, user mode and paging on Xtensa, §7.60 for user mode with SMP, §7.61 for Ethernet controllers and the PTP hardware clock, §7.29 for the rest.
+networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, §7.33 for sensors, §7.34 for audio, §7.35 for CAN FD and vehicles, §7.36 for flight, §7.37 for cryptography and TLS, §7.38 for the bootloader and MCUmgr, §7.39 for core dumps, retention, littlefs and ZMS, §7.40 for TrustZone-M and PSA's services, §7.41 for CANopen and EtherCAT, §7.42 for PTP, gPTP, OPC UA and Modbus TCP against strangers, §7.43 for PPP, the modem subsystem and LwM2M, §7.44 for the USB host, §7.45 for the GUI and its displays, §7.46 for C, POSIX and CMSIS-RTOS v2, §7.47 for Renode and real boards, §7.48 for Lakemont, the RISC-V hypervisor and CPU frequency scaling, §7.49 for Bluetooth LE, §7.50 for IEEE 802.15.4, 6LoWPAN and Thread, §7.51 for functional-safety evidence, §7.52 for user mode and paging on 32-bit x86, §7.53 for stack guards by the MPU and PMP, §7.54 for core dumps on Armv6-M, RV32E, 32-bit x86 and Xtensa, §7.55 for floating point on RISC-V, the Cortex-M33 and the Cortex-M55, §7.56 for semihosting, §7.57 for zero-latency and direct interrupts, §7.58 for the GDB stub on 32-bit x86 and Cortex-A, §7.59 for memory protection, user mode and paging on Xtensa, §7.60 for user mode with SMP, §7.61 for Ethernet controllers and the PTP hardware clock, §7.62 for real boards on QEMU, §7.29 for the rest.
 
 | Zephyr | Hermes | Label | Notes |
 |---|---|---|---|
@@ -325,17 +326,44 @@ kernel's clock to Renode's own, `samples/hello_world` and
 | Zephyr | Hermes | Label | Notes |
 |---|---|---|---|
 | `stm32f4_disco`, `SOC_STM32F407XG` | `boards/stm32f4_disco`, `BOARD_STM32F4_DISCO` | *runs* | Renode's `stm32f4_discovery`, its SVD left out. On the HSI's 16 MHz: no PLL is set up, *absent* |
-| `uart_stm32` (`UART_STM32`), F1, F2 and F4 layout | `serial/stm32_usart.rs` | *runs*, polled, with its receive interrupt | Its divider is worked out from the bus clock but Renode doesn't pace by it, so a wrong one would go unseen, and Renode sends with TE off too: neither is checked. Line errors are dropped as the manual says, which nothing has been seen to send: *model*. No `UART_INTERRUPT_DRIVEN` or async API, *absent*. The F7/H7 layout *absent* |
+| `uart_stm32` (`UART_STM32`), F1, F2 and F4 layout | `serial/stm32_usart.rs` | *runs*, polled, with its receive interrupt | Its divider is worked out from the bus clock but Renode doesn't pace by it, so a wrong one would go unseen, and Renode sends with TE off too: neither is checked. Line errors are dropped as the manual says, which nothing has been seen to send: *model*. No `UART_INTERRUPT_DRIVEN` or async API, *absent*. The L4's layout, which is the F7's and H7's, runs on QEMU (§7.62); the F7 and H7 themselves, *absent* |
 | `clock_control_stm32` gates, `pinctrl_stm32` | `soc/stm32.rs`: `clock-gate` and `pinmux` | compiled, and *not checked* | Renode's USART works unclocked and with its pins as inputs, so these are done as the manual says and nothing here can tell if they're right |
 | `nrf52840dk/nrf52840`, `SOC_NRF52840` | `boards/nrf52840dk`, `BOARD_NRF52840DK` | *runs* | Renode's `nrf52840dk_nrf52840`, with its NVIC held to the chip's 3 bits of priority |
 | `uart_nrfx_uarte` (`UART_NRFX_UARTE`) | `serial/nrf_uarte.rs` | *runs*, polled, with its receive interrupt | EasyDMA from a byte of RAM each way. BAUDRATE is from the product specification's table, and PSEL isn't modelled: neither is checked. Errors *model*, as for STM32 |
 | `nrf_rtc_timer` (`NRF_RTC_TIMER`) | `timer/nrf_rtc.rs`, RTC1 | *runs*, tickless | 24-bit wraps and the N+2 rule held to `kcore::clock`'s host tests; a wrap, at 512 s, isn't reached on Renode, *model* |
 | `clock_control_nrf`, `CLOCK_CONTROL_NRF_K32SRC_XTAL` | `soc/nrf.rs`, the same symbol | *runs* | LFCLK started and waited for. The HFCLK, *absent* |
 | `hifive1_revb`, FE310-G002 | `boards/hifive1_revb`, `BOARD_HIFIVE1_REVB`, `SOC_SIFIVE_FREEDOM_FE310_G002` | *runs* | Renode's `sifive-fe310`, with mtime at 32768 Hz. Ends by a finisher of the harness's own where QEMU's `virt` has one, as Renode has no RISC-V semihosting. PRCI and the UART's divider are left as the bootloader leaves them |
-| `stm32h7`, `mimxrt1064_evk`, `nucleo_f767zi` and Renode's other Cortex-M boards | | *absent* | Renode has them; each needs the F7/H7 USART layout, NXP's LPUART and its clocks, and so on |
+| `stm32h7`, `mimxrt1064_evk`, `nucleo_f767zi` and Renode's other Cortex-M boards | | *absent* | Renode has them; each needs its series' clocks, NXP's LPUART, and so on. The USART layout they share is the L4's, which runs (§7.62) |
 | `esp32c3_devkitm` | | *absent* | Renode 1.17.0 has no ESP32-C3 |
 | 802.15.4 between nRF52840 nodes: `nrf52840dk` machines on `CreateIEEE802_15_4Medium` | `tools/qemu_runner/renode_radio.py`, `samples/lowpan`, `samples/thread` | *runs* | A machine per node, each with its own FICR DEVICEID, and a SLIP radio of Renode's as the sniffer, whose capture scapy decodes: §7.50 |
 | BLE between nRF52 nodes | `drivers/src/bluetooth/nrf_radio.rs`, `BT_CTLR` | *runs* | Several machines in one Renode on its BLE medium, against Zephyr's own: see Bluetooth LE below, and §7.49 |
+
+## Real boards on QEMU
+
+QEMU models a few of Zephyr's boards whole, not only its idealised machines, so these are built for the board, at its
+addresses, by Zephyr's names and compatibles, and run on QEMU's model of it: see §7.62 of the design. Each runs what the Renode
+boards do, but with `timing:host_rate`, which holds the kernel's clock to the host's by semihosting's `SYS_ELAPSED`, in place of
+`emulator_rate`. `stm32vl_disco` runs what fits in its 8 KiB.
+
+| Zephyr | Hermes | Label | Notes |
+|---|---|---|---|
+| `disco_l475_iot1`, `SOC_STM32L475XX` | `boards/disco_l475_iot1`, `BOARD_DISCO_L475_IOT1` | *runs* | QEMU's `b-l475e-iot01a`. SysTick, as QEMU has no LPTIM1, which is Zephyr's timer here: *absent* |
+| `uart_stm32`, the L4 layout (the F7's and later) | `serial/stm32_usart.rs`, on `SOC_SERIES_STM32L4X` | *runs*, polled, with its receive interrupt | ISR, ICR, RDR and TDR; TEACK and REACK waited for. Errors cleared by ICR; QEMU's model never overruns from its chardev, so *model* |
+| `clock_control_stm32` on the L4: SYSCLK from the PLL | `soc/stm32.rs`, `CLOCK_STM32_SYSCLK_PLL`, `kcore::stm32_clock` | *runs* | HSI, PLL at 80 MHz (M 1, N 20, R 4), flash wait states, SW. QEMU models the clock tree and its SysTick follows it, which `host_rate` checks. The PLL's ranges are host-tested and checked as the image builds. Other sources (MSI, HSE), *absent*. Flash's ACR is unimplemented in QEMU, *not checked* |
+| `pinctrl_stm32` and clock gates on the L4 | `soc/stm32.rs` | *runs*, unchecked | QEMU's GPIO takes the alternate functions and logs that it doesn't model them; its USART sends unclocked |
+| `olimex_stm32_h405`, `SOC_STM32F405XX` | `boards/olimex_stm32_h405`, `BOARD_OLIMEX_STM32_H405` | *runs* | QEMU's `olimex-stm32-h405`, at its fixed 168 MHz, which is the rate Zephyr's PLL sets. The PLL isn't set up, as QEMU's RCC never says it's ready: on the board, *absent* |
+| `stm32vl_disco`, `SOC_STM32F100XB` | `boards/stm32vl_disco`, `BOARD_STM32VL_DISCO` | *runs*, what fits in 8 KiB | QEMU's `stm32vldiscovery`, at its fixed 24 MHz, Zephyr's PLL rate. No RCC in QEMU, so the PLL isn't set up: *absent*. No MPU, as the F100 has none |
+| `pinctrl_stm32` on the F1: CRL and CRH | `soc/stm32.rs`, on `SOC_SERIES_STM32F1X` | compiled, and *not checked* | QEMU has no F1 GPIO |
+| `mps2/an385`, `SOC_AN385` | `boards/mps2_an385`, `BOARD_MPS2_AN385` | *runs* | `qemu_cortex_m3`'s devicetree, which was always this board's; Zephyr's `qemu_cortex_m3` is an LM3S6965 |
+| `mps2/an521/cpu0`, `SOC_AN521_CPU0` | `boards/mps2_an521_cpu0`, `BOARD_MPS2_AN521_CPU0` | *runs* | QEMU's `mps2-an521`, CPU 0 in Secure state; `qemu_cortex_m33`'s devicetree, as what CPU 0 sees is AN505's. CPU 1 and `mps2/an521/cpu0/ns`, *absent* |
+| `max78000fthr/max78000/m4`, `SOC_MAX78000_M4` | `boards/max78000fthr`, `BOARD_MAX78000FTHR` | *runs* | QEMU's `max78000fthr`, on the 60 MHz ISO, which reset leaves and QEMU fixes; Zephyr's 100 MHz IPO, *absent*. The RISC-V core, *absent* |
+| `uart_max32` (`UART_MAX32`) | `serial/max32_uart.rs`, `adi,max32-uart` | *runs*, polled, with its receive interrupt | The divider, which QEMU ignores, and the FIFO's errors, *model* |
+| `clock_control_max32` gates, `pinctrl_max32` | `soc/max32.rs`, `SOC_FAMILY_MAX32` | *runs*, gates; pins *not checked* | QEMU's GCR keeps PCLKDIS0 but its UART works ungated; its GPIO is unimplemented |
+| `counter_max32_timer`, the MAX32's TMR | | *absent* | QEMU doesn't model it; SysTick is the timer |
+| `rpi_4b`, `SOC_BCM2711` | `boards/rpi_4b`, `BOARD_RPI_4B` | *runs* | QEMU's `raspi4b`, as `qemu_cortex_a72`, but with Zephyr's console, the mini UART, by `ns16550` with a register shift of 2, and RAM from 0x200000. One CPU of four. The mini UART's baud rate is the firmware's |
+| `mps3/an524` | | *absent* | Zephyr has no board for it |
+| `v2m_musca_b1` | | *absent* | QEMU's `musca-b1` boots from QSPI, Zephyr's board from eFlash at 0x1A000000, which QEMU can't start from |
+| `imx8mp_evk` | | *absent* | Needs NXP's UART, the GPT and the A53 with a GICv3 there: three drivers, left for time |
 
 ## Bluetooth LE, on Renode
 
@@ -390,7 +418,7 @@ certified.
 
 ## Not attempted
 
-The roughly 1,100 boards with no emulator, and SoC support for them, less the three Renode runs above. With nothing to run a
+The roughly 1,100 boards with no emulator, and SoC support for them, less the three Renode runs and the seven QEMU runs above. With nothing to run a
 board on, adding one here would claim more than it could show. Renode makes the line between the two its own list of SoCs, not
 QEMU's machines: its tree describes some 120 SoCs and 60 boards, many of them Zephyr's, and those are what could come next, one
 driver at a time.

@@ -1,4 +1,4 @@
-description: STM32 USART, in the F1, F2 and F4 layout
+description: STM32 USART, in the layout of its SoC's series
 compatible: "st,stm32-usart"
 include: base.yaml
 properties:
@@ -20,4 +20,6 @@ properties:
   pinmux:
     type: array
     required: true
-    description: Its pins, as port (A is 0), pin and alternate function for each.
+    description: >-
+      Its pins, as port (A is 0), pin and alternate function for each. On the F1, which has no alternate
+      function numbers, the third is 1 for an output its peripheral drives and 0 for an input.

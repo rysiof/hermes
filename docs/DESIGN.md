@@ -6498,6 +6498,143 @@ on `qemu_x86_64` and `qemu_arm64`: each gets its own address by DHCP, each gatew
   running side by side on two of these in one image, which nothing has tried. The Zynq-7000's second GEM and the ZynqMP's other
   three.
 
+### 7.62 Real boards on QEMU
+
+§7.47 brought real boards in by Renode, which models SoCs. QEMU models a few whole boards too, not only the idealised
+machines the `qemu_*` boards run on: an STM32L475 Discovery kit with the L4's clock tree, an STM32VLDISCOVERY, an Olimex
+STM32-H405, a MAX78000FTHR, Arm's MPS2 FPGA images and the Raspberry Pi 4B. Each board here is Zephyr's, by its name,
+its SoC's Kconfig symbols and its devicetree's compatibles, built for the board's own addresses and peripherals, and run on
+QEMU's model of it. Before any driver was written, each machine's `info mtree` and `info qtree` and its source in QEMU 10.1
+said what it really models, and what it leaves as an `unimplemented-device` that reads zero and ignores writes.
+
+| Board (Zephyr's) | SoC, `BOARD_`/`SOC_` | QEMU machine | Console | Timer | State |
+|---|---|---|---|---|---|
+| `disco_l475_iot1` | STM32L475VG, `SOC_STM32L475XX` | `b-l475e-iot01a` | USART1, PB6/PB7, L4 layout | SysTick at 80 MHz, from the PLL | runs |
+| `olimex_stm32_h405` | STM32F405RG, `SOC_STM32F405XX` | `olimex-stm32-h405` | USART2, PA2/PA3, QEMU's second serial port | SysTick at 168 MHz | runs |
+| `stm32vl_disco` | STM32F100RB, `SOC_STM32F100XB`, 8 KiB of SRAM | `stm32vldiscovery` | USART1, PA9/PA10 | SysTick at 24 MHz | runs, what fits |
+| `mps2_an385` | `SOC_AN385` | `mps2-an385` | CMSDK UART0 | SysTick at 25 MHz | runs |
+| `mps2_an521_cpu0` | `SOC_AN521_CPU0` | `mps2-an521` | CMSDK UART0, Secure | SysTick at 20 MHz | runs |
+| `max78000fthr` (`/max78000/m4`) | MAX78000, `SOC_MAX78000_M4` | `max78000fthr` | UART0, P0.0/P0.1 | SysTick at 60 MHz, the ISO's | runs |
+| `rpi_4b` | BCM2711, `SOC_BCM2711` | `raspi4b` | UART1, the mini UART, QEMU's second serial port | the generic timer | runs |
+
+**What QEMU models of each.**
+
+- `b-l475e-iot01a` is the most complete: RCC as a clock tree, with MSI, HSI, HSE and PLL, ready bits that follow the enables,
+  SYSCLK's mux and SWS, AHB and APB prescalers, and the Cortex-M's clock and reference clock fed from it; the L4's USARTs in their
+  own layout; GPIO, EXTI and SYSCFG. Each USART's interrupt goes through EXTI's direct lines (26 for USART1), unmasked from reset,
+  to the NVIC line it has on the chip. FLASH, the timers, LPTIM, DMA and the rest are unimplemented.
+- `olimex-stm32-h405` and `stm32vldiscovery` are the F2 family's USART (the F1's and F4's layout), SPI, ADC and, on the F405, timers,
+  SYSCFG and EXTI. Their SYSCLK is fixed by the machine, at 168 and 24 MHz. The F405's `stm32.rcc` keeps what's written and has
+  only its enables do anything; the F100 has no RCC at all, and reading it gives zero. GPIO is unimplemented on both.
+- `max78000fthr` is GCR, the UARTs, the AES block, the TRNG and the instruction caches, at a fixed 60 MHz. The timers, GPIO and
+  the watchdog are unimplemented. Its RISC-V core isn't modelled. Nor is the chip's ROM, which starts what's in flash with VTOR
+  at 0x10000000: QEMU's VTOR starts at 0, where nothing is, and the CPU locks up reading its first vector. So the registry
+  gives the board `-global armv7m.init-nsvtor=0x10000000`, which is where the ROM leaves it.
+- `mps2-an385` and `mps2-an521` are what `qemu_cortex_m3` and `qemu_cortex_m33` (on AN505) already run on; `raspi4b` is
+  `qemu_cortex_a72`'s.
+
+**The L4's USART.** `serial/stm32_usart.rs` now has two layouts, chosen by the SoC's series, as Zephyr's `uart_stm32` gets them
+from ST's LL headers. The L4's, as the F7's and every later series', has a register each for the status, for clearing it, for
+receiving and for sending, at other offsets, and CR1's UE at bit 0, not 13; the bits of the status and the other enables are
+where they were. An error is cleared by writing its bit to ICR, not by reading the data after the status, and until it is, an
+overrun keeps RXNEIE's interrupt raised, which QEMU's model does too. After TE and RE are set the driver waits for TEACK and
+REACK, as Zephyr's does on the series that have them. `UART_STM32` now depends on any of `SOC_SERIES_STM32F1X`, `F4X` and `L4X`.
+
+**The L4's clock tree, which runs.** Zephyr's board takes SYSCLK to 80 MHz on the PLL from the 16 MHz HSI, M 1, N 20, R 4, and
+so does this one: `soc/stm32.rs`'s `early_init`, behind `CLOCK_STM32_SYSCLK_PLL`, which is on when the devicetree has an
+`st,stm32l4-pll-clock` node, as Zephyr's `clock_control_stm32` decides from the devicetree. It turns the HSI on and waits for
+HSIRDY, gives flash its wait states first, sets PLLCFGR with PLLREN while the PLL is off, waits for PLLRDY, and moves SW to the PLL
+with the prescalers undivided, waiting for SWS to say so. `kcore::stm32_clock` has the arithmetic: the PLL's output, with the
+reference manual's ranges for M, N, R, the VCO's input and output and the 80 MHz ceiling; PLLCFGR's fields; and flash's wait
+states for the range-1 voltage reset leaves. Both are checked as the image builds: a PLL that doesn't make the `rcc` node's
+`clock-frequency`, or whose source isn't `clk_hsi`, doesn't build. It runs from `hermes_drivers::soc::early_init`, which the
+kernel now calls before the console, as Zephyr's `soc_early_init_hook`. QEMU's SysTick counts at whatever its RCC model says HCLK
+is, so if the PLL weren't taken, SysTick would count at MSI's 4 MHz while the devicetree says 80: which `host_rate` catches.
+
+**Clocks QEMU fixes.** On the F405, the F100 and the MAX78000, QEMU's machine runs at one rate from reset, and its RCC or GCR can't
+say a PLL is ready: the F405's never sets a ready bit, and the F100's reads zero. Code that waits for a PLL, as Zephyr's does,
+would wait for ever there, so none is written. The devicetrees say the rate QEMU runs at, which for the F405 and F100 is also what
+Zephyr's boards set the PLL to (168 and 24 MHz); on the boards themselves, without that set-up, they'd still be on their HSI, at
+16 and 8 MHz, and time would go 10.5 and 3 times too slowly. The MAX78000's 60 MHz is the ISO that reset leaves it on, which is
+right on the board too; Zephyr's board moves it to the 100 MHz IPO, which QEMU's GCR can't.
+
+**F1 pins.** The F1's GPIO has no alternate function numbers: CRL and CRH have four bits a pin, a mode and a configuration, and a
+pin belongs to a peripheral by being an output the peripheral drives or an input it reads. So on `SOC_SERIES_STM32F1X`, `pinmux`'s
+third number is 1 for an output at 50 MHz, alternate push-pull, and 0 for a floating input, as Zephyr's F1 pinctrl's ALTERNATE and
+INPUT; and the ports' clocks start at bit 2 of APB2ENR. QEMU has no F1 GPIO, so this is written as the manual says and unchecked.
+
+**MAX32.** `serial/max32_uart.rs` (`UART_MAX32`, on `adi,max32-uart`) and `soc/max32.rs` (`SOC_FAMILY_MAX32`): the UART's clock
+gate in GCR's PCLKDIS0, cleared to turn it on, and its pins onto AF1 by EN0, EN1 and EN2's CLR and SET registers; its divider,
+8-bit frames, a receive threshold of one byte and the baud clock enabled, waited for by BCLKRDY. RX_THD, the receive interrupt,
+is a flag that stays set until it's written, whatever the FIFO holds, so `poll_in` clears the receive flags before it looks at the
+FIFO: a byte that comes after the look sets them again. The MAX32's errors are of the FIFO, not of a byte, so they're cleared and
+what's there is kept. QEMU models no MAX32 timer, so the timer is SysTick, as on any Cortex-M; `TMR` is absent.
+
+**MPS2.** Hermes's `qemu_cortex_m3` was always an MPS2 with AN385, at its addresses, with its CMSDK UARTs, timers and FPGA I/O:
+Zephyr's `qemu_cortex_m3` is a Stellaris LM3S6965 (`lm3s6965evb`). So `mps2_an385` is the
+same devicetree, by `#include`, with Zephyr's board and SoC symbols, `BOARD_MPS2_AN385`, `SOC_AN385` and `SOC_SERIES_MPS2`, and
+the real boards' tests. `qemu_cortex_m3` stays, as hundreds of tests name it. `mps2_an521_cpu0` is the first CPU of AN521's
+SSE-200 in Secure state: what it sees is what AN505's one CPU does, at the same addresses (QEMU's `mps2-tz.c` gives AN521 AN505's
+RAM and peripheral maps, and Zephyr's devicetrees agree), so its devicetree is `qemu_cortex_m33`'s; the second CPU is held by the
+SSE-200's CPUWAIT. Nothing is new in either but which board it says it is, and that it runs the real boards' set on QEMU's
+`mps2-an521`, which no board did.
+
+**Raspberry Pi 4B.** `qemu_cortex_a72` runs on `raspi4b` with its console on the PL011. Zephyr's `rpi_4b` has its console on UART1,
+the mini UART, a 16550 with its registers four bytes apart, and its RAM from 0x200000, above what the VideoCore keeps: so does
+`rpi_4b`, by the `ns16550` driver with `UART_NS16550_REG_SHIFT=2`, on QEMU's `bcm2835_aux` model, QEMU's second serial port. One
+CPU runs; the others stay in the spin table, as QEMU's boot code and the board's firmware leave them. The mini UART's baud rate
+is the firmware's, set from the board's `config.txt`, which neither Hermes nor Zephyr's driver changes.
+
+**The host's clock.** `tests/timing:host_rate` is `emulator_rate` for QEMU: the kernel's clock across a 2-second sleep against
+semihosting's `SYS_ELAPSED`, which QEMU answers from the host's monotonic clock in nanoseconds (`SYS_TICKFREQ` says so). Without
+`-icount`, QEMU's virtual clock, which its SysTick counts by at the rate its model of the clock tree gives, is the host's while the
+machine runs, so a kernel that keeps the host's time keeps the board's as far as QEMU goes. Each reading of the kernel's clock is
+bracketed by two of the host's, and a bracket wider than 2 ms, a host stall, is read again; the two may differ by 1% and both
+brackets. They agree to a few hundred microseconds. It runs on every board in `QEMU_REAL_BOARDS`.
+
+**What runs where.** `QEMU_REAL_BOARDS` in the registry, out of `EVERY_BOARD` and `PORT_BOARDS` as `RENODE_BOARDS` are, and
+`REAL_BOARDS`, `REAL_ARM32_M_BOARDS` and `REAL_BOARDS_WITH_RAM`, Renode's and QEMU's together, replace the `RENODE_*` lists in every
+test and sample that named them, but `emulator_rate`. So each board runs `smoke`, `arch_conformance`, the eight meta-tests of
+failure, the kernel's `threads`, `slice`, the five of `sched`, `sync`, `sync_primitives`, `workq`, `irq_shared`, `irq_storm`,
+`single` and `sync_single`, `timing`'s `tickless`, `tickful`, `latency`, `latency_realtime`, `micros`, `nesting` and
+`timer_limit`, `host_rate`, `samples/hello_world` and `samples/shell`; the Cortex-M ones `irq_priority`. Not `long` or `rate`.
+`stm32vl_disco`'s 8 KiB, with 8 threads, 768-byte boot, interrupt and work queue stacks and 64 bytes kept across a reset (defaults
+in `boards/Kconfig` ahead of `kernel/Kconfig`'s, as a Zephyr board's `Kconfig.defconfig` has them, since a defconfig's would be an
+error in an image without threads, which hasn't those symbols), holds
+`smoke`, `hello_world`, `irq_storm`, `host_rate` and the meta-tests but `stack_overflow` (there's no MPU to guard with), and no
+more: the rest's own threads' stacks don't fit, by 0.1 to 6 KiB. So it's `TINY_RAM_BOARDS`, out of `REAL_BOARDS`, and named by
+those, and out of C's boards. All 300 runs on the seven pass: 119 on the three STM32s first, then 181 with the others. On the way:
+
+- `tickless` allowed 4 interrupts in an idle second and 3 in a 300 ms wait, which is SysTick's reloads, every 2^24 counts, at up to
+  32 MHz. At 80 MHz that's five reloads a second and at 168 MHz ten, and both boards saw 7 and 12. The bound is now worked out
+  from the counter's rate on SysTick, with the old numbers as its floor, so it's no looser on the boards that had it.
+- `max78000fthr` locked up on its first vector: see QEMU's VTOR above.
+- `threads:equal_priorities_alternate_on_yield` failed once on `olimex_stm32_h405` under the full batch's load and passed 20 runs
+  of 20 alone, and again in the second batch. It wasn't found out; it hasn't been seen again.
+
+`host_rate` finds the kernel's clock and the host's agreeing to between 50 and 400 microseconds in two seconds, on all seven.
+
+**Not done, and why.**
+
+- `mps3/an524`: Zephyr has no board for it, so there's no name or devicetree to follow.
+- `v2m_musca_b1`: QEMU's `musca-b1` boots from QSPI at 0x10000000, as the board's DAPLink firmware does, and its comment says so;
+  Zephyr's board is built for the eFlash at 0x1A000000, which QEMU can't start from. A Hermes board built for QSPI would be a
+  board Zephyr hasn't got. Left for later.
+- `imx8mp_evk`: an i.MX 8M Plus's UART, GPT and a GICv3 with an A53, three drivers Hermes hasn't got. Left for later, for time.
+- The F1 and F4 PLLs, as above; LPTIM1, which is Zephyr's system timer on `disco_l475_iot1`, and the MAX32's TMR, which QEMU
+  doesn't model; GPIO and EXTI drivers for the L4, which QEMU does model, as nothing in this set needs them; Zephyr's
+  `max78000fthr/max78000/rv32`, as QEMU has no RISC-V core there.
+
+**What mutations found.** `ci/mutation_test.py qemuboards:` has 16, and each is caught: the L4 USART enabled at the F4's bit,
+which QEMU's model still sends by but won't receive by; its receive interrupt never on; SYSCLK never moved onto the PLL; the SoC's
+early set-up never called; SysTick's rate in the devicetree as reset's MSI, the F405's and F100's HSI, and the MAX78000's IPO, each
+by `host_rate`; PLLR encoded as its divider; the VCO allowed past 344 MHz; flash's wait states one short; the H405's and the Pi's
+consoles on QEMU's first serial port; and the MAX32's receive flags never cleared, its baud clock never on and its receive interrupt
+never on. One survived at first, the VCO's ceiling, as no case had a VCO too fast with everything else in range: there's one now.
+Not kept, as no test on QEMU can catch them: the L4's TEACK and REACK not waited for, which QEMU sets at once; the L4's errors not
+cleared by ICR, as QEMU's USART never overruns from its chardev, which waits for RXNE to clear; and the F1's pins, the MAX32's pins
+and flash's ACR, which QEMU doesn't model.
+
 ### 7.63 Nested interrupts on RISC-V and the GIC ports
 
 Until this, only Cortex-M nested: its NVIC preempts a handler with anything more urgent by itself. Every other port ran a
@@ -6591,7 +6728,7 @@ Xtensa, MIPS, SPARC and the simulator, whose controllers this didn't touch. AArc
 
 ## 8. Physical boards
 
-None yet. The nearest are the three real boards of §7.47, built for the boards themselves and run on Renode's models of their SoCs.
+None yet. The nearest are the real boards of §7.47 and §7.62, built for the boards themselves and run on Renode's models of their SoCs and QEMU's of whole boards.
 
 ## 9. The `native_sim` simulator
 

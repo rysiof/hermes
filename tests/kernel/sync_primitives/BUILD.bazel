@@ -1,10 +1,10 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS", "PORT_BOARDS_WITH_RAM", "RENODE_BOARDS", "RENODE_BOARDS_WITH_RAM")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS", "PORT_BOARDS_WITH_RAM", "REAL_BOARDS", "REAL_BOARDS_WITH_RAM")
 
 hermes_test(
     name = "sync_primitives",
     srcs = ["main.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS_WITH_RAM + RENODE_BOARDS_WITH_RAM,
+    boards = ALL_BOARDS + PORT_BOARDS_WITH_RAM + REAL_BOARDS_WITH_RAM,
     conf = "prj.conf",
     timeout_secs = 60,
 )
@@ -12,7 +12,7 @@ hermes_test(
 hermes_test(
     name = "timer_limit",
     srcs = ["timer_limit.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS + RENODE_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS + REAL_BOARDS,
     conf = "timer_limit.conf",
 )
 
@@ -22,7 +22,7 @@ hermes_test(
 hermes_test(
     name = "spin_relock",
     srcs = ["spin_relock.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS + RENODE_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS + REAL_BOARDS,
     expect_output = "spinlock locked again by its holder",
     expect_problem = "no HERMES-TEST-END line",
 )
@@ -30,7 +30,7 @@ hermes_test(
 hermes_test(
     name = "spin_block",
     srcs = ["spin_block.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS + RENODE_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS + REAL_BOARDS,
     expect_output = "blocking with a spinlock held",
     expect_problem = "no HERMES-TEST-END line",
 )
@@ -38,7 +38,7 @@ hermes_test(
 hermes_test(
     name = "spin_order",
     srcs = ["spin_order.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS + RENODE_BOARDS,
+    boards = ALL_BOARDS + PORT_BOARDS + REAL_BOARDS,
     expect_output = "spinlocks released out of order",
     expect_problem = "no HERMES-TEST-END line",
 )

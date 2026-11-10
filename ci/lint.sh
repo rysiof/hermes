@@ -57,6 +57,13 @@ declare -A PLATFORMS=(
     [stm32f4_disco]=//build/platforms:cortex_m4f
     [nrf52840dk]=//build/platforms:cortex_m4f
     [hifive1_revb]=//build/platforms:riscv32
+    [disco_l475_iot1]=//build/platforms:cortex_m4f
+    [olimex_stm32_h405]=//build/platforms:cortex_m4f
+    [stm32vl_disco]=//build/platforms:cortex_m3
+    [mps2_an385]=//build/platforms:cortex_m3
+    [mps2_an521_cpu0]=//build/platforms:cortex_m33
+    [max78000fthr]=//build/platforms:cortex_m4f
+    [rpi_4b]=//build/platforms:arm64
 )
 
 boards=("$@")
@@ -93,7 +100,7 @@ for board in "${boards[@]}"; do
         [[ "${board}" == qemu_cortex_r52 && "${extra}" == *SHELL=y* ]] && continue
         # These have no loader for a shell to have a command for.
         case "${board}" in
-            qemu_malta | qemu_leon3 | qemu_x86 | qemu_x86_lakemont | qemu_riscv32e | qemu_riscv32_xip | hifive1_revb) extra="${extra/,SHELL_CMD_MODULE_LOAD=y,MODULE_SIG=y,MODULE_SIG_FORCE=y/}" ;;
+            qemu_malta | qemu_leon3 | qemu_x86 | qemu_x86_lakemont | qemu_riscv32e | qemu_riscv32_xip | hifive1_revb | stm32vl_disco) extra="${extra/,SHELL_CMD_MODULE_LOAD=y,MODULE_SIG=y,MODULE_SIG_FORCE=y/}" ;;
         esac
         [[ "${board}" == qemu_xtensa && "${extra}" == *CONSOLE_INPUT=y* ]] && continue
         [[ "${board}" == qemu_xtensa && "${extra}" == *SHELL=y* ]] && continue
@@ -113,7 +120,7 @@ for board in "${boards[@]}"; do
     esac
     # Semihosting is off by default, and only for the arches with its trap, §7.56: each trap, and the console by it.
     case "${board}" in
-        qemu_cortex_m0 | qemu_cortex_m3 | qemu_cortex_a9 | qemu_cortex_a15 | qemu_cortex_r52 | qemu_arm64 | qemu_riscv32 | qemu_riscv64 | qemu_xtensa)
+        qemu_cortex_m0 | qemu_cortex_m3 | qemu_cortex_a9 | qemu_cortex_a15 | qemu_cortex_r52 | qemu_arm64 | qemu_riscv32 | qemu_riscv64 | qemu_xtensa | disco_l475_iot1)
             bazel build --config=lint --keep_going \
                 "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
                 "--//build:kconfig_extra=SEMIHOST=y,SEMIHOST_CONSOLE=y" //kernel:kernel || status=1
@@ -206,7 +213,9 @@ for board in "${boards[@]}"; do
         done
     fi
     # Virtio's drivers only exist in an image that enables their devices, which none does by default.
-    if [[ "${board}" != native_sim && "${board}" != qemu_cortex_* && "${board}" != qemu_raspi3b && "${board}" != qemu_zynq_a9 && "${board}" != qemu_zcu102 && "${board}" != qemu_versal && "${board}" != qemu_sifive_u && "${board}" != qemu_riscv32e && "${board}" != qemu_riscv32_xip && "${board}" != qemu_malta && "${board}" != qemu_leon3 && "${board}" != qemu_x86 && "${board}" != qemu_x86_lakemont && "${board}" != qemu_xtensa && "${board}" != stm32f4_disco && "${board}" != nrf52840dk && "${board}" != hifive1_revb ]]; then
+    if [[ "${board}" != native_sim && "${board}" != qemu_cortex_* && "${board}" != qemu_raspi3b && "${board}" != qemu_zynq_a9 && "${board}" != qemu_zcu102 && "${board}" != qemu_versal && "${board}" != qemu_sifive_u && "${board}" != qemu_riscv32e && "${board}" != qemu_riscv32_xip && "${board}" != qemu_malta && "${board}" != qemu_leon3 && "${board}" != qemu_x86 && "${board}" != qemu_x86_lakemont && "${board}" != qemu_xtensa && "${board}" != stm32f4_disco && "${board}" != nrf52840dk && "${board}" != hifive1_revb \
+        && "${board}" != disco_l475_iot1 && "${board}" != olimex_stm32_h405 && "${board}" != stm32vl_disco && "${board}" != mps2_an385 \
+        && "${board}" != mps2_an521_cpu0 && "${board}" != max78000fthr && "${board}" != rpi_4b ]]; then
         bazel build --config=lint --keep_going \
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
             --//build:app_overlay=//tests/drivers/virtio:absent_overlay //drivers/... //kernel:kernel || status=1

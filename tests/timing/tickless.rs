@@ -10,6 +10,17 @@ use hermes::time::{self, Timeout};
 
 const TICK_HZ: u32 = hermes_config::SYS_CLOCK_TICKS_PER_SEC;
 
+/// The most interrupts a sleep of `ms` may take, where `least` is right for a slow counter: SysTick has to be
+/// heard from at each of its reloads, every 2^24 counts, to keep count, which is more at 80 or 168 MHz, as the
+/// real boards on QEMU have it (§7.62). With the wake-up, and one for where in a reload the sleep starts.
+fn most_interrupts(ms: u64, least: u32) -> u32 {
+    if !hermes_config::TIMER_SYSTICK {
+        return least;
+    }
+    let reloads = (time::cycles_per_sec() * ms).div_ceil(1000 << 24) as u32;
+    (2 + reloads).max(least)
+}
+
 /// The interrupts a sleep of `ms` took, from just after the tick it started in.
 fn interrupts_during(ms: u64) -> u32 {
     // Starting at the start of a tick, so that the count doesn't depend on how far into one this is.
@@ -25,9 +36,10 @@ hermes::ktest! {
         // QEMU held up by the host across a reload, or while an alarm's set, has SysTick's clock start
         // the counter again, and that's an interrupt or two more, as `kcore::clock`'s tests have it. A
         // tick every tick is hundreds, every time, so a second with a few too many is tried again.
+        let most = most_interrupts(1000, 4);
         let mut count = interrupts_during(1000);
         for _ in 0..2 {
-            if !hermes_config::TICKLESS_KERNEL || count <= 4 {
+            if !hermes_config::TICKLESS_KERNEL || count <= most {
                 break;
             }
             println!("{count} interrupts in an idle second; again");
@@ -41,7 +53,7 @@ hermes::ktest! {
         );
         if hermes_config::TICKLESS_KERNEL {
             // The wake-up, and the timer's own: SysTick reloads every 2^24 counts, 0.52 s at 32 MHz.
-            assert!(count <= 4, "{count} interrupts");
+            assert!(count <= most, "{count} interrupts, of {most} at most");
             assert!(count >= 1);
         } else {
             // An interrupt late past the next tick asks for the one after, so a slow emulator sees
@@ -74,7 +86,8 @@ hermes::ktest! {
         assert!(NEVER.take(Timeout::from_millis(300)).is_err());
         let count = time::timer_interrupts().wrapping_sub(before);
         if hermes_config::TICKLESS_KERNEL {
-            assert!(count <= 3, "{count} interrupts");
+            let most = most_interrupts(300, 3);
+            assert!(count <= most, "{count} interrupts, of {most} at most");
         }
     }
 
