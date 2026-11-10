@@ -112,6 +112,8 @@ pub fn place(window: u64, window_size: u64, shared_size: u64) -> Result<Placemen
     })
 }
 
+// It swaps, which a core without read-modify-write atomics can't: none of those has PCI here.
+#[cfg(target_has_atomic = "32")]
 /// Where a vector's message goes when nothing takes messages: a word each, which the device writes its data to,
 /// [`MESSAGE`], and which is taken back to 0 when it's been seen.
 pub struct Mailbox<const N: usize> {
@@ -121,6 +123,7 @@ pub struct Mailbox<const N: usize> {
 /// What's written: anything but 0 would do.
 pub const MESSAGE: u32 = 1;
 
+#[cfg(target_has_atomic = "32")]
 impl<const N: usize> Mailbox<N> {
     pub const fn new() -> Self {
         Self {
@@ -145,6 +148,7 @@ impl<const N: usize> Mailbox<N> {
     }
 }
 
+#[cfg(target_has_atomic = "32")]
 impl<const N: usize> Default for Mailbox<N> {
     fn default() -> Self {
         Self::new()
