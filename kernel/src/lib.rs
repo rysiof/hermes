@@ -78,9 +78,15 @@ pub mod i2c;
 pub mod input;
 #[cfg(CONFIG_USERSPACE)]
 pub mod ipc;
+#[cfg(CONFIG_IPC_SERVICE)]
+pub mod ipc_service;
+#[cfg(CONFIG_IPM)]
+pub mod ipm;
 pub mod irq;
 #[cfg(all(CONFIG_CAN, CONFIG_MULTITHREADING))]
 pub mod isotp;
+#[cfg(CONFIG_IVSHMEM)]
+pub mod ivshmem;
 #[cfg(CONFIG_J1939)]
 pub mod j1939;
 #[cfg(CONFIG_LED)]

@@ -1,0 +1,51 @@
+# Zephyr's IPC service: see docs/DESIGN.md section 7.65.
+
+menuconfig IPC_SERVICE
+	bool "IPC service: hermes::ipc_service"
+	depends on MBOX && MULTITHREADING
+	help
+	  Instances between this processor and another, each a backend on
+	  shared memory and a mailbox, and endpoints on them. Not hermes::ipc,
+	  which is Hermes's own rendezvous between domains in one image.
+
+if IPC_SERVICE
+
+config IPC_SERVICE_THREAD_STACK_SIZE
+	int "Stack size of the thread that takes in what comes and calls back"
+	default 4096
+	help
+	  One thread for every instance of both backends, where Zephyr's ICMsg
+	  has a work queue for its instances and RPMsg one per instance. It
+	  holds a kilobyte for what comes.
+
+config IPC_SERVICE_BACKEND_ICMSG
+	bool "ICMsg: one endpoint, a packet buffer each way"
+	default y
+	depends on DT_HAS_ZEPHYR_IPC_ICMSG_ENABLED
+
+config PBUF_RX_READ_BUF_SIZE
+	int "The longest ICMsg message taken in"
+	default 128
+	range 8 1024
+	depends on IPC_SERVICE_BACKEND_ICMSG
+
+config IPC_SERVICE_BACKEND_RPMSG
+	bool "RPMsg on static virtio rings, with the name service"
+	default y
+	depends on DT_HAS_ZEPHYR_IPC_OPENAMP_STATIC_VRINGS_ENABLED
+	help
+	  Written from the virtio and RPMsg specifications, in Zephyr's
+	  layout, not by linking OpenAMP.
+
+config IPC_SERVICE_BACKEND_RPMSG_NUM_ENDPOINTS_PER_INSTANCE
+	int "Endpoints on an instance of RPMsg"
+	default 2
+	range 1 16
+	depends on IPC_SERVICE_BACKEND_RPMSG
+
+config IPC_SERVICE_STATIC_VRINGS_MEM_ALIGNMENT
+	int "The rings' alignment"
+	default 4
+	depends on IPC_SERVICE_BACKEND_RPMSG
+
+endif # IPC_SERVICE

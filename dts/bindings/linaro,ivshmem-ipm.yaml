@@ -1,0 +1,9 @@
+description: >
+  An inter-processor mailbox, Zephyr's IPM, on an ivshmem doorbell's vector 0, as Zephyr's ipm_ivshmem: a
+  message is a ring of a peer, by its ID, and carries no data.
+compatible: "linaro,ivshmem-ipm"
+include: base.yaml
+properties:
+  ivshmem:
+    type: phandle
+    required: true

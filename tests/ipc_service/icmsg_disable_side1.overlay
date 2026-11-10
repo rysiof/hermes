@@ -1,0 +1,24 @@
+/* The other machine, with ICMsg as it was first, binding by the magic packet. See docs/DESIGN.md section 7.65. */
+&ivshmem0 {
+    status = "okay";
+};
+
+/ {
+    ivshmem_mbox0: ivshmem-mbox {
+        compatible = "hermes,ivshmem-mbox";
+        ivshmem = <&ivshmem0>;
+        peer-table = <0x0>;
+        slot = <1>;
+    };
+
+    ipc0: ipc0 {
+        compatible = "zephyr,ipc-icmsg";
+        tx-region = <&ivshmem0_shm_b>;
+        rx-region = <&ivshmem0_shm_a>;
+        mbox = <&ivshmem_mbox0>;
+        tx-channel = <1>;
+        rx-channel = <1>;
+        dcache-alignment = <8>;
+        unbound = "disable";
+    };
+};

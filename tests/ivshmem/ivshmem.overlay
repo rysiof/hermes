@@ -1,0 +1,4 @@
+/* QEMU's ivshmem, at addr=7: see docs/DESIGN.md section 7.65. */
+&ivshmem0 {
+    status = "okay";
+};

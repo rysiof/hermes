@@ -84,4 +84,6 @@ pub mod timer;
 pub mod usb;
 #[cfg(CONFIG_VIRTIO)]
 pub mod virtio;
+#[cfg(CONFIG_VIRTUALIZATION)]
+pub mod virtualization;
 pub mod watchdog;

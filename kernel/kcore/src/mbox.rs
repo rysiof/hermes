@@ -20,7 +20,15 @@ pub enum MboxError {
     Busy,
     /// What came back doesn't say what was asked.
     Device,
+    /// Not something this mailbox does.
+    NotSupported,
+    /// There's nobody at the other end to send to yet.
+    NoPeer,
 }
+
+/// What's called when a message comes on a channel, with its argument and the channel: Zephyr's
+/// `mbox_callback_t`, for a mailbox whose messages carry no data, or whose data has been taken already.
+pub type MboxCallback = (fn(usize, u32), usize);
 
 /// A mailbox. A device of this class has `&'static dyn Mbox` as its `api`.
 pub trait Mbox: Sync {
@@ -30,6 +38,17 @@ pub trait Mbox: Sync {
     fn send(&self, channel: u32, message: &[u8]) -> Result<(), MboxError>;
     /// The next message waiting on a channel, if any: its size, with the bytes in `out`.
     fn receive(&self, channel: u32, out: &mut [u8]) -> Result<Option<usize>, MboxError>;
+    /// Has `callback` called for each message on `channel`, or nothing with `None`, as Zephyr's
+    /// `mbox_register_callback`. A mailbox that's only looked at hasn't got this.
+    fn register_callback(&self, channel: u32, callback: Option<MboxCallback>) -> Result<(), MboxError> {
+        let _ = (channel, callback);
+        Err(MboxError::NotSupported)
+    }
+    /// Whether `channel`'s callback is called: Zephyr's `mbox_set_enabled`.
+    fn set_enabled(&self, channel: u32, enabled: bool) -> Result<(), MboxError> {
+        let _ = (channel, enabled);
+        Err(MboxError::NotSupported)
+    }
 }
 
 pub mod bcm2835 {

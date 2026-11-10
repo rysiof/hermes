@@ -535,6 +535,72 @@ config MBOX_BCM2835
 	default y
 	depends on MBOX && DT_HAS_BRCM_BCM2835_MBOX_ENABLED
 
+config MBOX_IVSHMEM
+	bool "A mailbox on an ivshmem doorbell, to another machine"
+	default y
+	depends on MBOX && IVSHMEM_DOORBELL && DT_HAS_HERMES_IVSHMEM_MBOX_ENABLED
+	help
+	  Channel n rings vector n of the other machine on the same ivshmem
+	  server, found through a table in the shared memory. For the IPC
+	  service's backends. Not in Zephyr. See docs/DESIGN.md section 7.65.
+
+menuconfig VIRTUALIZATION
+	bool "Devices of a machine that's a guest"
+	default y if DT_HAS_QEMU_IVSHMEM_ENABLED
+
+if VIRTUALIZATION
+
+config IVSHMEM
+	bool "Inter-VM shared memory, QEMU's ivshmem"
+	default y
+	depends on PCIE && DT_HAS_QEMU_IVSHMEM_ENABLED
+	help
+	  ivshmem-plain and ivshmem-doorbell: memory shared with other
+	  machines, at the devicetree's window. See docs/DESIGN.md section 7.65.
+
+config IVSHMEM_DOORBELL
+	bool "ivshmem-doorbell's vectors, by MSI-X"
+	default y
+	depends on IVSHMEM
+	help
+	  Ringing other peers, and being rung, through an ivshmem server.
+	  On x86 a vector is an interrupt; elsewhere its message is written
+	  to RAM, which a thread looks at every millisecond.
+
+config IVSHMEM_MSI_X_VECTORS
+	int "How many of a doorbell's vectors are routed"
+	default 2
+	range 1 32
+	depends on IVSHMEM_DOORBELL
+
+config IVSHMEM_SHELL
+	bool "An ivshmem command in the shell"
+	default y
+	depends on IVSHMEM && SHELL
+
+endif # VIRTUALIZATION
+
+config IPM
+	bool "Inter-processor mailboxes, Zephyr's IPM"
+	default y if DT_HAS_LINARO_IVSHMEM_IPM_ENABLED
+	depends on MULTITHREADING
+
+config IPM_IVSHMEM
+	bool "IPM on an ivshmem doorbell's vector 0"
+	default y
+	depends on IPM && IVSHMEM_DOORBELL && DT_HAS_LINARO_IVSHMEM_IPM_ENABLED
+	select POLL
+
+config IPM_IVSHMEM_EVENT_LOOP_STACK_SIZE
+	int "Stack size of IPM's ivshmem event loop"
+	default 4096
+	depends on IPM_IVSHMEM
+
+config IPM_IVSHMEM_EVENT_LOOP_PRIO
+	int "Priority of IPM's ivshmem event loop"
+	default 2
+	depends on IPM_IVSHMEM
+
 config CLOCK_CONTROL
 	bool "Clock controllers"
 	default y

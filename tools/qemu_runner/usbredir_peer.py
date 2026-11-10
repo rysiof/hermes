@@ -15,11 +15,11 @@ ending before it's told to, or by not having printed each of the lines expected 
 
 import os
 import selectors
-import signal
 import socket
-import subprocess
 import tempfile
 import threading
+
+from peer_machine import PeerMachine
 
 
 class DevicePeer:
@@ -27,9 +27,6 @@ class DevicePeer:
         # A Unix socket's path has to fit in 108 bytes, which Bazel's TEST_TMPDIR doesn't.
         self.directory = tempfile.mkdtemp(prefix="usbredir.", dir="/tmp")
         self.socket = os.path.join(self.directory, "host")
-        self.expected = list(expected)
-        self.lines = []
-        self.problems = []
         self.moved = [0, 0]
         listeners = []
         for name in ("host", "device"):
@@ -39,27 +36,12 @@ class DevicePeer:
             listeners.append(listener)
         self.relay = threading.Thread(target=self._relay, args=listeners, daemon=True)
         self.relay.start()
-        self.process = subprocess.Popen(
-            [os.path.abspath(script), "-serial", "unix:" + os.path.join(self.directory, "device")],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
-            bufsize=1,
-            start_new_session=True,
+        self.machine = PeerMachine(
+            script, ["-serial", "unix:" + os.path.join(self.directory, "device")], expected, name="device"
         )
-        self.reader = threading.Thread(target=self._read, daemon=True)
-        self.reader.start()
 
     def substitute(self, arguments):
         return [argument.replace("{usbredir}", self.socket) for argument in arguments]
-
-    def _read(self):
-        for line in self.process.stdout:
-            line = line.rstrip("\n")
-            self.lines.append(line)
-            print(f"device: {line}", flush=True)
 
     def _relay(self, host_listener, device_listener):
         selector = selectors.DefaultSelector()
@@ -98,22 +80,6 @@ class DevicePeer:
 
     def finish(self, timeout=10):
         """Stops the device's machine, and returns what was wrong with it."""
-        ended = self.process.poll()
-        if ended is not None:
-            self.problems.append(f"the device's machine ended by itself, with {ended}")
-        else:
-            os.killpg(self.process.pid, signal.SIGTERM)
-            try:
-                self.process.wait(timeout)
-            except subprocess.TimeoutExpired:
-                os.killpg(self.process.pid, signal.SIGKILL)
-                self.process.wait()
-        self.reader.join(timeout)
+        problems = self.machine.finish(timeout)
         print(f"usbredir: {self.moved[0]} bytes from the host's QEMU, {self.moved[1]} from the device's", flush=True)
-        for line in self.lines:
-            if "panicked" in line or "FAIL" in line:
-                self.problems.append(f"the device said: {line}")
-        for wanted in self.expected:
-            if not any(wanted in line for line in self.lines):
-                self.problems.append(f"the device never said {wanted!r}")
-        return self.problems
+        return problems

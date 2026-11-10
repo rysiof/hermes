@@ -1,0 +1,23 @@
+/* A machine as RPMsg's remote, slot 1. See docs/DESIGN.md section 7.65. */
+&ivshmem0 {
+    status = "okay";
+};
+
+/ {
+    ivshmem_mbox0: ivshmem-mbox {
+        compatible = "hermes,ivshmem-mbox";
+        ivshmem = <&ivshmem0>;
+        peer-table = <0x0>;
+        slot = <1>;
+    };
+
+    ipc0: ipc0 {
+        compatible = "zephyr,ipc-openamp-static-vrings";
+        role = "remote";
+        memory-region = <&ivshmem0_shm_rpmsg>;
+        mbox = <&ivshmem_mbox0>;
+        tx-channel = <1>;
+        rx-channel = <1>;
+        hermes,device-address = <0x0>;
+    };
+};

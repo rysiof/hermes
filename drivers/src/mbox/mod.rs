@@ -5,6 +5,9 @@ pub use hermes_kcore::mbox::{Mbox, MboxError};
 /// How to find a mailbox, by its class alone.
 pub type MboxRef = &'static dyn Mbox;
 
+#[cfg(CONFIG_MBOX_IVSHMEM)]
+pub mod ivshmem;
+
 #[cfg(CONFIG_MBOX_BCM2835)]
 pub mod bcm2835 {
     //! Between the ARM and the VideoCore on a Raspberry Pi. It's polled: nothing's connected to its
