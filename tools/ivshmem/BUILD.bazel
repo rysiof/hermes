@@ -1,0 +1,20 @@
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
+
+# An ivshmem server for QEMU's ivshmem-doorbell, and a peer on it from the host, written from QEMU's
+# docs/specs/ivshmem-spec.rst: the runner serves machines sharing memory with these. See docs/DESIGN.md §7.65.
+py_library(
+    name = "lib",
+    srcs = [
+        "ivshmem_client.py",
+        "ivshmem_server.py",
+    ],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "ivshmem_test",
+    size = "small",
+    srcs = ["ivshmem_test.py"],
+    deps = [":lib"],
+)

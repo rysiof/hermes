@@ -35,6 +35,8 @@ import tap_peer
 import serial_peer
 import echo_peer
 import usbredir_peer
+import ivshmem_server
+import peer_machine
 
 # QEMU exit status meaning success, per exit mechanism.
 SUCCESS_STATUS = {
@@ -1157,6 +1159,25 @@ def main():
     parser.add_argument(
         "--usbredir-expect", action="append", default=[], help="A line the USB device's console has to include."
     )
+    parser.add_argument(
+        "--ivshmem",
+        help="Serve shared memory of SIZE bytes with VECTORS doorbells to each peer, as SIZE:VECTORS: at"
+        " {ivshmem_shm} and {ivshmem_socket} in QEMU's arguments and the peer machine's. See"
+        " tools/ivshmem/ivshmem_server.py.",
+    )
+    parser.add_argument(
+        "--peer-machine",
+        help="Another image, by its script, in a QEMU of its own beside the test's: see peer_machine.py.",
+    )
+    parser.add_argument("--peer-machine-arg", action="append", default=[], help="An argument for its QEMU.")
+    parser.add_argument(
+        "--peer-machine-expect", action="append", default=[], help="A line the peer machine's console has to include."
+    )
+    parser.add_argument(
+        "--host-peer",
+        help="A program on the host beside the machines, given --host-peer-arg: see peer_machine.HostPeer.",
+    )
+    parser.add_argument("--host-peer-arg", action="append", default=[])
     args = parser.parse_args()
     if args.scenario:
         return run_scenario(args)
@@ -1210,6 +1231,29 @@ def main():
     if args.usbredir_device:
         usb_device = usbredir_peer.DevicePeer(args.usbredir_device, args.usbredir_expect)
         args.qemu_arg = usb_device.substitute(args.qemu_arg)
+
+    shared = None
+    peer_args = list(args.peer_machine_arg)
+    host_peer_args = list(args.host_peer_arg)
+    if args.ivshmem:
+        size, vectors = (int(part, 0) for part in args.ivshmem.split(":"))
+        shared = ivshmem_server.Server(size, vectors)
+
+        def substitute(arguments):
+            return [
+                arg.replace("{ivshmem_shm}", shared.shm_path).replace("{ivshmem_socket}", shared.socket_path)
+                for arg in arguments
+            ]
+
+        args.qemu_arg = substitute(args.qemu_arg)
+        peer_args = substitute(peer_args)
+        host_peer_args = substitute(host_peer_args)
+    other_machine = None
+    if args.peer_machine:
+        other_machine = peer_machine.PeerMachine(args.peer_machine, peer_args, args.peer_machine_expect)
+    host_peer = None
+    if args.host_peer:
+        host_peer = peer_machine.HostPeer(args.host_peer, host_peer_args)
 
     audio_wav = None
     if args.audio_expect:
@@ -1312,6 +1356,13 @@ def main():
         problems += frames.finish()
     if usb_device:
         problems += usb_device.finish()
+    if host_peer:
+        problems += host_peer.finish()
+    if other_machine:
+        problems += other_machine.finish()
+    if shared:
+        print(f"ivshmem: peers {shared.connected()} came", flush=True)
+        shared.close()
     if args.air_check:
         problems += check_air(args)
     log_problems = check_logs(args, output)

@@ -175,7 +175,16 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" {secure}--consol
                 for f in ctx.attr.semihost_put
             ] + ['--semihost-expect="{}"'.format(f) for f in ctx.attr.semihost_expect] + (
                 ['--usbredir-device="{}"'.format(ctx.executable.usbredir_device.short_path)] if ctx.attr.usbredir_device else []
-            ) + ['--usbredir-expect="{}"'.format(e) for e in ctx.attr.usbredir_expect]),
+            ) + ['--usbredir-expect="{}"'.format(e) for e in ctx.attr.usbredir_expect] + (
+                ['--ivshmem="{}"'.format(ctx.attr.ivshmem)] if ctx.attr.ivshmem else []
+            ) + (
+                ['--peer-machine="{}"'.format(ctx.executable.peer_machine.short_path)] if ctx.attr.peer_machine else []
+            ) + ['--peer-machine-arg="{}"'.format(a) for a in ctx.attr.peer_machine_args] + [
+                '--peer-machine-expect="{}"'.format(e)
+                for e in ctx.attr.peer_machine_expect
+            ] + (
+                ['--host-peer="{}"'.format(ctx.executable.host_peer.short_path)] if ctx.attr.host_peer else []
+            ) + ['--host-peer-arg="{}"'.format(a) for a in ctx.attr.host_peer_args]),
         ),
     )
     expected = [f for f in (ctx.file.log_expect, ctx.file.telemetry_expect, ctx.file.session, ctx.file.transcript, ctx.file.audio_expect, ctx.file.can_peer, ctx.file.disk_peer, ctx.file.frame_peer, ctx.file.serial_peer) if f] + ctx.files.peer_data
@@ -188,6 +197,10 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" {secure}--consol
         runfiles = runfiles.merge(ctx.attr.air_check[DefaultInfo].default_runfiles)
     if ctx.attr.usbredir_device:
         runfiles = runfiles.merge(ctx.attr.usbredir_device[DefaultInfo].default_runfiles)
+    if ctx.attr.peer_machine:
+        runfiles = runfiles.merge(ctx.attr.peer_machine[DefaultInfo].default_runfiles)
+    if ctx.attr.host_peer:
+        runfiles = runfiles.merge(ctx.attr.host_peer[DefaultInfo].default_runfiles)
     runfiles = runfiles.merge(ctx.runfiles(files = ctx.files.renode_peers))
     if board.get("emulator") == "renode":
         runfiles = runfiles.merge(_renode_runfiles(ctx))
@@ -254,6 +267,15 @@ _hermes_qemu_test = rule(
         # see docs/DESIGN.md §7.64.
         "usbredir_device": attr.label(executable = True, cfg = "target"),
         "usbredir_expect": attr.string_list(),
+        # Two machines sharing memory, and doorbells between them, through ivshmem: "SIZE:VECTORS" served
+        # by tools/ivshmem, another hermes_image in a QEMU of its own, and perhaps a program on the host
+        # as a third peer. See docs/DESIGN.md §7.65.
+        "ivshmem": attr.string(),
+        "peer_machine": attr.label(executable = True, cfg = "target"),
+        "peer_machine_args": attr.string_list(),
+        "peer_machine_expect": attr.string_list(),
+        "host_peer": attr.label(executable = True, cfg = "exec"),
+        "host_peer_args": attr.string_list(),
         "_runner": attr.label(
             default = "//tools/qemu_runner",
             cfg = "target",
@@ -444,7 +466,7 @@ def _cpu_tags(board, tags):
         return []
     return ["cpu:{}".format(cpus)]
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = [], disk_peer = None, disk_peer_args = [], power_cuts = 0, coredump = False, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], golden = [], echo_peer = False, echo_peer_expect = [], c = None, renode_peers = [], air_check = None, air_check_args = [], renode_inject = [], semihost_put = [], semihost_expect = [], usbredir_device = None, usbredir_expect = []):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = [], disk_peer = None, disk_peer_args = [], power_cuts = 0, coredump = False, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], golden = [], echo_peer = False, echo_peer_expect = [], c = None, renode_peers = [], air_check = None, air_check_args = [], renode_inject = [], semihost_put = [], semihost_expect = [], usbredir_device = None, usbredir_expect = [], ivshmem = "", peer_machine = None, peer_machine_args = [], peer_machine_expect = [], host_peer = None, host_peer_args = []):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
@@ -534,6 +556,13 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
     `-device usb-redir`. Its console has to include each of `usbredir_expect`. See
     `tools/qemu_runner/usbredir_peer.py`.
 
+    `ivshmem`, as "SIZE:VECTORS", has the runner serve that much shared memory, with that many doorbells to each
+    peer, from `tools/ivshmem`: `{ivshmem_shm}` and `{ivshmem_socket}` in `qemu_args` and `peer_machine_args`
+    are its file and socket. `peer_machine` is another `hermes_image`'s `<name>_<board>`, run in a QEMU of its
+    own with `peer_machine_args` added, whose console has to include each of `peer_machine_expect`; `host_peer`
+    is a program on the host, given `host_peer_args`, that has to end by itself with 0. See
+    `tools/qemu_runner/peer_machine.py` and docs/DESIGN.md §7.65.
+
     `renode_peers` are other nodes on Renode, each the name of a `hermes_image` whose `<name>_<board>` is run
     in a machine of its own beside the test's, their radios on one IEEE 802.15.4 medium, their consoles' lines
     in the output as `nodeN: ...`, and what's on the air captured: see `tools/qemu_runner/renode_radio.py`.
@@ -600,6 +629,12 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             semihost_expect = semihost_expect,
             usbredir_device = usbredir_device if "qemu" in BOARDS[board] else None,
             usbredir_expect = usbredir_expect,
+            ivshmem = ivshmem,
+            peer_machine = peer_machine if "qemu" in BOARDS[board] else None,
+            peer_machine_args = peer_machine_args,
+            peer_machine_expect = peer_machine_expect,
+            host_peer = host_peer,
+            host_peer_args = host_peer_args,
             secure_image = BOARDS[board].get("secure_image"),
             renode_platform = BOARDS[board].get("renode_platform"),
             size = size,
