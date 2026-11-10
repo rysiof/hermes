@@ -6400,8 +6400,9 @@ after one did, and none is in Zephyr's drivers, which haven't met these models:
   frames without asking the device again in between, and stops only when the device's receive returns 0: e1000e's does when it's out
   of descriptors, and igb's raises `RXO` and drops it. A real controller drops too, so the driver is right as it is, but
   `net_peer.RawPeer` assumed a link that loses nothing after its burst of 3,000 malformed frames, and sent its last datagram once.
-  It now paces that burst at about what the network thread takes when it's pacing itself, and asks for the last one until it's
-  answered. The flood after it is for overrunning, and is run as before.
+  It now paces that burst by the image itself: every 16 frames, fewer than any ring holds, it waits for the echo of a
+  datagram sent after them (a fixed pause, tried first, was overrun by host stalls, 1 run in 10 of `raw_igb_qemu_arm64`), and
+  asks for the last one until it's answered. The flood after it is for overrunning, and is run as before.
 - **QEMU's GEM keeps a copy of the receive descriptor it's at**, and only reads it again after taking a frame, or when `NWCTRL` is
   written with receiving on. One it found taken stays taken to it, as "buffer not available", however many are given back. The driver
   writes `NWCTRL` again when it's given back what was waited for, as Linux's macb does on that interrupt; the model does the same, and

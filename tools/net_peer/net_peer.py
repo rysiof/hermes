@@ -1188,13 +1188,17 @@ class RawPeer:
                 del frame[rng.randrange(len(frame)) :]
             if len(frame) >= 14:
                 self.send_frame(bytes(frame))
-            if index % 8 == 0:
-                self.drain()
-                # A breath for the image to take them in, at about the most its network thread takes when it's
-                # pacing itself (CONFIG_NET_RX_BUDGET a round, then a rest): these are to be looked at, not to
-                # overrun a ring that drops, as QEMU's igb does, rather than holding QEMU back, as virtio-net and
-                # e1000e do. The flood afterwards is for overrunning.
-                time.sleep(0.003)
+            if index % 16 == 15:
+                # These are to be looked at, not to overrun a ring that drops, as QEMU's igb does, rather than
+                # holding QEMU back, as virtio-net and e1000e do; the flood afterwards is for overrunning. So every
+                # 16, fewer than any ring here holds, wait for the image to echo a datagram sent after them, which
+                # it can only do once it has taken them in. A pause of a fixed length was overrun by host stalls.
+                mark = b"sync%05d" % index
+                self.asking_until(
+                    self.ethernet(0x0800, self.ipv4(17, self.udp(self.GUEST_PORT, mark))),
+                    self.is_udp_echo(mark),
+                    f"the echo of {mark!r}",
+                )
 
 
 def parse_usernet(text):
