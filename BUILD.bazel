@@ -17,6 +17,7 @@ filegroup(
         "//kernel:Kconfig.gui",
         "//kernel:Kconfig.lowpan",
         "//kernel:Kconfig.net",
+        "//kernel:Kconfig.usbd",
         "//lib/c:Kconfig",
     ],
 )

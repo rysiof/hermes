@@ -1,0 +1,58 @@
+menu "USB device"
+
+menuconfig USB_DEVICE_STACK_NEXT
+	bool "USB device stack: hermes::usbd"
+	depends on (UDC_VIRTUAL || UDC_USBREDIR) && MULTITHREADING
+	help
+	  Zephyr's usb/device_next: chapter 9's standard requests, the
+	  control pipe, endpoints that halt, and the classes below, on the
+	  device controller Kconfig chooses. See docs/DESIGN.md section 7.64.
+
+if USB_DEVICE_STACK_NEXT
+
+config USBD_THREAD_STACK_SIZE
+	int "The stack of a controller's thread"
+	default 8192
+	help
+	  usbredir's controller has a thread that moves what's come over its
+	  UART into the device and answers.
+
+config USBD_SHELL
+	bool "A usbd command in the shell"
+	default y
+	depends on SHELL
+
+config USBD_CDC_ACM_CLASS
+	bool "CDC ACM: a serial port for the host"
+
+config USBD_CDC_ACM_RX_SIZE
+	int "Bytes from the host kept until they're read"
+	default 1024
+	depends on USBD_CDC_ACM_CLASS
+	help
+	  At least a packet, 512 bytes at high speed, or a packet never fits.
+
+config USBD_CDC_ACM_TX_SIZE
+	int "Bytes for the host kept until it asks for them"
+	default 1024
+	depends on USBD_CDC_ACM_CLASS
+
+config USBD_HID_SUPPORT
+	bool "HID: a keyboard, with the boot protocol"
+
+config USBD_HID_IN_BUF_COUNT
+	int "Reports kept until the host asks for them"
+	default 8
+	depends on USBD_HID_SUPPORT
+
+config USBD_MSC_CLASS
+	bool "Mass storage: Bulk-Only Transport and SCSI, on a RAM disk"
+
+config DISK_RAM_VOLUME_SIZE
+	int "The RAM disk's size, in KiB"
+	default 64
+	depends on USBD_MSC_CLASS
+
+endif
+
+endmenu

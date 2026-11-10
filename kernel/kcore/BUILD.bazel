@@ -156,6 +156,22 @@ rust_test(
     }),
 )
 
+# The USB device stack alone: chapter 9, the control pipe, the classes against the host side's own class
+# drivers over a virtual bus, and usbredir's protocol: §7.64.
+rust_test(
+    name = "kcore_usbd_test",
+    size = "small",
+    args = ["usbd::"],
+    crate = ":kcore",
+    edition = "2024",
+    # Every test binary holds Thread's, whose MLE is tested with the kernel's own crypto.
+    deps = ["//kernel/crypto"],
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)
+
 # IEEE 802.15.4, 6LoWPAN and Thread's MLE alone, for their mutations to be quick about: §7.50.
 rust_test(
     name = "kcore_lowpan_test",

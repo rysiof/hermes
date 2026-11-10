@@ -1,0 +1,129 @@
+load("//build:defs.bzl", "hermes_image", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS_WITH_RAM")
+
+# Zephyr's own test path: the device stack on a virtual bus, with the host side's class drivers on the
+# other end in the same image, on every board with the RAM for it. Both ends are Hermes's.
+hermes_test(
+    name = "virtual",
+    srcs = ["virtual.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS_WITH_RAM,
+    conf = "virtual.conf",
+    timeout_secs = 60,
+)
+
+# A device in one machine and the host in another, with QEMU between: the device's controller speaks
+# usbredir's protocol on its second UART, whose socket QEMU's usb-redir in the host's machine reads, and
+# plugs into its qemu-xhci, for the host stack of §7.44. See docs/DESIGN.md §7.64.
+#
+# The devices are on the boards with a second UART, as the modem's: virt's second PL011, the AN385's UART 1
+# and q35's COM2.
+DEVICE_BOARDS = ["qemu_arm64", "qemu_cortex_m3", "qemu_x86_64"]
+
+# The hosts are the boards with xHCI, as tests/usb's. arm64's virt has a NIC of its own unless told
+# otherwise, which would take the controller's slot.
+HOST_BOARDS = ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"]
+
+_REDIR = [
+    "-nic",
+    "none",
+    "-device",
+    "qemu-xhci,id=xhci,addr=2",
+    "-chardev",
+    "socket,id=redir,path={usbredir}",
+    "-device",
+    "usb-redir,chardev=redir,bus=xhci.0",
+]
+
+hermes_image(
+    name = "acm_device",
+    srcs = ["acm_device.rs"],
+    boards = DEVICE_BOARDS,
+    conf = "acm_device.conf",
+    overlay = "usbredir.overlay",
+)
+
+# Each host board has a device on a different board, so that every one of each is shown.
+[
+    hermes_test(
+        name = "redir_acm" + suffix,
+        srcs = ["redir_acm.rs"],
+        boards = [host],
+        conf = "host.conf",
+        overlay = "host.overlay",
+        qemu_args = _REDIR,
+        size = "medium",
+        timeout_secs = 120,
+        usbredir_device = ":acm_device_" + device,
+        usbredir_expect = [
+            "usbd: configured at address Some((1, 1))",
+            "usbd: LINE 115200 801",
+        ],
+        deps = ["//drivers"],
+    )
+    for host, device, suffix in [
+        ("qemu_x86_64", "qemu_arm64", ""),
+        ("qemu_arm64", "qemu_cortex_m3", "_from_m3"),
+        ("qemu_riscv64", "qemu_x86_64", "_from_x86"),
+    ]
+]
+
+hermes_image(
+    name = "hid_device",
+    srcs = ["hid_device.rs"],
+    boards = DEVICE_BOARDS,
+    conf = "hid_device.conf",
+    overlay = "usbredir.overlay",
+)
+
+# A keyboard: the host stack's boot protocol, and the device's interrupt endpoint polled through usb-redir.
+[
+    hermes_test(
+        name = "redir_hid" + suffix,
+        srcs = ["redir_hid.rs"],
+        boards = [host],
+        conf = "host.conf",
+        overlay = "host.overlay",
+        qemu_args = _REDIR,
+        size = "medium",
+        timeout_secs = 120,
+        usbredir_device = ":hid_device_" + device,
+        usbredir_expect = [
+            "usbd: boot protocol",
+            "usbd: typed",
+        ],
+        deps = ["//drivers"],
+    )
+    for host, device, suffix in [
+        ("qemu_x86_64", "qemu_cortex_m3", ""),
+        ("qemu_arm64", "qemu_x86_64", "_from_x86"),
+    ]
+]
+
+hermes_image(
+    name = "msc_device",
+    srcs = ["msc_device.rs"],
+    boards = DEVICE_BOARDS,
+    conf = "msc_device.conf",
+    overlay = "usbredir.overlay",
+)
+
+# A disk: Bulk-Only Transport and SCSI through usb-redir, FAT both ways.
+[
+    hermes_test(
+        name = "redir_msc" + suffix,
+        srcs = ["redir_msc.rs"],
+        boards = [host],
+        conf = "host_storage.conf",
+        overlay = "host.overlay",
+        qemu_args = _REDIR,
+        size = "medium",
+        timeout_secs = 120,
+        usbredir_device = ":msc_device_" + device,
+        usbredir_expect = ["usbd: the host wrote: written by the host over usbredir"],
+        deps = ["//drivers"],
+    )
+    for host, device, suffix in [
+        ("qemu_x86_64", "qemu_x86_64", ""),
+        ("qemu_riscv64", "qemu_arm64", "_from_arm64"),
+    ]
+]

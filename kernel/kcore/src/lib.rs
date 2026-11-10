@@ -113,6 +113,7 @@ pub mod timing;
 pub mod trace;
 pub mod uart;
 pub mod usb;
+pub mod usbd;
 pub mod utf8;
 pub mod uuid;
 pub mod virtio;

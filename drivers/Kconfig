@@ -579,6 +579,49 @@ config UHC_XHCI
 	  Command and event rings, slots, contexts and a transfer ring for each
 	  endpoint, with interrupter 0 by MSI on x86 and INTx elsewhere.
 
+config UDC_DRIVER
+	bool "USB device controllers"
+	help
+	  What a USB device stack runs on. Nothing in QEMU is a device
+	  controller for a guest, so there are two of Hermes's own below.
+
+config UDC_VIRTUAL
+	bool "A virtual device controller, with a bus in the image"
+	depends on UDC_DRIVER
+	help
+	  Zephyr's udc_virtual: the device's packets taken from a bus in the
+	  same image, for UHC_VIRTUAL's host to drive.
+
+config UHC_VIRTUAL
+	bool "The virtual bus's host controller"
+	depends on UDC_VIRTUAL
+	help
+	  Zephyr's uhc_virtual: the host side's pipes over the virtual bus, so
+	  that its class drivers drive the device's classes in one image.
+
+config UDC_USBREDIR
+	bool "A device controller whose bus is usbredir's protocol, on a UART"
+	depends on UDC_DRIVER && UART_INTERRUPT_DRIVEN && !UDC_VIRTUAL
+	help
+	  The device as a usbredir usb-host, on the UART chosen as
+	  hermes,usbredir-uart: QEMU's usb-redir in another machine, reading
+	  the same socket, plugs it into one of its host controllers. Not in
+	  Zephyr.
+
+config UDC_USBREDIR_RX_SIZE
+	int "Bytes from usbredir's UART kept until they're taken"
+	default 4096
+	depends on UDC_USBREDIR
+
+config UDC_USBREDIR_BUFFER_SIZE
+	int "The largest usbredir packet either way, with its headers"
+	default 16448
+	depends on UDC_USBREDIR
+	help
+	  A bulk transfer longer than this, less its 26 bytes of headers, is
+	  refused. The host stack's are 8 KiB at most; QEMU joins several of a
+	  host's into one when it can.
+
 config DISPLAY
 	bool "Displays"
 	default y

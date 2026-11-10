@@ -4502,8 +4502,8 @@ Hermes had no USB at all. Now it has Zephyr's host role, `usb/host` and `uhc`: a
 root ports and behind hubs given an address and a configuration, and class drivers that make a USB stick a disk for FAT, a
 keyboard an input device and a USB serial adapter a UART. The other end of everything is QEMU's own device models, which
 were written by other people from the same specifications: `qemu-xhci` and `nec-usb-xhci`, `usb-storage`, `usb-kbd`,
-`usb-serial` and `usb-hub`. The device side, Zephyr's `usb/device_next` and `udc`, is still absent: §7.50 has why Renode's
-USBD doesn't change that.
+`usb-serial` and `usb-hub`. The device side, Zephyr's `usb/device_next` and `udc`, is §7.64's, and a Hermes device there, in
+another QEMU behind `usb-redir`, is what this host's CDC ACM class runs against.
 
 | | Where | Kconfig | Against |
 |---|---|---|---|
@@ -4609,11 +4609,11 @@ SET_CONTROL_LINE_STATE, then the data interface's two bulk endpoints. A serial p
 | Each way BOT can go wrong, and its recovery | *model* | QEMU's `usb-storage` never does: a disk on the host with a CSW with the wrong signature, tag, size or residue, a phase error, a STALLed data stage or CSW, and a failed command |
 | Boot keyboard | *runs* | `usb-kbd` at high speed on three boards and full speed on one, `sendkey` from the monitor |
 | FTDI serial | *runs* | `usb-serial`, lines both ways against a peer on the host, one of 2000 bytes across more than 30 packets, and a byte at a time |
-| CDC ACM | *model* | Against a device on the host: QEMU has no CDC ACM function |
+| CDC ACM | *runs* | Against §7.64's Hermes device in another machine, through QEMU's `usb-redir`: QEMU has no CDC ACM function of its own. Reads are whole packets, 512 bytes at high speed, since that device showed 64 was babble |
 | A transfer taken back after a timeout | *model* | Against `usb::xhci::model` on the host, whose device NAKs for longer than anyone waits: nothing QEMU has holds a transfer up |
 | Isochronous endpoints, streams, USB 3 hubs, a TT, several configurations or alternate settings, suspend and resume, several controllers, more than 8 devices | *absent* | |
 | EHCI, OHCI and UHCI, which QEMU also has | *absent* | xHCI takes every speed |
-| The device side, `udc`, and so DFU over USB | *absent* | Renode 1.17.0's nRF52840 USBD has no OUT path: §7.50 |
+| The device side, `udc` | *runs* | §7.64, against this host through QEMU's `usb-redir`. DFU over USB is still *absent* |
 
 What's tried: `tests/usb:storage`, `keyboard`, `keyboard_full_speed`, `hotplug`, `hotplug_nec`, `serial` and `hub`, 19 runs
 on the three boards; `samples/usb_host` and `samples/usb_shell` on the same three; `//kernel/kcore:kcore_usb_test`, 44
@@ -6728,6 +6728,158 @@ arrange on demand.
 **Not done.** x86, where a line's vector is fixed by its number, so the LAPIC's priority classes order lines by number, not by
 the priority they're connected with: nesting there needs vectors given out by priority, as Zephyr's `IRQ_CONNECT` does.
 Xtensa, MIPS, SPARC and the simulator, whose controllers this didn't touch. AArch64 with FP, above.
+
+### 7.64 A USB device stack: chapter 9, CDC ACM, HID and mass storage, through QEMU's usb-redir to the host of §7.44
+
+Hermes had USB's host side (§7.44) and nothing of its device side: nothing in QEMU is a USB host for a guest's device
+controller, and Renode's nRF52840 USBD can't be written to (§7.50). Now it has Zephyr's `usb/device_next` and `udc`: a
+device, its classes, and two controllers, Zephyr's virtual one and one of Hermes's own whose bus is usbredir's protocol on a
+UART. That second one is how a stranger gets to be on the other end. QEMU's `usb-redir` is the usb-guest half of usbredir,
+the protocol SPICE and `usbredirserver` use to put a USB device on one machine into another: it plugs whatever the far end
+of its chardev says it is into one of its emulated host controllers. So a Hermes image in one QEMU, speaking the usb-host half
+on its second UART, is a device on a `qemu-xhci` in another QEMU, where the host stack of §7.44 enumerates and drives it.
+QEMU's USB core, its xHCI and libusbredirparser are the third parties in between, and none of them is Hermes's.
+
+| | Where | Kconfig | Against |
+|---|---|---|---|
+| The device: descriptors, chapter 9, the control pipe, endpoints, halts and toggles | `hermes_kcore::usbd::{device, desc}`, `hermes::usbd` | `USB_DEVICE_STACK_NEXT`, `USBD_THREAD_STACK_SIZE` | QEMU's usb-redir and xHCI and the host of §7.44; the host side's own class drivers on the virtual bus |
+| A virtual bus in the image: the device's controller and the host's | `hermes_kcore::usbd::host`, `hermes::usbd::virtual_bus` | `UDC_DRIVER`, `UDC_VIRTUAL`, `UHC_VIRTUAL` | Itself, on 41 boards |
+| usbredir's usb-host, on a UART | `hermes_kcore::usbd::usbredir`, `hermes::usbd::usbredir` | `UDC_USBREDIR`, `UDC_USBREDIR_RX_SIZE`, `UDC_USBREDIR_BUFFER_SIZE` | QEMU 10.1.5's `usb-redir` and libusbredirparser 0.15 |
+| CDC ACM, as a `Uart` | `hermes_kcore::usbd::cdc_acm`, `hermes::usbd::cdc_acm` | `USBD_CDC_ACM_CLASS`, `USBD_CDC_ACM_RX_SIZE`, `USBD_CDC_ACM_TX_SIZE` | The host stack's `USBH_CDC_ACM`, through usb-redir |
+| HID: a keyboard, boot and report protocol | `hermes_kcore::usbd::hid`, `hermes::usbd::hid` | `USBD_HID_SUPPORT`, `USBD_HID_IN_BUF_COUNT` | The host stack's `USBH_HID` and SeaBIOS, through usb-redir |
+| Mass storage: Bulk-Only Transport and SCSI on a RAM disk | `hermes_kcore::usbd::msc`, `hermes::usbd::msc` | `USBD_MSC_CLASS`, `DISK_RAM_VOLUME_SIZE` | The host stack's `USBH_MSC_CLASS` and FAT, through usb-redir |
+| `usbd status` | `hermes::usbd` | `USBD_SHELL` | |
+
+**The device** is driven a packet at a time, as a controller sees the bus: a SETUP, then IN and OUT tokens on an endpoint,
+each answered with data, an ACK, a NAK or a STALL. Zephyr's controllers take whole transfers in `net_buf`s and split them
+themselves; here a controller that's given whole transfers, as usbredir's is, splits them, so that the control pipe's stages
+and every endpoint's packets are the device's one engine, tested on the host. A class is a `Class`: its interfaces, numbered
+from 0, its endpoints, by their index in its own list, its descriptors, written through a `Writer` that numbers them as the
+device placed them, and the requests to its interfaces and endpoints. The device owns none of its classes. Every call that might
+reach one is given them as `&mut [&mut dyn Class]`, so that each lives where its own users reach it, and the kernel keeps all
+of them and the device behind one lock. Endpoints are numbered in the order classes are bound, the next number each way, and
+interfaces likewise; a device with a class of more than one interface says it's a composite with interface associations, class
+`0xef`, as Zephyr's does.
+
+**Chapter 9.** The default, address and configured states, and what each allows: SET_ADDRESS only before a configuration,
+taking effect once its status stage is done, so that the status stage itself goes to address 0; SET_CONFIGURATION only once
+addressed, which starts every endpoint again, halts and toggles cleared and settings back to 0, even when it's the
+configuration already chosen; interfaces and endpoints other than EP0 only once configured. GET_DESCRIPTOR has the device,
+the configuration, strings in US English only, the device qualifier and the other speed's configuration for a device that can
+go at high speed, which a full speed device refuses as it must, and a BOS with USB 2.0's extension (no LPM), with bcdUSB 2.01.
+GET_STATUS, CLEAR_FEATURE and SET_FEATURE on the device (self-powered, and remote wakeup if the device says it can), and on
+endpoints (halt). GET_INTERFACE and SET_INTERFACE, refusing a setting a class hasn't got. A class's own descriptors, HID's
+report descriptor, come by GET_DESCRIPTOR to its interface. Vendor requests to the device, `USBD_VREQ_SUPPORT`, are *absent*.
+
+**The control pipe.** An IN request's answer is made at its SETUP and sent in 64-byte packets, cut to what was asked for; one
+that's shorter than asked and a whole number of packets ends with a zero-length packet, or the host would wait for more. The
+host may end the data stage early with its status. An OUT request's data is gathered up to its wLength, no more, and the
+request done when it's all come, so a refusal is a STALL of its status stage. A STALL lasts until the next SETUP.
+
+**Endpoints.** A halted endpoint answers STALL until CLEAR_FEATURE(ENDPOINT_HALT), which also starts its toggle again, and
+which the class is told of. A class halts its own by answering STALL, as Zephyr's `usbd_ep_set_halt`. Each endpoint's DATA0 and
+DATA1 are kept: an OUT packet with the toggle that's already been taken is one sent again because its ACK was lost, and is
+ACKed and dropped. More than a packet is babble, and halts the endpoint. Remote wakeup is signalled only while suspended and
+once the host has enabled it.
+
+**The virtual bus.** `UDC_VIRTUAL` is the device's entry points under the stack's lock, a packet at a time, so the device's own
+users get in between; `UHC_VIRTUAL` is a host on it, `hermes_kcore::usbd::host::VirtualHost`, which is
+`hermes_kcore::usb::Pipes`, so the host side's own class drivers, written against QEMU's devices for §7.44, drive these
+classes: enumeration, `start_cdc_acm`, `start_boot_keyboard` and Bulk-Only Transport, all from `hermes_kcore::usb`. The host
+keeps its own toggles and checks the device's against them. A NAK waits a millisecond, or until the device's side has moved
+something. On the host, kcore's tests run the same host against each class with the device borrowed whole.
+
+**usbredir.** The bridge is usbredir 0.7's usb-host for one device, with `N` bytes for its largest packet either way. Its
+hello has 32-bit ids, as both sides' must, and offers what QEMU needs before it will put a device on an xHCI controller,
+64-bit ids, 32-bit bulk lengths and endpoint sizes, and the device's version; after the guest's hello, ids are 64 bits if both
+have them. Before the device is plugged in, and after each SET_CONFIGURATION and SET_INTERFACE, it says what the device is made
+of, its endpoints' kinds, intervals, interfaces and sizes and its interfaces' classes, read from the device's own
+configuration descriptor in its present settings, as `usbredirhost` reads a real device's. Control transfers are run through
+the device's control pipe, all their stages at once. The protocol has packets of its own for what a host controller does to
+a device rather than asks of it: a reset, SET_CONFIGURATION and SET_INTERFACE, which are made into standard requests here.
+QEMU keeps SET_ADDRESS to itself, as a usb-host's device has its own address already, so after each reset the device is given
+one. Bulk and interrupt OUT transfers are split into packets; an IN is kept until its endpoint gives a short packet or all that
+was asked, gathering one at a time, each endpoint's oldest first; a cancel answers one still waiting as cancelled. Interrupt IN
+endpoints are polled once the guest asks with `start_interrupt_receiving`, and what they give is sent as it comes, with ids from
+0. An OUT the device has no room for is kept, and nothing more is read from the stream until it's taken, which holds the guest
+back; a cancel of such an OUT can't be read until then. A packet longer than `N` is refused as invalid and passed over.
+Isochronous streams, bulk streams and buffered bulk receiving are refused, and *absent*. In the kernel, the UART chosen as
+`hermes,usbredir-uart` (QEMU's second `-serial`) fills a ring from its receive interrupt, and a thread gives the bridge what's
+come and lets it go on with what's waiting, woken by the interrupt and by a class's user with something new.
+
+**Two machines.** `hermes_test`'s `usbredir_device` is a `hermes_image` of a board with a second UART, run in a QEMU of its own
+by `tools/qemu_runner/usbredir_peer.py`, beside the test's QEMU, which has `qemu-xhci` and `usb-redir` on a socket. Both connect
+to sockets of the runner's, which passes the bytes between as they are, with one exception, the first surprise: `usb-redir`
+says hello as soon as it's connected, and a PL011 that's been sent a byte before its machine has finished starting loses it
+when QEMU resets the machine, so the device never saw the hello's first byte. The relay holds what the host's QEMU sends until
+the device has said its own hello. The device's console comes out as `device:` lines, which have to include what the test
+says; a panic, a `FAIL` or the machine ending by itself fails the run.
+
+`tests/usbd` puts devices on `qemu_arm64` (virt's second PL011), `qemu_cortex_m3` (the AN385's UART 1) and `qemu_x86_64`
+(COM2), and hosts on `qemu_x86_64`, `qemu_arm64` and `qemu_riscv64`, each host with a device on another board:
+
+- `redir_acm` (three pairs): the host stack finds a CDC ACM port at high speed, sets 115200 8N1 and DTR and RTS, which the
+  device reports back, and sends lines that come back in capitals, one of 3000 bytes across several packets and more than the
+  device's rings, and a byte at a time through `Uart`;
+- `redir_hid` (two pairs): the host puts the keyboard in the boot protocol and reads `hermes` and a shifted A as presses and
+  releases from its interrupt endpoint, every 8 ms at high speed;
+- `redir_msc` (two pairs): the host mounts the FAT the device made on its RAM disk, reads the device's file and writes its own,
+  which the device reads through its own filesystem, and 40 KiB of sectors, more than the host's 8 KiB transfers, go both ways.
+
+`tests/usbd:virtual` runs a composite device of all three on the virtual bus with the host side's class drivers, on 41 boards:
+every one but those with too little RAM (`ALL_BOARDS` and `PORT_BOARDS_WITH_RAM`), the Cortex-M0's 16 KiB among those left out.
+
+What the strangers turned up:
+
+- **The host was wrong.** §7.44's serial ports read 64 bytes at a time, an FT232's packet. A CDC ACM device at high speed
+  sends 512, which into a 64-byte transfer is babble: the long line failed. The host now reads whole packets, and a mutation
+  holds it to that.
+- **SeaBIOS is a USB host too.** On q35 the firmware finds the keyboard first, as it does any USB keyboard, sets it up in the
+  boot protocol and reads what it types until the kernel resets the controller. The device now types over and over, and the
+  host looks for one whole round.
+- **A FAT write is seen before its data.** The device, looking at its own disk while the host writes, found the host's file
+  empty: the directory entry comes first. It waits for the whole line.
+- **A race in the receive path.** The interrupt handler that fills the ring is also called once from the thread that starts the
+  controller, for a UART that only interrupts for what comes later; between a byte read there and its put the interrupt could
+  put the bytes after it first. Seen once, as the guest's hello misread; the handler now holds the kernel lock from
+  the first read to the last put. `kernel/src/modem/uart.rs` has the same pattern.
+
+| What | Label | How it's shown |
+|---|---|---|
+| Chapter 9: states, SET_CONFIGURATION, GET_CONFIGURATION, GET_DESCRIPTOR of the device, the configuration and strings | *runs*, against QEMU's usb-redir and the §7.44 host | Every `redir_` test's enumeration, SeaBIOS's too on q35 |
+| BOS, the device qualifier, the other speed's configuration, GET/SET_INTERFACE, GET_STATUS, a string in another language | *model* | kcore's tests: no host here asks for them |
+| Control transfers: OUT data, IN answers, zero-length packets, STALL | *runs* | SET_LINE_CODING, the class requests, GET_DESCRIPTOR of every kind; a STALL by kcore's tests and the virtual bus |
+| Bulk IN and OUT, short packets, many packets per transfer | *runs* | CDC ACM's lines, BOT's 8 KiB transfers |
+| Interrupt IN | *runs* | The keyboard, by usb-redir's interrupt receiving |
+| Endpoint halts and CLEAR_FEATURE(ENDPOINT_HALT) | *runs* on the virtual bus, *model* otherwise | BOT's cases on the virtual bus and the host; through usb-redir only when something goes wrong, which nothing there makes it |
+| Data toggles, a lost ACK | *model* | kcore's virtual host. usbredir carries transfers, not packets, and QEMU's xHCI none of a device's toggles |
+| SET_ADDRESS from a host | *model* | QEMU keeps it; the virtual bus and kcore's tests send it |
+| Remote wakeup, suspend and resume | *model* | kcore's tests. usbredir has no suspend, and QEMU's xHCI never suspends a port here |
+| CDC ACM: line coding, control lines, data both ways, a `Uart` | *runs*, against QEMU's usb-redir and the §7.44 host | `redir_acm` on three pairs of boards |
+| CDC ACM's SERIAL_STATE notification, SEND_BREAK | *model* | The host stack reads neither |
+| HID boot keyboard: SET_PROTOCOL, SET_IDLE, reports | *runs*, against QEMU's usb-redir, the §7.44 host and SeaBIOS | `redir_hid` on two pairs |
+| HID's report descriptor, GET_REPORT, SET_REPORT's LEDs, GET_IDLE | *runs* on the virtual bus, *model* | The host stack asks none of them; kcore's tests and `virtual` do |
+| Mass storage: BOT, INQUIRY, TEST UNIT READY, REQUEST SENSE, READ CAPACITY(10), READ(10), WRITE(10), a FAT both ways | *runs*, against QEMU's usb-redir and the §7.44 host | `redir_msc` on two pairs |
+| BOT's thirteen cases, a CBW that isn't one and reset recovery, sense for what fails, write protection, MODE SENSE(6), READ FORMAT CAPACITIES | *model* | kcore's tests, the §7.44 host's own BOT on the virtual host, in each case a host can be made to ask for |
+| usbredir: the hello, ids, capabilities, ep_info and interface_info, held transfers, cancels, alternate settings | *runs* where QEMU uses it, *model* for the rest | Nothing here has QEMU cancel a transfer or set an alternate setting, and it always offers every capability; kcore's tests are a guest written from the protocol's document, doing each |
+| The virtual bus, `UDC_VIRTUAL` and `UHC_VIRTUAL` | *runs*, against itself | `tests/usbd:virtual` on 41 boards |
+| CDC ECM and NCM | *absent* | The host stack has no network class to be the other end, and QEMU has none either |
+| DFU, `USBD_DFU` | *absent* | No host here speaks DFU: §7.44 has no class for it, and QEMU none |
+| Isochronous endpoints, UAC2, UVC, MIDI 2.0, Bluetooth HCI over USB, the loopback class | *absent* | |
+| A real device controller, `UDC_DWC2`, `UDC_NRF` and the rest | *absent* | No emulator here has one with a host on the other end (§7.50) |
+| Several configurations, vendor requests to the device (`USBD_VREQ_SUPPORT`), super speed | *absent* | |
+
+What's tried: `tests/usbd:virtual` on 41 boards, `redir_acm`, `redir_hid` and `redir_msc` on seven pairs of machines,
+`samples/usb_cdc_acm` on the same 41 boards as `virtual`, every `tests/usb` test and `samples/usb_host` and `usb_shell` as before,
+and `//kernel/kcore:kcore_usbd_test`, 43 cases on the host. Mutations, `usbd:` in `ci/mutation_test.py`, 41 of them, 4 on QEMU (3
+through usb-redir: the capabilities xHCI needs, the address after a reset, interrupt endpoints never polled; and the boot protocol
+on the virtual bus), with one more in `usb:` for the host's packet-sized reads, also on QEMU: all caught. Three more were tried on
+QEMU and survived, and were taken out, as what they break isn't shown there: the host stack's BOT never expects more than a
+device sends, so the IN endpoint's halt before a short CSW never comes up through usb-redir; its serial port reads whole 512-byte
+packets, so CDC ACM's zero-length packet after a full one is never needed; and the virtual host's wait after a NAK only spares the
+CPU, as the device's thread, more urgent, gets in anyway. Each of the first two is caught on the host instead.
+
+`USBD_SHELL`'s `usbd status` is built by `ci/lint.sh`, and no test runs it.
 
 ## 8. Physical boards
 
