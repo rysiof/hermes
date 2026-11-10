@@ -79,6 +79,8 @@ pub mod input;
 #[cfg(CONFIG_USERSPACE)]
 pub mod ipc;
 pub mod irq;
+#[cfg(CONFIG_IVSHMEM)]
+pub mod ivshmem;
 #[cfg(all(CONFIG_CAN, CONFIG_MULTITHREADING))]
 pub mod isotp;
 #[cfg(CONFIG_J1939)]

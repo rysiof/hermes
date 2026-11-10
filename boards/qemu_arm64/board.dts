@@ -162,6 +162,17 @@
         hermes,systim-jumps-on-timinca;
     };
 
+    /* With `-device ivshmem-plain,addr=7` or `ivshmem-doorbell,addr=7`, of 1 MiB. There's no ITS here to take a
+     * doorbell's MSI-X, so its vectors are words in RAM that are looked at, and this line isn't connected. */
+    ivshmem0: ivshmem {
+        compatible = "qemu,ivshmem";
+        status = "disabled";
+        bar-address = <0x11000000>;
+        window-size = <0x200000>;
+        interrupt-parent = <&gic>;
+        interrupts = <39 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
     virtio_pci: virtio-pci {
         compatible = "hermes,virtio-pci";
         bar-address = <0x10200000>;

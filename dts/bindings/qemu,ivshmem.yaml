@@ -1,0 +1,22 @@
+description: >
+  QEMU's inter-VM shared memory on PCI, -device ivshmem-plain or ivshmem-doorbell, 1af4:1110, found by its ID.
+  Its shared memory goes at bar-address, which must be aligned to its size, then its registers and its MSI-X
+  table, 4 KiB each, all in window-size bytes. A doorbell's vectors interrupt by MSI-X: on x86 at the vectors for
+  its line and the ones after it, under the local APIC; elsewhere each is a word in RAM, looked at instead.
+compatible: "qemu,ivshmem"
+include: base.yaml
+properties:
+  instance:
+    type: int
+    default: 0
+    description: Which of them this is, counting from the top of the hierarchy.
+  bar-address:
+    type: int
+    required: true
+    description: Where its window starts, with the shared memory there.
+  window-size:
+    type: int
+    required: true
+    description: How big the window is.
+  interrupts:
+    required: true
