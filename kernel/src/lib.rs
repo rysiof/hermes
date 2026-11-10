@@ -78,6 +78,8 @@ pub mod i2c;
 pub mod input;
 #[cfg(CONFIG_USERSPACE)]
 pub mod ipc;
+#[cfg(CONFIG_IPM)]
+pub mod ipm;
 pub mod irq;
 #[cfg(CONFIG_IVSHMEM)]
 pub mod ivshmem;

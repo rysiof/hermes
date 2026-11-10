@@ -589,6 +589,7 @@ config IPM_IVSHMEM
 	bool "IPM on an ivshmem doorbell's vector 0"
 	default y
 	depends on IPM && IVSHMEM_DOORBELL && DT_HAS_LINARO_IVSHMEM_IPM_ENABLED
+	select POLL
 
 config IPM_IVSHMEM_EVENT_LOOP_STACK_SIZE
 	int "Stack size of IPM's ivshmem event loop"

@@ -1,0 +1,11 @@
+/* QEMU's ivshmem-doorbell at addr=7, and Zephyr's IPM on its vector 0: see docs/DESIGN.md section 7.65. */
+&ivshmem0 {
+    status = "okay";
+};
+
+/ {
+    ipm_ivshmem0: ipm-ivshmem {
+        compatible = "linaro,ivshmem-ipm";
+        ivshmem = <&ivshmem0>;
+    };
+};

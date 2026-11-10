@@ -85,3 +85,35 @@ hermes_image(
         ("qemu_x86_64", "qemu_arm64", "_from_arm64"),
     ]
 ]
+
+hermes_image(
+    name = "ipm_peer",
+    srcs = ["ipm_peer.rs"],
+    boards = BOARDS,
+    compile_data = ["shared.rs"],
+    overlay = "ipm.overlay",
+    deps = ["//drivers"],
+)
+
+# Zephyr's IPM on the doorbell's vector 0, IPM_IVSHMEM, as its samples/drivers/ipm/ipm_ivshmem has it.
+[
+    hermes_test(
+        name = "ipm" + suffix,
+        srcs = ["ipm.rs"],
+        boards = [board],
+        compile_data = ["shared.rs"],
+        ivshmem = "0x100000:2",
+        overlay = "ipm.overlay",
+        peer_machine = ":ipm_peer_" + peer,
+        peer_machine_args = _DOORBELL,
+        peer_machine_expect = ["answered 20 messages"],
+        qemu_args = _DOORBELL,
+        size = "medium",
+        timeout_secs = 120,
+        deps = ["//drivers"],
+    )
+    for board, peer, suffix in [
+        ("qemu_x86_64", "qemu_arm64", ""),
+        ("qemu_arm64", "qemu_x86_64", "_from_x86"),
+    ]
+]
