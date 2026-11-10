@@ -82,3 +82,25 @@ _DOORBELL = [
         ("rpmsg_from_arm64", "qemu_arm64", "qemu_x86_64"),
     ]
 ]
+
+# RPMsg's remote here, against a host that isn't Hermes's: tools/ivshmem/rpmsg_host_peer.py, on the same server from
+# the host, written from the virtio and RPMsg specs, which checks what this machine writes in the rings.
+hermes_test(
+    name = "rpmsg_python",
+    srcs = ["rpmsg_python.rs"],
+    boards = BOARDS,
+    compile_data = ["inbox.rs"],
+    conf = "rpmsg.conf",
+    host_peer = "//tools/ivshmem:rpmsg_host_peer",
+    host_peer_args = [
+        "{ivshmem_socket}",
+        "--region=0x10000:0x10000",
+        "--name=rev",
+        "--messages=50",
+    ],
+    ivshmem = "0x100000:2",
+    overlay = "rpmsg_remote_side0.overlay",
+    qemu_args = _DOORBELL,
+    size = "medium",
+    timeout_secs = 120,
+)
