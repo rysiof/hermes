@@ -66,3 +66,64 @@ hermes_image(
         ("qemu_riscv64", "qemu_x86_64", "_from_x86"),
     ]
 ]
+
+hermes_image(
+    name = "hid_device",
+    srcs = ["hid_device.rs"],
+    boards = DEVICE_BOARDS,
+    conf = "hid_device.conf",
+    overlay = "usbredir.overlay",
+)
+
+# A keyboard: the host stack's boot protocol, and the device's interrupt endpoint polled through usb-redir.
+[
+    hermes_test(
+        name = "redir_hid" + suffix,
+        srcs = ["redir_hid.rs"],
+        boards = [host],
+        conf = "host.conf",
+        overlay = "host.overlay",
+        qemu_args = _REDIR,
+        size = "medium",
+        timeout_secs = 120,
+        usbredir_device = ":hid_device_" + device,
+        usbredir_expect = [
+            "usbd: boot protocol",
+            "usbd: typed",
+        ],
+        deps = ["//drivers"],
+    )
+    for host, device, suffix in [
+        ("qemu_x86_64", "qemu_cortex_m3", ""),
+        ("qemu_arm64", "qemu_x86_64", "_from_x86"),
+    ]
+]
+
+hermes_image(
+    name = "msc_device",
+    srcs = ["msc_device.rs"],
+    boards = DEVICE_BOARDS,
+    conf = "msc_device.conf",
+    overlay = "usbredir.overlay",
+)
+
+# A disk: Bulk-Only Transport and SCSI through usb-redir, FAT both ways.
+[
+    hermes_test(
+        name = "redir_msc" + suffix,
+        srcs = ["redir_msc.rs"],
+        boards = [host],
+        conf = "host_storage.conf",
+        overlay = "host.overlay",
+        qemu_args = _REDIR,
+        size = "medium",
+        timeout_secs = 120,
+        usbredir_device = ":msc_device_" + device,
+        usbredir_expect = ["usbd: the host wrote: written by the host over usbredir"],
+        deps = ["//drivers"],
+    )
+    for host, device, suffix in [
+        ("qemu_x86_64", "qemu_x86_64", ""),
+        ("qemu_riscv64", "qemu_arm64", "_from_arm64"),
+    ]
+]
