@@ -4,7 +4,7 @@
 //!
 //! The [`Device`] is driven packet by packet, as a device controller sees the bus: a SETUP, then IN and OUT
 //! tokens on an endpoint, each answered with data, an ACK, a NAK or a STALL. A controller that's given
-//! whole transfers, as usbredir's is, splits them into packets first, so there's one engine for both.
+//! whole transfers, as [`usbredir`]'s is, splits them into packets first, so there's one engine for both.
 //! Each [`Class`] sees only its own interfaces, endpoints by their index in its own list, and the
 //! requests addressed to those.
 //!
@@ -17,6 +17,7 @@ pub mod device;
 pub mod hid;
 pub mod host;
 pub mod msc;
+pub mod usbredir;
 
 pub use crate::usb::desc::TransferKind;
 pub use crate::usb::{Setup, Speed};

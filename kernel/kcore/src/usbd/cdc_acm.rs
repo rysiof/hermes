@@ -3,6 +3,8 @@
 //! endpoint, and the data interface, a bulk endpoint each way. What the host sends waits in a ring for
 //! the application to read; what the application writes waits in another for the host to ask.
 //!
+//! The receiving ring has to hold at least a packet, 512 bytes at high speed, or a packet never fits.
+//!
 //! The host's reads end at a short packet, so a packet that's exactly full with nothing after it is
 //! followed by a zero-length one, rather than leaving the host waiting for more.
 
