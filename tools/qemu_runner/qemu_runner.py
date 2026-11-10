@@ -34,6 +34,7 @@ import power_cut
 import tap_peer
 import serial_peer
 import echo_peer
+import usbredir_peer
 
 # QEMU exit status meaning success, per exit mechanism.
 SUCCESS_STATUS = {
@@ -1149,6 +1150,13 @@ def main():
     )
     parser.add_argument("--air-check-arg", action="append", default=[])
     parser.add_argument("--renode-inject", action="append", default=[], help="For renode_radio.py's --inject.")
+    parser.add_argument(
+        "--usbredir-device",
+        help="A USB device's image, by its script, run in a QEMU of its own on {usbredir}: see usbredir_peer.py.",
+    )
+    parser.add_argument(
+        "--usbredir-expect", action="append", default=[], help="A line the USB device's console has to include."
+    )
     args = parser.parse_args()
     if args.scenario:
         return run_scenario(args)
@@ -1197,6 +1205,11 @@ def main():
         peer_args = [arg.replace("{image}", os.path.abspath(args.image)) for arg in args.serial_peer_arg]
         line_peer = serial_peer.SerialPeer(args.serial_peer, peer_args, args.serial_peer_data)
         args.qemu_arg = line_peer.substitute(args.qemu_arg)
+
+    usb_device = None
+    if args.usbredir_device:
+        usb_device = usbredir_peer.DevicePeer(args.usbredir_device, args.usbredir_expect)
+        args.qemu_arg = usb_device.substitute(args.qemu_arg)
 
     audio_wav = None
     if args.audio_expect:
@@ -1297,6 +1310,8 @@ def main():
         problems += stranger.finish()
     if frames:
         problems += frames.finish()
+    if usb_device:
+        problems += usb_device.finish()
     if args.air_check:
         problems += check_air(args)
     log_problems = check_logs(args, output)

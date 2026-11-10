@@ -64,21 +64,25 @@ static RX: KCell<RingBuffer<RX_SIZE>> = KCell::new(RingBuffer::new());
 static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 static STARTED: AtomicBool = AtomicBool::new(false);
 
+/// The receive interrupt's handler, and what [`start`] calls once itself: the kernel lock's held from the
+/// first read to the last put, so that the interrupt can't come between a byte read here and its put, and
+/// put the bytes after it first.
 fn on_interrupt(uart: &IrqUart<Device>) {
     let mut chunk = [0; 32];
     let mut any = false;
+    let mut guard = KernelGuard::lock();
     loop {
         let (count, _stop) = uart.fifo_read(&mut chunk);
         if count == 0 {
             break;
         }
         any = true;
-        let mut guard = KernelGuard::lock();
         let put = RX.get(&mut guard.token).put(&chunk[..count]);
         if put < count {
             OVERRUNS.fetch_add((count - put) as u32, Ordering::Relaxed);
         }
     }
+    drop(guard);
     if any {
         kick();
     }

@@ -97,6 +97,7 @@ pub(crate) struct Stack {
 
 impl Stack {
     /// The device and its classes, once it's enabled.
+    #[cfg(CONFIG_UDC_VIRTUAL)]
     pub fn with_device<R>(&mut self, f: impl FnOnce(&mut Device, &mut [&mut dyn Class]) -> R) -> Option<R> {
         let Stack { device, functions, .. } = self;
         let device = device.as_mut()?;

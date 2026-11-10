@@ -71,8 +71,10 @@ struct SerialState {
 }
 
 #[cfg(any(CONFIG_USBH_FTDI, CONFIG_USBH_CDC_ACM))]
-/// What a read brings at most, which is what has to be kept of it for a caller that takes less.
-const RECEIVED: usize = 64;
+/// What a read brings at most, which is what has to be kept of it for a caller that takes less: a whole
+/// packet at high speed. Asking for less than a packet lets a device send more than there's room for, which
+/// is babble, as a CDC ACM device at high speed showed.
+const RECEIVED: usize = 512;
 
 /// A device, where it is and what it is.
 #[derive(Clone, Copy)]

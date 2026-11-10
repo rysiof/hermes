@@ -1,0 +1,6 @@
+/* The second UART is usbredir's: QEMU's second -serial, a socket to the host controller's machine. */
+/ {
+    chosen {
+        hermes,usbredir-uart = &uart1;
+    };
+};
