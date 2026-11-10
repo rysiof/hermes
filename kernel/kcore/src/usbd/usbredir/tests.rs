@@ -350,9 +350,8 @@ fn interrupt_in_is_polled_once_asked_and_sent_as_it_comes() {
 
 #[test]
 fn a_halted_endpoint_answers_stall_and_what_is_absent_is_refused() {
-    let bytes: &'static mut [u8] = Vec::leak(vec![0u8; 8 * 512]);
-    let msc = Msc::new(RamDisk { bytes, read_only: false }, *b"Hermes  ", *b"RAM disk        ");
-    let mut bench: Bench<Msc<RamDisk<'static>>, 1024> = Bench::new(msc, "Disk");
+    let msc = Msc::new(RamDisk::<8>::new(), *b"Hermes  ", *b"RAM disk        ");
+    let mut bench: Bench<Msc<RamDisk<8>>, 1024> = Bench::new(msc, "Disk");
     bench.guest.take();
     bench.plugged_in();
     // A CBW one byte short halts both endpoints.

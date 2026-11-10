@@ -193,6 +193,11 @@ impl<const N: usize> Bridge<N> {
         self.counts
     }
 
+    /// Whether an OUT transfer the device had no room for is holding the guest back.
+    pub fn is_holding(&self) -> bool {
+        self.delivering.is_some()
+    }
+
     /// Whether the guest has been told about the device.
     pub fn is_connected(&self) -> bool {
         self.connected
@@ -718,7 +723,7 @@ impl<const N: usize> Bridge<N> {
                             count += 1;
                         }
                     }
-                    order[..count].sort_by_key(|&index| self.pending[index].map_or(u32::MAX, |p| p.order));
+                    order[..count].sort_unstable_by_key(|&index| self.pending[index].map_or(u32::MAX, |p| p.order));
                 }
             }
             for &index in &order[..count] {

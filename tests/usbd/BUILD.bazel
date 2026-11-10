@@ -1,0 +1,12 @@
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS_WITH_RAM")
+
+# Zephyr's own test path: the device stack on a virtual bus, with the host side's class drivers on the
+# other end in the same image, on every board with the RAM for it. Both ends are Hermes's.
+hermes_test(
+    name = "virtual",
+    srcs = ["virtual.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS_WITH_RAM,
+    conf = "virtual.conf",
+    timeout_secs = 60,
+)

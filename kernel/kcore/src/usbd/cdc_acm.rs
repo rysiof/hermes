@@ -263,7 +263,7 @@ mod tests {
     use crate::usb::enumerate::{self, Class as HostClass};
     use crate::usb::serial;
     use crate::usb::{Pipes, Speed, UsbError};
-    use crate::usbd::host::VirtualHost;
+    use crate::usbd::host::{DirectHost, VirtualHost};
     use crate::usbd::{Device, Identity};
 
     type Acm = CdcAcm<256, 256>;
@@ -287,7 +287,7 @@ mod tests {
             bench
         }
 
-        fn host<R>(&mut self, f: impl FnOnce(&mut VirtualHost<'_, '_, fn()>) -> R) -> R {
+        fn host<R>(&mut self, f: impl FnOnce(&mut DirectHost<'_, '_, fn()>) -> R) -> R {
             let mut classes: [&mut dyn Class; 1] = [&mut self.acm];
             let mut host = VirtualHost::new(&mut self.device, &mut classes, (|| {}) as fn(), 3).with_toggles(self.toggles);
             let result = f(&mut host);

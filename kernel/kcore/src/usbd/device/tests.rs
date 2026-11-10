@@ -3,7 +3,7 @@
 use super::*;
 use crate::usb::{Pipes, UsbError};
 use crate::usbd::EndpointSpec;
-use crate::usbd::host::VirtualHost;
+use crate::usbd::host::{DirectHost, VirtualHost};
 
 /// A loopback with two settings, the second of which has its bulk pair: what comes in goes back out.
 struct Loopback {
@@ -111,7 +111,7 @@ impl Bench {
         }
     }
 
-    fn host<R>(&mut self, f: impl FnOnce(&mut VirtualHost<'_, '_, fn()>) -> R) -> R {
+    fn host<R>(&mut self, f: impl FnOnce(&mut DirectHost<'_, '_, fn()>) -> R) -> R {
         let mut classes: [&mut dyn Class; 1] = [&mut self.class];
         let mut host = VirtualHost::new(&mut self.device, &mut classes, (|| {}) as fn(), 2).with_toggles(self.toggles);
         let result = f(&mut host);

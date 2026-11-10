@@ -5,7 +5,7 @@ use super::*;
 use crate::usb::enumerate::{self, Class as HostClass};
 use crate::usb::msc::{Bot, Data as HostData, Status};
 use crate::usb::{Pipes, Speed, UsbError};
-use crate::usbd::host::VirtualHost;
+use crate::usbd::host::{DirectHost, VirtualHost};
 use crate::usbd::{Device, Identity};
 use std::vec;
 use std::vec::Vec;
@@ -14,15 +14,16 @@ const BLOCKS: usize = 64;
 
 struct Bench {
     device: Device,
-    msc: Msc<RamDisk<'static>>,
+    msc: Msc<RamDisk<BLOCKS>>,
     toggles: [u16; 2],
     bot: Bot,
 }
 
 impl Bench {
     fn new(speed: Speed, read_only: bool) -> Self {
-        let bytes: &'static mut [u8] = Vec::leak(vec![0u8; BLOCKS * BLOCK]);
-        let mut msc = Msc::new(RamDisk { bytes, read_only }, *b"Hermes  ", *b"RAM disk        ");
+        let mut disk = RamDisk::new();
+        disk.read_only = read_only;
+        let mut msc = Msc::new(disk, *b"Hermes  ", *b"RAM disk        ");
         let device = Device::new(Identity::zephyr(4, "Disk"), speed, &mut [&mut msc]).unwrap();
         let mut bench = Self {
             device,
@@ -43,7 +44,7 @@ impl Bench {
         bench
     }
 
-    fn host<R>(&mut self, f: impl FnOnce(&mut VirtualHost<'_, '_, fn()>) -> R) -> R {
+    fn host<R>(&mut self, f: impl FnOnce(&mut DirectHost<'_, '_, fn()>) -> R) -> R {
         let mut classes: [&mut dyn Class; 1] = [&mut self.msc];
         let mut host = VirtualHost::new(&mut self.device, &mut classes, (|| {}) as fn(), 2).with_toggles(self.toggles);
         let result = f(&mut host);
@@ -51,7 +52,7 @@ impl Bench {
         result
     }
 
-    fn bot<R>(&mut self, f: impl FnOnce(&mut Bot, &mut VirtualHost<'_, '_, fn()>) -> R) -> R {
+    fn bot<R>(&mut self, f: impl FnOnce(&mut Bot, &mut DirectHost<'_, '_, fn()>) -> R) -> R {
         let mut bot = self.bot;
         let result = self.host(|host| f(&mut bot, host));
         self.bot = bot;
@@ -60,6 +61,16 @@ impl Bench {
 
     fn command(&mut self, cdb: &[u8], data: HostData<'_>) -> Result<Status, UsbError> {
         self.bot(|bot, host| bot.command(host, cdb, data))
+    }
+}
+
+trait Bytes {
+    fn bytes(&self, first: usize, count: usize) -> Vec<u8>;
+}
+
+impl Bytes for RamDisk<BLOCKS> {
+    fn bytes(&self, first: usize, count: usize) -> Vec<u8> {
+        (first..first + count).flat_map(|block| self.block(block).to_vec()).collect()
     }
 }
 
@@ -77,7 +88,7 @@ fn the_host_starts_writes_and_reads_the_disk() {
         assert_eq!((bench.bot.blocks, bench.bot.block_size), (BLOCKS as u64, 512));
         let data = pattern(3 * BLOCK, 1);
         bench.bot(|bot, host| bot.write(host, 5, &data)).unwrap();
-        assert_eq!(&bench.msc.lun().bytes[5 * BLOCK..8 * BLOCK], &data[..]);
+        assert_eq!(bench.msc.lun().bytes(5, 3), data);
         let mut back = vec![0u8; 4 * BLOCK];
         bench.bot(|bot, host| bot.read(host, 4, &mut back)).unwrap();
         assert_eq!(&back[BLOCK..], &data[..]);
@@ -123,7 +134,7 @@ fn a_write_protected_disk_refuses_writes() {
     assert_eq!(bench.command(&cdb, HostData::Out(&[1; BLOCK])), Ok(Status::Failed));
     let sense = bench.bot(|bot, host| bot.request_sense(host)).unwrap();
     assert_eq!((sense.key, sense.code), (DATA_PROTECT, WRITE_PROTECTED));
-    assert!(bench.msc.lun().bytes.iter().all(|&byte| byte == 0));
+    assert!(bench.msc.lun().bytes(0, BLOCKS).iter().all(|&byte| byte == 0));
 }
 
 #[test]
@@ -145,8 +156,8 @@ fn less_than_the_host_expects_is_said_in_the_residue() {
     let data = pattern(2 * BLOCK, 3);
     let cdb = [WRITE_10, 0, 0, 0, 0, 2, 0, 0, 1, 0];
     assert_eq!(bench.command(&cdb, HostData::Out(&data)), Ok(Status::Passed { residue: 512 }));
-    assert_eq!(&bench.msc.lun().bytes[2 * BLOCK..3 * BLOCK], &data[..BLOCK]);
-    assert!(bench.msc.lun().bytes[3 * BLOCK..4 * BLOCK].iter().all(|&byte| byte == 0));
+    assert_eq!(bench.msc.lun().bytes(2, 1), &data[..BLOCK]);
+    assert!(bench.msc.lun().bytes(3, 1).iter().all(|&byte| byte == 0));
     // And it's all still in step.
     bench.bot(|bot, host| bot.start(host)).unwrap();
 }

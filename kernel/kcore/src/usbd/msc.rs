@@ -474,20 +474,42 @@ impl<L: Lun> Class for Msc<L> {
     }
 }
 
-/// Blocks in memory: a RAM disk.
-pub struct RamDisk<'a> {
-    pub bytes: &'a mut [u8],
+/// `B` blocks in memory: a RAM disk, as Zephyr's `ramdisk`.
+pub struct RamDisk<const B: usize> {
+    blocks: [[u8; BLOCK]; B],
     pub read_only: bool,
 }
 
-impl Lun for RamDisk<'_> {
+impl<const B: usize> Default for RamDisk<B> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const B: usize> RamDisk<B> {
+    pub const fn new() -> Self {
+        Self {
+            blocks: [[0; BLOCK]; B],
+            read_only: false,
+        }
+    }
+
+    pub fn block(&self, block: usize) -> &[u8; BLOCK] {
+        &self.blocks[block]
+    }
+
+    pub fn block_mut(&mut self, block: usize) -> &mut [u8; BLOCK] {
+        &mut self.blocks[block]
+    }
+}
+
+impl<const B: usize> Lun for RamDisk<B> {
     fn blocks(&self) -> u32 {
-        (self.bytes.len() / BLOCK) as u32
+        B as u32
     }
 
     fn read(&mut self, block: u32, out: &mut [u8; BLOCK]) -> bool {
-        let at = block as usize * BLOCK;
-        match self.bytes.get(at..at + BLOCK) {
+        match self.blocks.get(block as usize) {
             Some(bytes) => {
                 out.copy_from_slice(bytes);
                 true
@@ -497,8 +519,7 @@ impl Lun for RamDisk<'_> {
     }
 
     fn write(&mut self, block: u32, data: &[u8; BLOCK]) -> bool {
-        let at = block as usize * BLOCK;
-        match self.bytes.get_mut(at..at + BLOCK) {
+        match self.blocks.get_mut(block as usize) {
             Some(bytes) => {
                 bytes.copy_from_slice(data);
                 true

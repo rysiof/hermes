@@ -187,6 +187,8 @@ pub mod uart;
 pub mod uds;
 #[cfg(CONFIG_USB_HOST_STACK)]
 pub mod usb;
+#[cfg(CONFIG_USB_DEVICE_STACK_NEXT)]
+pub mod usbd;
 #[cfg(CONFIG_WORKQUEUE)]
 pub mod workq;
 #[cfg(CONFIG_ZBUS)]

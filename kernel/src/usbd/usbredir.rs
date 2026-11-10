@@ -1,0 +1,183 @@
+//! `UDC_USBREDIR`: a device controller whose bus is usbredir's protocol, on the UART chosen in the
+//! devicetree as `hermes,usbredir-uart`, which on QEMU is a `-serial` whose chardev is the socket QEMU's
+//! `usb-redir` in another machine reads. That machine's host controller then has this device on one of its
+//! ports. The protocol's half is `hermes_kcore::usbd::usbredir`'s; here are the UART and the thread.
+//!
+//! The UART's receive interrupt moves what's come into a ring of `UDC_USBREDIR_RX_SIZE` bytes and wakes the
+//! thread, as a class's user does when it has something new; the thread gives the bridge what's come, as
+//! much as it takes, and lets it go on with what's waiting. What the bridge says goes out a byte at a time,
+//! which QEMU never keeps waiting.
+
+use super::{UsbdError, kick, lock, moved, wait_for_kick};
+use crate::lock::{KCell, KernelGuard};
+use crate::uart::IrqUart;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+#[cfg(not(target_has_atomic = "ptr"))]
+use hermes_arch_api::atomic::*;
+use hermes_drivers::serial::Uart;
+use hermes_kcore::buf::ring_buffer::RingBuffer;
+pub use hermes_kcore::usbd::usbredir::Counts;
+use hermes_kcore::usbd::usbredir::Sink;
+
+macro_rules! usbredir_uart {
+    (hermes_ns16550_pio, $node:ident) => {
+        type Device = hermes_drivers::serial::ns16550_pio::Ns16550Pio;
+        const TX_LINE: Option<(u32, u8)> = None;
+    };
+    (ns16550, $node:ident) => {
+        type Device = hermes_drivers::serial::ns16550::Ns16550;
+        const TX_LINE: Option<(u32, u8)> = None;
+    };
+    (arm_pl011, $node:ident) => {
+        type Device = hermes_drivers::serial::pl011::Pl011;
+        const TX_LINE: Option<(u32, u8)> = None;
+    };
+    (arm_cmsdk_uart, $node:ident) => {
+        type Device = hermes_drivers::serial::cmsdk::Cmsdk;
+        const TX_LINE: Option<(u32, u8)> = Some((
+            hermes_dt::nodes::$node::IRQ_1,
+            hermes_dt::nodes::$node::IRQ_PRIORITY_1,
+        ));
+    };
+}
+hermes_dt::dt_chosen_usbredir_uart!(usbredir_uart);
+
+const RX_SIZE: usize = hermes_config::UDC_USBREDIR_RX_SIZE as usize;
+/// The largest transfer either way, and its header.
+const BUFFER: usize = hermes_config::UDC_USBREDIR_BUFFER_SIZE as usize;
+
+pub(crate) type Bridge = hermes_kcore::usbd::usbredir::Bridge<BUFFER>;
+
+static DEVICE: Device = Device::new(hermes_dt::chosen::usbredir_uart::REG_ADDR);
+crate::uart_port!(
+    PORT,
+    Device,
+    &DEVICE,
+    (
+        hermes_dt::chosen::usbredir_uart::IRQ,
+        hermes_dt::chosen::usbredir_uart::IRQ_PRIORITY
+    ),
+    TX_LINE
+);
+
+static RX: KCell<RingBuffer<RX_SIZE>> = KCell::new(RingBuffer::new());
+static OVERRUNS: AtomicU32 = AtomicU32::new(0);
+static STARTED: AtomicBool = AtomicBool::new(false);
+
+fn on_interrupt(uart: &IrqUart<Device>) {
+    let mut chunk = [0; 32];
+    let mut any = false;
+    loop {
+        let (count, _stop) = uart.fifo_read(&mut chunk);
+        if count == 0 {
+            break;
+        }
+        any = true;
+        let mut guard = KernelGuard::lock();
+        let put = RX.get(&mut guard.token).put(&chunk[..count]);
+        if put < count {
+            OVERRUNS.fetch_add((count - put) as u32, Ordering::Relaxed);
+        }
+    }
+    if any {
+        kick();
+    }
+}
+
+/// Bytes lost to a full ring: none, unless something holds the thread up for far too long.
+pub fn overruns() -> u32 {
+    OVERRUNS.load(Ordering::Relaxed)
+}
+
+/// What the bridge has done so far.
+pub fn counts() -> Counts {
+    lock().bridge.counts()
+}
+
+/// Whether the guest has been told the device is there.
+pub fn is_connected() -> bool {
+    lock().bridge.is_connected()
+}
+
+struct Line;
+
+impl Sink for Line {
+    fn send(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            DEVICE.putc(*byte);
+        }
+    }
+}
+
+/// One go at everything: what's come is given to the bridge until it takes no more, and what's waiting is
+/// gone on with. Says whether anything happened.
+fn step() -> bool {
+    let mut stack = lock();
+    let super::Stack {
+        device,
+        functions,
+        bridge,
+    } = &mut *stack;
+    let Some(device) = device.as_mut() else {
+        return false;
+    };
+    let mut any = false;
+    functions.classes(|classes| {
+        loop {
+            let mut chunk = [0u8; 256];
+            let length = {
+                let mut guard = KernelGuard::lock();
+                RX.get(&mut guard.token).peek(&mut chunk)
+            };
+            let used = if length > 0 {
+                bridge.receive(device, classes, &chunk[..length], &mut Line)
+            } else {
+                0
+            };
+            {
+                let mut guard = KernelGuard::lock();
+                RX.get(&mut guard.token).skip(used);
+            }
+            let (before, held) = (bridge.counts(), bridge.is_holding());
+            bridge.poll(device, classes, &mut Line);
+            let progressed = used > 0 || bridge.counts() != before || bridge.is_holding() != held;
+            any |= progressed;
+            if !progressed {
+                break;
+            }
+        }
+    });
+    any
+}
+
+fn run() {
+    loop {
+        if step() {
+            moved();
+        }
+        wait_for_kick(10);
+    }
+}
+
+// As the system work queue's, above the application's main thread.
+crate::thread!(
+    THREAD,
+    stack = hermes_config::USBD_THREAD_STACK_SIZE as usize,
+    priority = 8,
+    run
+);
+
+/// Opens the UART, says hello, and starts the thread.
+pub(crate) fn start() -> Result<(), UsbdError> {
+    if STARTED.swap(true, Ordering::AcqRel) {
+        return Err(UsbdError::AlreadyEnabled);
+    }
+    DEVICE.init();
+    let uart = PORT.irq_driven(on_interrupt).map_err(|_| UsbdError::Controller)?;
+    lock().bridge.start(&mut Line);
+    uart.rx_irq(true);
+    // A CMSDK UART only interrupts for what comes after, so look for anything already there.
+    on_interrupt(&uart);
+    THREAD.start();
+    Ok(())
+}
