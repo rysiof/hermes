@@ -421,3 +421,51 @@ fn alternate_settings_through_the_protocol() {
     assert_eq!(kinds, [EP_INFO, INTERFACE_INFO, ALT_SETTING_STATUS]);
     assert_eq!(said[2].body, [STALL, 1, 0]);
 }
+
+/// A class whose interface's second setting has a bulk pair and whose first has none, as CDC ECM's data
+/// interface is.
+struct Settings {
+    alternate: u8,
+}
+
+const SETTINGS_ENDPOINTS: [crate::usbd::EndpointSpec; 2] =
+    [crate::usbd::EndpointSpec::bulk(true), crate::usbd::EndpointSpec::bulk(false)];
+
+impl Class for Settings {
+    fn interfaces(&self) -> u8 {
+        1
+    }
+    fn endpoints(&self) -> &[crate::usbd::EndpointSpec] {
+        &SETTINGS_ENDPOINTS
+    }
+    fn descriptors(&self, out: &mut crate::usbd::Writer<'_>) {
+        out.interface(0, 0, 0, (0xff, 0, 0), 0);
+        out.interface(0, 1, 2, (0xff, 1, 0), 0);
+        out.endpoint(0);
+        out.endpoint(1);
+    }
+    fn alternates(&self, _interface: u8) -> u8 {
+        2
+    }
+    fn set_alternate(&mut self, _interface: u8, alternate: u8) {
+        self.alternate = alternate;
+    }
+}
+
+#[test]
+fn only_the_present_settings_endpoints_are_said() {
+    let mut bench: Bench<Settings, 1024> = Bench::new(Settings { alternate: 0 }, "Settings");
+    let said = bench.plugged_in();
+    let ep_info = &said.iter().rev().find(|p| p.kind == EP_INFO).unwrap().body;
+    // Setting 0: EP0 alone, and its interface's class is setting 0's.
+    assert_eq!((ep_info[1], ep_info[17]), (255, 255));
+    let interfaces = &said.iter().rev().find(|p| p.kind == INTERFACE_INFO).unwrap().body;
+    assert_eq!((le32(interfaces, 0), interfaces[68]), (1, 0));
+    bench.send(&Guest::packet(SET_ALT_SETTING, 90, &[0, 1]));
+    let said = bench.guest.take();
+    assert_eq!(said.last().unwrap().body, [SUCCESS, 0, 1]);
+    assert_eq!(bench.class.alternate, 1);
+    let ep_info = &said[0].body;
+    assert_eq!((ep_info[1], ep_info[17]), (2, 2));
+    assert_eq!(said[1].body[68], 1);
+}
