@@ -930,6 +930,33 @@ mod tests {
     }
 
     #[test]
+    fn a_used_ring_that_jumps_is_refused_rather_than_read_again() {
+        let (mut mem, mut host, mut remote) = ends(0, 0);
+        host.start(&mut mem).unwrap();
+        remote.start(&mut mem).unwrap();
+        let (r, _) = remote.register(&mut mem, "x").unwrap();
+        host.register(&mut mem, "x").unwrap();
+        settle(&mut mem, &mut host, &mut remote);
+        // Round the ring more than once, so every used element holds a message that looks real.
+        for _ in 0..(2 * host.layout.num) {
+            remote.send(&mut mem, r, b"old").unwrap();
+            settle(&mut mem, &mut host, &mut remote);
+        }
+        // The remote says it's used a whole ring and one more since: those elements are old ones, not new.
+        let used = host.layout.used(host.layout.vring0);
+        write16(
+            &mut mem,
+            used + 2,
+            host.last_rx.wrapping_add(host.layout.num as u16 + 1),
+        );
+        let mut buffer = [0u8; BUFFER];
+        let mut seen = Vec::new();
+        let result = host.process(&mut mem, &mut buffer, |e, p| seen.push((e, p.to_vec())));
+        assert_eq!(result, Err(RpmsgError::Corrupt));
+        assert!(seen.is_empty(), "{} old messages taken again", seen.len());
+    }
+
+    #[test]
     fn the_name_service_message_is_openamps() {
         let message = ns_message("rpmsg-tty", 0x401, NS_CREATE);
         assert_eq!(&message[..9], b"rpmsg-tty");

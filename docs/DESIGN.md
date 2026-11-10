@@ -6881,6 +6881,146 @@ CPU, as the device's thread, more urgent, gets in anyway. Each of the first two 
 
 `USBD_SHELL`'s `usbd status` is built by `ci/lint.sh`, and no test runs it.
 
+### 7.65 ivshmem, IPM and the IPC service, between two machines on one memory
+
+Hermes had one machine at a time talking to itself, or to a peer on the host through a NIC or a UART. Zephyr has
+the other half of an asymmetric multiprocessor: `drivers/virtualization`'s ivshmem, the inter-processor mailbox
+class `ipm`, and `subsys/ipc/ipc_service`, endpoints between processors over backends in shared memory. Here they
+run between two QEMUs, each a machine of its own, that QEMU's `ivshmem` gives one memory: a `memory-backend-file`
+both map, or the file an ivshmem server hands each by SCM_RIGHTS, with an eventfd per vector per peer for its
+doorbell. QEMU's ivshmem device model is the stranger between them. Its own server, `contrib/ivshmem-server`, isn't
+installed here, so `tools/ivshmem/ivshmem_server.py` is one written from QEMU's `docs/specs/ivshmem-spec.rst`, and
+QEMU 10.1.5 took it as its own.
+
+| | Where | Kconfig | Against |
+|---|---|---|---|
+| ivshmem: `ivshmem-plain` and `ivshmem-doorbell`, the shared memory, `IVPosition`, the doorbell, MSI-X | `hermes_drivers::virtualization::ivshmem`, `hermes::ivshmem`, `hermes_kcore::ivshmem` | `VIRTUALIZATION`, `IVSHMEM`, `IVSHMEM_DOORBELL`, `IVSHMEM_MSI_X_VECTORS`, `IVSHMEM_SHELL` | QEMU's ivshmem in another machine |
+| IPM, and IPM on ivshmem's vector 0 | `hermes::ipm` | `IPM`, `IPM_IVSHMEM`, `IPM_IVSHMEM_EVENT_LOOP_STACK_SIZE`, `IPM_IVSHMEM_EVENT_LOOP_PRIO` | Another Hermes machine, through QEMU's ivshmem |
+| A mailbox on an ivshmem doorbell, as a second `mbox` | `hermes_drivers::mbox::ivshmem` | `MBOX_IVSHMEM` | The same |
+| The IPC service: instances, endpoints, a thread that calls back | `hermes::ipc_service` | `IPC_SERVICE`, `IPC_SERVICE_THREAD_STACK_SIZE` | |
+| ICMsg: Zephyr's `pbuf` each way, sessions or the magic | `hermes_kcore::ipc_service::{pbuf, icmsg}` | `IPC_SERVICE_BACKEND_ICMSG`, `PBUF_RX_READ_BUF_SIZE` | Another Hermes machine |
+| RPMsg on static virtio rings, with the name service | `hermes_kcore::ipc_service::rpmsg` | `IPC_SERVICE_BACKEND_RPMSG`, `IPC_SERVICE_BACKEND_RPMSG_NUM_ENDPOINTS_PER_INSTANCE`, `IPC_SERVICE_STATIC_VRINGS_MEM_ALIGNMENT` | Another Hermes machine, and `tools/ivshmem/rpmsg_host_peer.py` |
+
+**ivshmem.** A PCI function, 1af4:1110, found by its ID and placed in a window the devicetree gives `qemu,ivshmem`: the
+shared memory at the bottom of it, aligned to its size as a BAR must be, then the 256 bytes of registers, then, for a
+doorbell, its MSI-X table. `IVPosition` is this machine's ID from the server, and writing a peer's ID and a vector
+to `Doorbell` rings it. Zephyr's API is there as it is: `mem`, `id`, `vectors`, `int_peer`, and `register_handler`
+with a `PollSignal` raised on each ring of a vector; and since the memory is device memory on Arm, which takes no
+unaligned access, it's read and written a word at a time. Two machines don't know each other's IDs, which the server
+gives in the order they connect: a mailbox on the doorbell has each say its own in its slot of a table of two words in
+the shared memory, and ring whoever's in the other.
+
+A doorbell only interrupts by MSI-X. On x86 each vector's message goes to the local APIC, at the vector for the node's
+line and the lines after it. Arm's `virt` has an ITS, which Hermes hasn't got, and QEMU's GICv3 has no message-based
+SPIs (`GICD_SETSPI_NSR` isn't implemented, and `GICD_TYPER.MBIS` is 0), so there each vector's message is sent to a
+word in RAM, which the device writes as any DMA, and a thread looks at those words every millisecond: polled, but the
+ring is still the device's, and nothing's lost between looks, as each word only says "rung".
+
+**IPM**, Zephyr's `ipm_ivshmem`: a message is a ring of vector 0 of the peer whose ID it's sent to, with no data, and
+each ring here calls the callback with ID 0 from an event loop thread, as Zephyr's does.
+
+**The mailbox.** Hermes's `mbox` class had BCM2835's, which is looked at, not called back; it now has Zephyr's
+`register_callback` and `set_enabled`, and a second driver, on the doorbell, where channel `n` is vector `n` and a
+message carries nothing. ICMsg and RPMsg are on it, as Zephyr's are on its `mbox`: rather than a class of its own for
+ivshmem, it's a mailbox like any other.
+
+**The IPC service.** `open_instance`, `register_endpoint` with a `Receiver` (bound, unbound, received, error), and
+`Endpoint::send`. An instance is a devicetree node, `zephyr,ipc-icmsg` or `zephyr,ipc-openamp-static-vrings`, naming
+its regions of the shared memory and its mailbox. One thread for every instance looks at them when it's signalled, by
+the mailbox or by an endpoint being registered, and only then: a lost signal isn't made up for by looking anyway, so
+the tests show that signals arrive. It calls back with nothing held, so a callback can send. A send that finds no room
+waits up to a second, signalling the other end meanwhile, before it says so.
+
+**ICMsg** is Zephyr's, in Zephyr's layout, so the other end could be Zephyr's: a `pbuf` each way, its reader's index,
+then a handshake word, then a cache line on the writer's index, then packets of a big-endian 16-bit length and their
+bytes padded to a word, a word left free so full isn't empty. Each end keeps its own index and only publishes it. What it
+reads of the other's is checked: an index that isn't a word, or is past the end, which Zephyr's reader doesn't check,
+and a length longer than what's been written. The three ways to bind are Zephyr's: `disable`, each writing a magic
+packet; `enable`, sessions of 16 bits, each end's new one acknowledged by the other in the handshake words, a message
+after the other's session has changed is dropped and unbinds; and `detect`, which falls back to the magic if that's
+what it finds, with cache lines of 8 so that buffers with and without a handshake word line up. Zephyr seeds a new
+session from the handshake word of the buffer it writes, the other end's request; this seeds it from its own last one,
+which is what's meant: a session is never the one before.
+
+**RPMsg** is written from the virtio specification's split virtqueues and OpenAMP's RPMsg header and name service,
+not by linking OpenAMP, in Zephyr's static vrings' layout: a status word, `2 × num` buffers, vring 1, vring 0, `num`
+the most that fit, a power of two. The host is virtio's driver: it owns every buffer, gives the first `num` to vring 0
+for the remote to send in, sends in the next `num` on vring 1 and takes them back from its used ring, and says
+DRIVER_OK when the rings are ready, which a remote's `open_instance` waits for, as OpenAMP's does. A remote's endpoint
+is announced to address 53; the host binds one of the same name to it, now or when it's registered, and says so with
+an empty message, which the remote answers with one of its own. Descriptors carry addresses as both ends agree to call
+the region, `hermes,device-address`, not where each sees it, as two machines see ivshmem at different addresses; with
+it at the region's own address it's Zephyr's. Everything the other machine wrote is checked before it's used: a
+descriptor's index, its buffer, which must be one of the pool's and whole, a ring's index, which can't move on by more
+than the ring holds, and a header's length. A corrupt ring stops the instance and tells its endpoints. ICBMsg is
+*absent*: it isn't cheap, and is another layout of blocks over ICMsg.
+
+**Two machines.** `hermes_test` and `hermes_sample` have `peer_machine`, another `hermes_image` in a QEMU of its own,
+run by `tools/qemu_runner/peer_machine.py`, which is what §7.64's usbredir device now runs on too, and `ivshmem`,
+"SIZE:VECTORS", which has the runner serve the memory and the doorbell's socket and put them in both machines'
+arguments as `{ivshmem_shm}` and `{ivshmem_socket}`. `host_peer` is a program on the host beside them.
+
+`tests/ivshmem` and `tests/ipc_service` pair `qemu_x86_64` and `qemu_arm64` each way and with themselves:
+
+- `plain` (two pairs): `ivshmem-plain` on one file, each machine writing 64 KiB of pattern and checking the other's;
+- `doorbell` (three pairs): IDs found through the table, a hundred rings each way, all of them counted, and a ring of
+  a peer that isn't there going nowhere;
+- `ipm` (two pairs): twenty messages each answered, none called back while disabled;
+- `icmsg` (two pairs) and `icmsg_detect` (one): bound, a hundred messages answered in capitals, sixty sent at once
+  into a 4 KiB buffer, a message of 1000 bytes; `icmsg_detect`'s other end binds by the magic, which only works if
+  detect fell back to it;
+- `rpmsg` (three pairs): two endpoints bound by the name service, each answering differently, a hundred messages of
+  400 bytes sent at once through 32 buffers, and one longer than a buffer refused;
+- `rpmsg_python` (on both boards): a Hermes remote against `tools/ivshmem/rpmsg_host_peer.py`, a host on the same
+  server from the host, written from the virtio and RPMsg specs alone, which lays the rings out, binds on the
+  announcement and answers reversed, checking every used element, descriptor and header the remote wrote.
+
+`samples/ipc_ping` pings over ICMsg between two machines of the same board.
+
+What QEMU did that surprised:
+
+- **A doorbell has no INTx at all**, and drops a ring while MSI-X is off, rather than holding it: under TCG it takes
+  the eventfd's count and, with MSI-X disabled, does nothing with it. So a machine that's rung before its driver has
+  started never hears it, which ICMsg's handshake is made for: each end signals again once it's there.
+- **A ring could come before its line was connected.** `samples/ipc_ping`'s first run on q35 died of "interrupt on
+  unconnected line 45": the driver enabled MSI-X at PostKernel, and the kernel connected the vectors' lines at
+  Application, and the other machine rang in between. Vectors are now written masked, and unmasked once their lines
+  or the poller are there; QEMU keeps a masked vector's ring pending in the PBA and sends it on unmasking.
+- **The doorbell's vector is the bottom 8 bits**, not the 16 the spec gives it, so a vector of 256 would ring 0:
+  `int_peer` refuses one past 255.
+- **`IVPosition` is right from the first instruction**: QEMU reads the server's whole setup while it makes the device,
+  before the machine starts.
+- **An MSI-X message goes nowhere without bus mastering**: it's a write of the device's, which QEMU makes through the
+  function's bus-master address space.
+
+| What | Label | How it's shown |
+|---|---|---|
+| `ivshmem-plain`: the shared memory, placed and read and written a word at a time | *runs*, against QEMU's ivshmem and another Hermes machine | `plain`, x86_64 with x86_64 and arm64 with x86_64 |
+| `ivshmem-doorbell`: `IVPosition`, the doorbell, MSI-X to the local APIC | *runs*, against QEMU's ivshmem and another Hermes machine | `doorbell`, `ipm`, the IPC tests on x86_64 |
+| A doorbell's MSI-X to words in RAM, polled, where nothing takes messages | *runs* | The same on arm64's `virt` |
+| MSI-X to a GICv3 ITS, Jailhouse's ivshmem v2 (`IVSHMEM_V2`), INTx | *absent* | Hermes has no ITS; QEMU has no v2 device; a doorbell has no INTx |
+| The server: the protocol, IDs, eventfds, peers coming and going | *runs*, against QEMU 10.1.5's ivshmem client | Every doorbell test; `tools/ivshmem:ivshmem_test`, its own client against it |
+| IPM, `IPM_IVSHMEM` | *runs*, against another Hermes machine through QEMU's ivshmem | `ipm`. Zephyr's other IPM drivers are its SoCs', *absent* |
+| `mbox` on a doorbell, with callbacks | *runs* | Every IPC test |
+| The IPC service, endpoints and their callbacks | *runs* | Every IPC test and `samples/ipc_ping` |
+| ICMsg with sessions, `enable`, and `detect` falling back to `disable` | *runs*, against another Hermes machine through QEMU's ivshmem | `icmsg`, `icmsg_detect` |
+| ICMsg: a session started again, a corrupt index, every way of binding with every other | *model* | kcore's tests: no test here resets a machine and goes on |
+| RPMsg: rings, the name service, two endpoints, buffers taken back | *runs*, against another Hermes machine, and a host written in Python from the specs | `rpmsg`, `rpmsg_python` |
+| RPMsg: a corrupt descriptor, ring or header refused | *model*, and *runs* against the Python host in that it checks Hermes's | kcore's tests |
+| OpenAMP itself, Linux's rpmsg, `remoteproc`, a resource table | *absent* | Not on this host: no OpenAMP to link, and Linux's rpmsg needs a kernel with it and a remote processor |
+| ICBMsg, ICMsg's multiple endpoints (`icmsg_me`), RPMsg-Lite, `send_nocopy` and held receive buffers | *absent* | |
+| `spsc_pbuf` | *absent* | ICMsg uses `pbuf` now, and that's here |
+
+What's tried: `tests/ivshmem`, 7 tests; `tests/ipc_service`, 8; `samples/ipc_ping` on 2 boards; and
+`//kernel/kcore:kcore_ipc_test`, 28 cases on the host. Mutations, `ipc:` in `ci/mutation_test.py`, 27 of them beside the
+three of Hermes's own `ipc` that share the prefix, 11 on QEMU: all caught. One survived at first, a used ring that
+jumps past what was ever made available being believed, as every case before had refused it for another reason; a
+case where the ring has gone round twice, so that the elements it would read again look real, now holds it. One is
+caught only by the Python host: a remote that says it used a whole buffer for a short message, which Hermes's own
+host takes, as it only checks a header against what's said to be there.
+
+`IVSHMEM_SHELL`'s `ivshmem` is built by `ci/lint.sh`, and no test runs it.
+
 ## 8. Physical boards
 
 None yet. The nearest are the real boards of §7.47 and §7.62, built for the boards themselves and run on Renode's models of their SoCs and QEMU's of whole boards.

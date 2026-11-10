@@ -34,6 +34,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py gdbstub:   # GDB's stub: packets, breakpoints, steps and each port's registers
     ci/mutation_test.py user-smp:  # user mode with several CPUs: each CPU's domain, and the shootdown
     ci/mutation_test.py eth:       # Ethernet controllers: Intel's rings, MSI-X and SYSTIM, the GEM, the LAN9118
+    ci/mutation_test.py ipc:       # ivshmem, IPM, and the IPC service's ICMsg and RPMsg between machines
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -2202,6 +2203,33 @@ MUTATIONS = [
  ('nesting: the S-mode threshold left alone', 'drivers/src/intc/plic.rs', '            unsafe { (THRESHOLD as *mut u32).write_volatile(bar) };\n        }\n    }\n', '            unsafe { (THRESHOLD as *mut u32).write_volatile(0) };\n        }\n    }\n', '//tests/irq:nesting_riscv_qemu_riscv64_sv39'),
  ("nesting: GICv2's binary point leaves nothing to preempt by", 'drivers/src/intc/gicv2.rs', '        gic::write(GICC_BPR, 0);\n        gic::write(GICC_CTLR, CTLR_ENABLE);\n    }\n', '        gic::write(GICC_BPR, 7);\n        gic::write(GICC_CTLR, CTLR_ENABLE);\n    }\n', '//tests/irq:nesting_gic_qemu_cortex_a15'),
  ("nesting: GICv3's binary point leaves nothing to preempt by", 'drivers/src/intc/gicv3.rs', '            asm!("msr ICC_BPR1_EL1, {}", in(reg) 0u64);\n', '            asm!("msr ICC_BPR1_EL1, {}", in(reg) 7u64);\n', '//tests/irq:nesting_gic_qemu_arm64'),
+ ("ipc: ivshmem a vector QEMU would read as another's", 'kernel/kcore/src/ivshmem.rs', 'if vector >= vectors.min(MAX_VECTORS) {', 'if vector >= vectors {', '//kernel/kcore:kcore_ipc_test'),
+ ('ipc: ivshmem doorbell with the peer and vector swapped', 'kernel/kcore/src/ivshmem.rs', 'Ok(peer << 16 | u32::from(vector))', 'Ok(u32::from(vector) << 16 | peer)', '//tests/ivshmem:doorbell_qemu_x86_64'),
+ ('ipc: ivshmem shared memory placed unaligned', 'kernel/kcore/src/ivshmem.rs', '|| !window.is_multiple_of(shared_size)', '', '//kernel/kcore:kcore_ipc_test'),
+ ('ipc: ivshmem mailbox word never taken back', 'kernel/kcore/src/ivshmem.rs', 'if word.swap(0, core::sync::atomic::Ordering::AcqRel) != 0 {', 'if word.load(core::sync::atomic::Ordering::Acquire) != 0 {', '//kernel/kcore:kcore_ipc_test'),
+ ('ipc: ivshmem zeroed table is somebody', 'kernel/kcore/src/ivshmem.rs', '(word & TAG_MASK == TAG).then_some(word & MAX_PEER)', 'Some(word & MAX_PEER)', '//kernel/kcore:kcore_ipc_test'),
+ ('ipc: ivshmem without bus mastering, for MSI-X', 'drivers/src/virtualization/ivshmem.rs', 'pcie::enable(bdf, pcie::COMMAND_MEMORY | pcie::COMMAND_BUS_MASTER);', 'pcie::enable(bdf, pcie::COMMAND_MEMORY);', '//tests/ivshmem:doorbell_qemu_x86_64'),
+ ('ipc: ivshmem every vector to the first line', 'drivers/src/virtualization/ivshmem.rs', '(address, self.line + vector as u32 + message::FIRST_VECTOR)', '(address, self.line + message::FIRST_VECTOR)', '//tests/ivshmem:doorbell_qemu_x86_64'),
+ ('ipc: ivshmem vectors never unmasked', 'kernel/src/ivshmem.rs', '    ivshmem.unmask();\n', '', '//tests/ivshmem:doorbell_polled_qemu_arm64'),
+ ('ipc: ivshmem mailbox never looked at', 'kernel/src/ivshmem.rs', '                ivshmem.poll();\n', '', '//tests/ivshmem:doorbell_polled_qemu_arm64'),
+ ('ipc: ivshmem mailbox rings this machine', 'drivers/src/mbox/ivshmem.rs', 'let peer = self.peer(ivshmem).ok_or(MboxError::NoPeer)?;', 'let peer = ivshmem.id();', '//tests/ipc_service:icmsg_qemu_x86_64'),
+ ('ipc: ipm calls back while disabled', 'kernel/src/ipm.rs', '                if !self.enabled.load(Ordering::Acquire) {\n                    continue;\n                }\n', '', '//tests/ivshmem:ipm_qemu_x86_64'),
+ ("ipc: pbuf writer's index past the end believed", 'kernel/kcore/src/ipc_service/pbuf.rs', 'if !wr.is_multiple_of(IDX_SIZE) || wr >= self.config.len {', 'if !wr.is_multiple_of(IDX_SIZE) {', '//kernel/kcore:kcore_ipc_test'),
+ ("ipc: pbuf reader's index past the end believed", 'kernel/kcore/src/ipc_service/pbuf.rs', 'if !rd.is_multiple_of(IDX_SIZE) || rd >= len {', 'if !rd.is_multiple_of(IDX_SIZE) {', '//kernel/kcore:kcore_ipc_test'),
+ ('ipc: pbuf full ring keeps no word free', 'kernel/kcore/src/ipc_service/pbuf.rs', 'let free = len - occupied(len, wr, rd) - IDX_SIZE;', 'let free = len - occupied(len, wr, rd);', '//kernel/kcore:kcore_ipc_test'),
+ ('ipc: pbuf length longer than written read', 'kernel/kcore/src/ipc_service/pbuf.rs', '        if occupied(len, wr, rd) < plen + PACKET_LEN_SIZE {\n            return Err(PbufError::Again);\n        }\n', '', '//kernel/kcore:kcore_ipc_test'),
+ ('ipc: pbuf length little-endian', 'kernel/kcore/src/ipc_service/pbuf.rs', 'let header = (data.len() as u16).to_be_bytes();', 'let header = (data.len() as u16).to_le_bytes();', '//kernel/kcore:kcore_ipc_test'),
+ ('ipc: icmsg any packet as the magic', 'kernel/kcore/src/ipc_service/icmsg.rs', 'if len < MAGIC.len() || buffer[..MAGIC.len()] != MAGIC {', 'if len < MAGIC.len() {', '//kernel/kcore:kcore_ipc_test'),
+ ("ipc: icmsg the other end's new session not seen", 'kernel/kcore/src/ipc_service/icmsg.rs', '                    if remote_req != self.remote_sid {', '                    if false {', '//kernel/kcore:kcore_ipc_test'),
+ ('ipc: icmsg detect never falls back to the magic', 'kernel/kcore/src/ipc_service/icmsg.rs', 'if self.rx.initial(mem, &mut magic) == Ok(MAGIC.len()) && magic == MAGIC {', 'if false {', '//tests/ipc_service:icmsg_detect_qemu_arm64'),
+ ('ipc: icmsg the other end never signalled', 'kernel/src/ipc_service.rs', '                    if outcome.notify {\n                        self.notify();\n                    }\n', '', '//tests/ipc_service:icmsg_qemu_x86_64'),
+ ('ipc: rpmsg descriptor outside the pool taken', 'kernel/kcore/src/ipc_service/rpmsg.rs', 'if offset % size != 0 || offset / size >= 2 * self.layout.num || len > size {', 'if len > size {', '//kernel/kcore:kcore_ipc_test'),
+ ('ipc: rpmsg header longer than its buffer taken', 'kernel/kcore/src/ipc_service/rpmsg.rs', 'if HEADER_SIZE + payload > len.min(layout.buffer_size) || payload > buffer.len() {', 'if payload > buffer.len() {', '//kernel/kcore:kcore_ipc_test'),
+ ('ipc: rpmsg used ring that jumps believed', 'kernel/kcore/src/ipc_service/rpmsg.rs', '                let idx = read16(mem, used + 2);\n                if usize::from(idx.wrapping_sub(self.last_rx)) > layout.num {\n                    return Err(RpmsgError::Corrupt);\n                }\n', '                let idx = read16(mem, used + 2);\n', '//kernel/kcore:kcore_ipc_test'),
+ ('ipc: rpmsg name service ignored', 'kernel/kcore/src/ipc_service/rpmsg.rs', 'event = self.announced(mem, name, addr)?;', 'let _ = (name, addr);', '//tests/ipc_service:rpmsg_qemu_x86_64'),
+ ("ipc: rpmsg remote doesn't wait for DRIVER_OK", 'kernel/kcore/src/ipc_service/rpmsg.rs', 'if mem.read(layout.status) & STATUS_DRIVER_OK == 0 {', 'if false {', '//kernel/kcore:kcore_ipc_test'),
+ ('ipc: rpmsg host never gives a buffer back', 'kernel/kcore/src/ipc_service/rpmsg.rs', '                write16(mem, avail + 2, idx.wrapping_add(1));\n            }\n            Role::Remote => self.put_used(mem, ring, index, desc_len),', '            }\n            Role::Remote => self.put_used(mem, ring, index, desc_len),', '//kernel/kcore:kcore_ipc_test'),
+ ('ipc: rpmsg remote says it used the whole buffer, against the Python host', 'kernel/kcore/src/ipc_service/rpmsg.rs', 'self.put_used(mem, ring, index, total);', 'self.put_used(mem, ring, index, len);', '//tests/ipc_service:rpmsg_python_qemu_x86_64'),
 ]
 
 def host_test_limit(target):
