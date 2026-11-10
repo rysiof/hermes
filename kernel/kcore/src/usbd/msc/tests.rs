@@ -37,7 +37,12 @@ impl Bench {
             host.configure(1)?;
             Ok::<_, UsbError>(info)
         });
-        let HostClass::MassStorage { interface, bulk_in, bulk_out } = enumerate::classify(&info.unwrap()) else {
+        let HostClass::MassStorage {
+            interface,
+            bulk_in,
+            bulk_out,
+        } = enumerate::classify(&info.unwrap())
+        else {
             panic!("not a disk");
         };
         bench.bot = Bot::new(interface, bulk_in, bulk_out);
@@ -70,12 +75,16 @@ trait Bytes {
 
 impl Bytes for RamDisk<BLOCKS> {
     fn bytes(&self, first: usize, count: usize) -> Vec<u8> {
-        (first..first + count).flat_map(|block| self.block(block).to_vec()).collect()
+        (first..first + count)
+            .flat_map(|block| self.block(block).to_vec())
+            .collect()
     }
 }
 
 fn pattern(length: usize, seed: u8) -> Vec<u8> {
-    (0..length).map(|at| (at as u8).wrapping_mul(7).wrapping_add(seed)).collect()
+    (0..length)
+        .map(|at| (at as u8).wrapping_mul(7).wrapping_add(seed))
+        .collect()
 }
 
 #[test]
@@ -95,7 +104,9 @@ fn the_host_starts_writes_and_reads_the_disk() {
         assert!(back[..BLOCK].iter().all(|&byte| byte == 0));
         // The last block and no further.
         let mut last = vec![0u8; BLOCK];
-        bench.bot(|bot, host| bot.read(host, BLOCKS as u64 - 1, &mut last)).unwrap();
+        bench
+            .bot(|bot, host| bot.read(host, BLOCKS as u64 - 1, &mut last))
+            .unwrap();
     }
 }
 
@@ -110,16 +121,24 @@ fn what_cannot_be_done_fails_with_a_reason() {
     let sense = bench.bot(|bot, host| bot.request_sense(host)).unwrap();
     assert_eq!((sense.key, sense.code), (ILLEGAL_REQUEST, LBA_OUT_OF_RANGE));
     // Sense is cleared by the next command.
-    bench.command(&[TEST_UNIT_READY, 0, 0, 0, 0, 0], HostData::None).unwrap();
+    bench
+        .command(&[TEST_UNIT_READY, 0, 0, 0, 0, 0], HostData::None)
+        .unwrap();
     let sense = bench.bot(|bot, host| bot.request_sense(host)).unwrap();
     assert_eq!(sense.key, NO_SENSE);
     // A command it doesn't know.
-    assert_eq!(bench.command(&[0x02, 0, 0, 0, 0, 0], HostData::None), Ok(Status::Failed));
+    assert_eq!(
+        bench.command(&[0x02, 0, 0, 0, 0, 0], HostData::None),
+        Ok(Status::Failed)
+    );
     let sense = bench.bot(|bot, host| bot.request_sense(host)).unwrap();
     assert_eq!((sense.key, sense.code), (ILLEGAL_REQUEST, INVALID_COMMAND));
     // Vital product data it doesn't keep.
     let mut page = [0u8; 36];
-    assert_eq!(bench.command(&[INQUIRY, 1, 0x80, 0, 36, 0], HostData::In(&mut page)), Ok(Status::Failed));
+    assert_eq!(
+        bench.command(&[INQUIRY, 1, 0x80, 0, 36, 0], HostData::In(&mut page)),
+        Ok(Status::Failed)
+    );
 }
 
 #[test]
@@ -128,7 +147,10 @@ fn a_write_protected_disk_refuses_writes() {
     bench.bot(|bot, host| bot.start(host)).unwrap();
     let mut mode = [0u8; 4];
     let cdb = [MODE_SENSE_6, 0, 0x3f, 0, 4, 0];
-    assert_eq!(bench.command(&cdb, HostData::In(&mut mode)), Ok(Status::Passed { residue: 0 }));
+    assert_eq!(
+        bench.command(&cdb, HostData::In(&mut mode)),
+        Ok(Status::Passed { residue: 0 })
+    );
     assert_eq!(mode[2], 0x80);
     let cdb = [WRITE_10, 0, 0, 0, 0, 0, 0, 0, 1, 0];
     assert_eq!(bench.command(&cdb, HostData::Out(&[1; BLOCK])), Ok(Status::Failed));
@@ -143,19 +165,34 @@ fn less_than_the_host_expects_is_said_in_the_residue() {
     // Case 5, ending short: 36 bytes of INQUIRY when 64 were expected.
     let mut buffer = vec![0u8; 1024];
     let cdb = [INQUIRY, 0, 0, 0, 36, 0];
-    assert_eq!(bench.command(&cdb, HostData::In(&mut buffer[..64])), Ok(Status::Passed { residue: 28 }));
+    assert_eq!(
+        bench.command(&cdb, HostData::In(&mut buffer[..64])),
+        Ok(Status::Passed { residue: 28 })
+    );
     // Case 5, in whole packets: a block when two were expected, so the IN endpoint halts before the CSW.
     let cdb = [READ_10, 0, 0, 0, 0, 0, 0, 0, 1, 0];
-    assert_eq!(bench.command(&cdb, HostData::In(&mut buffer)), Ok(Status::Passed { residue: 512 }));
+    assert_eq!(
+        bench.command(&cdb, HostData::In(&mut buffer)),
+        Ok(Status::Passed { residue: 512 })
+    );
     // Case 4: data expected, none meant.
     let cdb = [TEST_UNIT_READY, 0, 0, 0, 0, 0];
-    assert_eq!(bench.command(&cdb, HostData::In(&mut buffer[..64])), Ok(Status::Passed { residue: 64 }));
+    assert_eq!(
+        bench.command(&cdb, HostData::In(&mut buffer[..64])),
+        Ok(Status::Passed { residue: 64 })
+    );
     // Case 9: data sent, none taken: the OUT endpoint halts.
-    assert_eq!(bench.command(&cdb, HostData::Out(&[0; 64])), Ok(Status::Passed { residue: 64 }));
+    assert_eq!(
+        bench.command(&cdb, HostData::Out(&[0; 64])),
+        Ok(Status::Passed { residue: 64 })
+    );
     // Case 11: more sent than the command takes: what's past it is let go.
     let data = pattern(2 * BLOCK, 3);
     let cdb = [WRITE_10, 0, 0, 0, 0, 2, 0, 0, 1, 0];
-    assert_eq!(bench.command(&cdb, HostData::Out(&data)), Ok(Status::Passed { residue: 512 }));
+    assert_eq!(
+        bench.command(&cdb, HostData::Out(&data)),
+        Ok(Status::Passed { residue: 512 })
+    );
     assert_eq!(bench.msc.lun().bytes(2, 1), &data[..BLOCK]);
     assert!(bench.msc.lun().bytes(3, 1).iter().all(|&byte| byte == 0));
     // And it's all still in step.
@@ -193,7 +230,10 @@ fn a_cbw_that_is_not_one_halts_both_until_reset_recovery() {
     cbw[..4].copy_from_slice(&CBW_SIGNATURE.to_le_bytes());
     cbw[14] = 6;
     // One byte short.
-    assert_eq!(bench.host(|host| host.bulk_out(bulk_out, &cbw[..30])), Err(UsbError::Stall));
+    assert_eq!(
+        bench.host(|host| host.bulk_out(bulk_out, &cbw[..30])),
+        Err(UsbError::Stall)
+    );
     assert!(bench.msc.needs_reset());
     let mut csw = [0u8; CSW_LENGTH];
     assert_eq!(bench.host(|host| host.bulk_in(bulk_in, &mut csw)), Err(UsbError::Stall));

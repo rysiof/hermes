@@ -66,7 +66,8 @@ pub const CAP_BULK_RECEIVING: u32 = 1 << 7;
 
 /// What this side offers: what QEMU needs before it will put a device on an xHCI controller, and the
 /// device's version in its connect.
-pub const CAPS: u32 = CAP_CONNECT_DEVICE_VERSION | CAP_EP_INFO_MAX_PACKET_SIZE | CAP_64BITS_IDS | CAP_32BITS_BULK_LENGTH;
+pub const CAPS: u32 =
+    CAP_CONNECT_DEVICE_VERSION | CAP_EP_INFO_MAX_PACKET_SIZE | CAP_64BITS_IDS | CAP_32BITS_BULK_LENGTH;
 
 pub const SUCCESS: u8 = 0;
 pub const CANCELLED: u8 = 1;
@@ -248,7 +249,13 @@ impl<const N: usize> Bridge<N> {
 
     /// Bytes from the guest, as many as can be dealt with now: what's returned is how many were, and the
     /// rest have to be given again once [`Bridge::poll`] has let a waiting OUT transfer finish.
-    pub fn receive(&mut self, device: &mut Device, classes: &mut [&mut dyn Class], bytes: &[u8], sink: &mut dyn Sink) -> usize {
+    pub fn receive(
+        &mut self,
+        device: &mut Device,
+        classes: &mut [&mut dyn Class],
+        bytes: &[u8],
+        sink: &mut dyn Sink,
+    ) -> usize {
         let mut used = 0;
         while self.delivering.is_none() {
             if self.skip > 0 {
@@ -268,7 +275,11 @@ impl<const N: usize> Bridge<N> {
                 header + le32(&self.input, 4) as usize
             };
             // A packet longer than anything kept: its own header is read, then it's refused and passed over.
-            let target = if total > N { header + (total - header).min(10) } else { total };
+            let target = if total > N {
+                header + (total - header).min(10)
+            } else {
+                total
+            };
             let take = (target - self.have).min(bytes.len() - used);
             self.input[self.have..self.have + take].copy_from_slice(&bytes[used..used + take]);
             self.have += take;
@@ -346,7 +357,11 @@ impl<const N: usize> Bridge<N> {
         match kind {
             HELLO => {
                 // The capabilities' first word, after the 64 bytes of the version.
-                let caps = if length >= HELLO_LENGTH { le32(&self.input, header + 64) } else { 0 };
+                let caps = if length >= HELLO_LENGTH {
+                    le32(&self.input, header + 64)
+                } else {
+                    0
+                };
                 self.peer_caps = Some(caps);
                 if !self.connected {
                     self.connect(device, classes, sink);
@@ -372,17 +387,27 @@ impl<const N: usize> Bridge<N> {
                 let ok = self.standard(device, classes, [0x01, 11, alternate, 0, interface, 0, 0, 0]);
                 self.describe(device, classes, sink);
                 let status = if ok { SUCCESS } else { STALL };
-                self.send(sink, ALT_SETTING_STATUS, id, &[&[status, interface, device.alternate(interface)]]);
+                self.send(
+                    sink,
+                    ALT_SETTING_STATUS,
+                    id,
+                    &[&[status, interface, device.alternate(interface)]],
+                );
             }
             GET_ALT_SETTING if length >= 1 => {
                 let interface = body[0];
                 let status = if device.is_configured() { SUCCESS } else { INVAL };
-                self.send(sink, ALT_SETTING_STATUS, id, &[&[status, interface, device.alternate(interface)]]);
+                self.send(
+                    sink,
+                    ALT_SETTING_STATUS,
+                    id,
+                    &[&[status, interface, device.alternate(interface)]],
+                );
             }
             START_INTERRUPT_RECEIVING | STOP_INTERRUPT_RECEIVING if length >= 1 => {
                 let endpoint = body[0];
-                let interrupt_in = endpoint & 0x80 != 0
-                    && device.endpoint_kind(classes, endpoint) == Some(TransferKind::Interrupt);
+                let interrupt_in =
+                    endpoint & 0x80 != 0 && device.endpoint_kind(classes, endpoint) == Some(TransferKind::Interrupt);
                 let status = if interrupt_in { SUCCESS } else { INVAL };
                 if interrupt_in {
                     let bit = 1 << (endpoint & 0x0f);
@@ -530,7 +555,11 @@ impl<const N: usize> Bridge<N> {
         for (slot, size) in sizes.iter().enumerate() {
             sizes_bytes[2 * slot..2 * slot + 2].copy_from_slice(&size.to_le_bytes());
         }
-        let sizes_part: &[u8] = if self.both(CAP_EP_INFO_MAX_PACKET_SIZE) { &sizes_bytes } else { &[] };
+        let sizes_part: &[u8] = if self.both(CAP_EP_INFO_MAX_PACKET_SIZE) {
+            &sizes_bytes
+        } else {
+            &[]
+        };
         self.send(sink, EP_INFO, 0, &[&kinds, &intervals, &owners, sizes_part]);
         let mut subclasses = [0u8; SLOTS];
         let mut protocols = [0u8; SLOTS];
@@ -544,12 +573,25 @@ impl<const N: usize> Bridge<N> {
             sink,
             INTERFACE_INFO,
             0,
-            &[&(interface_count as u32).to_le_bytes(), &numbers, &class_codes, &subclasses, &protocols],
+            &[
+                &(interface_count as u32).to_le_bytes(),
+                &numbers,
+                &class_codes,
+                &subclasses,
+                &protocols,
+            ],
         );
     }
 
     /// A control transfer, all its stages through the device's control pipe at once.
-    fn control(&mut self, device: &mut Device, classes: &mut [&mut dyn Class], sink: &mut dyn Sink, id: u64, length: usize) {
+    fn control(
+        &mut self,
+        device: &mut Device,
+        classes: &mut [&mut dyn Class],
+        sink: &mut dyn Sink,
+        id: u64,
+        length: usize,
+    ) {
         self.counts.control += 1;
         let header = self.header_length();
         let mut head = [0u8; 10];
@@ -607,9 +649,21 @@ impl<const N: usize> Bridge<N> {
 
     /// A bulk or interrupt transfer: an OUT's data is given to the device now, an IN is kept until it can
     /// be answered.
-    fn transfer(&mut self, device: &mut Device, classes: &mut [&mut dyn Class], sink: &mut dyn Sink, kind: u32, id: u64, length: usize) {
+    fn transfer(
+        &mut self,
+        device: &mut Device,
+        classes: &mut [&mut dyn Class],
+        sink: &mut dyn Sink,
+        kind: u32,
+        id: u64,
+        length: usize,
+    ) {
         let header = self.header_length();
-        let head_length = if kind == BULK_PACKET { self.bulk_header_length() } else { 4 };
+        let head_length = if kind == BULK_PACKET {
+            self.bulk_header_length()
+        } else {
+            4
+        };
         if length < head_length {
             self.counts.refused += 1;
             return;
@@ -620,7 +674,11 @@ impl<const N: usize> Bridge<N> {
         if kind == BULK_PACKET && head_length == 10 {
             size |= u32::from(le16(head, 8)) << 16;
         }
-        let expected = if kind == BULK_PACKET { TransferKind::Bulk } else { TransferKind::Interrupt };
+        let expected = if kind == BULK_PACKET {
+            TransferKind::Bulk
+        } else {
+            TransferKind::Interrupt
+        };
         let mut copy = [0u8; 10];
         copy[..head_length].copy_from_slice(head);
         if device.endpoint_kind(classes, endpoint) != Some(expected) {
@@ -661,7 +719,11 @@ impl<const N: usize> Bridge<N> {
         let header = self.header_length();
         let kind = le32(&self.input, 0);
         let length = le32(&self.input, 4) as usize;
-        let head_length = if kind == BULK_PACKET { self.bulk_header_length() } else { 4 };
+        let head_length = if kind == BULK_PACKET {
+            self.bulk_header_length()
+        } else {
+            4
+        };
         let endpoint = self.input[header];
         let data_start = header + head_length;
         let data_length = length - head_length;
@@ -766,7 +828,8 @@ impl<const N: usize> Bridge<N> {
                 In::Packet(got) => {
                     if got > room {
                         // More than the transfer has room for.
-                        self.gathered[self.gathered_length..self.gathered_length + room].copy_from_slice(&buffer[..room]);
+                        self.gathered[self.gathered_length..self.gathered_length + room]
+                            .copy_from_slice(&buffer[..room]);
                         self.gathered_length += room;
                         return Some(BABBLE);
                     }

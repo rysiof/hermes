@@ -2,7 +2,7 @@ menu "USB device"
 
 menuconfig USB_DEVICE_STACK_NEXT
 	bool "USB device stack: hermes::usbd"
-	depends on UDC_DRIVER && MULTITHREADING
+	depends on (UDC_VIRTUAL || UDC_USBREDIR) && MULTITHREADING
 	help
 	  Zephyr's usb/device_next: chapter 9's standard requests, the
 	  control pipe, endpoints that halt, and the classes below, on the

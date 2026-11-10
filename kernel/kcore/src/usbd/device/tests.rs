@@ -144,16 +144,22 @@ fn an_address_takes_effect_after_its_status_stage() {
     let mut bench = Bench::new(Identity::zephyr(2, "Loop"), Speed::High);
     let mut classes: [&mut dyn Class; 1] = [&mut bench.class];
     bench.device.reset(&mut classes);
-    bench.device.setup(&mut classes, Setup::new(0, SET_ADDRESS, 7, 0, 0).to_bytes());
+    bench
+        .device
+        .setup(&mut classes, Setup::new(0, SET_ADDRESS, 7, 0, 0).to_bytes());
     // Still 0 until the status stage, so that the status stage itself goes to address 0.
     assert_eq!(bench.device.address(), 0);
     let mut packet = [0u8; 64];
     assert_eq!(bench.device.control_in(&mut packet), In::Packet(0));
     assert_eq!((bench.device.address(), bench.device.state()), (7, State::Address));
     // Never above 127.
-    bench.device.setup(&mut classes, Setup::new(0, SET_ADDRESS, 128, 0, 0).to_bytes());
+    bench
+        .device
+        .setup(&mut classes, Setup::new(0, SET_ADDRESS, 128, 0, 0).to_bytes());
     assert_eq!(bench.device.control_in(&mut packet), In::Stall);
-    bench.device.setup(&mut classes, Setup::new(0, SET_ADDRESS, 0, 0, 0).to_bytes());
+    bench
+        .device
+        .setup(&mut classes, Setup::new(0, SET_ADDRESS, 0, 0, 0).to_bytes());
     assert_eq!(bench.device.control_in(&mut packet), In::Packet(0));
     assert_eq!(bench.device.state(), State::Default);
     // Not once configured.
@@ -168,7 +174,10 @@ fn an_address_takes_effect_after_its_status_stage() {
 fn configurations_are_chosen_and_taken_away() {
     let mut bench = Bench::new(Identity::zephyr(2, "Loop"), Speed::High);
     // In the default state there's nothing to choose.
-    assert_eq!(bench.host(|host| host.control_out(Setup::set_configuration(1), &[])), Err(UsbError::Stall));
+    assert_eq!(
+        bench.host(|host| host.control_out(Setup::set_configuration(1), &[])),
+        Err(UsbError::Stall)
+    );
     bench.host(|host| host.attach(3)).unwrap();
     assert_eq!(bench.host(|host| host.configure(2)), Err(UsbError::Stall));
     bench.host(|host| host.configure(1)).unwrap();
@@ -192,35 +201,71 @@ fn configurations_are_chosen_and_taken_away() {
 fn descriptors_as_asked_for() {
     let mut bench = Bench::configured();
     let mut bytes = [0u8; 255];
-    assert_eq!(bench.host(|host| host.control_in(get(DEVICE, 0, 0, 18), &mut bytes)), Ok(18));
+    assert_eq!(
+        bench.host(|host| host.control_in(get(DEVICE, 0, 0, 18), &mut bytes)),
+        Ok(18)
+    );
     assert_eq!(&bytes[..8], &[18, 1, 0x01, 0x02, 0, 0, 0, 64]);
     assert_eq!(&bytes[8..12], &[0xe3, 0x2f, 2, 0]);
     assert_eq!(&bytes[14..18], &[1, 2, 3, 1]);
     // The configuration's first 9 bytes say how long it all is.
-    assert_eq!(bench.host(|host| host.control_in(get(CONFIGURATION, 0, 0, 9), &mut bytes)), Ok(9));
+    assert_eq!(
+        bench.host(|host| host.control_in(get(CONFIGURATION, 0, 0, 9), &mut bytes)),
+        Ok(9)
+    );
     let total = u16::from_le_bytes([bytes[2], bytes[3]]);
     assert_eq!((total, bytes[4], bytes[5], bytes[7], bytes[8]), (41, 1, 1, 0xe0, 50));
-    assert_eq!(bench.host(|host| host.control_in(get(CONFIGURATION, 0, 0, 255), &mut bytes)), Ok(41));
+    assert_eq!(
+        bench.host(|host| host.control_in(get(CONFIGURATION, 0, 0, 255), &mut bytes)),
+        Ok(41)
+    );
     assert_eq!(&bytes[34..41], &[7, 5, 0x81, 2, 0, 2, 0]);
     // The class's string comes after the device's three.
     assert_eq!(bytes[18..27], [9, 4, 0, 1, 2, 0xff, 0, 0, 4]);
     // At the other speed, full, the bulk endpoints are 64 bytes.
     let other = get(OTHER_SPEED_CONFIGURATION, 0, 0, 255);
     assert_eq!(bench.host(|host| host.control_in(other, &mut bytes)), Ok(41));
-    assert_eq!((bytes[1], &bytes[34..41]), (OTHER_SPEED_CONFIGURATION, &[7, 5, 0x81, 2, 64, 0, 0][..]));
-    assert_eq!(bench.host(|host| host.control_in(get(DEVICE_QUALIFIER, 0, 0, 10), &mut bytes)), Ok(10));
+    assert_eq!(
+        (bytes[1], &bytes[34..41]),
+        (OTHER_SPEED_CONFIGURATION, &[7, 5, 0x81, 2, 64, 0, 0][..])
+    );
+    assert_eq!(
+        bench.host(|host| host.control_in(get(DEVICE_QUALIFIER, 0, 0, 10), &mut bytes)),
+        Ok(10)
+    );
     assert_eq!(&bytes[..10], &[10, 6, 0x01, 0x02, 0, 0, 0, 64, 1, 0]);
-    assert_eq!(bench.host(|host| host.control_in(get(BOS, 0, 0, 255), &mut bytes)), Ok(12));
+    assert_eq!(
+        bench.host(|host| host.control_in(get(BOS, 0, 0, 255), &mut bytes)),
+        Ok(12)
+    );
     assert_eq!(&bytes[..12], &[5, 15, 12, 0, 1, 7, 16, 2, 0, 0, 0, 0]);
-    assert_eq!(bench.host(|host| host.control_in(get(CONFIGURATION, 1, 0, 9), &mut bytes)), Err(UsbError::Stall));
-    assert_eq!(bench.host(|host| host.control_in(get(STRING, 4, LANGUAGE, 255), &mut bytes)), Ok(10));
+    assert_eq!(
+        bench.host(|host| host.control_in(get(CONFIGURATION, 1, 0, 9), &mut bytes)),
+        Err(UsbError::Stall)
+    );
+    assert_eq!(
+        bench.host(|host| host.control_in(get(STRING, 4, LANGUAGE, 255), &mut bytes)),
+        Ok(10)
+    );
     assert_eq!(&bytes[..10], &[10, 3, b'l', 0, b'o', 0, b'o', 0, b'p', 0]);
-    assert_eq!(bench.host(|host| host.control_in(get(STRING, 5, LANGUAGE, 255), &mut bytes)), Err(UsbError::Stall));
-    assert_eq!(bench.host(|host| host.control_in(get(STRING, 1, 0x0407, 255), &mut bytes)), Err(UsbError::Stall));
-    assert_eq!(bench.host(|host| host.control_in(get(STRING, 0, 0, 255), &mut bytes)), Ok(4));
+    assert_eq!(
+        bench.host(|host| host.control_in(get(STRING, 5, LANGUAGE, 255), &mut bytes)),
+        Err(UsbError::Stall)
+    );
+    assert_eq!(
+        bench.host(|host| host.control_in(get(STRING, 1, 0x0407, 255), &mut bytes)),
+        Err(UsbError::Stall)
+    );
+    assert_eq!(
+        bench.host(|host| host.control_in(get(STRING, 0, 0, 255), &mut bytes)),
+        Ok(4)
+    );
     assert_eq!(&bytes[..4], &[4, 3, 0x09, 0x04]);
     // Shorter than asked: what's there.
-    assert_eq!(bench.host(|host| host.control_in(get(DEVICE, 0, 0, 8), &mut bytes)), Ok(8));
+    assert_eq!(
+        bench.host(|host| host.control_in(get(DEVICE, 0, 0, 8), &mut bytes)),
+        Ok(8)
+    );
 }
 
 #[test]
@@ -233,11 +278,22 @@ fn a_device_that_cannot_go_at_high_speed_has_no_qualifier() {
     let mut bench = Bench::new(identity, Speed::Full);
     bench.host(|host| host.attach(1)).unwrap();
     let mut bytes = [0u8; 64];
-    assert_eq!(bench.host(|host| host.control_in(get(DEVICE_QUALIFIER, 0, 0, 10), &mut bytes)), Err(UsbError::Stall));
+    assert_eq!(
+        bench.host(|host| host.control_in(get(DEVICE_QUALIFIER, 0, 0, 10), &mut bytes)),
+        Err(UsbError::Stall)
+    );
     let other = get(OTHER_SPEED_CONFIGURATION, 0, 0, 9);
-    assert_eq!(bench.host(|host| host.control_in(other, &mut bytes)), Err(UsbError::Stall));
-    assert_eq!(bench.host(|host| host.control_in(get(BOS, 0, 0, 5), &mut bytes)), Err(UsbError::Stall));
-    bench.host(|host| host.control_in(get(DEVICE, 0, 0, 18), &mut bytes)).unwrap();
+    assert_eq!(
+        bench.host(|host| host.control_in(other, &mut bytes)),
+        Err(UsbError::Stall)
+    );
+    assert_eq!(
+        bench.host(|host| host.control_in(get(BOS, 0, 0, 5), &mut bytes)),
+        Err(UsbError::Stall)
+    );
+    bench
+        .host(|host| host.control_in(get(DEVICE, 0, 0, 18), &mut bytes))
+        .unwrap();
     assert_eq!(&bytes[2..4], &[0x00, 0x02]);
 }
 
@@ -247,30 +303,42 @@ fn a_short_answer_that_fills_its_packets_ends_with_an_empty_one() {
     let mut classes: [&mut dyn Class; 1] = [&mut bench.class];
     let mut packet = [0u8; 64];
     // 64 bytes of 100 asked for: a full packet, then a zero-length one to say that's all.
-    bench.device.setup(&mut classes, Setup::new(0xc1, 1, 64, 0, 100).to_bytes());
+    bench
+        .device
+        .setup(&mut classes, Setup::new(0xc1, 1, 64, 0, 100).to_bytes());
     assert_eq!(bench.device.control_in(&mut packet), In::Packet(64));
     assert_eq!(bench.device.control_in(&mut packet), In::Packet(0));
     assert_eq!(bench.device.control_out(&mut classes, &[]), Out::Ack);
     // 128 of 200: two full packets, then an empty one.
-    bench.device.setup(&mut classes, Setup::new(0xc1, 1, 128, 0, 200).to_bytes());
+    bench
+        .device
+        .setup(&mut classes, Setup::new(0xc1, 1, 128, 0, 200).to_bytes());
     assert_eq!(bench.device.control_in(&mut packet), In::Packet(64));
     assert_eq!(bench.device.control_in(&mut packet), In::Packet(64));
     assert_eq!(bench.device.control_in(&mut packet), In::Packet(0));
     assert_eq!(bench.device.control_out(&mut classes, &[]), Out::Ack);
     // Exactly what was asked for needs nothing after.
-    bench.device.setup(&mut classes, Setup::new(0xc1, 1, 64, 0, 64).to_bytes());
+    bench
+        .device
+        .setup(&mut classes, Setup::new(0xc1, 1, 64, 0, 64).to_bytes());
     assert_eq!(bench.device.control_in(&mut packet), In::Packet(64));
     assert_eq!(bench.device.control_in(&mut packet), In::Stall);
-    bench.device.setup(&mut classes, Setup::new(0xc1, 1, 64, 0, 64).to_bytes());
+    bench
+        .device
+        .setup(&mut classes, Setup::new(0xc1, 1, 64, 0, 64).to_bytes());
     assert_eq!(bench.device.control_in(&mut packet), In::Packet(64));
     assert_eq!(bench.device.control_out(&mut classes, &[]), Out::Ack);
     // More than asked for is cut to it: 70 of 130 in two packets, the second short.
-    bench.device.setup(&mut classes, Setup::new(0xc1, 1, 130, 0, 70).to_bytes());
+    bench
+        .device
+        .setup(&mut classes, Setup::new(0xc1, 1, 130, 0, 70).to_bytes());
     assert_eq!(bench.device.control_in(&mut packet), In::Packet(64));
     assert_eq!(bench.device.control_in(&mut packet), In::Packet(6));
     assert_eq!(bench.device.control_out(&mut classes, &[]), Out::Ack);
     // The host may end the data stage early by going on to the status stage.
-    bench.device.setup(&mut classes, Setup::new(0xc1, 1, 130, 0, 130).to_bytes());
+    bench
+        .device
+        .setup(&mut classes, Setup::new(0xc1, 1, 130, 0, 130).to_bytes());
     assert_eq!(bench.device.control_in(&mut packet), In::Packet(64));
     assert_eq!(bench.device.control_out(&mut classes, &[]), Out::Ack);
     // And the transfer over the virtual host, by its own reading of where it ends.
@@ -284,22 +352,30 @@ fn out_data_is_checked_against_its_length() {
     let mut bench = Bench::configured();
     let mut classes: [&mut dyn Class; 1] = [&mut bench.class];
     let mut packet = [0u8; 64];
-    bench.device.setup(&mut classes, Setup::new(0x41, 2, 0, 0, 70).to_bytes());
+    bench
+        .device
+        .setup(&mut classes, Setup::new(0x41, 2, 0, 0, 70).to_bytes());
     assert_eq!(bench.device.control_out(&mut classes, &[1; 64]), Out::Ack);
     // 64 more is more than the 6 left.
     assert_eq!(bench.device.control_out(&mut classes, &[1; 64]), Out::Stall);
     assert_eq!(bench.device.control_in(&mut packet), In::Stall);
     // The next SETUP starts again.
-    bench.device.setup(&mut classes, Setup::new(0x41, 2, 0, 0, 70).to_bytes());
+    bench
+        .device
+        .setup(&mut classes, Setup::new(0x41, 2, 0, 0, 70).to_bytes());
     assert_eq!(bench.device.control_out(&mut classes, &[1; 64]), Out::Ack);
     assert_eq!(bench.device.control_out(&mut classes, &[1; 6]), Out::Ack);
     assert_eq!(bench.device.control_in(&mut packet), In::Packet(0));
     // A request the class doesn't know is refused in its status stage.
-    bench.device.setup(&mut classes, Setup::new(0x21, 2, 0, 0, 3).to_bytes());
+    bench
+        .device
+        .setup(&mut classes, Setup::new(0x21, 2, 0, 0, 3).to_bytes());
     assert_eq!(bench.device.control_out(&mut classes, &[1; 3]), Out::Ack);
     assert_eq!(bench.device.control_in(&mut packet), In::Stall);
     // More than the control pipe can hold is refused at once.
-    bench.device.setup(&mut classes, Setup::new(0x41, 2, 0, 0, 1000).to_bytes());
+    bench
+        .device
+        .setup(&mut classes, Setup::new(0x41, 2, 0, 0, 1000).to_bytes());
     assert_eq!(bench.device.control_out(&mut classes, &[1; 64]), Out::Stall);
 }
 
@@ -327,7 +403,10 @@ fn halts_are_set_seen_and_cleared() {
     assert_eq!(bench.host(|host| host.control_in(ep0, &mut status)), Ok(2));
     assert_eq!(status, [0, 0]);
     let missing = Setup::new(0x82, GET_STATUS, 0, 0x85, 2);
-    assert_eq!(bench.host(|host| host.control_in(missing, &mut status)), Err(UsbError::Stall));
+    assert_eq!(
+        bench.host(|host| host.control_in(missing, &mut status)),
+        Err(UsbError::Stall)
+    );
     // A class halting its own endpoint: alternate 0 has none, so its IN stalls, and stays stalled.
     bench.set_interface(0).unwrap();
     assert_eq!(bench.host(|host| host.bulk_in(0x81, &mut buffer)), Err(UsbError::Stall));
@@ -353,11 +432,12 @@ fn clearing_a_halt_starts_its_toggle_again() {
     bench.host(|host| host.bulk_out(0x01, b"two")).unwrap();
     assert_eq!(bench.host(|host| host.bulk_in(0x81, &mut buffer)), Ok(3));
     // A host whose idea of the toggle is wrong has the packet taken as one it sent before.
-    bench.host(|host| {
-        host.restart(0x01);
-        host.bulk_out(0x01, b"lost")
-    })
-    .unwrap();
+    bench
+        .host(|host| {
+            host.restart(0x01);
+            host.bulk_out(0x01, b"lost")
+        })
+        .unwrap();
     assert_eq!(bench.class.held, None);
 }
 
@@ -382,7 +462,10 @@ fn alternate_settings() {
     assert_eq!(value, [0]);
     // Before a configuration there are no interfaces.
     bench.host(|host| host.configure(0)).unwrap();
-    assert_eq!(bench.host(|host| host.control_in(get_interface, &mut value)), Err(UsbError::Stall));
+    assert_eq!(
+        bench.host(|host| host.control_in(get_interface, &mut value)),
+        Err(UsbError::Stall)
+    );
 }
 
 #[test]
@@ -437,7 +520,13 @@ fn endpoints_are_not_there_until_configured() {
 
 #[test]
 fn classes_are_numbered_in_order_and_limited() {
-    let mut classes = [Loopback::new(), Loopback::new(), Loopback::new(), Loopback::new(), Loopback::new()];
+    let mut classes = [
+        Loopback::new(),
+        Loopback::new(),
+        Loopback::new(),
+        Loopback::new(),
+        Loopback::new(),
+    ];
     let [a, b, c, d, e] = &mut classes;
     assert_eq!(
         Device::new(Identity::zephyr(2, "Loop"), Speed::High, &mut [a, b, c, d, e]).err(),
@@ -446,6 +535,9 @@ fn classes_are_numbered_in_order_and_limited() {
     let [a, b, c, d, _] = &mut classes;
     let device = Device::new(Identity::zephyr(2, "Loop"), Speed::High, &mut [a, b, c, d]).unwrap();
     // Each class has the next number each way.
-    assert_eq!((device.endpoint_address(3, 0), device.endpoint_address(3, 1)), (0x04, 0x84));
+    assert_eq!(
+        (device.endpoint_address(3, 0), device.endpoint_address(3, 1)),
+        (0x04, 0x84)
+    );
     assert_eq!(device.first_interface(3), 3);
 }

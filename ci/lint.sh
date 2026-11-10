@@ -246,6 +246,25 @@ for board in "${boards[@]}"; do
             done
             ;;
     esac
+    # Nor does the USB device stack, §7.64: on the virtual bus with every class, on every board, and on usbredir's
+    # controller on the boards with a second UART, chosen for it by tests/usbd's overlay, and with the shell.
+    usbd="UDC_DRIVER=y,USB_DEVICE_STACK_NEXT=y,USBD_CDC_ACM_CLASS=y,USBD_HID_SUPPORT=y,USBD_MSC_CLASS=y"
+    bazel build --config=lint --keep_going \
+        "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+        "--//build:kconfig_extra=${usbd},UDC_VIRTUAL=y,UHC_VIRTUAL=y" //kernel:kernel || status=1
+    case "${board}" in
+        qemu_x86_64 | qemu_arm64 | qemu_cortex_m3)
+            bazel build --config=lint --keep_going \
+                "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                --//build:app_overlay=//tests/usbd:acm_device_overlay \
+                "--//build:kconfig_extra=${usbd},UART_INTERRUPT_DRIVEN=y,UDC_USBREDIR=y,FILE_SYSTEM=y" \
+                //kernel:kernel || status=1
+            # The shell has the console's input, which a UART driven by interrupts can't share.
+            bazel build --config=lint --keep_going \
+                "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                "--//build:kconfig_extra=${usbd},UDC_VIRTUAL=y,SHELL=y" //kernel:kernel || status=1
+            ;;
+    esac
 done
 if [[ $# -gt 0 ]]; then
     exit "${status}"

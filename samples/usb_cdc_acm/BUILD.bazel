@@ -1,0 +1,12 @@
+load("//build:defs.bzl", "hermes_sample")
+load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS_WITH_RAM")
+
+# The device and the virtual bus's host are in one image, so any board with the RAM for both: as
+# tests/usbd:virtual.
+hermes_sample(
+    name = "usb_cdc_acm",
+    srcs = ["main.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS_WITH_RAM,
+    conf = "prj.conf",
+    transcript = "transcript.txt",
+)

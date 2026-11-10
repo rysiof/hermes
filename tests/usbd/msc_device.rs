@@ -28,7 +28,10 @@ fn entry() {
         if let Ok(text) = found
             && text.ends_with(b"\n")
         {
-            println!("usbd: the host wrote: {}", core::str::from_utf8(&text).unwrap_or("?").trim_end());
+            println!(
+                "usbd: the host wrote: {}",
+                core::str::from_utf8(&text).unwrap_or("?").trim_end()
+            );
             break;
         }
     }

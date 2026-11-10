@@ -140,7 +140,17 @@ impl<const Q: usize> Keyboard<Q> {
 
     fn hid_descriptor() -> [u8; 9] {
         let [length_low, length_high] = (KEYBOARD_REPORT_DESCRIPTOR.len() as u16).to_le_bytes();
-        [9, HID_DESCRIPTOR, 0x11, 0x01, 0, 1, REPORT_DESCRIPTOR, length_low, length_high]
+        [
+            9,
+            HID_DESCRIPTOR,
+            0x11,
+            0x01,
+            0,
+            1,
+            REPORT_DESCRIPTOR,
+            length_low,
+            length_high,
+        ]
     }
 }
 
@@ -255,7 +265,8 @@ mod tests {
 
         fn host<R>(&mut self, f: impl FnOnce(&mut DirectHost<'_, '_, fn()>) -> R) -> R {
             let mut classes: [&mut dyn Class; 1] = [&mut self.keyboard];
-            let mut host = VirtualHost::new(&mut self.device, &mut classes, (|| {}) as fn(), 2).with_toggles(self.toggles);
+            let mut host =
+                VirtualHost::new(&mut self.device, &mut classes, (|| {}) as fn(), 2).with_toggles(self.toggles);
             let result = f(&mut host);
             self.toggles = host.toggles();
             result
@@ -267,7 +278,12 @@ mod tests {
         for speed in [Speed::Full, Speed::High] {
             let mut bench = Bench::new(speed);
             let info = bench.host(|host| enumerate::describe(host)).unwrap();
-            let HostClass::Keyboard { interface, endpoint, max_packet } = enumerate::classify(&info) else {
+            let HostClass::Keyboard {
+                interface,
+                endpoint,
+                max_packet,
+            } = enumerate::classify(&info)
+            else {
                 panic!("not a keyboard");
             };
             assert_eq!((interface, endpoint, max_packet), (0, 0x81, 8));
@@ -292,7 +308,10 @@ mod tests {
             assert_eq!(keys, [(KEY_LEFTSHIFT, 1), (KEY_A, 1), (KEY_LEFTSHIFT, 0), (KEY_A, 0)]);
             assert!(events.iter().any(|e| e.0 == EV_SYN));
             // Nothing more to say: the host's poll is NAKed.
-            assert_eq!(bench.host(|host| host.bulk_in(0x81, &mut report)), Err(UsbError::Timeout));
+            assert_eq!(
+                bench.host(|host| host.bulk_in(0x81, &mut report)),
+                Err(UsbError::Timeout)
+            );
         }
     }
 
@@ -308,10 +327,17 @@ mod tests {
         assert_eq!(bench.host(|host| host.control_in(hid, &mut bytes)), Ok(9));
         assert_eq!(&bytes[..9], &[9, 0x21, 0x11, 1, 0, 1, 0x22, 63, 0]);
         // Caps Lock on.
-        bench.host(|host| host.control_out(Setup::new(0x21, SET_REPORT, 0x0200, 0, 1), &[2])).unwrap();
+        bench
+            .host(|host| host.control_out(Setup::new(0x21, SET_REPORT, 0x0200, 0, 1), &[2]))
+            .unwrap();
         assert_eq!(bench.keyboard.leds(), 2);
-        bench.host(|host| host.control_out(Setup::new(0x21, SET_IDLE, 0x7d00, 0, 0), &[])).unwrap();
-        assert_eq!(bench.host(|host| host.control_in(Setup::new(0xa1, GET_IDLE, 0, 0, 1), &mut bytes)), Ok(1));
+        bench
+            .host(|host| host.control_out(Setup::new(0x21, SET_IDLE, 0x7d00, 0, 0), &[]))
+            .unwrap();
+        assert_eq!(
+            bench.host(|host| host.control_in(Setup::new(0xa1, GET_IDLE, 0, 0, 1), &mut bytes)),
+            Ok(1)
+        );
         assert_eq!(bytes[0], 0x7d);
         // The last report sent, when asked for.
         bench.keyboard.submit(Keyboard::<4>::keys(0, Some(5)));

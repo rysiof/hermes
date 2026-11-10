@@ -143,7 +143,9 @@ impl<C: Class, const N: usize> Bench<C, N> {
 
     fn pump(&mut self) {
         let mut classes: [&mut dyn Class; 1] = [&mut self.class];
-        let used = self.bridge.receive(&mut self.device, &mut classes, &self.unread, &mut self.guest.wire);
+        let used = self
+            .bridge
+            .receive(&mut self.device, &mut classes, &self.unread, &mut self.guest.wire);
         self.unread.drain(..used);
     }
 
@@ -190,7 +192,10 @@ fn hello_then_the_device_is_described_and_connected() {
     assert_eq!(le16(ep_info, 96 + 2 * 17), 16);
     let interfaces = &said[1].body;
     assert_eq!(le32(interfaces, 0), 2);
-    assert_eq!((interfaces[4], interfaces[5], interfaces[36], interfaces[37]), (0, 1, 2, 0x0a));
+    assert_eq!(
+        (interfaces[4], interfaces[5], interfaces[36], interfaces[37]),
+        (0, 1, 2, 0x0a)
+    );
     let connect = &said[2].body;
     assert_eq!(connect, &[SPEED_HIGH, 0xef, 2, 1, 0xe3, 0x2f, 5, 0, 0, 1]);
     assert!(bench.bridge.is_connected());
@@ -237,7 +242,10 @@ fn a_guest_enumerates_and_configures_through_the_protocol() {
     let coding = [0x00, 0xc2, 0x01, 0x00, 0, 0, 8];
     bench.send(&control(14, 0x21, 0x20, 0, 0, 7, &coding));
     let said = bench.guest.take();
-    assert_eq!((said[0].body[3], le16(&said[0].body, 8), said[0].body.len()), (SUCCESS, 7, 10));
+    assert_eq!(
+        (said[0].body[3], le16(&said[0].body, 8), said[0].body.len()),
+        (SUCCESS, 7, 10)
+    );
     assert_eq!(bench.class.line_coding().baud, 115_200);
     bench.send(&Guest::packet(GET_CONFIGURATION, 15, &[]));
     assert_eq!(bench.guest.take()[0].body, [SUCCESS, 1]);
@@ -250,7 +258,10 @@ fn bulk_both_ways_and_an_in_kept_until_there_is_data() {
     bench.plugged_in();
     bench.send(&bulk(20, 0x01, 5, b"hello"));
     let said = bench.guest.take();
-    assert_eq!((said[0].kind, said[0].id, said[0].body[1], le16(&said[0].body, 2)), (BULK_PACKET, 20, SUCCESS, 5));
+    assert_eq!(
+        (said[0].kind, said[0].id, said[0].body[1], le16(&said[0].body, 2)),
+        (BULK_PACKET, 20, SUCCESS, 5)
+    );
     assert_eq!(said[0].body.len(), 10);
     let mut read = [0u8; 16];
     assert_eq!(bench.class.read(&mut read), 5);
@@ -297,7 +308,10 @@ fn an_out_the_device_has_no_room_for_holds_the_guest_back() {
     }
     assert_eq!(got, data);
     let said = bench.guest.take();
-    assert_eq!((said[0].id, said[0].body[1], le16(&said[0].body, 2)), (30, SUCCESS, 1500));
+    assert_eq!(
+        (said[0].id, said[0].body[1], le16(&said[0].body, 2)),
+        (30, SUCCESS, 1500)
+    );
     // And then what was behind it.
     assert_eq!((said[1].id, said[1].kind), (31, CONTROL_PACKET));
     assert!(bench.unread.is_empty());
@@ -311,7 +325,10 @@ fn a_waiting_in_is_cancelled() {
     bench.send(&bulk(40, 0x82, 512, &[]));
     bench.send(&Guest::packet(CANCEL_DATA_PACKET, 40, &[]));
     let said = bench.guest.take();
-    assert_eq!((said[0].kind, said[0].id, said[0].body[1], le16(&said[0].body, 2)), (BULK_PACKET, 40, CANCELLED, 0));
+    assert_eq!(
+        (said[0].kind, said[0].id, said[0].body[1], le16(&said[0].body, 2)),
+        (BULK_PACKET, 40, CANCELLED, 0)
+    );
     // Answered once: data written now waits for the next.
     bench.class.write(b"later");
     bench.poll();
@@ -320,7 +337,10 @@ fn a_waiting_in_is_cancelled() {
     bench.send(&bulk(41, 0x82, 512, &[]));
     bench.send(&Guest::packet(CANCEL_DATA_PACKET, 41, &[]));
     let said = bench.guest.take();
-    assert_eq!((said.len(), said[0].body[1], &said[0].body[10..]), (1, SUCCESS, &b"later"[..]));
+    assert_eq!(
+        (said.len(), said[0].body[1], &said[0].body[10..]),
+        (1, SUCCESS, &b"later"[..])
+    );
     assert_eq!(bench.bridge.counts().cancelled, 1);
 }
 
@@ -428,8 +448,10 @@ struct Settings {
     alternate: u8,
 }
 
-const SETTINGS_ENDPOINTS: [crate::usbd::EndpointSpec; 2] =
-    [crate::usbd::EndpointSpec::bulk(true), crate::usbd::EndpointSpec::bulk(false)];
+const SETTINGS_ENDPOINTS: [crate::usbd::EndpointSpec; 2] = [
+    crate::usbd::EndpointSpec::bulk(true),
+    crate::usbd::EndpointSpec::bulk(false),
+];
 
 impl Class for Settings {
     fn interfaces(&self) -> u8 {

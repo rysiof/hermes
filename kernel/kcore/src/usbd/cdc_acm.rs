@@ -224,7 +224,18 @@ impl<const RX: usize, const TX: usize> Class for CdcAcm<RX, TX> {
             NOTIFY if self.notify => {
                 self.notify = false;
                 let [state_low, state_high] = self.serial_state.to_le_bytes();
-                let notification = [0xa1, SERIAL_STATE, 0, 0, self.first_interface, 0, 2, 0, state_low, state_high];
+                let notification = [
+                    0xa1,
+                    SERIAL_STATE,
+                    0,
+                    0,
+                    self.first_interface,
+                    0,
+                    2,
+                    0,
+                    state_low,
+                    state_high,
+                ];
                 let length = notification.len().min(buffer.len());
                 buffer[..length].copy_from_slice(&notification[..length]);
                 In::Packet(length)
@@ -289,7 +300,8 @@ mod tests {
 
         fn host<R>(&mut self, f: impl FnOnce(&mut DirectHost<'_, '_, fn()>) -> R) -> R {
             let mut classes: [&mut dyn Class; 1] = [&mut self.acm];
-            let mut host = VirtualHost::new(&mut self.device, &mut classes, (|| {}) as fn(), 3).with_toggles(self.toggles);
+            let mut host =
+                VirtualHost::new(&mut self.device, &mut classes, (|| {}) as fn(), 3).with_toggles(self.toggles);
             let result = f(&mut host);
             self.toggles = host.toggles();
             result
@@ -300,10 +312,19 @@ mod tests {
     fn the_host_finds_a_serial_port_and_sets_its_line() {
         Bench::new().host(|host| {
             let info = enumerate::describe(host).unwrap();
-            assert_eq!((info.device.class, info.device.subclass, info.device.protocol), (0xef, 2, 1));
+            assert_eq!(
+                (info.device.class, info.device.subclass, info.device.protocol),
+                (0xef, 2, 1)
+            );
             assert_eq!(info.device.usb, 0x0201);
             assert_eq!(info.product.as_str(), "ACM");
-            let HostClass::CdcAcm { control, bulk_in, bulk_out, max_packet } = enumerate::classify(&info) else {
+            let HostClass::CdcAcm {
+                control,
+                bulk_in,
+                bulk_out,
+                max_packet,
+            } = enumerate::classify(&info)
+            else {
                 panic!("not CDC ACM: {:?}", enumerate::classify(&info));
             };
             assert_eq!((control, bulk_in, bulk_out, max_packet), (0, 0x82, 0x01, 512));
@@ -322,7 +343,10 @@ mod tests {
             // One and a half stop bits isn't a UART's.
             let mut odd = line.to_cdc();
             odd[4] = 1;
-            assert_eq!(host.control_out(Setup::new(0x21, SET_LINE_CODING, 0, 0, 7), &odd), Err(UsbError::Stall));
+            assert_eq!(
+                host.control_out(Setup::new(0x21, SET_LINE_CODING, 0, 0, 7), &odd),
+                Err(UsbError::Stall)
+            );
             // The data interface has no requests of CDC's.
             assert_eq!(
                 host.control_out(Setup::new(0x21, SET_CONTROL_LINE_STATE, 3, 1, 0), &[]),
@@ -341,11 +365,17 @@ mod tests {
         assert_eq!(bench.host(|host| host.bulk_in(0x82, &mut buffer)), Ok(21));
         assert_eq!(&buffer[..21], b"hello from the device");
         // Nothing more: the host's read waits, and here gives up.
-        assert_eq!(bench.host(|host| host.bulk_in(0x82, &mut buffer)), Err(UsbError::Timeout));
+        assert_eq!(
+            bench.host(|host| host.bulk_in(0x82, &mut buffer)),
+            Err(UsbError::Timeout)
+        );
         bench.host(|host| host.bulk_out(0x01, &[b'x'; 200])).unwrap();
         assert_eq!(bench.acm.readable(), 200);
         // More than the ring has room for waits for the application to read.
-        assert_eq!(bench.host(|host| host.bulk_out(0x01, &[b'y'; 100])), Err(UsbError::Timeout));
+        assert_eq!(
+            bench.host(|host| host.bulk_out(0x01, &[b'y'; 100])),
+            Err(UsbError::Timeout)
+        );
         let mut out = [0u8; 256];
         assert_eq!(bench.acm.read(&mut out), 200);
         // A packet sent again because its ACK was lost is dropped, not taken twice.

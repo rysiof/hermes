@@ -1,0 +1,7 @@
+Hermes USB CDC ACM sample
+host: found 2fe3:0001 "Hermes" "CDC ACM sample"
+host: CDC ACM, bulk 0x82 and 0x01, 512-byte packets
+device: 115200 baud, 8 data bits
+host: sent "hello from the host", got "HELLO FROM THE HOST"
+host: sent "the device answers in capitals", got "THE DEVICE ANSWERS IN CAPITALS"
+done

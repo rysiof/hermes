@@ -72,9 +72,15 @@ enum Data {
     /// `length` bytes of the small buffer.
     Answer(usize),
     /// Blocks read from `first`.
-    Read { first: u32, count: u32 },
+    Read {
+        first: u32,
+        count: u32,
+    },
     /// Blocks written from `first`.
-    Write { first: u32, count: u32 },
+    Write {
+        first: u32,
+        count: u32,
+    },
 }
 
 impl Data {

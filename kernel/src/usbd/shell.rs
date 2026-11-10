@@ -24,4 +24,8 @@ fn status(shell: &mut Shell, _args: &[&str]) -> Result<(), i32> {
 }
 
 crate::shell_group!("usbd", help = "The USB device");
-crate::shell_cmd!("usbd status", help = "The device's state and its controller's counts", handler = status);
+crate::shell_cmd!(
+    "usbd status",
+    help = "The device's state and its controller's counts",
+    handler = status
+);

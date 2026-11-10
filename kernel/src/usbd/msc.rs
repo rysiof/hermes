@@ -2,8 +2,8 @@
 //! `DISK_RAM_VOLUME_SIZE` KiB, which the application can fill before the host looks and read after.
 
 use super::lock;
-pub use hermes_kcore::usbd::msc::BLOCK;
 use hermes_kcore::storage::StorageError;
+pub use hermes_kcore::usbd::msc::BLOCK;
 use hermes_kcore::usbd::msc::Msc;
 
 /// How many blocks the disk has.
@@ -12,7 +12,11 @@ pub const BLOCKS: usize = hermes_config::DISK_RAM_VOLUME_SIZE as usize * 1024 / 
 pub(crate) type Disk = Msc<hermes_kcore::usbd::msc::RamDisk<BLOCKS>>;
 
 pub(crate) const fn new_disk() -> Disk {
-    Msc::new(hermes_kcore::usbd::msc::RamDisk::new(), *b"Hermes  ", *b"RAM disk        ")
+    Msc::new(
+        hermes_kcore::usbd::msc::RamDisk::new(),
+        *b"Hermes  ",
+        *b"RAM disk        ",
+    )
 }
 
 /// Reads a block of the disk, as the host left it.

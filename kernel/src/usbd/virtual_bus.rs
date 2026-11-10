@@ -27,7 +27,9 @@ impl hermes_kcore::usbd::host::Bus for Bus {
     }
 
     fn control_in(&mut self, buffer: &mut [u8]) -> In {
-        lock().with_device(|device, _| device.control_in(buffer)).unwrap_or(In::Stall)
+        lock()
+            .with_device(|device, _| device.control_in(buffer))
+            .unwrap_or(In::Stall)
     }
 
     fn control_out(&mut self, data: &[u8]) -> Out {
@@ -52,7 +54,9 @@ impl hermes_kcore::usbd::host::Bus for Bus {
     }
 
     fn packet_size(&mut self, address: u8) -> Option<u16> {
-        lock().with_device(|device, classes| device.packet_size(classes, address)).flatten()
+        lock()
+            .with_device(|device, classes| device.packet_size(classes, address))
+            .flatten()
     }
 
     fn wait(&mut self) {

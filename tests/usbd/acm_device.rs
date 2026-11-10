@@ -30,7 +30,10 @@ fn entry() {
                 b"BREAK?\n" => format!("BREAKS {}\n", port.breaks()).into_bytes(),
                 b"LINE?\n" => {
                     let coding = port.line_coding();
-                    let answer = format!("LINE {} {}{}{}\n", coding.baud, coding.data_bits, coding.parity, coding.stop_bits);
+                    let answer = format!(
+                        "LINE {} {}{}{}\n",
+                        coding.baud, coding.data_bits, coding.parity, coding.stop_bits
+                    );
                     println!("usbd: {}", answer.trim_end());
                     answer.into_bytes()
                 }

@@ -94,7 +94,9 @@ impl<'a> Writer<'a> {
 
     pub fn interface(&mut self, interface: u8, alternate: u8, endpoints: u8, class: (u8, u8, u8), string: u8) {
         let number = self.interface_number(interface);
-        self.raw(&[9, INTERFACE, number, alternate, endpoints, class.0, class.1, class.2, string]);
+        self.raw(&[
+            9, INTERFACE, number, alternate, endpoints, class.0, class.1, class.2, string,
+        ]);
     }
 
     /// An interface association: `count` interfaces from `first` are one function, as CDC's two are.
@@ -113,7 +115,15 @@ impl<'a> Writer<'a> {
             super::TransferKind::Interrupt => 3,
         };
         let address = self.addresses[endpoint];
-        self.raw(&[7, ENDPOINT, address, attributes, size_low, size_high, spec.interval(self.speed)]);
+        self.raw(&[
+            7,
+            ENDPOINT,
+            address,
+            attributes,
+            size_low,
+            size_high,
+            spec.interval(self.speed),
+        ]);
     }
 
     /// Fills in a configuration descriptor's header, at the start, once everything after it is written.
@@ -122,7 +132,9 @@ impl<'a> Writer<'a> {
             return;
         }
         let [total_low, total_high] = (self.length as u16).to_le_bytes();
-        self.bytes[..9].copy_from_slice(&[9, kind, total_low, total_high, interfaces, value, 0, attributes, max_power]);
+        self.bytes[..9].copy_from_slice(&[
+            9, kind, total_low, total_high, interfaces, value, 0, attributes, max_power,
+        ]);
     }
 }
 

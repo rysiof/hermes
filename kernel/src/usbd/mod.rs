@@ -192,5 +192,8 @@ pub fn wait_configured(millis: u64) -> bool {
 
 /// The device's address, and its configuration.
 pub fn address() -> Option<(u8, u8)> {
-    lock().device.as_ref().map(|device| (device.address(), device.configuration()))
+    lock()
+        .device
+        .as_ref()
+        .map(|device| (device.address(), device.configuration()))
 }

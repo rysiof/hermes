@@ -111,9 +111,15 @@ enum Stage {
     Idle,
     /// Sending the answer: `at` of `total` bytes sent, and whether a short packet has to end it because it's
     /// less than asked for and a whole number of packets.
-    DataIn { at: usize, total: usize, zero_length: bool },
+    DataIn {
+        at: usize,
+        total: usize,
+        zero_length: bool,
+    },
     /// Taking an OUT request's data.
-    DataOut { received: usize },
+    DataOut {
+        received: usize,
+    },
     /// The device's zero-length packet ends it.
     StatusIn,
     /// The host's zero-length packet ends it.
@@ -275,7 +281,10 @@ impl Device {
         if number(address) == 0 {
             return Some(MAX_PACKET0);
         }
-        let route = self.routes[direction(address)].get(number(address)).copied().flatten()?;
+        let route = self.routes[direction(address)]
+            .get(number(address))
+            .copied()
+            .flatten()?;
         let spec = classes[usize::from(route.class)].endpoints()[usize::from(route.endpoint)];
         Some(spec.packet_size(self.speed))
     }
@@ -285,7 +294,10 @@ impl Device {
         if number(address) == 0 {
             return Some(TransferKind::Control);
         }
-        let route = self.routes[direction(address)].get(number(address)).copied().flatten()?;
+        let route = self.routes[direction(address)]
+            .get(number(address))
+            .copied()
+            .flatten()?;
         Some(classes[usize::from(route.class)].endpoints()[usize::from(route.endpoint)].kind)
     }
 
@@ -557,10 +569,13 @@ impl Device {
             }
         } else if kind == CLASS || kind == VENDOR {
             match recipient {
-                INTERFACE => self.to_interface(classes, setup, received),
+                INTERFACE => self.for_interface(classes, setup, received),
                 ENDPOINT => {
                     let route = self.route(setup.index as u8).ok_or(Stall)?;
-                    let local = Setup { index: setup.index & 0xff00 | u16::from(route.endpoint), ..*setup };
+                    let local = Setup {
+                        index: setup.index & 0xff00 | u16::from(route.endpoint),
+                        ..*setup
+                    };
                     classes[usize::from(route.class)].control(&local, &self.received[..received], &mut self.reply)
                 }
                 _ => Err(Stall),
@@ -571,12 +586,20 @@ impl Device {
     }
 
     /// A request for an interface, given to the class it's of with the interface as the class numbers it.
-    fn to_interface(&mut self, classes: &mut [&mut dyn Class], setup: &Setup, received: usize) -> Result<usize, Stall> {
+    fn for_interface(
+        &mut self,
+        classes: &mut [&mut dyn Class],
+        setup: &Setup,
+        received: usize,
+    ) -> Result<usize, Stall> {
         if self.state != State::Configured {
             return Err(Stall);
         }
         let (class, local) = self.owner(setup.index as u8)?;
-        let local = Setup { index: setup.index & 0xff00 | u16::from(local), ..*setup };
+        let local = Setup {
+            index: setup.index & 0xff00 | u16::from(local),
+            ..*setup
+        };
         classes[usize::from(class)].control(&local, &self.received[..received], &mut self.reply)
     }
 
@@ -595,8 +618,7 @@ impl Device {
                 Ok(2)
             }
             (CLEAR_FEATURE | SET_FEATURE, false) => {
-                if setup.value != DEVICE_REMOTE_WAKEUP || !self.identity.remote_wakeup || self.state == State::Default
-                {
+                if setup.value != DEVICE_REMOTE_WAKEUP || !self.identity.remote_wakeup || self.state == State::Default {
                     return Err(Stall);
                 }
                 self.remote_wakeup_enabled = setup.request == SET_FEATURE;
@@ -641,7 +663,12 @@ impl Device {
         }
     }
 
-    fn interface_request(&mut self, classes: &mut [&mut dyn Class], setup: &Setup, received: usize) -> Result<usize, Stall> {
+    fn interface_request(
+        &mut self,
+        classes: &mut [&mut dyn Class],
+        setup: &Setup,
+        received: usize,
+    ) -> Result<usize, Stall> {
         if self.state != State::Configured {
             return Err(Stall);
         }
@@ -675,7 +702,7 @@ impl Device {
                 Ok(0)
             }
             // A class's own descriptors, such as HID's report descriptor.
-            (GET_DESCRIPTOR, true) => self.to_interface(classes, setup, received),
+            (GET_DESCRIPTOR, true) => self.for_interface(classes, setup, received),
             _ => Err(Stall),
         }
     }
@@ -728,7 +755,11 @@ impl Device {
             }
             CONFIGURATION if index == 0 => self.configuration_descriptor(classes, self.speed, CONFIGURATION),
             OTHER_SPEED_CONFIGURATION if index == 0 && self.identity.high_speed => {
-                let other = if self.speed == Speed::High { Speed::Full } else { Speed::High };
+                let other = if self.speed == Speed::High {
+                    Speed::Full
+                } else {
+                    Speed::High
+                };
                 self.configuration_descriptor(classes, other, OTHER_SPEED_CONFIGURATION)
             }
             // Only a device that can go at high speed has one; any other has to refuse it.
@@ -790,7 +821,13 @@ impl Device {
     }
 
     /// The configuration at a speed, as `kind`: the configuration, or the other speed's.
-    pub fn write_configuration(&self, classes: &[&mut dyn Class], speed: Speed, kind: u8, out: &mut [u8]) -> Result<usize, Stall> {
+    pub fn write_configuration(
+        &self,
+        classes: &[&mut dyn Class],
+        speed: Speed,
+        kind: u8,
+        out: &mut [u8],
+    ) -> Result<usize, Stall> {
         let mut writer = Writer::new(out, speed);
         writer.raw(&CONFIGURATION_HEADER);
         for (index, class) in classes.iter().enumerate().take(self.classes) {
@@ -812,7 +849,12 @@ impl Device {
         Ok(writer.len())
     }
 
-    fn configuration_descriptor(&mut self, classes: &mut [&mut dyn Class], speed: Speed, kind: u8) -> Result<usize, Stall> {
+    fn configuration_descriptor(
+        &mut self,
+        classes: &mut [&mut dyn Class],
+        speed: Speed,
+        kind: u8,
+    ) -> Result<usize, Stall> {
         let mut out = [0u8; CONTROL_BUFFER];
         let length = self.write_configuration(classes, speed, kind, &mut out)?;
         self.reply[..length].copy_from_slice(&out[..length]);

@@ -41,6 +41,8 @@ static INTERRUPTS: AtomicU32 = AtomicU32::new(0);
 static HANDLER: KCell<Option<(Mmio, InterruptRegisters, bool)>> = KCell::new(None);
 
 /// How a device's class driver is getting on with it.
+// Each device's, in one static array, where a serial port's packet of 512 bytes is what it is whichever this holds.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Copy)]
 enum State {
     /// No class driver here takes it, or the one that did gave up.
