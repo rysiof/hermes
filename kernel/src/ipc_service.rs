@@ -13,8 +13,8 @@
 //! RPMsg on static virtio rings, `IPC_SERVICE_BACKEND_RPMSG`, several endpoints with the name service: what they
 //! decide is `hermes_kcore::ipc_service`'s. Each instance is a devicetree node, its shared memory regions of it and
 //! a mailbox, whose channels signal the other end; a thread of the service's looks at every open instance when its
-//! mailbox is rung, and every 10 ms besides, and calls back from there, never with the instance held, so an
-//! endpoint's callbacks can send.
+//! mailbox is rung, or one of its endpoints is registered, and only then, and calls back from there, never with the
+//! instance held, so an endpoint's callbacks can send.
 //!
 //! Not `hermes::ipc`, which is Hermes's own rendezvous between domains in one image.
 
@@ -476,7 +476,8 @@ fn wake() {
 fn run() {
     let mut buffer = [0u8; RX_BUFFER];
     loop {
-        let _ = WORK.take(Timeout::from_millis(10));
+        // Only when signalled, as Zephyr's backends: a lost signal is lost, not made up for by looking anyway.
+        let _ = WORK.take(Timeout::Forever);
         for slot in OPEN.iter() {
             if let Some(instance) = slot.get() {
                 instance.service(&mut buffer);
