@@ -376,12 +376,23 @@ impl<const E: usize> Rpmsg<E> {
                 }
                 // Every receive buffer's available to the remote to send in.
                 for index in 0..layout.num {
-                    self.write_desc(mem, layout.vring0, index, self.buffer(index), layout.buffer_size, DESC_F_WRITE);
+                    self.write_desc(
+                        mem,
+                        layout.vring0,
+                        index,
+                        self.buffer(index),
+                        layout.buffer_size,
+                        DESC_F_WRITE,
+                    );
                     write16(mem, layout.avail(layout.vring0) + 4 + 2 * index, index as u16);
                 }
                 fence(Ordering::SeqCst);
                 write16(mem, layout.avail(layout.vring0) + 2, layout.num as u16);
-                self.tx_free = if layout.num >= 64 { u64::MAX } else { (1 << layout.num) - 1 };
+                self.tx_free = if layout.num >= 64 {
+                    u64::MAX
+                } else {
+                    (1 << layout.num) - 1
+                };
                 for index in 0..layout.num {
                     let buffer = self.buffer(layout.num + index);
                     self.write_desc(mem, layout.vring1, index, buffer, layout.buffer_size, 0);
@@ -454,7 +465,11 @@ impl<const E: usize> Rpmsg<E> {
 
     /// Sends on an endpoint: then the other end is to be signalled.
     pub fn send(&mut self, mem: &mut impl Regs, slot: usize, payload: &[u8]) -> Result<usize, RpmsgError> {
-        let endpoint = *self.endpoints.get(slot).filter(|e| e.registered).ok_or(RpmsgError::NoEndpoint)?;
+        let endpoint = *self
+            .endpoints
+            .get(slot)
+            .filter(|e| e.registered)
+            .ok_or(RpmsgError::NoEndpoint)?;
         if !endpoint.bound || endpoint.dest == ADDR_ANY {
             return Err(RpmsgError::NotBound);
         }
@@ -719,10 +734,10 @@ impl<const E: usize> Rpmsg<E> {
 
 #[cfg(test)]
 mod tests {
-    use std::vec;
-    use std::vec::Vec;
     use super::super::pbuf::tests::Shared;
     use super::*;
+    use std::vec;
+    use std::vec::Vec;
 
     const REGION: usize = 0x2000;
     const BUFFER: usize = 128;
@@ -739,12 +754,19 @@ mod tests {
     }
 
     /// Each end looks at its rings until neither has anything: every event each saw, with its payload.
-    fn settle(mem: &mut Shared, host: &mut Rpmsg<2>, remote: &mut Rpmsg<2>) -> (Vec<(Event, Vec<u8>)>, Vec<(Event, Vec<u8>)>) {
+    /// Every event an end saw, with its payload.
+    type Seen = Vec<(Event, Vec<u8>)>;
+
+    fn settle(mem: &mut Shared, host: &mut Rpmsg<2>, remote: &mut Rpmsg<2>) -> (Seen, Seen) {
         let mut buffer = [0u8; BUFFER];
         let (mut seen_host, mut seen_remote) = (Vec::new(), Vec::new());
         for _ in 0..10 {
-            let a = host.process(mem, &mut buffer, |e, p| seen_host.push((e, p.to_vec()))).unwrap();
-            let b = remote.process(mem, &mut buffer, |e, p| seen_remote.push((e, p.to_vec()))).unwrap();
+            let a = host
+                .process(mem, &mut buffer, |e, p| seen_host.push((e, p.to_vec())))
+                .unwrap();
+            let b = remote
+                .process(mem, &mut buffer, |e, p| seen_remote.push((e, p.to_vec())))
+                .unwrap();
             if !a && !b {
                 break;
             }
@@ -769,7 +791,11 @@ mod tests {
     #[test]
     fn a_remotes_endpoint_announced_first_binds_when_the_host_registers() {
         let (mut mem, mut host, mut remote) = ends(0, 0);
-        assert_eq!(remote.start(&mut mem), Err(RpmsgError::NotReady), "the host hasn't started");
+        assert_eq!(
+            remote.start(&mut mem),
+            Err(RpmsgError::NotReady),
+            "the host hasn't started"
+        );
         host.start(&mut mem).unwrap();
         remote.start(&mut mem).unwrap();
         let (r, notify) = remote.register(&mut mem, "echo").unwrap();
@@ -820,7 +846,10 @@ mod tests {
             remote.send(&mut mem, r, &message[..round % 40 + 1]).unwrap();
             let (seen_host, seen_remote) = settle(&mut mem, &mut host, &mut remote);
             assert_eq!(seen_remote, vec![(Event::Received(r, 40), message.to_vec())]);
-            assert_eq!(seen_host, vec![(Event::Received(h, round % 40 + 1), message[..round % 40 + 1].to_vec())]);
+            assert_eq!(
+                seen_host,
+                vec![(Event::Received(h, round % 40 + 1), message[..round % 40 + 1].to_vec())]
+            );
         }
         // Without the other end taking them, a host runs out of buffers to send in after `num`.
         for _ in 0..num {
@@ -843,23 +872,37 @@ mod tests {
         let ring = host.layout.vring1;
         let avail = host.layout.avail(ring);
         let idx = read16(&mut mem, avail + 2);
-        let index = usize::from(read16(&mut mem, avail + 4 + 2 * (usize::from(idx - 1) % host.layout.num)));
+        let index = usize::from(read16(
+            &mut mem,
+            avail + 4 + 2 * (usize::from(idx - 1) % host.layout.num),
+        ));
         let at = (ring + DESC_SIZE * index) / 4;
         let address = mem.0[at];
         let mut buffer = [0u8; BUFFER];
         let mut seen = Vec::new();
         mem.0[at] = host.layout.vring0 as u32;
-        assert_eq!(remote.process(&mut mem, &mut buffer, |_, _| {}), Err(RpmsgError::Corrupt));
+        assert_eq!(
+            remote.process(&mut mem, &mut buffer, |_, _| {}),
+            Err(RpmsgError::Corrupt)
+        );
         // Nor half way into a buffer, nor longer than one.
         mem.0[at] = address + 4;
-        assert_eq!(remote.process(&mut mem, &mut buffer, |_, _| {}), Err(RpmsgError::Corrupt));
+        assert_eq!(
+            remote.process(&mut mem, &mut buffer, |_, _| {}),
+            Err(RpmsgError::Corrupt)
+        );
         mem.0[at] = address;
         let len = mem.0[at + 2];
         mem.0[at + 2] = BUFFER as u32 + 1;
-        assert_eq!(remote.process(&mut mem, &mut buffer, |_, _| {}), Err(RpmsgError::Corrupt));
+        assert_eq!(
+            remote.process(&mut mem, &mut buffer, |_, _| {}),
+            Err(RpmsgError::Corrupt)
+        );
         // As it was, it's read.
         mem.0[at + 2] = len;
-        remote.process(&mut mem, &mut buffer, |e, p| seen.push((e, p.to_vec()))).unwrap();
+        remote
+            .process(&mut mem, &mut buffer, |e, p| seen.push((e, p.to_vec())))
+            .unwrap();
         assert_eq!(seen, vec![(Event::Received(r, 5), b"hello".to_vec())]);
     }
 
@@ -893,7 +936,12 @@ mod tests {
         assert!(message[9..32].iter().all(|&b| b == 0));
         assert_eq!(&message[32..36], &[1, 4, 0, 0]);
         assert_eq!(parse_ns(&message), Some((&b"rpmsg-tty"[..], 0x401, NS_CREATE)));
-        let header = Header { src: 0x400, dst: 53, len: 40, flags: 0 };
+        let header = Header {
+            src: 0x400,
+            dst: 53,
+            len: 40,
+            flags: 0,
+        };
         let bytes = header.to_bytes();
         assert_eq!(&bytes[..8], &[0, 4, 0, 0, 53, 0, 0, 0]);
         assert_eq!(&bytes[12..14], &[40, 0]);

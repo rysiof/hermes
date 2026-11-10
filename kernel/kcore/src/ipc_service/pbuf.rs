@@ -68,7 +68,7 @@ impl Config {
         } else {
             IDX_SIZE
         };
-        if at % align != 0 || size % IDX_SIZE != 0 || size < header + IDX_SIZE + MIN_DATA_LEN {
+        if !at.is_multiple_of(align) || !size.is_multiple_of(IDX_SIZE) || size < header + IDX_SIZE + MIN_DATA_LEN {
             return Err(PbufError::Invalid);
         }
         Ok(Self {
@@ -153,7 +153,7 @@ impl Pbuf {
         let len = self.config.len;
         let rd = mem.read(self.config.rd_idx) as usize;
         // The reader's index is the other machine's to write: one that can't be is not believed.
-        if rd % IDX_SIZE != 0 || rd >= len {
+        if !rd.is_multiple_of(IDX_SIZE) || rd >= len {
             return Err(PbufError::Invalid);
         }
         let wr = self.wr_idx;
@@ -178,7 +178,7 @@ impl Pbuf {
     fn writer(&self, mem: &mut impl Regs) -> Result<usize, PbufError> {
         fence(Ordering::SeqCst);
         let wr = mem.read(self.config.wr_idx) as usize;
-        if wr % IDX_SIZE != 0 || wr >= self.config.len {
+        if !wr.is_multiple_of(IDX_SIZE) || wr >= self.config.len {
             return Err(PbufError::Invalid);
         }
         Ok(wr)
@@ -286,9 +286,15 @@ pub(crate) mod tests {
     #[test]
     fn the_layout_is_zephyrs() {
         let plain = Config::new(0x100, 64, 0, false).unwrap();
-        assert_eq!((plain.rd_idx, plain.handshake, plain.wr_idx, plain.data, plain.len), (0x100, None, 0x104, 0x108, 56));
+        assert_eq!(
+            (plain.rd_idx, plain.handshake, plain.wr_idx, plain.data, plain.len),
+            (0x100, None, 0x104, 0x108, 56)
+        );
         let shake = Config::new(0x100, 64, 0, true).unwrap();
-        assert_eq!((shake.handshake, shake.wr_idx, shake.data, shake.len), (Some(0x104), 0x108, 0x10c, 52));
+        assert_eq!(
+            (shake.handshake, shake.wr_idx, shake.data, shake.len),
+            (Some(0x104), 0x108, 0x10c, 52)
+        );
         let cached = Config::new(0x100, 256, 32, true).unwrap();
         assert_eq!((cached.wr_idx, cached.data, cached.len), (0x120, 0x124, 220));
         assert_eq!(Config::new(0x102, 64, 0, false), Err(PbufError::Invalid));
@@ -376,12 +382,20 @@ pub(crate) mod tests {
     fn the_first_packet_is_seen_without_being_taken() {
         let (mut mem, mut tx, mut rx) = pair(64, true);
         let mut out = [0u8; 16];
-        assert_eq!(rx.initial(&mut mem, &mut out), Err(PbufError::Invalid), "nothing written yet");
+        assert_eq!(
+            rx.initial(&mut mem, &mut out),
+            Err(PbufError::Invalid),
+            "nothing written yet"
+        );
         tx.write(&mut mem, b"magic").unwrap();
         assert_eq!(rx.initial(&mut mem, &mut out), Ok(5));
         assert_eq!(&out[..5], b"magic");
         assert_eq!(rx.read(&mut mem, &mut out), Ok(5));
-        assert_eq!(rx.initial(&mut mem, &mut out), Err(PbufError::Invalid), "it's been read");
+        assert_eq!(
+            rx.initial(&mut mem, &mut out),
+            Err(PbufError::Invalid),
+            "it's been read"
+        );
     }
 
     #[test]

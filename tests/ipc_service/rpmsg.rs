@@ -30,8 +30,14 @@ fn endpoints() -> (Endpoint, Endpoint) {
             Some(IpcError::NoEndpoint),
             "two endpoints an instance"
         );
-        assert!(upper::BOUND.take(Timeout::from_millis(60_000)).is_ok(), "upper never bound");
-        assert!(count::BOUND.take(Timeout::from_millis(60_000)).is_ok(), "count never bound");
+        assert!(
+            upper::BOUND.take(Timeout::from_millis(60_000)).is_ok(),
+            "upper never bound"
+        );
+        assert!(
+            count::BOUND.take(Timeout::from_millis(60_000)).is_ok(),
+            "count never bound"
+        );
         *ENDPOINTS.lock(Timeout::Forever).unwrap() = Some((upper, count));
     }
     ENDPOINTS.lock(Timeout::Forever).unwrap().expect("not bound")

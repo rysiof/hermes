@@ -23,9 +23,19 @@ fn received(_arg: usize, id: u32, data: &[u8]) {
 fn entry() {
     let ivshmem = hermes::ivshmem::get("ivshmem0").expect("no ivshmem");
     let ipm = hermes::ipm::get("ipm_ivshmem0").expect("no IPM");
-    println!("ID {}, data {} bytes, IDs up to {}", ivshmem.id(), ipm.max_data_size(), ipm.max_id());
+    println!(
+        "ID {}, data {} bytes, IDs up to {}",
+        ivshmem.id(),
+        ipm.max_data_size(),
+        ipm.max_id()
+    );
     ipm.register_callback(Some((received, 0)));
-    peers::publish(&mut hermes_drivers::bus::Mmio(ivshmem.mem().0), PEER_TABLE, 1, ivshmem.id());
+    peers::publish(
+        &mut hermes_drivers::bus::Mmio(ivshmem.mem().0),
+        PEER_TABLE,
+        1,
+        ivshmem.id(),
+    );
     loop {
         if CAME.take(Timeout::from_millis(1000)).is_err() {
             continue;

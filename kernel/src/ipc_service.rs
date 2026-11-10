@@ -125,6 +125,8 @@ pub enum Backend {
     },
 }
 
+// Each instance's is in a static, where it's as big as its biggest anyway.
+#[allow(clippy::large_enum_variant)]
 enum State {
     Closed,
     #[cfg(CONFIG_IPC_SERVICE_BACKEND_ICMSG)]
@@ -158,7 +160,13 @@ fn memory() -> Mmio {
 }
 
 impl Instance {
-    pub const fn new(path: &'static str, mbox_path: &'static str, tx_channel: u32, rx_channel: u32, backend: Backend) -> Self {
+    pub const fn new(
+        path: &'static str,
+        mbox_path: &'static str,
+        tx_channel: u32,
+        rx_channel: u32,
+        backend: Backend,
+    ) -> Self {
         Self {
             path,
             mbox_path,
@@ -211,7 +219,12 @@ impl Instance {
                 buffer_size,
                 device_address,
             } => {
-                let layout = Layout::new(region.0, region.1, buffer_size, hermes_config::IPC_SERVICE_STATIC_VRINGS_MEM_ALIGNMENT as usize)?;
+                let layout = Layout::new(
+                    region.0,
+                    region.1,
+                    buffer_size,
+                    hermes_config::IPC_SERVICE_STATIC_VRINGS_MEM_ALIGNMENT as usize,
+                )?;
                 if buffer_size > RX_BUFFER {
                     return Err(IpcError::Invalid);
                 }

@@ -4,8 +4,8 @@
 #![no_main]
 
 use hermes::poll::{PollEvent, PollSignal};
-use hermes::time::Timeout;
 use hermes::println;
+use hermes::time::Timeout;
 use hermes_kcore::ivshmem::peers;
 
 include!("shared.rs");

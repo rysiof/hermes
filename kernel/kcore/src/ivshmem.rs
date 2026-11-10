@@ -50,9 +50,9 @@ pub enum IvshmemError {
 impl IvshmemError {
     pub const fn errno(self) -> i32 {
         match self {
-            Self::NoDoorbell => -134, // ENOTSUP
+            Self::NoDoorbell => -134,                                       // ENOTSUP
             Self::NoSuchVector | Self::NoSuchPeer | Self::Placement => -22, // EINVAL
-            Self::NotStarted => -19,  // ENODEV
+            Self::NotStarted => -19,                                        // ENODEV
         }
     }
 }
@@ -95,7 +95,7 @@ pub struct Placement {
 }
 
 pub fn place(window: u64, window_size: u64, shared_size: u64) -> Result<Placement, IvshmemError> {
-    if !shared_size.is_power_of_two() || window % shared_size != 0 {
+    if !shared_size.is_power_of_two() || !window.is_multiple_of(shared_size) {
         return Err(IvshmemError::Placement);
     }
     let registers = window + shared_size;

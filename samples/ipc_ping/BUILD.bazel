@@ -1,0 +1,36 @@
+load("//build:defs.bzl", "hermes_image", "hermes_sample")
+
+# Two machines of the same board on one ivshmem, the runner's: this sample, and the remote in a QEMU of its own,
+# with the doorbell's server from tools/ivshmem. x86_64 takes the doorbell's MSI-X; arm64's virt, with no ITS,
+# looks at it in memory. See docs/DESIGN.md §7.65.
+BOARDS = ["qemu_arm64", "qemu_x86_64"]
+
+_DOORBELL = [
+    "-chardev",
+    "socket,id=ivsh,path={ivshmem_socket}",
+    "-device",
+    "ivshmem-doorbell,chardev=ivsh,vectors=2,addr=7",
+]
+
+hermes_image(
+    name = "remote",
+    srcs = ["remote.rs"],
+    boards = BOARDS,
+    conf = "prj.conf",
+    overlay = "remote.overlay",
+)
+
+hermes_sample(
+    name = "ipc_ping",
+    srcs = ["main.rs"],
+    boards = BOARDS,
+    conf = "prj.conf",
+    ivshmem = "0x100000:2",
+    overlay = "host.overlay",
+    peer_machine = ":remote",
+    peer_machine_args = _DOORBELL,
+    peer_machine_expect = ["answered 10 pings"],
+    qemu_args = _DOORBELL,
+    timeout_secs = 120,
+    transcript = "transcript.txt",
+)

@@ -81,7 +81,10 @@ mod ivshmem {
 
         pub fn start(&'static self, path: &str) -> Result<(), i32> {
             let device = crate::device::get(path).ok_or(-19)?;
-            let ivshmem = *device.api::<&'static Ivshmem>().filter(|_| device.is_ready()).ok_or(-19)?;
+            let ivshmem = *device
+                .api::<&'static Ivshmem>()
+                .filter(|_| device.is_ready())
+                .ok_or(-19)?;
             crate::ivshmem::register_handler(ivshmem, &self.signal, VECTOR).map_err(|error| error.errno())?;
             self.ivshmem.set(ivshmem);
             Ok(())

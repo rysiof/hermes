@@ -18,6 +18,9 @@ pub const VECTORS: usize = hermes_config::IVSHMEM_MSI_X_VECTORS as usize;
 #[cfg(not(CONFIG_IVSHMEM_DOORBELL))]
 pub const VECTORS: usize = 0;
 const ENODEV: i32 = -19;
+/// An MSI-X entry's vector control word, and its mask bit.
+const MSIX_CONTROL: usize = 12;
+const MSIX_MASKED: u32 = 1;
 const EIO: i32 = -5;
 
 #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
@@ -43,6 +46,8 @@ pub struct Ivshmem {
     shared: AtomicUsize,
     shared_size: AtomicUsize,
     registers: AtomicUsize,
+    /// Where the MSI-X table's first entry is, once it's placed.
+    msix: AtomicUsize,
     vectors: AtomicU16,
     started: AtomicBool,
     rung: AtomicU32,
@@ -60,6 +65,7 @@ impl Ivshmem {
             shared: AtomicUsize::new(0),
             shared_size: AtomicUsize::new(0),
             registers: AtomicUsize::new(0),
+            msix: AtomicUsize::new(0),
             vectors: AtomicU16::new(0),
             started: AtomicBool::new(false),
             rung: AtomicU32::new(0),
@@ -73,11 +79,15 @@ impl Ivshmem {
         let function = pcie::find(logic::VENDOR, logic::DEVICE, self.instance).ok_or(ENODEV)?;
         let bdf = function.bdf;
         let shared = pcie::bar(bdf, logic::BAR_SHARED).map_err(|_| EIO)?.ok_or(ENODEV)?;
-        let placement = logic::place(self.window as u64, self.window_size as u64, shared.size)
-            .map_err(|error| error.errno())?;
+        let placement =
+            logic::place(self.window as u64, self.window_size as u64, shared.size).map_err(|error| error.errno())?;
         pcie::place_bar(bdf, logic::BAR_SHARED, placement.shared).map_err(|_| EIO)?;
         pcie::place_bar(bdf, logic::BAR_REGISTERS, placement.registers).map_err(|_| EIO)?;
-        let table = if cfg!(CONFIG_IVSHMEM_DOORBELL) { pcie::msix_table(bdf) } else { None };
+        let table = if cfg!(CONFIG_IVSHMEM_DOORBELL) {
+            pcie::msix_table(bdf)
+        } else {
+            None
+        };
         if let Some(table) = table {
             pcie::place_bar(bdf, table.bar, placement.msix).map_err(|_| EIO)?;
         }
@@ -87,19 +97,38 @@ impl Ivshmem {
         self.shared_size.store(shared.size as usize, Ordering::Relaxed);
         self.registers.store(placement.registers as usize, Ordering::Relaxed);
         if let Some(table) = table {
+            // Without the doorbell's Kconfig it's none, and there's no table either, but this is still built.
+            #[allow(clippy::unnecessary_min_or_max)]
             let vectors = usize::from(table.entries).min(VECTORS);
             pcie::enable_msix(bdf).map_err(|_| EIO)?;
+            let first = placement.msix as usize + table.offset as usize;
             for vector in 0..vectors {
                 let (address, data) = self.message(vector);
-                let mut entry = Mmio(placement.msix as usize + table.offset as usize + 16 * vector);
+                let mut entry = Mmio(first + 16 * vector);
                 for (index, word) in hermes_kcore::pcie::msix_entry(address, data).iter().enumerate() {
                     hermes_kcore::regs::Regs::write(&mut entry, 4 * index, *word);
                 }
+                // Masked until there's a handler: a peer can ring as soon as it's connected, and a masked vector's
+                // ring waits, pending, where an unmasked one with nothing to take it would be lost or unclaimed.
+                hermes_kcore::regs::Regs::write(&mut entry, MSIX_CONTROL, MSIX_MASKED);
             }
+            self.msix.store(first, Ordering::Relaxed);
             self.vectors.store(vectors as u16, Ordering::Relaxed);
         }
         self.started.store(true, Ordering::Release);
         Ok(())
+    }
+
+    /// Lets every vector's messages through, once whatever takes them is there: those that rang while they were
+    /// masked come now.
+    pub fn unmask(&self) {
+        let first = self.msix.load(Ordering::Relaxed);
+        if first == 0 {
+            return;
+        }
+        for vector in 0..usize::from(self.vectors()) {
+            hermes_kcore::regs::Regs::write(&mut Mmio(first + 16 * vector), MSIX_CONTROL, 0);
+        }
     }
 
     /// Where a vector's message goes, and what it says.
@@ -122,18 +151,22 @@ impl Ivshmem {
 
     /// The shared memory: where it is, and how big. Zephyr's `ivshmem_get_mem`.
     pub fn mem(&self) -> (usize, usize) {
-        (self.shared.load(Ordering::Relaxed), self.shared_size.load(Ordering::Relaxed))
+        (
+            self.shared.load(Ordering::Relaxed),
+            self.shared_size.load(Ordering::Relaxed),
+        )
     }
 
     /// A word of the shared memory, at an aligned offset in it: nothing else, as on Arm it's device memory.
     pub fn read32(&self, offset: usize) -> Option<u32> {
         let (base, size) = self.mem();
-        (base != 0 && offset % 4 == 0 && offset + 4 <= size).then(|| hermes_kcore::regs::Regs::read(&mut Mmio(base), offset))
+        (base != 0 && offset.is_multiple_of(4) && offset + 4 <= size)
+            .then(|| hermes_kcore::regs::Regs::read(&mut Mmio(base), offset))
     }
 
     pub fn write32(&self, offset: usize, value: u32) -> bool {
         let (base, size) = self.mem();
-        let fits = base != 0 && offset % 4 == 0 && offset + 4 <= size;
+        let fits = base != 0 && offset.is_multiple_of(4) && offset + 4 <= size;
         if fits {
             hermes_kcore::regs::Regs::write(&mut Mmio(base), offset, value);
         }

@@ -265,6 +265,21 @@ for board in "${boards[@]}"; do
                 "--//build:kconfig_extra=${usbd},UDC_VIRTUAL=y,SHELL=y" //kernel:kernel || status=1
             ;;
     esac
+    # Nor does ivshmem, §7.65, nor what's on it: its doorbell with IPM and the shell, and the IPC service's
+    # two backends on its mailbox, as their tests' overlays have them, on the boards with an ivshmem node.
+    case "${board}" in
+        qemu_x86_64 | qemu_arm64)
+            for pair in "//tests/ivshmem:ipm_peer_overlay SHELL=y" \
+                "//tests/ipc_service:icmsg_remote_overlay IPC_SERVICE=y" \
+                "//tests/ipc_service:rpmsg_remote_overlay IPC_SERVICE=y,SHELL=y" \
+                "//tests/ivshmem:plain_peer_overlay IVSHMEM_DOORBELL=n"; do
+                bazel build --config=lint --keep_going \
+                    "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                    "--//build:app_overlay=${pair% *}" "--//build:kconfig_extra=${pair#* }" \
+                    //drivers/... //kernel:kernel || status=1
+            done
+            ;;
+    esac
 done
 if [[ $# -gt 0 ]]; then
     exit "${status}"

@@ -31,7 +31,9 @@ fn entry() {
             any = true;
         }
         if let Some(message) = count::next(10) {
-            count_endpoint.send(format!("{} bytes", message.len()).as_bytes()).unwrap();
+            count_endpoint
+                .send(format!("{} bytes", message.len()).as_bytes())
+                .unwrap();
             any = true;
         }
         if any {

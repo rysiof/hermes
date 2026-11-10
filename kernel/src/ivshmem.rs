@@ -16,8 +16,8 @@ use crate::poll::PollSignal;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use hermes_drivers::bus::SetOnce;
 pub use hermes_drivers::virtualization::ivshmem::{Ivshmem, POLLED, VECTORS};
-pub use hermes_kcore::ivshmem::IvshmemError;
 use hermes_kcore::irq::IrqClaim;
+pub use hermes_kcore::ivshmem::IvshmemError;
 
 /// Doorbells, as many as a machine has here.
 const DEVICES: usize = 2;
@@ -34,7 +34,11 @@ pub fn get(name: &str) -> Option<&'static Ivshmem> {
 #[cfg(CONFIG_POLL)]
 /// Each ring of `vector` raises `signal`, with the vector, as Zephyr's `ivshmem_register_handler`. A vector has
 /// one handler, so this takes the place of an IPM's or a mailbox's on it.
-pub fn register_handler(ivshmem: &'static Ivshmem, signal: &'static PollSignal, vector: u16) -> Result<(), IvshmemError> {
+pub fn register_handler(
+    ivshmem: &'static Ivshmem,
+    signal: &'static PollSignal,
+    vector: u16,
+) -> Result<(), IvshmemError> {
     let index = usize::from(vector);
     if index >= VECTORS {
         return Err(IvshmemError::NoSuchVector);
@@ -92,12 +96,14 @@ pub(crate) fn route(ivshmem: &'static Ivshmem, priority: u8) -> Result<(), i32> 
         if !POLLING.swap(true, Ordering::AcqRel) {
             POLLER.start();
         }
-        return Ok(());
+    } else {
+        for vector in 0..ivshmem.vectors() {
+            let line = ivshmem.line() + u32::from(vector);
+            crate::irq::connect_shared(line, priority, on_interrupt, index << 8 | usize::from(vector))
+                .map_err(|_| -16)?;
+        }
     }
-    for vector in 0..ivshmem.vectors() {
-        crate::irq::connect_shared(ivshmem.line() + u32::from(vector), priority, on_interrupt, index << 8 | usize::from(vector))
-            .map_err(|_| -16)?;
-    }
+    ivshmem.unmask();
     Ok(())
 }
 
@@ -106,7 +112,10 @@ macro_rules! route_node {
         const _: () = {
             fn start() -> Result<(), i32> {
                 use hermes_dt::nodes::$node as node;
-                route(&hermes_drivers::virtualization::ivshmem::$node::IVSHMEM, node::IRQ_PRIORITY)
+                route(
+                    &hermes_drivers::virtualization::ivshmem::$node::IVSHMEM,
+                    node::IRQ_PRIORITY,
+                )
             }
             hermes_kcore::sys_init!(start, Application, 0);
         };
@@ -136,7 +145,11 @@ mod shell {
         Ok(())
     }
 
-    crate::shell_cmd!("ivshmem", help = "The shared memory, this machine's ID and its vectors", handler = show);
+    crate::shell_cmd!(
+        "ivshmem",
+        help = "The shared memory, this machine's ID and its vectors",
+        handler = show
+    );
 }
 
 /// The first ivshmem, started, whether or not it's a doorbell.

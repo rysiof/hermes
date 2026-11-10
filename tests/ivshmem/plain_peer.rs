@@ -10,7 +10,10 @@ include!("shared.rs");
 fn entry() {
     let ivshmem = hermes::ivshmem::get("ivshmem0").expect("no ivshmem");
     let (address, size) = ivshmem.mem();
-    println!("shared memory at {address:#x}, {size} bytes, {} vectors", ivshmem.vectors());
+    println!(
+        "shared memory at {address:#x}, {size} bytes, {} vectors",
+        ivshmem.vectors()
+    );
     for i in 0..WORDS {
         ivshmem.write32(PEER_PATTERN + 4 * i, peer_word(i));
     }

@@ -643,7 +643,7 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
         tests.append(":" + test_name)
     native.test_suite(name = name, tests = tests)
 
-def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf = None, overlay = None, modules = [], compile_data = [], timeout_secs = 60, size = "small", disk = "", disk_size = "", disk_mkfs = "", disk_put_files = {}, qemu_args = [], session = None, net_peer = False, audio_expect = None, feed = [], boot = None, expect_resets = 0, can_peer = None, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], bench = False, golden = [], c = None, renode_peers = [], air_check = None, air_check_args = [], renode_inject = [], tags = []):
+def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf = None, overlay = None, modules = [], compile_data = [], timeout_secs = 60, size = "small", disk = "", disk_size = "", disk_mkfs = "", disk_put_files = {}, qemu_args = [], session = None, net_peer = False, audio_expect = None, feed = [], boot = None, expect_resets = 0, can_peer = None, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], bench = False, golden = [], c = None, renode_peers = [], air_check = None, air_check_args = [], renode_inject = [], tags = [], ivshmem = "", peer_machine = None, peer_machine_args = [], peer_machine_expect = []):
     """A sample: an image per board to run, as `<name>_<board>`, just as `hermes_image` makes, and a
     test per board, as `<name>_test_<board>`, that runs it and holds what it prints to `transcript`.
 
@@ -663,6 +663,9 @@ def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf 
     `boot` runs the sample under the bootloader instead, as `hermes_boot_test` does: a dictionary with the
     `scenario` that drives it and `versions`, a name for each version of the sample to sign, as the scenario
     reads it, to that version. The transcript is then held to all the runs' text. See build/boot.bzl.
+
+    `peer_machine` is a `hermes_image` of the same boards, run beside each board's test in a QEMU of its own, with
+    `ivshmem`, `peer_machine_args` and `peer_machine_expect` as `hermes_test` has them.
 
     `tags` go on each board's test, beside its own: `cpu:N`, for one, reserves cores for a run that needs them.
     """
@@ -723,6 +726,10 @@ def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf 
             air_check = air_check,
             air_check_args = air_check_args,
             renode_inject = renode_inject,
+            ivshmem = ivshmem if on_qemu else "",
+            peer_machine = "{}_{}".format(peer_machine, board) if peer_machine and on_qemu else None,
+            peer_machine_args = peer_machine_args,
+            peer_machine_expect = peer_machine_expect,
             secure_image = BOARDS[board].get("secure_image"),
             renode_platform = BOARDS[board].get("renode_platform"),
             size = size,

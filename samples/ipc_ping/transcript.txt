@@ -1,0 +1,8 @@
+Hermes IPC service ping, ICMsg over ivshmem
+ivshmem: 1024 KiB shared, this machine's ID [01], 2 vectors
+bound to the other machine
+sent "ping 1", got "PING 1"
+sent "ping 2", got "PING 2"
+sent "ping 10", got "PING 10"
+10 round trips in \d+ ms
+done

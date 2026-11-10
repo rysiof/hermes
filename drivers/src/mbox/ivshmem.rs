@@ -44,7 +44,9 @@ impl IvshmemMbox {
         }
         peers::publish(&mut Mmio(shared), self.table, self.slot, ivshmem.id());
         for vector in 0..ivshmem.vectors() {
-            ivshmem.set_handler(vector, Some((ring, 0))).map_err(|error| error.errno())?;
+            ivshmem
+                .set_handler(vector, Some((ring, 0)))
+                .map_err(|error| error.errno())?;
         }
         Ok(())
     }
@@ -84,7 +86,12 @@ impl IvshmemMbox {
         Ok((was & 1 << channel != 0).then_some(0))
     }
 
-    pub fn register_callback(&self, channels: u32, channel: u32, callback: Option<MboxCallback>) -> Result<(), MboxError> {
+    pub fn register_callback(
+        &self,
+        channels: u32,
+        channel: u32,
+        callback: Option<MboxCallback>,
+    ) -> Result<(), MboxError> {
         if channel >= channels {
             return Err(MboxError::InvalidChannel);
         }

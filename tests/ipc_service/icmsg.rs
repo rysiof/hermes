@@ -23,9 +23,16 @@ static OPENED: AtomicBool = AtomicBool::new(false);
 fn endpoint() -> Endpoint {
     if !OPENED.swap(true, Ordering::AcqRel) {
         let instance = hermes::ipc_service::open_instance("ipc0").expect("no ipc0");
-        assert_eq!(hermes::ipc_service::open_instance("ipc0").err(), Some(IpcError::AlreadyOpen));
+        assert_eq!(
+            hermes::ipc_service::open_instance("ipc0").err(),
+            Some(IpcError::AlreadyOpen)
+        );
         let endpoint = instance.register_endpoint("test", &test::INBOX).unwrap();
-        assert_eq!(instance.register_endpoint("second", &test::INBOX).err(), Some(IpcError::AlreadyOpen), "one endpoint");
+        assert_eq!(
+            instance.register_endpoint("second", &test::INBOX).err(),
+            Some(IpcError::AlreadyOpen),
+            "one endpoint"
+        );
         assert!(test::BOUND.take(Timeout::from_millis(60_000)).is_ok(), "never bound");
         *ENDPOINT.lock(Timeout::Forever).unwrap() = Some(endpoint);
     }

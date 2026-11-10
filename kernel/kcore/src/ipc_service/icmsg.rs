@@ -17,7 +17,9 @@ use super::pbuf::{Pbuf, PbufError};
 use crate::regs::Regs;
 
 /// The packet that says "I'm here" without sessions: "Em1l1K0rn3li4".
-pub const MAGIC: [u8; 13] = [0x45, 0x6d, 0x31, 0x6c, 0x31, 0x4b, 0x30, 0x72, 0x6e, 0x33, 0x6c, 0x69, 0x34];
+pub const MAGIC: [u8; 13] = [
+    0x45, 0x6d, 0x31, 0x6c, 0x31, 0x4b, 0x30, 0x72, 0x6e, 0x33, 0x6c, 0x69, 0x34,
+];
 /// A session that says the end is gone.
 pub const SID_DISCONNECTED: u32 = 0;
 
@@ -158,14 +160,16 @@ impl Icmsg {
                 break;
             }
         }
-        self.rx.handshake_write(mem, rx_handshake(self.local_sid, SID_DISCONNECTED));
+        self.rx
+            .handshake_write(mem, rx_handshake(self.local_sid, SID_DISCONNECTED));
         Ok(())
     }
 
     /// Closes it, telling the other end if there are sessions: it's to be signalled after.
     pub fn close(&mut self, mem: &mut impl Regs) {
         if self.mode != Unbound::Disable {
-            self.rx.handshake_write(mem, rx_handshake(SID_DISCONNECTED, SID_DISCONNECTED));
+            self.rx
+                .handshake_write(mem, rx_handshake(SID_DISCONNECTED, SID_DISCONNECTED));
         }
         self.state = State::Off;
     }
@@ -253,7 +257,8 @@ impl Icmsg {
             // asked for a new one, so the buffer can be started again.
             self.tx.tx_init(mem);
             self.remote_sid = remote_req;
-            self.rx.handshake_write(mem, rx_handshake(self.local_sid, self.remote_sid));
+            self.rx
+                .handshake_write(mem, rx_handshake(self.local_sid, self.remote_sid));
             outcome.notify = true;
         }
         if local_ack == self.local_sid && self.remote_sid != SID_DISCONNECTED {
@@ -267,11 +272,11 @@ impl Icmsg {
 
 #[cfg(test)]
 mod tests {
-    use std::vec;
-    use std::vec::Vec;
     use super::super::pbuf::tests::Shared;
     use super::super::pbuf::{Config, Pbuf};
     use super::*;
+    use std::vec;
+    use std::vec::Vec;
 
     const SIZE: usize = 256;
 
@@ -376,7 +381,11 @@ mod tests {
         let outcome = a.process(&mut mem, &mut buffer);
         assert!(outcome.unbound, "{outcome:?}");
         assert_eq!(a.state(), State::Disconnected);
-        assert_eq!(a.send(&mut mem, b"lost"), Ok(4), "what's sent while disconnected goes nowhere");
+        assert_eq!(
+            a.send(&mut mem, b"lost"),
+            Ok(4),
+            "what's sent while disconnected goes nowhere"
+        );
         // a opens again, and both bind on the new sessions.
         a.open(&mut mem).unwrap();
         let (seen_a, seen_b) = settle(&mut mem, &mut a, &mut b);
