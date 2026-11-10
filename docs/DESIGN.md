@@ -6598,6 +6598,9 @@ test and sample that named them, but `emulator_rate`. So each board runs `smoke`
 failure, the kernel's `threads`, `slice`, the five of `sched`, `sync`, `sync_primitives`, `workq`, `irq_shared`, `irq_storm`,
 `single` and `sync_single`, `timing`'s `tickless`, `tickful`, `latency`, `latency_realtime`, `micros`, `nesting` and
 `timer_limit`, `host_rate`, `samples/hello_world` and `samples/shell`; the Cortex-M ones `irq_priority`. Not `long` or `rate`.
+`disco_l475_iot1` not `sync_primitives`: QEMU gives it SRAM1's 96 KiB at `0x20000000` and SRAM2 apart at `0x10000000`, not the
+alias that would make them one, and the test's nine 4 KiB worker stacks with the 16 KiB main stack leave the interrupt stack 304
+bytes short. The merge's first full run found it; the branch's own runs had not built that image.
 `stm32vl_disco`'s 8 KiB, with 8 threads, 768-byte boot, interrupt and work queue stacks and 64 bytes kept across a reset (defaults
 in `boards/Kconfig` ahead of `kernel/Kconfig`'s, as a Zephyr board's `Kconfig.defconfig` has them, since a defconfig's would be an
 error in an image without threads, which hasn't those symbols), holds

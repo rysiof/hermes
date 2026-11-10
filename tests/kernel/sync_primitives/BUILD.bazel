@@ -4,7 +4,9 @@ load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS", "PORT_BOARDS_WITH_RAM"
 hermes_test(
     name = "sync_primitives",
     srcs = ["main.rs"],
-    boards = ALL_BOARDS + PORT_BOARDS_WITH_RAM + REAL_BOARDS_WITH_RAM,
+    # disco_l475_iot1's QEMU model has 96 KiB of SRAM1 at 0x20000000 and SRAM2 apart at 0x10000000, and nine 4 KiB worker stacks
+    # with 16 KiB of main stack leave its interrupt stack 304 bytes short (§7.62).
+    boards = ALL_BOARDS + PORT_BOARDS_WITH_RAM + [b for b in REAL_BOARDS_WITH_RAM if b != "disco_l475_iot1"],
     conf = "prj.conf",
     timeout_secs = 60,
 )
