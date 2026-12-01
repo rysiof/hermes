@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::vec;
 use std::vec::Vec;
 
-type Net = Stack<AllFeatures, 2, 6, 4096, 4096, 4, 4096, 8, 2, 4096, 8192>;
+type Net = Stack<AllFeatures, 2, 6, 4096, 4096, 4, 4096, 8, 2, 4096, 8192, 4>;
 const MAC_A: [u8; 6] = [0x02, 0, 0, 0, 0, 0xa];
 const MAC_B: [u8; 6] = [0x02, 0, 0, 0, 0, 0xb];
 const IP_A: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 10);
@@ -644,7 +644,7 @@ fn ports_can_only_be_had_once() {
         host.net.udp_bind(second, sa(Ipv4Addr::UNSPECIFIED, 53)),
         Err(SocketError::AddressInUse)
     );
-    host.net.udp_close(first).unwrap();
+    host.net.udp_close(first, 0).unwrap();
     host.net.udp_bind(second, sa(Ipv4Addr::UNSPECIFIED, 53)).unwrap();
 }
 
@@ -667,9 +667,9 @@ fn sockets_run_out_with_an_error_and_come_back() {
     let mut host = Host::v4(MAC_A, IP_A);
     let all: Vec<_> = (0..4).map(|_| host.net.udp_open().unwrap()).collect();
     assert_eq!(host.net.udp_open(), Err(SocketError::NoSockets));
-    host.net.udp_close(all[0]).unwrap();
+    host.net.udp_close(all[0], 0).unwrap();
     assert!(host.net.udp_open().is_ok());
-    assert_eq!(host.net.udp_close(UdpHandle(99)), Err(SocketError::BadHandle));
+    assert_eq!(host.net.udp_close(UdpHandle(99), 0), Err(SocketError::BadHandle));
 }
 
 #[test]
@@ -1502,6 +1502,13 @@ macro_rules! features_without {
             const IPV4_FRAGMENT: bool = !features_without!(@off IPV4_FRAGMENT, $($off),+);
             const IPV6_FRAGMENT: bool = !features_without!(@off IPV6_FRAGMENT, $($off),+);
             const IPV6_DAD: bool = !features_without!(@off IPV6_DAD, $($off),+);
+            const IGMP: bool = !features_without!(@off IGMP, $($off),+);
+            const IGMPV3: bool = !features_without!(@off IGMPV3, $($off),+);
+            const IGMP_ROBUSTNESS: u8 = 2;
+            const MLD: bool = !features_without!(@off MLD, $($off),+);
+            const MLD_V1_COMPAT: bool = !features_without!(@off MLD_V1_COMPAT, $($off),+);
+            const MLD_ROBUSTNESS: u8 = 2;
+            const DHCPV6: bool = !features_without!(@off DHCPV6, $($off),+);
         }
     };
     (@off $what:ident, $($off:ident),+) => {
@@ -1533,7 +1540,7 @@ features_without!(NoFragments, IPV4_FRAGMENT, IPV6_FRAGMENT);
 features_without!(NoDad, IPV6_DAD);
 features_without!(NoDhcp, DHCPV4);
 
-type WithFeatures<F> = Stack<F, 1, 2, 512, 512, 2, 4096, 4, 2, 4096, 2048>;
+type WithFeatures<F> = Stack<F, 1, 2, 512, 512, 2, 4096, 4, 2, 4096, 2048, 4>;
 
 fn drive<F: Features>(net: &mut WithFeatures<F>, link: &mut TestLink, now: u64) -> PollReport {
     let mut rx = vec![0; MAX_FRAME];
@@ -2264,4 +2271,313 @@ fn an_ip_interface_sends_and_takes_bare_ipv6_with_nothing_resolved() {
     host.now = 20_000;
     host.poll();
     assert!(host.take_sent().is_empty());
+}
+
+// Multicast groups: IGMP, MLD and what's delivered.
+
+const GROUP: Ipv4Addr = Ipv4Addr::new(239, 1, 2, 3);
+const GROUP6: Ipv6Addr = Ipv6Addr::new(0xff12, 0, 0, 0, 0, 0, 0, 0x4321);
+
+/// The IGMP messages sent, each checked for its TTL, Router Alert option and checksums, with where it went.
+fn sent_igmp(frames: &[Vec<u8>]) -> Vec<(Ipv4Addr, Vec<u8>)> {
+    frames
+        .iter()
+        .filter_map(|frame| {
+            let ethernet = Ethernet::parse(frame).unwrap();
+            if ethernet.ethertype != ETHERTYPE_IPV4 {
+                return None;
+            }
+            let ip = Ipv4::parse(ethernet.payload).filter(|ip| ip.protocol == mcast::PROTO_IGMP)?;
+            assert_eq!(ip.ttl, 1, "IGMP stays on the link");
+            assert_eq!(ip.packet[0], 0x46, "a 24-byte header");
+            assert_eq!(&ip.packet[20..24], &mcast::IPV4_ROUTER_ALERT);
+            assert_eq!(ethernet.dst, ipv4_multicast_mac(ip.dst));
+            assert_eq!(checksum::of(ip.payload), 0);
+            Some((ip.dst, ip.payload.to_vec()))
+        })
+        .collect()
+}
+
+fn sent_mld(frames: &[Vec<u8>]) -> Vec<(Ipv6Addr, Ipv6Addr, Vec<u8>)> {
+    frames
+        .iter()
+        .filter_map(|frame| {
+            let ethernet = Ethernet::parse(frame).unwrap();
+            if ethernet.ethertype != ETHERTYPE_IPV6 {
+                return None;
+            }
+            let ip = Ipv6::parse(ethernet.payload)?;
+            if ip.next_header != IPV6_HOP_BY_HOP {
+                return None;
+            }
+            assert_eq!(ip.hop_limit, 1);
+            assert_eq!(&ip.payload[..8], &mcast::IPV6_ROUTER_ALERT);
+            assert_eq!(ethernet.dst, ipv6_multicast_mac(ip.dst));
+            let message = &ip.payload[8..];
+            assert_eq!(
+                checksum::transport(IpAddr::V6(ip.src), IpAddr::V6(ip.dst), PROTO_ICMPV6, message),
+                0
+            );
+            Some((ip.src, ip.dst, message.to_vec()))
+        })
+        .collect()
+}
+
+#[test]
+fn joining_a_group_is_reported_by_igmpv3_and_mldv2_and_leaving_too() {
+    let mut host = ready_v6(MAC_A);
+    host.net.set_ipv4(0, A_CONFIG).unwrap();
+    host.net.join(0, IpAddr::V4(GROUP), host.now).unwrap();
+    host.net.join(0, IpAddr::V6(GROUP6), host.now).unwrap();
+    host.poll();
+    let sent = host.take_sent();
+    let igmp = sent_igmp(&sent);
+    assert_eq!(igmp.len(), 1);
+    assert_eq!(igmp[0].0, mcast::IGMPV3_ROUTERS);
+    assert_eq!(igmp[0].1[0], mcast::IGMPV3_REPORT);
+    assert_eq!(igmp[0].1[8], mcast::CHANGE_TO_EXCLUDE);
+    assert_eq!(&igmp[0].1[12..16], &GROUP.octets());
+    let mld = sent_mld(&sent);
+    assert_eq!(mld.len(), 1);
+    assert_eq!(mld[0].0, ll(MAC_A), "from its link-local address");
+    assert_eq!(mld[0].1, mcast::MLDV2_ROUTERS);
+    assert_eq!(mld[0].2[0], mcast::MLDV2_REPORT);
+    assert_eq!(&mld[0].2[12..28], &GROUP6.octets());
+    // Once more each within a second, then quiet.
+    for _ in 0..2000 {
+        host.now += 1;
+        host.poll();
+    }
+    let sent = host.take_sent();
+    assert_eq!((sent_igmp(&sent).len(), sent_mld(&sent).len()), (1, 1));
+
+    host.net.leave(0, IpAddr::V4(GROUP), host.now).unwrap();
+    host.poll();
+    let igmp = sent_igmp(&host.take_sent());
+    assert_eq!(igmp[0].1[8], mcast::CHANGE_TO_INCLUDE);
+    assert_eq!(
+        host.net.leave(0, IpAddr::V4(GROUP), host.now),
+        Err(SocketError::InvalidState)
+    );
+}
+
+#[test]
+fn datagrams_to_a_group_come_in_only_while_its_joined() {
+    let mut host = Host::v4(MAC_A, IP_A);
+    let first = host.net.udp_open().unwrap();
+    host.net.udp_bind(first, sa(Ipv4Addr::UNSPECIFIED, 5000)).unwrap();
+    let datagram = || {
+        eth(
+            ipv4_multicast_mac(GROUP),
+            MAC_B,
+            ETHERTYPE_IPV4,
+            &ipv4(IP_B, GROUP, PROTO_UDP, &udp4(IP_B, GROUP, 7, 5000, b"to all")),
+        )
+    };
+    host.give(datagram());
+    assert_eq!(host.net.stats().not_for_us, 1, "not joined, not heard");
+    host.net.udp_join(first, 0, IpAddr::V4(GROUP), host.now).unwrap();
+    assert_eq!(
+        host.net.udp_join(first, 0, IpAddr::V4(GROUP), host.now),
+        Err(SocketError::AddressInUse)
+    );
+    host.give(datagram());
+    let mut out = [0; 16];
+    assert_eq!(host.net.udp_recv(first, &mut out), Ok((6, sa(IP_B, 7))));
+    assert_eq!(&out[..6], b"to all");
+    assert_eq!(
+        host.take_sent_v4().len(),
+        1,
+        "only the join's report: no ICMP error to a group"
+    );
+    // Closing it leaves the group, so the next isn't heard.
+    host.net.udp_close(first, host.now).unwrap();
+    assert!(!host.net.hears_group(0, IpAddr::V4(GROUP)));
+    host.give(datagram());
+    assert_eq!(host.net.stats().not_for_us, 2);
+    // Everyone's group is always heard; with no socket it's no error either.
+    host.give(eth(
+        ipv4_multicast_mac(mcast::ALL_SYSTEMS),
+        MAC_B,
+        ETHERTYPE_IPV4,
+        &ipv4(
+            IP_B,
+            mcast::ALL_SYSTEMS,
+            PROTO_UDP,
+            &udp4(IP_B, mcast::ALL_SYSTEMS, 7, 5000, b"x"),
+        ),
+    ));
+    assert_eq!(host.net.stats().udp_no_socket, 1);
+    assert!(
+        sent_igmp(&host.take_sent())
+            .iter()
+            .all(|(_, m)| m[8] == mcast::CHANGE_TO_INCLUDE)
+    );
+}
+
+#[test]
+fn a_group_joined_twice_is_counted() {
+    let mut host = Host::v4(MAC_A, IP_A);
+    let socket = host.net.udp_open().unwrap();
+    host.net.udp_bind(socket, sa(Ipv4Addr::UNSPECIFIED, 5000)).unwrap();
+    host.net.join(0, IpAddr::V4(GROUP), 0).unwrap();
+    host.net.udp_join(socket, 0, IpAddr::V4(GROUP), 0).unwrap();
+    host.net.udp_close(socket, 0).unwrap();
+    assert!(
+        host.net.hears_group(0, IpAddr::V4(GROUP)),
+        "the interface's own join holds it"
+    );
+    assert_eq!(host.net.join(1, IpAddr::V4(GROUP), 0), Err(SocketError::BadHandle));
+    assert_eq!(
+        host.net.join(0, IpAddr::V4(IP_B), 0),
+        Err(SocketError::Unsupported),
+        "not a group"
+    );
+}
+
+#[test]
+fn a_datagram_to_a_group_goes_with_a_ttl_of_one_unless_asked_and_with_no_arp() {
+    let mut host = Host::v4(MAC_A, IP_A);
+    let socket = host.net.udp_open().unwrap();
+    host.net.udp_send(socket, Some(sa(GROUP, 5353)), b"hi").unwrap();
+    host.poll();
+    let sent = host.take_sent_v4();
+    let (ethernet, ip) = parse_v4(&sent[0]);
+    assert_eq!(ethernet.dst, ipv4_multicast_mac(GROUP));
+    assert_eq!(ip.ttl, 1);
+    teach_arp(&mut host, MAC_B, IP_B);
+    host.net.udp_set_multicast_ttl(socket, 255).unwrap();
+    host.net.udp_send(socket, Some(sa(GROUP, 5353)), b"hi").unwrap();
+    host.net.udp_send(socket, Some(sa(IP_B, 5353)), b"hi").unwrap();
+    host.poll();
+    let sent = host.take_sent_v4();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(parse_v4(&sent[0]).1.ttl, 255);
+    assert_eq!(parse_v4(&sent[1]).1.ttl, TTL, "unicast keeps its own");
+}
+
+/// Gives a host an IGMP message from the gateway to `dst`, and says what IGMP it sends in the second after.
+fn igmp_exchange(host: &mut Host, mut message: Vec<u8>, dst: Ipv4Addr) -> Vec<(Ipv4Addr, Vec<u8>)> {
+    let sum = checksum::of(&message);
+    message[2..4].copy_from_slice(&sum.to_be_bytes());
+    let packet = ipv4(GATEWAY, dst, mcast::PROTO_IGMP, &message);
+    host.give(eth(ipv4_multicast_mac(dst), MAC_B, ETHERTYPE_IPV4, &packet));
+    let mut answers = Vec::new();
+    for _ in 0..1000 {
+        host.now += 1;
+        host.poll();
+        answers.extend(sent_igmp(&host.take_sent()));
+    }
+    answers
+}
+
+#[test]
+fn a_general_query_gets_every_group_and_a_v2_querier_gets_version_2() {
+    let mut host = Host::v4(MAC_A, IP_A);
+    host.net.join(0, IpAddr::V4(GROUP), 0).unwrap();
+    for _ in 0..2000 {
+        host.now += 1;
+        host.poll();
+    }
+    host.take_sent();
+    // A version 3 general query, allowing 1 s.
+    let query = vec![mcast::IGMP_QUERY, 10, 0, 0, 0, 0, 0, 0, 2, 125, 0, 0];
+    let answers = igmp_exchange(&mut host, query, mcast::ALL_SYSTEMS);
+    assert_eq!(answers.len(), 1, "{answers:?}");
+    assert_eq!(answers[0].1[8], mcast::MODE_IS_EXCLUDE);
+    // A version 2 one, which is 8 bytes long.
+    let query = vec![mcast::IGMP_QUERY, 10, 0, 0, 0, 0, 0, 0];
+    let answers = igmp_exchange(&mut host, query, mcast::ALL_SYSTEMS);
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0].0, GROUP);
+    assert_eq!(answers[0].1[0], mcast::IGMPV2_REPORT);
+}
+
+#[test]
+fn an_mld_query_is_answered_with_the_solicited_node_groups_too() {
+    let mut host = ready_v6(MAC_A);
+    host.net.join(0, IpAddr::V6(GROUP6), host.now).unwrap();
+    for _ in 0..2000 {
+        host.now += 1;
+        host.poll();
+    }
+    host.take_sent();
+    let router = ll(MAC_B);
+    let mut message = vec![0; ICMP_HEADER];
+    message.extend_from_slice(&Ipv6Addr::UNSPECIFIED.octets());
+    message.extend_from_slice(&[2, 125, 0, 0]);
+    write_icmp(
+        &mut message,
+        mcast::MLD_QUERY,
+        0,
+        [0x03, 0xe8, 0, 0],
+        Some((router, ALL_NODES)),
+    );
+    let mut payload = mcast::IPV6_ROUTER_ALERT.to_vec();
+    payload.extend_from_slice(&message);
+    let packet = ipv6_packet(router, ALL_NODES, IPV6_HOP_BY_HOP, 1, &payload);
+    host.give(eth(ipv6_multicast_mac(ALL_NODES), MAC_B, ETHERTYPE_IPV6, &packet));
+    let mut answers = Vec::new();
+    for _ in 0..1000 {
+        host.now += 1;
+        host.poll();
+        answers.extend(sent_mld(&host.take_sent()));
+    }
+    assert_eq!(answers.len(), 1);
+    let message = &answers[0].2;
+    assert_eq!(u16::from_be_bytes([message[6], message[7]]), 2);
+    assert_eq!(&message[12..28], &GROUP6.octets());
+    assert_eq!(&message[32..48], &solicited_node(ll(MAC_A)).octets());
+    // The same query with a hop limit that's been through a router is no query.
+    let packet = ipv6_packet(router, ALL_NODES, IPV6_HOP_BY_HOP, 2, &payload);
+    host.give(eth(ipv6_multicast_mac(ALL_NODES), MAC_B, ETHERTYPE_IPV6, &packet));
+    for _ in 0..1000 {
+        host.now += 1;
+        host.poll();
+    }
+    assert!(sent_mld(&host.take_sent()).is_empty());
+}
+
+#[test]
+fn the_filter_has_every_group_heard_and_nothing_else() {
+    let mut host = ready_v6(MAC_A);
+    host.net.set_ipv4(0, A_CONFIG).unwrap();
+    let mut macs = [[0; 6]; Net::MULTICAST_MACS];
+    let count = host.net.multicast_macs(0, &mut macs).unwrap();
+    assert_eq!(
+        &macs[..count],
+        &[
+            ipv4_multicast_mac(mcast::ALL_SYSTEMS),
+            ipv6_multicast_mac(ALL_NODES),
+            ipv6_multicast_mac(solicited_node(ll(MAC_A))),
+        ]
+    );
+    host.net.join(0, IpAddr::V4(GROUP), 0).unwrap();
+    host.net.join(0, IpAddr::V6(GROUP6), 0).unwrap();
+    let count = host.net.multicast_macs(0, &mut macs).unwrap();
+    assert_eq!(count, 5);
+    assert!(macs[..count].contains(&ipv4_multicast_mac(GROUP)));
+    assert!(macs[..count].contains(&ipv6_multicast_mac(GROUP6)));
+    host.net.leave(0, IpAddr::V4(GROUP), 0).unwrap();
+    assert_eq!(host.net.multicast_macs(0, &mut macs), Some(4));
+    assert_eq!(host.net.multicast_macs(1, &mut macs), None);
+}
+
+features_without!(NoMembership, IGMP, MLD);
+
+#[test]
+fn without_igmp_or_mld_groups_are_heard_but_nothing_is_said() {
+    let mut net = Box::new(WithFeatures::<NoMembership>::new());
+    net.add_interface(MAC_A, 0).unwrap();
+    net.set_ipv4(0, A_CONFIG).unwrap();
+    let mut link = TestLink::default();
+    drive(&mut *net, &mut link, 0);
+    net.join(0, IpAddr::V4(GROUP), 0).unwrap();
+    net.join(0, IpAddr::V6(GROUP6), 0).unwrap();
+    for now in 0..3000 {
+        drive(&mut *net, &mut link, now);
+    }
+    assert!(sent_igmp(&link.sent).is_empty());
+    assert!(sent_mld(&link.sent).is_empty());
+    assert!(net.hears_group(0, IpAddr::V4(GROUP)));
 }

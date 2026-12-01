@@ -32,9 +32,38 @@ config NET_DHCPV4
 	bool "A DHCPv4 client"
 	depends on NET_IPV4 && NET_UDP
 
+config NET_DHCPV6
+	bool "A DHCPv6 client, for an address, a delegated prefix, or both"
+	depends on NET_IPV6 && NET_UDP
+	help
+	  RFC 8415's Solicit, Advertise, Request, Reply, Renew and Rebind, with IA_NA and IA_PD:
+	  Interface::start_dhcpv6.
+
 config DNS_RESOLVER
 	bool "Asking DNS servers for addresses"
 	depends on NET_SOCKETS && NET_UDP
+
+config MDNS_RESOLVER
+	bool "Resolving names in .local by multicast DNS"
+	depends on DNS_RESOLVER
+	help
+	  RFC 6762's one-shot queries, from an ordinary port to mDNS's group, which a responder answers to
+	  that port: hermes::net::dns::resolve, for any name ending in .local.
+
+config MDNS_RESPONDER
+	bool "An mDNS responder: this host's name in .local"
+	depends on NET_SOCKETS && NET_UDP
+	select POLL
+	help
+	  hermes::net::mdns::start_responder: a thread on port 5353 of each version of IP there is, in mDNS's
+	  groups, answering for <name>.local with the interface's addresses. No probing or conflicts.
+
+config DNS_SD
+	bool "DNS-SD: services, answered for by the mDNS responder"
+	depends on MDNS_RESPONDER
+	help
+	  RFC 6763: PTR records for each service type and for _services._dns-sd._udp, and each instance's SRV
+	  and TXT, for the services start_responder is given.
 
 config SNTP
 	bool "Asking an SNTP server for the time"
@@ -79,6 +108,54 @@ config NET_IPV6_FRAGMENT
 config NET_IPV6_DAD
 	bool "Checking that IPv6 addresses aren't in use before using them"
 	depends on NET_IPV6
+
+config NET_IF_MCAST_IPV4_ADDR_COUNT
+	int "IPv4 multicast groups each interface can be in, besides all systems"
+	range 1 16
+	default 2 if NET_IPV4_IGMP
+	default 1
+	depends on NET_IPV4
+
+config NET_IF_MCAST_IPV6_ADDR_COUNT
+	int "IPv6 multicast groups each interface can join, besides all nodes and its solicited-node ones"
+	range 1 16
+	default 2
+	depends on NET_IPV6
+
+config NET_IPV4_IGMP
+	bool "IGMP: reporting the IPv4 groups joined, and answering queries"
+	depends on NET_IPV4
+	help
+	  IGMPv2 (RFC 2236), or IGMPv3 (RFC 3376) with NET_IPV4_IGMPV3, as a host: a join and a leave
+	  are told robustness times, and queries answered within their time. Without it a group joined
+	  is heard, but nobody's told: a switch that snoops won't send it.
+
+config NET_IPV4_IGMPV3
+	bool "IGMPv3, falling back to version 2 while a version 2 querier is heard"
+	depends on NET_IPV4_IGMP
+
+config NET_IPV4_IGMP_ROBUSTNESS
+	int "IGMP's Robustness Variable: how many times a join or a leave is told"
+	range 1 7
+	default 2
+	depends on NET_IPV4_IGMP
+
+config NET_IPV6_MLD
+	bool "MLDv2: reporting the IPv6 groups joined, and answering queries"
+	depends on NET_IPV6
+	help
+	  RFC 3810, as a host. Only any-source membership: no source lists.
+
+config NET_IPV6_MLD_V1_COMPAT
+	bool "Speaking MLDv1 while an MLDv1 querier is heard, rather than ignoring it"
+	default y
+	depends on NET_IPV6_MLD
+
+config NET_IPV6_MLD_ROBUSTNESS
+	int "MLD's Robustness Variable"
+	range 1 7
+	default 2
+	depends on NET_IPV6_MLD
 
 config NET_FRAGMENT_MAX_COUNT
 	int "Datagrams being reassembled at once"

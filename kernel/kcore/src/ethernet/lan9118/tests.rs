@@ -160,3 +160,31 @@ fn the_link_is_what_its_phy_says() {
     chip.borrow_mut().link = false;
     assert!(!driver.link_up());
 }
+
+#[test]
+fn a_multicast_filter_sets_the_hash_bits_of_its_addresses_and_none_lets_all_in() {
+    // Worked out the other way, as Linux's ether_crc is: bitrev32 of crc32_le(~0), from Python's zlib.
+    assert_eq!(hash_index([0x01, 0x00, 0x5e, 0x00, 0x00, 0xfb]), 15);
+    assert_eq!(hash_index([0x33, 0x33, 0x00, 0x00, 0x00, 0x01]), 62);
+    assert_eq!(hash_index([0x01, 0x00, 0x5e, 0x00, 0x00, 0x01]), 31);
+    assert_eq!(hash_index([0x33, 0x33, 0xff, 0x12, 0x34, 0x56]), 2);
+    let (chip, mut driver) = started();
+    driver
+        .set_multicast(Some(&[
+            [0x01, 0x00, 0x5e, 0x00, 0x00, 0xfb],
+            [0x33, 0x33, 0x00, 0x00, 0x00, 0x01],
+        ]))
+        .unwrap();
+    let chip_ = chip.borrow();
+    let control = chip_.mac_regs[usize::from(MAC_CR)];
+    assert_eq!(control & MAC_CR_MULTICAST_PASS, 0);
+    assert_ne!(control & MAC_CR_HASH_MULTICAST, 0);
+    assert_ne!(control & MAC_CR_RXEN, 0);
+    assert_eq!(chip_.mac_regs[usize::from(MAC_HASHL)], 1 << 15);
+    assert_eq!(chip_.mac_regs[usize::from(MAC_HASHH)], 1 << (62 - 32));
+    drop(chip_);
+    driver.set_multicast(None).unwrap();
+    let control = chip.borrow().mac_regs[usize::from(MAC_CR)];
+    assert_ne!(control & MAC_CR_MULTICAST_PASS, 0);
+    assert_eq!(control & MAC_CR_HASH_MULTICAST, 0);
+}

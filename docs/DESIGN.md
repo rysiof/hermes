@@ -2610,10 +2610,10 @@ A full list of out-of-order pieces mustn't stop the very next byte from being ta
 - *Model*: TCP's loss, reordering, fast retransmit, congestion control, zero windows and challenge ACKs. DHCP's renewal, rebinding, expiry and NAK. Duplicate address detection failing, routers expiring. IPv6 fragments from anything but itself. Since §7.61 `Ethernet` runs on Intel's `e1000e` and `igb`, Cadence's GEM and SMSC's LAN9118 too, and on two of them at once.
 - *Absent, of Zephyr's 1,281 Kconfig symbols and 260,000 lines of C in `subsys/net`*:
   - **L2**: all but Ethernet, PPP, which is §7.43's, and 802.15.4 with 6LoWPAN, §7.50's, with a native subset of Thread. Wi-Fi, CAN, OpenThread, virtual interfaces, VLANs, bridging, LLDP, TSN, promiscuous mode, zero-copy. gPTP is §7.42's, on a device of its own.
-  - **IP**: forwarding and a routing table of more than a gateway, IGMP and MLD (so joining multicast groups: virtio-net without its control queue gets all frames anyway, and a real switch might not send them), PMTU discovery, IPv4 autoconfiguration and address conflict detection, IPv6 privacy extensions, NAT, packet filters, traffic classes, `net_mgmt` events and `conn_mgr`, DHCPv6, DHCP's server, a shell.
+  - **IP**: forwarding and a routing table of more than a gateway, PMTU discovery, IPv4 autoconfiguration and address conflict detection, IPv6 privacy extensions, NAT, packet filters, traffic classes, `net_mgmt` events and `conn_mgr`, DHCP's server, a shell. IGMP, MLD and DHCPv6 are §7.66's.
   - **TCP**: selective acknowledgment, window scaling so windows stop at 64 KiB, timestamps and PAWS, keepalive, ECN. TIME-WAIT is 1.5 s rather than 2 MSL, as Zephyr's is by default, and a socket in it can be taken for a new connection if nothing else is free.
-  - **Sockets**: a POSIX-shaped API in Rust (C has BSD sockets on these now: §7.46), `getaddrinfo`, DTLS, TLS below 1.3, raw and packet sockets, socketpair, socket services, offloading. TLS 1.3 is §7.37's. And **user mode**: none of this can be called from a user thread or a module.
-  - **Protocols**: LwM2M's client is §7.43's. QUIC, SSH, FTP, SOCKS, RTP, MQTT-SN, OCPP, WireGuard, zperf, Prometheus, mDNS and LLMNR, and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will or credentials, and TLS only as §7.37 has it; CoAP is a client with no block-wise transfer or Observe; HTTP is one exchange per connection, with no HTTP/2 or chunked requests, and HTTPS only as a client; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
+  - **Sockets**: a POSIX-shaped API in Rust (C has BSD sockets on these now: §7.46, with `poll`, `select` and `getaddrinfo` since §7.66), DTLS, TLS below 1.3, raw and packet sockets, socketpair, socket services, offloading. TLS 1.3 is §7.37's. And **user mode**: none of this can be called from a user thread or a module.
+  - **Protocols**: LwM2M's client is §7.43's. QUIC, SSH, FTP, SOCKS, RTP, MQTT-SN, OCPP, WireGuard, zperf, Prometheus, LLMNR (mDNS and DNS-SD are §7.66's), and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will or credentials, and TLS only as §7.37 has it; CoAP is a client with no block-wise transfer or Observe; HTTP is one exchange per connection, with no HTTP/2 or chunked requests, and HTTPS only as a client; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
 
 **Limits.** The virtio driver polls, as all of virtio does, so the thread wakes every `CONFIG_NET_POLL_INTERVAL_MS` for as long as there's a device, and latency is about that, and what can come in is 8 frames per wake-up. §7.61's controllers interrupt as well, which wakes the thread at once, but it still looks every interval. `NET_MAX_CONTEXTS` sockets of each kind, each with its buffers all the time: with defaults that's about 130 KiB for TCP. Random numbers for sequence numbers, ports, DHCP and DNS IDs are `hermes::random`'s, which isn't cryptographic and is only as good as what seeded it, and a board with no entropy source seeds it with the clock: that's what RFC 6528 is meant to defend against, and without a real source it doesn't. Nothing here guards against an attacker who can see the traffic but TLS (§7.37), which is TCP only, and only for what's written to use it. A socket's `Event` is `FAILED` once and for ever, with what went wrong said by the next call. ICMP errors are never acted on, so a host saying a port is unreachable to UDP goes unheard, and TCP finds out by timing out. A neighbour that's stopped answering stays believed until its 60 s are up, as this has only "known" and "being asked", where RFC 4861 has reachability confirmation. Cortex-M0 can't have any of it, for want of both RAM and CAS. `native_sim` has only loopback, as it has no simulated Ethernet device, and a flood there would prove nothing, as time only passes when every thread is asleep.
 
@@ -7020,6 +7020,139 @@ caught only by the Python host: a remote that says it used a whole buffer for a 
 host takes, as it only checks a header against what's said to be there.
 
 `IVSHMEM_SHELL`'s `ivshmem` is built by `ci/lint.sh`, and no test runs it.
+
+### 7.66 Network protocols, round 2: multicast groups, mDNS and DNS-SD, DHCPv6, and poll, select and getaddrinfo in C
+
+§7.27 left out what needs more than slirp: groups (IGMP and MLD), so every multicast frame came in; mDNS; DHCPv6; and
+for C, `poll`, `select` and `getaddrinfo`. Each now runs against a stranger on Linux's side of a tap device: Linux's
+own sockets and scapy for groups, python-zeroconf for mDNS and DNS-SD, dnsmasq for DHCPv6 and DNS, and Python's
+servers for C's sockets.
+
+| | Where | Kconfig | Against | |
+|---|---|---|---|---|
+| IGMPv2 and v3, a host's: joins and leaves told robustness times, queries answered, v2 while a v2 querier's heard | `kcore::net::mcast`, `kcore::net::stack` | `NET_IPV4_IGMP`, `NET_IPV4_IGMPV3`, `NET_IPV4_IGMP_ROBUSTNESS`, `NET_IF_MCAST_IPV4_ADDR_COUNT` | scapy 2.8.0's IGMP layers reading every report and writing the queries; Linux's sockets on both ends of a group | *runs* |
+| MLDv2, and v1 while a v1 querier's heard | the same | `NET_IPV6_MLD`, `NET_IPV6_MLD_V1_COMPAT`, `NET_IPV6_MLD_ROBUSTNESS`, `NET_IF_MCAST_IPV6_ADDR_COUNT` | the same | *runs* |
+| Joining: `Interface::join`, `UdpSocket::join_multicast` (`IP_ADD_MEMBERSHIP`, `IPV6_JOIN_GROUP`), `set_multicast_ttl` | `hermes::net` | | Linux's sockets | *runs* |
+| Ethernet multicast filters: the 82574L's and 82576's multicast table, the GEM's hash, the LAN9118's hash | `kcore::ethernet::{intel, gem, lan9118}`, `Ethernet::set_multicast_filter` | | QEMU's models of each, with 41 frames to other groups kept out | *runs* |
+| An mDNS responder, and DNS-SD's records | `kcore::net::mdns`, `hermes::net::mdns` | `MDNS_RESPONDER`, `DNS_SD` | python-zeroconf 0.154.0 browsing and resolving | *runs* |
+| The mDNS resolver | `hermes::net::dns` | `MDNS_RESOLVER` | zeroconf publishing a name | *runs* |
+| DHCPv6: IA_NA, renewal at T1 | `kcore::net::dhcpv6` | `NET_DHCPV6` | dnsmasq 2.92 | *runs* |
+| DHCPv6: IA_PD | the same | the same | a server here, its messages by scapy's DHCPv6 layers | *runs*, against our own server |
+| DHCPv6: rebinding, the lease ending, NoBinding, Request given up on | the same | the same | | *model* |
+| `poll`, `select`, a nonblocking `connect`, `SO_ERROR`, `getaddrinfo` | `lib/c/src/posix/{poll, netdb, socket}.rs` | `ZVFS_POLL`, `ZVFS_POLL_MAX`, `ZVFS_SELECT` | Python's servers and Linux's TCP, dnsmasq for names | *runs* |
+| DTLS, TLS 1.2, `LWM2M_DTLS_SUPPORT` | | | | *absent* |
+
+**The link.** slirp drops multicast and has no DHCPv6, so all of this is on §7.42's tap device: the run moves into a
+user and network namespace of its own (`tools/qemu_runner/tap_peer.py`), where it can make `tap0` with no privileges,
+QEMU's network is that device, and the peer program has Linux's whole stack on the other side of it, `192.0.2.1` and
+`2001:db8::1`, with nothing leaving the namespace. That rather than QEMU's `-netdev socket,mcast=` or `dgram`: those
+would put the frames on a UDP group for a peer to read and write raw, and the whole point is that the far end is
+Linux's IGMP, sockets and routes, dnsmasq's, and zeroconf's, which want an interface. dnsmasq runs as the namespace's
+root: as `--no-daemon`, which also keeps it from changing its user and group, as it can't where its groups aren't
+mapped (Bazel's sandbox is a user namespace already); avahi-daemon wants the system bus, and isn't used.
+
+**Groups.** `kcore::net::mcast::Memberships` is an interface's groups, `NET_IF_MCAST_IPV4_ADDR_COUNT` and
+`NET_IF_MCAST_IPV6_ADDR_COUNT` of them together, each with how many joined it, so that the last leave is the one that's
+told. A join is told at once and again within the second after, robustness times; a leave the same way, and the group
+isn't heard from the moment it's left. A query is answered at a time picked at random within what it allows, from the
+stack's SipHash of a counter, so that hosts don't all answer at once: one IGMPv3 or MLDv2 report with every group as
+MODE_IS_EXCLUDE for a general query, that group's for one about it. An 8-byte IGMP query is a v2 querier's, a 24-byte
+MLD query a v1 querier's, and either puts that version in for robustness query intervals and a response interval;
+without `NET_IPV4_IGMPV3` IGMP is version 2 throughout, as Zephyr's is by default. Every message goes with a TTL or hop
+limit of 1 and the Router Alert option: IPv4's in a 24-byte header, IPv6's in a hop-by-hop header. A query is believed
+only as RFC 3810 §5.1.14 says, from a link-local address with a hop limit of 1, and only to the group it's about.
+Only any-source membership is had, as Zephyr's: no source lists, no source-specific queries, and no report suppression.
+The solicited-node groups of an interface's addresses are heard without being joined, as before, and reported only in
+answer to a general query, so a snooping switch that asks learns of them, and one that doesn't, doesn't.
+
+A datagram to a group goes to whichever socket has its port, as one to a broadcast address does, never with an ICMP
+error, and with a TTL of 1 unless `set_multicast_ttl` says otherwise, as `NET_INITIAL_MCAST_TTL` has it. A socket
+leaves what it joined when it's dropped. Nothing loops a socket's own datagrams to a group back to it.
+
+**Filters.** After every poll the net thread asks the stack for the Ethernet addresses of every group each interface
+hears, all systems and all nodes and the solicited-node groups included, and gives them to the device if they've
+changed. The 82574L and 82576 set the bits of their 4,096-bit multicast table array, by the address's bits 47 to 36
+(`RCTL.MO` 0), and turn off `RCTL.MPE`; the GEM sets its 64-bit hash register, each bit of the index the exclusive-or
+of every sixth bit of the address; the LAN9118 sets HASHH and HASHL by the top six bits of the Ethernet CRC of the
+address, worked most significant bit first, and sets `MAC_CR.HPFILT` in place of `MCPAS`. A device starts letting
+every multicast frame in, as before, so PTP on a device of its own (§7.42), which never sets a filter, is as it was.
+virtio-net without its control queue has no filter at all, and there the stack drops frames to groups it isn't in.
+All three hashes were right the first time on QEMU: `tests/net:multicast` sends 41 frames to two groups the image
+isn't in, which never reach the stack through the three filters, and all do through virtio-net.
+
+**What tests/net:multicast does.** `tools/net_peer/mcast_peer.py` drives the image by commands to a control port. It
+sniffs the tap device with scapy, and holds every IGMP and MLD message the image sends to scapy's layers: its type,
+records, checksum as scapy works it out, TTL and Router Alert. The image leaves and joins again, and each is told twice
+as a record of the right type. Linux's sockets send to the image's groups, which it echoes, and to others, which it
+mustn't; Linux joins groups of its own and the image sends to them, which Linux's kernel takes, with a TTL or hop limit
+of 1. Then scapy queries as IGMPv3 (general and about one group), MLDv2, IGMPv2 and MLDv1 queriers would, and checks the
+answer's version, destination, records and time; after the IGMPv2 query a leave is an IGMPv2 leave to all routers,
+and after the MLDv1 one, a done. On virtio-net on four boards, the 82574L and 82576 on `q35` and `virt`, the GEM on
+`sifive_u` and the LAN9118 on `mps2-an385`: 10 runs.
+
+**mDNS and DNS-SD.** `kcore::net::mdns::respond` answers a query for `<name>.local`'s A and AAAA records, for
+`_services._dns-sd._udp.local`'s PTR to each service type, for each type's PTR to its instance with the SRV, TXT and
+addresses in the additional section as RFC 6763 §12 asks, and for an instance's SRV and TXT. Unique records have the
+cache-flush bit. A question with its QU bit set is answered to the asker, and a query from a port that isn't 5353, a
+one-shot resolver's, is answered to its port with its ID and question, no cache-flush bits and TTLs of at most 10 s
+(RFC 6762 §6.7). `hermes::net::mdns::start_responder` runs it on a thread, on port 5353 of both versions of IP, in
+224.0.0.251 and ff02::fb, sending with a TTL of 255 and announcing everything twice, a second apart, when it starts. The
+resolver, with `MDNS_RESOLVER`, sends `dns::resolve`'s query for a `.local` name from an ordinary port to the group,
+and takes an answer with the cache-flush bit, which plain DNS doesn't. zeroconf, as a stranger, browses for
+`_hermes._udp`, finds it by DNS-SD's meta-query, resolves the instance to its host, port and TXT, and the host to its
+IPv4 and link-local IPv6 address by its own A and AAAA queries, and gets no answer for a name that's nobody's; and the
+image resolves `linux-peer.local`, which zeroconf publishes, on 4 boards and the 82574L.
+
+Not here: probing for a name before it's used, so no conflicts are found (§8.1); known-answer suppression (§7.1); NSEC
+for a name with none of the type asked (§6.1); goodbyes; answers delayed by 20 to 120 ms (§6); more than a datagram's
+worth of records. The address records are those the interface has when the question comes, so a responder started
+before it has an address answers with what it has by then.
+
+**DHCPv6.** `kcore::net::dhcpv6::Client` is RFC 8415's: a Solicit within `SOL_MAX_DELAY`, with DUID-LL as its
+identifier, Elapsed Time and an ORO for DNS servers, for an IA_NA, an IA_PD or both; the first Advertise that gives any
+of them, then a Request to that server, given up on after `REQ_MAX_RC` and back to Solicit; then Renew to that server at
+T1, Rebind to any at T2, and everything lost at the end of its valid lifetime or on NoBinding. Retransmission is §15's:
+each wait twice the last to a maximum, with a tenth either way at random. T1 and T2 left at 0 by the server are a half
+and four fifths of the shortest preferred lifetime. An IA with a status that isn't success is that IA not given: dnsmasq
+answers an IA_PD with NoPrefixAvail inside it, and the address alone is taken. The address goes on the interface as a
+/128, as DHCPv6 gives no prefix length, and through duplicate address detection; what's on the link is a router's to
+say, and with dnsmasq's router advertisements the image reaches 2001:db8::1 through it. A delegated prefix is only said,
+by `Interface::dhcpv6_lease`, as Zephyr's is: nothing here routes.
+
+dnsmasq 2.92, the host's, runs unprivileged in the namespace with a range of 2001:db8::100 to ::1ff and its shortest
+lease, two minutes, so T1 is a minute in; the image says what it got from the address it got, which the peer holds to
+dnsmasq's own log, and then that it renewed, which dnsmasq has to have logged too, on `virt` and `q35`. dnsmasq has no prefix delegation, so
+`dhcpv6_pd` has a server written in the peer from RFC 8415, its messages made and read by scapy's DHCPv6 layers, giving
+an address and a /56 with T1 at 20 s and sending router advertisements: that's *runs* against our own server, though
+not our own encoder. Rebinding, the lease running out, NoBinding and a Request given up on are host-tested only.
+Not here: rapid commit, Confirm, Release, Decline, Reconfigure, information-request, more than one IA of each kind,
+choosing among Advertises by preference, relays.
+
+**poll, select and getaddrinfo in C.** `poll` looks at each descriptor: a socket by its kernel socket's readiness, which
+§7.27's `Event` keeps (`READABLE` as `POLLIN`, `WRITABLE` as `POLLOUT`, `FAILED` as `POLLERR`), files and the console's
+output as always ready, and a descriptor that isn't open as `POLLNVAL`; an unconnected stream has hung up, as on Linux.
+If nothing's ready it waits on every socket's event at once by `hermes::poll`, up to `ZVFS_POLL_MAX` of them, and looks
+again when one changes or time's up, so nothing is polled in a loop. `select` is over it, with an `fd_set` of
+`FD_SETSIZE` 256. A nonblocking `connect` was ETIMEDOUT before, as the kernel's connect with no wait gave up and closed
+the socket; now `TcpStream::connect_nonblocking` leaves it connecting, `connect` says EINPROGRESS, then EALREADY, `poll`
+says `POLLOUT` once it's connected or `POLLERR` if it couldn't be, and `SO_ERROR` says why. `getaddrinfo` takes numeric
+addresses and ports, the wildcard or loopback with no host, and names by `hermes::net::dns`, A then AAAA; a port must be
+a number, with no services database; `ai_canonname` is the name asked. `tests/c:net` has Python's TCP and UDP echo
+servers on Linux's side, one that answers late, a closed port, a client connecting in to the image's listener, and
+dnsmasq as the DNS server for `.test`, whose log has to show the image's A and AAAA queries, on 3 boards.
+
+**What testing found.** scapy 2.8.0's `ICMPv6MLReport2` keeps only the first of several records of a report, even one
+it built itself, so the peer reads each record with scapy's own record layer, one at a time. scapy's `DHCP6(data)` stays
+the base class; `_dhcp6_dispatcher`, which its UDP layer uses, gives the message's own. zeroconf's `AddressResolverIPv4`
+says every address in its cache for a name, of both versions, unless asked for one. A mutation, a bad IGMP checksum
+taken, survived the first test of it, which changed the group as well, so a query about a unicast address was refused
+anyway; the test now changes only the checksum. dnsmasq can't start as `--keep-in-foreground` in Bazel's sandbox, as it
+changes group, and the namespace's groups aren't mapped.
+
+**Not here, and why.** DTLS 1.2 and TLS 1.2 (`NET_SOCKETS_ENABLE_DTLS`, TLS 1.2 on `NET_SOCKETS_SOCKOPT_TLS`) and so
+`LWM2M_DTLS_SUPPORT`: §7.37's TLS is 1.3's key schedule and record layer only, and 1.2's PRF, its handshake with
+ServerKeyExchange and Finished by PRF, explicit nonces in AES-GCM records, and DTLS's epochs, sequence numbers, cookies,
+retransmission and reordering on top, are a port of their own. Left for another round, *absent*.
 
 ## 8. Physical boards
 

@@ -107,6 +107,14 @@ pub struct Gem<R, M> {
     in_pieces: bool,
 }
 
+/// The bit of the 64-bit hash register an address is let in by: each of its six bits the exclusive-or of every
+/// sixth bit of the address, from the first byte's least significant bit, as the GEM's manual says.
+pub fn hash_index(mac: [u8; 6]) -> u32 {
+    let [a, b, c, d, e, f] = mac;
+    let address = u64::from_le_bytes([a, b, c, d, e, f, 0, 0]);
+    (0..8).fold(0, |index, chunk| index ^ (address >> (6 * chunk)) as u32 & 0x3f)
+}
+
 impl<R: Regs, M: SharedMemory> Gem<R, M> {
     /// Stops it, sets it up, and starts it again. Its address is the one it has, which QEMU's model starts
     /// with, or else `configured`.
@@ -132,7 +140,7 @@ impl<R: Regs, M: SharedMemory> Gem<R, M> {
         // The low half first: writing the high one is what makes the address count.
         regs.write(SPADDR1LO, u32::from_le_bytes([mac[0], mac[1], mac[2], mac[3]]));
         regs.write(SPADDR1HI, u32::from_le_bytes([mac[4], mac[5], 0, 0]));
-        // Every multicast frame comes in, as nothing here joins groups.
+        // Every multicast frame comes in until `set_multicast` says otherwise.
         regs.write(HASHLO, u32::MAX);
         regs.write(HASHHI, u32::MAX);
         let config = regs.read(NWCFG) & NWCFG_KEEP;
@@ -190,6 +198,17 @@ impl<R: Regs, M: SharedMemory> Gem<R, M> {
 
     pub fn regs(&mut self) -> &mut R {
         &mut self.regs
+    }
+
+    /// Lets in frames to these multicast addresses, by the hash register, and others that hash the same, or
+    /// with none given, every multicast frame.
+    pub fn set_multicast(&mut self, groups: Option<&[[u8; 6]]>) {
+        let hash = match groups {
+            None => u64::MAX,
+            Some(groups) => groups.iter().fold(0, |hash, &mac| hash | 1 << hash_index(mac)),
+        };
+        self.regs.write(HASHLO, hash as u32);
+        self.regs.write(HASHHI, (hash >> 32) as u32);
     }
 
     fn reclaim(&mut self) {

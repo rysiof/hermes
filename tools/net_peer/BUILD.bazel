@@ -1,4 +1,4 @@
-load("@rules_python//python:defs.bzl", "py_library", "py_test")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 
 py_library(
     name = "lib",
@@ -17,4 +17,35 @@ py_test(
     srcs = ["net_peer_test.py"],
     imports = ["."],
     deps = [":lib"],
+)
+
+# Linux's stack and scapy against the image's IGMP, MLD and multicast filters, on the run's tap device: §7.66.
+py_binary(
+    name = "mcast_peer",
+    srcs = ["mcast_peer.py"],
+    visibility = ["//visibility:public"],
+    deps = ["@pypi//scapy"],
+)
+
+# python-zeroconf against the image's mDNS responder, DNS-SD and resolver, on the run's tap device: §7.66.
+py_binary(
+    name = "mdns_peer",
+    srcs = ["mdns_peer.py"],
+    visibility = ["//visibility:public"],
+    deps = ["@pypi//zeroconf"],
+)
+
+# A DHCPv6 server for the image: dnsmasq, or one written with scapy's layers for prefix delegation: §7.66.
+py_binary(
+    name = "dhcpv6_peer",
+    srcs = ["dhcpv6_peer.py"],
+    visibility = ["//visibility:public"],
+    deps = ["@pypi//scapy"],
+)
+
+# Python's servers and dnsmasq for tests/c:net's poll, select and getaddrinfo: §7.66.
+py_binary(
+    name = "posix_peer",
+    srcs = ["posix_peer.py"],
+    visibility = ["//visibility:public"],
 )

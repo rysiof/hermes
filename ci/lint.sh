@@ -132,7 +132,7 @@ for board in "${boards[@]}"; do
         native_sim | qemu_leon3 | qemu_xtensa) ;;
         *)
             c_all="POSIX_API=y,CMSIS_RTOS_V2=y,FILE_SYSTEM=y"
-            [[ "${board}" != qemu_cortex_m0 ]] && c_all="${c_all},NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_SOCKETS_POSIX_NAMES=y"
+            [[ "${board}" != qemu_cortex_m0 ]] && c_all="${c_all},NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_SOCKETS_POSIX_NAMES=y,DNS_RESOLVER=y,ZVFS_POLL=y,ZVFS_SELECT=y"
             for extra in "DYNAMIC_THREAD=y" "${c_all}"; do
                 bazel build --config=lint --keep_going \
                     "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
@@ -142,10 +142,14 @@ for board in "${boards[@]}"; do
     esac
     # Networking's off by default, with most of its code in what it turns on, and industrial networking's
     # with it. Cortex-M0 can't have it.
+    # And §7.66's groups, mDNS and DHCPv6, with all of them, and with the responder alone and IPv4 alone.
     if [[ "${board}" != qemu_cortex_m0 ]]; then
-        bazel build --config=lint --keep_going \
-            "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
-            "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_DHCPV4=y,NET_IPV4_FRAGMENT=y,NET_IPV6_FRAGMENT=y,NET_IPV6_DAD=y,POLL=y,DNS_RESOLVER=y,SNTP=y,MQTT_LIB=y,COAP=y,HTTP_CLIENT=y,HTTP_SERVER=y,TFTP_LIB=y,WEBSOCKET_CLIENT=y,CSPRNG=y,NET_TLS=y,NET_TLS_SERVER=y,MQTT_LIB_TLS=y,MODBUS=y,OPCUA_SERVER=y,PTP=y,NET_L2_PTP=y,NET_GPTP=y" //kernel:kernel || status=1
+        for extra in "NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_DHCPV4=y,NET_IPV4_FRAGMENT=y,NET_IPV6_FRAGMENT=y,NET_IPV6_DAD=y,POLL=y,DNS_RESOLVER=y,SNTP=y,MQTT_LIB=y,COAP=y,HTTP_CLIENT=y,HTTP_SERVER=y,TFTP_LIB=y,WEBSOCKET_CLIENT=y,CSPRNG=y,NET_TLS=y,NET_TLS_SERVER=y,MQTT_LIB_TLS=y,MODBUS=y,OPCUA_SERVER=y,PTP=y,NET_L2_PTP=y,NET_GPTP=y,NET_IPV4_IGMP=y,NET_IPV4_IGMPV3=y,NET_IPV6_MLD=y,NET_DHCPV6=y,MDNS_RESPONDER=y,DNS_SD=y,MDNS_RESOLVER=y" \
+            "NETWORKING=y,NET_IPV4=y,NET_UDP=y,NET_SOCKETS=y,MDNS_RESPONDER=y"; do
+            bazel build --config=lint --keep_going \
+                "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                "--//build:kconfig_extra=${extra}" //kernel:kernel || status=1
+        done
     fi
     # The modem subsystem, PPP and LwM2M, on the boards with a modem UART in their devicetree: §7.43.
     case "${board}" in

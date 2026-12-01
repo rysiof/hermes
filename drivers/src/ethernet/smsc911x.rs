@@ -88,6 +88,12 @@ impl Ethernet for Chip {
         Ok(chip.receive(buffer)?)
     }
 
+    fn set_multicast_filter(&self, groups: Option<&[[u8; 6]]>) -> Result<(), EthernetError> {
+        let mut chip = self.chip.try_lock().ok_or(EthernetError::Busy)?;
+        let chip = chip.as_mut().ok_or(EthernetError::Failed)?;
+        chip.set_multicast(groups).ok_or(EthernetError::Failed)
+    }
+
     fn set_wake(&self, wake: &'static fn()) {
         self.wake.set(wake);
     }

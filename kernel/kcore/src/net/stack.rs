@@ -14,8 +14,11 @@
 //! What's built is chosen by [`Features`], whose constants fold away, and the sizes of everything are
 //! const generics, so the kernel turns Kconfig into a type. See `kernel/src/net`.
 
+use super::checksum;
 use super::datagram::DatagramQueue;
 use super::dhcpv4;
+use super::dhcpv6;
+use super::mcast::{self, GroupError, Memberships};
 use super::neighbour::{Lookup, NeighbourTable};
 use super::reassembly::{Fragment, FragmentKey, Outcome, Reassembler};
 use super::tcp::{self, Reset, State as TcpState, Tcb, TcpError};
@@ -65,6 +68,13 @@ const NDP_OPT_PREFIX: u8 = 3;
 const NDP_OPT_DNS: u8 = 25;
 const ALL_NODES: Ipv6Addr = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 1);
 const ALL_ROUTERS: Ipv6Addr = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 2);
+/// What a datagram to a group goes out with unless its socket says otherwise, so that it stays on the link:
+/// Zephyr's `NET_INITIAL_MCAST_TTL` and `NET_INITIAL_MCAST_HOP_LIMIT`, and Linux's, default.
+const MULTICAST_TTL: u8 = 1;
+/// How many groups one UDP socket can be in, by [`Stack::udp_join`].
+pub const SOCKET_GROUPS: usize = 4;
+/// Membership messages sent in one poll, at most.
+const MEMBERSHIP_MESSAGES_PER_POLL: usize = 8;
 
 /// What's built in. Each is a constant so that code for what's off is never instantiated.
 pub trait Features {
@@ -77,6 +87,19 @@ pub trait Features {
     const IPV4_FRAGMENT: bool;
     const IPV6_FRAGMENT: bool;
     const IPV6_DAD: bool;
+    /// IGMP's reports of the IPv4 groups joined, and its answers to queries: `NET_IPV4_IGMP`.
+    const IGMP: bool;
+    /// IGMPv3 rather than version 2: `NET_IPV4_IGMPV3`.
+    const IGMPV3: bool;
+    /// `NET_IPV4_IGMP_ROBUSTNESS`: how many times a join or a leave is said.
+    const IGMP_ROBUSTNESS: u8;
+    /// MLD's, for IPv6: `NET_IPV6_MLD`.
+    const MLD: bool;
+    /// Whether an MLDv1 querier is answered in version 1: `NET_IPV6_MLD_V1_COMPAT`.
+    const MLD_V1_COMPAT: bool;
+    const MLD_ROBUSTNESS: u8;
+    /// A DHCPv6 client: `NET_DHCPV6`.
+    const DHCPV6: bool;
 }
 
 /// All of it, for tests.
@@ -92,6 +115,13 @@ impl Features for AllFeatures {
     const IPV4_FRAGMENT: bool = true;
     const IPV6_FRAGMENT: bool = true;
     const IPV6_DAD: bool = true;
+    const IGMP: bool = true;
+    const IGMPV3: bool = true;
+    const IGMP_ROBUSTNESS: u8 = 2;
+    const MLD: bool = true;
+    const MLD_V1_COMPAT: bool = true;
+    const MLD_ROBUSTNESS: u8 = 2;
+    const DHCPV6: bool = true;
 }
 
 /// Why a device couldn't do something.
@@ -173,6 +203,9 @@ struct Interface {
     mac: [u8; 6],
     ipv4: Option<Ipv4Config>,
     dhcp: Option<dhcpv4::Client>,
+    dhcp6: Option<dhcpv6::Client>,
+    /// The address DHCPv6 gave, which is its to take away.
+    dhcp6_address: Option<Ipv6Addr>,
     v6: [V6Address; V6_ADDRESSES],
     routers: [Option<V6Router>; V6_ROUTERS],
     v6_dns: Option<Ipv6Addr>,
@@ -196,6 +229,8 @@ impl Interface {
             mac: [0; 6],
             ipv4: None,
             dhcp: None,
+            dhcp6: None,
+            dhcp6_address: None,
             v6: [NO_V6; V6_ADDRESSES],
             routers: [None; V6_ROUTERS],
             v6_dns: None,
@@ -283,6 +318,14 @@ impl From<TcpError> for SocketError {
             TcpError::Reset => Self::Reset,
             TcpError::TimedOut => Self::TimedOut,
         }
+    }
+}
+
+fn group_error(error: GroupError) -> SocketError {
+    match error {
+        GroupError::NotMulticast => SocketError::Unsupported,
+        GroupError::Full => SocketError::NoSockets,
+        GroupError::NotMember => SocketError::InvalidState,
     }
 }
 
@@ -413,6 +456,10 @@ struct UdpSlot<const BUF: usize> {
     tx: DatagramQueue<BUF>,
     /// A datagram went nowhere, which the next send hears about.
     undeliverable: bool,
+    /// What datagrams to groups go out with.
+    multicast_ttl: u8,
+    /// The groups it's joined, by interface, to be left when it's closed.
+    joined: [Option<(u8, IpAddr)>; SOCKET_GROUPS],
 }
 
 /// A TCP socket.
@@ -480,6 +527,7 @@ pub struct Stack<
     const FRAG_SLOTS: usize,
     const FRAG_SIZE: usize,
     const LOOP_BYTES: usize,
+    const GROUPS: usize,
 > {
     ifaces: [Interface; IFACES],
     tcp: [TcpSlot<TCP_TX, TCP_RX>; TCPS],
@@ -489,8 +537,12 @@ pub struct Stack<
     fragments: Reassembler<FRAG_SLOTS, FRAG_SIZE>,
     loopback: DatagramQueue<LOOP_BYTES>,
     pings: [Ping; PINGS],
+    /// Each interface's multicast groups, by IGMP and MLD.
+    groups: [Memberships<GROUPS>; IFACES],
     stats: Stats,
     secret: [u64; 2],
+    /// How many random numbers have been had from the secret.
+    drawn: u64,
     ip_id: u16,
     ipv6_fragment_id: u32,
     next_port: u16,
@@ -574,7 +626,8 @@ impl<
     const FRAG_SLOTS: usize,
     const FRAG_SIZE: usize,
     const LOOP_BYTES: usize,
-> Stack<F, IFACES, TCPS, TCP_TX, TCP_RX, UDPS, UDP_BUF, NEIGHBOURS, FRAG_SLOTS, FRAG_SIZE, LOOP_BYTES>
+    const GROUPS: usize,
+> Stack<F, IFACES, TCPS, TCP_TX, TCP_RX, UDPS, UDP_BUF, NEIGHBOURS, FRAG_SLOTS, FRAG_SIZE, LOOP_BYTES, GROUPS>
 {
     /// What `tx` in [`Buffers`] has to be able to take: the largest thing that could be sent.
     pub const TX_BUFFER: usize = HEADROOM + {
@@ -603,6 +656,8 @@ impl<
                 rx: DatagramQueue::new(),
                 tx: DatagramQueue::new(),
                 undeliverable: false,
+                multicast_ttl: MULTICAST_TTL,
+                joined: [None; SOCKET_GROUPS],
             }; UDPS],
             arp: NeighbourTable::new((0, Ipv4Addr::UNSPECIFIED)),
             ndp: NeighbourTable::new((0, Ipv6Addr::UNSPECIFIED)),
@@ -617,8 +672,10 @@ impl<
                 sent_at: 0,
                 rtt: 0,
             }; PINGS],
+            groups: [Memberships::new(); IFACES],
             stats: Stats::new(),
             secret: [0; 2],
+            drawn: 0,
             ip_id: 1,
             ipv6_fragment_id: 1,
             next_port: EPHEMERAL_START,
@@ -804,9 +861,162 @@ impl<
         Ok(())
     }
 
+    /// Starts DHCPv6 on an interface, asking for what's `wanted`, with `xid` and `random` to start from.
+    pub fn start_dhcpv6(
+        &mut self,
+        index: usize,
+        wanted: dhcpv6::Wanted,
+        xid: u32,
+        random: u64,
+        now: u64,
+    ) -> Result<(), SocketError> {
+        if !(F::DHCPV6 && F::IPV6 && F::UDP) {
+            return Err(SocketError::Unsupported);
+        }
+        let interface = self.iface_mut(index).ok_or(SocketError::BadHandle)?;
+        if interface.point_to_point {
+            return Err(SocketError::Unsupported);
+        }
+        interface.dhcp6 = Some(dhcpv6::Client::new(interface.mac, wanted, xid, random, now));
+        Ok(())
+    }
+
+    /// The DHCPv6 client's state, if it's running.
+    pub fn dhcpv6_state(&self, index: usize) -> Option<dhcpv6::State> {
+        Some(self.iface(index)?.dhcp6?.state())
+    }
+
+    /// What DHCPv6 has given, if it's running.
+    pub fn dhcpv6_lease(&self, index: usize) -> Option<dhcpv6::Lease> {
+        Some(self.iface(index)?.dhcp6?.lease())
+    }
+
+    /// Each IPv6 address an interface has ready for use, into `out`, and how many.
+    pub fn ipv6_addresses(&self, index: usize, out: &mut [Ipv6Addr]) -> usize {
+        let Some(interface) = self.iface(index) else {
+            return 0;
+        };
+        let ready = interface.v6.iter().filter(|a| a.state == V6State::Preferred);
+        let mut count = 0;
+        for (slot, address) in out.iter_mut().zip(ready) {
+            *slot = address.address;
+            count += 1;
+        }
+        count
+    }
+
     /// The DHCP client's state, if it's running.
     pub fn dhcp_state(&self, index: usize) -> Option<dhcpv4::State> {
         Some(self.iface(index)?.dhcp?.state())
+    }
+
+    // Multicast groups.
+
+    fn membership_settings() -> mcast::Settings {
+        mcast::Settings {
+            igmp: F::IGMP && F::IPV4,
+            igmp_v3: F::IGMPV3,
+            igmp_robustness: F::IGMP_ROBUSTNESS,
+            mld: F::MLD && F::IPV6,
+            mld_v1: F::MLD_V1_COMPAT,
+            mld_robustness: F::MLD_ROBUSTNESS,
+        }
+    }
+
+    /// How many times a change of this interface's membership of this group is told: none, if nothing's to
+    /// hear it.
+    fn robustness(&self, index: usize, group: IpAddr) -> u8 {
+        let settings = Self::membership_settings();
+        match group {
+            _ if self.ifaces[index].point_to_point => 0,
+            IpAddr::V4(_) if settings.igmp => settings.igmp_robustness,
+            IpAddr::V6(_) if settings.mld => settings.mld_robustness,
+            _ => 0,
+        }
+    }
+
+    /// A number nobody outside can guess, for the delays IGMP and MLD pick.
+    fn random(&mut self) -> u64 {
+        self.drawn = self.drawn.wrapping_add(1);
+        siphash(self.secret, &[5, self.drawn])
+    }
+
+    /// Joins a group on an interface, as `net_if_ipv4_maddr_add` and `net_if_ipv6_maddr_add` with `net_ipv4_igmp_join`
+    /// and `net_ipv6_mld_join` do: it's heard from now on, and reported if IGMP or MLD is on. Each join wants a
+    /// leave: they're counted.
+    pub fn join(&mut self, index: usize, group: IpAddr, now: u64) -> Result<(), SocketError> {
+        if !Self::supports(group) {
+            return Err(SocketError::Unsupported);
+        }
+        self.iface(index).ok_or(SocketError::BadHandle)?;
+        let robustness = self.robustness(index, group);
+        self.groups[index]
+            .join(group, now, robustness)
+            .map(|_| ())
+            .map_err(group_error)
+    }
+
+    /// Leaves a group it joined, once each join has been.
+    pub fn leave(&mut self, index: usize, group: IpAddr, now: u64) -> Result<(), SocketError> {
+        self.iface(index).ok_or(SocketError::BadHandle)?;
+        let robustness = self.robustness(index, group);
+        self.groups[index]
+            .leave(group, now, robustness)
+            .map(|_| ())
+            .map_err(group_error)
+    }
+
+    /// Whether frames to a group are taken on an interface: those it's joined and those every host is in.
+    pub fn hears_group(&self, index: usize, group: IpAddr) -> bool {
+        let Some(interface) = self.iface(index) else {
+            return false;
+        };
+        match group {
+            IpAddr::V4(group) => {
+                F::IPV4 && (group == mcast::ALL_SYSTEMS || self.groups[index].hears(IpAddr::V4(group)))
+            }
+            IpAddr::V6(group) => {
+                F::IPV6 && (interface.hears_multicast(group) || self.groups[index].hears(IpAddr::V6(group)))
+            }
+        }
+    }
+
+    /// The most Ethernet addresses [`Stack::multicast_macs`] can say.
+    pub const MULTICAST_MACS: usize = 2 + V6_ADDRESSES + GROUPS;
+
+    /// The Ethernet addresses of every group an interface hears, for its device's filter, in `out`, which
+    /// [`Stack::MULTICAST_MACS`] are always enough for. Says how many, or none for an interface that isn't
+    /// there. A point-to-point one has none.
+    pub fn multicast_macs(&self, index: usize, out: &mut [[u8; 6]]) -> Option<usize> {
+        let interface = self.iface(index)?;
+        let mut count = 0;
+        let mut add = |mac: [u8; 6]| {
+            if !out[..count].contains(&mac) && count < out.len() {
+                out[count] = mac;
+                count += 1;
+            }
+        };
+        if interface.point_to_point {
+            return Some(0);
+        }
+        if F::IPV4 {
+            add(ipv4_multicast_mac(mcast::ALL_SYSTEMS));
+        }
+        if F::IPV6 {
+            add(ipv6_multicast_mac(ALL_NODES));
+            for address in &interface.v6 {
+                if address.state != V6State::Free && address.state != V6State::Duplicate {
+                    add(ipv6_multicast_mac(solicited_node(address.address)));
+                }
+            }
+        }
+        for group in self.groups[index].heard() {
+            add(match group {
+                IpAddr::V4(group) => ipv4_multicast_mac(group),
+                IpAddr::V6(group) => ipv6_multicast_mac(group),
+            });
+        }
+        Some(count)
     }
 
     /// Whether anything is waiting that a poll would act on straight away.
@@ -832,9 +1042,11 @@ impl<
                 consider(slot.tcb.next_deadline());
             }
         }
-        for interface in &self.ifaces {
+        for (index, interface) in self.ifaces.iter().enumerate() {
             if interface.present {
                 consider(interface.dhcp.map(|client| client.next_deadline()));
+                consider(interface.dhcp6.map(|client| client.next_deadline()));
+                consider(self.groups[index].next_deadline(&Self::membership_settings()));
                 for address in &interface.v6 {
                     if let V6State::Tentative { until, .. } = address.state {
                         consider(Some(until));
@@ -901,11 +1113,55 @@ impl<
         slot.rx.clear();
         slot.tx.clear();
         slot.undeliverable = false;
+        slot.multicast_ttl = MULTICAST_TTL;
+        slot.joined = [None; SOCKET_GROUPS];
         Ok(UdpHandle(index))
     }
 
-    pub fn udp_close(&mut self, handle: UdpHandle) -> Result<(), SocketError> {
+    /// Closes it, which leaves every group it joined.
+    pub fn udp_close(&mut self, handle: UdpHandle, now: u64) -> Result<(), SocketError> {
+        let joined = core::mem::take(&mut self.udp_slot(handle)?.joined);
+        for (index, group) in joined.into_iter().flatten() {
+            // It was joined, so leaving can't go wrong.
+            let _ = self.leave(usize::from(index), group, now);
+        }
         self.udp_slot(handle)?.open = false;
+        Ok(())
+    }
+
+    /// Joins a group on an interface for this socket, as `IP_ADD_MEMBERSHIP` and `IPV6_JOIN_GROUP` do: datagrams
+    /// to it, on its port, come to it, and to any other socket on that port.
+    pub fn udp_join(&mut self, handle: UdpHandle, index: usize, group: IpAddr, now: u64) -> Result<(), SocketError> {
+        let slot = self.udp_slot(handle)?;
+        let entry = (index as u8, group);
+        if slot.joined.contains(&Some(entry)) {
+            return Err(SocketError::AddressInUse);
+        }
+        let free = slot
+            .joined
+            .iter()
+            .position(Option::is_none)
+            .ok_or(SocketError::NoSockets)?;
+        self.join(index, group, now)?;
+        self.udp_slot(handle)?.joined[free] = Some(entry);
+        Ok(())
+    }
+
+    /// Leaves a group this socket joined.
+    pub fn udp_leave(&mut self, handle: UdpHandle, index: usize, group: IpAddr, now: u64) -> Result<(), SocketError> {
+        let slot = self.udp_slot(handle)?;
+        let at = slot
+            .joined
+            .iter()
+            .position(|joined| *joined == Some((index as u8, group)))
+            .ok_or(SocketError::InvalidState)?;
+        slot.joined[at] = None;
+        self.leave(index, group, now)
+    }
+
+    /// The TTL or hop limit its datagrams to groups go with: 1 unless set, so that they stay on the link.
+    pub fn udp_set_multicast_ttl(&mut self, handle: UdpHandle, ttl: u8) -> Result<(), SocketError> {
+        self.udp_slot(handle)?.multicast_ttl = ttl;
         Ok(())
     }
 
@@ -1373,10 +1629,103 @@ impl<
             if F::DHCPV4 && F::IPV4 && F::UDP {
                 self.poll_dhcp(ctx, index);
             }
+            if F::DHCPV6 && F::IPV6 && F::UDP {
+                self.poll_dhcp6(ctx, index);
+            }
             if F::IPV6 && !self.ifaces[index].point_to_point {
                 self.poll_ndp(ctx, index);
             }
+            if !self.ifaces[index].point_to_point {
+                self.poll_groups(ctx, index);
+            }
         }
+    }
+
+    /// Sends what IGMP and MLD have due: reports of joins and leaves, and answers to queries.
+    fn poll_groups(&mut self, ctx: &mut Ctx<'_, '_>, index: usize) {
+        let settings = Self::membership_settings();
+        if !settings.igmp && !settings.mld {
+            return;
+        }
+        // The solicited-node groups of its addresses, to answer a general query with.
+        let mut solicited = [Ipv6Addr::UNSPECIFIED; V6_ADDRESSES];
+        let mut count = 0;
+        for address in &self.ifaces[index].v6 {
+            if address.state != V6State::Free && address.state != V6State::Duplicate {
+                solicited[count] = solicited_node(address.address);
+                count += 1;
+            }
+        }
+        for _ in 0..MEMBERSHIP_MESSAGES_PER_POLL {
+            let random = self.random();
+            let Some(message) =
+                self.groups[index].next(ctx.now, random, &settings, &solicited[..count], &mut ctx.tx[HEADROOM..])
+            else {
+                return;
+            };
+            // Lost if a device is busy: a report is said more than once, and a querier asks again.
+            let _ = match message.dst {
+                IpAddr::V4(dst) => self.send_igmp(ctx, index, dst, message.length),
+                IpAddr::V6(dst) => self.send_mld(ctx, index, dst, message.length),
+            };
+        }
+    }
+
+    /// Sends the IGMP message at `ctx.tx[HEADROOM..]`, with the Router Alert option and a TTL of 1, from the
+    /// interface's address, or from 0.0.0.0 with none, as RFC 3376 §4.2.13 allows.
+    fn send_igmp(&mut self, ctx: &mut Ctx<'_, '_>, index: usize, dst: Ipv4Addr, length: usize) -> Result<(), TxError> {
+        let src = self.ifaces[index]
+            .ipv4
+            .map_or(Ipv4Addr::UNSPECIFIED, |config| config.address);
+        let header = IPV4_HEADER + mcast::IPV4_ROUTER_ALERT.len();
+        let start = HEADROOM - header;
+        self.ip_id = self.ip_id.wrapping_add(1);
+        write_ipv4_options(
+            &mut ctx.tx[start..],
+            &Ipv4Write {
+                src,
+                dst,
+                protocol: mcast::PROTO_IGMP,
+                ttl: mcast::HOP_LIMIT,
+                id: self.ip_id,
+                dont_fragment: false,
+                more_fragments: false,
+                fragment_offset: 0,
+                payload_len: length,
+            },
+            &mcast::IPV4_ROUTER_ALERT,
+        );
+        let next = Next::Ethernet {
+            iface: index,
+            mac: ipv4_multicast_mac(dst),
+        };
+        self.deliver(ctx, next, ETHERTYPE_IPV4, start, header + length)
+    }
+
+    /// Sends the MLD message at `ctx.tx[HEADROOM..]`, behind a hop-by-hop header with the Router Alert option,
+    /// with a hop limit of 1, from the link-local address, or from :: if there's none yet: RFC 3810 §5.
+    fn send_mld(&mut self, ctx: &mut Ctx<'_, '_>, index: usize, dst: Ipv6Addr, length: usize) -> Result<(), TxError> {
+        let src = self.ifaces[index].link_local().unwrap_or(Ipv6Addr::UNSPECIFIED);
+        let message = &mut ctx.tx[HEADROOM..HEADROOM + length];
+        message[2..4].fill(0);
+        let sum = checksum::transport(IpAddr::V6(src), IpAddr::V6(dst), PROTO_ICMPV6, message);
+        message[2..4].copy_from_slice(&sum.to_be_bytes());
+        let options = mcast::IPV6_ROUTER_ALERT.len();
+        ctx.tx[HEADROOM - options..HEADROOM].copy_from_slice(&mcast::IPV6_ROUTER_ALERT);
+        let start = HEADROOM - options - IPV6_HEADER;
+        write_ipv6(
+            &mut ctx.tx[start..],
+            src,
+            dst,
+            IPV6_HOP_BY_HOP,
+            mcast::HOP_LIMIT,
+            options + length,
+        );
+        let next = Next::Ethernet {
+            iface: index,
+            mac: ipv6_multicast_mac(dst),
+        };
+        self.deliver(ctx, next, ETHERTYPE_IPV6, start, IPV6_HEADER + options + length)
     }
 
     fn apply_dhcp(&mut self, ctx: &mut Ctx<'_, '_>, index: usize, change: dhcpv4::Change) {
@@ -1440,6 +1789,66 @@ impl<
         );
         // Lost, if it comes to that, it's sent again by the client's own timer.
         let _ = self.transmit(ctx, route, IpAddr::V4(dst), PROTO_UDP, length);
+    }
+
+    fn apply_dhcp6(&mut self, ctx: &mut Ctx<'_, '_>, index: usize, change: dhcpv6::Change) {
+        let now = ctx.now;
+        let lease = match change {
+            dhcpv6::Change::Nothing => return,
+            dhcpv6::Change::Bound(lease) => lease,
+            dhcpv6::Change::Lost(_) => dhcpv6::Lease::default(),
+        };
+        let given = lease.address.map(|(address, _)| address);
+        let interface = &mut self.ifaces[index];
+        // An address it had that isn't the one it has now goes.
+        if let Some(old) = interface.dhcp6_address
+            && Some(old) != given
+            && let Some(slot) = interface.v6_slot(old)
+        {
+            interface.v6[slot] = NO_V6;
+        }
+        interface.dhcp6_address = given;
+        if lease.dns.is_some() {
+            interface.v6_dns = lease.dns;
+        }
+        // RFC 8415 §21.6: no prefix length comes with it, and what's on the link is for routers to say.
+        if let Some((address, valid_until)) = lease.address {
+            self.add_v6_address(index, address, 128, valid_until, now);
+        }
+        ctx.addresses_changed = true;
+    }
+
+    fn poll_dhcp6(&mut self, ctx: &mut Ctx<'_, '_>, index: usize) {
+        let Some(client) = &mut self.ifaces[index].dhcp6 else {
+            return;
+        };
+        let start = HEADROOM + UDP_HEADER;
+        let (outgoing, change) = client.poll(ctx.now, &mut ctx.tx[start..start + dhcpv6::MESSAGE]);
+        self.apply_dhcp6(ctx, index, change);
+        let Some(outgoing) = outgoing else {
+            return;
+        };
+        // From the link-local address, once there is one: until then, it's as if lost, and sent again.
+        let Some(src) = self.ifaces[index].link_local() else {
+            return;
+        };
+        let length = UDP_HEADER + outgoing.length;
+        let dst = IpAddr::V6(dhcpv6::SERVERS);
+        write_udp(
+            &mut ctx.tx[HEADROOM..HEADROOM + length],
+            IpAddr::V6(src),
+            dst,
+            dhcpv6::CLIENT_PORT,
+            dhcpv6::SERVER_PORT,
+        );
+        let route = Route {
+            next: Next::Ethernet {
+                iface: index,
+                mac: ipv6_multicast_mac(dhcpv6::SERVERS),
+            },
+            src: IpAddr::V6(src),
+        };
+        let _ = self.transmit_ttl(ctx, route, dst, PROTO_UDP, length, MULTICAST_TTL);
     }
 
     fn poll_ndp(&mut self, ctx: &mut Ctx<'_, '_>, index: usize) {
@@ -1793,9 +2202,22 @@ impl<
         protocol: u8,
         length: usize,
     ) -> Result<(), TxError> {
+        self.transmit_ttl(ctx, route, dst, protocol, length, TTL)
+    }
+
+    /// As [`Stack::transmit`], with a TTL or hop limit of its own.
+    fn transmit_ttl(
+        &mut self,
+        ctx: &mut Ctx<'_, '_>,
+        route: Route,
+        dst: IpAddr,
+        protocol: u8,
+        length: usize,
+        ttl: u8,
+    ) -> Result<(), TxError> {
         match (route.src, dst) {
-            (IpAddr::V4(src), IpAddr::V4(dst)) => self.transmit_v4(ctx, route.next, src, dst, protocol, length),
-            (IpAddr::V6(src), IpAddr::V6(dst)) => self.transmit_v6(ctx, route.next, src, dst, protocol, length),
+            (IpAddr::V4(src), IpAddr::V4(dst)) => self.transmit_v4(ctx, route.next, src, dst, protocol, length, ttl),
+            (IpAddr::V6(src), IpAddr::V6(dst)) => self.transmit_v6(ctx, route.next, src, dst, protocol, length, ttl),
             _ => Err(TxError::NoRoute),
         }
     }
@@ -1840,6 +2262,7 @@ impl<
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn transmit_v4(
         &mut self,
         ctx: &mut Ctx<'_, '_>,
@@ -1848,6 +2271,7 @@ impl<
         dst: Ipv4Addr,
         protocol: u8,
         length: usize,
+        ttl: u8,
     ) -> Result<(), TxError> {
         self.ip_id = self.ip_id.wrapping_add(1);
         let id = self.ip_id;
@@ -1855,7 +2279,7 @@ impl<
             src,
             dst,
             protocol,
-            ttl: TTL,
+            ttl,
             id,
             dont_fragment,
             more_fragments,
@@ -1888,6 +2312,7 @@ impl<
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn transmit_v6(
         &mut self,
         ctx: &mut Ctx<'_, '_>,
@@ -1896,10 +2321,11 @@ impl<
         dst: Ipv6Addr,
         protocol: u8,
         length: usize,
+        hop_limit: u8,
     ) -> Result<(), TxError> {
         if IPV6_HEADER + length <= ETHERNET_MTU {
             let start = HEADROOM - IPV6_HEADER;
-            write_ipv6(&mut ctx.tx[start..], src, dst, protocol, TTL, length);
+            write_ipv6(&mut ctx.tx[start..], src, dst, protocol, hop_limit, length);
             return self.deliver(ctx, next, ETHERTYPE_IPV6, start, IPV6_HEADER + length);
         }
         if !F::IPV6_FRAGMENT {
@@ -1918,7 +2344,7 @@ impl<
                 src,
                 dst,
                 IPV6_FRAGMENT,
-                TTL,
+                hop_limit,
                 IPV6_FRAGMENT_HEADER + size,
             );
             let header = start + IPV6_HEADER;
@@ -1973,7 +2399,12 @@ impl<
                     port,
                     dst.port(),
                 );
-                match self.transmit(ctx, route, dst.ip(), PROTO_UDP, total) {
+                let ttl = if dst.ip().is_multicast() {
+                    self.udp[index].multicast_ttl
+                } else {
+                    TTL
+                };
+                match self.transmit_ttl(ctx, route, dst.ip(), PROTO_UDP, total, ttl) {
                     Ok(()) | Err(TxError::Lost) => self.udp[index].tx.drop_front(),
                     Err(_) => return,
                 }
@@ -2180,6 +2611,11 @@ impl<
                         for_us = true;
                     }
                 }
+                // A group it's in: as a broadcast is, it's never answered with an error, or by TCP.
+                if ip.dst.is_multicast() && self.hears_group(index, IpAddr::V4(ip.dst)) {
+                    broadcast = true;
+                    for_us = true;
+                }
                 // While there's no address, a server answers to the one it's about to give.
                 if F::DHCPV4 && ip.protocol == PROTO_UDP && self.ifaces[index].dhcp.is_some_and(|c| c.is_waiting()) {
                     for_us = true;
@@ -2264,12 +2700,11 @@ impl<
                 self.stats.malformed = self.stats.malformed.wrapping_add(1);
                 return;
             }
-            let interface = &self.ifaces[index];
             let for_us = if ip.dst.is_multicast() {
                 multicast = true;
-                interface.hears_multicast(ip.dst)
+                self.hears_group(index, IpAddr::V6(ip.dst))
             } else {
-                interface.v6_slot(ip.dst).is_some()
+                self.ifaces[index].v6_slot(ip.dst).is_some()
             };
             if !for_us {
                 self.stats.not_for_us = self.stats.not_for_us.wrapping_add(1);
@@ -2336,6 +2771,11 @@ impl<
                 }
             }
             PROTO_ICMP if src.is_ipv4() => self.input_icmpv4(ctx, src, dst, payload, broadcast),
+            mcast::PROTO_IGMP if src.is_ipv4() && iface.is_some() => {
+                if let (Some(index), IpAddr::V4(dst)) = (iface, dst) {
+                    self.input_igmp(ctx, index, dst, payload);
+                }
+            }
             PROTO_ICMPV6 if src.is_ipv6() => {
                 if let (IpAddr::V6(src), IpAddr::V6(dst)) = (src, dst) {
                     self.input_icmpv6(ctx, iface, src, dst, hop_limit, payload, broadcast);
@@ -2373,6 +2813,16 @@ impl<
         {
             let change = client.input(udp.payload, ctx.now);
             self.apply_dhcp(ctx, index, change);
+            return;
+        }
+        if F::DHCPV6
+            && udp.dst_port == dhcpv6::CLIENT_PORT
+            && udp.src_port == dhcpv6::SERVER_PORT
+            && let Some(index) = iface
+            && let Some(client) = &mut self.ifaces[index].dhcp6
+        {
+            let change = client.input(udp.payload, ctx.now);
+            self.apply_dhcp6(ctx, index, change);
             return;
         }
         let from = SocketAddr::new(src, udp.src_port);
@@ -2490,6 +2940,16 @@ impl<
         if self.transmit(ctx, route, src, PROTO_TCP, TCP_HEADER).is_ok() {
             self.stats.resets_sent = self.stats.resets_sent.wrapping_add(1);
         }
+    }
+
+    /// IGMP: only queries mean anything to a host. Reports from others are heard and ignored, as there's no
+    /// suppression here.
+    fn input_igmp(&mut self, ctx: &mut Ctx<'_, '_>, index: usize, dst: Ipv4Addr, payload: &[u8]) {
+        let Some(query) = mcast::parse_igmp_query(payload, dst) else {
+            return;
+        };
+        let random = self.random();
+        self.groups[index].query(query, false, ctx.now, random, &Self::membership_settings());
     }
 
     fn input_icmpv4(&mut self, ctx: &mut Ctx<'_, '_>, src: IpAddr, dst: IpAddr, payload: &[u8], broadcast: bool) {
@@ -2623,6 +3083,14 @@ impl<
                 }
             }
             ICMPV6_ECHO_REPLY => self.echo_reply(IpAddr::V6(src), &icmp, ctx.now),
+            mcast::MLD_QUERY => {
+                if let Some(index) = iface
+                    && let Some(query) = mcast::parse_mld_query(payload, src, dst, hop_limit)
+                {
+                    let random = self.random();
+                    self.groups[index].query(query, true, ctx.now, random, &Self::membership_settings());
+                }
+            }
             // RFC 4861: anything that's come through a router isn't to be believed, and a limit of 255
             // can only be from this link, as a router would have reduced it.
             NDP_NS | NDP_NA | NDP_RA if hop_limit == NDP_HOP_LIMIT && icmp.code == 0 => {
@@ -2816,7 +3284,9 @@ impl<
     const FRAG_SLOTS: usize,
     const FRAG_SIZE: usize,
     const LOOP_BYTES: usize,
-> Default for Stack<F, IFACES, TCPS, TCP_TX, TCP_RX, UDPS, UDP_BUF, NEIGHBOURS, FRAG_SLOTS, FRAG_SIZE, LOOP_BYTES>
+    const GROUPS: usize,
+> Default
+    for Stack<F, IFACES, TCPS, TCP_TX, TCP_RX, UDPS, UDP_BUF, NEIGHBOURS, FRAG_SLOTS, FRAG_SIZE, LOOP_BYTES, GROUPS>
 {
     fn default() -> Self {
         Self::new()
