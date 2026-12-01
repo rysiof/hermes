@@ -48,10 +48,11 @@ fn measured_ppm(millis: u64) -> f64 {
 hermes::ktest! {
     fn the_clock_is_the_controllers() {
         assert!(ptp_clock::is_hardware());
-        // And the global functions are it.
+        // And the global functions are it. Another clock would be seconds off at least; the bound is wide enough that a host
+        // stalling the emulator between the two reads under load (1.08 ms was seen once) doesn't count.
         let before = clock().get();
         let through = ptp_clock::now();
-        assert!((through - before).abs() < 1_000_000, "{}", through - before);
+        assert!((through - before).abs() < 50_000_000, "{}", through - before);
     }
 
     fn it_is_set_and_read_back_and_counts_on() {
