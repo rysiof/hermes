@@ -68,3 +68,28 @@ hermes_test(
     boards = ALL_QEMU_BOARDS,
     conf = "cmsis.conf",
 )
+
+# poll, select, a nonblocking connect and getaddrinfo against Linux's sockets and Python's servers, with dnsmasq
+# as the DNS server, on a tap device in a namespace of the run's own. §7.66.
+hermes_test(
+    name = "net",
+    srcs = [
+        "net_main.rs",
+        "net.c",
+    ],
+    boards = ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"],
+    conf = "net.conf",
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "tap,id=n0,ifname=tap0,script=no,downscript=no",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    tap_peer = "//tools/net_peer:posix_peer",
+    timeout_secs = 300,
+    deps = ["//drivers"],
+)

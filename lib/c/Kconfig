@@ -98,4 +98,21 @@ config NET_SOCKETS_POSIX_NAMES
 	  TCP and UDP, over IPv4 and IPv6, on the kernel's sockets, sharing descriptors with files. Zephyr
 	  has since moved these under POSIX_NETWORKING, and this keeps the older name.
 
+config ZVFS_POLL
+	bool "poll() on descriptors: sockets by their readiness, files and the console's output always ready"
+	depends on NET_SOCKETS_POSIX_NAMES
+	select POLL
+	help
+	  Zephyr's zsock_poll, by hermes::poll on each socket's event.
+
+config ZVFS_POLL_MAX
+	int "Sockets one call to poll or select waits on at once"
+	default 6
+	range 1 64
+	depends on ZVFS_POLL
+
+config ZVFS_SELECT
+	bool "select(), over poll"
+	depends on ZVFS_POLL
+
 endmenu

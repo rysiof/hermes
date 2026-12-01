@@ -42,3 +42,10 @@ py_binary(
     visibility = ["//visibility:public"],
     deps = ["@pypi//scapy"],
 )
+
+# Python's servers and dnsmasq for tests/c:net's poll, select and getaddrinfo: §7.66.
+py_binary(
+    name = "posix_peer",
+    srcs = ["posix_peer.py"],
+    visibility = ["//visibility:public"],
+)

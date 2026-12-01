@@ -58,6 +58,38 @@ pub struct TcpStream {
 
 #[cfg(CONFIG_NET_TCP)]
 impl TcpStream {
+    /// Starts connecting to `remote` and comes back at once, with the stream still connecting: its event says
+    /// [`WRITABLE`] once it's connected and [`FAILED`] if it can't be, which [`TcpStream::error`] then says why.
+    /// What a nonblocking `connect` in C is.
+    ///
+    /// [`WRITABLE`]: super::WRITABLE
+    /// [`FAILED`]: super::FAILED
+    pub fn connect_nonblocking(remote: SocketAddr) -> Result<Self, SocketError> {
+        start();
+        let handle = with_stack(|stack| {
+            let handle = stack.tcp_open()?;
+            if let Err(error) = stack.tcp_connect(handle, remote) {
+                let _ = stack.tcp_close(handle, now_ms());
+                return Err(error);
+            }
+            Ok(handle)
+        })?;
+        Ok(Self { handle })
+    }
+
+    /// Why it failed, if it has: what `SO_ERROR` says.
+    pub fn error(&self) -> Option<SocketError> {
+        lock().stack.tcp_error(self.handle).map(SocketError::from)
+    }
+
+    /// Whether it's still connecting, as [`TcpStream::connect_nonblocking`] leaves it.
+    pub fn is_connecting(&self) -> bool {
+        matches!(
+            lock().stack.tcp_state(self.handle),
+            Some(TcpState::SynSent | TcpState::SynReceived)
+        )
+    }
+
     /// Connects to `remote`, from whichever address and port suit, and waits for that to be done.
     pub fn connect(remote: SocketAddr, timeout: Timeout) -> Result<Self, SocketError> {
         start();

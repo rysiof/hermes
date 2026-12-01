@@ -74,6 +74,36 @@ fn error(error: SocketError) -> c_int {
     }
 }
 
+/// What a socket is ready for now, as `poll` has it, and the event that says when that changes: none for one
+/// that isn't a kernel socket yet. An unconnected stream has hung up, as on Linux; an unbound datagram socket
+/// can be written to.
+#[cfg(CONFIG_ZVFS_POLL)]
+pub fn readiness(socket: &Socket) -> (core::ffi::c_short, Option<&'static hermes::sync::Event>) {
+    use crate::posix::poll::{POLLERR, POLLHUP, POLLIN, POLLOUT};
+    use hermes::net::{FAILED, READABLE, WRITABLE};
+    let event = match &socket.state {
+        State::Unbound { .. } => return (if socket.stream { POLLHUP } else { POLLOUT }, None),
+        #[cfg(CONFIG_NET_TCP)]
+        State::Listener(listener) => listener.event(),
+        #[cfg(CONFIG_NET_TCP)]
+        State::Stream(stream) => stream.event(),
+        #[cfg(CONFIG_NET_UDP)]
+        State::Datagram(udp) => udp.event(),
+    };
+    let bits = event.bits();
+    let mut ready = 0;
+    if bits & READABLE != 0 {
+        ready |= POLLIN;
+    }
+    if bits & WRITABLE != 0 {
+        ready |= POLLOUT;
+    }
+    if bits & FAILED != 0 {
+        ready |= POLLERR;
+    }
+    (ready, Some(event))
+}
+
 pub fn is_socket(open: &Using) -> bool {
     matches!(&*open.lock(), Kind::Socket(_))
 }
@@ -372,17 +402,26 @@ unsafe extern "C" fn connect(fd: c_int, address: *const c_void, length: u32) -> 
             let Kind::Socket(socket) = &mut *guard else {
                 return errno::fail(code::ENOTSOCK);
             };
-            match socket.state {
+            match &socket.state {
                 State::Unbound { .. } => {}
+                State::Stream(stream) if stream.is_connecting() => return errno::fail(code::EALREADY),
                 State::Stream(_) => return errno::fail(code::EISCONN),
                 _ => return errno::fail(code::EINVAL),
             }
-            let timeout = if open.nonblocking() {
-                Timeout::NoWait
-            } else {
-                Timeout::Forever
-            };
-            TcpStream::connect(remote, timeout).map(|stream| {
+            // Without waiting: it's connecting, and `poll` says when it's done, and SO_ERROR how.
+            if open.nonblocking() {
+                return match TcpStream::connect_nonblocking(remote) {
+                    Ok(mut stream) => {
+                        if socket.nodelay {
+                            let _ = stream.set_nodelay(true);
+                        }
+                        socket.state = State::Stream(stream);
+                        errno::fail(code::EINPROGRESS)
+                    }
+                    Err(e) => errno::fail(error(e)),
+                };
+            }
+            TcpStream::connect(remote, Timeout::Forever).map(|stream| {
                 if socket.nodelay {
                     let mut stream = stream;
                     let _ = stream.set_nodelay(true);
@@ -676,7 +715,14 @@ unsafe extern "C" fn getsockopt(fd: c_int, level: c_int, name: c_int, value: *mu
         return errno::fail(code::EFAULT);
     }
     let found = with_socket(fd, |socket| match (level, name) {
-        (SOL_SOCKET, SO_ERROR | SO_REUSEADDR | SO_KEEPALIVE) => Ok(0),
+        #[cfg(CONFIG_NET_TCP)]
+        (SOL_SOCKET, SO_ERROR) => Ok(match &socket.state {
+            State::Stream(stream) => stream.error().map_or(0, error),
+            _ => 0,
+        }),
+        #[cfg(not(CONFIG_NET_TCP))]
+        (SOL_SOCKET, SO_ERROR) => Ok(0),
+        (SOL_SOCKET, SO_REUSEADDR | SO_KEEPALIVE) => Ok(0),
         (IPPROTO_TCP, TCP_NODELAY) => Ok(c_int::from(socket.nodelay)),
         _ => Err(code::ENOPROTOOPT),
     });
