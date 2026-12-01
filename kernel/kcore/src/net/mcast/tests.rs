@@ -358,7 +358,7 @@ fn queries_that_arent_right_are_ignored() {
     assert!(parse_igmp_query(&general, ALL_SYSTEMS).is_some());
     assert_eq!(parse_igmp_query(&general, G1), None, "a general query to a group");
     let mut bad = general.clone();
-    bad[4] ^= 1;
+    bad[2] ^= 1;
     assert_eq!(parse_igmp_query(&bad, ALL_SYSTEMS), None, "a bad checksum");
     assert_eq!(parse_igmp_query(&general[..10], ALL_SYSTEMS), None, "neither length");
     assert_eq!(parse_igmp_query(&igmp_query(G1, 10, true), G2), None, "about one group, to another");

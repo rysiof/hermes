@@ -547,3 +547,73 @@ hermes_test(
     ("gem", ["qemu_sifive_u"]),
     ("lan9118", ["qemu_cortex_m3"]),
 ]]
+
+# mDNS and DNS-SD against python-zeroconf, on the same tap device: it browses for and resolves the image's
+# service and host, and the image resolves a name it publishes. Once on Intel's 82574L too, whose filter has to
+# let mDNS's group in. §7.66.
+hermes_test(
+    name = "mdns",
+    srcs = ["mdns.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "mdns.conf",
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        _TAP,
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    tap_peer = "//tools/net_peer:mdns_peer",
+    timeout_secs = 300,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "mdns_e1000e",
+    srcs = ["mdns.rs"],
+    boards = ["qemu_x86_64"],
+    conf = "mdns.conf",
+    overlay = "e1000e.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        _TAP,
+        "-device",
+        _NICS["e1000e"] + ",romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    tap_peer = "//tools/net_peer:mdns_peer",
+    timeout_secs = 300,
+    deps = ["//drivers"],
+)
+
+# DHCPv6: dnsmasq, run unprivileged in the run's namespace, giving an address and a DNS server, and renewing
+# it at T1, a minute in; and a server written with scapy's DHCPv6 layers delegating a /56, as dnsmasq has no
+# prefix delegation. §7.66.
+[hermes_test(
+    name = name,
+    srcs = ["dhcpv6.rs"],
+    boards = ["qemu_arm64", "qemu_x86_64"],
+    conf = "dhcpv6.conf",
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        _TAP,
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    tap_peer = "//tools/net_peer:dhcpv6_peer",
+    tap_peer_args = args,
+    timeout_secs = 400,
+    deps = ["//drivers"],
+) for name, args in [
+    ("dhcpv6", []),
+    ("dhcpv6_pd", ["--pd"]),
+]]

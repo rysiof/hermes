@@ -28,6 +28,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use hermes_arch_api::atomic::*;
 use hermes_drivers::ethernet::{self, Ethernet, EthernetError};
 use hermes_kcore::net::stack::{Buffers, Features, Link, LinkError, MAX_FRAME, Readiness, Stack};
+#[cfg(CONFIG_NET_DHCPV6)]
+pub use hermes_kcore::net::dhcpv6::{Lease as Dhcpv6Lease, State as Dhcpv6State, Wanted as Dhcpv6Wanted};
 pub use hermes_kcore::net::stack::{Ipv4Config, SocketError, Stats};
 
 #[cfg(CONFIG_COAP)]
@@ -36,6 +38,8 @@ pub mod coap;
 pub mod dns;
 #[cfg(any(CONFIG_HTTP_CLIENT, CONFIG_HTTP_SERVER))]
 pub mod http;
+#[cfg(CONFIG_MDNS_RESPONDER)]
+pub mod mdns;
 #[cfg(CONFIG_NET_L2_IEEE802154)]
 pub mod ieee802154;
 #[cfg(CONFIG_LWM2M)]
@@ -79,6 +83,7 @@ impl Features for Configured {
     const MLD: bool = cfg!(CONFIG_NET_IPV6_MLD);
     const MLD_V1_COMPAT: bool = cfg!(CONFIG_NET_IPV6_MLD_V1_COMPAT);
     const MLD_ROBUSTNESS: u8 = membership::MLD_ROBUSTNESS;
+    const DHCPV6: bool = cfg!(CONFIG_NET_DHCPV6);
 }
 
 /// How many groups an interface can be in, and how often a change is told.
@@ -538,6 +543,35 @@ impl Interface {
     /// Waits for an IPv6 address that passes the test, of those it has by then.
     pub fn wait_for_ipv6(self, timeout: Timeout, wanted: impl Fn(Ipv6Addr) -> bool) -> Result<Ipv6Addr, SocketError> {
         wait_until(timeout, || self.ipv6().filter(|address| wanted(*address)))
+    }
+
+    /// Each IPv6 address it has ready for use, into `out`, and how many.
+    pub fn ipv6_addresses(self, out: &mut [Ipv6Addr]) -> usize {
+        lock().stack.ipv6_addresses(self.0, out)
+    }
+
+    /// Starts asking for an address, a prefix to delegate, or both, by DHCPv6, as Zephyr's
+    /// `net_dhcpv6_start` does.
+    #[cfg(CONFIG_NET_DHCPV6)]
+    pub fn start_dhcpv6(self, wanted: Dhcpv6Wanted) -> Result<(), SocketError> {
+        let mut random = [0; 12];
+        crate::random::fill(&mut random);
+        let [a, b, c, d, rest @ ..] = random;
+        let xid = u32::from_le_bytes([a, b, c, d]);
+        let random = u64::from_le_bytes(rest);
+        with_stack(|stack| stack.start_dhcpv6(self.0, wanted, xid, random, now_ms()))
+    }
+
+    /// What DHCPv6 has got so far, with its lifetimes as when they end by `time::uptime_millis`.
+    #[cfg(CONFIG_NET_DHCPV6)]
+    pub fn dhcpv6_lease(self) -> Option<Dhcpv6Lease> {
+        lock().stack.dhcpv6_lease(self.0)
+    }
+
+    /// Where DHCPv6 is, if it's been started.
+    #[cfg(CONFIG_NET_DHCPV6)]
+    pub fn dhcpv6_state(self) -> Option<Dhcpv6State> {
+        lock().stack.dhcpv6_state(self.0)
     }
 
     /// Whichever router it's using for IPv6.

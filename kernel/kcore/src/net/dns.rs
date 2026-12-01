@@ -73,7 +73,7 @@ pub fn encode_query(out: &mut [u8], id: u16, name: &str, kind: u16) -> Result<us
 
 /// Reads a name wherever it is, with its labels written out as they'd be in a query. Says where what's after
 /// it starts, which is after the first pointer if there's one, and how long it is written out.
-fn read_name(message: &[u8], start: usize, out: &mut [u8; MAX_NAME]) -> Option<(usize, usize)> {
+pub(crate) fn read_name(message: &[u8], start: usize, out: &mut [u8; MAX_NAME]) -> Option<(usize, usize)> {
     let mut at = start;
     let mut end = None;
     let mut written = 0;
@@ -137,6 +137,11 @@ fn name_is(encoded: &[u8], text: &[u8]) -> bool {
 
 /// Finds the address `name` has, of the kind asked for, in a response to query `id`.
 pub fn find_address(message: &[u8], id: u16, name: &str, kind: u16) -> Result<IpAddr, DnsError> {
+    find_address_in(message, id, name, kind, false)
+}
+
+/// As [`find_address`], and with `mdns`, taking records with mDNS's cache-flush bit in their class.
+pub(crate) fn find_address_in(message: &[u8], id: u16, name: &str, kind: u16, mdns: bool) -> Result<IpAddr, DnsError> {
     let word = |at: usize| -> Result<u16, DnsError> {
         let bytes = message.get(at..at + 2).ok_or(DnsError::Malformed)?;
         Ok(u16::from_be_bytes([bytes[0], bytes[1]]))
@@ -177,7 +182,7 @@ pub fn find_address(message: &[u8], id: u16, name: &str, kind: u16) -> Result<Ip
     for _ in 0..answers {
         let (after, length) = read_name(message, at, &mut buffer).ok_or(DnsError::Malformed)?;
         let rtype = word(after)?;
-        let class = word(after + 2)?;
+        let class = word(after + 2)? & if mdns { 0x7fff } else { 0xffff };
         let data_length = usize::from(word(after + 8)?);
         let data = message
             .get(after + 10..after + 10 + data_length)

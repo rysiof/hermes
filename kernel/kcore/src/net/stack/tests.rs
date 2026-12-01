@@ -1508,6 +1508,7 @@ macro_rules! features_without {
             const MLD: bool = !features_without!(@off MLD, $($off),+);
             const MLD_V1_COMPAT: bool = !features_without!(@off MLD_V1_COMPAT, $($off),+);
             const MLD_ROBUSTNESS: u8 = 2;
+            const DHCPV6: bool = !features_without!(@off DHCPV6, $($off),+);
         }
     };
     (@off $what:ident, $($off:ident),+) => {

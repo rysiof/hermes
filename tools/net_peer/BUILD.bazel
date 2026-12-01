@@ -26,3 +26,19 @@ py_binary(
     visibility = ["//visibility:public"],
     deps = ["@pypi//scapy"],
 )
+
+# python-zeroconf against the image's mDNS responder, DNS-SD and resolver, on the run's tap device: §7.66.
+py_binary(
+    name = "mdns_peer",
+    srcs = ["mdns_peer.py"],
+    visibility = ["//visibility:public"],
+    deps = ["@pypi//zeroconf"],
+)
+
+# A DHCPv6 server for the image: dnsmasq, or one written with scapy's layers for prefix delegation: §7.66.
+py_binary(
+    name = "dhcpv6_peer",
+    srcs = ["dhcpv6_peer.py"],
+    visibility = ["//visibility:public"],
+    deps = ["@pypi//scapy"],
+)

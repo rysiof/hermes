@@ -206,3 +206,6 @@ tzdata==2026.6 \
     --hash=sha256:85d2cd9c09f81f0bb29db27759fc83af4f1e620efb814f8c5bf8b4cc4feece6d
 # scapy, whose 802.15.4 and 6LoWPAN layers decode what goes over Renode's radio medium in tools/lowpan_peer: §7.50.
 scapy==2.8.0 --hash=sha256:abf855145ee829a42b2eb28983cd6a0a52b12a31d3f861cb7be36791195ed9aa
+# python-zeroconf, the stranger's mDNS and DNS-SD browsing and resolving the image in tools/net_peer: §7.66. Wheels only.
+zeroconf==0.154.0 --hash=sha256:c1fd35219bb548a9b145d248d65b7eec5d1e05d2569c3134cde25069ea52e800
+ifaddr==0.2.0 --hash=sha256:085e0305cfe6f16ab12d72e2024030f5d52674afad6911bb1eee207177b8a748

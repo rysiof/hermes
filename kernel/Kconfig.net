@@ -32,9 +32,38 @@ config NET_DHCPV4
 	bool "A DHCPv4 client"
 	depends on NET_IPV4 && NET_UDP
 
+config NET_DHCPV6
+	bool "A DHCPv6 client, for an address, a delegated prefix, or both"
+	depends on NET_IPV6 && NET_UDP
+	help
+	  RFC 8415's Solicit, Advertise, Request, Reply, Renew and Rebind, with IA_NA and IA_PD:
+	  Interface::start_dhcpv6.
+
 config DNS_RESOLVER
 	bool "Asking DNS servers for addresses"
 	depends on NET_SOCKETS && NET_UDP
+
+config MDNS_RESOLVER
+	bool "Resolving names in .local by multicast DNS"
+	depends on DNS_RESOLVER
+	help
+	  RFC 6762's one-shot queries, from an ordinary port to mDNS's group, which a responder answers to
+	  that port: hermes::net::dns::resolve, for any name ending in .local.
+
+config MDNS_RESPONDER
+	bool "An mDNS responder: this host's name in .local"
+	depends on NET_SOCKETS && NET_UDP
+	select POLL
+	help
+	  hermes::net::mdns::start_responder: a thread on port 5353 of each version of IP there is, in mDNS's
+	  groups, answering for <name>.local with the interface's addresses. No probing or conflicts.
+
+config DNS_SD
+	bool "DNS-SD: services, answered for by the mDNS responder"
+	depends on MDNS_RESPONDER
+	help
+	  RFC 6763: PTR records for each service type and for _services._dns-sd._udp, and each instance's SRV
+	  and TXT, for the services start_responder is given.
 
 config SNTP
 	bool "Asking an SNTP server for the time"

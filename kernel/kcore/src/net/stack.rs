@@ -16,6 +16,7 @@
 
 use super::datagram::DatagramQueue;
 use super::dhcpv4;
+use super::dhcpv6;
 use super::mcast::{self, GroupError, Memberships};
 use super::neighbour::{Lookup, NeighbourTable};
 use super::reassembly::{Fragment, FragmentKey, Outcome, Reassembler};
@@ -97,6 +98,8 @@ pub trait Features {
     /// Whether an MLDv1 querier is answered in version 1: `NET_IPV6_MLD_V1_COMPAT`.
     const MLD_V1_COMPAT: bool;
     const MLD_ROBUSTNESS: u8;
+    /// A DHCPv6 client: `NET_DHCPV6`.
+    const DHCPV6: bool;
 }
 
 /// All of it, for tests.
@@ -118,6 +121,7 @@ impl Features for AllFeatures {
     const MLD: bool = true;
     const MLD_V1_COMPAT: bool = true;
     const MLD_ROBUSTNESS: u8 = 2;
+    const DHCPV6: bool = true;
 }
 
 /// Why a device couldn't do something.
@@ -199,6 +203,9 @@ struct Interface {
     mac: [u8; 6],
     ipv4: Option<Ipv4Config>,
     dhcp: Option<dhcpv4::Client>,
+    dhcp6: Option<dhcpv6::Client>,
+    /// The address DHCPv6 gave, which is its to take away.
+    dhcp6_address: Option<Ipv6Addr>,
     v6: [V6Address; V6_ADDRESSES],
     routers: [Option<V6Router>; V6_ROUTERS],
     v6_dns: Option<Ipv6Addr>,
@@ -222,6 +229,8 @@ impl Interface {
             mac: [0; 6],
             ipv4: None,
             dhcp: None,
+            dhcp6: None,
+            dhcp6_address: None,
             v6: [NO_V6; V6_ADDRESSES],
             routers: [None; V6_ROUTERS],
             v6_dns: None,
@@ -852,6 +861,50 @@ impl<
         Ok(())
     }
 
+    /// Starts DHCPv6 on an interface, asking for what's `wanted`, with `xid` and `random` to start from.
+    pub fn start_dhcpv6(
+        &mut self,
+        index: usize,
+        wanted: dhcpv6::Wanted,
+        xid: u32,
+        random: u64,
+        now: u64,
+    ) -> Result<(), SocketError> {
+        if !(F::DHCPV6 && F::IPV6 && F::UDP) {
+            return Err(SocketError::Unsupported);
+        }
+        let interface = self.iface_mut(index).ok_or(SocketError::BadHandle)?;
+        if interface.point_to_point {
+            return Err(SocketError::Unsupported);
+        }
+        interface.dhcp6 = Some(dhcpv6::Client::new(interface.mac, wanted, xid, random, now));
+        Ok(())
+    }
+
+    /// The DHCPv6 client's state, if it's running.
+    pub fn dhcpv6_state(&self, index: usize) -> Option<dhcpv6::State> {
+        Some(self.iface(index)?.dhcp6?.state())
+    }
+
+    /// What DHCPv6 has given, if it's running.
+    pub fn dhcpv6_lease(&self, index: usize) -> Option<dhcpv6::Lease> {
+        Some(self.iface(index)?.dhcp6?.lease())
+    }
+
+    /// Each IPv6 address an interface has ready for use, into `out`, and how many.
+    pub fn ipv6_addresses(&self, index: usize, out: &mut [Ipv6Addr]) -> usize {
+        let Some(interface) = self.iface(index) else {
+            return 0;
+        };
+        let ready = interface.v6.iter().filter(|a| a.state == V6State::Preferred);
+        let mut count = 0;
+        for (slot, address) in out.iter_mut().zip(ready) {
+            *slot = address.address;
+            count += 1;
+        }
+        count
+    }
+
     /// The DHCP client's state, if it's running.
     pub fn dhcp_state(&self, index: usize) -> Option<dhcpv4::State> {
         Some(self.iface(index)?.dhcp?.state())
@@ -990,6 +1043,7 @@ impl<
         for (index, interface) in self.ifaces.iter().enumerate() {
             if interface.present {
                 consider(interface.dhcp.map(|client| client.next_deadline()));
+                consider(interface.dhcp6.map(|client| client.next_deadline()));
                 consider(self.groups[index].next_deadline(&Self::membership_settings()));
                 for address in &interface.v6 {
                     if let V6State::Tentative { until, .. } = address.state {
@@ -1569,6 +1623,9 @@ impl<
             if F::DHCPV4 && F::IPV4 && F::UDP {
                 self.poll_dhcp(ctx, index);
             }
+            if F::DHCPV6 && F::IPV6 && F::UDP {
+                self.poll_dhcp6(ctx, index);
+            }
             if F::IPV6 && !self.ifaces[index].point_to_point {
                 self.poll_ndp(ctx, index);
             }
@@ -1730,6 +1787,66 @@ impl<
         );
         // Lost, if it comes to that, it's sent again by the client's own timer.
         let _ = self.transmit(ctx, route, IpAddr::V4(dst), PROTO_UDP, length);
+    }
+
+    fn apply_dhcp6(&mut self, ctx: &mut Ctx<'_, '_>, index: usize, change: dhcpv6::Change) {
+        let now = ctx.now;
+        let lease = match change {
+            dhcpv6::Change::Nothing => return,
+            dhcpv6::Change::Bound(lease) => lease,
+            dhcpv6::Change::Lost(_) => dhcpv6::Lease::default(),
+        };
+        let given = lease.address.map(|(address, _)| address);
+        let interface = &mut self.ifaces[index];
+        // An address it had that isn't the one it has now goes.
+        if let Some(old) = interface.dhcp6_address
+            && Some(old) != given
+            && let Some(slot) = interface.v6_slot(old)
+        {
+            interface.v6[slot] = NO_V6;
+        }
+        interface.dhcp6_address = given;
+        if lease.dns.is_some() {
+            interface.v6_dns = lease.dns;
+        }
+        // RFC 8415 §21.6: no prefix length comes with it, and what's on the link is for routers to say.
+        if let Some((address, valid_until)) = lease.address {
+            self.add_v6_address(index, address, 128, valid_until, now);
+        }
+        ctx.addresses_changed = true;
+    }
+
+    fn poll_dhcp6(&mut self, ctx: &mut Ctx<'_, '_>, index: usize) {
+        let Some(client) = &mut self.ifaces[index].dhcp6 else {
+            return;
+        };
+        let start = HEADROOM + UDP_HEADER;
+        let (outgoing, change) = client.poll(ctx.now, &mut ctx.tx[start..start + dhcpv6::MESSAGE]);
+        self.apply_dhcp6(ctx, index, change);
+        let Some(outgoing) = outgoing else {
+            return;
+        };
+        // From the link-local address, once there is one: until then, it's as if lost, and sent again.
+        let Some(src) = self.ifaces[index].link_local() else {
+            return;
+        };
+        let length = UDP_HEADER + outgoing.length;
+        let dst = IpAddr::V6(dhcpv6::SERVERS);
+        write_udp(
+            &mut ctx.tx[HEADROOM..HEADROOM + length],
+            IpAddr::V6(src),
+            dst,
+            dhcpv6::CLIENT_PORT,
+            dhcpv6::SERVER_PORT,
+        );
+        let route = Route {
+            next: Next::Ethernet {
+                iface: index,
+                mac: ipv6_multicast_mac(dhcpv6::SERVERS),
+            },
+            src: IpAddr::V6(src),
+        };
+        let _ = self.transmit_ttl(ctx, route, dst, PROTO_UDP, length, MULTICAST_TTL);
     }
 
     fn poll_ndp(&mut self, ctx: &mut Ctx<'_, '_>, index: usize) {
@@ -2694,6 +2811,16 @@ impl<
         {
             let change = client.input(udp.payload, ctx.now);
             self.apply_dhcp(ctx, index, change);
+            return;
+        }
+        if F::DHCPV6
+            && udp.dst_port == dhcpv6::CLIENT_PORT
+            && udp.src_port == dhcpv6::SERVER_PORT
+            && let Some(index) = iface
+            && let Some(client) = &mut self.ifaces[index].dhcp6
+        {
+            let change = client.input(udp.payload, ctx.now);
+            self.apply_dhcp6(ctx, index, change);
             return;
         }
         let from = SocketAddr::new(src, udp.src_port);
