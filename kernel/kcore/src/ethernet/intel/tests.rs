@@ -583,8 +583,9 @@ fn a_multicast_filter_sets_the_table_bits_of_its_addresses_and_none_lets_all_in(
         let nic_ = nic.borrow();
         assert_eq!(nic_.reg(RCTL) & RCTL_MPE, 0);
         assert_ne!(nic_.reg(RCTL) & RCTL_EN, 0, "still receiving");
-        assert_eq!(nic_.reg(MTA + 4 * (0xfb0 >> 5)), 1 << (0xfb0 & 31));
-        assert_eq!(nic_.reg(MTA + 4 * (0x010 >> 5)), 1 << 0x10);
+        for bit in [0xfb0, 0x010] {
+            assert_eq!(nic_.reg(MTA + 4 * (bit >> 5)), 1 << (bit & 31), "{bit:#x}");
+        }
         let set: u32 = (0..128).map(|i| nic_.reg(MTA + 4 * i).count_ones()).sum();
         assert_eq!(set, 2);
         drop(nic_);

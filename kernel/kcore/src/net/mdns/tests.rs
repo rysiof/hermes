@@ -56,7 +56,9 @@ fn name_at(message: &[u8], at: usize) -> (String, usize) {
 }
 
 /// (id, flags, questions, answers, additional records).
-fn decode(message: &[u8]) -> (u16, u16, Vec<(String, u16, u16)>, Vec<Rr>, Vec<Rr>) {
+type Decoded = (u16, u16, Vec<(String, u16, u16)>, Vec<Rr>, Vec<Rr>);
+
+fn decode(message: &[u8]) -> Decoded {
     let w = |at: usize| u16::from_be_bytes([message[at], message[at + 1]]);
     let (qd, an, ns, ar) = (w(4), w(6), w(8), w(10));
     assert_eq!(ns, 0);
