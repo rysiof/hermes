@@ -25,4 +25,4 @@
 "//kernel/psa:psa" = 0
 "//kernel/user:user" = 32
 "//kernel:kernel" = 321
-"//lib/c:hermes_c" = 498
+"//lib/c:hermes_c" = 519
