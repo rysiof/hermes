@@ -35,6 +35,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py user-smp:  # user mode with several CPUs: each CPU's domain, and the shootdown
     ci/mutation_test.py eth:       # Ethernet controllers: Intel's rings, MSI-X and SYSTIM, the GEM, the LAN9118
     ci/mutation_test.py ipc:       # ivshmem, IPM, and the IPC service's ICMsg and RPMsg between machines
+    ci/mutation_test.py netproto:  # IGMP, MLD, mDNS, DNS-SD, DHCPv6, select, poll and getaddrinfo
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -2230,6 +2231,30 @@ MUTATIONS = [
  ("ipc: rpmsg remote doesn't wait for DRIVER_OK", 'kernel/kcore/src/ipc_service/rpmsg.rs', 'if mem.read(layout.status) & STATUS_DRIVER_OK == 0 {', 'if false {', '//kernel/kcore:kcore_ipc_test'),
  ('ipc: rpmsg host never gives a buffer back', 'kernel/kcore/src/ipc_service/rpmsg.rs', '                write16(mem, avail + 2, idx.wrapping_add(1));\n            }\n            Role::Remote => self.put_used(mem, ring, index, desc_len),', '            }\n            Role::Remote => self.put_used(mem, ring, index, desc_len),', '//kernel/kcore:kcore_ipc_test'),
  ('ipc: rpmsg remote says it used the whole buffer, against the Python host', 'kernel/kcore/src/ipc_service/rpmsg.rs', 'self.put_used(mem, ring, index, total);', 'self.put_used(mem, ring, index, len);', '//tests/ipc_service:rpmsg_python_qemu_x86_64'),
+ ('netproto: igmp a join told once, whatever the robustness', 'kernel/kcore/src/net/mcast.rs', '            changes_left: if unreported(group) { 0 } else { robustness },', '            changes_left: if unreported(group) { 0 } else { 1 },', '//kernel/kcore:kcore_net_test'),
+ ('netproto: igmp a leave never told', 'kernel/kcore/src/net/mcast.rs', '        entry.changes_left = if unreported(group) { 0 } else { robustness };', '        entry.changes_left = 0;', '//kernel/kcore:kcore_net_test'),
+ ('netproto: igmp a query answered at once, all hosts together', 'kernel/kcore/src/net/mcast.rs', '        let at = now + random % query.max_response_ms.max(1);', '        let at = now;', '//kernel/kcore:kcore_net_test'),
+ ('netproto: igmp an older querier not heard', 'kernel/kcore/src/net/mcast.rs', '        if query.old {', '        if false {', '//kernel/kcore:kcore_net_test'),
+ ('netproto: igmp an older querier remembered for ever', 'kernel/kcore/src/net/mcast.rs', '                self.igmp_old_until = until;', '                self.igmp_old_until = u64::MAX;', '//kernel/kcore:kcore_net_test'),
+ ('netproto: mld v1 compat off ignored', 'kernel/kcore/src/net/mcast.rs', '            if v6 && !settings.mld_v1 {', '            if false {', '//kernel/kcore:kcore_net_test'),
+ ('netproto: mld a query from off the link believed', 'kernel/kcore/src/net/mcast.rs', 'message[0] != MLD_QUERY || !src.is_unicast_link_local() || hop_limit != HOP_LIMIT', 'message[0] != MLD_QUERY || hop_limit != HOP_LIMIT', '//kernel/kcore:kcore_net_test'),
+ ('netproto: mld a query through a router believed', 'kernel/kcore/src/net/mcast.rs', 'message[0] != MLD_QUERY || !src.is_unicast_link_local() || hop_limit != HOP_LIMIT', 'message[0] != MLD_QUERY || !src.is_unicast_link_local()', '//kernel/kcore:kcore_net_test'),
+ ('netproto: igmp a general query to a group taken', 'kernel/kcore/src/net/mcast.rs', '        if dst != ALL_SYSTEMS {\n            return None;\n        }', '', '//kernel/kcore:kcore_net_test'),
+ ('netproto: igmp a bad checksum taken', 'kernel/kcore/src/net/mcast.rs', 'if message.len() < 8 || checksum::of(message) != 0 || message[0] != IGMP_QUERY {', 'if message.len() < 8 || message[0] != IGMP_QUERY {', '//kernel/kcore:kcore_net_test'),
+ ('netproto: igmp a leave in version 2 to the group, not all routers', 'kernel/kcore/src/net/mcast.rs', 'write_igmpv2(out, IGMPV2_LEAVE, address, ALL_ROUTERS)', 'write_igmpv2(out, IGMPV2_LEAVE, address, address)', '//tests/net:multicast_qemu_riscv64'),
+ ('netproto: mld no solicited-node groups in a general answer', 'kernel/kcore/src/net/stack.rs', '                &solicited[..count],\n', '                &[],\n', '//tests/net:multicast_qemu_x86_64'),
+ ('netproto: igmp sent with a TTL of 64', 'kernel/kcore/src/net/stack.rs', '                ttl: mcast::HOP_LIMIT,\n                id: self.ip_id,', '                ttl: TTL,\n                id: self.ip_id,', '//kernel/kcore:kcore_net_test'),
+ ('netproto: igmp with no router alert', 'kernel/kcore/src/net/stack.rs', '            &mcast::IPV4_ROUTER_ALERT,\n', '            &[],\n', '//kernel/kcore:kcore_net_test'),
+ ("netproto: mld with no hop-by-hop header's router alert", 'kernel/kcore/src/net/stack.rs', '        ctx.tx[HEADROOM - options..HEADROOM].copy_from_slice(&mcast::IPV6_ROUTER_ALERT);', '        ctx.tx[HEADROOM - options..HEADROOM].copy_from_slice(&[58, 0, 1, 4, 0, 0, 0, 0]);', '//tests/net:multicast_qemu_arm64'),
+ ('netproto: datagrams to groups leave the link', 'kernel/kcore/src/net/stack.rs', '        slot.multicast_ttl = MULTICAST_TTL;', '        slot.multicast_ttl = TTL;', '//tests/net:multicast_qemu_riscv32'),
+ ('netproto: every ipv4 group heard', 'kernel/kcore/src/net/stack.rs', '                if ip.dst.is_multicast() && self.hears_group(index, IpAddr::V4(ip.dst)) {', '                if ip.dst.is_multicast() {', '//tests/net:multicast_qemu_x86_64'),
+ ('netproto: a closed socket stays in its groups', 'kernel/kcore/src/net/stack.rs', '            let _ = self.leave(usize::from(index), group, now);', '            let _ = (index, group);', '//kernel/kcore:kcore_net_test'),
+ ("netproto: the device's filter never set", 'kernel/src/net/mod.rs', '    refresh(shared);\n    update_filters(shared);', '    refresh(shared);', '//tests/net:multicast_e1000e_qemu_x86_64'),
+ ('eth: intel multicast table bits from the wrong end', 'kernel/kcore/src/ethernet/intel.rs', '(usize::from(mac[5]) << 4 | usize::from(mac[4] >> 4)) & 0xfff', '(usize::from(mac[4]) << 4 | usize::from(mac[5] >> 4)) & 0xfff', '//tests/net:multicast_igb_qemu_arm64'),
+ ('eth: intel every multicast frame still let in', 'kernel/kcore/src/ethernet/intel.rs', 'if groups.is_some() { control } else { control | RCTL_MPE }', 'control | RCTL_MPE', '//tests/net:multicast_igb_qemu_x86_64'),
+ ('eth: gem hash by bytes, not every sixth bit', 'kernel/kcore/src/ethernet/gem.rs', 'index ^ (address >> (6 * chunk)) as u32 & 0x3f', 'index ^ (address >> (8 * chunk)) as u32 & 0x3f', '//tests/net:multicast_gem_qemu_sifive_u'),
+ ('eth: lan9118 hash by the reflected crc', 'kernel/kcore/src/ethernet/lan9118.rs', '                crc ^= 0x04c1_1db7;', '                crc ^= 0xedb8_8320;', '//tests/net:multicast_lan9118_qemu_cortex_m3'),
+ ('eth: lan9118 every multicast frame still let in', 'kernel/kcore/src/ethernet/lan9118.rs', 'mac_write(&mut self.regs, MAC_CR, control | MAC_CR_HASH_MULTICAST)', 'mac_write(&mut self.regs, MAC_CR, control | MAC_CR_HASH_MULTICAST | MAC_CR_MULTICAST_PASS)', '//tests/net:multicast_lan9118_qemu_cortex_m3'),
 ]
 
 def host_test_limit(target):

@@ -287,6 +287,12 @@ pub fn eeprom_word(regs: &mut impl Regs, word: usize) -> Option<u16> {
     None
 }
 
+/// Which of the multicast table array's 4096 bits lets an address in, with RCTL's multicast offset at 0: the
+/// address's bits 47 to 36, as Linux's `e1000_hash_mc_addr` and QEMU's `e1000x_rx_group_filter` have it.
+pub fn mta_bit(mac: [u8; 6]) -> usize {
+    (usize::from(mac[5]) << 4 | usize::from(mac[4] >> 4)) & 0xfff
+}
+
 impl<R: Regs, M: SharedMemory> Intel<R, M> {
     /// Resets it, finds its address, and sets up both rings with everything off but what's asked for.
     /// The link's up when the controller says, which on QEMU's 82576 is half a second after reset.
@@ -358,7 +364,8 @@ impl<R: Regs, M: SharedMemory> Intel<R, M> {
             regs.write(tx + DCTL, DCTL_ENABLE);
         }
         regs.write(TCTL, TCTL_EN | TCTL_PSP | TCTL_CT | TCTL_COLD);
-        // Multicast all goes up, as nothing here joins groups: IPv6's neighbour discovery and PTP need some.
+        // Multicast all goes up until the stack says which groups it's in, by `set_multicast`: PTP on a
+        // device of its own never does.
         regs.write(RCTL, RCTL_EN | RCTL_BAM | RCTL_MPE | RCTL_SECRC);
         // All but one of the receive descriptors are the controller's.
         regs.write(rx + DT, (RX_RING - 1) as u32);
@@ -406,6 +413,22 @@ impl<R: Regs, M: SharedMemory> Intel<R, M> {
     /// registers, with [`take_interrupt`].
     pub fn regs(&mut self) -> &mut R {
         &mut self.regs
+    }
+
+    /// Lets in frames to these multicast addresses, by the multicast table array, and others that hash the
+    /// same, or with none given, every multicast frame.
+    pub fn set_multicast(&mut self, groups: Option<&[[u8; 6]]>) {
+        let mut table = [0u32; 128];
+        for &mac in groups.unwrap_or(&[]) {
+            let bit = mta_bit(mac);
+            table[bit >> 5] |= 1 << (bit & 31);
+        }
+        for (index, word) in table.iter().enumerate() {
+            self.regs.write(MTA + 4 * index, *word);
+        }
+        let control = self.regs.read(RCTL) & !RCTL_MPE;
+        self.regs
+            .write(RCTL, if groups.is_some() { control } else { control | RCTL_MPE });
     }
 
     /// Takes back every transmit descriptor that's done, oldest first, as the controller does them in order.

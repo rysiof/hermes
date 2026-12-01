@@ -1,4 +1,4 @@
-load("@rules_python//python:defs.bzl", "py_library", "py_test")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 
 py_library(
     name = "lib",
@@ -17,4 +17,12 @@ py_test(
     srcs = ["net_peer_test.py"],
     imports = ["."],
     deps = [":lib"],
+)
+
+# Linux's stack and scapy against the image's IGMP, MLD and multicast filters, on the run's tap device: §7.66.
+py_binary(
+    name = "mcast_peer",
+    srcs = ["mcast_peer.py"],
+    visibility = ["//visibility:public"],
+    deps = ["@pypi//scapy"],
 )

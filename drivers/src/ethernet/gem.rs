@@ -115,6 +115,12 @@ impl Ethernet for Controller {
         Ok(gem.receive(buffer)?)
     }
 
+    fn set_multicast_filter(&self, groups: Option<&[[u8; 6]]>) -> Result<(), EthernetError> {
+        let mut gem = self.gem.try_lock().ok_or(EthernetError::Busy)?;
+        gem.as_mut().ok_or(EthernetError::Failed)?.set_multicast(groups);
+        Ok(())
+    }
+
     fn set_wake(&self, wake: &'static fn()) {
         self.wake.set(wake);
     }

@@ -19,7 +19,7 @@ use super::{Deadline, EVENTS, FAILED, READABLE, WRITABLE, lock, start, with_stac
 use crate::poll::PollEvent;
 use crate::sync::{Event, EventMode};
 use crate::time::Timeout;
-use core::net::SocketAddr;
+use core::net::{IpAddr, SocketAddr};
 pub use hermes_kcore::net::stack::SocketError;
 #[cfg(CONFIG_NET_TCP)]
 use hermes_kcore::net::stack::TcpHandle;
@@ -299,7 +299,7 @@ impl UdpSocket {
         let handle = with_stack(|stack| {
             let handle = stack.udp_open()?;
             if let Err(error) = stack.udp_bind(handle, local) {
-                let _ = stack.udp_close(handle);
+                let _ = stack.udp_close(handle, super::now_ms());
                 return Err(error);
             }
             Ok(handle)
@@ -379,6 +379,23 @@ impl UdpSocket {
         }
     }
 
+    /// Joins a multicast group on an interface, as `IP_ADD_MEMBERSHIP` and `IPV6_JOIN_GROUP` do. Datagrams to it
+    /// on this socket's port come to it until it leaves, or is dropped. Each socket can be in four.
+    pub fn join_multicast(&self, interface: super::Interface, group: IpAddr) -> Result<(), SocketError> {
+        with_stack(|stack| stack.udp_join(self.handle, interface.index(), group, super::now_ms()))
+    }
+
+    /// Leaves a group it joined: `IP_DROP_MEMBERSHIP`, `IPV6_LEAVE_GROUP`.
+    pub fn leave_multicast(&self, interface: super::Interface, group: IpAddr) -> Result<(), SocketError> {
+        with_stack(|stack| stack.udp_leave(self.handle, interface.index(), group, super::now_ms()))
+    }
+
+    /// The TTL or hop limit of what it sends to groups: `IP_MULTICAST_TTL`, `IPV6_MULTICAST_HOPS`. It's 1 unless
+    /// set, as with Zephyr's `NET_INITIAL_MCAST_TTL`, so that they stay on the link.
+    pub fn set_multicast_ttl(&self, ttl: u8) -> Result<(), SocketError> {
+        with_stack(|stack| stack.udp_set_multicast_ttl(self.handle, ttl))
+    }
+
     /// Its readiness, for waiting on.
     pub fn event(&self) -> &'static Event {
         Self::event_of(self.handle)
@@ -395,7 +412,7 @@ impl Drop for UdpSocket {
     fn drop(&mut self) {
         let handle = self.handle;
         with_stack(|stack| {
-            let _ = stack.udp_close(handle);
+            let _ = stack.udp_close(handle, super::now_ms());
         });
     }
 }

@@ -73,6 +73,33 @@ impl Features for Configured {
     const IPV4_FRAGMENT: bool = cfg!(CONFIG_NET_IPV4_FRAGMENT);
     const IPV6_FRAGMENT: bool = cfg!(CONFIG_NET_IPV6_FRAGMENT);
     const IPV6_DAD: bool = cfg!(CONFIG_NET_IPV6_DAD);
+    const IGMP: bool = cfg!(CONFIG_NET_IPV4_IGMP);
+    const IGMPV3: bool = cfg!(CONFIG_NET_IPV4_IGMPV3);
+    const IGMP_ROBUSTNESS: u8 = membership::IGMP_ROBUSTNESS;
+    const MLD: bool = cfg!(CONFIG_NET_IPV6_MLD);
+    const MLD_V1_COMPAT: bool = cfg!(CONFIG_NET_IPV6_MLD_V1_COMPAT);
+    const MLD_ROBUSTNESS: u8 = membership::MLD_ROBUSTNESS;
+}
+
+/// How many groups an interface can be in, and how often a change is told.
+mod membership {
+    #[cfg(CONFIG_NET_IPV4)]
+    const V4: usize = hermes_config::NET_IF_MCAST_IPV4_ADDR_COUNT as usize;
+    #[cfg(not(CONFIG_NET_IPV4))]
+    const V4: usize = 0;
+    #[cfg(CONFIG_NET_IPV6)]
+    const V6: usize = hermes_config::NET_IF_MCAST_IPV6_ADDR_COUNT as usize;
+    #[cfg(not(CONFIG_NET_IPV6))]
+    const V6: usize = 0;
+    pub const GROUPS: usize = V4 + V6;
+    #[cfg(CONFIG_NET_IPV4_IGMP)]
+    pub const IGMP_ROBUSTNESS: u8 = hermes_config::NET_IPV4_IGMP_ROBUSTNESS as u8;
+    #[cfg(not(CONFIG_NET_IPV4_IGMP))]
+    pub const IGMP_ROBUSTNESS: u8 = 0;
+    #[cfg(CONFIG_NET_IPV6_MLD)]
+    pub const MLD_ROBUSTNESS: u8 = hermes_config::NET_IPV6_MLD_ROBUSTNESS as u8;
+    #[cfg(not(CONFIG_NET_IPV6_MLD))]
+    pub const MLD_ROBUSTNESS: u8 = 0;
 }
 
 const IFACES: usize = hermes_config::NET_IF_MAX_COUNT as usize;
@@ -131,9 +158,20 @@ type NetStack = Stack<
     { fragment_sizes::SLOTS },
     { fragment_sizes::SIZE },
     LOOP_BYTES,
+    { membership::GROUPS },
 >;
 
 const TX_BUFFER: usize = NetStack::TX_BUFFER;
+const FILTER: usize = NetStack::MULTICAST_MACS;
+
+/// What a device's multicast filter was last set to, so that it's only set again when that changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Filter {
+    macs: [[u8; 6]; FILTER],
+    count: usize,
+}
+
+const NO_FILTER: Option<Filter> = None;
 const SOCKET_EVENTS: usize = tcp_sizes::SOCKETS + udp_sizes::SOCKETS;
 
 struct Shared {
@@ -146,6 +184,8 @@ struct Shared {
     told: [u8; SOCKET_EVENTS],
     /// Whether all the interfaces there are have devices to look at.
     polled: bool,
+    /// Each device's multicast filter, once it's been set.
+    filters: [Option<Filter>; IFACES],
 }
 
 static SHARED: Locked<Shared> = Locked::new(Shared {
@@ -156,6 +196,7 @@ static SHARED: Locked<Shared> = Locked::new(Shared {
     reassembly: [0; fragment_sizes::SIZE],
     told: [0; SOCKET_EVENTS],
     polled: false,
+    filters: [NO_FILTER; IFACES],
 });
 
 /// Tells the thread there's something to do. It only needs to know once.
@@ -256,7 +297,32 @@ fn run_once() -> hermes_kcore::net::stack::PollReport {
         hermes_config::NET_RX_BUDGET as usize,
     );
     refresh(shared);
+    update_filters(shared);
     report
+}
+
+/// Tells each device what groups its interface is in now, if that's changed, so that it can let in those
+/// multicast frames alone. A device that's busy is told next time round.
+fn update_filters(shared: &mut Shared) {
+    for index in 0..IFACES {
+        let Some(device) = shared.links[index] else {
+            continue;
+        };
+        let mut filter = Filter {
+            macs: [[0; 6]; FILTER],
+            count: 0,
+        };
+        let Some(count) = shared.stack.multicast_macs(index, &mut filter.macs) else {
+            continue;
+        };
+        filter.count = count;
+        if shared.filters[index] == Some(filter) {
+            continue;
+        }
+        if device.set_multicast_filter(Some(&filter.macs[..count])).is_ok() {
+            shared.filters[index] = Some(filter);
+        }
+    }
 }
 
 /// How many times round it goes for what it's only just looped back to itself, before anyone else gets a
@@ -477,6 +543,28 @@ impl Interface {
     /// Whichever router it's using for IPv6.
     pub fn ipv6_router(self) -> Option<Ipv6Addr> {
         lock().stack.ipv6_router(self.0)
+    }
+
+    /// Joins a multicast group, as `net_if_ipv4_maddr_add` or `net_if_ipv6_maddr_add` and IGMP's or MLD's join
+    /// do: it's heard from now on, its device lets it in, and IGMP or MLD tells whoever's listening. Joins are
+    /// counted, and each wants a [`Interface::leave`].
+    pub fn join(self, group: IpAddr) -> Result<(), SocketError> {
+        with_stack(|stack| stack.join(self.0, group, now_ms()))
+    }
+
+    /// Leaves a group it joined.
+    pub fn leave(self, group: IpAddr) -> Result<(), SocketError> {
+        with_stack(|stack| stack.leave(self.0, group, now_ms()))
+    }
+
+    /// Whether it takes datagrams to this group.
+    pub fn hears(self, group: IpAddr) -> bool {
+        lock().stack.hears_group(self.0, group)
+    }
+
+    /// Its number, as `if_nametoindex` would say less one: what [`socket::UdpSocket::join_multicast`] takes.
+    pub fn index(self) -> usize {
+        self.0
     }
 
     /// Where it thinks this address is.

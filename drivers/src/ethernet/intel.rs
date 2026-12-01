@@ -301,6 +301,12 @@ impl Ethernet for Card {
         }))
     }
 
+    fn set_multicast_filter(&self, groups: Option<&[[u8; 6]]>) -> Result<(), EthernetError> {
+        let mut nic = self.nic.try_lock().ok_or(EthernetError::Busy)?;
+        nic.as_mut().ok_or(EthernetError::Failed)?.set_multicast(groups);
+        Ok(())
+    }
+
     fn timestamp_kind(&self, first_byte: u8) {
         if let Some(mut nic) = self.nic.try_lock()
             && let Some(nic) = nic.as_mut()
@@ -426,6 +432,9 @@ macro_rules! define_card {
                 }
                 fn timestamp_kind(&self, first_byte: u8) {
                     self.0.timestamp_kind(first_byte)
+                }
+                fn set_multicast_filter(&self, groups: Option<&[[u8; 6]]>) -> Result<(), EthernetError> {
+                    self.0.set_multicast_filter(groups)
                 }
                 fn set_wake(&self, wake: &'static fn()) {
                     self.0.set_wake(wake)

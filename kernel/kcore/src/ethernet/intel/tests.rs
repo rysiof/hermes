@@ -567,3 +567,25 @@ fn scaled_ppm_converts_as_zephyrs_does() {
         assert!((ppb_to_scaled_ppm(ppb as f64) - scaled).abs() <= 33, "{scaled}");
     }
 }
+
+#[test]
+fn a_multicast_filter_sets_the_table_bits_of_its_addresses_and_none_lets_all_in() {
+    // Bits 47 to 36: the last byte and the top of the one before.
+    assert_eq!(mta_bit([0x01, 0x00, 0x5e, 0x00, 0x00, 0xfb]), 0xfb0);
+    assert_eq!(mta_bit([0x33, 0x33, 0x00, 0x00, 0x00, 0x01]), 0x010);
+    for part in PARTS {
+        let (nic, mut driver) = started(part);
+        assert_ne!(nic.borrow().reg(RCTL) & RCTL_MPE, 0, "all of them, until told");
+        driver.set_multicast(Some(&[[0x01, 0x00, 0x5e, 0x00, 0x00, 0xfb], [0x33, 0x33, 0x00, 0x00, 0x00, 0x01]]));
+        let nic_ = nic.borrow();
+        assert_eq!(nic_.reg(RCTL) & RCTL_MPE, 0);
+        assert_ne!(nic_.reg(RCTL) & RCTL_EN, 0, "still receiving");
+        assert_eq!(nic_.reg(MTA + 4 * (0xfb0 >> 5)), 1 << (0xfb0 & 31));
+        assert_eq!(nic_.reg(MTA + 4 * (0x010 >> 5)), 1 << 0x10);
+        let set: u32 = (0..128).map(|i| nic_.reg(MTA + 4 * i).count_ones()).sum();
+        assert_eq!(set, 2);
+        drop(nic_);
+        driver.set_multicast(None);
+        assert_ne!(nic.borrow().reg(RCTL) & RCTL_MPE, 0);
+    }
+}

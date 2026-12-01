@@ -164,7 +164,7 @@ impl<'a> Ipv4<'a> {
     }
 }
 
-/// How an IPv4 header is to be written. Options are never sent.
+/// How an IPv4 header is to be written.
 #[derive(Clone, Copy, Debug)]
 pub struct Ipv4Write {
     pub src: Ipv4Addr,
@@ -180,9 +180,15 @@ pub struct Ipv4Write {
 }
 
 pub fn write_ipv4(out: &mut [u8], header: &Ipv4Write) {
-    out[0] = 0x45;
+    write_ipv4_options(out, header, &[]);
+}
+
+/// As [`write_ipv4`], with options after the header, which have to be whole words: IGMP's Router Alert.
+pub fn write_ipv4_options(out: &mut [u8], header: &Ipv4Write, options: &[u8]) {
+    let length = IPV4_HEADER + options.len();
+    out[0] = 0x40 | (length / 4) as u8;
     out[1] = 0;
-    out[2..4].copy_from_slice(&((IPV4_HEADER + header.payload_len) as u16).to_be_bytes());
+    out[2..4].copy_from_slice(&((length + header.payload_len) as u16).to_be_bytes());
     out[4..6].copy_from_slice(&header.id.to_be_bytes());
     let mut flags = header.fragment_offset >> 3;
     if header.dont_fragment {
@@ -197,7 +203,8 @@ pub fn write_ipv4(out: &mut [u8], header: &Ipv4Write) {
     out[10..12].fill(0);
     out[12..16].copy_from_slice(&header.src.octets());
     out[16..20].copy_from_slice(&header.dst.octets());
-    let sum = checksum::of(&out[..IPV4_HEADER]);
+    out[IPV4_HEADER..length].copy_from_slice(options);
+    let sum = checksum::of(&out[..length]);
     out[10..12].copy_from_slice(&sum.to_be_bytes());
 }
 

@@ -55,10 +55,14 @@ pub const MAC_CSR_READ: u32 = 1 << 30;
 pub const MAC_CR: u8 = 1;
 pub const MAC_ADDRH: u8 = 2;
 pub const MAC_ADDRL: u8 = 3;
+pub const MAC_HASHH: u8 = 4;
+pub const MAC_HASHL: u8 = 5;
 pub const MAC_MII_ACC: u8 = 6;
 pub const MAC_MII_DATA: u8 = 7;
 pub const MAC_CR_RXEN: u32 = 1 << 2;
 pub const MAC_CR_TXEN: u32 = 1 << 3;
+/// Multicast frames by the hash filter, unicast ones by the address: HPFILT.
+pub const MAC_CR_HASH_MULTICAST: u32 = 1 << 13;
 pub const MAC_CR_PROMISCUOUS: u32 = 1 << 18;
 pub const MAC_CR_MULTICAST_PASS: u32 = 1 << 19;
 pub const MAC_CR_FULL_DUPLEX: u32 = 1 << 20;
@@ -94,6 +98,23 @@ fn mac_wait(regs: &mut impl Regs) -> Option<()> {
 }
 
 /// One of the MAC's registers.
+/// The bit of the 64-bit hash filter an address is let in by: the top six bits of the Ethernet CRC of the
+/// address, worked most significant bit first, with no final inversion, as Linux's `ether_crc` and QEMU's
+/// `net_crc32` do it. Bit 5 says which of HASHH and HASHL.
+pub fn hash_index(mac: [u8; 6]) -> u32 {
+    let mut crc = u32::MAX;
+    for byte in mac {
+        for bit in 0..8 {
+            let top = crc >> 31;
+            crc <<= 1;
+            if top ^ u32::from(byte >> bit & 1) != 0 {
+                crc ^= 0x04c1_1db7;
+            }
+        }
+    }
+    crc >> 26
+}
+
 pub fn mac_read(regs: &mut impl Regs, register: u8) -> Option<u32> {
     mac_wait(regs)?;
     regs.write(MAC_CSR_CMD, MAC_CSR_BUSY | MAC_CSR_READ | u32::from(register));
@@ -157,7 +178,7 @@ impl<R: Regs> Lan9118<R> {
         let [a, b, c, d, e, f] = mac;
         mac_write(&mut regs, MAC_ADDRL, u32::from_le_bytes([a, b, c, d])).ok_or(StartError::NotResponding)?;
         mac_write(&mut regs, MAC_ADDRH, u32::from_le_bytes([e, f, 0, 0])).ok_or(StartError::NotResponding)?;
-        // Frames to it and broadcasts, and every multicast one, as nothing here joins groups.
+        // Frames to it and broadcasts, and every multicast one until `set_multicast` says which.
         let control = MAC_CR_RXEN | MAC_CR_TXEN | MAC_CR_FULL_DUPLEX | MAC_CR_MULTICAST_PASS;
         mac_write(&mut regs, MAC_CR, control).ok_or(StartError::NotResponding)?;
         regs.write(TX_CFG, TX_CFG_ON | TX_CFG_STATUS_OVERRUN);
@@ -184,6 +205,19 @@ impl<R: Regs> Lan9118<R> {
 
     pub fn regs(&mut self) -> &mut R {
         &mut self.regs
+    }
+
+    /// Lets in frames to these multicast addresses, by the hash filter, and others that hash the same, or with
+    /// none given, every multicast frame. Fails only if the chip stops answering.
+    pub fn set_multicast(&mut self, groups: Option<&[[u8; 6]]>) -> Option<()> {
+        let control = mac_read(&mut self.regs, MAC_CR)? & !(MAC_CR_MULTICAST_PASS | MAC_CR_HASH_MULTICAST);
+        let Some(groups) = groups else {
+            return mac_write(&mut self.regs, MAC_CR, control | MAC_CR_MULTICAST_PASS);
+        };
+        let hash = groups.iter().fold(0u64, |hash, &mac| hash | 1 << hash_index(mac));
+        mac_write(&mut self.regs, MAC_HASHH, (hash >> 32) as u32)?;
+        mac_write(&mut self.regs, MAC_HASHL, hash as u32)?;
+        mac_write(&mut self.regs, MAC_CR, control | MAC_CR_HASH_MULTICAST)
     }
 
     pub fn link_up(&mut self) -> bool {

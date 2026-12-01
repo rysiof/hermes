@@ -86,6 +86,13 @@ pub trait Ethernet: Sync {
     /// interrupt never calls it, and has to be looked at.
     fn set_wake(&self, _wake: &'static fn()) {}
 
+    /// Lets in multicast frames to these addresses only, as far as its filter can tell them apart, or every
+    /// multicast frame with none given, which is how it starts. One with no filter takes them all anyway, as
+    /// virtio-net without its control queue does. `Busy` is to be tried again.
+    fn set_multicast_filter(&self, _groups: Option<&[[u8; 6]]>) -> Result<(), EthernetError> {
+        Ok(())
+    }
+
     /// How many interrupts it's had, for tests and anyone curious. Zero for one that's looked at instead.
     fn interrupts(&self) -> u32 {
         0
