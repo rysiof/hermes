@@ -106,7 +106,11 @@ fn a_join_is_reported_robustness_times_within_the_unsolicited_interval_and_then_
     let sent = run(&mut groups, 100, 5000, &SETTINGS);
     assert_eq!(sent.len(), 2, "{sent:?}");
     assert_eq!(sent[0].0, 100, "the first at once");
-    assert!(sent[1].0 > 100 && sent[1].0 <= 1100, "the second within a second: {}", sent[1].0);
+    assert!(
+        sent[1].0 > 100 && sent[1].0 <= 1100,
+        "the second within a second: {}",
+        sent[1].0
+    );
     for (_, dst, message) in &sent {
         assert_eq!(*dst, IpAddr::V4(IGMPV3_ROUTERS));
         assert_eq!(igmpv3_records(message), (CHANGE_TO_EXCLUDE, vec![G1]));
@@ -178,7 +182,13 @@ fn a_general_query_is_answered_at_a_random_time_within_its_limit_with_every_grou
         // 50 tenths: 5 s.
         let query = parse_igmp_query(&igmp_query(Ipv4Addr::UNSPECIFIED, 50, true), ALL_SYSTEMS).unwrap();
         assert_eq!(query.max_response_ms, 5000);
-        groups.query(query, false, 10_000, seed.wrapping_mul(0x9e37_79b9_7f4a_7c15), &SETTINGS);
+        groups.query(
+            query,
+            false,
+            10_000,
+            seed.wrapping_mul(0x9e37_79b9_7f4a_7c15),
+            &SETTINGS,
+        );
         let sent = run(&mut groups, 10_000, 20_000, &SETTINGS);
         assert_eq!(sent.len(), 1, "one report with both: {sent:?}");
         let (at, dst, message) = &sent[0];
@@ -197,10 +207,19 @@ fn the_delays_picked_are_spread_over_the_whole_of_the_interval() {
         let mut groups = Groups::new();
         groups.join(IpAddr::V4(G1), 0, 0).unwrap();
         let query = parse_igmp_query(&igmp_query(Ipv4Addr::UNSPECIFIED, 100, true), ALL_SYSTEMS).unwrap();
-        groups.query(query, false, 0, seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 7, &SETTINGS);
+        groups.query(
+            query,
+            false,
+            0,
+            seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 7,
+            &SETTINGS,
+        );
         times.push(run(&mut groups, 0, 10_000, &SETTINGS)[0].0);
     }
-    assert!(times.iter().any(|&t| t < 2000) && times.iter().any(|&t| t > 8000), "{times:?}");
+    assert!(
+        times.iter().any(|&t| t < 2000) && times.iter().any(|&t| t > 8000),
+        "{times:?}"
+    );
 }
 
 #[test]
@@ -217,7 +236,13 @@ fn a_query_about_one_group_is_answered_about_that_one_only() {
     assert_eq!(igmpv3_records(&sent[0].2), (MODE_IS_EXCLUDE, vec![G2]));
     // And nothing about one that isn't joined.
     let other = Ipv4Addr::new(239, 9, 9, 9);
-    groups.query(parse_igmp_query(&igmp_query(other, 10, true), other).unwrap(), false, 6000, 5, &SETTINGS);
+    groups.query(
+        parse_igmp_query(&igmp_query(other, 10, true), other).unwrap(),
+        false,
+        6000,
+        5,
+        &SETTINGS,
+    );
     assert!(run(&mut groups, 6000, 9000, &SETTINGS).is_empty());
 }
 
@@ -306,7 +331,11 @@ fn mld_joins_and_answers_in_version_2_with_the_solicited_node_groups_asked_about
     }
     let (kind, reported) = mldv2_records(&message.expect("an answer"));
     assert_eq!(kind, MODE_IS_EXCLUDE);
-    assert_eq!(reported, vec![H1, solicited], "the joined group and the solicited-node one, once");
+    assert_eq!(
+        reported,
+        vec![H1, solicited],
+        "the joined group and the solicited-node one, once"
+    );
 }
 
 #[test]
@@ -335,7 +364,10 @@ fn an_mldv1_querier_is_answered_in_version_1_unless_thats_off() {
     run(&mut groups, 0, 3000, &settings);
     groups.query(query, true, 3000, 1, &settings);
     assert!(!groups.mld_old(3000));
-    assert!(run(&mut groups, 3000, 4000, &settings).is_empty(), "a version 1 query is ignored");
+    assert!(
+        run(&mut groups, 3000, 4000, &settings).is_empty(),
+        "a version 1 query is ignored"
+    );
 }
 
 #[test]
@@ -361,15 +393,27 @@ fn queries_that_arent_right_are_ignored() {
     bad[2] ^= 1;
     assert_eq!(parse_igmp_query(&bad, ALL_SYSTEMS), None, "a bad checksum");
     assert_eq!(parse_igmp_query(&general[..10], ALL_SYSTEMS), None, "neither length");
-    assert_eq!(parse_igmp_query(&igmp_query(G1, 10, true), G2), None, "about one group, to another");
+    assert_eq!(
+        parse_igmp_query(&igmp_query(G1, 10, true), G2),
+        None,
+        "about one group, to another"
+    );
     let unicast = Ipv4Addr::new(10, 0, 0, 1);
     assert_eq!(parse_igmp_query(&igmp_query(unicast, 10, true), unicast), None);
 
     let mld = mld_query(Ipv6Addr::UNSPECIFIED, 1000, true);
     assert!(parse_mld_query(&mld, ROUTER, ALL_NODES, 1).is_some());
     let global = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
-    assert_eq!(parse_mld_query(&mld, global, ALL_NODES, 1), None, "not from a link-local address");
-    assert_eq!(parse_mld_query(&mld, ROUTER, ALL_NODES, 255), None, "not a hop limit of 1");
+    assert_eq!(
+        parse_mld_query(&mld, global, ALL_NODES, 1),
+        None,
+        "not from a link-local address"
+    );
+    assert_eq!(
+        parse_mld_query(&mld, ROUTER, ALL_NODES, 255),
+        None,
+        "not a hop limit of 1"
+    );
     assert_eq!(parse_mld_query(&mld, ROUTER, H1, 1), None, "general, not to all nodes");
     assert_eq!(parse_mld_query(&mld[..26], ROUTER, ALL_NODES, 1), None);
 }

@@ -127,14 +127,23 @@ fn the_hosts_name_gets_its_address_to_everyone_with_the_cache_flush_bit() {
 #[test]
 fn what_isnt_ours_or_isnt_a_question_gets_nothing() {
     assert!(ask("someone-else.local", TYPE_A, CLASS_IN, PORT).is_none());
-    assert!(ask("hermes-test.local", TYPE_TXT, CLASS_IN, PORT).is_none(), "no record of that type");
+    assert!(
+        ask("hermes-test.local", TYPE_TXT, CLASS_IN, PORT).is_none(),
+        "no record of that type"
+    );
     assert!(ask("hermes-test.local", TYPE_A, 3, PORT).is_none(), "the CHAOS class");
     let mut response = query("hermes-test.local", TYPE_A, CLASS_IN);
     response[2] |= 0x80;
-    assert!(respond(&response, PORT, &HOST, &mut [0; MAX_MESSAGE]).is_none(), "someone's answer");
+    assert!(
+        respond(&response, PORT, &HOST, &mut [0; MAX_MESSAGE]).is_none(),
+        "someone's answer"
+    );
     let mut opcode = query("hermes-test.local", TYPE_A, CLASS_IN);
     opcode[2] |= 0x28;
-    assert!(respond(&opcode, PORT, &HOST, &mut [0; MAX_MESSAGE]).is_none(), "an update, not a query");
+    assert!(
+        respond(&opcode, PORT, &HOST, &mut [0; MAX_MESSAGE]).is_none(),
+        "an update, not a query"
+    );
 }
 
 #[test]
@@ -168,9 +177,15 @@ fn the_meta_query_lists_each_type_once() {
 fn an_instance_gets_its_srv_and_txt_and_an_empty_txt_is_one_empty_string() {
     let (_, message) = ask("web._http._tcp.local", TYPE_ANY, CLASS_IN, PORT).unwrap();
     let (_, _, _, answers, additional) = decode(&message);
-    assert_eq!(answers.iter().map(|r| r.kind).collect::<Vec<_>>(), vec![TYPE_SRV, TYPE_TXT]);
+    assert_eq!(
+        answers.iter().map(|r| r.kind).collect::<Vec<_>>(),
+        vec![TYPE_SRV, TYPE_TXT]
+    );
     assert_eq!(answers[1].data, vec![0]);
-    assert_eq!(additional.iter().map(|r| r.kind).collect::<Vec<_>>(), vec![TYPE_A, TYPE_AAAA]);
+    assert_eq!(
+        additional.iter().map(|r| r.kind).collect::<Vec<_>>(),
+        vec![TYPE_A, TYPE_AAAA]
+    );
 }
 
 #[test]
@@ -202,7 +217,10 @@ fn a_resolver_takes_an_answer_with_the_cache_flush_bit_that_dns_wouldnt() {
     // The answer's class is the last but 8 bytes: the TTL, the length and the address follow it.
     let class = flushed.len() - 4 - 2 - 4 - 2;
     flushed[class] |= 0x80;
-    assert_eq!(find_address(&flushed, 0x1234, "hermes-test.local", TYPE_A), Ok(IpAddr::V4(V4)));
+    assert_eq!(
+        find_address(&flushed, 0x1234, "hermes-test.local", TYPE_A),
+        Ok(IpAddr::V4(V4))
+    );
     assert_eq!(
         dns::find_address(&flushed, 0x1234, "hermes-test.local", TYPE_A),
         Err(DnsError::NoAddress),
@@ -220,7 +238,9 @@ fn an_announcement_has_every_record() {
     let kinds: Vec<u16> = answers.iter().map(|r| r.kind).collect();
     assert_eq!(
         kinds,
-        vec![TYPE_A, TYPE_AAAA, TYPE_PTR, TYPE_PTR, TYPE_SRV, TYPE_TXT, TYPE_PTR, TYPE_PTR, TYPE_SRV, TYPE_TXT]
+        vec![
+            TYPE_A, TYPE_AAAA, TYPE_PTR, TYPE_PTR, TYPE_SRV, TYPE_TXT, TYPE_PTR, TYPE_PTR, TYPE_SRV, TYPE_TXT
+        ]
     );
 }
 

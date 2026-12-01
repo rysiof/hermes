@@ -15,9 +15,9 @@ use crate::poll::poll;
 use crate::sync::Locked;
 use crate::time::Timeout;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use hermes_kcore::net::mdns::{self, Host};
 #[cfg(CONFIG_DNS_SD)]
 pub use hermes_kcore::net::mdns::Service;
+use hermes_kcore::net::mdns::{self, Host};
 
 /// How many of its IPv6 addresses are answered with.
 const ADDRESSES: usize = 4;
@@ -56,7 +56,10 @@ pub fn start_responder(
         return Err(ResponderError::BadName);
     }
     #[cfg(CONFIG_DNS_SD)]
-    if !services.iter().all(|s| label(s.instance) && s.kind.split('.').all(label)) {
+    if !services
+        .iter()
+        .all(|s| label(s.instance) && s.kind.split('.').all(label))
+    {
         return Err(ResponderError::BadName);
     }
     let mut config = CONFIG.lock(Timeout::Forever).map_err(|_| ResponderError::Running)?;
@@ -110,11 +113,15 @@ fn responder() {
     };
     let sockets = [
         (
-            cfg!(CONFIG_NET_IPV4).then(|| open(config.interface, IpAddr::V4(mdns::GROUP_V4)).ok()).flatten(),
+            cfg!(CONFIG_NET_IPV4)
+                .then(|| open(config.interface, IpAddr::V4(mdns::GROUP_V4)).ok())
+                .flatten(),
             IpAddr::V4(mdns::GROUP_V4),
         ),
         (
-            cfg!(CONFIG_NET_IPV6).then(|| open(config.interface, IpAddr::V6(mdns::GROUP_V6)).ok()).flatten(),
+            cfg!(CONFIG_NET_IPV6)
+                .then(|| open(config.interface, IpAddr::V6(mdns::GROUP_V6)).ok())
+                .flatten(),
             IpAddr::V6(mdns::GROUP_V6),
         ),
     ];
@@ -135,7 +142,10 @@ fn responder() {
     }
     loop {
         let waited = match (&sockets[0].0, &sockets[1].0) {
-            (Some(v4), Some(v6)) => poll(&mut [v4.poll_event(READABLE), v6.poll_event(READABLE)], Timeout::Forever),
+            (Some(v4), Some(v6)) => poll(
+                &mut [v4.poll_event(READABLE), v6.poll_event(READABLE)],
+                Timeout::Forever,
+            ),
             (Some(one), None) | (None, Some(one)) => poll(&mut [one.poll_event(READABLE)], Timeout::Forever),
             (None, None) => return,
         };
@@ -147,7 +157,9 @@ fn responder() {
                 continue;
             };
             while let Ok((count, from)) = socket.recv_from(&mut message, Timeout::NoWait) {
-                let reply = with_host(&config, |host| mdns::respond(&message[..count], from.port(), host, &mut out));
+                let reply = with_host(&config, |host| {
+                    mdns::respond(&message[..count], from.port(), host, &mut out)
+                });
                 if let Some(reply) = reply {
                     let to = if reply.unicast {
                         from

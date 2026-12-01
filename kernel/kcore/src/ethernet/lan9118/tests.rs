@@ -169,7 +169,12 @@ fn a_multicast_filter_sets_the_hash_bits_of_its_addresses_and_none_lets_all_in()
     assert_eq!(hash_index([0x01, 0x00, 0x5e, 0x00, 0x00, 0x01]), 31);
     assert_eq!(hash_index([0x33, 0x33, 0xff, 0x12, 0x34, 0x56]), 2);
     let (chip, mut driver) = started();
-    driver.set_multicast(Some(&[[0x01, 0x00, 0x5e, 0x00, 0x00, 0xfb], [0x33, 0x33, 0x00, 0x00, 0x00, 0x01]])).unwrap();
+    driver
+        .set_multicast(Some(&[
+            [0x01, 0x00, 0x5e, 0x00, 0x00, 0xfb],
+            [0x33, 0x33, 0x00, 0x00, 0x00, 0x01],
+        ]))
+        .unwrap();
     let chip_ = chip.borrow();
     let control = chip_.mac_regs[usize::from(MAC_CR)];
     assert_eq!(control & MAC_CR_MULTICAST_PASS, 0);

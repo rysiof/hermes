@@ -201,11 +201,7 @@ impl<const N: usize> Memberships<N> {
             }
             return Ok(fresh);
         }
-        let slot = self
-            .groups
-            .iter()
-            .position(|g| !g.in_use())
-            .ok_or(GroupError::Full)?;
+        let slot = self.groups.iter().position(|g| !g.in_use()).ok_or(GroupError::Full)?;
         self.groups[slot] = Group {
             address: group,
             users: 1,
@@ -376,9 +372,14 @@ impl<const N: usize> Memberships<N> {
             });
         }
         // Then answers.
-        let due = |g: &Group, v6: bool| g.heard() && g.address.is_ipv6() == v6 && g.answer_at.is_some_and(|at| at <= now);
+        let due =
+            |g: &Group, v6: bool| g.heard() && g.address.is_ipv6() == v6 && g.answer_at.is_some_and(|at| at <= now);
         for v6 in [false, true] {
-            let (enabled, old) = if v6 { (settings.mld, mld_old) } else { (settings.igmp, igmp_old) };
+            let (enabled, old) = if v6 {
+                (settings.mld, mld_old)
+            } else {
+                (settings.igmp, igmp_old)
+            };
             if !enabled {
                 continue;
             }

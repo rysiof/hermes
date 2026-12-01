@@ -19,7 +19,9 @@ use super::{Deadline, EVENTS, FAILED, READABLE, WRITABLE, lock, start, with_stac
 use crate::poll::PollEvent;
 use crate::sync::{Event, EventMode};
 use crate::time::Timeout;
-use core::net::{IpAddr, SocketAddr};
+#[cfg(CONFIG_NET_UDP)]
+use core::net::IpAddr;
+use core::net::SocketAddr;
 pub use hermes_kcore::net::stack::SocketError;
 #[cfg(CONFIG_NET_TCP)]
 use hermes_kcore::net::stack::TcpHandle;

@@ -121,7 +121,11 @@ fn addresses(node: Option<&str>, hints: &Hints) -> Result<Vec<IpAddr>, c_int> {
             (Ipv4Addr::LOCALHOST, Ipv6Addr::LOCALHOST)
         };
         let all = [(v4, IpAddr::V4(four)), (v6, IpAddr::V6(six))];
-        return Ok(all.into_iter().filter(|(wanted, _)| *wanted).map(|(_, address)| address).collect());
+        return Ok(all
+            .into_iter()
+            .filter(|(wanted, _)| *wanted)
+            .map(|(_, address)| address)
+            .collect());
     };
     if let Ok(address) = node.parse::<IpAddr>() {
         return if wants(hints.family, &address) {
@@ -149,7 +153,9 @@ fn resolve(name: &str, v4: bool, v6: bool) -> Result<Vec<IpAddr>, c_int> {
         match resolve(name, family, Timeout::from_millis(RESOLVE_MS)) {
             Ok(address) => found.push(address),
             // Of all that went wrong, what says most: a name that isn't there says least.
-            Err(ResolveError::Dns(hermes_kcore::net::dns::DnsError::NotFound | hermes_kcore::net::dns::DnsError::NoAddress)) => {}
+            Err(ResolveError::Dns(
+                hermes_kcore::net::dns::DnsError::NotFound | hermes_kcore::net::dns::DnsError::NoAddress,
+            )) => {}
             Err(ResolveError::TimedOut | ResolveError::NoServer) => worst = EAI_AGAIN,
             Err(_) => worst = EAI_FAIL,
         }

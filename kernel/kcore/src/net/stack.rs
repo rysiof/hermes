@@ -14,6 +14,7 @@
 //! What's built is chosen by [`Features`], whose constants fold away, and the sizes of everything are
 //! const generics, so the kernel turns Kconfig into a type. See `kernel/src/net`.
 
+use super::checksum;
 use super::datagram::DatagramQueue;
 use super::dhcpv4;
 use super::dhcpv6;
@@ -21,7 +22,6 @@ use super::mcast::{self, GroupError, Memberships};
 use super::neighbour::{Lookup, NeighbourTable};
 use super::reassembly::{Fragment, FragmentKey, Outcome, Reassembler};
 use super::tcp::{self, Reset, State as TcpState, Tcb, TcpError};
-use super::checksum;
 use super::wire::*;
 use core::marker::PhantomData;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -972,7 +972,9 @@ impl<
             return false;
         };
         match group {
-            IpAddr::V4(group) => F::IPV4 && (group == mcast::ALL_SYSTEMS || self.groups[index].hears(IpAddr::V4(group))),
+            IpAddr::V4(group) => {
+                F::IPV4 && (group == mcast::ALL_SYSTEMS || self.groups[index].hears(IpAddr::V4(group)))
+            }
             IpAddr::V6(group) => {
                 F::IPV6 && (interface.hears_multicast(group) || self.groups[index].hears(IpAddr::V6(group)))
             }
@@ -1135,7 +1137,11 @@ impl<
         if slot.joined.contains(&Some(entry)) {
             return Err(SocketError::AddressInUse);
         }
-        let free = slot.joined.iter().position(Option::is_none).ok_or(SocketError::NoSockets)?;
+        let free = slot
+            .joined
+            .iter()
+            .position(Option::is_none)
+            .ok_or(SocketError::NoSockets)?;
         self.join(index, group, now)?;
         self.udp_slot(handle)?.joined[free] = Some(entry);
         Ok(())
@@ -1652,13 +1658,9 @@ impl<
         }
         for _ in 0..MEMBERSHIP_MESSAGES_PER_POLL {
             let random = self.random();
-            let Some(message) = self.groups[index].next(
-                ctx.now,
-                random,
-                &settings,
-                &solicited[..count],
-                &mut ctx.tx[HEADROOM..],
-            ) else {
+            let Some(message) =
+                self.groups[index].next(ctx.now, random, &settings, &solicited[..count], &mut ctx.tx[HEADROOM..])
+            else {
                 return;
             };
             // Lost if a device is busy: a report is said more than once, and a querier asks again.
@@ -3283,7 +3285,8 @@ impl<
     const FRAG_SIZE: usize,
     const LOOP_BYTES: usize,
     const GROUPS: usize,
-> Default for Stack<F, IFACES, TCPS, TCP_TX, TCP_RX, UDPS, UDP_BUF, NEIGHBOURS, FRAG_SLOTS, FRAG_SIZE, LOOP_BYTES, GROUPS>
+> Default
+    for Stack<F, IFACES, TCPS, TCP_TX, TCP_RX, UDPS, UDP_BUF, NEIGHBOURS, FRAG_SLOTS, FRAG_SIZE, LOOP_BYTES, GROUPS>
 {
     fn default() -> Self {
         Self::new()

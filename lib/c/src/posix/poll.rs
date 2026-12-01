@@ -170,7 +170,9 @@ unsafe extern "C" fn select(
         if timeout.seconds < 0 || !(0..1_000_000).contains(&timeout.micros) {
             return errno::fail(code::EINVAL);
         }
-        Some(time::monotonic_nanos() + timeout.seconds.saturating_mul(1_000_000_000) + time::wide(timeout.micros) * 1000)
+        Some(
+            time::monotonic_nanos() + timeout.seconds.saturating_mul(1_000_000_000) + time::wide(timeout.micros) * 1000,
+        )
     };
     // SAFETY: as the caller says, each null or a set.
     let sets = unsafe { [read.as_mut(), write.as_mut(), except.as_mut()] };
@@ -205,7 +207,11 @@ unsafe extern "C" fn select(
     }
     let [read, write, except] = sets;
     let mut ready = 0;
-    for (set, wanted) in [(read, POLLIN | POLLHUP | POLLERR), (write, POLLOUT | POLLERR), (except, POLLPRI)] {
+    for (set, wanted) in [
+        (read, POLLIN | POLLHUP | POLLERR),
+        (write, POLLOUT | POLLERR),
+        (except, POLLPRI),
+    ] {
         let Some(set) = set else {
             continue;
         };

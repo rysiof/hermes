@@ -193,7 +193,11 @@ fn a_multicast_filter_sets_the_hash_bits_of_its_addresses_and_none_lets_all_in()
     // Every sixth bit exclusive-ored: the broadcast address's 48 ones cancel out, and the group bit alone is 1.
     assert_eq!(hash_index([0xff; 6]), 0);
     assert_eq!(hash_index([0x01, 0, 0, 0, 0, 0]), 1);
-    assert_eq!(hash_index([0, 0, 0, 0, 0, 0x80]), 32, "bit 47 is the top of the last six");
+    assert_eq!(
+        hash_index([0, 0, 0, 0, 0, 0x80]),
+        32,
+        "bit 47 is the top of the last six"
+    );
     let (model, mut driver) = started(0);
     assert_eq!(model.borrow().reg(HASHLO), u32::MAX);
     driver.set_multicast(Some(&[[0x01, 0, 0, 0, 0, 0], [0x3f, 0, 0, 0, 0, 0x80]]));

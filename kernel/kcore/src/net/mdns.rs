@@ -124,10 +124,12 @@ impl<'a> Name<'a> {
     }
 
     fn labels(&self) -> impl Iterator<Item = &'a [u8]> + '_ {
-        self.first
-            .into_iter()
-            .map(str::as_bytes)
-            .chain(self.rest.iter().filter(|part| !part.is_empty()).flat_map(|part| part.split('.').map(str::as_bytes)))
+        self.first.into_iter().map(str::as_bytes).chain(
+            self.rest
+                .iter()
+                .filter(|part| !part.is_empty())
+                .flat_map(|part| part.split('.').map(str::as_bytes)),
+        )
     }
 
     /// Whether a name as `dns::read_name` writes it out is this one, with no regard to case.
@@ -210,7 +212,9 @@ fn matching(host: &Host<'_>, name: &[u8], kind: u16, found: &mut [Record; 32]) -
         }
     }
     for (index, service) in host.services.iter().enumerate() {
-        let first_of_kind = host.services[..index].iter().all(|s| !s.kind.eq_ignore_ascii_case(service.kind));
+        let first_of_kind = host.services[..index]
+            .iter()
+            .all(|s| !s.kind.eq_ignore_ascii_case(service.kind));
         if wants(TYPE_PTR) && first_of_kind && meta_query().is(name) {
             add(Record::Types(index));
         }
@@ -263,9 +267,24 @@ fn write_record(out: &mut Writer<'_>, host: &Host<'_>, record: Record, legacy: b
         Record::A => (Name::host(host.name), TYPE_A, CLASS_IN | flush, ttl(HOST_TTL)),
         Record::Aaaa(_) => (Name::host(host.name), TYPE_AAAA, CLASS_IN | flush, ttl(HOST_TTL)),
         Record::Types(_) => (meta_query(), TYPE_PTR, CLASS_IN, ttl(OTHER_TTL)),
-        Record::Ptr(index) => (Name::kind(host.services[index].kind), TYPE_PTR, CLASS_IN, ttl(OTHER_TTL)),
-        Record::Srv(index) => (Name::instance(&host.services[index]), TYPE_SRV, CLASS_IN | flush, ttl(HOST_TTL)),
-        Record::Txt(index) => (Name::instance(&host.services[index]), TYPE_TXT, CLASS_IN | flush, ttl(OTHER_TTL)),
+        Record::Ptr(index) => (
+            Name::kind(host.services[index].kind),
+            TYPE_PTR,
+            CLASS_IN,
+            ttl(OTHER_TTL),
+        ),
+        Record::Srv(index) => (
+            Name::instance(&host.services[index]),
+            TYPE_SRV,
+            CLASS_IN | flush,
+            ttl(HOST_TTL),
+        ),
+        Record::Txt(index) => (
+            Name::instance(&host.services[index]),
+            TYPE_TXT,
+            CLASS_IN | flush,
+            ttl(OTHER_TTL),
+        ),
     };
     owner.write(out)?;
     out.word(kind)?;
@@ -405,7 +424,10 @@ pub fn announce(host: &Host<'_>, out: &mut [u8]) -> Option<usize> {
         add(Record::Aaaa(index));
     }
     for (index, service) in host.services.iter().enumerate() {
-        if host.services[..index].iter().all(|s| !s.kind.eq_ignore_ascii_case(service.kind)) {
+        if host.services[..index]
+            .iter()
+            .all(|s| !s.kind.eq_ignore_ascii_case(service.kind))
+        {
             add(Record::Types(index));
         }
         add(Record::Ptr(index));

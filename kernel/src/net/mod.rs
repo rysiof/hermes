@@ -27,9 +27,9 @@ use core::sync::atomic::{AtomicBool, Ordering};
 #[cfg(not(target_has_atomic = "ptr"))]
 use hermes_arch_api::atomic::*;
 use hermes_drivers::ethernet::{self, Ethernet, EthernetError};
-use hermes_kcore::net::stack::{Buffers, Features, Link, LinkError, MAX_FRAME, Readiness, Stack};
 #[cfg(CONFIG_NET_DHCPV6)]
 pub use hermes_kcore::net::dhcpv6::{Lease as Dhcpv6Lease, State as Dhcpv6State, Wanted as Dhcpv6Wanted};
+use hermes_kcore::net::stack::{Buffers, Features, Link, LinkError, MAX_FRAME, Readiness, Stack};
 pub use hermes_kcore::net::stack::{Ipv4Config, SocketError, Stats};
 
 #[cfg(CONFIG_COAP)]
@@ -38,12 +38,12 @@ pub mod coap;
 pub mod dns;
 #[cfg(any(CONFIG_HTTP_CLIENT, CONFIG_HTTP_SERVER))]
 pub mod http;
-#[cfg(CONFIG_MDNS_RESPONDER)]
-pub mod mdns;
 #[cfg(CONFIG_NET_L2_IEEE802154)]
 pub mod ieee802154;
 #[cfg(CONFIG_LWM2M)]
 pub mod lwm2m;
+#[cfg(CONFIG_MDNS_RESPONDER)]
+pub mod mdns;
 #[cfg(CONFIG_MODBUS)]
 pub mod modbus;
 #[cfg(CONFIG_MQTT_LIB)]

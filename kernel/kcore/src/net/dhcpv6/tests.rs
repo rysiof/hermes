@@ -129,11 +129,20 @@ fn a_solicit_goes_within_a_second_and_says_who_it_is_and_what_it_wants() {
     assert!(at < 6000, "SOL_MAX_DELAY: {at}");
     let (kind, _, options) = sent(&message);
     assert_eq!(kind, SOLICIT);
-    assert_eq!(find(&options, OPT_CLIENTID).unwrap(), &[0, 3, 0, 1, 0x52, 0x54, 0, 0x12, 0x34, 0x56]);
+    assert_eq!(
+        find(&options, OPT_CLIENTID).unwrap(),
+        &[0, 3, 0, 1, 0x52, 0x54, 0, 0x12, 0x34, 0x56]
+    );
     assert_eq!(find(&options, OPT_ELAPSED_TIME).unwrap(), &[0, 0]);
     assert_eq!(find(&options, OPT_ORO).unwrap(), &[0, 23], "DNS servers asked for");
-    assert_eq!(find(&options, OPT_IA_NA).unwrap(), &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
-    assert_eq!(find(&options, OPT_IA_PD).unwrap(), &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(
+        find(&options, OPT_IA_NA).unwrap(),
+        &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
+    assert_eq!(
+        find(&options, OPT_IA_PD).unwrap(),
+        &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
     assert!(find(&options, OPT_SERVERID).is_none());
 }
 
@@ -165,7 +174,10 @@ fn an_advertise_is_requested_and_a_reply_binds_with_its_lifetimes() {
     let (_, solicit, _) = next_message(&mut client, &mut now, 2000);
     let (_, xid, _) = sent(&solicit);
     let offer = [ia_na(100, 160, 200, 300), ia_pd(100, 160, 200, 300)];
-    assert_eq!(client.input(&reply(ADVERTISE, xid, SERVER, &offer), now), Change::Nothing);
+    assert_eq!(
+        client.input(&reply(ADVERTISE, xid, SERVER, &offer), now),
+        Change::Nothing
+    );
     assert_eq!(client.state(), State::Requesting);
     let (_, request, _) = next_within(&mut client, &mut now, 10);
     let (kind, request_xid, options) = sent(&request);
@@ -231,9 +243,23 @@ fn some_of_what_was_asked_will_do_and_an_ia_refused_is_an_ia_not_given() {
     client.input(&reply(ADVERTISE, xid, SERVER, &offer), now);
     let (_, request, _) = next_within(&mut client, &mut now, 10);
     let (_, xid, options) = sent(&request);
-    assert_eq!(find(&options, OPT_IA_PD).unwrap().len(), 12, "the prefix still asked for, with none in mind");
+    assert_eq!(
+        find(&options, OPT_IA_PD).unwrap().len(),
+        12,
+        "the prefix still asked for, with none in mind"
+    );
     let change = client.input(&reply(REPLY, xid, SERVER, &offer), now);
-    assert!(matches!(change, Change::Bound(Lease { address: Some(_), prefix: None, .. })), "{change:?}");
+    assert!(
+        matches!(
+            change,
+            Change::Bound(Lease {
+                address: Some(_),
+                prefix: None,
+                ..
+            })
+        ),
+        "{change:?}"
+    );
 }
 
 #[test]
@@ -263,7 +289,10 @@ fn it_renews_at_t1_with_its_server_and_rebinds_with_anyone_at_t2_then_loses_it_a
     assert_eq!(find(&options, OPT_SERVERID).unwrap(), SERVER);
     // Another server's reply to a renew isn't taken.
     let part = [ia_na(100, 160, 200, 300)];
-    assert_eq!(client.input(&reply(REPLY, xid, OTHER_SERVER, &part), now), Change::Nothing);
+    assert_eq!(
+        client.input(&reply(REPLY, xid, OTHER_SERVER, &part), now),
+        Change::Nothing
+    );
     // Renews again in about 10 s, then rebinds at T2 with no server named.
     let (at, again, _) = next_message(&mut client, &mut now, start + 200_000);
     assert!((9_000..=11_000).contains(&(at - start - 100_000)), "REN_TIMEOUT");

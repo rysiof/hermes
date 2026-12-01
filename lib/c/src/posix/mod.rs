@@ -10,6 +10,10 @@ pub mod fs;
 mod mqueue;
 #[cfg(CONFIG_POSIX_THREADS)]
 mod mutex;
+#[cfg(all(CONFIG_NET_SOCKETS_POSIX_NAMES, CONFIG_NET_SOCKETS))]
+mod netdb;
+#[cfg(all(CONFIG_ZVFS_POLL, CONFIG_NET_SOCKETS_POSIX_NAMES, CONFIG_NET_SOCKETS))]
+pub mod poll;
 #[cfg(CONFIG_POSIX_THREADS)]
 pub mod pthread;
 #[cfg(CONFIG_POSIX_SEMAPHORES)]
@@ -18,10 +22,6 @@ mod semaphore;
 pub mod socket;
 #[cfg(CONFIG_POSIX_TIMERS)]
 mod timer;
-#[cfg(all(CONFIG_ZVFS_POLL, CONFIG_NET_SOCKETS_POSIX_NAMES, CONFIG_NET_SOCKETS))]
-pub mod poll;
-#[cfg(all(CONFIG_NET_SOCKETS_POSIX_NAMES, CONFIG_NET_SOCKETS))]
-mod netdb;
 
 use crate::time::Timespec;
 use core::ffi::c_int;

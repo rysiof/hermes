@@ -2355,7 +2355,10 @@ fn joining_a_group_is_reported_by_igmpv3_and_mldv2_and_leaving_too() {
     host.poll();
     let igmp = sent_igmp(&host.take_sent());
     assert_eq!(igmp[0].1[8], mcast::CHANGE_TO_INCLUDE);
-    assert_eq!(host.net.leave(0, IpAddr::V4(GROUP), host.now), Err(SocketError::InvalidState));
+    assert_eq!(
+        host.net.leave(0, IpAddr::V4(GROUP), host.now),
+        Err(SocketError::InvalidState)
+    );
 }
 
 #[test]
@@ -2382,7 +2385,11 @@ fn datagrams_to_a_group_come_in_only_while_its_joined() {
     let mut out = [0; 16];
     assert_eq!(host.net.udp_recv(first, &mut out), Ok((6, sa(IP_B, 7))));
     assert_eq!(&out[..6], b"to all");
-    assert_eq!(host.take_sent_v4().len(), 1, "only the join's report: no ICMP error to a group");
+    assert_eq!(
+        host.take_sent_v4().len(),
+        1,
+        "only the join's report: no ICMP error to a group"
+    );
     // Closing it leaves the group, so the next isn't heard.
     host.net.udp_close(first, host.now).unwrap();
     assert!(!host.net.hears_group(0, IpAddr::V4(GROUP)));
@@ -2393,10 +2400,19 @@ fn datagrams_to_a_group_come_in_only_while_its_joined() {
         ipv4_multicast_mac(mcast::ALL_SYSTEMS),
         MAC_B,
         ETHERTYPE_IPV4,
-        &ipv4(IP_B, mcast::ALL_SYSTEMS, PROTO_UDP, &udp4(IP_B, mcast::ALL_SYSTEMS, 7, 5000, b"x")),
+        &ipv4(
+            IP_B,
+            mcast::ALL_SYSTEMS,
+            PROTO_UDP,
+            &udp4(IP_B, mcast::ALL_SYSTEMS, 7, 5000, b"x"),
+        ),
     ));
     assert_eq!(host.net.stats().udp_no_socket, 1);
-    assert!(sent_igmp(&host.take_sent()).iter().all(|(_, m)| m[8] == mcast::CHANGE_TO_INCLUDE));
+    assert!(
+        sent_igmp(&host.take_sent())
+            .iter()
+            .all(|(_, m)| m[8] == mcast::CHANGE_TO_INCLUDE)
+    );
 }
 
 #[test]
@@ -2407,9 +2423,16 @@ fn a_group_joined_twice_is_counted() {
     host.net.join(0, IpAddr::V4(GROUP), 0).unwrap();
     host.net.udp_join(socket, 0, IpAddr::V4(GROUP), 0).unwrap();
     host.net.udp_close(socket, 0).unwrap();
-    assert!(host.net.hears_group(0, IpAddr::V4(GROUP)), "the interface's own join holds it");
+    assert!(
+        host.net.hears_group(0, IpAddr::V4(GROUP)),
+        "the interface's own join holds it"
+    );
     assert_eq!(host.net.join(1, IpAddr::V4(GROUP), 0), Err(SocketError::BadHandle));
-    assert_eq!(host.net.join(0, IpAddr::V4(IP_B), 0), Err(SocketError::Unsupported), "not a group");
+    assert_eq!(
+        host.net.join(0, IpAddr::V4(IP_B), 0),
+        Err(SocketError::Unsupported),
+        "not a group"
+    );
 }
 
 #[test]
@@ -2483,7 +2506,13 @@ fn an_mld_query_is_answered_with_the_solicited_node_groups_too() {
     let mut message = vec![0; ICMP_HEADER];
     message.extend_from_slice(&Ipv6Addr::UNSPECIFIED.octets());
     message.extend_from_slice(&[2, 125, 0, 0]);
-    write_icmp(&mut message, mcast::MLD_QUERY, 0, [0x03, 0xe8, 0, 0], Some((router, ALL_NODES)));
+    write_icmp(
+        &mut message,
+        mcast::MLD_QUERY,
+        0,
+        [0x03, 0xe8, 0, 0],
+        Some((router, ALL_NODES)),
+    );
     let mut payload = mcast::IPV6_ROUTER_ALERT.to_vec();
     payload.extend_from_slice(&message);
     let packet = ipv6_packet(router, ALL_NODES, IPV6_HOP_BY_HOP, 1, &payload);

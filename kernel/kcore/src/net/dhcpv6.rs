@@ -225,7 +225,10 @@ fn parse(message: &[u8]) -> Option<Message> {
                 for (code, prefix) in options(body.get(12..)?) {
                     if code == OPT_IAPREFIX {
                         let (preferred, valid, length) = (long(prefix, 0)?, long(prefix, 4)?, *prefix.get(8)?);
-                        if preferred <= valid && valid > 0 && length <= 128 && status_of(prefix.get(25..)?) == STATUS_SUCCESS
+                        if preferred <= valid
+                            && valid > 0
+                            && length <= 128
+                            && status_of(prefix.get(25..)?) == STATUS_SUCCESS
                         {
                             parsed.prefix = Some((ipv6(prefix, 9)?, length, preferred, valid, t1, t2));
                         }
@@ -297,7 +300,10 @@ impl Client {
 
     /// Something not quite the same each time: a tenth of `base` either way, RFC 8415 §15's RAND.
     fn jitter(&mut self, base: u64) -> u64 {
-        self.random = self.random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        self.random = self
+            .random
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
         let spread = base / 5;
         if spread == 0 {
             return base;
@@ -398,7 +404,8 @@ impl Client {
             at += 4 + length;
             Some(())
         };
-        out.get_mut(..4)?.copy_from_slice(&[kind, (self.xid >> 16) as u8, (self.xid >> 8) as u8, self.xid as u8]);
+        out.get_mut(..4)?
+            .copy_from_slice(&[kind, (self.xid >> 16) as u8, (self.xid >> 8) as u8, self.xid as u8]);
         // DUID-LL: type 3, Ethernet, the address: RFC 8415 §11.4.
         put(OPT_CLIENTID, &[&[0, 3, 0, 1], &self.mac], out)?;
         if matches!(kind, REQUEST | RENEW) {
@@ -408,13 +415,28 @@ impl Client {
         let elapsed = (now.saturating_sub(self.started) / 10).min(0xffff) as u16;
         put(OPT_ELAPSED_TIME, &[&elapsed.to_be_bytes()], out)?;
         put(OPT_ORO, &[&OPT_DNS_SERVERS.to_be_bytes()], out)?;
-        let asking = if kind == SOLICIT { Lease::default() } else if kind == REQUEST { self.offered } else { self.lease };
+        let asking = if kind == SOLICIT {
+            Lease::default()
+        } else if kind == REQUEST {
+            self.offered
+        } else {
+            self.lease
+        };
         let iaid = IAID.to_be_bytes();
         if self.wanted.address {
             match asking.address {
                 Some((address, _)) => {
-                    let iaaddr = [&OPT_IAADDR.to_be_bytes()[..], &24u16.to_be_bytes(), &address.octets(), &[0; 8]];
-                    put(OPT_IA_NA, &[&iaid, &[0; 8], iaaddr[0], iaaddr[1], iaaddr[2], iaaddr[3]], out)?;
+                    let iaaddr = [
+                        &OPT_IAADDR.to_be_bytes()[..],
+                        &24u16.to_be_bytes(),
+                        &address.octets(),
+                        &[0; 8],
+                    ];
+                    put(
+                        OPT_IA_NA,
+                        &[&iaid, &[0; 8], iaaddr[0], iaaddr[1], iaaddr[2], iaaddr[3]],
+                        out,
+                    )?;
                 }
                 None => put(OPT_IA_NA, &[&iaid, &[0; 8]], out)?,
             }
@@ -422,8 +444,17 @@ impl Client {
         if self.wanted.prefix {
             match asking.prefix {
                 Some((prefix, length, _)) => {
-                    let head = [&OPT_IAPREFIX.to_be_bytes()[..], &25u16.to_be_bytes(), &[0; 8], &[length]];
-                    put(OPT_IA_PD, &[&iaid, &[0; 8], head[0], head[1], head[2], head[3], &prefix.octets()], out)?;
+                    let head = [
+                        &OPT_IAPREFIX.to_be_bytes()[..],
+                        &25u16.to_be_bytes(),
+                        &[0; 8],
+                        &[length],
+                    ];
+                    put(
+                        OPT_IA_PD,
+                        &[&iaid, &[0; 8], head[0], head[1], head[2], head[3], &prefix.octets()],
+                        out,
+                    )?;
                 }
                 None => put(OPT_IA_PD, &[&iaid, &[0; 8]], out)?,
             }
@@ -480,7 +511,8 @@ impl Client {
         let Some(body) = message.get(4..) else {
             return false;
         };
-        options(body).any(|(code, id)| code == OPT_CLIENTID && id.len() == 10 && id[..4] == [0, 3, 0, 1] && id[4..] == self.mac)
+        options(body)
+            .any(|(code, id)| code == OPT_CLIENTID && id.len() == 10 && id[..4] == [0, 3, 0, 1] && id[4..] == self.mac)
     }
 
     fn bind(&mut self, parsed: &Message, now: u64) -> Change {
