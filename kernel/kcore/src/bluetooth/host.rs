@@ -6,12 +6,12 @@
 use super::att::{self, Pdu, err, op};
 use super::chsel::ChannelMap;
 use super::controller::ACL_PACKETS;
-use super::gatt::{self, Server, ServerEvent, Service};
+use super::gatt::{self, Server, ServerEvent, Service, Session};
 use super::hci::{self, event, le_event, opcode, pb};
 use super::l2cap::{self, CID_ATT, CID_SIGNALING, CID_SMP, Reassembler, sig};
-use super::ll::{ConnParams, HANDLE, Role};
+use super::ll::{ConnParams, MAX_CONN, Role};
 use super::pdu::{MAX_ADV_DATA, MAX_DATA_PAYLOAD};
-use super::smp::{self, Crypto, Pairing};
+use super::smp::{self, Crypto, Pairing, PeerKeys};
 use super::{Address, Buf, Queue, Uuid};
 
 /// What an application hears.
@@ -30,6 +30,7 @@ pub enum HostEvent {
         data: Buf<MAX_ADV_DATA>,
     },
     Connected {
+        conn: u16,
         role: Role,
         peer: Address,
         params: ConnParams,
@@ -39,25 +40,31 @@ pub enum HostEvent {
         status: u8,
     },
     Disconnected {
+        conn: u16,
         reason: u8,
     },
     ConnParamsUpdated {
+        conn: u16,
         params: ConnParams,
     },
     /// The peer asked for other parameters by L2CAP, and whether they're taken. A central's host takes any that are
     /// valid, and asks its controller for them; a peripheral hears its central's answer.
     ConnParamsRequested {
+        conn: u16,
         params: ConnParams,
         accepted: bool,
     },
     MtuExchanged {
+        conn: u16,
         mtu: u16,
     },
     Notification {
+        conn: u16,
         handle: u16,
         data: Buf<{ att::MAX_MTU as usize }>,
     },
     Indication {
+        conn: u16,
         handle: u16,
         data: Buf<{ att::MAX_MTU as usize }>,
     },
@@ -69,9 +76,70 @@ pub enum HostEvent {
     },
     /// SMP's pairing finished, or failed with its reason.
     Paired {
+        conn: u16,
         result: Result<(), u8>,
     },
+    /// The link's encrypted, or isn't, with HCI's status; or its key was changed, by pausing and starting again.
+    Encrypted {
+        conn: u16,
+        result: Result<(), u8>,
+    },
+    /// Phase 3's over and both ends bonded: what to keep, to encrypt with next time without pairing.
+    Bonded {
+        conn: u16,
+        bond: Bond,
+    },
 }
+
+/// What's kept of a peer this has bonded with: Zephyr's `bt_keys`, for LE Secure Connections.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Bond {
+    /// Its identity address, if it gave one, or the address it connected with.
+    pub peer: Address,
+    /// Most significant byte first.
+    pub ltk: [u8; 16],
+    /// The peer's IRK, most significant byte first, if it gave one.
+    pub peer_irk: Option<[u8; 16]>,
+}
+
+impl Bond {
+    /// As settings keep it: the address, its type, the LTK, and the IRK, if there is one, 23 or 39 bytes.
+    pub fn to_bytes(&self, out: &mut [u8; 39]) -> usize {
+        out[..6].copy_from_slice(&self.peer.bytes);
+        out[6] = self.peer.kind();
+        out[7..23].copy_from_slice(&self.ltk);
+        match self.peer_irk {
+            Some(irk) => {
+                out[23..].copy_from_slice(&irk);
+                39
+            }
+            None => 23,
+        }
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Option<Self> {
+        if b.len() != 23 && b.len() != 39 {
+            return None;
+        }
+        let mut a = [0u8; 6];
+        a.copy_from_slice(&b[..6]);
+        let mut ltk = [0u8; 16];
+        ltk.copy_from_slice(&b[7..23]);
+        let peer_irk = (b.len() == 39).then(|| {
+            let mut irk = [0u8; 16];
+            irk.copy_from_slice(&b[23..]);
+            irk
+        });
+        Some(Self {
+            peer: Address::new(a, b[6] & 1 != 0),
+            ltk,
+            peer_irk,
+        })
+    }
+}
+
+/// The most bonds a host keeps: `BT_MAX_PAIRED` may be fewer.
+pub const MAX_BONDS: usize = 8;
 
 /// What a client's discovery found.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -108,11 +176,15 @@ struct Connection {
     params: ConnParams,
     mtu: u16,
     rx: Reassembler,
-    procedure: Option<Procedure>,
+    /// The GATT server's CCCDs and ATT_MTU for this client, while the server's answering another.
+    gatt: Session,
     indicating: bool,
     signal_id: u8,
     peer: Address,
     pairing: Option<Pairing>,
+    encrypted: bool,
+    /// The key the last pairing agreed, most significant byte first.
+    ltk: Option<[u8; 16]>,
 }
 
 /// How a host's set up.
@@ -124,6 +196,10 @@ pub struct HostConfig {
     pub smp: Option<Crypto>,
     /// Where SMP's private keys and nonces come from: the chip's random number generator.
     pub random: fn(&mut [u8]),
+    /// What SMP gives in phase 3, and whether it bonds, `BT_BONDABLE`.
+    pub keys: smp::Local,
+    /// How many bonds are kept, `BT_MAX_PAIRED`, up to [`MAX_BONDS`]: the oldest goes to make room.
+    pub max_bonds: usize,
 }
 
 pub struct Host {
@@ -136,19 +212,25 @@ pub struct Host {
     acl_credits: u8,
     acl: Queue<hci::Packet, 16>,
     ready: bool,
-    connection: Option<Connection>,
+    /// Each connection, at its handle less one.
+    conns: [Option<Connection>; MAX_CONN],
+    /// The one being worked on, whose GATT session the server has.
+    cur: usize,
+    /// The GATT client's procedure under way, one at a time, and its connection's slot.
+    client: Option<(usize, Procedure)>,
     pub server: Server,
     found: Queue<Found, 16>,
     read: Buf<{ att::MAX_MTU as usize }>,
     events: Queue<HostEvent, 24>,
-    /// The key the last pairing agreed, most significant byte first.
-    ltk: Option<[u8; 16]>,
+    /// Bonds, oldest first.
+    bonds: Queue<Bond, MAX_BONDS>,
 }
 
-/// The events this host asks for: Disconnection Complete, Number of Completed Packets and LE Meta among the rest.
-const EVENT_MASK: u64 = 0x2000_1fff_ffff_ffff;
-/// Connection Complete, Advertising Report, Connection Update Complete.
-const LE_EVENT_MASK: u64 = 0x07;
+/// The events this host asks for: Disconnection Complete, Encryption Change, Number of Completed Packets, Encryption
+/// Key Refresh Complete and LE Meta among the rest.
+const EVENT_MASK: u64 = 0x2000_9fff_ffff_ffff;
+/// Connection Complete, Advertising Report, Connection Update Complete, Long Term Key Request.
+const LE_EVENT_MASK: u64 = 0x17;
 
 impl Host {
     pub fn new(config: HostConfig) -> Self {
@@ -161,12 +243,14 @@ impl Host {
             acl_credits: 0,
             acl: Queue::new(),
             ready: false,
-            connection: None,
+            conns: [None; MAX_CONN],
+            cur: 0,
+            client: None,
             server: Server::new(config.services),
             found: Queue::new(),
             read: Buf::new(),
             events: Queue::new(),
-            ltk: None,
+            bonds: Queue::new(),
         };
         h.command(opcode::RESET, &[]);
         h.command(opcode::SET_EVENT_MASK, &EVENT_MASK.to_le_bytes());
@@ -197,8 +281,51 @@ impl Host {
         let _ = self.events.push(e);
     }
 
-    pub fn connection(&self) -> Option<(Role, ConnParams, u16)> {
-        self.connection.as_ref().map(|c| (c.role, c.params, c.mtu))
+    /// The connection with handle `conn`: its role, parameters and ATT_MTU.
+    pub fn connection(&self, conn: u16) -> Option<(Role, ConnParams, u16)> {
+        Self::slot(conn)
+            .and_then(|i| self.conns[i])
+            .map(|c| (c.role, c.params, c.mtu))
+    }
+
+    /// The handles of the connections that are up.
+    pub fn connections(&self) -> impl Iterator<Item = u16> + '_ {
+        (0..MAX_CONN).filter(|&i| self.conns[i].is_some()).map(|i| i as u16 + 1)
+    }
+
+    fn slot(conn: u16) -> Option<usize> {
+        let i = usize::from(conn).checked_sub(1)?;
+        (i < MAX_CONN).then_some(i)
+    }
+
+    /// The handle of the connection being worked on.
+    fn handle(&self) -> u16 {
+        self.cur as u16 + 1
+    }
+
+    /// Works on the connection in slot `i`: the GATT server's given its client's session, and keeps the last one's.
+    fn select(&mut self, i: usize) {
+        if i == self.cur {
+            return;
+        }
+        if let Some(c) = self.conns[self.cur].as_mut() {
+            self.server.swap_session(&mut c.gatt);
+        }
+        self.cur = i;
+        if let Some(c) = self.conns[i].as_mut() {
+            self.server.swap_session(&mut c.gatt);
+        }
+    }
+
+    /// Works on the connection with handle `conn`, if it's up.
+    fn on(&mut self, conn: u16) -> bool {
+        match Self::slot(conn) {
+            Some(i) if self.conns[i].is_some() => {
+                self.select(i);
+                true
+            }
+            _ => false,
+        }
     }
 
     fn command(&mut self, op: u16, params: &[u8]) {
@@ -298,18 +425,22 @@ impl Host {
         self.command(opcode::LE_CREATE_CONNECTION_CANCEL, &[]);
     }
 
-    pub fn disconnect(&mut self, reason: u8) {
-        let h = HANDLE.to_le_bytes();
+    pub fn disconnect(&mut self, conn: u16, reason: u8) {
+        let h = conn.to_le_bytes();
         self.command(opcode::DISCONNECT, &[h[0], h[1], reason]);
     }
 
     /// Other connection parameters: a central asks its controller, a peripheral its central, by L2CAP.
-    pub fn update_connection(&mut self, params: ConnParams) {
-        let Some(c) = &mut self.connection else { return };
+    pub fn update_connection(&mut self, conn: u16, params: ConnParams) {
+        if !self.on(conn) {
+            return;
+        }
+        let handle = self.handle();
+        let Some(c) = self.conns[self.cur].as_mut() else { return };
         match c.role {
             Role::Master => {
                 let mut p = Buf::<14>::new();
-                p.push_u16(HANDLE);
+                p.push_u16(handle);
                 p.push_u16(params.interval);
                 p.push_u16(params.interval);
                 p.push_u16(params.latency);
@@ -339,7 +470,7 @@ impl Host {
 
     /// An L2CAP frame on a fixed channel, cut into ACL packets for the controller.
     fn send(&mut self, cid: u16, payload: &[u8]) {
-        if self.connection.is_none() {
+        if self.conns[self.cur].is_none() {
             return;
         }
         let frame = l2cap::frame(cid, payload);
@@ -349,19 +480,18 @@ impl Host {
             } else {
                 pb::CONTINUING
             };
-            let _ = self.acl.push(hci::acl(HANDLE, flag, chunk));
+            let _ = self.acl.push(hci::acl(self.handle(), flag, chunk));
         }
         self.flush();
     }
 
     // GATT's client: Vol 3 Part G 4.
 
-    fn begin(&mut self, procedure: Procedure, pdu: Pdu) -> bool {
-        let Some(c) = &mut self.connection else { return false };
-        if c.procedure.is_some() {
+    fn begin(&mut self, conn: u16, procedure: Procedure, pdu: Pdu) -> bool {
+        if self.client.is_some() || !self.on(conn) {
             return false;
         }
-        c.procedure = Some(procedure);
+        self.client = Some((self.cur, procedure));
         self.found.clear();
         self.read.clear();
         self.send(CID_ATT, pdu.as_slice());
@@ -369,41 +499,52 @@ impl Host {
     }
 
     /// Exchange MTU, Vol 3 Part G 4.3.1. Returns false if a procedure's already under way, or there's no connection.
-    pub fn exchange_mtu(&mut self) -> bool {
+    pub fn exchange_mtu(&mut self, conn: u16) -> bool {
         let mut p = Pdu::new();
         p.push(op::EXCHANGE_MTU_REQ);
         p.push_u16(att::MAX_MTU);
-        self.begin(Procedure::Mtu, p)
+        self.begin(conn, Procedure::Mtu, p)
     }
 
     /// Discover Primary Service by Service UUID, 4.4.2.
-    pub fn discover_service(&mut self, uuid: Uuid) -> bool {
-        self.begin(Procedure::Services { uuid }, att::find_service_req(1, 0xffff, uuid))
+    pub fn discover_service(&mut self, conn: u16, uuid: Uuid) -> bool {
+        self.begin(
+            conn,
+            Procedure::Services { uuid },
+            att::find_service_req(1, 0xffff, uuid),
+        )
     }
 
     /// Discover All Characteristics of a Service, 4.6.1.
-    pub fn discover_characteristics(&mut self, start: u16, end: u16) -> bool {
+    pub fn discover_characteristics(&mut self, conn: u16, start: u16, end: u16) -> bool {
         let p = att::range_req(op::READ_BY_TYPE_REQ, start, end, Uuid::U16(att::uuid::CHARACTERISTIC));
-        self.begin(Procedure::Characteristics { end }, p)
+        self.begin(conn, Procedure::Characteristics { end }, p)
     }
 
     /// Discover All Characteristic Descriptors, 4.7.1.
-    pub fn discover_descriptors(&mut self, start: u16, end: u16) -> bool {
+    pub fn discover_descriptors(&mut self, conn: u16, start: u16, end: u16) -> bool {
         if start > end {
             return false;
         }
-        self.begin(Procedure::Descriptors { end }, att::find_information_req(start, end))
+        self.begin(
+            conn,
+            Procedure::Descriptors { end },
+            att::find_information_req(start, end),
+        )
     }
 
-    pub fn read(&mut self, handle: u16) -> bool {
-        self.begin(Procedure::Read, att::handle_req(op::READ_REQ, handle, &[]))
+    pub fn read(&mut self, conn: u16, handle: u16) -> bool {
+        self.begin(conn, Procedure::Read, att::handle_req(op::READ_REQ, handle, &[]))
     }
 
-    pub fn write(&mut self, handle: u16, value: &[u8]) -> bool {
-        self.begin(Procedure::Write, att::handle_req(op::WRITE_REQ, handle, value))
+    pub fn write(&mut self, conn: u16, handle: u16, value: &[u8]) -> bool {
+        self.begin(conn, Procedure::Write, att::handle_req(op::WRITE_REQ, handle, value))
     }
 
-    pub fn write_without_response(&mut self, handle: u16, value: &[u8]) {
+    pub fn write_without_response(&mut self, conn: u16, handle: u16, value: &[u8]) {
+        if !self.on(conn) {
+            return;
+        }
         self.send(CID_ATT, att::handle_req(op::WRITE_CMD, handle, value).as_slice());
     }
 
@@ -418,16 +559,17 @@ impl Host {
     }
 
     fn done(&mut self, result: Result<(), u8>) {
-        if let Some(c) = &mut self.connection {
-            c.procedure = None;
-        }
+        self.client = None;
         self.event(HostEvent::ClientDone { result });
     }
 
     /// A response to the client's request.
     fn response(&mut self, pdu: &[u8]) {
-        let Some(c) = self.connection else { return };
-        let Some(procedure) = c.procedure else { return };
+        let Some((slot, procedure)) = self.client else { return };
+        if slot != self.cur {
+            // An answer to nothing asked on this connection.
+            return;
+        }
         if let Some((_, _, code)) = att::parse_error(pdu) {
             // Discovery ends with Attribute Not Found when there's no more.
             let finished = code == err::ATTRIBUTE_NOT_FOUND
@@ -457,10 +599,11 @@ impl Host {
                 let server = u16::from_le_bytes([pdu[1], pdu[2]]).max(att::DEFAULT_MTU);
                 let mtu = server.min(att::MAX_MTU);
                 self.server.mtu = mtu;
-                if let Some(c) = &mut self.connection {
+                if let Some(c) = self.conns[self.cur].as_mut() {
                     c.mtu = mtu;
                 }
-                self.event(HostEvent::MtuExchanged { mtu });
+                let conn = self.handle();
+                self.event(HostEvent::MtuExchanged { conn, mtu });
                 None
             }
             Procedure::Services { .. } => {
@@ -539,7 +682,18 @@ impl Host {
     /// Notifies the client of a characteristic's new value, if it's asked to be. Returns whether it was.
     pub fn notify(&mut self, handle: u16, value: &[u8]) -> bool {
         self.server.set_value(handle, value);
-        let Some(c) = &self.connection else { return false };
+        let mut any = false;
+        for i in 0..MAX_CONN {
+            if self.conns[i].is_some() {
+                self.select(i);
+                any |= self.notify_one(handle, value);
+            }
+        }
+        any
+    }
+
+    fn notify_one(&mut self, handle: u16, value: &[u8]) -> bool {
+        let Some(c) = &self.conns[self.cur] else { return false };
         if self.server.subscribed(handle) & 1 == 0 {
             return false;
         }
@@ -554,7 +708,20 @@ impl Host {
     /// Indicates, if the client's asked for it and there's no indication still unconfirmed.
     pub fn indicate(&mut self, handle: u16, value: &[u8]) -> bool {
         self.server.set_value(handle, value);
-        let Some(c) = &mut self.connection else { return false };
+        let mut any = false;
+        for i in 0..MAX_CONN {
+            if self.conns[i].is_some() {
+                self.select(i);
+                any |= self.indicate_one(handle, value);
+            }
+        }
+        any
+    }
+
+    fn indicate_one(&mut self, handle: u16, value: &[u8]) -> bool {
+        let Some(c) = self.conns[self.cur].as_mut() else {
+            return false;
+        };
         if self.server.subscribed(handle) & 2 == 0 || c.indicating {
             return false;
         }
@@ -569,28 +736,89 @@ impl Host {
 
     // SMP: Vol 3 Part H.
 
-    /// Asks the peer to pair: a central sends Pairing Request, a peripheral Security Request. If the peer's already
-    /// begun, that's the pairing asked for, and it's left to go on. False with no connection, or no SMP.
-    pub fn pair(&mut self) -> bool {
-        let Some(c) = &mut self.connection else { return false };
+    /// Asks for the link to be secure: a central encrypts with the bond it has with the peer, if it has one, and
+    /// otherwise sends Pairing Request; a peripheral sends Security Request, which its central answers either way.
+    /// If the peer's already begun, that's the pairing asked for, and it's left to go on. False with no
+    /// connection, or no SMP.
+    pub fn pair(&mut self, conn: u16) -> bool {
+        if !self.on(conn) {
+            return false;
+        }
+        let Some(c) = self.conns[self.cur].as_mut() else {
+            return false;
+        };
         let Some(crypto) = self.config.smp else { return false };
         if c.pairing.is_some_and(|p| !p.is_done()) {
             return true;
         }
-        let mut p = Pairing::new(c.role == Role::Master, crypto, self.config.random);
+        let (role, peer) = (c.role, c.peer);
+        if role == Role::Master
+            && let Some(bond) = self.bond(peer)
+        {
+            self.start_encryption(bond.ltk);
+            return true;
+        }
+        let Some(c) = self.conns[self.cur].as_mut() else {
+            return false;
+        };
+        let mut p = Pairing::new(role == Role::Master, crypto, self.config.random).with_keys(self.config.keys);
         let out = p.start();
         c.pairing = Some(p);
         self.send(CID_SMP, out.as_slice());
         true
     }
 
-    /// The key the last pairing agreed, most significant byte first.
-    pub fn ltk(&self) -> Option<[u8; 16]> {
-        self.ltk
+    /// HCI's LE Start Encryption, with a key of LE Secure Connections', whose Rand and EDIV are zero.
+    fn start_encryption(&mut self, ltk: [u8; 16]) {
+        let mut p = Buf::<28>::new();
+        p.push_u16(self.handle());
+        p.extend(&[0; 10]);
+        p.extend(&reversed(&ltk));
+        self.command(opcode::LE_START_ENCRYPTION, p.as_slice());
+    }
+
+    /// The bond with `peer`, if there is one.
+    pub fn bond(&self, peer: Address) -> Option<Bond> {
+        (0..self.bonds.len())
+            .filter_map(|i| self.bonds.get(i))
+            .find(|b| b.peer == peer)
+            .copied()
+    }
+
+    pub fn bonds(&self) -> impl Iterator<Item = Bond> + '_ {
+        (0..self.bonds.len()).filter_map(|i| self.bonds.get(i).copied())
+    }
+
+    /// Keeps a bond, as settings had it, or a new one: in place of one with the same peer, and the oldest going if
+    /// there are as many as there may be.
+    pub fn add_bond(&mut self, bond: Bond) {
+        let mut kept = Queue::<Bond, MAX_BONDS>::new();
+        while let Some(b) = self.bonds.pop() {
+            if b.peer != bond.peer {
+                let _ = kept.push(b);
+            }
+        }
+        while kept.len() >= self.config.max_bonds.clamp(1, MAX_BONDS) {
+            kept.pop();
+        }
+        let _ = kept.push(bond);
+        self.bonds = kept;
+    }
+
+    /// Whether the connection with handle `conn` is encrypted.
+    pub fn is_encrypted(&self, conn: u16) -> bool {
+        Self::slot(conn)
+            .and_then(|i| self.conns[i])
+            .is_some_and(|c| c.encrypted)
+    }
+
+    /// The key the last pairing on the connection with handle `conn` agreed, most significant byte first.
+    pub fn ltk(&self, conn: u16) -> Option<[u8; 16]> {
+        Self::slot(conn).and_then(|i| self.conns[i]).and_then(|c| c.ltk)
     }
 
     fn smp(&mut self, pdu: &[u8]) {
-        let Some(c) = &mut self.connection else { return };
+        let Some(c) = self.conns[self.cur].as_mut() else { return };
         let Some(crypto) = self.config.smp else {
             // Vol 3 Part H 3.5.5: anything asking to pair is told it's not supported.
             if matches!(
@@ -604,21 +832,100 @@ impl Host {
             }
             return;
         };
-        let (initiator, random, peer) = (c.role == Role::Master, self.config.random, c.peer);
-        let pairing = c.pairing.get_or_insert_with(|| Pairing::new(initiator, crypto, random));
+        let (initiator, random, peer, keys) = (c.role == Role::Master, self.config.random, c.peer, self.config.keys);
+        // A Security Request from a peer that's bonded is answered by encrypting with the bond: 2.4.6.
+        if initiator
+            && c.pairing.is_none()
+            && pdu.first() == Some(&smp::code::SECURITY_REQUEST)
+            && let Some(bond) = self.bond(peer)
+        {
+            return self.start_encryption(bond.ltk);
+        }
+        let Some(c) = self.conns[self.cur].as_mut() else { return };
+        let pairing = c
+            .pairing
+            .get_or_insert_with(|| Pairing::new(initiator, crypto, random).with_keys(keys));
         let outcome = pairing.receive(pdu, self.config.address, peer);
         let ltk = pairing.ltk;
-        if outcome.result.is_some() {
+        if matches!(outcome.result, Some(Err(_))) {
             c.pairing = None;
         }
+        self.smp_outcome(outcome);
+        if let Some(result) = outcome.result {
+            if result.is_ok() {
+                if let Some(c) = self.conns[self.cur].as_mut() {
+                    c.ltk = Some(ltk);
+                }
+                // The initiator encrypts with the key at once; the responder's controller will be asked for it.
+                if initiator {
+                    self.start_encryption(ltk);
+                }
+            }
+            let conn = self.handle();
+            self.event(HostEvent::Paired { conn, result });
+        }
+    }
+
+    /// Sends what SMP says to, and keeps the bond if phase 3's over.
+    fn smp_outcome(&mut self, outcome: smp::Outcome) {
         for p in outcome.send.iter().flatten() {
             self.send(CID_SMP, p.as_slice());
         }
-        if let Some(result) = outcome.result {
-            if result.is_ok() {
-                self.ltk = Some(ltk);
+        let Some(keys) = outcome.distributed else { return };
+        let Some(c) = self.conns[self.cur].as_mut() else { return };
+        let pairing = c.pairing.take();
+        if let Some(p) = pairing
+            && p.bonding
+        {
+            let PeerKeys { irk, identity } = keys;
+            let bond = Bond {
+                peer: identity.unwrap_or(c.peer),
+                ltk: p.ltk,
+                peer_irk: irk,
+            };
+            self.add_bond(bond);
+            let conn = self.handle();
+            self.event(HostEvent::Bonded { conn, bond });
+        }
+    }
+
+    /// The slave's controller asks for the key the master's encrypting with: the pairing's, just agreed, or the
+    /// bond's with this peer, both of LE Secure Connections, whose Rand and EDIV are zero; or there's none.
+    fn ltk_request(&mut self, rand: &[u8], ediv: u16) {
+        let Some(c) = self.conns[self.cur] else { return };
+        let secure_connections = rand.iter().all(|&b| b == 0) && ediv == 0;
+        let ltk = match c.pairing {
+            Some(p) if p.is_done() => Some(p.ltk),
+            _ => self.bond(c.peer).map(|b| b.ltk),
+        }
+        .filter(|_| secure_connections);
+        match ltk {
+            Some(ltk) => {
+                let mut p = Buf::<18>::new();
+                p.push_u16(self.handle());
+                p.extend(&reversed(&ltk));
+                self.command(opcode::LE_LTK_REQUEST_REPLY, p.as_slice());
             }
-            self.event(HostEvent::Paired { result });
+            None => self.command(opcode::LE_LTK_REQUEST_NEGATIVE_REPLY, &self.handle().to_le_bytes()),
+        }
+    }
+
+    /// Encryption Change, or Encryption Key Refresh Complete: phase 3 goes on if pairing's just done.
+    fn encryption_changed(&mut self, status: u8, enabled: bool) {
+        let Some(c) = self.conns[self.cur].as_mut() else { return };
+        c.encrypted = status == 0 && enabled;
+        let result = if c.encrypted { Ok(()) } else { Err(status) };
+        let conn = self.handle();
+        self.event(HostEvent::Encrypted { conn, result });
+        let Some(c) = self.conns[self.cur].as_mut() else { return };
+        if !c.encrypted {
+            return;
+        }
+        if let Some(p) = &mut c.pairing
+            && p.is_done()
+        {
+            let outcome = p.encrypted();
+            self.smp_outcome(outcome);
         }
     }
 
@@ -633,7 +940,7 @@ impl Host {
             }
             hci::ACL => {
                 if let Some((handle, flag, data)) = hci::parse_acl(packet)
-                    && handle == HANDLE
+                    && self.on(handle)
                 {
                     self.acl_in(flag != pb::CONTINUING, data);
                 }
@@ -681,12 +988,22 @@ impl Host {
             event::NUMBER_OF_COMPLETED_PACKETS if p.len() >= 5 => {
                 self.acl_credits = (self.acl_credits + p[3]).min(ACL_PACKETS);
             }
-            event::DISCONNECTION_COMPLETE if p.len() == 4 => {
-                self.connection = None;
+            event::ENCRYPTION_CHANGE if p.len() == 4 && self.on(u16_at(1)) => {
+                self.encryption_changed(p[0], p[3] != 0);
+            }
+            event::KEY_REFRESH_COMPLETE if p.len() == 3 && self.on(u16_at(1)) => {
+                self.encryption_changed(p[0], true);
+            }
+            event::DISCONNECTION_COMPLETE if p.len() == 4 && self.on(u16_at(1)) => {
+                let conn = self.handle();
+                self.conns[self.cur] = None;
+                if self.client.is_some_and(|(slot, _)| slot == self.cur) {
+                    self.done(Err(err::UNLIKELY));
+                }
                 self.acl.clear();
                 self.acl_credits = ACL_PACKETS;
                 self.server.reset();
-                self.event(HostEvent::Disconnected { reason: p[3] });
+                self.event(HostEvent::Disconnected { conn, reason: p[3] });
             }
             event::LE_META if !p.is_empty() => self.le_meta(p[0], &p[1..]),
             _ => {}
@@ -721,39 +1038,51 @@ impl Host {
                     latency: u16_at(13),
                     timeout: u16_at(15),
                 };
-                self.connection = Some(Connection {
+                let Some(i) = Self::slot(u16_at(1)) else { return };
+                self.select(i);
+                self.conns[i] = Some(Connection {
                     role,
                     params,
                     mtu: att::DEFAULT_MTU,
                     rx: Reassembler::new(),
-                    procedure: None,
+                    gatt: Session::NEW,
                     indicating: false,
                     signal_id: 0,
                     peer,
                     pairing: None,
+                    encrypted: false,
+                    ltk: None,
                 });
                 self.server.reset();
                 self.acl_credits = ACL_PACKETS;
-                self.ltk = None;
-                self.event(HostEvent::Connected { role, peer, params });
+                self.event(HostEvent::Connected {
+                    conn: i as u16 + 1,
+                    role,
+                    peer,
+                    params,
+                });
             }
-            le_event::CONNECTION_UPDATE_COMPLETE if p.len() == 9 && p[0] == 0 => {
+            le_event::LTK_REQUEST if p.len() == 12 && self.on(u16_at(0)) => {
+                self.ltk_request(&p[2..10], u16_at(10));
+            }
+            le_event::CONNECTION_UPDATE_COMPLETE if p.len() == 9 && p[0] == 0 && self.on(u16_at(1)) => {
                 let params = ConnParams {
                     interval: u16_at(3),
                     latency: u16_at(5),
                     timeout: u16_at(7),
                 };
-                if let Some(c) = &mut self.connection {
+                if let Some(c) = self.conns[self.cur].as_mut() {
                     c.params = params;
                 }
-                self.event(HostEvent::ConnParamsUpdated { params });
+                let conn = self.handle();
+                self.event(HostEvent::ConnParamsUpdated { conn, params });
             }
             _ => {}
         }
     }
 
     fn acl_in(&mut self, start: bool, data: &[u8]) {
-        let Some(c) = &mut self.connection else { return };
+        let Some(c) = self.conns[self.cur].as_mut() else { return };
         let Some((cid, payload)) = c.rx.push(start, data) else {
             return;
         };
@@ -776,9 +1105,11 @@ impl Host {
                 let data = Buf::from_slice(&pdu[3..]).unwrap_or_default();
                 if opcode == op::HANDLE_VALUE_IND {
                     self.send(CID_ATT, &[op::HANDLE_VALUE_CFM]);
-                    self.event(HostEvent::Indication { handle, data });
+                    let conn = self.handle();
+                    self.event(HostEvent::Indication { conn, handle, data });
                 } else {
-                    self.event(HostEvent::Notification { handle, data });
+                    let conn = self.handle();
+                    self.event(HostEvent::Notification { conn, handle, data });
                 }
             }
             op::ERROR_RSP
@@ -791,18 +1122,18 @@ impl Host {
             _ => {
                 let (response, e) = self.server.request(pdu);
                 if opcode == op::EXCHANGE_MTU_REQ
-                    && let Some(c) = &mut self.connection
+                    && let Some(c) = self.conns[self.cur].as_mut()
                 {
                     c.mtu = self.server.mtu;
-                    let mtu = c.mtu;
-                    self.event(HostEvent::MtuExchanged { mtu });
+                    let (conn, mtu) = (self.cur as u16 + 1, c.mtu);
+                    self.event(HostEvent::MtuExchanged { conn, mtu });
                 }
                 if let Some(r) = response {
                     self.send(CID_ATT, r.as_slice());
                 }
                 if let Some(e) = e {
                     if e == ServerEvent::Confirmed
-                        && let Some(c) = &mut self.connection
+                        && let Some(c) = self.conns[self.cur].as_mut()
                     {
                         c.indicating = false;
                     }
@@ -816,7 +1147,7 @@ impl Host {
         let Some((code, id, data)) = l2cap::parse_signal(payload) else {
             return;
         };
-        let Some(c) = self.connection else { return };
+        let Some(c) = self.conns[self.cur] else { return };
         let u16_at = |i: usize| data.get(i..i + 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
         match code {
             sig::CONNECTION_PARAMETER_UPDATE_REQUEST if c.role == Role::Master && data.len() == 8 => {
@@ -830,14 +1161,16 @@ impl Host {
                 let result = if accepted { sig::ACCEPTED } else { sig::REJECTED };
                 let s = l2cap::signal(sig::CONNECTION_PARAMETER_UPDATE_RESPONSE, id, &result.to_le_bytes());
                 self.send(CID_SIGNALING, s.as_slice());
-                self.event(HostEvent::ConnParamsRequested { params, accepted });
+                let conn = self.handle();
+                self.event(HostEvent::ConnParamsRequested { conn, params, accepted });
                 if accepted {
-                    self.update_connection(params);
+                    self.update_connection(conn, params);
                 }
             }
             sig::CONNECTION_PARAMETER_UPDATE_RESPONSE if c.role == Role::Slave && data.len() == 2 => {
                 let accepted = u16_at(0) == sig::ACCEPTED;
                 self.event(HostEvent::ConnParamsRequested {
+                    conn: self.cur as u16 + 1,
                     params: c.params,
                     accepted,
                 });
@@ -850,6 +1183,13 @@ impl Host {
             }
         }
     }
+}
+
+/// A key, most significant byte first, as HCI has it, least significant first; or the other way.
+fn reversed(b: &[u8; 16]) -> [u8; 16] {
+    let mut out = *b;
+    out.reverse();
+    out
 }
 
 /// The value handle of the CCCD in what descriptor discovery found, for a characteristic whose value is at `value`.

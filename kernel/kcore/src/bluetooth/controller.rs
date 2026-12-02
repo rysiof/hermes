@@ -4,7 +4,7 @@
 
 use super::chsel::ChannelMap;
 use super::hci::{self, event, le_event, opcode, pb, status};
-use super::ll::{self, AdvParams, Config, ConnParams, LinkLayer, LlEvent, Role, ScanParams, error};
+use super::ll::{AdvParams, Config, ConnParams, LinkLayer, LlEvent, Role, ScanParams, error};
 use super::pdu::{AdvType, Llid, MAX_DATA_PAYLOAD};
 use super::{Address, Buf, Instant, Queue};
 
@@ -16,6 +16,8 @@ const DEFAULT_EVENT_MASK: u64 = 0x0000_1fff_ffff_ffff;
 const DEFAULT_LE_EVENT_MASK: u64 = 0x1f;
 const LE_META_BIT: u64 = 1 << 61;
 const DISCONNECTION_COMPLETE_BIT: u64 = 1 << 4;
+const ENCRYPTION_CHANGE_BIT: u64 = 1 << 7;
+const KEY_REFRESH_COMPLETE_BIT: u64 = 1 << 47;
 
 pub struct Controller {
     pub ll: LinkLayer,
@@ -48,7 +50,6 @@ impl Controller {
             hci::ACL => {
                 // Data for no connection, or bigger than the buffers said, is the host's error, and dropped.
                 if let Some((handle, flag, data)) = hci::parse_acl(packet)
-                    && handle == ll::HANDLE
                     && data.len() <= MAX_DATA_PAYLOAD
                 {
                     let llid = if flag == pb::CONTINUING {
@@ -56,7 +57,7 @@ impl Controller {
                     } else {
                         Llid::Start
                     };
-                    let _ = self.ll.send(llid, data);
+                    let _ = self.ll.send(handle, llid, data);
                 }
             }
             _ => {}
@@ -64,22 +65,26 @@ impl Controller {
     }
 
     /// What's next for the host: its H4 type and the packet.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     pub fn to_host(&mut self) -> Option<(u8, hci::Packet)> {
         self.pump();
         self.out.pop()
     }
 
     /// Whether there's anything for the host, now or once the link layer's reports are turned into packets.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     pub fn has_output(&mut self) -> bool {
         self.pump();
         !self.out.is_empty()
     }
 
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn emit(&mut self, kind: u8, packet: hci::Packet) {
         // Room's made for answers to commands before they're done, so this only loses advertising reports.
         let _ = self.out.push((kind, packet));
     }
 
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn complete(&mut self, op: u16, params: &[u8]) {
         let mut p = Buf::<255>::new();
         p.push(1);
@@ -88,6 +93,7 @@ impl Controller {
         self.emit(hci::EVENT, hci::event(event::COMMAND_COMPLETE, p.as_slice()));
     }
 
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn command_status(&mut self, op: u16, result: u8) {
         let mut p = Buf::<4>::new();
         p.push(result);
@@ -96,6 +102,7 @@ impl Controller {
         self.emit(hci::EVENT, hci::event(event::COMMAND_STATUS, p.as_slice()));
     }
 
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn le_meta(&mut self, subevent: u8, params: &[u8]) {
         if self.event_mask & LE_META_BIT == 0 || self.le_event_mask & (1 << (subevent - 1)) == 0 {
             return;
@@ -228,11 +235,7 @@ impl Controller {
                 self.complete(op, &[result(r)]);
             }
             opcode::DISCONNECT if p.len() == 3 => {
-                let r = if u16_at(0) != ll::HANDLE {
-                    Err(error::UNKNOWN_CONNECTION)
-                } else {
-                    self.ll.disconnect(p[2])
-                };
+                let r = self.ll.disconnect(u16_at(0), p[2]);
                 self.command_status(op, result(r));
             }
             opcode::LE_CONNECTION_UPDATE if p.len() == 14 => {
@@ -241,14 +244,29 @@ impl Controller {
                     latency: u16_at(6),
                     timeout: u16_at(8),
                 };
-                let r = match self.ll.connection() {
-                    _ if u16_at(0) != ll::HANDLE => Err(error::UNKNOWN_CONNECTION),
+                let r = match self.ll.connection(u16_at(0)) {
+                    None => Err(error::UNKNOWN_CONNECTION),
                     // A slave would need the Connection Parameters Request procedure, which this hasn't got: its host
                     // asks by L2CAP instead.
                     Some(c) if c.role == Role::Slave => Err(error::UNSUPPORTED_REMOTE_FEATURE),
-                    _ => self.ll.update_connection(params),
+                    _ => self.ll.update_connection(u16_at(0), params),
                 };
                 self.command_status(op, result(r));
+            }
+            opcode::LE_START_ENCRYPTION if p.len() == 28 => {
+                let mut rand = [0; 8];
+                rand.copy_from_slice(&p[2..10]);
+                let r = self
+                    .ll
+                    .start_encryption(u16_at(0), rand, u16_at(10), reversed(&p[12..28]));
+                self.command_status(op, result(r));
+            }
+            opcode::LE_LTK_REQUEST_REPLY | opcode::LE_LTK_REQUEST_NEGATIVE_REPLY
+                if p.len() == if op == opcode::LE_LTK_REQUEST_REPLY { 18 } else { 2 } =>
+            {
+                let ltk = (op == opcode::LE_LTK_REQUEST_REPLY).then(|| reversed(&p[2..18]));
+                let r = self.ll.ltk_reply(u16_at(0), ltk);
+                self.complete(op, &[result(r), p[0], p[1]]);
             }
             opcode::LE_SET_HOST_CHANNEL_CLASSIFICATION if p.len() == 5 => {
                 let mut map = [0; 5];
@@ -256,10 +274,10 @@ impl Controller {
                 let r = self.ll.set_host_channel_map(ChannelMap(map));
                 self.complete(op, &[result(r)]);
             }
-            opcode::LE_READ_CHANNEL_MAP if p.len() == 2 => match self.ll.connection() {
-                Some(c) if u16_at(0) == ll::HANDLE => {
+            opcode::LE_READ_CHANNEL_MAP if p.len() == 2 => match self.ll.connection(u16_at(0)) {
+                Some(c) => {
                     let mut b = [0; 8];
-                    b[1..3].copy_from_slice(&ll::HANDLE.to_le_bytes());
+                    b[1..3].copy_from_slice(&p[..2]);
                     b[3..].copy_from_slice(&c.channel_map.0);
                     self.complete(op, &b);
                 }
@@ -275,10 +293,13 @@ impl Controller {
             | opcode::LE_SET_ADV_ENABLE
             | opcode::LE_SET_SCAN_PARAMS
             | opcode::LE_SET_SCAN_ENABLE
-            | opcode::LE_SET_HOST_CHANNEL_CLASSIFICATION => self.complete(op, &[error::INVALID_PARAMETERS]),
-            opcode::LE_CREATE_CONNECTION | opcode::DISCONNECT | opcode::LE_CONNECTION_UPDATE => {
-                self.command_status(op, error::INVALID_PARAMETERS)
-            }
+            | opcode::LE_SET_HOST_CHANNEL_CLASSIFICATION
+            | opcode::LE_LTK_REQUEST_REPLY
+            | opcode::LE_LTK_REQUEST_NEGATIVE_REPLY => self.complete(op, &[error::INVALID_PARAMETERS]),
+            opcode::LE_CREATE_CONNECTION
+            | opcode::DISCONNECT
+            | opcode::LE_CONNECTION_UPDATE
+            | opcode::LE_START_ENCRYPTION => self.command_status(op, error::INVALID_PARAMETERS),
             _ => self.complete(op, &[status::UNKNOWN_COMMAND]),
         }
     }
@@ -297,7 +318,7 @@ impl Controller {
                     } else {
                         pb::CONTINUING
                     };
-                    self.emit(hci::ACL, hci::acl(ll::HANDLE, flag, pdu.payload()));
+                    self.emit(hci::ACL, hci::acl(pdu.handle, flag, pdu.payload()));
                 }
                 None => break,
             }
@@ -305,7 +326,6 @@ impl Controller {
     }
 
     fn ll_event(&mut self, e: LlEvent) {
-        let handle = ll::HANDLE.to_le_bytes();
         match e {
             LlEvent::AdvReport {
                 kind,
@@ -324,6 +344,7 @@ impl Controller {
                 self.le_meta(le_event::ADVERTISING_REPORT, p.as_slice());
             }
             LlEvent::Connected {
+                handle,
                 role,
                 peer,
                 params,
@@ -332,7 +353,7 @@ impl Controller {
             } => {
                 let mut p = Buf::<32>::new();
                 p.push(status::SUCCESS);
-                p.extend(&handle);
+                p.push_u16(handle);
                 p.push(if role == Role::Master { 0 } else { 1 });
                 p.push(peer.kind());
                 p.extend(&peer.bytes);
@@ -343,7 +364,7 @@ impl Controller {
                 p.push(master_sca.min(7));
                 self.le_meta(le_event::CONNECTION_COMPLETE, p.as_slice());
                 let mut c = Buf::<3>::new();
-                c.extend(&handle);
+                c.push_u16(handle);
                 c.push(csa2 as u8);
                 self.le_meta(le_event::CHANNEL_SELECTION_ALGORITHM, c.as_slice());
             }
@@ -352,28 +373,63 @@ impl Controller {
                 p[0] = error::UNKNOWN_CONNECTION;
                 self.le_meta(le_event::CONNECTION_COMPLETE, &p);
             }
-            LlEvent::Disconnected { reason } => {
+            LlEvent::Disconnected { handle, reason } => {
+                let handle = handle.to_le_bytes();
                 if self.event_mask & DISCONNECTION_COMPLETE_BIT != 0 {
                     let p = [status::SUCCESS, handle[0], handle[1], reason];
                     self.emit(hci::EVENT, hci::event(event::DISCONNECTION_COMPLETE, &p));
                 }
             }
-            LlEvent::ConnUpdated { params } => {
+            LlEvent::ConnUpdated { handle, params } => {
                 let mut p = Buf::<9>::new();
                 p.push(status::SUCCESS);
-                p.extend(&handle);
+                p.push_u16(handle);
                 p.push_u16(params.interval);
                 p.push_u16(params.latency);
                 p.push_u16(params.timeout);
                 self.le_meta(le_event::CONNECTION_UPDATE_COMPLETE, p.as_slice());
             }
-            LlEvent::Completed { count } => {
+            LlEvent::LtkRequest { handle, rand, ediv } => {
+                let mut p = Buf::<12>::new();
+                p.push_u16(handle);
+                p.extend(&rand);
+                p.push_u16(ediv);
+                self.le_meta(le_event::LTK_REQUEST, p.as_slice());
+            }
+            LlEvent::EncryptionChanged {
+                handle,
+                status,
+                enabled,
+                refreshed,
+            } => {
+                let handle = handle.to_le_bytes();
+                if refreshed {
+                    if self.event_mask & KEY_REFRESH_COMPLETE_BIT != 0 {
+                        let p = [status, handle[0], handle[1]];
+                        self.emit(hci::EVENT, hci::event(event::KEY_REFRESH_COMPLETE, &p));
+                    }
+                } else if self.event_mask & ENCRYPTION_CHANGE_BIT != 0 {
+                    let p = [status, handle[0], handle[1], enabled as u8];
+                    self.emit(hci::EVENT, hci::event(event::ENCRYPTION_CHANGE, &p));
+                }
+            }
+            LlEvent::Completed { handle, count } => {
+                let handle = handle.to_le_bytes();
                 // Not maskable, Vol 4 Part E 7.7.19.
                 let p = [1, handle[0], handle[1], count, 0];
                 self.emit(hci::EVENT, hci::event(event::NUMBER_OF_COMPLETED_PACKETS, &p));
             }
         }
     }
+}
+
+/// A key as HCI carries it, least significant byte first, as AES takes it, most significant first; or the other way.
+fn reversed(b: &[u8]) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    for (o, x) in out.iter_mut().zip(b.iter().rev()) {
+        *o = *x;
+    }
+    out
 }
 
 #[cfg(test)]
@@ -385,6 +441,8 @@ mod tests {
             address: Address::new([1, 2, 3, 4, 5, 0xc6], true),
             seed: 1,
             csa2: true,
+            aes: None,
+            max_conn: 1,
         })
     }
 
@@ -427,6 +485,7 @@ mod tests {
     fn le_meta_events_wait_for_the_host_to_ask_for_them() {
         let mut c = controller();
         c.ll_event(LlEvent::ConnUpdated {
+            handle: 1,
             params: ConnParams {
                 interval: 6,
                 latency: 0,
@@ -436,6 +495,7 @@ mod tests {
         assert!(c.to_host().is_none(), "bit 61 is off until Set Event Mask");
         command(&mut c, opcode::SET_EVENT_MASK, &u64::MAX.to_le_bytes());
         c.ll_event(LlEvent::ConnUpdated {
+            handle: 1,
             params: ConnParams {
                 interval: 6,
                 latency: 0,

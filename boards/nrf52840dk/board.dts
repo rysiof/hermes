@@ -69,6 +69,7 @@
             rng = <&rng>;
             clock = <&clock>;
             ficr = <&ficr>;
+            ecb = <&ecb>;
 
             /* Its 802.15.4 mode, which an image that wants it enables, as Zephyr's nrf52840.dtsi has it:
              * docs/DESIGN.md §7.50. */
@@ -94,6 +95,11 @@
 
         rng: rng@4000d000 {
             reg = <0x4000d000 0x1000>;
+            status = "reserved";
+        };
+
+        ecb: ecb@4000e000 {
+            reg = <0x4000e000 0x1000>;
             status = "reserved";
         };
 

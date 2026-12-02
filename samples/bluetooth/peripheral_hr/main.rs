@@ -116,7 +116,7 @@ fn entry() {
     bluetooth::advertise(100, true, data.as_slice(), response.as_slice()).expect("advertising");
     println!("Advertising successfully started");
 
-    let Some(Event::Connected { peer, params, .. }) =
+    let Some(Event::Connected { conn, peer, params, .. }) =
         bluetooth::wait_for(60_000, |e| matches!(e, Event::Connected { .. }))
     else {
         println!("No central came");
@@ -151,11 +151,11 @@ fn entry() {
                         if accepted { "accepted" } else { "refused" }
                     );
                 }
-                Event::ConnParamsUpdated { params } => {
+                Event::ConnParamsUpdated { params, .. } => {
                     println!("Connection interval now {} x 1.25 ms", params.interval)
                 }
-                Event::MtuExchanged { mtu } => println!("ATT MTU now {}", mtu),
-                Event::Disconnected { reason } => {
+                Event::MtuExchanged { mtu, .. } => println!("ATT MTU now {}", mtu),
+                Event::Disconnected { reason, .. } => {
                     println!("Disconnected (reason 0x{:02x}) after {} beats", reason, beat - 1);
                     finish();
                 }
@@ -166,7 +166,7 @@ fn entry() {
         let sent = server::notify(measurement, &[0, rate]).unwrap_or(false);
         println!("Heart rate {} bpm{}", rate, if sent { ", notified" } else { "" });
         if beat == ASK_AFTER {
-            match bluetooth::update_connection(SLOWER) {
+            match bluetooth::update_connection(conn, SLOWER) {
                 Ok(()) => println!("Asked for an interval of {} x 1.25 ms", SLOWER.interval),
                 Err(e) => println!("Couldn't ask for another interval: {:?}", e),
             }
@@ -174,10 +174,10 @@ fn entry() {
     }
     // Zephyr's central_hr stays as long as it's let; Hermes's goes once it's had enough beats. Either way, it ends.
     match bluetooth::wait_for(3_000, |e| matches!(e, Event::Disconnected { .. })) {
-        Some(Event::Disconnected { reason }) => println!("Disconnected (reason 0x{:02x})", reason),
+        Some(Event::Disconnected { reason, .. }) => println!("Disconnected (reason 0x{:02x})", reason),
         _ => {
-            bluetooth::disconnect(0x13).expect("disconnect");
-            if let Some(Event::Disconnected { reason }) =
+            bluetooth::disconnect(conn, 0x13).expect("disconnect");
+            if let Some(Event::Disconnected { reason, .. }) =
                 bluetooth::wait_for(3_000, |e| matches!(e, Event::Disconnected { .. }))
             {
                 println!("Disconnected (reason 0x{:02x}), as asked", reason);

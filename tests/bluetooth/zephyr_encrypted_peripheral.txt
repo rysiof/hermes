@@ -1,0 +1,9 @@
+# Zephyr's peripheral_hr, v2.6.0: paired, encrypted, bonded and notifying, its key changed; then back, encrypted
+# from the bond, and notifying again.
+Advertising successfully started
+Connected
+.*HRS notifications enabled.*
+Disconnected \(reason 0x13\)
+Connected
+.*HRS notifications enabled.*
+Disconnected \(reason 0x13\)

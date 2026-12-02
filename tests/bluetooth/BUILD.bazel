@@ -94,8 +94,8 @@ hermes_air_test(
 )
 
 # SMP's LE Secure Connections pairing, Just Works, from either end against Zephyr's own, whose SMP checks this one's
-# commitment and DHKey check as this checks its, and between two of Hermes's. Encryption isn't tried: Renode has no
-# model of the nRF52840's CCM, which Zephyr's controller would need, and this link layer has none of its own.
+# commitment and DHKey check as this checks its, and between two of Hermes's; then the link's encrypted with the key,
+# as the encryption tests below go on with.
 hermes_image(
     name = "pairing_central",
     srcs = ["pairing_central.rs"],
@@ -145,4 +145,137 @@ hermes_air_test(
         ":pairing_central_nrf52840dk": "central",
         ":pairing_peripheral_nrf52840dk": "peripheral",
     },
+)
+
+# Encryption, bonding and encrypting again from the bond, against Zephyr's controller and host, whose controller
+# encrypts on Renode's machines with a model of the nRF52840's CCM: docs/DESIGN.md §7.67.
+hermes_image(
+    name = "encryption_peripheral",
+    srcs = ["encryption_peripheral.rs"],
+    boards = _BOARD,
+    conf = "encryption.conf",
+)
+
+hermes_air_test(
+    name = "encryption_peripheral_test",
+    board = "nrf52840dk",
+    kinds = {"zephyr": "stranger"},
+    node_commands = {"peripheral": ficr_address("0x11223344")},
+    nodes = {
+        ":encryption_peripheral_nrf52840dk": "peripheral",
+        "@zephyr_central_hr//file": "zephyr",
+    },
+    transcripts = {"zephyr_encrypted_central.txt": "zephyr"},
+)
+
+hermes_image(
+    name = "encryption_central",
+    srcs = ["encryption_central.rs"],
+    boards = _BOARD,
+    conf = "encryption.conf",
+)
+
+hermes_air_test(
+    name = "encryption_central_test",
+    board = "nrf52840dk",
+    kinds = {"zephyr": "stranger"},
+    node_commands = {"central": ficr_address("0x55667788")},
+    nodes = {
+        ":encryption_central_nrf52840dk": "central",
+        "@zephyr_peripheral_hr//file": "zephyr",
+    },
+    transcripts = {"zephyr_encrypted_peripheral.txt": "zephyr"},
+)
+
+
+# Bonds in settings across a warm reset, on flash simulated in retained RAM: §7.67.
+hermes_image(
+    name = "bond_settings",
+    srcs = ["bond_settings.rs"],
+    boards = _BOARD,
+    conf = "bond_settings.conf",
+    overlay = "//tests/services:sim_flash_retained.overlay",
+)
+
+hermes_air_test(
+    name = "bond_settings_test",
+    board = "nrf52840dk",
+    kinds = {"zephyr": "stranger"},
+    node_commands = {"peripheral": ficr_address("0x11223344")},
+    nodes = {
+        ":bond_settings_nrf52840dk": "peripheral",
+        "@zephyr_central_hr//file": "zephyr",
+    },
+    transcripts = {"zephyr_bond_central.txt": "zephyr"},
+)
+
+# Several connections, BT_MAX_CONN: a central with two of Zephyr's peripherals, and a node that's a peripheral to
+# Zephyr's central and a central to a peripheral of Hermes's at once: §7.67.
+hermes_image(
+    name = "multi_central",
+    srcs = ["multi_central.rs"],
+    boards = _BOARD,
+    conf = "multi.conf",
+)
+
+hermes_air_test(
+    name = "multi_central_test",
+    board = "nrf52840dk",
+    kinds = {
+        "zephyr1": "stranger",
+        "zephyr2": "stranger",
+    },
+    node_commands = {
+        "central": ficr_address("0x55667788"),
+        "zephyr1": ficr_address("0xaabbcc01"),
+        "zephyr2": ficr_address("0xaabbcc02"),
+    },
+    nodes = {
+        ":multi_central_nrf52840dk": "central",
+        "@zephyr_peripheral_hr//file": "zephyr1",
+        # The same ELF again, as a node of its own.
+        "//tests/bluetooth:zephyr_peripheral_hr_copy": "zephyr2",
+    },
+    transcripts = {
+        "zephyr_multi_peripheral.txt": "zephyr1",
+        "zephyr_multi_peripheral_copy.txt": "zephyr2",
+    },
+)
+
+hermes_image(
+    name = "multi_role",
+    srcs = ["multi_role.rs"],
+    boards = _BOARD,
+    conf = "multi.conf",
+)
+
+hermes_image(
+    name = "multi_sensor",
+    srcs = ["multi_sensor.rs"],
+    boards = _BOARD,
+    conf = "peripheral.conf",
+)
+
+hermes_air_test(
+    name = "multi_role_test",
+    board = "nrf52840dk",
+    kinds = {"zephyr": "stranger"},
+    node_commands = {
+        "node": ficr_address("0x11223344"),
+        "sensor": ficr_address("0x0eee0001"),
+    },
+    nodes = {
+        ":multi_role_nrf52840dk": "node",
+        ":multi_sensor_nrf52840dk": "sensor",
+        "@zephyr_central_hr//file": "zephyr",
+    },
+    transcripts = {"zephyr_multi_central.txt": "zephyr"},
+)
+
+# Zephyr's peripheral_hr once more, for a second node: a node's image is a label of its own.
+genrule(
+    name = "zephyr_peripheral_hr_copy",
+    srcs = ["@zephyr_peripheral_hr//file"],
+    outs = ["zephyr_peripheral_hr_copy.elf"],
+    cmd = "cp $< $@",
 )

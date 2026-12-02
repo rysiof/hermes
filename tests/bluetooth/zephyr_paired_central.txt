@@ -1,7 +1,7 @@
 # Zephyr's central_hr, v2.6.0, asked to pair by the sensor it connected to. It pairs, and once it's taken the
-# sensor's DHKey check, starts encryption, by LL_ENC_REQ, opcode 3, which the sensor's link layer answers with
-# LL_UNKNOWN_RSP: its controller's warning says so.
+# sensor's DHKey check, starts encryption, by LL_ENC_REQ, which its controller does on Renode's machine with a model
+# of the nRF52840's CCM: docs/DESIGN.md §7.67.
 Scanning successfully started
 Connected: C0:00:11:22:33:44 \(random\)
 \[SUBSCRIBED\]
-.*bt_ctlr_hci: type: 0x03.*
+Disconnected: C0:00:11:22:33:44 \(random\) \(reason 0x13\)

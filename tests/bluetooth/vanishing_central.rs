@@ -28,10 +28,12 @@ hermes::ktest! {
         };
         bluetooth::stop_scan().unwrap();
         bluetooth::connect(peer, PARAMS).unwrap();
-        assert!(matches!(bluetooth::wait_for(10_000, |e| matches!(e, Event::Connected { .. })), Some(Event::Connected { .. })));
+        let Some(Event::Connected { conn, .. }) = bluetooth::wait_for(10_000, |e| matches!(e, Event::Connected { .. })) else {
+            panic!("not connected");
+        };
 
         hermes::thread::sleep(500);
-        assert!(bluetooth::connection().is_some());
+        assert!(bluetooth::connection(conn).is_some());
     }
 }
 

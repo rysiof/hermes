@@ -1,0 +1,5 @@
+# The other of the two: as zephyr_multi_peripheral.txt, a file of its own as each node has its own.
+Advertising successfully started
+Connected
+.*HRS notifications enabled.*
+Disconnected \(reason 0x13\)

@@ -5300,7 +5300,8 @@ p256, which refuses a point not on the curve; a peer's key that's this end's own
 Zephyr's SMP it runs from either end: Zephyr checks this one's commitment and DHKey check, and this checks its. What
 comes next, encryption by that LTK, isn't there: the link layer has no LL_ENC_REQ, Renode has no CCM for Zephyr's
 controller either, and Zephyr's central's LL_ENC_REQ gets LL_UNKNOWN_RSP. No legacy pairing, passkey, numeric
-comparison, OOB, bonding or key distribution.
+comparison, OOB, bonding or key distribution. (§7.67 has encryption, a CCM for Renode, key distribution, bonding and
+several connections now.)
 
 **Several machines in one Renode** (`tools/qemu_runner/renode_air.py`, `build/air.bzl`). `hermes_air_test` takes a node
 for each image, a `hermes_image` for the board or another ELF for it, and makes a machine for each in one Renode, its
@@ -7153,6 +7154,167 @@ changes group, and the namespace's groups aren't mapped.
 `LWM2M_DTLS_SUPPORT`: §7.37's TLS is 1.3's key schedule and record layer only, and 1.2's PRF, its handshake with
 ServerKeyExchange and Finished by PRF, explicit nonces in AES-GCM records, and DTLS's epochs, sequence numbers, cookies,
 retransmission and reordering on top, are a port of their own. Left for another round, *absent*.
+
+### 7.67 Bluetooth LE, round 2: encryption, bonding, several connections, and a CCM for Renode
+
+§7.49's stack paired to an LTK and stopped there: its link layer had no LL_ENC_REQ, and Renode has no model of the
+nRF52840's CCM, so Zephyr's controller couldn't encrypt on it either. This round encrypts, bonds and keeps bonds, and
+holds more than one connection, each against Zephyr's own controller and host where it can be had.
+
+| What | Where | Against | State |
+|---|---|---|---|
+| The encryption start and pause procedures, AES-CCM, MIC, packet counters | `ccm.rs`, `ll.rs` | Zephyr's controller, both roles, on Renode's model of its CCM, and `ble_air_check.py` decrypting with pyca | runs |
+| LE Start Encryption, LTK Request, Encryption Change, Key Refresh | `controller.rs`, `host.rs` | Zephyr's host as master and as slave | runs |
+| SMP's phase 3: identity keys, responder first; bonding | `smp.rs`, `host.rs` | Zephyr's SMP, taking this end's identity | runs; Zephyr gives none, having no privacy |
+| Encrypting again from a bond, no pairing | `host.rs` | Zephyr's central from a Security Request, and Zephyr's peripheral asked straight | runs |
+| `BT_SETTINGS`: bonds and the IRK in settings | `kernel/src/bluetooth.rs` | Zephyr's central, across a warm reset | runs |
+| Several connections, `BT_MAX_CONN` | `ll.rs`, `host.rs` | two of Zephyr's peripherals at once; Zephyr's central and a sensor of Hermes's at once | runs |
+| A model of the nRF52840's CCM for Renode | `tools/qemu_runner/renode/NRF52840_CCM.cs` | the Core Specification's sample data and pyca's AES-CCM, on Renode | runs |
+| Legacy pairing, passkeys, numeric comparison, OOB, privacy | | | absent |
+
+**The stranger, and why a model.** Of the three ways the brief gave:
+
+1. Antmicro's other prebuilt nRF52840 Bluetooth ELFs. Renode 1.17.0's own tests and scripts name four: `central_hr` and
+   `peripheral_hr`, v2.6.0, which §7.49 has; and `ble_hci_uart`, `ble_central_hr_hci_uart`, `ble_peripheral_hr_hci_uart`
+   and `ble_observer_hci_uart`, v3.6.0, a host and its controller on two machines over UART. None pairs, bonds or holds
+   two links of its own accord, and every one of them, a controller of Nordic's design on Renode, needs the CCM to
+   encrypt, which Renode hasn't got.
+2. Building Zephyr's samples: the same CCM is missing whatever's built, and Zephyr's controller has no CCM in software.
+3. Against itself, with the air check reading what goes on air.
+
+What makes 1 and 2 possible is a CCM for Renode. Renode compiles C# at run time (`include @file.cs`), so
+`NRF52840_CCM.cs` is one, from the nRF52840's product specification, 6.6, at 0x4000F000 on interrupt 15: KSGEN takes the
+33 bytes at CNFPTR, the session key, the 39-bit counter, the direction and the IV, as Zephyr's `struct ccm` has them;
+CRYPT encrypts or decrypts INPTR's packet into OUTPTR's, in the extended length mode with S0, LENGTH and an S1 byte in
+RAM, and MICSTATUS says whether the MIC was right. Zephyr's controller drives it as on the chip: it starts KSGEN itself,
+CRYPT by the SHORTS bit to transmit, and by the PPI's fixed channel 25, the RADIO's ADDRESS, to receive. Renode's RADIO
+writes a received packet to RAM whole before its ADDRESS event, and the PPI defers its task to the next synchronised
+moment, ten microseconds on, so the model decrypting at once is in time for Zephyr's DISABLED interrupt, as the chip's
+keeping pace with the radio is. The AES is .NET's. `renode_ccm_test` holds the model, on Renode, to the Core
+Specification's sample data, Vol 6 Part C 1 (the master's LL_START_ENC_RSP, `9f cd a7 f4 48`), and to pyca's AES-CCM
+at four lengths, both directions and the highest counter; and a MIC changed in one bit has MICSTATUS say so. The AAR,
+which shares the address, has its registers but resolves nothing. With the model, the prebuilt `central_hr` and
+`peripheral_hr` encrypt: so the stranger stays Zephyr v2.6.0's controller and host, now encrypting, and nothing had to
+be built. Its CCM is code of this round's, but the procedures, the session key by Renode's own ECB, the counters and
+which PDUs are encrypted are Zephyr's; and every PDU it encrypts is decrypted again by the air check, under pyca's
+AES-CCM and a session key the check works out itself.
+
+**The link layer's encryption** (`ccm.rs`, `ll.rs`, `BT_CTLR_LE_ENC`). `ccm::Session` is SK = e(LTK, SKD), SKD the
+slave's SKDs over the master's SKDm, and the IV, IVm then IVs; AES-CCM with Vol 6 Part E 2.1's nonce, the 39-bit counter
+and the direction bit, set for the master's, before the IV; a 4-byte MIC; and the header's first byte with NESN, SN and
+MD masked out as the additional data, so that a retransmission's changed bits don't matter. It's written over an AES
+block the link layer is given, and held to the sample data and to `kernel/crypto`'s CCM, which is OpenSSL's.
+
+- Master: HCI's LE Start Encryption holds the host's data and sends LL_ENC_REQ with its Rand, EDIV, SKDm and IVm.
+  LL_ENC_RSP's SKDs and IVs make the session; the slave's LL_START_ENC_REQ turns its encryption on both ways, and it
+  answers with an encrypted LL_START_ENC_RSP; the slave's own ends the procedure, Encryption Change.
+- Slave: LL_ENC_REQ is answered with LL_ENC_RSP, and its host asked, LE Long Term Key Request. With a key it takes
+  only what's encrypted from then on and sends LL_START_ENC_REQ in the clear; the master's LL_START_ENC_RSP turns its
+  sending on, and its own LL_START_ENC_RSP goes first, before data held. Without a key, LL_REJECT_IND, PIN or Key Missing.
+- Again while encrypted: LL_PAUSE_ENC_REQ, encrypted; the slave's LL_PAUSE_ENC_RSP, encrypted, after which it takes
+  what's in the clear; the master's in the clear; then LL_ENC_REQ as before, and Encryption Key Refresh Complete.
+- While either procedure runs, data from the host waits, and only control PDUs go, the first of them moved ahead.
+- A PDU is encrypted once, at its first sending, under the next counter, and sent the same until it's acknowledged.
+  What comes is decrypted only if it's new by its SN, so a retransmission isn't counted twice; its counter is used up
+  only if it's taken, as one that isn't, the flow control, comes again under the same counter.
+- Once encryption's on, everything with a payload is encrypted: a MIC that's wrong, whether a forgery, a replay under
+  an old counter, or a PDU in the clear, or a payload too short for a MIC, ends the connection at once, 0x3D.
+
+**Timing: why the ECB.** The answer at TIFS is built in the RADIO's DISABLED interrupt, and with encryption that's
+decrypting what came and encrypting the answer: eleven blocks of AES for a one-byte PDU each way. `kernel/crypto`'s AES,
+RustCrypto's portable fixsliced one, given a key and a block each time, took 1.6 ms of Renode's virtual time for that at
+the board's 64 MIPS: Hermes's LL_START_ENC_RSP went 1.8 ms after Zephyr's, which Zephyr's receiver, timed by its own
+TIMER and PPI, had long given up on, and it sent its own again an event later. Renode doesn't keep TIFS for the sender,
+but a receiver's own timeout it does. So the AES block is the nRF52840's ECB (`nrf_radio::ecb_encrypt`, `ecb` by phandle
+in the devicetree), which Renode models, at once in virtual time, and the chip does in 7.2 µs a block. The link layer
+is given the block cipher as a function, `Config::aes`, so it's `kernel/crypto`'s on the host. Zephyr's controller has
+the CCM do it alongside the radio; Hermes's has the CPU do it in the interrupt, with the ECB, about 80 µs on the chip.
+
+**The host** asks for Encryption Change, Key Refresh Complete and LTK Request. After pairing the initiator starts
+encryption with the LTK at once, Rand and EDIV zero as LE Secure Connections has them; a slave asked for a key gives
+the pairing's, just agreed, or its bond's with that peer, and only for a Rand and EDIV of zero; otherwise the negative
+reply. `pair()` is Zephyr's `bt_conn_set_security`: a central with a bond encrypts with it, a peripheral sends Security
+Request, and a central's SMP that's bonded with the peer that asks encrypts rather than pairs.
+
+**SMP's phase 3 and bonding** (`BT_BONDABLE`, `BT_MAX_PAIRED`). Pairing Request and Response now say whether each end
+bonds, and offer the identity key both ways; what's agreed is what both offer, and nothing if either doesn't bond. With
+LE Secure Connections there's no LTK to send. Once the link's encrypted the responder sends Identity Information, its
+IRK, and Identity Address Information, then the initiator its own; a key that wasn't agreed, or an address before its
+IRK, fails the pairing. Then each host has a `Bond`: the peer's identity address, or its address if it gave none, the
+LTK, and its IRK; up to `BT_MAX_PAIRED`, the oldest going. This device's IRK is from the RNG. Zephyr v2.6.0's samples
+have no `BT_PRIVACY`, so Zephyr takes this end's identity and gives none.
+
+**`BT_SETTINGS`.** With it, each bond goes into settings as `bt/bond/N`, its peer's identity, the LTK and the peer's IRK
+in 23 or 39 bytes, and this device's IRK as `bt/irk`, through whatever backend the application chose before
+`enable`, which loads them back into the host, in place: the host is 20 KiB, and the copies a move onto the stack makes
+overflowed the main thread. Zephyr keeps `bt/keys/<address>` and `bt/id`; settings here are read by key, so these are
+slots. `bond_settings_test` pairs with Zephyr's central, keeps the bond on flash simulated in retained RAM, resets warm,
+and the new boot's host, given the key by the bond it loaded, is encrypted with by Zephyr's central from its own bond,
+with no pairing. Waiting a second before disconnecting is the test's: Zephyr has to have this end's identity to keep
+the bond, and LL_TERMINATE_IND would go ahead of it, as this link layer puts it first.
+
+**Several connections** (`BT_MAX_CONN`, up to four). The link layer's state is standby, advertising or scanning, and
+beside it a slot for each connection, each with its own transmit queue; a connection's handle is its slot and one, and
+everything about it, HCI's events, ACL data and the host's own, says which.
+
+- Connections' events come first. When nothing's on air the link layer takes the soonest event, after skipping any
+  already too close to start, as a slave's latency would, which the supervision timeout bounds. Advertising and
+  scanning go between: a step of theirs is woken by the next event at the latest, and one that would still be on air
+  then, a packet and its answer, is put off until after it, and its state machine carries on from where it was.
+- An event's exchanges go on while another fits before this connection's next event, and before any other's.
+- A central chooses each new connection's transmit window offset, in 1.25 ms, so that its anchors are as far as can
+  be from every other connection's: halfway, for two of one interval. A peripheral's anchors are its central's, so a
+  node that's both has events that sometimes collide when the intervals differ, and the later is skipped.
+- Advertising connectably and initiating are refused, Connection Limit Exceeded, without a slot free.
+
+The host keeps a connection for each handle: its L2CAP reassembly, SMP pairing, LTK and encryption, and the GATT
+server's CCCDs and ATT_MTU for that client, swapped into the one server's while it answers that client, as the values
+are everyone's. A notification goes to each client subscribed. The GATT client has one procedure at a time, on any
+connection. `hermes::bluetooth` takes a `Conn`, the handle, as Zephyr's calls take a `struct bt_conn *`.
+
+| Test | Nodes | What it shows |
+|---|---|---|
+| `tests/bluetooth:encryption_peripheral_test` | a sensor of Hermes's, Zephyr's `central_hr` | Security Request, pairing, Zephyr encrypting with its controller on the CCM model, Hermes's identity taken, bonding; notified encrypted; back, and encrypted from the bond with no pairing. The air check decrypts 8 and 12 PDUs |
+| `encryption_central_test` | a central of Hermes's, Zephyr's `peripheral_hr` | Hermes encrypting, Zephyr's slave on the model; notified encrypted; the key changed by pausing; back, from the bond |
+| `bond_settings_test` | a sensor, Zephyr's `central_hr` | bonds in settings across a warm reset, the key from the bond loaded |
+| `pairing_central_test`, `pairing_peripheral_test`, `pairing_test` | as §7.49 | each now encrypts after pairing |
+| `multi_central_test` | a central of Hermes's, two of Zephyr's `peripheral_hr` | two connections at once, each subscribed and notifying, every event of each on its channel by the air check |
+| `multi_role_test` | a node of Hermes's, Zephyr's `central_hr`, `multi_sensor` | the node a peripheral to Zephyr's central and a central to Hermes's sensor at once, notifying and notified |
+
+On the host, `kcore_bluetooth_test` has encryption against a simulated air that loses and corrupts, a forger's wrong
+MIC, replay, PDU in the clear and short PDU each ending the link, pausing and a new key, data held while encryption
+starts, a host with no key, different keys; phase 3 both ways and a key not agreed; bonds, a bond for another peer, a
+Rand and EDIV that aren't LE Secure Connections'; a central with two peripherals and a node that's both roles, nothing
+of theirs on air at once and anchors half an interval apart; a sensor with two centrals whose subscriptions are each
+its own. `tools/qemu_runner:renode_ccm_test` is the model on Renode, and `ble_air_check_test` the check's decryption.
+
+**Kconfig**, Zephyr's names: `BT_CTLR_LE_ENC`, `BT_BONDABLE`, `BT_MAX_PAIRED`, `BT_SETTINGS`, `BT_MAX_CONN`. The nRF52840
+DK's devicetree has the ECB, `reserved` as the others the radio's driver owns, by the RADIO's `ecb` phandle.
+
+**What's not here.** LL_CONNECTION_PARAM_REQ, Data Length Extension, LE Ping's procedure on air, LL_VERSION_IND on air,
+filter accept lists, ADV_DIRECT_IND and the 2M PHY (Renode's medium times every packet at 1M, `ScheduleRadioEvents`'s own
+note, so 2M would be a model of a model): *absent*, as before. L2CAP's credit-based channels and GATT indications
+confirmed against a peer: *absent*, and indications *model*. Mesh: *absent*. Legacy pairing, passkeys, numeric
+comparison, OOB and privacy (resolvable addresses, the AAR) *absent*: this end distributes its IRK, but never uses a
+resolvable address of its own, and resolves none.
+
+**What mutations found.** `ci/mutation_test.py bluetooth:` has 26 more, 59 in all: a wrong MIC accepted, a replayed
+counter accepted (the receive counter not moving on), a data PDU in the clear accepted after encryption, encryption
+without the direction bit, the session key from SKD the wrong way round, NESN and SN authenticated, a retransmission
+encrypted again, data not held while encryption starts, the slave's LL_START_ENC_RSP behind held data, the ECB given
+its key backwards, an identity address before its IRK taken, keys given without bonding, the responder waiting for
+keys it gave, another peer's bond given, a key given for any Rand and EDIV, bonds never forgotten, bonds not loaded
+from settings; the CCM model taking any MIC and without the direction bit; the air check taking any MIC and counting
+retransmissions; and for several connections, a new connection's anchors anywhere, an event running into another
+connection's, advertising and scanning over connection events, more connections than there's room for, and one
+client's CCCDs every client's. Those that both ends of Hermes's would get wrong alike, SKD's order, NESN and SN in the
+MIC, the ECB's key, the responder's wait, are tried against Zephyr, which catches them. All 26 are caught. Three
+survived at first. An IRK taken though no key was agreed is a guard that can't fire, as with the identity key the only
+one, phase 3 is over the moment nothing's expected, so it's gone, and the address-before-IRK guard tried instead. The
+air check counting retransmissions survived on Renode, which loses nothing, so the check's own test has a
+retransmission now. And a new connection's anchors anywhere survived against Zephyr: two connections whose events
+collide still work, as the later event's skipped and the supervision timeout is far, so that mutation is the host's,
+where the anchors' distance is asserted.
 
 ## 8. Physical boards
 

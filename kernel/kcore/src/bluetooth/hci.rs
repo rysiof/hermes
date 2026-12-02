@@ -33,14 +33,19 @@ pub mod opcode {
     pub const LE_CONNECTION_UPDATE: u16 = 0x2013;
     pub const LE_SET_HOST_CHANNEL_CLASSIFICATION: u16 = 0x2014;
     pub const LE_READ_CHANNEL_MAP: u16 = 0x2015;
+    pub const LE_START_ENCRYPTION: u16 = 0x2019;
+    pub const LE_LTK_REQUEST_REPLY: u16 = 0x201a;
+    pub const LE_LTK_REQUEST_NEGATIVE_REPLY: u16 = 0x201b;
 }
 
 /// Event codes, Vol 4 Part E 7.7.
 pub mod event {
     pub const DISCONNECTION_COMPLETE: u8 = 0x05;
+    pub const ENCRYPTION_CHANGE: u8 = 0x08;
     pub const COMMAND_COMPLETE: u8 = 0x0e;
     pub const COMMAND_STATUS: u8 = 0x0f;
     pub const NUMBER_OF_COMPLETED_PACKETS: u8 = 0x13;
+    pub const KEY_REFRESH_COMPLETE: u8 = 0x30;
     pub const LE_META: u8 = 0x3e;
 }
 
@@ -49,6 +54,7 @@ pub mod le_event {
     pub const CONNECTION_COMPLETE: u8 = 0x01;
     pub const ADVERTISING_REPORT: u8 = 0x02;
     pub const CONNECTION_UPDATE_COMPLETE: u8 = 0x03;
+    pub const LTK_REQUEST: u8 = 0x05;
     pub const CHANNEL_SELECTION_ALGORITHM: u8 = 0x14;
 }
 

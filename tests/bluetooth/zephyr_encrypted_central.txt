@@ -1,0 +1,10 @@
+# Zephyr's central_hr, v2.6.0: paired, encrypting, bonded and notified; then back, encrypting from the bond, and
+# notified again.
+Scanning successfully started
+Connected: C0:00:11:22:33:44 \(random\)
+\[SUBSCRIBED\]
+\[NOTIFICATION\].*
+Disconnected: C0:00:11:22:33:44 \(random\) \(reason 0x13\)
+Connected: C0:00:11:22:33:44 \(random\)
+\[SUBSCRIBED\]
+\[NOTIFICATION\].*

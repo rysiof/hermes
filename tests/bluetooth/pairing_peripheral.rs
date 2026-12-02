@@ -24,17 +24,20 @@ hermes::ktest! {
         gap::push(&mut data, gap::ad::FLAGS, &[gap::ad::GENERAL_DISCOVERABLE]);
         gap::push(&mut data, gap::ad::UUID16_ALL, &[0x0d, 0x18]);
         bluetooth::advertise(50, true, data.as_slice(), &[]).unwrap();
-        assert!(matches!(bluetooth::wait_for(20_000, |e| matches!(e, Event::Connected { .. })), Some(Event::Connected { .. })));
+        let Some(Event::Connected { conn, .. }) = bluetooth::wait_for(20_000, |e| matches!(e, Event::Connected { .. })) else {
+            panic!("not connected");
+        };
 
-        bluetooth::pair().unwrap();
+        bluetooth::pair(conn).unwrap();
         let e = bluetooth::wait_for(20_000, |e| matches!(e, Event::Paired { .. }));
-        assert_eq!(e, Some(Event::Paired { result: Ok(()) }));
-        assert!(bluetooth::ltk().is_some());
+        assert_eq!(e, Some(Event::Paired { conn, result: Ok(()) }));
+        assert!(bluetooth::ltk(conn).is_some());
 
-        // Zephyr's central would go on to encrypt, which this link layer answers with LL_UNKNOWN_RSP; then it's
-        // ended here, or by the central.
+        // Zephyr's central goes on to encrypt with the key: encryption_peripheral has what comes after, §7.67.
+        let e = bluetooth::wait_for(5_000, |e| matches!(e, Event::Encrypted { .. }));
+        assert_eq!(e, Some(Event::Encrypted { conn, result: Ok(()) }));
         if bluetooth::wait_for(2_000, |e| matches!(e, Event::Disconnected { .. })).is_none() {
-            bluetooth::disconnect(0x13).unwrap();
+            bluetooth::disconnect(conn, 0x13).unwrap();
             let e = bluetooth::wait_for(5_000, |e| matches!(e, Event::Disconnected { .. }));
             assert!(matches!(e, Some(Event::Disconnected { .. })), "{:?}", e);
         }

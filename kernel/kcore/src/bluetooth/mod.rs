@@ -14,6 +14,7 @@
 //! Vol 4 Part E for HCI, Vol 3 Parts A, F, G and H for L2CAP, ATT, GATT and SMP, and Vol 3 Part C for GAP.
 
 pub mod att;
+pub mod ccm;
 pub mod chsel;
 pub mod controller;
 pub mod gap;

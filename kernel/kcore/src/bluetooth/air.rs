@@ -81,7 +81,12 @@ pub struct Sim {
     pub now: Instant,
     pub sent: Vec<Sent>,
     pub fate: Decide,
+    /// What a forger on the air does to a packet that's delivered, by the sender and the receiver: it's heard with a
+    /// good CRC, whatever it's been made.
+    pub tamper: Option<Tamper>,
 }
+
+pub type Tamper = Box<dyn FnMut(usize, usize, &mut Vec<u8>)>;
 
 /// Decides each delivery, by the sender, the receiver and the PDU.
 pub type Decide = Box<dyn FnMut(usize, usize, &[u8]) -> Fate>;
@@ -111,6 +116,7 @@ impl Sim {
             now: Instant(1_000),
             sent: Vec::new(),
             fate: Box::new(|_, _, _| Fate::Deliver),
+            tamper: None,
         }
     }
 
@@ -244,7 +250,12 @@ impl Sim {
                     let mut heard = pdu.clone();
                     let crc_ok = match (self.fate)(i, j, &pdu) {
                         Fate::Lose => continue,
-                        Fate::Deliver => true,
+                        Fate::Deliver => {
+                            if let Some(t) = &mut self.tamper {
+                                t(i, j, &mut heard);
+                            }
+                            true
+                        }
                         Fate::Corrupt => {
                             // A bit gone wrong in the payload, or the header if there's none, as noise does.
                             let at = if heard.len() > 2 { heard.len() - 1 } else { 0 };

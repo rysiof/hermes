@@ -7,9 +7,17 @@ the parameters and the channel map at its instant; and that both ends' sequence 
 A captured line is the time in microseconds, the sending radio, its frequency in MHz, and the frame as the radio
 gave it to the medium: the access address, least significant byte first, the PDU's two bytes of header, its
 payload, and whatever was in the buffer after it.
+
+Given the LTKs the run's nodes agreed, it reads the encryption of each connection as well, Vol 6 Part B 5.1.3 and
+Part E: the session key from LL_ENC_REQ's and LL_ENC_RSP's halves of it, and from when each end starts encrypting,
+every new PDU with a payload decrypted by pyca/cryptography's AES-CCM under its own packet counter, a MIC that's wrong
+or a PDU in the clear a problem. See docs/DESIGN.md §7.67.
 """
 
 import dataclasses
+
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.ciphers.aead import AESCCM
 
 ADV_ACCESS_ADDRESS = 0x8E89BED6
 CONNECT_IND = 5
@@ -105,6 +113,7 @@ class Connection:
     win_size: int
     events: int = 0
     packets: int = 0
+    encrypted: int = 0
 
 
 def connections(frames):
@@ -243,18 +252,113 @@ def check_sequence(c, packets):
     return problems
 
 
-def check(text, expect=None):
+ENC_REQ, ENC_RSP, START_ENC_REQ, START_ENC_RSP, PAUSE_ENC_REQ, PAUSE_ENC_RSP = 0x03, 0x04, 0x05, 0x06, 0x0A, 0x0B
+
+
+def session_key(ltk, skd_m, skd_s):
+    """SK = e(LTK, SKD), SKD being SKDm in its least significant 64 bits and SKDs in its most, 5.1.3.1."""
+    skd = (int.from_bytes(skd_s, "little") << 64 | int.from_bytes(skd_m, "little")).to_bytes(16, "big")
+    encryptor = Cipher(algorithms.AES(ltk), modes.ECB()).encryptor()
+    return encryptor.update(skd) + encryptor.finalize()
+
+
+def nonce(counter, from_master, iv):
+    """Vol 6 Part E 2.1: the 39-bit packet counter, the direction bit above it, then the IV, least significant first."""
+    return (counter | int(from_master) << 39).to_bytes(5, "little") + iv
+
+
+def decrypt(sk, iv, counter, from_master, pdu):
+    """The plaintext of a PDU, or None if its MIC is wrong: AES-CCM with a 4-byte MIC, and the header's first byte,
+    NESN, SN and MD masked out, as the additional data."""
+    if len(pdu) < 2 + 5:
+        return None
+    try:
+        return AESCCM(sk, tag_length=4).decrypt(nonce(counter, from_master, iv), bytes(pdu[2:]), bytes([pdu[0] & 0xE3]))
+    except Exception:
+        return None
+
+
+def check_encryption(c, packets, ltks):
+    """The problems with a connection's encryption, read off the air: each encryption start procedure's session, by
+    whichever of `ltks` decrypts its first encrypted PDU; then every new PDU with a payload, from each end once it
+    encrypts, decrypted under that end's counter. The master encrypts from the slave's LL_START_ENC_REQ, the slave
+    from the master's LL_START_ENC_RSP; both stop at the slave's LL_PAUSE_ENC_RSP, until they start again."""
+    problems = []
+    on = {c.master: False, c.slave: False}
+    counters = {c.master: 0, c.slave: 0}
+    last_sn = {c.master: None, c.slave: None}
+    skd_m = iv_m = None
+    candidates = []
+    session = None
+    for f in packets:
+        if f.sender not in on:
+            continue
+        sn = f.pdu[0] >> 3 & 1
+        new = last_sn[f.sender] != sn
+        last_sn[f.sender] = sn
+        if not new or f.pdu[1] == 0:
+            continue
+        from_master = f.sender == c.master
+        if on[f.sender]:
+            if session is None:
+                # The first encrypted PDU: whichever key opens it is the session's.
+                for sk, iv in candidates:
+                    if decrypt(sk, iv, 0, from_master, f.pdu) is not None:
+                        session = (sk, iv)
+                        break
+                if session is None:
+                    problems.append(f"{c.aa:#010x}: no LTK given decrypts {f.sender}'s first encrypted PDU at {f.time} us")
+                    break
+            plain = decrypt(*session, counters[f.sender], from_master, f.pdu)
+            if plain is None:
+                problems.append(
+                    f"{c.aa:#010x}: {f.sender}'s PDU at {f.time} us doesn't decrypt under counter {counters[f.sender]}: a MIC "
+                    "that's wrong, a replay or a PDU in the clear"
+                )
+                break
+            counters[f.sender] += 1
+            c.encrypted += 1
+            if from_master:
+                on[c.slave] = True
+            if f.pdu[0] & 3 == 3 and plain[:1] == bytes([PAUSE_ENC_RSP]) and not from_master:
+                on = {c.master: False, c.slave: False}
+            continue
+        if f.pdu[0] & 3 != 3:
+            continue
+        op = f.pdu[2]
+        if op == ENC_REQ and from_master and f.pdu[1] == 23:
+            skd_m, iv_m = f.pdu[13:21], f.pdu[21:25]
+        elif op == ENC_RSP and not from_master and f.pdu[1] == 13 and skd_m is not None:
+            skd_s, iv_s = f.pdu[3:11], f.pdu[11:15]
+            iv = bytes(iv_m) + bytes(iv_s)
+            candidates = [(session_key(ltk, skd_m, skd_s), iv) for ltk in ltks]
+            session = None
+            counters = {c.master: 0, c.slave: 0}
+        elif op == START_ENC_REQ and not from_master:
+            on[c.master] = True
+    return problems
+
+
+def check(text, expect=None, ltks=()):
     """The problems with a capture, and a line saying what was checked. `expect` is "csa1" or "csa2" for a
-    connection by that algorithm that has to be among them, of at least twenty events."""
+    connection by that algorithm that has to be among them, of at least twenty events. With `ltks`, the keys the
+    nodes agreed, each most significant byte first, encryption's checked too, and some PDU has to have been
+    encrypted."""
     frames = parse(text)
     conns = connections(frames)
     problems = []
     for c in conns:
         problems += check_connection(c, frames)
+        if ltks:
+            packets = [f for f in frames if f.aa == c.aa and f.time > c.connect_time]
+            problems += check_encryption(c, packets, ltks)
     summary = "; ".join(
         f"{c.aa:#010x} from {c.master} to {c.slave}, CSA #{2 if c.csa2 else 1}, {c.events} events and {c.packets} packets"
+        + (f", {c.encrypted} decrypted" if ltks else "")
         for c in conns
     )
+    if ltks and not any(c.encrypted for c in conns):
+        problems.append(f"no PDU was encrypted, though the nodes agreed an LTK: {summary or 'none'}")
     if expect:
         want = expect == "csa2"
         if not any(c.csa2 == want and c.events >= 20 for c in conns):

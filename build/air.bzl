@@ -26,6 +26,7 @@ def _hermes_air_test_impl(ctx):
     flags += ['--command="{}"'.format(c) for c in board.get("renode_commands", [])]
     if ctx.attr.air_check:
         flags.append("--air-check=" + ctx.attr.air_check)
+    flags.append("--ccm-model=" + ctx.file._ccm_model.short_path)
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
     ctx.actions.write(
         output = script,
@@ -41,7 +42,7 @@ exec "{runner}" --renode "{renode}" --platform "{platform}" --console "{console}
             flags = " ".join(flags),
         ),
     )
-    runfiles = ctx.runfiles(files = images + transcripts.values() + [ctx.file.renode_platform, ctx.executable._renode])
+    runfiles = ctx.runfiles(files = images + transcripts.values() + [ctx.file.renode_platform, ctx.executable._renode, ctx.file._ccm_model])
     runfiles = runfiles.merge(runner.default_runfiles).merge(ctx.attr._renode[DefaultInfo].default_runfiles)
     return [DefaultInfo(executable = script, runfiles = runfiles)]
 
@@ -64,6 +65,8 @@ _hermes_air_test = rule(
         "air_check": attr.string(values = ["", "any", "csa1", "csa2"]),
         "renode_platform": attr.label(allow_single_file = True, mandatory = True),
         "_renode": attr.label(default = "@renode//:bin", allow_single_file = True, executable = True, cfg = "target"),
+        # The nRF52840's CCM, which Renode hasn't got, for Zephyr's controller to encrypt with: §7.67.
+        "_ccm_model": attr.label(default = "//tools/qemu_runner:renode/NRF52840_CCM.cs", allow_single_file = True),
         "_runner": attr.label(default = "//tools/qemu_runner:renode_air", executable = True, cfg = "target"),
     },
 )

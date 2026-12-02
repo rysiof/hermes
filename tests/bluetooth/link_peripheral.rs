@@ -15,18 +15,21 @@ hermes::ktest! {
         gap::push(&mut data, gap::ad::FLAGS, &[gap::ad::GENERAL_DISCOVERABLE]);
         gap::push(&mut data, gap::ad::NAME_COMPLETE, b"link");
         bluetooth::advertise(50, true, data.as_slice(), &[]).unwrap();
-        match bluetooth::wait_for(20_000, |e| matches!(e, Event::Connected { .. })) {
-            Some(Event::Connected { params, .. }) => assert_eq!(params.timeout, 100),
+        let conn = match bluetooth::wait_for(20_000, |e| matches!(e, Event::Connected { .. })) {
+            Some(Event::Connected { conn, params, .. }) => {
+                assert_eq!(params.timeout, 100);
+                conn
+            }
             other => panic!("{:?}", other),
-        }
+        };
         let connected_at = uptime_millis();
 
         let e = bluetooth::wait_for(10_000, |e| matches!(e, Event::Disconnected { .. }));
         let took = uptime_millis() - connected_at;
-        assert_eq!(e, Some(Event::Disconnected { reason: 0x08 }));
+        assert_eq!(e, Some(Event::Disconnected { conn, reason: 0x08 }));
         // Its half second, then the 1 s timeout from the last packet heard, and an event or two either way.
         assert!((1_400..1_700).contains(&took), "{} ms", took);
-        assert!(bluetooth::connection().is_none());
+        assert!(bluetooth::connection(conn).is_none());
     }
 }
 

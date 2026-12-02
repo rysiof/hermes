@@ -3,8 +3,9 @@
 //! as `kernel/crypto` has them and this crate has no cryptography of its own.
 //!
 //! Pairing is phase 1, the features of each, and phase 2, public keys, a commitment and its nonces, and each end's
-//! check of the DHKey, after which both have the same LTK. Phase 3, distributing keys, there's none of, as nothing's
-//! bonded. What would come next, starting encryption with that LTK, the link layer hasn't got.
+//! check of the DHKey, after which both have the same LTK. The host then has the link encrypted with it, and if both
+//! ends bond, phase 3 distributes keys over the encrypted link, 3.6.1: with LE Secure Connections only the identity
+//! key, an IRK and an identity address, the responder's first, then the initiator's. See docs/DESIGN.md §7.67.
 //!
 //! The functions take their values most significant byte first, as 2.2 writes them, and PDUs carry them least
 //! significant first.
@@ -17,6 +18,11 @@ pub mod code {
     pub const PAIRING_CONFIRM: u8 = 0x03;
     pub const PAIRING_RANDOM: u8 = 0x04;
     pub const PAIRING_FAILED: u8 = 0x05;
+    pub const ENCRYPTION_INFORMATION: u8 = 0x06;
+    pub const CENTRAL_IDENTIFICATION: u8 = 0x07;
+    pub const IDENTITY_INFORMATION: u8 = 0x08;
+    pub const IDENTITY_ADDRESS_INFORMATION: u8 = 0x09;
+    pub const SIGNING_INFORMATION: u8 = 0x0a;
     pub const SECURITY_REQUEST: u8 = 0x0b;
     pub const PAIRING_PUBLIC_KEY: u8 = 0x0c;
     pub const PAIRING_DHKEY_CHECK: u8 = 0x0d;
@@ -34,11 +40,38 @@ pub mod reason {
     pub const DHKEY_CHECK_FAILED: u8 = 0x0b;
 }
 
+/// The keys of phase 3, as Pairing Request's and Response's key distribution fields have them: 3.6.1.
+pub mod dist {
+    pub const ENC_KEY: u8 = 1 << 0;
+    pub const ID_KEY: u8 = 1 << 1;
+    pub const SIGN_KEY: u8 = 1 << 2;
+}
+
 /// NoInputNoOutput, so Just Works.
 const IO_CAPABILITY: u8 = 0x03;
-/// Secure Connections, no bonding and no MITM protection, which Just Works can't give.
+/// Secure Connections, and no MITM protection, which Just Works can't give; and bonding, if this end bonds.
 const AUTH_REQ: u8 = 0x08;
 const AUTH_REQ_SC: u8 = 0x08;
+const AUTH_REQ_BONDING: u8 = 0x01;
+/// What this end distributes and takes: the identity key. With LE Secure Connections there's no LTK to give, and
+/// nothing here signs.
+const DISTRIBUTED: u8 = dist::ID_KEY;
+
+/// What this end has to give in phase 3, and whether it bonds at all, `BT_BONDABLE`.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Local {
+    pub bondable: bool,
+    /// The identity resolving key, most significant byte first, and the identity address.
+    pub irk: [u8; 16],
+    pub identity: Address,
+}
+
+/// What phase 3 had from the peer: its identity key, if it gave one, the IRK most significant byte first.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct PeerKeys {
+    pub irk: Option<[u8; 16]>,
+    pub identity: Option<Address>,
+}
 const MAX_KEY_SIZE: u8 = 16;
 const MIN_KEY_SIZE: u8 = 7;
 
@@ -140,7 +173,12 @@ enum Phase {
     Random,
     /// Waiting for the peer's DHKey check.
     DhKeyCheck,
+    /// Paired, and waiting for the link to be encrypted.
     Done,
+    /// Encrypted, and waiting for the peer's keys.
+    Distributing,
+    /// Each end's keys given.
+    Distributed,
 }
 
 /// One pairing, from either end.
@@ -164,6 +202,14 @@ pub struct Pairing {
     mac_key: [u8; 16],
     /// The key that phase 2 agreed, most significant byte first.
     pub ltk: [u8; 16],
+    local: Local,
+    /// Whether both ends bond, and the keys each gives: the initiator's and the responder's, as agreed in phase 1.
+    pub bonding: bool,
+    init_dist: u8,
+    resp_dist: u8,
+    /// The keys still to come from the peer, and what's come of them.
+    expected: u8,
+    pub peer_keys: PeerKeys,
 }
 
 fn pdu(code: u8, body: &[u8]) -> SmpPdu {
@@ -174,11 +220,12 @@ fn pdu(code: u8, body: &[u8]) -> SmpPdu {
 }
 
 /// What a PDU from the peer comes to: up to two PDUs to answer with, in order, and the end of pairing, Ok or with
-/// the reason it failed.
+/// the reason it failed; or the end of phase 3, with what the peer gave.
 #[derive(Clone, Copy, Default)]
 pub struct Outcome {
     pub send: [Option<SmpPdu>; 2],
     pub result: Option<Result<(), u8>>,
+    pub distributed: Option<PeerKeys>,
 }
 
 impl Outcome {
@@ -189,7 +236,7 @@ impl Outcome {
     fn send(p: SmpPdu) -> Self {
         Self {
             send: [Some(p), None],
-            result: None,
+            ..Self::default()
         }
     }
 }
@@ -198,6 +245,7 @@ fn failed(reason: u8) -> Outcome {
     Outcome {
         send: [Some(pdu(code::PAIRING_FAILED, &[reason])), None],
         result: Some(Err(reason)),
+        distributed: None,
     }
 }
 
@@ -219,11 +267,86 @@ impl Pairing {
             io_responder: [0; 3],
             mac_key: [0; 16],
             ltk: [0; 16],
+            local: Local::default(),
+            bonding: false,
+            init_dist: 0,
+            resp_dist: 0,
+            expected: 0,
+            peer_keys: PeerKeys::default(),
         }
     }
 
+    /// What this end gives in phase 3, and whether it bonds.
+    pub fn with_keys(mut self, local: Local) -> Self {
+        self.local = local;
+        self
+    }
+
+    /// Whether phase 2's over, and the LTK agreed: whatever of phase 3 is still to come.
     pub fn is_done(&self) -> bool {
-        self.phase == Phase::Done
+        matches!(self.phase, Phase::Done | Phase::Distributing | Phase::Distributed)
+    }
+
+    /// The link's encrypted with the LTK: phase 3 begins, the responder giving its keys at once, and the initiator
+    /// once it has the responder's. Its outcome's `distributed` once there's nothing more to give or take.
+    pub fn encrypted(&mut self) -> Outcome {
+        if self.phase != Phase::Done {
+            return Outcome::nothing();
+        }
+        self.phase = Phase::Distributing;
+        self.expected = if self.initiator { self.resp_dist } else { self.init_dist };
+        if self.initiator {
+            self.initiator_turn()
+        } else {
+            // The responder's keys first, and if the initiator gives none, that's all.
+            let mut o = self.give(self.resp_dist);
+            o.distributed = self.responder_done().distributed;
+            o
+        }
+    }
+
+    /// This end's keys, `which` of them.
+    fn give(&self, which: u8) -> Outcome {
+        let mut o = Outcome::nothing();
+        if which & dist::ID_KEY != 0 {
+            o.send[0] = Some(pdu(code::IDENTITY_INFORMATION, &reversed::<16>(&self.local.irk)));
+            let mut a = [0u8; 7];
+            a[0] = self.local.identity.kind();
+            a[1..].copy_from_slice(&self.local.identity.bytes);
+            o.send[1] = Some(pdu(code::IDENTITY_ADDRESS_INFORMATION, &a));
+        }
+        o
+    }
+
+    /// The initiator, once the responder's keys are all in, gives its own, and that's the end of it.
+    fn initiator_turn(&mut self) -> Outcome {
+        if self.expected != 0 {
+            return Outcome::nothing();
+        }
+        let mut o = self.give(self.init_dist);
+        self.phase = Phase::Distributed;
+        o.distributed = Some(self.peer_keys);
+        o
+    }
+
+    /// The responder's had the initiator's keys: the end of it.
+    fn responder_done(&mut self) -> Outcome {
+        if self.expected != 0 {
+            return Outcome::nothing();
+        }
+        self.phase = Phase::Distributed;
+        Outcome {
+            distributed: Some(self.peer_keys),
+            ..Outcome::default()
+        }
+    }
+
+    /// Phase 1's agreement on bonding and keys: each end's bit, and what both offer, 3.6.1.
+    fn agree_keys(&mut self, peer_auth: u8, init_dist: u8, resp_dist: u8) {
+        self.bonding = self.local.bondable && peer_auth & AUTH_REQ_BONDING != 0;
+        let ours = if self.bonding { DISTRIBUTED } else { 0 };
+        self.init_dist = init_dist & ours;
+        self.resp_dist = resp_dist & ours;
     }
 
     /// A new key pair and nonce, from the random number generator.
@@ -238,17 +361,25 @@ impl Pairing {
         (self.random)(&mut self.nonce);
     }
 
-    fn features() -> [u8; 6] {
-        [IO_CAPABILITY, 0, AUTH_REQ, MAX_KEY_SIZE, 0, 0]
+    fn auth_req(&self) -> u8 {
+        AUTH_REQ | if self.local.bondable { AUTH_REQ_BONDING } else { 0 }
+    }
+
+    /// Pairing Request's or Response's body, the key distribution fields `init_dist` and `resp_dist`.
+    fn features(&self, init_dist: u8, resp_dist: u8) -> [u8; 6] {
+        [IO_CAPABILITY, 0, self.auth_req(), MAX_KEY_SIZE, init_dist, resp_dist]
     }
 
     /// The first PDU: Pairing Request from an initiator, Security Request from a responder.
     pub fn start(&mut self) -> SmpPdu {
         if !self.initiator {
-            return pdu(code::SECURITY_REQUEST, &[AUTH_REQ]);
+            return pdu(code::SECURITY_REQUEST, &[self.auth_req()]);
         }
         self.keys();
-        let f = Self::features();
+        let offer = if self.local.bondable { DISTRIBUTED } else { 0 };
+        let f = self.features(offer, offer);
+        self.init_dist = offer;
+        self.resp_dist = offer;
         self.io_initiator = [f[2], f[1], f[0]];
         self.phase = Phase::Response;
         pdu(code::PAIRING_REQUEST, &f)
@@ -313,8 +444,28 @@ impl Pairing {
             (code::PAIRING_FAILED, _, _) => {
                 self.phase = Phase::Idle;
                 Outcome {
-                    send: [None, None],
                     result: Some(Err(body.first().copied().unwrap_or(reason::UNSPECIFIED))),
+                    ..Outcome::default()
+                }
+            }
+            // Phase 3: the peer's identity key, the IRK then the address, only if it was agreed.
+            (code::IDENTITY_INFORMATION, Phase::Distributing, _)
+                if expect(16) && self.expected & dist::ID_KEY != 0 && self.peer_keys.irk.is_none() =>
+            {
+                self.peer_keys.irk = Some(reversed(body));
+                Outcome::nothing()
+            }
+            (code::IDENTITY_ADDRESS_INFORMATION, Phase::Distributing, initiator)
+                if expect(7) && self.peer_keys.irk.is_some() && self.expected & dist::ID_KEY != 0 =>
+            {
+                let mut a = [0u8; 6];
+                a.copy_from_slice(&body[1..]);
+                self.peer_keys.identity = Some(Address::new(a, body[0] & 1 != 0));
+                self.expected &= !dist::ID_KEY;
+                if initiator {
+                    self.initiator_turn()
+                } else {
+                    self.responder_done()
                 }
             }
             (code::SECURITY_REQUEST, Phase::Idle, true) if expect(1) => Outcome::send(self.start()),
@@ -329,7 +480,8 @@ impl Pairing {
                     return failed(reason::ENCRYPTION_KEY_SIZE);
                 }
                 self.keys();
-                let f = Self::features();
+                self.agree_keys(body[2], body[4], body[5]);
+                let f = self.features(self.init_dist, self.resp_dist);
                 self.io_initiator = [body[2], body[1], body[0]];
                 self.io_responder = [f[2], f[1], f[0]];
                 self.phase = Phase::PublicKey;
@@ -343,6 +495,8 @@ impl Pairing {
                     return failed(reason::ENCRYPTION_KEY_SIZE);
                 }
                 self.io_responder = [body[2], body[1], body[0]];
+                // The responder can only take away from what was offered.
+                self.agree_keys(body[2], body[4] & self.init_dist, body[5] & self.resp_dist);
                 self.phase = Phase::PublicKey;
                 Outcome::send(self.public_key_pdu())
             }
@@ -366,7 +520,7 @@ impl Pairing {
                     let commitment = pdu(code::PAIRING_CONFIRM, &reversed::<16>(&confirm));
                     Outcome {
                         send: [Some(self.public_key_pdu()), Some(commitment)],
-                        result: None,
+                        ..Outcome::default()
                     }
                 }
             }
@@ -406,19 +560,23 @@ impl Pairing {
                 self.phase = Phase::Done;
                 if initiator {
                     Outcome {
-                        send: [None, None],
                         result: Some(Ok(())),
+                        ..Outcome::default()
                     }
                 } else {
                     let eb = self.check_value(false, local, peer);
                     Outcome {
                         send: [Some(pdu(code::PAIRING_DHKEY_CHECK, &reversed::<16>(&eb))), None],
                         result: Some(Ok(())),
+                        distributed: None,
                     }
                 }
             }
-            // What comes out of order, or the wrong length, ends it.
-            (code::PAIRING_REQUEST..=code::PAIRING_DHKEY_CHECK, _, _) => failed(reason::UNSPECIFIED),
+            // What comes out of order, or the wrong length, ends it: a key not agreed on among it.
+            (code::PAIRING_REQUEST..=code::PAIRING_DHKEY_CHECK, _, _) => {
+                self.phase = Phase::Idle;
+                failed(reason::UNSPECIFIED)
+            }
             _ => failed(reason::COMMAND_NOT_SUPPORTED),
         }
     }
