@@ -16,6 +16,7 @@ fn ll(address: Address, seed: u32, csa2: bool) -> Box<dyn Station> {
         seed,
         csa2,
         aes: Some(hermes_crypto::aes::encrypt_block),
+        max_conn: MAX_CONN,
     }))
 }
 
@@ -62,8 +63,8 @@ fn connect(sim: &mut Sim) {
     let now = sim.now;
     sim.ll(1).create_connection(PERIPHERAL, SCAN, PARAMS, now).unwrap();
     let until = sim.now.add(2_000_000);
-    assert!(sim.run_until(until, |s| s.ll(0).connection().is_some()
-        && s.ll(1).connection().is_some()));
+    assert!(sim.run_until(until, |s| s.ll(0).connection(HANDLE).is_some()
+        && s.ll(1).connection(HANDLE).is_some()));
     assert!(matches!(
         events(sim, 0)[..],
         [LlEvent::Connected {
@@ -155,8 +156,8 @@ fn a_connection_carries_data_both_ways() {
     let mut sim = pair((true, true));
     connect(&mut sim);
     for i in 0..5u8 {
-        sim.ll(0).send(Llid::Start, &[i; 20]).unwrap();
-        sim.ll(1).send(Llid::Start, &[0x80 | i; 3]).unwrap();
+        sim.ll(0).send(HANDLE, Llid::Start, &[i; 20]).unwrap();
+        sim.ll(1).send(HANDLE, Llid::Start, &[0x80 | i; 3]).unwrap();
     }
     sim.run_for(500_000);
     assert_eq!(data_of(&mut sim, 1), (0..5u8).map(|i| vec![i; 20]).collect::<Vec<_>>());
@@ -167,7 +168,7 @@ fn a_connection_carries_data_both_ways() {
     let completed = |e: &[LlEvent]| {
         e.iter()
             .map(|e| {
-                if let LlEvent::Completed { count } = e {
+                if let LlEvent::Completed { count, .. } = e {
                     *count
                 } else {
                     0
@@ -178,7 +179,7 @@ fn a_connection_carries_data_both_ways() {
     assert_eq!(completed(&events(&mut sim, 0)), 5);
     assert_eq!(completed(&events(&mut sim, 1)), 5);
     // Several PDUs went in one event, by MD: five each way took fewer than five events.
-    let info = sim.ll(1).connection().unwrap();
+    let info = sim.ll(1).connection(HANDLE).unwrap();
     assert!(info.counter > 10, "still going");
 }
 
@@ -203,8 +204,12 @@ fn sequence_numbers_carry_data_through_loss_and_bad_crcs_exactly_once() {
     for i in 0..40u8 {
         let payload = [i, i.wrapping_mul(3), 7];
         let mut tries = 0;
-        while sim.ll(1).send(Llid::Start, &payload).is_err() {
-            assert!(sim.ll(1).connection().is_some(), "the connection was lost at {}", i);
+        while sim.ll(1).send(HANDLE, Llid::Start, &payload).is_err() {
+            assert!(
+                sim.ll(1).connection(HANDLE).is_some(),
+                "the connection was lost at {}",
+                i
+            );
             tries += 1;
             assert!(tries < 100, "nothing acknowledged for 3 s");
             sim.run_for(30_000);
@@ -215,7 +220,10 @@ fn sequence_numbers_carry_data_through_loss_and_bad_crcs_exactly_once() {
     sim.run_for(2_000_000);
     got.extend(data_of(&mut sim, 0));
     assert_eq!(got, expected);
-    assert!(sim.ll(0).connection().is_some(), "a third lost isn't a lost connection");
+    assert!(
+        sim.ll(0).connection(HANDLE).is_some(),
+        "a third lost isn't a lost connection"
+    );
     assert!(sim.ll(0).crc_errors > 0);
 }
 
@@ -226,7 +234,7 @@ fn a_full_receiver_doesnt_acknowledge_so_nothing_is_dropped() {
     let mut sent = 0u8;
     // The peripheral's host takes nothing for a while: the central's PDUs wait, unacknowledged.
     while sent < 20 {
-        if sim.ll(1).send(Llid::Start, &[sent]).is_ok() {
+        if sim.ll(1).send(HANDLE, Llid::Start, &[sent]).is_ok() {
             sent += 1;
         } else {
             sim.run_for(30_000);
@@ -255,13 +263,14 @@ fn the_supervision_timeout_ends_a_connection_that_falls_silent() {
     let silent = sim.now;
     sim.nodes[1].deaf = true;
     let until = sim.now.add(3_000_000);
-    assert!(sim.run_until(until, |s| s.ll(0).connection().is_none()));
+    assert!(sim.run_until(until, |s| s.ll(0).connection(HANDLE).is_none()));
     let took = sim.now.since(silent);
     // The timeout's 1 s, counted from the last packet heard.
     assert!((950_000..1_100_000).contains(&took), "{} us", took);
     assert_eq!(
         events(&mut sim, 0).last(),
         Some(&LlEvent::Disconnected {
+            handle: HANDLE,
             reason: error::CONNECTION_TIMEOUT
         })
     );
@@ -269,6 +278,7 @@ fn the_supervision_timeout_ends_a_connection_that_falls_silent() {
     assert_eq!(
         events(&mut sim, 1).last(),
         Some(&LlEvent::Disconnected {
+            handle: HANDLE,
             reason: error::CONNECTION_TIMEOUT
         })
     );
@@ -282,19 +292,21 @@ fn a_connection_never_heard_from_fails_after_six_events() {
     sim.ll(1).create_connection(PERIPHERAL, SCAN, PARAMS, now).unwrap();
     // The master goes quiet once it's sent CONNECT_IND.
     let until = sim.now.add(2_000_000);
-    assert!(sim.run_until(until, |s| s.ll(1).connection().is_some()));
+    assert!(sim.run_until(until, |s| s.ll(1).connection(HANDLE).is_some()));
     sim.nodes[1].deaf = true;
     sim.run_for(500_000);
     let e = events(&mut sim, 0);
     assert_eq!(
         e.last(),
         Some(&LlEvent::Disconnected {
+            handle: HANDLE,
             reason: error::FAILED_TO_BE_ESTABLISHED
         })
     );
     assert_eq!(
         events(&mut sim, 1).last(),
         Some(&LlEvent::Disconnected {
+            handle: HANDLE,
             reason: error::FAILED_TO_BE_ESTABLISHED
         })
     );
@@ -341,7 +353,7 @@ fn events_hop_by_csa2_when_both_ends_have_it() {
     let expected: Vec<u8> = (0..seen.len() as u16).map(|n| chsel::csa2(n, id, &map)).collect();
     assert!(seen.len() >= 25);
     assert_eq!(seen, expected);
-    assert!(sim.ll(0).connection().unwrap().csa2);
+    assert!(sim.ll(0).connection(HANDLE).unwrap().csa2);
 }
 
 #[test]
@@ -357,7 +369,7 @@ fn events_hop_by_csa1_if_either_end_lacks_csa2() {
         let mut last = 0;
         let expected: Vec<u8> = (0..seen.len()).map(|_| chsel::csa1(&mut last, ll.hop, &map)).collect();
         assert_eq!(seen, expected, "{:?}", csa2);
-        assert!(!sim.ll(0).connection().unwrap().csa2);
+        assert!(!sim.ll(0).connection(HANDLE).unwrap().csa2);
     }
 }
 
@@ -371,18 +383,30 @@ fn a_connection_update_takes_effect_at_its_instant_on_both_ends() {
         latency: 0,
         timeout: 200,
     };
-    sim.ll(1).update_connection(new).unwrap();
+    sim.ll(1).update_connection(HANDLE, new).unwrap();
     assert_eq!(
-        sim.ll(1).update_connection(new),
+        sim.ll(1).update_connection(HANDLE, new),
         Err(error::DIFFERENT_TRANSACTION_COLLISION)
     );
     sim.run_for(600_000);
-    assert_eq!(events(&mut sim, 1), vec![LlEvent::ConnUpdated { params: new }]);
-    assert_eq!(events(&mut sim, 0), vec![LlEvent::ConnUpdated { params: new }]);
-    assert_eq!(sim.ll(0).connection().unwrap().params, new);
+    assert_eq!(
+        events(&mut sim, 1),
+        vec![LlEvent::ConnUpdated {
+            handle: HANDLE,
+            params: new
+        }]
+    );
+    assert_eq!(
+        events(&mut sim, 0),
+        vec![LlEvent::ConnUpdated {
+            handle: HANDLE,
+            params: new
+        }]
+    );
+    assert_eq!(sim.ll(0).connection(HANDLE).unwrap().params, new);
     // And it goes on, 50 ms apart now.
     sim.sent.clear();
-    sim.ll(0).send(Llid::Start, b"after").unwrap();
+    sim.ll(0).send(HANDLE, Llid::Start, b"after").unwrap();
     sim.run_for(500_000);
     assert_eq!(data_of(&mut sim, 1), vec![b"after".to_vec()]);
     let aa = access_address_of(&sim);
@@ -408,7 +432,7 @@ fn a_channel_map_update_moves_every_event_onto_the_new_channels() {
     let low = ChannelMap([0x0f, 0, 0, 0, 0]);
     sim.ll(1).set_host_channel_map(low).unwrap();
     sim.run_for(400_000);
-    assert_eq!(sim.ll(0).connection().unwrap().channel_map, low);
+    assert_eq!(sim.ll(0).connection(HANDLE).unwrap().channel_map, low);
     sim.sent.clear();
     sim.run_for(500_000);
     let aa = access_address_of(&sim);
@@ -425,21 +449,23 @@ fn a_channel_map_update_moves_every_event_onto_the_new_channels() {
 fn terminating_ends_both_ends_with_their_reasons() {
     let mut sim = pair((true, true));
     connect(&mut sim);
-    sim.ll(1).disconnect(error::REMOTE_USER_TERMINATED).unwrap();
+    sim.ll(1).disconnect(HANDLE, error::REMOTE_USER_TERMINATED).unwrap();
     sim.run_for(200_000);
     assert_eq!(
         events(&mut sim, 1).last(),
         Some(&LlEvent::Disconnected {
+            handle: HANDLE,
             reason: error::LOCAL_HOST_TERMINATED
         })
     );
     assert_eq!(
         events(&mut sim, 0).last(),
         Some(&LlEvent::Disconnected {
+            handle: HANDLE,
             reason: error::REMOTE_USER_TERMINATED
         })
     );
-    assert!(sim.ll(0).connection().is_none() && sim.ll(1).connection().is_none());
+    assert!(sim.ll(0).connection(HANDLE).is_none() && sim.ll(1).connection(HANDLE).is_none());
 }
 
 #[test]
@@ -448,12 +474,12 @@ fn control_procedures_are_answered() {
     connect(&mut sim);
     let mut feature_req = vec![op::FEATURE_REQ];
     feature_req.extend_from_slice(&0u64.to_le_bytes());
-    sim.ll(1).queue_control(&feature_req);
+    sim.ll(1).queue_control(HANDLE, &feature_req);
     sim.ll(1)
-        .queue_control(&[op::VERSION_IND, 0x0b, 0xf1, 0x05, 0xff, 0xff]);
+        .queue_control(HANDLE, &[op::VERSION_IND, 0x0b, 0xf1, 0x05, 0xff, 0xff]);
     sim.ll(1)
-        .queue_control(&[op::LENGTH_REQ, 251, 0, 0x48, 0x08, 251, 0, 0x48, 0x08]);
-    sim.ll(1).queue_control(&[op::PING_REQ]);
+        .queue_control(HANDLE, &[op::LENGTH_REQ, 251, 0, 0x48, 0x08, 251, 0, 0x48, 0x08]);
+    sim.ll(1).queue_control(HANDLE, &[op::PING_REQ]);
     sim.run_for(300_000);
     let answers: Vec<Vec<u8>> = sim
         .sent
@@ -478,14 +504,15 @@ fn an_update_for_an_instant_already_gone_drops_the_connection() {
     let mut sim = pair((true, true));
     connect(&mut sim);
     sim.run_for(300_000);
-    let counter = sim.ll(1).connection().unwrap().counter;
+    let counter = sim.ll(1).connection(HANDLE).unwrap().counter;
     let mut update = vec![op::CONNECTION_UPDATE_IND, 1, 0, 0, 40, 0, 0, 0, 200, 0];
     update.extend_from_slice(&counter.wrapping_sub(3).to_le_bytes());
-    sim.ll(1).queue_control(&update);
+    sim.ll(1).queue_control(HANDLE, &update);
     sim.run_for(100_000);
     assert_eq!(
         events(&mut sim, 0).last(),
         Some(&LlEvent::Disconnected {
+            handle: HANDLE,
             reason: error::INSTANT_PASSED
         })
     );
@@ -514,6 +541,7 @@ fn access_addresses_follow_the_rules() {
         seed: 3,
         csa2: true,
         aes: Some(hermes_crypto::aes::encrypt_block),
+        max_conn: MAX_CONN,
     });
     for _ in 0..100 {
         assert!(valid_access_address(l.access_address()));
@@ -535,6 +563,7 @@ fn bad_parameters_are_refused() {
         seed: 3,
         csa2: true,
         aes: Some(hermes_crypto::aes::encrypt_block),
+        max_conn: MAX_CONN,
     });
     assert_eq!(
         l.set_adv_params(AdvParams { channels: 0, ..ADV }),
@@ -550,7 +579,7 @@ fn bad_parameters_are_refused() {
         l.create_connection(PERIPHERAL, SCAN, bad, Instant(0)),
         Err(error::INVALID_PARAMETERS)
     );
-    assert_eq!(l.disconnect(0x13), Err(error::UNKNOWN_CONNECTION));
+    assert_eq!(l.disconnect(HANDLE, 0x13), Err(error::UNKNOWN_CONNECTION));
     l.set_advertising(true, Instant(0)).unwrap();
     assert_eq!(l.set_scanning(true, false, Instant(0)), Err(error::COMMAND_DISALLOWED));
 }
@@ -612,7 +641,7 @@ fn a_scannable_advertiser_answers_scans_but_takes_no_connection() {
     let now = sim.now;
     sim.ll(1).create_connection(PERIPHERAL, SCAN, PARAMS, now).unwrap();
     sim.run_for(500_000);
-    assert!(sim.ll(0).connection().is_none() && sim.ll(1).connection().is_none());
+    assert!(sim.ll(0).connection(HANDLE).is_none() && sim.ll(1).connection(HANDLE).is_none());
     assert!(!sim.sent.iter().any(|s| s.pdu[0] & 0xf == 5), "no CONNECT_IND");
 }
 
@@ -627,17 +656,25 @@ const EDIV: u16 = 0x2474;
 /// The central asks to encrypt with `master_ltk`, and the peripheral's host answers with `slave_ltk`: returns each
 /// end's events after.
 fn encrypt(sim: &mut Sim, master_ltk: [u8; 16], slave_ltk: Option<[u8; 16]>) -> (Vec<LlEvent>, Vec<LlEvent>) {
-    sim.ll(1).start_encryption(RAND, EDIV, master_ltk).unwrap();
+    sim.ll(1).start_encryption(HANDLE, RAND, EDIV, master_ltk).unwrap();
     let until = sim.now.add(1_000_000);
     assert!(sim.run_until(until, |s| s.ll(0).has_news()));
     let asked = events(sim, 0);
-    assert_eq!(asked, vec![LlEvent::LtkRequest { rand: RAND, ediv: EDIV }]);
-    sim.ll(0).ltk_reply(slave_ltk).unwrap();
+    assert_eq!(
+        asked,
+        vec![LlEvent::LtkRequest {
+            handle: HANDLE,
+            rand: RAND,
+            ediv: EDIV
+        }]
+    );
+    sim.ll(0).ltk_reply(HANDLE, slave_ltk).unwrap();
     sim.run_for(500_000);
     (events(sim, 0), events(sim, 1))
 }
 
 const STARTED: LlEvent = LlEvent::EncryptionChanged {
+    handle: HANDLE,
     status: 0,
     enabled: true,
     refreshed: false,
@@ -723,10 +760,10 @@ fn encryption_starts_and_everything_after_is_encrypted_both_ways() {
     let (slave, master) = encrypt(&mut sim, LTK, Some(LTK));
     assert_eq!(slave, vec![STARTED]);
     assert_eq!(master, vec![STARTED]);
-    assert!(sim.ll(0).connection().unwrap().encrypted && sim.ll(1).connection().unwrap().encrypted);
+    assert!(sim.ll(0).connection(HANDLE).unwrap().encrypted && sim.ll(1).connection(HANDLE).unwrap().encrypted);
     for i in 0..5u8 {
-        sim.ll(0).send(Llid::Start, &[i; 27]).unwrap();
-        sim.ll(1).send(Llid::Start, &[0x80 | i; 3]).unwrap();
+        sim.ll(0).send(HANDLE, Llid::Start, &[i; 27]).unwrap();
+        sim.ll(1).send(HANDLE, Llid::Start, &[0x80 | i; 3]).unwrap();
     }
     sim.run_for(500_000);
     assert_eq!(data_of(&mut sim, 1), (0..5u8).map(|i| vec![i; 27]).collect::<Vec<_>>());
@@ -768,22 +805,27 @@ fn encrypted_data_survives_loss_and_retransmission() {
             _ => Fate::Deliver,
         }
     });
-    sim.ll(1).start_encryption(RAND, EDIV, LTK).unwrap();
+    sim.ll(1).start_encryption(HANDLE, RAND, EDIV, LTK).unwrap();
     let until = sim.now.add(3_000_000);
     assert!(sim.run_until(until, |s| s.ll(0).has_news()));
     events(&mut sim, 0);
-    sim.ll(0).ltk_reply(Some(LTK)).unwrap();
+    sim.ll(0).ltk_reply(HANDLE, Some(LTK)).unwrap();
     let until = sim.now.add(3_000_000);
     assert!(sim.run_until(until, |s| {
-        s.ll(1).connection().is_some_and(|c| c.encrypted) && s.ll(0).connection().is_some_and(|c| c.encrypted)
+        s.ll(1).connection(HANDLE).is_some_and(|c| c.encrypted)
+            && s.ll(0).connection(HANDLE).is_some_and(|c| c.encrypted)
     }));
     let mut expected = Vec::new();
     let mut got = Vec::new();
     for i in 0..30u8 {
         let payload = [i; 9];
         let mut tries = 0;
-        while sim.ll(1).send(Llid::Start, &payload).is_err() {
-            assert!(sim.ll(1).connection().is_some(), "the connection was lost at {}", i);
+        while sim.ll(1).send(HANDLE, Llid::Start, &payload).is_err() {
+            assert!(
+                sim.ll(1).connection(HANDLE).is_some(),
+                "the connection was lost at {}",
+                i
+            );
             tries += 1;
             assert!(tries < 100, "nothing acknowledged for 3 s");
             sim.run_for(30_000);
@@ -794,7 +836,7 @@ fn encrypted_data_survives_loss_and_retransmission() {
     sim.run_for(2_000_000);
     got.extend(data_of(&mut sim, 0));
     assert_eq!(got, expected);
-    assert!(sim.ll(0).connection().is_some());
+    assert!(sim.ll(0).connection(HANDLE).is_some());
     // Each retransmission went as it first did, under the counter it first had.
     let decrypted = decrypt_air(&sim, aa, &[LTK]);
     assert_eq!(decrypted.iter().filter(|p| p.1 == 2).count(), 30);
@@ -809,13 +851,14 @@ fn a_host_with_no_key_is_refused() {
     assert_eq!(
         master,
         vec![LlEvent::EncryptionChanged {
+            handle: HANDLE,
             status: error::PIN_OR_KEY_MISSING,
             enabled: false,
             refreshed: false
         }]
     );
     // Data goes again, in the clear.
-    sim.ll(1).send(Llid::Start, b"clear").unwrap();
+    sim.ll(1).send(HANDLE, Llid::Start, b"clear").unwrap();
     sim.run_for(200_000);
     assert_eq!(data_of(&mut sim, 0), vec![b"clear".to_vec()]);
 }
@@ -830,10 +873,11 @@ fn different_keys_end_in_a_mic_failure() {
     assert_eq!(
         slave,
         vec![LlEvent::Disconnected {
+            handle: HANDLE,
             reason: error::MIC_FAILURE
         }]
     );
-    assert!(sim.ll(0).connection().is_none());
+    assert!(sim.ll(0).connection(HANDLE).is_none());
 }
 
 #[test]
@@ -841,17 +885,17 @@ fn data_is_held_while_encryption_starts() {
     let mut sim = pair((true, true));
     connect(&mut sim);
     let aa = connect_ind(&sim).access_address;
-    sim.ll(1).start_encryption(RAND, EDIV, LTK).unwrap();
+    sim.ll(1).start_encryption(HANDLE, RAND, EDIV, LTK).unwrap();
     // Asked for after LL_ENC_REQ: it waits for encryption, and goes encrypted.
-    sim.ll(1).send(Llid::Start, b"later").unwrap();
+    sim.ll(1).send(HANDLE, Llid::Start, b"later").unwrap();
     let until = sim.now.add(1_000_000);
     assert!(sim.run_until(until, |s| s.ll(0).has_news()));
     // The slave's host takes its time, and its own data waits too.
-    sim.ll(0).send(Llid::Start, b"slave").unwrap();
+    sim.ll(0).send(HANDLE, Llid::Start, b"slave").unwrap();
     sim.run_for(100_000);
     assert!(data_of(&mut sim, 0).is_empty() && data_of(&mut sim, 1).is_empty());
     events(&mut sim, 0);
-    sim.ll(0).ltk_reply(Some(LTK)).unwrap();
+    sim.ll(0).ltk_reply(HANDLE, Some(LTK)).unwrap();
     sim.run_for(300_000);
     assert_eq!(data_of(&mut sim, 0), vec![b"later".to_vec()]);
     assert_eq!(data_of(&mut sim, 1), vec![b"slave".to_vec()]);
@@ -872,12 +916,13 @@ fn pausing_starts_again_with_a_new_key() {
     second[15] = 0x55;
     let (slave, master) = encrypt(&mut sim, second, Some(second));
     let refreshed = LlEvent::EncryptionChanged {
+        handle: HANDLE,
         status: 0,
         enabled: true,
         refreshed: true,
     };
     assert_eq!((slave, master), (vec![refreshed], vec![refreshed]));
-    sim.ll(1).send(Llid::Start, b"new key").unwrap();
+    sim.ll(1).send(HANDLE, Llid::Start, b"new key").unwrap();
     sim.run_for(200_000);
     assert_eq!(data_of(&mut sim, 0), vec![b"new key".to_vec()]);
     // On air: LL_PAUSE_ENC_REQ and the slave's LL_PAUSE_ENC_RSP under the first key, the master's in the clear,
@@ -912,7 +957,7 @@ fn forged(change: impl FnMut(&mut Vec<u8>) + 'static) {
     let mut sim = pair((true, true));
     connect(&mut sim);
     encrypt(&mut sim, LTK, Some(LTK));
-    sim.ll(1).send(Llid::Start, b"first").unwrap();
+    sim.ll(1).send(HANDLE, Llid::Start, b"first").unwrap();
     sim.run_for(100_000);
     assert_eq!(data_of(&mut sim, 0), vec![b"first".to_vec()]);
     let mut change = change;
@@ -921,12 +966,13 @@ fn forged(change: impl FnMut(&mut Vec<u8>) + 'static) {
             change(pdu);
         }
     }));
-    sim.ll(1).send(Llid::Start, b"second").unwrap();
+    sim.ll(1).send(HANDLE, Llid::Start, b"second").unwrap();
     sim.run_for(100_000);
     assert!(data_of(&mut sim, 0).is_empty());
     assert_eq!(
         events(&mut sim, 0),
         vec![LlEvent::Disconnected {
+            handle: HANDLE,
             reason: error::MIC_FAILURE
         }]
     );
@@ -964,15 +1010,16 @@ fn a_replayed_pdu_ends_the_connection() {
             }
         }
     }));
-    sim.ll(1).send(Llid::Start, b"first").unwrap();
+    sim.ll(1).send(HANDLE, Llid::Start, b"first").unwrap();
     sim.run_for(100_000);
     assert_eq!(data_of(&mut sim, 0), vec![b"first".to_vec()]);
-    sim.ll(1).send(Llid::Start, b"other").unwrap();
+    sim.ll(1).send(HANDLE, Llid::Start, b"other").unwrap();
     sim.run_for(100_000);
     assert!(data_of(&mut sim, 0).is_empty(), "the replay isn't taken");
     assert_eq!(
         events(&mut sim, 0),
         vec![LlEvent::Disconnected {
+            handle: HANDLE,
             reason: error::MIC_FAILURE
         }]
     );
@@ -1003,20 +1050,230 @@ fn without_aes_encryption_is_unknown() {
             seed: 7,
             csa2: true,
             aes: None,
+            max_conn: MAX_CONN,
         })),
         ll(CENTRAL, 11, true),
     ]);
     connect(&mut sim);
     assert_eq!(sim.ll(0).features() & pdu::feature::LE_ENCRYPTION, 0);
-    sim.ll(1).start_encryption(RAND, EDIV, LTK).unwrap();
+    sim.ll(1).start_encryption(HANDLE, RAND, EDIV, LTK).unwrap();
     sim.run_for(200_000);
     assert_eq!(
         events(&mut sim, 1),
         vec![LlEvent::EncryptionChanged {
+            handle: HANDLE,
             status: error::UNSUPPORTED_REMOTE_FEATURE,
             enabled: false,
             refreshed: false
         }]
     );
     assert!(events(&mut sim, 0).is_empty());
+}
+
+// Several connections at once: §7.67.
+
+const SECOND: Address = Address::new([4, 4, 4, 4, 4, 0xc4], true);
+
+fn ll_max(address: Address, seed: u32, max_conn: usize) -> Box<dyn Station> {
+    Box::new(LinkLayer::new(Config {
+        address,
+        seed,
+        csa2: true,
+        aes: Some(hermes_crypto::aes::encrypt_block),
+        max_conn,
+    }))
+}
+
+/// Node `adv` advertises, and node `init` connects to it: the handle each has for it.
+fn connect_nodes(sim: &mut Sim, adv: usize, init: usize, params: ConnParams) -> (u16, u16) {
+    let now = sim.now;
+    let address = sim.ll(adv).address();
+    {
+        let p = sim.ll(adv);
+        p.set_adv_params(ADV).unwrap();
+        p.set_adv_data(&[2, 1, 6]).unwrap();
+        p.set_advertising(true, now).unwrap();
+    }
+    sim.ll(init).create_connection(address, SCAN, params, now).unwrap();
+    let mut handles = (None, None);
+    let until = sim.now.add(3_000_000);
+    let done = sim.run_until(until, |s| {
+        for (node, slot) in [(adv, 0), (init, 1)] {
+            while let Some(e) = s.ll(node).take_event() {
+                if let LlEvent::Connected { handle, .. } = e {
+                    if slot == 0 {
+                        handles.0 = Some(handle);
+                    } else {
+                        handles.1 = Some(handle);
+                    }
+                }
+            }
+        }
+        handles.0.is_some() && handles.1.is_some()
+    });
+    assert!(done, "never connected {} to {}", init, adv);
+    (handles.0.unwrap(), handles.1.unwrap())
+}
+
+/// No two packets at once that node 1, which holds two connections, sends or should hear: those of every connection,
+/// all of which are its, and whatever it sends to advertisers. One radio can't, and an event that would have is put
+/// off or skipped.
+fn nothing_overlaps(sim: &Sim) {
+    let mut on_air: Vec<(u32, u32, u32)> = sim
+        .sent
+        .iter()
+        .filter(|s| s.access_address != pdu::ADV_ACCESS_ADDRESS || s.from == 1)
+        .map(|s| (s.at.0, s.at.0 + airtime(s.pdu.len() - 2), s.access_address))
+        .collect();
+    on_air.sort();
+    for w in on_air.windows(2) {
+        assert!(
+            w[1].0 >= w[0].1,
+            "{:x} at {} overlaps {:x} ending at {}",
+            w[1].2,
+            w[1].0,
+            w[0].2,
+            w[0].1
+        );
+    }
+}
+
+/// Each of `pairs`, (sender, its handle, receiver, its handle), carries `n` PDUs; returns what each receiver had.
+fn exchange(sim: &mut Sim, pairs: &[(usize, u16, usize, u16)], n: u8) {
+    for i in 0..n {
+        for &(from, handle, _, _) in pairs {
+            let mut tries = 0;
+            while sim.ll(from).send(handle, Llid::Start, &[from as u8, i]).is_err() {
+                tries += 1;
+                assert!(tries < 100, "{} can't send on {}", from, handle);
+                sim.run_for(30_000);
+                for &(_, _, to, _) in pairs {
+                    sim.ll(to).take_rx();
+                }
+            }
+        }
+        sim.run_for(30_000);
+    }
+}
+
+#[test]
+fn a_central_holds_two_peripherals_and_both_carry_data() {
+    let mut sim = Sim::new(vec![
+        ll_max(PERIPHERAL, 7, 1),
+        ll_max(CENTRAL, 11, 2),
+        ll_max(SECOND, 13, 1),
+    ]);
+    let (p1, c1) = connect_nodes(&mut sim, 0, 1, PARAMS);
+    let (p2, c2) = connect_nodes(&mut sim, 2, 1, PARAMS);
+    assert_ne!(c1, c2);
+    assert_eq!(sim.ll(1).handles().count(), 2);
+    // Their anchors apart, as the central chose the second's.
+    let (a, b) = (sim.ll(1).conns[0].unwrap().anchor, sim.ll(1).conns[1].unwrap().anchor);
+    let phase = b.since(a).rem_euclid(30_000);
+    assert!(
+        (10_000..=20_000).contains(&phase),
+        "anchors {} µs apart in an interval",
+        phase
+    );
+    let mut got = [Vec::new(), Vec::new(), Vec::new()];
+    for round in 0..20u8 {
+        for (from, handle) in [(1, c1), (1, c2), (0, p1), (2, p2)] {
+            sim.ll(from)
+                .send(handle, Llid::Start, &[from as u8, handle as u8, round])
+                .unwrap();
+        }
+        sim.run_for(60_000);
+        for (node, store) in got.iter_mut().enumerate() {
+            while let Some(p) = sim.ll(node).take_rx() {
+                store.push((p.handle, p.payload().to_vec()));
+            }
+        }
+    }
+    sim.run_for(200_000);
+    for (node, store) in got.iter_mut().enumerate() {
+        while let Some(p) = sim.ll(node).take_rx() {
+            store.push((p.handle, p.payload().to_vec()));
+        }
+    }
+    let rounds = |from: u8, handle: u16, on: u16| {
+        (0..20u8)
+            .map(move |r| (on, vec![from, handle as u8, r]))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(got[0], rounds(1, c1, p1));
+    assert_eq!(got[2], rounds(1, c2, p2));
+    let mut central = got[1].clone();
+    central.sort();
+    let mut want = [rounds(0, p1, c1), rounds(2, p2, c2)].concat();
+    want.sort();
+    assert_eq!(central, want);
+    nothing_overlaps(&sim);
+    for node in [0, 2] {
+        assert!(sim.ll(node).handles().count() == 1, "node {} lost its connection", node);
+    }
+}
+
+#[test]
+fn a_peripheral_is_a_central_too() {
+    // Node 1 is node 0's peripheral and node 2's central at once; node 0's interval isn't node 2's.
+    let mut sim = Sim::new(vec![
+        ll_max(CENTRAL, 11, 1),
+        ll_max(PERIPHERAL, 7, 2),
+        ll_max(SECOND, 13, 1),
+    ]);
+    let slower = ConnParams {
+        interval: 40,
+        latency: 0,
+        timeout: 200,
+    };
+    let (as_slave, c) = connect_nodes(&mut sim, 1, 0, slower);
+    let (p, as_master) = connect_nodes(&mut sim, 2, 1, PARAMS);
+    let l = sim.ll(1);
+    let roles: Vec<Role> = l.handles().map(|h| l.connection(h).unwrap().role).collect();
+    assert_eq!(roles, vec![Role::Slave, Role::Master]);
+    exchange(
+        &mut sim,
+        &[
+            (0, c, 1, as_slave),
+            (1, as_slave, 0, c),
+            (1, as_master, 2, p),
+            (2, p, 1, as_master),
+        ],
+        30,
+    );
+    sim.run_for(2_000_000);
+    nothing_overlaps(&sim);
+    for node in 0..3 {
+        assert!(sim.ll(node).handles().count() >= 1, "node {} lost a connection", node);
+    }
+    assert_eq!(sim.ll(1).handles().count(), 2);
+}
+
+#[test]
+fn no_more_connections_than_room_for() {
+    let mut sim = Sim::new(vec![
+        ll_max(PERIPHERAL, 7, 1),
+        ll_max(CENTRAL, 11, 1),
+        ll_max(SECOND, 13, 1),
+    ]);
+    connect_nodes(&mut sim, 0, 1, PARAMS);
+    let now = sim.now;
+    assert_eq!(
+        sim.ll(1).create_connection(SECOND, SCAN, PARAMS, now),
+        Err(error::CONNECTION_LIMIT_EXCEEDED)
+    );
+    // Nor does a peripheral with no room advertise to be connected to, though it may advertise otherwise.
+    sim.ll(0).set_adv_params(ADV).unwrap();
+    assert_eq!(
+        sim.ll(0).set_advertising(true, now),
+        Err(error::CONNECTION_LIMIT_EXCEEDED)
+    );
+    sim.ll(0)
+        .set_adv_params(AdvParams {
+            kind: AdvType::AdvNonconnInd,
+            ..ADV
+        })
+        .unwrap();
+    assert_eq!(sim.ll(0).set_advertising(true, now), Ok(()));
+    assert_eq!(sim.ll(1).send(2, Llid::Start, b"x"), Err(error::UNKNOWN_CONNECTION));
 }

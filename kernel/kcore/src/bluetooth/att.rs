@@ -46,6 +46,7 @@ pub mod err {
     pub const INVALID_OFFSET: u8 = 0x07;
     pub const ATTRIBUTE_NOT_FOUND: u8 = 0x0a;
     pub const INVALID_ATTRIBUTE_VALUE_LENGTH: u8 = 0x0d;
+    pub const UNLIKELY: u8 = 0x0e;
     pub const UNSUPPORTED_GROUP_TYPE: u8 = 0x10;
     pub const CCCD_IMPROPERLY_CONFIGURED: u8 = 0xfd;
 }

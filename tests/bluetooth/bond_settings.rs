@@ -21,13 +21,13 @@ static SERVICES: [Service; 1] = [Service {
 }];
 const CASES: usize = 2;
 
-fn connected() -> bluetooth::Address {
+fn connected() -> (bluetooth::Conn, bluetooth::Address) {
     let mut data = gap::AdData::new();
     gap::push(&mut data, gap::ad::FLAGS, &[gap::ad::GENERAL_DISCOVERABLE]);
     gap::push(&mut data, gap::ad::UUID16_ALL, &[0x0d, 0x18]);
     bluetooth::advertise(50, true, data.as_slice(), &[]).unwrap();
     match bluetooth::wait_for(20_000, |e| matches!(e, Event::Connected { .. })) {
-        Some(Event::Connected { peer, .. }) => peer,
+        Some(Event::Connected { conn, peer, .. }) => (conn, peer),
         other => panic!("no central: {:?}", other),
     }
 }
@@ -42,8 +42,8 @@ fn print_ltk(ltk: &[u8; 16]) {
     println!("air-check ltk: {}", core::str::from_utf8(&hex).unwrap());
 }
 
-fn disconnect() {
-    bluetooth::disconnect(0x13).unwrap();
+fn disconnect(conn: bluetooth::Conn) {
+    bluetooth::disconnect(conn, 0x13).unwrap();
     let e = bluetooth::wait_for(5_000, |e| matches!(e, Event::Disconnected { .. }));
     assert!(matches!(e, Some(Event::Disconnected { .. })), "{:?}", e);
 }
@@ -52,14 +52,14 @@ fn first_boot() {
     test::begin("bond_settings", CASES);
     test::case("pairs_and_keeps_the_bond_in_settings", || {
         bluetooth::enable(&SERVICES).unwrap();
-        let peer = connected();
-        bluetooth::pair().unwrap();
+        let (conn, peer) = connected();
+        bluetooth::pair(conn).unwrap();
         let e = bluetooth::wait_for(20_000, |e| matches!(e, Event::Bonded { .. }));
-        let Some(Event::Bonded { bond }) = e else {
+        let Some(Event::Bonded { bond, .. }) = e else {
             panic!("not bonded: {:?}", e);
         };
         assert_eq!(bond.peer, peer);
-        assert!(bluetooth::is_encrypted());
+        assert!(bluetooth::is_encrypted(conn));
         print_ltk(&bond.ltk);
         let mut stored = [0u8; 39];
         let n = settings::read_one("bt/bond/0", &mut stored).unwrap();
@@ -68,7 +68,7 @@ fn first_boot() {
         // Time for the identity this end gave to reach the central, which it has to have to keep the bond: ending
         // the link at once would send LL_TERMINATE_IND ahead of it.
         hermes::time::sleep(1_000);
-        disconnect();
+        disconnect(conn);
     });
     boot::sys_reboot(ResetKind::Warm);
 }
@@ -77,14 +77,14 @@ fn second_boot() {
     test::resume();
     test::case("encrypts_again_from_the_bond_it_loaded", || {
         bluetooth::enable(&SERVICES).unwrap();
-        let peer = connected();
+        let (conn, peer) = connected();
         assert!(bluetooth::bond(peer).is_some(), "the bond, loaded");
-        bluetooth::pair().unwrap();
+        bluetooth::pair(conn).unwrap();
         let e = bluetooth::wait_for(10_000, |e| matches!(e, Event::Paired { .. } | Event::Encrypted { .. }));
-        assert_eq!(e, Some(Event::Encrypted { result: Ok(()) }));
+        assert_eq!(e, Some(Event::Encrypted { conn, result: Ok(()) }));
         // The central subscribes again, encrypted.
         hermes::time::sleep(1_500);
-        disconnect();
+        disconnect(conn);
     });
     test::finish(CASES);
     hermes::exit(ExitCode::Success)

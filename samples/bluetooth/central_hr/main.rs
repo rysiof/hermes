@@ -68,22 +68,25 @@ fn entry() {
     };
     bluetooth::stop_scan().expect("scan stopped");
     bluetooth::connect(sensor, PARAMS).expect("connecting");
-    match bluetooth::wait_for(10_000, |e| {
+    let conn = match bluetooth::wait_for(10_000, |e| {
         matches!(e, Event::Connected { .. } | Event::ConnectFailed { .. })
     }) {
-        Some(Event::Connected { peer, .. }) => println!("Connected: {}", peer),
+        Some(Event::Connected { conn, peer, .. }) => {
+            println!("Connected: {}", peer);
+            conn
+        }
         other => fail(if other.is_some() {
             "Connection failed"
         } else {
             "Connection never made"
         }),
-    }
+    };
 
-    let mtu = client::exchange_mtu().expect("MTU exchanged");
+    let mtu = client::exchange_mtu(conn).expect("MTU exchanged");
     println!("ATT MTU {}", mtu);
-    let (start, end) = client::discover_service(HRS).expect("the Heart Rate service");
+    let (start, end) = client::discover_service(conn, HRS).expect("the Heart Rate service");
     println!("[SERVICE] Heart Rate at handles {} to {}", start, end);
-    let characteristics = client::discover_characteristics(start, end).expect("its characteristics");
+    let characteristics = client::discover_characteristics(conn, start, end).expect("its characteristics");
     let Some((measurement, _)) = find_characteristic(characteristics.iter(), HEART_RATE_MEASUREMENT) else {
         fail("No heart rate measurement");
     };
@@ -99,7 +102,7 @@ fn entry() {
         })
         .min()
         .unwrap_or(end);
-    let descriptors = client::discover_descriptors(measurement + 1, next).expect("its descriptors");
+    let descriptors = client::discover_descriptors(conn, measurement + 1, next).expect("its descriptors");
     let Some(cccd) = descriptors.iter().find_map(|f| match f {
         Found::Descriptor { handle, uuid } if uuid == CCCD => Some(handle),
         _ => None,
@@ -107,17 +110,17 @@ fn entry() {
         fail("No CCCD");
     };
     println!("[ATTRIBUTE] handle {}, its CCCD", cccd);
-    client::subscribe(cccd, true, false).expect("subscribed");
+    client::subscribe(conn, cccd, true, false).expect("subscribed");
     println!("[SUBSCRIBED]");
     if let Some((handle, _)) = location {
         let mut value = [0u8; 1];
-        match client::read(handle, &mut value) {
+        match client::read(conn, handle, &mut value) {
             Ok(1) => println!("Body sensor location: {}", value[0]),
             other => println!("Body sensor location unread: {:?}", other),
         }
     }
     if let Some((handle, _)) = control {
-        match client::write(handle, &[1]) {
+        match client::write(conn, handle, &[1]) {
             Ok(()) => println!("Control point written"),
             Err(e) => println!("Control point refused: {:?}", e),
         }
@@ -132,7 +135,7 @@ fn entry() {
             fail("Nothing for 10 s")
         };
         match e {
-            Event::Notification { handle, data } if handle == measurement && data.len >= 2 => {
+            Event::Notification { handle, data, .. } if handle == measurement && data.len >= 2 => {
                 beats += 1;
                 // Flags, then the heart rate in 8 bits, or 16 if the flags' bit 0 says so.
                 let d = data.as_slice();
@@ -147,17 +150,17 @@ fn entry() {
                     println!("Moved to data channels 0 to 7 and 16 to 23");
                 }
                 if beats >= 4 && sensors_update_done && !asked {
-                    bluetooth::update_connection(SLOWER).expect("update");
+                    bluetooth::update_connection(conn, SLOWER).expect("update");
                     asked = true;
                     println!("Asked for an interval of {} x 1.25 ms", SLOWER.interval);
                 }
             }
-            Event::ConnParamsRequested { params, accepted } => println!(
+            Event::ConnParamsRequested { params, accepted, .. } => println!(
                 "The sensor asked for an interval of {} x 1.25 ms: {}",
                 params.interval,
                 if accepted { "accepted" } else { "refused" }
             ),
-            Event::ConnParamsUpdated { params } => {
+            Event::ConnParamsUpdated { params, .. } => {
                 println!("Connection interval now {} x 1.25 ms", params.interval);
                 if asked {
                     own_update_done = true;
@@ -165,7 +168,7 @@ fn entry() {
                     sensors_update_done = true;
                 }
             }
-            Event::Disconnected { reason } => fail(if reason == 0x08 {
+            Event::Disconnected { reason, .. } => fail(if reason == 0x08 {
                 "Disconnected: timed out"
             } else {
                 "Disconnected"
@@ -173,9 +176,9 @@ fn entry() {
             _ => {}
         }
     }
-    bluetooth::disconnect(0x13).expect("disconnecting");
+    bluetooth::disconnect(conn, 0x13).expect("disconnecting");
     match bluetooth::wait_for(5_000, |e| matches!(e, Event::Disconnected { .. })) {
-        Some(Event::Disconnected { reason }) => println!("Disconnected (reason 0x{:02x})", reason),
+        Some(Event::Disconnected { reason, .. }) => println!("Disconnected (reason 0x{:02x})", reason),
         _ => fail("Never disconnected"),
     }
     let s = bluetooth::radio_stats();

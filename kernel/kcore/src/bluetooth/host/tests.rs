@@ -115,6 +115,7 @@ fn node(address: Address, services: &'static [Service], seed: u32) -> Box<dyn St
             seed,
             csa2: true,
             aes: Some(hermes_crypto::aes::encrypt_block),
+            max_conn: 1,
         }),
         host: Host::new(HostConfig {
             address,
@@ -211,6 +212,7 @@ fn connect(sim: &mut Sim) {
     assert_eq!(
         wait(sim, 0, 100_000, |e| matches!(e, HostEvent::Connected { .. })),
         HostEvent::Connected {
+            conn: 1,
             role: Role::Slave,
             peer: CENTRAL,
             params: PARAMS
@@ -221,22 +223,22 @@ fn connect(sim: &mut Sim) {
 /// Discovery of the heart-rate service, its measurement's CCCD, and a subscription to it: the value handle and
 /// the CCCD's.
 fn subscribe(sim: &mut Sim) -> (u16, u16) {
-    assert!(at(sim, 1).host.discover_service(HRS));
+    assert!(at(sim, 1).host.discover_service(1, HRS));
     assert_eq!(done(sim), Ok(()));
     let services: Vec<Found> = at(sim, 1).host.found().collect();
     let [Found::Service { start, end }] = services[..] else {
         panic!("{:?}", services)
     };
-    assert!(at(sim, 1).host.discover_characteristics(start, end));
+    assert!(at(sim, 1).host.discover_characteristics(1, start, end));
     assert_eq!(done(sim), Ok(()));
     let found: Vec<Found> = at(sim, 1).host.found().collect();
     assert_eq!(found.len(), 3, "{:?}", found);
     let (value, properties) = find_characteristic(found.iter().copied(), MEASUREMENT).unwrap();
     assert_eq!(properties & SUBSCRIBABLE, NOTIFY);
-    assert!(at(sim, 1).host.discover_descriptors(value + 1, end));
+    assert!(at(sim, 1).host.discover_descriptors(1, value + 1, end));
     assert_eq!(done(sim), Ok(()));
     let cccd = cccd_of(at(sim, 1).host.found(), value).unwrap();
-    assert!(at(sim, 1).host.write(cccd, &[1, 0]));
+    assert!(at(sim, 1).host.write(1, cccd, &[1, 0]));
     assert_eq!(done(sim), Ok(()));
     assert_eq!(
         wait(sim, 0, 100_000, |e| matches!(e, HostEvent::Server(_))),
@@ -253,7 +255,7 @@ fn notifications(sim: &mut Sim, value: u16, count: u8) {
     for beat in 0..count {
         assert!(at(sim, 0).host.notify(value, &[0, 60 + beat]));
         let e = wait(sim, 1, 1_000_000, |e| matches!(e, HostEvent::Notification { .. }));
-        let HostEvent::Notification { handle, data } = e else {
+        let HostEvent::Notification { handle, data, .. } = e else {
             unreachable!()
         };
         assert_eq!((handle, data.as_slice()), (value, &[0, 60 + beat][..]));
@@ -264,12 +266,15 @@ fn notifications(sim: &mut Sim, value: u16, count: u8) {
 fn a_central_finds_a_heart_rate_sensor_discovers_and_subscribes() {
     let mut sim = ready_pair();
     connect(&mut sim);
-    assert!(at(&mut sim, 1).host.exchange_mtu());
+    assert!(at(&mut sim, 1).host.exchange_mtu(1));
     assert_eq!(done(&mut sim), Ok(()));
-    assert_eq!(at(&mut sim, 1).host.connection().unwrap().2, att::MAX_MTU);
+    assert_eq!(at(&mut sim, 1).host.connection(1).unwrap().2, att::MAX_MTU);
     assert_eq!(
-        wait(&mut sim, 0, 100_000, |e| matches!(e, HostEvent::MtuExchanged { .. })),
-        HostEvent::MtuExchanged { mtu: 65 }
+        wait(&mut sim, 0, 100_000, |e| matches!(
+            e,
+            HostEvent::MtuExchanged { conn: 1, .. }
+        )),
+        HostEvent::MtuExchanged { conn: 1, mtu: 65 }
     );
     let (value, _) = subscribe(&mut sim);
     notifications(&mut sim, value, 5);
@@ -278,19 +283,19 @@ fn a_central_finds_a_heart_rate_sensor_discovers_and_subscribes() {
     let found: Vec<Found> = at(&mut sim, 1).host.found().collect();
     let _ = found;
     let location = at(&mut sim, 0).host.server.handle_of(HRS, LOCATION).unwrap();
-    assert!(at(&mut sim, 1).host.read(location));
+    assert!(at(&mut sim, 1).host.read(1, location));
     assert_eq!(done(&mut sim), Ok(()));
     assert_eq!(at(&mut sim, 1).host.read_value(), &[1]);
     let control = at(&mut sim, 0).host.server.handle_of(HRS, CONTROL_POINT).unwrap();
-    assert!(at(&mut sim, 1).host.write(control, &[1]));
+    assert!(at(&mut sim, 1).host.write(1, control, &[1]));
     assert_eq!(done(&mut sim), Ok(()));
     assert_eq!(
         wait(&mut sim, 0, 100_000, |e| matches!(e, HostEvent::Server(_))),
         HostEvent::Server(ServerEvent::Written { handle: control })
     );
-    assert!(at(&mut sim, 1).host.write(control, &[1, 2]));
+    assert!(at(&mut sim, 1).host.write(1, control, &[1, 2]));
     assert_eq!(done(&mut sim), Err(err::INVALID_ATTRIBUTE_VALUE_LENGTH));
-    assert!(at(&mut sim, 1).host.read(value));
+    assert!(at(&mut sim, 1).host.read(1, value));
     assert_eq!(done(&mut sim), Err(err::READ_NOT_PERMITTED));
 
     // Notifications longer than a data PDU, in two of them, now the MTU's 65.
@@ -306,7 +311,7 @@ fn a_central_finds_a_heart_rate_sensor_discovers_and_subscribes() {
     // An indication, confirmed.
     let alert = at(&mut sim, 0).host.server.handle_of(Uuid::U16(0x1811), ALERT).unwrap();
     assert!(!at(&mut sim, 0).host.indicate(alert, &[9]), "not subscribed");
-    assert!(at(&mut sim, 1).host.write(alert + 1, &[2, 0]));
+    assert!(at(&mut sim, 1).host.write(1, alert + 1, &[2, 0]));
     assert_eq!(done(&mut sim), Ok(()));
     assert!(at(&mut sim, 0).host.indicate(alert, &[9]));
     assert!(!at(&mut sim, 0).host.indicate(alert, &[10]), "one at a time");
@@ -323,13 +328,14 @@ fn a_central_finds_a_heart_rate_sensor_discovers_and_subscribes() {
         latency: 0,
         timeout: 400,
     };
-    at(&mut sim, 0).host.update_connection(slower);
+    at(&mut sim, 0).host.update_connection(1, slower);
     assert_eq!(
         wait(&mut sim, 1, 1_000_000, |e| matches!(
             e,
             HostEvent::ConnParamsRequested { .. }
         )),
         HostEvent::ConnParamsRequested {
+            conn: 1,
             params: slower,
             accepted: true
         }
@@ -337,16 +343,22 @@ fn a_central_finds_a_heart_rate_sensor_discovers_and_subscribes() {
     assert_eq!(
         wait(&mut sim, 0, 1_000_000, |e| matches!(
             e,
-            HostEvent::ConnParamsUpdated { .. }
+            HostEvent::ConnParamsUpdated { conn: 1, .. }
         )),
-        HostEvent::ConnParamsUpdated { params: slower }
+        HostEvent::ConnParamsUpdated {
+            conn: 1,
+            params: slower
+        }
     );
     assert_eq!(
         wait(&mut sim, 1, 1_000_000, |e| matches!(
             e,
-            HostEvent::ConnParamsUpdated { .. }
+            HostEvent::ConnParamsUpdated { conn: 1, .. }
         )),
-        HostEvent::ConnParamsUpdated { params: slower }
+        HostEvent::ConnParamsUpdated {
+            conn: 1,
+            params: slower
+        }
     );
     notifications(&mut sim, value, 2);
 
@@ -356,19 +368,19 @@ fn a_central_finds_a_heart_rate_sensor_discovers_and_subscribes() {
         .set_channel_map(ChannelMap([0x00, 0xff, 0x00, 0x00, 0x00]));
     sim.run_for(600_000);
     assert_eq!(
-        sim.ll(0).connection().unwrap().channel_map,
+        sim.ll(0).connection(1).unwrap().channel_map,
         ChannelMap([0x00, 0xff, 0x00, 0x00, 0x00])
     );
     notifications(&mut sim, value, 2);
 
-    at(&mut sim, 1).host.disconnect(0x13);
+    at(&mut sim, 1).host.disconnect(1, 0x13);
     assert_eq!(
         wait(&mut sim, 0, 1_000_000, |e| matches!(e, HostEvent::Disconnected { .. })),
-        HostEvent::Disconnected { reason: 0x13 }
+        HostEvent::Disconnected { conn: 1, reason: 0x13 }
     );
     assert_eq!(
         wait(&mut sim, 1, 1_000_000, |e| matches!(e, HostEvent::Disconnected { .. })),
-        HostEvent::Disconnected { reason: 0x16 }
+        HostEvent::Disconnected { conn: 1, reason: 0x16 }
     );
     assert!(!at(&mut sim, 0).host.notify(value, &[0, 1]), "no one to notify");
 }
@@ -433,20 +445,21 @@ fn a_peripheral_never_takes_an_update_request_and_sig_rejects_what_it_doesnt_kno
             .iter()
             .any(|e| matches!(e, HostEvent::ConnParamsRequested { .. }))
     );
-    assert_eq!(sim.ll(0).connection().unwrap().params, PARAMS);
+    assert_eq!(sim.ll(0).connection(1).unwrap().params, PARAMS);
     // And an invalid request to a central is answered, and rejected.
     let bad = ConnParams {
         interval: 3,
         latency: 0,
         timeout: 400,
     };
-    at(&mut sim, 0).host.update_connection(bad);
+    at(&mut sim, 0).host.update_connection(1, bad);
     assert_eq!(
         wait(&mut sim, 1, 1_000_000, |e| matches!(
             e,
             HostEvent::ConnParamsRequested { .. }
         )),
         HostEvent::ConnParamsRequested {
+            conn: 1,
             params: bad,
             accepted: false
         }
@@ -457,6 +470,7 @@ fn a_peripheral_never_takes_an_update_request_and_sig_rejects_what_it_doesnt_kno
             HostEvent::ConnParamsRequested { .. }
         )),
         HostEvent::ConnParamsRequested {
+            conn: 1,
             params: PARAMS,
             accepted: false
         }
@@ -504,6 +518,7 @@ fn pairing_pair() -> Sim {
                 seed: 3,
                 csa2: true,
                 aes: Some(hermes_crypto::aes::encrypt_block),
+                max_conn: 1,
             }),
             host: Host::new(HostConfig {
                 address: PERIPHERAL,
@@ -525,6 +540,7 @@ fn pairing_pair() -> Sim {
                 seed: 5,
                 csa2: true,
                 aes: Some(hermes_crypto::aes::encrypt_block),
+                max_conn: 1,
             }),
             host: Host::new(HostConfig {
                 address: CENTRAL,
@@ -552,14 +568,20 @@ fn pairing_over_the_air_agrees_on_a_key_from_either_end() {
     for central_asks in [true, false] {
         let mut sim = pairing_pair();
         connect(&mut sim);
-        assert!(at(&mut sim, if central_asks { 1 } else { 0 }).host.pair());
+        assert!(at(&mut sim, if central_asks { 1 } else { 0 }).host.pair(1));
         for node in [0, 1] {
             assert_eq!(
-                wait(&mut sim, node, 3_000_000, |e| matches!(e, HostEvent::Paired { .. })),
-                HostEvent::Paired { result: Ok(()) }
+                wait(&mut sim, node, 3_000_000, |e| matches!(
+                    e,
+                    HostEvent::Paired { conn: 1, .. }
+                )),
+                HostEvent::Paired {
+                    conn: 1,
+                    result: Ok(())
+                }
             );
         }
-        let (a, b) = (at(&mut sim, 0).host.ltk(), at(&mut sim, 1).host.ltk());
+        let (a, b) = (at(&mut sim, 0).host.ltk(1), at(&mut sim, 1).host.ltk(1));
         assert!(a.is_some());
         assert_eq!(a, b, "the same LTK at both ends");
     }
@@ -568,7 +590,7 @@ fn pairing_over_the_air_agrees_on_a_key_from_either_end() {
 // Encryption and bonding: §7.67.
 
 fn disconnect(sim: &mut Sim) {
-    at(sim, 1).host.disconnect(0x13);
+    at(sim, 1).host.disconnect(1, 0x13);
     for node in [0, 1] {
         wait(sim, node, 2_000_000, |e| matches!(e, HostEvent::Disconnected { .. }));
     }
@@ -579,27 +601,47 @@ fn pairing_encrypts_distributes_identities_and_bonds_from_either_end() {
     for central_asks in [true, false] {
         let mut sim = pairing_pair();
         connect(&mut sim);
-        assert!(at(&mut sim, if central_asks { 1 } else { 0 }).host.pair());
+        assert!(at(&mut sim, if central_asks { 1 } else { 0 }).host.pair(1));
         for node in [0, 1] {
             assert_eq!(
-                wait(&mut sim, node, 3_000_000, |e| matches!(e, HostEvent::Paired { .. })),
-                HostEvent::Paired { result: Ok(()) }
+                wait(&mut sim, node, 3_000_000, |e| matches!(
+                    e,
+                    HostEvent::Paired { conn: 1, .. }
+                )),
+                HostEvent::Paired {
+                    conn: 1,
+                    result: Ok(())
+                }
             );
             assert_eq!(
-                wait(&mut sim, node, 1_000_000, |e| matches!(e, HostEvent::Encrypted { .. })),
-                HostEvent::Encrypted { result: Ok(()) }
+                wait(&mut sim, node, 1_000_000, |e| matches!(
+                    e,
+                    HostEvent::Encrypted { conn: 1, .. }
+                )),
+                HostEvent::Encrypted {
+                    conn: 1,
+                    result: Ok(())
+                }
             );
         }
-        let ltk = at(&mut sim, 0).host.ltk().unwrap();
+        let ltk = at(&mut sim, 0).host.ltk(1).unwrap();
         // Each has the other's identity, and the key.
         for (node, peer, irk) in [(0, CENTRAL, [0x22; 16]), (1, PERIPHERAL, [0x11; 16])] {
-            let bonded = wait(&mut sim, node, 1_000_000, |e| matches!(e, HostEvent::Bonded { .. }));
+            let bonded = wait(&mut sim, node, 1_000_000, |e| {
+                matches!(e, HostEvent::Bonded { conn: 1, .. })
+            });
             let expected = Bond {
                 peer,
                 ltk,
                 peer_irk: Some(irk),
             };
-            assert_eq!(bonded, HostEvent::Bonded { bond: expected });
+            assert_eq!(
+                bonded,
+                HostEvent::Bonded {
+                    conn: 1,
+                    bond: expected
+                }
+            );
             assert_eq!(at(&mut sim, node).host.bond(peer), Some(expected));
         }
         // Data goes on, encrypted.
@@ -614,29 +656,37 @@ fn a_bond_encrypts_the_next_connection_without_pairing() {
     for central_asks in [true, false] {
         let mut sim = pairing_pair();
         connect(&mut sim);
-        at(&mut sim, 1).host.pair();
+        at(&mut sim, 1).host.pair(1);
         for node in [0, 1] {
-            wait(&mut sim, node, 3_000_000, |e| matches!(e, HostEvent::Bonded { .. }));
+            wait(&mut sim, node, 3_000_000, |e| {
+                matches!(e, HostEvent::Bonded { conn: 1, .. })
+            });
         }
         disconnect(&mut sim);
         at(&mut sim, 0).events.clear();
         at(&mut sim, 1).events.clear();
         connect(&mut sim);
         // A central encrypts with what it has; a peripheral's Security Request has its central do so.
-        assert!(at(&mut sim, if central_asks { 1 } else { 0 }).host.pair());
+        assert!(at(&mut sim, if central_asks { 1 } else { 0 }).host.pair(1));
         for node in [0, 1] {
             assert_eq!(
-                wait(&mut sim, node, 2_000_000, |e| matches!(e, HostEvent::Encrypted { .. })),
-                HostEvent::Encrypted { result: Ok(()) }
+                wait(&mut sim, node, 2_000_000, |e| matches!(
+                    e,
+                    HostEvent::Encrypted { conn: 1, .. }
+                )),
+                HostEvent::Encrypted {
+                    conn: 1,
+                    result: Ok(())
+                }
             );
             assert!(
                 !at(&mut sim, node)
                     .events
                     .iter()
-                    .any(|e| matches!(e, HostEvent::Paired { .. })),
+                    .any(|e| matches!(e, HostEvent::Paired { conn: 1, .. })),
                 "no pairing the second time"
             );
-            assert!(at(&mut sim, node).host.is_encrypted());
+            assert!(at(&mut sim, node).host.is_encrypted(1));
         }
         // Not a pairing PDU on air the second time: only the link layer's procedure.
         let smp_since = sim
@@ -654,9 +704,11 @@ fn a_bond_encrypts_the_next_connection_without_pairing() {
 fn a_peripheral_that_lost_its_bond_refuses_the_key() {
     let mut sim = pairing_pair();
     connect(&mut sim);
-    at(&mut sim, 1).host.pair();
+    at(&mut sim, 1).host.pair(1);
     for node in [0, 1] {
-        wait(&mut sim, node, 3_000_000, |e| matches!(e, HostEvent::Bonded { .. }));
+        wait(&mut sim, node, 3_000_000, |e| {
+            matches!(e, HostEvent::Bonded { conn: 1, .. })
+        });
     }
     disconnect(&mut sim);
     // The peripheral forgets, as one reset without settings would, and bonds with someone else instead: its key
@@ -668,14 +720,18 @@ fn a_peripheral_that_lost_its_bond_refuses_the_key() {
     at(&mut sim, 0).host.bonds = Queue::new();
     at(&mut sim, 0).host.add_bond(other);
     connect(&mut sim);
-    at(&mut sim, 1).host.pair();
+    at(&mut sim, 1).host.pair(1);
     assert_eq!(
-        wait(&mut sim, 1, 2_000_000, |e| matches!(e, HostEvent::Encrypted { .. })),
+        wait(&mut sim, 1, 2_000_000, |e| matches!(
+            e,
+            HostEvent::Encrypted { conn: 1, .. }
+        )),
         HostEvent::Encrypted {
+            conn: 1,
             result: Err(crate::bluetooth::ll::error::PIN_OR_KEY_MISSING)
         }
     );
-    assert!(!at(&mut sim, 1).host.is_encrypted());
+    assert!(!at(&mut sim, 1).host.is_encrypted(1));
 }
 
 #[test]
@@ -707,9 +763,11 @@ fn bonds_keep_the_newest_and_round_trip_as_bytes() {
 fn a_key_asked_for_by_a_rand_and_ediv_isnt_a_secure_connections_one() {
     let mut sim = pairing_pair();
     connect(&mut sim);
-    at(&mut sim, 1).host.pair();
+    at(&mut sim, 1).host.pair(1);
     for node in [0, 1] {
-        wait(&mut sim, node, 3_000_000, |e| matches!(e, HostEvent::Bonded { .. }));
+        wait(&mut sim, node, 3_000_000, |e| {
+            matches!(e, HostEvent::Bonded { conn: 1, .. })
+        });
     }
     disconnect(&mut sim);
     connect(&mut sim);
@@ -718,14 +776,135 @@ fn a_key_asked_for_by_a_rand_and_ediv_isnt_a_secure_connections_one() {
     at(&mut sim, 1)
         .controller
         .ll
-        .start_encryption([1; 8], 0x1234, ltk)
+        .start_encryption(1, [1; 8], 0x1234, ltk)
         .unwrap();
     sim.run_for(500_000);
-    assert!(!at(&mut sim, 0).host.is_encrypted());
+    assert!(!at(&mut sim, 0).host.is_encrypted(1));
+    assert!(at(&mut sim, 0).events.iter().all(|e| !matches!(
+        e,
+        HostEvent::Encrypted {
+            conn: 1,
+            result: Ok(())
+        }
+    )));
+}
+
+// Several connections: §7.67.
+
+const SECOND: Address = Address::new([4, 4, 4, 4, 4, 0xc4], true);
+
+fn node_max(address: Address, services: &'static [Service], seed: u32, max_conn: usize) -> Box<dyn Station> {
+    Box::new(Node {
+        controller: Controller::new(Config {
+            address,
+            seed,
+            csa2: true,
+            aes: Some(hermes_crypto::aes::encrypt_block),
+            max_conn,
+        }),
+        host: Host::new(HostConfig {
+            address,
+            services,
+            smp: None,
+            random,
+            keys: smp::Local::default(),
+            max_bonds: 1,
+        }),
+        events: Vec::new(),
+    })
+}
+
+/// Node `adv` advertises and node `init` connects to it: each one's handle for the connection.
+fn link(sim: &mut Sim, adv: usize, init: usize) -> (u16, u16) {
+    let address = at(sim, adv).host.address();
+    at(sim, adv).host.advertise(100, true, &[2, 1, 6], &[]);
+    at(sim, init).host.connect(address, PARAMS);
+    let connected = |e: &HostEvent| matches!(e, HostEvent::Connected { .. });
+    let HostEvent::Connected { conn: i, .. } = wait(sim, init, 3_000_000, connected) else {
+        unreachable!()
+    };
+    let HostEvent::Connected { conn: a, .. } = wait(sim, adv, 200_000, connected) else {
+        unreachable!()
+    };
+    (a, i)
+}
+
+/// The heart-rate measurement's value handle and its CCCD in `DB`'s layout: the service, the characteristic's
+/// declaration, its value and its CCCD.
+const MEASUREMENT_VALUE: u16 = 3;
+const MEASUREMENT_CCCD: u16 = 4;
+
+fn subscribe_to(sim: &mut Sim, node: usize, conn: u16) {
+    assert!(at(sim, node).host.write(conn, MEASUREMENT_CCCD, &[1, 0]));
+    assert_eq!(
+        wait(sim, node, 1_000_000, |e| matches!(e, HostEvent::ClientDone { .. })),
+        HostEvent::ClientDone { result: Ok(()) }
+    );
+}
+
+#[test]
+fn a_central_is_notified_by_two_sensors_each_on_its_own_connection() {
+    let mut sim = Sim::new(vec![
+        node_max(PERIPHERAL, &DB, 3, 1),
+        node_max(CENTRAL, &NONE, 5, 2),
+        node_max(SECOND, &DB, 9, 1),
+    ]);
+    for n in 0..3 {
+        wait(&mut sim, n, 100_000, |e| *e == HostEvent::Ready);
+    }
+    let (_, first) = link(&mut sim, 0, 1);
+    let (_, second) = link(&mut sim, 2, 1);
+    assert_ne!(first, second);
+    assert_eq!(at(&mut sim, 1).host.connections().count(), 2);
+    subscribe_to(&mut sim, 1, first);
+    subscribe_to(&mut sim, 1, second);
+    for beat in 0..5u8 {
+        assert!(at(&mut sim, 0).host.notify(MEASUREMENT_VALUE, &[0, 60 + beat]));
+        assert!(at(&mut sim, 2).host.notify(MEASUREMENT_VALUE, &[0, 90 + beat]));
+        for _ in 0..2 {
+            let e = wait(&mut sim, 1, 500_000, |e| matches!(e, HostEvent::Notification { .. }));
+            let HostEvent::Notification { conn, data, .. } = e else {
+                unreachable!()
+            };
+            let from_first = conn == first;
+            assert_eq!(
+                data.as_slice(),
+                [0, if from_first { 60 } else { 90 } + beat],
+                "on {}",
+                conn
+            );
+        }
+    }
+}
+
+#[test]
+fn a_sensor_with_two_centrals_keeps_each_ones_subscription() {
+    let mut sim = Sim::new(vec![
+        node_max(PERIPHERAL, &DB, 3, 2),
+        node_max(CENTRAL, &NONE, 5, 1),
+        node_max(SECOND, &NONE, 9, 1),
+    ]);
+    for n in 0..3 {
+        wait(&mut sim, n, 100_000, |e| *e == HostEvent::Ready);
+    }
+    let (_, c1) = link(&mut sim, 0, 1);
+    let (_, c2) = link(&mut sim, 0, 2);
+    // Only the first central subscribes: the second hears nothing, and reads its CCCD as never written.
+    subscribe_to(&mut sim, 1, c1);
+    assert!(at(&mut sim, 0).host.notify(MEASUREMENT_VALUE, &[0, 77]));
+    let e = wait(&mut sim, 1, 500_000, |e| matches!(e, HostEvent::Notification { .. }));
+    assert!(matches!(e, HostEvent::Notification { .. }));
+    sim.run_for(300_000);
     assert!(
-        at(&mut sim, 0)
+        at(&mut sim, 2)
             .events
             .iter()
-            .all(|e| !matches!(e, HostEvent::Encrypted { result: Ok(()) }))
+            .all(|e| !matches!(e, HostEvent::Notification { .. }))
     );
+    assert!(at(&mut sim, 2).host.read(c2, MEASUREMENT_CCCD));
+    assert_eq!(
+        wait(&mut sim, 2, 1_000_000, |e| matches!(e, HostEvent::ClientDone { .. })),
+        HostEvent::ClientDone { result: Ok(()) }
+    );
+    assert_eq!(at(&mut sim, 2).host.read_value(), [0, 0]);
 }

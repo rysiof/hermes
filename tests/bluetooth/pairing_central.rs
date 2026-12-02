@@ -29,19 +29,21 @@ hermes::ktest! {
         };
         bluetooth::stop_scan().unwrap();
         bluetooth::connect(peer, PARAMS).unwrap();
-        assert!(matches!(bluetooth::wait_for(10_000, |e| matches!(e, Event::Connected { .. })), Some(Event::Connected { .. })));
+        let Some(Event::Connected { conn, .. }) = bluetooth::wait_for(10_000, |e| matches!(e, Event::Connected { .. })) else {
+            panic!("not connected");
+        };
 
-        bluetooth::pair().unwrap();
+        bluetooth::pair(conn).unwrap();
         let e = bluetooth::wait_for(20_000, |e| matches!(e, Event::Paired { .. }));
-        assert_eq!(e, Some(Event::Paired { result: Ok(()) }));
-        assert!(bluetooth::ltk().is_some());
+        assert_eq!(e, Some(Event::Paired { conn, result: Ok(()) }));
+        assert!(bluetooth::ltk(conn).is_some());
         // The central encrypts with it at once: encryption_central has what comes after, §7.67.
         let e = bluetooth::wait_for(5_000, |e| matches!(e, Event::Encrypted { .. }));
-        assert_eq!(e, Some(Event::Encrypted { result: Ok(()) }));
+        assert_eq!(e, Some(Event::Encrypted { conn, result: Ok(()) }));
 
-        bluetooth::disconnect(0x13).unwrap();
+        bluetooth::disconnect(conn, 0x13).unwrap();
         let e = bluetooth::wait_for(5_000, |e| matches!(e, Event::Disconnected { .. }));
-        assert_eq!(e, Some(Event::Disconnected { reason: 0x16 }));
+        assert_eq!(e, Some(Event::Disconnected { conn, reason: 0x16 }));
     }
 }
 

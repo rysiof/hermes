@@ -234,7 +234,7 @@ pub fn random_from(rng: usize, out: &mut [u8]) {
 
 /// Sets the radio and its timers up, and the controller with the chip's own address, which it returns. `news` is
 /// called, from an interrupt, when there's something for the host.
-pub fn init(p: &Peripherals, csa2: bool, aes: Option<Aes>, news: fn()) -> Address {
+pub fn init(p: &Peripherals, csa2: bool, aes: Option<Aes>, max_conn: usize, news: fn()) -> Address {
     let ficr = Regs(p.ficr);
     let address = Address::random_static(ficr.read(FICR_DEVICEADDR0), ficr.read(FICR_DEVICEADDR1) as u16);
     let mut seed = [0u8; 4];
@@ -276,6 +276,7 @@ pub fn init(p: &Peripherals, csa2: bool, aes: Option<Aes>, news: fn()) -> Addres
         seed: u32::from_le_bytes(seed),
         csa2,
         aes,
+        max_conn,
     };
     NEWS.with(|n| *n = Some(news));
     RADIO.with(|r| {

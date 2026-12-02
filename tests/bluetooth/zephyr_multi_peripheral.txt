@@ -1,0 +1,6 @@
+# Zephyr's peripheral_hr, v2.6.0, one of two that one central holds at once: connected, subscribed to, notifying,
+# and let go.
+Advertising successfully started
+Connected
+.*HRS notifications enabled.*
+Disconnected \(reason 0x13\)

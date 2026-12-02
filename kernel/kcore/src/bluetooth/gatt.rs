@@ -147,6 +147,29 @@ impl Server {
         self.mtu = att::DEFAULT_MTU;
     }
 
+    /// What's each client's own, its CCCDs and its ATT_MTU, swapped with `session`: the host keeps one for each
+    /// connection, and the server has the one it's answering. The values are everyone's. §7.67.
+    pub fn swap_session(&mut self, session: &mut Session) {
+        core::mem::swap(&mut self.cccd, &mut session.cccd);
+        core::mem::swap(&mut self.mtu, &mut session.mtu);
+    }
+}
+
+/// One client's CCCDs and ATT_MTU, kept while the server answers another's.
+#[derive(Clone, Copy, Debug)]
+pub struct Session {
+    cccd: [u16; MAX_CHARACTERISTICS],
+    mtu: u16,
+}
+
+impl Session {
+    pub const NEW: Self = Self {
+        cccd: [0; MAX_CHARACTERISTICS],
+        mtu: att::DEFAULT_MTU,
+    };
+}
+
+impl Server {
     fn find(&self, handle: u16) -> Option<(Attribute, Option<&'static Characteristic>)> {
         layout(self.services)
             .find(|&(h, _, _)| h == handle)

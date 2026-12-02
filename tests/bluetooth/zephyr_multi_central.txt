@@ -1,0 +1,7 @@
+# Zephyr's central_hr, v2.6.0, with a heart-rate sensor that's a central of its own sensor at the same time:
+# connected, subscribed, notified, and let go.
+Scanning successfully started
+Connected: C0:00:11:22:33:44 \(random\)
+\[SUBSCRIBED\]
+\[NOTIFICATION\].*
+Disconnected: C0:00:11:22:33:44 \(random\) \(reason 0x13\)

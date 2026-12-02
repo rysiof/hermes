@@ -208,3 +208,74 @@ hermes_air_test(
     },
     transcripts = {"zephyr_bond_central.txt": "zephyr"},
 )
+
+# Several connections, BT_MAX_CONN: a central with two of Zephyr's peripherals, and a node that's a peripheral to
+# Zephyr's central and a central to a peripheral of Hermes's at once: §7.67.
+hermes_image(
+    name = "multi_central",
+    srcs = ["multi_central.rs"],
+    boards = _BOARD,
+    conf = "multi.conf",
+)
+
+hermes_air_test(
+    name = "multi_central_test",
+    board = "nrf52840dk",
+    kinds = {
+        "zephyr1": "stranger",
+        "zephyr2": "stranger",
+    },
+    node_commands = {
+        "central": ficr_address("0x55667788"),
+        "zephyr1": ficr_address("0xaabbcc01"),
+        "zephyr2": ficr_address("0xaabbcc02"),
+    },
+    nodes = {
+        ":multi_central_nrf52840dk": "central",
+        "@zephyr_peripheral_hr//file": "zephyr1",
+        # The same ELF again, as a node of its own.
+        "//tests/bluetooth:zephyr_peripheral_hr_copy": "zephyr2",
+    },
+    transcripts = {
+        "zephyr_multi_peripheral.txt": "zephyr1",
+        "zephyr_multi_peripheral_copy.txt": "zephyr2",
+    },
+)
+
+hermes_image(
+    name = "multi_role",
+    srcs = ["multi_role.rs"],
+    boards = _BOARD,
+    conf = "multi.conf",
+)
+
+hermes_image(
+    name = "multi_sensor",
+    srcs = ["multi_sensor.rs"],
+    boards = _BOARD,
+    conf = "peripheral.conf",
+)
+
+hermes_air_test(
+    name = "multi_role_test",
+    board = "nrf52840dk",
+    kinds = {"zephyr": "stranger"},
+    node_commands = {
+        "node": ficr_address("0x11223344"),
+        "sensor": ficr_address("0x0eee0001"),
+    },
+    nodes = {
+        ":multi_role_nrf52840dk": "node",
+        ":multi_sensor_nrf52840dk": "sensor",
+        "@zephyr_central_hr//file": "zephyr",
+    },
+    transcripts = {"zephyr_multi_central.txt": "zephyr"},
+)
+
+# Zephyr's peripheral_hr once more, for a second node: a node's image is a label of its own.
+genrule(
+    name = "zephyr_peripheral_hr_copy",
+    srcs = ["@zephyr_peripheral_hr//file"],
+    outs = ["zephyr_peripheral_hr_copy.elf"],
+    cmd = "cp $< $@",
+)

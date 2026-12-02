@@ -37,6 +37,16 @@ config BT_CTLR_LE_ENC
 	  docs/DESIGN.md §7.67. Without it, LL_ENC_REQ is answered with
 	  LL_UNKNOWN_RSP.
 
+config BT_MAX_CONN
+	int "How many connections at once"
+	range 1 4
+	default 1
+	depends on BT_CTLR
+	help
+	  In either role, each with its own events, which the link layer
+	  keeps apart, and a central puts its new connections' anchors
+	  between its others'. docs/DESIGN.md §7.67.
+
 config BT_BROADCASTER
 	bool "Advertising"
 	default y

@@ -25,7 +25,7 @@ fn print_ltk(ltk: &[u8; 16]) {
     println!("air-check ltk: {}", core::str::from_utf8(&hex).unwrap());
 }
 
-fn connect() -> bluetooth::Address {
+fn connect() -> (bluetooth::Conn, bluetooth::Address) {
     bluetooth::scan(true, 60, 30, true).unwrap();
     let peer = loop {
         match bluetooth::next_event(10_000) {
@@ -43,17 +43,17 @@ fn connect() -> bluetooth::Address {
     };
     bluetooth::stop_scan().unwrap();
     bluetooth::connect(peer, PARAMS).unwrap();
-    assert!(matches!(
-        bluetooth::wait_for(10_000, |e| matches!(e, Event::Connected { .. })),
-        Some(Event::Connected { .. })
-    ));
-    peer
+    let Some(Event::Connected { conn, .. }) = bluetooth::wait_for(10_000, |e| matches!(e, Event::Connected { .. }))
+    else {
+        panic!("not connected");
+    };
+    (conn, peer)
 }
 
 /// Subscribes to the heart rate, and waits for `count` notifications, encrypted.
-fn subscribe(count: usize) {
-    let (start, end) = client::discover_service(Uuid::U16(0x180d)).unwrap();
-    let chars = client::discover_characteristics(start, end).unwrap();
+fn subscribe(conn: bluetooth::Conn, count: usize) {
+    let (start, end) = client::discover_service(conn, Uuid::U16(0x180d)).unwrap();
+    let chars = client::discover_characteristics(conn, start, end).unwrap();
     let (measurement, _) = find_characteristic(chars.iter(), Uuid::U16(0x2a37)).unwrap();
     let next = chars
         .iter()
@@ -63,57 +63,57 @@ fn subscribe(count: usize) {
         })
         .min()
         .unwrap_or(end);
-    let descriptors = client::discover_descriptors(measurement + 1, next).unwrap();
+    let descriptors = client::discover_descriptors(conn, measurement + 1, next).unwrap();
     let cccd = bluetooth::cccd_of(descriptors.iter(), measurement).unwrap();
-    client::subscribe(cccd, true, false).unwrap();
-    notified(count);
+    client::subscribe(conn, cccd, true, false).unwrap();
+    notified(conn, count);
 }
 
-fn notified(count: usize) {
+fn notified(conn: bluetooth::Conn, count: usize) {
     for _ in 0..count {
         assert!(matches!(
             bluetooth::wait_for(5_000, |e| matches!(e, Event::Notification { .. })),
             Some(Event::Notification { .. })
         ));
-        assert!(bluetooth::is_encrypted());
+        assert!(bluetooth::is_encrypted(conn));
     }
 }
 
-fn disconnect() {
-    bluetooth::disconnect(0x13).unwrap();
+fn disconnect(conn: bluetooth::Conn) {
+    bluetooth::disconnect(conn, 0x13).unwrap();
     let e = bluetooth::wait_for(5_000, |e| matches!(e, Event::Disconnected { .. }));
-    assert_eq!(e, Some(Event::Disconnected { reason: 0x16 }));
+    assert_eq!(e, Some(Event::Disconnected { conn, reason: 0x16 }));
 }
 
 hermes::ktest! {
     fn pairs_bonds_changes_the_key_and_encrypts_again_from_the_bond() {
         bluetooth::enable(&NONE).unwrap();
-        let peer = connect();
-        bluetooth::pair().unwrap();
-        assert_eq!(bluetooth::wait_for(20_000, |e| matches!(e, Event::Paired { .. })), Some(Event::Paired { result: Ok(()) }));
-        let ltk = bluetooth::ltk().unwrap();
+        let (conn, peer) = connect();
+        bluetooth::pair(conn).unwrap();
+        assert_eq!(bluetooth::wait_for(20_000, |e| matches!(e, Event::Paired { .. })), Some(Event::Paired { conn, result: Ok(()) }));
+        let ltk = bluetooth::ltk(conn).unwrap();
         print_ltk(&ltk);
-        assert_eq!(bluetooth::wait_for(5_000, |e| matches!(e, Event::Encrypted { .. })), Some(Event::Encrypted { result: Ok(()) }));
+        assert_eq!(bluetooth::wait_for(5_000, |e| matches!(e, Event::Encrypted { .. })), Some(Event::Encrypted { conn, result: Ok(()) }));
         // Zephyr, with no privacy, gives no identity of its own; it takes this one's.
-        let Some(Event::Bonded { bond }) = bluetooth::wait_for(5_000, |e| matches!(e, Event::Bonded { .. })) else {
+        let Some(Event::Bonded { bond, .. }) = bluetooth::wait_for(5_000, |e| matches!(e, Event::Bonded { .. })) else {
             panic!("not bonded");
         };
         assert_eq!((bond.peer, bond.ltk, bond.peer_irk), (peer, ltk, None));
-        subscribe(2);
+        subscribe(conn, 2);
 
         // Asked again while encrypted, with a bond: the key's changed, LL_PAUSE_ENC_REQ first.
-        bluetooth::pair().unwrap();
-        assert_eq!(bluetooth::wait_for(5_000, |e| matches!(e, Event::Encrypted { .. })), Some(Event::Encrypted { result: Ok(()) }));
-        notified(2);
-        disconnect();
+        bluetooth::pair(conn).unwrap();
+        assert_eq!(bluetooth::wait_for(5_000, |e| matches!(e, Event::Encrypted { .. })), Some(Event::Encrypted { conn, result: Ok(()) }));
+        notified(conn, 2);
+        disconnect(conn);
 
         // Back, and encrypted from the bond: an Encrypted with no Paired before it.
-        connect();
-        bluetooth::pair().unwrap();
+        let (conn, _) = connect();
+        bluetooth::pair(conn).unwrap();
         let e = bluetooth::wait_for(10_000, |e| matches!(e, Event::Paired { .. } | Event::Encrypted { .. }));
-        assert_eq!(e, Some(Event::Encrypted { result: Ok(()) }));
-        subscribe(2);
-        disconnect();
+        assert_eq!(e, Some(Event::Encrypted { conn, result: Ok(()) }));
+        subscribe(conn, 2);
+        disconnect(conn);
     }
 }
 

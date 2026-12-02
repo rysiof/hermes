@@ -4,8 +4,9 @@
 //!
 //! Times are a packet's start, its first bit of preamble, except where they say otherwise. A receiver turned on
 //! for a packet is ready [`RX_EARLY_US`] before it can first start, and gives up if no access address has come
-//! [`RX_LATE_US`] after the last moment it could have ended. One state at a time: standby, advertising, scanning
-//! (or initiating, which is scanning for one advertiser), or one connection, as master or slave.
+//! [`RX_LATE_US`] after the last moment it could have ended. Standby, advertising or scanning (or initiating, which
+//! is scanning for one advertiser), and beside that up to [`MAX_CONN`] connections, each as master or slave, whose
+//! events come first: advertising and scanning go between them. See docs/DESIGN.md §7.67.
 
 use super::ccm::{self, Aes, Session};
 use super::chsel::{self, ChannelMap};
@@ -31,8 +32,13 @@ const OUR_SCA: u8 = 5;
 const OUR_PPM: u32 = 50;
 /// The spacing of the advertising PDUs of one advertising event.
 const ADV_CHANNEL_GAP_US: u32 = 200;
-/// The handle of the one connection.
+/// The handle of the first connection: each is its slot's index and one.
 pub const HANDLE: u16 = 0x0001;
+/// The most connections a link layer has room for: `BT_MAX_CONN` may be fewer.
+pub const MAX_CONN: usize = 4;
+/// The least an event of another connection is given, two exchanges of the longest PDUs: one starting later than this
+/// before the next connection's is put off, or the other's skipped.
+const EXCHANGE_US: u32 = 2 * (TIFS_US + airtime(MAX_DATA_PAYLOAD + ccm::MIC_LEN));
 /// The LL version this one answers with: 0x09 is Bluetooth 5.0.
 const VERSION: u8 = 0x09;
 /// Not a company: the SIG's value for none.
@@ -128,6 +134,7 @@ pub mod error {
     pub const DIFFERENT_TRANSACTION_COLLISION: u8 = 0x2a;
     pub const FAILED_TO_BE_ESTABLISHED: u8 = 0x3e;
     pub const MIC_FAILURE: u8 = 0x3d;
+    pub const CONNECTION_LIMIT_EXCEEDED: u8 = 0x09;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -177,6 +184,8 @@ impl ConnParams {
 /// A data channel PDU's payload, and its LLID, on its way between the host and the air.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct DataPdu {
+    /// The connection it's on.
+    pub handle: u16,
     pub llid: u8,
     pub len: u8,
     pub data: [u8; MAX_DATA_PAYLOAD],
@@ -192,6 +201,7 @@ impl DataPdu {
         let len = payload.len().min(MAX_DATA_PAYLOAD);
         data[..len].copy_from_slice(&payload[..len]);
         Self {
+            handle: 0,
             llid,
             len: len as u8,
             data,
@@ -216,6 +226,7 @@ pub enum LlEvent {
         data: Buf<MAX_ADV_DATA>,
     },
     Connected {
+        handle: u16,
         role: Role,
         peer: Address,
         params: ConnParams,
@@ -225,23 +236,28 @@ pub enum LlEvent {
     /// LE Create Connection was cancelled, and no connection made.
     ConnectCancelled,
     Disconnected {
+        handle: u16,
         reason: u8,
     },
     ConnUpdated {
+        handle: u16,
         params: ConnParams,
     },
     /// Data PDUs from the host that the peer has acknowledged.
     Completed {
+        handle: u16,
         count: u8,
     },
     /// The master's asked to encrypt: the slave's host is to give the LTK for this Rand and EDIV, or say it has none.
     LtkRequest {
+        handle: u16,
         rand: [u8; 8],
         ediv: u16,
     },
     /// Encryption started, or didn't, or was started again with a new key: HCI's Encryption Change, or Encryption
     /// Key Refresh Complete.
     EncryptionChanged {
+        handle: u16,
         status: u8,
         enabled: bool,
         refreshed: bool,
@@ -441,7 +457,6 @@ enum State {
     Standby,
     Advertising(Advertising),
     Scanning(Scanning),
-    Connection(Connection),
 }
 
 /// How a link layer's built.
@@ -453,6 +468,8 @@ pub struct Config {
     pub csa2: bool,
     /// AES-128, if it encrypts, `BT_CTLR_LE_ENC`: without, LL_ENC_REQ is answered with LL_UNKNOWN_RSP.
     pub aes: Option<Aes>,
+    /// How many connections it takes at once, `BT_MAX_CONN`, up to [`MAX_CONN`].
+    pub max_conn: usize,
 }
 
 pub struct LinkLayer {
@@ -461,6 +478,12 @@ pub struct LinkLayer {
     aes: Option<Aes>,
     rng: Rng,
     state: State,
+    conns: [Option<Connection>; MAX_CONN],
+    max_conn: usize,
+    /// The connection whose event is under way.
+    active: Option<usize>,
+    /// The connection being worked on: each of the connection's functions is about `conns[cur]`.
+    cur: usize,
     adv_params: AdvParams,
     adv_data: Buf<MAX_ADV_DATA>,
     scan_rsp_data: Buf<MAX_ADV_DATA>,
@@ -468,7 +491,7 @@ pub struct LinkLayer {
     host_map: ChannelMap,
     tx_pdu: [u8; MAX_PDU],
     tx_len: usize,
-    tx: Queue<DataPdu, 8>,
+    tx: [Queue<DataPdu, 8>; MAX_CONN],
     rx: Queue<DataPdu, 8>,
     events: Queue<LlEvent, 16>,
     /// Something's changed what the radio should be doing.
@@ -485,6 +508,10 @@ impl LinkLayer {
             aes: config.aes,
             rng: Rng::new(config.seed),
             state: State::Standby,
+            conns: [None; MAX_CONN],
+            max_conn: config.max_conn.clamp(1, MAX_CONN),
+            active: None,
+            cur: 0,
             adv_params: AdvParams {
                 interval_us: 1_280_000,
                 kind: AdvType::AdvInd,
@@ -500,7 +527,7 @@ impl LinkLayer {
             host_map: ChannelMap::ALL,
             tx_pdu: [0; MAX_PDU],
             tx_len: 0,
-            tx: Queue::new(),
+            tx: [Queue::new(); MAX_CONN],
             rx: Queue::new(),
             events: Queue::new(),
             reschedule: false,
@@ -556,9 +583,10 @@ impl LinkLayer {
         matches!(self.state, State::Scanning(Scanning { initiate: Some(_), .. }))
     }
 
-    pub fn connection(&self) -> Option<ConnInfo> {
-        match &self.state {
-            State::Connection(c) => Some(ConnInfo {
+    /// The connection with `handle`, if it's up.
+    pub fn connection(&self, handle: u16) -> Option<ConnInfo> {
+        match Self::slot(handle).and_then(|i| self.conns[i].as_ref()) {
+            Some(c) => Some(ConnInfo {
                 role: c.role,
                 peer: c.peer,
                 params: c.params,
@@ -567,8 +595,33 @@ impl LinkLayer {
                 counter: c.counter,
                 encrypted: c.enc.tx && c.enc.rx,
             }),
-            _ => None,
+            None => None,
         }
+    }
+
+    /// The handles of the connections that are up.
+    pub fn handles(&self) -> impl Iterator<Item = u16> + '_ {
+        (0..MAX_CONN).filter(|&i| self.conns[i].is_some()).map(|i| i as u16 + 1)
+    }
+
+    /// A handle's slot.
+    fn slot(handle: u16) -> Option<usize> {
+        let i = usize::from(handle).checked_sub(1)?;
+        (i < MAX_CONN).then_some(i)
+    }
+
+    /// Works on the connection with `handle`, if it's up.
+    fn select(&mut self, handle: u16) -> Result<(), u8> {
+        let i = Self::slot(handle)
+            .filter(|&i| self.conns[i].is_some())
+            .ok_or(error::UNKNOWN_CONNECTION)?;
+        self.cur = i;
+        Ok(())
+    }
+
+    /// A slot for a new connection, if there's room for one.
+    fn free_slot(&self) -> Option<usize> {
+        (0..self.max_conn).find(|&i| self.conns[i].is_none())
     }
 
     pub fn features(&self) -> u64 {
@@ -611,6 +664,9 @@ impl LinkLayer {
 
     pub fn set_advertising(&mut self, on: bool, now: Instant) -> Result<(), u8> {
         match (&self.state, on) {
+            (State::Standby, true) if self.adv_params.kind == AdvType::AdvInd && self.free_slot().is_none() => {
+                return Err(error::CONNECTION_LIMIT_EXCEEDED);
+            }
             (State::Standby, true) => {
                 let event_start = now.add(WAKE_AHEAD_US);
                 self.state = State::Advertising(Advertising {
@@ -686,6 +742,9 @@ impl LinkLayer {
         if !matches!(self.state, State::Standby) {
             return Err(error::COMMAND_DISALLOWED);
         }
+        if self.free_slot().is_none() {
+            return Err(error::CONNECTION_LIMIT_EXCEEDED);
+        }
         if !params.is_valid() || scan.window_us > scan.interval_us {
             return Err(error::INVALID_PARAMETERS);
         }
@@ -712,36 +771,32 @@ impl LinkLayer {
     }
 
     /// Sends LL_TERMINATE_IND; the connection ends when the peer acknowledges it, or times out.
-    pub fn disconnect(&mut self, reason: u8) -> Result<(), u8> {
-        if !matches!(self.state, State::Connection(_)) {
-            return Err(error::UNKNOWN_CONNECTION);
-        }
-        if self.tx.iter_terminating() {
+    pub fn disconnect(&mut self, handle: u16, reason: u8) -> Result<(), u8> {
+        self.select(handle)?;
+        if self.tx[self.cur].iter_terminating() {
             return Err(error::COMMAND_DISALLOWED);
         }
-        if self.tx.is_full() {
+        if self.tx[self.cur].is_full() {
             return Err(error::MEMORY_FULL);
         }
         let mut pdu = DataPdu::new(Llid::Control as u8, &[op::TERMINATE_IND, reason]);
         pdu.terminate = true;
-        self.tx
+        self.tx[self.cur]
             .push_front_after_unacked(pdu, self.unacked_head())
             .map_err(|_| error::MEMORY_FULL)
     }
 
     fn unacked_head(&self) -> bool {
-        match &self.state {
-            State::Connection(c) => c.unacked && c.unacked_is_head,
-            _ => false,
-        }
+        self.conns[self.cur].is_some_and(|c| c.unacked && c.unacked_is_head)
     }
 
     /// A master's LE Connection Update: LL_CONNECTION_UPDATE_IND, for an instant six events on.
-    pub fn update_connection(&mut self, params: ConnParams) -> Result<(), u8> {
+    pub fn update_connection(&mut self, handle: u16, params: ConnParams) -> Result<(), u8> {
         if !params.is_valid() {
             return Err(error::INVALID_PARAMETERS);
         }
-        let State::Connection(c) = &mut self.state else {
+        self.select(handle)?;
+        let Some(c) = self.conns[self.cur].as_mut() else {
             return Err(error::UNKNOWN_CONNECTION);
         };
         if c.role != Role::Master {
@@ -765,10 +820,10 @@ impl LinkLayer {
         d.push_u16(params.latency);
         d.push_u16(params.timeout);
         d.push_u16(instant);
-        self.tx
+        self.tx[self.cur]
             .push(DataPdu::new(Llid::Control as u8, d.as_slice()))
             .map_err(|_| error::MEMORY_FULL)?;
-        let State::Connection(c) = &mut self.state else {
+        let Some(c) = self.conns[self.cur].as_mut() else {
             unreachable!()
         };
         c.update = Some(update);
@@ -776,14 +831,24 @@ impl LinkLayer {
         Ok(())
     }
 
-    /// LE Set Host Channel Classification: the channels the host says are usable. A master in a connection moves it
-    /// to them, by LL_CHANNEL_MAP_IND.
+    /// LE Set Host Channel Classification: the channels the host says are usable. A master moves each of its
+    /// connections to them, by LL_CHANNEL_MAP_IND.
     pub fn set_host_channel_map(&mut self, map: ChannelMap) -> Result<(), u8> {
         if !map.is_valid() {
             return Err(error::INVALID_PARAMETERS);
         }
         self.host_map = map;
-        let State::Connection(c) = &mut self.state else {
+        for i in 0..MAX_CONN {
+            if self.conns[i].is_some() {
+                self.cur = i;
+                self.map_one(map)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn map_one(&mut self, map: ChannelMap) -> Result<(), u8> {
+        let Some(c) = self.conns[self.cur].as_mut() else {
             return Ok(());
         };
         if c.role != Role::Master || c.map == map {
@@ -797,10 +862,10 @@ impl LinkLayer {
         d.push(op::CHANNEL_MAP_IND);
         d.extend(&map.0);
         d.push_u16(instant);
-        self.tx
+        self.tx[self.cur]
             .push(DataPdu::new(Llid::Control as u8, d.as_slice()))
             .map_err(|_| error::MEMORY_FULL)?;
-        let State::Connection(c) = &mut self.state else {
+        let Some(c) = self.conns[self.cur].as_mut() else {
             unreachable!()
         };
         c.map_update = Some((instant, map));
@@ -810,17 +875,18 @@ impl LinkLayer {
 
     /// HCI's LE Start Encryption, which only a master's host gives: LL_ENC_REQ with `rand` and `ediv`, for the slave's
     /// host to find `ltk` by, or, if it's encrypted already, LL_PAUSE_ENC_REQ first, Vol 6 Part B 5.1.3.2.
-    pub fn start_encryption(&mut self, rand: [u8; 8], ediv: u16, ltk: [u8; 16]) -> Result<(), u8> {
+    pub fn start_encryption(&mut self, handle: u16, rand: [u8; 8], ediv: u16, ltk: [u8; 16]) -> Result<(), u8> {
         if self.aes.is_none() {
             return Err(error::UNSUPPORTED_FEATURE);
         }
-        let State::Connection(c) = &mut self.state else {
+        self.select(handle)?;
+        let Some(c) = self.conns[self.cur].as_mut() else {
             return Err(error::UNKNOWN_CONNECTION);
         };
         if c.role != Role::Master || c.enc.step != EncStep::Idle {
             return Err(error::COMMAND_DISALLOWED);
         }
-        if self.tx.is_full() {
+        if self.tx[self.cur].is_full() {
             return Err(error::MEMORY_FULL);
         }
         c.enc.rand = rand;
@@ -830,7 +896,7 @@ impl LinkLayer {
         c.enc.refresh = c.enc.tx;
         if c.enc.tx {
             c.enc.step = EncStep::MasterPausing;
-            let _ = self.tx.push(DataPdu::new(Llid::Control as u8, &[op::PAUSE_ENC_REQ]));
+            let _ = self.tx[self.cur].push(DataPdu::new(Llid::Control as u8, &[op::PAUSE_ENC_REQ]));
         } else {
             self.send_enc_req();
         }
@@ -841,7 +907,7 @@ impl LinkLayer {
     fn send_enc_req(&mut self) {
         let skd_m: [u8; 8] = self.random();
         let iv_m: [u8; 4] = self.random();
-        let State::Connection(c) = &mut self.state else { return };
+        let Some(c) = self.conns[self.cur].as_mut() else { return };
         c.enc.skd_m = skd_m;
         c.enc.iv_m = iv_m;
         c.enc.step = EncStep::AwaitingEncRsp;
@@ -851,7 +917,7 @@ impl LinkLayer {
         d.push_u16(c.enc.ediv);
         d.extend(&skd_m);
         d.extend(&iv_m);
-        let _ = self.tx.push(DataPdu::new(Llid::Control as u8, d.as_slice()));
+        let _ = self.tx[self.cur].push(DataPdu::new(Llid::Control as u8, d.as_slice()));
     }
 
     /// SKDs and IVs, and SKDm and IVm: not secrets, as they go on air, but each connection's own, Vol 6 Part B
@@ -868,9 +934,10 @@ impl LinkLayer {
     /// HCI's LE Long Term Key Request Reply, or its Negative Reply with None: the slave's host's answer to
     /// [`LlEvent::LtkRequest`]. With a key, LL_START_ENC_REQ, and what comes is encrypted from now; without,
     /// LL_REJECT_IND, PIN or Key Missing.
-    pub fn ltk_reply(&mut self, ltk: Option<[u8; 16]>) -> Result<(), u8> {
+    pub fn ltk_reply(&mut self, handle: u16, ltk: Option<[u8; 16]>) -> Result<(), u8> {
         let aes = self.aes.ok_or(error::UNSUPPORTED_FEATURE)?;
-        let State::Connection(c) = &mut self.state else {
+        self.select(handle)?;
+        let Some(c) = self.conns[self.cur].as_mut() else {
             return Err(error::UNKNOWN_CONNECTION);
         };
         if c.enc.step != EncStep::AwaitingLtk {
@@ -884,12 +951,12 @@ impl LinkLayer {
                 e.rx_counter = 0;
                 e.rx = true;
                 e.step = EncStep::AwaitingStartEncRsp;
-                let _ = self.tx.push(DataPdu::new(Llid::Control as u8, &[op::START_ENC_REQ]));
+                let _ = self.tx[self.cur].push(DataPdu::new(Llid::Control as u8, &[op::START_ENC_REQ]));
             }
             None => {
                 c.enc.step = EncStep::Idle;
                 c.enc.hold = false;
-                let _ = self.tx.push(DataPdu::new(
+                let _ = self.tx[self.cur].push(DataPdu::new(
                     Llid::Control as u8,
                     &[op::REJECT_IND, error::PIN_OR_KEY_MISSING],
                 ));
@@ -898,54 +965,59 @@ impl LinkLayer {
         Ok(())
     }
 
-    /// How many more data PDUs the host may give.
-    pub fn tx_room(&self) -> usize {
+    /// How many more data PDUs the host may give for the connection with `handle`.
+    pub fn tx_room(&self, handle: u16) -> usize {
         // Two kept for control PDUs, which answers need.
-        8usize.saturating_sub(self.tx.len() + 2)
+        Self::slot(handle).map_or(0, |i| 8usize.saturating_sub(self.tx[i].len() + 2))
     }
 
     /// Queues a data PDU from the host, LLID 1 or 2.
-    pub fn send(&mut self, llid: Llid, payload: &[u8]) -> Result<(), u8> {
-        if !matches!(self.state, State::Connection(_)) {
-            return Err(error::UNKNOWN_CONNECTION);
-        }
+    pub fn send(&mut self, handle: u16, llid: Llid, payload: &[u8]) -> Result<(), u8> {
+        self.select(handle)?;
         if payload.len() > MAX_DATA_PAYLOAD || llid == Llid::Control {
             return Err(error::INVALID_PARAMETERS);
         }
-        if self.tx_room() == 0 {
+        if self.tx_room(handle) == 0 {
             return Err(error::MEMORY_FULL);
         }
         let mut pdu = DataPdu::new(llid as u8, payload);
         pdu.from_host = true;
-        self.tx.push(pdu).map_err(|_| error::MEMORY_FULL)
+        self.tx[self.cur].push(pdu).map_err(|_| error::MEMORY_FULL)
     }
 
     /// An LL control PDU, as if a procedure of this link layer's had sent it: for tests of the peer's answers.
     #[cfg(test)]
-    pub fn queue_control(&mut self, payload: &[u8]) {
-        self.tx.push(DataPdu::new(Llid::Control as u8, payload)).unwrap();
+    pub fn queue_control(&mut self, handle: u16, payload: &[u8]) {
+        self.select(handle).unwrap();
+        self.tx[self.cur]
+            .push(DataPdu::new(Llid::Control as u8, payload))
+            .unwrap();
     }
 
     // What the radio did.
 
     /// It's time, or past it, for what was asked for.
     pub fn wake(&mut self, now: Instant) -> Step {
-        match self.state {
-            State::Standby => Step::IDLE,
-            State::Advertising(_) => self.adv_wake(now),
-            State::Scanning(_) => self.scan_wake(now),
-            State::Connection(_) => self.conn_wake(now),
+        if let Some(i) = self.active {
+            // Woken mid-event, which a driver shouldn't: close it.
+            self.cur = i;
+            return self.close_event(now);
         }
+        self.schedule(now)
     }
 
     /// The Transmit asked for has ended, at `end`.
     pub fn transmitted(&mut self, end: Instant, now: Instant) -> Step {
-        match self.state {
+        if let Some(i) = self.active {
+            self.cur = i;
+            return self.conn_transmitted(end, now);
+        }
+        let step = match self.state {
             State::Standby => Step::IDLE,
             State::Advertising(_) => self.adv_transmitted(end, now),
             State::Scanning(_) => self.scan_transmitted(end, now),
-            State::Connection(_) => self.conn_transmitted(end, now),
-        }
+        };
+        self.fit(step, now)
     }
 
     /// A packet came: its PDU, whether its CRC was right, its RSSI, when its access address ended, and when the
@@ -963,21 +1035,103 @@ impl LinkLayer {
             self.crc_errors += 1;
         }
         let start = address.sub(ADDRESS_US);
-        match self.state {
+        if let Some(i) = self.active {
+            self.cur = i;
+            return self.conn_received(pdu, crc_ok, start, end, now);
+        }
+        let step = match self.state {
             State::Standby => Step::IDLE,
             State::Advertising(_) => self.adv_received(pdu, crc_ok, end, now),
             State::Scanning(_) => self.scan_received(pdu, crc_ok, rssi, end, now),
-            State::Connection(_) => self.conn_received(pdu, crc_ok, start, end, now),
-        }
+        };
+        self.fit(step, now)
     }
 
     /// A Receive's deadline came with no access address.
     pub fn timed_out(&mut self, now: Instant) -> Step {
-        match self.state {
+        if let Some(i) = self.active {
+            self.cur = i;
+            return self.close_event(now);
+        }
+        let step = match self.state {
             State::Standby => Step::IDLE,
             State::Advertising(_) => self.adv_next_channel(now),
             State::Scanning(_) => self.scan_listen(now),
-            State::Connection(_) => self.close_event(now),
+        };
+        self.fit(step, now)
+    }
+
+    // Several connections: Vol 6 Part B 4.5.14, as this does it.
+
+    /// When the next connection event has to start, and its connection, of those that aren't under way.
+    fn next_event(&self) -> Option<(usize, Instant)> {
+        let mut best: Option<(usize, Instant)> = None;
+        for (i, c) in self.conns.iter().enumerate() {
+            if let Some(c) = c {
+                let open = Self::event_open(c);
+                // Compared by their difference, as times wrap.
+                if best.is_none_or(|(_, b)| open.is_before(b)) {
+                    best = Some((i, open));
+                }
+            }
+        }
+        best
+    }
+
+    /// What's next: the soonest connection's event, if it's time, after skipping any that have gone by; or advertising
+    /// or scanning, fitted round it.
+    fn schedule(&mut self, now: Instant) -> Step {
+        self.active = None;
+        for i in 0..MAX_CONN {
+            self.cur = i;
+            // An event too soon to start is missed, and the one after is tried, as a slave's latency would.
+            while let Some(c) = &self.conns[i]
+                && Self::event_open(c).since(now) < MIN_LEAD_US as i32
+            {
+                self.advance(now);
+            }
+        }
+        if let Some((i, open)) = self.next_event()
+            && open.since(now) <= WAKE_AHEAD_US as i32
+        {
+            self.cur = i;
+            return self.conn_wake(now);
+        }
+        let step = match self.state {
+            State::Standby => Step::IDLE,
+            State::Advertising(_) => self.adv_wake(now),
+            State::Scanning(_) => self.scan_wake(now),
+        };
+        self.fit(step, now)
+    }
+
+    /// Advertising's or scanning's `step`, made to leave the next connection event alone: woken for it, and anything
+    /// that would still be on air then put off until after it.
+    fn fit(&mut self, step: Step, now: Instant) -> Step {
+        let Some((_, open)) = self.next_event() else {
+            return step;
+        };
+        let due = open.sub(WAKE_AHEAD_US);
+        let at = match step.action {
+            Action::Transmit { at, .. }
+            | Action::Receive {
+                at, deadline: Some(_), ..
+            } => Some(at),
+            _ => None,
+        };
+        if let Some(at) = at
+            && at.add(EXCHANGE_US).since(open) > 0
+        {
+            // It wouldn't be over in time: after the connection's event, it's tried again.
+            return Step::idle_until(if due.is_before(now) { now } else { due });
+        }
+        let wake = match step.wake {
+            Some(w) if w.is_before(due) => w,
+            _ => due,
+        };
+        Step {
+            action: step.action,
+            wake: Some(wake),
         }
     }
 
@@ -1205,7 +1359,8 @@ impl LinkLayer {
             if end.add(TIFS_US + airtime(34)).since(s.window_end) > 0 {
                 return self.scan_listen(now);
             }
-            let ll = self.connect_params(initiate.params);
+            // CONNECT_IND ends at TIFS and its airtime after this, and the first anchor is reckoned from there.
+            let ll = self.connect_params(initiate.params, end.add(TIFS_US + airtime(34)));
             let use_csa2 = chsel && self.csa2;
             self.set_tx(&AdvPdu::ConnectInd {
                 initiator: self.address,
@@ -1323,12 +1478,13 @@ impl LinkLayer {
         }
     }
 
-    fn connect_params(&mut self, params: ConnParams) -> ConnectParams {
+    /// CONNECT_IND's parameters, for one that ends at `end`.
+    fn connect_params(&mut self, params: ConnParams, end: Instant) -> ConnectParams {
         ConnectParams {
             access_address: self.access_address(),
             crc_init: self.rng.next_u32() & 0xff_ffff,
             win_size: 2,
-            win_offset: 0,
+            win_offset: self.win_offset(params.interval, end.add(1250 + WINDOW_SEND_US)),
             interval: params.interval,
             latency: params.latency,
             timeout: params.timeout,
@@ -1336,6 +1492,31 @@ impl LinkLayer {
             hop: 5 + self.rng.below(12) as u8,
             sca: OUR_SCA,
         }
+    }
+
+    /// The transmit window's offset, in 1.25 ms, that puts a new connection's anchors, `anchor` with none, furthest
+    /// from every other connection's: so that their events don't collide while their intervals are the same. With no
+    /// other connection, none.
+    fn win_offset(&self, interval: u16, anchor: Instant) -> u16 {
+        let mut best = (0u16, 0u32);
+        for k in 0..interval.min(256) {
+            let at = anchor.add(u32::from(k) * 1250);
+            let nearest = self
+                .conns
+                .iter()
+                .flatten()
+                .map(|c| {
+                    let period = Self::interval_us(c);
+                    let phase = at.since(c.anchor).rem_euclid(period as i32) as u32;
+                    phase.min(period - phase)
+                })
+                .min()
+                .unwrap_or(u32::MAX);
+            if nearest > best.1 {
+                best = (k, nearest);
+            }
+        }
+        best.0
     }
 
     // Connections: Vol 6 Part B 4.5.
@@ -1381,32 +1562,38 @@ impl LinkLayer {
         }
     }
 
-    fn connected(&mut self, c: Connection, sca: u8) -> Step {
+    fn connected(&mut self, c: Connection, sca: u8, now: Instant) -> Step {
+        let Some(slot) = self.free_slot() else {
+            // No room, which advertising and initiating were refused for, so never.
+            self.state = State::Standby;
+            return Step::IDLE;
+        };
+        self.cur = slot;
         let _ = self.events.push(LlEvent::Connected {
+            handle: slot as u16 + 1,
             role: c.role,
             peer: c.peer,
             params: c.params,
             csa2: c.csa2,
             master_sca: sca,
         });
-        self.tx.clear();
-        self.rx.clear();
+        self.tx[self.cur].clear();
         let mut c = c;
         c.channel = Self::select_channel(&mut c);
-        let wake = Self::event_open(&c).sub(WAKE_AHEAD_US);
-        self.state = State::Connection(c);
-        Step::idle_until(wake)
+        self.conns[slot] = Some(c);
+        self.state = State::Standby;
+        self.schedule(now)
     }
 
     /// CONNECT_IND sent at `end`: Vol 6 Part B 4.5.3. The first packet goes WINDOW_SEND_US into the transmit window.
-    fn become_master(&mut self, peer: Address, ll: ConnectParams, csa2: bool, end: Instant, _now: Instant) -> Step {
+    fn become_master(&mut self, peer: Address, ll: ConnectParams, csa2: bool, end: Instant, now: Instant) -> Step {
         let anchor = end.add(1250 + u32::from(ll.win_offset) * 1250 + WINDOW_SEND_US);
         let c = Self::new_connection(Role::Master, peer, &ll, csa2, anchor);
-        self.connected(c, OUR_SCA)
+        self.connected(c, OUR_SCA, now)
     }
 
     /// CONNECT_IND heard, ending at `end`: listen through the transmit window for the master's first packet.
-    fn become_slave(&mut self, peer: Address, ll: ConnectParams, csa2: bool, end: Instant, _now: Instant) -> Step {
+    fn become_slave(&mut self, peer: Address, ll: ConnectParams, csa2: bool, end: Instant, now: Instant) -> Step {
         if !ChannelMap(ll.channel_map).is_valid()
             || !(5..=16).contains(&ll.hop)
             || !(ConnParams {
@@ -1425,7 +1612,7 @@ impl LinkLayer {
         let mut c = Self::new_connection(Role::Slave, peer, &ll, csa2, start);
         c.heard_anchor = end;
         c.window = Some((start, u32::from(ll.win_size) * 1250));
-        self.connected(c, ll.sca)
+        self.connected(c, ll.sca, now)
     }
 
     fn select_channel(c: &mut Connection) -> u8 {
@@ -1468,22 +1655,19 @@ impl LinkLayer {
     }
 
     fn conn_wake(&mut self, now: Instant) -> Step {
-        let State::Connection(c) = &mut self.state else {
+        let Some(c) = self.conns[self.cur].as_mut() else {
             return Step::IDLE;
         };
-        if c.in_event {
-            // Woken mid-event, which a driver shouldn't: close it.
-            return self.close_event(now);
-        }
         let open = Self::event_open(c);
-        if open.since(now) > WAKE_AHEAD_US as i32 {
-            return Step::idle_until(open.sub(WAKE_AHEAD_US));
-        }
         if open.since(now) < 0 {
             // Too late for this one: it's missed, as an event can't start late.
             c.in_event = true;
             return self.close_event(now);
         }
+        self.active = Some(self.cur);
+        let Some(c) = self.conns[self.cur].as_mut() else {
+            return Step::IDLE;
+        };
         c.in_event = true;
         c.heard_in_event = false;
         c.crc_errors = 0;
@@ -1514,20 +1698,19 @@ impl LinkLayer {
     /// Puts what's to be sent next in `tx_pdu`: the unacknowledged PDU again, or the queue's head, or an empty
     /// PDU, with the sequence numbers and whether there's more data. Vol 6 Part B 4.5.9.
     fn build_data_pdu(&mut self) {
-        let State::Connection(c) = &mut self.state else { return };
+        let Some(c) = self.conns[self.cur].as_mut() else { return };
         if !c.unacked {
             // Something new: the queue's head, or while data's held its first control PDU, which goes first.
             c.unacked = true;
             if c.enc.hold {
-                self.tx.control_first();
+                self.tx[self.cur].control_first();
             }
-            c.unacked_is_head = self
-                .tx
+            c.unacked_is_head = self.tx[self.cur]
                 .front()
                 .is_some_and(|p| !c.enc.hold || p.llid == Llid::Control as u8);
             c.enc.sealed = None;
             if let (true, true, Some(session), Some(head)) =
-                (c.unacked_is_head, c.enc.tx, c.enc.session, self.tx.front())
+                (c.unacked_is_head, c.enc.tx, c.enc.session, self.tx[self.cur].front())
                 && head.len > 0
             {
                 // Encrypted once, with the next counter, and sent the same way until it's acknowledged.
@@ -1549,16 +1732,16 @@ impl LinkLayer {
             }
         }
         let head = if c.unacked_is_head {
-            self.tx.front().copied()
+            self.tx[self.cur].front().copied()
         } else {
             None
         };
         let sendable = if c.enc.hold {
-            (0..self.tx.len())
-                .filter(|&i| self.tx.get(i).is_some_and(|p| p.llid == Llid::Control as u8))
+            (0..self.tx[self.cur].len())
+                .filter(|&i| self.tx[self.cur].get(i).is_some_and(|p| p.llid == Llid::Control as u8))
                 .count()
         } else {
-            self.tx.len()
+            self.tx[self.cur].len()
         };
         let more = sendable > usize::from(c.unacked_is_head);
         let (llid, payload) = match (&head, &c.enc.sealed) {
@@ -1583,16 +1766,17 @@ impl LinkLayer {
     }
 
     fn conn_transmitted(&mut self, end: Instant, now: Instant) -> Step {
-        let State::Connection(c) = &mut self.state else {
+        let room = self.room_for_more(end);
+        let Some(c) = self.conns[self.cur].as_mut() else {
             return Step::IDLE;
         };
-        let more = self.tx.len() > usize::from(c.unacked && c.unacked_is_head);
+        let more = self.tx[self.cur].len() > usize::from(c.unacked && c.unacked_is_head);
         match c.role {
             Role::Master => Step {
                 action: Self::tifs_receive(end, Self::air(c)),
                 wake: None,
             },
-            Role::Slave if (more || c.peer_md) && Self::room_for_more(c, end) => Step {
+            Role::Slave if (more || c.peer_md) && room => Step {
                 action: Self::tifs_receive(end, Self::air(c)),
                 wake: None,
             },
@@ -1601,15 +1785,25 @@ impl LinkLayer {
     }
 
     /// Whether another exchange of the longest PDUs fits before the next event.
-    fn room_for_more(c: &Connection, end: Instant) -> bool {
+    fn room_for_more(&self, end: Instant) -> bool {
+        let Some(c) = &self.conns[self.cur] else {
+            return false;
+        };
         let exchange = 2 * (TIFS_US + airtime(MAX_DATA_PAYLOAD));
-        let next = c.anchor.add(Self::interval_us(c));
+        let mut next = c.anchor.add(Self::interval_us(c));
+        for (i, other) in self.conns.iter().enumerate() {
+            if let (true, Some(o)) = (i != self.cur, other)
+                && Self::event_open(o).is_before(next)
+            {
+                next = Self::event_open(o);
+            }
+        }
         end.add(exchange + WAKE_AHEAD_US).is_before(next)
     }
 
     #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn conn_received(&mut self, raw: &[u8], crc_ok: bool, start: Instant, end: Instant, now: Instant) -> Step {
-        let State::Connection(c) = &mut self.state else {
+        let Some(c) = self.conns[self.cur].as_mut() else {
             return Step::IDLE;
         };
         let longest = MAX_DATA_PAYLOAD + if c.enc.rx { ccm::MIC_LEN } else { 0 };
@@ -1635,8 +1829,10 @@ impl LinkLayer {
             peer_md = h.md;
             self.sequence(h, raw[0], &raw[2..2 + usize::from(h.len)]);
         }
-        let State::Connection(c) = &mut self.state else {
-            return Step::IDLE;
+        let room = self.room_for_more(end);
+        let Some(c) = self.conns[self.cur].as_mut() else {
+            // Ended by what came: a MIC that was wrong, or an instant gone by.
+            return self.schedule(now);
         };
         c.peer_md = peer_md;
         match c.role {
@@ -1654,8 +1850,8 @@ impl LinkLayer {
             }
             Role::Slave => self.close_event(now),
             Role::Master => {
-                let more = !self.tx.is_empty() || c.unacked;
-                if c.crc_errors < 2 && (more || peer_md || !good) && Self::room_for_more(c, end) {
+                let more = !self.tx[self.cur].is_empty() || c.unacked;
+                if c.crc_errors < 2 && (more || peer_md || !good) && room {
                     let air = Self::air(c);
                     self.build_data_pdu();
                     Step {
@@ -1675,26 +1871,27 @@ impl LinkLayer {
     /// Acknowledgement and flow control, Vol 6 Part B 4.5.9, for a packet with a good CRC; and decryption, Vol 6
     /// Part E, of one that's new, with `first` its header's first byte.
     fn sequence(&mut self, h: DataHeader, first: u8, payload: &[u8]) {
-        let State::Connection(c) = &mut self.state else { return };
+        let Some(c) = self.conns[self.cur].as_mut() else { return };
         if h.nesn != c.sn {
             // What was last sent got there.
             if c.unacked
                 && c.unacked_is_head
-                && let Some(done) = self.tx.pop()
+                && let Some(done) = self.tx[self.cur].pop()
             {
                 if done.from_host {
-                    let _ = self.events.push(LlEvent::Completed { count: 1 });
+                    let handle = self.cur as u16 + 1;
+                    let _ = self.events.push(LlEvent::Completed { handle, count: 1 });
                 }
                 if done.terminate {
                     let reason = error::LOCAL_HOST_TERMINATED;
                     return self.end_connection(reason);
                 }
             }
-            let State::Connection(c) = &mut self.state else { return };
+            let Some(c) = self.conns[self.cur].as_mut() else { return };
             c.sn = !c.sn;
             c.unacked = false;
         }
-        let State::Connection(c) = &mut self.state else { return };
+        let Some(c) = self.conns[self.cur].as_mut() else { return };
         if h.sn != c.nesn {
             // Seen it before: its acknowledgement didn't get there.
             return;
@@ -1728,7 +1925,8 @@ impl LinkLayer {
         let taken = match h.llid {
             1 if h.len == 0 => true,
             1 | 2 => {
-                let pdu = DataPdu::new(h.llid, payload);
+                let mut pdu = DataPdu::new(h.llid, payload);
+                pdu.handle = self.cur as u16 + 1;
                 self.rx.push(pdu).is_ok()
             }
             3 => self.control(payload),
@@ -1736,7 +1934,7 @@ impl LinkLayer {
         };
         // A PDU that can't be taken isn't acknowledged, so it comes again: that's the flow control. Nor is its
         // counter used up, as it'll come again with the same.
-        if taken && let State::Connection(c) = &mut self.state {
+        if taken && let Some(c) = self.conns[self.cur].as_mut() {
             c.nesn = !c.nesn;
             if decrypted {
                 c.enc.rx_counter += 1;
@@ -1749,11 +1947,11 @@ impl LinkLayer {
         let Some((&opcode, params)) = payload.split_first() else {
             return true;
         };
-        let State::Connection(c) = &mut self.state else {
+        let Some(c) = self.conns[self.cur].as_mut() else {
             return true;
         };
         let (role, counter) = (c.role, c.counter);
-        if self.tx.is_full() {
+        if self.tx[self.cur].is_full() {
             return false;
         }
         let u16_at = |i: usize| params.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
@@ -1773,7 +1971,7 @@ impl LinkLayer {
                     self.end_connection(error::INSTANT_PASSED);
                     return true;
                 }
-                if let State::Connection(c) = &mut self.state {
+                if let Some(c) = self.conns[self.cur].as_mut() {
                     c.update = Some(update);
                 }
                 None
@@ -1786,13 +1984,13 @@ impl LinkLayer {
                     self.end_connection(error::INSTANT_PASSED);
                     return true;
                 }
-                if let State::Connection(c) = &mut self.state {
+                if let Some(c) = self.conns[self.cur].as_mut() {
                     c.map_update = Some((instant, ChannelMap(map)));
                 }
                 None
             }
             op::TERMINATE_IND if !params.is_empty() => {
-                if let State::Connection(c) = &mut self.state {
+                if let Some(c) = self.conns[self.cur].as_mut() {
                     c.peer_terminated = Some((params[0], false));
                 }
                 None
@@ -1804,7 +2002,7 @@ impl LinkLayer {
                 Some(b)
             }
             op::VERSION_IND => {
-                let State::Connection(c) = &mut self.state else {
+                let Some(c) = self.conns[self.cur].as_mut() else {
                     return true;
                 };
                 if c.version_sent {
@@ -1839,7 +2037,7 @@ impl LinkLayer {
             _ => Buf::from_slice(&[op::UNKNOWN_RSP, opcode]),
         };
         if let Some(a) = answer {
-            let _ = self.tx.push(DataPdu::new(Llid::Control as u8, a.as_slice()));
+            let _ = self.tx[self.cur].push(DataPdu::new(Llid::Control as u8, a.as_slice()));
         }
         true
     }
@@ -1848,7 +2046,7 @@ impl LinkLayer {
     /// LL_ENC_REQ. Anything out of its turn is ignored.
     fn encryption_control(&mut self, opcode: u8, params: &[u8]) {
         let Some(aes) = self.aes else { return };
-        let State::Connection(c) = &mut self.state else { return };
+        let Some(c) = self.conns[self.cur].as_mut() else { return };
         let control = |b: &[u8]| DataPdu::new(Llid::Control as u8, b);
         match (opcode, c.role, c.enc.step) {
             // The slave: asked to encrypt, it answers with its SKDs and IVs and asks its host for the key.
@@ -1862,15 +2060,16 @@ impl LinkLayer {
                 let (rand, ediv) = (c.enc.rand, c.enc.ediv);
                 let skd_s: [u8; 8] = self.random();
                 let iv_s: [u8; 4] = self.random();
-                let State::Connection(c) = &mut self.state else { return };
+                let Some(c) = self.conns[self.cur].as_mut() else { return };
                 c.enc.skd_s = skd_s;
                 c.enc.iv_s = iv_s;
                 let mut d = Buf::<13>::new();
                 d.push(op::ENC_RSP);
                 d.extend(&skd_s);
                 d.extend(&iv_s);
-                let _ = self.tx.push(control(d.as_slice()));
-                let _ = self.events.push(LlEvent::LtkRequest { rand, ediv });
+                let _ = self.tx[self.cur].push(control(d.as_slice()));
+                let handle = self.cur as u16 + 1;
+                let _ = self.events.push(LlEvent::LtkRequest { handle, rand, ediv });
             }
             // The master: the slave's half of the session key.
             (op::ENC_RSP, Role::Master, EncStep::AwaitingEncRsp) if params.len() == 12 => {
@@ -1887,16 +2086,14 @@ impl LinkLayer {
                 c.enc.tx = true;
                 c.enc.rx = true;
                 c.enc.step = EncStep::AwaitingStartEncRsp;
-                let _ = self.tx.push(control(&[op::START_ENC_RSP]));
+                let _ = self.tx[self.cur].push(control(&[op::START_ENC_RSP]));
             }
             // The master's LL_START_ENC_RSP, encrypted: the slave sends encrypted too, and answers with its own.
             (op::START_ENC_RSP, Role::Slave, EncStep::AwaitingStartEncRsp) => {
                 c.enc.tx = true;
                 // Ahead of the data that was held, which may go once it has.
                 let unacked_head = c.unacked && c.unacked_is_head;
-                let _ = self
-                    .tx
-                    .push_front_after_unacked(control(&[op::START_ENC_RSP]), unacked_head);
+                let _ = self.tx[self.cur].push_front_after_unacked(control(&[op::START_ENC_RSP]), unacked_head);
                 self.encryption_started(error::SUCCESS, true);
             }
             (op::START_ENC_RSP, Role::Master, EncStep::AwaitingStartEncRsp) => {
@@ -1908,13 +2105,13 @@ impl LinkLayer {
                 c.enc.hold = true;
                 c.enc.refresh = true;
                 c.enc.step = EncStep::SlavePausing;
-                let _ = self.tx.push(control(&[op::PAUSE_ENC_RSP]));
+                let _ = self.tx[self.cur].push(control(&[op::PAUSE_ENC_RSP]));
             }
             // The master: both ways in the clear now, its own LL_PAUSE_ENC_RSP so, then LL_ENC_REQ.
             (op::PAUSE_ENC_RSP, Role::Master, EncStep::MasterPausing) => {
                 c.enc.tx = false;
                 c.enc.rx = false;
-                let _ = self.tx.push(control(&[op::PAUSE_ENC_RSP]));
+                let _ = self.tx[self.cur].push(control(&[op::PAUSE_ENC_RSP]));
                 self.send_enc_req();
             }
             (op::PAUSE_ENC_RSP, Role::Slave, EncStep::SlavePausing) => {
@@ -1941,12 +2138,13 @@ impl LinkLayer {
 
     /// The procedure's over: data goes again, and the host's told.
     fn encryption_started(&mut self, status: u8, enabled: bool) {
-        let State::Connection(c) = &mut self.state else { return };
+        let Some(c) = self.conns[self.cur].as_mut() else { return };
         c.enc.step = EncStep::Idle;
         c.enc.hold = false;
         let refreshed = c.enc.refresh && enabled;
         c.enc.refresh = false;
         let _ = self.events.push(LlEvent::EncryptionChanged {
+            handle: self.cur as u16 + 1,
             status,
             enabled,
             refreshed,
@@ -1954,23 +2152,35 @@ impl LinkLayer {
     }
 
     fn end_connection(&mut self, reason: u8) {
-        self.state = State::Standby;
-        self.tx.clear();
-        let _ = self.events.push(LlEvent::Disconnected { reason });
+        let handle = self.cur as u16 + 1;
+        self.conns[self.cur] = None;
+        if self.active == Some(self.cur) {
+            self.active = None;
+        }
+        self.tx[self.cur].clear();
+        let _ = self.events.push(LlEvent::Disconnected { handle, reason });
         self.reschedule = true;
     }
 
     /// The event's over: on to the next, with whatever's reached its instant, unless the connection's gone.
     /// Vol 6 Part B 4.5.2 for the supervision timeout, 5.1.1 and 5.1.2 for instants.
     fn close_event(&mut self, now: Instant) -> Step {
-        loop {
-            let State::Connection(c) = &mut self.state else {
-                return Step::IDLE;
+        self.active = None;
+        self.advance(now);
+        self.schedule(now)
+    }
+
+    /// One event of `conns[cur]` over, whether it happened or not: the next one's counter, anchor and channel, with
+    /// what's reached its instant, unless the connection's ended.
+    fn advance(&mut self, now: Instant) {
+        {
+            let handle = self.cur as u16 + 1;
+            let Some(c) = self.conns[self.cur].as_mut() else {
+                return;
             };
             c.in_event = false;
             if let Some((reason, true)) = c.peer_terminated {
-                self.end_connection(reason);
-                return Step::IDLE;
+                return self.end_connection(reason);
             }
             let interval = Self::interval_us(c);
             if c.role == Role::Slave
@@ -1998,7 +2208,10 @@ impl LinkLayer {
                 c.params = u.params;
                 c.update = None;
                 c.procedure_busy = c.map_update.is_some();
-                let _ = self.events.push(LlEvent::ConnUpdated { params: u.params });
+                let _ = self.events.push(LlEvent::ConnUpdated {
+                    handle,
+                    params: u.params,
+                });
             }
             if let Some((instant, map)) = c.map_update
                 && instant == c.counter
@@ -2016,13 +2229,7 @@ impl LinkLayer {
             };
             if let Some(reason) = lost {
                 self.end_connection(reason);
-                return Step::IDLE;
             }
-            let open = Self::event_open(c);
-            if open.since(now) >= MIN_LEAD_US as i32 {
-                return Step::idle_until(open.sub(WAKE_AHEAD_US));
-            }
-            // Past it already: the event is skipped, and the one after is tried.
         }
     }
 }

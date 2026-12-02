@@ -12,6 +12,9 @@
 //! hermes::bluetooth::advertise(100, true, &data, &[])?;
 //! while let Some(event) = hermes::bluetooth::next_event(10_000) { ... }
 //! ```
+//!
+//! A connection is its handle, a [`Conn`], which [`Event::Connected`] gives and what's about one says: up to
+//! `BT_MAX_CONN` at once, in either role, §7.67.
 
 use crate::sync::{Locked, Semaphore};
 use crate::time::Timeout;
@@ -28,6 +31,9 @@ pub use hermes_kcore::bluetooth::gatt::{
 pub use hermes_kcore::bluetooth::host::{Bond, Found, HostEvent as Event, cccd_of, find_characteristic};
 pub use hermes_kcore::bluetooth::ll::{ConnParams, Role};
 pub use hermes_kcore::bluetooth::{Address, Uuid};
+
+/// A connection: HCI's handle for it, as Zephyr's `struct bt_conn *` is.
+pub type Conn = u16;
 
 /// What a call can come to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -216,9 +222,9 @@ fn pump(host: &mut Host) {
         match e {
             Event::Ready => {}
             #[cfg(CONFIG_BT_SETTINGS)]
-            Event::Bonded { bond } => {
+            Event::Bonded { conn, bond } => {
                 store::save(host);
-                queue_event(Event::Bonded { bond });
+                queue_event(Event::Bonded { conn, bond });
             }
             Event::CommandFailed { opcode, status } => {
                 if let Ok(mut f) = FAILED.lock(Timeout::Forever) {
@@ -268,7 +274,8 @@ fn run<R>(body: impl FnOnce(&mut Host) -> R) -> Result<R, Error> {
 /// Starts the radio, the controller and the host, with `services` as the GATT server's database. Returns the
 /// chip's own address, which it advertises and connects with.
 pub fn enable(services: &'static [Service]) -> Result<Address, Error> {
-    let address = nrf_radio::init(&RADIO, cfg!(CONFIG_BT_CTLR_CHAN_SEL_2), AES, news);
+    let max_conn = hermes_config::BT_MAX_CONN as usize;
+    let address = nrf_radio::init(&RADIO, cfg!(CONFIG_BT_CTLR_CHAN_SEL_2), AES, max_conn, news);
     {
         let mut host = HOST.lock(Timeout::Forever).map_err(|_| Error::NotReady)?;
         #[cfg(CONFIG_BT_SETTINGS)]
@@ -369,8 +376,8 @@ pub fn set_channel_map(map: ChannelMap) -> Result<(), Error> {
 
 /// Other parameters for the connection: a central's controller changes them; a peripheral asks its central, by
 /// L2CAP's connection parameter update, which [`Event::ConnParamsRequested`] answers.
-pub fn update_connection(params: ConnParams) -> Result<(), Error> {
-    let role = run(|h| h.connection().map(|c| c.0))?.ok_or(Error::NotReady)?;
+pub fn update_connection(conn: Conn, params: ConnParams) -> Result<(), Error> {
+    let role = run(|h| h.connection(conn).map(|c| c.0))?.ok_or(Error::NotReady)?;
     let built = match role {
         Role::Master => cfg!(CONFIG_BT_CENTRAL),
         Role::Slave => cfg!(CONFIG_BT_PERIPHERAL),
@@ -378,16 +385,21 @@ pub fn update_connection(params: ConnParams) -> Result<(), Error> {
     if !built {
         return Err(Error::NotSupported);
     }
-    run(|h| h.update_connection(params))
+    run(|h| h.update_connection(conn, params))
 }
 
-pub fn disconnect(reason: u8) -> Result<(), Error> {
-    run(|h| h.disconnect(reason))
+pub fn disconnect(conn: Conn, reason: u8) -> Result<(), Error> {
+    run(|h| h.disconnect(conn, reason))
 }
 
-/// The connection's role, parameters and ATT_MTU, if there is one.
-pub fn connection() -> Option<(Role, ConnParams, u16)> {
-    run(|h| h.connection()).ok().flatten()
+/// The role, parameters and ATT_MTU of the connection `conn`, if it's up.
+pub fn connection(conn: Conn) -> Option<(Role, ConnParams, u16)> {
+    run(|h| h.connection(conn)).ok().flatten()
+}
+
+/// How many connections are up.
+pub fn connections() -> usize {
+    run(|h| h.connections().count()).unwrap_or(0)
 }
 
 /// GATT's server, which answers a client by itself: its values, and telling a client of them.
@@ -469,14 +481,14 @@ pub mod client {
     }
 
     /// Exchange MTU: the ATT_MTU agreed.
-    pub fn exchange_mtu() -> Result<u16, Error> {
-        procedure(|h| h.exchange_mtu())?;
-        run(|h| h.connection().map_or(23, |c| c.2))
+    pub fn exchange_mtu(conn: Conn) -> Result<u16, Error> {
+        procedure(|h| h.exchange_mtu(conn))?;
+        run(|h| h.connection(conn).map_or(23, |c| c.2))
     }
 
     /// The first primary service with this UUID: its handle range.
-    pub fn discover_service(uuid: Uuid) -> Result<(u16, u16), Error> {
-        procedure(|h| h.discover_service(uuid))?;
+    pub fn discover_service(conn: Conn, uuid: Uuid) -> Result<(u16, u16), Error> {
+        procedure(|h| h.discover_service(conn, uuid))?;
         found()?
             .iter()
             .find_map(|f| match f {
@@ -486,19 +498,19 @@ pub mod client {
             .ok_or(Error::Att(0x0a))
     }
 
-    pub fn discover_characteristics(start: u16, end: u16) -> Result<FoundList, Error> {
-        procedure(|h| h.discover_characteristics(start, end))?;
+    pub fn discover_characteristics(conn: Conn, start: u16, end: u16) -> Result<FoundList, Error> {
+        procedure(|h| h.discover_characteristics(conn, start, end))?;
         found()
     }
 
-    pub fn discover_descriptors(start: u16, end: u16) -> Result<FoundList, Error> {
-        procedure(|h| h.discover_descriptors(start, end))?;
+    pub fn discover_descriptors(conn: Conn, start: u16, end: u16) -> Result<FoundList, Error> {
+        procedure(|h| h.discover_descriptors(conn, start, end))?;
         found()
     }
 
     /// Reads a value into `out`, returning how much there was of it.
-    pub fn read(handle: u16, out: &mut [u8]) -> Result<usize, Error> {
-        procedure(|h| h.read(handle))?;
+    pub fn read(conn: Conn, handle: u16, out: &mut [u8]) -> Result<usize, Error> {
+        procedure(|h| h.read(conn, handle))?;
         run(|h| {
             let v = h.read_value();
             let n = v.len().min(out.len());
@@ -507,13 +519,17 @@ pub mod client {
         })
     }
 
-    pub fn write(handle: u16, value: &[u8]) -> Result<(), Error> {
-        procedure(|h| h.write(handle, value))
+    pub fn write(conn: Conn, handle: u16, value: &[u8]) -> Result<(), Error> {
+        procedure(|h| h.write(conn, handle, value))
     }
 
     /// Writes a CCCD: notifications, indications, both or neither.
-    pub fn subscribe(cccd: u16, notify: bool, indicate: bool) -> Result<(), Error> {
-        write(cccd, &(u16::from(notify) | u16::from(indicate) << 1).to_le_bytes())
+    pub fn subscribe(conn: Conn, cccd: u16, notify: bool, indicate: bool) -> Result<(), Error> {
+        write(
+            conn,
+            cccd,
+            &(u16::from(notify) | u16::from(indicate) << 1).to_le_bytes(),
+        )
     }
 }
 
@@ -522,19 +538,23 @@ pub mod client {
 /// same, by Security Request. [`Event::Paired`] says how pairing went, [`Event::Encrypted`] whether the link is
 /// encrypted, and [`Event::Bonded`] what's kept, if both ends bond.
 #[cfg(CONFIG_BT_SMP)]
-pub fn pair() -> Result<(), Error> {
-    if run(|h| h.pair())? { Ok(()) } else { Err(Error::Busy) }
+pub fn pair(conn: Conn) -> Result<(), Error> {
+    if run(|h| h.pair(conn))? {
+        Ok(())
+    } else {
+        Err(Error::Busy)
+    }
 }
 
 /// The key the last pairing agreed, most significant byte first, which encryption starts with.
 #[cfg(CONFIG_BT_SMP)]
-pub fn ltk() -> Option<[u8; 16]> {
-    run(|h| h.ltk()).ok().flatten()
+pub fn ltk(conn: Conn) -> Option<[u8; 16]> {
+    run(|h| h.ltk(conn)).ok().flatten()
 }
 
-/// Whether the connection's encrypted.
-pub fn is_encrypted() -> bool {
-    run(|h| h.is_encrypted()).unwrap_or(false)
+/// Whether the connection `conn` is encrypted.
+pub fn is_encrypted(conn: Conn) -> bool {
+    run(|h| h.is_encrypted(conn)).unwrap_or(false)
 }
 
 /// The bond with `peer`, if there is one.
