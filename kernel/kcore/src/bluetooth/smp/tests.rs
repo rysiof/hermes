@@ -184,3 +184,127 @@ fn a_security_request_starts_the_initiator() {
     let o = a.receive(request.as_slice(), CENTRAL, PERIPHERAL);
     assert_eq!(o.send[0].map(|p| p.as_slice()[0]), Some(code::PAIRING_REQUEST));
 }
+
+// Phase 3: §7.67.
+
+fn local(bondable: bool, irk: u8, identity: Address) -> Local {
+    Local {
+        bondable,
+        irk: [irk; 16],
+        identity,
+    }
+}
+
+/// Phases 1 and 2 between `a` and `b`, then phase 3 once both are told the link's encrypted: what each was given.
+fn distribute(mut a: Pairing, mut b: Pairing) -> (Option<PeerKeys>, Option<PeerKeys>, Pairing, Pairing) {
+    let mut to_b: Vec<Vec<u8>> = std::vec![a.start().as_slice().to_vec()];
+    let mut to_a: Vec<Vec<u8>> = Vec::new();
+    let (mut ka, mut kb) = (None, None);
+    let mut encrypted = false;
+    for _ in 0..20 {
+        for p in core::mem::take(&mut to_b) {
+            let o = b.receive(&p, PERIPHERAL, CENTRAL);
+            assert!(!matches!(o.result, Some(Err(_))), "{:?}", o.result);
+            to_a.extend(o.send.iter().flatten().map(|p| p.as_slice().to_vec()));
+            kb = kb.or(o.distributed);
+        }
+        for p in core::mem::take(&mut to_a) {
+            let o = a.receive(&p, CENTRAL, PERIPHERAL);
+            assert!(!matches!(o.result, Some(Err(_))), "{:?}", o.result);
+            to_b.extend(o.send.iter().flatten().map(|p| p.as_slice().to_vec()));
+            ka = ka.or(o.distributed);
+        }
+        if !encrypted && a.is_done() && b.is_done() && to_a.is_empty() && to_b.is_empty() {
+            // Both ends hear Encryption Change: the responder first here, as it doesn't matter which.
+            encrypted = true;
+            let o = b.encrypted();
+            to_a.extend(o.send.iter().flatten().map(|p| p.as_slice().to_vec()));
+            kb = kb.or(o.distributed);
+            let o = a.encrypted();
+            to_b.extend(o.send.iter().flatten().map(|p| p.as_slice().to_vec()));
+            ka = ka.or(o.distributed);
+        }
+    }
+    (ka, kb, a, b)
+}
+
+#[test]
+fn bonding_ends_distribute_their_identities_responder_first() {
+    let a = Pairing::new(true, CRYPTO, random_a).with_keys(local(true, 0xaa, CENTRAL));
+    let b = Pairing::new(false, CRYPTO, random_b).with_keys(local(true, 0xbb, PERIPHERAL));
+    let (ka, kb, a, b) = distribute(a, b);
+    assert!(a.bonding && b.bonding);
+    assert_eq!(
+        ka,
+        Some(PeerKeys {
+            irk: Some([0xbb; 16]),
+            identity: Some(PERIPHERAL)
+        })
+    );
+    assert_eq!(
+        kb,
+        Some(PeerKeys {
+            irk: Some([0xaa; 16]),
+            identity: Some(CENTRAL)
+        })
+    );
+}
+
+#[test]
+fn if_either_end_doesnt_bond_nothing_is_distributed() {
+    for (bonds_a, bonds_b) in [(true, false), (false, true)] {
+        let a = Pairing::new(true, CRYPTO, random_a).with_keys(local(bonds_a, 0xaa, CENTRAL));
+        let b = Pairing::new(false, CRYPTO, random_b).with_keys(local(bonds_b, 0xbb, PERIPHERAL));
+        let (ka, kb, a, b) = distribute(a, b);
+        assert!(!a.bonding && !b.bonding);
+        assert_eq!((ka, kb), (Some(PeerKeys::default()), Some(PeerKeys::default())));
+    }
+}
+
+#[test]
+fn a_key_that_wasnt_agreed_ends_it() {
+    // The initiator takes no keys, as it doesn't bond: an IRK sent anyway is refused.
+    let a = Pairing::new(true, CRYPTO, random_a).with_keys(local(false, 0xaa, CENTRAL));
+    let b = Pairing::new(false, CRYPTO, random_b).with_keys(local(true, 0xbb, PERIPHERAL));
+    let (_, _, mut a, _) = distribute(a, b);
+    let mut irk = std::vec![code::IDENTITY_INFORMATION];
+    irk.extend_from_slice(&[0xcc; 16]);
+    assert_eq!(
+        a.receive(&irk, CENTRAL, PERIPHERAL).result,
+        Some(Err(reason::UNSPECIFIED))
+    );
+    // An identity address before its IRK, likewise.
+    let a = Pairing::new(true, CRYPTO, random_a).with_keys(local(true, 0xaa, CENTRAL));
+    let b = Pairing::new(false, CRYPTO, random_b).with_keys(local(true, 0xbb, PERIPHERAL));
+    let mut a2 = a;
+    let mut b2 = b;
+    let mut to_b: Vec<Vec<u8>> = std::vec![a2.start().as_slice().to_vec()];
+    for _ in 0..10 {
+        let mut to_a = Vec::new();
+        for p in core::mem::take(&mut to_b) {
+            to_a.extend(
+                b2.receive(&p, PERIPHERAL, CENTRAL)
+                    .send
+                    .iter()
+                    .flatten()
+                    .map(|p| p.as_slice().to_vec()),
+            );
+        }
+        for p in to_a {
+            to_b.extend(
+                a2.receive(&p, CENTRAL, PERIPHERAL)
+                    .send
+                    .iter()
+                    .flatten()
+                    .map(|p| p.as_slice().to_vec()),
+            );
+        }
+    }
+    assert!(a2.is_done());
+    a2.encrypted();
+    let address = [code::IDENTITY_ADDRESS_INFORMATION, 1, 1, 2, 3, 4, 5, 0xc0];
+    assert_eq!(
+        a2.receive(&address, CENTRAL, PERIPHERAL).result,
+        Some(Err(reason::UNSPECIFIED))
+    );
+}

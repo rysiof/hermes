@@ -33,6 +33,9 @@ import ble_air_check
 import qemu_runner
 import renode_run
 
+# A key a node agreed, most significant byte first, for the air check to decrypt with: §7.67.
+LTK_RE = re.compile(r"air-check ltk: ([0-9a-f]{32})")
+
 # The machine a line of Renode's log is about: `[INFO] central/semihosting: ...` or `[INFO] central: ...`.
 MACHINE_RE = re.compile(r"\[(?:INFO|WARNING|ERROR|DEBUG|NOISY)\] ([A-Za-z0-9_]+)[/:]")
 
@@ -60,10 +63,16 @@ def parse_nodes(nodes, judges):
     return out
 
 
-def script(platform, console, nodes, commands, node_commands, ptys, listening, quantum, capture):
+# The nRF52840's CCM, which Renode hasn't got, as a model of tools/qemu_runner/renode/NRF52840_CCM.cs, at its
+# address and on its interrupt: so that Zephyr's controller can encrypt. See docs/DESIGN.md §7.67.
+CCM_PERIPHERAL = "ccm: Miscellaneous.NRF52840_CCM @ sysbus 0x4000F000 { -> nvic@15 }"
+
+
+def script(platform, console, nodes, commands, node_commands, ptys, listening, quantum, capture, ccm_model=None):
     """The monitor's commands that make the medium and a machine for each node, and start them all once the
-    file `listening` is there."""
-    lines = [
+    file `listening` is there. With `ccm_model`, the C# source of a CCM, each machine has one."""
+    lines = [f"include @{ccm_model}"] if ccm_model else []
+    lines += [
         'emulation CreateBLEMedium "air"',
         f'emulation SetGlobalQuantum "{quantum}"',
         "emulation SetGlobalAdvanceImmediately true",
@@ -73,6 +82,7 @@ def script(platform, console, nodes, commands, node_commands, ptys, listening, q
             f'mach create "{name}"',
             f"machine LoadPlatformDescription @{platform}",
             "connector Connect sysbus.radio air",
+            *([f'machine LoadPlatformDescriptionFromString "{CCM_PERIPHERAL}"'] if ccm_model else []),
             f"sysbus LoadELF @{image}",
             *commands,
             *node_commands.get(name, []),
@@ -139,6 +149,7 @@ def main():
     parser.add_argument("--quantum", default="0.00001")
     parser.add_argument("--timeout", type=float, default=120)
     parser.add_argument("--capture", help="Where the medium's frames go, a line each.")
+    parser.add_argument("--ccm-model", help="The C# source of the nRF52840's CCM, for every machine.")
     parser.add_argument(
         "--air-check",
         choices=["any", "csa1", "csa2"],
@@ -175,6 +186,7 @@ def main():
                 listening,
                 args.quantum,
                 capture and os.path.abspath(capture),
+                args.ccm_model and os.path.abspath(args.ccm_model),
             )
         )
     log_path = os.path.join(outputs, "renode.log")
@@ -274,7 +286,10 @@ def main():
         problems += [f"{node.name}: {p}" for p in node.verdict(timed_out)]
     if args.air_check:
         with open(capture, encoding="utf-8") as f:
-            air_problems, summary = ble_air_check.check(f.read(), None if args.air_check == "any" else args.air_check)
+            ltks = sorted({bytes.fromhex(k) for n in by_name.values() for k in LTK_RE.findall(n.text())})
+            air_problems, summary = ble_air_check.check(
+                f.read(), None if args.air_check == "any" else args.air_check, ltks=ltks
+            )
         print(f"air: {summary}")
         problems += [f"air: {p}" for p in air_problems]
     if "TEST_TMPDIR" not in os.environ:

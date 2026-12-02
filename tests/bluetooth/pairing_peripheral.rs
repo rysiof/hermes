@@ -31,8 +31,9 @@ hermes::ktest! {
         assert_eq!(e, Some(Event::Paired { result: Ok(()) }));
         assert!(bluetooth::ltk().is_some());
 
-        // Zephyr's central would go on to encrypt, which this link layer answers with LL_UNKNOWN_RSP; then it's
-        // ended here, or by the central.
+        // Zephyr's central goes on to encrypt with the key: encryption_peripheral has what comes after, §7.67.
+        let e = bluetooth::wait_for(5_000, |e| matches!(e, Event::Encrypted { .. }));
+        assert_eq!(e, Some(Event::Encrypted { result: Ok(()) }));
         if bluetooth::wait_for(2_000, |e| matches!(e, Event::Disconnected { .. })).is_none() {
             bluetooth::disconnect(0x13).unwrap();
             let e = bluetooth::wait_for(5_000, |e| matches!(e, Event::Disconnected { .. }));

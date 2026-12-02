@@ -16,6 +16,8 @@ const DEFAULT_EVENT_MASK: u64 = 0x0000_1fff_ffff_ffff;
 const DEFAULT_LE_EVENT_MASK: u64 = 0x1f;
 const LE_META_BIT: u64 = 1 << 61;
 const DISCONNECTION_COMPLETE_BIT: u64 = 1 << 4;
+const ENCRYPTION_CHANGE_BIT: u64 = 1 << 7;
+const KEY_REFRESH_COMPLETE_BIT: u64 = 1 << 47;
 
 pub struct Controller {
     pub ll: LinkLayer,
@@ -250,6 +252,27 @@ impl Controller {
                 };
                 self.command_status(op, result(r));
             }
+            opcode::LE_START_ENCRYPTION if p.len() == 28 => {
+                let mut rand = [0; 8];
+                rand.copy_from_slice(&p[2..10]);
+                let r = if u16_at(0) != ll::HANDLE {
+                    Err(error::UNKNOWN_CONNECTION)
+                } else {
+                    self.ll.start_encryption(rand, u16_at(10), reversed(&p[12..28]))
+                };
+                self.command_status(op, result(r));
+            }
+            opcode::LE_LTK_REQUEST_REPLY | opcode::LE_LTK_REQUEST_NEGATIVE_REPLY
+                if p.len() == if op == opcode::LE_LTK_REQUEST_REPLY { 18 } else { 2 } =>
+            {
+                let ltk = (op == opcode::LE_LTK_REQUEST_REPLY).then(|| reversed(&p[2..18]));
+                let r = if u16_at(0) != ll::HANDLE {
+                    Err(error::UNKNOWN_CONNECTION)
+                } else {
+                    self.ll.ltk_reply(ltk)
+                };
+                self.complete(op, &[result(r), p[0], p[1]]);
+            }
             opcode::LE_SET_HOST_CHANNEL_CLASSIFICATION if p.len() == 5 => {
                 let mut map = [0; 5];
                 map.copy_from_slice(p);
@@ -275,10 +298,13 @@ impl Controller {
             | opcode::LE_SET_ADV_ENABLE
             | opcode::LE_SET_SCAN_PARAMS
             | opcode::LE_SET_SCAN_ENABLE
-            | opcode::LE_SET_HOST_CHANNEL_CLASSIFICATION => self.complete(op, &[error::INVALID_PARAMETERS]),
-            opcode::LE_CREATE_CONNECTION | opcode::DISCONNECT | opcode::LE_CONNECTION_UPDATE => {
-                self.command_status(op, error::INVALID_PARAMETERS)
-            }
+            | opcode::LE_SET_HOST_CHANNEL_CLASSIFICATION
+            | opcode::LE_LTK_REQUEST_REPLY
+            | opcode::LE_LTK_REQUEST_NEGATIVE_REPLY => self.complete(op, &[error::INVALID_PARAMETERS]),
+            opcode::LE_CREATE_CONNECTION
+            | opcode::DISCONNECT
+            | opcode::LE_CONNECTION_UPDATE
+            | opcode::LE_START_ENCRYPTION => self.command_status(op, error::INVALID_PARAMETERS),
             _ => self.complete(op, &[status::UNKNOWN_COMMAND]),
         }
     }
@@ -367,6 +393,28 @@ impl Controller {
                 p.push_u16(params.timeout);
                 self.le_meta(le_event::CONNECTION_UPDATE_COMPLETE, p.as_slice());
             }
+            LlEvent::LtkRequest { rand, ediv } => {
+                let mut p = Buf::<12>::new();
+                p.extend(&handle);
+                p.extend(&rand);
+                p.push_u16(ediv);
+                self.le_meta(le_event::LTK_REQUEST, p.as_slice());
+            }
+            LlEvent::EncryptionChanged {
+                status,
+                enabled,
+                refreshed,
+            } => {
+                if refreshed {
+                    if self.event_mask & KEY_REFRESH_COMPLETE_BIT != 0 {
+                        let p = [status, handle[0], handle[1]];
+                        self.emit(hci::EVENT, hci::event(event::KEY_REFRESH_COMPLETE, &p));
+                    }
+                } else if self.event_mask & ENCRYPTION_CHANGE_BIT != 0 {
+                    let p = [status, handle[0], handle[1], enabled as u8];
+                    self.emit(hci::EVENT, hci::event(event::ENCRYPTION_CHANGE, &p));
+                }
+            }
             LlEvent::Completed { count } => {
                 // Not maskable, Vol 4 Part E 7.7.19.
                 let p = [1, handle[0], handle[1], count, 0];
@@ -374,6 +422,15 @@ impl Controller {
             }
         }
     }
+}
+
+/// A key as HCI carries it, least significant byte first, as AES takes it, most significant first; or the other way.
+fn reversed(b: &[u8]) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    for (o, x) in out.iter_mut().zip(b.iter().rev()) {
+        *o = *x;
+    }
+    out
 }
 
 #[cfg(test)]
@@ -385,6 +442,7 @@ mod tests {
             address: Address::new([1, 2, 3, 4, 5, 0xc6], true),
             seed: 1,
             csa2: true,
+            aes: None,
         })
     }
 

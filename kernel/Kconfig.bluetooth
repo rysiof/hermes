@@ -27,6 +27,16 @@ config BT_CTLR_CHAN_SEL_2
 	  Said in advertising and CONNECT_IND, and used when the peer says it
 	  too. Without, every connection hops by algorithm #1.
 
+config BT_CTLR_LE_ENC
+	bool "Link-layer encryption"
+	default y
+	depends on BT_CTLR
+	help
+	  The encryption start and pause procedures, and AES-CCM on every
+	  PDU of an encrypted connection, in software over the AES block:
+	  docs/DESIGN.md §7.67. Without it, LL_ENC_REQ is answered with
+	  LL_UNKNOWN_RSP.
+
 config BT_BROADCASTER
 	bool "Advertising"
 	default y
@@ -64,6 +74,30 @@ config BT_SMP
 	  Pairing by Just Works, with P-256 and AES-CMAC from kernel/crypto,
 	  and keys and nonces from the radio's chip's RNG. Without it, a
 	  request to pair is answered with Pairing Not Supported.
+
+config BT_BONDABLE
+	bool "Bonding: keeping a peer's keys to encrypt with next time"
+	default y
+	depends on BT_SMP
+	help
+	  Pairing says it bonds, identity keys are distributed once the link
+	  is encrypted, and a peer that's bonded is encrypted with without
+	  pairing again. docs/DESIGN.md §7.67.
+
+config BT_MAX_PAIRED
+	int "How many bonds are kept"
+	range 1 8
+	default 1
+	depends on BT_SMP
+	help
+	  The oldest goes to make room for a new one.
+
+config BT_SETTINGS
+	bool "Keep bonds and the IRK in settings"
+	depends on BT_SMP && SETTINGS
+	help
+	  As bt/bond/N and bt/irk, through whatever backend the application
+	  chose before bluetooth::enable, which loads them.
 
 config BT_RX_STACK_SIZE
 	int "The host's thread's stack"

@@ -1,0 +1,7 @@
+# Zephyr's central_hr, v2.6.0: paired and bonded with the sensor, which goes; then back to the sensor after its reset,
+# and subscribed again over a link encrypted from its bond.
+Connected: C0:00:11:22:33:44 \(random\)
+\[SUBSCRIBED\]
+Disconnected: C0:00:11:22:33:44 \(random\) \(reason 0x13\)
+Connected: C0:00:11:22:33:44 \(random\)
+\[SUBSCRIBED\]

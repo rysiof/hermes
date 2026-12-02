@@ -296,9 +296,14 @@ pub mod op {
     pub const CHANNEL_MAP_IND: u8 = 0x01;
     pub const TERMINATE_IND: u8 = 0x02;
     pub const ENC_REQ: u8 = 0x03;
+    pub const ENC_RSP: u8 = 0x04;
+    pub const START_ENC_REQ: u8 = 0x05;
+    pub const START_ENC_RSP: u8 = 0x06;
     pub const UNKNOWN_RSP: u8 = 0x07;
     pub const FEATURE_REQ: u8 = 0x08;
     pub const FEATURE_RSP: u8 = 0x09;
+    pub const PAUSE_ENC_REQ: u8 = 0x0a;
+    pub const PAUSE_ENC_RSP: u8 = 0x0b;
     pub const VERSION_IND: u8 = 0x0c;
     pub const REJECT_IND: u8 = 0x0d;
     pub const PERIPHERAL_FEATURE_REQ: u8 = 0x0e;
@@ -309,9 +314,10 @@ pub mod op {
     pub const LENGTH_REQ: u8 = 0x14;
 }
 
-/// The LL feature bits this link layer has, Vol 6 Part B 4.6: none of the optional procedures but channel
-/// selection algorithm #2, and the peripheral-initiated feature exchange, which is only an answer.
+/// The LL feature bits this link layer has, Vol 6 Part B 4.6: encryption, if it's built, channel selection
+/// algorithm #2, and the peripheral-initiated feature exchange, which is only an answer.
 pub mod feature {
+    pub const LE_ENCRYPTION: u64 = 1 << 0;
     pub const PERIPHERAL_FEATURE_EXCHANGE: u64 = 1 << 3;
     pub const LE_PING: u64 = 1 << 4;
     pub const CHANNEL_SELECTION_2: u64 = 1 << 14;

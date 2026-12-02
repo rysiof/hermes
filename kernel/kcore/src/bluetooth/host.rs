@@ -11,7 +11,7 @@ use super::hci::{self, event, le_event, opcode, pb};
 use super::l2cap::{self, CID_ATT, CID_SIGNALING, CID_SMP, Reassembler, sig};
 use super::ll::{ConnParams, HANDLE, Role};
 use super::pdu::{MAX_ADV_DATA, MAX_DATA_PAYLOAD};
-use super::smp::{self, Crypto, Pairing};
+use super::smp::{self, Crypto, Pairing, PeerKeys};
 use super::{Address, Buf, Queue, Uuid};
 
 /// What an application hears.
@@ -71,7 +71,65 @@ pub enum HostEvent {
     Paired {
         result: Result<(), u8>,
     },
+    /// The link's encrypted, or isn't, with HCI's status; or its key was changed, by pausing and starting again.
+    Encrypted {
+        result: Result<(), u8>,
+    },
+    /// Phase 3's over and both ends bonded: what to keep, to encrypt with next time without pairing.
+    Bonded {
+        bond: Bond,
+    },
 }
+
+/// What's kept of a peer this has bonded with: Zephyr's `bt_keys`, for LE Secure Connections.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Bond {
+    /// Its identity address, if it gave one, or the address it connected with.
+    pub peer: Address,
+    /// Most significant byte first.
+    pub ltk: [u8; 16],
+    /// The peer's IRK, most significant byte first, if it gave one.
+    pub peer_irk: Option<[u8; 16]>,
+}
+
+impl Bond {
+    /// As settings keep it: the address, its type, the LTK, and the IRK, if there is one, 23 or 39 bytes.
+    pub fn to_bytes(&self, out: &mut [u8; 39]) -> usize {
+        out[..6].copy_from_slice(&self.peer.bytes);
+        out[6] = self.peer.kind();
+        out[7..23].copy_from_slice(&self.ltk);
+        match self.peer_irk {
+            Some(irk) => {
+                out[23..].copy_from_slice(&irk);
+                39
+            }
+            None => 23,
+        }
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Option<Self> {
+        if b.len() != 23 && b.len() != 39 {
+            return None;
+        }
+        let mut a = [0u8; 6];
+        a.copy_from_slice(&b[..6]);
+        let mut ltk = [0u8; 16];
+        ltk.copy_from_slice(&b[7..23]);
+        let peer_irk = (b.len() == 39).then(|| {
+            let mut irk = [0u8; 16];
+            irk.copy_from_slice(&b[23..]);
+            irk
+        });
+        Some(Self {
+            peer: Address::new(a, b[6] & 1 != 0),
+            ltk,
+            peer_irk,
+        })
+    }
+}
+
+/// The most bonds a host keeps: `BT_MAX_PAIRED` may be fewer.
+pub const MAX_BONDS: usize = 8;
 
 /// What a client's discovery found.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -113,6 +171,7 @@ struct Connection {
     signal_id: u8,
     peer: Address,
     pairing: Option<Pairing>,
+    encrypted: bool,
 }
 
 /// How a host's set up.
@@ -124,6 +183,10 @@ pub struct HostConfig {
     pub smp: Option<Crypto>,
     /// Where SMP's private keys and nonces come from: the chip's random number generator.
     pub random: fn(&mut [u8]),
+    /// What SMP gives in phase 3, and whether it bonds, `BT_BONDABLE`.
+    pub keys: smp::Local,
+    /// How many bonds are kept, `BT_MAX_PAIRED`, up to [`MAX_BONDS`]: the oldest goes to make room.
+    pub max_bonds: usize,
 }
 
 pub struct Host {
@@ -143,12 +206,15 @@ pub struct Host {
     events: Queue<HostEvent, 24>,
     /// The key the last pairing agreed, most significant byte first.
     ltk: Option<[u8; 16]>,
+    /// Bonds, oldest first.
+    bonds: Queue<Bond, MAX_BONDS>,
 }
 
-/// The events this host asks for: Disconnection Complete, Number of Completed Packets and LE Meta among the rest.
-const EVENT_MASK: u64 = 0x2000_1fff_ffff_ffff;
-/// Connection Complete, Advertising Report, Connection Update Complete.
-const LE_EVENT_MASK: u64 = 0x07;
+/// The events this host asks for: Disconnection Complete, Encryption Change, Number of Completed Packets, Encryption
+/// Key Refresh Complete and LE Meta among the rest.
+const EVENT_MASK: u64 = 0x2000_9fff_ffff_ffff;
+/// Connection Complete, Advertising Report, Connection Update Complete, Long Term Key Request.
+const LE_EVENT_MASK: u64 = 0x17;
 
 impl Host {
     pub fn new(config: HostConfig) -> Self {
@@ -167,6 +233,7 @@ impl Host {
             read: Buf::new(),
             events: Queue::new(),
             ltk: None,
+            bonds: Queue::new(),
         };
         h.command(opcode::RESET, &[]);
         h.command(opcode::SET_EVENT_MASK, &EVENT_MASK.to_le_bytes());
@@ -569,19 +636,71 @@ impl Host {
 
     // SMP: Vol 3 Part H.
 
-    /// Asks the peer to pair: a central sends Pairing Request, a peripheral Security Request. If the peer's already
-    /// begun, that's the pairing asked for, and it's left to go on. False with no connection, or no SMP.
+    /// Asks for the link to be secure: a central encrypts with the bond it has with the peer, if it has one, and
+    /// otherwise sends Pairing Request; a peripheral sends Security Request, which its central answers either way.
+    /// If the peer's already begun, that's the pairing asked for, and it's left to go on. False with no
+    /// connection, or no SMP.
     pub fn pair(&mut self) -> bool {
         let Some(c) = &mut self.connection else { return false };
         let Some(crypto) = self.config.smp else { return false };
         if c.pairing.is_some_and(|p| !p.is_done()) {
             return true;
         }
-        let mut p = Pairing::new(c.role == Role::Master, crypto, self.config.random);
+        let (role, peer) = (c.role, c.peer);
+        if role == Role::Master
+            && let Some(bond) = self.bond(peer)
+        {
+            self.start_encryption(bond.ltk);
+            return true;
+        }
+        let Some(c) = &mut self.connection else { return false };
+        let mut p = Pairing::new(role == Role::Master, crypto, self.config.random).with_keys(self.config.keys);
         let out = p.start();
         c.pairing = Some(p);
         self.send(CID_SMP, out.as_slice());
         true
+    }
+
+    /// HCI's LE Start Encryption, with a key of LE Secure Connections', whose Rand and EDIV are zero.
+    fn start_encryption(&mut self, ltk: [u8; 16]) {
+        let mut p = Buf::<28>::new();
+        p.push_u16(HANDLE);
+        p.extend(&[0; 10]);
+        p.extend(&reversed(&ltk));
+        self.command(opcode::LE_START_ENCRYPTION, p.as_slice());
+    }
+
+    /// The bond with `peer`, if there is one.
+    pub fn bond(&self, peer: Address) -> Option<Bond> {
+        (0..self.bonds.len())
+            .filter_map(|i| self.bonds.get(i))
+            .find(|b| b.peer == peer)
+            .copied()
+    }
+
+    pub fn bonds(&self) -> impl Iterator<Item = Bond> + '_ {
+        (0..self.bonds.len()).filter_map(|i| self.bonds.get(i).copied())
+    }
+
+    /// Keeps a bond, as settings had it, or a new one: in place of one with the same peer, and the oldest going if
+    /// there are as many as there may be.
+    pub fn add_bond(&mut self, bond: Bond) {
+        let mut kept = Queue::<Bond, MAX_BONDS>::new();
+        while let Some(b) = self.bonds.pop() {
+            if b.peer != bond.peer {
+                let _ = kept.push(b);
+            }
+        }
+        while kept.len() >= self.config.max_bonds.clamp(1, MAX_BONDS) {
+            kept.pop();
+        }
+        let _ = kept.push(bond);
+        self.bonds = kept;
+    }
+
+    /// Whether the connection's encrypted.
+    pub fn is_encrypted(&self) -> bool {
+        self.connection.is_some_and(|c| c.encrypted)
     }
 
     /// The key the last pairing agreed, most significant byte first.
@@ -604,21 +723,95 @@ impl Host {
             }
             return;
         };
-        let (initiator, random, peer) = (c.role == Role::Master, self.config.random, c.peer);
-        let pairing = c.pairing.get_or_insert_with(|| Pairing::new(initiator, crypto, random));
+        let (initiator, random, peer, keys) = (c.role == Role::Master, self.config.random, c.peer, self.config.keys);
+        // A Security Request from a peer that's bonded is answered by encrypting with the bond: 2.4.6.
+        if initiator
+            && c.pairing.is_none()
+            && pdu.first() == Some(&smp::code::SECURITY_REQUEST)
+            && let Some(bond) = self.bond(peer)
+        {
+            return self.start_encryption(bond.ltk);
+        }
+        let Some(c) = &mut self.connection else { return };
+        let pairing = c
+            .pairing
+            .get_or_insert_with(|| Pairing::new(initiator, crypto, random).with_keys(keys));
         let outcome = pairing.receive(pdu, self.config.address, peer);
         let ltk = pairing.ltk;
-        if outcome.result.is_some() {
+        if matches!(outcome.result, Some(Err(_))) {
             c.pairing = None;
         }
-        for p in outcome.send.iter().flatten() {
-            self.send(CID_SMP, p.as_slice());
-        }
+        self.smp_outcome(outcome);
         if let Some(result) = outcome.result {
             if result.is_ok() {
                 self.ltk = Some(ltk);
+                // The initiator encrypts with the key at once; the responder's controller will be asked for it.
+                if initiator {
+                    self.start_encryption(ltk);
+                }
             }
             self.event(HostEvent::Paired { result });
+        }
+    }
+
+    /// Sends what SMP says to, and keeps the bond if phase 3's over.
+    fn smp_outcome(&mut self, outcome: smp::Outcome) {
+        for p in outcome.send.iter().flatten() {
+            self.send(CID_SMP, p.as_slice());
+        }
+        let Some(keys) = outcome.distributed else { return };
+        let Some(c) = &mut self.connection else { return };
+        let pairing = c.pairing.take();
+        if let Some(p) = pairing
+            && p.bonding
+        {
+            let PeerKeys { irk, identity } = keys;
+            let bond = Bond {
+                peer: identity.unwrap_or(c.peer),
+                ltk: p.ltk,
+                peer_irk: irk,
+            };
+            self.add_bond(bond);
+            self.event(HostEvent::Bonded { bond });
+        }
+    }
+
+    /// The slave's controller asks for the key the master's encrypting with: the pairing's, just agreed, or the
+    /// bond's with this peer, both of LE Secure Connections, whose Rand and EDIV are zero; or there's none.
+    fn ltk_request(&mut self, rand: &[u8], ediv: u16) {
+        let Some(c) = self.connection else { return };
+        let secure_connections = rand.iter().all(|&b| b == 0) && ediv == 0;
+        let ltk = match c.pairing {
+            Some(p) if p.is_done() => Some(p.ltk),
+            _ => self.bond(c.peer).map(|b| b.ltk),
+        }
+        .filter(|_| secure_connections);
+        match ltk {
+            Some(ltk) => {
+                let mut p = Buf::<18>::new();
+                p.push_u16(HANDLE);
+                p.extend(&reversed(&ltk));
+                self.command(opcode::LE_LTK_REQUEST_REPLY, p.as_slice());
+            }
+            None => self.command(opcode::LE_LTK_REQUEST_NEGATIVE_REPLY, &HANDLE.to_le_bytes()),
+        }
+    }
+
+    /// Encryption Change, or Encryption Key Refresh Complete: phase 3 goes on if pairing's just done.
+    fn encryption_changed(&mut self, status: u8, enabled: bool) {
+        let Some(c) = &mut self.connection else { return };
+        c.encrypted = status == 0 && enabled;
+        let result = if c.encrypted { Ok(()) } else { Err(status) };
+        self.event(HostEvent::Encrypted { result });
+        let Some(c) = &mut self.connection else { return };
+        if !c.encrypted {
+            return;
+        }
+        if let Some(p) = &mut c.pairing
+            && p.is_done()
+        {
+            let outcome = p.encrypted();
+            self.smp_outcome(outcome);
         }
     }
 
@@ -681,6 +874,12 @@ impl Host {
             event::NUMBER_OF_COMPLETED_PACKETS if p.len() >= 5 => {
                 self.acl_credits = (self.acl_credits + p[3]).min(ACL_PACKETS);
             }
+            event::ENCRYPTION_CHANGE if p.len() == 4 && u16_at(1) == HANDLE => {
+                self.encryption_changed(p[0], p[3] != 0);
+            }
+            event::KEY_REFRESH_COMPLETE if p.len() == 3 && u16_at(1) == HANDLE => {
+                self.encryption_changed(p[0], true);
+            }
             event::DISCONNECTION_COMPLETE if p.len() == 4 => {
                 self.connection = None;
                 self.acl.clear();
@@ -731,11 +930,15 @@ impl Host {
                     signal_id: 0,
                     peer,
                     pairing: None,
+                    encrypted: false,
                 });
                 self.server.reset();
                 self.acl_credits = ACL_PACKETS;
                 self.ltk = None;
                 self.event(HostEvent::Connected { role, peer, params });
+            }
+            le_event::LTK_REQUEST if p.len() == 12 && u16_at(0) == HANDLE => {
+                self.ltk_request(&p[2..10], u16_at(10));
             }
             le_event::CONNECTION_UPDATE_COMPLETE if p.len() == 9 && p[0] == 0 => {
                 let params = ConnParams {
@@ -850,6 +1053,13 @@ impl Host {
             }
         }
     }
+}
+
+/// A key, most significant byte first, as HCI has it, least significant first; or the other way.
+fn reversed(b: &[u8; 16]) -> [u8; 16] {
+    let mut out = *b;
+    out.reverse();
+    out
 }
 
 /// The value handle of the CCCD in what descriptor discovery found, for a characteristic whose value is at `value`.

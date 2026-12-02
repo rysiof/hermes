@@ -7,6 +7,7 @@
 //! [`RX_LATE_US`] after the last moment it could have ended. One state at a time: standby, advertising, scanning
 //! (or initiating, which is scanning for one advertiser), or one connection, as master or slave.
 
+use super::ccm::{self, Aes, Session};
 use super::chsel::{self, ChannelMap};
 use super::pdu::{self, AdvPdu, AdvType, ConnectParams, DataHeader, Llid, MAX_ADV_DATA, MAX_DATA_PAYLOAD, MAX_PDU, op};
 use super::{Address, Buf, Instant, Queue, Rng};
@@ -112,7 +113,9 @@ impl Step {
 
 /// HCI's error codes for what the link layer refuses or reports: Vol 1 Part F.
 pub mod error {
+    pub const SUCCESS: u8 = 0x00;
     pub const UNKNOWN_CONNECTION: u8 = 0x02;
+    pub const PIN_OR_KEY_MISSING: u8 = 0x06;
     pub const MEMORY_FULL: u8 = 0x07;
     pub const CONNECTION_TIMEOUT: u8 = 0x08;
     pub const COMMAND_DISALLOWED: u8 = 0x0c;
@@ -124,6 +127,7 @@ pub mod error {
     pub const INSTANT_PASSED: u8 = 0x28;
     pub const DIFFERENT_TRANSACTION_COLLISION: u8 = 0x2a;
     pub const FAILED_TO_BE_ESTABLISHED: u8 = 0x3e;
+    pub const MIC_FAILURE: u8 = 0x3d;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -230,6 +234,18 @@ pub enum LlEvent {
     Completed {
         count: u8,
     },
+    /// The master's asked to encrypt: the slave's host is to give the LTK for this Rand and EDIV, or say it has none.
+    LtkRequest {
+        rand: [u8; 8],
+        ediv: u16,
+    },
+    /// Encryption started, or didn't, or was started again with a new key: HCI's Encryption Change, or Encryption
+    /// Key Refresh Complete.
+    EncryptionChanged {
+        status: u8,
+        enabled: bool,
+        refreshed: bool,
+    },
 }
 
 /// What can be asked of a connection that's up.
@@ -241,6 +257,7 @@ pub struct ConnInfo {
     pub channel_map: ChannelMap,
     pub csa2: bool,
     pub counter: u16,
+    pub encrypted: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -349,6 +366,73 @@ struct Connection {
     /// The peer's LL_TERMINATE_IND, and whether it's been acknowledged by something sent since.
     peer_terminated: Option<(u8, bool)>,
     version_sent: bool,
+    enc: Encryption,
+}
+
+/// Where the encryption start and pause procedures are, Vol 6 Part B 5.1.3: what's awaited next.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum EncStep {
+    Idle,
+    /// The master's sent LL_PAUSE_ENC_REQ, and waits for the slave's LL_PAUSE_ENC_RSP.
+    MasterPausing,
+    /// The master's sent LL_ENC_REQ.
+    AwaitingEncRsp,
+    AwaitingStartEncReq,
+    /// Each end's sent its LL_START_ENC_RSP, or the slave its LL_START_ENC_REQ, and waits for the other's.
+    AwaitingStartEncRsp,
+    /// The slave's sent LL_ENC_RSP, and waits for its host's LTK.
+    AwaitingLtk,
+    /// The slave's sent LL_PAUSE_ENC_RSP, and waits for the master's.
+    SlavePausing,
+}
+
+/// A connection's encryption: Vol 6 Part E, and Part B 5.1.3's procedures.
+#[derive(Clone, Copy, Debug)]
+struct Encryption {
+    step: EncStep,
+    /// The key in use, or being started.
+    session: Option<Session>,
+    /// Whether what's sent, and what's received, is encrypted. They change at different moments, 5.1.3.1.
+    tx: bool,
+    rx: bool,
+    tx_counter: u64,
+    rx_counter: u64,
+    /// The host's data held back while encryption starts or pauses: only LL control PDUs go.
+    hold: bool,
+    /// Whether it was on before: the change is then a refresh, 5.1.3.2.
+    refresh: bool,
+    /// The master's LL_ENC_REQ, and its LTK, most significant byte first, until the slave's LL_ENC_RSP.
+    rand: [u8; 8],
+    ediv: u16,
+    ltk: [u8; 16],
+    skd_m: [u8; 8],
+    iv_m: [u8; 4],
+    skd_s: [u8; 8],
+    iv_s: [u8; 4],
+    /// The unacknowledged PDU as it was encrypted for its first sending, its payload and MIC: what goes again,
+    /// as the counter's moved on.
+    sealed: Option<(u8, [u8; MAX_DATA_PAYLOAD + ccm::MIC_LEN])>,
+}
+
+impl Encryption {
+    const OFF: Self = Self {
+        step: EncStep::Idle,
+        session: None,
+        tx: false,
+        rx: false,
+        tx_counter: 0,
+        rx_counter: 0,
+        hold: false,
+        refresh: false,
+        rand: [0; 8],
+        ediv: 0,
+        ltk: [0; 16],
+        skd_m: [0; 8],
+        iv_m: [0; 4],
+        skd_s: [0; 8],
+        iv_s: [0; 4],
+        sealed: None,
+    };
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -367,11 +451,14 @@ pub struct Config {
     pub seed: u32,
     /// Whether it has channel selection algorithm #2, and says so.
     pub csa2: bool,
+    /// AES-128, if it encrypts, `BT_CTLR_LE_ENC`: without, LL_ENC_REQ is answered with LL_UNKNOWN_RSP.
+    pub aes: Option<Aes>,
 }
 
 pub struct LinkLayer {
     address: Address,
     csa2: bool,
+    aes: Option<Aes>,
     rng: Rng,
     state: State,
     adv_params: AdvParams,
@@ -395,6 +482,7 @@ impl LinkLayer {
         Self {
             address: config.address,
             csa2: config.csa2,
+            aes: config.aes,
             rng: Rng::new(config.seed),
             state: State::Standby,
             adv_params: AdvParams {
@@ -477,6 +565,7 @@ impl LinkLayer {
                 channel_map: c.map,
                 csa2: c.csa2,
                 counter: c.counter,
+                encrypted: c.enc.tx && c.enc.rx,
             }),
             _ => None,
         }
@@ -487,6 +576,11 @@ impl LinkLayer {
             | pdu::feature::LE_PING
             | if self.csa2 {
                 pdu::feature::CHANNEL_SELECTION_2
+            } else {
+                0
+            }
+            | if self.aes.is_some() {
+                pdu::feature::LE_ENCRYPTION
             } else {
                 0
             }
@@ -711,6 +805,96 @@ impl LinkLayer {
         };
         c.map_update = Some((instant, map));
         c.procedure_busy = true;
+        Ok(())
+    }
+
+    /// HCI's LE Start Encryption, which only a master's host gives: LL_ENC_REQ with `rand` and `ediv`, for the slave's
+    /// host to find `ltk` by, or, if it's encrypted already, LL_PAUSE_ENC_REQ first, Vol 6 Part B 5.1.3.2.
+    pub fn start_encryption(&mut self, rand: [u8; 8], ediv: u16, ltk: [u8; 16]) -> Result<(), u8> {
+        if self.aes.is_none() {
+            return Err(error::UNSUPPORTED_FEATURE);
+        }
+        let State::Connection(c) = &mut self.state else {
+            return Err(error::UNKNOWN_CONNECTION);
+        };
+        if c.role != Role::Master || c.enc.step != EncStep::Idle {
+            return Err(error::COMMAND_DISALLOWED);
+        }
+        if self.tx.is_full() {
+            return Err(error::MEMORY_FULL);
+        }
+        c.enc.rand = rand;
+        c.enc.ediv = ediv;
+        c.enc.ltk = ltk;
+        c.enc.hold = true;
+        c.enc.refresh = c.enc.tx;
+        if c.enc.tx {
+            c.enc.step = EncStep::MasterPausing;
+            let _ = self.tx.push(DataPdu::new(Llid::Control as u8, &[op::PAUSE_ENC_REQ]));
+        } else {
+            self.send_enc_req();
+        }
+        Ok(())
+    }
+
+    /// LL_ENC_REQ, with a new SKDm and IVm.
+    fn send_enc_req(&mut self) {
+        let skd_m: [u8; 8] = self.random();
+        let iv_m: [u8; 4] = self.random();
+        let State::Connection(c) = &mut self.state else { return };
+        c.enc.skd_m = skd_m;
+        c.enc.iv_m = iv_m;
+        c.enc.step = EncStep::AwaitingEncRsp;
+        let mut d = Buf::<23>::new();
+        d.push(op::ENC_REQ);
+        d.extend(&c.enc.rand);
+        d.push_u16(c.enc.ediv);
+        d.extend(&skd_m);
+        d.extend(&iv_m);
+        let _ = self.tx.push(DataPdu::new(Llid::Control as u8, d.as_slice()));
+    }
+
+    /// SKDs and IVs, and SKDm and IVm: not secrets, as they go on air, but each connection's own, Vol 6 Part B
+    /// 5.1.3.1. From the link layer's generator, which the chip's RNG seeded.
+    fn random<const N: usize>(&mut self) -> [u8; N] {
+        let mut out = [0u8; N];
+        for chunk in out.chunks_mut(4) {
+            let r = self.rng.next_u32().to_le_bytes();
+            chunk.copy_from_slice(&r[..chunk.len()]);
+        }
+        out
+    }
+
+    /// HCI's LE Long Term Key Request Reply, or its Negative Reply with None: the slave's host's answer to
+    /// [`LlEvent::LtkRequest`]. With a key, LL_START_ENC_REQ, and what comes is encrypted from now; without,
+    /// LL_REJECT_IND, PIN or Key Missing.
+    pub fn ltk_reply(&mut self, ltk: Option<[u8; 16]>) -> Result<(), u8> {
+        let aes = self.aes.ok_or(error::UNSUPPORTED_FEATURE)?;
+        let State::Connection(c) = &mut self.state else {
+            return Err(error::UNKNOWN_CONNECTION);
+        };
+        if c.enc.step != EncStep::AwaitingLtk {
+            return Err(error::COMMAND_DISALLOWED);
+        }
+        match ltk {
+            Some(ltk) => {
+                let e = &mut c.enc;
+                e.session = Some(Session::new(aes, &ltk, &e.skd_m, &e.skd_s, &e.iv_m, &e.iv_s));
+                e.tx_counter = 0;
+                e.rx_counter = 0;
+                e.rx = true;
+                e.step = EncStep::AwaitingStartEncRsp;
+                let _ = self.tx.push(DataPdu::new(Llid::Control as u8, &[op::START_ENC_REQ]));
+            }
+            None => {
+                c.enc.step = EncStep::Idle;
+                c.enc.hold = false;
+                let _ = self.tx.push(DataPdu::new(
+                    Llid::Control as u8,
+                    &[op::REJECT_IND, error::PIN_OR_KEY_MISSING],
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -1193,6 +1377,7 @@ impl LinkLayer {
             procedure_busy: false,
             peer_terminated: None,
             version_sent: false,
+            enc: Encryption::OFF,
         }
     }
 
@@ -1331,18 +1516,55 @@ impl LinkLayer {
     fn build_data_pdu(&mut self) {
         let State::Connection(c) = &mut self.state else { return };
         if !c.unacked {
+            // Something new: the queue's head, or while data's held its first control PDU, which goes first.
             c.unacked = true;
-            c.unacked_is_head = !self.tx.is_empty();
+            if c.enc.hold {
+                self.tx.control_first();
+            }
+            c.unacked_is_head = self
+                .tx
+                .front()
+                .is_some_and(|p| !c.enc.hold || p.llid == Llid::Control as u8);
+            c.enc.sealed = None;
+            if let (true, true, Some(session), Some(head)) =
+                (c.unacked_is_head, c.enc.tx, c.enc.session, self.tx.front())
+                && head.len > 0
+            {
+                // Encrypted once, with the next counter, and sent the same way until it's acknowledged.
+                let n = usize::from(head.len);
+                let mut sealed = [0u8; MAX_DATA_PAYLOAD + ccm::MIC_LEN];
+                sealed[..n].copy_from_slice(head.payload());
+                let first = DataHeader {
+                    llid: head.llid,
+                    nesn: false,
+                    sn: false,
+                    md: false,
+                    len: 0,
+                }
+                .first_byte();
+                let mic = session.seal(c.enc.tx_counter, c.role == Role::Master, first, &mut sealed[..n]);
+                sealed[n..n + ccm::MIC_LEN].copy_from_slice(&mic);
+                c.enc.sealed = Some(((n + ccm::MIC_LEN) as u8, sealed));
+                c.enc.tx_counter += 1;
+            }
         }
         let head = if c.unacked_is_head {
             self.tx.front().copied()
         } else {
             None
         };
-        let more = self.tx.len() > usize::from(c.unacked_is_head);
-        let (llid, payload) = match &head {
-            Some(p) => (p.llid, p.payload()),
-            None => (Llid::Continuation as u8, &[][..]),
+        let sendable = if c.enc.hold {
+            (0..self.tx.len())
+                .filter(|&i| self.tx.get(i).is_some_and(|p| p.llid == Llid::Control as u8))
+                .count()
+        } else {
+            self.tx.len()
+        };
+        let more = sendable > usize::from(c.unacked_is_head);
+        let (llid, payload) = match (&head, &c.enc.sealed) {
+            (Some(p), Some((n, sealed))) => (p.llid, &sealed[..usize::from(*n)]),
+            (Some(p), None) => (p.llid, p.payload()),
+            (None, _) => (Llid::Continuation as u8, &[][..]),
         };
         let header = DataHeader {
             llid,
@@ -1390,8 +1612,9 @@ impl LinkLayer {
         let State::Connection(c) = &mut self.state else {
             return Step::IDLE;
         };
-        let header = DataHeader::parse(raw)
-            .filter(|h| usize::from(h.len) <= MAX_DATA_PAYLOAD && raw.len() >= 2 + usize::from(h.len));
+        let longest = MAX_DATA_PAYLOAD + if c.enc.rx { ccm::MIC_LEN } else { 0 };
+        let header =
+            DataHeader::parse(raw).filter(|h| usize::from(h.len) <= longest && raw.len() >= 2 + usize::from(h.len));
         if c.role == Role::Slave && !c.heard_in_event {
             // The master's first packet of the event is its anchor, Vol 6 Part B 4.5.7, whatever its CRC.
             c.anchor = start;
@@ -1410,7 +1633,7 @@ impl LinkLayer {
         let mut peer_md = false;
         if let (true, Some(h)) = (good, header) {
             peer_md = h.md;
-            self.sequence(h, &raw[2..2 + usize::from(h.len)]);
+            self.sequence(h, raw[0], &raw[2..2 + usize::from(h.len)]);
         }
         let State::Connection(c) = &mut self.state else {
             return Step::IDLE;
@@ -1449,8 +1672,9 @@ impl LinkLayer {
         }
     }
 
-    /// Acknowledgement and flow control, Vol 6 Part B 4.5.9, for a packet with a good CRC.
-    fn sequence(&mut self, h: DataHeader, payload: &[u8]) {
+    /// Acknowledgement and flow control, Vol 6 Part B 4.5.9, for a packet with a good CRC; and decryption, Vol 6
+    /// Part E, of one that's new, with `first` its header's first byte.
+    fn sequence(&mut self, h: DataHeader, first: u8, payload: &[u8]) {
         let State::Connection(c) = &mut self.state else { return };
         if h.nesn != c.sn {
             // What was last sent got there.
@@ -1475,6 +1699,32 @@ impl LinkLayer {
             // Seen it before: its acknowledgement didn't get there.
             return;
         }
+        // Once encryption's on, everything that isn't empty is encrypted, and a MIC that's wrong, or missing, ends
+        // the connection at once, Vol 6 Part B 5.1.3.1: whatever the cause, a forgery, a replay, or a PDU sent in
+        // the clear.
+        let mut plain = [0u8; MAX_DATA_PAYLOAD];
+        let mut h = h;
+        let mut payload = payload;
+        let decrypted = c.enc.rx && h.len > 0;
+        if decrypted {
+            let n = payload.len().saturating_sub(ccm::MIC_LEN);
+            let opened = payload.len() > ccm::MIC_LEN
+                && c.enc.session.is_some_and(|s| {
+                    plain[..n].copy_from_slice(&payload[..n]);
+                    s.open(
+                        c.enc.rx_counter,
+                        c.role == Role::Slave,
+                        first,
+                        &mut plain[..n],
+                        &payload[n..],
+                    )
+                });
+            if !opened {
+                return self.end_connection(error::MIC_FAILURE);
+            }
+            payload = &plain[..n];
+            h.len = n as u8;
+        }
         let taken = match h.llid {
             1 if h.len == 0 => true,
             1 | 2 => {
@@ -1484,9 +1734,13 @@ impl LinkLayer {
             3 => self.control(payload),
             _ => true,
         };
-        // A PDU that can't be taken isn't acknowledged, so it comes again: that's the flow control.
+        // A PDU that can't be taken isn't acknowledged, so it comes again: that's the flow control. Nor is its
+        // counter used up, as it'll come again with the same.
         if taken && let State::Connection(c) = &mut self.state {
             c.nesn = !c.nesn;
+            if decrypted {
+                c.enc.rx_counter += 1;
+            }
         }
     }
 
@@ -1503,7 +1757,7 @@ impl LinkLayer {
             return false;
         }
         let u16_at = |i: usize| params.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
-        let answer: Option<Buf<10>> = match opcode {
+        let answer: Option<Buf<13>> = match opcode {
             op::CONNECTION_UPDATE_IND if role == Role::Slave && params.len() == 11 => {
                 let update = Update {
                     win_size: params[0],
@@ -1566,6 +1820,20 @@ impl LinkLayer {
                 }
             }
             op::PING_REQ => Buf::from_slice(&[op::PING_RSP]),
+            op::ENC_REQ
+            | op::ENC_RSP
+            | op::START_ENC_REQ
+            | op::START_ENC_RSP
+            | op::PAUSE_ENC_REQ
+            | op::PAUSE_ENC_RSP
+            | op::REJECT_IND
+            | op::REJECT_EXT_IND
+            | op::UNKNOWN_RSP
+                if self.aes.is_some() =>
+            {
+                self.encryption_control(opcode, params);
+                None
+            }
             op::FEATURE_RSP | op::UNKNOWN_RSP | op::REJECT_IND | op::REJECT_EXT_IND | op::PING_RSP => None,
             // Anything else, LL_LENGTH_REQ and LL_CONNECTION_PARAM_REQ among them, this link layer hasn't got.
             _ => Buf::from_slice(&[op::UNKNOWN_RSP, opcode]),
@@ -1574,6 +1842,115 @@ impl LinkLayer {
             let _ = self.tx.push(DataPdu::new(Llid::Control as u8, a.as_slice()));
         }
         true
+    }
+
+    /// The encryption start and pause procedures' PDUs, Vol 6 Part B 5.1.3, from either end; and a rejection of
+    /// LL_ENC_REQ. Anything out of its turn is ignored.
+    fn encryption_control(&mut self, opcode: u8, params: &[u8]) {
+        let Some(aes) = self.aes else { return };
+        let State::Connection(c) = &mut self.state else { return };
+        let control = |b: &[u8]| DataPdu::new(Llid::Control as u8, b);
+        match (opcode, c.role, c.enc.step) {
+            // The slave: asked to encrypt, it answers with its SKDs and IVs and asks its host for the key.
+            (op::ENC_REQ, Role::Slave, EncStep::Idle) if params.len() == 22 && !c.enc.rx => {
+                c.enc.rand.copy_from_slice(&params[..8]);
+                c.enc.ediv = u16::from_le_bytes([params[8], params[9]]);
+                c.enc.skd_m.copy_from_slice(&params[10..18]);
+                c.enc.iv_m.copy_from_slice(&params[18..22]);
+                c.enc.hold = true;
+                c.enc.step = EncStep::AwaitingLtk;
+                let (rand, ediv) = (c.enc.rand, c.enc.ediv);
+                let skd_s: [u8; 8] = self.random();
+                let iv_s: [u8; 4] = self.random();
+                let State::Connection(c) = &mut self.state else { return };
+                c.enc.skd_s = skd_s;
+                c.enc.iv_s = iv_s;
+                let mut d = Buf::<13>::new();
+                d.push(op::ENC_RSP);
+                d.extend(&skd_s);
+                d.extend(&iv_s);
+                let _ = self.tx.push(control(d.as_slice()));
+                let _ = self.events.push(LlEvent::LtkRequest { rand, ediv });
+            }
+            // The master: the slave's half of the session key.
+            (op::ENC_RSP, Role::Master, EncStep::AwaitingEncRsp) if params.len() == 12 => {
+                let e = &mut c.enc;
+                e.skd_s.copy_from_slice(&params[..8]);
+                e.iv_s.copy_from_slice(&params[8..12]);
+                e.session = Some(Session::new(aes, &e.ltk, &e.skd_m, &e.skd_s, &e.iv_m, &e.iv_s));
+                e.tx_counter = 0;
+                e.rx_counter = 0;
+                e.step = EncStep::AwaitingStartEncReq;
+            }
+            // The slave has the key: from here the master both sends and receives encrypted.
+            (op::START_ENC_REQ, Role::Master, EncStep::AwaitingStartEncReq) => {
+                c.enc.tx = true;
+                c.enc.rx = true;
+                c.enc.step = EncStep::AwaitingStartEncRsp;
+                let _ = self.tx.push(control(&[op::START_ENC_RSP]));
+            }
+            // The master's LL_START_ENC_RSP, encrypted: the slave sends encrypted too, and answers with its own.
+            (op::START_ENC_RSP, Role::Slave, EncStep::AwaitingStartEncRsp) => {
+                c.enc.tx = true;
+                // Ahead of the data that was held, which may go once it has.
+                let unacked_head = c.unacked && c.unacked_is_head;
+                let _ = self
+                    .tx
+                    .push_front_after_unacked(control(&[op::START_ENC_RSP]), unacked_head);
+                self.encryption_started(error::SUCCESS, true);
+            }
+            (op::START_ENC_RSP, Role::Master, EncStep::AwaitingStartEncRsp) => {
+                self.encryption_started(error::SUCCESS, true);
+            }
+            // Pausing to change the key: the slave answers encrypted, then takes what comes in the clear.
+            (op::PAUSE_ENC_REQ, Role::Slave, EncStep::Idle) if c.enc.rx && c.enc.tx => {
+                c.enc.rx = false;
+                c.enc.hold = true;
+                c.enc.refresh = true;
+                c.enc.step = EncStep::SlavePausing;
+                let _ = self.tx.push(control(&[op::PAUSE_ENC_RSP]));
+            }
+            // The master: both ways in the clear now, its own LL_PAUSE_ENC_RSP so, then LL_ENC_REQ.
+            (op::PAUSE_ENC_RSP, Role::Master, EncStep::MasterPausing) => {
+                c.enc.tx = false;
+                c.enc.rx = false;
+                let _ = self.tx.push(control(&[op::PAUSE_ENC_RSP]));
+                self.send_enc_req();
+            }
+            (op::PAUSE_ENC_RSP, Role::Slave, EncStep::SlavePausing) => {
+                c.enc.tx = false;
+                c.enc.step = EncStep::Idle;
+            }
+            // The slave's host had no key, or the slave no encryption: it's off.
+            (op::REJECT_IND | op::REJECT_EXT_IND | op::UNKNOWN_RSP, Role::Master, step)
+                if matches!(step, EncStep::AwaitingEncRsp | EncStep::AwaitingStartEncReq) =>
+            {
+                let status = match (opcode, params) {
+                    (op::REJECT_IND, [code]) => *code,
+                    (op::REJECT_EXT_IND, [op::ENC_REQ, code]) => *code,
+                    (op::UNKNOWN_RSP, [op::ENC_REQ]) => error::UNSUPPORTED_REMOTE_FEATURE,
+                    // Something else rejected.
+                    _ => return,
+                };
+                c.enc.session = None;
+                self.encryption_started(status, false);
+            }
+            _ => {}
+        }
+    }
+
+    /// The procedure's over: data goes again, and the host's told.
+    fn encryption_started(&mut self, status: u8, enabled: bool) {
+        let State::Connection(c) = &mut self.state else { return };
+        c.enc.step = EncStep::Idle;
+        c.enc.hold = false;
+        let refreshed = c.enc.refresh && enabled;
+        c.enc.refresh = false;
+        let _ = self.events.push(LlEvent::EncryptionChanged {
+            status,
+            enabled,
+            refreshed,
+        });
     }
 
     fn end_connection(&mut self, reason: u8) {
@@ -1685,6 +2062,28 @@ pub fn valid_access_address(aa: u32) -> bool {
 }
 
 impl Queue<DataPdu, 8> {
+    /// Moves the first control PDU to the front, the rest in their order, while encryption holds back data.
+    fn control_first(&mut self) {
+        let Some(at) = (0..self.len()).find(|&i| self.get(i).is_some_and(|p| p.llid == Llid::Control as u8)) else {
+            return;
+        };
+        let mut rest = Queue::<DataPdu, 8>::new();
+        let mut chosen = None;
+        let mut i = 0;
+        while let Some(p) = self.pop() {
+            if i == at {
+                chosen = Some(p);
+            } else {
+                let _ = rest.push(p);
+            }
+            i += 1;
+        }
+        *self = rest;
+        if let Some(p) = chosen {
+            let _ = self.push_front(p);
+        }
+    }
+
     fn iter_terminating(&self) -> bool {
         (0..self.len()).any(|i| self.get(i).is_some_and(|p| p.terminate))
     }

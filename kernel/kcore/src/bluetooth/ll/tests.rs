@@ -11,7 +11,12 @@ const PERIPHERAL: Address = Address::new([1, 2, 3, 4, 5, 0xc1], true);
 const CENTRAL: Address = Address::new([9, 8, 7, 6, 5, 0xc2], true);
 
 fn ll(address: Address, seed: u32, csa2: bool) -> Box<dyn Station> {
-    Box::new(LinkLayer::new(Config { address, seed, csa2 }))
+    Box::new(LinkLayer::new(Config {
+        address,
+        seed,
+        csa2,
+        aes: Some(hermes_crypto::aes::encrypt_block),
+    }))
 }
 
 fn pair(csa2: (bool, bool)) -> Sim {
@@ -508,6 +513,7 @@ fn access_addresses_follow_the_rules() {
         address: CENTRAL,
         seed: 3,
         csa2: true,
+        aes: Some(hermes_crypto::aes::encrypt_block),
     });
     for _ in 0..100 {
         assert!(valid_access_address(l.access_address()));
@@ -528,6 +534,7 @@ fn bad_parameters_are_refused() {
         address: CENTRAL,
         seed: 3,
         csa2: true,
+        aes: Some(hermes_crypto::aes::encrypt_block),
     });
     assert_eq!(
         l.set_adv_params(AdvParams { channels: 0, ..ADV }),
@@ -607,4 +614,409 @@ fn a_scannable_advertiser_answers_scans_but_takes_no_connection() {
     sim.run_for(500_000);
     assert!(sim.ll(0).connection().is_none() && sim.ll(1).connection().is_none());
     assert!(!sim.sent.iter().any(|s| s.pdu[0] & 0xf == 5), "no CONNECT_IND");
+}
+
+// Encryption, Vol 6 Part B 5.1.3 and Part E: §7.67.
+
+const LTK: [u8; 16] = [
+    0x4c, 0x68, 0x38, 0x41, 0x39, 0xf5, 0x74, 0xd8, 0x36, 0xbc, 0xf3, 0x4e, 0x9d, 0xfb, 0x01, 0xbf,
+];
+const RAND: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+const EDIV: u16 = 0x2474;
+
+/// The central asks to encrypt with `master_ltk`, and the peripheral's host answers with `slave_ltk`: returns each
+/// end's events after.
+fn encrypt(sim: &mut Sim, master_ltk: [u8; 16], slave_ltk: Option<[u8; 16]>) -> (Vec<LlEvent>, Vec<LlEvent>) {
+    sim.ll(1).start_encryption(RAND, EDIV, master_ltk).unwrap();
+    let until = sim.now.add(1_000_000);
+    assert!(sim.run_until(until, |s| s.ll(0).has_news()));
+    let asked = events(sim, 0);
+    assert_eq!(asked, vec![LlEvent::LtkRequest { rand: RAND, ediv: EDIV }]);
+    sim.ll(0).ltk_reply(slave_ltk).unwrap();
+    sim.run_for(500_000);
+    (events(sim, 0), events(sim, 1))
+}
+
+const STARTED: LlEvent = LlEvent::EncryptionChanged {
+    status: 0,
+    enabled: true,
+    refreshed: false,
+};
+
+/// What went on air, as a reader of it with the LTK sees it: its own session, from the LL_ENC_REQ and LL_ENC_RSP it
+/// saw, and each end's counter its own count of what's new from that end, the same SN again being a
+/// retransmission, and the next of `ltks` for each LL_ENC_RSP. Each non-empty data PDU, as (sender, LLID, payload), decrypted from when each end encrypts:
+/// the master from the slave's LL_START_ENC_REQ, the slave from the master's next PDU. Panics on a MIC that's wrong.
+fn decrypt_air(sim: &Sim, aa: u32, ltks: &[[u8; 16]]) -> Vec<(usize, u8, Vec<u8>)> {
+    let mut session = None;
+    let mut keys = ltks.iter();
+    let (mut skd_m, mut iv_m) = ([0u8; 8], [0u8; 4]);
+    let mut out = Vec::new();
+    let mut on = [false; 2];
+    let mut counters = [0u64; 2];
+    let mut last_sn = [None; 2];
+    for s in sim.sent.iter().filter(|s| s.access_address == aa) {
+        let (first, len) = (s.pdu[0], usize::from(s.pdu[1]));
+        let payload = &s.pdu[2..2 + len];
+        let sender = s.from;
+        let sn = first >> 3 & 1;
+        let new = last_sn[sender] != Some(sn);
+        last_sn[sender] = Some(sn);
+        if len == 0 || !new {
+            continue;
+        }
+        if on[sender] {
+            let mut plain = payload[..len - 4].to_vec();
+            let ok = session.as_ref().is_some_and(|s: &Session| {
+                s.open(counters[sender], sender == 1, first, &mut plain, &payload[len - 4..])
+            });
+            assert!(
+                ok,
+                "{} sent a PDU whose MIC is wrong, counter {}",
+                sender, counters[sender]
+            );
+            counters[sender] += 1;
+            if sender == 1 {
+                on[0] = true;
+            }
+            // The slave's LL_PAUSE_ENC_RSP, encrypted: the rest of the pause is in the clear.
+            if sender == 0 && first & 3 == 3 && plain == [op::PAUSE_ENC_RSP] {
+                on = [false, false];
+            }
+            out.push((sender, first & 3, plain));
+            continue;
+        }
+        if first & 3 == 3 {
+            match payload[0] {
+                op::ENC_REQ => {
+                    skd_m.copy_from_slice(&payload[11..19]);
+                    iv_m.copy_from_slice(&payload[19..23]);
+                }
+                op::ENC_RSP => {
+                    let skd_s: [u8; 8] = payload[1..9].try_into().unwrap();
+                    let iv_s: [u8; 4] = payload[9..13].try_into().unwrap();
+                    session = Some(Session::new(
+                        hermes_crypto::aes::encrypt_block,
+                        keys.next().expect("an LTK for each LL_ENC_RSP"),
+                        &skd_m,
+                        &skd_s,
+                        &iv_m,
+                        &iv_s,
+                    ));
+                    counters = [0, 0];
+                }
+                // The slave's, in the clear: from here the master's are encrypted.
+                op::START_ENC_REQ => on[1] = true,
+                _ => {}
+            }
+        }
+        out.push((sender, first & 3, payload.to_vec()));
+    }
+    out
+}
+
+#[test]
+fn encryption_starts_and_everything_after_is_encrypted_both_ways() {
+    let mut sim = pair((true, true));
+    connect(&mut sim);
+    let aa = connect_ind(&sim).access_address;
+    let (slave, master) = encrypt(&mut sim, LTK, Some(LTK));
+    assert_eq!(slave, vec![STARTED]);
+    assert_eq!(master, vec![STARTED]);
+    assert!(sim.ll(0).connection().unwrap().encrypted && sim.ll(1).connection().unwrap().encrypted);
+    for i in 0..5u8 {
+        sim.ll(0).send(Llid::Start, &[i; 27]).unwrap();
+        sim.ll(1).send(Llid::Start, &[0x80 | i; 3]).unwrap();
+    }
+    sim.run_for(500_000);
+    assert_eq!(data_of(&mut sim, 1), (0..5u8).map(|i| vec![i; 27]).collect::<Vec<_>>());
+    assert_eq!(
+        data_of(&mut sim, 0),
+        (0..5u8).map(|i| vec![0x80 | i; 3]).collect::<Vec<_>>()
+    );
+    // The procedure in the clear, then the two LL_START_ENC_RSPs and the data, encrypted.
+    let air = decrypt_air(&sim, aa, &[LTK]);
+    let control: Vec<(usize, u8)> = air.iter().filter(|p| p.1 == 3).map(|p| (p.0, p.2[0])).collect();
+    assert_eq!(
+        control,
+        vec![
+            (1, op::ENC_REQ),
+            (0, op::ENC_RSP),
+            (0, op::START_ENC_REQ),
+            (1, op::START_ENC_RSP),
+            (0, op::START_ENC_RSP)
+        ]
+    );
+    let data: Vec<&(usize, u8, Vec<u8>)> = air.iter().filter(|p| p.1 == 2).collect();
+    assert_eq!(data.len(), 10);
+    assert!(data.iter().all(|p| p.2 == vec![p.2[0]; p.2.len()]));
+}
+
+#[test]
+fn encrypted_data_survives_loss_and_retransmission() {
+    let mut sim = pair((true, true));
+    connect(&mut sim);
+    let aa = connect_ind(&sim).access_address;
+    let mut rng = Rng::new(5);
+    sim.fate = Box::new(move |_, _, pdu| {
+        if pdu.len() > 40 {
+            return Fate::Deliver;
+        }
+        match rng.below(10) {
+            0 | 1 => Fate::Lose,
+            2 => Fate::Corrupt,
+            _ => Fate::Deliver,
+        }
+    });
+    sim.ll(1).start_encryption(RAND, EDIV, LTK).unwrap();
+    let until = sim.now.add(3_000_000);
+    assert!(sim.run_until(until, |s| s.ll(0).has_news()));
+    events(&mut sim, 0);
+    sim.ll(0).ltk_reply(Some(LTK)).unwrap();
+    let until = sim.now.add(3_000_000);
+    assert!(sim.run_until(until, |s| {
+        s.ll(1).connection().is_some_and(|c| c.encrypted) && s.ll(0).connection().is_some_and(|c| c.encrypted)
+    }));
+    let mut expected = Vec::new();
+    let mut got = Vec::new();
+    for i in 0..30u8 {
+        let payload = [i; 9];
+        let mut tries = 0;
+        while sim.ll(1).send(Llid::Start, &payload).is_err() {
+            assert!(sim.ll(1).connection().is_some(), "the connection was lost at {}", i);
+            tries += 1;
+            assert!(tries < 100, "nothing acknowledged for 3 s");
+            sim.run_for(30_000);
+            got.extend(data_of(&mut sim, 0));
+        }
+        expected.push(payload.to_vec());
+    }
+    sim.run_for(2_000_000);
+    got.extend(data_of(&mut sim, 0));
+    assert_eq!(got, expected);
+    assert!(sim.ll(0).connection().is_some());
+    // Each retransmission went as it first did, under the counter it first had.
+    let decrypted = decrypt_air(&sim, aa, &[LTK]);
+    assert_eq!(decrypted.iter().filter(|p| p.1 == 2).count(), 30);
+}
+
+#[test]
+fn a_host_with_no_key_is_refused() {
+    let mut sim = pair((true, true));
+    connect(&mut sim);
+    let (slave, master) = encrypt(&mut sim, LTK, None);
+    assert_eq!(slave, vec![]);
+    assert_eq!(
+        master,
+        vec![LlEvent::EncryptionChanged {
+            status: error::PIN_OR_KEY_MISSING,
+            enabled: false,
+            refreshed: false
+        }]
+    );
+    // Data goes again, in the clear.
+    sim.ll(1).send(Llid::Start, b"clear").unwrap();
+    sim.run_for(200_000);
+    assert_eq!(data_of(&mut sim, 0), vec![b"clear".to_vec()]);
+}
+
+#[test]
+fn different_keys_end_in_a_mic_failure() {
+    let mut sim = pair((true, true));
+    connect(&mut sim);
+    let mut other = LTK;
+    other[0] ^= 1;
+    let (slave, _) = encrypt(&mut sim, LTK, Some(other));
+    assert_eq!(
+        slave,
+        vec![LlEvent::Disconnected {
+            reason: error::MIC_FAILURE
+        }]
+    );
+    assert!(sim.ll(0).connection().is_none());
+}
+
+#[test]
+fn data_is_held_while_encryption_starts() {
+    let mut sim = pair((true, true));
+    connect(&mut sim);
+    let aa = connect_ind(&sim).access_address;
+    sim.ll(1).start_encryption(RAND, EDIV, LTK).unwrap();
+    // Asked for after LL_ENC_REQ: it waits for encryption, and goes encrypted.
+    sim.ll(1).send(Llid::Start, b"later").unwrap();
+    let until = sim.now.add(1_000_000);
+    assert!(sim.run_until(until, |s| s.ll(0).has_news()));
+    // The slave's host takes its time, and its own data waits too.
+    sim.ll(0).send(Llid::Start, b"slave").unwrap();
+    sim.run_for(100_000);
+    assert!(data_of(&mut sim, 0).is_empty() && data_of(&mut sim, 1).is_empty());
+    events(&mut sim, 0);
+    sim.ll(0).ltk_reply(Some(LTK)).unwrap();
+    sim.run_for(300_000);
+    assert_eq!(data_of(&mut sim, 0), vec![b"later".to_vec()]);
+    assert_eq!(data_of(&mut sim, 1), vec![b"slave".to_vec()]);
+    let air = decrypt_air(&sim, aa, &[LTK]);
+    let order: Vec<(usize, u8)> = air.iter().map(|p| (p.0, p.1)).collect();
+    let last_control = order.iter().rposition(|p| p.1 == 3).unwrap();
+    let first_data = order.iter().position(|p| p.1 == 2).unwrap();
+    assert!(first_data > last_control, "{:?}", order);
+}
+
+#[test]
+fn pausing_starts_again_with_a_new_key() {
+    let mut sim = pair((true, true));
+    connect(&mut sim);
+    let aa = connect_ind(&sim).access_address;
+    encrypt(&mut sim, LTK, Some(LTK));
+    let mut second = LTK;
+    second[15] = 0x55;
+    let (slave, master) = encrypt(&mut sim, second, Some(second));
+    let refreshed = LlEvent::EncryptionChanged {
+        status: 0,
+        enabled: true,
+        refreshed: true,
+    };
+    assert_eq!((slave, master), (vec![refreshed], vec![refreshed]));
+    sim.ll(1).send(Llid::Start, b"new key").unwrap();
+    sim.run_for(200_000);
+    assert_eq!(data_of(&mut sim, 0), vec![b"new key".to_vec()]);
+    // On air: LL_PAUSE_ENC_REQ and the slave's LL_PAUSE_ENC_RSP under the first key, the master's in the clear,
+    // then LL_ENC_REQ in the clear, and the rest under the second key.
+    let pdus: Vec<(usize, Vec<u8>)> = sim
+        .sent
+        .iter()
+        .filter(|s| s.access_address == aa && s.pdu[1] > 0)
+        .map(|s| (s.from, s.pdu[2..2 + usize::from(s.pdu[1])].to_vec()))
+        .collect();
+    let clear_pause = pdus
+        .iter()
+        .position(|p| p.0 == 1 && p.1 == [op::PAUSE_ENC_RSP])
+        .unwrap();
+    assert_eq!(
+        pdus[clear_pause - 1].1.len(),
+        5,
+        "the slave's LL_PAUSE_ENC_RSP, encrypted"
+    );
+    let next_master = pdus[clear_pause + 1..]
+        .iter()
+        .find(|p| p.0 == 1 && p.1 != [op::PAUSE_ENC_RSP])
+        .unwrap();
+    assert_eq!(next_master.1[0], op::ENC_REQ, "then LL_ENC_REQ, in the clear");
+    let air = decrypt_air(&sim, aa, &[LTK, second]);
+    assert_eq!(air.last().map(|p| p.2.clone()), Some(b"new key".to_vec()));
+}
+
+/// Encrypted, then a forger changes what the central sends next with data in it: the peripheral ends the
+/// connection with a MIC failure, and takes nothing.
+fn forged(change: impl FnMut(&mut Vec<u8>) + 'static) {
+    let mut sim = pair((true, true));
+    connect(&mut sim);
+    encrypt(&mut sim, LTK, Some(LTK));
+    sim.ll(1).send(Llid::Start, b"first").unwrap();
+    sim.run_for(100_000);
+    assert_eq!(data_of(&mut sim, 0), vec![b"first".to_vec()]);
+    let mut change = change;
+    sim.tamper = Some(Box::new(move |from, _, pdu| {
+        if from == 1 && pdu[1] > 0 {
+            change(pdu);
+        }
+    }));
+    sim.ll(1).send(Llid::Start, b"second").unwrap();
+    sim.run_for(100_000);
+    assert!(data_of(&mut sim, 0).is_empty());
+    assert_eq!(
+        events(&mut sim, 0),
+        vec![LlEvent::Disconnected {
+            reason: error::MIC_FAILURE
+        }]
+    );
+}
+
+#[test]
+fn a_wrong_mic_ends_the_connection() {
+    forged(|pdu| {
+        let last = pdu.len() - 1;
+        pdu[last] ^= 0x01;
+    });
+}
+
+#[test]
+fn a_replayed_pdu_ends_the_connection() {
+    // What the central sent before, "first" under the counter it had then, sent again as if it were new: its MIC is
+    // right for that counter, and wrong for the one now.
+    let mut sim = pair((true, true));
+    connect(&mut sim);
+    encrypt(&mut sim, LTK, Some(LTK));
+    let replay = std::rc::Rc::new(std::cell::RefCell::new(None::<Vec<u8>>));
+    let seen = replay.clone();
+    sim.tamper = Some(Box::new(move |from, _, pdu| {
+        if from != 1 || pdu[1] == 0 {
+            return;
+        }
+        let mut r = seen.borrow_mut();
+        match &*r {
+            None => *r = Some(pdu.clone()),
+            Some(old) => {
+                // Its SN and NESN as now, so that it's taken as new: only the payload and MIC are old.
+                let mut p = old.clone();
+                p[0] = (p[0] & !0x0c) | (pdu[0] & 0x0c);
+                *pdu = p;
+            }
+        }
+    }));
+    sim.ll(1).send(Llid::Start, b"first").unwrap();
+    sim.run_for(100_000);
+    assert_eq!(data_of(&mut sim, 0), vec![b"first".to_vec()]);
+    sim.ll(1).send(Llid::Start, b"other").unwrap();
+    sim.run_for(100_000);
+    assert!(data_of(&mut sim, 0).is_empty(), "the replay isn't taken");
+    assert_eq!(
+        events(&mut sim, 0),
+        vec![LlEvent::Disconnected {
+            reason: error::MIC_FAILURE
+        }]
+    );
+}
+
+#[test]
+fn a_pdu_in_the_clear_after_encryption_ends_the_connection() {
+    forged(|pdu| {
+        // The same data, unencrypted, as a peer that never started would send it.
+        let header = pdu[0];
+        *pdu = vec![header, 6, b's', b'e', b'c', b'o', b'n', b'd'];
+    });
+}
+
+#[test]
+fn a_short_pdu_after_encryption_ends_the_connection() {
+    forged(|pdu| {
+        let header = pdu[0];
+        *pdu = vec![header, 3, 1, 2, 3];
+    });
+}
+
+#[test]
+fn without_aes_encryption_is_unknown() {
+    let mut sim = Sim::new(vec![
+        Box::new(LinkLayer::new(Config {
+            address: PERIPHERAL,
+            seed: 7,
+            csa2: true,
+            aes: None,
+        })),
+        ll(CENTRAL, 11, true),
+    ]);
+    connect(&mut sim);
+    assert_eq!(sim.ll(0).features() & pdu::feature::LE_ENCRYPTION, 0);
+    sim.ll(1).start_encryption(RAND, EDIV, LTK).unwrap();
+    sim.run_for(200_000);
+    assert_eq!(
+        events(&mut sim, 1),
+        vec![LlEvent::EncryptionChanged {
+            status: error::UNSUPPORTED_REMOTE_FEATURE,
+            enabled: false,
+            refreshed: false
+        }]
+    );
+    assert!(events(&mut sim, 0).is_empty());
 }

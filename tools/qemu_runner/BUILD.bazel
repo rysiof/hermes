@@ -126,6 +126,7 @@ py_binary(
     main = "renode_air.py",
     visibility = ["//visibility:public"],
     deps = [
+        "@pypi//cryptography",
         "//tools/log_decode:lib",
         "//tools/mcumgr:lib",
         "//tools/modem_peer:lib",
@@ -163,6 +164,7 @@ py_test(
     imports = ["."],
     main = "renode_air_test.py",
     deps = [
+        "@pypi//cryptography",
         "//tools/log_decode:lib",
         "//tools/mcumgr:lib",
         "//tools/modem_peer:lib",
@@ -184,5 +186,29 @@ py_test(
         "ble_air_check_test.py",
     ],
     imports = ["."],
+    deps = ["@pypi//cryptography"],
     main = "ble_air_check_test.py",
+)
+
+# The nRF52840 CCM model for Renode, which hermes_air_test gives every machine: docs/DESIGN.md §7.67.
+exports_files(["renode/NRF52840_CCM.cs"])
+
+# The CCM model on Renode itself, against the Core Specification's sample data and pyca's AES-CCM: §7.67.
+py_test(
+    name = "renode_ccm_test",
+    size = "medium",
+    srcs = ["renode_ccm_test.py"],
+    args = [
+        "$(rootpath @renode//:bin)",
+        "$(rootpath renode/NRF52840_CCM.cs)",
+        "$(rootpath //boards/nrf52840dk:renode.repl)",
+    ],
+    data = [
+        "renode/NRF52840_CCM.cs",
+        "//boards/nrf52840dk:renode.repl",
+        "@renode//:bin",
+    ],
+    main = "renode_ccm_test.py",
+    tags = ["renode"],
+    deps = ["@pypi//cryptography"],
 )

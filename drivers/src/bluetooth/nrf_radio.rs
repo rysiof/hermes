@@ -14,6 +14,7 @@
 
 use crate::shared::IrqCell;
 use core::cell::UnsafeCell;
+use hermes_kcore::bluetooth::ccm::Aes;
 use hermes_kcore::bluetooth::controller::Controller;
 use hermes_kcore::bluetooth::ll::{self, Action, Air, Config, Step};
 use hermes_kcore::bluetooth::pdu::MAX_PDU;
@@ -183,6 +184,38 @@ pub struct Peripherals {
     pub rng: usize,
     pub clock: usize,
     pub ficr: usize,
+    pub ecb: usize,
+}
+
+const ECB_TASKS_STARTECB: usize = 0x000;
+const ECB_EVENTS_ENDECB: usize = 0x100;
+const ECB_EVENTS_ERRORECB: usize = 0x104;
+const ECB_ECBDATAPTR: usize = 0x504;
+
+/// The ECB's data, which it reads and writes by EasyDMA: the key, the cleartext, and the ciphertext it writes.
+#[repr(C, align(4))]
+struct EcbData([u8; 48]);
+
+static ECB_DATA: IrqCell<EcbData> = IrqCell::new(EcbData([0; 48]));
+
+/// AES-128 on the nRF52840's ECB, `key` and `block` most significant byte first: the block cipher the link layer's
+/// CCM is made of, docs/DESIGN.md §7.67. Some 7 µs on the chip; at once on Renode, whose model of it is its own.
+/// With interrupts held, so that nothing else has the ECB meanwhile.
+pub fn ecb_encrypt(ecb: usize, key: &[u8; 16], block: &[u8; 16]) -> [u8; 16] {
+    let ecb = Regs(ecb);
+    ECB_DATA.with(|d| {
+        d.0[..16].copy_from_slice(key);
+        d.0[16..32].copy_from_slice(block);
+        ecb.write(ECB_ECBDATAPTR, d.0.as_ptr() as u32);
+        ecb.write(ECB_EVENTS_ENDECB, 0);
+        ecb.write(ECB_EVENTS_ERRORECB, 0);
+        ecb.write(ECB_TASKS_STARTECB, 1);
+        // An error is only the ECB being stopped, or the RADIO's CCM or AAR having it first, which nothing here does.
+        while ecb.read(ECB_EVENTS_ENDECB) == 0 && ecb.read(ECB_EVENTS_ERRORECB) == 0 {}
+        let mut out = [0u8; 16];
+        out.copy_from_slice(&d.0[32..]);
+        out
+    })
 }
 
 /// Bytes from the RNG, with its bias correction on: what SMP's keys and nonces are made from.
@@ -201,7 +234,7 @@ pub fn random_from(rng: usize, out: &mut [u8]) {
 
 /// Sets the radio and its timers up, and the controller with the chip's own address, which it returns. `news` is
 /// called, from an interrupt, when there's something for the host.
-pub fn init(p: &Peripherals, csa2: bool, news: fn()) -> Address {
+pub fn init(p: &Peripherals, csa2: bool, aes: Option<Aes>, news: fn()) -> Address {
     let ficr = Regs(p.ficr);
     let address = Address::random_static(ficr.read(FICR_DEVICEADDR0), ficr.read(FICR_DEVICEADDR1) as u16);
     let mut seed = [0u8; 4];
@@ -242,6 +275,7 @@ pub fn init(p: &Peripherals, csa2: bool, news: fn()) -> Address {
         address,
         seed: u32::from_le_bytes(seed),
         csa2,
+        aes,
     };
     NEWS.with(|n| *n = Some(news));
     RADIO.with(|r| {

@@ -114,12 +114,15 @@ fn node(address: Address, services: &'static [Service], seed: u32) -> Box<dyn St
             address,
             seed,
             csa2: true,
+            aes: Some(hermes_crypto::aes::encrypt_block),
         }),
         host: Host::new(HostConfig {
             address,
             services,
             smp: None,
             random,
+            keys: smp::Local::default(),
+            max_bonds: 1,
         }),
         events: Vec::new(),
     })
@@ -500,12 +503,19 @@ fn pairing_pair() -> Sim {
                 address: PERIPHERAL,
                 seed: 3,
                 csa2: true,
+                aes: Some(hermes_crypto::aes::encrypt_block),
             }),
             host: Host::new(HostConfig {
                 address: PERIPHERAL,
                 services: &DB,
                 smp: Some(CRYPTO),
                 random,
+                keys: smp::Local {
+                    bondable: true,
+                    irk: [0x11; 16],
+                    identity: PERIPHERAL,
+                },
+                max_bonds: 2,
             }),
             events: Vec::new(),
         }),
@@ -514,12 +524,19 @@ fn pairing_pair() -> Sim {
                 address: CENTRAL,
                 seed: 5,
                 csa2: true,
+                aes: Some(hermes_crypto::aes::encrypt_block),
             }),
             host: Host::new(HostConfig {
                 address: CENTRAL,
                 services: &NONE,
                 smp: Some(CRYPTO),
                 random: random_other,
+                keys: smp::Local {
+                    bondable: true,
+                    irk: [0x22; 16],
+                    identity: CENTRAL,
+                },
+                max_bonds: 2,
             }),
             events: Vec::new(),
         }),
@@ -546,4 +563,169 @@ fn pairing_over_the_air_agrees_on_a_key_from_either_end() {
         assert!(a.is_some());
         assert_eq!(a, b, "the same LTK at both ends");
     }
+}
+
+// Encryption and bonding: §7.67.
+
+fn disconnect(sim: &mut Sim) {
+    at(sim, 1).host.disconnect(0x13);
+    for node in [0, 1] {
+        wait(sim, node, 2_000_000, |e| matches!(e, HostEvent::Disconnected { .. }));
+    }
+}
+
+#[test]
+fn pairing_encrypts_distributes_identities_and_bonds_from_either_end() {
+    for central_asks in [true, false] {
+        let mut sim = pairing_pair();
+        connect(&mut sim);
+        assert!(at(&mut sim, if central_asks { 1 } else { 0 }).host.pair());
+        for node in [0, 1] {
+            assert_eq!(
+                wait(&mut sim, node, 3_000_000, |e| matches!(e, HostEvent::Paired { .. })),
+                HostEvent::Paired { result: Ok(()) }
+            );
+            assert_eq!(
+                wait(&mut sim, node, 1_000_000, |e| matches!(e, HostEvent::Encrypted { .. })),
+                HostEvent::Encrypted { result: Ok(()) }
+            );
+        }
+        let ltk = at(&mut sim, 0).host.ltk().unwrap();
+        // Each has the other's identity, and the key.
+        for (node, peer, irk) in [(0, CENTRAL, [0x22; 16]), (1, PERIPHERAL, [0x11; 16])] {
+            let bonded = wait(&mut sim, node, 1_000_000, |e| matches!(e, HostEvent::Bonded { .. }));
+            let expected = Bond {
+                peer,
+                ltk,
+                peer_irk: Some(irk),
+            };
+            assert_eq!(bonded, HostEvent::Bonded { bond: expected });
+            assert_eq!(at(&mut sim, node).host.bond(peer), Some(expected));
+        }
+        // Data goes on, encrypted.
+        let (value, cccd) = subscribe(&mut sim);
+        let _ = cccd;
+        notifications(&mut sim, value, 3);
+    }
+}
+
+#[test]
+fn a_bond_encrypts_the_next_connection_without_pairing() {
+    for central_asks in [true, false] {
+        let mut sim = pairing_pair();
+        connect(&mut sim);
+        at(&mut sim, 1).host.pair();
+        for node in [0, 1] {
+            wait(&mut sim, node, 3_000_000, |e| matches!(e, HostEvent::Bonded { .. }));
+        }
+        disconnect(&mut sim);
+        at(&mut sim, 0).events.clear();
+        at(&mut sim, 1).events.clear();
+        connect(&mut sim);
+        // A central encrypts with what it has; a peripheral's Security Request has its central do so.
+        assert!(at(&mut sim, if central_asks { 1 } else { 0 }).host.pair());
+        for node in [0, 1] {
+            assert_eq!(
+                wait(&mut sim, node, 2_000_000, |e| matches!(e, HostEvent::Encrypted { .. })),
+                HostEvent::Encrypted { result: Ok(()) }
+            );
+            assert!(
+                !at(&mut sim, node)
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, HostEvent::Paired { .. })),
+                "no pairing the second time"
+            );
+            assert!(at(&mut sim, node).host.is_encrypted());
+        }
+        // Not a pairing PDU on air the second time: only the link layer's procedure.
+        let smp_since = sim
+            .sent
+            .iter()
+            .rev()
+            .take_while(|s| s.pdu[0] & 0xf != 5)
+            .filter(|s| s.pdu.len() > 6 && s.pdu[4] == 6 && s.pdu[0] & 3 == 2)
+            .count();
+        assert_eq!(smp_since, if central_asks { 0 } else { 1 }, "Security Request, at most");
+    }
+}
+
+#[test]
+fn a_peripheral_that_lost_its_bond_refuses_the_key() {
+    let mut sim = pairing_pair();
+    connect(&mut sim);
+    at(&mut sim, 1).host.pair();
+    for node in [0, 1] {
+        wait(&mut sim, node, 3_000_000, |e| matches!(e, HostEvent::Bonded { .. }));
+    }
+    disconnect(&mut sim);
+    // The peripheral forgets, as one reset without settings would, and bonds with someone else instead: its key
+    // isn't this central's.
+    let other = Bond {
+        peer: Address::new([7, 7, 7, 7, 7, 0xc7], true),
+        ..at(&mut sim, 0).host.bond(CENTRAL).unwrap()
+    };
+    at(&mut sim, 0).host.bonds = Queue::new();
+    at(&mut sim, 0).host.add_bond(other);
+    connect(&mut sim);
+    at(&mut sim, 1).host.pair();
+    assert_eq!(
+        wait(&mut sim, 1, 2_000_000, |e| matches!(e, HostEvent::Encrypted { .. })),
+        HostEvent::Encrypted {
+            result: Err(crate::bluetooth::ll::error::PIN_OR_KEY_MISSING)
+        }
+    );
+    assert!(!at(&mut sim, 1).host.is_encrypted());
+}
+
+#[test]
+fn bonds_keep_the_newest_and_round_trip_as_bytes() {
+    let mut sim = pairing_pair();
+    let host = &mut at(&mut sim, 0).host;
+    let bond = |n: u8, irk: bool| Bond {
+        peer: Address::new([n, 1, 2, 3, 4, 0xc5], true),
+        ltk: [n; 16],
+        peer_irk: irk.then_some([n ^ 0xff; 16]),
+    };
+    for n in 1..=3 {
+        host.add_bond(bond(n, n == 2));
+    }
+    // Two may be kept: the oldest went.
+    assert_eq!(host.bonds().collect::<Vec<_>>(), vec![bond(2, true), bond(3, false)]);
+    // A peer bonded again replaces its bond.
+    host.add_bond(bond(2, false));
+    assert_eq!(host.bonds().collect::<Vec<_>>(), vec![bond(3, false), bond(2, false)]);
+    for b in [bond(7, true), bond(8, false)] {
+        let mut bytes = [0u8; 39];
+        let n = b.to_bytes(&mut bytes);
+        assert_eq!(Bond::from_bytes(&bytes[..n]), Some(b));
+    }
+    assert_eq!(Bond::from_bytes(&[0; 22]), None);
+}
+
+#[test]
+fn a_key_asked_for_by_a_rand_and_ediv_isnt_a_secure_connections_one() {
+    let mut sim = pairing_pair();
+    connect(&mut sim);
+    at(&mut sim, 1).host.pair();
+    for node in [0, 1] {
+        wait(&mut sim, node, 3_000_000, |e| matches!(e, HostEvent::Bonded { .. }));
+    }
+    disconnect(&mut sim);
+    connect(&mut sim);
+    // The central's link layer asked straight, with a Rand and EDIV, as legacy pairing's keys are found by.
+    let ltk = at(&mut sim, 1).host.bond(PERIPHERAL).unwrap().ltk;
+    at(&mut sim, 1)
+        .controller
+        .ll
+        .start_encryption([1; 8], 0x1234, ltk)
+        .unwrap();
+    sim.run_for(500_000);
+    assert!(!at(&mut sim, 0).host.is_encrypted());
+    assert!(
+        at(&mut sim, 0)
+            .events
+            .iter()
+            .all(|e| !matches!(e, HostEvent::Encrypted { result: Ok(()) }))
+    );
 }

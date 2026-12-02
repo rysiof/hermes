@@ -25,7 +25,7 @@ pub use hermes_kcore::bluetooth::gap;
 pub use hermes_kcore::bluetooth::gatt::{
     Characteristic, INDICATE, NOTIFY, READ, ServerEvent, Service, WRITE, WRITE_WITHOUT_RESPONSE,
 };
-pub use hermes_kcore::bluetooth::host::{Found, HostEvent as Event, cccd_of, find_characteristic};
+pub use hermes_kcore::bluetooth::host::{Bond, Found, HostEvent as Event, cccd_of, find_characteristic};
 pub use hermes_kcore::bluetooth::ll::{ConnParams, Role};
 pub use hermes_kcore::bluetooth::{Address, Uuid};
 
@@ -60,6 +60,7 @@ macro_rules! radio_peripherals {
                 rng: n::RNG::REG_ADDR,
                 clock: n::CLOCK::REG_ADDR,
                 ficr: n::FICR::REG_ADDR,
+                ecb: n::ECB::REG_ADDR,
             }
         };
         crate::irq_connect!(hermes_dt::nodes::$node, nrf_radio::on_radio_interrupt);
@@ -81,6 +82,12 @@ static DONE_RESULT: Locked<Option<Result<(), u8>>> = Locked::new(None);
 /// A command that failed while a call was handing them over.
 static FAILED: Locked<Option<(u16, u8)>> = Locked::new(None);
 
+/// How many bonds are kept, `BT_MAX_PAIRED`.
+#[cfg(CONFIG_BT_SMP)]
+const MAX_PAIRED: usize = hermes_config::BT_MAX_PAIRED as usize;
+#[cfg(not(CONFIG_BT_SMP))]
+const MAX_PAIRED: usize = 1;
+
 /// How long a GATT client's procedure may take: the server answers in a connection event or two.
 #[cfg(CONFIG_BT_GATT_CLIENT)]
 const PROCEDURE_MS: u64 = 10_000;
@@ -95,8 +102,76 @@ const SMP: Option<hermes_kcore::bluetooth::smp::Crypto> = Some(hermes_kcore::blu
 #[cfg(not(CONFIG_BT_SMP))]
 const SMP: Option<hermes_kcore::bluetooth::smp::Crypto> = None;
 
+/// The link layer's AES, for its CCM: the chip's ECB. kernel/crypto's, in software, takes some 1.6 ms of Renode's
+/// virtual time for a PDU's decryption and its answer's encryption, where the answer has to go at 150 µs:
+/// docs/DESIGN.md §7.67.
+#[cfg(CONFIG_BT_CTLR_LE_ENC)]
+const AES: Option<hermes_kcore::bluetooth::ccm::Aes> = Some(ecb_encrypt);
+
+#[cfg(CONFIG_BT_CTLR_LE_ENC)]
+fn ecb_encrypt(key: &[u8; 16], block: &[u8; 16]) -> [u8; 16] {
+    nrf_radio::ecb_encrypt(RADIO.ecb, key, block)
+}
+#[cfg(not(CONFIG_BT_CTLR_LE_ENC))]
+const AES: Option<hermes_kcore::bluetooth::ccm::Aes> = None;
+
 fn news() {
     NEWS.give();
+}
+
+/// The bonds as settings keep them, `bt/bond/0` and on, one each, under `BT_SETTINGS`; and this device's IRK, as
+/// `bt/irk`, so that a peer that has it still knows this device after a reset. Zephyr keeps `bt/keys/<address>`
+/// and `bt/id`; this keeps slots, as settings here are read by key.
+#[cfg(CONFIG_BT_SETTINGS)]
+mod store {
+    use super::*;
+    use crate::settings;
+    use hermes_kcore::bluetooth::host::MAX_BONDS;
+
+    fn key(i: usize, out: &mut [u8; 12]) -> &str {
+        out[..8].copy_from_slice(b"bt/bond/");
+        out[8] = b'0' + i as u8;
+        core::str::from_utf8(&out[..9]).unwrap_or("bt/bond/0")
+    }
+
+    /// What's stored, into the host.
+    pub fn load(host: &mut Host) {
+        let mut name = [0u8; 12];
+        for i in 0..MAX_BONDS {
+            let mut b = [0u8; 39];
+            if let Ok(n) = settings::read_one(key(i, &mut name), &mut b)
+                && let Some(bond) = Bond::from_bytes(&b[..n.min(39)])
+            {
+                host.add_bond(bond);
+            }
+        }
+    }
+
+    /// The host's bonds, all of them, in place of what was stored.
+    pub fn save(host: &Host) {
+        let mut name = [0u8; 12];
+        let mut i = 0;
+        for bond in host.bonds() {
+            let mut b = [0u8; 39];
+            let n = bond.to_bytes(&mut b);
+            let _ = settings::save_one(key(i, &mut name), &b[..n]);
+            i += 1;
+        }
+        for j in i..MAX_BONDS {
+            let _ = settings::delete(key(j, &mut name));
+        }
+    }
+
+    /// The IRK that's stored, or a new one, stored.
+    pub fn irk() -> [u8; 16] {
+        let mut irk = [0u8; 16];
+        if settings::read_one("bt/irk", &mut irk) == Ok(16) {
+            return irk;
+        }
+        random(&mut irk);
+        let _ = settings::save_one("bt/irk", &irk);
+        irk
+    }
 }
 
 fn random(out: &mut [u8]) {
@@ -140,6 +215,11 @@ fn pump(host: &mut Host) {
     while let Some(e) = host.take_event() {
         match e {
             Event::Ready => {}
+            #[cfg(CONFIG_BT_SETTINGS)]
+            Event::Bonded { bond } => {
+                store::save(host);
+                queue_event(Event::Bonded { bond });
+            }
             Event::CommandFailed { opcode, status } => {
                 if let Ok(mut f) = FAILED.lock(Timeout::Forever) {
                     *f = Some((opcode, status));
@@ -151,18 +231,21 @@ fn pump(host: &mut Host) {
                 }
                 DONE.give();
             }
-            e => {
-                if let Ok(mut q) = EVENTS.lock(Timeout::Forever) {
-                    if q.is_full() {
-                        // The oldest goes, as a controller's queue loses advertising reports.
-                        q.pop();
-                    } else {
-                        EVENT_COUNT.give();
-                    }
-                    let _ = q.push(e);
-                }
-            }
+            e => queue_event(e),
         }
+    }
+}
+
+/// For the application to take.
+fn queue_event(e: Event) {
+    if let Ok(mut q) = EVENTS.lock(Timeout::Forever) {
+        if q.is_full() {
+            // The oldest goes, as a controller's queue loses advertising reports.
+            q.pop();
+        } else {
+            EVENT_COUNT.give();
+        }
+        let _ = q.push(e);
     }
 }
 
@@ -185,15 +268,34 @@ fn run<R>(body: impl FnOnce(&mut Host) -> R) -> Result<R, Error> {
 /// Starts the radio, the controller and the host, with `services` as the GATT server's database. Returns the
 /// chip's own address, which it advertises and connects with.
 pub fn enable(services: &'static [Service]) -> Result<Address, Error> {
-    let address = nrf_radio::init(&RADIO, cfg!(CONFIG_BT_CTLR_CHAN_SEL_2), news);
+    let address = nrf_radio::init(&RADIO, cfg!(CONFIG_BT_CTLR_CHAN_SEL_2), AES, news);
     {
         let mut host = HOST.lock(Timeout::Forever).map_err(|_| Error::NotReady)?;
+        #[cfg(CONFIG_BT_SETTINGS)]
+        let irk = store::irk();
+        #[cfg(not(CONFIG_BT_SETTINGS))]
+        let irk = {
+            let mut irk = [0u8; 16];
+            random(&mut irk);
+            irk
+        };
         *host = Some(Host::new(HostConfig {
             address,
             services,
             smp: SMP,
             random,
+            keys: hermes_kcore::bluetooth::smp::Local {
+                bondable: cfg!(CONFIG_BT_BONDABLE),
+                irk,
+                identity: address,
+            },
+            max_bonds: MAX_PAIRED,
         }));
+        // In place: the host's too big to move about on the stack.
+        #[cfg(CONFIG_BT_SETTINGS)]
+        if let Some(h) = host.as_mut() {
+            store::load(h);
+        }
     }
     BT_RX.start();
     // The first hands over the commands that bring the controller up, and takes its answers.
@@ -415,14 +517,28 @@ pub mod client {
     }
 }
 
-/// Asks the peer to pair, by LE Secure Connections and Just Works: [`Event::Paired`] says how it went.
+/// Asks for the link to be secure, as Zephyr's `bt_conn_set_security`: a central with a bond with this peer encrypts
+/// with it, and otherwise pairs, by LE Secure Connections and Just Works; a peripheral asks its central to do the
+/// same, by Security Request. [`Event::Paired`] says how pairing went, [`Event::Encrypted`] whether the link is
+/// encrypted, and [`Event::Bonded`] what's kept, if both ends bond.
 #[cfg(CONFIG_BT_SMP)]
 pub fn pair() -> Result<(), Error> {
     if run(|h| h.pair())? { Ok(()) } else { Err(Error::Busy) }
 }
 
-/// The key the last pairing agreed, most significant byte first, which encryption would start with.
+/// The key the last pairing agreed, most significant byte first, which encryption starts with.
 #[cfg(CONFIG_BT_SMP)]
 pub fn ltk() -> Option<[u8; 16]> {
     run(|h| h.ltk()).ok().flatten()
+}
+
+/// Whether the connection's encrypted.
+pub fn is_encrypted() -> bool {
+    run(|h| h.is_encrypted()).unwrap_or(false)
+}
+
+/// The bond with `peer`, if there is one.
+#[cfg(CONFIG_BT_SMP)]
+pub fn bond(peer: Address) -> Option<Bond> {
+    run(|h| h.bond(peer)).ok().flatten()
 }

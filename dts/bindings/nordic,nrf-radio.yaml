@@ -33,3 +33,8 @@ properties:
     type: phandle
     required: true
     description: The FICR, whose DEVICEADDR is the 48 bits of the chip's random static address.
+  ecb:
+    type: phandle
+    required: true
+    description: >-
+      The ECB, AES-128's block cipher, which the link layer's CCM is made of: docs/DESIGN.md §7.67.
