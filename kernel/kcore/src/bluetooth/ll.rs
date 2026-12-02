@@ -196,6 +196,7 @@ pub struct DataPdu {
 }
 
 impl DataPdu {
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     pub fn new(llid: u8, payload: &[u8]) -> Self {
         let mut data = [0; MAX_DATA_PAYLOAD];
         let len = payload.len().min(MAX_DATA_PAYLOAD);
@@ -585,8 +586,9 @@ impl LinkLayer {
 
     /// The connection with `handle`, if it's up.
     pub fn connection(&self, handle: u16) -> Option<ConnInfo> {
-        match Self::slot(handle).and_then(|i| self.conns[i].as_ref()) {
-            Some(c) => Some(ConnInfo {
+        Self::slot(handle)
+            .and_then(|i| self.conns[i].as_ref())
+            .map(|c| ConnInfo {
                 role: c.role,
                 peer: c.peer,
                 params: c.params,
@@ -594,9 +596,7 @@ impl LinkLayer {
                 csa2: c.csa2,
                 counter: c.counter,
                 encrypted: c.enc.tx && c.enc.rx,
-            }),
-            None => None,
-        }
+            })
     }
 
     /// The handles of the connections that are up.
@@ -611,6 +611,7 @@ impl LinkLayer {
     }
 
     /// Works on the connection with `handle`, if it's up.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn select(&mut self, handle: u16) -> Result<(), u8> {
         let i = Self::slot(handle)
             .filter(|&i| self.conns[i].is_some())
@@ -771,6 +772,7 @@ impl LinkLayer {
     }
 
     /// Sends LL_TERMINATE_IND; the connection ends when the peer acknowledges it, or times out.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     pub fn disconnect(&mut self, handle: u16, reason: u8) -> Result<(), u8> {
         self.select(handle)?;
         if self.tx[self.cur].iter_terminating() {
@@ -791,6 +793,7 @@ impl LinkLayer {
     }
 
     /// A master's LE Connection Update: LL_CONNECTION_UPDATE_IND, for an instant six events on.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     pub fn update_connection(&mut self, handle: u16, params: ConnParams) -> Result<(), u8> {
         if !params.is_valid() {
             return Err(error::INVALID_PARAMETERS);
@@ -833,6 +836,7 @@ impl LinkLayer {
 
     /// LE Set Host Channel Classification: the channels the host says are usable. A master moves each of its
     /// connections to them, by LL_CHANNEL_MAP_IND.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     pub fn set_host_channel_map(&mut self, map: ChannelMap) -> Result<(), u8> {
         if !map.is_valid() {
             return Err(error::INVALID_PARAMETERS);
@@ -847,6 +851,7 @@ impl LinkLayer {
         Ok(())
     }
 
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn map_one(&mut self, map: ChannelMap) -> Result<(), u8> {
         let Some(c) = self.conns[self.cur].as_mut() else {
             return Ok(());
@@ -875,6 +880,7 @@ impl LinkLayer {
 
     /// HCI's LE Start Encryption, which only a master's host gives: LL_ENC_REQ with `rand` and `ediv`, for the slave's
     /// host to find `ltk` by, or, if it's encrypted already, LL_PAUSE_ENC_REQ first, Vol 6 Part B 5.1.3.2.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     pub fn start_encryption(&mut self, handle: u16, rand: [u8; 8], ediv: u16, ltk: [u8; 16]) -> Result<(), u8> {
         if self.aes.is_none() {
             return Err(error::UNSUPPORTED_FEATURE);
@@ -904,6 +910,7 @@ impl LinkLayer {
     }
 
     /// LL_ENC_REQ, with a new SKDm and IVm.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn send_enc_req(&mut self) {
         let skd_m: [u8; 8] = self.random();
         let iv_m: [u8; 4] = self.random();
@@ -934,6 +941,7 @@ impl LinkLayer {
     /// HCI's LE Long Term Key Request Reply, or its Negative Reply with None: the slave's host's answer to
     /// [`LlEvent::LtkRequest`]. With a key, LL_START_ENC_REQ, and what comes is encrypted from now; without,
     /// LL_REJECT_IND, PIN or Key Missing.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     pub fn ltk_reply(&mut self, handle: u16, ltk: Option<[u8; 16]>) -> Result<(), u8> {
         let aes = self.aes.ok_or(error::UNSUPPORTED_FEATURE)?;
         self.select(handle)?;
@@ -972,6 +980,7 @@ impl LinkLayer {
     }
 
     /// Queues a data PDU from the host, LLID 1 or 2.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     pub fn send(&mut self, handle: u16, llid: Llid, payload: &[u8]) -> Result<(), u8> {
         self.select(handle)?;
         if payload.len() > MAX_DATA_PAYLOAD || llid == Llid::Control {
@@ -997,6 +1006,7 @@ impl LinkLayer {
     // What the radio did.
 
     /// It's time, or past it, for what was asked for.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     pub fn wake(&mut self, now: Instant) -> Step {
         if let Some(i) = self.active {
             // Woken mid-event, which a driver shouldn't: close it.
@@ -1007,6 +1017,7 @@ impl LinkLayer {
     }
 
     /// The Transmit asked for has ended, at `end`.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     pub fn transmitted(&mut self, end: Instant, now: Instant) -> Step {
         if let Some(i) = self.active {
             self.cur = i;
@@ -1022,6 +1033,7 @@ impl LinkLayer {
 
     /// A packet came: its PDU, whether its CRC was right, its RSSI, when its access address ended, and when the
     /// packet did.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     pub fn received(
         &mut self,
         pdu: &[u8],
@@ -1048,6 +1060,7 @@ impl LinkLayer {
     }
 
     /// A Receive's deadline came with no access address.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     pub fn timed_out(&mut self, now: Instant) -> Step {
         if let Some(i) = self.active {
             self.cur = i;
@@ -1064,6 +1077,7 @@ impl LinkLayer {
     // Several connections: Vol 6 Part B 4.5.14, as this does it.
 
     /// When the next connection event has to start, and its connection, of those that aren't under way.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn next_event(&self) -> Option<(usize, Instant)> {
         let mut best: Option<(usize, Instant)> = None;
         for (i, c) in self.conns.iter().enumerate() {
@@ -1080,6 +1094,7 @@ impl LinkLayer {
 
     /// What's next: the soonest connection's event, if it's time, after skipping any that have gone by; or advertising
     /// or scanning, fitted round it.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn schedule(&mut self, now: Instant) -> Step {
         self.active = None;
         for i in 0..MAX_CONN {
@@ -1107,6 +1122,7 @@ impl LinkLayer {
 
     /// Advertising's or scanning's `step`, made to leave the next connection event alone: woken for it, and anything
     /// that would still be on air then put off until after it.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn fit(&mut self, step: Step, now: Instant) -> Step {
         let Some((_, open)) = self.next_event() else {
             return step;
@@ -1479,6 +1495,7 @@ impl LinkLayer {
     }
 
     /// CONNECT_IND's parameters, for one that ends at `end`.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn connect_params(&mut self, params: ConnParams, end: Instant) -> ConnectParams {
         ConnectParams {
             access_address: self.access_address(),
@@ -1497,6 +1514,7 @@ impl LinkLayer {
     /// The transmit window's offset, in 1.25 ms, that puts a new connection's anchors, `anchor` with none, furthest
     /// from every other connection's: so that their events don't collide while their intervals are the same. With no
     /// other connection, none.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn win_offset(&self, interval: u16, anchor: Instant) -> u16 {
         let mut best = (0u16, 0u32);
         for k in 0..interval.min(256) {
@@ -1521,6 +1539,7 @@ impl LinkLayer {
 
     // Connections: Vol 6 Part B 4.5.
 
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn new_connection(role: Role, peer: Address, ll: &ConnectParams, csa2: bool, anchor: Instant) -> Connection {
         Connection {
             role,
@@ -1562,6 +1581,7 @@ impl LinkLayer {
         }
     }
 
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn connected(&mut self, c: Connection, sca: u8, now: Instant) -> Step {
         let Some(slot) = self.free_slot() else {
             // No room, which advertising and initiating were refused for, so never.
@@ -1586,6 +1606,7 @@ impl LinkLayer {
     }
 
     /// CONNECT_IND sent at `end`: Vol 6 Part B 4.5.3. The first packet goes WINDOW_SEND_US into the transmit window.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn become_master(&mut self, peer: Address, ll: ConnectParams, csa2: bool, end: Instant, now: Instant) -> Step {
         let anchor = end.add(1250 + u32::from(ll.win_offset) * 1250 + WINDOW_SEND_US);
         let c = Self::new_connection(Role::Master, peer, &ll, csa2, anchor);
@@ -1593,6 +1614,7 @@ impl LinkLayer {
     }
 
     /// CONNECT_IND heard, ending at `end`: listen through the transmit window for the master's first packet.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn become_slave(&mut self, peer: Address, ll: ConnectParams, csa2: bool, end: Instant, now: Instant) -> Step {
         if !ChannelMap(ll.channel_map).is_valid()
             || !(5..=16).contains(&ll.hop)
@@ -1654,6 +1676,7 @@ impl LinkLayer {
         }
     }
 
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn conn_wake(&mut self, now: Instant) -> Step {
         let Some(c) = self.conns[self.cur].as_mut() else {
             return Step::IDLE;
@@ -1697,6 +1720,7 @@ impl LinkLayer {
 
     /// Puts what's to be sent next in `tx_pdu`: the unacknowledged PDU again, or the queue's head, or an empty
     /// PDU, with the sequence numbers and whether there's more data. Vol 6 Part B 4.5.9.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn build_data_pdu(&mut self) {
         let Some(c) = self.conns[self.cur].as_mut() else { return };
         if !c.unacked {
@@ -1765,6 +1789,7 @@ impl LinkLayer {
         }
     }
 
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn conn_transmitted(&mut self, end: Instant, now: Instant) -> Step {
         let room = self.room_for_more(end);
         let Some(c) = self.conns[self.cur].as_mut() else {
@@ -1785,6 +1810,7 @@ impl LinkLayer {
     }
 
     /// Whether another exchange of the longest PDUs fits before the next event.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn room_for_more(&self, end: Instant) -> bool {
         let Some(c) = &self.conns[self.cur] else {
             return false;
@@ -1870,6 +1896,7 @@ impl LinkLayer {
 
     /// Acknowledgement and flow control, Vol 6 Part B 4.5.9, for a packet with a good CRC; and decryption, Vol 6
     /// Part E, of one that's new, with `first` its header's first byte.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn sequence(&mut self, h: DataHeader, first: u8, payload: &[u8]) {
         let Some(c) = self.conns[self.cur].as_mut() else { return };
         if h.nesn != c.sn {
@@ -1943,6 +1970,7 @@ impl LinkLayer {
     }
 
     /// An LL control PDU, returning whether it's taken. Answers need room in the queue.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn control(&mut self, payload: &[u8]) -> bool {
         let Some((&opcode, params)) = payload.split_first() else {
             return true;
@@ -2044,6 +2072,7 @@ impl LinkLayer {
 
     /// The encryption start and pause procedures' PDUs, Vol 6 Part B 5.1.3, from either end; and a rejection of
     /// LL_ENC_REQ. Anything out of its turn is ignored.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn encryption_control(&mut self, opcode: u8, params: &[u8]) {
         let Some(aes) = self.aes else { return };
         let Some(c) = self.conns[self.cur].as_mut() else { return };
@@ -2119,9 +2148,11 @@ impl LinkLayer {
                 c.enc.step = EncStep::Idle;
             }
             // The slave's host had no key, or the slave no encryption: it's off.
-            (op::REJECT_IND | op::REJECT_EXT_IND | op::UNKNOWN_RSP, Role::Master, step)
-                if matches!(step, EncStep::AwaitingEncRsp | EncStep::AwaitingStartEncReq) =>
-            {
+            (
+                op::REJECT_IND | op::REJECT_EXT_IND | op::UNKNOWN_RSP,
+                Role::Master,
+                EncStep::AwaitingEncRsp | EncStep::AwaitingStartEncReq,
+            ) => {
                 let status = match (opcode, params) {
                     (op::REJECT_IND, [code]) => *code,
                     (op::REJECT_EXT_IND, [op::ENC_REQ, code]) => *code,
@@ -2137,6 +2168,7 @@ impl LinkLayer {
     }
 
     /// The procedure's over: data goes again, and the host's told.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn encryption_started(&mut self, status: u8, enabled: bool) {
         let Some(c) = self.conns[self.cur].as_mut() else { return };
         c.enc.step = EncStep::Idle;
@@ -2151,6 +2183,7 @@ impl LinkLayer {
         });
     }
 
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn end_connection(&mut self, reason: u8) {
         let handle = self.cur as u16 + 1;
         self.conns[self.cur] = None;
@@ -2164,6 +2197,7 @@ impl LinkLayer {
 
     /// The event's over: on to the next, with whatever's reached its instant, unless the connection's gone.
     /// Vol 6 Part B 4.5.2 for the supervision timeout, 5.1.1 and 5.1.2 for instants.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn close_event(&mut self, now: Instant) -> Step {
         self.active = None;
         self.advance(now);
@@ -2172,6 +2206,7 @@ impl LinkLayer {
 
     /// One event of `conns[cur]` over, whether it happened or not: the next one's counter, anchor and channel, with
     /// what's reached its instant, unless the connection's ended.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn advance(&mut self, now: Instant) {
         {
             let handle = self.cur as u16 + 1;

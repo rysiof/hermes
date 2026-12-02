@@ -65,22 +65,26 @@ impl Controller {
     }
 
     /// What's next for the host: its H4 type and the packet.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     pub fn to_host(&mut self) -> Option<(u8, hci::Packet)> {
         self.pump();
         self.out.pop()
     }
 
     /// Whether there's anything for the host, now or once the link layer's reports are turned into packets.
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     pub fn has_output(&mut self) -> bool {
         self.pump();
         !self.out.is_empty()
     }
 
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn emit(&mut self, kind: u8, packet: hci::Packet) {
         // Room's made for answers to commands before they're done, so this only loses advertising reports.
         let _ = self.out.push((kind, packet));
     }
 
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn complete(&mut self, op: u16, params: &[u8]) {
         let mut p = Buf::<255>::new();
         p.push(1);
@@ -89,6 +93,7 @@ impl Controller {
         self.emit(hci::EVENT, hci::event(event::COMMAND_COMPLETE, p.as_slice()));
     }
 
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn command_status(&mut self, op: u16, result: u8) {
         let mut p = Buf::<4>::new();
         p.push(result);
@@ -97,6 +102,7 @@ impl Controller {
         self.emit(hci::EVENT, hci::event(event::COMMAND_STATUS, p.as_slice()));
     }
 
+    #[cfg_attr(target_arch = "xtensa", inline(never))]
     fn le_meta(&mut self, subevent: u8, params: &[u8]) {
         if self.event_mask & LE_META_BIT == 0 || self.le_event_mask & (1 << (subevent - 1)) == 0 {
             return;
