@@ -11,5 +11,7 @@ pub mod pci;
 pub mod sd_spi;
 #[cfg(CONFIG_STORAGE_SDHCI)]
 pub mod sdhci;
+#[cfg(CONFIG_SDHC_BCM2835_SDHOST)]
+pub mod sdhost;
 #[cfg(CONFIG_VIRTIO_BLK)]
 pub mod virtio_blk;

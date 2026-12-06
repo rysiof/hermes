@@ -2354,6 +2354,17 @@ MUTATIONS = [
  ("storage: sifive spi more than a fifo's worth at once, on the model", 'kernel/kcore/src/spi/sifive.rs', '            let count = (length - at).min(FIFO);', '            let count = (length - at).min(2 * FIFO);', '//kernel/kcore:kcore_storage_test'),
  ('storage: sifive spi chip select never held', 'kernel/kcore/src/spi/sifive.rs', '            self.regs.write(CSMODE, CSMODE_HOLD);', '            self.regs.write(CSMODE, CSMODE_AUTO);', '//tests/storage:sd_spi_fat16_qemu_sifive_u'),
  ("storage: sifive spi the clock above what's asked", 'kernel/kcore/src/spi/sifive.rs', '        let halves = clock.div_ceil(2 * frequency).max(1);', '        let halves = (clock / (2 * frequency)).max(1);', '//kernel/kcore:kcore_storage_test'),
+ ('storage: sdhost the card left on the sdhci', 'drivers/src/storage/sdhost.rs', '        route_pins(node::HERMES_GPIO_FSEL as usize);\n', '', '//tests/storage:sdhost_fat16_rpi_4b'),
+ ('storage: sdhost a command with no response waits for one', 'kernel/kcore/src/storage/sdhost.rs', '            Response::None => SDCMD_NO_RESPONSE,', '            Response::None => 0,', '//tests/storage:sdhost_fat32_rpi_4b'),
+ ('storage: sdhost a long response asked for as short', 'kernel/kcore/src/storage/sdhost.rs', '            Response::Long => SDCMD_LONG_RESPONSE,', '            Response::Long => 0,', '//kernel/kcore:kcore_storage_test'),
+ ('storage: sdhost a busy wait not waited', 'kernel/kcore/src/storage/sdhost.rs', '            self.wait_status(SDHSTS_BUSY)?;\n', '', '//kernel/kcore:kcore_storage_test'),
+ ('storage: sdhost a failed command taken as done', 'kernel/kcore/src/storage/sdhost.rs', '                if command & SDCMD_FAIL != 0 {', '                if false {', '//kernel/kcore:kcore_storage_test'),
+ ('storage: sdhost no block size or count', 'kernel/kcore/src/storage/sdhost.rs', '        self.set_length(SECTOR_SIZE);\n        self.start(index, argument, Response::Short, SDCMD_READ)?;', '        self.start(index, argument, Response::Short, SDCMD_READ)?;', '//tests/storage:sdhost_fat16_rpi_4b'),
+ ('storage: sdhost an empty fifo read', 'kernel/kcore/src/storage/sdhost.rs', '            while self.fifo_words() == 0 {', '            while false {', '//kernel/kcore:kcore_storage_test'),
+ ('storage: sdhost a full fifo written', 'kernel/kcore/src/storage/sdhost.rs', '            while self.fifo_words() >= FIFO_WORDS {', '            while false {', '//kernel/kcore:kcore_storage_test'),
+ ('storage: sdhost a write not waited out', 'kernel/kcore/src/storage/sdhost.rs', '        while self.fifo_words() != 0 || self.regs.read(SDEDM) & SDEDM_FSM_MASK != SDEDM_FSM_DATAMODE {', '        while false {', '//kernel/kcore:kcore_storage_test'),
+ ('storage: sdhost data errors ignored', 'kernel/kcore/src/storage/sdhost.rs', '        if status & SDHSTS_DATA_ERRORS != 0 {', '        if false {', '//kernel/kcore:kcore_storage_test'),
+ ("storage: sdhost the card's clock above what's asked", 'kernel/kcore/src/storage/sdhost.rs', '        clock.div_ceil(hz.max(1)).saturating_sub(2).min(SDCDIV_MAX)', '        (clock / hz.max(1)).saturating_sub(2).min(SDCDIV_MAX)', '//kernel/kcore:kcore_storage_test'),
 ]
 
 def host_test_limit(target):

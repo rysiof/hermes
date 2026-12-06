@@ -139,3 +139,22 @@ hermes_test(
     srcs = ["no_card_spi.rs"],
     boards = ["qemu_sifive_u"],
 )
+
+# The BCM2835 SDHost on rpi_4b, QEMU's bcm2835-sdhost with raspi4b's card routed to it, holding FAT the host made
+# and checks after: 64 MiB, a standard capacity card, and 4 GiB, a high capacity one.
+[hermes_test(
+    name = name,
+    srcs = ["sdhost.rs"],
+    boards = ["rpi_4b"],
+    conf = "fs.conf",
+    disk = "sdhost",
+    disk_expect = ["WRITTEN.TXT=written by hermes on the sdhost\n"],
+    disk_fsck = True,
+    disk_mkfs = fat,
+    disk_put = ["FROMHOST.TXT=from the host\n"],
+    disk_size = size,
+    timeout_secs = 120,
+) for name, fat, size in [
+    ("sdhost_fat16", "16", "64M"),
+    ("sdhost_fat32", "32", "4G"),
+]]

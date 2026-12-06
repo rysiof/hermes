@@ -149,6 +149,7 @@ rust_test(
     args = [
         "storage::nvme",
         "storage::sd_spi",
+        "storage::sdhost",
         "storage::sdmmc",
         "spi::sifive",
     ],

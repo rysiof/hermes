@@ -52,6 +52,12 @@ pub fn spi_sd_card()
     hermes_kcore::storage::sd_spi::SpiCard::new(slot.bus()?)
 }
 
+/// The SD card on the BCM2835's SDHost, with GPIO 48 to 53 routed to it, identified and ready.
+#[cfg(CONFIG_SDHC_BCM2835_SDHOST)]
+pub fn sdhost_card() -> Result<Card<hermes_kcore::storage::sdhost::Sdhost<hermes_drivers::bus::Mmio>>, StorageError> {
+    Card::new(hermes_drivers::storage::sdhost::open())
+}
+
 /// The board's parallel NOR flash.
 #[cfg(CONFIG_STORAGE_CFI_FLASH)]
 pub fn cfi_flash() -> Result<hermes_drivers::storage::cfi_flash::CfiFlash, StorageError> {

@@ -663,6 +663,8 @@ DISK_ARGS = {
     "nvme": {b: _NVME_ARGS for b in ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"]},
     # An SD card in SPI mode, behind sifive_u's QSPI2, which takes the machine's own SD drive.
     "sd_spi": {"qemu_sifive_u": ["-drive", "if=sd,format=raw,file={file}"]},
+    # The Raspberry Pi 4's SD slot, which raspi4b has on its SDHCI until GPIO 48 to 53 move it to the SDHost.
+    "sdhost": {"rpi_4b": ["-drive", "if=sd,format=raw,file={file}"]},
     "virtio_read_only": {
         "qemu_riscv64": VIRTIO_MMIO_ARGS + ["-device", "virtio-blk-device,drive=disk0", "-drive", "if=none,id=disk0,format=raw,readonly=on,file={file}"],
         "qemu_x86_64": ["-device", "virtio-blk-pci,drive=disk0", "-drive", "if=none,id=disk0,format=raw,readonly=on,file={file}"],

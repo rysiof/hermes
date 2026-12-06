@@ -1,0 +1,18 @@
+description: >
+  Broadcom's BCM2835 SDHost, the Raspberry Pi's own SD controller beside its SDHCI, as QEMU's
+  bcm2835-sdhost on raspi4b. Polled.
+compatible: "brcm,bcm2835-sdhost"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  clock-frequency:
+    type: int
+    required: true
+    description: The core clock, which the card's is divided from by SDCDIV + 2.
+  hermes,gpio-fsel:
+    type: int
+    default: 0
+    description: >
+      The GPIO block's address, to set pins 48 to 53 to their alternate function 0, which routes the
+      card to this controller rather than to the SDHCI: what Zephyr does by pinctrl. 0 leaves them.

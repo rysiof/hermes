@@ -8,6 +8,7 @@ pub mod partition;
 #[cfg(test)]
 pub(crate) mod power_flash;
 pub mod sd_spi;
+pub mod sdhost;
 pub mod sdmmc;
 pub mod sim;
 pub mod spi_nor;
