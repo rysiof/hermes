@@ -117,6 +117,7 @@ def _hermes_qemu_test_impl(ctx):
         disk_flags = " ".join(
             ["--disk-arg=" + a for a in DISK_ARGS[ctx.attr.disk][ctx.attr.board]] +
             ["--disk-size=" + (PFLASH_SIZE[ctx.attr.board] if ctx.attr.disk == "pflash" else ctx.attr.disk_size)] +
+            (["--disk-semihost=disk.bin"] if ctx.attr.disk == "semihost" else []) +
             (["--disk-mkfs=" + ctx.attr.disk_mkfs] if ctx.attr.disk_mkfs else []) +
             ['--disk-put="{}"'.format(f) for f in ctx.attr.disk_put] +
             ['--disk-put-file="{}={}"'.format(name, _image_of(target).short_path) for target, name in ctx.attr.disk_put_files.items()] +

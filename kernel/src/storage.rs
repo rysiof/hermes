@@ -13,6 +13,8 @@ pub use hermes_kcore::storage::{BlockDevice, Flash, FlashGeometry, SECTOR_SIZE, 
 
 #[cfg(CONFIG_NVME)]
 pub mod nvme;
+#[cfg(CONFIG_DISK_DRIVER_SEMIHOST)]
+pub mod semihost_disk;
 
 /// A disk in the heap, gone when it's dropped. Good for tests and for scratch space.
 pub fn ram_disk(bytes: usize) -> RamDisk<Vec<u8>> {

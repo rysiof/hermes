@@ -1,0 +1,8 @@
+/ {
+    /* The runner's disk, in QEMU's directory: 16 MiB. */
+    semihost_disk0: semihost-disk {
+        compatible = "zephyr,semihost-disk";
+        filename = "disk.bin";
+        sector-count = <32768>;
+    };
+};

@@ -665,6 +665,11 @@ DISK_ARGS = {
     "sd_spi": {"qemu_sifive_u": ["-drive", "if=sd,format=raw,file={file}"]},
     # The Raspberry Pi 4's SD slot, which raspi4b has on its SDHCI until GPIO 48 to 53 move it to the SDHost.
     "sdhost": {"rpi_4b": ["-drive", "if=sd,format=raw,file={file}"]},
+    # A file on the host in QEMU's directory, opened by semihosting, which riscv64's virt has only if asked.
+    "semihost": dict(
+        {b: [] for b in ["qemu_arm64", "qemu_cortex_a9", "qemu_cortex_m3", "qemu_cortex_r52", "qemu_sifive_u"]},
+        qemu_riscv64 = ["-semihosting-config", "enable=on,target=native"],
+    ),
     "virtio_read_only": {
         "qemu_riscv64": VIRTIO_MMIO_ARGS + ["-device", "virtio-blk-device,drive=disk0", "-drive", "if=none,id=disk0,format=raw,readonly=on,file={file}"],
         "qemu_x86_64": ["-device", "virtio-blk-pci,drive=disk0", "-drive", "if=none,id=disk0,format=raw,readonly=on,file={file}"],

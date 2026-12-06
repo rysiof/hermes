@@ -2365,6 +2365,11 @@ MUTATIONS = [
  ('storage: sdhost a write not waited out', 'kernel/kcore/src/storage/sdhost.rs', '        while self.fifo_words() != 0 || self.regs.read(SDEDM) & SDEDM_FSM_MASK != SDEDM_FSM_DATAMODE {', '        while false {', '//kernel/kcore:kcore_storage_test'),
  ('storage: sdhost data errors ignored', 'kernel/kcore/src/storage/sdhost.rs', '        if status & SDHSTS_DATA_ERRORS != 0 {', '        if false {', '//kernel/kcore:kcore_storage_test'),
  ("storage: sdhost the card's clock above what's asked", 'kernel/kcore/src/storage/sdhost.rs', '        clock.div_ceil(hz.max(1)).saturating_sub(2).min(SDCDIV_MAX)', '        (clock / hz.max(1)).saturating_sub(2).min(SDCDIV_MAX)', '//kernel/kcore:kcore_storage_test'),
+ ('storage: semihost disk read from the wrong place', 'kernel/src/storage/semihost_disk.rs', '        check_sectors(sector, buffer.len(), self.sectors)?;\n        semihost::seek(self.fd, sector as usize * SECTOR_SIZE)', '        check_sectors(sector, buffer.len(), self.sectors)?;\n        semihost::seek(self.fd, sector as usize)', '//tests/storage:semihost_disk_qemu_cortex_m3'),
+ ('storage: semihost disk written to the wrong place', 'kernel/src/storage/semihost_disk.rs', '        check_sectors(sector, data.len(), self.sectors)?;\n        semihost::seek(self.fd, sector as usize * SECTOR_SIZE)', '        check_sectors(sector, data.len(), self.sectors)?;\n        semihost::seek(self.fd, 0)', '//tests/storage:semihost_disk_qemu_riscv64'),
+ ('storage: semihost disk a short file left short', 'kernel/src/storage/semihost_disk.rs', '        if have < size {', '        if false {', '//tests/storage:semihost_disk_qemu_arm64'),
+ ('storage: semihost disk a missing file not made', 'kernel/src/storage/semihost_disk.rs', '            Err(_) => semihost::open(path, OpenMode::WPlusB).map_err(host)?,', '            Err(error) => return Err(host(error)),', '//tests/storage:semihost_disk_qemu_sifive_u'),
+ ('storage: semihost disk the end of the file read past', 'kernel/src/storage/semihost_disk.rs', '                Ok(0) | Err(_) => return Err(StorageError::Device),', '                Ok(0) | Err(_) => break,', '//tests/storage:semihost_disk_qemu_cortex_r52'),
 ]
 
 def host_test_limit(target):

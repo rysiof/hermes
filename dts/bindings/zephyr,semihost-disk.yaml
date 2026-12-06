@@ -1,0 +1,20 @@
+description: >
+  A file on the semihosting host as a disk, as Zephyr's semihost disk: made if it isn't there, and filled out
+  with zeros to its size.
+compatible: "zephyr,semihost-disk"
+include: base.yaml
+properties:
+  filename:
+    type: string
+    default: "disk.bin"
+    description: The host's file, relative to the directory the host runs in.
+  sector-size:
+    type: int
+    default: 512
+    description: Only 512 is taken.
+  sector-count:
+    type: int
+    required: true
+  disk-name:
+    type: string
+    description: What Zephyr's disk access calls it; unused here.

@@ -234,6 +234,14 @@ config SDHC_BCM2835_SDHOST
 	  The Raspberry Pi's own SD controller, beside its SDHCI: commands by
 	  SDCMD, blocks through its FIFO of 16 words. Polled, as Zephyr's is.
 
+config DISK_DRIVER_SEMIHOST
+	bool "Semihost file-backed disk"
+	default y
+	depends on SEMIHOST && DT_HAS_ZEPHYR_SEMIHOST_DISK_ENABLED
+	help
+	  A file on the semihosting host as a disk, made if it isn't there and
+	  filled out to the devicetree's size. What's written outlives the run.
+
 config STORAGE_CFI_FLASH
 	bool "Parallel NOR flash with the CFI Intel command set"
 	default y
