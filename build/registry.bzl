@@ -620,6 +620,24 @@ MMU_BOARDS = (
 _SD_ARGS = ["-device", "sdhci-pci", "-device", "sd-card,drive=disk0", "-drive", "if=none,id=disk0,format=raw,file={file}"]
 _PFLASH_ARGS = ["-drive", "if=pflash,unit=1,format=raw,file={file}"]
 
+_NVME_ARGS = [
+    "-device",
+    "nvme,serial=hermes-nvme,id=nvme0,addr=4",
+    "-device",
+    "nvme-ns,drive=disk0,bus=nvme0,nsid=1",
+    "-drive",
+    "if=none,id=disk0,format=raw,file={file}",
+    # Two null namespaces after the disk's own: one of 512-byte blocks that reads as zeros, and one of 4096.
+    "-drive",
+    "if=none,id=nvme2,driver=null-co,size=32M,read-zeroes=on",
+    "-device",
+    "nvme-ns,drive=nvme2,bus=nvme0,nsid=2",
+    "-drive",
+    "if=none,id=nvme3,driver=null-co,size=16M,read-zeroes=on",
+    "-device",
+    "nvme-ns,drive=nvme3,bus=nvme0,nsid=3,logical_block_size=4096,physical_block_size=4096",
+]
+
 # QEMU's MMIO transport is the legacy interface unless told otherwise, and only modern is handled.
 VIRTIO_MMIO_ARGS = ["-global", "virtio-mmio.force-legacy=false"]
 _VIRTIO_DRIVE = ["-drive", "if=none,id=disk0,format=raw,file={file}"]
@@ -640,6 +658,9 @@ DISK_ARGS = {
     "usb": {b: ["-device", "usb-storage,bus=xhci.0,drive=disk0"] + _VIRTIO_DRIVE for b in ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"]},
     # The same behind port 2 of a hub the test's arguments put on root port 1.
     "usb_hub": {b: ["-device", "usb-storage,bus=xhci.0,port=1.2,drive=disk0"] + _VIRTIO_DRIVE for b in ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"]},
+    # QEMU's NVMe controller at slot 4, the disk its namespace 1. Its INTA is the line the devicetree says on
+    # both virts, and on q35 it's MSI-X, whose slot is anyone's.
+    "nvme": {b: _NVME_ARGS for b in ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"]},
     "virtio_read_only": {
         "qemu_riscv64": VIRTIO_MMIO_ARGS + ["-device", "virtio-blk-device,drive=disk0", "-drive", "if=none,id=disk0,format=raw,readonly=on,file={file}"],
         "qemu_x86_64": ["-device", "virtio-blk-pci,drive=disk0", "-drive", "if=none,id=disk0,format=raw,readonly=on,file={file}"],

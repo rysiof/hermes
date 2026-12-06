@@ -189,6 +189,43 @@ config STORAGE_SDHCI
 	default y
 	depends on PCI_ECAM && DT_HAS_HERMES_SDHCI_PCI_ENABLED
 
+config NVME
+	bool "NVMe disks on PCI"
+	default y
+	depends on PCIE && DT_HAS_NVME_CONTROLLER_ENABLED
+	help
+	  An NVM Express controller's admin queue and one I/O queue pair,
+	  with Read, Write and Flush through PRPs, its completions taken by
+	  MSI-X, INTx or by looking, as the node's interrupt-mode says. Each
+	  namespace of 512-byte blocks is a disk.
+
+config NVME_IO_ENTRIES
+	int "Number of IO queue entries"
+	range 2 256
+	default 256
+	depends on NVME
+	help
+	  The entries of the I/O queue pair, each way. Zephyr allows more;
+	  the memory here has room for 256.
+
+config NVME_MAX_NAMESPACES
+	int "Maximum namespace to allocate"
+	range 1 16
+	default 1
+	depends on NVME
+	help
+	  How many of the controller's active namespaces are kept, from the
+	  lowest ID.
+
+config NVME_REQUEST_TIMEOUT
+	int "Timeout period for NVMe request"
+	range 5 120
+	default 5
+	depends on NVME
+	help
+	  How long a command may take, in seconds, before it's given up on.
+	  Its completion, if it comes after, is passed over.
+
 config STORAGE_CFI_FLASH
 	bool "Parallel NOR flash with the CFI Intel command set"
 	default y

@@ -141,6 +141,25 @@ exports_files([
     "src/can/canopen/node.eds",
 ])
 
+# Disks and SD hosts alone, against models of their controllers and cards: NVMe's queues and PRPs, and SD's
+# SPI mode: §7.68.
+rust_test(
+    name = "kcore_storage_test",
+    size = "small",
+    args = [
+        "storage::nvme",
+        "storage::sdmmc",
+    ],
+    crate = ":kcore",
+    edition = "2024",
+    # Every test binary holds Thread's, whose MLE is tested with the kernel's own crypto.
+    deps = ["//kernel/crypto"],
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)
+
 # The USB host alone: descriptors, the xHCI rings and contexts, and the class drivers against fake devices.
 rust_test(
     name = "kcore_usb_test",

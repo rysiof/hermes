@@ -11,6 +11,9 @@ pub use hermes_kcore::storage::sim::{RamDisk, SimFlash};
 pub use hermes_kcore::storage::spi_nor::{SpiBus, SpiNor};
 pub use hermes_kcore::storage::{BlockDevice, Flash, FlashGeometry, SECTOR_SIZE, StorageError};
 
+#[cfg(CONFIG_NVME)]
+pub mod nvme;
+
 /// A disk in the heap, gone when it's dropped. Good for tests and for scratch space.
 pub fn ram_disk(bytes: usize) -> RamDisk<Vec<u8>> {
     RamDisk::new(vec![0; bytes])

@@ -36,6 +36,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py eth:       # Ethernet controllers: Intel's rings, MSI-X and SYSTIM, the GEM, the LAN9118
     ci/mutation_test.py ipc:       # ivshmem, IPM, and the IPC service's ICMsg and RPMsg between machines
     ci/mutation_test.py netproto:  # IGMP, MLD, mDNS, DNS-SD, DHCPv6, select, poll and getaddrinfo
+    ci/mutation_test.py storage:   # disks and SD hosts: NVMe's queues and PRPs, SD over SPI, and the SD hosts
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -2311,6 +2312,27 @@ MUTATIONS = [
  ('netproto: getaddrinfo IPv6 first', 'lib/c/src/posix/netdb.rs', '    for (asked, family) in [(v4, Family::V4), (v6, Family::V6)] {', '    for (asked, family) in [(v6, Family::V6), (v4, Family::V4)] {', '//tests/c:net_qemu_x86_64'),
  ('netproto: getaddrinfo looks up names for AI_NUMERICHOST', 'lib/c/src/posix/netdb.rs', '    if hints.flags & AI_NUMERICHOST != 0 {', '    if false {', '//tests/c:net_qemu_x86_64'),
  ('netproto: getaddrinfo one kind of socket for none asked', 'lib/c/src/posix/netdb.rs', '        (0, 0) => &[(SOCK_STREAM, IPPROTO_TCP), (SOCK_DGRAM, IPPROTO_UDP)],', '        (0, 0) => &[(SOCK_STREAM, IPPROTO_TCP)],', '//tests/c:net_qemu_x86_64'),
+ ('storage: nvme phase tag never flips', 'kernel/kcore/src/storage/nvme.rs', '                queue.phase = !queue.phase;\n', '', '//tests/storage:nvme_qemu_x86_64'),
+ ('storage: nvme phase tag never flips, on the model', 'kernel/kcore/src/storage/nvme.rs', '                queue.phase = !queue.phase;\n', '', '//kernel/kcore:kcore_storage_test'),
+ ('storage: nvme two pages by a list', 'kernel/kcore/src/storage/nvme.rs', '    if rest == 1 {', '    if rest == 0 {', '//tests/storage:nvme_qemu_arm64'),
+ ('storage: nvme two pages by a list, on the model', 'kernel/kcore/src/storage/nvme.rs', '    if rest == 1 {', '    if rest == 0 {', '//kernel/kcore:kcore_storage_test'),
+ ('storage: nvme a list from the first page', 'kernel/kcore/src/storage/nvme.rs', 'address - address % page + (index as u64 + 1) * page', 'address - address % page + index as u64 * page', '//tests/storage:nvme_qemu_riscv64'),
+ ("storage: nvme the list's page past its end", 'kernel/kcore/src/storage/nvme.rs', '    if rest > PAGE / 8 {', '    if rest > PAGE / 4 {', '//kernel/kcore:kcore_storage_test'),
+ ('storage: nvme doorbells 4 bytes apart whatever it says', 'kernel/kcore/src/storage/nvme.rs', 'self.stride = 4 << (cap >> 32 & 0xf);', 'self.stride = 4;', '//kernel/kcore:kcore_storage_test'),
+ ('storage: nvme completion queue head never told', 'kernel/kcore/src/storage/nvme.rs', '            self.doorbell(queue.id, true, queue.head);\n', '', '//kernel/kcore:kcore_storage_test'),
+ ('storage: nvme submission queue wraps late', 'kernel/kcore/src/storage/nvme.rs', 'let next = (queue.tail + 1) % queue.entries;', 'let next = (queue.tail + 1) % (queue.entries + 1);', '//tests/storage:nvme_qemu_x86_64'),
+ ('storage: nvme a late completion taken for this one', 'kernel/kcore/src/storage/nvme.rs', '            if last as u16 != cid {', '            if false {', '//kernel/kcore:kcore_storage_test'),
+ ('storage: nvme no timeout on a completion', 'kernel/kcore/src/storage/nvme.rs', '                if !wait() {\n                    return Err(StorageError::Timeout);\n                }\n                continue;', '                let _ = wait();\n                continue;', '//kernel/kcore:kcore_storage_test'),
+ ('storage: nvme no timeout on getting ready', 'kernel/kcore/src/storage/nvme.rs', '            if !wait() {\n                return Err(StorageError::Timeout);\n            }\n        }\n    }', '            let _ = wait();\n        }\n    }', '//kernel/kcore:kcore_storage_test'),
+ ('storage: nvme a failed command taken as done', 'kernel/kcore/src/storage/nvme.rs', '            return if status == 0 {\n                Ok(result)\n            } else {\n                Err(StorageError::Device)\n            };', '            return Ok(result);', '//kernel/kcore:kcore_storage_test'),
+ ('storage: nvme fatal status ignored', 'kernel/kcore/src/storage/nvme.rs', 'if status & CSTS_FATAL != 0 && ready {', 'if false {', '//kernel/kcore:kcore_storage_test'),
+ ('storage: nvme 4096-byte blocks taken for 512', 'kernel/kcore/src/storage/nvme.rs', '        if namespace.block_size as usize != SECTOR_SIZE {\n            return Err(StorageError::Unsupported);\n        }\n        super::check_sectors', '        super::check_sectors', '//kernel/kcore:kcore_storage_test'),
+ ('storage: nvme transfers past mdts', 'kernel/kcore/src/storage/nvme.rs', 'self.transfer = page_limit.min(DATA_SIZE);', 'self.transfer = DATA_SIZE;', '//kernel/kcore:kcore_storage_test'),
+ ("storage: nvme the second page of a transfer from the buffer's start", 'kernel/kcore/src/storage/nvme.rs', '            let at = block + (index * step / SECTOR_SIZE) as u64;\n            let command = self.data_command(opcode::READ', '            let at = block + index as u64;\n            let command = self.data_command(opcode::READ', '//tests/storage:nvme_qemu_x86_64'),
+ ('storage: nvme interrupts asked for without a line', 'kernel/kcore/src/storage/nvme.rs', '        let vector_enabled = if interrupts { 1 << 1 } else { 0 };', '        let vector_enabled = 1 << 1;', '//kernel/kcore:kcore_storage_test'),
+ ('storage: nvme intx never unmasked', 'kernel/src/storage/nvme.rs', '                mmio.write(reg::INTMC, VECTOR_0);\n', '', '//tests/storage:nvme_qemu_arm64'),
+ ('storage: nvme msi-x entry not written', 'drivers/src/storage/nvme.rs', '                entry.write(4 * index, *word);\n', '                let _ = (index, word);\n', '//tests/storage:nvme_qemu_x86_64'),
+ ('storage: nvme namespaces past the first not asked about', 'kernel/kcore/src/storage/nvme.rs', '        for id in ids.into_iter().take(most).take_while(|id| *id != 0) {', '        for id in ids.into_iter().take(1).take_while(|id| *id != 0) {', '//tests/storage:nvme_polled_qemu_riscv64'),
 ]
 
 def host_test_limit(target):

@@ -3,6 +3,8 @@
 
 #[cfg(CONFIG_STORAGE_CFI_FLASH)]
 pub mod cfi_flash;
+#[cfg(CONFIG_NVME)]
+pub mod nvme;
 #[cfg(CONFIG_PCI_ECAM)]
 pub mod pci;
 #[cfg(CONFIG_STORAGE_SDHCI)]

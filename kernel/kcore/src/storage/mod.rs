@@ -2,6 +2,7 @@
 //! spoken to them. Hardware drivers implement the small traits at the bottom of each protocol.
 
 pub mod flash_disk;
+pub mod nvme;
 pub mod nvs;
 pub mod partition;
 #[cfg(test)]

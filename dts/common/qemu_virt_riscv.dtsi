@@ -125,6 +125,15 @@
         hermes,systim-jumps-on-timinca;
     };
 
+    /* With `-device nvme,addr=4`: QEMU's NVMe controller, whose INTA, slot 4's, comes in here. */
+    nvme0: nvme {
+        compatible = "nvme-controller";
+        status = "disabled";
+        bar-address = <0x40e00000>;
+        interrupt-parent = <&plic>;
+        interrupts = <32 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
     virtio_pci: virtio-pci {
         compatible = "hermes,virtio-pci";
         bar-address = <0x40200000>;

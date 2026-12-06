@@ -76,7 +76,8 @@ fn hermes_device_at_path(path: &str) -> Option<&'static hermes_kcore::device::De
     CONFIG_UHC_XHCI,
     CONFIG_ETH_E1000E,
     CONFIG_ETH_IGB,
-    CONFIG_ETH_XLNX_GEM
+    CONFIG_ETH_XLNX_GEM,
+    CONFIG_NVME
 ))]
 #[unsafe(no_mangle)]
 fn hermes_dma_clean(_address: usize, _size: usize) {
@@ -93,7 +94,8 @@ fn hermes_dma_clean(_address: usize, _size: usize) {
     CONFIG_UHC_XHCI,
     CONFIG_ETH_E1000E,
     CONFIG_ETH_IGB,
-    CONFIG_ETH_XLNX_GEM
+    CONFIG_ETH_XLNX_GEM,
+    CONFIG_NVME
 ))]
 #[unsafe(no_mangle)]
 fn hermes_dma_forget(_address: usize, _size: usize) {
