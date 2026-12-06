@@ -28,9 +28,10 @@
         compatible = "arm,armv8-vmsa";
     };
 
-    mmio_window: mmio-window@f9000000 {
+    /* From the SD host controllers to the top of the 32-bit space. */
+    mmio_window: mmio-window@f1000000 {
         compatible = "hermes,mmio-window";
-        reg = <0xf9000000 0x7000000>;
+        reg = <0xf1000000 0xf000000>;
     };
 
     soc {
@@ -38,6 +39,12 @@
         #address-cells = <1>;
         #size-cells = <1>;
         ranges;
+
+        /* SD 0, Arasan's SDHCI, with QEMU's `-drive if=sd,index=0` in its slot. */
+        sdhci0: mmc@f1040000 {
+            compatible = "xlnx,versal-8.9a";
+            reg = <0xf1040000 0x1000>;
+        };
 
         /* SPI 18. */
         uart0: serial@ff000000 {

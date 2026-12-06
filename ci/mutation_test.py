@@ -2370,6 +2370,8 @@ MUTATIONS = [
  ('storage: semihost disk a short file left short', 'kernel/src/storage/semihost_disk.rs', '        if have < size {', '        if false {', '//tests/storage:semihost_disk_qemu_arm64'),
  ('storage: semihost disk a missing file not made', 'kernel/src/storage/semihost_disk.rs', '            Err(_) => semihost::open(path, OpenMode::WPlusB).map_err(host)?,', '            Err(error) => return Err(host(error)),', '//tests/storage:semihost_disk_qemu_sifive_u'),
  ('storage: semihost disk the end of the file read past', 'kernel/src/storage/semihost_disk.rs', '                Ok(0) | Err(_) => return Err(StorageError::Device),', '                Ok(0) | Err(_) => break,', '//tests/storage:semihost_disk_qemu_cortex_r52'),
+ ('storage: xlnx sdhc the other slot', 'kernel/src/storage.rs', '            base = base.or(Some(hermes_dt::nodes::$node::REG_ADDR));', '            base = base.or(Some(hermes_dt::nodes::$node::REG_ADDR + 0x10000));', '//tests/storage:xlnx_sd_fat16_qemu_zcu102'),
+ ("storage: xlnx sdhc versal's controllers left unmapped", 'boards/qemu_versal/board.dts', '        reg = <0xf1000000 0xf000000>;', '        reg = <0xf9000000 0x7000000>;', '//tests/storage:xlnx_sd_fat32_qemu_versal'),
 ]
 
 def host_test_limit(target):

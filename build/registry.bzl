@@ -670,6 +670,8 @@ DISK_ARGS = {
         {b: [] for b in ["qemu_arm64", "qemu_cortex_a9", "qemu_cortex_m3", "qemu_cortex_r52", "qemu_sifive_u"]},
         qemu_riscv64 = ["-semihosting-config", "enable=on,target=native"],
     ),
+    # The first SD slot of Xilinx's SoCs, on their own SDHCI.
+    "xlnx_sd": {b: ["-drive", "if=sd,index=0,format=raw,file={file}"] for b in ["qemu_versal", "qemu_zcu102"]},
     "virtio_read_only": {
         "qemu_riscv64": VIRTIO_MMIO_ARGS + ["-device", "virtio-blk-device,drive=disk0", "-drive", "if=none,id=disk0,format=raw,readonly=on,file={file}"],
         "qemu_x86_64": ["-device", "virtio-blk-pci,drive=disk0", "-drive", "if=none,id=disk0,format=raw,readonly=on,file={file}"],

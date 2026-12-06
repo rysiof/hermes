@@ -9,7 +9,7 @@ pub mod nvme;
 pub mod pci;
 #[cfg(CONFIG_SPI_SDHC)]
 pub mod sd_spi;
-#[cfg(CONFIG_STORAGE_SDHCI)]
+#[cfg(any(CONFIG_STORAGE_SDHCI, CONFIG_XLNX_SDHC))]
 pub mod sdhci;
 #[cfg(CONFIG_SDHC_BCM2835_SDHOST)]
 pub mod sdhost;

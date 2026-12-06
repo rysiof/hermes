@@ -174,3 +174,22 @@ hermes_test(
     overlay = "semihost_disk.overlay",
     timeout_secs = 120,
 )
+
+# The SD host controller of Xilinx's ZynqMP and Versal, the SDHCI above at an address of its own, with FAT the host
+# made and checks after.
+[hermes_test(
+    name = name,
+    srcs = ["xlnx_sd.rs"],
+    boards = sorted(DISK_ARGS["xlnx_sd"].keys()),
+    conf = "fs.conf",
+    disk = "xlnx_sd",
+    disk_expect = ["WRITTEN.TXT=written by hermes on xilinx's sdhci\n"],
+    disk_fsck = True,
+    disk_mkfs = fat,
+    disk_put = ["FROMHOST.TXT=from the host\n"],
+    disk_size = size,
+    timeout_secs = 120,
+) for name, fat, size in [
+    ("xlnx_sd_fat16", "16", "64M"),
+    ("xlnx_sd_fat32", "32", "4G"),
+]]

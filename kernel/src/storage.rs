@@ -60,6 +60,21 @@ pub fn sdhost_card() -> Result<Card<hermes_kcore::storage::sdhost::Sdhost<hermes
     Card::new(hermes_drivers::storage::sdhost::open())
 }
 
+/// The SD card in the slot of the devicetree's first Xilinx SD host controller, identified and ready.
+#[cfg(CONFIG_XLNX_SDHC)]
+pub fn xlnx_sd_card() -> Result<Card<hermes_drivers::storage::sdhci::Sdhci>, StorageError> {
+    let mut base = None;
+    macro_rules! first {
+        ($node:ident) => {
+            base = base.or(Some(hermes_dt::nodes::$node::REG_ADDR));
+        };
+    }
+    hermes_dt::dt_foreach_okay_xlnx_versal_8_9a!(first);
+    Card::new(hermes_drivers::storage::sdhci::Sdhci::at(
+        base.ok_or(StorageError::NoDevice)?,
+    ))
+}
+
 /// The board's parallel NOR flash.
 #[cfg(CONFIG_STORAGE_CFI_FLASH)]
 pub fn cfi_flash() -> Result<hermes_drivers::storage::cfi_flash::CfiFlash, StorageError> {

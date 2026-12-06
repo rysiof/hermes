@@ -1,7 +1,10 @@
-//! The SD Host Controller standard, on PCI, moving data by programmed I/O: no DMA and no
-//! interrupts, so this polls. Zephyr's equivalent is `sdhc_standard_core` for the controller.
+//! The SD Host Controller standard, on PCI or at an address of its own, moving data by programmed I/O: no
+//! DMA and no interrupts, so this polls. Zephyr's equivalent is `sdhc_standard_core` for the controller,
+//! and on Xilinx's SoCs, whose SDHCI is Arasan's, `xlnx_sdhc`, which is this at the devicetree's address.
 
+#[cfg(CONFIG_STORAGE_SDHCI)]
 use super::pci;
+#[cfg(CONFIG_STORAGE_SDHCI)]
 use hermes_dt::labels::sdhci as node;
 use hermes_kcore::storage::SECTOR_SIZE;
 use hermes_kcore::storage::StorageError;
@@ -60,7 +63,14 @@ pub struct Sdhci {
 }
 
 impl Sdhci {
+    /// The controller whose registers are at `base`, mapped as device memory: one of a SoC's own.
+    #[cfg(CONFIG_XLNX_SDHC)]
+    pub fn at(base: usize) -> Self {
+        Self { base }
+    }
+
     /// Finds the controller the devicetree describes. `None` means it isn't on the bus.
+    #[cfg(CONFIG_STORAGE_SDHCI)]
     pub fn find() -> Option<Self> {
         let device = pci::find(node::VENDOR_ID as u16, node::DEVICE_ID as u16)?;
         Some(Self {
@@ -69,7 +79,8 @@ impl Sdhci {
     }
 
     fn read8(&self, register: usize) -> u8 {
-        // SAFETY: a register of the controller, mapped by `find` in device memory.
+        // SAFETY: a register of the controller, mapped by `find` in device memory, or by the devicetree's
+        // memory map for `at`.
         unsafe { ((self.base + register) as *const u8).read_volatile() }
     }
 

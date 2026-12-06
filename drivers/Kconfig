@@ -242,6 +242,16 @@ config DISK_DRIVER_SEMIHOST
 	  A file on the semihosting host as a disk, made if it isn't there and
 	  filled out to the devicetree's size. What's written outlives the run.
 
+config XLNX_SDHC
+	bool "xlnx sdhc driver"
+	default y
+	depends on DT_HAS_XLNX_VERSAL_8_9A_ENABLED
+	help
+	  The SD host controller of Xilinx's ZynqMP and Versal, Arasan's
+	  SDHCI, at its own address: the SD Host Controller standard as
+	  STORAGE_SDHCI has it, by programmed I/O. Zephyr's ADMA2 isn't here,
+	  so this is its XLNX_SDHC_PIO.
+
 config STORAGE_CFI_FLASH
 	bool "Parallel NOR flash with the CFI Intel command set"
 	default y
