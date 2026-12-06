@@ -44,6 +44,14 @@ pub fn sd_card() -> Result<Card<hermes_drivers::storage::sdhci::Sdhci>, StorageE
     Card::new(host)
 }
 
+/// The SD card in the devicetree's first SPI slot, in SPI mode, identified and ready.
+#[cfg(CONFIG_SPI_SDHC)]
+pub fn spi_sd_card()
+-> Result<hermes_kcore::storage::sd_spi::SpiCard<hermes_drivers::storage::sd_spi::SlotBus>, StorageError> {
+    let slot = hermes_drivers::storage::sd_spi::first().ok_or(StorageError::NoDevice)?;
+    hermes_kcore::storage::sd_spi::SpiCard::new(slot.bus()?)
+}
+
 /// The board's parallel NOR flash.
 #[cfg(CONFIG_STORAGE_CFI_FLASH)]
 pub fn cfi_flash() -> Result<hermes_drivers::storage::cfi_flash::CfiFlash, StorageError> {

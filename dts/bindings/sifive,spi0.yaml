@@ -1,0 +1,13 @@
+description: >
+  SiFive's SPI controller, as on the FU540 and FE310, and QEMU's sifive_u: eight frames of FIFO each
+  way and chip selects of its own. Polled.
+compatible: "sifive,spi0"
+include: base.yaml
+bus: spi
+properties:
+  reg:
+    required: true
+  clock-frequency:
+    type: int
+    required: true
+    description: Its input clock, tlclk on the FU540. Zephyr gets this from a clock controller.

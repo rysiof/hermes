@@ -53,6 +53,22 @@
             phy-address = <0>;
         };
 
+        /* QSPI2, with QEMU's SD card in SPI mode on its chip select 0: `-drive if=sd`. With no drive, there's
+         * no card in it. Its input is tlclk, half the core's. */
+        spi2: spi@10050000 {
+            compatible = "sifive,spi0";
+            reg = <0x10050000 0x1000>;
+            clock-frequency = <500000000>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+
+            sd_spi: mmc@0 {
+                compatible = "zephyr,sdhc-spi-slot";
+                reg = <0>;
+                spi-max-frequency = <20000000>;
+            };
+        };
+
         uart0: serial@10010000 {
             compatible = "sifive,uart0";
             reg = <0x10010000 0x1000>;

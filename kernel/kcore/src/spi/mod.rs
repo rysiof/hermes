@@ -6,6 +6,7 @@
 //! Zephyr `spi_dt_spec` is.
 
 pub mod pl022;
+pub mod sifive;
 pub mod sim;
 
 use crate::gpio::GpioPort;
@@ -129,6 +130,26 @@ pub trait SpiController {
         tx: &[u8],
         rx: &mut [u8],
     ) -> Result<(), SpiError>;
+
+    /// Holds the controller's own chip select `line` active, or lets it go, for a peripheral that has to stay
+    /// selected across several transactions, as an SD card in SPI mode does. A controller with no lines of
+    /// its own can't.
+    fn hold_cs(&self, line: u8, active: bool) -> Result<(), SpiError> {
+        let _ = (line, active);
+        Err(SpiError::ChipSelect)
+    }
+}
+
+/// One of a controller's own chip selects, as a [`ChipSelect`].
+pub struct ControllerCs<'a> {
+    pub controller: &'a (dyn SpiController + Sync),
+    pub line: u8,
+}
+
+impl ChipSelect for ControllerCs<'_> {
+    fn set_active(&self, active: bool) -> Result<(), SpiError> {
+        self.controller.hold_cs(self.line, active)
+    }
 }
 
 /// One peripheral on a controller, which is what speaks `SpiBus`.

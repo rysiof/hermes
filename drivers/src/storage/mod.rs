@@ -7,6 +7,8 @@ pub mod cfi_flash;
 pub mod nvme;
 #[cfg(CONFIG_PCI_ECAM)]
 pub mod pci;
+#[cfg(CONFIG_SPI_SDHC)]
+pub mod sd_spi;
 #[cfg(CONFIG_STORAGE_SDHCI)]
 pub mod sdhci;
 #[cfg(CONFIG_VIRTIO_BLK)]

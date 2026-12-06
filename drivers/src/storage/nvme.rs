@@ -7,8 +7,8 @@ use crate::bus::Mmio;
 use crate::ethernet::dma::{DmaBlock, Memory};
 use crate::pcie;
 use hermes_kcore::regs::Regs;
-use hermes_kcore::storage::nvme::{Nvme, MEMORY};
 use hermes_kcore::storage::StorageError;
+use hermes_kcore::storage::nvme::{MEMORY, Nvme};
 
 /// QEMU's, as Red Hat's ID.
 const VENDOR: u16 = 0x1b36;

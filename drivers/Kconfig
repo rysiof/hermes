@@ -488,6 +488,23 @@ config SPI_PL022
 	default y
 	depends on SPI && DT_HAS_ARM_PL022_ENABLED
 
+config SPI_SIFIVE
+	bool "SiFive SPI controller driver"
+	default y
+	depends on SPI && DT_HAS_SIFIVE_SPI0_ENABLED
+	help
+	  SiFive's SPI controller on the FU540 and FE310, polled, with its own
+	  chip selects held for as long as a peripheral needs.
+
+config SPI_SDHC
+	bool "SD protocol over SPI bus"
+	default y
+	depends on SPI && DT_HAS_ZEPHYR_SDHC_SPI_SLOT_ENABLED
+	help
+	  An SD card in SPI mode on a controller's chip select: commands with
+	  their CRC7, R1, R2, R3 and R7, and blocks between tokens with their
+	  CRC16, checked both ways.
+
 config SPI_SIM
 	bool "Simulated SPI controller with a NOR chip on it, in software only"
 	default y

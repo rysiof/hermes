@@ -8,6 +8,8 @@ pub use hermes_kcore::storage::spi_nor::SpiBus;
 pub mod nor;
 #[cfg(CONFIG_SPI_PL022)]
 pub mod pl022;
+#[cfg(CONFIG_SPI_SIFIVE)]
+pub mod sifive;
 #[cfg(CONFIG_SPI_SIM)]
 pub mod sim;
 #[cfg(CONFIG_SPI_SIM_SENSORS)]

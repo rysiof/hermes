@@ -11,7 +11,7 @@
 //! One command is outstanding at a time. A completion is taken by its phase tag, which the controller
 //! inverts each time round the queue, and one for a command that's been given up on is passed over.
 
-use super::{StorageError, SECTOR_SIZE};
+use super::{SECTOR_SIZE, StorageError};
 use crate::regs::Regs;
 use crate::virtio::SharedMemory;
 

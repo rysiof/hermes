@@ -113,3 +113,29 @@ hermes_test(
     overlay = "nvme_polled.overlay",
     timeout_secs = 120,
 )
+
+# An SD card in SPI mode on sifive_u's QSPI2, through SiFive's SPI controller: a standard capacity card of 64 MiB
+# and a high capacity one of 4 GiB, holding FAT the host made and checks after.
+[hermes_test(
+    name = name,
+    srcs = ["sd_spi.rs"],
+    boards = ["qemu_sifive_u"],
+    conf = "fs.conf",
+    disk = "sd_spi",
+    disk_expect = ["WRITTEN.TXT=written by hermes over spi\n"],
+    disk_fsck = True,
+    disk_mkfs = fat,
+    disk_put = ["FROMHOST.TXT=from the host\n"],
+    disk_size = size,
+    timeout_secs = 120,
+) for name, fat, size in [
+    ("sd_spi_fat16", "16", "64M"),
+    ("sd_spi_fat32", "32", "4G"),
+]]
+
+# An empty SPI slot must be reported, not hang.
+hermes_test(
+    name = "no_card_spi",
+    srcs = ["no_card_spi.rs"],
+    boards = ["qemu_sifive_u"],
+)

@@ -661,6 +661,8 @@ DISK_ARGS = {
     # QEMU's NVMe controller at slot 4, the disk its namespace 1. Its INTA is the line the devicetree says on
     # both virts, and on q35 it's MSI-X, whose slot is anyone's.
     "nvme": {b: _NVME_ARGS for b in ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"]},
+    # An SD card in SPI mode, behind sifive_u's QSPI2, which takes the machine's own SD drive.
+    "sd_spi": {"qemu_sifive_u": ["-drive", "if=sd,format=raw,file={file}"]},
     "virtio_read_only": {
         "qemu_riscv64": VIRTIO_MMIO_ARGS + ["-device", "virtio-blk-device,drive=disk0", "-drive", "if=none,id=disk0,format=raw,readonly=on,file={file}"],
         "qemu_x86_64": ["-device", "virtio-blk-pci,drive=disk0", "-drive", "if=none,id=disk0,format=raw,readonly=on,file={file}"],

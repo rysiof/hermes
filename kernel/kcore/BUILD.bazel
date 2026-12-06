@@ -148,7 +148,9 @@ rust_test(
     size = "small",
     args = [
         "storage::nvme",
+        "storage::sd_spi",
         "storage::sdmmc",
+        "spi::sifive",
     ],
     crate = ":kcore",
     edition = "2024",

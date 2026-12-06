@@ -11,7 +11,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use hermes::fs;
 use hermes::storage::nvme::{self, Mode, Namespace};
-use hermes::storage::{BlockDevice, StorageError, SECTOR_SIZE};
+use hermes::storage::{BlockDevice, SECTOR_SIZE, StorageError};
 
 fn pattern(seed: u32, bytes: usize) -> Vec<u8> {
     (0..bytes as u32)
