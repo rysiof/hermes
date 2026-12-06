@@ -7316,6 +7316,163 @@ retransmission now. And a new connection's anchors anywhere survived against Zep
 collide still work, as the later event's skipped and the supervision timeout is far, so that mutation is the host's,
 where the anchors' distance is asserted.
 
+### 7.68 Disks and SD hosts on QEMU's models: NVMe, SD over SPI, the BCM2835 SDHost, a semihosted disk, and Xilinx's SDHCI
+
+Hermes's disks were virtio's, a USB stick's, an SD card on `sdhci-pci` and CFI flash. This round adds the disk and SD
+host drivers of Zephyr's that QEMU 10.1.5 has a model of, each held to §7.44's standard for its USB disk: a FAT
+filesystem the host's `mkfs.fat` made and `mtools` put a file on, read and written by Hermes, then checked after the
+run by `fsck.fat` and `mtools`. The runner's `disk` machinery does that for every one of them; a semihosted disk is the
+same image made in QEMU's own directory, by the runner's new `--disk-semihost`.
+
+| What | Where | Kconfig, compatible | Against | State |
+|---|---|---|---|---|
+| NVMe: admin queue, Identify, one I/O queue pair, Read, Write, Flush, PRPs and PRP lists, several namespaces | `hermes_kcore::storage::nvme`, `hermes_drivers::storage::nvme`, `hermes::storage::nvme` | `NVME`, `NVME_IO_ENTRIES`, `NVME_MAX_NAMESPACES`, `NVME_REQUEST_TIMEOUT`; `nvme-controller` | QEMU's `nvme` on q35, arm64's and riscv64's `virt`, by MSI-X, INTx and polling | runs |
+| A completion after its command was given up on; a controller slow to be ready, fatal, failing a command; doorbell strides | the same | | a model of a controller | model |
+| SiFive's SPI controller | `hermes_kcore::spi::sifive`, `hermes_drivers::spi::sifive` | `SPI_SIFIVE`; `sifive,spi0` | `sifive_u`'s QSPI2 | runs |
+| An SD card in SPI mode: CRC7, R1/R2/R3/R7, data tokens, CRC16 both ways | `hermes_kcore::storage::sd_spi`, `hermes_drivers::storage::sd_spi` | `SPI_SDHC`; `zephyr,sdhc-spi-slot` | QEMU's `ssi-sd` and `sd-card-spi`, 64 MiB and 4 GiB, and an empty slot | runs |
+| Bad CRCs, error tokens, refused writes, endless busy, a card that never wakes | the same | | a card on the host, byte by byte | model |
+| The BCM2835 SDHost | `hermes_kcore::storage::sdhost`, `hermes_drivers::storage::sdhost` | `SDHC_BCM2835_SDHOST`; `brcm,bcm2835-sdhost` | QEMU's `bcm2835-sdhost` on `raspi4b`, 64 MiB and 4 GiB | runs |
+| Its FIFO's pacing, busy waits, CRC16 and command timeouts | the same | | a model of the controller | model |
+| A file on the host as a disk | `hermes::storage::semihost_disk` | `DISK_DRIVER_SEMIHOST`; `zephyr,semihost-disk` | QEMU's semihosting on six boards | runs |
+| Xilinx's SDHCI, by programmed I/O | `hermes_drivers::storage::sdhci`, `hermes::storage::xlnx_sd_card` | `XLNX_SDHC`; `xlnx,versal-8.9a` | QEMU's `sysbus-sdhci` on `xlnx-zcu102` and `xlnx-versal-virt`, 64 MiB and 4 GiB | runs |
+| ADMA2, UHS-I, eMMC on Versal, Zynq-7000's `arasan,sdhci-8.9a`; NVMe's SGLs, several queue pairs, CMB; SD over SPI's multi-block commands | | | | absent |
+
+Each symbol builds what it names and nothing else does. The controller nodes on boards that always have them, `sifive_u`'s
+QSPI2 and its slot, `rpi_4b`'s SDHost, ZynqMP's and Versal's first SDHCI, are enabled; NVMe's, on q35 and both virts,
+is disabled for an overlay to enable, as a controller that isn't there isn't. Zephyr's name for the SPI slot's driver
+is `SPI_SDHC`, not `SDHC_SPI`.
+
+**NVMe.** `hermes_kcore::storage::nvme` is the controller's protocol, on a `Regs` and a `SharedMemory` as xHCI's is, and
+`hermes_drivers::storage::nvme` finds QEMU's `nvme`, Red Hat's `1b36:0010`, through the PCIe class, places its first
+region at the node's `bar-address`, lets it reach memory and routes its vector 0: by MSI-X to the local APIC on q35, by
+INTx elsewhere, where QEMU's command line puts it at slot 4, whose INTA is the GIC's SPI 3 on arm64 and the PLIC's
+source 32 on riscv64, or not at all, `interrupt-mode = "none"`, for completions to be looked for. Starting it is the
+specification's order: CC.EN cleared and CSTS.RDY waited for, AQA, ASQ and ACQ written low half first, CC with 4 KiB
+pages and 64- and 16-byte entries, RDY waited for, with CSTS.CFS an error; then Identify Controller, Set Features for one
+queue pair, Create I/O Completion Queue, with vector 0 and interrupts enabled if there's a line, Create I/O Submission
+Queue, the active namespace list, and Identify Namespace for each, as many as `NVME_MAX_NAMESPACES` keeps. A namespace's
+size is NSZE, its block size the LBA format FLBAS names; one of 512-byte blocks is a `BlockDevice`, from
+`hermes::storage::nvme::disk(nsid)`, and any other is listed and refused. CAP is read for MPSMIN, which has to allow 4
+KiB, for MQES, which has to allow the queues, and for DSTRD, the doorbells' stride.
+
+One command is outstanding at a time. A submission is the next slot of its queue, a barrier, and the tail doorbell;
+the queue's full if the tail would meet the head the controller last reported in a completion's SQHD. A completion is
+the entry at the completion queue's head whose phase tag is the one expected, which flips each time round; taking it
+moves the head and rings the head doorbell. One whose command identifier isn't the one waited for is for a command
+given up on after `NVME_REQUEST_TIMEOUT` seconds, and is passed over and counted. With INTx, QEMU holds the line while
+any completion queue has something in it, which only whoever's waiting takes, so the handler masks vector 0 by INTMS
+and the waiter unmasks it by INTMC before it sleeps again, for a tick at most; MSI-X needs neither.
+
+Data goes through 64 KiB of the shared memory, so what a caller hands over can be anywhere, and a transfer is at most
+that and MDTS: QEMU's MDTS is 7, 512 KiB, so 64 KiB it is, and a bigger transfer is several commands. The buffer is
+page-aligned, so one page is PRP1 alone, two are PRP1 and PRP2, and more are PRP2 pointing at a list of every page but
+the first. `nvme::prps` is the rule for any address, a PRP1 with an offset included, and is tested for that on the host;
+on QEMU every transfer starts at a page. One list page has room for 512 entries, 2 MiB, which is past anything here.
+
+`tests/storage:nvme` and `nvme_polled`, on q35, arm64's `virt` and riscv64's `virt`, are QEMU's controller with three
+namespaces: the test's FAT disk as 1, a 32 MiB `null-co` that reads as zeros as 2, and a 16 MiB one of 4096-byte blocks
+as 3. Transfers of 1, 7, 8, 9, 16, 17, 24, 128, 129 and 300 sectors are written, read back whole and a sector at a time;
+eight I/O entries, `NVME_IO_ENTRIES=8`, go round 100 times and the admin queue's 16 round 40 times; a write to
+namespace 2 leaves namespace 1 as it was; and FAT on namespace 1 is checked by `fsck.fat` and `mtools` after. The
+interrupt test counts a read's interrupts with one, and none without.
+
+`kcore_storage_test` has the same against a model of a controller written from the specification: it follows the
+queues by their doorbells, walks PRPs and lists as a controller does and refuses any that break the rules, puts its
+doorbells as far apart as its CAP says, and can be slow to get ready, fatal, fail a command, or hold a completion back
+until after the command's been given up on, which QEMU's never does. QEMU's controller has more that isn't used: several
+I/O queue pairs, SGLs, the controller memory buffer, namespace management, Dataset Management and Write Zeroes, and
+interrupt coalescing are *absent*; MSI, which QEMU's `nvme` doesn't offer, is too.
+
+**SD over SPI.** `sifive_u`'s QSPI2 has QEMU's `ssi-sd` on its chip select 0, with a `sd-card-spi` behind it that
+takes `-drive if=sd`. `hermes_kcore::spi::sifive` is SiFive's controller, `SPI_SIFIVE`, `sifive,spi0`: SCKDIV for a clock
+at or below what's asked, SCKMODE, eight-bit frames, and a FIFO of eight each way that's filled and emptied the same
+number of frames at a time, as a frame that comes back with the receive FIFO full is lost. Its own chip selects are
+held by CSMODE's HOLD and let go by AUTO, which on QEMU, whose line is CSMODE's complement, is what deasserts it; Zephyr's
+OFF doesn't there. The class has a new default method for it, `SpiController::hold_cs`, and a `ControllerCs` that makes
+one of a controller's lines a `ChipSelect`, as a card has to stay selected across a command, its response and its
+data. `SPI_SDHC`, Zephyr's name for `zephyr,sdhc-spi-slot`, is the slot, a child of its controller's node.
+
+The card's side is `hermes_kcore::storage::sd_spi`: commands of six bytes ending in their CRC7, R1 found within eight
+bytes, then R2's, R3's or R7's bytes after it; a block between a start token and its CRC16; a written block after a
+byte's gap, its data response token, and the card held busy while it programs. CRCs are on: CMD59 asks the card to
+check them, every command carries its CRC7 and every block written its CRC16, and every block read has its CRC16
+checked here and is read again, three times at most, if it's wrong. Identification is CMD0, CMD8 for a version 2 card,
+CMD59, ACMD41 until R1 isn't idle, CMD58 for the OCR, CMD9's CSD through a data token, and CMD16 for a standard
+capacity card; what sort of card and how big come out of the CSD by `sdmmc`'s rules, which are shared.
+
+QEMU's card is a stranger in two ways that show. Its R1 says idle only once the card has been in that state for a
+command, so CMD0's is 0, not 1: an R1 with no error is taken, and readiness is the OCR's power-up bit after ACMD41,
+which QEMU does get right. And it checks no CRC7 or written CRC16 at all, though it sends a real CRC16 with every block
+it reads, which is what `every_block_read_comes_with_its_crc_right` holds it to, with no retries. Without a drive the
+card isn't inserted and every byte is `0xff`: no answer to CMD0 is no card, `tests/storage:no_card_spi`. A deselected
+`ssi-sd` gives `0x00`, which is how a chip select never held shows.
+
+`tests/storage:sd_spi_fat16` and `sd_spi_fat32` are a 64 MiB standard capacity card, addressed by byte, and a 4 GiB
+high capacity one, by block, each with FAT the host made and checks. The model in `kcore_storage_test` is a card byte
+by byte on the wire, which checks every CRC7 once asked and CMD0's and CMD8's always, checks each written block's CRC16,
+answers a byte late, holds the line low while busy, and can get a block's CRC wrong, send an error token, refuse a
+write, stay busy for ever, refuse a read, or say idle only by its OCR as QEMU's does. Multi-block reads and writes,
+CMD18 and CMD25, which QEMU's `ssi-sd` has, are *absent*: one block a command, as `sdmmc` is.
+
+**The BCM2835 SDHost.** QEMU's `raspi4b` has two SD controllers, the SoC's SDHCI and Broadcom's own SDHost, and one
+card, which its GPIO block moves between them by the function select of pins 48 to 53: at reset it's on the SDHCI,
+and with all six at alternate function 0 it's on the SDHost. `SDHC_BCM2835_SDHOST`, `brcm,bcm2835-sdhost`, has the
+driver set them, from the node's `hermes,gpio-fsel`, the GPIO block's address, where Zephyr has pinctrl, which no board
+here has. `hermes_kcore::storage::sdhost` is an `SdHost` for `sdmmc`, as `sdhci-pci` is: SDARG, then SDCMD with its NEW
+flag and the response's kind, done when NEW clears, failed if FAIL is set, with SDHSTS saying whether it timed out;
+CRC7 errors taken except on an answer that has none, R3's; a busy wait by SDCMD's BUSYWAIT and SDHSTS's busy flag, with
+its reporting enabled in SDHCFG and its interrupt unconnected; SDHBCT and SDHBLC before a data command, and the block
+through SDDATA, paced by the FIFO's fill level in SDEDM, a write waited for until the FIFO's empty and the data state
+machine is back in data mode, and SDHSTS's CRC16, FIFO and timeout errors failing it. A long response is all 128 bits,
+its CRC byte zeroed for `sdmmc`. The card clock is the core's over SDCDIV + 2. Polled, as Zephyr's is.
+
+QEMU's model is simple where the part isn't: commands finish inside the write that starts them, the FIFO moves inside
+each access, and it has no CRC errors, busy time or data timeouts. Those are *model*: the SDHost's model in
+`kcore_storage_test` fills and drains its FIFO a word per look at SDEDM, ends a busy wait a few looks late, and can time
+a command out, get a block's CRC16 wrong, or never take a written block. `tests/storage:sdhost_fat16` and `sdhost_fat32`
+on `rpi_4b` are a 64 MiB and a 4 GiB card through it, with FAT the host made and checks.
+
+**A semihosted disk.** `DISK_DRIVER_SEMIHOST`, `zephyr,semihost-disk`, is a file on the host as a disk, opened by
+§7.56's semihosting: `filename`, relative to QEMU's directory, `disk.bin` unless the node says, of `sector-count`
+sectors of 512 bytes. A file that isn't there is made, and one that's shorter is filled out with zeros, as Zephyr's is.
+Each read and write is a seek and the host's read or write, which it has done by the time it answers; a short read is an
+error, as the size was checked. `hermes::storage::semihost_disk::open()` opens the devicetree's first, and dropping it
+closes the file. The runner's `--disk-semihost` makes the test's FAT image in QEMU's directory under that name, so the
+same `mkfs.fat`, `mtools` and `fsck.fat` stand on either side of it. `tests/storage:semihost_disk` runs on
+`qemu_arm64`, `qemu_cortex_a9`, `qemu_cortex_m3`, `qemu_cortex_r52`, `qemu_riscv64` and `qemu_sifive_u`, a trap of each
+kind but Xtensa's, whose `open` takes Linux's flags: not tried there.
+
+**Xilinx's SDHCI.** ZynqMP's and Versal's SD host controllers are Arasan's, the SD Host Controller standard at an address
+of their own, and QEMU's `xlnx-zcu102` and `xlnx-versal-virt` make them its generic `sysbus-sdhci`, version 3.00, with
+`-drive if=sd,index=0`'s card in the first. So `XLNX_SDHC`, `xlnx,versal-8.9a`, is the existing `sdhci` driver with another front:
+`Sdhci::at` the node's address in place of `Sdhci::find` on PCI, and `hermes::storage::xlnx_sd_card()`. Versal's memory
+map now starts at 0xf1000000, where its controllers are. By programmed I/O only, so Zephyr's `XLNX_SDHC_PIO`; ADMA2, its
+default on Versal, UHS-I's tuning and voltage switching, which QEMU's controller says it has, and eMMC on Versal's
+second are *absent*. Zynq-7000's, `arasan,sdhci-8.9a` on `xilinx-zynq-a9`, isn't tried. `tests/storage:xlnx_sd_fat16`
+and `xlnx_sd_fat32` on both boards.
+
+**What's tried.** `//kernel/kcore:kcore_storage_test`, 37 cases of this round's on the host beside `sdmmc`'s 8: NVMe's
+15, SD over SPI's 12, SiFive's controller's 4 and the SDHost's 6. On QEMU, 21 targets: `tests/storage:nvme` and
+`nvme_polled` on three boards, `sd_spi_fat16`, `sd_spi_fat32` and `no_card_spi` on `sifive_u`, `sdhost_fat16` and
+`sdhost_fat32` on `rpi_4b`, `semihost_disk` on six boards, and `xlnx_sd_fat16` and `xlnx_sd_fat32` on `qemu_zcu102`
+and `qemu_versal`. Every one passed on its first run against QEMU but SD over SPI, whose first run found QEMU's R1.
+
+**What mutations found.** `ci/mutation_test.py storage:` has 60, all caught: 21 for NVMe (the phase tag never flipping,
+two pages by a list, a list from the first page, the doorbell stride ignored, the completion head never told, a late
+completion taken for the one waited for, no timeouts, a failed command or a fatal controller taken as fine, 4096-byte
+blocks taken for 512, transfers past MDTS, INTx never unmasked, the MSI-X entry not written, ...), 21 for SD over SPI
+and SiFive's controller (a read's CRC16 unchecked, CRC16 by the wrong polynomial or from all ones, CRC7's polynomial, any
+token taken for a start token, a refused write taken, no gap before a written block's token, busy never or for ever
+waited for, each kind of card addressed the other way, readiness before the OCR says, R1's errors ignored, fewer than 74
+clocks, an empty slot taken for an error, CRCs never turned on, more than a FIFO's worth at once, the chip select never
+held, the clock above what's asked), 11 for the SDHost, 5 for the semihosted disk and 2 for Xilinx's front. Three
+survived at first. SiFive's controller written while its transmit FIFO said it was full: a FIFO's worth at a time, with
+as many taken back before more, can never find it full, so that guard is kept and its mutation isn't, as nothing could
+catch it. The SDHost's busy wait left out: the model only raised its busy flag when it was looked at, so now it refuses
+a command while the card's busy, as a card does. And a semihosted disk read past the end of its file: a size checked
+and a file filled out can't be short, so the test cuts one short from the host's side under an open disk, and it's an
+error, not old data. CRC7 and a written block's CRC16 are held to the model alone: QEMU's card checks neither.
+
 ## 8. Physical boards
 
 None yet. The nearest are the real boards of §7.47 and §7.62, built for the boards themselves and run on Renode's models of their SoCs and QEMU's of whole boards.
