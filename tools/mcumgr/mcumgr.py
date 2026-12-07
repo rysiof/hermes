@@ -6,6 +6,7 @@
     mcumgr.py --serial /dev/pts/3 image test <hash in hex>
     mcumgr.py --serial /dev/pts/3 image confirm [<hash in hex>]
     mcumgr.py --udp 127.0.0.1:1337 reset
+    mcumgr.py --dtls 127.0.0.1:1337 --psk device-7:00112233445566778899aabbccddeeff echo hello
 
 A QEMU console as `-serial pty` gives a /dev/pts to point this at.
 """
@@ -70,9 +71,15 @@ def main():
     where = parser.add_mutually_exclusive_group(required=True)
     where.add_argument("--serial")
     where.add_argument("--udp")
+    where.add_argument("--dtls", help="host:port, through openssl s_client -dtls1_2")
+    parser.add_argument("--psk", help="identity:hexkey, for --dtls")
     parser.add_argument("command", nargs="+")
     args = parser.parse_args()
-    client = smp.Client(Serial(args.serial) if args.serial else Udp(args.udp))
+    if args.dtls:
+        transport = smp.OpensslDtls(args.dtls, psk=tuple(args.psk.split(":", 1)) if args.psk else None)
+    else:
+        transport = Serial(args.serial) if args.serial else Udp(args.udp)
+    client = smp.Client(transport)
     command = args.command
     if command[0] == "echo":
         print(client.echo(" ".join(command[1:])))

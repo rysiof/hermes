@@ -127,6 +127,44 @@ hermes_boot_test(
     scenario = "smp_udp.py",
 )
 
+# The same over DTLS with a PSK (MCUMGR_TRANSPORT_UDP_DTLS), with openssl s_client -dtls1_2 as tools/mcumgr's
+# pipe: DESIGN.md §7.69.
+hermes_image(
+    name = "smp_dtls",
+    srcs = ["smp_dtls.rs"],
+    boards = BOOT_BOARDS,
+    conf = "smp_dtls.conf",
+    overlay = "smp_dtls.overlay",
+)
+
+hermes_signed_images(
+    name = "smp_dtls",
+    image = ":smp_dtls",
+    versions = {
+        "v1": "1.0.0",
+        "v2": "1.1.0",
+    },
+)
+
+hermes_boot_test(
+    name = "smp_dtls_test",
+    files = {
+        ":smp_dtls_v1_{board}": "v1",
+        ":smp_dtls_v2_{board}": "v2",
+    },
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off,hostfwd=udp:127.0.0.1:{udp_port}-:1337",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+        "-device",
+        "virtio-rng-pci",
+    ],
+    scenario = "smp_dtls.py",
+)
+
 # Signed by MCUboot's imgtool, which the host has to have: see imgtool_test.py.
 hermes_boot_test(
     name = "imgtool_images",

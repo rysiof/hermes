@@ -209,6 +209,69 @@ def frames(data):
     return out
 
 
+class OpensslDtls:
+    """SMP over DTLS 1.2, as Zephyr's MCUMGR_TRANSPORT_UDP_DTLS has it: `openssl s_client -dtls1_2` as the
+    pipe, as Python's standard library has no DTLS. A packet written to its stdin in one write is one read
+    for it, so one record and one datagram; what comes back is on its stdout, a packet after another, which
+    the SMP header's length splits. With a PSK (identity and hex key), or trusting `ca` for `name`."""
+
+    def __init__(self, address, psk=None, ca=None, name=None, connect_timeout=30):
+        import subprocess  # noqa: PLC0415 - only this transport needs it
+        import threading  # noqa: PLC0415
+
+        args = ["openssl", "s_client", "-dtls1_2", "-connect", address, "-quiet", "-timeout"]
+        if psk is not None:
+            identity, key = psk
+            args += ["-psk_identity", identity, "-psk", key, "-cipher", "PSK-AES128-CCM8:@SECLEVEL=0"]
+        if ca is not None:
+            args += ["-CAfile", ca, "-verify_hostname", name, "-verify_return_error"]
+        self.process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.pending = b""
+        self.lock = threading.Condition()
+        self.errors = b""
+        threading.Thread(target=self._read, args=(self.process.stdout, False), daemon=True).start()
+        threading.Thread(target=self._read, args=(self.process.stderr, True), daemon=True).start()
+
+    def _read(self, stream, errors):
+        import os  # noqa: PLC0415
+
+        while True:
+            chunk = os.read(stream.fileno(), 65536)
+            with self.lock:
+                if errors:
+                    self.errors += chunk
+                else:
+                    self.pending += chunk
+                self.lock.notify_all()
+            if not chunk:
+                return
+
+    def send(self, data):
+        self.process.stdin.write(data)
+        self.process.stdin.flush()
+
+    def receive(self, timeout):
+        import time  # noqa: PLC0415
+
+        deadline = time.monotonic() + timeout
+        with self.lock:
+            while True:
+                if len(self.pending) >= HEADER.size:
+                    length = HEADER.unpack(self.pending[: HEADER.size])[2]
+                    if len(self.pending) >= HEADER.size + length:
+                        whole = self.pending[: HEADER.size + length]
+                        self.pending = self.pending[HEADER.size + length :]
+                        return whole
+                left = deadline - time.monotonic()
+                if left <= 0 or self.process.poll() is not None and not self.pending:
+                    raise TimeoutError(f"no answer over DTLS: {self.errors.decode(errors='replace')[-400:]}")
+                self.lock.wait(min(left, 0.2))
+
+    def close(self):
+        self.process.kill()
+        self.process.wait()
+
+
 class Reassembler:
     """Packets back from lines, which come with or without their newline."""
 

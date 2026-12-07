@@ -77,6 +77,19 @@ config MCUMGR_TRANSPORT_UDP
 	bool "SMP over UDP, on port 1337"
 	depends on MCUMGR && NET_SOCKETS && NET_UDP && MULTITHREADING
 
+config MCUMGR_TRANSPORT_UDP_DTLS
+	bool "SMP over DTLS on port 1337, and not in the clear"
+	depends on MCUMGR_TRANSPORT_UDP && NET_SOCKETS_ENABLE_DTLS && NET_TLS_SERVER && TLS_CREDENTIALS
+	help
+	  Zephyr's: a DTLS 1.2 server of one client at a time, with what the
+	  application has added under MCUMGR_TRANSPORT_UDP_DTLS_TLS_TAG before
+	  starting it: a PSK and its identity, or a certificate and its key.
+
+config MCUMGR_TRANSPORT_UDP_DTLS_TLS_TAG
+	int "The TLS credentials' tag"
+	depends on MCUMGR_TRANSPORT_UDP_DTLS
+	default 1
+
 config MCUMGR_TRANSPORT_NETBUF_SIZE
 	int "The largest SMP request, header included"
 	default 1024
