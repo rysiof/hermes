@@ -7666,11 +7666,11 @@ out-of-turn HelloVerifyRequests and a Finished in the clear could each end a han
 2^48 - 1 could move epoch 0's window past the peer's; half a message survived a change of epoch; a peer's flight
 coming again sent this end's every time; hellos could be numbered so the server's records wrapped; and an unknown PSK
 identity said so. Each has its test now, and a mutation where one makes sense. `ci/mutation_test.py tls12: dtls:`
-breaks each protection in turn: MUTATION_COUNT mutations, the PRF's labels, Finished, the
+breaks each protection in turn: 42 mutations, among them the PRF's labels, Finished, the
 extended master secret and `renegotiation_info` both ways, the HelloRequest's answer, the downgrade sentinel both
 ways, the ServerKeyExchange's signature, the chain, the record's tag, application data before Finished in TLS and in
 DTLS, another tag's credentials, the window, epochs, the record's version and epoch in what's sealed, the cookie,
-fragments, retransmission, the doubling, LwM2M's Security Mode and MCUmgr's tag, all caught. One survived first: the
+fragments, retransmission, the doubling, LwM2M's Security Mode, MCUmgr's tag and its PSK suites, and each of the review's above, the window marked before a record opens and the cookie without the peer among them: all caught. One survived first: the
 epoch left out of what's opened, which can't matter, as only the epoch being read gets that far, so it's the sealing
 side's that's broken now.
 
