@@ -7358,10 +7358,17 @@ KiB, for MQES, which has to allow the queues, and for DSTRD, the doorbells' stri
 One command is outstanding at a time. A submission is the next slot of its queue, a barrier, and the tail doorbell;
 the queue's full if the tail would meet the head the controller last reported in a completion's SQHD. A completion is
 the entry at the completion queue's head whose phase tag is the one expected, which flips each time round; taking it
-moves the head and rings the head doorbell. One whose command identifier isn't the one waited for is for a command
-given up on after `NVME_REQUEST_TIMEOUT` seconds, and is passed over and counted. With INTx, QEMU holds the line while
-any completion queue has something in it, which only whoever's waiting takes, so the handler masks vector 0 by INTMS
-and the waiter unmasks it by INTMC before it sleeps again, for a tick at most; MSI-X needs neither.
+moves the head and rings the head doorbell, and one whose identifier is nobody's is passed over and counted. Each
+command has `NVME_REQUEST_TIMEOUT` seconds of its own, from `Wait::begin`, as Zephyr's do, so a big transfer split into
+several commands doesn't share one. A command given up on still owns the data buffer and the PRP list: a late read
+would land on the next write's data, which would reach the disk as success. So nothing more is sent, and neither is
+touched, until it has completed: the next command waits for it first, with a time of its own, and if it still hasn't
+come fails as it did, until a reset takes it back. With INTx, QEMU holds the line while any completion queue has
+something in it, which only whoever's waiting takes, so the handler masks vector 0 by INTMS and the waiter unmasks it
+by INTMC before it sleeps again, for a tick at most. The line may be shared, so the handler first looks whether either
+completion queue has an entry with the phase expected at its head, by heads and phases `hermes_kcore` keeps for it in
+a corner of the shared memory the controller never reads, and claims nothing otherwise. MSI-X needs neither, and its
+entry is written masked, unmasked only once its handler's connected; INTx that can't be connected is masked by INTMS.
 
 Data goes through 64 KiB of the shared memory, so what a caller hands over can be anywhere, and a transfer is at most
 that and MDTS: QEMU's MDTS is 7, 512 KiB, so 64 KiB it is, and a bigger transfer is several commands. The buffer is
@@ -7387,8 +7394,12 @@ interrupt coalescing are *absent*; MSI, which QEMU's `nvme` doesn't offer, is to
 takes `-drive if=sd`. `hermes_kcore::spi::sifive` is SiFive's controller, `SPI_SIFIVE`, `sifive,spi0`: SCKDIV for a clock
 at or below what's asked, SCKMODE, eight-bit frames, and a FIFO of eight each way that's filled and emptied the same
 number of frames at a time, as a frame that comes back with the receive FIFO full is lost. Its own chip selects are
-held by CSMODE's HOLD and let go by AUTO, which on QEMU, whose line is CSMODE's complement, is what deasserts it; Zephyr's
-OFF doesn't there. The class has a new default method for it, `SpiController::hold_cs`, and a `ControllerCs` that makes
+held by CSMODE's HOLD and let go by OFF, hardware control off, with the line's CSDEF bit set for it to rest inactive:
+under AUTO a real FU540 asserts it for every frame, which would select the card for the clocks it's to be deselected for.
+QEMU's model drives a line to CSMODE's complement, so under OFF it stays active, and there the card is never
+deselected, which its `ssi-sd` doesn't mind: frames sent deselected are *model*, the host's model of the controller
+asserting under AUTO and HOLD and not under OFF. Anything left in the receive FIFO by a transfer that timed out is
+drained before the next, which would take it for its own replies. The class has a new default method for it, `SpiController::hold_cs`, and a `ControllerCs` that makes
 one of a controller's lines a `ChipSelect`, as a card has to stay selected across a command, its response and its
 data. `SPI_SDHC`, Zephyr's name for `zephyr,sdhc-spi-slot`, is the slot, a child of its controller's node.
 
@@ -7457,21 +7468,29 @@ and `xlnx_sd_fat32` on both boards.
 `sdhost_fat32` on `rpi_4b`, `semihost_disk` on six boards, and `xlnx_sd_fat16` and `xlnx_sd_fat32` on `qemu_zcu102`
 and `qemu_versal`. Every one passed on its first run against QEMU but SD over SPI, whose first run found QEMU's R1.
 
-**What mutations found.** `ci/mutation_test.py storage:` has 60, all caught: 21 for NVMe (the phase tag never flipping,
+**What mutations found.** `ci/mutation_test.py storage:` has 72, all caught: 30 for NVMe (the phase tag never flipping,
 two pages by a list, a list from the first page, the doorbell stride ignored, the completion head never told, a late
 completion taken for the one waited for, no timeouts, a failed command or a fatal controller taken as fine, 4096-byte
-blocks taken for 512, transfers past MDTS, INTx never unmasked, the MSI-X entry not written, ...), 21 for SD over SPI
+blocks taken for 512, transfers past MDTS, INTx never unmasked, the MSI-X entry not written, a command sent or the
+buffer written while one given up on might still land, one given up on forgotten, one time for a whole transfer, a
+doorbell before its barrier, every interrupt on a shared line claimed, the interrupt waking nobody, ...), 24 for SD over SPI
 and SiFive's controller (a read's CRC16 unchecked, CRC16 by the wrong polynomial or from all ones, CRC7's polynomial, any
 token taken for a start token, a refused write taken, no gap before a written block's token, busy never or for ever
 waited for, each kind of card addressed the other way, readiness before the OCR says, R1's errors ignored, fewer than 74
 clocks, an empty slot taken for an error, CRCs never turned on, more than a FIFO's worth at once, the chip select never
-held, the clock above what's asked), 11 for the SDHost, 5 for the semihosted disk and 2 for Xilinx's front. Three
+held, a chip select let go by AUTO or not left resting by CSDEF, a timed-out transfer's leftovers taken for replies,
+the clock above what's asked), 11 for the SDHost, 5 for the semihosted disk and 2 for Xilinx's front. Three
 survived at first. SiFive's controller written while its transmit FIFO said it was full: a FIFO's worth at a time, with
 as many taken back before more, can never find it full, so that guard is kept and its mutation isn't, as nothing could
 catch it. The SDHost's busy wait left out: the model only raised its busy flag when it was looked at, so now it refuses
 a command while the card's busy, as a card does. And a semihosted disk read past the end of its file: a size checked
 and a file filled out can't be short, so the test cuts one short from the host's side under an open disk, and it's an
-error, not old data. CRC7 and a written block's CRC16 are held to the model alone: QEMU's card checks neither.
+error, not old data. CRC7 and a written block's CRC16 are held to the model alone: QEMU's card checks neither. A review
+found more: the buffer a timed-out command still owned, one time for every command of a transfer, MSI-X unmasked before
+its handler, SiFive's AUTO and a timed-out transfer's leftovers, a model whose barrier was no barrier, an interrupt
+test that the tick's poll passed by itself, and a shared INTx claimed blind; each has its test and mutation now. The
+handler's claim on a shared line is held to the host's model of the heads and phases it reads: on QEMU no other device
+shares its line.
 
 ## 8. Physical boards
 
