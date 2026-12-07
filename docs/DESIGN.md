@@ -2440,6 +2440,13 @@ this; data is eight bytes more.
 | The Cortex-A9 and Zynq | `CPU_ON` isn't there to start the others: no PSCI, and each needs its own way, with no timer for all of them. |
 | `RISCV_S_MODE` | It's `mhartid` that says which hart this is, and the shim has one stack. |
 | `CPU_LOAD`, `TELEMETRY` | They account all of time to one current thread. |
+| `WORKQUEUE_WORK_TIMEOUT` with `DEMAND_PAGING`, with or without SMP | Ending a thread waits for a page it has on its way, which the timer's interrupt can't. |
+
+**Ending a thread on another CPU** (`Thread::abort`, a module's unload, a work item over its time) can find it spinning for
+the kernel lock with interrupts masked, so that it gets the lock before the interrupt telling it. The outermost hold of the
+lock therefore checks, from a thread, whether its thread has been ended, and switches away for good: whatever kernel call it
+was about to make on itself never happens. `tests/smp:kill` and `tests/smp:work_timeout` hold every SMP board to it, the
+latter with items making kernel calls. See §7.70.
 
 **Testing.** `tests/smp` runs on each board, and repeats under `--runs_per_test`. Most of its cases hang if what they test
 is broken, and none goes by how long anything took but `alarm`, which uses a majority of samples. Being masked and still seeing
@@ -7698,7 +7705,9 @@ Zephyr's Kconfig name, with a Rust-shaped API, and where there are rules, they'r
 | A queue's configuration, a work item's time limit | `hermes::workq::WorkQueueConfig`, `WorkQueue::overran` | `SYSTEM_WORKQUEUE_NO_YIELD`, `WORKQUEUE_WORK_TIMEOUT`, `SYSTEM_WORKQUEUE_WORK_TIMEOUT_MS` | `tests/kernel/workq:timeout`, every QEMU board | *runs* |
 | Device dependencies, deinitialization | `device::required`, `supported`, `order_violations`, `deinit`, `init` | `DEVICE_DEPS`, `DEVICE_DEINIT_SUPPORT` | `tests/device:deps`, every board; `tools/dts` | *runs* |
 | Stack walks and backtraces | `kcore::stackwalk`, `hermes::stackwalk`, `tools/qemu_runner/backtrace.py` | `ARCH_STACKWALK`, `EXCEPTION_STACK_TRACE`, `FRAME_POINTER`, `STACKWALK_MAX_FRAMES` | `tests/meta:backtrace` and `backtrace_panic` on AArch64, RISC-V 32 and 64, x86-64, and their SMP boards | *runs* |
-| Null pointer detection by MPU or PMP; `eventfd`; C11 threads; `uname`; `pthread_getcpuclockid`; `BOOTARGS`; the dedicated-workqueue template | | `NULL_POINTER_EXCEPTION_DETECTION_MPU`, `_PMP`, `ZVFS_EVENTFD`, `COMMON_LIBC_THRD`, `BOOTARGS` not added | | *absent* |
+| Null pointer detection | `drivers/src/memprot/armv7m_mpu.rs`, `pmp.rs` | `NULL_POINTER_EXCEPTION_DETECTION_MPU`, `CORTEX_M_NULL_POINTER_EXCEPTION_PAGE_SIZE`, `NULL_POINTER_EXCEPTION_DETECTION_PMP`, `NULL_POINTER_EXCEPTION_REGION_SIZE` | `tests/memprot:null_*` on Cortex-M3, M4, M7 and RISC-V 32, 64 and 64 SMP | *runs* |
+| `eventfd`, C11 threads, `uname`, thread CPU-time clocks, boot arguments | `lib/c` | `ZVFS_EVENTFD`, `COMMON_LIBC_THRD`, `POSIX_THREAD_CPUTIME`, `BOOTARGS`, `BOOTARGS_STRING`, `DYNAMIC_BOOTARGS` | `tests/c:extras` on the five QEMU boards, `extras_append` on `qemu_x86_64` and its SMP board | *runs* |
+| Null pointer detection on Armv8-M; `eventfd` in `poll`; boot arguments from a devicetree; the dedicated-workqueue template | | | | *absent* |
 
 **Triggered work.** A `TriggeredWork<N>` holds a work item, `N` poll events and a wait. Its wait is in the poll table
 threads use, which now takes waiters of any type (`PollTable<N, W>`): a thread, or a work item named by its timeout slot,
@@ -7772,21 +7781,61 @@ in its call) and prints the names; `hermes_test`'s `expect_backtrace` checks the
 `core`'s `panic_fmt` came out whole. Writing it found that `walk` had been compiled as a tail call, giving up the very frame
 it was about to read, which a `black_box` stops.
 
-**Not reached.** Null pointer detection by Cortex-M's MPU and RISC-V's PMP, `eventfd`, C11 threads, `uname`,
-`pthread_getcpuclockid` and `BOOTARGS` were the brief's last items and remain *absent*, as does Zephyr's
-dedicated-workqueue template.
+**Null pointers.** On the Armv7-M MPU, `NULL_POINTER_EXCEPTION_DETECTION_MPU` takes the region just below the stack
+guard's, which wins over every domain's, for `CORTEX_M_NULL_POINTER_EXCEPTION_PAGE_SIZE` bytes at 0 with no access and never
+run, privileged code and user mode alike, and a domain has a region fewer. The image is laid out so that only the vector
+table is there, as Zephyr pads its image: `__null_guard_end`, from `kconfiggen`, moves the code above it, and Cortex-M's
+entry code left `.text.boot` for a section of its own. The core fetches vectors by the default map, not the MPU, which QEMU
+holds to as well. Not with `SRAM_VECTOR_TABLE`, whose copy reads that table, nor on Armv8-M, whose regions mayn't overlap.
+On RISC-V, `NULL_POINTER_EXCEPTION_DETECTION_PMP` locks PMP entry 0 over `NULL_POINTER_EXCEPTION_REGION_SIZE` bytes at 0
+with no access: locked, machine mode is held to it too, interrupt handlers included, and the stack guard's two entries and a
+domain's all move up one. A null pointer's read is then MemManage (exception 4) or a load access fault (cause 5).
+`virt` has a hole at 0 that faults anyway, so the tests read 0x1000 past null, its boot ROM, inside a region of 0x2000,
+where only the entry stops them; and the threads and user-mode suites pass with it on.
 
-**Mutations.** `ci/mutation_test.py kernel4:` breaks each in turn: 32 mutations, among them a triggered wait firing twice,
+**The C library's extras.** `eventfd` is a counter in the descriptor table, read and written as eight bytes, which waits
+while it's zero, or full at `UINT64_MAX - 1`, unless `EFD_NONBLOCK`, one at a time with `EFD_SEMAPHORE`; it isn't polled, as
+`ZVFS_POLL` is for sockets. C11's threads are `lib/c/libc/threads.c` over the pthreads, each error turned into C11's few.
+`uname` says Hermes, "hermes", a release and the CPU. `POSIX_THREAD_CPUTIME` gives `CLOCK_THREAD_CPUTIME_ID` and
+`pthread_getcpuclockid` a thread's `THREAD_RUNTIME_STATS`. `BOOTARGS` hands C's `main` the words of `BOOTARGS_STRING`, or with
+`DYNAMIC_BOOTARGS` on x86-64, QEMU's `-append`: PVH leaves its start_info in ebx, which `_start` now keeps, and the line is
+copied out before anything can use the low memory it's in. The test runner's script now quotes each QEMU argument, so one
+with a space stays one. Boot arguments from a devicetree's `chosen/bootargs` aren't here: Zephyr's are its string or its
+loader's.
+
+**What review found**, and what changed for it. With SMP, a thread ended from another CPU while it spun for the kernel lock,
+with interrupts masked, got the lock before the interrupt telling it, and went on to yield or block on itself, already off
+every queue: `IdList::remove` panicked (the `loader_qemu_riscv64_smp` failures, 6 in 40 runs before; 40 of 40 now). The
+outermost hold of the lock now checks, from a thread, whether its thread has been ended, and switches away for good, which
+covers every such call at once; `tests/smp:kill` ends a thread in a loop of kernel calls 400 times, and
+`tests/smp:work_timeout` has the work timeout end eight queues whose items make kernel calls, on the SMP boards. The
+scheduler lock was counted per CPU, so a meta-IRQ that suspended or ended a locked thread left its CPU locked for good: it's
+the thread's now, saved and restored at each switch, as Zephyr keeps it. A work timeout could end a queue whose item had just
+returned, its thread waiting for the lock to say so: it says so first. `WORKQUEUE_WORK_TIMEOUT` refuses `DEMAND_PAGING`, as
+ending a thread waits for a page it has on its way, which an interrupt can't. A size whose canary overflowed wrapped to a
+16-byte chunk on 32 bits. A triggered resubmit replaces its registrations all or nothing, and a fired wait's work goes on its
+queue in the same hold of the lock. A stack walk is bounded by the thread's own stack where that's known, a mapped one
+included (`tests/meta:backtrace_mm`), never reads its guard, and keeps its fault per CPU. Items queued behind a queue that's
+been ended stay pending, as in Zephyr.
+
+**Mutations.** `ci/mutation_test.py kernel4:` breaks each in turn: 52 mutations, among them a triggered wait firing twice,
 an event or a timeout never triggering work, a replaced wait left registered, a fired item taken back; a meta-IRQ waiting
 for a cooperative thread, no return to the thread taken from, a debt for a preemptible thread or a suspended one, and with
 SMP the rule, the kick and the exclusion; a thread's own slice not given it on a CPU and its function not called; a free
 waking nobody, a timeout saying would-block, a canary not written or not checked, extreme hardening looking at nothing; a
 work timeout never armed, an overrunning queue going on, yielding and not; a device taken down under what depends on it, an
 order violation unseen, requirements and supports swapped; and a walk going down, off the stack or without limit, a fault's
-walk starting from the trap, RISC-V's frame pointer left as the trap's, and no frame pointers at all: all caught. One was
+walk starting from the trap, RISC-V's frame pointer left as the trap's, and no frame pointers at all; and since review, an ended
+thread going on with its call, the scheduler lock left on the CPU, a canary's size wrapping, a registration replaced without
+room, a walk reading the guard or only RAM, no null region or entry, a domain over it, an unlocked entry, the guard's entries
+not moved, the code left in the region, an eventfd's semaphore, limit and wait, another thread's clock, the boot arguments
+from either place, and C11's timeout: all caught. Two fixes have none: an item returning as its time runs out, and a resubmit
+between a wait's end and its work, are races no test here can bring about on demand. One was
 dropped as equivalent: the boot CPU's slice length for every CPU's charge, as a slice's clock is started with its own
 length at each switch, and the length charged against only refills it after an expiry that switches anyway.
-`HRM-SCHED-010` and `FM-SCHED-03` in the safety evidence cover meta-IRQs, and `HRM-SCHED-004` now has the SMP slices.
+`HRM-SCHED-010` and `FM-SCHED-03` in the safety evidence cover meta-IRQs, and `HRM-SCHED-004` now has the SMP slices;
+`HRM-THREAD-005` with `FM-THREAD-04` an ended thread, `HRM-SCHED-006` with `FM-SCHED-04` the scheduler lock's owner, and
+`FM-MPU-11` the null region, under `HRM-MPU-008`.
 
 ## 8. Physical boards
 

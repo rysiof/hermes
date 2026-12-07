@@ -182,7 +182,13 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | `DEVICE_DEPS`: `device_required_handles_get`, `device_supported_handles_get` | `device::required`, `supported`, `order_violations` | *runs* | From edtlib's dependencies; a device that starts before what it requires is printed at boot. `DEVICE_DEPS_DYNAMIC` and injected handles are *absent*. §7.70 |
 | `DEVICE_DEINIT_SUPPORT`: `device_deinit`, `device_init` | `device::deinit`, `init`, `device_define!`'s `deinit` | *runs* | Every board. With `DEVICE_DEPS`, refused while a device that depends on it is ready, which Zephyr leaves to the caller. §7.70 |
 | `ARCH_STACKWALK`, `arch_stack_walk`; `EXCEPTION_STACK_TRACE`; `FRAME_POINTER` | `hermes::stackwalk` | *runs* | On `qemu_arm64`, `qemu_riscv32`, `qemu_riscv64`, `qemu_x86_64` and their SMP boards: a fault's and a panic's backtrace, looked up by the runner in the ELF's symbols. 32-bit Arm, x86, MIPS, SPARC and Xtensa *absent*. §7.70 |
-| `NULL_POINTER_EXCEPTION_DETECTION_MPU`, `_PMP`; `ZVFS_EVENTFD`; C11 threads (`COMMON_LIBC_THRD`); `uname`; `pthread_getcpuclockid`, `CLOCK_THREAD_CPUTIME_ID`; `BOOTARGS` | | *absent* | Not reached in §7.70's round |
+| `NULL_POINTER_EXCEPTION_DETECTION_MPU`, `CORTEX_M_NULL_POINTER_EXCEPTION_PAGE_SIZE` | `drivers/src/memprot/armv7m_mpu.rs` | *runs* | On Cortex-M3, M4 and M7: a region no one may touch at 0, the image's code above it. Not on Armv8-M, or with `SRAM_VECTOR_TABLE`; `_DWT` *absent*. §7.70 |
+| `NULL_POINTER_EXCEPTION_DETECTION_PMP`, `NULL_POINTER_EXCEPTION_REGION_SIZE` | `drivers/src/memprot/pmp.rs` | *runs* | RISC-V 32, 64 and 64 SMP: a locked entry 0, so machine mode is held to it. §7.70 |
+| `ZVFS_EVENTFD`: `eventfd`, `eventfd_read`, `eventfd_write` | `lib/c/src/posix/eventfd.rs` | *runs* | Not in `poll`. §7.70 |
+| C11 threads, `COMMON_LIBC_THRD` | `<threads.h>`, `lib/c/libc/threads.c` | *runs* | Over the pthreads. §7.70 |
+| `uname` | `lib/c/src/posix/api.rs` | *runs* | With `POSIX_API`. §7.70 |
+| `POSIX_THREAD_CPUTIME`: `CLOCK_THREAD_CPUTIME_ID`, `pthread_getcpuclockid` | `lib/c/src/posix/clock.rs` | *runs* | By `THREAD_RUNTIME_STATS`. `POSIX_CPUTIME` *absent*. §7.70 |
+| `BOOTARGS`, `BOOTARGS_STRING`, `DYNAMIC_BOOTARGS` | `lib/c/src/bootargs.rs`, `arch/x86_64/src/cmdline.rs` | *runs* | A string on every board; QEMU's `-append` by PVH on x86-64. Other loaders *absent*. §7.70 |
 | `sys_hashmap`, `sys_hash32` | `hash_map`, `hash` | *runs* | Open addressing, fixed capacity. FNV-1a, djb2 and MurmurHash3 against known answers |
 | `lib/utils/json` | `json` | *runs* | A reader and a writer. Refuses what RFC 8259 does |
 | `base64`, `cobs`, `hex`, `utf8` | Same names | *runs* | RFC 4648's vectors; the published COBS examples |
