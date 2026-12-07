@@ -7,6 +7,11 @@
 //! takes the first chunk from the smallest class that must fit, so it looks at no more
 //! lists than there are classes, and doesn't search within a list.
 //!
+//! With [`Hardening::Full`] each allocation has a canary in the last word of its chunk, past what it was
+//! asked for, made from where the chunk is and how big: a write off the end of an allocation, or a header
+//! overwritten, is found when it's freed, reallocated or looked at, as Zephyr's `SYS_HEAP_HARDENING_FULL`
+//! does. [`Hardening::Extreme`] also checks the whole heap before each allocation and free.
+//!
 //! All of this is safe code over [`Words`]. The kernel implements that with bounds-checked
 //! raw reads and writes of the metadata alone, because forming one big `&mut` slice would
 //! alias live allocations, and turns the offsets returned here into pointers. So corruption
@@ -29,6 +34,8 @@ pub enum AllocError {
     OutOfMemory,
     /// The alignment isn't a power of two, or the size overflows.
     BadRequest,
+    /// Hardening found the heap damaged before it could allocate.
+    Corrupted,
 }
 
 /// Why a free was refused. Either means the caller, or a stray write, has broken the heap.
@@ -36,6 +43,21 @@ pub enum AllocError {
 pub enum FreeError {
     /// The offset isn't the start of an allocation.
     NotAllocated,
+    /// Hardening found the allocation, or the heap, damaged: a canary that isn't what it was.
+    Corrupted(&'static str),
+}
+
+/// How hard a heap looks for damage, Zephyr's `SYS_HEAP_HARDENING_*`. Each does what the one before does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hardening {
+    /// A free or a size asked of something that isn't an allocation, or a double free, is refused: its
+    /// header, and its right neighbour's note of its size, have to agree. Zephyr's basic and moderate.
+    Basic,
+    /// And a canary at the end of each chunk, checked whenever an allocation is freed or looked at. Eight
+    /// bytes more per allocation, at most.
+    Full,
+    /// And the whole heap checked before every allocation and free. Linear in its size each time.
+    Extreme,
 }
 
 /// Numbers from the allocator, for reporting and for tests.
@@ -61,6 +83,7 @@ pub struct Heap {
     free_units: u32,
     peak_used_units: u32,
     allocations: u32,
+    hardening: Hardening,
 }
 
 /// The heap's memory, as 64-bit words.
@@ -102,7 +125,53 @@ impl Heap {
             free_units: 0,
             peak_used_units: 0,
             allocations: 0,
+            hardening: Hardening::Basic,
         }
+    }
+
+    /// As [`Heap::init`], hardened as asked.
+    pub fn init_hardened<M: Words + ?Sized>(&mut self, memory: &mut M, base: usize, hardening: Hardening) {
+        self.init(memory, base);
+        self.hardening = hardening;
+    }
+
+    fn canaries(&self) -> bool {
+        self.hardening != Hardening::Basic
+    }
+
+    /// What a chunk's canary should be: where it is and how big, mixed so that a stray write of anything
+    /// simple doesn't happen to match.
+    fn canary(&self, at: u32, units: u32) -> u64 {
+        let mut x = (self.base_units + u64::from(at)) << 32 | u64::from(units);
+        x ^= 0x9e37_79b9_7f4a_7c15;
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^ (x >> 31)
+    }
+
+    /// The word a chunk's canary is in: its last.
+    fn canary_word(at: u32, units: u32) -> usize {
+        header_word(at + units) - 1
+    }
+
+    fn check_canary<M: Words + ?Sized>(&self, memory: &M, at: u32, units: u32) -> Result<(), FreeError> {
+        if self.canaries() && memory.get(Self::canary_word(at, units)) != self.canary(at, units) {
+            return Err(FreeError::Corrupted("an allocation's canary was overwritten"));
+        }
+        Ok(())
+    }
+
+    /// Under [`Hardening::Extreme`], the whole heap has to be right before anything's done to it.
+    fn check_first<M: Words + ?Sized>(&self, memory: &M) -> Result<(), &'static str> {
+        if self.hardening == Hardening::Extreme {
+            self.check(memory)?;
+        }
+        Ok(())
+    }
+
+    /// Starts the most ever allocated again from what's allocated now.
+    pub fn reset_peak(&mut self) {
+        self.peak_used_units = self.units.saturating_sub(1).saturating_sub(self.free_units);
     }
 
     /// Takes over `memory`, which is at address `base`, a multiple of [`UNIT`]. Its contents
@@ -190,6 +259,9 @@ impl Heap {
         if !align.is_power_of_two() || bytes > (u32::MAX as usize - 1).saturating_mul(UNIT) {
             return Err(AllocError::BadRequest);
         }
+        self.check_first(memory).map_err(|_| AllocError::Corrupted)?;
+        // The canary takes the last word of the chunk.
+        let bytes = if self.canaries() { bytes + 8 } else { bytes };
         let payload = bytes.max(1).div_ceil(UNIT) as u64;
         let align_units = (align.max(UNIT) / UNIT) as u64;
         // With a stricter alignment than the unit, look for enough to cut a piece off the
@@ -240,6 +312,9 @@ impl Heap {
 
         let left = prev_size(memory, start);
         set_header(memory, start, have, left, true);
+        if self.canaries() {
+            memory.set(Self::canary_word(start, have), self.canary(start, have));
+        }
         self.free_units -= have - 1;
         self.allocations += 1;
         let used = self.units.saturating_sub(1).saturating_sub(self.free_units);
@@ -260,6 +335,8 @@ impl Heap {
         if at + units > self.units || prev_size(memory, at + units) != units {
             return Err(FreeError::NotAllocated);
         }
+        self.check_canary(memory, at, units)?;
+        self.check_first(memory).map_err(FreeError::Corrupted)?;
         self.free_units += units - 1;
         self.allocations -= 1;
 
@@ -289,11 +366,25 @@ impl Heap {
 
     /// The usable size of an allocation.
     pub fn usable_size<M: Words + ?Sized>(&self, memory: &M, offset: usize) -> Option<usize> {
+        self.checked_size(memory, offset).ok()
+    }
+
+    /// The usable size of an allocation, with its canary checked: what a reallocation goes by.
+    pub fn checked_size<M: Words + ?Sized>(&self, memory: &M, offset: usize) -> Result<usize, FreeError> {
         if !offset.is_multiple_of(UNIT) || offset < UNIT || offset / UNIT > self.units as usize {
-            return None;
+            return Err(FreeError::NotAllocated);
         }
         let at = (offset / UNIT - 1) as u32;
-        (at < self.units && in_use(memory, at)).then(|| (size(memory, at) as usize - 1) * UNIT)
+        if at >= self.units || !in_use(memory, at) {
+            return Err(FreeError::NotAllocated);
+        }
+        let units = size(memory, at);
+        if units < 2 || at + units > self.units {
+            return Err(FreeError::NotAllocated);
+        }
+        self.check_canary(memory, at, units)?;
+        let usable = (units as usize - 1) * UNIT;
+        Ok(if self.canaries() { usable - 8 } else { usable })
     }
 
     pub fn stats<M: Words + ?Sized>(&self, memory: &M) -> HeapStats {
@@ -339,6 +430,9 @@ impl Heap {
             }
             if prev_size(memory, at) != left {
                 return Err("left neighbour's size is wrong");
+            }
+            if in_use(memory, at) && self.check_canary(memory, at, units).is_err() {
+                return Err("an allocation's canary was overwritten");
             }
             if !in_use(memory, at) {
                 if was_free {
@@ -677,5 +771,107 @@ mod tests {
             h.check(&m).unwrap();
             assert_eq!(h.stats(&m).free_bytes, whole.free_bytes, "seed {seed}: leaked");
         }
+    }
+
+    fn hardened(bytes: usize, hardening: Hardening) -> (Heap, Vec<u64>) {
+        let mut m = vec![0u64; bytes / 8];
+        let mut h = Heap::empty();
+        h.init_hardened(&mut m[..], 0, hardening);
+        (h, m)
+    }
+
+    #[test]
+    fn a_write_off_the_end_is_found_on_free_and_changes_nothing() {
+        let (mut h, mut m) = hardened(4096, Hardening::Full);
+        let a = h.alloc(&mut m[..], 40, 16).unwrap();
+        let usable = h.usable_size(&m[..], a).unwrap();
+        assert!(usable >= 40);
+        // Everything it may use, it can.
+        m[a / 8..(a + usable) / 8].fill(0x5a5a_5a5a_5a5a_5a5a);
+        h.check(&m[..]).unwrap();
+        let before = h.stats(&m[..]);
+        // One word past.
+        m[(a + usable) / 8] ^= 1;
+        assert_eq!(
+            h.free(&mut m[..], a),
+            Err(FreeError::Corrupted("an allocation's canary was overwritten"))
+        );
+        assert_eq!(
+            h.checked_size(&m[..], a).map(|_| ()),
+            Err(FreeError::Corrupted("an allocation's canary was overwritten"))
+        );
+        assert_eq!(h.usable_size(&m[..], a), None);
+        assert!(h.check(&m[..]).is_err());
+        assert_eq!(h.stats(&m[..]), before, "a refused free changed the heap");
+    }
+
+    #[test]
+    fn without_canaries_the_same_write_goes_unseen() {
+        let (mut h, mut m) = hardened(4096, Hardening::Basic);
+        let a = h.alloc(&mut m[..], 40, 16).unwrap();
+        let usable = h.usable_size(&m[..], a).unwrap();
+        let b = h.alloc(&mut m[..], 40, 16).unwrap();
+        assert_eq!(b, a + usable + UNIT, "the next chunk starts right after");
+        h.free(&mut m[..], a).unwrap();
+    }
+
+    #[test]
+    fn every_size_and_alignment_keeps_its_canary_out_of_the_way() {
+        for hardening in [Hardening::Full, Hardening::Extreme] {
+            let (mut h, mut m) = hardened(1 << 16, hardening);
+            let mut live = Vec::new();
+            for (i, size) in (0..200).map(|i| (i, (i * 37) % 300)) {
+                let align = 1 << (i % 8);
+                let a = h.alloc(&mut m[..], size, align).unwrap();
+                assert_eq!(a % align.max(UNIT), 0);
+                let usable = h.usable_size(&m[..], a).unwrap();
+                assert!(usable >= size);
+                m[a / 8..(a + usable) / 8].fill(i as u64);
+                live.push(a);
+                if i % 3 == 0 {
+                    let gone = live.remove(i % live.len());
+                    h.free(&mut m[..], gone).unwrap();
+                }
+            }
+            h.check(&m[..]).unwrap();
+            for a in live {
+                h.free(&mut m[..], a).unwrap();
+            }
+            h.check(&m[..]).unwrap();
+        }
+    }
+
+    #[test]
+    fn extreme_hardening_finds_damage_anywhere_before_acting() {
+        let (mut h, mut m) = hardened(4096, Hardening::Extreme);
+        let a = h.alloc(&mut m[..], 40, 16).unwrap();
+        let b = h.alloc(&mut m[..], 40, 16).unwrap();
+        // Damage b's canary: freeing a, which is fine, still finds it.
+        let usable = h.usable_size(&m[..], b).unwrap();
+        m[(b + usable) / 8] ^= 1 << 40;
+        assert!(matches!(h.free(&mut m[..], a), Err(FreeError::Corrupted(_))));
+        assert_eq!(h.alloc(&mut m[..], 8, 16), Err(AllocError::Corrupted));
+        // Full hardening only looks at what it's given.
+        let (mut h, mut m) = hardened(4096, Hardening::Full);
+        let a = h.alloc(&mut m[..], 40, 16).unwrap();
+        let b = h.alloc(&mut m[..], 40, 16).unwrap();
+        let usable = h.usable_size(&m[..], b).unwrap();
+        m[(b + usable) / 8] ^= 1 << 40;
+        h.free(&mut m[..], a).unwrap();
+    }
+
+    #[test]
+    fn the_peak_starts_again_from_now() {
+        let (mut h, mut m) = hardened(4096, Hardening::Basic);
+        let a = h.alloc(&mut m[..], 1000, 16).unwrap();
+        let b = h.alloc(&mut m[..], 100, 16).unwrap();
+        h.free(&mut m[..], a).unwrap();
+        let peak = h.stats(&m[..]).peak_allocated_bytes;
+        assert!(peak >= 1100);
+        h.reset_peak();
+        let stats = h.stats(&m[..]);
+        assert_eq!(stats.peak_allocated_bytes, stats.allocated_bytes);
+        assert!(stats.peak_allocated_bytes < peak);
+        h.free(&mut m[..], b).unwrap();
     }
 }

@@ -367,6 +367,39 @@ config HEAP_MAX_SIZE
 	default 0
 	depends on HEAP
 
+choice SYS_HEAP_HARDENING
+	prompt "How hard every heap looks for damage"
+	default SYS_HEAP_HARDENING_BASIC
+	help
+	  For the kernel heap and heaps of their own (hermes::kheap) alike. Each level does
+	  what the one before does. See section 7.70 of docs/DESIGN.md.
+
+config SYS_HEAP_HARDENING_BASIC
+	bool "Frees and sizes of what isn't an allocation, and double frees, refused"
+	help
+	  What Hermes' heap has always done: Zephyr's basic and moderate levels, as a chunk's
+	  header and its right neighbour's note of its size are checked on every free.
+
+config SYS_HEAP_HARDENING_FULL
+	bool "And a canary at the end of each allocation, checked when it's freed or looked at"
+	help
+	  Up to 8 bytes more per allocation. A write past the end of an allocation is found
+	  when it's freed or reallocated, and the kernel panics. The canary is made from the
+	  chunk's place and size, not a random number.
+
+config SYS_HEAP_HARDENING_EXTREME
+	bool "And the whole heap checked before every allocation and free"
+	help
+	  Linear in the size of the heap, each time, with interrupts masked. For debugging.
+
+endchoice
+
+config MULTI_HEAP
+	bool "Several heaps behind one allocator that chooses among them"
+	help
+	  hermes::kheap::multi, Zephyr's sys_multi_heap: heaps of their own, each with a number
+	  of the application's, and a function that chooses one for each allocation.
+
 config STORAGE
 	bool "Disks and flash"
 	default y

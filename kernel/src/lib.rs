@@ -89,6 +89,7 @@ pub mod isotp;
 pub mod ivshmem;
 #[cfg(CONFIG_J1939)]
 pub mod j1939;
+pub mod kheap;
 #[cfg(CONFIG_LED)]
 pub mod led;
 #[cfg(CONFIG_FILE_SYSTEM_LITTLEFS)]
@@ -108,6 +109,7 @@ pub mod mdio;
 #[cfg(CONFIG_HEAP)]
 pub mod mem;
 pub mod mem_blocks;
+mod mem_region;
 #[cfg(CONFIG_MM)]
 pub mod mm;
 #[cfg(CONFIG_MODEM_MODULES)]

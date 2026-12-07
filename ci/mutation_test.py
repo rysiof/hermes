@@ -2442,6 +2442,11 @@ MUTATIONS = [
  ('kernel4: smp another cpu takes what a meta-IRQ owes a return', 'kernel/kcore/src/smp/mod.rs', '(other.current == Some(id) || other.held == Some(id))', 'other.current == Some(id)', '//kernel/kcore:kcore_test'),
  ("kernel4: smp a thread's own slice not given it", 'kernel/src/thread.rs', '        #[cfg(CONFIG_TIMESLICING_POLICY)]\n        let ticks = k.slice_of(next);', '        #[cfg(CONFIG_TIMESLICING_POLICY)]\n        let ticks = k.sched.slice_ticks();', '//tests/smp:slices_qemu_riscv64_smp'),
  ("kernel4: smp a slice's end not told its function", 'kernel/src/thread.rs', '                self.choices_changed();\n                #[cfg(CONFIG_TIMESLICE_PER_THREAD)]\n                self.slices.note_expired(current);', '                self.choices_changed();', '//tests/smp:slices_qemu_x86_64_smp'),
+ ('kernel4: a heap free wakes nobody waiting for room', 'kernel/src/kheap.rs', 'if k.wake_all(unsafe { &mut *waiters }) > 0 {', 'if false {', '//tests/kernel/heap:kheap_qemu_riscv64'),
+ ('kernel4: a heap canary not checked on free', 'kernel/kcore/src/heap.rs', '        self.check_canary(memory, at, units)?;\n        self.check_first(memory).map_err(FreeError::Corrupted)?;', '        self.check_first(memory).map_err(FreeError::Corrupted)?;', '//tests/kernel/heap:canary_qemu_riscv64'),
+ ('kernel4: a heap canary never written', 'kernel/kcore/src/heap.rs', '        if self.canaries() {\n            memory.set(Self::canary_word(start, have), self.canary(start, have));\n        }\n', '', '//tests/kernel/heap:heap_canaries_qemu_x86_64'),
+ ('kernel4: extreme hardening looks at nothing first', 'kernel/kcore/src/heap.rs', '        if self.hardening == Hardening::Extreme {\n            self.check(memory)?;\n        }', '', '//kernel/kcore:kcore_test'),
+ ('kernel4: a heap wait that times out says would block', 'kernel/src/kheap.rs', '                        HeapError::WouldBlock => HeapError::TimedOut,', '                        HeapError::WouldBlock => HeapError::WouldBlock,', '//tests/kernel/heap:kheap_qemu_cortex_m3'),
 ]
 
 def host_test_limit(target):
