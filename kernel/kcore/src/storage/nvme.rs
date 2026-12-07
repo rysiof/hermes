@@ -119,7 +119,7 @@ impl Command {
 /// longer has PRP2 the list, whose entries are every page but the first; this has one list page, so at most
 /// 512 of them.
 pub fn prps(address: u64, length: usize, list: u64) -> Result<(u64, u64, usize), StorageError> {
-    if length == 0 || address % 4 != 0 {
+    if length == 0 || !address.is_multiple_of(4) {
         return Err(StorageError::Misaligned);
     }
     let page = PAGE as u64;
@@ -216,7 +216,10 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
     /// Takes the controller and its memory, which must be at least [`MEMORY`] bytes and page-aligned, with an
     /// I/O queue of `io_entries`, from 2 to [`MAX_IO_ENTRIES`].
     pub fn new(regs: R, memory: M, io_entries: usize) -> Result<Self, StorageError> {
-        if memory.size() < MEMORY || memory.base() % PAGE as u64 != 0 || !(2..=MAX_IO_ENTRIES).contains(&io_entries) {
+        if memory.size() < MEMORY
+            || !memory.base().is_multiple_of(PAGE as u64)
+            || !(2..=MAX_IO_ENTRIES).contains(&io_entries)
+        {
             return Err(StorageError::Unsupported);
         }
         Ok(Self {

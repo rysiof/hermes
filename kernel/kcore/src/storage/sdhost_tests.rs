@@ -135,12 +135,13 @@ impl Model {
             if self.left == 0 && self.crc16_errors {
                 self.status |= SDHSTS_CRC16_ERROR;
             }
-        } else if !self.reading && !self.stuck_write {
-            if let Some(word) = self.fifo.pop_front() {
-                self.memory[self.at..self.at + 4].copy_from_slice(&word.to_le_bytes());
-                self.at += 4;
-                self.left -= 4;
-            }
+        } else if !self.reading
+            && !self.stuck_write
+            && let Some(word) = self.fifo.pop_front()
+        {
+            self.memory[self.at..self.at + 4].copy_from_slice(&word.to_le_bytes());
+            self.at += 4;
+            self.left -= 4;
         }
     }
 

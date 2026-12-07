@@ -148,7 +148,7 @@ mod tests {
             match offset {
                 TXDATA => {
                     self.tx_waits += 1;
-                    self.tx_full = self.tx_waits % 3 == 0;
+                    self.tx_full = self.tx_waits.is_multiple_of(3);
                     if self.tx_full { TXDATA_FULL } else { 0 }
                 }
                 RXDATA => self.rx.pop_front().map_or(RXDATA_EMPTY, u32::from),

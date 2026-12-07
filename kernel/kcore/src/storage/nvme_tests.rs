@@ -400,7 +400,7 @@ impl Regs for Handle {
                 assert_eq!(index % stride, 0, "a doorbell between doorbells");
                 let index = index / stride;
                 let queue = (index / 2) as u16;
-                if index % 2 == 0 {
+                if index.is_multiple_of(2) {
                     drop(model);
                     self.0.borrow_mut().run(queue, value as u16);
                 } else {
