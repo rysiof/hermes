@@ -47,14 +47,21 @@ hermes::ktest! {
     fn its_interrupt_is_what_wakes_a_wait() {
         let before = nvme::interrupts();
         let mut sector = [0; SECTOR_SIZE];
-        nvme::disk(1).unwrap().read(0, &mut sector).unwrap();
+        let mut disk = nvme::disk(1).unwrap();
+        for _ in 0..20 {
+            disk.read(0, &mut sector).unwrap();
+        }
         let after = nvme::interrupts();
-        if after.1 == Some(Mode::None) {
-            assert!(!after.0);
-            assert_eq!(after.2, before.2);
+        if after.mode == Some(Mode::None) {
+            assert!(!after.connected);
+            assert_eq!(after.count, before.count);
+            assert_eq!(after.wakes, before.wakes);
         } else {
-            assert!(after.0, "its interrupt should be connected");
-            assert!(after.2 > before.2);
+            assert!(after.connected, "its interrupt should be connected");
+            assert!(after.count > before.count);
+            // A wait ended by the interrupt's semaphore, not by its tick running out: that the handler ran
+            // isn't enough, as a tick's poll finds the completion anyway.
+            assert!(after.wakes > before.wakes, "no wait was woken by the interrupt");
         }
     }
 

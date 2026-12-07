@@ -2,9 +2,11 @@
 //! for, and each of its namespaces of 512-byte blocks a [`BlockDevice`].
 //!
 //! A command waits for its completion by sleeping on the controller's interrupt for a tick at most between
-//! looks, or with no interrupt by letting anything else run, for `NVME_REQUEST_TIMEOUT` seconds. With INTx
-//! the handler masks vector 0, which takes the line down, and whoever's waiting unmasks it before it sleeps
-//! again; a message is never shared, and needs neither.
+//! looks, or with no interrupt by letting anything else run, for `NVME_REQUEST_TIMEOUT` seconds, each
+//! command its own. With INTx the handler first looks whether either completion queue has something new, as
+//! the line may be another device's, then masks vector 0, which takes the line down, and whoever's waiting
+//! unmasks it before it sleeps again; a message is never shared, and needs neither. Its MSI-X entry stays
+//! masked unless its handler's connected.
 //!
 //! ```ignore
 //! hermes::fs::mount("nvme", hermes::storage::nvme::disk(1)?)?;
@@ -15,11 +17,12 @@ use crate::thread;
 use crate::time::{self, Timeout};
 use core::sync::atomic::{AtomicU32, Ordering};
 use hermes_drivers::bus::{IrqCell, Mmio};
+use hermes_drivers::ethernet::dma::Memory;
 pub use hermes_drivers::storage::nvme::Mode;
 use hermes_drivers::storage::nvme::{self as hw, Controller};
 use hermes_kcore::irq::IrqClaim;
 use hermes_kcore::regs::Regs;
-use hermes_kcore::storage::nvme::reg;
+use hermes_kcore::storage::nvme::{Wait, completion_pending, reg};
 use hermes_kcore::storage::{BlockDevice, StorageError};
 
 pub use hermes_kcore::storage::nvme::{Identity, Namespace};
@@ -30,8 +33,12 @@ const VECTOR_0: u32 = 1;
 
 static EVENTS: Semaphore = Semaphore::new(0, 1_000_000);
 static INTERRUPTS: AtomicU32 = AtomicU32::new(0);
-/// What the interrupt handler needs, set once before the line's connected.
+/// Waits that ended because the interrupt woke them, not by their tick running out.
+static WAKES: AtomicU32 = AtomicU32::new(0);
+/// What the interrupt handler needs, set once before the line's connected: the registers, how it comes, and
+/// the controller's memory, which it only reads.
 static HANDLER: IrqCell<Option<(Mmio, Mode)>> = IrqCell::new(None);
+static MEMORY: IrqCell<Option<Memory>> = IrqCell::new(None);
 
 struct Open {
     nvme: Controller,
@@ -53,6 +60,10 @@ fn on_interrupt(_arg: usize) -> IrqClaim {
         return IrqClaim::NotMine;
     };
     if mode == Mode::Intx {
+        // A shared line: it's this controller's only if a completion's waiting.
+        if !MEMORY.with(|memory| memory.as_ref().is_some_and(completion_pending)) {
+            return IrqClaim::NotMine;
+        }
         // The line stays up while a completion queue has something in it, which only whoever's waiting
         // takes, so it's masked until then.
         mmio.write(reg::INTMS, VECTOR_0);
@@ -62,19 +73,40 @@ fn on_interrupt(_arg: usize) -> IrqClaim {
     IrqClaim::Handled
 }
 
-/// A function that says whether to go on waiting: between looks it sleeps until the controller's interrupt,
-/// or for a tick, or with no interrupt lets anything else run.
-fn waiter(mut mmio: Mmio, mode: Mode, connected: bool) -> impl FnMut() -> bool {
-    let deadline = time::uptime_millis() + TIMEOUT_MS;
-    move || {
-        if time::uptime_millis() >= deadline {
+/// Says whether to go on waiting, each command for `NVME_REQUEST_TIMEOUT` from its start: between looks it
+/// sleeps until the controller's interrupt, or for a tick, or with no interrupt lets anything else run.
+struct Waiter {
+    mmio: Mmio,
+    mode: Mode,
+    connected: bool,
+    deadline: u64,
+}
+
+fn waiter(mmio: Mmio, mode: Mode, connected: bool) -> Waiter {
+    Waiter {
+        mmio,
+        mode,
+        connected,
+        deadline: time::uptime_millis() + TIMEOUT_MS,
+    }
+}
+
+impl Wait for Waiter {
+    fn begin(&mut self) {
+        self.deadline = time::uptime_millis() + TIMEOUT_MS;
+    }
+
+    fn wait(&mut self) -> bool {
+        if time::uptime_millis() >= self.deadline {
             return false;
         }
-        if connected {
-            if mode == Mode::Intx {
-                mmio.write(reg::INTMC, VECTOR_0);
+        if self.connected {
+            if self.mode == Mode::Intx {
+                self.mmio.write(reg::INTMC, VECTOR_0);
             }
-            let _ = EVENTS.take(Timeout::from_millis(1));
+            if EVENTS.take(Timeout::from_millis(1)).is_ok() {
+                WAKES.fetch_add(1, Ordering::Relaxed);
+            }
         } else {
             thread::yield_now();
         }
@@ -85,8 +117,16 @@ fn waiter(mut mmio: Mmio, mode: Mode, connected: bool) -> impl FnMut() -> bool {
 fn open() -> Result<Open, StorageError> {
     let found = hw::open()?;
     HANDLER.with(|handler| *handler = Some((found.mmio, found.mode)));
+    MEMORY.with(|memory| *memory = Some(found.memory.alias()));
     let connected = found.mode != Mode::None
         && crate::irq::connect_shared(found.interrupt.0, found.interrupt.1, on_interrupt, 0).is_ok();
+    if connected {
+        // Only now that something takes it.
+        found.unmask();
+    } else if found.mode == Mode::Intx {
+        let mut mmio = found.mmio;
+        mmio.write(reg::INTMS, VECTOR_0);
+    }
     let mut open = Open {
         nvme: found.controller,
         mmio: found.mmio,
@@ -108,9 +148,7 @@ fn start(state: &mut State) {
     };
 }
 
-fn with<R>(
-    f: impl FnOnce(&mut Controller, &mut dyn FnMut() -> bool) -> Result<R, StorageError>,
-) -> Result<R, StorageError> {
+fn with<R>(f: impl FnOnce(&mut Controller, &mut dyn Wait) -> Result<R, StorageError>) -> Result<R, StorageError> {
     let mut state = STATE.lock(Timeout::Forever).map_err(|_| StorageError::Busy)?;
     if let State::Unopened = *state {
         start(&mut state);
@@ -135,13 +173,28 @@ pub fn namespaces() -> Result<super::Vec<Namespace>, StorageError> {
     with(|nvme, _| Ok(nvme.namespaces().to_vec()))
 }
 
-/// Whether its interrupt is connected, how it comes, and how many there have been.
-pub fn interrupts() -> (bool, Option<Mode>, u32) {
+/// How its interrupt's getting on.
+#[derive(Clone, Copy, Debug)]
+pub struct Interrupts {
+    pub connected: bool,
+    pub mode: Option<Mode>,
+    /// How many its handler has claimed.
+    pub count: u32,
+    /// How many waits it ended, rather than their tick running out.
+    pub wakes: u32,
+}
+
+pub fn interrupts() -> Interrupts {
     let (connected, mode) = match STATE.lock(Timeout::Forever).as_deref() {
         Ok(State::Open(open)) => (open.connected, Some(open.mode)),
         _ => (false, None),
     };
-    (connected, mode, INTERRUPTS.load(Ordering::Relaxed))
+    Interrupts {
+        connected,
+        mode,
+        count: INTERRUPTS.load(Ordering::Relaxed),
+        wakes: WAKES.load(Ordering::Relaxed),
+    }
 }
 
 /// How many I/O queue pairs it's given, by an admin command that changes nothing.

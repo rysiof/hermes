@@ -80,6 +80,14 @@ pub struct Memory {
 }
 
 impl Memory {
+    /// Another handle on the same memory, for an interrupt handler that only looks in it.
+    pub fn alias(&self) -> Self {
+        Self {
+            base: self.base,
+            size: self.size,
+        }
+    }
+
     fn at(&self, offset: usize, length: usize) -> usize {
         assert!(offset + length <= self.size, "{offset:#x} outside shared memory");
         self.base + offset

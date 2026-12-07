@@ -53,6 +53,23 @@ pub struct Found {
     /// The line, with its priority.
     pub interrupt: (u32, u8),
     pub mode: Mode,
+    /// The controller's memory again, for an interrupt handler to look in, and only look.
+    pub memory: Memory,
+    /// Its MSI-X entry, masked until [`Found::unmask`].
+    msix_entry: Option<usize>,
+}
+
+/// Bit 0 of an MSI-X entry's vector control: masked.
+#[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+const MSIX_MASKED: u32 = 1;
+
+impl Found {
+    /// Lets its MSI-X entry send, once its handler's connected.
+    pub fn unmask(&self) {
+        if let Some(entry) = self.msix_entry {
+            Mmio(entry).write(12, 0);
+        }
+    }
 }
 
 fn take(
@@ -69,19 +86,28 @@ fn take(
         return Err(StorageError::Unsupported);
     }
     pcie::enable(bdf, pcie::COMMAND_MEMORY | pcie::COMMAND_BUS_MASTER);
-    let mode = route(bdf, bar_address, interrupt.0, mode)?;
+    let (mode, msix_entry) = route(bdf, bar_address, interrupt.0, mode)?;
     let memory = block.take().ok_or(StorageError::Busy)?;
+    let alias = memory.alias();
     let mmio = Mmio(bar_address);
     Ok(Found {
         controller: Nvme::new(mmio, memory, hermes_config::NVME_IO_ENTRIES as usize)?,
         mmio,
         interrupt,
         mode,
+        memory: alias,
+        msix_entry,
     })
 }
 
-/// Sends vector 0 where the mode says, as far as it can.
-fn route(bdf: hermes_kcore::pcie::Bdf, bar_address: usize, line: u32, mode: Mode) -> Result<Mode, StorageError> {
+/// Sends vector 0 where the mode says, as far as it can. An MSI-X entry is written masked, for
+/// [`Found::unmask`] once there's a handler.
+fn route(
+    bdf: hermes_kcore::pcie::Bdf,
+    bar_address: usize,
+    line: u32,
+    mode: Mode,
+) -> Result<(Mode, Option<usize>), StorageError> {
     let _ = (bar_address, line);
     match mode {
         #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
@@ -92,24 +118,24 @@ fn route(bdf: hermes_kcore::pcie::Bdf, bar_address: usize, line: u32, mode: Mode
                 return Err(StorageError::Unsupported);
             }
             let address = message::ADDRESS | u64::from(crate::timer::lapic::id()) << 12;
-            pcie::enable_msix(bdf).map_err(|_| StorageError::Unsupported)?;
-            let mut entry = Mmio(bar_address + table.offset as usize);
-            for (index, word) in hermes_kcore::pcie::msix_entry(address, line + message::FIRST_VECTOR)
-                .iter()
-                .enumerate()
-            {
+            let at = bar_address + table.offset as usize;
+            let mut entry = Mmio(at);
+            let mut words = hermes_kcore::pcie::msix_entry(address, line + message::FIRST_VECTOR);
+            words[3] |= MSIX_MASKED;
+            for (index, word) in words.iter().enumerate() {
                 entry.write(4 * index, *word);
             }
-            Ok(Mode::MsiX)
+            pcie::enable_msix(bdf).map_err(|_| StorageError::Unsupported)?;
+            Ok((Mode::MsiX, Some(at)))
         }
         Mode::None => {
             pcie::enable_intx(bdf);
             pcie::enable(bdf, pcie::COMMAND_INTX_DISABLE);
-            Ok(Mode::None)
+            Ok((Mode::None, None))
         }
         _ => {
             pcie::enable_intx(bdf);
-            Ok(Mode::Intx)
+            Ok((Mode::Intx, None))
         }
     }
 }

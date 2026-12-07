@@ -9,11 +9,20 @@
 //! a list of the rest: [`prps`] is that rule, for any address.
 //!
 //! One command is outstanding at a time. A completion is taken by its phase tag, which the controller
-//! inverts each time round the queue, and one for a command that's been given up on is passed over.
+//! inverts each time round the queue. A command given up on still owns the data buffer and the PRP list
+//! until it completes, so nothing more is sent until it has: the next command waits for it first, and fails
+//! as it did if it still doesn't come. Each command has its own time, from [`Wait::begin`].
 
 use super::{SECTOR_SIZE, StorageError};
 use crate::regs::Regs;
 use crate::virtio::SharedMemory;
+
+/// How long to go on waiting. `begin` starts a command's time, and `wait` is called each time what's waited
+/// for hasn't happened yet, and says whether to go on.
+pub trait Wait {
+    fn begin(&mut self);
+    fn wait(&mut self) -> bool;
+}
 
 /// Registers, by offset into the first region.
 pub mod reg {
@@ -56,6 +65,32 @@ pub mod layout {
     pub const IO_CQ: usize = 4 * PAGE;
     pub const IO_SQ: usize = 5 * PAGE;
     pub const DATA: usize = IO_SQ + MAX_IO_ENTRIES * SQ_ENTRY;
+    /// Where each completion queue's head and phase are kept for an interrupt handler to look at, past the
+    /// admin queue's entries in its page, which the controller never reads.
+    pub const ADMIN_MIRROR: usize = ADMIN_SQ + 0xf00;
+    pub const IO_MIRROR: usize = ADMIN_SQ + 0xf04;
+}
+
+const MIRROR_VALID: u32 = 1 << 31;
+
+/// Whether either completion queue has a completion that hasn't been taken yet, by the heads and phases
+/// [`Nvme`] keeps in the memory, for an interrupt handler on a shared line to tell if it was this
+/// controller's. It only reads.
+pub fn completion_pending(memory: &impl SharedMemory) -> bool {
+    [
+        (layout::ADMIN_MIRROR, layout::ADMIN_CQ),
+        (layout::IO_MIRROR, layout::IO_CQ),
+    ]
+    .into_iter()
+    .any(|(mirror, cq)| {
+        let kept = memory.load32(mirror);
+        if kept & MIRROR_VALID == 0 {
+            return false;
+        }
+        let head = (kept & 0xffff) as usize;
+        let phase = kept >> 16 & 1;
+        memory.load32(cq + head * CQ_ENTRY + 12) >> 16 & 1 == phase
+    })
 }
 
 /// What a transfer can be at most, through the buffer: 64 KiB, so 16 pages, 15 of them on a PRP list.
@@ -210,6 +245,8 @@ pub struct Nvme<R: Regs, M: SharedMemory> {
     transfer: usize,
     /// Completions passed over, for commands already given up on.
     stale: u32,
+    /// A command given up on, which still owns the data buffer: its queue, I/O or not, and identifier.
+    given_up: Option<(bool, u16)>,
 }
 
 impl<R: Regs, M: SharedMemory> Nvme<R, M> {
@@ -234,6 +271,7 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
             namespace_count: 0,
             transfer: DATA_SIZE,
             stale: 0,
+            given_up: None,
         })
     }
 
@@ -246,7 +284,7 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
         self.regs.write(offset + 4, (value >> 32) as u32);
     }
 
-    fn wait_ready(&mut self, ready: bool, wait: &mut dyn FnMut() -> bool) -> Result<(), StorageError> {
+    fn wait_ready(&mut self, ready: bool, wait: &mut dyn Wait) -> Result<(), StorageError> {
         loop {
             let status = self.regs.read(reg::CSTS);
             if status & CSTS_FATAL != 0 && ready {
@@ -255,7 +293,7 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
             if (status & CSTS_READY != 0) == ready {
                 return Ok(());
             }
-            if !wait() {
+            if !wait.wait() {
                 return Err(StorageError::Timeout);
             }
         }
@@ -264,12 +302,7 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
     /// Resets it, gives it its admin queue, and enables it; then finds out what it is, makes the I/O queue
     /// pair, and finds its namespaces. The I/O completion queue interrupts at vector 0 if `interrupts`.
     /// `wait` says whether to go on waiting, each time something hasn't happened yet.
-    pub fn start(
-        &mut self,
-        interrupts: bool,
-        max_namespaces: usize,
-        wait: &mut dyn FnMut() -> bool,
-    ) -> Result<(), StorageError> {
+    pub fn start(&mut self, interrupts: bool, max_namespaces: usize, wait: &mut dyn Wait) -> Result<(), StorageError> {
         let cap = self.cap();
         // Pages of 4 KiB have to be allowed, and the NVM command set.
         if cap >> 48 & 0xf != 0 || cap >> 37 & 1 == 0 {
@@ -283,7 +316,10 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
         if self.regs.read(reg::CC) & CC_ENABLE != 0 {
             self.regs.write(reg::CC, 0);
         }
+        wait.begin();
         self.wait_ready(false, wait)?;
+        // A reset takes back whatever was given up on.
+        self.given_up = None;
         self.admin = Queue::new(0, layout::ADMIN_SQ, layout::ADMIN_CQ, ADMIN_ENTRIES as u16);
         self.io = Queue::new(IO_QUEUE, layout::IO_SQ, layout::IO_CQ, self.io.entries);
         // A completion queue starts with every phase tag 0, as the first time round they're written with 1.
@@ -291,6 +327,8 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
             self.memory.store32(layout::ADMIN_CQ + at, 0);
             self.memory.store32(layout::IO_CQ + at, 0);
         }
+        self.mirror(false);
+        self.mirror(true);
         let entries = ADMIN_ENTRIES as u32 - 1;
         self.regs.write(reg::AQA, entries << 16 | entries);
         let base = self.memory.base();
@@ -298,6 +336,7 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
         self.write64(reg::ACQ, base + layout::ADMIN_CQ as u64);
         self.memory.barrier();
         self.regs.write(reg::CC, CC_ENTRY_SIZES | CC_ENABLE);
+        wait.begin();
         self.wait_ready(true, wait)?;
 
         let identity = self.identify_controller(wait)?;
@@ -345,7 +384,7 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
         self.find_namespaces(max_namespaces.min(MAX_NAMESPACES), wait)
     }
 
-    fn identify(&mut self, cns: u32, nsid: u32, wait: &mut dyn FnMut() -> bool) -> Result<(), StorageError> {
+    fn identify(&mut self, cns: u32, nsid: u32, wait: &mut dyn Wait) -> Result<(), StorageError> {
         self.admin_command(
             Command {
                 opcode: opcode::IDENTIFY,
@@ -359,7 +398,7 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
         .map(|_| ())
     }
 
-    fn identify_controller(&mut self, wait: &mut dyn FnMut() -> bool) -> Result<Identity, StorageError> {
+    fn identify_controller(&mut self, wait: &mut dyn Wait) -> Result<Identity, StorageError> {
         self.identify(CNS_CONTROLLER, 0, wait)?;
         let mut page = [0u8; 528];
         self.memory.read(layout::IDENTIFY, &mut page);
@@ -383,7 +422,7 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
         Ok(identity)
     }
 
-    fn find_namespaces(&mut self, most: usize, wait: &mut dyn FnMut() -> bool) -> Result<(), StorageError> {
+    fn find_namespaces(&mut self, most: usize, wait: &mut dyn Wait) -> Result<(), StorageError> {
         self.identify(CNS_ACTIVE_NAMESPACES, 0, wait)?;
         let mut ids = [0u32; MAX_NAMESPACES];
         for (index, id) in ids.iter_mut().enumerate().take(most) {
@@ -431,6 +470,14 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
         self.stale
     }
 
+    /// Keeps a completion queue's head and phase where an interrupt handler can see them.
+    fn mirror(&mut self, io: bool) {
+        let queue = if io { self.io } else { self.admin };
+        let at = if io { layout::IO_MIRROR } else { layout::ADMIN_MIRROR };
+        self.memory
+            .store32(at, MIRROR_VALID | u32::from(queue.phase) << 16 | u32::from(queue.head));
+    }
+
     fn doorbell(&mut self, queue: u16, completion: bool, value: u16) {
         let index = 2 * usize::from(queue) + usize::from(completion);
         self.regs.write(reg::DOORBELLS + index * self.stride, u32::from(value));
@@ -460,13 +507,13 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
     }
 
     /// Waits for the completion of `cid`, passing over any for commands given up on before it.
-    fn complete(&mut self, io: bool, cid: u16, wait: &mut dyn FnMut() -> bool) -> Result<u32, StorageError> {
+    fn complete(&mut self, io: bool, cid: u16, wait: &mut dyn Wait) -> Result<u32, StorageError> {
         loop {
             let mut queue = if io { self.io } else { self.admin };
             let at = queue.cq + usize::from(queue.head) * CQ_ENTRY;
             let last = self.memory.load32(at + 12);
             if (last >> 16 & 1 != 0) != queue.phase {
-                if !wait() {
+                if !wait.wait() {
                     return Err(StorageError::Timeout);
                 }
                 continue;
@@ -485,6 +532,7 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
             } else {
                 self.admin = queue;
             }
+            self.mirror(io);
             if last as u16 != cid {
                 self.stale += 1;
                 continue;
@@ -498,19 +546,48 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
         }
     }
 
-    fn admin_command(&mut self, command: Command, wait: &mut dyn FnMut() -> bool) -> Result<u32, StorageError> {
-        let cid = self.submit(false, command)?;
-        self.complete(false, cid, wait)
+    /// Sends a command and waits for it, with a time of its own, once anything given up on has completed.
+    fn command(&mut self, io: bool, command: Command, wait: &mut dyn Wait) -> Result<u32, StorageError> {
+        self.settle(wait)?;
+        wait.begin();
+        let cid = self.submit(io, command)?;
+        let result = self.complete(io, cid, wait);
+        if result == Err(StorageError::Timeout) {
+            self.given_up = Some((io, cid));
+        }
+        result
     }
 
-    fn io_command(&mut self, command: Command, wait: &mut dyn FnMut() -> bool) -> Result<u32, StorageError> {
-        let cid = self.submit(true, command)?;
-        self.complete(true, cid, wait)
+    /// Waits for a command given up on to complete, as until it has, the data buffer and the PRP list are
+    /// still its: a late read would land on the next write's data. If it still doesn't come, nothing's sent.
+    fn settle(&mut self, wait: &mut dyn Wait) -> Result<(), StorageError> {
+        if let Some((io, cid)) = self.given_up {
+            wait.begin();
+            match self.complete(io, cid, wait) {
+                Err(StorageError::Timeout) => return Err(StorageError::Timeout),
+                // Its own result is no one's now.
+                _ => self.given_up = None,
+            }
+        }
+        Ok(())
+    }
+
+    fn admin_command(&mut self, command: Command, wait: &mut dyn Wait) -> Result<u32, StorageError> {
+        self.command(false, command, wait)
+    }
+
+    fn io_command(&mut self, command: Command, wait: &mut dyn Wait) -> Result<u32, StorageError> {
+        self.command(true, command, wait)
+    }
+
+    /// Whether a command given up on still holds things up.
+    pub fn waiting_on_given_up(&self) -> bool {
+        self.given_up.is_some()
     }
 
     /// How many I/O queue pairs the controller has given, by Get Features: an admin command that changes
     /// nothing, as a way round the admin queue.
-    pub fn queue_pairs(&mut self, wait: &mut dyn FnMut() -> bool) -> Result<(u16, u16), StorageError> {
+    pub fn queue_pairs(&mut self, wait: &mut dyn Wait) -> Result<(u16, u16), StorageError> {
         let answer = self.admin_command(
             Command {
                 opcode: opcode::GET_FEATURES,
@@ -555,17 +632,13 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
     }
 
     /// Reads whole blocks of a namespace of 512-byte blocks.
-    pub fn read(
-        &mut self,
-        nsid: u32,
-        block: u64,
-        buffer: &mut [u8],
-        wait: &mut dyn FnMut() -> bool,
-    ) -> Result<(), StorageError> {
+    pub fn read(&mut self, nsid: u32, block: u64, buffer: &mut [u8], wait: &mut dyn Wait) -> Result<(), StorageError> {
         self.usable(nsid, block, buffer.len())?;
         let step = self.transfer;
         for (index, piece) in buffer.chunks_mut(step).enumerate() {
             let at = block + (index * step / SECTOR_SIZE) as u64;
+            // Not a word of the PRP list touched while a command given up on might still read it.
+            self.settle(wait)?;
             let command = self.data_command(opcode::READ, nsid, at, piece.len())?;
             self.io_command(command, wait)?;
             self.memory.read(layout::DATA, piece);
@@ -574,17 +647,13 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
     }
 
     /// Writes whole blocks.
-    pub fn write(
-        &mut self,
-        nsid: u32,
-        block: u64,
-        data: &[u8],
-        wait: &mut dyn FnMut() -> bool,
-    ) -> Result<(), StorageError> {
+    pub fn write(&mut self, nsid: u32, block: u64, data: &[u8], wait: &mut dyn Wait) -> Result<(), StorageError> {
         self.usable(nsid, block, data.len())?;
         let step = self.transfer;
         for (index, piece) in data.chunks(step).enumerate() {
             let at = block + (index * step / SECTOR_SIZE) as u64;
+            // Nor the data buffer, which a late read would overwrite.
+            self.settle(wait)?;
             self.memory.write(layout::DATA, piece);
             let command = self.data_command(opcode::WRITE, nsid, at, piece.len())?;
             self.io_command(command, wait)?;
@@ -593,7 +662,7 @@ impl<R: Regs, M: SharedMemory> Nvme<R, M> {
     }
 
     /// Has what's been written reach the medium.
-    pub fn flush(&mut self, nsid: u32, wait: &mut dyn FnMut() -> bool) -> Result<(), StorageError> {
+    pub fn flush(&mut self, nsid: u32, wait: &mut dyn Wait) -> Result<(), StorageError> {
         self.namespace(nsid).ok_or(StorageError::NoDevice)?;
         self.io_command(
             Command {

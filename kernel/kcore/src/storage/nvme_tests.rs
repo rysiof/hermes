@@ -52,9 +52,15 @@ struct Model {
     ready_after: u32,
     never_ready: bool,
     fatal: bool,
-    /// Whether the next I/O command's completion is held back until the doorbell after.
+    /// Whether the next I/O command is held back, transfer and completion, until the next doorbell or
+    /// `hold_polls` looks at the memory, whichever's first; and how many looks every I/O command takes.
     hold_next: bool,
-    held: Option<(u16, [u32; 4])>,
+    hold_polls: u32,
+    delay_polls: u32,
+    /// Commands not yet done: their queue, words, looks left, and whether a doorbell finishes them first.
+    late: Vec<(u16, Vec<u32>, u32, bool)>,
+    /// Whether the memory's been written since the last barrier, which a doorbell mustn't follow.
+    dirty: bool,
     /// Whether the next I/O command fails.
     fail_next: bool,
     interrupts: u32,
@@ -93,7 +99,10 @@ impl Model {
             never_ready: false,
             fatal: false,
             hold_next: false,
-            held: None,
+            hold_polls: 80,
+            delay_polls: 0,
+            late: Vec::new(),
+            dirty: false,
             fail_next: false,
             interrupts: 0,
             flushes: 0,
@@ -183,9 +192,28 @@ impl Model {
         self.cqs[cq_id as usize] = Some(cq);
     }
 
+    /// Does a command: what it moves, and its completion.
+    fn execute(&mut self, sq_id: u16, words: &[u32]) {
+        let (result, status) = if sq_id == 0 { self.admin(words) } else { self.io(words) };
+        self.complete(sq_id, [result, 0, 0, words[0] >> 16 | u32::from(status) << 17]);
+    }
+
+    /// The memory's been looked at: commands that take time get closer to done.
+    fn look(&mut self) {
+        for entry in &mut self.late {
+            entry.2 = entry.2.saturating_sub(1);
+        }
+        while let Some(index) = self.late.iter().position(|entry| entry.2 == 0) {
+            let (sq, words, _, _) = self.late.remove(index);
+            self.execute(sq, &words);
+        }
+    }
+
     fn run(&mut self, sq_id: u16, tail: u16) {
-        if let Some((queue, words)) = self.held.take() {
-            self.complete(queue, words);
+        assert!(!self.dirty, "a doorbell rung before a barrier");
+        while let Some(index) = self.late.iter().position(|entry| entry.3) {
+            let (sq, words, _, _) = self.late.remove(index);
+            self.execute(sq, &words);
         }
         let mut sq = self.sqs[sq_id as usize].expect("a submission queue");
         assert!(tail < sq.size, "doorbell past the queue's end");
@@ -194,16 +222,12 @@ impl Model {
             let words: Vec<u32> = (0..16).map(|index| self.word(at + 4 * index)).collect();
             sq.head = (sq.head + 1) % sq.size;
             self.sqs[sq_id as usize] = Some(sq);
-            let (result, status) = if sq_id == 0 {
-                self.admin(&words)
-            } else {
-                self.io(&words)
-            };
-            let completion = [result, 0, 0, words[0] >> 16 | u32::from(status) << 17];
             if sq_id != 0 && core::mem::take(&mut self.hold_next) {
-                self.held = Some((sq_id, completion));
+                self.late.push((sq_id, words, self.hold_polls, true));
+            } else if sq_id != 0 && self.delay_polls > 0 {
+                self.late.push((sq_id, words, self.delay_polls, false));
             } else {
-                self.complete(sq_id, completion);
+                self.execute(sq_id, &words);
             }
         }
     }
@@ -425,20 +449,24 @@ impl SharedMemory for Handle {
     }
 
     fn load16(&self, offset: usize) -> u16 {
+        self.0.borrow_mut().look();
         let model = self.0.borrow();
         u16::from_le_bytes(model.memory[offset..offset + 2].try_into().unwrap())
     }
 
     fn load32(&self, offset: usize) -> u32 {
+        self.0.borrow_mut().look();
         let model = self.0.borrow();
         u32::from_le_bytes(model.memory[offset..offset + 4].try_into().unwrap())
     }
 
     fn store16(&mut self, offset: usize, value: u16) {
+        self.0.borrow_mut().dirty = true;
         self.0.borrow_mut().memory[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
     }
 
     fn store32(&mut self, offset: usize, value: u32) {
+        self.0.borrow_mut().dirty = true;
         self.0.borrow_mut().memory[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
 
@@ -447,18 +475,39 @@ impl SharedMemory for Handle {
     }
 
     fn write(&mut self, offset: usize, data: &[u8]) {
+        self.0.borrow_mut().dirty = true;
         self.0.borrow_mut().memory[offset..offset + data.len()].copy_from_slice(data);
     }
 
-    fn barrier(&self) {}
+    fn barrier(&self) {
+        self.0.borrow_mut().dirty = false;
+    }
 }
 
-/// Gives up after this many looks, which a model that answers at once never needs.
-fn patient() -> impl FnMut() -> bool {
-    let mut left = 50;
-    move || {
-        left -= 1;
-        left > 0
+/// Gives each command this many looks, which a model that answers at once never needs.
+struct Patient {
+    each: u32,
+    left: u32,
+    begun: u32,
+}
+
+impl Wait for Patient {
+    fn begin(&mut self) {
+        self.left = self.each;
+        self.begun += 1;
+    }
+
+    fn wait(&mut self) -> bool {
+        self.left = self.left.saturating_sub(1);
+        self.left > 0
+    }
+}
+
+fn patient() -> Patient {
+    Patient {
+        each: 50,
+        left: 50,
+        begun: 0,
     }
 }
 
@@ -599,19 +648,95 @@ fn doorbells_are_as_far_apart_as_the_controller_says() {
 }
 
 #[test]
-fn a_completion_after_its_command_was_given_up_on_is_passed_over() {
+fn a_command_given_up_on_is_waited_for_before_the_next() {
     let (mut nvme, model) = started(Model::new(), 8);
     let data = pattern(1, SECTOR_SIZE);
     nvme.write(1, 5, &data, &mut patient()).unwrap();
     model.borrow_mut().hold_next = true;
     let mut back = vec![0; SECTOR_SIZE];
     assert_eq!(nvme.read(1, 9, &mut back, &mut patient()), Err(StorageError::Timeout));
-    // The late one comes first, and isn't taken for this one's.
+    assert!(nvme.waiting_on_given_up());
+    // The read of block 9, which is zeros, lands late in the buffer: had the write gone ahead, its data in
+    // the buffer would have been overwritten before the controller took it, and zeros written.
+    let other = pattern(2, SECTOR_SIZE);
+    nvme.write(1, 5, &other, &mut patient()).unwrap();
+    assert!(!nvme.waiting_on_given_up());
+    assert_eq!(
+        model.borrow().namespaces[0].bytes[5 * SECTOR_SIZE..6 * SECTOR_SIZE],
+        other[..]
+    );
     for _ in 0..10 {
         nvme.read(1, 5, &mut back, &mut patient()).unwrap();
-        assert_eq!(back, data);
+        assert_eq!(back, other);
     }
+}
+
+#[test]
+fn a_command_given_up_on_that_never_comes_stops_everything_until_a_reset() {
+    let (mut nvme, model) = started(Model::new(), 8);
+    model.borrow_mut().hold_next = true;
+    model.borrow_mut().hold_polls = u32::MAX;
+    let mut back = vec![0; SECTOR_SIZE];
+    assert_eq!(nvme.read(1, 9, &mut back, &mut patient()), Err(StorageError::Timeout));
+    // Nothing's sent while it might still land: the doorbell would let it.
+    assert_eq!(nvme.write(1, 5, &back, &mut patient()), Err(StorageError::Timeout));
+    assert_eq!(nvme.queue_pairs(&mut patient()), Err(StorageError::Timeout));
+    model.borrow_mut().late.clear();
+    nvme.start(true, 4, &mut patient()).unwrap();
+    nvme.write(1, 5, &[4; SECTOR_SIZE], &mut patient()).unwrap();
+}
+
+#[test]
+fn each_command_has_its_own_time() {
+    let mut model = Model::new();
+    model.mdts = 2;
+    let (mut nvme, model) = started(model, 8);
+    // Each command takes 30 looks of the 50 it's given, and a read of 40 KiB is three of them.
+    model.borrow_mut().delay_polls = 30;
+    let mut wait = patient();
+    let mut back = vec![0; 80 * SECTOR_SIZE];
+    nvme.read(1, 0, &mut back, &mut wait).unwrap();
+    assert_eq!(wait.begun, 3);
+}
+
+#[test]
+fn a_late_completion_for_another_command_is_passed_over() {
+    let (mut nvme, model) = started(Model::new(), 8);
+    // A completion whose identifier is nobody's, as a controller might post late.
+    {
+        let mut model = model.borrow_mut();
+        let cq = model.cqs[1].unwrap();
+        let at = cq.base + u64::from(cq.tail) * 16;
+        model.put(at, 0);
+        model.put(at + 8, 0);
+        model.put(at + 12, 0xbeef | u32::from(cq.phase) << 16);
+        let mut cq = cq;
+        cq.tail += 1;
+        model.cqs[1] = Some(cq);
+    }
+    let mut back = vec![0; SECTOR_SIZE];
+    nvme.read(1, 0, &mut back, &mut patient()).unwrap();
     assert_eq!(nvme.stale(), 1);
+}
+
+#[test]
+fn a_handler_can_tell_whether_a_completion_is_waiting() {
+    let (mut nvme, model) = started(Model::new(), 8);
+    let handle = Handle(model.clone());
+    assert!(!completion_pending(&handle));
+    model.borrow_mut().hold_next = true;
+    let mut back = vec![0; SECTOR_SIZE];
+    assert_eq!(nvme.read(1, 0, &mut back, &mut patient()), Err(StorageError::Timeout));
+    assert!(!completion_pending(&handle));
+    // The held completion's posted on the next doorbell, and isn't taken until it's waited for.
+    {
+        let mut model = model.borrow_mut();
+        let late = model.late.remove(0);
+        model.execute(late.0, &late.1);
+    }
+    assert!(completion_pending(&handle));
+    nvme.read(1, 0, &mut back, &mut patient()).unwrap();
+    assert!(!completion_pending(&handle));
 }
 
 #[test]
