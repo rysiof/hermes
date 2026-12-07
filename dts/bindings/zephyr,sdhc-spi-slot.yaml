@@ -1,0 +1,13 @@
+description: >
+  An SD card in SPI mode, on its controller's chip select reg, as Zephyr's SPI SDHC slot. The card is
+  the slot here: there's no separate node for it.
+compatible: "zephyr,sdhc-spi-slot"
+include: base.yaml
+on-bus: spi
+properties:
+  reg:
+    required: true
+    description: Which of the controller's own chip selects it's on.
+  spi-max-frequency:
+    type: int
+    required: true

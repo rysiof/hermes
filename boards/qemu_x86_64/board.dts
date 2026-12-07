@@ -143,6 +143,16 @@
         hermes,systim-jumps-on-timinca;
     };
 
+    /* With `-device nvme,addr=4`: QEMU's NVMe controller. Its vector 0 goes by MSI-X to this line's vector. */
+    nvme0: nvme {
+        compatible = "nvme-controller";
+        status = "disabled";
+        bar-address = <0xc0e00000>;
+        interrupt-mode = "msix";
+        interrupt-parent = <&lapic>;
+        interrupts = <45 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
     /* With `-device ivshmem-plain,addr=7` or `ivshmem-doorbell,addr=7`, of 1 MiB: its memory, registers and MSI-X
      * table in this window. A doorbell's vectors interrupt at this line's vector and the ones after it. */
     ivshmem0: ivshmem {

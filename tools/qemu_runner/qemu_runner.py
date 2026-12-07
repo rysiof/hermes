@@ -827,8 +827,12 @@ def check_expected_failure(args, problems, output):
 
 
 def prepare_disk(args):
-    """Makes the disk image a test asked for, with host tools, and returns QEMU's arguments."""
-    path = os.path.join(os.environ.get("TEST_TMPDIR", tempfile.gettempdir()), "disk.img")
+    """Makes the disk image a test asked for, with host tools, and returns QEMU's arguments. A disk the image
+    opens by semihosting is a file of that name in QEMU's directory."""
+    if args.disk_semihost:
+        path = os.path.join(RUN_DIR, args.disk_semihost)
+    else:
+        path = os.path.join(os.environ.get("TEST_TMPDIR", tempfile.gettempdir()), "disk.img")
     with open(path, "wb") as image:
         image.truncate(parse_size(args.disk_size))
     if args.disk_mkfs:
@@ -1068,6 +1072,9 @@ def main():
         help="Text, with \\n for a newline, that the serial peer has to have been sent.",
     )
     parser.add_argument("--disk-arg", action="append", default=[], help="QEMU's arguments for the disk.")
+    parser.add_argument(
+        "--disk-semihost", help="The disk is this file in QEMU's directory, for the image to open by semihosting."
+    )
     parser.add_argument("--disk-size")
     parser.add_argument("--disk-mkfs", help="Format the disk with mkfs.fat first, with this FAT size.")
     parser.add_argument("--disk-put", action="append", default=[], help="Copy NAME=text onto the disk first.")
@@ -1190,12 +1197,12 @@ def main():
         with open(args.transcript, encoding="utf-8") as f:
             args.transcript_patterns = read_transcript(f.read())
 
-    if args.semihost_put or args.semihost_expect:
+    if args.semihost_put or args.semihost_expect or args.disk_semihost:
         prepare_semihost(args)
 
     disk = None
     disk_peer = load_disk_peer(args.disk_peer) if args.disk_peer else None
-    if args.disk_arg:
+    if args.disk_arg or args.disk_semihost:
         disk, disk_args = prepare_disk(args)
         args.qemu_arg += disk_args
         if disk_peer:

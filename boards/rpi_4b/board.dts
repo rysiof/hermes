@@ -64,6 +64,15 @@
             interrupts = <125 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
+        /* The Pi's own SD controller, beside the SDHCI that has the card at reset: GPIO 48 to 53 at their
+         * alternate function 0 move it here. QEMU's `-drive if=sd`. Its core clock is 250 MHz. */
+        sdhost: mmc@fe202000 {
+            compatible = "brcm,bcm2835-sdhost";
+            reg = <0xfe202000 0x100>;
+            clock-frequency = <250000000>;
+            hermes,gpio-fsel = <0xfe200000>;
+        };
+
         gtimer: timer {
             compatible = "arm,armv8-timer";
             interrupt-parent = <&gic>;

@@ -1,0 +1,8 @@
+description: >
+  The SD host controller of Xilinx's ZynqMP and Versal, Arasan's SDHCI 8.9a: the SD Host Controller standard
+  at its own address. QEMU's xlnx-zcu102 and xlnx-versal-virt have two, with -drive if=sd,index=N's card.
+compatible: "xlnx,versal-8.9a"
+include: base.yaml
+properties:
+  reg:
+    required: true

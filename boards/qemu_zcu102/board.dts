@@ -37,6 +37,12 @@
         #size-cells = <1>;
         ranges;
 
+        /* SD 0, Arasan's SDHCI, with QEMU's `-drive if=sd,index=0` in its slot. */
+        sdhci0: mmc@ff160000 {
+            compatible = "xlnx,versal-8.9a";
+            reg = <0xff160000 0x1000>;
+        };
+
         /* GEM 0, which QEMU's first -nic gets, with its PHY at 23 and two queues each way. A ZCU102's own
          * port is on GEM 3; QEMU gives each GEM a NIC in order. */
         gem0: ethernet@ff0b0000 {

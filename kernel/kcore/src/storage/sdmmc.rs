@@ -216,7 +216,7 @@ fn bits(register: &[u32; 4], high: u32, low: u32) -> u32 {
     value as u32
 }
 
-fn sd_sectors(csd: &[u32; 4]) -> Result<u64, StorageError> {
+pub(crate) fn sd_sectors(csd: &[u32; 4]) -> Result<u64, StorageError> {
     match bits(csd, 127, 126) {
         0 => Ok(version_1_sectors(csd)),
         1 => Ok((u64::from(bits(csd, 69, 48)) + 1) * 1024),

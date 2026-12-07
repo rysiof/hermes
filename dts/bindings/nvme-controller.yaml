@@ -1,0 +1,29 @@
+description: >
+  An NVM Express controller on PCI, as QEMU's -device nvme, found by its ID: Red Hat's 1b36:0010, QEMU's
+  own. Its registers and MSI-X table, which QEMU puts in its first region, go at bar-address, in a window
+  of 2 MiB that's mapped. Its interrupt is where interrupt-mode sends it: by MSI-X on x86, to the vector
+  for its line under the local APIC; by INTx elsewhere, to the pin its slot comes in at; or nowhere, to be
+  looked for instead.
+compatible: "nvme-controller"
+include: base.yaml
+properties:
+  instance:
+    type: int
+    default: 0
+    description: Which controller of that kind this is, counting from the top of the hierarchy.
+  bar-address:
+    type: int
+    required: true
+    description: Where to place its first region, in a window of 2 MiB.
+  interrupt-mode:
+    type: string
+    default: "intx"
+    enum:
+      - "msix"
+      - "intx"
+      - "none"
+    description: >
+      How it interrupts: by MSI-X, by INTx, or not at all, its completions looked for instead. MSI-X
+      needs x86's local APIC; elsewhere it's INTx.
+  interrupts:
+    required: true

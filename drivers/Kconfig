@@ -189,6 +189,69 @@ config STORAGE_SDHCI
 	default y
 	depends on PCI_ECAM && DT_HAS_HERMES_SDHCI_PCI_ENABLED
 
+config NVME
+	bool "NVMe disks on PCI"
+	default y
+	depends on PCIE && DT_HAS_NVME_CONTROLLER_ENABLED
+	help
+	  An NVM Express controller's admin queue and one I/O queue pair,
+	  with Read, Write and Flush through PRPs, its completions taken by
+	  MSI-X, INTx or by looking, as the node's interrupt-mode says. Each
+	  namespace of 512-byte blocks is a disk.
+
+config NVME_IO_ENTRIES
+	int "Number of IO queue entries"
+	range 2 256
+	default 256
+	depends on NVME
+	help
+	  The entries of the I/O queue pair, each way. Zephyr allows more;
+	  the memory here has room for 256.
+
+config NVME_MAX_NAMESPACES
+	int "Maximum namespace to allocate"
+	range 1 16
+	default 1
+	depends on NVME
+	help
+	  How many of the controller's active namespaces are kept, from the
+	  lowest ID.
+
+config NVME_REQUEST_TIMEOUT
+	int "Timeout period for NVMe request"
+	range 5 120
+	default 5
+	depends on NVME
+	help
+	  How long a command may take, in seconds, before it's given up on.
+	  Its completion, if it comes after, is passed over.
+
+config SDHC_BCM2835_SDHOST
+	bool "BCM283x legacy SD Host Controller"
+	default y
+	depends on DT_HAS_BRCM_BCM2835_SDHOST_ENABLED
+	help
+	  The Raspberry Pi's own SD controller, beside its SDHCI: commands by
+	  SDCMD, blocks through its FIFO of 16 words. Polled, as Zephyr's is.
+
+config DISK_DRIVER_SEMIHOST
+	bool "Semihost file-backed disk"
+	default y
+	depends on SEMIHOST && DT_HAS_ZEPHYR_SEMIHOST_DISK_ENABLED
+	help
+	  A file on the semihosting host as a disk, made if it isn't there and
+	  filled out to the devicetree's size. What's written outlives the run.
+
+config XLNX_SDHC
+	bool "xlnx sdhc driver"
+	default y
+	depends on DT_HAS_XLNX_VERSAL_8_9A_ENABLED
+	help
+	  The SD host controller of Xilinx's ZynqMP and Versal, Arasan's
+	  SDHCI, at its own address: the SD Host Controller standard as
+	  STORAGE_SDHCI has it, by programmed I/O. Zephyr's ADMA2 isn't here,
+	  so this is its XLNX_SDHC_PIO.
+
 config STORAGE_CFI_FLASH
 	bool "Parallel NOR flash with the CFI Intel command set"
 	default y
@@ -450,6 +513,23 @@ config SPI_PL022
 	bool "ARM PL022 SPI controller"
 	default y
 	depends on SPI && DT_HAS_ARM_PL022_ENABLED
+
+config SPI_SIFIVE
+	bool "SiFive SPI controller driver"
+	default y
+	depends on SPI && DT_HAS_SIFIVE_SPI0_ENABLED
+	help
+	  SiFive's SPI controller on the FU540 and FE310, polled, with its own
+	  chip selects held for as long as a peripheral needs.
+
+config SPI_SDHC
+	bool "SD protocol over SPI bus"
+	default y
+	depends on SPI && DT_HAS_ZEPHYR_SDHC_SPI_SLOT_ENABLED
+	help
+	  An SD card in SPI mode on a controller's chip select: commands with
+	  their CRC7, R1, R2, R3 and R7, and blocks between tokens with their
+	  CRC16, checked both ways.
 
 config SPI_SIM
 	bool "Simulated SPI controller with a NOR chip on it, in software only"

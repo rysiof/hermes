@@ -162,6 +162,15 @@
         hermes,systim-jumps-on-timinca;
     };
 
+    /* With `-device nvme,addr=4`: QEMU's NVMe controller, whose INTA, slot 4's, is SPI 3. */
+    nvme0: nvme {
+        compatible = "nvme-controller";
+        status = "disabled";
+        bar-address = <0x10e00000>;
+        interrupt-parent = <&gic>;
+        interrupts = <35 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
     /* With `-device ivshmem-plain,addr=7` or `ivshmem-doorbell,addr=7`, of 1 MiB. There's no ITS here to take a
      * doorbell's MSI-X, so its vectors are words in RAM that are looked at, and this line isn't connected. */
     ivshmem0: ivshmem {

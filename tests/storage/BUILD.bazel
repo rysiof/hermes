@@ -77,3 +77,119 @@ hermes_test(
     srcs = ["no_card.rs"],
     boards = _DISK_BOARDS_SD,
 )
+
+_DISK_BOARDS_NVME = sorted(DISK_ARGS["nvme"].keys())
+
+
+# QEMU's NVMe controller, its namespace 1 a FAT disk the host made and checks after, by MSI-X on q35 and INTx
+# on both virts.
+hermes_test(
+    name = "nvme",
+    srcs = ["nvme.rs"],
+    boards = _DISK_BOARDS_NVME,
+    conf = "nvme.conf",
+    disk = "nvme",
+    disk_expect = ["WRITTEN.TXT=written by hermes over nvme\n"],
+    disk_fsck = True,
+    disk_mkfs = "16",
+    disk_put = ["FROMHOST.TXT=from the host\n"],
+    disk_size = "64M",
+    overlay = "nvme.overlay",
+    timeout_secs = 120,
+)
+
+# The same with no interrupt: completions looked for.
+hermes_test(
+    name = "nvme_polled",
+    srcs = ["nvme.rs"],
+    boards = _DISK_BOARDS_NVME,
+    conf = "nvme.conf",
+    disk = "nvme",
+    disk_expect = ["WRITTEN.TXT=written by hermes over nvme\n"],
+    disk_fsck = True,
+    disk_mkfs = "16",
+    disk_put = ["FROMHOST.TXT=from the host\n"],
+    disk_size = "64M",
+    overlay = "nvme_polled.overlay",
+    timeout_secs = 120,
+)
+
+# An SD card in SPI mode on sifive_u's QSPI2, through SiFive's SPI controller: a standard capacity card of 64 MiB
+# and a high capacity one of 4 GiB, holding FAT the host made and checks after.
+[hermes_test(
+    name = name,
+    srcs = ["sd_spi.rs"],
+    boards = ["qemu_sifive_u"],
+    conf = "fs.conf",
+    disk = "sd_spi",
+    disk_expect = ["WRITTEN.TXT=written by hermes over spi\n"],
+    disk_fsck = True,
+    disk_mkfs = fat,
+    disk_put = ["FROMHOST.TXT=from the host\n"],
+    disk_size = size,
+    timeout_secs = 120,
+) for name, fat, size in [
+    ("sd_spi_fat16", "16", "64M"),
+    ("sd_spi_fat32", "32", "4G"),
+]]
+
+# An empty SPI slot must be reported, not hang.
+hermes_test(
+    name = "no_card_spi",
+    srcs = ["no_card_spi.rs"],
+    boards = ["qemu_sifive_u"],
+)
+
+# The BCM2835 SDHost on rpi_4b, QEMU's bcm2835-sdhost with raspi4b's card routed to it, holding FAT the host made
+# and checks after: 64 MiB, a standard capacity card, and 4 GiB, a high capacity one.
+[hermes_test(
+    name = name,
+    srcs = ["sdhost.rs"],
+    boards = ["rpi_4b"],
+    conf = "fs.conf",
+    disk = "sdhost",
+    disk_expect = ["WRITTEN.TXT=written by hermes on the sdhost\n"],
+    disk_fsck = True,
+    disk_mkfs = fat,
+    disk_put = ["FROMHOST.TXT=from the host\n"],
+    disk_size = size,
+    timeout_secs = 120,
+) for name, fat, size in [
+    ("sdhost_fat16", "16", "64M"),
+    ("sdhost_fat32", "32", "4G"),
+]]
+
+# A file on the host as a disk, by semihosting: FAT the host made in QEMU's directory, and checks after.
+hermes_test(
+    name = "semihost_disk",
+    srcs = ["semihost_disk.rs"],
+    boards = sorted(DISK_ARGS["semihost"].keys()),
+    conf = "semihost_disk.conf",
+    disk = "semihost",
+    disk_expect = ["WRITTEN.TXT=written by hermes by semihosting\n"],
+    disk_fsck = True,
+    disk_mkfs = "16",
+    disk_put = ["FROMHOST.TXT=from the host\n"],
+    disk_size = "16M",
+    overlay = "semihost_disk.overlay",
+    timeout_secs = 120,
+)
+
+# The SD host controller of Xilinx's ZynqMP and Versal, the SDHCI above at an address of its own, with FAT the host
+# made and checks after.
+[hermes_test(
+    name = name,
+    srcs = ["xlnx_sd.rs"],
+    boards = sorted(DISK_ARGS["xlnx_sd"].keys()),
+    conf = "fs.conf",
+    disk = "xlnx_sd",
+    disk_expect = ["WRITTEN.TXT=written by hermes on xilinx's sdhci\n"],
+    disk_fsck = True,
+    disk_mkfs = fat,
+    disk_put = ["FROMHOST.TXT=from the host\n"],
+    disk_size = size,
+    timeout_secs = 120,
+) for name, fat, size in [
+    ("xlnx_sd_fat16", "16", "64M"),
+    ("xlnx_sd_fat32", "32", "4G"),
+]]
