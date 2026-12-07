@@ -24,7 +24,9 @@ use core::net::{IpAddr, Ipv4Addr, SocketAddr};
 #[cfg(CONFIG_NET_TLS_SERVER)]
 use hermes_crypto::tls::ServerConfig;
 pub use hermes_crypto::tls::dtls::DtlsConfig;
-use hermes_crypto::tls::dtls::{Dtls, DtlsBuffers, Hello, check_hello};
+use hermes_crypto::tls::dtls::{Dtls, DtlsBuffers};
+#[cfg(CONFIG_NET_TLS_SERVER)]
+use hermes_crypto::tls::dtls::{Hello, check_hello};
 use hermes_crypto::tls::{ClientConfig, TlsError};
 
 const HANDSHAKE: usize = hermes_config::NET_TLS_HANDSHAKE_BUFFER as usize;
