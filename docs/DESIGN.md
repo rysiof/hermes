@@ -7519,7 +7519,10 @@ length. What's refused, and how:
   OpenSSL's `-no_ems` included. Zephyr's mbedTLS only prefers it.
 - Renegotiation (RFC 5746): `renegotiation_info` is sent empty and refused unless it comes back empty; a HelloRequest
   or a second ClientHello is answered with a `no_renegotiation` warning and nothing else, which OpenSSL, as a server,
-  takes as the end, and as a client, as a refusal (both on the host).
+  takes as the end, and as a client, as a refusal (both on the host). In DTLS, as mbedTLS has it, a client still warns,
+  and a server that's done drops a new ClientHello without a word.
+- A PSK identity the server doesn't know goes on with a key no one has, made from the handshake's own secret, and fails
+  at the client's Finished as a wrong key does, so which identities exist can't be asked of it.
 - Version negotiation follows the suites, as `TLS_CIPHERSUITE_LIST` does: a client offering suites of both says so in
   `supported_versions`, and takes whichever the server picks; a server that does 1.3 gives it to a client of 1.3, and
   1.2 otherwise, with RFC 8446's downgrade sentinel in its random, which a client that offered 1.3 refuses.
@@ -7558,29 +7561,42 @@ The rest of Zephyr's socket options are fields: `TLS_HOSTNAME` is `server_name`,
 **DTLS 1.2** (RFC 6347) is TLS 1.2's handshake with its own framing, sans-I/O as §7.37's TLS is, the caller keeping the
 clock:
 
-- Records have an epoch and a 48-bit sequence number, both in the additional data with the record's own version, and
-  each epoch has a window of the last 64. A record already seen, or older than the window, is dropped before it's
-  opened, and marked seen only once it has opened. A record that doesn't open is dropped without a word
-  (RFC 6347 §4.1.2.7), as is one of an epoch not being read: garbage can't end a connection.
+- Records have an epoch and a 48-bit sequence number, both in the additional data with the record's own version. The
+  epoch with keys has a window of the last 64: a record already seen, or older than the window, is dropped before it's
+  opened, and marked seen only once it has opened, so a forgery takes no number. A record that doesn't open is dropped
+  without a word (RFC 6347 §4.1.2.7), as is one of an epoch not being read.
+- Epoch 0 is in the clear, so anything in it might be anyone's, and only what the handshake expects next is taken from
+  it. It has no window, as forged numbers would move one past the peer's. A fragment past its message's end, a message
+  longer than there's room for, a HelloVerifyRequest out of turn or badly made, any message while a ChangeCipherSpec
+  is due, and an alert, fatal or not, are dropped; a second first fragment of another length starts the message again.
+  An alert in the clear is heard (`heard_alert`) and ends nothing, so a peer's own refusal before its keys costs a
+  timeout. What still holds against this is only what epoch 0 can give: someone on the path who sends, before the
+  peer, a well-made message of the number the handshake expects can still spoil that handshake, which then fails at
+  the Finished or times out. With keys, a malformed message is the peer's, and fails the connection.
 - The server's cookie is stateless (`check_hello`): an HMAC-SHA-256, under a secret from the CSPRNG, of the peer's
   address and port and the whole ClientHello but the cookie. Until a ClientHello comes back with a good one, the server
   keeps nothing; the HelloVerifyRequest keeps the hello's record sequence number and message_seq, and the server's
-  records start after it.
+  records start after it. A hello numbered past message_seq 16, or whose record number leaves the server's none to go
+  on with before 2^48, gets no answer.
 - Handshake messages come in fragments, in any order, up to 8 separate runs of a message at once; only the message
-  expected next is put together, and a later one is dropped, to come again. The transcript has each message as if
-  whole, with its DTLS header.
+  expected next is put together, and a later one is dropped, to come again; one half put together is forgotten when
+  the epoch changes. The transcript has each message as if whole, with its DTLS header.
 - What each end sends between hearing from the other is its flight, kept and sent again if no answer comes within the
   timeout, which starts at `handshake_timeout_min_ms` and doubles, the handshake failing with `TimedOut` when it would
   pass `handshake_timeout_max_ms`: mbedTLS's 1 s and 60 s by default, as Zephyr's. A message of the peer's last flight
-  coming again means it never got this end's, which goes again at once; the server's last flight, its Finished, waits
-  for nothing and goes again only that way.
+  coming again means it never got this end's, which goes again at once, but no more than once a timer's period however
+  often the peer's comes (RFC 6347 §4.2.4); the server's last flight, its Finished, waits for nothing and goes again
+  only that way.
 - Datagrams are at most `max_datagram` bytes, Zephyr's `NET_SOCKETS_DTLS_MAX_FRAGMENT_LENGTH`, 1024 by default.
 
 On the host, `crypto_test` runs both ends through a network the test controls: each suite with a cookie first,
 200-byte datagrams, each datagram of a handshake lost in turn, the server's last flight lost, nothing answered at all
 (retransmissions at 1, 3 and 7 s, then failing at 15 s with 8 s the most), every datagram twice and records in
 reverse, every bit of a record changed, records of another epoch or below the window, application data sealed where
-the Finished should be, wrong Finished from either end, a cookie for another peer or hello, and 3000 rounds of garbage.
+the Finished should be, wrong Finished from either end, a cookie for another peer or hello, hellos numbered too far,
+each of the things in the clear above sent mid-handshake (which has to finish with no timeout), a forged record far
+ahead of the window, a record opened as another epoch's, half a message before the epoch changes, the peer's flight
+coming twenty times at once, renegotiation both ways, and 3000 rounds of garbage.
 `openssl_test` puts this client against `s_server -dtls1_2` with each suite and PSK, and with `-mtu 300` and the
 server's first datagrams lost, and `s_client -dtls1_2` against this server, cookie and all. `tests/net:dtls`, on the
 four virtio-net boards, does it through QEMU's slirp with `tools/net_peer/dtls_peer.py`'s relay between the image and
@@ -7596,7 +7612,7 @@ OpenSSL, which loses the datagrams a case names:
 `DtlsSocket` is a client of one server, or a server answering hellos statelessly until one comes back with a good
 cookie, and then that peer's alone, as Zephyr's DTLS server sockets are. Records of a wrong PSK's Finished being
 dropped as any other bad record, a server with a client of the wrong key waits out its handshake's timeouts, as
-mbedTLS's does.
+mbedTLS's does; and as the server's alert then is in the clear, the client waits out its own.
 
 **LwM2M over DTLS.** `Client::new_secure` is the same client with its CoAP in a `DtlsSocket`, and Security Mode 0 for a
 PSK. `tests/cellular:lwm2m_dtls`, on the three boards of `lwm2m`, gives Leshan the endpoint's PSK by its REST API
@@ -7609,12 +7625,15 @@ anyway. Bootstrap is *absent*: the bootstrap server is Leshan's `leshan-demo-bss
 fetched, and the client has no bootstrap state machine.
 
 **MCUmgr over DTLS.** With `MCUMGR_TRANSPORT_UDP_DTLS`, port 1337 takes DTLS records alone, from one client at a time,
-with what the application has added under `MCUMGR_TRANSPORT_UDP_DTLS_TLS_TAG`, as Zephyr's has it; a client that says
-nothing for 5 s (Zephyr's `NET_SOCKETS_DTLS_TIMEOUT`) gives the port up. Python's standard library has no DTLS, so
+with the PSK the application has added under `MCUMGR_TRANSPORT_UDP_DTLS_TLS_TAG`, and PSK suites alone; a client that
+says nothing for 5 s (Zephyr's `NET_SOCKETS_DTLS_TIMEOUT`) gives the port up. A certificate isn't enough: with no
+client certificates to ask for (Zephyr's `MCUMGR_TRANSPORT_UDP_DTLS_CLIENT_AUTH`, *absent*), its suites would let any
+client upload, test and reset, so a tag without a PSK isn't served, and a certificate beside a PSK isn't offered. Python's standard library has no DTLS, so
 `tools/mcumgr`'s client gets `smp.OpensslDtls`, which has `openssl s_client -dtls1_2 -quiet` as its pipe: a packet
 written in one write is one record, and what comes back is split by SMP's header. `tests/boot:smp_dtls_test`, on the
 three bootloader boards: SMP in the clear unanswered, echo and parameters, a 680 KB image uploaded over DTLS, tested,
-reset into over SMP, and confirmed in a new session, and a wrong PSK getting nothing.
+reset into over SMP, and confirmed in a new session; a client with no PSK asking for a certificate's suite, refused
+though the tag has a certificate and its key; and a wrong PSK getting nothing.
 
 **What it costs.** A `Connection` grew from about 1.5 KiB to 2.7 KiB (on a 64-bit host), mostly the transcript's SHA-384 and the room for
 1.2's handshake. 1.2's records are kept where 1.3's keys are, its key block as bytes until each ChangeCipherSpec, and its
@@ -7642,7 +7661,12 @@ connection's 1.2 state pushed two connections in a thread past 16 KiB of stack o
 turns its command letters off, so its `R` needs it left out, and `s_server` doesn't flush what it says about a
 HelloRequest. LLVM's Xtensa backend ran out of registers ("cannot scavenge register") in the bigger handshake at
 -O3, as it did in dalek's arithmetic (§7.37), and no `inline(never)` helped: `hermes_crypto` is built at `-Os` there, as
-dalek is. `ci/mutation_test.py tls12: dtls:` breaks each protection in turn: 28 mutations, the PRF's labels, Finished, the
+dalek is. A review found more: MCUmgr served anyone with a certificate's suite; epoch 0's alerts, malformed fragments,
+out-of-turn HelloVerifyRequests and a Finished in the clear could each end a handshake, and a forged record numbered
+2^48 - 1 could move epoch 0's window past the peer's; half a message survived a change of epoch; a peer's flight
+coming again sent this end's every time; hellos could be numbered so the server's records wrapped; and an unknown PSK
+identity said so. Each has its test now, and a mutation where one makes sense. `ci/mutation_test.py tls12: dtls:`
+breaks each protection in turn: MUTATION_COUNT mutations, the PRF's labels, Finished, the
 extended master secret and `renegotiation_info` both ways, the HelloRequest's answer, the downgrade sentinel both
 ways, the ServerKeyExchange's signature, the chain, the record's tag, application data before Finished in TLS and in
 DTLS, another tag's credentials, the window, epochs, the record's version and epoch in what's sealed, the cookie,
@@ -7651,8 +7675,9 @@ epoch left out of what's opened, which can't matter, as only the epoch being rea
 side's that's broken now.
 
 **The threat model** is §7.37's, plus: DTLS's cookie bounds what a spoofed source can make a server keep to nothing, and
-what it can make one send to a ClientHello's size; replays within and below the window are dropped; a wrong PSK, a
-changed record or garbage can't end a connection, only fail to make one. Nothing here is checked for timing either:
+what it can make one send to a ClientHello's size; replays within and below the window are dropped; a changed record
+or one of another epoch can't end a connection, and nothing in the clear can end a handshake, though a well-made
+forgery of what's expected next can spoil one; a wrong PSK fails to make one. Nothing here is checked for timing either:
 Finished and the cookie are compared with `ct::eq`, tags by the AEADs' own constant-time comparisons, and the PRF is
 HMAC; the handshake's state machine and the fragments' bookkeeping work on public data.
 
