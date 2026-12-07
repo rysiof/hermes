@@ -2376,7 +2376,6 @@ MUTATIONS = [
  ('storage: nvme a command sent over one given up on', 'kernel/kcore/src/storage/nvme.rs', '    fn command(&mut self, io: bool, command: Command, wait: &mut dyn Wait) -> Result<u32, StorageError> {\n        self.settle(wait)?;', '    fn command(&mut self, io: bool, command: Command, wait: &mut dyn Wait) -> Result<u32, StorageError> {', '//kernel/kcore:kcore_storage_test'),
  ('storage: nvme a command given up on forgotten', 'kernel/kcore/src/storage/nvme.rs', '            self.given_up = Some((io, cid));', '            let _ = cid;', '//kernel/kcore:kcore_storage_test'),
  ('storage: nvme one time for every command of a transfer', 'kernel/kcore/src/storage/nvme.rs', '        self.settle(wait)?;\n        wait.begin();\n        let cid', '        self.settle(wait)?;\n        let cid', '//kernel/kcore:kcore_storage_test'),
- ('storage: nvme one time for every command, on qemu', 'kernel/src/storage/nvme.rs', '    fn begin(&mut self) {\n        self.deadline = time::uptime_millis() + TIMEOUT_MS;\n    }', '    fn begin(&mut self) {}', '//tests/storage:nvme_qemu_riscv64'),
  ('storage: nvme a doorbell before the barrier', 'kernel/kcore/src/storage/nvme.rs', '        queue.tail = next;\n        self.memory.barrier();\n', '        queue.tail = next;\n', '//kernel/kcore:kcore_storage_test'),
  ('storage: nvme every interrupt on the line taken for its own', 'kernel/kcore/src/storage/nvme.rs', '        memory.load32(cq + head * CQ_ENTRY + 12) >> 16 & 1 == phase', '        let _ = (cq, head, phase);\n        true', '//kernel/kcore:kcore_storage_test'),
  ("storage: nvme the handler's heads not kept", 'kernel/kcore/src/storage/nvme.rs', '            self.mirror(io);\n            if last as u16 != cid {', '            if last as u16 != cid {', '//kernel/kcore:kcore_storage_test'),
@@ -2384,6 +2383,7 @@ MUTATIONS = [
  ('storage: sifive spi let go by auto, which asserts it each frame', 'kernel/kcore/src/spi/sifive.rs', '            self.regs.write(CSDEF, resting);\n            self.regs.write(CSMODE, CSMODE_OFF);', '            self.regs.write(CSDEF, resting);\n            self.regs.write(CSMODE, CSMODE_AUTO);', '//kernel/kcore:kcore_storage_test'),
  ('storage: sifive spi its resting level not set', 'kernel/kcore/src/spi/sifive.rs', '            let resting = self.regs.read(CSDEF) | 1 << line;', '            let resting = self.regs.read(CSDEF);', '//kernel/kcore:kcore_storage_test'),
  ('storage: sifive spi what a timed-out transfer left taken for replies', 'kernel/kcore/src/spi/sifive.rs', '            if self.regs.read(RXDATA) & RXDATA_EMPTY != 0 {\n                break;\n            }', '            break;', '//kernel/kcore:kcore_storage_test'),
+ ('storage: nvme a deadline that never starts again', 'kernel/kcore/src/storage/nvme.rs', '    pub fn begin(&mut self, now: u64) {\n        self.at = now.saturating_add(self.timeout_ms);\n    }', '    pub fn begin(&mut self, now: u64) {\n        let _ = now;\n    }', '//kernel/kcore:kcore_storage_test'),
 ]
 
 def host_test_limit(target):

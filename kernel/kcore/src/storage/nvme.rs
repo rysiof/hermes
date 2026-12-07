@@ -24,6 +24,33 @@ pub trait Wait {
     fn wait(&mut self) -> bool;
 }
 
+/// A command's time, by a clock in milliseconds: each command starts it again, as Zephyr's
+/// `NVME_REQUEST_TIMEOUT` is for each request.
+#[derive(Clone, Copy, Debug)]
+pub struct Deadline {
+    timeout_ms: u64,
+    at: u64,
+}
+
+impl Deadline {
+    pub const fn new(timeout_ms: u64, now: u64) -> Self {
+        Self {
+            timeout_ms,
+            at: now.saturating_add(timeout_ms),
+        }
+    }
+
+    /// A command's starting now.
+    pub fn begin(&mut self, now: u64) {
+        self.at = now.saturating_add(self.timeout_ms);
+    }
+
+    /// Whether its time's up.
+    pub fn passed(&self, now: u64) -> bool {
+        now >= self.at
+    }
+}
+
 /// Registers, by offset into the first region.
 pub mod reg {
     pub const CAP: usize = 0x00;

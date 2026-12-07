@@ -820,3 +820,15 @@ fn memory_and_queue_sizes_are_checked() {
     assert!(Nvme::new(handle.clone(), handle.clone(), MAX_IO_ENTRIES + 1).is_err());
     assert!(Nvme::new(handle.clone(), handle, MAX_IO_ENTRIES).is_ok());
 }
+
+#[test]
+fn a_deadline_starts_again_with_each_command() {
+    let mut deadline = Deadline::new(5000, 1000);
+    assert!(!deadline.passed(5999));
+    assert!(deadline.passed(6000));
+    // A second command, started late in the first's time, has all of its own.
+    deadline.begin(5500);
+    assert!(!deadline.passed(10_499));
+    assert!(deadline.passed(10_500));
+    assert!(!Deadline::new(u64::MAX, 7).passed(u64::MAX - 1));
+}

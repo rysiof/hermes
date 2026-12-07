@@ -22,7 +22,7 @@ pub use hermes_drivers::storage::nvme::Mode;
 use hermes_drivers::storage::nvme::{self as hw, Controller};
 use hermes_kcore::irq::IrqClaim;
 use hermes_kcore::regs::Regs;
-use hermes_kcore::storage::nvme::{Wait, completion_pending, reg};
+use hermes_kcore::storage::nvme::{Deadline, Wait, completion_pending, reg};
 use hermes_kcore::storage::{BlockDevice, StorageError};
 
 pub use hermes_kcore::storage::nvme::{Identity, Namespace};
@@ -79,7 +79,7 @@ struct Waiter {
     mmio: Mmio,
     mode: Mode,
     connected: bool,
-    deadline: u64,
+    deadline: Deadline,
 }
 
 fn waiter(mmio: Mmio, mode: Mode, connected: bool) -> Waiter {
@@ -87,17 +87,17 @@ fn waiter(mmio: Mmio, mode: Mode, connected: bool) -> Waiter {
         mmio,
         mode,
         connected,
-        deadline: time::uptime_millis() + TIMEOUT_MS,
+        deadline: Deadline::new(TIMEOUT_MS, time::uptime_millis()),
     }
 }
 
 impl Wait for Waiter {
     fn begin(&mut self) {
-        self.deadline = time::uptime_millis() + TIMEOUT_MS;
+        self.deadline.begin(time::uptime_millis());
     }
 
     fn wait(&mut self) -> bool {
-        if time::uptime_millis() >= self.deadline {
+        if self.deadline.passed(time::uptime_millis()) {
             return false;
         }
         if self.connected {
