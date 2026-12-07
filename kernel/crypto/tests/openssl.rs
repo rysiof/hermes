@@ -513,3 +513,260 @@ fn renegotiation_from_s_client_is_refused() {
     let said = client.finish();
     assert!(said.contains("no renegotiation"), "{said}");
 }
+
+// DTLS 1.2.
+
+type Dtls<'a> = hermes_crypto::tls::dtls::Dtls<'a, Vec<u8>>;
+use hermes_crypto::tls::dtls::{DtlsBuffers, DtlsConfig, Hello, check_hello};
+use std::net::UdpSocket;
+
+fn dtls_buffers() -> DtlsBuffers<Vec<u8>> {
+    DtlsBuffers {
+        hs: vec![0; 8192],
+        flight: vec![0; 8192],
+        tx: vec![0; 32768],
+        app: vec![0; 8192],
+    }
+}
+
+fn millis(start: Instant) -> u64 {
+    start.elapsed().as_millis() as u64
+}
+
+/// Sends what's waiting, and takes a datagram if one comes before the deadline, passing it through
+/// `lose`, which says whether it's lost: false when the deadline passed instead.
+fn dtls_step(
+    dtls: &mut Dtls<'_>,
+    socket: &UdpSocket,
+    start: Instant,
+    lose: &mut dyn FnMut(&[u8]) -> bool,
+) -> Result<bool, TlsError> {
+    let mut out = [0u8; 4096];
+    while let Some(length) = dtls.next_datagram(&mut out) {
+        socket.send(&out[..length]).unwrap();
+    }
+    let wait = dtls
+        .deadline()
+        .map_or(2000, |deadline| deadline.saturating_sub(millis(start)).max(1));
+    socket.set_read_timeout(Some(Duration::from_millis(wait))).unwrap();
+    match socket.recv(&mut out) {
+        Ok(length) => {
+            if !lose(&out[..length]) {
+                dtls.receive(&mut out[..length], millis(start))?;
+            }
+            Ok(true)
+        }
+        Err(_) => {
+            dtls.on_timeout(millis(start))?;
+            Ok(false)
+        }
+    }
+}
+
+const DTLS_SERVER_ARGS: [&str; 6] = [
+    "-cert",
+    "tools/net_peer/certs/server-p256.pem",
+    "-cert_chain",
+    "tools/net_peer/certs/inter-p256.pem",
+    "-key",
+    "tools/net_peer/certs/server-p256.key",
+];
+
+/// This client against `openssl s_server -dtls1_2` with `args`, losing what `lose` says of what comes:
+/// connects, says a line OpenSSL has to print, and reads one typed back. What OpenSSL printed, and how
+/// many timeouts it took.
+fn dtls_client_against(
+    args: &[&str],
+    config: ClientConfig<'_>,
+    dtls: DtlsConfig,
+    lose: &mut dyn FnMut(&[u8]) -> bool,
+) -> (Result<CipherSuite, TlsError>, String, usize) {
+    let port = free_port();
+    let accept = format!("127.0.0.1:{port}");
+    let mut all = vec!["s_server", "-dtls1_2", "-accept", &accept, "-naccept", "1", "-timeout"];
+    all.extend_from_slice(args);
+    let mut server = OpenSsl::start(&all);
+    server.wait_for("ACCEPT");
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket.connect(("127.0.0.1", port)).unwrap();
+    let start = Instant::now();
+    let mut dtls = Dtls::client(config, dtls, random(), dtls_buffers(), 0).unwrap();
+    let mut timeouts = 0;
+    while dtls.is_handshaking() {
+        match dtls_step(&mut dtls, &socket, start, lose) {
+            Ok(true) => {}
+            Ok(false) => timeouts += 1,
+            Err(error) => return (Err(error), server.finish(), timeouts),
+        }
+    }
+    dtls.write(b"from hermes\n").unwrap();
+    let _ = dtls_step(&mut dtls, &socket, start, &mut |_| false);
+    server.wait_for("from hermes");
+    server.type_in("from openssl\n");
+    let mut got = [0; 64];
+    let mut read = None;
+    for _ in 0..50 {
+        if let Some(length) = dtls.read(&mut got).unwrap() {
+            read = Some(length);
+            break;
+        }
+        dtls_step(&mut dtls, &socket, start, &mut |_| false).unwrap();
+    }
+    assert_eq!(read.map(|length| &got[..length]), Some(&b"from openssl\n"[..]));
+    let suite = dtls.suite().unwrap();
+    dtls.close();
+    let _ = dtls_step(&mut dtls, &socket, start, &mut |_| true);
+    (Ok(suite), server.finish(), timeouts)
+}
+
+#[test]
+fn a_dtls_client_of_each_suite_against_s_server() {
+    for suite in TLS12_SUITES {
+        let cipher = format!("{}@SECLEVEL=0", openssl_name(*suite));
+        let args = [&["-cipher", &cipher][..], &DTLS_SERVER_ARGS].concat();
+        let (agreed, said, timeouts) = dtls_client_against(
+            &args,
+            client(core::slice::from_ref(suite)),
+            DtlsConfig::DEFAULT,
+            &mut |_| false,
+        );
+        assert_eq!(agreed, Ok(*suite), "{said}");
+        assert!(said.contains(&format!("CIPHER is {}", openssl_name(*suite))), "{said}");
+        assert_eq!(timeouts, 0);
+    }
+    let key = psk_hex();
+    for suite in PSK_SUITES {
+        let cipher = format!("{}@SECLEVEL=0", openssl_name(*suite));
+        let args = ["-nocert", "-psk", &key, "-psk_identity", "hermes", "-cipher", &cipher];
+        let mut config = client(core::slice::from_ref(suite));
+        config.psk = Some(PSK);
+        let (agreed, said, _) = dtls_client_against(&args, config, DtlsConfig::DEFAULT, &mut |_| false);
+        assert_eq!(agreed, Ok(*suite), "{said}");
+    }
+}
+
+/// OpenSSL sends in datagrams of 300 bytes, so its chain comes in fragments; and its first flight's
+/// datagrams are each lost once, so this client's timer sends its hello again until they've all come.
+#[test]
+fn a_dtls_client_with_fragments_and_loss_against_s_server() {
+    let args = [&["-mtu", "300"][..], &DTLS_SERVER_ARGS].concat();
+    let dtls = DtlsConfig {
+        handshake_timeout_min_ms: 200,
+        max_datagram: 300,
+        ..DtlsConfig::DEFAULT
+    };
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    let mut lost = 0;
+    let (agreed, said, timeouts) = dtls_client_against(&args, client(TLS12_SUITES), dtls, &mut |datagram| {
+        // The first of each datagram of the server's hello flight, after its HelloVerifyRequest.
+        let first = datagram[0] == 22 && datagram[13] != 3 && !seen.iter().any(|old| old[13..] == datagram[13..]);
+        if first && lost < 3 {
+            seen.push(datagram.to_vec());
+            lost += 1;
+            return true;
+        }
+        false
+    });
+    assert!(agreed.is_ok(), "{agreed:?}: {said}");
+    assert!(lost >= 1 && timeouts >= 1, "{lost} lost, {timeouts} timeouts");
+}
+
+/// This server, with the stateless cookie, and `openssl s_client -dtls1_2` with `args`.
+fn s_client_to_dtls(config: ServerConfig<'_>, args: &[&str]) -> (Result<CipherSuite, TlsError>, String) {
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let connect = format!("127.0.0.1:{}", socket.local_addr().unwrap().port());
+    let mut all = vec![
+        "s_client",
+        "-dtls1_2",
+        "-connect",
+        &connect,
+        "-servername",
+        "peer.test",
+        "-timeout",
+        "-ign_eof",
+    ];
+    all.extend_from_slice(args);
+    let mut client = OpenSsl::start(&all);
+    let secret: [u8; 32] = random()[..32].try_into().unwrap();
+    let start = Instant::now();
+    let mut buffer = [0u8; 4096];
+    socket.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let (mut dtls, mut first, peer) = loop {
+        let (length, peer) = socket.recv_from(&mut buffer).unwrap();
+        let mut answer = [0u8; 256];
+        match check_hello(&secret, peer.to_string().as_bytes(), &buffer[..length], &mut answer) {
+            Hello::Answer(answer_length) => {
+                socket.send_to(&answer[..answer_length], peer).unwrap();
+            }
+            verified @ Hello::Verified { .. } => {
+                let dtls = Dtls::server(config, DtlsConfig::DEFAULT, random(), dtls_buffers(), verified).unwrap();
+                break (dtls, buffer[..length].to_vec(), peer);
+            }
+            Hello::Ignore => {}
+        }
+    };
+    socket.connect(peer).unwrap();
+    if let Err(error) = dtls.receive(&mut first, 0) {
+        return (Err(error), client.finish());
+    }
+    while dtls.is_handshaking() {
+        if let Err(error) = dtls_step(&mut dtls, &socket, start, &mut |_| false) {
+            let _ = dtls_step(&mut dtls, &socket, start, &mut |_| true);
+            return (Err(error), client.finish());
+        }
+    }
+    let _ = dtls_step(&mut dtls, &socket, start, &mut |_| false);
+    client.type_in("echo me\n");
+    let mut got = [0; 64];
+    let mut echoed = false;
+    for _ in 0..50 {
+        if let Some(length) = dtls.read(&mut got).unwrap() {
+            dtls.write(&got[..length]).unwrap();
+            echoed = true;
+            break;
+        }
+        dtls_step(&mut dtls, &socket, start, &mut |_| false).unwrap();
+    }
+    assert!(echoed, "{}", client.output());
+    let _ = dtls_step(&mut dtls, &socket, start, &mut |_| true);
+    // s_client prints what comes, and not what it sends.
+    client.wait_for("echo me");
+    // close_notify, on which s_client ends.
+    let suite = dtls.suite().unwrap();
+    dtls.close();
+    let mut out = [0u8; 256];
+    while let Some(length) = dtls.next_datagram(&mut out) {
+        socket.send(&out[..length]).unwrap();
+    }
+    (Ok(suite), client.finish())
+}
+
+#[test]
+fn s_client_against_a_dtls_server_of_each_suite() {
+    let p256 = p256::SigningKey::from_secret(der("server-p256.scalar").try_into().unwrap()).unwrap();
+    let ca = cert("ca-p256.pem");
+    for suite in TLS12_SUITES {
+        let cipher = format!("{}@SECLEVEL=0", openssl_name(*suite));
+        let args = [
+            "-cipher",
+            &cipher,
+            "-CAfile",
+            &ca,
+            "-verify_hostname",
+            "peer.test",
+            "-verify_return_error",
+        ];
+        let (agreed, said) = s_client_to_dtls(server_config(ServerKey::P256(&p256), TLS12_SUITES), &args);
+        assert_eq!(agreed, Ok(*suite), "{said}");
+        assert!(said.contains(&format!("Cipher is {}", openssl_name(*suite))), "{said}");
+        assert!(said.contains("Verify return code: 0 (ok)"), "{said}");
+        assert!(said.contains("Extended master secret: yes"), "{said}");
+    }
+    let key = psk_hex();
+    for suite in PSK_SUITES {
+        let cipher = format!("{}@SECLEVEL=0", openssl_name(*suite));
+        let args = ["-psk", &key, "-psk_identity", "hermes", "-cipher", &cipher];
+        let (agreed, said) = s_client_to_dtls(server_config(ServerKey::P256(&p256), PSK_SUITES), &args);
+        assert_eq!(agreed, Ok(*suite), "{said}");
+    }
+}

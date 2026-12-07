@@ -26,6 +26,7 @@
 
 mod client;
 mod codec;
+pub mod dtls;
 
 pub mod schedule;
 mod server;
@@ -299,8 +300,26 @@ pub enum TlsError {
     TooBig,
     /// It's been closed, from this end.
     Closed,
-    /// Asked of a connection whose version hasn't got it, such as a KeyUpdate in TLS 1.2.
+    /// Asked of a connection whose version hasn't got it, such as a KeyUpdate in TLS 1.2, or a configuration
+    /// with nothing to offer.
     Unsupported,
+    /// DTLS: the peer never answered, however long it was waited for.
+    TimedOut,
+}
+
+/// The alert that says what `error` was, if it's one to tell the peer.
+fn alert_for(error: TlsError) -> Option<Alert> {
+    match error {
+        TlsError::Sent(alert) => Some(alert),
+        TlsError::Certificate(why) => Some(match why {
+            X509Error::Unsupported | X509Error::UnknownCritical | X509Error::BadUsage => Alert::UnsupportedCertificate,
+            X509Error::Expired | X509Error::NotYetValid => Alert::CertificateExpired,
+            X509Error::UnknownIssuer => Alert::UnknownCa,
+            _ => Alert::BadCertificate,
+        }),
+        TlsError::TooBig => Some(Alert::InternalError),
+        TlsError::Received(_) | TlsError::Closed | TlsError::Unsupported | TlsError::TimedOut => None,
+    }
 }
 
 impl From<Decode> for TlsError {
@@ -1314,20 +1333,7 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
         if let State::Failed(first) = self.core.state {
             return first;
         }
-        let alert = match error {
-            TlsError::Sent(alert) => Some(alert),
-            TlsError::Certificate(why) => Some(match why {
-                X509Error::Unsupported | X509Error::UnknownCritical | X509Error::BadUsage => {
-                    Alert::UnsupportedCertificate
-                }
-                X509Error::Expired | X509Error::NotYetValid => Alert::CertificateExpired,
-                X509Error::UnknownIssuer => Alert::UnknownCa,
-                _ => Alert::BadCertificate,
-            }),
-            TlsError::TooBig => Some(Alert::InternalError),
-            TlsError::Received(_) | TlsError::Closed | TlsError::Unsupported => None,
-        };
-        if let Some(alert) = alert
+        if let Some(alert) = alert_for(error)
             && !self.core.closed
         {
             self.alert(alert);
