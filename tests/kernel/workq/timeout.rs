@@ -147,6 +147,8 @@ hermes::ktest! {
         RELEASE.store(true, SeqCst);
         sleep(100);
         assert!(!SLOW_DONE.load(SeqCst) && !AFTER_DONE.load(SeqCst), "the queue went on");
+        // What was queued behind it stays queued, as in Zephyr.
+        assert!(AFTER.is_pending());
         let id = WATCHED_THREAD.load(SeqCst) as usize;
         let info = hermes::thread::info(id).expect("its slot");
         assert_eq!(info.status, hermes::thread::ThreadStatus::Exited);

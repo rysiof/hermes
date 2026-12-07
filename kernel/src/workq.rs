@@ -6,7 +6,9 @@
 //! A queue's thread yields after each item while more are waiting, so its equals get a turn, unless its
 //! [`WorkQueueConfig`] says `no_yield`, as Zephyr's do. With `CONFIG_WORKQUEUE_WORK_TIMEOUT`, a queue with a
 //! `work_timeout_ms` times each item, and one that runs longer is reported and its queue's thread ended,
-//! as Zephyr's `work_timeout_handler` does: nothing that queue was given runs after it.
+//! as Zephyr's `work_timeout_handler` does: nothing that queue was given runs after it, and items still queued
+//! behind it stay pending, as they do in Zephyr. An item that has returned by the time the timer looks, though
+//! its thread is still waiting for the kernel lock to say so, didn't run too long.
 
 use crate::lock::{KCell, KernelGuard};
 use crate::time::millis_to_ticks;
@@ -178,6 +180,11 @@ pub struct WorkQueue {
     /// Its timeout slot, for timing items.
     #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
     slot: KCell<Option<usize>>,
+    /// The item being timed has returned. Set before the thread asks for the kernel lock again, which with
+    /// SMP it can wait for while the timer's interrupt on another CPU holds it: an item done by then isn't
+    /// one that ran too long.
+    #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
+    returned: core::sync::atomic::AtomicBool,
 }
 
 impl WorkQueue {
@@ -207,6 +214,8 @@ impl WorkQueue {
             config,
             #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
             slot: KCell::new(None),
+            #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
+            returned: core::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -290,6 +299,8 @@ impl WorkQueue {
         self.start_timing(&mut guard, work.handler);
         drop(guard);
         (work.handler)();
+        #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
+        self.returned.store(true, core::sync::atomic::Ordering::Release);
         let mut guard = KernelGuard::lock();
         #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
         self.stop_timing(&mut guard);
@@ -363,6 +374,7 @@ impl WorkQueue {
         }
         let slot = delay_slot(guard, self, &self.slot);
         self.inner.get(&mut guard.token).timing = Some(handler);
+        self.returned.store(false, core::sync::atomic::Ordering::Relaxed);
         arm_delay(guard, slot, millis_to_ticks(u64::from(self.config.work_timeout_ms)));
     }
 
@@ -415,6 +427,10 @@ impl Delayed for WorkQueue {
         let Some(handler) = inner.timing.take() else {
             return;
         };
+        // It came back just as the time ran out, and is waiting for the lock to say so.
+        if self.returned.load(core::sync::atomic::Ordering::Acquire) {
+            return;
+        }
         inner.overran = Some(handler);
         let id = inner.thread.expect("a queue running an item has a thread");
         crate::println!(
