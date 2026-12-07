@@ -36,6 +36,10 @@ pub const RECORD_HEADER: usize = 13;
 pub const HANDSHAKE_HEADER: usize = 12;
 /// The length of the cookies `check_hello` makes.
 pub const COOKIE_LEN: usize = 32;
+/// The highest message_seq a ClientHello `check_hello` answers may have.
+pub const MAX_HELLO_SEQ: u16 = 16;
+/// One past the last of a record's 48-bit sequence numbers.
+const MAX_SEQUENCE: u64 = 1 << 48;
 
 /// How a connection waits and how big what it sends may be.
 #[derive(Clone, Copy, Debug)]
@@ -156,6 +160,18 @@ pub fn check_hello(secret: &[u8; 32], peer: &[u8], datagram: &[u8], out: &mut [u
     if message[0] != CLIENT_HELLO || u24(&message[6..9]) != 0 || u24(&message[9..12]) != message_length {
         return Hello::Ignore;
     }
+    // A client's first hello is 0 and the one with the cookie 1: anything much past that is no real
+    // client's, and would have the server's numbers start near where they wrap.
+    if message_seq > MAX_HELLO_SEQ {
+        return Hello::Ignore;
+    }
+    let mut record_seq = [0u8; 8];
+    record_seq[2..].copy_from_slice(&header[5..11]);
+    let record_seq = u64::from_be_bytes(record_seq);
+    // The server's records go on from the hello's, which has to leave room for them.
+    if record_seq.checked_add(1).is_none_or(|next| next >= MAX_SEQUENCE) {
+        return Hello::Ignore;
+    }
     let Some(body) = record.get(HANDSHAKE_HEADER..HANDSHAKE_HEADER + message_length) else {
         return Hello::Ignore;
     };
@@ -174,11 +190,9 @@ pub fn check_hello(secret: &[u8; 32], peer: &[u8], datagram: &[u8], out: &mut [u
     let end = start + 1 + given.len();
     let want = cookie(secret, peer, &body[..start], &body[end..]);
     if crate::ct::eq(given, &want) {
-        let mut record_seq = [0u8; 8];
-        record_seq[2..].copy_from_slice(&header[5..11]);
         return Hello::Verified {
             message_seq,
-            record_seq: u64::from_be_bytes(record_seq),
+            record_seq,
         };
     }
     // The request: DTLS 1.0's version, as RFC 6347 §4.2.1 says, and the ClientHello's record sequence
@@ -227,7 +241,7 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>> Out<B> {
     ) -> Result<(), TlsError> {
         let (explicit, overhead) = keys.map_or((0, 0), |keys| (keys.bulk().explicit_len(), keys.bulk().overhead()));
         let size = RECORD_HEADER + overhead + plain;
-        if size > max_datagram {
+        if size > max_datagram || sequence >= MAX_SEQUENCE {
             return Err(TlsError::TooBig);
         }
         let (start, new) = match self.open {
@@ -467,7 +481,8 @@ pub struct Dtls<'a, B, const SERVER: bool = true> {
     config: DtlsConfig,
     read_epoch: u16,
     read_keys: Option<Protection>,
-    windows: [Window; 2],
+    /// Epoch 1's: epoch 0, in the clear, has none.
+    window: Window,
     next_receive_seq: u16,
     /// The message being put back together: its header's first six bytes, as they'll be in the transcript,
     /// and which of its bytes have come, as up to `MAX_PIECES` ranges.
@@ -479,6 +494,10 @@ pub struct Dtls<'a, B, const SERVER: bool = true> {
     app_length: usize,
     timeout_ms: u32,
     deadline: Option<u64>,
+    /// When the flight last went again because the peer's came again.
+    resent_at: Option<u64>,
+    /// The last alert that came in the clear, which ends nothing.
+    heard_alert: Option<Alert>,
     closed: bool,
     peer_closed: bool,
     error: Option<TlsError>,
@@ -508,7 +527,10 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>> Dtls<'a, B, true> {
         let mut sender = Sender::new(&dtls, buffers.flight, buffers.tx);
         sender.next_message_seq = message_seq;
         // On from the request's, which the client has seen and would take this record for again.
-        sender.sequence[0] = record_seq + 1;
+        sender.sequence[0] = record_seq
+            .checked_add(1)
+            .filter(|next| *next < MAX_SEQUENCE)
+            .ok_or(TlsError::Unsupported)?;
         let engine = v12::Handshake::dtls_server(config, hello, ephemeral);
         let mut connection = Self::new(engine, sender, dtls, buffers.hs, buffers.app);
         connection.next_receive_seq = message_seq;
@@ -532,7 +554,7 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Dtls<'a, B, SERVER> {
             config,
             read_epoch: 0,
             read_keys: None,
-            windows: [Window::default(); 2],
+            window: Window::default(),
             next_receive_seq: 0,
             hs,
             hs_seq: None,
@@ -542,6 +564,8 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Dtls<'a, B, SERVER> {
             app_length: 0,
             timeout_ms: config.handshake_timeout_min_ms,
             deadline: None,
+            resent_at: None,
+            heard_alert: None,
             closed: false,
             peer_closed: false,
             error: None,
@@ -584,6 +608,12 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Dtls<'a, B, SERVER> {
 
     pub fn error(&self) -> Option<TlsError> {
         self.error
+    }
+
+    /// The last alert that came in the clear, during the handshake: perhaps the peer's reason for not
+    /// going on, perhaps anyone's. It ends nothing.
+    pub fn heard_alert(&self) -> Option<Alert> {
+        self.heard_alert
     }
 
     /// The suite agreed on, once the peer's said.
@@ -676,9 +706,16 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Dtls<'a, B, SERVER> {
         }
         let mut heard = Heard::default();
         let result = self.records(datagram, &mut heard).and_then(|()| {
-            if heard.again && self.sender.flight_length > 0 && !self.sender.flight_new && !self.sender.flight_answered {
+            if heard.again
+                && self.sender.flight_length > 0
+                && !self.sender.flight_new
+                && !self.sender.flight_answered
+                && self.resent_at.is_none_or(|at| now >= at + u64::from(self.timeout_ms))
+            {
                 // The peer's sending its last flight again: it never got this end's, which it hasn't
-                // answered. (One it has answered, it can't be waiting for.)
+                // answered. (One it has answered, it can't be waiting for.) At most once a timer's
+                // period, as RFC 6347 §4.2.4 asks, however many of the peer's messages come again.
+                self.resent_at = Some(now);
                 self.sender.send_flight()?;
             }
             self.transmit(now)
@@ -723,26 +760,36 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Dtls<'a, B, SERVER> {
             }
             return Ok(());
         }
-        let window = &mut self.windows[usize::from(epoch.min(1))];
-        if !window.fresh(sequence) {
-            return Ok(());
-        }
+        // Epoch 0 is in the clear, so anyone can send a record of it with any number: it has no window, as
+        // one would let them move it past the peer's, and nothing in it is taken but what the handshake
+        // expects next. Only an epoch with keys has a window, marked once a record has opened.
+        let authentic = epoch > 0;
         let plain = match &self.read_keys {
-            Some(keys) if epoch > 0 => {
+            Some(keys) if authentic => {
+                let window = &mut self.window;
+                if !window.fresh(sequence) {
+                    return Ok(());
+                }
                 let full = u64::from(epoch) << 48 | sequence;
                 // The version as the record says, which is authenticated with the rest.
                 let version = u16::from_be_bytes([header[1], header[2]]);
                 match keys.open(full, content, version, body) {
-                    Ok(range) => range,
+                    Ok(range) => {
+                        // Only now is it known to be the peer's, and only now is its number taken.
+                        window.mark(sequence);
+                        range
+                    }
                     Err(_) => return Ok(()),
                 }
             }
             _ => 0..body.len(),
         };
-        // Only now is it known to be the peer's, and only now is its number taken.
-        window.mark(sequence);
         if plain.len() > MAX_FRAGMENT {
-            return Err(TlsError::Sent(Alert::RecordOverflow));
+            return if authentic {
+                Err(TlsError::Sent(Alert::RecordOverflow))
+            } else {
+                Ok(())
+            };
         }
         let plain = &body[plain];
         match content {
@@ -750,21 +797,32 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Dtls<'a, B, SERVER> {
                 if plain == [1] && self.read_epoch == 0 && self.engine.wants_change_cipher_spec() {
                     self.read_keys = Some(self.engine.on_change_cipher_spec()?);
                     self.read_epoch = 1;
+                    // Nothing of the clear epoch may become part of a message of the next.
+                    self.hs_seq = None;
+                    self.piece_count = 0;
                 }
                 Ok(())
             }
             CONTENT_ALERT => {
                 let [level, code] = plain else {
-                    return Err(TlsError::Sent(Alert::DecodeError));
+                    return if authentic {
+                        Err(TlsError::Sent(Alert::DecodeError))
+                    } else {
+                        Ok(())
+                    };
                 };
+                // An alert in the clear might be anyone's, so it ends nothing: it's heard, and the handshake
+                // goes on until it finishes or times out. The peer's own fatal alert before its keys is
+                // only as good as its timeout, then, which is DTLS's price for not being ended by forgery.
+                if !authentic {
+                    self.heard_alert = Some(Alert::from_code(*code));
+                    return Ok(());
+                }
                 match Alert::from_code(*code) {
                     Alert::CloseNotify => {
                         self.peer_closed = true;
                         Ok(())
                     }
-                    Alert::NoRenegotiation if *level == 1 => Ok(()),
-                    // Other warnings don't end anything; a fatal alert in the clear before the handshake is
-                    // done might be anyone's, but there's no telling, and the peer is waiting for nothing.
                     _ if *level == 1 => Ok(()),
                     alert => Err(TlsError::Received(alert)),
                 }
@@ -778,7 +836,7 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Dtls<'a, B, SERVER> {
                         return Ok(());
                     }
                     let (fragment, next) = after.split_at(fragment_length);
-                    self.fragment(header.try_into().expect("12 bytes"), fragment, heard)?;
+                    self.fragment(header.try_into().expect("12 bytes"), fragment, authentic, heard)?;
                     rest = next;
                 }
                 Ok(())
@@ -803,13 +861,22 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Dtls<'a, B, SERVER> {
     }
 
     /// A fragment of a handshake message.
-    fn fragment(&mut self, header: [u8; HANDSHAKE_HEADER], fragment: &[u8], heard: &mut Heard) -> Result<(), TlsError> {
+    /// What's wrong with it ends the connection only if it came `authentic`, in an epoch with keys: in the
+    /// clear, it could be anyone's, and is dropped.
+    fn fragment(
+        &mut self,
+        header: [u8; HANDSHAKE_HEADER],
+        fragment: &[u8],
+        authentic: bool,
+        heard: &mut Heard,
+    ) -> Result<(), TlsError> {
+        let refuse = |error| if authentic { Err(error) } else { Ok(()) };
         let kind = header[0];
         let length = u24(&header[1..4]);
         let seq = u16::from_be_bytes([header[4], header[5]]);
         let offset = u24(&header[6..9]);
         if offset + fragment.len() > length {
-            return Err(TlsError::Sent(Alert::DecodeError));
+            return refuse(TlsError::Sent(Alert::DecodeError));
         }
         if seq < self.next_receive_seq {
             heard.again = true;
@@ -820,29 +887,52 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Dtls<'a, B, SERVER> {
         }
         // A HelloVerifyRequest is never in fragments, nor in the transcript.
         if kind == v12::HELLO_VERIFY_REQUEST && self.engine.is_client() {
-            if offset != 0 || fragment.len() != length {
+            // Only where one's expected, whole, and well made; anything else is dropped.
+            if authentic || !self.engine.wants_hello_verify_request() || offset != 0 || fragment.len() != length {
                 return Ok(());
             }
             let mut reader = Reader::new(fragment);
-            let _version = reader.u16()?;
-            let cookie = reader.vec8()?;
-            reader.finish()?;
+            let cookie = (|| {
+                let _version = reader.u16()?;
+                let cookie = reader.vec8()?;
+                reader.finish()?;
+                Ok::<_, Decode>(cookie)
+            })();
+            let Ok(cookie) = cookie else {
+                return Ok(());
+            };
+            if cookie.is_empty() || cookie.len() > v12::MAX_COOKIE {
+                return Ok(());
+            }
             self.sender.flight_answered = true;
             self.engine.hello_verify_request(cookie, &mut self.sender)?;
             self.next_receive_seq += 1;
             return Ok(());
         }
+        // A ChangeCipherSpec is what's wanted, so a message in the clear now can only be someone else's;
+        // and a new ClientHello to a server that's done is renegotiation, which DTLS drops, as mbedTLS does.
+        if !authentic && self.engine.wants_change_cipher_spec()
+            || SERVER && kind == super::CLIENT_HELLO && self.engine.is_connected()
+        {
+            return Ok(());
+        }
         let hs = self.hs.as_mut();
         if HANDSHAKE_HEADER + length > hs.len() {
-            return Err(TlsError::TooBig);
+            return refuse(TlsError::TooBig);
+        }
+        if self.hs_seq == Some(seq) && hs[..6] != header[..6] {
+            // The same message, said to be another kind or length: not one this can put together. In the
+            // clear, either could be someone else's, so the newer starts the message again; with keys, it's
+            // the peer's mistake.
+            if authentic {
+                return Err(TlsError::Sent(Alert::IllegalParameter));
+            }
+            self.hs_seq = None;
         }
         if self.hs_seq != Some(seq) {
             self.hs_seq = Some(seq);
             self.piece_count = 0;
             hs[..6].copy_from_slice(&header[..6]);
-        } else if hs[..6] != header[..6] {
-            // The same message, said to be another kind or length: not one this can put together.
-            return Err(TlsError::Sent(Alert::IllegalParameter));
         }
         hs[HANDSHAKE_HEADER + offset..HANDSHAKE_HEADER + offset + fragment.len()].copy_from_slice(fragment);
         if !self.add_piece(offset as u32, (offset + fragment.len()) as u32) {

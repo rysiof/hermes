@@ -210,7 +210,6 @@ impl<'a> Handshake<'a> {
     }
 
     /// A DTLS client, which sends its first ClientHello now, with no cookie.
-    #[allow(dead_code)]
     pub(crate) fn dtls_client(
         config: ClientConfig<'a>,
         random: [u8; 32],
@@ -224,7 +223,6 @@ impl<'a> Handshake<'a> {
 
     /// DTLS's HelloVerifyRequest, which the framing reads: the same ClientHello again, with `cookie`.
     /// Neither the first hello nor the request goes in the transcript (RFC 6347 §4.2.1).
-    #[allow(dead_code)]
     pub(crate) fn hello_verify_request(&mut self, cookie: &[u8], flight: &mut impl Flight) -> Result<(), TlsError> {
         if self.state != State::ClientWaitServerHello || !self.dtls || cookie.is_empty() || cookie.len() > MAX_COOKIE {
             return Err(TlsError::Sent(Alert::IllegalParameter));
@@ -269,6 +267,11 @@ impl<'a> Handshake<'a> {
 
     pub fn is_client(&self) -> bool {
         matches!(self.role, Role::Client(_))
+    }
+
+    /// Whether a DTLS client is waiting for its first answer, which may be a HelloVerifyRequest.
+    pub fn wants_hello_verify_request(&self) -> bool {
+        self.dtls && self.state == State::ClientWaitServerHello
     }
 
     /// Whether the peer's ChangeCipherSpec is what's next.
@@ -789,14 +792,21 @@ impl<'a> Handshake<'a> {
             Some(KeyExchange::Psk) => {
                 let identity = reader.vec16()?;
                 reader.finish()?;
-                // Identities are public; the key found by one is what's secret.
-                let psk = config
-                    .psks
-                    .iter()
-                    .find(|psk| psk.identity == identity)
-                    .ok_or(TlsError::Sent(Alert::UnknownPskIdentity))?;
-                self.psk = Some(*psk);
-                psk_premaster(psk.key, &mut premaster)?
+                // Identities are public; the key found by one is what's secret. An identity this server
+                // doesn't know goes on with a key no one has, made from this handshake's own secret, so it
+                // fails at the Finished as a wrong key does, and which identities exist can't be asked.
+                match config.psks.iter().find(|psk| psk.identity == identity) {
+                    Some(psk) => {
+                        self.psk = Some(*psk);
+                        psk_premaster(psk.key, &mut premaster)?
+                    }
+                    None => {
+                        let mut unknown = crate::hmac::hmac_sha256(&self.ephemeral, b"no such PSK identity");
+                        let length = psk_premaster(&unknown[..16], &mut premaster)?;
+                        unknown.zeroize();
+                        length
+                    }
+                }
             }
             _ => {
                 let public = reader.vec8()?;

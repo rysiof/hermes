@@ -509,7 +509,12 @@ fn a_finished_that_is_wrong_is_refused_by_either_end() {
             pair.client.break_finished();
             pair.run(&mut deliver, 0);
             assert_eq!(pair.server().error(), Some(TlsError::Sent(Alert::DecryptError)));
-            assert_eq!(pair.client.error(), Some(TlsError::Received(Alert::DecryptError)));
+            // The server's alert is in the clear, as it has no keys of its own yet: the client hears it, and
+            // it ends nothing, as anyone's could; the client gives up when its timer does.
+            assert_eq!(pair.client.heard_alert(), Some(Alert::DecryptError));
+            assert_eq!(pair.client.error(), None);
+            pair.run(&mut deliver, 1_000_000);
+            assert_eq!(pair.client.error(), Some(TlsError::TimedOut));
         } else {
             // Until the client's key exchange, which is held back while the server's Finished is made
             // wrong, and then comes again on the client's timer.
@@ -656,4 +661,366 @@ fn garbage_never_panics() {
         }
         assert!(!client.is_connected());
     }
+}
+
+/// A record in the clear, of epoch 0: what anyone on the path can send.
+fn clear(content: u8, sequence: u64, body: &[u8]) -> Vec<u8> {
+    let mut record = vec![content, 0xfe, 0xfd, 0, 0];
+    record.extend_from_slice(&sequence.to_be_bytes()[2..]);
+    record.extend_from_slice(&(body.len() as u16).to_be_bytes());
+    record.extend_from_slice(body);
+    record
+}
+
+/// A handshake fragment: its header, then `data`.
+fn fragment(kind: u8, length: u32, seq: u16, offset: u32, data: &[u8]) -> Vec<u8> {
+    [
+        &[kind][..],
+        &length.to_be_bytes()[1..],
+        &seq.to_be_bytes(),
+        &offset.to_be_bytes()[1..],
+        &(data.len() as u32).to_be_bytes()[1..],
+        data,
+    ]
+    .concat()
+}
+
+/// The records of a datagram.
+fn records(datagram: &[u8]) -> Vec<Vec<u8>> {
+    let mut at = 0;
+    let mut out = Vec::new();
+    while at + RECORD_HEADER <= datagram.len() {
+        let length = usize::from(u16::from_be_bytes([datagram[at + 11], datagram[at + 12]]));
+        out.push(datagram[at..at + RECORD_HEADER + length].to_vec());
+        at += RECORD_HEADER + length;
+    }
+    out
+}
+
+type When = fn(Way, &[u8]) -> bool;
+
+fn server_hello(way: Way, datagram: &[u8]) -> bool {
+    way == Way::ToClient && datagram[RECORD_HEADER] == 2
+}
+
+fn server_ccs(way: Way, datagram: &[u8]) -> bool {
+    way == Way::ToClient && datagram[0] == CONTENT_CHANGE_CIPHER_SPEC
+}
+
+fn client_flight(way: Way, datagram: &[u8]) -> bool {
+    way == Way::ToServer && datagram[RECORD_HEADER] == 16
+}
+
+/// What anyone on the path can send in the clear mid-handshake, each just before the datagram `when` picks:
+/// none of it may end the handshake, which has to finish without a timeout.
+#[test]
+fn nothing_in_the_clear_ends_a_handshake() {
+    let (ed, _) = keys();
+    let hello_verify = [[0xfe, 0xff, 32].as_slice(), &[7; 32]].concat();
+    let cases: Vec<(&str, When, Vec<u8>)> = vec![
+        (
+            "a fatal alert to the client",
+            server_hello,
+            clear(CONTENT_ALERT, 900, &[2, 40]),
+        ),
+        (
+            "a fatal alert to the server",
+            client_flight,
+            clear(CONTENT_ALERT, 900, &[2, 40]),
+        ),
+        (
+            "a malformed alert",
+            server_hello,
+            clear(CONTENT_ALERT, 900, &[2, 40, 1]),
+        ),
+        (
+            "a fragment past its message's end",
+            server_hello,
+            clear(CONTENT_HANDSHAKE, 900, &fragment(2, 10, 1, 5, &[0; 10])),
+        ),
+        (
+            "a message longer than there's room for",
+            server_hello,
+            clear(CONTENT_HANDSHAKE, 900, &fragment(2, 100_000, 1, 0, &[0; 4])),
+        ),
+        (
+            "a first fragment of another length than the real one's",
+            server_hello,
+            clear(CONTENT_HANDSHAKE, 900, &fragment(2, 500, 1, 0, &[0; 4])),
+        ),
+        (
+            "a HelloVerifyRequest when none's wanted",
+            server_ccs,
+            clear(CONTENT_HANDSHAKE, 900, &fragment(3, 35, 5, 0, &hello_verify)),
+        ),
+        (
+            "a Finished in the clear while the ChangeCipherSpec is waited for",
+            server_ccs,
+            clear(CONTENT_HANDSHAKE, 900, &fragment(20, 12, 5, 0, &[0; 12])),
+        ),
+        (
+            "a record numbered as late as can be",
+            server_hello,
+            clear(CONTENT_ALERT, (1 << 48) - 1, &[1, 0]),
+        ),
+    ];
+    for (what, when, forged) in cases {
+        let mut pair = Pair::new(
+            client_config(TLS12_SUITES),
+            server_config(ServerKey::Ed25519(&ed), TLS12_SUITES),
+            DtlsConfig::DEFAULT,
+        );
+        let mut injected = false;
+        pair.run(
+            &mut |way, _, datagram| {
+                if !injected && when(way, &datagram) {
+                    injected = true;
+                    return vec![forged.clone(), datagram];
+                }
+                vec![datagram]
+            },
+            0,
+        );
+        assert!(injected, "{what}: never sent");
+        assert!(
+            pair.connected(),
+            "{what}: {:?} {:?}",
+            pair.client.error(),
+            pair.server().error()
+        );
+        assert_eq!(pair.now, 0, "{what}: it took a timeout");
+        assert_eq!(pair.talk(b"after").as_deref(), Some(&b"after"[..]), "{what}");
+    }
+    // And the server waiting for the client's ChangeCipherSpec, with a Finished in the clear between the
+    // client's key exchange and it, in the same datagram.
+    let mut pair = Pair::new(
+        client_config(TLS12_SUITES),
+        server_config(ServerKey::Ed25519(&ed), TLS12_SUITES),
+        DtlsConfig::DEFAULT,
+    );
+    pair.run(
+        &mut |way, _, datagram| {
+            if client_flight(way, &datagram) {
+                let mut parts = records(&datagram);
+                parts.insert(1, clear(CONTENT_HANDSHAKE, 901, &fragment(20, 12, 3, 0, &[0; 12])));
+                return vec![parts.concat()];
+            }
+            vec![datagram]
+        },
+        0,
+    );
+    assert!(pair.connected(), "{:?}", pair.server().error());
+    assert_eq!(pair.now, 0);
+}
+
+/// A record of the next epoch, forged with a number far ahead, doesn't open, and doesn't move the window:
+/// the peer's real records after it are still taken.
+#[test]
+fn a_forged_record_takes_no_number() {
+    let (ed, _) = keys();
+    let mut pair = Pair::new(
+        client_config(TLS12_SUITES),
+        server_config(ServerKey::Ed25519(&ed), TLS12_SUITES),
+        DtlsConfig::DEFAULT,
+    );
+    pair.run(&mut deliver, 0);
+    let mut forged = sealed(&pair.client, 1, 1000, CONTENT_APPLICATION_DATA, b"forged");
+    *forged.last_mut().unwrap() ^= 1;
+    pair.server().receive(&mut forged, 0).unwrap();
+    // The record with the number the forgery had, and one well behind it: both the client's own.
+    for sequence in [1000, 990] {
+        let mut real = sealed(&pair.client, 1, sequence, CONTENT_APPLICATION_DATA, b"real");
+        pair.server().receive(&mut real, 0).unwrap();
+        let mut out = [0; 16];
+        assert_eq!(pair.server().read(&mut out), Ok(Some(4)), "sequence {sequence}");
+    }
+}
+
+/// The epoch is authenticated: a record sealed in epoch 1 doesn't open as another epoch's, whatever its
+/// header says, and opens as its own.
+#[test]
+fn the_epoch_is_in_what_is_sealed() {
+    let (ed, _) = keys();
+    let mut pair = Pair::new(
+        client_config(TLS12_SUITES),
+        server_config(ServerKey::Ed25519(&ed), TLS12_SUITES),
+        DtlsConfig::DEFAULT,
+    );
+    pair.run(&mut deliver, 0);
+    let record = sealed(&pair.client, 1, 77, CONTENT_APPLICATION_DATA, b"epoch");
+    let keys = pair.server().read_keys.as_ref().unwrap();
+    for (epoch, opens) in [(1u64, true), (2, false), (0, false)] {
+        let mut body = record[RECORD_HEADER..].to_vec();
+        let full = epoch << 48 | 77;
+        let opened = keys.open(full, CONTENT_APPLICATION_DATA, DTLS12, &mut body).is_ok();
+        assert_eq!(opened, opens, "epoch {epoch}");
+    }
+}
+
+/// A message half put together in the clear is forgotten when the epoch changes, so its other half can't
+/// come with keys. Nothing in the clear is taken while the ChangeCipherSpec is due, so the half is put in
+/// by hand here, as if it had come just before; then the ChangeCipherSpec alone, and the real Finished.
+#[test]
+fn a_change_of_epoch_forgets_a_message_half_made() {
+    let (ed, _) = keys();
+    let mut pair = Pair::new(
+        client_config(TLS12_SUITES),
+        server_config(ServerKey::Ed25519(&ed), TLS12_SUITES),
+        DtlsConfig::DEFAULT,
+    );
+    let mut held = Vec::new();
+    pair.run(
+        &mut |way, _, datagram| {
+            if server_ccs(way, &datagram) {
+                held = datagram;
+                return vec![];
+            }
+            vec![datagram]
+        },
+        0,
+    );
+    assert!(!held.is_empty() && pair.client.engine.wants_change_cipher_spec());
+    let parts = records(&held);
+    // Half of a "Finished" of the number the real one has.
+    pair.client.hs_seq = Some(5);
+    pair.client.hs[..6].copy_from_slice(&[20, 0, 0, 12, 0, 5]);
+    pair.client.pieces[0] = (0, 6);
+    pair.client.piece_count = 1;
+    pair.client.receive(&mut parts[0].clone(), 0).unwrap();
+    assert_eq!(pair.client.read_epoch, 1);
+    assert_eq!((pair.client.hs_seq, pair.client.piece_count), (None, 0));
+    pair.client.receive(&mut parts[1..].concat(), 0).unwrap();
+    assert!(pair.connected(), "{:?}", pair.client.error());
+}
+
+/// The peer's last flight coming again, many times over, sends this end's again once a timer's period.
+#[test]
+fn a_flight_comes_again_at_most_once_a_period() {
+    let (ed, _) = keys();
+    let mut pair = Pair::new(
+        client_config(TLS12_SUITES),
+        server_config(ServerKey::Ed25519(&ed), TLS12_SUITES),
+        DtlsConfig::DEFAULT,
+    );
+    // Up to the client's last flight, which the server never gets.
+    pair.run(
+        &mut |way, _, datagram| {
+            if client_flight(way, &datagram) {
+                return vec![];
+            }
+            vec![datagram]
+        },
+        0,
+    );
+    // The server's hello flight, again and again at once, as if it had been sent again many times.
+    let again = pair
+        .log
+        .iter()
+        .find(|(way, _, datagram)| server_hello(*way, datagram))
+        .map(|(_, _, datagram)| datagram.clone())
+        .unwrap();
+    let mut out = [0u8; 2048];
+    let mut sent = |client: &mut Conn<'_>| {
+        let mut count = 0;
+        while client.next_datagram(&mut out).is_some() {
+            count += 1;
+        }
+        count
+    };
+    sent(&mut pair.client);
+    let period = u64::from(pair.client.timeout_ms);
+    for _ in 0..20 {
+        pair.client.receive(&mut again.clone(), 100).unwrap();
+    }
+    assert_eq!(sent(&mut pair.client), 1, "sent again more than once in one period");
+    pair.client.receive(&mut again.clone(), 100 + period - 1).unwrap();
+    assert_eq!(sent(&mut pair.client), 0);
+    pair.client.receive(&mut again.clone(), 100 + period).unwrap();
+    assert_eq!(sent(&mut pair.client), 1, "not sent again after a period");
+}
+
+/// A ClientHello's message_seq past what a client's can be, or a record number that leaves the server's no
+/// room, and there's no answer.
+#[test]
+fn hellos_numbered_too_far_are_not_answered() {
+    let mut client = Conn::client(
+        client_config(TLS12_SUITES),
+        DtlsConfig::DEFAULT,
+        random(1),
+        buffers(),
+        0,
+    )
+    .unwrap();
+    let mut hello = [0; 1024];
+    let length = client.next_datagram(&mut hello).unwrap();
+    let mut answer = [0; 128];
+    assert!(matches!(
+        check_hello(&SECRET, PEER, &hello[..length], &mut answer),
+        Hello::Answer(_)
+    ));
+    let mut far = hello[..length].to_vec();
+    far[RECORD_HEADER + 4..RECORD_HEADER + 6].copy_from_slice(&(MAX_HELLO_SEQ + 1).to_be_bytes());
+    assert_eq!(check_hello(&SECRET, PEER, &far, &mut answer), Hello::Ignore);
+    let mut late = hello[..length].to_vec();
+    late[5..11].copy_from_slice(&[0xff; 6]);
+    assert_eq!(check_hello(&SECRET, PEER, &late, &mut answer), Hello::Ignore);
+    late[10] = 0xfd;
+    assert!(matches!(
+        check_hello(&SECRET, PEER, &late, &mut answer),
+        Hello::Answer(_)
+    ));
+    // A verified hello whose number would leave the server's records nowhere to go is refused all the same.
+    let verified = Hello::Verified {
+        message_seq: 1,
+        record_seq: (1 << 48) - 1,
+    };
+    let (ed, _) = keys();
+    let config = server_config(ServerKey::Ed25519(&ed), TLS12_SUITES);
+    assert!(Conn::server(config, DtlsConfig::DEFAULT, random(2), buffers(), verified).is_err());
+}
+
+/// DTLS's renegotiation, as mbedTLS has it: a server that's done drops a new ClientHello without a word,
+/// and a client answers a HelloRequest with the no_renegotiation warning. Neither ends the connection.
+#[test]
+fn renegotiation_in_dtls() {
+    let (ed, _) = keys();
+    let mut pair = Pair::new(
+        client_config(TLS12_SUITES),
+        server_config(ServerKey::Ed25519(&ed), TLS12_SUITES),
+        DtlsConfig::DEFAULT,
+    );
+    pair.run(&mut deliver, 0);
+    // A ClientHello, sealed, with the next message_seq: dropped, and nothing goes back.
+    let hello = fragment(1, 4, 4, 0, &[1, 2, 3, 4]);
+    let mut record = sealed(&pair.client, 1, 50, CONTENT_HANDSHAKE, &hello);
+    pair.server().receive(&mut record, 0).unwrap();
+    assert!(pair.server().is_connected());
+    let mut out = [0u8; 256];
+    assert_eq!(pair.server().next_datagram(&mut out), None);
+    // A HelloRequest from the server, sealed with its keys: a warning back.
+    let request = fragment(0, 0, 6, 0, &[]);
+    let mut buffer = Out {
+        buffer: vec![0u8; 256],
+        length: 0,
+        open: None,
+    };
+    let server = pair.server.as_ref().unwrap();
+    buffer
+        .record(
+            256,
+            1,
+            50,
+            server.sender.keys.as_ref(),
+            CONTENT_HANDSHAKE,
+            request.len(),
+            |o| o.copy_from_slice(&request),
+        )
+        .unwrap();
+    let mut record = buffer.buffer[2..buffer.length].to_vec();
+    pair.client.receive(&mut record, 0).unwrap();
+    let length = pair.client.next_datagram(&mut out).unwrap();
+    assert_eq!(out[0], CONTENT_ALERT);
+    assert!(length > RECORD_HEADER);
+    assert!(pair.connected());
+    assert_eq!(pair.talk(b"still").as_deref(), Some(&b"still"[..]));
 }

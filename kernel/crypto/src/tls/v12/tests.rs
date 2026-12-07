@@ -202,8 +202,9 @@ fn psks_connect_and_the_wrong_one_does_not() {
     let mut c = Tls::client(psk_client(PSK_SUITES, stranger), random(3), buffers()).unwrap();
     let mut s = Tls::server(psk_server(PSK_SUITES), random(4), buffers());
     handshake(&mut c, &mut s);
-    assert_eq!(s.error(), Some(TlsError::Sent(Alert::UnknownPskIdentity)));
-    assert_eq!(c.error(), Some(TlsError::Received(Alert::UnknownPskIdentity)));
+    // It fails as a wrong key does, at the client's Finished, so the server never says which it was.
+    assert_eq!(s.error(), Some(TlsError::Sent(Alert::BadRecordMac)));
+    assert_eq!(c.error(), Some(TlsError::Received(Alert::BadRecordMac)));
     // A known identity with the wrong key: the client's Finished doesn't open.
     let wrong = Psk {
         identity: b"hermes",
@@ -700,4 +701,54 @@ fn garbage_never_panics() {
         let _ = s.receive(&data);
         assert!(!c.is_connected() && !s.is_connected());
     }
+}
+
+/// A handshake message split across the ChangeCipherSpec: the client's key exchange whole, then half of
+/// another message in the clear, then the ChangeCipherSpec. Keys may not change with half a message held.
+#[test]
+fn no_message_straddles_the_change_cipher_spec() {
+    let ed = ed_key();
+    let mut c = Tls::client(client(TLS12_SUITES), random(5), buffers()).unwrap();
+    let mut s = Tls::server(server(ServerKey::Ed25519(&ed), TLS12_SUITES), random(6), buffers());
+    s.receive(c.outgoing()).unwrap();
+    c.sent(usize::MAX);
+    c.receive(s.outgoing()).unwrap();
+    s.sent(usize::MAX);
+    let flight = c.outgoing().to_vec();
+    let mut at = 0;
+    let mut records = Vec::new();
+    while at < flight.len() {
+        let length = usize::from(u16::from_be_bytes([flight[at + 3], flight[at + 4]]));
+        records.push(flight[at..at + 5 + length].to_vec());
+        at += 5 + length;
+    }
+    // Key exchange, ChangeCipherSpec, Finished.
+    assert_eq!((records[0][0], records[1][0]), (22, 20));
+    let half = plain_record(22, &[20, 0, 0, 12, 1, 2]);
+    let _ = s.receive(&[records[0].as_slice(), &half, &records[1]].concat());
+    assert_eq!(s.error(), Some(TlsError::Sent(Alert::UnexpectedMessage)));
+}
+
+/// A client's P-256 share that isn't a point on the curve is refused, not agreed with.
+#[test]
+fn a_p256_share_off_the_curve_is_refused() {
+    let ed = ed_key();
+    let mut s = Tls::server(server(ServerKey::Ed25519(&ed), TLS12_SUITES), random(6), buffers());
+    let extensions = vec![
+        ext(10, &[0, 2, 0, 0x17]),
+        ext(13, &[0, 2, 8, 7]),
+        ext(11, &[1, 0]),
+        ems(),
+        empty_renegotiation(),
+    ];
+    s.receive(&client_hello(&[0xc02b], &extensions)).unwrap();
+    assert!(s.error().is_none());
+    // The server's key exchange says P-256 (23), after the curve type 3.
+    assert!(s.outgoing().windows(3).any(|w| w == [3, 0, 0x17]));
+    s.sent(usize::MAX);
+    let mut point = [0x42u8; 65];
+    point[0] = 4;
+    let exchange = handshake_message(16, &[&[65u8][..], &point].concat());
+    let _ = s.receive(&plain_record(22, &exchange));
+    assert_eq!(s.error(), Some(TlsError::Sent(Alert::IllegalParameter)));
 }
