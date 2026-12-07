@@ -577,7 +577,8 @@ Semantics are fixed explicitly because they are where work queue bugs usually li
 
 Each queue is a thread blocking on a wait list. The **system work queue** is enabled with
 `CONFIG_SYSTEM_WORKQUEUE`, with stack and priority configurable, and stays preemptible by
-default. Each handler should return promptly, so `CONFIG_WORK_WATCHDOG` can log long handlers.
+default. Each handler should return promptly: with `CONFIG_WORKQUEUE_WORK_TIMEOUT` one that doesn't is reported and its
+queue ended (§7.70), and a queue yields to its equals between items unless told `no_yield`.
 
 ### 7.5 Single-threaded mode
 
@@ -7681,6 +7682,112 @@ forgery of what's expected next can spoil one; a wrong PSK fails to make one. No
 Finished and the cookie are compared with `ct::eq`, tags by the AEADs' own constant-time comparisons, and the PRF is
 HMAC; the handshake's state machine and the fragments' bookkeeping work on public data.
 
+### 7.70 Kernel round 4: triggered work, meta-IRQ threads, slices with SMP, heaps of their own, work timeouts, device dependencies, backtraces
+
+A gap analysis against Zephyr's `fd3e8135dc0` found these of its kernel still absent. Each is Zephyr's semantics under
+Zephyr's Kconfig name, with a Rust-shaped API, and where there are rules, they're in `kcore` with host tests of their own.
+
+| | Where | Kconfig | Against | Label |
+|---|---|---|---|---|
+| Triggered work, `k_work_poll_*` | `hermes::poll::TriggeredWork`, `kcore::work::Triggered` | `POLL` and `WORKQUEUE` | `tests/services:triggered_work`, every board | *runs* |
+| Meta-IRQ threads | `kcore::metairq`, `kcore::preempt::next_thread_metairq`, `kcore::smp::decide` | `NUM_METAIRQ_PRIORITIES` | `tests/kernel/sched:metairq` on every board; `tests/smp:metairq` on four CPUs and `metairq_one_cpu`; kcore's model of several CPUs | *runs* |
+| Slices of their own with SMP | `thread.rs`, `thread::slice` | `TIMESLICE_PER_THREAD`, `TIMESLICE_PRIORITY` with `SMP` | `tests/smp:slices`, three CPUs at once; `tests/libs`' `slices` and `slice_ceiling` with one | *runs* |
+| `k_heap`: waiting allocation, `aligned_alloc`, `calloc`, `realloc`, statistics | `hermes::kheap::KHeap`, `k_heap_define!` | (always) | `tests/kernel/heap:kheap`, every board | *runs* |
+| `sys_multi_heap` | `hermes::kheap::multi` | `MULTI_HEAP` | the same | *runs* |
+| Heap hardening | `kcore::heap::Hardening` | `SYS_HEAP_HARDENING_BASIC`, `_FULL`, `_EXTREME` | `tests/kernel/heap:canary`, `heap_canaries`, `kheap_extreme`; kcore | *runs* |
+| A queue's configuration, a work item's time limit | `hermes::workq::WorkQueueConfig`, `WorkQueue::overran` | `SYSTEM_WORKQUEUE_NO_YIELD`, `WORKQUEUE_WORK_TIMEOUT`, `SYSTEM_WORKQUEUE_WORK_TIMEOUT_MS` | `tests/kernel/workq:timeout`, every QEMU board | *runs* |
+| Device dependencies, deinitialization | `device::required`, `supported`, `order_violations`, `deinit`, `init` | `DEVICE_DEPS`, `DEVICE_DEINIT_SUPPORT` | `tests/device:deps`, every board; `tools/dts` | *runs* |
+| Stack walks and backtraces | `kcore::stackwalk`, `hermes::stackwalk`, `tools/qemu_runner/backtrace.py` | `ARCH_STACKWALK`, `EXCEPTION_STACK_TRACE`, `FRAME_POINTER`, `STACKWALK_MAX_FRAMES` | `tests/meta:backtrace` and `backtrace_panic` on AArch64, RISC-V 32 and 64, x86-64, and their SMP boards | *runs* |
+| Null pointer detection by MPU or PMP; `eventfd`; C11 threads; `uname`; `pthread_getcpuclockid`; `BOOTARGS`; the dedicated-workqueue template | | `NULL_POINTER_EXCEPTION_DETECTION_MPU`, `_PMP`, `ZVFS_EVENTFD`, `COMMON_LIBC_THRD`, `BOOTARGS` not added | | *absent* |
+
+**Triggered work.** A `TriggeredWork<N>` holds a work item, `N` poll events and a wait. Its wait is in the poll table
+threads use, which now takes waiters of any type (`PollTable<N, W>`): a thread, or a work item named by its timeout slot,
+one of the work queues' `MAX_DELAYABLE_WORK`, which the delay table now hands to anything that implements `Delayed`.
+An object's `notify` finds it there as it finds a polling thread; its timeout comes through the timer's interrupt as a
+delayed item's does. `kcore::work::Triggered` decides: whichever of an event, the timeout and a cancel comes first under
+the kernel lock ends the wait and the others find nothing to do; submitting again replaces a wait on the same queue, is
+`InUse` on another, and `Busy` (Zephyr's `-EINVAL`) once fired and queued but not started, after which its handler can
+submit it again. Something ready already, or `NoWait`, submits it at once, with `Ready` or `TimedOut`. As `poll` here takes
+nothing, the events' states are what was found when the wait ended, and `result()` is Zephyr's `poll_result`.
+
+**Meta-IRQ threads.** The `NUM_METAIRQ_PRIORITIES` most urgent priorities, which have to be cooperative ones too, are
+meta-IRQs: a ready one takes the CPU from what it outranks, cooperative or under the scheduler lock, as Zephyr's
+`should_preempt` lets it. The cooperative thread it took the CPU from was promised that nothing else would, so the CPU keeps
+a record (`kcore::metairq::Held`, Zephyr's `metairq_preempted`) and goes back to that thread, if it's still ready, before
+anything but another meta-IRQ, however urgent; a suspend or an end forgets it. One difference from Zephyr: only a thread
+that was still ready is recorded, so a cooperative thread that blocked to wake the meta-IRQ isn't owed anything when it
+wakes. With SMP, `decide` has both rules, and a thread owed a return is no other CPU's to take, as Zephyr leaves it out of
+its run queue; `cpus_to_kick` goes by `decide`, so a CPU running a cooperative thread is interrupted for a meta-IRQ that may
+only run there. kcore's random model of several CPUs (§7.25) now runs with two and three meta-IRQ levels too, its naive
+chooser sorting by the rules, and its promises kept: nothing waits behind what it outranks unless that CPU owes a return.
+Writing it found the model's own staleness: it refreshed each CPU's view lazily, where the kernel works out every CPU's
+state afresh for each choice, and a record only valid for a thread another CPU could run made that matter.
+
+**Slices with SMP.** Each CPU already had a slice clock (§7.25); now it has the length too, chosen by
+`SlicePolicy::ticks_for` as its thread comes on, so `TIMESLICE_PER_THREAD` and `TIMESLICE_PRIORITY` no longer refuse
+`SMP`. The boot CPU's timer is asked to come as often as the shortest slice running anywhere, and charges each CPU in
+turn; up to one expired thread per CPU has its function called in that interrupt, on the boot CPU, where Zephyr calls it on
+the thread's own CPU. `tests/smp:slices` runs three pairs at once, each pair on its own CPU, the long and short lengths
+swapped from one CPU to the next, and asks of each what `tests/libs:slices` asks of one: the long one's every stint at
+least its length, the short one's shorter than the default at least once, and each function called for its own thread.
+
+**Heaps.** A `KHeap` is a static buffer with `kcore::heap`'s allocator over it, set up the first time it's used. An
+allocation that finds no room waits on the heap's wait list, for what's left of its timeout, and every free wakes all its
+waiters, as Zephyr's does, each looking again in turn; one last look as the time runs out catches a free that came with it.
+`realloc` keeps an allocation where it is if it fits, and otherwise moves it, the old one untouched on failure.
+`kheap::multi::MultiHeap` is `sys_multi_heap`: heaps with numbers, and a function choosing among them for each allocation,
+a free finding its heap by address. Hardening is every heap's, the kernel heap's too, which now shares its region code with
+`kheap` (`mem_region.rs`): `_BASIC` is what was always done, refusing a free whose header and right neighbour disagree;
+`_FULL` puts a canary in the last word of each chunk, past what was asked for, made from the chunk's place and size and
+checked whenever the allocation is freed, reallocated or looked at, and by `check`; `_EXTREME` checks the whole heap before
+each allocation and free. A refused free panics: `tests/kernel/heap:canary` writes one byte past an allocation and passes
+only if the kernel stops at the free saying the heap's corrupted.
+
+**Work queues.** A queue's thread now yields between items while more are waiting, as Zephyr's does, unless its
+`WorkQueueConfig` says `no_yield`. With `WORKQUEUE_WORK_TIMEOUT`, a queue's `work_timeout_ms` times each item on one of the
+work queues' timeout slots; one still running then is printed, kept for `WorkQueue::overran`, and its thread ended from the
+timer's interrupt, as Zephyr's `work_timeout_handler` aborts it: nothing more on that queue runs. `kill` (§7.60) takes the
+thread the interrupt came in on now, as Zephyr's `k_thread_abort` from an interrupt does. Writing the test found that QEMU's
+nRF51 timer, `qemu_cortex_m0`'s, never reaches its compare while it's read in a loop, so the item that overruns doesn't read
+the clock; and that a reschedule moved outside the kernel lock left the next thread running with interrupts masked on v6-M.
+On the simulator no time passes while a thread runs, so an item can't run too long there.
+
+**Devices.** `tools/dts` now writes each node's `REQUIRES` and `SUPPORTS`, the ordinals of what edtlib says it depends on
+(phandles, its parent, its interrupt parent) and of what depends on it, and with `DEVICE_DEPS` `device_define!` puts them in
+the device's identity: `device::required` and `supported` are Zephyr's handle queries, by the devices that have drivers, and
+`order_violations`, also printed at boot, finds a device that starts no later than one it requires, which a level given in
+the wrong order does. With `DEVICE_DEINIT_SUPPORT`, `device_define!` takes a `deinit`, `device::deinit` is Zephyr's (not
+initialized, `-EPERM`; none, `-ENOTSUP`; its own refusal), and `device::init` brings a device back. One addition: with both,
+a device isn't taken down while one that depends on it is ready (`InUse`, `-EBUSY`), which Zephyr leaves to its caller.
+
+**Backtraces.** `FRAME_POINTER` makes `kconfiggen` add `-Cforce-frame-pointers=yes` to the configuration's rustc
+arguments, so everything Hermes builds keeps its frame record; Rust's prebuilt `core` isn't rebuilt. `kcore::stackwalk`
+follows the records, AArch64's x29 and x86-64's rbp pointing at theirs and RISC-V's s0 just above, and stops at a null,
+unaligned or out-of-RAM frame pointer, one that isn't above the last, a null return address or `STACKWALK_MAX_FRAMES`, so a
+broken stack is never read past RAM. With `EXCEPTION_STACK_TRACE` a panic prints `backtrace:` and `  #N 0x...` lines, and
+a fatal exception its address first and then the frames it interrupted: `hermes_fatal`'s own record holds the frame
+pointer the trap found, as the ports change stacks but not that register, except RISC-V's, whose trap made s0 its frame and
+now gives it back before the call. The runner looks each address up in the ELF's symbols (a return address one byte back,
+in its call) and prints the names; `hermes_test`'s `expect_backtrace` checks them in order. On AArch64, the walk through
+`core`'s `panic_fmt` came out whole. Writing it found that `walk` had been compiled as a tail call, giving up the very frame
+it was about to read, which a `black_box` stops.
+
+**Not reached.** Null pointer detection by Cortex-M's MPU and RISC-V's PMP, `eventfd`, C11 threads, `uname`,
+`pthread_getcpuclockid` and `BOOTARGS` were the brief's last items and remain *absent*, as does Zephyr's
+dedicated-workqueue template.
+
+**Mutations.** `ci/mutation_test.py kernel4:` breaks each in turn: 32 mutations, among them a triggered wait firing twice,
+an event or a timeout never triggering work, a replaced wait left registered, a fired item taken back; a meta-IRQ waiting
+for a cooperative thread, no return to the thread taken from, a debt for a preemptible thread or a suspended one, and with
+SMP the rule, the kick and the exclusion; a thread's own slice not given it on a CPU and its function not called; a free
+waking nobody, a timeout saying would-block, a canary not written or not checked, extreme hardening looking at nothing; a
+work timeout never armed, an overrunning queue going on, yielding and not; a device taken down under what depends on it, an
+order violation unseen, requirements and supports swapped; and a walk going down, off the stack or without limit, a fault's
+walk starting from the trap, RISC-V's frame pointer left as the trap's, and no frame pointers at all: all caught. One was
+dropped as equivalent: the boot CPU's slice length for every CPU's charge, as a slice's clock is started with its own
+length at each switch, and the length charged against only refills it after an expiry that switches anyway.
+`HRM-SCHED-010` and `FM-SCHED-03` in the safety evidence cover meta-IRQs, and `HRM-SCHED-004` now has the SMP slices.
+
 ## 8. Physical boards
 
 None yet. The nearest are the real boards of §7.47 and §7.62, built for the boards themselves and run on Renode's models of their SoCs and QEMU's of whole boards.
@@ -7985,7 +8092,7 @@ has no remote. Nothing has run on physical hardware.
 | `sim` interrupts injected "at any preemption point" (§9) | Seeds inject early timer interrupts | Other sources fire only when raised. |
 | Arm64 and x86_64 page tables generated from the devicetree (§5.4) | Built at boot from the devicetree and linker symbols | The boot assembly still holds a coarse map that lasts until then. |
 | `CONFIG_TICKLESS` (§7.2) | `CONFIG_TICKLESS_KERNEL`, Zephyr's name | Every timer is one-shot now, so it's a choice: without it, the kernel asks for an interrupt each tick. §7.31. |
-| `CONFIG_IRQ_NESTING`, `CONFIG_STACK_USAGE`, `CONFIG_WORK_WATCHDOG` (§7) | Not symbols | Nesting happens natively on Cortex-M and nowhere else, which a test now holds to (§7.1). The others aren't built. |
+| `CONFIG_IRQ_NESTING`, `CONFIG_STACK_USAGE`, `CONFIG_WORK_WATCHDOG` (§7) | Not symbols | Nesting happens natively on Cortex-M and nowhere else, which a test now holds to (§7.1). `CONFIG_STACK_USAGE` isn't built; Zephyr's `WORKQUEUE_WORK_TIMEOUT` is what a work watchdog became (§7.70). |
 | Single-threaded images hold no switch code (§7.5) | True except on Cortex-M | PendSV stays in the vector table with a stub `hermes_pick_switch`. |
 
 ### Findings worth keeping
