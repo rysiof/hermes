@@ -81,9 +81,11 @@ config MCUMGR_TRANSPORT_UDP_DTLS
 	bool "SMP over DTLS on port 1337, and not in the clear"
 	depends on MCUMGR_TRANSPORT_UDP && NET_SOCKETS_ENABLE_DTLS && NET_TLS_SERVER && TLS_CREDENTIALS
 	help
-	  Zephyr's: a DTLS 1.2 server of one client at a time, with what the
-	  application has added under MCUMGR_TRANSPORT_UDP_DTLS_TLS_TAG before
-	  starting it: a PSK and its identity, or a certificate and its key.
+	  Zephyr's: a DTLS 1.2 server of one client at a time, with the PSK and
+	  identity the application has added under MCUMGR_TRANSPORT_UDP_DTLS_TLS_TAG
+	  before starting it, and PSK suites alone. A certificate and its key
+	  aren't enough: with no client certificates, its suites would let any
+	  client in, so a tag without a PSK isn't served.
 
 config MCUMGR_TRANSPORT_UDP_DTLS_TLS_TAG
 	int "The TLS credentials' tag"

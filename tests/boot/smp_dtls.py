@@ -28,6 +28,11 @@ def run(m):
     m.boot()
     m.expect(r"dtls: SMP on \d+\.\d+\.\d+\.\d+:1337")
 
+    # A client with no PSK, insisting on a certificate's suite, which the tag's certificate could have given
+    # it: refused, as anyone could be that client.
+    anonymous = m.smp_dtls(None, cipher="ECDHE-ECDSA-AES128-GCM-SHA256")
+    m.check(refused(lambda: anonymous.echo("anyone")), "a client with no PSK taken")
+    anonymous.transport.close()
     # In the clear, nothing: a DTLS server takes no SMP that isn't in a record.
     plain = m.smp_udp()
     plain.transport.socket.settimeout(3)

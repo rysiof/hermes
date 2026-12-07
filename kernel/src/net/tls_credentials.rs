@@ -193,6 +193,11 @@ impl Credentials {
         Ok(credentials)
     }
 
+    /// Whether the tags had a PSK.
+    pub fn has_psk(&self) -> bool {
+        self.psk_count > 0
+    }
+
     /// The trust anchors, which is what a peer's certificate is checked against.
     pub fn anchors(&self) -> &[&'static [u8]] {
         &self.anchors[..self.anchor_count]

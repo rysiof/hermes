@@ -273,10 +273,10 @@ class Machine:
         """SMP to the image's UDP port 1337, through QEMU's forwarding from {udp_port} on the host."""
         return smp.Client(_UdpTransport(self))
 
-    def smp_dtls(self, psk):
+    def smp_dtls(self, psk, cipher=None):
         """The same over DTLS (MCUMGR_TRANSPORT_UDP_DTLS), through `openssl s_client -dtls1_2` with the PSK
-        `psk`, (identity, hex key): a new session each time."""
-        return smp.Client(smp.OpensslDtls(f"127.0.0.1:{self.udp_port}", psk=psk))
+        `psk`, (identity, hex key), or none, and `cipher` if one's insisted on: a new session each time."""
+        return smp.Client(smp.OpensslDtls(f"127.0.0.1:{self.udp_port}", psk=psk, cipher=cipher))
 
     # --- tools ---
 

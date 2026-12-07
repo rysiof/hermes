@@ -29,6 +29,9 @@ fn entry() {
     let tag = hermes_config::MCUMGR_TRANSPORT_UDP_DTLS_TLS_TAG;
     tls_credentials::add(tag, CredentialType::Psk, &PSK).unwrap();
     tls_credentials::add(tag, CredentialType::PskId, b"mcumgr-host").unwrap();
+    // A certificate and its key too, which mustn't let a client with no PSK in: see smp_dtls.py.
+    tls_credentials::add(tag, CredentialType::PublicCertificate, hermes_test_certs::SERVER_P256).unwrap();
+    tls_credentials::add(tag, CredentialType::PrivateKey, hermes_test_certs::SERVER_P256_KEY).unwrap();
     let interface = hermes::net::attach("eth0").unwrap();
     interface.start_dhcp().unwrap();
     let config = interface.wait_for_ipv4(Timeout::from_millis(30_000)).unwrap();

@@ -215,7 +215,7 @@ class OpensslDtls:
     for it, so one record and one datagram; what comes back is on its stdout, a packet after another, which
     the SMP header's length splits. With a PSK (identity and hex key), or trusting `ca` for `name`."""
 
-    def __init__(self, address, psk=None, ca=None, name=None, connect_timeout=30):
+    def __init__(self, address, psk=None, ca=None, name=None, cipher=None, connect_timeout=30):
         import subprocess  # noqa: PLC0415 - only this transport needs it
         import threading  # noqa: PLC0415
 
@@ -225,6 +225,8 @@ class OpensslDtls:
             args += ["-psk_identity", identity, "-psk", key, "-cipher", "PSK-AES128-CCM8:@SECLEVEL=0"]
         if ca is not None:
             args += ["-CAfile", ca, "-verify_hostname", name, "-verify_return_error"]
+        if cipher is not None:
+            args += ["-cipher", f"{cipher}:@SECLEVEL=0"]
         self.process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.pending = b""
         self.lock = threading.Condition()

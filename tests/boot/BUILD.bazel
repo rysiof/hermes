@@ -135,6 +135,7 @@ hermes_image(
     boards = BOOT_BOARDS,
     conf = "smp_dtls.conf",
     overlay = "smp_dtls.overlay",
+    deps = ["//tools/net_peer/certs:test_certs"],
 )
 
 hermes_signed_images(
