@@ -25,9 +25,39 @@ pub fn next_thread(current: Current, best: Option<ThreadId>, scheduler_preempts:
     Some(best)
 }
 
+/// As [`next_thread`], where `best` may be a meta-IRQ thread (see [`crate::metairq`]), which takes the CPU
+/// even from one that couldn't otherwise be preempted. With one CPU `best` is the scheduler's first, so it
+/// outranks or is the current thread; what it has to beat is cooperation and the scheduler lock.
+pub fn next_thread_metairq(
+    current: Current,
+    best: Option<ThreadId>,
+    best_is_metairq: bool,
+    scheduler_preempts: bool,
+) -> Option<ThreadId> {
+    if best_is_metairq {
+        return next_thread(
+            Current {
+                may_be_preempted: true,
+                ..current
+            },
+            best,
+            true,
+        );
+    }
+    next_thread(current, best, scheduler_preempts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // verifies: HRM-SCHED-010
+    #[test]
+    fn a_meta_irq_takes_the_cpu_from_a_cooperative_thread() {
+        assert_eq!(next_thread_metairq(cur(true, false), Some(B), true, true), Some(B));
+        assert_eq!(next_thread_metairq(cur(true, false), Some(B), false, true), None);
+        assert_eq!(next_thread_metairq(cur(true, true), Some(A), true, true), None);
+    }
 
     const A: ThreadId = ThreadId(0);
     const B: ThreadId = ThreadId(1);

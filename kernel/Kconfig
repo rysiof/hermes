@@ -123,6 +123,19 @@ config NUM_COOP_PRIORITIES
 	  A thread at a cooperative priority is never preempted by another
 	  thread. It runs until it blocks or yields.
 
+config NUM_METAIRQ_PRIORITIES
+	int "The most urgent priorities whose threads preempt even cooperative ones"
+	range 0 64
+	default 0
+	depends on !SCHED_FIFO
+	help
+	  Zephyr's meta-IRQ threads. A ready thread at a priority below this takes the CPU from
+	  what it outranks, even a cooperative thread or one holding the scheduler lock, as an
+	  interrupt would, and once no meta-IRQ wants the CPU it goes back to the thread it took
+	  it from, before anything more urgent. For bottom halves, not applications. They are
+	  cooperative priorities too, so this can't be more than NUM_COOP_PRIORITIES. Each
+	  switch does a little more when it isn't 0. See section 7.70 of docs/DESIGN.md.
+
 choice SCHEDULER
 	prompt "Scheduler"
 	default SCHED_BITMAP

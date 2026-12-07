@@ -97,7 +97,17 @@ hermes_test(
     ("edf_one_cpu", "//tests/kernel/sched:edf.rs", "one_cpu_edf.conf"),
     ("fifo_one_cpu", "//tests/kernel/sched:fifo.rs", "one_cpu_fifo.conf"),
     ("cooperative_one_cpu", "//tests/kernel/sched:cooperative.rs", "one_cpu_cooperative.conf"),
+    ("metairq_one_cpu", "//tests/kernel/sched:metairq.rs", "one_cpu_metairq.conf"),
 ]]
+
+# A meta-IRQ that has to interrupt another CPU, and preempt its cooperative thread there. §7.70.
+hermes_test(
+    name = "metairq",
+    srcs = ["metairq.rs"],
+    boards = SMP_BOARDS,
+    conf = "metairq.conf",
+    timeout_secs = 120,
+)
 
 hermes_test(
     name = "suspend",

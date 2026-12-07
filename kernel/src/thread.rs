@@ -12,8 +12,9 @@ use hermes_config::{MAX_THREADS, NUM_COOP_PRIORITIES, NUM_PRIORITIES};
 use hermes_drivers::timer::{SysTimer, Timer};
 use hermes_kcore::device::InitLevel;
 use hermes_kcore::list::{IdList, Links};
+use hermes_kcore::metairq::{Held, Leaving};
 #[cfg(not(CONFIG_SMP))]
-use hermes_kcore::preempt::{self, next_thread};
+use hermes_kcore::preempt::{self, next_thread_metairq};
 #[cfg(any(CONFIG_SCHED_BITMAP, CONFIG_SCHED_EDF, CONFIG_SCHED_FIFO))]
 use hermes_kcore::sched;
 use hermes_kcore::sched::Scheduler;
@@ -80,6 +81,21 @@ const fn new_scheduler() -> ActiveScheduler {
 
 /// Lowest priority, reserved for the idle thread.
 pub const IDLE_PRIORITY: Priority = (NUM_PRIORITIES - 1) as Priority;
+
+/// Priorities below this are meta-IRQ threads': see `hermes_kcore::metairq`. A scheduler that ignores
+/// priorities has none.
+#[cfg(not(CONFIG_SCHED_FIFO))]
+const METAIRQ: Priority = hermes_config::NUM_METAIRQ_PRIORITIES as Priority;
+#[cfg(CONFIG_SCHED_FIFO)]
+const METAIRQ: Priority = 0;
+const _: () = assert!(
+    METAIRQ as i64 <= NUM_COOP_PRIORITIES as i64,
+    "CONFIG_NUM_METAIRQ_PRIORITIES has to be inside the cooperative priorities, CONFIG_NUM_COOP_PRIORITIES"
+);
+
+fn is_metairq(params: ThreadParams) -> bool {
+    hermes_kcore::metairq::is_metairq(params.priority, METAIRQ)
+}
 
 /// A one-shot timer tick while threads share a level.
 #[cfg(all(CONFIG_SCHED_BITMAP, not(CONFIG_TIMESLICING_POLICY)))]
@@ -240,6 +256,8 @@ struct PerCpu {
     last_tick: u64,
     #[cfg(CONFIG_SMP)]
     slice: SliceClock,
+    /// The thread a meta-IRQ took this CPU from, which it goes back to.
+    metairq: Held,
 }
 
 impl PerCpu {
@@ -248,6 +266,7 @@ impl PerCpu {
             current: None,
             sched_lock: 0,
             yielding: false,
+            metairq: Held::new(),
             last_tick: 0,
             #[cfg(CONFIG_SMP)]
             slice: SliceClock::new(0),
@@ -641,6 +660,10 @@ impl Kernel {
                 state.preemptible = slot.params.priority >= NUM_COOP_PRIORITIES as Priority && per_cpu.sched_lock == 0;
                 state.idle = id.index() < CPUS;
             }
+            state.held = per_cpu
+                .metairq
+                .thread()
+                .filter(|&id| self.slots[id.index()].state == State::Ready && self.allowed_on(id, cpu));
             state
         })
     }
@@ -654,7 +677,50 @@ impl Kernel {
             cpu,
             |id| self.allowed_on(id, cpu),
             |id| self.slots[id.index()].params,
+            METAIRQ,
         )
+    }
+
+    /// The thread a meta-IRQ took this CPU from is owed it before `best`, unless that's a meta-IRQ too.
+    #[cfg(not(CONFIG_SMP))]
+    fn recover_metairq(&mut self, best: Option<ThreadId>) -> Option<ThreadId> {
+        let best_is_metairq = best.is_some_and(|id| is_metairq(self.slots[id.index()].params));
+        let slots = &self.slots;
+        self.cpus[Cpu::cpu_id()]
+            .metairq
+            .recover(best, best_is_metairq, |id| slots[id.index()].state == State::Ready)
+    }
+
+    /// This CPU is going from `from` to `next`: a meta-IRQ that takes it from a thread that could otherwise
+    /// have kept it owes that a return, and anything else coming in pays it. A thread run anywhere is owed
+    /// nothing any more by any other CPU.
+    fn note_switch(&mut self, from: Option<ThreadId>, next: ThreadId) {
+        if METAIRQ == 0 {
+            return;
+        }
+        let me = Cpu::cpu_id();
+        let leaving = from
+            .filter(|id| self.slots[id.index()].state == State::Ready)
+            .map(|id| {
+                let params = self.slots[id.index()].params;
+                Leaving {
+                    id,
+                    preemptible: params.priority >= NUM_COOP_PRIORITIES as Priority && self.cpus[me].sched_lock == 0,
+                    metairq: is_metairq(params),
+                }
+            });
+        let next_is_metairq = is_metairq(self.slots[next.index()].params);
+        for cpu in &mut self.cpus {
+            cpu.metairq.forget(next);
+        }
+        self.cpus[me].metairq.on_switch(leaving, next_is_metairq);
+    }
+
+    /// A thread is suspended or finished: nobody owes it a return.
+    fn forget_metairq(&mut self, id: ThreadId) {
+        for cpu in &mut self.cpus {
+            cpu.metairq.forget(id);
+        }
     }
 
     /// Whether a thread is on a CPU other than this one, where it can be in the middle of anything,
@@ -702,6 +768,7 @@ impl Kernel {
                 if self.current_or_none() == Some(id) {
                     self.cpu().yielding = true;
                 }
+                self.forget_metairq(id);
                 self.choices_changed();
             }
             State::Blocked => slot.suspended = true,
@@ -868,6 +935,7 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
     #[cfg(not(CONFIG_SMP))]
     let next = {
         let best = k.sched.peek();
+        let best = k.recover_metairq(best);
         match k.current_or_none() {
             None => best,
             Some(id) => {
@@ -879,7 +947,13 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
                     may_be_preempted: per_cpu.yielding
                         || (slot.params.priority >= NUM_COOP_PRIORITIES as Priority && per_cpu.sched_lock == 0),
                 };
-                next_thread(current, best, ActiveScheduler::PREEMPTIVE || per_cpu.yielding)
+                let best_is_metairq = best.is_some_and(|best| is_metairq(k.slots[best.index()].params));
+                next_thread_metairq(
+                    current,
+                    best,
+                    best_is_metairq,
+                    ActiveScheduler::PREEMPTIVE || per_cpu.yielding,
+                )
             }
         }
     };
@@ -916,6 +990,7 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
         let ticks = k.sched.slice_ticks();
         k.cpu().slice.restart(ticks);
     }
+    k.note_switch(current, next);
     #[cfg(CONFIG_THREAD_RUNTIME_STATS)]
     k.count_usage(current, next);
     #[cfg(CONFIG_TIMESLICING_POLICY)]
@@ -1086,6 +1161,7 @@ fn finish(guard: &mut KernelGuard, id: ThreadId, end: ThreadEnd) {
     if was_ready {
         k.sched.remove(id);
     }
+    k.forget_metairq(id);
     k.choices_changed();
     k.timeouts.cancel(Kernel::timeout_id(id));
     #[cfg(CONFIG_USERSPACE)]
@@ -1993,6 +2069,7 @@ pub(crate) fn before_unlock(token: &mut crate::lock::Token) {
             crate::smp::online_mask(),
             |id, cpu| k.allowed_on(id, cpu),
             |id| k.slots[id.index()].params,
+            METAIRQ,
         );
         for cpu in 0..CPUS {
             if kick & hermes_kcore::smp::cpu_bit(cpu) != 0 {

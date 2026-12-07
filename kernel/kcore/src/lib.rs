@@ -65,6 +65,7 @@ pub mod mbox;
 pub mod mdio;
 pub mod mem;
 pub mod mem_blocks;
+pub mod metairq;
 pub mod min_heap;
 pub mod modbus;
 pub mod modem;

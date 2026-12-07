@@ -2433,6 +2433,13 @@ MUTATIONS = [
  ('kernel4: a triggered wait has no timeout', 'kernel/src/poll/triggered.rs', '        if let Timeout::Ticks(ticks) = timeout {\n            crate::workq::arm_delay(&mut guard, slot, ticks);\n        }\n', '', '//tests/services:triggered_work_qemu_cortex_m3'),
  ('kernel4: a replaced triggered wait still registered', 'kernel/src/poll/triggered.rs', '            if resubmit == Resubmit::Replaced {\n                table.remove_thread(Waiter::Work(slot));\n            }\n', '', '//tests/services:triggered_work_qemu_x86_64'),
  ('kernel4: a fired triggered work taken back before it runs', 'kernel/kcore/src/work.rs', '            (None, Some(_)) => return Err(TriggerError::Busy),', '            (None, Some(_)) => Resubmit::Fresh,', '//tests/services:triggered_work_qemu_arm64'),
+ ('kernel4: a meta-IRQ waits for a cooperative thread', 'kernel/kcore/src/preempt.rs', '    if best_is_metairq {\n        return next_thread(', '    if false {\n        return next_thread(', '//tests/kernel/sched:metairq_qemu_riscv32'),
+ ('kernel4: no going back to what a meta-IRQ took the CPU from', 'kernel/kcore/src/metairq.rs', '        if ready(held) {\n            return Some(held);\n        }\n', '', '//tests/kernel/sched:metairq_qemu_cortex_m3'),
+ ('kernel4: a meta-IRQ owes a thread that could be preempted anyway', 'kernel/kcore/src/metairq.rs', '                && !from.preemptible\n', '', '//kernel/kcore:kcore_test'),
+ ('kernel4: a suspended thread still owed a return', 'kernel/src/thread.rs', '                self.forget_metairq(id);\n                self.choices_changed();', '                self.choices_changed();', '//tests/kernel/sched:metairq_qemu_x86_64'),
+ ('kernel4: smp a meta-IRQ waits for a cooperative cpu', 'kernel/kcore/src/smp/mod.rs', '((state.preemptible || is_metairq(best)) && S::outranks', '(state.preemptible && S::outranks', '//tests/smp:metairq_qemu_arm64_smp'),
+ ('kernel4: smp no cpu told of a meta-IRQ', 'kernel/kcore/src/smp/mod.rs', 'decide(sched, cpus, cpu, |id| allowed(id, cpu), params, metairq).is_some()', 'decide(sched, cpus, cpu, |id| allowed(id, cpu), params, 0).is_some()', '//tests/smp:metairq_qemu_riscv64_smp'),
+ ('kernel4: smp another cpu takes what a meta-IRQ owes a return', 'kernel/kcore/src/smp/mod.rs', '(other.current == Some(id) || other.held == Some(id))', 'other.current == Some(id)', '//kernel/kcore:kcore_test'),
 ]
 
 def host_test_limit(target):

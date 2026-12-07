@@ -27,6 +27,22 @@ requirements = ["HRM-SCHED-007"]
 mutations = ["sched: suspended runs anyway", "sched: resume leaves it"]
 
 [[failure_mode]]
+id = "FM-SCHED-03"
+item = "scheduler"
+failure = "a meta-IRQ thread waits behind a cooperative thread, or the CPU doesn't go back to the thread it took"
+effect = "a bottom half runs late; or a cooperative thread is preempted by an ordinary one it was promised it wouldn't be"
+severity = "medium"
+detection = "tests/kernel/sched:metairq on every board, tests/smp:metairq, and kcore's model of several CPUs"
+requirements = ["HRM-SCHED-010"]
+mutations = [
+    "kernel4: a meta-IRQ waits for a cooperative thread",
+    "kernel4: no going back to what a meta-IRQ took the CPU from",
+    "kernel4: a suspended thread still owed a return",
+    "kernel4: smp a meta-IRQ waits for a cooperative cpu",
+    "kernel4: smp no cpu told of a meta-IRQ",
+]
+
+[[failure_mode]]
 id = "FM-THREAD-01"
 item = "context switch"
 failure = "a register is not saved or restored by a switch or an interrupt"
