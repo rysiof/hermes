@@ -26,7 +26,7 @@ fn entry() {
         header.version,
         if confirmed { "confirmed" } else { "on trial" }
     );
-    let tag = hermes_config::MCUMGR_TRANSPORT_UDP_DTLS_TLS_TAG as u32;
+    let tag = hermes_config::MCUMGR_TRANSPORT_UDP_DTLS_TLS_TAG;
     tls_credentials::add(tag, CredentialType::Psk, &PSK).unwrap();
     tls_credentials::add(tag, CredentialType::PskId, b"mcumgr-host").unwrap();
     let interface = hermes::net::attach("eth0").unwrap();

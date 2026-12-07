@@ -14,6 +14,9 @@
 //! client.deregister(Timeout::from_millis(10_000))?;
 //! ```
 
+#[cfg(CONFIG_LWM2M_DTLS_SUPPORT)]
+extern crate alloc;
+
 use super::Deadline;
 #[cfg(CONFIG_LWM2M_DTLS_SUPPORT)]
 use super::dtls::{DtlsConfig, DtlsSocket};
@@ -34,7 +37,8 @@ pub const REBOOT: Path = Path::resource(3, 0, 4);
 enum Transport {
     Plain(UdpSocket),
     #[cfg(CONFIG_LWM2M_DTLS_SUPPORT)]
-    Secure(DtlsSocket<'static>),
+    // Boxed, as it's much bigger than a socket.
+    Secure(alloc::boxed::Box<DtlsSocket<'static>>),
 }
 
 /// One client of one server.
@@ -111,7 +115,7 @@ impl Client {
         let mut seed = [0; 4];
         crate::random::fill(&mut seed);
         Ok(Self {
-            transport: Transport::Secure(socket),
+            transport: Transport::Secure(alloc::boxed::Box::new(socket)),
             server,
             inner: client::Client::new(endpoint, objects, u32::from_le_bytes(seed)),
         })

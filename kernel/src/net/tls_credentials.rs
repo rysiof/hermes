@@ -107,6 +107,7 @@ pub fn get(tag: SecTag, kind: CredentialType) -> Option<&'static [u8]> {
 }
 
 /// This end's key, read from its credential.
+#[cfg_attr(not(CONFIG_NET_TLS_SERVER), allow(dead_code))]
 enum Key {
     Ed25519(ed25519::SigningKey),
     P256(p256::SigningKey),

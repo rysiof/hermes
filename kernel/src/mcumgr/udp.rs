@@ -54,7 +54,7 @@ pub fn serve() -> ! {
         max_datagram: 1400,
         ..DtlsConfig::DEFAULT
     };
-    let tag = hermes_config::MCUMGR_TRANSPORT_UDP_DTLS_TLS_TAG as u32;
+    let tag = hermes_config::MCUMGR_TRANSPORT_UDP_DTLS_TLS_TAG;
     let mut request = [0u8; BUFFER];
     let mut response = [0u8; BUFFER];
     loop {
