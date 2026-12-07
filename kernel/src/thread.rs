@@ -1195,12 +1195,16 @@ fn finish(guard: &mut KernelGuard, id: ThreadId, end: ThreadEnd) {
 
 /// Ends another thread, wherever it is. Any kernel call it was making just stops, so this is only
 /// for threads that are in user mode or blocked waiting for something that will never need them
-/// again. Mutexes it had are let go.
-#[cfg(any(CONFIG_USERSPACE, CONFIG_SMP))]
+/// again, or for a work queue's thread that's run too long, from the timer's interrupt, which can have
+/// come in on that thread: it never runs again once the interrupt ends. Mutexes it had are let go.
+#[cfg(any(CONFIG_USERSPACE, CONFIG_SMP, CONFIG_WORKQUEUE_WORK_TIMEOUT))]
 pub(crate) fn kill(id: ThreadId) {
     let mut guard = KernelGuard::lock();
     let k = kernel(&mut guard);
-    assert!(k.current_or_none() != Some(id), "a thread can't kill itself");
+    assert!(
+        k.current_or_none() != Some(id) || crate::irq::in_isr(),
+        "a thread can't kill itself"
+    );
     // With a page on the way, it can't be left there: nothing else could finish that.
     #[cfg(CONFIG_DEMAND_PAGING)]
     while kernel(&mut guard).slots[id.index()].unstoppable > 0 {

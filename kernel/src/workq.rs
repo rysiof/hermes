@@ -2,6 +2,11 @@
 //!
 //! Without multithreading there is one queue and no thread, and the main loop
 //! drains it with [`run_pending`].
+//!
+//! A queue's thread yields after each item while more are waiting, so its equals get a turn, unless its
+//! [`WorkQueueConfig`] says `no_yield`, as Zephyr's do. With `CONFIG_WORKQUEUE_WORK_TIMEOUT`, a queue with a
+//! `work_timeout_ms` times each item, and one that runs longer is reported and its queue's thread ended,
+//! as Zephyr's `work_timeout_handler` does: nothing that queue was given runs after it.
 
 use crate::lock::{KCell, KernelGuard};
 use crate::time::millis_to_ticks;
@@ -120,6 +125,29 @@ impl Work {
     }
 }
 
+/// How a queue's thread behaves: `k_work_queue_config`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct WorkQueueConfig {
+    /// Don't yield between items, even with more waiting.
+    pub no_yield: bool,
+    /// Longest an item may run, in milliseconds, before the queue's thread is ended; 0 for no limit.
+    /// Only with `CONFIG_WORKQUEUE_WORK_TIMEOUT`.
+    pub work_timeout_ms: u32,
+}
+
+impl WorkQueueConfig {
+    pub const DEFAULT: Self = Self {
+        no_yield: false,
+        work_timeout_ms: 0,
+    };
+}
+
+impl Default for WorkQueueConfig {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 struct QueueInner {
     head: Option<&'static Work>,
     tail: Option<&'static Work>,
@@ -128,6 +156,12 @@ struct QueueInner {
     finished: u64,
     #[cfg(CONFIG_MULTITHREADING)]
     thread: Option<ThreadId>,
+    /// The handler that's running, while it's timed.
+    #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
+    timing: Option<fn()>,
+    /// The handler that ran too long, which ended the queue.
+    #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
+    overran: Option<fn()>,
 }
 
 /// A queue of work items, run in order by one thread.
@@ -139,11 +173,22 @@ pub struct WorkQueue {
     progress: KCell<WaitList>,
     #[cfg(CONFIG_MULTITHREADING)]
     thread: Option<&'static Thread>,
+    #[cfg(CONFIG_MULTITHREADING)]
+    config: WorkQueueConfig,
+    /// Its timeout slot, for timing items.
+    #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
+    slot: KCell<Option<usize>>,
 }
 
 impl WorkQueue {
     #[cfg(CONFIG_MULTITHREADING)]
     pub const fn new(thread: &'static Thread) -> Self {
+        Self::with_config(thread, WorkQueueConfig::DEFAULT)
+    }
+
+    /// A queue that behaves as `config` says: `k_work_queue_start`'s configuration.
+    #[cfg(CONFIG_MULTITHREADING)]
+    pub const fn with_config(thread: &'static Thread, config: WorkQueueConfig) -> Self {
         Self {
             inner: KCell::new(QueueInner {
                 head: None,
@@ -151,10 +196,17 @@ impl WorkQueue {
                 enqueued: 0,
                 finished: 0,
                 thread: None,
+                #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
+                timing: None,
+                #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
+                overran: None,
             }),
             idle_thread: KCell::new(WaitList::new()),
             progress: KCell::new(WaitList::new()),
             thread: Some(thread),
+            config,
+            #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
+            slot: KCell::new(None),
         }
     }
 
@@ -234,9 +286,13 @@ impl WorkQueue {
         let Some(work) = self.pop(&mut guard) else {
             return false;
         };
+        #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
+        self.start_timing(&mut guard, work.handler);
         drop(guard);
         (work.handler)();
         let mut guard = KernelGuard::lock();
+        #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
+        self.stop_timing(&mut guard);
         self.finish(work, &mut guard);
         true
     }
@@ -293,6 +349,33 @@ impl WorkQueue {
         }
     }
 
+    /// The handler that ran for longer than the queue's `work_timeout_ms`, ending its thread, if one has.
+    #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
+    pub fn overran(&'static self) -> Option<fn()> {
+        let mut guard = KernelGuard::lock();
+        self.inner.get(&mut guard.token).overran
+    }
+
+    #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
+    fn start_timing(&'static self, guard: &mut KernelGuard, handler: fn()) {
+        if self.config.work_timeout_ms == 0 {
+            return;
+        }
+        let slot = delay_slot(guard, self, &self.slot);
+        self.inner.get(&mut guard.token).timing = Some(handler);
+        arm_delay(guard, slot, millis_to_ticks(u64::from(self.config.work_timeout_ms)));
+    }
+
+    #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
+    fn stop_timing(&'static self, guard: &mut KernelGuard) {
+        if self.config.work_timeout_ms == 0 {
+            return;
+        }
+        self.inner.get(&mut guard.token).timing = None;
+        let slot = delay_slot(guard, self, &self.slot);
+        cancel_delay(guard, slot);
+    }
+
     /// The body of a queue's thread.
     pub fn run(&'static self) {
         {
@@ -304,7 +387,14 @@ impl WorkQueue {
             if self.run_one() {
                 let mut guard = KernelGuard::lock();
                 self.notify_progress(&mut guard);
-                thread::reschedule_unless_isr();
+                let more = self.inner.get(&mut guard.token).head.is_some();
+                // Equals get a turn between items, unless told otherwise. A reschedule is with the lock.
+                if more && !self.config.no_yield {
+                    drop(guard);
+                    thread::yield_now();
+                } else {
+                    thread::reschedule_unless_isr();
+                }
                 continue;
             }
             let mut guard = KernelGuard::lock();
@@ -315,17 +405,48 @@ impl WorkQueue {
     }
 }
 
+/// The timer's interrupt found an item running past its queue's `work_timeout_ms`: it's reported, and
+/// the queue's thread is ended, wherever it's got to, as Zephyr's `k_thread_abort` of it does.
+#[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
+impl Delayed for WorkQueue {
+    fn expired(&'static self) {
+        let mut guard = KernelGuard::lock();
+        let inner = self.inner.get(&mut guard.token);
+        let Some(handler) = inner.timing.take() else {
+            return;
+        };
+        inner.overran = Some(handler);
+        let id = inner.thread.expect("a queue running an item has a thread");
+        crate::println!(
+            "workq: queue {:p} blocked by work with handler {:p}: its thread is ended",
+            self,
+            handler as *const ()
+        );
+        thread::kill(id);
+        thread::reschedule_unless_isr();
+    }
+}
+
 /// Declares a work queue with its own thread:
-/// `workqueue!(NET_Q, stack = 4096, priority = 3);`
+/// `workqueue!(NET_Q, stack = 4096, priority = 3);`, or with a [`WorkQueueConfig`] after that:
+/// `workqueue!(NET_Q, stack = 4096, priority = 3, config = WorkQueueConfig { no_yield: true, ..WorkQueueConfig::DEFAULT });`
 #[macro_export]
 macro_rules! workqueue {
     ($name:ident, stack = $stack:expr, priority = $priority:expr) => {
+        $crate::workqueue!(
+            $name,
+            stack = $stack,
+            priority = $priority,
+            config = $crate::workq::WorkQueueConfig::DEFAULT
+        );
+    };
+    ($name:ident, stack = $stack:expr, priority = $priority:expr, config = $config:expr) => {
         static $name: $crate::workq::WorkQueue = {
             fn entry() {
                 $name.run();
             }
             $crate::thread!(THREAD, stack = $stack, priority = $priority, entry);
-            $crate::workq::WorkQueue::new(&THREAD)
+            $crate::workq::WorkQueue::with_config(&THREAD, $config)
         };
     };
 }
@@ -519,7 +640,16 @@ static SYSTEM_QUEUE: WorkQueue = {
         STACK.region()
     }
     static THREAD: Thread = Thread::new(entry, region, hermes_config::SYSTEM_WORKQUEUE_PRIORITY as u8);
-    WorkQueue::new(&THREAD)
+    WorkQueue::with_config(
+        &THREAD,
+        WorkQueueConfig {
+            no_yield: cfg!(CONFIG_SYSTEM_WORKQUEUE_NO_YIELD),
+            #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
+            work_timeout_ms: hermes_config::SYSTEM_WORKQUEUE_WORK_TIMEOUT_MS,
+            #[cfg(not(CONFIG_WORKQUEUE_WORK_TIMEOUT))]
+            work_timeout_ms: 0,
+        },
+    )
 };
 
 #[cfg(not(CONFIG_MULTITHREADING))]

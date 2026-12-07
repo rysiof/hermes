@@ -2447,6 +2447,10 @@ MUTATIONS = [
  ('kernel4: a heap canary never written', 'kernel/kcore/src/heap.rs', '        if self.canaries() {\n            memory.set(Self::canary_word(start, have), self.canary(start, have));\n        }\n', '', '//tests/kernel/heap:heap_canaries_qemu_x86_64'),
  ('kernel4: extreme hardening looks at nothing first', 'kernel/kcore/src/heap.rs', '        if self.hardening == Hardening::Extreme {\n            self.check(memory)?;\n        }', '', '//kernel/kcore:kcore_test'),
  ('kernel4: a heap wait that times out says would block', 'kernel/src/kheap.rs', '                        HeapError::WouldBlock => HeapError::TimedOut,', '                        HeapError::WouldBlock => HeapError::WouldBlock,', '//tests/kernel/heap:kheap_qemu_cortex_m3'),
+ ('kernel4: a work timeout never armed', 'kernel/src/workq.rs', '        arm_delay(guard, slot, millis_to_ticks(u64::from(self.config.work_timeout_ms)));\n', '', '//tests/kernel/workq:timeout_qemu_riscv64'),
+ ('kernel4: a work queue that ran too long goes on', 'kernel/src/workq.rs', '        thread::kill(id);\n', '', '//tests/kernel/workq:timeout_qemu_x86_64'),
+ ('kernel4: a work queue never yields between items', 'kernel/src/workq.rs', '                if more && !self.config.no_yield {', '                if false {', '//tests/kernel/workq:timeout_qemu_cortex_m3'),
+ ('kernel4: a work queue told not to yield yields', 'kernel/src/workq.rs', '                if more && !self.config.no_yield {', '                if more {', '//tests/kernel/workq:timeout_qemu_riscv32'),
 ]
 
 def host_test_limit(target):

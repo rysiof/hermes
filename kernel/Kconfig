@@ -681,6 +681,26 @@ config SYSTEM_WORKQUEUE_PRIORITY
 config MAX_DELAYABLE_WORK
 	int "Maximum number of distinct delayable work items"
 	default 8
+	help
+	  Triggered work items, and queues with a work timeout, take one each too.
+
+config SYSTEM_WORKQUEUE_NO_YIELD
+	bool "The system work queue runs all it has before its equals get a turn"
+	depends on MULTITHREADING
+
+config WORKQUEUE_WORK_TIMEOUT
+	bool "An item that runs too long is reported, and its queue's thread ended"
+	depends on MULTITHREADING
+	help
+	  A queue whose WorkQueueConfig has a work_timeout_ms times each item with one of the
+	  MAX_DELAYABLE_WORK timeouts. One running longer is printed, kept for
+	  WorkQueue::overran, and its queue's thread is ended from the timer's interrupt,
+	  wherever it's got to, as Zephyr's does. See section 7.70 of docs/DESIGN.md.
+
+config SYSTEM_WORKQUEUE_WORK_TIMEOUT_MS
+	int "Longest an item may run on the system work queue, in milliseconds; 0 for no limit"
+	default 0
+	depends on WORKQUEUE_WORK_TIMEOUT
 
 endif # WORKQUEUE
 

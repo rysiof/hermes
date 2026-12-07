@@ -343,7 +343,7 @@ mod mutex {
 
         /// Lets go of whatever a thread that will never run again was holding, so that those waiting
         /// aren't left waiting for good.
-        #[cfg(any(CONFIG_USERSPACE, CONFIG_SMP))]
+        #[cfg(any(CONFIG_USERSPACE, CONFIG_SMP, CONFIG_WORKQUEUE_WORK_TIMEOUT))]
         pub(crate) fn release_all_held(guard: &mut KernelGuard, thread: ThreadId) {
             while let Some(mutex) = thread::kernel(guard).held_mutex(thread) {
                 mutex.inner.get(&mut guard.token).depth = 0;
