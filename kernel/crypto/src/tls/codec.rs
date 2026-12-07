@@ -23,6 +23,11 @@ impl<'a> Reader<'a> {
         self.data.is_empty()
     }
 
+    /// How many bytes are left to read.
+    pub fn remaining(&self) -> usize {
+        self.data.len()
+    }
+
     pub fn bytes(&mut self, count: usize) -> Result<&'a [u8], Decode> {
         if count > self.data.len() {
             return Err(Decode);

@@ -1,27 +1,35 @@
-//! TLS 1.3 (RFC 8446), client and server, with nothing to do with sockets: bytes from the network go in,
-//! bytes for it come out, and application data goes both ways in between. `hermes::net::tls` puts a TCP
-//! stream on each side of it.
+//! TLS 1.3 (RFC 8446) and TLS 1.2 (RFC 5246), client and server, with nothing to do with sockets: bytes from
+//! the network go in, bytes for it come out, and application data goes both ways in between.
+//! `hermes::net::tls` puts a TCP stream on each side of it. DTLS 1.2 is `dtls`, on TLS 1.2's handshake.
 //!
 //! What it does, and nothing more:
 //!
-//! - TLS 1.3 only. A server that would only do 1.2 is refused with `protocol_version`.
-//! - TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256. Not TLS_AES_256_GCM_SHA384.
-//! - X25519 for key exchange, and nothing else, so a server that asks for another group by a
-//!   HelloRetryRequest is refused, and so is a client that offers no X25519 key.
+//! - Which version is the suites': a client offering suites of both says so, and takes what the server
+//!   picks, checking 1.3's downgrade sentinel if it offered 1.3 and got 1.2. A server does 1.3 if the
+//!   client offers it and they share a 1.3 suite, and 1.2 otherwise, if it has 1.2 suites.
+//! - TLS 1.3: TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256, X25519 and nothing else, so a
+//!   server that asks for another group by a HelloRetryRequest is refused, and so is a client that offers
+//!   no X25519 key. KeyUpdate in both directions.
+//! - TLS 1.2 (`v12`): ECDHE_ECDSA with AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 and AES-128-CCM-8, over
+//!   X25519 or P-256; PSK with AES-128-GCM and AES-128-CCM-8. The extended master secret (RFC 7627) is
+//!   required both ways, and renegotiation is refused: renegotiation_info is sent empty and has to come
+//!   back empty, and a HelloRequest or a second ClientHello is answered with `no_renegotiation`.
 //! - The server's certificate chain checked by `x509` against trust anchors built into the image, and
-//!   its CertificateVerify, by Ed25519 or ECDSA P-256 with SHA-256. No RSA.
-//! - No resumption, PSK or 0-RTT: session tickets are read and dropped. No client certificates: if a
-//!   server asks, the client says it has none. No ALPN, OCSP or other extensions.
-//! - KeyUpdate in both directions, and close_notify.
+//!   its signature, by Ed25519 or ECDSA P-256 with SHA-256. No RSA.
+//! - No resumption or 0-RTT: session tickets are read and dropped. No client certificates: if a server
+//!   asks, the client says it has none. No ALPN, OCSP or other extensions.
+//! - close_notify.
 //!
-//! A server here has one Ed25519 key and its chain, and sends no tickets.
+//! A server here has one key, Ed25519 or P-256, and its chain, or PSKs for TLS 1.2, and sends no tickets.
 //!
-//! Every failure sends the alert RFC 8446 says, if there's room, and the connection is finished.
+//! Every failure sends the alert the RFCs say, if there's room, and the connection is finished.
 
 mod client;
 mod codec;
+
 pub mod schedule;
 mod server;
+pub mod v12;
 
 #[cfg(test)]
 mod rfc8448;
@@ -29,7 +37,7 @@ mod rfc8448;
 mod tests;
 
 use crate::ed25519;
-use crate::hash::Sha256;
+use crate::hash::{Sha256, Sha384};
 use crate::x509::{self, PublicKey, SignatureAlgorithm, Trust, X509Error};
 use crate::x25519::SecretKey;
 use codec::{Decode, Full, Reader, Writer};
@@ -42,14 +50,16 @@ pub const MAX_FRAGMENT: usize = 1 << 14;
 pub const RECORD_OVERHEAD: usize = 5 + 256;
 /// Enough to hold any record a peer may send.
 pub const MAX_RECORD: usize = MAX_FRAGMENT + RECORD_OVERHEAD;
-/// What sealing adds to what's sent: a header, a content type and a tag.
-const SEAL_OVERHEAD: usize = 5 + 1 + 16;
+/// What sealing adds to what's sent at most: a header, and TLS 1.3's content type and tag, or TLS 1.2's
+/// explicit nonce and tag.
+const SEAL_OVERHEAD: usize = 5 + 8 + 16;
 
 const CONTENT_CHANGE_CIPHER_SPEC: u8 = 20;
 const CONTENT_ALERT: u8 = 21;
 const CONTENT_HANDSHAKE: u8 = 22;
 const CONTENT_APPLICATION_DATA: u8 = 23;
 
+const HELLO_REQUEST: u8 = 0;
 const CLIENT_HELLO: u8 = 1;
 const SERVER_HELLO: u8 = 2;
 const NEW_SESSION_TICKET: u8 = 4;
@@ -62,13 +72,19 @@ const KEY_UPDATE: u8 = 24;
 
 const EXTENSION_SERVER_NAME: u16 = 0;
 const EXTENSION_SUPPORTED_GROUPS: u16 = 10;
+const EXTENSION_EC_POINT_FORMATS: u16 = 11;
 const EXTENSION_SIGNATURE_ALGORITHMS: u16 = 13;
+const EXTENSION_EXTENDED_MASTER_SECRET: u16 = 23;
 const EXTENSION_SUPPORTED_VERSIONS: u16 = 43;
 const EXTENSION_KEY_SHARE: u16 = 51;
+const EXTENSION_RENEGOTIATION_INFO: u16 = 0xff01;
 
 const TLS13: u16 = 0x0304;
 const LEGACY_VERSION: u16 = 0x0303;
+const TLS12: u16 = 0x0303;
+const DTLS12: u16 = 0xfefd;
 const GROUP_X25519: u16 = 0x001d;
+const GROUP_SECP256R1: u16 = 0x0017;
 
 /// A ServerHello with this random is a HelloRetryRequest: SHA-256 of "HelloRetryRequest".
 const HELLO_RETRY_REQUEST: [u8; 32] = [
@@ -76,25 +92,99 @@ const HELLO_RETRY_REQUEST: [u8; 32] = [
     0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
 ];
 
+/// A cipher suite, of TLS 1.3 or of TLS 1.2. A configuration's list of them also says which versions it
+/// speaks, as Zephyr's `TLS_CIPHERSUITE_LIST` does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CipherSuite {
+    /// TLS 1.3's TLS_AES_128_GCM_SHA256.
     Aes128GcmSha256,
+    /// TLS 1.3's TLS_CHACHA20_POLY1305_SHA256.
     ChaCha20Poly1305Sha256,
+    /// TLS 1.2's TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256.
+    EcdheEcdsaAes128GcmSha256,
+    /// TLS 1.2's TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384.
+    EcdheEcdsaAes256GcmSha384,
+    /// TLS 1.2's TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256.
+    EcdheEcdsaChaCha20Poly1305Sha256,
+    /// TLS 1.2's TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8, LwM2M's for certificates.
+    EcdheEcdsaAes128Ccm8,
+    /// TLS 1.2's TLS_PSK_WITH_AES_128_GCM_SHA256.
+    PskAes128GcmSha256,
+    /// TLS 1.2's TLS_PSK_WITH_AES_128_CCM_8, LwM2M's for PSKs.
+    PskAes128Ccm8,
+}
+
+/// How a TLS 1.2 suite agrees on its premaster secret.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum KeyExchange {
+    /// Ephemeral X25519 or P-256, signed by the server's certificate's key.
+    EcdheEcdsa,
+    /// A pre-shared key and nothing else.
+    Psk,
 }
 
 impl CipherSuite {
+    pub const ALL: [CipherSuite; 8] = [
+        CipherSuite::Aes128GcmSha256,
+        CipherSuite::ChaCha20Poly1305Sha256,
+        CipherSuite::EcdheEcdsaAes128GcmSha256,
+        CipherSuite::EcdheEcdsaAes256GcmSha384,
+        CipherSuite::EcdheEcdsaChaCha20Poly1305Sha256,
+        CipherSuite::EcdheEcdsaAes128Ccm8,
+        CipherSuite::PskAes128GcmSha256,
+        CipherSuite::PskAes128Ccm8,
+    ];
+
     pub const fn code(self) -> u16 {
         match self {
             CipherSuite::Aes128GcmSha256 => 0x1301,
             CipherSuite::ChaCha20Poly1305Sha256 => 0x1303,
+            CipherSuite::EcdheEcdsaAes128GcmSha256 => 0xc02b,
+            CipherSuite::EcdheEcdsaAes256GcmSha384 => 0xc02c,
+            CipherSuite::EcdheEcdsaChaCha20Poly1305Sha256 => 0xcca9,
+            CipherSuite::EcdheEcdsaAes128Ccm8 => 0xc0ae,
+            CipherSuite::PskAes128GcmSha256 => 0x00a8,
+            CipherSuite::PskAes128Ccm8 => 0xc0a8,
         }
     }
 
-    fn from_code(code: u16) -> Option<Self> {
-        [CipherSuite::Aes128GcmSha256, CipherSuite::ChaCha20Poly1305Sha256]
-            .into_iter()
-            .find(|suite| suite.code() == code)
+    pub fn from_code(code: u16) -> Option<Self> {
+        Self::ALL.into_iter().find(|suite| suite.code() == code)
     }
+
+    /// Whether it's TLS 1.3's.
+    pub const fn is_tls13(self) -> bool {
+        matches!(self, CipherSuite::Aes128GcmSha256 | CipherSuite::ChaCha20Poly1305Sha256)
+    }
+
+    /// For TLS 1.2's suites, how they agree on keys.
+    pub const fn key_exchange(self) -> Option<KeyExchange> {
+        match self {
+            CipherSuite::Aes128GcmSha256 | CipherSuite::ChaCha20Poly1305Sha256 => None,
+            CipherSuite::PskAes128GcmSha256 | CipherSuite::PskAes128Ccm8 => Some(KeyExchange::Psk),
+            _ => Some(KeyExchange::EcdheEcdsa),
+        }
+    }
+
+    /// For TLS 1.2's suites, what records are protected with, and the PRF's hash.
+    pub const fn tls12(self) -> Option<(v12::record::Bulk, v12::prf::PrfHash)> {
+        use v12::prf::PrfHash::{Sha256, Sha384};
+        use v12::record::Bulk;
+        match self {
+            CipherSuite::Aes128GcmSha256 | CipherSuite::ChaCha20Poly1305Sha256 => None,
+            CipherSuite::EcdheEcdsaAes128GcmSha256 | CipherSuite::PskAes128GcmSha256 => Some((Bulk::Aes128Gcm, Sha256)),
+            CipherSuite::EcdheEcdsaAes256GcmSha384 => Some((Bulk::Aes256Gcm, Sha384)),
+            CipherSuite::EcdheEcdsaChaCha20Poly1305Sha256 => Some((Bulk::ChaCha20Poly1305, Sha256)),
+            CipherSuite::EcdheEcdsaAes128Ccm8 | CipherSuite::PskAes128Ccm8 => Some((Bulk::Aes128Ccm8, Sha256)),
+        }
+    }
+}
+
+/// Which version a connection agreed on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Version {
+    Tls13,
+    Tls12,
 }
 
 /// What a CertificateVerify can be signed with.
@@ -137,8 +227,10 @@ pub enum Alert {
     DecryptError,
     ProtocolVersion,
     InternalError,
+    NoRenegotiation,
     MissingExtension,
     UnsupportedExtension,
+    UnknownPskIdentity,
     Other(u8),
 }
 
@@ -159,8 +251,10 @@ impl Alert {
             Alert::DecryptError => 51,
             Alert::ProtocolVersion => 70,
             Alert::InternalError => 80,
+            Alert::NoRenegotiation => 100,
             Alert::MissingExtension => 109,
             Alert::UnsupportedExtension => 110,
+            Alert::UnknownPskIdentity => 115,
             Alert::Other(code) => code,
         }
     }
@@ -181,8 +275,10 @@ impl Alert {
             Alert::DecryptError,
             Alert::ProtocolVersion,
             Alert::InternalError,
+            Alert::NoRenegotiation,
             Alert::MissingExtension,
             Alert::UnsupportedExtension,
+            Alert::UnknownPskIdentity,
         ]
         .into_iter()
         .find(|alert| alert.code() == code)
@@ -203,6 +299,8 @@ pub enum TlsError {
     TooBig,
     /// It's been closed, from this end.
     Closed,
+    /// Asked of a connection whose version hasn't got it, such as a KeyUpdate in TLS 1.2.
+    Unsupported,
 }
 
 impl From<Decode> for TlsError {
@@ -217,32 +315,75 @@ impl From<Full> for TlsError {
     }
 }
 
+/// A pre-shared key and the identity it goes by, for TLS 1.2's PSK suites.
+#[derive(Clone, Copy, Debug)]
+pub struct Psk<'a> {
+    pub identity: &'a [u8],
+    pub key: &'a [u8],
+}
+
+/// The longest PSK taken, as mbedTLS's default.
+pub const MAX_PSK: usize = 64;
+
+/// Whether a client checks the server's certificate: Zephyr's `TLS_PEER_VERIFY`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PeerVerify {
+    /// The chain is checked against the anchors and the name, and a failure fails the handshake.
+    Required,
+    /// Nothing about the certificate is checked but that its key signed the handshake: anyone in the
+    /// middle can be the server. For tests, and for what's authenticated some other way.
+    None,
+}
+
 /// What a client trusts, and whom it's talking to.
 #[derive(Clone, Copy, Debug)]
 pub struct ClientConfig<'a> {
     /// The name the certificate has to be for, which also goes in server_name if it's a DNS name.
     pub server_name: &'a str,
     pub trust: Trust<'a>,
-    /// In order of preference.
+    /// In order of preference, of either version or both.
     pub cipher_suites: &'a [CipherSuite],
-    /// What the server may sign its CertificateVerify with.
+    /// What the server may sign with.
     pub signature_schemes: &'a [SignatureScheme],
+    /// For TLS 1.2's PSK suites, which are only offered if there's one.
+    pub psk: Option<Psk<'a>>,
+    pub peer_verify: PeerVerify,
 }
 
-/// Both suites, AES first.
+/// TLS 1.3's suites, AES first.
 pub const DEFAULT_SUITES: &[CipherSuite] = &[CipherSuite::Aes128GcmSha256, CipherSuite::ChaCha20Poly1305Sha256];
+/// TLS 1.2's suites with certificates, AES-128-GCM first.
+pub const TLS12_SUITES: &[CipherSuite] = &[
+    CipherSuite::EcdheEcdsaAes128GcmSha256,
+    CipherSuite::EcdheEcdsaChaCha20Poly1305Sha256,
+    CipherSuite::EcdheEcdsaAes256GcmSha384,
+    CipherSuite::EcdheEcdsaAes128Ccm8,
+];
+/// TLS 1.2's PSK suites, CCM-8 first, as LwM2M wants.
+pub const PSK_SUITES: &[CipherSuite] = &[CipherSuite::PskAes128Ccm8, CipherSuite::PskAes128GcmSha256];
+/// Both versions, 1.3 first.
+pub const BOTH_VERSIONS: &[CipherSuite] = &[
+    CipherSuite::Aes128GcmSha256,
+    CipherSuite::ChaCha20Poly1305Sha256,
+    CipherSuite::EcdheEcdsaAes128GcmSha256,
+    CipherSuite::EcdheEcdsaChaCha20Poly1305Sha256,
+    CipherSuite::EcdheEcdsaAes256GcmSha384,
+    CipherSuite::EcdheEcdsaAes128Ccm8,
+];
 /// Both signatures.
 pub const DEFAULT_SCHEMES: &[SignatureScheme] = &[SignatureScheme::Ed25519, SignatureScheme::EcdsaP256Sha256];
 
 impl<'a> ClientConfig<'a> {
-    /// For `server_name`, trusting `anchors`, with every suite and signature there is, and no time to
-    /// check validity against: see `at`.
+    /// For `server_name`, trusting `anchors`, with TLS 1.3's suites and every signature there is, and no
+    /// time to check validity against: see `at`.
     pub const fn new(server_name: &'a str, anchors: &'a [&'a [u8]]) -> Self {
         Self {
             server_name,
             trust: Trust { anchors, now: None },
             cipher_suites: DEFAULT_SUITES,
             signature_schemes: DEFAULT_SCHEMES,
+            psk: None,
+            peer_verify: PeerVerify::Required,
         }
     }
 
@@ -251,17 +392,114 @@ impl<'a> ClientConfig<'a> {
         self.trust.now = Some(now);
         self
     }
+
+    /// The suites it would offer: TLS 1.2's PSK suites only with a PSK, and in DTLS, TLS 1.2's alone.
+    fn offers(&self, dtls: bool) -> impl Iterator<Item = CipherSuite> + '_ {
+        let psk = self.psk.is_some();
+        self.cipher_suites
+            .iter()
+            .copied()
+            .filter(move |suite| match suite.key_exchange() {
+                None => !dtls,
+                Some(KeyExchange::Psk) => psk,
+                Some(KeyExchange::EcdheEcdsa) => true,
+            })
+    }
+
+    fn offers_where(&self, dtls: bool, which: impl Fn(CipherSuite) -> bool) -> bool {
+        self.offers(dtls).any(which)
+    }
+}
+
+/// The key a server signs with.
+#[derive(Clone, Copy, Debug)]
+pub enum ServerKey<'a> {
+    Ed25519(&'a ed25519::SigningKey),
+    P256(&'a crate::p256::SigningKey),
+}
+
+impl ServerKey<'_> {
+    fn scheme(self) -> SignatureScheme {
+        match self {
+            ServerKey::Ed25519(_) => SignatureScheme::Ed25519,
+            ServerKey::P256(_) => SignatureScheme::EcdsaP256Sha256,
+        }
+    }
+
+    /// Signs `message` into `out`, which is enough for either: ECDSA's in DER, as TLS has it.
+    fn sign(self, message: &[u8], out: &mut [u8; 72]) -> usize {
+        match self {
+            ServerKey::Ed25519(key) => {
+                out[..64].copy_from_slice(&key.sign(message));
+                64
+            }
+            ServerKey::P256(key) => ecdsa_der(&key.sign_sha256(message), out),
+        }
+    }
+}
+
+/// An ECDSA signature as DER: a SEQUENCE of two INTEGERs, each as short as it can be and positive.
+fn ecdsa_der(fixed: &[u8; 64], out: &mut [u8; 72]) -> usize {
+    let mut at = 2;
+    for half in fixed.chunks(32) {
+        let skip = half.iter().position(|byte| *byte != 0).unwrap_or(31);
+        let value = &half[skip..];
+        let pad = usize::from(value[0] & 0x80 != 0);
+        out[at] = 0x02;
+        out[at + 1] = (value.len() + pad) as u8;
+        out[at + 2] = 0;
+        out[at + 2 + pad..at + 2 + pad + value.len()].copy_from_slice(value);
+        at += 2 + pad + value.len();
+    }
+    out[0] = 0x30;
+    out[1] = (at - 2) as u8;
+    at
 }
 
 /// What a server has to show.
 #[derive(Clone, Copy, Debug)]
 pub struct ServerConfig<'a> {
-    /// DER, the leaf first, then whatever a client needs to reach its anchor.
+    /// DER, the leaf first, then whatever a client needs to reach its anchor. Empty for PSKs alone.
     pub certificate_chain: &'a [&'a [u8]],
-    /// The leaf's key.
-    pub key: &'a ed25519::SigningKey,
-    /// In order of preference.
+    /// The leaf's key, if there's a chain.
+    pub key: Option<ServerKey<'a>>,
+    /// In order of preference, of either version or both.
     pub cipher_suites: &'a [CipherSuite],
+    /// The PSKs it knows, for TLS 1.2's PSK suites.
+    pub psks: &'a [Psk<'a>],
+}
+
+/// The hash of the handshake so far, with both hashes a suite might want, as which isn't known until
+/// the ServerHello.
+#[derive(Clone, Default)]
+pub(crate) struct Transcript {
+    sha256: Sha256,
+    sha384: Sha384,
+}
+
+impl Transcript {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn update(&mut self, data: &[u8]) {
+        self.sha256.update(data);
+        self.sha384.update(data);
+    }
+
+    /// SHA-256's, which is all TLS 1.3's suites here use.
+    pub(crate) fn peek(&self) -> [u8; 32] {
+        self.sha256.peek()
+    }
+
+    /// The one `hash` says, into `out`.
+    pub(crate) fn peek_with<'o>(&self, hash: v12::prf::PrfHash, out: &'o mut [u8; 48]) -> &'o [u8] {
+        match hash {
+            v12::prf::PrfHash::Sha256 => out[..32].copy_from_slice(&self.sha256.peek()),
+            v12::prf::PrfHash::Sha384 => *out = self.sha384.peek(),
+        }
+        &out[..hash.output_len()]
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -273,6 +511,8 @@ enum State {
     ClientWaitFinished,
     ServerWaitClientHello,
     ServerWaitFinished,
+    /// TLS 1.2's handshake, which `Core::v12` has.
+    Tls12,
     Connected,
     Failed(TlsError),
 }
@@ -313,6 +553,8 @@ impl PeerKey {
 /// The secrets of one handshake, wiped when it's over.
 #[derive(Default)]
 struct Secrets {
+    /// The ephemeral key's bytes, for TLS 1.2's ECDHE, by X25519 or P-256.
+    ephemeral: [u8; 32],
     master: Secret,
     client_handshake: Secret,
     server_handshake: Secret,
@@ -322,6 +564,7 @@ struct Secrets {
 
 impl Drop for Secrets {
     fn drop(&mut self) {
+        self.ephemeral.zeroize();
         self.master.zeroize();
         self.client_handshake.zeroize();
         self.server_handshake.zeroize();
@@ -339,10 +582,15 @@ struct Core<'a> {
     session_id: [u8; 32],
     session_id_length: usize,
     suite: CipherSuite,
-    transcript: Sha256,
+    transcript: Transcript,
     secrets: Secrets,
     read: Option<RecordKeys>,
     write: Option<RecordKeys>,
+    /// TLS 1.2's handshake, once a ServerHello or ClientHello has chosen it.
+    v12: Option<v12::Handshake<'a>>,
+    /// TLS 1.2's keys and sequence numbers, each direction's from its ChangeCipherSpec on.
+    read12: Option<v12::Keys>,
+    write12: Option<v12::Keys>,
     peer_key: Option<PeerKey>,
     certificate_requested: Option<([u8; 255], usize)>,
     peer_closed: bool,
@@ -365,7 +613,7 @@ impl Out<'_> {
         &mut self,
         keys: Option<&mut RecordKeys>,
         content: u8,
-        transcript: Option<&mut Sha256>,
+        transcript: Option<&mut Transcript>,
         body: impl FnOnce(&mut Writer) -> Result<(), Full>,
     ) -> Result<(), TlsError> {
         let start = *self.length;
@@ -403,13 +651,88 @@ impl Out<'_> {
     fn handshake(
         &mut self,
         keys: Option<&mut RecordKeys>,
-        transcript: &mut Sha256,
+        transcript: &mut Transcript,
         kind: u8,
         body: impl FnOnce(&mut Writer) -> Result<(), Full>,
     ) -> Result<(), TlsError> {
         self.record(keys, CONTENT_HANDSHAKE, Some(transcript), |writer| {
             writer.u8(kind)?;
             writer.vector(3, body)
+        })
+    }
+}
+
+impl Out<'_> {
+    /// A TLS 1.2 record of `content`, protected if there are keys, with what `body` writes in it.
+    fn record12(
+        &mut self,
+        keys: Option<&mut v12::Keys>,
+        content: u8,
+        transcript: Option<&mut Transcript>,
+        body: impl FnOnce(&mut Writer) -> Result<(), Full>,
+    ) -> Result<(), TlsError> {
+        let start = *self.length;
+        let bulk = keys.as_ref().map(|keys| keys.protection.bulk());
+        let (explicit, tag) = bulk.map_or((0, 0), |bulk| (bulk.explicit_len(), bulk.tag_len()));
+        let at = start + 5 + explicit;
+        if at > self.buffer.len() {
+            return Err(TlsError::TooBig);
+        }
+        let mut writer = Writer::new(self.buffer, at);
+        body(&mut writer)?;
+        let plain_end = writer.position();
+        let plain = plain_end - at;
+        if let Some(transcript) = transcript {
+            transcript.update(&self.buffer[at..plain_end]);
+        }
+        let end = plain_end + tag;
+        if end > self.buffer.len() || plain > MAX_FRAGMENT {
+            return Err(TlsError::TooBig);
+        }
+        if let Some(keys) = keys {
+            keys.protection
+                .seal(keys.sequence, content, TLS12, &mut self.buffer[start + 5..end], plain);
+            keys.sequence += 1;
+        }
+        self.buffer[start..start + 5].copy_from_slice(&record_header(content, end - start - 5));
+        *self.length = end;
+        Ok(())
+    }
+}
+
+/// TLS 1.2's handshake, writing to a stream.
+struct StreamFlight<'o, 'b> {
+    out: &'o mut Out<'b>,
+    write: &'o mut Option<v12::Keys>,
+}
+
+impl v12::Flight for StreamFlight<'_, '_> {
+    fn message(
+        &mut self,
+        transcript: &mut Transcript,
+        kind: u8,
+        body: impl FnOnce(&mut Writer) -> Result<(), Full>,
+    ) -> Result<(), TlsError> {
+        self.out
+            .record12(self.write.as_mut(), CONTENT_HANDSHAKE, Some(transcript), |writer| {
+                writer.u8(kind)?;
+                writer.vector(3, body)
+            })
+    }
+
+    fn change_cipher_spec(&mut self, keys: v12::record::Protection) -> Result<(), TlsError> {
+        self.out
+            .record12(self.write.as_mut(), CONTENT_CHANGE_CIPHER_SPEC, None, |writer| {
+                writer.u8(1)
+            })?;
+        *self.write = Some(v12::Keys::new(keys));
+        Ok(())
+    }
+
+    fn warn(&mut self, alert: Alert) -> Result<(), TlsError> {
+        self.out.record12(self.write.as_mut(), CONTENT_ALERT, None, |writer| {
+            writer.u8(1)?;
+            writer.u8(alert.code())
         })
     }
 }
@@ -462,6 +785,85 @@ fn dns_name(name: &str) -> Option<&[u8]> {
     (!name.is_empty() && name.parse::<core::net::IpAddr>().is_err()).then_some(name.as_bytes())
 }
 
+/// A ClientHello's body, for whatever `config` offers: TLS 1.3 if it has 1.3's suites and `share` is
+/// the X25519 key to offer, TLS 1.2 if it has 1.2's, and DTLS 1.2 alone if there's a `cookie`, empty or not.
+fn write_client_hello(
+    w: &mut Writer,
+    config: &ClientConfig<'_>,
+    random: &[u8; 32],
+    share: Option<&[u8; 32]>,
+    cookie: Option<&[u8]>,
+) -> Result<(), Full> {
+    let dtls = cookie.is_some();
+    let tls13 = share.is_some() && config.offers_where(dtls, CipherSuite::is_tls13);
+    let tls12 = config.offers_where(dtls, |suite| !suite.is_tls13());
+    let ecdhe = config.offers_where(dtls, |suite| suite.key_exchange() == Some(KeyExchange::EcdheEcdsa));
+    w.u16(if dtls { DTLS12 } else { LEGACY_VERSION })?;
+    w.bytes(random)?;
+    // No session ID, so no middlebox compatibility mode, and nothing to resume.
+    w.vector(1, |_| Ok(()))?;
+    if let Some(cookie) = cookie {
+        w.vector(1, |w| w.bytes(cookie))?;
+    }
+    w.vector(2, |w| {
+        config
+            .offers(dtls)
+            .filter(|suite| tls13 || !suite.is_tls13())
+            .try_for_each(|suite| w.u16(suite.code()))
+    })?;
+    w.vector(1, |w| w.u8(0))?;
+    w.vector(2, |w| {
+        if let Some(name) = dns_name(config.server_name) {
+            extension(w, EXTENSION_SERVER_NAME, |w| {
+                w.vector(2, |w| {
+                    w.u8(0)?;
+                    w.vector(2, |w| w.bytes(name))
+                })
+            })?;
+        }
+        if tls13 || ecdhe {
+            extension(w, EXTENSION_SUPPORTED_GROUPS, |w| {
+                w.vector(2, |w| {
+                    w.u16(GROUP_X25519)?;
+                    if ecdhe { w.u16(GROUP_SECP256R1) } else { Ok(()) }
+                })
+            })?;
+            extension(w, EXTENSION_SIGNATURE_ALGORITHMS, |w| {
+                w.vector(2, |w| {
+                    config
+                        .signature_schemes
+                        .iter()
+                        .try_for_each(|scheme| w.u16(scheme.code()))
+                })
+            })?;
+        }
+        if ecdhe {
+            // Uncompressed points only, as RFC 8422 has them.
+            extension(w, EXTENSION_EC_POINT_FORMATS, |w| w.vector(1, |w| w.u8(0)))?;
+        }
+        if tls12 {
+            extension(w, EXTENSION_EXTENDED_MASTER_SECRET, |_| Ok(()))?;
+            // Empty: this is no renegotiation, and there won't be one.
+            extension(w, EXTENSION_RENEGOTIATION_INFO, |w| w.vector(1, |_| Ok(())))?;
+        }
+        if let (true, Some(share)) = (tls13, share) {
+            extension(w, EXTENSION_SUPPORTED_VERSIONS, |w| {
+                w.vector(1, |w| {
+                    w.u16(TLS13)?;
+                    if tls12 { w.u16(TLS12) } else { Ok(()) }
+                })
+            })?;
+            extension(w, EXTENSION_KEY_SHARE, |w| {
+                w.vector(2, |w| {
+                    w.u16(GROUP_X25519)?;
+                    w.vector(2, |w| w.bytes(share))
+                })
+            })?;
+        }
+        Ok(())
+    })
+}
+
 fn extension(writer: &mut Writer, kind: u16, body: impl FnOnce(&mut Writer) -> Result<(), Full>) -> Result<(), Full> {
     writer.u16(kind)?;
     writer.vector(2, body)
@@ -497,6 +899,14 @@ impl<'a> Core<'a> {
         hello.copy_from_slice(&random[..32]);
         let mut key = [0; 32];
         key.copy_from_slice(&random[32..]);
+        let secrets = Secrets {
+            ephemeral: key,
+            master: [0; 32],
+            client_handshake: [0; 32],
+            server_handshake: [0; 32],
+            client_application: [0; 32],
+            server_application: [0; 32],
+        };
         Self {
             role,
             state,
@@ -505,10 +915,13 @@ impl<'a> Core<'a> {
             session_id: [0; 32],
             session_id_length: 0,
             suite: CipherSuite::Aes128GcmSha256,
-            transcript: Sha256::new(),
-            secrets: Secrets::default(),
+            transcript: Transcript::new(),
+            secrets,
             read: None,
             write: None,
+            v12: None,
+            read12: None,
+            write12: None,
             peer_key: None,
             certificate_requested: None,
             peer_closed: false,
@@ -544,8 +957,19 @@ impl<'a> Core<'a> {
     fn on_message<const SERVER: bool>(&mut self, message: &[u8], out: &mut Out<'_>) -> Result<bool, TlsError> {
         let kind = message[0];
         let body = &message[4..];
+        if let Some(engine) = self.v12.as_mut() {
+            let mut flight = StreamFlight {
+                out,
+                write: &mut self.write12,
+            };
+            engine.on_message::<SERVER>(kind, body, &[message], &mut flight)?;
+            if engine.is_connected() {
+                self.state = State::Connected;
+            }
+            return Ok(false);
+        }
         match (self.state, kind) {
-            (State::ClientWaitServerHello, SERVER_HELLO) => self.client_server_hello(message, body),
+            (State::ClientWaitServerHello, SERVER_HELLO) => self.client_server_hello(message, body, out),
             (State::ClientWaitEncryptedExtensions, ENCRYPTED_EXTENSIONS) => {
                 self.client_encrypted_extensions(message, body)
             }
@@ -605,7 +1029,7 @@ impl<'a> Core<'a> {
 
     fn send_key_update(&mut self, ask_peer: bool, out: &mut Out<'_>) -> Result<(), TlsError> {
         // A KeyUpdate isn't part of the handshake's transcript, so this one goes in a throwaway.
-        let mut unused = Sha256::new();
+        let mut unused = Transcript::new();
         out.handshake(self.write.as_mut(), &mut unused, KEY_UPDATE, |writer| {
             writer.u8(ask_peer.into())
         })?;
@@ -644,8 +1068,12 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
     }
 
     /// A client, with its ClientHello waiting to go. `random` has to come from a CSPRNG: it's the hello's
-    /// random and the X25519 key.
+    /// random and the ephemeral key. A configuration with nothing to offer, such as PSK suites alone and no
+    /// PSK, is `Unsupported`.
     pub fn client(config: ClientConfig<'a>, random: [u8; 64], buffers: Buffers<B>) -> Result<Self, TlsError> {
+        if config.offers(false).next().is_none() {
+            return Err(TlsError::Unsupported);
+        }
         let mut connection = Self::new(
             Core::new(Role::Client(config), random, State::ClientWaitServerHello),
             buffers,
@@ -681,11 +1109,23 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
 
     /// The suite agreed on, once there is one.
     pub fn suite(&self) -> Option<CipherSuite> {
+        if let Some(engine) = &self.core.v12 {
+            return Some(engine.suite());
+        }
         (!matches!(
             self.core.state,
             State::ClientWaitServerHello | State::ServerWaitClientHello
         ))
         .then_some(self.core.suite)
+    }
+
+    /// The version agreed on, once there is one.
+    pub fn version(&self) -> Option<Version> {
+        if self.core.v12.is_some() {
+            Some(Version::Tls12)
+        } else {
+            self.suite().map(|_| Version::Tls13)
+        }
     }
 
     /// What's waiting to go to the network.
@@ -771,9 +1211,15 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
             buffer: self.tx.as_mut(),
             length: &mut self.tx_length,
         };
-        out.record(self.core.write.as_mut(), CONTENT_APPLICATION_DATA, None, |writer| {
-            writer.bytes(&data[..count])
-        })?;
+        if self.core.v12.is_some() {
+            out.record12(self.core.write12.as_mut(), CONTENT_APPLICATION_DATA, None, |writer| {
+                writer.bytes(&data[..count])
+            })?;
+        } else {
+            out.record(self.core.write.as_mut(), CONTENT_APPLICATION_DATA, None, |writer| {
+                writer.bytes(&data[..count])
+            })?;
+        }
         Ok(count)
     }
 
@@ -781,6 +1227,9 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
     pub fn update_keys(&mut self, ask_peer: bool) -> Result<(), TlsError> {
         if self.core.state != State::Connected || self.core.closed {
             return Err(self.error().unwrap_or(TlsError::Closed));
+        }
+        if self.core.v12.is_some() {
+            return Err(TlsError::Unsupported);
         }
         let mut out = Out {
             buffer: self.tx.as_mut(),
@@ -804,10 +1253,15 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
             buffer: self.tx.as_mut(),
             length: &mut self.tx_length,
         };
-        let _ = out.record(self.core.write.as_mut(), CONTENT_ALERT, None, |writer| {
+        let body = |writer: &mut Writer| {
             writer.u8(level)?;
             writer.u8(alert.code())
-        });
+        };
+        let _ = if self.core.v12.is_some() {
+            out.record12(self.core.write12.as_mut(), CONTENT_ALERT, None, body)
+        } else {
+            out.record(self.core.write.as_mut(), CONTENT_ALERT, None, body)
+        };
     }
 
     fn fail(&mut self, error: TlsError) -> TlsError {
@@ -825,7 +1279,7 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
                 _ => Alert::BadCertificate,
             }),
             TlsError::TooBig => Some(Alert::InternalError),
-            TlsError::Received(_) | TlsError::Closed => None,
+            TlsError::Received(_) | TlsError::Closed | TlsError::Unsupported => None,
         };
         if let Some(alert) = alert
             && !self.core.closed
@@ -874,6 +1328,9 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
         }
         let body = start + 5..start + 5 + length;
         self.rx_start = body.end;
+        if self.core.v12.is_some() {
+            return self.next_record12(header, body);
+        }
         let encrypted = self.core.read.is_some();
         match content {
             CONTENT_CHANGE_CIPHER_SPEC => {
@@ -915,6 +1372,44 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
         }
     }
 
+    /// A TLS 1.2 record, once a hello has chosen 1.2.
+    fn next_record12(&mut self, header: [u8; 5], body: core::ops::Range<usize>) -> Result<bool, TlsError> {
+        let content = header[0];
+        if header[1..3] != TLS12.to_be_bytes() {
+            return Err(TlsError::Sent(Alert::ProtocolVersion));
+        }
+        if content == CONTENT_CHANGE_CIPHER_SPEC {
+            // Keys change here, so no handshake message may be split across it.
+            if self.rx.as_ref()[body] != [1] || self.hs_length != 0 || self.core.read12.is_some() {
+                return Err(TlsError::Sent(Alert::UnexpectedMessage));
+            }
+            let engine = self.core.v12.as_mut().expect("TLS 1.2");
+            let keys = engine.on_change_cipher_spec()?;
+            self.core.read12 = Some(v12::Keys::new(keys));
+            return Ok(true);
+        }
+        let range = match self.core.read12.as_mut() {
+            Some(keys) => {
+                let opened = keys
+                    .protection
+                    .open(keys.sequence, content, TLS12, &mut self.rx.as_mut()[body.clone()])
+                    .map_err(|_| TlsError::Sent(Alert::BadRecordMac))?;
+                keys.sequence += 1;
+                body.start + opened.start..body.start + opened.end
+            }
+            None if matches!(content, CONTENT_HANDSHAKE | CONTENT_ALERT) => body,
+            None => return Err(TlsError::Sent(Alert::UnexpectedMessage)),
+        };
+        if range.len() > MAX_FRAGMENT {
+            return Err(TlsError::Sent(Alert::RecordOverflow));
+        }
+        match content {
+            CONTENT_HANDSHAKE | CONTENT_ALERT | CONTENT_APPLICATION_DATA => self.inner(content, range)?,
+            _ => return Err(TlsError::Sent(Alert::UnexpectedMessage)),
+        }
+        Ok(true)
+    }
+
     /// What a record held, once opened: its content type and where it is in `rx`.
     fn inner(&mut self, content: u8, range: core::ops::Range<usize>) -> Result<(), TlsError> {
         match content {
@@ -943,6 +1438,8 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
                     }
                     // user_canceled, which is followed by close_notify.
                     Alert::Other(90) => Ok(()),
+                    // A TLS 1.2 server that wanted to renegotiate, having been told no, carrying on.
+                    Alert::NoRenegotiation if alert[0] == 1 => Ok(()),
                     alert => Err(TlsError::Received(alert)),
                 }
             }

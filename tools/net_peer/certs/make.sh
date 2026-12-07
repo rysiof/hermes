@@ -68,4 +68,6 @@ for name in ca-ed25519 ca-p256 ca-other inter-p256 server-ed25519 server-p256 ex
 done
 # The image's own server key: an Ed25519 seed is the last 32 bytes of its PKCS #8 DER.
 openssl pkey -in server-ed25519.key -outform DER | tail -c 32 > server-ed25519.seed
+# And the P-256 one: the private key of SEC 1's ECPrivateKey, after its seven bytes of header.
+openssl ec -in server-p256.key -outform DER | tail -c +8 | head -c 32 > server-p256.scalar
 rm -f ./*.csr ./*.srl

@@ -33,19 +33,26 @@ impl<'a> Core<'a> {
         if compression != [0] {
             return Err(TlsError::Sent(Alert::IllegalParameter));
         }
-        let (mut tls13, mut ed25519, mut share) = (false, false, None);
+        let wanted = config.key.map(ServerKey::scheme);
+        let (mut tls13, mut signable, mut share) = (false, false, None);
+        // Without supported_versions, a client of 1.2 says so by its legacy version alone.
+        let mut client_tls12 = None;
         extensions(list, |kind, mut data| {
             match kind {
                 EXTENSION_SUPPORTED_VERSIONS => {
                     let mut versions = Reader::new(data.vec8()?);
+                    let mut has_tls12 = false;
                     while !versions.is_empty() {
-                        tls13 |= versions.u16()? == TLS13;
+                        let version = versions.u16()?;
+                        tls13 |= version == TLS13;
+                        has_tls12 |= version == TLS12;
                     }
+                    client_tls12 = Some(has_tls12);
                 }
                 EXTENSION_SIGNATURE_ALGORITHMS => {
                     let mut schemes = Reader::new(data.vec16()?);
                     while !schemes.is_empty() {
-                        ed25519 |= schemes.u16()? == SignatureScheme::Ed25519.code();
+                        signable |= Some(schemes.u16()?) == wanted.map(SignatureScheme::code);
                     }
                 }
                 EXTENSION_KEY_SHARE => {
@@ -65,18 +72,39 @@ impl<'a> Core<'a> {
             }
             Ok(data.finish()?)
         })?;
-        if !tls13 {
-            return Err(TlsError::Sent(Alert::ProtocolVersion));
-        }
-        let suite = config
+        let tls13_suite = config
             .cipher_suites
             .iter()
             .copied()
-            .find(|suite| suites.chunks(2).any(|code| code == suite.code().to_be_bytes()))
-            .ok_or(TlsError::Sent(Alert::HandshakeFailure))?;
+            .filter(|suite| suite.is_tls13())
+            .find(|suite| suites.chunks(2).any(|code| code == suite.code().to_be_bytes()));
+        let tls12 = config.cipher_suites.iter().any(|suite| !suite.is_tls13());
+        let tls13_too = config.cipher_suites.iter().any(|suite| suite.is_tls13());
+        // The version first, then the suite: a client of 1.3 gets 1.3 if this server does it at all.
+        if !tls13 || !tls13_too {
+            // TLS 1.2, if this server does it, has its own handshake from here.
+            if !tls12 || client_tls12 == Some(false) {
+                return Err(TlsError::Sent(Alert::ProtocolVersion));
+            }
+            let mut engine = v12::Handshake::server(config, self.random, self.secrets.ephemeral, tls13_too, false);
+            #[cfg(test)]
+            {
+                engine.wrong_finished = self.wrong_finished;
+            }
+            let mut flight = StreamFlight {
+                out,
+                write: &mut self.write12,
+            };
+            engine.on_message::<true>(CLIENT_HELLO, body, &[message], &mut flight)?;
+            self.v12 = Some(engine);
+            self.state = State::Tls12;
+            return Ok(false);
+        }
+        let suite = tls13_suite.ok_or(TlsError::Sent(Alert::HandshakeFailure))?;
         // No HelloRetryRequest to ask for an X25519 key: a client without one is refused.
         let share = share.ok_or(TlsError::Sent(Alert::HandshakeFailure))?;
-        if !ed25519 {
+        let key = config.key.ok_or(TlsError::Sent(Alert::HandshakeFailure))?;
+        if !signable || config.certificate_chain.is_empty() {
             return Err(TlsError::Sent(Alert::HandshakeFailure));
         }
         let mut shared = self
@@ -125,12 +153,11 @@ impl<'a> Core<'a> {
                 })
             })
         })?;
-        let signature = config
-            .key
-            .sign(&verify_content(SERVER_CONTEXT, &self.transcript.peek()));
+        let mut signature = [0; 72];
+        let length = key.sign(&verify_content(SERVER_CONTEXT, &self.transcript.peek()), &mut signature);
         out.handshake(self.write.as_mut(), &mut self.transcript, CERTIFICATE_VERIFY, |w| {
-            w.u16(SignatureScheme::Ed25519.code())?;
-            w.vector(2, |w| w.bytes(&signature))
+            w.u16(key.scheme().code())?;
+            w.vector(2, |w| w.bytes(&signature[..length]))
         })?;
         let finished = self.finished(&self.secrets.server_handshake);
         out.handshake(self.write.as_mut(), &mut self.transcript, FINISHED, |w| {

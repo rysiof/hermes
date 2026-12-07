@@ -3,7 +3,7 @@ load("@rules_rust//rust:defs.bzl", "rust_library")
 # The certificates TLS is tested with, made by make.sh: for the peer to serve, and images to trust.
 filegroup(
     name = "certs",
-    srcs = glob(["*.der", "*.pem", "*.key", "*.seed"]),
+    srcs = glob(["*.der", "*.pem", "*.key", "*.seed", "*.scalar"]),
     visibility = ["//visibility:public"],
 )
 
@@ -11,7 +11,7 @@ filegroup(
 rust_library(
     name = "test_certs",
     srcs = ["lib.rs"],
-    compile_data = glob(["*.der", "*.seed"]),
+    compile_data = glob(["*.der", "*.seed", "*.scalar"]),
     crate_name = "hermes_test_certs",
     edition = "2024",
     visibility = ["//visibility:public"],

@@ -46,13 +46,16 @@ fn client_config<'a>(name: &'a str, anchors: &'a [&'a [u8]], suites: &'a [Cipher
         },
         cipher_suites: suites,
         signature_schemes: SCHEMES,
+        psk: None,
+        peer_verify: PeerVerify::Required,
     }
 }
 
 fn server_config<'a>(key: &'a ed25519::SigningKey, suites: &'a [CipherSuite]) -> ServerConfig<'a> {
     ServerConfig {
         certificate_chain: &[SERVER_ED25519],
-        key,
+        key: Some(ServerKey::Ed25519(key)),
+        psks: &[],
         cipher_suites: suites,
     }
 }

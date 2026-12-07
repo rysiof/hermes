@@ -45,7 +45,8 @@ hermes::ktest! {
             config.cipher_suites = core::slice::from_ref(suite);
             let server_config = ServerConfig {
                 certificate_chain: &[SERVER_ED25519],
-                key: &key,
+                key: Some(hermes_crypto::tls::ServerKey::Ed25519(&key)),
+                psks: &[],
                 cipher_suites: DEFAULT_SUITES,
             };
             let millis = hermes::time::uptime_millis();
