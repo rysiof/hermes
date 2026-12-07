@@ -2461,6 +2461,8 @@ MUTATIONS = [
  ("kernel4: riscv's fault leaves its trap frame as the frame pointer", 'arch/riscv/src/lib.rs', '    LX s0, 16*XLEN(s0)\n', '', '//tests/meta:backtrace_qemu_riscv64'),
  ('kernel4: no frame pointers kept', 'tools/kconfig/kconfiggen.py', '        lines.append("-Cforce-frame-pointers=yes")', '        pass', '//tests/meta:backtrace_qemu_riscv32'),
  ('kernel4: a thread ended on another cpu goes on with its kernel call', 'kernel/src/lock.rs', '        if outermost {\n            crate::thread::leave_if_ended(&mut guard);\n        }', '        if false {\n            crate::thread::leave_if_ended(&mut guard);\n        }', '//tests/smp:kill_qemu_arm64_smp'),
+ ('kernel4: the scheduler lock stays on the cpu, not the thread', 'kernel/src/thread.rs', '    k.cpu().sched_lock = k.slots[next.index()].sched_lock;\n', '', '//tests/kernel/sched:metairq_qemu_riscv64'),
+ ("kernel4: smp an aborted thread's scheduler lock stays on the cpu", 'kernel/src/thread.rs', '    if let Some(id) = current {\n        k.slots[id.index()].sched_lock = k.cpu().sched_lock;\n    }\n    k.cpu().sched_lock = k.slots[next.index()].sched_lock;\n', '', '//tests/smp:metairq_one_cpu_qemu_arm64_smp'),
 ]
 
 def host_test_limit(target):

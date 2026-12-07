@@ -60,7 +60,7 @@ macro_rules! workers {
 }
 
 // Two meta-IRQ priorities, a cooperative one that isn't, another below it, and a preemptible one.
-workers!(META0 0, META1 1, COOP2 2, COOP3 3, PREEMPT 10);
+workers!(META0 0, META1 1, COOP2 2, COOP3 3, PREEMPT 10, OTHER 10);
 
 static WAKE: Semaphore = Semaphore::new(0, 1);
 
@@ -202,6 +202,94 @@ hermes::ktest! {
         COOP2.join();
         META1.join();
         assert_eq!(take_order(), 1234);
+    }
+
+    // verifies: HRM-SCHED-010
+    fn a_thread_owed_a_return_is_owed_it_at_its_new_priority_too() {
+        take_order();
+        meta_waits_then(|| {
+            append(2);
+            // Preemptible now, but still owed its CPU before the more urgent one.
+            COOP3.thread.set_priority(12);
+            COOP2.run(|| append(5));
+            append(3);
+        });
+        COOP3.run(|| {
+            append(1);
+            WAKE.give();
+            append(4);
+        });
+        COOP3.join();
+        COOP2.join();
+        META1.join();
+        assert_eq!(take_order(), 12345);
+    }
+
+    // verifies: HRM-SCHED-006
+    fn a_locked_thread_suspended_by_a_meta_irq_takes_its_lock_with_it() {
+        take_order();
+        meta_waits_then(|| {
+            append(2);
+            PREEMPT.thread.suspend();
+        });
+        PREEMPT.run(|| {
+            sched_lock();
+            append(1);
+            WAKE.give();
+            append(4);
+            sched_unlock();
+        });
+        META1.join();
+        // The CPU isn't locked: a more urgent thread than main takes it at once.
+        OTHER.run(|| append(3));
+        assert_eq!(ORDER.load(SeqCst), 123, "the suspended thread's lock stayed on the CPU");
+        PREEMPT.thread.resume();
+        PREEMPT.join();
+        OTHER.join();
+        assert_eq!(take_order(), 1234);
+    }
+}
+
+// Ending a thread from another is only with SMP, here with one CPU.
+#[cfg(CONFIG_SMP)]
+hermes::ktest! {
+    // verifies: HRM-SCHED-010
+    fn a_thread_owed_a_return_and_aborted_is_owed_nothing() {
+        take_order();
+        meta_waits_then(|| {
+            append(2);
+            COOP3.thread.abort();
+            COOP2.run(|| append(3));
+        });
+        COOP3.run(|| {
+            append(1);
+            WAKE.give();
+            append(9);
+        });
+        COOP2.join();
+        META1.join();
+        assert_eq!(take_order(), 123);
+    }
+
+    // verifies: HRM-SCHED-006
+    fn a_locked_thread_aborted_by_a_meta_irq_leaves_no_lock_behind() {
+        take_order();
+        meta_waits_then(|| {
+            append(2);
+            PREEMPT.thread.abort();
+        });
+        PREEMPT.run(|| {
+            sched_lock();
+            append(1);
+            WAKE.give();
+            append(9);
+            sched_unlock();
+        });
+        META1.join();
+        OTHER.run(|| append(3));
+        assert_eq!(ORDER.load(SeqCst), 123, "the ended thread's lock stayed on the CPU");
+        OTHER.join();
+        assert_eq!(take_order(), 123);
     }
 }
 

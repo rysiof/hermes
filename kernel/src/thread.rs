@@ -190,6 +190,9 @@ struct Slot {
     user: Option<UserEntry>,
     #[cfg(CONFIG_USERSPACE)]
     kernel_sp: usize,
+    /// How many `sched_lock`s it holds, as of when it last left a CPU: Zephyr keeps the count on the thread,
+    /// so that a thread suspended or ended while it holds it takes it with it.
+    sched_lock: u32,
     /// How deep in the kernel lock it was when it last left a CPU: it gets that back with the next.
     #[cfg(CONFIG_SMP)]
     lock_depth: u32,
@@ -230,6 +233,7 @@ impl Slot {
             user: None,
             #[cfg(CONFIG_USERSPACE)]
             kernel_sp: 0,
+            sched_lock: 0,
             #[cfg(CONFIG_SMP)]
             lock_depth: 0,
             #[cfg(CONFIG_SCHED_CPU_MASK)]
@@ -1037,6 +1041,11 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
     k.count_usage(current, next);
     #[cfg(CONFIG_TIMESLICING_POLICY)]
     k.choose_slice(next);
+    // The scheduler lock is the thread's: what leaves takes its count with it, and what comes gets its own.
+    if let Some(id) = current {
+        k.slots[id.index()].sched_lock = k.cpu().sched_lock;
+    }
+    k.cpu().sched_lock = k.slots[next.index()].sched_lock;
     k.cpu().current = Some(next);
     k.sched.on_switch(next);
     // The time since the last alarm was someone else's, and a fresh slice mustn't pay for it.
@@ -1703,6 +1712,7 @@ fn spawn(
     };
     let slot = &mut k.slots[id.index()];
     slot.end = None;
+    slot.sched_lock = 0;
     #[cfg(CONFIG_SMP)]
     {
         // It starts out holding the lock it's switched to with. `hermes_thread_main` lets that go.

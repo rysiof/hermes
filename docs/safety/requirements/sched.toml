@@ -50,7 +50,8 @@ verification = ["test"]
 id = "HRM-SCHED-006"
 title = "The scheduler lock defers preemption"
 statement = """While a thread holds the scheduler lock, no other thread preempts it; a preemption that became due
-happens when the lock is released."""
+happens when the lock is released. The lock is the thread's: one suspended or ended while it holds it takes it
+along, and the CPU's next thread runs unlocked."""
 rationale = "Short critical sections between threads that must not mask interrupts."
 verification = ["test"]
 

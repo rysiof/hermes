@@ -529,3 +529,16 @@ severity = "high"
 detection = "tests/smp:kill, tests/smp:work_timeout, and the loader's tests on the SMP boards"
 requirements = ["HRM-THREAD-005"]
 mutations = ["kernel4: a thread ended on another cpu goes on with its kernel call"]
+
+[[failure_mode]]
+id = "FM-SCHED-04"
+item = "scheduler"
+failure = "the scheduler lock stays with the CPU when the thread holding it is suspended or ended"
+effect = "nothing preempts that CPU's threads again, or a resumed thread's unlock fails on another CPU"
+severity = "high"
+detection = "tests/kernel/sched:metairq on every board, and with SMP on one CPU"
+requirements = ["HRM-SCHED-006"]
+mutations = [
+    "kernel4: the scheduler lock stays on the cpu, not the thread",
+    "kernel4: smp an aborted thread's scheduler lock stays on the cpu",
+]
