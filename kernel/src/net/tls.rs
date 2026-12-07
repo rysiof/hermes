@@ -28,8 +28,8 @@ use alloc::boxed::Box;
 use alloc::vec;
 use core::net::SocketAddr;
 pub use hermes_crypto::tls::{
-    Alert, BOTH_VERSIONS, CipherSuite, ClientConfig, DEFAULT_SUITES, PSK_SUITES, PeerVerify, Psk, ServerConfig,
-    ServerKey, SignatureScheme, TLS12_SUITES, TlsError, Version,
+    Alert, BOTH_VERSIONS, CipherSuite, ClientConfig, DEFAULT_SUITES, KeyExchange, PSK_SUITES, PeerVerify, Psk,
+    ServerConfig, ServerKey, SignatureScheme, TLS12_SUITES, TlsError, Version,
 };
 use hermes_crypto::tls::{Buffers, Connection};
 pub use hermes_crypto::x509::{Trust, X509Error};
