@@ -3,7 +3,14 @@
 //! as long as a peripheral wants by CSMODE's HOLD. Polled: its watermark interrupts aren't used.
 //!
 //! What goes out is pushed a FIFO's worth at a time and the same number taken back before any more, as a
-//! frame received with the receive FIFO full is lost.
+//! frame received with the receive FIFO full is lost. Anything left in the receive FIFO, by a transfer that
+//! timed out, is thrown away first, so it isn't taken for the next one's.
+//!
+//! A chip select is let go by CSMODE's OFF, hardware control off, with its CSDEF bit set so that it rests
+//! inactive: under AUTO a real controller asserts it for every frame, which would select a card during the
+//! clocks it's to have deselected. QEMU's `sifive_spi` drives each line to CSMODE's complement, so under OFF
+//! its line stays active: there the card's never deselected, which its `ssi-sd` doesn't mind, and frames
+//! sent deselected are the model's to show.
 
 use super::{SpiConfig, SpiError};
 use crate::regs::Regs;
@@ -20,6 +27,8 @@ pub const IE: usize = 0x70;
 
 /// CS goes active for each frame on its own.
 pub const CSMODE_AUTO: u32 = 0;
+/// Hardware control off: CS rests at its CSDEF level, inactive.
+pub const CSMODE_OFF: u32 = 3;
 /// CS stays active from the first frame until CSMODE changes.
 pub const CSMODE_HOLD: u32 = 2;
 pub const TXDATA_FULL: u32 = 1 << 31;
@@ -46,7 +55,7 @@ impl<R: Regs> Sifive<R> {
     /// No interrupts, and every chip select let go.
     pub fn init(&mut self) {
         self.regs.write(IE, 0);
-        self.regs.write(CSMODE, CSMODE_AUTO);
+        self.regs.write(CSMODE, CSMODE_OFF);
     }
 
     /// The divider for a clock at or below `frequency`: SCK is the input over 2 (div + 1).
@@ -80,7 +89,9 @@ impl<R: Regs> Sifive<R> {
             self.regs.write(CSID, u32::from(line));
             self.regs.write(CSMODE, CSMODE_HOLD);
         } else {
-            self.regs.write(CSMODE, CSMODE_AUTO);
+            let resting = self.regs.read(CSDEF) | 1 << line;
+            self.regs.write(CSDEF, resting);
+            self.regs.write(CSMODE, CSMODE_OFF);
         }
     }
 
@@ -91,6 +102,12 @@ impl<R: Regs> Sifive<R> {
         mut out: impl FnMut(usize) -> u8,
         mut input: impl FnMut(usize, u8),
     ) -> Result<(), SpiError> {
+        // A FIFO's worth at most can be left, and one more look finds it empty.
+        for _ in 0..=FIFO {
+            if self.regs.read(RXDATA) & RXDATA_EMPTY != 0 {
+                break;
+            }
+        }
         let mut at = 0;
         while at < length {
             let count = (length - at).min(FIFO);
@@ -159,7 +176,9 @@ mod tests {
         fn write(&mut self, offset: usize, value: u32) {
             match offset {
                 TXDATA => {
-                    let active = self.registers[CSMODE / 4] == CSMODE_HOLD;
+                    // AUTO asserts it for each frame; OFF leaves it at CSDEF, inactive.
+                    let mode = self.registers[CSMODE / 4];
+                    let active = mode == CSMODE_HOLD || mode == CSMODE_AUTO;
                     if self.tx_full {
                         self.lost += 1;
                         return;
@@ -192,6 +211,17 @@ mod tests {
     }
 
     #[test]
+    fn what_a_transfer_that_timed_out_left_isnt_taken_for_the_next() {
+        let mut spi = Sifive::new(Model::default(), 500_000_000);
+        spi.init();
+        // Replies to frames whose transfer gave up before taking them.
+        spi.regs.rx.extend([0xee, 0xdd, 0xcc]);
+        let mut back = [0; 4];
+        spi.exchange(4, |i| i as u8 * 2, |i, byte| back[i] = byte).unwrap();
+        assert_eq!(back, [1, 3, 5, 7]);
+    }
+
+    #[test]
     fn chip_select_is_held_and_let_go() {
         let mut spi = Sifive::new(Model::default(), 500_000_000);
         spi.init();
@@ -202,6 +232,11 @@ mod tests {
         spi.hold_cs(1, false);
         spi.exchange(1, |_| 3, |_, _| {}).unwrap();
         assert_eq!(spi.regs.frames, [(1, false), (2, true), (2, true), (3, false)]);
+        assert_eq!(
+            spi.regs.registers[CSDEF / 4] & 1 << 1,
+            1 << 1,
+            "its CSDEF bit has it rest inactive"
+        );
     }
 
     #[test]
