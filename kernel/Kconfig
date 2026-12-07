@@ -394,6 +394,35 @@ config SYS_HEAP_HARDENING_EXTREME
 
 endchoice
 
+config FRAME_POINTER
+	bool "Every function of Hermes' own keeps a frame pointer"
+	help
+	  rustc's -Cforce-frame-pointers=yes, for everything built with the configuration's cfgs.
+	  Not Rust's prebuilt core, whose frames can end a walk early.
+
+config ARCH_STACKWALK
+	bool "Walking the stack's frames"
+	depends on ARCH_HAS_STACKWALK
+	select FRAME_POINTER
+	help
+	  hermes::stackwalk::walk, Zephyr's arch_stack_walk: the return addresses of the current
+	  stack's frames, by their frame pointers, stopping at one that's null, unaligned, outside
+	  RAM or not above the last, or after STACKWALK_MAX_FRAMES.
+
+config STACKWALK_MAX_FRAMES
+	int "The most frames a walk goes through"
+	range 1 1024
+	default 32
+	depends on ARCH_STACKWALK
+
+config EXCEPTION_STACK_TRACE
+	bool "A panic or a fatal CPU exception prints a backtrace"
+	depends on ARCH_HAS_STACKWALK
+	select ARCH_STACKWALK
+	help
+	  Each frame's return address, as "  #N 0x...", which the test runner looks up in the image's
+	  symbols on the host. A fatal exception's own address comes first.
+
 config DEVICE_DEPS
 	bool "Each device knows which it depends on, and which depend on it"
 	help

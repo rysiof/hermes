@@ -533,6 +533,8 @@ __trap_entry:
     SX t0, 33*XLEN(t1)
     .endif
     csrr a1, {epc}
+    # The frame pointer the fault left, for a backtrace to start from: it was the trap frame's.
+    LX s0, 16*XLEN(s0)
     IRQ_STACK_TOP
     call hermes_fatal
 3:

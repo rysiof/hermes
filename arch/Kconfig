@@ -34,6 +34,7 @@ config ARM64
 	select 64BIT
 	select ARCH_SUPPORTS_COREDUMP
 	select ARCH_SUPPORTS_SMP if INTC_GICV3 && !FPU
+	select ARCH_HAS_STACKWALK
 	select ARCH_HAS_SEMIHOST
 	select CPU_HAS_FPU
 	select CPU_HAS_DCACHE
@@ -44,6 +45,7 @@ config RISCV
 	select ARCH_IS_SET
 	select ARCH_SUPPORTS_COREDUMP
 	select ARCH_SUPPORTS_SMP if !RISCV_S_MODE && !FPU
+	select ARCH_HAS_STACKWALK
 	select ARCH_HAS_SEMIHOST
 	# fence.i, which every core here has.
 	select CPU_HAS_ICACHE
@@ -53,6 +55,7 @@ config X86
 	select ARCH_IS_SET
 	select ARCH_SUPPORTS_COREDUMP
 	select ARCH_HAS_GDBSTUB if !X86_64
+	select ARCH_HAS_STACKWALK if X86_64
 	# x87 on 32-bit, which i586's Rust target uses for floating point; SSE on 64-bit.
 	select CPU_HAS_FPU
 	select NEW_ARCH_NO_CACHE if !X86_64
@@ -115,6 +118,13 @@ config ARCH_SUPPORTS_COREDUMP
 	help
 	  The port saves every register on its way to a fatal error, in the layout of the
 	  architecture block Zephyr's core dumps have for it.
+
+config ARCH_HAS_STACKWALK
+	bool
+	help
+	  The architecture's frame records can be walked: AArch64's x29, RISC-V's s0 and x86-64's rbp,
+	  each pointing at the caller's frame pointer and the return address. See section 7.70 of
+	  docs/DESIGN.md.
 
 config ARCH_HAS_GDBSTUB
 	bool

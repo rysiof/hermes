@@ -2454,6 +2454,12 @@ MUTATIONS = [
  ('kernel4: a device deinitialized under what depends on it', 'kernel/src/device.rs', '    if supported(device).any(|dependent| dependent.is_ready()) {', '    if false {', '//tests/device:deps_qemu_riscv64'),
  ('kernel4: a device starting before what it requires goes unseen', 'kernel/kcore/src/device.rs', '    required >= dependent\n', '    false\n', '//tests/device:deps_qemu_x86_64'),
  ('kernel4: a device requires what depends on it', 'tools/dts/dtgenerate.py', '    requires = sorted(by_path[p]["ordinal"] for p in node.get("depends_on", []) if p != "/")', '    requires = sorted(n["ordinal"] for n in by_path.values() if node["path"] != "/" and node["path"] in n.get("depends_on", []))', '//tools/dts:dts_test'),
+ ('kernel4: a stack walk follows a frame back down', 'kernel/kcore/src/stackwalk.rs', '        if previous <= fp {', '        if previous == 0 {', '//kernel/kcore:kcore_test'),
+ ('kernel4: a stack walk reads off the stack', 'kernel/kcore/src/stackwalk.rs', '        if !stack(previous_at) || !stack(ret_at) {', '        if false {', '//kernel/kcore:kcore_test'),
+ ('kernel4: a stack walk with no limit', 'kernel/kcore/src/stackwalk.rs', '    while frames < max_frames {', '    while frames < usize::MAX {', '//kernel/kcore:kcore_test'),
+ ("kernel4: a fault's backtrace starts from the trap", 'kernel/src/irq.rs', '    #[cfg(CONFIG_EXCEPTION_STACK_TRACE)]\n    crate::stackwalk::note_fault(address);\n', '', '//tests/meta:backtrace_qemu_arm64'),
+ ("kernel4: riscv's fault leaves its trap frame as the frame pointer", 'arch/riscv/src/lib.rs', '    LX s0, 16*XLEN(s0)\n', '', '//tests/meta:backtrace_qemu_riscv64'),
+ ('kernel4: no frame pointers kept', 'tools/kconfig/kconfiggen.py', '        lines.append("-Cforce-frame-pointers=yes")', '        pass', '//tests/meta:backtrace_qemu_riscv32'),
 ]
 
 def host_test_limit(target):

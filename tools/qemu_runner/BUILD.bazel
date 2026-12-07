@@ -4,6 +4,7 @@ py_binary(
     name = "qemu_runner",
     srcs = [
         "audio_check.py",
+        "backtrace.py",
         "boot_bench.py",
         "can_peer.py",
         "coredump_check.py",
@@ -40,6 +41,7 @@ py_test(
     size = "small",
     srcs = [
         "audio_check.py",
+        "backtrace.py",
         "boot_bench.py",
         "can_peer.py",
         "coredump_check.py",
@@ -107,6 +109,7 @@ py_binary(
     name = "renode_air",
     srcs = [
         "audio_check.py",
+        "backtrace.py",
         "ble_air_check.py",
         "boot_bench.py",
         "can_peer.py",
@@ -145,6 +148,7 @@ py_test(
     size = "small",
     srcs = [
         "audio_check.py",
+        "backtrace.py",
         "ble_air_check.py",
         "boot_bench.py",
         "can_peer.py",
@@ -182,6 +186,7 @@ py_test(
     name = "ble_air_check_test",
     size = "small",
     srcs = [
+        "backtrace.py",
         "ble_air_check.py",
         "ble_air_check_test.py",
     ],

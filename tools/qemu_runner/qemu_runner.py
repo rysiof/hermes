@@ -24,6 +24,7 @@ import time
 import xml.etree.ElementTree as ET
 
 import audio_check
+import backtrace
 import boot_bench
 import can_peer
 import coredump_check
@@ -814,8 +815,23 @@ def check_logs(args, output):
     return problems
 
 
+def check_backtrace(args, output):
+    """Prints a backtrace the image printed, by name, and says what's wrong with it if it was expected."""
+    if "backtrace:" in output:
+        try:
+            print("backtrace, by the image's symbols:\n" + backtrace.render(backtrace.symbolize(args.image, output)))
+        except (OSError, ValueError) as error:
+            print(f"the backtrace couldn't be looked up: {error}", file=sys.stderr)
+    if not args.expect_backtrace:
+        return []
+    return backtrace.check(args.image, output, args.expect_backtrace.split(","))
+
+
 def check_expected_failure(args, problems, output):
     """Harness self-test: a deliberately broken image must be reported as broken."""
+    if trace_problems := check_backtrace(args, output):
+        print("; ".join(trace_problems), file=sys.stderr)
+        return 1
     if not any(args.expect_problem in p for p in problems):
         print(f"expected a problem with {args.expect_problem!r}, got {problems}", file=sys.stderr)
         return 1
@@ -1043,6 +1059,10 @@ def main():
         help="Judge the run as a sample: it must end well, having printed lines matching this file's, in order.",
     )
     parser.add_argument("--session", help="A file saying what to feed the image's input, and what must come back.")
+    parser.add_argument(
+        "--expect-backtrace",
+        help="Functions the image's backtrace has to name, in order, comma-separated: see backtrace.py.",
+    )
     parser.add_argument(
         "--feed",
         action="append",
@@ -1406,6 +1426,7 @@ def main():
         return check_expected_failure(args, problems + log_problems, output)
 
     problems += log_problems
+    problems += check_backtrace(args, output)
 
     if path := os.environ.get("XML_OUTPUT_FILE"):
         write_junit(path, result, problems, output)

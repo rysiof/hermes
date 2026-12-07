@@ -150,6 +150,7 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" {secure}--consol
                 for flag, value in (
                     ("expect-problem", ctx.attr.expect_problem),
                     ("expect-output", ctx.attr.expect_output),
+                    ("expect-backtrace", ",".join(ctx.attr.expect_backtrace)),
                     ("sim-seeds", str(ctx.attr.sim_seeds) if ctx.attr.sim_seeds else ""),
                     ("log-expect", ctx.file.log_expect.short_path if ctx.file.log_expect else ""),
                     ("telemetry-expect", ctx.file.telemetry_expect.short_path if ctx.file.telemetry_expect else ""),
@@ -218,6 +219,7 @@ _hermes_qemu_test = rule(
         "timeout_secs": attr.int(default = 30),
         "expect_problem": attr.string(),
         "expect_output": attr.string(),
+        "expect_backtrace": attr.string_list(),
         "log_expect": attr.label(allow_single_file = True),
         "telemetry_expect": attr.label(allow_single_file = True),
         "session": attr.label(allow_single_file = True),
@@ -467,7 +469,7 @@ def _cpu_tags(board, tags):
         return []
     return ["cpu:{}".format(cpus)]
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = [], disk_peer = None, disk_peer_args = [], power_cuts = 0, coredump = False, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], golden = [], echo_peer = False, echo_peer_expect = [], c = None, renode_peers = [], air_check = None, air_check_args = [], renode_inject = [], semihost_put = [], semihost_expect = [], usbredir_device = None, usbredir_expect = [], ivshmem = "", peer_machine = None, peer_machine_args = [], peer_machine_expect = [], host_peer = None, host_peer_args = []):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", expect_backtrace = [], sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = [], disk_peer = None, disk_peer_args = [], power_cuts = 0, coredump = False, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], golden = [], echo_peer = False, echo_peer_expect = [], c = None, renode_peers = [], air_check = None, air_check_args = [], renode_inject = [], semihost_put = [], semihost_expect = [], usbredir_device = None, usbredir_expect = [], ivshmem = "", peer_machine = None, peer_machine_args = [], peer_machine_expect = [], host_peer = None, host_peer_args = []):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
@@ -587,6 +589,7 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             timeout_secs = timeout_secs,
             expect_problem = expect_problem,
             expect_output = expect_output,
+            expect_backtrace = expect_backtrace,
             log_expect = log_expect,
             telemetry_expect = telemetry_expect,
             session = session,

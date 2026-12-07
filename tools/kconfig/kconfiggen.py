@@ -121,6 +121,10 @@ def render_cfg_args(kconf):
             lines.append(f"--check-cfg=cfg(CONFIG_{sym.name})")
             if sym.str_value == "y":
                 lines.append(f"--cfg=CONFIG_{sym.name}")
+    # A walk of the stack needs every frame to keep its record.
+    frame_pointer = kconf.syms.get("FRAME_POINTER")
+    if frame_pointer is not None and frame_pointer.str_value == "y":
+        lines.append("-Cforce-frame-pointers=yes")
     return "\n".join(lines) + "\n"
 
 

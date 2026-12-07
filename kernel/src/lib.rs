@@ -167,6 +167,8 @@ pub mod shell;
 pub mod smp;
 #[cfg(CONFIG_SPI)]
 pub mod spi;
+#[cfg(CONFIG_ARCH_STACKWALK)]
+pub mod stackwalk;
 pub mod stats;
 mod stats_macros;
 #[cfg(CONFIG_STORAGE)]
@@ -335,6 +337,8 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     #[cfg(CONFIG_LOG)]
     log::on_panic();
     println!("PANIC: {}", info);
+    #[cfg(CONFIG_EXCEPTION_STACK_TRACE)]
+    stackwalk::print_backtrace();
     #[cfg(CONFIG_DEBUG_COREDUMP)]
     coredump::take();
     if test::in_test() {

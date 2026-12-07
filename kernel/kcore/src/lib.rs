@@ -103,6 +103,7 @@ pub mod smp;
 pub mod spi;
 #[cfg(target_has_atomic = "ptr")]
 pub mod spin;
+pub mod stackwalk;
 pub mod stm32_clock;
 pub mod storage;
 pub mod sync;
