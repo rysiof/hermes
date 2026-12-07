@@ -1303,7 +1303,7 @@ MUTATIONS = [
  ("dma: boards: a SiFive board can't reset","arch/riscv/src/lib.rs","(GPIO_OUTPUT_ENABLE as *mut u32).write_volatile(RESTART_PIN);","","//tests/pm:reboot_qemu_sifive_u"),
  ("dma: boards: arm64 without firmware fails turning off","arch/arm64/src/lib.rs","        Self::exit(if cfg!(CONFIG_ARM64_NO_FIRMWARE) {\n            ExitCode::Success\n        } else {\n            ExitCode::Failure\n        })\n","        Self::exit(ExitCode::Failure)\n","//tests/pm:soft_off_qemu_zcu102"),
  # Several CPUs. Most of these hang, so they take the test's whole timeout.
- ("smp: the kernel lock doesn't spin","kernel/src/lock.rs","        if held == 0 {\n            LOCK.lock();\n        }\n","        let _ = &LOCK;\n","//tests/smp:smp_qemu_arm64_smp"),
+ ("smp: the kernel lock doesn't spin","kernel/src/lock.rs","        if held == 0 {\n            LOCK.lock_with(crate::smp::while_spinning);\n        }\n","        let _ = &LOCK;\n","//tests/smp:smp_qemu_arm64_smp"),
  ("smp: a switch keeps the leaving thread's depth","kernel/src/thread.rs","        crate::lock::set_depth_on_this_cpu(k.slots[next.index()].lock_depth + 1);\n","","//tests/smp:smp_qemu_arm64_smp"),
  ("smp: a new thread keeps the lock","kernel/src/thread.rs","    #[cfg(CONFIG_SMP)]\n    crate::lock::finish_first_switch();\n","","//tests/smp:smp_qemu_arm64_smp"),
  ("smp: nobody is told what's changed","kernel/src/thread.rs","                Intc::send_ipi(cpu);\n","                let _ = cpu;\n","//tests/smp:smp_qemu_riscv64_smp"),
@@ -1333,7 +1333,7 @@ MUTATIONS = [
  ("smp: a kicked cpu is any cpu","kernel/kcore/src/smp/mod.rs","if cpu != me && online & cpu_bit(cpu) != 0 && decide(sched, cpus, cpu, |id| allowed(id, cpu), params).is_some()","if cpu != me && online & cpu_bit(cpu) != 0","//kernel/kcore:kcore_test"),
  ("smp: tickets all the same","kernel/kcore/src/spin.rs","let ticket = self.next.fetch_add(1, Ordering::Relaxed);","let ticket = self.next.load(Ordering::Relaxed);","//kernel/kcore:kcore_test"),
  ("smp: a test-and-set lock always succeeds","kernel/kcore/src/spin.rs","        self.0\n            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)\n            .is_ok()\n","        self.0.store(true, Ordering::Release);\n        true\n","//kernel/kcore:kcore_test"),
- ("smp: ticket locks aren't used by spinlocks","kernel/src/sync/spin.rs","        self.ticket.lock();\n","        let _ = &self.ticket;\n","//tests/smp:smp_ticket_qemu_arm64_smp"),
+ ("smp: ticket locks aren't used by spinlocks","kernel/src/sync/spin.rs","        self.ticket.lock_with(crate::smp::while_spinning);\n","        let _ = &self.ticket;\n","//tests/smp:smp_ticket_qemu_arm64_smp"),
  ('samples: a transcript in any order', 'tools/qemu_runner/qemu_runner.py', 'lines = iter(line.rstrip("\\r") for line in output.splitlines())', 'lines = [line.rstrip("\\r") for line in output.splitlines()]', '//tools/qemu_runner:qemu_runner_test'),
  ('samples: a transcript line anywhere in a line', 'tools/qemu_runner/qemu_runner.py', 're.compile(f"(?:{line})$")', 're.compile(f"(?:{line})")', '//tools/qemu_runner:qemu_runner_test'),
  ("samples: a sample's ending not checked", 'tools/qemu_runner/qemu_runner.py', '    return problems + transcript_problems(patterns, output)', '    return transcript_problems(patterns, output)', '//tools/qemu_runner:qemu_runner_test'),
