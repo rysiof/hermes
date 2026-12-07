@@ -945,6 +945,26 @@ pub(crate) fn block_polling(guard: &mut KernelGuard, timeout: Timeout) {
     Cpu::reschedule();
 }
 
+/// A thread taking the kernel lock that another CPU has ended meanwhile goes no further: it switches
+/// away, for good. It was spinning for the lock with interrupts masked, so the interrupt telling it comes
+/// after, and whatever it was about to do to itself, a yield, a wait, a priority, is for a thread that's
+/// off every queue now. Only from a thread, at the outermost hold: any deeper, and it already held the
+/// lock when it was ended, which can't be.
+#[cfg(CONFIG_SMP)]
+pub(crate) fn leave_if_ended(guard: &mut KernelGuard) {
+    if crate::irq::in_isr() {
+        return;
+    }
+    let k = kernel(guard);
+    let Some(id) = k.current_or_none() else {
+        return;
+    };
+    if k.slots[id.index()].state == State::Exited {
+        Cpu::reschedule();
+        unreachable!("an ended thread was rescheduled");
+    }
+}
+
 /// Where the port's `reschedule` gets its orders.
 #[unsafe(no_mangle)]
 extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {

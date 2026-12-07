@@ -123,6 +123,25 @@ hermes_test(
     timeout_secs = 240,
 )
 
+# A thread ended from another CPU while it makes kernel calls stays ended. §7.70.
+hermes_test(
+    name = "kill",
+    srcs = ["kill.rs"],
+    boards = SMP_BOARDS,
+    conf = "kill.conf",
+    size = "medium",
+    timeout_secs = 240,
+)
+
+# An item that runs too long while making kernel calls, its queue's thread ended from the boot CPU's timer.
+hermes_test(
+    name = "work_timeout",
+    srcs = ["work_timeout.rs"],
+    boards = SMP_BOARDS,
+    conf = "work_timeout.conf",
+    timeout_secs = 120,
+)
+
 # A meta-IRQ that has to interrupt another CPU, and preempt its cooperative thread there. §7.70.
 hermes_test(
     name = "metairq",

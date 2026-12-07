@@ -519,3 +519,13 @@ mutations = [
     "libs: task_wdt no reset without a callback, m3",
     "libs: task_wdt resets early",
 ]
+
+[[failure_mode]]
+id = "FM-THREAD-04"
+item = "thread end"
+failure = "a thread ended from another CPU goes on with the kernel call it was waiting for the lock to make"
+effect = "the run queue or a wait list corrupted, and the kernel stops; or an ended thread takes a mutex for good"
+severity = "high"
+detection = "tests/smp:kill, tests/smp:work_timeout, and the loader's tests on the SMP boards"
+requirements = ["HRM-THREAD-005"]
+mutations = ["kernel4: a thread ended on another cpu goes on with its kernel call"]

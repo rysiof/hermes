@@ -2460,6 +2460,7 @@ MUTATIONS = [
  ("kernel4: a fault's backtrace starts from the trap", 'kernel/src/irq.rs', '    #[cfg(CONFIG_EXCEPTION_STACK_TRACE)]\n    crate::stackwalk::note_fault(address);\n', '', '//tests/meta:backtrace_qemu_arm64'),
  ("kernel4: riscv's fault leaves its trap frame as the frame pointer", 'arch/riscv/src/lib.rs', '    LX s0, 16*XLEN(s0)\n', '', '//tests/meta:backtrace_qemu_riscv64'),
  ('kernel4: no frame pointers kept', 'tools/kconfig/kconfiggen.py', '        lines.append("-Cforce-frame-pointers=yes")', '        pass', '//tests/meta:backtrace_qemu_riscv32'),
+ ('kernel4: a thread ended on another cpu goes on with its kernel call', 'kernel/src/lock.rs', '        if outermost {\n            crate::thread::leave_if_ended(&mut guard);\n        }', '        if false {\n            crate::thread::leave_if_ended(&mut guard);\n        }', '//tests/smp:kill_qemu_arm64_smp'),
 ]
 
 def host_test_limit(target):

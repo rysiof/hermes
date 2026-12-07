@@ -18,11 +18,19 @@ impl KernelGuard {
     pub fn lock() -> Self {
         let key = Cpu::irq_lock();
         #[cfg(CONFIG_SMP)]
-        smp::acquire();
-        Self {
+        let outermost = smp::acquire();
+        #[allow(unused_mut)]
+        let mut guard = Self {
             key,
             token: Token(PhantomData),
+        };
+        // Another CPU can have ended this thread while it waited for the lock, with interrupts masked, so
+        // before the interrupt that says so: it mustn't go on to act on itself, as it's off every queue.
+        #[cfg(all(CONFIG_SMP, CONFIG_MULTITHREADING))]
+        if outermost {
+            crate::thread::leave_if_ended(&mut guard);
         }
+        guard
     }
 }
 
@@ -55,13 +63,15 @@ mod smp {
     /// masked, so nothing here needs ordering. A switch hands this on, and holds the lock meanwhile.
     static DEPTH: [AtomicU32; CPUS] = [const { AtomicU32::new(0) }; CPUS];
 
-    pub fn acquire() {
+    /// Takes the lock, or one more hold of it. True if this CPU didn't have it already.
+    pub fn acquire() -> bool {
         let depth = &DEPTH[Cpu::cpu_id()];
         let held = depth.load(Ordering::Relaxed);
         if held == 0 {
             LOCK.lock_with(crate::smp::while_spinning);
         }
         depth.store(held + 1, Ordering::Relaxed);
+        held == 0
     }
 
     pub fn release(token: &mut Token) {
