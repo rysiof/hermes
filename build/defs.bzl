@@ -111,7 +111,8 @@ def _hermes_qemu_test_impl(ctx):
     board = BOARDS[ctx.attr.board]
     runner = ctx.attr._runner[DefaultInfo]
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
-    qemu_args = " ".join(["--qemu-arg=" + a for a in board.get("qemu_args", []) + ctx.attr.qemu_args])
+    # Quoted, so that an argument with a space in it, as -append's are, stays one.
+    qemu_args = " ".join(["'--qemu-arg=" + a.replace("'", "'\\''") + "'" for a in board.get("qemu_args", []) + ctx.attr.qemu_args])
     disk_flags = ""
     if ctx.attr.disk:
         disk_flags = " ".join(

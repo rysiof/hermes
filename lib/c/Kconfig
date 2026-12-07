@@ -115,4 +115,46 @@ config ZVFS_SELECT
 	bool "select(), over poll"
 	depends on ZVFS_POLL
 
+config ZVFS_EVENTFD
+	bool "eventfd(): a counter on a file descriptor"
+	help
+	  eventfd, eventfd_read and eventfd_write, with EFD_SEMAPHORE and EFD_NONBLOCK, read and
+	  written as eight bytes with read and write. Not polled: ZVFS_POLL is for sockets.
+
+config POSIX_THREAD_CPUTIME
+	bool "CLOCK_THREAD_CPUTIME_ID and pthread_getcpuclockid"
+	depends on POSIX_THREADS
+	select THREAD_RUNTIME_STATS
+	select POSIX_CLOCK
+	help
+	  Each thread's CPU time, as THREAD_RUNTIME_STATS counts it: from the timing counter, at each
+	  switch.
+
+config COMMON_LIBC_THRD
+	bool "C11 threads: thrd_*, mtx_*, cnd_*, tss_* and call_once, in <threads.h>"
+	depends on POSIX_THREADS
+	select POSIX_CLOCK
+	help
+	  Over the pthreads, as Zephyr's are.
+
+config BOOTARGS
+	bool "main(argc, argv) from boot arguments"
+	help
+	  C's main gets its arguments from BOOTARGS_STRING, or with DYNAMIC_BOOTARGS from what the
+	  machine was started with, split at spaces, the first being the program's name.
+
+config DYNAMIC_BOOTARGS
+	bool "Boot arguments from the loader: QEMU's -append, by PVH's command line, on x86-64"
+	depends on BOOTARGS && X86_64
+
+config BOOTARGS_STRING
+	string "Static boot arguments, the program's name first"
+	depends on BOOTARGS && !DYNAMIC_BOOTARGS
+
+config BOOTARGS_ARGS_BUFFER_SIZE
+	int "Most bytes of boot arguments kept"
+	default 1024
+	range 16 65536
+	depends on BOOTARGS
+
 endmenu

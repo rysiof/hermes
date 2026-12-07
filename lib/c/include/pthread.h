@@ -37,6 +37,8 @@ __HERMES_BEGIN_DECLS
 
 /* Threads are the kernel's dynamic threads, with stacks from the heap: CONFIG_DYNAMIC_THREAD. */
 int pthread_create(pthread_t *__restrict thread, const pthread_attr_t *__restrict attr, void *(*start)(void *), void *__restrict arg);
+/* With CONFIG_POSIX_THREAD_CPUTIME: the clock of the thread's CPU time, for clock_gettime. */
+int pthread_getcpuclockid(pthread_t thread, clockid_t *clock);
 int pthread_join(pthread_t thread, void **value);
 int pthread_detach(pthread_t thread);
 __HERMES_NORETURN void pthread_exit(void *value);

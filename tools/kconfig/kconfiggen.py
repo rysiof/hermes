@@ -92,6 +92,9 @@ def _rust_const(sym):
     name = _rust_name(sym.name)
     if sym.orig_type in (kconfiglib.BOOL, kconfiglib.TRISTATE):
         return f"pub const {name}: bool = {'true' if sym.str_value == 'y' else 'false'};"
+    # A string can be empty and still be what was asked for, where its dependencies are met.
+    if sym.orig_type == kconfiglib.STRING and not sym.str_value and kconfiglib.expr_value(sym.direct_dep):
+        return f'pub const {name}: &str = "";'
     if not sym.str_value:
         return None
     if sym.orig_type == kconfiglib.INT:

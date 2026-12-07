@@ -131,7 +131,8 @@ for board in "${boards[@]}"; do
     case "${board}" in
         native_sim | qemu_leon3 | qemu_xtensa) ;;
         *)
-            c_all="POSIX_API=y,CMSIS_RTOS_V2=y,FILE_SYSTEM=y"
+            c_all="POSIX_API=y,CMSIS_RTOS_V2=y,FILE_SYSTEM=y,ZVFS_EVENTFD=y,POSIX_THREAD_CPUTIME=y,COMMON_LIBC_THRD=y,BOOTARGS=y"
+            [[ "${board}" == qemu_x86_64* ]] && c_all="${c_all},DYNAMIC_BOOTARGS=y"
             [[ "${board}" != qemu_cortex_m0 ]] && c_all="${c_all},NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_SOCKETS_POSIX_NAMES=y,DNS_RESOLVER=y,ZVFS_POLL=y,ZVFS_SELECT=y"
             for extra in "DYNAMIC_THREAD=y" "${c_all}"; do
                 bazel build --config=lint --keep_going \

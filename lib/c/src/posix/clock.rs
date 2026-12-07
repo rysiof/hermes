@@ -6,11 +6,44 @@ use core::ffi::{c_int, c_long};
 
 const TIMER_ABSTIME: c_int = 1;
 
+/// `POSIX_THREAD_CPUTIME`: the calling thread's CPU time, and with `pthread_getcpuclockid`, any thread's,
+/// whose clock is this plus its slot.
+#[cfg(CONFIG_POSIX_THREAD_CPUTIME)]
+pub const CPUTIME_BASE: c_int = 0x1000;
+#[cfg(CONFIG_POSIX_THREAD_CPUTIME)]
+const CLOCK_THREAD_CPUTIME_ID: c_int = 3;
+
+/// The CPU time of a thread's clock, in nanoseconds, as THREAD_RUNTIME_STATS counts it.
+#[cfg(CONFIG_POSIX_THREAD_CPUTIME)]
+fn cputime(clock: c_int) -> Option<i64> {
+    let id = if clock == CLOCK_THREAD_CPUTIME_ID {
+        hermes::thread::current()
+    } else {
+        let index = clock.checked_sub(CPUTIME_BASE)?;
+        if !(0..hermes_config::MAX_THREADS as c_int).contains(&index) {
+            return None;
+        }
+        hermes::ThreadId(index as u16)
+    };
+    let report = hermes::thread::runtime_stats(id)?;
+    let hz = hermes::timing::frequency().max(1);
+    Some((u128::from(report.total) * NANOS_PER_SEC as u128 / u128::from(hz)) as i64)
+}
+
+/// What a clock says now: one of `crate::time`'s, or a thread's CPU time.
+fn read_clock(clock: c_int) -> Option<i64> {
+    #[cfg(CONFIG_POSIX_THREAD_CPUTIME)]
+    if let Some(nanos) = cputime(clock) {
+        return Some(nanos);
+    }
+    time::now(clock)
+}
+
 /// # Safety
 /// `out` is somewhere C can write a `struct timespec`.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn clock_gettime(clock: c_int, out: *mut Timespec) -> c_int {
-    let Some(now) = time::now(clock) else {
+    let Some(now) = read_clock(clock) else {
         return errno::fail(code::EINVAL);
     };
     if out.is_null() {
@@ -46,7 +79,7 @@ unsafe extern "C" fn clock_settime(clock: c_int, to: *const Timespec) -> c_int {
 /// `out` is null or somewhere C can write a `struct timespec`.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn clock_getres(clock: c_int, out: *mut Timespec) -> c_int {
-    if time::now(clock).is_none() {
+    if read_clock(clock).is_none() {
         return errno::fail(code::EINVAL);
     }
     if !out.is_null() {

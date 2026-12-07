@@ -232,6 +232,9 @@ unsafe extern "Rust" {
 pub extern "C" fn hermes_boot() -> ! {
     use hermes_drivers::serial::{CONSOLE, Uart};
     use hermes_kcore::device::InitLevel;
+    // Before anything can use the low memory PVH left the command line in.
+    #[cfg(all(CONFIG_DYNAMIC_BOOTARGS, target_arch = "x86_64"))]
+    hermes_arch::capture_boot_cmdline();
     Cpu::init();
     hermes_drivers::soc::early_init();
     CONSOLE.init();

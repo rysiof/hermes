@@ -13,7 +13,7 @@
 "//arch/sim:sim" = 40
 "//arch/sparc:sparc" = 16
 "//arch/x86:x86" = 38
-"//arch/x86_64:x86_64" = 47
+"//arch/x86_64:x86_64" = 52
 "//arch/xtensa:xtensa" = 47
 "//drivers:drivers" = 310
 "//kernel/abi:abi" = 0
@@ -25,4 +25,4 @@
 "//kernel/psa:psa" = 0
 "//kernel/user:user" = 32
 "//kernel:kernel" = 336
-"//lib/c:hermes_c" = 519
+"//lib/c:hermes_c" = 542

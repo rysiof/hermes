@@ -2473,6 +2473,13 @@ MUTATIONS = [
  ('kernel4: no pmp entry over a null pointer', 'drivers/src/memprot/pmp.rs', 'const NULL_CFG: u8 = CFG_LOCKED | 3 << 3;', 'const NULL_CFG: u8 = 0;', '//tests/memprot:null_pmp_after_user_qemu_riscv64'),
  ('kernel4: the null pmp entry not locked', 'drivers/src/memprot/pmp.rs', 'const NULL_CFG: u8 = CFG_LOCKED | 3 << 3;', 'const NULL_CFG: u8 = 3 << 3;', '//tests/memprot:null_pmp_isr_qemu_riscv32'),
  ("kernel4: the stack guard's pmp entries not moved up", 'drivers/src/memprot/pmp.rs', ' << (8 * BASE);\n        // A naturally', ';\n        // A naturally', '//tests/memprot:null_pmp_threads_qemu_riscv64'),
+ ('kernel4: an eventfd semaphore takes it all', 'lib/c/src/posix/eventfd.rs', 'let taken = if self.semaphore { 1 } else { self.count };', 'let taken = self.count;', '//tests/c:extras_qemu_arm64'),
+ ('kernel4: an eventfd counts past its most', 'lib/c/src/posix/eventfd.rs', 'Some(sum) if sum <= MAX => {', 'Some(sum) => {', '//tests/c:extras_qemu_riscv64'),
+ ("kernel4: an eventfd read doesn't wait", 'lib/c/src/posix/eventfd.rs', '        if open.nonblocking() {\n            return Err(code::EAGAIN);\n        }\n        // SAFETY: the descriptor', '        if true {\n            return Err(code::EAGAIN);\n        }\n        // SAFETY: the descriptor', '//tests/c:extras_qemu_x86_64'),
+ ("kernel4: another thread's cpu clock is the caller's", 'lib/c/src/posix/pthread.rs', 'unsafe { clock.write(super::clock::CPUTIME_BASE + index as c_int) };', 'unsafe { clock.write(3 + 0 * index as c_int) };', '//tests/c:extras_qemu_cortex_m3'),
+ ('kernel4: main never gets the boot arguments', 'lib/c/src/lib.rs', '        if argc > 0 {', '        if false && argc > 0 {', '//tests/c:extras_qemu_riscv32'),
+ ("kernel4: no boot arguments from qemu's -append", 'arch/x86_64/src/cmdline.rs', '        LENGTH.store(length, Ordering::Release);', '        let _ = length;', '//tests/c:extras_append_qemu_x86_64'),
+ ('kernel4: a C11 timed wait says error', 'lib/c/libc/threads.c', '    case ETIMEDOUT:\n        return thrd_timedout;\n', '', '//tests/c:extras_qemu_arm64'),
 ]
 
 def host_test_limit(target):
