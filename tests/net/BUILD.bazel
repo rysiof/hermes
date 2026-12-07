@@ -293,6 +293,34 @@ hermes_test(
     ],
 )
 
+# TLS 1.2 against Python's ssl, which is OpenSSL, both ways, with credentials by tag. DESIGN.md §7.69.
+hermes_test(
+    name = "tls12",
+    srcs = ["tls12.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "tls12.conf",
+    net_peer = True,
+    overlay = "tls.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off,hostfwd=tcp:127.0.0.1:0-:8443",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac={peer_mac}",
+        "-device",
+        "virtio-rng-pci",
+    ],
+    size = "large",
+    timeout_secs = 400,
+    deps = [
+        "//drivers",
+        "//kernel/crypto",
+        "//tools/net_peer/certs:test_certs",
+    ],
+)
+
 # The same on Intel's controllers, in place of virtio-net: the 82574L (`e1000e`) and the 82576 (`igb`), on q35
 # with a 32-bit CPU too, and on `virt` over PCIe. On x86 they interrupt by MSI-X, and elsewhere by INTx.
 _NIC_BOARDS = ["qemu_arm64", "qemu_riscv64", "qemu_x86", "qemu_x86_64"]

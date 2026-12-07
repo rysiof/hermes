@@ -236,17 +236,40 @@ config NET_RX_STACK_SIZE
 	default 16384
 
 config NET_TLS
-	bool "TLS 1.3 on TCP: hermes::net::tls, and HTTPS with HTTP_CLIENT"
+	bool "TLS 1.3 and 1.2 on TCP: hermes::net::tls, and HTTPS with HTTP_CLIENT"
 	depends on NET_SOCKETS && NET_TCP && HEAP && CSPRNG
 	help
-	  A client, with X25519, AES-128-GCM or ChaCha20-Poly1305, and certificates by Ed25519 or ECDSA P-256
-	  checked against trust anchors the application gives it. No RSA, resumption or 0-RTT. Each
-	  connection has its buffers on the heap, as the three sizes below say.
+	  Zephyr's NET_SOCKETS_SOCKOPT_TLS, as a type rather than socket options. A client of TLS 1.3, with
+	  X25519, AES-128-GCM or ChaCha20-Poly1305, and of TLS 1.2, with ECDHE_ECDSA over X25519 or P-256,
+	  or a PSK; certificates by Ed25519 or ECDSA P-256 checked against trust anchors the application
+	  gives it, or TLS_CREDENTIALS' tags. No RSA, resumption or 0-RTT. Each connection has its buffers
+	  on the heap, as the three sizes below say.
 
 if NET_TLS
 
 config NET_TLS_SERVER
-	bool "TLS servers too, with an Ed25519 certificate"
+	bool "TLS servers too, with an Ed25519 or P-256 certificate, or TLS 1.2's PSKs"
+
+config TLS_CREDENTIALS
+	bool "Credentials by security tag: hermes::net::tls_credentials"
+	help
+	  Zephyr's: CA certificates, a server's own certificate and key, and PSKs with their
+	  identities, each added under a tag, for a connection to be configured from a list of
+	  tags, as TLS_SEC_TAG_LIST does.
+
+config TLS_MAX_CREDENTIALS_NUMBER
+	int "How many credentials can be held, of all tags and types"
+	depends on TLS_CREDENTIALS
+	range 1 64
+	default 4
+
+config NET_SOCKETS_ENABLE_DTLS
+	bool "DTLS 1.2 on UDP: hermes::net::dtls"
+	depends on NET_UDP
+	help
+	  Zephyr's DTLS sockets, as a type: a client or a server of one peer at a time, on TLS 1.2's
+	  handshake and suites, with HelloVerifyRequest's cookies, flights retransmitted from
+	  TLS_DTLS_HANDSHAKE_TIMEOUT_MIN to MAX, and a replay window.
 
 config NET_TLS_IN_BUFFER
 	int "What a connection has for a record coming in, in bytes"

@@ -573,6 +573,33 @@ impl Drop for Secrets {
     }
 }
 
+/// One direction's record protection, of TLS 1.3 or 1.2, which never both have keys in one connection.
+enum Keys {
+    None,
+    Tls13(RecordKeys),
+    Tls12(v12::Keys),
+}
+
+impl Keys {
+    fn is_some(&self) -> bool {
+        !matches!(self, Keys::None)
+    }
+
+    fn tls13(&mut self) -> Option<&mut RecordKeys> {
+        match self {
+            Keys::Tls13(keys) => Some(keys),
+            _ => None,
+        }
+    }
+
+    fn tls12(&mut self) -> Option<&mut v12::Keys> {
+        match self {
+            Keys::Tls12(keys) => Some(keys),
+            _ => None,
+        }
+    }
+}
+
 /// Everything but the buffers, so that a message in one can be worked on while another's written to.
 struct Core<'a> {
     role: Role<'a>,
@@ -584,13 +611,11 @@ struct Core<'a> {
     suite: CipherSuite,
     transcript: Transcript,
     secrets: Secrets,
-    read: Option<RecordKeys>,
-    write: Option<RecordKeys>,
+    /// Each direction's keys, of either version.
+    read: Keys,
+    write: Keys,
     /// TLS 1.2's handshake, once a ServerHello or ClientHello has chosen it.
     v12: Option<v12::Handshake<'a>>,
-    /// TLS 1.2's keys and sequence numbers, each direction's from its ChangeCipherSpec on.
-    read12: Option<v12::Keys>,
-    write12: Option<v12::Keys>,
     peer_key: Option<PeerKey>,
     certificate_requested: Option<([u8; 255], usize)>,
     peer_closed: bool,
@@ -703,7 +728,7 @@ impl Out<'_> {
 /// TLS 1.2's handshake, writing to a stream.
 struct StreamFlight<'o, 'b> {
     out: &'o mut Out<'b>,
-    write: &'o mut Option<v12::Keys>,
+    write: &'o mut Keys,
 }
 
 impl v12::Flight for StreamFlight<'_, '_> {
@@ -714,7 +739,7 @@ impl v12::Flight for StreamFlight<'_, '_> {
         body: impl FnOnce(&mut Writer) -> Result<(), Full>,
     ) -> Result<(), TlsError> {
         self.out
-            .record12(self.write.as_mut(), CONTENT_HANDSHAKE, Some(transcript), |writer| {
+            .record12(self.write.tls12(), CONTENT_HANDSHAKE, Some(transcript), |writer| {
                 writer.u8(kind)?;
                 writer.vector(3, body)
             })
@@ -722,15 +747,15 @@ impl v12::Flight for StreamFlight<'_, '_> {
 
     fn change_cipher_spec(&mut self, keys: v12::record::Protection) -> Result<(), TlsError> {
         self.out
-            .record12(self.write.as_mut(), CONTENT_CHANGE_CIPHER_SPEC, None, |writer| {
+            .record12(self.write.tls12(), CONTENT_CHANGE_CIPHER_SPEC, None, |writer| {
                 writer.u8(1)
             })?;
-        *self.write = Some(v12::Keys::new(keys));
+        *self.write = Keys::Tls12(v12::Keys::new(keys));
         Ok(())
     }
 
     fn warn(&mut self, alert: Alert) -> Result<(), TlsError> {
-        self.out.record12(self.write.as_mut(), CONTENT_ALERT, None, |writer| {
+        self.out.record12(self.write.tls12(), CONTENT_ALERT, None, |writer| {
             writer.u8(1)?;
             writer.u8(alert.code())
         })
@@ -917,11 +942,9 @@ impl<'a> Core<'a> {
             suite: CipherSuite::Aes128GcmSha256,
             transcript: Transcript::new(),
             secrets,
-            read: None,
-            write: None,
+            read: Keys::None,
+            write: Keys::None,
             v12: None,
-            read12: None,
-            write12: None,
             peer_key: None,
             certificate_requested: None,
             peer_closed: false,
@@ -960,7 +983,7 @@ impl<'a> Core<'a> {
         if let Some(engine) = self.v12.as_mut() {
             let mut flight = StreamFlight {
                 out,
-                write: &mut self.write12,
+                write: &mut self.write,
             };
             engine.on_message::<SERVER>(kind, body, &[message], &mut flight)?;
             if engine.is_connected() {
@@ -999,6 +1022,29 @@ impl<'a> Core<'a> {
         finished
     }
 
+    /// TLS 1.2's handshake, just put in `v12`, takes over with the hello that chose it. Out of line, as its
+    /// frame is big and only a 1.2 handshake wants it.
+    #[inline(never)]
+    fn tls12_takes_over<const SERVER: bool>(
+        &mut self,
+        kind: u8,
+        message: &[u8],
+        out: &mut Out<'_>,
+    ) -> Result<bool, TlsError> {
+        let engine = self.v12.as_mut().expect("just made");
+        #[cfg(test)]
+        {
+            engine.wrong_finished = self.wrong_finished;
+        }
+        let mut flight = StreamFlight {
+            out,
+            write: &mut self.write,
+        };
+        engine.on_message::<SERVER>(kind, &message[4..], &[message], &mut flight)?;
+        self.state = State::Tls12;
+        Ok(false)
+    }
+
     /// The traffic secrets this end reads and writes with now, once connected.
     fn traffic_secrets(&mut self) -> (&mut Secret, &mut Secret) {
         let secrets = &mut self.secrets;
@@ -1020,7 +1066,7 @@ impl<'a> Core<'a> {
         let (read, _) = self.traffic_secrets();
         *read = schedule::next_traffic_secret(read);
         let keys = RecordKeys::new(suite, read);
-        self.read = Some(keys);
+        self.read = Keys::Tls13(keys);
         if requested == 1 {
             self.send_key_update(false, out)?;
         }
@@ -1030,14 +1076,14 @@ impl<'a> Core<'a> {
     fn send_key_update(&mut self, ask_peer: bool, out: &mut Out<'_>) -> Result<(), TlsError> {
         // A KeyUpdate isn't part of the handshake's transcript, so this one goes in a throwaway.
         let mut unused = Transcript::new();
-        out.handshake(self.write.as_mut(), &mut unused, KEY_UPDATE, |writer| {
+        out.handshake(self.write.tls13(), &mut unused, KEY_UPDATE, |writer| {
             writer.u8(ask_peer.into())
         })?;
         let suite = self.suite;
         let (_, write) = self.traffic_secrets();
         *write = schedule::next_traffic_secret(write);
         let keys = RecordKeys::new(suite, write);
-        self.write = Some(keys);
+        self.write = Keys::Tls13(keys);
         Ok(())
     }
 }
@@ -1212,11 +1258,11 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
             length: &mut self.tx_length,
         };
         if self.core.v12.is_some() {
-            out.record12(self.core.write12.as_mut(), CONTENT_APPLICATION_DATA, None, |writer| {
+            out.record12(self.core.write.tls12(), CONTENT_APPLICATION_DATA, None, |writer| {
                 writer.bytes(&data[..count])
             })?;
         } else {
-            out.record(self.core.write.as_mut(), CONTENT_APPLICATION_DATA, None, |writer| {
+            out.record(self.core.write.tls13(), CONTENT_APPLICATION_DATA, None, |writer| {
                 writer.bytes(&data[..count])
             })?;
         }
@@ -1258,9 +1304,9 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
             writer.u8(alert.code())
         };
         let _ = if self.core.v12.is_some() {
-            out.record12(self.core.write12.as_mut(), CONTENT_ALERT, None, body)
+            out.record12(self.core.write.tls12(), CONTENT_ALERT, None, body)
         } else {
-            out.record(self.core.write.as_mut(), CONTENT_ALERT, None, body)
+            out.record(self.core.write.tls13(), CONTENT_ALERT, None, body)
         };
     }
 
@@ -1346,7 +1392,7 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
                 }
                 let tag_at = body.end - 16;
                 let tag: [u8; 16] = self.rx.as_ref()[tag_at..body.end].try_into().expect("16 bytes");
-                let keys = self.core.read.as_mut().expect("encrypted");
+                let keys = self.core.read.tls13().expect("encrypted");
                 keys.open(&header, &mut self.rx.as_mut()[body.start..tag_at], &tag)
                     .map_err(|_| TlsError::Sent(Alert::BadRecordMac))?;
                 let inner = &self.rx.as_ref()[body.start..tag_at];
@@ -1372,7 +1418,8 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
         }
     }
 
-    /// A TLS 1.2 record, once a hello has chosen 1.2.
+    /// A TLS 1.2 record, once a hello has chosen 1.2. Out of line, as TLS 1.3 never wants its frame.
+    #[inline(never)]
     fn next_record12(&mut self, header: [u8; 5], body: core::ops::Range<usize>) -> Result<bool, TlsError> {
         let content = header[0];
         if header[1..3] != TLS12.to_be_bytes() {
@@ -1380,15 +1427,15 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
         }
         if content == CONTENT_CHANGE_CIPHER_SPEC {
             // Keys change here, so no handshake message may be split across it.
-            if self.rx.as_ref()[body] != [1] || self.hs_length != 0 || self.core.read12.is_some() {
+            if self.rx.as_ref()[body] != [1] || self.hs_length != 0 || self.core.read.is_some() {
                 return Err(TlsError::Sent(Alert::UnexpectedMessage));
             }
             let engine = self.core.v12.as_mut().expect("TLS 1.2");
             let keys = engine.on_change_cipher_spec()?;
-            self.core.read12 = Some(v12::Keys::new(keys));
+            self.core.read = Keys::Tls12(v12::Keys::new(keys));
             return Ok(true);
         }
-        let range = match self.core.read12.as_mut() {
+        let range = match self.core.read.tls12() {
             Some(keys) => {
                 let opened = keys
                     .protection

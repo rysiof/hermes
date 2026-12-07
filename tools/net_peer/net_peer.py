@@ -469,7 +469,7 @@ class Peer:
             return self.mavlink.verdict()
         if name == "mqtt-publish":
             return self.mqtt_publish_to_clients(words[1], words[2])
-        if name.startswith("tls-"):
+        if name.startswith(("tls-", "tls12-")):
             return self.tls.command(words)
         return f"unknown {name}"
 

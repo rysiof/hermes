@@ -68,6 +68,7 @@ fn port_of(service: &str) -> u16 {
     panic!("no service called {service}");
 }
 
+#[allow(dead_code)]
 fn service(name: &str) -> SocketAddr {
     SocketAddr::new(HOST, port_of(name))
 }

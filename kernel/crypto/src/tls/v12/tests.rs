@@ -470,7 +470,7 @@ fn renegotiation_is_refused_and_the_connection_carries_on() {
     handshake(&mut c, &mut s);
     connected(&c, &s);
 
-    let request = sealed_record(s.core.write12.as_mut().unwrap(), 22, &[0, 0, 0, 0]);
+    let request = sealed_record(s.core.write.tls12().unwrap(), 22, &[0, 0, 0, 0]);
     c.receive(&request).unwrap();
     // A warning, no_renegotiation, sealed.
     let warning = c.outgoing().to_vec();
@@ -482,7 +482,7 @@ fn renegotiation_is_refused_and_the_connection_carries_on() {
     let mut hello = ecdhe_extensions();
     hello.extend([ems(), empty_renegotiation()]);
     let hello = client_hello(&[0xc02b], &hello);
-    let again = sealed_record(c.core.write12.as_mut().unwrap(), 22, &hello[5..]);
+    let again = sealed_record(c.core.write.tls12().unwrap(), 22, &hello[5..]);
     s.receive(&again).unwrap();
     assert_eq!(s.outgoing()[0], 21);
     handshake(&mut c, &mut s);
@@ -635,7 +635,9 @@ fn records_are_checked_and_nothing_comes_before_finished() {
         at += 5 + length;
     }
     assert_eq!(records.len(), 3);
-    let mut keys = c.core.write12.take().unwrap();
+    let Keys::Tls12(mut keys) = core::mem::replace(&mut c.core.write, Keys::None) else {
+        panic!("no keys");
+    };
     keys.sequence = 0;
     let early = sealed_record(&mut keys, 23, b"too early");
     s.receive(&[records[0], records[1], &early].concat())

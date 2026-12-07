@@ -29,7 +29,7 @@ hermes_test(
     name = "handshake",
     srcs = ["handshake.rs"],
     boards = ["qemu_cortex_m3", "qemu_cortex_m4", "qemu_cortex_m33", "qemu_cortex_m55", "qemu_riscv32", "qemu_arm64"],
-    conf = "kat.conf",
+    conf = "handshake.conf",
     qemu_args = [
         "-icount",
         "shift=0",

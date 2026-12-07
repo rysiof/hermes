@@ -34,7 +34,7 @@ use prf::{Master, PrfHash};
 use record::Protection;
 use zeroize::Zeroize;
 
-const HELLO_VERIFY_REQUEST: u8 = 3;
+pub(crate) const HELLO_VERIFY_REQUEST: u8 = 3;
 const SERVER_KEY_EXCHANGE: u8 = 12;
 const SERVER_HELLO_DONE: u8 = 14;
 const CLIENT_KEY_EXCHANGE: u8 = 16;
@@ -123,13 +123,12 @@ pub struct Handshake<'a> {
     certificate_requested: bool,
     /// Whether this client offered TLS 1.3, or this server would have given it.
     tls13_too: bool,
-    /// DTLS's cookie, a client's, from the server's HelloVerifyRequest.
-    cookie: [u8; MAX_COOKIE],
-    cookie_length: usize,
-    /// The peer's keys, from the key block until its ChangeCipherSpec.
-    pending_read: Option<Protection>,
-    /// A server's own keys, from the key block until its ChangeCipherSpec.
-    pending_write: Option<Protection>,
+    /// The key block, from the ClientKeyExchange until each end's ChangeCipherSpec has taken its keys:
+    /// kept as bytes rather than ciphers, which are bigger, as a connection lives on the stack.
+    key_block: [u8; KEY_BLOCK],
+    /// Which ends' keys are still in it.
+    pending_read: bool,
+    pending_write: bool,
     /// For tests of the other end: a Finished that's wrong, though sealed as it should be.
     #[cfg(test)]
     pub(crate) wrong_finished: bool,
@@ -139,8 +138,12 @@ impl Drop for Handshake<'_> {
     fn drop(&mut self) {
         self.ephemeral.zeroize();
         self.master.zeroize();
+        self.key_block.zeroize();
     }
 }
+
+/// The longest key block: two keys of 32 bytes and two IVs of 12.
+const KEY_BLOCK: usize = 2 * (32 + 12);
 
 /// A Finished's verify_data, compared in constant time.
 fn check_finished(body: &[u8], expected: &[u8; 12]) -> Result<(), TlsError> {
@@ -176,10 +179,9 @@ impl<'a> Handshake<'a> {
             psk: None,
             certificate_requested: false,
             tls13_too: false,
-            cookie: [0; MAX_COOKIE],
-            cookie_length: 0,
-            pending_read: None,
-            pending_write: None,
+            key_block: [0; KEY_BLOCK],
+            pending_read: false,
+            pending_write: false,
             #[cfg(test)]
             wrong_finished: false,
         }
@@ -216,8 +218,19 @@ impl<'a> Handshake<'a> {
         flight: &mut impl Flight,
     ) -> Result<Self, TlsError> {
         let mut handshake = Self::client_after_hello(config, random, ephemeral, Transcript::new(), false, true);
-        handshake.send_client_hello(flight)?;
+        handshake.send_client_hello(&[], flight)?;
         Ok(handshake)
+    }
+
+    /// DTLS's HelloVerifyRequest, which the framing reads: the same ClientHello again, with `cookie`.
+    /// Neither the first hello nor the request goes in the transcript (RFC 6347 §4.2.1).
+    #[allow(dead_code)]
+    pub(crate) fn hello_verify_request(&mut self, cookie: &[u8], flight: &mut impl Flight) -> Result<(), TlsError> {
+        if self.state != State::ClientWaitServerHello || !self.dtls || cookie.is_empty() || cookie.len() > MAX_COOKIE {
+            return Err(TlsError::Sent(Alert::IllegalParameter));
+        }
+        self.transcript = Transcript::new();
+        self.send_client_hello(cookie, flight)
     }
 
     /// A server, waiting for a ClientHello. `tls13_too` if it does TLS 1.3 as well, which a client that
@@ -291,22 +304,54 @@ impl<'a> Handshake<'a> {
         data
     }
 
-    /// The extended master secret from `premaster` and the transcript so far, then the key block, which
-    /// gives (client's keys, server's keys).
-    fn keys(&mut self, premaster: &mut [u8]) -> (Protection, Protection) {
+    /// The extended master secret from `premaster` and the transcript so far, then the key block, whose
+    /// keys are taken by `keys_of` as each end changes to them.
+    fn derive(&mut self, premaster: &mut [u8]) {
         let (bulk, hash) = self.suite.tls12().expect("a TLS 1.2 suite");
         let mut session_hash = [0; 48];
         let session_hash = self.transcript.peek_with(hash, &mut session_hash);
         self.master = prf::extended_master_secret(hash, premaster, session_hash);
         premaster.zeroize();
+        let length = 2 * (bulk.key_len() + bulk.iv_len());
+        prf::key_block(
+            hash,
+            &self.master,
+            &self.client_random,
+            &self.server_random,
+            &mut self.key_block[..length],
+        );
+        self.pending_read = true;
+        self.pending_write = true;
+    }
+
+    /// The client's keys, or the server's, from the key block: both keys first, then both IVs.
+    fn keys_of(&mut self, client: bool) -> Protection {
+        let bulk = self.suite.tls12().expect("a TLS 1.2 suite").0;
         let (key, iv) = (bulk.key_len(), bulk.iv_len());
-        let mut block = [0u8; 2 * (32 + 12)];
-        let block = &mut block[..2 * (key + iv)];
-        prf::key_block(hash, &self.master, &self.client_random, &self.server_random, block);
-        let client = Protection::new(bulk, &block[..key], &block[2 * key..2 * key + iv]);
-        let server = Protection::new(bulk, &block[key..2 * key], &block[2 * key + iv..]);
-        block.zeroize();
-        (client, server)
+        let (key_at, iv_at) = if client { (0, 2 * key) } else { (key, 2 * key + iv) };
+        let keys = Protection::new(
+            bulk,
+            &self.key_block[key_at..key_at + key],
+            &self.key_block[iv_at..iv_at + iv],
+        );
+        if client == self.is_client() {
+            self.pending_write = false;
+        } else {
+            self.pending_read = false;
+        }
+        if !self.pending_read && !self.pending_write {
+            self.key_block.zeroize();
+        }
+        keys
+    }
+
+    /// This end's keys, for its ChangeCipherSpec.
+    fn write_keys(&mut self) -> Result<Protection, TlsError> {
+        if !self.pending_write {
+            return Err(TlsError::Sent(Alert::InternalError));
+        }
+        let client = self.is_client();
+        Ok(self.keys_of(client))
     }
 
     /// The peer's ChangeCipherSpec: the keys to read with from now on.
@@ -316,15 +361,18 @@ impl<'a> Handshake<'a> {
             State::ServerWaitChangeCipherSpec => State::ServerWaitFinished,
             _ => return Err(TlsError::Sent(Alert::UnexpectedMessage)),
         };
-        let keys = self
-            .pending_read
-            .take()
-            .ok_or(TlsError::Sent(Alert::UnexpectedMessage))?;
+        if !self.pending_read {
+            return Err(TlsError::Sent(Alert::UnexpectedMessage));
+        }
+        let peer_is_client = !self.is_client();
+        let keys = self.keys_of(peer_is_client);
         self.state = next;
         Ok(keys)
     }
 
     /// A whole handshake message: its type, its body, and what of it goes in the transcript.
+    // Its frame, with each step's, is only wanted for a TLS 1.2 handshake: not inlined into what TLS 1.3 runs.
+    #[inline(never)]
     pub(crate) fn on_message<const SERVER: bool>(
         &mut self,
         kind: u8,
@@ -333,9 +381,6 @@ impl<'a> Handshake<'a> {
         flight: &mut impl Flight,
     ) -> Result<(), TlsError> {
         match (self.state, kind) {
-            (State::ClientWaitServerHello, HELLO_VERIFY_REQUEST) if self.dtls && self.cookie_length == 0 => {
-                self.client_hello_verify_request(body, flight)
-            }
             (State::ClientWaitServerHello, SERVER_HELLO) => self.client_server_hello(body, raw),
             (State::ClientWaitCertificate, CERTIFICATE) => self.client_certificate(body, raw),
             (State::ClientWaitServerKeyExchange, SERVER_KEY_EXCHANGE) => self.client_server_key_exchange(body, raw),
@@ -375,29 +420,12 @@ impl<'a> Handshake<'a> {
         }
     }
 
-    fn send_client_hello(&mut self, flight: &mut impl Flight) -> Result<(), TlsError> {
+    fn send_client_hello(&mut self, cookie: &[u8], flight: &mut impl Flight) -> Result<(), TlsError> {
         let config = self.client_config();
-        let (random, cookie) = (self.client_random, self.cookie);
-        let cookie = &cookie[..self.cookie_length];
+        let random = self.client_random;
         flight.message(&mut self.transcript, CLIENT_HELLO, |w| {
             write_client_hello(w, &config, &random, None, Some(cookie))
         })
-    }
-
-    /// DTLS's HelloVerifyRequest: the same ClientHello again, with the cookie. Neither the first hello
-    /// nor this goes in the transcript (RFC 6347 §4.2.1).
-    fn client_hello_verify_request(&mut self, body: &[u8], flight: &mut impl Flight) -> Result<(), TlsError> {
-        let mut reader = Reader::new(body);
-        let _version = reader.u16()?;
-        let cookie = reader.vec8()?;
-        reader.finish()?;
-        if cookie.is_empty() {
-            return Err(TlsError::Sent(Alert::IllegalParameter));
-        }
-        self.cookie[..cookie.len()].copy_from_slice(cookie);
-        self.cookie_length = cookie.len();
-        self.transcript = Transcript::new();
-        self.send_client_hello(flight)
     }
 
     fn client_server_hello(&mut self, body: &[u8], raw: &[&[u8]]) -> Result<(), TlsError> {
@@ -584,10 +612,10 @@ impl<'a> Handshake<'a> {
                 32
             }
         };
-        let (client, server) = self.keys(&mut premaster[..length]);
+        self.derive(&mut premaster[..length]);
         premaster.zeroize();
-        self.pending_read = Some(server);
-        flight.change_cipher_spec(client)?;
+        let keys = self.write_keys()?;
+        flight.change_cipher_spec(keys)?;
         let finished = self.finished(true);
         flight.message(&mut self.transcript, FINISHED, |w| w.bytes(&finished))?;
         self.state = State::ClientWaitChangeCipherSpec;
@@ -789,10 +817,8 @@ impl<'a> Handshake<'a> {
             }
         };
         raw.iter().for_each(|piece| self.transcript.update(piece));
-        let (client, server) = self.keys(&mut premaster[..length]);
+        self.derive(&mut premaster[..length]);
         premaster.zeroize();
-        self.pending_read = Some(client);
-        self.pending_write = Some(server);
         self.state = State::ServerWaitChangeCipherSpec;
         Ok(())
     }
@@ -802,7 +828,7 @@ impl<'a> Handshake<'a> {
         let expected = prf::verify_data(self.prf_hash(), &self.master, true, self.transcript_hash(&mut hash));
         check_finished(body, &expected)?;
         raw.iter().for_each(|piece| self.transcript.update(piece));
-        let keys = self.pending_write.take().ok_or(TlsError::Sent(Alert::InternalError))?;
+        let keys = self.write_keys()?;
         flight.change_cipher_spec(keys)?;
         let finished = self.finished(false);
         flight.message(&mut self.transcript, FINISHED, |w| w.bytes(&finished))?;

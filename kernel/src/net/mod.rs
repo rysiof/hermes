@@ -62,6 +62,8 @@ pub mod tftp;
 pub mod thread_native;
 #[cfg(CONFIG_NET_TLS)]
 pub mod tls;
+#[cfg(CONFIG_TLS_CREDENTIALS)]
+pub mod tls_credentials;
 #[cfg(CONFIG_WEBSOCKET_CLIENT)]
 pub mod websocket;
 

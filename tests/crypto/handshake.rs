@@ -4,7 +4,8 @@
 //! each, so what's printed is millions of instructions, which on an M3 is close to millions of cycles.
 //!
 //! Then the same with a P-256 chain on the client's side, which is what most servers would have: only its
-//! verifications, as there's no P-256 server here.
+//! verifications. Then TLS 1.2 (DESIGN.md §7.69): ECDHE_ECDSA with each of the server's keys, and a PSK,
+//! with the stack all of it took, two connections in one thread.
 #![no_std]
 #![no_main]
 
@@ -14,8 +15,10 @@ use alloc::boxed::Box;
 use alloc::vec;
 use hermes::crypto::ed25519::SigningKey;
 use hermes::println;
-use hermes_crypto::tls::{Buffers, ClientConfig, Connection, DEFAULT_SUITES, MAX_RECORD, ServerConfig};
-use hermes_test_certs::{ANCHORS, SERVER_ED25519, SERVER_ED25519_SEED};
+use hermes_crypto::tls::{
+    Buffers, CipherSuite, ClientConfig, Connection, DEFAULT_SUITES, MAX_RECORD, Psk, ServerConfig, ServerKey,
+};
+use hermes_test_certs::{ANCHORS, INTER_P256, SERVER_ED25519, SERVER_ED25519_SEED, SERVER_P256, SERVER_P256_SCALAR};
 
 type Tls<'a> = Connection<'a, Box<[u8]>>;
 
@@ -91,6 +94,46 @@ hermes::ktest! {
             .unwrap();
         }
         println!("tls: three P-256 verifications, {} us", watch.nanoseconds() / 1000);
+    }
+
+    fn tls12_handshakes() {
+        let ed25519 = SigningKey::from_seed(SERVER_ED25519_SEED);
+        let p256 = hermes::crypto::p256::SigningKey::from_secret(SERVER_P256_SCALAR).unwrap();
+        let psk = Psk { identity: b"hermes", key: &[0x11; 16] };
+        let ed25519_chain: &[&[u8]] = &[SERVER_ED25519];
+        let p256_chain: &[&[u8]] = &[SERVER_P256, INTER_P256];
+        for (what, suite, key, chain) in [
+            ("Ed25519, X25519", CipherSuite::EcdheEcdsaAes128GcmSha256, Some(ServerKey::Ed25519(&ed25519)), ed25519_chain),
+            ("P-256 chain, X25519", CipherSuite::EcdheEcdsaAes128GcmSha256, Some(ServerKey::P256(&p256)), p256_chain),
+            ("PSK", CipherSuite::PskAes128Ccm8, None, &[][..]),
+        ] {
+            let mut config = ClientConfig::new("peer.test", ANCHORS);
+            config.cipher_suites = core::slice::from_ref(&suite);
+            config.psk = Some(psk);
+            let server_config = ServerConfig {
+                certificate_chain: chain,
+                key,
+                psks: core::slice::from_ref(&psk),
+                cipher_suites: core::slice::from_ref(&suite),
+            };
+            let watch = hermes::timing::Stopwatch::start();
+            let mut client = Tls::client(config, [1; 64], buffers()).unwrap();
+            let hello = watch.nanoseconds() / 1000;
+            let mut server = Tls::server(server_config, [2; 64], buffers());
+            let server_flight = deliver(&mut client, &mut server);
+            let client_flight = deliver(&mut server, &mut client);
+            let server_finish = deliver(&mut client, &mut server);
+            let client_finish = deliver(&mut server, &mut client);
+            assert!(client.is_connected() && server.is_connected(), "{:?} {:?}", client.error(), server.error());
+            println!(
+                "tls12: {what}: client {} us, server {} us",
+                hello + client_flight + client_finish,
+                server_flight + server_finish,
+            );
+        }
+        if let Some(unused) = hermes::thread::stack_unused(hermes::thread::current()) {
+            println!("tls: of {} bytes of stack, {unused} never used", hermes_config::MAIN_STACK_SIZE);
+        }
     }
 }
 

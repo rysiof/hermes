@@ -12,10 +12,13 @@ impl<'a> Core<'a> {
     }
 
     pub(super) fn send_client_hello(&mut self, config: &ClientConfig<'_>, out: &mut Out<'_>) -> Result<(), TlsError> {
-        let public = self.key_share.public_key();
+        // TLS 1.3's key share, which is an X25519 multiplication, only if 1.3 is offered at all.
+        let public = config
+            .offers_where(false, CipherSuite::is_tls13)
+            .then(|| self.key_share.public_key());
         let random = self.random;
         out.handshake(None, &mut self.transcript, CLIENT_HELLO, |w| {
-            write_client_hello(w, config, &random, Some(&public), None)
+            write_client_hello(w, config, &random, public.as_ref(), None)
         })
     }
 
@@ -55,26 +58,16 @@ impl<'a> Core<'a> {
                 return Err(TlsError::Sent(Alert::ProtocolVersion));
             }
             let offered_tls13 = config.offers_where(false, CipherSuite::is_tls13);
-            let mut engine = v12::Handshake::client_after_hello(
+            let transcript = core::mem::take(&mut self.transcript);
+            self.v12 = Some(v12::Handshake::client_after_hello(
                 config,
                 self.random,
                 self.secrets.ephemeral,
-                core::mem::take(&mut self.transcript),
+                transcript,
                 offered_tls13,
                 false,
-            );
-            #[cfg(test)]
-            {
-                engine.wrong_finished = self.wrong_finished;
-            }
-            let mut flight = StreamFlight {
-                out,
-                write: &mut self.write12,
-            };
-            engine.on_message::<false>(SERVER_HELLO, body, &[message], &mut flight)?;
-            self.v12 = Some(engine);
-            self.state = State::Tls12;
-            return Ok(false);
+            ));
+            return self.tls12_takes_over::<false>(SERVER_HELLO, message, out);
         }
         let mut reader = Reader::new(body);
         if reader.u16()? != LEGACY_VERSION {
@@ -130,8 +123,8 @@ impl<'a> Core<'a> {
         self.suite = suite;
         self.handshake_secrets(&shared);
         shared.zeroize();
-        self.read = Some(RecordKeys::new(suite, &self.secrets.server_handshake));
-        self.write = Some(RecordKeys::new(suite, &self.secrets.client_handshake));
+        self.read = Keys::Tls13(RecordKeys::new(suite, &self.secrets.server_handshake));
+        self.write = Keys::Tls13(RecordKeys::new(suite, &self.secrets.client_handshake));
         self.state = State::ClientWaitEncryptedExtensions;
         Ok(true)
     }
@@ -231,17 +224,17 @@ impl<'a> Core<'a> {
         self.transcript.update(message);
         self.application_secrets();
         if let Some((context, length)) = self.certificate_requested {
-            out.handshake(self.write.as_mut(), &mut self.transcript, CERTIFICATE, |w| {
+            out.handshake(self.write.tls13(), &mut self.transcript, CERTIFICATE, |w| {
                 w.vector(1, |w| w.bytes(&context[..length]))?;
                 w.vector(3, |_| Ok(()))
             })?;
         }
         let finished = self.finished(&self.secrets.client_handshake);
-        out.handshake(self.write.as_mut(), &mut self.transcript, FINISHED, |w| {
+        out.handshake(self.write.tls13(), &mut self.transcript, FINISHED, |w| {
             w.bytes(&finished)
         })?;
-        self.read = Some(RecordKeys::new(self.suite, &self.secrets.server_application));
-        self.write = Some(RecordKeys::new(self.suite, &self.secrets.client_application));
+        self.read = Keys::Tls13(RecordKeys::new(self.suite, &self.secrets.server_application));
+        self.write = Keys::Tls13(RecordKeys::new(self.suite, &self.secrets.client_application));
         self.secrets.client_handshake.zeroize();
         self.secrets.server_handshake.zeroize();
         self.state = State::Connected;

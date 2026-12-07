@@ -70,4 +70,10 @@ done
 openssl pkey -in server-ed25519.key -outform DER | tail -c 32 > server-ed25519.seed
 # And the P-256 one: the private key of SEC 1's ECPrivateKey, after its seven bytes of header.
 openssl ec -in server-p256.key -outform DER | tail -c +8 | head -c 32 > server-p256.scalar
+# The keys as DER, as TLS_CREDENTIAL_PRIVATE_KEY takes them: PKCS #8 for each, and SEC 1 for P-256's too.
+for name in server-ed25519 server-p256 rsa; do
+    openssl pkcs8 -topk8 -nocrypt -in "$name.key" -outform DER -out "$name.key.der"
+done
+openssl ec -in server-p256.key -outform DER -out server-p256.sec1.der
+chmod 644 ./*.der
 rm -f ./*.csr ./*.srl
