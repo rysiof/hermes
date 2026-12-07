@@ -256,6 +256,9 @@ struct PerCpu {
     last_tick: u64,
     #[cfg(CONFIG_SMP)]
     slice: SliceClock,
+    /// How long a slice the thread on this CPU has, 0 for none, as it was given when it came on.
+    #[cfg(CONFIG_SMP)]
+    slice_ticks: u32,
     /// The thread a meta-IRQ took this CPU from, which it goes back to.
     metairq: Held,
 }
@@ -270,6 +273,8 @@ impl PerCpu {
             last_tick: 0,
             #[cfg(CONFIG_SMP)]
             slice: SliceClock::new(0),
+            #[cfg(CONFIG_SMP)]
+            slice_ticks: 0,
         }
     }
 }
@@ -541,8 +546,18 @@ impl Kernel {
 
     fn program_alarm(&mut self) {
         let now = SysTimer::now();
-        #[cfg(CONFIG_TIMESLICING_POLICY)]
+        #[cfg(all(CONFIG_TIMESLICING_POLICY, not(CONFIG_SMP)))]
         let slice_alarm_ticks = u64::from(self.sched.running_slice());
+        // Each CPU's thread has a slice of its own, and the shortest is how often to look.
+        #[cfg(all(CONFIG_TIMESLICING_POLICY, CONFIG_SMP))]
+        let slice_alarm_ticks = u64::from(
+            self.cpus
+                .iter()
+                .filter(|cpu| cpu.current.is_some_and(|id| id.index() >= CPUS) && cpu.slice_ticks > 0)
+                .map(|cpu| cpu.slice_ticks)
+                .min()
+                .unwrap_or(0),
+        );
         #[cfg(not(CONFIG_TIMESLICING_POLICY))]
         let slice_alarm_ticks = SLICE_ALARM_TICKS;
         // An idle thread has no slice to end, so a CPU with nothing else to do needn't hear about one.
@@ -606,11 +621,12 @@ impl Kernel {
     }
 
     /// As above, for what's on every CPU, as this is the only timer there is. A CPU that has run out
-    /// of slice hears about it from `before_unlock`, if there's anything for it to go to.
+    /// of slice hears about it from `before_unlock`, if there's anything for it to go to. Each CPU's thread
+    /// has the length of slice it was given as it came on, which with `TIMESLICING_POLICY` is its own.
     #[cfg(CONFIG_SMP)]
     fn finish_tick(&mut self, now: u64) {
-        let ticks = self.sched.slice_ticks();
         for cpu in 0..CPUS {
+            let ticks = self.cpus[cpu].slice_ticks;
             let elapsed = now.saturating_sub(self.cpus[cpu].last_tick).min(u32::MAX.into()) as u32;
             self.cpus[cpu].last_tick = now;
             let Some(current) = self.cpus[cpu].current else {
@@ -627,6 +643,8 @@ impl Kernel {
                 self.sched.rotate(current);
                 self.cpus[cpu].yielding = true;
                 self.choices_changed();
+                #[cfg(CONFIG_TIMESLICE_PER_THREAD)]
+                self.slices.note_expired(current);
             }
         }
         self.program_alarm();
@@ -987,7 +1005,11 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
         crate::lock::set_depth_on_this_cpu(k.slots[next.index()].lock_depth + 1);
         // What's leaving could run on another CPU now, once that can take the lock.
         k.choices_changed();
+        #[cfg(CONFIG_TIMESLICING_POLICY)]
+        let ticks = k.slice_of(next);
+        #[cfg(not(CONFIG_TIMESLICING_POLICY))]
         let ticks = k.sched.slice_ticks();
+        k.cpu().slice_ticks = ticks;
         k.cpu().slice.restart(ticks);
     }
     k.note_switch(current, next);

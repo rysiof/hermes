@@ -2440,6 +2440,8 @@ MUTATIONS = [
  ('kernel4: smp a meta-IRQ waits for a cooperative cpu', 'kernel/kcore/src/smp/mod.rs', '((state.preemptible || is_metairq(best)) && S::outranks', '(state.preemptible && S::outranks', '//tests/smp:metairq_qemu_arm64_smp'),
  ('kernel4: smp no cpu told of a meta-IRQ', 'kernel/kcore/src/smp/mod.rs', 'decide(sched, cpus, cpu, |id| allowed(id, cpu), params, metairq).is_some()', 'decide(sched, cpus, cpu, |id| allowed(id, cpu), params, 0).is_some()', '//tests/smp:metairq_qemu_riscv64_smp'),
  ('kernel4: smp another cpu takes what a meta-IRQ owes a return', 'kernel/kcore/src/smp/mod.rs', '(other.current == Some(id) || other.held == Some(id))', 'other.current == Some(id)', '//kernel/kcore:kcore_test'),
+ ("kernel4: smp a thread's own slice not given it", 'kernel/src/thread.rs', '        #[cfg(CONFIG_TIMESLICING_POLICY)]\n        let ticks = k.slice_of(next);', '        #[cfg(CONFIG_TIMESLICING_POLICY)]\n        let ticks = k.sched.slice_ticks();', '//tests/smp:slices_qemu_riscv64_smp'),
+ ("kernel4: smp a slice's end not told its function", 'kernel/src/thread.rs', '                self.choices_changed();\n                #[cfg(CONFIG_TIMESLICE_PER_THREAD)]\n                self.slices.note_expired(current);', '                self.choices_changed();', '//tests/smp:slices_qemu_x86_64_smp'),
 ]
 
 def host_test_limit(target):

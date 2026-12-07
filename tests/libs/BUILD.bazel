@@ -57,3 +57,5 @@ hermes_test(
     size = "medium",
     timeout_secs = 120,
 )
+
+exports_files(["common.rs", "slices.rs", "slice_ceiling.rs"])
