@@ -38,6 +38,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py netproto:  # IGMP, MLD, mDNS, DNS-SD, DHCPv6, select, poll and getaddrinfo
     ci/mutation_test.py storage:   # disks and SD hosts: NVMe's queues and PRPs, SD over SPI, and the SD hosts
     ci/mutation_test.py tls12: dtls: # TLS 1.2's handshake, PRF and records; DTLS's window, epochs, cookies and flights
+    ci/mutation_test.py kernel4:   # triggered work, meta-IRQs, slices per CPU, heaps, work timeouts, devices, backtraces, null guards
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -2427,6 +2428,11 @@ MUTATIONS = [
  ('tls12: a message straddling the ChangeCipherSpec', 'kernel/crypto/src/tls/mod.rs', 'if self.rx.as_ref()[body] != [1] || self.hs_length != 0 || self.core.read.is_some() {', 'if self.rx.as_ref()[body] != [1] || self.core.read.is_some() {', '//kernel/crypto:crypto_test'),
  ('tls12: a P-256 share off the curve taken', 'kernel/crypto/src/tls/v12/mod.rs', 'crate::p256::ecdh(ephemeral, point).ok_or(TlsError::Sent(Alert::IllegalParameter))?', 'crate::p256::ecdh(ephemeral, point).unwrap_or([0; 32])', '//kernel/crypto:crypto_test'),
  ('tls12: an unknown PSK identity said so', 'kernel/crypto/src/tls/v12/mod.rs', '                    None => {\n                        let mut unknown', '                    None => return Err(TlsError::Sent(Alert::UnknownPskIdentity)),\n                    #[allow(unreachable_patterns)]\n                    None => {\n                        let mut unknown', '//kernel/crypto:crypto_test'),
+ ('kernel4: a triggered wait fires twice', 'kernel/kcore/src/work.rs', '        let queue = self.waiting_on.take()?;', '        let queue = self.waiting_on?;', '//kernel/kcore:kcore_test'),
+ ('kernel4: an event never triggers work', 'kernel/src/poll.rs', 'Waiter::Work(slot) => crate::workq::delayed_item(guard, slot).triggered(),', 'Waiter::Work(_) => {}', '//tests/services:triggered_work_qemu_riscv64'),
+ ('kernel4: a triggered wait has no timeout', 'kernel/src/poll/triggered.rs', '        if let Timeout::Ticks(ticks) = timeout {\n            crate::workq::arm_delay(&mut guard, slot, ticks);\n        }\n', '', '//tests/services:triggered_work_qemu_cortex_m3'),
+ ('kernel4: a replaced triggered wait still registered', 'kernel/src/poll/triggered.rs', '            if resubmit == Resubmit::Replaced {\n                table.remove_thread(Waiter::Work(slot));\n            }\n', '', '//tests/services:triggered_work_qemu_x86_64'),
+ ('kernel4: a fired triggered work taken back before it runs', 'kernel/kcore/src/work.rs', '            (None, Some(_)) => return Err(TriggerError::Busy),', '            (None, Some(_)) => Resubmit::Fresh,', '//tests/services:triggered_work_qemu_arm64'),
 ]
 
 def host_test_limit(target):

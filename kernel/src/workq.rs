@@ -67,6 +67,15 @@ impl Work {
         result
     }
 
+    /// The queue it's on, if it's waiting there to run, whether or not it's running now as well.
+    #[cfg(all(CONFIG_POLL, CONFIG_MULTITHREADING))]
+    pub(crate) fn queued_on(&'static self, guard: &mut KernelGuard) -> Option<&'static WorkQueue> {
+        let inner = self.inner.get(&mut guard.token);
+        matches!(inner.state, WorkState::Queued | WorkState::Requeued)
+            .then_some(inner.queue)
+            .flatten()
+    }
+
     /// True while queued or running.
     pub fn is_pending(&'static self) -> bool {
         let mut guard = KernelGuard::lock();
@@ -329,8 +338,25 @@ pub struct DelayableWork {
 
 const DELAY_SLOTS: usize = MAX_DELAYABLE_WORK as usize;
 
+/// Something with one of the work queues' timeout slots: a [`DelayableWork`], or a triggered one's timeout.
+pub(crate) trait Delayed: Sync {
+    /// Its time is up. From the timer's interrupt with the kernel lock held, and no borrow of the
+    /// kernel, as submitting takes it again.
+    fn expired(&'static self);
+
+    /// What it polls for is ready, as for `expired`. Only a triggered work item polls.
+    #[cfg(all(CONFIG_POLL, CONFIG_MULTITHREADING))]
+    fn triggered(&'static self) {}
+}
+
+impl Delayed for DelayableWork {
+    fn expired(&'static self) {
+        self.work.submit();
+    }
+}
+
 struct DelayTable {
-    items: [Option<&'static DelayableWork>; DELAY_SLOTS],
+    items: [Option<&'static dyn Delayed>; DELAY_SLOTS],
     used: usize,
 }
 
@@ -349,16 +375,7 @@ impl DelayableWork {
 
     /// The timeout slot belonging to this item, assigned on first use.
     fn slot(&'static self, guard: &mut KernelGuard) -> usize {
-        if let Some(slot) = *self.slot.get(&mut guard.token) {
-            return slot;
-        }
-        let table = DELAYS.get(&mut guard.token);
-        assert!(table.used < DELAY_SLOTS, "CONFIG_MAX_DELAYABLE_WORK exceeded");
-        let slot = table.used;
-        table.items[slot] = Some(self);
-        table.used += 1;
-        *self.slot.get(&mut guard.token) = Some(slot);
-        slot
+        delay_slot(guard, self, &self.slot)
     }
 
     /// Submits to the system queue after `ms` milliseconds, replacing any delay
@@ -395,13 +412,33 @@ impl DelayableWork {
     }
 }
 
+/// The timeout slot `item` keeps in `cached`, given it the first time.
+pub(crate) fn delay_slot(guard: &mut KernelGuard, item: &'static dyn Delayed, cached: &KCell<Option<usize>>) -> usize {
+    if let Some(slot) = *cached.get(&mut guard.token) {
+        return slot;
+    }
+    let table = DELAYS.get(&mut guard.token);
+    assert!(table.used < DELAY_SLOTS, "CONFIG_MAX_DELAYABLE_WORK exceeded");
+    let slot = table.used;
+    table.items[slot] = Some(item);
+    table.used += 1;
+    *cached.get(&mut guard.token) = Some(slot);
+    slot
+}
+
+/// What has the timeout slot `slot`.
+#[cfg(all(CONFIG_POLL, CONFIG_MULTITHREADING))]
+pub(crate) fn delayed_item(guard: &mut KernelGuard, slot: usize) -> &'static dyn Delayed {
+    DELAYS.get(&mut guard.token).items[slot].expect("a timeout slot in use has an item")
+}
+
 #[cfg(CONFIG_MULTITHREADING)]
-fn arm_delay(guard: &mut KernelGuard, slot: usize, ticks: u64) {
+pub(crate) fn arm_delay(guard: &mut KernelGuard, slot: usize, ticks: u64) {
     thread::kernel(guard).arm_timeout(slot, ticks);
 }
 
 #[cfg(CONFIG_MULTITHREADING)]
-fn cancel_delay(guard: &mut KernelGuard, slot: usize) {
+pub(crate) fn cancel_delay(guard: &mut KernelGuard, slot: usize) {
     thread::kernel(guard).cancel_timeout(slot);
 }
 
@@ -417,7 +454,7 @@ pub(crate) fn on_delay_expired(slot: usize) {
         let mut guard = KernelGuard::lock();
         DELAYS.get(&mut guard.token).items[slot].expect("expired delay has an item")
     };
-    item.work.submit();
+    item.expired();
 }
 
 #[cfg(not(CONFIG_MULTITHREADING))]
@@ -465,7 +502,7 @@ pub(crate) fn on_timer() {
     let now = SysTimer::now();
     while let Some(timeout) = polled_delays::TIMEOUTS.get(&mut guard.token).pop_expired(now) {
         let item = DELAYS.get(&mut guard.token).items[timeout.0 as usize].expect("expired delay has an item");
-        item.work.submit();
+        item.expired();
     }
     if let Some(next) = polled_delays::TIMEOUTS.get(&mut guard.token).next_deadline() {
         SysTimer::set_alarm(next);

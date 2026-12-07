@@ -38,8 +38,17 @@ use hermes_kcore::sync::event::Wanted;
 #[cfg(CONFIG_MULTITHREADING)]
 const REGISTERED: usize = hermes_config::POLL_MAX_REGISTERED as usize;
 
+/// Who's waiting: a thread, or a triggered work item by its timeout slot, which is unique to it.
 #[cfg(CONFIG_MULTITHREADING)]
-static TABLE: KCell<PollTable<REGISTERED>> = KCell::new(PollTable::new());
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Waiter {
+    Thread(hermes_kcore::ThreadId),
+    #[cfg(CONFIG_WORKQUEUE)]
+    Work(usize),
+}
+
+#[cfg(CONFIG_MULTITHREADING)]
+static TABLE: KCell<PollTable<REGISTERED, Waiter>> = KCell::new(PollTable::new());
 
 /// Why a poll came back with nothing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -271,11 +280,11 @@ pub fn poll(events: &mut [PollEvent], timeout: Timeout) -> Result<usize, PollErr
         let me = thread::kernel(&mut guard).current();
         TABLE
             .get(&mut guard.token)
-            .register(me, events.iter().map(PollEvent::registration))
+            .register(Waiter::Thread(me), events.iter().map(PollEvent::registration))
             .map_err(|_| PollError::TooMany)?;
         thread::block_polling(&mut guard, left);
         // Anything that woke it has taken these off, and a timeout hasn't.
-        TABLE.get(&mut guard.token).remove_thread(me);
+        TABLE.get(&mut guard.token).remove_thread(Waiter::Thread(me));
     }
 }
 
@@ -297,9 +306,15 @@ pub fn poll(events: &mut [PollEvent], timeout: Timeout) -> Result<usize, PollErr
 pub(crate) fn notify(guard: &mut KernelGuard, key: usize, bits: u32) {
     use crate::thread;
     let mut woken = false;
-    while let Some(id) = TABLE.get(&mut guard.token).take_satisfied(key, bits) {
-        thread::kernel(guard).wake_poller(id);
-        woken = true;
+    while let Some(waiter) = TABLE.get(&mut guard.token).take_satisfied(key, bits) {
+        match waiter {
+            Waiter::Thread(id) => {
+                thread::kernel(guard).wake_poller(id);
+                woken = true;
+            }
+            #[cfg(CONFIG_WORKQUEUE)]
+            Waiter::Work(slot) => crate::workq::delayed_item(guard, slot).triggered(),
+        }
     }
     if woken {
         thread::reschedule_unless_isr();
@@ -308,3 +323,8 @@ pub(crate) fn notify(guard: &mut KernelGuard, key: usize, bits: u32) {
 
 #[cfg(not(CONFIG_MULTITHREADING))]
 pub(crate) fn notify(_guard: &mut KernelGuard, _key: usize, _bits: u32) {}
+
+#[cfg(all(CONFIG_WORKQUEUE, CONFIG_MULTITHREADING))]
+mod triggered;
+#[cfg(all(CONFIG_WORKQUEUE, CONFIG_MULTITHREADING))]
+pub use triggered::{TriggerError, TriggeredWork};
