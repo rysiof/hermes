@@ -9,6 +9,12 @@ rust_library(
     crate_name = "hermes_crypto",
     crate_root = "src/lib.rs",
     edition = "2024",
+    # LLVM's Xtensa backend runs out of registers ("cannot scavenge register") in TLS's handshake at -O1 and
+    # above, as it does in dalek's field arithmetic: at -Os there, as dalek is.
+    rustc_flags = select({
+        "@platforms//cpu:xtensa": ["-Copt-level=s"],
+        "//conditions:default": [],
+    }),
     visibility = ["//visibility:public"],
     deps = [
         "@crates//:aes",

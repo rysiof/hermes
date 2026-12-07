@@ -7640,7 +7640,9 @@ already had it, and answered, started a ping-pong of flights: only an unanswered
 whose version had been changed was taken, as the additional data had DTLS 1.2's version rather than the record's. A
 connection's 1.2 state pushed two connections in a thread past 16 KiB of stack on the M3. `s_client`'s `-ign_eof`
 turns its command letters off, so its `R` needs it left out, and `s_server` doesn't flush what it says about a
-HelloRequest. `ci/mutation_test.py tls12: dtls:` breaks each protection in turn: 28 mutations, the PRF's labels, Finished, the
+HelloRequest. LLVM's Xtensa backend ran out of registers ("cannot scavenge register") in the bigger handshake at
+-O3, as it did in dalek's arithmetic (§7.37), and no `inline(never)` helped: `hermes_crypto` is built at `-Os` there, as
+dalek is. `ci/mutation_test.py tls12: dtls:` breaks each protection in turn: 28 mutations, the PRF's labels, Finished, the
 extended master secret and `renegotiation_info` both ways, the HelloRequest's answer, the downgrade sentinel both
 ways, the ServerKeyExchange's signature, the chain, the record's tag, application data before Finished in TLS and in
 DTLS, another tag's credentials, the window, epochs, the record's version and epoch in what's sealed, the cookie,
