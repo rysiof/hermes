@@ -63,13 +63,18 @@ impl Work {
     /// is, and an item that's running reruns on the queue it's running on.
     pub fn submit_to(&'static self, queue: &'static WorkQueue) -> Submit {
         let mut guard = KernelGuard::lock();
+        self.submit_locked(queue, &mut guard)
+    }
+
+    /// As [`Work::submit_to`], under a hold of the lock the caller has.
+    pub(crate) fn submit_locked(&'static self, queue: &'static WorkQueue, guard: &mut KernelGuard) -> Submit {
         let inner = self.inner.get(&mut guard.token);
         let result = inner.state.submit();
         if result == Submit::Enqueue {
             inner.queue = Some(queue);
-            queue.push(self, &mut guard);
+            queue.push(self, guard);
             #[cfg(CONFIG_MULTITHREADING)]
-            queue.wake_thread(&mut guard);
+            queue.wake_thread(guard);
         }
         result
     }

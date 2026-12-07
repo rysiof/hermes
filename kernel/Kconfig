@@ -734,6 +734,8 @@ config SYSTEM_WORKQUEUE_NO_YIELD
 config WORKQUEUE_WORK_TIMEOUT
 	bool "An item that runs too long is reported, and its queue's thread ended"
 	depends on MULTITHREADING
+	# Ending a thread waits for a page it has on its way, which the timer's interrupt can't.
+	depends on !DEMAND_PAGING
 	help
 	  A queue whose WorkQueueConfig has a work_timeout_ms times each item with one of the
 	  MAX_DELAYABLE_WORK timeouts. One running longer is printed, kept for

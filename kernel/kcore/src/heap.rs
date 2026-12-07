@@ -256,12 +256,15 @@ impl Heap {
         bytes: usize,
         align: usize,
     ) -> Result<usize, AllocError> {
+        // The canary takes the last word of the chunk. On 32 bits a size near the top would wrap.
+        let canary = if self.canaries() { 8 } else { 0 };
+        let Some(bytes) = bytes.checked_add(canary) else {
+            return Err(AllocError::BadRequest);
+        };
         if !align.is_power_of_two() || bytes > (u32::MAX as usize - 1).saturating_mul(UNIT) {
             return Err(AllocError::BadRequest);
         }
         self.check_first(memory).map_err(|_| AllocError::Corrupted)?;
-        // The canary takes the last word of the chunk.
-        let bytes = if self.canaries() { bytes + 8 } else { bytes };
         let payload = bytes.max(1).div_ceil(UNIT) as u64;
         let align_units = (align.max(UNIT) / UNIT) as u64;
         // With a stricter alignment than the unit, look for enough to cut a piece off the
@@ -858,6 +861,25 @@ mod tests {
         let usable = h.usable_size(&m[..], b).unwrap();
         m[(b + usable) / 8] ^= 1 << 40;
         h.free(&mut m[..], a).unwrap();
+    }
+
+    #[test]
+    fn a_size_that_overflows_with_its_canary_is_refused() {
+        for hardening in [Hardening::Basic, Hardening::Full] {
+            let (mut h, mut m) = hardened(4096, hardening);
+            for bytes in [usize::MAX, usize::MAX - 3, usize::MAX - 7] {
+                assert_eq!(h.alloc(&mut m[..], bytes, 16), Err(AllocError::BadRequest));
+            }
+            // The largest a heap could ever hold, less the canary's room, is only too big for this one.
+            let most = (u32::MAX as usize - 1).saturating_mul(UNIT);
+            let expected = if hardening == Hardening::Full {
+                AllocError::BadRequest
+            } else {
+                AllocError::OutOfMemory
+            };
+            assert_eq!(h.alloc(&mut m[..], most - 4, 16), Err(expected));
+            h.check(&m[..]).unwrap();
+        }
     }
 
     #[test]

@@ -2463,6 +2463,8 @@ MUTATIONS = [
  ('kernel4: a thread ended on another cpu goes on with its kernel call', 'kernel/src/lock.rs', '        if outermost {\n            crate::thread::leave_if_ended(&mut guard);\n        }', '        if false {\n            crate::thread::leave_if_ended(&mut guard);\n        }', '//tests/smp:kill_qemu_arm64_smp'),
  ('kernel4: the scheduler lock stays on the cpu, not the thread', 'kernel/src/thread.rs', '    k.cpu().sched_lock = k.slots[next.index()].sched_lock;\n', '', '//tests/kernel/sched:metairq_qemu_riscv64'),
  ("kernel4: smp an aborted thread's scheduler lock stays on the cpu", 'kernel/src/thread.rs', '    if let Some(id) = current {\n        k.slots[id.index()].sched_lock = k.cpu().sched_lock;\n    }\n    k.cpu().sched_lock = k.slots[next.index()].sched_lock;\n', '', '//tests/smp:metairq_one_cpu_qemu_arm64_smp'),
+ ('kernel4: a heap size wraps with its canary', 'kernel/kcore/src/heap.rs', '        let Some(bytes) = bytes.checked_add(canary) else {\n            return Err(AllocError::BadRequest);\n        };', '        let bytes = bytes.wrapping_add(canary);', '//kernel/kcore:kcore_test'),
+ ('kernel4: a poll registration replaced without room', 'kernel/kcore/src/poll.rs', '        if wanted.len() > N - self.used + had {\n            return Err(TableFull);\n        }\n', '', '//kernel/kcore:kcore_test'),
 ]
 
 def host_test_limit(target):

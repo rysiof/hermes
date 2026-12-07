@@ -94,12 +94,10 @@ impl<const N: usize> TriggeredWork<N> {
             })?;
         let ready = look_at_all(&mut events, &mut guard.token) > 0;
         if !ready && timeout != Timeout::NoWait {
-            let table = TABLE.get(&mut guard.token);
-            if resubmit == Resubmit::Replaced {
-                table.remove_thread(Waiter::Work(slot));
-            }
-            table
-                .register(Waiter::Work(slot), events.iter().map(PollEvent::registration))
+            // All or nothing: without room, the wait it had goes on as it was.
+            TABLE
+                .get(&mut guard.token)
+                .replace(Waiter::Work(slot), events.iter().map(PollEvent::registration))
                 .map_err(|_| TriggerError::TooMany)?;
         } else if resubmit == Resubmit::Replaced {
             TABLE.get(&mut guard.token).remove_thread(Waiter::Work(slot));
@@ -113,8 +111,8 @@ impl<const N: usize> TriggeredWork<N> {
         if ready || timeout == Timeout::NoWait {
             let outcome = if ready { Outcome::Ready } else { Outcome::TimedOut };
             inner.trigger.fire(outcome);
-            drop(guard);
-            self.work.submit_to(queue);
+            // In the same hold of the lock, so that nothing can come between the wait's end and the work.
+            self.work.submit_locked(queue, &mut guard);
             return Ok(());
         }
         if let Timeout::Ticks(ticks) = timeout {
@@ -178,8 +176,8 @@ impl<const N: usize> TriggeredWork<N> {
             look_at_all(events, &mut guard.token);
         }
         self.inner.get(&mut guard.token).events = events;
-        drop(guard);
-        self.work.submit_to(queue);
+        // In the same hold of the lock: a submit in between would start another wait and reset the result.
+        self.work.submit_locked(queue, &mut guard);
     }
 }
 

@@ -68,6 +68,21 @@ impl<const N: usize, W: Copy + Eq> PollTable<N, W> {
         Ok(())
     }
 
+    /// Puts what a waiter waits for in place of what it waited for, all or nothing: with no room, what it
+    /// had stays.
+    pub fn replace(
+        &mut self,
+        thread: W,
+        wanted: impl ExactSizeIterator<Item = (usize, u32, Mode)>,
+    ) -> Result<(), TableFull> {
+        let had = self.slots.iter().flatten().filter(|r| r.thread == thread).count();
+        if wanted.len() > N - self.used + had {
+            return Err(TableFull);
+        }
+        self.remove_thread(thread);
+        self.register(thread, wanted)
+    }
+
     /// Takes off all of a thread's registrations, and says if there were any.
     pub fn remove_thread(&mut self, thread: W) -> bool {
         let mut any = false;
@@ -174,6 +189,26 @@ mod tests {
         // Spaces left by those that went get used.
         table.register(ThreadId(3), [any(5), any(6)].into_iter()).unwrap();
         assert_eq!(table.used(), 3);
+    }
+
+    #[test]
+    fn replacing_is_all_or_nothing_and_counts_what_it_gives_back() {
+        let mut table = PollTable::<4>::new();
+        table.register(ThreadId(1), [any(1), any(2)].into_iter()).unwrap();
+        table.register(ThreadId(2), [any(3)].into_iter()).unwrap();
+        // Three fit, given back the two it had.
+        table
+            .replace(ThreadId(1), [any(4), any(5), any(6)].into_iter())
+            .unwrap();
+        assert_eq!(table.used(), 4);
+        assert_eq!(table.take_satisfied(1, 1), None);
+        // Four don't: and what it had is still there.
+        assert_eq!(
+            table.replace(ThreadId(1), [any(7), any(8), any(9), any(10)].into_iter()),
+            Err(TableFull)
+        );
+        assert_eq!(table.used(), 4);
+        assert_eq!(table.take_satisfied(5, 1), Some(ThreadId(1)));
     }
 
     #[test]
