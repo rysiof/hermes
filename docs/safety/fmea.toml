@@ -542,3 +542,18 @@ mutations = [
     "kernel4: the scheduler lock stays on the cpu, not the thread",
     "kernel4: smp an aborted thread's scheduler lock stays on the cpu",
 ]
+
+[[failure_mode]]
+id = "FM-MPU-11"
+item = "memory protection"
+failure = "a null pointer's access goes through on an MPU or a PMP: no region, a domain over it, or machine mode not held to it"
+effect = "the kernel reads or runs whatever is at the bottom of memory, and a null pointer bug goes unseen"
+severity = "medium"
+detection = "tests/memprot:null_* on Cortex-M3, M4 and M7, and RISC-V 32, 64 and 64 with SMP"
+requirements = ["HRM-MPU-008"]
+mutations = [
+    "kernel4: no mpu region over a null pointer",
+    "kernel4: a domain overwrites the null region",
+    "kernel4: no pmp entry over a null pointer",
+    "kernel4: the null pmp entry not locked",
+]

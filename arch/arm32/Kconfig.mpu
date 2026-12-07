@@ -40,3 +40,23 @@ config MPU_STACK_GUARD_MIN_SIZE_FLOAT
 	help
 	  An exception taken by a thread with an FP context stacks 26 words, or 27 aligned, not 8,
 	  and none of it may go past the guard to what's below the stack. A power of two.
+
+config NULL_POINTER_EXCEPTION_DETECTION_MPU
+	bool "A null pointer's access faults, by an MPU region over the bottom of memory"
+	depends on ARM_MPU
+	depends on CPU_CORTEX_M && !ARMV8_M_MAINLINE
+	depends on !SRAM_VECTOR_TABLE
+	help
+	  As Zephyr's: the Armv7-M MPU's lowest region, no access and never executed, privileged
+	  code included, over the first CORTEX_M_NULL_POINTER_EXCEPTION_PAGE_SIZE bytes, which the
+	  image leaves to its vector table, as the core's vector fetches don't go by the MPU. A
+	  read, write or call through a null pointer is a MemManage fault. Domains have one region
+	  fewer. Not on Armv8-M, whose MPU regions can't overlap. See section 7.70 of
+	  docs/DESIGN.md.
+
+config CORTEX_M_NULL_POINTER_EXCEPTION_PAGE_SIZE
+	hex "How much of the bottom of memory a null pointer may not reach"
+	default 0x400
+	depends on NULL_POINTER_EXCEPTION_DETECTION_MPU
+	help
+	  A power of two, 32 or more, which the image's code starts after.

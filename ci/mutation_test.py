@@ -2467,6 +2467,12 @@ MUTATIONS = [
  ('kernel4: a poll registration replaced without room', 'kernel/kcore/src/poll.rs', '        if wanted.len() > N - self.used + had {\n            return Err(TableFull);\n        }\n', '', '//kernel/kcore:kcore_test'),
  ("kernel4: a stack walk reads the thread's guard", 'kernel/kcore/src/stackwalk.rs', '        if last > self.guard && address < self.usable {\n            return false;\n        }\n', '', '//kernel/kcore:kcore_test'),
  ("kernel4: a stack walk only reads the image's ram", 'kernel/kcore/src/stackwalk.rs', '        if address >= self.usable && last <= self.top {\n            return true;\n        }\n', '', '//tests/meta:backtrace_mm_qemu_arm64'),
+ ('kernel4: no mpu region over a null pointer', 'drivers/src/memprot/armv7m_mpu.rs', '                RASR_ENABLE | size_field << RASR_SIZE_SHIFT | AP_NO_ACCESS << RASR_AP_SHIFT | RASR_XN,', '                size_field << RASR_SIZE_SHIFT | AP_NO_ACCESS << RASR_AP_SHIFT | RASR_XN,', '//tests/memprot:null_mpu_qemu_cortex_m3'),
+ ('kernel4: code in the null region', 'arch/linker_common.ld', '        . = MAX(ABSOLUTE(.), __null_guard_end);\n', '', '//tests/memprot:null_mpu_threads_qemu_cortex_m7'),
+ ('kernel4: a domain overwrites the null region', 'drivers/src/memprot/armv7m_mpu.rs', '    (0..REGIONS).filter(|&index| Some(index) != NULL)', '    0..REGIONS', '//tests/memprot:null_mpu_after_user_qemu_cortex_m4'),
+ ('kernel4: no pmp entry over a null pointer', 'drivers/src/memprot/pmp.rs', 'const NULL_CFG: u8 = CFG_LOCKED | 3 << 3;', 'const NULL_CFG: u8 = 0;', '//tests/memprot:null_pmp_after_user_qemu_riscv64'),
+ ('kernel4: the null pmp entry not locked', 'drivers/src/memprot/pmp.rs', 'const NULL_CFG: u8 = CFG_LOCKED | 3 << 3;', 'const NULL_CFG: u8 = 3 << 3;', '//tests/memprot:null_pmp_isr_qemu_riscv32'),
+ ("kernel4: the stack guard's pmp entries not moved up", 'drivers/src/memprot/pmp.rs', ' << (8 * BASE);\n        // A naturally', ';\n        // A naturally', '//tests/memprot:null_pmp_threads_qemu_riscv64'),
 ]
 
 def host_test_limit(target):

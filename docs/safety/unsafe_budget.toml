@@ -15,7 +15,7 @@
 "//arch/x86:x86" = 38
 "//arch/x86_64:x86_64" = 47
 "//arch/xtensa:xtensa" = 47
-"//drivers:drivers" = 309
+"//drivers:drivers" = 310
 "//kernel/abi:abi" = 0
 "//kernel/crypto:crypto" = 0
 "//kernel/dfu:dfu" = 0

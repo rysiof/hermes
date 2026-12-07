@@ -17,3 +17,45 @@ load("//build:registry.bzl", "MMU_BOARDS")
     "runs_kernel_data",
     "follows_null_pointer",
 ]]
+
+# NULL_POINTER_EXCEPTION_DETECTION_MPU and _PMP: on an MPU or a PMP, the bottom of memory kept even from the
+# kernel, so a null pointer's read faults, with the reason. §7.70.
+_NULL_MPU_BOARDS = ["qemu_cortex_m3", "qemu_cortex_m4", "qemu_cortex_m7"]
+
+_NULL_PMP_BOARDS = ["qemu_riscv32", "qemu_riscv64", "qemu_riscv64_smp"]
+
+[hermes_test(
+    name = name,
+    srcs = [src],
+    boards = boards,
+    conf = "null_" + kind + ".conf",
+    expect_problem = "failed: breaks_the_rule",
+    expect_output = output,
+) for name, src, kind, boards, output in [
+    # MemManage, exception 4.
+    ("null_mpu", "follows_null_pointer.rs", "mpu", _NULL_MPU_BOARDS, "fatal CPU exception: cause 0x4 "),
+    # A load access fault.
+    ("null_pmp", "follows_null_pointer.rs", "pmp", _NULL_PMP_BOARDS, "fatal CPU exception: cause 0x5 "),
+    # In machine mode with nothing but a locked entry to hold it.
+    ("null_pmp_isr", "follows_null_pointer_in_isr.rs", "pmp", _NULL_PMP_BOARDS, "fatal CPU exception: cause 0x5 "),
+    # After a user domain has been in force and gone.
+    ("null_mpu_after_user", "follows_null_pointer_after_user.rs", "mpu", _NULL_MPU_BOARDS, "fatal CPU exception: cause 0x4 "),
+    ("null_pmp_after_user", "follows_null_pointer_after_user.rs", "pmp", _NULL_PMP_BOARDS, "fatal CPU exception: cause 0x5 "),
+]]
+
+# Everything else still works with it on: the kernel never goes near the bottom of memory, and user mode's
+# domains manage with one region or entry fewer.
+[hermes_test(
+    name = "null_" + kind + "_" + suite,
+    srcs = [src],
+    # The threads suite goes by which thread runs before which, which is only so on one CPU.
+    boards = [b for b in boards if suite != "threads" or not b.endswith("_smp")],
+    conf = "null_" + kind + ".conf",
+    timeout_secs = 120,
+) for kind, boards in [
+    ("mpu", _NULL_MPU_BOARDS),
+    ("pmp", _NULL_PMP_BOARDS),
+] for suite, src in [
+    ("threads", "//tests/kernel/threads:main.rs"),
+    ("user", "//tests/user:main.rs"),
+]]

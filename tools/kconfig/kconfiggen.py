@@ -134,7 +134,16 @@ def render_linker(kconf):
         f"__stack_size = {kconf.syms['BOOT_STACK_SIZE'].str_value};\n"
         f"__irq_stack_size = {kconf.syms['ISR_STACK_SIZE'].str_value};\n"
         f"__retained_size = {kconf.syms['RETAINED_RAM_SIZE'].str_value};\n"
+        f"__null_guard_end = {_null_guard_end(kconf)};\n"
     )
+
+
+def _null_guard_end(kconf):
+    """Where the image's code may start, above what NULL_POINTER_EXCEPTION_DETECTION_MPU keeps from everyone."""
+    size = kconf.syms.get("CORTEX_M_NULL_POINTER_EXCEPTION_PAGE_SIZE")
+    if size is None or not size.str_value:
+        return "0"
+    return size.str_value
 
 
 def render_dotconfig(kconf):

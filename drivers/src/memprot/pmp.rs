@@ -13,6 +13,10 @@
 //! an `mret` to user mode leaves it anyway. So a domain has every entry, as in Zephyr, whose
 //! supervisor threads run with only the guard's entries, and whose user threads with only their
 //! domain's and their own stack's.
+//!
+//! With NULL_POINTER_EXCEPTION_DETECTION_PMP, entry 0 is a locked one with no access over the bottom of
+//! memory, which machine mode is held to as well, so a null pointer's access faults wherever it's made.
+//! Everything else moves up one: the guard has entries 1 and 2, and a domain one entry fewer.
 
 use super::{Access, MemError, MemProtect, Region};
 use core::arch::asm;
@@ -21,8 +25,13 @@ use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use hermes_dt::chosen::memprot as node;
 
 const ENTRIES: usize = node::REGIONS as usize;
+/// The entries below the guard's and a domain's: the null pointer's.
+#[cfg(CONFIG_NULL_POINTER_EXCEPTION_DETECTION_PMP)]
+const BASE: usize = 1;
+#[cfg(not(CONFIG_NULL_POINTER_EXCEPTION_DETECTION_PMP))]
+const BASE: usize = 0;
 /// Each takes one entry at the very least.
-const MAX_REGIONS: usize = ENTRIES;
+const MAX_REGIONS: usize = ENTRIES - BASE;
 /// How many configuration bytes there are registers for, of which any past `ENTRIES` read as zero.
 const CFG_BYTES: usize = 16;
 
@@ -47,9 +56,11 @@ const _: () = assert!(
 const MSTATUS_MPRV: usize = 1 << 17;
 #[cfg(CONFIG_PMP_STACK_GUARD)]
 const MSTATUS_MPP: usize = 3 << 11;
-/// The guard's two configuration bytes, in the low bits of `pmpcfg0`.
+/// The guard's two configuration bytes, in `pmpcfg0` just above any below them.
 #[cfg(CONFIG_PMP_STACK_GUARD)]
-const GUARD_CFG_BITS: usize = 0xffff;
+const GUARD_CFG_BITS: usize = 0xffff << (8 * BASE);
+#[cfg(CONFIG_NULL_POINTER_EXCEPTION_DETECTION_PMP)]
+const CFG_LOCKED: u8 = 1 << 7;
 
 /// Each hart has its own PMP, and so its own guard and its own domain behind it.
 #[cfg(CONFIG_PMP_STACK_GUARD)]
@@ -75,7 +86,7 @@ fn here() -> usize {
     0
 }
 
-/// A domain's entry `index`'s address, kept aside if it's one the guard has.
+/// A domain's entry `index`, counted from its first, its address kept aside if it's one the guard has.
 fn write_domain_addr(index: usize, value: usize) {
     #[cfg(CONFIG_PMP_STACK_GUARD)]
     if index < GUARD_ENTRIES {
@@ -84,20 +95,20 @@ fn write_domain_addr(index: usize, value: usize) {
             return;
         }
     }
-    write_addr(index, value);
+    write_addr(BASE + index, value);
 }
 
 /// A domain's configuration bytes, as they're to be written: with the guard's in place of its first
 /// two while it has them, which are kept aside.
 #[cfg(CONFIG_PMP_STACK_GUARD)]
 fn with_guard(cfg: &mut [u8; CFG_BYTES]) {
-    DOMAIN_LOW[here()][2].store(usize::from(cfg[0]) | usize::from(cfg[1]) << 8, Relaxed);
+    DOMAIN_LOW[here()][2].store(usize::from(cfg[BASE]) | usize::from(cfg[BASE + 1]) << 8, Relaxed);
     if GUARD_ON[here()].load(Relaxed) {
         let word: usize;
         // SAFETY: reads a CSR.
         unsafe { asm!("csrr {}, pmpcfg0", out(reg) word) };
-        cfg[0] = word as u8;
-        cfg[1] = (word >> 8) as u8;
+        cfg[BASE] = (word >> (8 * BASE)) as u8;
+        cfg[BASE + 1] = (word >> (8 * BASE + 8)) as u8;
     }
 }
 
@@ -118,8 +129,18 @@ fn write_addr(index: usize, value: usize) {
     dispatch!(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
 }
 
+/// The null pointer's entry's configuration byte, which every write of the bytes keeps.
+#[cfg(CONFIG_NULL_POINTER_EXCEPTION_DETECTION_PMP)]
+const NULL_CFG: u8 = CFG_LOCKED | 3 << 3;
+
 #[cfg(target_pointer_width = "64")]
 fn write_cfg(cfg: &[u8; CFG_BYTES]) {
+    #[cfg(CONFIG_NULL_POINTER_EXCEPTION_DETECTION_PMP)]
+    let cfg = &{
+        let mut with_null = *cfg;
+        with_null[0] = NULL_CFG;
+        with_null
+    };
     let words = [
         u64::from_le_bytes(cfg[..8].try_into().unwrap()) as usize,
         u64::from_le_bytes(cfg[8..16].try_into().unwrap()) as usize,
@@ -134,6 +155,12 @@ fn write_cfg(cfg: &[u8; CFG_BYTES]) {
 
 #[cfg(target_pointer_width = "32")]
 fn write_cfg(cfg: &[u8; CFG_BYTES]) {
+    #[cfg(CONFIG_NULL_POINTER_EXCEPTION_DETECTION_PMP)]
+    let cfg = &{
+        let mut with_null = *cfg;
+        with_null[0] = NULL_CFG;
+        with_null
+    };
     let word = |at: usize| u32::from_le_bytes(cfg[at..at + 4].try_into().unwrap()) as usize;
     // SAFETY: as in `write_addr`.
     unsafe { asm!("csrw pmpcfg0, {}", "csrw pmpcfg1, {}", in(reg) word(0), in(reg) word(4)) };
@@ -171,7 +198,7 @@ fn load(regions: &[Region]) {
         }
         end = Some(region.start + region.size);
         write_domain_addr(index, (region.start + region.size) >> 2);
-        cfg[index] = CFG_TOR
+        cfg[BASE + index] = CFG_TOR
             | match region.access {
                 Access::ReadExecute => CFG_R | CFG_X,
                 Access::ReadOnly => CFG_R,
@@ -276,11 +303,18 @@ impl MemProtect for Pmp {
                 "only PMPs of 8 or 16 entries are handled"
             )
         };
+        // The null pointer's entry first: locked, its address can't be set after.
+        guard_null();
+        write_cfg(&[0; CFG_BYTES]);
+    }
+
+    fn init_secondary() {
+        guard_null();
         write_cfg(&[0; CFG_BYTES]);
     }
 
     fn update_domain(_domain: u16, regions: &[Region]) -> Result<(), MemError> {
-        if regions.len() > ENTRIES {
+        if regions.len() > MAX_REGIONS {
             return Err(MemError::TooManyRegions);
         }
         let (sorted, count) = in_order(regions);
@@ -290,7 +324,7 @@ impl MemProtect for Pmp {
             used += if end == Some(region.start) { 1 } else { 2 };
             end = Some(region.start + region.size);
         }
-        if used > ENTRIES {
+        if used > MAX_REGIONS {
             return Err(MemError::TooManyRegions);
         }
         #[cfg(all(CONFIG_SMP, CONFIG_USERSPACE))]
@@ -348,19 +382,19 @@ impl MemProtect for Pmp {
             // The domain's own, for a user thread.
             let low = &DOMAIN_LOW[here()];
             GUARD_ON[here()].store(false, Relaxed);
-            write_addr(0, low[0].load(Relaxed));
-            write_addr(1, low[1].load(Relaxed));
+            write_addr(BASE, low[0].load(Relaxed));
+            write_addr(BASE + 1, low[1].load(Relaxed));
             // SAFETY: as the domain had them, for user mode.
-            unsafe { asm!("csrs pmpcfg0, {}", in(reg) low[2].load(Relaxed)) };
+            unsafe { asm!("csrs pmpcfg0, {}", in(reg) low[2].load(Relaxed) << (8 * BASE)) };
             return;
         }
         debug_assert!(start.is_multiple_of(GUARD_SIZE));
         GUARD_ON[here()].store(true, Relaxed);
-        let guard_cfg = usize::from(CFG_NAPOT) | usize::from(CFG_NAPOT | CFG_R | CFG_W | CFG_X) << 8;
+        let guard_cfg = (usize::from(CFG_NAPOT) | usize::from(CFG_NAPOT | CFG_R | CFG_W | CFG_X) << 8) << (8 * BASE);
         // A naturally aligned power of two is its start with the low bits set, but for the one
         // above them, the size: so says NAPOT. All ones is all of memory.
-        write_addr(0, (start | (GUARD_SIZE / 2 - 1)) >> 2);
-        write_addr(1, usize::MAX);
+        write_addr(BASE, (start | (GUARD_SIZE / 2 - 1)) >> 2);
+        write_addr(BASE + 1, usize::MAX);
         // SAFETY: the guard is only over the bottom of the stack of the thread about to run, and
         // every other access is allowed, so nothing here or after can be refused but that. MPP
         // stays as it's set here until a trap, whose handler doesn't run under it, and whose `mret`
@@ -375,5 +409,24 @@ impl MemProtect for Pmp {
                 mprv = in(reg) MSTATUS_MPRV,
             )
         };
+    }
+}
+
+/// With NULL_POINTER_EXCEPTION_DETECTION_PMP, locks entry 0 over the bottom of memory with no access, for
+/// machine mode too: a naturally aligned power of two from 0. Once locked it stays until reset, and each
+/// write of the configuration keeps it.
+fn guard_null() {
+    #[cfg(CONFIG_NULL_POINTER_EXCEPTION_DETECTION_PMP)]
+    {
+        const SIZE: usize = hermes_config::NULL_POINTER_EXCEPTION_REGION_SIZE;
+        const {
+            assert!(
+                SIZE.is_power_of_two() && SIZE >= 8,
+                "NULL_POINTER_EXCEPTION_REGION_SIZE is a power of two, 8 or more"
+            )
+        };
+        write_addr(0, (SIZE / 2 - 1) >> 2);
+        // SAFETY: denies every access to the bottom of memory, where nothing of the image is.
+        unsafe { asm!("csrs pmpcfg0, {}", in(reg) usize::from(NULL_CFG)) };
     }
 }
