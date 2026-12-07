@@ -394,6 +394,20 @@ config SYS_HEAP_HARDENING_EXTREME
 
 endchoice
 
+config DEVICE_DEPS
+	bool "Each device knows which it depends on, and which depend on it"
+	help
+	  From the devicetree, as edtlib works dependencies out: hermes::device::required,
+	  supported and order_violations, the last also printed at boot. With
+	  DEVICE_DEINIT_SUPPORT, a device isn't deinitialized while one that depends on it is
+	  ready.
+
+config DEVICE_DEINIT_SUPPORT
+	bool "Devices can be deinitialized, and initialized again"
+	help
+	  hermes::device::deinit and init, for devices declared with a deinit function, which
+	  without this is left out.
+
 config MULTI_HEAP
 	bool "Several heaps behind one allocator that chooses among them"
 	help

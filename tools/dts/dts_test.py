@@ -168,6 +168,20 @@ class PowerTest(Base):
         self.assertIn(f"pub const POWER_DOMAIN: Option<u32> = Some({nodes['/outer']['ordinal']});", rust)
         self.assertIn("pub const POWER_DOMAIN: Option<u32> = None;", rust)
 
+    def test_each_node_says_what_it_requires_and_supports(self):
+        nodes = self.nodes()
+        rust = generate.generate_rust(self.compile(POWER))
+        outer, inner, leaf = (nodes[p]["ordinal"] for p in ("/outer", "/inner", "/leaf"))
+        # The leaf's module: it requires its domain, and nothing requires it.
+        module = rust[rust.index('pub const PATH: &str = "/leaf";') :]
+        module = module[: module.index("    }")]
+        self.assertIn(f"pub const REQUIRES: &[u32] = &[{inner}];", module)
+        self.assertIn("pub const SUPPORTS: &[u32] = &[];", module)
+        module = rust[rust.index('pub const PATH: &str = "/inner";') :]
+        module = module[: module.index("    }")]
+        self.assertIn(f"pub const REQUIRES: &[u32] = &[{outer}];", module)
+        self.assertIn(f"pub const SUPPORTS: &[u32] = &[{leaf}];", module)
+
     def test_the_tree_is_generated_as_a_table(self):
         nodes = self.nodes()
         rust = generate.generate_rust(self.compile(POWER))

@@ -17,6 +17,7 @@
 //!     init = init,                         // optional
 //!     pm = power,                          // optional
 //!     api = &API,                          // optional: `hermes::device::get("my_label")?.api::<MyDriver>()`
+//!     deinit = stop,                       // optional, with DEVICE_DEINIT_SUPPORT: `hermes::device::deinit`
 //! );
 //! ```
 
@@ -87,6 +88,19 @@ pub struct Identity {
     pub ordinal: u32,
     /// The ordinal of the device supplying its power, from its `power-domains` property.
     pub power_domain: Option<u32>,
+    /// The ordinals of the nodes it depends on, and of those that depend on it, from its devicetree node:
+    /// Zephyr's required and supported handles. Empty without `DEVICE_DEPS`.
+    pub requires: &'static [u32],
+    pub supports: &'static [u32],
+}
+
+/// Undoes a device's init, so it's as it was before: `DEVICE_DEINIT_SUPPORT`.
+pub type DeinitFn = fn(&'static Device) -> Result<(), i32>;
+
+/// Whether a device that `dependent`'s starts at depends on one that starts at `required` the wrong way
+/// round: what's required has to have started first. Each is a level and an ordinal, the order boot goes in.
+pub fn out_of_order(dependent: (InitLevel, u32), required: (InitLevel, u32)) -> bool {
+    required >= dependent
 }
 
 /// One device. Declared with `device_define!`, and `'static` like all kernel objects.
@@ -95,6 +109,7 @@ pub struct Device {
     pub level: InitLevel,
     pub init: Option<InitFn>,
     pub pm: Option<PmFn>,
+    pub deinit: Option<DeinitFn>,
     api: Option<&'static (dyn Any + Send + Sync)>,
     status: AtomicU8,
     error: AtomicI32,
@@ -125,6 +140,7 @@ impl Device {
             level,
             init,
             pm,
+            deinit: None,
             api,
             status: AtomicU8::new(STATUS_NOT_READY),
             error: AtomicI32::new(0),
@@ -140,6 +156,12 @@ impl Device {
             next_in_order: AtomicU16::new(NO_INDEX),
             prev_in_order: AtomicU16::new(NO_INDEX),
         }
+    }
+
+    /// With a function to undo its init.
+    pub const fn with_deinit(mut self, deinit: Option<DeinitFn>) -> Self {
+        self.deinit = deinit;
+        self
     }
 
     /// Where it is in the devicetree.
@@ -369,6 +391,7 @@ macro_rules! device_define {
         $(, init = $init:expr)?
         $(, pm = $pm:expr)?
         $(, api = $api:expr)?
+        $(, deinit = $deinit:expr)?
         $(,)?
     ) => {
         $vis static $name: $crate::device::Device = $crate::device::Device::new(
@@ -377,12 +400,33 @@ macro_rules! device_define {
                 labels: $($node)::+::LABELS,
                 ordinal: $($node)::+::ORDINAL,
                 power_domain: $($node)::+::POWER_DOMAIN,
+                requires: {
+                    #[cfg(CONFIG_DEVICE_DEPS)]
+                    let deps: &[u32] = $($node)::+::REQUIRES;
+                    #[cfg(not(CONFIG_DEVICE_DEPS))]
+                    let deps: &[u32] = &[];
+                    deps
+                },
+                supports: {
+                    #[cfg(CONFIG_DEVICE_DEPS)]
+                    let deps: &[u32] = $($node)::+::SUPPORTS;
+                    #[cfg(not(CONFIG_DEVICE_DEPS))]
+                    let deps: &[u32] = &[];
+                    deps
+                },
             },
             $crate::device::InitLevel::$level,
             $crate::__device_optional!($($init)?),
             $crate::__device_optional!($($pm)?),
             $crate::__device_optional!($($api)?),
-        );
+        )
+        .with_deinit({
+            #[cfg(CONFIG_DEVICE_DEINIT_SUPPORT)]
+            let deinit: Option<$crate::device::DeinitFn> = $crate::__device_optional!($($deinit)?);
+            #[cfg(not(CONFIG_DEVICE_DEINIT_SUPPORT))]
+            let deinit: Option<$crate::device::DeinitFn> = None;
+            deinit
+        });
 
         const _: () = {
             #[used]
@@ -477,6 +521,8 @@ mod tests {
                 labels: &["x"],
                 ordinal: 1,
                 power_domain: None,
+                requires: &[],
+                supports: &[],
             },
             InitLevel::Early,
             None,
@@ -501,6 +547,8 @@ mod tests {
                 labels: &[],
                 ordinal: 1,
                 power_domain: None,
+                requires: &[],
+                supports: &[],
             },
             InitLevel::Early,
             None,
@@ -509,5 +557,15 @@ mod tests {
         );
         assert_eq!(DEVICE.api::<u32>(), Some(&7));
         assert_eq!(DEVICE.api::<u8>(), None);
+    }
+
+    #[test]
+    fn what_is_required_has_to_start_first() {
+        use InitLevel::*;
+        assert!(!out_of_order((PostKernel, 5), (PreKernel1, 9)));
+        assert!(!out_of_order((PostKernel, 5), (PostKernel, 4)));
+        assert!(out_of_order((PostKernel, 5), (PostKernel, 5)));
+        assert!(out_of_order((PostKernel, 5), (PostKernel, 6)));
+        assert!(out_of_order((Early, 9), (PreKernel1, 1)));
     }
 }

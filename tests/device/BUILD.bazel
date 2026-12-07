@@ -18,3 +18,12 @@ hermes_test(
     overlay = "app.overlay",
     deps = ["//drivers"],
 )
+
+# What devices depend on, from the devicetree, and deinitializing them in that order: §7.70.
+hermes_test(
+    name = "deps",
+    srcs = ["deps.rs"],
+    boards = ALL_BOARDS,
+    conf = "deps.conf",
+    overlay = "app.overlay",
+)

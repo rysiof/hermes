@@ -2451,6 +2451,9 @@ MUTATIONS = [
  ('kernel4: a work queue that ran too long goes on', 'kernel/src/workq.rs', '        thread::kill(id);\n', '', '//tests/kernel/workq:timeout_qemu_x86_64'),
  ('kernel4: a work queue never yields between items', 'kernel/src/workq.rs', '                if more && !self.config.no_yield {', '                if false {', '//tests/kernel/workq:timeout_qemu_cortex_m3'),
  ('kernel4: a work queue told not to yield yields', 'kernel/src/workq.rs', '                if more && !self.config.no_yield {', '                if more {', '//tests/kernel/workq:timeout_qemu_riscv32'),
+ ('kernel4: a device deinitialized under what depends on it', 'kernel/src/device.rs', '    if supported(device).any(|dependent| dependent.is_ready()) {', '    if false {', '//tests/device:deps_qemu_riscv64'),
+ ('kernel4: a device starting before what it requires goes unseen', 'kernel/kcore/src/device.rs', '    required >= dependent\n', '    false\n', '//tests/device:deps_qemu_x86_64'),
+ ('kernel4: a device requires what depends on it', 'tools/dts/dtgenerate.py', '    requires = sorted(by_path[p]["ordinal"] for p in node.get("depends_on", []) if p != "/")', '    requires = sorted(n["ordinal"] for n in by_path.values() if node["path"] != "/" and node["path"] in n.get("depends_on", []))', '//tools/dts:dts_test'),
 ]
 
 def host_test_limit(target):
