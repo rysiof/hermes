@@ -1055,6 +1055,20 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
         k.program_alarm();
     }
     Cpu::set_stack_limit(stack_limit(&k.slots[next.index()]));
+    #[cfg(CONFIG_ARCH_STACKWALK)]
+    {
+        let slot = &k.slots[next.index()];
+        let bottom = slot.stack_bottom;
+        #[cfg(any(CONFIG_MPU_STACK_GUARD, CONFIG_PMP_STACK_GUARD))]
+        let usable = match stack_guard(slot) {
+            0 => bottom + size_of::<usize>(),
+            guard => guard + guard_size(),
+        };
+        #[cfg(not(any(CONFIG_MPU_STACK_GUARD, CONFIG_PMP_STACK_GUARD)))]
+        let usable = bottom + size_of::<usize>();
+        let top = if bottom == 0 { 0 } else { bottom + slot.stack_size };
+        crate::stackwalk::note_stack(Cpu::cpu_id(), bottom, usable.min(top), top);
+    }
     #[cfg(any(CONFIG_MPU_STACK_GUARD, CONFIG_PMP_STACK_GUARD))]
     {
         use hermes_drivers::memprot::{MemProtect, Protection};

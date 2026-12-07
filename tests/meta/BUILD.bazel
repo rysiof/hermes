@@ -82,3 +82,14 @@ hermes_test(
     ("backtrace", "backtrace.rs", "no HERMES-TEST-END line"),
     ("backtrace_panic", "backtrace_panic.rs", "failed: panics_three_calls_down"),
 ]]
+
+# The same, on a stack hermes::mm mapped, outside the image's own RAM.
+hermes_test(
+    name = "backtrace_mm",
+    srcs = ["backtrace_mm.rs"],
+    boards = ["qemu_arm64", "qemu_x86_64"],
+    conf = "backtrace_mm.conf",
+    expect_backtrace = ["level_three", "level_two", "level_one"],
+    expect_output = "backtrace:",
+    expect_problem = "no HERMES-TEST-END line",
+)

@@ -404,6 +404,7 @@ config ARCH_STACKWALK
 	bool "Walking the stack's frames"
 	depends on ARCH_HAS_STACKWALK
 	select FRAME_POINTER
+	select THREAD_STACK_INFO if MULTITHREADING
 	help
 	  hermes::stackwalk::walk, Zephyr's arch_stack_walk: the return addresses of the current
 	  stack's frames, by their frame pointers, stopping at one that's null, unaligned, outside

@@ -9,6 +9,9 @@
 //! A backtrace is addresses, one a line, as `  #N 0x...`: the test runner looks each up in the image's
 //! symbols on the host, as there are none in the image.
 
+#[allow(unused_imports)]
+use crate::Arch;
+use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use hermes_kcore::stackwalk::Layout;
 
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
@@ -40,17 +43,39 @@ fn frame_pointer() -> usize {
     fp
 }
 
-/// Whether a word there is in the image's own RAM, where every stack is: from its data to the end of the
-/// heap.
+const CPUS: usize = hermes_config::MP_MAX_NUM_CPUS as usize;
+
+/// The stack of the thread on each CPU, as `[guard, usable, top]`: from `guard` to `usable` is its canary and
+/// the memory protection's stack guard, which can't be read, and from `usable` to `top` is what it uses. Set
+/// at each switch, and read here with no lock, as a panic can come with another CPU holding it.
+static RUNNING_STACK: [[AtomicUsize; 3]; CPUS] = [const { [const { AtomicUsize::new(0) }; 3] }; CPUS];
+
+/// A thread whose stack is `guard..top`, the first `usable - guard` bytes of it not to be touched, is going on
+/// this CPU.
+pub(crate) fn note_stack(cpu: usize, guard: usize, usable: usize, top: usize) {
+    let stack = &RUNNING_STACK[cpu];
+    stack[0].store(guard, Relaxed);
+    stack[1].store(usable, Relaxed);
+    stack[2].store(top, Relaxed);
+}
+
+/// Whether a word there can be read as part of a stack: in the current thread's own, wherever that is, mapped
+/// stacks included; or anywhere in the image's own RAM, where the interrupt stacks and every static stack are,
+/// but never in the current thread's guard, which would fault.
 fn in_ram(address: usize) -> bool {
     unsafe extern "C" {
         // Only the addresses matter, so the type is an opaque placeholder.
         static __data_start: u8;
         static __retained_start: u8;
     }
-    let start = &raw const __data_start as usize;
-    let end = &raw const __retained_start as usize;
-    address >= start && address.checked_add(size_of::<usize>()).is_some_and(|last| last <= end)
+    let stack = &RUNNING_STACK[crate::Cpu::cpu_id()];
+    hermes_kcore::stackwalk::Bounds {
+        guard: stack[0].load(Relaxed),
+        usable: stack[1].load(Relaxed),
+        top: stack[2].load(Relaxed),
+        ram: (&raw const __data_start as usize, &raw const __retained_start as usize),
+    }
+    .readable(address)
 }
 
 /// A word of RAM. Only ever given what `in_ram` has said yes to, aligned, by `kcore::stackwalk::walk`.
@@ -77,19 +102,19 @@ pub fn walk(frame: impl FnMut(usize) -> bool) -> usize {
 
 /// Where a fatal exception was, and the frame pointer it left, for the backtrace the panic it becomes prints.
 #[cfg(CONFIG_EXCEPTION_STACK_TRACE)]
-static FAULT: [core::sync::atomic::AtomicUsize; 2] = [const { core::sync::atomic::AtomicUsize::new(0) }; 2];
+static FAULT: [[AtomicUsize; 2]; CPUS] = [const { [const { AtomicUsize::new(0) }; 2] }; CPUS];
 
 /// Notes a fatal exception at `pc`. Inlined into the function the trap called, whose own frame record holds
 /// the frame pointer the trap found, as no port's trap path changes it, though it changes stacks.
 #[cfg(CONFIG_EXCEPTION_STACK_TRACE)]
 #[inline(always)]
 pub(crate) fn note_fault(pc: usize) {
-    use core::sync::atomic::Ordering::Relaxed;
     let fp = frame_pointer();
     let mut interrupted = 0;
     walk_record(fp, |previous| interrupted = previous);
-    FAULT[0].store(pc, Relaxed);
-    FAULT[1].store(interrupted, Relaxed);
+    let fault = &FAULT[crate::Cpu::cpu_id()];
+    fault[0].store(pc, Relaxed);
+    fault[1].store(interrupted, Relaxed);
 }
 
 /// The caller's frame pointer in the record at `fp`, if it's on the stack.
@@ -107,7 +132,6 @@ fn walk_record(fp: usize, found: impl FnOnce(usize)) {
 /// otherwise from the caller's.
 #[cfg(CONFIG_EXCEPTION_STACK_TRACE)]
 pub(crate) fn print_backtrace() {
-    use core::sync::atomic::Ordering::Relaxed;
     crate::println!("backtrace:");
     let mut index = 0;
     let mut frame = |ret: usize| {
@@ -115,10 +139,11 @@ pub(crate) fn print_backtrace() {
         index += 1;
         true
     };
-    let pc = FAULT[0].load(Relaxed);
+    let fault = &FAULT[crate::Cpu::cpu_id()];
+    let pc = fault[0].load(Relaxed);
     if pc != 0 {
         frame(pc);
-        walk_from(FAULT[1].load(Relaxed), frame);
+        walk_from(fault[1].load(Relaxed), frame);
     } else {
         walk(frame);
     }

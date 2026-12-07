@@ -30,6 +30,33 @@ impl Layout {
     };
 }
 
+/// Where a walk may read: the current thread's stack, `guard..top`, whose first part up to `usable` is a guard
+/// that faults, and the image's RAM, `ram`, where the interrupt stacks are.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Bounds {
+    pub guard: usize,
+    pub usable: usize,
+    pub top: usize,
+    pub ram: (usize, usize),
+}
+
+impl Bounds {
+    /// Whether the word at `address` can be read: in the thread's usable stack, wherever that is, or else in
+    /// RAM, but never in the thread's guard.
+    pub fn readable(&self, address: usize) -> bool {
+        let Some(last) = address.checked_add(size_of::<usize>()) else {
+            return false;
+        };
+        if address >= self.usable && last <= self.top {
+            return true;
+        }
+        if last > self.guard && address < self.usable {
+            return false;
+        }
+        address >= self.ram.0 && last <= self.ram.1
+    }
+}
+
 /// Walks from `fp`, calling `frame` with each return address in turn, until `frame` says no or the walk
 /// ends. `stack` says whether a word's address can be read as part of the stack. Says how many frames
 /// there were.
@@ -112,6 +139,37 @@ mod tests {
             },
         );
         seen
+    }
+
+    #[test]
+    fn a_thread_stack_outside_ram_counts_and_its_guard_never_does() {
+        let bounds = Bounds {
+            guard: 0x1000,
+            usable: 0x1100,
+            top: 0x2000,
+            ram: (0x0800, 0x4000),
+        };
+        assert!(bounds.readable(0x1100));
+        assert!(bounds.readable(0x1ff8));
+        // The guard, though it's in RAM, and a word reaching into it.
+        assert!(!bounds.readable(0x1000));
+        assert!(!bounds.readable(0x10f8));
+        assert!(!bounds.readable(0x0ffc));
+        // RAM around it.
+        assert!(bounds.readable(0x0ff0));
+        assert!(bounds.readable(0x3ff8));
+        assert!(!bounds.readable(0x4000));
+        assert!(!bounds.readable(usize::MAX - 3));
+        // A mapped stack, outside RAM.
+        let mapped = Bounds {
+            guard: 0x8000_0000,
+            usable: 0x8000_1000,
+            top: 0x8000_5000,
+            ram: (0x0800, 0x4000),
+        };
+        assert!(mapped.readable(0x8000_4000));
+        assert!(!mapped.readable(0x8000_0800));
+        assert!(!mapped.readable(0x9000_0000));
     }
 
     #[test]
