@@ -28,6 +28,7 @@ import threading
 import time
 import zlib
 
+import dtls_peer
 import tls_peer
 
 BIND_V4 = "127.0.0.1"
@@ -383,6 +384,7 @@ class Peer:
         self.has_v6 = self.echo.socket_v6 is not None
         self.mqtt_subscriptions = {}
         self.tls = tls_peer.TlsServices(self, Service, ThreadedHttp, HttpHandler, stream_bytes)
+        self.dtls = dtls_peer.DtlsServices(self)
         self.control = Service(self, self.handle_control)
         self.raw = None
 
@@ -469,7 +471,9 @@ class Peer:
             return self.mavlink.verdict()
         if name == "mqtt-publish":
             return self.mqtt_publish_to_clients(words[1], words[2])
-        if name.startswith("tls-"):
+        if name.startswith("dtls-"):
+            return self.dtls.command(words)
+        if name.startswith(("tls-", "tls12-")):
             return self.tls.command(words)
         return f"unknown {name}"
 

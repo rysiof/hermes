@@ -4,6 +4,7 @@ py_library(
     name = "lib",
     srcs = [
         "net_peer.py",
+        "dtls_peer.py",
         "tls_peer.py",
     ],
     data = ["//tools/net_peer/certs"],

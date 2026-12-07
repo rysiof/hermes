@@ -2612,7 +2612,7 @@ A full list of out-of-order pieces mustn't stop the very next byte from being ta
   - **L2**: all but Ethernet, PPP, which is §7.43's, and 802.15.4 with 6LoWPAN, §7.50's, with a native subset of Thread. Wi-Fi, CAN, OpenThread, virtual interfaces, VLANs, bridging, LLDP, TSN, promiscuous mode, zero-copy. gPTP is §7.42's, on a device of its own.
   - **IP**: forwarding and a routing table of more than a gateway, PMTU discovery, IPv4 autoconfiguration and address conflict detection, IPv6 privacy extensions, NAT, packet filters, traffic classes, `net_mgmt` events and `conn_mgr`, DHCP's server, a shell. IGMP, MLD and DHCPv6 are §7.66's.
   - **TCP**: selective acknowledgment, window scaling so windows stop at 64 KiB, timestamps and PAWS, keepalive, ECN. TIME-WAIT is 1.5 s rather than 2 MSL, as Zephyr's is by default, and a socket in it can be taken for a new connection if nothing else is free.
-  - **Sockets**: a POSIX-shaped API in Rust (C has BSD sockets on these now: §7.46, with `poll`, `select` and `getaddrinfo` since §7.66), DTLS, TLS below 1.3, raw and packet sockets, socketpair, socket services, offloading. TLS 1.3 is §7.37's. And **user mode**: none of this can be called from a user thread or a module.
+  - **Sockets**: a POSIX-shaped API in Rust (C has BSD sockets on these now: §7.46, with `poll`, `select` and `getaddrinfo` since §7.66), TLS below 1.2, raw and packet sockets, socketpair, socket services, offloading. TLS 1.3 is §7.37's, TLS 1.2 and DTLS 1.2 §7.69's. And **user mode**: none of this can be called from a user thread or a module.
   - **Protocols**: LwM2M's client is §7.43's. QUIC, SSH, FTP, SOCKS, RTP, MQTT-SN, OCPP, WireGuard, zperf, Prometheus, LLMNR (mDNS and DNS-SD are §7.66's), and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will or credentials, and TLS only as §7.37 has it; CoAP is a client with no block-wise transfer or Observe; HTTP is one exchange per connection, with no HTTP/2 or chunked requests, and HTTPS only as a client; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
 
 **Limits.** The virtio driver polls, as all of virtio does, so the thread wakes every `CONFIG_NET_POLL_INTERVAL_MS` for as long as there's a device, and latency is about that, and what can come in is 8 frames per wake-up. §7.61's controllers interrupt as well, which wakes the thread at once, but it still looks every interval. `NET_MAX_CONTEXTS` sockets of each kind, each with its buffers all the time: with defaults that's about 130 KiB for TCP. Random numbers for sequence numbers, ports, DHCP and DNS IDs are `hermes::random`'s, which isn't cryptographic and is only as good as what seeded it, and a board with no entropy source seeds it with the clock: that's what RFC 6528 is meant to defend against, and without a real source it doesn't. Nothing here guards against an attacker who can see the traffic but TLS (§7.37), which is TCP only, and only for what's written to use it. A socket's `Event` is `FAILED` once and for ever, with what went wrong said by the next call. ICMP errors are never acted on, so a host saying a port is unreachable to UDP goes unheard, and TCP finds out by timing out. A neighbour that's stopped answering stays believed until its 60 s are up, as this has only "known" and "being asked", where RFC 4861 has reachability confirmation. Cortex-M0 can't have any of it, for want of both RAM and CAS. `native_sim` has only loopback, as it has no simulated Ethernet device, and a flood there would prove nothing, as time only passes when every thread is asleep.
@@ -3450,7 +3450,7 @@ host in full, and why `TlsStream` is only a loop over `TcpStream`. A connection'
 `AsMut<[u8]>`: `TlsStream` puts them on the heap, sized by `NET_TLS_IN_BUFFER` (a whole record, 16 645 bytes, by default),
 `NET_TLS_OUT_BUFFER` and `NET_TLS_HANDSHAKE_BUFFER`, so a connection is about 25 KiB. What's supported:
 
-- TLS 1.3 only, with TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256, and X25519. Not TLS_AES_256_GCM_SHA384, no other group,
+- TLS 1.3 only (TLS 1.2 and DTLS 1.2 came later, §7.69), with TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256, and X25519. Not TLS_AES_256_GCM_SHA384, no other group,
   no HelloRetryRequest, so a server that wants another group fails the handshake, and a client with no X25519 key is refused.
 - The server's chain checked against anchors the application gives it, as DER: Ed25519 and ECDSA P-256 with SHA-256 or SHA-384.
   **No RSA**, which most of the public web still has somewhere in its chains, and no P-384, which Let's Encrypt's ECDSA root is. So
@@ -7150,10 +7150,7 @@ taken, survived the first test of it, which changed the group as well, so a quer
 anyway; the test now changes only the checksum. dnsmasq can't start as `--keep-in-foreground` in Bazel's sandbox, as it
 changes group, and the namespace's groups aren't mapped.
 
-**Not here, and why.** DTLS 1.2 and TLS 1.2 (`NET_SOCKETS_ENABLE_DTLS`, TLS 1.2 on `NET_SOCKETS_SOCKOPT_TLS`) and so
-`LWM2M_DTLS_SUPPORT`: §7.37's TLS is 1.3's key schedule and record layer only, and 1.2's PRF, its handshake with
-ServerKeyExchange and Finished by PRF, explicit nonces in AES-GCM records, and DTLS's epochs, sequence numbers, cookies,
-retransmission and reordering on top, are a port of their own. Left for another round, *absent*.
+**Not here, and why.** DTLS 1.2 and TLS 1.2, and so `LWM2M_DTLS_SUPPORT`, were left for a round of their own: §7.69.
 
 ### 7.67 Bluetooth LE, round 2: encryption, bonding, several connections, and a CCM for Renode
 
@@ -7492,6 +7489,198 @@ test that the tick's poll passed by itself, and a shared INTx claimed blind; eac
 handler's claim on a shared line is held to the host's model of the heads and phases it reads: on QEMU no other device
 shares its line.
 
+### 7.69 TLS 1.2, DTLS 1.2, and LwM2M and MCUmgr over DTLS
+
+§7.37's TLS was 1.3's alone, so nothing that Zephyr's mbedTLS sockets reach with 1.2 could be reached: not a server of
+1.2 alone, not DTLS, and so not LwM2M's `coaps://` or MCUmgr's DTLS transport. Now all four are here, each against a
+stranger.
+
+| | Where | Kconfig | Against | Label |
+|---|---|---|---|---|
+| TLS 1.2, client and server, beside 1.3 on the same connection | `hermes_crypto::tls::v12`, `TlsStream` | `NET_TLS`, `NET_TLS_SERVER` | The TLS list's PRF vectors and OpenSSL's `TLS1-PRF`; `openssl s_server`/`s_client` on the host; Python's `ssl` (OpenSSL 3.5.9) through QEMU | *runs* |
+| Credentials by tag | `hermes::net::tls_credentials` | `TLS_CREDENTIALS`, `TLS_MAX_CREDENTIALS_NUMBER` | The same, by tag | *runs* |
+| DTLS 1.2, client and server | `hermes_crypto::tls::dtls`, `hermes::net::dtls::DtlsSocket` | `NET_SOCKETS_ENABLE_DTLS` | `openssl s_server -dtls1_2` and `s_client -dtls1_2`, on the host and through QEMU, with datagrams lost on purpose | *runs* |
+| LwM2M over DTLS with a PSK | `lwm2m::Client::new_secure` | `LWM2M_DTLS_SUPPORT` | Eclipse Leshan 2.0.0-M18 (Californium's Scandium) | *runs* |
+| MCUmgr over DTLS | `mcumgr::udp` | `MCUMGR_TRANSPORT_UDP_DTLS`, `MCUMGR_TRANSPORT_UDP_DTLS_TLS_TAG` | `tools/mcumgr` with `openssl s_client -dtls1_2` as its pipe | *runs* |
+| LwM2M bootstrap, LwM2M certificate mode, DTLS connection IDs, RSA | | `LWM2M_RD_CLIENT_SUPPORT_BOOTSTRAP`, `LWM2M_DTLS_CID`, `TLS_DTLS_CID` not added | | *absent* |
+
+**TLS 1.2.** Its handshake is a module of its own, `v12::Handshake`, which takes whole messages with what of them goes
+in the transcript and gives its own through a `Flight`, so that TLS on a stream and DTLS differ only in framing. The
+suites are ECDHE_ECDSA with AES-128-GCM, AES-256-GCM (so the PRF and transcript with SHA-384), ChaCha20-Poly1305 and
+AES-128-CCM-8, over X25519 or P-256, the server's key Ed25519 (RFC 8422) or P-256; and plain PSK with AES-128-GCM and
+AES-128-CCM-8, LwM2M's mandatory suite. §7.50's CCM took only 802.15.4's 13-byte nonces; it now takes any RFC 3610
+allows, TLS's 12 with a three-byte length, held to NIST SP 800-38C's examples and OpenSSL's `AESCCM`. The PRF is
+P_hash over HMAC (RFC 5246 §5), held to the vectors posted to the IETF's TLS list, which OpenSSL 3.5's
+`openssl kdf TLS1-PRF` gives too. The record layer's nonce is the 4-byte salt and the 8-byte sequence number sent
+explicitly, or for ChaCha20 XORed into the 12-byte IV; the additional data is the sequence number, type, version and
+length. What's refused, and how:
+
+- The extended master secret (RFC 7627) is required both ways: a peer without it is refused with `handshake_failure`,
+  OpenSSL's `-no_ems` included. Zephyr's mbedTLS only prefers it.
+- Renegotiation (RFC 5746): `renegotiation_info` is sent empty and refused unless it comes back empty; a HelloRequest
+  or a second ClientHello is answered with a `no_renegotiation` warning and nothing else, which OpenSSL, as a server,
+  takes as the end, and as a client, as a refusal (both on the host). In DTLS, as mbedTLS has it, a client still warns,
+  and a server that's done drops a new ClientHello without a word.
+- A PSK identity the server doesn't know goes on with a key no one has, made from the handshake's own secret, and fails
+  at the client's Finished as a wrong key does, so which identities exist can't be asked of it.
+- Version negotiation follows the suites, as `TLS_CIPHERSUITE_LIST` does: a client offering suites of both says so in
+  `supported_versions`, and takes whichever the server picks; a server that does 1.3 gives it to a client of 1.3, and
+  1.2 otherwise, with RFC 8446's downgrade sentinel in its random, which a client that offered 1.3 refuses.
+- Nothing's application data before the peer's Finished has been checked, in constant time; the Finished covers the
+  whole transcript, and in the extended master secret so does the key block.
+- The server's ServerKeyExchange is checked against its certificate's key, and the chain against the anchors, as
+  §7.37's; `PeerVerify::None` (`TLS_PEER_VERIFY_NONE`) skips the chain and nothing else.
+
+A server never asks for a client's certificate, and a client asked for one sends none. No session IDs or tickets, so no
+resumption; no client certificates; no RSA, for want of a crate in the tree, *absent*.
+
+Two ends that only agree with each other prove little, so `kernel/crypto:openssl_test` holds each end to OpenSSL on the
+host: this client against `openssl s_server` with each suite and both keys (Ed25519 with X25519, P-256 with P-256),
+PSKs and a wrong one, both versions offered against 1.3 and 1.2, `-no_ems`, `-verify` asking for a certificate, and a
+HelloRequest typed in; `s_client` against this server likewise, with `s_client`'s `R` to renegotiate. Then
+`tests/net:tls12` does it through QEMU on the four virtio-net boards against Python's `ssl`, which is OpenSSL 3.5.9:
+
+| Case | OpenSSL's end | What happens |
+|---|---|---|
+| Each ECDHE_ECDSA suite, 15 KB echoed | 1.2 alone, P-256 chain with an intermediate | Connects; `tls-last` names the same suite |
+| An Ed25519 server of 1.2 alone | Picks by its own preference | Both name the same suite |
+| Both versions offered | Both versions; 1.2 alone | 1.3; 1.2; and 1.2 from a server of both to a client of 1.2 alone, with the sentinel |
+| Each PSK suite; a wrong key | `set_psk_server_callback` | Connects; `bad_record_mac` |
+| Anchors by tag | 1.2, P-256 chain | Refused (`UnknownIssuer`) with the Ed25519 CA's tag alone; taken with the P-256 CA's |
+| OpenSSL connecting in, each suite, a PSK, and 1.3 | `tls12-connect`, through `hostfwd` | The image's server, its chain, key and PSK from tags; 1.3 with a P-256 CertificateVerify |
+
+**Credentials by tag.** `TLS_CREDENTIALS` is Zephyr's volatile store: CA certificates, this end's certificate and key,
+and PSKs with identities, borrowed, one of each type under a tag, `TLS_MAX_CREDENTIALS_NUMBER` in all. `Credentials::
+from_tags` is `TLS_SEC_TAG_LIST`: anchors, chain, key and PSKs gathered from the tags given, and a tag with nothing
+under it is `NotFound` at once. Keys are DER, PKCS #8 for Ed25519 and P-256 and SEC 1 for P-256, as OpenSSL writes them.
+The rest of Zephyr's socket options are fields: `TLS_HOSTNAME` is `server_name`, `TLS_CIPHERSUITE_LIST` the suites,
+`TLS_PEER_VERIFY` `peer_verify`, `TLS_DTLS_ROLE` which of `connect` and `accept`, `TLS_DTLS_HANDSHAKE_TIMEOUT_MIN` and
+`MAX` `DtlsConfig`'s. They aren't socket options because Hermes's sockets are types, not descriptors; C's sockets
+(§7.46) have no TLS at all, *absent*. `NET_TLS` stays the name of what Zephyr calls `NET_SOCKETS_SOCKOPT_TLS`.
+
+**DTLS 1.2** (RFC 6347) is TLS 1.2's handshake with its own framing, sans-I/O as §7.37's TLS is, the caller keeping the
+clock:
+
+- Records have an epoch and a 48-bit sequence number, both in the additional data with the record's own version. The
+  epoch with keys has a window of the last 64: a record already seen, or older than the window, is dropped before it's
+  opened, and marked seen only once it has opened, so a forgery takes no number. A record that doesn't open is dropped
+  without a word (RFC 6347 §4.1.2.7), as is one of an epoch not being read.
+- Epoch 0 is in the clear, so anything in it might be anyone's, and only what the handshake expects next is taken from
+  it. It has no window, as forged numbers would move one past the peer's. A fragment past its message's end, a message
+  longer than there's room for, a HelloVerifyRequest out of turn or badly made, any message while a ChangeCipherSpec
+  is due, and an alert, fatal or not, are dropped; a second first fragment of another length starts the message again.
+  An alert in the clear is heard (`heard_alert`) and ends nothing, so a peer's own refusal before its keys costs a
+  timeout. What still holds against this is only what epoch 0 can give: someone on the path who sends, before the
+  peer, a well-made message of the number the handshake expects can still spoil that handshake, which then fails at
+  the Finished or times out. With keys, a malformed message is the peer's, and fails the connection.
+- The server's cookie is stateless (`check_hello`): an HMAC-SHA-256, under a secret from the CSPRNG, of the peer's
+  address and port and the whole ClientHello but the cookie. Until a ClientHello comes back with a good one, the server
+  keeps nothing; the HelloVerifyRequest keeps the hello's record sequence number and message_seq, and the server's
+  records start after it. A hello numbered past message_seq 16, or whose record number leaves the server's none to go
+  on with before 2^48, gets no answer.
+- Handshake messages come in fragments, in any order, up to 8 separate runs of a message at once; only the message
+  expected next is put together, and a later one is dropped, to come again; one half put together is forgotten when
+  the epoch changes. The transcript has each message as if whole, with its DTLS header.
+- What each end sends between hearing from the other is its flight, kept and sent again if no answer comes within the
+  timeout, which starts at `handshake_timeout_min_ms` and doubles, the handshake failing with `TimedOut` when it would
+  pass `handshake_timeout_max_ms`: mbedTLS's 1 s and 60 s by default, as Zephyr's. A message of the peer's last flight
+  coming again means it never got this end's, which goes again at once, but no more than once a timer's period however
+  often the peer's comes (RFC 6347 §4.2.4); the server's last flight, its Finished, waits for nothing and goes again
+  only that way.
+- Datagrams are at most `max_datagram` bytes, Zephyr's `NET_SOCKETS_DTLS_MAX_FRAGMENT_LENGTH`, 1024 by default.
+
+On the host, `crypto_test` runs both ends through a network the test controls: each suite with a cookie first,
+200-byte datagrams, each datagram of a handshake lost in turn, the server's last flight lost, nothing answered at all
+(retransmissions at 1, 3 and 7 s, then failing at 15 s with 8 s the most), every datagram twice and records in
+reverse, every bit of a record changed, records of another epoch or below the window, application data sealed where
+the Finished should be, wrong Finished from either end, a cookie for another peer or hello, hellos numbered too far,
+each of the things in the clear above sent mid-handshake (which has to finish with no timeout), a forged record far
+ahead of the window, a record opened as another epoch's, half a message before the epoch changes, the peer's flight
+coming twenty times at once, renegotiation both ways, and 3000 rounds of garbage.
+`openssl_test` puts this client against `s_server -dtls1_2` with each suite and PSK, and with `-mtu 300` and the
+server's first datagrams lost, and `s_client -dtls1_2` against this server, cookie and all. `tests/net:dtls`, on the
+four virtio-net boards, does it through QEMU's slirp with `tools/net_peer/dtls_peer.py`'s relay between the image and
+OpenSSL, which loses the datagrams a case names:
+
+| Case | What happens |
+|---|---|
+| This client against `s_server -dtls1_2`, each suite and the PSK, a line echoed by OpenSSL | Connects; `s_server` names the same suite |
+| s_server's first HelloVerifyRequest, its first datagram after the cookie, and the hello sent again for it, lost | Connects, after three timeouts (1.5 s on QEMU); the relay counts what it dropped |
+| `s_client -dtls1_2` against this server, each suite and the PSK | Verifies the P-256 chain; the line comes back |
+| The same with `s_client`'s hello after the cookie, and the server's first datagram, lost | Both retransmit; connects |
+
+`DtlsSocket` is a client of one server, or a server answering hellos statelessly until one comes back with a good
+cookie, and then that peer's alone, as Zephyr's DTLS server sockets are. Records of a wrong PSK's Finished being
+dropped as any other bad record, a server with a client of the wrong key waits out its handshake's timeouts, as
+mbedTLS's does; and as the server's alert then is in the clear, the client waits out its own.
+
+**LwM2M over DTLS.** `Client::new_secure` is the same client with its CoAP in a `DtlsSocket`, and Security Mode 0 for a
+PSK. `tests/cellular:lwm2m_dtls`, on the three boards of `lwm2m`, gives Leshan the endpoint's PSK by its REST API
+(`PUT /api/security/clients/`), is told Leshan's CoAP-over-DTLS port, and runs `lwm2m`'s checks (reads in three
+formats, a write read back, Discover, Write-Attributes, Observe and notifications, a lifetime written and the Update
+after it, Security refused, Reboot executed), with Leshan's own word that the registration is secure. Scandium chose
+`TLS_PSK_WITH_AES_128_CCM_8`, with the extended master secret. Certificate mode is in `new_secure`'s reach, but no test
+gives Leshan a certificate to check this end's against, so it's *absent* as a claim; there's no client certificate
+anyway. Bootstrap is *absent*: the bootstrap server is Leshan's `leshan-demo-bsserver`, another artefact than §7.43
+fetched, and the client has no bootstrap state machine.
+
+**MCUmgr over DTLS.** With `MCUMGR_TRANSPORT_UDP_DTLS`, port 1337 takes DTLS records alone, from one client at a time,
+with the PSK the application has added under `MCUMGR_TRANSPORT_UDP_DTLS_TLS_TAG`, and PSK suites alone; a client that
+says nothing for 5 s (Zephyr's `NET_SOCKETS_DTLS_TIMEOUT`) gives the port up. A certificate isn't enough: with no
+client certificates to ask for (Zephyr's `MCUMGR_TRANSPORT_UDP_DTLS_CLIENT_AUTH`, *absent*), its suites would let any
+client upload, test and reset, so a tag without a PSK isn't served, and a certificate beside a PSK isn't offered. Python's standard library has no DTLS, so
+`tools/mcumgr`'s client gets `smp.OpensslDtls`, which has `openssl s_client -dtls1_2 -quiet` as its pipe: a packet
+written in one write is one record, and what comes back is split by SMP's header. `tests/boot:smp_dtls_test`, on the
+three bootloader boards: SMP in the clear unanswered, echo and parameters, a 680 KB image uploaded over DTLS, tested,
+reset into over SMP, and confirmed in a new session; a client with no PSK asking for a certificate's suite, refused
+though the tag has a certificate and its key; and a wrong PSK getting nothing.
+
+**What it costs.** A `Connection` grew from about 1.5 KiB to 2.7 KiB (on a 64-bit host), mostly the transcript's SHA-384 and the room for
+1.2's handshake. 1.2's records are kept where 1.3's keys are, its key block as bytes until each ChangeCipherSpec, and its
+handshake out of line, so that 1.3 doesn't carry its frames; still, `tests/crypto:handshake`, with two connections in
+one thread, needed 20 KiB of stack where 16 KiB had done, and has 24 KiB now. On `qemu_cortex_m3` with `-icount
+shift=0`, in instructions, client and server:
+
+| TLS 1.2 handshake | Client | Server |
+|---|---|---|
+| ECDHE_ECDSA, X25519, Ed25519 chain of one | 7.4 M | 5.7 M |
+| ECDHE_ECDSA, X25519, P-256 chain with an intermediate | 24.2 M | 10.7 M |
+| PSK, AES-128-CCM-8 | 1.6 M | 0.2 M |
+
+A PSK handshake is the PRF and nothing else, which is why LwM2M devices use it. Code, by `tests/crypto:size_*` on
+`qemu_cortex_m3` as in §7.37: a client now adds 200 KiB of text where it added 164 KiB, and a server 44 KiB more where
+it added 20, as nothing decides at build time which version an image speaks; read-only data is as it was. A Kconfig
+symbol to leave 1.2 out (mbedTLS's `MBEDTLS_SSL_PROTO_TLS1_2`) would be the way to have that back, and isn't here.
+
+**What testing found.** OpenSSL's DTLS server starts its records after the HelloVerifyRequest's sequence number, and a
+server here that started from 0 had its ServerHello dropped by the client's window as a replay of the request: the
+server's records now start after the hello's. A server whose last flight came back again from a client that had
+already had it, and answered, started a ping-pong of flights: only an unanswered flight is sent again now. A record
+whose version had been changed was taken, as the additional data had DTLS 1.2's version rather than the record's. A
+connection's 1.2 state pushed two connections in a thread past 16 KiB of stack on the M3. `s_client`'s `-ign_eof`
+turns its command letters off, so its `R` needs it left out, and `s_server` doesn't flush what it says about a
+HelloRequest. LLVM's Xtensa backend ran out of registers ("cannot scavenge register") in the bigger handshake at
+-O3, as it did in dalek's arithmetic (§7.37), and no `inline(never)` helped: `hermes_crypto` is built at `-Os` there, as
+dalek is. A review found more: MCUmgr served anyone with a certificate's suite; epoch 0's alerts, malformed fragments,
+out-of-turn HelloVerifyRequests and a Finished in the clear could each end a handshake, and a forged record numbered
+2^48 - 1 could move epoch 0's window past the peer's; half a message survived a change of epoch; a peer's flight
+coming again sent this end's every time; hellos could be numbered so the server's records wrapped; and an unknown PSK
+identity said so. Each has its test now, and a mutation where one makes sense. `ci/mutation_test.py tls12: dtls:`
+breaks each protection in turn: 42 mutations, among them the PRF's labels, Finished, the
+extended master secret and `renegotiation_info` both ways, the HelloRequest's answer, the downgrade sentinel both
+ways, the ServerKeyExchange's signature, the chain, the record's tag, application data before Finished in TLS and in
+DTLS, another tag's credentials, the window, epochs, the record's version and epoch in what's sealed, the cookie,
+fragments, retransmission, the doubling, LwM2M's Security Mode, MCUmgr's tag and its PSK suites, and each of the review's above, the window marked before a record opens and the cookie without the peer among them: all caught. One survived first: the
+epoch left out of what's opened, which can't matter, as only the epoch being read gets that far, so it's the sealing
+side's that's broken now.
+
+**The threat model** is §7.37's, plus: DTLS's cookie bounds what a spoofed source can make a server keep to nothing, and
+what it can make one send to a ClientHello's size; replays within and below the window are dropped; a changed record
+or one of another epoch can't end a connection, and nothing in the clear can end a handshake, though a well-made
+forgery of what's expected next can spoil one; a wrong PSK fails to make one. Nothing here is checked for timing either:
+Finished and the cookie are compared with `ct::eq`, tags by the AEADs' own constant-time comparisons, and the PRF is
+HMAC; the handshake's state machine and the fragments' bookkeeping work on public data.
+
 ## 8. Physical boards
 
 None yet. The nearest are the real boards of §7.47 and §7.62, built for the boards themselves and run on Renode's models of their SoCs and QEMU's of whole boards.
@@ -7773,7 +7962,8 @@ has no remote. Nothing has run on physical hardware.
 | Shell, settings and NVS (§7.17) | Done |
 | Services and libraries (§7.18) | Done |
 | Libraries and thread controls (§7.29) | Done; compiler TLS and stack protectors need nightly Rust |
-| Cryptography, TLS and signed modules (§7.37) | Done as listed there; no RSA, TLS 1.2, DTLS or resumption, and nothing checked for timing |
+| Cryptography, TLS and signed modules (§7.37) | Done as listed there; no RSA or resumption, and nothing checked for timing |
+| TLS 1.2, DTLS 1.2, LwM2M and MCUmgr over DTLS (§7.69) | Done against OpenSSL and Leshan; no RSA, connection IDs, LwM2M certificate mode or bootstrap |
 | Industrial networking (§7.42) | PTP and gPTP against `ptp4l`, OPC UA against asyncua, Modbus TCP against pymodbus, on four boards; software timestamps, one PTP port, one OPC UA session, SecurityPolicy None only |
 | Cortex-M (§7.19), Cortex-A and R (§7.20) | Done |
 | AArch64 variants (§7.21) | Done; no PAN |

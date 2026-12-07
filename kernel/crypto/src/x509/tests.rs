@@ -209,5 +209,29 @@ fn mangled_certificates_never_panic() {
         let _ = Certificate::parse(&data);
         let _ = verify_chain(&[&data, INTER_P256], "peer.test", &trust());
         let _ = verify_chain(&[SERVER_P256, &data], "peer.test", &trust());
+        let _ = private_key(&data);
+    }
+}
+
+/// The keys make.sh writes as DER, read back to what OpenSSL generated: each is its certificate's.
+#[test]
+fn private_keys_as_openssl_writes_them() {
+    let ed25519 = include_bytes!("../../../../tools/net_peer/certs/server-ed25519.key.der");
+    let seed = include_bytes!("../../../../tools/net_peer/certs/server-ed25519.seed");
+    assert_eq!(private_key(ed25519), Ok(PrivateKey::Ed25519(*seed)));
+    let scalar = *include_bytes!("../../../../tools/net_peer/certs/server-p256.scalar");
+    for der in [
+        &include_bytes!("../../../../tools/net_peer/certs/server-p256.key.der")[..],
+        include_bytes!("../../../../tools/net_peer/certs/server-p256.sec1.der"),
+    ] {
+        assert_eq!(private_key(der), Ok(PrivateKey::P256(scalar)));
+    }
+    let leaf = Certificate::parse(SERVER_P256).unwrap();
+    let key = crate::p256::SigningKey::from_secret(&scalar).unwrap();
+    assert_eq!(leaf.public_key, Some(PublicKey::P256(&key.public_key())));
+    let rsa = include_bytes!("../../../../tools/net_peer/certs/rsa.key.der");
+    assert_eq!(private_key(rsa), Err(X509Error::Unsupported));
+    for bad in [&ed25519[..ed25519.len() - 1], &[0x30, 0x00], &[]] {
+        assert!(private_key(bad).is_err());
     }
 }

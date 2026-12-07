@@ -350,6 +350,82 @@ fn parse_address<'a>(name: &str, out: &'a mut [u8; 16]) -> Option<&'a [u8]> {
     }
 }
 
+/// A private key, as a server's credential has it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PrivateKey {
+    /// The 32-byte seed.
+    Ed25519([u8; 32]),
+    /// The 32-byte scalar.
+    P256([u8; 32]),
+}
+
+impl core::fmt::Debug for PrivateKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            PrivateKey::Ed25519(_) => "PrivateKey::Ed25519",
+            PrivateKey::P256(_) => "PrivateKey::P256",
+        })
+    }
+}
+
+/// SEC 1's ECPrivateKey (RFC 5915), whose curve, if it says, has to be P-256.
+fn ec_private_key(element: &Element<'_>) -> Result<PrivateKey, X509Error> {
+    let mut reader = element.reader();
+    if der::small_unsigned(&reader.expect(der::INTEGER)?)? != 1 {
+        return Err(X509Error::Unsupported);
+    }
+    let scalar = reader.expect(der::OCTET_STRING)?;
+    if let Some(parameters) = reader.optional(der::context_constructed(0))? {
+        let curve = der::single(parameters.value, der::OID)?;
+        if curve.value != OID_P256 {
+            return Err(X509Error::Unsupported);
+        }
+    }
+    let _public = reader.optional(der::context_constructed(1))?;
+    reader.finish()?;
+    Ok(PrivateKey::P256(
+        scalar.value.try_into().map_err(|_| X509Error::Malformed)?,
+    ))
+}
+
+/// A private key in DER: PKCS #8's PrivateKeyInfo (RFC 5208, RFC 8410) of an Ed25519 or a P-256 key, as
+/// `openssl genpkey` and `openssl pkey -outform DER` write them, or SEC 1's ECPrivateKey of a P-256 key, as
+/// `openssl ec -outform DER` does. Anything else, RSA included, is `Unsupported`.
+pub fn private_key(data: &[u8]) -> Result<PrivateKey, X509Error> {
+    let outer = der::single(data, der::SEQUENCE)?;
+    let mut reader = outer.reader();
+    let version = reader.expect(der::INTEGER)?;
+    if der::small_unsigned(&version)? == 1 && reader.peek_tag() == Some(der::OCTET_STRING) {
+        return ec_private_key(&outer);
+    }
+    let algorithm = reader.expect(der::SEQUENCE)?;
+    let key = reader.expect(der::OCTET_STRING)?;
+    // Attributes and, in version 2, the public key, which say nothing needed here.
+    let _attributes = reader.optional(der::context_constructed(0))?;
+    let _public = reader.optional(der::context_primitive(1))?;
+    reader.finish()?;
+    let mut algorithm = algorithm.reader();
+    let oid = algorithm.expect(der::OID)?;
+    match oid.value {
+        OID_ED25519 => {
+            algorithm.finish()?;
+            let seed = der::single(key.value, der::OCTET_STRING)?;
+            Ok(PrivateKey::Ed25519(
+                seed.value.try_into().map_err(|_| X509Error::Malformed)?,
+            ))
+        }
+        OID_EC_PUBLIC_KEY => {
+            let curve = algorithm.expect(der::OID)?;
+            algorithm.finish()?;
+            if curve.value != OID_P256 {
+                return Err(X509Error::Unsupported);
+            }
+            ec_private_key(&der::single(key.value, der::SEQUENCE)?)
+        }
+        _ => Err(X509Error::Unsupported),
+    }
+}
+
 /// What a chain's checked against.
 #[derive(Clone, Copy, Debug)]
 pub struct Trust<'a> {

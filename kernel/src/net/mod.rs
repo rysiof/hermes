@@ -36,6 +36,8 @@ pub use hermes_kcore::net::stack::{Ipv4Config, SocketError, Stats};
 pub mod coap;
 #[cfg(CONFIG_DNS_RESOLVER)]
 pub mod dns;
+#[cfg(CONFIG_NET_SOCKETS_ENABLE_DTLS)]
+pub mod dtls;
 #[cfg(any(CONFIG_HTTP_CLIENT, CONFIG_HTTP_SERVER))]
 pub mod http;
 #[cfg(CONFIG_NET_L2_IEEE802154)]
@@ -62,6 +64,8 @@ pub mod tftp;
 pub mod thread_native;
 #[cfg(CONFIG_NET_TLS)]
 pub mod tls;
+#[cfg(CONFIG_TLS_CREDENTIALS)]
+pub mod tls_credentials;
 #[cfg(CONFIG_WEBSOCKET_CLIENT)]
 pub mod websocket;
 

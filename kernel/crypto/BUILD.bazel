@@ -9,6 +9,12 @@ rust_library(
     crate_name = "hermes_crypto",
     crate_root = "src/lib.rs",
     edition = "2024",
+    # LLVM's Xtensa backend runs out of registers ("cannot scavenge register") in TLS's handshake at -O1 and
+    # above, as it does in dalek's field arithmetic: at -Os there, as dalek is.
+    rustc_flags = select({
+        "@platforms//cpu:xtensa": ["-Copt-level=s"],
+        "//conditions:default": [],
+    }),
     visibility = ["//visibility:public"],
     deps = [
         "@crates//:aes",
@@ -38,4 +44,19 @@ rust_test(
         "@platforms//os:none": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),
+)
+
+# TLS 1.2 and DTLS 1.2 against the host's own OpenSSL (`openssl s_server` and `s_client` on loopback), before
+# images do the same through QEMU. See DESIGN.md §7.69.
+rust_test(
+    name = "openssl_test",
+    size = "medium",
+    srcs = ["tests/openssl.rs"],
+    data = ["//tools/net_peer/certs"],
+    edition = "2024",
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [":crypto"],
 )

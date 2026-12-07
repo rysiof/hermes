@@ -160,7 +160,7 @@ impl Temperature {
 #[derive(Clone, Copy, Debug)]
 pub struct Objects {
     pub server_uri: Text<64>,
-    /// 3 for NoSec, which is all this client has.
+    /// 3 for NoSec; 0 for a PSK and 2 for certificates, over DTLS (`LWM2M_DTLS_SUPPORT`).
     pub security_mode: i64,
     pub short_id: u16,
     /// In seconds.

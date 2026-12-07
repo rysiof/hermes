@@ -1,5 +1,8 @@
-//! TLS 1.3 on a TCP stream, after Zephyr's TLS sockets, but as a type of its own: `hermes_crypto::tls`
+//! TLS 1.3 and 1.2 on a TCP stream, after Zephyr's TLS sockets, but as a type of its own: `hermes_crypto::tls`
 //! with a `TcpStream` underneath, its buffers on the heap, and its randomness from `hermes::crypto::rng`.
+//! Which version is the configuration's suites' (Zephyr's `TLS_CIPHERSUITE_LIST`); the server's name is
+//! `TLS_HOSTNAME`'s, and what it's checked against can come from `tls_credentials`' tags
+//! (`TLS_SEC_TAG_LIST`), with `PeerVerify` for `TLS_PEER_VERIFY`.
 //!
 //! ```ignore
 //! static ANCHORS: &[&[u8]] = &[include_bytes!("ca.der")];
@@ -24,7 +27,10 @@ use crate::time::Timeout;
 use alloc::boxed::Box;
 use alloc::vec;
 use core::net::SocketAddr;
-pub use hermes_crypto::tls::{Alert, CipherSuite, ClientConfig, ServerConfig, SignatureScheme, TlsError};
+pub use hermes_crypto::tls::{
+    Alert, BOTH_VERSIONS, CipherSuite, ClientConfig, DEFAULT_SUITES, KeyExchange, PSK_SUITES, PeerVerify, Psk,
+    ServerConfig, ServerKey, SignatureScheme, TLS12_SUITES, TlsError, Version,
+};
 use hermes_crypto::tls::{Buffers, Connection};
 pub use hermes_crypto::x509::{Trust, X509Error};
 
@@ -202,6 +208,10 @@ impl<'a> TlsStream<'a> {
 
     pub fn suite(&self) -> Option<CipherSuite> {
         self.tls.suite()
+    }
+
+    pub fn version(&self) -> Option<Version> {
+        self.tls.version()
     }
 
     pub fn peer_addr(&self) -> Option<SocketAddr> {

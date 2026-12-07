@@ -224,7 +224,8 @@ fn tls_server() {
     let key = SigningKey::from_seed(SERVER_ED25519_SEED);
     let config = ServerConfig {
         certificate_chain: SERVER_CHAIN,
-        key: &key,
+        key: Some(hermes_crypto::tls::ServerKey::Ed25519(&key)),
+        psks: &[],
         cipher_suites: hermes_crypto::tls::DEFAULT_SUITES,
     };
     let mut stream = TlsStream::accept(tcp, config, LONG).unwrap();

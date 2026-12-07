@@ -53,3 +53,30 @@ hermes_test(
     size = "large",
     timeout_secs = 420,
 )
+
+# The same over DTLS with a PSK, which Leshan is given by its REST API first: DESIGN.md §7.69.
+hermes_test(
+    name = "lwm2m_dtls",
+    srcs = ["lwm2m_dtls.rs"],
+    boards = ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"],
+    conf = "lwm2m_dtls.conf",
+    overlay = "lwm2m_dtls.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac={peer:mac}",
+        "-device",
+        "virtio-rng-pci",
+    ],
+    serial_peer = "//tools/modem_peer:lwm2m_peer.py",
+    serial_peer_args = [
+        "--endpoint=hermes-lwm2m-dtls",
+        "--psk=hermes-lwm2m-dtls:4c774d324d2050534b206b6579212121",
+    ],
+    serial_peer_data = ["@leshan_server_demo//file"],
+    size = "large",
+    timeout_secs = 420,
+)

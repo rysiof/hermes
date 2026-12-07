@@ -9,7 +9,8 @@ fn entry() {
     let key = hermes::crypto::ed25519::SigningKey::from_seed(hermes_test_certs::SERVER_ED25519_SEED);
     let config = hermes_crypto::tls::ServerConfig {
         certificate_chain: &[hermes_test_certs::SERVER_ED25519],
-        key: &key,
+        key: Some(hermes_crypto::tls::ServerKey::Ed25519(&key)),
+        psks: &[],
         cipher_suites: hermes_crypto::tls::DEFAULT_SUITES,
     };
     reach(&mut Connection::server(

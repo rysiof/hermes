@@ -97,7 +97,16 @@ config LWM2M
 	help
 	  hermes::net::lwm2m: registration with a server, the Security, Server
 	  and Device objects, Read, Write, Execute, Discover and Observe, in TLV,
-	  SenML-JSON and text, over CoAP on UDP. No DTLS or bootstrap.
+	  SenML-JSON and text, over CoAP on UDP, or DTLS with LWM2M_DTLS_SUPPORT.
+	  No bootstrap.
+
+config LWM2M_DTLS_SUPPORT
+	bool "LwM2M over DTLS: coaps, with a PSK or certificates"
+	depends on LWM2M && NET_SOCKETS_ENABLE_DTLS
+	help
+	  hermes::net::lwm2m::Client::new_secure: the same client, its CoAP in
+	  DTLS 1.2 records, Security Mode 0 with a PSK, or 2 with a certificate
+	  checked against the configuration's anchors.
 
 config LWM2M_IPSO_TEMP_SENSOR
 	bool "IPSO's Temperature object, 3303"

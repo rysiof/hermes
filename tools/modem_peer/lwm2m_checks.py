@@ -7,7 +7,8 @@ import threading
 
 
 class Checks:
-    def __init__(self, server, endpoint, log=print, lifetime=30, temperature=True):
+    def __init__(self, server, endpoint, log=print, lifetime=30, temperature=True, secure=False):
+        self.secure = secure
         self.server = server
         self.endpoint = endpoint
         self.log = log
@@ -55,6 +56,10 @@ class Checks:
                 break
         if not self._expect("registered", registration is not None, "no REGISTRATION within 300 s"):
             return
+        if self.secure:
+            # Leshan's own word that it's over DTLS, by the PSK it was given.
+            status, reply = server.rest("GET", f"/api/clients/{ep}")
+            self._expect("registered over DTLS", status == 200 and reply.get("secure") is True, f"{status} {reply}")
         links = " ".join(str(link.get("url", link)) for link in registration.get("objectLinks", []))
         self._expect(
             "registration as LwM2M 1.1 with its lifetime and objects",

@@ -93,6 +93,7 @@ impl RecordKeys {
                 key.zeroize();
                 cipher
             }
+            _ => unreachable!("TLS 1.3's key schedule only ever has TLS 1.3's suites"),
         };
         Self {
             cipher,

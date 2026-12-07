@@ -35,10 +35,12 @@ class Leshan:
         self.directory = tempfile.mkdtemp(prefix="leshan.")
         for attempt in range(3):
             self.coap_port = free_port()
+            # CoAP over DTLS, Californium's Scandium: for clients whose PSKs `add_psk` gives it.
+            self.coaps_port = free_port()
             self.web_port = free_port(socket.SOCK_STREAM)
             ports = {
                 "-lp": self.coap_port,
-                "-slp": free_port(),
+                "-slp": self.coaps_port,
                 "-wp": self.web_port,
                 "-jp": free_port(),
                 "-tp": free_port(socket.SOCK_STREAM),
@@ -88,6 +90,14 @@ class Leshan:
             except subprocess.TimeoutExpired:
                 self.process.kill()
         self.output.close()
+
+    def add_psk(self, endpoint, identity, key_hex):
+        """That `endpoint` is to use DTLS with this PSK, as the demo's Security tab says it: Leshan then
+        refuses it in the clear, and anyone else by that identity."""
+        body = {"endpoint": endpoint, "tls": {"mode": "psk", "details": {"identity": identity, "key": key_hex}}}
+        status, reply = self.rest("PUT", "/api/security/clients/", body)
+        if status not in (200, 201, 204):
+            raise RuntimeError(f"Leshan refused the PSK: {status} {reply}")
 
     def rest(self, method, path, body=None, query=None, timeout=30):
         url = f"http://127.0.0.1:{self.web_port}{path}"
