@@ -7764,7 +7764,7 @@ On the simulator no time passes while a thread runs, so an item can't run too lo
 
 **Devices.** `tools/dts` now writes each node's `REQUIRES` and `SUPPORTS`, the ordinals of what edtlib says it depends on
 (phandles, its parent, its interrupt parent) and of what depends on it, and with `DEVICE_DEPS` `device_define!` puts them in
-the device's identity: `device::required` and `supported` are Zephyr's handle queries, by the devices that have drivers, and
+the device's `DeviceExtras`, a record in flash beside its boot entry (see *Afterwards*): `device::required` and `supported` are Zephyr's handle queries, by the devices that have drivers, and
 `order_violations`, also printed at boot, finds a device that starts no later than one it requires, which a level given in
 the wrong order does. With `DEVICE_DEINIT_SUPPORT`, `device_define!` takes a `deinit`, `device::deinit` is Zephyr's (not
 initialized, `-EPERM`; none, `-ENOTSUP`; its own refusal), and `device::init` brings a device back. One addition: with both,
@@ -7848,6 +7848,24 @@ length at each switch, and the length charged against only refills it after an e
 `HRM-SCHED-010` and `FM-SCHED-03` in the safety evidence cover meta-IRQs, and `HRM-SCHED-004` now has the SMP slices;
 `HRM-THREAD-005` with `FM-THREAD-04`, `FM-THREAD-05` and `FM-THREAD-06` an ended thread, `HRM-SCHED-006` with `FM-SCHED-04` the scheduler lock's owner, and
 `FM-MPU-11` the null region, under `HRM-MPU-008`.
+
+**Afterwards** (§7.70b, on agent/kernel4-fix). The full suite found two regressions. *The 8 KB board stopped linking*:
+`stm32vl_disco`'s hello_world, which had used all 8 KB, wanted 96 bytes more of `.data` and 88 of `.bss`, as every
+`Device` carried `requires`, `supports` and `deinit`, 20 bytes each, and the delay table trait objects, whether or not
+`DEVICE_DEPS`, `DEVICE_DEINIT_SUPPORT`, `POLL` or `WORKQUEUE_WORK_TIMEOUT` was on. What an option adds now costs nothing
+without it, as Zephyr's `struct device` has `deps` and `ops.deinit` only under those options: a device's extras are a
+`DeviceExtras` in flash, only made with one of its options, which its boot entry points at in room a `sys_init!` entry takes
+anyway (`NO_EXTRAS` otherwise); the delay table holds plain `&DelayableWork` unless triggered work or work timeouts can put
+something else in it; and `WorkQueueConfig` has `work_timeout_ms` only with its option. hello_world is back to exactly
+f99de9a's `.data` 0xb90 and `.bss` 0xe30. A host test pins `Device`'s size, and `ci/lint.sh` links the board's hello_world
+and irq_storm, as only a link sees RAM run out. *The M7's loader test timed out*, always, in its last case, which loads a
+module about 480 times. The null pointer's page had moved Cortex-M's entry code out of `.text.boot`, and the linker put it
+among the drivers' code, at 0xfa68 in that image. The guest did exactly what it had (the same exceptions for each module
+loaded), but QEMU ran it ten times slower: its TLB flushes, one at each MPU register write, were clearing tables of 10 to 23
+MB, against a few hundred bytes before, its softmmu TLB having grown to its largest. Which layouts set that off is QEMU's
+heuristic, not Hermes's; the linker script now puts the entry code straight after the vector table, or after the null
+pointer's page with that on, as it was before, and `arch_conformance` checks it's there on every Cortex-M. Mutations: a
+device keeping its deinit function in RAM, and the entry code left wherever the linker puts it, both caught.
 
 ## 8. Physical boards
 
