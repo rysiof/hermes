@@ -56,6 +56,13 @@
             status = "disabled";
         };
 
+        /* Off, for an image that wants it to enable. */
+        entropy0: rng@3f104000 {
+            compatible = "brcm,bcm2835-rng";
+            reg = <0x3f104000 0x10>;
+            status = "disabled";
+        };
+
         firmware_clocks: firmware-clocks {
             compatible = "raspberrypi,firmware-clocks";
             status = "disabled";

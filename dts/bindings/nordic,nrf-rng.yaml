@@ -1,0 +1,8 @@
+description: Nordic nRF family RNG (Random Number Generator), polled
+compatible: "nordic,nrf-rng"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true

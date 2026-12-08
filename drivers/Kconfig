@@ -346,6 +346,72 @@ config ENTROPY_SIM
 	bool "Simulated entropy, which is not cryptographic"
 	default y
 	depends on DT_HAS_HERMES_SIM_ENTROPY_ENABLED
+
+config ENTROPY_ARM64_RNG
+	bool "Arm's FEAT_RNG, by RNDRRS"
+	default y
+	depends on ARM64 && DT_HAS_HERMES_ARM64_RNG_ENABLED
+	help
+	  Zephyr's name, for its entropy_arm64. Zephyr has it with no node,
+	  on ARM64_RNG; here a hermes,arm64-rng node asks for it, and a CPU
+	  without FEAT_RNG leaves the device not ready.
+
+if ENTROPY_ARM64_RNG
+
+config ENTROPY_ARM64_RNG_MAX_RETRIES
+	int "Looks in a row that find nothing before RNDRRS is given up on"
+	default 10
+
+config ENTROPY_ARM64_RNG_RETRY_WAIT_USEC
+	int "Microseconds between those looks"
+	default 500
+
+endif
+
+config ENTROPY_RISCV_ZKR
+	bool "RISC-V Zkr's seed CSR"
+	default y
+	depends on RISCV && DT_HAS_HERMES_RISCV_ZKR_ENABLED
+	help
+	  Zephyr's name, for its entropy_riscv_zkr. Zephyr has it with no
+	  node, on RISCV_ISA_EXT_ZKR; here a hermes,riscv-zkr node asks for
+	  it. With the kernel in supervisor mode the shim sets mseccfg.SSEED.
+
+if ENTROPY_RISCV_ZKR
+
+config ENTROPY_RISCV_ZKR_MAX_RETRIES
+	int "Looks in a row in BIST or WAIT before the seed CSR is given up on"
+	default 10
+
+config ENTROPY_RISCV_ZKR_RETRY_WAIT_USEC
+	int "Microseconds between those looks"
+	default 500
+
+endif
+
+config ENTROPY_NRF5_RNG
+	bool "Nordic's nRF5 RNG"
+	default y
+	depends on DT_HAS_NORDIC_NRF_RNG_ENABLED
+	help
+	  Zephyr's name, for its entropy_nrf5, polled here: a byte at a
+	  time, which is 167 microseconds.
+
+config ENTROPY_NRF5_BIAS_CORRECTION
+	bool "Bias correction (uniform distribution)"
+	depends on ENTROPY_NRF5_RNG
+	help
+	  CONFIG's DERCEN, which makes a byte take about four times as long.
+
+config ENTROPY_MAX32_TRNG
+	bool "Analog Devices MAX32 TRNG"
+	default y
+	depends on DT_HAS_ADI_MAX32_TRNG_ENABLED
+
+config ENTROPY_BRCM_BCM2835_RNG
+	bool "Broadcom BCM2835 RNG, of the Raspberry Pi 1 to 3"
+	default y
+	depends on DT_HAS_BRCM_BCM2835_RNG_ENABLED
 config FLASH_SIMULATOR
 	bool "Flash in RAM, for testing, as the devicetree describes"
 	default y
@@ -367,6 +433,14 @@ config GPIO_PL061
 	bool "ARM PL061 GPIO"
 	default y
 	depends on GPIO && DT_HAS_ARM_PL061_ENABLED
+
+config GPIO_SIFIVE
+	bool "SiFive GPIO"
+	default y
+	depends on GPIO && DT_HAS_SIFIVE_GPIO0_ENABLED
+	help
+	  Zephyr's name, for its gpio_sifive: a line to the PLIC for each pin
+	  of hermes,irq-pins.
 
 config GPIO_MPS2_FPGAIO
 	bool "LEDs and buttons of the MPS2 FPGA"
@@ -933,6 +1007,27 @@ config WATCHDOG_CMSDK
 	bool "ARM CMSDK APB watchdog"
 	default y
 	depends on WATCHDOG && DT_HAS_ARM_CMSDK_WATCHDOG_ENABLED
+
+config WDT_SIFIVE
+	bool "SiFive watchdog, in the always-on block"
+	default y
+	depends on WATCHDOG && DT_HAS_SIFIVE_WDT_ENABLED
+	select HAS_WDT_DISABLE_AT_BOOT
+	help
+	  Zephyr's name, for its wdt_sifive. Resets only: it calls nothing.
+
+config HAS_WDT_DISABLE_AT_BOOT
+	bool
+	help
+	  Selected by a watchdog driver that can stop one already running
+	  when the system starts, as WDT_DISABLE_AT_BOOT asks.
+
+config WDT_DISABLE_AT_BOOT
+	bool "Disable watchdog timers at boot"
+	depends on HAS_WDT_DISABLE_AT_BOOT
+	help
+	  Zephyr's name and default: stops a watchdog a bootloader left
+	  running, as its driver starts. Otherwise it's left running.
 
 config WATCHDOG_I6300ESB
 	bool "Intel 6300ESB watchdog on PCI"

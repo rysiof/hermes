@@ -163,6 +163,26 @@ rust_test(
     }),
 )
 
+# Zephyr's on-chip drivers of §7.71 alone, against models of their registers: entropy sources, for mutations to be
+# quick about.
+rust_test(
+    name = "kcore_drivers3_test",
+    size = "small",
+    args = [
+        "entropy::",
+        "watchdog::sifive",
+        "gpio::sifive",
+    ],
+    crate = ":kcore",
+    edition = "2024",
+    # Every test binary holds Thread's, whose MLE is tested with the kernel's own crypto.
+    deps = ["//kernel/crypto"],
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)
+
 # The USB host alone: descriptors, the xHCI rings and contexts, and the class drivers against fake devices.
 rust_test(
     name = "kcore_usb_test",

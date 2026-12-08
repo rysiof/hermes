@@ -13,8 +13,15 @@ use hermes_kcore::regs::Regs;
 unsafe extern "Rust" {
     /// Lets something else run for a while, as a bus is in use. False if the caller can't wait.
     safe fn hermes_bus_wait() -> bool;
+    /// Spins for at least that many microseconds, as Zephyr's `k_busy_wait`, anywhere.
+    safe fn hermes_driver_busy_wait_us(us: u32);
     /// A device by its devicetree path. Drivers are below the kernel's list of them, so they ask.
     safe fn hermes_device_at_path(path: &str) -> Option<&'static Device>;
+}
+
+/// Spins for at least `us` microseconds on the system timer, without giving up the CPU: from a handler too.
+pub fn busy_wait_us(us: u32) {
+    hermes_driver_busy_wait_us(us);
 }
 
 /// Registers in memory.
@@ -177,4 +184,55 @@ pub fn parent_api<T: core::any::Any>(path: &str) -> Result<&'static T, i32> {
         return Err(-ENODEV);
     }
     parent.api::<T>().ok_or(-ENODEV)
+}
+
+/// Something only one thread can have at a time, with no way to wait for it. Nothing below the
+/// kernel can block, and spinning could wait for ever on a thread of lower priority that this one
+/// is keeping from running, so one that finds it taken gets told so.
+pub struct TryLock<T> {
+    taken: AtomicBool,
+    value: UnsafeCell<T>,
+}
+
+// SAFETY: `taken` lets one thread at a time reach the value, and `T` can be sent between them.
+unsafe impl<T: Send> Sync for TryLock<T> {}
+
+impl<T> TryLock<T> {
+    pub const fn new(value: T) -> Self {
+        Self {
+            taken: AtomicBool::new(false),
+            value: UnsafeCell::new(value),
+        }
+    }
+
+    pub fn try_lock(&self) -> Option<Guard<'_, T>> {
+        (!self.taken.swap(true, Ordering::Acquire)).then_some(Guard { lock: self })
+    }
+}
+
+/// Having the lock.
+pub struct Guard<'a, T> {
+    lock: &'a TryLock<T>,
+}
+
+impl<T> Deref for Guard<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        // SAFETY: this guard is the only one, until it's dropped.
+        unsafe { &*self.lock.value.get() }
+    }
+}
+
+impl<T> DerefMut for Guard<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        // SAFETY: as in `deref`.
+        unsafe { &mut *self.lock.value.get() }
+    }
+}
+
+impl<T> Drop for Guard<'_, T> {
+    fn drop(&mut self) {
+        self.lock.taken.store(false, Ordering::Release);
+    }
 }

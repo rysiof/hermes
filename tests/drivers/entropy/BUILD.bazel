@@ -1,0 +1,103 @@
+load("//build:defs.bzl", "hermes_test")
+
+# Entropy devices on QEMU's models of them, which give the host's random bytes: §7.71. Arm's RNDRRS on -cpu max,
+# RISC-V's seed CSR on harts with Zkr, and the generators of three SoCs, each the board's entropy0. The CSPRNG
+# is seeded by each but the nRF51's, whose 16 KiB it doesn't fit in.
+_ZKR_RV64 = ["-cpu", "rv64,zkr=true"]
+
+# Each test's name, its board and the hart QEMU's to have there.
+_ZKR = {
+    "zkr_rv32": ("qemu_riscv32", ["-cpu", "rv32,zkr=true"]),
+    "zkr_rv64": ("qemu_riscv64", _ZKR_RV64),
+    # In supervisor mode, on the shim, which lets it have the seed CSR by mseccfg.SSEED.
+    "zkr_smode": ("qemu_riscv64_sv39", _ZKR_RV64),
+}
+
+_SOC_BOARDS = ["max78000fthr", "qemu_raspi3b"]
+
+hermes_test(
+    name = "rndr",
+    srcs = ["entropy.rs"],
+    boards = ["qemu_arm64_max"],
+    conf = "csprng.conf",
+    overlay = "rndr.overlay",
+    deps = ["//drivers"],
+)
+
+# A Cortex-A53 has no FEAT_RNG.
+hermes_test(
+    name = "rndr_absent",
+    srcs = ["rndr_absent.rs"],
+    boards = ["qemu_arm64"],
+    conf = "csprng.conf",
+    overlay = "rndr.overlay",
+    deps = ["//drivers"],
+)
+
+[hermes_test(
+    name = name,
+    srcs = ["entropy.rs"],
+    boards = [board],
+    conf = "csprng.conf",
+    overlay = "zkr.overlay",
+    qemu_args = args,
+    deps = ["//drivers"],
+) for name, (board, args) in _ZKR.items()]
+
+hermes_test(
+    name = "soc",
+    srcs = ["entropy.rs"],
+    boards = _SOC_BOARDS,
+    conf = "csprng.conf",
+    overlay = "soc.overlay",
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "nrf",
+    srcs = ["entropy.rs"],
+    boards = ["qemu_cortex_m0"],
+    overlay = "soc.overlay",
+    deps = ["//drivers"],
+)
+
+# The same machine, reset: the second boot's bytes aren't the first's.
+hermes_test(
+    name = "two_boots_rndr",
+    srcs = ["two_boots.rs"],
+    boards = ["qemu_arm64_max"],
+    expect_resets = 1,
+    overlay = "rndr.overlay",
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "two_boots_zkr",
+    srcs = ["two_boots.rs"],
+    boards = ["qemu_riscv64"],
+    expect_resets = 1,
+    overlay = "zkr.overlay",
+    qemu_args = _ZKR_RV64,
+    deps = ["//drivers"],
+)
+
+hermes_test(
+    name = "two_boots_soc",
+    srcs = ["two_boots.rs"],
+    boards = _SOC_BOARDS + ["qemu_cortex_m0"],
+    expect_resets = 1,
+    overlay = "soc.overlay",
+    deps = ["//drivers"],
+)
+
+# The node on a hart without Zkr, in supervisor mode: the shim's grant is passed over, and the first read of the
+# seed CSR is a fault the kernel reports, not a hang.
+hermes_test(
+    name = "zkr_absent",
+    srcs = ["entropy.rs"],
+    boards = ["qemu_riscv64_sv39"],
+    expect_output = "fatal CPU exception: cause 0x2",
+    expect_problem = "failed: long_output_passes_chi_squared_and_monobit",
+    overlay = "zkr.overlay",
+    deps = ["//drivers"],
+)

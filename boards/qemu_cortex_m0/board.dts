@@ -40,6 +40,15 @@
             interrupts = <2 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
+        /* Disabled, for an image that wants it to enable. */
+        entropy0: rng@4000d000 {
+            compatible = "nordic,nrf-rng";
+            reg = <0x4000d000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <13 HERMES_IRQ_PRIO_DEFAULT>;
+            status = "disabled";
+        };
+
         timer0: timer@40008000 {
             compatible = "nordic,nrf-timer";
             reg = <0x40008000 0x1000>;

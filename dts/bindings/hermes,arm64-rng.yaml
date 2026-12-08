@@ -1,0 +1,5 @@
+description: >
+  Arm's FEAT_RNG, by RNDRRS, as an entropy device: Zephyr's ENTROPY_ARM64_RNG, which Zephyr has with no node.
+  On QEMU's `-cpu max`.
+compatible: "hermes,arm64-rng"
+include: base.yaml

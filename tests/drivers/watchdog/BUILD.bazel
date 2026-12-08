@@ -42,6 +42,28 @@ hermes_test(
     timeout_secs = 120,
 )
 
+# SiFive's watchdog on `sifive_e`, the only way that machine resets: fed, stopped, then let go, once.
+hermes_test(
+    name = "sifive_bite",
+    srcs = ["sifive_bite.rs"],
+    boards = ["qemu_riscv32_xip"],
+    expect_resets = 1,
+    overlay = "sifive.overlay",
+    timeout_secs = 90,
+)
+
+# The same, with WDT_DISABLE_AT_BOOT stopping any watchdog left running as the driver starts. QEMU's reset already
+# clears WDOGCFG, so nothing on it tells the two apart: the host model of the block does, in kcore_drivers3_test.
+hermes_test(
+    name = "sifive_bite_disable_at_boot",
+    srcs = ["sifive_bite.rs"],
+    boards = ["qemu_riscv32_xip"],
+    conf = "disable_at_boot.conf",
+    expect_resets = 1,
+    overlay = "sifive.overlay",
+    timeout_secs = 90,
+)
+
 # Those that can call something.
 hermes_test(
     name = "callback",

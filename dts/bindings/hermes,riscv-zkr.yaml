@@ -1,0 +1,7 @@
+description: >
+  RISC-V Zkr's seed CSR as an entropy device: Zephyr's ENTROPY_RISCV_ZKR, which Zephyr has with no node. On
+  QEMU's harts with `zkr=true`. The hart must have Zkr: there's no ID register to ask, and on one without, the
+  first read of the seed CSR is a fatal illegal-instruction exception. In supervisor mode the shim's grant of it,
+  mseccfg.SSEED, is passed over on a hart without mseccfg.
+compatible: "hermes,riscv-zkr"
+include: base.yaml

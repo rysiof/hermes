@@ -6,6 +6,7 @@
 
 pub mod latch;
 pub mod pl061;
+pub mod sifive;
 pub mod sim;
 
 /// Why a GPIO request failed.

@@ -1,0 +1,8 @@
+/* RNDRRS as entropy0, in place of virtio's. */
+/delete-node/ &entropy0;
+
+/ {
+    entropy0: rndr {
+        compatible = "hermes,arm64-rng";
+    };
+};

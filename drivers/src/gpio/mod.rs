@@ -7,6 +7,8 @@ pub use hermes_kcore::gpio::{CallbackId, GpioError, GpioHandler, GpioPort, PinCo
 pub mod mps2_fpgaio;
 #[cfg(CONFIG_GPIO_PL061)]
 pub mod pl061;
+#[cfg(CONFIG_GPIO_SIFIVE)]
+pub mod sifive;
 #[cfg(CONFIG_GPIO_SIM)]
 pub mod sim;
 

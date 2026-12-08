@@ -4,10 +4,12 @@
 
 use core::arch::asm;
 use core::cell::UnsafeCell;
-use core::ops::{Deref, DerefMut};
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, Ordering};
 use hermes_kcore::virtio::transport::{AnyTransport, Registers};
 use hermes_kcore::virtio::{SharedMemory, VirtioError};
+
+/// Where it was first, for the drivers that take it from here.
+pub use crate::bus::{Guard, TryLock};
 
 /// How many times to look for a device to have finished before giving up. About 30 seconds under
 /// QEMU, which handles requests on a thread of its own: a busy host can stall that for a second or
@@ -185,57 +187,6 @@ impl SharedMemory for Memory {
 
     fn barrier(&self) {
         barrier();
-    }
-}
-
-/// Something only one thread can have at a time, with no way to wait for it. Nothing below the
-/// kernel can block, and spinning could wait for ever on a thread of lower priority that this one
-/// is keeping from running, so one that finds it taken gets told so.
-pub struct TryLock<T> {
-    taken: AtomicBool,
-    value: UnsafeCell<T>,
-}
-
-// SAFETY: `taken` lets one thread at a time reach the value, and `T` can be sent between them.
-unsafe impl<T: Send> Sync for TryLock<T> {}
-
-impl<T> TryLock<T> {
-    pub const fn new(value: T) -> Self {
-        Self {
-            taken: AtomicBool::new(false),
-            value: UnsafeCell::new(value),
-        }
-    }
-
-    pub fn try_lock(&self) -> Option<Guard<'_, T>> {
-        (!self.taken.swap(true, Ordering::Acquire)).then_some(Guard { lock: self })
-    }
-}
-
-/// Having the lock.
-pub struct Guard<'a, T> {
-    lock: &'a TryLock<T>,
-}
-
-impl<T> Deref for Guard<'_, T> {
-    type Target = T;
-
-    fn deref(&self) -> &T {
-        // SAFETY: this guard is the only one, until it's dropped.
-        unsafe { &*self.lock.value.get() }
-    }
-}
-
-impl<T> DerefMut for Guard<'_, T> {
-    fn deref_mut(&mut self) -> &mut T {
-        // SAFETY: as in `deref`.
-        unsafe { &mut *self.lock.value.get() }
-    }
-}
-
-impl<T> Drop for Guard<'_, T> {
-    fn drop(&mut self) {
-        self.lock.taken.store(false, Ordering::Release);
     }
 }
 

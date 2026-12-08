@@ -31,3 +31,43 @@ macro_rules! connect_pl061 {
 
 #[cfg(CONFIG_GPIO_PL061)]
 hermes_dt::dt_foreach_okay_arm_pl061!(connect_pl061);
+
+/// A line for each pin of `hermes,irq-pins`, the node's first interrupt and as many past it as the pin's number,
+/// each to the port's handler with its pin.
+#[cfg(CONFIG_GPIO_SIFIVE)]
+macro_rules! connect_sifive_gpio {
+    ($node:ident) => {
+        const _: () = {
+            use crate::irq::{Handler, IrqRecord};
+            use hermes_dt::nodes::$node as node;
+            const PINS: [u32; node::HERMES_IRQ_PINS.len()] = node::HERMES_IRQ_PINS;
+            const ONE: IrqRecord = IrqRecord {
+                line: node::IRQ,
+                priority: node::IRQ_PRIORITY,
+                handler: Handler::Shared(hermes_drivers::gpio::sifive::$node::interrupt, 0),
+            };
+            #[used]
+            #[unsafe(link_section = "hermes_irq_records")]
+            static RECORDS: [IrqRecord; PINS.len()] = {
+                let mut records = [ONE; PINS.len()];
+                let mut index = 0;
+                while index < PINS.len() {
+                    assert!(
+                        PINS[index] < node::NGPIOS,
+                        "hermes,irq-pins names a pin the port hasn't got"
+                    );
+                    records[index].line = node::IRQ + PINS[index];
+                    records[index].handler = Handler::Shared(
+                        hermes_drivers::gpio::sifive::$node::interrupt,
+                        PINS[index] as usize,
+                    );
+                    index += 1;
+                }
+                records
+            };
+        };
+    };
+}
+
+#[cfg(CONFIG_GPIO_SIFIVE)]
+hermes_dt::dt_foreach_okay_sifive_gpio0!(connect_sifive_gpio);

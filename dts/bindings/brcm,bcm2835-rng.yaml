@@ -1,0 +1,6 @@
+description: Broadcom BCM2835 RNG, on the Raspberry Pi 1 to 3; not the BCM2711's RNG200
+compatible: "brcm,bcm2835-rng"
+include: base.yaml
+properties:
+  reg:
+    required: true
