@@ -97,7 +97,9 @@ define_part!(
     dps310,
     dt_foreach_okay_infineon_dps310,
     hermes_kcore::sensor::dps310::Dps310,
-    |node| { hermes_kcore::sensor::dps310::Dps310::new(node::REG_ADDR as u8, 1000) }
+    |node| {
+        hermes_kcore::sensor::dps310::Dps310::new(node::REG_ADDR as u8, 1000, node::HERMES_UNANSWERED_PRODUCT_ID)
+    }
 );
 define_part!(
     CONFIG_TMP105,

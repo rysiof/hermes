@@ -5,3 +5,8 @@ on-bus: i2c
 properties:
   reg:
     required: true
+  hermes,unanswered-product-id:
+    type: boolean
+    description: >
+      For QEMU's model, which doesn't answer for PRODUCT_ID and reads it as 0xff: take that as not saying. A real
+      part is held to 0x10, as Zephyr's.

@@ -23,6 +23,8 @@
             pressure: sensor@77 {
                 compatible = "infineon,dps310";
                 reg = <0x77>;
+                /* QEMU's model reads PRODUCT_ID as 0xff. */
+                hermes,unanswered-product-id;
             };
         };
 

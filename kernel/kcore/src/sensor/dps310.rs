@@ -4,9 +4,9 @@
 //!
 //! MEAS_CFG is read and only its three control bits changed, as Linux's driver does, where Zephyr's writes the
 //! whole register: its top bits are the part's own, read only, and QEMU's model, which has a fixed sample and
-//! nothing else, keeps whatever's written there, ready bits included. And the product ID is held to 0x10 unless
-//! it reads as 0xff, which QEMU's model gives, as it doesn't answer for that register: nothing on a real bus reads
-//! as all ones but a part that isn't there, which wouldn't have acknowledged its address.
+//! nothing else, keeps whatever's written there, ready bits included. And the product ID is held to 0x10, as
+//! Zephyr's, unless the node says `hermes,unanswered-product-id`, for QEMU's model, which doesn't answer for that
+//! register and reads it as 0xff: then 0xff is let pass, and only that.
 //!
 //! The arithmetic is the datasheet's, in integers: the temperature in millionths of a degree, and the pressure's
 //! polynomial over one common denominator, which fits in 128 bits, each rounded down.
@@ -111,12 +111,14 @@ pub struct Dps310 {
     coefficients: Coefficients,
     /// How many times to look for a measurement, or for the part to be ready.
     polls: u32,
+    /// 0xff is taken as the product ID not being answered for, as by QEMU's model.
+    unanswered_id: bool,
     raw_temperature: Option<i32>,
     raw_pressure: Option<i32>,
 }
 
 impl Dps310 {
-    pub const fn new(address: u8, polls: u32) -> Self {
+    pub const fn new(address: u8, polls: u32, unanswered_id: bool) -> Self {
         Self {
             address,
             coefficients: Coefficients {
@@ -131,6 +133,7 @@ impl Dps310 {
                 c30: 0,
             },
             polls,
+            unanswered_id,
             raw_temperature: None,
             raw_pressure: None,
         }
@@ -162,7 +165,7 @@ impl Dps310 {
 impl SensorPart for Dps310 {
     fn init(&mut self, bus: &dyn I2cBus) -> Result<(), SensorError> {
         let product = read_u8(bus, self.address, PRODUCT_ID)?;
-        if product != PRODUCT && product != 0xff {
+        if product != PRODUCT && !(self.unanswered_id && product == 0xff) {
             return Err(SensorError::WrongPart);
         }
         self.poll(bus, SELF_INIT_OK)?;
@@ -269,6 +272,17 @@ mod tests {
     }
 
     #[test]
+    fn negative_coefficients_of_twelve_and_twenty_bits_are_sign_extended() {
+        let mut raw = [0; 18];
+        raw[..8].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+        let c = Coefficients::from_raw(&raw);
+        assert_eq!((c.c0, c.c1, c.c00, c.c10), (-1, -1, -1, -1));
+        raw[..8].copy_from_slice(&[0x80, 0x08, 0x00, 0x80, 0x00, 0x08, 0x00, 0x00]);
+        let c = Coefficients::from_raw(&raw);
+        assert_eq!((c.c0, c.c1, c.c00, c.c10), (-2048, -2048, -524_288, -524_288));
+    }
+
+    #[test]
     fn the_coefficients_are_the_datasheets() {
         let mut raw = [0; 18];
         raw.copy_from_slice(&RESET[0x10..0x22]);
@@ -293,7 +307,7 @@ mod tests {
     #[test]
     fn qemus_samples_are_a_warm_day_at_altitude() {
         let chip = Chip::new();
-        let mut part = Dps310::new(ADDRESS, 10);
+        let mut part = Dps310::new(ADDRESS, 10, true);
         part.init(&chip).unwrap();
         part.fetch(&chip).unwrap();
         assert_eq!(part.get(Channel::AmbientTemp).unwrap().as_micro(), 24_738_430);
@@ -304,7 +318,7 @@ mod tests {
     #[test]
     fn meas_cfg_keeps_its_own_bits() {
         let chip = Chip::new();
-        let mut part = Dps310::new(ADDRESS, 10);
+        let mut part = Dps310::new(ADDRESS, 10, true);
         part.init(&chip).unwrap();
         assert_eq!(chip.regs.borrow()[MEAS_CFG as usize], 0xf0, "idle, its ready bits left");
         assert_eq!(
@@ -319,19 +333,24 @@ mod tests {
     #[test]
     fn another_part_or_one_not_ready_is_refused() {
         let mut chip = Chip::new();
+        assert_eq!(
+            Dps310::new(ADDRESS, 10, false).init(&chip),
+            Err(SensorError::WrongPart),
+            "a real part's 0xff is no DPS310"
+        );
         chip.product = 0x11;
-        assert_eq!(Dps310::new(ADDRESS, 10).init(&chip), Err(SensorError::WrongPart));
+        assert_eq!(Dps310::new(ADDRESS, 10, true).init(&chip), Err(SensorError::WrongPart));
         chip.product = PRODUCT;
         chip.regs.borrow_mut()[MEAS_CFG as usize] = 0x40;
-        assert_eq!(Dps310::new(ADDRESS, 10).init(&chip), Err(SensorError::Device));
-        let part = Dps310::new(ADDRESS, 10);
+        assert_eq!(Dps310::new(ADDRESS, 10, true).init(&chip), Err(SensorError::Device));
+        let part = Dps310::new(ADDRESS, 10, true);
         assert_eq!(part.get(Channel::AmbientTemp), Err(SensorError::NoData));
     }
 
     #[test]
     fn a_measurement_that_never_comes_fails() {
         let chip = Chip::new();
-        let mut part = Dps310::new(ADDRESS, 10);
+        let mut part = Dps310::new(ADDRESS, 10, true);
         part.init(&chip).unwrap();
         chip.regs.borrow_mut()[MEAS_CFG as usize] = SELF_INIT_OK | TMP_RDY;
         assert_eq!(part.fetch(&chip), Err(SensorError::Device));
