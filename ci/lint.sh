@@ -9,6 +9,10 @@ cd "$(dirname "$0")/.."
 
 status=0
 
+# Every mutation still has its text to break, or it tests nothing: a second or two, without Bazel.
+echo "=== lint: mutation_test.py's text"
+python3 ci/mutation_test.py --check-text || status=1
+
 declare -A PLATFORMS=(
     [native_sim]=@platforms//host
     [qemu_riscv64]=//build/platforms:riscv64

@@ -7,6 +7,7 @@ tree in place and restores each file, so run it on a clean checkout.
 
     ci/mutation_test.py            # all of them, which takes a while
     ci/mutation_test.py mpu loader # those with either word in their name
+    ci/mutation_test.py --check-text # only that each one's text is still in its file, with no Bazel
     ci/mutation_test.py --shard 1/4 # every fourth, to share out across checkouts
     ci/mutation_test.py sync:      # the synchronization primitives
     ci/mutation_test.py libs:      # services and libraries
@@ -80,7 +81,7 @@ MUTATIONS = [
  ('p4wq: cancel leaves it marked', 'kernel/src/p4wq.rs', '            work.state.store(STATE_IDLE, SeqCst);\n            work.done.give();\n        }\n        found.is_some()', '        }\n        found.is_some()', '//tests/kernel/objects:objects_qemu_arm64'),
  ('sync: killed waiter left on its queue', 'kernel/src/thread.rs', '                // SAFETY: as in `expire_thread`.\n                let list = unsafe { &mut *list.cast_mut() };\n                list.0.remove(&mut k.wait_links, id);\n            }\n        }\n        State::Ready | State::Suspended => {}', '                let _ = list;\n            }\n        }\n        State::Ready | State::Suspended => {}', '//tests/user_sync:user_sync_qemu_arm64'),
  ("port: suspend returns while it's still running on another CPU", 'kernel/src/thread.rs', 'if !k.on_other_cpu(id) || k.slots[id.index()].state == State::Ready {', 'if true {', '//tests/smp:suspend_qemu_arm64_smp'),
- ("port: a suspended thread on another CPU isn't told", 'kernel/src/thread.rs', '                    self.cpu().yielding = true;\n                }\n                self.choices_changed();\n            }\n            State::Blocked => slot.suspended = true,', '                    self.cpu().yielding = true;\n                }\n            }\n            State::Blocked => slot.suspended = true,', '//tests/smp:suspend_qemu_riscv64_smp'),
+ ("port: a suspended thread on another CPU isn't told", 'kernel/src/thread.rs', '                self.forget_metairq(id);\n                self.choices_changed();\n            }\n            State::Blocked => slot.suspended = true,', '                self.forget_metairq(id);\n            }\n            State::Blocked => slot.suspended = true,', '//tests/smp:suspend_qemu_riscv64_smp'),
  ('port: modbus: the end of a connection is an error', 'kernel/src/net/modbus.rs', '            return Ok(());\n        }\n        read_exact(stream, &mut header[1..], timeout)?;', '            return Err(Error::Closed);\n        }\n        read_exact(stream, &mut header[1..], timeout)?;', '//tests/net:modbus_qemu_riscv32'),
  ('drv: otp program leaves write enable off','kernel/kcore/src/otp.rs','            self.regs.write(PWE, ENABLE);\n','','//tests/drivers/classes:fu540_qemu_sifive_u'),
  ('drv: otp not powered to read','kernel/kcore/src/otp.rs','self.regs.write(PTRIM, value);','','//tests/drivers/classes:fu540_qemu_sifive_u'),
@@ -240,9 +241,9 @@ MUTATIONS = [
  ("shell: ns16550 port i/o interrupts for every byte","drivers/src/serial/ns16550_pio.rs","const FCR_ENABLE_AND_CLEAR: u8 = 0b1000_0111;","const FCR_ENABLE_AND_CLEAR: u8 = 0b0000_0111;","//tests/services:serial_qemu_x86_64"),
  ("pmp: data executable","drivers/src/memprot/pmp.rs","Access::ReadWrite => CFG_R | CFG_W,","Access::ReadWrite => CFG_R | CFG_W | CFG_X,","//tests/user:user_qemu_riscv64"),
  ("pmp: code writable","drivers/src/memprot/pmp.rs","Access::ReadExecute => CFG_R | CFG_X,","Access::ReadExecute => CFG_R | CFG_W | CFG_X,","//tests/user:user_qemu_riscv32"),
- ("domain: never switches","kernel/src/domain.rs","if table.active != Some(id.0) {","if table.active.is_none() {","//tests/user:user_qemu_riscv64"),
- ("domain: never switches, MPU","kernel/src/domain.rs","if table.active != Some(id.0) {","if table.active.is_none() {","//tests/user:user_qemu_cortex_m3"),
- ("domain: never switches, MMU","kernel/src/domain.rs","if table.active != Some(id.0) {","if table.active.is_none() {","//tests/user:user_qemu_x86_64"),
+ ('domain: never switches', 'kernel/src/domain.rs', '    if *active != Some(id.0) {\n        let (regions, count)', '    if active.is_none() {\n        let (regions, count)', '//tests/user:user_qemu_riscv64'),
+ ('domain: never switches, MPU', 'kernel/src/domain.rs', '    if *active != Some(id.0) {\n        let (regions, count)', '    if active.is_none() {\n        let (regions, count)', '//tests/user:user_qemu_cortex_m3'),
+ ('domain: never switches, MMU', 'kernel/src/domain.rs', '    if *active != Some(id.0) {\n        let (regions, count)', '    if active.is_none() {\n        let (regions, count)', '//tests/user:user_qemu_x86_64'),
  ("syscall: buffers unchecked","kernel/src/syscall.rs","if domain::allows(&mut guard.token, domain, addr, len, write) {","if domain::allows(&mut guard.token, domain, addr, len, write) || true {","//tests/user:user_qemu_arm64"),
  ("syscall: write checked as read","kernel/src/ipc.rs","crate::syscall::check_buffer(message.reply as usize, message.reply_capacity, true)?;","crate::syscall::check_buffer(message.reply as usize, message.reply_capacity, false)?;","//tests/loader:loader_qemu_riscv64"),
  ("arm64: kernel data readable by user","drivers/src/memprot/arm64_mmu.rs","Attr::KernelData => normal | UXN | PXN,","Attr::KernelData => normal | AP_EL0 | UXN | PXN,","//tests/user:user_qemu_arm64"),
@@ -282,7 +283,7 @@ MUTATIONS = [
  ('xtensa_mmu: user faults not paged','arch/xtensa/src/lib.rs','        if ps & PS_RING != 0 {\n            flags |= FAULT_USER;\n        }\n','        if ps & PS_RING != 0 {\n            return false;\n        }\n','//tests/mm:paging_user_qemu_xtensa'),
  ("mpu: data executable","drivers/src/memprot/armv7m_mpu.rs","Access::ReadWrite => (AP_ALL_READ_WRITE, RASR_XN),","Access::ReadWrite => (AP_ALL_READ_WRITE, 0),","//tests/user:user_qemu_cortex_m3"),
  ("mpu: code writable","drivers/src/memprot/armv7m_mpu.rs","Access::ReadExecute => (AP_ALL_READ_ONLY, 0),","Access::ReadExecute => (AP_ALL_READ_WRITE, 0),","//tests/user:user_qemu_cortex_m3"),
- ("mpu: stale regions left on","drivers/src/memprot/armv7m_mpu.rs","        while index < REGIONS {\n            disable_region(index);\n            index += 1;\n        }\n","","//tests/user:user_qemu_cortex_m3"),
+ ('mpu: stale regions left on', 'drivers/src/memprot/armv7m_mpu.rs', '        for index in indices {\n            disable_region(index);\n        }\n', '', '//tests/user:user_qemu_cortex_m3'),
  ("m3: syscall return stays privileged","arch/arm32/src/cortex_m.rs","    orr r2, r2, #1\n    msr control, r2","    msr control, r2","//tests/user:user_qemu_cortex_m3"),
  ("m3: user may use kernel return","arch/arm32/src/cortex_m.rs","    // Only the kernel may come back this way.\n    tst r2, #1\n    bne __fault_entry\n","","//tests/user:user_qemu_cortex_m3"),
  ("m3: preemption loses privilege state","arch/arm32/src/cortex_m.rs","    msr psp, r1\n    msr control, r2\n    .if {fpu}\n    tst lr, #0x10","    msr psp, r1\n    .if {fpu}\n    tst lr, #0x10","//tests/user:user_qemu_cortex_m3"),
@@ -299,7 +300,7 @@ MUTATIONS = [
  ("loader: leaks stacks","kernel/src/loader.rs","                mem::free(runner.user_stack);\n","","//tests/loader:loader_qemu_riscv32"),
  ("loader: priority not capped","kernel/src/loader.rs",".clamp(hermes_config::MODULE_MIN_PRIORITY, hermes_config::NUM_PRIORITIES - 2)",".clamp(0, hermes_config::NUM_PRIORITIES - 2)","//tests/loader:loader_native_sim"),
  ("loader: driver left executable","kernel/src/loader.rs","if irq::any_handler_in(start, end) || ipc::any_function_in(start, end) {","if false {","//tests/loader:loader_qemu_riscv64"),
- ("loader: driver code not executable","kernel/src/loader.rs","Protection::set_kernel_executable(code_start, code_size, true)","Protection::set_kernel_executable(code_start, code_size, false)","//tests/loader:loader_qemu_x86_64"),
+ ('loader: driver code not executable', 'kernel/src/loader.rs', 'let hardware = domain::set_kernel_executable(code_start, code_size, true);', 'let hardware = domain::set_kernel_executable(code_start, code_size, false);', '//tests/loader:loader_qemu_x86_64'),
  ("ipc: caller left hanging when service dies","kernel/src/ipc.rs","            call.result = Some(Err(Error::ServiceGone));\n            kernel(guard).finish_waiter(ThreadId(caller as u16));","            call.result = Some(Err(Error::ServiceGone));","//tests/loader:loader_native_sim"),
  ("ipc: anyone can serve","kernel/src/ipc.rs","Some(service) if service.backend == Backend::Domain(domain) => {}","Some(_) => {}","//tests/loader:loader_qemu_riscv64"),
  ("ipc: oversize reply truncated silently","kernel/src/ipc.rs","let result = if len > call.message.reply_capacity || len > MAX_MESSAGE {","let result = if false {","//tests/loader:loader_qemu_riscv64"),
@@ -384,7 +385,7 @@ MUTATIONS = [
  ("nvs: settings handler by shortest name","kernel/kcore/src/settings/mod.rs",".max_by_key(|prefix| prefix.len())",".min_by_key(|prefix| prefix.len())","//tests/services:settings_native_sim"),
  ("nvs: settings below ignores levels","kernel/kcore/src/settings/mod.rs","        None if rest.is_empty() => Some(\"\"),\n        None => None,","        None => Some(rest),","//kernel/kcore:kcore_test"),
  ("nvs: settings commit not called","kernel/src/settings.rs","                    && let Err(code) = commit()\n","                    && let Err(code) = (false as u8 == 1).then(commit).unwrap_or(Ok(()))\n","//tests/services:settings_file_qemu_riscv64"),
- ("nvs: settings retained lost on warm reset","kernel/src/flash_map.rs","        if node::RETAINED {\n            crate::boot::retained_mem::write(offset, bytes).expect(\"checked as fitting at build time\");\n        } else {","        if node::RETAINED {\n            let _ = (offset, bytes);\n        } else {","//tests/services:settings_reset_retained_qemu_arm64"),
+ ('nvs: settings retained lost on warm reset', 'kernel/src/flash_map.rs', '            #[cfg(CONFIG_RETAINED_MEM)]\n            crate::boot::retained_mem::write(offset, bytes).expect("checked as fitting at build time");\n', '            let _ = (offset, bytes);\n', '//tests/services:settings_reset_retained_qemu_arm64'),
  ("nvs: settings file reads past a bad record","kernel/kcore/src/settings/file_log.rs","                self.stopped_early = true;\n                None","                self.at += 1;\n                self.next()","//kernel/kcore:kcore_test"),
  ("nvs: settings file compaction loses keys","kernel/src/settings.rs","                match file_log::encode(live_key, Some(live_value), &mut record) {\n                    Ok(size) => fresh.extend_from_slice(&record[..size]),","                match file_log::encode(live_key, Some(live_value), &mut record) {\n                    Ok(_) => {}","//tests/services:settings_file_native_sim"),
  ("nvs: settings refuse to save past damage","kernel/kcore/src/settings/nvs_store.rs","Ok(None) | Err(SettingsError::Corrupt) => self.free_id()?,","Ok(None) => self.free_id()?,","//kernel/kcore:kcore_test"),
@@ -910,9 +911,9 @@ MUTATIONS = [
  ("libs: poll message put wakes nobody","kernel/src/sync/msgq.rs","crate::poll::notify(guard, self.poll_key(), 1);","","//tests/services:poll_qemu_arm64"),
  ("libs: poll event post wakes nobody","kernel/src/sync/event.rs","crate::poll::notify(guard, core::ptr::from_ref(self) as usize, bits);","let _ = bits;","//tests/services:poll_qemu_x86_64"),
  ("libs: poll signal wakes nobody","kernel/src/poll.rs","notify(&mut guard, core::ptr::from_ref(self) as usize, 1);","","//tests/services:poll_qemu_cortex_m3"),
- ("libs: poll wakes only one","kernel/src/poll.rs","while let Some(id) = TABLE.get(&mut guard.token).take_satisfied(key, bits) {","if let Some(id) = TABLE.get(&mut guard.token).take_satisfied(key, bits) {","//tests/services:poll_native_sim"),
+ ('libs: poll wakes only one', 'kernel/src/poll.rs', 'while let Some(waiter) = TABLE.get(&mut guard.token).take_satisfied(key, bits) {', 'if let Some(waiter) = TABLE.get(&mut guard.token).take_satisfied(key, bits) {', '//tests/services:poll_native_sim'),
  ("libs: poll leaves registrations behind, kcore","kernel/kcore/src/poll.rs","        self.remove_thread(thread);\n        Some(thread)","        Some(thread)","//kernel/kcore:kcore_test"),
- ("libs: poll timeout leaves registrations","kernel/src/poll.rs","TABLE.get(&mut guard.token).remove_thread(me);","let _ = me;","//tests/services:poll_qemu_riscv32"),
+ ('libs: poll timeout leaves registrations', 'kernel/src/poll.rs', 'TABLE.get(&mut guard.token).remove_thread(Waiter::Thread(me));', 'let _ = me;', '//tests/services:poll_qemu_riscv32'),
  ("libs: poll deadline starts again on each wake","kernel/src/poll.rs","Timeout::Ticks(deadline - now)\n","timeout\n","//tests/services:poll_native_sim"),
  ("libs: poll finds nothing and returns anyway","kernel/src/poll.rs","        if ready > 0 {\n            return Ok(ready);\n        }\n        let left","        if ready > 0 || timeout == Timeout::Forever {\n            return Ok(ready);\n        }\n        let left","//tests/services:poll_native_sim"),
  ("libs: poll sees a semaphore with nothing","kernel/src/sync.rs","*self.count.get(token) > 0","{\n            let _ = token;\n            true\n        }","//tests/services:poll_qemu_arm64"),
@@ -958,7 +959,7 @@ MUTATIONS = [
  ("libs: timing frequency wrong","kernel/kcore/src/timing.rs","cycles as u128 * tick_hz as u128 / ticks as u128","cycles as u128 * tick_hz as u128 / (ticks as u128 + 1)","//kernel/kcore:kcore_test"),
  ("libs: timing nanoseconds wrong","kernel/kcore/src/timing.rs","cycles as u128 * 1_000_000_000 / hz as u128","cycles as u128 * 1_000_000 / hz as u128","//tests/services:timing_qemu_arm64"),
  ("libs: timing trusts a counter that doesn't move","kernel/src/timing.rs","if Cpu::cycle_count() != first {\n                    CYCLE_COUNTER\n                } else {\n                    SYSTICK\n                }","CYCLE_COUNTER","//tests/services:timing_qemu_cortex_m3"),
- ("libs: systick cycles only in whole ticks","drivers/src/timer/systick.rs","let cycles = ticks * period + u64::from(RELOAD - value);","let _ = value;\n        let cycles = ticks * period;","//tests/services:timing_qemu_cortex_m3"),
+ ('libs: systick cycles only in whole ticks', 'kernel/kcore/src/clock.rs', '        self.start + u64::from(into)\n    }', '        let _ = into;\n        self.start\n    }', '//tests/services:timing_qemu_cortex_m3'),
  ("libs: cpu load looks at the wrong thread","kernel/src/cpu_load.rs","telemetry::thread_cpu_ticks(IDLE_THREAD)","telemetry::thread_cpu_ticks(hermes_kcore::ThreadId(1))","//tests/services:cpu_load_qemu_riscv64"),
  ("libs: cpu load is upside down, kcore","kernel/kcore/src/cpu_load.rs","(total - idle) as u64 * 1000","idle as u64 * 1000","//kernel/kcore:kcore_test"),
  ("libs: cpu load never starts over","kernel/src/cpu_load.rs","    if reset {\n        meter.reset(now);\n    }\n","    let _ = reset;\n","//tests/services:cpu_load_qemu_x86_64"),
@@ -1006,7 +1007,7 @@ MUTATIONS = [
  ('arch: MPU_STACK_GUARD, and the guard lets the kernel in', 'drivers/src/memprot/armv7m_mpu.rs', '| AP_NO_ACCESS << RASR_AP_SHIFT', '| AP_ALL_READ_WRITE << RASR_AP_SHIFT', '//tests/arch_conformance:stack_guard_mpu_qemu_cortex_m3'),
  ('arch: PMP_STACK_GUARD, and machine mode not held to it', 'drivers/src/memprot/pmp.rs', '                "csrs mstatus, {mprv}",\n                cfg = in(reg) guard_cfg,', '                "csrc mstatus, {mprv}",\n                cfg = in(reg) guard_cfg,', '//tests/arch_conformance:stack_guard_pmp_qemu_riscv64'),
  ('arch: MPU_STACK_GUARD, and the domain never gets its last region back', 'drivers/src/memprot/armv7m_mpu.rs', 'program(GUARD, DOMAIN_TOP[0].load(Relaxed), DOMAIN_TOP[1].load(Relaxed));', 'program(GUARD, 0, 0);', '//tests/loader:loader_qemu_cortex_m3'),
- ('arch: PMP_STACK_GUARD, and the domain never gets its first entries back', 'drivers/src/memprot/pmp.rs', 'in(reg) DOMAIN_LOW[2].load(Relaxed)) }', 'in(reg) 0usize) }', '//tests/user:user_qemu_riscv64'),
+ ('arch: PMP_STACK_GUARD, and the domain never gets its first entries back', 'drivers/src/memprot/pmp.rs', 'unsafe { asm!("csrs pmpcfg0, {}", in(reg) low[2].load(Relaxed) << (8 * BASE)) };', 'unsafe { asm!("csrs pmpcfg0, {}", in(reg) 0usize) };', '//tests/user:user_qemu_riscv64'),
  ('arch: PMP_STACK_GUARD, and a whole-cache operation held to the guard', 'arch/riscv/src/cache.rs', 'csrrc {}, mstatus, {}', 'csrrs {}, mstatus, {}', '//tests/cache:cache_qemu_riscv64'),
  ('arch: SEMIHOST, and a write of no bytes', 'kernel/src/semihost.rs', '&mut [fd.0 as usize, buf.as_ptr() as usize, buf.len()]', '&mut [fd.0 as usize, buf.as_ptr() as usize, 0]', '//tests/semihost:semihost_qemu_cortex_m3'),
  ('arch: SEMIHOST, and a read answering what it left', 'kernel/src/semihost.rs', '_ => Ok(len - left as usize),', '_ => Ok(left as usize),', '//tests/semihost:semihost_qemu_arm64'),
@@ -1026,7 +1027,7 @@ MUTATIONS = [
  ("armm: m0 priorities in bits that aren't there", 'drivers/src/intc/nvic.rs', 'priority.min(2) << 6', 'priority.min(2) << 4', '//tests/arch_conformance:irq_priority_qemu_cortex_m0'),
  ('armm: nvic priorities on the wrong line', 'drivers/src/intc/nvic.rs', 'let shift = (line % 4) * 8;', 'let shift = 0;', '//tests/arch_conformance:irq_priority_qemu_cortex_m3'),
  ("armm: nrf timer's interrupt never cleared", 'drivers/src/timer/nrf_timer.rs', '        write(EVENTS_COMPARE0, 0);\n', '', '//tests/smoke:smoke_qemu_cortex_m0'),
- ('armm: nrf timer stops at the first tick', 'drivers/src/timer/nrf_timer.rs', '        write(SHORTS, SHORTS_COMPARE0_CLEAR);\n', '', '//tests/kernel/threads:threads_qemu_cortex_m0'),
+ ('armm: nrf timer stops at the first tick', 'drivers/src/timer/nrf_timer.rs', '        write(CC0, compare);\n', '', '//tests/kernel/threads:threads_qemu_cortex_m0'),
  ('armm: nrf uart receive interrupt never on', 'drivers/src/serial/nrf_uart.rs', 'const INT_RXDRDY: u32 = 1 << 2;', 'const INT_RXDRDY: u32 = 1 << 3;', '//tests/services:serial_qemu_cortex_m0'),
  ('armm: nrf uart receive event never cleared', 'drivers/src/serial/nrf_uart.rs', '        self.write(EVENTS_RXDRDY, 0);\n', '', '//tests/services:serial_qemu_cortex_m0'),
  ('irq: zero-latency, the lock left on PRIMASK', 'arch/arm32/src/cortex_m.rs', 'const BASEPRI: bool = cfg!(CONFIG_CPU_CORTEX_M_HAS_BASEPRI);', 'const BASEPRI: bool = false;', '//tests/irq:zero_latency_qemu_cortex_m3'),
@@ -1076,15 +1077,15 @@ MUTATIONS = [
  ("armar: a clone changes what it was cloned from","kernel/kcore/src/short_descriptor.rs","                if self.table_owners[child] == owner {\n                    return Ok(child);\n                }\n                let copy = self.allocate_table(owner)?;\n                self.tables[copy] = self.tables[child];\n                copy\n","                return Ok(child);\n","//tests/user:user_qemu_cortex_a15"),
  ("armar: mmu a split loses the rest of its section","kernel/kcore/src/short_descriptor.rs","                for (slot, page) in self.tables[fresh].0.iter_mut().enumerate() {\n                    *page = page_entry(base + (slot * PAGE_SIZE) as u32, fields);\n                }\n","                let _ = (fields, base);\n","//tests/smoke:smoke_qemu_cortex_a15"),
  ("armar: stale TLB after a change of map","drivers/src/memprot/armv7a_mmu.rs","                \"mcr p15, 0, {zero}, c8, c7, 0\",\n","","//tests/user:user_qemu_cortex_a15"),
- ("armar: domain never switches, A","kernel/src/domain.rs","if table.active != Some(id.0) {","if table.active.is_none() {","//tests/user:user_qemu_cortex_a15"),
+ ('armar: domain never switches, A', 'kernel/src/domain.rs', '    if *active != Some(id.0) {\n        let (regions, count)', '    if active.is_none() {\n        let (regions, count)', '//tests/user:user_qemu_cortex_a15'),
  ("armar: arm-state movt not relocated","kernel/kcore/src/elf.rs","                44 => HighHalfArm,\n","                44 => Keep,\n","//tests/loader:loader_qemu_cortex_a15"),
  ("armar: arm-state absolute word not relocated","kernel/kcore/src/elf.rs","                // R_ARM_ABS32 and R_ARM_TARGET1.\n                2 | 38 => AddWord,","                // R_ARM_ABS32 and R_ARM_TARGET1.\n                2 | 38 => Keep,","//tests/loader:loader_qemu_cortex_a15"),
  ("armar: loader takes Arm state for Thumb","kernel/kcore/BUILD.bazel","\"//build/platforms:is_cortex_ar\": [\"--cfg=arm_state\"],\n","","//tests/loader:loader_qemu_cortex_a15"),
  ("armar: gicv2 lets no priority through","drivers/src/intc/gicv2.rs","const PMR_ADMIT_ALL: u32 = 0xff;","const PMR_ADMIT_ALL: u32 = 0;","//tests/arch_conformance:arch_conformance_qemu_cortex_a15"),
  ("armar: gicv2 never completes","drivers/src/intc/gicv2.rs","        gic::write(GICC_EOIR, line);\n","        let _ = line;\n","//tests/arch_conformance:arch_conformance_qemu_cortex_a9"),
  ("armar: gicv2 soft line can't be masked","drivers/src/intc/gicv2.rs","    const SOFT_LINE: u32 = node::SOFT_LINE;","    const SOFT_LINE: u32 = 1;","//tests/kernel/irq_shared:irq_storm_qemu_cortex_a15"),
- ("armar: generic timer's line stays up","drivers/src/timer/arm_generic.rs","        Self::set_alarm(u64::MAX);\n","","//tests/kernel/single:single_qemu_cortex_a15"),
- ("armar: a9 timer's line stays up","drivers/src/timer/cortex_a9_global.rs","        write(CONTROL, CONTROL_TIMER);\n        write(STATUS, STATUS_EVENT);\n    }\n}\n","    }\n}\n","//tests/arch_conformance:arch_conformance_qemu_cortex_a9"),
+ ("armar: generic timer's line stays up", 'drivers/src/timer/arm_generic.rs', '        // The line stays asserted until the compare value moves.\n        set_compare(u64::MAX);\n', '', '//tests/kernel/single:single_qemu_cortex_a15'),
+ ("armar: a9 timer's line stays up", 'drivers/src/timer/cortex_a9_global.rs', '        // being past it would only set it again.\n        write(CONTROL, CONTROL_TIMER);\n        write(STATUS, STATUS_EVENT);\n', '        // being past it would only set it again.\n', '//tests/arch_conformance:arch_conformance_qemu_cortex_a9'),
  ("armar: a9 alarms ignored","drivers/src/timer/cortex_a9_global.rs","        write(CONTROL, CONTROL_TIMER | CONTROL_COMPARE | CONTROL_IRQ);\n","","//tests/arch_conformance:arch_conformance_qemu_cortex_a9"),
  ("armar: a9 power off resets instead","arch/arm32/src/cortex_a.rs","const FUNCTION_SHUTDOWN: u32 = 8;","const FUNCTION_SHUTDOWN: u32 = 9;","//tests/pm:soft_off_qemu_cortex_a9"),
  ("armar: a9 reset powers off instead","arch/arm32/src/cortex_a.rs","const FUNCTION_REBOOT: u32 = 9;","const FUNCTION_REBOOT: u32 = 8;","//tests/pm:reboot_qemu_cortex_a9"),
@@ -1330,10 +1331,10 @@ MUTATIONS = [
  ("smp: gicv3: everything goes to the first cpu","drivers/src/intc/gicv3.rs","icc::generate_sgi(Self::IPI_LINE, 1 << cpu);","let _ = cpu;\n        icc::generate_sgi(Self::IPI_LINE, 1);","//tests/smp:smp_qemu_arm64_smp"),
  ("smp: x86: everything goes to the first cpu","drivers/src/timer/lapic.rs","write(ICR_HIGH, (cpu as u32) << 24);","let _ = cpu;\n        write(ICR_HIGH, 0);","//tests/smp:smp_qemu_x86_64_smp"),
  ("smp: riscv: a soft interrupt waiting behind an ipi is lost","drivers/src/intc/plic.rs","            if SOFT_PENDING[hart].load(Ordering::SeqCst) {\n                raise(hart, 1);\n            }\n","","//tests/smp:smp_qemu_riscv64_smp"),
- ("smp: a cpu is chosen for what's on another","kernel/kcore/src/smp/mod.rs",".any(|(cpu, other)| cpu != me && other.current == Some(id)))",".any(|(cpu, other)| cpu == me && other.current == Some(id)))","//kernel/kcore:kcore_test"),
- ("smp: equals take each other's cpus","kernel/kcore/src/smp/mod.rs","(state.preemptible && S::outranks(params(best), params(current))).then_some(best)","state.preemptible.then_some(best)","//kernel/kcore:kcore_test"),
+ ("smp: a cpu is chosen for what's on another", 'kernel/kcore/src/smp/mod.rs', '.any(|(cpu, other)| cpu != me && (other.current == Some(id) || other.held == Some(id))))', '.any(|(cpu, other)| cpu == me && (other.current == Some(id) || other.held == Some(id))))', '//kernel/kcore:kcore_test'),
+ ("smp: equals take each other's cpus", 'kernel/kcore/src/smp/mod.rs', '((state.preemptible || is_metairq(best)) && S::outranks(params(best), params(current))).then_some(best)', '(state.preemptible || is_metairq(best)).then_some(best)', '//kernel/kcore:kcore_test'),
  ("smp: an idle thread holds its place in line","kernel/kcore/src/smp/mod.rs","let wanted = if state.idle { None } else { keeps };","let wanted = keeps;","//kernel/kcore:kcore_test"),
- ("smp: a kicked cpu is any cpu","kernel/kcore/src/smp/mod.rs","if cpu != me && online & cpu_bit(cpu) != 0 && decide(sched, cpus, cpu, |id| allowed(id, cpu), params).is_some()","if cpu != me && online & cpu_bit(cpu) != 0","//kernel/kcore:kcore_test"),
+ ('smp: a kicked cpu is any cpu', 'kernel/kcore/src/smp/mod.rs', '            && online & cpu_bit(cpu) != 0\n            && decide(sched, cpus, cpu, |id| allowed(id, cpu), params, metairq).is_some()\n', '            && online & cpu_bit(cpu) != 0\n', '//kernel/kcore:kcore_test'),
  ("smp: tickets all the same","kernel/kcore/src/spin.rs","let ticket = self.next.fetch_add(1, Ordering::Relaxed);","let ticket = self.next.load(Ordering::Relaxed);","//kernel/kcore:kcore_test"),
  ("smp: a test-and-set lock always succeeds","kernel/kcore/src/spin.rs","        self.0\n            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)\n            .is_ok()\n","        self.0.store(true, Ordering::Release);\n        true\n","//kernel/kcore:kcore_test"),
  ("smp: ticket locks aren't used by spinlocks","kernel/src/sync/spin.rs","        self.ticket.lock_with(crate::smp::while_spinning);\n","        let _ = &self.ticket;\n","//tests/smp:smp_ticket_qemu_arm64_smp"),
@@ -1343,7 +1344,7 @@ MUTATIONS = [
  ("samples: app store doesn't copy what a service holds to its next version", 'samples/app_store/store.rs', '            kv_value(Request::Add(key, *value)).unwrap();\n', '            let _ = (key, value);\n', '//samples/app_store:app_store_test_native_sim'),
  ("samples: app store doesn't restart what crashes", 'samples/app_store/store.rs', '_ if package.restarts > 0 => {', '_ if false => {', '//samples/app_store:app_store_test_qemu_riscv64'),
  ('timebase: a reload between two looks at the counter missed', 'kernel/kcore/src/clock.rs', 'if flagged || after > before {', 'if flagged {', '//kernel/kcore:kcore_test'),
- ('timebase: the flag of a reload already counted counted again', 'kernel/kcore/src/clock.rs', '                // The reload between looking at the flag and the counter set it again.\n                counter.take_wrapped();\n', '', '//kernel/kcore:kcore_test'),
+ ('timebase: the flag of a reload already counted counted again', 'kernel/kcore/src/clock.rs', '                after = self.clear_counted_flag(counter, after);\n', '', '//kernel/kcore:kcore_test'),
  ('timebase: a deadline rounded down', 'kernel/kcore/src/clock.rs', '            if up {\n                product.div_ceil(from)\n', '            if false {\n                product.div_ceil(from)\n', '//kernel/kcore:kcore_test'),
  ('timebase: a 32-bit counter never wraps', 'kernel/kcore/src/clock.rs', '        if count < self.last {\n            self.wraps', '        if false {\n            self.wraps', '//kernel/kcore:kcore_test'),
  ('timebase: a reload while the next length is written not seen', 'kernel/kcore/src/clock.rs', 'if !flagged && after <= before {', 'if true {', '//kernel/kcore:kcore_test'),
@@ -1354,7 +1355,7 @@ MUTATIONS = [
  ('timebase: systick never interrupts for an alarm', 'drivers/src/timer/systick.rs', 'CLOCK.with(|clock| clock.set_alarm(&mut Registers, at, SHORTEST, LONGEST));', 'let _ = at;', '//tests/timing:tickless_qemu_cortex_m3'),
  ('timebase: nrf timer wraps not counted', 'drivers/src/timer/nrf_timer.rs', '    fn cycles() -> u64 {\n        CLOCK.with(|clock| clock.update(count()))', '    fn cycles() -> u64 {\n        u64::from(count())', '//tests/timing:long_qemu_cortex_m0'),
  ('timebase: nrf timer compare left where it already passed', 'drivers/src/timer/nrf_timer.rs', 'if ahead != 0 && ahead <= LONGEST_WAIT {', 'if true {', '//tests/timing:micros_qemu_cortex_m0'),
- ('timebase: the TSC measured at twice its rate', 'drivers/src/timer/lapic.rs', 'hermes_kcore::clock::scale_down(last.middle() - first.middle(), counts, APIC_HZ).max(1)', 'hermes_kcore::clock::scale_down(last.middle() - first.middle(), counts, APIC_HZ).max(1) * 2', '//tests/timing:rate_qemu_x86_64'),
+ ('timebase: the TSC measured at twice its rate', 'drivers/src/timer/lapic.rs', 'let hz = hermes_kcore::clock::scale_down(last.middle() - first.middle(), counted, APIC_HZ);', 'let hz = hermes_kcore::clock::scale_down(last.middle() - first.middle(), counted, APIC_HZ) * 2;', '//tests/timing:rate_qemu_x86_64'),
  ('timebase: lapic alarm in TSC counts', 'drivers/src/timer/lapic.rs', 'let counts = scale_up(wait, tsc_hz, APIC_HZ);', 'let counts = wait;', '//tests/timing:latency_realtime_qemu_x86_64'),
  ('timebase: a slice armed for the idle thread', 'kernel/src/thread.rs', 'let limit = if slice_alarm_ticks > 0 && self.any_slice_running() {', 'let limit = if slice_alarm_ticks > 0 {', '//tests/timing:tickless_qemu_riscv64'),
  ('timebase: no slice timed after the idle thread', 'kernel/src/thread.rs', '    if current.is_none_or(|id| id.index() < CPUS) && next.index() >= CPUS {\n        k.program_alarm();\n    }\n', '', '//tests/kernel/threads:slice_qemu_riscv64'),
@@ -1525,7 +1526,7 @@ MUTATIONS = [
  ('flight: dronecan stale slots never freed', 'kernel/kcore/src/can/dronecan.rs', 'slot.header != header && now_ms.saturating_sub(slot.started_ms) > timeout', 'false', '//kernel/kcore:kcore_test'),
  ('flight: dronecan start of transfer ignored', 'kernel/kcore/src/can/dronecan.rs', 'if tail.start && tail.end {', 'if tail.end {', '//kernel/kcore:kcore_test'),
  ('flight: dronecan end of transfer ignored', 'kernel/kcore/src/can/dronecan.rs', '        if !tail.end {\n            return Ok(None);\n        }\n', '', '//kernel/kcore:kcore_test'),
- ('flight: dronecan destination not checked', 'kernel/kcore/src/can/dronecan.rs', 'if header.destination().is_some_and(|destination| destination != self.local) {', 'if false {', '//kernel/kcore:kcore_test'),
+ ('flight: dronecan destination not checked', 'kernel/kcore/src/can/dronecan.rs', '        if header\n            .destination()\n            .is_some_and(|destination| destination != self.local)\n        {', '        if false {', '//kernel/kcore:kcore_test'),
  ('flight: dronecan bits of a short value not at the top', 'kernel/kcore/src/can/dronecan.rs', '        bytes[count - 1] <<= spare;\n', '', '//kernel/kcore:kcore_test'),
  ('flight: dronecan node hears itself', 'kernel/src/dronecan.rs', 'if Header::from_id(frame.id).source == state.id {', 'if false {', '//tests/flight/dronecan:loopback_native_sim'),
  ('flight: dronecan status less than once a second', 'kernel/src/dronecan.rs', 'state.next_status_ms = now + STATUS_PERIOD_MS;', 'state.next_status_ms = now + 3 * STATUS_PERIOD_MS;', '//tests/flight/dronecan:loopback_qemu_riscv64'),
@@ -2273,7 +2274,7 @@ MUTATIONS = [
  ('netproto: igmp a general query to a group taken', 'kernel/kcore/src/net/mcast.rs', '        if dst != ALL_SYSTEMS {\n            return None;\n        }', '', '//kernel/kcore:kcore_net_test'),
  ('netproto: igmp a bad checksum taken', 'kernel/kcore/src/net/mcast.rs', 'if message.len() < 8 || checksum::of(message) != 0 || message[0] != IGMP_QUERY {', 'if message.len() < 8 || message[0] != IGMP_QUERY {', '//kernel/kcore:kcore_net_test'),
  ('netproto: igmp a leave in version 2 to the group, not all routers', 'kernel/kcore/src/net/mcast.rs', 'write_igmpv2(out, IGMPV2_LEAVE, address, ALL_ROUTERS)', 'write_igmpv2(out, IGMPV2_LEAVE, address, address)', '//tests/net:multicast_qemu_riscv64'),
- ('netproto: mld no solicited-node groups in a general answer', 'kernel/kcore/src/net/stack.rs', '                &solicited[..count],\n', '                &[],\n', '//tests/net:multicast_qemu_x86_64'),
+ ('netproto: mld no solicited-node groups in a general answer', 'kernel/kcore/src/net/stack.rs', 'settings, &solicited[..count], &mut ctx.tx[HEADROOM..])', 'settings, &[], &mut ctx.tx[HEADROOM..])', '//tests/net:multicast_qemu_x86_64'),
  ('netproto: igmp sent with a TTL of 64', 'kernel/kcore/src/net/stack.rs', '                ttl: mcast::HOP_LIMIT,\n                id: self.ip_id,', '                ttl: TTL,\n                id: self.ip_id,', '//kernel/kcore:kcore_net_test'),
  ('netproto: igmp with no router alert', 'kernel/kcore/src/net/stack.rs', '            &mcast::IPV4_ROUTER_ALERT,\n', '            &[],\n', '//kernel/kcore:kcore_net_test'),
  ("netproto: mld with no hop-by-hop header's router alert", 'kernel/kcore/src/net/stack.rs', '        ctx.tx[HEADROOM - options..HEADROOM].copy_from_slice(&mcast::IPV6_ROUTER_ALERT);', '        ctx.tx[HEADROOM - options..HEADROOM].copy_from_slice(&[58, 0, 1, 4, 0, 0, 0, 0]);', '//tests/net:multicast_qemu_arm64'),
@@ -2484,6 +2485,7 @@ MUTATIONS = [
  ('kernel4: smp an ended thread is switched away holding a spinlock', 'kernel/src/thread.rs', '    if k.current_ended() && crate::sync::spinlocks_held_here() > 0 {', '    if false {', '//tests/smp:kill_qemu_arm64_smp'),
  ('kernel4: smp a thread ended while polling leaves its registrations', 'kernel/src/thread.rs', '    #[cfg(CONFIG_POLL)]\n    crate::poll::thread_ended(guard, id);\n', '', '//tests/smp:kill_poll_qemu_x86_64_smp'),
  ('kernel4: a work timeout ends a queue whose item has returned', 'kernel/src/workq.rs', '        if self.returned.load(core::sync::atomic::Ordering::Acquire) {\n            return;\n        }\n', '', '//tests/kernel/workq:timeout_race_qemu_riscv32'),
+ ('ci: a mutation with nothing left to break passes the text check', 'ci/mutation_test.py', '        if old not in source:\n            stale.append(name + f": its text isn\'t in {path}")', '        if False:\n            stale.append(name + f": its text isn\'t in {path}")', '//ci:mutation_text_test'),
 ]
 
 def host_test_limit(target):
@@ -2492,8 +2494,30 @@ def host_test_limit(target):
     return ["--run_under=prlimit --as=8589934592"] if "kcore" in target else []
 
 
+def stale_entries(mutations):
+    """The names of those whose text to replace isn't in their file any more, and so would test nothing."""
+    stale = []
+    for name, path, old, _new, _target in mutations:
+        try:
+            with open(path) as f:
+                source = f.read()
+        except OSError:
+            stale.append(name + f": {path} is gone")
+            continue
+        if old not in source:
+            stale.append(name + f": its text isn't in {path}")
+    return stale
+
+
 def main():
     wanted = sys.argv[1:]
+    # Without Bazel, in a second or two: that every one still has something to break. ci/lint.sh runs it.
+    if wanted == ["--check-text"]:
+        stale = stale_entries(MUTATIONS)
+        for line in stale:
+            print("stale:", line)
+        print(f"{len(MUTATIONS)} mutations, {len(stale)} stale")
+        return 1 if stale else 0
     shard, shards = 0, 1
     if wanted[:1] == ["--shard"]:
         shard, shards = (int(part) for part in wanted[1].split("/"))

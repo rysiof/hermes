@@ -1,0 +1,15 @@
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
+
+py_library(
+    name = "mutation_test_lib",
+    srcs = ["mutation_test.py"],
+    imports = ["."],
+)
+
+# `mutation_test.py --check-text`, which ci/lint.sh runs, finds an entry with nothing left to break.
+py_test(
+    name = "mutation_text_test",
+    size = "small",
+    srcs = ["mutation_text_test.py"],
+    deps = [":mutation_test_lib"],
+)
