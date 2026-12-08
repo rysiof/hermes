@@ -127,6 +127,23 @@ config PMP_STACK_GUARD_MIN_SIZE
 	  exception frame goes on the thread's stack, below where the fault was; here a fault the
 	  guard caught goes straight to the interrupt stack.
 
+config NULL_POINTER_EXCEPTION_DETECTION_PMP
+	bool "A null pointer's access faults, by a locked PMP entry over the bottom of memory"
+	depends on RISCV_PMP && !RISCV_S_MODE
+	help
+	  As Zephyr's: the first PMP entry, locked, so that machine mode is held to it too, with no
+	  access over the first NULL_POINTER_EXCEPTION_REGION_SIZE bytes. A load, store or call
+	  through a null pointer is an access fault, from the kernel or user mode alike. Domains
+	  have one entry fewer, and the stack guard moves up one. Locked until reset. See section
+	  7.70 of docs/DESIGN.md.
+
+config NULL_POINTER_EXCEPTION_REGION_SIZE
+	hex "How much of the bottom of memory a null pointer may not reach"
+	default 0x10
+	depends on NULL_POINTER_EXCEPTION_DETECTION_PMP
+	help
+	  A power of two, 8 or more.
+
 config RISCV_MMU
 	bool "RISC-V page tables: Sv39 on RV64, Sv32 on RV32, with the kernel in supervisor mode"
 	default y

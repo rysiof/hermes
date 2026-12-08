@@ -98,3 +98,71 @@ unsafe extern "C" fn gethostname(name: *mut c_char, length: usize) -> c_int {
     unsafe { core::ptr::copy_nonoverlapping(HOST.as_ptr().cast(), name, HOST.len()) };
     0
 }
+
+/// What `uname` says of the node and the release: there's no hostname, and no version but the source's.
+const NODENAME: &str = "hermes";
+const RELEASE: &str = "0.70";
+
+/// How long each of `struct utsname`'s fields is, its terminating null included.
+const UTSNAME_FIELD: usize = 65;
+
+/// C's `struct utsname`.
+#[repr(C)]
+pub struct Utsname {
+    sysname: [c_char; UTSNAME_FIELD],
+    nodename: [c_char; UTSNAME_FIELD],
+    release: [c_char; UTSNAME_FIELD],
+    version: [c_char; UTSNAME_FIELD],
+    machine: [c_char; UTSNAME_FIELD],
+}
+
+fn fill(field: &mut [c_char; UTSNAME_FIELD], text: &str) {
+    let bytes = &text.as_bytes()[..text.len().min(UTSNAME_FIELD - 1)];
+    for (to, from) in field.iter_mut().zip(bytes) {
+        *to = *from as c_char;
+    }
+    field[bytes.len()] = 0;
+}
+
+/// The machine, as the target says it, which is what a C program's build would have.
+const MACHINE: &str = if cfg!(target_arch = "aarch64") {
+    "aarch64"
+} else if cfg!(target_arch = "arm") {
+    "arm"
+} else if cfg!(target_arch = "riscv64") {
+    "riscv64"
+} else if cfg!(target_arch = "riscv32") {
+    "riscv32"
+} else if cfg!(target_arch = "x86_64") {
+    "x86_64"
+} else if cfg!(target_arch = "x86") {
+    "i586"
+} else if cfg!(target_arch = "mips") {
+    "mips"
+} else if cfg!(target_arch = "sparc") {
+    "sparc"
+} else if cfg!(target_arch = "xtensa") {
+    "xtensa"
+} else {
+    "unknown"
+};
+
+/// `uname`: Hermes, "hermes" as the node, as Zephyr's is "zephyr" with no hostname, a release and the CPU's
+/// architecture.
+///
+/// # Safety
+/// `out` is somewhere C can write a `struct utsname`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn uname(out: *mut Utsname) -> c_int {
+    if out.is_null() {
+        return errno::fail(code::EFAULT);
+    }
+    // SAFETY: as the caller says.
+    let out = unsafe { &mut *out };
+    fill(&mut out.sysname, "Hermes");
+    fill(&mut out.nodename, NODENAME);
+    fill(&mut out.release, RELEASE);
+    fill(&mut out.version, RELEASE);
+    fill(&mut out.machine, MACHINE);
+    0
+}

@@ -93,3 +93,22 @@ hermes_test(
     timeout_secs = 300,
     deps = ["//drivers"],
 )
+
+# uname, eventfd, C11's threads, each thread's CPU-time clock, and main's arguments from BOOTARGS_STRING. §7.70.
+hermes_test(
+    name = "extras",
+    srcs = ["extras.c"],
+    boards = ALL_QEMU_BOARDS,
+    conf = "extras.conf",
+    timeout_secs = 60,
+)
+
+# The same, with main's arguments from QEMU's -append, by PVH: DYNAMIC_BOOTARGS.
+hermes_test(
+    name = "extras_append",
+    srcs = ["extras.c"],
+    boards = ["qemu_x86_64", "qemu_x86_64_smp"],
+    conf = "extras_append.conf",
+    qemu_args = ["-append", "extras from-qemu two"],
+    timeout_secs = 60,
+)

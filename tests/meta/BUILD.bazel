@@ -67,3 +67,29 @@ hermes_test(
     expect_output = "stack overflow in thread",
     expect_problem = "no HERMES-TEST-END line",
 )
+
+# EXCEPTION_STACK_TRACE: a backtrace, from a fatal exception and from a panic, three calls down, looked up by
+# the runner in the image's symbols. On the architectures with frame records to walk: §7.70.
+[hermes_test(
+    name = name,
+    srcs = [src],
+    boards = ["qemu_arm64", "qemu_riscv64", "qemu_riscv32", "qemu_x86_64", "qemu_arm64_smp", "qemu_riscv64_smp", "qemu_x86_64_smp"],
+    conf = "backtrace.conf",
+    expect_backtrace = ["level_three", "level_two", "level_one"],
+    expect_output = "backtrace:",
+    expect_problem = problem,
+) for name, src, problem in [
+    ("backtrace", "backtrace.rs", "no HERMES-TEST-END line"),
+    ("backtrace_panic", "backtrace_panic.rs", "failed: panics_three_calls_down"),
+]]
+
+# The same, on a stack hermes::mm mapped, outside the image's own RAM.
+hermes_test(
+    name = "backtrace_mm",
+    srcs = ["backtrace_mm.rs"],
+    boards = ["qemu_arm64", "qemu_x86_64"],
+    conf = "backtrace_mm.conf",
+    expect_backtrace = ["level_three", "level_two", "level_one"],
+    expect_output = "backtrace:",
+    expect_problem = "no HERMES-TEST-END line",
+)

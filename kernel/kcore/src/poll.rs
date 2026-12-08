@@ -1,6 +1,7 @@
 //! Who is polling what. A thread polling has no wait list to be on, since it's waiting for any of
 //! several things, and every thread is on one list at most: that's what bounds the links. So it's on
-//! none, like a sleeping thread, and what it's waiting for is written down here instead.
+//! none, like a sleeping thread, and what it's waiting for is written down here instead. Whoever is
+//! waiting is a `W`: a thread, or a triggered work item (`k_work_poll`), which no thread waits for.
 //!
 //! An object says what happened by its address, and the bits it now holds if it has any, and this
 //! finds whoever that's enough for. It takes all of a thread's registrations off at once when it
@@ -10,9 +11,9 @@ use crate::ThreadId;
 use crate::sync::event::{Mode, Wanted};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Registration {
+struct Registration<W> {
     key: usize,
-    thread: ThreadId,
+    thread: W,
     mask: u32,
     mode: Mode,
 }
@@ -21,14 +22,14 @@ struct Registration {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TableFull;
 
-/// What's being polled, for `N` registrations in all.
+/// What's being polled, for `N` registrations in all, by waiters of type `W`.
 #[derive(Clone, Copy, Debug)]
-pub struct PollTable<const N: usize> {
-    slots: [Option<Registration>; N],
+pub struct PollTable<const N: usize, W = ThreadId> {
+    slots: [Option<Registration<W>>; N],
     used: usize,
 }
 
-impl<const N: usize> PollTable<N> {
+impl<const N: usize, W: Copy + Eq> PollTable<N, W> {
     pub const fn new() -> Self {
         Self {
             slots: [None; N],
@@ -45,7 +46,7 @@ impl<const N: usize> PollTable<N> {
     /// object's address and what it takes: a mask and how much of it.
     pub fn register(
         &mut self,
-        thread: ThreadId,
+        thread: W,
         wanted: impl ExactSizeIterator<Item = (usize, u32, Mode)>,
     ) -> Result<(), TableFull> {
         if wanted.len() > N - self.used {
@@ -67,8 +68,23 @@ impl<const N: usize> PollTable<N> {
         Ok(())
     }
 
+    /// Puts what a waiter waits for in place of what it waited for, all or nothing: with no room, what it
+    /// had stays.
+    pub fn replace(
+        &mut self,
+        thread: W,
+        wanted: impl ExactSizeIterator<Item = (usize, u32, Mode)>,
+    ) -> Result<(), TableFull> {
+        let had = self.slots.iter().flatten().filter(|r| r.thread == thread).count();
+        if wanted.len() > N - self.used + had {
+            return Err(TableFull);
+        }
+        self.remove_thread(thread);
+        self.register(thread, wanted)
+    }
+
     /// Takes off all of a thread's registrations, and says if there were any.
-    pub fn remove_thread(&mut self, thread: ThreadId) -> bool {
+    pub fn remove_thread(&mut self, thread: W) -> bool {
         let mut any = false;
         for slot in &mut self.slots {
             if slot.is_some_and(|r| r.thread == thread) {
@@ -82,7 +98,7 @@ impl<const N: usize> PollTable<N> {
 
     /// Finds a thread waiting on `key` for what `bits` holds, and takes off all it was waiting for.
     /// Call until there are no more, as everyone who's waiting gets to look.
-    pub fn take_satisfied(&mut self, key: usize, bits: u32) -> Option<ThreadId> {
+    pub fn take_satisfied(&mut self, key: usize, bits: u32) -> Option<W> {
         if self.used == 0 {
             return None;
         }
@@ -99,7 +115,7 @@ impl<const N: usize> PollTable<N> {
     }
 }
 
-impl<const N: usize> Default for PollTable<N> {
+impl<const N: usize, W: Copy + Eq> Default for PollTable<N, W> {
     fn default() -> Self {
         Self::new()
     }
@@ -173,6 +189,26 @@ mod tests {
         // Spaces left by those that went get used.
         table.register(ThreadId(3), [any(5), any(6)].into_iter()).unwrap();
         assert_eq!(table.used(), 3);
+    }
+
+    #[test]
+    fn replacing_is_all_or_nothing_and_counts_what_it_gives_back() {
+        let mut table = PollTable::<4>::new();
+        table.register(ThreadId(1), [any(1), any(2)].into_iter()).unwrap();
+        table.register(ThreadId(2), [any(3)].into_iter()).unwrap();
+        // Three fit, given back the two it had.
+        table
+            .replace(ThreadId(1), [any(4), any(5), any(6)].into_iter())
+            .unwrap();
+        assert_eq!(table.used(), 4);
+        assert_eq!(table.take_satisfied(1, 1), None);
+        // Four don't: and what it had is still there.
+        assert_eq!(
+            table.replace(ThreadId(1), [any(7), any(8), any(9), any(10)].into_iter()),
+            Err(TableFull)
+        );
+        assert_eq!(table.used(), 4);
+        assert_eq!(table.take_satisfied(5, 1), Some(ThreadId(1)));
     }
 
     #[test]

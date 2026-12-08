@@ -4,6 +4,8 @@
 mod api;
 #[cfg(CONFIG_POSIX_CLOCK)]
 mod clock;
+#[cfg(CONFIG_ZVFS_EVENTFD)]
+pub mod eventfd;
 #[cfg(all(CONFIG_POSIX_FILE_SYSTEM, CONFIG_FILE_SYSTEM))]
 pub mod fs;
 #[cfg(CONFIG_POSIX_MESSAGE_PASSING)]

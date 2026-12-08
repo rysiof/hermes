@@ -50,7 +50,8 @@ verification = ["test"]
 id = "HRM-SCHED-006"
 title = "The scheduler lock defers preemption"
 statement = """While a thread holds the scheduler lock, no other thread preempts it; a preemption that became due
-happens when the lock is released."""
+happens when the lock is released. The lock is the thread's: one suspended or ended while it holds it takes it
+along, and the CPU's next thread runs unlocked."""
 rationale = "Short critical sections between threads that must not mask interrupts."
 verification = ["test"]
 
@@ -77,3 +78,13 @@ statement = """The bitmap, FIFO and EDF schedulers each pass the same conformanc
 reference model under random sequences of operations."""
 rationale = "The scheduler is chosen by Kconfig; whichever is chosen must be equally correct."
 verification = ["test"]
+
+[[requirement]]
+id = "HRM-SCHED-010"
+title = "A meta-IRQ thread preempts anything it outranks, and the CPU goes back"
+statement = """With CONFIG_NUM_METAIRQ_PRIORITIES, a ready thread at one of those priorities takes the CPU from any
+thread it outranks, cooperative or under the scheduler lock, on whichever CPU it may run; once no meta-IRQ
+thread wants that CPU, it runs the thread taken from, if still ready, before any more urgent one, and no other
+CPU takes that thread meanwhile. A thread suspended or ended meanwhile is owed nothing."""
+rationale = "Bottom halves that must run before the application, without breaking a cooperative thread's promise."
+verification = ["test", "mutation"]

@@ -34,6 +34,8 @@ mod thread;
 mod time;
 mod timer;
 
+#[cfg(CONFIG_BOOTARGS)]
+mod bootargs;
 mod posix;
 
 #[cfg(not(all(CONFIG_MULTITHREADING, CONFIG_DYNAMIC_THREAD, CONFIG_HEAP)))]
@@ -53,6 +55,17 @@ const MAX_ARGS: usize = 16;
 /// the image with what it returns, as `exit` would: 0 as success, anything else as failure.
 pub fn run_main(args: &[&'static CStr]) -> ! {
     sync::check_abi();
+    // With BOOTARGS, what the machine was booted with instead, if there's anything.
+    #[cfg(CONFIG_BOOTARGS)]
+    {
+        let (argc, argv) = bootargs::argv();
+        if argc > 0 {
+            // SAFETY: as below: `argv` ends with a null, and what it points at lives for good.
+            let status = unsafe { main(argc as c_int, argv) };
+            // SAFETY: as below.
+            unsafe { exit(status) }
+        }
+    }
     let mut argv = [core::ptr::null_mut::<c_char>(); MAX_ARGS + 1];
     let argc = args.len().min(MAX_ARGS);
     for (slot, arg) in argv.iter_mut().zip(args.iter().take(argc)) {

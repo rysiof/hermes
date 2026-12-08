@@ -27,6 +27,22 @@ requirements = ["HRM-SCHED-007"]
 mutations = ["sched: suspended runs anyway", "sched: resume leaves it"]
 
 [[failure_mode]]
+id = "FM-SCHED-03"
+item = "scheduler"
+failure = "a meta-IRQ thread waits behind a cooperative thread, or the CPU doesn't go back to the thread it took"
+effect = "a bottom half runs late; or a cooperative thread is preempted by an ordinary one it was promised it wouldn't be"
+severity = "medium"
+detection = "tests/kernel/sched:metairq on every board, tests/smp:metairq, and kcore's model of several CPUs"
+requirements = ["HRM-SCHED-010"]
+mutations = [
+    "kernel4: a meta-IRQ waits for a cooperative thread",
+    "kernel4: no going back to what a meta-IRQ took the CPU from",
+    "kernel4: a suspended thread still owed a return",
+    "kernel4: smp a meta-IRQ waits for a cooperative cpu",
+    "kernel4: smp no cpu told of a meta-IRQ",
+]
+
+[[failure_mode]]
 id = "FM-THREAD-01"
 item = "context switch"
 failure = "a register is not saved or restored by a switch or an interrupt"
@@ -502,4 +518,62 @@ mutations = [
     "libs: task_wdt no reset without a callback",
     "libs: task_wdt no reset without a callback, m3",
     "libs: task_wdt resets early",
+]
+
+[[failure_mode]]
+id = "FM-THREAD-04"
+item = "thread end"
+failure = "a thread ended from another CPU goes on with the kernel call it was waiting for the lock to make"
+effect = "the run queue or a wait list corrupted, and the kernel stops; or an ended thread takes a mutex for good"
+severity = "high"
+detection = "tests/smp:kill, tests/smp:work_timeout, and the loader's tests on the SMP boards"
+requirements = ["HRM-THREAD-005"]
+mutations = ["kernel4: a thread ended on another cpu goes on with its kernel call"]
+
+[[failure_mode]]
+id = "FM-THREAD-05"
+item = "thread end"
+failure = "a thread ended from another CPU while it holds a spinlock is switched away for good with the spinlock held"
+effect = "every user of that spinlock, on every CPU, waits for good; with ASSERT, the next thread on that CPU inherits its count"
+severity = "high"
+detection = "tests/smp:kill, which ends a thread making kernel calls under a spinlock and then takes the spinlock"
+requirements = ["HRM-THREAD-005"]
+mutations = ["kernel4: smp an ended thread leaves holding a spinlock", "kernel4: smp an ended thread is switched away holding a spinlock"]
+
+[[failure_mode]]
+id = "FM-THREAD-06"
+item = "thread end"
+failure = "a thread ended while it polls leaves its registrations in the poll table"
+effect = "the table fills for good, and a later thread in the same slot is woken by what the ended one polled for"
+severity = "medium"
+detection = "tests/smp:kill_poll"
+requirements = ["HRM-THREAD-005"]
+mutations = ["kernel4: smp a thread ended while polling leaves its registrations"]
+
+[[failure_mode]]
+id = "FM-SCHED-04"
+item = "scheduler"
+failure = "the scheduler lock stays with the CPU when the thread holding it is suspended or ended"
+effect = "nothing preempts that CPU's threads again, or a resumed thread's unlock fails on another CPU"
+severity = "high"
+detection = "tests/kernel/sched:metairq on every board, and with SMP on one CPU"
+requirements = ["HRM-SCHED-006"]
+mutations = [
+    "kernel4: the scheduler lock stays on the cpu, not the thread",
+    "kernel4: smp an aborted thread's scheduler lock stays on the cpu",
+]
+
+[[failure_mode]]
+id = "FM-MPU-11"
+item = "memory protection"
+failure = "a null pointer's access goes through on an MPU or a PMP: no region, a domain over it, or machine mode not held to it"
+effect = "the kernel reads or runs whatever is at the bottom of memory, and a null pointer bug goes unseen"
+severity = "medium"
+detection = "tests/memprot:null_* on Cortex-M3, M4 and M7, and RISC-V 32, 64 and 64 with SMP"
+requirements = ["HRM-MPU-008"]
+mutations = [
+    "kernel4: no mpu region over a null pointer",
+    "kernel4: a domain overwrites the null region",
+    "kernel4: no pmp entry over a null pointer",
+    "kernel4: the null pmp entry not locked",
 ]

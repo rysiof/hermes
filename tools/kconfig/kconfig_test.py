@@ -83,6 +83,12 @@ class KconfigTest(unittest.TestCase):
         self.assertIn("--cfg=CONFIG_BASE", args)
         self.assertNotIn("--cfg=CONFIG_GATED", args)
 
+    def test_frame_pointers_are_kept_only_when_asked_for(self):
+        self.assertNotIn("-Cforce-frame-pointers=yes", kconfiggen.render_cfg_args(self.resolve()).splitlines())
+        tree = TREE + '\nconfig FRAME_POINTER\n\tbool "frame pointers"\n\tdefault y\n'
+        (self.root / "Kconfig").write_text(tree)
+        self.assertIn("-Cforce-frame-pointers=yes", kconfiggen.render_cfg_args(self.resolve()).splitlines())
+
     def test_extra_overrides_from_flag(self):
         extra = kconfiggen.extra_fragment("COUNT=9,CONFIG_ADDR=0x20", str(self.root / "e"))
         kconf = self.resolve(extra)

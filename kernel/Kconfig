@@ -123,6 +123,19 @@ config NUM_COOP_PRIORITIES
 	  A thread at a cooperative priority is never preempted by another
 	  thread. It runs until it blocks or yields.
 
+config NUM_METAIRQ_PRIORITIES
+	int "The most urgent priorities whose threads preempt even cooperative ones"
+	range 0 64
+	default 0
+	depends on !SCHED_FIFO
+	help
+	  Zephyr's meta-IRQ threads. A ready thread at a priority below this takes the CPU from
+	  what it outranks, even a cooperative thread or one holding the scheduler lock, as an
+	  interrupt would, and once no meta-IRQ wants the CPU it goes back to the thread it took
+	  it from, before anything more urgent. For bottom halves, not applications. They are
+	  cooperative priorities too, so this can't be more than NUM_COOP_PRIORITIES. Each
+	  switch does a little more when it isn't 0. See section 7.70 of docs/DESIGN.md.
+
 choice SCHEDULER
 	prompt "Scheduler"
 	default SCHED_BITMAP
@@ -353,6 +366,83 @@ config HEAP_MAX_SIZE
 	int "Most RAM to give the heap, in bytes; 0 takes all that's left"
 	default 0
 	depends on HEAP
+
+choice SYS_HEAP_HARDENING
+	prompt "How hard every heap looks for damage"
+	default SYS_HEAP_HARDENING_BASIC
+	help
+	  For the kernel heap and heaps of their own (hermes::kheap) alike. Each level does
+	  what the one before does. See section 7.70 of docs/DESIGN.md.
+
+config SYS_HEAP_HARDENING_BASIC
+	bool "Frees and sizes of what isn't an allocation, and double frees, refused"
+	help
+	  What Hermes' heap has always done: Zephyr's basic and moderate levels, as a chunk's
+	  header and its right neighbour's note of its size are checked on every free.
+
+config SYS_HEAP_HARDENING_FULL
+	bool "And a canary at the end of each allocation, checked when it's freed or looked at"
+	help
+	  Up to 8 bytes more per allocation. A write past the end of an allocation is found
+	  when it's freed or reallocated, and the kernel panics. The canary is made from the
+	  chunk's place and size, not a random number.
+
+config SYS_HEAP_HARDENING_EXTREME
+	bool "And the whole heap checked before every allocation and free"
+	help
+	  Linear in the size of the heap, each time, with interrupts masked. For debugging.
+
+endchoice
+
+config FRAME_POINTER
+	bool "Every function of Hermes' own keeps a frame pointer"
+	help
+	  rustc's -Cforce-frame-pointers=yes, for everything built with the configuration's cfgs.
+	  Not Rust's prebuilt core, whose frames can end a walk early.
+
+config ARCH_STACKWALK
+	bool "Walking the stack's frames"
+	depends on ARCH_HAS_STACKWALK
+	select FRAME_POINTER
+	select THREAD_STACK_INFO if MULTITHREADING
+	help
+	  hermes::stackwalk::walk, Zephyr's arch_stack_walk: the return addresses of the current
+	  stack's frames, by their frame pointers, stopping at one that's null, unaligned, outside
+	  RAM or not above the last, or after STACKWALK_MAX_FRAMES.
+
+config STACKWALK_MAX_FRAMES
+	int "The most frames a walk goes through"
+	range 1 1024
+	default 32
+	depends on ARCH_STACKWALK
+
+config EXCEPTION_STACK_TRACE
+	bool "A panic or a fatal CPU exception prints a backtrace"
+	depends on ARCH_HAS_STACKWALK
+	select ARCH_STACKWALK
+	help
+	  Each frame's return address, as "  #N 0x...", which the test runner looks up in the image's
+	  symbols on the host. A fatal exception's own address comes first.
+
+config DEVICE_DEPS
+	bool "Each device knows which it depends on, and which depend on it"
+	help
+	  From the devicetree, as edtlib works dependencies out: hermes::device::required,
+	  supported and order_violations, the last also printed at boot. With
+	  DEVICE_DEINIT_SUPPORT, a device isn't deinitialized while one that depends on it is
+	  ready.
+
+config DEVICE_DEINIT_SUPPORT
+	bool "Devices can be deinitialized, and initialized again"
+	help
+	  hermes::device::deinit and init, for devices declared with a deinit function, which
+	  without this is left out.
+
+config MULTI_HEAP
+	bool "Several heaps behind one allocator that chooses among them"
+	help
+	  hermes::kheap::multi, Zephyr's sys_multi_heap: heaps of their own, each with a number
+	  of the application's, and a function that chooses one for each allocation.
 
 config STORAGE
 	bool "Disks and flash"
@@ -635,6 +725,37 @@ config SYSTEM_WORKQUEUE_PRIORITY
 config MAX_DELAYABLE_WORK
 	int "Maximum number of distinct delayable work items"
 	default 8
+	help
+	  Triggered work items, and queues with a work timeout, take one each too.
+
+config SYSTEM_WORKQUEUE_NO_YIELD
+	bool "The system work queue runs all it has before its equals get a turn"
+	depends on MULTITHREADING
+
+config WORKQUEUE_WORK_TIMEOUT
+	bool "An item that runs too long is reported, and its queue's thread ended"
+	depends on MULTITHREADING
+	# Ending a thread waits for a page it has on its way, which the timer's interrupt can't.
+	depends on !DEMAND_PAGING
+	help
+	  A queue whose WorkQueueConfig has a work_timeout_ms times each item with one of the
+	  MAX_DELAYABLE_WORK timeouts. One running longer is printed, kept for
+	  WorkQueue::overran, and its queue's thread is ended from the timer's interrupt,
+	  wherever it's got to, as Zephyr's does. See section 7.70 of docs/DESIGN.md.
+
+config WORKQUEUE_WORK_TIMEOUT_TEST_HOOK
+	bool "Have each item's time run out just as it returns"
+	depends on WORKQUEUE_WORK_TIMEOUT
+	help
+	  For tests only. Between an item returning and its queue's thread taking
+	  the kernel lock to say so, runs the queue's timeout as the timer's
+	  interrupt would: the race an item finishing just in time is in, every
+	  time.
+
+config SYSTEM_WORKQUEUE_WORK_TIMEOUT_MS
+	int "Longest an item may run on the system work queue, in milliseconds; 0 for no limit"
+	default 0
+	depends on WORKQUEUE_WORK_TIMEOUT
 
 endif # WORKQUEUE
 
@@ -1016,17 +1137,17 @@ config TIMESLICE_PRIORITY
 	int "Threads more urgent than this priority aren't time sliced"
 	range 0 63
 	default 0
-	depends on SCHED_BITMAP && !SMP
+	depends on SCHED_BITMAP
 
 config TIMESLICE_PER_THREAD
 	bool "Time slices for particular threads and priorities, and a function called when one ends"
-	depends on SCHED_BITMAP && !SMP
+	depends on SCHED_BITMAP
 	help
 	  hermes::thread::slice. Costs some RAM per thread and per priority, and a little at each switch.
 
 config TIMESLICING_POLICY
 	def_bool y if TIMESLICE_PER_THREAD || TIMESLICE_PRIORITY != 0
-	depends on SCHED_BITMAP && !SMP
+	depends on SCHED_BITMAP
 
 config THREAD_LOCAL_STORAGE
 	bool "A value per thread"

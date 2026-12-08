@@ -12,6 +12,8 @@ SECTIONS
     .text : {
         __text_start = .;
         KEEP(*(.text.boot))
+        /* With NULL_POINTER_EXCEPTION_DETECTION_MPU, nothing but the vector table at the bottom of memory. */
+        . = MAX(ABSOLUTE(.), __null_guard_end);
         /* Xtensa's literals are in sections of their own, and an `l32r` can only look back a little way. */
         *(.literal .text .literal.* .text.*)
         . = ALIGN(4096);

@@ -32,6 +32,8 @@ pub enum Kind {
     File(crate::posix::fs::OpenFile),
     #[cfg(all(CONFIG_NET_SOCKETS_POSIX_NAMES, CONFIG_NET_SOCKETS))]
     Socket(crate::posix::socket::Socket),
+    #[cfg(CONFIG_ZVFS_EVENTFD)]
+    Event(crate::posix::eventfd::EventFd),
 }
 
 pub struct Open {
@@ -196,6 +198,10 @@ unsafe extern "C" fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize
 
 #[allow(unused_variables)]
 fn read_open(open: &Using, out: &mut [u8]) -> Result<usize, c_int> {
+    #[cfg(CONFIG_ZVFS_EVENTFD)]
+    if matches!(&*open.lock(), Kind::Event(_)) {
+        return crate::posix::eventfd::read_event(open, out);
+    }
     #[cfg(all(CONFIG_NET_SOCKETS_POSIX_NAMES, CONFIG_NET_SOCKETS))]
     if crate::posix::socket::is_socket(open) {
         return crate::posix::socket::receive(open, out, 0, None);
@@ -238,6 +244,10 @@ unsafe extern "C" fn write(fd: c_int, data: *const c_void, count: usize) -> isiz
 
 #[allow(unused_variables)]
 fn write_open(open: &Using, data: &[u8]) -> Result<usize, c_int> {
+    #[cfg(CONFIG_ZVFS_EVENTFD)]
+    if matches!(&*open.lock(), Kind::Event(_)) {
+        return crate::posix::eventfd::write_event(open, data);
+    }
     #[cfg(all(CONFIG_NET_SOCKETS_POSIX_NAMES, CONFIG_NET_SOCKETS))]
     if crate::posix::socket::is_socket(open) {
         return crate::posix::socket::send(open, data, 0, None);

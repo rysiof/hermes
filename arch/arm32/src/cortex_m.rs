@@ -53,6 +53,10 @@ __vectors:
     .word __irq_entry
     .endr
 
+    // The rest is code, which goes after the bottom of memory that NULL_POINTER_EXCEPTION_DETECTION_MPU
+    // keeps from everyone: only the vector table is there, which the core fetches by the default map.
+    .section .text.cortex_m_entry, "ax"
+
     // An NMI with something to handle it comes back to whatever it interrupted. Any other is
     // treated as what it was before there was such a thing: a fatal fault.
     .thumb_func

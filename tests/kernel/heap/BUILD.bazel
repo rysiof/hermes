@@ -13,3 +13,37 @@ hermes_test(
     boards = ALL_BOARDS + PORT_BOARDS_WITH_RAM,
     conf = "single.conf",
 )
+
+# Heaps of their own, k_heap, and several behind one allocator, MULTI_HEAP: §7.70.
+hermes_test(
+    name = "kheap",
+    srcs = ["kheap.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS_WITH_RAM,
+    conf = "kheap.conf",
+)
+
+# The same, with every heap checked whole before each allocation and free, and canaries.
+hermes_test(
+    name = "kheap_extreme",
+    srcs = ["kheap.rs"],
+    boards = ALL_BOARDS,
+    conf = "kheap_extreme.conf",
+)
+
+# The kernel heap's suite, with canaries: everything it does still holds.
+hermes_test(
+    name = "heap_canaries",
+    srcs = ["main.rs"],
+    boards = ALL_BOARDS,
+    conf = "canary.conf",
+)
+
+# A write past the end of an allocation stops the kernel when it's freed: it passes only by failing so.
+hermes_test(
+    name = "canary",
+    srcs = ["canary.rs"],
+    boards = ALL_BOARDS,
+    conf = "canary.conf",
+    expect_problem = "failed: a_write_past_the_end_is_found_when_freed",
+    expect_output = "heap corrupted",
+)

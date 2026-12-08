@@ -8,3 +8,5 @@ hermes_test(
     conf = "prj.conf",
     timeout_secs = 60,
 )
+
+exports_files(["main.rs", "prj.conf"])

@@ -22,6 +22,14 @@ hermes_test(
     conf = "cooperative.conf",
 )
 
+# Meta-IRQ threads, NUM_METAIRQ_PRIORITIES: §7.70.
+hermes_test(
+    name = "metairq",
+    srcs = ["metairq.rs"],
+    boards = ALL_BOARDS + PORT_BOARDS + REAL_BOARDS,
+    conf = "metairq.conf",
+)
+
 # The shared suites must also hold on the other schedulers.
 hermes_test(
     name = "sync_on_edf",
@@ -37,4 +45,4 @@ hermes_test(
     conf = "edf.conf",
 )
 
-exports_files(["fifo.rs", "edf.rs", "cooperative.rs", "fifo.conf", "edf.conf", "cooperative.conf"])
+exports_files(["fifo.rs", "edf.rs", "cooperative.rs", "metairq.rs", "fifo.conf", "edf.conf", "cooperative.conf"])

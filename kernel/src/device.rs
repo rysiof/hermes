@@ -110,6 +110,14 @@ pub(crate) fn link() {
         LAST.store(index, Relaxed);
         previous = Some(device);
     }
+    #[cfg(CONFIG_DEVICE_DEPS)]
+    for (device, required) in order_violations() {
+        crate::println!(
+            "device: {} requires {}, which doesn't start before it",
+            device.path(),
+            required.path()
+        );
+    }
 }
 
 /// From the last device to start to the first.
@@ -185,6 +193,96 @@ pub(crate) fn run_level(level: InitLevel) {
                 }
             }
         }
+    }
+}
+
+/// The device of a devicetree node, by its ordinal, if a driver declared one.
+#[cfg(CONFIG_DEVICE_DEPS)]
+fn by_ordinal(ordinal: u32) -> Option<&'static Device> {
+    all().find(|device| device.identity.ordinal == ordinal)
+}
+
+/// The devices it depends on, those of the nodes its own node depends on that have drivers: Zephyr's
+/// `device_required_handles_get`, with `DEVICE_DEPS`.
+#[cfg(CONFIG_DEVICE_DEPS)]
+pub fn required(device: &'static Device) -> impl Iterator<Item = &'static Device> {
+    device
+        .identity
+        .requires
+        .iter()
+        .filter_map(|&ordinal| by_ordinal(ordinal))
+}
+
+/// The devices that depend on it: `device_supported_handles_get`.
+#[cfg(CONFIG_DEVICE_DEPS)]
+pub fn supported(device: &'static Device) -> impl Iterator<Item = &'static Device> {
+    device
+        .identity
+        .supports
+        .iter()
+        .filter_map(|&ordinal| by_ordinal(ordinal))
+}
+
+/// Each device that depends on one that starts no earlier than it does, which boot can't have right: a
+/// level put on it in the wrong order. Printed as boot begins, too.
+#[cfg(CONFIG_DEVICE_DEPS)]
+pub fn order_violations() -> impl Iterator<Item = (&'static Device, &'static Device)> {
+    all().flat_map(|device| {
+        required(device)
+            .filter(move |required| {
+                hermes_kcore::device::out_of_order(
+                    (device.level, device.identity.ordinal),
+                    (required.level, required.identity.ordinal),
+                )
+            })
+            .map(move |required| (device, required))
+    })
+}
+
+/// Why a device couldn't be deinitialized: Zephyr's error numbers.
+#[cfg(CONFIG_DEVICE_DEINIT_SUPPORT)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DeinitError {
+    /// It isn't initialized, or its init failed: `-EPERM`.
+    NotInitialized,
+    /// It has no deinit function: `-ENOTSUP`.
+    NotSupported,
+    /// With `DEVICE_DEPS`, a device that depends on it is still ready, and has to go first: `-EBUSY`. Zephyr
+    /// leaves this to the caller.
+    InUse,
+    /// Its deinit function said no, with this.
+    Failed(i32),
+}
+
+/// Undoes a device's init, by its deinit function, after which it's not ready until it's initialized again:
+/// `device_deinit`, with `DEVICE_DEINIT_SUPPORT`. The caller sees to it that nothing's using it.
+#[cfg(CONFIG_DEVICE_DEINIT_SUPPORT)]
+pub fn deinit(device: &'static Device) -> Result<(), DeinitError> {
+    if !device.is_ready() {
+        return Err(DeinitError::NotInitialized);
+    }
+    let stop = device.deinit.ok_or(DeinitError::NotSupported)?;
+    #[cfg(CONFIG_DEVICE_DEPS)]
+    if supported(device).any(|dependent| dependent.is_ready()) {
+        return Err(DeinitError::InUse);
+    }
+    stop(device).map_err(DeinitError::Failed)?;
+    device.set_status(DeviceStatus::NotReady);
+    Ok(())
+}
+
+/// Initializes a device that isn't, as boot would have: Zephyr's `device_init`, here for one that's been
+/// deinitialized. `Err(-EALREADY)` if it's ready, or its init's own error, which leaves it failed.
+#[cfg(CONFIG_DEVICE_DEINIT_SUPPORT)]
+pub fn init(device: &'static Device) -> Result<(), i32> {
+    const EALREADY: i32 = 120;
+    if device.is_ready() {
+        return Err(-EALREADY);
+    }
+    start_device(device);
+    match device.status() {
+        DeviceStatus::Failed(code) => Err(code),
+        _ => Ok(()),
     }
 }
 

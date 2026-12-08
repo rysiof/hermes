@@ -377,3 +377,25 @@ pub fn run_destructors(index: usize) {
         }
     }
 }
+
+/// The clock of a thread's CPU time, for `clock_gettime`: `POSIX_THREAD_CPUTIME`.
+///
+/// # Safety
+/// `clock` is somewhere C can write a `clockid_t`.
+#[cfg(CONFIG_POSIX_THREAD_CPUTIME)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pthread_getcpuclockid(handle: u32, clock: *mut c_int) -> c_int {
+    let index = {
+        let mut guard = KernelGuard::lock();
+        crate::thread::index_of(handle, crate::thread::TABLE.get(&mut guard.token))
+    };
+    let Some(index) = index else {
+        return code::ESRCH;
+    };
+    if clock.is_null() {
+        return code::EINVAL;
+    }
+    // SAFETY: as the caller says.
+    unsafe { clock.write(super::clock::CPUTIME_BASE + index as c_int) };
+    0
+}

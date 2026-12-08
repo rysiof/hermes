@@ -4,40 +4,12 @@
 //! interrupts may be masked, including in interrupt handlers.
 
 use crate::lock::{KCell, KernelGuard};
+use crate::mem_region::Region;
 use core::alloc::{GlobalAlloc, Layout};
 use core::ptr::NonNull;
-use hermes_kcore::heap::{Heap, UNIT, Words};
+use hermes_kcore::heap::Heap;
 
 pub use hermes_kcore::heap::{AllocError, HeapStats};
-
-/// The heap's memory, reached one metadata word at a time so as not to alias allocations.
-#[derive(Clone, Copy)]
-struct Region {
-    start: *mut u64,
-    words: usize,
-}
-
-// SAFETY: the pointer is to memory only the heap and allocation owners use.
-unsafe impl Send for Region {}
-
-impl Words for Region {
-    fn len(&self) -> usize {
-        self.words
-    }
-
-    fn get(&self, word: usize) -> u64 {
-        assert!(word < self.words, "heap metadata out of bounds");
-        // SAFETY: in bounds by the check above, and aligned because the region is. Metadata
-        // words are never inside a live allocation.
-        unsafe { self.start.add(word).read() }
-    }
-
-    fn set(&mut self, word: usize, value: u64) {
-        assert!(word < self.words, "heap metadata out of bounds");
-        // SAFETY: as in `get`.
-        unsafe { self.start.add(word).write(value) }
-    }
-}
 
 struct State {
     heap: Heap,
@@ -46,10 +18,7 @@ struct State {
 
 static STATE: KCell<State> = KCell::new(State {
     heap: Heap::empty(),
-    region: Region {
-        start: core::ptr::null_mut(),
-        words: 0,
-    },
+    region: Region::EMPTY,
 });
 
 #[cfg(not(CONFIG_ARCH_POSIX))]
@@ -78,16 +47,13 @@ pub(crate) fn init() {
     if hermes_config::HEAP_MAX_SIZE != 0 {
         size = size.min(hermes_config::HEAP_MAX_SIZE as usize);
     }
-    let padding = start.align_offset(UNIT);
-    let mut region = Region {
-        // SAFETY: stays within the region, or `words` below is zero.
-        start: unsafe { start.add(padding) }.cast(),
-        words: size.saturating_sub(padding) / 8,
-    };
+    let mut region = Region::over(start, size);
     let mut guard = KernelGuard::lock();
     let state = STATE.get(&mut guard.token);
-    let base = region.start as usize;
-    state.heap.init(&mut region, base);
+    let base = region.base();
+    state
+        .heap
+        .init_hardened(&mut region, base, crate::mem_region::HARDENING);
     state.region = region;
 }
 
@@ -95,10 +61,11 @@ pub(crate) fn init() {
 pub fn alloc(size: usize, align: usize) -> Result<NonNull<u8>, AllocError> {
     let mut guard = KernelGuard::lock();
     let state = STATE.get(&mut guard.token);
-    let offset = state.heap.alloc(&mut state.region, size, align)?;
-    let base = state.region.start.cast::<u8>();
-    // SAFETY: the heap only returns offsets inside its region, which is never null.
-    Ok(unsafe { NonNull::new_unchecked(base.add(offset)) })
+    match state.heap.alloc(&mut state.region, size, align) {
+        Ok(offset) => Ok(state.region.pointer(offset)),
+        Err(AllocError::Corrupted) => crate::mem_region::corrupted(),
+        Err(error) => Err(error),
+    }
 }
 
 /// Allocates zeroed memory, like [`alloc`].
@@ -117,11 +84,13 @@ pub fn alloc_zeroed(size: usize, align: usize) -> Result<NonNull<u8>, AllocError
 pub unsafe fn free(memory: NonNull<u8>) {
     let mut guard = KernelGuard::lock();
     let state = STATE.get(&mut guard.token);
-    let offset = (memory.as_ptr() as usize).wrapping_sub(state.region.start as usize);
-    state
-        .heap
-        .free(&mut state.region, offset)
+    let offset = state
+        .region
+        .offset_of(memory)
         .expect("freed memory that isn't allocated");
+    if let Err(error) = state.heap.free(&mut state.region, offset) {
+        crate::mem_region::refused(error);
+    }
 }
 
 /// Current numbers. The largest free chunk takes a walk of one free list, with interrupts

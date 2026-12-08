@@ -87,6 +87,14 @@ def _node_module(node, by_path):
     # The ordinal rather than the module, so that every node has the same item to name.
     parent = "None" if domain is None else f"Some({by_path[domain]['ordinal']})"
     lines.append(f"        pub const POWER_DOMAIN: Option<u32> = {parent};")
+    # What this node depends on and what depends on it, by ordinal, as edtlib works them out from phandles,
+    # parents and interrupt parents: Zephyr's device dependencies (`DEVICE_DEPS`). The root is everyone's.
+    requires = sorted(by_path[p]["ordinal"] for p in node.get("depends_on", []) if p != "/")
+    supports = sorted(
+        n["ordinal"] for n in by_path.values() if node["path"] != "/" and node["path"] in n.get("depends_on", [])
+    )
+    lines.append(f"        pub const REQUIRES: &[u32] = &[{', '.join(map(str, requires))}];")
+    lines.append(f"        pub const SUPPORTS: &[u32] = &[{', '.join(map(str, supports))}];")
     # What's on a bus finds the controller it's on through this.
     if node.get("parent"):
         lines.append(f"        pub use super::{node_ident(node['parent'])} as PARENT;")

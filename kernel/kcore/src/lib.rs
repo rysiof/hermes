@@ -65,6 +65,7 @@ pub mod mbox;
 pub mod mdio;
 pub mod mem;
 pub mod mem_blocks;
+pub mod metairq;
 pub mod min_heap;
 pub mod modbus;
 pub mod modem;
@@ -102,6 +103,7 @@ pub mod smp;
 pub mod spi;
 #[cfg(target_has_atomic = "ptr")]
 pub mod spin;
+pub mod stackwalk;
 pub mod stm32_clock;
 pub mod storage;
 pub mod sync;

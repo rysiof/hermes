@@ -1,6 +1,10 @@
 //! ARMv7-M MPU. Regions must be naturally aligned powers of two, so a domain's regions may
 //! each take several. Privileged code keeps the default memory map wherever no region says
 //! otherwise, so only user mode's view is limited.
+//!
+//! With NULL_POINTER_EXCEPTION_DETECTION_MPU a region just below the stack guard's, which wins over every
+//! domain's, has the bottom of memory with no access for anyone, privileged code and user mode alike, and
+//! domains have one region fewer: a null pointer's access is a MemManage fault, whatever domain is loaded.
 
 use super::{Access, MemError, MemProtect, Region};
 #[cfg(CONFIG_MPU_STACK_GUARD)]
@@ -25,6 +29,18 @@ const AP_ALL_READ_WRITE: u32 = 0b011;
 const AP_ALL_READ_ONLY: u32 = 0b110;
 
 const REGIONS: usize = node::REGIONS as usize;
+/// The null pointer's region: the highest but the stack guard's, so that only that wins over it.
+#[cfg(all(CONFIG_NULL_POINTER_EXCEPTION_DETECTION_MPU, CONFIG_MPU_STACK_GUARD))]
+const NULL: Option<usize> = Some(REGIONS - 2);
+#[cfg(all(CONFIG_NULL_POINTER_EXCEPTION_DETECTION_MPU, not(CONFIG_MPU_STACK_GUARD)))]
+const NULL: Option<usize> = Some(REGIONS - 1);
+#[cfg(not(CONFIG_NULL_POINTER_EXCEPTION_DETECTION_MPU))]
+const NULL: Option<usize> = None;
+
+/// The regions a domain has, in order: all but the null pointer's.
+fn domain_indices() -> impl Iterator<Item = usize> {
+    (0..REGIONS).filter(|&index| Some(index) != NULL)
+}
 const SMALLEST: usize = 32;
 /// The stack guard's region, the highest, which takes precedence wherever it overlaps another. It's
 /// also a domain's last, as Zephyr's supervisor threads run with none of their domain's regions and
@@ -44,7 +60,7 @@ const _: () = assert!(
     "an MPU region is a power of two, of 32 bytes or more"
 );
 /// No access, privileged or not.
-#[cfg(CONFIG_MPU_STACK_GUARD)]
+#[cfg(any(CONFIG_MPU_STACK_GUARD, CONFIG_NULL_POINTER_EXCEPTION_DETECTION_MPU))]
 const AP_NO_ACCESS: u32 = 0b000;
 
 /// What the loaded domain has in the guard's region, RBAR and RASR, while the guard has it.
@@ -117,6 +133,22 @@ impl MemProtect for Mpu {
         for index in 0..REGIONS {
             disable_region(index);
         }
+        #[cfg(CONFIG_NULL_POINTER_EXCEPTION_DETECTION_MPU)]
+        {
+            const SIZE: usize = hermes_config::CORTEX_M_NULL_POINTER_EXCEPTION_PAGE_SIZE;
+            const {
+                assert!(
+                    SIZE.is_power_of_two() && SIZE >= SMALLEST,
+                    "CORTEX_M_NULL_POINTER_EXCEPTION_PAGE_SIZE is a power of two, 32 or more"
+                )
+            };
+            let size_field = SIZE.trailing_zeros() - 1;
+            program(
+                NULL.expect("the null pointer's region"),
+                0,
+                RASR_ENABLE | size_field << RASR_SIZE_SHIFT | AP_NO_ACCESS << RASR_AP_SHIFT | RASR_XN,
+            );
+        }
         // SAFETY: with no region on and the default map for privileged code, the kernel sees
         // no change. User mode isn't running yet, and can reach nothing until a domain is on.
         unsafe { CTRL.write_volatile(CTRL_ENABLE | CTRL_PRIVILEGED_DEFAULT_MAP) };
@@ -124,7 +156,7 @@ impl MemProtect for Mpu {
 
     fn update_domain(_domain: u16, regions: &[Region]) -> Result<(), MemError> {
         let needed: usize = regions.iter().map(|r| blocks(*r).count()).sum();
-        if needed > REGIONS {
+        if needed > domain_indices().count() {
             return Err(MemError::TooManyRegions);
         }
         Ok(())
@@ -133,22 +165,20 @@ impl MemProtect for Mpu {
     fn destroy_domain(_domain: u16) {}
 
     fn activate(_domain: u16, regions: &[Region]) {
-        let mut index = 0;
+        let mut indices = domain_indices();
         for region in regions {
             for (base, size) in blocks(*region) {
                 let (rbar, rasr) = region_words(base, size, region.access);
-                write_domain_region(index, rbar, rasr);
-                index += 1;
+                write_domain_region(indices.next().expect("checked by update_domain"), rbar, rasr);
             }
         }
-        while index < REGIONS {
+        for index in indices {
             disable_region(index);
-            index += 1;
         }
     }
 
     fn deactivate() {
-        for index in 0..REGIONS {
+        for index in domain_indices() {
             disable_region(index);
         }
     }

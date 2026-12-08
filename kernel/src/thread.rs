@@ -12,8 +12,9 @@ use hermes_config::{MAX_THREADS, NUM_COOP_PRIORITIES, NUM_PRIORITIES};
 use hermes_drivers::timer::{SysTimer, Timer};
 use hermes_kcore::device::InitLevel;
 use hermes_kcore::list::{IdList, Links};
+use hermes_kcore::metairq::{Held, Leaving};
 #[cfg(not(CONFIG_SMP))]
-use hermes_kcore::preempt::{self, next_thread};
+use hermes_kcore::preempt::{self, next_thread_metairq};
 #[cfg(any(CONFIG_SCHED_BITMAP, CONFIG_SCHED_EDF, CONFIG_SCHED_FIFO))]
 use hermes_kcore::sched;
 use hermes_kcore::sched::Scheduler;
@@ -80,6 +81,21 @@ const fn new_scheduler() -> ActiveScheduler {
 
 /// Lowest priority, reserved for the idle thread.
 pub const IDLE_PRIORITY: Priority = (NUM_PRIORITIES - 1) as Priority;
+
+/// Priorities below this are meta-IRQ threads': see `hermes_kcore::metairq`. A scheduler that ignores
+/// priorities has none.
+#[cfg(not(CONFIG_SCHED_FIFO))]
+const METAIRQ: Priority = hermes_config::NUM_METAIRQ_PRIORITIES as Priority;
+#[cfg(CONFIG_SCHED_FIFO)]
+const METAIRQ: Priority = 0;
+const _: () = assert!(
+    METAIRQ as i64 <= NUM_COOP_PRIORITIES as i64,
+    "CONFIG_NUM_METAIRQ_PRIORITIES has to be inside the cooperative priorities, CONFIG_NUM_COOP_PRIORITIES"
+);
+
+fn is_metairq(params: ThreadParams) -> bool {
+    hermes_kcore::metairq::is_metairq(params.priority, METAIRQ)
+}
 
 /// A one-shot timer tick while threads share a level.
 #[cfg(all(CONFIG_SCHED_BITMAP, not(CONFIG_TIMESLICING_POLICY)))]
@@ -174,6 +190,9 @@ struct Slot {
     user: Option<UserEntry>,
     #[cfg(CONFIG_USERSPACE)]
     kernel_sp: usize,
+    /// How many `sched_lock`s it holds, as of when it last left a CPU: Zephyr keeps the count on the thread,
+    /// so that a thread suspended or ended while it holds it takes it with it.
+    sched_lock: u32,
     /// How deep in the kernel lock it was when it last left a CPU: it gets that back with the next.
     #[cfg(CONFIG_SMP)]
     lock_depth: u32,
@@ -214,6 +233,7 @@ impl Slot {
             user: None,
             #[cfg(CONFIG_USERSPACE)]
             kernel_sp: 0,
+            sched_lock: 0,
             #[cfg(CONFIG_SMP)]
             lock_depth: 0,
             #[cfg(CONFIG_SCHED_CPU_MASK)]
@@ -240,6 +260,11 @@ struct PerCpu {
     last_tick: u64,
     #[cfg(CONFIG_SMP)]
     slice: SliceClock,
+    /// How long a slice the thread on this CPU has, 0 for none, as it was given when it came on.
+    #[cfg(CONFIG_SMP)]
+    slice_ticks: u32,
+    /// The thread a meta-IRQ took this CPU from, which it goes back to.
+    metairq: Held,
 }
 
 impl PerCpu {
@@ -248,9 +273,12 @@ impl PerCpu {
             current: None,
             sched_lock: 0,
             yielding: false,
+            metairq: Held::new(),
             last_tick: 0,
             #[cfg(CONFIG_SMP)]
             slice: SliceClock::new(0),
+            #[cfg(CONFIG_SMP)]
+            slice_ticks: 0,
         }
     }
 }
@@ -348,6 +376,18 @@ impl Kernel {
         self.current_or_none().expect("no thread is running yet")
     }
 
+    /// Whether the thread running here has been ended from another CPU and is only waiting for the
+    /// interrupt that says so: it was holding a spinlock as it took the kernel lock, so
+    /// [`leave_if_ended`] let it go on. It's off every queue, so what it does to itself is undone
+    /// rather than done, and it leaves once the spinlock goes.
+    fn current_ended(&self) -> bool {
+        #[cfg(CONFIG_SMP)]
+        if let Some(id) = self.current_or_none() {
+            return self.slots[id.index()].state == State::Exited;
+        }
+        false
+    }
+
     /// Other CPUs may want to look at their choice of thread again.
     fn choices_changed(&mut self) {
         #[cfg(CONFIG_SMP)]
@@ -383,6 +423,9 @@ impl Kernel {
     /// something, puts it on that wait list with a timeout.
     fn block_current(&mut self, list: Option<&mut WaitList>, timeout: Timeout) {
         crate::sync::assert_no_spinlock_held();
+        if self.current_ended() {
+            return;
+        }
         let id = self.current();
         self.sched.remove(id);
         // It has given up the CPU, even if it's woken before the switch happens, as can
@@ -490,6 +533,9 @@ impl Kernel {
     /// Blocks the current thread until `tick`, by when rather than how long, so that a loop sleeping
     /// until each of a series of ticks doesn't drift by the time it takes to get to each.
     fn block_current_until(&mut self, tick: u64) {
+        if self.current_ended() {
+            return;
+        }
         let id = self.current();
         self.block_current(None, Timeout::Forever);
         self.timeouts.arm(Self::timeout_id(id), tick);
@@ -522,8 +568,18 @@ impl Kernel {
 
     fn program_alarm(&mut self) {
         let now = SysTimer::now();
-        #[cfg(CONFIG_TIMESLICING_POLICY)]
+        #[cfg(all(CONFIG_TIMESLICING_POLICY, not(CONFIG_SMP)))]
         let slice_alarm_ticks = u64::from(self.sched.running_slice());
+        // Each CPU's thread has a slice of its own, and the shortest is how often to look.
+        #[cfg(all(CONFIG_TIMESLICING_POLICY, CONFIG_SMP))]
+        let slice_alarm_ticks = u64::from(
+            self.cpus
+                .iter()
+                .filter(|cpu| cpu.current.is_some_and(|id| id.index() >= CPUS) && cpu.slice_ticks > 0)
+                .map(|cpu| cpu.slice_ticks)
+                .min()
+                .unwrap_or(0),
+        );
         #[cfg(not(CONFIG_TIMESLICING_POLICY))]
         let slice_alarm_ticks = SLICE_ALARM_TICKS;
         // An idle thread has no slice to end, so a CPU with nothing else to do needn't hear about one.
@@ -587,11 +643,12 @@ impl Kernel {
     }
 
     /// As above, for what's on every CPU, as this is the only timer there is. A CPU that has run out
-    /// of slice hears about it from `before_unlock`, if there's anything for it to go to.
+    /// of slice hears about it from `before_unlock`, if there's anything for it to go to. Each CPU's thread
+    /// has the length of slice it was given as it came on, which with `TIMESLICING_POLICY` is its own.
     #[cfg(CONFIG_SMP)]
     fn finish_tick(&mut self, now: u64) {
-        let ticks = self.sched.slice_ticks();
         for cpu in 0..CPUS {
+            let ticks = self.cpus[cpu].slice_ticks;
             let elapsed = now.saturating_sub(self.cpus[cpu].last_tick).min(u32::MAX.into()) as u32;
             self.cpus[cpu].last_tick = now;
             let Some(current) = self.cpus[cpu].current else {
@@ -608,6 +665,8 @@ impl Kernel {
                 self.sched.rotate(current);
                 self.cpus[cpu].yielding = true;
                 self.choices_changed();
+                #[cfg(CONFIG_TIMESLICE_PER_THREAD)]
+                self.slices.note_expired(current);
             }
         }
         self.program_alarm();
@@ -641,6 +700,10 @@ impl Kernel {
                 state.preemptible = slot.params.priority >= NUM_COOP_PRIORITIES as Priority && per_cpu.sched_lock == 0;
                 state.idle = id.index() < CPUS;
             }
+            state.held = per_cpu
+                .metairq
+                .thread()
+                .filter(|&id| self.slots[id.index()].state == State::Ready && self.allowed_on(id, cpu));
             state
         })
     }
@@ -654,7 +717,50 @@ impl Kernel {
             cpu,
             |id| self.allowed_on(id, cpu),
             |id| self.slots[id.index()].params,
+            METAIRQ,
         )
+    }
+
+    /// The thread a meta-IRQ took this CPU from is owed it before `best`, unless that's a meta-IRQ too.
+    #[cfg(not(CONFIG_SMP))]
+    fn recover_metairq(&mut self, best: Option<ThreadId>) -> Option<ThreadId> {
+        let best_is_metairq = best.is_some_and(|id| is_metairq(self.slots[id.index()].params));
+        let slots = &self.slots;
+        self.cpus[Cpu::cpu_id()]
+            .metairq
+            .recover(best, best_is_metairq, |id| slots[id.index()].state == State::Ready)
+    }
+
+    /// This CPU is going from `from` to `next`: a meta-IRQ that takes it from a thread that could otherwise
+    /// have kept it owes that a return, and anything else coming in pays it. A thread run anywhere is owed
+    /// nothing any more by any other CPU.
+    fn note_switch(&mut self, from: Option<ThreadId>, next: ThreadId) {
+        if METAIRQ == 0 {
+            return;
+        }
+        let me = Cpu::cpu_id();
+        let leaving = from
+            .filter(|id| self.slots[id.index()].state == State::Ready)
+            .map(|id| {
+                let params = self.slots[id.index()].params;
+                Leaving {
+                    id,
+                    preemptible: params.priority >= NUM_COOP_PRIORITIES as Priority && self.cpus[me].sched_lock == 0,
+                    metairq: is_metairq(params),
+                }
+            });
+        let next_is_metairq = is_metairq(self.slots[next.index()].params);
+        for cpu in &mut self.cpus {
+            cpu.metairq.forget(next);
+        }
+        self.cpus[me].metairq.on_switch(leaving, next_is_metairq);
+    }
+
+    /// A thread is suspended or finished: nobody owes it a return.
+    fn forget_metairq(&mut self, id: ThreadId) {
+        for cpu in &mut self.cpus {
+            cpu.metairq.forget(id);
+        }
     }
 
     /// Whether a thread is on a CPU other than this one, where it can be in the middle of anything,
@@ -702,6 +808,7 @@ impl Kernel {
                 if self.current_or_none() == Some(id) {
                     self.cpu().yielding = true;
                 }
+                self.forget_metairq(id);
                 self.choices_changed();
             }
             State::Blocked => slot.suspended = true,
@@ -860,6 +967,28 @@ pub(crate) fn block_polling(guard: &mut KernelGuard, timeout: Timeout) {
     Cpu::reschedule();
 }
 
+/// A thread taking the kernel lock that another CPU has ended meanwhile goes no further: it switches
+/// away, for good. It was spinning for the lock with interrupts masked, so the interrupt telling it comes
+/// after, and whatever it was about to do to itself, a yield, a wait, a priority, is for a thread that's
+/// off every queue now. Only from a thread, at the outermost hold: any deeper, and it already held the
+/// lock when it was ended, which can't be. Not while it holds a spinlock, which would never be let go:
+/// it goes on, what it does to itself is undone (see [`Kernel::current_ended`]), and the interrupt
+/// switches it away once the last spinlock goes and unmasks it.
+#[cfg(CONFIG_SMP)]
+pub(crate) fn leave_if_ended(guard: &mut KernelGuard) {
+    if crate::irq::in_isr() || crate::sync::spinlocks_held_here() > 0 {
+        return;
+    }
+    let k = kernel(guard);
+    let Some(id) = k.current_or_none() else {
+        return;
+    };
+    if k.slots[id.index()].state == State::Exited {
+        Cpu::reschedule();
+        unreachable!("an ended thread was rescheduled");
+    }
+}
+
 /// Where the port's `reschedule` gets its orders.
 #[unsafe(no_mangle)]
 extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
@@ -868,6 +997,7 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
     #[cfg(not(CONFIG_SMP))]
     let next = {
         let best = k.sched.peek();
+        let best = k.recover_metairq(best);
         match k.current_or_none() {
             None => best,
             Some(id) => {
@@ -879,10 +1009,22 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
                     may_be_preempted: per_cpu.yielding
                         || (slot.params.priority >= NUM_COOP_PRIORITIES as Priority && per_cpu.sched_lock == 0),
                 };
-                next_thread(current, best, ActiveScheduler::PREEMPTIVE || per_cpu.yielding)
+                let best_is_metairq = best.is_some_and(|best| is_metairq(k.slots[best.index()].params));
+                next_thread_metairq(
+                    current,
+                    best,
+                    best_is_metairq,
+                    ActiveScheduler::PREEMPTIVE || per_cpu.yielding,
+                )
             }
         }
     };
+    // An ended thread holding a spinlock keeps the CPU until it lets go, as the lock would otherwise be
+    // held for good: the interrupt that's waiting switches it away then.
+    #[cfg(CONFIG_SMP)]
+    if k.current_ended() && crate::sync::spinlocks_held_here() > 0 {
+        return false;
+    }
     #[cfg(CONFIG_SMP)]
     let next = k.choose(Cpu::cpu_id());
     k.cpu().yielding = false;
@@ -913,13 +1055,23 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
         crate::lock::set_depth_on_this_cpu(k.slots[next.index()].lock_depth + 1);
         // What's leaving could run on another CPU now, once that can take the lock.
         k.choices_changed();
+        #[cfg(CONFIG_TIMESLICING_POLICY)]
+        let ticks = k.slice_of(next);
+        #[cfg(not(CONFIG_TIMESLICING_POLICY))]
         let ticks = k.sched.slice_ticks();
+        k.cpu().slice_ticks = ticks;
         k.cpu().slice.restart(ticks);
     }
+    k.note_switch(current, next);
     #[cfg(CONFIG_THREAD_RUNTIME_STATS)]
     k.count_usage(current, next);
     #[cfg(CONFIG_TIMESLICING_POLICY)]
     k.choose_slice(next);
+    // The scheduler lock is the thread's: what leaves takes its count with it, and what comes gets its own.
+    if let Some(id) = current {
+        k.slots[id.index()].sched_lock = k.cpu().sched_lock;
+    }
+    k.cpu().sched_lock = k.slots[next.index()].sched_lock;
     k.cpu().current = Some(next);
     k.sched.on_switch(next);
     // The time since the last alarm was someone else's, and a fresh slice mustn't pay for it.
@@ -929,6 +1081,20 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
         k.program_alarm();
     }
     Cpu::set_stack_limit(stack_limit(&k.slots[next.index()]));
+    #[cfg(CONFIG_ARCH_STACKWALK)]
+    {
+        let slot = &k.slots[next.index()];
+        let bottom = slot.stack_bottom;
+        #[cfg(any(CONFIG_MPU_STACK_GUARD, CONFIG_PMP_STACK_GUARD))]
+        let usable = match stack_guard(slot) {
+            0 => bottom + size_of::<usize>(),
+            guard => guard + guard_size(),
+        };
+        #[cfg(not(any(CONFIG_MPU_STACK_GUARD, CONFIG_PMP_STACK_GUARD)))]
+        let usable = bottom + size_of::<usize>();
+        let top = if bottom == 0 { 0 } else { bottom + slot.stack_size };
+        crate::stackwalk::note_stack(Cpu::cpu_id(), bottom, usable.min(top), top);
+    }
     #[cfg(any(CONFIG_MPU_STACK_GUARD, CONFIG_PMP_STACK_GUARD))]
     {
         use hermes_drivers::memprot::{MemProtect, Protection};
@@ -1086,10 +1252,13 @@ fn finish(guard: &mut KernelGuard, id: ThreadId, end: ThreadEnd) {
     if was_ready {
         k.sched.remove(id);
     }
+    k.forget_metairq(id);
     k.choices_changed();
     k.timeouts.cancel(Kernel::timeout_id(id));
+    #[cfg(CONFIG_POLL)]
+    crate::poll::thread_ended(guard, id);
     #[cfg(CONFIG_USERSPACE)]
-    if let Some(user) = k.slots[id.index()].user {
+    if let Some(user) = kernel(guard).slots[id.index()].user {
         crate::domain::thread_ended(&mut guard.token, user.domain, user.own_stack);
         crate::ipc::thread_ended(guard, id);
     }
@@ -1097,12 +1266,16 @@ fn finish(guard: &mut KernelGuard, id: ThreadId, end: ThreadEnd) {
 
 /// Ends another thread, wherever it is. Any kernel call it was making just stops, so this is only
 /// for threads that are in user mode or blocked waiting for something that will never need them
-/// again. Mutexes it had are let go.
-#[cfg(any(CONFIG_USERSPACE, CONFIG_SMP))]
+/// again, or for a work queue's thread that's run too long, from the timer's interrupt, which can have
+/// come in on that thread: it never runs again once the interrupt ends. Mutexes it had are let go.
+#[cfg(any(CONFIG_USERSPACE, CONFIG_SMP, CONFIG_WORKQUEUE_WORK_TIMEOUT))]
 pub(crate) fn kill(id: ThreadId) {
     let mut guard = KernelGuard::lock();
     let k = kernel(&mut guard);
-    assert!(k.current_or_none() != Some(id), "a thread can't kill itself");
+    assert!(
+        k.current_or_none() != Some(id) || crate::irq::in_isr(),
+        "a thread can't kill itself"
+    );
     // With a page on the way, it can't be left there: nothing else could finish that.
     #[cfg(CONFIG_DEMAND_PAGING)]
     while kernel(&mut guard).slots[id.index()].unstoppable > 0 {
@@ -1529,8 +1702,10 @@ impl Thread {
 
     /// Ends a thread, wherever it is, and doesn't return until it's off whichever CPU it was on, so
     /// that nothing of it is still running: its stack is finished with, and it can be started again.
-    /// Whatever kernel call it was making just stops. Mutexes it held are let go, and anyone holding
-    /// a [`crate::sync::SpinLock`] can't be here, as an interrupt is how another CPU is reached. Nothing
+    /// Whatever kernel call it was making just stops. Mutexes it held are let go. One holding a
+    /// [`crate::sync::SpinLock`] runs on until it lets go of the last, as an interrupt is how another CPU
+    /// is reached: a kernel call it makes meanwhile goes ahead, but what it would do to itself, a wait, a
+    /// yield, is undone, and it's never switched away with a spinlock held. This waits until then. Nothing
     /// can be done for what it had already been given, or for what it was protecting with a mutex.
     #[cfg(CONFIG_SMP)]
     pub fn abort(&'static self) {
@@ -1581,6 +1756,7 @@ fn spawn(
     };
     let slot = &mut k.slots[id.index()];
     slot.end = None;
+    slot.sched_lock = 0;
     #[cfg(CONFIG_SMP)]
     {
         // It starts out holding the lock it's switched to with. `hermes_thread_main` lets that go.
@@ -1762,6 +1938,9 @@ pub fn yield_now() {
     crate::sync::assert_no_spinlock_held();
     let mut guard = KernelGuard::lock();
     let k = kernel(&mut guard);
+    if k.current_ended() {
+        return;
+    }
     let id = k.current();
     k.sched.rotate(id);
     k.cpu().yielding = true;
@@ -1993,6 +2172,7 @@ pub(crate) fn before_unlock(token: &mut crate::lock::Token) {
             crate::smp::online_mask(),
             |id, cpu| k.allowed_on(id, cpu),
             |id| k.slots[id.index()].params,
+            METAIRQ,
         );
         for cpu in 0..CPUS {
             if kick & hermes_kcore::smp::cpu_bit(cpu) != 0 {

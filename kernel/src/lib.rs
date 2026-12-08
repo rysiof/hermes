@@ -89,6 +89,7 @@ pub mod isotp;
 pub mod ivshmem;
 #[cfg(CONFIG_J1939)]
 pub mod j1939;
+pub mod kheap;
 #[cfg(CONFIG_LED)]
 pub mod led;
 #[cfg(CONFIG_FILE_SYSTEM_LITTLEFS)]
@@ -108,6 +109,7 @@ pub mod mdio;
 #[cfg(CONFIG_HEAP)]
 pub mod mem;
 pub mod mem_blocks;
+mod mem_region;
 #[cfg(CONFIG_MM)]
 pub mod mm;
 #[cfg(CONFIG_MODEM_MODULES)]
@@ -165,6 +167,8 @@ pub mod shell;
 pub mod smp;
 #[cfg(CONFIG_SPI)]
 pub mod spi;
+#[cfg(CONFIG_ARCH_STACKWALK)]
+pub mod stackwalk;
 pub mod stats;
 mod stats_macros;
 #[cfg(CONFIG_STORAGE)]
@@ -228,6 +232,9 @@ unsafe extern "Rust" {
 pub extern "C" fn hermes_boot() -> ! {
     use hermes_drivers::serial::{CONSOLE, Uart};
     use hermes_kcore::device::InitLevel;
+    // Before anything can use the low memory PVH left the command line in.
+    #[cfg(all(CONFIG_DYNAMIC_BOOTARGS, target_arch = "x86_64"))]
+    hermes_arch::capture_boot_cmdline();
     Cpu::init();
     hermes_drivers::soc::early_init();
     CONSOLE.init();
@@ -333,6 +340,8 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     #[cfg(CONFIG_LOG)]
     log::on_panic();
     println!("PANIC: {}", info);
+    #[cfg(CONFIG_EXCEPTION_STACK_TRACE)]
+    stackwalk::print_backtrace();
     #[cfg(CONFIG_DEBUG_COREDUMP)]
     coredump::take();
     if test::in_test() {

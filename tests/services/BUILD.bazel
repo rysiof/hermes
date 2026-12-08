@@ -88,6 +88,18 @@ hermes_test(
     timeout_secs = 60,
 )
 
+# Triggered work, k_work_poll: an event or a timeout submits it, whichever is first. See §7.70.
+hermes_test(
+    name = "triggered_work",
+    srcs = [
+        "triggered_work.rs",
+        "common.rs",
+    ],
+    boards = ALL_BOARDS,
+    conf = "poll.conf",
+    timeout_secs = 60,
+)
+
 # With no threads, only an interrupt can make anything ready.
 hermes_test(
     name = "poll_single",

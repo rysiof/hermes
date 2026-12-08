@@ -52,6 +52,8 @@ pub use rwlock::{RwLock, RwReadGuard, RwWriteGuard};
 pub use slab::{MemSlab, SlabBox};
 #[cfg(CONFIG_MULTITHREADING)]
 pub(crate) use spin::assert_none_held as assert_no_spinlock_held;
+#[cfg(all(CONFIG_SMP, CONFIG_MULTITHREADING))]
+pub(crate) use spin::held_here as spinlocks_held_here;
 pub use spin::{SpinGuard, SpinLock};
 #[cfg(CONFIG_MULTITHREADING)]
 pub(crate) use timer::expired as timer_expired;
@@ -343,7 +345,7 @@ mod mutex {
 
         /// Lets go of whatever a thread that will never run again was holding, so that those waiting
         /// aren't left waiting for good.
-        #[cfg(any(CONFIG_USERSPACE, CONFIG_SMP))]
+        #[cfg(any(CONFIG_USERSPACE, CONFIG_SMP, CONFIG_WORKQUEUE_WORK_TIMEOUT))]
         pub(crate) fn release_all_held(guard: &mut KernelGuard, thread: ThreadId) {
             while let Some(mutex) = thread::kernel(guard).held_mutex(thread) {
                 mutex.inner.get(&mut guard.token).depth = 0;

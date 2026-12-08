@@ -10,8 +10,12 @@
 compile_error!("CONFIG_FPU=y, but the x86_64 port's Rust target is soft-float and it keeps no FP context");
 
 mod cache;
+#[cfg(CONFIG_DYNAMIC_BOOTARGS)]
+mod cmdline;
 
 pub use cache::has_clflushopt;
+#[cfg(CONFIG_DYNAMIC_BOOTARGS)]
+pub use cmdline::{boot_cmdline, capture as capture_boot_cmdline};
 use core::arch::{asm, global_asm};
 use hermes_arch_api::{Arch, Context, ExitCode, ResetKind, hermes_pick_switch};
 
@@ -38,6 +42,13 @@ global_asm!(
     leaq __irq_stack_top(%rip), %rsp
     .endif
     .endm
+
+    .pushsection .bss
+    .balign 8
+    .global __pvh_start_info
+__pvh_start_info:
+    .quad 0
+    .popsection
 
     .pushsection .note.Xen, "a", @note
     .long 4
@@ -127,6 +138,10 @@ __start64:
     subq %rdi, %rcx
     rep movsb
 
+    # PVH left its start_info's address in ebx, which nothing above has touched: the boot arguments are
+    # there, for DYNAMIC_BOOTARGS. Zero-extended, as the top half isn't defined after the switch to long mode.
+    movl %ebx, %ebx
+    movq %rbx, __pvh_start_info(%rip)
     call hermes_boot
 3:  hlt
     jmp 3b

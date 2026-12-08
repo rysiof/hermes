@@ -97,7 +97,68 @@ hermes_test(
     ("edf_one_cpu", "//tests/kernel/sched:edf.rs", "one_cpu_edf.conf"),
     ("fifo_one_cpu", "//tests/kernel/sched:fifo.rs", "one_cpu_fifo.conf"),
     ("cooperative_one_cpu", "//tests/kernel/sched:cooperative.rs", "one_cpu_cooperative.conf"),
+    ("metairq_one_cpu", "//tests/kernel/sched:metairq.rs", "one_cpu_metairq.conf"),
 ]]
+
+# Slices of their own, and the ceiling, with all that SMP changes but one CPU, as these go by turns on one.
+[hermes_test(
+    name = name,
+    srcs = [src, "//tests/libs:common.rs"],
+    boards = SMP_BOARDS,
+    conf = conf,
+    size = "medium",
+    timeout_secs = 180,
+) for name, src, conf in [
+    ("slices_one_cpu", "//tests/libs:slices.rs", "one_cpu_slices.conf"),
+    ("slice_ceiling_one_cpu", "//tests/libs:slice_ceiling.rs", "one_cpu_slice_ceiling.conf"),
+]]
+
+# Each CPU's slices end by themselves, by its own threads' lengths, on three CPUs at once. §7.70.
+hermes_test(
+    name = "slices",
+    srcs = ["slices.rs"],
+    boards = SMP_BOARDS,
+    conf = "slices.conf",
+    size = "medium",
+    timeout_secs = 240,
+)
+
+# A thread ended from another CPU while it makes kernel calls stays ended. §7.70.
+hermes_test(
+    name = "kill",
+    srcs = ["kill.rs"],
+    boards = SMP_BOARDS,
+    conf = "kill.conf",
+    size = "medium",
+    timeout_secs = 240,
+)
+
+# A thread ended while it polls leaves nothing registered. §7.70.
+hermes_test(
+    name = "kill_poll",
+    srcs = ["kill_poll.rs"],
+    boards = SMP_BOARDS,
+    conf = "kill_poll.conf",
+    timeout_secs = 60,
+)
+
+# An item that runs too long while making kernel calls, its queue's thread ended from the boot CPU's timer.
+hermes_test(
+    name = "work_timeout",
+    srcs = ["work_timeout.rs"],
+    boards = SMP_BOARDS,
+    conf = "work_timeout.conf",
+    timeout_secs = 120,
+)
+
+# A meta-IRQ that has to interrupt another CPU, and preempt its cooperative thread there. §7.70.
+hermes_test(
+    name = "metairq",
+    srcs = ["metairq.rs"],
+    boards = SMP_BOARDS,
+    conf = "metairq.conf",
+    timeout_secs = 120,
+)
 
 hermes_test(
     name = "suspend",

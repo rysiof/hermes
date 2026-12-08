@@ -4,7 +4,8 @@
 //!
 //! `sched::Bitmap` still does the counting, and it's told what to count at each switch. So a change
 //! here is seen from the thread's next time on the CPU, and a thread inheriting a priority keeps
-//! what it had until then.
+//! what it had until then. With `SMP` each CPU counts its own thread's slice, of the length that thread
+//! was given as it came on, so slices on different CPUs end by themselves, each by its own length.
 
 use super::*;
 use hermes_kcore::sched::slice::SlicePolicy;
@@ -13,8 +14,10 @@ pub(super) struct Slices {
     policy: SlicePolicy<THREADS, LEVELS>,
     #[cfg(CONFIG_TIMESLICE_PER_THREAD)]
     callbacks: [Option<fn(ThreadId)>; THREADS],
+    /// Threads whose slices have ended since the timer's interrupt last ran their functions: one per
+    /// CPU at most.
     #[cfg(CONFIG_TIMESLICE_PER_THREAD)]
-    expired: Option<ThreadId>,
+    expired: [Option<ThreadId>; CPUS],
 }
 
 impl Slices {
@@ -27,14 +30,19 @@ impl Slices {
             #[cfg(CONFIG_TIMESLICE_PER_THREAD)]
             callbacks: [None; THREADS],
             #[cfg(CONFIG_TIMESLICE_PER_THREAD)]
-            expired: None,
+            expired: [None; CPUS],
         }
     }
 
     #[cfg(CONFIG_TIMESLICE_PER_THREAD)]
     pub(super) fn note_expired(&mut self, id: ThreadId) {
-        if self.callbacks[id.index()].is_some() {
-            self.expired = Some(id);
+        if self.callbacks[id.index()].is_some()
+            && let Some(free) = self
+                .expired
+                .iter_mut()
+                .find(|slot| slot.is_none_or(|other| other == id))
+        {
+            *free = Some(id);
         }
     }
 
@@ -46,11 +54,16 @@ impl Slices {
 }
 
 impl Kernel {
+    /// How long a slice a thread gets as it goes on a CPU.
+    pub(super) fn slice_of(&self, id: ThreadId) -> u32 {
+        let priority = self.slots[id.index()].params.priority;
+        self.slices.policy.ticks_for(id, priority)
+    }
+
     /// A thread's going on the CPU: this is how long it gets. The alarm that's set could be for later
     /// than that, as it was set for another thread's slice.
     pub(super) fn choose_slice(&mut self, next: ThreadId) {
-        let priority = self.slots[next.index()].params.priority;
-        let ticks = self.slices.policy.ticks_for(next, priority);
+        let ticks = self.slice_of(next);
         self.sched.set_next_slice(ticks);
         if ticks > 0 && SysTimer::now().saturating_add(u64::from(ticks)) < self.alarm {
             self.program_alarm();
@@ -58,15 +71,18 @@ impl Kernel {
     }
 }
 
-/// Runs the function of a thread whose slice just ended, with interrupts masked, in the timer's
-/// interrupt, and no borrow of the kernel held, so it can do what a handler can.
+/// Runs the functions of threads whose slices just ended, with interrupts masked, in the timer's
+/// interrupt, and no borrow of the kernel held, so each can do what a handler can. With `SMP` that's on
+/// the boot CPU, whichever CPU the thread was on: Zephyr calls it on that CPU, in its own interrupt.
 #[cfg(CONFIG_TIMESLICE_PER_THREAD)]
 pub(super) fn run_expired(guard: &mut KernelGuard) {
-    let slices = &mut kernel(guard).slices;
-    if let Some(id) = slices.expired.take()
-        && let Some(callback) = slices.callbacks[id.index()]
-    {
-        callback(id);
+    for index in 0..CPUS {
+        let slices = &mut kernel(guard).slices;
+        if let Some(id) = slices.expired[index].take()
+            && let Some(callback) = slices.callbacks[id.index()]
+        {
+            callback(id);
+        }
     }
 }
 
