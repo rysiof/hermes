@@ -18,7 +18,9 @@
 //! driver can declare one with `hermes_kcore::device_define!`.
 
 use core::sync::atomic::{AtomicU8, AtomicU16, Ordering::Relaxed};
-pub use hermes_kcore::device::{Device, DeviceStatus, InitEntry, InitFn, InitLevel, InitTarget, PmFn, SysInitFn};
+pub use hermes_kcore::device::{
+    Device, DeviceExtras, DeviceStatus, InitEntry, InitFn, InitLevel, InitTarget, PmFn, SysInitFn,
+};
 use hermes_kcore::device::{LEVELS, Links, NO_INDEX, OrderKey, next_in_order};
 
 /// A host link only defines a section's bounds if the section exists, so there's always one
@@ -46,7 +48,7 @@ pub(crate) fn entries() -> &'static [InitEntry] {
 /// The device in a place in the section, if that's what's there.
 pub(crate) fn device_at(index: usize) -> Option<&'static Device> {
     match entries().get(index)?.target {
-        InitTarget::Device(device) => Some(device),
+        InitTarget::Device(device, _) => Some(device),
         _ => None,
     }
 }
@@ -54,7 +56,7 @@ pub(crate) fn device_at(index: usize) -> Option<&'static Device> {
 /// Every device, in no particular order.
 pub fn all() -> impl Iterator<Item = &'static Device> {
     entries().iter().filter_map(|entry| match entry.target {
-        InitTarget::Device(device) => Some(device),
+        InitTarget::Device(device, _) => Some(device),
         _ => None,
     })
 }
@@ -84,7 +86,7 @@ pub(crate) fn link() {
         };
         let parent = device.identity.power_domain.and_then(|ordinal| {
             let found = entries().iter().position(|e| match e.target {
-                InitTarget::Device(d) => d.identity.ordinal == ordinal,
+                InitTarget::Device(d, _) => d.identity.ordinal == ordinal,
                 _ => false,
             });
             if found.is_none() {
@@ -186,7 +188,7 @@ pub(crate) fn run_level(level: InitLevel) {
         let entry = &entries()[key.index];
         match entry.target {
             InitTarget::Sentinel => {}
-            InitTarget::Device(device) => start_device(device),
+            InitTarget::Device(device, _) => start_device(device),
             InitTarget::Sys { name, run } => {
                 if let Err(code) = run() {
                     crate::println!("init: {}: failed: {}", name, code);
@@ -194,6 +196,18 @@ pub(crate) fn run_level(level: InitLevel) {
             }
         }
     }
+}
+
+/// What `DEVICE_DEPS` and `DEVICE_DEINIT_SUPPORT` add to a device, from its boot entry.
+#[cfg(any(CONFIG_DEVICE_DEPS, CONFIG_DEVICE_DEINIT_SUPPORT))]
+fn extras(device: &'static Device) -> &'static DeviceExtras {
+    entries()
+        .iter()
+        .find_map(|entry| match entry.target {
+            InitTarget::Device(d, extras) if core::ptr::eq(d, device) => Some(extras),
+            _ => None,
+        })
+        .unwrap_or(&hermes_kcore::device::NO_EXTRAS)
 }
 
 /// The device of a devicetree node, by its ordinal, if a driver declared one.
@@ -206,8 +220,7 @@ fn by_ordinal(ordinal: u32) -> Option<&'static Device> {
 /// `device_required_handles_get`, with `DEVICE_DEPS`.
 #[cfg(CONFIG_DEVICE_DEPS)]
 pub fn required(device: &'static Device) -> impl Iterator<Item = &'static Device> {
-    device
-        .identity
+    extras(device)
         .requires
         .iter()
         .filter_map(|&ordinal| by_ordinal(ordinal))
@@ -216,8 +229,7 @@ pub fn required(device: &'static Device) -> impl Iterator<Item = &'static Device
 /// The devices that depend on it: `device_supported_handles_get`.
 #[cfg(CONFIG_DEVICE_DEPS)]
 pub fn supported(device: &'static Device) -> impl Iterator<Item = &'static Device> {
-    device
-        .identity
+    extras(device)
         .supports
         .iter()
         .filter_map(|&ordinal| by_ordinal(ordinal))
@@ -261,7 +273,7 @@ pub fn deinit(device: &'static Device) -> Result<(), DeinitError> {
     if !device.is_ready() {
         return Err(DeinitError::NotInitialized);
     }
-    let stop = device.deinit.ok_or(DeinitError::NotSupported)?;
+    let stop = extras(device).deinit.ok_or(DeinitError::NotSupported)?;
     #[cfg(CONFIG_DEVICE_DEPS)]
     if supported(device).any(|dependent| dependent.is_ready()) {
         return Err(DeinitError::InUse);

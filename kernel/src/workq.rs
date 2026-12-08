@@ -138,13 +138,15 @@ pub struct WorkQueueConfig {
     /// Don't yield between items, even with more waiting.
     pub no_yield: bool,
     /// Longest an item may run, in milliseconds, before the queue's thread is ended; 0 for no limit.
-    /// Only with `CONFIG_WORKQUEUE_WORK_TIMEOUT`.
+    /// Only with `CONFIG_WORKQUEUE_WORK_TIMEOUT`, as in Zephyr: without it, a queue doesn't keep one.
+    #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
     pub work_timeout_ms: u32,
 }
 
 impl WorkQueueConfig {
     pub const DEFAULT: Self = Self {
         no_yield: false,
+        #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
         work_timeout_ms: 0,
     };
 }
@@ -507,8 +509,15 @@ impl Delayed for DelayableWork {
     }
 }
 
+/// What has a timeout slot. Only a [`DelayableWork`] can without triggered work or work timeouts, and then
+/// the table holds plain pointers, not trait objects, at half the size.
+#[cfg(any(all(CONFIG_POLL, CONFIG_MULTITHREADING), CONFIG_WORKQUEUE_WORK_TIMEOUT))]
+pub(crate) type DelayItem = &'static dyn Delayed;
+#[cfg(not(any(all(CONFIG_POLL, CONFIG_MULTITHREADING), CONFIG_WORKQUEUE_WORK_TIMEOUT)))]
+pub(crate) type DelayItem = &'static DelayableWork;
+
 struct DelayTable {
-    items: [Option<&'static dyn Delayed>; DELAY_SLOTS],
+    items: [Option<DelayItem>; DELAY_SLOTS],
     used: usize,
 }
 
@@ -565,7 +574,7 @@ impl DelayableWork {
 }
 
 /// The timeout slot `item` keeps in `cached`, given it the first time.
-pub(crate) fn delay_slot(guard: &mut KernelGuard, item: &'static dyn Delayed, cached: &KCell<Option<usize>>) -> usize {
+pub(crate) fn delay_slot(guard: &mut KernelGuard, item: DelayItem, cached: &KCell<Option<usize>>) -> usize {
     if let Some(slot) = *cached.get(&mut guard.token) {
         return slot;
     }
@@ -580,7 +589,7 @@ pub(crate) fn delay_slot(guard: &mut KernelGuard, item: &'static dyn Delayed, ca
 
 /// What has the timeout slot `slot`.
 #[cfg(all(CONFIG_POLL, CONFIG_MULTITHREADING))]
-pub(crate) fn delayed_item(guard: &mut KernelGuard, slot: usize) -> &'static dyn Delayed {
+pub(crate) fn delayed_item(guard: &mut KernelGuard, slot: usize) -> DelayItem {
     DELAYS.get(&mut guard.token).items[slot].expect("a timeout slot in use has an item")
 }
 
@@ -677,8 +686,6 @@ static SYSTEM_QUEUE: WorkQueue = {
             no_yield: cfg!(CONFIG_SYSTEM_WORKQUEUE_NO_YIELD),
             #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
             work_timeout_ms: hermes_config::SYSTEM_WORKQUEUE_WORK_TIMEOUT_MS,
-            #[cfg(not(CONFIG_WORKQUEUE_WORK_TIMEOUT))]
-            work_timeout_ms: 0,
         },
     )
 };

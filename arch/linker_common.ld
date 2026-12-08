@@ -14,6 +14,12 @@ SECTIONS
         KEEP(*(.text.boot))
         /* With NULL_POINTER_EXCEPTION_DETECTION_MPU, nothing but the vector table at the bottom of memory. */
         . = MAX(ABSOLUTE(.), __null_guard_end);
+        /* Cortex-M's exception entry code, straight after that, where it was when it was part of .text.boot,
+         * not wherever the linker puts it among the rest. Left to the linker it landed at 0xfa68 in the
+         * loader test's M7 image, and QEMU then ran that image ten times slower: same exceptions, same
+         * output, but its softmmu TLB grew to tens of megabytes, which each MPU register write's flush
+         * clears (section 7.70, afterwards). */
+        KEEP(*(.text.cortex_m_entry))
         /* Xtensa's literals are in sections of their own, and an `l32r` can only look back a little way. */
         *(.literal .text .literal.* .text.*)
         . = ALIGN(4096);

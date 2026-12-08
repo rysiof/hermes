@@ -82,6 +82,11 @@ for board in "${boards[@]}"; do
     bazel build --config=lint --keep_going \
         "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
         //arch/... //drivers/... //kernel/... || status=1
+    # The 8 KB board has no room to spare, and only a link says whether something new cost RAM it doesn't
+    # have: its smallest image, hello_world, linked, as §7.70 once broke it unseen (§7.70, afterwards).
+    if [[ "${board}" == stm32vl_disco ]]; then
+        bazel build //samples/hello_world:hello_world_test_stm32vl_disco //tests/kernel/irq_shared:irq_storm_stm32vl_disco || status=1
+    fi
     # Several CPUs refuse most of what's below, and have this of their own.
     if [[ "${board}" == *_smp ]]; then
         bazel build --config=lint --keep_going \

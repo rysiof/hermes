@@ -37,6 +37,8 @@ __vectors:
     .rept 32
     .word __irq_entry
     .endr
+    .global __vectors_end
+__vectors_end:
 
     // An NMI with something to handle it comes back to whatever it interrupted. Any other is
     // treated as what it was before there was such a thing: a fatal fault.
