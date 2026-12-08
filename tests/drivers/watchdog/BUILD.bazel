@@ -42,6 +42,16 @@ hermes_test(
     timeout_secs = 120,
 )
 
+# SiFive's watchdog on `sifive_e`, the only way that machine resets: fed, stopped, then let go, once.
+hermes_test(
+    name = "sifive_bite",
+    srcs = ["sifive_bite.rs"],
+    boards = ["qemu_riscv32_xip"],
+    expect_resets = 1,
+    overlay = "sifive.overlay",
+    timeout_secs = 90,
+)
+
 # Those that can call something.
 hermes_test(
     name = "callback",

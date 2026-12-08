@@ -2506,6 +2506,14 @@ MUTATIONS = [
  ('drivers3: entropy bcm2835 an empty fifo read', 'kernel/kcore/src/entropy/bcm2835_rng.rs', '            while words == 0 {', '            while false {', '//kernel/kcore:kcore_drivers3_test'),
  ('drivers3: entropy bcm2835 no warm-up', 'kernel/kcore/src/entropy/bcm2835_rng.rs', '            regs.write(RNG_STATUS, RNG_WARMUP);\n', '', '//kernel/kcore:kcore_drivers3_test'),
  ('drivers3: entropy bcm2835 never started', 'kernel/kcore/src/entropy/bcm2835_rng.rs', '            regs.write(RNG_CTRL, RNG_CTRL_RBGEN);\n', '', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3: wdt sifive written without its key', 'kernel/kcore/src/watchdog.rs', '            self.regs.write(WDOGKEY, KEY);\n            self.regs.write(offset, value);', '            self.regs.write(offset, value);', '//tests/drivers/watchdog:sifive_bite_qemu_riscv32_xip'),
+ ('drivers3: wdt sifive feeding does nothing', 'kernel/kcore/src/watchdog.rs', '            self.lifecycle.feed(channel)?;\n            self.write(WDOGFEED, FEED);', '            self.lifecycle.feed(channel)?;', '//tests/drivers/watchdog:sifive_bite_qemu_riscv32_xip'),
+ ('drivers3: wdt sifive no reset asked for', 'kernel/kcore/src/watchdog.rs', '            self.setting = WDOGCFG_RSTEN | WDOGCFG_ZEROCMP | scale;', '            self.setting = WDOGCFG_ZEROCMP | scale;', '//tests/drivers/watchdog:sifive_bite_qemu_riscv32_xip'),
+ ('drivers3: wdt sifive never counting', 'kernel/kcore/src/watchdog.rs', '            self.write(WDOGCFG, self.setting | WDOGCFG_ENALWAYS);', '            self.write(WDOGCFG, self.setting);', '//tests/drivers/watchdog:sifive_bite_qemu_riscv32_xip'),
+ ('drivers3: wdt sifive disabled but counting', 'kernel/kcore/src/watchdog.rs', '            self.lifecycle.disable()?;\n            self.write(WDOGCFG, 0);', '            self.lifecycle.disable()?;', '//tests/drivers/watchdog:sifive_bite_qemu_riscv32_xip'),
+ ('drivers3: wdt sifive one left running at boot', 'kernel/kcore/src/watchdog.rs', '        pub fn init(&mut self) {\n            self.write(WDOGCFG, 0);', '        pub fn init(&mut self) {', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3: wdt sifive rounded below its window', 'kernel/kcore/src/watchdog.rs', '        if (compare << scale) * 1000 < u64::from(window.min_ms) * hz {', '        if false {', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3: wdt sifive a coarser scale than needed', 'kernel/kcore/src/watchdog.rs', '        let scale = (0..=SCALE_MAX)\n', '        let scale = (1..=SCALE_MAX)\n', '//kernel/kcore:kcore_drivers3_test'),
 ]
 
 def host_test_limit(target):

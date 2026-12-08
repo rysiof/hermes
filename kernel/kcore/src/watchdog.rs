@@ -188,6 +188,294 @@ impl Lifecycle {
     }
 }
 
+/// SiFive's watchdog, in the always-on block of the FE310 and others, `sifive,wdt`, as Zephyr's `wdt_sifive`: a
+/// 31-bit count of its 32768 Hz clock, compared, shifted right by WDOGCFG's SCALE, with the 16 bits of WDOGCMP0.
+/// Every register but WDOGKEY takes one write after WDOGKEY's been given its key. Reaching the compare with RSTEN
+/// resets the machine, and with ZEROCMP starts the count over.
+pub mod sifive {
+    use super::{Lifecycle, WatchdogError, Window, select_ticks};
+    use crate::regs::Regs;
+
+    pub const WDOGCFG: usize = 0x00;
+    pub const WDOGCOUNT: usize = 0x08;
+    pub const WDOGFEED: usize = 0x18;
+    pub const WDOGKEY: usize = 0x1c;
+    pub const WDOGCMP0: usize = 0x20;
+
+    pub const WDOGCFG_SCALE: u32 = 0xf;
+    pub const WDOGCFG_RSTEN: u32 = 1 << 8;
+    pub const WDOGCFG_ZEROCMP: u32 = 1 << 9;
+    pub const WDOGCFG_ENALWAYS: u32 = 1 << 12;
+    pub const WDOGCFG_COREAWAKE: u32 = 1 << 13;
+    pub const WDOGCFG_IP0: u32 = 1 << 28;
+    pub const KEY: u32 = 0x0051_f15e;
+    pub const FEED: u32 = 0x0d09_f00d;
+    pub const CMP_MAX: u64 = 0xffff;
+    const SCALE_MAX: u32 = 15;
+
+    /// The scale and compare that come closest to the window from below: the smallest scale the count fits in 16
+    /// bits at, as Zephyr's `wdt_sifive_convtime` has it.
+    pub fn select(window: Window, hz: u64) -> Result<(u32, u16), WatchdogError> {
+        let ticks = select_ticks(window, hz, CMP_MAX << SCALE_MAX)?;
+        let scale = (0..=SCALE_MAX)
+            .find(|scale| ticks >> scale <= CMP_MAX)
+            .ok_or(WatchdogError::InvalidTimeout)?;
+        let compare = (ticks >> scale).max(1);
+        // What the scale drops from the bottom mustn't take it below the window.
+        if (compare << scale) * 1000 < u64::from(window.min_ms) * hz {
+            return Err(WatchdogError::InvalidTimeout);
+        }
+        Ok((scale, compare as u16))
+    }
+
+    pub struct SifiveWdt<R: Regs> {
+        regs: R,
+        hz: u64,
+        lifecycle: Lifecycle,
+        setting: u32,
+        compare: u16,
+    }
+
+    impl<R: Regs> SifiveWdt<R> {
+        pub const fn new(regs: R, hz: u64) -> Self {
+            Self {
+                regs,
+                hz,
+                lifecycle: Lifecycle::Idle,
+                setting: 0,
+                compare: 0,
+            }
+        }
+
+        fn write(&mut self, offset: usize, value: u32) {
+            self.regs.write(WDOGKEY, KEY);
+            self.regs.write(offset, value);
+        }
+
+        /// Stopped, with the count at zero and nothing pending: what a bootloader left running stops here.
+        pub fn init(&mut self) {
+            self.write(WDOGCFG, 0);
+            self.write(WDOGCOUNT, 0);
+        }
+
+        /// Only a reset: Zephyr's can call nothing either, as its interrupt is the same timeout with RSTEN.
+        pub fn install(&mut self, window: Window, reset: bool) -> Result<usize, WatchdogError> {
+            if !reset {
+                return Err(WatchdogError::NotSupported);
+            }
+            let (scale, compare) = select(window, self.hz)?;
+            let channel = self.lifecycle.install()?;
+            self.setting = WDOGCFG_RSTEN | WDOGCFG_ZEROCMP | scale;
+            self.compare = compare;
+            Ok(channel)
+        }
+
+        /// The count from zero, and on, counting whether the core's awake or not.
+        pub fn setup(&mut self) -> Result<(), WatchdogError> {
+            self.lifecycle.setup()?;
+            self.write(WDOGCFG, self.setting);
+            self.write(WDOGCMP0, u32::from(self.compare));
+            self.write(WDOGFEED, FEED);
+            self.write(WDOGCFG, self.setting | WDOGCFG_ENALWAYS);
+            Ok(())
+        }
+
+        pub fn feed(&mut self, channel: usize) -> Result<(), WatchdogError> {
+            self.lifecycle.feed(channel)?;
+            self.write(WDOGFEED, FEED);
+            Ok(())
+        }
+
+        pub fn disable(&mut self) -> Result<(), WatchdogError> {
+            self.lifecycle.disable()?;
+            self.write(WDOGCFG, 0);
+            self.write(WDOGCOUNT, 0);
+            Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        const HZ: u64 = 32768;
+
+        /// The AON block's watchdog as QEMU's `sifive_e_aon` has it: a write but WDOGKEY's takes the key first,
+        /// and the key goes with it; time passes by `run`, in ticks, counted while ENALWAYS is set, and the
+        /// compare reached with RSTEN is a reset.
+        #[derive(Default)]
+        struct Model {
+            cfg: u32,
+            count: u64,
+            compare: u32,
+            unlocked: bool,
+            locked_writes: u32,
+            resets: u32,
+        }
+
+        impl Model {
+            fn run(&mut self, ticks: u64) {
+                for _ in 0..ticks {
+                    if self.cfg & WDOGCFG_ENALWAYS == 0 {
+                        return;
+                    }
+                    self.count += 1;
+                    if (self.count >> (self.cfg & WDOGCFG_SCALE)) >= u64::from(self.compare) {
+                        if self.cfg & WDOGCFG_ZEROCMP != 0 {
+                            self.count = 0;
+                        }
+                        if self.cfg & WDOGCFG_RSTEN != 0 {
+                            self.resets += 1;
+                            self.cfg = 0;
+                        }
+                    }
+                }
+            }
+        }
+
+        impl Regs for &mut Model {
+            fn read(&mut self, offset: usize) -> u32 {
+                match offset {
+                    WDOGCFG => self.cfg,
+                    WDOGCMP0 => self.compare,
+                    _ => panic!("read of {offset:#x}"),
+                }
+            }
+
+            fn write(&mut self, offset: usize, value: u32) {
+                if offset == WDOGKEY {
+                    self.unlocked = value == KEY;
+                    return;
+                }
+                if !core::mem::take(&mut self.unlocked) {
+                    self.locked_writes += 1;
+                    return;
+                }
+                match offset {
+                    WDOGCFG => self.cfg = value,
+                    WDOGCOUNT => self.count = u64::from(value),
+                    WDOGCMP0 => self.compare = value & 0xffff,
+                    WDOGFEED if value == FEED => self.count = 0,
+                    WDOGFEED => {}
+                    _ => panic!("write of {offset:#x}"),
+                }
+            }
+        }
+
+        #[test]
+        fn the_smallest_scale_the_count_fits_in() {
+            assert_eq!(select(Window::up_to(1000), HZ), Ok((0, 32768)));
+            assert_eq!(select(Window::up_to(1999), HZ), Ok((0, 65503)));
+            assert_eq!(select(Window::up_to(2000), HZ), Ok((1, 32768)));
+            assert_eq!(select(Window::up_to(3000), HZ), Ok((1, 49152)));
+            assert_eq!(select(Window::up_to(u32::MAX), HZ), Ok((15, 65535)));
+            assert_eq!(select(Window::up_to(0), HZ), Err(WatchdogError::InvalidTimeout));
+            // 2.5 s at scale 1 is 40960 twos of ticks, and 2.4 s more than that: nothing fits between.
+            let narrow = Window {
+                min_ms: 2_499,
+                max_ms: 2_500,
+            };
+            assert_eq!(select(narrow, HZ), Ok((1, 40960)));
+        }
+
+        #[test]
+        fn a_timeout_past_its_window_rounded_down_is_refused() {
+            // Up to 4 s at scale 1 is 65536 twos, one too many, so scale 2 and 32768 fours: 4 s exactly.
+            assert_eq!(
+                select(
+                    Window {
+                        min_ms: 3_999,
+                        max_ms: 4_000
+                    },
+                    HZ
+                ),
+                Ok((2, 32768))
+            );
+            assert_eq!(
+                select(
+                    Window {
+                        min_ms: 2_000,
+                        max_ms: 2_000
+                    },
+                    HZ
+                ),
+                Ok((1, 32768))
+            );
+            // 32000.4 s is 1048589107 ticks, which scale 14 takes down to 1048576000, 0.4 s short of a window
+            // that starts a millisecond before.
+            let window = Window {
+                min_ms: 32_000_399,
+                max_ms: 32_000_400,
+            };
+            assert_eq!(select(window, HZ), Err(WatchdogError::InvalidTimeout));
+            assert_eq!(select(Window::up_to(32_000_400), HZ), Ok((14, 64000)));
+        }
+
+        #[test]
+        fn fed_it_never_resets_and_let_go_it_does_in_its_time() {
+            let mut model = Model::default();
+            let mut wdt = SifiveWdt::new(&mut model, HZ);
+            wdt.init();
+            let channel = wdt.install(Window::up_to(1000), true).unwrap();
+            wdt.setup().unwrap();
+            for _ in 0..20 {
+                drop(wdt);
+                model.run(30_000);
+                wdt = SifiveWdt {
+                    regs: &mut model,
+                    hz: HZ,
+                    lifecycle: Lifecycle::Running,
+                    setting: 0,
+                    compare: 0,
+                };
+                wdt.feed(channel).unwrap();
+            }
+            drop(wdt);
+            assert_eq!(model.resets, 0);
+            model.run(32_767);
+            assert_eq!(model.resets, 0, "early");
+            model.run(1);
+            assert_eq!(model.resets, 1);
+            assert_eq!(model.locked_writes, 0);
+        }
+
+        #[test]
+        fn disabled_it_counts_no_more() {
+            let mut model = Model::default();
+            let mut wdt = SifiveWdt::new(&mut model, HZ);
+            wdt.init();
+            wdt.install(Window::up_to(500), true).unwrap();
+            wdt.setup().unwrap();
+            wdt.disable().unwrap();
+            drop(wdt);
+            model.run(1 << 20);
+            assert_eq!((model.resets, model.cfg & WDOGCFG_ENALWAYS), (0, 0));
+        }
+
+        #[test]
+        fn one_left_running_is_stopped_at_init() {
+            let mut model = Model {
+                cfg: WDOGCFG_ENALWAYS | WDOGCFG_RSTEN,
+                compare: 10,
+                count: 9,
+                ..Model::default()
+            };
+            SifiveWdt::new(&mut model, HZ).init();
+            model.run(1000);
+            assert_eq!((model.resets, model.count), (0, 0));
+        }
+
+        #[test]
+        fn a_callback_is_refused_and_order_is_kept() {
+            let mut model = Model::default();
+            let mut wdt = SifiveWdt::new(&mut model, HZ);
+            assert_eq!(wdt.install(Window::up_to(500), false), Err(WatchdogError::NotSupported));
+            assert_eq!(wdt.setup(), Err(WatchdogError::NotInstalled));
+            wdt.install(Window::up_to(500), true).unwrap();
+            assert_eq!(wdt.install(Window::up_to(500), true), Err(WatchdogError::Busy));
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

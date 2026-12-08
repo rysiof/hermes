@@ -1,0 +1,10 @@
+description: SiFive watchdog, in the always-on (AON) block of the FE310 and others
+compatible: "sifive,wdt"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  clock-frequency:
+    type: int
+    required: true
+    description: Its count's clock, the AON block's low-frequency one, 32768 Hz on the FE310.

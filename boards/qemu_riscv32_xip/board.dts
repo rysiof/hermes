@@ -39,6 +39,17 @@
             interrupts = <3 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
+        /* The always-on block's watchdog, its only way to reset. Disabled, for an image that wants it to enable:
+         * the driver stops one left running. */
+        watchdog0: watchdog@10000000 {
+            compatible = "sifive,wdt";
+            reg = <0x10000000 0x24>;
+            interrupt-parent = <&plic>;
+            interrupts = <1 HERMES_IRQ_PRIO_DEFAULT>;
+            clock-frequency = <32768>;
+            status = "disabled";
+        };
+
         clint: timer@2000000 {
             compatible = "riscv,clint0";
             reg = <0x2000000 0x10000>;

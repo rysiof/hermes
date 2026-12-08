@@ -1000,6 +1000,13 @@ config WATCHDOG_CMSDK
 	default y
 	depends on WATCHDOG && DT_HAS_ARM_CMSDK_WATCHDOG_ENABLED
 
+config WDT_SIFIVE
+	bool "SiFive watchdog, in the always-on block"
+	default y
+	depends on WATCHDOG && DT_HAS_SIFIVE_WDT_ENABLED
+	help
+	  Zephyr's name, for its wdt_sifive. Resets only: it calls nothing.
+
 config WATCHDOG_I6300ESB
 	bool "Intel 6300ESB watchdog on PCI"
 	default y

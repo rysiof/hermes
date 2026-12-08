@@ -45,6 +45,8 @@ pub trait Watchdog: Sync {
 pub mod cmsdk;
 #[cfg(CONFIG_WATCHDOG_I6300ESB)]
 pub mod i6300esb;
+#[cfg(CONFIG_WDT_SIFIVE)]
+pub mod sifive;
 #[cfg(CONFIG_WATCHDOG_SIM)]
 pub mod sim;
 #[cfg(CONFIG_WATCHDOG_TCO)]
