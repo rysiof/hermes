@@ -37,7 +37,7 @@ impl<R: Regs> NrfRng<R> {
             return Ok(());
         }
         // A byte that was ready from before is one somebody else may have had.
-        self.regs.write(EVENTS_VALRDY, 0);
+        self.clear_valrdy();
         self.regs.write(TASKS_START, 1);
         let result = self.take(buffer);
         self.regs.write(TASKS_STOP, 1);
@@ -55,9 +55,17 @@ impl<R: Regs> NrfRng<R> {
             }
             // VALUE before the event's cleared: a byte that comes between is passed over, never taken twice.
             *byte = self.regs.read(VALUE) as u8;
-            self.regs.write(EVENTS_VALRDY, 0);
+            self.clear_valrdy();
         }
         Ok(())
+    }
+
+    /// Clears the event, and reads it back, as nrfx does: on an nRF52 the Cortex-M4's write buffer can otherwise
+    /// let the next look at it come first, and see the byte just taken as a new one. The nRF51's M0 and QEMU's
+    /// model don't buffer, so there it's only *model*.
+    fn clear_valrdy(&mut self) {
+        self.regs.write(EVENTS_VALRDY, 0);
+        let _ = self.regs.read(EVENTS_VALRDY);
     }
 }
 
@@ -67,7 +75,8 @@ mod tests {
     use std::vec::Vec;
 
     /// The RNG as its product specification has it, a byte every few looks while it runs, the bytes counting up
-    /// from 1. A byte that comes while one is ready replaces it, as QEMU's does.
+    /// from 1. A byte isn't made while one is ready, so that every look, the read back after a clear among them,
+    /// keeps the sequence whole.
     struct Model {
         running: bool,
         ready: u32,
@@ -79,6 +88,9 @@ mod tests {
         inten: u32,
         shorts: u32,
         starts: u32,
+        /// A write to EVENTS_VALRDY still in a Cortex-M4's write buffer, which the next look at it doesn't see yet:
+        /// it lands as that look is answered.
+        buffered: Option<u32>,
     }
 
     impl Model {
@@ -94,6 +106,7 @@ mod tests {
                 inten: INT_VALRDY,
                 shorts: 1,
                 starts: 0,
+                buffered: None,
             }
         }
     }
@@ -102,7 +115,12 @@ mod tests {
         fn read(&mut self, offset: usize) -> u32 {
             match offset {
                 EVENTS_VALRDY => {
-                    if self.running && self.every != u32::MAX {
+                    if let Some(value) = self.buffered.take() {
+                        let before = self.ready;
+                        self.ready = value;
+                        return before;
+                    }
+                    if self.running && self.ready == 0 && self.every != u32::MAX {
                         self.looks += 1;
                         if self.looks >= self.every {
                             self.looks = 0;
@@ -126,7 +144,7 @@ mod tests {
                     self.starts += 1;
                 }
                 TASKS_STOP => self.running = false,
-                EVENTS_VALRDY => self.ready = value,
+                EVENTS_VALRDY => self.buffered = Some(value),
                 SHORTS => self.shorts = value,
                 INTENCLR => self.inten &= !value,
                 CONFIG => self.config = value,

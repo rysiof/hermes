@@ -2497,9 +2497,9 @@ MUTATIONS = [
  ('drivers3: entropy rndrrs flags read the wrong way', 'drivers/src/entropy/arm64_rng.rs', '"cset {ok}, ne",', '"cset {ok}, eq",', '//tests/drivers/entropy:rndr_qemu_arm64_max'),
  ('drivers3: entropy rndr ready on a cpu without it', 'drivers/src/entropy/arm64_rng.rs', '                if has_rng() { Ok(()) } else { Err(-ENODEV) }', '                Ok(())', '//tests/drivers/entropy:rndr_absent_qemu_arm64'),
  ('drivers3: entropy rndrrs run on a cpu without it', 'drivers/src/entropy/arm64_rng.rs', '        if !has_rng() {\n            return Err(EntropyError::Failed);\n        }\n', '', '//tests/drivers/entropy:rndr_absent_qemu_arm64'),
- ('drivers3: entropy nrf a byte from before taken', 'kernel/kcore/src/entropy/nrf_rng.rs', '        self.regs.write(EVENTS_VALRDY, 0);\n        self.regs.write(TASKS_START, 1);', '        self.regs.write(TASKS_START, 1);', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3: entropy nrf a byte from before taken', 'kernel/kcore/src/entropy/nrf_rng.rs', '        self.clear_valrdy();\n        self.regs.write(TASKS_START, 1);', '        self.regs.write(TASKS_START, 1);', '//kernel/kcore:kcore_drivers3_test'),
  ('drivers3: entropy nrf left running', 'kernel/kcore/src/entropy/nrf_rng.rs', '        let result = self.take(buffer);\n        self.regs.write(TASKS_STOP, 1);', '        let result = self.take(buffer);', '//kernel/kcore:kcore_drivers3_test'),
- ('drivers3: entropy nrf a byte taken twice', 'kernel/kcore/src/entropy/nrf_rng.rs', '            *byte = self.regs.read(VALUE) as u8;\n            self.regs.write(EVENTS_VALRDY, 0);', '            *byte = self.regs.read(VALUE) as u8;', '//tests/drivers/entropy:nrf_qemu_cortex_m0'),
+ ('drivers3: entropy nrf a byte taken twice', 'kernel/kcore/src/entropy/nrf_rng.rs', '            *byte = self.regs.read(VALUE) as u8;\n            self.clear_valrdy();', '            *byte = self.regs.read(VALUE) as u8;', '//tests/drivers/entropy:nrf_qemu_cortex_m0'),
  ('drivers3: entropy nrf not waited for', 'kernel/kcore/src/entropy/nrf_rng.rs', '            while self.regs.read(EVENTS_VALRDY) == 0 {', '            while false {', '//tests/drivers/entropy:nrf_qemu_cortex_m0'),
  ('drivers3: entropy max32 not waited for', 'kernel/kcore/src/entropy/max32_trng.rs', '            while self.regs.read(STATUS) & STATUS_RDY == 0 {', '            while false {', '//kernel/kcore:kcore_drivers3_test'),
  ('drivers3: entropy max32 a word for every byte', 'kernel/kcore/src/entropy/max32_trng.rs', '        for chunk in buffer.chunks_mut(4) {', '        for chunk in buffer.chunks_mut(1) {', '//kernel/kcore:kcore_drivers3_test'),
@@ -2526,6 +2526,7 @@ MUTATIONS = [
  ("drivers3: gpio sifive a line takes every pin's", 'drivers/src/gpio/sifive.rs', '        let pending = self.inner.with(|port| port.take_pending(1 << pin));', '        let pending = self.inner.with(|port| port.take_pending(u32::MAX));', '//tests/drivers/gpio:sifive_qemu_sifive_u'),
  ("drivers3: gpio sifive take clears pins it wasn't asked for", 'kernel/kcore/src/gpio/sifive.rs', '            let found = self.regs.read(pending) & self.regs.read(enable) & pins;', '            let found = self.regs.read(pending) & self.regs.read(enable);', '//kernel/kcore:kcore_drivers3_test'),
  ("drivers3: entropy zkr's grant hangs a hart without mseccfg", 'arch/riscv/src/lib.rs', '    la t0, 1f\n    csrw mtvec, t0\n    li t0, MSECCFG_SSEED', '    li t0, MSECCFG_SSEED', '//tests/drivers/entropy:zkr_absent_qemu_riscv64_sv39'),
+ ('drivers3: entropy nrf a buffered clear not read back', 'kernel/kcore/src/entropy/nrf_rng.rs', '        self.regs.write(EVENTS_VALRDY, 0);\n        let _ = self.regs.read(EVENTS_VALRDY);', '        self.regs.write(EVENTS_VALRDY, 0);', '//kernel/kcore:kcore_drivers3_test'),
 ]
 
 def host_test_limit(target):
