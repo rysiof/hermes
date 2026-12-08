@@ -7881,14 +7881,15 @@ base first, from a copy of the bases, and the Armv8-M's only turns off the regio
 `activate` wholly in that slot, the count never goes below zero, the flushes stay at a few hundred bytes, the user
 test passes 30 in 30, and the loader test, rebuilt at 7921886's layout with only this, finishes in 0.3 s.
 
-### 7.71 On-chip drivers on QEMU's models, round 3: entropy sources, SiFive's watchdog and GPIO
+### 7.71 On-chip drivers on QEMU's models, round 3: entropy sources, SiFive's watchdog, GPIO, and I2C parts
 
 The real boards and SoC-like machines of §7.26 and §7.62 had their UARTs and timers driven and little else, though QEMU
 10.1.5 models more of each. This round ports the Zephyr drivers for what it models, each held to QEMU's model, the
 stranger, with Zephyr's compatibles and Kconfig names; QEMU's `hw/` source (10.1.5's tarball, sha256
 `1f1209b4db82e6c4417eaf6e7e0b073563572a042d9fb7492b084ba65a9c0693`, read outside the repository) settled what each model
 does. The brief's list was longer than one round: it went in order and stopped after the third item, and the rest is
-*absent* below, with why.
+*absent* below, with why. A second part, below from **STM32's GPIO** on, took up from there and went as far as the
+CMOS clock in the brief's item 6.
 
 | What | Where | Kconfig, compatible | Against | State |
 |---|---|---|---|---|
@@ -7900,7 +7901,15 @@ does. The brief's list was longer than one round: it went in order and stopped a
 | BCM2835's RNG | `hermes_kcore::entropy::bcm2835_rng`, `hermes_drivers::entropy::bcm2835` | `ENTROPY_BRCM_BCM2835_RNG`; `brcm,bcm2835-rng` | `raspi3b`, `qemu_raspi3b` | runs; warm-up and FIFO pacing *model* |
 | SiFive's watchdog, resets | `hermes_kcore::watchdog::sifive`, `hermes_drivers::watchdog::sifive` | `WDT_SIFIVE`; `sifive,wdt` | `sifive_e`'s AON block, `qemu_riscv32_xip` | runs |
 | SiFive's GPIO, with interrupts | `hermes_kcore::gpio::sifive`, `hermes_drivers::gpio::sifive` | `GPIO_SIFIVE`; `sifive,gpio0` | `sifive_e` (32 pins) and `sifive_u` (16) | runs |
-| BCM2711's RNG200 on `rpi_4b`; the rest of the brief, items 3 to 8 but SiFive's GPIO | | | | absent |
+| STM32's GPIO, with EXTI and SYSCFG | `hermes_kcore::gpio::stm32`, `hermes_drivers::gpio::stm32` | `GPIO_STM32`; `st,stm32-gpio`, `st,stm32-exti` | `b-l475e-iot01a`, `disco_l475_iot1` | runs; clock gates *not checked* |
+| The BCM2711's GPIO | `hermes_kcore::gpio::bcm2711`, `hermes_drivers::gpio::bcm2711` | `GPIO_BCM2711`; `brcm,bcm2711-gpio` | `raspi4b`, `rpi_4b`: outputs | runs; pulls *model*; inputs and interrupts absent |
+| The BSC, Broadcom's I2C, polled | `hermes_kcore::i2c::bsc`, `hermes_drivers::i2c::bcm2711` | `I2C_BCM2711`; `brcm,bcm2711-i2c` | BSC1 on `raspi4b`, `rpi_4b` | runs; its divider *model* |
+| DS1307 | `hermes_kcore::ds1307`, `hermes_drivers::rtc::ds1307` | `RTC_DS1307`; `maxim,ds1307` | QEMU's `ds1338` on BSC1 | runs; CH and 12-hour form *model* |
+| TCA9546A and TCA9548A switches | `hermes_kcore::i2c::tca954x`, `hermes_drivers::i2c::tca954x` | `I2C_TCA954X`; `ti,tca9546a`, `ti,tca9548a`, `hermes,tca954x-channel` | QEMU's `pca9548` on BSC1 | runs |
+| PCA9554 | `hermes_kcore::gpio::pca95xx`, `hermes_drivers::gpio::pca95xx` | `GPIO_PCA_SERIES`; `nxp,pca9554` | QEMU's `pca9554` behind the switch | runs; its interrupt absent |
+| DPS310 | `hermes_kcore::sensor::dps310` | `DPS310`; `infineon,dps310` | QEMU's `dps310` behind the switch | runs, on its one fixed sample |
+| The CMOS clock as a counter | `hermes_drivers::counter::cmos` | `COUNTER_CMOS`; `motorola,mc146818` | `mc146818rtc` on `q35`, `qemu_x86_64` | runs |
+| BCM2711's RNG200 on `rpi_4b`; `ETH_E1000`, `QEMU_FWCFG` and `QEMU_RAMFB_DISPLAY`; STM32's SPI, ADC and timers; the brief's items 7 and 8 | | | | absent |
 
 Each symbol builds what it names. The SoCs' nodes are on their boards, disabled, for an image to enable, as Zephyr's
 SoC files have them: `qemu_cortex_m0`'s RNG, `max78000fthr`'s TRNG and `qemu_raspi3b`'s RNG each labelled `entropy0`,
@@ -7990,14 +7999,96 @@ not taken, a level while it's there and turned off from its callback, and a pin 
 model. Pull-down is `Unsupported`, as the block has none. The pins' I/O functions, and outputs QEMU sends elsewhere,
 aren't looked at.
 
-**Absent, and why.** In the brief's order: GPIO_BCM2711 on `rpi_4b`, whose QEMU model `bcm2838_gpio` has no inputs to
-drive and logs its edge and level registers as unimplemented, so only outputs and function selects would show, and it
-wasn't reached; GPIO_STM32 with EXTI and SYSCFG on `disco_l475_iot1`; `I2C_BCM2711` and the I2C parts on a bus Hermes
-drives (`RTC_DS1307` on QEMU's `ds1338`, `I2C_TCA954X`, `GPIO_PCA_SERIES` on `pca9554`, `DPS310`); `SPI_STM32`,
-`ADC_STM32` and the STM32 timers on `olimex_stm32_h405`; `COUNTER_CMOS`, `ETH_E1000`, `QEMU_FWCFG` with
-`QEMU_RAMFB_DISPLAY`; the Raspberry Pi's framebuffer and `brcm,bcm2835-dma`; the nRF51's GPIO, TIMER as a counter and
-FICR as hwinfo. None was started: the round stopped at what was solid. `i2c_sifive` (no SiFive machine models I2C),
-STM32 GPIO on the F405 (QEMU's F405 has none), and GPIOTE and the nRF51's TWI (QEMU's are stubs) can't be run here at
+**STM32's GPIO.** Zephyr's `gpio_stm32` and, for its interrupts, `intc_exti_stm32`, in the L4's layout, on QEMU's
+`stm32l4x5` GPIO, SYSCFG and EXTI. A port is an `st,stm32-gpio` child of the pin controller, clocked by its bit of
+the controller's `clock-gate`, its place among the ports, which is also what SYSCFG calls it. An output's level goes
+into ODR by BSRR before MODER makes it one, so it never drives what it wasn't asked to; it's push-pull; pulls are
+PUPDR's, both ways. `get` reads IDR, an output's too, which QEMU works out from the mode, the pull and what's
+outside, as its `update_gpio_idr` has it. EXTI has sixteen lines for the GPIO, one a pin number, and SYSCFG's
+EXTICR says which port's pin each is, so pin 3 can interrupt for one port at a time: a second port asking is told
+`GpioError::Busy`, Zephyr's `-EBUSY`, and turning off a line another port has leaves it alone. Asking for a line
+masks it, points EXTICR at the port, sets the rising and falling triggers, clears what was pending, and unmasks it.
+EXTI sees edges only: a level is `Unsupported`, as on Zephyr's. Its sixteen lines come in on seven of the NVIC's, as
+Zephyr's `line-ranges` has them on the `st,stm32-exti` node, which also says where SYSCFG is and its clock gate;
+each handler takes only its own lines' pending bits and calls each port whose pins they are, which a table of the
+started ports, filled as each starts, finds. Configuring a pin turns its interrupt off first: the other way, an
+output's own new level was an edge on the way, which the test caught. QEMU's EXTI keeps the level each line last had,
+from whichever port it was, and sees only a change from that, so the first edge after a line changes port can be
+lost, where the hardware would see the new port's level: the test starts its edges from a known level.
+`tests/drivers/gpio:stm32` on `disco_l475_iot1`, ports D and E, which QEMU's board leaves free (its DM163 has
+PA2 to PA7, PA15, PB0 to PB2 and PC3 to PC5): outputs and neighbours, active low, pull-up and pull-down, inputs
+driven by the bench's qtest `set_irq_in` on each port's own lines and let go by QOM's `disconnected-pins`; rising,
+falling and both edges, pins 5, 7 and 12 made pending at once with interrupts masked, two of them sharing an NVIC
+line, each called for once and no line claimed with nothing pending; a line one port's then the other's; and an
+output's own edges, through SYSCFG. QEMU's GPIO clock gates aren't modelled: *not checked*. The F405 of
+`olimex_stm32_h405` has no GPIO in QEMU: there it's absent.
+
+**The BCM2711's GPIO.** Zephyr's `gpio_bcm2711`: the block's 58 pins cut into banks, children of a
+`brcm,bcm2711-pinctrl` node, each its first pin and `ngpios`, Zephyr's two of 28 and 18. Three bits of function
+select a pin, ten a register; GPSET and GPCLR drive the latch, only ever written, as they read as nothing, where
+Zephyr's reads them first; GPLEV reads the pins; pulls are two bits a pin from 0xe4. An output is made one and then
+driven, as Zephyr's: QEMU's `bcm2838_gpio` only drives its outside line on a GPSET or GPCLR while the pin's an
+output, and doesn't on a function change, so the other order, which a real BCM2711 would take the same, would leave
+QEMU's line where it was. QEMU's model has no inputs, and logs every detect and event register as unimplemented, so
+interrupts are `Unsupported` and inputs read back only what was latched: both absent. What an output drives is held
+to the lines QEMU raises and lowers outside the machine: the bench's new `outputs` interface asks qtest's
+`irq_intercept_out` for a device's output lines, reads the `IRQ raise` and `IRQ lower` lines QEMU then sends from
+among its answers, and writes the lines' levels into the image. `tests/drivers/gpio:bcm2711` on `rpi_4b`: outputs,
+neighbours, toggles, active low, and the second bank from GPIO 28, its pins in the first and second set and clear
+registers and the fourth and fifth function selects. Pulls go to registers QEMU only stores: *model*.
+
+**I2C on the BCM2711.** Zephyr's `i2c_bcm2711`, polled where Zephyr's uses the interrupt, which the three BSCs QEMU
+has share. A transfer is cut where its direction changes; each segment is one START, the address, and DLEN bytes
+through the FIFO, waiting for TXD or RXD before each and DONE after, with the controller's STOP at the end of DLEN.
+So a change of direction is a STOP and a START, not a repeated START, which the BSC can only make by starting the
+next segment between the last byte and the STOP: Linux times that, Zephyr doesn't, and nothing here does. ERR is a
+NACK, of the address if no byte had gone and of a byte if one had; CLKT a clock held too long; the FIFO is cleared
+and DONE, ERR and CLKT with it after every segment. The divider is the `clocks` node's 500 MHz over the node's
+`clock-frequency`, with Zephyr's edge delays, which QEMU ignores: *model*. On BSC1, `i2c1` on `rpi_4b`, which is
+QEMU's `i2c-bus.1`, the test puts QEMU's models of four parts, each driven as Zephyr's driver for it:
+
+- **DS1307** (`RTC_DS1307`, QEMU's `ds1338`): the seven time registers in one read from a pointer, the CH bit
+  holding no time and started by `init`, as Zephyr's starts it, 12-hour hours read as such, a two-digit year as
+  2000 to 2099. A time is set in two writes, the date as the first of the new month and year, then all of it: QEMU's
+  model, as a chip that kept a calendar would, takes each register as it comes and normalises the date, so Zephyr's
+  one write of 31 December from 29 February made 3 December; the extra write is harmless to the real part, whose
+  registers are each their own. The test runs QEMU's calendar, from `-rtc base=2024-02-29T23:59:50`, through New
+  Year and 29 February 2028. CH and 12-hour form are *model*: QEMU ignores CH and is only ever written in 24 hours.
+- **TCA9548A** (`I2C_TCA954X`, QEMU's `pca9548`): each channel a `hermes,tca954x-channel` child, a bus whose
+  transfers go out once the switch has that channel, told only when the channel changes, as Zephyr's remembers it,
+  and told again after one it didn't hear. Zephyr's channels are its binding's children, with no compatible; here a
+  node needs one to be found. `i2c-mux-idle-disconnect` and the reset line: absent.
+- **DPS310** (`DPS310`, QEMU's `dps310`), behind channel 3: the eighteen coefficient bytes, a temperature then a
+  pressure measured on command at one sample each, compensated by the datasheet's formulas in integers, rounded
+  down. QEMU's model is a fixed sample from a real part: 24.738430 °C and 92.946311 kPa at one sample a measurement,
+  which its reset PRS_CFG and TMP_CFG say, worked out by Python's fractions from its registers, and held exactly. Two
+  ways from Zephyr's, for QEMU's model: MEAS_CFG is read and only its control bits changed, as Linux's driver does,
+  as QEMU keeps whatever's written there, ready bits included, so Zephyr's whole-register write leaves no
+  measurement ever ready; and the product ID, which QEMU's model doesn't answer for and reads as 0xff, is let pass
+  as that, where Zephyr's would refuse the part. Other rates of sampling, and their Kconfig: absent.
+- **PCA9554** (`GPIO_PCA_SERIES`, QEMU's `pca9554`), behind channel 5: INPUT, OUTPUT, POLARITY and CONFIG, OUTPUT and
+  CONFIG cached as Zephyr's does, an output's level before it's made one, POLARITY cleared. Its outputs are held to
+  the lines QEMU drives outside, by the bench's `outputs`, and its inputs driven by qtest. It has no pulls; its
+  interrupt line, which QEMU's model doesn't have, is absent, and with it interrupts and callbacks.
+
+`tests/drivers/i2c:bcm2711` on `rpi_4b`: probes and NACKs of address and data, a 56-byte stream through the
+DS1338's RAM, the calendar, the sensor's values and which channel the switch has after it, each part only on its
+channel, and the expander's pins both ways. `kcore_drivers3_test` has each part against a model of QEMU's.
+
+**The CMOS clock as a counter.** Zephyr's `counter_cmos` on the same `motorola,mc146818` node `RTC_MC146818` drives:
+the calendar, read twice the same and not while it updates, decoded from whichever format firmware left it in by
+`CmosFormat`, and counted as seconds since 1970 at 1 Hz. It can't stop or take a top value or an alarm, as Zephyr's
+can't. The two are each other's alternative, as in Zephyr: `COUNTER_CMOS` depends on `RTC_MC146818` being off.
+`tests/drivers/counter:cmos` on `qemu_x86_64`, with `-rtc base=2024-02-29T23:59:58`: the count is 1709251198 or just
+after, as Python's `calendar.timegm` has it, it goes a second at a time, and across QEMU's leap day.
+
+**Absent, and why.** In the brief's order, of what part 2 didn't reach: `ETH_E1000` (Zephyr's 82540EM, QEMU's
+`e1000`), which would be a third part of `hermes_kcore::ethernet::intel` with its own EEPROM layout and no MSI or
+SYSTIM; `QEMU_FWCFG` with `QEMU_RAMFB_DISPLAY`, though the bench's `golden` screendump is ready for it; `SPI_STM32`,
+`ADC_STM32` and the STM32 timers on `olimex_stm32_h405`; the Raspberry Pi's framebuffer and `brcm,bcm2835-dma`; the
+nRF51's GPIO, TIMER as a counter and FICR as hwinfo. None was started. `i2c_sifive` (no SiFive machine models I2C),
+STM32 GPIO on the F405 (QEMU's F405 has none), the BCM2711's GPIO inputs and interrupts (QEMU's has neither), the
+PCA9554's interrupt line (QEMU's has none), and GPIOTE and the nRF51's TWI (QEMU's are stubs) can't be run here at
 all.
 
 Mutations, `ci/mutation_test.py drivers3:`, 38, all caught (34, and after review a line taking every pin's, a take
@@ -8010,6 +8101,22 @@ counting when disabled, left running from boot, rounded below its window, and at
 GPIO's pending bits never cleared, an old edge taken for a new one, an input not let in, rising edges watched as
 falling and high levels as low, no pull-up, a pin left to its I/O function, every pin on pin 0's line, and a pin with no
 line taking an interrupt.
+
+Part 2's, `ci/mutation_test.py drivers3b:`, 51, all caught, one after a test was added for it (a switch that heard
+its byte but said it hadn't): STM32's output made one before its level, left open-drain, no pull-up and pull-down as
+up, never driven low, SYSCFG not told whose line, rising edges watched as falling, levels taken as edges, an old edge
+taken, another port's line taken and turned off, a handler taking every line, pending never cleared, configuring
+leaving the interrupt on or turning it off only after, and a line called for on every port; the BCM2711's driven
+before it's an output, its bank's offset and second registers forgotten, never cleared, toggled to where it was,
+pull-up as down, a field over its neighbours, interrupts taken; the BSC's change of direction not a new segment, a
+NACK not seen, every NACK the address's, DLEN one long, never a read, the divider the bitrate, a NACK left for the
+next; the DS1307's date set as it comes, a stopped clock read, twelve o'clock as twelve, the last century, the
+oscillator left stopped; the switch never told again, a switch that didn't hear taken as told, a channel's number for
+its bit; the PCA9554's output made one before its level, left an input, toggled high, polarity left inverted; the
+DPS310's MEAS_CFG written whole, c1 unsigned, pressure uncompensated, QEMU's product ID refused; and the CMOS
+counter's binary taken for BCD, 24 hours for 12, the century not read, and 2 Hz.
+
+The bench's `outputs` interface and the tests' overlays are linted by `ci/lint.sh`'s lines for §7.71.
 
 ## 8. Physical boards
 
