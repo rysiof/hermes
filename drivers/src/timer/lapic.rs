@@ -175,11 +175,17 @@ impl Reading {
 /// A hold-up can be longer than the whole countdown, too: under QEMU's TCG one at the start of the loop
 /// has left a single reading before the count ran out, which measured nothing and made the counter 1 Hz.
 /// So a countdown with no second reading is done again, over twice as long.
+///
+/// And a host busy enough can still make one countdown say something far out: one has said 668 GHz, with
+/// every alarm then hundreds of times late. So it's measured twice, and only two that agree to within 1/64
+/// are believed; otherwise again, over twice as long.
 fn measure_tsc() -> u64 {
     let mut counts = MEASURE_COUNTS;
     loop {
-        if let Some(hz) = measure_tsc_over(counts) {
-            return hz;
+        if let (Some(one), Some(two)) = (measure_tsc_over(counts), measure_tsc_over(counts))
+            && one.abs_diff(two) <= one.min(two) / 64
+        {
+            return one.min(two);
         }
         counts = counts.saturating_mul(2);
     }
