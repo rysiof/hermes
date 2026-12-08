@@ -88,14 +88,34 @@ pub struct Identity {
     pub ordinal: u32,
     /// The ordinal of the device supplying its power, from its `power-domains` property.
     pub power_domain: Option<u32>,
-    /// The ordinals of the nodes it depends on, and of those that depend on it, from its devicetree node:
-    /// Zephyr's required and supported handles. Empty without `DEVICE_DEPS`.
-    pub requires: &'static [u32],
-    pub supports: &'static [u32],
 }
 
 /// Undoes a device's init, so it's as it was before: `DEVICE_DEINIT_SUPPORT`.
 pub type DeinitFn = fn(&'static Device) -> Result<(), i32>;
+
+/// What `DEVICE_DEPS` and `DEVICE_DEINIT_SUPPORT` add to a device, kept out of [`Device`] itself, which is
+/// in RAM for its atomics: a read-only record beside its boot entry, which `device_define!` only makes with
+/// one of them on. Without both, every device shares [`NO_EXTRAS`], and costs not a byte more, as Zephyr's
+/// `struct device` has `deps` and `ops.deinit` only under those options.
+pub struct DeviceExtras {
+    /// The ordinals of the nodes it depends on, and of those that depend on it, from its devicetree node:
+    /// Zephyr's required and supported handles. Empty without `DEVICE_DEPS`.
+    pub requires: &'static [u32],
+    pub supports: &'static [u32],
+    /// Its deinit function, with `DEVICE_DEINIT_SUPPORT`.
+    pub deinit: Option<DeinitFn>,
+}
+
+impl DeviceExtras {
+    pub const NONE: Self = Self {
+        requires: &[],
+        supports: &[],
+        deinit: None,
+    };
+}
+
+/// What a device without either option, or a test's, has.
+pub static NO_EXTRAS: DeviceExtras = DeviceExtras::NONE;
 
 /// Whether a device that `dependent`'s starts at depends on one that starts at `required` the wrong way
 /// round: what's required has to have started first. Each is a level and an ordinal, the order boot goes in.
@@ -109,7 +129,6 @@ pub struct Device {
     pub level: InitLevel,
     pub init: Option<InitFn>,
     pub pm: Option<PmFn>,
-    pub deinit: Option<DeinitFn>,
     api: Option<&'static (dyn Any + Send + Sync)>,
     status: AtomicU8,
     error: AtomicI32,
@@ -140,7 +159,6 @@ impl Device {
             level,
             init,
             pm,
-            deinit: None,
             api,
             status: AtomicU8::new(STATUS_NOT_READY),
             error: AtomicI32::new(0),
@@ -156,12 +174,6 @@ impl Device {
             next_in_order: AtomicU16::new(NO_INDEX),
             prev_in_order: AtomicU16::new(NO_INDEX),
         }
-    }
-
-    /// With a function to undo its init.
-    pub const fn with_deinit(mut self, deinit: Option<DeinitFn>) -> Self {
-        self.deinit = deinit;
-        self
     }
 
     /// Where it is in the devicetree.
@@ -304,7 +316,8 @@ pub struct Links {
 pub enum InitTarget {
     /// The one entry that's always there, so that a host link defines the section's bounds.
     Sentinel,
-    Device(&'static Device),
+    /// A device, and what its options add: in the room a `Sys` entry takes anyway.
+    Device(&'static Device, &'static DeviceExtras),
     Sys {
         name: &'static str,
         run: SysInitFn,
@@ -321,11 +334,11 @@ pub struct InitEntry {
 
 impl InitEntry {
     #[doc(hidden)]
-    pub const fn device(device: &'static Device) -> Self {
+    pub const fn device(device: &'static Device, extras: &'static DeviceExtras) -> Self {
         Self {
             level: device.level,
             order: device.identity.ordinal,
-            target: InitTarget::Device(device),
+            target: InitTarget::Device(device, extras),
         }
     }
 
@@ -400,38 +413,31 @@ macro_rules! device_define {
                 labels: $($node)::+::LABELS,
                 ordinal: $($node)::+::ORDINAL,
                 power_domain: $($node)::+::POWER_DOMAIN,
-                requires: {
-                    #[cfg(CONFIG_DEVICE_DEPS)]
-                    let deps: &[u32] = $($node)::+::REQUIRES;
-                    #[cfg(not(CONFIG_DEVICE_DEPS))]
-                    let deps: &[u32] = &[];
-                    deps
-                },
-                supports: {
-                    #[cfg(CONFIG_DEVICE_DEPS)]
-                    let deps: &[u32] = $($node)::+::SUPPORTS;
-                    #[cfg(not(CONFIG_DEVICE_DEPS))]
-                    let deps: &[u32] = &[];
-                    deps
-                },
             },
             $crate::device::InitLevel::$level,
             $crate::__device_optional!($($init)?),
             $crate::__device_optional!($($pm)?),
             $crate::__device_optional!($($api)?),
-        )
-        .with_deinit({
-            #[cfg(CONFIG_DEVICE_DEINIT_SUPPORT)]
-            let deinit: Option<$crate::device::DeinitFn> = $crate::__device_optional!($($deinit)?);
-            #[cfg(not(CONFIG_DEVICE_DEINIT_SUPPORT))]
-            let deinit: Option<$crate::device::DeinitFn> = None;
-            deinit
-        });
+        );
 
         const _: () = {
+            // Only made with one of the options on: otherwise the device shares the empty one.
+            #[cfg(any(CONFIG_DEVICE_DEPS, CONFIG_DEVICE_DEINIT_SUPPORT))]
+            #[allow(clippy::needless_update)]
+            static EXTRAS: $crate::device::DeviceExtras = $crate::device::DeviceExtras {
+                #[cfg(CONFIG_DEVICE_DEPS)]
+                requires: $($node)::+::REQUIRES,
+                #[cfg(CONFIG_DEVICE_DEPS)]
+                supports: $($node)::+::SUPPORTS,
+                #[cfg(CONFIG_DEVICE_DEINIT_SUPPORT)]
+                deinit: $crate::__device_optional!($($deinit)?),
+                ..$crate::device::DeviceExtras::NONE
+            };
+            #[cfg(not(any(CONFIG_DEVICE_DEPS, CONFIG_DEVICE_DEINIT_SUPPORT)))]
+            use $crate::device::NO_EXTRAS as EXTRAS;
             #[used]
             #[unsafe(link_section = "hermes_init")]
-            static ENTRY: $crate::device::InitEntry = $crate::device::InitEntry::device(&$name);
+            static ENTRY: $crate::device::InitEntry = $crate::device::InitEntry::device(&$name, &EXTRAS);
         };
     };
 }
@@ -521,8 +527,6 @@ mod tests {
                 labels: &["x"],
                 ordinal: 1,
                 power_domain: None,
-                requires: &[],
-                supports: &[],
             },
             InitLevel::Early,
             None,
@@ -547,8 +551,6 @@ mod tests {
                 labels: &[],
                 ordinal: 1,
                 power_domain: None,
-                requires: &[],
-                supports: &[],
             },
             InitLevel::Early,
             None,
@@ -557,6 +559,14 @@ mod tests {
         );
         assert_eq!(DEVICE.api::<u32>(), Some(&7));
         assert_eq!(DEVICE.api::<u8>(), None);
+    }
+
+    /// A device is in RAM, for its atomics, on boards with 8 KB of it: what an option adds goes in its
+    /// [`DeviceExtras`], in flash, and only with the option. This grows only on purpose.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn a_device_holds_nothing_an_option_adds() {
+        assert_eq!(size_of::<Device>(), 112, "a Device changed size");
     }
 
     #[test]
