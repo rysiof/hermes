@@ -215,9 +215,14 @@ hermes::ktest! {
             append(3);
         });
         COOP3.run(|| {
+            use hermes::{Arch, Cpu};
+            // Preemptible once given back its CPU, so a tick there would rightly hand it to the more urgent
+            // thread before it could say it got it: masked, it says so first. A switch keeps each thread's mask.
+            let key = Cpu::irq_lock();
             append(1);
             WAKE.give();
             append(4);
+            Cpu::irq_unlock(key);
         });
         COOP3.join();
         COOP2.join();
