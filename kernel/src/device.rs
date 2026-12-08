@@ -18,7 +18,9 @@
 //! driver can declare one with `hermes_kcore::device_define!`.
 
 use core::sync::atomic::{AtomicU8, AtomicU16, Ordering::Relaxed};
-pub use hermes_kcore::device::{Device, DeviceExtras, DeviceStatus, InitEntry, InitFn, InitLevel, InitTarget, PmFn, SysInitFn};
+pub use hermes_kcore::device::{
+    Device, DeviceExtras, DeviceStatus, InitEntry, InitFn, InitLevel, InitTarget, PmFn, SysInitFn,
+};
 use hermes_kcore::device::{LEVELS, Links, NO_INDEX, OrderKey, next_in_order};
 
 /// A host link only defines a section's bounds if the section exists, so there's always one
