@@ -133,6 +133,15 @@ hermes_test(
     timeout_secs = 240,
 )
 
+# A thread ended while it polls leaves nothing registered. §7.70.
+hermes_test(
+    name = "kill_poll",
+    srcs = ["kill_poll.rs"],
+    boards = SMP_BOARDS,
+    conf = "kill_poll.conf",
+    timeout_secs = 60,
+)
+
 # An item that runs too long while making kernel calls, its queue's thread ended from the boot CPU's timer.
 hermes_test(
     name = "work_timeout",

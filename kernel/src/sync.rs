@@ -52,6 +52,8 @@ pub use rwlock::{RwLock, RwReadGuard, RwWriteGuard};
 pub use slab::{MemSlab, SlabBox};
 #[cfg(CONFIG_MULTITHREADING)]
 pub(crate) use spin::assert_none_held as assert_no_spinlock_held;
+#[cfg(all(CONFIG_SMP, CONFIG_MULTITHREADING))]
+pub(crate) use spin::held_here as spinlocks_held_here;
 pub use spin::{SpinGuard, SpinLock};
 #[cfg(CONFIG_MULTITHREADING)]
 pub(crate) use timer::expired as timer_expired;

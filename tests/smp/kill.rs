@@ -7,8 +7,8 @@
 
 use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use hermes::smp::{cpu_bit, current_cpu};
-use hermes::sync::{Mutex, Semaphore};
-use hermes::thread::{set_current_cpu_mask, sleep_ticks, yield_now};
+use hermes::sync::{Mutex, Semaphore, SpinLock};
+use hermes::thread::{current_priority, set_current_cpu_mask, set_current_priority, sleep_ticks, yield_now};
 use hermes::time::Timeout;
 
 const ROUNDS: u32 = 400;
@@ -45,6 +45,26 @@ fn busy() {
 
 hermes::thread!(BUSY, stack = 8192, priority = 5, busy);
 
+static SPIN: SpinLock<u32> = SpinLock::new(0);
+
+/// Kernel calls under a spinlock, none of which wait, but which wake others and set its own priority.
+fn spinning() {
+    STARTED.store(ROUND.load(SeqCst), SeqCst);
+    loop {
+        let mut held = SPIN.lock();
+        *held += 1;
+        UNITS.give();
+        let _ = UNITS.take(Timeout::NoWait);
+        set_current_priority(current_priority());
+        UNITS.give();
+        let _ = UNITS.take(Timeout::NoWait);
+        *held += 1;
+        drop(held);
+    }
+}
+
+hermes::thread!(SPINNING, stack = 8192, priority = 5, spinning);
+
 hermes::ktest! {
     // verifies: HRM-THREAD-005
     fn a_thread_ended_in_the_middle_of_kernel_calls_stays_ended() {
@@ -66,6 +86,29 @@ hermes::ktest! {
         // Nothing it held is left held.
         LOCK.lock(Timeout::NoWait).expect("the mutex was left held");
         LOCK.unlock().unwrap();
+        assert_eq!(current_cpu(), 0);
+    }
+
+    // verifies: HRM-THREAD-005
+    fn a_thread_ended_holding_a_spinlock_lets_go_of_it_first() {
+        set_current_cpu_mask(cpu_bit(0));
+        SPINNING.set_cpu_mask(cpu_bit(1));
+        for round in ROUNDS + 1..=2 * ROUNDS {
+            ROUND.store(round, SeqCst);
+            SPINNING.start();
+            while STARTED.load(SeqCst) != round {
+                core::hint::spin_loop();
+            }
+            for _ in 0..(round % 89) * 11 {
+                core::hint::spin_loop();
+            }
+            SPINNING.abort();
+            assert!(SPINNING.is_finished());
+            // Had it been switched away holding it, this would wait for good.
+            let held = SPIN.lock();
+            assert!(*held % 2 == 0, "ended between its two steps");
+            drop(held);
+        }
         assert_eq!(current_cpu(), 0);
     }
 }

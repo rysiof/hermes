@@ -6,22 +6,27 @@ use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
 #[cfg(not(CONFIG_TICKET_SPINLOCKS))]
 use core::sync::atomic::AtomicBool;
-use core::sync::atomic::Ordering;
 #[cfg(CONFIG_ASSERT)]
-use core::sync::atomic::{AtomicU32, AtomicUsize};
+use core::sync::atomic::AtomicUsize;
+use core::sync::atomic::{AtomicU32, Ordering};
 #[cfg(not(target_has_atomic = "ptr"))]
 use hermes_arch_api::atomic::*;
 #[cfg(CONFIG_TICKET_SPINLOCKS)]
 use hermes_kcore::spin::Ticket;
 
-/// How many spinlocks each CPU holds.
-#[cfg(CONFIG_ASSERT)]
+/// How many spinlocks each CPU holds: always counted, as a thread ended from another CPU mustn't be
+/// switched away for good while it holds one (see `thread::leave_if_ended`).
 static HELD: [AtomicU32; hermes_config::MP_MAX_NUM_CPUS as usize] =
     [const { AtomicU32::new(0) }; hermes_config::MP_MAX_NUM_CPUS as usize];
 
-#[cfg(CONFIG_ASSERT)]
 fn held() -> &'static AtomicU32 {
     &HELD[Cpu::cpu_id()]
+}
+
+/// How many spinlocks this CPU holds. With interrupts masked, or the answer could be another CPU's.
+#[cfg(all(CONFIG_SMP, CONFIG_MULTITHREADING))]
+pub(crate) fn held_here() -> u32 {
+    held().load(Ordering::Relaxed)
 }
 
 /// What a holder is known by in a lock, which is never zero. A lock masks interrupts on its CPU,
@@ -127,11 +132,13 @@ impl<T> SpinLock<T> {
     fn guard(&self, key: <Cpu as Arch>::IrqKey) -> SpinGuard<'_, T> {
         #[cfg(CONFIG_ASSERT)]
         self.holder.store(holder_tag(), Ordering::Relaxed);
+        #[cfg_attr(not(CONFIG_ASSERT), allow(unused_variables))]
+        let depth = held().fetch_add(1, Ordering::Relaxed) + 1;
         SpinGuard {
             lock: self,
             key,
             #[cfg(CONFIG_ASSERT)]
-            depth: held().fetch_add(1, Ordering::Relaxed) + 1,
+            depth,
             not_send: PhantomData,
         }
     }
@@ -170,11 +177,12 @@ impl<T> DerefMut for SpinGuard<'_, T> {
 
 impl<T> Drop for SpinGuard<'_, T> {
     fn drop(&mut self) {
+        #[cfg_attr(not(CONFIG_ASSERT), allow(unused_variables))]
+        let was_held = held().fetch_sub(1, Ordering::Relaxed);
         #[cfg(CONFIG_ASSERT)]
         {
             // Each guard's key holds the state from before it, so going out of order would turn
             // interrupts back on while a lock taken later was still held.
-            let was_held = held().fetch_sub(1, Ordering::Relaxed);
             assert!(was_held == self.depth, "spinlocks released out of order");
             self.lock.holder.store(0, Ordering::Relaxed);
         }

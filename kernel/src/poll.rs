@@ -324,6 +324,13 @@ pub(crate) fn notify(guard: &mut KernelGuard, key: usize, bits: u32) {
 #[cfg(not(CONFIG_MULTITHREADING))]
 pub(crate) fn notify(_guard: &mut KernelGuard, _key: usize, _bits: u32) {}
 
+/// A thread ended while it polled takes its registrations with it: left, they'd hold room in the table
+/// and wake whatever thread had its slot next.
+#[cfg(CONFIG_MULTITHREADING)]
+pub(crate) fn thread_ended(guard: &mut KernelGuard, id: hermes_kcore::ThreadId) {
+    TABLE.get(&mut guard.token).remove_thread(Waiter::Thread(id));
+}
+
 #[cfg(all(CONFIG_WORKQUEUE, CONFIG_MULTITHREADING))]
 mod triggered;
 #[cfg(all(CONFIG_WORKQUEUE, CONFIG_MULTITHREADING))]

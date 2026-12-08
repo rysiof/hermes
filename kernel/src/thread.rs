@@ -376,6 +376,18 @@ impl Kernel {
         self.current_or_none().expect("no thread is running yet")
     }
 
+    /// Whether the thread running here has been ended from another CPU and is only waiting for the
+    /// interrupt that says so: it was holding a spinlock as it took the kernel lock, so
+    /// [`leave_if_ended`] let it go on. It's off every queue, so what it does to itself is undone
+    /// rather than done, and it leaves once the spinlock goes.
+    fn current_ended(&self) -> bool {
+        #[cfg(CONFIG_SMP)]
+        if let Some(id) = self.current_or_none() {
+            return self.slots[id.index()].state == State::Exited;
+        }
+        false
+    }
+
     /// Other CPUs may want to look at their choice of thread again.
     fn choices_changed(&mut self) {
         #[cfg(CONFIG_SMP)]
@@ -411,6 +423,9 @@ impl Kernel {
     /// something, puts it on that wait list with a timeout.
     fn block_current(&mut self, list: Option<&mut WaitList>, timeout: Timeout) {
         crate::sync::assert_no_spinlock_held();
+        if self.current_ended() {
+            return;
+        }
         let id = self.current();
         self.sched.remove(id);
         // It has given up the CPU, even if it's woken before the switch happens, as can
@@ -518,6 +533,9 @@ impl Kernel {
     /// Blocks the current thread until `tick`, by when rather than how long, so that a loop sleeping
     /// until each of a series of ticks doesn't drift by the time it takes to get to each.
     fn block_current_until(&mut self, tick: u64) {
+        if self.current_ended() {
+            return;
+        }
         let id = self.current();
         self.block_current(None, Timeout::Forever);
         self.timeouts.arm(Self::timeout_id(id), tick);
@@ -953,10 +971,12 @@ pub(crate) fn block_polling(guard: &mut KernelGuard, timeout: Timeout) {
 /// away, for good. It was spinning for the lock with interrupts masked, so the interrupt telling it comes
 /// after, and whatever it was about to do to itself, a yield, a wait, a priority, is for a thread that's
 /// off every queue now. Only from a thread, at the outermost hold: any deeper, and it already held the
-/// lock when it was ended, which can't be.
+/// lock when it was ended, which can't be. Not while it holds a spinlock, which would never be let go:
+/// it goes on, what it does to itself is undone (see [`Kernel::current_ended`]), and the interrupt
+/// switches it away once the last spinlock goes and unmasks it.
 #[cfg(CONFIG_SMP)]
 pub(crate) fn leave_if_ended(guard: &mut KernelGuard) {
-    if crate::irq::in_isr() {
+    if crate::irq::in_isr() || crate::sync::spinlocks_held_here() > 0 {
         return;
     }
     let k = kernel(guard);
@@ -999,6 +1019,12 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
             }
         }
     };
+    // An ended thread holding a spinlock keeps the CPU until it lets go, as the lock would otherwise be
+    // held for good: the interrupt that's waiting switches it away then.
+    #[cfg(CONFIG_SMP)]
+    if k.current_ended() && crate::sync::spinlocks_held_here() > 0 {
+        return false;
+    }
     #[cfg(CONFIG_SMP)]
     let next = k.choose(Cpu::cpu_id());
     k.cpu().yielding = false;
@@ -1229,8 +1255,10 @@ fn finish(guard: &mut KernelGuard, id: ThreadId, end: ThreadEnd) {
     k.forget_metairq(id);
     k.choices_changed();
     k.timeouts.cancel(Kernel::timeout_id(id));
+    #[cfg(CONFIG_POLL)]
+    crate::poll::thread_ended(guard, id);
     #[cfg(CONFIG_USERSPACE)]
-    if let Some(user) = k.slots[id.index()].user {
+    if let Some(user) = kernel(guard).slots[id.index()].user {
         crate::domain::thread_ended(&mut guard.token, user.domain, user.own_stack);
         crate::ipc::thread_ended(guard, id);
     }
@@ -1674,8 +1702,10 @@ impl Thread {
 
     /// Ends a thread, wherever it is, and doesn't return until it's off whichever CPU it was on, so
     /// that nothing of it is still running: its stack is finished with, and it can be started again.
-    /// Whatever kernel call it was making just stops. Mutexes it held are let go, and anyone holding
-    /// a [`crate::sync::SpinLock`] can't be here, as an interrupt is how another CPU is reached. Nothing
+    /// Whatever kernel call it was making just stops. Mutexes it held are let go. One holding a
+    /// [`crate::sync::SpinLock`] runs on until it lets go of the last, as an interrupt is how another CPU
+    /// is reached: a kernel call it makes meanwhile goes ahead, but what it would do to itself, a wait, a
+    /// yield, is undone, and it's never switched away with a spinlock held. This waits until then. Nothing
     /// can be done for what it had already been given, or for what it was protecting with a mutex.
     #[cfg(CONFIG_SMP)]
     pub fn abort(&'static self) {
@@ -1908,6 +1938,9 @@ pub fn yield_now() {
     crate::sync::assert_no_spinlock_held();
     let mut guard = KernelGuard::lock();
     let k = kernel(&mut guard);
+    if k.current_ended() {
+        return;
+    }
     let id = k.current();
     k.sched.rotate(id);
     k.cpu().yielding = true;
