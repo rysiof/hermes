@@ -12,7 +12,7 @@
 #[allow(unused_imports)]
 use crate::Arch;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use hermes_kcore::stackwalk::Layout;
+use hermes_kcore::stackwalk::{Bounds, Layout};
 
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 const LAYOUT: Layout = Layout::RECORD_AT_FP;
@@ -59,29 +59,32 @@ pub(crate) fn note_stack(cpu: usize, guard: usize, usable: usize, top: usize) {
     stack[2].store(top, Relaxed);
 }
 
-/// Whether a word there can be read as part of a stack: in the current thread's own, wherever that is, mapped
-/// stacks included; or anywhere in the image's own RAM, where the interrupt stacks and every static stack are,
-/// but never in the current thread's guard, which would fault.
-fn in_ram(address: usize) -> bool {
+/// What a walk may read, as a stack: the current thread's own, wherever that is, mapped stacks included; or
+/// anywhere in the image's own RAM, where the interrupt stacks and every static stack are, but never in the
+/// current thread's guard, which would fault. Taken once, at the start, with interrupts masked: a thread
+/// moved to another CPU mid-walk is still walking its own stack, not what that CPU's running now.
+fn bounds() -> Bounds {
     unsafe extern "C" {
         // Only the addresses matter, so the type is an opaque placeholder.
         static __data_start: u8;
         static __retained_start: u8;
     }
+    let key = crate::Cpu::irq_lock();
     let stack = &RUNNING_STACK[crate::Cpu::cpu_id()];
-    hermes_kcore::stackwalk::Bounds {
+    let bounds = Bounds {
         guard: stack[0].load(Relaxed),
         usable: stack[1].load(Relaxed),
         top: stack[2].load(Relaxed),
         ram: (&raw const __data_start as usize, &raw const __retained_start as usize),
-    }
-    .readable(address)
+    };
+    crate::Cpu::irq_unlock(key);
+    bounds
 }
 
-/// A word of RAM. Only ever given what `in_ram` has said yes to, aligned, by `kcore::stackwalk::walk`.
-fn read_word(address: usize) -> usize {
+/// A word of RAM. Only ever given what `bounds` has said yes to, aligned, by `kcore::stackwalk::walk`.
+fn read_word(bounds: &Bounds, address: usize) -> usize {
     assert!(
-        in_ram(address) && address.is_multiple_of(size_of::<usize>()),
+        bounds.readable(address) && address.is_multiple_of(size_of::<usize>()),
         "a stack walk off the stack"
     );
     // SAFETY: an aligned word of the image's RAM, by the check above, which can always be read.
@@ -89,7 +92,15 @@ fn read_word(address: usize) -> usize {
 }
 
 fn walk_from(fp: usize, frame: impl FnMut(usize) -> bool) -> usize {
-    hermes_kcore::stackwalk::walk(fp, LAYOUT, MAX_FRAMES, in_ram, read_word, frame)
+    let bounds = bounds();
+    hermes_kcore::stackwalk::walk(
+        fp,
+        LAYOUT,
+        MAX_FRAMES,
+        |address| bounds.readable(address),
+        |address| read_word(&bounds, address),
+        frame,
+    )
 }
 
 /// Calls `frame` with the return address of each frame from the caller's up, until it says no or the walk
@@ -120,11 +131,12 @@ pub(crate) fn note_fault(pc: usize) {
 /// The caller's frame pointer in the record at `fp`, if it's on the stack.
 #[cfg(CONFIG_EXCEPTION_STACK_TRACE)]
 fn walk_record(fp: usize, found: impl FnOnce(usize)) {
+    let bounds = bounds();
     if let Some(at) = fp.checked_add_signed(LAYOUT.previous)
-        && in_ram(at)
+        && bounds.readable(at)
         && at.is_multiple_of(size_of::<usize>())
     {
-        found(read_word(at));
+        found(read_word(&bounds, at));
     }
 }
 
