@@ -7904,16 +7904,22 @@ read by its encoding, `s3_3_c2_c4_1`, success being NZCV's Z clear. A CPU withou
 the device's init reads ID_AA64ISAR0_EL1's RNDR field and leaves the device not ready if it's 0, and `fill` asks again
 for whoever didn't look: on `qemu_arm64`'s A53, `tests/drivers/entropy:rndr_absent` sees it not ready, a fill fail
 rather than fault, `hermes::random` fall back to the clock, and the CSPRNG refuse. `hermes::random` now takes `entropy0`
-only once it's ready. The seed CSR has to be written as it's read, `csrrw` of zero, and only its low 32 bits count on
+only once it's ready, and a source that's said it has failed, rather than that it's busy, isn't asked again, which
+would otherwise cost each number its retries; no model here fails while ready, so that latch is untested. The seed CSR has to be written as it's read, `csrrw` of zero, and only its low 32 bits count on
 RV64; ES16 gives sixteen bits, BIST and WAIT nothing yet. Machine mode always has it; supervisor mode only once
-mseccfg.SSEED is set, which the S-mode shim does when `ENTROPY_RISCV_ZKR` is on. QEMU's harts have Zkr only when asked,
+mseccfg.SSEED is set, which the S-mode shim does when `ENTROPY_RISCV_ZKR` is on, with mtvec pointed past the write
+first: a hart with neither Zkr nor Smepmp has no mseccfg, and the write would otherwise trap to QEMU's reset vector and
+hang there. The node needs a hart with Zkr, as no ID register says; on one without, `zkr_absent` shows the first read
+of seed is an illegal instruction the kernel reports as fatal. QEMU's harts have Zkr only when asked,
 `-cpu rv64,zkr=true`, and its seed CSR is ES16 always, unless the host's random source fails, when it's DEAD; so BIST,
 WAIT and DEAD are *model*, `fill_from` against host draws.
 
 The three SoCs' generators are MMIO, behind a `TryLock` (moved to `bus.rs` from virtio, which re-exports it), so
 another thread finding one in use is told it's busy, as with virtio-rng. The nRF51's RNG is polled: EVENTS_VALRDY cleared,
 TASKS_START, then for each byte VALRDY waited for, VALUE read and VALRDY cleared, in that order so that a byte arriving
-between is passed over and never taken twice, and TASKS_STOP after. A byte is 167 µs on QEMU, 660 µs with
+between is passed over and never taken twice, and TASKS_STOP after. Each clear is read back, as nrfx does, as an
+nRF52's write buffer could otherwise let the next look see the byte just taken: *model*, as the M0 and QEMU don't
+buffer. A byte is 167 µs on QEMU, 660 µs with
 `ENTROPY_NRF5_BIAS_CORRECTION`'s DERCEN, which QEMU only times. Zephyr's keeps two pools filled from the interrupt; an
 nRF51's 16 KiB can't spare that, and nothing here needs entropy in a handler. The MAX78000's TRNG gives a word in DATA
 whenever STATUS's RDY says so, which on QEMU is always; its clock is PCLKDIS1's bit 2, cleared from the node's
@@ -7938,7 +7944,8 @@ WDOGCFG's SCALE with WDOGCMP0's 16 bits, and with RSTEN resets the machine: QEMU
 reset. `select` takes the smallest scale the count fits in, as Zephyr's `wdt_sifive_convtime`, and refuses one whose
 low bits, dropped by the scale, take the timeout below the window. Every register but WDOGKEY takes one write after the
 key, so each write is the key first. Setup writes the configuration, the compare and a feed, then ENALWAYS; a feed is
-WDOGFEED's value; disabling clears WDOGCFG and the count; and init stops one a bootloader left running. Zephyr's calls
+WDOGFEED's value; disabling clears WDOGCFG and the count; and init stops one a bootloader left running, only with `WDT_DISABLE_AT_BOOT`, whose name, meaning and default (off)
+are Zephyr's, as QEMU's reset clears WDOGCFG and only the host model tells the two apart. Zephyr's calls
 nothing, since the interrupt is the same timeout with RSTEN, and neither does this: a callback is `NotSupported`. QEMU's
 reset clears WDOGCFG, so it can't say a reset was its own, and `caused_reset` is false. `tests/drivers/watchdog:
 sifive_bite` on `qemu_riscv32_xip`, which has no other way to reset, feeds it for twice its 2 s timeout, stops it for
@@ -7953,7 +7960,12 @@ its I/O function, IOF_EN. Configuring an interrupt clears what was pending, as a
 Each pin has its own PLIC line, the node's first interrupt and on from it: `sifive_e`'s 8 to 39, `sifive_u`'s 7 to 22.
 Zephyr's binding lists all of them; here `interrupts` is pin 0's, and `hermes,irq-pins` lists the pins whose lines the
 kernel connects, by an array of interrupt records the kernel's `gpio.rs` builds at compile time, all to the port's one
-handler, which takes everything pending. A pin without one refuses an interrupt. `qemu_riscv32_xip` connects four, as
+handler with that pin as its argument, which takes only that pin's pending bits, as Zephyr's handler takes the pin from
+the claimed line. One taking every pin's would leave another line pending at the PLIC with nothing to show for it when
+claimed, and the storm guard, at `IRQ_STORM_LIMIT` such in a row, would mask it for good: the test checks no line was
+claimed with nothing pending and no delivery named two pins, with two pins' edges made pending at once with
+interrupts masked. A pin in `hermes,irq-pins` past `ngpios`, whose line would be another device's, fails the build.
+A pin without a line refuses an interrupt. `qemu_riscv32_xip` connects four, as
 `SMALL_RAM`'s eight handlers wouldn't take 32; `sifive_u` all but pin 10, which is the machine's restart.
 
 `tests/drivers/gpio:sifive`, on both, drives inputs from outside the machine with the bench's qtest `set_irq_in` on
@@ -7974,7 +7986,8 @@ FICR as hwinfo. None was started: the round stopped at what was solid. `i2c_sifi
 STM32 GPIO on the F405 (QEMU's F405 has none), and GPIOTE and the nRF51's TWI (QEMU's are stubs) can't be run here at
 all.
 
-Mutations, `ci/mutation_test.py drivers3:`, 34, all caught: entropy's retry count off by one and never counted again,
+Mutations, `ci/mutation_test.py drivers3:`, 38, all caught (34, and after review a line taking every pin's, a take
+clearing pins it wasn't asked for, the Zkr grant hanging a hart without mseccfg, and a buffered clear not read back): entropy's retry count off by one and never counted again,
 the seed CSR's WAIT taken as entropy and DEAD retried, supervisor mode not let in, RNDRRS's flags read the wrong way,
 RNDR ready or run on a CPU without it, the nRF51's byte from before taken, its generator left running, a byte taken
 twice and not waited for, the MAX32's TRNG not waited for and a word spent on each byte, the BCM2835's empty FIFO read,
