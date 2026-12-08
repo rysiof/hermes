@@ -5,8 +5,8 @@ BUILD files and `docs/safety/fmea.toml`. Don't edit it: `bazel run //tools/safet
 and `//tools/safety:repo_test` fails when it's out of date.
 
 - Requirements: 63
-- Tagged test cases: 241
-- Test targets: 84, on 59 boards (`host` is the build machine)
+- Tagged test cases: 242
+- Test targets: 85, on 59 boards (`host` is the build machine)
 - Failure modes: 45, shown caught by 143 mutations
 
 ## Scheduler
@@ -117,7 +117,7 @@ and `//tools/safety:repo_test` fails when it's out of date.
 
 | ID | Requirement | Verified by | Targets | Boards | Mutations |
 |---|---|---|---|---|---|
-| HRM-WDT-001 | An unfed hardware watchdog resets the machine | `tests/drivers/watchdog/bite.rs` | `//tests/drivers/watchdog:bite`<br>`//tests/drivers/watchdog:bite_esb`<br>`//tests/drivers/watchdog:bite_single` | 6: native_sim, qemu_arm64, qemu_cortex_m3, qemu_riscv32, qemu_riscv64, qemu_x86_64 | 9 |
+| HRM-WDT-001 | An unfed hardware watchdog resets the machine | `tests/drivers/watchdog/bite.rs`<br>`tests/drivers/watchdog/sifive_bite.rs` | `//tests/drivers/watchdog:bite`<br>`//tests/drivers/watchdog:bite_esb`<br>`//tests/drivers/watchdog:bite_single`<br>`//tests/drivers/watchdog:sifive_bite` | 7: native_sim, qemu_arm64, qemu_cortex_m3, qemu_riscv32, qemu_riscv32_xip, qemu_riscv64, qemu_x86_64 | 9 |
 | HRM-WDT-002 | A watchdog's warning comes before its reset | `tests/drivers/watchdog/callback.rs` `disabling_it_means_it_doesnt_go_off`<br>`tests/drivers/watchdog/callback.rs` `it_goes_off_with_interrupts_masked`<br>`tests/drivers/watchdog/callback.rs` `it_has_to_be_used_in_order`<br>`tests/drivers/watchdog/callback.rs` `it_is_registered_by_the_device_model`<br>`tests/drivers/watchdog/callback.rs` `not_being_fed_is_noticed_and_being_fed_isnt`<br>`tests/drivers/watchdog/callback.rs` `the_callback_runs_in_the_nmi` | `//tests/drivers/watchdog:callback`<br>`//tests/drivers/watchdog:callback_single` | 2: native_sim, qemu_cortex_m3 | 3 |
 | HRM-WDT-003 | The task watchdog times each channel | `kernel/kcore/src/task_wdt.rs` `a_channel_fed_in_time_is_never_reported`<br>`kernel/kcore/src/task_wdt.rs` `a_deleted_channels_handle_is_dead_even_when_its_slot_is_reused`<br>`kernel/kcore/src/task_wdt.rs` `a_late_channel_is_reported_once_until_fed`<br>`kernel/kcore/src/task_wdt.rs` `matches_a_model_under_random_operations`<br>`kernel/kcore/src/task_wdt.rs` `refuses_a_zero_timeout`<br>`kernel/kcore/src/task_wdt.rs` `the_latest_is_reported_first_and_the_others_keep_going`<br>`tests/services/task_wdt.rs` `a_deleted_channel_doesnt_fire_and_its_handle_is_dead`<br>`tests/services/task_wdt.rs` `a_late_channel_fed_is_timed_again`<br>`tests/services/task_wdt.rs` `a_missed_feed_gets_the_callback_once_from_the_timer`<br>`tests/services/task_wdt.rs` `a_new_channel_sooner_than_the_rest_gets_timed`<br>`tests/services/task_wdt.rs` `each_channel_is_timed_for_itself_by_its_own_thread`<br>`tests/services/task_wdt.rs` `feeding_keeps_it_away_and_stopping_doesnt` | `//kernel/kcore:kcore_test`<br>`//tests/services:task_wdt` | 7: host, native_sim, qemu_arm64, qemu_cortex_m3, qemu_riscv32, qemu_riscv64, qemu_x86_64 | 9 |
 | HRM-WDT-004 | The task watchdog falls back on the hardware | `kernel/kcore/src/task_wdt.rs` `deleting_a_late_channel_lets_the_hardware_be_fed_again`<br>`kernel/kcore/src/task_wdt.rs` `wakes_for_the_first_of_a_channel_and_the_hardware`<br>`tests/services/task_wdt_hw.rs` `the_hardware_is_fed_only_while_nothing_is_late`<br>`tests/services/task_wdt_reset.rs` | `//kernel/kcore:kcore_test`<br>`//tests/services:task_wdt_hw`<br>`//tests/services:task_wdt_reset` | 7: host, native_sim, qemu_arm64, qemu_cortex_m3, qemu_riscv32, qemu_riscv64, qemu_x86_64 | 7 |
