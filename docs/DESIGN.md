@@ -8026,10 +8026,12 @@ output's own edges, through SYSCFG. QEMU's GPIO clock gates aren't modelled: *no
 **The BCM2711's GPIO.** Zephyr's `gpio_bcm2711`: the block's 58 pins cut into banks, children of a
 `brcm,bcm2711-pinctrl` node, each its first pin and `ngpios`, Zephyr's two of 28 and 18. Three bits of function
 select a pin, ten a register; GPSET and GPCLR drive the latch, only ever written, as they read as nothing, where
-Zephyr's reads them first; GPLEV reads the pins; pulls are two bits a pin from 0xe4. An output is made one and then
-driven, as Zephyr's: QEMU's `bcm2838_gpio` only drives its outside line on a GPSET or GPCLR while the pin's an
-output, and doesn't on a function change, so the other order, which a real BCM2711 would take the same, would leave
-QEMU's line where it was. QEMU's model has no inputs, and logs every detect and event register as unimplemented, so
+Zephyr's reads them first; GPLEV reads the pins; pulls are two bits a pin from 0xe4. An output's latch is set before
+it's made one, so that the silicon never drives the old latch for a moment, where Zephyr's makes it one first. QEMU's
+`bcm2838_gpio` drives its outside line only on a GPSET or GPCLR that changes the latch while the pin's an output,
+not on a function change, so there a new output's first level isn't seen outside until it next changes, and the test
+changes each after. The banks share GPFSEL2 and the pull registers, each changed by a read and a write, so all of
+them take the block's one lock, which keeps other CPUs out too. QEMU's model has no inputs, and logs every detect and event register as unimplemented, so
 interrupts are `Unsupported` and inputs read back only what was latched: both absent. What an output drives is held
 to the lines QEMU raises and lowers outside the machine: the bench's new `outputs` interface asks qtest's
 `irq_intercept_out` for a device's output lines, reads the `IRQ raise` and `IRQ lower` lines QEMU then sends from
@@ -8043,16 +8045,20 @@ through the FIFO, waiting for TXD or RXD before each and DONE after, with the co
 So a change of direction is a STOP and a START, not a repeated START, which the BSC can only make by starting the
 next segment between the last byte and the STOP: Linux times that, Zephyr doesn't, and nothing here does. ERR is a
 NACK, of the address if no byte had gone and of a byte if one had; CLKT a clock held too long; the FIFO is cleared
-and DONE, ERR and CLKT with it after every segment. The divider is the `clocks` node's 500 MHz over the node's
+and DONE, ERR and CLKT with it after every segment. A segment that never finishes, with neither DONE nor CLKT, is
+a timeout, after which the controller is disabled and waited for, a bounded time, to say it's no longer active. The divider is the `clocks` node's 500 MHz over the node's
 `clock-frequency`, with Zephyr's edge delays, which QEMU ignores: *model*. On BSC1, `i2c1` on `rpi_4b`, which is
 QEMU's `i2c-bus.1`, the test puts QEMU's models of four parts, each driven as Zephyr's driver for it:
 
 - **DS1307** (`RTC_DS1307`, QEMU's `ds1338`): the seven time registers in one read from a pointer, the CH bit
-  holding no time and started by `init`, as Zephyr's starts it, 12-hour hours read as such, a two-digit year as
-  2000 to 2099. A time is set in two writes, the date as the first of the new month and year, then all of it: QEMU's
-  model, as a chip that kept a calendar would, takes each register as it comes and normalises the date, so Zephyr's
-  one write of 31 December from 29 February made 3 December; the extra write is harmless to the real part, whose
-  registers are each their own. The test runs QEMU's calendar, from `-rtc base=2024-02-29T23:59:50`, through New
+  holding no time, 12-hour hours read as such, a two-digit year as 2000 to 2099. A chip that lost its battery comes
+  up with CH set, at 2000-01-01: Zephyr's `init` starts it, which makes that read as a time; here `init` leaves it
+  stopped and `get_time` says `TimeUnset` until `set_time`, whose seconds have CH clear, starts it. QEMU's model
+  ignores CH and starts with it clear, so that is *model*, against the host model with `init` in the way. A time is
+  set in two writes, the date as the first of the new month and year, then all of it, for QEMU's model, which takes
+  each register as it comes and normalises the date, so that Zephyr's one write of 31 December from 29 February made
+  3 December; the extra write is harmless to the real part, whose registers are each their own. If the second write
+  fails it's tried again, and then the registers read before are put back. The test runs QEMU's calendar, from `-rtc base=2024-02-29T23:59:50`, through New
   Year and 29 February 2028. CH and 12-hour form are *model*: QEMU ignores CH and is only ever written in 24 hours.
 - **TCA9548A** (`I2C_TCA954X`, QEMU's `pca9548`): each channel a `hermes,tca954x-channel` child, a bus whose
   transfers go out once the switch has that channel, told only when the channel changes, as Zephyr's remembers it,
@@ -8065,7 +8071,8 @@ QEMU's `i2c-bus.1`, the test puts QEMU's models of four parts, each driven as Ze
   ways from Zephyr's, for QEMU's model: MEAS_CFG is read and only its control bits changed, as Linux's driver does,
   as QEMU keeps whatever's written there, ready bits included, so Zephyr's whole-register write leaves no
   measurement ever ready; and the product ID, which QEMU's model doesn't answer for and reads as 0xff, is let pass
-  as that, where Zephyr's would refuse the part. Other rates of sampling, and their Kconfig: absent.
+  as that only on a node with `hermes,unanswered-product-id`, which the test's overlay gives it; a real part is held
+  to 0x10, as Zephyr's. Other rates of sampling, and their Kconfig: absent.
 - **PCA9554** (`GPIO_PCA_SERIES`, QEMU's `pca9554`), behind channel 5: INPUT, OUTPUT, POLARITY and CONFIG, OUTPUT and
   CONFIG cached as Zephyr's does, an output's level before it's made one, POLARITY cleared. Its outputs are held to
   the lines QEMU drives outside, by the bench's `outputs`, and its inputs driven by qtest. It has no pulls; its
@@ -8077,7 +8084,8 @@ channel, and the expander's pins both ways. `kcore_drivers3_test` has each part 
 
 **The CMOS clock as a counter.** Zephyr's `counter_cmos` on the same `motorola,mc146818` node `RTC_MC146818` drives:
 the calendar, read twice the same and not while it updates, decoded from whichever format firmware left it in by
-`CmosFormat`, and counted as seconds since 1970 at 1 Hz. It can't stop or take a top value or an alarm, as Zephyr's
+`CmosFormat`, and counted as seconds since 1970 at 1 Hz; a calendar that isn't one, or one always updating, is
+the last count again, not zero, as a count mustn't go back (*model*: QEMU's always holds a date). It can't stop or take a top value or an alarm, as Zephyr's
 can't. The two are each other's alternative, as in Zephyr: `COUNTER_CMOS` depends on `RTC_MC146818` being off.
 `tests/drivers/counter:cmos` on `qemu_x86_64`, with `-rtc base=2024-02-29T23:59:58`: the count is 1709251198 or just
 after, as Python's `calendar.timegm` has it, it goes a second at a time, and across QEMU's leap day.
@@ -8102,16 +8110,19 @@ GPIO's pending bits never cleared, an old edge taken for a new one, an input not
 falling and high levels as low, no pull-up, a pin left to its I/O function, every pin on pin 0's line, and a pin with no
 line taking an interrupt.
 
-Part 2's, `ci/mutation_test.py drivers3b:`, 51, all caught, one after a test was added for it (a switch that heard
-its byte but said it hadn't): STM32's output made one before its level, left open-drain, no pull-up and pull-down as
+Part 2's, `ci/mutation_test.py drivers3b:`, 64, all caught, one after a test was added for it (a switch that heard
+its byte but said it hadn't), 13 more after review (the DS1307's oscillator started by `init`, a failed set not tried
+again or not undone, the PM bit ignored; any part's 0xff taken as a DPS310's, c0, c00 and c10 unsigned; CLKT not seen
+or left for the next, the BSC left active or not waited for after a timeout; STM32's toggle; the CMOS count going to
+zero), and the BCM2711's order turned round: an output made one before its latch is set. The banks' shared lock has
+none, as no board here runs the BCM2711 with more than one CPU. The 49 kept of the first 51: STM32's output made one before its level, left open-drain, no pull-up and pull-down as
 up, never driven low, SYSCFG not told whose line, rising edges watched as falling, levels taken as edges, an old edge
 taken, another port's line taken and turned off, a handler taking every line, pending never cleared, configuring
-leaving the interrupt on or turning it off only after, and a line called for on every port; the BCM2711's driven
-before it's an output, its bank's offset and second registers forgotten, never cleared, toggled to where it was,
+leaving the interrupt on or turning it off only after, and a line called for on every port; the BCM2711's bank's offset and second registers forgotten, never cleared, toggled to where it was,
 pull-up as down, a field over its neighbours, interrupts taken; the BSC's change of direction not a new segment, a
 NACK not seen, every NACK the address's, DLEN one long, never a read, the divider the bitrate, a NACK left for the
-next; the DS1307's date set as it comes, a stopped clock read, twelve o'clock as twelve, the last century, the
-oscillator left stopped; the switch never told again, a switch that didn't hear taken as told, a channel's number for
+next; the DS1307's date set as it comes, a stopped clock read, twelve o'clock as twelve, the last century;
+the switch never told again, a switch that didn't hear taken as told, a channel's number for
 its bit; the PCA9554's output made one before its level, left an input, toggled high, polarity left inverted; the
 DPS310's MEAS_CFG written whole, c1 unsigned, pressure uncompensated, QEMU's product ID refused; and the CMOS
 counter's binary taken for BCD, 24 hours for 12, the century not read, and 2 Hz.
