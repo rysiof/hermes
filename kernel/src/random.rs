@@ -79,14 +79,35 @@ fn clock_seed() -> u64 {
 
 /// Asks the board's entropy device. The simulator's isn't used for this: it gives the same bytes on
 /// every run, which is no better than the clock, and would only make that harder to see.
+///
+/// One that's said it's failed for good isn't asked again: with the clock's seed, every number would otherwise ask
+/// it, and a source that retries before failing, as RNDRRS and the seed CSR do, would make each cost milliseconds.
+/// It's latched by taking the place of a source that hasn't been set, so it costs no RAM. One that's busy is asked
+/// again next time.
 #[cfg(not(CONFIG_ENTROPY_SIM))]
 fn board_entropy(buffer: &mut [u8]) -> usize {
+    use hermes_drivers::entropy::EntropyError;
     let device = crate::device::get("entropy0").filter(|device| device.is_ready());
     let source = device.and_then(hermes_drivers::entropy::of);
     match source.map(|source| source.fill(buffer)) {
         Some(Ok(())) => buffer.len(),
-        _ => 0,
+        Some(Err(EntropyError::Busy)) => 0,
+        Some(Err(EntropyError::Failed)) => {
+            let mut guard = KernelGuard::lock();
+            let state = STATE.get(&mut guard.token);
+            if state.source.is_none() {
+                state.source = Some(failed_board_entropy);
+            }
+            0
+        }
+        None => 0,
     }
+}
+
+/// What the board's entropy is once it's failed.
+#[cfg(not(CONFIG_ENTROPY_SIM))]
+fn failed_board_entropy(_buffer: &mut [u8]) -> usize {
+    0
 }
 
 #[cfg(CONFIG_ENTROPY_SIM)]
