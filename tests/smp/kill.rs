@@ -33,8 +33,10 @@ fn busy() {
             2 => {
                 let _ = UNITS.take(Timeout::Ticks(1));
             }
+            // Held across a wait: an ended thread that went on to take it would keep it for good.
             3 => {
                 if LOCK.lock(Timeout::Forever).is_ok() {
+                    sleep_ticks(1);
                     let _ = LOCK.unlock();
                 }
             }
@@ -65,6 +67,23 @@ fn spinning() {
 
 hermes::thread!(SPINNING, stack = 8192, priority = 5, spinning);
 
+static SAW_ITSELF_ENDED: AtomicU32 = AtomicU32::new(0);
+
+/// With interrupts masked, so nothing but the kernel lock can stop it, it asks after itself until it's ended.
+fn masked() {
+    use hermes::{Arch, Cpu};
+    STARTED.store(ROUND.load(SeqCst), SeqCst);
+    let me = usize::from(hermes::thread::current().0);
+    let _key = Cpu::irq_lock();
+    loop {
+        if hermes::thread::info(me).is_some_and(|info| info.status == hermes::thread::ThreadStatus::Exited) {
+            SAW_ITSELF_ENDED.fetch_add(1, SeqCst);
+        }
+    }
+}
+
+hermes::thread!(MASKED, stack = 8192, priority = 5, masked);
+
 hermes::ktest! {
     // verifies: HRM-THREAD-005
     fn a_thread_ended_in_the_middle_of_kernel_calls_stays_ended() {
@@ -87,6 +106,22 @@ hermes::ktest! {
         LOCK.lock(Timeout::NoWait).expect("the mutex was left held");
         LOCK.unlock().unwrap();
         assert_eq!(current_cpu(), 0);
+    }
+
+    // verifies: HRM-THREAD-005
+    fn a_thread_ended_makes_no_kernel_call_after() {
+        set_current_cpu_mask(cpu_bit(0));
+        MASKED.set_cpu_mask(cpu_bit(1));
+        for round in 2 * ROUNDS + 1..=2 * ROUNDS + 20 {
+            ROUND.store(round, SeqCst);
+            MASKED.start();
+            while STARTED.load(SeqCst) != round {
+                core::hint::spin_loop();
+            }
+            MASKED.abort();
+            assert!(MASKED.is_finished());
+        }
+        assert_eq!(SAW_ITSELF_ENDED.load(SeqCst), 0, "an ended thread's kernel call went ahead");
     }
 
     // verifies: HRM-THREAD-005

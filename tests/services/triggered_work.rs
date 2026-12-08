@@ -152,6 +152,33 @@ hermes::ktest! {
         until(|| RUNS.load(SeqCst) == 10);
     }
 
+    fn a_wait_replaced_by_one_ready_already_leaves_nothing_registered() {
+        static ON_EITHER: TriggeredWork<1> = TriggeredWork::new(handler_either);
+        fn handler_either() {
+            RUNS.fetch_add(1, SeqCst);
+        }
+        reset();
+        ON_EITHER.submit([PollEvent::semaphore(&OTHER)], Timeout::Forever).unwrap();
+        SEMAPHORE.give();
+        ON_EITHER.submit([PollEvent::semaphore(&SEMAPHORE)], Timeout::Forever).unwrap();
+        assert_eq!(RUNS.load(SeqCst), 1);
+        // The whole table is free for main's own poll, which times out rather than finding no room: the wait
+        // replaced has nothing left in it, before anything it waited for could have cleared it.
+        SEMAPHORE.take(Timeout::NoWait).unwrap();
+        let mut all = [
+            PollEvent::semaphore(&SEMAPHORE),
+            PollEvent::semaphore(&OTHER),
+            PollEvent::semaphore(&SEMAPHORE),
+            PollEvent::semaphore(&OTHER),
+            PollEvent::semaphore(&SEMAPHORE),
+            PollEvent::semaphore(&OTHER),
+        ];
+        assert_eq!(hermes::poll::poll(&mut all, Timeout::Ticks(1)), Err(PollError::TimedOut));
+        OTHER.give();
+        sleep(10);
+        assert_eq!(RUNS.load(SeqCst), 1, "the wait it replaced ran it");
+    }
+
     fn once_fired_it_is_the_queues_until_it_starts() {
         reset();
         SLOW.start();
