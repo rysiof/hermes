@@ -306,6 +306,16 @@ impl WorkQueue {
         (work.handler)();
         #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
         self.returned.store(true, core::sync::atomic::Ordering::Release);
+        // The timer's interrupt, as if it came in just here.
+        #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT_TEST_HOOK)]
+        {
+            use crate::Arch;
+            let key = crate::Cpu::irq_lock();
+            crate::irq::direct_header();
+            Delayed::expired(self);
+            crate::irq::direct_footer(false);
+            crate::Cpu::irq_unlock(key);
+        }
         let mut guard = KernelGuard::lock();
         #[cfg(CONFIG_WORKQUEUE_WORK_TIMEOUT)]
         self.stop_timing(&mut guard);

@@ -1,5 +1,5 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS", "PORT_BOARDS", "REAL_BOARDS")
+load("//build:registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS", "PORT_BOARDS", "REAL_BOARDS", "SMP_BOARDS")
 
 hermes_test(
     name = "workq",
@@ -16,4 +16,13 @@ hermes_test(
     srcs = ["timeout.rs"],
     boards = ALL_QEMU_BOARDS + PORT_BOARDS + REAL_BOARDS,
     conf = "timeout.conf",
+)
+
+# An item whose time runs out just as it returns isn't held to have overrun: the test hook runs the timeout in
+# that window every time. §7.70.
+hermes_test(
+    name = "timeout_race",
+    srcs = ["timeout_race.rs"],
+    boards = ALL_BOARDS + SMP_BOARDS,
+    conf = "timeout_race.conf",
 )

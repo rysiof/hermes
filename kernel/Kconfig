@@ -743,6 +743,15 @@ config WORKQUEUE_WORK_TIMEOUT
 	  WorkQueue::overran, and its queue's thread is ended from the timer's interrupt,
 	  wherever it's got to, as Zephyr's does. See section 7.70 of docs/DESIGN.md.
 
+config WORKQUEUE_WORK_TIMEOUT_TEST_HOOK
+	bool "Have each item's time run out just as it returns"
+	depends on WORKQUEUE_WORK_TIMEOUT
+	help
+	  For tests only. Between an item returning and its queue's thread taking
+	  the kernel lock to say so, runs the queue's timeout as the timer's
+	  interrupt would: the race an item finishing just in time is in, every
+	  time.
+
 config SYSTEM_WORKQUEUE_WORK_TIMEOUT_MS
 	int "Longest an item may run on the system work queue, in milliseconds; 0 for no limit"
 	default 0
