@@ -7867,6 +7867,20 @@ heuristic, not Hermes's; the linker script now puts the entry code straight afte
 pointer's page with that on, as it was before, and `arch_conformance` checks it's there on every Cortex-M. Mutations: a
 device keeping its deinit function in RAM, and the entry code left wherever the linker puts it, both caught.
 
+*Then the M33's user test* failed `user_mode_is_preempted_by_the_timer` (13 runs in 15): its spinner hadn't run 5 ms
+after it was started, with the same TLB flushes of 16 MB. With QEMU's debug information the cause is QEMU's (10.1.5):
+`tlb_set_page_full` counts out a page it finds in the victim TLB, which was counted out already when it went there, and
+an MMIO page's entry is never found there, as `victim_tlb_hit` compares its flags too. So a store to the system control
+space's page (0xe000ec00) that has to refill it, after an instruction fetch from a page in the same TLB slot (the code
+at 0xec00 in its 256 KB window, at the TLB's first size) pushed it out, takes the count of entries below zero; at the
+next flush it reads as huge, and the TLB doubles to its largest, about every flush, for good. Choosing an MPU region
+with RNR and then writing RBAR and RLAR or RASR, separate stores with a fetch between, was that pattern wherever the
+driver's code landed in that slot: the M7's `deactivate` at 0xef3e and the M33's `activate` at 0x1000ebc6. Both MPU
+drivers now write RNR, RBAR and RLAR (or RASR) in one store-multiple, the Armv7-M's turning the region off at its old
+base first, from a copy of the bases, and the Armv8-M's only turns off the regions the last domain turned on. With
+`activate` wholly in that slot, the count never goes below zero, the flushes stay at a few hundred bytes, the user
+test passes 30 in 30, and the loader test, rebuilt at 7921886's layout with only this, finishes in 0.3 s.
+
 ### 7.71 On-chip drivers on QEMU's models, round 3: entropy sources, SiFive's watchdog and GPIO
 
 The real boards and SoC-like machines of §7.26 and §7.62 had their UARTs and timers driven and little else, though QEMU
