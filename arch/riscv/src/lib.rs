@@ -813,6 +813,8 @@ global_asm!(
     .equ MEDELEG_GUEST, (1 << 10) | (1 << 20) | (1 << 21) | (1 << 22) | (1 << 23)
     .equ HERMES_HYP, {hyp}
     .equ HERMES_SSTC, {sstc}
+    .equ HERMES_SSEED, {sseed}
+    .equ MSECCFG_SSEED, 1 << 9
     .equ MIP_STIP, 1 << 5
     .equ MIE_MTIE, 1 << 7
     .equ MSTATUS_MPP_S, 1 << 11
@@ -846,6 +848,11 @@ __shim_start:
     li t0, 1
     slli t0, t0, 63
     csrs menvcfg, t0
+    .endif
+    .if HERMES_SSEED
+    # Zkr's seed CSR, for supervisor mode to take entropy from, which only machine mode can otherwise.
+    li t0, MSECCFG_SSEED
+    csrs 0x747, t0
     .endif
     la t0, __shim_stack_top
     csrw mscratch, t0
@@ -927,6 +934,7 @@ __shim_stack_top:
     mtimecmp = const MTIMECMP_ADDRESS,
     hyp = const cfg!(CONFIG_RISCV_ISA_EXT_H) as u32,
     sstc = const cfg!(CONFIG_RISCV_ISA_EXT_SSTC) as u32,
+    sseed = const cfg!(CONFIG_ENTROPY_RISCV_ZKR) as u32,
     fpu = const FPU as u32,
 );
 

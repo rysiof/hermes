@@ -17,6 +17,12 @@ fn hermes_bus_wait() -> bool {
     false
 }
 
+/// `k_busy_wait`, for drivers.
+#[unsafe(no_mangle)]
+fn hermes_busy_wait_us(us: u32) {
+    crate::time::busy_wait_us(u64::from(us));
+}
+
 /// Whether the caller can sleep until an interrupt wakes it, which a handler can't, nor anything with
 /// no threads.
 #[cfg(CONFIG_SPI_PL022_INTERRUPT)]

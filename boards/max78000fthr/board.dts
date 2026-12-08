@@ -66,6 +66,15 @@
             pinmux = <0 0 1>, <0 1 1>;
         };
 
+        /* Zephyr's zephyr,entropy, disabled as in Zephyr's max32xxx.dtsi. TRNG's bit, 2, in PCLKDIS1, which QEMU's
+         * GCR doesn't have: its TRNG works ungated. */
+        entropy0: trng@4004d000 {
+            compatible = "adi,max32-trng";
+            reg = <0x4004d000 0x1000>;
+            clock-gate = <0x48 2>;
+            status = "disabled";
+        };
+
         nvic: interrupt-controller@e000e100 {
             compatible = "arm,armv7m-nvic";
             reg = <0xe000e100 0xc00>;

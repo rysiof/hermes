@@ -1,0 +1,8 @@
+/* The seed CSR as entropy0, in place of virtio's. */
+/delete-node/ &entropy0;
+
+/ {
+    entropy0: zkr {
+        compatible = "hermes,riscv-zkr";
+    };
+};

@@ -1,0 +1,10 @@
+description: Analog Devices MAX32 TRNG
+compatible: "adi,max32-trng"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  clock-gate:
+    type: array
+    required: true
+    description: The offset in GCR of its PCLKDIS register, and its bit there, as for the UART.

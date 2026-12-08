@@ -35,6 +35,7 @@ pub mod dma;
 pub mod dsp;
 pub mod eeprom;
 pub mod elf;
+pub mod entropy;
 pub mod esc;
 pub mod ethercat;
 pub mod ethernet;

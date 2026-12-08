@@ -1,0 +1,5 @@
+description: >
+  RISC-V Zkr's seed CSR as an entropy device: Zephyr's ENTROPY_RISCV_ZKR, which Zephyr has with no node. On
+  QEMU's harts with `zkr=true`.
+compatible: "hermes,riscv-zkr"
+include: base.yaml

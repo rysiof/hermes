@@ -81,7 +81,8 @@ fn clock_seed() -> u64 {
 /// every run, which is no better than the clock, and would only make that harder to see.
 #[cfg(not(CONFIG_ENTROPY_SIM))]
 fn board_entropy(buffer: &mut [u8]) -> usize {
-    let source = crate::device::get("entropy0").and_then(hermes_drivers::entropy::of);
+    let device = crate::device::get("entropy0").filter(|device| device.is_ready());
+    let source = device.and_then(hermes_drivers::entropy::of);
     match source.map(|source| source.fill(buffer)) {
         Some(Ok(())) => buffer.len(),
         _ => 0,

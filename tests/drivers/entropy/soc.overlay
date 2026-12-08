@@ -1,0 +1,4 @@
+/* The board's own generator, which each board that has one labels entropy0. */
+&entropy0 {
+    status = "okay";
+};
