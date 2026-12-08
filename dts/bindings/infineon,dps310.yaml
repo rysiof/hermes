@@ -1,0 +1,7 @@
+description: Infineon DPS310 barometric pressure and temperature sensor, on I2C
+compatible: "infineon,dps310"
+include: base.yaml
+on-bus: i2c
+properties:
+  reg:
+    required: true

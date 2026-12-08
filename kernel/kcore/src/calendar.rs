@@ -27,6 +27,8 @@ pub enum RtcError {
     InPast,
     /// The hardware holds something that isn't a date, as when its battery has died.
     TimeUnset,
+    /// The bus to the clock failed.
+    Io,
 }
 
 const SECONDS_PER_DAY: u64 = 86_400;

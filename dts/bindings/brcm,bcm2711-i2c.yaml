@@ -1,0 +1,16 @@
+description: >
+  Broadcom's BSC I2C controller, as on the BCM2711, polled: its divider is from the core clock `clocks` names.
+compatible: "brcm,bcm2711-i2c"
+include: base.yaml
+bus: i2c
+properties:
+  reg:
+    required: true
+  interrupts:
+    description: Its line, which the three BSCs QEMU has share; left alone, as it's polled.
+  clocks:
+    type: phandle
+    required: true
+  clock-frequency:
+    type: int
+    default: 100000

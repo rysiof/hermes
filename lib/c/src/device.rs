@@ -101,6 +101,7 @@ mod gpio {
             GpioError::NotOutput => -code::EPERM,
             GpioError::NoCallbackSlot => -code::ENOMEM,
             GpioError::Busy => -code::EBUSY,
+            GpioError::Io => -code::EIO,
             GpioError::Unsupported | GpioError::NoSuchCallback => -code::ENOTSUP,
         }
     }

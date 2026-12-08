@@ -1,0 +1,9 @@
+description: >
+  A channel of a TCA954x I2C switch, a bus of its own: its `reg` is its number. Zephyr's are its switch's
+  binding's children, with no compatible of their own.
+compatible: "hermes,tca954x-channel"
+include: base.yaml
+bus: i2c
+properties:
+  reg:
+    required: true

@@ -6,6 +6,7 @@
 
 pub mod bcm2711;
 pub mod latch;
+pub mod pca95xx;
 pub mod pl061;
 pub mod sifive;
 pub mod sim;
@@ -24,8 +25,11 @@ pub enum GpioError {
     NoCallbackSlot,
     /// That callback isn't registered.
     NoSuchCallback,
-    /// What the pin needs is another pin's, as an STM32's EXTI line is.
+    /// What the pin needs is another pin's, as an STM32's EXTI line is; or, for a port on a bus, the bus is
+    /// another thread's, and this caller can't wait for it.
     Busy,
+    /// The bus the port is on failed.
+    Io,
 }
 
 /// What pulls a line when nothing drives it.

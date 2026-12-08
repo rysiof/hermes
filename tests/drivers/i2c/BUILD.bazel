@@ -39,3 +39,26 @@ hermes_test(
     boards = ["qemu_x86_64"],
     deps = ["//drivers"],
 )
+
+# QEMU's BSC1 on the Pi 4, with its models of a DS1338, a PCA9548 and, behind that, a DPS310 and a PCA9554. The bench
+# watches and drives the PCA9554's pins.
+hermes_test(
+    name = "bcm2711",
+    srcs = ["bcm2711.rs"],
+    boards = ["rpi_4b"],
+    bench = True,
+    overlay = "bcm2711.overlay",
+    qemu_args = [
+        "-rtc",
+        "base=2024-02-29T23:59:50",
+        "-device",
+        "ds1338,bus=i2c-bus.1,address=0x68",
+        "-device",
+        "pca9548,bus=i2c-bus.1,address=0x70",
+        "-device",
+        "dps310,bus=i2c.3,address=0x77",
+        "-device",
+        "pca9554,bus=i2c.5,address=0x20,id=expander",
+    ],
+    timeout_secs = 60,
+)

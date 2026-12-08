@@ -2,8 +2,10 @@
 //! in `hermes_drivers::i2c` only open registers.
 
 pub mod bitbang;
+pub mod bsc;
 pub mod sim;
 pub mod smbus;
+pub mod tca954x;
 
 /// Why a transfer failed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

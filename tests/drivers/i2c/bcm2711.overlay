@@ -1,0 +1,41 @@
+/* BSC1, with what the test puts on QEMU's bus for it: a DS1307 (QEMU's ds1338), a TCA9548A (its pca9548) with a
+ * DPS310 behind channel 3 and a PCA9554 behind channel 5. */
+&i2c1 {
+    status = "okay";
+
+    rtc0: rtc@68 {
+        compatible = "maxim,ds1307";
+        reg = <0x68>;
+    };
+
+    mux: switch@70 {
+        compatible = "ti,tca9548a";
+        reg = <0x70>;
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        mux_3: channel@3 {
+            compatible = "hermes,tca954x-channel";
+            reg = <3>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+
+            pressure: sensor@77 {
+                compatible = "infineon,dps310";
+                reg = <0x77>;
+            };
+        };
+
+        mux_5: channel@5 {
+            compatible = "hermes,tca954x-channel";
+            reg = <5>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+
+            expander: gpio@20 {
+                compatible = "nxp,pca9554";
+                reg = <0x20>;
+            };
+        };
+    };
+};

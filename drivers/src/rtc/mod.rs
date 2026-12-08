@@ -104,6 +104,8 @@ impl<T: SecondsClock> Rtc for T {
     }
 }
 
+#[cfg(CONFIG_RTC_DS1307)]
+pub mod ds1307;
 #[cfg(CONFIG_RTC_GOLDFISH)]
 pub mod goldfish;
 #[cfg(CONFIG_RTC_MC146818)]
