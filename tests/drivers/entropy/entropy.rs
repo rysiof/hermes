@@ -58,7 +58,8 @@ hermes::ktest! {
             ones += byte.count_ones();
         }
         let expected = (LONG / 256) as u32;
-        let chi_squared: u32 = counts.iter().map(|count| u32::from(*count).abs_diff(expected).pow(2)).sum::<u32>() / expected;
+        let squares: u32 = counts.iter().map(|count| u32::from(*count).abs_diff(expected).pow(2)).sum();
+        let chi_squared = squares / expected;
         assert!(chi_squared < 400, "chi-squared {chi_squared}");
         let bits = 8 * LONG as u32;
         assert!(ones.abs_diff(bits / 2) < 6 * DEVIATION, "{ones} of {bits} bits set");
