@@ -2575,6 +2575,10 @@ MUTATIONS = [
  ('drivers3b: sensor dps310 c1 unsigned', 'kernel/kcore/src/sensor/dps310.rs', '            c1: signed((r(1) & 0xf) << 8 | r(2), 12),', '            c1: ((r(1) & 0xf) << 8 | r(2)) as i32,', '//tests/drivers/i2c:bcm2711_rpi_4b'),
  ('drivers3b: sensor dps310 pressure uncompensated', 'kernel/kcore/src/sensor/dps310.rs', 'self.coefficients.pressure(pressure, temperature)', 'self.coefficients.pressure(pressure, 0)', '//tests/drivers/i2c:bcm2711_rpi_4b'),
  ("drivers3b: sensor dps310 qemu's product id refused", 'kernel/kcore/src/sensor/dps310.rs', '        if product != PRODUCT && product != 0xff {', '        if product != PRODUCT {', '//tests/drivers/i2c:bcm2711_rpi_4b'),
+ ('drivers3b: counter cmos binary taken for bcd', 'drivers/src/counter/cmos.rs', '                    binary: b & B_BINARY != 0,', '                    binary: true,', '//tests/drivers/counter:cmos_qemu_x86_64'),
+ ('drivers3b: counter cmos 24 hours taken for 12', 'drivers/src/counter/cmos.rs', '                    hours_24: b & B_24_HOURS != 0,', '                    hours_24: false,', '//tests/drivers/counter:cmos_qemu_x86_64'),
+ ('drivers3b: counter cmos the century not read', 'drivers/src/counter/cmos.rs', '            century: self.read_register(CENTURY),', '            century: 0x19,', '//tests/drivers/counter:cmos_qemu_x86_64'),
+ ('drivers3b: counter cmos at 2 hz', 'drivers/src/counter/cmos.rs', '    fn frequency(&self) -> u64 {\n        1\n', '    fn frequency(&self) -> u64 {\n        2\n', '//tests/drivers/counter:cmos_qemu_x86_64'),
 ]
 
 def host_test_limit(target):

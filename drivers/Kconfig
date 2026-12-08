@@ -1032,6 +1032,15 @@ config COUNTER_CMSDK_DUALTIMER
 	default y
 	depends on COUNTER && DT_HAS_ARM_CMSDK_DTIMER_ENABLED
 
+config COUNTER_CMOS
+	bool "The PC's CMOS clock as a counter of seconds"
+	default y
+	depends on COUNTER && DT_HAS_MOTOROLA_MC146818_ENABLED && !RTC_MC146818
+	help
+	  Zephyr's name, for its counter_cmos: the node's driver where
+	  RTC_MC146818 isn't, as Zephyr's two drivers of it are each other's
+	  alternative.
+
 config COUNTER_HPET
 	bool "High Precision Event Timer"
 	default y
