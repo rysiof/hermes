@@ -19,7 +19,7 @@ fn hermes_bus_wait() -> bool {
 
 /// `k_busy_wait`, for drivers.
 #[unsafe(no_mangle)]
-fn hermes_busy_wait_us(us: u32) {
+fn hermes_driver_busy_wait_us(us: u32) {
     crate::time::busy_wait_us(u64::from(us));
 }
 

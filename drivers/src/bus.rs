@@ -14,14 +14,14 @@ unsafe extern "Rust" {
     /// Lets something else run for a while, as a bus is in use. False if the caller can't wait.
     safe fn hermes_bus_wait() -> bool;
     /// Spins for at least that many microseconds, as Zephyr's `k_busy_wait`, anywhere.
-    safe fn hermes_busy_wait_us(us: u32);
+    safe fn hermes_driver_busy_wait_us(us: u32);
     /// A device by its devicetree path. Drivers are below the kernel's list of them, so they ask.
     safe fn hermes_device_at_path(path: &str) -> Option<&'static Device>;
 }
 
 /// Spins for at least `us` microseconds on the system timer, without giving up the CPU: from a handler too.
 pub fn busy_wait_us(us: u32) {
-    hermes_busy_wait_us(us);
+    hermes_driver_busy_wait_us(us);
 }
 
 /// Registers in memory.

@@ -7899,7 +7899,7 @@ re-export. RNDRRS and the seed CSR are instructions, which Zephyr has as devices
 one, `hermes,arm64-rng` or `hermes,riscv-zkr`, and a test's overlay puts it in virtio's place as `entropy0`.
 `fill_from` is Zephyr's loop for both: a look that finds nothing is retried up to `_MAX_RETRIES` times in a row, with a
 busy wait of `_RETRY_WAIT_USEC` between, counted again from each value, and DEAD fails at once. A busy wait is the
-kernel's `busy_wait_us`, which drivers reach by a hook, `hermes_busy_wait_us`, as they do the bus's wait. RNDRRS is
+kernel's `busy_wait_us`, which drivers reach by a hook, `hermes_driver_busy_wait_us`, as they do the bus's wait. RNDRRS is
 read by its encoding, `s3_3_c2_c4_1`, success being NZCV's Z clear. A CPU without FEAT_RNG would take it as undefined, so
 the device's init reads ID_AA64ISAR0_EL1's RNDR field and leaves the device not ready if it's 0, and `fill` asks again
 for whoever didn't look: on `qemu_arm64`'s A53, `tests/drivers/entropy:rndr_absent` sees it not ready, a fill fail
