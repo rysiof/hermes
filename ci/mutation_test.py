@@ -2514,6 +2514,15 @@ MUTATIONS = [
  ('drivers3: wdt sifive one left running at boot', 'kernel/kcore/src/watchdog.rs', '        pub fn init(&mut self) {\n            self.write(WDOGCFG, 0);', '        pub fn init(&mut self) {', '//kernel/kcore:kcore_drivers3_test'),
  ('drivers3: wdt sifive rounded below its window', 'kernel/kcore/src/watchdog.rs', '        if (compare << scale) * 1000 < u64::from(window.min_ms) * hz {', '        if false {', '//kernel/kcore:kcore_drivers3_test'),
  ('drivers3: wdt sifive a coarser scale than needed', 'kernel/kcore/src/watchdog.rs', '        let scale = (0..=SCALE_MAX)\n', '        let scale = (1..=SCALE_MAX)\n', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3: gpio sifive pending never cleared', 'kernel/kcore/src/gpio/sifive.rs', '            if found != 0 {\n                self.regs.write(pending, found);', '            if found != 0 {', '//tests/drivers/gpio:sifive_qemu_riscv32_xip'),
+ ('drivers3: gpio sifive an old edge taken for a new one', 'kernel/kcore/src/gpio/sifive.rs', '        for (_, pending) in KINDS {\n            self.regs.write(pending, mask);\n        }\n', '', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3: gpio sifive an input not let in', 'kernel/kcore/src/gpio/sifive.rs', '        self.update(INPUT_EN, mask, true);', '        self.update(INPUT_EN, mask, false);', '//tests/drivers/gpio:sifive_qemu_sifive_u'),
+ ('drivers3: gpio sifive rising edges watched as falling', 'kernel/kcore/src/gpio/sifive.rs', '            Sense::Edge { high: true } => &[RISE_IE],', '            Sense::Edge { high: true } => &[FALL_IE],', '//tests/drivers/gpio:sifive_qemu_riscv32_xip'),
+ ('drivers3: gpio sifive high levels watched as low', 'kernel/kcore/src/gpio/sifive.rs', '            Sense::Level { high: true } => &[HIGH_IE],', '            Sense::Level { high: true } => &[LOW_IE],', '//tests/drivers/gpio:sifive_qemu_sifive_u'),
+ ('drivers3: gpio sifive no pull-up', 'kernel/kcore/src/gpio/sifive.rs', '        self.update(PUE, mask, config.pull == Pull::Up);', '        self.update(PUE, mask, false);', '//tests/drivers/gpio:sifive_qemu_riscv32_xip'),
+ ('drivers3: gpio sifive left to an i/o function', 'kernel/kcore/src/gpio/sifive.rs', '        self.update(IOF_EN, mask, false);\n', '', '//kernel/kcore:kcore_drivers3_test'),
+ ("drivers3: gpio sifive every pin on pin 0's line", 'kernel/src/gpio.rs', '                    records[index].line = node::IRQ + PINS[index];', '                    records[index].line = node::IRQ;', '//tests/drivers/gpio:sifive_qemu_sifive_u'),
+ ('drivers3: gpio sifive a pin with no line takes an interrupt', 'drivers/src/gpio/sifive.rs', '        if mode != PinInterrupt::Disabled && (pin >= 32 || self.irq_pins & 1 << pin == 0) {', '        if false {', '//tests/drivers/gpio:sifive_qemu_riscv32_xip'),
 ]
 
 def host_test_limit(target):

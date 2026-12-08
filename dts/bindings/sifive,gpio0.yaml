@@ -1,0 +1,19 @@
+description: >
+  SiFive GPIO, a line to the interrupt controller for each pin, one after the other from the first given here.
+  Zephyr's binding lists every pin's line; here `interrupts` is pin 0's, and `hermes,irq-pins` says which pins'
+  lines to connect, as a machine with 16 KiB hasn't handlers to spare for all 32.
+compatible: "sifive,gpio0"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  ngpios:
+    type: int
+    required: true
+    description: How many pins it has.
+  hermes,irq-pins:
+    type: array
+    required: true
+    description: The pins whose interrupt lines are connected, which are the only ones that can interrupt.

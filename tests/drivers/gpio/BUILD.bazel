@@ -28,6 +28,16 @@ hermes_test(
     timeout_secs = 60,
 )
 
+# QEMU's SiFive GPIO, on sifive_e and sifive_u. The bench moves its inputs.
+hermes_test(
+    name = "sifive",
+    srcs = ["sifive.rs"],
+    boards = ["qemu_riscv32_xip", "qemu_sifive_u"],
+    bench = True,
+    overlay = "sifive.overlay",
+    timeout_secs = 60,
+)
+
 # QEMU's model of the MPS2's FPGA. Its CMSDK GPIO blocks are only placeholders there.
 hermes_test(
     name = "fpgaio",

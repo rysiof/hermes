@@ -50,6 +50,18 @@
             status = "disabled";
         };
 
+        /* GPIO0, its 32 pins' lines the PLIC's 8 to 39; four of them connected, which is what 16 KiB has
+         * handlers for. Disabled, for an image that wants it to enable. */
+        gpio0: gpio@10012000 {
+            compatible = "sifive,gpio0";
+            reg = <0x10012000 0x1000>;
+            interrupt-parent = <&plic>;
+            interrupts = <8 HERMES_IRQ_PRIO_DEFAULT>;
+            ngpios = <32>;
+            hermes,irq-pins = <0 1 2 3>;
+            status = "disabled";
+        };
+
         clint: timer@2000000 {
             compatible = "riscv,clint0";
             reg = <0x2000000 0x10000>;

@@ -107,6 +107,18 @@
             reg = <0x10060000 0x1000>;
         };
 
+        /* The same block as a GPIO port, its 16 pins' lines the PLIC's 7 to 22. Pin 10 is the restart: not one
+         * to drive. Disabled, for an image that wants it to enable. */
+        gpio0: gpio-port@10060000 {
+            compatible = "sifive,gpio0";
+            reg = <0x10060000 0x1000>;
+            interrupt-parent = <&plic>;
+            interrupts = <7 HERMES_IRQ_PRIO_DEFAULT>;
+            ngpios = <16>;
+            hermes,irq-pins = <0 1 2 3 4 5 6 7 8 9 11 12 13 14 15>;
+            status = "disabled";
+        };
+
         clint: timer@2000000 {
             compatible = "riscv,clint0";
             reg = <0x2000000 0x10000>;

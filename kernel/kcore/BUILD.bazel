@@ -171,6 +171,7 @@ rust_test(
     args = [
         "entropy::",
         "watchdog::sifive",
+        "gpio::sifive",
     ],
     crate = ":kcore",
     edition = "2024",
