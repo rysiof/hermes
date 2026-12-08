@@ -7867,6 +7867,123 @@ heuristic, not Hermes's; the linker script now puts the entry code straight afte
 pointer's page with that on, as it was before, and `arch_conformance` checks it's there on every Cortex-M. Mutations: a
 device keeping its deinit function in RAM, and the entry code left wherever the linker puts it, both caught.
 
+### 7.71 On-chip drivers on QEMU's models, round 3: entropy sources, SiFive's watchdog and GPIO
+
+The real boards and SoC-like machines of §7.26 and §7.62 had their UARTs and timers driven and little else, though QEMU
+10.1.5 models more of each. This round ports the Zephyr drivers for what it models, each held to QEMU's model, the
+stranger, with Zephyr's compatibles and Kconfig names; QEMU's `hw/` source (10.1.5's tarball, sha256
+`1f1209b4db82e6c4417eaf6e7e0b073563572a042d9fb7492b084ba65a9c0693`, read outside the repository) settled what each model
+does. The brief's list was longer than one round: it went in order and stopped after the third item, and the rest is
+*absent* below, with why.
+
+| What | Where | Kconfig, compatible | Against | State |
+|---|---|---|---|---|
+| Arm's FEAT_RNG, RNDRRS, retried as Zephyr's | `hermes_kcore::entropy::fill_from`, `hermes_drivers::entropy::arm64_rng` | `ENTROPY_ARM64_RNG`, `_MAX_RETRIES`, `_RETRY_WAIT_USEC`; `hermes,arm64-rng` | `-cpu max` on `qemu_arm64_max`; a Cortex-A53 without it, left not ready | runs |
+| RISC-V Zkr's seed CSR: ES16, BIST and WAIT retried, DEAD | `hermes_kcore::entropy::zkr_seed`, `hermes_drivers::entropy::riscv_zkr` | `ENTROPY_RISCV_ZKR`, `_MAX_RETRIES`, `_RETRY_WAIT_USEC`; `hermes,riscv-zkr` | `zkr=true` harts on `qemu_riscv32`, `qemu_riscv64`, and `qemu_riscv64_sv39` in supervisor mode | runs |
+| A source that's slow, or never ready, or dead | the same | | host draws | model |
+| nRF51's RNG, polled | `hermes_kcore::entropy::nrf_rng`, `hermes_drivers::entropy::nrf5` | `ENTROPY_NRF5_RNG`, `ENTROPY_NRF5_BIAS_CORRECTION`; `nordic,nrf-rng` | `microbit`, `qemu_cortex_m0` | runs; bias correction *model* |
+| MAX78000's TRNG | `hermes_kcore::entropy::max32_trng`, `hermes_drivers::entropy::max32` | `ENTROPY_MAX32_TRNG`; `adi,max32-trng` | `max78000fthr` | runs; its clock gate *not checked* |
+| BCM2835's RNG | `hermes_kcore::entropy::bcm2835_rng`, `hermes_drivers::entropy::bcm2835` | `ENTROPY_BRCM_BCM2835_RNG`; `brcm,bcm2835-rng` | `raspi3b`, `qemu_raspi3b` | runs; warm-up and FIFO pacing *model* |
+| SiFive's watchdog, resets | `hermes_kcore::watchdog::sifive`, `hermes_drivers::watchdog::sifive` | `WDT_SIFIVE`; `sifive,wdt` | `sifive_e`'s AON block, `qemu_riscv32_xip` | runs |
+| SiFive's GPIO, with interrupts | `hermes_kcore::gpio::sifive`, `hermes_drivers::gpio::sifive` | `GPIO_SIFIVE`; `sifive,gpio0` | `sifive_e` (32 pins) and `sifive_u` (16) | runs |
+| BCM2711's RNG200 on `rpi_4b`; the rest of the brief, items 3 to 8 but SiFive's GPIO | | | | absent |
+
+Each symbol builds what it names. The SoCs' nodes are on their boards, disabled, for an image to enable, as Zephyr's
+SoC files have them: `qemu_cortex_m0`'s RNG, `max78000fthr`'s TRNG and `qemu_raspi3b`'s RNG each labelled `entropy0`,
+which is where `hermes::random` and the CSPRNG look; `qemu_riscv32_xip`'s watchdog and GPIO, and `qemu_sifive_u`'s GPIO,
+a second node on the block its `sifive,gpio-restart` already names. Nothing changes for an image that leaves them off,
+on the 16 KiB boards included.
+
+**Entropy.** Every source fills all of what's asked or fails, `EntropyError` now `hermes_kcore`'s, which drivers
+re-export. RNDRRS and the seed CSR are instructions, which Zephyr has as devices with no node; here a node says to have
+one, `hermes,arm64-rng` or `hermes,riscv-zkr`, and a test's overlay puts it in virtio's place as `entropy0`.
+`fill_from` is Zephyr's loop for both: a look that finds nothing is retried up to `_MAX_RETRIES` times in a row, with a
+busy wait of `_RETRY_WAIT_USEC` between, counted again from each value, and DEAD fails at once. A busy wait is the
+kernel's `busy_wait_us`, which drivers reach by a hook, `hermes_busy_wait_us`, as they do the bus's wait. RNDRRS is
+read by its encoding, `s3_3_c2_c4_1`, success being NZCV's Z clear. A CPU without FEAT_RNG would take it as undefined, so
+the device's init reads ID_AA64ISAR0_EL1's RNDR field and leaves the device not ready if it's 0, and `fill` asks again
+for whoever didn't look: on `qemu_arm64`'s A53, `tests/drivers/entropy:rndr_absent` sees it not ready, a fill fail
+rather than fault, `hermes::random` fall back to the clock, and the CSPRNG refuse. `hermes::random` now takes `entropy0`
+only once it's ready. The seed CSR has to be written as it's read, `csrrw` of zero, and only its low 32 bits count on
+RV64; ES16 gives sixteen bits, BIST and WAIT nothing yet. Machine mode always has it; supervisor mode only once
+mseccfg.SSEED is set, which the S-mode shim does when `ENTROPY_RISCV_ZKR` is on. QEMU's harts have Zkr only when asked,
+`-cpu rv64,zkr=true`, and its seed CSR is ES16 always, unless the host's random source fails, when it's DEAD; so BIST,
+WAIT and DEAD are *model*, `fill_from` against host draws.
+
+The three SoCs' generators are MMIO, behind a `TryLock` (moved to `bus.rs` from virtio, which re-exports it), so
+another thread finding one in use is told it's busy, as with virtio-rng. The nRF51's RNG is polled: EVENTS_VALRDY cleared,
+TASKS_START, then for each byte VALRDY waited for, VALUE read and VALRDY cleared, in that order so that a byte arriving
+between is passed over and never taken twice, and TASKS_STOP after. A byte is 167 µs on QEMU, 660 µs with
+`ENTROPY_NRF5_BIAS_CORRECTION`'s DERCEN, which QEMU only times. Zephyr's keeps two pools filled from the interrupt; an
+nRF51's 16 KiB can't spare that, and nothing here needs entropy in a handler. The MAX78000's TRNG gives a word in DATA
+whenever STATUS's RDY says so, which on QEMU is always; its clock is PCLKDIS1's bit 2, cleared from the node's
+`clock-gate`, which QEMU's GCR doesn't model, so *not checked*. The BCM2835's is started once, after writing its warm-up
+count, unless the firmware has it running, and RNG_STATUS's top byte counts the words its FIFO has. Zephyr also masks
+its interrupt at 0x10, past the 16 bytes its own devicetree gives the block; here that's only done when the node's
+registers reach it. QEMU models the 16 bytes, always has a word, and ignores the write past them. QEMU's `raspi4b` has no
+RNG at all, and a real BCM2711 has the RNG200, `brcm,iproc-rng200`, not this block: *absent* on `rpi_4b`.
+
+`tests/drivers/entropy` runs `entropy.rs` on each: every length from 1 to 65 filled exactly with nothing either side,
+4 KiB (1 KiB with `SMALL_RAM`) whose byte histogram has chi-squared under 400 at 255 degrees of freedom and whose ones
+are within six deviations of half, no output repeating with any period, 64 requests in a row each new, small requests
+adding up to output as varied, `hermes::random` seeded from it, `SeedQuality::Source(16)`, and the CSPRNG seeded by it
+where there's room. `two_boots.rs` keeps 16 bytes in retained RAM, resets the machine, and holds the next boot's to be
+different, with QEMU's log counting the one reset: on `qemu_arm64_max`, `qemu_riscv64`, `qemu_cortex_m0`,
+`max78000fthr` and `qemu_raspi3b`. `kcore_drivers3_test` has the decisions against models of each block: retries,
+counts that start over, the seed CSR's four states, a byte ready from before not taken, the generator stopped after, a
+FIFO never read empty, and the warm-up.
+
+**SiFive's watchdog.** `sifive_e`'s always-on block counts its 32768 Hz clock, compares the count shifted right by
+WDOGCFG's SCALE with WDOGCMP0's 16 bits, and with RSTEN resets the machine: QEMU's `watchdog_perform_action`, a system
+reset. `select` takes the smallest scale the count fits in, as Zephyr's `wdt_sifive_convtime`, and refuses one whose
+low bits, dropped by the scale, take the timeout below the window. Every register but WDOGKEY takes one write after the
+key, so each write is the key first. Setup writes the configuration, the compare and a feed, then ENALWAYS; a feed is
+WDOGFEED's value; disabling clears WDOGCFG and the count; and init stops one a bootloader left running. Zephyr's calls
+nothing, since the interrupt is the same timeout with RSTEN, and neither does this: a callback is `NotSupported`. QEMU's
+reset clears WDOGCFG, so it can't say a reset was its own, and `caused_reset` is false. `tests/drivers/watchdog:
+sifive_bite` on `qemu_riscv32_xip`, which has no other way to reset, feeds it for twice its 2 s timeout, stops it for
+one and a half, then lets it go: one reset, which the runner holds QEMU's log to, no sooner than a third of its time
+and not after three times it, and not running again after. Its interrupt line, PLIC 1, isn't connected.
+
+**SiFive's GPIO.** A register per function, a bit per pin: VALUE is what a pin's input sees, PORT what an output
+drives, and rising and falling edges and high and low levels each have an enable and a pending register cleared by
+writing ones. An output's input is left on, which the hardware allows, so `get` reads back what QEMU works out the line
+to be from PORT, OUTPUT_EN and the pull-up, as its `update_state` does, not a register echoed; a pin taken is taken from
+its I/O function, IOF_EN. Configuring an interrupt clears what was pending, as an old edge isn't the one asked for.
+Each pin has its own PLIC line, the node's first interrupt and on from it: `sifive_e`'s 8 to 39, `sifive_u`'s 7 to 22.
+Zephyr's binding lists all of them; here `interrupts` is pin 0's, and `hermes,irq-pins` lists the pins whose lines the
+kernel connects, by an array of interrupt records the kernel's `gpio.rs` builds at compile time, all to the port's one
+handler, which takes everything pending. A pin without one refuses an interrupt. `qemu_riscv32_xip` connects four, as
+`SMALL_RAM`'s eight handlers wouldn't take 32; `sifive_u` all but pin 10, which is the machine's restart.
+
+`tests/drivers/gpio:sifive`, on both, drives inputs from outside the machine with the bench's qtest `set_irq_in` on
+`/machine/soc`: both machines pass the GPIO device's input lines up to their SoC by `qdev_pass_gpios`, which leaves the
+device with none, and QEMU asserts and dies if asked for one there. -1 lets a line go. Outputs and their neighbours,
+active low, the pull-up and a line let go, rising, falling and both edges each on its own line, an edge not watched for
+not taken, a level while it's there and turned off from its callback, and a pin without a line: all against QEMU's
+model. Pull-down is `Unsupported`, as the block has none. The pins' I/O functions, and outputs QEMU sends elsewhere,
+aren't looked at.
+
+**Absent, and why.** In the brief's order: GPIO_BCM2711 on `rpi_4b`, whose QEMU model `bcm2838_gpio` has no inputs to
+drive and logs its edge and level registers as unimplemented, so only outputs and function selects would show, and it
+wasn't reached; GPIO_STM32 with EXTI and SYSCFG on `disco_l475_iot1`; `I2C_BCM2711` and the I2C parts on a bus Hermes
+drives (`RTC_DS1307` on QEMU's `ds1338`, `I2C_TCA954X`, `GPIO_PCA_SERIES` on `pca9554`, `DPS310`); `SPI_STM32`,
+`ADC_STM32` and the STM32 timers on `olimex_stm32_h405`; `COUNTER_CMOS`, `ETH_E1000`, `QEMU_FWCFG` with
+`QEMU_RAMFB_DISPLAY`; the Raspberry Pi's framebuffer and `brcm,bcm2835-dma`; the nRF51's GPIO, TIMER as a counter and
+FICR as hwinfo. None was started: the round stopped at what was solid. `i2c_sifive` (no SiFive machine models I2C),
+STM32 GPIO on the F405 (QEMU's F405 has none), and GPIOTE and the nRF51's TWI (QEMU's are stubs) can't be run here at
+all.
+
+Mutations, `ci/mutation_test.py drivers3:`, 34, all caught: entropy's retry count off by one and never counted again,
+the seed CSR's WAIT taken as entropy and DEAD retried, supervisor mode not let in, RNDRRS's flags read the wrong way,
+RNDR ready or run on a CPU without it, the nRF51's byte from before taken, its generator left running, a byte taken
+twice and not waited for, the MAX32's TRNG not waited for and a word spent on each byte, the BCM2835's empty FIFO read,
+no warm-up, and never started; the watchdog written without its key, fed without effect, with no reset, never counting,
+counting when disabled, left running from boot, rounded below its window, and at a coarser scale than needed; and the
+GPIO's pending bits never cleared, an old edge taken for a new one, an input not let in, rising edges watched as
+falling and high levels as low, no pull-up, a pin left to its I/O function, every pin on pin 0's line, and a pin with no
+line taking an interrupt.
+
 ## 8. Physical boards
 
 None yet. The nearest are the real boards of §7.47 and §7.62, built for the boards themselves and run on Renode's models of their SoCs and QEMU's of whole boards.
