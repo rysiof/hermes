@@ -8,14 +8,14 @@
 
 use super::{Access, MemError, MemProtect, Region};
 #[cfg(CONFIG_MPU_STACK_GUARD)]
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use core::sync::atomic::AtomicBool;
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use hermes_dt::chosen::memprot as node;
 use hermes_kcore::mem::pow2_blocks;
 
 const CTRL: *mut u32 = 0xe000_ed94 as *mut u32;
 const RNR: *mut u32 = 0xe000_ed98 as *mut u32;
 const RBAR: *mut u32 = 0xe000_ed9c as *mut u32;
-const RASR: *mut u32 = 0xe000_eda0 as *mut u32;
 
 const CTRL_ENABLE: u32 = 1 << 0;
 const CTRL_PRIVILEGED_DEFAULT_MAP: u32 = 1 << 2;
@@ -96,16 +96,38 @@ fn region_words(base: usize, size: usize, access: Access) -> (u32, u32) {
 }
 
 fn program(index: usize, rbar: u32, rasr: u32) {
+    // The region is off while its base changes: first it's chosen and turned off with the base it has, then
+    // given its new base and turned on. Each is one store-multiple of consecutive registers, RNR, RBAR and
+    // RASR, then RBAR and RASR, so that nothing runs between choosing the region and writing it. QEMU 10.1
+    // loses count of its software TLB's entries when a store to the system control space has to refill
+    // that page after an instruction fetch from a page sharing its TLB slot pushed it out: the count wraps,
+    // the TLB grows to its largest, and every MPU write after, each a TLB flush, clears megabytes. Separate
+    // stores, as this was, were that pattern wherever this code shared the slot (docs/DESIGN.md §7.70,
+    // afterwards).
+    let had = BASES[index].swap(rbar, Relaxed);
     // SAFETY: MPU registers; these only change what user mode may access, and it's not running,
-    // or what the stack guard covers, which isn't the stack this is on. The region is off while
-    // its base changes.
+    // or what the stack guard covers, which isn't the stack this is on.
+    #[cfg(target_arch = "arm")]
     unsafe {
-        RNR.write_volatile(index as u32);
-        RASR.write_volatile(0);
-        RBAR.write_volatile(rbar);
-        RASR.write_volatile(rasr);
+        core::arch::asm!(
+            "stm {select}, {{r0, r1, r2}}",
+            "stm {base}, {{r3, r4}}",
+            select = in(reg) RNR,
+            base = in(reg) RBAR,
+            in("r0") index as u32,
+            in("r1") had,
+            in("r2") 0u32,
+            in("r3") rbar,
+            in("r4") rasr,
+            options(nostack, preserves_flags),
+        );
     }
+    #[cfg(not(target_arch = "arm"))]
+    let _ = (had, rasr);
 }
+
+/// Each region's base as last written, so that turning it off doesn't move it.
+static BASES: [AtomicU32; REGIONS] = [const { AtomicU32::new(0) }; REGIONS];
 
 /// A domain's region `index`: the guard's is kept aside while the guard has it.
 fn write_domain_region(index: usize, rbar: u32, rasr: u32) {

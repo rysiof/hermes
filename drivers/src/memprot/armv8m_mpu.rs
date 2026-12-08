@@ -6,12 +6,11 @@
 //! these registers are the Secure MPU's, which is the one that applies.
 
 use super::{Access, MemError, MemProtect, Region};
+use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use hermes_dt::chosen::memprot as node;
 
 const CTRL: *mut u32 = 0xe000_ed94 as *mut u32;
 const RNR: *mut u32 = 0xe000_ed98 as *mut u32;
-const RBAR: *mut u32 = 0xe000_ed9c as *mut u32;
-const RLAR: *mut u32 = 0xe000_eda0 as *mut u32;
 const MAIR0: *mut u32 = 0xe000_edc0 as *mut u32;
 
 const CTRL_ENABLE: u32 = 1 << 0;
@@ -36,23 +35,45 @@ fn write_region(index: usize, region: Region) {
         Access::ReadWrite => (AP_ALL_READ_WRITE, RBAR_XN),
     };
     let limit = region.start + region.size - GRANULE;
-    // SAFETY: MPU registers; these only change what user mode may access, and it's not
-    // running. The region is off while its base changes.
-    unsafe {
-        RNR.write_volatile(index as u32);
-        RLAR.write_volatile(0);
-        RBAR.write_volatile(region.start as u32 | ap << RBAR_AP_SHIFT | xn);
-        RLAR.write_volatile(limit as u32 | RLAR_ENABLE);
-    }
+    // The region is off, as `activate` turned it off first, so its base can change before its limit.
+    select_and_write(
+        index,
+        region.start as u32 | ap << RBAR_AP_SHIFT | xn,
+        limit as u32 | RLAR_ENABLE,
+    );
 }
 
 fn disable_region(index: usize) {
-    // SAFETY: as in `write_region`.
-    unsafe {
-        RNR.write_volatile(index as u32);
-        RLAR.write_volatile(0);
-    }
+    select_and_write(index, 0, 0);
 }
+
+/// RNR, RBAR and RLAR, which are consecutive, in one store-multiple, so that nothing runs between choosing
+/// the region and writing it. QEMU 10.1 loses count of its software TLB's entries when a store to the
+/// system control space has to refill that page after an instruction fetch from a page sharing its TLB
+/// slot pushed it out (into the victim TLB, which an MMIO page never hits, and is then counted out twice):
+/// the count wraps, the TLB grows to its largest, and every later MPU write, each a TLB flush, clears
+/// megabytes. Choosing the region with RNR and then writing it with separate stores, as this did, was
+/// exactly that pattern whenever this code shared that slot (docs/DESIGN.md §7.70, afterwards).
+fn select_and_write(index: usize, rbar: u32, rlar: u32) {
+    // SAFETY: MPU registers; these only change what user mode may access, and it's not running.
+    #[cfg(target_arch = "arm")]
+    unsafe {
+        core::arch::asm!(
+            "stm {base}, {{r0, r1, r2}}",
+            base = in(reg) RNR,
+            in("r0") index as u32,
+            in("r1") rbar,
+            in("r2") rlar,
+            options(nostack, preserves_flags),
+        );
+    }
+    #[cfg(not(target_arch = "arm"))]
+    let _ = (index, rbar, rlar);
+}
+
+/// How many regions the last domain turned on: only those need turning off again, and on QEMU each MPU
+/// write is a TLB flush.
+static ENABLED: AtomicUsize = AtomicUsize::new(REGIONS);
 
 pub struct Mpu;
 
@@ -61,6 +82,7 @@ impl MemProtect for Mpu {
         for index in 0..REGIONS {
             disable_region(index);
         }
+        ENABLED.store(0, Relaxed);
         // SAFETY: with no region on and the default map for privileged code, the kernel sees
         // no change. User mode isn't running yet, and can reach nothing until a domain is on.
         unsafe {
@@ -80,16 +102,15 @@ impl MemProtect for Mpu {
 
     fn activate(_domain: u16, regions: &[Region]) {
         // Everything old goes first, as for a moment it could overlap something new.
-        for index in 0..REGIONS {
-            disable_region(index);
-        }
+        Self::deactivate();
         for (index, region) in regions.iter().enumerate() {
             write_region(index, *region);
         }
+        ENABLED.store(regions.len(), Relaxed);
     }
 
     fn deactivate() {
-        for index in 0..REGIONS {
+        for index in 0..ENABLED.swap(0, Relaxed) {
             disable_region(index);
         }
     }
