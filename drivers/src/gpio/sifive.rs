@@ -1,7 +1,7 @@
 //! SiFive's GPIO, `sifive,gpio0`, as Zephyr's `gpio_sifive`; all its decisions are `hermes_kcore::gpio::sifive`'s.
 //! Each pin has a PLIC line of its own, the node's first interrupt and those after it; only the pins its
 //! `hermes,irq-pins` lists have theirs connected, as a small machine hasn't handlers for all 32, and only those can
-//! interrupt. Every connected line runs the same handler, which takes whatever's pending. See `hermes::gpio`.
+//! interrupt. Each connected line's handler is told its pin, and takes only that pin's. See `hermes::gpio`.
 
 use crate::bus::{IrqCell, Mmio};
 use hermes_kcore::gpio::sifive::SifiveGpio;
@@ -20,6 +20,11 @@ impl Port {
         let mut mask = 0;
         let mut index = 0;
         while index < irq_pins.len() {
+            // Past the port's pins would be another device's line.
+            assert!(
+                irq_pins[index] < count as u32,
+                "hermes,irq-pins names a pin the port hasn't got"
+            );
             mask |= 1 << irq_pins[index];
             index += 1;
         }
@@ -34,8 +39,9 @@ impl Port {
         self.inner.with(SifiveGpio::init);
     }
 
-    pub fn on_interrupt(&self) -> IrqClaim {
-        let pending = self.inner.with(SifiveGpio::take_pending);
+    /// For `pin`'s line, which says only what that pin has pending, as Zephyr's handler does.
+    pub fn on_interrupt(&self, pin: u32) -> IrqClaim {
+        let pending = self.inner.with(|port| port.take_pending(1 << pin));
         if pending == 0 {
             return IrqClaim::NotMine;
         }
@@ -102,8 +108,9 @@ macro_rules! define_sifive_gpio {
                 Ok(())
             }
 
-            pub fn interrupt(_arg: usize) -> IrqClaim {
-                PORT.on_interrupt()
+            /// A pin's line, `pin` being its argument.
+            pub fn interrupt(pin: usize) -> IrqClaim {
+                PORT.on_interrupt(pin as u32)
             }
 
             hermes_kcore::device_define!(

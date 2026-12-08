@@ -11,6 +11,29 @@
 use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use hermes::gpio::{self, GpioError, GpioPort, PinConfig, PinInterrupt, Pull};
 use hermes::test::bench;
+use hermes::{Arch, Cpu};
+use hermes_dt::labels::gpio0 as node;
+
+/// The PLIC line of `pin`, the node's first and on.
+fn line(pin: u8) -> u32 {
+    node::IRQ + u32::from(pin)
+}
+
+/// Every line a test uses: no interrupt on any came to nothing, as one would if another pin's handler had taken it.
+fn no_line_found_nothing() {
+    for pin in 0..4 {
+        assert_eq!(
+            hermes::irq::unclaimed_count(line(pin)),
+            0,
+            "pin {pin}'s line was claimed with nothing pending"
+        );
+    }
+    assert_eq!(
+        SHARED_DELIVERIES.load(SeqCst),
+        0,
+        "a line delivered another pin's interrupt"
+    );
+}
 
 /// Long enough for an interrupt that was coming, by QEMU's real time.
 const QUIET_MS: u64 = 20;
@@ -29,8 +52,13 @@ fn drive(pin: u8, level: i8) {
 }
 
 static HITS: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+/// Deliveries that named more than one pin, which a line of its own each never should.
+static SHARED_DELIVERIES: AtomicU32 = AtomicU32::new(0);
 
 fn count(pins: u32, _arg: usize) {
+    if pins.count_ones() != 1 {
+        SHARED_DELIVERIES.fetch_add(1, SeqCst);
+    }
     for (pin, hits) in HITS.iter().enumerate() {
         if pins & 1 << pin != 0 {
             hits.fetch_add(1, SeqCst);
@@ -149,6 +177,33 @@ hermes::ktest! {
         quiet();
         assert_eq!((hits(0), hits(1)), (3, 1), "disabled, and still interrupting");
         port.remove_callback(id).unwrap();
+        no_line_found_nothing();
+    }
+
+    // Both pins' edges pending at once, with interrupts masked while they're made: each line takes only its own pin,
+    // so neither is claimed with nothing pending, and neither delivers the other's.
+    fn two_pins_at_once_each_on_its_own_line() {
+        let port = port();
+        drive(0, 0);
+        drive(1, 0);
+        port.configure(0, PinConfig::input()).unwrap();
+        port.configure(1, PinConfig::input()).unwrap();
+        let id = port.add_callback(0b11, count, 0).unwrap();
+        port.interrupt_configure(0, PinInterrupt::EdgeToActive).unwrap();
+        port.interrupt_configure(1, PinInterrupt::EdgeToActive).unwrap();
+        let (zero, one) = (hits(0), hits(1));
+        let key = Cpu::irq_lock();
+        drive(0, 1);
+        drive(1, 1);
+        Cpu::irq_unlock(key);
+        wait_for_hits(0, zero + 1);
+        wait_for_hits(1, one + 1);
+        quiet();
+        assert_eq!((hits(0), hits(1)), (zero + 1, one + 1));
+        port.interrupt_configure(0, PinInterrupt::Disabled).unwrap();
+        port.interrupt_configure(1, PinInterrupt::Disabled).unwrap();
+        port.remove_callback(id).unwrap();
+        no_line_found_nothing();
     }
 
     fn an_active_low_edge_is_the_line_falling() {

@@ -33,7 +33,7 @@ macro_rules! connect_pl061 {
 hermes_dt::dt_foreach_okay_arm_pl061!(connect_pl061);
 
 /// A line for each pin of `hermes,irq-pins`, the node's first interrupt and as many past it as the pin's number,
-/// all to the port's one handler.
+/// each to the port's handler with its pin.
 #[cfg(CONFIG_GPIO_SIFIVE)]
 macro_rules! connect_sifive_gpio {
     ($node:ident) => {
@@ -52,7 +52,15 @@ macro_rules! connect_sifive_gpio {
                 let mut records = [ONE; PINS.len()];
                 let mut index = 0;
                 while index < PINS.len() {
+                    assert!(
+                        PINS[index] < node::NGPIOS,
+                        "hermes,irq-pins names a pin the port hasn't got"
+                    );
                     records[index].line = node::IRQ + PINS[index];
+                    records[index].handler = Handler::Shared(
+                        hermes_drivers::gpio::sifive::$node::interrupt,
+                        PINS[index] as usize,
+                    );
                     index += 1;
                 }
                 records

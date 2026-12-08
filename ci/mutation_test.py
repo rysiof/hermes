@@ -2523,6 +2523,8 @@ MUTATIONS = [
  ('drivers3: gpio sifive left to an i/o function', 'kernel/kcore/src/gpio/sifive.rs', '        self.update(IOF_EN, mask, false);\n', '', '//kernel/kcore:kcore_drivers3_test'),
  ("drivers3: gpio sifive every pin on pin 0's line", 'kernel/src/gpio.rs', '                    records[index].line = node::IRQ + PINS[index];', '                    records[index].line = node::IRQ;', '//tests/drivers/gpio:sifive_qemu_sifive_u'),
  ('drivers3: gpio sifive a pin with no line takes an interrupt', 'drivers/src/gpio/sifive.rs', '        if mode != PinInterrupt::Disabled && (pin >= 32 || self.irq_pins & 1 << pin == 0) {', '        if false {', '//tests/drivers/gpio:sifive_qemu_riscv32_xip'),
+ ("drivers3: gpio sifive a line takes every pin's", 'drivers/src/gpio/sifive.rs', '        let pending = self.inner.with(|port| port.take_pending(1 << pin));', '        let pending = self.inner.with(|port| port.take_pending(u32::MAX));', '//tests/drivers/gpio:sifive_qemu_sifive_u'),
+ ("drivers3: gpio sifive take clears pins it wasn't asked for", 'kernel/kcore/src/gpio/sifive.rs', '            let found = self.regs.read(pending) & self.regs.read(enable) & pins;', '            let found = self.regs.read(pending) & self.regs.read(enable);', '//kernel/kcore:kcore_drivers3_test'),
 ]
 
 def host_test_limit(target):

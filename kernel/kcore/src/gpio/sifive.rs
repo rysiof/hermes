@@ -139,18 +139,20 @@ impl<R: Regs> SifiveGpio<R> {
         Ok(())
     }
 
-    /// The pins whose enabled interrupts are pending, each cleared. A level still there is pending again at once,
-    /// so a handler has to deal with its cause, or turn it off.
-    pub fn take_pending(&mut self) -> u32 {
-        let mut pins = 0;
+    /// The pins of `pins` whose enabled interrupts are pending, each cleared, and no other pin's: each pin has a
+    /// line of its own, and a handler on one line that cleared another pin would leave that line pending at the
+    /// PLIC with nothing to show for it, which the storm guard would in the end mask. A level still there is pending
+    /// again at once, so a handler has to deal with its cause, or turn it off.
+    pub fn take_pending(&mut self, pins: u32) -> u32 {
+        let mut taken = 0;
         for (enable, pending) in KINDS {
-            let found = self.regs.read(pending) & self.regs.read(enable);
+            let found = self.regs.read(pending) & self.regs.read(enable) & pins;
             if found != 0 {
                 self.regs.write(pending, found);
-                pins |= found;
+                taken |= found;
             }
         }
-        pins
+        taken
     }
 
     pub fn add_callback(&mut self, pins: u32, handler: GpioHandler, arg: usize) -> Result<CallbackId, GpioError> {
@@ -343,24 +345,48 @@ mod tests {
         assert_eq!(model.raised(), 0, "a low input isn't a rising edge");
         model.drive(3, true);
         let mut port = SifiveGpio::new(&mut model, 32);
-        assert_eq!(port.take_pending(), 1 << 3);
-        assert_eq!(port.take_pending(), 0, "an edge is taken once");
+        assert_eq!(port.take_pending(u32::MAX), 1 << 3);
+        assert_eq!(port.take_pending(u32::MAX), 0, "an edge is taken once");
         port.interrupt_configure(3, PinInterrupt::EdgeBoth).unwrap();
         drop(port);
         model.drive(3, false);
         model.drive(3, true);
         let mut port = SifiveGpio::new(&mut model, 32);
-        assert_eq!(port.take_pending(), 1 << 3);
+        assert_eq!(port.take_pending(u32::MAX), 1 << 3);
         port.interrupt_configure(3, PinInterrupt::LevelInactive).unwrap();
-        assert_eq!(port.take_pending(), 0, "it's high");
+        assert_eq!(port.take_pending(u32::MAX), 0, "it's high");
         drop(port);
         model.drive(3, false);
         let mut port = SifiveGpio::new(&mut model, 32);
-        assert_eq!(port.take_pending(), 1 << 3);
+        assert_eq!(port.take_pending(u32::MAX), 1 << 3);
         port.interrupt_configure(3, PinInterrupt::Disabled).unwrap();
         drop(port);
         assert_eq!(model.raised(), 0);
         assert_eq!(model.ie, [0; 4]);
+    }
+
+    #[test]
+    fn one_pins_line_takes_its_own_and_leaves_the_others() {
+        let mut model = Model::default();
+        let mut port = gpio(&mut model);
+        for pin in [1, 2] {
+            port.configure(pin, PinConfig::input()).unwrap();
+            port.interrupt_configure(pin, PinInterrupt::EdgeToActive).unwrap();
+        }
+        drop(port);
+        model.drive(1, true);
+        model.drive(2, true);
+        let mut port = SifiveGpio::new(&mut model, 32);
+        assert_eq!(port.take_pending(1 << 1), 1 << 1);
+        drop(port);
+        assert_eq!(
+            model.raised(),
+            1 << 2,
+            "pin 2's line had its interrupt taken by pin 1's"
+        );
+        let mut port = SifiveGpio::new(&mut model, 32);
+        assert_eq!(port.take_pending(1 << 2), 1 << 2);
+        assert_eq!(port.take_pending(1 << 1 | 1 << 2), 0);
     }
 
     #[test]
@@ -373,7 +399,7 @@ mod tests {
         model.drive(4, false);
         let mut port = SifiveGpio::new(&mut model, 32);
         port.interrupt_configure(4, PinInterrupt::EdgeToInactive).unwrap();
-        assert_eq!(port.take_pending(), 0);
+        assert_eq!(port.take_pending(u32::MAX), 0);
     }
 
     #[test]
