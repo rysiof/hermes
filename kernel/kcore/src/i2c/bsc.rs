@@ -50,7 +50,7 @@ impl<R: Regs> Bsc<R> {
     pub fn init(&mut self, core_hz: u32, bitrate: u32) {
         let divider = core_hz / bitrate;
         self.regs.write(DIV, divider);
-        self.regs.write(DEL, (divider / 4) << 16 | divider / 4);
+        self.regs.write(DEL, ((divider / 4) << 16) | (divider / 4));
         self.reset();
     }
 
