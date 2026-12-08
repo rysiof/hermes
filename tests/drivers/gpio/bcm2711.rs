@@ -2,7 +2,9 @@
 //!
 //! What an output drives is held to the lines QEMU's model raises and lowers outside the machine, which the test
 //! bench watches by qtest's `irq_intercept_out`, a bit each from GPIO 0: so a pin made an output and driven is
-//! seen driven by someone who isn't the image. QEMU's model has no inputs, so GPLEV only reads back what was
+//! seen driven by someone who isn't the image. The driver sets a pin's latch before making it an output, so that
+//! the silicon never drives another level on the way; QEMU's model drives its line only as the latch changes while
+//! it's an output, so a new output's first level isn't seen outside: each case changes it after. QEMU's model has no inputs, so GPLEV only reads back what was
 //! latched, and none of the detect registers, so there are no interrupts to test: those are `Unsupported`.
 #![no_std]
 #![no_main]
@@ -39,8 +41,9 @@ hermes::ktest! {
 
     fn outputs_drive_their_lines_outside() {
         let port = bank("gpio0");
-        port.configure(4, PinConfig::output(true)).unwrap();
+        port.configure(4, PinConfig::output(false)).unwrap();
         port.configure(5, PinConfig::output(false)).unwrap();
+        port.set(4, true).unwrap();
         assert!(port.get(4).unwrap());
         assert!(!port.get(5).unwrap());
         assert_eq!(outside() & 0b11 << 4, 1 << 4);
@@ -58,7 +61,8 @@ hermes::ktest! {
 
     fn active_low_is_low_outside() {
         let port = bank("gpio0");
-        port.configure(7, PinConfig::output(false).active_low()).unwrap();
+        port.configure(7, PinConfig::output(true).active_low()).unwrap();
+        port.set(7, false).unwrap();
         assert_eq!(outside() & 1 << 7, 1 << 7);
         port.set(7, true).unwrap();
         assert_eq!(outside() & 1 << 7, 0);
@@ -70,7 +74,8 @@ hermes::ktest! {
     fn the_second_bank_from_its_first_pin() {
         let port = bank("gpio1");
         for pin in [2, 6, 17] {
-            port.configure(pin, PinConfig::output(true)).unwrap();
+            port.configure(pin, PinConfig::output(false)).unwrap();
+            port.set(pin, true).unwrap();
         }
         assert_eq!(outside() >> 28, 1 << 2 | 1 << 6 | 1 << 17);
         port.set(6, false).unwrap();

@@ -68,7 +68,10 @@ impl<R: Regs> Bcm2711Gpio<R> {
         self.regs.read(register) & 1 << shift != 0
     }
 
-    /// An output is made one, then driven, as Zephyr's: GPSET and GPCLR change the latch either way.
+    /// An output's latch is set before it's made one, so that the silicon never drives another level on the way,
+    /// where Zephyr's makes it one first, which can drive the old latch for a moment. QEMU's model drives its pin
+    /// outside only as the latch changes while it's an output, not as it becomes one, so there a new output's
+    /// first level isn't seen outside until it next changes; driving it again after would change nothing either.
     pub fn configure(&mut self, pin: u8, config: PinConfig) -> Result<(), GpioError> {
         self.pins.mask(pin)?;
         let pull = match config.pull {
@@ -78,8 +81,8 @@ impl<R: Regs> Bcm2711Gpio<R> {
         };
         match self.pins.apply(pin, config)? {
             Some(level) => {
-                self.field(GPFSEL0, 10, 3, pin, FSEL_OUTPUT);
                 self.drive(pin, level);
+                self.field(GPFSEL0, 10, 3, pin, FSEL_OUTPUT);
             }
             None => self.field(GPFSEL0, 10, 3, pin, FSEL_INPUT),
         }
@@ -127,6 +130,7 @@ impl<R: Regs> Bcm2711Gpio<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::vec::Vec;
 
     /// QEMU's `bcm2838_gpio`: function selects and pulls as written, and GPLEV the latch GPSET and GPCLR move; a
     /// pin's line outside is driven only while it's an output, and only as the latch changes.
@@ -137,6 +141,8 @@ mod tests {
         pull: [u32; 4],
         /// The output lines, as QEMU raises and lowers them.
         lines: u64,
+        /// What each pin's latch was as it became an output, which the silicon drives at once.
+        became_outputs: Vec<(u32, bool)>,
     }
 
     impl Model {
@@ -175,13 +181,40 @@ mod tests {
 
         fn write(&mut self, offset: usize, value: u32) {
             match offset {
-                0x00..=0x14 => self.fsel[offset / 4] = value,
+                0x00..=0x14 => {
+                    let register = offset / 4;
+                    for index in 0..10 {
+                        let pin = (register * 10 + index) as u32;
+                        let was = self.is_output(pin);
+                        let old = self.fsel[register];
+                        self.fsel[register] = value;
+                        if !was && self.is_output(pin) {
+                            let latch = self.lev[(pin / 32) as usize] & 1 << (pin % 32) != 0;
+                            self.became_outputs.push((pin, latch));
+                        }
+                        self.fsel[register] = old;
+                    }
+                    self.fsel[register] = value;
+                }
                 GPSET0 | 0x20 => self.latch((offset - GPSET0) / 4, value, true),
                 GPCLR0 | 0x2c => self.latch((offset - GPCLR0) / 4, value, false),
                 0xe4..=0xf0 => self.pull[(offset - GPPULL0) / 4] = value,
                 _ => panic!("write of {offset:#x}"),
             }
         }
+    }
+
+    #[test]
+    fn an_output_drives_its_own_level_from_the_moment_it_is_one() {
+        let mut model = Model {
+            lev: [1 << 3, 0],
+            ..Model::default()
+        };
+        let mut bank = Bcm2711Gpio::new(&mut model, 0, 28);
+        bank.configure(3, PinConfig::output(false)).unwrap();
+        bank.configure(4, PinConfig::output(true)).unwrap();
+        drop(bank);
+        assert_eq!(model.became_outputs, [(3, false), (4, true)]);
     }
 
     #[test]
@@ -215,10 +248,13 @@ mod tests {
     fn a_bank_from_its_offset_and_across_the_second_registers() {
         let mut model = Model::default();
         let mut bank = Bcm2711Gpio::new(&mut model, 28, 18);
-        bank.configure(2, PinConfig::output(true)).unwrap();
+        // Each driven after it's an output, as the model shows a line only as its latch changes then.
+        bank.configure(2, PinConfig::output(false)).unwrap();
+        bank.set(2, true).unwrap();
         bank.configure(6, PinConfig::output(true).active_low()).unwrap();
         bank.set(6, true).unwrap();
-        bank.configure(17, PinConfig::output(true)).unwrap();
+        bank.configure(17, PinConfig::output(false)).unwrap();
+        bank.set(17, true).unwrap();
         assert!(bank.get(6).unwrap());
         assert_eq!(bank.configure(18, PinConfig::input()), Err(GpioError::InvalidPin));
         drop(bank);
