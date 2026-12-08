@@ -67,11 +67,61 @@
             reg = <0x40022000 0x400>;
         };
 
-        /* GPIOA to GPIOH, 0x400 apart, each clocked by its bit of AHB2ENR. */
+        /* GPIOA to GPIOH, 0x400 apart, each clocked by its bit of AHB2ENR. As GPIO ports, each is disabled, for an
+         * image that wants it to enable, with `exti`. PA2 to PA7, PA15, PB0 to PB2 and PC3 to PC5 are the
+         * DM163 LED driver's on QEMU's board, and PB6 and PB7 the console's. */
         pinctrl: pin-controller@48000000 {
             compatible = "st,stm32-pinctrl";
             reg = <0x48000000 0x2000>;
             clock-gate = <0x4c>;
+            #address-cells = <1>;
+            #size-cells = <1>;
+            ranges;
+
+            gpioa: gpio@48000000 {
+                compatible = "st,stm32-gpio";
+                reg = <0x48000000 0x400>;
+                status = "disabled";
+            };
+
+            gpiob: gpio@48000400 {
+                compatible = "st,stm32-gpio";
+                reg = <0x48000400 0x400>;
+                status = "disabled";
+            };
+
+            gpioc: gpio@48000800 {
+                compatible = "st,stm32-gpio";
+                reg = <0x48000800 0x400>;
+                status = "disabled";
+            };
+
+            gpiod: gpio@48000c00 {
+                compatible = "st,stm32-gpio";
+                reg = <0x48000c00 0x400>;
+                status = "disabled";
+            };
+
+            gpioe: gpio@48001000 {
+                compatible = "st,stm32-gpio";
+                reg = <0x48001000 0x400>;
+                status = "disabled";
+            };
+        };
+
+        /* EXTI's sixteen GPIO lines, on seven of the NVIC's, as Zephyr's `line-ranges` has them; SYSCFG, which says
+         * whose pin each line is, is clocked by APB2ENR's SYSCFGEN. */
+        exti: interrupt-controller@40010400 {
+            compatible = "st,stm32-exti";
+            reg = <0x40010400 0x400>;
+            interrupt-parent = <&nvic>;
+            interrupts = <6 HERMES_IRQ_PRIO_DEFAULT>, <7 HERMES_IRQ_PRIO_DEFAULT>, <8 HERMES_IRQ_PRIO_DEFAULT>,
+                         <9 HERMES_IRQ_PRIO_DEFAULT>, <10 HERMES_IRQ_PRIO_DEFAULT>, <23 HERMES_IRQ_PRIO_DEFAULT>,
+                         <40 HERMES_IRQ_PRIO_DEFAULT>;
+            line-ranges = <0 1>, <1 1>, <2 1>, <3 1>, <4 1>, <5 5>, <10 6>;
+            hermes,syscfg = <0x40010000>;
+            clock-gate = <0x60 0x00000001>;
+            status = "disabled";
         };
 
         usart1: serial@40013800 {

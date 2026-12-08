@@ -1,0 +1,23 @@
+description: >
+  STM32's extended interrupt and event controller, for the sixteen lines its GPIO ports' pins share, with SYSCFG,
+  whose EXTICR registers say which port's pin each line is.
+compatible: "st,stm32-exti"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+    description: Its lines to the NVIC, in the order `line-ranges` gives them.
+  line-ranges:
+    type: array
+    required: true
+    description: For each of its interrupts, the first EXTI line it has and how many, as Zephyr's.
+  hermes,syscfg:
+    type: int
+    required: true
+    description: The address of SYSCFG.
+  clock-gate:
+    type: array
+    required: true
+    description: The offset in RCC of SYSCFG's clock enable register, and its bit there.

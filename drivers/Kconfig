@@ -442,6 +442,15 @@ config GPIO_SIFIVE
 	  Zephyr's name, for its gpio_sifive: a line to the PLIC for each pin
 	  of hermes,irq-pins.
 
+config GPIO_STM32
+	bool "STM32 GPIO, with EXTI"
+	default y
+	depends on GPIO && DT_HAS_ST_STM32_GPIO_ENABLED && DT_HAS_ST_STM32_EXTI_ENABLED && SOC_SERIES_STM32L4X
+	help
+	  Zephyr's name, for its gpio_stm32, here in the L4's layout, and with
+	  its pins' interrupts from EXTI and SYSCFG, which Zephyr's
+	  intc_exti_stm32 does: a port needs the st,stm32-exti node enabled.
+
 config GPIO_MPS2_FPGAIO
 	bool "LEDs and buttons of the MPS2 FPGA"
 	default y

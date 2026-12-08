@@ -100,6 +100,7 @@ mod gpio {
             GpioError::InvalidPin => -code::EINVAL,
             GpioError::NotOutput => -code::EPERM,
             GpioError::NoCallbackSlot => -code::ENOMEM,
+            GpioError::Busy => -code::EBUSY,
             GpioError::Unsupported | GpioError::NoSuchCallback => -code::ENOTSUP,
         }
     }

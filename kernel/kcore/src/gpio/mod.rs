@@ -8,6 +8,7 @@ pub mod latch;
 pub mod pl061;
 pub mod sifive;
 pub mod sim;
+pub mod stm32;
 
 /// Why a GPIO request failed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -22,6 +23,8 @@ pub enum GpioError {
     NoCallbackSlot,
     /// That callback isn't registered.
     NoSuchCallback,
+    /// What the pin needs is another pin's, as an STM32's EXTI line is.
+    Busy,
 }
 
 /// What pulls a line when nothing drives it.

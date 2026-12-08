@@ -71,3 +71,18 @@ macro_rules! connect_sifive_gpio {
 
 #[cfg(CONFIG_GPIO_SIFIVE)]
 hermes_dt::dt_foreach_okay_sifive_gpio0!(connect_sifive_gpio);
+
+/// EXTI's seven interrupts, each to the handler with its place in `line-ranges`, which says what lines it has.
+#[cfg(CONFIG_GPIO_STM32)]
+mod stm32_exti {
+    use hermes_drivers::gpio::stm32::exti_interrupt;
+    use hermes_dt::labels::exti as node;
+
+    crate::irq_connect_shared!(line = node::IRQ, priority = node::IRQ_PRIORITY, exti_interrupt, 0);
+    crate::irq_connect_shared!(line = node::IRQ_1, priority = node::IRQ_PRIORITY_1, exti_interrupt, 1);
+    crate::irq_connect_shared!(line = node::IRQ_2, priority = node::IRQ_PRIORITY_2, exti_interrupt, 2);
+    crate::irq_connect_shared!(line = node::IRQ_3, priority = node::IRQ_PRIORITY_3, exti_interrupt, 3);
+    crate::irq_connect_shared!(line = node::IRQ_4, priority = node::IRQ_PRIORITY_4, exti_interrupt, 4);
+    crate::irq_connect_shared!(line = node::IRQ_5, priority = node::IRQ_PRIORITY_5, exti_interrupt, 5);
+    crate::irq_connect_shared!(line = node::IRQ_6, priority = node::IRQ_PRIORITY_6, exti_interrupt, 6);
+}

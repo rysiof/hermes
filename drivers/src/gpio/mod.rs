@@ -11,6 +11,8 @@ pub mod pl061;
 pub mod sifive;
 #[cfg(CONFIG_GPIO_SIM)]
 pub mod sim;
+#[cfg(CONFIG_GPIO_STM32)]
+pub mod stm32;
 
 /// How to find a port, by its class alone.
 pub type GpioRef = &'static (dyn GpioPort + Sync);
