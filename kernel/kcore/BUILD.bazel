@@ -179,6 +179,7 @@ rust_test(
         "i2c::tca954x",
         "sensor::dps310",
         "ds1307::",
+        "calendar::tests::a_count_doesnt",
     ],
     crate = ":kcore",
     edition = "2024",

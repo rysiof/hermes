@@ -6,7 +6,7 @@
 use super::{Callback, Counter, CounterError};
 use crate::shared::IrqCell;
 use crate::shared::port::{read8, write8};
-use hermes_kcore::calendar::{CmosFormat, CmosTime};
+use hermes_kcore::calendar::{CmosFormat, CmosTime, count_of};
 
 const SECONDS: u8 = 0x00;
 const MINUTES: u8 = 0x02;
@@ -27,15 +27,15 @@ const READ_ATTEMPTS: u32 = 100_000;
 
 pub struct Cmos {
     index_port: u16,
-    /// Index and data are two steps, which nothing else may come between.
-    ports: IrqCell<()>,
+    /// Index and data are two steps, which nothing else may come between; and the last count read.
+    ports: IrqCell<u64>,
 }
 
 impl Cmos {
     pub const fn new(index_port: usize) -> Self {
         Self {
             index_port: index_port as u16,
-            ports: IrqCell::new(()),
+            ports: IrqCell::new(0),
         }
     }
 
@@ -58,10 +58,11 @@ impl Cmos {
     }
 
     /// The seconds since 1970 by the calendar: not while it's updating, and the same twice in a row, as Zephyr's
-    /// reads it until it is. Zero for a calendar that isn't one.
+    /// reads it until it is. A calendar that isn't one, or one always updating, is the last count again, as a count
+    /// mustn't go back.
     fn seconds(&self) -> u64 {
         for _ in 0..READ_ATTEMPTS {
-            let attempt = self.ports.with(|_| {
+            let attempt = self.ports.with(|last| {
                 if self.read_register(STATUS_A) & A_UPDATING != 0 {
                     return None;
                 }
@@ -71,13 +72,16 @@ impl Cmos {
                     binary: b & B_BINARY != 0,
                     hours_24: b & B_24_HOURS != 0,
                 };
-                (raw == self.registers()).then(|| format.from_registers(&raw))
+                (raw == self.registers()).then(|| {
+                    *last = count_of(format.from_registers(&raw), *last);
+                    *last
+                })
             });
-            if let Some(parsed) = attempt {
-                return parsed.and_then(|time| time.to_unix()).unwrap_or(0);
+            if let Some(count) = attempt {
+                return count;
             }
         }
-        0
+        self.ports.with(|last| *last)
     }
 }
 

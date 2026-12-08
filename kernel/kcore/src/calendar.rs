@@ -283,6 +283,16 @@ impl CmosFormat {
 /// The MC146818's alarm has no date, so one can't be further off than a day.
 pub const CMOS_ALARM_MAX_SECONDS: u64 = SECONDS_PER_DAY - 1;
 
+/// A calendar read as a count of seconds since 1970, as a counter that mustn't run backwards needs it: the time if it
+/// is one, and otherwise the count `last` read, rather than zero or anything else that would look like time going
+/// back. Zephyr's `counter_cmos` makes whatever it reads into a count.
+pub fn count_of(read: Option<DateTime>, last: u64) -> u64 {
+    match read.and_then(|time| time.to_unix()) {
+        Some(seconds) => seconds,
+        None => last,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -454,6 +464,14 @@ mod tests {
             seconds_until(&DateTime::new(0, 0, 0, 0, 0, 0), &now),
             Err(RtcError::TimeUnset)
         );
+    }
+
+    #[test]
+    fn a_count_doesnt_go_back_for_a_calendar_that_isnt_one() {
+        let time = DateTime::new(2024, 2, 29, 23, 59, 58);
+        assert_eq!(count_of(Some(time), 5), 1_709_251_198);
+        assert_eq!(count_of(None, 1_709_251_198), 1_709_251_198);
+        assert_eq!(count_of(Some(DateTime::new(2024, 2, 30, 0, 0, 0)), 7), 7);
     }
 
     #[test]
