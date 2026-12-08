@@ -161,10 +161,38 @@ fn check_alignment_as_interrupts_end() {
 #[cfg(not(any(CONFIG_CPU_AARCH32_CORTEX_A, CONFIG_CPU_AARCH32_CORTEX_R)))]
 fn check_alignment_as_interrupts_end() {}
 
+/// Cortex-M's exception entry code is straight after the vector table, or after the null pointer's page with
+/// NULL_POINTER_EXCEPTION_DETECTION_MPU, as the linker script puts it: left among the rest of the code, it once
+/// made QEMU run the M7's loader test ten times slower (docs/DESIGN.md §7.70, afterwards).
+#[cfg(CONFIG_CPU_CORTEX_M)]
+fn check_entry_code_follows_the_vectors() {
+    unsafe extern "C" {
+        // Only the addresses matter.
+        static __vectors_end: u8;
+        // An address, as the linker script takes it: 0 without the null pointer's page.
+        static __null_guard_end: u8;
+        fn _start();
+    }
+    let floor = (&raw const __vectors_end as usize).max(&raw const __null_guard_end as usize);
+    // The NMI's few instructions come first.
+    let entry = _start as *const () as usize & !1;
+    assert!(
+        (floor..floor + 64).contains(&entry),
+        "the entry code is at {entry:#x}, not straight after the vectors at {floor:#x}"
+    );
+}
+
+#[cfg(not(CONFIG_CPU_CORTEX_M))]
+fn check_entry_code_follows_the_vectors() {}
+
 hermes::ktest! {
     // verifies: HRM-THREAD-002
     fn the_stack_is_aligned_for_calls_as_an_interrupt_ends() {
         check_alignment_as_interrupts_end();
+    }
+
+    fn the_exception_entry_code_is_where_the_linker_script_puts_it() {
+        check_entry_code_follows_the_vectors();
     }
 
     // verifies: HRM-THREAD-001

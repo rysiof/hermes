@@ -52,6 +52,8 @@ __vectors:
     .rept {vector_lines}
     .word __irq_entry
     .endr
+    .global __vectors_end
+__vectors_end:
 
     // The rest is code, which goes after the bottom of memory that NULL_POINTER_EXCEPTION_DETECTION_MPU
     // keeps from everyone: only the vector table is there, which the core fetches by the default map.
