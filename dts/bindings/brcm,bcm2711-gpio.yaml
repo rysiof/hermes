@@ -1,0 +1,12 @@
+description: >
+  A bank of the BCM2711's GPIO pins, as Zephyr's: its `reg` is its first pin in its parent's block, whose registers
+  it shares.
+compatible: "brcm,bcm2711-gpio"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  ngpios:
+    type: int
+    required: true
+    description: How many pins it has.

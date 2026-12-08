@@ -32,6 +32,7 @@ pub mod dac;
 pub mod device;
 pub mod display;
 pub mod dma;
+pub mod ds1307;
 pub mod dsp;
 pub mod eeprom;
 pub mod elf;

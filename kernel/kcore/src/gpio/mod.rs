@@ -4,10 +4,13 @@
 //! Values are logical, as in Zephyr's `gpio_pin_set_dt`: a pin configured active low reads true when
 //! its line is low. Interrupts are asked for in the same terms.
 
+pub mod bcm2711;
 pub mod latch;
+pub mod pca95xx;
 pub mod pl061;
 pub mod sifive;
 pub mod sim;
+pub mod stm32;
 
 /// Why a GPIO request failed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -22,6 +25,11 @@ pub enum GpioError {
     NoCallbackSlot,
     /// That callback isn't registered.
     NoSuchCallback,
+    /// What the pin needs is another pin's, as an STM32's EXTI line is; or, for a port on a bus, the bus is
+    /// another thread's, and this caller can't wait for it.
+    Busy,
+    /// The bus the port is on failed.
+    Io,
 }
 
 /// What pulls a line when nothing drives it.

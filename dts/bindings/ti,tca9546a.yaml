@@ -1,0 +1,8 @@
+description: >
+  TI TCA9546A I2C switch of 4 channels, on I2C; each channel a `hermes,tca954x-channel` child.
+compatible: "ti,tca9546a"
+include: base.yaml
+on-bus: i2c
+properties:
+  reg:
+    required: true

@@ -38,6 +38,26 @@ hermes_test(
     timeout_secs = 60,
 )
 
+# QEMU's BCM2711 GPIO, on the Pi 4: the bench watches its output lines.
+hermes_test(
+    name = "bcm2711",
+    srcs = ["bcm2711.rs"],
+    boards = ["rpi_4b"],
+    bench = True,
+    overlay = "bcm2711.overlay",
+    timeout_secs = 60,
+)
+
+# QEMU's STM32L4 GPIO, EXTI and SYSCFG, on the B-L475E-IOT01A. The bench moves its inputs.
+hermes_test(
+    name = "stm32",
+    srcs = ["stm32.rs"],
+    boards = ["disco_l475_iot1"],
+    bench = True,
+    overlay = "stm32.overlay",
+    timeout_secs = 60,
+)
+
 # QEMU's model of the MPS2's FPGA. Its CMSDK GPIO blocks are only placeholders there.
 hermes_test(
     name = "fpgaio",

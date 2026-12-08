@@ -57,7 +57,7 @@ END_RE = re.compile(r"HERMES-TEST-END passed=(\d+) failed=(\d+) skipped=(\d+)")
 
 # An image asking for something from outside itself, as there's no other way to get it: the address
 # to write to when that's been done, which of QEMU's interfaces to ask, and what to ask.
-BENCH_RE = re.compile(r"HERMES-BENCH (0x[0-9a-f]+) (qtest|monitor|screen|qmp|golden) (.*)")
+BENCH_RE = re.compile(r"HERMES-BENCH (0x[0-9a-f]+) (qtest|monitor|screen|qmp|golden|outputs) (.*)")
 QOM_TYPE_RE = re.compile(r"\{type:([^}]+)\}")
 
 # An image ready for the next of the files it's to be fed, on its console's input.
@@ -202,6 +202,9 @@ class Bench:
     when it's all done.
 
     `golden` compares the screen, by QMP's `screendump`, with a reference PPM given by `--golden`.
+
+    `outputs` reads a device's output lines, as qtest's `irq_intercept_out` reports them changing: QEMU then
+    sends `IRQ raise n` and `IRQ lower n` lines whenever one does, among its answers.
     """
 
     def __init__(self, golden=()):
@@ -213,6 +216,9 @@ class Bench:
         self.acks = 0
         self.problems = []
         self.qom_tree = None
+        # The output lines of the device being watched, by number, and whose they are.
+        self.output_levels = {}
+        self.watching = None
         # A reference's name is its file's, without the directory or `.ppm`.
         self.golden = {os.path.splitext(os.path.basename(path))[0]: path for path in golden}
 
@@ -313,9 +319,34 @@ class Bench:
         self.qtest_file.write(command + "\n")
         self.qtest_file.flush()
         answer = self.qtest_file.readline().strip()
+        while answer.startswith("IRQ "):
+            self.note_output(answer)
+            answer = self.qtest_file.readline().strip()
         if not answer.startswith("OK"):
             raise RuntimeError(f"qtest said {answer!r} to {command!r}")
         return answer
+
+    def note_output(self, line):
+        """`IRQ raise n` or `IRQ lower n`, from an intercepted device."""
+        _, change, number = line.split()
+        self.output_levels[int(number)] = 1 if change == "raise" else 0
+
+    def read_outputs(self, command):
+        """`<address> <qom-path>`: the device's output lines, a bit each from line 0, written at that address as
+        eight bytes, little-endian. The first asks QEMU to intercept them, which then reports each change, so a line
+        reads as low until it's first raised after that; qtest intercepts one device's lines only."""
+        address, path = command.split()
+        path = QOM_TYPE_RE.sub(lambda found: self.resolve(found[1]), path)
+        if self.watching is None:
+            self.ask_qtest(f"irq_intercept_out {path}")
+            self.watching = path
+        elif self.watching != path:
+            raise RuntimeError(f"already watching {self.watching}'s outputs")
+        # Any answer comes after the changes the image made before asking, which are read on the way to it.
+        self.ask_qtest(f"readb {address}")
+        mask = sum(1 << number for number, level in self.output_levels.items() if level)
+        for index, value in enumerate(mask.to_bytes(8, "little")):
+            self.ask_qtest(f"writeb {int(address, 16) + index:#x} {value:#x}")
 
     def resolve(self, qom_type):
         if self.qom_tree is None:
@@ -359,6 +390,8 @@ class Bench:
                 self.ask_qmp(command)
             elif interface == "golden":
                 self.compare_screen(command)
+            elif interface == "outputs":
+                self.read_outputs(command)
             else:
                 self.ask_monitor(command)
             self.acks += 1

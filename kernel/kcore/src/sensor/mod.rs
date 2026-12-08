@@ -13,6 +13,7 @@
 //! later, and `transport` for parts that can be on I2C or SPI. `fusion` makes an attitude of an IMU's.
 
 pub mod bme280;
+pub mod dps310;
 pub mod emul;
 pub mod emul_spi;
 pub mod fusion;

@@ -442,6 +442,31 @@ config GPIO_SIFIVE
 	  Zephyr's name, for its gpio_sifive: a line to the PLIC for each pin
 	  of hermes,irq-pins.
 
+config GPIO_PCA_SERIES
+	bool "NXP PCA9554 GPIO expander, on I2C"
+	default y
+	depends on GPIO && I2C && DT_HAS_NXP_PCA9554_ENABLED
+	help
+	  Zephyr's name, for its gpio_pca_series, here its PCA9554 alone, and
+	  without its interrupt line.
+
+config GPIO_BCM2711
+	bool "BCM2711 GPIO"
+	default y
+	depends on GPIO && DT_HAS_BRCM_BCM2711_GPIO_ENABLED
+	help
+	  Zephyr's name, for its gpio_bcm2711: a port for each bank, from its
+	  first pin. Without interrupts, which QEMU doesn't model.
+
+config GPIO_STM32
+	bool "STM32 GPIO, with EXTI"
+	default y
+	depends on GPIO && DT_HAS_ST_STM32_GPIO_ENABLED && DT_HAS_ST_STM32_EXTI_ENABLED && SOC_SERIES_STM32L4X
+	help
+	  Zephyr's name, for its gpio_stm32, here in the L4's layout, and with
+	  its pins' interrupts from EXTI and SYSCFG, which Zephyr's
+	  intc_exti_stm32 does: a port needs the st,stm32-exti node enabled.
+
 config GPIO_MPS2_FPGAIO
 	bool "LEDs and buttons of the MPS2 FPGA"
 	default y
@@ -460,6 +485,19 @@ config I2C_VERSATILE
 	bool "ARM SBCon two-wire interface, by bit-banging"
 	default y
 	depends on I2C && DT_HAS_ARM_VERSATILE_I2C_ENABLED
+
+config I2C_BCM2711
+	bool "Broadcom BSC, as on the BCM2711, polled"
+	default y
+	depends on I2C && DT_HAS_BRCM_BCM2711_I2C_ENABLED
+
+config I2C_TCA954X
+	bool "TI TCA9546A and TCA9548A I2C switches"
+	default y
+	depends on I2C && (DT_HAS_TI_TCA9546A_ENABLED || DT_HAS_TI_TCA9548A_ENABLED)
+	help
+	  Zephyr's name: each channel, a hermes,tca954x-channel child of the
+	  switch's node, is a bus of its own.
 
 config I2C_ICH9
 	bool "Intel ICH9 SMBus controller, as far as it can be an I2C bus"
@@ -480,6 +518,11 @@ config SENSOR
 	bool "Sensors"
 	default y
 	depends on I2C
+
+config DPS310
+	bool "Infineon DPS310"
+	default y
+	depends on SENSOR && DT_HAS_INFINEON_DPS310_ENABLED
 
 config TMP105
 	bool "TI TMP105"
@@ -955,6 +998,11 @@ config RTC_PL031
 	default y
 	depends on RTC && DT_HAS_ARM_PL031_ENABLED
 
+config RTC_DS1307
+	bool "Maxim DS1307, on I2C"
+	default y
+	depends on RTC && I2C && DT_HAS_MAXIM_DS1307_ENABLED
+
 config RTC_GOLDFISH
 	bool "Google Goldfish real-time clock"
 	default y
@@ -983,6 +1031,15 @@ config COUNTER_CMSDK_DUALTIMER
 	bool "ARM CMSDK APB dual timer"
 	default y
 	depends on COUNTER && DT_HAS_ARM_CMSDK_DTIMER_ENABLED
+
+config COUNTER_CMOS
+	bool "The PC's CMOS clock as a counter of seconds"
+	default y
+	depends on COUNTER && DT_HAS_MOTOROLA_MC146818_ENABLED && !RTC_MC146818
+	help
+	  Zephyr's name, for its counter_cmos: the node's driver where
+	  RTC_MC146818 isn't, as Zephyr's two drivers of it are each other's
+	  alternative.
 
 config COUNTER_HPET
 	bool "High Precision Event Timer"

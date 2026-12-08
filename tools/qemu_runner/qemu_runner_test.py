@@ -342,6 +342,33 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(runner.BENCH_RE.search(line)[2], "qmp")
         self.assertEqual(runner.BENCH_RE.search("HERMES-BENCH 0x10 golden 0x20 name")[3], "0x20 name")
 
+    def test_outputs_are_read_from_the_irq_lines_among_qtests_answers(self):
+        class Qtest:
+            """QEMU's side: each command answered OK, after whatever lines it had waiting."""
+
+            def __init__(self):
+                self.sent, self.waiting = [], ["IRQ raise 4", "IRQ raise 34", "IRQ lower 4"]
+
+            def write(self, text):
+                self.sent.append(text.strip())
+                self.waiting.append("OK")
+
+            def flush(self):
+                pass
+
+            def readline(self):
+                return self.waiting.pop(0) + "\n"
+
+        bench = runner.Bench()
+        bench.qtest_file = Qtest()
+        bench.read_outputs("0x1000 /machine/soc/gpio")
+        sent = bench.qtest_file.sent
+        self.assertEqual(sent[0], "irq_intercept_out /machine/soc/gpio")
+        written = {int(c.split()[1], 16): int(c.split()[2], 16) for c in sent if c.startswith("writeb")}
+        self.assertEqual(int.from_bytes(bytes(written[0x1000 + i] for i in range(8)), "little"), 1 << 34)
+        with self.assertRaises(RuntimeError):
+            bench.read_outputs("0x1000 /machine/other")
+
 
 if __name__ == "__main__":
     unittest.main()

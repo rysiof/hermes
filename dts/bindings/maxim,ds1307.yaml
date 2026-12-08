@@ -1,0 +1,7 @@
+description: Maxim DS1307 real-time clock, on I2C
+compatible: "maxim,ds1307"
+include: base.yaml
+on-bus: i2c
+properties:
+  reg:
+    required: true

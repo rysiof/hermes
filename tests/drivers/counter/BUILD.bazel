@@ -12,6 +12,19 @@ hermes_test(
     timeout_secs = 120,
 )
 
+# The CMOS clock as Zephyr's COUNTER_CMOS, under QEMU's mc146818rtc on q35, from a calendar the test gives it.
+hermes_test(
+    name = "cmos",
+    srcs = ["cmos.rs"],
+    boards = ["qemu_x86_64"],
+    conf = "cmos.conf",
+    qemu_args = [
+        "-rtc",
+        "base=2024-02-29T23:59:58",
+    ],
+    timeout_secs = 60,
+)
+
 hermes_test(
     name = "counter_single",
     srcs = ["counter.rs"],

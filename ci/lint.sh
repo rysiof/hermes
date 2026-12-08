@@ -226,6 +226,22 @@ for board in "${boards[@]}"; do
                 "--//build:kconfig_extra=${extra}" //kernel:kernel //drivers:drivers || status=1
         done
     fi
+    # §7.71's drivers only exist in the images that enable their nodes, by their tests' overlays.
+    case "${board}" in
+        disco_l475_iot1) drivers3=("//tests/drivers/gpio:stm32_overlay") ;;
+        rpi_4b) drivers3=("//tests/drivers/gpio:bcm2711_overlay" "//tests/drivers/i2c:bcm2711_overlay") ;;
+        *) drivers3=() ;;
+    esac
+    for overlay in "${drivers3[@]}"; do
+        bazel build --config=lint --keep_going \
+            "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+            "--//build:app_overlay=${overlay}" //drivers/... //kernel:kernel || status=1
+    done
+    if [[ "${board}" == qemu_x86_64 ]]; then
+        bazel build --config=lint --keep_going \
+            "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+            "--//build:kconfig_extra=RTC_MC146818=n" //drivers/... //kernel:kernel || status=1
+    fi
     # Virtio's drivers only exist in an image that enables their devices, which none does by default.
     if [[ "${board}" != native_sim && "${board}" != qemu_cortex_* && "${board}" != qemu_raspi3b && "${board}" != qemu_zynq_a9 && "${board}" != qemu_zcu102 && "${board}" != qemu_versal && "${board}" != qemu_sifive_u && "${board}" != qemu_riscv32e && "${board}" != qemu_riscv32_xip && "${board}" != qemu_malta && "${board}" != qemu_leon3 && "${board}" != qemu_x86 && "${board}" != qemu_x86_lakemont && "${board}" != qemu_xtensa && "${board}" != stm32f4_disco && "${board}" != nrf52840dk && "${board}" != hifive1_revb \
         && "${board}" != disco_l475_iot1 && "${board}" != olimex_stm32_h405 && "${board}" != stm32vl_disco && "${board}" != mps2_an385 \

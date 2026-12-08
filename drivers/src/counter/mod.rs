@@ -38,6 +38,8 @@ pub trait Counter: Sync {
 #[cfg(any(CONFIG_COUNTER_CMSDK_TIMER, CONFIG_COUNTER_I8254, CONFIG_COUNTER_SIM))]
 pub mod segmented;
 
+#[cfg(CONFIG_COUNTER_CMOS)]
+pub mod cmos;
 #[cfg(CONFIG_COUNTER_CMSDK_DUALTIMER)]
 pub mod cmsdk_dualtimer;
 #[cfg(CONFIG_COUNTER_CMSDK_TIMER)]

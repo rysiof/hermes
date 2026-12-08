@@ -1,0 +1,9 @@
+description: >
+  An STM32 GPIO port of sixteen pins, in the layout of the F2, F4 and L4, a child of the pin controller whose
+  `clock-gate` has its clock, by its place among the ports. Its interrupts are EXTI's, which needs to be enabled
+  too.
+compatible: "st,stm32-gpio"
+include: base.yaml
+properties:
+  reg:
+    required: true

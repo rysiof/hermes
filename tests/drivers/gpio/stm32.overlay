@@ -1,0 +1,11 @@
+&gpiod {
+    status = "okay";
+};
+
+&gpioe {
+    status = "okay";
+};
+
+&exti {
+    status = "okay";
+};
