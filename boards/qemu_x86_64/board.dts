@@ -121,6 +121,16 @@
         interrupts = <41 HERMES_IRQ_PRIO_DEFAULT>;
     };
 
+    /* With `-device e1000,addr=9`: the 82540EM, which has no MSI. Slot 9's INTA comes in at pin 21 of the I/O
+     * APIC, as slot 5's does, and the line is shared. Past the PCI memory window, and mapped. */
+    e1000_0: ethernet-e1000 {
+        compatible = "intel,e1000";
+        status = "disabled";
+        bar-address = <0xc2000000>;
+        interrupt-parent = <&ioapic>;
+        interrupts = <21 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
     /* With `-device e1000e,addr=5` and `-device igb,addr=6`. Their MSI-X goes to their lines' vectors; by INTx,
      * slot 5's INTA comes in at pin 21 of the I/O APIC and slot 6's at 22, which an overlay can choose. */
     e1000e0: ethernet-e1000e0 {

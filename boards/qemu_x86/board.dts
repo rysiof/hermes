@@ -33,6 +33,16 @@
         reg = <0xb0000000 0x1000000>;
     };
 
+    /* With `-device e1000,addr=9`: the 82540EM, which has no MSI. Slot 9's INTA comes in at pin 21 of the I/O
+     * APIC, as slot 5's does, and the line is shared. Past the PCI memory window, and mapped. */
+    e1000_0: ethernet-e1000 {
+        compatible = "intel,e1000";
+        status = "disabled";
+        bar-address = <0xc2000000>;
+        interrupt-parent = <&ioapic>;
+        interrupts = <21 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
     /* With `-device e1000e,addr=5` and `-device igb,addr=6`, as on qemu_x86_64. */
     e1000e0: ethernet-e1000e0 {
         compatible = "intel,e1000e";

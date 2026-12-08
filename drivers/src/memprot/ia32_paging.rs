@@ -139,6 +139,8 @@ impl MmuHardware for Paging {
         // PCI's configuration space, and the regions of what's on it that a driver places.
         #[cfg(CONFIG_PCI_ECAM)]
         (hermes_dt::labels::pcie::REG_ADDR, hermes_dt::labels::pcie::REG_SIZE),
+        #[cfg(CONFIG_ETH_E1000)]
+        (hermes_dt::labels::e1000_0::BAR_ADDRESS as usize, MIB2),
         #[cfg(CONFIG_ETH_E1000E)]
         (hermes_dt::labels::e1000e0::BAR_ADDRESS as usize, MIB2),
         #[cfg(CONFIG_ETH_IGB)]

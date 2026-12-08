@@ -286,6 +286,15 @@ config VIRTIO_NET
 	default y
 	depends on VIRTIO && DT_HAS_VIRTIO_DEVICE1_ENABLED
 
+config ETH_E1000
+	bool "Intel 82540EM Ethernet on PCI: QEMU's e1000"
+	default y
+	depends on PCIE && DT_HAS_INTEL_E1000_ENABLED
+	help
+	  Zephyr's name, for its eth_e1000, on the same code as ETH_E1000E:
+	  legacy descriptors, the 82540EM's own EERD, and its interrupt by
+	  INTx, as it has no MSI. It has no clock.
+
 config ETH_E1000E
 	bool "Intel 82574L Ethernet on PCI: QEMU's e1000e"
 	default y
@@ -294,7 +303,7 @@ config ETH_E1000E
 	  Descriptor rings both ways, the address from receive address 0 or the
 	  EEPROM, the link from STATUS, and its interrupt by MSI-X, MSI or INTx,
 	  as the node's interrupt-mode says. Zephyr's ETH_E1000 is for the
-	  older 82540EM, QEMU's e1000.
+	  older 82540EM, QEMU's e1000, which is ETH_E1000 here too.
 
 config ETH_E1000E_PTP_CLOCK
 	bool "The 82574L's SYSTIM as a PTP clock"

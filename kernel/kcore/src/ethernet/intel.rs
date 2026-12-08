@@ -1,9 +1,11 @@
-//! Intel's gigabit controllers on PCI: the 82574L, which QEMU models as `e1000e`, and the 82576, as `igb`.
-//! Both have a ring of descriptors each way in memory, a head the controller moves and a tail the driver
-//! does, and the same registers for most else. They differ in where queue 0's registers are and in the
-//! shape of their descriptors: the 82574L's are its legacy ones here, and the 82576 only has advanced
-//! ones in QEMU's model, so that's what it gets. The 82576 has an IEEE 1588 clock as well, SYSTIM, with
-//! a timestamp latched for one frame sent and one received at a time: see [`Systim`].
+//! Intel's gigabit controllers on PCI: the 82540EM, which QEMU models as `e1000`, the 82574L, as `e1000e`,
+//! and the 82576, as `igb`. Each has a ring of descriptors each way in memory, a head the controller moves
+//! and a tail the driver does, and the same registers for most else. They differ in where queue 0's
+//! registers are, in the shape of their descriptors, and in how EERD is laid out: the 82540EM's and the
+//! 82574L's descriptors are the legacy ones, and the 82576 only has advanced ones in QEMU's model, so
+//! that's what it gets. The 82574L and the 82576 have an IEEE 1588 clock as well, SYSTIM, and the 82576
+//! a timestamp latched for one frame sent and one received at a time: see [`Systim`]. The 82540EM has
+//! neither, nor MSI or MSI-X.
 //!
 //! A receive descriptor is the controller's from the tail on, and done when it says so. Each descriptor
 //! has its own buffer of [`BUFFER`] bytes, big enough for any frame without jumbo frames, so a frame is
@@ -17,7 +19,8 @@ use crate::regs::Regs;
 use crate::virtio::SharedMemory;
 
 pub const INTEL: u16 = 0x8086;
-/// The 82574L, and the 82576.
+/// The 82540EM, the 82574L, and the 82576.
+pub const DEVICE_82540EM: u16 = 0x100e;
 pub const DEVICE_82574L: u16 = 0x10d3;
 pub const DEVICE_82576: u16 = 0x10c9;
 
@@ -77,7 +80,12 @@ pub const CTRL_SLU: u32 = 1 << 6;
 pub const CTRL_RST: u32 = 1 << 26;
 pub const STATUS_LU: u32 = 1 << 1;
 pub const EERD_START: u32 = 1 << 0;
+/// The 82574L's and 82576's EERD: done in bit 1, the word's address from bit 2.
 pub const EERD_DONE: u32 = 1 << 1;
+pub const EERD_ADDRESS_SHIFT: u32 = 2;
+/// The 82540EM's: done in bit 4, the address from bit 8, as QEMU's `e1000` and Linux's `e1000` have it.
+pub const EERD_DONE_82540: u32 = 1 << 4;
+pub const EERD_ADDRESS_SHIFT_82540: u32 = 8;
 pub const MDIC: usize = 0x0020;
 pub const MDIC_REG_SHIFT: u32 = 16;
 /// Its own PHY is always at address 1.
@@ -156,6 +164,8 @@ pub const POLLS: u32 = 1_000_000;
 /// Which part it is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Part {
+    /// The 82540EM, `e1000`.
+    I82540,
     /// The 82574L, `e1000e`.
     I82574,
     /// The 82576, `igb`.
@@ -165,6 +175,7 @@ pub enum Part {
 impl Part {
     pub const fn device_id(self) -> u16 {
         match self {
+            Self::I82540 => DEVICE_82540EM,
             Self::I82574 => DEVICE_82574L,
             Self::I82576 => DEVICE_82576,
         }
@@ -173,21 +184,34 @@ impl Part {
     /// Where queue 0's receive registers start.
     pub const fn rx_queue(self) -> usize {
         match self {
-            Self::I82574 => 0x2800,
+            Self::I82540 | Self::I82574 => 0x2800,
             Self::I82576 => 0xc000,
         }
     }
 
     pub const fn tx_queue(self) -> usize {
         match self {
-            Self::I82574 => 0x3800,
+            Self::I82540 | Self::I82574 => 0x3800,
             Self::I82576 => 0xe000,
         }
+    }
+
+    /// Whether it has SYSTIM, the clock.
+    pub const fn has_systim(self) -> bool {
+        !matches!(self, Self::I82540)
     }
 
     /// Whether it has a clock with timestamps that this uses.
     pub const fn has_timestamps(self) -> bool {
         matches!(self, Self::I82576)
+    }
+
+    /// What EERD is to be written to read a word, and the bit that says it's read.
+    pub const fn eerd(self, word: usize) -> (u32, u32) {
+        match self {
+            Self::I82540 => ((word as u32) << EERD_ADDRESS_SHIFT_82540 | EERD_START, EERD_DONE_82540),
+            _ => ((word as u32) << EERD_ADDRESS_SHIFT | EERD_START, EERD_DONE),
+        }
     }
 }
 
@@ -231,7 +255,7 @@ pub struct Received {
 
 /// Reads the MAC address QEMU, or a board's EEPROM, gave: from receive address 0 if it's been loaded,
 /// as the controller does from its EEPROM at reset, or from words 0 to 2 of the EEPROM itself.
-pub fn read_mac(regs: &mut impl Regs) -> Option<[u8; 6]> {
+pub fn read_mac(regs: &mut impl Regs, part: Part) -> Option<[u8; 6]> {
     let rah = regs.read(RAH0);
     if rah & RAH_AV != 0 {
         let low = regs.read(RAL0).to_le_bytes();
@@ -243,7 +267,7 @@ pub fn read_mac(regs: &mut impl Regs) -> Option<[u8; 6]> {
     }
     let mut mac = [0; 6];
     for word in 0..3 {
-        let value = eeprom_word(regs, word)?.to_le_bytes();
+        let value = eeprom_word(regs, part, word)?.to_le_bytes();
         mac[2 * word] = value[0];
         mac[2 * word + 1] = value[1];
     }
@@ -275,12 +299,13 @@ fn mdic_done(regs: &mut impl Regs) -> Option<u32> {
     None
 }
 
-/// One word of the EEPROM, by EERD, if it answers.
-pub fn eeprom_word(regs: &mut impl Regs, word: usize) -> Option<u16> {
-    regs.write(EERD, (word as u32) << 2 | EERD_START);
+/// One word of the EEPROM, by EERD, if it answers, as the part lays EERD out.
+pub fn eeprom_word(regs: &mut impl Regs, part: Part, word: usize) -> Option<u16> {
+    let (request, done) = part.eerd(word);
+    regs.write(EERD, request);
     for _ in 0..POLLS {
         let value = regs.read(EERD);
-        if value & EERD_DONE != 0 {
+        if value & done != 0 {
             return Some((value >> 16) as u16);
         }
     }
@@ -316,7 +341,7 @@ impl<R: Regs, M: SharedMemory> Intel<R, M> {
         }
         regs.write(IMC, u32::MAX);
         let _ = regs.read(ICR);
-        let mac = read_mac(&mut regs).ok_or(StartError::NotResponding)?;
+        let mac = read_mac(&mut regs, part).ok_or(StartError::NotResponding)?;
         // Its own address, which a reset may have left, and nothing else.
         let [a, b, c, d, e, f] = mac;
         regs.write(RAL0, u32::from_le_bytes([a, b, c, d]));
@@ -327,7 +352,7 @@ impl<R: Regs, M: SharedMemory> Intel<R, M> {
         let control = regs.read(CTRL);
         regs.write(CTRL, control | CTRL_SLU | CTRL_ASDE);
         // The 82576 comes out of a reset with its link down, and only autonegotiating brings it up again, as
-        // Linux's igb asks its PHY to. The 82574L in QEMU's model keeps its link.
+        // Linux's igb asks its PHY to. The 82540EM and 82574L in QEMU's models keep their links.
         if regs.read(STATUS) & STATUS_LU == 0 {
             let control = phy_read(&mut regs, PHY_CONTROL).ok_or(StartError::NotResponding)?;
             let control = control | PHY_AUTONEGOTIATE | PHY_RESTART_AUTONEGOTIATION;
@@ -436,7 +461,7 @@ impl<R: Regs, M: SharedMemory> Intel<R, M> {
         while self.tx_clean != self.tx_next {
             let at = TX_RING_AT + self.tx_clean * DESCRIPTOR;
             let done = match self.part {
-                Part::I82574 => self.memory.load32(at + LEGACY_TX_STATUS) & u32::from(STATUS_DD) != 0,
+                Part::I82540 | Part::I82574 => self.memory.load32(at + LEGACY_TX_STATUS) & u32::from(STATUS_DD) != 0,
                 Part::I82576 => self.memory.load32(at + ADV_TX_OLINFO) & ADV_STAT_DD != 0,
             };
             if !done {
@@ -467,7 +492,7 @@ impl<R: Regs, M: SharedMemory> Intel<R, M> {
         let mut descriptor = [0; DESCRIPTOR];
         descriptor[..8].copy_from_slice(&address.to_le_bytes());
         match self.part {
-            Part::I82574 => {
+            Part::I82540 | Part::I82574 => {
                 descriptor[LEGACY_LENGTH..LEGACY_LENGTH + 2].copy_from_slice(&(frame.len() as u16).to_le_bytes());
                 descriptor[LEGACY_TX_CMD] = LEGACY_EOP | LEGACY_IFCS | LEGACY_RS;
             }
@@ -534,7 +559,7 @@ impl<R: Regs, M: SharedMemory> Intel<R, M> {
         loop {
             let at = RX_RING_AT + self.rx_next * DESCRIPTOR;
             let (done, whole, bad, length, stamped) = match self.part {
-                Part::I82574 => {
+                Part::I82540 | Part::I82574 => {
                     let word = self.memory.load32(at + LEGACY_RX_STATUS);
                     let status = word as u8;
                     let errors = (word >> 8) as u8;

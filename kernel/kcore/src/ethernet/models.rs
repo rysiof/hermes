@@ -176,8 +176,8 @@ pub mod intel {
 
         fn reset(&mut self) {
             self.regs.clear();
-            // As QEMU's models: the 82574L keeps its link through a reset, and the 82576 loses it.
-            if self.part == Part::I82574 {
+            // As QEMU's models: the 82540EM and 82574L keep their links through a reset, and the 82576 loses it.
+            if self.part != Part::I82576 {
                 self.regs.insert(STATUS, STATUS_LU);
             }
             self.phy = [0; 32];
@@ -274,12 +274,15 @@ pub mod intel {
             let tx_tail = self.part.tx_queue() + DT;
             match offset {
                 EERD => {
-                    let word = (value >> 2) as usize & 0x3fff;
+                    // Each part's own layout, the 82540EM's as QEMU's `flash_eerd_read`.
+                    let (shift, done) = match self.part {
+                        Part::I82540 => (EERD_ADDRESS_SHIFT_82540, EERD_DONE_82540),
+                        _ => (EERD_ADDRESS_SHIFT, EERD_DONE),
+                    };
+                    let word = (value >> shift) as usize & 0xff;
                     if value & EERD_START != 0 && word < self.eeprom.len() {
-                        self.regs.insert(
-                            EERD,
-                            u32::from(self.eeprom[word]) << 16 | (word as u32) << 2 | EERD_DONE,
-                        );
+                        self.regs
+                            .insert(EERD, u32::from(self.eeprom[word]) << 16 | (word as u32) << shift | done);
                     } else {
                         self.regs.insert(EERD, 0);
                     }
@@ -360,7 +363,7 @@ pub mod intel {
         fn send_one(&mut self, descriptor: u64) {
             let address = self.memory.u64_at(descriptor);
             let (length, command) = match self.part {
-                Part::I82574 => {
+                Part::I82540 | Part::I82574 => {
                     let word = self.memory.u32_at(descriptor + 8);
                     ((word & 0xffff) as usize, word)
                 }
@@ -385,7 +388,7 @@ pub mod intel {
             self.sent.push(frame);
             self.commands.push(command);
             match self.part {
-                Part::I82574 => {
+                Part::I82540 | Part::I82574 => {
                     let word = self.memory.u32_at(descriptor + 12);
                     self.memory.put_u32(descriptor + 12, word | 1);
                 }
@@ -428,7 +431,7 @@ pub mod intel {
                 let address = self.memory.u64_at(descriptor);
                 self.memory.slice_mut(address, piece.len()).copy_from_slice(piece);
                 match self.part {
-                    Part::I82574 => {
+                    Part::I82540 | Part::I82574 => {
                         let status = 1 | if last { 2 } else { 0 };
                         let errors = if index == 0 { errors & 0xff } else { 0 };
                         self.memory.put_u32(descriptor + 8, piece.len() as u32);

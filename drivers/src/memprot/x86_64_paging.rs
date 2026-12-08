@@ -137,6 +137,8 @@ impl MmuHardware for Paging {
         ),
         #[cfg(CONFIG_UHC_XHCI)]
         (hermes_dt::labels::usb0::BAR_ADDRESS as usize, MIB2),
+        #[cfg(CONFIG_ETH_E1000)]
+        (hermes_dt::labels::e1000_0::BAR_ADDRESS as usize, MIB2),
         #[cfg(CONFIG_ETH_E1000E)]
         (hermes_dt::labels::e1000e0::BAR_ADDRESS as usize, MIB2),
         #[cfg(CONFIG_ETH_IGB)]

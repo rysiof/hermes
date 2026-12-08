@@ -316,7 +316,7 @@ hermes::ktest! {
         // And its link is up, by whatever it asks: STATUS, or its PHY.
         assert!(ethernet.link_up());
         let interrupts = ethernet.interrupts();
-        if cfg!(any(CONFIG_ETH_E1000E, CONFIG_ETH_IGB, CONFIG_ETH_XLNX_GEM, CONFIG_ETH_SMSC911X)) {
+        if cfg!(any(CONFIG_ETH_E1000, CONFIG_ETH_E1000E, CONFIG_ETH_IGB, CONFIG_ETH_XLNX_GEM, CONFIG_ETH_SMSC911X)) {
             assert!(interrupts > 10, "only {interrupts} interrupts");
             hermes::println!("{interrupts} interrupts");
         } else {

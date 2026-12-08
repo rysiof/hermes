@@ -1,0 +1,6 @@
+/* The 82540EM, as eth0, instead of virtio-net, interrupting by INTx. */
+/delete-node/ &eth0;
+
+eth0: &e1000_0 {
+    status = "okay";
+};

@@ -41,6 +41,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py tls12: dtls: # TLS 1.2's handshake, PRF and records; DTLS's window, epochs, cookies and flights
     ci/mutation_test.py kernel4:   # triggered work, meta-IRQs, slices per CPU, heaps, work timeouts, devices, backtraces, null guards
     ci/mutation_test.py drivers3:  # on-chip drivers on QEMU's models: entropy sources, watchdogs, GPIO, I2C and their parts
+    ci/mutation_test.py drivers3c: # their last part: the 82540EM, fw_cfg and ramfb, the F405's and the nRF51's parts
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -2592,6 +2593,10 @@ MUTATIONS = [
  ('drivers3b: i2c bsc not waited for to stop', 'kernel/kcore/src/i2c/bsc.rs', '            if self.regs.read(S) & S_TA == 0 {', '            if true {', '//kernel/kcore:kcore_drivers3_test'),
  ('drivers3b: gpio stm32 toggled to where it was', 'kernel/kcore/src/gpio/stm32.rs', '        self.drive(mask, !high);', '        self.drive(mask, high);', '//tests/drivers/gpio:stm32_disco_l475_iot1'),
  ('drivers3b: counter cmos a bad calendar counted as zero', 'kernel/kcore/src/calendar.rs', '        None => last,', '        None => 0,', '//kernel/kcore:kcore_drivers3_test'),
+ ("drivers3c: eth e1000 EERD laid out as the 82574L's", 'kernel/kcore/src/ethernet/intel.rs', 'Self::I82540 => ((word as u32) << EERD_ADDRESS_SHIFT_82540 | EERD_START, EERD_DONE_82540),', 'Self::I82540 => ((word as u32) << EERD_ADDRESS_SHIFT | EERD_START, EERD_DONE),', '//kernel/kcore:kcore_test'),
+ ('drivers3c: eth e1000 a clock started where there is none', 'kernel/kcore/src/ethernet/intel.rs', '    pub const fn has_systim(self) -> bool {\n        !matches!(self, Self::I82540)', '    pub const fn has_systim(self) -> bool {\n        true', '//kernel/kcore:kcore_test'),
+ ('drivers3c: eth e1000 INTx at the wrong pin', 'boards/qemu_x86_64/board.dts', 'bar-address = <0xc2000000>;\n        interrupt-parent = <&ioapic>;\n        interrupts = <21 HERMES_IRQ_PRIO_DEFAULT>;', 'bar-address = <0xc2000000>;\n        interrupt-parent = <&ioapic>;\n        interrupts = <22 HERMES_IRQ_PRIO_DEFAULT>;', '//tests/net:slirp_e1000_qemu_x86_64'),
+ ("drivers3c: eth e1000 found by the 82574L's ID", 'kernel/kcore/src/ethernet/intel.rs', '            Self::I82540 => DEVICE_82540EM,', '            Self::I82540 => DEVICE_82574L,', '//tests/net:slirp_e1000_qemu_arm64'),
 ]
 
 def host_test_limit(target):

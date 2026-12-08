@@ -52,7 +52,13 @@ pub mod eeprom;
 pub mod esc;
 #[cfg(CONFIG_ETHERCAT)]
 pub mod ethercat;
-#[cfg(any(CONFIG_ETH_E1000E, CONFIG_ETH_IGB, CONFIG_ETH_XLNX_GEM, CONFIG_ETH_SMSC911X))]
+#[cfg(any(
+    CONFIG_ETH_E1000,
+    CONFIG_ETH_E1000E,
+    CONFIG_ETH_IGB,
+    CONFIG_ETH_XLNX_GEM,
+    CONFIG_ETH_SMSC911X
+))]
 mod ethernet;
 #[cfg(CONFIG_FAILSAFE)]
 pub mod failsafe;
