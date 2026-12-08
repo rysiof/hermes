@@ -2445,7 +2445,8 @@ this; data is eight bytes more.
 **Ending a thread on another CPU** (`Thread::abort`, a module's unload, a work item over its time) can find it spinning for
 the kernel lock with interrupts masked, so that it gets the lock before the interrupt telling it. The outermost hold of the
 lock therefore checks, from a thread, whether its thread has been ended, and switches away for good: whatever kernel call it
-was about to make on itself never happens. `tests/smp:kill` and `tests/smp:work_timeout` hold every SMP board to it, the
+was about to make on itself never happens. One holding a spinlock goes on until it lets go of the last, never
+switched away meanwhile, with whatever it would do to itself undone. `tests/smp:kill` and `tests/smp:work_timeout` hold every SMP board to it, the
 latter with items making kernel calls. See §7.70.
 
 **Testing.** `tests/smp` runs on each board, and repeats under `--runs_per_test`. Most of its cases hang if what they test
@@ -7807,7 +7808,11 @@ loader's.
 with interrupts masked, got the lock before the interrupt telling it, and went on to yield or block on itself, already off
 every queue: `IdList::remove` panicked (the `loader_qemu_riscv64_smp` failures, 6 in 40 runs before; 40 of 40 now). The
 outermost hold of the lock now checks, from a thread, whether its thread has been ended, and switches away for good, which
-covers every such call at once; `tests/smp:kill` ends a thread in a loop of kernel calls 400 times, and
+covers every such call at once. Not while it holds a spinlock, though, which no one could then take again:
+spinlocks are counted on each CPU always, not only with `ASSERT`, and an ended thread holding one goes on, is never
+switched away, and what it would do to itself, a wait, a yield, is undone, until the last one goes and unmasks the
+interrupt that's been waiting, which switches it away. `tests/smp:kill` ends a thread in a loop of kernel calls 400
+times, and another 400 times one making kernel calls under a spinlock, which is then taken; and
 `tests/smp:work_timeout` has the work timeout end eight queues whose items make kernel calls, on the SMP boards. The
 scheduler lock was counted per CPU, so a meta-IRQ that suspended or ended a locked thread left its CPU locked for good: it's
 the thread's now, saved and restored at each switch, as Zephyr keeps it. A work timeout could end a queue whose item had just
@@ -7815,10 +7820,14 @@ returned, its thread waiting for the lock to say so: it says so first. `WORKQUEU
 ending a thread waits for a page it has on its way, which an interrupt can't. A size whose canary overflowed wrapped to a
 16-byte chunk on 32 bits. A triggered resubmit replaces its registrations all or nothing, and a fired wait's work goes on its
 queue in the same hold of the lock. A stack walk is bounded by the thread's own stack where that's known, a mapped one
-included (`tests/meta:backtrace_mm`), never reads its guard, and keeps its fault per CPU. Items queued behind a queue that's
-been ended stay pending, as in Zephyr.
+included (`tests/meta:backtrace_mm`), never reads its guard, and keeps its fault per CPU; it takes those bounds
+once, at the start, with interrupts masked, so a thread moved mid-walk still walks its own. A thread ended while
+it polls takes its registrations with it (`tests/smp:kill_poll`): left, they held room in the table for good, and
+named a thread whose slot the next one gets. Items queued behind a queue that's been ended stay pending, as in
+Zephyr. `WORKQUEUE_WORK_TIMEOUT_TEST_HOOK`, for tests only, runs a queue's timeout between each item's return and
+its thread taking the lock, the window that race was in, every time (`tests/kernel/workq:timeout_race`).
 
-**Mutations.** `ci/mutation_test.py kernel4:` breaks each in turn: 52 mutations, among them a triggered wait firing twice,
+**Mutations.** `ci/mutation_test.py kernel4:` breaks each in turn: 56 mutations, among them a triggered wait firing twice,
 an event or a timeout never triggering work, a replaced wait left registered, a fired item taken back; a meta-IRQ waiting
 for a cooperative thread, no return to the thread taken from, a debt for a preemptible thread or a suspended one, and with
 SMP the rule, the kick and the exclusion; a thread's own slice not given it on a CPU and its function not called; a free
@@ -7829,12 +7838,15 @@ walk starting from the trap, RISC-V's frame pointer left as the trap's, and no f
 thread going on with its call, the scheduler lock left on the CPU, a canary's size wrapping, a registration replaced without
 room, a walk reading the guard or only RAM, no null region or entry, a domain over it, an unlocked entry, the guard's entries
 not moved, the code left in the region, an eventfd's semaphore, limit and wait, another thread's clock, the boot arguments
-from either place, and C11's timeout: all caught. Two fixes have none: an item returning as its time runs out, and a resubmit
-between a wait's end and its work, are races no test here can bring about on demand. One was
+from either place, and C11's timeout; and since a second review, an ended thread leaving, or switched away, with a
+spinlock held, a poller's registrations left behind, and a work timeout ending a queue whose item has returned: all
+caught. One fix has none: a fired wait's work submitted in the same hold of the lock. `fire` is only reached with the
+lock held, from `notify` or the timeout, so a version letting go between would need the lock taken again inside it,
+and no interleaving a test could arrange tells the two apart: equivalent as far as a mutation can see. One was
 dropped as equivalent: the boot CPU's slice length for every CPU's charge, as a slice's clock is started with its own
 length at each switch, and the length charged against only refills it after an expiry that switches anyway.
 `HRM-SCHED-010` and `FM-SCHED-03` in the safety evidence cover meta-IRQs, and `HRM-SCHED-004` now has the SMP slices;
-`HRM-THREAD-005` with `FM-THREAD-04` an ended thread, `HRM-SCHED-006` with `FM-SCHED-04` the scheduler lock's owner, and
+`HRM-THREAD-005` with `FM-THREAD-04`, `FM-THREAD-05` and `FM-THREAD-06` an ended thread, `HRM-SCHED-006` with `FM-SCHED-04` the scheduler lock's owner, and
 `FM-MPU-11` the null region, under `HRM-MPU-008`.
 
 ## 8. Physical boards

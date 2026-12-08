@@ -2480,6 +2480,10 @@ MUTATIONS = [
  ('kernel4: main never gets the boot arguments', 'lib/c/src/lib.rs', '        if argc > 0 {', '        if false && argc > 0 {', '//tests/c:extras_qemu_riscv32'),
  ("kernel4: no boot arguments from qemu's -append", 'arch/x86_64/src/cmdline.rs', '        LENGTH.store(length, Ordering::Release);', '        let _ = length;', '//tests/c:extras_append_qemu_x86_64'),
  ('kernel4: a C11 timed wait says error', 'lib/c/libc/threads.c', '    case ETIMEDOUT:\n        return thrd_timedout;\n', '', '//tests/c:extras_qemu_arm64'),
+ ('kernel4: smp an ended thread leaves holding a spinlock', 'kernel/src/thread.rs', '    if crate::irq::in_isr() || crate::sync::spinlocks_held_here() > 0 {', '    if crate::irq::in_isr() {', '//tests/smp:kill_qemu_riscv64_smp'),
+ ('kernel4: smp an ended thread is switched away holding a spinlock', 'kernel/src/thread.rs', '    if k.current_ended() && crate::sync::spinlocks_held_here() > 0 {', '    if false {', '//tests/smp:kill_qemu_arm64_smp'),
+ ('kernel4: smp a thread ended while polling leaves its registrations', 'kernel/src/thread.rs', '    #[cfg(CONFIG_POLL)]\n    crate::poll::thread_ended(guard, id);\n', '', '//tests/smp:kill_poll_qemu_x86_64_smp'),
+ ('kernel4: a work timeout ends a queue whose item has returned', 'kernel/src/workq.rs', '        if self.returned.load(core::sync::atomic::Ordering::Acquire) {\n            return;\n        }\n', '', '//tests/kernel/workq:timeout_race_qemu_riscv32'),
 ]
 
 def host_test_limit(target):

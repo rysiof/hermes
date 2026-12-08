@@ -531,6 +531,26 @@ requirements = ["HRM-THREAD-005"]
 mutations = ["kernel4: a thread ended on another cpu goes on with its kernel call"]
 
 [[failure_mode]]
+id = "FM-THREAD-05"
+item = "thread end"
+failure = "a thread ended from another CPU while it holds a spinlock is switched away for good with the spinlock held"
+effect = "every user of that spinlock, on every CPU, waits for good; with ASSERT, the next thread on that CPU inherits its count"
+severity = "high"
+detection = "tests/smp:kill, which ends a thread making kernel calls under a spinlock and then takes the spinlock"
+requirements = ["HRM-THREAD-005"]
+mutations = ["kernel4: smp an ended thread leaves holding a spinlock", "kernel4: smp an ended thread is switched away holding a spinlock"]
+
+[[failure_mode]]
+id = "FM-THREAD-06"
+item = "thread end"
+failure = "a thread ended while it polls leaves its registrations in the poll table"
+effect = "the table fills for good, and a later thread in the same slot is woken by what the ended one polled for"
+severity = "medium"
+detection = "tests/smp:kill_poll"
+requirements = ["HRM-THREAD-005"]
+mutations = ["kernel4: smp a thread ended while polling leaves its registrations"]
+
+[[failure_mode]]
 id = "FM-SCHED-04"
 item = "scheduler"
 failure = "the scheduler lock stays with the CPU when the thread holding it is suspended or ended"

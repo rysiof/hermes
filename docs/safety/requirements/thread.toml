@@ -39,6 +39,8 @@ id = "HRM-THREAD-005"
 title = "A thread ended from elsewhere runs no further"
 statement = """A thread ended from another CPU or from an interrupt, a work queue's over its time included, does
 nothing more once the kernel has ended it, even if it was waiting for the kernel lock at the time: it makes no
-kernel call on its own behalf after that, and what it held is let go."""
+kernel call on its own behalf after that, and what it held is let go, its poll registrations included. One
+holding a spinlock goes on until it lets go of the last, never switched away with one held, and does nothing to
+itself meanwhile."""
 rationale = "A thread ended for misbehaving must stop, and the kernel's queues must not be acted on for it."
 verification = ["test", "mutation"]
