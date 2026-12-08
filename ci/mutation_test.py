@@ -2544,6 +2544,14 @@ MUTATIONS = [
  ('drivers3b: gpio stm32 configuring leaves the interrupt on', 'drivers/src/gpio/stm32.rs', '        EXTI.with(|exti| exti.configure(pin, self.index, None))?;\n', '', '//tests/drivers/gpio:stm32_disco_l475_iot1'),
  ('drivers3b: gpio stm32 the interrupt off only after configuring', 'drivers/src/gpio/stm32.rs', '        EXTI.with(|exti| exti.configure(pin, self.index, None))?;\n        self.inner.with(|port| port.configure(pin, config))', '        self.inner.with(|port| port.configure(pin, config))?;\n        EXTI.with(|exti| exti.configure(pin, self.index, None))', '//tests/drivers/gpio:stm32_disco_l475_iot1'),
  ('drivers3b: gpio stm32 a line called for on every port', 'drivers/src/gpio/stm32.rs', '            .filter(|&line| pending & 1 << line != 0 && owners[line] == Some(index as u8))', '            .filter(|&line| pending & 1 << line != 0)', '//tests/drivers/gpio:stm32_disco_l475_iot1'),
+ ("drivers3b: gpio bcm2711 driven before it's an output", 'kernel/kcore/src/gpio/bcm2711.rs', '                self.field(GPFSEL0, 10, 3, pin, FSEL_OUTPUT);\n                self.drive(pin, level);', '                self.drive(pin, level);\n                self.field(GPFSEL0, 10, 3, pin, FSEL_OUTPUT);', '//tests/drivers/gpio:bcm2711_rpi_4b'),
+ ("drivers3b: gpio bcm2711 a bank's offset forgotten", 'kernel/kcore/src/gpio/bcm2711.rs', '        let number = self.offset + u32::from(pin);', '        let number = u32::from(pin);', '//tests/drivers/gpio:bcm2711_rpi_4b'),
+ ('drivers3b: gpio bcm2711 only the first registers', 'kernel/kcore/src/gpio/bcm2711.rs', '        (first + (number / per) as usize * 4, number % per * bits)', '        (first, number % per * bits)', '//tests/drivers/gpio:bcm2711_rpi_4b'),
+ ('drivers3b: gpio bcm2711 never cleared', 'kernel/kcore/src/gpio/bcm2711.rs', 'if high { GPSET0 } else { GPCLR0 }', 'if high { GPSET0 } else { GPSET0 }', '//tests/drivers/gpio:bcm2711_rpi_4b'),
+ ('drivers3b: gpio bcm2711 toggled to where it was', 'kernel/kcore/src/gpio/bcm2711.rs', '        self.drive(pin, !level);', '        self.drive(pin, level);', '//tests/drivers/gpio:bcm2711_rpi_4b'),
+ ('drivers3b: gpio bcm2711 pull-up as pull-down', 'kernel/kcore/src/gpio/bcm2711.rs', '            Pull::Up => PULL_UP,', '            Pull::Up => PULL_DOWN,', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3b: gpio bcm2711 a field written over its neighbours', 'kernel/kcore/src/gpio/bcm2711.rs', '        self.regs.write(register, old & !(mask << shift) | value << shift);', '        self.regs.write(register, value << shift);', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3b: gpio bcm2711 interrupts taken and never come', 'kernel/kcore/src/gpio/bcm2711.rs', '            _ => Err(GpioError::Unsupported),', '            _ => Ok(()),', '//tests/drivers/gpio:bcm2711_rpi_4b'),
 ]
 
 def host_test_limit(target):

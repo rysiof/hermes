@@ -4,6 +4,7 @@
 //! Values are logical, as in Zephyr's `gpio_pin_set_dt`: a pin configured active low reads true when
 //! its line is low. Interrupts are asked for in the same terms.
 
+pub mod bcm2711;
 pub mod latch;
 pub mod pl061;
 pub mod sifive;

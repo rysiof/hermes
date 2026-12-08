@@ -442,6 +442,14 @@ config GPIO_SIFIVE
 	  Zephyr's name, for its gpio_sifive: a line to the PLIC for each pin
 	  of hermes,irq-pins.
 
+config GPIO_BCM2711
+	bool "BCM2711 GPIO"
+	default y
+	depends on GPIO && DT_HAS_BRCM_BCM2711_GPIO_ENABLED
+	help
+	  Zephyr's name, for its gpio_bcm2711: a port for each bank, from its
+	  first pin. Without interrupts, which QEMU doesn't model.
+
 config GPIO_STM32
 	bool "STM32 GPIO, with EXTI"
 	default y

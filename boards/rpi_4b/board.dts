@@ -56,6 +56,29 @@
             reg = <0xfe100000 0x28>;
         };
 
+        /* The GPIO block's 58 pins, as Zephyr's two banks of them, GPIO 0 to 27 and 28 to 45, each its first pin and
+         * how many: disabled, for an image that wants them to enable. */
+        pinctrl: pin-controller@fe200000 {
+            compatible = "brcm,bcm2711-pinctrl";
+            reg = <0xfe200000 0xf4>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+
+            gpio0: gpio@0 {
+                compatible = "brcm,bcm2711-gpio";
+                reg = <0>;
+                ngpios = <28>;
+                status = "disabled";
+            };
+
+            gpio1: gpio@1c {
+                compatible = "brcm,bcm2711-gpio";
+                reg = <28>;
+                ngpios = <18>;
+                status = "disabled";
+            };
+        };
+
         /* SPI 93, which the mini UART shares with the auxiliary SPIs. */
         uart1: serial@fe215040 {
             compatible = "ns16550";

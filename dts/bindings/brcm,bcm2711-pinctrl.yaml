@@ -1,0 +1,8 @@
+description: >
+  The BCM2711's GPIO block, whose pins its `brcm,bcm2711-gpio` children cut into banks. Nothing drives it by
+  itself.
+compatible: "brcm,bcm2711-pinctrl"
+include: base.yaml
+properties:
+  reg:
+    required: true

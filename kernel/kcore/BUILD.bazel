@@ -173,6 +173,7 @@ rust_test(
         "watchdog::sifive",
         "gpio::sifive",
         "gpio::stm32",
+        "gpio::bcm2711",
     ],
     crate = ":kcore",
     edition = "2024",

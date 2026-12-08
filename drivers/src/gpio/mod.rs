@@ -3,6 +3,8 @@
 
 pub use hermes_kcore::gpio::{CallbackId, GpioError, GpioHandler, GpioPort, PinConfig, PinInterrupt, Pull};
 
+#[cfg(CONFIG_GPIO_BCM2711)]
+pub mod bcm2711;
 #[cfg(CONFIG_GPIO_MPS2_FPGAIO)]
 pub mod mps2_fpgaio;
 #[cfg(CONFIG_GPIO_PL061)]
