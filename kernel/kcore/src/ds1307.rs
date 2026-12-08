@@ -3,8 +3,10 @@
 //! chip's copy of the time can't move between them. Its year is two digits, taken as 2000 to 2099. A time is set
 //! in two writes, the date first as the first of its month: see `set_time`.
 //!
-//! The seconds register's top bit, CH, stops the oscillator: one that's stopped holds no time worth reading, and
-//! starting it, as `init` does, is Zephyr's too. An hour can come in 12-hour form, with bit 6 set and bit 5 PM,
+//! The seconds register's top bit, CH, stops the oscillator, as a chip whose battery died comes up: one that's
+//! stopped holds no time worth reading, so `get_time` says `TimeUnset` until `set_time` writes a time, whose seconds
+//! have CH clear and so start it. Zephyr's `init` starts it at once, which makes such a chip's 2000-01-01 read as a
+//! time; here `init` leaves it to `set_time`. An hour can come in 12-hour form, with bit 6 set and bit 5 PM,
 //! which is read as such; it's always written in 24-hour form.
 
 use crate::calendar::{DateTime, RtcError, from_bcd, to_bcd};
@@ -28,26 +30,29 @@ impl<B: I2cBus> Ds1307<B> {
         Self { bus, address }
     }
 
-    /// The square wave off, as Zephyr's leaves it unless its node asks for one, and the oscillator running.
+    /// The square wave off, as Zephyr's leaves it unless its node asks for one. A stopped oscillator is left
+    /// stopped, for `set_time` to start with a time worth having.
     pub fn init(&self) -> Result<(), RtcError> {
-        self.bus.write(self.address, &[CONTROL, 0]).map_err(|_| RtcError::Io)?;
-        let mut seconds = [0];
-        self.bus
-            .write_read(self.address, &[SECONDS], &mut seconds)
-            .map_err(|_| RtcError::Io)?;
-        if seconds[0] & CH != 0 {
-            self.bus
-                .write(self.address, &[SECONDS, seconds[0] & !CH])
-                .map_err(|_| RtcError::Io)?;
-        }
-        Ok(())
+        self.bus.write(self.address, &[CONTROL, 0]).map_err(|_| RtcError::Io)
     }
 
-    pub fn get_time(&self) -> Result<DateTime, RtcError> {
+    fn registers(&self) -> Result<[u8; 7], RtcError> {
         let mut regs = [0; 7];
         self.bus
             .write_read(self.address, &[SECONDS], &mut regs)
             .map_err(|_| RtcError::Io)?;
+        Ok(regs)
+    }
+
+    fn write_from_seconds(&self, regs: &[u8; 7]) -> Result<(), RtcError> {
+        let mut out = [0; 8];
+        out[0] = SECONDS;
+        out[1..].copy_from_slice(regs);
+        self.bus.write(self.address, &out).map_err(|_| RtcError::Io)
+    }
+
+    pub fn get_time(&self) -> Result<DateTime, RtcError> {
+        let regs = self.registers()?;
         if regs[0] & CH != 0 {
             return Err(RtcError::TimeUnset);
         }
@@ -85,27 +90,29 @@ impl<B: I2cBus> Ds1307<B> {
         if !(2000..=2099).contains(&time.year) {
             return Err(RtcError::OutOfRange);
         }
-        // The first of the month in the new month and year, then all of it: a chip that keeps a calendar, as QEMU's
-        // model does, takes each register as it comes, and would make the 31st of a February the 2nd of March.
+        // Two writes, for QEMU's model, which keeps a calendar and normalises each register's date as it comes, so
+        // that one write of the 31st from a February would make the 2nd of March: first the 1st of the new month and
+        // year, then all of it. A real DS1307's registers are each their own, and the first write does it no harm.
+        // If the second fails, it's tried again, and then what the chip held before is put back.
         let (month, year) = (to_bcd(time.month), to_bcd((time.year % 100) as u8));
+        let before = self.registers()?;
         self.bus
             .write(self.address, &[DATE, 0x01, month, year])
             .map_err(|_| RtcError::Io)?;
-        self.bus
-            .write(
-                self.address,
-                &[
-                    SECONDS,
-                    to_bcd(time.second),
-                    to_bcd(time.minute),
-                    to_bcd(time.hour),
-                    time.weekday() + 1,
-                    to_bcd(time.day),
-                    month,
-                    year,
-                ],
-            )
-            .map_err(|_| RtcError::Io)
+        let time = [
+            to_bcd(time.second),
+            to_bcd(time.minute),
+            to_bcd(time.hour),
+            time.weekday() + 1,
+            to_bcd(time.day),
+            month,
+            year,
+        ];
+        if self.write_from_seconds(&time).is_ok() || self.write_from_seconds(&time).is_ok() {
+            return Ok(());
+        }
+        let _ = self.write_from_seconds(&before);
+        Err(RtcError::Io)
     }
 }
 
@@ -120,6 +127,8 @@ mod tests {
     struct Chip {
         regs: RefCell<[u8; 64]>,
         pointer: RefCell<usize>,
+        /// How many of the next writes of all seven time registers to refuse.
+        fail_full_writes: RefCell<u8>,
     }
 
     const ADDRESS: u8 = 0x68;
@@ -131,6 +140,7 @@ mod tests {
             Self {
                 regs: RefCell::new(all),
                 pointer: RefCell::new(0),
+                fail_full_writes: RefCell::new(0),
             }
         }
     }
@@ -145,6 +155,11 @@ mod tests {
             for message in messages {
                 match message {
                     I2cMsg::Write(data) => {
+                        let mut failing = self.fail_full_writes.borrow_mut();
+                        if data.len() == 8 && *failing > 0 {
+                            *failing -= 1;
+                            return Err(I2cError::DataNack);
+                        }
                         if let Some((first, rest)) = data.split_first() {
                             *pointer = usize::from(*first) & 63;
                             for byte in rest {
@@ -175,15 +190,32 @@ mod tests {
         assert_eq!(chip.regs.borrow()[..7], [0x58, 0x59, 0x23, 5, 0x29, 0x02, 0x24]);
     }
 
+    // As a chip whose battery died comes up: stopped, at 2000-01-01, which is a valid date but no time.
     #[test]
-    fn a_stopped_oscillator_holds_no_time_and_init_starts_it() {
-        let chip = Chip::new([CH | 0x12, 0x34, 0x10, 1, 0x01, 0x01, 0x20, 0x93]);
+    fn a_stopped_oscillator_holds_no_time_until_one_is_set() {
+        let chip = Chip::new([CH, 0, 0, 1, 0x01, 0x01, 0x00, 0x93]);
         let rtc = Ds1307::new(&chip, ADDRESS);
-        assert_eq!(rtc.get_time(), Err(RtcError::TimeUnset));
         rtc.init().unwrap();
-        assert_eq!(chip.regs.borrow()[0], 0x12, "the seconds kept, and CH clear");
         assert_eq!(chip.regs.borrow()[7], 0, "no square wave");
-        assert_eq!(rtc.get_time().unwrap(), DateTime::new(2020, 1, 1, 10, 34, 12));
+        assert_eq!(rtc.get_time(), Err(RtcError::TimeUnset), "init left it stopped");
+        let time = DateTime::new(2020, 1, 1, 10, 34, 12);
+        rtc.set_time(&time).unwrap();
+        assert_eq!(chip.regs.borrow()[0] & CH, 0, "started by the time set");
+        assert_eq!(rtc.get_time().unwrap(), time);
+    }
+
+    #[test]
+    fn a_set_whose_second_write_fails_is_tried_again_then_undone() {
+        let chip = Chip::new([0x30, 0x15, 0x08, 1, 0x10, 0x06, 0x24, 0]);
+        let rtc = Ds1307::new(&chip, ADDRESS);
+        let time = DateTime::new(2025, 3, 31, 1, 2, 3);
+        *chip.fail_full_writes.borrow_mut() = 1;
+        rtc.set_time(&time).unwrap();
+        assert_eq!(rtc.get_time().unwrap(), time, "the second try took");
+        let before = *chip.regs.borrow();
+        *chip.fail_full_writes.borrow_mut() = 2;
+        assert_eq!(rtc.set_time(&DateTime::new(2026, 2, 28, 0, 0, 0)), Err(RtcError::Io));
+        assert_eq!(*chip.regs.borrow(), before, "put back as it was");
     }
 
     #[test]
