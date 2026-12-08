@@ -60,6 +60,17 @@ impl<R: Regs> Bsc<R> {
         self.regs.write(S, S_CLKT | S_ERR | S_DONE);
     }
 
+    /// A transfer that never finished, with the controller still thinking it's going: disabled, and waited for, a
+    /// bounded time, to say it's no longer active, so that the next transfer starts from idle.
+    fn abort(&mut self) {
+        self.regs.write(C, 0);
+        for _ in 0..self.polls {
+            if self.regs.read(S) & S_TA == 0 {
+                return;
+            }
+        }
+    }
+
     /// Waits for any of `wanted` in S, or for a failure.
     fn wait(&mut self, wanted: u32, moved: usize) -> Result<u32, I2cError> {
         for _ in 0..self.polls {
@@ -132,6 +143,9 @@ impl<R: Regs> Bsc<R> {
                 .unwrap_or(rest.len());
             let (segment, after) = rest.split_at_mut(end);
             result = self.segment(address, segment);
+            if result == Err(I2cError::Timeout) {
+                self.abort();
+            }
             self.reset();
             if result.is_err() {
                 break;
@@ -169,6 +183,8 @@ mod tests {
         /// The target stops acknowledging after this many bytes written.
         nack_after: Option<usize>,
         written: usize,
+        /// The target holds the clock low too long, which is CLKT as soon as it's started.
+        stretched: bool,
     }
 
     impl Model {
@@ -205,7 +221,12 @@ mod tests {
             match offset {
                 C => {
                     self.c = value & !C_ST;
-                    if value & C_ST != 0 {
+                    if value & C_I2CEN == 0 {
+                        self.s &= !S_TA;
+                    }
+                    if value & C_ST != 0 && self.stretched {
+                        self.s |= S_TA | S_TXD | S_CLKT;
+                    } else if value & C_ST != 0 {
                         assert!(value & C_I2CEN != 0, "started while disabled");
                         let read = value & C_READ != 0;
                         self.log
@@ -310,18 +331,57 @@ mod tests {
 
     #[test]
     fn a_controller_that_never_finishes_times_out() {
-        /// Takes everything, and never says DONE.
-        struct Stuck;
-        impl Regs for Stuck {
-            fn read(&mut self, offset: usize) -> u32 {
-                if offset == S { S_TXD } else { 0 }
-            }
-            fn write(&mut self, _offset: usize, _value: u32) {}
+        /// Takes everything, and never says DONE, staying active until it's disabled, after a few looks.
+        #[derive(Default)]
+        struct Stuck {
+            active: bool,
+            stopping: u32,
+            stopped_while_disabled: bool,
+            c: u32,
         }
+        impl Regs for &mut Stuck {
+            fn read(&mut self, offset: usize) -> u32 {
+                if offset != S {
+                    return 0;
+                }
+                if self.stopping > 0 {
+                    self.stopping -= 1;
+                    if self.stopping == 0 {
+                        self.active = false;
+                        self.stopped_while_disabled = self.c & C_I2CEN == 0;
+                    }
+                }
+                S_TXD | if self.active { S_TA } else { 0 }
+            }
+            fn write(&mut self, offset: usize, value: u32) {
+                if offset == C {
+                    self.c = value;
+                    if value & C_ST != 0 {
+                        self.active = true;
+                    } else if value & C_I2CEN == 0 && self.active {
+                        self.stopping = 3;
+                    }
+                }
+            }
+        }
+        let mut stuck = Stuck::default();
         assert_eq!(
-            Bsc::new(Stuck, 100).transfer(TARGET, &mut [I2cMsg::Write(&[1])]),
+            Bsc::new(&mut stuck, 100).transfer(TARGET, &mut [I2cMsg::Write(&[1])]),
             Err(I2cError::Timeout)
         );
+        assert!(!stuck.active, "left active for the next transfer");
+        assert!(stuck.stopped_while_disabled);
+    }
+
+    #[test]
+    fn a_clock_held_low_is_a_timeout_and_is_cleared_after() {
+        let mut model = Model {
+            stretched: true,
+            ..Model::default()
+        };
+        let result = Bsc::new(&mut model, 100).transfer(TARGET, &mut [I2cMsg::Write(&[1])]);
+        assert_eq!(result, Err(I2cError::Timeout));
+        assert_eq!(model.s & (S_CLKT | S_TA), 0, "CLKT cleared, and the controller idle");
     }
 
     #[test]
