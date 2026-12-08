@@ -89,3 +89,15 @@ hermes_test(
     overlay = "soc.overlay",
     deps = ["//drivers"],
 )
+
+# The node on a hart without Zkr, in supervisor mode: the shim's grant is passed over, and the first read of the
+# seed CSR is a fault the kernel reports, not a hang.
+hermes_test(
+    name = "zkr_absent",
+    srcs = ["entropy.rs"],
+    boards = ["qemu_riscv64_sv39"],
+    expect_output = "fatal CPU exception: cause 0x2",
+    expect_problem = "failed: long_output_passes_chi_squared_and_monobit",
+    overlay = "zkr.overlay",
+    deps = ["//drivers"],
+)

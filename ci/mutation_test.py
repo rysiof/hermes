@@ -2525,6 +2525,7 @@ MUTATIONS = [
  ('drivers3: gpio sifive a pin with no line takes an interrupt', 'drivers/src/gpio/sifive.rs', '        if mode != PinInterrupt::Disabled && (pin >= 32 || self.irq_pins & 1 << pin == 0) {', '        if false {', '//tests/drivers/gpio:sifive_qemu_riscv32_xip'),
  ("drivers3: gpio sifive a line takes every pin's", 'drivers/src/gpio/sifive.rs', '        let pending = self.inner.with(|port| port.take_pending(1 << pin));', '        let pending = self.inner.with(|port| port.take_pending(u32::MAX));', '//tests/drivers/gpio:sifive_qemu_sifive_u'),
  ("drivers3: gpio sifive take clears pins it wasn't asked for", 'kernel/kcore/src/gpio/sifive.rs', '            let found = self.regs.read(pending) & self.regs.read(enable) & pins;', '            let found = self.regs.read(pending) & self.regs.read(enable);', '//kernel/kcore:kcore_drivers3_test'),
+ ("drivers3: entropy zkr's grant hangs a hart without mseccfg", 'arch/riscv/src/lib.rs', '    la t0, 1f\n    csrw mtvec, t0\n    li t0, MSECCFG_SSEED', '    li t0, MSECCFG_SSEED', '//tests/drivers/entropy:zkr_absent_qemu_riscv64_sv39'),
 ]
 
 def host_test_limit(target):

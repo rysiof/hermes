@@ -11,8 +11,9 @@ use hermes_kcore::entropy::{fill_from, zkr_seed};
 
 fn seed() -> u32 {
     let value: usize;
-    // SAFETY: `csrrw` of seed with zero, which is how Zkr says to read it: the write is ignored. A hart without
-    // Zkr, or a mode not let in, traps, as any undefined instruction does; the devicetree says it's there.
+    // SAFETY: `csrrw` of seed with zero, which is how Zkr says to read it: the write is ignored, and nothing in
+    // memory is touched. The devicetree says the hart has Zkr; one without it takes an illegal-instruction
+    // exception here, which the kernel reports as fatal, as `tests/drivers/entropy:zkr_absent` sees.
     unsafe { asm!("csrrw {}, 0x015, zero", out(reg) value, options(nomem, nostack, preserves_flags)) };
     value as u32
 }

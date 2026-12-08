@@ -850,9 +850,15 @@ __shim_start:
     csrs menvcfg, t0
     .endif
     .if HERMES_SSEED
-    # Zkr's seed CSR, for supervisor mode to take entropy from, which only machine mode can otherwise.
+    # Zkr's seed CSR, for supervisor mode to take entropy from, which only machine mode can otherwise. A hart
+    # without mseccfg, which has neither Zkr nor Smepmp, traps on it: mtvec is pointed past it first, so that's
+    # passed over, and the driver's first read of seed is the fault that says so.
+    la t0, 1f
+    csrw mtvec, t0
     li t0, MSECCFG_SSEED
     csrs 0x747, t0
+    .balign 4
+1:
     .endif
     la t0, __shim_stack_top
     csrw mscratch, t0
