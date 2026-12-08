@@ -52,7 +52,10 @@ macro_rules! define_sifive_wdt {
             static API: &'static dyn Watchdog = &WATCHDOG;
 
             fn init(_device: &'static Device) -> Result<(), i32> {
-                WATCHDOG.init();
+                // Only if asked, as Zephyr: a watchdog a bootloader started is otherwise left running.
+                if cfg!(CONFIG_WDT_DISABLE_AT_BOOT) {
+                    WATCHDOG.init();
+                }
                 Ok(())
             }
 

@@ -1012,8 +1012,22 @@ config WDT_SIFIVE
 	bool "SiFive watchdog, in the always-on block"
 	default y
 	depends on WATCHDOG && DT_HAS_SIFIVE_WDT_ENABLED
+	select HAS_WDT_DISABLE_AT_BOOT
 	help
 	  Zephyr's name, for its wdt_sifive. Resets only: it calls nothing.
+
+config HAS_WDT_DISABLE_AT_BOOT
+	bool
+	help
+	  Selected by a watchdog driver that can stop one already running
+	  when the system starts, as WDT_DISABLE_AT_BOOT asks.
+
+config WDT_DISABLE_AT_BOOT
+	bool "Disable watchdog timers at boot"
+	depends on HAS_WDT_DISABLE_AT_BOOT
+	help
+	  Zephyr's name and default: stops a watchdog a bootloader left
+	  running, as its driver starts. Otherwise it's left running.
 
 config WATCHDOG_I6300ESB
 	bool "Intel 6300ESB watchdog on PCI"

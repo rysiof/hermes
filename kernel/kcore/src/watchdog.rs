@@ -252,7 +252,8 @@ pub mod sifive {
             self.regs.write(offset, value);
         }
 
-        /// Stopped, with the count at zero and nothing pending: what a bootloader left running stops here.
+        /// Stopped, with the count at zero and nothing pending: what a bootloader left running stops here. The driver
+        /// does this only with `WDT_DISABLE_AT_BOOT`, as Zephyr's does.
         pub fn init(&mut self) {
             self.write(WDOGCFG, 0);
             self.write(WDOGCOUNT, 0);
