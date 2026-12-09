@@ -1197,6 +1197,7 @@ const XLEN: usize = size_of::<usize>();
 const FPU: bool = cfg!(CONFIG_FPU);
 /// Whether tp is the hart's number, the kernel's alone: with SMP under the firmware, as supervisor mode can't read
 /// mhartid. See `Cpu::cpu_id`.
+#[cfg(not(CONFIG_RISCV_ISA_RV32E))]
 const TP_CPU: bool = cfg!(all(CONFIG_SMP, CONFIG_RISCV_S_MODE_EXTERNAL_SBI));
 const FLEN: usize = if cfg!(CONFIG_CPU_HAS_FPU_DOUBLE_PRECISION) {
     8
