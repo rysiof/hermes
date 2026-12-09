@@ -8449,7 +8449,9 @@ Zephyr's `bt_l2cap_le_chan`:
 `hermes::bluetooth::l2cap` has `listen`, `connect` (which waits for the answer), `send`, `recv`, `disconnect` and
 `info`; `Event::ChannelConnected`, `ChannelRefused`, `ChannelReceived`, `ChannelSent` and `ChannelDisconnected` say what
 happened. Without `BT_L2CAP_DYNAMIC_CHANNEL` the module isn't built and the host Command Rejects a request for a channel,
-as before.
+as before. The two channels' buffers are in the host whether it's built or not, some 1.1 KiB, and that was enough to overflow
+the 40 KiB main stacks of the eight Bluetooth configurations that had them, whose images build the host on the stack in `enable` (§7.67): they're 48 KiB
+now.
 
 | Test | Nodes | What it shows |
 |---|---|---|

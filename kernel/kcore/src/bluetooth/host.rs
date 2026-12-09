@@ -1536,8 +1536,7 @@ impl Host {
     /// Moves each channel's SDU on, a K-frame at a time, as its credits and the ACL queue's room allow.
     fn send_kframes(&mut self) {
         for i in 0..MAX_CHANNELS {
-            loop {
-                let Some(ch) = self.channels[i] else { break };
+            while let Some(ch) = self.channels[i] {
                 let Some(len) = ch.next_len() else { break };
                 let packets = (4 + len).div_ceil(MAX_DATA_PAYLOAD);
                 if ACL_QUEUE - self.acl.len() < packets || !self.on(ch.conn) {
