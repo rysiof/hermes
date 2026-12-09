@@ -59,7 +59,10 @@ pub struct Card {
     instance: usize,
     bar_address: usize,
     /// The line its interrupt comes in at, which only a message needs to be told.
-    #[cfg_attr(not(any(target_arch = "x86_64", target_arch = "x86", CONFIG_RISCV_AIA)), allow(dead_code))]
+    #[cfg_attr(
+        not(any(target_arch = "x86_64", target_arch = "x86", CONFIG_RISCV_AIA)),
+        allow(dead_code)
+    )]
     line: u32,
     mode: InterruptMode,
     timinca_jumps: bool,
@@ -87,7 +90,9 @@ const fn mode_of(name: &str) -> InterruptMode {
     };
     // A message needs something to send it to: x86's local APIC, or RISC-V's IMSIC.
     match mode {
-        InterruptMode::MsiX | InterruptMode::Msi if !cfg!(any(target_arch = "x86_64", target_arch = "x86", CONFIG_RISCV_AIA)) => {
+        InterruptMode::MsiX | InterruptMode::Msi
+            if !cfg!(any(target_arch = "x86_64", target_arch = "x86", CONFIG_RISCV_AIA)) =>
+        {
             InterruptMode::Intx
         }
         mode => mode,

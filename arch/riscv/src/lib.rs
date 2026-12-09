@@ -1254,7 +1254,12 @@ unsafe impl Arch for Cpu {
         unsafe extern "C" {
             fn __sbi_secondary_start();
         }
-        hermes_pm_cpu_ops::cpu_on(cpu, __sbi_secondary_start as *const () as usize, stack_top as usize & !15).is_ok()
+        hermes_pm_cpu_ops::cpu_on(
+            cpu,
+            __sbi_secondary_start as *const () as usize,
+            stack_top as usize & !15,
+        )
+        .is_ok()
     }
 
     /// There's no firmware to ask. Every hart started when the machine did, and has been waiting at reset.

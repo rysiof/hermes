@@ -2642,7 +2642,7 @@ MUTATIONS = [
  ('arch4: aia threshold lets nothing through', 'drivers/src/intc/aia.rs', 'file_write(EITHRESHOLD, 0);', 'file_write(EITHRESHOLD, 1);', '//tests/drivers/uart:irq_driven_qemu_riscv64_aia'),
  ("arch4: aia messages to another hart's file", 'drivers/src/ethernet/intel.rs', '        crate::intc::aia::FILE as u64\n', '        crate::intc::aia::FILE as u64 + 0x1000\n', '//tests/net:slirp_e1000e_qemu_riscv64_aia'),
  ('arch4: aia line targeted at the wrong identity', 'drivers/src/intc/aia.rs', 'target(line).write_volatile(HART << TARGET_HART_SHIFT | line);', 'target(line).write_volatile(HART << TARGET_HART_SHIFT | (line + 1));', '//tests/drivers/rtc:rtc_qemu_riscv64_aia'),
- ('arch4: sv48 satp not checked', 'drivers/src/memprot/riscv_sv.rs', '    assert!(got == wanted, "this hart has no satp mode {wanted}, which the kernel\'s page tables are for");\n', '    let _ = (got, wanted);\n', '//tests/mm:sv48_absent_qemu_riscv64_sv48'),
+ ('arch4: sv48 satp not checked', 'drivers/src/memprot/riscv_sv.rs', '        got == wanted,\n', '        true,\n', '//tests/mm:sv48_absent_qemu_riscv64_sv48'),
  ('arch4: sv48 with three levels', 'kernel/kcore/src/riscv_sv.rs', '    const LEVELS: usize = 4;', '    const LEVELS: usize = 3;', '//kernel/kcore:kcore_test'),
  ('arch4: sv48 as sv39 in satp', 'kernel/kcore/src/riscv_sv.rs', '    9 << 60 | root >> PAGE_SHIFT', '    8 << 60 | root >> PAGE_SHIFT', '//tests/mm:mapping_qemu_riscv64_sv48'),
 ]

@@ -30,7 +30,10 @@ fn check_mode(satp: usize) {
         hermes_kcore::riscv_sv::satp_mode(satp as u64),
         hermes_kcore::riscv_sv::satp_mode(now as u64),
     );
-    assert!(got == wanted, "this hart has no satp mode {wanted}, which the kernel's page tables are for");
+    assert!(
+        got == wanted,
+        "this hart has no satp mode {wanted}, which the kernel's page tables are for"
+    );
 }
 
 /// Sv32 is the only mode RV32 has.

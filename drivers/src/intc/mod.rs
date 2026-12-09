@@ -40,6 +40,8 @@ pub trait Controller {
     fn send_ipi(_cpu: usize) {}
 }
 
+#[cfg(CONFIG_RISCV_AIA)]
+pub mod aia;
 #[cfg(CONFIG_INTC_BCM2836)]
 pub mod bcm2836;
 #[cfg(any(CONFIG_INTC_GICV2, CONFIG_INTC_GICV3))]
@@ -58,8 +60,6 @@ pub mod mips_cp0;
 pub mod nvic;
 #[cfg(any(CONFIG_INTC_PLIC, CONFIG_RISCV_AIA))]
 pub mod plic;
-#[cfg(CONFIG_RISCV_AIA)]
-pub mod aia;
 #[cfg(CONFIG_SIM_DEVICES)]
 pub mod sim;
 #[cfg(CONFIG_INTC_XTENSA_CORE)]
