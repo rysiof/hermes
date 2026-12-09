@@ -670,10 +670,13 @@ fn arm_rx(memory: &mut impl SharedMemory, base: u64, index: usize) {
     memory.write(at, &descriptor);
 }
 
-/// What an interrupt was for, and whether it was this controller's at all: reading ICR clears it, and on a
-/// shared INTx line it's all that says. An 82574L by MSI-X sets bits of its own as well.
+/// What an interrupt was for, of the causes asked for in IMS, and so whether it was this controller's at all:
+/// reading ICR clears it, and on a shared INTx line it's all that says. A cause not asked for, such as TXDW after
+/// every frame sent, is in ICR without having interrupted anyone, and isn't this controller's interrupt. An
+/// 82574L by MSI-X sets bits of its own as well, which IMS has too.
 pub fn take_interrupt(regs: &mut impl Regs) -> u32 {
-    regs.read(ICR)
+    let causes = regs.read(ICR);
+    causes & regs.read(IMS)
 }
 
 /// Whether causes read from ICR mean there might be frames to take.

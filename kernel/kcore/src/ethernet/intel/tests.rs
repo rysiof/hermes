@@ -306,9 +306,15 @@ fn an_interrupt_is_raised_for_frames_in_and_reading_its_causes_clears_them() {
     let causes = take_interrupt(driver.regs());
     assert!(means_receive(causes));
     assert!(!nic.borrow().interrupting());
-    // Frames sent raise a cause that isn't asked for, and doesn't interrupt.
-    driver.send(&frame(60, 0)).unwrap();
-    assert!(!nic.borrow().interrupting());
+    // Frames sent raise a cause that isn't asked for, and doesn't interrupt: on a shared line, someone else's.
+    for part in PARTS {
+        let (nic, mut driver) = started(part);
+        let _ = take_interrupt(driver.regs());
+        driver.send(&frame(60, 0)).unwrap();
+        assert!(!nic.borrow().interrupting());
+        assert_ne!(nic.borrow().reg(ICR) & ICR_TXDW, 0);
+        assert_eq!(take_interrupt(driver.regs()), 0, "{part:?}");
+    }
     assert!(!means_receive(ICR_TXDW | ICR_LSC));
 }
 
