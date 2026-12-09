@@ -7889,7 +7889,8 @@ stranger, with Zephyr's compatibles and Kconfig names; QEMU's `hw/` source (10.1
 `1f1209b4db82e6c4417eaf6e7e0b073563572a042d9fb7492b084ba65a9c0693`, read outside the repository) settled what each model
 does. The brief's list was longer than one round: it went in order and stopped after the third item, and the rest is
 *absent* below, with why. A second part, below from **STM32's GPIO** on, took up from there and went as far as the
-CMOS clock in the brief's item 6.
+CMOS clock in the brief's item 6. A third, below from **The 82540EM** on, took the rest in order and closes the
+section: what it ran, and why the rest is *absent*.
 
 | What | Where | Kconfig, compatible | Against | State |
 |---|---|---|---|---|
@@ -7909,7 +7910,13 @@ CMOS clock in the brief's item 6.
 | PCA9554 | `hermes_kcore::gpio::pca95xx`, `hermes_drivers::gpio::pca95xx` | `GPIO_PCA_SERIES`; `nxp,pca9554` | QEMU's `pca9554` behind the switch | runs; its interrupt absent |
 | DPS310 | `hermes_kcore::sensor::dps310` | `DPS310`; `infineon,dps310` | QEMU's `dps310` behind the switch | runs, on its one fixed sample |
 | The CMOS clock as a counter | `hermes_drivers::counter::cmos` | `COUNTER_CMOS`; `motorola,mc146818` | `mc146818rtc` on `q35`, `qemu_x86_64` | runs |
-| BCM2711's RNG200 on `rpi_4b`; `ETH_E1000`, `QEMU_FWCFG` and `QEMU_RAMFB_DISPLAY`; STM32's SPI, ADC and timers; the brief's items 7 and 8 | | | | absent |
+| The 82540EM | `hermes_kcore::ethernet::intel`, `hermes_drivers::ethernet::intel` | `ETH_E1000`; `intel,e1000` | QEMU's `e1000` against slirp and a raw peer, on `q35` (both CPUs), arm64 and RISC-V `virt` | runs; its EEPROM *model* |
+| `fw_cfg`, with DMA | `hermes_kcore::fw_cfg`, `hermes_drivers::firmware::fw_cfg` | `QEMU_FWCFG`, `_MMIO`, `_IOPORT`; `qemu,fw-cfg-mmio`, `qemu,fw-cfg-ioport` | QEMU's on `virt` and `q35` | runs |
+| ramfb | `hermes_drivers::display::ramfb` | `QEMU_RAMFB_DISPLAY`; `qemu,ramfb` | `-device ramfb` on `qemu_arm64` and `qemu_x86_64`, by `screendump` | runs |
+| nRF51's GPIO | `hermes_kcore::gpio::nrf`, `hermes_drivers::gpio::nrf` | `GPIO_NRFX`; `nordic,nrf-gpio` | `microbit`, `qemu_cortex_m0` | runs; interrupts absent |
+| nRF51's TIMER1 and TIMER2 as counters | `hermes_kcore::counter::nrf_timer`, `hermes_drivers::counter::nrf_timer` | `COUNTER_NRF_TIMER`; `nordic,nrf-timer` | `microbit`, `qemu_cortex_m0` | runs |
+| nRF51's FICR | `hermes_drivers::hwinfo::nrf` | `HWINFO_NRF`; `nordic,nrf-ficr` | `microbit`, `qemu_cortex_m0` | runs |
+| BCM2711's RNG200 on `rpi_4b`; STM32's SPI, ADC and timers on the F405; the Pi's framebuffer and `brcm,bcm2835-dma` | | | | absent |
 
 Each symbol builds what it names. The SoCs' nodes are on their boards, disabled, for an image to enable, as Zephyr's
 SoC files have them: `qemu_cortex_m0`'s RNG, `max78000fthr`'s TRNG and `qemu_raspi3b`'s RNG each labelled `entropy0`,
@@ -8090,11 +8097,85 @@ can't. The two are each other's alternative, as in Zephyr: `COUNTER_CMOS` depend
 `tests/drivers/counter:cmos` on `qemu_x86_64`, with `-rtc base=2024-02-29T23:59:58`: the count is 1709251198 or just
 after, as Python's `calendar.timegm` has it, it goes a second at a time, and across QEMU's leap day.
 
-**Absent, and why.** In the brief's order, of what part 2 didn't reach: `ETH_E1000` (Zephyr's 82540EM, QEMU's
-`e1000`), which would be a third part of `hermes_kcore::ethernet::intel` with its own EEPROM layout and no MSI or
-SYSTIM; `QEMU_FWCFG` with `QEMU_RAMFB_DISPLAY`, though the bench's `golden` screendump is ready for it; `SPI_STM32`,
-`ADC_STM32` and the STM32 timers on `olimex_stm32_h405`; the Raspberry Pi's framebuffer and `brcm,bcm2835-dma`; the
-nRF51's GPIO, TIMER as a counter and FICR as hwinfo. None was started. `i2c_sifive` (no SiFive machine models I2C),
+**The 82540EM.** Zephyr's `eth_e1000` is for the 82540EM, QEMU's `e1000`, which is a third part of
+`hermes_kcore::ethernet::intel`, `Part::I82540`: its queue 0 and its descriptors are the 82574L's legacy ones,
+and what differs is small. EERD is laid out otherwise, done in bit 4 and the word's address from bit 8, where the
+later parts have bits 1 and 2, as QEMU's `flash_eerd_read` and Linux's `e1000` have it; it has no SYSTIM, so no
+clock is started and none offered; it has no MSI or MSI-X, so `intel,e1000`'s `interrupt-mode` is INTx or none;
+and its second region is I/O ports, which `place_bar` refuses to put in memory and so leaves. QEMU's model only
+clears CTRL.RST, resetting nothing, which is harmless as `start` writes everything it uses; it comes up with
+STATUS.LU and its address in receive address 0, so the EEPROM path is *model*, against the host model in the
+part's own layout. Each board with the others' nodes has `e1000_0` at slot 9, whose INTA comes in where slot 5's
+does, a shared line: pin 21 of q35's I/O APIC, and `virt`'s as for `e1000e0`; on x86 its window is mapped past
+the PCI memory window. `tests/net:slirp_e1000` and `raw_e1000` run on `qemu_x86_64`, `qemu_x86`, `qemu_arm64` and
+`qemu_riscv64`, as the e1000e's do: DHCP, pings, TCP echoes of every size, megabytes both ways, IPv6, against
+slirp, and against the raw peer's stack written by hand, with over a thousand interrupts by INTx.
+
+**fw_cfg and ramfb.** QEMU's firmware configuration device was hwinfo's alone, by its selector and data
+register. Zephyr's `QEMU_FWCFG` is now what reaches it, its transports and one lock, as selecting moves a
+position the device keeps for everyone: `HWINFO_FW_CFG_*` select it and go through it. `hermes_kcore::fw_cfg`
+finds a file by its whole name in the directory at key 0x19, and writes an item by DMA, the only way QEMU still
+takes writes: a descriptor of control, length and address, all big-endian, in memory with the data after it,
+its address handed to the DMA register big-endian, high half first, as the low half's write starts the transfer
+and QEMU finishes it before that write returns; then the control word is zero, or has its error bit, which QEMU
+sets for a write past the item's end or to one not writable. `QEMU_RAMFB_DISPLAY` writes `etc/ramfb`, 28 bytes:
+the framebuffer's address, DRM's XR24, no flags, width, height and stride, all big-endian, the file's length
+checked first, and DMA's feature bit before that. Zephyr's framebuffer is a reserved region named by
+`memory-region`, which here would be outside the RAM the MMU maps; it's a static of the image instead, in
+XRGB8888, written a row at a time through the shared-memory handle that cleans what a device can't see, and the
+binding has no `memory-region`. q35's port node now covers the DMA ports, 0x510 to 0x51b. `tests/gui:ramfb`, on
+`qemu_arm64` and `qemu_x86_64`, the latter with `-vga none` as `screendump` takes the first display, runs the
+GUI test the other displays run: the thermostat drawn through `hermes::gui`, used by a virtio tablet and
+keyboard, and held to `kernel/gui/golden`'s images pixel for pixel. The hwinfo tests still pass through the new
+transport, and `kcore_drivers3_test` has a model of QEMU's `fw_cfg_dma_transfer`.
+
+**STM32 on the F405: absent, from QEMU's models.** Each was read before any code: none models enough to hold a
+driver to. Its SPI, `stm32f2xx_spi`, transfers a frame on every read of DR as well as on every write, so every
+byte a driver reads clocks another out, and what it reads is the answer to that second frame; with no device on
+its bus and no chip select (the F405 has no GPIO in QEMU) there's nothing to talk to anyway. `SPI_STM32` would
+be written to QEMU's mistake. Its ADC, `stm32f2xx_adc`, never sets SR's EOC, which every driver, Zephyr's
+included, waits on, and its DR is a counter going up by 7 on each read while SWSTART is set, not a conversion.
+Its timers, `stm32f2xx_timer`, count at a fixed 1 GHz whatever the board's clocks, whether CEN is set or not,
+and never wrap at ARR, and the update event is set for the virtual time it's due at added to the time now, so
+twice as late as it should be: `COUNTER_LL_STM32_TIMER` would have nothing true to count.
+
+**nRF51's GPIO.** Zephyr's `gpio_nrfx` without GPIOTE, on `nordic,nrf-gpio`: each pin configured whole by its
+PIN_CNF, an output's level put in OUT by OUTSET or OUTCLR before PIN_CNF makes it one, and its input buffer left
+connected, so that `get` reads IN, what the pin is, as QEMU's `update_state` works it out: what's driven outside,
+or else the pin's own output, or else its pull. Zephyr connects it only for a pin that's an input too. A toggle
+goes from OUT, the latch, not from IN, which something outside may be holding the other way. Interrupts need
+GPIOTE, of which QEMU's nRF51 has a placeholder: `Unsupported`, and absent. `tests/drivers/gpio:nrf` on
+`qemu_cortex_m0`: outputs, neighbours, active low and a new output's first level held to the lines QEMU drives
+outside, read by the bench's `outputs` on `/machine/nrf51`, to which the model passes its lines; inputs driven
+by qtest's `set_irq_in` there and let go by -1, which leaves an input its pull, which QEMU also shows outside as
+the pin's level.
+
+**nRF51's TIMER1 and TIMER2 as counters.** Zephyr's `counter_nrfx_timer`: each enabled `nordic,nrf-timer` but the
+kernel's own clock, which on `qemu_cortex_m0` is TIMER0. The devicetree's foreach couldn't say that, so
+`dtgenerate` now gives each compatible a `dt_foreach_okay_unchosen_` macro too, without the nodes `chosen` names.
+The binding takes Zephyr's `max-bit-width`, 16 for TIMER1 and TIMER2 as on the part (QEMU's would count to 32),
+and `prescaler`. The count goes from 0 to the top: CC3 is one past it with its short, which in QEMU's model clears
+the count in the same tick as it gets there, or, for a top of the whole width, zero, which the count reaches by
+going over, with no short; either way CC3's event is the wrap's callback. CC0 is the alarm, so many ticks on
+round the top, written before its old event is cleared, and moved on to just ahead of the count, twice as far
+each time, if the count got there first, so an alarm is late but never early; a compare of zero is reached only
+by the clear, never by counting, so it's one instead. The count is read by capturing it into CC1. QEMU's model
+works its count out only when it's looked at, and its STOP doesn't look, so what was counted since the last look
+was lost: `stop` captures first, which the part doesn't need. `tests/drivers/counter:nrf`, TIMER1 at 31.25 kHz and
+TIMER2 at 125 kHz, every difference taken round the top: the rate against the kernel's clock, stopped and carrying
+on, an alarm once and on time, short alarms, one waiting for a stopped counter, one cancelled, bad ones, a top's
+wraps and callbacks, an alarm past a wrap, a new top from zero, and the two apart; TIMER0 isn't a counter.
+
+**nRF51's FICR.** Zephyr's `hwinfo_nrf`: DEVICEID's two words, the second first, each most significant byte
+first, from a `nordic,nrf-ficr` node labelled `hwinfo0`, disabled for an image to enable. QEMU's FICR is a fixed
+table, `nrf51_nvm.c`'s, whose DEVICEID[0] is 3 and DEVICEID[1] 0x12345678 (the constant beside it looks meant to
+be DEVICEID[1], a word on): `tests/drivers/hwinfo:hwinfo_nrf` holds the ID to 12 34 56 78 00 00 00 03. Its reset
+cause stays the kernel's, from retained RAM, as on the other boards.
+
+**Absent, and why.** With the third part, §7.71 closes. `SPI_STM32`, `ADC_STM32` and `COUNTER_LL_STM32_TIMER` on
+`olimex_stm32_h405`: QEMU's models don't do what the parts do, as above. The brief's last item, the Raspberry
+Pi's framebuffer through the mailbox and `brcm,bcm2835-dma`: not started, as the round stopped at what was solid.
+`i2c_sifive` (no SiFive machine models I2C),
 STM32 GPIO on the F405 (QEMU's F405 has none), the BCM2711's GPIO inputs and interrupts (QEMU's has neither), the
 PCA9554's interrupt line (QEMU's has none), and GPIOTE and the nRF51's TWI (QEMU's are stubs) can't be run here at
 all.
@@ -8126,6 +8207,17 @@ the switch never told again, a switch that didn't hear taken as told, a channel'
 its bit; the PCA9554's output made one before its level, left an input, toggled high, polarity left inverted; the
 DPS310's MEAS_CFG written whole, c1 unsigned, pressure uncompensated, QEMU's product ID refused; and the CMOS
 counter's binary taken for BCD, 24 hours for 12, the century not read, and 2 Hz.
+
+Part 3's, `ci/mutation_test.py drivers3c:`, 27, all caught, one replaced: a check of which descriptors the
+82540EM has, as the legacy and advanced transmit DD bits are the same bit of the same word, so that mutation
+couldn't be caught and the check went. The 82540EM's EERD laid out as the 82574L's, a clock started where it has
+none, its INTx at the wrong pin, found by the 82574L's ID; fw_cfg's DMA address in the CPU's order by memory and
+by port, its descriptor little-endian, a write without selecting, a file found by the start of its name, ramfb's
+stride in pixels; the nRF51's GPIO output made one before its level, its input disconnected, pull-up as down,
+never driven low, toggled from the pin, interrupts taken; the counter stopped without a look, an alarm the count
+got past left there, one at zero, a top one short, the whole width with a short, an alarm's interrupt left on, no
+prescaler, no bit width, the kernel's clock taken as a counter; and the FICR's words in address order and
+little-endian. The two older fw_cfg selector mutations follow the code to `drivers/src/firmware/fw_cfg.rs`.
 
 The bench's `outputs` interface and the tests' overlays are linted by `ci/lint.sh`'s lines for §7.71.
 
