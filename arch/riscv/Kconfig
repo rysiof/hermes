@@ -164,10 +164,11 @@ config RISCV_MMU
 	select RISCV_S_MODE
 	select CPU_HAS_MMU
 	select MMU
-	select ARCH_HAS_USERSPACE
-	select ARCH_HAS_DEMAND_PAGING
+	select ARCH_HAS_USERSPACE if !SMP
+	select ARCH_HAS_DEMAND_PAGING if !SMP
 	help
-	  Not Zephyr's, which has no RISC-V MMU.
+	  Not Zephyr's, which has no RISC-V MMU. With SMP, which is only under the firmware,
+	  there's no user mode: the trap path's maps and tp aren't each hart's own.
 
 config RISCV_SEMIHOSTING_EXIT
 	bool "End the machine by semihosting"

@@ -101,6 +101,28 @@ config INTC_PLIC
 	depends on DT_HAS_SIFIVE_PLIC_1_0_0_ENABLED
 	select RISCV_HAS_NESTED_INTERRUPTS
 
+config RISCV_APLIC
+	bool "RISC-V APLIC (Advanced Platform-Level Interrupt Controller)"
+	default y
+	depends on DT_HAS_RISCV_APLIC_ENABLED && !RISCV_S_MODE
+
+config RISCV_IMSIC
+	bool "RISC-V IMSIC (Incoming Message-Signaled Interrupt Controller)"
+	default y
+	depends on DT_HAS_RISCV_IMSICS_ENABLED && !RISCV_S_MODE
+
+config RISCV_AIA
+	bool "RISC-V AIA: the APLIC's wired lines as messages to the IMSIC's interrupt files"
+	default y
+	depends on RISCV_APLIC && RISCV_IMSIC
+	help
+	  In place of the PLIC, as QEMU's virt,aia=aplic-imsic has it, in machine mode: the
+	  machine-level APLIC, in MSI delivery mode, sends each wired line to the first hart's
+	  machine-level IMSIC as the identity of the same number, which the kernel claims by
+	  mtopei; a PCIe device's MSI or MSI-X is written straight to that interrupt file. The
+	  software and timer interrupts stay the CLINT's, as with the PLIC. No nesting. See
+	  section 7.72 of docs/DESIGN.md.
+
 config INTC_GICV3
 	bool "ARM GICv3"
 	default y
@@ -1281,7 +1303,7 @@ config I2S_VIRTIO
 
 menuconfig PM_CPU_OPS
 	bool "CPU power management by the firmware beneath the kernel"
-	default y if DT_HAS_ARM_PSCI_0_2_ENABLED
+	default y if DT_HAS_ARM_PSCI_0_2_ENABLED || RISCV_S_MODE_EXTERNAL_SBI
 	help
 	  Zephyr's drivers/pm_cpu_ops: turning CPUs on and off, and resetting and turning off
 	  the machine, by asking the firmware, behind one interface the ports call for their

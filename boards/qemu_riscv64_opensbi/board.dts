@@ -1,0 +1,29 @@
+/dts-v1/;
+#include <qemu_virt_riscv.dtsi>
+
+/* QEMU's virt with -bios default: OpenSBI in machine mode, in the first 2 MiB of RAM, which it keeps from
+ * supervisor mode by PMP, and the kernel after it, started in supervisor mode with page tables. QEMU puts
+ * the devicetree it hands the firmware in the last 2 MiB, which is left alone too. See §7.72 of the design. */
+/ {
+    chosen {
+        hermes,memprot = &sv;
+    };
+
+    sv: memprot-sv@100000 {
+        compatible = "riscv,sv";
+        reg = <0x100000 0x7ff00000>;
+    };
+};
+
+&ram0 {
+    reg = <0x80200000 0x3c00000>;
+};
+
+&pmp {
+    status = "disabled";
+};
+
+/* Hart 0's second context is supervisor mode's. */
+&plic {
+    context = <1>;
+};

@@ -5,10 +5,20 @@ use hermes_dt::labels::clint as node;
 
 #[cfg(not(CONFIG_RISCV_S_MODE))]
 const MTIMECMP: usize = node::REG_ADDR + 0x4000 + node::HART as usize * 8;
+#[cfg(not(CONFIG_RISCV_S_MODE_EXTERNAL_SBI))]
 const MTIME: usize = node::REG_ADDR + 0xbff8;
 const FREQUENCY: u64 = node::CLOCK_FREQUENCY as u64;
 
-#[cfg(target_pointer_width = "64")]
+/// The firmware keeps the CLINT to itself, and gives supervisor mode the time CSR instead.
+#[cfg(CONFIG_RISCV_S_MODE_EXTERNAL_SBI)]
+fn mtime() -> u64 {
+    let time: u64;
+    // SAFETY: reads a read-only CSR, which mcounteren.TM lets supervisor mode read.
+    unsafe { core::arch::asm!("csrr {}, time", out(reg) time, options(nomem, nostack)) };
+    time
+}
+
+#[cfg(all(target_pointer_width = "64", not(CONFIG_RISCV_S_MODE_EXTERNAL_SBI)))]
 fn mtime() -> u64 {
     // SAFETY: CLINT register from the devicetree.
     unsafe { (MTIME as *const u64).read_volatile() }
@@ -31,9 +41,15 @@ fn mtime() -> u64 {
 }
 
 /// Only machine mode can have this, so it has to be asked.
-#[cfg(all(CONFIG_RISCV_S_MODE, not(CONFIG_RISCV_ISA_EXT_SSTC)))]
+#[cfg(all(CONFIG_RISCV_S_MODE, not(CONFIG_RISCV_ISA_EXT_SSTC), not(CONFIG_RISCV_S_MODE_EXTERNAL_SBI)))]
 fn set_mtimecmp(value: u64) {
     hermes_arch::shim_set_timer(value);
+}
+
+/// Asked of the firmware, by SBI's TIME extension, which also clears what's pending.
+#[cfg(all(CONFIG_RISCV_S_MODE_EXTERNAL_SBI, not(CONFIG_RISCV_ISA_EXT_SSTC)))]
+fn set_mtimecmp(value: u64) {
+    hermes_arch::sbi::set_timer(value);
 }
 
 /// With Sstc, supervisor mode has a compare register of its own, against the same `time`, and setting

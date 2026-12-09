@@ -1,0 +1,13 @@
+load("//build:board.bzl", "hermes_board")
+
+exports_files([
+    "board.dts",
+    "defconfig",
+])
+
+hermes_board(
+    name = "qemu_riscv64_opensbi_smp",
+    defconfig = "defconfig",
+    dts = "board.dts",
+    visibility = ["//visibility:public"],
+)

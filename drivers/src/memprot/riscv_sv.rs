@@ -71,6 +71,23 @@ impl MemProtect for Mmu {
         mmu::init::<Self>();
     }
 
+    /// The kernel's map, on another hart, with SMP under the firmware.
+    #[cfg(CONFIG_SMP)]
+    fn init_secondary() {
+        mmu::init_secondary::<Self>();
+    }
+
+    /// As the other MMUs', though with no user mode here nothing has a domain to be shot down from.
+    #[cfg(CONFIG_SMP)]
+    fn reload() {
+        mmu::reload::<Self>();
+    }
+
+    #[cfg(CONFIG_SMP)]
+    fn retire() {
+        mmu::retire::<Self>();
+    }
+
     fn update_domain(domain: u16, regions: &[Region]) -> Result<(), MemError> {
         mmu::update_domain::<Self>(domain, regions)
     }

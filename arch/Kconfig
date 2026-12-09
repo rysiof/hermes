@@ -44,7 +44,7 @@ config RISCV
 	bool "RISC-V"
 	select ARCH_IS_SET
 	select ARCH_SUPPORTS_COREDUMP
-	select ARCH_SUPPORTS_SMP if !RISCV_S_MODE && !FPU
+	select ARCH_SUPPORTS_SMP if (!RISCV_S_MODE || PM_CPU_OPS_SBI) && !FPU
 	select ARCH_HAS_STACKWALK
 	select ARCH_HAS_SEMIHOST
 	# fence.i, which every core here has.

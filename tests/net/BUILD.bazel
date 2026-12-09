@@ -352,7 +352,7 @@ hermes_test(
 
 # The same on Intel's controllers, in place of virtio-net: the 82574L (`e1000e`) and the 82576 (`igb`), on q35
 # with a 32-bit CPU too, and on `virt` over PCIe. On x86 they interrupt by MSI-X, and elsewhere by INTx.
-_NIC_BOARDS = ["qemu_arm64", "qemu_riscv64", "qemu_x86", "qemu_x86_64"]
+_NIC_BOARDS = ["qemu_arm64", "qemu_riscv64", "qemu_riscv64_aia", "qemu_x86", "qemu_x86_64"]
 
 _NICS = {
     "e1000e": "e1000e,addr=5",
