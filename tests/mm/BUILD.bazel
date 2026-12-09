@@ -136,3 +136,13 @@ hermes_test(
     expect_output = "fatal CPU exception",
     expect_problem = "failed: breaks_the_rule",
 )
+
+# Sv48 on a hart without it: satp stays Bare, which the kernel checks for as it turns its map on, and stops. §7.72.
+hermes_test(
+    name = "sv48_absent",
+    srcs = ["sv48_absent.rs"],
+    boards = ["qemu_riscv64_sv48"],
+    expect_output = "this hart has no satp mode 9",
+    expect_problem = "no HERMES-TEST-BEGIN line",
+    qemu_args = ["-cpu", "rv64,sv57=false,sv48=false"],
+)

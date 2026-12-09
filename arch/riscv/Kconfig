@@ -170,6 +170,15 @@ config RISCV_MMU
 	  Not Zephyr's, which has no RISC-V MMU. With SMP, which is only under the firmware,
 	  there's no user mode: the trap path's maps and tp aren't each hart's own.
 
+config RISCV_MMU_SV48
+	bool "Sv48: four levels of page tables rather than Sv39's three"
+	depends on RISCV_MMU && RISCV_ISA_RV64I
+	help
+	  Zephyr's name. 256 TiB of virtual addresses, by a fourth level of tables above
+	  Sv39's, whose entries are the same. satp's mode is 9 rather than 8; a hart without
+	  Sv48 leaves satp Bare when it's asked for, which the kernel checks for once it's
+	  written satp, and stops if so. See section 7.72 of docs/DESIGN.md.
+
 config RISCV_SEMIHOSTING_EXIT
 	bool "End the machine by semihosting"
 	help

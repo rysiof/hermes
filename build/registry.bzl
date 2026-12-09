@@ -276,6 +276,13 @@ _RISCV_BOARDS = {
         "qemu_args": ["-machine", "virt", "-bios", "none", "-m", "64M"],
         "exit": "sifive_test",
     },
+    # As qemu_riscv64_sv39, with Sv48's four levels, and mappings above what Sv39 reaches: §7.72.
+    "qemu_riscv64_sv48": {
+        "platform": "//build/platforms:riscv64",
+        "qemu": "qemu-system-riscv64",
+        "qemu_args": ["-machine", "virt", "-bios", "none", "-m", "64M"],
+        "exit": "sifive_test",
+    },
     # RV32E: 16 registers, and no atomic instructions. QEMU's rv32e has none of the rest unless asked.
     "qemu_riscv32e": {
         "platform": "//build/platforms:riscv32e",
@@ -616,7 +623,7 @@ BOARDS[SIM_BOARD] = {
 ALL_BOARDS = ALL_QEMU_BOARDS + [SIM_BOARD]
 
 # RISC-V with the kernel in supervisor mode, and so page tables. The others are in machine mode, with PMP.
-RISCV_S_BOARDS = ["qemu_riscv32_sv32", "qemu_riscv64_opensbi", "qemu_riscv64_sv39"]
+RISCV_S_BOARDS = ["qemu_riscv32_sv32", "qemu_riscv64_opensbi", "qemu_riscv64_sv39", "qemu_riscv64_sv48"]
 
 # With the hypervisor extension, which the kernel has guests by: see §7.48 of the design.
 HYP_BOARDS = ["qemu_riscv64_hyp"]

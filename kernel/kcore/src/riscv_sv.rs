@@ -1,4 +1,6 @@
-//! RISC-V page table entries: Sv39 on RV64 and Sv32 on RV32, as [`crate::pagetable::Format`]s.
+//! RISC-V page table entries: Sv39, or Sv48 with a fourth level above it, on RV64, and Sv32 on RV32, as
+//! [`crate::pagetable::Format`]s. Sv48's entries are Sv39's, so all that differs is the level count and
+//! `satp`'s mode.
 //!
 //! Sv32's tables are a page like all the others, but of 1024 32-bit entries, which is what the
 //! `Format` methods for reaching an entry are for.
@@ -120,6 +122,16 @@ impl Format for Sv39 {
     common!();
 }
 
+/// Four levels: 512 GiB, then Sv39's three, with leaves from 2 MiB down as Sv39's are.
+pub struct Sv48;
+
+impl Format for Sv48 {
+    const LEVELS: usize = 4;
+    const FIRST_BLOCK_LEVEL: usize = 2;
+
+    common!();
+}
+
 /// Two levels: 4 MiB and 4 KiB.
 pub struct Sv32;
 
@@ -152,6 +164,16 @@ impl Format for Sv32 {
 /// `satp` for a root, in the form each of them wants, no ASID.
 pub const fn satp_sv39(root: u64) -> u64 {
     8 << 60 | root >> PAGE_SHIFT
+}
+
+pub const fn satp_sv48(root: u64) -> u64 {
+    9 << 60 | root >> PAGE_SHIFT
+}
+
+/// The mode a `satp` value asks for, which reads back as 0, Bare, if the hart doesn't have it: writing
+/// an unsupported mode leaves `satp` as it was.
+pub const fn satp_mode(satp: u64) -> u64 {
+    satp >> 60
 }
 
 pub const fn satp_sv32(root: u64) -> u32 {
@@ -228,6 +250,7 @@ mod tests {
     #[test]
     fn random_windows_match_a_model() {
         window_against_model::<Sv39>(0x20_0000_0000, 4096, 0xaaaa);
+        window_against_model::<Sv48>(0x20_0000_0000, 4096, 0xcccc);
         window_against_model::<Sv32>(0xc000_0000, 4096, 0xbbbb);
     }
 
@@ -259,6 +282,7 @@ mod tests {
     #[test]
     fn identity_maps_walk_as_the_spec_says() {
         checks_identity_maps::<Sv39>(0x8000_0000, 64);
+        checks_identity_maps::<Sv48>(0x8000_0000, 64);
         checks_identity_maps::<Sv32>(0x8000_0000, 64);
     }
 
@@ -312,12 +336,15 @@ mod tests {
     #[test]
     fn page_entries_fault_until_what_they_track_has_happened() {
         untracked_fault_then_work::<Sv39>();
+        untracked_fault_then_work::<Sv48>();
         untracked_fault_then_work::<Sv32>();
     }
 
     #[test]
     fn satp_says_the_mode_and_the_root() {
         assert_eq!(satp_sv39(0x8040_0000), 8 << 60 | 0x80400);
+        assert_eq!(satp_sv48(0x8040_0000), 9 << 60 | 0x80400);
+        assert_eq!(satp_mode(satp_sv48(0x8040_0000)), 9);
         assert_eq!(satp_sv32(0x8040_0000), 0x8000_0000 | 0x80400);
     }
 }
