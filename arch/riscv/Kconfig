@@ -65,6 +65,19 @@ config RISCV_S_MODE
 	  Selected by what needs it: page tables. The shim hands everything it can to supervisor mode,
 	  and is called with ecall for what it can't, which is the machine timer and leaving.
 
+config RISCV_S_MODE_EXTERNAL_SBI
+	bool "Supervisor mode under firmware such as OpenSBI, rather than on the shim"
+	depends on RISCV_S_MODE && RISCV_ISA_RV64I
+	depends on !RISCV_ISA_EXT_H && !ENTROPY_RISCV_ZKR
+	help
+	  Set by the board's defconfig, as Zephyr's: the image is started in supervisor mode,
+	  at 0x80200000 on QEMU's virt with -bios default, by firmware that has done all of
+	  machine mode's setting up and stays there. The shim isn't built. The timer is set by
+	  SBI's TIME extension and read from the time CSR, as the CLINT is the firmware's alone;
+	  another hart is interrupted by the IPI extension; and harts are started, and the
+	  machine reset and turned off, by PM_CPU_OPS_SBI. With SMP, each hart's number is kept
+	  in tp, as supervisor mode can't read mhartid. See section 7.72 of docs/DESIGN.md.
+
 config RISCV_HAS_NESTED_INTERRUPTS
 	bool
 	select ARCH_HAS_NESTED_INTERRUPTS

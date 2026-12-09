@@ -27,6 +27,7 @@ hermes_rust_library(
     visibility = ["//visibility:public"],
     deps = [
         "//arch/api",
+        "//drivers/pm_cpu_ops",
         "//kernel/kcore",
     ] + select({
         # TrustZone-M, for what a Non-secure kernel does differently: see tz/.

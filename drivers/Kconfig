@@ -1279,6 +1279,35 @@ config I2S_VIRTIO
 	default y
 	depends on I2S && VIRTIO && DT_HAS_VIRTIO_DEVICE25_ENABLED
 
+menuconfig PM_CPU_OPS
+	bool "CPU power management by the firmware beneath the kernel"
+	default y if DT_HAS_ARM_PSCI_0_2_ENABLED
+	help
+	  Zephyr's drivers/pm_cpu_ops: turning CPUs on and off, and resetting and turning off
+	  the machine, by asking the firmware, behind one interface the ports call for their
+	  start_cpu, reset and power_off. On by default where the devicetree has PSCI, as the
+	  ports have no other way to do these there. See section 7.72 of docs/DESIGN.md.
+
+if PM_CPU_OPS
+
+config PM_CPU_OPS_PSCI
+	bool "Arm's Power State Coordination Interface (PSCI)"
+	default y
+	depends on DT_HAS_ARM_PSCI_0_2_ENABLED
+	help
+	  By hvc or smc, as the psci node's method says: QEMU's virt answers either itself, or
+	  the arm64 port's own EL3 code does under virt,secure=on.
+
+config PM_CPU_OPS_SBI
+	bool "RISC-V's SBI: HSM to start and stop harts, SRST to reset and turn off"
+	default y
+	depends on RISCV_S_MODE_EXTERNAL_SBI
+	help
+	  The kernel in supervisor mode under OpenSBI: the HSM extension's hart_start and
+	  hart_stop, and the SRST extension's system_reset.
+
+endif
+
 endmenu
 
 menu "Interrupt-driven and asynchronous I/O"

@@ -6,3 +6,8 @@
         reg = <0x90b0000 0x1000>;
     };
 };
+
+/* Started at EL3, where the port's own code answers, by the secure PL061's power lines. */
+&psci {
+    method = "smc";
+};

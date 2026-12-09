@@ -20,6 +20,13 @@
         reg = <0x40000000 0x4000000>;
     };
 
+    /* Reset, power off and, with several CPUs, starting them: QEMU answers PSCI itself, at the first
+     * level it hasn't given the guest, which for one started at EL1 is EL2's `hvc`. */
+    psci: psci {
+        compatible = "arm,psci-0.2";
+        method = "hvc";
+    };
+
     mmu: memprot {
         compatible = "arm,armv8-vmsa";
     };

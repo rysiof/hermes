@@ -1078,34 +1078,6 @@ const X19: usize = 0;
 const X30: usize = 11;
 const DAIF_I: u64 = 1 << 7;
 
-#[cfg(not(CONFIG_ARM64_BCM2835_PM))]
-const PSCI_SYSTEM_OFF: u64 = 0x8400_0008;
-#[cfg(not(CONFIG_ARM64_BCM2835_PM))]
-const PSCI_SYSTEM_RESET: u64 = 0x8400_0009;
-
-/// Asks whatever's above for PSCI's service, by the way there is at the level this started at, if
-/// there's anything to ask. On
-/// QEMU's `virt`, QEMU itself answers: at the first level it hasn't let this have, which with no
-/// EL2 is `hvc`, and with EL2 is `smc`. At EL3 there's nothing there but what the boot code left,
-/// which only answers `smc` if there's a way to do what's asked. With no way, this returns.
-#[cfg(not(CONFIG_ARM64_BCM2835_PM))]
-fn psci_call(function: u64) {
-    if cfg!(CONFIG_ARM64_NO_FIRMWARE) {
-        return;
-    }
-    // SAFETY: a firmware call. These functions take no arguments, and only return on failure.
-    unsafe {
-        match boot_el() {
-            1 => asm!("hvc #0", inlateout("x0") function => _, lateout("x1") _, lateout("x2") _, lateout("x3") _),
-            2 => asm!("smc #0", inlateout("x0") function => _, lateout("x1") _, lateout("x2") _, lateout("x3") _),
-            _ if SECURE_POWER_GPIO != 0 => {
-                asm!("smc #0", inlateout("x0") function => _, lateout("x1") _, lateout("x2") _, lateout("x3") _)
-            }
-            _ => {}
-        }
-    }
-}
-
 /// The BCM2835's power manager, which is how Linux does these on a Raspberry Pi too: its watchdog
 /// resets the chip right away. If the firmware's own partition number says "halt", it stops there.
 #[cfg(CONFIG_ARM64_BCM2835_PM)]
@@ -1163,22 +1135,10 @@ unsafe impl Arch for Cpu {
         (mpidr & 0xff) as usize
     }
 
-    /// By PSCI, as for turning the machine off, with its stack in what comes back in x0.
+    /// By the firmware, PSCI's CPU_ON through `PM_CPU_OPS`, with its stack in what comes back in x0.
     #[cfg(CONFIG_SMP)]
     fn start_cpu(cpu: usize, stack_top: *mut u8) -> bool {
-        const PSCI_CPU_ON: u64 = 0xc400_0003;
-        let (target, entry, context) = (cpu as u64, __secondary_start as *const () as u64, stack_top as u64);
-        let result: i64;
-        // SAFETY: a firmware call, which starts that CPU running only code it's been told to.
-        unsafe {
-            match boot_el() {
-                1 => asm!("hvc #0", inlateout("x0") PSCI_CPU_ON => result, inlateout("x1") target => _,
-                          inlateout("x2") entry => _, inlateout("x3") context => _),
-                _ => asm!("smc #0", inlateout("x0") PSCI_CPU_ON => result, inlateout("x1") target => _,
-                          inlateout("x2") entry => _, inlateout("x3") context => _),
-            }
-        }
-        result == 0
+        hermes_pm_cpu_ops::cpu_on(cpu, __secondary_start as *const () as usize, stack_top as usize).is_ok()
     }
 
     #[cfg(CONFIG_SMP)]
@@ -1366,22 +1326,23 @@ unsafe impl Arch for Cpu {
         }
     }
 
-    /// PSCI has a warm reset as an optional extra, and QEMU doesn't implement that, so the two
-    /// kinds are the same here.
-    fn reset(_kind: ResetKind) -> ! {
+    /// By the BCM2835's power manager, or the firmware through `PM_CPU_OPS`. PSCI has a warm reset as
+    /// an optional extra, and QEMU doesn't implement that, so the two kinds are the same there.
+    fn reset(kind: ResetKind) -> ! {
         #[cfg(CONFIG_ARM64_BCM2835_PM)]
         bcm2835_reset(false);
-        #[cfg(not(CONFIG_ARM64_BCM2835_PM))]
-        psci_call(PSCI_SYSTEM_RESET);
-        // PSCI doesn't return from this if it's there at all.
+        #[cfg(CONFIG_PM_CPU_OPS)]
+        hermes_pm_cpu_ops::system_reset(matches!(kind, ResetKind::Warm));
+        let _ = kind;
+        // Neither returns if it worked.
         Self::exit(ExitCode::Failure)
     }
 
     fn power_off() -> ! {
         #[cfg(CONFIG_ARM64_BCM2835_PM)]
         bcm2835_reset(true);
-        #[cfg(not(CONFIG_ARM64_BCM2835_PM))]
-        psci_call(PSCI_SYSTEM_OFF);
+        #[cfg(CONFIG_PM_CPU_OPS)]
+        hermes_pm_cpu_ops::system_off();
         // The only way there is, or a failure if there was another that should have worked.
         Self::exit(if cfg!(CONFIG_ARM64_NO_FIRMWARE) {
             ExitCode::Success

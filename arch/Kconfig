@@ -22,7 +22,7 @@ config ARM
 	bool "Arm, 32-bit (AArch32)"
 	select ARCH_IS_SET
 	select ARCH_SUPPORTS_COREDUMP if CPU_CORTEX_M
-	select ARCH_SUPPORTS_SMP if CPU_AARCH32_CORTEX_A && INTC_GICV2 && !CPU_CORTEX_A9 && !ARM32_ZYNQ_SLCR && !FPU
+	select ARCH_SUPPORTS_SMP if CPU_AARCH32_CORTEX_A && INTC_GICV2 && !CPU_CORTEX_A9 && !ARM32_ZYNQ_SLCR && !FPU && PM_CPU_OPS_PSCI
 	select ARCH_HAS_SEMIHOST
 	help
 	  The Rust target is the board's platform's, thumbv6m to armv7a: Kconfig runs after the
@@ -33,7 +33,7 @@ config ARM64
 	select ARCH_IS_SET
 	select 64BIT
 	select ARCH_SUPPORTS_COREDUMP
-	select ARCH_SUPPORTS_SMP if INTC_GICV3 && !FPU
+	select ARCH_SUPPORTS_SMP if INTC_GICV3 && !FPU && PM_CPU_OPS_PSCI
 	select ARCH_HAS_STACKWALK
 	select ARCH_HAS_SEMIHOST
 	select CPU_HAS_FPU

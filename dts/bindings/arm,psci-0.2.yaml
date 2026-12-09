@@ -1,0 +1,14 @@
+description: >-
+  Arm's Power State Coordination Interface, version 0.2 or later, as firmware or the emulator answers it:
+  turning CPUs on and off, and resetting or turning off the machine. The conduit is the instruction the
+  calls are made by.
+compatible: "arm,psci-0.2"
+include: base.yaml
+properties:
+  method:
+    type: string
+    required: true
+    enum: ["hvc", "smc"]
+    description: >-
+      `hvc` where what answers is the level above the kernel's, as QEMU's `virt` does for EL1 with no
+      EL2; `smc` where it's EL3, or QEMU standing in for it under an EL2.
