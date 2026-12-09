@@ -66,6 +66,8 @@ pub struct Channel {
     tx: Buf<MTU>,
     /// How much of `tx` has gone, if there's an SDU going.
     tx_sent: Option<usize>,
+    /// While a request's waiting for its answer, when it's given up on, in the host's milliseconds.
+    pub deadline: u32,
 }
 
 impl Channel {
@@ -86,6 +88,7 @@ impl Channel {
             rx_ready: false,
             tx: Buf::new(),
             tx_sent: None,
+            deadline: 0,
         }
     }
 

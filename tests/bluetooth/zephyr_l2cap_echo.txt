@@ -4,7 +4,7 @@ L2CAP server registered, PSM 41
 Advertising successfully started
 Connected
 L2CAP channel accepted
-L2CAP channel connected: peer MTU 256 MPS 64, ours MTU 256 MPS \d+
+L2CAP channel connected: peer MTU 256 MPS 64, ours MTU 512 MPS \d+
 Received 0 bytes, sum 0
 Received 1 bytes, sum 1
 Received 23 bytes, sum 2300

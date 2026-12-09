@@ -48,7 +48,8 @@ hermes::ktest! {
         let (chan, peer_mtu) = l2cap::connect(conn, PSM, 5_000).unwrap();
         let info = l2cap::info(chan).unwrap();
         println!("channel {:#x} open: peer MTU {} MPS {}, {} credits", chan, peer_mtu, info.peer_mps, info.tx_credits);
-        assert_eq!(peer_mtu as usize, l2cap::MTU);
+        // Zephyr's server takes 512, Hermes's 256: this end sends 256 at most either way.
+        assert!(peer_mtu as usize >= l2cap::MTU);
         let mut sdu = [0u8; l2cap::MTU];
         let mut back = [0u8; l2cap::MTU];
         for len in LENGTHS {
@@ -56,18 +57,24 @@ hermes::ktest! {
                 *b = (i * 7 + len) as u8;
             }
             l2cap::send(chan, &sdu[..len]).unwrap();
-            let Some(Event::ChannelReceived { len: got, .. }) =
-                bluetooth::wait_for(10_000, |e| matches!(e, Event::ChannelReceived { chan: c, .. } if *c == chan))
-            else {
-                panic!("no echo of {}", len);
-            };
-            assert_eq!(usize::from(got), len);
+            if len == 200 {
+                // A wait for something else drops the echo's event: the SDU's still there, and taken without it.
+                let _ = bluetooth::wait_for(2_000, |_| false);
+                assert_eq!(l2cap::pending(chan), Some(len));
+            } else {
+                let Some(Event::ChannelReceived { len: got, .. }) =
+                    bluetooth::wait_for(10_000, |e| matches!(e, Event::ChannelReceived { chan: c, .. } if *c == chan))
+                else {
+                    panic!("no echo of {}", len);
+                };
+                assert_eq!(usize::from(got), len);
+            }
             assert_eq!(l2cap::recv(chan, &mut back), Some(len));
             assert_eq!(&back[..len], &sdu[..len]);
             let sum: u32 = sdu[..len].iter().map(|&b| u32::from(b)).sum();
             println!("echoed {} bytes, sum {}", len, sum);
         }
-        // Longer than the server takes isn't sent.
+        // Longer than this end sends isn't sent, though Zephyr's server would take it: a size error, not Busy.
         assert_eq!(l2cap::send(chan, &[0; l2cap::MTU + 1]), Err(Error::NotSupported));
         l2cap::disconnect(chan).unwrap();
         assert_eq!(

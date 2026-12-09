@@ -234,11 +234,16 @@ pub struct HostConfig {
     pub dynamic_channels: bool,
 }
 
-/// How many credit-based channels there are at once, on all connections, and how many PSMs this end listens on.
+/// How many credit-based channels there are at once, on all connections, unless the host's built with another
+/// number, 0 for none, so that they cost nothing; and how many PSMs this end listens on.
 pub const MAX_CHANNELS: usize = 2;
 pub const MAX_SERVERS: usize = 2;
+/// How long a request of LE signalling for a channel waits for its answer: Zephyr's `L2CAP_CONN_TIMEOUT` and
+/// `L2CAP_DISC_TIMEOUT`, its RTX.
+pub const RTX_MS: u32 = 2000;
 
-pub struct Host {
+/// The host, with room for `CH` credit-based channels.
+pub struct Host<const CH: usize = MAX_CHANNELS> {
     config: HostConfig,
     to_controller: Queue<(u8, hci::Packet), 24>,
     commands: Queue<hci::Packet, 8>,
@@ -261,8 +266,10 @@ pub struct Host {
     /// Bonds, oldest first.
     bonds: Queue<Bond, MAX_BONDS>,
     /// Credit-based channels, each at its CID less 0x40, and the PSMs accepted, 0 for none.
-    channels: [Option<Channel>; MAX_CHANNELS],
+    channels: [Option<Channel>; CH],
     servers: [u16; MAX_SERVERS],
+    /// The time [`Host::tick`] last gave, in milliseconds.
+    now_ms: u32,
 }
 
 /// The ACL queue's room: packets of `MAX_DATA_PAYLOAD`.
@@ -274,7 +281,7 @@ const EVENT_MASK: u64 = 0x2000_9fff_ffff_ffff;
 /// Connection Complete, Advertising Report, Connection Update Complete, Long Term Key Request.
 const LE_EVENT_MASK: u64 = 0x17;
 
-impl Host {
+impl<const CH: usize> Host<CH> {
     pub fn new(config: HostConfig) -> Self {
         let mut h = Self {
             config,
@@ -293,8 +300,9 @@ impl Host {
             read: Buf::new(),
             events: Queue::new(),
             bonds: Queue::new(),
-            channels: [None; MAX_CHANNELS],
+            channels: [const { None }; CH],
             servers: [0; MAX_SERVERS],
+            now_ms: 0,
         };
         h.command(opcode::RESET, &[]);
         h.command(opcode::SET_EVENT_MASK, &EVENT_MASK.to_le_bytes());
@@ -1042,20 +1050,9 @@ impl Host {
             }
             event::DISCONNECTION_COMPLETE if p.len() == 4 && self.on(u16_at(1)) => {
                 let conn = self.handle();
-                for i in 0..MAX_CHANNELS {
-                    if let Some(ch) = self.channels[i]
-                        && ch.conn == conn
-                    {
-                        self.channels[i] = None;
-                        self.event(if matches!(ch.state, coc::State::Connecting(_)) {
-                            HostEvent::ChannelRefused {
-                                conn,
-                                psm: ch.psm,
-                                result: sig::NO_RESOURCES,
-                            }
-                        } else {
-                            HostEvent::ChannelDisconnected { conn, chan: ch.local }
-                        });
+                for i in 0..CH {
+                    if self.channels[i].as_ref().is_some_and(|ch| ch.conn == conn) {
+                        self.forget_channel(i);
                     }
                 }
                 self.conns[self.cur] = None;
@@ -1240,29 +1237,181 @@ impl Host {
                     accepted,
                 });
             }
-            sig::LE_CREDIT_BASED_CONNECTION_REQUEST if self.config.dynamic_channels && data.len() == 10 => {
+            sig::LE_CREDIT_BASED_CONNECTION_REQUEST
+            | sig::LE_CREDIT_BASED_CONNECTION_RESPONSE
+            | sig::FLOW_CONTROL_CREDIT_IND
+            | sig::DISCONNECTION_REQUEST
+            | sig::DISCONNECTION_RESPONSE
+            | sig::COMMAND_REJECT
+                if self.channel_signal(code, id, data) => {}
+            sig::COMMAND_REJECT => {}
+            _ => {
+                // Including an update request to a peripheral, which only a central takes: Vol 3 Part A 4.20.
+                let s = l2cap::signal(sig::COMMAND_REJECT, id, &sig::NOT_UNDERSTOOD.to_le_bytes());
+                self.send(CID_SIGNALING, s.as_slice());
+            }
+        }
+    }
+}
+
+/// L2CAP's credit-based channels, Vol 3 Part A 4.22 to 4.24 and 10.1.
+impl<const CH: usize> Host<CH> {
+    /// Accepts channels to `psm` from now on: false if there's no room for another, or channels aren't built.
+    pub fn listen(&mut self, psm: u16) -> bool {
+        if !self.channels_built() || psm == 0 {
+            return false;
+        }
+        if self.servers.contains(&psm) {
+            return true;
+        }
+        match self.servers.iter_mut().find(|s| **s == 0) {
+            Some(s) => {
+                *s = psm;
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn channels_built(&self) -> bool {
+        self.config.dynamic_channels && CH > 0
+    }
+
+    /// The time, in milliseconds on any clock that wraps at 2^32, for the signalling's response timer: a request
+    /// unanswered for [`RTX_MS`] is given up on, as Zephyr's RTX gives it up.
+    pub fn tick(&mut self, now_ms: u32) {
+        self.now_ms = now_ms;
+        for i in 0..CH {
+            let Some(ch) = &self.channels[i] else { continue };
+            let waiting = matches!(ch.state, coc::State::Connecting(_) | coc::State::Disconnecting(_));
+            if !waiting || (now_ms.wrapping_sub(ch.deadline) as i32) < 0 {
+                continue;
+            }
+            self.forget_channel(i);
+        }
+    }
+
+    /// The channel in slot `i` is gone, with the event that says so: refused if it was never open.
+    fn forget_channel(&mut self, i: usize) {
+        let Some(ch) = &self.channels[i] else { return };
+        let (conn, psm, local, connecting) = (ch.conn, ch.psm, ch.local, matches!(ch.state, coc::State::Connecting(_)));
+        self.channels[i] = None;
+        self.event(if connecting {
+            HostEvent::ChannelRefused {
+                conn,
+                psm,
+                result: sig::NO_RESOURCES,
+            }
+        } else {
+            HostEvent::ChannelDisconnected { conn, chan: local }
+        });
+    }
+
+    fn channel_slot(local: u16) -> Option<usize> {
+        let i = usize::from(local.checked_sub(coc::FIRST_DYNAMIC_CID)?);
+        (i < CH).then_some(i)
+    }
+
+    /// The slot of this connection's channel whose peer CID is `remote`, once it has one.
+    fn channel_by_remote(&self, conn: u16, remote: u16) -> Option<usize> {
+        (0..CH).find(|&i| {
+            self.channels[i].as_ref().is_some_and(|ch| {
+                ch.conn == conn && ch.remote == remote && !matches!(ch.state, coc::State::Connecting(_))
+            })
+        })
+    }
+
+    /// The slot of this connection's channel waiting on the request with identifier `id`.
+    fn channel_waiting(&self, conn: u16, id: u8) -> Option<usize> {
+        (0..CH).find(|&i| {
+            self.channels[i].as_ref().is_some_and(|ch| {
+                ch.conn == conn
+                    && matches!(ch.state, coc::State::Connecting(x) | coc::State::Disconnecting(x) if x == id)
+            })
+        })
+    }
+
+    fn free_channel(&self) -> Option<usize> {
+        (0..CH).find(|&i| self.channels[i].is_none())
+    }
+
+    fn signal_id(&mut self) -> u8 {
+        let Some(c) = self.conns[self.cur].as_mut() else {
+            return 1;
+        };
+        c.signal_id = c.signal_id.wrapping_add(1).max(1);
+        c.signal_id
+    }
+
+    /// Asks the peer for a channel to `psm`, returning this end's identifier for it; [`HostEvent::ChannelConnected`]
+    /// or [`HostEvent::ChannelRefused`] says how it went, the latter after [`RTX_MS`] with no answer. None if there's
+    /// no room, or no connection.
+    pub fn open_channel(&mut self, conn: u16, psm: u16) -> Option<u16> {
+        if !self.channels_built() || !self.on(conn) {
+            return None;
+        }
+        let i = self.free_channel()?;
+        let local = coc::FIRST_DYNAMIC_CID + i as u16;
+        let id = self.signal_id();
+        let mut ch = Channel::new(conn, psm, local, coc::State::Connecting(id));
+        ch.rx_credits = 1;
+        ch.deadline = self.now_ms.wrapping_add(RTX_MS);
+        self.channels[i] = Some(ch);
+        let mut d = Buf::<10>::new();
+        d.push_u16(psm);
+        d.push_u16(local);
+        d.push_u16(coc::MTU as u16);
+        d.push_u16(coc::MPS);
+        d.push_u16(1);
+        let s = l2cap::signal(sig::LE_CREDIT_BASED_CONNECTION_REQUEST, id, d.as_slice());
+        self.send(CID_SIGNALING, s.as_slice());
+        Some(local)
+    }
+
+    /// LE signalling's commands for channels: false for what the caller answers with Command Reject.
+    fn channel_signal(&mut self, code: u8, id: u8, data: &[u8]) -> bool {
+        let u16_at = |i: usize| data.get(i..i + 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
+        let conn = self.handle();
+        match code {
+            sig::LE_CREDIT_BASED_CONNECTION_REQUEST => {
+                if !self.channels_built() || data.len() != 10 {
+                    return false;
+                }
                 self.channel_requested(id, u16_at(0), u16_at(2), u16_at(4), u16_at(6), u16_at(8));
             }
             sig::LE_CREDIT_BASED_CONNECTION_RESPONSE if data.len() == 10 => {
                 self.channel_answered(id, u16_at(0), u16_at(2), u16_at(4), u16_at(6), u16_at(8));
             }
             sig::FLOW_CONTROL_CREDIT_IND if data.len() == 4 => {
-                let conn = self.handle();
+                // None at all means nothing, as Zephyr takes it.
+                let credits = u16_at(2);
+                if credits == 0 {
+                    return true;
+                }
                 if let Some(i) = self.channel_by_remote(conn, u16_at(0))
                     && let Some(ch) = self.channels[i].as_mut()
                     && ch.state == coc::State::Open
-                    && !ch.credit(u16_at(2))
+                    && !ch.credit(credits)
                 {
                     // Past 65535: 10.1, the channel's closed.
                     let local = ch.local;
                     self.close_channel(local);
                 }
             }
-            sig::DISCONNECTION_REQUEST if data.len() == 4 => {
+            sig::DISCONNECTION_REQUEST => {
+                if data.len() != 4 {
+                    return false;
+                }
                 let (local, remote) = (u16_at(0), u16_at(2));
-                let conn = self.handle();
-                let found = Self::channel_slot(local)
-                    .filter(|&i| self.channels[i].is_some_and(|ch| ch.conn == conn && ch.remote == remote));
+                // Only a channel the peer knows: open, or this end closing it too. One still being asked for has
+                // no CID of the peer's yet.
+                let found = Self::channel_slot(local).filter(|&i| {
+                    self.channels[i].as_ref().is_some_and(|ch| {
+                        ch.conn == conn
+                            && ch.remote == remote
+                            && matches!(ch.state, coc::State::Open | coc::State::Disconnecting(_))
+                    })
+                });
                 match found {
                     Some(i) => {
                         self.channels[i] = None;
@@ -1283,104 +1432,39 @@ impl Host {
             }
             sig::DISCONNECTION_RESPONSE if data.len() == 4 => {
                 let (remote, local) = (u16_at(0), u16_at(2));
-                let conn = self.handle();
                 if let Some(i) = Self::channel_slot(local)
-                    && let Some(ch) = self.channels[i]
-                    && ch.conn == conn
-                    && ch.remote == remote
-                    && ch.state == coc::State::Disconnecting(id)
+                    && self.channels[i].as_ref().is_some_and(|ch| {
+                        ch.conn == conn && ch.remote == remote && ch.state == coc::State::Disconnecting(id)
+                    })
                 {
                     self.channels[i] = None;
                     self.event(HostEvent::ChannelDisconnected { conn, chan: local });
                 }
             }
             sig::COMMAND_REJECT => {
-                // A peer that hasn't credit-based channels rejects the request for one.
-                let conn = self.handle();
-                for i in 0..MAX_CHANNELS {
-                    if let Some(ch) = self.channels[i]
-                        && ch.conn == conn
-                        && ch.state == coc::State::Connecting(id)
-                    {
+                // A request for a channel from a peer without them, or to close one it doesn't know: either way
+                // the channel's gone.
+                if let Some(i) = self.channel_waiting(conn, id) {
+                    let connecting = self.channels[i]
+                        .as_ref()
+                        .is_some_and(|ch| matches!(ch.state, coc::State::Connecting(_)));
+                    if connecting && let Some(ch) = &self.channels[i] {
+                        let psm = ch.psm;
                         self.channels[i] = None;
                         self.event(HostEvent::ChannelRefused {
                             conn,
-                            psm: ch.psm,
+                            psm,
                             result: sig::SPSM_NOT_SUPPORTED,
                         });
+                    } else {
+                        self.forget_channel(i);
                     }
                 }
             }
-            _ => {
-                // Including an update request to a peripheral, which only a central takes: Vol 3 Part A 4.20.
-                let s = l2cap::signal(sig::COMMAND_REJECT, id, &sig::NOT_UNDERSTOOD.to_le_bytes());
-                self.send(CID_SIGNALING, s.as_slice());
-            }
+            // A response too short for itself: ignored.
+            _ => {}
         }
-    }
-}
-
-/// L2CAP's credit-based channels, Vol 3 Part A 4.22 to 4.24 and 10.1.
-impl Host {
-    /// Accepts channels to `psm` from now on: false if there's no room for another, or channels aren't built.
-    pub fn listen(&mut self, psm: u16) -> bool {
-        if !self.config.dynamic_channels || psm == 0 {
-            return false;
-        }
-        if self.servers.contains(&psm) {
-            return true;
-        }
-        match self.servers.iter_mut().find(|s| **s == 0) {
-            Some(s) => {
-                *s = psm;
-                true
-            }
-            None => false,
-        }
-    }
-
-    fn channel_slot(local: u16) -> Option<usize> {
-        let i = usize::from(local.checked_sub(coc::FIRST_DYNAMIC_CID)?);
-        (i < MAX_CHANNELS).then_some(i)
-    }
-
-    fn channel_by_remote(&self, conn: u16, remote: u16) -> Option<usize> {
-        (0..MAX_CHANNELS).find(|&i| self.channels[i].is_some_and(|ch| ch.conn == conn && ch.remote == remote))
-    }
-
-    fn free_channel(&self) -> Option<usize> {
-        (0..MAX_CHANNELS).find(|&i| self.channels[i].is_none())
-    }
-
-    fn signal_id(&mut self) -> u8 {
-        let Some(c) = self.conns[self.cur].as_mut() else {
-            return 1;
-        };
-        c.signal_id = c.signal_id.wrapping_add(1).max(1);
-        c.signal_id
-    }
-
-    /// Asks the peer for a channel to `psm`, returning this end's identifier for it; [`HostEvent::ChannelConnected`]
-    /// or [`HostEvent::ChannelRefused`] says how it went. None if there's no room, or no connection.
-    pub fn open_channel(&mut self, conn: u16, psm: u16) -> Option<u16> {
-        if !self.config.dynamic_channels || !self.on(conn) {
-            return None;
-        }
-        let i = self.free_channel()?;
-        let local = coc::FIRST_DYNAMIC_CID + i as u16;
-        let id = self.signal_id();
-        let mut ch = Channel::new(conn, psm, local, coc::State::Connecting(id));
-        ch.rx_credits = 1;
-        self.channels[i] = Some(ch);
-        let mut d = Buf::<10>::new();
-        d.push_u16(psm);
-        d.push_u16(local);
-        d.push_u16(coc::MTU as u16);
-        d.push_u16(coc::MPS);
-        d.push_u16(1);
-        let s = l2cap::signal(sig::LE_CREDIT_BASED_CONNECTION_REQUEST, id, d.as_slice());
-        self.send(CID_SIGNALING, s.as_slice());
-        Some(local)
+        true
     }
 
     /// The peer's request for a channel, answered: accepted if this end listens on the PSM and what it asks is
@@ -1389,7 +1473,6 @@ impl Host {
         let conn = self.handle();
         let slot = self.free_channel();
         let local = slot.map_or(0, |i| coc::FIRST_DYNAMIC_CID + i as u16);
-        let mut ch = Channel::new(conn, psm, local, coc::State::Open);
         let result = if !self.servers.contains(&psm) {
             sig::SPSM_NOT_SUPPORTED
         } else if !(coc::FIRST_DYNAMIC_CID..=coc::LAST_DYNAMIC_CID).contains(&remote) {
@@ -1398,12 +1481,23 @@ impl Host {
             sig::SOURCE_CID_ALREADY_ALLOCATED
         } else if slot.is_none() {
             sig::NO_RESOURCES
-        } else if !ch.opened(remote, mtu, mps, credits) {
-            sig::UNACCEPTABLE_PARAMETERS
         } else {
             sig::SUCCESS
         };
-        let ok = result == sig::SUCCESS;
+        let mut ok = false;
+        if let (sig::SUCCESS, Some(i)) = (result, slot) {
+            let ch = self.channels[i].insert(Channel::new(conn, psm, local, coc::State::Open));
+            ok = ch.opened(remote, mtu, mps, credits);
+            ch.rx_credits = 1;
+            if !ok {
+                self.channels[i] = None;
+            }
+        }
+        let result = if result == sig::SUCCESS && !ok {
+            sig::UNACCEPTABLE_PARAMETERS
+        } else {
+            result
+        };
         let mut d = Buf::<10>::new();
         d.push_u16(if ok { local } else { 0 });
         d.push_u16(if ok { coc::MTU as u16 } else { 0 });
@@ -1412,9 +1506,7 @@ impl Host {
         d.push_u16(result);
         let s = l2cap::signal(sig::LE_CREDIT_BASED_CONNECTION_RESPONSE, id, d.as_slice());
         self.send(CID_SIGNALING, s.as_slice());
-        if let (true, Some(i)) = (ok, slot) {
-            ch.rx_credits = 1;
-            self.channels[i] = Some(ch);
+        if ok {
             self.event(HostEvent::ChannelConnected {
                 conn,
                 chan: local,
@@ -1424,30 +1516,37 @@ impl Host {
         }
     }
 
-    /// The peer's answer to this end's request.
+    /// The peer's answer to this end's request. One that comes after the request's been given up on, or to
+    /// nothing asked, is ignored, as Zephyr ignores it.
     fn channel_answered(&mut self, id: u8, remote: u16, mtu: u16, mps: u16, credits: u16, result: u16) {
         let conn = self.handle();
-        let Some(i) = (0..MAX_CHANNELS)
-            .find(|&i| self.channels[i].is_some_and(|ch| ch.conn == conn && ch.state == coc::State::Connecting(id)))
-        else {
+        let Some(i) = self.channel_waiting(conn, id) else {
             return;
         };
-        let Some(mut ch) = self.channels[i] else { return };
         let taken = self.channel_by_remote(conn, remote).is_some();
+        let Some(ch) = self.channels[i].as_mut() else { return };
+        if !matches!(ch.state, coc::State::Connecting(_)) {
+            return;
+        }
+        let (psm, local) = (ch.psm, ch.local);
         if result == sig::SUCCESS && !taken && ch.opened(remote, mtu, mps, credits) {
-            self.channels[i] = Some(ch);
             self.event(HostEvent::ChannelConnected {
                 conn,
-                chan: ch.local,
-                psm: ch.psm,
+                chan: local,
+                psm,
                 peer_mtu: mtu,
             });
             return;
         }
         self.channels[i] = None;
+        if result == sig::SUCCESS {
+            // Success with what isn't allowed: the peer thinks the channel's open, and has a CID this end can't
+            // use to close it. Zephyr drops the link, Unacceptable Connection Parameters; so does this.
+            self.disconnect(conn, hci::status::UNACCEPTABLE_CONNECTION_PARAMETERS);
+        }
         self.event(HostEvent::ChannelRefused {
             conn,
-            psm: ch.psm,
+            psm,
             result: if result == sig::SUCCESS {
                 sig::UNACCEPTABLE_PARAMETERS
             } else {
@@ -1456,29 +1555,34 @@ impl Host {
         });
     }
 
-    /// Asks the peer to close the channel; [`HostEvent::ChannelDisconnected`] says when it has.
+    /// Asks the peer to close the channel; [`HostEvent::ChannelDisconnected`] says when it has, or when it hasn't
+    /// answered in [`RTX_MS`].
     pub fn close_channel(&mut self, chan: u16) -> bool {
         let Some(i) = Self::channel_slot(chan) else {
             return false;
         };
-        let Some(ch) = self.channels[i] else { return false };
-        if ch.state != coc::State::Open || !self.on(ch.conn) {
+        let Some((conn, remote, state)) = self.channels[i].as_ref().map(|ch| (ch.conn, ch.remote, ch.state)) else {
+            return false;
+        };
+        if state != coc::State::Open || !self.on(conn) {
             return false;
         }
         let id = self.signal_id();
+        let deadline = self.now_ms.wrapping_add(RTX_MS);
         if let Some(ch) = self.channels[i].as_mut() {
             ch.state = coc::State::Disconnecting(id);
+            ch.deadline = deadline;
         }
         let mut d = Buf::<4>::new();
-        d.push_u16(ch.remote);
-        d.push_u16(ch.local);
+        d.push_u16(remote);
+        d.push_u16(chan);
         let s = l2cap::signal(sig::DISCONNECTION_REQUEST, id, d.as_slice());
         self.send(CID_SIGNALING, s.as_slice());
         true
     }
 
     /// An SDU to send on the channel: false if one's still going, the channel isn't open, or it's longer than the
-    /// peer's MTU. [`HostEvent::ChannelSent`] says when it's all gone.
+    /// peer's MTU or this end's. [`HostEvent::ChannelSent`] says when it's all gone.
     pub fn send_sdu(&mut self, chan: u16, sdu: &[u8]) -> bool {
         let ok = Self::channel_slot(chan)
             .and_then(|i| self.channels[i].as_mut())
@@ -1490,6 +1594,7 @@ impl Host {
     }
 
     /// The SDU that came on the channel, into `out`, returning its length; and the peer's given a credit for more.
+    /// It needs no event: one that was missed leaves the SDU here, and [`Host::pending_sdu`] says so.
     pub fn take_sdu(&mut self, chan: u16, out: &mut [u8]) -> Option<usize> {
         let i = Self::channel_slot(chan)?;
         let n = self.channels[i].as_mut()?.take(out)?;
@@ -1497,9 +1602,15 @@ impl Host {
         Some(n)
     }
 
-    /// The peer's MTU and MPS, and the credits each end has, for the channel.
-    pub fn channel(&self, chan: u16) -> Option<Channel> {
-        Self::channel_slot(chan).and_then(|i| self.channels[i])
+    /// How long the whole SDU waiting on the channel is, if one is.
+    pub fn pending_sdu(&self, chan: u16) -> Option<usize> {
+        let ch = self.channels[Self::channel_slot(chan)?].as_ref()?;
+        ch.has_sdu().then(|| usize::from(ch.rx_len()))
+    }
+
+    /// The channel's state: its peer's MTU and MPS, and the credits each end has.
+    pub fn channel(&self, chan: u16) -> Option<&Channel> {
+        Self::channel_slot(chan).and_then(|i| self.channels[i].as_ref())
     }
 
     fn give_credits(&mut self, i: usize) {
@@ -1528,7 +1639,7 @@ impl Host {
         match ch.receive(payload) {
             Received::Part => self.give_credits(i),
             Received::Sdu => {
-                let len = self.channels[i].map_or(0, |c| c.rx_len());
+                let len = ch.rx_len();
                 self.event(HostEvent::ChannelReceived { conn, chan: local, len });
             }
             Received::Violation => {
@@ -1539,22 +1650,20 @@ impl Host {
 
     /// Moves each channel's SDU on, a K-frame at a time, as its credits and the ACL queue's room allow.
     fn send_kframes(&mut self) {
-        for i in 0..MAX_CHANNELS {
-            while let Some(ch) = self.channels[i] {
+        for i in 0..CH {
+            while let Some(ch) = &self.channels[i] {
+                let (conn, local, remote) = (ch.conn, ch.local, ch.remote);
                 let Some(len) = ch.next_len() else { break };
                 let packets = (4 + len).div_ceil(MAX_DATA_PAYLOAD);
-                if ACL_QUEUE - self.acl.len() < packets || !self.on(ch.conn) {
+                if ACL_QUEUE - self.acl.len() < packets || !self.on(conn) {
                     break;
                 }
                 let Some((k, last)) = self.channels[i].as_mut().and_then(|c| c.next_kframe()) else {
                     break;
                 };
-                self.send(ch.remote, k.as_slice());
+                self.send(remote, k.as_slice());
                 if last {
-                    self.event(HostEvent::ChannelSent {
-                        conn: ch.conn,
-                        chan: ch.local,
-                    });
+                    self.event(HostEvent::ChannelSent { conn, chan: local });
                 }
             }
         }

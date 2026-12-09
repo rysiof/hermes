@@ -62,6 +62,7 @@ pub mod le_event {
 pub mod status {
     pub const SUCCESS: u8 = 0x00;
     pub const UNKNOWN_COMMAND: u8 = 0x01;
+    pub const UNACCEPTABLE_CONNECTION_PARAMETERS: u8 = 0x3b;
 }
 
 /// ACL data's packet boundary flag, Vol 4 Part E 5.4.2.

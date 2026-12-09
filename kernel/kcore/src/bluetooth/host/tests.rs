@@ -21,6 +21,7 @@ pub(crate) struct Node {
 
 impl Node {
     fn pump(&mut self, now: Instant) {
+        self.host.tick(now.0 / 1000);
         loop {
             let mut moved = false;
             while let Some((kind, packet)) = self.host.to_controller() {
@@ -1122,4 +1123,188 @@ fn a_link_lost_closes_its_channels() {
         )),
         HostEvent::ChannelDisconnected { conn: 1, chan: mine }
     );
+}
+
+/// A host alone, its controller played here: every command answered at once, and a connection up as master,
+/// handle 1. What it sent, commands as (opcode, parameters), comes back from [`drain`].
+fn lone_host() -> Host {
+    let mut h = Host::new(HostConfig {
+        address: CENTRAL,
+        services: &NONE,
+        smp: None,
+        random,
+        keys: smp::Local::default(),
+        max_bonds: 1,
+        dynamic_channels: true,
+    });
+    drain(&mut h);
+    let mut p = vec![le_event::CONNECTION_COMPLETE, 0, 1, 0, 0, 1];
+    p.extend_from_slice(&PERIPHERAL.bytes);
+    p.extend_from_slice(&[24, 0, 0, 0, 0x90, 1, 0]);
+    h.from_controller(hci::EVENT, hci::event(event::LE_META, &p).as_slice());
+    h.tick(0);
+    events(&mut h);
+    h
+}
+
+fn drain(h: &mut Host) -> Vec<(u16, Vec<u8>)> {
+    let mut commands = Vec::new();
+    while let Some((kind, packet)) = h.to_controller() {
+        if kind == hci::COMMAND {
+            let b = packet.as_slice();
+            let op = u16::from_le_bytes([b[0], b[1]]);
+            commands.push((op, b[3..].to_vec()));
+            let [lo, hi] = op.to_le_bytes();
+            h.from_controller(
+                hci::EVENT,
+                hci::event(event::COMMAND_COMPLETE, &[1, lo, hi, 0]).as_slice(),
+            );
+        }
+    }
+    commands
+}
+
+/// A signal from the peer, on connection 1.
+fn signal_in(h: &mut Host, code: u8, id: u8, data: &[u8]) {
+    let s = l2cap::signal(code, id, data);
+    let f = l2cap::frame(CID_SIGNALING, s.as_slice());
+    h.from_controller(hci::ACL, hci::acl(1, pb::FIRST_NON_FLUSHABLE, f.as_slice()).as_slice());
+}
+
+fn events(h: &mut Host) -> Vec<HostEvent> {
+    core::iter::from_fn(|| h.take_event()).collect()
+}
+
+/// The peer's success, to the request with identifier `id`: its CID, MTU 100, MPS 30, a credit.
+fn answer(h: &mut Host, id: u8, remote: u16) {
+    let [r0, r1] = remote.to_le_bytes();
+    signal_in(
+        h,
+        sig::LE_CREDIT_BASED_CONNECTION_RESPONSE,
+        id,
+        &[r0, r1, 100, 0, 30, 0, 1, 0, 0, 0],
+    );
+}
+
+#[test]
+fn a_request_nobody_answers_is_given_up_on_and_a_late_answer_ignored() {
+    let mut h = lone_host();
+    let a = h.open_channel(1, PSM).unwrap();
+    let b = h.open_channel(1, PSM).unwrap();
+    assert_eq!(h.open_channel(1, PSM), None, "both slots waiting");
+    events(&mut h);
+    h.tick(RTX_MS - 1);
+    assert!(events(&mut h).is_empty());
+    h.tick(RTX_MS);
+    let refused = HostEvent::ChannelRefused {
+        conn: 1,
+        psm: PSM,
+        result: sig::NO_RESOURCES,
+    };
+    assert_eq!(events(&mut h), vec![refused, refused]);
+    // The slots are free again, and an answer to the first request, late, opens nothing.
+    let c = h.open_channel(1, PSM).unwrap();
+    assert_eq!((a, b, c), (0x40, 0x41, 0x40));
+    answer(&mut h, 1, 0x50);
+    assert!(events(&mut h).is_empty());
+    assert_eq!(h.channel(c).unwrap().state, coc::State::Connecting(3));
+    answer(&mut h, 3, 0x50);
+    assert!(matches!(
+        events(&mut h)[..],
+        [HostEvent::ChannelConnected { chan: 0x40, .. }]
+    ));
+}
+
+#[test]
+fn a_close_nobody_answers_or_that_is_rejected_still_frees_the_channel() {
+    let mut h = lone_host();
+    h.tick(10_000);
+    let a = h.open_channel(1, PSM).unwrap();
+    answer(&mut h, 1, 0x50);
+    let b = h.open_channel(1, PSM).unwrap();
+    answer(&mut h, 2, 0x51);
+    events(&mut h);
+    assert!(h.close_channel(a));
+    assert!(h.close_channel(b));
+    // The peer rejects the second's Disconnection Request: it's gone at once.
+    signal_in(&mut h, sig::COMMAND_REJECT, 4, &[2, 0, 0x51, 0, 0x41, 0]);
+    assert_eq!(
+        events(&mut h),
+        vec![HostEvent::ChannelDisconnected { conn: 1, chan: b }]
+    );
+    // The first's never answered: gone after the RTX.
+    h.tick(10_000 + RTX_MS);
+    assert_eq!(
+        events(&mut h),
+        vec![HostEvent::ChannelDisconnected { conn: 1, chan: a }]
+    );
+    assert!(h.channel(a).is_none() && h.channel(b).is_none());
+}
+
+#[test]
+fn a_disconnection_request_for_a_channel_still_being_asked_for_is_rejected() {
+    let mut h = lone_host();
+    let a = h.open_channel(1, PSM).unwrap();
+    // Its CID, and the peer's still 0, as it hasn't answered.
+    signal_in(&mut h, sig::DISCONNECTION_REQUEST, 9, &[0x40, 0, 0, 0]);
+    assert!(events(&mut h).is_empty());
+    assert_eq!(h.channel(a).unwrap().state, coc::State::Connecting(1));
+}
+
+#[test]
+fn a_success_with_what_isnt_allowed_drops_the_link() {
+    let mut h = lone_host();
+    h.open_channel(1, PSM).unwrap();
+    // MPS 22.
+    signal_in(
+        &mut h,
+        sig::LE_CREDIT_BASED_CONNECTION_RESPONSE,
+        1,
+        &[0x50, 0, 100, 0, 22, 0, 1, 0, 0, 0],
+    );
+    assert!(matches!(
+        events(&mut h)[..],
+        [HostEvent::ChannelRefused {
+            result: sig::UNACCEPTABLE_PARAMETERS,
+            ..
+        }]
+    ));
+    assert!(drain(&mut h).contains(&(
+        hci::opcode::DISCONNECT,
+        vec![1, 0, hci::status::UNACCEPTABLE_CONNECTION_PARAMETERS]
+    )));
+}
+
+#[test]
+fn an_sdu_whose_event_was_missed_is_still_there_and_taken() {
+    let mut sim = ready_pair();
+    connect(&mut sim);
+    let (theirs, mine) = open_channel(&mut sim);
+    assert!(at(&mut sim, 1).host.send_sdu(mine, &[5; 100]));
+    wait(&mut sim, 0, 5_000_000, |e| {
+        matches!(e, HostEvent::ChannelReceived { .. })
+    });
+    // The application never saw that: as if its queue had dropped it, or a wait for something else had.
+    at(&mut sim, 0).events.clear();
+    assert_eq!(at(&mut sim, 0).host.pending_sdu(theirs), Some(100));
+    let mut out = [0u8; coc::MTU];
+    assert_eq!(at(&mut sim, 0).host.take_sdu(theirs, &mut out), Some(100));
+    assert_eq!(at(&mut sim, 0).host.pending_sdu(theirs), None);
+    sdu_across(&mut sim, 1, mine, 0, theirs, &[6; 200]);
+}
+
+#[test]
+fn without_room_for_channels_a_request_is_rejected_and_none_opened() {
+    let mut h: Host<0> = Host::new(HostConfig {
+        address: CENTRAL,
+        services: &NONE,
+        smp: None,
+        random,
+        keys: smp::Local::default(),
+        max_bonds: 1,
+        dynamic_channels: true,
+    });
+    assert!(!h.listen(PSM));
+    assert_eq!(h.open_channel(1, PSM), None);
+    assert!(core::mem::size_of::<Host<0>>() + 2 * core::mem::size_of::<Channel>() <= core::mem::size_of::<Host>());
 }

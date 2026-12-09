@@ -2139,7 +2139,7 @@ MUTATIONS = [
  ('bluetooth: smp the responder waits for keys it gave', 'kernel/kcore/src/bluetooth/smp.rs', '            o.distributed = self.responder_done().distributed;\n', '', '//tests/bluetooth:encryption_peripheral_test'),
  ("bluetooth: another peer's bond given", 'kernel/kcore/src/bluetooth/host.rs', '_ => self.bond(c.peer).map(|b| b.ltk),', '_ => self.bonds().next().map(|b| b.ltk),', '//kernel/kcore:kcore_bluetooth_test'),
  ('bluetooth: a key given for any rand and ediv', 'kernel/kcore/src/bluetooth/host.rs', '        .filter(|_| secure_connections);\n', '        .filter(|_| secure_connections || true);\n', '//kernel/kcore:kcore_bluetooth_test'),
- ('bluetooth: bonds not loaded from settings', 'kernel/src/bluetooth.rs', '            store::load(h);\n', '', '//tests/bluetooth:bond_settings_test'),
+ ('bluetooth: bonds not loaded from settings', 'kernel/src/bluetooth.rs', '        store::load(h);\n', '', '//tests/bluetooth:bond_settings_test'),
  # Several connections (§7.67).
  ("bluetooth: a new connection's anchors anywhere", 'kernel/kcore/src/bluetooth/ll.rs', '                best = (k, nearest);\n', '                best = (0, nearest);\n', '//kernel/kcore:kcore_bluetooth_test'),
  ("bluetooth: an event runs into another connection's", 'kernel/kcore/src/bluetooth/ll.rs', '                && Self::event_open(o).is_before(next)\n', '                && false\n', '//kernel/kcore:kcore_bluetooth_test'),
@@ -2663,6 +2663,13 @@ MUTATIONS = [
  ('ble3: l2cap segments past the peers mps, against zephyr', 'kernel/kcore/src/bluetooth/coc.rs', 'let mps = usize::from(self.peer_mps).min(MAX_KFRAME);', 'let mps = usize::from(self.peer_mps) + 1;', '//tests/bluetooth:l2cap_central_test'),
  ('ble3: l2cap a psm nobody listens on accepted', 'kernel/kcore/src/bluetooth/host.rs', '        let result = if !self.servers.contains(&psm) {', '        let result = if false {', '//kernel/kcore:kcore_bluetooth_test'),
  ('ble3: l2cap an mps under 23 accepted', 'kernel/kcore/src/bluetooth/coc.rs', '            || mtu < MIN_MTU\n            || !(MIN_MPS..=MAX_MPS).contains(&mps)\n', '            || mtu < MIN_MTU\n', '//kernel/kcore:kcore_bluetooth_test'),
+ ('ble3: l2cap a request nobody answers held forever', 'kernel/kcore/src/bluetooth/host.rs', 'if !waiting || (now_ms.wrapping_sub(ch.deadline) as i32) < 0 {', 'if true {', '//kernel/kcore:kcore_bluetooth_test'),
+ ('ble3: l2cap a rejected close held', 'kernel/kcore/src/bluetooth/host.rs', '                    } else {\n                        self.forget_channel(i);\n                    }\n', '                    }\n', '//kernel/kcore:kcore_bluetooth_test'),
+ ('ble3: l2cap a disconnection request closes a channel being asked for', 'kernel/kcore/src/bluetooth/host.rs', '                            && matches!(ch.state, coc::State::Open | coc::State::Disconnecting(_))\n', '', '//kernel/kcore:kcore_bluetooth_test'),
+ ('ble3: l2cap a success with bad parameters keeps the link', 'kernel/kcore/src/bluetooth/host.rs', '            self.disconnect(conn, hci::status::UNACCEPTABLE_CONNECTION_PARAMETERS);\n', '', '//kernel/kcore:kcore_bluetooth_test'),
+ ('ble3: l2cap a pending sdu unseen', 'kernel/kcore/src/bluetooth/host.rs', 'ch.has_sdu().then(|| usize::from(ch.rx_len()))', '(false && ch.has_sdu()).then(|| usize::from(ch.rx_len()))', '//kernel/kcore:kcore_bluetooth_test'),
+ ('ble3: l2cap a pending sdu unseen, on renode', 'kernel/kcore/src/bluetooth/host.rs', 'ch.has_sdu().then(|| usize::from(ch.rx_len()))', '(false && ch.has_sdu()).then(|| usize::from(ch.rx_len()))', '//tests/bluetooth:l2cap_central_test'),
+ ('ble3: l2cap an sdu past this ends mtu is busy, not too long', 'kernel/src/bluetooth.rs', 'if sdu.len() > usize::from(mtu).min(MTU) {', 'if sdu.len() > usize::from(mtu) {', '//tests/bluetooth:l2cap_central_test'),
 ]
 
 def host_test_limit(target):
