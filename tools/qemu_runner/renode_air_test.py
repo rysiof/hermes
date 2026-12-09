@@ -45,6 +45,25 @@ class Script(unittest.TestCase):
         self.assertIn("externals.air", lines[hook])
         self.assertFalse(any("FrameProcessed" in line for line in self.script()))
 
+    def test_the_capture_is_written_under_a_lock(self):
+        # Machines send at once from their own threads: a bare StreamWriter garbled a line into NULs.
+        hook = next(line for line in self.script(capture="/w/air.txt") if "FrameProcessed" in line)
+        self.assertIn("hermes_capture = System.IO.TextWriter.Synchronized(", hook)
+        self.assertIn("hermes_capture.WriteLine(", hook)
+
+
+class Capture(unittest.TestCase):
+    FRAME = "4427 zephyr1:sysbus.radio 2426 d6be898e601101ccbbaa00c0"
+
+    def test_whole_frames_are_fine(self):
+        self.assertEqual(renode_air.capture_problems(f"{self.FRAME}\n{self.FRAME}\n"), [])
+
+    def test_a_garbled_line_is_a_problem_not_a_crash(self):
+        problems = renode_air.capture_problems(f"{self.FRAME}\n" + "\x00" * 118 + f"{self.FRAME}\n")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("line 2", problems[0])
+        self.assertEqual(len(renode_air.capture_problems(f"{self.FRAME}\n4427 zephyr1:sysbus.radio 24")), 1)
+
 
 class Log(unittest.TestCase):
     def test_a_line_says_which_machine_it_is_about(self):
