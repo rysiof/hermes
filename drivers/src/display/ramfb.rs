@@ -5,23 +5,24 @@
 //! for a device that can't see into the cache, which QEMU can.
 
 use super::*;
+use crate::bus::BusLock;
 use crate::ethernet::dma::{DmaBlock, Memory};
 use crate::firmware::fw_cfg::{self, FwCfgError};
-use crate::shared::IrqCell;
 use hermes_kcore::virtio::SharedMemory;
 
 /// The memory a DMA transfer to `fw_cfg` goes through: its descriptor and ramfb's settings.
 pub const TRANSFER: usize = 64;
 
 pub struct Screen {
-    framebuffer: IrqCell<Option<Memory>>,
+    /// Held for a whole rectangle's copy, which is too long to hold interrupts off for: none uses it.
+    framebuffer: BusLock<Option<Memory>>,
     capabilities: Capabilities,
 }
 
 impl Screen {
     pub const fn new(width: u32, height: u32) -> Self {
         Self {
-            framebuffer: IrqCell::new(None),
+            framebuffer: BusLock::new(None),
             capabilities: Capabilities {
                 width,
                 height,
@@ -39,8 +40,8 @@ impl Screen {
         let address = framebuffer.base();
         fw_cfg::with(port, |port| {
             hermes_kcore::fw_cfg::start_ramfb(port, &mut transfer, address, width, height)
-        })?;
-        self.framebuffer.with(|kept| *kept = Some(framebuffer));
+        })??;
+        *self.framebuffer.lock().ok_or(FwCfgError::Busy)? = Some(framebuffer);
         Ok(())
     }
 }
@@ -53,16 +54,15 @@ impl Display for Screen {
     fn write(&self, rect: Rect, pitch: u32, pixels: &[u8]) -> Result<(), DisplayError> {
         let caps = self.capabilities;
         hermes_kcore::display::check(&caps, &rect, pitch, pixels.len())?;
-        self.framebuffer.with(|framebuffer| {
-            let framebuffer = framebuffer.as_mut().ok_or(DisplayError::Device)?;
-            let width = rect.width as usize * 4;
-            for row in 0..rect.height as usize {
-                let from = &pixels[row * pitch as usize * 4..][..width];
-                let at = ((rect.y as usize + row) * caps.width as usize + rect.x as usize) * 4;
-                framebuffer.write(at, from);
-            }
-            Ok(())
-        })
+        let mut framebuffer = self.framebuffer.lock().ok_or(DisplayError::Busy)?;
+        let framebuffer = framebuffer.as_mut().ok_or(DisplayError::Device)?;
+        let width = rect.width as usize * 4;
+        for row in 0..rect.height as usize {
+            let from = &pixels[row * pitch as usize * 4..][..width];
+            let at = ((rect.y as usize + row) * caps.width as usize + rect.x as usize) * 4;
+            framebuffer.write(at, from);
+        }
+        Ok(())
     }
 
     /// Not something ramfb has.

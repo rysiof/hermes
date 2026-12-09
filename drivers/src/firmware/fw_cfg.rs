@@ -2,17 +2,18 @@
 //! that whoever uses it takes, as selecting moves a position the device keeps for everyone. What's done with it
 //! is `hermes_kcore::fw_cfg`'s: the machine's ID for hwinfo, and ramfb's settings.
 //!
-//! A machine has one, so there's one lock for any of them.
+//! A machine has one, so there's one lock for any of them. No interrupt handler uses the device, so the lock
+//! leaves interrupts alone: a directory read a byte at a time is long to hold them off for.
 
-use crate::shared::IrqCell;
+use crate::bus::BusLock;
 pub use hermes_kcore::fw_cfg::{FwCfgError, Port};
 
-static LOCK: IrqCell<()> = IrqCell::new(());
+static LOCK: BusLock<()> = BusLock::new(());
 
-/// Has the device to itself while `f` runs. A DMA transfer is done by QEMU before the write that starts it
-/// returns, so nothing here waits long with interrupts masked.
-pub fn with<P: Port, R>(mut port: P, f: impl FnOnce(&mut P) -> R) -> R {
-    LOCK.with(|_| f(&mut port))
+/// Has the device to itself while `f` runs, waiting for whoever has it; `Busy` only to a caller that can't wait.
+pub fn with<P: Port, R>(mut port: P, f: impl FnOnce(&mut P) -> R) -> Result<R, FwCfgError> {
+    let _held = LOCK.lock().ok_or(FwCfgError::Busy)?;
+    Ok(f(&mut port))
 }
 
 /// In memory, as on Arm and RISC-V: the data register, the selector at 8, big-endian whatever the CPU, and the

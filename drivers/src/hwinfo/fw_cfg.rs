@@ -25,6 +25,8 @@ fn read_uuid(port: impl Port) -> Result<[u8; UUID_SIZE], HwInfoError> {
         }
         Ok(uuid)
     })
+    // Held by someone else, asked from a handler, which can't wait: it can't say now.
+    .unwrap_or(Err(HwInfoError::NotSupported))
 }
 
 /// In memory, as on Arm and RISC-V.

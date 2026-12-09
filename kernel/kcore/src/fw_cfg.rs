@@ -55,6 +55,8 @@ pub enum FwCfgError {
     NotFound,
     /// The device said a transfer failed, or never said it was done.
     Device,
+    /// Someone else has it, and this caller can't wait: an interrupt handler.
+    Busy,
     /// More than the memory for the transfer, or the file, takes.
     TooBig,
 }
@@ -66,6 +68,7 @@ impl FwCfgError {
             Self::NoDma => -134,
             Self::NotFound => -2,
             Self::Device => -5,
+            Self::Busy => -16,
             Self::TooBig => -22,
         }
     }
