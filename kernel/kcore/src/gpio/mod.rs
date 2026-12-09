@@ -6,6 +6,7 @@
 
 pub mod bcm2711;
 pub mod latch;
+pub mod nrf;
 pub mod pca95xx;
 pub mod pl061;
 pub mod sifive;

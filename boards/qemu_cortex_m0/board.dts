@@ -49,6 +49,15 @@
             status = "disabled";
         };
 
+        /* Disabled, for an image that wants it to enable. QEMU's GPIOTE is a placeholder, so no interrupts. */
+        gpio0: gpio@50000000 {
+            compatible = "nordic,nrf-gpio";
+            reg = <0x50000000 0x1000>;
+            ngpios = <32>;
+            port = <0>;
+            status = "disabled";
+        };
+
         timer0: timer@40008000 {
             compatible = "nordic,nrf-timer";
             reg = <0x40008000 0x1000>;

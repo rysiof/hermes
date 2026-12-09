@@ -1,0 +1,14 @@
+description: Nordic nRF GPIO port, as Zephyr's binding, without GPIOTE
+compatible: "nordic,nrf-gpio"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  ngpios:
+    type: int
+    default: 32
+    description: How many of the port's pins there are.
+  port:
+    type: int
+    default: 0
+    description: Which port it is, as nRF's with more than one number them.

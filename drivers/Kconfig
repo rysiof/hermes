@@ -459,6 +459,15 @@ config GPIO_PCA_SERIES
 	  Zephyr's name, for its gpio_pca_series, here its PCA9554 alone, and
 	  without its interrupt line.
 
+config GPIO_NRFX
+	bool "Nordic nRF GPIO"
+	default y
+	depends on GPIO && DT_HAS_NORDIC_NRF_GPIO_ENABLED
+	help
+	  Zephyr's name, for its gpio_nrfx: PIN_CNF, OUTSET and OUTCLR, and IN.
+	  Without interrupts, which need GPIOTE, of which QEMU's nRF51 has
+	  only a placeholder.
+
 config GPIO_BCM2711
 	bool "BCM2711 GPIO"
 	default y

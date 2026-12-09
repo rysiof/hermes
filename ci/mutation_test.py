@@ -2603,6 +2603,12 @@ MUTATIONS = [
  ('drivers3c: fw_cfg write without selecting', 'kernel/kcore/src/fw_cfg.rs', 'let control = DMA_SELECT | DMA_WRITE | u32::from(key) << DMA_KEY_SHIFT;', 'let control = DMA_WRITE | u32::from(key) << DMA_KEY_SHIFT;', '//kernel/kcore:kcore_drivers3_test'),
  ('drivers3c: fw_cfg a file found by the start of its name', 'kernel/kcore/src/fw_cfg.rs', 'if &entry[..length] == wanted {', 'if entry.starts_with(wanted) {', '//kernel/kcore:kcore_drivers3_test'),
  ('drivers3c: ramfb stride in pixels', 'kernel/kcore/src/fw_cfg.rs', 'FOURCC_XRGB8888, width, height, width * 4);', 'FOURCC_XRGB8888, width, height, width);', '//tests/gui:ramfb_qemu_x86_64'),
+ ('drivers3c: gpio nrf an output made one before its level', 'kernel/kcore/src/gpio/nrf.rs', '            self.drive(mask, level);\n            cnf |= CNF_OUTPUT;\n        }\n        self.regs.write(PIN_CNF0 + 4 * usize::from(pin), cnf);', '            cnf |= CNF_OUTPUT;\n            self.regs.write(PIN_CNF0 + 4 * usize::from(pin), cnf);\n            self.drive(mask, level);\n        }\n        self.regs.write(PIN_CNF0 + 4 * usize::from(pin), cnf);', '//kernel/kcore:kcore_drivers3_test'),
+ ("drivers3c: gpio nrf an output's input disconnected", 'kernel/kcore/src/gpio/nrf.rs', '            cnf |= CNF_OUTPUT;', '            cnf |= CNF_OUTPUT | CNF_INPUT_DISCONNECT;', '//tests/drivers/gpio:nrf_qemu_cortex_m0'),
+ ('drivers3c: gpio nrf pull-up as down', 'kernel/kcore/src/gpio/nrf.rs', '            Pull::Up => PULL_UP,', '            Pull::Up => PULL_DOWN,', '//tests/drivers/gpio:nrf_qemu_cortex_m0'),
+ ('drivers3c: gpio nrf never driven low', 'kernel/kcore/src/gpio/nrf.rs', 'self.regs.write(if high { OUTSET } else { OUTCLR }, mask);', 'self.regs.write(if high { OUTSET } else { OUTSET }, mask);', '//tests/drivers/gpio:nrf_qemu_cortex_m0'),
+ ('drivers3c: gpio nrf toggled from the pin', 'kernel/kcore/src/gpio/nrf.rs', 'let high = self.regs.read(OUT) & mask != 0;', 'let high = self.regs.read(IN) & mask != 0;', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3c: gpio nrf interrupts taken', 'kernel/kcore/src/gpio/nrf.rs', '            PinInterrupt::Disabled => Ok(()),\n            _ => Err(GpioError::Unsupported),', '            PinInterrupt::Disabled => Ok(()),\n            _ => Ok(()),', '//tests/drivers/gpio:nrf_qemu_cortex_m0'),
 ]
 
 def host_test_limit(target):
