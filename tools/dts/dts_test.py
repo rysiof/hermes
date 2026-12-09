@@ -97,6 +97,16 @@ class GenerateTest(Base):
         self.assertIn("$m!(dev_3000);", rust)
         self.assertNotIn("$m!(dev_4000);", rust)
 
+    def test_foreach_unchosen_leaves_out_the_kernels_clock_only(self):
+        tree = BASE.replace("hermes,sram = &ram0;", "hermes,sram = &ram0; hermes,timer = &dev0;")
+        rust = generate.generate_rust(self.compile(tree, ["&off { status = \"okay\"; };"]))
+        self.assertIn("macro_rules! dt_foreach_okay_hermes_test_device {\n    ($m:ident) => { $m!(dev_3000); $m!(dev_4000); };", rust)
+        self.assertIn("macro_rules! dt_foreach_okay_unchosen_hermes_test_device {\n    ($m:ident) => { $m!(dev_4000); };", rust)
+        # Another chosen property, such as a console's, leaves it in.
+        tree = BASE.replace("hermes,sram = &ram0;", "hermes,sram = &ram0; hermes,console = &dev0;")
+        rust = generate.generate_rust(self.compile(tree))
+        self.assertIn("macro_rules! dt_foreach_okay_unchosen_hermes_test_device {\n    ($m:ident) => { $m!(dev_3000); };", rust)
+
     def test_foreach_exists_for_compats_with_no_nodes(self):
         rust = generate.generate_rust(self.compile(BASE))
         self.assertIn("macro_rules! dt_foreach_okay_arm_pl011", rust)

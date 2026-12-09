@@ -1,0 +1,25 @@
+description: >
+  An Intel 82540EM gigabit Ethernet controller on PCI, as QEMU's -device e1000, found by its ID. Zephyr's
+  binding of the same name finds it by its PCIe ID as well. Its registers go at bar-address, which must
+  be a window of 1 MiB that's mapped; its second region is I/O ports, which aren't used. It has no MSI
+  or MSI-X: its interrupt is INTx, at the pin its slot comes in at.
+compatible: "intel,e1000"
+include: base.yaml
+properties:
+  instance:
+    type: int
+    default: 0
+    description: Which controller of that kind this is, counting from the top of the hierarchy.
+  bar-address:
+    type: int
+    required: true
+    description: Where to place its registers, in a window of 1 MiB.
+  interrupt-mode:
+    type: string
+    default: "intx"
+    enum:
+      - "intx"
+      - "none"
+    description: By INTx, or not at all, to be looked at instead.
+  interrupts:
+    required: true

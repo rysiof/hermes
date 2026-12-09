@@ -8,6 +8,8 @@ macro_rules! connect_interrupts {
     ($config:meta, $foreach:ident, $($driver:ident)::+) => {
         #[cfg($config)]
         const _: () = {
+            // Unused where the only nodes of the kind are the kernel's own, which an `unchosen` list leaves out.
+            #[allow(unused_macros)]
             macro_rules! connect {
                 ($node:ident) => {
                     $crate::irq_connect!(hermes_dt::nodes::$node, hermes_drivers::$($driver)::+::$node::on_interrupt);
@@ -34,6 +36,11 @@ connect_interrupts!(
 );
 connect_interrupts!(CONFIG_COUNTER_HPET, dt_foreach_okay_intel_hpet, counter::hpet);
 connect_interrupts!(CONFIG_COUNTER_I8254, dt_foreach_okay_intel_i8254, counter::i8254);
+connect_interrupts!(
+    CONFIG_COUNTER_NRF_TIMER,
+    dt_foreach_okay_unchosen_nordic_nrf_timer,
+    counter::nrf_timer
+);
 connect_interrupts!(
     CONFIG_COUNTER_SIM,
     dt_foreach_okay_zephyr_native_sim_counter,

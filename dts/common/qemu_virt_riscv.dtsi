@@ -106,6 +106,15 @@
         interrupts = <34 HERMES_IRQ_PRIO_DEFAULT>;
     };
 
+    /* With `-device e1000,addr=9`: the 82540EM, whose INTA, slot 9's, comes in where slot 5's does. */
+    e1000_0: ethernet-e1000 {
+        compatible = "intel,e1000";
+        status = "disabled";
+        bar-address = <0x40c00000>;
+        interrupt-parent = <&plic>;
+        interrupts = <33 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
     /* With `-device e1000e,addr=5` and `-device igb,addr=6`, whose INTA come in here. */
     e1000e0: ethernet-e1000e0 {
         compatible = "intel,e1000e";

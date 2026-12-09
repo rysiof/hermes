@@ -27,5 +27,7 @@ pub fn copy_id(id: &[u8], out: &mut [u8]) -> usize {
 pub mod fw_cfg;
 #[cfg(CONFIG_HWINFO_MPS2)]
 pub mod mps2;
+#[cfg(CONFIG_HWINFO_NRF)]
+pub mod nrf;
 #[cfg(CONFIG_HWINFO_SIM)]
 pub mod sim;

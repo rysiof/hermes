@@ -64,3 +64,13 @@ hermes_test(
     srcs = ["fpgaio.rs"],
     boards = ["qemu_cortex_m3"],
 )
+
+# QEMU's nRF51 GPIO, on the micro:bit: the bench watches its output lines and moves its inputs.
+hermes_test(
+    name = "nrf",
+    srcs = ["nrf.rs"],
+    boards = ["qemu_cortex_m0"],
+    bench = True,
+    overlay = "nrf.overlay",
+    timeout_secs = 60,
+)

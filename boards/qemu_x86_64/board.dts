@@ -101,6 +101,15 @@
         interrupts = <40 HERMES_IRQ_PRIO_DEFAULT>;
     };
 
+    /* With `-device ramfb` and `-vga none`: a framebuffer in RAM, which fw_cfg tells QEMU of. */
+    ramfb0: ramfb {
+        compatible = "qemu,ramfb";
+        status = "disabled";
+        width = <320>;
+        height = <240>;
+        firmware = <&hwinfo0>;
+    };
+
     /* With -device bochs-display: a screen in RGB565 that a GUI test or sample turns on. */
     display_bochs: bochs-display {
         compatible = "qemu,bochs-display";
@@ -119,6 +128,16 @@
         bar-address = <0xc0800000>;
         interrupt-parent = <&lapic>;
         interrupts = <41 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
+    /* With `-device e1000,addr=9`: the 82540EM, which has no MSI. Slot 9's INTA comes in at pin 21 of the I/O
+     * APIC, as slot 5's does, and the line is shared. Past the PCI memory window, and mapped. */
+    e1000_0: ethernet-e1000 {
+        compatible = "intel,e1000";
+        status = "disabled";
+        bar-address = <0xc2000000>;
+        interrupt-parent = <&ioapic>;
+        interrupts = <21 HERMES_IRQ_PRIO_DEFAULT>;
     };
 
     /* With `-device e1000e,addr=5` and `-device igb,addr=6`. Their MSI-X goes to their lines' vectors; by INTx,
@@ -231,9 +250,10 @@
             interrupts = <20 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
+        /* The selector, the data port and, from 0x514, the DMA address. */
         hwinfo0: fw-cfg@510 {
             compatible = "qemu,fw-cfg-ioport";
-            reg = <0x510 0x2>;
+            reg = <0x510 0xc>;
         };
 
         ioapic: interrupt-controller@fec00000 {

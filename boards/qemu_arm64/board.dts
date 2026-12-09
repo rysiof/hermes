@@ -143,6 +143,24 @@
         interrupts = <37 HERMES_IRQ_PRIO_DEFAULT>;
     };
 
+    /* With `-device ramfb`: a framebuffer in RAM, which fw_cfg tells QEMU of. */
+    ramfb0: ramfb {
+        compatible = "qemu,ramfb";
+        status = "disabled";
+        width = <320>;
+        height = <240>;
+        firmware = <&hwinfo0>;
+    };
+
+    /* With `-device e1000,addr=9`: the 82540EM, whose INTA, slot 9's, comes in where slot 5's does. */
+    e1000_0: ethernet-e1000 {
+        compatible = "intel,e1000";
+        status = "disabled";
+        bar-address = <0x12000000>;
+        interrupt-parent = <&gic>;
+        interrupts = <36 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
     /* With `-device e1000e,addr=5` and `-device igb,addr=6`, whose INTA come in here. */
     e1000e0: ethernet-e1000e0 {
         compatible = "intel,e1000e";

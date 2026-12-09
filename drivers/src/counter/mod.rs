@@ -48,5 +48,7 @@ pub mod cmsdk_timer;
 pub mod hpet;
 #[cfg(CONFIG_COUNTER_I8254)]
 pub mod i8254;
+#[cfg(CONFIG_COUNTER_NRF_TIMER)]
+pub mod nrf_timer;
 #[cfg(CONFIG_COUNTER_SIM)]
 pub mod sim;

@@ -24,7 +24,7 @@ fn frame(length: usize, seed: u8) -> Vec<u8> {
         .collect()
 }
 
-const PARTS: [Part; 2] = [Part::I82574, Part::I82576];
+const PARTS: [Part; 3] = [Part::I82540, Part::I82574, Part::I82576];
 
 #[test]
 fn starting_resets_it_and_finds_its_address_where_reset_left_it() {
@@ -129,7 +129,7 @@ fn frames_go_out_whole_in_order_and_round_the_ring_many_times() {
         // Each asked for its checksum and to be reported done, and is the end of its frame.
         for command in &nic.commands {
             match part {
-                Part::I82574 => assert_eq!(command >> 24 & 0x0b, 0x0b),
+                Part::I82540 | Part::I82574 => assert_eq!(command >> 24 & 0x0b, 0x0b),
                 Part::I82576 => assert_eq!(command & 0x2b30_0000, 0x2b30_0000),
             }
             assert_eq!(
@@ -242,12 +242,12 @@ fn frames_with_errors_or_in_pieces_are_dropped_and_the_next_is_taken() {
     for part in PARTS {
         let (nic, mut driver) = started(part);
         let crc_error = match part {
-            Part::I82574 => 0x01,
+            Part::I82540 | Part::I82574 => 0x01,
             Part::I82576 => 0x0100_0000,
         };
         // A checksum it checked being wrong isn't the frame being bad, and it goes up.
         let checksum_error = match part {
-            Part::I82574 => 0x40,
+            Part::I82540 | Part::I82574 => 0x40,
             Part::I82576 => 0x4000_0000,
         };
         nic.borrow_mut().deliver_with(&frame(300, 1), 1, crc_error);
@@ -306,9 +306,15 @@ fn an_interrupt_is_raised_for_frames_in_and_reading_its_causes_clears_them() {
     let causes = take_interrupt(driver.regs());
     assert!(means_receive(causes));
     assert!(!nic.borrow().interrupting());
-    // Frames sent raise a cause that isn't asked for, and doesn't interrupt.
-    driver.send(&frame(60, 0)).unwrap();
-    assert!(!nic.borrow().interrupting());
+    // Frames sent raise a cause that isn't asked for, and doesn't interrupt: on a shared line, someone else's.
+    for part in PARTS {
+        let (nic, mut driver) = started(part);
+        let _ = take_interrupt(driver.regs());
+        driver.send(&frame(60, 0)).unwrap();
+        assert!(!nic.borrow().interrupting());
+        assert_ne!(nic.borrow().reg(ICR) & ICR_TXDW, 0);
+        assert_eq!(take_interrupt(driver.regs()), 0, "{part:?}");
+    }
     assert!(!means_receive(ICR_TXDW | ICR_LSC));
 }
 
@@ -422,6 +428,37 @@ fn the_82576_timestamps_a_frame_sent_when_asked_and_a_stale_one_is_cleared_first
     assert_eq!(driver.take_tx_stamp(3), Some(9_000 << SYSTIM_SHIFT));
     let commands = nic.borrow().commands.clone();
     assert_eq!(commands.iter().filter(|c| *c & ADV_MAC_TSTAMP != 0).count(), 4);
+}
+
+#[test]
+fn the_82540_reads_its_eeprom_by_its_own_eerd_layout() {
+    // Done in bit 4 and the address from bit 8, where the later parts have bit 1 and bit 2.
+    assert_eq!(Part::I82540.eerd(2), (2 << 8 | EERD_START, 1 << 4));
+    assert_eq!(Part::I82574.eerd(2), (2 << 2 | EERD_START, 1 << 1));
+    let nic = Nic::new(Part::I82540, MAC);
+    nic.borrow_mut().empty_ral = true;
+    nic.borrow_mut().eeprom[1] = 0xbeef;
+    assert_eq!(eeprom_word(&mut NicRegs(nic.clone()), Part::I82540, 1), Some(0xbeef));
+    assert_eq!(
+        eeprom_word(&mut NicRegs(nic.clone()), Part::I82540, 2),
+        Some(nic.borrow().eeprom[2])
+    );
+}
+
+#[test]
+fn the_82540_has_no_clock_and_its_link_is_left_alone() {
+    assert!(!Part::I82540.has_systim());
+    assert!(!Part::I82540.has_timestamps());
+    assert!(Part::I82574.has_systim());
+    assert_eq!(Part::I82540.device_id(), 0x100e);
+    let (nic, mut driver) = started(Part::I82540);
+    assert!(driver.link_up());
+    assert_eq!(nic.borrow().phy[0], 0x1140);
+    // MSI-X asked for on a part without it maps nothing.
+    let nic = Nic::new(Part::I82540, MAC);
+    let _driver = Intel::start(NicRegs(nic.clone()), memory(&nic), Part::I82540, InterruptMode::MsiX).unwrap();
+    assert_eq!(nic.borrow().reg(IVAR), 0);
+    assert_eq!(nic.borrow().reg(IMS), INTERRUPTS);
 }
 
 #[test]

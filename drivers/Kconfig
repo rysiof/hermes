@@ -286,6 +286,15 @@ config VIRTIO_NET
 	default y
 	depends on VIRTIO && DT_HAS_VIRTIO_DEVICE1_ENABLED
 
+config ETH_E1000
+	bool "Intel 82540EM Ethernet on PCI: QEMU's e1000"
+	default y
+	depends on PCIE && DT_HAS_INTEL_E1000_ENABLED
+	help
+	  Zephyr's name, for its eth_e1000, on the same code as ETH_E1000E:
+	  legacy descriptors, the 82540EM's own EERD, and its interrupt by
+	  INTx, as it has no MSI. It has no clock.
+
 config ETH_E1000E
 	bool "Intel 82574L Ethernet on PCI: QEMU's e1000e"
 	default y
@@ -294,7 +303,7 @@ config ETH_E1000E
 	  Descriptor rings both ways, the address from receive address 0 or the
 	  EEPROM, the link from STATUS, and its interrupt by MSI-X, MSI or INTx,
 	  as the node's interrupt-mode says. Zephyr's ETH_E1000 is for the
-	  older 82540EM, QEMU's e1000.
+	  older 82540EM, QEMU's e1000, which is ETH_E1000 here too.
 
 config ETH_E1000E_PTP_CLOCK
 	bool "The 82574L's SYSTIM as a PTP clock"
@@ -449,6 +458,15 @@ config GPIO_PCA_SERIES
 	help
 	  Zephyr's name, for its gpio_pca_series, here its PCA9554 alone, and
 	  without its interrupt line.
+
+config GPIO_NRFX
+	bool "Nordic nRF GPIO"
+	default y
+	depends on GPIO && DT_HAS_NORDIC_NRF_GPIO_ENABLED
+	help
+	  Zephyr's name, for its gpio_nrfx: PIN_CNF, OUTSET and OUTCLR, and IN.
+	  Without interrupts, which need GPIOTE, of which QEMU's nRF51 has
+	  only a placeholder.
 
 config GPIO_BCM2711
 	bool "BCM2711 GPIO"
@@ -899,6 +917,34 @@ config DISPLAY_BOCHS
 	default y
 	depends on DISPLAY && PCIE && DT_HAS_QEMU_BOCHS_DISPLAY_ENABLED
 
+config QEMU_RAMFB_DISPLAY
+	bool "QEMU's ramfb: a framebuffer in RAM, set up through fw_cfg"
+	default y
+	depends on DISPLAY && DT_HAS_QEMU_RAMFB_ENABLED
+	depends on DT_HAS_QEMU_FW_CFG_MMIO_ENABLED || DT_HAS_QEMU_FW_CFG_IOPORT_ENABLED
+	select QEMU_FWCFG
+	help
+	  Zephyr's name, for its display_qemu_ramfb: the framebuffer a static
+	  of the image, in XRGB8888, its address written to fw_cfg's
+	  etc/ramfb by DMA.
+
+config QEMU_FWCFG
+	bool "QEMU's firmware configuration device"
+	depends on DT_HAS_QEMU_FW_CFG_MMIO_ENABLED || DT_HAS_QEMU_FW_CFG_IOPORT_ENABLED
+	help
+	  Zephyr's name: the device's transports and its lock, for hwinfo's
+	  ID and ramfb, which select it.
+
+config QEMU_FWCFG_MMIO
+	bool "fw_cfg in memory"
+	default y
+	depends on QEMU_FWCFG && DT_HAS_QEMU_FW_CFG_MMIO_ENABLED
+
+config QEMU_FWCFG_IOPORT
+	bool "fw_cfg through ports"
+	default y
+	depends on QEMU_FWCFG && X86 && DT_HAS_QEMU_FW_CFG_IOPORT_ENABLED
+
 config CRYPTO
 	bool "Encryption by a device"
 	default y
@@ -1051,6 +1097,15 @@ config COUNTER_I8254
 	default y
 	depends on COUNTER && DT_HAS_INTEL_I8254_ENABLED
 
+config COUNTER_NRF_TIMER
+	bool "Nordic nRF TIMER as a counter"
+	default y
+	depends on COUNTER && DT_HAS_NORDIC_NRF_TIMER_ENABLED
+	help
+	  Zephyr's name, for its counter_nrfx_timer: each enabled
+	  nordic,nrf-timer but the kernel's own clock, in its max-bit-width
+	  at 16 MHz over two to its prescaler, CC3 its top and CC0 its alarm.
+
 config COUNTER_SIM
 	bool "Counter on the simulator's virtual time"
 	default y
@@ -1109,11 +1164,23 @@ config HWINFO_FW_CFG_MMIO
 	bool "QEMU's firmware configuration device, in memory"
 	default y
 	depends on HWINFO && DT_HAS_QEMU_FW_CFG_MMIO_ENABLED
+	select QEMU_FWCFG
+	select QEMU_FWCFG_MMIO
 
 config HWINFO_FW_CFG_IOPORT
 	bool "QEMU's firmware configuration device, through ports"
 	default y
 	depends on HWINFO && DT_HAS_QEMU_FW_CFG_IOPORT_ENABLED
+	select QEMU_FWCFG
+	select QEMU_FWCFG_IOPORT
+
+config HWINFO_NRF
+	bool "An nRF's FICR, its DEVICEID"
+	default y
+	depends on HWINFO && DT_HAS_NORDIC_NRF_FICR_ENABLED
+	help
+	  Zephyr's name, for its hwinfo_nrf: DEVICEID's two words, the second
+	  first, each big-endian. The reset cause stays the kernel's.
 
 config HWINFO_MPS2
 	bool "ARM MPS2's identity"

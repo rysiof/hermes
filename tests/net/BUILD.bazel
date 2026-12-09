@@ -359,6 +359,9 @@ _NICS = {
     "igb": "igb,addr=6",
 }
 
+# With the 82540EM (`e1000`) too, Zephyr's own, which has no clock and interrupts by INTx alone.
+_ALL_NICS = dict(_NICS, e1000 = "e1000,addr=9")
+
 _SLIRP_NETDEV = [
     "-nic",
     "none",
@@ -381,7 +384,7 @@ _SLIRP_NETDEV = [
     size = "large",
     timeout_secs = 400,
     deps = ["//drivers"],
-) for nic, device in _NICS.items()]
+) for nic, device in _ALL_NICS.items()]
 
 [hermes_test(
     name = "raw_" + nic,
@@ -401,7 +404,7 @@ _SLIRP_NETDEV = [
     size = "large",
     timeout_secs = 400,
     deps = ["//drivers"],
-) for nic, device in _NICS.items()]
+) for nic, device in _ALL_NICS.items()]
 
 # By MSI, and by INTx through the I/O APIC, rather than MSI-X.
 [hermes_test(

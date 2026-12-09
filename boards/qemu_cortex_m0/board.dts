@@ -33,6 +33,13 @@
         #size-cells = <1>;
         ranges;
 
+        /* The factory's registers: DEVICEID for hwinfo. Disabled, for an image that wants it to enable. */
+        hwinfo0: ficr@10000000 {
+            compatible = "nordic,nrf-ficr";
+            reg = <0x10000000 0x100>;
+            status = "disabled";
+        };
+
         uart0: serial@40002000 {
             compatible = "nordic,nrf-uart";
             reg = <0x40002000 0x1000>;
@@ -49,11 +56,40 @@
             status = "disabled";
         };
 
+        /* Disabled, for an image that wants it to enable. QEMU's GPIOTE is a placeholder, so no interrupts. */
+        gpio0: gpio@50000000 {
+            compatible = "nordic,nrf-gpio";
+            reg = <0x50000000 0x1000>;
+            ngpios = <32>;
+            port = <0>;
+            status = "disabled";
+        };
+
         timer0: timer@40008000 {
             compatible = "nordic,nrf-timer";
             reg = <0x40008000 0x1000>;
             interrupt-parent = <&nvic>;
             interrupts = <8 0>;
+        };
+
+        /* Disabled, for an image that wants them as counters to enable. 16 bits each, as on the part; QEMU's
+         * would count to 32. */
+        timer1: timer@40009000 {
+            compatible = "nordic,nrf-timer";
+            reg = <0x40009000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <9 HERMES_IRQ_PRIO_DEFAULT>;
+            max-bit-width = <16>;
+            status = "disabled";
+        };
+
+        timer2: timer@4000a000 {
+            compatible = "nordic,nrf-timer";
+            reg = <0x4000a000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <10 HERMES_IRQ_PRIO_DEFAULT>;
+            max-bit-width = <16>;
+            status = "disabled";
         };
 
         nvic: interrupt-controller@e000e100 {

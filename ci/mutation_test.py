@@ -41,6 +41,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py tls12: dtls: # TLS 1.2's handshake, PRF and records; DTLS's window, epochs, cookies and flights
     ci/mutation_test.py kernel4:   # triggered work, meta-IRQs, slices per CPU, heaps, work timeouts, devices, backtraces, null guards
     ci/mutation_test.py drivers3:  # on-chip drivers on QEMU's models: entropy sources, watchdogs, GPIO, I2C and their parts
+    ci/mutation_test.py drivers3c: # their last part: the 82540EM, fw_cfg and ramfb, the F405's and the nRF51's parts
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -760,8 +761,8 @@ MUTATIONS = [
  ("time: simulated watchdog can't be fed", "drivers/src/watchdog/sim.rs", 'if !state.fired {\n                self.arm(state);\n            }', "", "//tests/drivers/watchdog:bite_native_sim"),
  ("time: simulated watchdog ends a process quietly", "arch/sim/src/lib.rs", "unsafe { _exit(WATCHDOG_EXIT_STATUS) }", "unsafe { _exit(0) }", "//tests/drivers/watchdog:sim_exit_native_sim"),
  ("time: simulated watchdog is blamed for ever", "arch/sim/src/lib.rs", "unsetenv(WATCHDOG_BITTEN_VARIABLE.as_ptr());", "", "//tests/drivers/watchdog:bite_native_sim"),
- ("time: fw_cfg's selector in the CPU's order", "drivers/src/hwinfo/fw_cfg.rs", "write_volatile(key.to_be())", "write_volatile(key)", "//tests/drivers/hwinfo:hwinfo_qemu_arm64"),
- ("time: fw_cfg's port selector backwards", "drivers/src/hwinfo/fw_cfg.rs", "write16(self.port, key)", "write16(self.port, key.swap_bytes())", "//tests/drivers/hwinfo:hwinfo_qemu_x86_64"),
+ ("time: fw_cfg's selector in the CPU's order", "drivers/src/firmware/fw_cfg.rs", "write_volatile(key.to_be())", "write_volatile(key)", "//tests/drivers/hwinfo:hwinfo_qemu_arm64"),
+ ("time: fw_cfg's port selector backwards", "drivers/src/firmware/fw_cfg.rs", "write16(self.0, key)", "write16(self.0, key.swap_bytes())", "//tests/drivers/hwinfo:hwinfo_qemu_x86_64"),
  ("time: fw_cfg takes no UUID for a UUID", "drivers/src/hwinfo/fw_cfg.rs", "if uuid == [0; UUID_SIZE] {", "if false {", "//tests/drivers/hwinfo:no_uuid_qemu_riscv32"),
  ("time: SCC's wrong register", "drivers/src/hwinfo/mps2.rs", "const SCC_ID: usize = 0xffc;", "const SCC_ID: usize = 0xff8;", "//tests/drivers/hwinfo:hwinfo_qemu_cortex_m3"),
  ("time: every reset is Unknown", "kernel/src/clocks.rs", "BootReason::SoftwareWarm | BootReason::SoftwareCold => ResetCause::Software,", "BootReason::SoftwareWarm | BootReason::SoftwareCold => ResetCause::Unknown,", "//tests/drivers/hwinfo:reset_cause_native_sim"),
@@ -2592,6 +2593,36 @@ MUTATIONS = [
  ('drivers3b: i2c bsc not waited for to stop', 'kernel/kcore/src/i2c/bsc.rs', '            if self.regs.read(S) & S_TA == 0 {', '            if true {', '//kernel/kcore:kcore_drivers3_test'),
  ('drivers3b: gpio stm32 toggled to where it was', 'kernel/kcore/src/gpio/stm32.rs', '        self.drive(mask, !high);', '        self.drive(mask, high);', '//tests/drivers/gpio:stm32_disco_l475_iot1'),
  ('drivers3b: counter cmos a bad calendar counted as zero', 'kernel/kcore/src/calendar.rs', '        None => last,', '        None => 0,', '//kernel/kcore:kcore_drivers3_test'),
+ ("drivers3c: eth e1000 EERD laid out as the 82574L's", 'kernel/kcore/src/ethernet/intel.rs', 'Self::I82540 => ((word as u32) << EERD_ADDRESS_SHIFT_82540 | EERD_START, EERD_DONE_82540),', 'Self::I82540 => ((word as u32) << EERD_ADDRESS_SHIFT | EERD_START, EERD_DONE),', '//kernel/kcore:kcore_test'),
+ ('drivers3c: eth e1000 a clock started where there is none', 'kernel/kcore/src/ethernet/intel.rs', '    pub const fn has_systim(self) -> bool {\n        !matches!(self, Self::I82540)', '    pub const fn has_systim(self) -> bool {\n        true', '//kernel/kcore:kcore_test'),
+ ('drivers3c: eth e1000 INTx at the wrong pin', 'boards/qemu_x86_64/board.dts', 'bar-address = <0xc2000000>;\n        interrupt-parent = <&ioapic>;\n        interrupts = <21 HERMES_IRQ_PRIO_DEFAULT>;', 'bar-address = <0xc2000000>;\n        interrupt-parent = <&ioapic>;\n        interrupts = <22 HERMES_IRQ_PRIO_DEFAULT>;', '//tests/net:slirp_e1000_qemu_x86_64'),
+ ("drivers3c: eth e1000 found by the 82574L's ID", 'kernel/kcore/src/ethernet/intel.rs', '            Self::I82540 => DEVICE_82540EM,', '            Self::I82540 => DEVICE_82574L,', '//tests/net:slirp_e1000_qemu_arm64'),
+ ("drivers3c: fw_cfg DMA address in the CPU's order", 'drivers/src/firmware/fw_cfg.rs', '((self.0 + Self::DMA + 4) as *mut u32).write_volatile((descriptor as u32).to_be());', '((self.0 + Self::DMA + 4) as *mut u32).write_volatile(descriptor as u32);', '//tests/gui:ramfb_qemu_arm64'),
+ ("drivers3c: fw_cfg DMA port in the CPU's order", 'drivers/src/firmware/fw_cfg.rs', 'crate::shared::port::write32(self.0 + 8, (descriptor as u32).to_be());', 'crate::shared::port::write32(self.0 + 8, descriptor as u32);', '//tests/gui:ramfb_qemu_x86_64'),
+ ('drivers3c: fw_cfg descriptor little-endian', 'kernel/kcore/src/fw_cfg.rs', 'descriptor[0..4].copy_from_slice(&control.to_be_bytes());', 'descriptor[0..4].copy_from_slice(&control.to_le_bytes());', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3c: fw_cfg write without selecting', 'kernel/kcore/src/fw_cfg.rs', 'let control = DMA_SELECT | DMA_WRITE | u32::from(key) << DMA_KEY_SHIFT;', 'let control = DMA_WRITE | u32::from(key) << DMA_KEY_SHIFT;', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3c: fw_cfg a file found by the start of its name', 'kernel/kcore/src/fw_cfg.rs', 'if &entry[..length] == wanted {', 'if entry.starts_with(wanted) {', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3c: ramfb stride in pixels', 'kernel/kcore/src/fw_cfg.rs', 'FOURCC_XRGB8888, width, height, width * 4);', 'FOURCC_XRGB8888, width, height, width);', '//tests/gui:ramfb_qemu_x86_64'),
+ ('drivers3c: gpio nrf an output made one before its level', 'kernel/kcore/src/gpio/nrf.rs', '            self.drive(mask, level);\n            cnf |= CNF_OUTPUT;\n        }\n        self.regs.write(PIN_CNF0 + 4 * usize::from(pin), cnf);', '            cnf |= CNF_OUTPUT;\n            self.regs.write(PIN_CNF0 + 4 * usize::from(pin), cnf);\n            self.drive(mask, level);\n        }\n        self.regs.write(PIN_CNF0 + 4 * usize::from(pin), cnf);', '//kernel/kcore:kcore_drivers3_test'),
+ ("drivers3c: gpio nrf an output's input disconnected", 'kernel/kcore/src/gpio/nrf.rs', '            cnf |= CNF_OUTPUT;', '            cnf |= CNF_OUTPUT | CNF_INPUT_DISCONNECT;', '//tests/drivers/gpio:nrf_qemu_cortex_m0'),
+ ('drivers3c: gpio nrf pull-up as down', 'kernel/kcore/src/gpio/nrf.rs', '            Pull::Up => PULL_UP,', '            Pull::Up => PULL_DOWN,', '//tests/drivers/gpio:nrf_qemu_cortex_m0'),
+ ('drivers3c: gpio nrf never driven low', 'kernel/kcore/src/gpio/nrf.rs', 'self.regs.write(if high { OUTSET } else { OUTCLR }, mask);', 'self.regs.write(if high { OUTSET } else { OUTSET }, mask);', '//tests/drivers/gpio:nrf_qemu_cortex_m0'),
+ ('drivers3c: gpio nrf toggled from the pin', 'kernel/kcore/src/gpio/nrf.rs', 'let high = self.regs.read(OUT) & mask != 0;', 'let high = self.regs.read(IN) & mask != 0;', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3c: gpio nrf interrupts taken', 'kernel/kcore/src/gpio/nrf.rs', '            PinInterrupt::Disabled => Ok(()),\n            _ => Err(GpioError::Unsupported),', '            PinInterrupt::Disabled => Ok(()),\n            _ => Ok(()),', '//tests/drivers/gpio:nrf_qemu_cortex_m0'),
+ ("drivers3c: counter nrf stopped without a look, as QEMU's loses the count", 'kernel/kcore/src/counter/nrf_timer.rs', '        let _ = self.read();\n        self.regs.write(TASKS_STOP, 1);', '        self.regs.write(TASKS_STOP, 1);', '//tests/drivers/counter:nrf_qemu_cortex_m0'),
+ ('drivers3c: counter nrf an alarm the count got past left there', 'kernel/kcore/src/counter/nrf_timer.rs', '            if self.distance(base, later) < step {\n                break;\n            }', '            if later == later {\n                break;\n            }', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3c: counter nrf an alarm at zero', 'kernel/kcore/src/counter/nrf_timer.rs', '            if target == 0 {', '            if false {', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3c: counter nrf a top one past, as only QEMU wants', 'kernel/kcore/src/counter/nrf_timer.rs', '        if !self.clears_on_compare {\n            self.regs.write(compare(TOP), top);', '        if !self.clears_on_compare {\n            self.regs.write(compare(TOP), top + 1);', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3c: counter nrf QEMU\'s top one short', 'kernel/kcore/src/counter/nrf_timer.rs', '            self.regs.write(compare(TOP), top + 1);', '            self.regs.write(compare(TOP), top);', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3c: counter nrf QEMU\'s same-tick clear ignored', 'drivers/src/counter/nrf_timer.rs', '                node::HERMES_QEMU_CLEARS_ON_COMPARE,', '                false,', '//tests/drivers/counter:nrf_qemu_cortex_m0'),
+ ("drivers3c: counter nrf QEMU's whole width with a short", 'kernel/kcore/src/counter/nrf_timer.rs', '            self.regs.write(SHORTS, 0);\n            self.regs.write(compare(TOP), 0);', '            self.regs.write(SHORTS, 1 << TOP);\n            self.regs.write(compare(TOP), top);', '//kernel/kcore:kcore_drivers3_test'),
+ ("drivers3c: counter nrf an alarm's interrupt left on after it rang", 'kernel/kcore/src/counter/nrf_timer.rs', '                self.regs.write(INTENCLR, interrupt(ALARM));\n                self.alarm = false;', '                self.alarm = false;', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3c: counter nrf no prescaler', 'kernel/kcore/src/counter/nrf_timer.rs', '        self.regs.write(PRESCALER, self.prescaler);\n', '', '//tests/drivers/counter:nrf_qemu_cortex_m0'),
+ ('drivers3c: counter nrf no bit width', 'kernel/kcore/src/counter/nrf_timer.rs', '        self.regs.write(BITMODE, mode);\n', '', '//kernel/kcore:kcore_drivers3_test'),
+ ("drivers3c: counter nrf the kernel's clock taken as a counter", 'drivers/src/counter/nrf_timer.rs', 'hermes_dt::dt_foreach_okay_unchosen_nordic_nrf_timer!(define_nrf_timer);', 'hermes_dt::dt_foreach_okay_nordic_nrf_timer!(define_nrf_timer);', '//tests/drivers/counter:nrf_qemu_cortex_m0'),
+ ("drivers3c: hwinfo nrf DEVICEID's words in address order", 'drivers/src/hwinfo/nrf.rs', 'id[..4].copy_from_slice(&self.read(DEVICEID1).to_be_bytes());', 'id[..4].copy_from_slice(&self.read(DEVICEID0).to_be_bytes());', '//tests/drivers/hwinfo:hwinfo_nrf_qemu_cortex_m0'),
+ ('drivers3c: hwinfo nrf DEVICEID little-endian', 'drivers/src/hwinfo/nrf.rs', 'id[4..].copy_from_slice(&self.read(DEVICEID0).to_be_bytes());', 'id[4..].copy_from_slice(&self.read(DEVICEID0).to_le_bytes());', '//tests/drivers/hwinfo:hwinfo_nrf_qemu_cortex_m0'),
+ ('drivers3c: eth intel an interrupt claimed for causes not asked for', 'kernel/kcore/src/ethernet/intel.rs', '    causes & regs.read(IMS)\n', '    let _ = regs.read(IMS);\n    causes\n', '//kernel/kcore:kcore_test'),
 ]
 
 def host_test_limit(target):

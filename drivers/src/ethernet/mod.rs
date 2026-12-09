@@ -3,11 +3,18 @@
 use crate::ptp_clock::PtpClock;
 use hermes_kcore::device::Device;
 
-#[cfg(any(CONFIG_ETH_E1000E, CONFIG_ETH_IGB, CONFIG_ETH_XLNX_GEM, CONFIG_NVME))]
+#[cfg(any(
+    CONFIG_ETH_E1000,
+    CONFIG_ETH_E1000E,
+    CONFIG_ETH_IGB,
+    CONFIG_ETH_XLNX_GEM,
+    CONFIG_NVME,
+    CONFIG_QEMU_RAMFB_DISPLAY
+))]
 pub mod dma;
 #[cfg(CONFIG_ETH_XLNX_GEM)]
 pub mod gem;
-#[cfg(any(CONFIG_ETH_E1000E, CONFIG_ETH_IGB))]
+#[cfg(any(CONFIG_ETH_E1000, CONFIG_ETH_E1000E, CONFIG_ETH_IGB))]
 pub mod intel;
 #[cfg(CONFIG_ETH_SMSC911X)]
 pub mod smsc911x;

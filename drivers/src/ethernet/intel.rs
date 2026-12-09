@@ -1,13 +1,14 @@
-//! Intel's 82574L and 82576 on PCI, as QEMU's `e1000e` and `igb`, after Zephyr's `eth_e1000`, which is for the
-//! older 82540EM. What the parts do is `hermes_kcore::ethernet::intel`'s; this finds the function, places its
-//! registers where the devicetree says, lets it reach memory and routes its interrupt: by MSI-X, MSI or INTx,
-//! as the node's `interrupt-mode` says, falling back to INTx where there's nothing to send a message to.
+//! Intel's 82540EM, 82574L and 82576 on PCI, as QEMU's `e1000`, `e1000e` and `igb`, after Zephyr's `eth_e1000`,
+//! which is for the 82540EM. What the parts do is `hermes_kcore::ethernet::intel`'s; this finds the function,
+//! places its registers where the devicetree says, lets it reach memory and routes its interrupt: by MSI-X, MSI
+//! or INTx, as the node's `interrupt-mode` says, falling back to INTx where there's nothing to send a message
+//! to, which on the 82540EM, with neither, is always.
 //!
 //! Its interrupt only says that frames may have come, and wakes whoever's been given to [`Ethernet::set_wake`]:
 //! everything else is done by whoever takes frames, with the controller locked.
 //!
-//! Each part has SYSTIM, which is a PTP hardware clock here, with `CONFIG_ETH_E1000E_PTP_CLOCK` or
-//! `CONFIG_ETH_IGB_PTP_CLOCK`; the 82576's frames are timestamped by it too.
+//! The 82574L and 82576 have SYSTIM, which is a PTP hardware clock here, with `CONFIG_ETH_E1000E_PTP_CLOCK` or
+//! `CONFIG_ETH_IGB_PTP_CLOCK`; the 82576's frames are timestamped by it too. The 82540EM has no clock.
 
 use super::dma::{DmaBlock, Memory};
 use super::{Arrival, Ethernet, EthernetError};
@@ -118,6 +119,7 @@ impl Card {
         let function = pcie::find(INTEL, self.part.device_id(), self.instance).ok_or(ENODEV)?;
         let bdf = function.bdf;
         pcie::place_bar(bdf, BAR_REGISTERS, (self.bar_address + REGISTERS) as u64).map_err(|_| EIO)?;
+        // The 82540EM's second region is I/O ports, which `place_bar` leaves where they are.
         let _ = pcie::place_bar(bdf, BAR_FLASH, (self.bar_address + FLASH) as u64);
         let table = pcie::msix_table(bdf);
         if let Some(table) = table {
@@ -222,7 +224,7 @@ impl Card {
 
     fn start_clock(&self) {
         let base = self.registers.load(Relaxed);
-        if base == 0 {
+        if base == 0 || !self.part.has_systim() {
             return;
         }
         let mut regs = Mmio(base);
@@ -377,7 +379,7 @@ impl PtpClock for Card {
 }
 
 macro_rules! define_card {
-    ($node:ident, $part:expr, $clock:expr) => {
+    ($node:ident, $part:expr, $clock:expr, $jumps:expr) => {
         pub mod $node {
             use super::*;
             use hermes_dt::nodes::$node as node;
@@ -390,7 +392,7 @@ macro_rules! define_card {
                 node::BAR_ADDRESS as usize,
                 node::IRQ,
                 mode_of(node::INTERRUPT_MODE),
-                node::HERMES_SYSTIM_JUMPS_ON_TIMINCA,
+                $jumps,
                 $clock,
             );
             static API: &'static dyn Ethernet = &Clocked(&CARD);
@@ -458,7 +460,12 @@ macro_rules! define_card {
 #[cfg(CONFIG_ETH_E1000E)]
 macro_rules! define_e1000e {
     ($node:ident) => {
-        define_card!($node, Part::I82574, cfg!(CONFIG_ETH_E1000E_PTP_CLOCK));
+        define_card!(
+            $node,
+            Part::I82574,
+            cfg!(CONFIG_ETH_E1000E_PTP_CLOCK),
+            hermes_dt::nodes::$node::HERMES_SYSTIM_JUMPS_ON_TIMINCA
+        );
     };
 }
 
@@ -468,9 +475,24 @@ hermes_dt::dt_foreach_okay_intel_e1000e!(define_e1000e);
 #[cfg(CONFIG_ETH_IGB)]
 macro_rules! define_igb {
     ($node:ident) => {
-        define_card!($node, Part::I82576, cfg!(CONFIG_ETH_IGB_PTP_CLOCK));
+        define_card!(
+            $node,
+            Part::I82576,
+            cfg!(CONFIG_ETH_IGB_PTP_CLOCK),
+            hermes_dt::nodes::$node::HERMES_SYSTIM_JUMPS_ON_TIMINCA
+        );
     };
 }
 
 #[cfg(CONFIG_ETH_IGB)]
 hermes_dt::dt_foreach_okay_intel_igb!(define_igb);
+
+#[cfg(CONFIG_ETH_E1000)]
+macro_rules! define_e1000 {
+    ($node:ident) => {
+        define_card!($node, Part::I82540, false, false);
+    };
+}
+
+#[cfg(CONFIG_ETH_E1000)]
+hermes_dt::dt_foreach_okay_intel_e1000!(define_e1000);
