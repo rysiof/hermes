@@ -8109,7 +8109,10 @@ part's own layout. Each board with the others' nodes has `e1000_0` at slot 9, wh
 does, a shared line: pin 21 of q35's I/O APIC, and `virt`'s as for `e1000e0`; on x86 its window is mapped past
 the PCI memory window. `tests/net:slirp_e1000` and `raw_e1000` run on `qemu_x86_64`, `qemu_x86`, `qemu_arm64` and
 `qemu_riscv64`, as the e1000e's do: DHCP, pings, TCP echoes of every size, megabytes both ways, IPv6, against
-slirp, and against the raw peer's stack written by hand, with over a thousand interrupts by INTx.
+slirp, and against the raw peer's stack written by hand, with over a thousand interrupts by INTx. After review,
+each of the three parts claims an interrupt only for the causes it asked for, ICR and IMS: TXDW, set after every
+frame sent but never asked for, had claimed a shared INTx line's interrupt from another card and been counted as
+one. A host test holds it, as one card on a line can't show it on QEMU.
 
 **fw_cfg and ramfb.** QEMU's firmware configuration device was hwinfo's alone, by its selector and data
 register. Zephyr's `QEMU_FWCFG` is now what reaches it, its transports and one lock, as selecting moves a
@@ -8123,7 +8126,8 @@ the framebuffer's address, DRM's XR24, no flags, width, height and stride, all b
 checked first, and DMA's feature bit before that. Zephyr's framebuffer is a reserved region named by
 `memory-region`, which here would be outside the RAM the MMU maps; it's a static of the image instead, in
 XRGB8888, written a row at a time through the shared-memory handle that cleans what a device can't see, and the
-binding has no `memory-region`. q35's port node now covers the DMA ports, 0x510 to 0x51b. `tests/gui:ramfb`, on
+binding has no `memory-region`. Neither the framebuffer nor fw_cfg is used by a handler, so each is held by a
+`BusLock`, which waits, rather than with interrupts masked for a whole rectangle or a directory read. q35's port node now covers the DMA ports, 0x510 to 0x51b. `tests/gui:ramfb`, on
 `qemu_arm64` and `qemu_x86_64`, the latter with `-vga none` as `screendump` takes the first display, runs the
 GUI test the other displays run: the thermostat drawn through `hermes::gui`, used by a virtio tablet and
 keyboard, and held to `kernel/gui/golden`'s images pixel for pixel. The hwinfo tests still pass through the new
@@ -8211,7 +8215,7 @@ its bit; the PCA9554's output made one before its level, left an input, toggled 
 DPS310's MEAS_CFG written whole, c1 unsigned, pressure uncompensated, QEMU's product ID refused; and the CMOS
 counter's binary taken for BCD, 24 hours for 12, the century not read, and 2 Hz.
 
-Part 3's, `ci/mutation_test.py drivers3c:`, 29, all caught, one replaced: a check of which descriptors the
+Part 3's, `ci/mutation_test.py drivers3c:`, 30, all caught, one replaced: a check of which descriptors the
 82540EM has, as the legacy and advanced transmit DD bits are the same bit of the same word, so that mutation
 couldn't be caught and the check went. The 82540EM's EERD laid out as the 82574L's, a clock started where it has
 none, its INTx at the wrong pin, found by the 82574L's ID; fw_cfg's DMA address in the CPU's order by memory and
@@ -8220,7 +8224,8 @@ stride in pixels; the nRF51's GPIO output made one before its level, its input d
 never driven low, toggled from the pin, interrupts taken; the counter stopped without a look, an alarm the count
 got past left there, one at zero, a top one short, the whole width with a short, an alarm's interrupt left on, no
 prescaler, no bit width, the kernel's clock taken as a counter, and, after review, the silicon's top one past
-as only QEMU wants and QEMU's property ignored, which a test of the top being counted then caught; and the FICR's words in address order and
+as only QEMU wants and QEMU's property ignored, which a test of the top being counted then caught, and an Intel
+controller claiming an interrupt for causes it never asked for; and the FICR's words in address order and
 little-endian. The two older fw_cfg selector mutations follow the code to `drivers/src/firmware/fw_cfg.rs`.
 
 The bench's `outputs` interface and the tests' overlays are linted by `ci/lint.sh`'s lines for §7.71.
