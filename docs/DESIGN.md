@@ -8252,7 +8252,12 @@ under other names: none existed, but for the `boot_el`-chosen PSCI calls in each
 **The class.** Zephyr's `drivers/pm_cpu_ops` is a set of functions each backend defines; here it's the crate
 `hermes_pm_cpu_ops`, below the ports, which call it, as `//drivers` is above them. `cpu_on(cpu, entry, context)`
 is PSCI's CPU_ON and SBI's hart_start, both of which take a word for the started CPU's first register, which the
-ports use for its stack; `cpu_off`, `system_reset(warm)` and `system_off` only come back if the firmware wouldn't.
+ports use for its stack. It's an `unsafe fn`: a CPU started anywhere runs whatever's there at the kernel's
+privilege, so the caller promises `entry` is the port's code for it and the stack is that CPU's alone. The raw
+`ecall` is the crate's own; what the RISC-V port re-exports to drivers is the typed calls, `set_timer`, `send_ipi`,
+`probe`, `version` and `hart_state`. `cpu_off`, `system_reset(warm)` and `system_off` only come back if the firmware
+wouldn't. PSCI's calls mark x4 to x17 changed too, as SMCCC 1.0 lets firmware change them; the port's own EL3 code
+changes x0 to x2.
 Each interface's codes map to one `Error`: PSCI's NOT_SUPPORTED, INVALID_PARAMETERS, DENIED, ALREADY_ON and
 ON_PENDING, INVALID_ADDRESS, and SBI's NOT_SUPPORTED, INVALID_PARAM, DENIED, INVALID_ADDRESS, ALREADY_AVAILABLE and
 ALREADY_STARTED, to the same six; anything else is kept as it came. `PM_CPU_OPS` is on by default where the
@@ -8280,11 +8285,16 @@ it instead. Ending a test with a failure has no SBI call, and OpenSBI leaves the
 still how a test ends. RAM is 0x80200000 to 0x83e00000: OpenSBI's 2 MiB below, and QEMU's devicetree for it above.
 
 The firmware picks which hart to start, by a lottery, and the kernel boots on hart 0: a hart that isn't asks HSM
-to start hart 0 at `_start`, and stops itself, to be started again by the kernel. With SMP each hart's number is
+to start hart 0 at `_start`, and stops itself, to be started again by the kernel. Those are two calls, so hart 0
+can come to start that hart while HSM still has it started: `start_cpu` then waits, by hart_get_status, as long as
+it's started or on its way to stopped, and asks again once it's stopped. If HSM won't start hart 0, the hart says so
+on the firmware's debug console (DBCN) and stays where it is. None of this has run: on QEMU hart 0 has won every
+lottery seen, and nothing here can make it lose, so the swap, the wait and the message are untested. With SMP each hart's number is
 kept in `tp`, as S-mode can't read `mhartid`: set where it starts, not restored from a trap frame, which may be
 another hart's by then, and left out of the registers `arch_conformance`'s probes change. So there's no user mode
 with SMP in S-mode, where `tp` would be the user's; the trap path's `satp` words aren't each hart's either.
-`RISCV_MMU` no longer selects `ARCH_HAS_USERSPACE` or `ARCH_HAS_DEMAND_PAGING` with SMP. The kernel's map is
+`RISCV_MMU` no longer selects `ARCH_HAS_USERSPACE` or `ARCH_HAS_DEMAND_PAGING` with SMP, the port refuses to build
+`USERSPACE` with both, and `RISCV_PMP` depends on `!RISCV_S_MODE`, as PMP's CSRs are machine mode's. The kernel's map is
 each hart's by `riscv_sv`'s `init_secondary`.
 
 Boards: `qemu_riscv64_opensbi`, which is a `PORT_BOARD` and one of `RISCV_S_BOARDS`, so it runs what the other
@@ -8301,17 +8311,22 @@ page and the hart-index width to the CPUs', and `domaincfg` to IE and MSI delive
 level-high source, targeted at hart 0 with its own number as the identity, and enables the source by `setienum`.
 The file's `eie` can't be what says which lines are on, as the CSRs that reach a file are its own hart's, and a
 line is enabled from whichever CPU its driver runs on: the first version did that, and `tests/irq:aia_level` on
-`qemu_riscv64_aia_smp` found a line enabled from another hart never arriving. An identity that's only a PCIe
-device's message is held by the device's own mask.
+`qemu_riscv64_aia_smp` found a line enabled from another hart never arriving. So `eie` has exactly the identities
+there can be, a wired line's own number, 1 to the sources, and a message's, `MSI_BASE + n` for line `n`, where
+`MSI_BASE` is past the kernel's numbers for the timer and the IPI; and the driver keeps the lines the kernel has
+enabled, and a claim of an identity whose line isn't is spurious, not a call of an unconnected line. A message and
+its line's wire are then two identities for one kernel line, as a message and INTx are one line on x86.
 A claim is `csrrw` of `mtopei`, which takes the identity. Completing a line writes its number to `setipnum`, as the
 AIA spec's §4.9.2 says for a level-sensitive source in MSI mode: the message is sent once, when the source becomes
 pending, and if the device still holds the line after its handler, nothing would send it again:
-`tests/irq:aia_level` has the Goldfish RTC's alarm hold its line through two calls of its handler. An identity's
+`tests/irq:aia_level` has the Goldfish RTC's alarm hold its line through two calls of its handler, writes a
+message to a line's identity and sees it arrive once, and writes messages to identities no enabled line is behind,
+and to the timer's and the IPI's numbers, and sees nothing called. An identity's
 number is its priority in an IMSIC, so the kernel's priorities aren't kept, and `RISCV_HAS_NESTED_INTERRUPTS`
 isn't selected. Every line goes to hart 0, as the PLIC's do with SMP.
 
 MSI and MSI-X: the Intel drivers' message is now `message::address()` and a vector, which on the AIA is the
-first hart's file and the line's number, so the 82574L and 82576 are written straight to the IMSIC, with INTx off.
+first hart's file and the line's message identity, so the 82574L and 82576 are written straight to the IMSIC, with INTx off.
 The AIA board's devicetree has them by MSI-X, `interrupt-mode = "msix"`, and `slirp_e1000e_msi` by MSI.
 `tests/net:slirp_e1000e`, `_igb`, `_e1000e_msi` and `raw_*` run on `qemu_riscv64_aia`, and so do the UART's interrupt-driven
 tests, the RTC's alarms, every virtio test, MMIO and PCI, and the shared-line tests; the SMP board runs
@@ -8351,14 +8366,15 @@ and Cortex-A board, the 815 tests of `tests/pm`, `smp`, `arch_conformance`, `smo
 `user_smp`, `memprot`, `mm`, `hyp` and `kernel/irq_shared`, and the Intel controllers' on x86, passed; their other
 some 3,300 weren't run, as at the rate this host built them that would have taken over a day.
 
-**Mutations.** `ci/mutation_test.py arch4:`, 21, all caught: PSCI by the other conduit, ALREADY_ON not mapped,
+**Mutations.** `ci/mutation_test.py arch4:`, 23, all caught: PSCI by the other conduit, ALREADY_ON not mapped,
 arm64's reset and 32-bit Arm's power off not asked of the class; SBI's HSM by the wrong extension, ALREADY_AVAILABLE
 not mapped, off as a cold reboot and reset as a shutdown, the timer never asked for, an IPI to the hart sending it,
 `tp` restored from a trap frame, and a secondary hart's number not kept; the AIA's claim leaving the identity
 pending, the identities not enabled, a level line not sent again (which needed `tests/irq:aia_level`: the network
 tests never leave a line high), a threshold that lets nothing through, messages to another hart's file (which
 survived until the board's controllers really were by MSI-X: they'd been by INTx), and a line targeted at the wrong
-identity; Sv48's `satp` not checked, three levels, and mode 8. Eight older mutations of what moved follow it:
+identity, an identity no enabled line is behind taken, and a message's identity taken for its line, these two
+after review; Sv48's `satp` not checked, three levels, and mode 8. Eight older mutations of what moved follow it:
 PSCI's function numbers into `pm_cpu_ops::psci`, `hvc` and `smc` at EL1 and EL2 into the boards' `method`, the
 PLIC's threshold into its `ext`, and RISC-V's interrupt stack by hart behind `tp`.
 
