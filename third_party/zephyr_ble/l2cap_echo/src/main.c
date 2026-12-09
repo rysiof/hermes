@@ -1,6 +1,6 @@
 /*
  * An L2CAP LE credit-based channel server, PSM 0x29, on Zephyr's own host and controller: it takes SDUs of up to
- * 256 bytes, segmented by the peer to its MPS, and sends each back, segmented to the peer's. It's the other end of
+ * 512 bytes, segmented by the peer to its MPS, and sends each back, segmented to the peer's. It's the other end of
  * Hermes's tests/bluetooth:l2cap_central_test, docs/DESIGN.md §7.73, and prints what it got for the transcript.
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -14,7 +14,7 @@
 #include <zephyr/bluetooth/l2cap.h>
 
 #define PSM      0x29
-#define ECHO_MTU 256
+#define ECHO_MTU 512
 
 NET_BUF_POOL_FIXED_DEFINE(rx_pool, 2, BT_L2CAP_SDU_BUF_SIZE(ECHO_MTU), 8, NULL);
 NET_BUF_POOL_FIXED_DEFINE(tx_pool, 2, BT_L2CAP_SDU_BUF_SIZE(ECHO_MTU), CONFIG_BT_CONN_TX_USER_DATA_SIZE,
