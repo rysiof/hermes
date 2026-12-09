@@ -220,6 +220,7 @@ MUTATIONS = [
  ("net: neighbour discovery from off the link is believed","kernel/kcore/src/net/stack.rs","NDP_NS | NDP_NA | NDP_RA if hop_limit == NDP_HOP_LIMIT && icmp.code == 0 => {","NDP_NS | NDP_NA | NDP_RA if icmp.code == 0 => {","//kernel/kcore:kcore_test"),
  ("net: a router's advertisement from anywhere is believed","kernel/kcore/src/net/stack.rs","if !src.is_unicast_link_local() {\n            return;","if src.is_loopback() {\n            return;","//kernel/kcore:kcore_test"),
  ("net: no limit to half-open connections","kernel/kcore/src/net/stack.rs","self.free_tcp().filter(|_| waiting < self.tcp[listener].backlog)","self.free_tcp().filter(|_| waiting < usize::MAX)","//kernel/kcore:kcore_test"),
+ ("net: closing a UDP socket loses what it queued","kernel/kcore/src/net/stack.rs","slot.draining = !slot.tx.is_empty();","slot.draining = false;","//kernel/kcore:kcore_test"),
  ("net: half-open connections that time out stay","kernel/kcore/src/net/stack.rs","(slot.tcb.is_orphan() || slot.parent.is_some())","slot.tcb.is_orphan()","//kernel/kcore:kcore_test"),
  ("net: tcp resets anywhere in the window count","kernel/kcore/src/net/tcp.rs","if segment.seq == self.rcv_nxt {\n                self.on_reset();","if segment.seq != 0 {\n                self.on_reset();","//kernel/kcore:kcore_test"),
  ("net: tcp ack after going back says where it went back to","kernel/kcore/src/net/tcp.rs","let plain_ack = Segment {\n            seq: self.snd_max,","let plain_ack = Segment {\n            seq: self.snd_nxt,","//kernel/kcore:kcore_test"),

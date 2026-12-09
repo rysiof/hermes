@@ -449,6 +449,9 @@ enum TxError {
 #[derive(Clone, Copy, Debug)]
 struct UdpSlot<const BUF: usize> {
     open: bool,
+    /// Closed with datagrams still queued, which go before the slot is anyone else's: `send_to` having taken
+    /// one is a promise that it goes, as in Zephyr or Linux, whoever closes the socket meanwhile.
+    draining: bool,
     local_ip: Option<IpAddr>,
     port: u16,
     remote: Option<SocketAddr>,
@@ -650,6 +653,7 @@ impl<
             }; TCPS],
             udp: [UdpSlot {
                 open: false,
+                draining: false,
                 local_ip: None,
                 port: 0,
                 remote: None,
@@ -1022,7 +1026,10 @@ impl<
     /// Whether anything is waiting that a poll would act on straight away.
     pub fn has_work(&self) -> bool {
         (F::LOOPBACK && !self.loopback.is_empty())
-            || self.udp.iter().any(|slot| slot.open && !slot.tx.is_empty())
+            || self
+                .udp
+                .iter()
+                .any(|slot| (slot.open || slot.draining) && !slot.tx.is_empty())
             || self.tcp.iter().any(|slot| slot.open && slot.tcb.wants_to_send())
             || self.pings.iter().any(|ping| ping.state == PingState::ToSend)
     }
@@ -1100,13 +1107,16 @@ impl<
         if !F::UDP {
             return Err(SocketError::Unsupported);
         }
+        // A socket now is worth more than what one closed has yet to send, but only when there's no other.
         let index = self
             .udp
             .iter()
-            .position(|slot| !slot.open)
+            .position(|slot| !slot.open && !slot.draining)
+            .or_else(|| self.udp.iter().position(|slot| !slot.open))
             .ok_or(SocketError::NoSockets)?;
         let slot = &mut self.udp[index];
         slot.open = true;
+        slot.draining = false;
         slot.local_ip = None;
         slot.port = 0;
         slot.remote = None;
@@ -1125,7 +1135,11 @@ impl<
             // It was joined, so leaving can't go wrong.
             let _ = self.leave(usize::from(index), group, now);
         }
-        self.udp_slot(handle)?.open = false;
+        let slot = self.udp_slot(handle)?;
+        slot.open = false;
+        // What it was sent is nobody's now; what it sent still goes, from the port it had.
+        slot.rx.clear();
+        slot.draining = !slot.tx.is_empty();
         Ok(())
     }
 
@@ -2371,7 +2385,7 @@ impl<
 
     fn flush_udp(&mut self, ctx: &mut Ctx<'_, '_>) {
         for index in 0..UDPS {
-            if !self.udp[index].open {
+            if !self.udp[index].open && !self.udp[index].draining {
                 continue;
             }
             while let Some((dst, length)) = self.udp[index].tx.peek() {
@@ -2409,6 +2423,8 @@ impl<
                     Err(_) => return,
                 }
             }
+            let slot = &mut self.udp[index];
+            slot.draining &= !slot.tx.is_empty();
         }
     }
 
