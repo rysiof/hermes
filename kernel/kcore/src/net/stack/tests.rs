@@ -1448,6 +1448,48 @@ fn udp_goes_round_loopback_on_both_versions() {
     assert!(host.take_sent_v4().is_empty(), "nothing goes near the device");
 }
 
+/// The echo server's last reply: queued, and its socket closed before the stack's thread, on another CPU,
+/// got round to it. A datagram that `send_to` took goes, as it would from Zephyr's or Linux's, whoever closes
+/// what first.
+#[test]
+fn a_datagram_queued_before_its_socket_closes_still_goes() {
+    let mut host = Host::bare(MAC_A);
+    let client = host.net.udp_open().unwrap();
+    host.net.udp_bind(client, sa6(Ipv6Addr::LOCALHOST, 0)).unwrap();
+    let port = host.net.udp_local_port(client).unwrap();
+    let server = host.net.udp_open().unwrap();
+    host.net.udp_bind(server, sa(Ipv4Addr::UNSPECIFIED, 7)).unwrap();
+    host.net
+        .udp_send(server, Some(sa6(Ipv6Addr::LOCALHOST, port)), b"goodbye")
+        .unwrap();
+    host.net.udp_close(server, 0).unwrap();
+    assert!(host.net.has_work(), "the thread has to be told to send it");
+    // Nobody can open it meanwhile and find it full, nor hear what comes to its port.
+    assert_eq!(host.net.udp_recv(server, &mut [0; 8]), Err(SocketError::BadHandle));
+    for _ in 0..3 {
+        host.poll();
+    }
+    let mut out = [0; 8];
+    let (length, from) = host.net.udp_recv(client, &mut out).unwrap();
+    assert_eq!(&out[..length], b"goodbye");
+    assert_eq!(from, sa6(Ipv6Addr::LOCALHOST, 7));
+    assert!(!host.net.has_work());
+}
+
+/// With every socket taken, one only left to finish sending gives way to a new one.
+#[test]
+fn a_closed_socket_still_sending_gives_way_to_a_new_one() {
+    let mut host = Host::v4(MAC_A, IP_A);
+    let all: Vec<_> = (0..4).map(|_| host.net.udp_open().unwrap()).collect();
+    // Nobody answers ARP, so it waits.
+    host.net.udp_send(all[0], Some(sa(IP_B, 1)), b"waiting").unwrap();
+    host.poll();
+    host.net.udp_close(all[0], 0).unwrap();
+    let again = host.net.udp_open().unwrap();
+    assert!(host.net.udp_sent_all(again), "a new socket starts empty");
+    assert_eq!(host.net.udp_open(), Err(SocketError::NoSockets));
+}
+
 #[test]
 fn own_addresses_go_round_loopback_too() {
     let mut host = Host::v4(MAC_A, IP_A);
