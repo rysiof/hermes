@@ -1172,6 +1172,14 @@ config HWINFO_FW_CFG_IOPORT
 	depends on HWINFO && DT_HAS_QEMU_FW_CFG_IOPORT_ENABLED
 	select QEMU_FWCFG
 
+config HWINFO_NRF
+	bool "An nRF's FICR, its DEVICEID"
+	default y
+	depends on HWINFO && DT_HAS_NORDIC_NRF_FICR_ENABLED
+	help
+	  Zephyr's name, for its hwinfo_nrf: DEVICEID's two words, the second
+	  first, each big-endian. The reset cause stays the kernel's.
+
 config HWINFO_MPS2
 	bool "ARM MPS2's identity"
 	default y

@@ -8,6 +8,8 @@ macro_rules! connect_interrupts {
     ($config:meta, $foreach:ident, $($driver:ident)::+) => {
         #[cfg($config)]
         const _: () = {
+            // Unused where the only nodes of the kind are the kernel's own, which an `unchosen` list leaves out.
+            #[allow(unused_macros)]
             macro_rules! connect {
                 ($node:ident) => {
                     $crate::irq_connect!(hermes_dt::nodes::$node, hermes_drivers::$($driver)::+::$node::on_interrupt);

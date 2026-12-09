@@ -31,3 +31,11 @@ hermes_test(
     expect_resets = 2,
     sim_seeds = 10,
 )
+
+# The nRF51's FICR as Zephyr's HWINFO_NRF, on the micro:bit: QEMU's fixed DEVICEID.
+hermes_test(
+    name = "hwinfo_nrf",
+    srcs = ["hwinfo.rs"],
+    boards = ["qemu_cortex_m0"],
+    overlay = "nrf.overlay",
+)

@@ -2618,6 +2618,8 @@ MUTATIONS = [
  ('drivers3c: counter nrf no prescaler', 'kernel/kcore/src/counter/nrf_timer.rs', '        self.regs.write(PRESCALER, self.prescaler);\n', '', '//tests/drivers/counter:nrf_qemu_cortex_m0'),
  ('drivers3c: counter nrf no bit width', 'kernel/kcore/src/counter/nrf_timer.rs', '        self.regs.write(BITMODE, mode);\n', '', '//kernel/kcore:kcore_drivers3_test'),
  ("drivers3c: counter nrf the kernel's clock taken as a counter", 'drivers/src/counter/nrf_timer.rs', 'hermes_dt::dt_foreach_okay_unchosen_nordic_nrf_timer!(define_nrf_timer);', 'hermes_dt::dt_foreach_okay_nordic_nrf_timer!(define_nrf_timer);', '//tests/drivers/counter:nrf_qemu_cortex_m0'),
+ ("drivers3c: hwinfo nrf DEVICEID's words in address order", 'drivers/src/hwinfo/nrf.rs', 'id[..4].copy_from_slice(&self.read(DEVICEID1).to_be_bytes());', 'id[..4].copy_from_slice(&self.read(DEVICEID0).to_be_bytes());', '//tests/drivers/hwinfo:hwinfo_nrf_qemu_cortex_m0'),
+ ('drivers3c: hwinfo nrf DEVICEID little-endian', 'drivers/src/hwinfo/nrf.rs', 'id[4..].copy_from_slice(&self.read(DEVICEID0).to_be_bytes());', 'id[4..].copy_from_slice(&self.read(DEVICEID0).to_le_bytes());', '//tests/drivers/hwinfo:hwinfo_nrf_qemu_cortex_m0'),
 ]
 
 def host_test_limit(target):

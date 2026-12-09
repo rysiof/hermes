@@ -33,6 +33,13 @@
         #size-cells = <1>;
         ranges;
 
+        /* The factory's registers: DEVICEID for hwinfo. Disabled, for an image that wants it to enable. */
+        hwinfo0: ficr@10000000 {
+            compatible = "nordic,nrf-ficr";
+            reg = <0x10000000 0x100>;
+            status = "disabled";
+        };
+
         uart0: serial@40002000 {
             compatible = "nordic,nrf-uart";
             reg = <0x40002000 0x1000>;

@@ -1,0 +1,6 @@
+description: Nordic nRF Factory Information Configuration Registers, read for the part's DEVICEID by HWINFO_NRF
+compatible: "nordic,nrf-ficr"
+include: base.yaml
+properties:
+  reg:
+    required: true

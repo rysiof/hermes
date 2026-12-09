@@ -11,6 +11,10 @@ const EXPECTED: &[u8] = &[
 // QEMU's `scc-id` for this machine, and a Cortex-M3's CPUID.
 #[cfg(CONFIG_HWINFO_MPS2)]
 const EXPECTED: &[u8] = &[0x41, 0x04, 0x38, 0x50, 0x41, 0x0f, 0xc2, 0x31];
+// QEMU's FICR, from its `nrf51_nvm.c`: DEVICEID[1], 0x12345678, then DEVICEID[0], 3, each big-endian, as Zephyr
+// orders them. (QEMU's table has the constant that looks meant for DEVICEID[0] in DEVICEID[1], a word on.)
+#[cfg(CONFIG_HWINFO_NRF)]
+const EXPECTED: &[u8] = &[0x12, 0x34, 0x56, 0x78, 0x00, 0x00, 0x00, 0x03];
 // "HRMS", from its devicetree.
 #[cfg(CONFIG_HWINFO_SIM)]
 const EXPECTED: &[u8] = b"HRMS";

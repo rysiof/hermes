@@ -96,6 +96,8 @@ impl Counter for NrfCounter {
     }
 }
 
+// Unused on a board whose only enabled TIMER is the kernel's clock.
+#[allow(unused_macros)]
 macro_rules! define_nrf_timer {
     ($node:ident) => {
         pub mod $node {

@@ -1,0 +1,3 @@
+&hwinfo0 {
+    status = "okay";
+};
