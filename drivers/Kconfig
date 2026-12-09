@@ -1097,6 +1097,15 @@ config COUNTER_I8254
 	default y
 	depends on COUNTER && DT_HAS_INTEL_I8254_ENABLED
 
+config COUNTER_NRF_TIMER
+	bool "Nordic nRF TIMER as a counter"
+	default y
+	depends on COUNTER && DT_HAS_NORDIC_NRF_TIMER_ENABLED
+	help
+	  Zephyr's name, for its counter_nrfx_timer: each enabled
+	  nordic,nrf-timer but the kernel's own clock, in its max-bit-width
+	  at 16 MHz over two to its prescaler, CC3 its top and CC0 its alarm.
+
 config COUNTER_SIM
 	bool "Counter on the simulator's virtual time"
 	default y

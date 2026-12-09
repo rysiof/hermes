@@ -35,6 +35,11 @@ connect_interrupts!(
 connect_interrupts!(CONFIG_COUNTER_HPET, dt_foreach_okay_intel_hpet, counter::hpet);
 connect_interrupts!(CONFIG_COUNTER_I8254, dt_foreach_okay_intel_i8254, counter::i8254);
 connect_interrupts!(
+    CONFIG_COUNTER_NRF_TIMER,
+    dt_foreach_okay_unchosen_nordic_nrf_timer,
+    counter::nrf_timer
+);
+connect_interrupts!(
     CONFIG_COUNTER_SIM,
     dt_foreach_okay_zephyr_native_sim_counter,
     counter::sim

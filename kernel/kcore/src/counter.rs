@@ -198,6 +198,8 @@ impl Segments {
     }
 }
 
+pub mod nrf_timer;
+
 #[cfg(test)]
 mod tests {
     use super::*;

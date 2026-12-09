@@ -1,4 +1,6 @@
-description: Nordic nRF51 TIMER
+description: >
+  Nordic nRF51 TIMER. The one chosen as hermes,timer is the kernel's clock; any other is a counter, with
+  COUNTER_NRF_TIMER.
 compatible: "nordic,nrf-timer"
 include: base.yaml
 properties:
@@ -6,3 +8,11 @@ properties:
     required: true
   interrupts:
     required: true
+  max-bit-width:
+    type: int
+    default: 32
+    description: Its widest, as Zephyr's binding has it. An nRF51's TIMER1 and TIMER2 are 16 bits.
+  prescaler:
+    type: int
+    default: 0
+    description: It counts at 16 MHz over two to this, up to 9.

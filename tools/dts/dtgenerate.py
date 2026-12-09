@@ -261,13 +261,22 @@ def generate_rust(edt):
                 "",
             ]
 
+    # And the same without what's chosen, for a driver of a kind of device that the kernel may have taken one of
+    # for itself, such as a timer of which one is the system's clock.
+    chosen = set(edt["chosen"].values())
     for compat in edt["binding_compats"]:
         okay = [n for n in edt["nodes"] if n["okay"] and n["matching_compat"] == compat]
         calls = " ".join(f"$m!({node_ident(n['path'])});" for n in okay)
+        unchosen = " ".join(f"$m!({node_ident(n['path'])});" for n in okay if n["path"] not in chosen)
         lines += [
             "#[macro_export]",
             f"macro_rules! dt_foreach_okay_{compat_ident(compat)} {{",
             f"    ($m:ident) => {{ {calls} }};",
+            "}",
+            "",
+            "#[macro_export]",
+            f"macro_rules! dt_foreach_okay_unchosen_{compat_ident(compat)} {{",
+            f"    ($m:ident) => {{ {unchosen} }};",
             "}",
             "",
         ]

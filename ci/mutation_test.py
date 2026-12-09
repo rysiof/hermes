@@ -2609,6 +2609,15 @@ MUTATIONS = [
  ('drivers3c: gpio nrf never driven low', 'kernel/kcore/src/gpio/nrf.rs', 'self.regs.write(if high { OUTSET } else { OUTCLR }, mask);', 'self.regs.write(if high { OUTSET } else { OUTSET }, mask);', '//tests/drivers/gpio:nrf_qemu_cortex_m0'),
  ('drivers3c: gpio nrf toggled from the pin', 'kernel/kcore/src/gpio/nrf.rs', 'let high = self.regs.read(OUT) & mask != 0;', 'let high = self.regs.read(IN) & mask != 0;', '//kernel/kcore:kcore_drivers3_test'),
  ('drivers3c: gpio nrf interrupts taken', 'kernel/kcore/src/gpio/nrf.rs', '            PinInterrupt::Disabled => Ok(()),\n            _ => Err(GpioError::Unsupported),', '            PinInterrupt::Disabled => Ok(()),\n            _ => Ok(()),', '//tests/drivers/gpio:nrf_qemu_cortex_m0'),
+ ("drivers3c: counter nrf stopped without a look, as QEMU's loses the count", 'kernel/kcore/src/counter/nrf_timer.rs', '        let _ = self.read();\n        self.regs.write(TASKS_STOP, 1);', '        self.regs.write(TASKS_STOP, 1);', '//tests/drivers/counter:nrf_qemu_cortex_m0'),
+ ('drivers3c: counter nrf an alarm the count got past left there', 'kernel/kcore/src/counter/nrf_timer.rs', '            if self.distance(base, later) < step {\n                break;\n            }', '            if later == later {\n                break;\n            }', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3c: counter nrf an alarm at zero', 'kernel/kcore/src/counter/nrf_timer.rs', '            if target == 0 {', '            if false {', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3c: counter nrf a top one short', 'kernel/kcore/src/counter/nrf_timer.rs', '            self.regs.write(compare(TOP), top + 1);', '            self.regs.write(compare(TOP), top);', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3c: counter nrf the whole width with a short', 'kernel/kcore/src/counter/nrf_timer.rs', '            self.regs.write(SHORTS, 0);\n            self.regs.write(compare(TOP), 0);', '            self.regs.write(SHORTS, 1 << TOP);\n            self.regs.write(compare(TOP), top);', '//kernel/kcore:kcore_drivers3_test'),
+ ("drivers3c: counter nrf an alarm's interrupt left on after it rang", 'kernel/kcore/src/counter/nrf_timer.rs', '                self.regs.write(INTENCLR, interrupt(ALARM));\n                self.alarm = false;', '                self.alarm = false;', '//kernel/kcore:kcore_drivers3_test'),
+ ('drivers3c: counter nrf no prescaler', 'kernel/kcore/src/counter/nrf_timer.rs', '        self.regs.write(PRESCALER, self.prescaler);\n', '', '//tests/drivers/counter:nrf_qemu_cortex_m0'),
+ ('drivers3c: counter nrf no bit width', 'kernel/kcore/src/counter/nrf_timer.rs', '        self.regs.write(BITMODE, mode);\n', '', '//kernel/kcore:kcore_drivers3_test'),
+ ("drivers3c: counter nrf the kernel's clock taken as a counter", 'drivers/src/counter/nrf_timer.rs', 'hermes_dt::dt_foreach_okay_unchosen_nordic_nrf_timer!(define_nrf_timer);', 'hermes_dt::dt_foreach_okay_nordic_nrf_timer!(define_nrf_timer);', '//tests/drivers/counter:nrf_qemu_cortex_m0'),
 ]
 
 def host_test_limit(target):

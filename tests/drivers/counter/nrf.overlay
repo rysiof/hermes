@@ -1,0 +1,10 @@
+/* TIMER1 at 31.25 kHz and TIMER2 at 125 kHz, each 16 bits: once round in about 2.1 s and 0.52 s. */
+&timer1 {
+    status = "okay";
+    prescaler = <9>;
+};
+
+&timer2 {
+    status = "okay";
+    prescaler = <7>;
+};

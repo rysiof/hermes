@@ -33,3 +33,13 @@ hermes_test(
     sim_seeds = 10,
     timeout_secs = 120,
 )
+
+# The nRF51's TIMER1 and TIMER2 as Zephyr's COUNTER_NRF_TIMER, 16 bits each, under QEMU's model on the micro:bit,
+# where TIMER0 is the kernel's clock.
+hermes_test(
+    name = "nrf",
+    srcs = ["nrf.rs"],
+    boards = ["qemu_cortex_m0"],
+    overlay = "nrf.overlay",
+    timeout_secs = 120,
+)

@@ -182,6 +182,7 @@ rust_test(
         "ds1307::",
         "calendar::tests::a_count_doesnt",
         "fw_cfg::",
+        "counter::nrf_timer",
     ],
     crate = ":kcore",
     edition = "2024",
