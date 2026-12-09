@@ -275,11 +275,11 @@ pub mod intel {
             match offset {
                 EERD => {
                     // Each part's own layout, the 82540EM's as QEMU's `flash_eerd_read`.
-                    let (shift, done) = match self.part {
-                        Part::I82540 => (EERD_ADDRESS_SHIFT_82540, EERD_DONE_82540),
-                        _ => (EERD_ADDRESS_SHIFT, EERD_DONE),
+                    let (shift, done, mask) = match self.part {
+                        Part::I82540 => (EERD_ADDRESS_SHIFT_82540, EERD_DONE_82540, 0xff),
+                        _ => (EERD_ADDRESS_SHIFT, EERD_DONE, 0x3fff),
                     };
-                    let word = (value >> shift) as usize & 0xff;
+                    let word = (value >> shift) as usize & mask;
                     if value & EERD_START != 0 && word < self.eeprom.len() {
                         self.regs
                             .insert(EERD, u32::from(self.eeprom[word]) << 16 | (word as u32) << shift | done);

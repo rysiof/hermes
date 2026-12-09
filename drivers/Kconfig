@@ -1165,12 +1165,14 @@ config HWINFO_FW_CFG_MMIO
 	default y
 	depends on HWINFO && DT_HAS_QEMU_FW_CFG_MMIO_ENABLED
 	select QEMU_FWCFG
+	select QEMU_FWCFG_MMIO
 
 config HWINFO_FW_CFG_IOPORT
 	bool "QEMU's firmware configuration device, through ports"
 	default y
 	depends on HWINFO && DT_HAS_QEMU_FW_CFG_IOPORT_ENABLED
 	select QEMU_FWCFG
+	select QEMU_FWCFG_IOPORT
 
 config HWINFO_NRF
 	bool "An nRF's FICR, its DEVICEID"
