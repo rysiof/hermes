@@ -197,7 +197,7 @@ const TICK_MS: u64 = 250;
 
 fn rx_thread() {
     loop {
-        let _ = NEWS.take(if CHANNELS > 0 {
+        let _ = NEWS.take(if cfg!(CONFIG_BT_L2CAP_DYNAMIC_CHANNEL) {
             Timeout::from_millis(TICK_MS)
         } else {
             Timeout::Forever
@@ -219,7 +219,7 @@ crate::thread!(
 
 /// Moves packets between the host and the controller until neither has any, and hands on what the host says.
 fn pump(host: &mut Host) {
-    if CHANNELS > 0 {
+    if cfg!(CONFIG_BT_L2CAP_DYNAMIC_CHANNEL) {
         host.tick(crate::time::uptime_millis() as u32);
     }
     loop {
