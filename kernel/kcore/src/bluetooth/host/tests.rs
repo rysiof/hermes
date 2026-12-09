@@ -21,6 +21,7 @@ pub(crate) struct Node {
 
 impl Node {
     fn pump(&mut self, now: Instant) {
+        self.host.tick(now.0 / 1000);
         loop {
             let mut moved = false;
             while let Some((kind, packet)) = self.host.to_controller() {
@@ -124,6 +125,7 @@ fn node(address: Address, services: &'static [Service], seed: u32) -> Box<dyn St
             random,
             keys: smp::Local::default(),
             max_bonds: 1,
+            dynamic_channels: true,
         }),
         events: Vec::new(),
     })
@@ -531,6 +533,7 @@ fn pairing_pair() -> Sim {
                     identity: PERIPHERAL,
                 },
                 max_bonds: 2,
+                dynamic_channels: true,
             }),
             events: Vec::new(),
         }),
@@ -553,6 +556,7 @@ fn pairing_pair() -> Sim {
                     identity: CENTRAL,
                 },
                 max_bonds: 2,
+                dynamic_channels: true,
             }),
             events: Vec::new(),
         }),
@@ -809,6 +813,7 @@ fn node_max(address: Address, services: &'static [Service], seed: u32, max_conn:
             random,
             keys: smp::Local::default(),
             max_bonds: 1,
+            dynamic_channels: true,
         }),
         events: Vec::new(),
     })
@@ -907,4 +912,399 @@ fn a_sensor_with_two_centrals_keeps_each_ones_subscription() {
         HostEvent::ClientDone { result: Ok(()) }
     );
     assert_eq!(at(&mut sim, 2).host.read_value(), [0, 0]);
+}
+
+// L2CAP's credit-based channels, §7.73.
+
+const PSM: u16 = 0x29;
+
+/// The central opens a channel to the peripheral, which listens: each end's identifier for it.
+fn open_channel(sim: &mut Sim) -> (u16, u16) {
+    assert!(at(sim, 0).host.listen(PSM));
+    let chan = at(sim, 1).host.open_channel(1, PSM).unwrap();
+    let HostEvent::ChannelConnected {
+        chan: theirs, peer_mtu, ..
+    } = wait(sim, 0, 1_000_000, |e| matches!(e, HostEvent::ChannelConnected { .. }))
+    else {
+        unreachable!()
+    };
+    assert_eq!(peer_mtu, coc::MTU as u16);
+    assert_eq!(
+        wait(sim, 1, 1_000_000, |e| matches!(e, HostEvent::ChannelConnected { .. })),
+        HostEvent::ChannelConnected {
+            conn: 1,
+            chan,
+            psm: PSM,
+            peer_mtu: coc::MTU as u16
+        }
+    );
+    (theirs, chan)
+}
+
+/// Sends an SDU from node `from` on its channel `chan`, and takes it at node `to` on `theirs`.
+fn sdu_across(sim: &mut Sim, from: usize, chan: u16, to: usize, theirs: u16, sdu: &[u8]) {
+    assert!(at(sim, from).host.send_sdu(chan, sdu));
+    let e = wait(sim, to, 5_000_000, |e| matches!(e, HostEvent::ChannelReceived { .. }));
+    assert_eq!(
+        e,
+        HostEvent::ChannelReceived {
+            conn: 1,
+            chan: theirs,
+            len: sdu.len() as u16
+        }
+    );
+    wait(sim, from, 1_000_000, |e| matches!(e, HostEvent::ChannelSent { .. }));
+    let mut out = [0u8; coc::MTU];
+    assert_eq!(at(sim, to).host.take_sdu(theirs, &mut out), Some(sdu.len()));
+    assert_eq!(&out[..sdu.len()], sdu);
+}
+
+#[test]
+fn a_channel_carries_sdus_longer_than_its_mps_both_ways_on_credits() {
+    let mut sim = ready_pair();
+    connect(&mut sim);
+    let (theirs, mine) = open_channel(&mut sim);
+    for len in [0usize, 1, 61, 62, 63, 64, 200, coc::MTU] {
+        let sdu: Vec<u8> = (0..len).map(|i| (i * 7 + len) as u8).collect();
+        sdu_across(&mut sim, 1, mine, 0, theirs, &sdu);
+        sdu_across(&mut sim, 0, theirs, 1, mine, &sdu);
+    }
+    // Longer than the peer's MTU isn't sent; a second while one's going isn't taken.
+    assert!(!at(&mut sim, 1).host.send_sdu(mine, &[0; coc::MTU + 1]));
+    assert!(at(&mut sim, 1).host.send_sdu(mine, &[1; 100]));
+    assert!(!at(&mut sim, 1).host.send_sdu(mine, &[2; 10]));
+    // One SDU at a time: until it's taken, no credit, so the next waits at the sender.
+    wait(&mut sim, 0, 5_000_000, |e| {
+        matches!(e, HostEvent::ChannelReceived { .. })
+    });
+    wait(&mut sim, 1, 1_000_000, |e| matches!(e, HostEvent::ChannelSent { .. }));
+    assert!(at(&mut sim, 1).host.send_sdu(mine, &[2; 10]));
+    settle(&mut sim);
+    sim.run_for(500_000);
+    assert_eq!(at(&mut sim, 1).host.channel(mine).unwrap().tx_credits, 0);
+    assert!(at(&mut sim, 1).host.channel(mine).unwrap().is_sending());
+    let mut out = [0u8; coc::MTU];
+    assert_eq!(at(&mut sim, 0).host.take_sdu(theirs, &mut out), Some(100));
+    let e = wait(&mut sim, 0, 5_000_000, |e| {
+        matches!(e, HostEvent::ChannelReceived { .. })
+    });
+    assert!(matches!(e, HostEvent::ChannelReceived { len: 10, .. }));
+    // Closed by the central, both ends hear.
+    assert!(at(&mut sim, 1).host.close_channel(mine));
+    assert_eq!(
+        wait(&mut sim, 1, 1_000_000, |e| matches!(
+            e,
+            HostEvent::ChannelDisconnected { .. }
+        )),
+        HostEvent::ChannelDisconnected { conn: 1, chan: mine }
+    );
+    assert_eq!(
+        wait(&mut sim, 0, 1_000_000, |e| matches!(
+            e,
+            HostEvent::ChannelDisconnected { .. }
+        )),
+        HostEvent::ChannelDisconnected { conn: 1, chan: theirs }
+    );
+    assert!(!at(&mut sim, 1).host.send_sdu(mine, &[1]));
+}
+
+#[test]
+fn the_same_channel_through_a_lossy_air() {
+    let mut sim = ready_pair();
+    let mut rng = Rng::new(7);
+    sim.fate = Box::new(move |_, _, _| match rng.below(20) {
+        0..=2 => Fate::Lose,
+        3 => Fate::Corrupt,
+        _ => Fate::Deliver,
+    });
+    connect(&mut sim);
+    let (theirs, mine) = open_channel(&mut sim);
+    let sdu: Vec<u8> = (0..coc::MTU).map(|i| i as u8).collect();
+    for _ in 0..3 {
+        sdu_across(&mut sim, 1, mine, 0, theirs, &sdu);
+        sdu_across(&mut sim, 0, theirs, 1, mine, &sdu);
+    }
+}
+
+#[test]
+fn a_channel_to_a_psm_nobody_listens_on_is_refused() {
+    let mut sim = ready_pair();
+    connect(&mut sim);
+    assert!(at(&mut sim, 0).host.listen(PSM));
+    at(&mut sim, 1).host.open_channel(1, 0x80).unwrap();
+    assert_eq!(
+        wait(&mut sim, 1, 1_000_000, |e| matches!(
+            e,
+            HostEvent::ChannelRefused { .. }
+        )),
+        HostEvent::ChannelRefused {
+            conn: 1,
+            psm: 0x80,
+            result: sig::SPSM_NOT_SUPPORTED
+        }
+    );
+    // And a request whose MPS is under 23 is refused for its parameters.
+    let s = l2cap::signal(
+        sig::LE_CREDIT_BASED_CONNECTION_REQUEST,
+        33,
+        &[PSM as u8, 0, 0x45, 0, 100, 0, 22, 0, 1, 0],
+    );
+    at(&mut sim, 1).host.on(1);
+    at(&mut sim, 1).host.send(CID_SIGNALING, s.as_slice());
+    settle(&mut sim);
+    sim.run_for(300_000);
+    assert!(at(&mut sim, 0).host.channels.iter().all(|c| c.is_none()));
+}
+
+#[test]
+fn a_kframe_sent_with_no_credit_closes_the_channel() {
+    let mut sim = ready_pair();
+    connect(&mut sim);
+    let (theirs, mine) = open_channel(&mut sim);
+    // The central's had one credit: it sends two whole SDUs, the second with none.
+    at(&mut sim, 1).host.on(1);
+    at(&mut sim, 1).host.send(theirs, &[2, 0, 1, 2]);
+    at(&mut sim, 1).host.send(theirs, &[2, 0, 3, 4]);
+    assert_eq!(
+        wait(&mut sim, 0, 1_000_000, |e| matches!(
+            e,
+            HostEvent::ChannelDisconnected { .. }
+        )),
+        HostEvent::ChannelDisconnected { conn: 1, chan: theirs }
+    );
+    assert_eq!(
+        wait(&mut sim, 1, 1_000_000, |e| matches!(
+            e,
+            HostEvent::ChannelDisconnected { .. }
+        )),
+        HostEvent::ChannelDisconnected { conn: 1, chan: mine }
+    );
+}
+
+#[test]
+fn a_kframe_longer_than_the_mps_or_an_sdu_over_the_mtu_closes_the_channel() {
+    let mut long = [9u8; coc::MPS as usize + 1];
+    long[..2].copy_from_slice(&200u16.to_le_bytes());
+    for bad in [&long[..], &[1, 1, 0][..]] {
+        let mut sim = ready_pair();
+        connect(&mut sim);
+        let (theirs, _) = open_channel(&mut sim);
+        at(&mut sim, 1).host.on(1);
+        at(&mut sim, 1).host.send(theirs, bad);
+        wait(&mut sim, 0, 1_000_000, |e| {
+            matches!(e, HostEvent::ChannelDisconnected { .. })
+        });
+        assert!(
+            !at(&mut sim, 0)
+                .events
+                .iter()
+                .any(|e| matches!(e, HostEvent::ChannelReceived { .. }))
+        );
+    }
+}
+
+#[test]
+fn a_link_lost_closes_its_channels() {
+    let mut sim = ready_pair();
+    connect(&mut sim);
+    let (theirs, mine) = open_channel(&mut sim);
+    at(&mut sim, 1).host.disconnect(1, 0x13);
+    assert_eq!(
+        wait(&mut sim, 0, 2_000_000, |e| matches!(
+            e,
+            HostEvent::ChannelDisconnected { .. }
+        )),
+        HostEvent::ChannelDisconnected { conn: 1, chan: theirs }
+    );
+    assert_eq!(
+        wait(&mut sim, 1, 2_000_000, |e| matches!(
+            e,
+            HostEvent::ChannelDisconnected { .. }
+        )),
+        HostEvent::ChannelDisconnected { conn: 1, chan: mine }
+    );
+}
+
+/// A host alone, its controller played here: every command answered at once, and a connection up as master,
+/// handle 1. What it sent, commands as (opcode, parameters), comes back from [`drain`].
+fn lone_host() -> Host {
+    let mut h = Host::new(HostConfig {
+        address: CENTRAL,
+        services: &NONE,
+        smp: None,
+        random,
+        keys: smp::Local::default(),
+        max_bonds: 1,
+        dynamic_channels: true,
+    });
+    drain(&mut h);
+    let mut p = vec![le_event::CONNECTION_COMPLETE, 0, 1, 0, 0, 1];
+    p.extend_from_slice(&PERIPHERAL.bytes);
+    p.extend_from_slice(&[24, 0, 0, 0, 0x90, 1, 0]);
+    h.from_controller(hci::EVENT, hci::event(event::LE_META, &p).as_slice());
+    h.tick(0);
+    events(&mut h);
+    h
+}
+
+fn drain(h: &mut Host) -> Vec<(u16, Vec<u8>)> {
+    let mut commands = Vec::new();
+    while let Some((kind, packet)) = h.to_controller() {
+        if kind == hci::COMMAND {
+            let b = packet.as_slice();
+            let op = u16::from_le_bytes([b[0], b[1]]);
+            commands.push((op, b[3..].to_vec()));
+            let [lo, hi] = op.to_le_bytes();
+            h.from_controller(
+                hci::EVENT,
+                hci::event(event::COMMAND_COMPLETE, &[1, lo, hi, 0]).as_slice(),
+            );
+        }
+    }
+    commands
+}
+
+/// A signal from the peer, on connection 1.
+fn signal_in(h: &mut Host, code: u8, id: u8, data: &[u8]) {
+    let s = l2cap::signal(code, id, data);
+    let f = l2cap::frame(CID_SIGNALING, s.as_slice());
+    h.from_controller(hci::ACL, hci::acl(1, pb::FIRST_NON_FLUSHABLE, f.as_slice()).as_slice());
+}
+
+fn events(h: &mut Host) -> Vec<HostEvent> {
+    core::iter::from_fn(|| h.take_event()).collect()
+}
+
+/// The peer's success, to the request with identifier `id`: its CID, MTU 100, MPS 30, a credit.
+fn answer(h: &mut Host, id: u8, remote: u16) {
+    let [r0, r1] = remote.to_le_bytes();
+    signal_in(
+        h,
+        sig::LE_CREDIT_BASED_CONNECTION_RESPONSE,
+        id,
+        &[r0, r1, 100, 0, 30, 0, 1, 0, 0, 0],
+    );
+}
+
+#[test]
+fn a_request_nobody_answers_is_given_up_on_and_a_late_answer_ignored() {
+    let mut h = lone_host();
+    let a = h.open_channel(1, PSM).unwrap();
+    let b = h.open_channel(1, PSM).unwrap();
+    assert_eq!(h.open_channel(1, PSM), None, "both slots waiting");
+    events(&mut h);
+    h.tick(RTX_MS - 1);
+    assert!(events(&mut h).is_empty());
+    h.tick(RTX_MS);
+    let refused = HostEvent::ChannelRefused {
+        conn: 1,
+        psm: PSM,
+        result: sig::NO_RESOURCES,
+    };
+    assert_eq!(events(&mut h), vec![refused, refused]);
+    // The slots are free again, and an answer to the first request, late, opens nothing.
+    let c = h.open_channel(1, PSM).unwrap();
+    assert_eq!((a, b, c), (0x40, 0x41, 0x40));
+    answer(&mut h, 1, 0x50);
+    assert!(events(&mut h).is_empty());
+    assert_eq!(h.channel(c).unwrap().state, coc::State::Connecting(3));
+    answer(&mut h, 3, 0x50);
+    assert!(matches!(
+        events(&mut h)[..],
+        [HostEvent::ChannelConnected { chan: 0x40, .. }]
+    ));
+}
+
+#[test]
+fn a_close_nobody_answers_or_that_is_rejected_still_frees_the_channel() {
+    let mut h = lone_host();
+    h.tick(10_000);
+    let a = h.open_channel(1, PSM).unwrap();
+    answer(&mut h, 1, 0x50);
+    let b = h.open_channel(1, PSM).unwrap();
+    answer(&mut h, 2, 0x51);
+    events(&mut h);
+    assert!(h.close_channel(a));
+    assert!(h.close_channel(b));
+    // The peer rejects the second's Disconnection Request: it's gone at once.
+    signal_in(&mut h, sig::COMMAND_REJECT, 4, &[2, 0, 0x51, 0, 0x41, 0]);
+    assert_eq!(
+        events(&mut h),
+        vec![HostEvent::ChannelDisconnected { conn: 1, chan: b }]
+    );
+    // The first's never answered: gone after the RTX.
+    h.tick(10_000 + RTX_MS);
+    assert_eq!(
+        events(&mut h),
+        vec![HostEvent::ChannelDisconnected { conn: 1, chan: a }]
+    );
+    assert!(h.channel(a).is_none() && h.channel(b).is_none());
+}
+
+#[test]
+fn a_disconnection_request_for_a_channel_still_being_asked_for_is_rejected() {
+    let mut h = lone_host();
+    let a = h.open_channel(1, PSM).unwrap();
+    // Its CID, and the peer's still 0, as it hasn't answered.
+    signal_in(&mut h, sig::DISCONNECTION_REQUEST, 9, &[0x40, 0, 0, 0]);
+    assert!(events(&mut h).is_empty());
+    assert_eq!(h.channel(a).unwrap().state, coc::State::Connecting(1));
+}
+
+#[test]
+fn a_success_with_what_isnt_allowed_drops_the_link() {
+    let mut h = lone_host();
+    h.open_channel(1, PSM).unwrap();
+    // MPS 22.
+    signal_in(
+        &mut h,
+        sig::LE_CREDIT_BASED_CONNECTION_RESPONSE,
+        1,
+        &[0x50, 0, 100, 0, 22, 0, 1, 0, 0, 0],
+    );
+    assert!(matches!(
+        events(&mut h)[..],
+        [HostEvent::ChannelRefused {
+            result: sig::UNACCEPTABLE_PARAMETERS,
+            ..
+        }]
+    ));
+    assert!(drain(&mut h).contains(&(
+        hci::opcode::DISCONNECT,
+        vec![1, 0, hci::status::UNACCEPTABLE_CONNECTION_PARAMETERS]
+    )));
+}
+
+#[test]
+fn an_sdu_whose_event_was_missed_is_still_there_and_taken() {
+    let mut sim = ready_pair();
+    connect(&mut sim);
+    let (theirs, mine) = open_channel(&mut sim);
+    assert!(at(&mut sim, 1).host.send_sdu(mine, &[5; 100]));
+    wait(&mut sim, 0, 5_000_000, |e| {
+        matches!(e, HostEvent::ChannelReceived { .. })
+    });
+    // The application never saw that: as if its queue had dropped it, or a wait for something else had.
+    at(&mut sim, 0).events.clear();
+    assert_eq!(at(&mut sim, 0).host.pending_sdu(theirs), Some(100));
+    let mut out = [0u8; coc::MTU];
+    assert_eq!(at(&mut sim, 0).host.take_sdu(theirs, &mut out), Some(100));
+    assert_eq!(at(&mut sim, 0).host.pending_sdu(theirs), None);
+    sdu_across(&mut sim, 1, mine, 0, theirs, &[6; 200]);
+}
+
+#[test]
+fn without_room_for_channels_a_request_is_rejected_and_none_opened() {
+    let mut h: Host<0> = Host::new(HostConfig {
+        address: CENTRAL,
+        services: &NONE,
+        smp: None,
+        random,
+        keys: smp::Local::default(),
+        max_bonds: 1,
+        dynamic_channels: true,
+    });
+    assert!(!h.listen(PSM));
+    assert_eq!(h.open_channel(1, PSM), None);
+    assert!(core::mem::size_of::<Host<0>>() + 2 * core::mem::size_of::<Channel>() <= core::mem::size_of::<Host>());
 }

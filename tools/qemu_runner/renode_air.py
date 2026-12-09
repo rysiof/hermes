@@ -92,10 +92,14 @@ def script(platform, console, nodes, commands, node_commands, ptys, listening, q
     if capture:
         # Every frame the medium's given, as the sender's radio handed it over: its address, header and payload.
         # The monitor's `python` takes one line, so the hook's a lambda. Renode's IronPython has the medium as
-        # `externals.air`, and gives a C# method's out parameter back as the second of a tuple.
+        # `externals.air`, and gives a C# method's out parameter back as the second of a tuple. The hook runs on
+        # whichever machine's thread sent, several at once within a quantum, and a StreamWriter isn't safe for
+        # that: two lines at once left one of them NULs, the frame lost. So the writer is TextWriter.Synchronized's,
+        # a lock round every call.
         lines.append(
             'python "import System; '
-            f"hermes_capture = System.IO.StreamWriter(r'{capture}'); hermes_capture.AutoFlush = True; "
+            f"hermes_capture_file = System.IO.StreamWriter(r'{capture}'); hermes_capture_file.AutoFlush = True; "
+            "hermes_capture = System.IO.TextWriter.Synchronized(hermes_capture_file); "
             "hermes_emulation = emulationManager.CurrentEmulation; "
             "externals.air.FrameProcessed += lambda medium, sender, frame: hermes_capture.WriteLine("
             "'%d %s %d %s' % (int(hermes_emulation.MasterTimeSource.ElapsedVirtualTime.TotalMicroseconds), "
@@ -107,6 +111,22 @@ def script(platform, console, nodes, commands, node_commands, ptys, listening, q
         "start",
     ]
     return "\n".join(lines) + "\n"
+
+
+def capture_problems(text):
+    """What's wrong with the capture itself, rather than with what went on air: a line that isn't a whole frame's
+    (time, sender, frequency, bytes) is one the writer garbled, and a frame lost, so the air check can't be trusted."""
+    problems = []
+    for number, line in enumerate(text.splitlines(), 1):
+        parts = line.split()
+        if (
+            len(parts) != 4
+            or not parts[0].isdigit()
+            or not parts[2].isdigit()
+            or not re.fullmatch(r"(?:[0-9a-f]{2})+", parts[3])
+        ):
+            problems.append(f"capture line {number} isn't a frame: {line[:60]!r}")
+    return problems
 
 
 class Node:
@@ -286,12 +306,14 @@ def main():
         problems += [f"{node.name}: {p}" for p in node.verdict(timed_out)]
     if args.air_check:
         with open(capture, encoding="utf-8") as f:
-            ltks = sorted({bytes.fromhex(k) for n in by_name.values() for k in LTK_RE.findall(n.text())})
-            air_problems, summary = ble_air_check.check(
-                f.read(), None if args.air_check == "any" else args.air_check, ltks=ltks
-            )
-        print(f"air: {summary}")
-        problems += [f"air: {p}" for p in air_problems]
+            air = f.read()
+        ltks = sorted({bytes.fromhex(k) for n in by_name.values() for k in LTK_RE.findall(n.text())})
+        if garbled := capture_problems(air):
+            problems += [f"air: {p}" for p in garbled]
+        else:
+            air_problems, summary = ble_air_check.check(air, None if args.air_check == "any" else args.air_check, ltks=ltks)
+            print(f"air: {summary}")
+            problems += [f"air: {p}" for p in air_problems]
     if "TEST_TMPDIR" not in os.environ:
         shutil.rmtree(work, ignore_errors=True)
     if problems:

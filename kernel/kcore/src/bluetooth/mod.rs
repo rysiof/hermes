@@ -16,6 +16,7 @@
 pub mod att;
 pub mod ccm;
 pub mod chsel;
+pub mod coc;
 pub mod controller;
 pub mod gap;
 pub mod gatt;

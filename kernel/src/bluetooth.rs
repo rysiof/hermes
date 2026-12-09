@@ -20,7 +20,15 @@ use crate::sync::{Locked, Semaphore};
 use crate::time::Timeout;
 use hermes_drivers::bluetooth::nrf_radio::{self, Peripherals};
 use hermes_kcore::bluetooth::Queue;
-use hermes_kcore::bluetooth::host::{Host, HostConfig};
+use hermes_kcore::bluetooth::host::HostConfig;
+
+/// Room for credit-based channels only if they're built: each is some 540 bytes, and the host's made on the stack.
+const CHANNELS: usize = if cfg!(CONFIG_BT_L2CAP_DYNAMIC_CHANNEL) {
+    hermes_kcore::bluetooth::host::MAX_CHANNELS
+} else {
+    0
+};
+type Host = hermes_kcore::bluetooth::host::Host<CHANNELS>;
 
 pub use hermes_drivers::bluetooth::nrf_radio::Stats;
 pub use hermes_kcore::bluetooth::chsel::ChannelMap;
@@ -184,9 +192,16 @@ fn random(out: &mut [u8]) {
     nrf_radio::random_from(RADIO.rng, out);
 }
 
+/// How often the host's thread wakes with no news, for L2CAP's response timer.
+const TICK_MS: u64 = 250;
+
 fn rx_thread() {
     loop {
-        let _ = NEWS.take(Timeout::Forever);
+        let _ = NEWS.take(if cfg!(CONFIG_BT_L2CAP_DYNAMIC_CHANNEL) {
+            Timeout::from_millis(TICK_MS)
+        } else {
+            Timeout::Forever
+        });
         if let Ok(mut host) = HOST.lock(Timeout::Forever)
             && let Some(host) = host.as_mut()
         {
@@ -204,6 +219,9 @@ crate::thread!(
 
 /// Moves packets between the host and the controller until neither has any, and hands on what the host says.
 fn pump(host: &mut Host) {
+    if cfg!(CONFIG_BT_L2CAP_DYNAMIC_CHANNEL) {
+        host.tick(crate::time::uptime_millis() as u32);
+    }
     loop {
         let mut moved = false;
         while let Some((kind, packet)) = host.to_controller() {
@@ -271,39 +289,47 @@ fn run<R>(body: impl FnOnce(&mut Host) -> R) -> Result<R, Error> {
     }
 }
 
+/// The host, made and put in its static: a function of its own, never inlined, so that its frame, with the host's
+/// temporaries in it, isn't on the stack beneath the controller's while the radio's driver makes that. Together
+/// they ran a 40 KiB main stack into its guard (§7.73).
+#[inline(never)]
+fn make_host(services: &'static [Service], address: Address) -> Result<(), Error> {
+    let mut host = HOST.lock(Timeout::Forever).map_err(|_| Error::NotReady)?;
+    #[cfg(CONFIG_BT_SETTINGS)]
+    let irk = store::irk();
+    #[cfg(not(CONFIG_BT_SETTINGS))]
+    let irk = {
+        let mut irk = [0u8; 16];
+        random(&mut irk);
+        irk
+    };
+    *host = Some(Host::new(HostConfig {
+        address,
+        services,
+        smp: SMP,
+        random,
+        keys: hermes_kcore::bluetooth::smp::Local {
+            bondable: cfg!(CONFIG_BT_BONDABLE),
+            irk,
+            identity: address,
+        },
+        max_bonds: MAX_PAIRED,
+        dynamic_channels: cfg!(CONFIG_BT_L2CAP_DYNAMIC_CHANNEL),
+    }));
+    // In place: the host's too big to move about on the stack.
+    #[cfg(CONFIG_BT_SETTINGS)]
+    if let Some(h) = host.as_mut() {
+        store::load(h);
+    }
+    Ok(())
+}
+
 /// Starts the radio, the controller and the host, with `services` as the GATT server's database. Returns the
 /// chip's own address, which it advertises and connects with.
 pub fn enable(services: &'static [Service]) -> Result<Address, Error> {
     let max_conn = hermes_config::BT_MAX_CONN as usize;
     let address = nrf_radio::init(&RADIO, cfg!(CONFIG_BT_CTLR_CHAN_SEL_2), AES, max_conn, news);
-    {
-        let mut host = HOST.lock(Timeout::Forever).map_err(|_| Error::NotReady)?;
-        #[cfg(CONFIG_BT_SETTINGS)]
-        let irk = store::irk();
-        #[cfg(not(CONFIG_BT_SETTINGS))]
-        let irk = {
-            let mut irk = [0u8; 16];
-            random(&mut irk);
-            irk
-        };
-        *host = Some(Host::new(HostConfig {
-            address,
-            services,
-            smp: SMP,
-            random,
-            keys: hermes_kcore::bluetooth::smp::Local {
-                bondable: cfg!(CONFIG_BT_BONDABLE),
-                irk,
-                identity: address,
-            },
-            max_bonds: MAX_PAIRED,
-        }));
-        // In place: the host's too big to move about on the stack.
-        #[cfg(CONFIG_BT_SETTINGS)]
-        if let Some(h) = host.as_mut() {
-            store::load(h);
-        }
-    }
+    make_host(services, address)?;
     BT_RX.start();
     // The first hands over the commands that bring the controller up, and takes its answers.
     run(|_| ())?;
@@ -561,4 +587,87 @@ pub fn is_encrypted(conn: Conn) -> bool {
 #[cfg(CONFIG_BT_SMP)]
 pub fn bond(peer: Address) -> Option<Bond> {
     run(|h| h.bond(peer)).ok().flatten()
+}
+
+/// L2CAP's LE credit-based channels, Zephyr's `BT_L2CAP_DYNAMIC_CHANNEL` and `bt_l2cap_chan_*`: a channel to a PSM on
+/// a connection, carrying SDUs of up to [`l2cap::MTU`] bytes each way, segmented to each end's MPS and sent on the
+/// credits the other gives. This end takes one SDU at a time, giving the peer a credit for more once [`l2cap::recv`]
+/// has taken it. See docs/DESIGN.md §7.73.
+#[cfg(CONFIG_BT_L2CAP_DYNAMIC_CHANNEL)]
+pub mod l2cap {
+    use super::*;
+
+    pub use hermes_kcore::bluetooth::coc::{MPS, MTU};
+
+    /// A channel: this end's channel identifier for it.
+    pub type Chan = u16;
+
+    /// Accepts channels to `psm`, as Zephyr's `bt_l2cap_server_register`; [`Event::ChannelConnected`] says when a
+    /// peer's opened one.
+    pub fn listen(psm: u16) -> Result<(), Error> {
+        if run(|h| h.listen(psm))? {
+            Ok(())
+        } else {
+            Err(Error::Busy)
+        }
+    }
+
+    /// Opens a channel to `psm` on the connection, waiting up to `timeout_ms` for the peer to answer: the channel and
+    /// the peer's MTU, or the peer's result as an [`Error::Hci`] with opcode 0. Other events that come meanwhile
+    /// are dropped, as [`wait_for`] drops them.
+    pub fn connect(conn: Conn, psm: u16, timeout_ms: u64) -> Result<(Chan, u16), Error> {
+        let chan = run(|h| h.open_channel(conn, psm))?.ok_or(Error::Busy)?;
+        match wait_for(timeout_ms, |e| {
+            matches!(e, Event::ChannelConnected { chan: c, .. } if *c == chan)
+                || matches!(e, Event::ChannelRefused { conn: c, psm: p, .. } if *c == conn && *p == psm)
+        }) {
+            Some(Event::ChannelConnected { peer_mtu, .. }) => Ok((chan, peer_mtu)),
+            Some(Event::ChannelRefused { result, .. }) => Err(Error::Hci {
+                opcode: 0,
+                status: result as u8,
+            }),
+            _ => Err(Error::TimedOut),
+        }
+    }
+
+    /// Sends an SDU, which goes as the peer's credits allow; [`Event::ChannelSent`] says when it's all gone. Busy
+    /// if one's still going, or the channel isn't open; NotSupported if it's longer than the peer's MTU or
+    /// [`MTU`], the most this end sends.
+    pub fn send(chan: Chan, sdu: &[u8]) -> Result<(), Error> {
+        let mtu = run(|h| h.channel(chan).map(|c| c.peer_mtu))?.ok_or(Error::NotReady)?;
+        if sdu.len() > usize::from(mtu).min(MTU) {
+            return Err(Error::NotSupported);
+        }
+        if run(|h| h.send_sdu(chan, sdu))? {
+            Ok(())
+        } else {
+            Err(Error::Busy)
+        }
+    }
+
+    /// The SDU that's come on the channel, into `out`, and its length; then the peer may send another.
+    /// [`Event::ChannelReceived`] says one's come, but that event can be lost, to a full queue or to a
+    /// [`wait_for`] that wanted another: the SDU stays until it's taken, and [`pending`] says it's there.
+    pub fn recv(chan: Chan, out: &mut [u8]) -> Option<usize> {
+        run(|h| h.take_sdu(chan, out)).ok().flatten()
+    }
+
+    /// How long the SDU waiting on the channel is, whether or not its event was seen.
+    pub fn pending(chan: Chan) -> Option<usize> {
+        run(|h| h.pending_sdu(chan)).ok().flatten()
+    }
+
+    /// Closes the channel; [`Event::ChannelDisconnected`] says when the peer's agreed.
+    pub fn disconnect(chan: Chan) -> Result<(), Error> {
+        if run(|h| h.close_channel(chan))? {
+            Ok(())
+        } else {
+            Err(Error::NotReady)
+        }
+    }
+
+    /// The channel's peer MTU and MPS, and the credits each end has, if it's there.
+    pub fn info(chan: Chan) -> Option<hermes_kcore::bluetooth::coc::Channel> {
+        run(|h| h.channel(chan).copied()).ok().flatten()
+    }
 }

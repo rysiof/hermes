@@ -8382,6 +8382,137 @@ after review; Sv48's `satp` not checked, three levels, and mode 8. Eight older m
 PSCI's function numbers into `pm_cpu_ops::psci`, `hvc` and `smc` at EL1 and EL2 into the boards' `method`, the
 PLIC's threshold into its `ext`, and RISC-V's interrupt stack by hart behind `tp`.
 
+### 7.73 Bluetooth LE, round 3: L2CAP's credit-based channels, against Zephyr v4.5 built here
+
+§7.49 and §7.67 held Hermes's Bluetooth to Zephyr v2.6.0's `central_hr` and `peripheral_hr`, the only nRF52840 ELFs
+Antmicro publishes with a host on them. Neither opens a credit-based channel, and v2.6.0's controller stops Data Length
+Extension at 27 bytes. So this round's stranger is Zephyr built here, at `d1d74eba22d6` (v4.5.0-rc3), for the nRF52840
+DK: its own host and controller, which run on Renode's nRF52840 unchanged, beside Hermes on the same medium.
+
+| What | Where | Kconfig | Against | State |
+|---|---|---|---|---|
+| The air capture, several machines writing at once | `tools/qemu_runner/renode_air.py` | | `multi_central_test`, 30 of 30 | runs |
+| L2CAP's LE credit-based channels: open either way, credits, SDUs segmented and put back together, closed either way | `hermes_kcore::bluetooth::coc`, `host.rs`, `hermes::bluetooth::l2cap` | `BT_L2CAP_DYNAMIC_CHANNEL` | Zephyr v4.5's host as server (an echo app on its API) and as client (its `l2cap_coc_initiator` sample) | runs |
+| A peer's K-frame with no credit, longer than the MPS, an SDU over the MTU or past its length, credits past 65535 | the same | | a peer of Hermes's misbehaving on a simulated air | model |
+| EATT, the enhanced credit-based mode, `BT_L2CAP_SEG_RECV` | | | | absent |
+| Data Length Extension, 2M PHY, legacy and passkey pairing, privacy, filter accept lists, extended advertising, prepared writes, Service Changed, BAS/DIS/HIDS, the BT monitor | | | | absent: see the end |
+
+**The harness's flake first.** `multi_central_test` failed about one run in ten in `ble_air_check.parse`, on a line of
+the air capture that was NULs. It wasn't a race between the run and the check, which only reads the file once Renode's
+been killed: the line was a whole frame's length of NULs, between two good ones, and the frame was gone. The hook on
+the medium's `FrameProcessed` runs on the sending machine's thread, and Renode runs machines in parallel within a quantum,
+so with three machines two sent at once, through one `StreamWriter`, which isn't safe for that. Its writes now go through
+`TextWriter.Synchronized`, a lock round each call, and a capture line that isn't a whole frame is a problem the run
+reports by its line number, rather than an exception in the check. 30 runs of 30 pass, every capture checked whole.
+
+**Zephyr v4.5, built here.** `third_party/zephyr_ble/build.sh` fetches Zephyr at that commit and the four modules its
+`west.yml` names for this (`hal_nordic`, `CMSIS_6`, `mbedtls`, `tf-psa-crypto`), as tarballs, builds with the host's
+`arm-none-eabi-gcc` and Zephyr's minimal C library, and strips each ELF into `third_party/zephyr_ble/elves`, with its
+sha256 in `SHA256SUMS`. Each tarball's sha256, the Python packages' versions and the compiler's, 15.2.0, are pinned,
+and a fetch lands in a directory of its own before it's moved into place. Built twice from nothing it gives the same
+bytes. `third_party/zephyr_ble/LICENSE` covers what's in them: Zephyr, mbedtls, tf-psa-crypto and CMSIS_6 under
+Apache-2.0, nrfx under BSD-3-Clause. They're in the tree, 150 KiB each, because
+Bazel has none of CMake, Ninja, Zephyr's Python packages or a GCC for Arm, and the ELFs Antmicro publishes for the
+nRF52840 have none of this round's features; a release of these on a server, fetched by `http_file` with its sha256 as
+§7.49's are, would be better. Two of them:
+
+- `l2cap_echo`, an app of this round's on Zephyr's API (`third_party/zephyr_ble/l2cap_echo`): an L2CAP server on PSM
+  0x29 with an MTU of 512 and `alloc_buf`, so Zephyr's host puts segmented SDUs back together, that prints each SDU's
+  length and sum and sends it back by `bt_l2cap_chan_send`. The app is Hermes's; the L2CAP, credits, segmentation and
+  reassembly in it are Zephyr's.
+- `samples/bluetooth/l2cap_coc_initiator`, Zephyr's own, its code unchanged: it connects to the first connectable
+  advertiser it hears, opens a channel to PSM 0x29 and sends "Hello from client" every two seconds. Its `prj.conf`
+  gives the host's PSA crypto no heap, which Zephyr's log says on its first CMAC, so the build gives it 4 KiB.
+
+Zephyr v4.5's controller on Renode 1.17's radio did nothing odd: its `peripheral_hr`, built the same way, went through
+§7.49's `central_hr` exchange with Hermes's central, discovery, notifications, a channel map and both updates; only its
+answer to a write of the control point differed, 0x80 where v2.6.0's HRS said 0x03.
+
+**Channels** (`hermes_kcore::bluetooth::coc`, `BT_L2CAP_DYNAMIC_CHANNEL`). Vol 3 Part A 3.4, 4.22 to 4.24 and 10.1, as
+Zephyr's `bt_l2cap_le_chan`:
+
+- Opening: LE Credit Based Connection Request with the PSM, this end's CID, MTU 256, MPS 64 and one credit; the
+  response's CID, MTU, MPS and credits taken if the CID is a dynamic one not already this connection's, and the MTU and
+  MPS at least 23 and the MPS at most 65533. A request is answered with SPSM not supported if nothing listens on the
+  PSM (`l2cap::listen`, Zephyr's `bt_l2cap_server_register`), Invalid Source CID, Source CID Already Allocated, No
+  Resources (two channels at once, on all connections) or Unacceptable Parameters, as 4.23 has them. A Command Reject
+  of the request, from a peer without the mode, is a refusal too. A request unanswered for 2 s, Zephyr's RTX, is
+  given up on and its slot freed, `ChannelRefused`; an answer after that, or to nothing asked, is ignored, as Zephyr
+  ignores it. A success with a CID, MTU or MPS that isn't allowed leaves the peer with a channel this end can't name
+  to close, so the link's dropped, Unacceptable Connection Parameters, as Zephyr drops it.
+- Sending: an SDU no longer than the peer's MTU, and this end's 256, goes as K-frames each no longer than its MPS, the first with the SDU's
+  length in front, one credit each. The host's ACL queue is 16 packets of 27 bytes: a K-frame is cut into them only
+  when there's room for all of it, and the rest waits for Number of Completed Packets, or credits, as the next does.
+- Receiving: one SDU at a time, one credit at a time, as Zephyr gives them. A credit when the channel opens, another
+  after each K-frame that leaves the SDU unfinished, and another once the application has taken the whole of it
+  (`l2cap::recv`), which needs no event: `ChannelReceived` can be lost, to a full queue or a `wait_for` that wanted
+  something else, and the SDU waits for `recv` regardless, `l2cap::pending` saying it's there. So the peer never has more coming than the SDU being put back together holds, and that SDU's buffer
+  is the channel's own, 256 bytes. A K-frame with no credit, longer than this end's MPS, an SDU length over the MTU,
+  or more data than the SDU's length said, and credits past 65535 from the peer, close the channel, as 10.1 says
+  the receiver shall: Disconnection Request, and the channel's gone when it's answered.
+- Closing: Disconnection Request and Response either way; one for a CID that isn't there, or for a channel still
+  being asked for, which the peer has no CID of, is Command Rejected, Invalid CID in request, with the CIDs. This
+  end's request is done with when it's answered, Command Rejected, or unanswered for 2 s. The link lost closes every
+  channel on it. A credit indication of none is ignored, as Zephyr ignores it.
+
+`hermes::bluetooth::l2cap` has `listen`, `connect` (which waits for the answer), `send`, `recv`, `disconnect` and
+`info` and `pending`; `Event::ChannelConnected`, `ChannelRefused`, `ChannelReceived`, `ChannelSent` and `ChannelDisconnected` say what
+happened. Without `BT_L2CAP_DYNAMIC_CHANNEL` the module isn't built and the host Command Rejects a request for a channel,
+as before, and the host has no room for channels, `Host<0>`: each is some 540 bytes, two SDU buffers. The response
+timer is the host's `tick`, which the host's thread gives it at least every 250 ms when channels are built.
+
+The host is still made on the stack and moved into its static, some 20 KiB a copy, and these changes ran the 40 KiB
+main stacks of eight Bluetooth configurations into their guards, in `Controller::new`, beneath `enable`'s frame: that
+frame held the host's temporaries while the radio's driver made the controller. The host's made in a function of its
+own now, never inlined, and they're at 40 KiB again. Making it in place, which would need a `const` empty host or
+`unsafe`, isn't done.
+
+| Test | Nodes | What it shows |
+|---|---|---|
+| `tests/bluetooth:l2cap_central_test` | a central of Hermes's, Zephyr's `l2cap_echo` | the channel opened by Hermes, Zephyr's MTU 512, MPS 65 and one credit at a time; SDUs of 0, 1, 23, 61 to 65, 200 and 256 bytes each put back together by Zephyr, by its printed length and sum, and echoed in Hermes's 64-byte K-frames, compared here, the 200's with its event swallowed by a `wait_for` and found by `pending`; one of 257 refused as too long, not Busy, though Zephyr would take it; the channel closed by Hermes, which Zephyr prints |
+| `l2cap_peripheral_test` | an echo server of Hermes's, Zephyr's `l2cap_coc_initiator` | the channel opened by Zephyr with its MTU of 63, three greetings taken and echoed, which Zephyr prints, and the channel closed by Hermes, then the link |
+| `l2cap_test` | both of Hermes's | the central's SDUs echoed by Hermes's server |
+
+On the host, `kcore_bluetooth_test` has eight cases of `coc`, seven of two whole stacks on the simulated air and five
+of a host alone with its controller played by the test: a request unanswered given up on at 2 s and its late answer
+ignored, a close unanswered and one rejected, a Disconnection Request for a channel still asked for refused, a bad
+success dropping the link, and a host without room for channels. On the air: every
+length of SDU both ways and the next waiting for its credit until the last's taken; the same through an air that loses
+and corrupts; an SDU taken with its event missed; a PSM nobody listens on and an MPS of 22 refused; a peer that sends with no credit, a K-frame longer than
+the MPS and an SDU over the MTU, each closing the channel; and the link lost closing them.
+
+**What mutations found.** `ci/mutation_test.py ble3:` has 21: the capture written without its lock, caught only by
+`renode_air_test`'s assertion that the hook's text has the lock, as a race one run in ten can't be a test's failure,
+and a garbled line passed on; and of the channels a K-frame taken with no credit, one longer than the MPS, an SDU over the MTU, more than
+the SDU's length, credits never given back, a credit given while an SDU's untaken, sending with no credits, credits
+past 65535 taken, segmenting to this end's largest K-frame rather than the peer's MPS, and past the peer's MPS against
+Zephyr, which closes the channel, a PSM nobody listens on accepted and an MPS under 23 accepted; then, after review, a request nobody answers held for
+ever, a rejected close held, a Disconnection Request closing a channel still asked for, a bad success keeping the
+link, an SDU waiting unseen by `pending`, on the host and against Zephyr, and an SDU past this end's MTU but within
+Zephyr's 512 sent as Busy rather than too long, against Zephyr. All 21 are caught. Of the first 15 tried, four survived. Two were tests' gaps: a K-frame with no credit was only tried after a whole SDU, where
+the check that an SDU's untaken refuses it anyway, and a K-frame over the MPS only where it was also longer than its
+SDU, so either check caught it; each now has a case only it refuses. One was a mutation that changed nothing: segmenting
+to 65 against Zephyr, whose MPS is 65; 66 is caught. And sending with no credits, held against Zephyr, survived: Zephyr
+checks its credits, but counts one given back the moment it's handled a K-frame, before the next can come, so
+Hermes's sending ahead of them never shows on Renode. That one is held to the host's tests instead, which catch it,
+and isn't kept.
+
+**What's not here, and why.** The brief's order was these, then Data Length Extension, then security, extended
+advertising, GATT and the BT monitor; this round stopped after the first.
+
+- EATT (`BT_EATT`) needs the enhanced credit-based mode, L2CAP_CREDIT_BASED_CONNECTION_REQ and its several channels at
+  once, and ATT bearers on them: not cheap on top. *Absent*.
+- Data Length Extension (`BT_DATA_LEN_UPDATE`): the link layer's PDUs are 27 bytes everywhere, its queues (8 PDUs a
+  connection), the radio's DMA buffers, CCM, HCI's buffer size and the time it allows an exchange, so 251 is a change to
+  all of it. Zephyr v4.5 with `BT_CTLR_DATA_LENGTH_MAX=251`, built as above, is the stranger it would have; v2.6.0's
+  controller has `BT_CTLR_DATA_LENGTH_MAX` 27, and doesn't ask for more of a peer that says no feature for it, as this
+  link layer says none. 2M PHY stays a model of a model: Renode's medium times every packet at 1M. *Absent*.
+- Legacy pairing and passkeys, privacy and filter accept lists, extended advertising, prepared writes, Service Changed,
+  BAS, DIS and HIDS, and the BT monitor: *absent*, not begun. Of the strangers for them, v2.6.0's `peripheral_hr`
+  already has `BT_BAS`, `BT_DIS`, `BT_GATT_SERVICE_CHANGED`, legacy pairing's code and `BT_RPA`; Zephyr v4.5's
+  `peripheral_hids`, `peripheral_dis`, `peripheral_accept_list`, `peripheral_identity`, `extended_adv` and
+  `central_gatt_write` samples build the same way as this round's two. Linux's `btmon` is on this host.
+
 ## 8. Physical boards
 
 None yet. The nearest are the real boards of §7.47 and §7.62, built for the boards themselves and run on Renode's models of their SoCs and QEMU's of whole boards.
