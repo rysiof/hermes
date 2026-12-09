@@ -82,3 +82,11 @@ hermes_test(
     srcs = ["nesting.rs"],
     boards = ["qemu_arm64", "qemu_cortex_a15"],
 )
+
+# A level-sensitive line the AIA's APLIC has to send again, as it's still high after its handler. §7.72.
+hermes_test(
+    name = "aia_level",
+    srcs = ["aia_level.rs"],
+    boards = ["qemu_riscv64_aia", "qemu_riscv64_aia_smp"],
+    conf = "aia_level.conf",
+)

@@ -27,3 +27,12 @@
         };
     };
 };
+
+/* Intel's controllers by MSI-X, written to the first hart's interrupt file. */
+&e1000e0 {
+    interrupt-mode = "msix";
+};
+
+&igb0 {
+    interrupt-mode = "msix";
+};

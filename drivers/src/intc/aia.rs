@@ -60,16 +60,24 @@ fn file_write(select: usize, value: usize) {
     unsafe { asm!("csrw 0x350, {}", "csrw 0x351, {}", in(reg) select, in(reg) value, options(nostack)) };
 }
 
-/// The identity's enable bit, in its eie register: on RV64 only the even ones, of 64 bits each.
-fn enable_bit(line: u32) -> (usize, usize) {
+/// How many identities the files have, the first of which, 0, is never one.
+const IDS: usize = imsic::RISCV_NUM_IDS as usize + 1;
+
+/// Every identity on in the first hart's file, as the CSRs that reach a file are only its own hart's: a
+/// line is enabled from whichever CPU its driver runs on, so it's the APLIC's enable that says which are
+/// on. An identity that's only ever a PCIe device's message has nothing between: the device's own mask is
+/// what holds it. On RV64 the eie registers are the even ones, of 64 bits each.
+fn enable_every_identity() {
     let bits = usize::BITS as usize;
-    let line = line as usize;
-    (EIE0 + (line / bits) * (bits / 32), 1 << (line % bits))
+    for register in 0..IDS.div_ceil(bits) {
+        file_write(EIE0 + register * (bits / 32), usize::MAX);
+    }
 }
 
 pub fn init() {
     file_write(EIDELIVERY, 1);
     file_write(EITHRESHOLD, 0);
+    enable_every_identity();
     let page = FILE as u64 >> 12;
     write(MSIADDRCFG, page as u32);
     write(MSIADDRCFGH, (page >> 32) as u32 | HART_INDEX_WIDTH << 12);
@@ -85,9 +93,6 @@ pub fn enable(line: u32, _level: u32) {
             target(line).write_volatile(HART << TARGET_HART_SHIFT | line);
         }
     }
-    let (select, bit) = enable_bit(line);
-    // SAFETY: as in `file_write`, setting one bit.
-    unsafe { asm!("csrw 0x350, {}", "csrs 0x351, {}", in(reg) select, in(reg) bit, options(nostack)) };
     if line <= SOURCES {
         write(SETIENUM, line);
     }
@@ -97,9 +102,6 @@ pub fn disable(line: u32) {
     if line <= SOURCES {
         write(CLRIENUM, line);
     }
-    let (select, bit) = enable_bit(line);
-    // SAFETY: as in `file_write`, clearing one bit.
-    unsafe { asm!("csrw 0x350, {}", "csrc 0x351, {}", in(reg) select, in(reg) bit, options(nostack)) };
 }
 
 /// The most urgent identity pending and enabled, taken: writing mtopei is what clears it.

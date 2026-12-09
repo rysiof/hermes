@@ -24,7 +24,7 @@ properties:
       - "none"
     description: >
       How it interrupts: by MSI-X, by MSI, or by INTx, or not at all, to be looked at instead. A message
-      needs x86's local APIC; elsewhere it's INTx. Each falls back to the next the function has.
+      needs x86's local APIC or RISC-V's IMSIC (RISCV_AIA); elsewhere it's INTx. Each falls back to the next the function has.
   interrupts:
     required: true
   hermes,systim-jumps-on-timinca:
