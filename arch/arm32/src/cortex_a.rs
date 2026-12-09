@@ -159,9 +159,14 @@ mod board {
     use super::*;
 
     /// Gets another CPU going at `entry`, with `context` as what it finds in r0.
+    ///
+    /// # Safety
+    ///
+    /// As [`hermes_pm_cpu_ops::cpu_on`]'s.
     #[cfg(CONFIG_SMP)]
-    pub fn psci_cpu_on(cpu: usize, entry: usize, context: usize) -> bool {
-        hermes_pm_cpu_ops::cpu_on(cpu, entry, context).is_ok()
+    pub unsafe fn psci_cpu_on(cpu: usize, entry: usize, context: usize) -> bool {
+        // SAFETY: the caller's to say.
+        unsafe { hermes_pm_cpu_ops::cpu_on(cpu, entry, context) }.is_ok()
     }
 
     pub fn reset() {

@@ -17,8 +17,9 @@ const EXT_HSM: usize = 0x0048_534d;
 #[cfg(CONFIG_PM_CPU_OPS_SBI)]
 const EXT_SRST: usize = 0x5352_5354;
 
-/// One call, and the error and value that came back.
-pub fn ecall(extension: usize, function: usize, a0: usize, a1: usize, a2: usize) -> (isize, usize) {
+/// One call, and the error and value that came back. Not for outside the crate, which has the typed calls
+/// below: HSM's hart_start, by this, could start a hart anywhere.
+fn ecall(extension: usize, function: usize, a0: usize, a1: usize, a2: usize) -> (isize, usize) {
     let (error, value): (isize, usize);
     // SAFETY: a call to the firmware, which changes nothing of supervisor mode's but a0 and a1, and does
     // what the SBI says the call does, which each caller's arguments make safe.
@@ -67,11 +68,43 @@ fn error(code: isize) -> Error {
 
 /// Starts hart `hart` at `entry`, in supervisor mode with translation off, with its number in a0 and
 /// `context` in a1.
+///
+/// # Safety
+///
+/// `entry` is kernel code that expects to be started this way: on that CPU, at the kernel's privilege
+/// with translation off, and `context` as its first register says. Whatever `context` gives it, a stack
+/// above all, is free and that CPU's alone from now on. A CPU started anywhere else runs whatever is
+/// there with the kernel's privilege.
 #[cfg(CONFIG_PM_CPU_OPS_SBI)]
-pub fn cpu_on(hart: usize, entry: usize, context: usize) -> Result<(), Error> {
+pub unsafe fn cpu_on(hart: usize, entry: usize, context: usize) -> Result<(), Error> {
     match ecall(EXT_HSM, 0, hart, entry, context).0 {
         0 => Ok(()),
         code => Err(error(code)),
+    }
+}
+
+/// HSM's word for where a hart is: started, stopped, or on its way to either, or suspended.
+#[cfg(CONFIG_PM_CPU_OPS_SBI)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HartState {
+    Started,
+    Stopped,
+    StartPending,
+    StopPending,
+    /// Suspended, or on its way in or out of it: SBI's 4 to 6.
+    Suspended,
+}
+
+/// Where hart `hart` is, by HSM's hart_get_status, or the error if it has no such hart.
+#[cfg(CONFIG_PM_CPU_OPS_SBI)]
+pub fn hart_state(hart: usize) -> Result<HartState, Error> {
+    match ecall(EXT_HSM, 2, hart, 0, 0) {
+        (0, 0) => Ok(HartState::Started),
+        (0, 1) => Ok(HartState::Stopped),
+        (0, 2) => Ok(HartState::StartPending),
+        (0, 3) => Ok(HartState::StopPending),
+        (0, _) => Ok(HartState::Suspended),
+        (code, _) => Err(error(code)),
     }
 }
 

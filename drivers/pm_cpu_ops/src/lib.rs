@@ -10,7 +10,8 @@
 //! how each machine is asked. See §7.72 of docs/DESIGN.md.
 //!
 //! ```ignore
-//! hermes_pm_cpu_ops::cpu_on(1, entry, stack_top)?;
+//! // SAFETY: `entry` is the port's code for a CPU it starts, and `stack_top` a stack only that CPU uses.
+//! unsafe { hermes_pm_cpu_ops::cpu_on(1, entry, stack_top) }?;
 //! hermes_pm_cpu_ops::system_reset(false);
 //! ```
 #![no_std]
@@ -26,7 +27,7 @@ pub use psci::{cpu_off, cpu_on, system_off, system_reset, version};
 #[cfg(CONFIG_RISCV_S_MODE_EXTERNAL_SBI)]
 pub mod sbi;
 #[cfg(CONFIG_PM_CPU_OPS_SBI)]
-pub use sbi::{cpu_off, cpu_on, system_off, system_reset, version};
+pub use sbi::{HartState, cpu_off, cpu_on, hart_state, system_off, system_reset, version};
 
 /// What the firmware said when it didn't do what it was asked. Each interface's own codes, mapped to
 /// what they have in common; anything else is kept as it came.

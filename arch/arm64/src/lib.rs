@@ -1138,7 +1138,9 @@ unsafe impl Arch for Cpu {
     /// By the firmware, PSCI's CPU_ON through `PM_CPU_OPS`, with its stack in what comes back in x0.
     #[cfg(CONFIG_SMP)]
     fn start_cpu(cpu: usize, stack_top: *mut u8) -> bool {
-        hermes_pm_cpu_ops::cpu_on(cpu, __secondary_start as *const () as usize, stack_top as usize).is_ok()
+        // SAFETY: `__secondary_start` is where the port has a CPU start, from PSCI, with its stack in x0,
+        // which is the kernel's boot stack for that CPU alone.
+        unsafe { hermes_pm_cpu_ops::cpu_on(cpu, __secondary_start as *const () as usize, stack_top as usize) }.is_ok()
     }
 
     #[cfg(CONFIG_SMP)]

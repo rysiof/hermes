@@ -543,7 +543,9 @@ unsafe impl Arch for Cpu {
         unsafe extern "C" {
             fn __secondary_start();
         }
-        super::cortex_a::psci_cpu_on(cpu, __secondary_start as *const () as usize, stack_top as usize & !15)
+        // SAFETY: `__secondary_start` is where the port has a CPU start, with its stack in r0, which is
+        // the kernel's boot stack for that CPU alone.
+        unsafe { super::cortex_a::psci_cpu_on(cpu, __secondary_start as *const () as usize, stack_top as usize & !15) }
     }
 
     #[cfg(CONFIG_SMP)]

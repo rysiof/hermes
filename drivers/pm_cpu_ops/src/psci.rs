@@ -40,14 +40,18 @@ const SYSTEM_RESET: u32 = 0x8400_0009;
 fn call(function: u32, a1: usize, a2: usize, a3: usize) -> isize {
     let result: isize;
     // SAFETY: a firmware call. What it does is what PSCI says `function` does, which each caller's
-    // arguments make safe; it changes no register but the four it's given.
+    // arguments make safe. SMCCC 1.0 lets it change x0 to x17, which are all marked so.
     unsafe {
         if HVC {
             asm!("hvc #0", inlateout("x0") function as usize => result, inlateout("x1") a1 => _,
-                 inlateout("x2") a2 => _, inlateout("x3") a3 => _);
+                 inlateout("x2") a2 => _, inlateout("x3") a3 => _, out("x4") _, out("x5") _, out("x6") _,
+                 out("x7") _, out("x8") _, out("x9") _, out("x10") _, out("x11") _, out("x12") _,
+                 out("x13") _, out("x14") _, out("x15") _, out("x16") _, out("x17") _);
         } else {
             asm!("smc #0", inlateout("x0") function as usize => result, inlateout("x1") a1 => _,
-                 inlateout("x2") a2 => _, inlateout("x3") a3 => _);
+                 inlateout("x2") a2 => _, inlateout("x3") a3 => _, out("x4") _, out("x5") _, out("x6") _,
+                 out("x7") _, out("x8") _, out("x9") _, out("x10") _, out("x11") _, out("x12") _,
+                 out("x13") _, out("x14") _, out("x15") _, out("x16") _, out("x17") _);
         }
     }
     result
@@ -57,7 +61,7 @@ fn call(function: u32, a1: usize, a2: usize, a3: usize) -> isize {
 #[cfg(target_arch = "arm")]
 fn call(function: u32, a1: usize, a2: usize, a3: usize) -> isize {
     let result: isize;
-    // SAFETY: as above.
+    // SAFETY: as above. On AArch32, SMCCC lets it change r0 to r3 only.
     unsafe {
         if HVC {
             asm!(".inst 0xe1400070", inlateout("r0") function as usize => result, inlateout("r1") a1 => _,
@@ -89,7 +93,14 @@ pub fn version() -> u32 {
 
 /// Starts the CPU whose MPIDR affinity is `cpu` at `entry`, at the kernel's level with its MMU off,
 /// with `context` in its first register.
-pub fn cpu_on(cpu: usize, entry: usize, context: usize) -> Result<(), Error> {
+///
+/// # Safety
+///
+/// `entry` is kernel code that expects to be started this way: on that CPU, at the kernel's privilege
+/// with translation off, and `context` as its first register says. Whatever `context` gives it, a stack
+/// above all, is free and that CPU's alone from now on. A CPU started anywhere else runs whatever is
+/// there with the kernel's privilege.
+pub unsafe fn cpu_on(cpu: usize, entry: usize, context: usize) -> Result<(), Error> {
     match call(CPU_ON, cpu, entry, context) {
         0 => Ok(()),
         code => Err(error(code)),

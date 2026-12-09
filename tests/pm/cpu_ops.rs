@@ -44,12 +44,14 @@ hermes::ktest! {
     // CPU 0 is running this.
     fn starting_a_cpu_thats_on_is_refused() {
         let expected = if ONLY_OFF_AND_RESET { Error::NotSupported } else { Error::AlreadyOn };
-        assert_eq!(hermes_pm_cpu_ops::cpu_on(0, nowhere as *const () as usize, 0), Err(expected));
+        // SAFETY: CPU 0 is running, so the firmware refuses, and nothing starts at `nowhere`.
+        assert_eq!(unsafe { hermes_pm_cpu_ops::cpu_on(0, nowhere as *const () as usize, 0) }, Err(expected));
     }
 
     fn starting_a_cpu_that_isnt_there_is_refused() {
         let expected = if ONLY_OFF_AND_RESET { Error::NotSupported } else { Error::InvalidParameters };
-        assert_eq!(hermes_pm_cpu_ops::cpu_on(64, nowhere as *const () as usize, 0), Err(expected));
+        // SAFETY: there's no CPU 64, so the firmware refuses, and nothing starts at `nowhere`.
+        assert_eq!(unsafe { hermes_pm_cpu_ops::cpu_on(64, nowhere as *const () as usize, 0) }, Err(expected));
     }
 
     fn the_firmware_has_what_the_kernel_asks_for() {

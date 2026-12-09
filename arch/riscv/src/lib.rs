@@ -33,6 +33,10 @@ compile_error!("the Rust target has D: the board's defconfig needs CONFIG_RISCV_
     CONFIG_CPU_HAS_FPU_DOUBLE_PRECISION
 ))]
 compile_error!("CONFIG_RISCV_ISA_EXT_D=y, but the Rust target has no D");
+#[cfg(all(CONFIG_SMP, CONFIG_RISCV_S_MODE_EXTERNAL_SBI, CONFIG_USERSPACE))]
+compile_error!(
+    "user mode with SMP under the firmware: tp is the hart's number, and a trap from user mode would find the user's"
+);
 #[cfg(all(CONFIG_FPU, CONFIG_RISCV_ISA_EXT_H))]
 compile_error!("CONFIG_FPU=y with the hypervisor extension: guests' FP registers aren't kept apart from the host's");
 
@@ -147,6 +151,7 @@ xlen_asm!(
     .equ HERMES_SBI, {sbi}
     .equ HERMES_TP_CPU, {sbi} && {smp}
     .equ SBI_EXT_HSM, 0x48534d
+    .equ SBI_EXT_DBCN, 0x4442434e
     .equ SUPERVISOR_SUM, 1 << 18
     # RV32E has no registers from x16 up, and ilp32e's a0 to a5 are all that it passes in registers.
     .equ HERMES_RV32E, {rv32e}
@@ -276,11 +281,22 @@ _start:
     li a6, 0
     li a7, SBI_EXT_HSM
     ecall
+    bnez a0, 3f
     li a6, 1
     li a7, SBI_EXT_HSM
     ecall
 5:  wfi
     j 5b
+    # Hart 0 wouldn't start: nothing will boot, so it's said, byte by byte on the firmware's debug console,
+    # before this stops here for good. The image's own console isn't set up, and isn't this hart's.
+3:  la t2, __sbi_no_boot_hart
+4:  lbu a0, 0(t2)
+    beqz a0, 5b
+    li a6, 2
+    li a7, SBI_EXT_DBCN
+    ecall
+    addi t2, t2, 1
+    j 4b
 1:
     # Its number, which the kernel keeps in tp, as supervisor mode can't read mhartid.
     mv tp, zero
@@ -364,6 +380,13 @@ __s_start:
     call hermes_boot
 5:  wfi
     j 5b
+
+    .if HERMES_SBI
+    .section .rodata.boot, "a"
+__sbi_no_boot_hart:
+    .asciz "hermes: HSM won't start hart 0, which the kernel boots on\n"
+    .section .text.boot, "ax"
+    .endif
 
     .if HERMES_SBI && HERMES_SMP
     # Where HSM starts each other hart, in supervisor mode with translation off, with its number in a0
@@ -1250,17 +1273,42 @@ unsafe impl Arch for Cpu {
     }
 
     /// By the firmware: HSM's hart_start, through `PM_CPU_OPS`, with its stack in what it finds in a1.
+    ///
+    /// A hart that won the firmware's lottery and isn't hart 0 starts hart 0 and then stops itself, as two
+    /// calls: see `_start`. Hart 0 can get here before the second has happened, when HSM still has that
+    /// hart started. So a hart that's already on is waited for, as long as HSM says it's on its way to
+    /// stopped, or is, and asked again once it has.
     #[cfg(all(CONFIG_SMP, CONFIG_RISCV_S_MODE_EXTERNAL_SBI))]
     fn start_cpu(cpu: usize, stack_top: *mut u8) -> bool {
+        use hermes_pm_cpu_ops::{Error, HartState, hart_state};
         unsafe extern "C" {
             fn __sbi_secondary_start();
         }
-        hermes_pm_cpu_ops::cpu_on(
-            cpu,
-            __sbi_secondary_start as *const () as usize,
-            stack_top as usize & !15,
-        )
-        .is_ok()
+        const POLLS: u32 = 1_000_000;
+        let start = || {
+            // SAFETY: `__sbi_secondary_start` is where the port has a hart start, from HSM, with its stack
+            // in a1, which is the kernel's boot stack for that hart alone.
+            unsafe {
+                hermes_pm_cpu_ops::cpu_on(
+                    cpu,
+                    __sbi_secondary_start as *const () as usize,
+                    stack_top as usize & !15,
+                )
+            }
+        };
+        match start() {
+            Ok(()) => return true,
+            Err(Error::AlreadyOn) => {}
+            Err(_) => return false,
+        }
+        for _ in 0..POLLS {
+            match hart_state(cpu) {
+                Ok(HartState::Stopped) => return start().is_ok(),
+                Ok(HartState::StopPending | HartState::Started) => core::hint::spin_loop(),
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// There's no firmware to ask. Every hart started when the machine did, and has been waiting at reset.
