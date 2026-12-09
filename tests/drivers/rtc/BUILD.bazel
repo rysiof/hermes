@@ -3,7 +3,7 @@ load("//build:registry.bzl", "DISK_ARGS")
 
 # Every board with a clock. The Cortex-M3's machine has none. An alarm or a leap day takes seconds
 # of real time, and there are many of them.
-_BOARDS = ["native_sim", "qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_x86_64"]
+_BOARDS = ["native_sim", "qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_riscv64_aia", "qemu_x86_64"]
 
 hermes_test(
     name = "rtc",

@@ -1,0 +1,2 @@
+/dts-v1/;
+#include "../qemu_riscv64_opensbi/board.dts"

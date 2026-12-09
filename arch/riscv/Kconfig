@@ -65,6 +65,19 @@ config RISCV_S_MODE
 	  Selected by what needs it: page tables. The shim hands everything it can to supervisor mode,
 	  and is called with ecall for what it can't, which is the machine timer and leaving.
 
+config RISCV_S_MODE_EXTERNAL_SBI
+	bool "Supervisor mode under firmware such as OpenSBI, rather than on the shim"
+	depends on RISCV_S_MODE && RISCV_ISA_RV64I
+	depends on !RISCV_ISA_EXT_H && !ENTROPY_RISCV_ZKR
+	help
+	  Set by the board's defconfig, as Zephyr's: the image is started in supervisor mode,
+	  at 0x80200000 on QEMU's virt with -bios default, by firmware that has done all of
+	  machine mode's setting up and stays there. The shim isn't built. The timer is set by
+	  SBI's TIME extension and read from the time CSR, as the CLINT is the firmware's alone;
+	  another hart is interrupted by the IPI extension; and harts are started, and the
+	  machine reset and turned off, by PM_CPU_OPS_SBI. With SMP, each hart's number is kept
+	  in tp, as supervisor mode can't read mhartid. See section 7.72 of docs/DESIGN.md.
+
 config RISCV_HAS_NESTED_INTERRUPTS
 	bool
 	select ARCH_HAS_NESTED_INTERRUPTS
@@ -94,6 +107,7 @@ config RISCV_PMP
 	bool "RISC-V PMP"
 	default y
 	depends on DT_HAS_RISCV_PMP_ENABLED
+	depends on !RISCV_S_MODE
 	select CPU_HAS_MPU
 	select MPU
 	select ARCH_HAS_USERSPACE
@@ -151,10 +165,20 @@ config RISCV_MMU
 	select RISCV_S_MODE
 	select CPU_HAS_MMU
 	select MMU
-	select ARCH_HAS_USERSPACE
-	select ARCH_HAS_DEMAND_PAGING
+	select ARCH_HAS_USERSPACE if !SMP
+	select ARCH_HAS_DEMAND_PAGING if !SMP
 	help
-	  Not Zephyr's, which has no RISC-V MMU.
+	  Not Zephyr's, which has no RISC-V MMU. With SMP, which is only under the firmware,
+	  there's no user mode: the trap path's maps and tp aren't each hart's own.
+
+config RISCV_MMU_SV48
+	bool "Sv48: four levels of page tables rather than Sv39's three"
+	depends on RISCV_MMU && RISCV_ISA_RV64I
+	help
+	  Zephyr's name. 256 TiB of virtual addresses, by a fourth level of tables above
+	  Sv39's, whose entries are the same. satp's mode is 9 rather than 8; a hart without
+	  Sv48 leaves satp Bare when it's asked for, which the kernel checks for once it's
+	  written satp, and stops if so. See section 7.72 of docs/DESIGN.md.
 
 config RISCV_SEMIHOSTING_EXIT
 	bool "End the machine by semihosting"

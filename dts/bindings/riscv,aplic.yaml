@@ -1,0 +1,18 @@
+description: >-
+  RISC-V AIA's Advanced Platform-Level Interrupt Controller: wired lines, sent in MSI delivery mode as
+  messages to an IMSIC. The machine-level domain, as the kernel in machine mode has it.
+compatible: "riscv,aplic"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupt-controller:
+    type: boolean
+    required: true
+  "#interrupt-cells":
+    type: int
+    const: 2
+  riscv,num-sources:
+    type: int
+    required: true
+interrupt-cells: [irq, priority]

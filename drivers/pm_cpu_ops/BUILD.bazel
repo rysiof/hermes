@@ -1,0 +1,11 @@
+load("//build:rust.bzl", "hermes_rust_library")
+
+# Zephyr's drivers/pm_cpu_ops: how CPUs are turned on and the machine reset or turned off, by the firmware
+# beneath the kernel. Below the ports, which call it, so it isn't part of //drivers, which is above them.
+hermes_rust_library(
+    name = "pm_cpu_ops",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "hermes_pm_cpu_ops",
+    crate_root = "src/lib.rs",
+    visibility = ["//visibility:public"],
+)

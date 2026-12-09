@@ -276,6 +276,13 @@ _RISCV_BOARDS = {
         "qemu_args": ["-machine", "virt", "-bios", "none", "-m", "64M"],
         "exit": "sifive_test",
     },
+    # As qemu_riscv64_sv39, with Sv48's four levels, and mappings above what Sv39 reaches: §7.72.
+    "qemu_riscv64_sv48": {
+        "platform": "//build/platforms:riscv64",
+        "qemu": "qemu-system-riscv64",
+        "qemu_args": ["-machine", "virt", "-bios", "none", "-m", "64M"],
+        "exit": "sifive_test",
+    },
     # RV32E: 16 registers, and no atomic instructions. QEMU's rv32e has none of the rest unless asked.
     "qemu_riscv32e": {
         "platform": "//build/platforms:riscv32e",
@@ -312,6 +319,21 @@ _RISCV_BOARDS = {
         "qemu_args": ["-machine", "virt", "-bios", "none", "-m", "64M"],
         "exit": "sifive_test",
     },
+    # The AIA in the PLIC's place: the APLIC sending each wired line to the IMSIC as a message. §7.72.
+    "qemu_riscv64_aia": {
+        "platform": "//build/platforms:riscv64",
+        "qemu": "qemu-system-riscv64",
+        "qemu_args": ["-machine", "virt,aia=aplic-imsic", "-bios", "none", "-m", "64M"],
+        "exit": "sifive_test",
+    },
+    # The kernel in supervisor mode under QEMU's own OpenSBI, rather than the shim: SBI for the timer,
+    # and PM_CPU_OPS_SBI's SRST to reset and turn off. See §7.72 of the design.
+    "qemu_riscv64_opensbi": {
+        "platform": "//build/platforms:riscv64",
+        "qemu": "qemu-system-riscv64",
+        "qemu_args": ["-machine", "virt", "-bios", "default", "-m", "64M"],
+        "exit": "sifive_test",
+    },
 }
 
 # Several CPUs at once, really at once. They run the same tests as PORT_BOARDS can only where those tests
@@ -330,6 +352,18 @@ _SMP_BOARDS = {
     "qemu_riscv64_smp": dict(
         BOARDS["qemu_riscv64"],
         qemu_args = BOARDS["qemu_riscv64"]["qemu_args"] + ["-smp", "4"] + _MTTCG,
+        cpus = 4,
+    ),
+    # The AIA, with an interrupt file for each hart: §7.72.
+    "qemu_riscv64_aia_smp": dict(
+        _RISCV_BOARDS["qemu_riscv64_aia"],
+        qemu_args = _RISCV_BOARDS["qemu_riscv64_aia"]["qemu_args"] + ["-smp", "4"] + _MTTCG,
+        cpus = 4,
+    ),
+    # OpenSBI holds three of them, until HSM's hart_start asks for each: §7.72.
+    "qemu_riscv64_opensbi_smp": dict(
+        _RISCV_BOARDS["qemu_riscv64_opensbi"],
+        qemu_args = _RISCV_BOARDS["qemu_riscv64_opensbi"]["qemu_args"] + ["-smp", "4"] + _MTTCG,
         cpus = 4,
     ),
     # Three of them wait for a message from the first in real mode, as PCs do.
@@ -589,13 +623,13 @@ BOARDS[SIM_BOARD] = {
 ALL_BOARDS = ALL_QEMU_BOARDS + [SIM_BOARD]
 
 # RISC-V with the kernel in supervisor mode, and so page tables. The others are in machine mode, with PMP.
-RISCV_S_BOARDS = ["qemu_riscv32_sv32", "qemu_riscv64_sv39"]
+RISCV_S_BOARDS = ["qemu_riscv32_sv32", "qemu_riscv64_opensbi", "qemu_riscv64_sv39", "qemu_riscv64_sv48"]
 
 # With the hypervisor extension, which the kernel has guests by: see §7.48 of the design.
 HYP_BOARDS = ["qemu_riscv64_hyp"]
 
 # RISC-V with a PLIC, one hart to the kernel, and RISCV_NESTED_INTERRUPTS to ask for: see §7.63.
-RISCV_NESTED_BOARDS = ["qemu_riscv32", "qemu_riscv64"] + sorted(_RISCV_BOARDS.keys()) + ["hifive1_revb"]
+RISCV_NESTED_BOARDS = ["qemu_riscv32", "qemu_riscv64"] + sorted([b for b in _RISCV_BOARDS.keys() if b != "qemu_riscv64_aia"]) + ["hifive1_revb"]
 # Those of QEMU's `virt`, with the Goldfish RTC as a PLIC source that software can raise.
 RISCV_VIRT_NESTED_BOARDS = [b for b in RISCV_NESTED_BOARDS if b not in ["qemu_riscv32_xip", "qemu_sifive_u", "hifive1_revb"]]
 
@@ -643,7 +677,7 @@ VIRTIO_MMIO_ARGS = ["-global", "virtio-mmio.force-legacy=false"]
 _VIRTIO_DRIVE = ["-drive", "if=none,id=disk0,format=raw,file={file}"]
 _VIRTIO_BLK_MMIO = VIRTIO_MMIO_ARGS + ["-device", "virtio-blk-device,drive=disk0"] + _VIRTIO_DRIVE
 _VIRTIO_BLK_PCI = ["-device", "virtio-blk-pci,drive=disk0"] + _VIRTIO_DRIVE
-_VIRTIO_MMIO_BOARDS = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_riscv32_sv32", "qemu_riscv64_sv39"]
+_VIRTIO_MMIO_BOARDS = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_riscv32_sv32", "qemu_riscv64_aia", "qemu_riscv64_sv39"]
 
 # How each board attaches each kind of storage to QEMU, for tests with a `disk`. Boards left out
 # have nothing to attach it to. There's no eMMC here: QEMU only offers it built into a few machines'

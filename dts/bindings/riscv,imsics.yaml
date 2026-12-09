@@ -1,0 +1,11 @@
+description: >-
+  RISC-V AIA's Incoming MSI Controller: an interrupt file per hart, each a page from `reg`, at the level the
+  kernel runs at. What's written to a file's first word becomes pending there as that identity.
+compatible: "riscv,imsics"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  riscv,num-ids:
+    type: int
+    required: true

@@ -40,6 +40,8 @@ pub trait Controller {
     fn send_ipi(_cpu: usize) {}
 }
 
+#[cfg(CONFIG_RISCV_AIA)]
+pub mod aia;
 #[cfg(CONFIG_INTC_BCM2836)]
 pub mod bcm2836;
 #[cfg(any(CONFIG_INTC_GICV2, CONFIG_INTC_GICV3))]
@@ -56,7 +58,7 @@ pub mod irqmp;
 pub mod mips_cp0;
 #[cfg(CONFIG_INTC_NVIC)]
 pub mod nvic;
-#[cfg(CONFIG_INTC_PLIC)]
+#[cfg(any(CONFIG_INTC_PLIC, CONFIG_RISCV_AIA))]
 pub mod plic;
 #[cfg(CONFIG_SIM_DEVICES)]
 pub mod sim;
@@ -64,6 +66,10 @@ pub mod sim;
 pub mod xtensa_core;
 
 macro_rules! intc_type {
+    (riscv_aplic, $node:ident) => {
+        /// The controller named by `chosen { hermes,intc }`: the PLIC's, with the AIA's external lines.
+        pub type Intc = plic::Plic;
+    };
     (sifive_plic_1_0_0, $node:ident) => {
         /// The controller named by `chosen { hermes,intc }`.
         pub type Intc = plic::Plic;

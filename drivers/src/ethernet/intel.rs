@@ -33,9 +33,25 @@ const TX_STAMP_POLLS: u32 = 1000;
 #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
 mod message {
     /// The local APIC's address for messages, with the destination's ID in bits 12 and up.
-    pub const ADDRESS: u64 = 0xfee0_0000;
+    const ADDRESS: u64 = 0xfee0_0000;
     /// A line's vector, as the local APIC's interrupt controller numbers them.
     pub const FIRST_VECTOR: u32 = 32;
+
+    /// This CPU's local APIC.
+    pub fn address() -> u64 {
+        ADDRESS | u64::from(crate::timer::lapic::id()) << 12
+    }
+}
+
+/// With RISC-V's AIA: the first hart's interrupt file, where the identity is the line's own number. §7.72.
+#[cfg(CONFIG_RISCV_AIA)]
+mod message {
+    /// A line's message is an identity of its own, past the wired lines'.
+    pub const FIRST_VECTOR: u32 = crate::intc::aia::MSI_BASE;
+
+    pub fn address() -> u64 {
+        crate::intc::aia::FILE as u64
+    }
 }
 
 /// A controller, or nothing if it isn't there.
@@ -44,7 +60,10 @@ pub struct Card {
     instance: usize,
     bar_address: usize,
     /// The line its interrupt comes in at, which only a message needs to be told.
-    #[cfg_attr(not(any(target_arch = "x86_64", target_arch = "x86")), allow(dead_code))]
+    #[cfg_attr(
+        not(any(target_arch = "x86_64", target_arch = "x86", CONFIG_RISCV_AIA)),
+        allow(dead_code)
+    )]
     line: u32,
     mode: InterruptMode,
     timinca_jumps: bool,
@@ -70,9 +89,11 @@ const fn mode_of(name: &str) -> InterruptMode {
         b"none" => InterruptMode::None,
         _ => InterruptMode::Intx,
     };
-    // A message needs something to send it to, and only x86's local APIC is that here.
+    // A message needs something to send it to: x86's local APIC, or RISC-V's IMSIC.
     match mode {
-        InterruptMode::MsiX | InterruptMode::Msi if !cfg!(any(target_arch = "x86_64", target_arch = "x86")) => {
+        InterruptMode::MsiX | InterruptMode::Msi
+            if !cfg!(any(target_arch = "x86_64", target_arch = "x86", CONFIG_RISCV_AIA)) =>
+        {
             InterruptMode::Intx
         }
         mode => mode,
@@ -152,9 +173,9 @@ impl Card {
     ) -> Result<InterruptMode, i32> {
         let _ = table;
         match self.mode {
-            #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+            #[cfg(any(target_arch = "x86_64", target_arch = "x86", CONFIG_RISCV_AIA))]
             InterruptMode::MsiX => {
-                let address = message::ADDRESS | u64::from(crate::timer::lapic::id()) << 12;
+                let address = message::address();
                 let vector = self.line + message::FIRST_VECTOR;
                 if table.is_none() {
                     return self.fall_back(bdf, address, vector);
@@ -166,9 +187,9 @@ impl Card {
                 }
                 Ok(InterruptMode::MsiX)
             }
-            #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+            #[cfg(any(target_arch = "x86_64", target_arch = "x86", CONFIG_RISCV_AIA))]
             InterruptMode::Msi => {
-                let address = message::ADDRESS | u64::from(crate::timer::lapic::id()) << 12;
+                let address = message::address();
                 self.fall_back(bdf, address, self.line + message::FIRST_VECTOR)
             }
             InterruptMode::None => {
@@ -184,7 +205,7 @@ impl Card {
     }
 
     /// MSI if it has it, and INTx if not.
-    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+    #[cfg(any(target_arch = "x86_64", target_arch = "x86", CONFIG_RISCV_AIA))]
     fn fall_back(&self, bdf: hermes_kcore::pcie::Bdf, address: u64, vector: u32) -> Result<InterruptMode, i32> {
         match pcie::enable_msi(bdf, address, vector as u16) {
             Ok(()) => Ok(InterruptMode::Msi),

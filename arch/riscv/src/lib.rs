@@ -33,6 +33,10 @@ compile_error!("the Rust target has D: the board's defconfig needs CONFIG_RISCV_
     CONFIG_CPU_HAS_FPU_DOUBLE_PRECISION
 ))]
 compile_error!("CONFIG_RISCV_ISA_EXT_D=y, but the Rust target has no D");
+#[cfg(all(CONFIG_SMP, CONFIG_RISCV_S_MODE_EXTERNAL_SBI, CONFIG_USERSPACE))]
+compile_error!(
+    "user mode with SMP under the firmware: tp is the hart's number, and a trap from user mode would find the user's"
+);
 #[cfg(all(CONFIG_FPU, CONFIG_RISCV_ISA_EXT_H))]
 compile_error!("CONFIG_FPU=y with the hypervisor extension: guests' FP registers aren't kept apart from the host's");
 
@@ -143,6 +147,12 @@ mod csr {
 xlen_asm!(
     r#"
     .equ HERMES_S_MODE, {s_mode}
+    # Under firmware, with SBI to ask: RISCV_S_MODE_EXTERNAL_SBI. With SMP, tp is then the hart's number.
+    .equ HERMES_SBI, {sbi}
+    .equ HERMES_TP_CPU, {sbi} && {smp}
+    .equ SBI_EXT_HSM, 0x48534d
+    .equ SBI_EXT_DBCN, 0x4442434e
+    .equ SUPERVISOR_SUM, 1 << 18
     # RV32E has no registers from x16 up, and ilp32e's a0 to a5 are all that it passes in registers.
     .equ HERMES_RV32E, {rv32e}
     .equ HERMES_MM, {mm}
@@ -230,7 +240,11 @@ xlen_asm!(
 
     .macro IRQ_STACK_TOP
     .if HERMES_SMP
+    .if HERMES_TP_CPU
+    mv t0, tp
+    .else
     csrr t0, mhartid
+    .endif
     addi t0, t0, 1
     li t1, ISR_STACK_SIZE
     mul t0, t0, t1
@@ -252,14 +266,51 @@ xlen_asm!(
     .section .text.boot, "ax"
     .global _start
 _start:
+    .if HERMES_SBI
+    # Started in supervisor mode by the firmware, with this hart's number in a0. The firmware picks
+    # whichever hart it likes to start here, and the kernel boots on its own: if this isn't that one,
+    # HSM starts that one here, and stops this, until the kernel asks for it by HSM too.
+    csrw sie, zero
+    li t0, SUPERVISOR_SUM
+    csrw sstatus, t0
+    li t1, {boot_hart}
+    beq a0, t1, 1f
+    mv a0, t1
+    la a1, _start
+    li a2, 0
+    li a6, 0
+    li a7, SBI_EXT_HSM
+    ecall
+    bnez a0, 3f
+    li a6, 1
+    li a7, SBI_EXT_HSM
+    ecall
+5:  wfi
+    j 5b
+    # Hart 0 wouldn't start: nothing will boot, so it's said, byte by byte on the firmware's debug console,
+    # before this stops here for good. The image's own console isn't set up, and isn't this hart's.
+3:  la t2, __sbi_no_boot_hart
+4:  lbu a0, 0(t2)
+    beqz a0, 5b
+    li a6, 2
+    li a7, SBI_EXT_DBCN
+    ecall
+    addi t2, t2, 1
+    j 4b
+1:
+    # Its number, which the kernel keeps in tp, as supervisor mode can't read mhartid.
+    mv tp, zero
+    .else
     csrw mie, zero
     csrw mstatus, zero
+    .endif
     .if HERMES_FPU
     # On, from the first instruction of Rust, which may use it anywhere, and with nothing in it.
-    FS_SET mstatus, FS_INITIAL
+    FS_SET {status}, FS_INITIAL
     FP_ZERO_ALL
-    FS_SET mstatus, FS_INITIAL
+    FS_SET {status}, FS_INITIAL
     .endif
+    .if !HERMES_SBI
     # A machine can start every hart here, and the kernel uses one. This is the end of the others.
     csrr t0, mhartid
     li t1, {boot_hart}
@@ -292,8 +343,9 @@ _start:
     .endif
 5:  wfi
     j 5b
+    .endif
 6:
-    .if HERMES_S_MODE
+    .if HERMES_S_MODE && !HERMES_SBI
     j __shim_start
     .global __s_start
 __s_start:
@@ -328,6 +380,31 @@ __s_start:
     call hermes_boot
 5:  wfi
     j 5b
+
+    .if HERMES_SBI
+    .section .rodata.boot, "a"
+__sbi_no_boot_hart:
+    .asciz "hermes: HSM won't start hart 0, which the kernel boots on\n"
+    .section .text.boot, "ax"
+    .endif
+
+    .if HERMES_SBI && HERMES_SMP
+    # Where HSM starts each other hart, in supervisor mode with translation off, with its number in a0
+    # and what `Cpu::start_cpu` gave it in a1, which is its stack. Its number stays in tp from now on.
+    .global __sbi_secondary_start
+__sbi_secondary_start:
+    csrw sie, zero
+    li t0, SUPERVISOR_SUM
+    csrw sstatus, t0
+    mv tp, a0
+    mv sp, a1
+    .option push
+    .option norelax
+    la gp, __global_pointer$
+    .option pop
+    csrw {scratch}, zero
+    call hermes_secondary_main
+    .endif
 
     # Saved on the interrupted stack: every register a Rust handler may clobber, s0 to
     # remember that stack, the trap CSRs, and what may hold anything after user mode.
@@ -608,7 +685,10 @@ __trap_entry:
     .endif
 7:
     LX gp, SLOT_GP(sp)
+    .if !HERMES_TP_CPU
+    # With tp the hart's number, it's this hart's, not whichever one the trap was taken on.
     LX tp, SLOT_TP(sp)
+    .endif
     LX ra, 0*XLEN(sp)
     LX t0, 1*XLEN(sp)
     LX t1, 2*XLEN(sp)
@@ -724,6 +804,7 @@ __thread_start:
     "#,
     thread_main = sym hermes_thread_main,
     s_mode = const cfg!(CONFIG_RISCV_S_MODE) as u32,
+    sbi = const cfg!(CONFIG_RISCV_S_MODE_EXTERNAL_SBI) as u32,
     rv32e = const cfg!(CONFIG_RISCV_ISA_RV32E) as u32,
     mm = const cfg!(CONFIG_MM) as u32,
     pmp_guard = const cfg!(CONFIG_PMP_STACK_GUARD) as u32,
@@ -747,9 +828,9 @@ __thread_start:
 
 /// Where each hart's software interrupt register is, for those that have them looked at. Harts have to
 /// be told by that when they're started: see `Cpu::start_cpu`.
-#[cfg(CONFIG_SMP)]
+#[cfg(all(CONFIG_SMP, not(CONFIG_RISCV_S_MODE_EXTERNAL_SBI)))]
 const CLINT_MSIP: usize = hermes_dt::labels::clint::REG_ADDR;
-#[cfg(not(CONFIG_SMP))]
+#[cfg(any(not(CONFIG_SMP), CONFIG_RISCV_S_MODE_EXTERNAL_SBI))]
 const CLINT_MSIP: usize = 0;
 
 #[cfg(CONFIG_SMP)]
@@ -771,7 +852,7 @@ static mut __smp_irq_stacks: IrqStacks =
 
 /// What a hart waits for at reset: the stack it's to run on. Each is written once before its hart has
 /// been told to look. In `.data`, or the first hart would clear them, while they're being looked at.
-#[cfg(CONFIG_SMP)]
+#[cfg(all(CONFIG_SMP, not(CONFIG_RISCV_S_MODE_EXTERNAL_SBI)))]
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".data.hart_stacks")]
 static mut __riscv_hart_stacks: [usize; hermes_config::MP_MAX_NUM_CPUS as usize] =
@@ -802,7 +883,7 @@ extern "C" fn hermes_arch_page_fault(cause: usize, address: usize, status: usize
 // The way into supervisor mode: everything machine mode can hand over, it does, and it's left doing just
 // the two things that can't be handed over, with its own bit of stack. Machine mode's timer interrupt
 // can't be delegated, so it's turned into a supervisor one, and turned off till asked for again.
-#[cfg(CONFIG_RISCV_S_MODE)]
+#[cfg(all(CONFIG_RISCV_S_MODE, not(CONFIG_RISCV_S_MODE_EXTERNAL_SBI)))]
 global_asm!(
     r#"
     # All of memory, in one NAPOT entry: supervisor mode's accesses are the page tables' to judge.
@@ -945,17 +1026,17 @@ __shim_stack_top:
 );
 
 /// As the machine's timer compare register is the shim's alone, this is the way to set it.
-#[cfg(CONFIG_RISCV_S_MODE)]
+#[cfg(all(CONFIG_RISCV_S_MODE, not(CONFIG_RISCV_S_MODE_EXTERNAL_SBI)))]
 const MTIMECMP_ADDRESS: usize =
     hermes_dt::labels::clint::REG_ADDR + 0x4000 + hermes_dt::labels::clint::HART as usize * 8;
 
-#[cfg(CONFIG_RISCV_S_MODE)]
+#[cfg(all(CONFIG_RISCV_S_MODE, not(CONFIG_RISCV_S_MODE_EXTERNAL_SBI)))]
 const SHIM_SET_TIMER: usize = 0;
-#[cfg(CONFIG_RISCV_S_MODE)]
+#[cfg(all(CONFIG_RISCV_S_MODE, not(CONFIG_RISCV_S_MODE_EXTERNAL_SBI)))]
 const SHIM_END: usize = 1;
 
 /// Asks the machine-mode shim for the next timer interrupt, and clears any that's pending.
-#[cfg(CONFIG_RISCV_S_MODE)]
+#[cfg(all(CONFIG_RISCV_S_MODE, not(CONFIG_RISCV_S_MODE_EXTERNAL_SBI)))]
 pub fn shim_set_timer(value: u64) {
     // SAFETY: the shim takes this, changes only the timer's registers, and comes back.
     unsafe {
@@ -969,7 +1050,7 @@ pub fn shim_set_timer(value: u64) {
     };
 }
 
-#[cfg(CONFIG_RISCV_S_MODE)]
+#[cfg(all(CONFIG_RISCV_S_MODE, not(CONFIG_RISCV_S_MODE_EXTERNAL_SBI)))]
 fn shim_end(value: u32) -> ! {
     // SAFETY: the shim hands this to the test device.
     unsafe {
@@ -981,6 +1062,10 @@ fn shim_end(value: u32) -> ! {
         )
     };
 }
+
+/// The SBI, for the drivers: the timer's TIME extension and the interrupt controller's IPI.
+#[cfg(CONFIG_RISCV_S_MODE_EXTERNAL_SBI)]
+pub use hermes_pm_cpu_ops::sbi;
 
 /// What the way into user mode sets the MMU to, and the way out of it. See `memprot::riscv_sv`.
 #[cfg(CONFIG_RISCV_S_MODE)]
@@ -1035,9 +1120,10 @@ pub unsafe fn semihost_exec(op: usize, args: *mut usize) -> isize {
 mod board {
     use super::ExitCode;
 
-    #[cfg(not(CONFIG_RISCV_S_MODE))]
+    #[cfg(any(not(CONFIG_RISCV_S_MODE), CONFIG_RISCV_S_MODE_EXTERNAL_SBI))]
     const SIFIVE_TEST: *mut u32 = 0x10_0000 as *mut u32;
     const SIFIVE_TEST_PASS: u32 = 0x5555;
+    #[cfg(not(CONFIG_PM_CPU_OPS_SBI))]
     const SIFIVE_TEST_RESET: u32 = 0x7777;
 
     pub fn exit(code: ExitCode) {
@@ -1048,17 +1134,20 @@ mod board {
         write(value);
     }
 
+    #[cfg(not(CONFIG_PM_CPU_OPS_SBI))]
     pub fn reset() {
         write(SIFIVE_TEST_RESET);
     }
 
     /// Only machine mode has this, so from supervisor mode it has to be asked.
-    #[cfg(CONFIG_RISCV_S_MODE)]
+    #[cfg(all(CONFIG_RISCV_S_MODE, not(CONFIG_RISCV_S_MODE_EXTERNAL_SBI)))]
     fn write(value: u32) {
         super::shim_end(value);
     }
 
-    #[cfg(not(CONFIG_RISCV_S_MODE))]
+    /// OpenSBI leaves the test device to supervisor mode, as its own way to reset and turn off. Ending
+    /// with a failure has no SBI call, so this is how, as it's how a test ends either way.
+    #[cfg(any(not(CONFIG_RISCV_S_MODE), CONFIG_RISCV_S_MODE_EXTERNAL_SBI))]
     fn write(value: u32) {
         // SAFETY: writing the finisher ends the machine, or resets it.
         unsafe { SIFIVE_TEST.write_volatile(value) };
@@ -1129,6 +1218,10 @@ const SWITCH_REGS: usize = 13;
 const XLEN: usize = size_of::<usize>();
 /// Whether each thread has floating point registers of its own: the ABI uses them.
 const FPU: bool = cfg!(CONFIG_FPU);
+/// Whether tp is the hart's number, the kernel's alone: with SMP under the firmware, as supervisor mode can't read
+/// mhartid. See `Cpu::cpu_id`.
+#[cfg(not(CONFIG_RISCV_ISA_RV32E))]
+const TP_CPU: bool = cfg!(all(CONFIG_SMP, CONFIG_RISCV_S_MODE_EXTERNAL_SBI));
 const FLEN: usize = if cfg!(CONFIG_CPU_HAS_FPU_DOUBLE_PRECISION) {
     8
 } else {
@@ -1159,7 +1252,7 @@ unsafe impl Arch for Cpu {
         };
     }
 
-    #[cfg(CONFIG_SMP)]
+    #[cfg(all(CONFIG_SMP, not(CONFIG_RISCV_S_MODE_EXTERNAL_SBI)))]
     #[inline(always)]
     fn cpu_id() -> usize {
         let hart: usize;
@@ -1168,8 +1261,58 @@ unsafe impl Arch for Cpu {
         hart
     }
 
+    /// Supervisor mode can't read mhartid, so each hart keeps its number in tp, from where it started:
+    /// nothing else in the kernel writes tp, and a trap leaves it as it is.
+    #[cfg(all(CONFIG_SMP, CONFIG_RISCV_S_MODE_EXTERNAL_SBI))]
+    #[inline(always)]
+    fn cpu_id() -> usize {
+        let hart: usize;
+        // SAFETY: reads a register.
+        unsafe { asm!("mv {}, tp", out(reg) hart, options(nomem, nostack, preserves_flags)) };
+        hart
+    }
+
+    /// By the firmware: HSM's hart_start, through `PM_CPU_OPS`, with its stack in what it finds in a1.
+    ///
+    /// A hart that won the firmware's lottery and isn't hart 0 starts hart 0 and then stops itself, as two
+    /// calls: see `_start`. Hart 0 can get here before the second has happened, when HSM still has that
+    /// hart started. So a hart that's already on is waited for, as long as HSM says it's on its way to
+    /// stopped, or is, and asked again once it has.
+    #[cfg(all(CONFIG_SMP, CONFIG_RISCV_S_MODE_EXTERNAL_SBI))]
+    fn start_cpu(cpu: usize, stack_top: *mut u8) -> bool {
+        use hermes_pm_cpu_ops::{Error, HartState, hart_state};
+        unsafe extern "C" {
+            fn __sbi_secondary_start();
+        }
+        const POLLS: u32 = 1_000_000;
+        let start = || {
+            // SAFETY: `__sbi_secondary_start` is where the port has a hart start, from HSM, with its stack
+            // in a1, which is the kernel's boot stack for that hart alone.
+            unsafe {
+                hermes_pm_cpu_ops::cpu_on(
+                    cpu,
+                    __sbi_secondary_start as *const () as usize,
+                    stack_top as usize & !15,
+                )
+            }
+        };
+        match start() {
+            Ok(()) => return true,
+            Err(Error::AlreadyOn) => {}
+            Err(_) => return false,
+        }
+        for _ in 0..POLLS {
+            match hart_state(cpu) {
+                Ok(HartState::Stopped) => return start().is_ok(),
+                Ok(HartState::StopPending | HartState::Started) => core::hint::spin_loop(),
+                _ => return false,
+            }
+        }
+        false
+    }
+
     /// There's no firmware to ask. Every hart started when the machine did, and has been waiting at reset.
-    #[cfg(CONFIG_SMP)]
+    #[cfg(all(CONFIG_SMP, not(CONFIG_RISCV_S_MODE_EXTERNAL_SBI)))]
     fn start_cpu(cpu: usize, stack_top: *mut u8) -> bool {
         // SAFETY: only that hart looks at this, and only for this. Its register is one of the CLINT's.
         unsafe {
@@ -1375,6 +1518,7 @@ unsafe impl Arch for Cpu {
     }
 
     /// There's the one reset either way, so the two kinds are the same here.
+    #[cfg(not(CONFIG_PM_CPU_OPS_SBI))]
     fn reset(_kind: ResetKind) -> ! {
         board::reset();
         loop {
@@ -1383,10 +1527,27 @@ unsafe impl Arch for Cpu {
         }
     }
 
+    /// The firmware's SRST, through `PM_CPU_OPS`, which takes the kind. The test device could reset
+    /// the machine too, but asking the firmware is the point: if it won't, that's a failure.
+    #[cfg(CONFIG_PM_CPU_OPS_SBI)]
+    fn reset(kind: ResetKind) -> ! {
+        hermes_pm_cpu_ops::system_reset(matches!(kind, ResetKind::Warm));
+        Self::exit(ExitCode::Failure)
+    }
+
     /// The only off switch there is, on either way of doing these: it stops the machine, and with
     /// QEMU, QEMU.
+    #[cfg(not(CONFIG_PM_CPU_OPS_SBI))]
     fn power_off() -> ! {
         Self::exit(ExitCode::Success)
+    }
+
+    /// The firmware's SRST, which on QEMU's virt OpenSBI does by the test device, as above. If it
+    /// won't, that's a failure.
+    #[cfg(CONFIG_PM_CPU_OPS_SBI)]
+    fn power_off() -> ! {
+        hermes_pm_cpu_ops::system_off();
+        Self::exit(ExitCode::Failure)
     }
 
     fn coredump_target() -> u16 {
@@ -1504,7 +1665,7 @@ unsafe impl Arch for Cpu {
                 "sw ra, 0(sp)", "sw s0, 4(sp)", "sw gp, 8(sp)", "sw tp, 12(sp)",
                 ".endif",
                 "addi gp, t6, 28",
-                "addi tp, t6, 29",
+                ".if !{tp_cpu}", "addi tp, t6, 29", ".endif",
                 "addi ra, t6, 1",
                 "addi t0, t6, 2",
                 "addi t1, t6, 3",
@@ -1555,7 +1716,7 @@ unsafe impl Arch for Cpu {
                 "addi a0, s10, -26", "bne a0, t6, 3f",
                 "addi a0, s11, -27", "bne a0, t6, 3f",
                 "addi a0, gp, -28", "bne a0, t6, 3f",
-                "addi a0, tp, -29", "bne a0, t6, 3f",
+                ".if !{tp_cpu}", "addi a0, tp, -29", "bne a0, t6, 3f", ".endif",
                 "addi t5, t5, -1",
                 "bnez t5, 2b",
                 "li a0, 1",
@@ -1564,12 +1725,13 @@ unsafe impl Arch for Cpu {
                 "li a0, 0",
                 "4:",
                 ".if {xlen} == 8",
-                "ld ra, 0(sp)", "ld s0, 8(sp)", "ld gp, 16(sp)", "ld tp, 24(sp)",
+                "ld ra, 0(sp)", "ld s0, 8(sp)", "ld gp, 16(sp)", ".if !{tp_cpu}", "ld tp, 24(sp)", ".endif",
                 ".else",
-                "lw ra, 0(sp)", "lw s0, 4(sp)", "lw gp, 8(sp)", "lw tp, 12(sp)",
+                "lw ra, 0(sp)", "lw s0, 4(sp)", "lw gp, 8(sp)", ".if !{tp_cpu}", "lw tp, 12(sp)", ".endif",
                 ".endif",
                 "addi sp, sp, 32",
                 xlen = const XLEN,
+                tp_cpu = const TP_CPU as u32,
                 inout("t6") seed => _,
                 inout("t5") iterations => _,
                 out("a0") ok,

@@ -152,43 +152,31 @@ __boot_root:
     smp = const cfg!(CONFIG_SMP) as u32,
 );
 
-/// How reset and power off work on a machine with PSCI: QEMU's `virt` answers `hvc` itself, as it has
-/// no firmware, and what it means to a CPU without EL2 is exactly this.
+/// How reset and power off work on a machine with PSCI, through `PM_CPU_OPS`: QEMU's `virt` answers
+/// `hvc` itself, as it has no firmware, and what it means to a CPU without EL2 is exactly this.
 #[cfg(not(CONFIG_CPU_CORTEX_A9))]
 mod board {
     use super::*;
 
-    const PSCI_SYSTEM_OFF: u32 = 0x8400_0008;
-    const PSCI_SYSTEM_RESET: u32 = 0x8400_0009;
-
-    /// `hvc #0`, spelled out as the target's assembler doesn't take it. These functions take no
-    /// arguments, and only return on failure.
-    fn psci_call(function: u32) {
-        // SAFETY: a firmware call, as above.
-        unsafe {
-            asm!(".inst 0xe1400070", inlateout("r0") function => _, lateout("r1") _, lateout("r2") _, lateout("r3") _);
-        }
-    }
-
     /// Gets another CPU going at `entry`, with `context` as what it finds in r0.
+    ///
+    /// # Safety
+    ///
+    /// As [`hermes_pm_cpu_ops::cpu_on`]'s.
     #[cfg(CONFIG_SMP)]
-    pub fn psci_cpu_on(cpu: usize, entry: usize, context: usize) -> bool {
-        const PSCI_CPU_ON: u32 = 0x8400_0003;
-        let result: i32;
-        // SAFETY: a firmware call, which has that CPU run only what it's been told to.
-        unsafe {
-            asm!(".inst 0xe1400070", inlateout("r0") PSCI_CPU_ON => result, inlateout("r1") cpu => _,
-                 inlateout("r2") entry => _, inlateout("r3") context => _);
-        }
-        result == 0
+    pub unsafe fn psci_cpu_on(cpu: usize, entry: usize, context: usize) -> bool {
+        // SAFETY: the caller's to say.
+        unsafe { hermes_pm_cpu_ops::cpu_on(cpu, entry, context) }.is_ok()
     }
 
     pub fn reset() {
-        psci_call(PSCI_SYSTEM_RESET);
+        #[cfg(CONFIG_PM_CPU_OPS)]
+        hermes_pm_cpu_ops::system_reset(false);
     }
 
     pub fn power_off() {
-        psci_call(PSCI_SYSTEM_OFF);
+        #[cfg(CONFIG_PM_CPU_OPS)]
+        hermes_pm_cpu_ops::system_off();
     }
 
     /// The generic timer's counter.

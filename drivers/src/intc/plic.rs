@@ -1,5 +1,6 @@
 //! RISC-V PLIC for external lines, plus the software and timer interrupts of the mode the kernel's in,
-//! which come through `mcause` or `scause` rather than the PLIC.
+//! which come through `mcause` or `scause` rather than the PLIC. With `RISCV_AIA`, the external lines are
+//! the APLIC's and the IMSIC's instead, in [`super::aia`], and the rest is as it is here: see §7.72.
 
 use super::Controller;
 use core::arch::asm;
@@ -8,10 +9,10 @@ use core::sync::atomic::AtomicUsize;
 use core::sync::atomic::{AtomicU32, Ordering};
 #[cfg(not(CONFIG_RISCV_S_MODE))]
 use hermes_dt::labels::clint;
-use hermes_dt::labels::plic as node;
 
-const PLIC: usize = node::REG_ADDR;
-const PRIORITY: usize = PLIC;
+/// The external lines: the PLIC's, or the AIA's.
+#[cfg(CONFIG_RISCV_AIA)]
+use super::aia as ext;
 
 /// The kernel's mode's own interrupts. Which context of the PLIC is its is the devicetree's to say.
 #[cfg(not(CONFIG_RISCV_S_MODE))]
@@ -28,15 +29,69 @@ mod mode {
 }
 use mode::{CAUSE_EXTERNAL, CAUSE_SOFT, CAUSE_TIMER};
 
-const CONTEXT: usize = node::CONTEXT as usize;
-const ENABLE: usize = PLIC + 0x2000 + CONTEXT * 0x80;
-const THRESHOLD: usize = PLIC + 0x20_0000 + CONTEXT * 0x1000;
-const CLAIM: usize = THRESHOLD + 4;
+/// The PLIC's registers for the external lines, for the context of the mode and hart the devicetree names.
+#[cfg(not(CONFIG_RISCV_AIA))]
+mod ext {
+    use hermes_dt::labels::plic as node;
+
+    const PLIC: usize = node::REG_ADDR;
+    const PRIORITY: usize = PLIC;
+    const CONTEXT: usize = node::CONTEXT as usize;
+    const ENABLE: usize = PLIC + 0x2000 + CONTEXT * 0x80;
+    const THRESHOLD: usize = PLIC + 0x20_0000 + CONTEXT * 0x1000;
+    const CLAIM: usize = THRESHOLD + 4;
+    pub const SOURCES: u32 = node::RISCV_NDEV;
+    pub const MAX_PRIORITY: u32 = node::RISCV_MAX_PRIORITY;
+
+    pub fn init() {
+        // SAFETY: PLIC register from the devicetree. Threshold 0 admits all priorities.
+        unsafe { (THRESHOLD as *mut u32).write_volatile(0) };
+    }
+
+    pub fn enable(line: u32, level: u32) {
+        let word = (ENABLE + (line as usize / 32) * 4) as *mut u32;
+        let priority_reg = (PRIORITY + line as usize * 4) as *mut u32;
+        // SAFETY: PLIC registers, and the kernel checks the line's range.
+        unsafe {
+            priority_reg.write_volatile(level);
+            word.write_volatile(word.read_volatile() | 1 << (line % 32));
+        }
+    }
+
+    pub fn disable(line: u32) {
+        let word = (ENABLE + (line as usize / 32) * 4) as *mut u32;
+        // SAFETY: PLIC register, and the kernel checks the line's range.
+        unsafe { word.write_volatile(word.read_volatile() & !(1 << (line % 32))) };
+    }
+
+    pub fn claim() -> Option<u32> {
+        // SAFETY: PLIC register; reading claims the highest pending source.
+        let line = unsafe { (CLAIM as *mut u32).read_volatile() };
+        (line != 0).then_some(line)
+    }
+
+    pub fn complete(line: u32) {
+        // SAFETY: PLIC register; writing the claimed source completes it.
+        unsafe { (CLAIM as *mut u32).write_volatile(line) };
+    }
+
+    #[cfg(CONFIG_NESTED_INTERRUPTS)]
+    pub fn set_threshold(bar: u32) {
+        // SAFETY: PLIC register from the devicetree: this context's threshold.
+        unsafe { (THRESHOLD as *mut u32).write_volatile(bar) };
+    }
+
+    #[cfg(CONFIG_NESTED_INTERRUPTS)]
+    pub fn level_of(line: u32) -> u32 {
+        // SAFETY: PLIC register of a line just claimed, which the kernel checked the range of.
+        unsafe { ((PRIORITY + line as usize * 4) as *const u32).read_volatile() }
+    }
+}
 #[cfg(all(not(CONFIG_RISCV_S_MODE), not(CONFIG_SMP)))]
 const MSIP: *mut u32 = (clint::REG_ADDR + clint::HART as usize * 4) as *mut u32;
 
 /// The PLIC's most urgent priority. 0 there means never.
-const MAX_PRIORITY: u32 = node::RISCV_MAX_PRIORITY;
+const MAX_PRIORITY: u32 = ext::MAX_PRIORITY;
 
 /// What the PLIC calls the kernel's `priority`. The kernel's 0 is the most urgent, as the NVIC's and the
 /// GIC's are, and the PLIC's most urgent is its highest, so they go opposite ways, and everything from
@@ -52,13 +107,12 @@ const MIE_MEIE: usize = 1 << CAUSE_EXTERNAL;
 /// PLIC source 0 doesn't exist, so it's free to name the software interrupt.
 const SOFT_LINE: u32 = 0;
 /// The first line past the PLIC's sources names the timer interrupt.
-pub const TIMER_LINE: u32 = node::RISCV_NDEV + 1;
+pub const TIMER_LINE: u32 = ext::SOURCES + 1;
 
 /// With several harts, the software interrupt has two jobs, so software says which it's doing. The
 /// external and timer interrupts stay with the first hart, as this enables them only there.
 #[cfg(CONFIG_SMP)]
 mod soft {
-    use super::clint;
     use core::sync::atomic::{AtomicBool, Ordering};
     use hermes_arch_api::Arch;
 
@@ -66,9 +120,25 @@ mod soft {
     static SOFT_PENDING: [AtomicBool; HARTS] = [const { AtomicBool::new(false) }; HARTS];
     static IPI_PENDING: [AtomicBool; HARTS] = [const { AtomicBool::new(false) }; HARTS];
 
+    #[cfg(not(CONFIG_RISCV_S_MODE))]
     fn raise(hart: usize, value: u32) {
         // SAFETY: CLINT register of a hart that exists; it only raises or clears its software interrupt.
-        unsafe { ((clint::REG_ADDR + hart * 4) as *mut u32).write_volatile(value) };
+        unsafe { ((super::clint::REG_ADDR + hart * 4) as *mut u32).write_volatile(value) };
+    }
+
+    /// Under the firmware, which keeps the CLINT: sip.SSIP is this hart's to set and clear, and
+    /// another's is set by SBI's IPI extension.
+    #[cfg(CONFIG_RISCV_S_MODE)]
+    fn raise(hart: usize, value: u32) {
+        if value == 0 {
+            // SAFETY: only clears this hart's software interrupt.
+            unsafe { core::arch::asm!("csrc sip, {}", in(reg) super::MIE_MSIE) };
+        } else if hart == hermes_arch::Cpu::cpu_id() {
+            // SAFETY: only raises this hart's software interrupt.
+            unsafe { core::arch::asm!("csrs sip, {}", in(reg) super::MIE_MSIE) };
+        } else {
+            hermes_arch::sbi::send_ipi(1 << hart, 0);
+        }
     }
 
     pub fn raise_soft() {
@@ -212,8 +282,7 @@ mod nest {
         // Only the first hart has the PLIC's sources, with several, and its context is the
         // devicetree's.
         if hart == 0 {
-            // SAFETY: PLIC register from the devicetree: this context's threshold.
-            unsafe { (THRESHOLD as *mut u32).write_volatile(bar) };
+            ext::set_threshold(bar);
         }
     }
 }
@@ -238,8 +307,7 @@ impl Controller for Plic {
             IPI => nest::IPI_LEVEL.load(Ordering::Relaxed),
             SOFT_LINE => nest::SOFT_LEVEL.load(Ordering::Relaxed),
             TIMER_LINE => nest::TIMER_LEVEL.load(Ordering::Relaxed),
-            // SAFETY: PLIC register of the line just claimed, which the kernel checked the range of.
-            _ => unsafe { ((PRIORITY + line as usize * 4) as *const u32).read_volatile() },
+            _ => ext::level_of(line),
         };
         let outer = nest::BAR[nest::hart()].load(Ordering::Relaxed);
         nest::raise_bar(bar.max(outer));
@@ -257,8 +325,7 @@ impl Controller for Plic {
     }
 
     fn init() {
-        // SAFETY: PLIC register from the devicetree. Threshold 0 admits all priorities.
-        unsafe { (THRESHOLD as *mut u32).write_volatile(0) };
+        ext::init();
         set_mie(MIE_MEIE);
     }
 
@@ -268,15 +335,7 @@ impl Controller for Plic {
             IPI => local_on(MIE_MSIE, &nest::IPI_LEVEL, priority),
             SOFT_LINE => local_on(MIE_MSIE, &nest::SOFT_LEVEL, priority),
             TIMER_LINE => local_on(MIE_MTIE, &nest::TIMER_LEVEL, priority),
-            _ => {
-                let word = (ENABLE + (line as usize / 32) * 4) as *mut u32;
-                let priority_reg = (PRIORITY + line as usize * 4) as *mut u32;
-                // SAFETY: PLIC registers, and the kernel checks the line's range.
-                unsafe {
-                    priority_reg.write_volatile(level(priority));
-                    word.write_volatile(word.read_volatile() | 1 << (line % 32));
-                }
-            }
+            _ => ext::enable(line, level(priority)),
         }
     }
 
@@ -288,11 +347,7 @@ impl Controller for Plic {
             #[cfg(not(CONFIG_SMP))]
             SOFT_LINE => local_off(MIE_MSIE),
             TIMER_LINE => local_off(MIE_MTIE),
-            _ => {
-                let word = (ENABLE + (line as usize / 32) * 4) as *mut u32;
-                // SAFETY: PLIC register, and the kernel checks the line's range.
-                unsafe { word.write_volatile(word.read_volatile() & !(1 << (line % 32))) };
-            }
+            _ => ext::disable(line),
         }
     }
 
@@ -315,11 +370,7 @@ impl Controller for Plic {
                 Some(SOFT_LINE)
             }
             CAUSE_TIMER => Some(TIMER_LINE),
-            CAUSE_EXTERNAL => {
-                // SAFETY: PLIC register; reading claims the highest pending source.
-                let line = unsafe { (CLAIM as *mut u32).read_volatile() };
-                (line != 0).then_some(line)
-            }
+            CAUSE_EXTERNAL => ext::claim(),
             _ => None,
         }
     }
@@ -330,8 +381,7 @@ impl Controller for Plic {
             return;
         }
         if line != SOFT_LINE && line != TIMER_LINE {
-            // SAFETY: PLIC register; writing the claimed source completes it.
-            unsafe { (CLAIM as *mut u32).write_volatile(line) };
+            ext::complete(line);
         }
     }
 

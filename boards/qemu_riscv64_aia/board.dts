@@ -1,0 +1,38 @@
+/dts-v1/;
+#include <qemu_virt_riscv.dtsi>
+
+/* QEMU's virt,aia=aplic-imsic, in machine mode: the machine-level APLIC where the PLIC was, sending each wired
+ * line as a message to the machine-level IMSIC, one page for each hart's interrupt file. The devices keep
+ * their lines, by the same label, as the APLIC's sources are numbered as the PLIC's were. See §7.72. */
+/delete-node/ &plic;
+
+/ {
+    chosen {
+        hermes,intc = &aplic;
+    };
+
+    soc {
+        plic: aplic: interrupt-controller@c000000 {
+            compatible = "riscv,aplic";
+            reg = <0xc000000 0x8000>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+            riscv,num-sources = <96>;
+        };
+
+        imsic: interrupt-controller@24000000 {
+            compatible = "riscv,imsics";
+            reg = <0x24000000 0x4000>;
+            riscv,num-ids = <255>;
+        };
+    };
+};
+
+/* Intel's controllers by MSI-X, written to the first hart's interrupt file. */
+&e1000e0 {
+    interrupt-mode = "msix";
+};
+
+&igb0 {
+    interrupt-mode = "msix";
+};

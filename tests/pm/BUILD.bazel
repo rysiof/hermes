@@ -64,4 +64,22 @@ hermes_test(
     boards = ALL_BOARDS + PORT_BOARDS,
     power_off = True,
 )
+# PM_CPU_OPS: the firmware answers through the class, by PSCI's conduit from the devicetree, at each level an arm64
+# machine starts at, on 32-bit Arm, and by SBI under OpenSBI. §7.72.
+hermes_test(
+    name = "cpu_ops",
+    srcs = ["cpu_ops.rs"],
+    boards = [
+        "qemu_arm64",
+        "qemu_arm64_el2",
+        "qemu_arm64_el3",
+        "qemu_arm64_smp",
+        "qemu_cortex_a15",
+        "qemu_cortex_a15_smp",
+        "qemu_riscv64_opensbi",
+        "qemu_riscv64_opensbi_smp",
+    ],
+    deps = ["//drivers/pm_cpu_ops"],
+)
+
 exports_files(["reboot.rs"])

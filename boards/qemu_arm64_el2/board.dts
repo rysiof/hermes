@@ -1,1 +1,6 @@
 #include "../qemu_arm64/board.dts"
+
+/* Started at EL2, so QEMU answers at EL3. */
+&psci {
+    method = "smc";
+};

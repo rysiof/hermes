@@ -1,4 +1,5 @@
-//! RISC-V page tables, for a kernel running in supervisor mode: Sv39 on RV64 and Sv32 on RV32. See
+//! RISC-V page tables, for a kernel running in supervisor mode: Sv39 on RV64, or Sv48 with
+//! `RISCV_MMU_SV48`, and Sv32 on RV32. See
 //! `kcore::riscv_sv` for what's in them, and §7.23 of the design for why there are two maps per domain.
 
 use super::mmu::{self, MmuHardware};
@@ -8,12 +9,36 @@ use hermes_dt::chosen::sram;
 use hermes_kcore::pagetable::Format;
 #[cfg(target_pointer_width = "32")]
 use hermes_kcore::riscv_sv::{Sv32 as SvFormat, satp_sv32 as make_satp};
-#[cfg(target_pointer_width = "64")]
+#[cfg(all(target_pointer_width = "64", not(CONFIG_RISCV_MMU_SV48)))]
 use hermes_kcore::riscv_sv::{Sv39 as SvFormat, satp_sv39 as make_satp};
+#[cfg(CONFIG_RISCV_MMU_SV48)]
+use hermes_kcore::riscv_sv::{Sv48 as SvFormat, satp_sv48 as make_satp};
 
 const _: () = assert!(<SvFormat as Format>::LEVELS >= 2);
 
 pub struct Mmu;
+
+/// A hart without the mode asked for leaves `satp` as it was, Bare at first, rather than trapping: the
+/// privileged spec's way to probe for it. Then nothing is translated, and nothing is protected, so it
+/// isn't a map to go on with.
+#[cfg(target_pointer_width = "64")]
+fn check_mode(satp: usize) {
+    let now: usize;
+    // SAFETY: reads a CSR.
+    unsafe { asm!("csrr {}, satp", out(reg) now, options(nomem, nostack)) };
+    let (wanted, got) = (
+        hermes_kcore::riscv_sv::satp_mode(satp as u64),
+        hermes_kcore::riscv_sv::satp_mode(now as u64),
+    );
+    assert!(
+        got == wanted,
+        "this hart has no satp mode {wanted}, which the kernel's page tables are for"
+    );
+}
+
+/// Sv32 is the only mode RV32 has.
+#[cfg(target_pointer_width = "32")]
+fn check_mode(_satp: usize) {}
 
 unsafe extern "C" {
     static __trap_page_start: u8;
@@ -38,6 +63,7 @@ impl MmuHardware for Mmu {
         // is given for it to run on don't show its code to user mode. Nothing uses ASIDs, so what the
         // last map put in the TLB has to go.
         unsafe { asm!("csrw satp, {}", "sfence.vma", in(reg) satp, options(nostack)) };
+        check_mode(satp);
     }
 
     fn set_user_root(root: u64) {
@@ -69,6 +95,23 @@ impl MmuHardware for Mmu {
 impl MemProtect for Mmu {
     fn init() {
         mmu::init::<Self>();
+    }
+
+    /// The kernel's map, on another hart, with SMP under the firmware.
+    #[cfg(CONFIG_SMP)]
+    fn init_secondary() {
+        mmu::init_secondary::<Self>();
+    }
+
+    /// As the other MMUs', though with no user mode here nothing has a domain to be shot down from.
+    #[cfg(CONFIG_SMP)]
+    fn reload() {
+        mmu::reload::<Self>();
+    }
+
+    #[cfg(CONFIG_SMP)]
+    fn retire() {
+        mmu::retire::<Self>();
     }
 
     fn update_domain(domain: u16, regions: &[Region]) -> Result<(), MemError> {
