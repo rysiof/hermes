@@ -2611,6 +2611,8 @@ DNS isn't to slirp's own forwarder, which asks whatever servers the host is conf
 
 **What testing found.** After retransmitting, a pure ACK has to carry the furthest sequence number sent, not the one it went back to. With both ends retransmitting at once, neither would look at the other's ACK, since it's before what they've had, and the connection would die: only a wire that loses things in both directions at once showed it. A shut window with data in flight mustn't count as lost, or a far end that's only slow gets dropped. Slirp with `ipv6=on` alone turns IPv4 off, which looks a lot like a broken DHCP client.
 
+A UDP socket closed with datagrams still queued mustn't lose them: `send_to` taking one is a promise that it goes, as it is in Zephyr, whose packet is the interface's once it's sent, and in Linux. Closing used to free the slot, queue and all. With one CPU the stack's thread, at a higher priority, ran as soon as `send_to` woke it, so nothing was ever lost; with several, `samples/echo_server`'s UDP server could drop its socket after its last reply on one CPU before the thread got to it on another, and the client timed out on IPv6's last `goodbye`, 2 to 4 runs in 40 on `qemu_riscv64_smp`. A probe on close printed in every failing run and no other. Now the slot drains first, no longer the socket's and hearing nothing, unless a new socket needs it and there's no other (`a_datagram_queued_before_its_socket_closes_still_goes`).
+
 A full list of out-of-order pieces mustn't stop the very next byte from being taken, or a connection stops for good. That one came from reading the code rather than from a failure: no transfer has been seen to hit it, and it has a test of its own.
 
 **What each thing is, by the rules of `docs/ZEPHYR_PORT.md`.**
@@ -8365,8 +8367,8 @@ RISC-V, arm64 and Cortex-A board), the 815 tests of `tests/pm`, `smp`, `arch_con
 1,329 of 1,330 passed. Their other some 3,300 weren't run, as at the rate this host built them that would have taken
 over a day. The one failure, `samples/echo_server` on `qemu_riscv64_aia_smp`, its last IPv6 UDP reply timing out,
 isn't §7.72's: run 40 times, `qemu_riscv64_smp` fails it 8 times on this branch and 3 times at the commit it started
-from, and the two new SMP boards once in 15 each, while `qemu_arm64_smp` passes 40 of 40. It's a RISC-V SMP race
-older than this round, left open.
+from, and the two new SMP boards once in 15 each, while `qemu_arm64_smp` passes 40 of 40. It was an SMP race
+older than this round, in closing UDP sockets, since fixed: §7.27's "What testing found".
 
 **Mutations.** `ci/mutation_test.py arch4:`, 23, all caught: PSCI by the other conduit, ALREADY_ON not mapped,
 arm64's reset and 32-bit Arm's power off not asked of the class; SBI's HSM by the wrong extension, ALREADY_AVAILABLE
