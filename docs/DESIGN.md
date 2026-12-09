@@ -8344,6 +8344,13 @@ Not started.
 
 **`ARM64_PMUV3`: absent.** Zephyr's newest PMU API (`perf_counter_*`) and its PMUv3 backend. Not started.
 
+**What was run.** Every test of the five new boards, 514, passed, but for one `samples/echo_server` run on
+`qemu_riscv64_aia_smp` whose last IPv6 UDP reply timed out under the host's load, and which passed 6 of 6 when run
+again, as on `qemu_riscv64_smp` and `qemu_riscv64_opensbi_smp`. Of the boards whose code changed, every RISC-V, arm64
+and Cortex-A board, the 815 tests of `tests/pm`, `smp`, `arch_conformance`, `smoke`, `arm64`, `irq`, `user`,
+`user_smp`, `memprot`, `mm`, `hyp` and `kernel/irq_shared`, and the Intel controllers' on x86, passed; their other
+some 3,300 weren't run, as at the rate this host built them that would have taken over a day.
+
 **Mutations.** `ci/mutation_test.py arch4:`, 21, all caught: PSCI by the other conduit, ALREADY_ON not mapped,
 arm64's reset and 32-bit Arm's power off not asked of the class; SBI's HSM by the wrong extension, ALREADY_AVAILABLE
 not mapped, off as a cold reboot and reset as a shutdown, the timer never asked for, an IPI to the hart sending it,
