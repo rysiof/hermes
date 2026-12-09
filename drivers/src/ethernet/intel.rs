@@ -46,7 +46,8 @@ mod message {
 /// With RISC-V's AIA: the first hart's interrupt file, where the identity is the line's own number. §7.72.
 #[cfg(CONFIG_RISCV_AIA)]
 mod message {
-    pub const FIRST_VECTOR: u32 = 0;
+    /// A line's message is an identity of its own, past the wired lines'.
+    pub const FIRST_VECTOR: u32 = crate::intc::aia::MSI_BASE;
 
     pub fn address() -> u64 {
         crate::intc::aia::FILE as u64

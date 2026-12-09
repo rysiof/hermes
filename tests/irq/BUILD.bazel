@@ -89,4 +89,5 @@ hermes_test(
     srcs = ["aia_level.rs"],
     boards = ["qemu_riscv64_aia", "qemu_riscv64_aia_smp"],
     conf = "aia_level.conf",
+    deps = ["//drivers"],
 )
