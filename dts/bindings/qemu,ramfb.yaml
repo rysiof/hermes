@@ -1,0 +1,17 @@
+description: >
+  QEMU's ramfb, with -device ramfb: a screen of this size in XRGB8888, its framebuffer in the guest's RAM, which
+  QEMU is told of through the fw_cfg device that firmware names. Zephyr's binding has the framebuffer in a
+  reserved region by memory-region; here it's a static of the image, and there's no such property.
+compatible: "qemu,ramfb"
+include: base.yaml
+properties:
+  width:
+    type: int
+    required: true
+  height:
+    type: int
+    required: true
+  firmware:
+    type: phandle
+    required: true
+    description: The fw_cfg device, qemu,fw-cfg-mmio or qemu,fw-cfg-ioport.

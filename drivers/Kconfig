@@ -908,6 +908,34 @@ config DISPLAY_BOCHS
 	default y
 	depends on DISPLAY && PCIE && DT_HAS_QEMU_BOCHS_DISPLAY_ENABLED
 
+config QEMU_RAMFB_DISPLAY
+	bool "QEMU's ramfb: a framebuffer in RAM, set up through fw_cfg"
+	default y
+	depends on DISPLAY && DT_HAS_QEMU_RAMFB_ENABLED
+	depends on DT_HAS_QEMU_FW_CFG_MMIO_ENABLED || DT_HAS_QEMU_FW_CFG_IOPORT_ENABLED
+	select QEMU_FWCFG
+	help
+	  Zephyr's name, for its display_qemu_ramfb: the framebuffer a static
+	  of the image, in XRGB8888, its address written to fw_cfg's
+	  etc/ramfb by DMA.
+
+config QEMU_FWCFG
+	bool "QEMU's firmware configuration device"
+	depends on DT_HAS_QEMU_FW_CFG_MMIO_ENABLED || DT_HAS_QEMU_FW_CFG_IOPORT_ENABLED
+	help
+	  Zephyr's name: the device's transports and its lock, for hwinfo's
+	  ID and ramfb, which select it.
+
+config QEMU_FWCFG_MMIO
+	bool "fw_cfg in memory"
+	default y
+	depends on QEMU_FWCFG && DT_HAS_QEMU_FW_CFG_MMIO_ENABLED
+
+config QEMU_FWCFG_IOPORT
+	bool "fw_cfg through ports"
+	default y
+	depends on QEMU_FWCFG && X86 && DT_HAS_QEMU_FW_CFG_IOPORT_ENABLED
+
 config CRYPTO
 	bool "Encryption by a device"
 	default y
@@ -1118,11 +1146,13 @@ config HWINFO_FW_CFG_MMIO
 	bool "QEMU's firmware configuration device, in memory"
 	default y
 	depends on HWINFO && DT_HAS_QEMU_FW_CFG_MMIO_ENABLED
+	select QEMU_FWCFG
 
 config HWINFO_FW_CFG_IOPORT
 	bool "QEMU's firmware configuration device, through ports"
 	default y
 	depends on HWINFO && DT_HAS_QEMU_FW_CFG_IOPORT_ENABLED
+	select QEMU_FWCFG
 
 config HWINFO_MPS2
 	bool "ARM MPS2's identity"

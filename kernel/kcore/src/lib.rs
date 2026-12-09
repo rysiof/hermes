@@ -43,6 +43,7 @@ pub mod ethernet;
 pub mod failsafe;
 pub mod fs;
 pub mod fuel_gauge;
+pub mod fw_cfg;
 pub mod gdbstub;
 pub mod getopt;
 pub mod gnss;

@@ -35,6 +35,8 @@ pub mod dma;
 pub mod eeprom;
 pub mod entropy;
 pub mod ethernet;
+#[cfg(CONFIG_QEMU_FWCFG)]
+pub mod firmware;
 #[cfg(CONFIG_FUEL_GAUGE)]
 pub mod fuel_gauge;
 #[cfg(CONFIG_GPIO)]

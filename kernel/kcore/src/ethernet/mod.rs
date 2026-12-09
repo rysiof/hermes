@@ -12,7 +12,7 @@ pub mod gem;
 pub mod intel;
 pub mod lan9118;
 #[cfg(test)]
-mod models;
+pub(crate) mod models;
 
 /// A frame with its destination address and all after it, but not its check sequence, which the
 /// controller adds and takes off.

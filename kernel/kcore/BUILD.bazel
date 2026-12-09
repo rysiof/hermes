@@ -180,6 +180,7 @@ rust_test(
         "sensor::dps310",
         "ds1307::",
         "calendar::tests::a_count_doesnt",
+        "fw_cfg::",
     ],
     crate = ":kcore",
     edition = "2024",

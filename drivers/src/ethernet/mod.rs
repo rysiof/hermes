@@ -8,7 +8,8 @@ use hermes_kcore::device::Device;
     CONFIG_ETH_E1000E,
     CONFIG_ETH_IGB,
     CONFIG_ETH_XLNX_GEM,
-    CONFIG_NVME
+    CONFIG_NVME,
+    CONFIG_QEMU_RAMFB_DISPLAY
 ))]
 pub mod dma;
 #[cfg(CONFIG_ETH_XLNX_GEM)]

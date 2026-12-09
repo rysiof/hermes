@@ -28,6 +28,7 @@ fn differences(name: &str) -> u32 {
 
 fn display() -> Display {
     Display::get("display_bochs")
+        .or_else(|| Display::get("ramfb0"))
         .or_else(|| Display::get("screen0"))
         .expect("it should have a display")
 }

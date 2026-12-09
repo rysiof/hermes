@@ -7,6 +7,8 @@ pub type DisplayRef = &'static dyn Display;
 
 #[cfg(CONFIG_DISPLAY_BOCHS)]
 pub mod bochs;
+#[cfg(CONFIG_QEMU_RAMFB_DISPLAY)]
+pub mod ramfb;
 
 #[cfg(CONFIG_DISPLAY_VIRTIO_GPU)]
 pub mod virtio_gpu {

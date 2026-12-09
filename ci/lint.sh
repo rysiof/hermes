@@ -230,6 +230,8 @@ for board in "${boards[@]}"; do
     case "${board}" in
         disco_l475_iot1) drivers3=("//tests/drivers/gpio:stm32_overlay") ;;
         rpi_4b) drivers3=("//tests/drivers/gpio:bcm2711_overlay" "//tests/drivers/i2c:bcm2711_overlay") ;;
+        qemu_x86_64 | qemu_arm64) drivers3=("//tests/net:slirp_e1000_overlay" "//tests/gui:ramfb_overlay") ;;
+        qemu_x86 | qemu_riscv64) drivers3=("//tests/net:slirp_e1000_overlay") ;;
         *) drivers3=() ;;
     esac
     for overlay in "${drivers3[@]}"; do

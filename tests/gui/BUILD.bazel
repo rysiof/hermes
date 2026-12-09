@@ -56,3 +56,18 @@ hermes_test(
     timeout_secs = 120,
     deps = ["//drivers"],
 )
+
+# QEMU's ramfb, in XRGB8888: a framebuffer in the image's own RAM, which fw_cfg's DMA tells QEMU of (§7.71). q35's
+# VGA is turned off, as screendump takes the first display.
+hermes_test(
+    name = "ramfb",
+    srcs = ["gui.rs"],
+    bench = True,
+    boards = ["qemu_arm64", "qemu_x86_64"],
+    conf = "gui.conf",
+    golden = _GOLDEN,
+    overlay = "ramfb.overlay",
+    qemu_args = _NO_DEFAULT_NIC + ["-vga", "none", "-device", "ramfb"] + _PCI_INPUT,
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
