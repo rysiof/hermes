@@ -45,7 +45,7 @@ pub const MSI_BASE: u32 = SOURCES + 3;
 /// How many identities the files have, the first of which, 0, is never one.
 const IDS: usize = imsic::RISCV_NUM_IDS as usize + 1;
 const _: () = assert!(
-    MSI_BASE as usize + SOURCES as usize + 1 <= IDS,
+    IDS > (MSI_BASE + SOURCES) as usize,
     "no room for a message for every line"
 );
 
