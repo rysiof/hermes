@@ -8359,12 +8359,14 @@ Not started.
 
 **`ARM64_PMUV3`: absent.** Zephyr's newest PMU API (`perf_counter_*`) and its PMUv3 backend. Not started.
 
-**What was run.** Every test of the five new boards, 514, passed, but for one `samples/echo_server` run on
-`qemu_riscv64_aia_smp` whose last IPv6 UDP reply timed out under the host's load, and which passed 6 of 6 when run
-again, as on `qemu_riscv64_smp` and `qemu_riscv64_opensbi_smp`. Of the boards whose code changed, every RISC-V, arm64
-and Cortex-A board, the 815 tests of `tests/pm`, `smp`, `arch_conformance`, `smoke`, `arm64`, `irq`, `user`,
-`user_smp`, `memprot`, `mm`, `hyp` and `kernel/irq_shared`, and the Intel controllers' on x86, passed; their other
-some 3,300 weren't run, as at the rate this host built them that would have taken over a day.
+**What was run.** After review, every test of the five new boards and, of the boards whose code changed (every
+RISC-V, arm64 and Cortex-A board), the 815 tests of `tests/pm`, `smp`, `arch_conformance`, `smoke`, `arm64`, `irq`,
+`user`, `user_smp`, `memprot`, `mm`, `hyp` and `kernel/irq_shared`, and the Intel controllers' on x86, with kcore's:
+1,329 of 1,330 passed. Their other some 3,300 weren't run, as at the rate this host built them that would have taken
+over a day. The one failure, `samples/echo_server` on `qemu_riscv64_aia_smp`, its last IPv6 UDP reply timing out,
+isn't §7.72's: run 40 times, `qemu_riscv64_smp` fails it 8 times on this branch and 3 times at the commit it started
+from, and the two new SMP boards once in 15 each, while `qemu_arm64_smp` passes 40 of 40. It's a RISC-V SMP race
+older than this round, left open.
 
 **Mutations.** `ci/mutation_test.py arch4:`, 23, all caught: PSCI by the other conduit, ALREADY_ON not mapped,
 arm64's reset and 32-bit Arm's power off not asked of the class; SBI's HSM by the wrong extension, ALREADY_AVAILABLE
