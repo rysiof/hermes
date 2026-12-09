@@ -16,3 +16,8 @@ properties:
     type: int
     default: 0
     description: It counts at 16 MHz over two to this, up to 9.
+  hermes,qemu-clears-on-compare:
+    type: boolean
+    description: >
+      The count is cleared in the same tick as it gets to a compare whose short clears it, as in QEMU's model,
+      where the part holds it there a tick first: the top goes one past, so the count still reaches it.

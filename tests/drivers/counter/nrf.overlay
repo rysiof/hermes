@@ -1,10 +1,13 @@
-/* TIMER1 at 31.25 kHz and TIMER2 at 125 kHz, each 16 bits: once round in about 2.1 s and 0.52 s. */
+/* QEMU's model clears a count in the tick it gets to its top's compare, where the part waits a tick.
+ * TIMER1 at 31.25 kHz and TIMER2 at 125 kHz, each 16 bits: once round in about 2.1 s and 0.52 s. */
 &timer1 {
     status = "okay";
     prescaler = <9>;
+    hermes,qemu-clears-on-compare;
 };
 
 &timer2 {
     status = "okay";
     prescaler = <7>;
+    hermes,qemu-clears-on-compare;
 };

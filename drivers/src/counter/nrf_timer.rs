@@ -18,10 +18,10 @@ pub struct NrfCounter {
 }
 
 impl NrfCounter {
-    pub const fn new(base: usize, bits: u32, prescaler: u32) -> Self {
+    pub const fn new(base: usize, bits: u32, prescaler: u32, clears_on_compare: bool) -> Self {
         Self {
             state: IrqCell::new(State {
-                timer: NrfTimer::new(Mmio(base), bits, prescaler),
+                timer: NrfTimer::new(Mmio(base), bits, prescaler, clears_on_compare),
                 on_wrap: None,
                 on_alarm: None,
             }),
@@ -105,7 +105,12 @@ macro_rules! define_nrf_timer {
             use hermes_dt::nodes::$node as node;
             use hermes_kcore::device::Device;
 
-            static COUNTER: NrfCounter = NrfCounter::new(node::REG_ADDR, node::MAX_BIT_WIDTH, node::PRESCALER);
+            static COUNTER: NrfCounter = NrfCounter::new(
+                node::REG_ADDR,
+                node::MAX_BIT_WIDTH,
+                node::PRESCALER,
+                node::HERMES_QEMU_CLEARS_ON_COMPARE,
+            );
             static API: &'static dyn Counter = &COUNTER;
 
             fn init(_device: &'static Device) -> Result<(), i32> {

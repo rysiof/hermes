@@ -7914,7 +7914,7 @@ section: what it ran, and why the rest is *absent*.
 | `fw_cfg`, with DMA | `hermes_kcore::fw_cfg`, `hermes_drivers::firmware::fw_cfg` | `QEMU_FWCFG`, `_MMIO`, `_IOPORT`; `qemu,fw-cfg-mmio`, `qemu,fw-cfg-ioport` | QEMU's on `virt` and `q35` | runs |
 | ramfb | `hermes_drivers::display::ramfb` | `QEMU_RAMFB_DISPLAY`; `qemu,ramfb` | `-device ramfb` on `qemu_arm64` and `qemu_x86_64`, by `screendump` | runs |
 | nRF51's GPIO | `hermes_kcore::gpio::nrf`, `hermes_drivers::gpio::nrf` | `GPIO_NRFX`; `nordic,nrf-gpio` | `microbit`, `qemu_cortex_m0` | runs; interrupts absent |
-| nRF51's TIMER1 and TIMER2 as counters | `hermes_kcore::counter::nrf_timer`, `hermes_drivers::counter::nrf_timer` | `COUNTER_NRF_TIMER`; `nordic,nrf-timer` | `microbit`, `qemu_cortex_m0` | runs |
+| nRF51's TIMER1 and TIMER2 as counters | `hermes_kcore::counter::nrf_timer`, `hermes_drivers::counter::nrf_timer` | `COUNTER_NRF_TIMER`; `nordic,nrf-timer` | `microbit`, `qemu_cortex_m0` | runs; QEMU's same-tick clear *model* |
 | nRF51's FICR | `hermes_drivers::hwinfo::nrf` | `HWINFO_NRF`; `nordic,nrf-ficr` | `microbit`, `qemu_cortex_m0` | runs |
 | BCM2711's RNG200 on `rpi_4b`; STM32's SPI, ADC and timers on the F405; the Pi's framebuffer and `brcm,bcm2835-dma` | | | | absent |
 
@@ -8154,9 +8154,12 @@ the pin's level.
 kernel's own clock, which on `qemu_cortex_m0` is TIMER0. The devicetree's foreach couldn't say that, so
 `dtgenerate` now gives each compatible a `dt_foreach_okay_unchosen_` macro too, without the nodes `chosen` names.
 The binding takes Zephyr's `max-bit-width`, 16 for TIMER1 and TIMER2 as on the part (QEMU's would count to 32),
-and `prescaler`. The count goes from 0 to the top: CC3 is one past it with its short, which in QEMU's model clears
-the count in the same tick as it gets there, or, for a top of the whole width, zero, which the count reaches by
-going over, with no short; either way CC3's event is the wrap's callback. CC0 is the alarm, so many ticks on
+and `prescaler`. The count goes from 0 to the top: CC3 is the top with its short to CLEAR, as Zephyr's has it,
+as the part holds the count at CC3 for a tick and clears it on the next, and CC3's event is the wrap's callback.
+QEMU's model clears in the same tick as the count gets there, so the top would never be counted and the period
+would be a tick short: a node with `hermes,qemu-clears-on-compare`, which the test's overlay gives both timers,
+has CC3 one past the top, or, for a top of the whole width, zero, reached by going over, with no short. That is
+*model*: the host model has both, the silicon's tick of grace and QEMU's same-tick clear, and only QEMU's runs. CC0 is the alarm, so many ticks on
 round the top, written before its old event is cleared, and moved on to just ahead of the count, twice as far
 each time, if the count got there first, so an alarm is late but never early; a compare of zero is reached only
 by the clear, never by counting, so it's one instead. The count is read by capturing it into CC1. QEMU's model
@@ -8208,7 +8211,7 @@ its bit; the PCA9554's output made one before its level, left an input, toggled 
 DPS310's MEAS_CFG written whole, c1 unsigned, pressure uncompensated, QEMU's product ID refused; and the CMOS
 counter's binary taken for BCD, 24 hours for 12, the century not read, and 2 Hz.
 
-Part 3's, `ci/mutation_test.py drivers3c:`, 27, all caught, one replaced: a check of which descriptors the
+Part 3's, `ci/mutation_test.py drivers3c:`, 29, all caught, one replaced: a check of which descriptors the
 82540EM has, as the legacy and advanced transmit DD bits are the same bit of the same word, so that mutation
 couldn't be caught and the check went. The 82540EM's EERD laid out as the 82574L's, a clock started where it has
 none, its INTx at the wrong pin, found by the 82574L's ID; fw_cfg's DMA address in the CPU's order by memory and
@@ -8216,7 +8219,8 @@ by port, its descriptor little-endian, a write without selecting, a file found b
 stride in pixels; the nRF51's GPIO output made one before its level, its input disconnected, pull-up as down,
 never driven low, toggled from the pin, interrupts taken; the counter stopped without a look, an alarm the count
 got past left there, one at zero, a top one short, the whole width with a short, an alarm's interrupt left on, no
-prescaler, no bit width, the kernel's clock taken as a counter; and the FICR's words in address order and
+prescaler, no bit width, the kernel's clock taken as a counter, and, after review, the silicon's top one past
+as only QEMU wants and QEMU's property ignored, which a test of the top being counted then caught; and the FICR's words in address order and
 little-endian. The two older fw_cfg selector mutations follow the code to `drivers/src/firmware/fw_cfg.rs`.
 
 The bench's `outputs` interface and the tests' overlays are linted by `ci/lint.sh`'s lines for §7.71.

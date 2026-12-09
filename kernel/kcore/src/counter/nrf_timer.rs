@@ -1,10 +1,13 @@
 //! Nordic's TIMER as a counter, as Zephyr's `counter_nrfx_timer` has it: a count up from zero at 16 MHz over two
 //! to the prescaler, in the width the part has, which on an nRF51 is 32 bits for TIMER0 and 16 for TIMER1 and
 //! TIMER2. Its four compare registers each raise their own event when the count gets to them. CC3 is the wrap:
-//! one past the top, its short clearing the count there, as QEMU's model does it in the same tick, so that the
-//! count goes from 0 to the top; or, for a top of the timer's whole width, zero, which the count gets to by
-//! going over, with no short. Its event is the wrap's callback. CC0 is the alarm; the count is read by capturing
-//! it into CC1.
+//! the top, with its short to CLEAR, as Zephyr's has it, as the part holds the count at CC3 for a tick and clears
+//! it on the next, so that the count goes from 0 to the top. Its event is the wrap's callback. CC0 is the alarm;
+//! the count is read by capturing it into CC1.
+//!
+//! QEMU's model clears in the same tick as the count gets to CC3, so there the top would never be seen and the
+//! period would be a tick short. A node with `hermes,qemu-clears-on-compare` has CC3 one past the top instead,
+//! or, for a top of the whole width, zero with no short, reached by going over: *model* of QEMU's, not the part.
 //!
 //! An alarm's compare is written as so many ticks on from the count, round the top. One that the count has
 //! passed by the time it's written would wait for the next time round, so the count is looked at again after,
@@ -63,11 +66,13 @@ pub struct NrfTimer<R> {
     prescaler: u32,
     top: u32,
     alarm: bool,
+    /// QEMU's same-tick clear, from the node's `hermes,qemu-clears-on-compare`.
+    clears_on_compare: bool,
 }
 
 impl<R: Regs> NrfTimer<R> {
     /// A timer of `bits`, 8, 16, 24 or 32, counting at 16 MHz over two to `prescaler`, at most 9.
-    pub const fn new(regs: R, bits: u32, prescaler: u32) -> Self {
+    pub const fn new(regs: R, bits: u32, prescaler: u32, clears_on_compare: bool) -> Self {
         assert!(prescaler <= 9, "the prescaler goes up to 9");
         assert!(matches!(bits, 8 | 16 | 24 | 32), "a timer is 8, 16, 24 or 32 bits");
         Self {
@@ -76,6 +81,7 @@ impl<R: Regs> NrfTimer<R> {
             prescaler,
             top: Self::most(bits),
             alarm: false,
+            clears_on_compare,
         }
     }
 
@@ -117,7 +123,10 @@ impl<R: Regs> NrfTimer<R> {
     /// CC3 and the short for a top, as the module says.
     fn apply_top(&mut self, top: u32) {
         self.top = top;
-        if top == self.max_top() {
+        if !self.clears_on_compare {
+            self.regs.write(compare(TOP), top);
+            self.regs.write(SHORTS, 1 << TOP);
+        } else if top == self.max_top() {
             self.regs.write(SHORTS, 0);
             self.regs.write(compare(TOP), 0);
         } else {

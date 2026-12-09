@@ -199,6 +199,11 @@ hermes::ktest! {
             let wraps = u64::from(WRAPS.load(SeqCst));
             assert!(seen_wrap, "{}", LABELS[index]);
             assert!(highest > top * 9 / 10, "{}: got to {highest} of {top}", LABELS[index]);
+            // The top itself is a count, for 32 us a time on the slower, which a dozen times round can't all miss:
+            // QEMU's clear in the same tick would take it away without the node's word for it.
+            if index == 0 {
+                assert_eq!(highest, top, "{}: the top was never counted", LABELS[index]);
+            }
             // One every 50 ms.
             assert!((gone / 60..=gone / 40 + 1).contains(&wraps), "{}: {wraps} wraps in {gone} ms", LABELS[index]);
         });
