@@ -1,0 +1,3 @@
+# Zephyr v4.5.0-rc3's own Bluetooth host and controller, built here for the nRF52840 DK by build.sh, as the other end
+# of what Hermes's Bluetooth does that the v2.6.0 ELFs Antmicro publishes can't be: docs/DESIGN.md §7.73.
+exports_files(glob(["elves/*.elf"]))
