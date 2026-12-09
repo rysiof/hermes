@@ -279,3 +279,63 @@ genrule(
     outs = ["zephyr_peripheral_hr_copy.elf"],
     cmd = "cp $< $@",
 )
+
+# L2CAP's credit-based channels, BT_L2CAP_DYNAMIC_CHANNEL: a central of Hermes's has SDUs echoed by Zephyr v4.5's own
+# host and controller, an echo server of Hermes's takes the channel Zephyr's l2cap_coc_initiator sample opens, and
+# each the other's: docs/DESIGN.md §7.73.
+hermes_image(
+    name = "l2cap_central",
+    srcs = ["l2cap_central.rs"],
+    boards = _BOARD,
+    conf = "l2cap_central.conf",
+)
+
+hermes_image(
+    name = "l2cap_peripheral",
+    srcs = ["l2cap_peripheral.rs"],
+    boards = _BOARD,
+    conf = "l2cap_peripheral.conf",
+)
+
+hermes_air_test(
+    name = "l2cap_central_test",
+    board = "nrf52840dk",
+    kinds = {"zephyr": "stranger"},
+    node_commands = {
+        "central": ficr_address("0x55667788"),
+        "zephyr": ficr_address("0xaabbccdd"),
+    },
+    nodes = {
+        ":l2cap_central_nrf52840dk": "central",
+        "//third_party/zephyr_ble:elves/l2cap_echo.elf": "zephyr",
+    },
+    transcripts = {"zephyr_l2cap_echo.txt": "zephyr"},
+)
+
+hermes_air_test(
+    name = "l2cap_peripheral_test",
+    board = "nrf52840dk",
+    kinds = {"zephyr": "stranger"},
+    node_commands = {
+        "peripheral": ficr_address("0x11223344"),
+        "zephyr": ficr_address("0xaabbccdd"),
+    },
+    nodes = {
+        ":l2cap_peripheral_nrf52840dk": "peripheral",
+        "//third_party/zephyr_ble:elves/l2cap_coc_initiator.elf": "zephyr",
+    },
+    transcripts = {"zephyr_l2cap_initiator.txt": "zephyr"},
+)
+
+hermes_air_test(
+    name = "l2cap_test",
+    board = "nrf52840dk",
+    node_commands = {
+        "central": ficr_address("0x55667788"),
+        "peripheral": ficr_address("0x11223344"),
+    },
+    nodes = {
+        ":l2cap_central_nrf52840dk": "central",
+        ":l2cap_peripheral_nrf52840dk": "peripheral",
+    },
+)

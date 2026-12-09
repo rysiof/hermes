@@ -297,6 +297,7 @@ pub fn enable(services: &'static [Service]) -> Result<Address, Error> {
                 identity: address,
             },
             max_bonds: MAX_PAIRED,
+            dynamic_channels: cfg!(CONFIG_BT_L2CAP_DYNAMIC_CHANNEL),
         }));
         // In place: the host's too big to move about on the stack.
         #[cfg(CONFIG_BT_SETTINGS)]
@@ -561,4 +562,68 @@ pub fn is_encrypted(conn: Conn) -> bool {
 #[cfg(CONFIG_BT_SMP)]
 pub fn bond(peer: Address) -> Option<Bond> {
     run(|h| h.bond(peer)).ok().flatten()
+}
+
+/// L2CAP's LE credit-based channels, Zephyr's `BT_L2CAP_DYNAMIC_CHANNEL` and `bt_l2cap_chan_*`: a channel to a PSM on
+/// a connection, carrying SDUs of up to [`l2cap::MTU`] bytes each way, segmented to each end's MPS and sent on the
+/// credits the other gives. This end takes one SDU at a time, giving the peer a credit for more once [`l2cap::recv`]
+/// has taken it. See docs/DESIGN.md §7.73.
+#[cfg(CONFIG_BT_L2CAP_DYNAMIC_CHANNEL)]
+pub mod l2cap {
+    use super::*;
+
+    pub use hermes_kcore::bluetooth::coc::{MPS, MTU};
+
+    /// A channel: this end's channel identifier for it.
+    pub type Chan = u16;
+
+    /// Accepts channels to `psm`, as Zephyr's `bt_l2cap_server_register`; [`Event::ChannelConnected`] says when a
+    /// peer's opened one.
+    pub fn listen(psm: u16) -> Result<(), Error> {
+        if run(|h| h.listen(psm))? { Ok(()) } else { Err(Error::Busy) }
+    }
+
+    /// Opens a channel to `psm` on the connection, waiting up to `timeout_ms` for the peer to answer: the channel and
+    /// the peer's MTU, or the peer's result as an [`Error::Hci`] with opcode 0. Other events that come meanwhile
+    /// are dropped, as [`wait_for`] drops them.
+    pub fn connect(conn: Conn, psm: u16, timeout_ms: u64) -> Result<(Chan, u16), Error> {
+        let chan = run(|h| h.open_channel(conn, psm))?.ok_or(Error::Busy)?;
+        match wait_for(timeout_ms, |e| {
+            matches!(e, Event::ChannelConnected { chan: c, .. } if *c == chan)
+                || matches!(e, Event::ChannelRefused { conn: c, psm: p, .. } if *c == conn && *p == psm)
+        }) {
+            Some(Event::ChannelConnected { peer_mtu, .. }) => Ok((chan, peer_mtu)),
+            Some(Event::ChannelRefused { result, .. }) => Err(Error::Hci {
+                opcode: 0,
+                status: result as u8,
+            }),
+            _ => Err(Error::TimedOut),
+        }
+    }
+
+    /// Sends an SDU, which goes as the peer's credits allow; [`Event::ChannelSent`] says when it's all gone. Busy
+    /// if one's still going, or the channel isn't open; NotSupported if it's longer than the peer's MTU.
+    pub fn send(chan: Chan, sdu: &[u8]) -> Result<(), Error> {
+        let mtu = run(|h| h.channel(chan).map(|c| c.peer_mtu))?.ok_or(Error::NotReady)?;
+        if sdu.len() > usize::from(mtu) {
+            return Err(Error::NotSupported);
+        }
+        if run(|h| h.send_sdu(chan, sdu))? { Ok(()) } else { Err(Error::Busy) }
+    }
+
+    /// The SDU that's come on the channel, into `out`, and its length, which [`Event::ChannelReceived`] said had
+    /// come; then the peer may send another.
+    pub fn recv(chan: Chan, out: &mut [u8]) -> Option<usize> {
+        run(|h| h.take_sdu(chan, out)).ok().flatten()
+    }
+
+    /// Closes the channel; [`Event::ChannelDisconnected`] says when the peer's agreed.
+    pub fn disconnect(chan: Chan) -> Result<(), Error> {
+        if run(|h| h.close_channel(chan))? { Ok(()) } else { Err(Error::NotReady) }
+    }
+
+    /// The channel's peer MTU and MPS, and the credits each end has, if it's there.
+    pub fn info(chan: Chan) -> Option<hermes_kcore::bluetooth::coc::Channel> {
+        run(|h| h.channel(chan)).ok().flatten()
+    }
 }

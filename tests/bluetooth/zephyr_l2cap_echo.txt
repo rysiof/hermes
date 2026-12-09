@@ -1,0 +1,19 @@
+# Zephyr's own host and controller, v4.5.0-rc3, as an L2CAP echo server (third_party/zephyr_ble/l2cap_echo): the channel
+# Hermes's central opens, each SDU it put back together from Hermes's K-frames, and the channel and link closed by Hermes.
+L2CAP server registered, PSM 41
+Advertising successfully started
+Connected
+L2CAP channel accepted
+L2CAP channel connected: peer MTU 256 MPS 64, ours MTU 256 MPS \d+
+Received 0 bytes, sum 0
+Received 1 bytes, sum 1
+Received 23 bytes, sum 2300
+Received 61 bytes, sum 8083
+Received 62 bytes, sum 8377
+Received 63 bytes, sum 8680
+Received 64 bytes, sum 8992
+Received 65 bytes, sum 9057
+Received 200 bytes, sum 25444
+Received 256 bytes, sum 32640
+L2CAP channel disconnected
+Disconnected \(reason 0x13\)

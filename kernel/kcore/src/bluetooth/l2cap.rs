@@ -1,6 +1,6 @@
 //! L2CAP in basic mode on LE's fixed channels, Vol 3 Part A: frames put back together from ACL packets and cut into
-//! them, and the LE signalling channel's connection parameter update, which is how a peripheral asks its central
-//! for other parameters when the link layer can't.
+//! them, and the LE signalling channel's codes: the connection parameter update, which is how a peripheral asks its
+//! central for other parameters when the link layer can't, and the credit-based channels' of `coc`.
 
 use super::Buf;
 
@@ -14,12 +14,25 @@ pub const MAX_FRAME: usize = 4 + 247;
 /// LE signalling's codes, Vol 3 Part A 4.
 pub mod sig {
     pub const COMMAND_REJECT: u8 = 0x01;
+    pub const DISCONNECTION_REQUEST: u8 = 0x06;
+    pub const DISCONNECTION_RESPONSE: u8 = 0x07;
     pub const CONNECTION_PARAMETER_UPDATE_REQUEST: u8 = 0x12;
     pub const CONNECTION_PARAMETER_UPDATE_RESPONSE: u8 = 0x13;
-    /// Command Reject's reason, and the response's results.
+    pub const LE_CREDIT_BASED_CONNECTION_REQUEST: u8 = 0x14;
+    pub const LE_CREDIT_BASED_CONNECTION_RESPONSE: u8 = 0x15;
+    pub const FLOW_CONTROL_CREDIT_IND: u8 = 0x16;
+    /// Command Reject's reasons, and the response's results.
     pub const NOT_UNDERSTOOD: u16 = 0x0000;
+    pub const INVALID_CID: u16 = 0x0002;
     pub const ACCEPTED: u16 = 0x0000;
     pub const REJECTED: u16 = 0x0001;
+    /// LE Credit Based Connection Response's results, 4.23.
+    pub const SUCCESS: u16 = 0x0000;
+    pub const SPSM_NOT_SUPPORTED: u16 = 0x0002;
+    pub const NO_RESOURCES: u16 = 0x0004;
+    pub const INVALID_SOURCE_CID: u16 = 0x0009;
+    pub const SOURCE_CID_ALREADY_ALLOCATED: u16 = 0x000a;
+    pub const UNACCEPTABLE_PARAMETERS: u16 = 0x000b;
 }
 
 /// Puts an L2CAP frame back together from the ACL packets it came in.

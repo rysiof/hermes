@@ -77,6 +77,15 @@ config BT_GATT_CLIENT
 	help
 	  hermes::bluetooth::gatt's client side. The server's always there.
 
+config BT_L2CAP_DYNAMIC_CHANNEL
+	bool "L2CAP's LE credit-based channels"
+	depends on BT_PERIPHERAL || BT_CENTRAL
+	help
+	  Connection-oriented channels to a PSM, either end opening them:
+	  SDUs segmented to the receiver's MPS, sent on its credits, and
+	  put back together. hermes::bluetooth::l2cap; docs/DESIGN.md §7.73.
+	  Without it, a request for one is Command Rejected.
+
 config BT_SMP
 	bool "SMP: LE Secure Connections pairing"
 	depends on BT_CTLR

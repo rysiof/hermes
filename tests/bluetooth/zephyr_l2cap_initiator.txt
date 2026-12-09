@@ -1,0 +1,14 @@
+# Zephyr's own samples/bluetooth/l2cap_coc_initiator, v4.5.0-rc3, its code unchanged: it finds Hermes's echo server, opens a
+# channel to PSM 0x29 and greets it, hears each greeting echoed, and is let go by Hermes, channel then link.
+Bluetooth initialized
+Scanning started
+Connected
+L2CAP channel connected
+Sent: Hello from client
+L2CAP channel received 17 bytes
+Sent: Hello from client
+L2CAP channel received 17 bytes
+Sent: Hello from client
+L2CAP channel received 17 bytes
+L2CAP channel disconnected
+Disconnected \(reason 19\)

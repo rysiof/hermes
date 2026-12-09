@@ -43,6 +43,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py drivers3:  # on-chip drivers on QEMU's models: entropy sources, watchdogs, GPIO, I2C and their parts
     ci/mutation_test.py drivers3c: # their last part: the 82540EM, fw_cfg and ramfb, the F405's and the nRF51's parts
     ci/mutation_test.py arch4:     # CPU operations by PSCI and SBI, RISC-V under OpenSBI, the AIA, and Sv48
+    ci/mutation_test.py ble3:      # Bluetooth LE, round 3: L2CAP's credit-based channels, and the air capture
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -2648,6 +2649,20 @@ MUTATIONS = [
  ('arch4: sv48 satp not checked', 'drivers/src/memprot/riscv_sv.rs', '        got == wanted,\n', '        true,\n', '//tests/mm:sv48_absent_qemu_riscv64_sv48'),
  ('arch4: sv48 with three levels', 'kernel/kcore/src/riscv_sv.rs', '    const LEVELS: usize = 4;', '    const LEVELS: usize = 3;', '//kernel/kcore:kcore_test'),
  ('arch4: sv48 as sv39 in satp', 'kernel/kcore/src/riscv_sv.rs', '    9 << 60 | root >> PAGE_SHIFT', '    8 << 60 | root >> PAGE_SHIFT', '//tests/mm:mapping_qemu_riscv64_sv48'),
+ ('ble3: the air capture written without a lock', 'tools/qemu_runner/renode_air.py', '"hermes_capture = System.IO.TextWriter.Synchronized(hermes_capture_file); "', '"hermes_capture = hermes_capture_file; "', '//tools/qemu_runner:renode_air_test'),
+ ('ble3: a garbled capture line passed to the air check', 'tools/qemu_runner/renode_air.py', '            problems.append(f"capture line {number} isn\'t a frame: {line[:60]!r}")\n', '            pass\n', '//tools/qemu_runner:renode_air_test'),
+ ('ble3: l2cap a k-frame with no credit taken', 'kernel/kcore/src/bluetooth/coc.rs', '        if self.rx_credits == 0 {\n            return Received::Violation;\n        }\n        self.rx_credits -= 1;\n', '        self.rx_credits = self.rx_credits.saturating_sub(1);\n', '//kernel/kcore:kcore_bluetooth_test'),
+ ('ble3: l2cap a k-frame longer than the mps taken', 'kernel/kcore/src/bluetooth/coc.rs', 'if kframe.len() > usize::from(MPS) || self.rx_ready {', 'if self.rx_ready {', '//kernel/kcore:kcore_bluetooth_test'),
+ ('ble3: l2cap an sdu longer than the mtu taken', 'kernel/kcore/src/bluetooth/coc.rs', '                if len > MTU {\n', '                if false {\n', '//kernel/kcore:kcore_bluetooth_test'),
+ ('ble3: l2cap more than the sdu said taken', 'kernel/kcore/src/bluetooth/coc.rs', 'if self.rx.len + data.len() > expected || !self.rx.extend(data) {', 'if !self.rx.extend(data) {', '//kernel/kcore:kcore_bluetooth_test'),
+ ('ble3: l2cap credits never given back', 'kernel/kcore/src/bluetooth/host.rs', '            Received::Part => self.give_credits(i),', '            Received::Part => {}', '//kernel/kcore:kcore_bluetooth_test'),
+ ('ble3: l2cap a credit given with an sdu untaken', 'kernel/kcore/src/bluetooth/coc.rs', 'if self.state != State::Open || self.rx_credits > 0 || self.rx_ready {', 'if self.state != State::Open || self.rx_credits > 0 {', '//kernel/kcore:kcore_bluetooth_test'),
+ ('ble3: l2cap sent without credits', 'kernel/kcore/src/bluetooth/coc.rs', '        if self.state != State::Open || self.tx_credits == 0 {\n            return None;\n        }\n', '        if self.state != State::Open {\n            return None;\n        }\n', '//kernel/kcore:kcore_bluetooth_test'),
+ ('ble3: l2cap credits past 65535 taken', 'kernel/kcore/src/bluetooth/coc.rs', 'match self.tx_credits.checked_add(credits) {', 'match Some(self.tx_credits.wrapping_add(credits)) {', '//kernel/kcore:kcore_bluetooth_test'),
+ ('ble3: l2cap segments to its own mps, not the peers', 'kernel/kcore/src/bluetooth/coc.rs', 'let mps = usize::from(self.peer_mps).min(MAX_KFRAME);', 'let mps = MAX_KFRAME;', '//kernel/kcore:kcore_bluetooth_test'),
+ ('ble3: l2cap segments past the peers mps, against zephyr', 'kernel/kcore/src/bluetooth/coc.rs', 'let mps = usize::from(self.peer_mps).min(MAX_KFRAME);', 'let mps = usize::from(self.peer_mps) + 1;', '//tests/bluetooth:l2cap_central_test'),
+ ('ble3: l2cap a psm nobody listens on accepted', 'kernel/kcore/src/bluetooth/host.rs', '        let result = if !self.servers.contains(&psm) {', '        let result = if false {', '//kernel/kcore:kcore_bluetooth_test'),
+ ('ble3: l2cap an mps under 23 accepted', 'kernel/kcore/src/bluetooth/coc.rs', 'if !(FIRST_DYNAMIC_CID..=LAST_DYNAMIC_CID).contains(&remote) || mtu < MIN_MTU || !(MIN_MPS..=MAX_MPS).contains(&mps)', 'if !(FIRST_DYNAMIC_CID..=LAST_DYNAMIC_CID).contains(&remote) || mtu < MIN_MTU', '//kernel/kcore:kcore_bluetooth_test'),
 ]
 
 def host_test_limit(target):
