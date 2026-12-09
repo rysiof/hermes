@@ -91,7 +91,9 @@ impl Channel {
 
     /// The peer's side of it, from its request or response: false if what it said isn't allowed.
     pub fn opened(&mut self, remote: u16, mtu: u16, mps: u16, credits: u16) -> bool {
-        if !(FIRST_DYNAMIC_CID..=LAST_DYNAMIC_CID).contains(&remote) || mtu < MIN_MTU || !(MIN_MPS..=MAX_MPS).contains(&mps)
+        if !(FIRST_DYNAMIC_CID..=LAST_DYNAMIC_CID).contains(&remote)
+            || mtu < MIN_MTU
+            || !(MIN_MPS..=MAX_MPS).contains(&mps)
         {
             return false;
         }
@@ -339,9 +341,17 @@ mod tests {
         first.extend_from_slice(&[1; 63]);
         assert_eq!(c.receive(&first), Received::Violation, "longer than the MPS");
         let mut c = open();
-        assert_eq!(c.receive(&[1, 1, 0]), Received::Violation, "an SDU of 257, over the MTU");
+        assert_eq!(
+            c.receive(&[1, 1, 0]),
+            Received::Violation,
+            "an SDU of 257, over the MTU"
+        );
         let mut c = open();
-        assert_eq!(c.receive(&[3, 0, 1, 2, 3, 4]), Received::Violation, "more than the SDU's length");
+        assert_eq!(
+            c.receive(&[3, 0, 1, 2, 3, 4]),
+            Received::Violation,
+            "more than the SDU's length"
+        );
         let mut c = open();
         assert_eq!(c.receive(&[1]), Received::Violation, "no room for the length");
     }

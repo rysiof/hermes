@@ -973,7 +973,9 @@ fn a_channel_carries_sdus_longer_than_its_mps_both_ways_on_credits() {
     assert!(at(&mut sim, 1).host.send_sdu(mine, &[1; 100]));
     assert!(!at(&mut sim, 1).host.send_sdu(mine, &[2; 10]));
     // One SDU at a time: until it's taken, no credit, so the next waits at the sender.
-    wait(&mut sim, 0, 5_000_000, |e| matches!(e, HostEvent::ChannelReceived { .. }));
+    wait(&mut sim, 0, 5_000_000, |e| {
+        matches!(e, HostEvent::ChannelReceived { .. })
+    });
     wait(&mut sim, 1, 1_000_000, |e| matches!(e, HostEvent::ChannelSent { .. }));
     assert!(at(&mut sim, 1).host.send_sdu(mine, &[2; 10]));
     settle(&mut sim);
@@ -982,16 +984,24 @@ fn a_channel_carries_sdus_longer_than_its_mps_both_ways_on_credits() {
     assert!(at(&mut sim, 1).host.channel(mine).unwrap().is_sending());
     let mut out = [0u8; coc::MTU];
     assert_eq!(at(&mut sim, 0).host.take_sdu(theirs, &mut out), Some(100));
-    let e = wait(&mut sim, 0, 5_000_000, |e| matches!(e, HostEvent::ChannelReceived { .. }));
+    let e = wait(&mut sim, 0, 5_000_000, |e| {
+        matches!(e, HostEvent::ChannelReceived { .. })
+    });
     assert!(matches!(e, HostEvent::ChannelReceived { len: 10, .. }));
     // Closed by the central, both ends hear.
     assert!(at(&mut sim, 1).host.close_channel(mine));
     assert_eq!(
-        wait(&mut sim, 1, 1_000_000, |e| matches!(e, HostEvent::ChannelDisconnected { .. })),
+        wait(&mut sim, 1, 1_000_000, |e| matches!(
+            e,
+            HostEvent::ChannelDisconnected { .. }
+        )),
         HostEvent::ChannelDisconnected { conn: 1, chan: mine }
     );
     assert_eq!(
-        wait(&mut sim, 0, 1_000_000, |e| matches!(e, HostEvent::ChannelDisconnected { .. })),
+        wait(&mut sim, 0, 1_000_000, |e| matches!(
+            e,
+            HostEvent::ChannelDisconnected { .. }
+        )),
         HostEvent::ChannelDisconnected { conn: 1, chan: theirs }
     );
     assert!(!at(&mut sim, 1).host.send_sdu(mine, &[1]));
@@ -1022,7 +1032,10 @@ fn a_channel_to_a_psm_nobody_listens_on_is_refused() {
     assert!(at(&mut sim, 0).host.listen(PSM));
     at(&mut sim, 1).host.open_channel(1, 0x80).unwrap();
     assert_eq!(
-        wait(&mut sim, 1, 1_000_000, |e| matches!(e, HostEvent::ChannelRefused { .. })),
+        wait(&mut sim, 1, 1_000_000, |e| matches!(
+            e,
+            HostEvent::ChannelRefused { .. }
+        )),
         HostEvent::ChannelRefused {
             conn: 1,
             psm: 0x80,
@@ -1052,11 +1065,17 @@ fn a_kframe_sent_with_no_credit_closes_the_channel() {
     at(&mut sim, 1).host.send(theirs, &[2, 0, 1, 2]);
     at(&mut sim, 1).host.send(theirs, &[2, 0, 3, 4]);
     assert_eq!(
-        wait(&mut sim, 0, 1_000_000, |e| matches!(e, HostEvent::ChannelDisconnected { .. })),
+        wait(&mut sim, 0, 1_000_000, |e| matches!(
+            e,
+            HostEvent::ChannelDisconnected { .. }
+        )),
         HostEvent::ChannelDisconnected { conn: 1, chan: theirs }
     );
     assert_eq!(
-        wait(&mut sim, 1, 1_000_000, |e| matches!(e, HostEvent::ChannelDisconnected { .. })),
+        wait(&mut sim, 1, 1_000_000, |e| matches!(
+            e,
+            HostEvent::ChannelDisconnected { .. }
+        )),
         HostEvent::ChannelDisconnected { conn: 1, chan: mine }
     );
 }
@@ -1071,7 +1090,9 @@ fn a_kframe_longer_than_the_mps_or_an_sdu_over_the_mtu_closes_the_channel() {
         let (theirs, _) = open_channel(&mut sim);
         at(&mut sim, 1).host.on(1);
         at(&mut sim, 1).host.send(theirs, bad);
-        wait(&mut sim, 0, 1_000_000, |e| matches!(e, HostEvent::ChannelDisconnected { .. }));
+        wait(&mut sim, 0, 1_000_000, |e| {
+            matches!(e, HostEvent::ChannelDisconnected { .. })
+        });
         assert!(
             !at(&mut sim, 0)
                 .events
@@ -1088,11 +1109,17 @@ fn a_link_lost_closes_its_channels() {
     let (theirs, mine) = open_channel(&mut sim);
     at(&mut sim, 1).host.disconnect(1, 0x13);
     assert_eq!(
-        wait(&mut sim, 0, 2_000_000, |e| matches!(e, HostEvent::ChannelDisconnected { .. })),
+        wait(&mut sim, 0, 2_000_000, |e| matches!(
+            e,
+            HostEvent::ChannelDisconnected { .. }
+        )),
         HostEvent::ChannelDisconnected { conn: 1, chan: theirs }
     );
     assert_eq!(
-        wait(&mut sim, 1, 2_000_000, |e| matches!(e, HostEvent::ChannelDisconnected { .. })),
+        wait(&mut sim, 1, 2_000_000, |e| matches!(
+            e,
+            HostEvent::ChannelDisconnected { .. }
+        )),
         HostEvent::ChannelDisconnected { conn: 1, chan: mine }
     );
 }

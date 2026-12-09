@@ -1353,7 +1353,9 @@ impl Host {
     }
 
     fn signal_id(&mut self) -> u8 {
-        let Some(c) = self.conns[self.cur].as_mut() else { return 1 };
+        let Some(c) = self.conns[self.cur].as_mut() else {
+            return 1;
+        };
         c.signal_id = c.signal_id.wrapping_add(1).max(1);
         c.signal_id
     }
@@ -1425,9 +1427,9 @@ impl Host {
     /// The peer's answer to this end's request.
     fn channel_answered(&mut self, id: u8, remote: u16, mtu: u16, mps: u16, credits: u16, result: u16) {
         let conn = self.handle();
-        let Some(i) = (0..MAX_CHANNELS).find(|&i| {
-            self.channels[i].is_some_and(|ch| ch.conn == conn && ch.state == coc::State::Connecting(id))
-        }) else {
+        let Some(i) = (0..MAX_CHANNELS)
+            .find(|&i| self.channels[i].is_some_and(|ch| ch.conn == conn && ch.state == coc::State::Connecting(id)))
+        else {
             return;
         };
         let Some(mut ch) = self.channels[i] else { return };
@@ -1456,7 +1458,9 @@ impl Host {
 
     /// Asks the peer to close the channel; [`HostEvent::ChannelDisconnected`] says when it has.
     pub fn close_channel(&mut self, chan: u16) -> bool {
-        let Some(i) = Self::channel_slot(chan) else { return false };
+        let Some(i) = Self::channel_slot(chan) else {
+            return false;
+        };
         let Some(ch) = self.channels[i] else { return false };
         if ch.state != coc::State::Open || !self.on(ch.conn) {
             return false;

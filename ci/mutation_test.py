@@ -2662,7 +2662,7 @@ MUTATIONS = [
  ('ble3: l2cap segments to its own mps, not the peers', 'kernel/kcore/src/bluetooth/coc.rs', 'let mps = usize::from(self.peer_mps).min(MAX_KFRAME);', 'let mps = MAX_KFRAME;', '//kernel/kcore:kcore_bluetooth_test'),
  ('ble3: l2cap segments past the peers mps, against zephyr', 'kernel/kcore/src/bluetooth/coc.rs', 'let mps = usize::from(self.peer_mps).min(MAX_KFRAME);', 'let mps = usize::from(self.peer_mps) + 1;', '//tests/bluetooth:l2cap_central_test'),
  ('ble3: l2cap a psm nobody listens on accepted', 'kernel/kcore/src/bluetooth/host.rs', '        let result = if !self.servers.contains(&psm) {', '        let result = if false {', '//kernel/kcore:kcore_bluetooth_test'),
- ('ble3: l2cap an mps under 23 accepted', 'kernel/kcore/src/bluetooth/coc.rs', 'if !(FIRST_DYNAMIC_CID..=LAST_DYNAMIC_CID).contains(&remote) || mtu < MIN_MTU || !(MIN_MPS..=MAX_MPS).contains(&mps)', 'if !(FIRST_DYNAMIC_CID..=LAST_DYNAMIC_CID).contains(&remote) || mtu < MIN_MTU', '//kernel/kcore:kcore_bluetooth_test'),
+ ('ble3: l2cap an mps under 23 accepted', 'kernel/kcore/src/bluetooth/coc.rs', '            || mtu < MIN_MTU\n            || !(MIN_MPS..=MAX_MPS).contains(&mps)\n', '            || mtu < MIN_MTU\n', '//kernel/kcore:kcore_bluetooth_test'),
 ]
 
 def host_test_limit(target):

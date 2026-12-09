@@ -580,7 +580,11 @@ pub mod l2cap {
     /// Accepts channels to `psm`, as Zephyr's `bt_l2cap_server_register`; [`Event::ChannelConnected`] says when a
     /// peer's opened one.
     pub fn listen(psm: u16) -> Result<(), Error> {
-        if run(|h| h.listen(psm))? { Ok(()) } else { Err(Error::Busy) }
+        if run(|h| h.listen(psm))? {
+            Ok(())
+        } else {
+            Err(Error::Busy)
+        }
     }
 
     /// Opens a channel to `psm` on the connection, waiting up to `timeout_ms` for the peer to answer: the channel and
@@ -608,7 +612,11 @@ pub mod l2cap {
         if sdu.len() > usize::from(mtu) {
             return Err(Error::NotSupported);
         }
-        if run(|h| h.send_sdu(chan, sdu))? { Ok(()) } else { Err(Error::Busy) }
+        if run(|h| h.send_sdu(chan, sdu))? {
+            Ok(())
+        } else {
+            Err(Error::Busy)
+        }
     }
 
     /// The SDU that's come on the channel, into `out`, and its length, which [`Event::ChannelReceived`] said had
@@ -619,7 +627,11 @@ pub mod l2cap {
 
     /// Closes the channel; [`Event::ChannelDisconnected`] says when the peer's agreed.
     pub fn disconnect(chan: Chan) -> Result<(), Error> {
-        if run(|h| h.close_channel(chan))? { Ok(()) } else { Err(Error::NotReady) }
+        if run(|h| h.close_channel(chan))? {
+            Ok(())
+        } else {
+            Err(Error::NotReady)
+        }
     }
 
     /// The channel's peer MTU and MPS, and the credits each end has, if it's there.
