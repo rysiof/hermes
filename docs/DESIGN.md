@@ -8152,7 +8152,7 @@ the pin's level.
 
 **nRF51's TIMER1 and TIMER2 as counters.** Zephyr's `counter_nrfx_timer`: each enabled `nordic,nrf-timer` but the
 kernel's own clock, which on `qemu_cortex_m0` is TIMER0. The devicetree's foreach couldn't say that, so
-`dtgenerate` now gives each compatible a `dt_foreach_okay_unchosen_` macro too, without the nodes `chosen` names.
+`dtgenerate` now gives each compatible a `dt_foreach_okay_unchosen_` macro too, without the node `chosen { hermes,timer }` names, the kernel's clock, and only that: a chosen console is still its driver's.
 The binding takes Zephyr's `max-bit-width`, 16 for TIMER1 and TIMER2 as on the part (QEMU's would count to 32),
 and `prescaler`. The count goes from 0 to the top: CC3 is the top with its short to CLEAR, as Zephyr's has it,
 as the part holds the count at CC3 for a tick and clears it on the next, and CC3's event is the wrap's callback.

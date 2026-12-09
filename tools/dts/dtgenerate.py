@@ -261,9 +261,10 @@ def generate_rust(edt):
                 "",
             ]
 
-    # And the same without what's chosen, for a driver of a kind of device that the kernel may have taken one of
-    # for itself, such as a timer of which one is the system's clock.
-    chosen = set(edt["chosen"].values())
+    # And the same without the kernel's clock, `chosen { hermes,timer }`, for a driver of a kind of device of
+    # which the kernel may have taken one for its clock, such as a counter on a timer. Only that chosen property:
+    # a console UART, say, is still its driver's.
+    chosen = {edt["chosen"]["hermes,timer"]} if "hermes,timer" in edt["chosen"] else set()
     for compat in edt["binding_compats"]:
         okay = [n for n in edt["nodes"] if n["okay"] and n["matching_compat"] == compat]
         calls = " ".join(f"$m!({node_ident(n['path'])});" for n in okay)
