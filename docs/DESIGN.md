@@ -8230,6 +8230,131 @@ little-endian. The two older fw_cfg selector mutations follow the code to `drive
 
 The bench's `outputs` interface and the tests' overlays are linted by `ci/lint.sh`'s lines for §7.71.
 
+### 7.72 Architecture round 4: CPU operations by firmware, RISC-V under OpenSBI, the AIA, and Sv48
+
+The brief had six items in order: CPU operations as a class, with PSCI and SBI behind it; RISC-V's AIA; Sv48 and
+ASIDs; arm64 stack guards and a safe exception stack; `MEM_DOMAIN_ISOLATED_STACKS`; and arm64's PMUv3. The first
+three are done, as far as QEMU can show them, and the rest are *absent* below, with why. Each was looked for first
+under other names: none existed, but for the `boot_el`-chosen PSCI calls in each Arm port that item 1 replaces.
+
+| What | Where | Kconfig, compatible | Against | State |
+|---|---|---|---|---|
+| CPU operations as a class: `cpu_on`, `cpu_off`, `system_reset`, `system_off`, `version` | `hermes_pm_cpu_ops` (`//drivers/pm_cpu_ops`) | `PM_CPU_OPS` | | runs |
+| PSCI, by the conduit the devicetree names: SMP bring-up, reset and power off on arm64 and 32-bit Arm | `pm_cpu_ops::psci` | `PM_CPU_OPS_PSCI`; `arm,psci-0.2`, `method` | QEMU's PSCI at EL2 (`hvc`) and EL3 (`smc`), and the arm64 port's own EL3 code under `virt,secure=on` | runs |
+| The kernel in S-mode under OpenSBI: TIME for the timer, IPI between harts, HSM to start them, SRST to reset and turn off | `pm_cpu_ops::sbi`, the RISC-V port | `RISCV_S_MODE_EXTERNAL_SBI`, `PM_CPU_OPS_SBI` | QEMU 10.1.5's OpenSBI 1.5.1 (`-bios default`), one hart and four | runs |
+| `cpu_off` | both | | | compiled; nothing in the kernel turns a CPU off |
+| The AIA: the M-level APLIC in MSI mode, the M-level IMSIC, claims by `mtopei` | `hermes_drivers::intc::aia` | `RISCV_APLIC`, `RISCV_IMSIC`, `RISCV_AIA`; `riscv,aplic`, `riscv,imsics` | `virt,aia=aplic-imsic`, one hart and four | runs |
+| PCIe MSI-X to the IMSIC | `hermes_drivers::ethernet::intel` | | `e1000e` and `igb` on `qemu_riscv64_aia` | runs |
+| Sv48, and probing `satp` for it | `kcore::riscv_sv::Sv48`, `memprot::riscv_sv` | `RISCV_MMU_SV48` | `qemu_riscv64_sv48`; the same with `sv48=false` | runs |
+| APLIC direct mode (`aia=aplic`), S-level AIA, lines to harts other than the first, IMSIC IPIs, nesting with the AIA | | | | absent |
+| ASIDs on RISC-V and arm64; arm64 stack guards and a safe exception stack; `MEM_DOMAIN_ISOLATED_STACKS`; `ARM64_PMUV3` | | | | absent |
+
+**The class.** Zephyr's `drivers/pm_cpu_ops` is a set of functions each backend defines; here it's the crate
+`hermes_pm_cpu_ops`, below the ports, which call it, as `//drivers` is above them. `cpu_on(cpu, entry, context)`
+is PSCI's CPU_ON and SBI's hart_start, both of which take a word for the started CPU's first register, which the
+ports use for its stack; `cpu_off`, `system_reset(warm)` and `system_off` only come back if the firmware wouldn't.
+Each interface's codes map to one `Error`: PSCI's NOT_SUPPORTED, INVALID_PARAMETERS, DENIED, ALREADY_ON and
+ON_PENDING, INVALID_ADDRESS, and SBI's NOT_SUPPORTED, INVALID_PARAM, DENIED, INVALID_ADDRESS, ALREADY_AVAILABLE and
+ALREADY_STARTED, to the same six; anything else is kept as it came. `PM_CPU_OPS` is on by default where the
+devicetree has a `psci` node, or the board says it's under an SBI, since the ports have no other way there; SMP on
+Arm now needs `PM_CPU_OPS_PSCI`, and on RISC-V in S-mode `PM_CPU_OPS_SBI`.
+
+**PSCI's conduit.** The arm64 port used to pick `hvc` or `smc` by the level the machine started it at, and the
+32-bit port always used `hvc`. Now the `psci` node's `method` says, as Linux's and Zephyr's: `hvc` on the
+`virt` boards started at EL1, `smc` on `qemu_arm64_el2`, where QEMU answers at EL3, and on `qemu_arm64_el3`,
+where the port's own EL3 code does, for SYSTEM_OFF and SYSTEM_RESET only. It's checked at compile time to be one
+of the two. CPU_ON is the SMC64 function on AArch64 and SMC32 on 32-bit Arm. Boards without the node,
+`qemu_zcu102`, `qemu_versal` and the Raspberry Pis, are as they were: no firmware, or the BCM2835's power manager.
+`tests/pm:cpu_ops` asks each conduit for its version, and has it refuse to start the CPU that's running, as
+ALREADY_ON, and CPU 64, as INVALID_PARAMETERS; the EL3 code refuses both as NOT_SUPPORTED. The SMP, reboot and
+soft-off tests are what show CPUs started and the machine reset and turned off through the class, QEMU's log of
+CPU resets the witness for resets.
+
+**RISC-V under OpenSBI.** `RISCV_S_MODE_EXTERNAL_SBI`, Zephyr's name, has the image started in S-mode at
+0x80200000 by firmware that's done machine mode's setting up and stays there: QEMU's own OpenSBI with
+`-bios default`. The shim of §7.23 isn't built. What it did is asked of the SBI instead: the timer by the TIME
+extension, read from the `time` CSR, as OpenSBI's PMP keeps the CLINT from S-mode (its banner shows the region);
+another hart's software interrupt by the IPI extension, a hart's own `sip.SSIP` set and cleared directly; resets
+and power off by SRST, with no fallback, so that a firmware that wouldn't is a failure, not the test device doing
+it instead. Ending a test with a failure has no SBI call, and OpenSBI leaves the test device to S-mode, so that's
+still how a test ends. RAM is 0x80200000 to 0x83e00000: OpenSBI's 2 MiB below, and QEMU's devicetree for it above.
+
+The firmware picks which hart to start, by a lottery, and the kernel boots on hart 0: a hart that isn't asks HSM
+to start hart 0 at `_start`, and stops itself, to be started again by the kernel. With SMP each hart's number is
+kept in `tp`, as S-mode can't read `mhartid`: set where it starts, not restored from a trap frame, which may be
+another hart's by then, and left out of the registers `arch_conformance`'s probes change. So there's no user mode
+with SMP in S-mode, where `tp` would be the user's; the trap path's `satp` words aren't each hart's either.
+`RISCV_MMU` no longer selects `ARCH_HAS_USERSPACE` or `ARCH_HAS_DEMAND_PAGING` with SMP. The kernel's map is
+each hart's by `riscv_sv`'s `init_secondary`.
+
+Boards: `qemu_riscv64_opensbi`, which is a `PORT_BOARD` and one of `RISCV_S_BOARDS`, so it runs what the other
+S-mode boards run, user mode, paging and `MM` included; and `qemu_riscv64_opensbi_smp`, four harts, which runs
+`tests/smp`.
+
+**The AIA.** QEMU's `virt,aia=aplic-imsic` replaces the PLIC with a machine-level APLIC at the PLIC's address,
+whose sources are numbered as the PLIC's were, and an IMSIC for each hart, an interrupt file a page apart from
+0x24000000. `qemu_riscv64_aia` and `_smp` delete the PLIC's node and give the APLIC its label, so every device
+keeps its line. The kernel stays in machine mode. `RISCV_AIA` keeps the PLIC driver's local lines, the CLINT's
+software and timer interrupts and the IPI, and replaces its external side: `init` turns on the first hart's
+file, `eidelivery`, with threshold 0 and every identity enabled in its `eie`, sets `mmsiaddrcfg` to that file's
+page and the hart-index width to the CPUs', and `domaincfg` to IE and MSI delivery. Enabling a line makes it a
+level-high source, targeted at hart 0 with its own number as the identity, and enables the source by `setienum`.
+The file's `eie` can't be what says which lines are on, as the CSRs that reach a file are its own hart's, and a
+line is enabled from whichever CPU its driver runs on: the first version did that, and `tests/irq:aia_level` on
+`qemu_riscv64_aia_smp` found a line enabled from another hart never arriving. An identity that's only a PCIe
+device's message is held by the device's own mask.
+A claim is `csrrw` of `mtopei`, which takes the identity. Completing a line writes its number to `setipnum`, as the
+AIA spec's §4.9.2 says for a level-sensitive source in MSI mode: the message is sent once, when the source becomes
+pending, and if the device still holds the line after its handler, nothing would send it again:
+`tests/irq:aia_level` has the Goldfish RTC's alarm hold its line through two calls of its handler. An identity's
+number is its priority in an IMSIC, so the kernel's priorities aren't kept, and `RISCV_HAS_NESTED_INTERRUPTS`
+isn't selected. Every line goes to hart 0, as the PLIC's do with SMP.
+
+MSI and MSI-X: the Intel drivers' message is now `message::address()` and a vector, which on the AIA is the
+first hart's file and the line's number, so the 82574L and 82576 are written straight to the IMSIC, with INTx off.
+The AIA board's devicetree has them by MSI-X, `interrupt-mode = "msix"`, and `slirp_e1000e_msi` by MSI.
+`tests/net:slirp_e1000e`, `_igb`, `_e1000e_msi` and `raw_*` run on `qemu_riscv64_aia`, and so do the UART's interrupt-driven
+tests, the RTC's alarms, every virtio test, MMIO and PCI, and the shared-line tests; the SMP board runs
+`tests/smp`.
+
+**Sv48.** `RISCV_MMU_SV48`, Zephyr's name: `kcore::riscv_sv::Sv48` is Sv39's entries under a fourth level, with
+leaves from 2 MiB down, and `satp`'s mode 9. Writing an unsupported mode leaves `satp` as it was, so after setting
+it the driver reads it back and stops if the mode isn't what it asked for: the spec's probe, which
+`tests/mm:sv48_absent` sees with `-cpu rv64,sv57=false,sv48=false`. `MM_VIRT_BASE` is 0x4000_0000_0000 with it,
+64 TiB, past what Sv39 reaches, so `tests/mm`'s mappings use the fourth level. kcore's walker, written from the
+spec, holds Sv48 to the same tests as Sv39. `qemu_riscv64_sv48` is one of `RISCV_S_BOARDS`.
+
+**ASIDs: absent.** QEMU 10.1.5's RISC-V TLB is flushed whole on every change of `satp` and every `sfence.vma`,
+whatever ASID either names, and its Arm TLB likewise on a change of TTBR0's ASID. So tagging domains' maps with
+ASIDs would change nothing QEMU could show, and a mutation that left a stale ASID's entries in the TLB couldn't be
+caught: there are never any. Each domain's map is also a new root when it changes, never edited in place.
+
+**arm64 stack guards and a safe exception stack: absent.** Zephyr's `ARM64_STACK_PROTECTION` depends on
+`ARM_MPU`, the Cortex-R82's; with the MMU it has none. Here it would be a guard page under each thread's stack,
+taken out of the kernel's map, which every domain's root shares, so it would have to be at thread creation, for
+stacks of at least two pages aligned to one, and given back at exit; `INIT_STACKS`'s scan would have to skip it.
+The safe stack is nearly there: with `MM` the EL1 sync entry already checks whether the fault is in the stack
+pointer's page before saving anything, and goes to the interrupt stack. Not started, for want of the time to do
+the rest of it properly.
+
+**`MEM_DOMAIN_ISOLATED_STACKS`: absent.** User threads' stacks are in their domain's map, and kernel threads'
+are in the kernel's, which every domain's map includes, kernel-only; another domain's user stack isn't mapped for
+user mode. What Zephyr's option adds is taking the other threads' stacks out of each domain's kernel half too.
+Not started.
+
+**`ARM64_PMUV3`: absent.** Zephyr's newest PMU API (`perf_counter_*`) and its PMUv3 backend. Not started.
+
+**Mutations.** `ci/mutation_test.py arch4:`, 21, all caught: PSCI by the other conduit, ALREADY_ON not mapped,
+arm64's reset and 32-bit Arm's power off not asked of the class; SBI's HSM by the wrong extension, ALREADY_AVAILABLE
+not mapped, off as a cold reboot and reset as a shutdown, the timer never asked for, an IPI to the hart sending it,
+`tp` restored from a trap frame, and a secondary hart's number not kept; the AIA's claim leaving the identity
+pending, the identities not enabled, a level line not sent again (which needed `tests/irq:aia_level`: the network
+tests never leave a line high), a threshold that lets nothing through, messages to another hart's file (which
+survived until the board's controllers really were by MSI-X: they'd been by INTx), and a line targeted at the wrong
+identity; Sv48's `satp` not checked, three levels, and mode 8. Eight older mutations of what moved follow it:
+PSCI's function numbers into `pm_cpu_ops::psci`, `hvc` and `smc` at EL1 and EL2 into the boards' `method`, the
+PLIC's threshold into its `ext`, and RISC-V's interrupt stack by hart behind `tp`.
+
 ## 8. Physical boards
 
 None yet. The nearest are the real boards of §7.47 and §7.62, built for the boards themselves and run on Renode's models of their SoCs and QEMU's of whole boards.
