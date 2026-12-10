@@ -68,4 +68,13 @@ build() { # app name [kconfig...]
 build "$HERE/l2cap_echo" l2cap_echo
 # Zephyr's sample, its code unchanged; its host's PSA crypto wants a heap, which its prj.conf doesn't give.
 build "$WORK/zephyr/samples/bluetooth/l2cap_coc_initiator" l2cap_coc_initiator -DCONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=4096
+# Mesh, docs/DESIGN.md §7.74. Zephyr's samples, their code unchanged, with no settings, as Renode's nRF52840 has no
+# NVMC to keep them in, and their PSA crypto's heap; the provisioner provisions what it hears without waiting for
+# its button. And Hermes's own app on Zephyr's mesh API, a node with a Generic OnOff Server and Client.
+MESH_NO_SETTINGS=(-DCONFIG_BT_SETTINGS=n -DCONFIG_SETTINGS=n -DCONFIG_NVS=n -DCONFIG_FLASH=n -DCONFIG_FLASH_MAP=n
+  -DCONFIG_SECURE_STORAGE=n -DCONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=8192)
+build "$WORK/zephyr/samples/bluetooth/mesh_provisioner" mesh_provisioner "${MESH_NO_SETTINGS[@]}" \
+  -DCONFIG_MESH_PROVISIONER_USE_SW0=n
+build "$WORK/zephyr/samples/bluetooth/mesh" mesh "${MESH_NO_SETTINGS[@]}"
+build "$HERE/mesh_onoff" mesh_onoff
 (cd "$HERE/elves" && sha256sum ./*.elf > SHA256SUMS)

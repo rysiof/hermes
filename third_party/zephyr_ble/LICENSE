@@ -1,5 +1,5 @@
 The ELFs in elves/ are built by build.sh from the following, each under its own licence, which applies to the
-binaries as well. The app in l2cap_echo/ is Hermes's, Apache-2.0.
+binaries as well. The apps in l2cap_echo/ and mesh_onoff/ are Hermes's, Apache-2.0.
 
 - Zephyr (github.com/zephyrproject-rtos/zephyr, d1d74eba22d6): Apache-2.0, text below. Copyright the Zephyr
   Project contributors.
