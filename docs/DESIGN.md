@@ -8811,7 +8811,7 @@ boards each.
 | `vlan` | Linux's interfaces for VLANs 10, 20 and 30 on the tap device. UDP of sizes up to the MTU, and ping, on 10 and 20, which Linux only hears back if tagged right; IPv6 on 10; the image's address on 20 isn't answered on 10; what's sent on 30 is dropped and counted |
 | `bridge` | the two namespaces of `forward`, on one subnet: they find each other by ARP and by neighbour discovery's groups, ping, carry 300 kB of TCP, and each has the other at its own Ethernet address; the bridge answers at its own |
 | `packet` | Linux's `AF_PACKET` sockets: raw frames of up to 1514 bytes echoed back whole, datagrams with the image's header written, and a type the image has no socket for seen only by its `ETH_P_ALL` one |
-| `capture` | pings and echoed datagrams, captured to port 4242, written as pcap: tcpdump reads them as Linux's requests and the image's replies, ARP, and none of the capture's own; each captured IPv4 frame is one Linux's packet socket saw |
+| `capture` | pings and echoed datagrams, captured to port 4242, written as pcap: tcpdump reads them as Linux's requests and the image's replies, and none of the capture's own; each captured ping and echo is byte for byte one Linux's packet socket saw |
 | `pmtu` | Linux routes over a veth pair of 1280 bytes to a second namespace, whose routes back say `advmss 1460`: the image's TCP of both versions and its 1400-byte IPv6 datagrams only get there by what Linux's router says |
 | `mgmt` | slirp, IPv4 only: the link-local address isn't connectivity, an address set by hand is, its going isn't, and slirp's DHCP's is again |
 
@@ -8821,7 +8821,9 @@ capture's not capturing itself, and the path MTU's least and its lowering of TCP
 
 **What testing found.** `/sys/class/net` in the run's namespace is the host's, as sysfs is mounted again only by
 whoever wants it; waiting there for QEMU's tap1 never ended, and the peer asks `ip link` instead. tcpdump, as root
-in the namespace, would become its own user, which the namespace hasn't got, and is run with `-Z root`. The stack's
+in the namespace, would become its own user, which the namespace hasn't got, and is run with `-Z root`. Nor is everything captured something Linux's packet socket saw: the image's first hellos can come before it's open, so
+only the pings and echoes are held to it. ARP isn't always captured either: on `qemu_riscv64` the first
+ARP request was asked for to send the capture, which is the capture's own. The stack's
 ports are one space for both versions of IP, so an echo of each on port 7 is one socket too many. A mutation,
 link-local destinations forwarded, survived the first test, which only sent from a link-local address; the test now
 sends to one that isn't the router's, and nothing at all may go out, not even neighbour discovery for it.

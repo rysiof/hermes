@@ -5,8 +5,9 @@ tests/net:capture.
 
 The image captures its interface's frames to UDP port 4242 here. Linux pings it and has it echo UDP while
 its own packet socket watches the tap device; then the image stops, and what it captured is written as a pcap
-file, which tcpdump has to read as ARP, those pings both ways and those datagrams both ways. Each captured IPv4
-frame has to be byte for byte one Linux saw go by.
+file, which tcpdump has to read as those pings both ways and those datagrams both ways. (Not always ARP: the
+first ARP can be the capture's own, which isn't captured, as it's asked for to send the capture.) Each captured ping
+and echo has to be byte for byte one Linux saw go by.
 
 The image says `hello` to port 7000 until it hears from it, and stops capturing on `done`.
 """
@@ -41,6 +42,17 @@ def ip_frame(frame):
     if len(frame) < 34 or frame[12:14] != b"\x08\x00":
         return None
     return frame[: 14 + struct.unpack("!H", frame[16:18])[0]]
+
+
+def is_test_traffic(frame):
+    """An echo request or reply, or a datagram to or from the echo port."""
+    header = 14 + (frame[14] & 0xF) * 4
+    protocol = frame[23]
+    if protocol == 1:
+        return frame[header] in (0, 8)
+    if protocol == 17:
+        return 7 in struct.unpack("!HH", frame[header : header + 4])
+    return False
 
 
 def write_pcap(path, frames):
@@ -117,12 +129,12 @@ def main():
         check(count(f"{HOST} > {GUEST}", "ICMP echo request") == 3, "as Linux's three echo requests")
         check(count(f"{GUEST} > {HOST}", "ICMP echo reply") == 3, "and the image's three replies")
         check(count(f"> {GUEST}.7:", "UDP") == 3 and count(f"{GUEST}.7 >", "UDP") == 3, "and the datagrams both ways")
-        check(count("ARP") >= 1, "and ARP")
         check(count(".4242") == 0, "and none of the capture's own")
         linux_saw = {ip_frame(frame) for frame in seen} - {None}
-        ours = [frame for frame in (ip_frame(f) for f in captured) if frame]
+        # The pings and the echoes: the control port's hellos can come before Linux's packet socket is open.
+        ours = [frame for frame in (ip_frame(f) for f in captured) if frame and is_test_traffic(frame)]
         missing = [frame.hex() for frame in ours if frame not in linux_saw]
-        check(not missing, f"each of the {len(ours)} IPv4 frames captured is one Linux saw: {missing[:2]}")
+        check(len(ours) == 12 and not missing, f"each of the {len(ours)} pings and echoes captured is one Linux saw: {missing[:2]}")
     except (Failed, OSError) as error:
         print(f"FAIL: {error!r}", flush=True)
         return 1
