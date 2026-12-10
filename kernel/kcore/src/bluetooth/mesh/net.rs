@@ -58,12 +58,12 @@ pub fn encode(c: &Crypto, keys: &NetKeys, iv_index: u32, pdu: &NetPdu) -> Option
 }
 
 /// The IV index a PDU with this IVI bit was sent at, for a node at `current`: the current one, or the one before,
-/// 3.10.5.
-pub fn iv_index_for(current: u32, ivi: bool) -> u32 {
+/// 3.10.5. At IV index 0 there's none before, so IVI 1 is nothing this node can take.
+pub fn iv_index_for(current: u32, ivi: bool) -> Option<u32> {
     if (current & 1 == 1) == ivi {
-        current
+        Some(current)
     } else {
-        current.wrapping_sub(1)
+        current.checked_sub(1)
     }
 }
 
@@ -74,7 +74,7 @@ pub fn decode(c: &Crypto, keys: &NetKeys, iv_index: u32, raw: &[u8]) -> Option<(
     if raw.len() < 14 || raw.len() > MAX_PDU || raw[0] & 0x7f != keys.nid {
         return None;
     }
-    let iv = iv_index_for(iv_index, raw[0] & 0x80 != 0);
+    let iv = iv_index_for(iv_index, raw[0] & 0x80 != 0)?;
     let pecb = c.pecb(&keys.privacy, iv, &raw[7..14]);
     let mut header = [0u8; 6];
     for (i, h) in header.iter_mut().enumerate() {
@@ -146,11 +146,23 @@ impl<const N: usize> Default for Cache<N> {
     }
 }
 
-/// The replay protection list, 3.9.8, Zephyr's `BT_MESH_CRPL`: each source's newest SEQ and IV index, so that a
-/// message no newer than the last one taken from it is dropped. A source that doesn't fit in a full list isn't taken.
+/// The replay protection list, 3.9.8, Zephyr's `BT_MESH_CRPL`: for each source, the IV index and SEQ of the newest
+/// message taken from it, and the SeqAuth of the newest segmented one. A message no newer is dropped. It's
+/// [`Rpl::check`]ed as a message comes and [`Rpl::update`]d only once the message has been taken, its TransMIC
+/// checked, as Zephyr's is: so what isn't authentic can't move a source on, nor fill the list. A source that
+/// doesn't fit in a full list isn't taken.
 #[derive(Clone, Copy, Debug)]
 pub struct Rpl<const N: usize> {
-    entries: [Option<(u16, u32, u32)>; N],
+    entries: [Option<RplEntry>; N],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RplEntry {
+    src: u16,
+    iv_index: u32,
+    seq: u32,
+    /// The SeqAuth of the newest segmented message taken at this IV index, if there's been one.
+    seg: Option<u32>,
 }
 
 impl<const N: usize> Rpl<N> {
@@ -158,29 +170,45 @@ impl<const N: usize> Rpl<N> {
         Self { entries: [None; N] }
     }
 
-    /// Whether `seq` at `iv_index` from `src` is newer than anything taken from it: if it is, it's the newest now.
-    pub fn accept(&mut self, src: u16, iv_index: u32, seq: u32) -> bool {
-        let mut free = None;
-        for (i, e) in self.entries.iter_mut().enumerate() {
-            match e {
-                Some((s, iv, last)) if *s == src => {
-                    if iv_index < *iv || (iv_index == *iv && seq <= *last) {
-                        return false;
-                    }
-                    *e = Some((src, iv_index, seq));
-                    return true;
-                }
-                None if free.is_none() => free = Some(i),
-                _ => {}
-            }
+    fn find(&self, src: u16) -> Option<&RplEntry> {
+        self.entries.iter().flatten().find(|e| e.src == src)
+    }
+
+    /// Whether `seq` at `iv_index` from `src` is newer than the last message taken from it, and there's room for
+    /// the source if it's new.
+    pub fn check(&self, src: u16, iv_index: u32, seq: u32) -> bool {
+        match self.find(src) {
+            Some(e) => iv_index > e.iv_index || (iv_index == e.iv_index && seq > e.seq),
+            None => self.entries.iter().any(|e| e.is_none()),
         }
-        match free {
-            Some(i) => {
-                self.entries[i] = Some((src, iv_index, seq));
-                true
-            }
-            None => false,
-        }
+    }
+
+    /// The SeqAuth of the newest segmented message taken from `src` at `iv_index`.
+    pub fn last_seg(&self, src: u16, iv_index: u32) -> Option<u32> {
+        self.find(src).filter(|e| e.iv_index == iv_index).and_then(|e| e.seg)
+    }
+
+    /// A message that's been taken: its SEQ, and its SeqAuth if it was segmented.
+    pub fn update(&mut self, src: u16, iv_index: u32, seq: u32, seq_auth: Option<u32>) {
+        let slot = match self.entries.iter().position(|e| e.is_some_and(|e| e.src == src)) {
+            Some(i) => i,
+            None => match self.entries.iter().position(|e| e.is_none()) {
+                Some(i) => i,
+                None => return,
+            },
+        };
+        let old = self.entries[slot].filter(|e| e.iv_index == iv_index);
+        let seq = old.map_or(seq, |e| e.seq.max(seq));
+        let seg = match (old.and_then(|e| e.seg), seq_auth) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+        self.entries[slot] = Some(RplEntry {
+            src,
+            iv_index,
+            seq,
+            seg,
+        });
     }
 
     pub fn clear(&mut self) {

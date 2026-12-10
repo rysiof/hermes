@@ -394,18 +394,32 @@ pub fn radio_stats() -> Stats {
 }
 
 /// Advertises every `interval_ms`, with `data` and, to an active scanner's request, `scan_response`: connectable
-/// if `connectable`, which needs the peripheral role.
+/// if `connectable`, which needs the peripheral role. Busy once [`mesh::init`] has the one advertising set for
+/// its bearer.
 #[cfg(CONFIG_BT_BROADCASTER)]
 pub fn advertise(interval_ms: u32, connectable: bool, data: &[u8], scan_response: &[u8]) -> Result<(), Error> {
     if connectable && !cfg!(CONFIG_BT_PERIPHERAL) {
         return Err(Error::NotSupported);
     }
+    mesh_free()?;
     run(|h| h.advertise(interval_ms, connectable, data, scan_response))
 }
 
 #[cfg(CONFIG_BT_BROADCASTER)]
 pub fn stop_advertising() -> Result<(), Error> {
+    mesh_free()?;
     run(|h| h.stop_advertising())
+}
+
+/// The controller has one advertising set, which mesh's bearer takes once it's started: the application's own
+/// advertising, which it would stop and replace, is refused then.
+#[cfg(CONFIG_BT_BROADCASTER)]
+fn mesh_free() -> Result<(), Error> {
+    #[cfg(CONFIG_BT_MESH)]
+    if mesh::active() {
+        return Err(Error::Busy);
+    }
+    Ok(())
 }
 
 /// Scans every `interval_ms` for `window_ms`, actively, asking advertisers for their scan responses, or not.

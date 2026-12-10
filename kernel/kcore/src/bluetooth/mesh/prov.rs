@@ -30,6 +30,7 @@ pub mod error {
     pub const CONFIRMATION_FAILED: u8 = 0x04;
     pub const DECRYPTION_FAILED: u8 = 0x06;
     pub const UNEXPECTED_ERROR: u8 = 0x07;
+    pub const CANNOT_ASSIGN_ADDRESSES: u8 = 0x08;
     pub const INVALID_DATA: u8 = 0x09;
 }
 
@@ -416,6 +417,11 @@ impl Session {
                 // At least one element, and algorithm 0, which is all this end has; no OOB public key asked for.
                 if params[0] == 0 || params[2] & 1 == 0 {
                     return self.fail(error::INVALID_FORMAT);
+                }
+                // Every element's address has to be unicast: the last no further than 0x7fff.
+                let address = self.data.map_or(0, |d| d.address);
+                if u32::from(address) + u32::from(params[0]) - 1 > 0x7fff {
+                    return self.fail(error::CANNOT_ASSIGN_ADDRESSES);
                 }
                 self.elements = params[0];
                 self.inputs[IN_CAPS..IN_START].copy_from_slice(params);

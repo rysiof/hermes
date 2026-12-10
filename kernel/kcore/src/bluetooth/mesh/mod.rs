@@ -220,10 +220,6 @@ pub struct Mesh {
     cache: Cache<MSG_CACHE_SIZE>,
     rpl: Rpl<CRPL>,
     rx: [Option<Reassembly>; REASSEMBLIES],
-    /// What's been put back together lately, by source and SeqAuth, so that a segment that comes again is
-    /// acknowledged, not reassembled again.
-    rx_done: [(u16, u32); 4],
-    rx_done_next: usize,
     tx: Option<Sending>,
     out: Queue<Adv, 16>,
     events: Queue<Event, 16>,
@@ -295,8 +291,6 @@ impl Mesh {
             cache: Cache::new(),
             rpl: Rpl::new(),
             rx: [None; REASSEMBLIES],
-            rx_done: [(0, 0); 4],
-            rx_done_next: 0,
             tx: None,
             out: Queue::new(),
             events: Queue::new(),
@@ -433,21 +427,42 @@ impl Mesh {
         self.next_net_beacon_ms = now_ms;
         self.cache = Cache::new();
         self.rpl.clear();
-        self.next_address = data.address + 1;
+        self.next_address = data.address.saturating_add(1);
         true
     }
 
     /// Forgets the network and keys, and is a device to provision again, as Zephyr's `bt_mesh_reset`.
+    /// Field by field, in place, as it runs deep in the host's thread, which a whole node made anew on its stack
+    /// would take some 4 KiB of; what's queued to send stays, a Config Node Reset's status among it.
     pub fn reset(&mut self) {
-        let config = self.config;
-        let uuid = self.uuid;
-        let now = self.now_ms;
-        // What's queued goes still: a Config Node Reset's status among it.
-        let out = self.out;
-        *self = Self::new(config);
-        self.uuid = uuid;
-        self.now_ms = now;
-        self.out = out;
+        self.prov_enabled = false;
+        self.link = Link::IDLE;
+        self.session = Session::IDLE;
+        self.provisioned = false;
+        self.net = NetKeys::NONE;
+        self.net_index = 0;
+        self.iv_index = 0;
+        self.address = UNASSIGNED;
+        self.dev_key = [0; 16];
+        self.seq = 0;
+        self.app_keys = [None; APP_KEYS];
+        self.default_ttl = DEFAULT_TTL;
+        self.relay = self.config.relay;
+        self.beacon = true;
+        for m in self.models.iter_mut() {
+            *m = ModelState::default();
+        }
+        self.cache = Cache::new();
+        self.rpl.clear();
+        self.rx = [None; REASSEMBLIES];
+        self.tx = None;
+        self.nodes = [None; MAX_NODES];
+        self.next_address = 2;
+        self.onoff = false;
+        self.onoff_last = None;
+        self.attention = 0;
+        self.health_period = 0;
+        self.composition = None;
     }
 
     /// Adds an application key, as a Configuration Server's AppKey Add does: a status code.
@@ -666,8 +681,13 @@ impl Mesh {
             Outcome::Continue => {}
             Outcome::Provisioned { data, dev_key } => {
                 let now = self.now_ms;
-                self.provision(data, dev_key, now);
-                self.event(Event::Provisioned { address: data.address });
+                if self.provision(data, dev_key, now) {
+                    self.event(Event::Provisioned { address: data.address });
+                } else {
+                    self.event(Event::ProvisioningFailed {
+                        reason: prov::error::UNEXPECTED_ERROR,
+                    });
+                }
             }
             Outcome::Complete { dev_key, elements } => {
                 let address = self.next_address;
@@ -678,7 +698,7 @@ impl Mesh {
                         elements,
                     });
                 }
-                self.next_address = address + u16::from(elements.max(1));
+                self.next_address = address.saturating_add(u16::from(elements.max(1)));
                 self.link.close(pb_adv::close::SUCCESS);
                 self.event(Event::NodeAdded { address, elements });
             }
@@ -695,7 +715,11 @@ impl Mesh {
     /// `bt_mesh_provision_adv`. False if this isn't provisioned itself, a link's already open, or there's no room
     /// for another node.
     pub fn provision_adv(&mut self, uuid: [u8; 16], link_id: u32, now_ms: u32) -> bool {
-        if !self.provisioned || !self.link.is_idle() || self.nodes.iter().all(|n| n.is_some()) {
+        if !self.provisioned
+            || !self.link.is_idle()
+            || self.nodes.iter().all(|n| n.is_some())
+            || !is_unicast(self.next_address)
+        {
             return false;
         }
         self.now_ms = now_ms;
@@ -771,12 +795,13 @@ impl Mesh {
         if pdu.src == self.address {
             return;
         }
-        let ours = self.is_ours(pdu.dst);
-        if ours {
+        // Relaying, 3.4.6.3: with the relay feature on, TTL 2 or more, and not to this node alone; TTL one less.
+        // Decided before the node takes the PDU, which may be a Config Node Reset that leaves it with no network.
+        let relay = self.relay && pdu.ttl >= 2 && pdu.dst != self.address;
+        if self.is_ours(pdu.dst) {
             self.lower_received(&pdu, iv);
         }
-        // Relaying, 3.4.6.3: with the relay feature on, TTL 2 or more, and not to this node alone; TTL one less.
-        if self.relay && pdu.ttl >= 2 && pdu.dst != self.address {
+        if relay {
             let relayed = NetPdu {
                 ttl: pdu.ttl - 1,
                 ..pdu
@@ -797,13 +822,16 @@ impl Mesh {
         let Some(lower) = Lower::parse(pdu.ctl, pdu.transport.as_slice()) else {
             return;
         };
-        // Replay protection, 3.9.8: a message no newer than the last from its source is dropped.
-        if !self.rpl.accept(pdu.src, iv, pdu.seq) {
+        // Replay protection, 3.9.8: a message no newer than the last taken from its source is dropped; the list's
+        // moved on only once the message has been, its TransMIC checked.
+        if !self.rpl.check(pdu.src, iv, pdu.seq) {
             return;
         }
         match lower {
             Lower::Access { akf, aid, upper } => {
-                self.upper_received(akf, aid, false, pdu.seq, pdu.src, pdu.dst, iv, pdu.ttl, upper);
+                if self.upper_received(akf, aid, false, pdu.seq, pdu.src, pdu.dst, iv, pdu.ttl, upper) {
+                    self.rpl.update(pdu.src, iv, pdu.seq, None);
+                }
             }
             Lower::Segment {
                 akf,
@@ -814,7 +842,13 @@ impl Mesh {
                 seg_n,
                 data,
             } => self.segment_received(pdu, iv, akf, aid, szmic, seq_zero, seg_o, seg_n, data),
-            Lower::Ack { seq_zero, block, .. } => self.ack_received(pdu.src, seq_zero, block),
+            Lower::Ack { seq_zero, block, .. } => {
+                // Only an acknowledgment of what's being sent moves the list on: control messages have no
+                // TransMIC, and another would let anyone with the network key move a source past its own.
+                if self.ack_received(pdu.src, seq_zero, block) {
+                    self.rpl.update(pdu.src, iv, pdu.seq, None);
+                }
+            }
             Lower::Control { .. } => {}
         }
     }
@@ -835,9 +869,12 @@ impl Mesh {
         let now = self.now_ms;
         let seq_auth = transport::seq_auth(pdu.seq, seq_zero);
         let unicast = is_unicast(pdu.dst);
-        if self.rx_done.contains(&(pdu.src, seq_auth)) {
-            // Put together already: the acknowledgment was lost, so it's sent again.
-            if unicast {
+        // A segmented message no newer than the last taken from its source, 3.5.3.4: the last itself again, its
+        // acknowledgment lost, is acknowledged again; anything older is dropped.
+        if let Some(last) = self.rpl.last_seg(pdu.src, iv)
+            && seq_auth <= last
+        {
+            if seq_auth == last && unicast {
                 self.send_ack(pdu.src, seq_zero, Reassembly::all(seg_n));
             }
             return;
@@ -861,12 +898,15 @@ impl Mesh {
         {
             Some(i) => i,
             None => {
-                // An older message from the same source is given up for this one; otherwise a free slot, or none.
-                let i = self
-                    .rx
-                    .iter()
-                    .position(|r| r.is_some_and(|r| r.src == pdu.src))
-                    .or_else(|| self.rx.iter().position(|r| r.is_none()));
+                // An older message from the same source is given up for this one, and a segment of an older one
+                // than that's being put together is dropped; otherwise a free slot, or none.
+                let same = self.rx.iter().position(|r| r.is_some_and(|r| r.src == pdu.src));
+                if let Some(i) = same
+                    && self.rx[i].is_some_and(|r| r.seq_auth > seq_auth)
+                {
+                    return;
+                }
+                let i = same.or_else(|| self.rx.iter().position(|r| r.is_none()));
                 let Some(i) = i else { return };
                 self.rx[i] = Some(Reassembly {
                     src: pdu.src,
@@ -879,6 +919,7 @@ impl Mesh {
                     szmic,
                     ttl: pdu.ttl,
                     received: 0,
+                    last_seq: pdu.seq,
                     data: [0; transport::MAX_UPPER],
                     len: 0,
                     expires_ms: now,
@@ -897,6 +938,7 @@ impl Mesh {
             r.len = at + data.len();
         }
         r.received |= 1 << seg_o;
+        r.last_seq = r.last_seq.max(pdu.seq);
         r.expires_ms = now.wrapping_add(INCOMPLETE_MS);
         if unicast && r.ack_ms.is_none() {
             // The acknowledgment timer, 3.5.3.4: 150 ms and 50 ms a hop.
@@ -907,12 +949,10 @@ impl Mesh {
         }
         let r = *r;
         self.rx[slot] = None;
-        self.rx_done[self.rx_done_next] = (r.src, r.seq_auth);
-        self.rx_done_next = (self.rx_done_next + 1) % self.rx_done.len();
         if unicast {
             self.send_ack(r.src, seq_zero, r.received);
         }
-        self.upper_received(
+        let taken = self.upper_received(
             r.akf,
             r.aid,
             r.szmic,
@@ -923,6 +963,9 @@ impl Mesh {
             r.ttl,
             &r.data[..r.len],
         );
+        if taken {
+            self.rpl.update(r.src, r.iv_index, r.last_seq, Some(r.seq_auth));
+        }
     }
 
     fn send_ack(&mut self, dst: u16, seq_zero: u16, block: u32) {
@@ -931,16 +974,17 @@ impl Mesh {
         self.net_send(true, ttl, dst, ack.as_slice(), NET_TRANSMITS);
     }
 
-    fn ack_received(&mut self, src: u16, seq_zero: u16, block: u32) {
-        let Some(t) = self.tx.as_mut() else { return };
+    fn ack_received(&mut self, src: u16, seq_zero: u16, block: u32) -> bool {
+        let Some(t) = self.tx.as_mut() else { return false };
         if t.dst != src || t.seq_zero != seq_zero {
-            return;
+            return false;
         }
         if block == 0 {
             // The receiver's refused it.
             let dst = t.dst;
             self.tx = None;
-            return self.event(Event::Sent { dst, ok: false });
+            self.event(Event::Sent { dst, ok: false });
+            return true;
         }
         t.acked |= block & Reassembly::all(t.seg_n());
         if t.acked == Reassembly::all(t.seg_n()) {
@@ -948,6 +992,7 @@ impl Mesh {
             self.tx = None;
             self.event(Event::Sent { dst, ok: true });
         }
+        true
     }
 
     /// Acknowledgments due, reassemblies given up on, and segments sent again.
@@ -1014,8 +1059,8 @@ impl Mesh {
         iv: u32,
         ttl: u8,
         upper: &[u8],
-    ) {
-        let Some(c) = self.c() else { return };
+    ) -> bool {
+        let Some(c) = self.c() else { return false };
         if akf {
             let keys = self.app_keys;
             for k in keys.iter().flatten() {
@@ -1030,10 +1075,11 @@ impl Mesh {
                         key: SendKey::App(k.index),
                         ttl,
                     };
-                    return self.access_received(&ctx, p.as_slice());
+                    self.access_received(&ctx, p.as_slice());
+                    return true;
                 }
             }
-            return;
+            return false;
         }
         // A device key: this node's own, for a message to it, or a node's that a provisioner made, from it.
         let mut keys = [(SendKey::Device, self.dev_key); 1 + MAX_NODES];
@@ -1050,9 +1096,11 @@ impl Mesh {
                     key: which,
                     ttl,
                 };
-                return self.access_received(&ctx, p.as_slice());
+                self.access_received(&ctx, p.as_slice());
+                return true;
             }
         }
+        false
     }
 
     /// Sends an access message from element 0: unsegmented if it fits, or segmented, which one at a time is. False

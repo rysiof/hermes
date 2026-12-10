@@ -251,15 +251,26 @@ fn a_bad_mic_a_bad_byte_or_another_nid_is_refused() {
 #[test]
 fn the_replay_list_takes_only_newer_and_the_cache_only_new() {
     let mut rpl: net::Rpl<2> = net::Rpl::new();
-    assert!(rpl.accept(1, 5, 10));
-    assert!(!rpl.accept(1, 5, 10));
-    assert!(!rpl.accept(1, 5, 9));
-    assert!(rpl.accept(1, 5, 11));
-    assert!(!rpl.accept(1, 4, 100));
-    assert!(rpl.accept(1, 6, 0));
-    assert!(rpl.accept(2, 0, 0));
+    // Checking takes nothing: only what's updated, once it's been taken, counts.
+    assert!(rpl.check(1, 5, 10));
+    assert!(rpl.check(1, 5, 10));
+    rpl.update(1, 5, 10, None);
+    assert!(!rpl.check(1, 5, 10));
+    assert!(!rpl.check(1, 5, 9));
+    assert!(rpl.check(1, 5, 11));
+    assert!(!rpl.check(1, 4, 100));
+    assert!(rpl.check(1, 6, 0));
+    // A segmented message's SeqAuth, kept beside the SEQ, and forgotten at the next IV index.
+    rpl.update(1, 5, 20, Some(12));
+    assert_eq!(rpl.last_seg(1, 5), Some(12));
+    rpl.update(1, 5, 30, None);
+    assert_eq!(rpl.last_seg(1, 5), Some(12));
+    rpl.update(1, 6, 1, None);
+    assert_eq!(rpl.last_seg(1, 6), None);
+    assert!(rpl.check(2, 0, 0));
+    rpl.update(2, 0, 0, None);
     // Full: a third source isn't taken.
-    assert!(!rpl.accept(3, 0, 0));
+    assert!(!rpl.check(3, 0, 0));
     let mut cache: net::Cache<2> = net::Cache::new();
     assert!(!cache.check_and_add(1, 1));
     assert!(cache.check_and_add(1, 1));
@@ -806,10 +817,8 @@ fn segments_unacknowledged_are_sent_again_and_given_up_on() {
     assert_eq!(config_status(&mut air, addr, op::APP_KEY_STATUS), status::SUCCESS);
 }
 
-#[test]
-fn a_reassembly_is_acknowledged_once_its_whole() {
-    // The 8.3.6 message's two segments, to a node with the sample's keys. Out of order, the second's SEQ is newer
-    // than the first's, which the replay list then refuses, as Zephyr's does: the sender sends it again.
+/// A node with the sample data's keys and address, 0x1201, for its messages to be put to it.
+fn sample_node() -> Mesh {
     let mut m = Mesh::new(config(NODE_MODELS, None));
     let data = ProvData {
         net_key: h16("7dd7364cd842ad18c17c2b820c84c3d6"),
@@ -819,28 +828,27 @@ fn a_reassembly_is_acknowledged_once_its_whole() {
         address: 0x1201,
     };
     assert!(m.provision(data, h16("9d6dd0e96eb25dc19a40ed9914f8f03f"), 0));
-    let ad = |wire: &str| {
-        let w = hex(wire);
-        let mut a = AdData::new();
-        a.push(1 + w.len() as u8);
-        a.push(AD_MESSAGE);
-        a.extend(&w);
-        a
-    };
-    m.received(
-        ad("68cab5c5348a230afba8c63d4e686364979deaf4fd40961145939cda0e").as_slice(),
-        10,
-    );
-    assert!(m.take_adv().is_none());
-    m.received(
-        ad("681615b5dd4a846cae0c032bf0746f44f1b8cc8ce5edc57e55beed49c0").as_slice(),
-        20,
-    );
-    // AppKey Add of 0x123 to net key 0x456, which this node hasn't: Invalid NetKey Index, and both segments
-    // acknowledged at once.
+    m
+}
+
+fn ad_of(w: &[u8]) -> AdData {
+    let mut a = AdData::new();
+    a.push(1 + w.len() as u8);
+    a.push(AD_MESSAGE);
+    a.extend(w);
+    a
+}
+
+/// 8.3.6's two segments, as they go on air.
+const SEG0: &str = "68cab5c5348a230afba8c63d4e686364979deaf4fd40961145939cda0e";
+const SEG1: &str = "681615b5dd4a846cae0c032bf0746f44f1b8cc8ce5edc57e55beed49c0";
+
+/// What a sample node's sent since: the BlockAcks of its acknowledgments, and how many access messages, each
+/// AppKey Status of Invalid NetKey Index for 8.3.6's AppKey Add.
+fn sample_out(m: &mut Mesh) -> (Vec<u32>, usize) {
     let k = sample_keys();
-    let mut acked = false;
-    let mut answered = false;
+    let mut acks = Vec::new();
+    let mut answers = 0;
     while let Some(adv) = m.take_adv() {
         let d = adv.data.as_slice();
         if d[1] != AD_MESSAGE {
@@ -850,8 +858,8 @@ fn a_reassembly_is_acknowledged_once_its_whole() {
         assert_eq!(p.dst, 0x0003);
         match transport::Lower::parse(p.ctl, p.transport.as_slice()) {
             Some(transport::Lower::Ack { seq_zero, block, .. }) => {
-                assert_eq!((seq_zero, block), (0x09ab, 0b11));
-                acked = true;
+                assert_eq!(seq_zero, 0x09ab);
+                acks.push(block);
             }
             Some(transport::Lower::Access { akf: false, upper, .. }) => {
                 let dev = Key::Device(h16("9d6dd0e96eb25dc19a40ed9914f8f03f"));
@@ -860,12 +868,71 @@ fn a_reassembly_is_acknowledged_once_its_whole() {
                     a.as_slice(),
                     &[0x80, 0x03, status::INVALID_NETKEY_INDEX, 0x56, 0x34, 0x12]
                 );
-                answered = true;
+                answers += 1;
             }
             other => panic!("{other:?}"),
         }
     }
-    assert!(acked && answered);
+    (acks, answers)
+}
+
+#[test]
+fn a_reassembly_takes_segments_in_any_order_and_a_message_only_once() {
+    // The second segment first: its SEQ is newer, but the replay list only moves on once the message is whole and
+    // taken, as Zephyr's does, so the first is taken after it.
+    let mut m = sample_node();
+    m.received(ad_of(&hex(SEG1)).as_slice(), 10);
+    assert_eq!(sample_out(&mut m), (std::vec![], 0));
+    m.received(ad_of(&hex(SEG0)).as_slice(), 20);
+    // AppKey Add of 0x123 to net key 0x456, which this node hasn't: both segments acknowledged at once, answered.
+    assert_eq!(sample_out(&mut m), (std::vec![0b11], 1));
+    // The same PDUs again: replays, dropped with no word.
+    for (t, seg) in [(30_000, SEG0), (30_010, SEG1)] {
+        m.tick(t);
+        m.received(ad_of(&hex(seg)).as_slice(), t);
+    }
+    assert_eq!(sample_out(&mut m), (std::vec![], 0));
+    // Its segments again with new SEQs, as a sender whose acknowledgment was lost sends them: acknowledged again,
+    // by the SeqAuth the replay list keeps for the source, and not taken again.
+    let k = sample_keys();
+    for (seq, t) in [
+        (0x3129b0, "8026ac01ee9dddfd2169326d23f3afdf"),
+        (0x3129b1, "8026ac21cfdc18c52fdef772e0e17308"),
+    ] {
+        let raw = net::encode(&C, &k, SAMPLE_IV, &pdu(false, 4, seq, 0x0003, 0x1201, t)).unwrap();
+        m.received(ad_of(raw.as_slice()).as_slice(), 40_000);
+    }
+    let (acks, answers) = sample_out(&mut m);
+    assert_eq!(answers, 0);
+    assert!(!acks.is_empty() && acks.iter().all(|&b| b == 0b11), "{acks:?}");
+}
+
+#[test]
+fn a_segment_past_its_last_isnt_taken() {
+    // Between 8.3.6's two segments, a third claiming SegO 2 of SegN 1: refused, so the message is whole without it.
+    let mut m = sample_node();
+    m.received(ad_of(&hex(SEG0)).as_slice(), 10);
+    let k = sample_keys();
+    let h = 0x09abu32 << 10 | 2 << 5 | 1;
+    let mut t = std::vec![0x80];
+    t.extend_from_slice(&h.to_be_bytes()[1..]);
+    t.extend_from_slice(&[0xaa; 12]);
+    let bogus = net::encode(
+        &C,
+        &k,
+        SAMPLE_IV,
+        &pdu(false, 4, 0x3129ad, 0x0003, 0x1201, &{
+            let mut x = std::string::String::new();
+            for b in &t {
+                x.push_str(&std::format!("{b:02x}"));
+            }
+            x
+        }),
+    )
+    .unwrap();
+    m.received(ad_of(bogus.as_slice()).as_slice(), 15);
+    m.received(ad_of(&hex(SEG1)).as_slice(), 20);
+    assert_eq!(sample_out(&mut m), (std::vec![0b11], 1));
 }
 
 /// A PB-ADV PDU, as a provisioner sends it on link `id`: transaction `num` and the Generic Provisioning PDU.
@@ -1034,8 +1101,208 @@ fn the_rest_of_configuration_health_and_beacons() {
     assert_eq!(u32::from_be_bytes([b[12], b[13], b[14], b[15]]), 0x0102_0304);
     assert_eq!(&b[16..24], &beacon_auth(&C, &keys, 0, 0x0102_0304));
     // Node Reset: answered, and it's a device again.
+    let mark = air.sent[1].len();
     send(&mut air, op::NODE_RESET, &[]);
     assert_eq!(config_status(&mut air, addr, op::NODE_RESET_STATUS), 0);
     assert!(!air.nodes[1].is_provisioned());
     assert!(air.saw(1, |e| *e == Event::Reset));
+    // Its keys forgotten, and the Node Reset, which had TTL to spare, not relayed by a node with no network left:
+    // whatever it sent since is under the network's key.
+    assert_eq!(air.nodes[1].app_key(0), None);
+    assert_eq!(air.nodes[1].dev_key, [0; 16]);
+    assert_eq!(air.nodes[1].address(), UNASSIGNED);
+    for d in &air.sent[1][mark..] {
+        if d.as_slice()[1] == AD_MESSAGE {
+            assert!(
+                net::decode(&C, &keys, 0x0102_0304, &d.as_slice()[2..]).is_some(),
+                "{d:?}"
+            );
+        }
+    }
+}
+
+/// A node provisioned by its own hand at `address` and `iv_index`, with the application key, its OnOff Server and
+/// Client bound to it.
+fn self_provisioned(address: u16, iv_index: u32) -> Mesh {
+    let mut m = Mesh::new(config(NODE_MODELS, None));
+    let data = ProvData {
+        net_key: NET_KEY,
+        key_index: 0,
+        flags: 0,
+        iv_index,
+        address,
+    };
+    assert!(m.provision(data, [address as u8; 16], 0));
+    assert_eq!(m.app_key_add(0, 0, APP_KEY), status::SUCCESS);
+    for id in [model::ONOFF_SRV, model::ONOFF_CLI] {
+        assert_eq!(m.bind(id, 0), status::SUCCESS);
+    }
+    m
+}
+
+/// A network PDU as anyone with the network key could make it: Generic OnOff Set Unacknowledged from `src` to
+/// `dst` at `seq`, under `app_key` but with the real key's AID, at `iv_index`.
+fn forged_set(src: u16, dst: u16, seq: u32, iv_index: u32, app_key: [u8; 16], on: bool) -> AdData {
+    let key = Key::App {
+        key: app_key,
+        aid: C.k4(&APP_KEY),
+    };
+    let m = access::message(op::ONOFF_SET_UNACK, &[u8::from(on), seq as u8]);
+    let upper = transport::seal(&C, &key, seq, src, dst, iv_index, m.as_slice()).unwrap();
+    let lower = transport::unsegmented(true, key.aid(), upper.as_slice()).unwrap();
+    let p = net::NetPdu {
+        ctl: false,
+        ttl: 3,
+        seq,
+        src,
+        dst,
+        transport: lower,
+    };
+    ad_of(
+        net::encode(&C, &NetKeys::derive(&C, &NET_KEY), iv_index, &p)
+            .unwrap()
+            .as_slice(),
+    )
+}
+
+fn sets(m: &mut Mesh) -> Vec<(u16, bool)> {
+    let mut out = Vec::new();
+    while let Some(e) = m.take_event() {
+        if let Event::OnOffSet { src, on } = e {
+            out.push((src, on));
+        }
+    }
+    out
+}
+
+#[test]
+fn what_fails_its_transmic_moves_no_source_on_the_replay_list() {
+    // Anyone with the network key, not the application key, sends as 0x0001 at the highest SEQ, and as 30 other
+    // sources: none of it's taken, so 0x0001 isn't locked out, nor is the list filled against a new source.
+    let mut m = self_provisioned(2, 0x0102_0304);
+    m.received(
+        forged_set(1, 2, 0xff_fff0, 0x0102_0304, [0x99; 16], true).as_slice(),
+        10,
+    );
+    for src in 10..40 {
+        m.received(
+            forged_set(src, 2, 0xff_fff0, 0x0102_0304, [0x99; 16], true).as_slice(),
+            11,
+        );
+    }
+    assert_eq!(sets(&mut m), std::vec![]);
+    // A Segment Acknowledgment, which has no TransMIC, of nothing this node's sending, at the highest SEQ.
+    let ack = net::NetPdu {
+        ctl: true,
+        ttl: 3,
+        seq: 0xff_ffff,
+        src: 1,
+        dst: 2,
+        transport: transport::ack(0x123, 1),
+    };
+    let raw = net::encode(&C, &NetKeys::derive(&C, &NET_KEY), 0x0102_0304, &ack).unwrap();
+    m.received(ad_of(raw.as_slice()).as_slice(), 12);
+    m.received(forged_set(1, 2, 5, 0x0102_0304, APP_KEY, true).as_slice(), 20);
+    m.received(forged_set(60, 2, 5, 0x0102_0304, APP_KEY, false).as_slice(), 21);
+    assert_eq!(sets(&mut m), std::vec![(1, true), (60, false)]);
+    // And the same again is a replay.
+    m.received(forged_set(1, 2, 5, 0x0102_0304, APP_KEY, true).as_slice(), 22);
+    assert_eq!(sets(&mut m), std::vec![]);
+}
+
+#[test]
+fn at_iv_index_0_a_pdu_saying_the_one_before_isnt_taken() {
+    // At IV index 0 there's no IV index before: IVI 1 isn't 0xffffffff, which would move the source on past
+    // anything it could ever send.
+    let mut m = self_provisioned(2, 0);
+    m.received(forged_set(1, 2, 100, 0xffff_ffff, APP_KEY, true).as_slice(), 10);
+    assert_eq!(sets(&mut m), std::vec![]);
+    m.received(forged_set(1, 2, 5, 0, APP_KEY, false).as_slice(), 20);
+    assert_eq!(sets(&mut m), std::vec![(1, false)]);
+}
+
+#[test]
+fn a_node_drops_its_own_messages_heard_again_and_relays_nothing_for_itself() {
+    let mut a = self_provisioned(1, 0);
+    let mut b = self_provisioned(2, 0);
+    // Its own OnOff Set to all nodes, heard back after the message cache has forgotten it: not taken.
+    assert!(a.onoff_set(ALL_NODES, true, 1, false));
+    let own = a.take_adv().unwrap();
+    for i in 0..(MSG_CACHE_SIZE as u32 + 4) {
+        a.received(forged_set(3, 0xc0ff, 10 + i, 0, APP_KEY, true).as_slice(), 10);
+    }
+    while a.take_adv().is_some() {}
+    let _ = sets(&mut a);
+    a.received(own.data.as_slice(), 20);
+    assert_eq!(sets(&mut a), std::vec![]);
+    assert!(!a.onoff());
+    assert!(a.take_adv().is_none(), "relayed its own");
+    // A message to a relay's own address, with TTL to spare: taken, and not relayed.
+    b.received(forged_set(1, 2, 7, 0, APP_KEY, true).as_slice(), 30);
+    assert_eq!(sets(&mut b), std::vec![(1, true)]);
+    assert!(b.take_adv().is_none(), "relayed what was for it alone");
+    // One to another node is relayed.
+    b.received(forged_set(1, 9, 8, 0, APP_KEY, true).as_slice(), 31);
+    assert!(b.take_adv().is_some());
+}
+
+#[test]
+fn a_provisioner_gives_up_on_a_device_that_never_answers_its_link_open() {
+    let mut air = Air::new(std::vec![provisioner()]);
+    let now = air.now;
+    assert!(air.nodes[0].provision_adv(uuid(9), 5, now));
+    air.run(55_000);
+    assert!(!air.saw(0, |e| matches!(e, Event::ProvisioningFailed { .. })));
+    air.run(10_000);
+    assert!(air.saw(0, |e| *e
+        == Event::ProvisioningFailed {
+            reason: pb_adv::close::TIMEOUT
+        }));
+    // And another can be begun.
+    let now = air.now;
+    assert!(air.nodes[0].provision_adv(uuid(9), 6, now));
+}
+
+#[test]
+fn a_provisioner_cant_give_addresses_past_0x7fff() {
+    for (address, elements, ok) in [(0x7fff, 1, true), (0x7fff, 2, false), (0x7ffe, 2, true)] {
+        let data = ProvData {
+            net_key: NET_KEY,
+            key_index: 0,
+            flags: 0,
+            iv_index: 0,
+            address,
+        };
+        let mut p = prov::Session::provisioner(data, 0, None);
+        let _ = p.take();
+        let mut caps = std::vec![prov::pdu::CAPABILITIES];
+        caps.extend_from_slice(&prov::capabilities(elements, false));
+        let outcome = p.received(&PC, &caps);
+        if ok {
+            assert_eq!(outcome, prov::Outcome::Continue, "{address:#06x} + {elements}");
+        } else {
+            assert_eq!(outcome, prov::Outcome::Failed(prov::error::CANNOT_ASSIGN_ADDRESSES));
+        }
+    }
+}
+
+#[test]
+fn a_segment_of_an_older_message_doesnt_take_a_newer_ones_place() {
+    // 8.3.6's first segment; then one of an older message from the same source, its SEQ newer but its SeqAuth
+    // older; then 8.3.6's second, which finishes it.
+    let mut m = sample_node();
+    m.received(ad_of(&hex(SEG0)).as_slice(), 10);
+    let k = sample_keys();
+    let h = 0x09a0u32 << 10 | 1;
+    let mut t = std::string::String::from("80");
+    for b in &h.to_be_bytes()[1..] {
+        t.push_str(&std::format!("{b:02x}"));
+    }
+    t.push_str("aaaaaaaaaaaaaaaaaaaaaaaa");
+    let older = net::encode(&C, &k, SAMPLE_IV, &pdu(false, 4, 0x3129ad, 0x0003, 0x1201, &t)).unwrap();
+    m.received(ad_of(older.as_slice()).as_slice(), 15);
+    m.received(ad_of(&hex(SEG1)).as_slice(), 20);
+    let (acks, answers) = sample_out(&mut m);
+    assert_eq!(answers, 1, "{acks:?}");
+    assert!(acks.contains(&0b11));
 }

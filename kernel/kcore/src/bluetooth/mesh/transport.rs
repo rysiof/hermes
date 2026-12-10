@@ -207,6 +207,8 @@ pub struct Reassembly {
     pub szmic: bool,
     pub ttl: u8,
     pub received: u32,
+    /// The newest SEQ of its segments, which the replay list takes once the message is.
+    pub last_seq: u32,
     pub data: [u8; MAX_UPPER],
     pub len: usize,
     /// When it's given up on, with nothing more come: the incomplete timer.

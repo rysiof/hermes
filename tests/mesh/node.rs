@@ -28,6 +28,8 @@ hermes::ktest! {
     fn is_provisioned_configured_and_switched() {
         let me = bluetooth::enable(&NONE).unwrap();
         mesh::init(&MODELS, 0x05f1, 0x4801, 0x0001).unwrap();
+        // The bearer has the one advertising set now: the application's own is refused, not silently replaced.
+        assert_eq!(bluetooth::advertise(100, false, &[2, 1, 6], &[]), Err(bluetooth::Error::Busy));
         // A UUID of its own: "HE" and its address.
         let mut uuid = [0u8; 16];
         uuid[0] = b'H';
