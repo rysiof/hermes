@@ -726,3 +726,28 @@ hermes_test(
     timeout_secs = 300,
     deps = ["//drivers"],
 )
+
+# A bridge of both virtio-net devices, between Linux's two hosts on one subnet. §7.75.
+hermes_test(
+    name = "bridge",
+    srcs = ["bridge.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "bridge.conf",
+    overlay = "forward.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        _TAP,
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+        "-netdev",
+        "tap,id=n1,ifname=tap1,script=no,downscript=no",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n1,mac=52:54:00:12:34:57",
+    ],
+    size = "large",
+    tap_peer = "//tools/net_peer:bridge_peer",
+    timeout_secs = 300,
+    deps = ["//drivers"],
+)

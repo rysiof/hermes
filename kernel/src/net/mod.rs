@@ -94,6 +94,8 @@ impl Features for Configured {
     const IPV6_FORWARDING: bool = cfg!(CONFIG_NET_IPV6_FORWARDING);
     const IPV4_NAT: bool = cfg!(CONFIG_NET_IPV4_NAT);
     const VLAN: bool = cfg!(CONFIG_NET_VLAN);
+    const BRIDGE: bool = cfg!(CONFIG_NET_ETHERNET_BRIDGE);
+    const BRIDGE_AGEING_MS: u64 = routing::AGEING_MS;
 }
 
 /// How many routes of each version, and flows through the NAT: none without them.
@@ -111,6 +113,14 @@ mod routing {
     pub const FLOWS: usize = hermes_config::NET_IPV4_CONN_TRACK_MAX_NUM as usize;
     #[cfg(not(CONFIG_NET_IPV4_NAT))]
     pub const FLOWS: usize = 0;
+    #[cfg(CONFIG_NET_ETHERNET_BRIDGE)]
+    pub const FDB: usize = hermes_config::NET_ETHERNET_BRIDGE_FDB_MAX_ENTRIES as usize;
+    #[cfg(not(CONFIG_NET_ETHERNET_BRIDGE))]
+    pub const FDB: usize = 0;
+    #[cfg(CONFIG_NET_ETHERNET_BRIDGE)]
+    pub const AGEING_MS: u64 = hermes_config::NET_ETHERNET_BRIDGE_FDB_AGEING_TIME as u64 * 1000;
+    #[cfg(not(CONFIG_NET_ETHERNET_BRIDGE))]
+    pub const AGEING_MS: u64 = 0;
 }
 
 /// How many groups an interface can be in, and how often a change is told.
@@ -193,6 +203,7 @@ type NetStack = Stack<
     { membership::GROUPS },
     { routing::ROUTES },
     { routing::FLOWS },
+    { routing::FDB },
 >;
 
 const TX_BUFFER: usize = NetStack::TX_BUFFER;
@@ -354,11 +365,9 @@ fn update_filters(shared: &mut Shared) {
             continue;
         }
         // A device with VLANs on it lets in every group, as its VLANs' interfaces have groups of their own.
-        let groups = if shared.stack.has_vlans(index) {
-            None
-        } else {
-            Some(&filter.macs[..count])
-        };
+        // A bridge's port lets in every group, as which groups the far side's hosts are in isn't known here.
+        let everything = shared.stack.has_vlans(index) || shared.stack.is_bridge_port(index);
+        let groups = if everything { None } else { Some(&filter.macs[..count]) };
         if device.set_multicast_filter(groups).is_ok() {
             shared.filters[index] = Some(filter);
         }
@@ -547,6 +556,13 @@ impl Interface {
     #[cfg(CONFIG_NET_VLAN)]
     pub fn add_vlan(self, vid: u16) -> Result<Interface, SocketError> {
         with_stack(|stack| stack.add_vlan(self.0, vid, now_ms())).map(Interface)
+    }
+
+    /// Makes `port` a port of this bridge, as `eth_bridge_iface_add` does: everything it takes in is the
+    /// bridge's to forward, and it has no addresses of its own.
+    #[cfg(CONFIG_NET_ETHERNET_BRIDGE)]
+    pub fn bridge_add_port(self, port: Interface) -> Result<(), SocketError> {
+        with_stack(|stack| stack.bridge_add_port(self.0, port.0))
     }
 
     /// Its VLAN's tag, if it's a VLAN's interface.
@@ -743,6 +759,21 @@ pub fn ping(target: IpAddr, length: usize, timeout: Timeout) -> Result<u64, Sock
             Err(error)
         }
     }
+}
+
+/// Adds an Ethernet bridge, an interface with `mac` of its own whose frames go out of its ports, as Zephyr's
+/// bridge interface. Its ports are added by [`Interface::bridge_add_port`]. They have to be devices that take in
+/// every frame, whoever it's for, as virtio-net does: nothing here asks a device for promiscuous mode.
+#[cfg(CONFIG_NET_ETHERNET_BRIDGE)]
+pub fn add_bridge(mac: [u8; 6]) -> Result<Interface, SocketError> {
+    start();
+    with_stack(|stack| stack.add_bridge(mac, now_ms())).map(Interface)
+}
+
+/// How many Ethernet addresses the bridge knows the port of.
+#[cfg(CONFIG_NET_ETHERNET_BRIDGE)]
+pub fn bridge_known() -> usize {
+    lock().stack.bridge_known(now_ms())
 }
 
 /// Takes away the route to a prefix, and says whether there was one.

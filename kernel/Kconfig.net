@@ -217,6 +217,25 @@ config NET_VLAN
 	  those tagged for a VLAN with no interface here are dropped. Each VLAN takes one of
 	  NET_IF_MAX_COUNT's interfaces, and has an MTU of 1496.
 
+config NET_ETHERNET_BRIDGE
+	bool "An Ethernet bridge of interfaces"
+	help
+	  hermes::net::add_bridge and Interface::bridge_add_port: an interface of its own whose ports
+	  forward to each other what they take in, by IEEE 802.1D's learning and flooding. Its ports
+	  have to be devices that take in every frame, as virtio-net does. No spanning tree.
+
+config NET_ETHERNET_BRIDGE_FDB_MAX_ENTRIES
+	int "Ethernet addresses the bridge can know the port of"
+	range 1 1024
+	default 32
+	depends on NET_ETHERNET_BRIDGE
+
+config NET_ETHERNET_BRIDGE_FDB_AGEING_TIME
+	int "How long a learned address lasts with nothing from it, in seconds"
+	range 1 1000000
+	default 300
+	depends on NET_ETHERNET_BRIDGE
+
 config NET_FRAGMENT_MAX_COUNT
 	int "Datagrams being reassembled at once"
 	range 1 16

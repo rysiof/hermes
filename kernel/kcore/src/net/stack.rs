@@ -14,6 +14,7 @@
 //! What's built is chosen by [`Features`], whose constants fold away, and the sizes of everything are
 //! const generics, so the kernel turns Kconfig into a type. See `kernel/src/net`.
 
+use super::bridge::Fdb;
 use super::checksum;
 use super::datagram::DatagramQueue;
 use super::dhcpv4;
@@ -119,6 +120,11 @@ pub trait Features {
     const IPV4_NAT: bool = false;
     /// IEEE 802.1Q's virtual LANs, each an interface of its own on its device: `NET_VLAN`.
     const VLAN: bool = false;
+    /// An Ethernet bridge of interfaces: `NET_ETHERNET_BRIDGE`.
+    const BRIDGE: bool = false;
+    /// How long a learned address lasts with nothing from it, in milliseconds:
+    /// `NET_ETHERNET_BRIDGE_FDB_AGEING_TIME`.
+    const BRIDGE_AGEING_MS: u64 = 300_000;
 }
 
 /// All of it but forwarding, which makes a host a router, for tests.
@@ -144,6 +150,7 @@ impl Features for AllFeatures {
     const IPV4_ROUTE: bool = true;
     const IPV6_ROUTE: bool = true;
     const VLAN: bool = true;
+    const BRIDGE: bool = true;
 }
 
 /// Why a device couldn't do something.
@@ -239,6 +246,10 @@ struct Interface {
     masquerade: bool,
     /// A virtual LAN's: the interface whose device it's on, and its tag.
     vlan: Option<(u8, u16)>,
+    /// A port of this bridge's: what it takes in is the bridge's to forward, and none of its own.
+    port_of: Option<u8>,
+    /// A bridge, whose frames go out of its ports.
+    bridge: bool,
 }
 
 const NO_V6: V6Address = V6Address {
@@ -267,6 +278,8 @@ impl Interface {
             mtu: ETHERNET_MTU as u16,
             masquerade: false,
             vlan: None,
+            port_of: None,
+            bridge: false,
         }
     }
 
@@ -417,6 +430,8 @@ pub struct Stats {
     pub ttl_exceeded: u32,
     /// Frames tagged for a VLAN this host has no interface on.
     pub vlan_unknown: u32,
+    /// Frames a bridge sent on out of a port: to one, or flooded to all but where they came from.
+    pub bridged: u32,
 }
 
 impl Stats {
@@ -444,6 +459,7 @@ impl Stats {
             forward_dropped: 0,
             ttl_exceeded: 0,
             vlan_unknown: 0,
+            bridged: 0,
         }
     }
 }
@@ -581,6 +597,7 @@ pub struct Stack<
     const GROUPS: usize,
     const ROUTES: usize,
     const FLOWS: usize,
+    const FDB: usize,
 > {
     ifaces: [Interface; IFACES],
     tcp: [TcpSlot<TCP_TX, TCP_RX>; TCPS],
@@ -596,6 +613,8 @@ pub struct Stack<
     routes: Routes<ROUTES>,
     /// Masquerading's flows.
     nat: Nat<FLOWS>,
+    /// The bridge's forwarding database.
+    fdb: Fdb<FDB>,
     stats: Stats,
     secret: [u64; 2],
     /// How many random numbers have been had from the secret.
@@ -686,6 +705,7 @@ impl<
     const GROUPS: usize,
     const ROUTES: usize,
     const FLOWS: usize,
+    const FDB: usize,
 >
     Stack<
         F,
@@ -702,6 +722,7 @@ impl<
         GROUPS,
         ROUTES,
         FLOWS,
+        FDB,
     >
 {
     /// What `tx` in [`Buffers`] has to be able to take: the largest thing that could be sent.
@@ -751,6 +772,7 @@ impl<
             groups: [Memberships::new(); IFACES],
             routes: Routes::new(),
             nat: Nat::new(),
+            fdb: Fdb::new(),
             stats: Stats::new(),
             secret: [0; 2],
             drawn: 0,
@@ -1030,6 +1052,52 @@ impl<
         self.ifaces
             .iter()
             .any(|i| i.present && i.vlan.is_some_and(|(parent, _)| usize::from(parent) == index))
+    }
+
+    /// Adds an Ethernet bridge, as Zephyr's bridge interface: an interface of its own, with `mac`, that has
+    /// addresses and sockets as any has, and whose frames go out of its ports. See [`Stack::bridge_add_port`].
+    pub fn add_bridge(&mut self, mac: [u8; 6], now: u64) -> Result<usize, SocketError> {
+        if !F::BRIDGE {
+            return Err(SocketError::Unsupported);
+        }
+        let index = self.add_interface(mac, now).ok_or(SocketError::NoSockets)?;
+        self.ifaces[index].bridge = true;
+        Ok(index)
+    }
+
+    /// Makes an interface a port of a bridge, as `eth_bridge_iface_add` does. What it takes in, whoever it's
+    /// to, is the bridge's: its source is learned as being on this port, and it goes on out of the port its
+    /// destination was last heard on, or all of them but this one if it's a group's or nobody's yet; and up to
+    /// the bridge, if it's to the bridge's address or a group. The port's own addresses go: it has none.
+    pub fn bridge_add_port(&mut self, bridge: usize, port: usize) -> Result<(), SocketError> {
+        if !F::BRIDGE {
+            return Err(SocketError::Unsupported);
+        }
+        if !self.iface(bridge).is_some_and(|i| i.bridge) {
+            return Err(SocketError::BadHandle);
+        }
+        let interface = self.iface_mut(port).ok_or(SocketError::BadHandle)?;
+        if interface.bridge || interface.point_to_point || interface.vlan.is_some() || interface.port_of.is_some() {
+            return Err(SocketError::Unsupported);
+        }
+        let mac = interface.mac;
+        *interface = Interface::new();
+        interface.present = true;
+        interface.mac = mac;
+        interface.port_of = Some(bridge as u8);
+        self.arp.retain(|(i, _)| usize::from(i) != port);
+        self.ndp.retain(|(i, _)| usize::from(i) != port);
+        Ok(())
+    }
+
+    /// Whether an interface is a bridge's port, which takes in every frame, whoever it's for.
+    pub fn is_bridge_port(&self, index: usize) -> bool {
+        self.iface(index).is_some_and(|i| i.port_of.is_some())
+    }
+
+    /// How many addresses the bridge knows the port of.
+    pub fn bridge_known(&self, now: u64) -> usize {
+        self.fdb.len(now)
     }
 
     // Routing.
@@ -1835,7 +1903,7 @@ impl<
             self.fragments.expire(now);
         }
         for index in 0..IFACES {
-            if !self.ifaces[index].present {
+            if !self.ifaces[index].present || self.ifaces[index].port_of.is_some() {
                 continue;
             }
             if F::DHCPV4 && F::IPV4 && F::UDP {
@@ -2359,11 +2427,48 @@ impl<
     }
 
     fn send_link(&mut self, ctx: &mut Ctx<'_, '_>, iface: usize, frame: &[u8]) -> Result<(), TxError> {
+        // A bridge's go out of the port its destination is on, or all of them.
+        if F::BRIDGE && self.ifaces[iface].bridge {
+            let Some(dst) = frame.first_chunk::<6>() else {
+                return Err(TxError::Lost);
+            };
+            if let Some(port) = self.fdb.lookup(*dst, ctx.now) {
+                return self.send_device(ctx, usize::from(port), frame);
+            }
+            return self.flood(ctx, iface, None, frame);
+        }
         // A VLAN's frames go on its parent's device.
         let device = match self.ifaces[iface].vlan {
             Some((parent, _)) if F::VLAN => usize::from(parent),
             _ => iface,
         };
+        self.send_device(ctx, device, frame)
+    }
+
+    /// Sends a frame out of every port of `bridge` but the one it came in by, and says it's gone if it's gone
+    /// out of any.
+    fn flood(
+        &mut self,
+        ctx: &mut Ctx<'_, '_>,
+        bridge: usize,
+        from: Option<usize>,
+        frame: &[u8],
+    ) -> Result<(), TxError> {
+        let mut outcome = Err(TxError::Lost);
+        for port in 0..IFACES {
+            let interface = &self.ifaces[port];
+            if interface.present && interface.port_of == Some(bridge as u8) && Some(port) != from {
+                let sent = self.send_device(ctx, port, frame);
+                if outcome.is_err() {
+                    outcome = sent;
+                }
+            }
+        }
+        outcome
+    }
+
+    fn send_device(&mut self, ctx: &mut Ctx<'_, '_>, device: usize, frame: &[u8]) -> Result<(), TxError> {
+        let iface = device;
         let Some(Some(link)) = ctx.links.get_mut(device) else {
             return Err(TxError::Lost);
         };
@@ -2790,6 +2895,50 @@ impl<
     // Coming in.
 
     fn input_frame(&mut self, ctx: &mut Ctx<'_, '_>, iface: usize, frame: &[u8]) {
+        if F::BRIDGE
+            && let Some(bridge) = self.ifaces[iface].port_of
+        {
+            self.input_bridged(ctx, iface, usize::from(bridge), frame);
+            return;
+        }
+        self.input_local(ctx, iface, frame);
+    }
+
+    /// A frame a bridge's port took in, as IEEE 802.1D's relay does: learned, forwarded, and the bridge's own
+    /// if it's to the bridge or a group. Never back out of the port it came in by.
+    fn input_bridged(&mut self, ctx: &mut Ctx<'_, '_>, port: usize, bridge: usize, frame: &[u8]) {
+        let Some(ethernet) = Ethernet::parse(frame) else {
+            self.stats.malformed = self.stats.malformed.wrapping_add(1);
+            return;
+        };
+        if ethernet.src[0] & 1 != 0 {
+            self.stats.malformed = self.stats.malformed.wrapping_add(1);
+            return;
+        }
+        self.fdb.learn(ethernet.src, port as u8, ctx.now, F::BRIDGE_AGEING_MS);
+        let own = self.ifaces[bridge].mac;
+        let group = ethernet.dst[0] & 1 != 0;
+        if ethernet.dst != own {
+            let sent = match self.fdb.lookup(ethernet.dst, ctx.now) {
+                Some(out) if !group => {
+                    // Where it's from is where it's for: it's there already.
+                    if usize::from(out) == port {
+                        return;
+                    }
+                    self.send_device(ctx, usize::from(out), frame)
+                }
+                _ => self.flood(ctx, bridge, Some(port), frame),
+            };
+            if sent.is_ok() {
+                self.stats.bridged = self.stats.bridged.wrapping_add(1);
+            }
+        }
+        if ethernet.dst == own || group {
+            self.input_local(ctx, bridge, frame);
+        }
+    }
+
+    fn input_local(&mut self, ctx: &mut Ctx<'_, '_>, iface: usize, frame: &[u8]) {
         let Some(ethernet) = Ethernet::parse(frame) else {
             self.stats.malformed = self.stats.malformed.wrapping_add(1);
             return;
@@ -3872,6 +4021,7 @@ impl<
     const GROUPS: usize,
     const ROUTES: usize,
     const FLOWS: usize,
+    const FDB: usize,
 > Default
     for Stack<
         F,
@@ -3888,6 +4038,7 @@ impl<
         GROUPS,
         ROUTES,
         FLOWS,
+        FDB,
     >
 {
     fn default() -> Self {

@@ -30,9 +30,11 @@ impl Features for Router {
     const IPV6_FORWARDING: bool = true;
     const IPV4_NAT: bool = true;
     const VLAN: bool = true;
+    const BRIDGE: bool = true;
+    const BRIDGE_AGEING_MS: u64 = 300_000;
 }
 
-type Net = Stack<Router, 4, 4, 2048, 2048, 4, 4096, 8, 2, 4096, 4096, 4, 4, 4>;
+type Net = Stack<Router, 4, 4, 2048, 2048, 4, 4096, 8, 2, 4096, 4096, 4, 4, 4, 8>;
 
 const R0: [u8; 6] = [0x02, 0, 0, 0, 1, 0];
 const R1: [u8; 6] = [0x02, 0, 0, 0, 1, 1];
@@ -845,4 +847,132 @@ fn a_router_on_a_stick_forwards_between_a_vlan_and_its_device() {
     let tag = VlanTag::parse(ethernet.payload).unwrap();
     assert_eq!((ethernet.dst, tag.vid), (GW, 10));
     assert_eq!(Ipv4::parse(tag.payload).unwrap().ttl, 63);
+}
+
+// A bridge.
+
+const BRIDGE_MAC: [u8; 6] = [0x02, 0, 0, 0, 2, 0];
+const BRIDGE_IP: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 2);
+const IP_B_SAME: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 3);
+
+fn bridged() -> (Rig, usize) {
+    let mut rig = Rig::new();
+    let bridge = rig.net.add_bridge(BRIDGE_MAC, rig.now).unwrap();
+    rig.net.bridge_add_port(bridge, 0).unwrap();
+    rig.net.bridge_add_port(bridge, 1).unwrap();
+    let config = Ipv4Config {
+        address: BRIDGE_IP,
+        prefix: 24,
+        gateway: None,
+        dns: None,
+    };
+    rig.net.set_ipv4(bridge, Some(config)).unwrap();
+    assert!(rig.net.is_bridge_port(0) && rig.net.is_bridge_port(1) && !rig.net.is_bridge_port(bridge));
+    assert_eq!(rig.net.ipv4(0), None, "a port has no address of its own");
+    rig.take(0);
+    rig.take(1);
+    (rig, bridge)
+}
+
+fn unicast(dst: [u8; 6], src: [u8; 6]) -> Vec<u8> {
+    eth(
+        dst,
+        src,
+        ETHERTYPE_IPV4,
+        &udp_v4((IP_A, 1), (IP_B_SAME, 2), 64, false, b"bridged"),
+    )
+}
+
+#[test]
+fn a_bridge_floods_what_it_doesnt_know_and_learns_where_each_address_is() {
+    let (mut rig, _) = bridged();
+    // Nobody's known: out of every other port, unchanged, and never back out of the one it came in by.
+    let frame = unicast(B, A);
+    rig.give(0, frame.clone());
+    assert_eq!(rig.take(1), vec![frame.clone()]);
+    assert!(rig.take(0).is_empty());
+    // B answers: A is known to be on port 0 now, so that goes there alone.
+    let answer = unicast(A, B);
+    rig.give(1, answer.clone());
+    assert_eq!(rig.take(0), vec![answer]);
+    assert!(rig.take(1).is_empty());
+    // And B is known on port 1.
+    rig.give(0, frame.clone());
+    assert_eq!(rig.take(1), vec![frame]);
+    assert_eq!(rig.net.bridge_known(rig.now), 2);
+    assert_eq!(rig.net.stats().bridged, 3);
+    // Something for an address on the port it came in by is already where it's going.
+    let local = unicast(A, GW);
+    rig.give(0, local);
+    assert!(rig.take(1).is_empty());
+    assert!(rig.take(0).is_empty());
+}
+
+#[test]
+fn learned_addresses_age_and_a_station_that_moves_is_followed() {
+    let (mut rig, _) = bridged();
+    rig.give(0, unicast(BROADCAST_MAC, A));
+    rig.take(1);
+    rig.give(1, unicast(A, B));
+    assert_eq!(rig.take(0).len(), 1);
+    // A moves to port 1: what's for it goes there now, and not back to where it was.
+    rig.give(1, unicast(B, A));
+    rig.take(0);
+    rig.give(0, unicast(A, GW));
+    assert_eq!(rig.take(1).len(), 1);
+    // After the ageing time with nothing from it, it's flooded again.
+    rig.now += Router::BRIDGE_AGEING_MS + 1;
+    rig.give(0, unicast(A, GW));
+    assert_eq!(rig.take(1).len(), 1);
+    rig.give(1, unicast(A, GW));
+    assert_eq!(rig.take(0).len(), 1, "GW's now on port 1, and A unknown");
+}
+
+#[test]
+fn the_bridge_has_its_own_address_and_answers_on_whichever_port() {
+    let (mut rig, bridge) = bridged();
+    // ARP, broadcast: flooded on, and answered by the bridge to port 0 alone.
+    let mut payload = [0; ARP_PACKET];
+    Arp {
+        operation: ARP_REQUEST,
+        sender_mac: A,
+        sender_ip: IP_A,
+        target_mac: [0; 6],
+        target_ip: BRIDGE_IP,
+    }
+    .write(&mut payload);
+    rig.give(0, eth(BROADCAST_MAC, A, ETHERTYPE_ARP, &payload));
+    let flooded = one(rig.take(1));
+    assert_eq!(Ethernet::parse(&flooded).unwrap().src, A);
+    let answer = one(rig.take(0));
+    let ethernet = Ethernet::parse(&answer).unwrap();
+    assert_eq!((ethernet.dst, ethernet.src), (A, BRIDGE_MAC));
+    assert_eq!(Arp::parse(ethernet.payload).unwrap().sender_ip, BRIDGE_IP);
+    // The bridge's own datagrams go to the port the far end is on.
+    let socket = rig.net.udp_open().unwrap();
+    rig.net
+        .udp_send(socket, Some(SocketAddr::new(IpAddr::V4(IP_A), 9)), b"from the bridge")
+        .unwrap();
+    rig.poll();
+    let (dst, src, from, _, _, _) = read_udp_v4(&one(rig.take(0)));
+    assert_eq!((dst, src, from.0), (A, BRIDGE_MAC, BRIDGE_IP));
+    assert!(rig.take(1).is_empty());
+    // Frames to the bridge's address aren't sent on anywhere.
+    rig.give(
+        1,
+        eth(
+            BRIDGE_MAC,
+            B,
+            ETHERTYPE_IPV4,
+            &udp_v4((IP_B_SAME, 5), (BRIDGE_IP, 6), 64, false, b"x"),
+        ),
+    );
+    // (Only the bridge asking where B is, to tell it the port's closed.)
+    assert!(
+        rig.take(0)
+            .iter()
+            .all(|frame| Ethernet::parse(frame).unwrap().src == BRIDGE_MAC)
+    );
+    assert_eq!(rig.net.bridge_add_port(bridge, 0), Err(SocketError::Unsupported));
+    assert_eq!(rig.net.bridge_add_port(0, 3), Err(SocketError::BadHandle));
 }

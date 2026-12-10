@@ -64,3 +64,15 @@ py_binary(
     srcs = ["vlan_peer.py"],
     visibility = ["//visibility:public"],
 )
+
+# Two of Linux's hosts on one subnet, bridged by the image, the second in a namespace of the peer's own: §7.75.
+py_binary(
+    name = "bridge_peer",
+    srcs = [
+        "bridge_peer.py",
+        "forward_peer.py",
+    ],
+    imports = ["."],
+    main = "bridge_peer.py",
+    visibility = ["//visibility:public"],
+)

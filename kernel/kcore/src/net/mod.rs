@@ -4,6 +4,7 @@
 //! host, where it's fed what no network would politely send. The kernel holds one [`stack::Stack`] behind
 //! a mutex, and runs it from a thread.
 
+pub mod bridge;
 pub mod checksum;
 pub mod coap;
 pub mod datagram;
