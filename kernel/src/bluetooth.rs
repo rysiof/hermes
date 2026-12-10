@@ -16,6 +16,9 @@
 //! A connection is its handle, a [`Conn`], which [`Event::Connected`] gives and what's about one says: up to
 //! `BT_MAX_CONN` at once, in either role, §7.67.
 
+#[cfg(CONFIG_BT_MESH)]
+pub mod mesh;
+
 use crate::sync::{Locked, Semaphore};
 use crate::time::Timeout;
 use hermes_drivers::bluetooth::nrf_radio::{self, Peripherals};
@@ -197,11 +200,13 @@ const TICK_MS: u64 = 250;
 
 fn rx_thread() {
     loop {
-        let _ = NEWS.take(if cfg!(CONFIG_BT_L2CAP_DYNAMIC_CHANNEL) {
-            Timeout::from_millis(TICK_MS)
-        } else {
-            Timeout::Forever
-        });
+        let mut wait = cfg!(CONFIG_BT_L2CAP_DYNAMIC_CHANNEL).then_some(TICK_MS);
+        // Mesh's timers and its bearer's advertising want it when they want it.
+        #[cfg(CONFIG_BT_MESH)]
+        if let Some(ms) = mesh::wait_ms() {
+            wait = Some(wait.map_or(ms, |w| w.min(ms)));
+        }
+        let _ = NEWS.take(wait.map_or(Timeout::Forever, Timeout::from_millis));
         if let Ok(mut host) = HOST.lock(Timeout::Forever)
             && let Some(host) = host.as_mut()
         {
@@ -217,11 +222,24 @@ crate::thread!(
     rx_thread
 );
 
-/// Moves packets between the host and the controller until neither has any, and hands on what the host says.
+/// Moves packets between the host and the controller until neither has any, and hands on what the host says; and
+/// with mesh, what's heard to it, and what it sends to the advertising, until that's done too.
 fn pump(host: &mut Host) {
     if cfg!(CONFIG_BT_L2CAP_DYNAMIC_CHANNEL) {
         host.tick(crate::time::uptime_millis() as u32);
     }
+    loop {
+        exchange(host);
+        handle_events(host);
+        #[cfg(CONFIG_BT_MESH)]
+        if mesh::bearer(host) {
+            continue;
+        }
+        break;
+    }
+}
+
+fn exchange(host: &mut Host) {
     loop {
         let mut moved = false;
         while let Some((kind, packet)) = host.to_controller() {
@@ -236,9 +254,15 @@ fn pump(host: &mut Host) {
             break;
         }
     }
+}
+
+fn handle_events(host: &mut Host) {
     while let Some(e) = host.take_event() {
         match e {
             Event::Ready => {}
+            // A non-connectable advertiser's report is mesh's, once it's started.
+            #[cfg(CONFIG_BT_MESH)]
+            Event::AdvReport { kind: 0x03, data, .. } if mesh::active() => mesh::heard(data.as_slice()),
             #[cfg(CONFIG_BT_SETTINGS)]
             Event::Bonded { conn, bond } => {
                 store::save(host);

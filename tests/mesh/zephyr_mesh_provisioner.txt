@@ -1,0 +1,22 @@
+# Zephyr's own samples/bluetooth/mesh_provisioner, v4.5.0-rc3, its code unchanged: it provisions itself, then
+# Hermes's node and Zephyr's mesh_onoff, in whichever order it hears their unprovisioned beacons, over PB-ADV; adds
+# its application key to each, reads each one's composition data and binds each model but the Configuration Server's.
+Mesh initialized
+Provisioning completed
+Configuration complete
+Provisioning (48454433221100c00000000000000000|5a455048595200000000000000000000)
+Added node 0x0002
+Configuring node 0x0002\.\.\.
+Element @ 0x0002: 4 \+ 0 models
+Binding AppKey to model 0x002:0002
+Binding AppKey to model 0x002:1000
+Binding AppKey to model 0x002:1001
+Configuration complete
+Provisioning (48454433221100c00000000000000000|5a455048595200000000000000000000)
+Added node 0x0003
+Configuring node 0x0003\.\.\.
+Element @ 0x0003: 4 \+ 0 models
+Binding AppKey to model 0x003:0002
+Binding AppKey to model 0x003:1000
+Binding AppKey to model 0x003:1001
+Configuration complete

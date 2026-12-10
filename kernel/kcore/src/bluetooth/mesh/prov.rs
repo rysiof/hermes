@@ -457,7 +457,9 @@ impl Session {
             }
             pdu::RANDOM => {
                 let peer: [u8; 16] = params.try_into().unwrap_or([0; 16]);
-                if self.confirmation(c, &peer) != self.peer_confirmation || peer == self.own_random {
+                // The device's random is what it committed to, before anything secret goes to it.
+                let committed = self.confirmation(c, &peer) == self.peer_confirmation;
+                if !committed || peer == self.own_random {
                     return self.fail(error::CONFIRMATION_FAILED);
                 }
                 let (key, nonce) = self.session(c, &peer);

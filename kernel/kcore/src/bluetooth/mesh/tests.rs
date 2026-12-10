@@ -210,6 +210,21 @@ fn the_secure_network_beacons_authentication_is_the_specifications() {
 }
 
 #[test]
+fn cmac_over_a_given_aes_is_kernel_cryptos() {
+    // RFC 4493's key, and messages of every length about its blocks.
+    let key = h16("2b7e151628aed2a6abf7158809cf4f3c");
+    assert_eq!(cmac_with(C.aes, &key, &[]), h16("bb1d6929e95937287fa37d129b756746"));
+    let m: Vec<u8> = (0..70u8).map(|i| i.wrapping_mul(37)).collect();
+    for len in 0..m.len() {
+        assert_eq!(
+            cmac_with(C.aes, &key, &m[..len]),
+            hermes_crypto::cmac::aes_cmac(&key, &m[..len]),
+            "{len}"
+        );
+    }
+}
+
+#[test]
 fn the_fcs_is_ts_27_010s() {
     // TS 27.010's own example, 07.10's: address 0x03, control 0x3f, length 0x01.
     assert_eq!(fcs(&[0x03, 0x3f, 0x01]), 0x1c);
@@ -577,7 +592,7 @@ fn a_device_refuses_a_random_that_isnt_what_was_confirmed() {
 }
 
 #[test]
-fn a_provisioner_refuses_a_random_its_device_didnt_commit_to() {
+fn a_random_never_committed_to_or_data_with_a_bad_mic_is_refused() {
     let data = ProvData {
         net_key: NET_KEY,
         key_index: 0,
@@ -585,39 +600,48 @@ fn a_provisioner_refuses_a_random_its_device_didnt_commit_to() {
         iv_index: 0,
         address: 5,
     };
-    for corrupt in [false, true] {
+    // Nothing corrupted; the device's Random; the provisioner's Data, its MIC.
+    for corrupt in [None, Some(prov::pdu::RANDOM), Some(prov::pdu::DATA)] {
         let mut p = prov::Session::provisioner(data, 0, None);
         let mut d = prov::Session::device(prov::capabilities(1, false), [0; 16]);
         let mut outcome = (prov::Outcome::Continue, prov::Outcome::Continue);
-        // Each end's PDUs to the other's, until neither has any; the device's Random corrupted if asked.
+        // Only the device's Random, and only the provisioner's Data.
+        let spoil = |m: prov::Pdu, from_device: bool| {
+            if Some(m.as_slice()[0]) != corrupt || from_device != (corrupt == Some(prov::pdu::RANDOM)) {
+                return m;
+            }
+            let mut b = m.as_slice().to_vec();
+            let last = b.len() - 1;
+            b[last] ^= 1;
+            Buf::from_slice(&b).unwrap()
+        };
+        // Each end's PDUs to the other's, until neither has any.
         for _ in 0..10 {
             while let Some(m) = p.take() {
-                outcome.1 = d.received(&PC, m.as_slice());
+                outcome.1 = d.received(&PC, spoil(m, false).as_slice());
             }
-            while let Some(mut m) = d.take() {
-                if corrupt && m.as_slice()[0] == prov::pdu::RANDOM {
-                    let mut b = [0u8; 17];
-                    b.copy_from_slice(m.as_slice());
-                    b[9] ^= 1;
-                    m = Buf::from_slice(&b).unwrap();
-                }
-                outcome.0 = p.received(&PC, m.as_slice());
+            while let Some(m) = d.take() {
+                outcome.0 = p.received(&PC, spoil(m, true).as_slice());
             }
         }
-        if corrupt {
-            assert_eq!(outcome.0, prov::Outcome::Failed(prov::error::CONFIRMATION_FAILED));
-        } else {
-            let prov::Outcome::Complete { dev_key, elements: 1 } = outcome.0 else {
-                panic!("{outcome:?}")
-            };
-            let prov::Outcome::Provisioned {
-                data: got,
-                dev_key: theirs,
-            } = outcome.1
-            else {
-                panic!("{outcome:?}")
-            };
-            assert_eq!((got, theirs), (data, dev_key));
+        match corrupt {
+            Some(prov::pdu::RANDOM) => {
+                assert_eq!(outcome.0, prov::Outcome::Failed(prov::error::CONFIRMATION_FAILED))
+            }
+            Some(_) => assert_eq!(outcome.1, prov::Outcome::Failed(prov::error::DECRYPTION_FAILED)),
+            None => {
+                let prov::Outcome::Complete { dev_key, elements: 1 } = outcome.0 else {
+                    panic!("{outcome:?}")
+                };
+                let prov::Outcome::Provisioned {
+                    data: got,
+                    dev_key: theirs,
+                } = outcome.1
+                else {
+                    panic!("{outcome:?}")
+                };
+                assert_eq!((got, theirs), (data, dev_key));
+            }
         }
     }
 }
@@ -842,4 +866,170 @@ fn a_reassembly_is_acknowledged_once_its_whole() {
         }
     }
     assert!(acked && answered);
+}
+
+/// A PB-ADV PDU, as a provisioner sends it on link `id`: transaction `num` and the Generic Provisioning PDU.
+fn pb_adv(id: u32, num: u8, gp: &[u8]) -> Vec<u8> {
+    let mut p = id.to_be_bytes().to_vec();
+    p.push(num);
+    p.extend_from_slice(gp);
+    p
+}
+
+#[test]
+fn a_transaction_is_taken_only_whole_and_with_its_fcs_right() {
+    use super::pb_adv::{Link, LinkEvent};
+    let uuid = uuid(1);
+    let mut link = Link::IDLE;
+    // Link Open, to this UUID.
+    let mut open = std::vec![0x03];
+    open.extend_from_slice(&uuid);
+    link.received(&pb_adv(7, 0, &open), Some(&uuid), 0);
+    assert_eq!(link.take_event(), Some(LinkEvent::Opened));
+    assert!(link.take().is_some(), "Link ACK");
+    // Invite, in one Transaction Start: SegN 0, length 2, its FCS, and the PDU.
+    let invite = [prov::pdu::INVITE, 5];
+    let good = fcs(&invite);
+    let start = |f: u8| std::vec![0x00, 0x00, 0x02, f, invite[0], invite[1]];
+    link.received(&pb_adv(7, 0, &start(good ^ 0x01)), None, 10);
+    assert_eq!(link.take_event(), None, "a wrong FCS");
+    assert!(link.take().is_none(), "nor acknowledged");
+    link.received(&pb_adv(7, 0, &start(good)), None, 20);
+    let Some(LinkEvent::Pdu(p)) = link.take_event() else {
+        panic!("not taken")
+    };
+    assert_eq!(p.as_slice(), &invite);
+    // Acknowledged: its Transaction Ack, on this link, with its number.
+    let ack = link.take().unwrap();
+    assert_eq!(&ack.as_slice()[1..], &[AD_PB_ADV, 0, 0, 0, 7, 0, 0x01]);
+    // Again, as if the acknowledgment were lost: acknowledged again, not taken again.
+    link.received(&pb_adv(7, 0, &start(good)), None, 30);
+    assert_eq!(link.take_event(), None);
+    assert!(link.take().is_some());
+    // Another link's, or the Start's length not what's there.
+    link.received(&pb_adv(8, 1, &start(good)), None, 40);
+    let short = std::vec![0x00, 0x00, 0x03, good, invite[0], invite[1]];
+    link.received(&pb_adv(7, 1, &short), None, 50);
+    assert_eq!(link.take_event(), None);
+    // A Public Key in three segments, the continuations first.
+    let mut pk = std::vec![prov::pdu::PUBLIC_KEY];
+    pk.extend((0..64u8).map(|i| i.wrapping_mul(7)));
+    let mut seg1 = std::vec![1 << 2 | 0x02];
+    seg1.extend_from_slice(&pk[20..43]);
+    let mut seg2 = std::vec![2 << 2 | 0x02];
+    seg2.extend_from_slice(&pk[43..]);
+    let mut first = std::vec![2 << 2, 0, 65, fcs(&pk)];
+    first.extend_from_slice(&pk[..20]);
+    link.received(&pb_adv(7, 2, &seg2), None, 60);
+    link.received(&pb_adv(7, 2, &seg1), None, 61);
+    assert_eq!(link.take_event(), None);
+    link.received(&pb_adv(7, 2, &first), None, 62);
+    let Some(LinkEvent::Pdu(p)) = link.take_event() else {
+        panic!("not put together")
+    };
+    assert_eq!(p.as_slice(), pk.as_slice());
+}
+
+#[test]
+fn a_segment_short_of_twelve_bytes_but_the_last_isnt_taken() {
+    // 8.3.6's message, its first segment a byte short: not taken, so the second alone is acknowledged, later.
+    let mut m = Mesh::new(config(NODE_MODELS, None));
+    let data = ProvData {
+        net_key: h16("7dd7364cd842ad18c17c2b820c84c3d6"),
+        key_index: 0,
+        flags: 0,
+        iv_index: SAMPLE_IV,
+        address: 0x1201,
+    };
+    assert!(m.provision(data, h16("9d6dd0e96eb25dc19a40ed9914f8f03f"), 0));
+    let k = sample_keys();
+    let short = pdu(false, 4, 0x3129ab, 0x0003, 0x1201, "8026ac01ee9dddfd2169326d23f3af");
+    let raw = net::encode(&C, &k, SAMPLE_IV, &short).unwrap();
+    let ad = |w: &[u8]| {
+        let mut a = AdData::new();
+        a.push(1 + w.len() as u8);
+        a.push(AD_MESSAGE);
+        a.extend(w);
+        a
+    };
+    m.received(ad(raw.as_slice()).as_slice(), 10);
+    m.received(
+        ad(&hex("681615b5dd4a846cae0c032bf0746f44f1b8cc8ce5edc57e55beed49c0")).as_slice(),
+        20,
+    );
+    let mut blocks = Vec::new();
+    for t in [20, 2000] {
+        m.tick(t);
+        while let Some(adv) = m.take_adv() {
+            let d = adv.data.as_slice();
+            if d[1] != AD_MESSAGE {
+                continue;
+            }
+            let (p, _) = net::decode(&C, &k, SAMPLE_IV, &d[2..]).unwrap();
+            if let Some(transport::Lower::Ack { block, .. }) = transport::Lower::parse(p.ctl, p.transport.as_slice()) {
+                blocks.push(block);
+            }
+        }
+    }
+    assert!(!blocks.is_empty());
+    assert!(blocks.iter().all(|&b| b == 0b10), "{blocks:?}");
+}
+
+#[test]
+fn the_rest_of_configuration_health_and_beacons() {
+    let mut air = Air::new(std::vec![provisioner(), device(8)]);
+    let addr = provision(&mut air, 1);
+    configure(&mut air, addr);
+    // A subscription: a group the OnOff Server's in is its, one it isn't in isn't.
+    assert!(air.nodes[0].cfg_mod_sub_add(addr, addr, 0xc001, model::ONOFF_SRV));
+    assert_eq!(config_status(&mut air, addr, op::MOD_SUB_STATUS), status::SUCCESS);
+    air.run(500);
+    assert!(air.nodes[0].onoff_set(0xc002, true, 1, false));
+    air.run(1000);
+    assert!(!air.nodes[1].onoff());
+    assert!(air.nodes[0].onoff_set(0xc001, true, 2, false));
+    air.run(1000);
+    assert!(air.nodes[1].onoff());
+    // Relay off by Config Relay Set, and its status says so.
+    assert!(air.nodes[0].cfg_relay_set(addr, false));
+    assert_eq!(config_status(&mut air, addr, op::RELAY_STATUS), 0);
+    assert!(!air.nodes[1].relay_enabled());
+    // Default TTL, set and got; 1 is prohibited, and not answered.
+    let dev = SendKey::NodeDevice(addr);
+    let send = |air: &mut Air, opcode: u16, p: &[u8]| {
+        air.run(300);
+        let m = access::message(opcode, p);
+        assert!(air.nodes[0].send_access(addr, dev, None, m.as_slice()));
+    };
+    send(&mut air, op::DEFAULT_TTL_SET, &[1]);
+    air.run(1500);
+    assert!(!air.saw(0, |e| matches!(e, Event::ConfigStatus { opcode: op::DEFAULT_TTL_STATUS, .. })));
+    send(&mut air, op::DEFAULT_TTL_SET, &[9]);
+    assert_eq!(config_status(&mut air, addr, op::DEFAULT_TTL_STATUS), 9);
+    // Health: attention set, under the application key once the Health Server's bound.
+    assert!(air.nodes[0].cfg_mod_app_bind(addr, addr, 0, model::HEALTH_SRV));
+    assert_eq!(config_status(&mut air, addr, op::MOD_APP_STATUS), status::SUCCESS);
+    air.run(300);
+    let m = access::message(op::ATTENTION_SET_UNACK, &[5]);
+    assert!(air.nodes[0].send_access(addr, SendKey::App(0), None, m.as_slice()));
+    air.run(1000);
+    assert!(air.saw(1, |e| *e == Event::Attention { seconds: 5 }));
+    // A secure network beacon, every 10 s, authenticated by the network's beacon key.
+    let mark = air.sent[1].len();
+    air.run(11_000);
+    let beacons: Vec<_> = air.sent[1][mark..]
+        .iter()
+        .filter(|d| d.as_slice()[1] == AD_BEACON && d.as_slice()[2] == 0x01)
+        .collect();
+    assert!(!beacons.is_empty());
+    let b = beacons[0].as_slice();
+    let keys = NetKeys::derive(&C, &NET_KEY);
+    assert_eq!(&b[4..12], &keys.network_id);
+    assert_eq!(u32::from_be_bytes([b[12], b[13], b[14], b[15]]), 0x0102_0304);
+    assert_eq!(&b[16..24], &beacon_auth(&C, &keys, 0, 0x0102_0304));
+    // Node Reset: answered, and it's a device again.
+    send(&mut air, op::NODE_RESET, &[]);
+    assert_eq!(config_status(&mut air, addr, op::NODE_RESET_STATUS), 0);
+    assert!(!air.nodes[1].is_provisioned());
+    assert!(air.saw(1, |e| *e == Event::Reset));
 }

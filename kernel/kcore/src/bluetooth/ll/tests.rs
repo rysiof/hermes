@@ -1291,8 +1291,14 @@ fn mesh_trio() -> Sim {
         interval_us: 10_000,
         window_us: 10_000,
     };
-    for i in [0, 1] {
-        sim.ll(i).set_scan_params(passive).unwrap();
+    // Node 0's windows a second long, so that nothing but its advertising wakes it within one.
+    let long = ScanParams {
+        interval_us: 1_000_000,
+        window_us: 1_000_000,
+        ..passive
+    };
+    for (i, params) in [(0, long), (1, passive)] {
+        sim.ll(i).set_scan_params(params).unwrap();
         sim.ll(i).set_scanning(true, false, now).unwrap();
     }
     let nonconn = AdvParams {

@@ -310,6 +310,12 @@ impl Mesh {
         }
     }
 
+    /// Makes it as `config` says, which is what a node made in a static before it knew its models needs.
+    pub fn set_config(&mut self, config: Config) {
+        self.config = config;
+        self.relay = config.relay;
+    }
+
     fn crypto(&self) -> Option<ProvCrypto> {
         self.config.crypto
     }

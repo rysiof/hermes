@@ -118,6 +118,56 @@ config BT_SETTINGS
 	  As bt/bond/N and bt/irk, through whatever backend the application
 	  chose before bluetooth::enable, which loads them.
 
+config BT_MESH
+	bool "Bluetooth Mesh: hermes::bluetooth::mesh"
+	depends on BT_CTLR
+	select BT_OBSERVER
+	select BT_BROADCASTER
+	help
+	  Zephyr's subsys/bluetooth/mesh on the advertising bearer: the
+	  network and transport layers with segmentation, the replay list
+	  and message cache, the Configuration and Health Servers, and the
+	  Generic OnOff Server and Client, in hermes_kcore::bluetooth::mesh,
+	  driven by the host's thread; non-connectable advertising goes on
+	  beside the scanning. docs/DESIGN.md §7.74.
+
+if BT_MESH
+
+config BT_MESH_RELAY
+	bool "Relaying network PDUs"
+	default y
+	help
+	  The relay feature, on from the start: a network PDU heard with
+	  TTL 2 or more, not for this node alone, is sent on with TTL one
+	  less, and only once: the message cache drops it heard again.
+
+config BT_MESH_PB_ADV
+	bool "Provisioning over the advertising bearer, PB-ADV"
+	default y
+	help
+	  Links and transactions over advertising, for being provisioned
+	  or provisioning others.
+
+config BT_MESH_PROVISIONEE
+	bool "Being provisioned"
+	default y
+	depends on BT_MESH_PB_ADV
+	help
+	  hermes::bluetooth::mesh::prov_enable: unprovisioned device
+	  beacons, and provisioning by ECDH P-256 and AES-CMAC with no OOB
+	  or a static one.
+
+config BT_MESH_PROVISIONER
+	bool "Provisioning others, and configuring them"
+	depends on BT_MESH_PB_ADV
+	help
+	  hermes::bluetooth::mesh::provisioner: provisioning a device over
+	  PB-ADV by its beacon's UUID, and the Configuration Client, which
+	  adds application keys, binds models and reads composition data,
+	  under each node's device key.
+
+endif
+
 config BT_RX_STACK_SIZE
 	int "The host's thread's stack"
 	default 8192

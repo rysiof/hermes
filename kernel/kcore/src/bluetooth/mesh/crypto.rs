@@ -248,6 +248,35 @@ pub fn beacon_auth(c: &Crypto, keys: &NetKeys, flags: u8, iv_index: u32) -> [u8;
     out
 }
 
+/// AES-CMAC, RFC 4493, over the AES block `aes`: for a node whose AES is a chip's, as the nRF52840's ECB is, which
+/// `kernel/crypto`'s CMAC, on its own software AES, isn't.
+pub fn cmac_with(aes: Aes, key: &[u8; 16], message: &[u8]) -> [u8; 16] {
+    let double = |b: [u8; 16]| {
+        let v = u128::from_be_bytes(b);
+        (v << 1 ^ if v >> 127 == 1 { 0x87 } else { 0 }).to_be_bytes()
+    };
+    let k1 = double(aes(key, &[0; 16]));
+    let k2 = double(k1);
+    let blocks = message.len().div_ceil(16).max(1);
+    let whole = !message.is_empty() && message.len().is_multiple_of(16);
+    let mut x = [0u8; 16];
+    for i in 0..blocks {
+        let chunk = &message[i * 16..message.len().min(i * 16 + 16)];
+        let mut block = [0u8; 16];
+        block[..chunk.len()].copy_from_slice(chunk);
+        if i + 1 == blocks {
+            let k = if whole { k1 } else { k2 };
+            if !whole {
+                block[chunk.len()] = 0x80;
+            }
+            block.iter_mut().zip(k).for_each(|(b, k)| *b ^= k);
+        }
+        x.iter_mut().zip(block).for_each(|(a, b)| *a ^= b);
+        x = aes(key, &x);
+    }
+    x
+}
+
 /// TS 27.010's frame check sequence, which PB-ADV's transactions carry, 5.3.1.2: CRC-8 by x^8 + x^2 + x + 1,
 /// reflected, from 0xff, and its ones' complement.
 pub fn fcs(data: &[u8]) -> u8 {

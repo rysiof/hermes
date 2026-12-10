@@ -1,0 +1,6 @@
+# Zephyr's own samples/bluetooth/mesh, v4.5.0-rc3, its code unchanged: provisioned by Hermes's provisioner, which
+# binds its Generic OnOff Server and switches it on, off and on.
+Mesh initialized
+set: on delay: 0 ms time: 0 ms
+set: off delay: 0 ms time: 0 ms
+set: on delay: 0 ms time: 0 ms
