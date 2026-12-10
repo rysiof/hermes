@@ -813,3 +813,24 @@ hermes_test(
     timeout_secs = 120,
     deps = ["//drivers"],
 )
+
+# Path MTU discovery, with Linux the router on a path of 1280 bytes saying what's too big. §7.75.
+hermes_test(
+    name = "pmtu",
+    srcs = ["pmtu.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "pmtu.conf",
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        _TAP,
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    tap_peer = "//tools/net_peer:pmtu_peer",
+    timeout_secs = 300,
+    deps = ["//drivers"],
+)

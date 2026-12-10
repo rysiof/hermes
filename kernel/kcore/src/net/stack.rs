@@ -81,6 +81,16 @@ const ALL_ROUTERS: Ipv6Addr = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 2);
 const MULTICAST_TTL: u8 = 1;
 /// How many groups one UDP socket can be in, by [`Stack::udp_join`].
 pub const SOCKET_GROUPS: usize = 4;
+/// Destinations whose path MTU is known: Zephyr's `NET_IPV4_PMTU_DESTINATION_CACHE_ENTRIES` and IPv6's, at their
+/// defaults of 3 each.
+const PMTU_ENTRIES: usize = 6;
+/// How long a path MTU learned lasts: RFC 1191 §6.3's and RFC 8201 §4's ten minutes.
+const PMTU_LIFETIME_MS: u64 = 10 * 60 * 1000;
+/// The least a path MTU is believed to be: IPv4's 576 every host takes (RFC 791), whatever a router says,
+/// so that nobody can have this send in pieces of 68; and IPv6's 1280 (RFC 8200 §5).
+pub const PMTU_LEAST_V4: u16 = 576;
+pub const PMTU_LEAST_V6: u16 = 1280;
+
 /// Membership messages sent in one poll, at most.
 const MEMBERSHIP_MESSAGES_PER_POLL: usize = 8;
 
@@ -129,6 +139,10 @@ pub trait Features {
     const PACKET: bool = false;
     /// Every frame in and out sent to a collector over UDP: `NET_CAPTURE`.
     const CAPTURE: bool = false;
+    /// IPv4's path MTU discovery from ICMP's fragmentation needed: `NET_IPV4_PMTU`.
+    const IPV4_PMTU: bool = false;
+    /// IPv6's from ICMPv6's packet too big: `NET_IPV6_PMTU`.
+    const IPV6_PMTU: bool = false;
 }
 
 /// All of it but forwarding, which makes a host a router, for tests.
@@ -157,6 +171,8 @@ impl Features for AllFeatures {
     const BRIDGE: bool = true;
     const PACKET: bool = true;
     const CAPTURE: bool = true;
+    const IPV4_PMTU: bool = true;
+    const IPV6_PMTU: bool = true;
 }
 
 /// Why a device couldn't do something.
@@ -694,6 +710,8 @@ pub struct Stack<
     packets: [PacketSlot<UDP_BUF>; PACKETS],
     /// The UDP socket every frame is captured to, and the interface it's of, or all of them.
     capture: Option<(UdpHandle, Option<u8>)>,
+    /// Path MTUs learned, each to a destination, until a time.
+    pmtu: [Option<(IpAddr, u16, u64)>; PMTU_ENTRIES],
     stats: Stats,
     secret: [u64; 2],
     /// How many random numbers have been had from the secret.
@@ -863,6 +881,7 @@ impl<
                 tx: DatagramQueue::new(),
             }; PACKETS],
             capture: None,
+            pmtu: [None; PMTU_ENTRIES],
             stats: Stats::new(),
             secret: [0; 2],
             drawn: 0,
@@ -1904,6 +1923,84 @@ impl<
         (offset as u8).wrapping_mul(31) ^ (id as u8)
     }
 
+    // Path MTU.
+
+    /// The path MTU known to `destination`, if one's been learned and hasn't expired.
+    pub fn path_mtu(&self, destination: IpAddr, now: u64) -> Option<u16> {
+        self.pmtu
+            .iter()
+            .flatten()
+            .find(|(to, _, until)| *to == destination && *until > now)
+            .map(|(_, mtu, _)| *mtu)
+    }
+
+    /// Takes in an ICMP error that says how big a packet can be on the way to somewhere: `quoted` is the start
+    /// of the packet it's about, which has to be one of this host's, and `mtu` what it says. Only ever lowers
+    /// what's known, and never below the least of each version; and lowers what each TCP connection there
+    /// sends.
+    fn learn_path_mtu(&mut self, quoted: &[u8], mtu: u32, now: u64) {
+        let (destination, least, headers) = match quoted.first().map(|byte| byte >> 4) {
+            Some(4) if F::IPV4_PMTU && quoted.len() >= IPV4_HEADER => {
+                let source = Ipv4Addr::new(quoted[12], quoted[13], quoted[14], quoted[15]);
+                if !self.is_ours_v4(source) {
+                    return;
+                }
+                let to = Ipv4Addr::new(quoted[16], quoted[17], quoted[18], quoted[19]);
+                (IpAddr::V4(to), PMTU_LEAST_V4, IPV4_HEADER + TCP_HEADER)
+            }
+            Some(6) if F::IPV6_PMTU && quoted.len() >= IPV6_HEADER => {
+                let address = |at: usize| {
+                    let mut octets = [0; 16];
+                    octets.copy_from_slice(&quoted[at..at + 16]);
+                    Ipv6Addr::from(octets)
+                };
+                if !self.is_ours_v6(address(8)) {
+                    return;
+                }
+                (IpAddr::V6(address(24)), PMTU_LEAST_V6, IPV6_HEADER + TCP_HEADER)
+            }
+            _ => return,
+        };
+        let Some((iface, _)) = self.route_iface(destination) else {
+            return;
+        };
+        let current = self.path_mtu(destination, now).unwrap_or(self.ifaces[iface].mtu);
+        let mtu = u16::try_from(mtu).unwrap_or(u16::MAX).max(least);
+        if mtu >= current {
+            return;
+        }
+        let until = now + PMTU_LIFETIME_MS;
+        let slot = self
+            .pmtu
+            .iter()
+            .position(|entry| entry.is_some_and(|(to, _, _)| to == destination))
+            .or_else(|| {
+                self.pmtu
+                    .iter()
+                    .position(|entry| entry.is_none_or(|(_, _, end)| end <= now))
+            })
+            .unwrap_or_else(|| {
+                // Full: the one that ends soonest goes.
+                (0..PMTU_ENTRIES)
+                    .min_by_key(|&at| self.pmtu[at].map_or(0, |(_, _, end)| end))
+                    .unwrap_or(0)
+            });
+        self.pmtu[slot] = Some((destination, mtu, until));
+        for slot in &mut self.tcp {
+            if slot.open && slot.remote.is_some_and(|remote| remote.ip() == destination) {
+                slot.tcb.path_mtu_lowered(mtu - headers as u16);
+            }
+        }
+    }
+
+    /// The interface a destination is reached by, and whether it's on its link.
+    fn route_iface(&self, destination: IpAddr) -> Option<(usize, bool)> {
+        match destination {
+            IpAddr::V4(to) => self.next_hop_v4(to).map(|(iface, _, hop)| (iface, hop == to)),
+            IpAddr::V6(to) => self.next_hop_v6(to).map(|(iface, hop)| (iface, hop == to)),
+        }
+    }
+
     // Capture.
 
     /// Starts sending a copy of every frame an interface, or every one, takes in or sends, each in a datagram
@@ -2942,6 +3039,18 @@ impl<
         }
     }
 
+    /// The most an IP packet going this way to `destination` can be: the path's MTU, if that's known and less.
+    fn mtu_to(&self, next: Next, destination: IpAddr) -> usize {
+        let link = self.mtu_of(next);
+        if !(F::IPV4_PMTU || F::IPV6_PMTU) {
+            return link;
+        }
+        // The time doesn't matter much here: one that's ended is only as old as ten minutes.
+        let now = self.second.saturating_mul(1000);
+        self.path_mtu(destination, now)
+            .map_or(link, |mtu| link.min(usize::from(mtu)))
+    }
+
     /// The most an IP packet going this way can be.
     fn mtu_of(&self, next: Next) -> usize {
         match next {
@@ -2974,7 +3083,7 @@ impl<
             fragment_offset,
             payload_len,
         };
-        let mtu = self.mtu_of(next);
+        let mtu = self.mtu_to(next, IpAddr::V4(dst));
         if IPV4_HEADER + length <= mtu {
             let start = HEADROOM - IPV4_HEADER;
             write_ipv4(&mut ctx.tx[start..], &header(length, false, 0, protocol == PROTO_TCP));
@@ -3012,7 +3121,7 @@ impl<
         length: usize,
         hop_limit: u8,
     ) -> Result<(), TxError> {
-        let mtu = self.mtu_of(next);
+        let mtu = self.mtu_to(next, IpAddr::V6(dst));
         if IPV6_HEADER + length <= mtu {
             let start = HEADROOM - IPV6_HEADER;
             write_ipv6(&mut ctx.tx[start..], src, dst, protocol, hop_limit, length);
@@ -3752,6 +3861,10 @@ impl<
                 }
             }
             ICMP_ECHO_REPLY => self.echo_reply(src, &icmp, ctx.now),
+            ICMP_UNREACHABLE if icmp.code == ICMP_FRAGMENTATION_NEEDED && !broadcast => {
+                let mtu = u16::from_be_bytes([icmp.rest[2], icmp.rest[3]]);
+                self.learn_path_mtu(icmp.payload, u32::from(mtu), ctx.now);
+            }
             // The rest are hints this doesn't need: errors about things long gone, and redirects.
             _ => {}
         }
@@ -4137,6 +4250,9 @@ impl<
                 }
             }
             ICMPV6_ECHO_REPLY => self.echo_reply(IpAddr::V6(src), &icmp, ctx.now),
+            ICMPV6_PACKET_TOO_BIG if !multicast => {
+                self.learn_path_mtu(icmp.payload, u32::from_be_bytes(icmp.rest), ctx.now);
+            }
             mcast::MLD_QUERY => {
                 if let Some(index) = iface
                     && let Some(query) = mcast::parse_mld_query(payload, src, dst, hop_limit)

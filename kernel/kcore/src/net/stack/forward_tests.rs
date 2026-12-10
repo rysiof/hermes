@@ -34,6 +34,8 @@ impl Features for Router {
     const BRIDGE_AGEING_MS: u64 = 300_000;
     const PACKET: bool = true;
     const CAPTURE: bool = true;
+    const IPV4_PMTU: bool = true;
+    const IPV6_PMTU: bool = true;
 }
 
 type Net = Stack<Router, 4, 4, 2048, 2048, 4, 4096, 8, 2, 4096, 4096, 4, 4, 4, 8, 3>;
@@ -1126,4 +1128,160 @@ fn a_capture_of_everything_doesnt_capture_itself() {
     // The frame in, the error out: two, and then nothing more however long it goes on.
     assert_eq!(rig.take(0).len(), 2);
     rig.take(1);
+}
+
+// Path MTU.
+
+/// An ICMPv6 packet too big from `from`, about `packet`, saying `mtu`.
+fn too_big(from: Ipv6Addr, to: Ipv6Addr, mtu: u32, packet: &[u8]) -> Vec<u8> {
+    icmp6(from, to, 2, mtu.to_be_bytes(), &packet[..packet.len().min(1000)], 64)
+}
+
+fn fragmentation_needed(from: Ipv4Addr, to: Ipv4Addr, mtu: u16, packet: &[u8]) -> Vec<u8> {
+    let mut icmp = vec![0; ICMP_HEADER];
+    icmp.extend_from_slice(&packet[..IPV4_HEADER + 8]);
+    let [high, low] = mtu.to_be_bytes();
+    write_icmp(&mut icmp, 3, 4, [0, 0, high, low], None);
+    let mut out = vec![0; IPV4_HEADER];
+    out.extend_from_slice(&icmp);
+    write_ipv4(
+        &mut out,
+        &Ipv4Write {
+            src: from,
+            dst: to,
+            protocol: PROTO_ICMP,
+            ttl: 64,
+            id: 1,
+            dont_fragment: false,
+            more_fragments: false,
+            fragment_offset: 0,
+            payload_len: icmp.len(),
+        },
+    );
+    out
+}
+
+/// The IPv6 frames sent, by whether each is a fragment and how long its packet is.
+fn v6_sizes(frames: &[Vec<u8>]) -> Vec<(bool, usize)> {
+    frames
+        .iter()
+        .map(|frame| {
+            let ip = Ipv6::parse(Ethernet::parse(frame).unwrap().payload).unwrap();
+            (ip.next_header == IPV6_FRAGMENT, IPV6_HEADER + ip.payload.len())
+        })
+        .collect()
+}
+
+#[test]
+fn packet_too_big_lowers_the_path_mtu_and_what_follows_goes_in_pieces_that_fit() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    let socket = rig.net.udp_open().unwrap();
+    let to = SocketAddr::new(IpAddr::V6(V6_B), 9);
+    rig.net.udp_send(socket, Some(to), &[7; 1400]).unwrap();
+    rig.poll();
+    let sent = rig.take(1);
+    assert_eq!(v6_sizes(&sent), [(false, 1448)]);
+    let packet = Ethernet::parse(&sent[0]).unwrap().payload.to_vec();
+    rig.give(1, eth(R1, B, ETHERTYPE_IPV6, &too_big(V6_B, V6_R1, 1280, &packet)));
+    assert_eq!(rig.net.path_mtu(IpAddr::V6(V6_B), rig.now), Some(1280));
+    rig.net.udp_send(socket, Some(to), &[7; 1400]).unwrap();
+    rig.poll();
+    let pieces = v6_sizes(&rig.take(1));
+    assert!(
+        pieces.len() == 2 && pieces.iter().all(|&(fragment, length)| fragment && length <= 1280),
+        "{pieces:?}"
+    );
+    // Only ever lower: a bigger one is no news.
+    rig.give(1, eth(R1, B, ETHERTYPE_IPV6, &too_big(V6_B, V6_R1, 1400, &packet)));
+    assert_eq!(rig.net.path_mtu(IpAddr::V6(V6_B), rig.now), Some(1280));
+    // And it's forgotten after ten minutes.
+    rig.now += PMTU_LIFETIME_MS;
+    rig.poll();
+    assert_eq!(rig.net.path_mtu(IpAddr::V6(V6_B), rig.now), None);
+}
+
+#[test]
+fn a_path_mtu_is_never_believed_below_the_least_of_its_version() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    let ours = udp_v6((V6_R1, 5), (V6_B, 9), 64, &[0; 64]);
+    rig.give(1, eth(R1, B, ETHERTYPE_IPV6, &too_big(V6_B, V6_R1, 600, &ours)));
+    assert_eq!(rig.net.path_mtu(IpAddr::V6(V6_B), rig.now), Some(PMTU_LEAST_V6));
+    let ours = udp_v4((IP_R1, 5), (IP_B, 9), 64, true, &[0; 64]);
+    rig.give(
+        1,
+        eth(R1, B, ETHERTYPE_IPV4, &fragmentation_needed(IP_B, IP_R1, 100, &ours)),
+    );
+    assert_eq!(rig.net.path_mtu(IpAddr::V4(IP_B), rig.now), Some(PMTU_LEAST_V4));
+    // About a packet that isn't this host's: not believed.
+    let theirs = udp_v4((IP_A, 5), (IP_GW, 9), 64, true, &[0; 64]);
+    rig.give(
+        1,
+        eth(R1, B, ETHERTYPE_IPV4, &fragmentation_needed(IP_B, IP_R1, 1000, &theirs)),
+    );
+    assert_eq!(rig.net.path_mtu(IpAddr::V4(IP_GW), rig.now), None);
+}
+
+#[test]
+fn a_tcp_connection_sends_smaller_segments_once_told_and_sends_again_what_was_lost() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    let socket = rig.net.tcp_open().unwrap();
+    rig.net
+        .tcp_connect(socket, SocketAddr::new(IpAddr::V4(IP_B), 80))
+        .unwrap();
+    rig.poll();
+    let syn = one(rig.take(1));
+    let ip = Ipv4::parse(Ethernet::parse(&syn).unwrap().payload).unwrap();
+    let syn = Tcp::parse(ip.payload, IpAddr::V4(IP_R1), IpAddr::V4(IP_B)).unwrap();
+    let segment = |seq, ack, flags, mss| {
+        let header = TcpWrite {
+            src_port: 80,
+            dst_port: syn.src_port,
+            seq,
+            ack,
+            flags,
+            window: 60000,
+            mss,
+        };
+        let mut tcp = vec![0; header.header_len()];
+        write_tcp(&mut tcp, &header, IpAddr::V4(IP_B), IpAddr::V4(IP_R1));
+        let mut packet = vec![0; IPV4_HEADER];
+        packet.extend_from_slice(&tcp);
+        write_ipv4(
+            &mut packet,
+            &Ipv4Write {
+                src: IP_B,
+                dst: IP_R1,
+                protocol: PROTO_TCP,
+                ttl: 64,
+                id: 1,
+                dont_fragment: true,
+                more_fragments: false,
+                fragment_offset: 0,
+                payload_len: tcp.len(),
+            },
+        );
+        eth(R1, B, ETHERTYPE_IPV4, &packet)
+    };
+    rig.give(1, segment(1000, syn.seq.wrapping_add(1), TCP_SYN | TCP_ACK, Some(1460)));
+    rig.take(1);
+    assert_eq!(rig.net.tcp_send(socket, &[9; 2000]), Ok(2000));
+    rig.poll();
+    let sent = rig.take(1);
+    let first = Ethernet::parse(&sent[0]).unwrap().payload.to_vec();
+    assert_eq!(first.len(), 1500, "a full segment, which won't get there");
+    rig.give(
+        1,
+        eth(R1, B, ETHERTYPE_IPV4, &fragmentation_needed(IP_GW, IP_R1, 1000, &first)),
+    );
+    rig.poll();
+    let again = rig.take(1);
+    assert!(!again.is_empty(), "what was lost goes again at once");
+    for frame in &again {
+        let ip = Ipv4::parse(Ethernet::parse(frame).unwrap().payload).unwrap();
+        assert!(ip.packet.len() <= 1000, "{}", ip.packet.len());
+        assert!(!ip.is_fragment());
+    }
 }

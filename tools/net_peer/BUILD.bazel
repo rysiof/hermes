@@ -90,3 +90,10 @@ py_binary(
     srcs = ["capture_peer.py"],
     visibility = ["//visibility:public"],
 )
+
+# Linux as the router on a path of 1280 bytes, for the image's path MTU discovery: §7.75.
+py_binary(
+    name = "pmtu_peer",
+    srcs = ["pmtu_peer.py"],
+    visibility = ["//visibility:public"],
+)

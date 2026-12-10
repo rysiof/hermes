@@ -100,6 +100,8 @@ impl Features for Configured {
     const BRIDGE_AGEING_MS: u64 = routing::AGEING_MS;
     const PACKET: bool = cfg!(CONFIG_NET_SOCKETS_PACKET);
     const CAPTURE: bool = cfg!(CONFIG_NET_CAPTURE);
+    const IPV4_PMTU: bool = cfg!(CONFIG_NET_IPV4_PMTU);
+    const IPV6_PMTU: bool = cfg!(CONFIG_NET_IPV6_PMTU);
 }
 
 #[cfg(CONFIG_NET_SOCKETS_PACKET)]
@@ -807,6 +809,13 @@ pub fn nat_flows() -> usize {
 #[cfg(CONFIG_NET_CAPTURE)]
 pub fn capture_stop() {
     with_stack(|stack| stack.capture_stop());
+}
+
+/// The path MTU learned to `destination` from ICMP's fragmentation needed or ICMPv6's packet too big, if it's
+/// less than its interface's and hasn't been forgotten: Zephyr's `net_pmtu_get_mtu`.
+#[cfg(any(CONFIG_NET_IPV4_PMTU, CONFIG_NET_IPV6_PMTU))]
+pub fn path_mtu(destination: IpAddr) -> Option<u16> {
+    lock().stack.path_mtu(destination, now_ms())
 }
 
 /// Everything counted so far.

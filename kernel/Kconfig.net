@@ -277,6 +277,20 @@ config NET_CONNECTION_MANAGER
 	  link-local, and NET_EVENT_L4_DISCONNECTED when the last of those goes; and
 	  hermes::net::mgmt::is_connected.
 
+config NET_IPV4_PMTU
+	bool "IPv4's path MTU discovery, from ICMP's fragmentation needed"
+	depends on NET_IPV4
+	help
+	  RFC 1191: a destination's path MTU, from a router's ICMP error about a packet of this host's,
+	  lowers what IP sends there and what each TCP connection there sends in a segment, for ten
+	  minutes. Never below 576. Six destinations of both versions are known at once.
+
+config NET_IPV6_PMTU
+	bool "IPv6's path MTU discovery, from ICMPv6's packet too big"
+	depends on NET_IPV6
+	help
+	  RFC 8201: the same for IPv6, never below 1280, and what's bigger goes in fragments.
+
 config NET_FRAGMENT_MAX_COUNT
 	int "Datagrams being reassembled at once"
 	range 1 16
