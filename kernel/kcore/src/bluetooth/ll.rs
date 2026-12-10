@@ -6,7 +6,8 @@
 //! for a packet is ready [`RX_EARLY_US`] before it can first start, and gives up if no access address has come
 //! [`RX_LATE_US`] after the last moment it could have ended. Standby, advertising or scanning (or initiating, which
 //! is scanning for one advertiser), and beside that up to [`MAX_CONN`] connections, each as master or slave, whose
-//! events come first: advertising and scanning go between them. See docs/DESIGN.md §7.67.
+//! events come first: advertising and scanning go between them. See docs/DESIGN.md §7.67. Non-connectable
+//! advertising can go on while scanning, as a mesh bearer has it: each advertising event between two listens, §7.74.
 
 use super::ccm::{self, Aes, Session};
 use super::chsel::{self, ChannelMap};
@@ -479,6 +480,8 @@ pub struct LinkLayer {
     aes: Option<Aes>,
     rng: Rng,
     state: State,
+    /// Non-connectable advertising while scanning: its events cut into the scanner's windows.
+    beside: Option<Advertising>,
     conns: [Option<Connection>; MAX_CONN],
     max_conn: usize,
     /// The connection whose event is under way.
@@ -509,6 +512,7 @@ impl LinkLayer {
             aes: config.aes,
             rng: Rng::new(config.seed),
             state: State::Standby,
+            beside: None,
             conns: [None; MAX_CONN],
             max_conn: config.max_conn.clamp(1, MAX_CONN),
             active: None,
@@ -573,7 +577,7 @@ impl LinkLayer {
     }
 
     pub fn is_advertising(&self) -> bool {
-        matches!(self.state, State::Advertising(_))
+        matches!(self.state, State::Advertising(_)) || self.beside.is_some()
     }
 
     pub fn is_scanning(&self) -> bool {
@@ -677,6 +681,18 @@ impl LinkLayer {
                 });
             }
             (State::Advertising(_), false) => self.state = State::Standby,
+            // Non-connectable advertising beside scanning, as Vol 6 Part B 1.1.1's state machine allows.
+            (State::Scanning(Scanning { initiate: None, .. }), true)
+                if self.adv_params.kind == AdvType::AdvNonconnInd && self.beside.is_none() =>
+            {
+                self.beside = Some(Advertising {
+                    event_start: now.add(WAKE_AHEAD_US),
+                    channel: 0,
+                    phase: AdvPhase::Waiting,
+                });
+            }
+            (State::Scanning(_), false) if self.beside.is_some() => self.beside = None,
+            (State::Scanning(Scanning { initiate: None, .. }), true) if self.beside.is_some() => return Ok(()),
             // Vol 4 Part E 7.8.9: enabling again, or disabling what's off, is no error.
             (State::Advertising(_), true) | (_, false) => return Ok(()),
             _ => return Err(error::COMMAND_DISALLOWED),
@@ -722,8 +738,17 @@ impl LinkLayer {
     pub fn set_scanning(&mut self, on: bool, filter_duplicates: bool, now: Instant) -> Result<(), u8> {
         match (&self.state, on) {
             (State::Standby, true) => self.start_scanning(self.scan_params, filter_duplicates, None, now),
+            // Scanning beside non-connectable advertising, which carries on.
+            (State::Advertising(adv), true) if self.adv_params.kind == AdvType::AdvNonconnInd => {
+                let adv = *adv;
+                self.start_scanning(self.scan_params, filter_duplicates, None, now);
+                self.beside = Some(adv);
+            }
             (State::Scanning(Scanning { initiate: None, .. }), false) => {
-                self.state = State::Standby;
+                self.state = match self.beside.take() {
+                    Some(adv) => State::Advertising(adv),
+                    None => State::Standby,
+                };
                 self.reschedule = true;
             }
             (State::Scanning(Scanning { initiate: None, .. }), true) | (State::Standby, false) => {}
@@ -1026,7 +1051,14 @@ impl LinkLayer {
         let step = match self.state {
             State::Standby => Step::IDLE,
             State::Advertising(_) => self.adv_transmitted(end, now),
-            State::Scanning(_) => self.scan_transmitted(end, now),
+            State::Scanning(_) if self.beside.is_some_and(|b| b.phase == AdvPhase::Sending) => {
+                let step = self.adv_transmitted(end, now);
+                self.beside_cap(step, now)
+            }
+            State::Scanning(_) => {
+                let step = self.scan_transmitted(end, now);
+                self.beside_cap(step, now)
+            }
         };
         self.fit(step, now)
     }
@@ -1054,7 +1086,10 @@ impl LinkLayer {
         let step = match self.state {
             State::Standby => Step::IDLE,
             State::Advertising(_) => self.adv_received(pdu, crc_ok, end, now),
-            State::Scanning(_) => self.scan_received(pdu, crc_ok, rssi, end, now),
+            State::Scanning(_) => {
+                let step = self.scan_received(pdu, crc_ok, rssi, end, now);
+                self.beside_cap(step, now)
+            }
         };
         self.fit(step, now)
     }
@@ -1069,7 +1104,10 @@ impl LinkLayer {
         let step = match self.state {
             State::Standby => Step::IDLE,
             State::Advertising(_) => self.adv_next_channel(now),
-            State::Scanning(_) => self.scan_listen(now),
+            State::Scanning(_) => {
+                let step = self.scan_listen(now);
+                self.beside_cap(step, now)
+            }
         };
         self.fit(step, now)
     }
@@ -1115,9 +1153,62 @@ impl LinkLayer {
         let step = match self.state {
             State::Standby => Step::IDLE,
             State::Advertising(_) => self.adv_wake(now),
-            State::Scanning(_) => self.scan_wake(now),
+            State::Scanning(_) => self.scanning_wake(now),
         };
         self.fit(step, now)
+    }
+
+    /// Scanning's wake, or the advertising beside it's, if its event's under way or due.
+    fn scanning_wake(&mut self, now: Instant) -> Step {
+        if let Some(b) = self.beside
+            && (b.phase != AdvPhase::Waiting || b.event_start.since(now) <= WAKE_AHEAD_US as i32)
+        {
+            return self.adv_wake(now);
+        }
+        let step = self.scan_wake(now);
+        self.beside_cap(step, now)
+    }
+
+    /// Scanning's `step`, woken for the advertising beside it in time for its next event: a listen with no end is
+    /// cut short for it, and what can't be is let finish.
+    fn beside_cap(&self, step: Step, now: Instant) -> Step {
+        let Some(b) = self.beside else { return step };
+        if b.phase != AdvPhase::Waiting {
+            return step;
+        }
+        if matches!(
+            step.action,
+            Action::Transmit { .. } | Action::Receive { deadline: Some(_), .. }
+        ) {
+            return step;
+        }
+        let due = b.event_start.sub(WAKE_AHEAD_US);
+        let due = if due.is_before(now) { now } else { due };
+        let wake = match step.wake {
+            Some(w) if w.is_before(due) => w,
+            _ => due,
+        };
+        Step {
+            action: step.action,
+            wake: Some(wake),
+        }
+    }
+
+    /// The advertising under way: the state's, or what's beside scanning.
+    fn adv_now(&self) -> Option<Advertising> {
+        match self.state {
+            State::Advertising(a) => Some(a),
+            State::Scanning(_) => self.beside,
+            State::Standby => None,
+        }
+    }
+
+    fn adv_mut(&mut self) -> Option<&mut Advertising> {
+        match &mut self.state {
+            State::Advertising(a) => Some(a),
+            State::Scanning(_) => self.beside.as_mut(),
+            State::Standby => None,
+        }
     }
 
     /// Advertising's or scanning's `step`, made to leave the next connection event alone: woken for it, and anything
@@ -1180,7 +1271,7 @@ impl LinkLayer {
     }
 
     fn adv_wake(&mut self, now: Instant) -> Step {
-        let State::Advertising(adv) = self.state else {
+        let Some(adv) = self.adv_now() else {
             return Step::IDLE;
         };
         if adv.phase != AdvPhase::Waiting {
@@ -1203,7 +1294,7 @@ impl LinkLayer {
             chsel: self.csa2,
         };
         self.set_tx(&pdu);
-        if let State::Advertising(adv) = &mut self.state {
+        if let Some(adv) = self.adv_mut() {
             adv.channel = channel;
             adv.phase = AdvPhase::Sending;
         }
@@ -1217,11 +1308,12 @@ impl LinkLayer {
     }
 
     fn adv_transmitted(&mut self, end: Instant, now: Instant) -> Step {
-        let State::Advertising(adv) = &mut self.state else {
+        let kind = self.adv_params.kind;
+        let Some(adv) = self.adv_mut() else {
             return Step::IDLE;
         };
         match adv.phase {
-            AdvPhase::Sending if self.adv_params.kind != AdvType::AdvNonconnInd => {
+            AdvPhase::Sending if kind != AdvType::AdvNonconnInd => {
                 adv.phase = AdvPhase::Listening;
                 Step {
                     action: Self::tifs_receive(end, Air::advertising(adv.channel)),
@@ -1275,7 +1367,7 @@ impl LinkLayer {
     }
 
     fn adv_next_channel(&mut self, now: Instant) -> Step {
-        let State::Advertising(adv) = self.state else {
+        let Some(adv) = self.adv_now() else {
             return Step::IDLE;
         };
         let next = self.adv_channels().find(|&c| c > adv.channel);
@@ -1288,11 +1380,18 @@ impl LinkLayer {
         if event_start.is_before(now) {
             event_start = now.add(self.adv_params.interval_us);
         }
-        self.state = State::Advertising(Advertising {
-            event_start,
-            channel: 0,
-            phase: AdvPhase::Waiting,
-        });
+        if let Some(a) = self.adv_mut() {
+            *a = Advertising {
+                event_start,
+                channel: 0,
+                phase: AdvPhase::Waiting,
+            };
+        }
+        if matches!(self.state, State::Scanning(_)) {
+            // Back to scanning, until the next event.
+            let step = self.scan_wake(now);
+            return self.beside_cap(step, now);
+        }
         Step::idle_until(event_start.sub(WAKE_AHEAD_US))
     }
 

@@ -1277,3 +1277,126 @@ fn no_more_connections_than_room_for() {
     assert_eq!(sim.ll(0).set_advertising(true, now), Ok(()));
     assert_eq!(sim.ll(1).send(2, Llid::Start, b"x"), Err(error::UNKNOWN_CONNECTION));
 }
+
+/// Three link layers: 0 scans and advertises beside it, as a mesh node does; 1 only scans; 2 only advertises.
+fn mesh_trio() -> Sim {
+    let mut sim = Sim::new(vec![
+        ll(PERIPHERAL, 7, true),
+        ll(CENTRAL, 11, true),
+        ll(Address::new([5, 5, 5, 5, 5, 0xc5], true), 13, true),
+    ]);
+    let now = sim.now;
+    let passive = ScanParams {
+        active: false,
+        interval_us: 10_000,
+        window_us: 10_000,
+    };
+    for i in [0, 1] {
+        sim.ll(i).set_scan_params(passive).unwrap();
+        sim.ll(i).set_scanning(true, false, now).unwrap();
+    }
+    let nonconn = AdvParams {
+        interval_us: 20_000,
+        kind: AdvType::AdvNonconnInd,
+        channels: 7,
+    };
+    sim.ll(0).set_adv_params(nonconn).unwrap();
+    sim.ll(0).set_adv_data(&[3, 0x2a, 0xaa, 0xbb]).unwrap();
+    sim.ll(2)
+        .set_adv_params(AdvParams {
+            interval_us: 50_000,
+            ..nonconn
+        })
+        .unwrap();
+    sim.ll(2).set_adv_data(&[3, 0x2a, 0xcc, 0xdd]).unwrap();
+    sim.ll(2).set_advertising(true, now).unwrap();
+    sim
+}
+
+/// Runs for `us`, taking events as they come, as the link layer's queue holds 16: how many reports each of nodes 0
+/// and 1 had of the other two's data.
+fn run_counting(sim: &mut Sim, us: u32) -> (usize, usize) {
+    let mut heard = (0, 0);
+    for _ in 0..us / 50_000 {
+        sim.run_for(50_000);
+        let count = |sim: &mut Sim, node: usize, data: &[u8]| {
+            events(sim, node)
+                .iter()
+                .filter(|e| matches!(e, LlEvent::AdvReport { data: d, .. } if d.as_slice() == data))
+                .count()
+        };
+        heard.0 += count(sim, 0, &[3, 0x2a, 0xcc, 0xdd]);
+        heard.1 += count(sim, 1, &[3, 0x2a, 0xaa, 0xbb]);
+    }
+    heard
+}
+
+/// Node 0's advertising events since `from`: each one's channels in order.
+fn events_sent(sim: &Sim, from: usize) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    for s in sim.sent.iter().skip(from).filter(|s| s.from == 0) {
+        if s.channel == 37 || out.is_empty() {
+            out.push(Vec::new());
+        }
+        out.last_mut().unwrap().push(s.channel);
+    }
+    out
+}
+
+#[test]
+fn non_connectable_advertising_goes_on_beside_scanning() {
+    let mut sim = mesh_trio();
+    let now = sim.now;
+    sim.ll(0).set_advertising(true, now).unwrap();
+    assert!(sim.ll(0).is_advertising() && sim.ll(0).is_scanning());
+    let (heard, was_heard) = run_counting(&mut sim, 1_000_000);
+    // Every 20 ms and up to 10 more, each event on all three channels, 37 first.
+    let sent = events_sent(&sim, 0);
+    assert!((30..=50).contains(&sent.len()), "{} events", sent.len());
+    assert!(sent.iter().all(|e| *e == vec![37, 38, 39]), "{sent:?}");
+    // Heard by a scanner once an event, on the channel it's on, and hearing the advertiser between its own events:
+    // 20 events a second, on the channel it's on unless it's sending.
+    assert!(was_heard >= sent.len() - 2, "{was_heard} of {}", sent.len());
+    assert!(heard >= 15, "{heard}");
+    // Advertising off, scanning goes on.
+    let now = sim.now;
+    sim.ll(0).set_advertising(false, now).unwrap();
+    let mark = sim.sent.len();
+    let (heard, _) = run_counting(&mut sim, 300_000);
+    assert!(events_sent(&sim, mark).is_empty());
+    assert!(heard >= 3);
+}
+
+#[test]
+fn scanning_stopped_or_started_leaves_non_connectable_advertising_going() {
+    let mut sim = mesh_trio();
+    let now = sim.now;
+    sim.ll(0).set_advertising(true, now).unwrap();
+    sim.run_for(100_000);
+    let now = sim.now;
+    sim.ll(0).set_scanning(false, false, now).unwrap();
+    assert!(sim.ll(0).is_advertising() && !sim.ll(0).is_scanning());
+    // What was heard before.
+    let _ = events(&mut sim, 0);
+    let mark = sim.sent.len();
+    let (heard, _) = run_counting(&mut sim, 300_000);
+    assert!(events_sent(&sim, mark).len() >= 10);
+    assert_eq!(heard, 0);
+    // And back.
+    let now = sim.now;
+    sim.ll(0).set_scanning(true, false, now).unwrap();
+    assert!(sim.ll(0).is_advertising() && sim.ll(0).is_scanning());
+    let mark = sim.sent.len();
+    let (heard, _) = run_counting(&mut sim, 500_000);
+    assert!(events_sent(&sim, mark).len() >= 15);
+    assert!(heard >= 5);
+}
+
+#[test]
+fn connectable_advertising_isnt_taken_while_scanning() {
+    let mut sim = mesh_trio();
+    let now = sim.now;
+    sim.ll(0).set_adv_params(ADV).unwrap();
+    assert_eq!(sim.ll(0).set_advertising(true, now), Err(error::COMMAND_DISALLOWED));
+    assert!(!sim.ll(0).is_advertising());
+}
