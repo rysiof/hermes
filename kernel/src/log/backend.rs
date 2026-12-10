@@ -17,7 +17,8 @@ pub trait Backend: Sync {
     fn flush(&self) {}
 }
 
-const MAX_BACKENDS: usize = 6;
+/// Four at once, built in or added: an image with more of the built-in ones than that doesn't build.
+const MAX_BACKENDS: usize = 4;
 
 type Table = [Option<&'static dyn Backend>; MAX_BACKENDS];
 
