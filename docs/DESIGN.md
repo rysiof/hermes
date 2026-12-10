@@ -8565,18 +8565,28 @@ started again takes it back. Connectable advertising while scanning is still ref
 passively every 30 ms for 30, takes every ADV_NONCONN_IND report the host has, before the application's queue sees
 it, and sends one advertisement at a time, as Zephyr's bearer does: each network PDU three times at 20 ms (Zephyr's
 `BT_MESH_NETWORK_TRANSMIT_COUNT` of 2), by advertising for as long as three events take and stopping. The host's
-thread wakes for the node's timers and the bearer's end.
+thread wakes for the node's timers and the bearer's end. The controller has one advertising set, which the bearer
+takes from `mesh::init` on: the application's own `advertise` and `stop_advertising` are refused then, Busy, rather
+than silently replaced, which is how Zephyr's legacy advertising bearer (`BT_MESH_ADV_LEGACY`) scopes it too, as it
+owns the one set; Zephyr's extended one gives the application sets of its own, which this controller hasn't.
 
 **The network layer** (3.4). A network PDU is IVI and NID, then CTL, TTL, SEQ and SRC obfuscated by PECB, then DST
 and the transport PDU under AES-CCM with the network nonce and a 4-byte NetMIC, 8 for control messages. One network
 key, whose NID, encryption key and privacy key are k2's, network ID k3's and beacon key k1's; the IV index the
-provisioner gave, the one before taken by IVI. What's heard is dropped if no key's NID and NetMIC fit it, if its
+provisioner gave, the one before taken by IVI, but for IV index 0, which has none before: IVI 1 then is refused,
+not taken as 0xffffffff, which would move its source past anything it could send. What's heard is dropped if no key's NID and NetMIC fit it, if its
 source isn't unicast, if its source and SEQ are in the message cache of 32 (Zephyr's `BT_MESH_MSG_CACHE_SIZE`), or if
 it's from this node. It's this node's if it's to its address, all nodes, all relays with relaying on, or a group a
 model's subscribed to. A relay sends on what has TTL 2 or more and isn't to it alone, with TTL one less, re-encrypted,
-three times. The replay protection list, 16 sources (Zephyr's `BT_MESH_CRPL`), drops a message to this node no newer,
-by IV index and SEQ, than the last from its source, per network PDU, as Zephyr's does: so segments that come out of
-order are dropped too, and come again.
+three times: decided before the node takes the PDU, which may be a Config Node Reset to it, which leaves it with no
+address and no keys, so that it isn't then relayed under keys of zeros. The replay protection list, 16 sources (Zephyr's `BT_MESH_CRPL`), keeps for each the IV index and
+SEQ of the newest message taken from it, and the SeqAuth of the newest segmented one. Each network PDU to this node
+is checked against it, and a message no newer dropped; but it's moved on only once a whole message has been taken,
+its TransMIC checked (or, a control message having none, a Segment Acknowledgment of what this node's sending),
+as Zephyr's is (`bt_mesh_rpl_update` after the upper transport, `transport.c`). So someone with the network key
+alone can neither move a source on to its highest SEQ, locking it out, nor fill the list; and the segments of one
+message are taken in any order, their SEQs all newer than the last whole message's. A source that doesn't fit in a
+full list isn't taken.
 
 **Transport** (3.5, 3.6). An access message is encrypted under an application key (AKF 1, its AID k4's) or a device
 key, with the application or device nonce and a 4-byte TransMIC; 8-byte ones (SZMIC) are taken. If it's no more than
@@ -8586,7 +8596,10 @@ Acknowledgment's BlockAck, at once when it has them all and otherwise 150 ms and
 sender sends again those not acknowledged, 200 ms and 50 a hop after they've gone, four times in all, then gives up,
 `Event::Sent { ok: false }`; a BlockAck of none, from a receiver that can't take it, gives up at once. To a group, each
 goes twice with no acknowledgment. One segmented message is sent at a time, two put back together, each given up after
-10 s with nothing new, and the last four put together are acknowledged again rather than taken again.
+10 s with nothing new. A segment whose SeqAuth is no newer than the last segmented message taken from its source is
+dropped, the last itself acknowledged again, as Zephyr's `rpl->seg` has it, so a message is taken once however late
+its segments come again; and one of an older message than the source's being put together is dropped rather than
+taking its place.
 
 **Provisioning** (5.2.2, 5.3, 5.4). PB-ADV: a provisioner sends Link Open with the device's UUID every 500 ms until
 Link ACK, for up to 60 s; a transaction is a Transaction Start (its segment count, length and TS 27.010's FCS) and
@@ -8597,7 +8610,9 @@ algorithm 0, static OOB if there's a value), Start (algorithm 0, no OOB public k
 the public keys, P-256 from `kernel/crypto`, a peer's off the curve or this end's own reflected refused; the
 confirmations, AES-CMAC under k1 of the ECDH secret and the ConfirmationInputs' s1, each end's checked against its
 random before anything follows, and the device refusing its own reflected; then the network key, its index, the IV
-index and the address under the session key and nonce, with an 8-byte MIC, and the device key from k1. Algorithm 1
+index and the address under the session key and nonce, with an 8-byte MIC, and the device key from k1. A
+provisioner refuses a device whose elements' addresses would run past 0x7fff, Cannot Assign Addresses; a device
+that can't take what it's given says Provisioning Failed rather than that it's provisioned. Algorithm 1
 (HMAC-SHA256), OOB public keys and input and output OOB are absent: Zephyr's provisioner takes algorithm 0 when the
 device says only that, and Hermes's provisioner chooses it of Zephyr's device's two.
 
@@ -8615,7 +8630,10 @@ taken but not waited for. The Configuration and Generic OnOff Clients send and r
 `provision` and `app_key_add`, `bind` and `subscribe` of a node's own, `onoff_set` and `onoff_get`, `send` of any
 access message, and `next_event` and `wait_for`; `mesh::provisioner` has `provision_adv` and the Configuration
 Client's `app_key_add`, `comp_data_get`, `mod_app_bind`, `mod_sub_add` and `relay_set`. The node, some 4 KiB, is
-made in its static by a `const fn`, so nothing of it is on a stack; without `BT_MESH` none of it is built. AES is the
+made in its static by a `const fn`, and a Config Node Reset puts it back field by field, in place, so the node itself
+is never on a stack. What it does is, deep in the host's thread: a message's reassembly, decryption and answer, and
+provisioning's P-256, so `BT_RX_STACK_SIZE` is 16 KiB with `BT_MESH` rather than 8. Without `BT_MESH` none of it is
+built. AES is the
 nRF52840's ECB, and AES-CMAC is made of it here (`cmac_with`), as `kernel/crypto`'s CMAC has its own software AES.
 
 | Test | Nodes | What it shows |
