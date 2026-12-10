@@ -1050,7 +1050,37 @@ config TRACING_BUFFER_RECORDS
 	int "How many records are kept, at 12 bytes each"
 	range 4 65536
 	default 256
+	depends on TRACING && !TRACING_CTF
+
+config TRACING_CTF
+	bool "Zephyr's Common Trace Format, to a backend, instead of the ring"
 	depends on TRACING
+	help
+	  The hooks write Zephyr's CTF events, timestamped in nanoseconds, as
+	  its subsys/tracing/ctf/tsdl/metadata describes them, to the backend
+	  chosen below, synchronously with interrupts masked: thread switches,
+	  interrupts, semaphores, mutexes and the application's named events.
+
+choice TRACING_BACKEND_CHOICE
+	prompt "Where CTF events go"
+	default TRACING_BACKEND_UART
+	depends on TRACING_CTF
+
+config TRACING_BACKEND_UART
+	bool "The UART chosen as hermes,tracing-uart, polled"
+	help
+	  Zephyr's zephyr,tracing-uart: on QEMU a second -serial.
+
+config TRACING_BACKEND_RAM
+	bool "A buffer in RAM, filled from the start until it's full"
+
+endchoice
+
+config RAM_TRACING_BUFFER_SIZE
+	int "Bytes of trace kept in RAM"
+	range 64 1048576
+	default 4096
+	depends on TRACING_BACKEND_RAM
 
 config ZBUS
 	bool "A message bus: typed channels and their observers"

@@ -12,6 +12,7 @@
         hermes,memprot = &mmu;
         hermes,console = &uart0;
         hermes,modem-uart = &uart1;
+        hermes,tracing-uart = &uart1;
         hermes,intc = &gic;
         hermes,timer = &gtimer;
     };

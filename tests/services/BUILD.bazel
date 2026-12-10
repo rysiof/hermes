@@ -170,6 +170,79 @@ hermes_test(
     timeout_secs = 60,
 )
 
+# What ctf.rs did, as Zephyr's CTF events, in order among the rest: tools/ctf/ctf_peer.py reads the trace by
+# Zephyr's own metadata and holds it to these. See docs/DESIGN.md §7.76.
+_CTF_EXPECT = [
+    "named_event name=start arg0=1 arg1=2",
+    "thread_switched_in name=TRACED thread_id=@w",
+    "semaphore_take_enter id=@go timeout=0xffffffff",
+    "thread_switched_out name=TRACED thread_id=@w",
+    "semaphore_take_enter id=@go timeout=0",
+    "semaphore_take_exit id=@go timeout=0 ret=-16",
+    "semaphore_give_enter id=@go",
+    "thread_switched_in thread_id=@w",
+    "semaphore_take_exit id=@go timeout=0xffffffff ret=0",
+    "mutex_lock_enter id=@m timeout=0xffffffff",
+    "mutex_lock_exit id=@m timeout=0xffffffff ret=0",
+    "mutex_unlock_enter id=@m",
+    "mutex_unlock_exit id=@m ret=0",
+    "thread_switched_out thread_id=@w",
+    "semaphore_give_exit id=@go",
+    "isr_enter",
+    "named_event name=in_isr arg0=3 arg1=4",
+    "isr_exit",
+    "named_event name=end arg0=5 arg1=6",
+]
+
+_CTF_PEER_ARGS = ["--expect=" + e for e in _CTF_EXPECT]
+
+# The boards with a second UART chosen as hermes,tracing-uart: the trace goes out on QEMU's second -serial as it
+# happens (TRACING_BACKEND_UART).
+hermes_test(
+    name = "ctf_uart",
+    srcs = [
+        "ctf.rs",
+        "common.rs",
+    ],
+    boards = [
+        "qemu_arm64",
+        "qemu_cortex_a15",
+        "qemu_cortex_m3",
+        "qemu_x86_64",
+    ],
+    conf = "ctf_uart.conf",
+    qemu_args = [
+        "-serial",
+        "unix:{serial_peer}",
+    ],
+    serial_peer = "//tools/ctf:ctf_peer.py",
+    serial_peer_args = _CTF_PEER_ARGS,
+    serial_peer_data = ["//third_party/zephyr_ctf:metadata"],
+    timeout_secs = 60,
+)
+
+# In RAM (TRACING_BACKEND_RAM), dumped by the bench through QEMU's monitor as a debugger would.
+hermes_test(
+    name = "ctf_ram",
+    srcs = [
+        "ctf.rs",
+        "common.rs",
+    ],
+    bench = True,
+    boards = [
+        "qemu_arm64",
+        "qemu_cortex_m3",
+        "qemu_riscv32",
+        "qemu_riscv64",
+        "qemu_x86_64",
+    ],
+    conf = "ctf_ram.conf",
+    serial_peer = "//tools/ctf:ctf_peer.py",
+    serial_peer_args = _CTF_PEER_ARGS + ["--from-file=ram_tracing.bin"],
+    serial_peer_data = ["//third_party/zephyr_ctf:metadata"],
+    timeout_secs = 60,
+)
+
 hermes_test(
     name = "tracing_single",
     srcs = ["tracing_single.rs"],

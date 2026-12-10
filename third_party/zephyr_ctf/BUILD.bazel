@@ -1,0 +1,7 @@
+# Zephyr's CTF metadata, subsys/tracing/ctf/tsdl/metadata at v4.5.0-rc3 (d1d74eba22d), unchanged: Apache-2.0, as
+# LICENSE says. It's the description of the stream a Zephyr image traces, which tools/ctf reads a Hermes image's
+# trace by, so that the layout is held to Zephyr's and not to what Hermes thinks it is. See docs/DESIGN.md §7.76.
+exports_files([
+    "metadata",
+    "LICENSE",
+])

@@ -125,6 +125,15 @@ impl Semaphore {
 
     /// Takes a unit, waiting up to `timeout` for one to be available.
     pub fn take(&'static self, timeout: Timeout) -> Result<(), WaitError> {
+        #[cfg(CONFIG_TRACING_CTF)]
+        crate::tracing::sem_take_enter(crate::tracing::object(self), timeout);
+        let result = self.take_untraced(timeout);
+        #[cfg(CONFIG_TRACING_CTF)]
+        crate::tracing::sem_take_exit(crate::tracing::object(self), timeout, wait_errno(result));
+        result
+    }
+
+    fn take_untraced(&'static self, timeout: Timeout) -> Result<(), WaitError> {
         let mut guard = KernelGuard::lock();
         let count = self.count.get(&mut guard.token);
         if *count > 0 {
@@ -136,6 +145,14 @@ impl Semaphore {
 
     /// Returns a unit, or hands it directly to the most urgent waiter.
     pub fn give(&'static self) {
+        #[cfg(CONFIG_TRACING_CTF)]
+        crate::tracing::sem_give_enter(crate::tracing::object(self));
+        self.give_untraced();
+        #[cfg(CONFIG_TRACING_CTF)]
+        crate::tracing::sem_give_exit(crate::tracing::object(self));
+    }
+
+    fn give_untraced(&'static self) {
         let mut guard = KernelGuard::lock();
         let waiters = self.waiters.get(&mut guard.token) as *mut crate::thread::WaitList;
         let k = crate::thread::kernel(&mut guard);
@@ -157,6 +174,16 @@ impl Semaphore {
     pub fn count(&'static self) -> u32 {
         let mut guard = KernelGuard::lock();
         *self.count.get(&mut guard.token)
+    }
+}
+
+/// What Zephyr's call would have returned, for a trace.
+#[cfg(CONFIG_TRACING_CTF)]
+fn wait_errno(result: Result<(), WaitError>) -> i32 {
+    match result {
+        Ok(()) => 0,
+        Err(WaitError::WouldBlock) => hermes_kcore::ctf::EBUSY,
+        Err(WaitError::TimedOut) => hermes_kcore::ctf::EAGAIN,
     }
 }
 
@@ -252,6 +279,19 @@ mod mutex {
     use crate::thread::{self, WaitData, WaitList};
     use hermes_kcore::sync::pi::{self, LockGraph};
     use hermes_kcore::{Priority, ThreadId};
+
+    /// What Zephyr's call would have returned, for a trace.
+    #[cfg(CONFIG_TRACING_CTF)]
+    fn mutex_errno(result: Result<(), MutexError>) -> i32 {
+        use hermes_kcore::ctf;
+        match result {
+            Ok(()) => 0,
+            Err(MutexError::Wait(WaitError::WouldBlock)) => ctf::EBUSY,
+            Err(MutexError::Wait(WaitError::TimedOut)) => ctf::EAGAIN,
+            Err(MutexError::NotOwner) => ctf::EPERM,
+            Err(MutexError::Recursive | MutexError::Deadlock) => ctf::EINVAL,
+        }
+    }
 
     struct Inner {
         owner: Option<ThreadId>,
@@ -383,6 +423,15 @@ mod mutex {
         }
 
         pub fn lock(&'static self, timeout: Timeout) -> Result<(), MutexError> {
+            #[cfg(CONFIG_TRACING_CTF)]
+            crate::tracing::mutex_lock_enter(crate::tracing::object(self), timeout);
+            let result = self.lock_untraced(timeout);
+            #[cfg(CONFIG_TRACING_CTF)]
+            crate::tracing::mutex_lock_exit(crate::tracing::object(self), timeout, mutex_errno(result));
+            result
+        }
+
+        fn lock_untraced(&'static self, timeout: Timeout) -> Result<(), MutexError> {
             let mut guard = KernelGuard::lock();
             let me = thread::kernel(&mut guard).current();
             if self.inner.get(&mut guard.token).owner == Some(me) {
@@ -436,6 +485,15 @@ mod mutex {
         }
 
         pub fn unlock(&'static self) -> Result<(), MutexError> {
+            #[cfg(CONFIG_TRACING_CTF)]
+            crate::tracing::mutex_unlock_enter(crate::tracing::object(self));
+            let result = self.unlock_untraced();
+            #[cfg(CONFIG_TRACING_CTF)]
+            crate::tracing::mutex_unlock_exit(crate::tracing::object(self), mutex_errno(result));
+            result
+        }
+
+        fn unlock_untraced(&'static self) -> Result<(), MutexError> {
             let mut guard = KernelGuard::lock();
             let me = thread::kernel(&mut guard).current();
             let inner = self.inner.get(&mut guard.token);

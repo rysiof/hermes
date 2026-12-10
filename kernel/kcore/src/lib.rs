@@ -28,6 +28,7 @@ pub mod cpu_freq;
 pub mod cpu_load;
 pub mod crc;
 pub mod crypto;
+pub mod ctf;
 pub mod dac;
 pub mod device;
 pub mod display;
