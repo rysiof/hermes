@@ -38,7 +38,7 @@ impl Features for Router {
     const IPV6_PMTU: bool = true;
 }
 
-type Net = Stack<Router, 4, 4, 2048, 2048, 4, 4096, 8, 2, 4096, 4096, 4, 4, 4, 8, 3>;
+type Net = Stack<Router, 4, 4, 2048, 2048, 4, 4096, 8, 2, 4096, 4096, 4, 4, 4, 8, 3, 6>;
 
 const R0: [u8; 6] = [0x02, 0, 0, 0, 1, 0];
 const R1: [u8; 6] = [0x02, 0, 0, 0, 1, 1];
@@ -641,13 +641,12 @@ fn masquerading_sends_from_the_routers_address_and_lets_only_answers_back() {
     let (_, _, from, _, _, _) = read_udp_v4(&one(rig.take(1)));
     assert_eq!(from, (IP_R1, 41001));
 
-    // The other way, nothing is masqueraded: interface 0 hasn't got it.
+    // And nothing's let in that isn't an answer, even sent straight to an inside address.
     rig.give(
         1,
         eth(R1, B, ETHERTYPE_IPV4, &udp_v4((IP_B, 7), (IP_A, 8), 64, false, b"in")),
     );
-    let (_, _, from, _, _, _) = read_udp_v4(&one(rig.take(0)));
-    assert_eq!(from, (IP_B, 7));
+    assert!(rig.take(0).is_empty());
 }
 
 #[test]
@@ -1301,4 +1300,340 @@ fn a_tcp_connection_sends_smaller_segments_once_told_and_sends_again_what_was_lo
         assert!(ip.packet.len() <= 1000, "{}", ip.packet.len());
         assert!(!ip.is_fragment());
     }
+}
+
+// What review found.
+
+/// A TCP segment from `from` to `to`, as an IPv4 packet.
+fn tcp_packet(from: SocketAddr, to: SocketAddr, seq: u32, ack: u32, flags: u8, mss: Option<u16>) -> Vec<u8> {
+    let (IpAddr::V4(src), IpAddr::V4(dst)) = (from.ip(), to.ip()) else {
+        panic!("IPv4 only");
+    };
+    let header = TcpWrite {
+        src_port: from.port(),
+        dst_port: to.port(),
+        seq,
+        ack,
+        flags,
+        window: 60000,
+        mss,
+    };
+    let mut tcp = vec![0; header.header_len()];
+    write_tcp(&mut tcp, &header, from.ip(), to.ip());
+    let mut packet = vec![0; IPV4_HEADER];
+    packet.extend_from_slice(&tcp);
+    write_ipv4(
+        &mut packet,
+        &Ipv4Write {
+            src,
+            dst,
+            protocol: PROTO_TCP,
+            ttl: 64,
+            id: 1,
+            dont_fragment: true,
+            more_fragments: false,
+            fragment_offset: 0,
+            payload_len: tcp.len(),
+        },
+    );
+    packet
+}
+
+/// The IPv4 packet in a frame, tagged or not.
+fn ip_of(frame: &[u8]) -> Vec<u8> {
+    let ethernet = Ethernet::parse(frame).unwrap();
+    let payload = match VlanTag::parse(ethernet.payload) {
+        Some(tag) if ethernet.ethertype == ETHERTYPE_VLAN => tag.payload,
+        _ => ethernet.payload,
+    };
+    Ipv4::parse(payload).unwrap().packet.to_vec()
+}
+
+#[test]
+fn tcp_on_a_vlan_offers_and_sends_segments_that_fit_its_mtu() {
+    let (mut rig, vlan) = with_vlan();
+    rig.give(
+        0,
+        tagged(BROADCAST_MAC, A, 10, ETHERTYPE_ARP, &arp_request(A, VLAN_PEER, VLAN_IP)),
+    );
+    rig.take(0);
+    let socket = rig.net.tcp_open().unwrap();
+    let far = SocketAddr::new(IpAddr::V4(VLAN_PEER), 80);
+    rig.net.tcp_connect(socket, far).unwrap();
+    rig.poll();
+    let syn_packet = ip_of(&one(rig.take(0)));
+    let syn = Tcp::parse(&syn_packet[IPV4_HEADER..], IpAddr::V4(VLAN_IP), IpAddr::V4(VLAN_PEER)).unwrap();
+    assert_eq!(syn.mss, Some(1496 - 40), "its MSS is its MTU's, not Ethernet's");
+    let ours = SocketAddr::new(IpAddr::V4(VLAN_IP), syn.src_port);
+    let syn_ack = tcp_packet(far, ours, 5000, syn.seq.wrapping_add(1), TCP_SYN | TCP_ACK, Some(1460));
+    rig.give(0, tagged(R0, A, 10, ETHERTYPE_IPV4, &syn_ack));
+    rig.take(0);
+    assert_eq!(rig.net.tcp_send(socket, &[3; 2000]), Ok(2000));
+    rig.poll();
+    let sent = rig.take(0);
+    assert!(!sent.is_empty());
+    for frame in &sent {
+        let packet = ip_of(frame);
+        assert!(packet.len() <= 1496, "{}", packet.len());
+        assert!(!Ipv4::parse(&packet).unwrap().is_fragment(), "a segment cut in pieces");
+    }
+    let _ = vlan;
+}
+
+#[test]
+fn a_path_mtu_learned_while_connecting_isnt_undone_by_the_syn_ack() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    let socket = rig.net.tcp_open().unwrap();
+    let far = SocketAddr::new(IpAddr::V4(IP_B), 80);
+    rig.net.tcp_connect(socket, far).unwrap();
+    rig.poll();
+    let syn = ip_of(&one(rig.take(1)));
+    rig.give(
+        1,
+        eth(R1, B, ETHERTYPE_IPV4, &fragmentation_needed(IP_GW, IP_R1, 1000, &syn)),
+    );
+    let parsed = Tcp::parse(&syn[IPV4_HEADER..], IpAddr::V4(IP_R1), IpAddr::V4(IP_B)).unwrap();
+    let ours = SocketAddr::new(IpAddr::V4(IP_R1), parsed.src_port);
+    let syn_ack = tcp_packet(
+        far,
+        ours,
+        5000,
+        parsed.seq.wrapping_add(1),
+        TCP_SYN | TCP_ACK,
+        Some(1460),
+    );
+    rig.give(1, eth(R1, B, ETHERTYPE_IPV4, &syn_ack));
+    rig.take(1);
+    assert_eq!(rig.net.tcp_send(socket, &[3; 2000]), Ok(2000));
+    rig.poll();
+    for frame in rig.take(1) {
+        assert!(ip_of(&frame).len() <= 1000);
+    }
+    // A connection begun after it's known offers no more than fits.
+    let second = rig.net.tcp_open().unwrap();
+    rig.net.tcp_connect(second, far).unwrap();
+    rig.poll();
+    let syn = ip_of(&one(rig.take(1)));
+    let syn = Tcp::parse(&syn[IPV4_HEADER..], IpAddr::V4(IP_R1), IpAddr::V4(IP_B)).unwrap();
+    assert_eq!(syn.mss, Some(1000 - 40));
+}
+
+#[test]
+fn an_icmp_error_about_no_segment_in_flight_is_not_believed() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    let socket = rig.net.tcp_open().unwrap();
+    let far = SocketAddr::new(IpAddr::V4(IP_B), 80);
+    rig.net.tcp_connect(socket, far).unwrap();
+    rig.poll();
+    let syn = ip_of(&one(rig.take(1)));
+    let parsed = Tcp::parse(&syn[IPV4_HEADER..], IpAddr::V4(IP_R1), IpAddr::V4(IP_B)).unwrap();
+    let ours = SocketAddr::new(IpAddr::V4(IP_R1), parsed.src_port);
+    // A forger's guesses: a sequence number not in flight, then another port.
+    let wrong_seq = tcp_packet(ours, far, parsed.seq.wrapping_add(100_000), 0, TCP_ACK, None);
+    rig.give(
+        1,
+        eth(
+            R1,
+            B,
+            ETHERTYPE_IPV4,
+            &fragmentation_needed(IP_GW, IP_R1, 600, &wrong_seq),
+        ),
+    );
+    let other_port = SocketAddr::new(far.ip(), 81);
+    let wrong_port = tcp_packet(ours, other_port, parsed.seq, 0, TCP_SYN, None);
+    rig.give(
+        1,
+        eth(
+            R1,
+            B,
+            ETHERTYPE_IPV4,
+            &fragmentation_needed(IP_GW, IP_R1, 600, &wrong_port),
+        ),
+    );
+    assert_eq!(rig.net.path_mtu(IpAddr::V4(IP_B), rig.now), None);
+    let syn_ack = tcp_packet(
+        far,
+        ours,
+        5000,
+        parsed.seq.wrapping_add(1),
+        TCP_SYN | TCP_ACK,
+        Some(1460),
+    );
+    rig.give(1, eth(R1, B, ETHERTYPE_IPV4, &syn_ack));
+    rig.take(1);
+    rig.net.tcp_send(socket, &[3; 2000]).unwrap();
+    rig.poll();
+    assert_eq!(ip_of(&rig.take(1)[0]).len(), 1500, "segments as big as ever");
+}
+
+#[test]
+fn two_inside_pings_with_one_identifier_each_get_their_own_replies() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    rig.net.set_masquerade(1, true).unwrap();
+    let second_inside = Ipv4Addr::new(192, 0, 2, 7);
+    let second_mac = [0x02, 0, 0, 0, 0, 0x7];
+    let mut payload = [0; ARP_PACKET];
+    Arp {
+        operation: ARP_REQUEST,
+        sender_mac: second_mac,
+        sender_ip: second_inside,
+        target_mac: [0; 6],
+        target_ip: IP_R0,
+    }
+    .write(&mut payload);
+    rig.give(0, eth(BROADCAST_MAC, second_mac, ETHERTYPE_ARP, &payload));
+    rig.take(0);
+    let echo = |kind, src, dst, id: u16| {
+        let mut icmp = vec![0; ICMP_HEADER + 4];
+        icmp[ICMP_HEADER..].copy_from_slice(b"ping");
+        let [high, low] = id.to_be_bytes();
+        write_icmp(&mut icmp, kind, 0, [high, low, 0, 1], None);
+        let mut packet = vec![0; IPV4_HEADER];
+        packet.extend_from_slice(&icmp);
+        write_ipv4(
+            &mut packet,
+            &Ipv4Write {
+                src,
+                dst,
+                protocol: PROTO_ICMP,
+                ttl: 64,
+                id: 3,
+                dont_fragment: false,
+                more_fragments: false,
+                fragment_offset: 0,
+                payload_len: icmp.len(),
+            },
+        );
+        packet
+    };
+    rig.give(0, eth(R0, A, ETHERTYPE_IPV4, &echo(8, IP_A, IP_B, 0x1234)));
+    rig.give(
+        0,
+        eth(R0, second_mac, ETHERTYPE_IPV4, &echo(8, second_inside, IP_B, 0x1234)),
+    );
+    let out: Vec<_> = rig.take(1).iter().map(|frame| read_icmp_v4(frame).4).collect();
+    assert_eq!(out.len(), 2);
+    assert_ne!(
+        out[0][..2],
+        out[1][..2],
+        "the second has an identifier of its own outside"
+    );
+    for (index, rest) in out.iter().enumerate() {
+        let id = u16::from_be_bytes([rest[0], rest[1]]);
+        rig.give(1, eth(R1, B, ETHERTYPE_IPV4, &echo(0, IP_B, IP_R1, id)));
+        let (_, to, kind, _, rest, _) = read_icmp_v4(&one(rig.take(0)));
+        assert_eq!(
+            (to, kind, rest[..2].to_vec()),
+            ([IP_A, second_inside][index], 0, vec![0x12, 0x34])
+        );
+    }
+}
+
+#[test]
+fn from_outside_nothing_goes_inside_that_isnt_an_answer() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    rig.net.set_masquerade(1, true).unwrap();
+    // Sent to the router's Ethernet address, for an inside address, by someone who knows it.
+    rig.give(
+        1,
+        eth(
+            R1,
+            B,
+            ETHERTYPE_IPV4,
+            &udp_v4((IP_B, 53), (IP_A, 40000), 64, false, b"uninvited"),
+        ),
+    );
+    assert!(rig.take(0).is_empty());
+    assert_eq!(rig.net.stats().forwarded, 0);
+    // Not masquerading, it's forwarded as ever.
+    rig.net.set_masquerade(1, false).unwrap();
+    rig.give(
+        1,
+        eth(
+            R1,
+            B,
+            ETHERTYPE_IPV4,
+            &udp_v4((IP_B, 53), (IP_A, 40000), 64, false, b"routed"),
+        ),
+    );
+    assert_eq!(rig.take(0).len(), 1);
+}
+
+#[test]
+fn a_closed_capture_socket_takes_its_capture_with_it() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    let socket = rig.net.udp_open().unwrap();
+    rig.net
+        .udp_connect(socket, SocketAddr::new(IpAddr::V4(IP_A), 4242))
+        .unwrap();
+    rig.net.capture_start(socket, Some(1)).unwrap();
+    rig.net.udp_close(socket, rig.now).unwrap();
+    // The next socket gets the slot: it's sent nothing it didn't ask for.
+    let next = rig.net.udp_open().unwrap();
+    assert_eq!(next, socket);
+    rig.net
+        .udp_connect(next, SocketAddr::new(IpAddr::V4(IP_A), 53))
+        .unwrap();
+    rig.give(
+        1,
+        eth(R1, B, ETHERTYPE_IPV4, &udp_v4((IP_B, 5), (IP_R1, 6), 64, false, b"x")),
+    );
+    let protocol = |frame: &Vec<u8>| Ipv4::parse(Ethernet::parse(frame).unwrap().payload).unwrap().protocol;
+    assert!(rig.take(0).iter().all(|frame| protocol(frame) != PROTO_UDP));
+}
+
+#[test]
+fn a_vlan_or_a_bridge_port_has_no_device_for_a_vlan_and_a_port_loses_its_routes() {
+    let mut rig = Rig::new();
+    rig.net
+        .add_route(
+            IpAddr::V4(Ipv4Addr::new(203, 0, 113, 0)),
+            24,
+            1,
+            Some(IpAddr::V4(IP_GW)),
+        )
+        .unwrap();
+    let bridge = rig.net.add_bridge(BRIDGE_MAC, 0).unwrap();
+    rig.net.bridge_add_port(bridge, 1).unwrap();
+    assert_eq!(rig.net.add_vlan(bridge, 10, 0), Err(SocketError::Unsupported));
+    assert_eq!(rig.net.add_vlan(1, 10, 0), Err(SocketError::Unsupported));
+    let config = Ipv4Config {
+        address: IP_R0,
+        prefix: 24,
+        gateway: None,
+        dns: None,
+    };
+    rig.net.set_ipv4(bridge, Some(config)).unwrap();
+    let socket = rig.net.udp_open().unwrap();
+    rig.net
+        .udp_send(socket, Some(SocketAddr::new(IpAddr::V4(FAR), 9)), b"x")
+        .unwrap();
+    rig.poll();
+    assert!(rig.take(1).is_empty(), "no route by the port");
+}
+
+#[test]
+fn a_bridge_keeps_8021ds_reserved_groups_to_itself_and_240_slash_4_isnt_forwarded() {
+    let (mut rig, _) = bridged();
+    rig.give(0, eth([0x01, 0x80, 0xc2, 0, 0, 0], A, 0x0026, &[0x42; 46]));
+    assert!(rig.take(1).is_empty());
+    rig.give(0, eth([0x01, 0x80, 0xc2, 0, 0, 0x10], A, 0x0026, &[0x42; 46]));
+    assert_eq!(rig.take(1).len(), 1, "01-80-C2-00-00-10 isn't reserved");
+    let mut rig = Rig::new();
+    rig.neighbours();
+    rig.give(
+        0,
+        eth(
+            R0,
+            A,
+            ETHERTYPE_IPV4,
+            &udp_v4((Ipv4Addr::new(240, 0, 0, 1), 1), (IP_B, 2), 64, false, b"x"),
+        ),
+    );
+    assert!(rig.take(1).is_empty());
 }

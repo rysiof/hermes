@@ -81,9 +81,6 @@ const ALL_ROUTERS: Ipv6Addr = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 2);
 const MULTICAST_TTL: u8 = 1;
 /// How many groups one UDP socket can be in, by [`Stack::udp_join`].
 pub const SOCKET_GROUPS: usize = 4;
-/// Destinations whose path MTU is known: Zephyr's `NET_IPV4_PMTU_DESTINATION_CACHE_ENTRIES` and IPv6's, at their
-/// defaults of 3 each.
-const PMTU_ENTRIES: usize = 6;
 /// How long a path MTU learned lasts: RFC 1191 §6.3's and RFC 8201 §4's ten minutes.
 const PMTU_LIFETIME_MS: u64 = 10 * 60 * 1000;
 /// The least a path MTU is believed to be: IPv4's 576 every host takes (RFC 791), whatever a router says,
@@ -266,12 +263,19 @@ struct Interface {
     mtu: u16,
     /// What's forwarded out of it goes from its own address, by the NAT.
     masquerade: bool,
+    /// What it is besides an interface of its own device: one byte and a tag, so that it costs little.
+    role: Option<Role>,
+}
+
+/// An interface that's a VLAN's, a bridge, or a bridge's port.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Role {
     /// A virtual LAN's: the interface whose device it's on, and its tag.
-    vlan: Option<(u8, u16)>,
+    Vlan(u8, u16),
     /// A port of this bridge's: what it takes in is the bridge's to forward, and none of its own.
-    port_of: Option<u8>,
+    PortOf(u8),
     /// A bridge, whose frames go out of its ports.
-    bridge: bool,
+    Bridge,
 }
 
 const NO_V6: V6Address = V6Address {
@@ -299,10 +303,26 @@ impl Interface {
             rs_next: 0,
             mtu: ETHERNET_MTU as u16,
             masquerade: false,
-            vlan: None,
-            port_of: None,
-            bridge: false,
+            role: None,
         }
+    }
+
+    fn vlan(&self) -> Option<(u8, u16)> {
+        match self.role {
+            Some(Role::Vlan(parent, vid)) => Some((parent, vid)),
+            _ => None,
+        }
+    }
+
+    fn port_of(&self) -> Option<u8> {
+        match self.role {
+            Some(Role::PortOf(bridge)) => Some(bridge),
+            _ => None,
+        }
+    }
+
+    fn is_bridge(&self) -> bool {
+        self.role == Some(Role::Bridge)
     }
 
     fn has_v6(&self, address: Ipv6Addr) -> bool {
@@ -689,6 +709,7 @@ pub struct Stack<
     const FLOWS: usize,
     const FDB: usize,
     const PACKETS: usize,
+    const PMTUS: usize,
 > {
     ifaces: [Interface; IFACES],
     tcp: [TcpSlot<TCP_TX, TCP_RX>; TCPS],
@@ -711,7 +732,8 @@ pub struct Stack<
     /// The UDP socket every frame is captured to, and the interface it's of, or all of them.
     capture: Option<(UdpHandle, Option<u8>)>,
     /// Path MTUs learned, each to a destination, until a time.
-    pmtu: [Option<(IpAddr, u16, u64)>; PMTU_ENTRIES],
+    /// `PMTUS` of them: Zephyr's `NET_IPV4_PMTU_DESTINATION_CACHE_ENTRIES` and IPv6's together.
+    pmtu: [Option<(IpAddr, u16, u64)>; PMTUS],
     stats: Stats,
     secret: [u64; 2],
     /// How many random numbers have been had from the secret.
@@ -804,6 +826,7 @@ impl<
     const FLOWS: usize,
     const FDB: usize,
     const PACKETS: usize,
+    const PMTUS: usize,
 >
     Stack<
         F,
@@ -822,6 +845,7 @@ impl<
         FLOWS,
         FDB,
         PACKETS,
+        PMTUS,
     >
 {
     /// What `tx` in [`Buffers`] has to be able to take: the largest thing that could be sent.
@@ -881,7 +905,7 @@ impl<
                 tx: DatagramQueue::new(),
             }; PACKETS],
             capture: None,
-            pmtu: [None; PMTU_ENTRIES],
+            pmtu: [None; PMTUS],
             stats: Stats::new(),
             secret: [0; 2],
             drawn: 0,
@@ -1129,19 +1153,20 @@ impl<
             return Err(SocketError::Unsupported);
         }
         let interface = self.iface(parent).ok_or(SocketError::BadHandle)?;
-        if interface.point_to_point || interface.vlan.is_some() || !(1..=4094).contains(&vid) {
+        // Not on a VLAN, a bridge or a bridge's port, which have no device of their own.
+        if interface.point_to_point || interface.role.is_some() || !(1..=4094).contains(&vid) {
             return Err(SocketError::Unsupported);
         }
         let mac = interface.mac;
         if self
             .ifaces
             .iter()
-            .any(|i| i.present && i.vlan == Some((parent as u8, vid)))
+            .any(|i| i.present && i.vlan() == Some((parent as u8, vid)))
         {
             return Err(SocketError::AddressInUse);
         }
         let index = self.add_interface(mac, now).ok_or(SocketError::NoSockets)?;
-        self.ifaces[index].vlan = Some((parent as u8, vid));
+        self.ifaces[index].role = Some(Role::Vlan(parent as u8, vid));
         self.ifaces[index].mtu = (ETHERNET_MTU - VLAN_TAG) as u16;
         Ok(index)
     }
@@ -1153,14 +1178,14 @@ impl<
 
     /// The VLAN an interface is on, if it's a VLAN's.
     pub fn vlan(&self, index: usize) -> Option<u16> {
-        self.iface(index)?.vlan.map(|(_, vid)| vid)
+        self.iface(index)?.vlan().map(|(_, vid)| vid)
     }
 
     /// Whether an interface has VLANs on its device, whose groups its device's filter has to let in too.
     pub fn has_vlans(&self, index: usize) -> bool {
         self.ifaces
             .iter()
-            .any(|i| i.present && i.vlan.is_some_and(|(parent, _)| usize::from(parent) == index))
+            .any(|i| i.present && i.vlan().is_some_and(|(parent, _)| usize::from(parent) == index))
     }
 
     /// Adds an Ethernet bridge, as Zephyr's bridge interface: an interface of its own, with `mac`, that has
@@ -1170,38 +1195,42 @@ impl<
             return Err(SocketError::Unsupported);
         }
         let index = self.add_interface(mac, now).ok_or(SocketError::NoSockets)?;
-        self.ifaces[index].bridge = true;
+        self.ifaces[index].role = Some(Role::Bridge);
         Ok(index)
     }
 
     /// Makes an interface a port of a bridge, as `eth_bridge_iface_add` does. What it takes in, whoever it's
     /// to, is the bridge's: its source is learned as being on this port, and it goes on out of the port its
     /// destination was last heard on, or all of them but this one if it's a group's or nobody's yet; and up to
-    /// the bridge, if it's to the bridge's address or a group. The port's own addresses go: it has none.
+    /// the bridge, if it's to the bridge's address or a group. The port's own addresses, routes and groups go:
+    /// it has none. A VLAN, a bridge or a port already can't be one.
     pub fn bridge_add_port(&mut self, bridge: usize, port: usize) -> Result<(), SocketError> {
         if !F::BRIDGE {
             return Err(SocketError::Unsupported);
         }
-        if !self.iface(bridge).is_some_and(|i| i.bridge) {
+        if !self.iface(bridge).is_some_and(|i| i.is_bridge()) {
             return Err(SocketError::BadHandle);
         }
         let interface = self.iface_mut(port).ok_or(SocketError::BadHandle)?;
-        if interface.bridge || interface.point_to_point || interface.vlan.is_some() || interface.port_of.is_some() {
+        if interface.role.is_some() || interface.point_to_point {
             return Err(SocketError::Unsupported);
         }
         let mac = interface.mac;
         *interface = Interface::new();
         interface.present = true;
         interface.mac = mac;
-        interface.port_of = Some(bridge as u8);
+        interface.role = Some(Role::PortOf(bridge as u8));
         self.arp.retain(|(i, _)| usize::from(i) != port);
         self.ndp.retain(|(i, _)| usize::from(i) != port);
+        // Nor routes by it, nor groups it was in.
+        self.routes.forget(port as u8);
+        self.groups[port] = Memberships::new();
         Ok(())
     }
 
     /// Whether an interface is a bridge's port, which takes in every frame, whoever it's for.
     pub fn is_bridge_port(&self, index: usize) -> bool {
-        self.iface(index).is_some_and(|i| i.port_of.is_some())
+        self.iface(index).is_some_and(|i| i.port_of().is_some())
     }
 
     /// How many addresses the bridge knows the port of.
@@ -1217,7 +1246,7 @@ impl<
     pub fn set_mtu(&mut self, index: usize, mtu: u16) -> Result<(), SocketError> {
         let least = if F::IPV6 { 1280 } else { 576 };
         let interface = self.iface_mut(index).ok_or(SocketError::BadHandle)?;
-        let most = if interface.vlan.is_some() {
+        let most = if interface.vlan().is_some() {
             ETHERNET_MTU - VLAN_TAG
         } else {
             ETHERNET_MTU
@@ -1507,6 +1536,10 @@ impl<
             // It was joined, so leaving can't go wrong.
             let _ = self.leave(usize::from(index), group, now);
         }
+        // A capture to it ends with it, or the next socket to have its slot would be sent every frame.
+        if self.capture.is_some_and(|(capture, _)| capture == handle) {
+            self.capture = None;
+        }
         let slot = self.udp_slot(handle)?;
         slot.open = false;
         // What it was sent is nobody's now; what it sent still goes, from the port it had.
@@ -1768,7 +1801,7 @@ impl<
         }
         let port = self.tcp_slot(handle)?.port;
         let iss = self.initial_sequence(src, port, remote.ip(), remote.port());
-        let mss = Self::our_mss(remote.ip());
+        let mss = self.our_mss(remote.ip());
         let slot = self.tcp_slot(handle)?;
         slot.local_ip = Some(src);
         slot.remote = Some(remote);
@@ -1776,9 +1809,18 @@ impl<
         Ok(())
     }
 
-    fn our_mss(remote: IpAddr) -> u16 {
+    /// The most a segment to `remote` can carry: what's left of the MTU of the interface it goes by, or of
+    /// the path's if that's known and less, after the headers.
+    fn our_mss(&self, remote: IpAddr) -> u16 {
         let headers = if remote.is_ipv4() { IPV4_HEADER } else { IPV6_HEADER };
-        (ETHERNET_MTU - headers - TCP_HEADER) as u16
+        let link = self
+            .route_iface(remote)
+            .map_or(ETHERNET_MTU, |(iface, _)| usize::from(self.ifaces[iface].mtu));
+        let now = self.second.saturating_mul(1000);
+        let mtu = self
+            .path_mtu(remote, now)
+            .map_or(link, |path| link.min(usize::from(path)));
+        (mtu - headers - TCP_HEADER) as u16
     }
 
     fn initial_sequence(&self, src: IpAddr, src_port: u16, dst: IpAddr, dst_port: u16) -> u32 {
@@ -1939,14 +1981,26 @@ impl<
     /// what's known, and never below the least of each version; and lowers what each TCP connection there
     /// sends.
     fn learn_path_mtu(&mut self, quoted: &[u8], mtu: u32, now: u64) {
-        let (destination, least, headers) = match quoted.first().map(|byte| byte >> 4) {
+        if PMTUS == 0 {
+            return;
+        }
+        let (source, destination, least, headers, protocol, transport) = match quoted.first().map(|byte| byte >> 4) {
             Some(4) if F::IPV4_PMTU && quoted.len() >= IPV4_HEADER => {
                 let source = Ipv4Addr::new(quoted[12], quoted[13], quoted[14], quoted[15]);
                 if !self.is_ours_v4(source) {
                     return;
                 }
                 let to = Ipv4Addr::new(quoted[16], quoted[17], quoted[18], quoted[19]);
-                (IpAddr::V4(to), PMTU_LEAST_V4, IPV4_HEADER + TCP_HEADER)
+                let transport = usize::from(quoted[0] & 0xf) * 4;
+                let header = (IPV4_HEADER + TCP_HEADER, quoted[9], transport);
+                (
+                    IpAddr::V4(source),
+                    IpAddr::V4(to),
+                    PMTU_LEAST_V4,
+                    header.0,
+                    header.1,
+                    header.2,
+                )
             }
             Some(6) if F::IPV6_PMTU && quoted.len() >= IPV6_HEADER => {
                 let address = |at: usize| {
@@ -1957,16 +2011,49 @@ impl<
                 if !self.is_ours_v6(address(8)) {
                     return;
                 }
-                (IpAddr::V6(address(24)), PMTU_LEAST_V6, IPV6_HEADER + TCP_HEADER)
+                let (source, to) = (IpAddr::V6(address(8)), IpAddr::V6(address(24)));
+                (
+                    source,
+                    to,
+                    PMTU_LEAST_V6,
+                    IPV6_HEADER + TCP_HEADER,
+                    quoted[6],
+                    IPV6_HEADER,
+                )
             }
             _ => return,
         };
+        // About TCP, it has to be about a segment of one of this host's connections that's still in flight, as
+        // Linux has it, or anyone who can guess an address could have it send small segments.
+        let mut connection = None;
+        if protocol == PROTO_TCP {
+            let Some(tcp) = quoted.get(transport..transport + 8) else {
+                return;
+            };
+            let src_port = u16::from_be_bytes([tcp[0], tcp[1]]);
+            let remote = SocketAddr::new(destination, u16::from_be_bytes([tcp[2], tcp[3]]));
+            let seq = u32::from_be_bytes([tcp[4], tcp[5], tcp[6], tcp[7]]);
+            connection = self.tcp.iter().position(|slot| {
+                slot.open
+                    && slot.port == src_port
+                    && slot.remote == Some(remote)
+                    && slot.local_ip == Some(source)
+                    && slot.tcb.has_in_flight(seq)
+            });
+            if connection.is_none() {
+                return;
+            }
+        }
         let Some((iface, _)) = self.route_iface(destination) else {
             return;
         };
         let current = self.path_mtu(destination, now).unwrap_or(self.ifaces[iface].mtu);
         let mtu = u16::try_from(mtu).unwrap_or(u16::MAX).max(least);
         if mtu >= current {
+            // The cache knew already, but a connection may not have: one begun before it did.
+            if let Some(index) = connection {
+                self.tcp[index].tcb.path_mtu_lowered(current - headers as u16);
+            }
             return;
         }
         let until = now + PMTU_LIFETIME_MS;
@@ -1981,15 +2068,13 @@ impl<
             })
             .unwrap_or_else(|| {
                 // Full: the one that ends soonest goes.
-                (0..PMTU_ENTRIES)
+                (0..PMTUS)
                     .min_by_key(|&at| self.pmtu[at].map_or(0, |(_, _, end)| end))
                     .unwrap_or(0)
             });
         self.pmtu[slot] = Some((destination, mtu, until));
-        for slot in &mut self.tcp {
-            if slot.open && slot.remote.is_some_and(|remote| remote.ip() == destination) {
-                slot.tcb.path_mtu_lowered(mtu - headers as u16);
-            }
+        if let Some(index) = connection {
+            self.tcp[index].tcb.path_mtu_lowered(mtu - headers as u16);
         }
     }
 
@@ -2310,7 +2395,7 @@ impl<
             self.fragments.expire(now);
         }
         for index in 0..IFACES {
-            if !self.ifaces[index].present || self.ifaces[index].port_of.is_some() {
+            if !self.ifaces[index].present || self.ifaces[index].port_of().is_some() {
                 continue;
             }
             if F::DHCPV4 && F::IPV4 && F::UDP {
@@ -2811,7 +2896,7 @@ impl<
 
     /// How long an interface's Ethernet header is: with a tag, for a VLAN's.
     fn header_length(&self, iface: usize) -> usize {
-        if F::VLAN && self.ifaces[iface].vlan.is_some() {
+        if F::VLAN && self.ifaces[iface].vlan().is_some() {
             ETHERNET_HEADER + VLAN_TAG
         } else {
             ETHERNET_HEADER
@@ -2821,7 +2906,7 @@ impl<
     /// Writes an interface's Ethernet header, tagged for a VLAN's, and says how long it is.
     fn write_header(&self, iface: usize, out: &mut [u8], dst: [u8; 6], ethertype: u16) -> usize {
         let interface = &self.ifaces[iface];
-        match interface.vlan {
+        match interface.vlan() {
             Some((_, vid)) if F::VLAN => {
                 write_tagged_ethernet(out, dst, interface.mac, vid, ethertype);
                 ETHERNET_HEADER + VLAN_TAG
@@ -2835,7 +2920,7 @@ impl<
 
     fn send_link(&mut self, ctx: &mut Ctx<'_, '_>, iface: usize, frame: &[u8]) -> Result<(), TxError> {
         // A bridge's go out of the port its destination is on, or all of them.
-        if F::BRIDGE && self.ifaces[iface].bridge {
+        if F::BRIDGE && self.ifaces[iface].is_bridge() {
             let Some(dst) = frame.first_chunk::<6>() else {
                 return Err(TxError::Lost);
             };
@@ -2845,7 +2930,7 @@ impl<
             return self.flood(ctx, iface, None, frame);
         }
         // A VLAN's frames go on its parent's device.
-        let device = match self.ifaces[iface].vlan {
+        let device = match self.ifaces[iface].vlan() {
             Some((parent, _)) if F::VLAN => usize::from(parent),
             _ => iface,
         };
@@ -2864,7 +2949,7 @@ impl<
         let mut outcome = Err(TxError::Lost);
         for port in 0..IFACES {
             let interface = &self.ifaces[port];
-            if interface.present && interface.port_of == Some(bridge as u8) && Some(port) != from {
+            if interface.present && interface.port_of() == Some(bridge as u8) && Some(port) != from {
                 let sent = self.send_device(ctx, port, frame);
                 if outcome.is_err() {
                     outcome = sent;
@@ -3325,7 +3410,7 @@ impl<
             self.input_packet(iface, frame);
         }
         if F::BRIDGE
-            && let Some(bridge) = self.ifaces[iface].port_of
+            && let Some(bridge) = self.ifaces[iface].port_of()
         {
             self.input_bridged(ctx, iface, usize::from(bridge), frame);
             return;
@@ -3347,7 +3432,9 @@ impl<
         self.fdb.learn(ethernet.src, port as u8, ctx.now, F::BRIDGE_AGEING_MS);
         let own = self.ifaces[bridge].mac;
         let group = ethernet.dst[0] & 1 != 0;
-        if ethernet.dst != own {
+        // IEEE 802.1D's reserved group addresses, 01-80-C2-00-00-00 to 0F, are for a bridge and never relayed.
+        let reserved = ethernet.dst[..5] == [0x01, 0x80, 0xc2, 0, 0] && ethernet.dst[5] < 0x10;
+        if ethernet.dst != own && !reserved {
             let sent = match self.fdb.lookup(ethernet.dst, ctx.now) {
                 Some(out) if !group => {
                     // Where it's from is where it's for: it's there already.
@@ -3394,7 +3481,7 @@ impl<
                 let Some(vlan) = self
                     .ifaces
                     .iter()
-                    .position(|i| i.present && i.vlan == Some((device, tag.vid)))
+                    .position(|i| i.present && i.vlan() == Some((device, tag.vid)))
                 else {
                     self.stats.vlan_unknown = self.stats.vlan_unknown.wrapping_add(1);
                     return;
@@ -3506,6 +3593,12 @@ impl<
             for_us |= self.is_ours_v4(ip.dst);
             // An answer to what the NAT sent out of this interface for someone inside goes back to them.
             if F::IPV4_NAT && for_us && self.ifaces[index].masquerade && self.nat_answer(ctx, index, ip.packet) {
+                return;
+            }
+            // What comes in on the outside is only ever an answer: nothing from there is let in to an inside
+            // address that nobody inside asked for, however it's sent.
+            if !for_us && F::IPV4_NAT && self.ifaces[index].masquerade {
+                self.forward_drop();
                 return;
             }
             if !for_us && !ip.dst.is_multicast() {
@@ -3803,6 +3896,7 @@ impl<
         } else {
             tcp::DEFAULT_MSS_V6
         };
+        let our_mss = self.our_mss(src);
         let slot = &mut self.tcp[index];
         slot.open = true;
         slot.parent = Some(listener);
@@ -3811,8 +3905,7 @@ impl<
         slot.port = segment.dst_port;
         slot.remote = Some(from);
         slot.tcb.reset();
-        slot.tcb
-            .accept_syn(&segment, iss, Self::our_mss(src), default_mss, ctx.now);
+        slot.tcb.accept_syn(&segment, iss, our_mss, default_mss, ctx.now);
     }
 
     fn send_reset(&mut self, ctx: &mut Ctx<'_, '_>, src: IpAddr, dst: IpAddr, segment: &Tcp<'_>, reset: Reset) {
@@ -4060,18 +4153,18 @@ impl<
         let address = |at: usize| Ipv4Addr::new(packet[at], packet[at + 1], packet[at + 2], packet[at + 3]);
         let (src, dst, ttl) = (address(12), address(16), packet[8]);
         let dont_fragment = packet[6] & 0x40 != 0;
-        // RFC 1812 §5.3.7 and RFC 3927: nothing from nowhere, nothing that's only for one link, and nothing
-        // that's anyone's broadcast.
+        // RFC 1812 §5.3.7 and RFC 3927: nothing from nowhere, nothing that's only for one link, nothing from
+        // 240/4, which is reserved, and nothing that's anyone's broadcast. Loopback addresses from a device are
+        // refused before this, as malformed.
         let directed_broadcast = self
             .ifaces
             .iter()
             .any(|i| i.ipv4.is_some_and(|c| c.prefix < 31 && c.broadcast() == dst));
         if src.is_unspecified()
             || src.is_link_local()
-            || src.is_loopback()
+            || src.octets()[0] >= 240
             || dst.is_link_local()
             || dst.is_unspecified()
-            || dst.is_loopback()
             || dst.is_broadcast()
             || directed_broadcast
         {
@@ -4459,6 +4552,7 @@ impl<
     const FLOWS: usize,
     const FDB: usize,
     const PACKETS: usize,
+    const PMTUS: usize,
 > Default
     for Stack<
         F,
@@ -4477,6 +4571,7 @@ impl<
         FLOWS,
         FDB,
         PACKETS,
+        PMTUS,
     >
 {
     fn default() -> Self {

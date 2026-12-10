@@ -195,7 +195,7 @@ pub enum NatError {
     Full,
 }
 
-/// A packet's protocol and ports as the NAT sees them: for an echo, its identifier is both.
+/// A packet's protocol and ports as the NAT sees them: for an echo, its identifier as the source port and 0.
 fn ports(packet: &[u8]) -> Option<(u8, usize, u16, u16)> {
     let header = header_length(packet);
     let protocol = packet[9];
@@ -210,9 +210,10 @@ fn ports(packet: &[u8]) -> Option<(u8, usize, u16, u16)> {
             let dst = u16::from_be_bytes([*l4.get(2)?, *l4.get(3)?]);
             Some((protocol, header, src, dst))
         }
+        // An echo's identifier is its source port, as it were, and it has no other.
         PROTO_ICMP => {
             let id = u16::from_be_bytes([*l4.get(4)?, *l4.get(5)?]);
-            Some((protocol, header, id, id))
+            Some((protocol, header, id, 0))
         }
         _ => None,
     }
@@ -344,6 +345,12 @@ impl<const N: usize> Nat<N> {
         if protocol == PROTO_ICMP && packet[header] != ICMP_ECHO_REPLY {
             return false;
         }
+        // A reply's identifier is the one the request went out with: the outside's.
+        let (sport, dport) = if protocol == PROTO_ICMP {
+            (0, sport)
+        } else {
+            (sport, dport)
+        };
         let (Ok(src), Ok(dst)) = (
             <[u8; 4]>::try_from(&packet[12..16]),
             <[u8; 4]>::try_from(&packet[16..20]),

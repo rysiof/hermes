@@ -460,8 +460,15 @@ impl<const TX: usize, const RX: usize> Tcb<TX, RX> {
             return;
         }
         self.mss = mss;
+        // So that a SYN-ACK still to come, offering more, can't undo it.
+        self.our_mss = self.our_mss.min(mss);
         self.snd_nxt = self.snd_una;
         self.timing = None;
+    }
+
+    /// Whether `seq` is of what's been sent and not yet acknowledged.
+    pub fn has_in_flight(&self, seq: u32) -> bool {
+        seq_le(self.snd_una, seq) && seq_lt(seq, self.snd_max)
     }
 
     /// The most a segment carries.

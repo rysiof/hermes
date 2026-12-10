@@ -132,6 +132,16 @@ mod routing {
     pub const AGEING_MS: u64 = hermes_config::NET_ETHERNET_BRIDGE_FDB_AGEING_TIME as u64 * 1000;
     #[cfg(not(CONFIG_NET_ETHERNET_BRIDGE))]
     pub const AGEING_MS: u64 = 0;
+    #[cfg(CONFIG_NET_IPV4_PMTU)]
+    const PMTU_V4: usize = hermes_config::NET_IPV4_PMTU_DESTINATION_CACHE_ENTRIES as usize;
+    #[cfg(not(CONFIG_NET_IPV4_PMTU))]
+    const PMTU_V4: usize = 0;
+    #[cfg(CONFIG_NET_IPV6_PMTU)]
+    const PMTU_V6: usize = hermes_config::NET_IPV6_PMTU_DESTINATION_CACHE_ENTRIES as usize;
+    #[cfg(not(CONFIG_NET_IPV6_PMTU))]
+    const PMTU_V6: usize = 0;
+    /// Destinations whose path MTU is known, of both versions together.
+    pub const PMTUS: usize = PMTU_V4 + PMTU_V6;
 }
 
 /// How many groups an interface can be in, and how often a change is told.
@@ -216,6 +226,7 @@ type NetStack = Stack<
     { routing::FLOWS },
     { routing::FDB },
     PACKETS,
+    { routing::PMTUS },
 >;
 
 const TX_BUFFER: usize = NetStack::TX_BUFFER;

@@ -283,13 +283,25 @@ config NET_IPV4_PMTU
 	help
 	  RFC 1191: a destination's path MTU, from a router's ICMP error about a packet of this host's,
 	  lowers what IP sends there and what each TCP connection there sends in a segment, for ten
-	  minutes. Never below 576. Six destinations of both versions are known at once.
+	  minutes. Never below 576. About TCP, only an error quoting a segment still in flight counts.
+
+config NET_IPV4_PMTU_DESTINATION_CACHE_ENTRIES
+	int "IPv4 destinations whose path MTU is known at once"
+	range 1 32
+	default 3
+	depends on NET_IPV4_PMTU
 
 config NET_IPV6_PMTU
 	bool "IPv6's path MTU discovery, from ICMPv6's packet too big"
 	depends on NET_IPV6
 	help
 	  RFC 8201: the same for IPv6, never below 1280, and what's bigger goes in fragments.
+
+config NET_IPV6_PMTU_DESTINATION_CACHE_ENTRIES
+	int "IPv6 destinations whose path MTU is known at once"
+	range 1 32
+	default 3
+	depends on NET_IPV6_PMTU
 
 config NET_FRAGMENT_MAX_COUNT
 	int "Datagrams being reassembled at once"
