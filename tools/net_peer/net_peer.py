@@ -29,6 +29,7 @@ import time
 import zlib
 
 import dtls_peer
+import hawkbit_peer
 import mcumgr_peer
 import syslog_peer
 import telnet_peer
@@ -379,6 +380,7 @@ class Peer:
         self.sntp = Udp(self, self.handle_sntp)
         self.coap = Udp(self, self.handle_coap)
         self.tftp = Udp(self, self.handle_tftp)
+        self.hawkbit = hawkbit_peer.HawkbitServer()
         self.syslog_received = syslog_peer.Receiver()
         self.syslog = Udp(self, lambda bound, data, source: self.syslog_received.take(data))
         self.mavlink = MavlinkGcs(self)
@@ -443,6 +445,7 @@ class Peer:
                     ("coap", self.coap.port),
                     ("tftp", self.tftp.port),
                     ("syslog", self.syslog.port),
+                    ("hawkbit", self.hawkbit.port),
                     ("http", self.http_port),
                     ("mqtt", self.mqtt.port),
                     ("ws", self.websocket.port),
@@ -479,6 +482,11 @@ class Peer:
             session = telnet_peer.negotiate if words[2] == "negotiate" else telnet_peer.with_nc
             problems = session(port, words[3])
             return "ok" if not problems else ("bad " + "; ".join(problems).replace("\n", " "))[:900]
+        if name == "hawkbit-deploy":
+            return self.hawkbit.deploy(words[1], int(words[2]))
+        if name == "hawkbit-feedback":
+            problems = self.hawkbit.problems
+            return self.hawkbit.last_feedback() if not problems else ("bad " + "; ".join(problems))[:900]
         if name == "mcumgr":
             # MCUmgr's other groups, over UDP through hostfwd to words[1].
             problems, crc = mcumgr_peer.scenario(self.host_port("udp", int(words[1])))

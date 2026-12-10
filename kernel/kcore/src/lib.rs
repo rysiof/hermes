@@ -51,6 +51,7 @@ pub mod gnss;
 pub mod gpio;
 pub mod hash;
 pub mod hash_map;
+pub mod hawkbit;
 pub mod heap;
 pub mod hex;
 pub mod i2c;

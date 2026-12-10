@@ -76,6 +76,8 @@ pub mod gnss;
 pub mod gpio;
 #[cfg(CONFIG_GUI)]
 pub mod gui;
+#[cfg(CONFIG_HAWKBIT)]
+pub mod hawkbit;
 #[cfg(CONFIG_RISCV_ISA_EXT_H)]
 pub mod hyp;
 #[cfg(CONFIG_I2C)]

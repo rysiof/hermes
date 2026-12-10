@@ -2797,6 +2797,12 @@ MUTATIONS = [
  ('observe: mcumgr shell unknown command succeeds', 'kernel/src/shell/mod.rs', '        Err(NO_SUCH_COMMAND) => -8,', '        Err(NO_SUCH_COMMAND) => 0,', '//tests/net:mcumgr_groups_qemu_arm64'),
  ('observe: mcumgr settings delete ignored', 'kernel/src/mcumgr/groups.rs', '            settings::delete(name).map_err(rc)', '            Ok(())', '//tests/net:mcumgr_groups_qemu_x86_64'),
  ('observe: mcumgr crc32 over the whole file', 'kernel/dfu/src/groups.rs', '        Some(length) => usize::try_from(length).map_err(|_| Rc::Invalid)?.min(size - offset),', '        Some(_) => size - offset,', '//tests/net:mcumgr_groups_qemu_riscv64'),
+ ('observe: hawkbit artifact hash not checked', 'kernel/kcore/src/hawkbit.rs', '    if *sha256 != deployment.sha256 {', '    if false {', '//kernel/kcore:kcore_test'),
+ ('observe: hawkbit artifact hash not checked, against the server', 'kernel/kcore/src/hawkbit.rs', '    if *sha256 != deployment.sha256 {', '    if false {', '//tests/net:hawkbit_qemu_x86_64'),
+ ('observe: hawkbit artifact size not checked', 'kernel/kcore/src/hawkbit.rs', '    if length as u64 != deployment.size {', '    if false {', '//tests/net:hawkbit_qemu_arm64'),
+ ('observe: hawkbit failure said to be success', 'kernel/kcore/src/hawkbit.rs', 'json.string(if success { "success" } else { "failure" })?;', 'json.string("success")?;', '//tests/net:hawkbit_qemu_riscv64'),
+ ('observe: hawkbit feedback for no action', 'kernel/kcore/src/hawkbit.rs', '    json.key("id")?;\n    json.string(action)?;\n', '', '//tests/net:hawkbit_qemu_riscv32'),
+ ('observe: hawkbit sleep in minutes', 'kernel/kcore/src/hawkbit.rs', '        total = total.checked_mul(60)?.checked_add(part)?;', '        total = total.checked_mul(60)?;', '//kernel/kcore:kcore_test'),
  ('observe: ctf switch out not traced', 'kernel/src/tracing.rs', '            emit(Event::ThreadSwitchedOut {', '            let _ = (Event::ThreadSwitchedOut {', '//tests/services:ctf_uart_qemu_cortex_a15'),
 ]
 

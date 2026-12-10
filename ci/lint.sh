@@ -195,9 +195,9 @@ for board in "${boards[@]}"; do
                 "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
                 "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_TCP=y,NET_SOCKETS=y,SHELL=y,SHELL_BACKEND_TELNET=y" \
                 //kernel:kernel || status=1
-            # And MCUmgr with no image group: its other groups, all and none.
+            # And MCUmgr with no image group, its other groups all and none; and hawkBit.
             for extra in "MCUMGR=y,MCUMGR_TRANSPORT_UDP=y,FILE_SYSTEM=y,MCUMGR_GRP_FS=y,SETTINGS=y,MCUMGR_GRP_SETTINGS=y,TELEMETRY=y,MCUMGR_GRP_STAT=y,SHELL=y,MCUMGR_GRP_SHELL=y" \
-                "MCUMGR=y,MCUMGR_TRANSPORT_UDP=y"; do
+                "MCUMGR=y,MCUMGR_TRANSPORT_UDP=y" "NET_TCP=y,HTTP_CLIENT=y,HAWKBIT=y"; do
                 bazel build --config=lint --keep_going \
                     "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
                     "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_UDP=y,NET_SOCKETS=y,${extra}" \

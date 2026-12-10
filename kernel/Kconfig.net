@@ -85,6 +85,18 @@ config HTTP_CLIENT
 	bool "An HTTP/1.1 client"
 	depends on NET_SOCKETS && NET_TCP
 
+config HAWKBIT
+	bool "A hawkBit client: deployments by its Direct Device Integration API"
+	depends on HTTP_CLIENT
+	help
+	  hermes::hawkbit::probe: polls the controller, downloads a deployment's
+	  artifact, checks its size and SHA-256, and says how it went.
+
+config HAWKBIT_TENANT
+	string "The tenant, in each path of the API"
+	default "DEFAULT"
+	depends on HAWKBIT
+
 config HTTP_SERVER
 	bool "An HTTP/1.1 server"
 	depends on NET_SOCKETS && NET_TCP

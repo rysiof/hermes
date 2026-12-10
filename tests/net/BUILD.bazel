@@ -896,3 +896,19 @@ hermes_test(
     timeout_secs = 200,
     deps = ["//drivers"],
 )
+
+# hawkBit's DDI against net_peer's server on Python's http.server: no deployment, a good one, a changed artifact and a
+# short one. See docs/DESIGN.md §7.76.
+hermes_test(
+    name = "hawkbit",
+    srcs = ["hawkbit.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "hawkbit.conf",
+    net_peer = True,
+    overlay = "net.overlay",
+    qemu_args = _SLIRP,
+    size = "medium",
+    timeout_secs = 200,
+    deps = ["//drivers"],
+)
