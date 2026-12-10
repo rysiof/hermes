@@ -2620,10 +2620,10 @@ A full list of out-of-order pieces mustn't stop the very next byte from being ta
 - *Runs*: Ethernet on `virtio-net` (PCI on all four boards, MMIO on `qemu_arm64` and `qemu_riscv64`), ARP, IPv4, ICMPv4, IPv4 fragments both ways, UDP, TCP, sockets and poll integration, loopback (with `native_sim`), IPv6, ICMPv6, NDP, SLAAC, duplicate address detection's success path, DHCPv4 (discover to bound, on slirp), DNS with CNAMEs, SNTP, MQTT 3.1.1 at QoS 0 and 1 with keep-alive, CoAP with retransmission, HTTP/1.1 client and server, TFTP both ways, WebSocket client.
 - *Model*: TCP's loss, reordering, fast retransmit, congestion control, zero windows and challenge ACKs. DHCP's renewal, rebinding, expiry and NAK. Duplicate address detection failing, routers expiring. IPv6 fragments from anything but itself. Since §7.61 `Ethernet` runs on Intel's `e1000e` and `igb`, Cadence's GEM and SMSC's LAN9118 too, and on two of them at once.
 - *Absent, of Zephyr's 1,281 Kconfig symbols and 260,000 lines of C in `subsys/net`*:
-  - **L2**: all but Ethernet, PPP, which is §7.43's, and 802.15.4 with 6LoWPAN, §7.50's, with a native subset of Thread. Wi-Fi, CAN, OpenThread, virtual interfaces, VLANs, bridging, LLDP, TSN, promiscuous mode, zero-copy. gPTP is §7.42's, on a device of its own.
-  - **IP**: forwarding and a routing table of more than a gateway, PMTU discovery, IPv4 autoconfiguration and address conflict detection, IPv6 privacy extensions, NAT, packet filters, traffic classes, `net_mgmt` events and `conn_mgr`, DHCP's server, a shell. IGMP, MLD and DHCPv6 are §7.66's.
+  - **L2**: all but Ethernet, PPP, which is §7.43's, and 802.15.4 with 6LoWPAN, §7.50's, with a native subset of Thread. Wi-Fi, CAN, OpenThread, virtual interfaces, LLDP, TSN, promiscuous mode, zero-copy. VLANs and a bridge are §7.75's. gPTP is §7.42's, on a device of its own.
+  - **IP**: IPv4 autoconfiguration and address conflict detection, IPv6 privacy extensions, packet filters, traffic classes, DHCP's server, a shell. Forwarding, routes, NAT, PMTU discovery, `net_mgmt`'s address events and `conn_mgr` are §7.75's. IGMP, MLD and DHCPv6 are §7.66's.
   - **TCP**: selective acknowledgment, window scaling so windows stop at 64 KiB, timestamps and PAWS, keepalive, ECN. TIME-WAIT is 1.5 s rather than 2 MSL, as Zephyr's is by default, and a socket in it can be taken for a new connection if nothing else is free.
-  - **Sockets**: a POSIX-shaped API in Rust (C has BSD sockets on these now: §7.46, with `poll`, `select` and `getaddrinfo` since §7.66), TLS below 1.2, raw and packet sockets, socketpair, socket services, offloading. TLS 1.3 is §7.37's, TLS 1.2 and DTLS 1.2 §7.69's. And **user mode**: none of this can be called from a user thread or a module.
+  - **Sockets**: a POSIX-shaped API in Rust (C has BSD sockets on these now: §7.46, with `poll`, `select` and `getaddrinfo` since §7.66), TLS below 1.2, raw IP sockets, socketpair (packet sockets are §7.75's), socket services, offloading. TLS 1.3 is §7.37's, TLS 1.2 and DTLS 1.2 §7.69's. And **user mode**: none of this can be called from a user thread or a module.
   - **Protocols**: LwM2M's client is §7.43's. QUIC, SSH, FTP, SOCKS, RTP, MQTT-SN, OCPP, WireGuard, zperf, Prometheus, LLMNR (mDNS and DNS-SD are §7.66's), and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will or credentials, and TLS only as §7.37 has it; CoAP is a client with no block-wise transfer or Observe; HTTP is one exchange per connection, with no HTTP/2 or chunked requests, and HTTPS only as a client; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
 
 **Limits.** The virtio driver polls, as all of virtio does, so the thread wakes every `CONFIG_NET_POLL_INTERVAL_MS` for as long as there's a device, and latency is about that, and what can come in is 8 frames per wake-up. §7.61's controllers interrupt as well, which wakes the thread at once, but it still looks every interval. `NET_MAX_CONTEXTS` sockets of each kind, each with its buffers all the time: with defaults that's about 130 KiB for TCP. Random numbers for sequence numbers, ports, DHCP and DNS IDs are `hermes::random`'s, which isn't cryptographic and is only as good as what seeded it, and a board with no entropy source seeds it with the clock: that's what RFC 6528 is meant to defend against, and without a real source it doesn't. Nothing here guards against an attacker who can see the traffic but TLS (§7.37), which is TCP only, and only for what's written to use it. A socket's `Event` is `FAILED` once and for ever, with what went wrong said by the next call. ICMP errors are never acted on, so a host saying a port is unreachable to UDP goes unheard, and TCP finds out by timing out. A neighbour that's stopped answering stays believed until its 60 s are up, as this has only "known" and "being asked", where RFC 4861 has reachability confirmation. Cortex-M0 can't have any of it, for want of both RAM and CAS. `native_sim` has only loopback, as it has no simulated Ethernet device, and a flood there would prove nothing, as time only passes when every thread is asleep.
@@ -8702,6 +8702,135 @@ NetMIC anyway; and Provisioning Failed for a device that can't take its data, as
 - Zephyr's nodes relaying for Hermes's, and Hermes's for Zephyr's: every node here hears every other, but for
   `relay_test`'s, which are Hermes's. Zephyr's samples relay, and with positions the same test would have one of them
   in the middle; not done. Relaying against Zephyr is *model*.
+
+### 7.75 Networking, round 3: forwarding, NAT, VLANs, a bridge, packet sockets, capture, net_mgmt and the path MTU
+
+§7.27 and §7.66 made a host. This round makes a router of it, and gives it the rest of what Zephyr's `subsys/net` has
+between the link and the sockets: VLANs, a bridge, packet sockets, capture, `net_mgmt`'s events and the connection
+manager, and path MTU discovery. Every item has Linux's own stack on the far side: its sockets, its routing, its
+802.1Q interfaces, its `AF_PACKET` sockets, its error queues and tcpdump. As before, everything that decides
+anything is in `kcore::net`, host-tested; each item has a Kconfig symbol of Zephyr's name, and an image without it
+has none of it.
+
+| | Where | Kconfig | Against | |
+|---|---|---|---|---|
+| A route table, longest prefix first, for what's sent and what's forwarded | `kcore::net::forward::Routes`, `Interface::add_route`, `net::remove_route` | `NET_IPV4_ROUTE`, `NET_IPV4_MAX_ROUTES`, `NET_IPV6_ROUTE`, `NET_IPV6_MAX_ROUTES` | Linux behind a gateway, both versions | *runs* |
+| IPv4 forwarding: TTL less one, time exceeded, net unreachable, fragmentation needed | `kcore::net::stack` | `NET_IPV4_FORWARDING` | Linux on both sides, its sockets' TTLs and error queues | *runs* |
+| IPv6 forwarding: hop limit less one, time exceeded, no route, packet too big | the same | `NET_IPV6_FORWARDING` | the same | *runs* |
+| NAT: masquerading out of an interface, TCP, UDP and echo | `kcore::net::forward::Nat`, `Interface::set_masquerade` | `NET_IPV4_NAT`, `NET_IPV4_CONN_TRACK_MAX_NUM` | Linux on both sides, the outside with no route back | *runs* |
+| VLANs: 802.1Q tags, an interface each | `Interface::add_vlan` | `NET_VLAN` | Linux's `vlan` interfaces for 10, 20 and 30 | *runs* |
+| An Ethernet bridge, learning and flooding | `kcore::net::bridge::Fdb`, `net::add_bridge`, `Interface::bridge_add_port` | `NET_ETHERNET_BRIDGE`, `NET_ETHERNET_BRIDGE_FDB_MAX_ENTRIES`, `NET_ETHERNET_BRIDGE_FDB_AGEING_TIME` | two Linux hosts on one subnet | *runs* |
+| Packet sockets, `SOCK_RAW` and `SOCK_DGRAM`, by protocol or `ETH_P_ALL` | `net::socket::PacketSocket` | `NET_SOCKETS_PACKET`, `NET_SOCKETS_PACKET_COUNT` | Linux's `AF_PACKET` sockets | *runs* |
+| Capture of every frame in and out | `UdpSocket::capture`, `net::capture_stop` | `NET_CAPTURE` | tcpdump reading the pcap, and Linux's packet socket on the wire | *runs* |
+| `net_mgmt`'s address events, the connection manager's L4 connected and disconnected | `kcore::net::conn_mgr`, `net::mgmt` | `NET_MGMT_EVENT`, `NET_MGMT_EVENT_QUEUE_SIZE`, `NET_CONNECTION_MANAGER` | slirp's DHCP server | *runs* |
+| Path MTU discovery, both versions | `Stack::path_mtu`, `net::path_mtu`, `Tcb::path_mtu_lowered` | `NET_IPV4_PMTU`, `NET_IPV6_PMTU` | Linux routing over a 1280-byte link | *runs* |
+| An interface's MTU | `Interface::set_mtu` | | (as the forwarding test's) | *runs* |
+| Spanning tree, CAN sockets, IPv6 privacy extensions, SOCKS5, MQTT-SN, STUN, the syslog backend, Prometheus, zperf | | | | *absent* |
+
+**Forwarding.** What a router forwards is what's sent to its own Ethernet address for an IP address that isn't
+its own, so a broadcast or a frame to someone else is never forwarded however it's addressed inside. A router
+takes what's to any of its addresses on any interface as its own (RFC 1122's weak host), as Linux does. Nothing
+from 0.0.0.0, loopback or a link-local address, nothing to one, and nothing to a broadcast, an interface's
+directed broadcast included, goes on (RFC 1812 §5.3.7, RFC 3927, RFC 4291 §2.5.6). A TTL or hop limit of 1 is
+time exceeded, from the router's address on the interface it came in by; nowhere to go is net unreachable or
+ICMPv6's no route; and a packet bigger than the way out's MTU is fragmentation needed with that MTU if it has DF
+(RFC 1191), or packet too big (RFC 4443 §3.2), as routers never cut IPv6 up. No error is ever sent about an ICMP
+error or a fragment after the first (RFC 1812 §4.3.2.7, RFC 4443 §2.4), and all of them are under §7.27's 20 a
+second. The next hop is an interface's own network first, then the route with the longest prefix, then any
+interface's gateway or router: `Stack::next_hop_v4` and `next_hop_v6`, which the host's own traffic now goes by
+too, so a route is as much for what it sends as for what it forwards.
+
+Two things differ from Linux. What's forwarded isn't cut into pieces: an IPv4 packet without DF that's too big
+for the way out is dropped and counted, as nothing here holds a packet longer than the frame it came in. And as
+§7.27's stack has no queue behind ARP or neighbour discovery, the first packet to a neighbour not yet known is
+lost while it's asked for, and what comes after goes: a ping's first, or a SYN that's sent again a second later.
+Zephyr queues it.
+
+**NAT** is Zephyr's `NET_IPV4_NAT` (new in 4.5, and experimental there) as Linux's `MASQUERADE`: an interface
+with `set_masquerade` has what's forwarded out of it go from its own address, with ports of its own, and only
+answers come back. A flow is a protocol, the inside's address and port, and the far end's. The outside port is
+the inside port if that's free, else the next free one of the same range, below 1024 or not (RFC 4787 REQ-3 and
+4, RFC 5382 REQ-7); one inside address and port keeps the same outside port to whoever it talks to
+(endpoint-independent mapping, REQ-1); and only the far end a flow went to is let back in (address and port
+dependent filtering). An echo goes by its identifier (RFC 5508). A port one of the router's own sockets has is
+never given to a flow. Unanswered flows last 5 s and answered ones 60 s idle, Zephyr's defaults. Checksums are
+mended as RFC 1624 says, without the rest of what they cover, which is how Zephyr's are; UDP's 0 stays 0.
+Zephyr's rules match by input interface, addresses and protocol, with a priority; here there's the output
+interface alone. ICMP errors about a flow from the outside aren't translated back (RFC 5508 §5), and a datagram
+in pieces can't go through, having no port after its first.
+
+**VLANs.** `add_vlan` makes an interface of its own on another's device, with its tag: tagged frames are its,
+what it sends is tagged, untagged ones stay the device's own interface's, a priority-only tag (VID 0) is as good
+as none, and those for a VLAN there's no interface for are dropped and counted. It has its own addresses,
+neighbours and groups; the device lets in every group once it has VLANs. Every driver here takes frames of 1514
+bytes at most, tag and all, so a VLAN's MTU is 1496 (Linux's interfaces on the far side are set to that too);
+Zephyr's leaves 1500 to drivers that say they take 1518. No hardware tagging. A VLAN takes one of
+`NET_IF_MAX_COUNT`'s interfaces, which is all `NET_VLAN_COUNT` would say.
+
+**The bridge** is Zephyr's bridge interface, IEEE 802.1D's relay without its spanning tree: an interface of its
+own with an Ethernet address, IP addresses and sockets, whose ports have none. Each frame a port takes in has its
+source learned as being on that port, goes out of the port its destination is known on, or every port but the
+one it came in by if it's a group's or nobody's yet, and up to the bridge if it's to the bridge or a group; one
+for an address on the port it came in by goes nowhere. Learned addresses age out after
+`NET_ETHERNET_BRIDGE_FDB_AGEING_TIME`; a full table learns nothing more, as Zephyr's. The bridge's own frames go
+the same way. A port has to take in every frame, which virtio-net does: nothing here asks a device for
+promiscuous mode, so Intel's, Cadence's and SMSC's controllers can't be ports. One bridge is as many as there's
+need for (`NET_ETHERNET_BRIDGE_COUNT`'s default).
+
+**Packet sockets** see every frame their interface's device takes in, whoever it's to, alongside the stack, of
+their protocol or all of them, as `AF_PACKET`'s do. A raw one reads and writes whole frames; a datagram one what's
+after the header, with the sender's address and the type said apart, and has its header written for it. They
+don't see what the host sends, which Linux's `ETH_P_ALL` does. Their queues are UDP's size.
+
+**Capture** sends a copy of each frame an interface takes in or sends, as it is, in a datagram of its own, to
+where a UDP socket is connected, never the capture's own. Zephyr puts those datagrams in an IPIP tunnel for the
+host to take off; here the collector writes them to a pcap file as they come. A frame for which the socket's queue
+has no room is lost, and counted.
+
+**`net_mgmt` and the connection manager.** After each time round, the stack's thread holds what addresses each
+interface has to what it had, and queues an event for each address added or taken away, `NET_EVENT_IPV4_ADDR_ADD`
+and the rest, and `NET_EVENT_L4_CONNECTED` when the first address that reaches beyond its link comes (an IPv4
+one, or an IPv6 one that isn't link-local) and `_DISCONNECTED` when the last goes. `mgmt::next_event` takes them
+in order; what doesn't fit in `NET_MGMT_EVENT_QUEUE_SIZE` is lost and counted. Zephyr's are callbacks by mask, with
+interface up and down and many more; the connection manager's connectivity API, bindings, timeouts and
+persistence aren't here.
+
+**The path MTU** is learned from fragmentation needed and packet too big about a packet whose source is this host's,
+and only ever lowers what's known; it lasts ten minutes (RFC 1191 §6.3, RFC 8201 §4). It's never believed below 576
+for IPv4, the least any host takes, which keeps anyone from having this send in pieces of 68; or below IPv6's 1280.
+What IP sends to that destination is cut to it, and each TCP connection there sends smaller segments from then on,
+and sends again at once what was in flight, which was lost. Six destinations of both versions are known at once,
+the one that ends soonest making way. Zephyr's datagram packetization probing (`_DPLPMTUD`) isn't here.
+
+**What tests/net does.** All on virtio-net, with the peer program on Linux's side of §7.66's tap device, on 4
+boards each.
+
+| Test | Linux |
+|---|---|
+| `forward` | QEMU makes a second tap device, which the peer moves into a second namespace of its own; Linux's routes on each side go through the image. UDP of both versions arrives with one less TTL or hop limit, read by `IP_RECVTTL` and `IPV6_RECVHOPLIMIT`; a network behind the far side is reached by the image's route through it; a TTL or hop limit of 1 and a destination with no route are time exceeded and unreachable, from the image's address, on Linux's error queue (`IP_RECVERR`); 300 kB of TCP of each version goes through and back; with the outside's MTU 1280, 1400 bytes with DF is fragmentation needed and packet too big with 1280, which Linux takes as the path's MTU (`IP_MTU`), and TCP finds it for itself; then with the outside's route back gone and the image masquerading, UDP is seen from the image's address with the port kept, its answer gets back, a datagram from another port doesn't, and TCP and ping go through |
+| `vlan` | Linux's interfaces for VLANs 10, 20 and 30 on the tap device. UDP of sizes up to the MTU, and ping, on 10 and 20, which Linux only hears back if tagged right; IPv6 on 10; the image's address on 20 isn't answered on 10; what's sent on 30 is dropped and counted |
+| `bridge` | the two namespaces of `forward`, on one subnet: they find each other by ARP and by neighbour discovery's groups, ping, carry 300 kB of TCP, and each has the other at its own Ethernet address; the bridge answers at its own |
+| `packet` | Linux's `AF_PACKET` sockets: raw frames of up to 1514 bytes echoed back whole, datagrams with the image's header written, and a type the image has no socket for seen only by its `ETH_P_ALL` one |
+| `capture` | pings and echoed datagrams, captured to port 4242, written as pcap: tcpdump reads them as Linux's requests and the image's replies, ARP, and none of the capture's own; each captured IPv4 frame is one Linux's packet socket saw |
+| `pmtu` | Linux routes over a veth pair of 1280 bytes to a second namespace, whose routes back say `advmss 1460`: the image's TCP of both versions and its 1400-byte IPv6 datagrams only get there by what Linux's router says |
+| `mgmt` | slirp, IPv4 only: the link-local address isn't connectivity, an address set by hand is, its going isn't, and slirp's DHCP's is again |
+
+The kcore tests have a router between two hand-written links (`stack/forward_tests.rs`): each rule above, the NAT
+against its RFCs' requirements, VLANs' tags, the bridge's learning, ageing and moving, packet sockets' protocols,
+capture's not capturing itself, and the path MTU's least and its lowering of TCP's segments.
+
+**What testing found.** `/sys/class/net` in the run's namespace is the host's, as sysfs is mounted again only by
+whoever wants it; waiting there for QEMU's tap1 never ended, and the peer asks `ip link` instead. tcpdump, as root
+in the namespace, would become its own user, which the namespace hasn't got, and is run with `-Z root`. The stack's
+ports are one space for both versions of IP, so an echo of each on port 7 is one socket too many. A mutation,
+link-local destinations forwarded, survived the first test, which only sent from a link-local address; the test now
+sends to one that isn't the router's, and nothing at all may go out, not even neighbour discovery for it.
+
+**Not here, and why.** Spanning tree (`NET_ETHERNET_BRIDGE_STP`): there's one bridge and no loop to break, and
+nothing on Linux's side to test it against short of a second bridge. CAN sockets (`NET_SOCKETS_CAN`): `hermes::can`
+already reads and writes frames with filters, against Linux's vcan (§7.35), and a socket over it would add a
+shape, not a capability. IPv6 privacy extensions (`NET_IPV6_PE`), SOCKS5, MQTT-SN, STUN, the syslog log backend,
+Prometheus and zperf weren't begun in this round.
 
 ## 8. Physical boards
 

@@ -534,6 +534,20 @@ fn ipv6_is_forwarded_with_one_less_hop_and_its_errors_are_icmpv6s() {
         0,
         eth(R0, A, ETHERTYPE_IPV6, &udp_v6((link_local, 1), (V6_B, 2), 64, b"x")),
     );
+    // To someone's link-local address that isn't the router's: not even looked for.
+    rig.take(0);
+    rig.give(
+        0,
+        eth(
+            R0,
+            A,
+            ETHERTYPE_IPV6,
+            &udp_v6((V6_A, 1), (ipv6_link_local(B), 2), 64, b"x"),
+        ),
+    );
+    for wire in 0..2 {
+        assert!(rig.wires[wire].sent.is_empty(), "{:02x?}", rig.wires[wire].sent);
+    }
     let error = icmp6(V6_A, V6_B, 1, [0; 4], &[0; 48], 1);
     rig.give(0, eth(R0, A, ETHERTYPE_IPV6, &error));
     assert!(rig.take(1).is_empty());
