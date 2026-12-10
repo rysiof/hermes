@@ -8513,6 +8513,167 @@ advertising, GATT and the BT monitor; this round stopped after the first.
   `peripheral_hids`, `peripheral_dis`, `peripheral_accept_list`, `peripheral_identity`, `extended_adv` and
   `central_gatt_write` samples build the same way as this round's two. Linux's `btmon` is on this host.
 
+### 7.74 Bluetooth Mesh on the advertising bearer, against Zephyr v4.5's mesh
+
+Zephyr's `subsys/bluetooth/mesh` is a node on the advertising bearer (and GATT's), from the network layer to the
+access layer, with provisioning over PB-ADV (and PB-GATT) as a device or a provisioner, and the Foundation models.
+This is the advertising bearer's half of it, in `hermes_kcore::bluetooth::mesh`, which has no radio or clock, and
+`hermes::bluetooth::mesh`, which drives it from the host's thread of §7.49. The other end is Zephyr v4.5's mesh,
+built by §7.73's `build.sh`: its own `mesh_provisioner` and `mesh` samples, their code unchanged, and an app of this
+round's on its mesh API, on Renode's nRF52840s beside Hermes's.
+
+| What | Where | Kconfig | Against | State |
+|---|---|---|---|---|
+| s1, k1 to k4, AES-CCM with a 4- or 8-byte MIC and additional data, network privacy, the beacon's authentication | `mesh::crypto` | | the Mesh Profile's sample data, 8.1 to 8.4; Zephyr, by everything below | runs |
+| Network PDUs: IVI and NID, obfuscation, encryption, the message cache | `mesh::net`, `mod.rs` | `BT_MESH` | Zephyr's nodes, each way | runs |
+| Relaying with TTL, and the relay feature on and off | `mod.rs` | `BT_MESH_RELAY` | four of Hermes's nodes in a line on Renode's range function | runs; a relay among Zephyr's *model* |
+| The replay protection list | `mesh::net::Rpl` | | Zephyr's nodes, whose messages it takes; a replay | runs; a replay *model* |
+| Lower transport: unsegmented and segmented access messages, Segment Acknowledgments, retransmission, giving up | `mesh::transport`, `mod.rs` | | Zephyr's AppKey Add to Hermes (2 segments) and Hermes's Composition Data Status to Zephyr (3), and Zephyr's to Hermes's provisioner; segments both ways over two relays | runs; loss, a receiver gone *model* |
+| Upper transport: application and device keys, AID, SZMIC | the same | | Zephyr, each way | runs |
+| Advertising beside scanning, for the bearer | `ll.rs` | | Zephyr's scanners hearing Hermes's, and Hermes's hearing theirs | runs |
+| PB-ADV: links, transactions, segments and their FCS, acknowledgments, retransmission | `mesh::pb_adv` | `BT_MESH_PB_ADV` | Zephyr's provisioner, and Zephyr's device | runs |
+| Provisioning as a device: ECDH P-256, AES-CMAC (algorithm 0), no OOB or static OOB, both confirmations checked | `mesh::prov` | `BT_MESH_PROVISIONEE` | Zephyr's `mesh_provisioner` | runs; static OOB, a wrong confirmation, reflections *model* |
+| Provisioning as a provisioner, and the Configuration Client | `mesh::prov`, `mesh::access` | `BT_MESH_PROVISIONER` | Zephyr's `mesh` sample | runs |
+| Configuration Server: AppKey Add, Composition Data, Model App Bind, Subscription Add, Publication Set, Default TTL, Relay, Beacon, Node Reset | `mesh::access` | | Zephyr's provisioner's AppKey Add, Composition Data Get and binds | runs; Subscription Add, Default TTL, Relay and Node Reset *model*; Publication Set and Beacon Set built, untested |
+| Health Server: faults, attention, period | the same | | Hermes's provisioner, its attention set on the host | model; faults and period untested |
+| Generic OnOff Server and Client: Get, Set, Set Unacknowledged, Status, TID | the same | | Zephyr's app's client and server, each way | runs |
+| Secure network beacons sent, every 10 s | `mod.rs` | | their network ID, IV index and authentication checked on the host | model |
+| IV Update, Key Refresh, Friend, Low Power, GATT bearer and proxy, PB-GATT, virtual addresses, vendor models, heartbeat, settings, Private beacons, SAR configuration, OOB but static | | | | absent: see the end |
+
+**Zephyr's mesh, built here.** `build.sh` builds three more ELFs, the same way as §7.73's two, at the same commit:
+
+- `samples/bluetooth/mesh_provisioner`, its code unchanged: it provisions itself, then each device whose
+  unprovisioned beacon it hears, over PB-ADV, adds its application key, reads its composition data, and binds each
+  model but the Configuration Server's. Its `prj.conf` keeps the CDB and replay list in settings on NVS on flash, and
+  Renode's nRF52840 has no NVMC to keep them in, so it's built without settings, as `mesh` and `mesh_onoff` are; and
+  without waiting for a press of button 1 before provisioning, `MESH_PROVISIONER_USE_SW0`, which nothing here
+  presses. Its PSA crypto wants a heap, as `l2cap_coc_initiator`'s did.
+- `samples/bluetooth/mesh`, its code unchanged: a device with the Configuration and Health Servers and the Generic
+  OnOff Server and Client, provisionable over PB-ADV and PB-GATT, which prints each set of its server.
+- `mesh_onoff`, Hermes's app on Zephyr's mesh API (`third_party/zephyr_ble/mesh_onoff`): the same models, provisioned
+  over PB-ADV, whose client, once a provisioner's bound it, switches every node every two seconds, acknowledged, and
+  prints each status, as its server prints each set, with `(own)` after what's its own. Zephyr's `mesh` sample only
+  switches on a button press.
+
+Zephyr's mesh on Renode did nothing odd: its provisioner provisioned and configured its `mesh` sample at once.
+
+**The bearer.** Mesh sends everything as ADV_NONCONN_IND and listens all the time, so the link layer now advertises
+beside scanning, as Vol 6 Part B 1.1.1's state machine allows and Zephyr's controller does: LE Set Advertising Enable
+while scanning, for non-connectable advertising, puts each advertising event, on 37, 38 and 39, between the
+scanner's listens, a listen with no end being cut short for it; scanning stopped leaves the advertising going, and
+started again takes it back. Connectable advertising while scanning is still refused. `hermes::bluetooth::mesh` scans
+passively every 30 ms for 30, takes every ADV_NONCONN_IND report the host has, before the application's queue sees
+it, and sends one advertisement at a time, as Zephyr's bearer does: each network PDU three times at 20 ms (Zephyr's
+`BT_MESH_NETWORK_TRANSMIT_COUNT` of 2), by advertising for as long as three events take and stopping. The host's
+thread wakes for the node's timers and the bearer's end.
+
+**The network layer** (3.4). A network PDU is IVI and NID, then CTL, TTL, SEQ and SRC obfuscated by PECB, then DST
+and the transport PDU under AES-CCM with the network nonce and a 4-byte NetMIC, 8 for control messages. One network
+key, whose NID, encryption key and privacy key are k2's, network ID k3's and beacon key k1's; the IV index the
+provisioner gave, the one before taken by IVI. What's heard is dropped if no key's NID and NetMIC fit it, if its
+source isn't unicast, if its source and SEQ are in the message cache of 32 (Zephyr's `BT_MESH_MSG_CACHE_SIZE`), or if
+it's from this node. It's this node's if it's to its address, all nodes, all relays with relaying on, or a group a
+model's subscribed to. A relay sends on what has TTL 2 or more and isn't to it alone, with TTL one less, re-encrypted,
+three times. The replay protection list, 16 sources (Zephyr's `BT_MESH_CRPL`), drops a message to this node no newer,
+by IV index and SEQ, than the last from its source, per network PDU, as Zephyr's does: so segments that come out of
+order are dropped too, and come again.
+
+**Transport** (3.5, 3.6). An access message is encrypted under an application key (AKF 1, its AID k4's) or a device
+key, with the application or device nonce and a 4-byte TransMIC; 8-byte ones (SZMIC) are taken. If it's no more than
+15 bytes it goes whole; otherwise in segments of 12 with SeqZero, SegO and SegN, up to 8 of them here (Zephyr's
+default is 32 to send and to take; its `mesh` sample takes 3). A unicast destination acknowledges, Segment
+Acknowledgment's BlockAck, at once when it has them all and otherwise 150 ms and 50 a hop after the first; the
+sender sends again those not acknowledged, 200 ms and 50 a hop after they've gone, four times in all, then gives up,
+`Event::Sent { ok: false }`; a BlockAck of none, from a receiver that can't take it, gives up at once. To a group, each
+goes twice with no acknowledgment. One segmented message is sent at a time, two put back together, each given up after
+10 s with nothing new, and the last four put together are acknowledged again rather than taken again.
+
+**Provisioning** (5.2.2, 5.3, 5.4). PB-ADV: a provisioner sends Link Open with the device's UUID every 500 ms until
+Link ACK, for up to 60 s; a transaction is a Transaction Start (its segment count, length and TS 27.010's FCS) and
+Continuations, sent every 500 ms until acknowledged (Zephyr's `BT_MESH_PB_ADV_RETRANS_TIMEOUT`), given up after 30 s;
+one with a wrong FCS isn't acknowledged, a whole one that comes again is acknowledged again, and continuations that
+come before their start are kept. The provisioning protocol from either end: Invite, Capabilities (one element,
+algorithm 0, static OOB if there's a value), Start (algorithm 0, no OOB public key, no authentication or static),
+the public keys, P-256 from `kernel/crypto`, a peer's off the curve or this end's own reflected refused; the
+confirmations, AES-CMAC under k1 of the ECDH secret and the ConfirmationInputs' s1, each end's checked against its
+random before anything follows, and the device refusing its own reflected; then the network key, its index, the IV
+index and the address under the session key and nonce, with an 8-byte MIC, and the device key from k1. Algorithm 1
+(HMAC-SHA256), OOB public keys and input and output OOB are absent: Zephyr's provisioner takes algorithm 0 when the
+device says only that, and Hermes's provisioner chooses it of Zephyr's device's two.
+
+**Access and models** (3.7, 4). One element; opcodes of one and two bytes; a message reaches a model only under a
+key it may use, the device key for configuration and an application key it's bound to for the rest, and only at an
+address it has. The Configuration Server answers AppKey Add, Composition Data Get (page 0: CID, PID, VID, CRPL,
+features and its SIG models), Model App Bind, Model Subscription Add, Model Publication Set, Default TTL, Relay and
+Beacon Get and Set, and Node Reset, with the specification's status codes; the Configuration Server and Client can't
+be bound. The Health Server has no faults, and keeps its attention timer and period. The Generic OnOff Server takes
+Get, Set and Set Unacknowledged, a repeat of a TID from the same source to the same destination within 6 s answered
+but not done again, and publishes its state on a change if it has a publication; a transition time and delay are
+taken but not waited for. The Configuration and Generic OnOff Clients send and report what's answered.
+
+`hermes::bluetooth::mesh` has `init` with the element's models and the composition data's IDs, `prov_enable`,
+`provision` and `app_key_add`, `bind` and `subscribe` of a node's own, `onoff_set` and `onoff_get`, `send` of any
+access message, and `next_event` and `wait_for`; `mesh::provisioner` has `provision_adv` and the Configuration
+Client's `app_key_add`, `comp_data_get`, `mod_app_bind`, `mod_sub_add` and `relay_set`. The node, some 4 KiB, is
+made in its static by a `const fn`, so nothing of it is on a stack; without `BT_MESH` none of it is built. AES is the
+nRF52840's ECB, and AES-CMAC is made of it here (`cmac_with`), as `kernel/crypto`'s CMAC has its own software AES.
+
+| Test | Nodes | What it shows |
+|---|---|---|
+| `tests/mesh:zephyr_provisioner_test` | Zephyr's `mesh_provisioner`, Hermes's node, Zephyr's `mesh_onoff` | Zephyr's provisioner provisions both, in whichever order it hears them, adds its key (two segments), reads each one's composition data (three back from Hermes) and binds Health, OnOff Server and OnOff Client; then Zephyr's client switches Hermes's server on and off and hears its status, and Hermes's switches Zephyr's, which prints it |
+| `hermes_provisioner_test` | Hermes's provisioner, Zephyr's `mesh` | Hermes provisions Zephyr's sample over PB-ADV, adds its key, reads its composition data (three segments), binds each model, and switches its server on, off and on, which it prints, with each status back |
+| `provisioning_test` | both of Hermes's | the same between Hermes's |
+| `relay_test` | four of Hermes's, 10 m apart, a range of 15 | node 1 to node 4, three hops: a set with TTL 2 runs out at node 3; one with TTL 3 gets there and its status back; a segmented message each way, its segments and acknowledgments relayed |
+
+Renode's medium has a range function, `SetRangeWirelessFunction` and each radio's `SetPosition`, monitor commands the
+test gives its nodes; with it, a node hears only those in range, as it doesn't across the whole medium otherwise.
+
+On the host, `kernel/kcore:kcore_mesh_test` holds the toolbox, the keys, four network PDUs, a segmented device-key
+message, an application-key message with additional data and a secure network beacon to the specification's sample
+data, and AES-CMAC on a given AES to `kernel/crypto`'s; and nodes on a simulated bearer: provisioning, configuration
+and switching, through an air that loses 30%; a wrong static OOB value, a random not committed to, Provisioning Data
+with a bad MIC, a reflected key and confirmation; a relay line and TTL running out; a relay relaying once whatever it
+hears; a replay after the message cache has forgotten; a model under a key it isn't bound to; segments to a node
+that's gone, given up on after their four goes; a transaction with a wrong FCS; a segment short of 12 bytes not
+taken; and the rest of configuration, a subscription, Relay Set, Default TTL, Health's attention, a secure network
+beacon and Node Reset, between Hermes's nodes. `kcore_bluetooth_test` has the link
+layer's advertising beside scanning.
+
+**What mutations found.** `ci/mutation_test.py mesh:` has 27, each a protection or a behaviour broken: the replay list taking anything, the message cache never matching,
+the NetMIC unchecked, a relay keeping the TTL, relaying at TTL 1, relaying with the relay off, segment
+acknowledgments ignored, segments never sent again, never given up on, a whole message never acknowledged, segments
+but the last of another length than 12 taken; the device taking a random it never committed to, the provisioner the
+same, the device taking its own confirmation back, a public key reflected, Provisioning Data taken without its MIC,
+a PB-ADV transaction with a wrong FCS taken, one taken twice; a model taking any application key, configuration under
+an application key, an OnOff TID repeated done again; k2's privacy key from T2, PECB without the IV index; and the
+link layer's advertising beside scanning woken late, and refused. Two are held to Renode: the TTL kept, by
+`relay_test`, which shows the range function really keeps node 1 from node 4; and the confirmation's random and
+AuthValue swapped, which both of Hermes's ends would agree on, caught by Zephyr's provisioner in
+`zephyr_provisioner_test`. All 27 are caught. Of the first 27 tried, three survived, each a test's gap, now filled:
+a short segment was only ever refused where its message's TransMIC would have failed anyway, so a test now sees
+that the rest isn't acknowledged as whole; the provisioner's check of the device's random was tried with the
+provisioner's own Random corrupted on its way too, so the device refused first; and the advertising beside scanning
+woken late was hidden by the scanner's 10 ms windows waking it anyway, so the test's scanner now has 1 s ones.
+
+**What's not here, and why.**
+
+- IV Update and Key Refresh: one IV index and one network key, as provisioned; a secure network beacon is sent,
+  authenticated, and what's heard of others isn't acted on. SEQ runs out at 2^24 and the node stops sending, where IV
+  Update would begin. *Absent*.
+- Friend and Low Power: a Friend's queue, polls, and the friendship credentials (k2 with P, which the sample data
+  tests); `Lower::Control` takes no control message but the acknowledgment, and heartbeat is the same. *Absent*.
+- GATT: the proxy, PB-GATT and the proxy protocol need connectable advertising beside the mesh's, and a GATT service
+  of their own; Zephyr's `mesh` sample advertises both, and its PB-ADV half is what's used. *Absent*.
+- Virtual addresses (Label UUIDs as the CCM's additional data, which the CCM has, against the sample data), vendor
+  models and three-byte opcodes, more than one element, network or application key, composition data pages but 0,
+  the SAR Configuration models, Private beacons, Opcodes Aggregator, and the newer provisioning algorithm, HMAC-SHA256.
+  *Absent*.
+- Persistence (`BT_MESH_SETTINGS`): what provisioning gives, the keys and SEQ, live in RAM; a node that resets is a
+  device again. Zephyr's samples here are built without settings too, as Renode's nRF52840 has no NVMC. *Absent*.
+- Zephyr's nodes relaying for Hermes's, and Hermes's for Zephyr's: every node here hears every other, but for
+  `relay_test`'s, which are Hermes's. Zephyr's samples relay, and with positions the same test would have one of them
+  in the middle; not done. Relaying against Zephyr is *model*.
+
 ## 8. Physical boards
 
 None yet. The nearest are the real boards of §7.47 and §7.62, built for the boards themselves and run on Renode's models of their SoCs and QEMU's of whole boards.
@@ -8795,6 +8956,7 @@ has no remote. Nothing has run on physical hardware.
 | Services and libraries (§7.18) | Done |
 | Libraries and thread controls (§7.29) | Done; compiler TLS and stack protectors need nightly Rust |
 | Cryptography, TLS and signed modules (§7.37) | Done as listed there; no RSA or resumption, and nothing checked for timing |
+| Bluetooth Mesh (§7.74) | Done on the advertising bearer against Zephyr v4.5's mesh; no IV Update, Friend, Low Power, GATT or persistence |
 | TLS 1.2, DTLS 1.2, LwM2M and MCUmgr over DTLS (§7.69) | Done against OpenSSL and Leshan; no RSA, connection IDs, LwM2M certificate mode or bootstrap |
 | Industrial networking (§7.42) | PTP and gPTP against `ptp4l`, OPC UA against asyncua, Modbus TCP against pymodbus, on four boards; software timestamps, one PTP port, one OPC UA session, SecurityPolicy None only |
 | Cortex-M (§7.19), Cortex-A and R (§7.20) | Done |

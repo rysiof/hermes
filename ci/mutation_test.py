@@ -44,6 +44,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py drivers3c: # their last part: the 82540EM, fw_cfg and ramfb, the F405's and the nRF51's parts
     ci/mutation_test.py arch4:     # CPU operations by PSCI and SBI, RISC-V under OpenSBI, the AIA, and Sv48
     ci/mutation_test.py ble3:      # Bluetooth LE, round 3: L2CAP's credit-based channels, and the air capture
+    ci/mutation_test.py mesh:      # Bluetooth Mesh: replay list, cache, relaying, SAR, provisioning's checks, keys
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -2670,6 +2671,33 @@ MUTATIONS = [
  ('ble3: l2cap a pending sdu unseen', 'kernel/kcore/src/bluetooth/host.rs', 'ch.has_sdu().then(|| usize::from(ch.rx_len()))', '(false && ch.has_sdu()).then(|| usize::from(ch.rx_len()))', '//kernel/kcore:kcore_bluetooth_test'),
  ('ble3: l2cap a pending sdu unseen, on renode', 'kernel/kcore/src/bluetooth/host.rs', 'ch.has_sdu().then(|| usize::from(ch.rx_len()))', '(false && ch.has_sdu()).then(|| usize::from(ch.rx_len()))', '//tests/bluetooth:l2cap_central_test'),
  ('ble3: l2cap an sdu past this ends mtu is busy, not too long', 'kernel/src/bluetooth.rs', 'if sdu.len() > usize::from(mtu).min(MTU) {', 'if sdu.len() > usize::from(mtu) {', '//tests/bluetooth:l2cap_central_test'),
+ ('mesh: replay list takes anything', 'kernel/kcore/src/bluetooth/mesh/net.rs', 'if iv_index < *iv || (iv_index == *iv && seq <= *last) {', 'if false {', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: message cache never matches', 'kernel/kcore/src/bluetooth/mesh/net.rs', 'if self.entries.iter().any(|&e| e == (src, seq)) {', 'if false {', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: netmic not checked', 'kernel/kcore/src/bluetooth/mesh/net.rs', 'if !c.ccm_open(&keys.encryption, &nonce, &[], &mut data[..n], &raw[7 + n..]) {', 'if !(c.ccm_open(&keys.encryption, &nonce, &[], &mut data[..n], &raw[7 + n..]) || true) {', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: relay keeps the ttl', 'kernel/kcore/src/bluetooth/mesh/mod.rs', '                ttl: pdu.ttl - 1,\n', '', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: relay at ttl 1', 'kernel/kcore/src/bluetooth/mesh/mod.rs', 'if self.relay && pdu.ttl >= 2 && pdu.dst != self.address {', 'if self.relay && pdu.ttl >= 1 && pdu.dst != self.address {', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: relays with the relay off', 'kernel/kcore/src/bluetooth/mesh/mod.rs', 'if self.relay && pdu.ttl >= 2 && pdu.dst != self.address {', 'if pdu.ttl >= 2 && pdu.dst != self.address {', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: relay ttl on renode', 'kernel/kcore/src/bluetooth/mesh/mod.rs', '                ttl: pdu.ttl - 1,\n', '', '//tests/mesh:relay_test'),
+ ('mesh: sar acknowledgments ignored', 'kernel/kcore/src/bluetooth/mesh/mod.rs', 't.acked |= block & Reassembly::all(t.seg_n());', 't.acked |= 0;', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: sar never sent again', 'kernel/kcore/src/bluetooth/mesh/mod.rs', '        self.send_segments(now);\n    }\n\n    /// Sends the unacknowledged', '    }\n\n    /// Sends the unacknowledged', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: sar never given up', 'kernel/kcore/src/bluetooth/mesh/mod.rs', '            t.retransmits -= 1;\n', '', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: sar no acknowledgment of a whole message', 'kernel/kcore/src/bluetooth/mesh/mod.rs', '        if unicast {\n            self.send_ack(r.src, seq_zero, r.received);\n        }\n', '', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: sar segments of another length taken', 'kernel/kcore/src/bluetooth/mesh/mod.rs', '|| (!last && data.len() != transport::SEGMENT_LEN)', '', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: device takes a random it never committed to', 'kernel/kcore/src/bluetooth/mesh/prov.rs', 'if self.confirmation(c, &peer) != self.peer_confirmation || peer == self.own_random {', 'if false {', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: provisioner takes a random its device never committed to', 'kernel/kcore/src/bluetooth/mesh/prov.rs', 'if !committed || peer == self.own_random {', 'if false {', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: device takes its own confirmation back', 'kernel/kcore/src/bluetooth/mesh/prov.rs', 'if ours == self.peer_confirmation {', 'if false {', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: own public key taken back', 'kernel/kcore/src/bluetooth/mesh/prov.rs', 'if self.inputs[own_at..own_at + 64] == peer {', 'if false {', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: confirmation random and auth value swapped, against zephyr', 'kernel/kcore/src/bluetooth/mesh/prov.rs', '        m[..16].copy_from_slice(random);\n        m[16..].copy_from_slice(&self.auth);', '        m[..16].copy_from_slice(&self.auth);\n        m[16..].copy_from_slice(random);', '//tests/mesh:zephyr_provisioner_test'),
+ ('mesh: provisioning data decrypted without its mic', 'kernel/kcore/src/bluetooth/mesh/prov.rs', '.ccm_open(&self.session_key, &self.session_nonce, &[], &mut data, &params[25..])\n                {', '.ccm_open(&self.session_key, &self.session_nonce, &[], &mut data, &params[25..])\n                    && false\n                {', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: pb-adv fcs not checked', 'kernel/kcore/src/bluetooth/mesh/pb_adv.rs', 'if fcs(pdu) != rx.fcs {', 'if false {', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: pb-adv transaction taken twice', 'kernel/kcore/src/bluetooth/mesh/pb_adv.rs', '        if self.last_rx == Some(num) {\n            // Done already', '        if false {\n            // Done already', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: a model takes any application key', 'kernel/kcore/src/bluetooth/mesh/access.rs', '(_, SendKey::App(index)) => m.keys.contains(&Some(index)),', '(_, SendKey::App(_)) => true,', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: configuration under an application key', 'kernel/kcore/src/bluetooth/mesh/access.rs', '(model::CFG_SRV | model::CFG_CLI, _) => false,', '(model::CFG_SRV | model::CFG_CLI, _) => true,', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: onoff tid repeat done again', 'kernel/kcore/src/bluetooth/mesh/access.rs', 'if !again {', 'if true {', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: k2 privacy key from t2', 'kernel/kcore/src/bluetooth/mesh/crypto.rs', '(out[0][15] & 0x7f, out[1], out[2])', '(out[0][15] & 0x7f, out[1], out[1])', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: pecb without the iv index', 'kernel/kcore/src/bluetooth/mesh/crypto.rs', 'b[5..9].copy_from_slice(&iv_index.to_be_bytes());', '', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: advertising beside scanning woken late', 'kernel/kcore/src/bluetooth/ll.rs', 'let due = b.event_start.sub(WAKE_AHEAD_US);', 'let due = b.event_start.add(100_000);', '//kernel/kcore:kcore_bluetooth_test'),
+ ('mesh: advertising beside scanning refused', 'kernel/kcore/src/bluetooth/ll.rs', '            (State::Scanning(Scanning { initiate: None, .. }), true)\n                if self.adv_params.kind == AdvType::AdvNonconnInd && self.beside.is_none() =>', '            (State::Scanning(Scanning { initiate: None, .. }), true)\n                if false =>', '//kernel/kcore:kcore_bluetooth_test'),
 ]
 
 def host_test_limit(target):
