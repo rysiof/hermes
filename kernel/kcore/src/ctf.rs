@@ -120,8 +120,7 @@ impl Event<'_> {
             Event::SemaphoreGiveEnter { sem: object }
             | Event::SemaphoreGiveExit { sem: object }
             | Event::MutexUnlockEnter { mutex: object } => cursor.word(object),
-            Event::SemaphoreTakeEnter { sem: object, timeout }
-            | Event::MutexLockEnter { mutex: object, timeout } => {
+            Event::SemaphoreTakeEnter { sem: object, timeout } | Event::MutexLockEnter { mutex: object, timeout } => {
                 cursor.word(object);
                 cursor.word(timeout);
             }

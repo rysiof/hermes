@@ -19,6 +19,8 @@
 //! from what other threads and interrupts print.
 
 mod commands;
+#[cfg(CONFIG_SHELL_BACKEND_TELNET)]
+pub mod telnet;
 
 use crate::console::input;
 use crate::lock::{KCell, KernelGuard, Token};
@@ -43,36 +45,67 @@ pub type Handler = fn(&mut Shell, &[&str]) -> Result<(), i32>;
 /// A command in the linker section, from `shell_cmd!` or `shell_group!`.
 pub type Record = command::Command<Handler>;
 
-/// What's been typed so far, and where it stands on the screen. Reached with interrupts masked,
-/// because printing can come from anywhere and has to work around it.
-static STATE: KCell<Overlay<LINE, HISTORY>> = KCell::new(Overlay::new(hermes_config::SHELL_PROMPT));
+/// Where a shell runs: the console, or a telnet connection. Each has its own line and history.
+pub(crate) struct Port {
+    /// What's been typed so far, and where it stands on the screen. Reached with interrupts masked,
+    /// because printing can come from anywhere and has to work around it.
+    state: KCell<Overlay<LINE, HISTORY>>,
+    /// How long the line being typed is, for those who need to know if something's in progress.
+    typed: AtomicUsize,
+    /// Puts bytes out, with interrupts masked, so it can't wait.
+    put: fn(&[u8]),
+    /// Sends what `put` held back, once they're unmasked: a connection's send can wait.
+    drain: fn(),
+}
 
-/// How long the line being typed is, for those who need to know if something's in progress.
-static TYPED: AtomicUsize = AtomicUsize::new(0);
-
-struct Wire;
-
-impl Output for Wire {
-    fn put(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            CONSOLE.putc(byte);
+impl Port {
+    pub(crate) const fn new(put: fn(&[u8]), drain: fn()) -> Self {
+        Self {
+            state: KCell::new(Overlay::new(hermes_config::SHELL_PROMPT)),
+            typed: AtomicUsize::new(0),
+            put,
+            drain,
         }
+    }
+
+    /// Forgets the line being typed and the history, for a new session.
+    #[cfg(CONFIG_SHELL_BACKEND_TELNET)]
+    pub(crate) fn reset(&self) {
+        let mut guard = KernelGuard::lock();
+        *self.state.get(&mut guard.token) = Overlay::new(hermes_config::SHELL_PROMPT);
+        self.typed.store(0, Relaxed);
     }
 }
 
-/// Takes the prompt away if it's showing, ahead of something being printed.
+fn console_put(bytes: &[u8]) {
+    for &byte in bytes {
+        CONSOLE.putc(byte);
+    }
+}
+
+static CONSOLE_PORT: Port = Port::new(console_put, || {});
+
+struct Wire(&'static Port);
+
+impl Output for Wire {
+    fn put(&mut self, bytes: &[u8]) {
+        (self.0.put)(bytes);
+    }
+}
+
+/// Takes the prompt away if it's showing, ahead of something being printed on the console.
 pub(crate) fn before_output(token: &mut Token) {
-    STATE.get(token).begin_output(&mut Wire);
+    CONSOLE_PORT.state.get(token).begin_output(&mut Wire(&CONSOLE_PORT));
 }
 
 /// Puts the prompt back if that's possible now, given the last thing written.
 pub(crate) fn after_output(token: &mut Token, last: Option<u8>) {
-    STATE.get(token).end_output(last, &mut Wire);
+    CONSOLE_PORT.state.get(token).end_output(last, &mut Wire(&CONSOLE_PORT));
 }
 
-/// How long the line being typed is right now. Zero while a command runs.
+/// How long the line being typed on the console is right now. Zero while a command runs.
 pub fn typed_length() -> usize {
-    TYPED.load(Relaxed)
+    CONSOLE_PORT.typed.load(Relaxed)
 }
 
 const OUTPUT_LINE: usize = 160;
@@ -80,6 +113,7 @@ const OUTPUT_LINE: usize = 160;
 /// What a command writes to. Output goes out a line at a time, so nothing else can get into the
 /// middle of one, unless it's longer than this can hold.
 pub struct Shell {
+    port: &'static Port,
     pending: [u8; OUTPUT_LINE],
     length: usize,
     /// The last thing to go out didn't end a line, so the next is part of the same one.
@@ -87,8 +121,9 @@ pub struct Shell {
 }
 
 impl Shell {
-    const fn new() -> Self {
+    const fn new(port: &'static Port) -> Self {
         Self {
+            port,
             pending: [0; OUTPUT_LINE],
             length: 0,
             in_line: false,
@@ -100,15 +135,19 @@ impl Shell {
             return;
         }
         let bytes = &self.pending[..self.length];
-        let mut guard = KernelGuard::lock();
-        let state = STATE.get(&mut guard.token);
-        state.begin_output(&mut Wire);
-        if !self.in_line {
-            state.break_line(&mut Wire);
-        }
-        Wire.put(bytes);
+        let mut wire = Wire(self.port);
         let last = bytes.last().copied();
-        state.end_output(last, &mut Wire);
+        {
+            let mut guard = KernelGuard::lock();
+            let state = self.port.state.get(&mut guard.token);
+            state.begin_output(&mut wire);
+            if !self.in_line {
+                state.break_line(&mut wire);
+            }
+            wire.put(bytes);
+            state.end_output(last, &mut wire);
+        }
+        (self.port.drain)();
         self.in_line = last != Some(b'\n');
         self.length = 0;
     }
@@ -228,76 +267,110 @@ fn run(shell: &mut Shell, found: &'static Record, tokens: &[&str], from: usize) 
 }
 
 /// Tab: adds what's certain, and shows the choices if nothing is.
-fn complete() {
+fn complete(port: &'static Port) {
     let mut guard = KernelGuard::lock();
-    let state = STATE.get(&mut guard.token);
+    let state = port.state.get(&mut guard.token);
+    let mut wire = Wire(port);
     let mut before = [0; LINE];
     let length = state.editor.before_cursor().len();
     before[..length].copy_from_slice(state.editor.before_cursor());
     let before = &before[..length];
     let completion = command::complete(table(), before);
     match completion.matches {
-        0 => Wire.put(b"\x07"),
+        0 => wire.put(b"\x07"),
         1 => {
-            state.insert(completion.common.as_bytes(), &mut Wire);
-            state.insert(b" ", &mut Wire);
+            state.insert(completion.common.as_bytes(), &mut wire);
+            state.insert(b" ", &mut wire);
         }
         _ if completion.common.is_empty() => {
             // Leaves the line as it stands, and draws it afresh below the choices.
-            state.begin_list(&mut Wire);
+            state.begin_list(&mut wire);
             let mut first = true;
             command::for_each_candidate(table(), before, |word| {
                 if !core::mem::take(&mut first) {
-                    Wire.put(b"  ");
+                    wire.put(b"  ");
                 }
-                Wire.put(word.as_bytes());
+                wire.put(word.as_bytes());
             });
-            Wire.put(b"\r\n");
-            state.end_output(Some(b'\n'), &mut Wire);
+            wire.put(b"\r\n");
+            state.end_output(Some(b'\n'), &mut wire);
         }
-        _ => state.insert(completion.common.as_bytes(), &mut Wire),
+        _ => state.insert(completion.common.as_bytes(), &mut wire),
     }
 }
 
-fn start_editing() {
-    let mut guard = KernelGuard::lock();
-    STATE.get(&mut guard.token).start_editing(&mut Wire);
+fn start_editing(port: &'static Port) {
+    {
+        let mut guard = KernelGuard::lock();
+        port.state.get(&mut guard.token).start_editing(&mut Wire(port));
+    }
+    (port.drain)();
 }
 
-fn shell_main() {
-    let mut shell = Shell::new();
-    let mut line = [0; LINE];
-    start_editing();
-    loop {
-        let byte = input::read(Timeout::Forever).expect("waiting forever can't fail");
+/// A shell on a port, a byte at a time, from whatever reads its input.
+pub(crate) struct Session {
+    shell: Shell,
+    line: [u8; LINE],
+}
+
+impl Session {
+    pub(crate) const fn new(port: &'static Port) -> Self {
+        Self {
+            shell: Shell::new(port),
+            line: [0; LINE],
+        }
+    }
+
+    /// Shows the prompt.
+    pub(crate) fn start(&mut self) {
+        start_editing(self.shell.port);
+    }
+
+    /// Takes a byte that was typed, and runs the line if that ended it.
+    pub(crate) fn feed(&mut self, byte: u8) {
+        let port = self.shell.port;
         let event = {
             let mut guard = KernelGuard::lock();
-            let state = STATE.get(&mut guard.token);
-            let event = state.feed(byte, &mut Wire);
-            TYPED.store(state.editor.line().len(), Relaxed);
+            let state = port.state.get(&mut guard.token);
+            let event = state.feed(byte, &mut Wire(port));
+            port.typed.store(state.editor.line().len(), Relaxed);
             event
         };
+        (port.drain)();
         match event {
             Event::None => {}
             Event::Complete => {
-                complete();
-                let mut guard = KernelGuard::lock();
-                TYPED.store(STATE.get(&mut guard.token).editor.line().len(), Relaxed);
+                complete(port);
+                {
+                    let mut guard = KernelGuard::lock();
+                    port.typed
+                        .store(port.state.get(&mut guard.token).editor.line().len(), Relaxed);
+                }
+                (port.drain)();
             }
             Event::Line => {
                 let length = {
                     let mut guard = KernelGuard::lock();
-                    let state = STATE.get(&mut guard.token);
+                    let state = port.state.get(&mut guard.token);
                     state.stop_editing();
-                    state.editor.take_line(&mut line).len()
+                    state.editor.take_line(&mut self.line).len()
                 };
-                TYPED.store(0, Relaxed);
-                execute(&mut shell, &mut line[..length]);
-                shell.flush();
-                shell.in_line = false;
-                start_editing();
+                port.typed.store(0, Relaxed);
+                execute(&mut self.shell, &mut self.line[..length]);
+                self.shell.flush();
+                self.shell.in_line = false;
+                start_editing(port);
             }
         }
+    }
+}
+
+fn shell_main() {
+    let mut session = Session::new(&CONSOLE_PORT);
+    session.start();
+    loop {
+        let byte = input::read(Timeout::Forever).expect("waiting forever can't fail");
+        session.feed(byte);
     }
 }
 

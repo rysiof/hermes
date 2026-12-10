@@ -8,6 +8,7 @@ pub mod command;
 pub mod editor;
 pub mod overlay;
 pub mod parse;
+pub mod telnet;
 
 #[cfg(test)]
 mod terminal;

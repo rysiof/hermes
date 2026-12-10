@@ -28,7 +28,11 @@ fn message<'a>(index: usize, answer: &'a mut [u8]) -> &'a str {
 fn field<'a>(line: &'a str, key: &str) -> &'a str {
     let at = line.find(key).unwrap_or_else(|| panic!("no {key} in {line}"));
     let rest = &line[at + key.len()..];
-    if key == " msg=" { rest } else { rest.split(' ').next().unwrap() }
+    if key == " msg=" {
+        rest
+    } else {
+        rest.split(' ').next().unwrap()
+    }
 }
 
 static ISR_LOGGED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);

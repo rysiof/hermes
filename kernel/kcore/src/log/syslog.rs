@@ -72,9 +72,7 @@ pub fn write_message<W: Write + ?Sized>(record: &Record<'_>, tick_hz: u64, hostn
     out.write_str(" - - - ")?;
     match record.body {
         Body::Text { module, message, .. } => write!(out, "{}: {}", module, message)?,
-        Body::Dictionary {
-            module, site, args, ..
-        } => {
+        Body::Dictionary { module, site, args, .. } => {
             write!(out, "#{:04x}: #{:08x}", module, site)?;
             for arg in args {
                 out.write_char(' ')?;
@@ -127,7 +125,12 @@ mod tests {
 
     #[test]
     fn each_level_has_its_severity() {
-        for (level, pri) in [(Level::Error, 131), (Level::Warn, 132), (Level::Info, 134), (Level::Debug, 135)] {
+        for (level, pri) in [
+            (Level::Error, 131),
+            (Level::Warn, 132),
+            (Level::Info, 134),
+            (Level::Debug, 135),
+        ] {
             assert!(message(&text(level, 0, false, "x"), "h").starts_with(&std::format!("<{pri}>1 ")));
         }
     }

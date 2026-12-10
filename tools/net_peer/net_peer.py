@@ -30,6 +30,7 @@ import zlib
 
 import dtls_peer
 import syslog_peer
+import telnet_peer
 import tls_peer
 
 BIND_V4 = "127.0.0.1"
@@ -471,6 +472,12 @@ class Peer:
         if name == "tftp-written":
             data = self.written.get(words[1])
             return "none" if data is None else f"{len(data)} crc={zlib.crc32(data):08x}"
+        if name == "telnet":
+            # A session with the shell over telnet through hostfwd: words[2] is "negotiate" or "nc".
+            port = self.host_port("tcp", int(words[1]))
+            session = telnet_peer.negotiate if words[2] == "negotiate" else telnet_peer.with_nc
+            problems = session(port, words[3])
+            return "ok" if not problems else ("bad " + "; ".join(problems).replace("\n", " "))[:900]
         if name == "syslog":
             # The Nth message that came to the syslog port, as its parts, or why it isn't one.
             with self.lock:

@@ -6,6 +6,7 @@ py_library(
         "net_peer.py",
         "dtls_peer.py",
         "syslog_peer.py",
+        "telnet_peer.py",
         "tls_peer.py",
     ],
     data = ["//tools/net_peer/certs"],

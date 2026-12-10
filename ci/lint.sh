@@ -188,6 +188,15 @@ for board in "${boards[@]}"; do
             done
             ;;
     esac
+    # The shell over telnet, §7.76, on the boards its test runs on.
+    case "${board}" in
+        qemu_x86_64 | qemu_arm64 | qemu_riscv32 | qemu_riscv64)
+            bazel build --config=lint --keep_going \
+                "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_TCP=y,NET_SOCKETS=y,SHELL=y,SHELL_BACKEND_TELNET=y" \
+                //kernel:kernel || status=1
+            ;;
+    esac
     # Zephyr's CTF, §7.76: to RAM on every board, with threads and without, and to the UART chosen for it where
     # there is one.
     for extra in "TRACING=y,TRACING_CTF=y,TRACING_BACKEND_RAM=y,THREAD_NAME=y" \

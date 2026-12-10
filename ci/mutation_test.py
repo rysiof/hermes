@@ -2779,6 +2779,13 @@ MUTATIONS = [
  ('observe: syslog parser takes a version of 0', 'tools/net_peer/syslog_peer.py', 'rb"(?P<version>[1-9][0-9]{0,2}) "', 'rb"(?P<version>[0-9]{1,3}) "', '//tools/net_peer:syslog_peer_test'),
  ('observe: syslog parser takes any PRI', 'tools/net_peer/syslog_peer.py', '    if pri > 191:', '    if pri > 999:', '//tools/net_peer:syslog_peer_test'),
  ('observe: semihost log backend writes nothing', 'kernel/src/log/semihost.rs', 'Some(fd) if semihost::write(fd, line.as_bytes()).is_ok() => {}', 'Some(_) => {}', '//tests/logging:semihost_string_qemu_cortex_m3'),
+ ('observe: telnet doubled iac not data', 'kernel/kcore/src/shell/telnet.rs', '                    IAC => Input::Data(IAC),', '                    IAC => Input::None,', '//kernel/kcore:kcore_test'),
+ ('observe: telnet doubled iac starts a command', 'kernel/kcore/src/shell/telnet.rs', '                    IAC => Input::Data(IAC),', '                    IAC => {\n                        self.state = State::Iac;\n                        Input::None\n                    }', '//tests/net:telnet_qemu_x86_64'),
+ ('observe: telnet 255 not doubled going out', 'kernel/kcore/src/shell/telnet.rs', '        if byte == IAC {\n            out[written + 1] = IAC;\n        }\n        written += need;', '        written += 1;', '//kernel/kcore:kcore_test'),
+ ('observe: telnet answers what is already so', 'kernel/kcore/src/shell/telnet.rs', '        DO if ours => None,', '        DO if ours => Some(WILL),', '//tests/net:telnet_qemu_arm64'),
+ ('observe: telnet nul or lf after cr kept, which the editor then also has to drop', 'kernel/kcore/src/shell/telnet.rs', "                    0 | b'\\n' if after_cr => Input::None,\n", '', '//kernel/kcore:kcore_test'),
+ ('observe: telnet greeting without echo', 'kernel/kcore/src/shell/telnet.rs', 'pub const GREETING: [u8; 6] = [IAC, WILL, ECHO, IAC, WILL, SGA];', 'pub const GREETING: [u8; 6] = [IAC, WILL, SGA, IAC, WILL, SGA];', '//tests/net:telnet_qemu_riscv32'),
+ ('observe: telnet options other than ours accepted', 'kernel/kcore/src/shell/telnet.rs', '        DO => Some(WONT),', '        DO => Some(WILL),', '//tests/net:telnet_qemu_x86_64'),
  ('observe: ctf switch out not traced', 'kernel/src/tracing.rs', '            emit(Event::ThreadSwitchedOut {', '            let _ = (Event::ThreadSwitchedOut {', '//tests/services:ctf_uart_qemu_cortex_a15'),
 ]
 

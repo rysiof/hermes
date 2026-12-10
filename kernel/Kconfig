@@ -937,6 +937,30 @@ config SHELL_MAX_ARGS
 	range 1 64
 	default 16
 
+config SHELL_BACKEND_TELNET
+	bool "A second shell, over telnet, for one TCP connection at a time"
+	depends on NETWORKING && NET_TCP && NET_SOCKETS && (NET_IPV4 || NET_IPV6)
+	help
+	  Zephyr's telnet backend, with telnet's options negotiated: echo and
+	  suppressing go-ahead, nothing else. No login, as on the console.
+
+config SHELL_TELNET_PORT
+	int "The TCP port it listens on"
+	range 1 65535
+	default 23
+	depends on SHELL_BACKEND_TELNET
+
+config SHELL_TELNET_LINE_BUF_SIZE
+	int "Bytes of output held while interrupts are masked, before they're sent"
+	range 64 8192
+	default 1024
+	depends on SHELL_BACKEND_TELNET
+
+config SHELL_TELNET_CLIENT_TIMEOUT_MS
+	int "Milliseconds a client may keep output waiting before it's let go"
+	default 2000
+	depends on SHELL_BACKEND_TELNET
+
 config SHELL_CMD_KERNEL
 	bool "kernel threads, uptime and heap"
 	default y

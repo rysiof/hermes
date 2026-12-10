@@ -850,3 +850,26 @@ hermes_test(
     timeout_secs = 200,
     deps = ["//drivers"],
 )
+
+# The shell over telnet, SHELL_BACKEND_TELNET, from the host through hostfwd: a telnet client written from the RFCs,
+# and nc. See docs/DESIGN.md §7.76.
+hermes_test(
+    name = "telnet",
+    srcs = ["telnet.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "telnet.conf",
+    net_peer = True,
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off,hostfwd=tcp:127.0.0.1:0-:23",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac={peer_mac}",
+    ],
+    size = "medium",
+    timeout_secs = 200,
+    deps = ["//drivers"],
+)
