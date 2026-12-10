@@ -24,6 +24,7 @@ pub mod hci;
 pub mod host;
 pub mod l2cap;
 pub mod ll;
+pub mod mesh;
 pub mod pdu;
 pub mod smp;
 

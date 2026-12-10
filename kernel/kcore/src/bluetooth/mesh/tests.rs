@@ -1,0 +1,845 @@
+//! Mesh against the Mesh Profile specification's sample data, section 8, and nodes on a simulated advertising
+//! bearer: provisioning, configuration, relaying, segmentation, and each protection with what defeats it.
+//! kernel/crypto's AES, AES-CMAC and P-256 are the cryptography.
+
+use super::access::{model, op, status};
+use super::crypto::*;
+use super::prov::{self, ProvCrypto, ProvData};
+use super::transport::{self, Key};
+use super::*;
+use std::vec::Vec;
+
+const C: Crypto = Crypto {
+    aes: hermes_crypto::aes::encrypt_block,
+    cmac: hermes_crypto::cmac::aes_cmac,
+};
+
+std::thread_local! {
+    static SEED: core::cell::Cell<u64> = const { core::cell::Cell::new(0x9e37_79b9_7f4a_7c15) };
+}
+
+fn random(out: &mut [u8]) {
+    SEED.with(|s| {
+        for b in out.iter_mut() {
+            let mut x = s.get();
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            s.set(x);
+            *b = (x >> 24) as u8;
+        }
+    });
+}
+
+const PC: ProvCrypto = ProvCrypto {
+    mesh: C,
+    public_key: hermes_crypto::p256::ecdh_public_key,
+    dh: hermes_crypto::p256::ecdh,
+    random,
+};
+
+fn hex(s: &str) -> Vec<u8> {
+    let s: std::string::String = s.split_whitespace().collect();
+    (0..s.len() / 2)
+        .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+        .collect()
+}
+
+fn h16(s: &str) -> [u8; 16] {
+    hex(s).try_into().unwrap()
+}
+
+// Section 8.1 and 8.2: the toolbox and the keys.
+
+#[test]
+fn s1_k1_k2_k3_and_k4_are_the_specifications() {
+    // 8.1.1 to 8.1.6.
+    assert_eq!(C.s1(b"test"), h16("b73cefbd641ef2ea598c2b6efb62f79c"));
+    assert_eq!(
+        C.k1(&hex("3216d1509884b533248541792b877f98"), &C.s1(b"salt"), &C.s1(b"info")),
+        h16("f6ed15a8934afbe7d83e8dcb57fcf5d7")
+    );
+    let n = h16("f7a2a44f8e8a8029064f173ddc1e2b00");
+    let (nid, enc, privacy) = C.k2(&n, &[0]);
+    assert_eq!(nid, 0x7f);
+    assert_eq!(enc, h16("9f589181a0f50de73c8070c7a6d27f46"));
+    assert_eq!(privacy, h16("4c715bd4a64b938f99b453351653124f"));
+    // The friendship credentials' P, which nothing here sends with, but k2 takes.
+    let (nid, enc, privacy) = C.k2(&n, &hex("010203040506070809"));
+    assert_eq!(nid, 0x73);
+    assert_eq!(enc, h16("11efec0642774992510fb5929646df49"));
+    assert_eq!(privacy, h16("d4d7cc0dfa772d836a8df9df5510d7a7"));
+    assert_eq!(C.k3(&n).to_vec(), hex("ff046958233db014"));
+    assert_eq!(C.k4(&h16("3216d1509884b533248541792b877f98")), 0x38);
+}
+
+#[test]
+fn a_network_keys_material_is_the_specifications() {
+    // 8.2.1 to 8.2.6.
+    assert_eq!(C.k4(&h16("63964771734fbd76e3b40519d1d94a48")), 0x26);
+    let net = h16("7dd7364cd842ad18c17c2b820c84c3d6");
+    let k = NetKeys::derive(&C, &net);
+    assert_eq!(k.nid, 0x68);
+    assert_eq!(k.encryption, h16("0953fa93e7caac9638f58820220a398e"));
+    assert_eq!(k.privacy, h16("8b84eedec100067d670971dd2aa700cf"));
+    assert_eq!(k.network_id.to_vec(), hex("3ecaff672f673370"));
+    assert_eq!(k.beacon, h16("5423d967da639a99cb02231a83f7d254"));
+    assert_eq!(
+        C.k1(&net, &C.s1(b"nkik"), b"id128\x01"),
+        h16("84396c435ac48560b5965385253e210c")
+    );
+}
+
+fn sample_keys() -> NetKeys {
+    NetKeys::derive(&C, &h16("7dd7364cd842ad18c17c2b820c84c3d6"))
+}
+
+const SAMPLE_IV: u32 = 0x1234_5678;
+
+fn pdu(ctl: bool, ttl: u8, seq: u32, src: u16, dst: u16, transport: &str) -> net::NetPdu {
+    net::NetPdu {
+        ctl,
+        ttl,
+        seq,
+        src,
+        dst,
+        transport: Buf::from_slice(&hex(transport)).unwrap(),
+    }
+}
+
+#[test]
+fn network_pdus_are_the_specifications_both_ways() {
+    let k = sample_keys();
+    // 8.3.1, a control message with a 64-bit NetMIC; 8.3.6's two segments; 8.3.7, a Segment Acknowledgment relayed.
+    let cases = [
+        (
+            pdu(true, 0, 0x000001, 0x1201, 0xfffd, "034b50057e400000010000"),
+            "68eca487516765b5e5bfdacbaf6cb7fb6bff871f035444ce83a670df",
+        ),
+        (
+            pdu(false, 4, 0x3129ab, 0x0003, 0x1201, "8026ac01ee9dddfd2169326d23f3afdf"),
+            "68cab5c5348a230afba8c63d4e686364979deaf4fd40961145939cda0e",
+        ),
+        (
+            pdu(false, 4, 0x3129ac, 0x0003, 0x1201, "8026ac21cfdc18c52fdef772e0e17308"),
+            "681615b5dd4a846cae0c032bf0746f44f1b8cc8ce5edc57e55beed49c0",
+        ),
+        (
+            pdu(true, 0x0b, 0x014835, 0x2345, 0x0003, "00a6ac00000002"),
+            "68e476b5579c980d0d730f94d7f3509df987bb417eb7c05f",
+        ),
+    ];
+    for (p, wire) in cases {
+        let encoded = net::encode(&C, &k, SAMPLE_IV, &p).unwrap();
+        assert_eq!(encoded.as_slice(), hex(wire).as_slice(), "{p:?}");
+        let (decoded, iv) = net::decode(&C, &k, SAMPLE_IV, &hex(wire)).unwrap();
+        assert_eq!((decoded, iv), (p, SAMPLE_IV));
+    }
+    // 8.3.7's acknowledgment, taken apart.
+    assert_eq!(
+        transport::Lower::parse(true, &hex("00a6ac00000002")),
+        Some(transport::Lower::Ack {
+            obo: true,
+            seq_zero: 0x09ab,
+            block: 2
+        })
+    );
+}
+
+#[test]
+fn a_segmented_device_key_message_is_the_specifications() {
+    // 8.3.6: Config AppKey Add under the device key, its two segments as above.
+    let dev = Key::Device(h16("9d6dd0e96eb25dc19a40ed9914f8f03f"));
+    let access = hex("0056341263964771734fbd76e3b40519d1d94a48");
+    let upper = transport::seal(&C, &dev, 0x3129ab, 0x0003, 0x1201, SAMPLE_IV, &access).unwrap();
+    assert_eq!(
+        upper.as_slice(),
+        hex("ee9dddfd2169326d23f3afdfcfdc18c52fdef772e0e17308").as_slice()
+    );
+    assert_eq!(
+        transport::segment(false, 0, 0x09ab, 0, upper.as_slice()).as_slice(),
+        hex("8026ac01ee9dddfd2169326d23f3afdf").as_slice()
+    );
+    assert_eq!(
+        transport::segment(false, 0, 0x09ab, 1, upper.as_slice()).as_slice(),
+        hex("8026ac21cfdc18c52fdef772e0e17308").as_slice()
+    );
+    let opened = transport::open(&C, &dev, false, 0x3129ab, 0x0003, 0x1201, SAMPLE_IV, upper.as_slice());
+    assert_eq!(opened.unwrap().as_slice(), access.as_slice());
+    // SeqAuth from the second segment's SEQ.
+    assert_eq!(transport::seq_auth(0x3129ac, 0x09ab), 0x3129ab);
+    // AppKey Add's indexes: 8.3.6's 0x456 and 0x123.
+    assert_eq!(access::unpack_indexes(&access[1..4]), (0x456, 0x123));
+    assert_eq!(access::pack_indexes(0x456, 0x123).to_vec(), access[1..4].to_vec());
+}
+
+#[test]
+fn an_application_key_message_with_additional_data_is_the_specifications() {
+    // 8.3.22: to a virtual address, its label UUID the CCM's additional data, under an application key, at the IV
+    // index before. Virtual addresses aren't taken here, but the CCM's additional data is this.
+    let key = h16("63964771734fbd76e3b40519d1d94a48");
+    let nonce: [u8; 13] = hex("010007080b1234b52912345677").try_into().unwrap();
+    assert_eq!(
+        access_nonce(NONCE_APPLICATION, false, 0x07080b, 0x1234, 0xb529, 0x1234_5677),
+        nonce
+    );
+    let label = hex("0073e7e4d8b9440faf8415df4c56c0e1");
+    let mut data = hex("d50a0048656c6c6f");
+    let mut mic = [0u8; 4];
+    C.ccm_seal(&key, &nonce, &label, &mut data, &mut mic);
+    assert_eq!(data, hex("3871b904d4315263"));
+    assert_eq!(mic.to_vec(), hex("16ca48a0"));
+    assert!(C.ccm_open(&key, &nonce, &label, &mut data, &mic));
+    assert_eq!(data, hex("d50a0048656c6c6f"));
+    let k = sample_keys();
+    let p = pdu(false, 3, 0x07080b, 0x1234, 0xb529, "663871b904d431526316ca48a0");
+    assert_eq!(
+        net::encode(&C, &k, 0x1234_5677, &p).unwrap().as_slice(),
+        hex("e8d85caecef1e3ed31f3fdcf88a411135fea55df730b6b28e255").as_slice()
+    );
+    // A node at 0x12345678 takes it by its IVI as the IV index before.
+    let wire = hex("e8d85caecef1e3ed31f3fdcf88a411135fea55df730b6b28e255");
+    assert_eq!(net::decode(&C, &k, 0x1234_5678, &wire).map(|d| d.1), Some(0x1234_5677));
+}
+
+#[test]
+fn the_secure_network_beacons_authentication_is_the_specifications() {
+    // 8.4.3.
+    let auth = beacon_auth(&C, &sample_keys(), 0, SAMPLE_IV);
+    assert_eq!(auth.to_vec(), hex("8ea261582f364f6f"));
+}
+
+#[test]
+fn the_fcs_is_ts_27_010s() {
+    // TS 27.010's own example, 07.10's: address 0x03, control 0x3f, length 0x01.
+    assert_eq!(fcs(&[0x03, 0x3f, 0x01]), 0x1c);
+}
+
+#[test]
+fn a_bad_mic_a_bad_byte_or_another_nid_is_refused() {
+    let k = sample_keys();
+    let wire = hex("68eca487516765b5e5bfdacbaf6cb7fb6bff871f035444ce83a670df");
+    assert!(net::decode(&C, &k, SAMPLE_IV, &wire).is_some());
+    for i in 7..wire.len() {
+        let mut w = wire.clone();
+        w[i] ^= 0x10;
+        assert!(net::decode(&C, &k, SAMPLE_IV, &w).is_none(), "byte {i}");
+    }
+    let mut w = wire.clone();
+    w[0] ^= 0x01;
+    assert!(net::decode(&C, &k, SAMPLE_IV, &w).is_none());
+    // Another network's key.
+    let other = NetKeys::derive(&C, &h16("f7a2a44f8e8a8029064f173ddc1e2b00"));
+    assert!(net::decode(&C, &other, SAMPLE_IV, &wire).is_none());
+}
+
+#[test]
+fn the_replay_list_takes_only_newer_and_the_cache_only_new() {
+    let mut rpl: net::Rpl<2> = net::Rpl::new();
+    assert!(rpl.accept(1, 5, 10));
+    assert!(!rpl.accept(1, 5, 10));
+    assert!(!rpl.accept(1, 5, 9));
+    assert!(rpl.accept(1, 5, 11));
+    assert!(!rpl.accept(1, 4, 100));
+    assert!(rpl.accept(1, 6, 0));
+    assert!(rpl.accept(2, 0, 0));
+    // Full: a third source isn't taken.
+    assert!(!rpl.accept(3, 0, 0));
+    let mut cache: net::Cache<2> = net::Cache::new();
+    assert!(!cache.check_and_add(1, 1));
+    assert!(cache.check_and_add(1, 1));
+    assert!(!cache.check_and_add(1, 2));
+    assert!(!cache.check_and_add(1, 3));
+    // Forgotten, in a cache of two.
+    assert!(!cache.check_and_add(1, 1));
+}
+
+// Nodes on a simulated advertising bearer.
+
+const NODE_MODELS: &[u16] = &[model::CFG_SRV, model::HEALTH_SRV, model::ONOFF_SRV, model::ONOFF_CLI];
+const PROV_MODELS: &[u16] = &[model::CFG_SRV, model::CFG_CLI, model::HEALTH_SRV, model::ONOFF_CLI];
+
+fn config(models: &'static [u16], static_oob: Option<[u8; 16]>) -> Config {
+    Config {
+        crypto: Some(PC),
+        cid: 0x05f1,
+        pid: 1,
+        vid: 2,
+        models,
+        relay: true,
+        static_oob,
+    }
+}
+
+const NET_KEY: [u8; 16] = [0x11; 16];
+const APP_KEY: [u8; 16] = [0x22; 16];
+
+/// Nodes, each hearing those it's next to, in steps of virtual time, every advertisement lost with some odds.
+struct Air {
+    nodes: Vec<Mesh>,
+    near: Vec<Vec<bool>>,
+    now: u32,
+    loss: u32,
+    lost: u64,
+    /// Each node's events, as they came.
+    events: Vec<Vec<Event>>,
+    /// What each node sent, every transmission, for a test to count or replay.
+    sent: Vec<Vec<AdData>>,
+}
+
+impl Air {
+    fn new(nodes: Vec<Mesh>) -> Self {
+        let n = nodes.len();
+        Self {
+            nodes,
+            near: (0..n).map(|i| (0..n).map(|j| i != j).collect()).collect(),
+            now: 1000,
+            loss: 0,
+            lost: 0,
+            events: (0..n).map(|_| Vec::new()).collect(),
+            sent: (0..n).map(|_| Vec::new()).collect(),
+        }
+    }
+
+    fn lose(&mut self) -> bool {
+        if self.loss == 0 {
+            return false;
+        }
+        let mut b = [0u8; 4];
+        random(&mut b);
+        u32::from_le_bytes(b) % 100 < self.loss
+    }
+
+    fn run(&mut self, ms: u32) {
+        let end = self.now + ms;
+        while self.now < end {
+            self.now += 5;
+            for i in 0..self.nodes.len() {
+                self.nodes[i].tick(self.now);
+                while let Some(adv) = self.nodes[i].take_adv() {
+                    for _ in 0..adv.transmits {
+                        self.sent[i].push(adv.data);
+                        for j in 0..self.nodes.len() {
+                            if !self.near[i][j] {
+                                continue;
+                            }
+                            if self.lose() {
+                                self.lost += 1;
+                                continue;
+                            }
+                            self.nodes[j].received(adv.data.as_slice(), self.now);
+                        }
+                    }
+                }
+                while let Some(e) = self.nodes[i].take_event() {
+                    self.events[i].push(e);
+                }
+            }
+        }
+    }
+
+    fn run_until(&mut self, limit_ms: u32, mut done: impl FnMut(&Self) -> bool) -> bool {
+        let end = self.now + limit_ms;
+        while self.now < end {
+            self.run(10);
+            if done(self) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn saw(&self, i: usize, f: impl Fn(&Event) -> bool) -> bool {
+        self.events[i].iter().any(f)
+    }
+
+    fn count(&self, i: usize, f: impl Fn(&Event) -> bool) -> usize {
+        self.events[i].iter().filter(|e| f(e)).count()
+    }
+}
+
+fn uuid(n: u8) -> [u8; 16] {
+    [n; 16]
+}
+
+/// A provisioner at 0x0001, provisioned by itself, with an application key, and its OnOff Client bound to it.
+fn provisioner() -> Mesh {
+    let mut m = Mesh::new(config(PROV_MODELS, None));
+    let data = ProvData {
+        net_key: NET_KEY,
+        key_index: 0,
+        flags: 0,
+        iv_index: 0x0102_0304,
+        address: 1,
+    };
+    assert!(m.provision(data, [0x33; 16], 0));
+    assert_eq!(m.app_key_add(0, 0, APP_KEY), status::SUCCESS);
+    assert_eq!(m.bind(model::ONOFF_CLI, 0), status::SUCCESS);
+    m
+}
+
+fn device(n: u8) -> Mesh {
+    let mut m = Mesh::new(config(NODE_MODELS, None));
+    m.prov_enable(uuid(n), 0);
+    m
+}
+
+/// Provisions node `i` from node 0 over PB-ADV.
+fn provision(air: &mut Air, i: usize) -> u16 {
+    let u = air.nodes[i].uuid();
+    assert!(air.run_until(8000, |a| a.saw(0, |e| *e == Event::UnprovisionedBeacon { uuid: u })));
+    let now = air.now;
+    assert!(air.nodes[0].provision_adv(u, 0x1000 + i as u32, now));
+    assert!(
+        air.run_until(60_000, |a| a.saw(i, |e| matches!(e, Event::Provisioned { .. }))
+            && a.saw(0, |e| matches!(e, Event::NodeAdded { .. }))),
+        "{:?} {:?}",
+        air.events[0],
+        air.events[i]
+    );
+    let address = air.nodes[i].address();
+    assert!(air.events[0].contains(&Event::NodeAdded { address, elements: 1 }));
+    assert_eq!(air.nodes[0].node(address).unwrap().dev_key, air.nodes[i].dev_key);
+    address
+}
+
+fn config_status(air: &mut Air, from: u16, opcode: u16) -> u8 {
+    let mut got = None;
+    air.run_until(20_000, |a| {
+        got = a.events[0].iter().rev().find_map(|e| match *e {
+            Event::ConfigStatus { src, opcode: o, status } if src == from && o == opcode => Some(status),
+            _ => None,
+        });
+        got.is_some()
+    });
+    got.unwrap_or_else(|| panic!("no status {opcode:#06x} from {from:#06x}: {:?}", air.events[0]))
+}
+
+/// Gives node `addr` the application key and binds its OnOff Server to it, from node 0.
+fn configure(air: &mut Air, addr: u16) {
+    assert!(air.nodes[0].cfg_app_key_add(addr, 0, 0, &APP_KEY));
+    assert_eq!(config_status(air, addr, op::APP_KEY_STATUS), status::SUCCESS);
+    air.run(1000);
+    assert!(air.nodes[0].cfg_mod_app_bind(addr, addr, 0, model::ONOFF_SRV));
+    assert_eq!(config_status(air, addr, op::MOD_APP_STATUS), status::SUCCESS);
+}
+
+#[test]
+fn a_provisioner_provisions_configures_and_switches_a_node() {
+    let mut air = Air::new(std::vec![provisioner(), device(7)]);
+    let addr = provision(&mut air, 1);
+    assert_eq!(addr, 2);
+    // AppKey Add is segmented, two segments, acknowledged; Composition Data Status comes back in three.
+    configure(&mut air, addr);
+    assert!(air.nodes[0].cfg_comp_data_get(addr));
+    assert_eq!(config_status(&mut air, addr, op::COMP_DATA_STATUS), status::SUCCESS);
+    let comp = air.nodes[0].composition().unwrap();
+    assert_eq!(comp.0, addr);
+    assert_eq!(comp.1, air.nodes[1].composition_data().as_slice());
+    // Binding the Configuration Server is refused.
+    assert!(air.nodes[0].cfg_mod_app_bind(addr, addr, 0, model::CFG_SRV));
+    air.run(100);
+    assert_eq!(config_status(&mut air, addr, op::MOD_APP_STATUS), status::CANNOT_BIND);
+    // Generic OnOff Set, acknowledged, and its status.
+    assert!(air.nodes[0].onoff_set(addr, true, 1, true));
+    assert!(air.run_until(5000, |a| a.saw(0, |e| *e == Event::OnOffStatus { src: addr, on: true })));
+    assert!(air.nodes[1].onoff());
+    assert!(air.saw(1, |e| *e == Event::OnOffSet { src: 1, on: true }));
+    // The same TID again within 6 s isn't done again, but is answered.
+    air.nodes[1].onoff = false;
+    assert!(air.nodes[0].onoff_set(addr, true, 1, true));
+    air.run(2000);
+    assert!(!air.nodes[1].onoff());
+    assert_eq!(air.count(1, |e| matches!(e, Event::OnOffSet { .. })), 1);
+    assert!(air.nodes[0].onoff_set(addr, false, 2, false));
+    air.run(2000);
+    assert_eq!(air.count(1, |e| matches!(e, Event::OnOffSet { .. })), 2);
+}
+
+#[test]
+fn provisioning_and_configuration_get_through_a_lossy_air() {
+    let mut air = Air::new(std::vec![provisioner(), device(9)]);
+    air.loss = 30;
+    let addr = provision(&mut air, 1);
+    configure(&mut air, addr);
+    assert!(air.nodes[0].cfg_comp_data_get(addr));
+    assert_eq!(config_status(&mut air, addr, op::COMP_DATA_STATUS), status::SUCCESS);
+    assert!(air.lost > 20, "{}", air.lost);
+}
+
+#[test]
+fn a_wrong_static_oob_value_fails_the_confirmation() {
+    let mut p = Mesh::new(config(PROV_MODELS, Some([1; 16])));
+    let data = ProvData {
+        net_key: NET_KEY,
+        key_index: 0,
+        flags: 0,
+        iv_index: 0,
+        address: 1,
+    };
+    assert!(p.provision(data, [0; 16], 0));
+    let mut d = Mesh::new(config(NODE_MODELS, Some([2; 16])));
+    d.prov_enable(uuid(3), 0);
+    let mut air = Air::new(std::vec![p, d]);
+    let now = air.now;
+    assert!(air.nodes[0].provision_adv(uuid(3), 77, now));
+    assert!(
+        air.run_until(30_000, |a| a.saw(0, |e| matches!(e, Event::ProvisioningFailed { .. }))
+            || a.saw(1, |e| matches!(e, Event::ProvisioningFailed { .. })))
+    );
+    air.run(3000);
+    assert!(!air.nodes[1].is_provisioned());
+    assert!(air.saw(1, |e| *e
+        == Event::ProvisioningFailed {
+            reason: prov::error::CONFIRMATION_FAILED
+        }));
+    // The same value both ends: it goes.
+    let mut p = Mesh::new(config(PROV_MODELS, Some([1; 16])));
+    assert!(p.provision(data, [0; 16], 0));
+    let mut d = Mesh::new(config(NODE_MODELS, Some([1; 16])));
+    d.prov_enable(uuid(3), 0);
+    let mut air = Air::new(std::vec![p, d]);
+    let now = air.now;
+    assert!(air.nodes[0].provision_adv(uuid(3), 78, now));
+    assert!(air.run_until(30_000, |a| a.nodes[1].is_provisioned()));
+}
+
+/// A device's session, driven by hand: what a provisioner that misbehaves gets.
+fn device_session() -> prov::Session {
+    let mut s = prov::Session::device(prov::capabilities(1, false), [0; 16]);
+    assert_eq!(s.received(&PC, &[prov::pdu::INVITE, 0]), prov::Outcome::Continue);
+    assert_eq!(s.take().unwrap().as_slice()[0], prov::pdu::CAPABILITIES);
+    assert_eq!(
+        s.received(&PC, &[prov::pdu::START, 0, 0, 0, 0, 0]),
+        prov::Outcome::Continue
+    );
+    s
+}
+
+/// A provisioner's public key, from a secret of its own, as a Public Key PDU.
+fn provisioner_key() -> [u8; 65] {
+    let pk = hermes_crypto::p256::ecdh_public_key(&[5; 32]).unwrap();
+    let mut msg = [prov::pdu::PUBLIC_KEY; 65];
+    msg[1..].copy_from_slice(&pk);
+    msg
+}
+
+#[test]
+fn a_device_refuses_its_own_key_or_confirmation_reflected() {
+    // A provisioner can't know the device's key or confirmation unless it reflects them; one made to, by running
+    // the device's session twice from the same random numbers, is refused.
+    let seed = 0x1234_5678_9abc_def0;
+    SEED.with(|s| s.set(seed));
+    let mut a = device_session();
+    assert_eq!(a.received(&PC, &provisioner_key()), prov::Outcome::Continue);
+    let device_key = a.take().unwrap();
+    assert_eq!(a.received(&PC, &[prov::pdu::CONFIRMATION; 17]), prov::Outcome::Continue);
+    let device_conf = a.take().unwrap();
+    // Its own key back.
+    SEED.with(|s| s.set(seed));
+    let mut b = device_session();
+    assert_eq!(
+        b.received(&PC, device_key.as_slice()),
+        prov::Outcome::Failed(prov::error::INVALID_FORMAT)
+    );
+    // Its own confirmation back.
+    SEED.with(|s| s.set(seed));
+    let mut c = device_session();
+    assert_eq!(c.received(&PC, &provisioner_key()), prov::Outcome::Continue);
+    let _ = c.take();
+    assert_eq!(
+        c.received(&PC, device_conf.as_slice()),
+        prov::Outcome::Failed(prov::error::CONFIRMATION_FAILED)
+    );
+}
+
+#[test]
+fn a_device_refuses_a_random_that_isnt_what_was_confirmed() {
+    let mut s = device_session();
+    assert_eq!(s.received(&PC, &provisioner_key()), prov::Outcome::Continue);
+    let _ = s.take();
+    assert_eq!(s.received(&PC, &[prov::pdu::CONFIRMATION; 17]), prov::Outcome::Continue);
+    let _ = s.take();
+    assert_eq!(
+        s.received(&PC, &[prov::pdu::RANDOM; 17]),
+        prov::Outcome::Failed(prov::error::CONFIRMATION_FAILED)
+    );
+    assert_eq!(
+        s.take().unwrap().as_slice(),
+        &[prov::pdu::FAILED, prov::error::CONFIRMATION_FAILED]
+    );
+    // A PDU out of turn.
+    let mut s = device_session();
+    assert_eq!(
+        s.received(&PC, &[prov::pdu::RANDOM; 17]),
+        prov::Outcome::Failed(prov::error::UNEXPECTED_PDU)
+    );
+}
+
+#[test]
+fn a_provisioner_refuses_a_random_its_device_didnt_commit_to() {
+    let data = ProvData {
+        net_key: NET_KEY,
+        key_index: 0,
+        flags: 0,
+        iv_index: 0,
+        address: 5,
+    };
+    for corrupt in [false, true] {
+        let mut p = prov::Session::provisioner(data, 0, None);
+        let mut d = prov::Session::device(prov::capabilities(1, false), [0; 16]);
+        let mut outcome = (prov::Outcome::Continue, prov::Outcome::Continue);
+        // Each end's PDUs to the other's, until neither has any; the device's Random corrupted if asked.
+        for _ in 0..10 {
+            while let Some(m) = p.take() {
+                outcome.1 = d.received(&PC, m.as_slice());
+            }
+            while let Some(mut m) = d.take() {
+                if corrupt && m.as_slice()[0] == prov::pdu::RANDOM {
+                    let mut b = [0u8; 17];
+                    b.copy_from_slice(m.as_slice());
+                    b[9] ^= 1;
+                    m = Buf::from_slice(&b).unwrap();
+                }
+                outcome.0 = p.received(&PC, m.as_slice());
+            }
+        }
+        if corrupt {
+            assert_eq!(outcome.0, prov::Outcome::Failed(prov::error::CONFIRMATION_FAILED));
+        } else {
+            let prov::Outcome::Complete { dev_key, elements: 1 } = outcome.0 else {
+                panic!("{outcome:?}")
+            };
+            let prov::Outcome::Provisioned {
+                data: got,
+                dev_key: theirs,
+            } = outcome.1
+            else {
+                panic!("{outcome:?}")
+            };
+            assert_eq!((got, theirs), (data, dev_key));
+        }
+    }
+}
+
+#[test]
+fn a_relay_carries_a_message_down_a_line_and_ttl_runs_out() {
+    // 0 provisions 1, 2 and 3, each next to the one before: 0 - 1 - 2 - 3.
+    let nodes = std::vec![provisioner(), device(1), device(2), device(3)];
+    let mut air = Air::new(nodes);
+    let mut addrs = std::vec![1u16];
+    for i in 1..4 {
+        addrs.push(provision(&mut air, i));
+        configure(&mut air, addrs[i]);
+    }
+    // Now only neighbours hear each other.
+    for i in 0..4 {
+        for j in 0..4 {
+            air.near[i][j] = i.abs_diff(j) == 1;
+        }
+    }
+    let far = addrs[3];
+    assert!(air.nodes[0].onoff_set(far, true, 9, true));
+    assert!(air.run_until(5000, |a| a.saw(0, |e| *e == Event::OnOffStatus { src: far, on: true })));
+    // TTL 2 reaches 1, which relays it at TTL 1, so 2 takes it and relays it no further: 3 never sees it.
+    let before = air.count(3, |e| matches!(e, Event::OnOffSet { .. }));
+    let m = access::message(op::ONOFF_SET_UNACK, &[0, 10]);
+    assert!(air.nodes[0].send_access(addrs[2], SendKey::App(0), Some(2), m.as_slice()));
+    assert!(air.nodes[0].send_access(
+        far,
+        SendKey::App(0),
+        Some(2),
+        access::message(op::ONOFF_SET_UNACK, &[0, 11]).as_slice()
+    ));
+    air.run(2000);
+    assert!(air.saw(2, |e| *e == Event::OnOffSet { src: 1, on: false }));
+    assert_eq!(air.count(3, |e| matches!(e, Event::OnOffSet { .. })), before);
+    assert!(air.nodes[3].onoff());
+    // With TTL 3 it gets there.
+    assert!(air.nodes[0].send_access(
+        far,
+        SendKey::App(0),
+        Some(3),
+        access::message(op::ONOFF_SET_UNACK, &[0, 12]).as_slice()
+    ));
+    air.run(2000);
+    assert!(!air.nodes[3].onoff());
+    // The relays off: nothing gets past 1.
+    air.nodes[1].set_relay(false);
+    assert!(air.nodes[0].onoff_set(far, true, 13, false));
+    air.run(2000);
+    assert!(!air.nodes[3].onoff());
+}
+
+#[test]
+fn a_relay_relays_each_message_once_however_often_it_hears_it() {
+    // 0 and two relays that all hear each other: each relay hears the message from 0, and from the other relay,
+    // three times each, and relays it once.
+    let mut air = Air::new(std::vec![provisioner(), device(1), device(2)]);
+    let a1 = provision(&mut air, 1);
+    let a2 = provision(&mut air, 2);
+    configure(&mut air, a1);
+    configure(&mut air, a2);
+    air.run(15_000);
+    let sent: Vec<usize> = (0..3).map(|i| air.sent[i].len()).collect();
+    // To a group nobody's subscribed to, so that only relaying sends anything.
+    let m = access::message(op::ONOFF_SET_UNACK, &[1, 50]);
+    assert!(air.nodes[0].send_access(0xc123, SendKey::App(0), Some(5), m.as_slice()));
+    air.run(3000);
+    for i in 1..3 {
+        let relayed = air.sent[i][sent[i]..]
+            .iter()
+            .filter(|d| d.as_slice()[1] == AD_MESSAGE)
+            .count();
+        assert_eq!(relayed, usize::from(RELAY_TRANSMITS), "node {i}");
+    }
+}
+
+#[test]
+fn an_old_message_replayed_is_dropped_by_the_replay_list() {
+    let mut air = Air::new(std::vec![provisioner(), device(4)]);
+    let addr = provision(&mut air, 1);
+    configure(&mut air, addr);
+    air.run(15_000);
+    // An unacknowledged OnOff Set, captured off the air.
+    let mark = air.sent[0].len();
+    assert!(air.nodes[0].onoff_set(addr, true, 1, false));
+    air.run(500);
+    let captured = air.sent[0][mark];
+    assert!(air.nodes[1].onoff());
+    // More than the message cache holds, so it's forgotten there.
+    for t in 0..(MSG_CACHE_SIZE as u8 + 4) {
+        assert!(air.nodes[0].onoff_set(addr, t % 2 == 0, 100 + t, false));
+        air.run(200);
+    }
+    air.nodes[1].onoff = false;
+    // Long enough that its TID isn't what stops it.
+    air.run(10_000);
+    let n = air.count(1, |e| matches!(e, Event::OnOffSet { .. }));
+    let now = air.now;
+    air.nodes[1].received(captured.as_slice(), now);
+    air.run(100);
+    assert_eq!(air.count(1, |e| matches!(e, Event::OnOffSet { .. })), n);
+    assert!(!air.nodes[1].onoff());
+}
+
+#[test]
+fn a_model_takes_only_a_key_its_bound_to() {
+    let mut air = Air::new(std::vec![provisioner(), device(5)]);
+    let addr = provision(&mut air, 1);
+    // The key added, but the OnOff Server not bound to it.
+    assert!(air.nodes[0].cfg_app_key_add(addr, 0, 0, &APP_KEY));
+    assert_eq!(config_status(&mut air, addr, op::APP_KEY_STATUS), status::SUCCESS);
+    air.run(1000);
+    assert!(air.nodes[0].onoff_set(addr, true, 1, true));
+    air.run(3000);
+    assert!(!air.nodes[1].onoff());
+    assert!(!air.saw(0, |e| matches!(e, Event::OnOffStatus { .. })));
+    // Bound, it does.
+    assert!(air.nodes[0].cfg_mod_app_bind(addr, addr, 0, model::ONOFF_SRV));
+    assert_eq!(config_status(&mut air, addr, op::MOD_APP_STATUS), status::SUCCESS);
+    assert!(air.nodes[0].onoff_set(addr, true, 2, true));
+    assert!(air.run_until(3000, |a| a.saw(0, |e| matches!(e, Event::OnOffStatus { on: true, .. }))));
+    // Configuration under an application key isn't taken.
+    let m = access::message(op::DEFAULT_TTL_GET, &[]);
+    assert!(air.nodes[0].send_access(addr, SendKey::App(0), None, m.as_slice()));
+    air.run(2000);
+    assert!(!air.saw(0, |e| matches!(
+        e,
+        Event::ConfigStatus {
+            opcode: op::DEFAULT_TTL_STATUS,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn segments_unacknowledged_are_sent_again_and_given_up_on() {
+    let mut air = Air::new(std::vec![provisioner(), device(6)]);
+    let addr = provision(&mut air, 1);
+    air.run(15_000);
+    // The node gone: AppKey Add's segments go four times, then it's given up.
+    air.near[0][1] = false;
+    air.near[1][0] = false;
+    let mark = air.sent[0].len();
+    assert!(air.nodes[0].cfg_app_key_add(addr, 0, 0, &APP_KEY));
+    assert!(air.nodes[0].sending());
+    assert!(air.run_until(20_000, |a| a.saw(0, |e| *e == Event::Sent { dst: addr, ok: false })));
+    assert!(!air.nodes[0].sending());
+    let segments = air.sent[0][mark..]
+        .iter()
+        .filter(|d| d.as_slice()[1] == AD_MESSAGE)
+        .count();
+    assert_eq!(
+        segments,
+        2 * usize::from(UNICAST_RETRANSMITS) * usize::from(NET_TRANSMITS)
+    );
+    // Back, and acknowledged: done with on the first go.
+    air.near[0][1] = true;
+    air.near[1][0] = true;
+    assert!(air.nodes[0].cfg_app_key_add(addr, 0, 0, &APP_KEY));
+    assert!(air.run_until(5000, |a| a.saw(0, |e| *e == Event::Sent { dst: addr, ok: true })));
+    assert_eq!(config_status(&mut air, addr, op::APP_KEY_STATUS), status::SUCCESS);
+}
+
+#[test]
+fn a_reassembly_is_acknowledged_once_its_whole() {
+    // The 8.3.6 message's two segments, to a node with the sample's keys. Out of order, the second's SEQ is newer
+    // than the first's, which the replay list then refuses, as Zephyr's does: the sender sends it again.
+    let mut m = Mesh::new(config(NODE_MODELS, None));
+    let data = ProvData {
+        net_key: h16("7dd7364cd842ad18c17c2b820c84c3d6"),
+        key_index: 0,
+        flags: 0,
+        iv_index: SAMPLE_IV,
+        address: 0x1201,
+    };
+    assert!(m.provision(data, h16("9d6dd0e96eb25dc19a40ed9914f8f03f"), 0));
+    let ad = |wire: &str| {
+        let w = hex(wire);
+        let mut a = AdData::new();
+        a.push(1 + w.len() as u8);
+        a.push(AD_MESSAGE);
+        a.extend(&w);
+        a
+    };
+    m.received(
+        ad("68cab5c5348a230afba8c63d4e686364979deaf4fd40961145939cda0e").as_slice(),
+        10,
+    );
+    assert!(m.take_adv().is_none());
+    m.received(
+        ad("681615b5dd4a846cae0c032bf0746f44f1b8cc8ce5edc57e55beed49c0").as_slice(),
+        20,
+    );
+    // AppKey Add of 0x123 to net key 0x456, which this node hasn't: Invalid NetKey Index, and both segments
+    // acknowledged at once.
+    let k = sample_keys();
+    let mut acked = false;
+    let mut answered = false;
+    while let Some(adv) = m.take_adv() {
+        let d = adv.data.as_slice();
+        if d[1] != AD_MESSAGE {
+            continue;
+        }
+        let (p, _) = net::decode(&C, &k, SAMPLE_IV, &d[2..]).unwrap();
+        assert_eq!(p.dst, 0x0003);
+        match transport::Lower::parse(p.ctl, p.transport.as_slice()) {
+            Some(transport::Lower::Ack { seq_zero, block, .. }) => {
+                assert_eq!((seq_zero, block), (0x09ab, 0b11));
+                acked = true;
+            }
+            Some(transport::Lower::Access { akf: false, upper, .. }) => {
+                let dev = Key::Device(h16("9d6dd0e96eb25dc19a40ed9914f8f03f"));
+                let a = transport::open(&C, &dev, false, p.seq, 0x1201, 0x0003, SAMPLE_IV, upper).unwrap();
+                assert_eq!(
+                    a.as_slice(),
+                    &[0x80, 0x03, status::INVALID_NETKEY_INDEX, 0x56, 0x34, 0x12]
+                );
+                answered = true;
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(acked && answered);
+}
