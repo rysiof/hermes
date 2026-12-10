@@ -46,6 +46,8 @@ pub mod ieee802154;
 pub mod lwm2m;
 #[cfg(CONFIG_MDNS_RESPONDER)]
 pub mod mdns;
+#[cfg(CONFIG_NET_MGMT_EVENT)]
+pub mod mgmt;
 #[cfg(CONFIG_MODBUS)]
 pub mod modbus;
 #[cfg(CONFIG_MQTT_LIB)]
@@ -354,6 +356,8 @@ fn run_once() -> hermes_kcore::net::stack::PollReport {
     );
     refresh(shared);
     update_filters(shared);
+    #[cfg(CONFIG_NET_MGMT_EVENT)]
+    mgmt::update(&shared.stack);
     report
 }
 

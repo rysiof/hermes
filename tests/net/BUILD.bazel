@@ -793,3 +793,23 @@ hermes_test(
     timeout_secs = 300,
     deps = ["//drivers"],
 )
+
+# net_mgmt's address events and the connection manager, with slirp's DHCP. §7.75.
+hermes_test(
+    name = "mgmt",
+    srcs = ["mgmt.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "mgmt.conf",
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "medium",
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)

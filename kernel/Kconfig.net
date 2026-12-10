@@ -257,6 +257,26 @@ config NET_CAPTURE
 	  own, to where the socket is connected, for a pcap file and tcpdump or Wireshark. Zephyr's
 	  carries them in an IPIP tunnel; here they go as they are.
 
+config NET_MGMT_EVENT
+	bool "net_mgmt's events: addresses added and taken away"
+	help
+	  hermes::net::mgmt::next_event: NET_EVENT_IPV4_ADDR_ADD and _DEL, NET_EVENT_IPV6_ADDR_ADD and
+	  _DEL, and with NET_CONNECTION_MANAGER, L4 connected and disconnected, from a queue.
+
+config NET_MGMT_EVENT_QUEUE_SIZE
+	int "Events queued for whoever takes them"
+	range 1 64
+	default 8
+	depends on NET_MGMT_EVENT
+
+config NET_CONNECTION_MANAGER
+	bool "The connection manager: connected while an address reaches beyond its link"
+	select NET_MGMT_EVENT
+	help
+	  NET_EVENT_L4_CONNECTED when the first interface has an IPv4 address, or an IPv6 one that isn't
+	  link-local, and NET_EVENT_L4_DISCONNECTED when the last of those goes; and
+	  hermes::net::mgmt::is_connected.
+
 config NET_FRAGMENT_MAX_COUNT
 	int "Datagrams being reassembled at once"
 	range 1 16

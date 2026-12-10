@@ -7,6 +7,7 @@
 pub mod bridge;
 pub mod checksum;
 pub mod coap;
+pub mod conn_mgr;
 pub mod datagram;
 pub mod dhcpv4;
 pub mod dhcpv6;
