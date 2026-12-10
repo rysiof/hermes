@@ -200,6 +200,7 @@ const TICK_MS: u64 = 250;
 
 fn rx_thread() {
     loop {
+        #[cfg_attr(not(CONFIG_BT_MESH), allow(unused_mut))]
         let mut wait = cfg!(CONFIG_BT_L2CAP_DYNAMIC_CHANNEL).then_some(TICK_MS);
         // Mesh's timers and its bearer's advertising want it when they want it.
         #[cfg(CONFIG_BT_MESH)]
@@ -231,12 +232,18 @@ fn pump(host: &mut Host) {
     loop {
         exchange(host);
         handle_events(host);
-        #[cfg(CONFIG_BT_MESH)]
-        if mesh::bearer(host) {
-            continue;
+        if !bearer(host) {
+            break;
         }
-        break;
     }
+}
+
+/// Mesh's advertising bearer's turn, with mesh: whether it gave the host commands, so that they go.
+fn bearer(_host: &mut Host) -> bool {
+    #[cfg(CONFIG_BT_MESH)]
+    return mesh::bearer(_host);
+    #[cfg(not(CONFIG_BT_MESH))]
+    false
 }
 
 fn exchange(host: &mut Host) {

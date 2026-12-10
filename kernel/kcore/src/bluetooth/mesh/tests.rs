@@ -710,8 +710,8 @@ fn a_relay_relays_each_message_once_however_often_it_hears_it() {
     let m = access::message(op::ONOFF_SET_UNACK, &[1, 50]);
     assert!(air.nodes[0].send_access(0xc123, SendKey::App(0), Some(5), m.as_slice()));
     air.run(3000);
-    for i in 1..3 {
-        let relayed = air.sent[i][sent[i]..]
+    for (i, &before) in sent.iter().enumerate().skip(1) {
+        let relayed = air.sent[i][before..]
             .iter()
             .filter(|d| d.as_slice()[1] == AD_MESSAGE)
             .count();
