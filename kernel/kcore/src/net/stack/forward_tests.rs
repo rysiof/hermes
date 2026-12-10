@@ -244,8 +244,11 @@ fn one(frames: Vec<Vec<u8>>) -> Vec<u8> {
     frames.into_iter().next().unwrap()
 }
 
-/// The UDP datagram in an IPv4 frame: who from, who to, its TTL and its data, with every checksum checked.
-fn read_udp_v4(frame: &[u8]) -> ([u8; 6], [u8; 6], (Ipv4Addr, u16), (Ipv4Addr, u16), u8, Vec<u8>) {
+/// A UDP datagram in a frame: its Ethernet destination and source, who it's from and to, its TTL and its data.
+type Datagram = ([u8; 6], [u8; 6], (Ipv4Addr, u16), (Ipv4Addr, u16), u8, Vec<u8>);
+
+/// The UDP datagram in an IPv4 frame, with every checksum checked.
+fn read_udp_v4(frame: &[u8]) -> Datagram {
     let ethernet = Ethernet::parse(frame).unwrap();
     assert_eq!(ethernet.ethertype, ETHERTYPE_IPV4);
     let ip = Ipv4::parse(ethernet.payload).expect("a header that checks");
