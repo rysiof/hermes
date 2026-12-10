@@ -1,0 +1,848 @@
+//! A router between two links, with hosts on each written by hand: forwarding, routes and the NAT.
+
+use super::*;
+use std::collections::VecDeque;
+use std::vec;
+use std::vec::Vec;
+
+struct Router;
+
+impl Features for Router {
+    const IPV4: bool = true;
+    const IPV6: bool = true;
+    const UDP: bool = true;
+    const TCP: bool = true;
+    const LOOPBACK: bool = true;
+    const DHCPV4: bool = false;
+    const IPV4_FRAGMENT: bool = true;
+    const IPV6_FRAGMENT: bool = true;
+    const IPV6_DAD: bool = true;
+    const IGMP: bool = false;
+    const IGMPV3: bool = false;
+    const IGMP_ROBUSTNESS: u8 = 2;
+    const MLD: bool = false;
+    const MLD_V1_COMPAT: bool = false;
+    const MLD_ROBUSTNESS: u8 = 2;
+    const DHCPV6: bool = false;
+    const IPV4_ROUTE: bool = true;
+    const IPV6_ROUTE: bool = true;
+    const IPV4_FORWARDING: bool = true;
+    const IPV6_FORWARDING: bool = true;
+    const IPV4_NAT: bool = true;
+    const VLAN: bool = true;
+}
+
+type Net = Stack<Router, 4, 4, 2048, 2048, 4, 4096, 8, 2, 4096, 4096, 4, 4, 4>;
+
+const R0: [u8; 6] = [0x02, 0, 0, 0, 1, 0];
+const R1: [u8; 6] = [0x02, 0, 0, 0, 1, 1];
+const A: [u8; 6] = [0x02, 0, 0, 0, 0, 0xa];
+const B: [u8; 6] = [0x02, 0, 0, 0, 0, 0xb];
+const GW: [u8; 6] = [0x02, 0, 0, 0, 0, 0xc];
+const IP_R0: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 2);
+const IP_R1: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 2);
+const IP_A: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
+const IP_B: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 1);
+const IP_GW: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 9);
+const FAR: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 5);
+const V6_R0: Ipv6Addr = Ipv6Addr::new(0x2001, 0xdb8, 1, 0, 0, 0, 0, 2);
+const V6_R1: Ipv6Addr = Ipv6Addr::new(0x2001, 0xdb8, 2, 0, 0, 0, 0, 2);
+const V6_A: Ipv6Addr = Ipv6Addr::new(0x2001, 0xdb8, 1, 0, 0, 0, 0, 1);
+const V6_B: Ipv6Addr = Ipv6Addr::new(0x2001, 0xdb8, 2, 0, 0, 0, 0, 1);
+
+#[derive(Default)]
+struct Wire {
+    incoming: VecDeque<Vec<u8>>,
+    sent: Vec<Vec<u8>>,
+}
+
+impl Link for Wire {
+    fn send(&mut self, frame: &[u8]) -> Result<(), LinkError> {
+        assert!(frame.len() <= MAX_FRAME);
+        self.sent.push(frame.to_vec());
+        Ok(())
+    }
+
+    fn receive(&mut self, buffer: &mut [u8]) -> Result<Option<usize>, LinkError> {
+        Ok(self.incoming.pop_front().map(|frame| {
+            buffer[..frame.len()].copy_from_slice(&frame);
+            frame.len()
+        }))
+    }
+}
+
+struct Rig {
+    net: std::boxed::Box<Net>,
+    wires: [Wire; 2],
+    rx: Vec<u8>,
+    tx: Vec<u8>,
+    reassembly: Vec<u8>,
+    now: u64,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let mut net = std::boxed::Box::new(Net::new());
+        net.set_secret([1, 2]);
+        assert_eq!(net.add_interface(R0, 0), Some(0));
+        assert_eq!(net.add_interface(R1, 0), Some(1));
+        for (index, address) in [(0, IP_R0), (1, IP_R1)] {
+            let config = Ipv4Config {
+                address,
+                prefix: 24,
+                gateway: None,
+                dns: None,
+            };
+            net.set_ipv4(index, Some(config)).unwrap();
+        }
+        net.add_ipv6(0, V6_R0, 64, 0).unwrap();
+        net.add_ipv6(1, V6_R1, 64, 0).unwrap();
+        let mut rig = Self {
+            net,
+            wires: [Wire::default(), Wire::default()],
+            rx: vec![0; MAX_FRAME],
+            tx: vec![0; Net::TX_BUFFER],
+            reassembly: vec![0; 4096],
+            now: 0,
+        };
+        rig.poll();
+        rig.now = 2 * DAD_WAIT_MS;
+        rig.poll();
+        assert!(rig.net.has_ipv6(1, V6_R1));
+        rig.take(0);
+        rig.take(1);
+        rig
+    }
+
+    fn poll(&mut self) {
+        let mut buffers = Buffers {
+            rx: &mut self.rx,
+            tx: &mut self.tx,
+            reassembly: &mut self.reassembly,
+        };
+        let [zero, one] = &mut self.wires;
+        let mut links: [Option<&mut dyn Link>; 4] = [Some(zero), Some(one), None, None];
+        self.net.poll(self.now, &mut links, &mut buffers, 16);
+    }
+
+    fn give(&mut self, wire: usize, frame: Vec<u8>) {
+        self.wires[wire].incoming.push_back(frame);
+        self.poll();
+    }
+
+    /// What's been sent on a wire, without IPv6's own chatter to routers and neighbours.
+    fn take(&mut self, wire: usize) -> Vec<Vec<u8>> {
+        let mut sent = core::mem::take(&mut self.wires[wire].sent);
+        sent.retain(|frame| {
+            let ethernet = Ethernet::parse(frame).unwrap();
+            let (ethertype, payload) = match VlanTag::parse(ethernet.payload) {
+                Some(tag) if ethernet.ethertype == ETHERTYPE_VLAN => (tag.ethertype, tag.payload),
+                _ => (ethernet.ethertype, ethernet.payload),
+            };
+            if ethertype != ETHERTYPE_IPV6 {
+                return true;
+            }
+            let ip = Ipv6::parse(payload).unwrap();
+            !(ip.next_header == PROTO_ICMPV6 && matches!(ip.payload[0], NDP_RS | NDP_NS | NDP_NA))
+        });
+        sent
+    }
+
+    /// The router learns where each host is, as it would from their asking.
+    fn neighbours(&mut self) {
+        for (wire, mac, ip, router) in [(0, A, IP_A, IP_R0), (1, B, IP_B, IP_R1), (1, GW, IP_GW, IP_R1)] {
+            let mut payload = [0; ARP_PACKET];
+            Arp {
+                operation: ARP_REQUEST,
+                sender_mac: mac,
+                sender_ip: ip,
+                target_mac: [0; 6],
+                target_ip: router,
+            }
+            .write(&mut payload);
+            self.give(wire, eth(BROADCAST_MAC, mac, ETHERTYPE_ARP, &payload));
+        }
+        for (wire, mac, ip, router) in [(0, A, V6_A, V6_R0), (1, B, V6_B, V6_R1)] {
+            let mut option = [NDP_OPT_SOURCE_MAC, 1, 0, 0, 0, 0, 0, 0];
+            option[2..].copy_from_slice(&mac);
+            let mut body = router.octets().to_vec();
+            body.extend_from_slice(&option);
+            let ns = icmp6(ip, router, NDP_NS, [0; 4], &body, NDP_HOP_LIMIT);
+            self.give(wire, eth(if wire == 0 { R0 } else { R1 }, mac, ETHERTYPE_IPV6, &ns));
+        }
+        self.take(0);
+        self.take(1);
+    }
+}
+
+fn eth(dst: [u8; 6], src: [u8; 6], ethertype: u16, payload: &[u8]) -> Vec<u8> {
+    let mut frame = vec![0; ETHERNET_HEADER];
+    write_ethernet(&mut frame, dst, src, ethertype);
+    frame.extend_from_slice(payload);
+    frame
+}
+
+fn udp_v4(src: (Ipv4Addr, u16), dst: (Ipv4Addr, u16), ttl: u8, dont_fragment: bool, data: &[u8]) -> Vec<u8> {
+    let mut packet = vec![0; IPV4_HEADER + UDP_HEADER + data.len()];
+    packet[IPV4_HEADER + UDP_HEADER..].copy_from_slice(data);
+    write_udp(
+        &mut packet[IPV4_HEADER..],
+        IpAddr::V4(src.0),
+        IpAddr::V4(dst.0),
+        src.1,
+        dst.1,
+    );
+    write_ipv4(
+        &mut packet,
+        &Ipv4Write {
+            src: src.0,
+            dst: dst.0,
+            protocol: PROTO_UDP,
+            ttl,
+            id: 7,
+            dont_fragment,
+            more_fragments: false,
+            fragment_offset: 0,
+            payload_len: UDP_HEADER + data.len(),
+        },
+    );
+    packet
+}
+
+fn udp_v6(src: (Ipv6Addr, u16), dst: (Ipv6Addr, u16), hop: u8, data: &[u8]) -> Vec<u8> {
+    let mut packet = vec![0; IPV6_HEADER + UDP_HEADER + data.len()];
+    packet[IPV6_HEADER + UDP_HEADER..].copy_from_slice(data);
+    write_udp(
+        &mut packet[IPV6_HEADER..],
+        IpAddr::V6(src.0),
+        IpAddr::V6(dst.0),
+        src.1,
+        dst.1,
+    );
+    write_ipv6(&mut packet, src.0, dst.0, PROTO_UDP, hop, UDP_HEADER + data.len());
+    packet
+}
+
+fn icmp6(src: Ipv6Addr, dst: Ipv6Addr, kind: u8, rest: [u8; 4], body: &[u8], hop: u8) -> Vec<u8> {
+    let mut icmp = vec![0; ICMP_HEADER];
+    icmp.extend_from_slice(body);
+    write_icmp(&mut icmp, kind, 0, rest, Some((src, dst)));
+    let mut packet = vec![0; IPV6_HEADER];
+    packet.extend_from_slice(&icmp);
+    write_ipv6(&mut packet, src, dst, PROTO_ICMPV6, hop, icmp.len());
+    packet
+}
+
+fn one(frames: Vec<Vec<u8>>) -> Vec<u8> {
+    assert_eq!(frames.len(), 1, "{frames:02x?}");
+    frames.into_iter().next().unwrap()
+}
+
+/// The UDP datagram in an IPv4 frame: who from, who to, its TTL and its data, with every checksum checked.
+fn read_udp_v4(frame: &[u8]) -> ([u8; 6], [u8; 6], (Ipv4Addr, u16), (Ipv4Addr, u16), u8, Vec<u8>) {
+    let ethernet = Ethernet::parse(frame).unwrap();
+    assert_eq!(ethernet.ethertype, ETHERTYPE_IPV4);
+    let ip = Ipv4::parse(ethernet.payload).expect("a header that checks");
+    let udp = Udp::parse(ip.payload, IpAddr::V4(ip.src), IpAddr::V4(ip.dst)).expect("UDP that checks");
+    (
+        ethernet.dst,
+        ethernet.src,
+        (ip.src, udp.src_port),
+        (ip.dst, udp.dst_port),
+        ip.ttl,
+        udp.payload.to_vec(),
+    )
+}
+
+/// The ICMP message in an IPv4 frame: who from, who to, its type, code, rest and what it quotes.
+fn read_icmp_v4(frame: &[u8]) -> (Ipv4Addr, Ipv4Addr, u8, u8, [u8; 4], Vec<u8>) {
+    let ethernet = Ethernet::parse(frame).unwrap();
+    let ip = Ipv4::parse(ethernet.payload).unwrap();
+    assert_eq!(ip.protocol, PROTO_ICMP);
+    let icmp = Icmp::parse_v4(ip.payload).expect("ICMP that checks");
+    (ip.src, ip.dst, icmp.kind, icmp.code, icmp.rest, icmp.payload.to_vec())
+}
+
+fn read_icmp_v6(frame: &[u8]) -> (Ipv6Addr, Ipv6Addr, u8, [u8; 4], Vec<u8>) {
+    let ethernet = Ethernet::parse(frame).unwrap();
+    let ip = Ipv6::parse(ethernet.payload).unwrap();
+    assert_eq!(ip.next_header, PROTO_ICMPV6);
+    let icmp = Icmp::parse_v6(ip.payload, ip.src, ip.dst).expect("ICMPv6 that checks");
+    (ip.src, ip.dst, icmp.kind, icmp.rest, icmp.payload.to_vec())
+}
+
+#[test]
+fn ipv4_is_forwarded_with_one_less_ttl_to_the_next_hops_address() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    rig.give(
+        0,
+        eth(
+            R0,
+            A,
+            ETHERTYPE_IPV4,
+            &udp_v4((IP_A, 1000), (IP_B, 2000), 64, false, b"across"),
+        ),
+    );
+    let (dst, src, from, to, ttl, data) = read_udp_v4(&one(rig.take(1)));
+    assert_eq!((dst, src, from, to, ttl), (B, R1, (IP_A, 1000), (IP_B, 2000), 63));
+    assert_eq!(data, b"across");
+    assert!(rig.take(0).is_empty());
+    // And back, the other way.
+    rig.give(
+        1,
+        eth(
+            R1,
+            B,
+            ETHERTYPE_IPV4,
+            &udp_v4((IP_B, 2000), (IP_A, 1000), 5, false, b"back"),
+        ),
+    );
+    let (dst, src, _, to, ttl, _) = read_udp_v4(&one(rig.take(0)));
+    assert_eq!((dst, src, to, ttl), (A, R0, (IP_A, 1000), 4));
+    assert_eq!(rig.net.stats().forwarded, 2);
+}
+
+#[test]
+fn a_ttl_that_runs_out_gets_time_exceeded_from_the_router_quoting_the_packet() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    let packet = udp_v4((IP_A, 1000), (IP_B, 2000), 1, false, b"too far");
+    rig.give(0, eth(R0, A, ETHERTYPE_IPV4, &packet));
+    assert!(rig.take(1).is_empty());
+    let (from, to, kind, code, _, quoted) = read_icmp_v4(&one(rig.take(0)));
+    assert_eq!((from, to, kind, code), (IP_R0, IP_A, 11, 0));
+    assert_eq!(quoted, packet[..IPV4_HEADER + 8]);
+    assert_eq!(rig.net.stats().ttl_exceeded, 1);
+    // Not about an ICMP error, though.
+    let mut error = vec![0; ICMP_HEADER + 28];
+    write_icmp(&mut error, 3, 3, [0; 4], None);
+    let mut packet = vec![0; IPV4_HEADER];
+    packet.extend_from_slice(&error);
+    write_ipv4(
+        &mut packet,
+        &Ipv4Write {
+            src: IP_A,
+            dst: IP_B,
+            protocol: PROTO_ICMP,
+            ttl: 1,
+            id: 1,
+            dont_fragment: false,
+            more_fragments: false,
+            fragment_offset: 0,
+            payload_len: error.len(),
+        },
+    );
+    rig.give(0, eth(R0, A, ETHERTYPE_IPV4, &packet));
+    assert!(rig.take(0).is_empty());
+    assert!(rig.take(1).is_empty());
+}
+
+#[test]
+fn only_what_is_sent_to_the_routers_own_ethernet_address_is_forwarded() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    let packet = udp_v4((IP_A, 1000), (IP_B, 2000), 64, false, b"x");
+    rig.give(0, eth(BROADCAST_MAC, A, ETHERTYPE_IPV4, &packet));
+    rig.give(0, eth([0x02, 9, 9, 9, 9, 9], A, ETHERTYPE_IPV4, &packet));
+    assert!(rig.take(1).is_empty());
+    assert_eq!(rig.net.stats().forwarded, 0);
+}
+
+#[test]
+fn nothing_from_nowhere_or_for_one_link_or_to_a_broadcast_is_forwarded() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    for (src, dst) in [
+        (Ipv4Addr::UNSPECIFIED, IP_B),
+        (Ipv4Addr::new(169, 254, 1, 1), IP_B),
+        (IP_A, Ipv4Addr::new(169, 254, 1, 1)),
+        (IP_A, Ipv4Addr::new(198, 51, 100, 255)),
+    ] {
+        rig.give(
+            0,
+            eth(R0, A, ETHERTYPE_IPV4, &udp_v4((src, 1), (dst, 2), 64, false, b"x")),
+        );
+    }
+    assert!(rig.take(1).is_empty());
+    assert_eq!(rig.net.stats().forwarded, 0);
+}
+
+#[test]
+fn an_unknown_neighbour_is_asked_for_and_whats_after_goes() {
+    let mut rig = Rig::new();
+    let packet = udp_v4((IP_A, 1000), (IP_B, 2000), 64, false, b"x");
+    rig.give(0, eth(R0, A, ETHERTYPE_IPV4, &packet));
+    let asked = one(rig.take(1));
+    let arp = Arp::parse(Ethernet::parse(&asked).unwrap().payload).unwrap();
+    assert_eq!(
+        (arp.operation, arp.sender_ip, arp.target_ip),
+        (ARP_REQUEST, IP_R1, IP_B)
+    );
+    let mut payload = [0; ARP_PACKET];
+    Arp {
+        operation: ARP_REPLY,
+        sender_mac: B,
+        sender_ip: IP_B,
+        target_mac: R1,
+        target_ip: IP_R1,
+    }
+    .write(&mut payload);
+    rig.give(1, eth(R1, B, ETHERTYPE_ARP, &payload));
+    rig.give(0, eth(R0, A, ETHERTYPE_IPV4, &packet));
+    assert_eq!(read_udp_v4(&one(rig.take(1))).0, B);
+}
+
+#[test]
+fn no_route_is_net_unreachable_and_a_route_goes_through_its_gateway() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    rig.give(
+        0,
+        eth(R0, A, ETHERTYPE_IPV4, &udp_v4((IP_A, 1), (FAR, 2), 64, false, b"x")),
+    );
+    let (from, to, kind, code, _, _) = read_icmp_v4(&one(rig.take(0)));
+    assert_eq!((from, to, kind, code), (IP_R0, IP_A, 3, 0));
+    rig.net
+        .add_route(
+            IpAddr::V4(Ipv4Addr::new(203, 0, 113, 0)),
+            24,
+            1,
+            Some(IpAddr::V4(IP_GW)),
+        )
+        .unwrap();
+    rig.give(
+        0,
+        eth(R0, A, ETHERTYPE_IPV4, &udp_v4((IP_A, 1), (FAR, 2), 64, false, b"x")),
+    );
+    let (dst, _, _, to, _, _) = read_udp_v4(&one(rig.take(1)));
+    assert_eq!((dst, to.0), (GW, FAR));
+    // The router's own datagrams go by the route too.
+    let socket = rig.net.udp_open().unwrap();
+    rig.net
+        .udp_send(socket, Some(SocketAddr::new(IpAddr::V4(FAR), 9)), b"mine")
+        .unwrap();
+    rig.poll();
+    let (dst, _, from, _, _, _) = read_udp_v4(&one(rig.take(1)));
+    assert_eq!((dst, from.0), (GW, IP_R1));
+    assert!(rig.net.remove_route(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 0)), 24));
+}
+
+#[test]
+fn too_big_for_the_way_out_says_how_big_it_can_be_if_it_mustnt_be_cut() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    rig.net.set_mtu(1, 1280).unwrap();
+    let big = vec![0x5a; 1400];
+    rig.give(
+        0,
+        eth(R0, A, ETHERTYPE_IPV4, &udp_v4((IP_A, 1), (IP_B, 2), 64, true, &big)),
+    );
+    assert!(rig.take(1).is_empty());
+    let (from, to, kind, code, rest, _) = read_icmp_v4(&one(rig.take(0)));
+    assert_eq!((from, to, kind, code, rest), (IP_R0, IP_A, 3, 4, [0, 0, 0x05, 0x00]));
+    // Without DF it's lost quietly: what's forwarded isn't cut up here.
+    rig.give(
+        0,
+        eth(R0, A, ETHERTYPE_IPV4, &udp_v4((IP_A, 1), (IP_B, 2), 64, false, &big)),
+    );
+    assert!(rig.take(0).is_empty());
+    assert!(rig.take(1).is_empty());
+    // And what fits goes.
+    rig.give(
+        0,
+        eth(
+            R0,
+            A,
+            ETHERTYPE_IPV4,
+            &udp_v4((IP_A, 1), (IP_B, 2), 64, true, &big[..1200]),
+        ),
+    );
+    assert_eq!(rig.take(1).len(), 1);
+    assert_eq!(rig.net.set_mtu(1, 1279), Err(SocketError::Unsupported));
+    assert_eq!(rig.net.set_mtu(1, 1501), Err(SocketError::Unsupported));
+}
+
+#[test]
+fn the_routers_own_addresses_on_either_side_are_its_own() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    let socket = rig.net.udp_open().unwrap();
+    rig.net.udp_bind(socket, SocketAddr::new(IpAddr::V4(IP_R1), 7)).unwrap();
+    rig.give(
+        0,
+        eth(
+            R0,
+            A,
+            ETHERTYPE_IPV4,
+            &udp_v4((IP_A, 1), (IP_R1, 7), 64, false, b"mine"),
+        ),
+    );
+    let mut out = [0; 8];
+    assert_eq!(rig.net.udp_recv(socket, &mut out).map(|(n, _)| n), Ok(4));
+    assert!(rig.take(1).is_empty());
+}
+
+#[test]
+fn ipv6_is_forwarded_with_one_less_hop_and_its_errors_are_icmpv6s() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    rig.give(
+        0,
+        eth(R0, A, ETHERTYPE_IPV6, &udp_v6((V6_A, 1000), (V6_B, 2000), 64, b"over")),
+    );
+    let frame = one(rig.take(1));
+    let ethernet = Ethernet::parse(&frame).unwrap();
+    assert_eq!((ethernet.dst, ethernet.src), (B, R1));
+    let ip = Ipv6::parse(ethernet.payload).unwrap();
+    assert_eq!((ip.src, ip.dst, ip.hop_limit), (V6_A, V6_B, 63));
+    Udp::parse(ip.payload, IpAddr::V6(V6_A), IpAddr::V6(V6_B)).expect("UDP that checks");
+
+    // Hop limit 1: time exceeded, from the router's address on the way in.
+    let packet = udp_v6((V6_A, 1000), (V6_B, 2000), 1, b"too far");
+    rig.give(0, eth(R0, A, ETHERTYPE_IPV6, &packet));
+    assert!(rig.take(1).is_empty());
+    let (from, to, kind, _, quoted) = read_icmp_v6(&one(rig.take(0)));
+    assert_eq!((from, to, kind), (V6_R0, V6_A, 3));
+    assert_eq!(quoted, packet);
+
+    // Too big: how big it can be. Routers never cut IPv6 up.
+    rig.net.set_mtu(1, 1280).unwrap();
+    rig.give(
+        0,
+        eth(R0, A, ETHERTYPE_IPV6, &udp_v6((V6_A, 1), (V6_B, 2), 64, &[1; 1300])),
+    );
+    assert!(rig.take(1).is_empty());
+    let (_, to, kind, rest, _) = read_icmp_v6(&one(rig.take(0)));
+    assert_eq!((to, kind, rest), (V6_A, 2, 1280u32.to_be_bytes()));
+
+    // Nowhere to go: no route.
+    let far = Ipv6Addr::new(0x2001, 0xdb8, 9, 0, 0, 0, 0, 1);
+    rig.give(0, eth(R0, A, ETHERTYPE_IPV6, &udp_v6((V6_A, 1), (far, 2), 64, b"x")));
+    let (_, _, kind, _, _) = read_icmp_v6(&one(rig.take(0)));
+    assert_eq!(kind, 1);
+
+    // Link-local addresses never leave their link, and errors are never about errors.
+    let link_local = ipv6_link_local(A);
+    rig.give(
+        0,
+        eth(R0, A, ETHERTYPE_IPV6, &udp_v6((link_local, 1), (V6_B, 2), 64, b"x")),
+    );
+    let error = icmp6(V6_A, V6_B, 1, [0; 4], &[0; 48], 1);
+    rig.give(0, eth(R0, A, ETHERTYPE_IPV6, &error));
+    assert!(rig.take(1).is_empty());
+    assert!(rig.take(0).is_empty());
+    assert_eq!(rig.net.stats().forwarded, 1);
+}
+
+#[test]
+fn an_ipv6_route_goes_through_its_gateway() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    let far = Ipv6Addr::new(0x2001, 0xdb8, 9, 0, 0, 0, 0, 1);
+    rig.net
+        .add_route(
+            IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 9, 0, 0, 0, 0, 0)),
+            48,
+            1,
+            Some(IpAddr::V6(V6_B)),
+        )
+        .unwrap();
+    rig.give(0, eth(R0, A, ETHERTYPE_IPV6, &udp_v6((V6_A, 1), (far, 2), 64, b"x")));
+    let frame = one(rig.take(1));
+    let ethernet = Ethernet::parse(&frame).unwrap();
+    assert_eq!(ethernet.dst, B);
+    assert_eq!(Ipv6::parse(ethernet.payload).unwrap().dst, far);
+}
+
+#[test]
+fn masquerading_sends_from_the_routers_address_and_lets_only_answers_back() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    rig.net.set_masquerade(1, true).unwrap();
+    rig.give(
+        0,
+        eth(
+            R0,
+            A,
+            ETHERTYPE_IPV4,
+            &udp_v4((IP_A, 40000), (IP_B, 53), 64, false, b"question"),
+        ),
+    );
+    let (_, _, from, to, ttl, data) = read_udp_v4(&one(rig.take(1)));
+    assert_eq!((from, to, ttl), ((IP_R1, 40000), (IP_B, 53), 63));
+    assert_eq!(data, b"question");
+    assert_eq!(rig.net.nat_flows(rig.now), 1);
+
+    rig.give(
+        1,
+        eth(
+            R1,
+            B,
+            ETHERTYPE_IPV4,
+            &udp_v4((IP_B, 53), (IP_R1, 40000), 64, false, b"answer"),
+        ),
+    );
+    let (dst, _, from, to, ttl, data) = read_udp_v4(&one(rig.take(0)));
+    assert_eq!((dst, from, to, ttl), (A, (IP_B, 53), (IP_A, 40000), 63));
+    assert_eq!(data, b"answer");
+
+    // From anyone else it's the router's own, and no socket of its own has that port.
+    rig.give(
+        1,
+        eth(
+            R1,
+            B,
+            ETHERTYPE_IPV4,
+            &udp_v4((IP_B, 54), (IP_R1, 40000), 64, false, b"stranger"),
+        ),
+    );
+    assert!(rig.take(0).is_empty());
+    let (from, to, kind, code, _, _) = read_icmp_v4(&one(rig.take(1)));
+    assert_eq!((from, to, kind, code), (IP_R1, IP_B, 3, 3));
+
+    // A port a socket of the router's has isn't given to a flow.
+    let socket = rig.net.udp_open().unwrap();
+    rig.net
+        .udp_bind(socket, SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 41000))
+        .unwrap();
+    rig.give(
+        0,
+        eth(
+            R0,
+            A,
+            ETHERTYPE_IPV4,
+            &udp_v4((IP_A, 41000), (IP_B, 53), 64, false, b"q"),
+        ),
+    );
+    let (_, _, from, _, _, _) = read_udp_v4(&one(rig.take(1)));
+    assert_eq!(from, (IP_R1, 41001));
+
+    // The other way, nothing is masqueraded: interface 0 hasn't got it.
+    rig.give(
+        1,
+        eth(R1, B, ETHERTYPE_IPV4, &udp_v4((IP_B, 7), (IP_A, 8), 64, false, b"in")),
+    );
+    let (_, _, from, _, _, _) = read_udp_v4(&one(rig.take(0)));
+    assert_eq!(from, (IP_B, 7));
+}
+
+#[test]
+fn a_ping_through_the_nat_comes_back_by_its_identifier() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    rig.net.set_masquerade(1, true).unwrap();
+    let echo = |kind, src, dst| {
+        let mut icmp = vec![0; ICMP_HEADER + 4];
+        icmp[ICMP_HEADER..].copy_from_slice(b"ping");
+        write_icmp(&mut icmp, kind, 0, [0xbe, 0xef, 0, 1], None);
+        let mut packet = vec![0; IPV4_HEADER];
+        packet.extend_from_slice(&icmp);
+        write_ipv4(
+            &mut packet,
+            &Ipv4Write {
+                src,
+                dst,
+                protocol: PROTO_ICMP,
+                ttl: 64,
+                id: 3,
+                dont_fragment: false,
+                more_fragments: false,
+                fragment_offset: 0,
+                payload_len: icmp.len(),
+            },
+        );
+        packet
+    };
+    rig.give(0, eth(R0, A, ETHERTYPE_IPV4, &echo(8, IP_A, IP_B)));
+    let (from, to, kind, _, rest, _) = read_icmp_v4(&one(rig.take(1)));
+    assert_eq!((from, to, kind, rest), (IP_R1, IP_B, 8, [0xbe, 0xef, 0, 1]));
+    rig.give(1, eth(R1, B, ETHERTYPE_IPV4, &echo(0, IP_B, IP_R1)));
+    let (from, to, kind, _, _, payload) = read_icmp_v4(&one(rig.take(0)));
+    assert_eq!((from, to, kind), (IP_B, IP_A, 0));
+    assert_eq!(payload, b"ping");
+}
+
+// VLANs.
+
+fn tagged(dst: [u8; 6], src: [u8; 6], vid: u16, ethertype: u16, payload: &[u8]) -> Vec<u8> {
+    let mut frame = vec![0; ETHERNET_HEADER + VLAN_TAG];
+    write_tagged_ethernet(&mut frame, dst, src, vid, ethertype);
+    frame.extend_from_slice(payload);
+    frame
+}
+
+fn arp_request(from_mac: [u8; 6], from: Ipv4Addr, about: Ipv4Addr) -> [u8; ARP_PACKET] {
+    let mut payload = [0; ARP_PACKET];
+    Arp {
+        operation: ARP_REQUEST,
+        sender_mac: from_mac,
+        sender_ip: from,
+        target_mac: [0; 6],
+        target_ip: about,
+    }
+    .write(&mut payload);
+    payload
+}
+
+/// A frame's tag, if it has one, and the ARP reply in it.
+fn arp_reply_of(frame: &[u8]) -> (Option<u16>, Arp) {
+    let ethernet = Ethernet::parse(frame).unwrap();
+    let (vid, payload) = if ethernet.ethertype == ETHERTYPE_VLAN {
+        let tag = VlanTag::parse(ethernet.payload).unwrap();
+        assert_eq!(tag.ethertype, ETHERTYPE_ARP);
+        (Some(tag.vid), tag.payload)
+    } else {
+        assert_eq!(ethernet.ethertype, ETHERTYPE_ARP);
+        (None, ethernet.payload)
+    };
+    let arp = Arp::parse(payload).unwrap();
+    assert_eq!(arp.operation, ARP_REPLY);
+    (vid, arp)
+}
+
+const VLAN_IP: Ipv4Addr = Ipv4Addr::new(10, 10, 0, 2);
+const VLAN_PEER: Ipv4Addr = Ipv4Addr::new(10, 10, 0, 1);
+
+fn with_vlan() -> (Rig, usize) {
+    let mut rig = Rig::new();
+    let vlan = rig.net.add_vlan(0, 10, rig.now).unwrap();
+    assert_eq!(vlan, 2);
+    let config = Ipv4Config {
+        address: VLAN_IP,
+        prefix: 24,
+        gateway: None,
+        dns: None,
+    };
+    rig.net.set_ipv4(vlan, Some(config)).unwrap();
+    rig.take(0);
+    (rig, vlan)
+}
+
+#[test]
+fn a_vlans_frames_are_its_interfaces_and_its_answers_are_tagged() {
+    let (mut rig, vlan) = with_vlan();
+    assert_eq!(rig.net.vlan(vlan), Some(10));
+    assert_eq!(rig.net.mac(vlan), Some(R0));
+    rig.give(
+        0,
+        tagged(BROADCAST_MAC, A, 10, ETHERTYPE_ARP, &arp_request(A, VLAN_PEER, VLAN_IP)),
+    );
+    let (vid, arp) = arp_reply_of(&one(rig.take(0)));
+    assert_eq!((vid, arp.sender_ip, arp.sender_mac), (Some(10), VLAN_IP, R0));
+    assert_eq!(rig.net.neighbour_v4(vlan, VLAN_PEER), Some(A));
+    assert_eq!(rig.net.neighbour_v4(0, VLAN_PEER), None);
+
+    // A datagram on the VLAN gets to a socket, and an answer goes back tagged, the frame no shorter than 64.
+    let socket = rig.net.udp_open().unwrap();
+    rig.net
+        .udp_bind(socket, SocketAddr::new(IpAddr::V4(VLAN_IP), 9))
+        .unwrap();
+    rig.give(
+        0,
+        tagged(
+            R0,
+            A,
+            10,
+            ETHERTYPE_IPV4,
+            &udp_v4((VLAN_PEER, 5), (VLAN_IP, 9), 64, false, b"tagged"),
+        ),
+    );
+    let mut out = [0; 16];
+    let (count, from) = rig.net.udp_recv(socket, &mut out).unwrap();
+    assert_eq!(
+        (&out[..count], from),
+        (&b"tagged"[..], SocketAddr::new(IpAddr::V4(VLAN_PEER), 5))
+    );
+    rig.net.udp_send(socket, Some(from), b"hi").unwrap();
+    rig.poll();
+    let frame = one(rig.take(0));
+    assert_eq!(frame.len(), MIN_FRAME + VLAN_TAG);
+    let ethernet = Ethernet::parse(&frame).unwrap();
+    let tag = VlanTag::parse(ethernet.payload).unwrap();
+    assert_eq!((ethernet.dst, tag.vid, tag.ethertype), (A, 10, ETHERTYPE_IPV4));
+    let ip = Ipv4::parse(tag.payload).unwrap();
+    assert_eq!((ip.src, ip.dst), (VLAN_IP, VLAN_PEER));
+}
+
+#[test]
+fn untagged_frames_stay_the_devices_own_and_unknown_vlans_are_dropped() {
+    let (mut rig, _) = with_vlan();
+    // The VLAN's address, untagged: not the device's own interface's, so nobody answers.
+    rig.give(
+        0,
+        eth(BROADCAST_MAC, A, ETHERTYPE_ARP, &arp_request(A, VLAN_PEER, VLAN_IP)),
+    );
+    assert!(rig.take(0).is_empty());
+    // Tagged for a VLAN there's no interface on: dropped, and counted.
+    rig.give(
+        0,
+        tagged(BROADCAST_MAC, A, 20, ETHERTYPE_ARP, &arp_request(A, VLAN_PEER, VLAN_IP)),
+    );
+    rig.give(
+        0,
+        tagged(BROADCAST_MAC, A, 20, ETHERTYPE_ARP, &arp_request(A, IP_A, IP_R0)),
+    );
+    assert!(rig.take(0).is_empty());
+    assert_eq!(rig.net.stats().vlan_unknown, 2);
+    // Only a priority, VID 0: the device's own, and answered untagged.
+    rig.give(
+        0,
+        tagged(BROADCAST_MAC, A, 0, ETHERTYPE_ARP, &arp_request(A, IP_A, IP_R0)),
+    );
+    let (vid, arp) = arp_reply_of(&one(rig.take(0)));
+    assert_eq!((vid, arp.sender_ip), (None, IP_R0));
+    // And untagged for the device's own address, as ever.
+    rig.give(0, eth(BROADCAST_MAC, A, ETHERTYPE_ARP, &arp_request(A, IP_A, IP_R0)));
+    assert_eq!(arp_reply_of(&one(rig.take(0))).0, None);
+    // A tag too short to be one.
+    rig.give(0, eth(BROADCAST_MAC, A, ETHERTYPE_VLAN, &[0, 10, 8]));
+    assert!(rig.take(0).is_empty());
+}
+
+#[test]
+fn vlans_are_one_per_tag_on_a_real_device_with_a_smaller_mtu() {
+    let (mut rig, vlan) = with_vlan();
+    assert_eq!(rig.net.add_vlan(0, 10, 0), Err(SocketError::AddressInUse));
+    assert_eq!(rig.net.add_vlan(0, 0, 0), Err(SocketError::Unsupported));
+    assert_eq!(rig.net.add_vlan(0, 4095, 0), Err(SocketError::Unsupported));
+    assert_eq!(rig.net.add_vlan(vlan, 11, 0), Err(SocketError::Unsupported));
+    assert_eq!(rig.net.mtu(vlan), Some(1496));
+    assert_eq!(rig.net.set_mtu(vlan, 1500), Err(SocketError::Unsupported));
+    assert!(rig.net.has_vlans(0));
+    assert!(!rig.net.has_vlans(1));
+    // The same tag on another device is another VLAN.
+    assert_eq!(rig.net.add_vlan(1, 10, 0), Ok(3));
+}
+
+#[test]
+fn a_router_on_a_stick_forwards_between_a_vlan_and_its_device() {
+    let (mut rig, _) = with_vlan();
+    rig.neighbours();
+    rig.give(
+        0,
+        tagged(
+            BROADCAST_MAC,
+            GW,
+            10,
+            ETHERTYPE_ARP,
+            &arp_request(GW, VLAN_PEER, VLAN_IP),
+        ),
+    );
+    rig.take(0);
+    // From A, untagged, to the VLAN's host, on the same wire: out again tagged.
+    rig.give(
+        0,
+        eth(
+            R0,
+            A,
+            ETHERTYPE_IPV4,
+            &udp_v4((IP_A, 1), (VLAN_PEER, 2), 64, false, b"x"),
+        ),
+    );
+    let frame = one(rig.take(0));
+    let ethernet = Ethernet::parse(&frame).unwrap();
+    let tag = VlanTag::parse(ethernet.payload).unwrap();
+    assert_eq!((ethernet.dst, tag.vid), (GW, 10));
+    assert_eq!(Ipv4::parse(tag.payload).unwrap().ttl, 63);
+}

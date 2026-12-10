@@ -157,6 +157,66 @@ config NET_IPV6_MLD_ROBUSTNESS
 	default 2
 	depends on NET_IPV6_MLD
 
+config NET_IPV4_ROUTE
+	bool "IPv4 routes of its own, beyond each interface's network and gateway"
+	depends on NET_IPV4
+	help
+	  Zephyr's IPv4 route table: Interface::add_route, the longest prefix first, for what this host
+	  sends and, with NET_IPV4_FORWARDING, what it forwards.
+
+config NET_IPV4_MAX_ROUTES
+	int "How many IPv4 routes"
+	range 1 32
+	default 4
+	depends on NET_IPV4_ROUTE
+
+config NET_IPV4_FORWARDING
+	bool "Forwarding IPv4 between interfaces, as a router"
+	depends on NET_IPV4_ROUTE
+	help
+	  RFC 1812's: what's sent to this host's Ethernet address for someone else goes on, with one
+	  less TTL, and ICMP's time exceeded, unreachable or fragmentation needed when it can't. What's
+	  forwarded isn't cut into pieces, and the first packet to a neighbour not yet known is lost
+	  while it's asked for.
+
+config NET_IPV4_NAT
+	bool "Masquerading what's forwarded out of an interface as its own"
+	depends on NET_IPV4_FORWARDING
+	help
+	  Interface::set_masquerade: TCP, UDP and ICMP echo go from the interface's own address, with
+	  ports kept where they're free, and only answers come back, by RFC 4787's and RFC 5382's rules.
+
+config NET_IPV4_CONN_TRACK_MAX_NUM
+	int "Flows the NAT can track at once"
+	range 1 256
+	default 10
+	depends on NET_IPV4_NAT
+
+config NET_IPV6_ROUTE
+	bool "IPv6 routes of its own, beyond each interface's prefixes and routers"
+	depends on NET_IPV6
+
+config NET_IPV6_MAX_ROUTES
+	int "How many IPv6 routes"
+	range 1 32
+	default 4
+	depends on NET_IPV6_ROUTE
+
+config NET_IPV6_FORWARDING
+	bool "Forwarding IPv6 between interfaces, as a router"
+	depends on NET_IPV6_ROUTE
+	help
+	  RFC 8200's and RFC 4443's: one less hop, link-local addresses never leave their link, and
+	  ICMPv6's time exceeded, no route or packet too big when it can't go.
+
+config NET_VLAN
+	bool "Virtual LANs: IEEE 802.1Q's tags, each VLAN an interface of its own"
+	help
+	  Interface::add_vlan, as net_eth_vlan_enable: frames tagged with a VLAN's identifier are its
+	  interface's, what it sends is tagged, untagged frames stay the device's own interface's, and
+	  those tagged for a VLAN with no interface here are dropped. Each VLAN takes one of
+	  NET_IF_MAX_COUNT's interfaces, and has an MTU of 1496.
+
 config NET_FRAGMENT_MAX_COUNT
 	int "Datagrams being reassembled at once"
 	range 1 16

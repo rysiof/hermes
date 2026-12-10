@@ -10,6 +10,7 @@ pub mod datagram;
 pub mod dhcpv4;
 pub mod dhcpv6;
 pub mod dns;
+pub mod forward;
 pub mod http;
 pub mod mcast;
 pub mod mdns;

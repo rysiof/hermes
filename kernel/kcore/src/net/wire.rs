@@ -43,7 +43,7 @@ fn array<const N: usize>(data: &[u8], at: usize) -> Option<[u8; N]> {
     data.get(at..at + N)?.try_into().ok()
 }
 
-/// An Ethernet frame. VLAN tags aren't understood, so a tagged frame is one of an unknown type.
+/// An Ethernet frame. A tagged one is of type [`ETHERTYPE_VLAN`], with a [`VlanTag`] in front of its payload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ethernet<'a> {
     pub dst: [u8; 6],
@@ -67,6 +67,47 @@ pub fn write_ethernet(out: &mut [u8], dst: [u8; 6], src: [u8; 6], ethertype: u16
     out[0..6].copy_from_slice(&dst);
     out[6..12].copy_from_slice(&src);
     out[12..14].copy_from_slice(&ethertype.to_be_bytes());
+}
+
+/// IEEE 802.1Q's tag protocol identifier, where a tagged frame's type would be.
+pub const ETHERTYPE_VLAN: u16 = 0x8100;
+/// What a tag adds to a frame's header.
+pub const VLAN_TAG: usize = 4;
+
+/// A frame's 802.1Q tag: its VLAN identifier, its priority, and what's in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VlanTag<'a> {
+    /// 0 for a frame that's only tagged with a priority, else 1 to 4094.
+    pub vid: u16,
+    pub priority: u8,
+    pub ethertype: u16,
+    pub payload: &'a [u8],
+}
+
+impl<'a> VlanTag<'a> {
+    /// The tag after a frame's addresses and `ETHERTYPE_VLAN`, from the frame's payload. VID 4095 is reserved
+    /// and refused.
+    pub fn parse(payload: &'a [u8]) -> Option<Self> {
+        let control = be16(payload, 0)?;
+        let vid = control & 0x0fff;
+        if vid == 0x0fff {
+            return None;
+        }
+        Some(Self {
+            vid,
+            priority: (control >> 13) as u8,
+            ethertype: be16(payload, 2)?,
+            payload: payload.get(VLAN_TAG..)?,
+        })
+    }
+}
+
+/// Writes an Ethernet header with an 802.1Q tag of `vid`, at priority 0: [`ETHERNET_HEADER`] and
+/// [`VLAN_TAG`] bytes.
+pub fn write_tagged_ethernet(out: &mut [u8], dst: [u8; 6], src: [u8; 6], vid: u16, ethertype: u16) {
+    write_ethernet(out, dst, src, ETHERTYPE_VLAN);
+    out[14..16].copy_from_slice(&(vid & 0x0fff).to_be_bytes());
+    out[16..18].copy_from_slice(&ethertype.to_be_bytes());
 }
 
 pub const ARP_PACKET: usize = 28;

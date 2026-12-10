@@ -50,3 +50,17 @@ py_binary(
     srcs = ["posix_peer.py"],
     visibility = ["//visibility:public"],
 )
+
+# Linux on both sides of the image as a router, its second side in a namespace of the peer's own: §7.75.
+py_binary(
+    name = "forward_peer",
+    srcs = ["forward_peer.py"],
+    visibility = ["//visibility:public"],
+)
+
+# Linux's 802.1Q interfaces against the image's VLANs, on the run's tap device: §7.75.
+py_binary(
+    name = "vlan_peer",
+    srcs = ["vlan_peer.py"],
+    visibility = ["//visibility:public"],
+)

@@ -88,6 +88,29 @@ impl Features for Configured {
     const MLD_V1_COMPAT: bool = cfg!(CONFIG_NET_IPV6_MLD_V1_COMPAT);
     const MLD_ROBUSTNESS: u8 = membership::MLD_ROBUSTNESS;
     const DHCPV6: bool = cfg!(CONFIG_NET_DHCPV6);
+    const IPV4_ROUTE: bool = cfg!(CONFIG_NET_IPV4_ROUTE);
+    const IPV6_ROUTE: bool = cfg!(CONFIG_NET_IPV6_ROUTE);
+    const IPV4_FORWARDING: bool = cfg!(CONFIG_NET_IPV4_FORWARDING);
+    const IPV6_FORWARDING: bool = cfg!(CONFIG_NET_IPV6_FORWARDING);
+    const IPV4_NAT: bool = cfg!(CONFIG_NET_IPV4_NAT);
+    const VLAN: bool = cfg!(CONFIG_NET_VLAN);
+}
+
+/// How many routes of each version, and flows through the NAT: none without them.
+mod routing {
+    #[cfg(CONFIG_NET_IPV4_ROUTE)]
+    const V4: usize = hermes_config::NET_IPV4_MAX_ROUTES as usize;
+    #[cfg(not(CONFIG_NET_IPV4_ROUTE))]
+    const V4: usize = 0;
+    #[cfg(CONFIG_NET_IPV6_ROUTE)]
+    const V6: usize = hermes_config::NET_IPV6_MAX_ROUTES as usize;
+    #[cfg(not(CONFIG_NET_IPV6_ROUTE))]
+    const V6: usize = 0;
+    pub const ROUTES: usize = V4 + V6;
+    #[cfg(CONFIG_NET_IPV4_NAT)]
+    pub const FLOWS: usize = hermes_config::NET_IPV4_CONN_TRACK_MAX_NUM as usize;
+    #[cfg(not(CONFIG_NET_IPV4_NAT))]
+    pub const FLOWS: usize = 0;
 }
 
 /// How many groups an interface can be in, and how often a change is told.
@@ -168,6 +191,8 @@ type NetStack = Stack<
     { fragment_sizes::SIZE },
     LOOP_BYTES,
     { membership::GROUPS },
+    { routing::ROUTES },
+    { routing::FLOWS },
 >;
 
 const TX_BUFFER: usize = NetStack::TX_BUFFER;
@@ -328,7 +353,13 @@ fn update_filters(shared: &mut Shared) {
         if shared.filters[index] == Some(filter) {
             continue;
         }
-        if device.set_multicast_filter(Some(&filter.macs[..count])).is_ok() {
+        // A device with VLANs on it lets in every group, as its VLANs' interfaces have groups of their own.
+        let groups = if shared.stack.has_vlans(index) {
+            None
+        } else {
+            Some(&filter.macs[..count])
+        };
+        if device.set_multicast_filter(groups).is_ok() {
             shared.filters[index] = Some(filter);
         }
     }
@@ -504,7 +535,24 @@ fn with_stack_shared<T>(action: impl FnOnce(&mut Shared) -> T) -> T {
 impl Interface {
     /// Its Ethernet address.
     pub fn mac(self) -> [u8; 6] {
-        lock().links[self.0].map_or([0; 6], |device| device.mac_address())
+        let shared = lock();
+        match shared.links[self.0] {
+            Some(device) => device.mac_address(),
+            // A VLAN's, whose device is its parent's.
+            None => shared.stack.mac(self.0).unwrap_or([0; 6]),
+        }
+    }
+
+    /// Adds an interface for a virtual LAN on this one's device, tagged `vid`, as `net_eth_vlan_enable` does.
+    #[cfg(CONFIG_NET_VLAN)]
+    pub fn add_vlan(self, vid: u16) -> Result<Interface, SocketError> {
+        with_stack(|stack| stack.add_vlan(self.0, vid, now_ms())).map(Interface)
+    }
+
+    /// Its VLAN's tag, if it's a VLAN's interface.
+    #[cfg(CONFIG_NET_VLAN)]
+    pub fn vlan(self) -> Option<u16> {
+        lock().stack.vlan(self.0)
     }
 
     /// Sets its IPv4 configuration, or takes it away.
@@ -605,6 +653,31 @@ impl Interface {
         self.0
     }
 
+    /// Sets the most an IP packet sent on it can be, as `net_if_set_mtu` does: 1280 to 1500, or from 576
+    /// with no IPv6.
+    pub fn set_mtu(self, mtu: u16) -> Result<(), SocketError> {
+        with_stack(|stack| stack.set_mtu(self.0, mtu))
+    }
+
+    /// Its MTU.
+    pub fn mtu(self) -> u16 {
+        lock().stack.mtu(self.0).unwrap_or(0)
+    }
+
+    /// Adds a route to `destination`/`prefix` by this interface, through `gateway` or straight to it on this
+    /// link, as Zephyr's `net_route_add` and `net_route_ipv4_add` do, or changes the one to that prefix.
+    #[cfg(any(CONFIG_NET_IPV4_ROUTE, CONFIG_NET_IPV6_ROUTE))]
+    pub fn add_route(self, destination: IpAddr, prefix: u8, gateway: Option<IpAddr>) -> Result<(), SocketError> {
+        with_stack(|stack| stack.add_route(destination, prefix, self.0, gateway))
+    }
+
+    /// Masquerades what's forwarded out of this interface as its own: Zephyr's NAT with a rule for this output
+    /// interface, Linux's `MASQUERADE`.
+    #[cfg(CONFIG_NET_IPV4_NAT)]
+    pub fn set_masquerade(self, on: bool) -> Result<(), SocketError> {
+        with_stack(|stack| stack.set_masquerade(self.0, on))
+    }
+
     /// Where it thinks this address is.
     pub fn neighbour_v4(self, address: Ipv4Addr) -> Option<[u8; 6]> {
         lock().stack.neighbour_v4(self.0, address)
@@ -670,6 +743,18 @@ pub fn ping(target: IpAddr, length: usize, timeout: Timeout) -> Result<u64, Sock
             Err(error)
         }
     }
+}
+
+/// Takes away the route to a prefix, and says whether there was one.
+#[cfg(any(CONFIG_NET_IPV4_ROUTE, CONFIG_NET_IPV6_ROUTE))]
+pub fn remove_route(destination: IpAddr, prefix: u8) -> bool {
+    with_stack(|stack| stack.remove_route(destination, prefix))
+}
+
+/// How many flows the NAT is tracking.
+#[cfg(CONFIG_NET_IPV4_NAT)]
+pub fn nat_flows() -> usize {
+    lock().stack.nat_flows(now_ms())
 }
 
 /// Everything counted so far.
