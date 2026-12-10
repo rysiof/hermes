@@ -8555,7 +8555,12 @@ round's on its mesh API, on Renode's nRF52840s beside Hermes's.
   prints each status, as its server prints each set, with `(own)` after what's its own. Zephyr's `mesh` sample only
   switches on a button press.
 
-Zephyr's mesh on Renode did nothing odd: its provisioner provisioned and configured its `mesh` sample at once.
+Zephyr's mesh on Renode did nothing odd: its provisioner provisioned and configured its `mesh` sample at once. Later, run
+alone and in the full suite, `zephyr_provisioner_test` failed one run in ten with a stack overflow in both Zephyr
+ELFs at once, as provisioning began: in the provisioner's `bt_long_wq`, which makes the P-256 key, 1024 bytes, and
+in `mesh_onoff`'s `bt_mesh_workq`, which sends, 776 (Zephyr's defaults, by the thread addresses against the unstripped
+ELFs). All three mesh ELFs are now built with `BT_LONG_WQ_STACK_SIZE` and `BT_MESH_ADV_STACK_SIZE` of 2048, the
+`mesh` sample too, whose 1300 and 1536 hadn't overflowed yet but run the same code; 30 runs of 30 pass.
 
 **The bearer.** Mesh sends everything as ADV_NONCONN_IND and listens all the time, so the link layer now advertises
 beside scanning, as Vol 6 Part B 1.1.1's state machine allows and Zephyr's controller does: LE Set Advertising Enable
