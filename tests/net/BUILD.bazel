@@ -772,3 +772,24 @@ hermes_test(
     timeout_secs = 300,
     deps = ["//drivers"],
 )
+
+# Capture, read by tcpdump, and held to what Linux's own packet socket saw. §7.75.
+hermes_test(
+    name = "capture",
+    srcs = ["capture.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "capture.conf",
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        _TAP,
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    tap_peer = "//tools/net_peer:capture_peer",
+    timeout_secs = 300,
+    deps = ["//drivers"],
+)

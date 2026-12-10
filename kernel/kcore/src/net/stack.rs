@@ -127,6 +127,8 @@ pub trait Features {
     const BRIDGE_AGEING_MS: u64 = 300_000;
     /// Packet sockets: `NET_SOCKETS_PACKET`.
     const PACKET: bool = false;
+    /// Every frame in and out sent to a collector over UDP: `NET_CAPTURE`.
+    const CAPTURE: bool = false;
 }
 
 /// All of it but forwarding, which makes a host a router, for tests.
@@ -154,6 +156,7 @@ impl Features for AllFeatures {
     const VLAN: bool = true;
     const BRIDGE: bool = true;
     const PACKET: bool = true;
+    const CAPTURE: bool = true;
 }
 
 /// Why a device couldn't do something.
@@ -498,6 +501,8 @@ pub struct Stats {
     pub vlan_unknown: u32,
     /// Frames a bridge sent on out of a port: to one, or flooded to all but where they came from.
     pub bridged: u32,
+    /// Frames that weren't captured, as the capture's queue was full.
+    pub capture_dropped: u32,
 }
 
 impl Stats {
@@ -526,6 +531,7 @@ impl Stats {
             ttl_exceeded: 0,
             vlan_unknown: 0,
             bridged: 0,
+            capture_dropped: 0,
         }
     }
 }
@@ -633,6 +639,8 @@ struct Ctx<'a, 'l> {
     /// Whether the frame being looked at was sent to this interface's own Ethernet address, rather than to a
     /// group or everyone: only that is forwarded.
     to_our_mac: bool,
+    /// The capture's own datagrams are going out, which aren't captured, or there'd be no end to it.
+    capturing_capture: bool,
 }
 
 /// The buffers one poll works in. They're apart from the stack to let it use them and itself at once,
@@ -684,6 +692,8 @@ pub struct Stack<
     fdb: Fdb<FDB>,
     /// Packet sockets, whose queues are as long as UDP's.
     packets: [PacketSlot<UDP_BUF>; PACKETS],
+    /// The UDP socket every frame is captured to, and the interface it's of, or all of them.
+    capture: Option<(UdpHandle, Option<u8>)>,
     stats: Stats,
     secret: [u64; 2],
     /// How many random numbers have been had from the secret.
@@ -852,6 +862,7 @@ impl<
                 rx: DatagramQueue::new(),
                 tx: DatagramQueue::new(),
             }; PACKETS],
+            capture: None,
             stats: Stats::new(),
             secret: [0; 2],
             drawn: 0,
@@ -1893,6 +1904,50 @@ impl<
         (offset as u8).wrapping_mul(31) ^ (id as u8)
     }
 
+    // Capture.
+
+    /// Starts sending a copy of every frame an interface, or every one, takes in or sends, each in a datagram
+    /// of its own, to where the UDP socket `handle` is connected: as Zephyr's `net_capture` does, with no IPIP
+    /// tunnel. What the socket sends itself isn't captured. A frame for which its queue has no room is lost,
+    /// and counted.
+    pub fn capture_start(&mut self, handle: UdpHandle, iface: Option<usize>) -> Result<(), SocketError> {
+        if !F::CAPTURE || !F::UDP {
+            return Err(SocketError::Unsupported);
+        }
+        if self.udp_slot(handle)?.remote.is_none() {
+            return Err(SocketError::NotConnected);
+        }
+        if let Some(index) = iface {
+            self.iface(index).ok_or(SocketError::BadHandle)?;
+        }
+        self.capture = Some((handle, iface.map(|index| index as u8)));
+        Ok(())
+    }
+
+    /// Stops capturing.
+    pub fn capture_stop(&mut self) {
+        self.capture = None;
+    }
+
+    fn capture(&mut self, ctx: &Ctx<'_, '_>, iface: usize, frame: &[u8]) {
+        let Some((handle, of)) = self.capture else {
+            return;
+        };
+        if ctx.capturing_capture || of.is_some_and(|of| usize::from(of) != iface) {
+            return;
+        }
+        let Some(slot) = self.udp.get_mut(handle.0).filter(|slot| slot.open) else {
+            self.capture = None;
+            return;
+        };
+        let Some(remote) = slot.remote else {
+            return;
+        };
+        if !slot.tx.push(remote, frame) {
+            self.stats.capture_dropped = self.stats.capture_dropped.wrapping_add(1);
+        }
+    }
+
     // Sockets: packets.
 
     /// A packet socket of `kind` for frames of type `protocol`, or [`ETH_P_ALL`] for every one, on an interface
@@ -2083,6 +2138,7 @@ impl<
             blocked: false,
             addresses_changed: false,
             to_our_mac: false,
+            capturing_capture: false,
         };
         // What's only needed to about a second.
         let second = now / 1000;
@@ -2136,6 +2192,7 @@ impl<
         self.run_timers(&mut ctx);
         if F::UDP {
             self.flush_udp(&mut ctx);
+            ctx.capturing_capture = false;
         }
         if F::PACKET {
             self.flush_packets(&mut ctx);
@@ -2721,6 +2778,9 @@ impl<
     }
 
     fn send_device(&mut self, ctx: &mut Ctx<'_, '_>, device: usize, frame: &[u8]) -> Result<(), TxError> {
+        if F::CAPTURE {
+            self.capture(ctx, device, frame);
+        }
         let iface = device;
         let Some(Some(link)) = ctx.links.get_mut(device) else {
             return Err(TxError::Lost);
@@ -3004,6 +3064,7 @@ impl<
             if !self.udp[index].open && !self.udp[index].draining {
                 continue;
             }
+            ctx.capturing_capture = F::CAPTURE && self.capture.is_some_and(|(handle, _)| handle.0 == index);
             while let Some((dst, length)) = self.udp[index].tx.peek() {
                 let bound = self.udp[index].local_ip;
                 let route = match self.route(ctx, dst.ip(), bound) {
@@ -3148,6 +3209,9 @@ impl<
     // Coming in.
 
     fn input_frame(&mut self, ctx: &mut Ctx<'_, '_>, iface: usize, frame: &[u8]) {
+        if F::CAPTURE {
+            self.capture(ctx, iface, frame);
+        }
         if F::PACKET && PACKETS > 0 {
             self.input_packet(iface, frame);
         }

@@ -33,6 +33,7 @@ impl Features for Router {
     const BRIDGE: bool = true;
     const BRIDGE_AGEING_MS: u64 = 300_000;
     const PACKET: bool = true;
+    const CAPTURE: bool = true;
 }
 
 type Net = Stack<Router, 4, 4, 2048, 2048, 4, 4096, 8, 2, 4096, 4096, 4, 4, 4, 8, 3>;
@@ -1055,4 +1056,74 @@ fn a_datagram_packet_socket_has_its_header_taken_off_and_written_for_it() {
     // A frame too short for a header is still taken, with nothing after it.
     rig.give(1, vec![0x02, 0, 0, 0, 1, 1, 0x02, 0, 0, 0, 0, 0xb, 0x88, 0xb5]);
     assert_eq!(rig.net.packet_recv(socket, &mut out).map(|(n, _)| n), Ok(0));
+}
+
+// Capture.
+
+#[test]
+fn every_frame_in_and_out_goes_to_the_collector_but_the_captures_own() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    let socket = rig.net.udp_open().unwrap();
+    rig.net
+        .udp_connect(socket, SocketAddr::new(IpAddr::V4(IP_A), 4242))
+        .unwrap();
+    assert_eq!(rig.net.capture_start(UdpHandle(3), None), Err(SocketError::BadHandle));
+    rig.net.capture_start(socket, Some(1)).unwrap();
+    let incoming = eth(
+        R1,
+        B,
+        ETHERTYPE_IPV4,
+        &udp_v4((IP_B, 5), (IP_R1, 6), 64, false, b"closed port"),
+    );
+    rig.give(1, incoming.clone());
+    // Out on 1: the error. Out on 0: each frame, in a datagram of its own to the collector.
+    let error = one(rig.take(1));
+    let captured: Vec<Vec<u8>> = rig
+        .take(0)
+        .iter()
+        .map(|frame| {
+            let (_, _, _, to, _, data) = read_udp_v4(frame);
+            assert_eq!(to, (IP_A, 4242));
+            data
+        })
+        .collect();
+    assert_eq!(captured, vec![incoming, error]);
+    // Interface 0's frames aren't asked for.
+    rig.give(
+        0,
+        eth(R0, A, ETHERTYPE_IPV4, &udp_v4((IP_A, 5), (IP_R0, 6), 64, false, b"x")),
+    );
+    let protocol = |frame: &Vec<u8>| Ipv4::parse(Ethernet::parse(frame).unwrap().payload).unwrap().protocol;
+    assert!(
+        rig.take(0).iter().all(|frame| protocol(frame) != PROTO_UDP),
+        "only its port unreachable"
+    );
+    rig.net.capture_stop();
+    rig.give(
+        1,
+        eth(R1, B, ETHERTYPE_IPV4, &udp_v4((IP_B, 5), (IP_R1, 6), 64, false, b"x")),
+    );
+    assert!(rig.take(0).is_empty());
+}
+
+#[test]
+fn a_capture_of_everything_doesnt_capture_itself() {
+    let mut rig = Rig::new();
+    rig.neighbours();
+    let socket = rig.net.udp_open().unwrap();
+    rig.net
+        .udp_connect(socket, SocketAddr::new(IpAddr::V4(IP_A), 4242))
+        .unwrap();
+    rig.net.capture_start(socket, None).unwrap();
+    rig.give(
+        1,
+        eth(R1, B, ETHERTYPE_IPV4, &udp_v4((IP_B, 5), (IP_R1, 6), 64, false, b"one")),
+    );
+    for _ in 0..5 {
+        rig.poll();
+    }
+    // The frame in, the error out: two, and then nothing more however long it goes on.
+    assert_eq!(rig.take(0).len(), 2);
+    rig.take(1);
 }

@@ -249,6 +249,14 @@ config NET_SOCKETS_PACKET_COUNT
 	default 2
 	depends on NET_SOCKETS_PACKET
 
+config NET_CAPTURE
+	bool "Capturing every frame in and out, to a collector over UDP"
+	depends on NET_SOCKETS && NET_UDP
+	help
+	  UdpSocket::capture: a copy of each frame an interface takes in or sends, in a datagram of its
+	  own, to where the socket is connected, for a pcap file and tcpdump or Wireshark. Zephyr's
+	  carries them in an IPIP tunnel; here they go as they are.
+
 config NET_FRAGMENT_MAX_COUNT
 	int "Datagrams being reassembled at once"
 	range 1 16

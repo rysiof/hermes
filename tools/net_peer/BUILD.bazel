@@ -83,3 +83,10 @@ py_binary(
     srcs = ["packet_peer.py"],
     visibility = ["//visibility:public"],
 )
+
+# tcpdump reading what the image captures, against what Linux saw on the run's tap device: §7.75.
+py_binary(
+    name = "capture_peer",
+    srcs = ["capture_peer.py"],
+    visibility = ["//visibility:public"],
+)

@@ -97,6 +97,7 @@ impl Features for Configured {
     const BRIDGE: bool = cfg!(CONFIG_NET_ETHERNET_BRIDGE);
     const BRIDGE_AGEING_MS: u64 = routing::AGEING_MS;
     const PACKET: bool = cfg!(CONFIG_NET_SOCKETS_PACKET);
+    const CAPTURE: bool = cfg!(CONFIG_NET_CAPTURE);
 }
 
 #[cfg(CONFIG_NET_SOCKETS_PACKET)]
@@ -796,6 +797,12 @@ pub fn remove_route(destination: IpAddr, prefix: u8) -> bool {
 #[cfg(CONFIG_NET_IPV4_NAT)]
 pub fn nat_flows() -> usize {
     lock().stack.nat_flows(now_ms())
+}
+
+/// Stops the capture [`socket::UdpSocket::capture`] started.
+#[cfg(CONFIG_NET_CAPTURE)]
+pub fn capture_stop() {
+    with_stack(|stack| stack.capture_stop());
 }
 
 /// Everything counted so far.

@@ -439,6 +439,15 @@ impl UdpSocket {
     pub fn poll_event(&self, mask: u32) -> PollEvent {
         PollEvent::event(self.event(), mask, EventMode::Any)
     }
+
+    /// Captures every frame an interface takes in or sends, or every interface's, to where this socket is
+    /// connected, a datagram each, as Zephyr's `net_capture_setup` and `net_capture_enable` do, but with no IPIP
+    /// tunnel: whoever collects them can write them to a pcap file as they are. Until
+    /// [`super::capture_stop`], or this socket is dropped.
+    #[cfg(CONFIG_NET_CAPTURE)]
+    pub fn capture(&self, interface: Option<super::Interface>) -> Result<(), SocketError> {
+        with_stack(|stack| stack.capture_start(self.handle, interface.map(super::Interface::index)))
+    }
 }
 
 #[cfg(CONFIG_NET_UDP)]
