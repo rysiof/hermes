@@ -23,7 +23,8 @@ pub use ring::*;
 
 #[cfg(not(CONFIG_TRACING_CTF))]
 mod ring {
-    use super::*;
+    #[cfg(CONFIG_MULTITHREADING)]
+    use super::ThreadId;
     use crate::lock::{KCell, KernelGuard};
     use hermes_kcore::trace::TraceRing;
     pub use hermes_kcore::trace::{Event, Record};
