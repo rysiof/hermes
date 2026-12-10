@@ -277,6 +277,20 @@ rust_test(
     deps = ["//kernel/crypto"],
 )
 
+# Bluetooth Mesh alone, for its mutations to be quick about: §7.74.
+rust_test(
+    name = "kcore_mesh_test",
+    size = "small",
+    args = ["bluetooth::mesh::"],
+    crate = ":kcore",
+    edition = "2024",
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = ["//kernel/crypto"],
+)
+
 # The network stack and the Ethernet controllers alone ("net::" is in "ethernet::" too), for the mutations of
 # multicast membership, mDNS, DHCPv6 and the filters: §7.66.
 rust_test(

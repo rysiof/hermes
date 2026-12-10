@@ -1,0 +1,7 @@
+# third_party/zephyr_ble/mesh_onoff, Hermes's app on Zephyr v4.5's mesh: provisioned by Zephyr's mesh_provisioner,
+# its OnOff Client switches every node, and Hermes's node answers; then Hermes's node's client switches it. Which
+# of the two the provisioner took first, and so which address each has, is as it hears their beacons.
+Mesh initialized
+Provisioned as 0x000[23]
+OnOff status from 0x000[23]: (on|off)
+set: (on|off) from 0x000[23]

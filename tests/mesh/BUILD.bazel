@@ -1,0 +1,117 @@
+load("//build:air.bzl", "ficr_address", "hermes_air_test")
+load("//build:defs.bzl", "hermes_image")
+
+# Bluetooth Mesh between nRF52840 DKs on Renode's BLE medium: Hermes's nodes, and Zephyr v4.5's own mesh samples
+# and an app on its mesh API, built by third_party/zephyr_ble/build.sh. See docs/DESIGN.md §7.74.
+
+_BOARD = ["nrf52840dk"]
+
+hermes_image(
+    name = "node",
+    srcs = ["node.rs"],
+    boards = _BOARD,
+    conf = "node.conf",
+)
+
+hermes_image(
+    name = "provisioner",
+    srcs = ["provisioner.rs"],
+    boards = _BOARD,
+    conf = "provisioner.conf",
+)
+
+hermes_image(
+    name = "relay_line",
+    srcs = ["relay_line.rs"],
+    boards = _BOARD,
+    conf = "node.conf",
+)
+
+# Zephyr's samples/bluetooth/mesh_provisioner provisions Hermes's node and Zephyr's own, in whichever order it hears
+# them, over PB-ADV, and configures both; then each node's OnOff Client switches the other's server.
+hermes_air_test(
+    name = "zephyr_provisioner_test",
+    board = "nrf52840dk",
+    kinds = {
+        "prov": "stranger",
+        "zephyr": "stranger",
+    },
+    node_commands = {
+        "node": ficr_address("0x11223344"),
+        "prov": ficr_address("0xaabbccdd"),
+        "zephyr": ficr_address("0x55667788"),
+    },
+    nodes = {
+        ":node_nrf52840dk": "node",
+        "//third_party/zephyr_ble:elves/mesh_onoff.elf": "zephyr",
+        "//third_party/zephyr_ble:elves/mesh_provisioner.elf": "prov",
+    },
+    timeout_secs = 300,
+    transcripts = {
+        "zephyr_mesh_onoff.txt": "zephyr",
+        "zephyr_mesh_provisioner.txt": "prov",
+    },
+)
+
+# Hermes's provisioner provisions Zephyr's own samples/bluetooth/mesh, configures it and switches it.
+hermes_air_test(
+    name = "hermes_provisioner_test",
+    board = "nrf52840dk",
+    kinds = {"zephyr": "stranger"},
+    node_commands = {
+        "prov": ficr_address("0xaabbccdd"),
+        "zephyr": ficr_address("0x55667788"),
+    },
+    nodes = {
+        ":provisioner_nrf52840dk": "prov",
+        "//third_party/zephyr_ble:elves/mesh.elf": "zephyr",
+    },
+    timeout_secs = 300,
+    transcripts = {"zephyr_mesh.txt": "zephyr"},
+)
+
+# Both of Hermes's.
+hermes_air_test(
+    name = "provisioning_test",
+    board = "nrf52840dk",
+    node_commands = {
+        "node": ficr_address("0x11223344"),
+        "prov": ficr_address("0xaabbccdd"),
+    },
+    nodes = {
+        ":node_nrf52840dk": "node",
+        ":provisioner_nrf52840dk": "prov",
+    },
+    timeout_secs = 300,
+)
+
+# The same image as four nodes: a node's a label, so three more for it.
+[
+    filegroup(
+        name = "relay_line_" + n,
+        srcs = [":relay_line_nrf52840dk"],
+    )
+    for n in ["n2", "n3", "n4"]
+]
+
+# Four of Hermes's nodes 10 m apart in a line, each in range of its neighbours only, by Renode's range function.
+hermes_air_test(
+    name = "relay_test",
+    board = "nrf52840dk",
+    node_commands = {
+        "n1": ficr_address("0x00000001") + [
+            "air SetRangeWirelessFunction 15",
+            "air SetPosition sysbus.radio 0 0 0",
+        ],
+        "n2": ficr_address("0x00000002") + ["air SetPosition sysbus.radio 10 0 0"],
+        "n3": ficr_address("0x00000003") + ["air SetPosition sysbus.radio 20 0 0"],
+        "n4": ficr_address("0x00000004") + ["air SetPosition sysbus.radio 30 0 0"],
+    },
+    nodes = {
+        ":relay_line_nrf52840dk": "n1",
+        ":relay_line_n2": "n2",
+        ":relay_line_n3": "n3",
+        ":relay_line_n4": "n4",
+    },
+    timeout_secs = 300,
+)
