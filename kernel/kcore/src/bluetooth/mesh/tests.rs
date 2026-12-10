@@ -1003,7 +1003,13 @@ fn the_rest_of_configuration_health_and_beacons() {
     };
     send(&mut air, op::DEFAULT_TTL_SET, &[1]);
     air.run(1500);
-    assert!(!air.saw(0, |e| matches!(e, Event::ConfigStatus { opcode: op::DEFAULT_TTL_STATUS, .. })));
+    assert!(!air.saw(0, |e| matches!(
+        e,
+        Event::ConfigStatus {
+            opcode: op::DEFAULT_TTL_STATUS,
+            ..
+        }
+    )));
     send(&mut air, op::DEFAULT_TTL_SET, &[9]);
     assert_eq!(config_status(&mut air, addr, op::DEFAULT_TTL_STATUS), 9);
     // Health: attention set, under the application key once the Health Server's bound.

@@ -2672,7 +2672,7 @@ MUTATIONS = [
  ('ble3: l2cap a pending sdu unseen, on renode', 'kernel/kcore/src/bluetooth/host.rs', 'ch.has_sdu().then(|| usize::from(ch.rx_len()))', '(false && ch.has_sdu()).then(|| usize::from(ch.rx_len()))', '//tests/bluetooth:l2cap_central_test'),
  ('ble3: l2cap an sdu past this ends mtu is busy, not too long', 'kernel/src/bluetooth.rs', 'if sdu.len() > usize::from(mtu).min(MTU) {', 'if sdu.len() > usize::from(mtu) {', '//tests/bluetooth:l2cap_central_test'),
  ('mesh: replay list takes anything', 'kernel/kcore/src/bluetooth/mesh/net.rs', 'if iv_index < *iv || (iv_index == *iv && seq <= *last) {', 'if false {', '//kernel/kcore:kcore_mesh_test'),
- ('mesh: message cache never matches', 'kernel/kcore/src/bluetooth/mesh/net.rs', 'if self.entries.iter().any(|&e| e == (src, seq)) {', 'if false {', '//kernel/kcore:kcore_mesh_test'),
+ ('mesh: message cache never matches', 'kernel/kcore/src/bluetooth/mesh/net.rs', 'if self.entries.contains(&(src, seq)) {', 'if false {', '//kernel/kcore:kcore_mesh_test'),
  ('mesh: netmic not checked', 'kernel/kcore/src/bluetooth/mesh/net.rs', 'if !c.ccm_open(&keys.encryption, &nonce, &[], &mut data[..n], &raw[7 + n..]) {', 'if !(c.ccm_open(&keys.encryption, &nonce, &[], &mut data[..n], &raw[7 + n..]) || true) {', '//kernel/kcore:kcore_mesh_test'),
  ('mesh: relay keeps the ttl', 'kernel/kcore/src/bluetooth/mesh/mod.rs', '                ttl: pdu.ttl - 1,\n', '', '//kernel/kcore:kcore_mesh_test'),
  ('mesh: relay at ttl 1', 'kernel/kcore/src/bluetooth/mesh/mod.rs', 'if self.relay && pdu.ttl >= 2 && pdu.dst != self.address {', 'if self.relay && pdu.ttl >= 1 && pdu.dst != self.address {', '//kernel/kcore:kcore_mesh_test'),

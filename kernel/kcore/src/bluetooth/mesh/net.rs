@@ -131,7 +131,7 @@ impl<const N: usize> Cache<N> {
     /// Whether it's been seen; if it hasn't, it's remembered, in place of the oldest.
     pub fn check_and_add(&mut self, src: u16, seq: u32) -> bool {
         // Source 0 is never a network PDU's, so an empty entry matches nothing.
-        if self.entries.iter().any(|&e| e == (src, seq)) {
+        if self.entries.contains(&(src, seq)) {
             return true;
         }
         self.entries[self.next] = (src, seq);
