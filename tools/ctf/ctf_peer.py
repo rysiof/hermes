@@ -62,6 +62,8 @@ def judge(events, expectations, min_events):
             problems.append(f"time went back from {last} to {timestamp} at {name}")
             break
         last = timestamp
+    if len(events) > 1 and events[0][0] == events[-1][0]:
+        problems.append(f"time never moved from {events[0][0]}")
     if len(events) < min_events:
         problems.append(f"{len(events)} events, fewer than {min_events}")
     bound = {}

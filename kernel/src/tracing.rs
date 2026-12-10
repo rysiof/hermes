@@ -87,6 +87,8 @@ mod ring {
 pub use ctf::*;
 
 #[cfg(CONFIG_TRACING_CTF)]
+// Without threads there are no semaphores or mutexes that block, and so nothing to trace in them.
+#[cfg_attr(not(CONFIG_MULTITHREADING), allow(dead_code, unused_imports))]
 mod ctf {
     use super::*;
     use crate::lock::KernelGuard;

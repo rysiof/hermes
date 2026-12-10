@@ -185,6 +185,21 @@ for board in "${boards[@]}"; do
             done
             ;;
     esac
+    # Zephyr's CTF, §7.76: to RAM on every board, with threads and without, and to the UART chosen for it where
+    # there is one.
+    for extra in "TRACING=y,TRACING_CTF=y,TRACING_BACKEND_RAM=y,THREAD_NAME=y" \
+        "TRACING=y,TRACING_CTF=y,TRACING_BACKEND_RAM=y,MULTITHREADING=n"; do
+        bazel build --config=lint --keep_going \
+            "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+            "--//build:kconfig_extra=${extra}" //kernel:kernel || status=1
+    done
+    case "${board}" in
+        qemu_x86_64 | qemu_arm64 | qemu_cortex_m3 | qemu_cortex_a15 | qemu_cortex_a15f)
+            bazel build --config=lint --keep_going \
+                "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                "--//build:kconfig_extra=TRACING=y,TRACING_CTF=y,TRACING_BACKEND_UART=y" //kernel:kernel || status=1
+            ;;
+    esac
     # IEEE 802.15.4, 6LoWPAN and Thread: on the nRF52840 with its RADIO's 802.15.4 node enabled, with compression and
     # fragments and without, and on a 64-bit board with no radio, where only the stack's side builds. §7.50.
     case "${board}" in

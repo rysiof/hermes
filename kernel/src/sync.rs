@@ -178,7 +178,7 @@ impl Semaphore {
 }
 
 /// What Zephyr's call would have returned, for a trace.
-#[cfg(CONFIG_TRACING_CTF)]
+#[cfg(all(CONFIG_TRACING_CTF, CONFIG_MULTITHREADING))]
 fn wait_errno(result: Result<(), WaitError>) -> i32 {
     match result {
         Ok(()) => 0,

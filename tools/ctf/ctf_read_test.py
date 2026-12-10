@@ -105,6 +105,10 @@ class JudgeTest(unittest.TestCase):
         events = [(5, "isr_enter", {}), (4, "isr_exit", {})]
         self.assertTrue(ctf_peer.judge(events, [], 1))
 
+    def test_time_standing_still_fails(self):
+        events = [(5, "isr_enter", {}), (5, "isr_exit", {})]
+        self.assertTrue(ctf_peer.judge(events, [], 1))
+
 
 if __name__ == "__main__":
     unittest.main()

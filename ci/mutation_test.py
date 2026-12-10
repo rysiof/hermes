@@ -46,6 +46,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py ble3:      # Bluetooth LE, round 3: L2CAP's credit-based channels, and the air capture
     ci/mutation_test.py mesh:      # Bluetooth Mesh: replay list, cache, relaying, SAR, provisioning's checks, keys
     ci/mutation_test.py net3:      # forwarding, NAT, routes, VLANs, the bridge, packet sockets, capture, PMTU, net_mgmt
+    ci/mutation_test.py observe:   # CTF tracing, log backends, the shell over telnet, MCUmgr's groups and hawkBit
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -972,7 +973,7 @@ MUTATIONS = [
  ("libs: cpu load never starts over","kernel/src/cpu_load.rs","    if reset {\n        meter.reset(now);\n    }\n","    let _ = reset;\n","//tests/services:cpu_load_qemu_x86_64"),
  ("libs: cpu load misses idle's time so far","kernel/src/cpu_load.rs","if idle_is_current(guard) {","if false && idle_is_current(guard) {","//tests/services:cpu_load_qemu_arm64"),
  ("libs: tracing misses switches","kernel/src/tracing.rs","if from != Some(to) {","if false && from != Some(to) {","//tests/services:tracing_qemu_arm64"),
- ("libs: tracing has switches backwards","kernel/src/tracing.rs","from: from.map(|id| id.0),\n            to: to.0,","from: Some(to.0),\n            to: from.map_or(0, |id| id.0),","//tests/services:tracing_native_sim"),
+ ("libs: tracing has switches backwards","kernel/src/tracing.rs","from: from.map(|id| id.0),\n                to: to.0,","from: Some(to.0),\n                to: from.map_or(0, |id| id.0),","//tests/services:tracing_native_sim"),
  ("libs: tracing misses interrupts' ends","kernel/src/irq.rs","        crate::tracing::on_irq_exit(line);\n","","//tests/services:tracing_qemu_riscv64"),
  ("libs: tracing misses interrupts' starts","kernel/src/irq.rs","        crate::tracing::on_irq_enter(line);\n","","//tests/services:tracing_single_qemu_x86_64"),
  ("libs: tracing loses count of what's lost","kernel/kcore/src/trace.rs","self.lost = self.lost.saturating_add(1);","","//tests/services:tracing_qemu_cortex_m3"),
@@ -2760,6 +2761,15 @@ MUTATIONS = [
  ('net3: link-local sources forwarded', 'kernel/kcore/src/net/stack.rs', '            || src.is_link_local()\n', '', '//kernel/kcore:kcore_test'),
  ('net3: directed broadcasts forwarded', 'kernel/kcore/src/net/stack.rs', '            || directed_broadcast\n', '', '//kernel/kcore:kcore_test'),
  ('net3: icmpv6 errors about icmpv6 errors', 'kernel/kcore/src/net/stack.rs', 'if packet[6] == PROTO_ICMPV6 && packet.get(IPV6_HEADER).is_none_or(|&kind| kind < 128) {', 'if false {', '//kernel/kcore:kcore_test'),
+ ('observe: ctf name not ended', 'kernel/kcore/src/ctf.rs', 'let kept = name.len().min(NAME_LEN - 1);', 'let kept = name.len().min(NAME_LEN);', '//kernel/kcore:kcore_test'),
+ ('observe: ctf id big-endian', 'kernel/kcore/src/ctf.rs', 'cursor.put(&self.id().to_le_bytes());', 'cursor.put(&self.id().to_be_bytes());', '//kernel/kcore:kcore_test'),
+ ('observe: ctf id big-endian, by Zephyr\'s metadata', 'kernel/kcore/src/ctf.rs', 'cursor.put(&self.id().to_le_bytes());', 'cursor.put(&self.id().to_be_bytes());', '//tests/services:ctf_uart_qemu_cortex_m3'),
+ ('observe: ctf timestamp after the id', 'kernel/kcore/src/ctf.rs', '        cursor.put(&timestamp.to_le_bytes());\n        cursor.put(&self.id().to_le_bytes());\n', '        cursor.put(&self.id().to_le_bytes());\n        cursor.put(&timestamp.to_le_bytes());\n', '//tests/services:ctf_ram_qemu_riscv32'),
+ ('observe: ctf timestamp stands still', 'kernel/src/tracing.rs', 'let nanos = crate::time::cycles_to_nanos(crate::time::cycles());', 'let nanos = 1u64;', '//tests/services:ctf_uart_qemu_x86_64'),
+ ('observe: ctf unlock exit has no return', 'kernel/kcore/src/ctf.rs', '                cursor.word(mutex);\n                cursor.word(ret as u32);\n', '                cursor.word(mutex);\n', '//tests/services:ctf_uart_qemu_arm64'),
+ ('observe: ctf ram buffer takes part of an event', 'kernel/kcore/src/ctf.rs', '        if self.len + data.len() > N {\n            self.full = true;\n            return;\n        }\n        self.bytes[self.len..self.len + data.len()].copy_from_slice(data);\n        self.len += data.len();', '        let data = &data[..data.len().min(N - self.len)];\n        self.full = self.len + data.len() == N;\n        self.bytes[self.len..self.len + data.len()].copy_from_slice(data);\n        self.len += data.len();', '//kernel/kcore:kcore_test'),
+ ('observe: ctf no-wait take said to time out', 'kernel/src/sync.rs', 'Err(WaitError::WouldBlock) => hermes_kcore::ctf::EBUSY,', 'Err(WaitError::WouldBlock) => hermes_kcore::ctf::EAGAIN,', '//tests/services:ctf_ram_qemu_cortex_m3'),
+ ('observe: ctf switch out not traced', 'kernel/src/tracing.rs', '            emit(Event::ThreadSwitchedOut {', '            let _ = (Event::ThreadSwitchedOut {', '//tests/services:ctf_uart_qemu_cortex_a15'),
 ]
 
 def host_test_limit(target):
