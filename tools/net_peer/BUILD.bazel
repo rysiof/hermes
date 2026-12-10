@@ -76,3 +76,10 @@ py_binary(
     main = "bridge_peer.py",
     visibility = ["//visibility:public"],
 )
+
+# Linux's AF_PACKET sockets against the image's packet sockets, on the run's tap device: §7.75.
+py_binary(
+    name = "packet_peer",
+    srcs = ["packet_peer.py"],
+    visibility = ["//visibility:public"],
+)

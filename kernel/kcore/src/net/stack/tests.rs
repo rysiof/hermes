@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::vec;
 use std::vec::Vec;
 
-type Net = Stack<AllFeatures, 2, 6, 4096, 4096, 4, 4096, 8, 2, 4096, 8192, 4, 4, 4, 8>;
+type Net = Stack<AllFeatures, 2, 6, 4096, 4096, 4, 4096, 8, 2, 4096, 8192, 4, 4, 4, 8, 2>;
 const MAC_A: [u8; 6] = [0x02, 0, 0, 0, 0, 0xa];
 const MAC_B: [u8; 6] = [0x02, 0, 0, 0, 0, 0xb];
 const IP_A: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 10);
@@ -1582,7 +1582,7 @@ features_without!(NoFragments, IPV4_FRAGMENT, IPV6_FRAGMENT);
 features_without!(NoDad, IPV6_DAD);
 features_without!(NoDhcp, DHCPV4);
 
-type WithFeatures<F> = Stack<F, 1, 2, 512, 512, 2, 4096, 4, 2, 4096, 2048, 4, 0, 0, 0>;
+type WithFeatures<F> = Stack<F, 1, 2, 512, 512, 2, 4096, 4, 2, 4096, 2048, 4, 0, 0, 0, 0>;
 
 fn drive<F: Features>(net: &mut WithFeatures<F>, link: &mut TestLink, now: u64) -> PollReport {
     let mut rx = vec![0; MAX_FRAME];

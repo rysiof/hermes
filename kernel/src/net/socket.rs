@@ -450,3 +450,80 @@ impl Drop for UdpSocket {
         });
     }
 }
+
+#[cfg(CONFIG_NET_SOCKETS_PACKET)]
+pub use hermes_kcore::net::stack::{ETH_P_ALL, LinkAddr, PacketKind};
+
+/// A packet socket, as Zephyr's `AF_PACKET` ones are: raw frames, or what's after their Ethernet header, of
+/// one type or all, on one interface or any. It sees every frame its interfaces' devices take in, whoever
+/// it's for, while the stack goes on having them too. What it sends goes out as it is, or with a header written
+/// from where it's to.
+#[cfg(CONFIG_NET_SOCKETS_PACKET)]
+pub struct PacketSocket {
+    handle: hermes_kcore::net::stack::PacketHandle,
+}
+
+#[cfg(CONFIG_NET_SOCKETS_PACKET)]
+impl PacketSocket {
+    fn event_of(handle: hermes_kcore::net::stack::PacketHandle) -> &'static Event {
+        &EVENTS[super::tcp_sizes::SOCKETS + super::udp_sizes::SOCKETS + handle.0]
+    }
+
+    /// `socket(AF_PACKET, SOCK_RAW or SOCK_DGRAM, htons(protocol))` and `bind` to an interface, or none for any.
+    pub fn bind(kind: PacketKind, protocol: u16, interface: Option<super::Interface>) -> Result<Self, SocketError> {
+        start();
+        let handle = with_stack(|stack| stack.packet_open(kind, protocol, interface.map(super::Interface::index)))?;
+        Ok(Self { handle })
+    }
+
+    /// Queues a frame to go: a whole one for a raw socket, to `to`'s interface or the one it's bound to, or what
+    /// goes after the header for a datagram socket, which `to` says.
+    pub fn send_to(&self, data: &[u8], to: Option<LinkAddr>, timeout: Timeout) -> Result<(), SocketError> {
+        let deadline = Deadline::new(timeout);
+        loop {
+            match with_stack(|stack| stack.packet_send(self.handle, to, data)) {
+                Err(SocketError::WouldBlock) => {
+                    if deadline.passed() {
+                        return Err(would_block_to_timeout(SocketError::WouldBlock, timeout));
+                    }
+                }
+                other => return other,
+            }
+            if wait(Self::event_of(self.handle), WRITABLE | FAILED, deadline).is_err() {
+                return Err(would_block_to_timeout(SocketError::WouldBlock, timeout));
+            }
+            crate::thread::yield_now();
+        }
+    }
+
+    /// Takes a frame, as much as fits, and says how much that was and where it's from.
+    pub fn recv_from(&self, out: &mut [u8], timeout: Timeout) -> Result<(usize, LinkAddr), SocketError> {
+        let deadline = Deadline::new(timeout);
+        loop {
+            match with_stack(|stack| stack.packet_recv(self.handle, out)) {
+                Err(SocketError::WouldBlock) => {
+                    if deadline.passed() {
+                        return Err(would_block_to_timeout(SocketError::WouldBlock, timeout));
+                    }
+                }
+                other => return other,
+            }
+            if wait(Self::event_of(self.handle), READABLE | FAILED, deadline).is_err() {
+                return Err(would_block_to_timeout(SocketError::WouldBlock, timeout));
+            }
+        }
+    }
+
+    /// Its readiness, for waiting on.
+    pub fn event(&self) -> &'static Event {
+        Self::event_of(self.handle)
+    }
+}
+
+#[cfg(CONFIG_NET_SOCKETS_PACKET)]
+impl Drop for PacketSocket {
+    fn drop(&mut self) {
+        let handle = self.handle;
+        with_stack(|stack| stack.packet_close(handle));
+    }
+}

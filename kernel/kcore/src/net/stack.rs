@@ -125,6 +125,8 @@ pub trait Features {
     /// How long a learned address lasts with nothing from it, in milliseconds:
     /// `NET_ETHERNET_BRIDGE_FDB_AGEING_TIME`.
     const BRIDGE_AGEING_MS: u64 = 300_000;
+    /// Packet sockets: `NET_SOCKETS_PACKET`.
+    const PACKET: bool = false;
 }
 
 /// All of it but forwarding, which makes a host a router, for tests.
@@ -151,6 +153,7 @@ impl Features for AllFeatures {
     const IPV6_ROUTE: bool = true;
     const VLAN: bool = true;
     const BRIDGE: bool = true;
+    const PACKET: bool = true;
 }
 
 /// Why a device couldn't do something.
@@ -379,6 +382,69 @@ pub struct TcpHandle(pub usize);
 /// A UDP socket.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct UdpHandle(pub usize);
+/// A packet socket.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PacketHandle(pub usize);
+
+/// `ETH_P_ALL`: a packet socket of this protocol takes every frame, whatever its type.
+pub const ETH_P_ALL: u16 = 0x0003;
+
+/// What a packet socket reads and writes, as `SOCK_RAW` and `SOCK_DGRAM` of `AF_PACKET` do.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PacketKind {
+    /// Whole frames, from the destination address on.
+    Raw,
+    /// What's after the Ethernet header, with who it's from and its type said apart.
+    Datagram,
+}
+
+/// Where a frame came from or is going: `sockaddr_ll`'s interface, protocol and address.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LinkAddr {
+    pub iface: usize,
+    pub protocol: u16,
+    pub mac: [u8; 6],
+}
+
+impl LinkAddr {
+    /// As a queue's address: the Ethernet address and protocol in an IPv6 address, the interface as its port.
+    fn encode(self) -> SocketAddr {
+        let mut octets = [0; 16];
+        octets[..6].copy_from_slice(&self.mac);
+        octets[6..8].copy_from_slice(&self.protocol.to_be_bytes());
+        SocketAddr::new(IpAddr::V6(Ipv6Addr::from(octets)), self.iface as u16)
+    }
+
+    fn decode(address: SocketAddr) -> Self {
+        let octets = match address.ip() {
+            IpAddr::V6(ip) => ip.octets(),
+            IpAddr::V4(_) => [0; 16],
+        };
+        let mut mac = [0; 6];
+        mac.copy_from_slice(&octets[..6]);
+        Self {
+            iface: usize::from(address.port()),
+            protocol: u16::from_be_bytes([octets[6], octets[7]]),
+            mac,
+        }
+    }
+}
+
+/// A packet socket.
+#[derive(Clone, Copy, Debug)]
+struct PacketSlot<const BUF: usize> {
+    open: bool,
+    kind: PacketKind,
+    /// The interface it's bound to, or any.
+    iface: Option<u8>,
+    /// The type of frame it takes, or [`ETH_P_ALL`].
+    protocol: u16,
+    /// Whole frames that came in, each with its interface as its address's port.
+    rx: DatagramQueue<BUF>,
+    /// What's to go: whole frames for a raw socket, payloads for a datagram one, each with where to.
+    tx: DatagramQueue<BUF>,
+}
+
 /// A ping in progress.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct PingHandle(usize);
@@ -598,6 +664,7 @@ pub struct Stack<
     const ROUTES: usize,
     const FLOWS: usize,
     const FDB: usize,
+    const PACKETS: usize,
 > {
     ifaces: [Interface; IFACES],
     tcp: [TcpSlot<TCP_TX, TCP_RX>; TCPS],
@@ -615,6 +682,8 @@ pub struct Stack<
     nat: Nat<FLOWS>,
     /// The bridge's forwarding database.
     fdb: Fdb<FDB>,
+    /// Packet sockets, whose queues are as long as UDP's.
+    packets: [PacketSlot<UDP_BUF>; PACKETS],
     stats: Stats,
     secret: [u64; 2],
     /// How many random numbers have been had from the secret.
@@ -706,6 +775,7 @@ impl<
     const ROUTES: usize,
     const FLOWS: usize,
     const FDB: usize,
+    const PACKETS: usize,
 >
     Stack<
         F,
@@ -723,6 +793,7 @@ impl<
         ROUTES,
         FLOWS,
         FDB,
+        PACKETS,
     >
 {
     /// What `tx` in [`Buffers`] has to be able to take: the largest thing that could be sent.
@@ -773,6 +844,14 @@ impl<
             routes: Routes::new(),
             nat: Nat::new(),
             fdb: Fdb::new(),
+            packets: [PacketSlot {
+                open: false,
+                kind: PacketKind::Raw,
+                iface: None,
+                protocol: 0,
+                rx: DatagramQueue::new(),
+                tx: DatagramQueue::new(),
+            }; PACKETS],
             stats: Stats::new(),
             secret: [0; 2],
             drawn: 0,
@@ -1814,6 +1893,177 @@ impl<
         (offset as u8).wrapping_mul(31) ^ (id as u8)
     }
 
+    // Sockets: packets.
+
+    /// A packet socket of `kind` for frames of type `protocol`, or [`ETH_P_ALL`] for every one, on an interface
+    /// or any: `socket(AF_PACKET, ...)` and `bind` with a `sockaddr_ll`. It sees every frame the interface's
+    /// device takes in, whoever it's for, alongside the stack, which still has it too.
+    pub fn packet_open(
+        &mut self,
+        kind: PacketKind,
+        protocol: u16,
+        iface: Option<usize>,
+    ) -> Result<PacketHandle, SocketError> {
+        if !F::PACKET || PACKETS == 0 {
+            return Err(SocketError::Unsupported);
+        }
+        if let Some(index) = iface {
+            self.iface(index).ok_or(SocketError::BadHandle)?;
+        }
+        let index = self
+            .packets
+            .iter()
+            .position(|slot| !slot.open)
+            .ok_or(SocketError::NoSockets)?;
+        let slot = &mut self.packets[index];
+        slot.open = true;
+        slot.kind = kind;
+        slot.protocol = protocol;
+        slot.iface = iface.map(|index| index as u8);
+        slot.rx.clear();
+        slot.tx.clear();
+        Ok(PacketHandle(index))
+    }
+
+    pub fn packet_close(&mut self, handle: PacketHandle) {
+        if let Some(slot) = self.packets.get_mut(handle.0) {
+            slot.open = false;
+        }
+    }
+
+    fn packet_slot(&mut self, handle: PacketHandle) -> Result<&mut PacketSlot<UDP_BUF>, SocketError> {
+        self.packets
+            .get_mut(handle.0)
+            .filter(|slot| slot.open)
+            .ok_or(SocketError::BadHandle)
+    }
+
+    /// Queues a frame to go. A raw socket's is the whole frame, from the destination address on, and goes out
+    /// of `to`'s interface, or the one it's bound to; a datagram socket's is what's after the header, which is
+    /// written from `to`.
+    pub fn packet_send(&mut self, handle: PacketHandle, to: Option<LinkAddr>, data: &[u8]) -> Result<(), SocketError> {
+        let slot = self.packet_slot(handle)?;
+        let iface = match (to, slot.iface) {
+            (Some(to), _) => to.iface,
+            (None, Some(iface)) => usize::from(iface),
+            (None, None) => return Err(SocketError::NotConnected),
+        };
+        let header = match slot.kind {
+            PacketKind::Raw => 0,
+            PacketKind::Datagram => ETHERNET_HEADER,
+        };
+        if data.len() + header > MAX_FRAME || (slot.kind == PacketKind::Raw && data.len() < ETHERNET_HEADER) {
+            return Err(SocketError::TooLong);
+        }
+        let to = match (slot.kind, to) {
+            (PacketKind::Datagram, None) => return Err(SocketError::NotConnected),
+            (_, to) => to.map_or(
+                LinkAddr {
+                    iface,
+                    protocol: 0,
+                    mac: [0; 6],
+                },
+                |to| LinkAddr { iface, ..to },
+            ),
+        };
+        if data.len() > DatagramQueue::<UDP_BUF>::MAX_DATAGRAM {
+            return Err(SocketError::TooLong);
+        }
+        if !slot.tx.push(to.encode(), data) {
+            return Err(SocketError::WouldBlock);
+        }
+        Ok(())
+    }
+
+    /// Takes a frame that came: a raw socket's whole, a datagram socket's after its header. Says how much of
+    /// it fitted, and where it's from: the interface, its type and the sender's address.
+    pub fn packet_recv(&mut self, handle: PacketHandle, out: &mut [u8]) -> Result<(usize, LinkAddr), SocketError> {
+        let slot = self.packet_slot(handle)?;
+        let kind = slot.kind;
+        let Some((address, length)) = slot.rx.peek() else {
+            return Err(SocketError::WouldBlock);
+        };
+        let mut header = [0; ETHERNET_HEADER];
+        slot.rx.peek_data(&mut header[..length.min(ETHERNET_HEADER)]);
+        let mut mac = [0; 6];
+        mac.copy_from_slice(&header[6..12]);
+        let from = LinkAddr {
+            iface: usize::from(address.port()),
+            protocol: u16::from_be_bytes([header[12], header[13]]),
+            mac,
+        };
+        let skip = match kind {
+            PacketKind::Raw => 0,
+            PacketKind::Datagram => length.min(ETHERNET_HEADER),
+        };
+        let count = (length - skip).min(out.len());
+        slot.rx.peek_data_at(skip, &mut out[..count]);
+        slot.rx.drop_front();
+        Ok((count, from))
+    }
+
+    pub fn packet_readiness(&self, handle: PacketHandle) -> Readiness {
+        match self.packets.get(handle.0).filter(|slot| slot.open) {
+            Some(slot) => Readiness {
+                readable: !slot.rx.is_empty(),
+                writable: slot.tx.has_room(DatagramQueue::<UDP_BUF>::MAX_DATAGRAM / 2),
+                failed: false,
+            },
+            None => Readiness {
+                readable: true,
+                writable: true,
+                failed: true,
+            },
+        }
+    }
+
+    /// Gives a frame a device took in to every packet socket that wants it.
+    fn input_packet(&mut self, iface: usize, frame: &[u8]) {
+        let Some(ethertype) = frame.get(12..14).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])) else {
+            return;
+        };
+        let from = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), iface as u16);
+        for slot in &mut self.packets {
+            if slot.open
+                && slot.iface.is_none_or(|bound| usize::from(bound) == iface)
+                && (slot.protocol == ETH_P_ALL || slot.protocol == ethertype)
+            {
+                // Lost if there's no room, as a datagram is.
+                let _ = slot.rx.push(from, frame);
+            }
+        }
+    }
+
+    fn flush_packets(&mut self, ctx: &mut Ctx<'_, '_>) {
+        for index in 0..PACKETS {
+            if !self.packets[index].open {
+                continue;
+            }
+            while let Some((address, length)) = self.packets[index].tx.peek() {
+                let to = LinkAddr::decode(address);
+                if self.iface(to.iface).is_none() {
+                    self.packets[index].tx.drop_front();
+                    continue;
+                }
+                let header = match self.packets[index].kind {
+                    PacketKind::Raw => 0,
+                    PacketKind::Datagram => self.write_header(to.iface, &mut ctx.tx[..], to.mac, to.protocol),
+                };
+                let end = header + length;
+                self.packets[index].tx.peek_data(&mut ctx.tx[header..end]);
+                let end = end.max(MIN_FRAME);
+                ctx.tx[header + length..end].fill(0);
+                let tx = core::mem::take(&mut ctx.tx);
+                let sent = self.send_link(ctx, to.iface, &tx[..end]);
+                ctx.tx = tx;
+                match sent {
+                    Err(TxError::Busy) => return,
+                    _ => self.packets[index].tx.drop_front(),
+                }
+            }
+        }
+    }
+
     // Poll.
 
     /// Does all there is to do. `links` has an entry per interface, by its index. Takes at most `budget`
@@ -1886,6 +2136,9 @@ impl<
         self.run_timers(&mut ctx);
         if F::UDP {
             self.flush_udp(&mut ctx);
+        }
+        if F::PACKET {
+            self.flush_packets(&mut ctx);
         }
         if F::TCP {
             self.flush_tcp(&mut ctx);
@@ -2895,6 +3148,9 @@ impl<
     // Coming in.
 
     fn input_frame(&mut self, ctx: &mut Ctx<'_, '_>, iface: usize, frame: &[u8]) {
+        if F::PACKET && PACKETS > 0 {
+            self.input_packet(iface, frame);
+        }
         if F::BRIDGE
             && let Some(bridge) = self.ifaces[iface].port_of
         {
@@ -4022,6 +4278,7 @@ impl<
     const ROUTES: usize,
     const FLOWS: usize,
     const FDB: usize,
+    const PACKETS: usize,
 > Default
     for Stack<
         F,
@@ -4039,6 +4296,7 @@ impl<
         ROUTES,
         FLOWS,
         FDB,
+        PACKETS,
     >
 {
     fn default() -> Self {

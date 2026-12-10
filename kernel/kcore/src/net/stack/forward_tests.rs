@@ -32,9 +32,10 @@ impl Features for Router {
     const VLAN: bool = true;
     const BRIDGE: bool = true;
     const BRIDGE_AGEING_MS: u64 = 300_000;
+    const PACKET: bool = true;
 }
 
-type Net = Stack<Router, 4, 4, 2048, 2048, 4, 4096, 8, 2, 4096, 4096, 4, 4, 4, 8>;
+type Net = Stack<Router, 4, 4, 2048, 2048, 4, 4096, 8, 2, 4096, 4096, 4, 4, 4, 8, 3>;
 
 const R0: [u8; 6] = [0x02, 0, 0, 0, 1, 0];
 const R1: [u8; 6] = [0x02, 0, 0, 0, 1, 1];
@@ -975,4 +976,83 @@ fn the_bridge_has_its_own_address_and_answers_on_whichever_port() {
     );
     assert_eq!(rig.net.bridge_add_port(bridge, 0), Err(SocketError::Unsupported));
     assert_eq!(rig.net.bridge_add_port(0, 3), Err(SocketError::BadHandle));
+}
+
+// Packet sockets.
+
+const EXPERIMENTAL: u16 = 0x88b5;
+const OTHER_EXPERIMENTAL: u16 = 0x88b6;
+
+#[test]
+fn a_raw_packet_socket_takes_only_its_protocols_frames_whole_and_sends_frames_as_given() {
+    let mut rig = Rig::new();
+    let raw = rig.net.packet_open(PacketKind::Raw, EXPERIMENTAL, Some(0)).unwrap();
+    let all = rig.net.packet_open(PacketKind::Raw, ETH_P_ALL, None).unwrap();
+    let mine = eth(R0, A, EXPERIMENTAL, b"for the raw socket");
+    rig.give(0, mine.clone());
+    rig.give(0, eth(R0, A, OTHER_EXPERIMENTAL, b"not its protocol"));
+    rig.give(1, eth(R1, B, EXPERIMENTAL, b"not its interface"));
+    let mut out = [0; 128];
+    let (count, from) = rig.net.packet_recv(raw, &mut out).unwrap();
+    assert_eq!(&out[..count], &mine[..]);
+    assert_eq!(
+        from,
+        LinkAddr {
+            iface: 0,
+            protocol: EXPERIMENTAL,
+            mac: A
+        }
+    );
+    assert_eq!(rig.net.packet_recv(raw, &mut out), Err(SocketError::WouldBlock));
+    // ETH_P_ALL on any interface: all three.
+    let mut seen = 0;
+    while rig.net.packet_recv(all, &mut out).is_ok() {
+        seen += 1;
+    }
+    assert_eq!(seen, 3);
+    assert!(rig.net.packet_readiness(raw).writable);
+    // Out, whole, padded to the least a frame can be.
+    rig.net
+        .packet_send(raw, None, &eth(A, R0, EXPERIMENTAL, b"back"))
+        .unwrap();
+    rig.poll();
+    let sent = one(rig.take(0));
+    assert_eq!(sent.len(), MIN_FRAME);
+    assert_eq!(&sent[..ETHERNET_HEADER + 4], &eth(A, R0, EXPERIMENTAL, b"back")[..]);
+    assert_eq!(rig.net.packet_send(raw, None, &[0; 10]), Err(SocketError::TooLong));
+    rig.net.packet_close(raw);
+    assert_eq!(rig.net.packet_recv(raw, &mut out), Err(SocketError::BadHandle));
+}
+
+#[test]
+fn a_datagram_packet_socket_has_its_header_taken_off_and_written_for_it() {
+    let mut rig = Rig::new();
+    let socket = rig.net.packet_open(PacketKind::Datagram, EXPERIMENTAL, None).unwrap();
+    rig.give(1, eth(R1, B, EXPERIMENTAL, b"payload"));
+    let mut out = [0; 64];
+    let (count, from) = rig.net.packet_recv(socket, &mut out).unwrap();
+    assert_eq!(
+        (&out[..count], from),
+        (
+            &b"payload"[..],
+            LinkAddr {
+                iface: 1,
+                protocol: EXPERIMENTAL,
+                mac: B
+            }
+        )
+    );
+    rig.net.packet_send(socket, Some(from), b"answer").unwrap();
+    rig.poll();
+    let sent = one(rig.take(1));
+    let ethernet = Ethernet::parse(&sent).unwrap();
+    assert_eq!((ethernet.dst, ethernet.src, ethernet.ethertype), (B, R1, EXPERIMENTAL));
+    assert_eq!(&ethernet.payload[..6], b"answer");
+    assert_eq!(
+        rig.net.packet_send(socket, None, b"to whom?"),
+        Err(SocketError::NotConnected)
+    );
+    // A frame too short for a header is still taken, with nothing after it.
+    rig.give(1, vec![0x02, 0, 0, 0, 1, 1, 0x02, 0, 0, 0, 0, 0xb, 0x88, 0xb5]);
+    assert_eq!(rig.net.packet_recv(socket, &mut out).map(|(n, _)| n), Ok(0));
 }

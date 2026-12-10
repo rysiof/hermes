@@ -96,7 +96,13 @@ impl Features for Configured {
     const VLAN: bool = cfg!(CONFIG_NET_VLAN);
     const BRIDGE: bool = cfg!(CONFIG_NET_ETHERNET_BRIDGE);
     const BRIDGE_AGEING_MS: u64 = routing::AGEING_MS;
+    const PACKET: bool = cfg!(CONFIG_NET_SOCKETS_PACKET);
 }
+
+#[cfg(CONFIG_NET_SOCKETS_PACKET)]
+const PACKETS: usize = hermes_config::NET_SOCKETS_PACKET_COUNT as usize;
+#[cfg(not(CONFIG_NET_SOCKETS_PACKET))]
+const PACKETS: usize = 0;
 
 /// How many routes of each version, and flows through the NAT: none without them.
 mod routing {
@@ -204,6 +210,7 @@ type NetStack = Stack<
     { routing::ROUTES },
     { routing::FLOWS },
     { routing::FDB },
+    PACKETS,
 >;
 
 const TX_BUFFER: usize = NetStack::TX_BUFFER;
@@ -217,7 +224,7 @@ struct Filter {
 }
 
 const NO_FILTER: Option<Filter> = None;
-const SOCKET_EVENTS: usize = tcp_sizes::SOCKETS + udp_sizes::SOCKETS;
+const SOCKET_EVENTS: usize = tcp_sizes::SOCKETS + udp_sizes::SOCKETS + PACKETS;
 
 struct Shared {
     stack: NetStack,
@@ -273,10 +280,13 @@ fn refresh(shared: &mut Shared) {
     for (index, event) in EVENTS.iter().enumerate() {
         let readiness = if index < tcp_sizes::SOCKETS {
             shared.stack.tcp_readiness(hermes_kcore::net::stack::TcpHandle(index))
-        } else {
+        } else if index < tcp_sizes::SOCKETS + udp_sizes::SOCKETS {
             shared
                 .stack
                 .udp_readiness(hermes_kcore::net::stack::UdpHandle(index - tcp_sizes::SOCKETS))
+        } else {
+            let handle = hermes_kcore::net::stack::PacketHandle(index - tcp_sizes::SOCKETS - udp_sizes::SOCKETS);
+            shared.stack.packet_readiness(handle)
         };
         let now = bits(readiness);
         if now != shared.told[index] {

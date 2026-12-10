@@ -115,6 +115,11 @@ impl<const N: usize> DatagramQueue<N> {
         self.read_at(HEADER, out);
     }
 
+    /// The same, from `offset` bytes into it.
+    pub fn peek_data_at(&self, offset: usize, out: &mut [u8]) {
+        self.read_at(HEADER + offset, out);
+    }
+
     /// Lets the next one go.
     pub fn drop_front(&mut self) {
         if let Some((_, length)) = self.peek() {

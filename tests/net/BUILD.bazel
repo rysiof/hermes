@@ -751,3 +751,24 @@ hermes_test(
     timeout_secs = 300,
     deps = ["//drivers"],
 )
+
+# Packet sockets, raw, datagram and ETH_P_ALL, against Linux's AF_PACKET sockets. §7.75.
+hermes_test(
+    name = "packet",
+    srcs = ["packet.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "packet.conf",
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        _TAP,
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    tap_peer = "//tools/net_peer:packet_peer",
+    timeout_secs = 300,
+    deps = ["//drivers"],
+)

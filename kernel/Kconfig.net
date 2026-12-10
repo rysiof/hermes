@@ -236,6 +236,19 @@ config NET_ETHERNET_BRIDGE_FDB_AGEING_TIME
 	default 300
 	depends on NET_ETHERNET_BRIDGE
 
+config NET_SOCKETS_PACKET
+	bool "Packet sockets: raw Ethernet frames, as AF_PACKET's"
+	depends on NET_SOCKETS && NET_UDP
+	help
+	  hermes::net::socket::PacketSocket: SOCK_RAW and SOCK_DGRAM, by protocol or ETH_P_ALL, on an
+	  interface or any. Each queues NET_UDP_QUEUE_SIZE bytes each way.
+
+config NET_SOCKETS_PACKET_COUNT
+	int "How many packet sockets"
+	range 1 8
+	default 2
+	depends on NET_SOCKETS_PACKET
+
 config NET_FRAGMENT_MAX_COUNT
 	int "Datagrams being reassembled at once"
 	range 1 16
