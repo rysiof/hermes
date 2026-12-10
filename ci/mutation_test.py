@@ -45,6 +45,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py arch4:     # CPU operations by PSCI and SBI, RISC-V under OpenSBI, the AIA, and Sv48
     ci/mutation_test.py ble3:      # Bluetooth LE, round 3: L2CAP's credit-based channels, and the air capture
     ci/mutation_test.py mesh:      # Bluetooth Mesh: replay list, cache, relaying, SAR, provisioning's checks, keys
+    ci/mutation_test.py net3:      # forwarding, NAT, routes, VLANs, the bridge, packet sockets, capture, PMTU, net_mgmt
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1797,7 +1798,7 @@ MUTATIONS = [
  ('cellular: ipcp address never taken from the nak', 'kernel/kcore/src/net/ppp/mod.rs', '            (IPCP_ADDRESS, [a, b, c, d]) => self.local = [*a, *b, *c, *d],', '            (IPCP_ADDRESS, [..]) => {}', '//tests/cellular:ppp_qemu_cortex_m3'),
  ('cellular: md5 rotation', 'kernel/kcore/src/net/ppp/md5.rs', '                .rotate_left(S[i]);', '                .rotate_left(S[i] + 1);', '//kernel/kcore:kcore_cellular_test'),
  ('cellular: point to point resolves its neighbour', 'kernel/kcore/src/net/stack.rs', '                if self.ifaces[iface].point_to_point {\n                    return Ok(Route {', '                if false {\n                    return Ok(Route {', '//kernel/kcore:kcore_test'),
- ('cellular: point to point input as ethernet', 'kernel/kcore/src/net/stack.rs', '                        if self.ifaces[index].point_to_point {\n                            self.input_ip(&mut ctx, Some(index), frame);', '                        if false {\n                            self.input_ip(&mut ctx, Some(index), frame);', '//kernel/kcore:kcore_test'),
+ ('cellular: point to point input as ethernet', 'kernel/kcore/src/net/stack.rs', '                        if self.ifaces[index].point_to_point {\n                            ctx.to_our_mac = true;', '                        if false {\n                            ctx.to_our_mac = true;', '//kernel/kcore:kcore_test'),
  ('cellular: chat abort ignored', 'kernel/kcore/src/modem/chat.rs', 'if let Some(index) = script.aborts.iter().position(|m| m.matches(line)) {', 'if let Some(index) = script.aborts.iter().position(|m| m.matches(line) && false) {', '//kernel/kcore:kcore_cellular_test'),
  ('cellular: chat step timeout ignored', 'kernel/kcore/src/modem/chat.rs', '        } else if now >= self.step_deadline {', '        } else if false {', '//kernel/kcore:kcore_cellular_test'),
  ('cellular: chat script timeout ignored', 'kernel/kcore/src/modem/chat.rs', '        if now >= self.script_deadline {', '        if false {', '//kernel/kcore:kcore_cellular_test'),
@@ -2715,6 +2716,50 @@ MUTATIONS = [
  ('mesh: pecb without the iv index', 'kernel/kcore/src/bluetooth/mesh/crypto.rs', 'b[5..9].copy_from_slice(&iv_index.to_be_bytes());', '', '//kernel/kcore:kcore_mesh_test'),
  ('mesh: advertising beside scanning woken late', 'kernel/kcore/src/bluetooth/ll.rs', 'let due = b.event_start.sub(WAKE_AHEAD_US);', 'let due = b.event_start.add(100_000);', '//kernel/kcore:kcore_bluetooth_test'),
  ('mesh: advertising beside scanning refused', 'kernel/kcore/src/bluetooth/ll.rs', '            (State::Scanning(Scanning { initiate: None, .. }), true)\n                if self.adv_params.kind == AdvType::AdvNonconnInd && self.beside.is_none() =>', '            (State::Scanning(Scanning { initiate: None, .. }), true)\n                if false =>', '//kernel/kcore:kcore_bluetooth_test'),
+ ('net3: forwarded ttl not decremented', 'kernel/kcore/src/net/forward.rs', 'packet[8] -= 1;', 'packet[8] -= 0;', '//kernel/kcore:kcore_test'),
+ ('net3: forwarded ttl not decremented, as Linux reads it', 'kernel/kcore/src/net/forward.rs', 'packet[8] -= 1;', 'packet[8] -= 0;', '//tests/net:forward_qemu_x86_64'),
+ ('net3: a ttl of 1 forwarded', 'kernel/kcore/src/net/stack.rs', 'if ttl <= 1 {', 'if ttl < 1 {', '//kernel/kcore:kcore_test'),
+ ('net3: a hop limit of 1 forwarded', 'kernel/kcore/src/net/stack.rs', 'if hop_limit <= 1 {', 'if hop_limit < 1 {', '//kernel/kcore:kcore_test'),
+ ('net3: forwarded hop limit not decremented', 'kernel/kcore/src/net/stack.rs', 'ctx.tx[HEADROOM + 7] = hop_limit - 1;', 'ctx.tx[HEADROOM + 7] = hop_limit;', '//kernel/kcore:kcore_test'),
+ ('net3: frames for other macs forwarded', 'kernel/kcore/src/net/stack.rs', '            && ctx.to_our_mac\n            && !broadcast\n', '            && !broadcast\n', '//kernel/kcore:kcore_test'),
+ ('net3: errors about errors', 'kernel/kcore/src/net/stack.rs', 'if forward::no_error_about(&ctx.tx[HEADROOM..HEADROOM + length]) {', 'if false {', '//kernel/kcore:kcore_test'),
+ ('net3: link-local ipv6 forwarded', 'kernel/kcore/src/net/stack.rs', '            || dst.is_unicast_link_local()\n', '', '//kernel/kcore:kcore_test'),
+ ('net3: df ignored', 'kernel/kcore/src/net/stack.rs', '            if dont_fragment {', '            if true {', '//kernel/kcore:kcore_test'),
+ ('net3: shortest route wins', 'kernel/kcore/src/net/forward.rs', '.max_by_key(|e| e.prefix)', '.min_by_key(|e| e.prefix)', '//kernel/kcore:kcore_test'),
+ ('net3: nat lets anyone in', 'kernel/kcore/src/net/forward.rs', '                && f.remote == (src, sport)\n', '', '//kernel/kcore:kcore_test'),
+ ('net3: nat lets anyone in, as Linux finds', 'kernel/kcore/src/net/forward.rs', '                && f.remote == (src, sport)\n', '', '//tests/net:forward_qemu_x86_64'),
+ ('net3: nat ports not kept', 'kernel/kcore/src/net/forward.rs', 'let start = u32::from(inside.1).saturating_sub(first);', 'let start = 1;', '//kernel/kcore:kcore_test'),
+ ('net3: nat answers not translated', 'kernel/kcore/src/net/stack.rs', 'if F::IPV4_NAT && for_us && self.ifaces[index].masquerade && self.nat_answer(ctx, index, ip.packet) {', 'if false {', '//kernel/kcore:kcore_test'),
+ ('net3: vlan tag not filtered', 'kernel/kcore/src/net/stack.rs', '.position(|i| i.present && i.vlan() == Some((device, tag.vid)))', '.position(|i| i.present && i.vlan().is_some_and(|(parent, _)| parent == device))', '//kernel/kcore:kcore_test'),
+ ('net3: vlan tag not filtered, as Linux finds', 'kernel/kcore/src/net/stack.rs', '.position(|i| i.present && i.vlan() == Some((device, tag.vid)))', '.position(|i| i.present && i.vlan().is_some_and(|(parent, _)| parent == device))', '//tests/net:vlan_qemu_x86_64'),
+ ('net3: bridge sends a frame back where it came from', 'kernel/kcore/src/net/stack.rs', '            if interface.present && interface.port_of() == Some(bridge as u8) && Some(port) != from {', '            if interface.present && interface.port_of() == Some(bridge as u8) {', '//kernel/kcore:kcore_test'),
+ ('net3: bridge learns nothing', 'kernel/kcore/src/net/stack.rs', '        self.fdb.learn(ethernet.src, port as u8, ctx.now, F::BRIDGE_AGEING_MS);\n', '', '//kernel/kcore:kcore_test'),
+ ('net3: bridge forwards to the port it came in by', 'kernel/kcore/src/net/stack.rs', '                    if usize::from(out) == port {\n                        return;\n                    }\n', '', '//kernel/kcore:kcore_test'),
+ ('net3: bridge forwards nothing, as Linux finds', 'kernel/kcore/src/net/stack.rs', '                _ => self.flood(ctx, bridge, Some(port), frame),', '                _ => Ok(()),', '//tests/net:bridge_qemu_x86_64'),
+ ('net3: packet socket takes every protocol', 'kernel/kcore/src/net/stack.rs', '&& (slot.protocol == ETH_P_ALL || slot.protocol == ethertype)', '&& (slot.protocol == ETH_P_ALL || slot.protocol != 0)', '//kernel/kcore:kcore_test'),
+ ('net3: packet socket takes every protocol, as Linux finds', 'kernel/kcore/src/net/stack.rs', '&& (slot.protocol == ETH_P_ALL || slot.protocol == ethertype)', '&& (slot.protocol == ETH_P_ALL || slot.protocol != 0)', '//tests/net:packet_qemu_x86_64'),
+ ('net3: capture captures itself', 'kernel/kcore/src/net/stack.rs', 'if ctx.capturing_capture || of.is_some_and(|of| usize::from(of) != iface) {', 'if of.is_some_and(|of| usize::from(of) != iface) {', '//kernel/kcore:kcore_test'),
+ ('net3: pmtu below its least', 'kernel/kcore/src/net/stack.rs', 'let mtu = u16::try_from(mtu).unwrap_or(u16::MAX).max(least);', 'let mtu = u16::try_from(mtu).unwrap_or(u16::MAX);', '//kernel/kcore:kcore_test'),
+ ('net3: pmtu raised', 'kernel/kcore/src/net/stack.rs', '        if mtu >= current {', '        if mtu == current {', '//kernel/kcore:kcore_test'),
+ ("net3: pmtu from anyone's packet", 'kernel/kcore/src/net/stack.rs', '                if !self.is_ours_v4(source) {', '                if false {', '//kernel/kcore:kcore_test'),
+ ("net3: pmtu not taken, as Linux's router finds", 'kernel/kcore/src/net/stack.rs', '                self.learn_path_mtu(icmp.payload, u32::from_be_bytes(icmp.rest), ctx.now);', '', '//tests/net:pmtu_qemu_x86_64'),
+ ('net3: tcp not resent at once on a lower pmtu', 'kernel/kcore/src/net/tcp.rs', '        self.our_mss = self.our_mss.min(mss);\n        self.snd_nxt = self.snd_una;\n', '        self.our_mss = self.our_mss.min(mss);\n', '//kernel/kcore:kcore_test'),
+ ("net3: mtu below ipv6's least", 'kernel/kcore/src/net/stack.rs', 'let least = if F::IPV6 { 1280 } else { 576 };', 'let least = 0;', '//kernel/kcore:kcore_test'),
+ ('net3: a link-local address is connectivity', 'kernel/kcore/src/net/conn_mgr.rs', '!address.is_unicast_link_local()', 'true', '//kernel/kcore:kcore_test'),
+ ("net3: connected told by slirp's dhcp", 'kernel/kcore/src/net/conn_mgr.rs', '        if connected != self.connected {', '        if false {', '//tests/net:mgmt_qemu_x86_64'),
+ ("net3: tcp mss ignores the interface's mtu", 'kernel/kcore/src/net/stack.rs', '        let mtu = self\n            .path_mtu(remote, now)\n            .map_or(link, |path| link.min(usize::from(path)));\n', '        let mtu = ETHERNET_MTU;\n', '//kernel/kcore:kcore_test'),
+ ('net3: a syn-ack undoes a path mtu', 'kernel/kcore/src/net/tcp.rs', '        self.our_mss = self.our_mss.min(mss);\n', '', '//kernel/kcore:kcore_test'),
+ ('net3: nat echo replies by the inside identifier', 'kernel/kcore/src/net/forward.rs', '            (0, sport)\n', '            (0, 0)\n', '//kernel/kcore:kcore_test'),
+ ("net3: a closed capture socket's slot still captured to", 'kernel/kcore/src/net/stack.rs', '        if self.capture.is_some_and(|(capture, _)| capture == handle) {', '        if false {', '//kernel/kcore:kcore_test'),
+ ("net3: masquerade lets in what isn't an answer", 'kernel/kcore/src/net/stack.rs', '            if !for_us && F::IPV4_NAT && self.ifaces[index].masquerade {', '            if false {', '//kernel/kcore:kcore_test'),
+ ('net3: pmtu from a segment not in flight', 'kernel/kcore/src/net/stack.rs', '                    && slot.tcb.has_in_flight(seq)\n', '', '//kernel/kcore:kcore_test'),
+ ('net3: a vlan on a bridge', 'kernel/kcore/src/net/stack.rs', 'if interface.point_to_point || interface.role.is_some() || !(1..=4094).contains(&vid) {', 'if interface.point_to_point || interface.vlan().is_some() || !(1..=4094).contains(&vid) {', '//kernel/kcore:kcore_test'),
+ ('net3: a bridge port keeps its routes', 'kernel/kcore/src/net/stack.rs', '        self.routes.forget(port as u8);\n', '', '//kernel/kcore:kcore_test'),
+ ('net3: 802.1d reserved groups flooded', 'kernel/kcore/src/net/stack.rs', 'let reserved = ethernet.dst[..5] == [0x01, 0x80, 0xc2, 0, 0] && ethernet.dst[5] < 0x10;', 'let reserved = false;', '//kernel/kcore:kcore_test'),
+ ('net3: 240/4 sources forwarded', 'kernel/kcore/src/net/stack.rs', '            || src.octets()[0] >= 240\n', '', '//kernel/kcore:kcore_test'),
+ ('net3: link-local sources forwarded', 'kernel/kcore/src/net/stack.rs', '            || src.is_link_local()\n', '', '//kernel/kcore:kcore_test'),
+ ('net3: directed broadcasts forwarded', 'kernel/kcore/src/net/stack.rs', '            || directed_broadcast\n', '', '//kernel/kcore:kcore_test'),
+ ('net3: icmpv6 errors about icmpv6 errors', 'kernel/kcore/src/net/stack.rs', 'if packet[6] == PROTO_ICMPV6 && packet.get(IPV6_HEADER).is_none_or(|&kind| kind < 128) {', 'if false {', '//kernel/kcore:kcore_test'),
 ]
 
 def host_test_limit(target):

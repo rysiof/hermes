@@ -4,12 +4,15 @@
 //! host, where it's fed what no network would politely send. The kernel holds one [`stack::Stack`] behind
 //! a mutex, and runs it from a thread.
 
+pub mod bridge;
 pub mod checksum;
 pub mod coap;
+pub mod conn_mgr;
 pub mod datagram;
 pub mod dhcpv4;
 pub mod dhcpv6;
 pub mod dns;
+pub mod forward;
 pub mod http;
 pub mod mcast;
 pub mod mdns;

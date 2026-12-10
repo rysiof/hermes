@@ -157,6 +157,152 @@ config NET_IPV6_MLD_ROBUSTNESS
 	default 2
 	depends on NET_IPV6_MLD
 
+config NET_IPV4_ROUTE
+	bool "IPv4 routes of its own, beyond each interface's network and gateway"
+	depends on NET_IPV4
+	help
+	  Zephyr's IPv4 route table: Interface::add_route, the longest prefix first, for what this host
+	  sends and, with NET_IPV4_FORWARDING, what it forwards.
+
+config NET_IPV4_MAX_ROUTES
+	int "How many IPv4 routes"
+	range 1 32
+	default 4
+	depends on NET_IPV4_ROUTE
+
+config NET_IPV4_FORWARDING
+	bool "Forwarding IPv4 between interfaces, as a router"
+	depends on NET_IPV4_ROUTE
+	help
+	  RFC 1812's: what's sent to this host's Ethernet address for someone else goes on, with one
+	  less TTL, and ICMP's time exceeded, unreachable or fragmentation needed when it can't. What's
+	  forwarded isn't cut into pieces, and the first packet to a neighbour not yet known is lost
+	  while it's asked for.
+
+config NET_IPV4_NAT
+	bool "Masquerading what's forwarded out of an interface as its own"
+	depends on NET_IPV4_FORWARDING
+	help
+	  Interface::set_masquerade: TCP, UDP and ICMP echo go from the interface's own address, with
+	  ports kept where they're free, and only answers come back, by RFC 4787's and RFC 5382's rules.
+
+config NET_IPV4_CONN_TRACK_MAX_NUM
+	int "Flows the NAT can track at once"
+	range 1 256
+	default 10
+	depends on NET_IPV4_NAT
+
+config NET_IPV6_ROUTE
+	bool "IPv6 routes of its own, beyond each interface's prefixes and routers"
+	depends on NET_IPV6
+
+config NET_IPV6_MAX_ROUTES
+	int "How many IPv6 routes"
+	range 1 32
+	default 4
+	depends on NET_IPV6_ROUTE
+
+config NET_IPV6_FORWARDING
+	bool "Forwarding IPv6 between interfaces, as a router"
+	depends on NET_IPV6_ROUTE
+	help
+	  RFC 8200's and RFC 4443's: one less hop, link-local addresses never leave their link, and
+	  ICMPv6's time exceeded, no route or packet too big when it can't go.
+
+config NET_VLAN
+	bool "Virtual LANs: IEEE 802.1Q's tags, each VLAN an interface of its own"
+	help
+	  Interface::add_vlan, as net_eth_vlan_enable: frames tagged with a VLAN's identifier are its
+	  interface's, what it sends is tagged, untagged frames stay the device's own interface's, and
+	  those tagged for a VLAN with no interface here are dropped. Each VLAN takes one of
+	  NET_IF_MAX_COUNT's interfaces, and has an MTU of 1496.
+
+config NET_ETHERNET_BRIDGE
+	bool "An Ethernet bridge of interfaces"
+	help
+	  hermes::net::add_bridge and Interface::bridge_add_port: an interface of its own whose ports
+	  forward to each other what they take in, by IEEE 802.1D's learning and flooding. Its ports
+	  have to be devices that take in every frame, as virtio-net does. No spanning tree.
+
+config NET_ETHERNET_BRIDGE_FDB_MAX_ENTRIES
+	int "Ethernet addresses the bridge can know the port of"
+	range 1 1024
+	default 32
+	depends on NET_ETHERNET_BRIDGE
+
+config NET_ETHERNET_BRIDGE_FDB_AGEING_TIME
+	int "How long a learned address lasts with nothing from it, in seconds"
+	range 1 1000000
+	default 300
+	depends on NET_ETHERNET_BRIDGE
+
+config NET_SOCKETS_PACKET
+	bool "Packet sockets: raw Ethernet frames, as AF_PACKET's"
+	depends on NET_SOCKETS && NET_UDP
+	help
+	  hermes::net::socket::PacketSocket: SOCK_RAW and SOCK_DGRAM, by protocol or ETH_P_ALL, on an
+	  interface or any. Each queues NET_UDP_QUEUE_SIZE bytes each way.
+
+config NET_SOCKETS_PACKET_COUNT
+	int "How many packet sockets"
+	range 1 8
+	default 2
+	depends on NET_SOCKETS_PACKET
+
+config NET_CAPTURE
+	bool "Capturing every frame in and out, to a collector over UDP"
+	depends on NET_SOCKETS && NET_UDP
+	help
+	  UdpSocket::capture: a copy of each frame an interface takes in or sends, in a datagram of its
+	  own, to where the socket is connected, for a pcap file and tcpdump or Wireshark. Zephyr's
+	  carries them in an IPIP tunnel; here they go as they are.
+
+config NET_MGMT_EVENT
+	bool "net_mgmt's events: addresses added and taken away"
+	help
+	  hermes::net::mgmt::next_event: NET_EVENT_IPV4_ADDR_ADD and _DEL, NET_EVENT_IPV6_ADDR_ADD and
+	  _DEL, and with NET_CONNECTION_MANAGER, L4 connected and disconnected, from a queue.
+
+config NET_MGMT_EVENT_QUEUE_SIZE
+	int "Events queued for whoever takes them"
+	range 1 64
+	default 8
+	depends on NET_MGMT_EVENT
+
+config NET_CONNECTION_MANAGER
+	bool "The connection manager: connected while an address reaches beyond its link"
+	select NET_MGMT_EVENT
+	help
+	  NET_EVENT_L4_CONNECTED when the first interface has an IPv4 address, or an IPv6 one that isn't
+	  link-local, and NET_EVENT_L4_DISCONNECTED when the last of those goes; and
+	  hermes::net::mgmt::is_connected.
+
+config NET_IPV4_PMTU
+	bool "IPv4's path MTU discovery, from ICMP's fragmentation needed"
+	depends on NET_IPV4
+	help
+	  RFC 1191: a destination's path MTU, from a router's ICMP error about a packet of this host's,
+	  lowers what IP sends there and what each TCP connection there sends in a segment, for ten
+	  minutes. Never below 576. About TCP, only an error quoting a segment still in flight counts.
+
+config NET_IPV4_PMTU_DESTINATION_CACHE_ENTRIES
+	int "IPv4 destinations whose path MTU is known at once"
+	range 1 32
+	default 3
+	depends on NET_IPV4_PMTU
+
+config NET_IPV6_PMTU
+	bool "IPv6's path MTU discovery, from ICMPv6's packet too big"
+	depends on NET_IPV6
+	help
+	  RFC 8201: the same for IPv6, never below 1280, and what's bigger goes in fragments.
+
+config NET_IPV6_PMTU_DESTINATION_CACHE_ENTRIES
+	int "IPv6 destinations whose path MTU is known at once"
+	range 1 32
+	default 3
+	depends on NET_IPV6_PMTU
+
 config NET_FRAGMENT_MAX_COUNT
 	int "Datagrams being reassembled at once"
 	range 1 16

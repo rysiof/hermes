@@ -678,3 +678,159 @@ hermes_test(
     ("dhcpv6", []),
     ("dhcpv6_pd", ["--pd"]),
 ]]
+
+# A router between two of Linux's networks, its second side in a namespace the peer makes: IPv4 and IPv6
+# forwarded, their errors, routes through a gateway, the path's MTU, and the NAT, as Linux's sockets see them.
+# §7.75.
+hermes_test(
+    name = "forward",
+    srcs = ["forward.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "forward.conf",
+    overlay = "forward.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        _TAP,
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+        "-netdev",
+        "tap,id=n1,ifname=tap1,script=no,downscript=no",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n1,mac=52:54:00:12:34:57",
+    ],
+    size = "large",
+    tap_peer = "//tools/net_peer:forward_peer",
+    timeout_secs = 300,
+    deps = ["//drivers"],
+)
+
+# VLANs 10 and 20 on one virtio-net device, against Linux's 802.1Q interfaces for 10, 20 and 30. §7.75.
+hermes_test(
+    name = "vlan",
+    srcs = ["vlan.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "vlan.conf",
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        _TAP,
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    tap_peer = "//tools/net_peer:vlan_peer",
+    timeout_secs = 300,
+    deps = ["//drivers"],
+)
+
+# A bridge of both virtio-net devices, between Linux's two hosts on one subnet. §7.75.
+hermes_test(
+    name = "bridge",
+    srcs = ["bridge.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "bridge.conf",
+    overlay = "forward.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        _TAP,
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+        "-netdev",
+        "tap,id=n1,ifname=tap1,script=no,downscript=no",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n1,mac=52:54:00:12:34:57",
+    ],
+    size = "large",
+    tap_peer = "//tools/net_peer:bridge_peer",
+    timeout_secs = 300,
+    deps = ["//drivers"],
+)
+
+# Packet sockets, raw, datagram and ETH_P_ALL, against Linux's AF_PACKET sockets. §7.75.
+hermes_test(
+    name = "packet",
+    srcs = ["packet.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "packet.conf",
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        _TAP,
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    tap_peer = "//tools/net_peer:packet_peer",
+    timeout_secs = 300,
+    deps = ["//drivers"],
+)
+
+# Capture, read by tcpdump, and held to what Linux's own packet socket saw. §7.75.
+hermes_test(
+    name = "capture",
+    srcs = ["capture.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "capture.conf",
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        _TAP,
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    tap_peer = "//tools/net_peer:capture_peer",
+    timeout_secs = 300,
+    deps = ["//drivers"],
+)
+
+# net_mgmt's address events and the connection manager, with slirp's DHCP. §7.75.
+hermes_test(
+    name = "mgmt",
+    srcs = ["mgmt.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "mgmt.conf",
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "medium",
+    timeout_secs = 120,
+    deps = ["//drivers"],
+)
+
+# Path MTU discovery, with Linux the router on a path of 1280 bytes saying what's too big. §7.75.
+hermes_test(
+    name = "pmtu",
+    srcs = ["pmtu.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "pmtu.conf",
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        _TAP,
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    tap_peer = "//tools/net_peer:pmtu_peer",
+    timeout_secs = 300,
+    deps = ["//drivers"],
+)

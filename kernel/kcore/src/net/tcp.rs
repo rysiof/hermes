@@ -451,6 +451,31 @@ impl<const TX: usize, const RX: usize> Tcb<TX, RX> {
         self.rto_deadline = Some(now + self.rto);
     }
 
+    /// The path to the far end takes no more than `mss` bytes a segment, as an ICMP error has said (RFC 1191,
+    /// RFC 8201): what's sent from now on is no bigger, and what's in flight, which was, and lost, goes again
+    /// at once. Never below 88 bytes, IPv4's least, and only ever lower.
+    pub fn path_mtu_lowered(&mut self, mss: u16) {
+        let mss = mss.max(MIN_PEER_MSS);
+        if mss >= self.mss {
+            return;
+        }
+        self.mss = mss;
+        // So that a SYN-ACK still to come, offering more, can't undo it.
+        self.our_mss = self.our_mss.min(mss);
+        self.snd_nxt = self.snd_una;
+        self.timing = None;
+    }
+
+    /// Whether `seq` is of what's been sent and not yet acknowledged.
+    pub fn has_in_flight(&self, seq: u32) -> bool {
+        seq_le(self.snd_una, seq) && seq_lt(seq, self.snd_max)
+    }
+
+    /// The most a segment carries.
+    pub fn mss(&self) -> u16 {
+        self.mss
+    }
+
     fn peer_mss(offered: u16, ours: u16) -> u16 {
         offered.clamp(MIN_PEER_MSS, ours.max(MIN_PEER_MSS))
     }

@@ -50,3 +50,50 @@ py_binary(
     srcs = ["posix_peer.py"],
     visibility = ["//visibility:public"],
 )
+
+# Linux on both sides of the image as a router, its second side in a namespace of the peer's own: §7.75.
+py_binary(
+    name = "forward_peer",
+    srcs = ["forward_peer.py"],
+    visibility = ["//visibility:public"],
+)
+
+# Linux's 802.1Q interfaces against the image's VLANs, on the run's tap device: §7.75.
+py_binary(
+    name = "vlan_peer",
+    srcs = ["vlan_peer.py"],
+    visibility = ["//visibility:public"],
+)
+
+# Two of Linux's hosts on one subnet, bridged by the image, the second in a namespace of the peer's own: §7.75.
+py_binary(
+    name = "bridge_peer",
+    srcs = [
+        "bridge_peer.py",
+        "forward_peer.py",
+    ],
+    imports = ["."],
+    main = "bridge_peer.py",
+    visibility = ["//visibility:public"],
+)
+
+# Linux's AF_PACKET sockets against the image's packet sockets, on the run's tap device: §7.75.
+py_binary(
+    name = "packet_peer",
+    srcs = ["packet_peer.py"],
+    visibility = ["//visibility:public"],
+)
+
+# tcpdump reading what the image captures, against what Linux saw on the run's tap device: §7.75.
+py_binary(
+    name = "capture_peer",
+    srcs = ["capture_peer.py"],
+    visibility = ["//visibility:public"],
+)
+
+# Linux as the router on a path of 1280 bytes, for the image's path MTU discovery: §7.75.
+py_binary(
+    name = "pmtu_peer",
+    srcs = ["pmtu_peer.py"],
+    visibility = ["//visibility:public"],
+)

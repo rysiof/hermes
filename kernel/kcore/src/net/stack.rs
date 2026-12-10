@@ -14,10 +14,12 @@
 //! What's built is chosen by [`Features`], whose constants fold away, and the sizes of everything are
 //! const generics, so the kernel turns Kconfig into a type. See `kernel/src/net`.
 
+use super::bridge::Fdb;
 use super::checksum;
 use super::datagram::DatagramQueue;
 use super::dhcpv4;
 use super::dhcpv6;
+use super::forward::{self, Nat, NatError, Routes};
 use super::mcast::{self, GroupError, Memberships};
 use super::neighbour::{Lookup, NeighbourTable};
 use super::reassembly::{Fragment, FragmentKey, Outcome, Reassembler};
@@ -26,8 +28,8 @@ use super::wire::*;
 use core::marker::PhantomData;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
-/// What goes in front of a transport's header: Ethernet, IPv6 and a fragment header, at most.
-pub const HEADROOM: usize = ETHERNET_HEADER + IPV6_HEADER + IPV6_FRAGMENT_HEADER;
+/// What goes in front of a transport's header: Ethernet with a VLAN tag, IPv6 and a fragment header, at most.
+pub const HEADROOM: usize = ETHERNET_HEADER + VLAN_TAG + IPV6_HEADER + IPV6_FRAGMENT_HEADER;
 /// The most data an Ethernet frame takes.
 pub const ETHERNET_MTU: usize = 1500;
 /// The largest frame, without its checksum.
@@ -54,6 +56,12 @@ const ICMP_ECHO_REPLY: u8 = 0;
 const ICMP_UNREACHABLE: u8 = 3;
 const ICMP_PROTOCOL_UNREACHABLE: u8 = 2;
 const ICMP_PORT_UNREACHABLE: u8 = 3;
+const ICMP_NET_UNREACHABLE: u8 = 0;
+const ICMP_FRAGMENTATION_NEEDED: u8 = 4;
+const ICMP_TIME_EXCEEDED: u8 = 11;
+const ICMPV6_NO_ROUTE: u8 = 0;
+const ICMPV6_PACKET_TOO_BIG: u8 = 2;
+const ICMPV6_TIME_EXCEEDED: u8 = 3;
 const ICMPV6_UNREACHABLE: u8 = 1;
 const ICMPV6_PORT_UNREACHABLE: u8 = 4;
 const ICMPV6_ECHO_REQUEST: u8 = 128;
@@ -73,6 +81,13 @@ const ALL_ROUTERS: Ipv6Addr = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 2);
 const MULTICAST_TTL: u8 = 1;
 /// How many groups one UDP socket can be in, by [`Stack::udp_join`].
 pub const SOCKET_GROUPS: usize = 4;
+/// How long a path MTU learned lasts: RFC 1191 §6.3's and RFC 8201 §4's ten minutes.
+const PMTU_LIFETIME_MS: u64 = 10 * 60 * 1000;
+/// The least a path MTU is believed to be: IPv4's 576 every host takes (RFC 791), whatever a router says,
+/// so that nobody can have this send in pieces of 68; and IPv6's 1280 (RFC 8200 §5).
+pub const PMTU_LEAST_V4: u16 = 576;
+pub const PMTU_LEAST_V6: u16 = 1280;
+
 /// Membership messages sent in one poll, at most.
 const MEMBERSHIP_MESSAGES_PER_POLL: usize = 8;
 
@@ -100,9 +115,34 @@ pub trait Features {
     const MLD_ROBUSTNESS: u8;
     /// A DHCPv6 client: `NET_DHCPV6`.
     const DHCPV6: bool;
+    /// IPv4 routes of its own, beyond each interface's network and gateway: `NET_IPV4_ROUTE`.
+    const IPV4_ROUTE: bool = false;
+    /// IPv6's: `NET_IPV6_ROUTE`.
+    const IPV6_ROUTE: bool = false;
+    /// Forwarding IPv4 between interfaces, as a router: `NET_IPV4_FORWARDING`.
+    const IPV4_FORWARDING: bool = false;
+    /// And IPv6: `NET_IPV6_FORWARDING`.
+    const IPV6_FORWARDING: bool = false;
+    /// Masquerading what's forwarded out of an interface as its own: `NET_IPV4_NAT`.
+    const IPV4_NAT: bool = false;
+    /// IEEE 802.1Q's virtual LANs, each an interface of its own on its device: `NET_VLAN`.
+    const VLAN: bool = false;
+    /// An Ethernet bridge of interfaces: `NET_ETHERNET_BRIDGE`.
+    const BRIDGE: bool = false;
+    /// How long a learned address lasts with nothing from it, in milliseconds:
+    /// `NET_ETHERNET_BRIDGE_FDB_AGEING_TIME`.
+    const BRIDGE_AGEING_MS: u64 = 300_000;
+    /// Packet sockets: `NET_SOCKETS_PACKET`.
+    const PACKET: bool = false;
+    /// Every frame in and out sent to a collector over UDP: `NET_CAPTURE`.
+    const CAPTURE: bool = false;
+    /// IPv4's path MTU discovery from ICMP's fragmentation needed: `NET_IPV4_PMTU`.
+    const IPV4_PMTU: bool = false;
+    /// IPv6's from ICMPv6's packet too big: `NET_IPV6_PMTU`.
+    const IPV6_PMTU: bool = false;
 }
 
-/// All of it, for tests.
+/// All of it but forwarding, which makes a host a router, for tests.
 pub struct AllFeatures;
 
 impl Features for AllFeatures {
@@ -122,6 +162,14 @@ impl Features for AllFeatures {
     const MLD_V1_COMPAT: bool = true;
     const MLD_ROBUSTNESS: u8 = 2;
     const DHCPV6: bool = true;
+    const IPV4_ROUTE: bool = true;
+    const IPV6_ROUTE: bool = true;
+    const VLAN: bool = true;
+    const BRIDGE: bool = true;
+    const PACKET: bool = true;
+    const CAPTURE: bool = true;
+    const IPV4_PMTU: bool = true;
+    const IPV6_PMTU: bool = true;
 }
 
 /// Why a device couldn't do something.
@@ -211,6 +259,23 @@ struct Interface {
     v6_dns: Option<Ipv6Addr>,
     rs_tries: u8,
     rs_next: u64,
+    /// The most an IP packet sent on it can be: `net_if_set_mtu`'s.
+    mtu: u16,
+    /// What's forwarded out of it goes from its own address, by the NAT.
+    masquerade: bool,
+    /// What it is besides an interface of its own device: one byte and a tag, so that it costs little.
+    role: Option<Role>,
+}
+
+/// An interface that's a VLAN's, a bridge, or a bridge's port.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Role {
+    /// A virtual LAN's: the interface whose device it's on, and its tag.
+    Vlan(u8, u16),
+    /// A port of this bridge's: what it takes in is the bridge's to forward, and none of its own.
+    PortOf(u8),
+    /// A bridge, whose frames go out of its ports.
+    Bridge,
 }
 
 const NO_V6: V6Address = V6Address {
@@ -236,7 +301,28 @@ impl Interface {
             v6_dns: None,
             rs_tries: 0,
             rs_next: 0,
+            mtu: ETHERNET_MTU as u16,
+            masquerade: false,
+            role: None,
         }
+    }
+
+    fn vlan(&self) -> Option<(u8, u16)> {
+        match self.role {
+            Some(Role::Vlan(parent, vid)) => Some((parent, vid)),
+            _ => None,
+        }
+    }
+
+    fn port_of(&self) -> Option<u8> {
+        match self.role {
+            Some(Role::PortOf(bridge)) => Some(bridge),
+            _ => None,
+        }
+    }
+
+    fn is_bridge(&self) -> bool {
+        self.role == Some(Role::Bridge)
     }
 
     fn has_v6(&self, address: Ipv6Addr) -> bool {
@@ -335,6 +421,69 @@ pub struct TcpHandle(pub usize);
 /// A UDP socket.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct UdpHandle(pub usize);
+/// A packet socket.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PacketHandle(pub usize);
+
+/// `ETH_P_ALL`: a packet socket of this protocol takes every frame, whatever its type.
+pub const ETH_P_ALL: u16 = 0x0003;
+
+/// What a packet socket reads and writes, as `SOCK_RAW` and `SOCK_DGRAM` of `AF_PACKET` do.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PacketKind {
+    /// Whole frames, from the destination address on.
+    Raw,
+    /// What's after the Ethernet header, with who it's from and its type said apart.
+    Datagram,
+}
+
+/// Where a frame came from or is going: `sockaddr_ll`'s interface, protocol and address.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LinkAddr {
+    pub iface: usize,
+    pub protocol: u16,
+    pub mac: [u8; 6],
+}
+
+impl LinkAddr {
+    /// As a queue's address: the Ethernet address and protocol in an IPv6 address, the interface as its port.
+    fn encode(self) -> SocketAddr {
+        let mut octets = [0; 16];
+        octets[..6].copy_from_slice(&self.mac);
+        octets[6..8].copy_from_slice(&self.protocol.to_be_bytes());
+        SocketAddr::new(IpAddr::V6(Ipv6Addr::from(octets)), self.iface as u16)
+    }
+
+    fn decode(address: SocketAddr) -> Self {
+        let octets = match address.ip() {
+            IpAddr::V6(ip) => ip.octets(),
+            IpAddr::V4(_) => [0; 16],
+        };
+        let mut mac = [0; 6];
+        mac.copy_from_slice(&octets[..6]);
+        Self {
+            iface: usize::from(address.port()),
+            protocol: u16::from_be_bytes([octets[6], octets[7]]),
+            mac,
+        }
+    }
+}
+
+/// A packet socket.
+#[derive(Clone, Copy, Debug)]
+struct PacketSlot<const BUF: usize> {
+    open: bool,
+    kind: PacketKind,
+    /// The interface it's bound to, or any.
+    iface: Option<u8>,
+    /// The type of frame it takes, or [`ETH_P_ALL`].
+    protocol: u16,
+    /// Whole frames that came in, each with its interface as its address's port.
+    rx: DatagramQueue<BUF>,
+    /// What's to go: whole frames for a raw socket, payloads for a datagram one, each with where to.
+    tx: DatagramQueue<BUF>,
+}
+
 /// A ping in progress.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct PingHandle(usize);
@@ -377,6 +526,19 @@ pub struct Stats {
     pub fragments_dropped: u32,
     /// Frames that had to wait, as a device had no room.
     pub frames_blocked: u32,
+    /// Packets forwarded from one interface to another, or back out of the same one.
+    pub forwarded: u32,
+    /// Packets that would have been forwarded, but weren't: no route, no neighbour yet, too big, or
+    /// nothing the NAT can translate.
+    pub forward_dropped: u32,
+    /// Packets whose TTL or hop limit ran out here.
+    pub ttl_exceeded: u32,
+    /// Frames tagged for a VLAN this host has no interface on.
+    pub vlan_unknown: u32,
+    /// Frames a bridge sent on out of a port: to one, or flooded to all but where they came from.
+    pub bridged: u32,
+    /// Frames that weren't captured, as the capture's queue was full.
+    pub capture_dropped: u32,
 }
 
 impl Stats {
@@ -400,6 +562,12 @@ impl Stats {
             reassembled: 0,
             fragments_dropped: 0,
             frames_blocked: 0,
+            forwarded: 0,
+            forward_dropped: 0,
+            ttl_exceeded: 0,
+            vlan_unknown: 0,
+            bridged: 0,
+            capture_dropped: 0,
         }
     }
 }
@@ -504,6 +672,11 @@ struct Ctx<'a, 'l> {
     reassembly: &'a mut [u8],
     blocked: bool,
     addresses_changed: bool,
+    /// Whether the frame being looked at was sent to this interface's own Ethernet address, rather than to a
+    /// group or everyone: only that is forwarded.
+    to_our_mac: bool,
+    /// The capture's own datagrams are going out, which aren't captured, or there'd be no end to it.
+    capturing_capture: bool,
 }
 
 /// The buffers one poll works in. They're apart from the stack to let it use them and itself at once,
@@ -517,7 +690,8 @@ pub struct Buffers<'a> {
 
 /// The stack. `IFACES` devices, `TCPS` TCP sockets with `TCP_TX` and `TCP_RX` bytes each way, `UDPS` UDP
 /// sockets with `UDP_BUF` each way, `NEIGHBOURS` entries for each version of IP, `FRAG_SLOTS` datagrams being
-/// reassembled at up to `FRAG_SIZE` bytes, and `LOOP_BYTES` of loopback queue.
+/// reassembled at up to `FRAG_SIZE` bytes, `LOOP_BYTES` of loopback queue, `GROUPS` multicast groups for each
+/// interface, `ROUTES` routes of both versions, and `FLOWS` flows through the NAT.
 pub struct Stack<
     F,
     const IFACES: usize,
@@ -531,6 +705,11 @@ pub struct Stack<
     const FRAG_SIZE: usize,
     const LOOP_BYTES: usize,
     const GROUPS: usize,
+    const ROUTES: usize,
+    const FLOWS: usize,
+    const FDB: usize,
+    const PACKETS: usize,
+    const PMTUS: usize,
 > {
     ifaces: [Interface; IFACES],
     tcp: [TcpSlot<TCP_TX, TCP_RX>; TCPS],
@@ -542,6 +721,19 @@ pub struct Stack<
     pings: [Ping; PINGS],
     /// Each interface's multicast groups, by IGMP and MLD.
     groups: [Memberships<GROUPS>; IFACES],
+    /// Routes beyond each interface's own network and gateway.
+    routes: Routes<ROUTES>,
+    /// Masquerading's flows.
+    nat: Nat<FLOWS>,
+    /// The bridge's forwarding database.
+    fdb: Fdb<FDB>,
+    /// Packet sockets, whose queues are as long as UDP's.
+    packets: [PacketSlot<UDP_BUF>; PACKETS],
+    /// The UDP socket every frame is captured to, and the interface it's of, or all of them.
+    capture: Option<(UdpHandle, Option<u8>)>,
+    /// Path MTUs learned, each to a destination, until a time.
+    /// `PMTUS` of them: Zephyr's `NET_IPV4_PMTU_DESTINATION_CACHE_ENTRIES` and IPv6's together.
+    pmtu: [Option<(IpAddr, u16, u64)>; PMTUS],
     stats: Stats,
     secret: [u64; 2],
     /// How many random numbers have been had from the secret.
@@ -630,7 +822,31 @@ impl<
     const FRAG_SIZE: usize,
     const LOOP_BYTES: usize,
     const GROUPS: usize,
-> Stack<F, IFACES, TCPS, TCP_TX, TCP_RX, UDPS, UDP_BUF, NEIGHBOURS, FRAG_SLOTS, FRAG_SIZE, LOOP_BYTES, GROUPS>
+    const ROUTES: usize,
+    const FLOWS: usize,
+    const FDB: usize,
+    const PACKETS: usize,
+    const PMTUS: usize,
+>
+    Stack<
+        F,
+        IFACES,
+        TCPS,
+        TCP_TX,
+        TCP_RX,
+        UDPS,
+        UDP_BUF,
+        NEIGHBOURS,
+        FRAG_SLOTS,
+        FRAG_SIZE,
+        LOOP_BYTES,
+        GROUPS,
+        ROUTES,
+        FLOWS,
+        FDB,
+        PACKETS,
+        PMTUS,
+    >
 {
     /// What `tx` in [`Buffers`] has to be able to take: the largest thing that could be sent.
     pub const TX_BUFFER: usize = HEADROOM + {
@@ -677,6 +893,19 @@ impl<
                 rtt: 0,
             }; PINGS],
             groups: [Memberships::new(); IFACES],
+            routes: Routes::new(),
+            nat: Nat::new(),
+            fdb: Fdb::new(),
+            packets: [PacketSlot {
+                open: false,
+                kind: PacketKind::Raw,
+                iface: None,
+                protocol: 0,
+                rx: DatagramQueue::new(),
+                tx: DatagramQueue::new(),
+            }; PACKETS],
+            capture: None,
+            pmtu: [None; PMTUS],
             stats: Stats::new(),
             secret: [0; 2],
             drawn: 0,
@@ -914,6 +1143,183 @@ impl<
         Some(self.iface(index)?.dhcp?.state())
     }
 
+    /// Adds a virtual LAN's interface on the device of interface `parent`, as `net_eth_vlan_enable` does, and
+    /// says which it is. It has the device's Ethernet address and its own IP addresses, sockets and
+    /// neighbours. Frames with its tag are its, and what it sends is tagged; untagged frames stay the parent's,
+    /// and tagged ones for a VLAN with no interface here are dropped. Its MTU is 1496, as the drivers here take
+    /// frames of 1514 bytes at most, tag and all.
+    pub fn add_vlan(&mut self, parent: usize, vid: u16, now: u64) -> Result<usize, SocketError> {
+        if !F::VLAN {
+            return Err(SocketError::Unsupported);
+        }
+        let interface = self.iface(parent).ok_or(SocketError::BadHandle)?;
+        // Not on a VLAN, a bridge or a bridge's port, which have no device of their own.
+        if interface.point_to_point || interface.role.is_some() || !(1..=4094).contains(&vid) {
+            return Err(SocketError::Unsupported);
+        }
+        let mac = interface.mac;
+        if self
+            .ifaces
+            .iter()
+            .any(|i| i.present && i.vlan() == Some((parent as u8, vid)))
+        {
+            return Err(SocketError::AddressInUse);
+        }
+        let index = self.add_interface(mac, now).ok_or(SocketError::NoSockets)?;
+        self.ifaces[index].role = Some(Role::Vlan(parent as u8, vid));
+        self.ifaces[index].mtu = (ETHERNET_MTU - VLAN_TAG) as u16;
+        Ok(index)
+    }
+
+    /// An interface's Ethernet address.
+    pub fn mac(&self, index: usize) -> Option<[u8; 6]> {
+        Some(self.iface(index)?.mac)
+    }
+
+    /// The VLAN an interface is on, if it's a VLAN's.
+    pub fn vlan(&self, index: usize) -> Option<u16> {
+        self.iface(index)?.vlan().map(|(_, vid)| vid)
+    }
+
+    /// Whether an interface has VLANs on its device, whose groups its device's filter has to let in too.
+    pub fn has_vlans(&self, index: usize) -> bool {
+        self.ifaces
+            .iter()
+            .any(|i| i.present && i.vlan().is_some_and(|(parent, _)| usize::from(parent) == index))
+    }
+
+    /// Adds an Ethernet bridge, as Zephyr's bridge interface: an interface of its own, with `mac`, that has
+    /// addresses and sockets as any has, and whose frames go out of its ports. See [`Stack::bridge_add_port`].
+    pub fn add_bridge(&mut self, mac: [u8; 6], now: u64) -> Result<usize, SocketError> {
+        if !F::BRIDGE {
+            return Err(SocketError::Unsupported);
+        }
+        let index = self.add_interface(mac, now).ok_or(SocketError::NoSockets)?;
+        self.ifaces[index].role = Some(Role::Bridge);
+        Ok(index)
+    }
+
+    /// Makes an interface a port of a bridge, as `eth_bridge_iface_add` does. What it takes in, whoever it's
+    /// to, is the bridge's: its source is learned as being on this port, and it goes on out of the port its
+    /// destination was last heard on, or all of them but this one if it's a group's or nobody's yet; and up to
+    /// the bridge, if it's to the bridge's address or a group. The port's own addresses, routes and groups go:
+    /// it has none. A VLAN, a bridge or a port already can't be one.
+    pub fn bridge_add_port(&mut self, bridge: usize, port: usize) -> Result<(), SocketError> {
+        if !F::BRIDGE {
+            return Err(SocketError::Unsupported);
+        }
+        if !self.iface(bridge).is_some_and(|i| i.is_bridge()) {
+            return Err(SocketError::BadHandle);
+        }
+        let interface = self.iface_mut(port).ok_or(SocketError::BadHandle)?;
+        if interface.role.is_some() || interface.point_to_point {
+            return Err(SocketError::Unsupported);
+        }
+        let mac = interface.mac;
+        *interface = Interface::new();
+        interface.present = true;
+        interface.mac = mac;
+        interface.role = Some(Role::PortOf(bridge as u8));
+        self.arp.retain(|(i, _)| usize::from(i) != port);
+        self.ndp.retain(|(i, _)| usize::from(i) != port);
+        // Nor routes by it, nor groups it was in.
+        self.routes.forget(port as u8);
+        self.groups[port] = Memberships::new();
+        Ok(())
+    }
+
+    /// Whether an interface is a bridge's port, which takes in every frame, whoever it's for.
+    pub fn is_bridge_port(&self, index: usize) -> bool {
+        self.iface(index).is_some_and(|i| i.port_of().is_some())
+    }
+
+    /// How many addresses the bridge knows the port of.
+    pub fn bridge_known(&self, now: u64) -> usize {
+        self.fdb.len(now)
+    }
+
+    // Routing.
+
+    /// Sets the most an IP packet sent on an interface can be, as `net_if_set_mtu` does: from IPv6's least of
+    /// 1280 (IPv4's 576 with no IPv6) to Ethernet's 1500. What's bigger is sent in pieces, or, forwarded,
+    /// refused with an ICMP error that says this.
+    pub fn set_mtu(&mut self, index: usize, mtu: u16) -> Result<(), SocketError> {
+        let least = if F::IPV6 { 1280 } else { 576 };
+        let interface = self.iface_mut(index).ok_or(SocketError::BadHandle)?;
+        let most = if interface.vlan().is_some() {
+            ETHERNET_MTU - VLAN_TAG
+        } else {
+            ETHERNET_MTU
+        };
+        if !(least..=most as u16).contains(&mtu) {
+            return Err(SocketError::Unsupported);
+        }
+        interface.mtu = mtu;
+        Ok(())
+    }
+
+    /// The interface's MTU.
+    pub fn mtu(&self, index: usize) -> Option<u16> {
+        Some(self.iface(index)?.mtu)
+    }
+
+    /// Adds a route to `destination`/`prefix` by an interface, through `gateway` or straight to it, as
+    /// `net_route_add` and `net_route_ipv4_add` do; or changes the one to that prefix. The longest prefix that
+    /// covers an address is the one taken, after the interfaces' own networks.
+    pub fn add_route(
+        &mut self,
+        destination: IpAddr,
+        prefix: u8,
+        index: usize,
+        gateway: Option<IpAddr>,
+    ) -> Result<(), SocketError> {
+        let on = match destination {
+            IpAddr::V4(_) => F::IPV4 && F::IPV4_ROUTE,
+            IpAddr::V6(_) => F::IPV6 && F::IPV6_ROUTE,
+        };
+        if !on || ROUTES == 0 {
+            return Err(SocketError::Unsupported);
+        }
+        self.iface(index).ok_or(SocketError::BadHandle)?;
+        self.routes
+            .add(forward::Route {
+                destination,
+                prefix,
+                iface: index as u8,
+                gateway,
+            })
+            .map_err(|error| match error {
+                forward::RouteError::Full => SocketError::NoSockets,
+                forward::RouteError::Invalid => SocketError::Unsupported,
+            })
+    }
+
+    /// Every route there is, as `net_route_foreach` goes through them.
+    pub fn routes(&self) -> impl Iterator<Item = forward::Route> + '_ {
+        self.routes.iter().copied()
+    }
+
+    /// Takes away the route to a prefix, and says whether there was one.
+    pub fn remove_route(&mut self, destination: IpAddr, prefix: u8) -> bool {
+        self.routes.remove(destination, prefix)
+    }
+
+    /// Masquerades what's forwarded out of an interface as its own, by its IPv4 address and ports of its
+    /// own, as Linux's `MASQUERADE` and a Zephyr `iptables` rule with an output interface do. Only answers
+    /// come back in.
+    pub fn set_masquerade(&mut self, index: usize, on: bool) -> Result<(), SocketError> {
+        if !(F::IPV4 && F::IPV4_FORWARDING && F::IPV4_NAT) || FLOWS == 0 {
+            return Err(SocketError::Unsupported);
+        }
+        self.iface_mut(index).ok_or(SocketError::BadHandle)?.masquerade = on;
+        Ok(())
+    }
+
+    /// How many flows the NAT has going.
+    pub fn nat_flows(&self, now: u64) -> usize {
+        self.nat.flows(now)
+    }
+
     // Multicast groups.
 
     fn membership_settings() -> mcast::Settings {
@@ -1134,6 +1540,10 @@ impl<
         for (index, group) in joined.into_iter().flatten() {
             // It was joined, so leaving can't go wrong.
             let _ = self.leave(usize::from(index), group, now);
+        }
+        // A capture to it ends with it, or the next socket to have its slot would be sent every frame.
+        if self.capture.is_some_and(|(capture, _)| capture == handle) {
+            self.capture = None;
         }
         let slot = self.udp_slot(handle)?;
         slot.open = false;
@@ -1396,7 +1806,7 @@ impl<
         }
         let port = self.tcp_slot(handle)?.port;
         let iss = self.initial_sequence(src, port, remote.ip(), remote.port());
-        let mss = Self::our_mss(remote.ip());
+        let mss = self.our_mss(remote.ip());
         let slot = self.tcp_slot(handle)?;
         slot.local_ip = Some(src);
         slot.remote = Some(remote);
@@ -1404,9 +1814,18 @@ impl<
         Ok(())
     }
 
-    fn our_mss(remote: IpAddr) -> u16 {
+    /// The most a segment to `remote` can carry: what's left of the MTU of the interface it goes by, or of
+    /// the path's if that's known and less, after the headers.
+    fn our_mss(&self, remote: IpAddr) -> u16 {
         let headers = if remote.is_ipv4() { IPV4_HEADER } else { IPV6_HEADER };
-        (ETHERNET_MTU - headers - TCP_HEADER) as u16
+        let link = self
+            .route_iface(remote)
+            .map_or(ETHERNET_MTU, |(iface, _)| usize::from(self.ifaces[iface].mtu));
+        let now = self.second.saturating_mul(1000);
+        let mtu = self
+            .path_mtu(remote, now)
+            .map_or(link, |path| link.min(usize::from(path)));
+        (mtu - headers - TCP_HEADER) as u16
     }
 
     fn initial_sequence(&self, src: IpAddr, src_port: u16, dst: IpAddr, dst_port: u16) -> u32 {
@@ -1551,6 +1970,342 @@ impl<
         (offset as u8).wrapping_mul(31) ^ (id as u8)
     }
 
+    // Path MTU.
+
+    /// The path MTU known to `destination`, if one's been learned and hasn't expired.
+    pub fn path_mtu(&self, destination: IpAddr, now: u64) -> Option<u16> {
+        self.pmtu
+            .iter()
+            .flatten()
+            .find(|(to, _, until)| *to == destination && *until > now)
+            .map(|(_, mtu, _)| *mtu)
+    }
+
+    /// Takes in an ICMP error that says how big a packet can be on the way to somewhere: `quoted` is the start
+    /// of the packet it's about, which has to be one of this host's, and `mtu` what it says. Only ever lowers
+    /// what's known, and never below the least of each version; and lowers what each TCP connection there
+    /// sends.
+    fn learn_path_mtu(&mut self, quoted: &[u8], mtu: u32, now: u64) {
+        if PMTUS == 0 {
+            return;
+        }
+        let (source, destination, least, headers, protocol, transport) = match quoted.first().map(|byte| byte >> 4) {
+            Some(4) if F::IPV4_PMTU && quoted.len() >= IPV4_HEADER => {
+                let source = Ipv4Addr::new(quoted[12], quoted[13], quoted[14], quoted[15]);
+                if !self.is_ours_v4(source) {
+                    return;
+                }
+                let to = Ipv4Addr::new(quoted[16], quoted[17], quoted[18], quoted[19]);
+                let transport = usize::from(quoted[0] & 0xf) * 4;
+                let header = (IPV4_HEADER + TCP_HEADER, quoted[9], transport);
+                (
+                    IpAddr::V4(source),
+                    IpAddr::V4(to),
+                    PMTU_LEAST_V4,
+                    header.0,
+                    header.1,
+                    header.2,
+                )
+            }
+            Some(6) if F::IPV6_PMTU && quoted.len() >= IPV6_HEADER => {
+                let address = |at: usize| {
+                    let mut octets = [0; 16];
+                    octets.copy_from_slice(&quoted[at..at + 16]);
+                    Ipv6Addr::from(octets)
+                };
+                if !self.is_ours_v6(address(8)) {
+                    return;
+                }
+                let (source, to) = (IpAddr::V6(address(8)), IpAddr::V6(address(24)));
+                (
+                    source,
+                    to,
+                    PMTU_LEAST_V6,
+                    IPV6_HEADER + TCP_HEADER,
+                    quoted[6],
+                    IPV6_HEADER,
+                )
+            }
+            _ => return,
+        };
+        // About TCP, it has to be about a segment of one of this host's connections that's still in flight, as
+        // Linux has it, or anyone who can guess an address could have it send small segments.
+        let mut connection = None;
+        if protocol == PROTO_TCP {
+            let Some(tcp) = quoted.get(transport..transport + 8) else {
+                return;
+            };
+            let src_port = u16::from_be_bytes([tcp[0], tcp[1]]);
+            let remote = SocketAddr::new(destination, u16::from_be_bytes([tcp[2], tcp[3]]));
+            let seq = u32::from_be_bytes([tcp[4], tcp[5], tcp[6], tcp[7]]);
+            connection = self.tcp.iter().position(|slot| {
+                slot.open
+                    && slot.port == src_port
+                    && slot.remote == Some(remote)
+                    && slot.local_ip == Some(source)
+                    && slot.tcb.has_in_flight(seq)
+            });
+            if connection.is_none() {
+                return;
+            }
+        }
+        let Some((iface, _)) = self.route_iface(destination) else {
+            return;
+        };
+        let current = self.path_mtu(destination, now).unwrap_or(self.ifaces[iface].mtu);
+        let mtu = u16::try_from(mtu).unwrap_or(u16::MAX).max(least);
+        if mtu >= current {
+            // The cache knew already, but a connection may not have: one begun before it did.
+            if let Some(index) = connection {
+                self.tcp[index].tcb.path_mtu_lowered(current - headers as u16);
+            }
+            return;
+        }
+        let until = now + PMTU_LIFETIME_MS;
+        let slot = self
+            .pmtu
+            .iter()
+            .position(|entry| entry.is_some_and(|(to, _, _)| to == destination))
+            .or_else(|| {
+                self.pmtu
+                    .iter()
+                    .position(|entry| entry.is_none_or(|(_, _, end)| end <= now))
+            })
+            .unwrap_or_else(|| {
+                // Full: the one that ends soonest goes.
+                (0..PMTUS)
+                    .min_by_key(|&at| self.pmtu[at].map_or(0, |(_, _, end)| end))
+                    .unwrap_or(0)
+            });
+        self.pmtu[slot] = Some((destination, mtu, until));
+        if let Some(index) = connection {
+            self.tcp[index].tcb.path_mtu_lowered(mtu - headers as u16);
+        }
+    }
+
+    /// The interface a destination is reached by, and whether it's on its link.
+    fn route_iface(&self, destination: IpAddr) -> Option<(usize, bool)> {
+        match destination {
+            IpAddr::V4(to) => self.next_hop_v4(to).map(|(iface, _, hop)| (iface, hop == to)),
+            IpAddr::V6(to) => self.next_hop_v6(to).map(|(iface, hop)| (iface, hop == to)),
+        }
+    }
+
+    // Capture.
+
+    /// Starts sending a copy of every frame an interface, or every one, takes in or sends, each in a datagram
+    /// of its own, to where the UDP socket `handle` is connected: as Zephyr's `net_capture` does, with no IPIP
+    /// tunnel. What the socket sends itself isn't captured. A frame for which its queue has no room is lost,
+    /// and counted.
+    pub fn capture_start(&mut self, handle: UdpHandle, iface: Option<usize>) -> Result<(), SocketError> {
+        if !F::CAPTURE || !F::UDP {
+            return Err(SocketError::Unsupported);
+        }
+        if self.udp_slot(handle)?.remote.is_none() {
+            return Err(SocketError::NotConnected);
+        }
+        if let Some(index) = iface {
+            self.iface(index).ok_or(SocketError::BadHandle)?;
+        }
+        self.capture = Some((handle, iface.map(|index| index as u8)));
+        Ok(())
+    }
+
+    /// Stops capturing.
+    pub fn capture_stop(&mut self) {
+        self.capture = None;
+    }
+
+    fn capture(&mut self, ctx: &Ctx<'_, '_>, iface: usize, frame: &[u8]) {
+        let Some((handle, of)) = self.capture else {
+            return;
+        };
+        if ctx.capturing_capture || of.is_some_and(|of| usize::from(of) != iface) {
+            return;
+        }
+        let Some(slot) = self.udp.get_mut(handle.0).filter(|slot| slot.open) else {
+            self.capture = None;
+            return;
+        };
+        let Some(remote) = slot.remote else {
+            return;
+        };
+        if !slot.tx.push(remote, frame) {
+            self.stats.capture_dropped = self.stats.capture_dropped.wrapping_add(1);
+        }
+    }
+
+    // Sockets: packets.
+
+    /// A packet socket of `kind` for frames of type `protocol`, or [`ETH_P_ALL`] for every one, on an interface
+    /// or any: `socket(AF_PACKET, ...)` and `bind` with a `sockaddr_ll`. It sees every frame the interface's
+    /// device takes in, whoever it's for, alongside the stack, which still has it too.
+    pub fn packet_open(
+        &mut self,
+        kind: PacketKind,
+        protocol: u16,
+        iface: Option<usize>,
+    ) -> Result<PacketHandle, SocketError> {
+        if !F::PACKET || PACKETS == 0 {
+            return Err(SocketError::Unsupported);
+        }
+        if let Some(index) = iface {
+            self.iface(index).ok_or(SocketError::BadHandle)?;
+        }
+        let index = self
+            .packets
+            .iter()
+            .position(|slot| !slot.open)
+            .ok_or(SocketError::NoSockets)?;
+        let slot = &mut self.packets[index];
+        slot.open = true;
+        slot.kind = kind;
+        slot.protocol = protocol;
+        slot.iface = iface.map(|index| index as u8);
+        slot.rx.clear();
+        slot.tx.clear();
+        Ok(PacketHandle(index))
+    }
+
+    pub fn packet_close(&mut self, handle: PacketHandle) {
+        if let Some(slot) = self.packets.get_mut(handle.0) {
+            slot.open = false;
+        }
+    }
+
+    fn packet_slot(&mut self, handle: PacketHandle) -> Result<&mut PacketSlot<UDP_BUF>, SocketError> {
+        self.packets
+            .get_mut(handle.0)
+            .filter(|slot| slot.open)
+            .ok_or(SocketError::BadHandle)
+    }
+
+    /// Queues a frame to go. A raw socket's is the whole frame, from the destination address on, and goes out
+    /// of `to`'s interface, or the one it's bound to; a datagram socket's is what's after the header, which is
+    /// written from `to`.
+    pub fn packet_send(&mut self, handle: PacketHandle, to: Option<LinkAddr>, data: &[u8]) -> Result<(), SocketError> {
+        let slot = self.packet_slot(handle)?;
+        let iface = match (to, slot.iface) {
+            (Some(to), _) => to.iface,
+            (None, Some(iface)) => usize::from(iface),
+            (None, None) => return Err(SocketError::NotConnected),
+        };
+        let header = match slot.kind {
+            PacketKind::Raw => 0,
+            PacketKind::Datagram => ETHERNET_HEADER,
+        };
+        if data.len() + header > MAX_FRAME || (slot.kind == PacketKind::Raw && data.len() < ETHERNET_HEADER) {
+            return Err(SocketError::TooLong);
+        }
+        let to = match (slot.kind, to) {
+            (PacketKind::Datagram, None) => return Err(SocketError::NotConnected),
+            (_, to) => to.map_or(
+                LinkAddr {
+                    iface,
+                    protocol: 0,
+                    mac: [0; 6],
+                },
+                |to| LinkAddr { iface, ..to },
+            ),
+        };
+        if data.len() > DatagramQueue::<UDP_BUF>::MAX_DATAGRAM {
+            return Err(SocketError::TooLong);
+        }
+        if !slot.tx.push(to.encode(), data) {
+            return Err(SocketError::WouldBlock);
+        }
+        Ok(())
+    }
+
+    /// Takes a frame that came: a raw socket's whole, a datagram socket's after its header. Says how much of
+    /// it fitted, and where it's from: the interface, its type and the sender's address.
+    pub fn packet_recv(&mut self, handle: PacketHandle, out: &mut [u8]) -> Result<(usize, LinkAddr), SocketError> {
+        let slot = self.packet_slot(handle)?;
+        let kind = slot.kind;
+        let Some((address, length)) = slot.rx.peek() else {
+            return Err(SocketError::WouldBlock);
+        };
+        let mut header = [0; ETHERNET_HEADER];
+        slot.rx.peek_data(&mut header[..length.min(ETHERNET_HEADER)]);
+        let mut mac = [0; 6];
+        mac.copy_from_slice(&header[6..12]);
+        let from = LinkAddr {
+            iface: usize::from(address.port()),
+            protocol: u16::from_be_bytes([header[12], header[13]]),
+            mac,
+        };
+        let skip = match kind {
+            PacketKind::Raw => 0,
+            PacketKind::Datagram => length.min(ETHERNET_HEADER),
+        };
+        let count = (length - skip).min(out.len());
+        slot.rx.peek_data_at(skip, &mut out[..count]);
+        slot.rx.drop_front();
+        Ok((count, from))
+    }
+
+    pub fn packet_readiness(&self, handle: PacketHandle) -> Readiness {
+        match self.packets.get(handle.0).filter(|slot| slot.open) {
+            Some(slot) => Readiness {
+                readable: !slot.rx.is_empty(),
+                writable: slot.tx.has_room(DatagramQueue::<UDP_BUF>::MAX_DATAGRAM / 2),
+                failed: false,
+            },
+            None => Readiness {
+                readable: true,
+                writable: true,
+                failed: true,
+            },
+        }
+    }
+
+    /// Gives a frame a device took in to every packet socket that wants it.
+    fn input_packet(&mut self, iface: usize, frame: &[u8]) {
+        let Some(ethertype) = frame.get(12..14).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])) else {
+            return;
+        };
+        let from = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), iface as u16);
+        for slot in &mut self.packets {
+            if slot.open
+                && slot.iface.is_none_or(|bound| usize::from(bound) == iface)
+                && (slot.protocol == ETH_P_ALL || slot.protocol == ethertype)
+            {
+                // Lost if there's no room, as a datagram is.
+                let _ = slot.rx.push(from, frame);
+            }
+        }
+    }
+
+    fn flush_packets(&mut self, ctx: &mut Ctx<'_, '_>) {
+        for index in 0..PACKETS {
+            if !self.packets[index].open {
+                continue;
+            }
+            while let Some((address, length)) = self.packets[index].tx.peek() {
+                let to = LinkAddr::decode(address);
+                if self.iface(to.iface).is_none() {
+                    self.packets[index].tx.drop_front();
+                    continue;
+                }
+                let header = match self.packets[index].kind {
+                    PacketKind::Raw => 0,
+                    PacketKind::Datagram => self.write_header(to.iface, &mut ctx.tx[..], to.mac, to.protocol),
+                };
+                let end = header + length;
+                self.packets[index].tx.peek_data(&mut ctx.tx[header..end]);
+                let end = end.max(MIN_FRAME);
+                ctx.tx[header + length..end].fill(0);
+                let tx = core::mem::take(&mut ctx.tx);
+                let sent = self.send_link(ctx, to.iface, &tx[..end]);
+                ctx.tx = tx;
+                match sent {
+                    Err(TxError::Busy) => return,
+                    _ => self.packets[index].tx.drop_front(),
+                }
+            }
+        }
+    }
+
     // Poll.
 
     /// Does all there is to do. `links` has an entry per interface, by its index. Takes at most `budget`
@@ -1569,6 +2324,8 @@ impl<
             reassembly: &mut *buffers.reassembly,
             blocked: false,
             addresses_changed: false,
+            to_our_mac: false,
+            capturing_capture: false,
         };
         // What's only needed to about a second.
         let second = now / 1000;
@@ -1592,6 +2349,7 @@ impl<
                         self.stats.frames_in = self.stats.frames_in.wrapping_add(1);
                         let frame = &buffers.rx[..length.min(buffers.rx.len())];
                         if self.ifaces[index].point_to_point {
+                            ctx.to_our_mac = true;
                             self.input_ip(&mut ctx, Some(index), frame);
                         } else {
                             self.input_frame(&mut ctx, index, frame);
@@ -1614,12 +2372,17 @@ impl<
                 let length = length.min(rx.len());
                 self.loopback.peek_data(&mut rx[..length]);
                 self.loopback.drop_front();
+                ctx.to_our_mac = false;
                 self.input_ip(&mut ctx, None, &rx[..length]);
             }
         }
         self.run_timers(&mut ctx);
         if F::UDP {
             self.flush_udp(&mut ctx);
+            ctx.capturing_capture = false;
+        }
+        if F::PACKET {
+            self.flush_packets(&mut ctx);
         }
         if F::TCP {
             self.flush_tcp(&mut ctx);
@@ -1637,7 +2400,7 @@ impl<
             self.fragments.expire(now);
         }
         for index in 0..IFACES {
-            if !self.ifaces[index].present {
+            if !self.ifaces[index].present || self.ifaces[index].port_of().is_some() {
                 continue;
             }
             if F::DHCPV4 && F::IPV4 && F::UDP {
@@ -1970,23 +2733,70 @@ impl<
         if dst.is_broadcast() || dst.is_multicast() {
             return configured().next();
         }
-        configured()
-            .find(|(_, config)| config.on_link(dst))
-            .or_else(|| configured().find(|(_, config)| config.gateway.is_some()))
+        self.next_hop_v4(dst).map(|(index, config, _)| (index, config))
+    }
+
+    fn usable(&self, index: u8) -> bool {
+        self.ifaces
+            .get(usize::from(index))
+            .is_some_and(|i| i.present && !i.failed)
+    }
+
+    /// Which interface reaches a unicast `dst`, and through what: an interface's own network, then the route
+    /// with the longest prefix, then any interface's gateway.
+    fn next_hop_v4(&self, dst: Ipv4Addr) -> Option<(usize, Ipv4Config, Ipv4Addr)> {
+        let configured = || {
+            self.ifaces
+                .iter()
+                .enumerate()
+                .filter(|(_, i)| i.present && !i.failed)
+                .filter_map(|(index, i)| Some((index, i.ipv4?)))
+        };
+        if let Some((index, config)) = configured().find(|(_, config)| config.on_link(dst)) {
+            return Some((index, config, dst));
+        }
+        if F::IPV4_ROUTE
+            && let Some(route) = self.routes.lookup(IpAddr::V4(dst), |index| self.usable(index))
+            && let Some(config) = self.ifaces[usize::from(route.iface)].ipv4
+        {
+            let hop = match route.gateway {
+                Some(IpAddr::V4(gateway)) => gateway,
+                _ => dst,
+            };
+            return Some((usize::from(route.iface), config, hop));
+        }
+        configured().find_map(|(index, config)| Some((index, config, config.gateway?)))
+    }
+
+    /// The same for IPv6: the interface, and the neighbour to send to.
+    fn next_hop_v6(&self, dst: Ipv6Addr) -> Option<(usize, Ipv6Addr)> {
+        let usable = || self.ifaces.iter().enumerate().filter(|(_, i)| i.present && !i.failed);
+        if dst.is_unicast_link_local() || dst.is_multicast() {
+            return usable()
+                .find(|(_, i)| i.link_local().is_some())
+                .map(|(index, _)| (index, dst));
+        }
+        let on_link = usable().find(|(_, i)| {
+            i.v6.iter()
+                .any(|a| matches!(a.state, V6State::Preferred) && v6_on_link(a.address, dst, a.prefix))
+        });
+        if let Some((index, _)) = on_link {
+            return Some((index, dst));
+        }
+        if F::IPV6_ROUTE
+            && let Some(route) = self.routes.lookup(IpAddr::V6(dst), |index| self.usable(index))
+        {
+            let hop = match route.gateway {
+                Some(IpAddr::V6(gateway)) => gateway,
+                _ => dst,
+            };
+            return Some((usize::from(route.iface), hop));
+        }
+        usable().find_map(|(index, i)| Some((index, i.routers.iter().flatten().next()?.address)))
     }
 
     fn iface_for_v6(&self, dst: Ipv6Addr) -> Option<usize> {
-        let usable = || self.ifaces.iter().enumerate().filter(|(_, i)| i.present && !i.failed);
-        if dst.is_unicast_link_local() || dst.is_multicast() {
-            return usable().find(|(_, i)| i.link_local().is_some()).map(|(index, _)| index);
-        }
-        usable()
-            .find(|(_, i)| {
-                i.v6.iter()
-                    .any(|a| matches!(a.state, V6State::Preferred) && v6_on_link(a.address, dst, a.prefix))
-            })
-            .or_else(|| usable().find(|(_, i)| i.routers.iter().any(Option::is_some)))
-            .map(|(index, _)| index)
+        self.next_hop_v6(dst).map(|(index, _)| index)
     }
 
     fn route(&mut self, ctx: &mut Ctx<'_, '_>, dst: IpAddr, bound: Option<IpAddr>) -> Result<Route, TxError> {
@@ -2011,11 +2821,7 @@ impl<
                 } else if dst.is_multicast() {
                     ipv4_multicast_mac(dst)
                 } else {
-                    let hop = if config.on_link(dst) {
-                        dst
-                    } else {
-                        config.gateway.ok_or(TxError::NoRoute)?
-                    };
+                    let (_, _, hop) = self.next_hop_v4(dst).ok_or(TxError::NoRoute)?;
                     self.resolve_v4(ctx, iface, config.address, hop)?
                 };
                 Ok(Route {
@@ -2040,23 +2846,7 @@ impl<
                 let mac = if dst.is_multicast() {
                     ipv6_multicast_mac(dst)
                 } else {
-                    let interface = &self.ifaces[iface];
-                    let on_link = dst.is_unicast_link_local()
-                        || interface
-                            .v6
-                            .iter()
-                            .any(|a| matches!(a.state, V6State::Preferred) && v6_on_link(a.address, dst, a.prefix));
-                    let hop = if on_link {
-                        dst
-                    } else {
-                        interface
-                            .routers
-                            .iter()
-                            .flatten()
-                            .next()
-                            .ok_or(TxError::NoRoute)?
-                            .address
-                    };
+                    let (_, hop) = self.next_hop_v6(dst).ok_or(TxError::NoRoute)?;
                     let IpAddr::V6(source) = src else {
                         return Err(TxError::NoRoute);
                     };
@@ -2109,8 +2899,77 @@ impl<
 
     // Going out.
 
+    /// How long an interface's Ethernet header is: with a tag, for a VLAN's.
+    fn header_length(&self, iface: usize) -> usize {
+        if F::VLAN && self.ifaces[iface].vlan().is_some() {
+            ETHERNET_HEADER + VLAN_TAG
+        } else {
+            ETHERNET_HEADER
+        }
+    }
+
+    /// Writes an interface's Ethernet header, tagged for a VLAN's, and says how long it is.
+    fn write_header(&self, iface: usize, out: &mut [u8], dst: [u8; 6], ethertype: u16) -> usize {
+        let interface = &self.ifaces[iface];
+        match interface.vlan() {
+            Some((_, vid)) if F::VLAN => {
+                write_tagged_ethernet(out, dst, interface.mac, vid, ethertype);
+                ETHERNET_HEADER + VLAN_TAG
+            }
+            _ => {
+                write_ethernet(out, dst, interface.mac, ethertype);
+                ETHERNET_HEADER
+            }
+        }
+    }
+
     fn send_link(&mut self, ctx: &mut Ctx<'_, '_>, iface: usize, frame: &[u8]) -> Result<(), TxError> {
-        let Some(Some(link)) = ctx.links.get_mut(iface) else {
+        // A bridge's go out of the port its destination is on, or all of them.
+        if F::BRIDGE && self.ifaces[iface].is_bridge() {
+            let Some(dst) = frame.first_chunk::<6>() else {
+                return Err(TxError::Lost);
+            };
+            if let Some(port) = self.fdb.lookup(*dst, ctx.now) {
+                return self.send_device(ctx, usize::from(port), frame);
+            }
+            return self.flood(ctx, iface, None, frame);
+        }
+        // A VLAN's frames go on its parent's device.
+        let device = match self.ifaces[iface].vlan() {
+            Some((parent, _)) if F::VLAN => usize::from(parent),
+            _ => iface,
+        };
+        self.send_device(ctx, device, frame)
+    }
+
+    /// Sends a frame out of every port of `bridge` but the one it came in by, and says it's gone if it's gone
+    /// out of any.
+    fn flood(
+        &mut self,
+        ctx: &mut Ctx<'_, '_>,
+        bridge: usize,
+        from: Option<usize>,
+        frame: &[u8],
+    ) -> Result<(), TxError> {
+        let mut outcome = Err(TxError::Lost);
+        for port in 0..IFACES {
+            let interface = &self.ifaces[port];
+            if interface.present && interface.port_of() == Some(bridge as u8) && Some(port) != from {
+                let sent = self.send_device(ctx, port, frame);
+                if outcome.is_err() {
+                    outcome = sent;
+                }
+            }
+        }
+        outcome
+    }
+
+    fn send_device(&mut self, ctx: &mut Ctx<'_, '_>, device: usize, frame: &[u8]) -> Result<(), TxError> {
+        if F::CAPTURE {
+            self.capture(ctx, device, frame);
+        }
+        let iface = device;
+        let Some(Some(link)) = ctx.links.get_mut(device) else {
             return Err(TxError::Lost);
         };
         match link.send(frame) {
@@ -2143,8 +3002,8 @@ impl<
         target_mac: [u8; 6],
         target_ip: Ipv4Addr,
     ) {
-        let mut frame = [0; MIN_FRAME];
-        write_ethernet(&mut frame, dst_mac, sender_mac, ETHERTYPE_ARP);
+        let mut frame = [0; MIN_FRAME + VLAN_TAG];
+        let header = self.write_header(iface, &mut frame, dst_mac, ETHERTYPE_ARP);
         Arp {
             operation,
             sender_mac,
@@ -2152,9 +3011,9 @@ impl<
             target_mac,
             target_ip,
         }
-        .write(&mut frame[ETHERNET_HEADER..]);
+        .write(&mut frame[header..]);
         // What can't go now gets asked again, or the other end does.
-        let _ = self.send_link(ctx, iface, &frame);
+        let _ = self.send_link(ctx, iface, &frame[..MIN_FRAME + header - ETHERNET_HEADER]);
     }
 
     fn send_ns(&mut self, ctx: &mut Ctx<'_, '_>, iface: usize, src: Ipv6Addr, dst: Ipv6Addr, target: Ipv6Addr) {
@@ -2188,19 +3047,12 @@ impl<
         body: &[u8],
         options: &[u8],
     ) {
-        let mut frame = [0; ETHERNET_HEADER + IPV6_HEADER + ICMP_HEADER + 16 + 8];
+        let mut frame = [0; ETHERNET_HEADER + VLAN_TAG + IPV6_HEADER + ICMP_HEADER + 16 + 8];
         let length = ICMP_HEADER + body.len() + options.len();
-        let total = ETHERNET_HEADER + IPV6_HEADER + length;
-        write_ethernet(&mut frame, dst_mac, self.ifaces[iface].mac, ETHERTYPE_IPV6);
-        write_ipv6(
-            &mut frame[ETHERNET_HEADER..],
-            src,
-            dst,
-            PROTO_ICMPV6,
-            NDP_HOP_LIMIT,
-            length,
-        );
-        let icmp = &mut frame[ETHERNET_HEADER + IPV6_HEADER..total];
+        let header = self.write_header(iface, &mut frame, dst_mac, ETHERTYPE_IPV6);
+        let total = header + IPV6_HEADER + length;
+        write_ipv6(&mut frame[header..], src, dst, PROTO_ICMPV6, NDP_HOP_LIMIT, length);
+        let icmp = &mut frame[header + IPV6_HEADER..total];
         icmp[ICMP_HEADER..ICMP_HEADER + body.len()].copy_from_slice(body);
         icmp[ICMP_HEADER + body.len()..].copy_from_slice(options);
         write_icmp(icmp, kind, 0, rest, Some((src, dst)));
@@ -2260,19 +3112,40 @@ impl<
                 result
             }
             Next::Ethernet { iface, mac } => {
-                let from = start - ETHERNET_HEADER;
-                let source = self.ifaces[iface].mac;
-                write_ethernet(&mut ctx.tx[from..], mac, source, ethertype);
+                let header = self.header_length(iface);
+                let from = start - header;
+                self.write_header(iface, &mut ctx.tx[from..], mac, ethertype);
                 let mut end = start + length;
-                if end - from < MIN_FRAME {
-                    ctx.tx[end..from + MIN_FRAME].fill(0);
-                    end = from + MIN_FRAME;
+                let least = MIN_FRAME + header - ETHERNET_HEADER;
+                if end - from < least {
+                    ctx.tx[end..from + least].fill(0);
+                    end = from + least;
                 }
                 let tx = core::mem::take(&mut ctx.tx);
                 let result = self.send_link(ctx, iface, &tx[from..end]);
                 ctx.tx = tx;
                 result
             }
+        }
+    }
+
+    /// The most an IP packet going this way to `destination` can be: the path's MTU, if that's known and less.
+    fn mtu_to(&self, next: Next, destination: IpAddr) -> usize {
+        let link = self.mtu_of(next);
+        if !(F::IPV4_PMTU || F::IPV6_PMTU) {
+            return link;
+        }
+        // The time doesn't matter much here: one that's ended is only as old as ten minutes.
+        let now = self.second.saturating_mul(1000);
+        self.path_mtu(destination, now)
+            .map_or(link, |mtu| link.min(usize::from(mtu)))
+    }
+
+    /// The most an IP packet going this way can be.
+    fn mtu_of(&self, next: Next) -> usize {
+        match next {
+            Next::Loopback => ETHERNET_MTU,
+            Next::Ethernet { iface, .. } | Next::PointToPoint { iface } => usize::from(self.ifaces[iface].mtu),
         }
     }
 
@@ -2300,7 +3173,8 @@ impl<
             fragment_offset,
             payload_len,
         };
-        if IPV4_HEADER + length <= ETHERNET_MTU {
+        let mtu = self.mtu_to(next, IpAddr::V4(dst));
+        if IPV4_HEADER + length <= mtu {
             let start = HEADROOM - IPV4_HEADER;
             write_ipv4(&mut ctx.tx[start..], &header(length, false, 0, protocol == PROTO_TCP));
             return self.deliver(ctx, next, ETHERTYPE_IPV4, start, IPV4_HEADER + length);
@@ -2308,7 +3182,7 @@ impl<
         if !F::IPV4_FRAGMENT {
             return Err(TxError::Lost);
         }
-        let chunk = (ETHERNET_MTU - IPV4_HEADER) & !7;
+        let chunk = (mtu - IPV4_HEADER) & !7;
         let mut offset = 0;
         while offset < length {
             let size = chunk.min(length - offset);
@@ -2337,7 +3211,8 @@ impl<
         length: usize,
         hop_limit: u8,
     ) -> Result<(), TxError> {
-        if IPV6_HEADER + length <= ETHERNET_MTU {
+        let mtu = self.mtu_to(next, IpAddr::V6(dst));
+        if IPV6_HEADER + length <= mtu {
             let start = HEADROOM - IPV6_HEADER;
             write_ipv6(&mut ctx.tx[start..], src, dst, protocol, hop_limit, length);
             return self.deliver(ctx, next, ETHERTYPE_IPV6, start, IPV6_HEADER + length);
@@ -2347,7 +3222,7 @@ impl<
         }
         self.ipv6_fragment_id = self.ipv6_fragment_id.wrapping_add(1);
         let id = self.ipv6_fragment_id;
-        let chunk = (ETHERNET_MTU - IPV6_HEADER - IPV6_FRAGMENT_HEADER) & !7;
+        let chunk = (mtu - IPV6_HEADER - IPV6_FRAGMENT_HEADER) & !7;
         let mut offset = 0;
         while offset < length {
             let size = chunk.min(length - offset);
@@ -2388,6 +3263,7 @@ impl<
             if !self.udp[index].open && !self.udp[index].draining {
                 continue;
             }
+            ctx.capturing_capture = F::CAPTURE && self.capture.is_some_and(|(handle, _)| handle.0 == index);
             while let Some((dst, length)) = self.udp[index].tx.peek() {
                 let bound = self.udp[index].local_ip;
                 let route = match self.route(ctx, dst.ip(), bound) {
@@ -2532,6 +3408,58 @@ impl<
     // Coming in.
 
     fn input_frame(&mut self, ctx: &mut Ctx<'_, '_>, iface: usize, frame: &[u8]) {
+        if F::CAPTURE {
+            self.capture(ctx, iface, frame);
+        }
+        if F::PACKET && PACKETS > 0 {
+            self.input_packet(iface, frame);
+        }
+        if F::BRIDGE
+            && let Some(bridge) = self.ifaces[iface].port_of()
+        {
+            self.input_bridged(ctx, iface, usize::from(bridge), frame);
+            return;
+        }
+        self.input_local(ctx, iface, frame);
+    }
+
+    /// A frame a bridge's port took in, as IEEE 802.1D's relay does: learned, forwarded, and the bridge's own
+    /// if it's to the bridge or a group. Never back out of the port it came in by.
+    fn input_bridged(&mut self, ctx: &mut Ctx<'_, '_>, port: usize, bridge: usize, frame: &[u8]) {
+        let Some(ethernet) = Ethernet::parse(frame) else {
+            self.stats.malformed = self.stats.malformed.wrapping_add(1);
+            return;
+        };
+        if ethernet.src[0] & 1 != 0 {
+            self.stats.malformed = self.stats.malformed.wrapping_add(1);
+            return;
+        }
+        self.fdb.learn(ethernet.src, port as u8, ctx.now, F::BRIDGE_AGEING_MS);
+        let own = self.ifaces[bridge].mac;
+        let group = ethernet.dst[0] & 1 != 0;
+        // IEEE 802.1D's reserved group addresses, 01-80-C2-00-00-00 to 0F, are for a bridge and never relayed.
+        let reserved = ethernet.dst[..5] == [0x01, 0x80, 0xc2, 0, 0] && ethernet.dst[5] < 0x10;
+        if ethernet.dst != own && !reserved {
+            let sent = match self.fdb.lookup(ethernet.dst, ctx.now) {
+                Some(out) if !group => {
+                    // Where it's from is where it's for: it's there already.
+                    if usize::from(out) == port {
+                        return;
+                    }
+                    self.send_device(ctx, usize::from(out), frame)
+                }
+                _ => self.flood(ctx, bridge, Some(port), frame),
+            };
+            if sent.is_ok() {
+                self.stats.bridged = self.stats.bridged.wrapping_add(1);
+            }
+        }
+        if ethernet.dst == own || group {
+            self.input_local(ctx, bridge, frame);
+        }
+    }
+
+    fn input_local(&mut self, ctx: &mut Ctx<'_, '_>, iface: usize, frame: &[u8]) {
         let Some(ethernet) = Ethernet::parse(frame) else {
             self.stats.malformed = self.stats.malformed.wrapping_add(1);
             return;
@@ -2545,10 +3473,32 @@ impl<
             self.stats.not_for_us = self.stats.not_for_us.wrapping_add(1);
             return;
         }
-        match ethernet.ethertype {
-            ETHERTYPE_ARP if F::IPV4 => self.input_arp(ctx, iface, ethernet.payload),
-            ETHERTYPE_IPV4 if F::IPV4 => self.input_v4(ctx, Some(iface), ethernet.payload),
-            ETHERTYPE_IPV6 if F::IPV6 => self.input_v6(ctx, Some(iface), ethernet.payload),
+        ctx.to_our_mac = ethernet.dst == mine;
+        let (mut iface, mut ethertype, mut payload) = (iface, ethernet.ethertype, ethernet.payload);
+        if F::VLAN && ethertype == ETHERTYPE_VLAN {
+            let Some(tag) = VlanTag::parse(payload) else {
+                self.stats.malformed = self.stats.malformed.wrapping_add(1);
+                return;
+            };
+            // A tag with only a priority in it is no VLAN's: the frame is the device's own interface's.
+            if tag.vid != 0 {
+                let device = iface as u8;
+                let Some(vlan) = self
+                    .ifaces
+                    .iter()
+                    .position(|i| i.present && i.vlan() == Some((device, tag.vid)))
+                else {
+                    self.stats.vlan_unknown = self.stats.vlan_unknown.wrapping_add(1);
+                    return;
+                };
+                iface = vlan;
+            }
+            (ethertype, payload) = (tag.ethertype, tag.payload);
+        }
+        match ethertype {
+            ETHERTYPE_ARP if F::IPV4 => self.input_arp(ctx, iface, payload),
+            ETHERTYPE_IPV4 if F::IPV4 => self.input_v4(ctx, Some(iface), payload),
+            ETHERTYPE_IPV6 if F::IPV6 => self.input_v6(ctx, Some(iface), payload),
             _ => self.stats.unknown_ethertype = self.stats.unknown_ethertype.wrapping_add(1),
         }
     }
@@ -2639,6 +3589,28 @@ impl<
             }
             None => for_us = true,
         }
+        if let Some(index) = iface
+            && F::IPV4_FORWARDING
+            && ctx.to_our_mac
+            && !broadcast
+        {
+            // A router takes what's to any address of its own on any interface, as RFC 1122's weak host does.
+            for_us |= self.is_ours_v4(ip.dst);
+            // An answer to what the NAT sent out of this interface for someone inside goes back to them.
+            if F::IPV4_NAT && for_us && self.ifaces[index].masquerade && self.nat_answer(ctx, index, ip.packet) {
+                return;
+            }
+            // What comes in on the outside is only ever an answer: nothing from there is let in to an inside
+            // address that nobody inside asked for, however it's sent.
+            if !for_us && F::IPV4_NAT && self.ifaces[index].masquerade {
+                self.forward_drop();
+                return;
+            }
+            if !for_us && !ip.dst.is_multicast() {
+                self.forward_v4(ctx, index, ip.packet, false);
+                return;
+            }
+        }
         if !for_us {
             self.stats.not_for_us = self.stats.not_for_us.wrapping_add(1);
             return;
@@ -2720,8 +3692,14 @@ impl<
                 multicast = true;
                 self.hears_group(index, IpAddr::V6(ip.dst))
             } else {
-                self.ifaces[index].v6_slot(ip.dst).is_some()
+                self.ifaces[index].v6_slot(ip.dst).is_some() || (F::IPV6_FORWARDING && self.is_ours_v6(ip.dst))
             };
+            if !for_us && F::IPV6_FORWARDING && !multicast && ctx.to_our_mac {
+                if let Some(packet) = data.get(..IPV6_HEADER + ip.payload.len()) {
+                    self.forward_v6(ctx, index, packet);
+                }
+                return;
+            }
             if !for_us {
                 self.stats.not_for_us = self.stats.not_for_us.wrapping_add(1);
                 return;
@@ -2923,6 +3901,7 @@ impl<
         } else {
             tcp::DEFAULT_MSS_V6
         };
+        let our_mss = self.our_mss(src);
         let slot = &mut self.tcp[index];
         slot.open = true;
         slot.parent = Some(listener);
@@ -2931,8 +3910,7 @@ impl<
         slot.port = segment.dst_port;
         slot.remote = Some(from);
         slot.tcb.reset();
-        slot.tcb
-            .accept_syn(&segment, iss, Self::our_mss(src), default_mss, ctx.now);
+        slot.tcb.accept_syn(&segment, iss, our_mss, default_mss, ctx.now);
     }
 
     fn send_reset(&mut self, ctx: &mut Ctx<'_, '_>, src: IpAddr, dst: IpAddr, segment: &Tcp<'_>, reset: Reset) {
@@ -2981,6 +3959,10 @@ impl<
                 }
             }
             ICMP_ECHO_REPLY => self.echo_reply(src, &icmp, ctx.now),
+            ICMP_UNREACHABLE if icmp.code == ICMP_FRAGMENTATION_NEEDED && !broadcast => {
+                let mtu = u16::from_be_bytes([icmp.rest[2], icmp.rest[3]]);
+                self.learn_path_mtu(icmp.payload, u32::from(mtu), ctx.now);
+            }
             // The rest are hints this doesn't need: errors about things long gone, and redirects.
             _ => {}
         }
@@ -3032,48 +4014,315 @@ impl<
     }
 
     fn icmp_error(&mut self, ctx: &mut Ctx<'_, '_>, src: IpAddr, dst: IpAddr, packet: &[u8], protocol_problem: bool) {
+        let quote = Self::quote_length(src, packet.len());
+        ctx.tx[HEADROOM + ICMP_HEADER..HEADROOM + ICMP_HEADER + quote].copy_from_slice(&packet[..quote]);
+        let (kind, code) = match (src, protocol_problem) {
+            (IpAddr::V6(_), _) => (ICMPV6_UNREACHABLE, ICMPV6_PORT_UNREACHABLE),
+            (IpAddr::V4(_), true) => (ICMP_UNREACHABLE, ICMP_PROTOCOL_UNREACHABLE),
+            (IpAddr::V4(_), false) => (ICMP_UNREACHABLE, ICMP_PORT_UNREACHABLE),
+        };
+        self.send_icmp_error(ctx, src, dst, kind, code, [0; 4], quote);
+    }
+
+    /// How much of a packet an error about it quotes. RFC 1122: the header and 8 bytes. RFC 4443: as much as
+    /// stays within the minimum MTU.
+    fn quote_length(about: IpAddr, length: usize) -> usize {
+        match about {
+            IpAddr::V4(_) => length.min(IPV4_HEADER + 8),
+            IpAddr::V6(_) => length.min(1280 - IPV6_HEADER - ICMP_HEADER),
+        }
+    }
+
+    /// Sends an ICMP error of `kind` and `code` to `to`, from `from`, with `quote` bytes of what it's about
+    /// already in `ctx.tx` after the ICMP header's place at `HEADROOM`. No more than 20 a second go.
+    #[allow(clippy::too_many_arguments)]
+    fn send_icmp_error(
+        &mut self,
+        ctx: &mut Ctx<'_, '_>,
+        to: IpAddr,
+        from: IpAddr,
+        kind: u8,
+        code: u8,
+        rest: [u8; 4],
+        quote: usize,
+    ) {
         if self.icmp_errors_left == 0 {
             self.stats.icmp_errors_limited = self.stats.icmp_errors_limited.wrapping_add(1);
             return;
         }
-        if src.is_unspecified() {
+        if to.is_unspecified() {
             return;
         }
         self.icmp_errors_left -= 1;
-        let Ok(route) = self.route(ctx, src, Some(dst)) else {
+        let Ok(route) = self.route(ctx, to, Some(from)) else {
             return;
         };
-        // RFC 1122: the header and 8 bytes. RFC 4443: as much as stays within the minimum MTU.
-        let quote = match src {
-            IpAddr::V4(_) => packet.len().min(IPV4_HEADER + 8),
-            IpAddr::V6(_) => packet.len().min(1280 - IPV6_HEADER - ICMP_HEADER),
-        };
         let total = ICMP_HEADER + quote;
-        ctx.tx[HEADROOM + ICMP_HEADER..HEADROOM + total].copy_from_slice(&packet[..quote]);
         let out = &mut ctx.tx[HEADROOM..HEADROOM + total];
-        let protocol = match (route.src, src) {
+        let protocol = match (route.src, to) {
             (IpAddr::V6(from), IpAddr::V6(to)) => {
-                write_icmp(
-                    out,
-                    ICMPV6_UNREACHABLE,
-                    ICMPV6_PORT_UNREACHABLE,
-                    [0; 4],
-                    Some((from, to)),
-                );
+                write_icmp(out, kind, code, rest, Some((from, to)));
                 PROTO_ICMPV6
             }
             _ => {
-                let code = if protocol_problem {
-                    ICMP_PROTOCOL_UNREACHABLE
-                } else {
-                    ICMP_PORT_UNREACHABLE
-                };
-                write_icmp(out, ICMP_UNREACHABLE, code, [0; 4], None);
+                write_icmp(out, kind, code, rest, None);
                 PROTO_ICMP
             }
         };
-        if self.transmit(ctx, route, src, protocol, total).is_ok() {
+        if self.transmit(ctx, route, to, protocol, total).is_ok() {
             self.stats.icmp_errors_sent = self.stats.icmp_errors_sent.wrapping_add(1);
+        }
+    }
+
+    // Forwarding.
+
+    fn forward_drop(&mut self) {
+        self.stats.forward_dropped = self.stats.forward_dropped.wrapping_add(1);
+    }
+
+    /// Sends an ICMP error about the packet being forwarded, which is at `HEADROOM` in `ctx.tx`, from the
+    /// address the router has on the interface it came in by, unless it's one no error is sent about.
+    #[allow(clippy::too_many_arguments)]
+    fn forward_error(
+        &mut self,
+        ctx: &mut Ctx<'_, '_>,
+        index: usize,
+        to: IpAddr,
+        kind: u8,
+        code: u8,
+        rest: [u8; 4],
+        length: usize,
+    ) {
+        let from = match to {
+            IpAddr::V4(_) => {
+                if forward::no_error_about(&ctx.tx[HEADROOM..HEADROOM + length]) {
+                    return;
+                }
+                let Some(config) = self.ifaces[index].ipv4 else {
+                    return;
+                };
+                IpAddr::V4(config.address)
+            }
+            IpAddr::V6(_) => {
+                // RFC 4443 §2.4 e): never about an ICMPv6 error, which is one below 128.
+                let packet = &ctx.tx[HEADROOM..HEADROOM + length];
+                if packet[6] == PROTO_ICMPV6 && packet.get(IPV6_HEADER).is_none_or(|&kind| kind < 128) {
+                    return;
+                }
+                let interface = &self.ifaces[index];
+                let Some(address) = interface.global_v6().or(interface.link_local()) else {
+                    return;
+                };
+                IpAddr::V6(address)
+            }
+        };
+        let quote = Self::quote_length(to, length);
+        ctx.tx.copy_within(HEADROOM..HEADROOM + quote, HEADROOM + ICMP_HEADER);
+        self.send_icmp_error(ctx, to, from, kind, code, rest, quote);
+    }
+
+    /// An IPv4 packet that came in on `index` to an address of the router's on an interface it masquerades
+    /// on: if it's an answer to a flow the NAT has, it goes back to whoever's inside, and this says so.
+    fn nat_answer(&mut self, ctx: &mut Ctx<'_, '_>, index: usize, packet: &[u8]) -> bool {
+        let length = packet.len();
+        if HEADROOM + length > ctx.tx.len() {
+            return false;
+        }
+        // A copy, as what isn't an answer is the router's own, and is taken in from where it is.
+        ctx.tx[HEADROOM..HEADROOM + length].copy_from_slice(packet);
+        if !self
+            .nat
+            .inbound(&mut ctx.tx[HEADROOM..HEADROOM + length], index as u8, ctx.now)
+        {
+            return false;
+        }
+        self.forward_staged_v4(ctx, index, length, true);
+        true
+    }
+
+    /// Forwards an IPv4 packet that came in on `index` for somewhere else, as RFC 1812 says a router does.
+    fn forward_v4(&mut self, ctx: &mut Ctx<'_, '_>, index: usize, packet: &[u8], translated: bool) {
+        let length = packet.len();
+        if HEADROOM + length > ctx.tx.len() {
+            self.forward_drop();
+            return;
+        }
+        ctx.tx[HEADROOM..HEADROOM + length].copy_from_slice(packet);
+        self.forward_staged_v4(ctx, index, length, translated);
+    }
+
+    /// Forwards the IPv4 packet at `HEADROOM` in `ctx.tx`, which came in on `index`. `translated` is for one
+    /// the NAT has already put the inside's address back in.
+    fn forward_staged_v4(&mut self, ctx: &mut Ctx<'_, '_>, index: usize, length: usize, translated: bool) {
+        let packet = &ctx.tx[HEADROOM..HEADROOM + length];
+        let address = |at: usize| Ipv4Addr::new(packet[at], packet[at + 1], packet[at + 2], packet[at + 3]);
+        let (src, dst, ttl) = (address(12), address(16), packet[8]);
+        let dont_fragment = packet[6] & 0x40 != 0;
+        // RFC 1812 §5.3.7 and RFC 3927: nothing from nowhere, nothing that's only for one link, nothing from
+        // 240/4, which is reserved, and nothing that's anyone's broadcast. Loopback addresses from a device are
+        // refused before this, as malformed.
+        let directed_broadcast = self
+            .ifaces
+            .iter()
+            .any(|i| i.ipv4.is_some_and(|c| c.prefix < 31 && c.broadcast() == dst));
+        if src.is_unspecified()
+            || src.is_link_local()
+            || src.octets()[0] >= 240
+            || dst.is_link_local()
+            || dst.is_unspecified()
+            || dst.is_broadcast()
+            || directed_broadcast
+        {
+            self.forward_drop();
+            return;
+        }
+        if ttl <= 1 {
+            self.stats.ttl_exceeded = self.stats.ttl_exceeded.wrapping_add(1);
+            self.forward_drop();
+            self.forward_error(ctx, index, IpAddr::V4(src), ICMP_TIME_EXCEEDED, 0, [0; 4], length);
+            return;
+        }
+        let Some((out, config, hop)) = self.next_hop_v4(dst) else {
+            self.forward_drop();
+            self.forward_error(
+                ctx,
+                index,
+                IpAddr::V4(src),
+                ICMP_UNREACHABLE,
+                ICMP_NET_UNREACHABLE,
+                [0; 4],
+                length,
+            );
+            return;
+        };
+        let mtu = self.ifaces[out].mtu;
+        if length > usize::from(mtu) {
+            self.forward_drop();
+            // Pieces aren't made of what's forwarded. RFC 1191: one that mustn't be cut up says how big it can be.
+            if dont_fragment {
+                let [high, low] = mtu.to_be_bytes();
+                self.forward_error(
+                    ctx,
+                    index,
+                    IpAddr::V4(src),
+                    ICMP_UNREACHABLE,
+                    ICMP_FRAGMENTATION_NEEDED,
+                    [0, 0, high, low],
+                    length,
+                );
+            }
+            return;
+        }
+        if F::IPV4_NAT && !translated && self.ifaces[out].masquerade && out != index {
+            let (udp, tcp) = (&self.udp, &self.tcp);
+            let taken = |protocol: u8, port: u16| match protocol {
+                PROTO_UDP => udp.iter().any(|slot| (slot.open || slot.draining) && slot.port == port),
+                PROTO_TCP => tcp.iter().any(|slot| slot.open && slot.port == port),
+                _ => false,
+            };
+            let outcome = self.nat.outbound(
+                &mut ctx.tx[HEADROOM..HEADROOM + length],
+                out as u8,
+                config.address,
+                ctx.now,
+                taken,
+            );
+            if let Err(NatError::Untranslatable | NatError::Full) = outcome {
+                self.forward_drop();
+                return;
+            }
+        }
+        let next = if self.ifaces[out].point_to_point {
+            Next::PointToPoint { iface: out }
+        } else {
+            // Nothing waits for its neighbour to be found: the first of a flow to a new one is lost, as the
+            // asking starts, and what comes after goes.
+            match self.resolve_v4(ctx, out, config.address, hop) {
+                Ok(mac) => Next::Ethernet { iface: out, mac },
+                Err(_) => {
+                    self.forward_drop();
+                    return;
+                }
+            }
+        };
+        forward::decrement_ttl(&mut ctx.tx[HEADROOM..HEADROOM + length]);
+        match self.deliver(ctx, next, ETHERTYPE_IPV4, HEADROOM, length) {
+            Ok(()) => self.stats.forwarded = self.stats.forwarded.wrapping_add(1),
+            Err(_) => self.forward_drop(),
+        }
+    }
+
+    /// Forwards an IPv6 packet that came in on `index` for somewhere else, as RFC 8200 and RFC 4443 say.
+    fn forward_v6(&mut self, ctx: &mut Ctx<'_, '_>, index: usize, packet: &[u8]) {
+        let length = packet.len();
+        if HEADROOM + length > ctx.tx.len() || length < IPV6_HEADER {
+            self.forward_drop();
+            return;
+        }
+        ctx.tx[HEADROOM..HEADROOM + length].copy_from_slice(packet);
+        let address = |at: usize| {
+            let mut octets = [0; 16];
+            octets.copy_from_slice(&packet[at..at + 16]);
+            Ipv6Addr::from(octets)
+        };
+        let (src, dst, hop_limit) = (address(8), address(24), packet[7]);
+        // Link-local addresses never leave their link: RFC 4291 §2.5.6.
+        if src.is_unspecified()
+            || src.is_unicast_link_local()
+            || dst.is_unicast_link_local()
+            || dst.is_unspecified()
+            || dst.is_multicast()
+        {
+            self.forward_drop();
+            return;
+        }
+        if hop_limit <= 1 {
+            self.stats.ttl_exceeded = self.stats.ttl_exceeded.wrapping_add(1);
+            self.forward_drop();
+            self.forward_error(ctx, index, IpAddr::V6(src), ICMPV6_TIME_EXCEEDED, 0, [0; 4], length);
+            return;
+        }
+        let Some((out, hop)) = self.next_hop_v6(dst) else {
+            self.forward_drop();
+            self.forward_error(
+                ctx,
+                index,
+                IpAddr::V6(src),
+                ICMPV6_UNREACHABLE,
+                ICMPV6_NO_ROUTE,
+                [0; 4],
+                length,
+            );
+            return;
+        };
+        let mtu = self.ifaces[out].mtu;
+        if length > usize::from(mtu) {
+            // RFC 8200 §5: routers never cut IPv6 up. RFC 4443 §3.2 says how big it can be.
+            self.forward_drop();
+            let rest = u32::from(mtu).to_be_bytes();
+            self.forward_error(ctx, index, IpAddr::V6(src), ICMPV6_PACKET_TOO_BIG, 0, rest, length);
+            return;
+        }
+        let next = if self.ifaces[out].point_to_point {
+            Next::PointToPoint { iface: out }
+        } else {
+            let interface = &self.ifaces[out];
+            let Some(source) = interface.link_local().or(interface.global_v6()) else {
+                self.forward_drop();
+                return;
+            };
+            match self.resolve_v6(ctx, out, source, hop) {
+                Ok(mac) => Next::Ethernet { iface: out, mac },
+                Err(_) => {
+                    self.forward_drop();
+                    return;
+                }
+            }
+        };
+        ctx.tx[HEADROOM + 7] = hop_limit - 1;
+        match self.deliver(ctx, next, ETHERTYPE_IPV6, HEADROOM, length) {
+            Ok(()) => self.stats.forwarded = self.stats.forwarded.wrapping_add(1),
+            Err(_) => self.forward_drop(),
         }
     }
 
@@ -3099,6 +4348,9 @@ impl<
                 }
             }
             ICMPV6_ECHO_REPLY => self.echo_reply(IpAddr::V6(src), &icmp, ctx.now),
+            ICMPV6_PACKET_TOO_BIG if !multicast => {
+                self.learn_path_mtu(icmp.payload, u32::from_be_bytes(icmp.rest), ctx.now);
+            }
             mcast::MLD_QUERY => {
                 if let Some(index) = iface
                     && let Some(query) = mcast::parse_mld_query(payload, src, dst, hop_limit)
@@ -3301,8 +4553,31 @@ impl<
     const FRAG_SIZE: usize,
     const LOOP_BYTES: usize,
     const GROUPS: usize,
+    const ROUTES: usize,
+    const FLOWS: usize,
+    const FDB: usize,
+    const PACKETS: usize,
+    const PMTUS: usize,
 > Default
-    for Stack<F, IFACES, TCPS, TCP_TX, TCP_RX, UDPS, UDP_BUF, NEIGHBOURS, FRAG_SLOTS, FRAG_SIZE, LOOP_BYTES, GROUPS>
+    for Stack<
+        F,
+        IFACES,
+        TCPS,
+        TCP_TX,
+        TCP_RX,
+        UDPS,
+        UDP_BUF,
+        NEIGHBOURS,
+        FRAG_SLOTS,
+        FRAG_SIZE,
+        LOOP_BYTES,
+        GROUPS,
+        ROUTES,
+        FLOWS,
+        FDB,
+        PACKETS,
+        PMTUS,
+    >
 {
     fn default() -> Self {
         Self::new()
@@ -3311,3 +4586,6 @@ impl<
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod forward_tests;

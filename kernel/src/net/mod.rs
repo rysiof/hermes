@@ -46,6 +46,8 @@ pub mod ieee802154;
 pub mod lwm2m;
 #[cfg(CONFIG_MDNS_RESPONDER)]
 pub mod mdns;
+#[cfg(CONFIG_NET_MGMT_EVENT)]
+pub mod mgmt;
 #[cfg(CONFIG_MODBUS)]
 pub mod modbus;
 #[cfg(CONFIG_MQTT_LIB)]
@@ -88,6 +90,58 @@ impl Features for Configured {
     const MLD_V1_COMPAT: bool = cfg!(CONFIG_NET_IPV6_MLD_V1_COMPAT);
     const MLD_ROBUSTNESS: u8 = membership::MLD_ROBUSTNESS;
     const DHCPV6: bool = cfg!(CONFIG_NET_DHCPV6);
+    const IPV4_ROUTE: bool = cfg!(CONFIG_NET_IPV4_ROUTE);
+    const IPV6_ROUTE: bool = cfg!(CONFIG_NET_IPV6_ROUTE);
+    const IPV4_FORWARDING: bool = cfg!(CONFIG_NET_IPV4_FORWARDING);
+    const IPV6_FORWARDING: bool = cfg!(CONFIG_NET_IPV6_FORWARDING);
+    const IPV4_NAT: bool = cfg!(CONFIG_NET_IPV4_NAT);
+    const VLAN: bool = cfg!(CONFIG_NET_VLAN);
+    const BRIDGE: bool = cfg!(CONFIG_NET_ETHERNET_BRIDGE);
+    const BRIDGE_AGEING_MS: u64 = routing::AGEING_MS;
+    const PACKET: bool = cfg!(CONFIG_NET_SOCKETS_PACKET);
+    const CAPTURE: bool = cfg!(CONFIG_NET_CAPTURE);
+    const IPV4_PMTU: bool = cfg!(CONFIG_NET_IPV4_PMTU);
+    const IPV6_PMTU: bool = cfg!(CONFIG_NET_IPV6_PMTU);
+}
+
+#[cfg(CONFIG_NET_SOCKETS_PACKET)]
+const PACKETS: usize = hermes_config::NET_SOCKETS_PACKET_COUNT as usize;
+#[cfg(not(CONFIG_NET_SOCKETS_PACKET))]
+const PACKETS: usize = 0;
+
+/// How many routes of each version, and flows through the NAT: none without them.
+mod routing {
+    #[cfg(CONFIG_NET_IPV4_ROUTE)]
+    const V4: usize = hermes_config::NET_IPV4_MAX_ROUTES as usize;
+    #[cfg(not(CONFIG_NET_IPV4_ROUTE))]
+    const V4: usize = 0;
+    #[cfg(CONFIG_NET_IPV6_ROUTE)]
+    const V6: usize = hermes_config::NET_IPV6_MAX_ROUTES as usize;
+    #[cfg(not(CONFIG_NET_IPV6_ROUTE))]
+    const V6: usize = 0;
+    pub const ROUTES: usize = V4 + V6;
+    #[cfg(CONFIG_NET_IPV4_NAT)]
+    pub const FLOWS: usize = hermes_config::NET_IPV4_CONN_TRACK_MAX_NUM as usize;
+    #[cfg(not(CONFIG_NET_IPV4_NAT))]
+    pub const FLOWS: usize = 0;
+    #[cfg(CONFIG_NET_ETHERNET_BRIDGE)]
+    pub const FDB: usize = hermes_config::NET_ETHERNET_BRIDGE_FDB_MAX_ENTRIES as usize;
+    #[cfg(not(CONFIG_NET_ETHERNET_BRIDGE))]
+    pub const FDB: usize = 0;
+    #[cfg(CONFIG_NET_ETHERNET_BRIDGE)]
+    pub const AGEING_MS: u64 = hermes_config::NET_ETHERNET_BRIDGE_FDB_AGEING_TIME as u64 * 1000;
+    #[cfg(not(CONFIG_NET_ETHERNET_BRIDGE))]
+    pub const AGEING_MS: u64 = 0;
+    #[cfg(CONFIG_NET_IPV4_PMTU)]
+    const PMTU_V4: usize = hermes_config::NET_IPV4_PMTU_DESTINATION_CACHE_ENTRIES as usize;
+    #[cfg(not(CONFIG_NET_IPV4_PMTU))]
+    const PMTU_V4: usize = 0;
+    #[cfg(CONFIG_NET_IPV6_PMTU)]
+    const PMTU_V6: usize = hermes_config::NET_IPV6_PMTU_DESTINATION_CACHE_ENTRIES as usize;
+    #[cfg(not(CONFIG_NET_IPV6_PMTU))]
+    const PMTU_V6: usize = 0;
+    /// Destinations whose path MTU is known, of both versions together.
+    pub const PMTUS: usize = PMTU_V4 + PMTU_V6;
 }
 
 /// How many groups an interface can be in, and how often a change is told.
@@ -168,6 +222,11 @@ type NetStack = Stack<
     { fragment_sizes::SIZE },
     LOOP_BYTES,
     { membership::GROUPS },
+    { routing::ROUTES },
+    { routing::FLOWS },
+    { routing::FDB },
+    PACKETS,
+    { routing::PMTUS },
 >;
 
 const TX_BUFFER: usize = NetStack::TX_BUFFER;
@@ -181,7 +240,7 @@ struct Filter {
 }
 
 const NO_FILTER: Option<Filter> = None;
-const SOCKET_EVENTS: usize = tcp_sizes::SOCKETS + udp_sizes::SOCKETS;
+const SOCKET_EVENTS: usize = tcp_sizes::SOCKETS + udp_sizes::SOCKETS + PACKETS;
 
 struct Shared {
     stack: NetStack,
@@ -237,10 +296,13 @@ fn refresh(shared: &mut Shared) {
     for (index, event) in EVENTS.iter().enumerate() {
         let readiness = if index < tcp_sizes::SOCKETS {
             shared.stack.tcp_readiness(hermes_kcore::net::stack::TcpHandle(index))
-        } else {
+        } else if index < tcp_sizes::SOCKETS + udp_sizes::SOCKETS {
             shared
                 .stack
                 .udp_readiness(hermes_kcore::net::stack::UdpHandle(index - tcp_sizes::SOCKETS))
+        } else {
+            let handle = hermes_kcore::net::stack::PacketHandle(index - tcp_sizes::SOCKETS - udp_sizes::SOCKETS);
+            shared.stack.packet_readiness(handle)
         };
         let now = bits(readiness);
         if now != shared.told[index] {
@@ -307,6 +369,8 @@ fn run_once() -> hermes_kcore::net::stack::PollReport {
     );
     refresh(shared);
     update_filters(shared);
+    #[cfg(CONFIG_NET_MGMT_EVENT)]
+    mgmt::update(&shared.stack);
     report
 }
 
@@ -328,7 +392,11 @@ fn update_filters(shared: &mut Shared) {
         if shared.filters[index] == Some(filter) {
             continue;
         }
-        if device.set_multicast_filter(Some(&filter.macs[..count])).is_ok() {
+        // A device with VLANs on it lets in every group, as its VLANs' interfaces have groups of their own.
+        // A bridge's port lets in every group, as which groups the far side's hosts are in isn't known here.
+        let everything = shared.stack.has_vlans(index) || shared.stack.is_bridge_port(index);
+        let groups = if everything { None } else { Some(&filter.macs[..count]) };
+        if device.set_multicast_filter(groups).is_ok() {
             shared.filters[index] = Some(filter);
         }
     }
@@ -504,7 +572,31 @@ fn with_stack_shared<T>(action: impl FnOnce(&mut Shared) -> T) -> T {
 impl Interface {
     /// Its Ethernet address.
     pub fn mac(self) -> [u8; 6] {
-        lock().links[self.0].map_or([0; 6], |device| device.mac_address())
+        let shared = lock();
+        match shared.links[self.0] {
+            Some(device) => device.mac_address(),
+            // A VLAN's, whose device is its parent's.
+            None => shared.stack.mac(self.0).unwrap_or([0; 6]),
+        }
+    }
+
+    /// Adds an interface for a virtual LAN on this one's device, tagged `vid`, as `net_eth_vlan_enable` does.
+    #[cfg(CONFIG_NET_VLAN)]
+    pub fn add_vlan(self, vid: u16) -> Result<Interface, SocketError> {
+        with_stack(|stack| stack.add_vlan(self.0, vid, now_ms())).map(Interface)
+    }
+
+    /// Makes `port` a port of this bridge, as `eth_bridge_iface_add` does: everything it takes in is the
+    /// bridge's to forward, and it has no addresses of its own.
+    #[cfg(CONFIG_NET_ETHERNET_BRIDGE)]
+    pub fn bridge_add_port(self, port: Interface) -> Result<(), SocketError> {
+        with_stack(|stack| stack.bridge_add_port(self.0, port.0))
+    }
+
+    /// Its VLAN's tag, if it's a VLAN's interface.
+    #[cfg(CONFIG_NET_VLAN)]
+    pub fn vlan(self) -> Option<u16> {
+        lock().stack.vlan(self.0)
     }
 
     /// Sets its IPv4 configuration, or takes it away.
@@ -605,6 +697,31 @@ impl Interface {
         self.0
     }
 
+    /// Sets the most an IP packet sent on it can be, as `net_if_set_mtu` does: 1280 to 1500, or from 576
+    /// with no IPv6.
+    pub fn set_mtu(self, mtu: u16) -> Result<(), SocketError> {
+        with_stack(|stack| stack.set_mtu(self.0, mtu))
+    }
+
+    /// Its MTU.
+    pub fn mtu(self) -> u16 {
+        lock().stack.mtu(self.0).unwrap_or(0)
+    }
+
+    /// Adds a route to `destination`/`prefix` by this interface, through `gateway` or straight to it on this
+    /// link, as Zephyr's `net_route_add` and `net_route_ipv4_add` do, or changes the one to that prefix.
+    #[cfg(any(CONFIG_NET_IPV4_ROUTE, CONFIG_NET_IPV6_ROUTE))]
+    pub fn add_route(self, destination: IpAddr, prefix: u8, gateway: Option<IpAddr>) -> Result<(), SocketError> {
+        with_stack(|stack| stack.add_route(destination, prefix, self.0, gateway))
+    }
+
+    /// Masquerades what's forwarded out of this interface as its own: Zephyr's NAT with a rule for this output
+    /// interface, Linux's `MASQUERADE`.
+    #[cfg(CONFIG_NET_IPV4_NAT)]
+    pub fn set_masquerade(self, on: bool) -> Result<(), SocketError> {
+        with_stack(|stack| stack.set_masquerade(self.0, on))
+    }
+
     /// Where it thinks this address is.
     pub fn neighbour_v4(self, address: Ipv4Addr) -> Option<[u8; 6]> {
         lock().stack.neighbour_v4(self.0, address)
@@ -670,6 +787,46 @@ pub fn ping(target: IpAddr, length: usize, timeout: Timeout) -> Result<u64, Sock
             Err(error)
         }
     }
+}
+
+/// Adds an Ethernet bridge, an interface with `mac` of its own whose frames go out of its ports, as Zephyr's
+/// bridge interface. Its ports are added by [`Interface::bridge_add_port`]. They have to be devices that take in
+/// every frame, whoever it's for, as virtio-net does: nothing here asks a device for promiscuous mode.
+#[cfg(CONFIG_NET_ETHERNET_BRIDGE)]
+pub fn add_bridge(mac: [u8; 6]) -> Result<Interface, SocketError> {
+    start();
+    with_stack(|stack| stack.add_bridge(mac, now_ms())).map(Interface)
+}
+
+/// How many Ethernet addresses the bridge knows the port of.
+#[cfg(CONFIG_NET_ETHERNET_BRIDGE)]
+pub fn bridge_known() -> usize {
+    lock().stack.bridge_known(now_ms())
+}
+
+/// Takes away the route to a prefix, and says whether there was one.
+#[cfg(any(CONFIG_NET_IPV4_ROUTE, CONFIG_NET_IPV6_ROUTE))]
+pub fn remove_route(destination: IpAddr, prefix: u8) -> bool {
+    with_stack(|stack| stack.remove_route(destination, prefix))
+}
+
+/// How many flows the NAT is tracking.
+#[cfg(CONFIG_NET_IPV4_NAT)]
+pub fn nat_flows() -> usize {
+    lock().stack.nat_flows(now_ms())
+}
+
+/// Stops the capture [`socket::UdpSocket::capture`] started.
+#[cfg(CONFIG_NET_CAPTURE)]
+pub fn capture_stop() {
+    with_stack(|stack| stack.capture_stop());
+}
+
+/// The path MTU learned to `destination` from ICMP's fragmentation needed or ICMPv6's packet too big, if it's
+/// less than its interface's and hasn't been forgotten: Zephyr's `net_pmtu_get_mtu`.
+#[cfg(any(CONFIG_NET_IPV4_PMTU, CONFIG_NET_IPV6_PMTU))]
+pub fn path_mtu(destination: IpAddr) -> Option<u16> {
+    lock().stack.path_mtu(destination, now_ms())
 }
 
 /// Everything counted so far.

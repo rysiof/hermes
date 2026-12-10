@@ -1,0 +1,8 @@
+/* Both of virtio-net's, one on each of the router's networks. */
+&eth0 {
+    status = "okay";
+};
+
+&eth1 {
+    status = "okay";
+};
