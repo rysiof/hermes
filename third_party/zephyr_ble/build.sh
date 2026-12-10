@@ -73,8 +73,11 @@ build "$WORK/zephyr/samples/bluetooth/l2cap_coc_initiator" l2cap_coc_initiator -
 # its button. And Hermes's own app on Zephyr's mesh API, a node with a Generic OnOff Server and Client.
 MESH_NO_SETTINGS=(-DCONFIG_BT_SETTINGS=n -DCONFIG_SETTINGS=n -DCONFIG_NVS=n -DCONFIG_FLASH=n -DCONFIG_FLASH_MAP=n
   -DCONFIG_SECURE_STORAGE=n -DCONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=8192)
-build "$WORK/zephyr/samples/bluetooth/mesh_provisioner" mesh_provisioner "${MESH_NO_SETTINGS[@]}" \
+# The long workqueue makes provisioning's P-256 key, and the mesh workqueue sends: at their defaults, 1024 and 776
+# bytes in the provisioner and mesh_onoff, each overflowed now and then on Renode (§7.74).
+MESH_STACKS=(-DCONFIG_BT_LONG_WQ_STACK_SIZE=2048 -DCONFIG_BT_MESH_ADV_STACK_SIZE=2048)
+build "$WORK/zephyr/samples/bluetooth/mesh_provisioner" mesh_provisioner "${MESH_NO_SETTINGS[@]}" "${MESH_STACKS[@]}" \
   -DCONFIG_MESH_PROVISIONER_USE_SW0=n
-build "$WORK/zephyr/samples/bluetooth/mesh" mesh "${MESH_NO_SETTINGS[@]}"
+build "$WORK/zephyr/samples/bluetooth/mesh" mesh "${MESH_NO_SETTINGS[@]}" "${MESH_STACKS[@]}"
 build "$HERE/mesh_onoff" mesh_onoff
 (cd "$HERE/elves" && sha256sum ./*.elf > SHA256SUMS)
