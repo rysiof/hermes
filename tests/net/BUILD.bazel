@@ -834,3 +834,19 @@ hermes_test(
     timeout_secs = 300,
     deps = ["//drivers"],
 )
+
+# The syslog log backend, LOG_BACKEND_NET, to net_peer's syslog port, whose RFC 5424 parser is held to util-linux's
+# logger. See docs/DESIGN.md §7.76.
+hermes_test(
+    name = "syslog",
+    srcs = ["syslog.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "syslog.conf",
+    net_peer = True,
+    overlay = "net.overlay",
+    qemu_args = _SLIRP,
+    size = "medium",
+    timeout_secs = 200,
+    deps = ["//drivers"],
+)

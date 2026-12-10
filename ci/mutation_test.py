@@ -2769,6 +2769,16 @@ MUTATIONS = [
  ('observe: ctf unlock exit has no return', 'kernel/kcore/src/ctf.rs', '                cursor.word(mutex);\n                cursor.word(ret as u32);\n', '                cursor.word(mutex);\n', '//tests/services:ctf_uart_qemu_arm64'),
  ('observe: ctf ram buffer takes part of an event', 'kernel/kcore/src/ctf.rs', '        if self.len + data.len() > N {\n            self.full = true;\n            return;\n        }\n        self.bytes[self.len..self.len + data.len()].copy_from_slice(data);\n        self.len += data.len();', '        let data = &data[..data.len().min(N - self.len)];\n        self.full = self.len + data.len() == N;\n        self.bytes[self.len..self.len + data.len()].copy_from_slice(data);\n        self.len += data.len();', '//kernel/kcore:kcore_test'),
  ('observe: ctf no-wait take said to time out', 'kernel/src/sync.rs', 'Err(WaitError::WouldBlock) => hermes_kcore::ctf::EBUSY,', 'Err(WaitError::WouldBlock) => hermes_kcore::ctf::EAGAIN,', '//tests/services:ctf_ram_qemu_cortex_m3'),
+ ('observe: syslog priority without the facility', 'kernel/kcore/src/log/syslog.rs', 'write!(out, "<{}>1 ", FACILITY * 8 + severity(level))?;', 'write!(out, "<{}>1 ", severity(level))?;', '//kernel/kcore:kcore_test'),
+ ('observe: syslog priority without the facility, as the server reads it', 'kernel/kcore/src/log/syslog.rs', 'write!(out, "<{}>1 ", FACILITY * 8 + severity(level))?;', 'write!(out, "<{}>1 ", severity(level))?;', '//tests/net:syslog_qemu_riscv64'),
+ ('observe: syslog warnings as notices', 'kernel/kcore/src/log/syslog.rs', '        Level::Warn => 4,', '        Level::Warn => 5,', '//tests/net:syslog_qemu_x86_64'),
+ ('observe: syslog fraction in milliseconds', 'kernel/kcore/src/log/syslog.rs', '.saturating_mul(1_000_000) / hz;', '.saturating_mul(1_000) / hz;', '//kernel/kcore:kcore_test'),
+ ('observe: syslog host name with spaces', 'kernel/kcore/src/log/syslog.rs', "out.write_char(if ('!'..='~').contains(&c) { c } else { '_' })?;", 'out.write_char(c)?;', '//kernel/kcore:kcore_test'),
+ ('observe: syslog no space before the message', 'kernel/kcore/src/log/syslog.rs', '    out.write_str(" - - - ")?;', '    out.write_str(" - - -")?;', '//tests/net:syslog_qemu_arm64'),
+ ('observe: syslog message not cut to the buffer', 'kernel/src/log/net.rs', 'let mut message = FixedText::<BUFFER>::new();', 'let mut message = FixedText::<1024>::new();', '//tests/net:syslog_qemu_riscv32'),
+ ('observe: syslog parser takes a version of 0', 'tools/net_peer/syslog_peer.py', 'rb"(?P<version>[1-9][0-9]{0,2}) "', 'rb"(?P<version>[0-9]{1,3}) "', '//tools/net_peer:syslog_peer_test'),
+ ('observe: syslog parser takes any PRI', 'tools/net_peer/syslog_peer.py', '    if pri > 191:', '    if pri > 999:', '//tools/net_peer:syslog_peer_test'),
+ ('observe: semihost log backend writes nothing', 'kernel/src/log/semihost.rs', 'Some(fd) if semihost::write(fd, line.as_bytes()).is_ok() => {}', 'Some(_) => {}', '//tests/logging:semihost_string_qemu_cortex_m3'),
  ('observe: ctf switch out not traced', 'kernel/src/tracing.rs', '            emit(Event::ThreadSwitchedOut {', '            let _ = (Event::ThreadSwitchedOut {', '//tests/services:ctf_uart_qemu_cortex_a15'),
 ]
 

@@ -29,6 +29,7 @@ import time
 import zlib
 
 import dtls_peer
+import syslog_peer
 import tls_peer
 
 BIND_V4 = "127.0.0.1"
@@ -376,6 +377,8 @@ class Peer:
         self.sntp = Udp(self, self.handle_sntp)
         self.coap = Udp(self, self.handle_coap)
         self.tftp = Udp(self, self.handle_tftp)
+        self.syslog_received = syslog_peer.Receiver()
+        self.syslog = Udp(self, lambda bound, data, source: self.syslog_received.take(data))
         self.mavlink = MavlinkGcs(self)
         self.mavlink_udp = Udp(self, self.mavlink.handle)
         self.http = ThreadedHttp((BIND_V4, 0), HttpHandler)
@@ -437,6 +440,7 @@ class Peer:
                     ("sntp", self.sntp.port),
                     ("coap", self.coap.port),
                     ("tftp", self.tftp.port),
+                    ("syslog", self.syslog.port),
                     ("http", self.http_port),
                     ("mqtt", self.mqtt.port),
                     ("ws", self.websocket.port),
@@ -467,6 +471,10 @@ class Peer:
         if name == "tftp-written":
             data = self.written.get(words[1])
             return "none" if data is None else f"{len(data)} crc={zlib.crc32(data):08x}"
+        if name == "syslog":
+            # The Nth message that came to the syslog port, as its parts, or why it isn't one.
+            with self.lock:
+                return self.syslog_received.describe(int(words[1]))
         if name == "mavlink-verdict":
             return self.mavlink.verdict()
         if name == "mqtt-publish":

@@ -138,6 +138,9 @@ for board in "${boards[@]}"; do
             bazel build --config=lint --keep_going \
                 "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
                 "--//build:kconfig_extra=SEMIHOST=y,SEMIHOST_CONSOLE=y" //kernel:kernel || status=1
+            bazel build --config=lint --keep_going \
+                "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                "--//build:kconfig_extra=SEMIHOST=y,LOG=y,LOG_BACKEND_SEMIHOST=y,LOG_DICTIONARY_SUPPORT=y" //kernel:kernel || status=1
             ;;
     esac
     # The C library's Rust half, on the boards with a C toolchain (build/c.bzl's C_BOARDS): with the least an image
@@ -159,7 +162,7 @@ for board in "${boards[@]}"; do
     # with it. Cortex-M0 can't have it.
     # And §7.66's groups, mDNS and DHCPv6, with all of them, and with the responder alone and IPv4 alone.
     if [[ "${board}" != qemu_cortex_m0 ]]; then
-        for extra in "NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_DHCPV4=y,NET_IPV4_FRAGMENT=y,NET_IPV6_FRAGMENT=y,NET_IPV6_DAD=y,POLL=y,DNS_RESOLVER=y,SNTP=y,MQTT_LIB=y,COAP=y,HTTP_CLIENT=y,HTTP_SERVER=y,TFTP_LIB=y,WEBSOCKET_CLIENT=y,CSPRNG=y,NET_TLS=y,NET_TLS_SERVER=y,MQTT_LIB_TLS=y,MODBUS=y,OPCUA_SERVER=y,PTP=y,NET_L2_PTP=y,NET_GPTP=y,NET_IPV4_IGMP=y,NET_IPV4_IGMPV3=y,NET_IPV6_MLD=y,NET_DHCPV6=y,MDNS_RESPONDER=y,DNS_SD=y,MDNS_RESOLVER=y" \
+        for extra in "NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_DHCPV4=y,NET_IPV4_FRAGMENT=y,NET_IPV6_FRAGMENT=y,NET_IPV6_DAD=y,POLL=y,DNS_RESOLVER=y,SNTP=y,MQTT_LIB=y,COAP=y,HTTP_CLIENT=y,HTTP_SERVER=y,TFTP_LIB=y,WEBSOCKET_CLIENT=y,CSPRNG=y,NET_TLS=y,NET_TLS_SERVER=y,MQTT_LIB_TLS=y,MODBUS=y,OPCUA_SERVER=y,PTP=y,NET_L2_PTP=y,NET_GPTP=y,NET_IPV4_IGMP=y,NET_IPV4_IGMPV3=y,NET_IPV6_MLD=y,NET_DHCPV6=y,MDNS_RESPONDER=y,DNS_SD=y,MDNS_RESOLVER=y,LOG=y,LOG_BACKEND_NET=y" \
             "NETWORKING=y,NET_IPV4=y,NET_UDP=y,NET_SOCKETS=y,MDNS_RESPONDER=y"; do
             bazel build --config=lint --keep_going \
                 "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \

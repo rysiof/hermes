@@ -843,6 +843,43 @@ config LOG_BACKEND_FILE_PATH
 	default "/sd/LOG.TXT"
 	depends on LOG_BACKEND_FILE
 
+config LOG_BACKEND_NET
+	bool "Send messages to a syslog server over UDP, as RFC 5424 has them"
+	depends on NETWORKING && NET_UDP && NET_SOCKETS && !LOG_MODE_IMMEDIATE
+	help
+	  Zephyr's net backend: each message in a datagram of its own, to
+	  LOG_BACKEND_NET_SERVER or where hermes::log::net::set_server says.
+	  Sending blocks, so it's the log thread's to do.
+
+config LOG_BACKEND_NET_SERVER
+	string "The syslog server: 192.0.2.1:514, [2001:db8::1]:514, or an address for port 514"
+	default ""
+	depends on LOG_BACKEND_NET
+
+config LOG_BACKEND_NET_MAX_BUF_SIZE
+	int "The longest message sent; longer ones are cut short"
+	range 64 1180
+	default 480
+	depends on LOG_BACKEND_NET
+
+config LOG_BACKEND_NET_HOSTNAME
+	string "RFC 5424's HOSTNAME for this device"
+	default "hermes"
+	depends on LOG_BACKEND_NET
+
+config LOG_BACKEND_SEMIHOST
+	bool "Write messages to the host's console by semihosting"
+	depends on SEMIHOST
+	help
+	  Zephyr's semihost backend: lines, or frames in binary mode, to
+	  :tt by SYS_WRITE, with interrupts masked and in a panic too.
+
+config LOG_BACKEND_SEMIHOST_BUFFER_SIZE
+	int "The longest line written; longer ones are cut short"
+	range 32 4096
+	default 256
+	depends on LOG_BACKEND_SEMIHOST
+
 config LOG_USER_RATE
 	int "Messages per second from each memory domain"
 	default 50

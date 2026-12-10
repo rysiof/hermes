@@ -17,7 +17,7 @@ pub trait Backend: Sync {
     fn flush(&self) {}
 }
 
-const MAX_BACKENDS: usize = 4;
+const MAX_BACKENDS: usize = 6;
 
 type Table = [Option<&'static dyn Backend>; MAX_BACKENDS];
 
@@ -40,6 +40,17 @@ const fn initial() -> Table {
     #[cfg(CONFIG_LOG_BACKEND_FILE)]
     {
         table[_next] = Some(&super::file::FILE);
+        _next += 1;
+    }
+    #[cfg(CONFIG_LOG_BACKEND_NET)]
+    {
+        table[_next] = Some(&super::net::NET);
+        _next += 1;
+    }
+    #[cfg(CONFIG_LOG_BACKEND_SEMIHOST)]
+    {
+        table[_next] = Some(&super::semihost::SEMIHOST);
+        _next += 1;
     }
     table
 }
@@ -97,7 +108,7 @@ pub(super) fn write_unmasked(record: &[u8]) {
 
 /// A record the way it should appear in text: its line, or its frame in binary mode, in which
 /// case the line can't be made here.
-#[cfg(any(CONFIG_LOG_BACKEND_CONSOLE, CONFIG_LOG_BACKEND_FILE))]
+#[cfg(any(CONFIG_LOG_BACKEND_CONSOLE, CONFIG_LOG_BACKEND_FILE, CONFIG_LOG_BACKEND_SEMIHOST))]
 pub(super) fn render<W: core::fmt::Write + ?Sized>(record: &[u8], out: &mut W) -> core::fmt::Result {
     if cfg!(CONFIG_LOG_DICTIONARY_SUPPORT) {
         hermes_kcore::log::frame::write_frame(record, out)?;

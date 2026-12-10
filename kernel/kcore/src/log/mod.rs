@@ -12,6 +12,7 @@ pub mod id;
 pub mod queue;
 pub mod rate;
 pub mod record;
+pub mod syslog;
 pub mod text;
 
 pub use filter::Threshold;

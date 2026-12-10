@@ -28,6 +28,21 @@ fn write_source<W: Write + ?Sized>(record: &Record<'_>, level: Level, out: &mut 
     }
 }
 
+/// A dictionary record's argument, as the line has it.
+pub(super) fn write_arg<W: Write + ?Sized, E>(arg: Result<Arg<'_>, E>, out: &mut W) -> fmt::Result {
+    match arg {
+        Ok(Arg::Uint(value)) => write!(out, "{}", value),
+        Ok(Arg::I8(value)) => write!(out, "{}", value),
+        Ok(Arg::I16(value)) => write!(out, "{}", value),
+        Ok(Arg::I32(value)) => write!(out, "{}", value),
+        Ok(Arg::I64(value)) => write!(out, "{}", value),
+        Ok(Arg::Bool(value)) => write!(out, "{}", value),
+        Ok(Arg::Char(value)) => write!(out, "{}", value),
+        Ok(Arg::Str(value)) => write!(out, "{}", value),
+        Err(_) => write!(out, "<damaged>"),
+    }
+}
+
 /// Writes a record on one line, without its line ending. A dictionary record has no format string
 /// to hand, so its numbers and arguments stand in, and the host tool can do better.
 pub fn write_line<W: Write + ?Sized>(record: &Record<'_>, tick_hz: u64, out: &mut W) -> fmt::Result {
@@ -47,17 +62,7 @@ pub fn write_line<W: Write + ?Sized>(record: &Record<'_>, tick_hz: u64, out: &mu
             write!(out, "#{:04x}: #{:08x}", module, site)?;
             for arg in args {
                 out.write_char(' ')?;
-                match arg {
-                    Ok(Arg::Uint(value)) => write!(out, "{}", value)?,
-                    Ok(Arg::I8(value)) => write!(out, "{}", value)?,
-                    Ok(Arg::I16(value)) => write!(out, "{}", value)?,
-                    Ok(Arg::I32(value)) => write!(out, "{}", value)?,
-                    Ok(Arg::I64(value)) => write!(out, "{}", value)?,
-                    Ok(Arg::Bool(value)) => write!(out, "{}", value)?,
-                    Ok(Arg::Char(value)) => write!(out, "{}", value)?,
-                    Ok(Arg::Str(value)) => write!(out, "{}", value)?,
-                    Err(_) => write!(out, "<damaged>")?,
-                }
+                write_arg(arg, out)?;
             }
         }
         Body::Dropped { count } => write!(out, "--- {} messages dropped ---", count)?,
