@@ -1057,7 +1057,8 @@ witness that. `hermes_test(power_off = True)` expects the machine to turn itself
 ### 7.13 Logging and telemetry
 
 Zephyr has `subsys/logging`, `subsys/stats` and `subsys/tracing`. Hermes has the first two, and takes
-from the third only the idea of a compact stream for a host tool to decode.
+from the third only the idea of a compact stream for a host tool to decode. §7.76 adds Zephyr's CTF, and the syslog
+and semihosting backends.
 
 ```rust
 hermes::log_module!(sensor, Info);                 // this Rust module's name, and its level
@@ -8733,7 +8734,7 @@ transmit buffer for a VLAN's tag.
 | `net_mgmt`'s address events, the connection manager's L4 connected and disconnected | `kcore::net::conn_mgr`, `net::mgmt` | `NET_MGMT_EVENT`, `NET_MGMT_EVENT_QUEUE_SIZE`, `NET_CONNECTION_MANAGER` | slirp's DHCP server | *runs* |
 | Path MTU discovery, both versions | `Stack::path_mtu`, `net::path_mtu`, `Tcb::path_mtu_lowered` | `NET_IPV4_PMTU`, `NET_IPV6_PMTU` | Linux routing over a 1280-byte link | *runs* |
 | An interface's MTU | `Interface::set_mtu` | | (as the forwarding test's) | *runs* |
-| Spanning tree, CAN sockets, IPv6 privacy extensions, SOCKS5, MQTT-SN, STUN, the syslog backend, Prometheus, zperf | | | | *absent* |
+| Spanning tree, CAN sockets, IPv6 privacy extensions, SOCKS5, MQTT-SN, STUN, the syslog backend (since §7.76's), Prometheus, zperf | | | | *absent* |
 
 **Forwarding.** What a router forwards is what's sent to its own Ethernet address for an IP address that isn't
 its own, so a broadcast or a frame to someone else is never forwarded however it's addressed inside. A router
@@ -8863,6 +8864,168 @@ nothing on Linux's side to test it against short of a second bridge. CAN sockets
 already reads and writes frames with filters, against Linux's vcan (§7.35), and a socket over it would add a
 shape, not a capability. IPv6 privacy extensions (`NET_IPV6_PE`), SOCKS5, MQTT-SN, STUN, the syslog log backend,
 Prometheus and zperf weren't begun in this round.
+
+### 7.76 Observability: CTF tracing, syslog and semihosted logs, a shell over telnet, MCUmgr's other groups, and hawkBit
+
+§7.13 had a ring of trace records and three log backends, §7.17 a shell on the console, and §7.38 MCUmgr's image and
+OS groups. This round gives each what Zephyr has beside it, with someone else's reading of the protocol at the far
+end wherever one is installed. Each item has Zephyr's Kconfig name where the meaning is the same, and an image
+without it has none of its code: `stm32vl_disco`'s `hello_world` has every text symbol the size it was before the
+round (one, `retained::crc32`, is now kept out of line, as a module added to `kcore` changed its codegen units and
+it went into `on_boot` for 826 bytes).
+
+| | Where | Kconfig | Against | |
+|---|---|---|---|---|
+| CTF tracing to a second UART | `hermes::tracing`, `kcore::ctf` | `TRACING`, `TRACING_CTF`, `TRACING_BACKEND_UART` | Zephyr's own TSDL metadata, read by `tools/ctf`, on `qemu_arm64`, `qemu_cortex_a15`, `qemu_cortex_m3`, `qemu_x86_64` | *runs* |
+| CTF tracing to RAM, dumped by the bench | the same, `tracing::ram_trace` | `TRACING_BACKEND_RAM`, `RAM_TRACING_BUFFER_SIZE` | the same, through QEMU's monitor's `memsave`, on 5 boards | *runs* |
+| The syslog backend, RFC 5424 over UDP | `log::net`, `kcore::log::syslog` | `LOG_BACKEND_NET`, `LOG_BACKEND_NET_SERVER`, `LOG_BACKEND_NET_MAX_BUF_SIZE` | a parser written from RFC 5424's ABNF, held to util-linux's `logger --rfc5424` | *runs* |
+| The semihosting backend | `log::semihost` | `LOG_BACKEND_SEMIHOST`, `LOG_BACKEND_SEMIHOST_BUFFER_SIZE` | QEMU's semihosting and `tools/log_decode`, on 4 boards | *runs* |
+| The shell over telnet | `shell::telnet`, `kcore::shell::telnet` | `SHELL_BACKEND_TELNET`, `SHELL_TELNET_PORT`, `SHELL_TELNET_LINE_BUF_SIZE` | a client written from RFCs 854, 855, 857 and 858, and Ncat 7.92 | *runs* |
+| MCUmgr's file group | `hermes_dfu::groups`, `mcumgr::groups` | `MCUMGR_GRP_FS` | `tools/mcumgr` over UDP, hashlib's SHA-256, zlib's CRC-32 | *runs* |
+| MCUmgr's settings, statistics and shell groups | the same | `MCUMGR_GRP_SETTINGS`, `MCUMGR_GRP_STAT`, `MCUMGR_GRP_SHELL`, `SHELL_BACKEND_DUMMY_BUF_SIZE` | the same | *runs* |
+| MCUmgr without the image group | `mgmt::Server::handle_os`, `mgmt::answer` | `MCUMGR` no longer needs `IMG_MANAGER` | the same | *runs* |
+| hawkBit's DDI: poll, deployment, artifact, feedback | `hermes::hawkbit`, `kcore::hawkbit` | `HAWKBIT`, `HAWKBIT_TENANT` | a DDI server on Python's `http.server`, written from hawkBit's documentation | *runs*; installing into a slot *absent* |
+
+**CTF.** Zephyr's `subsys/tracing/ctf` writes each event packed and little-endian: a header of a `uint64_t`
+timestamp in nanoseconds (`TRACING_CTF_TIMESTAMP`, on by default there and always here) and a `uint16_t` id, then
+its fields, with names as `ctf_bounded_string_t name[20]`. `kcore::ctf` lays out the events Hermes has hooks for with
+Zephyr's ids: `thread_switched_out` and `_in` (0x10, 0x11), `isr_enter` and `_exit` (0x1B, 0x1C), the semaphore's
+`give_enter`/`_exit` and `take_enter`/`_exit` (0x22, 0x23, 0x24, 0x26), the mutex's `lock_enter`/`_exit` and
+`unlock_enter`/`_exit` (0x29, 0x2B, 0x2C, 0x2D), and `named_event` (0x62), which is `tracing::named_event`. A name
+is cut to 19 bytes so that it always ends, where Zephyr's `strncpy` can leave 20 with no NUL. A thread's id is its
+slot's number and an object's its address, both 32 bits; a timeout is in ticks, `K_TICKS_FOREVER` as `0xffffffff`;
+a return is Zephyr's: `-EBUSY` for nothing there with no wait, `-EAGAIN` for a timeout, `-EPERM` for unlocking
+another's mutex.
+
+The hooks are `#[cfg(CONFIG_TRACING_CTF)]` at each call, so without it a semaphore's `take` is what it was. With it,
+`TRACING_SYNC`'s way: the event's made and written with interrupts masked, its timestamp taken in the same critical
+section, so the stream's in time order. A thread switch passes the names from the slots the scheduler already has,
+as nothing may take the kernel's lock again there. `TRACING_BACKEND_UART` writes to the UART chosen as
+`hermes,tracing-uart` (Zephyr's `zephyr,tracing-uart`), polled, on the boards that have a second one: `qemu_arm64`,
+`virt`'s 32-bit Arms, `qemu_cortex_m3` and `qemu_x86_64`. `TRACING_BACKEND_RAM` is Zephyr's `tracing_backend_ram.c`:
+events go in from the start until the next doesn't fit, and then none do, so the buffer is the start of the trace
+and never a torn event. Without `TRACING_CTF`, `TRACING` is the ring of §7.13 as it was.
+
+`tools/ctf/ctf_read.py` reads a stream by a TSDL file: typealiases of integers, the trace's byte order, the stream's
+event header and each event's fields, integers and fixed arrays of them. That's all of Zephyr's metadata, which is
+in `third_party/zephyr_ctf` unchanged (v4.5.0-rc3; all 372 of its events parse), so the layout is held to Zephyr's
+description and not to Hermes's idea of it. `tests/services:ctf_uart` and `ctf_ram` have a worker take a
+semaphore, be given it, lock a mutex, an interrupt, and named events, and `tools/ctf/ctf_peer.py` decodes the whole
+stream, with any unknown id or event cut short a failure, time never going back and not standing still, and finds
+those events in order with their fields, the worker's id and the objects' addresses bound by the first event that
+has them and held to after. The RAM test has the bench dump the buffer through QEMU's monitor, `memsave` to a file
+the peer then reads, as a debugger would; the bench's commands now have `{tmpdir}` for such a file. Babeltrace 2
+isn't installed here, so it hasn't read a Hermes trace; nor has Trace Compass.
+
+*Absent*: the rest of Zephyr's hooks (work queues, timers, message queues, sockets, ...), `TRACING_ASYNC` and its
+thread, the semihosting, USB and ITM backends, `TRACING_HANDLE_HOST_CMD` to start and stop from the host, and
+SystemView.
+
+**Syslog.** `LOG_BACKEND_NET` sends each message in a datagram of its own, formatted as Zephyr's log output does
+with `LOG_OUTPUT_FLAG_FORMAT_SYSLOG` and without `_RFC5424_STRUCTURED_DATA`:
+`<PRI>1 TIMESTAMP HOSTNAME APP-NAME - - - module: message`. The priority is facility 16 (`local0`), as Zephyr's, by 8,
+plus RFC 5424's severity: 3, 4, 6 or 7, and 4 for a report of drops. The timestamp is the record's time since boot,
+to the microsecond, so in 1970, as Zephyr's is with no SNTP. The host name is `LOG_BACKEND_NET_HOSTNAME`, a symbol
+of Hermes's own, as Zephyr takes the network's; the app name is the thread, `t3`, or `isr`, as Zephyr puts the
+thread's name there. Header fields are printable ASCII with no spaces, so anything else becomes `_`. A message longer
+than `LOG_BACKEND_NET_MAX_BUF_SIZE` is cut short. The server is `LOG_BACKEND_NET_SERVER`, an address with or without
+its port, or `log::net::set_server`, Zephyr's `log_backend_net_set_addr`; until there is one, and whenever the
+network won't take a message, it's lost and counted (`log::net::lost`). Sending waits, for the datagram to have gone
+as well, so the backend is the log thread's alone: it needs deferred mode, and isn't written in a panic. In binary
+mode a message is its dictionary numbers and arguments, as the console's line has it. TCP, structured data and a
+host name from DHCP are *absent*.
+
+`tools/net_peer/syslog_peer.py` parses each datagram by RFC 5424's ABNF: PRI up to 191 and no leading zero, version
+1 to 999, a timestamp that `datetime` takes with at most six digits of fraction, each header field 1 to its limit of
+printable ASCII, structured data or `-`, and a space before the message. Nothing third-party that receives syslog is
+installed here, so the parser is held to util-linux's `logger --rfc5424 --udp`, a sender written by others, as well
+as to RFC 5424's own examples and to what it must refuse. `tests/net:syslog`, on the four virtio boards, logs at
+three levels and from an interrupt, and one message too long, and holds what net_peer's syslog port took apart to it.
+
+**Semihosting.** `LOG_BACKEND_SEMIHOST` is Zephyr's, writing each line, or frame in binary mode, by `SYS_WRITE`.
+Zephyr writes to handle 1; QEMU's Arm-compatible semihosting has no handle open before the guest opens one, so this
+opens `:tt` for writing, which is the host's console as Arm's semihosting defines it, once, and falls back to
+`SYS_WRITEC` if that's refused. A trap answered at once, so it's safe with interrupts masked and in a panic.
+`tests/logging:semihost_string` and `_binary` are the round trip of §7.13 with the console's backend off, so the
+messages reach the runner only by QEMU's standard error, on `qemu_arm64`, `qemu_cortex_m3`, `qemu_cortex_r52` and
+`qemu_riscv64`; in immediate mode, so that what the test prints on the UART can't land in the middle of a line.
+
+**Telnet.** `SHELL_BACKEND_TELNET` is a second shell, with its own line and history, for one connection at a time on
+`SHELL_TELNET_PORT` (23), on a thread of its own. The console's shell and it are each a `shell::Port`: the line
+editor's state, and how its output goes out. Output is made with interrupts masked, as on the console, so a port
+whose sending can wait holds it, in `SHELL_TELNET_LINE_BUF_SIZE` bytes, until they're unmasked, and loses and counts
+what doesn't fit; a client that doesn't read for `SHELL_TELNET_CLIENT_TIMEOUT_MS`, a symbol of Hermes's own, is let
+go. `kcore::shell::telnet` is the protocol. Zephyr's backend strips commands and, unless
+`SHELL_TELNET_SUPPORT_COMMAND`, which it calls experimental, answers none; this negotiates. On connecting it says
+`WILL ECHO` and `WILL SUPPRESS-GO-AHEAD`, which puts a telnet client in character mode, so the shell's own editing
+works. `DO` of either draws no answer, as it's already so and RFC 854 says not to answer what doesn't change
+anything, so two ends can't answer each other for ever; `DONT` of either is answered `WILL`, as it won't run without
+them; `DO` of anything else is `WONT`, `WILL` is `DONT` except for go-ahead, and subnegotiations are skipped whole.
+In data, `IAC IAC` is a 255 and a 255 going out is doubled; a CR is the end of a line and the NUL or LF RFC 854 has
+follow it is dropped, so `CR LF` is one Enter. Like the console's, there's no login.
+
+Python's `telnetlib` left its standard library in 3.13, and no `telnet` is installed, so `tools/net_peer/telnet_peer.py`
+is a client written from the RFCs: it checks the greeting, has `DO ECHO` and `DO SGA` draw nothing and `DO
+TERMINAL-TYPE` and `WILL NAWS` draw `WONT` and `DONT` and nothing more, sends a window size's subnegotiation, types
+`IAC IAC` and then a command ended `CR NUL`, and another ended `CR LF`, after which there has to be one prompt. Then
+Ncat 7.92, which knows nothing of telnet, types a command ended by LF and closes. `tests/net:telnet` runs both
+through QEMU's hostfwd, twice for the telnet client, so the second connection gets a shell of its own.
+
+**MCUmgr's groups.** `hermes_dfu::groups` answers the file group (8), settings (3), statistics (2) and the shell (9)
+as Zephyr's MCUmgr documentation has them, behind a trait each, so that the protocol and its checks run on the host
+against models: `kernel/dfu/src/groups_tests.rs`. `mgmt::answer` is now what frames any group's answer, and
+`Server::handle_os` answers the OS group with no slots, so `MCUMGR` no longer needs `IMG_MANAGER` and
+`MCUMGR_GRP_IMG` does.
+
+- Files: an upload (`{"name", "off", "data", "len"}`) starts the file afresh at offset 0 and goes on from where it's
+  got to; a piece for anywhere else is answered with where that is, as the image group's are, where Zephyr writes at
+  whatever offset it's given; nothing may go past the first piece's `len`, which ends the upload, and a piece for
+  another file mid-upload is refused. A download is from an offset no further than the end, with `len` in the first
+  piece. Status, SHA-256 and CRC-32 of the whole or of a part, the types supported, and close. A file's name has to
+  be an absolute path with no empty, `.` or `..` part, no NUL or backslash, and at most 64 bytes, Zephyr's
+  `MCUMGR_GRP_FS_PATH_LEN`: Zephyr takes what the file system does and leaves checking to a hook. Here FAT refuses
+  `..` itself, so from the host the check can't be told apart from FAT's; it's for file systems that would take it.
+  The file stays open only while an upload is under way, so the device's own code can open any other.
+- Settings: read (`max_size` honoured), write, delete, commit (`settings::commit`, new, Zephyr's
+  `settings_commit`), load and save.
+- Statistics: telemetry's (§7.13), whose names are `group.field`, so a group is what's before the first dot; list
+  and a group's fields.
+- Shell: `{"argv"}` run as the console would run it, its output kept in `SHELL_BACKEND_DUMMY_BUF_SIZE` bytes as
+  Zephyr's dummy backend keeps it, and `ret` the command's: 0, its error, or `-ENOEXEC` for no such command.
+
+Errors are Zephyr's `MGMT_ERR_*` in `rc`, as for the other groups (§7.38). `tools/mcumgr`'s client has the groups
+now, written from the same documentation; `tools/net_peer/mcumgr_peer.py` drives every command over UDP through
+hostfwd, with hashlib's SHA-256 and zlib's CRC-32 to check what the device says, and `tests/net:mcumgr_groups`, on
+the four virtio boards, checks the uploaded file as its own FAT has it. No third-party SMP client is installed. The
+image management group's `slot info`, the OS group's other commands, the log and crash groups, and SMP version 2's
+group errors are *absent*.
+
+**hawkBit.** `hermes::hawkbit::probe` is one round of Zephyr's `hawkbit_probe`: `GET
+/{tenant}/controller/v1/{controllerId}`, whose `config.polling.sleep` it hands back for the caller's next round and
+whose `_links.deploymentBase` it follows; the deployment, from which it takes its action's id and its first chunk's
+first artifact, its size, its SHA-256 and its `download-http` link; the artifact itself, which has to be that size and
+then have that SHA-256 before the caller's `install` is given it; and the feedback, `{"id", "status": {"execution":
+"closed", "result": {"finished": "success" | "failure"}, "details"}}` to the deployment's link with `/feedback`. A
+link is followed by its path alone, against the server in use, so a server can't send the device to another host.
+`kcore::hawkbit` reads and writes the JSON with `kcore::json`.
+
+There's no hawkBit server here (it's a Java application on Docker), so `tools/net_peer/hawkbit_peer.py` serves the
+DDI subset on Python's `http.server`, written from hawkBit's documentation: the base resource with or without a
+deployment, the deployment with hashlib's three hashes, the artifact as it is, with a byte changed, or a byte short,
+and the feedback, which it checks has DDI's shape and is about the action it's open for. `tests/net:hawkbit` probes
+with nothing to do, then each kind of artifact: the good one is handed over and closed with success, the others
+never are and are closed with failure. The whole artifact is in the caller's buffer, not streamed into the secondary
+slot through `flash_img` as Zephyr's is, so installing an update this way is the caller's, and *absent* here; so are
+TLS, configuration data, cancelation, `hawkbit_autohandler`'s own polling, and the action being kept across a reset.
+
+**Mutations**: `ci/mutation_test.py observe:`: a name not ended, the id's or the timestamp's place or order, time
+standing still, a field missing, a torn event in RAM, a return's errno, a switch out not traced; a priority without
+its facility, a severity, the fraction's unit, a host name's spaces, the space before the message, a message not cut
+short, and the parser's PRI and version; nothing written by semihosting; a doubled IAC, a 255 not doubled, answering
+what's already so, accepting other options, the greeting, the NUL or LF after CR; a path's `..` and a relative one, a
+piece written anywhere, past its length, a download past the end, a file kept open, an unknown command's `ret`, a
+delete ignored, a checksum over the whole file; an artifact's hash and size, failure said to be success, feedback
+with no action, and the sleep's seconds.
 
 ## 8. Physical boards
 
