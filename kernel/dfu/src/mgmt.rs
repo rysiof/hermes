@@ -73,7 +73,8 @@ pub struct Server {
     upload: Option<Upload>,
 }
 
-enum Failure {
+/// Why a request failed: what goes in its answer's `rc`.
+pub enum Failure {
     Rc(Rc),
 }
 
@@ -199,55 +200,20 @@ impl Server {
         request: &[u8],
         response: &mut [u8],
     ) -> (usize, Action) {
-        let Some(header) = Header::parse(request) else {
-            return (0, Action::None);
-        };
-        let payload = request
-            .get(smp::HEADER_LEN..smp::HEADER_LEN + header.length as usize)
-            .unwrap_or(&[]);
-        let reply_op = match header.op {
-            Op::Read => Op::ReadResponse,
-            Op::Write => Op::WriteResponse,
-            // Answers aren't answered.
-            _ => return (0, Action::None),
-        };
-        if response.len() < smp::HEADER_LEN + 8 {
-            return (0, Action::None);
-        }
-        let (head, body) = response.split_at_mut(smp::HEADER_LEN);
-        let mut action = Action::None;
-        let length = {
-            let mut encoder = Encoder::new(body);
-            let result = if header.length as usize > payload.len() {
-                Err(Failure::Rc(Rc::Invalid))
-            } else {
-                self.dispatch(pair, &header, payload, &mut encoder, &mut action)
-            };
-            match result {
-                Ok(()) => encoder.len(),
-                Err(Failure::Rc(rc)) => {
-                    action = Action::None;
-                    let mut encoder = Encoder::new(body);
-                    let _ = encoder
-                        .map(1)
-                        .and_then(|e| e.text("rc"))
-                        .and_then(|e| e.unsigned(rc as u64));
-                    encoder.len()
-                }
-            }
-        };
-        let reply = Header {
-            op: reply_op,
-            length: length as u16,
-            ..header
-        };
-        head.copy_from_slice(&reply.to_bytes());
-        (smp::HEADER_LEN + length, action)
+        answer(request, response, |header, payload, out, action| {
+            self.dispatch(pair, header, payload, out, action)
+        })
     }
 
-    fn dispatch<P: Flash, S: Flash>(
+    /// As [`Server::handle`], with no slots: the OS group alone, for an image with no image group.
+    pub fn handle_os(&mut self, request: &[u8], response: &mut [u8]) -> (usize, Action) {
+        answer(request, response, |header, payload, out, action| {
+            self.dispatch_os(header, payload, out, action)
+        })
+    }
+
+    fn dispatch_os(
         &mut self,
-        pair: &mut Pair<P, S>,
         header: &Header,
         payload: &[u8],
         out: &mut Encoder,
@@ -280,6 +246,23 @@ impl Server {
                     .unsigned(1)?;
                 Ok(())
             }
+            _ => Err(Rc::NotSupported.into()),
+        }
+    }
+
+    fn dispatch<P: Flash, S: Flash>(
+        &mut self,
+        pair: &mut Pair<P, S>,
+        header: &Header,
+        payload: &[u8],
+        out: &mut Encoder,
+        action: &mut Action,
+    ) -> Result<(), Failure> {
+        let write = header.op == Op::Write;
+        if header.group == smp::group::OS {
+            return self.dispatch_os(header, payload, out, action);
+        }
+        match (header.group, header.id, write) {
             (smp::group::IMAGE, 0, false) if self.groups.image => self.state(pair, out),
             (smp::group::IMAGE, 0, true) if self.groups.image => {
                 self.set_state(pair, payload)?;
@@ -459,6 +442,60 @@ impl Server {
             .unsigned(written as u64)?;
         Ok(())
     }
+}
+
+/// Answers one request into `response`, returning its length and what to do once it's sent: the header's
+/// checked, `dispatch` writes the body of a read or a write, and a failure is answered `{"rc": n}` instead.
+/// An answer of nothing means the packet wasn't a request, or `response` has no room for any answer.
+pub fn answer(
+    request: &[u8],
+    response: &mut [u8],
+    dispatch: impl FnOnce(&Header, &[u8], &mut Encoder, &mut Action) -> Result<(), Failure>,
+) -> (usize, Action) {
+    let Some(header) = Header::parse(request) else {
+        return (0, Action::None);
+    };
+    let payload = request
+        .get(smp::HEADER_LEN..smp::HEADER_LEN + header.length as usize)
+        .unwrap_or(&[]);
+    let reply_op = match header.op {
+        Op::Read => Op::ReadResponse,
+        Op::Write => Op::WriteResponse,
+        // Answers aren't answered.
+        _ => return (0, Action::None),
+    };
+    if response.len() < smp::HEADER_LEN + 8 {
+        return (0, Action::None);
+    }
+    let (head, body) = response.split_at_mut(smp::HEADER_LEN);
+    let mut action = Action::None;
+    let length = {
+        let mut encoder = Encoder::new(body);
+        let result = if header.length as usize > payload.len() {
+            Err(Failure::Rc(Rc::Invalid))
+        } else {
+            dispatch(&header, payload, &mut encoder, &mut action)
+        };
+        match result {
+            Ok(()) => encoder.len(),
+            Err(Failure::Rc(rc)) => {
+                action = Action::None;
+                let mut encoder = Encoder::new(body);
+                let _ = encoder
+                    .map(1)
+                    .and_then(|e| e.text("rc"))
+                    .and_then(|e| e.unsigned(rc as u64));
+                encoder.len()
+            }
+        }
+    };
+    let reply = Header {
+        op: reply_op,
+        length: length as u16,
+        ..header
+    };
+    head.copy_from_slice(&reply.to_bytes());
+    (smp::HEADER_LEN + length, action)
 }
 
 /// Room for a version, as text.

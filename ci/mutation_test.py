@@ -2786,6 +2786,17 @@ MUTATIONS = [
  ('observe: telnet nul or lf after cr kept, which the editor then also has to drop', 'kernel/kcore/src/shell/telnet.rs', "                    0 | b'\\n' if after_cr => Input::None,\n", '', '//kernel/kcore:kcore_test'),
  ('observe: telnet greeting without echo', 'kernel/kcore/src/shell/telnet.rs', 'pub const GREETING: [u8; 6] = [IAC, WILL, ECHO, IAC, WILL, SGA];', 'pub const GREETING: [u8; 6] = [IAC, WILL, SGA, IAC, WILL, SGA];', '//tests/net:telnet_qemu_riscv32'),
  ('observe: telnet options other than ours accepted', 'kernel/kcore/src/shell/telnet.rs', '        DO => Some(WONT),', '        DO => Some(WILL),', '//tests/net:telnet_qemu_x86_64'),
+ ('observe: mcumgr fs path with ..', 'kernel/dfu/src/groups.rs', ' && part != "..")', ')', '//kernel/dfu:dfu_test'),
+ ('observe: mcumgr fs relative path', 'kernel/dfu/src/groups.rs', '        && path.starts_with(\'/\')\n', '', '//kernel/dfu:dfu_test'),
+ ('observe: mcumgr fs piece written anywhere', 'kernel/dfu/src/groups.rs', '        if offset == written {', '        if true {', '//kernel/dfu:dfu_test'),
+ ('observe: mcumgr fs piece written anywhere, from the host', 'kernel/dfu/src/groups.rs', '        if offset == written {', '        if true {', '//tests/net:mcumgr_groups_qemu_riscv64'),
+ ('observe: mcumgr fs upload past its length', 'kernel/dfu/src/groups.rs', '            if data.len() > total - written {', '            if false {', '//kernel/dfu:dfu_test'),
+ ('observe: mcumgr fs upload past its length, from the host', 'kernel/dfu/src/groups.rs', '            if data.len() > total - written {', '            if false {', '//tests/net:mcumgr_groups_qemu_riscv32'),
+ ('observe: mcumgr fs download from past the end', 'kernel/dfu/src/groups.rs', '    if offset > size {\n        return Err(Rc::Invalid.into());\n    }\n    // As much', '    if offset > size + 1 {\n        return Err(Rc::Invalid.into());\n    }\n    // As much', '//kernel/dfu:dfu_test'),
+ ('observe: mcumgr fs file kept open', 'kernel/dfu/src/groups.rs', '                if self.upload.is_none() {\n                    files.close();\n                }', '', '//tests/net:mcumgr_groups_qemu_x86_64'),
+ ('observe: mcumgr shell unknown command succeeds', 'kernel/src/shell/mod.rs', '        Err(NO_SUCH_COMMAND) => -8,', '        Err(NO_SUCH_COMMAND) => 0,', '//tests/net:mcumgr_groups_qemu_arm64'),
+ ('observe: mcumgr settings delete ignored', 'kernel/src/mcumgr/groups.rs', '            settings::delete(name).map_err(rc)', '            Ok(())', '//tests/net:mcumgr_groups_qemu_x86_64'),
+ ('observe: mcumgr crc32 over the whole file', 'kernel/dfu/src/groups.rs', '        Some(length) => usize::try_from(length).map_err(|_| Rc::Invalid)?.min(size - offset),', '        Some(_) => size - offset,', '//tests/net:mcumgr_groups_qemu_riscv64'),
  ('observe: ctf switch out not traced', 'kernel/src/tracing.rs', '            emit(Event::ThreadSwitchedOut {', '            let _ = (Event::ThreadSwitchedOut {', '//tests/services:ctf_uart_qemu_cortex_a15'),
 ]
 

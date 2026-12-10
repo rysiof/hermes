@@ -29,6 +29,7 @@ import time
 import zlib
 
 import dtls_peer
+import mcumgr_peer
 import syslog_peer
 import telnet_peer
 import tls_peer
@@ -478,6 +479,10 @@ class Peer:
             session = telnet_peer.negotiate if words[2] == "negotiate" else telnet_peer.with_nc
             problems = session(port, words[3])
             return "ok" if not problems else ("bad " + "; ".join(problems).replace("\n", " "))[:900]
+        if name == "mcumgr":
+            # MCUmgr's other groups, over UDP through hostfwd to words[1].
+            problems, crc = mcumgr_peer.scenario(self.host_port("udp", int(words[1])))
+            return f"ok crc={crc:08x}" if not problems else ("bad " + "; ".join(problems))[:900]
         if name == "syslog":
             # The Nth message that came to the syslog port, as its parts, or why it isn't one.
             with self.lock:

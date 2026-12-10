@@ -236,19 +236,83 @@ fn execute(shell: &mut Shell, line: &mut [u8]) {
             return;
         }
     };
-    let tokens = &args[..count];
-    let result = match command::lookup(table(), tokens) {
+    if let Err(code) = execute_tokens(shell, &args[..count])
+        && code != NO_SUCH_COMMAND
+    {
+        let _ = writeln!(shell, "failed: {}", code);
+    }
+}
+
+/// What [`execute_tokens`] says of a command it hasn't got, which has said so itself.
+const NO_SUCH_COMMAND: i32 = i32::MIN;
+
+/// Runs what `tokens` name, saying what the command returned.
+fn execute_tokens(shell: &mut Shell, tokens: &[&str]) -> Result<(), i32> {
+    match command::lookup(table(), tokens) {
         Lookup::Empty => Ok(()),
         Lookup::Group(words) => help_for(shell, &tokens[..words]),
         Lookup::Unknown(at) => {
             let _ = writeln!(shell, "no such command: {}. See `help`.", tokens[at]);
-            Ok(())
+            // Said already, so not said again as a failure.
+            Err(NO_SUCH_COMMAND)
         }
         Lookup::Run(found, from) => run(shell, found, tokens, from),
-    };
-    if let Err(code) = result {
-        let _ = writeln!(shell, "failed: {}", code);
     }
+}
+
+/// What a command run by [`exec`] prints, kept rather than shown.
+#[cfg(CONFIG_MCUMGR_GRP_SHELL)]
+mod capture {
+    use crate::lock::{KCell, KernelGuard};
+
+    pub(super) const SIZE: usize = hermes_config::SHELL_BACKEND_DUMMY_BUF_SIZE as usize;
+
+    pub(super) struct Captured {
+        pub(super) bytes: [u8; SIZE],
+        pub(super) length: usize,
+    }
+
+    pub(super) static CAPTURED: KCell<Captured> = KCell::new(Captured {
+        bytes: [0; SIZE],
+        length: 0,
+    });
+
+    /// Keeps what fits; the rest of a long answer is lost, as it is with Zephyr's dummy backend.
+    pub(super) fn put(bytes: &[u8]) {
+        let mut guard = KernelGuard::lock();
+        let captured = CAPTURED.get(&mut guard.token);
+        let room = SIZE - captured.length;
+        let kept = bytes.len().min(room);
+        captured.bytes[captured.length..captured.length + kept].copy_from_slice(&bytes[..kept]);
+        captured.length += kept;
+    }
+}
+
+#[cfg(CONFIG_MCUMGR_GRP_SHELL)]
+static CAPTURE_PORT: Port = Port::new(capture::put, || {});
+
+/// Runs a command as MCUmgr's shell group does, with what it prints kept in `out`, as far as that goes: Zephyr's
+/// `shell_execute_cmd` on its dummy backend. Says how much was kept, and what the command returned, 0 for
+/// success. One at a time: MCUmgr's requests are.
+#[cfg(CONFIG_MCUMGR_GRP_SHELL)]
+pub(crate) fn exec(argv: &[&str], out: &mut [u8]) -> (usize, i32) {
+    {
+        let mut guard = KernelGuard::lock();
+        capture::CAPTURED.get(&mut guard.token).length = 0;
+    }
+    let mut shell = Shell::new(&CAPTURE_PORT);
+    let ret = match execute_tokens(&mut shell, argv) {
+        Ok(()) => 0,
+        // Zephyr's shell says -ENOEXEC for a command it hasn't got.
+        Err(NO_SUCH_COMMAND) => -8,
+        Err(code) => code,
+    };
+    shell.flush();
+    let mut guard = KernelGuard::lock();
+    let captured = capture::CAPTURED.get(&mut guard.token);
+    let length = captured.length.min(out.len());
+    out[..length].copy_from_slice(&captured.bytes[..length]);
+    (length, ret)
 }
 
 fn run(shell: &mut Shell, found: &'static Record, tokens: &[&str], from: usize) -> Result<(), i32> {

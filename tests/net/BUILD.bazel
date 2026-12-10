@@ -873,3 +873,26 @@ hermes_test(
     timeout_secs = 200,
     deps = ["//drivers"],
 )
+
+# MCUmgr's file, settings, statistics and shell groups over UDP, with no image group, driven by tools/mcumgr's client
+# from net_peer. See docs/DESIGN.md §7.76.
+hermes_test(
+    name = "mcumgr_groups",
+    srcs = ["mcumgr_groups.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "mcumgr_groups.conf",
+    net_peer = True,
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off,hostfwd=udp:127.0.0.1:0-:1337",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac={peer_mac}",
+    ],
+    size = "medium",
+    timeout_secs = 200,
+    deps = ["//drivers"],
+)

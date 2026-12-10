@@ -52,19 +52,43 @@ config IMG_MANAGER
 
 config MCUMGR
 	bool "MCUmgr: device management over SMP"
-	depends on IMG_MANAGER
 	help
 	  hermes::mcumgr: SMP requests answered by its groups, over whichever transports are on.
 
 config MCUMGR_GRP_IMG
 	bool "MCUmgr's image group: list, upload, test, confirm, erase"
 	default y
-	depends on MCUMGR
+	depends on MCUMGR && IMG_MANAGER
 
 config MCUMGR_GRP_OS
 	bool "MCUmgr's OS group: echo, reset, parameters"
 	default y
 	depends on MCUMGR
+
+config MCUMGR_GRP_FS
+	bool "MCUmgr's file group: upload, download, status, hash and checksum"
+	depends on MCUMGR && FILE_SYSTEM
+	help
+	  Zephyr's fs_mgmt, with a file named by an absolute path that may
+	  not have an empty, . or .. part.
+
+config MCUMGR_GRP_SETTINGS
+	bool "MCUmgr's settings group: read, write, delete, commit, load, save"
+	depends on MCUMGR && SETTINGS
+
+config MCUMGR_GRP_STAT
+	bool "MCUmgr's statistics group: telemetry's statistics, by group"
+	depends on MCUMGR && TELEMETRY
+
+config MCUMGR_GRP_SHELL
+	bool "MCUmgr's shell group: a command run, and what it printed"
+	depends on MCUMGR && SHELL
+
+config SHELL_BACKEND_DUMMY_BUF_SIZE
+	int "Bytes of a command's output kept for the answer"
+	range 64 4096
+	default 512
+	depends on MCUMGR_GRP_SHELL
 
 config MCUMGR_TRANSPORT_UART
 	bool "SMP on the console, framed as MCUmgr's serial protocol"

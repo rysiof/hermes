@@ -166,6 +166,12 @@ OP_READ, OP_READ_RSP, OP_WRITE, OP_WRITE_RSP = 0, 1, 2, 3
 GROUP_OS, GROUP_IMAGE = 0, 1
 OS_ECHO, OS_RESET, OS_PARAMS = 0, 5, 6
 IMAGE_STATE, IMAGE_UPLOAD, IMAGE_ERASE = 0, 1, 5
+# The other groups, from Zephyr's MCUmgr documentation: statistics, settings ("config"), files and the shell.
+GROUP_STAT, GROUP_SETTINGS, GROUP_FS, GROUP_SHELL = 2, 3, 8, 9
+STAT_SHOW, STAT_LIST = 0, 1
+SETTINGS_VALUE, SETTINGS_DELETE, SETTINGS_COMMIT, SETTINGS_LOAD_SAVE = 0, 1, 2, 3
+FS_FILE, FS_STATUS, FS_HASH, FS_SUPPORTED, FS_CLOSE = 0, 1, 2, 3, 4
+SHELL_EXEC = 0
 HEADER = struct.Struct(">BBHHBB")
 
 
@@ -372,6 +378,64 @@ class Client:
             if progress:
                 progress(offset, len(image))
         return sha
+
+    def fs_upload(self, name, data, chunk=256):
+        """A file, in pieces, carrying on from wherever the device says it's got to."""
+        offset = 0
+        while True:
+            body = {"name": name, "off": offset, "data": data[offset : offset + chunk]}
+            if offset == 0:
+                body["len"] = len(data)
+            offset = self.request(OP_WRITE, GROUP_FS, FS_FILE, body)["off"]
+            if offset >= len(data):
+                return
+
+    def fs_download(self, name):
+        data = b""
+        total = None
+        while total is None or len(data) < total:
+            answer = self.request(OP_READ, GROUP_FS, FS_FILE, {"name": name, "off": len(data)})
+            if answer["off"] != len(data):
+                raise CborError(f"a piece from {answer['off']}, not {len(data)}")
+            if total is None:
+                total = answer["len"]
+            if not answer["data"] and len(data) < total:
+                raise CborError("nothing more, short of the length")
+            data += answer["data"]
+        return data
+
+    def fs_status(self, name):
+        return self.request(OP_READ, GROUP_FS, FS_STATUS, {"name": name})["len"]
+
+    def fs_hash(self, name, kind="sha256", off=None, length=None):
+        body = {"name": name, "type": kind}
+        if off is not None:
+            body["off"] = off
+        if length is not None:
+            body["len"] = length
+        return self.request(OP_READ, GROUP_FS, FS_HASH, body)
+
+    def settings_read(self, name):
+        return self.request(OP_READ, GROUP_SETTINGS, SETTINGS_VALUE, {"name": name})["val"]
+
+    def settings_write(self, name, value):
+        return self.request(OP_WRITE, GROUP_SETTINGS, SETTINGS_VALUE, {"name": name, "val": value})
+
+    def settings_delete(self, name):
+        return self.request(OP_WRITE, GROUP_SETTINGS, SETTINGS_DELETE, {"name": name})
+
+    def settings_commit(self):
+        return self.request(OP_WRITE, GROUP_SETTINGS, SETTINGS_COMMIT, {})
+
+    def stat_list(self):
+        return self.request(OP_READ, GROUP_STAT, STAT_LIST, {})["stat_list"]
+
+    def stat_show(self, group):
+        return self.request(OP_READ, GROUP_STAT, STAT_SHOW, {"name": group})["fields"]
+
+    def shell_exec(self, argv):
+        answer = self.request(OP_WRITE, GROUP_SHELL, SHELL_EXEC, {"argv": list(argv)})
+        return answer["o"], answer["ret"]
 
 
 def image_hash(image):

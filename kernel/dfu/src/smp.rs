@@ -27,6 +27,10 @@ pub enum Op {
 pub mod group {
     pub const OS: u16 = 0;
     pub const IMAGE: u16 = 1;
+    pub const STAT: u16 = 2;
+    pub const SETTINGS: u16 = 3;
+    pub const FS: u16 = 8;
+    pub const SHELL: u16 = 9;
 }
 
 /// Zephyr's `MGMT_ERR_*`.
