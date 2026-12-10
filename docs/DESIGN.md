@@ -8657,7 +8657,7 @@ taken; and the rest of configuration, a subscription, Relay Set, Default TTL, He
 beacon and Node Reset, between Hermes's nodes. `kcore_bluetooth_test` has the link
 layer's advertising beside scanning.
 
-**What mutations found.** `ci/mutation_test.py mesh:` has 27, each a protection or a behaviour broken: the replay list taking anything, the message cache never matching,
+**What mutations found.** `ci/mutation_test.py mesh:` had 27 first, each a protection or a behaviour broken: the replay list taking anything, the message cache never matching,
 the NetMIC unchecked, a relay keeping the TTL, relaying at TTL 1, relaying with the relay off, segment
 acknowledgments ignored, segments never sent again, never given up on, a whole message never acknowledged, segments
 but the last of another length than 12 taken; the device taking a random it never committed to, the provisioner the
@@ -8672,6 +8672,17 @@ a short segment was only ever refused where its message's TransMIC would have fa
 that the rest isn't acknowledged as whole; the provisioner's check of the device's random was tried with the
 provisioner's own Random corrupted on its way too, so the device refused first; and the advertising beside scanning
 woken late was hidden by the scanner's 10 ms windows waking it anyway, so the test's scanner now has 1 s ones.
+
+After review, 17 more, 44 in all, all caught: the replay list moved on before the TransMIC, or by any control
+message; IVI 1 at IV index 0 taken as 0xffffffff; IVI read or sent the wrong way, and the NID not sent; a relay
+relaying what was for it alone, or deciding after a Node Reset; a node's own messages taken back; a segmented message
+taken twice; an older SeqAuth taking a newer one's place; SegO past SegN taken; a Node Reset keeping the application
+keys; a model taking any destination; a PB-ADV Link Open never given up; addresses past 0x7fff given; and the
+application's advertising let over the bearer's, on Renode. One survived first: a model's destination check, tried
+only with a group no model had, which the network layer drops first; a test now has a group only the Health
+Server's in. Not mutated, as nothing can tell: the NID check on what's heard, as a PDU under another NID fails its
+NetMIC anyway; and Provisioning Failed for a device that can't take its data, as the session refuses all that
+`provision` would first.
 
 **What's not here, and why.**
 

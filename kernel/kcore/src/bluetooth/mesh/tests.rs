@@ -1057,6 +1057,13 @@ fn the_rest_of_configuration_health_and_beacons() {
     assert!(air.nodes[0].onoff_set(0xc001, true, 2, false));
     air.run(1000);
     assert!(air.nodes[1].onoff());
+    // A group only the Health Server's in reaches the node, but not its OnOff Server.
+    assert!(air.nodes[0].cfg_mod_sub_add(addr, addr, 0xc003, model::HEALTH_SRV));
+    assert_eq!(config_status(&mut air, addr, op::MOD_SUB_STATUS), status::SUCCESS);
+    air.run(500);
+    assert!(air.nodes[0].onoff_set(0xc003, false, 3, false));
+    air.run(1000);
+    assert!(air.nodes[1].onoff());
     // Relay off by Config Relay Set, and its status says so.
     assert!(air.nodes[0].cfg_relay_set(addr, false));
     assert_eq!(config_status(&mut air, addr, op::RELAY_STATUS), 0);
