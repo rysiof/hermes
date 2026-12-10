@@ -8710,7 +8710,10 @@ between the link and the sockets: VLANs, a bridge, packet sockets, capture, `net
 manager, and path MTU discovery. Every item has Linux's own stack on the far side: its sockets, its routing, its
 802.1Q interfaces, its `AF_PACKET` sockets, its error queues and tcpdump. As before, everything that decides
 anything is in `kcore::net`, host-tested; each item has a Kconfig symbol of Zephyr's name, and an image without it
-has none of it.
+has none of its tables, queues or code. What it does have with all of them off: six more counters in `Stats` (24
+bytes), the capture's socket (an `Option` of a handle and an interface, 8 to 16 bytes), each interface's MTU, NAT
+flag and role (a VLAN's, a bridge's or a port's: 6 bytes, 8 with alignment), and 4 more bytes of headroom in the
+transmit buffer for a VLAN's tag.
 
 | | Where | Kconfig | Against | |
 |---|---|---|---|---|
@@ -8740,7 +8743,7 @@ second. The next hop is an interface's own network first, then the route with th
 interface's gateway or router: `Stack::next_hop_v4` and `next_hop_v6`, which the host's own traffic now goes by
 too, so a route is as much for what it sends as for what it forwards.
 
-Two things differ from Linux. What's forwarded isn't cut into pieces: an IPv4 packet without DF that's too big
+Sources in 240/4 aren't forwarded either. Two things differ from Linux. What's forwarded isn't cut into pieces: an IPv4 packet without DF that's too big
 for the way out is dropped and counted, as nothing here holds a packet longer than the frame it came in. And as
 §7.27's stack has no queue behind ARP or neighbour discovery, the first packet to a neighbour not yet known is
 lost while it's asked for, and what comes after goes: a ping's first, or a SYN that's sent again a second later.
@@ -8752,12 +8755,15 @@ answers come back. A flow is a protocol, the inside's address and port, and the 
 the inside port if that's free, else the next free one of the same range, below 1024 or not (RFC 4787 REQ-3 and
 4, RFC 5382 REQ-7); one inside address and port keeps the same outside port to whoever it talks to
 (endpoint-independent mapping, REQ-1); and only the far end a flow went to is let back in (address and port
-dependent filtering). An echo goes by its identifier (RFC 5508). A port one of the router's own sockets has is
+dependent filtering). Nothing that comes in by a masquerading interface is forwarded unless it's an answer: one sent
+straight to an inside address, to the router's Ethernet address, is dropped. An echo goes by its identifier (RFC
+5508), the reply by the one the request went out with, which another inside host's having the same one changes. A port one of the router's own sockets has is
 never given to a flow. Unanswered flows last 5 s and answered ones 60 s idle, Zephyr's defaults. Checksums are
 mended as RFC 1624 says, without the rest of what they cover, which is how Zephyr's are; UDP's 0 stays 0.
 Zephyr's rules match by input interface, addresses and protocol, with a priority; here there's the output
 interface alone. ICMP errors about a flow from the outside aren't translated back (RFC 5508 §5), and a datagram
-in pieces can't go through, having no port after its first.
+in pieces can't go through, having no port after its first. Hairpinning (RFC 4787 REQ-9), an inside host reaching
+another by the router's outside address and port, isn't here.
 
 **VLANs.** `add_vlan` makes an interface of its own on another's device, with its tag: tagged frames are its,
 what it sends is tagged, untagged ones stay the device's own interface's, a priority-only tag (VID 0) is as good
@@ -8765,13 +8771,15 @@ as none, and those for a VLAN there's no interface for are dropped and counted. 
 neighbours and groups; the device lets in every group once it has VLANs. Every driver here takes frames of 1514
 bytes at most, tag and all, so a VLAN's MTU is 1496 (Linux's interfaces on the far side are set to that too);
 Zephyr's leaves 1500 to drivers that say they take 1518. No hardware tagging. A VLAN takes one of
-`NET_IF_MAX_COUNT`'s interfaces, which is all `NET_VLAN_COUNT` would say.
+`NET_IF_MAX_COUNT`'s interfaces, which is all `NET_VLAN_COUNT` would say. A VLAN, a bridge or a bridge's port can't
+have VLANs, having no device of its own.
 
 **The bridge** is Zephyr's bridge interface, IEEE 802.1D's relay without its spanning tree: an interface of its
 own with an Ethernet address, IP addresses and sockets, whose ports have none. Each frame a port takes in has its
 source learned as being on that port, goes out of the port its destination is known on, or every port but the
 one it came in by if it's a group's or nobody's yet, and up to the bridge if it's to the bridge or a group; one
-for an address on the port it came in by goes nowhere. Learned addresses age out after
+for an address on the port it came in by goes nowhere, and one to 802.1D's reserved groups, 01-80-C2-00-00-00 to
+0F, is never relayed. A port's own addresses, routes and groups go when it becomes one. Learned addresses age out after
 `NET_ETHERNET_BRIDGE_FDB_AGEING_TIME`; a full table learns nothing more, as Zephyr's. The bridge's own frames go
 the same way. A port has to take in every frame, which virtio-net does: nothing here asks a device for
 promiscuous mode, so Intel's, Cadence's and SMSC's controllers can't be ports. One bridge is as many as there's
@@ -8798,9 +8806,16 @@ persistence aren't here.
 **The path MTU** is learned from fragmentation needed and packet too big about a packet whose source is this host's,
 and only ever lowers what's known; it lasts ten minutes (RFC 1191 §6.3, RFC 8201 §4). It's never believed below 576
 for IPv4, the least any host takes, which keeps anyone from having this send in pieces of 68; or below IPv6's 1280.
-What IP sends to that destination is cut to it, and each TCP connection there sends smaller segments from then on,
-and sends again at once what was in flight, which was lost. Six destinations of both versions are known at once,
-the one that ends soonest making way. Zephyr's datagram packetization probing (`_DPLPMTUD`) isn't here.
+What IP sends to that destination is cut to it, and the TCP connection the error was about sends smaller segments
+from then on, and sends again at once what was in flight, which was lost. An error about TCP counts only if it quotes
+a segment of one of this host's connections, by its addresses and ports, with a sequence number still in flight, as
+Linux has it; one that doesn't is ignored altogether. An error about anything else, UDP or no connection at all, is
+believed as long as the packet it quotes is from one of this host's addresses: anyone on the path, or who can
+guess the addresses, can lower a destination's path MTU, though never below the least of its version and only for
+ten minutes. Each TCP connection offers and sends no more than its interface's MTU, or the path's if that's known
+and less, takes: on a VLAN that's 1456 bytes, and a path MTU learned while connecting outlives the SYN-ACK.
+`NET_IPV4_PMTU_DESTINATION_CACHE_ENTRIES` and IPv6's, 3 each by default, are known at once, the one that ends
+soonest making way; with PMTU off there are none. Zephyr's datagram packetization probing (`_DPLPMTUD`) isn't here.
 
 **What tests/net does.** All on virtio-net, with the peer program on Linux's side of §7.66's tap device, on 4
 boards each.
@@ -8827,6 +8842,16 @@ ARP request was asked for to send the capture, which is the capture's own. The s
 ports are one space for both versions of IP, so an echo of each on port 7 is one socket too many. A mutation,
 link-local destinations forwarded, survived the first test, which only sent from a link-local address; the test now
 sends to one that isn't the router's, and nothing at all may go out, not even neighbour discovery for it.
+
+**What review found.** TCP offered and sent Ethernet's MSS whatever the interface's MTU or the path's, so on a VLAN
+every full segment went in pieces, and a path MTU learned while connecting was undone by the SYN-ACK's MSS. An echo
+reply was looked for by the identifier the request had inside, not the one it went out with, so the second of two
+inside hosts with one identifier never heard back. A masquerading interface forwarded anything sent to the router's
+Ethernet address for an inside address. A closed capture socket's slot went on being sent every frame, whoever had it
+next. And an ICMP error about any TCP packet of this host's lowered every connection to its destination. Each has a
+test and a mutation now. Two of those mutations survived their first tests: a SYN-ACK undoing a path MTU, as the
+segments still fitted once IP had cut them, which the test now refuses; and a port keeping its routes, which are inert
+with no address of its own to send from, and are now seen by `Stack::routes`.
 
 **Not here, and why.** Spanning tree (`NET_ETHERNET_BRIDGE_STP`): there's one bridge and no loop to break, and
 nothing on Linux's side to test it against short of a second bridge. CAN sockets (`NET_SOCKETS_CAN`): `hermes::can`

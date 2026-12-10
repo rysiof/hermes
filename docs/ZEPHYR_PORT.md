@@ -239,7 +239,13 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | `NET_CAPTURE` | `UdpSocket::capture` | *runs*, read by tcpdump | No IPIP tunnel: a datagram per frame, as it is. §7.75 |
 | `NET_MGMT_EVENT`, `NET_MGMT_EVENT_QUEUE_SIZE`, `NET_CONNECTION_MANAGER`: address events, L4 connected and disconnected | `kcore::net::conn_mgr`, `net::mgmt` | *runs*, with slirp's DHCP | A queue, not callbacks; address events and connectivity only. §7.75 |
 | `NET_IPV4_PMTU`, `NET_IPV6_PMTU` | `Stack::path_mtu`, `net::path_mtu` | *runs*, against Linux as the router | Never below 576 or 1280; TCP's segments lowered and sent again. No `_DPLPMTUD`. §7.75 |
-| `NET_ETHERNET_BRIDGE_STP`, `NET_SOCKETS_CAN`, `NET_IPV6_PE`, `SOCKS`, `MQTT_SN_LIB`, `STUN`, `LOG_BACKEND_NET`, `PROMETHEUS`, `NET_ZPERF` | | *absent* | §7.75 says why |
+| `NET_ETHERNET_BRIDGE_STP`, `NET_SOCKETS_CAN`, `NET_IPV6_PE`, NAT hairpinning | | *absent* | §7.75 says why |
+| `SOCKS`: a SOCKS5 client | | *absent* | Not started in §7.75; a candidate for a later round |
+| `MQTT_SN_LIB`: an MQTT-SN client | | *absent* | Not started in §7.75; a candidate for a later round |
+| `STUN`: a STUN client | | *absent* | Not started in §7.75; a candidate for a later round |
+| `LOG_BACKEND_NET`: the syslog log backend | | *absent* | Not started in §7.75; a candidate for a later round |
+| `PROMETHEUS`: Prometheus metrics | | *absent* | Not started in §7.75; a candidate for a later round |
+| `NET_ZPERF`: zperf | | *absent* | Not started in §7.75; a candidate for a later round |
 | Modbus TCP | `net::modbus` | *runs*, against pymodbus | pymodbus 3.16.2's client on the PLC by function codes 1 to 6, 15 and 16 and its exceptions, and the image's client on pymodbus's server, on four boards |
 | Modbus RTU | `kcore::modbus` | *model* | Known CRCs. There's nothing on a serial line to talk to |
 | `PTP`: an ordinary clock, BMCA, E2E delay, two-step Sync, in UDP over IPv4 (`PTP_UDP_IPv4_PROTOCOL`) and on Ethernet (`NET_L2_PTP`) | `kcore::ptp`, `hermes::ptp` | *runs*, against linuxptp's `ptp4l` | linuxptp 4.2, built from source by Bazel, on a tap device: the image follows it as grandmaster, then serves time to a second `ptp4l` as slave, which measures it. Four boards. Software timestamps at both ends. One port, ordinary clock only; no unicast, IPv6, management or boundary clock. §7.42 |

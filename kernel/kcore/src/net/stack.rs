@@ -1294,6 +1294,11 @@ impl<
             })
     }
 
+    /// Every route there is, as `net_route_foreach` goes through them.
+    pub fn routes(&self) -> impl Iterator<Item = forward::Route> + '_ {
+        self.routes.iter().copied()
+    }
+
     /// Takes away the route to a prefix, and says whether there was one.
     pub fn remove_route(&mut self, destination: IpAddr, prefix: u8) -> bool {
         self.routes.remove(destination, prefix)

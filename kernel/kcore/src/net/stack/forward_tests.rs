@@ -1408,7 +1408,12 @@ fn a_path_mtu_learned_while_connecting_isnt_undone_by_the_syn_ack() {
     assert_eq!(rig.net.tcp_send(socket, &[3; 2000]), Ok(2000));
     rig.poll();
     for frame in rig.take(1) {
-        assert!(ip_of(&frame).len() <= 1000);
+        let packet = ip_of(&frame);
+        assert!(packet.len() <= 1000);
+        assert!(
+            !Ipv4::parse(&packet).unwrap().is_fragment(),
+            "segments that fit, not pieces of ones that don't"
+        );
     }
     // A connection begun after it's known offers no more than fits.
     let second = rig.net.tcp_open().unwrap();
@@ -1598,8 +1603,10 @@ fn a_vlan_or_a_bridge_port_has_no_device_for_a_vlan_and_a_port_loses_its_routes(
             Some(IpAddr::V4(IP_GW)),
         )
         .unwrap();
+    assert_eq!(rig.net.routes().count(), 1);
     let bridge = rig.net.add_bridge(BRIDGE_MAC, 0).unwrap();
     rig.net.bridge_add_port(bridge, 1).unwrap();
+    assert_eq!(rig.net.routes().count(), 0, "the port's route went with its addresses");
     assert_eq!(rig.net.add_vlan(bridge, 10, 0), Err(SocketError::Unsupported));
     assert_eq!(rig.net.add_vlan(1, 10, 0), Err(SocketError::Unsupported));
     let config = Ipv4Config {
