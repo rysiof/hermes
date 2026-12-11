@@ -99,13 +99,17 @@ impl Stats for Counters {
     }
 }
 
-struct Echo;
+struct Echo(String);
 
 impl Shell for Echo {
-    fn exec(&mut self, argv: &[&str], out: &mut [u8]) -> (usize, i32) {
-        let text = argv.join(" ");
-        out[..text.len()].copy_from_slice(text.as_bytes());
-        (text.len(), argv.len() as i32)
+    fn exec(&mut self, argv: &[&str]) -> (&[u8], i32) {
+        self.0 = if argv[0] == "long" {
+            // Two-byte characters, past what an answer of 1024 bytes has room for.
+            "\u{e9}".repeat(600)
+        } else {
+            argv.join(" ")
+        };
+        (self.0.as_bytes(), argv.len() as i32)
     }
 }
 
@@ -203,7 +207,7 @@ impl Rig {
         request.extend_from_slice(payload);
         let mut response = vec![0; 1024];
         let mut counters = Counters;
-        let mut echo = Echo;
+        let mut echo = Echo(String::new());
         let mut handlers = Handlers {
             files: Some(&mut self.disk),
             settings: Some(&mut self.store),
@@ -324,15 +328,27 @@ fn offsets_and_lengths_are_held_to() {
         ("len", V::U(100)),
     ];
     assert_eq!(rig.ask(Op::Write, group::FS, 0, &first)["off"], Got::U(40));
-    // A piece for somewhere else is answered with where it's got to, and not written.
+    // A piece for somewhere else gives the upload up, as Zephyr's does: MGMT_ERR_EUNKNOWN, where it had got to as
+    // `len`, nothing written, and the next piece refused.
     let writes = rig.disk.writes;
     let stray = [
         ("name", V::T("/ram/B.BIN")),
         ("off", V::U(70)),
         ("data", V::B(&content[70..])),
     ];
-    assert_eq!(rig.ask(Op::Write, group::FS, 0, &stray)["off"], Got::U(40));
+    let got = rig.ask(Op::Write, group::FS, 0, &stray);
+    assert_eq!(
+        (got.get("rc"), got.get("len")),
+        (Some(&Got::U(Rc::Unknown as u64)), Some(&Got::U(40)))
+    );
     assert_eq!(rig.disk.writes, writes);
+    let resume = [
+        ("name", V::T("/ram/B.BIN")),
+        ("off", V::U(40)),
+        ("data", V::B(&content[40..50])),
+    ];
+    assert_eq!(rig.rc(Op::Write, group::FS, 0, &resume), Rc::BadState as u64);
+    rig.ask(Op::Write, group::FS, 0, &first);
     // Past the length the first piece gave: refused, and the upload's over.
     let over = [
         ("name", V::T("/ram/B.BIN")),
@@ -362,8 +378,10 @@ fn offsets_and_lengths_are_held_to() {
     assert_eq!(rig.rc(Op::Write, group::FS, 0, &other), Rc::BadState as u64);
     // A download from past the end.
     rig.upload("/ram/E.BIN", &content, 64);
+    // One past the end is refused for being past it, by its rc, as a hash from there is.
     let past = [("name", V::T("/ram/E.BIN")), ("off", V::U(101))];
     assert_eq!(rig.rc(Op::Read, group::FS, 0, &past), Rc::Invalid as u64);
+    assert_eq!(rig.rc(Op::Read, group::FS, 2, &past), Rc::Invalid as u64);
     let at_end = [("name", V::T("/ram/E.BIN")), ("off", V::U(100))];
     assert_eq!(rig.ask(Op::Read, group::FS, 0, &at_end)["data"], Got::B(Vec::new()));
     // A missing file.
@@ -458,6 +476,14 @@ fn settings_stats_and_the_shell() {
     let got = rig.ask(Op::Write, group::SHELL, 0, &[("argv", V::A(&["kernel", "uptime"]))]);
     assert_eq!(got["o"], Got::T("kernel uptime".to_string()));
     assert_eq!(got["ret"], Got::U(2));
+    // Cut to what the answer has room for, and before a character rather than in the middle of one.
+    let got = rig.ask(Op::Write, group::SHELL, 0, &[("argv", V::A(&["long"]))]);
+    let Got::T(text) = &got["o"] else { panic!("{got:?}") };
+    assert!(text.len() > 512 && text.len() < 1024, "{}", text.len());
+    assert!(text.chars().all(|c| c == '\u{e9}'));
+    assert_eq!(utf8_prefix("a\u{e9}".as_bytes(), 2), "a");
+    assert_eq!(utf8_prefix("a\u{e9}".as_bytes(), 3), "a\u{e9}");
+    assert_eq!(utf8_prefix(b"ab", 9), "ab");
     assert_eq!(
         rig.rc(Op::Write, group::SHELL, 0, &[("argv", V::A(&[]))]),
         Rc::Invalid as u64

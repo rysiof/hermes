@@ -198,13 +198,18 @@ mod stats {
     }
 }
 
+/// What a command printed, as much as `CONFIG_SHELL_BACKEND_DUMMY_BUF_SIZE` keeps.
 #[cfg(CONFIG_MCUMGR_GRP_SHELL)]
-struct KernelShell;
+const SHELL_OUTPUT: usize = hermes_config::SHELL_BACKEND_DUMMY_BUF_SIZE as usize;
 
 #[cfg(CONFIG_MCUMGR_GRP_SHELL)]
-impl hermes_dfu::groups::Shell for KernelShell {
-    fn exec(&mut self, argv: &[&str], out: &mut [u8]) -> (usize, i32) {
-        crate::shell::exec(argv, out)
+struct KernelShell<'a>(&'a mut [u8; SHELL_OUTPUT]);
+
+#[cfg(CONFIG_MCUMGR_GRP_SHELL)]
+impl hermes_dfu::groups::Shell for KernelShell<'_> {
+    fn exec(&mut self, argv: &[&str]) -> (&[u8], i32) {
+        let (length, ret) = crate::shell::exec(argv, self.0);
+        (&self.0[..length], ret)
     }
 }
 
@@ -213,6 +218,9 @@ pub(super) struct GroupsState {
     state: hermes_dfu::groups::State,
     #[cfg(CONFIG_MCUMGR_GRP_FS)]
     files: files::KernelFiles,
+    /// Where a command's output is copied, in the server's static state rather than on a stack.
+    #[cfg(CONFIG_MCUMGR_GRP_SHELL)]
+    shell_output: [u8; SHELL_OUTPUT],
 }
 
 impl GroupsState {
@@ -221,6 +229,8 @@ impl GroupsState {
             state: hermes_dfu::groups::State::new(),
             #[cfg(CONFIG_MCUMGR_GRP_FS)]
             files: files::KernelFiles { open: None },
+            #[cfg(CONFIG_MCUMGR_GRP_SHELL)]
+            shell_output: [0; SHELL_OUTPUT],
         }
     }
 
@@ -230,7 +240,7 @@ impl GroupsState {
         #[cfg(CONFIG_MCUMGR_GRP_STAT)]
         let mut stats = stats::KernelStats;
         #[cfg(CONFIG_MCUMGR_GRP_SHELL)]
-        let mut shell = KernelShell;
+        let mut shell = KernelShell(&mut self.shell_output);
         let mut handlers = Handlers {
             #[cfg(CONFIG_MCUMGR_GRP_FS)]
             files: Some(&mut self.files),

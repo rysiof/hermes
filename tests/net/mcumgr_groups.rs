@@ -16,6 +16,16 @@ fn mcumgr_test(shell: &mut Shell, args: &[&str]) -> Result<(), i32> {
     if args[0] == "fail" {
         return Err(-5);
     }
+    if args[0] == "long" {
+        // 612 bytes, more than MCUmgr's shell group once kept, in characters of two bytes each.
+        for _ in 0..6 {
+            for _ in 0..50 {
+                write!(shell, "\u{e9}").map_err(|_| -1)?;
+            }
+            writeln!(shell).map_err(|_| -1)?;
+        }
+        return Ok(());
+    }
     write!(shell, "said").map_err(|_| -1)?;
     for arg in args {
         write!(shell, " {arg}").map_err(|_| -1)?;

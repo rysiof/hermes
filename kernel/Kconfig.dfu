@@ -72,6 +72,13 @@ config MCUMGR_GRP_FS
 	  Zephyr's fs_mgmt, with a file named by an absolute path that may
 	  not have an empty, . or .. part.
 
+	  Note, as Zephyr's says: this lets any MCUmgr client read and write
+	  anything in the file system, application secrets such as private
+	  keys included, with no authentication. Using it in production
+	  without adequate protection is strongly discouraged. Zephyr's
+	  MCUMGR_GRP_FS_FILE_ACCESS_HOOK, which lets the application filter
+	  each access, is absent here.
+
 config MCUMGR_GRP_SETTINGS
 	bool "MCUmgr's settings group: read, write, delete, commit, load, save"
 	depends on MCUMGR && SETTINGS

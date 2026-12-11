@@ -20,9 +20,9 @@
 //!
 //! A file's name is a path, which has to be absolute and may not have an empty, `.` or `..` part in it: Zephyr
 //! takes whatever the file system does, and leaves checking to a hook; here nothing outside the path asked for can
-//! be named. An upload goes on from where it's got to, and a piece for anywhere else is answered with that, as
-//! the image group does; nothing may go past the `len` the first piece gave. A download from past the end is
-//! refused.
+//! be named. An upload goes on from where it's got to; a piece for anywhere else gives the upload up, as Zephyr's
+//! does, answered `MGMT_ERR_EUNKNOWN` with where it had got to as `len`; nothing may go past the `len` the first
+//! piece gave. A download from past the end is refused.
 
 use crate::cbor::{CborError, Decoder, Encoder, Item};
 use crate::mgmt::Failure;
@@ -68,8 +68,18 @@ pub trait Stats {
 
 /// A shell to run a command in.
 pub trait Shell {
-    /// Runs `argv`, putting what it printed in `out`, and says how much that was and what it returned.
-    fn exec(&mut self, argv: &[&str], out: &mut [u8]) -> (usize, i32);
+    /// Runs `argv`, and gives what it printed, as much as was kept, and what it returned.
+    fn exec(&mut self, argv: &[&str]) -> (&[u8], i32);
+}
+
+/// As much of `bytes` as is whole UTF-8 and fits in `room`: a cut that would split a character is made before it.
+pub fn utf8_prefix(bytes: &[u8], room: usize) -> &str {
+    let bytes = &bytes[..bytes.len().min(room)];
+    match core::str::from_utf8(bytes) {
+        Ok(text) => text,
+        // What's before the first byte that isn't, which is valid by what the error says.
+        Err(error) => core::str::from_utf8(&bytes[..error.valid_up_to()]).unwrap_or(""),
+    }
 }
 
 /// Which groups are served, and what serves them.
@@ -206,23 +216,32 @@ impl State {
             Some(upload) if upload.path() == name => (upload.total, upload.written),
             _ => return Err(Rc::BadState.into()),
         };
-        // Not where it's got to: the client is told where that is, and carries on from there.
-        if offset == written {
-            if data.len() > total - written {
-                self.upload = None;
-                return Err(Rc::Invalid.into());
-            }
-            // The first piece makes the file, even an empty one.
-            if (offset == 0 || !data.is_empty())
-                && let Err(rc) = files.write(name, offset, data)
-            {
-                self.upload = None;
-                return Err(rc.into());
-            }
-            written += data.len();
-            if let Some(upload) = self.upload.as_mut() {
-                upload.written = written;
-            }
+        // Not where it's got to: as Zephyr's fs_mgmt does, the upload is given up, and the answer is
+        // FS_MGMT_ERR_FILE_OFFSET_NOT_VALID, which SMP version 1 says as MGMT_ERR_EUNKNOWN, with where it had got to
+        // as `len`, for the client to start again knowing that.
+        if offset != written {
+            self.upload = None;
+            out.map(2)?
+                .text("rc")?
+                .unsigned(Rc::Unknown as u64)?
+                .text("len")?
+                .unsigned(written as u64)?;
+            return Ok(());
+        }
+        if data.len() > total - written {
+            self.upload = None;
+            return Err(Rc::Invalid.into());
+        }
+        // The first piece makes the file, even an empty one.
+        if (offset == 0 || !data.is_empty())
+            && let Err(rc) = files.write(name, offset, data)
+        {
+            self.upload = None;
+            return Err(rc.into());
+        }
+        written += data.len();
+        if let Some(upload) = self.upload.as_mut() {
+            upload.written = written;
         }
         if written == total {
             self.upload = None;
@@ -275,7 +294,7 @@ fn download(files: &mut dyn Files, payload: &[u8], out: &mut Encoder) -> Result<
     // As much as the answer has room for, with its map and keys: 32 bytes is plenty for those.
     let mut chunk = [0u8; 512];
     let room = out.room().saturating_sub(32).min(chunk.len());
-    let wanted = (size - offset).min(room);
+    let wanted = size.saturating_sub(offset).min(room);
     let got = files.read(name, offset, &mut chunk[..wanted])?;
     let pairs = if offset == 0 { 3 } else { 2 };
     out.map(pairs)?
@@ -315,8 +334,10 @@ fn hash(files: &mut dyn Files, payload: &[u8], out: &mut Encoder) -> Result<(), 
         return Err(Rc::Invalid.into());
     }
     let length = match length {
-        Some(length) => usize::try_from(length).map_err(|_| Rc::Invalid)?.min(size - offset),
-        None => size - offset,
+        Some(length) => usize::try_from(length)
+            .map_err(|_| Rc::Invalid)?
+            .min(size.saturating_sub(offset)),
+        None => size.saturating_sub(offset),
     };
     let mut sha = Sha256::new();
     let mut crc = 0u32;
@@ -511,10 +532,10 @@ fn exec(shell: &mut dyn Shell, payload: &[u8], out: &mut Encoder) -> Result<(), 
         Ok(true)
     })?;
     let count = count.ok_or(Rc::Invalid)?;
-    let mut output = [0u8; 512];
-    let room = out.room().saturating_sub(24).min(output.len());
-    let (length, ret) = shell.exec(&argv[..count], &mut output[..room]);
-    let text = core::str::from_utf8(&output[..length]).unwrap_or("");
+    // The answer's map, its keys, `ret` and the text's own head take less than 24 bytes.
+    let room = out.room().saturating_sub(24);
+    let (output, ret) = shell.exec(&argv[..count]);
+    let text = utf8_prefix(output, room);
     out.map(2)?.text("o")?.text(text)?.text("ret")?.int(i64::from(ret))?;
     Ok(())
 }

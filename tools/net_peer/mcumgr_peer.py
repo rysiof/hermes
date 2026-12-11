@@ -53,11 +53,20 @@ def scenario(port):
     crc = client.fs_hash(name, "crc32", off=1000, length=500)
     check(crc["output"] == zlib.crc32(content[1000:1500]), f"crc32 of a part: {crc}")
 
-    # A piece for anywhere but where the upload's got to is answered with that, and not written.
+    # A piece for anywhere but where the upload's got to gives it up, as Zephyr's fs_mgmt does: rc 1, EUNKNOWN, which
+    # is SMP version 1's FS_MGMT_ERR_FILE_OFFSET_NOT_VALID, with where it had got to as `len`.
     other = "/ram/PART.BIN"
-    first = client.request(smp.OP_WRITE, smp.GROUP_FS, smp.FS_FILE, {"name": other, "off": 0, "data": b"a" * 10, "len": 20})
-    stray = client.request(smp.OP_WRITE, smp.GROUP_FS, smp.FS_FILE, {"name": other, "off": 15, "data": b"b" * 5})
-    check(first["off"] == 10 and stray["off"] == 10, f"a stray piece: {first} {stray}")
+    piece = {"name": other, "off": 0, "data": b"a" * 10, "len": 20}
+    first = client.request(smp.OP_WRITE, smp.GROUP_FS, smp.FS_FILE, piece)
+    try:
+        client.request(smp.OP_WRITE, smp.GROUP_FS, smp.FS_FILE, {"name": other, "off": 15, "data": b"b" * 5})
+        stray = None
+    except smp.SmpError as error:
+        stray = (error.rc, error.body.get("len"))
+    check(first["off"] == 10 and stray == (1, 10), f"a stray piece: {first} {stray}")
+    resumed = rc_of(lambda: client.request(smp.OP_WRITE, smp.GROUP_FS, smp.FS_FILE, {"name": other, "off": 10, "data": b"c"}))
+    check(resumed == EBADSTATE, f"an upload given up, carried on: rc {resumed}")
+    client.request(smp.OP_WRITE, smp.GROUP_FS, smp.FS_FILE, piece)
     over = rc_of(lambda: client.request(smp.OP_WRITE, smp.GROUP_FS, smp.FS_FILE, {"name": other, "off": 10, "data": b"c" * 11}))
     check(over == EINVAL, f"past the length: rc {over}")
     after = rc_of(lambda: client.request(smp.OP_WRITE, smp.GROUP_FS, smp.FS_FILE, {"name": other, "off": 10, "data": b"c"}))
@@ -88,6 +97,8 @@ def scenario(port):
 
     output, ret = client.shell_exec(["mcumgr_test", "over", "smp"])
     check("said over smp" in output and ret == 0, f"exec: {output!r} {ret}")
+    output, ret = client.shell_exec(["mcumgr_test", "long"])
+    check(output.count("é") == 300 and ret == 0, f"a long answer: {len(output.encode())} bytes, {ret}")
     output, ret = client.shell_exec(["mcumgr_test", "fail"])
     check(ret == -5, f"a command's failure: {output!r} {ret}")
     output, ret = client.shell_exec(["no_such_command"])

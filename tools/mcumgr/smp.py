@@ -309,6 +309,7 @@ class SmpError(Exception):
     def __init__(self, rc, body):
         super().__init__(f"rc {rc}: {body}")
         self.rc = rc
+        self.body = body
 
 
 class Client:
