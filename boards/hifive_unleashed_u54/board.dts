@@ -2,9 +2,15 @@
  * sifive_u, as qemu_sifive_u, but as the board boots, from its mode select pins. See docs/DESIGN.md §7.78.
  *
  * With no DDR controller set up, which on the board is the first stage loader's work, all there is to run in is
- * the L2 cache's 32 MiB as loosely integrated memory, which is what Zephyr's board has as its SRAM: so this runs
- * there, and QEMU's MSEL is 11, which starts every hart there, as the mask ROM does once it has loaded the first
- * stage from the SD card. The E51 and the other U54s park, and Zephyr's board has no SMP either. */
+ * the L2 cache as loosely integrated memory, which is what Zephyr's board has as its SRAM: so this runs there, and
+ * QEMU's MSEL is 11, which starts every hart there, as the mask ROM does once it has loaded the first stage from the
+ * SD card. The E51 and the other U54s park, and Zephyr's board has no SMP either.
+ *
+ * The L2 LIM's address range is 32 MiB, 0x0800_0000 to 0x09FF_FFFF, and that's what Zephyr's devicetree and QEMU's
+ * machine give it, but the part has only the L2 cache's 2 MiB behind it: 16 ways of 128 KiB, of which those not
+ * enabled as cache are the LIM (the FU540-C000 Manual, v1p0, chapter 13, "Level 2 Cache Controller"). Reset leaves
+ * one way as cache, and the first stage loader, which this is, may enable more; so this takes the first 1.75 MiB,
+ * 14 ways, leaving two to the cache. */
 #include "../qemu_sifive_u/board.dts"
 
 /delete-node/ &ram0;
@@ -16,6 +22,6 @@
 
     l2lim: memory@8000000 {
         compatible = "mmio-sram";
-        reg = <0x8000000 0x2000000>;
+        reg = <0x8000000 0x1c0000>;
     };
 };
