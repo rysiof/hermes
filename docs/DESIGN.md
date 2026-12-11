@@ -9157,7 +9157,7 @@ What Linux turned up, which §7.64's host never had:
   stream with it: QEMU said "invalid usb-redir packet type" and Linux's transmit queue timed out, in 5 runs of 6.
   A full ring now turns the receive interrupt off and leaves the bytes in the UART's FIFO, so that QEMU stops
   taking them from the socket; the thread turns it on again once it's made room, and takes what waited, which
-  the AN385's CMSDK UART doesn't interrupt for. The filling is `usbredir::fill_ring`, tested on the host; the
+  the AN385's CMSDK UART doesn't interrupt for. The filling, the holding back and the letting go are `usbredir::Receive`, tested on the host against a UART that interrupts as the CMSDK does; the
   loopback's devices have a ring of 512 bytes, so that it fills under testusb, on the CMSDK too
   (`linux_testusb_from_m3`).
 - **An interrupt endpoint that always has something**, the loopback's, kept the thread polling it for ever, and the

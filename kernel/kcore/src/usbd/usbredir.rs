@@ -130,6 +130,63 @@ pub fn fill_ring<const R: usize>(
     }
 }
 
+/// A UART's receiver, as [`Receive`] drives it.
+pub trait Receiver {
+    /// Takes what's arrived, as far as `chunk` goes, saying how much.
+    fn read(&mut self, chunk: &mut [u8]) -> usize;
+    /// Turns its receive interrupt on or off.
+    fn interrupt(&mut self, on: bool);
+}
+
+/// A UART's received bytes kept in a ring of `R`, without loss: once the ring's full, what's left stays in the
+/// UART and its receive interrupt's off, which holds the far end back, until [`Receive::resume`] once there's
+/// room. That then takes what waited itself, as a UART such as the AN385's CMSDK only interrupts for a byte that
+/// comes after its receive interrupt's turned on, and the one waiting would never be taken.
+pub struct Receive<const R: usize> {
+    pub ring: crate::buf::ring_buffer::RingBuffer<R>,
+    paused: bool,
+}
+
+impl<const R: usize> Default for Receive<R> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const R: usize> Receive<R> {
+    pub const fn new() -> Self {
+        Self {
+            ring: crate::buf::ring_buffer::RingBuffer::new(),
+            paused: false,
+        }
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// What the receive interrupt does: takes what's there, as far as there's room, and turns the interrupt
+    /// off if the ring's full.
+    pub fn drain(&mut self, receiver: &mut impl Receiver) -> Filled {
+        let filled = fill_ring(&mut self.ring, |chunk| receiver.read(chunk));
+        if filled.full {
+            receiver.interrupt(false);
+            self.paused = true;
+        }
+        filled
+    }
+
+    /// Once something's been taken from the ring: a receiver held back is let go, and what waited taken.
+    pub fn resume(&mut self, receiver: &mut impl Receiver) -> Filled {
+        if !self.paused || self.ring.space() == 0 {
+            return Filled::default();
+        }
+        self.paused = false;
+        receiver.interrupt(true);
+        self.drain(receiver)
+    }
+}
+
 /// Where the bytes for the guest go.
 pub trait Sink {
     fn send(&mut self, bytes: &[u8]);
