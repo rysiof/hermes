@@ -9,7 +9,9 @@
  *
  * The system clock is what QEMU's model of the system control block makes of RCC as reset leaves it: SYSDIV 15,
  * a 200 MHz PLL divided by 16, 12.5 MHz, which SysTick counts by. Zephyr's devicetree says 12 MHz, which the part's
- * internal oscillator is; tests/timing:host_rate holds the devicetree to QEMU's.
+ * internal oscillator is, nominally: the datasheet gives it as 12 MHz ±30%, which reset runs the real part on, so on
+ * the board the time and the UART's rate are only as good as that until a crystal and the PLL are set up, which
+ * nothing here does. tests/timing:host_rate holds the devicetree to QEMU's.
  *
  * The part has an MPU, as QEMU's Cortex-M3 has, with 8 regions; Zephyr's SoC doesn't use it. */
 / {

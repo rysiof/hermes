@@ -9234,21 +9234,32 @@ contexts, and which CoreMark doesn't notice until its CRCs come out wrong.
   against a model of the datasheet's chapter 15. A frame goes out as its payload's length and the destination's first two
   bytes in the first word, the rest after, and TR's NEWTX, with padding and the check sequence the MAC's; while NEWTX is
   still set, the FIFO's frame hasn't gone and `send` says `Full`. A frame comes in after a word whose low half is all the
-  FIFO holds of it, its length, the frame and its check sequence: where the next frame starts. That length is believed only
-  between the shortest frame's and the longest's; outside them the FIFO has lost its place, nothing after can be found, and
-  it's emptied, receiving off, RSTFIFO, and on again, rather than reading what the length says into a buffer. The part has no
+  FIFO holds of it, its length, the frame and its check sequence: where the next frame starts. That length is believed as
+  far as the FIFO's 2 KiB go. A frame this doesn't take, a runt, or one longer than 1514 bytes, as a VLAN-tagged 1518-byte
+  frame is, or anything up to what the FIFO holds, is read out a word at a time and counted as dropped, and the frames
+  queued behind it are kept: the model holds a VLAN frame, a 2 KiB one and a runt each ahead of 30 good ones, which all come
+  through. Only a length the FIFO couldn't hold, under 6 bytes or over 2 KiB, means it has lost its place: nothing after
+  can be found, and it's emptied, receiving off, RSTFIFO, and on again, rather than reading what the length says into a
+  buffer. RXINT stays raised while NP says a frame is waiting, acknowledged or not, which the model does too; so the
+  handler masks it, as StellarisWare's does, and `receive` unmasks it once NP is zero and then looks at NP again, as a frame
+  may have come in between (the model has one come there, and it's taken). A receive error, RXER, empties the receive FIFO,
+  as Zephyr's driver does, under the lock in `receive`, which the handler tells; a frame lost to a full FIFO, FOV, is
+  counted. QEMU never raises RXER or FOV for frames that fit, so both are *model*. The part has no
   address: one in IA0 and IA1 already, a boot loader's or QEMU's `-nic`'s, is kept, and otherwise it's the devicetree's,
   Zephyr's. QEMU doesn't model the PHY's MII registers, so the link says up. `tests/net:raw_stellaris` runs
   `tools/net_peer`'s `RawPeer` against it, ARP, ping, UDP echoes, thousands of malformed frames and a flood, in 64 KiB:
   IPv4 and UDP only, two sockets of each kind, 1600-byte queues and a 4 KiB stack for the stack's thread. TCP, IPv6 and
-  DHCP don't fit beside it. Its interrupt is connected and acknowledged; the stack's 1 ms polling would find frames without
-  it, so no test shows the interrupt is needed.
+  DHCP don't fit beside it. On QEMU the stack's 1 ms polling would find frames without the interrupt, so no test there
+  shows it's needed; that it's masked and unmasked as above is shown on the model.
 - **GPIO**: Zephyr's `ti,stellaris-gpio` ports, *absent*: nothing in this set needs them.
 
 **The HiFive Unleashed.** `qemu_sifive_u` was already QEMU's FU540, booted from DDR on the first U54. Zephyr's board has
-two targets, `/fu540/u54` and `/fu540/e51`, each one hart with the others off, and no SMP; its SRAM is the L2 cache's 32
-MiB as loosely integrated memory, `l2lim`, as the board has nothing in DDR until a first-stage loader trains it. So both
-boards here run from L2LIM, and their machine is `sifive_u,msel=11`: MSEL 11 is the mode select that has the mask ROM load
+two targets, `/fu540/u54` and `/fu540/e51`, each one hart with the others off, and no SMP; its SRAM is the L2 cache as
+loosely integrated memory, `l2lim`, as the board has nothing in DDR until a first-stage loader trains it. Zephyr's
+devicetree gives `l2lim` all 32 MiB of its address range, as QEMU's machine has it, but the part has only the cache's 2
+MiB behind it, 16 ways of 128 KiB, those not enabled as cache being the LIM (FU540-C000 Manual v1p0, chapter 13, "Level 2
+Cache Controller"), and an image at the top of 32 MiB would fault on the board. So here it's the first 1.75 MiB, 14
+ways, two left to the cache, and every test of both boards fits in it. So both boards here run from L2LIM, and their machine is `sifive_u,msel=11`: MSEL 11 is the mode select that has the mask ROM load
 the first stage from the SD card into L2LIM, and QEMU starts every hart there, where the image is. Five harts, as the part
 has. `hifive_unleashed_u54` is `qemu_sifive_u`'s devicetree with L2LIM for its RAM, on hart 1; `hifive_unleashed_e51` is
 that on hart 0, the E51, RV64IMAC in machine mode only, whose PLIC context is 0, its only one, and whose timer is the
@@ -9277,7 +9288,13 @@ here, *absent*.
 its redistributors at 0x38880000, four `imx.serial` UARTs, GPT, GPIO, I2C, eCSPI, SDHCI, the FEC, the watchdogs, the CCM,
 and 0x40000000 up as RAM. It starts the A53s it's given at EL3, with no firmware: what answers PSCI on the board is
 Trusted Firmware, and here nothing does. So the board has no PSCI node and `ARM64_NO_FIRMWARE`: the port goes down
-to EL1 itself, as on `qemu_arm64_el3`, and there's no reset; turning off is by semihosting. Zephyr's `a53` target
+to EL1 itself, as on `qemu_arm64_el3`, with its own vectors at EL3, which answer an `smc` with PSCI's NOT_SUPPORTED
+rather than leaving it nowhere, and CNTFRQ written from the timer's `clock-frequency`, 8 MHz, which only the highest EL
+can and firmware would have; and SPIs are routed to CPU 0 by GICD_IROUTER, written for each, rather than left at a reset
+value that's UNKNOWN on the part and only zero on QEMU. There's no reset. Turning off is by semihosting, as on every QEMU
+board here, and as on `hifive_unleashed_*` by `RISCV_SEMIHOSTING_EXIT`: without a debugger attached, `hlt #0xf000` or
+RISC-V's semihosting trap is an undefined instruction or a breakpoint, so on the boards themselves turning off is
+QEMU's only, and would fault. Zephyr's `a53` target
 runs on CPU 3 beside Linux, from 1 MiB at 0xc0000000, its console on UART4; here it runs on CPU 0, the one QEMU starts, from 64 MiB at 0xc0000000, so `-m 3G`, with UART4 as the console, QEMU's fourth
 serial port. Its timer is the generic timer, at the 8 MHz of the SoC's system counter, which CNTFRQ says.
 
@@ -9285,10 +9302,13 @@ serial port. Its timer is the generic timer, at the 8 MHz of the SoC's system co
   which reads back set when it's done; 8 data bits, both ways on, CTS ignored, UCR3's RXDMUXSEL, which the reference manual
   says is always to be set; the reference clock undivided, UBIR 15 and UBMR for the rate. A byte says in its own word whether
   it came with an error; an overrun is USR2's ORE, written to clear it. Polled, and by RRDY's interrupt, as the shell
-  has it, which runs. Driven by interrupts both ways it echoes (`tests/drivers/uart:irq_driven` passed), but
-  `async_api`, `tests/rtio:uart` and `samples/serial_rtio` lost a 200-byte line on QEMU's model, which wasn't found out:
-  so the board isn't in `UART_IRQ_BOARDS`, and that's open. QEMU's model ignores the rate, and nothing makes it report
-  an error: those are unchecked.
+  has it, which runs. Driven by interrupts both ways (`UART_INTERRUPT_DRIVEN`), `tests/drivers/uart:irq_driven`'s echo
+  runs on it, a target of its own. The asynchronous API (`UART_ASYNC_API`) isn't had: built for it, `async_api`,
+  `tests/rtio:uart` and `samples/serial_rtio` lost a 200-byte line on QEMU's model. QEMU's model takes up to 32 bytes from
+  its chardev at a time; the cause wasn't found, as Fedora's QEMU has none of `imx_serial`'s trace events, and DREN's
+  level interrupt in place of RRDY's lost it the same way. So `UART_ASYNC_API` depends on the UARTs it's been shown on,
+  not this one, and the board isn't in `UART_IRQ_BOARDS`: that's open. QEMU's model ignores the rate, and nothing makes it
+  report an error: those are unchecked.
 - Zephyr's `a53/smp` target, on two A53s started by PSCI's CPU_ON, *absent*: tried, and the first CPU's SMC came back
   to its own EL3, where nothing was. It needs the port to be its own Trusted Firmware at EL3, holding the second CPU
   and releasing it on CPU_ON, which isn't written.
@@ -9297,18 +9317,24 @@ serial port. Its timer is the generic timer, at the 8 MHz of the SoC's system co
 `arch_conformance`, the meta-tests of failure, the kernel's suites, `timing`'s, `host_rate`, `samples/hello_world`,
 `samples/shell`, and C's `libc` and `c_hello` where there's a C toolchain. Every test of every new board, and of
 `mps2_an385`, passes; each new board's ran five times: 46 on `qemu_cortex_m3`, 47 on each HiFive Unleashed and on the Zero 2 W, and 42 on the
-i.MX 8M Plus EVK, 229 tests and 1,145 runs, with none failing.
+i.MX 8M Plus EVK, 229 tests and 1,145 runs, with none failing. After review, every test of the five boards (230, with
+`irq_driven` on the i.MX's) and those of the arm64 boards the EL3 and GICv3 changes touch (281) passed, and the HiFive
+Unleashed's and the i.MX's again five times, with `raw_stellaris` and kcore's tests: 139 tests and 695 runs, none
+failing.
 
-**What mutations found.** `ci/mutation_test.py boards2:` has 18, and each is caught. On the host, against the models: the
+**What mutations found.** `ci/mutation_test.py boards2:` has 22, and each is caught. On the host, against the models: the
 Stellaris UART's overrun not cleared by ECR and ICR, the byte that came with an overrun dropped, and its FIFOs left off; the
-Ethernet controller's receive length believed whatever it is, and its interrupt not acknowledged. On QEMU: the UART's
+Ethernet controller's receive length believed whatever it is, a frame it doesn't take believed, or emptying the FIFO
+and the frames behind it, its frame interrupt never masked in the handler and never unmasked once the frames are taken,
+and its interrupt not acknowledged. On QEMU: the UART's
 receive interrupt never on (`samples/shell`) and its line not its own (`tests/drivers/uart:irq_driven`); the controller's
 receiver never on and a frame never sent (`tests/net:raw_stellaris`); SysTick at Zephyr's 12 MHz (`host_rate`); the HiFive
 Unleashed started where DDR would be, without MSEL 11; the E51 on a U54's PLIC context and on a U54's timer; the Zero 2 W's
 console on the PL011, and its mini UART's line not its own; and the i.MX UART's receiver never on, its receive interrupt
 never on and its line not its own. Not kept, as nothing on QEMU can catch them: RCGC's clock gates and AFSEL's pins, which
-QEMU's Stellaris doesn't model, the controller's interrupt line, as the stack's polling finds frames without it, and the
-i.MX UART's soft reset, which QEMU's model finishes at once.
+QEMU's Stellaris doesn't model, the controller's interrupt line, as the stack's polling finds frames without it, its
+receive error's reset, which QEMU never asks for, the i.MX UART's soft reset, which QEMU's model finishes at once, and
+CNTFRQ and GICD_IROUTER at EL3, which QEMU's `imx8mp-evk` already has as they're written.
 
 **Not done, and why.**
 
