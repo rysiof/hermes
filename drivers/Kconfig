@@ -1385,7 +1385,7 @@ config UART_INTERRUPT_DRIVEN
 config UART_ASYNC_API
 	bool "Serial ports' asynchronous API"
 	depends on MULTITHREADING
-	depends on UART_PL011 || UART_NS16550 || UART_NS16550_PIO || UART_CMSDK || UART_SIFIVE || UART_XLNX_PS || UART_STELLARIS || UART_MCUX_IUART
+	depends on UART_PL011 || UART_NS16550 || UART_NS16550_PIO || UART_CMSDK || UART_SIFIVE || UART_XLNX_PS || UART_STELLARIS
 	depends on !CONSOLE_INPUT
 	select UART_INTERRUPT_DRIVEN
 	help
@@ -1393,6 +1393,8 @@ config UART_ASYNC_API
 	  swapped as each fills, with an idle timeout: Zephyr's uart_tx,
 	  uart_rx_enable and the rest. The idle timeout is a kernel timer, so this
 	  needs threads.
+	  Not on the i.MX UART, where a 200-byte line was lost on QEMU's
+	  model and the cause wasn't found: section 7.78 of docs/DESIGN.md.
 
 config SPI_PL022_INTERRUPT
 	bool "PL022 transactions moved by its interrupt"

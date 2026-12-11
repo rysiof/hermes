@@ -12,11 +12,12 @@ hermes_test(
     timeout_secs = 60,
 )
 
-# The port handed to a handler of the test's own, echoing what comes in.
+# The port handed to a handler of the test's own, echoing what comes in; and on the i.MX UART, which is driven by
+# interrupts as far as this shows, but whose asynchronous API isn't had (§7.78).
 hermes_test(
     name = "irq_driven",
     srcs = ["irq_driven.rs"],
-    boards = UART_IRQ_BOARDS,
+    boards = UART_IRQ_BOARDS + ["imx8mp_evk_a53"],
     conf = "irq.conf",
     session = "irq_driven.session",
     timeout_secs = 60,
