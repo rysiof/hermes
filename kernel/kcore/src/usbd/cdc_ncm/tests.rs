@@ -239,6 +239,22 @@ fn a_block_that_is_no_good_is_dropped_whole() {
 }
 
 #[test]
+fn a_whole_table_off_a_4_byte_boundary_is_no_good() {
+    let mut bench = Bench::started();
+    let a = frame(100, 1);
+    let mut block = [0u8; 2048];
+    let length = linux_block(&[&a[..100]], &mut block);
+    // The same table, whole and right in every other way, two bytes on.
+    let table: [u8; 16] = block[12..28].try_into().unwrap();
+    block[12..30].fill(0);
+    block[14..30].copy_from_slice(&table);
+    block[10..12].copy_from_slice(&14u16.to_le_bytes());
+    bench.send_block(&block[..length]).unwrap();
+    assert_eq!(bench.frames().2, 0);
+    assert_eq!(bench.ncm.counts().bad_blocks, 1);
+}
+
+#[test]
 fn a_datagram_outside_the_block_is_passed_over_and_the_rest_taken() {
     let mut bench = Bench::started();
     let (a, b) = (frame(100, 1), frame(200, 2));

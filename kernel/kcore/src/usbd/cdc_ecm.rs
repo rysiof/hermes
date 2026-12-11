@@ -3,7 +3,7 @@
 //! union and Ethernet networking descriptors and a notification endpoint, and the data interface, whose
 //! setting 0 has no endpoints and setting 1 a bulk endpoint each way. The host chooses setting 1 to start the
 //! link, and is told it's connected by NETWORK_CONNECTION, after CONNECTION_SPEED_CHANGE, on the notification
-//! endpoint, as Linux's `cdc_ether` waits for before it calls its carrier on.
+//! endpoint, as CDC ECM 1.2's 6.3 has it. Linux's `cdc_ether` turns its carrier on without waiting for it.
 //!
 //! The Ethernet networking descriptor's iMACAddress is the host's end's address, a string of twelve hex
 //! digits; the device's own is another, the application's.

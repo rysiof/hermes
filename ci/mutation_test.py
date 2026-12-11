@@ -25,6 +25,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py gui:       # the GUI's clipping, dirty areas, hit-testing and focus
     ci/mutation_test.py usb:       # the USB host: xHCI's rings and ports, descriptors, and the classes
     ci/mutation_test.py usbd:      # the USB device: chapter 9, the control pipe, the classes, usbredir and the virtual bus
+    ci/mutation_test.py usb2:      # the USB device, round 2: CDC ECM and NCM, DFU, loopback, against Linux
     ci/mutation_test.py renode:    # Renode's boards, their drivers and how a run on Renode ends
     ci/mutation_test.py archs2:    # the hypervisor's partitions, CPU frequency scaling, and Lakemont's Pentium
     ci/mutation_test.py xtensa_mmu: # Xtensa's MMU: its rings and attributes, the TLB's ways, and ring 3
@@ -1933,6 +1934,40 @@ MUTATIONS = [
  ('usbd: usbredir no address after QEMU resets it', 'kernel/kcore/src/usbd/usbredir.rs', '        self.standard(device, classes, [0x00, super::device::SET_ADDRESS, 1, 0, 0, 0, 0, 0]);\n', '', '//tests/usbd:redir_acm_from_m3_qemu_arm64'),
  ('usbd: usbredir interrupt endpoints never polled', 'kernel/kcore/src/usbd/usbredir.rs', 'for number in 1..16u8 {', 'for number in 1..1u8 {', '//tests/usbd:redir_hid_qemu_x86_64'),
  ('usbd: hid boot protocol never taken, on the virtual bus', 'kernel/kcore/src/usbd/hid.rs', '                self.protocol = setup.value as u8;\n', '', '//tests/usbd:virtual_qemu_riscv32'),
+ ('usb2: ecm no zero-length packet after a frame of whole packets', 'kernel/kcore/src/usbd/cdc_ecm.rs', 'self.owed_short = chunk == buffer.len();', 'self.owed_short = false;', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: ecm the byte Linux sends after whole packets kept', 'kernel/kcore/src/usbd/cdc_ecm.rs', '        if self.last_packet == 1\n', '        if false && self.last_packet == 1\n', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: ecm the byte Linux sends after whole packets kept, against Linux', 'kernel/kcore/src/usbd/cdc_ecm.rs', '        if self.last_packet == 1\n', '        if false && self.last_packet == 1\n', '//tests/usbd:linux_ecm'),
+ ('usb2: ecm a last byte of 0 taken off without the header saying so', 'kernel/kcore/src/usbd/cdc_ecm.rs', '            && implied_length(&slot[..length - 1]) == Some(length - 1)\n', '\n', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: ecm a frame too long not dropped', 'kernel/kcore/src/usbd/cdc_ecm.rs', '                    self.too_long = true;\n                    self.receiving = 0;', '                    self.receiving = 0;', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: ecm packet filter taken with data', 'kernel/kcore/src/usbd/cdc_ecm.rs', '            (SET_ETHERNET_PACKET_FILTER, false) if setup.length == 0 && data.is_empty() => {', '            (SET_ETHERNET_PACKET_FILTER, false) => {', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: ecm no connection said on setting 1', 'kernel/kcore/src/usbd/cdc_ecm.rs', '        if self.data_on && self.carrier {\n            self.notifications.link(true);\n        }', '', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: ntb block longer than came', 'kernel/kcore/src/usbd/cdc_ncm.rs', ' || block > ntb.len() {', ' {', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: ntb table not on a boundary', 'kernel/kcore/src/usbd/cdc_ncm.rs', '!at.is_multiple_of(ALIGNMENT) || ', '', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: ntb table shorter than 16', 'kernel/kcore/src/usbd/cdc_ncm.rs', '            || length < NDP16_MIN_LENGTH\n', '\n', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: ntb datagram past the block', 'kernel/kcore/src/usbd/cdc_ncm.rs', 'index + length > self.block', 'index > self.block', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: ntb datagram inside the header', 'kernel/kcore/src/usbd/cdc_ncm.rs', 'if index < NTH16_LENGTH || ', 'if ', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: ntb more than wNtbOutMaxDatagrams taken', 'kernel/kcore/src/usbd/cdc_ncm.rs', 'if self.taken >= self.max_datagrams || self.table == 0 {', 'if self.table == 0 {', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: ntb tables chained one more than the most', 'kernel/kcore/src/usbd/cdc_ncm.rs', 'self.tables >= MAX_TABLES', 'self.tables > MAX_TABLES', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: ncm SET_NTB_INPUT_SIZE below 2048 taken', 'kernel/kcore/src/usbd/cdc_ncm.rs', 'if !(MIN_NTB_IN..=IN as u32).contains(&size) {', 'if size > IN as u32 {', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: ncm no zero-length packet after a block of whole packets', 'kernel/kcore/src/usbd/cdc_ncm.rs', 'self.owed_short = chunk == buffer.len() && length < self.in_limit;', 'self.owed_short = false;', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: ncm the next block taken before this one is read', 'kernel/kcore/src/usbd/cdc_ncm.rs', 'if !self.is_up() || self.reader.is_some() {', 'if !self.is_up() {', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: ncm frames not gathered into a block, against Linux', 'kernel/src/usbd/cdc_ncm.rs', '        if full || !sent {', '        if true {', '//tests/usbd:linux_ncm'),
+ ('usb2: dfu a download not from block 0', 'kernel/kcore/src/usbd/dfu.rs', '                if setup.value != 0 {', '                if false {', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: dfu blocks out of order taken', 'kernel/kcore/src/usbd/dfu.rs', '            State::DnloadIdle if length > 0 => {\n                if setup.value != self.next_block {', '            State::DnloadIdle if length > 0 => {\n                if false {', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: dfu a block past wTransferSize taken', 'kernel/kcore/src/usbd/dfu.rs', 'if length > self.transfer_size() || data.len() != length {', 'if data.len() != length {', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: dfu abort in any state', 'kernel/kcore/src/usbd/dfu.rs', '(ABORT, State::DfuIdle | State::DnloadIdle | State::UploadIdle)', '(ABORT, _)', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: dfu clrstatus in any state', 'kernel/kcore/src/usbd/dfu.rs', '(CLRSTATUS, State::Error)', '(CLRSTATUS, _)', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: dfu a refusal not an error', 'kernel/kcore/src/usbd/dfu.rs', '        if self.dfu_mode {\n            self.fail(status);\n        }\n        Err(Stall)', '        let _ = status;\n        Err(Stall)', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: dfu no DFU mode after detach and reset', 'kernel/kcore/src/usbd/dfu.rs', '            State::AppDetach => {\n                self.dfu_mode = true;', '            State::AppDetach => {\n                self.dfu_mode = false;', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: dfu no DFU mode after detach and reset, against dfu-util', 'kernel/kcore/src/usbd/dfu.rs', '            State::AppDetach => {\n                self.dfu_mode = true;', '            State::AppDetach => {\n                self.dfu_mode = false;', '//tests/usbd:linux_dfu'),
+ ('usb2: dfu blocks written empty, against dfu-util', 'kernel/src/usbd/dfu.rs', 'writing.buffered_write(data, false)', 'writing.buffered_write(&[], false)', '//tests/usbd:linux_dfu'),
+ ('usb2: vendor requests to the device not given to classes', 'kernel/kcore/src/usbd/device.rs', 'TO_DEVICE if kind == VENDOR && self.state != State::Default => {', 'TO_DEVICE if false => {', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: vendor requests to the device not given to classes, against usbtest', 'kernel/kcore/src/usbd/device.rs', 'TO_DEVICE if kind == VENDOR && self.state != State::Default => {', 'TO_DEVICE if false => {', '//tests/usbd:linux_testusb'),
+ ('usb2: loopback vendor request longer than kept', 'kernel/kcore/src/usbd/loopback.rs', 'if length > N || data.len() != length {', 'if data.len() != length {', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: loopback a short packet does not end a transfer', 'kernel/kcore/src/usbd/loopback.rs', 'if data.len() < packet || self.written == N {', 'if self.written == N {', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: usbredir an IN past the slots refused', 'kernel/kcore/src/usbd/usbredir.rs', '                    self.held_in = true;\n', '                    self.counts.refused += 1;\n', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: usbredir an interrupt endpoint polled without end', 'kernel/kcore/src/usbd/usbredir.rs', 'for _ in 0..INTERRUPT_PER_POLL {', 'for _ in 0..usize::MAX {', '//kernel/kcore:kcore_usbd_test'),
+ ('usb2: usbredir the UART ring overrun rather than held back, against Linux', 'kernel/src/usbd/usbredir.rs', 'let room = ring.space().min(chunk.len());', 'let room = chunk.len();', '//tests/usbd:linux_ecm'),
  ('usb: serial read less than a high speed packet', 'kernel/src/usb.rs', 'const RECEIVED: usize = 512;', 'const RECEIVED: usize = 64;', '//tests/usbd:redir_acm_qemu_x86_64'),
  ('renode: stm32 usart receive interrupt never on', 'drivers/src/serial/stm32_usart.rs', 'self.write(CR1, if enable { cr1 | CR1_RXNEIE } else { cr1 & !CR1_RXNEIE });', 'self.write(CR1, cr1 & !CR1_RXNEIE);', '//samples/shell:shell_test_stm32f4_disco'),
  ('renode: stm32 usart receiver left off', 'drivers/src/serial/stm32_usart.rs', 'self.write(CR1, CR1_UE | CR1_TE | CR1_RE);', 'self.write(CR1, CR1_UE | CR1_TE);', '//samples/shell:shell_test_stm32f4_disco'),

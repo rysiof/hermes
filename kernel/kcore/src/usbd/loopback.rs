@@ -289,6 +289,12 @@ mod tests {
         assert_eq!(bench.host(|host| host.bulk_in(0x81, &mut back)), Ok(2048));
         assert_eq!(&back[..1024], &pattern[..]);
         assert_eq!(&back[1024..], &pattern[..]);
+        // A short transfer ends there, and the next starts at the beginning again.
+        bench.host(|host| host.bulk_out(0x01, &[9; 100])).unwrap();
+        bench.host(|host| host.bulk_out(0x01, &[8; 10])).unwrap();
+        let mut packet = [0u8; 512];
+        bench.host(|host| host.in_packet(0x81, &mut packet)).unwrap();
+        assert_eq!((&packet[..10], &packet[10..100]), (&[8; 10][..], &[9; 90][..]));
         // The interrupt pair, its own.
         bench.host(|host| host.bulk_out(0x02, &[7; 10])).unwrap();
         let mut packet = [0u8; 64];
