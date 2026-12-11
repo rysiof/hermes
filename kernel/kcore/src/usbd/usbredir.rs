@@ -88,8 +88,8 @@ pub const VERSION: &[u8] = b"hermes usbd usbredir 0.1";
 const HELLO_LENGTH: usize = 68;
 /// The longest header: a 64-bit id's.
 const HEADER_MAX: usize = 16;
-/// The most transfers waiting at once.
-const PENDING: usize = 8;
+/// The most IN transfers waiting at once, unless told otherwise.
+pub const PENDING: usize = 8;
 /// The most interfaces and endpoints said to the guest, as the protocol's arrays are.
 const SLOTS: usize = 32;
 
@@ -123,8 +123,12 @@ pub struct Counts {
     pub rejected: u32,
 }
 
-/// The usb-host's half of the protocol, for one device, with `N` bytes for the largest packet either way.
-pub struct Bridge<const N: usize> {
+/// The usb-host's half of the protocol, for one device, with `N` bytes for the largest packet either way and
+/// `P` IN transfers waiting at once. A guest that has more waiting than that is held back: the next isn't read
+/// until one's answered, as an endpoint's have to be answered in the order they came, and QEMU won't have
+/// one answered out of turn, not even refused. Linux's `usbnet` keeps 60 waiting on a network device's bulk
+/// IN endpoint.
+pub struct Bridge<const N: usize, const P: usize = PENDING> {
     input: [u8; N],
     /// How much of the packet being read is in `input`.
     have: usize,
@@ -132,9 +136,11 @@ pub struct Bridge<const N: usize> {
     skip: usize,
     /// How much of a bulk or interrupt OUT's data the device has taken, while it's taking it.
     delivering: Option<usize>,
+    /// An IN transfer in `input` with no room in `pending` yet, holding the guest back until there is.
+    held_in: bool,
     peer_caps: Option<u32>,
     connected: bool,
-    pending: [Option<Pending>; PENDING],
+    pending: [Option<Pending>; P],
     next_order: u32,
     /// The IN transfer being gathered, by its place in `pending`, and how much is in `gathered`.
     gathering: Option<usize>,
@@ -146,7 +152,7 @@ pub struct Bridge<const N: usize> {
     counts: Counts,
 }
 
-impl<const N: usize> Default for Bridge<N> {
+impl<const N: usize, const P: usize> Default for Bridge<N, P> {
     fn default() -> Self {
         Self::new()
     }
@@ -160,16 +166,17 @@ fn le32(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
 }
 
-impl<const N: usize> Bridge<N> {
+impl<const N: usize, const P: usize> Bridge<N, P> {
     pub const fn new() -> Self {
         Self {
             input: [0; N],
             have: 0,
             skip: 0,
             delivering: None,
+            held_in: false,
             peer_caps: None,
             connected: false,
-            pending: [None; PENDING],
+            pending: [None; P],
             next_order: 0,
             gathering: None,
             gathered: [0; N],
@@ -196,7 +203,7 @@ impl<const N: usize> Bridge<N> {
 
     /// Whether an OUT transfer the device had no room for is holding the guest back.
     pub fn is_holding(&self) -> bool {
-        self.delivering.is_some()
+        self.delivering.is_some() || self.held_in
     }
 
     /// Whether the guest has been told about the device.
@@ -257,7 +264,7 @@ impl<const N: usize> Bridge<N> {
         sink: &mut dyn Sink,
     ) -> usize {
         let mut used = 0;
-        while self.delivering.is_none() {
+        while self.delivering.is_none() && !self.held_in {
             if self.skip > 0 {
                 let passed = self.skip.min(bytes.len() - used);
                 self.skip -= passed;
@@ -301,7 +308,7 @@ impl<const N: usize> Bridge<N> {
                 continue;
             }
             self.dispatch(device, classes, sink);
-            if self.delivering.is_none() {
+            if self.delivering.is_none() && !self.held_in {
                 self.have = 0;
             }
         }
@@ -700,8 +707,8 @@ impl<const N: usize> Bridge<N> {
                     self.gather(device, classes, sink);
                 }
                 None => {
-                    self.counts.refused += 1;
-                    self.refuse(sink, kind, id, &copy);
+                    // Kept until one's answered: nothing more is read until then.
+                    self.held_in = true;
                 }
             }
         } else {
@@ -768,7 +775,7 @@ impl<const N: usize> Bridge<N> {
     fn gather(&mut self, device: &mut Device, classes: &mut [&mut dyn Class], sink: &mut dyn Sink) {
         loop {
             let mut progressed = false;
-            let mut order = [usize::MAX; PENDING];
+            let mut order = [usize::MAX; P];
             let mut count = 0;
             match self.gathering {
                 Some(index) => {
@@ -867,7 +874,7 @@ impl<const N: usize> Bridge<N> {
     /// already been answered.
     fn cancel(&mut self, id: u64, sink: &mut dyn Sink) {
         // An OUT the device has no room for can't be taken back: nothing after it is read until it's taken.
-        for index in 0..PENDING {
+        for index in 0..P {
             if let Some(pending) = self.pending[index]
                 && pending.id == id
             {
@@ -893,6 +900,14 @@ impl<const N: usize> Bridge<N> {
             self.deliver(device, classes, sink);
         }
         self.gather(device, classes, sink);
+        if self.held_in && self.pending.iter().any(Option::is_none) {
+            self.held_in = false;
+            let (kind, length, id) = (le32(&self.input, 0), le32(&self.input, 4) as usize, self.id());
+            self.transfer(device, classes, sink, kind, id, length);
+            if !self.held_in {
+                self.have = 0;
+            }
+        }
         for number in 1..16u8 {
             if self.receiving & 1 << number == 0 {
                 continue;

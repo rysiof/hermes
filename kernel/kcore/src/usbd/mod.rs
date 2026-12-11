@@ -12,6 +12,8 @@
 //! program, so that the host side's class drivers in [`crate::usb`] are tested against these classes.
 
 pub mod cdc_acm;
+pub mod cdc_ecm;
+pub mod cdc_ncm;
 pub mod desc;
 pub mod device;
 pub mod hid;
@@ -129,6 +131,9 @@ pub trait Class {
     fn endpoints(&self) -> &[EndpointSpec];
     /// Where the device put it: its first interface's number on the bus.
     fn bound(&mut self, _first_interface: u8) {}
+    /// The speed the device goes at, told once as it's bound, for a class that has to know its bulk
+    /// endpoints' packet size to see where a transfer from the host ends.
+    fn at_speed(&mut self, _speed: Speed) {}
     /// Its descriptors, after the configuration's own.
     fn descriptors(&self, out: &mut Writer<'_>);
     /// How many alternate settings one of its interfaces has.

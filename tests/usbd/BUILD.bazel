@@ -1,3 +1,4 @@
+load("@rules_python//python:defs.bzl", "py_test")
 load("//build:defs.bzl", "hermes_image", "hermes_test")
 load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS_WITH_RAM")
 
@@ -125,5 +126,51 @@ hermes_image(
     for host, device, suffix in [
         ("qemu_x86_64", "qemu_x86_64", ""),
         ("qemu_riscv64", "qemu_arm64", "_from_arm64"),
+    ]
+]
+
+# Ethernet links to the host by CDC ECM and NCM, with Linux's own class drivers on the other end.
+[
+    hermes_image(
+        name = kind + "_device",
+        srcs = ["net_device.rs"],
+        boards = ["qemu_arm64", "qemu_x86_64"],
+        conf = kind + "_device.conf",
+        overlay = "usbredir.overlay",
+    )
+    for kind in ["ecm", "ncm"]
+]
+
+# Linux's cdc_ether and cdc_ncm take each device, and Linux's ping and TCP use the link: see
+# tools/linux_host/linux_host.py. The Linux machine is x86-64, as the host's own kernel is.
+[
+    py_test(
+        name = "linux_" + kind + suffix,
+        size = "medium",
+        srcs = ["//tools/linux_host:linux_host.py"],
+        # Quoted, as Bazel splits a test's arguments as a shell would.
+        args = ["'{}'".format(argument) for argument in [
+            "--device=$(rootpath :{}_device_{})".format(kind, board),
+            "--init=$(rootpath linux_net.sh)",
+            "--module=" + driver,
+            "--append=hermes_driver=" + driver,
+            "--device-expect=usbd: configured",
+            "--device-expect={}: the host started the link".format(kind),
+            "--device-expect={}: pinged the host".format(kind),
+            "--device-expect={}: echoed 65536 bytes".format(kind),
+        ] + expect],
+        data = [
+            "linux_net.sh",
+            ":{}_device_{}".format(kind, board),
+        ],
+        main = "//tools/linux_host:linux_host.py",
+        tags = ["linux_host"],
+        deps = ["//tools/linux_host:lib"],
+    )
+    for kind, driver, board, suffix, expect in [
+        ("ecm", "cdc_ether", "qemu_x86_64", "", ["--device-expect=ecm: the byte Linux sends after whole packets taken off"]),
+        ("ncm", "cdc_ncm", "qemu_arm64", "", ["--device-expect=ncm: blocks of several frames both ways"]),
+        ("ecm", "cdc_ether", "qemu_arm64", "_from_arm64", []),
+        ("ncm", "cdc_ncm", "qemu_x86_64", "_from_x86", []),
     ]
 ]

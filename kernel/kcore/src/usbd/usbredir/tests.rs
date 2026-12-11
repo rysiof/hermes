@@ -287,6 +287,42 @@ fn bulk_both_ways_and_an_in_kept_until_there_is_data() {
 }
 
 #[test]
+fn more_ins_than_there_is_room_for_hold_the_guest_back_and_are_answered_in_order() {
+    // Linux's usbnet keeps dozens of INs waiting; this bridge has room for 8. None may be answered out of
+    // turn, not even refused, or QEMU's USB core asserts.
+    let mut bench: Bench<CdcAcm<1024, 1024>, 4096> = Bench::new(CdcAcm::new(), "ACM");
+    bench.guest.take();
+    bench.plugged_in();
+    let mut many = Vec::new();
+    for id in 100..112u64 {
+        many.extend(bulk(id, 0x82, 512, &[]));
+    }
+    many.extend(bulk(200, 0x01, 2, b"hi"));
+    bench.send(&many);
+    assert!(bench.guest.take().is_empty());
+    assert!(bench.bridge.is_holding());
+    assert_eq!(bench.bridge.counts().refused, 0);
+    let mut answered = Vec::new();
+    for round in 0..12u8 {
+        bench.class.write(&[round; 3]);
+        bench.poll();
+        for packet in bench.guest.take() {
+            answered.push((packet.id, packet.body[1]));
+        }
+    }
+    let ins: Vec<_> = answered.iter().filter(|(id, _)| *id < 200).collect();
+    assert_eq!(ins.len(), 12);
+    assert!(
+        ins.iter()
+            .enumerate()
+            .all(|(at, (id, status))| *id == 100 + at as u64 && *status == SUCCESS)
+    );
+    // The OUT behind them went through once they'd all had room.
+    assert!(answered.contains(&(200, SUCCESS)));
+    assert!(!bench.bridge.is_holding());
+}
+
+#[test]
 fn an_out_the_device_has_no_room_for_holds_the_guest_back() {
     // Room for one packet of 512 at a time.
     let mut bench: Bench<CdcAcm<512, 64>, 4096> = Bench::new(CdcAcm::new(), "ACM");

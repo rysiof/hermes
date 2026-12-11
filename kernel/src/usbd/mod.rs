@@ -7,8 +7,8 @@
 //! - `UDC_USBREDIR`, a controller whose bus is usbredir's protocol on a UART, for QEMU's `usb-redir` in
 //!   another machine to plug into one of its host controllers.
 //!
-//! The classes are those Kconfig turns on, in this order: CDC ACM ([`cdc_acm`]), a HID keyboard ([`hid`]) and
-//! mass storage on a RAM disk ([`msc`]). Each has its own functions for the application, which take the
+//! The classes are those Kconfig turns on, in this order: CDC ACM ([`cdc_acm`]), a HID keyboard ([`hid`]),
+//! mass storage on a RAM disk ([`msc`]), and Ethernet links by CDC ECM ([`cdc_ecm`]) and NCM ([`cdc_ncm`]). Each has its own functions for the application, which take the
 //! stack's lock for as long as they need it, and tell the controller something may have changed.
 //!
 //! ```ignore
@@ -24,6 +24,10 @@ pub use hermes_kcore::usbd::{Device, Identity, Speed};
 
 #[cfg(CONFIG_USBD_CDC_ACM_CLASS)]
 pub mod cdc_acm;
+#[cfg(CONFIG_USBD_CDC_ECM_CLASS)]
+pub mod cdc_ecm;
+#[cfg(CONFIG_USBD_CDC_NCM_CLASS)]
+pub mod cdc_ncm;
 #[cfg(CONFIG_USBD_HID_SUPPORT)]
 pub mod hid;
 #[cfg(CONFIG_USBD_MSC_CLASS)]
@@ -38,7 +42,9 @@ pub mod virtual_bus;
 /// The classes there are, in the order the device has them.
 const CLASSES: usize = cfg!(CONFIG_USBD_CDC_ACM_CLASS) as usize
     + cfg!(CONFIG_USBD_HID_SUPPORT) as usize
-    + cfg!(CONFIG_USBD_MSC_CLASS) as usize;
+    + cfg!(CONFIG_USBD_MSC_CLASS) as usize
+    + cfg!(CONFIG_USBD_CDC_ECM_CLASS) as usize
+    + cfg!(CONFIG_USBD_CDC_NCM_CLASS) as usize;
 
 /// Why the stack couldn't start.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -59,6 +65,10 @@ pub(crate) struct Functions {
     pub keyboard: hid::Keyboard,
     #[cfg(CONFIG_USBD_MSC_CLASS)]
     pub msc: msc::Disk,
+    #[cfg(CONFIG_USBD_CDC_ECM_CLASS)]
+    pub ecm: cdc_ecm::Ecm,
+    #[cfg(CONFIG_USBD_CDC_NCM_CLASS)]
+    pub ncm: cdc_ncm::Ncm,
 }
 
 impl Functions {
@@ -70,6 +80,10 @@ impl Functions {
             keyboard: hid::Keyboard::new(),
             #[cfg(CONFIG_USBD_MSC_CLASS)]
             msc: msc::new_disk(),
+            #[cfg(CONFIG_USBD_CDC_ECM_CLASS)]
+            ecm: cdc_ecm::new(),
+            #[cfg(CONFIG_USBD_CDC_NCM_CLASS)]
+            ncm: cdc_ncm::new(),
         }
     }
 
@@ -82,6 +96,10 @@ impl Functions {
             &mut self.keyboard,
             #[cfg(CONFIG_USBD_MSC_CLASS)]
             &mut self.msc,
+            #[cfg(CONFIG_USBD_CDC_ECM_CLASS)]
+            &mut self.ecm,
+            #[cfg(CONFIG_USBD_CDC_NCM_CLASS)]
+            &mut self.ncm,
         ];
         f(&mut classes)
     }
@@ -139,6 +157,11 @@ pub(crate) fn wait_for_kick(millis: u64) {
 /// Tells whoever's waiting on a class that the controller's moved something.
 pub(crate) fn moved() {
     MOVED.give();
+    // The network stack's links have no thread of their own to be woken by.
+    #[cfg(CONFIG_USBD_CDC_ECM_CLASS)]
+    cdc_ecm::moved();
+    #[cfg(CONFIG_USBD_CDC_NCM_CLASS)]
+    cdc_ncm::moved();
 }
 
 /// Waits until `ready` says so, looking each time the controller moves something and at least every

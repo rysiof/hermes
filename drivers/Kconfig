@@ -925,6 +925,16 @@ config UDC_USBREDIR_BUFFER_SIZE
 	  refused. The host stack's are 8 KiB at most; QEMU joins several of a
 	  host's into one when it can.
 
+config UDC_USBREDIR_PENDING
+	int "IN transfers the guest can have waiting at once"
+	default 8
+	depends on UDC_USBREDIR
+	help
+	  More than this hold the guest back until one's answered. Linux's
+	  usbnet keeps some 60 waiting on a network device's bulk IN
+	  endpoint, and a guest held back with them all waiting can't send
+	  what they're waiting for: a network device needs 64.
+
 config DISPLAY
 	bool "Displays"
 	default y

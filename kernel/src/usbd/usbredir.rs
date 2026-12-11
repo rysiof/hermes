@@ -14,7 +14,7 @@ use crate::uart::IrqUart;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 #[cfg(not(target_has_atomic = "ptr"))]
 use hermes_arch_api::atomic::*;
-use hermes_drivers::serial::Uart;
+use hermes_drivers::serial::{Uart, UartIrq};
 use hermes_kcore::buf::ring_buffer::RingBuffer;
 pub use hermes_kcore::usbd::usbredir::Counts;
 use hermes_kcore::usbd::usbredir::Sink;
@@ -46,7 +46,10 @@ const RX_SIZE: usize = hermes_config::UDC_USBREDIR_RX_SIZE as usize;
 /// The largest transfer either way, and its header.
 const BUFFER: usize = hermes_config::UDC_USBREDIR_BUFFER_SIZE as usize;
 
-pub(crate) type Bridge = hermes_kcore::usbd::usbredir::Bridge<BUFFER>;
+/// How many IN transfers can wait.
+const PENDING: usize = hermes_config::UDC_USBREDIR_PENDING as usize;
+
+pub(crate) type Bridge = hermes_kcore::usbd::usbredir::Bridge<BUFFER, PENDING>;
 
 static DEVICE: Device = Device::new(hermes_dt::chosen::usbredir_uart::REG_ADDR);
 crate::uart_port!(
@@ -63,21 +66,38 @@ crate::uart_port!(
 static RX: KCell<RingBuffer<RX_SIZE>> = KCell::new(RingBuffer::new());
 static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 static STARTED: AtomicBool = AtomicBool::new(false);
+/// The ring was full, and the receive interrupt's off.
+static PAUSED: AtomicBool = AtomicBool::new(false);
 
 /// The receive interrupt's handler, and what [`start`] calls once itself: the kernel lock's held from the
 /// first read to the last put, so that the interrupt can't come between a byte read here and its put, and
 /// put the bytes after it first.
-fn on_interrupt(uart: &IrqUart<Device>) {
+fn on_interrupt(_uart: &IrqUart<Device>) {
+    drain();
+}
+
+/// Moves what the UART has into the ring, as much as there's room for. With the ring full, what's left stays
+/// in the UART's FIFO and the receive interrupt's turned off until the thread has made room, so that QEMU
+/// stops taking bytes from the socket rather than this losing them: a guest such as Linux sends a network
+/// device's frames faster than the thread takes them, and a byte lost is the protocol lost.
+fn drain() {
     let mut chunk = [0; 32];
     let mut any = false;
     let mut guard = KernelGuard::lock();
     loop {
-        let (count, _stop) = uart.fifo_read(&mut chunk);
+        let ring = RX.get(&mut guard.token);
+        let room = ring.space().min(chunk.len());
+        if room == 0 {
+            DEVICE.rx_irq(false);
+            PAUSED.store(true, Ordering::Release);
+            break;
+        }
+        let (count, _stop) = DEVICE.fifo_read(&mut chunk[..room]);
         if count == 0 {
             break;
         }
         any = true;
-        let put = RX.get(&mut guard.token).put(&chunk[..count]);
+        let put = ring.put(&chunk[..count]);
         if put < count {
             OVERRUNS.fetch_add((count - put) as u32, Ordering::Relaxed);
         }
@@ -88,7 +108,16 @@ fn on_interrupt(uart: &IrqUart<Device>) {
     }
 }
 
-/// Bytes lost to a full ring: none, unless something holds the thread up for far too long.
+/// Once the thread's made room in a ring that was full, the UART's let go on.
+fn resume() {
+    if PAUSED.swap(false, Ordering::AcqRel) {
+        DEVICE.rx_irq(true);
+        // What waited in the FIFO, which a CMSDK UART won't interrupt for.
+        drain();
+    }
+}
+
+/// Bytes lost to a full ring: none, as a full ring holds the UART back.
 pub fn overruns() -> u32 {
     OVERRUNS.load(Ordering::Relaxed)
 }
@@ -96,6 +125,11 @@ pub fn overruns() -> u32 {
 /// What the bridge has done so far.
 pub fn counts() -> Counts {
     lock().bridge.counts()
+}
+
+/// Whether the guest is being held back: an OUT the device has no room for, or more INs than can wait.
+pub fn is_holding() -> bool {
+    lock().bridge.is_holding()
 }
 
 /// Whether the guest has been told the device is there.
@@ -142,6 +176,9 @@ fn step() -> bool {
                 let mut guard = KernelGuard::lock();
                 RX.get(&mut guard.token).skip(used);
             }
+            if used > 0 {
+                resume();
+            }
             let (before, held) = (bridge.counts(), bridge.is_holding());
             bridge.poll(device, classes, &mut Line);
             let progressed = used > 0 || bridge.counts() != before || bridge.is_holding() != held;
@@ -158,6 +195,11 @@ fn run() {
     loop {
         if step() {
             moved();
+        }
+        #[cfg(CONFIG_USBD_CDC_NCM_CLASS)]
+        if super::cdc_ncm::gathering() {
+            wait_for_kick(super::cdc_ncm::GATHER_MS);
+            continue;
         }
         wait_for_kick(10);
     }

@@ -201,6 +201,7 @@ impl Device {
         for (index, class) in classes.iter_mut().enumerate() {
             let count = class.interfaces();
             class.bound(device.interfaces);
+            class.at_speed(speed);
             if usize::from(device.interfaces) + usize::from(count) > MAX_INTERFACES {
                 return Err(BindError::TooManyInterfaces);
             }

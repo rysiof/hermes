@@ -53,6 +53,40 @@ config DISK_RAM_VOLUME_SIZE
 	default 64
 	depends on USBD_MSC_CLASS
 
+config USBD_CDC_ECM_CLASS
+	bool "CDC ECM: an Ethernet link to the host"
+	depends on NETWORKING
+	help
+	  Zephyr's usbd_cdc_ecm: a frame a bulk transfer each way, as an
+	  interface of the network stack. See docs/DESIGN.md section 7.77.
+
+config USBD_CDC_NCM_CLASS
+	bool "CDC NCM: an Ethernet link to the host, in NTB16 blocks"
+	depends on NETWORKING
+	help
+	  Zephyr's usbd_cdc_ncm: several frames to a bulk transfer, in
+	  NCM's transfer blocks, as an interface of the network stack.
+
+config USBD_CDC_NCM_NTB_IN_SIZE
+	int "The longest block to the host"
+	range 2048 65535
+	default 8192
+	depends on USBD_CDC_NCM_CLASS
+	help
+	  dwNtbInMaxSize. Two are kept, one being sent while frames gather in
+	  the other. Zephyr's is 2048, one frame a block; a host may ask for
+	  less, but not less than 2048. Not in Zephyr.
+
+config USBD_CDC_NCM_MAX_DGRAM_PER_NTB
+	int "The most datagrams taken from one block from the host"
+	range 0 65535
+	default 8
+	depends on USBD_CDC_NCM_CLASS
+	help
+	  wNtbOutMaxDatagrams; 0 for no limit. Zephyr's default is 2, as it
+	  copies each block's datagrams out before it takes the next; here
+	  they're read from the block in place.
+
 endif
 
 endmenu
