@@ -30,7 +30,6 @@ const URXD_BRK: u32 = 1 << 11;
 const URXD_PRERR: u32 = 1 << 10;
 const UCR1_UARTEN: u32 = 1 << 0;
 const UCR1_RRDYEN: u32 = 1 << 9;
-const UCR1_TRDYEN: u32 = 1 << 13;
 const UCR2_SRST: u32 = 1 << 0;
 const UCR2_RXEN: u32 = 1 << 1;
 const UCR2_TXEN: u32 = 1 << 2;
@@ -141,6 +140,8 @@ impl Uart for ImxIuart {
 mod irq {
     use super::*;
     use crate::serial::{RxStop, UartIrq};
+
+    const UCR1_TRDYEN: u32 = 1 << 13;
 
     impl UartIrq for ImxIuart {
         const TX_FIFO: usize = 32;
