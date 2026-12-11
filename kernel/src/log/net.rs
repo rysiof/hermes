@@ -4,8 +4,11 @@
 //! The server is `CONFIG_LOG_BACKEND_NET_SERVER`, `192.0.2.1:514`, `[2001:db8::1]:514` or an address alone for
 //! port 514, or what [`set_server`] says, as Zephyr's `log_backend_net_set_addr`. Until there's one, and while
 //! the network can't take a message, messages are lost and counted: a logger isn't why anything else fails.
-//! Sending blocks, so this runs on the log thread alone, which is why it needs deferred mode, and never in a
-//! panic. TCP, structured data, and a host name from DHCP are *absent*.
+//! A message is handed to the socket without waiting, as Zephyr's is with `ZSOCK_MSG_DONTWAIT`: one the socket has
+//! no room for there and then is dropped and counted, so a link that's down, or a neighbour that never answers,
+//! costs messages and not the log thread's time, and the console's backend behind it goes on as before. It still
+//! takes the network's lock, so it runs on the log thread alone, which is why it needs deferred mode, and never in
+//! a panic. TCP, structured data, and a host name from DHCP are *absent*.
 
 use super::backend::Backend;
 use super::{KCell, KernelGuard};
@@ -26,9 +29,6 @@ const _: () = assert!(BUFFER >= 64);
 pub const PORT: u16 = 514;
 /// RFC 5424's HOSTNAME, `CONFIG_LOG_BACKEND_NET_HOSTNAME`.
 const HOSTNAME: &str = hermes_config::LOG_BACKEND_NET_HOSTNAME;
-
-/// How long a message may take to go before it's given up on.
-const SEND_TIMEOUT: Timeout = Timeout::from_millis(1000);
 
 static LOST: AtomicU32 = AtomicU32::new(0);
 static SENT: AtomicU32 = AtomicU32::new(0);
@@ -63,7 +63,7 @@ pub fn lost() -> u32 {
     LOST.load(Ordering::Relaxed)
 }
 
-/// How many have been handed to the network.
+/// How many have been handed to the network, which may yet drop them, as UDP may.
 pub fn sent() -> u32 {
     SENT.load(Ordering::Relaxed)
 }
@@ -102,10 +102,9 @@ impl Backend for NetBackend {
             let any = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
             *slot = UdpSocket::bind(any).ok();
         }
-        // Until it's gone, so that what `sent` counts has left, and a burst can't outrun the socket's queue.
-        let sent = slot.as_ref().is_some_and(|socket| {
-            socket.send_to(message.as_bytes(), to, SEND_TIMEOUT).is_ok() && socket.flush(SEND_TIMEOUT).is_ok()
-        });
+        let sent = slot
+            .as_ref()
+            .is_some_and(|socket| socket.send_to(message.as_bytes(), to, Timeout::NoWait).is_ok());
         if sent {
             SENT.fetch_add(1, Ordering::Relaxed);
         } else {

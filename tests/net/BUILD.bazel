@@ -912,3 +912,18 @@ hermes_test(
     timeout_secs = 200,
     deps = ["//drivers"],
 )
+
+# The syslog backend with its server unanswered: console logging isn't held up by it. See docs/DESIGN.md §7.76.
+hermes_test(
+    name = "syslog_unreachable",
+    srcs = ["syslog_unreachable.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "syslog_unreachable.conf",
+    net_peer = True,
+    overlay = "net.overlay",
+    qemu_args = _SLIRP,
+    size = "medium",
+    timeout_secs = 200,
+    deps = ["//drivers"],
+)
