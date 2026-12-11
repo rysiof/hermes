@@ -329,6 +329,9 @@ impl Device {
     /// A bus reset: back to the default state at address 0, with no configuration.
     pub fn reset(&mut self, classes: &mut [&mut dyn Class]) {
         self.deconfigure(classes);
+        for class in classes.iter_mut() {
+            class.reset();
+        }
         self.state = State::Default;
         self.address = 0;
         self.pending_address = None;

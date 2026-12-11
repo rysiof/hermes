@@ -1,4 +1,5 @@
 load("@rules_python//python:defs.bzl", "py_test")
+load("//build:boot.bzl", "hermes_signed_image")
 load("//build:defs.bzl", "hermes_image", "hermes_test")
 load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS_WITH_RAM")
 
@@ -174,3 +175,49 @@ hermes_image(
         ("ncm", "cdc_ncm", "qemu_x86_64", "_from_x86", []),
     ]
 ]
+
+# DFU on the board with the bootloader's slots, from the run-time mode.
+hermes_image(
+    name = "dfu_device",
+    srcs = ["dfu_device.rs"],
+    boards = ["qemu_arm64"],
+    conf = "dfu_device.conf",
+    overlay = "usbredir.overlay",
+)
+
+# What's downloaded: the device's own image, signed as version 2.3.4.
+hermes_signed_image(
+    name = "dfu_image",
+    image = ":dfu_device_qemu_arm64",
+    version = "2.3.4",
+)
+
+# dfu-util, built from its source, takes the device through Linux's usbfs: the image down into the secondary
+# slot, where the device checks it and asks the bootloader for it, and back up.
+py_test(
+    name = "linux_dfu",
+    size = "medium",
+    srcs = ["//tools/linux_host:linux_host.py"],
+    args = ["'{}'".format(argument) for argument in [
+        "--device=$(rootpath :dfu_device_qemu_arm64)",
+        "--init=$(rootpath linux_dfu.sh)",
+        "--program=stat",
+        "--program=grep",
+        "--program-file=/usr/bin/dfu-util=$(rootpath @dfu_util//:dfu-util)",
+        "--file=/image.bin=$(rootpath :dfu_image)",
+        "--device-expect=dfu: enabled, in the DFU mode false",
+        "--device-expect=dfu: detached, and in the DFU mode after the reset",
+        "--device-expect=dfu: image 2.3.4 of",
+        "--device-expect=dfu: the bootloader is asked for it at the next boot",
+        "--device-expect=dfu: the next boot will Ok(Test)",
+    ]],
+    data = [
+        "linux_dfu.sh",
+        ":dfu_device_qemu_arm64",
+        ":dfu_image",
+        "@dfu_util//:dfu-util",
+    ],
+    main = "//tools/linux_host:linux_host.py",
+    tags = ["linux_host"],
+    deps = ["//tools/linux_host:lib"],
+)

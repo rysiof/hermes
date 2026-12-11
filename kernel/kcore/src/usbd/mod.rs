@@ -16,6 +16,7 @@ pub mod cdc_ecm;
 pub mod cdc_ncm;
 pub mod desc;
 pub mod device;
+pub mod dfu;
 pub mod hid;
 pub mod host;
 pub mod msc;
@@ -140,6 +141,9 @@ pub trait Class {
     fn alternates(&self, _interface: u8) -> u8 {
         1
     }
+    /// A bus reset, after [`Class::configured`]`(false)` if it was configured: DFU's run-time mode ends at
+    /// one.
+    fn reset(&mut self) {}
     /// Its configuration was chosen, or taken away by a reset or SET_CONFIGURATION(0).
     fn configured(&mut self, _on: bool) {}
     /// SET_INTERFACE: one of its interfaces has another setting, which [`Class::alternates`] allows.

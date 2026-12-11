@@ -332,12 +332,20 @@ for board in "${boards[@]}"; do
                 --//build:app_overlay=//tests/usbd:acm_device_overlay \
                 "--//build:kconfig_extra=${usbd},UART_INTERRUPT_DRIVEN=y,UDC_USBREDIR=y,FILE_SYSTEM=y" \
                 //kernel:kernel || status=1
-            # The network classes of §7.77, with the stack they're links of.
+            # The classes of §7.77: the network classes, with the stack they're links of, and DFU, with no images
+            # but where the board has the bootloader's slots.
             bazel build --config=lint --keep_going \
                 "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
                 --//build:app_overlay=//tests/usbd:acm_device_overlay \
-                "--//build:kconfig_extra=UDC_DRIVER=y,USB_DEVICE_STACK_NEXT=y,UART_INTERRUPT_DRIVEN=y,UDC_USBREDIR=y,NETWORKING=y,NET_IPV4=y,NET_TCP=y,NET_SOCKETS=y,USBD_CDC_ECM_CLASS=y,USBD_CDC_NCM_CLASS=y" \
+                "--//build:kconfig_extra=UDC_DRIVER=y,USB_DEVICE_STACK_NEXT=y,UART_INTERRUPT_DRIVEN=y,UDC_USBREDIR=y,NETWORKING=y,NET_IPV4=y,NET_TCP=y,NET_SOCKETS=y,USBD_CDC_ECM_CLASS=y,USBD_CDC_NCM_CLASS=y,USBD_DFU=y" \
                 //kernel:kernel || status=1
+            if [[ "${board}" == qemu_arm64 ]]; then
+                bazel build --config=lint --keep_going \
+                    "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                    --//build:app_overlay=//tests/usbd:acm_device_overlay \
+                    "--//build:kconfig_extra=UDC_DRIVER=y,USB_DEVICE_STACK_NEXT=y,UART_INTERRUPT_DRIVEN=y,UDC_USBREDIR=y,USBD_DFU=y,BOOTLOADER_MCUBOOT=y,IMG_MANAGER=y" \
+                    //kernel:kernel || status=1
+            fi
             # The shell has the console's input, which a UART driven by interrupts can't share.
             bazel build --config=lint --keep_going \
                 "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \

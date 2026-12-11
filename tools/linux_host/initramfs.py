@@ -95,9 +95,10 @@ class Archive:
         mode = stat.S_IMODE(os.stat(os.path.realpath(source)).st_mode)
         self.file(path or source, data, mode | 0o444)
 
-    def program(self, name):
-        path = name if name.startswith("/") else _which(name)
-        self.copy(path)
+    def program(self, name, at=None):
+        """A program by its name on this host, or its path, at its own path or `at`, with its libraries."""
+        path = name if "/" in name else _which(name)
+        self.copy(path, at)
         for library in libraries(path):
             self.copy(library)
 
@@ -132,9 +133,10 @@ def _which(name):
     raise Missing(f"no program {name} on this host")
 
 
-def build(init_script, programs, modules, output, extra_files=()):
+def build(init_script, programs, modules, output, extra_files=(), extra_programs=()):
     """Writes the gzipped initramfs to `output`: `programs` by name, `modules` by name with what they depend
-    on, listed in load order in `/modules`, and `init_script` as `/init`."""
+    on, listed in load order in `/modules`, and `init_script` as `/init`. `extra_files` are (path in the
+    image, a file here) and `extra_programs` (path in the image, a program here), with its libraries."""
     archive = Archive()
     for directory in ("dev", "proc", "sys", "tmp", "run"):
         archive.directory(directory)
@@ -146,8 +148,10 @@ def build(init_script, programs, modules, output, extra_files=()):
         archive.copy(path, name)
         loaded.append("/" + name)
     archive.file("modules", ("\n".join(loaded) + "\n").encode())
-    for path, data in extra_files:
-        archive.file(path, data)
+    for at, source in extra_files:
+        archive.copy(source, at)
+    for at, source in extra_programs:
+        archive.program(source, at)
     with open(init_script, "rb") as script:
         archive.file("init", script.read(), 0o755)
     with open(output, "wb") as out:

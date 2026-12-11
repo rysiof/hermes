@@ -9,7 +9,8 @@ Linux machine's console is shown as `linux: ...` lines and the device's as `devi
 the script said PASS, nothing said FAIL or panicked, and the device printed each `--device-expect`.
 
 Usage: linux_host.py --device <hermes_image script> --init <script> [--module name ...] [--program name ...]
-       [--device-expect line ...] [--append key=value ...] [--timeout seconds]
+       [--program-file path=file ...] [--file path=file ...] [--device-expect line ...] [--append key=value ...]
+       [--timeout seconds]
 """
 
 import argparse
@@ -52,6 +53,10 @@ def main():
     parser.add_argument("--init", required=True)
     parser.add_argument("--module", action="append", default=[])
     parser.add_argument("--program", action="append", default=[])
+    parser.add_argument(
+        "--program-file", action="append", default=[], help="A program built here, PATH_IN_IMAGE=FILE, with its libraries."
+    )
+    parser.add_argument("--file", action="append", default=[], help="A file for the init script, PATH_IN_IMAGE=FILE.")
     parser.add_argument("--device-expect", action="append", default=[])
     parser.add_argument("--append", action="append", default=[])
     parser.add_argument("--timeout", type=float, default=240)
@@ -60,7 +65,14 @@ def main():
     scratch = tempfile.mkdtemp(prefix="linux_host.", dir=os.environ.get("TEST_TMPDIR"))
     image = os.path.join(scratch, "initramfs.gz")
     try:
-        initramfs.build(args.init, PROGRAMS + args.program, args.module, image)
+        initramfs.build(
+            args.init,
+            PROGRAMS + args.program,
+            args.module,
+            image,
+            extra_files=[pair.split("=", 1) for pair in args.file],
+            extra_programs=[pair.split("=", 1) for pair in args.program_file],
+        )
         kernel = initramfs.kernel()
     except initramfs.Missing as missing:
         print(f"FAIL: {missing}", flush=True)

@@ -8,7 +8,8 @@
 //!   another machine to plug into one of its host controllers.
 //!
 //! The classes are those Kconfig turns on, in this order: CDC ACM ([`cdc_acm`]), a HID keyboard ([`hid`]),
-//! mass storage on a RAM disk ([`msc`]), and Ethernet links by CDC ECM ([`cdc_ecm`]) and NCM ([`cdc_ncm`]). Each has its own functions for the application, which take the
+//! mass storage on a RAM disk ([`msc`]), Ethernet links by CDC ECM ([`cdc_ecm`]) and NCM ([`cdc_ncm`]), and
+//! DFU ([`dfu`]). Each has its own functions for the application, which take the
 //! stack's lock for as long as they need it, and tell the controller something may have changed.
 //!
 //! ```ignore
@@ -28,6 +29,8 @@ pub mod cdc_acm;
 pub mod cdc_ecm;
 #[cfg(CONFIG_USBD_CDC_NCM_CLASS)]
 pub mod cdc_ncm;
+#[cfg(CONFIG_USBD_DFU)]
+pub mod dfu;
 #[cfg(CONFIG_USBD_HID_SUPPORT)]
 pub mod hid;
 #[cfg(CONFIG_USBD_MSC_CLASS)]
@@ -44,7 +47,8 @@ const CLASSES: usize = cfg!(CONFIG_USBD_CDC_ACM_CLASS) as usize
     + cfg!(CONFIG_USBD_HID_SUPPORT) as usize
     + cfg!(CONFIG_USBD_MSC_CLASS) as usize
     + cfg!(CONFIG_USBD_CDC_ECM_CLASS) as usize
-    + cfg!(CONFIG_USBD_CDC_NCM_CLASS) as usize;
+    + cfg!(CONFIG_USBD_CDC_NCM_CLASS) as usize
+    + cfg!(CONFIG_USBD_DFU) as usize;
 
 /// Why the stack couldn't start.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -69,6 +73,8 @@ pub(crate) struct Functions {
     pub ecm: cdc_ecm::Ecm,
     #[cfg(CONFIG_USBD_CDC_NCM_CLASS)]
     pub ncm: cdc_ncm::Ncm,
+    #[cfg(CONFIG_USBD_DFU)]
+    pub dfu: dfu::Class,
 }
 
 impl Functions {
@@ -84,6 +90,8 @@ impl Functions {
             ecm: cdc_ecm::new(),
             #[cfg(CONFIG_USBD_CDC_NCM_CLASS)]
             ncm: cdc_ncm::new(),
+            #[cfg(CONFIG_USBD_DFU)]
+            dfu: dfu::new(),
         }
     }
 
@@ -100,6 +108,8 @@ impl Functions {
             &mut self.ecm,
             #[cfg(CONFIG_USBD_CDC_NCM_CLASS)]
             &mut self.ncm,
+            #[cfg(CONFIG_USBD_DFU)]
+            &mut self.dfu,
         ];
         f(&mut classes)
     }

@@ -87,6 +87,51 @@ config USBD_CDC_NCM_MAX_DGRAM_PER_NTB
 	  copies each block's datagrams out before it takes the next; here
 	  they're read from the block in place.
 
+menuconfig USBD_DFU
+	bool "DFU: Device Firmware Upgrade, 1.1"
+	help
+	  Zephyr's usbd_dfu: the run-time mode's DFU_DETACH, and the DFU
+	  mode's downloads and uploads, DFU 1.1's state machine. See
+	  docs/DESIGN.md section 7.77.
+
+if USBD_DFU
+
+config USBD_DFU_ENABLE_UPLOAD
+	bool "Allow images to be uploaded to the host"
+	default y
+
+config USBD_DFU_MANIFESTATION_TOLERANT
+	bool "The device answers after manifestation"
+	default y
+
+config USBD_DFU_TRANSFER_SIZE
+	int "wTransferSize: the most bytes a block may be"
+	default 512
+	range 64 512
+	help
+	  Zephyr's goes to 1024; here a control transfer's data is 512 bytes
+	  at most.
+
+config USBD_DFU_POLLTIMEOUT
+	int "bwPollTimeout, in milliseconds"
+	default 10
+	range 0 1000
+
+config USBD_DFU_FLASH
+	bool "The flash backend"
+	default y
+	depends on IMG_MANAGER
+
+config USBD_DFU_FLASH_SLOT1
+	bool "The secondary slot, image-1, by flash_img"
+	default y
+	depends on USBD_DFU_FLASH
+	help
+	  Zephyr's default is the primary slot; under the bootloader here the
+	  running image is the primary's, so the secondary is what's written.
+
+endif
+
 endif
 
 endmenu

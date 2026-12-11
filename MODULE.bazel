@@ -207,6 +207,25 @@ http_archive(
     urls = ["https://downloads.sourceforge.net/project/linuxptp/v4.2/linuxptp-4.2.tgz"],
 )
 
+# dfu-util, the reference DFU host, built from source by the host's C compiler against the host's libusb (whose
+# header comes from libusb's own source, as no -devel package is installed), to run in the Linux machine of
+# tools/linux_host as the other end of the DFU class: see third_party/dfu_util and docs/DESIGN.md §7.77.
+http_archive(
+    name = "dfu_util",
+    build_file = "//third_party/dfu_util:dfu_util.BUILD",
+    sha256 = "b4b53ba21a82ef7e3d4c47df2952adf5fa494f499b6b0b57c58c5d04ae8ff19e",
+    strip_prefix = "dfu-util-0.11",
+    urls = ["https://dfu-util.sourceforge.net/releases/dfu-util-0.11.tar.gz"],
+)
+
+http_archive(
+    name = "libusb_headers",
+    build_file = "//third_party/dfu_util:libusb_headers.BUILD",
+    sha256 = "ffaa41d741a8a3bee244ac8e54a72ea05bf2879663c098c82fc5757853441575",
+    strip_prefix = "libusb-1.0.27",
+    urls = ["https://github.com/libusb/libusb/releases/download/v1.0.27/libusb-1.0.27.tar.bz2"],
+)
+
 # Eclipse Leshan's LwM2M server, for the LwM2M client to register with: see tools/modem_peer/leshan.py.
 http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 
