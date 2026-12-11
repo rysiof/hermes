@@ -9154,7 +9154,7 @@ What Linux turned up, which §7.64's host never had:
 | Isochronous endpoints: loopback's third pair, UAC2 (`USBD_AUDIO2_CLASS`) | *absent* | Neither the device stack nor the usbredir bridge carries them (§7.64); QEMU's `usb-redir` does, by its iso streams, which the bridge refuses. UAC2 needs that first |
 | DWC2 as a host on rpi_4b (`UHC_DWC2`) | *absent* | QEMU's `raspi4b` has a `dwc2-usb` with a USB bus a `usb-kbd` can go on, so it could run; not done in this round |
 
-What's tried: the eight `linux_` tests, 5 times each, every `tests/usbd` and `tests/usb` test as before, and
+What's tried: the seven `linux_` tests, 5 times each, every `tests/usbd` and `tests/usb` test as before, and
 `//kernel/kcore:kcore_usbd_test`. Mutations: `ci/mutation_test.py usb2:`, 34, 7 of them against Linux.
 
 ## 8. Physical boards
