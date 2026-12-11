@@ -4,7 +4,9 @@
 //! The server says it will echo (RFC 857) and suppress go-ahead (RFC 858) as soon as a client connects, which puts
 //! a client like `telnet` into character mode, so that the shell's own line editing works. Other options are
 //! refused: `DO x` gets `WONT x` and `WILL x` gets `DONT x`. A request for what's already so isn't answered, as RFC
-//! 854 asks, so that two ends can't answer each other for ever. Subnegotiations are skipped whole.
+//! 854 asks, so that two ends can't answer each other for ever; a request to stop echoing or suppressing go-ahead
+//! is accepted with `WONT`, as RFC 854 requires and Zephyr's backend does, and the shell then echoes nothing that's
+//! typed. Subnegotiations are skipped whole.
 //!
 //! In data, `IAC IAC` is a 255; going out, a 255 is doubled. A carriage return is the end of a line whatever comes
 //! after it, so the `NUL` or `LF` that RFC 854 has follow it is dropped: the shell sees one Enter for `CR LF`.
@@ -50,15 +52,61 @@ pub enum Input {
     Reply([u8; 3]),
 }
 
-/// One connection's receiving side.
+/// One connection's receiving side, and the two options the server has on, which start on, by the greeting.
 #[derive(Clone, Copy, Debug)]
 pub struct Decoder {
     state: State,
+    echo: bool,
+    sga: bool,
 }
 
 impl Decoder {
     pub const fn new() -> Self {
-        Self { state: State::Data }
+        Self {
+            state: State::Data,
+            echo: true,
+            sga: true,
+        }
+    }
+
+    /// Whether the server echoes what's typed, as it does until the client says `DONT ECHO`.
+    pub const fn echo(&self) -> bool {
+        self.echo
+    }
+
+    /// Whether go-ahead is suppressed, until the client says `DONT SUPPRESS-GO-AHEAD`.
+    pub const fn suppress_go_ahead(&self) -> bool {
+        self.sga
+    }
+
+    /// The answer to a request about an option, if one's due, with the server's own options changed as asked. Echo
+    /// and suppressing go-ahead are the server's to do, and nothing else.
+    fn reply(&mut self, verb: u8, option: u8) -> Option<u8> {
+        let ours = match option {
+            ECHO => Some(&mut self.echo),
+            SGA => Some(&mut self.sga),
+            _ => None,
+        };
+        match (verb, ours) {
+            // Asked for what's already so: no answer, or the two ends could go round for ever (RFC 854).
+            (DO, Some(on)) if *on => None,
+            (DO, Some(on)) => {
+                *on = true;
+                Some(WILL)
+            }
+            (DO, None) => Some(WONT),
+            // Asked to stop: a request to disable an option is always accepted, and confirmed once.
+            (DONT, Some(on)) if *on => {
+                *on = false;
+                Some(WONT)
+            }
+            (DONT, _) => None,
+            // The client offering to do something: suppressing go-ahead is welcome, and nothing else is.
+            (WILL, _) if option == SGA => Some(DO),
+            (WILL, _) => Some(DONT),
+            // It won't: nothing was asked of it.
+            _ => None,
+        }
     }
 
     /// Takes the next byte from the client.
@@ -98,7 +146,7 @@ impl Decoder {
             }
             State::Option(verb) => {
                 self.state = State::Data;
-                match reply(verb, byte) {
+                match self.reply(verb, byte) {
                     Some(answer) => Input::Reply([IAC, answer, byte]),
                     None => Input::None,
                 }
@@ -123,24 +171,6 @@ impl Decoder {
 impl Default for Decoder {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-/// The answer to a request about an option, if one's due. Echo and suppressing go-ahead are on, and nothing else.
-fn reply(verb: u8, option: u8) -> Option<u8> {
-    let ours = option == ECHO || option == SGA;
-    match verb {
-        // Already so, by the greeting: no answer, or the two ends could go round for ever.
-        DO if ours => None,
-        DO => Some(WONT),
-        // The client asking to turn off what we do: we won't run without it, and say so.
-        DONT if ours => Some(WILL),
-        DONT => None,
-        // The client offering to do something: suppressing go-ahead is welcome, and nothing else is.
-        WILL if option == SGA => Some(DO),
-        WILL => Some(DONT),
-        // It won't: nothing was asked of it.
-        _ => None,
     }
 }
 
@@ -193,7 +223,26 @@ mod tests {
         let (_, replies) = run(&[
             IAC, DO, ECHO, IAC, DO, SGA, IAC, WILL, 31, IAC, WILL, SGA, IAC, DONT, ECHO, IAC, WONT, 5,
         ]);
-        assert_eq!(replies, [[IAC, DONT, 31], [IAC, DO, SGA], [IAC, WILL, ECHO]]);
+        assert_eq!(replies, [[IAC, DONT, 31], [IAC, DO, SGA], [IAC, WONT, ECHO]]);
+    }
+
+    #[test]
+    fn a_request_to_stop_is_accepted_and_confirmed_once() {
+        let mut decoder = Decoder::new();
+        let mut replies = Vec::new();
+        for &byte in &[
+            IAC, DONT, ECHO, IAC, DONT, ECHO, IAC, DONT, SGA, IAC, DO, ECHO, IAC, DO, ECHO,
+        ] {
+            if let Input::Reply(reply) = decoder.feed(byte) {
+                replies.push(reply);
+            }
+            if replies.len() == 1 {
+                assert!(!decoder.echo());
+            }
+        }
+        assert_eq!(replies, [[IAC, WONT, ECHO], [IAC, WONT, SGA], [IAC, WILL, ECHO]]);
+        assert!(decoder.echo());
+        assert!(!decoder.suppress_go_ahead());
     }
 
     #[test]

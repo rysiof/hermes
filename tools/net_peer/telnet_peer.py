@@ -99,6 +99,22 @@ def negotiate(port, word):
         after = text.split(b"pong " + word.encode() + b"2", 1)[-1]
         if after.count(b"$ ") != 1:
             problems.append(f"{after.count(b'$ ')} prompts after a CR LF: {after!r}")
+        # Asked to stop echoing, it has to agree (RFC 854: a request to disable is always accepted), once, and then
+        # not echo what's typed, though the command's answer still comes.
+        connection.sendall(bytes([IAC, DONT, ECHO]))
+        answers = split_stream(read_for(connection, 3, until=bytes([IAC, WONT, ECHO])))[1]
+        if answers != [(WONT, ECHO)]:
+            problems.append(f"DONT ECHO answered {answers}, not WONT ECHO")
+        connection.sendall(f"telnet_test {word}3\r\n".encode())
+        text, _ = split_stream(read_for(connection, 10, until=b"pong " + word.encode() + b"3"))
+        if f"pong {word}3".encode() not in text:
+            problems.append(f"no answer with echo off: {text!r}")
+        if f"telnet_test {word}3".encode() in text:
+            problems.append(f"what was typed was echoed after DONT ECHO: {text!r}")
+        connection.sendall(bytes([IAC, DO, ECHO]))
+        answers = split_stream(read_for(connection, 3, until=bytes([IAC, WILL, ECHO])))[1]
+        if answers != [(WILL, ECHO)]:
+            problems.append(f"DO ECHO after DONT answered {answers}, not WILL ECHO")
     return problems
 
 

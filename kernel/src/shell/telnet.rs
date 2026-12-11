@@ -115,6 +115,13 @@ fn serve(session: &mut Session) {
             match decoder.feed(byte) {
                 Input::None => {}
                 Input::Data(data) => session.feed(data),
+                // What the client asked for about echo, which the decoder's agreed to.
+                Input::Reply(reply) if reply[2] == telnet::ECHO => {
+                    TELNET_PORT.set_echo(decoder.echo());
+                    if !send_raw(&reply) {
+                        return;
+                    }
+                }
                 Input::Reply(reply) => {
                     if !send_raw(&reply) {
                         return;

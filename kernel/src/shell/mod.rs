@@ -26,7 +26,7 @@ use crate::console::input;
 use crate::lock::{KCell, KernelGuard, Token};
 use crate::time::Timeout;
 use core::fmt::{self, Write};
-use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use hermes_drivers::serial::{CONSOLE, Uart};
 use hermes_kcore::shell::command::{self, Lookup};
 use hermes_kcore::shell::editor::Event;
@@ -56,6 +56,8 @@ pub(crate) struct Port {
     put: fn(&[u8]),
     /// Sends what `put` held back, once they're unmasked: a connection's send can wait.
     drain: fn(),
+    /// Whether what's typed is echoed: a telnet client may ask for it not to be.
+    echo: AtomicBool,
 }
 
 impl Port {
@@ -65,7 +67,14 @@ impl Port {
             typed: AtomicUsize::new(0),
             put,
             drain,
+            echo: AtomicBool::new(true),
         }
+    }
+
+    /// Echoes what's typed, or not, as Zephyr's `shell_echo_set`. Prompts and what commands print still go out.
+    #[cfg(CONFIG_SHELL_BACKEND_TELNET)]
+    pub(crate) fn set_echo(&self, on: bool) {
+        self.echo.store(on, Relaxed);
     }
 
     /// Forgets the line being typed and the history, for a new session.
@@ -74,6 +83,7 @@ impl Port {
         let mut guard = KernelGuard::lock();
         *self.state.get(&mut guard.token) = Overlay::new(hermes_config::SHELL_PROMPT);
         self.typed.store(0, Relaxed);
+        self.echo.store(true, Relaxed);
     }
 }
 
@@ -86,6 +96,13 @@ fn console_put(bytes: &[u8]) {
 static CONSOLE_PORT: Port = Port::new(console_put, || {});
 
 struct Wire(&'static Port);
+
+/// Where a keystroke's echo goes when there's to be none.
+struct Quiet;
+
+impl Output for Quiet {
+    fn put(&mut self, _: &[u8]) {}
+}
 
 impl Output for Wire {
     fn put(&mut self, bytes: &[u8]) {
@@ -396,7 +413,11 @@ impl Session {
         let event = {
             let mut guard = KernelGuard::lock();
             let state = port.state.get(&mut guard.token);
-            let event = state.feed(byte, &mut Wire(port));
+            let event = if port.echo.load(Relaxed) {
+                state.feed(byte, &mut Wire(port))
+            } else {
+                state.feed(byte, &mut Quiet)
+            };
             port.typed.store(state.editor.line().len(), Relaxed);
             event
         };
