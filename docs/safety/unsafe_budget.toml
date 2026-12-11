@@ -25,5 +25,5 @@
 "//kernel/kcore:kcore" = 2
 "//kernel/psa:psa" = 0
 "//kernel/user:user" = 32
-"//kernel:kernel" = 338
+"//kernel:kernel" = 342
 "//lib/c:hermes_c" = 542

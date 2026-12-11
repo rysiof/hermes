@@ -138,6 +138,9 @@ for board in "${boards[@]}"; do
             bazel build --config=lint --keep_going \
                 "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
                 "--//build:kconfig_extra=SEMIHOST=y,SEMIHOST_CONSOLE=y" //kernel:kernel || status=1
+            bazel build --config=lint --keep_going \
+                "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                "--//build:kconfig_extra=SEMIHOST=y,LOG=y,LOG_BACKEND_SEMIHOST=y,LOG_DICTIONARY_SUPPORT=y" //kernel:kernel || status=1
             ;;
     esac
     # The C library's Rust half, on the boards with a C toolchain (build/c.bzl's C_BOARDS): with the least an image
@@ -159,7 +162,7 @@ for board in "${boards[@]}"; do
     # with it. Cortex-M0 can't have it.
     # And §7.66's groups, mDNS and DHCPv6, with all of them, and with the responder alone and IPv4 alone.
     if [[ "${board}" != qemu_cortex_m0 ]]; then
-        for extra in "NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_DHCPV4=y,NET_IPV4_FRAGMENT=y,NET_IPV6_FRAGMENT=y,NET_IPV6_DAD=y,POLL=y,DNS_RESOLVER=y,SNTP=y,MQTT_LIB=y,COAP=y,HTTP_CLIENT=y,HTTP_SERVER=y,TFTP_LIB=y,WEBSOCKET_CLIENT=y,CSPRNG=y,NET_TLS=y,NET_TLS_SERVER=y,MQTT_LIB_TLS=y,MODBUS=y,OPCUA_SERVER=y,PTP=y,NET_L2_PTP=y,NET_GPTP=y,NET_IPV4_IGMP=y,NET_IPV4_IGMPV3=y,NET_IPV6_MLD=y,NET_DHCPV6=y,MDNS_RESPONDER=y,DNS_SD=y,MDNS_RESOLVER=y" \
+        for extra in "NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_DHCPV4=y,NET_IPV4_FRAGMENT=y,NET_IPV6_FRAGMENT=y,NET_IPV6_DAD=y,POLL=y,DNS_RESOLVER=y,SNTP=y,MQTT_LIB=y,COAP=y,HTTP_CLIENT=y,HTTP_SERVER=y,TFTP_LIB=y,WEBSOCKET_CLIENT=y,CSPRNG=y,NET_TLS=y,NET_TLS_SERVER=y,MQTT_LIB_TLS=y,MODBUS=y,OPCUA_SERVER=y,PTP=y,NET_L2_PTP=y,NET_GPTP=y,NET_IPV4_IGMP=y,NET_IPV4_IGMPV3=y,NET_IPV6_MLD=y,NET_DHCPV6=y,MDNS_RESPONDER=y,DNS_SD=y,MDNS_RESOLVER=y,LOG=y,LOG_BACKEND_NET=y" \
             "NETWORKING=y,NET_IPV4=y,NET_UDP=y,NET_SOCKETS=y,MDNS_RESPONDER=y"; do
             bazel build --config=lint --keep_going \
                 "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
@@ -183,6 +186,38 @@ for board in "${boards[@]}"; do
                     "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
                     "--//build:kconfig_extra=${extra}" //arch/... //kernel:kernel || status=1
             done
+            ;;
+    esac
+    # The shell over telnet, §7.76, on the boards its test runs on.
+    case "${board}" in
+        qemu_x86_64 | qemu_arm64 | qemu_riscv32 | qemu_riscv64)
+            bazel build --config=lint --keep_going \
+                "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_TCP=y,NET_SOCKETS=y,SHELL=y,SHELL_BACKEND_TELNET=y" \
+                //kernel:kernel || status=1
+            # And MCUmgr with no image group, its other groups all and none; and hawkBit.
+            for extra in "MCUMGR=y,MCUMGR_TRANSPORT_UDP=y,FILE_SYSTEM=y,MCUMGR_GRP_FS=y,SETTINGS=y,MCUMGR_GRP_SETTINGS=y,TELEMETRY=y,MCUMGR_GRP_STAT=y,SHELL=y,MCUMGR_GRP_SHELL=y" \
+                "MCUMGR=y,MCUMGR_TRANSPORT_UDP=y" "NET_TCP=y,HTTP_CLIENT=y,HAWKBIT=y"; do
+                bazel build --config=lint --keep_going \
+                    "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                    "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_UDP=y,NET_SOCKETS=y,${extra}" \
+                    //kernel:kernel || status=1
+            done
+            ;;
+    esac
+    # Zephyr's CTF, §7.76: to RAM on every board, with threads and without, and to the UART chosen for it where
+    # there is one.
+    for extra in "TRACING=y,TRACING_CTF=y,TRACING_BACKEND_RAM=y,THREAD_NAME=y" \
+        "TRACING=y,TRACING_CTF=y,TRACING_BACKEND_RAM=y,MULTITHREADING=n"; do
+        bazel build --config=lint --keep_going \
+            "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+            "--//build:kconfig_extra=${extra}" //kernel:kernel || status=1
+    done
+    case "${board}" in
+        qemu_x86_64 | qemu_arm64 | qemu_cortex_m3 | qemu_cortex_a15 | qemu_cortex_a15f)
+            bazel build --config=lint --keep_going \
+                "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                "--//build:kconfig_extra=TRACING=y,TRACING_CTF=y,TRACING_BACKEND_UART=y" //kernel:kernel || status=1
             ;;
     esac
     # IEEE 802.15.4, 6LoWPAN and Thread: on the nRF52840 with its RADIO's 802.15.4 node enabled, with compression and

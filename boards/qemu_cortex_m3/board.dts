@@ -12,6 +12,7 @@
         hermes,memprot = &mpu;
         hermes,console = &uart0;
         hermes,modem-uart = &uart1;
+        hermes,tracing-uart = &uart1;
         hermes,intc = &nvic;
         hermes,timer = &systick;
     };

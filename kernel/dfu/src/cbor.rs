@@ -35,6 +35,11 @@ impl<'a> Encoder<'a> {
         self.at == 0
     }
 
+    /// Bytes left to write into.
+    pub fn room(&self) -> usize {
+        self.out.len() - self.at
+    }
+
     fn raw(&mut self, bytes: &[u8]) -> Result<&mut Self, CborError> {
         let end = self.at + bytes.len();
         if end > self.out.len() {

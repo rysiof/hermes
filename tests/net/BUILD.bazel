@@ -834,3 +834,96 @@ hermes_test(
     timeout_secs = 300,
     deps = ["//drivers"],
 )
+
+# The syslog log backend, LOG_BACKEND_NET, to net_peer's syslog port, whose RFC 5424 parser is held to util-linux's
+# logger. See docs/DESIGN.md §7.76.
+hermes_test(
+    name = "syslog",
+    srcs = ["syslog.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "syslog.conf",
+    net_peer = True,
+    overlay = "net.overlay",
+    qemu_args = _SLIRP,
+    size = "medium",
+    timeout_secs = 200,
+    deps = ["//drivers"],
+)
+
+# The shell over telnet, SHELL_BACKEND_TELNET, from the host through hostfwd: a telnet client written from the RFCs,
+# and nc. See docs/DESIGN.md §7.76.
+hermes_test(
+    name = "telnet",
+    srcs = ["telnet.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "telnet.conf",
+    net_peer = True,
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off,hostfwd=tcp:127.0.0.1:0-:23",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac={peer_mac}",
+    ],
+    size = "medium",
+    timeout_secs = 200,
+    deps = ["//drivers"],
+)
+
+# MCUmgr's file, settings, statistics and shell groups over UDP, with no image group, driven by tools/mcumgr's client
+# from net_peer. See docs/DESIGN.md §7.76.
+hermes_test(
+    name = "mcumgr_groups",
+    srcs = ["mcumgr_groups.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "mcumgr_groups.conf",
+    net_peer = True,
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off,hostfwd=udp:127.0.0.1:0-:1337",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac={peer_mac}",
+    ],
+    size = "medium",
+    timeout_secs = 200,
+    deps = ["//drivers"],
+)
+
+# hawkBit's DDI against net_peer's server on Python's http.server: no deployment, a good one, a changed artifact and a
+# short one. See docs/DESIGN.md §7.76.
+hermes_test(
+    name = "hawkbit",
+    srcs = ["hawkbit.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "hawkbit.conf",
+    net_peer = True,
+    overlay = "net.overlay",
+    qemu_args = _SLIRP,
+    size = "medium",
+    timeout_secs = 200,
+    deps = ["//drivers"],
+)
+
+# The syslog backend with its server unanswered: console logging isn't held up by it. See docs/DESIGN.md §7.76.
+hermes_test(
+    name = "syslog_unreachable",
+    srcs = ["syslog_unreachable.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "syslog_unreachable.conf",
+    net_peer = True,
+    overlay = "net.overlay",
+    qemu_args = _SLIRP,
+    size = "medium",
+    timeout_secs = 200,
+    deps = ["//drivers"],
+)

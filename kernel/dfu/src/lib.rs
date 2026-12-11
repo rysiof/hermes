@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod cbor;
+pub mod groups;
 pub mod image;
 pub mod mgmt;
 pub mod smp;

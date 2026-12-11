@@ -843,6 +843,43 @@ config LOG_BACKEND_FILE_PATH
 	default "/sd/LOG.TXT"
 	depends on LOG_BACKEND_FILE
 
+config LOG_BACKEND_NET
+	bool "Send messages to a syslog server over UDP, as RFC 5424 has them"
+	depends on NETWORKING && NET_UDP && NET_SOCKETS && !LOG_MODE_IMMEDIATE
+	help
+	  Zephyr's net backend: each message in a datagram of its own, to
+	  LOG_BACKEND_NET_SERVER or where hermes::log::net::set_server says.
+	  Sending blocks, so it's the log thread's to do.
+
+config LOG_BACKEND_NET_SERVER
+	string "The syslog server: 192.0.2.1:514, [2001:db8::1]:514, or an address for port 514"
+	default ""
+	depends on LOG_BACKEND_NET
+
+config LOG_BACKEND_NET_MAX_BUF_SIZE
+	int "The longest message sent; longer ones are cut short"
+	range 64 1180
+	default 480
+	depends on LOG_BACKEND_NET
+
+config LOG_BACKEND_NET_HOSTNAME
+	string "RFC 5424's HOSTNAME for this device"
+	default "hermes"
+	depends on LOG_BACKEND_NET
+
+config LOG_BACKEND_SEMIHOST
+	bool "Write messages to the host's console by semihosting"
+	depends on SEMIHOST
+	help
+	  Zephyr's semihost backend: lines, or frames in binary mode, to
+	  :tt by SYS_WRITE, with interrupts masked and in a panic too.
+
+config LOG_BACKEND_SEMIHOST_BUFFER_SIZE
+	int "The longest line written; longer ones are cut short"
+	range 32 4096
+	default 256
+	depends on LOG_BACKEND_SEMIHOST
+
 config LOG_USER_RATE
 	int "Messages per second from each memory domain"
 	default 50
@@ -899,6 +936,30 @@ config SHELL_MAX_ARGS
 	int "Most words in a line"
 	range 1 64
 	default 16
+
+config SHELL_BACKEND_TELNET
+	bool "A second shell, over telnet, for one TCP connection at a time"
+	depends on NETWORKING && NET_TCP && NET_SOCKETS && (NET_IPV4 || NET_IPV6)
+	help
+	  Zephyr's telnet backend, with telnet's options negotiated: echo and
+	  suppressing go-ahead, nothing else. No login, as on the console.
+
+config SHELL_TELNET_PORT
+	int "The TCP port it listens on"
+	range 1 65535
+	default 23
+	depends on SHELL_BACKEND_TELNET
+
+config SHELL_TELNET_LINE_BUF_SIZE
+	int "Bytes of output held while interrupts are masked, before they're sent"
+	range 64 8192
+	default 1024
+	depends on SHELL_BACKEND_TELNET
+
+config SHELL_TELNET_CLIENT_TIMEOUT_MS
+	int "Milliseconds a client may keep output waiting before it's let go"
+	default 2000
+	depends on SHELL_BACKEND_TELNET
 
 config SHELL_CMD_KERNEL
 	bool "kernel threads, uptime and heap"
@@ -1050,7 +1111,37 @@ config TRACING_BUFFER_RECORDS
 	int "How many records are kept, at 12 bytes each"
 	range 4 65536
 	default 256
+	depends on TRACING && !TRACING_CTF
+
+config TRACING_CTF
+	bool "Zephyr's Common Trace Format, to a backend, instead of the ring"
 	depends on TRACING
+	help
+	  The hooks write Zephyr's CTF events, timestamped in nanoseconds, as
+	  its subsys/tracing/ctf/tsdl/metadata describes them, to the backend
+	  chosen below, synchronously with interrupts masked: thread switches,
+	  interrupts, semaphores, mutexes and the application's named events.
+
+choice TRACING_BACKEND_CHOICE
+	prompt "Where CTF events go"
+	default TRACING_BACKEND_UART
+	depends on TRACING_CTF
+
+config TRACING_BACKEND_UART
+	bool "The UART chosen as hermes,tracing-uart, polled"
+	help
+	  Zephyr's zephyr,tracing-uart: on QEMU a second -serial.
+
+config TRACING_BACKEND_RAM
+	bool "A buffer in RAM, filled from the start until it's full"
+
+endchoice
+
+config RAM_TRACING_BUFFER_SIZE
+	int "Bytes of trace kept in RAM"
+	range 64 1048576
+	default 4096
+	depends on TRACING_BACKEND_RAM
 
 config ZBUS
 	bool "A message bus: typed channels and their observers"

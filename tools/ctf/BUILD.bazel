@@ -1,0 +1,30 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+
+# A CTF reader that goes by Zephyr's TSDL metadata, and the far end of a traced image's CTF stream. See
+# docs/DESIGN.md §7.76.
+py_library(
+    name = "lib",
+    srcs = ["ctf_read.py"],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+)
+
+py_binary(
+    name = "ctf_read",
+    srcs = ["ctf_read.py"],
+    visibility = ["//visibility:public"],
+)
+
+exports_files(["ctf_peer.py"])
+
+py_test(
+    name = "ctf_read_test",
+    size = "small",
+    srcs = [
+        "ctf_peer.py",
+        "ctf_read_test.py",
+    ],
+    data = ["//third_party/zephyr_ctf:metadata"],
+    main = "ctf_read_test.py",
+    deps = [":lib"],
+)

@@ -100,7 +100,7 @@ pub fn counter() -> Reading {
 }
 
 /// The bottom of a reading, for when a difference is all that's wanted, in fewer bytes.
-#[cfg(CONFIG_TRACING)]
+#[cfg(all(CONFIG_TRACING, not(CONFIG_TRACING_CTF)))]
 pub(crate) fn counter_low() -> u32 {
     source::counter() as u32
 }

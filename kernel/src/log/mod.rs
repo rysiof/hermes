@@ -11,6 +11,10 @@ mod backend;
 pub mod file;
 #[cfg(CONFIG_LOG_BACKEND_MEMORY)]
 pub mod memory;
+#[cfg(CONFIG_LOG_BACKEND_NET)]
+pub mod net;
+#[cfg(CONFIG_LOG_BACKEND_SEMIHOST)]
+mod semihost;
 #[cfg(CONFIG_USERSPACE)]
 pub(crate) mod user;
 

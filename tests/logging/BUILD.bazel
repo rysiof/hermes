@@ -220,3 +220,19 @@ py_test(
     main = "image_checks.py",
     deps = ["//tools/log_decode:lib"],
 )
+
+# The same messages by semihosting alone, LOG_BACKEND_SEMIHOST, with the console's backend off: they reach the runner
+# only by QEMU's own semihosting, on its standard error. Immediate, so that nothing the test prints on the UART comes
+# in the middle of a line. See docs/DESIGN.md §7.76.
+[hermes_test(
+    name = name,
+    srcs = ["roundtrip.rs"],
+    boards = boards,
+    conf = conf,
+    log_expect = "roundtrip_expected.txt",
+    qemu_args = qemu_args,
+) for name, conf, boards, qemu_args in [
+    ("semihost_string", "semihost_string.conf", ["qemu_arm64", "qemu_cortex_m3", "qemu_cortex_r52"], []),
+    ("semihost_binary", "semihost_binary.conf", ["qemu_arm64", "qemu_cortex_m3"], []),
+    ("semihost_riscv", "semihost_string.conf", ["qemu_riscv64"], ["-semihosting-config", "enable=on,target=native"]),
+]]

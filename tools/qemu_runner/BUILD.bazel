@@ -23,6 +23,7 @@ py_binary(
     visibility = ["//visibility:public"],
     # Disk and other peers are scripts of their own, loaded by path, so what they import has to be here.
     deps = [
+        "//tools/ctf:lib",
         "//tools/log_decode:lib",
         "//tools/mcumgr:lib",
         "//tools/modem_peer:lib",
@@ -60,6 +61,7 @@ py_test(
     imports = ["."],
     main = "qemu_runner_test.py",
     deps = [
+        "//tools/ctf:lib",
         "//tools/log_decode:lib",
         "//tools/mcumgr:lib",
         "//tools/modem_peer:lib",
@@ -130,6 +132,7 @@ py_binary(
     visibility = ["//visibility:public"],
     deps = [
         "@pypi//cryptography",
+        "//tools/ctf:lib",
         "//tools/log_decode:lib",
         "//tools/mcumgr:lib",
         "//tools/modem_peer:lib",
@@ -169,6 +172,7 @@ py_test(
     main = "renode_air_test.py",
     deps = [
         "@pypi//cryptography",
+        "//tools/ctf:lib",
         "//tools/log_decode:lib",
         "//tools/mcumgr:lib",
         "//tools/modem_peer:lib",

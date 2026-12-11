@@ -12,6 +12,7 @@
         hermes,memprot = &paging;
         hermes,console = &uart0;
         hermes,modem-uart = &uart1;
+        hermes,tracing-uart = &uart1;
         hermes,intc = &lapic;
         hermes,timer = &lapic;
     };

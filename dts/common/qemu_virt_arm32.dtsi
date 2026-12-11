@@ -11,6 +11,7 @@
         hermes,memprot = &mmu;
         hermes,console = &uart0;
         hermes,gdbstub-uart = &uart1;
+        hermes,tracing-uart = &uart1;
         hermes,intc = &gic;
         hermes,timer = &gtimer;
     };

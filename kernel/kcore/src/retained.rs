@@ -64,7 +64,9 @@ pub struct BootInfo {
     pub warm_boots: u32,
 }
 
-/// CRC-32 (IEEE) of words, least significant byte first.
+/// CRC-32 (IEEE) of words, least significant byte first. Never inlined: into `on_boot` it costs the 8 KB boards
+/// 800 bytes of flash, which a change of how this crate is split into codegen units once did unseen (§7.76).
+#[inline(never)]
 pub fn crc32(words: &[u32]) -> u32 {
     words
         .iter()

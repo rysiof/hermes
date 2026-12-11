@@ -1039,8 +1039,17 @@ extern "C" fn hermes_pick_switch(out: *mut [*mut Context; 2]) -> bool {
     let from = current.map_or(BOOT_CONTEXT + Cpu::cpu_id(), |id| id.index());
     #[cfg(CONFIG_TELEMETRY)]
     crate::telemetry::on_switch(current, next);
-    #[cfg(CONFIG_TRACING)]
+    #[cfg(all(CONFIG_TRACING, not(CONFIG_TRACING_CTF)))]
     crate::tracing::on_switch(current, next);
+    #[cfg(CONFIG_TRACING_CTF)]
+    {
+        // Zephyr's events carry the thread's name, which is in the slot this already has.
+        #[cfg(CONFIG_THREAD_NAME)]
+        let name = |id: ThreadId| k.slots[id.index()].name.as_str().as_bytes();
+        #[cfg(not(CONFIG_THREAD_NAME))]
+        let name = |_: ThreadId| -> &[u8] { b"" };
+        crate::tracing::on_switch(current.map(|id| (id, name(id))), (next, name(next)));
+    }
     // The kernel lock stays held across the switch, which is what stops another CPU picking up the
     // thread that's leaving while this one is still on its stack. It's that thread's to let go of,
     // as deep as it left it, and the one coming in gets back how deep it was. This call's own guard

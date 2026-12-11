@@ -381,6 +381,8 @@ class Bench:
         if not request:
             return
         ack, interface, command = request[1], request[2], request[3].strip()
+        # Where a command such as the monitor's `memsave` can put a file for a peer to read afterwards.
+        command = command.replace("{tmpdir}", os.environ.get("TEST_TMPDIR", tempfile.gettempdir()))
         try:
             if interface == "qtest":
                 self.ask_qtest(command)

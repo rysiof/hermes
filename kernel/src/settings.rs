@@ -267,6 +267,22 @@ fn load_inner(subtree: Option<&str>) -> Result<(), SettingsError> {
     })
 }
 
+/// Tells each handler to put what it's been given into effect, as Zephyr's `settings_commit`.
+pub fn commit() -> Result<(), SettingsError> {
+    with_backend(|_| {
+        let mut first_error = None;
+        for handler in handlers() {
+            if let Some(commit) = handler.commit
+                && let Err(code) = commit()
+                && first_error.is_none()
+            {
+                first_error = Some(SettingsError::Handler(code));
+            }
+        }
+        first_error.map_or(Ok(()), Err)
+    })
+}
+
 /// Has each handler with an `export` say what it wants kept, and saves it all.
 pub fn save() -> Result<(), SettingsError> {
     with_backend(|backend| {
