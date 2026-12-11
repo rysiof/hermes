@@ -199,13 +199,16 @@ fn the_next_block_waits_until_this_one_is_read() {
     assert_eq!(bench.ncm.receive(&mut out), Some(100));
 }
 
+/// Something done to a good block.
+type Breakage = fn(&mut [u8; 2048]);
+
 /// Each way a block can be wrong, and that a good one after it still comes through.
 #[test]
 fn a_block_that_is_no_good_is_dropped_whole() {
     let a = frame(100, 1);
     let mut good = [0u8; 2048];
     let length = linux_block(&[&a[..100]], &mut good);
-    let breakages: [(&str, fn(&mut [u8; 2048])); 9] = [
+    let breakages: [(&str, Breakage); 9] = [
         ("signature", |b| b[0] = b'X'),
         ("header length", |b| b[4] = 16),
         ("block longer than came", |b| {
