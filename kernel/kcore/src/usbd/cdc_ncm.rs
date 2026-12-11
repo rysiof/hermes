@@ -460,7 +460,6 @@ impl<const OUT: usize, const IN: usize, const MAX_DATAGRAMS: usize> CdcNcm<OUT, 
         self.sent = 0;
         self.owed_short = false;
         self.sequence = 0;
-        self.in_limit = IN;
         self.notifications.clear();
     }
 
@@ -538,6 +537,7 @@ impl<const OUT: usize, const IN: usize, const MAX_DATAGRAMS: usize> Class for Cd
         self.configured = on;
         self.data_on = false;
         self.filter = 0;
+        self.in_limit = IN;
         self.reset_data();
     }
 
@@ -545,8 +545,12 @@ impl<const OUT: usize, const IN: usize, const MAX_DATAGRAMS: usize> Class for Cd
         if interface != 1 {
             return;
         }
-        // NCM's 7.2: choosing setting 0 resets the function, its NTB size and format among it.
+        // NCM 1.0's 7.2: setting 0 resets the function, its NTB input size and format among it; setting 1
+        // keeps what the host set while in setting 0, as Linux sets the size before it chooses setting 1.
         self.reset_data();
+        if alternate == 0 {
+            self.in_limit = IN;
+        }
         self.data_on = alternate == 1;
         if self.data_on && self.carrier {
             self.notifications.link(true);

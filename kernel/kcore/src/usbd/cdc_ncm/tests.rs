@@ -371,7 +371,10 @@ fn a_smaller_input_size_makes_smaller_blocks() {
     assert_eq!(ncm.in_limit(), 2048);
     assert!(ncm.send(&a[..1400]));
     assert!(!ncm.send(&a[..1400]));
-    // Choosing the setting again puts it back.
+    // Setting 1 chosen again keeps it, as the host set it.
+    ncm.set_alternate(1, 1);
+    assert_eq!(ncm.in_limit(), 2048);
+    // Setting 0 puts it back.
     ncm.set_alternate(1, 0);
     ncm.set_alternate(1, 1);
     assert_eq!(ncm.in_limit(), 4096);
