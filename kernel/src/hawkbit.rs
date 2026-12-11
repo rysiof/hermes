@@ -5,6 +5,7 @@
 //!
 //! ```ignore
 //! let mut scratch = vec![0; 16 * 1024];
+//! let server = hawkbit::Server { address, host: "hawkbit.example.com:8080" };
 //! match hawkbit::probe(server, "hermes-1", &mut scratch, |artifact| install(artifact)) { ... }
 //! ```
 //!
@@ -22,6 +23,15 @@ use hermes_kcore::hawkbit::{self as ddi};
 /// `CONFIG_HAWKBIT_TENANT`.
 pub const TENANT: &str = hermes_config::HAWKBIT_TENANT;
 const TIMEOUT: Timeout = Timeout::from_millis(30_000);
+
+/// The server: where to connect, and its name, which each request's `Host` header gives, as Zephyr's
+/// `HAWKBIT_SERVER` and `HAWKBIT_PORT` say them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Server<'a> {
+    pub address: SocketAddr,
+    /// `host` or `host:port`.
+    pub host: &'a str,
+}
 
 /// Why a probe came to nothing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -70,8 +80,8 @@ pub struct Probe {
     pub sleep: Option<u32>,
 }
 
-fn get<'a>(server: SocketAddr, path: &str, out: &'a mut [u8]) -> Result<&'a [u8], Error> {
-    let response = http::request(server, "GET", "hawkbit", path, &[], out, TIMEOUT)?;
+fn get<'a>(server: Server<'_>, path: &str, out: &'a mut [u8]) -> Result<&'a [u8], Error> {
+    let response = http::request(server.address, "GET", server.host, path, &[], out, TIMEOUT)?;
     if response.status != 200 {
         return Err(Error::Status(response.status));
     }
@@ -81,7 +91,7 @@ fn get<'a>(server: SocketAddr, path: &str, out: &'a mut [u8]) -> Result<&'a [u8]
 /// Asks once, and does what's asked. `scratch` holds each answer in turn, and the artifact, so it has to be as big
 /// as that. `install` is given an artifact that's been checked, and says whether it took it.
 pub fn probe(
-    server: SocketAddr,
+    server: Server<'_>,
     controller: &str,
     scratch: &mut [u8],
     install: impl FnOnce(&[u8]) -> bool,
@@ -123,7 +133,7 @@ pub fn probe(
     })
 }
 
-fn feedback(server: SocketAddr, deployment_path: &str, action: &str, success: bool, detail: &str) -> Result<(), Error> {
+fn feedback(server: Server<'_>, deployment_path: &str, action: &str, success: bool, detail: &str) -> Result<(), Error> {
     let mut path = [0u8; ddi::TEXT + 16];
     let length = deployment_path.len();
     let end = length + "/feedback".len();
@@ -134,7 +144,15 @@ fn feedback(server: SocketAddr, deployment_path: &str, action: &str, success: bo
     let mut body = [0u8; 256];
     let body = ddi::feedback(&mut body, action, success, detail)?;
     let mut answer = [0u8; 256];
-    let response = http::request(server, "POST", "hawkbit", path, body.as_bytes(), &mut answer, TIMEOUT)?;
+    let response = http::request(
+        server.address,
+        "POST",
+        server.host,
+        path,
+        body.as_bytes(),
+        &mut answer,
+        TIMEOUT,
+    )?;
     if response.status != 200 {
         return Err(Error::Status(response.status));
     }

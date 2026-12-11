@@ -38,10 +38,12 @@ class HawkbitServer:
                 self.wfile.write(data)
 
             def do_GET(self):  # noqa: N802
+                server.check_host(self.headers.get("Host", ""))
                 code, body, kind = server.get(self.path, self.headers.get("Host", ""))
                 self.reply(code, body, kind)
 
             def do_POST(self):  # noqa: N802
+                server.check_host(self.headers.get("Host", ""))
                 length = int(self.headers.get("Content-Length", "0"))
                 code = server.post(self.path, self.rfile.read(length))
                 self.reply(code, b"", "text/plain")
@@ -49,6 +51,12 @@ class HawkbitServer:
         self.http = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.http.server_address[1]
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
+
+    def check_host(self, host):
+        """The device names the server as it was configured, here its address and this port, not a name of its own."""
+        if host != f"10.0.2.2:{self.port}":
+            with self.lock:
+                self.problems.append(f"a request with Host {host!r}")
 
     def deploy(self, mode, size):
         """A new action, whose artifact is served as it is (good), with a byte changed (corrupt), or one byte short."""

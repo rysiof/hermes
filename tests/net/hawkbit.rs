@@ -17,7 +17,12 @@ const SIZE: usize = 6000;
 
 fn probe(installed: &mut Option<u32>) -> hawkbit::Probe {
     let mut scratch = vec![0u8; 16 * 1024];
-    hawkbit::probe(service("hawkbit"), CONTROLLER, &mut scratch, |artifact| {
+    let address = service("hawkbit");
+    let mut host = [0; 32];
+    // The server's name as it's configured, here its address, which the peer checks each request's Host header for.
+    let host = format_into(&mut host, format_args!("{address}"));
+    let server = hawkbit::Server { address, host };
+    hawkbit::probe(server, CONTROLLER, &mut scratch, |artifact| {
         *installed = Some(artifact.len() as u32);
         true
     })
