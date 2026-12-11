@@ -5,6 +5,8 @@
 pub mod max32;
 #[cfg(CONFIG_SOC_FAMILY_NORDIC_NRF)]
 pub mod nrf;
+#[cfg(CONFIG_SOC_TI_LM3S6965)]
+pub mod stellaris;
 #[cfg(CONFIG_SOC_FAMILY_STM32)]
 pub mod stm32;
 

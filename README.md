@@ -20,6 +20,9 @@ the kernel into one image. Bazel is the only build system.
 | `qemu_cortex_a7`, `a15`, `a15f`, `qemu_cortex_a9`, `qemu_zynq_a9` | Cortex-A | QEMU `virt`, `vexpress-a9`, `xilinx-zynq-a9` |
 | `qemu_cortex_r52` | Cortex-R52 | QEMU `mps3-an536` |
 | `qemu_x86_64` | x86_64 | QEMU `q35` |
+| `hifive_unleashed_u54`, `_e51` | SiFive FU540, a U54 or the E51 | QEMU `sifive_u`, from L2LIM |
+| `rpi_zero_2w` | BCM2710A1, Cortex-A53 | QEMU `raspi3ap` |
+| `imx8mp_evk_a53` | i.MX 8M Plus, Cortex-A53 | QEMU `imx8mp-evk` |
 
 It has threads with context switching, or none at all with `CONFIG_MULTITHREADING=n`;
 interrupts, including several sources sharing one line; three schedulers (priority bitmap,

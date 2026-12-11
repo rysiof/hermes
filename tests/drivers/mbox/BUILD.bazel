@@ -4,7 +4,7 @@ load("//build:defs.bzl", "hermes_test")
 hermes_test(
     name = "firmware",
     srcs = ["firmware.rs"],
-    boards = ["qemu_raspi3b"],
+    boards = ["qemu_raspi3b", "rpi_zero_2w"],
     overlay = "firmware.overlay",
     deps = ["//drivers"],
 )

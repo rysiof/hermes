@@ -1,0 +1,16 @@
+description: >
+  NXP's i.MX UART, as on the i.MX 8M Plus: QEMU's imx.serial, on imx8mp-evk. Zephyr's binding has the same name.
+compatible: "nxp,imx-iuart"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  current-speed:
+    type: int
+    required: true
+  clock-frequency:
+    type: int
+    required: true
+    description: Its root clock's, which reset leaves on the 24 MHz oscillator, and its divisor is worked out from.

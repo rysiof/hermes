@@ -1,0 +1,21 @@
+description: >
+  TI's Stellaris UART, as on the LM3S6965: a PL011 with Luminary's IDs, which QEMU's lm3s6965evb models as one.
+  Zephyr's binding has the same name.
+compatible: "ti,stellaris-uart"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  current-speed:
+    type: int
+    required: true
+  clock-frequency:
+    type: int
+    required: true
+    description: Its clock's, the system clock, which its divisors are worked out from.
+  pinmux:
+    type: array
+    required: true
+    description: Its pins, as port, A as 0, and pin, for each, given to it by the port's AFSEL.

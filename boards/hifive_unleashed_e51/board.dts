@@ -1,0 +1,14 @@
+/* SiFive's HiFive Unleashed, an FU540-C000, on its E51, the monitor core, as Zephyr's hifive_unleashed/fu540/e51:
+ * RV64IMAC in machine mode only, with no FPU or supervisor mode, on QEMU's sifive_u. See docs/DESIGN.md §7.78.
+ *
+ * As hifive_unleashed_u54, in the L2 cache's memory, which QEMU's MSEL 11 starts every hart in; here the U54s park.
+ * The E51's only PLIC context is machine mode's, context 0, and its timer is the CLINT's first. */
+#include "../hifive_unleashed_u54/board.dts"
+
+&clint {
+    hart = <0>;
+};
+
+&plic {
+    context = <0>;
+};

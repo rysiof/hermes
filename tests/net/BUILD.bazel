@@ -527,6 +527,24 @@ hermes_test(
     deps = ["//drivers"],
 )
 
+# The LM3S6965's own controller, on qemu_cortex_m3 (§7.78): the same peer, by hand, with its ARP, ping, UDP echoes,
+# thousands of malformed frames and a flood, in 64 KiB, so on a main stack of 8 KiB, not 32.
+hermes_test(
+    name = "raw_stellaris",
+    srcs = ["raw.rs"],
+    boards = ["qemu_cortex_m3"],
+    conf = "raw_small.conf",
+    net_raw_peer = True,
+    overlay = "stellaris.overlay",
+    qemu_args = [
+        "-nic",
+        "socket,connect=127.0.0.1:{raw_port},mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    timeout_secs = 400,
+    deps = ["//drivers"],
+)
+
 hermes_test(
     name = "raw_gem",
     srcs = ["raw.rs"],

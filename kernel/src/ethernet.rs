@@ -70,3 +70,17 @@ macro_rules! connect_smsc911x {
 
 #[cfg(CONFIG_ETH_SMSC911X)]
 hermes_dt::dt_foreach_okay_smsc_lan9220!(connect_smsc911x);
+
+#[cfg(CONFIG_ETH_STELLARIS)]
+macro_rules! connect_stellaris {
+    ($node:ident) => {
+        $crate::irq_connect_shared!(
+            hermes_dt::nodes::$node,
+            hermes_drivers::ethernet::stellaris::$node::on_interrupt,
+            0
+        );
+    };
+}
+
+#[cfg(CONFIG_ETH_STELLARIS)]
+hermes_dt::dt_foreach_okay_ti_stellaris_ethernet!(connect_stellaris);

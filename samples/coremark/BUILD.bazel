@@ -19,12 +19,12 @@ hermes_sample(
 )
 
 # 200 iterations, which CoreMark says are too few to time, and whose every CRC is still its known one: on
-# every board with a C toolchain but the two with 16 KiB of RAM, whose heap can't hold two contexts' data
+# every board with a C toolchain but the two with 16 KiB of RAM and the LM3S6965 with 64, whose heap can't hold two contexts' data
 # and two threads' stacks.
 hermes_sample(
     name = "coremark_crc",
     srcs = [],
-    boards = [b for b in C_BOARDS if b not in SMALL_RAM_BOARDS],
+    boards = [b for b in C_BOARDS if b not in SMALL_RAM_BOARDS + ["qemu_cortex_m3"]],
     c = {
         "args": [
             "0x0",

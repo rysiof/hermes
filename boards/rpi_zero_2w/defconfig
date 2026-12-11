@@ -1,0 +1,3 @@
+CONFIG_BOARD_RPI_ZERO_2W=y
+# The mini UART's registers are 4 bytes apart.
+CONFIG_UART_NS16550_REG_SHIFT=2

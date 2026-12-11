@@ -4,7 +4,7 @@ load("//build:registry.bzl", "ALL_BOARDS")
 hermes_test(
     name = "sifive",
     srcs = ["sifive.rs"],
-    boards = ["qemu_sifive_u"],
+    boards = ["hifive_unleashed_e51", "hifive_unleashed_u54", "qemu_sifive_u"],
     overlay = "sifive.overlay",
     timeout_secs = 60,
     deps = ["//drivers"],

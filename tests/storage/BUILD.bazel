@@ -119,7 +119,7 @@ hermes_test(
 [hermes_test(
     name = name,
     srcs = ["sd_spi.rs"],
-    boards = ["qemu_sifive_u"],
+    boards = sorted(DISK_ARGS["sd_spi"].keys()),
     conf = "fs.conf",
     disk = "sd_spi",
     disk_expect = ["WRITTEN.TXT=written by hermes over spi\n"],
@@ -137,7 +137,7 @@ hermes_test(
 hermes_test(
     name = "no_card_spi",
     srcs = ["no_card_spi.rs"],
-    boards = ["qemu_sifive_u"],
+    boards = sorted(DISK_ARGS["sd_spi"].keys()),
 )
 
 # The BCM2835 SDHost on rpi_4b, QEMU's bcm2835-sdhost with raspi4b's card routed to it, holding FAT the host made
@@ -145,7 +145,7 @@ hermes_test(
 [hermes_test(
     name = name,
     srcs = ["sdhost.rs"],
-    boards = ["rpi_4b"],
+    boards = sorted(DISK_ARGS["sdhost"].keys()),
     conf = "fs.conf",
     disk = "sdhost",
     disk_expect = ["WRITTEN.TXT=written by hermes on the sdhost\n"],

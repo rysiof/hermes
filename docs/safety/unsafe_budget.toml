@@ -16,7 +16,7 @@
 "//arch/x86_64:x86_64" = 52
 "//arch/xtensa:xtensa" = 47
 "//drivers/pm_cpu_ops:pm_cpu_ops" = 5
-"//drivers:drivers" = 322
+"//drivers:drivers" = 325
 "//kernel/abi:abi" = 0
 "//kernel/crypto:crypto" = 0
 "//kernel/dfu:dfu" = 0

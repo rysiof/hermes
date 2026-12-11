@@ -70,6 +70,11 @@ declare -A PLATFORMS=(
     [olimex_stm32_h405]=//build/platforms:cortex_m4f
     [stm32vl_disco]=//build/platforms:cortex_m3
     [mps2_an521_cpu0]=//build/platforms:cortex_m33
+    [qemu_cortex_m3]=//build/platforms:cortex_m3
+    [hifive_unleashed_u54]=//build/platforms:riscv64
+    [hifive_unleashed_e51]=//build/platforms:riscv64
+    [rpi_zero_2w]=//build/platforms:arm64
+    [imx8mp_evk_a53]=//build/platforms:arm64
     [max78000fthr]=//build/platforms:cortex_m4f
     [rpi_4b]=//build/platforms:arm64
 )
@@ -271,6 +276,7 @@ for board in "${boards[@]}"; do
         rpi_4b) drivers3=("//tests/drivers/gpio:bcm2711_overlay" "//tests/drivers/i2c:bcm2711_overlay") ;;
         qemu_x86_64 | qemu_arm64) drivers3=("//tests/net:slirp_e1000_overlay" "//tests/gui:ramfb_overlay") ;;
         qemu_x86 | qemu_riscv64) drivers3=("//tests/net:slirp_e1000_overlay") ;;
+        qemu_cortex_m3) drivers3=("//tests/net:raw_stellaris_overlay") ;;
         qemu_cortex_m0) drivers3=("//tests/drivers/gpio:nrf_overlay" "//tests/drivers/counter:nrf_overlay" "//tests/drivers/hwinfo:hwinfo_nrf_overlay") ;;
         *) drivers3=() ;;
     esac
@@ -279,6 +285,12 @@ for board in "${boards[@]}"; do
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
             "--//build:app_overlay=${overlay}" //drivers/... //kernel:kernel || status=1
     done
+    # §7.78's Stellaris UART driven by its interrupts, which only the tests of that turn on.
+    if [[ "${board}" == qemu_cortex_m3 ]]; then
+        bazel build --config=lint --keep_going \
+            "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+            "--//build:kconfig_extra=UART_INTERRUPT_DRIVEN=y" //drivers/... //kernel:kernel || status=1
+    fi
     if [[ "${board}" == qemu_x86_64 ]]; then
         bazel build --config=lint --keep_going \
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
@@ -287,7 +299,8 @@ for board in "${boards[@]}"; do
     # Virtio's drivers only exist in an image that enables their devices, which none does by default.
     if [[ "${board}" != native_sim && "${board}" != qemu_cortex_* && "${board}" != qemu_raspi3b && "${board}" != qemu_zynq_a9 && "${board}" != qemu_zcu102 && "${board}" != qemu_versal && "${board}" != qemu_sifive_u && "${board}" != qemu_riscv32e && "${board}" != qemu_riscv32_xip && "${board}" != qemu_malta && "${board}" != qemu_leon3 && "${board}" != qemu_x86 && "${board}" != qemu_x86_lakemont && "${board}" != qemu_xtensa && "${board}" != stm32f4_disco && "${board}" != nrf52840dk && "${board}" != hifive1_revb \
         && "${board}" != disco_l475_iot1 && "${board}" != olimex_stm32_h405 && "${board}" != stm32vl_disco && "${board}" != mps2_an385 \
-        && "${board}" != mps2_an521_cpu0 && "${board}" != max78000fthr && "${board}" != rpi_4b ]]; then
+        && "${board}" != mps2_an521_cpu0 && "${board}" != max78000fthr && "${board}" != rpi_4b \
+        && "${board}" != hifive_unleashed_u54 && "${board}" != hifive_unleashed_e51 && "${board}" != rpi_zero_2w && "${board}" != imx8mp_evk_a53 ]]; then
         bazel build --config=lint --keep_going \
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
             --//build:app_overlay=//tests/drivers/virtio:absent_overlay //drivers/... //kernel:kernel || status=1

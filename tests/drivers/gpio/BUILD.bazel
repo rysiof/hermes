@@ -28,11 +28,11 @@ hermes_test(
     timeout_secs = 60,
 )
 
-# QEMU's SiFive GPIO, on sifive_e and sifive_u. The bench moves its inputs.
+# QEMU's SiFive GPIO, on sifive_e and sifive_u, and the HiFive Unleashed's (§7.78). The bench moves its inputs.
 hermes_test(
     name = "sifive",
     srcs = ["sifive.rs"],
-    boards = ["qemu_riscv32_xip", "qemu_sifive_u"],
+    boards = ["hifive_unleashed_e51", "hifive_unleashed_u54", "qemu_riscv32_xip", "qemu_sifive_u"],
     bench = True,
     overlay = "sifive.overlay",
     timeout_secs = 60,

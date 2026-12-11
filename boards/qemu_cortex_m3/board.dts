@@ -1,0 +1,95 @@
+/dts-v1/;
+#include <dt-bindings/hermes.h>
+#include <power_states.dtsi>
+
+/* QEMU's Cortex-M3, as Zephyr's qemu_cortex_m3: TI's Stellaris LM3S6965 evaluation board, QEMU's lm3s6965evb, with
+ * 256 KiB of flash and 64 KiB of SRAM. See docs/DESIGN.md §7.78. Until then Hermes's qemu_cortex_m3 was an MPS2 with
+ * AN385, which is boards/mps2_an385 now. Its peripherals are at Zephyr's lm3s6965.dtsi's addresses, with its
+ * compatibles.
+ *
+ * The system clock is what QEMU's model of the system control block makes of RCC as reset leaves it: SYSDIV 15,
+ * a 200 MHz PLL divided by 16, 12.5 MHz, which SysTick counts by. Zephyr's devicetree says 12 MHz, which the part's
+ * internal oscillator is; tests/timing:host_rate holds the devicetree to QEMU's.
+ *
+ * The part has an MPU, as QEMU's Cortex-M3 has, with 8 regions; Zephyr's SoC doesn't use it. */
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    chosen {
+        hermes,flash = &flash0;
+        hermes,sram = &sram0;
+        hermes,memprot = &mpu;
+        hermes,console = &uart0;
+        hermes,intc = &nvic;
+        hermes,timer = &systick;
+    };
+
+    flash0: memory@0 {
+        compatible = "mmio-sram";
+        reg = <0x0 0x40000>;
+    };
+
+    sram0: memory@20000000 {
+        compatible = "mmio-sram";
+        reg = <0x20000000 0x10000>;
+    };
+
+    mpu: memprot {
+        compatible = "arm,armv7m-mpu";
+        regions = <8>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        /* UART0, QEMU's first serial port, on PA0 and PA1. */
+        uart0: uart@4000c000 {
+            compatible = "ti,stellaris-uart";
+            reg = <0x4000c000 0x1000>;
+            interrupt-parent = <&nvic>;
+            interrupts = <5 HERMES_IRQ_PRIO_DEFAULT>;
+            current-speed = <115200>;
+            clock-frequency = <12500000>;
+            pinmux = <0 0>, <0 1>;
+        };
+
+        /* UART1, QEMU's second, on PD2 and PD3. */
+        uart1: uart@4000d000 {
+            compatible = "ti,stellaris-uart";
+            reg = <0x4000d000 0x1000>;
+            status = "disabled";
+            interrupt-parent = <&nvic>;
+            interrupts = <6 HERMES_IRQ_PRIO_DEFAULT>;
+            current-speed = <115200>;
+            clock-frequency = <12500000>;
+            pinmux = <3 2>, <3 3>;
+        };
+
+        /* Its MAC and PHY, which QEMU's first -nic is, with no address of its own: Zephyr's. */
+        eth: ethernet@40048000 {
+            compatible = "ti,stellaris-ethernet";
+            reg = <0x40048000 0x1000>;
+            status = "disabled";
+            interrupt-parent = <&nvic>;
+            interrupts = <42 HERMES_IRQ_PRIO_DEFAULT>;
+            local-mac-address = [00 00 94 00 83 00];
+        };
+
+        nvic: interrupt-controller@e000e100 {
+            compatible = "arm,armv7m-nvic";
+            reg = <0xe000e100 0xc00>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+        };
+
+        systick: timer@e000e010 {
+            compatible = "arm,armv7m-systick";
+            reg = <0xe000e010 0x10>;
+            clock-frequency = <12500000>;
+        };
+    };
+};

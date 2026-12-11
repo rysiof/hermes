@@ -48,6 +48,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py mesh:      # Bluetooth Mesh: replay list, cache, relaying, SAR, provisioning's checks, keys
     ci/mutation_test.py net3:      # forwarding, NAT, routes, VLANs, the bridge, packet sockets, capture, PMTU, net_mgmt
     ci/mutation_test.py observe:   # CTF tracing, log backends, the shell over telnet, MCUmgr's groups and hawkBit
+    ci/mutation_test.py boards2:   # boards, round 2: the LM3S6965's UART and Ethernet, and the boards after it
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -2862,6 +2863,24 @@ MUTATIONS = [
  ('observe: ctf packet size in bytes', 'kernel/kcore/src/ctf.rs', '&((length * 8) as u16).to_le_bytes()', '&(length as u16).to_le_bytes()', '//kernel/kcore:kcore_test'),
  ('observe: ctf packet size in bytes, by Zephyr\'s metadata', 'kernel/kcore/src/ctf.rs', '&((length * 8) as u16).to_le_bytes()', '&(length as u16).to_le_bytes()', '//tests/services:ctf_uart_mps2_an385'),
  ('observe: ctf switch out not traced', 'kernel/src/tracing.rs', '            emit(Event::ThreadSwitchedOut {', '            let _ = (Event::ThreadSwitchedOut {', '//tests/services:ctf_uart_qemu_cortex_a15'),
+ ('boards2: stellaris uart overrun not cleared', 'kernel/kcore/src/stellaris_uart.rs', '        clear_errors(regs);\n        if error == RxStop::Overrun {', '        if error == RxStop::Overrun {', '//kernel/kcore:kcore_test'),
+ ('boards2: stellaris uart byte with the overrun dropped', 'kernel/kcore/src/stellaris_uart.rs', 'if error == RxStop::Overrun {', 'if false {', '//kernel/kcore:kcore_test'),
+ ('boards2: stellaris uart fifos left off', 'kernel/kcore/src/stellaris_uart.rs', 'regs.write(LCRH, LCRH_WLEN_8 | LCRH_FEN);', 'regs.write(LCRH, LCRH_WLEN_8);', '//kernel/kcore:kcore_test'),
+ ('boards2: stellaris uart receive interrupt never on', 'drivers/src/serial/stellaris.rs', 'logic::mask(&mut self.regs(), logic::INT_RECEIVE, enable);\n    }\n\n    fn drain', 'logic::mask(&mut self.regs(), logic::INT_RECEIVE, false);\n    }\n\n    fn drain', '//samples/shell:shell_test_qemu_cortex_m3'),
+ ('boards2: stellaris uart line not its own', 'boards/qemu_cortex_m3/board.dts', 'interrupts = <5 HERMES_IRQ_PRIO_DEFAULT>;', 'interrupts = <6 HERMES_IRQ_PRIO_DEFAULT>;', '//tests/drivers/uart:irq_driven_qemu_cortex_m3'),
+ ('boards2: stellaris enet length believed', 'kernel/kcore/src/ethernet/stellaris.rs', 'if !RX_LENGTHS.contains(&in_fifo) {', 'if false {', '//kernel/kcore:kcore_test'),
+ ('boards2: stellaris enet interrupt not acknowledged', 'kernel/kcore/src/ethernet/stellaris.rs', '    regs.write(RIS_IACK, causes);\n    causes', '    causes', '//kernel/kcore:kcore_test'),
+ ('boards2: stellaris enet receiver never on', 'kernel/kcore/src/ethernet/stellaris.rs', 'regs.write(RCTL, RCTL_RXEN | RCTL_AMUL | RCTL_BADCRC);', 'regs.write(RCTL, RCTL_AMUL | RCTL_BADCRC);', '//tests/net:raw_stellaris_qemu_cortex_m3'),
+ ('boards2: stellaris enet frame never sent', 'kernel/kcore/src/ethernet/stellaris.rs', '        self.regs.write(TR, TR_NEWTX);\n', '', '//tests/net:raw_stellaris_qemu_cortex_m3'),
+ ('boards2: lm3s6965 systick at zephyr\'s 12 mhz', 'boards/qemu_cortex_m3/board.dts', 'clock-frequency = <12500000>;\n        };\n    };\n};', 'clock-frequency = <12000000>;\n        };\n    };\n};', '//tests/timing:host_rate_qemu_cortex_m3'),
+ ('boards2: hifive unleashed started where ddr would be', 'build/registry.bzl', '"sifive_u,msel=11", "-bios", "none", "-smp", "5", "-m", "64M"] + _SEMIHOSTING,\n        "exit": "semihosting",\n        "cpus": 5,\n    },\n    "hifive_unleashed_e51"', '"sifive_u", "-bios", "none", "-smp", "5", "-m", "64M"] + _SEMIHOSTING,\n        "exit": "semihosting",\n        "cpus": 5,\n    },\n    "hifive_unleashed_e51"', '//tests/smoke:smoke_hifive_unleashed_u54'),
+ ('boards2: e51 on a u54\'s plic context', 'boards/hifive_unleashed_e51/board.dts', 'context = <0>;', 'context = <1>;', '//samples/shell:shell_test_hifive_unleashed_e51'),
+ ('boards2: e51 on a u54\'s timer', 'boards/hifive_unleashed_e51/board.dts', 'hart = <0>;', 'hart = <1>;', '//tests/timing:tickless_hifive_unleashed_e51'),
+ ('boards2: zero 2 w console on the pl011', 'build/registry.bzl', '"qemu_args": ["-machine", "raspi3ap"] + _SEMIHOSTING,\n        "exit": "semihosting",\n        "console_serial": 1,\n', '"qemu_args": ["-machine", "raspi3ap"] + _SEMIHOSTING,\n        "exit": "semihosting",\n', '//tests/smoke:smoke_rpi_zero_2w'),
+ ('boards2: zero 2 w aux line not its own', 'boards/rpi_zero_2w/board.dts', 'interrupts = <61 HERMES_IRQ_PRIO_DEFAULT>;', 'interrupts = <89 HERMES_IRQ_PRIO_DEFAULT>;', '//samples/shell:shell_test_rpi_zero_2w'),
+ ('boards2: imx uart receiver never on', 'drivers/src/serial/imx_iuart.rs', 'UCR2_SRST | UCR2_RXEN | UCR2_TXEN', 'UCR2_SRST | UCR2_TXEN', '//samples/shell:shell_test_imx8mp_evk_a53'),
+ ('boards2: imx uart receive interrupt never on', 'drivers/src/serial/imx_iuart.rs', '    fn rx_interrupt(&self, enable: bool) {\n        self.set(UCR1, UCR1_RRDYEN, enable);', '    fn rx_interrupt(&self, enable: bool) {\n        self.set(UCR1, UCR1_RRDYEN, false && enable);', '//samples/shell:shell_test_imx8mp_evk_a53'),
+ ('boards2: imx uart line not its own', 'boards/imx8mp_evk_a53/board.dts', 'interrupts = <61 HERMES_IRQ_PRIO_DEFAULT>;', 'interrupts = <60 HERMES_IRQ_PRIO_DEFAULT>;', '//samples/shell:shell_test_imx8mp_evk_a53'),
 ]
 
 def host_test_limit(target):

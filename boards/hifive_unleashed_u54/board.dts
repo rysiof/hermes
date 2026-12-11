@@ -1,0 +1,21 @@
+/* SiFive's HiFive Unleashed, an FU540-C000, on its first U54, as Zephyr's hifive_unleashed/fu540/u54: QEMU's
+ * sifive_u, as qemu_sifive_u, but as the board boots, from its mode select pins. See docs/DESIGN.md §7.78.
+ *
+ * With no DDR controller set up, which on the board is the first stage loader's work, all there is to run in is
+ * the L2 cache's 32 MiB as loosely integrated memory, which is what Zephyr's board has as its SRAM: so this runs
+ * there, and QEMU's MSEL is 11, which starts every hart there, as the mask ROM does once it has loaded the first
+ * stage from the SD card. The E51 and the other U54s park, and Zephyr's board has no SMP either. */
+#include "../qemu_sifive_u/board.dts"
+
+/delete-node/ &ram0;
+
+/ {
+    chosen {
+        hermes,sram = &l2lim;
+    };
+
+    l2lim: memory@8000000 {
+        compatible = "mmio-sram";
+        reg = <0x8000000 0x2000000>;
+    };
+};

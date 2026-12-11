@@ -109,6 +109,7 @@ pub mod spi;
 #[cfg(target_has_atomic = "ptr")]
 pub mod spin;
 pub mod stackwalk;
+pub mod stellaris_uart;
 pub mod stm32_clock;
 pub mod storage;
 pub mod sync;

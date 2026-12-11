@@ -7,12 +7,15 @@
 //! - [`gem`]: Cadence's GEM, as on the FU540, Zynq-7000 and ZynqMP, with descriptor rings in memory.
 //! - [`lan9118`]: SMSC's LAN9118 family, as on Arm's MPS2 boards, whose frames go through FIFOs of
 //!   registers.
+//! - [`stellaris`]: TI's Stellaris controller, as on the LM3S6965, whose frames go through FIFOs too, each received
+//!   one after its length.
 
 pub mod gem;
 pub mod intel;
 pub mod lan9118;
 #[cfg(test)]
 pub(crate) mod models;
+pub mod stellaris;
 
 /// A frame with its destination address and all after it, but not its check sequence, which the
 /// controller adds and takes off.

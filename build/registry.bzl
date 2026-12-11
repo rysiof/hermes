@@ -552,6 +552,49 @@ _QEMU_REAL_BOARDS = {
         "qemu_args": ["-machine", "stm32vldiscovery"] + _SEMIHOSTING,
         "exit": "semihosting",
     },
+    # TI's Stellaris LM3S6965, a Cortex-M3 with 64 KiB of SRAM: Zephyr's qemu_cortex_m3, on QEMU's model of its
+    # evaluation board. See §7.78.
+    "qemu_cortex_m3": {
+        "platform": "//build/platforms:cortex_m3",
+        "qemu": "qemu-system-arm",
+        "qemu_args": ["-machine", "lm3s6965evb"] + _SEMIHOSTING,
+        "exit": "semihosting",
+    },
+    # SiFive's HiFive Unleashed, an FU540: on its first U54, and on its E51, each with the other harts parked, from
+    # the L2 cache's memory, where MSEL 11 starts them, as the board's mask ROM does. All five harts. See §7.78.
+    "hifive_unleashed_u54": {
+        "platform": "//build/platforms:riscv64",
+        "qemu": "qemu-system-riscv64",
+        "qemu_args": ["-machine", "sifive_u,msel=11", "-bios", "none", "-smp", "5", "-m", "64M"] + _SEMIHOSTING,
+        "exit": "semihosting",
+        "cpus": 5,
+    },
+    "hifive_unleashed_e51": {
+        "platform": "//build/platforms:riscv64",
+        "qemu": "qemu-system-riscv64",
+        "qemu_args": ["-machine", "sifive_u,msel=11", "-bios", "none", "-smp", "5", "-m", "64M"] + _SEMIHOSTING,
+        "exit": "semihosting",
+        "cpus": 5,
+    },
+    # BCM2710A1, four Cortex-A53s of which one runs, on QEMU's 3 A+, the nearest it has, with the mini UART, QEMU's
+    # second serial port, as the console. See §7.78.
+    "rpi_zero_2w": {
+        "platform": "//build/platforms:arm64",
+        "qemu": "qemu-system-aarch64",
+        "qemu_args": ["-machine", "raspi3ap"] + _SEMIHOSTING,
+        "exit": "semihosting",
+        "console_serial": 1,
+        "cpus": 4,
+    },
+    # i.MX 8M Plus, a Cortex-A53, started at EL3 with no firmware, its console UART4, QEMU's fourth serial port. RAM
+    # up to 0x100000000, for the board's DDR at 0xc0000000. See §7.78.
+    "imx8mp_evk_a53": {
+        "platform": "//build/platforms:arm64",
+        "qemu": "qemu-system-aarch64",
+        "qemu_args": ["-machine", "imx8mp-evk", "-m", "3G"] + _SEMIHOSTING,
+        "exit": "semihosting",
+        "console_serial": 3,
+    },
     # And MPS2+ with AN521, its first Cortex-M33 in Secure state, the second held waiting.
     "mps2_an521_cpu0": {
         "platform": "//build/platforms:cortex_m33",
@@ -691,9 +734,9 @@ DISK_ARGS = {
     # both virts, and on q35 it's MSI-X, whose slot is anyone's.
     "nvme": {b: _NVME_ARGS for b in ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"]},
     # An SD card in SPI mode, behind sifive_u's QSPI2, which takes the machine's own SD drive.
-    "sd_spi": {"qemu_sifive_u": ["-drive", "if=sd,format=raw,file={file}"]},
+    "sd_spi": {b: ["-drive", "if=sd,format=raw,file={file}"] for b in ["qemu_sifive_u", "hifive_unleashed_u54", "hifive_unleashed_e51"]},
     # The Raspberry Pi 4's SD slot, which raspi4b has on its SDHCI until GPIO 48 to 53 move it to the SDHost.
-    "sdhost": {"rpi_4b": ["-drive", "if=sd,format=raw,file={file}"]},
+    "sdhost": {b: ["-drive", "if=sd,format=raw,file={file}"] for b in ["rpi_4b", "rpi_zero_2w"]},
     # A file on the host in QEMU's directory, opened by semihosting, which riscv64's virt has only if asked.
     "semihost": dict(
         {b: [] for b in ["qemu_arm64", "qemu_cortex_a9", "mps2_an385", "qemu_cortex_r52", "qemu_sifive_u"]},

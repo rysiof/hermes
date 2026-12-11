@@ -9,9 +9,16 @@ use hermes::mbox::{self, MboxError, property};
 use hermes_drivers::mbox::bcm2835::MBOX;
 
 const QEMU_FIRMWARE_REVISION: u32 = 346337;
-/// Raspberry Pi 3B, rev 1.2, as QEMU's `raspi3b` says.
+/// Raspberry Pi 3B, rev 1.2, as QEMU's `raspi3b` says, with 1 GiB.
+#[cfg(not(CONFIG_BOARD_RPI_ZERO_2W))]
 const BOARD_REVISION: u32 = 0xa02082;
+#[cfg(not(CONFIG_BOARD_RPI_ZERO_2W))]
 const RAM: u32 = 0x4000_0000;
+/// Raspberry Pi 3A+, rev 1.0, which `rpi_zero_2w` runs on, as QEMU's `raspi3ap` says, with 512 MiB.
+#[cfg(CONFIG_BOARD_RPI_ZERO_2W)]
+const BOARD_REVISION: u32 = 0x9020e0;
+#[cfg(CONFIG_BOARD_RPI_ZERO_2W)]
+const RAM: u32 = 0x2000_0000;
 
 hermes::ktest! {
     fn it_is_found_and_says_what_it_can_do() {

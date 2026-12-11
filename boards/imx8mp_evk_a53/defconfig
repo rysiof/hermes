@@ -1,0 +1,5 @@
+CONFIG_BOARD_IMX8MP_EVK_MIMX8ML8_A53=y
+# No firmware at EL3 to answer PSCI, on QEMU.
+CONFIG_ARM64_NO_FIRMWARE=y
+# 32 private lines and 160 SPIs.
+CONFIG_NUM_IRQS=192

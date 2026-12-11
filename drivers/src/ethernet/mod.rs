@@ -18,6 +18,8 @@ pub mod gem;
 pub mod intel;
 #[cfg(CONFIG_ETH_SMSC911X)]
 pub mod smsc911x;
+#[cfg(CONFIG_ETH_STELLARIS)]
+pub mod stellaris;
 #[cfg(CONFIG_VIRTIO_NET)]
 pub mod virtio;
 
