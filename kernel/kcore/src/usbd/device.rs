@@ -413,6 +413,18 @@ impl Device {
             };
         } else if usize::from(setup.length) > CONTROL_BUFFER {
             self.stage = Stage::Stalled;
+            // The class it was for is told, if it's to one of a class's interfaces.
+            if setup.request_type & 0x1f == INTERFACE
+                && setup.request_type & 0x60 != STANDARD
+                && self.state == State::Configured
+                && let Ok((class, local)) = self.owner(setup.index as u8)
+            {
+                let local = Setup {
+                    index: setup.index & 0xff00 | u16::from(local),
+                    ..setup
+                };
+                classes[usize::from(class)].control_refused(&local);
+            }
         } else {
             self.stage = Stage::DataOut { received: 0 };
         }

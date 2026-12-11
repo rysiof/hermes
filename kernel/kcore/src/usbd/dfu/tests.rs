@@ -306,11 +306,105 @@ fn a_device_that_is_not_tolerant_waits_for_a_reset_after_manifesting() {
     );
     assert_eq!(bench.download(&[3; 100], 512), (0, State::ManifestWaitReset as u8));
     assert_eq!(bench.out(DNLOAD, 0, &[1]), Err(UsbError::Stall));
+    // The reset starts the image just written: the run-time mode.
     bench.host(|host| {
         host.attach(2).unwrap();
         host.configure(1).unwrap();
     });
-    assert_eq!(bench.status(), (0, State::DfuIdle as u8));
+    assert!(!bench.dfu.is_dfu_mode());
+    assert_eq!(bench.status(), (0, State::AppIdle as u8));
+}
+
+#[test]
+fn a_reset_in_dfu_idle_stays_in_the_dfu_mode() {
+    let mut bench = Bench::new(false, Config::zephyr());
+    bench.out(DETACH, 1000, &[]).unwrap();
+    for _ in 0..2 {
+        bench.host(|host| {
+            host.attach(2).unwrap();
+            host.configure(1).unwrap();
+        });
+        assert!(bench.dfu.is_dfu_mode());
+        assert_eq!(bench.state(), State::DfuIdle as u8);
+    }
+}
+
+#[test]
+fn detach_lapses_with_no_reset_by_its_timeout() {
+    let mut bench = Bench::new(false, Config::zephyr());
+    // The host asks for 100 ms, less than wDetachTimeOut's 1000.
+    bench.out(DETACH, 100, &[]).unwrap();
+    bench.dfu.tick(5000);
+    bench.dfu.tick(5099);
+    assert_eq!(bench.state(), State::AppDetach as u8);
+    bench.dfu.tick(5100);
+    assert_eq!(bench.state(), State::AppIdle as u8);
+    // A reset now is too late.
+    bench.host(|host| {
+        host.attach(2).unwrap();
+        host.configure(1).unwrap();
+    });
+    assert!(!bench.dfu.is_dfu_mode());
+    // A host asking for more than wDetachTimeOut gets wDetachTimeOut.
+    bench.out(DETACH, 60000, &[]).unwrap();
+    bench.dfu.tick(0);
+    bench.dfu.tick(1000);
+    assert_eq!(bench.state(), State::AppIdle as u8);
+}
+
+/// No images: one setting all the same, and no DFU mode to detach to.
+struct Nothing;
+
+impl Images for Nothing {
+    fn count(&self) -> usize {
+        0
+    }
+    fn name(&self, _image: usize) -> &str {
+        ""
+    }
+    fn begin(&mut self, _image: usize) -> Result<(), Status> {
+        Err(Status::Target)
+    }
+    fn write(&mut self, _image: usize, _offset: usize, _data: &[u8]) -> Result<(), Status> {
+        Err(Status::Target)
+    }
+    fn finish(&mut self, _image: usize) -> Result<(), Status> {
+        Err(Status::Target)
+    }
+    fn read(&mut self, _image: usize, _offset: usize, _out: &mut [u8]) -> Result<usize, Status> {
+        Err(Status::Target)
+    }
+}
+
+#[test]
+fn with_no_images_there_is_still_an_interface_and_no_detach() {
+    for dfu_mode in [false, true] {
+        let mut dfu = Dfu::new(Nothing, Config::zephyr(), dfu_mode);
+        let mut device = Device::new(Identity::zephyr(4, "DFU"), Speed::High, &mut [&mut dfu]).unwrap();
+        let mut classes: [&mut dyn super::Class; 1] = [&mut dfu];
+        let mut host = VirtualHost::new(&mut device, &mut classes, (|| {}) as fn(), 3);
+        host.attach(2).unwrap();
+        host.configure(1).unwrap();
+        let mut config = [0u8; 64];
+        let length = host
+            .control_in(Setup::get_descriptor(CONFIGURATION, 0, 0, 64), &mut config)
+            .unwrap();
+        assert_eq!((config[4], length), (1, 27));
+        assert_eq!(&config[9..11], &[9, 4]);
+        if !dfu_mode {
+            assert_eq!(
+                host.control_out(Setup::new(CLASS | TO_INTERFACE, DETACH, 1000, 0, 0), &[]),
+                Err(UsbError::Stall)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_block_longer_than_the_control_pipe_is_an_error_too() {
+    let mut bench = Bench::dfu_mode();
+    assert_eq!(bench.out(DNLOAD, 0, &[0; 600]), Err(UsbError::Stall));
+    assert_eq!(bench.status(), (Status::StalledPacket as u8, State::Error as u8));
 }
 
 #[test]

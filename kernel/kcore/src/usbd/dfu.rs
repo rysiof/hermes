@@ -2,9 +2,13 @@
 //! class requests on the control pipe move an image down to the device in blocks, and back up.
 //!
 //! **Two modes.** In the run-time mode the device does what it's for, and its DFU interface (protocol 1) only
-//! answers DFU_DETACH, after which the next bus reset puts it in the DFU mode, as DFU 1.1's 5.1 has it with
-//! bitWillDetach clear: the host resets the device itself. In the DFU mode the interface (protocol 2) has a
-//! setting for each image, named by its string, and SET_INTERFACE chooses which a download or upload is of.
+//! answers DFU_DETACH, after which a bus reset within its wValue, no longer than wDetachTimeOut, puts it in the
+//! DFU mode, as DFU 1.1's 5.1 has it with bitWillDetach clear: the host resets the device itself. With no reset
+//! by then ([`Dfu::tick`]) it's back in appIDLE; with no image, DFU_DETACH is refused. In the DFU mode the
+//! interface (protocol 2) has a setting for each image, named by its string, and SET_INTERFACE chooses which a
+//! download or upload is of. A reset in dfuMANIFEST-WAIT-RESET starts the run-time mode again; any other reset in
+//! the DFU mode stays in it, as `reset` below says why. Blocks are written before DFU_GETSTATUS is answered, so
+//! dfuDNBUSY is never said, as Zephyr's is.
 //!
 //! **The state machine** is DFU 1.1's appendix A, and every request it doesn't allow in a state is refused
 //! with a STALL and, in the DFU mode, puts the device in dfuERROR with errSTALLEDPKT, which only
@@ -149,6 +153,9 @@ pub struct Dfu<I: Images> {
     /// The block DFU_DNLOAD brought, written at the DFU_GETSTATUS after it.
     block: [u8; 512],
     block_length: usize,
+    /// How long appDETACH waits for a reset, and when it started, as the first tick after DFU_DETACH saw it.
+    detach_wait_ms: u16,
+    detached_at: Option<u64>,
     counts: Counts,
 }
 
@@ -166,6 +173,8 @@ impl<I: Images> Dfu<I> {
             offset: 0,
             block: [0; 512],
             block_length: 0,
+            detach_wait_ms: 0,
+            detached_at: None,
             counts: Counts {
                 blocks_written: 0,
                 bytes_written: 0,
@@ -182,6 +191,18 @@ impl<I: Images> Dfu<I> {
         self.state = State::DfuIdle;
         self.status = Status::Ok;
         self.image = 0;
+    }
+
+    /// The time, for wDetachTimeOut: in appDETACH, once the host's time is up with no reset, back to appIDLE.
+    pub fn tick(&mut self, now_ms: u64) {
+        if self.state != State::AppDetach {
+            return;
+        }
+        let detached_at = *self.detached_at.get_or_insert(now_ms);
+        if now_ms.saturating_sub(detached_at) >= u64::from(self.detach_wait_ms) {
+            self.state = State::AppIdle;
+            self.detached_at = None;
+        }
     }
 
     pub fn state(&self) -> State {
@@ -361,6 +382,10 @@ impl<I: Images> Dfu<I> {
     }
 
     fn dfu_mode_request(&mut self, setup: &Setup, data: &[u8], reply: &mut [u8]) -> Result<usize, Stall> {
+        // DFU 1.1's A.2.8: in dfuMANIFEST-WAIT-RESET only a reset is heard.
+        if self.state == State::ManifestWaitReset {
+            return Err(Stall);
+        }
         match (setup.request, self.state) {
             (GETSTATUS, _) => self.get_status(reply),
             (GETSTATE, _) => self.get_state(reply),
@@ -381,8 +406,13 @@ impl<I: Images> Dfu<I> {
 
     fn runtime_request(&mut self, setup: &Setup, reply: &mut [u8]) -> Result<usize, Stall> {
         match (setup.request, self.state) {
-            (DETACH, State::AppIdle) => {
+            // With no image to take, there's no DFU mode to go to.
+            (DETACH, State::AppIdle) if self.images.count() > 0 => {
                 self.state = State::AppDetach;
+                // DFU 1.1's 6.1.1: wValue is how long the host gives itself to reset the device, no longer
+                // than wDetachTimeOut.
+                self.detach_wait_ms = setup.value.min(self.config.detach_timeout_ms);
+                self.detached_at = None;
                 Ok(0)
             }
             (GETSTATUS, _) => self.get_status(reply),
@@ -405,7 +435,8 @@ impl<I: Images> Class for Dfu<I> {
 
     fn descriptors(&self, out: &mut Writer<'_>) {
         if self.dfu_mode {
-            for image in 0..self.images.count().min(MAX_IMAGES) {
+            // Setting 0 is always there, an image's or not, as the interface is counted either way.
+            for image in 0..self.images.count().clamp(1, MAX_IMAGES) {
                 out.interface(
                     0,
                     image as u8,
@@ -446,9 +477,11 @@ impl<I: Images> Class for Dfu<I> {
     }
 
     fn reset(&mut self) {
-        // DFU 1.1's 5.1: a reset after DFU_DETACH starts the DFU mode; one in the DFU mode, once an image is
-        // in place, the run-time mode again, as a bootloader would start it. One part way through a download
-        // leaves the DFU mode in dfuIDLE, the download given up.
+        // DFU 1.1's appendix A: a reset in appDETACH, before wDetachTimeOut's up, starts the DFU mode; one in
+        // dfuMANIFEST-WAIT-RESET starts the image just written, the run-time mode. Every other reset in the DFU
+        // mode stays in it, in dfuIDLE, a transfer given up: DFU 1.1 has a device whose firmware is valid go
+        // back to the run-time mode, but Linux resets a device again as it enumerates it afresh after the
+        // detach, which would undo it.
         match self.state {
             State::AppDetach => {
                 self.dfu_mode = true;
@@ -457,10 +490,23 @@ impl<I: Images> Class for Dfu<I> {
                 self.image = 0;
             }
             State::AppIdle => {}
+            State::ManifestWaitReset => {
+                self.dfu_mode = false;
+                self.state = State::AppIdle;
+                self.status = Status::Ok;
+                self.image = 0;
+            }
             _ => {
                 self.state = State::DfuIdle;
                 self.status = Status::Ok;
             }
+        }
+    }
+
+    fn control_refused(&mut self, setup: &Setup) {
+        // A block longer than the control pipe takes, which the device refused before it got here.
+        if setup.request_type & 0x60 == CLASS && setup.request == DNLOAD {
+            let _ = self.refuse(Status::StalledPacket);
         }
     }
 

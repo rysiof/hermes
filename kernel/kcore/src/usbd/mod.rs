@@ -155,6 +155,9 @@ pub trait Class {
     fn control(&mut self, _setup: &Setup, _data: &[u8], _reply: &mut [u8]) -> Result<usize, Stall> {
         Err(Stall)
     }
+    /// A request to one of its interfaces that the device refused before it got here, as its data was longer
+    /// than the control pipe takes: for a class with errors of its own to keep, as DFU's.
+    fn control_refused(&mut self, _setup: &Setup) {}
     /// A vendor request to the device, as Zephyr's `usbd_cctx_vendor_req` has a class register: `None` for one
     /// that isn't its own, which is then another class's or refused.
     fn vendor_request(&mut self, _setup: &Setup, _data: &[u8], _reply: &mut [u8]) -> Option<Result<usize, Stall>> {
