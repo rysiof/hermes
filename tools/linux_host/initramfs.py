@@ -1,0 +1,154 @@
+"""An initramfs for this host's own Linux kernel, made from what's installed here: the programs a test's init
+script runs, with the shared libraries `ldd` says they need, the kernel modules it loads, with those they
+depend on by `modules.dep`, in an order that loads, and the script itself as `/init`. See docs/DESIGN.md §7.77.
+
+Nothing is fetched or built: the kernel is `/lib/modules/<release>/vmlinuz` and its modules are beside it, the
+same Linux the host is running, so that its class drivers are the stranger on the other end of a USB device.
+"""
+
+import gzip
+import os
+import stat
+import subprocess
+
+
+class Missing(Exception):
+    """Something the image needs isn't installed here."""
+
+
+def release():
+    return os.uname().release
+
+
+def kernel(version=None):
+    """The kernel image, beside its modules."""
+    path = f"/lib/modules/{version or release()}/vmlinuz"
+    if not os.access(path, os.R_OK):
+        raise Missing(f"no kernel to boot at {path}")
+    return path
+
+
+def libraries(program):
+    """The shared libraries a program loads, the dynamic loader among them, by `ldd`."""
+    result = subprocess.run(["ldd", program], capture_output=True, text=True, check=False)
+    found = []
+    for line in result.stdout.splitlines():
+        for word in line.split():
+            if word.startswith("/"):
+                found.append(word)
+                break
+    return found
+
+
+def module_order(names, version=None):
+    """The modules' paths under /lib/modules, each after those it depends on."""
+    base = f"/lib/modules/{version or release()}"
+    depends = {}
+    with open(os.path.join(base, "modules.dep")) as listing:
+        for line in listing:
+            module, _, rest = line.partition(":")
+            depends[module.strip()] = rest.split()
+    by_name = {}
+    for module in depends:
+        name = os.path.basename(module).split(".ko")[0].replace("-", "_")
+        by_name[name] = module
+    order = []
+
+    def visit(module, trail):
+        if module in order:
+            return
+        if module in trail:
+            raise Missing(f"a loop in modules.dep at {module}")
+        for dependency in depends.get(module, []):
+            visit(dependency, trail + [module])
+        order.append(module)
+
+    for name in names:
+        module = by_name.get(name.replace("-", "_"))
+        if module is None:
+            raise Missing(f"no module {name} for {version or release()}")
+        visit(module, [])
+    return [os.path.join(base, module) for module in order]
+
+
+class Archive:
+    """A cpio archive in the "newc" format the kernel unpacks, made in memory."""
+
+    def __init__(self):
+        self.entries = {}
+
+    def directory(self, path):
+        parts = path.strip("/").split("/")
+        for depth in range(1, len(parts) + 1):
+            self.entries.setdefault("/".join(parts[:depth]), (0o040755, b""))
+
+    def file(self, path, data, mode=0o644):
+        path = path.strip("/")
+        if "/" in path:
+            self.directory(path.rsplit("/", 1)[0])
+        self.entries[path] = (0o100000 | mode, data)
+
+    def copy(self, source, path=None):
+        """A file from the host, at its own path unless told otherwise, with what it links to read."""
+        with open(os.path.realpath(source), "rb") as content:
+            data = content.read()
+        mode = stat.S_IMODE(os.stat(os.path.realpath(source)).st_mode)
+        self.file(path or source, data, mode | 0o444)
+
+    def program(self, name):
+        path = name if name.startswith("/") else _which(name)
+        self.copy(path)
+        for library in libraries(path):
+            self.copy(library)
+
+    def bytes(self):
+        out = bytearray()
+
+        def record(inode, name, mode, data):
+            encoded = name.encode() + b"\0"
+            fields = (inode, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(encoded), 0)
+            out.extend(b"070701" + "".join(f"{field:08x}" for field in fields).encode())
+            out.extend(encoded)
+            out.extend(b"\0" * (-len(out) % 4))
+            out.extend(data)
+            out.extend(b"\0" * (-len(out) % 4))
+
+        for inode, name in enumerate(sorted(self.entries), start=1):
+            mode, data = self.entries[name]
+            record(inode, name, mode, data)
+        record(0, "TRAILER!!!", 0, b"")
+        return bytes(out)
+
+
+def _which(name):
+    """Where a program is, by its directory's real path: /bin may be a link to /usr/bin, and the init script
+    and every script's first line look in /usr/bin."""
+    for directory in ["/usr/bin", "/usr/sbin"] + os.environ.get("PATH", "").split(":"):
+        if not directory:
+            continue
+        path = os.path.join(os.path.realpath(directory), name)
+        if os.access(path, os.X_OK) and not os.path.isdir(path):
+            return path
+    raise Missing(f"no program {name} on this host")
+
+
+def build(init_script, programs, modules, output, extra_files=()):
+    """Writes the gzipped initramfs to `output`: `programs` by name, `modules` by name with what they depend
+    on, listed in load order in `/modules`, and `init_script` as `/init`."""
+    archive = Archive()
+    for directory in ("dev", "proc", "sys", "tmp", "run"):
+        archive.directory(directory)
+    for program in programs:
+        archive.program(program)
+    loaded = []
+    for path in module_order(modules):
+        name = "lib/modules/" + os.path.basename(path)
+        archive.copy(path, name)
+        loaded.append("/" + name)
+    archive.file("modules", ("\n".join(loaded) + "\n").encode())
+    for path, data in extra_files:
+        archive.file(path, data)
+    with open(init_script, "rb") as script:
+        archive.file("init", script.read(), 0o755)
+    with open(output, "wb") as out:
+        out.write(gzip.compress(archive.bytes(), 1))

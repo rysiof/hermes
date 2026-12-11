@@ -1,4 +1,15 @@
-load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+
+# Machines beside a test's, for runners of other kinds: the Linux host of tools/linux_host has a USB device's.
+py_library(
+    name = "peers",
+    srcs = [
+        "peer_machine.py",
+        "usbredir_peer.py",
+    ],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+)
 
 py_binary(
     name = "qemu_runner",
