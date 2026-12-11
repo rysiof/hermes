@@ -5,7 +5,9 @@ struct of those integers and of fixed arrays of them. Babeltrace 2 would do, but
 this reads the metadata the same way, rather than knowing the layout itself, so the stream is held to
 Zephyr's description and not Hermes's.
 
-As babeltrace does with a stream of no packets, the whole file is one packet: events end to end.
+With packets in the metadata, as Zephyr's has (a packet header with the stream's id, a context with `packet_size`),
+the stream is packets end to end, each held to its size; without, events end to end, as babeltrace reads a stream
+with no packets.
 
     python3 ctf_read.py --metadata METADATA STREAM     prints each event, one to a line
 """
@@ -51,6 +53,8 @@ class Metadata:
         self.byte_order = "little"
         self.structs = {}
         self.header = None
+        self.packet_header = None
+        self.packet_context = None
         self.events = {}
         self._t = _tokens(_strip_comments(text))
         self._i = 0
@@ -91,28 +95,44 @@ class Metadata:
             self.structs[name] = self._fields()
             self._expect(";")
         elif word == "trace":
-            for key, value in self._assignments().items():
-                if key == "byte_order":
-                    if value not in ("le", "be"):
-                        raise CtfError(f"byte order {value}")
-                    self.byte_order = "little" if value == "le" else "big"
-            self._expect(";")
+            values, structs = self._block()
+            byte_order = values.get("byte_order", "le")
+            if byte_order not in ("le", "be"):
+                raise CtfError(f"byte order {byte_order}")
+            self.byte_order = "little" if byte_order == "le" else "big"
+            self.packet_header = structs.get("packet.header")
         elif word == "stream":
-            self._expect("{")
-            while self._peek() != "}":
-                key = self._next()
-                self._expect(":=")
-                self._expect("struct")
-                name = self._next()
-                self._expect(";")
-                if key == "event.header":
-                    self.header = self.structs[name]
-            self._expect("}")
-            self._expect(";")
+            _, structs = self._block()
+            self.header = structs.get("event.header")
+            self.packet_context = structs.get("packet.context")
         elif word == "event":
             self._event()
         else:
             raise CtfError(f"unknown block {word!r}")
+
+    def _block(self):
+        """A `{ ... };` of `key = value;` and `key := struct NAME;` or `key := struct { fields };`."""
+        self._expect("{")
+        values, structs = {}, {}
+        while self._peek() != "}":
+            key = self._next()
+            if self._peek() == ":=":
+                self._next()
+                self._expect("struct")
+                if self._peek() == "{":
+                    structs[key] = self._fields()
+                else:
+                    name = self._next()
+                    if name not in self.structs:
+                        raise CtfError(f"unknown struct {name!r}")
+                    structs[key] = self.structs[name]
+            else:
+                self._expect("=")
+                values[key] = self._next()
+            self._expect(";")
+        self._expect("}")
+        self._expect(";")
+        return values, structs
 
     def _assignments(self):
         """A `{ key = value; ... }` block, which only has words and numbers."""
@@ -211,16 +231,39 @@ class Reader:
     def _struct(self, fields):
         return {name: self._value(kind) for name, kind in fields}
 
+    def _event(self):
+        start = self.at
+        header = self._struct(self.m.header)
+        number = header["id"]
+        if number not in self.m.events:
+            raise CtfError(f"unknown event id {number:#x} at byte {start}")
+        name, fields = self.m.events[number]
+        return header["timestamp"], name, self._struct(fields)
+
     def events(self):
-        """Each event, as (timestamp, name, fields), until the stream ends between two of them."""
+        """Each event, as (timestamp, name, fields). With packets in the metadata, the stream is packets end to end,
+        each as long as its context's `packet_size` says in bits, and holding whole events to its end exactly; without,
+        events end to end, until the stream ends between two of them."""
+        if self.m.packet_header is None and self.m.packet_context is None:
+            while self.at < len(self.data):
+                yield self._event()
+            return
         while self.at < len(self.data):
             start = self.at
-            header = self._struct(self.m.header)
-            number = header["id"]
-            if number not in self.m.events:
-                raise CtfError(f"unknown event id {number:#x} at byte {start}")
-            name, fields = self.m.events[number]
-            yield header["timestamp"], name, self._struct(fields)
+            if self.m.packet_header:
+                self._struct(self.m.packet_header)
+            context = self._struct(self.m.packet_context or [])
+            bits = context.get("packet_size")
+            if bits is None or bits % 8:
+                raise CtfError(f"a packet at byte {start} with a size of {bits} bits")
+            end = start + bits // 8
+            if end <= self.at or end > len(self.data):
+                raise CtfError(f"a packet at byte {start} of {bits // 8} bytes, which doesn't fit")
+            while self.at < end:
+                event = self._event()
+                if self.at > end:
+                    raise CtfError(f"an event past its packet's end at byte {end}")
+                yield event
 
 
 def read(metadata_text, data):

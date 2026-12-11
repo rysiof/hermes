@@ -2,11 +2,13 @@
 //! `subsys/tracing/ctf/tsdl/metadata`, describes them: so that what a Hermes image traces is read by the
 //! same metadata, and by Babeltrace, as a Zephyr image's would be.
 //!
-//! Each event is packed, little-endian, with no padding: the header, which is a timestamp in
-//! nanoseconds (`uint64_t`, with `CONFIG_TRACING_CTF_TIMESTAMP`, which is always on here) and the event's
-//! id (`uint16_t`), then its fields. A thread's or an event's name is a `ctf_bounded_string_t name[20]`:
-//! twenty bytes, the name cut short to nineteen and the rest zeros, so it always ends. There are no
-//! packets, as there are none in Zephyr's metadata: a stream is events end to end.
+//! Each event is a CTF packet of its own, as Zephyr's has been since its "tracing: ctf: Use packets"
+//! (11bb2dc414e), packed, little-endian, with no padding: the packet header's `uint16_t stream_id`, 0; the
+//! packet context's `uint16_t packet_size`, the whole packet's length in bits, as CTF counts it; the event
+//! header, a timestamp in nanoseconds (`uint64_t`, with `CONFIG_TRACING_CTF_TIMESTAMP`, which is always on
+//! here) and the event's id (`uint16_t`); then its fields. A thread's or an event's name is a
+//! `ctf_bounded_string_t name[20]`: twenty bytes, the name cut short to nineteen and the rest zeros, so it
+//! always ends.
 //!
 //! Only the events Hermes has hooks for are here. Their ids are Zephyr's, from `ctf_top.h`.
 
@@ -29,8 +31,10 @@ pub mod id {
 
 /// `CTF_MAX_STRING_LEN`: how long a name field is.
 pub const NAME_LEN: usize = 20;
-/// The header: timestamp and id.
-pub const HEADER_LEN: usize = 8 + 2;
+/// The packet's header and context: stream id and packet size.
+pub const PACKET_LEN: usize = 2 + 2;
+/// The packet's and the event's headers: stream id, packet size, timestamp and id.
+pub const HEADER_LEN: usize = PACKET_LEN + 8 + 2;
 /// The longest event here, a named event's: the header, a name and two words.
 pub const MAX_EVENT: usize = HEADER_LEN + NAME_LEN + 4 + 4;
 
@@ -108,7 +112,7 @@ impl Event<'_> {
 
     /// Lays it out at `timestamp` nanoseconds into `out`, saying how many bytes that took.
     pub fn encode(&self, timestamp: u64, out: &mut [u8; MAX_EVENT]) -> usize {
-        let mut cursor = Cursor { out, at: 0 };
+        let mut cursor = Cursor { out, at: PACKET_LEN };
         cursor.put(&timestamp.to_le_bytes());
         cursor.put(&self.id().to_le_bytes());
         match *self {
@@ -148,7 +152,11 @@ impl Event<'_> {
                 cursor.word(arg1);
             }
         }
-        cursor.at
+        let length = cursor.at;
+        // Stream 0, and the packet's size in bits, which the longest event's 42 bytes are well within.
+        cursor.out[0..2].copy_from_slice(&0u16.to_le_bytes());
+        cursor.out[2..4].copy_from_slice(&((length * 8) as u16).to_le_bytes());
+        length
     }
 }
 
@@ -227,7 +235,10 @@ mod tests {
             },
             0x1122_3344_5566_7788,
         );
-        let mut want = vec![0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x11, 0x00, 1, 2, 3, 4];
+        // Stream 0, 38 bytes as 304 bits, then the event.
+        let mut want = vec![
+            0, 0, 0x30, 0x01, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x11, 0x00, 1, 2, 3, 4,
+        ];
         want.extend_from_slice(b"main");
         want.extend_from_slice(&[0; 16]);
         assert_eq!(bytes, want);
@@ -275,7 +286,9 @@ mod tests {
         for (event, fields) in cases {
             let bytes = encoded(event, 7);
             assert_eq!(bytes.len(), HEADER_LEN + fields, "{event:?}");
-            assert_eq!(u16::from_le_bytes([bytes[8], bytes[9]]), event.id());
+            assert_eq!(u16::from_le_bytes([bytes[12], bytes[13]]), event.id());
+            assert_eq!(usize::from(u16::from_le_bytes([bytes[2], bytes[3]])), bytes.len() * 8);
+            assert_eq!(&bytes[0..2], &[0, 0]);
         }
     }
 
@@ -289,10 +302,10 @@ mod tests {
             },
             0,
         );
-        assert_eq!(&bytes[10..29], b"a name of more than");
-        assert_eq!(bytes[29], 0);
-        assert_eq!(&bytes[30..34], &[0xdd, 0xcc, 0xbb, 0xaa]);
-        assert_eq!(&bytes[34..38], &[0xff; 4]);
+        assert_eq!(&bytes[14..33], b"a name of more than");
+        assert_eq!(bytes[33], 0);
+        assert_eq!(&bytes[34..38], &[0xdd, 0xcc, 0xbb, 0xaa]);
+        assert_eq!(&bytes[38..42], &[0xff; 4]);
     }
 
     #[test]
@@ -305,8 +318,8 @@ mod tests {
             },
             0,
         );
-        assert_eq!(&bytes[14..18], &[0xff; 4]);
-        assert_eq!(i32::from_le_bytes(bytes[18..22].try_into().unwrap()), -11);
+        assert_eq!(&bytes[18..22], &[0xff; 4]);
+        assert_eq!(i32::from_le_bytes(bytes[22..26].try_into().unwrap()), -11);
     }
 
     #[test]
