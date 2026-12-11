@@ -50,11 +50,13 @@
             #interrupt-cells = <2>;
         };
 
-        /* The non-secure physical timer's PPI, 14, INTID 30. */
+        /* The non-secure physical timer's PPI, 14, INTID 30, at the system counter's 8 MHz, which is CNTFRQ's to say
+         * and the kernel writes, starting at EL3 with no firmware to have done it. */
         gtimer: timer {
             compatible = "arm,armv8-timer";
             interrupt-parent = <&gic>;
             interrupts = <30 HERMES_IRQ_PRIO_DEFAULT>;
+            clock-frequency = <8000000>;
         };
 
         /* SPI 29, INTID 61. Its root clock as reset leaves it, on the 24 MHz oscillator. */

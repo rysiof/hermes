@@ -4,3 +4,9 @@ include: base.yaml
 properties:
   interrupts:
     required: true
+  clock-frequency:
+    type: int
+    default: 0
+    description: >
+      The system counter's rate, for CNTFRQ, which the kernel writes when it starts at EL3, as firmware would on a
+      machine that has it. Zero leaves CNTFRQ as it is.
