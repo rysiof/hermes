@@ -618,3 +618,85 @@ fn the_ring_is_filled_no_further_than_its_room_and_the_rest_left_in_the_uart() {
     assert_eq!(ring.get(&mut got[64..]), 36);
     assert_eq!(&got[..], &sent[..]);
 }
+
+/// A UART as the AN385's CMSDK is: bytes held until read, and an interrupt only for one that arrives while
+/// its receive interrupt's on, never for one already there when it's turned on.
+struct Cmsdk {
+    held: Vec<u8>,
+    interrupt_on: bool,
+    interrupts: usize,
+}
+
+impl Cmsdk {
+    /// Bytes from the far end, which wait in the UART until they're read.
+    fn arrive(&mut self, bytes: &[u8]) {
+        self.held.extend_from_slice(bytes);
+        if self.interrupt_on {
+            self.interrupts += 1;
+        }
+    }
+}
+
+impl Receiver for Cmsdk {
+    fn read(&mut self, chunk: &mut [u8]) -> usize {
+        let count = chunk.len().min(self.held.len());
+        chunk[..count].copy_from_slice(&self.held[..count]);
+        self.held.drain(..count);
+        count
+    }
+
+    fn interrupt(&mut self, on: bool) {
+        self.interrupt_on = on;
+    }
+}
+
+#[test]
+fn a_full_ring_holds_the_uart_back_and_letting_it_go_takes_what_waited() {
+    let mut receive = Receive::<16>::new();
+    let mut uart = Cmsdk {
+        held: Vec::new(),
+        interrupt_on: true,
+        interrupts: 0,
+    };
+    let sent: Vec<u8> = (0..40u8).collect();
+    uart.arrive(&sent);
+    // The interrupt: 16 taken, the rest left in the UART, and its interrupt off.
+    assert_eq!(
+        receive.drain(&mut uart),
+        Filled {
+            moved: 16,
+            lost: 0,
+            full: true
+        }
+    );
+    assert!(receive.is_paused() && !uart.interrupt_on);
+    assert_eq!(uart.held.len(), 24);
+    // Nothing comes of a resume with no room made.
+    assert_eq!(receive.resume(&mut uart), Filled::default());
+    let mut got = Vec::new();
+    let mut chunk = [0u8; 10];
+    let count = receive.ring.get(&mut chunk);
+    got.extend_from_slice(&chunk[..count]);
+    // Let go: the interrupt's on again, and what waited is taken now, as no interrupt will come for it.
+    let interrupts = uart.interrupts;
+    assert_eq!(
+        receive.resume(&mut uart),
+        Filled {
+            moved: 10,
+            lost: 0,
+            full: true
+        }
+    );
+    assert_eq!(uart.interrupts, interrupts);
+    assert!(receive.is_paused() && !uart.interrupt_on);
+    while got.len() < sent.len() {
+        let count = receive.ring.get(&mut chunk);
+        got.extend_from_slice(&chunk[..count]);
+        receive.resume(&mut uart);
+    }
+    assert_eq!(got, sent);
+    assert!(!receive.is_paused() && uart.interrupt_on);
+    // And what comes after interrupts again.
+    uart.arrive(&[7]);
+    assert_eq!(uart.interrupts, interrupts + 1);
+}

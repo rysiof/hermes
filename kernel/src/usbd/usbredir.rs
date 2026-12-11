@@ -15,9 +15,8 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 #[cfg(not(target_has_atomic = "ptr"))]
 use hermes_arch_api::atomic::*;
 use hermes_drivers::serial::{Uart, UartIrq};
-use hermes_kcore::buf::ring_buffer::RingBuffer;
 pub use hermes_kcore::usbd::usbredir::Counts;
-use hermes_kcore::usbd::usbredir::{Sink, fill_ring};
+use hermes_kcore::usbd::usbredir::{Filled, Receive, Receiver, Sink};
 
 macro_rules! usbredir_uart {
     (hermes_ns16550_pio, $node:ident) => {
@@ -63,45 +62,45 @@ crate::uart_port!(
     TX_LINE
 );
 
-static RX: KCell<RingBuffer<RX_SIZE>> = KCell::new(RingBuffer::new());
+static RX: KCell<Receive<RX_SIZE>> = KCell::new(Receive::new());
 static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 static STARTED: AtomicBool = AtomicBool::new(false);
-/// The ring was full, and the receive interrupt's off.
-static PAUSED: AtomicBool = AtomicBool::new(false);
 
 /// The receive interrupt's handler, and what [`start`] calls once itself: the kernel lock's held from the
 /// first read to the last put, so that the interrupt can't come between a byte read here and its put, and
 /// put the bytes after it first.
 fn on_interrupt(_uart: &IrqUart<Device>) {
-    drain();
+    let mut guard = KernelGuard::lock();
+    let filled = RX.get(&mut guard.token).drain(&mut Line);
+    drop(guard);
+    received(filled);
 }
 
-/// Moves what the UART has into the ring, as much as there's room for. With the ring full, what's left stays
-/// in the UART's FIFO and the receive interrupt's turned off until the thread has made room, so that QEMU
-/// stops taking bytes from the socket rather than this losing them: a guest such as Linux sends a network
-/// device's frames faster than the thread takes them, and a byte lost is the protocol lost.
-fn drain() {
+/// Once the thread's taken something from the ring: the UART, if it was held back, let go, and what waited in it
+/// taken. All of it's `hermes_kcore::usbd::usbredir::Receive`'s, tested on the host.
+fn resume() {
     let mut guard = KernelGuard::lock();
-    let filled = fill_ring(RX.get(&mut guard.token), |chunk| DEVICE.fifo_read(chunk).0);
-    if filled.full {
-        DEVICE.rx_irq(false);
-        PAUSED.store(true, Ordering::Release);
-    }
+    let filled = RX.get(&mut guard.token).resume(&mut Line);
+    drop(guard);
+    received(filled);
+}
+
+fn received(filled: Filled) {
     if filled.lost > 0 {
         OVERRUNS.fetch_add(filled.lost as u32, Ordering::Relaxed);
     }
-    drop(guard);
     if filled.moved > 0 {
         kick();
     }
 }
 
-/// Once the thread's made room in a ring that was full, the UART's let go on.
-fn resume() {
-    if PAUSED.swap(false, Ordering::AcqRel) {
-        DEVICE.rx_irq(true);
-        // What waited in the FIFO, which a CMSDK UART won't interrupt for.
-        drain();
+impl Receiver for Line {
+    fn read(&mut self, chunk: &mut [u8]) -> usize {
+        DEVICE.fifo_read(chunk).0
+    }
+
+    fn interrupt(&mut self, on: bool) {
+        DEVICE.rx_irq(on);
     }
 }
 
@@ -161,7 +160,7 @@ fn step() -> bool {
             let mut chunk = [0u8; 256];
             let length = {
                 let mut guard = KernelGuard::lock();
-                RX.get(&mut guard.token).peek(&mut chunk)
+                RX.get(&mut guard.token).ring.peek(&mut chunk)
             };
             let used = if length > 0 {
                 bridge.receive(device, classes, &chunk[..length], &mut Line)
@@ -170,7 +169,7 @@ fn step() -> bool {
             };
             {
                 let mut guard = KernelGuard::lock();
-                RX.get(&mut guard.token).skip(used);
+                RX.get(&mut guard.token).ring.skip(used);
             }
             if used > 0 {
                 resume();
