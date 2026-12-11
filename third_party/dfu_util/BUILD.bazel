@@ -1,0 +1,5 @@
+# dfu-util, built from its source by dfu_util.BUILD, for the DFU class to be run against: docs/DESIGN.md §7.77.
+exports_files([
+    "dfu_util.BUILD",
+    "libusb.BUILD",
+])

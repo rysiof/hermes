@@ -207,8 +207,44 @@ http_archive(
     urls = ["https://downloads.sourceforge.net/project/linuxptp/v4.2/linuxptp-4.2.tgz"],
 )
 
+# dfu-util, the reference DFU host, built from source by the host's C compiler with libusb-1.0, also from its own
+# source, to run in the Linux machine of
+# tools/linux_host as the other end of the DFU class: see third_party/dfu_util and docs/DESIGN.md §7.77.
+http_archive(
+    name = "dfu_util",
+    build_file = "//third_party/dfu_util:dfu_util.BUILD",
+    sha256 = "b4b53ba21a82ef7e3d4c47df2952adf5fa494f499b6b0b57c58c5d04ae8ff19e",
+    strip_prefix = "dfu-util-0.11",
+    urls = ["https://dfu-util.sourceforge.net/releases/dfu-util-0.11.tar.gz"],
+)
+
+http_archive(
+    name = "libusb",
+    build_file = "//third_party/dfu_util:libusb.BUILD",
+    sha256 = "ffaa41d741a8a3bee244ac8e54a72ea05bf2879663c098c82fc5757853441575",
+    strip_prefix = "libusb-1.0.27",
+    urls = ["https://github.com/libusb/libusb/releases/download/v1.0.27/libusb-1.0.27.tar.bz2"],
+)
+
 # Eclipse Leshan's LwM2M server, for the LwM2M client to register with: see tools/modem_peer/leshan.py.
 http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+# Linux's usbtest driver and testusb, from Linux v7.2.15's source, as the other end of the loopback class: the
+# driver is built at test time against this host's own kernel, testusb by the host's C compiler. See
+# tools/linux_host and docs/DESIGN.md §7.77.
+http_file(
+    name = "linux_usbtest_c",
+    downloaded_file_path = "usbtest.c",
+    sha256 = "baea3e774f722ae7ad3440ed27b3e4dd6a5e951570734ae2cf26156bb47a3530",
+    url = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/drivers/usb/misc/usbtest.c?h=v7.2.15",
+)
+
+http_file(
+    name = "linux_testusb_c",
+    downloaded_file_path = "testusb.c",
+    sha256 = "c48f1015abd7e73fb4b5b5f7ba00d80615389c4b76a1f8130706521c26c7f0d8",
+    url = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/tools/usb/testusb.c?h=v7.2.15",
+)
 
 http_file(
     name = "leshan_server_demo",

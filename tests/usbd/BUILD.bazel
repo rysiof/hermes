@@ -1,3 +1,5 @@
+load("@rules_python//python:defs.bzl", "py_test")
+load("//build:boot.bzl", "hermes_signed_image")
 load("//build:defs.bzl", "hermes_image", "hermes_test")
 load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS_WITH_RAM")
 
@@ -127,3 +129,171 @@ hermes_image(
         ("qemu_riscv64", "qemu_arm64", "_from_arm64"),
     ]
 ]
+
+# Ethernet links to the host by CDC ECM and NCM, with Linux's own class drivers on the other end.
+[
+    hermes_image(
+        name = kind + "_device",
+        srcs = ["net_device.rs"],
+        boards = ["qemu_arm64", "qemu_x86_64"],
+        conf = kind + "_device.conf",
+        overlay = "usbredir.overlay",
+    )
+    for kind in ["ecm", "ncm"]
+]
+
+# Linux's cdc_ether and cdc_ncm take each device, and Linux's ping and TCP use the link: see
+# tools/linux_host/linux_host.py. The Linux machine is x86-64, as the host's own kernel is.
+[
+    py_test(
+        name = "linux_" + kind + suffix,
+        size = "medium",
+        srcs = ["//tools/linux_host:linux_host.py"],
+        # Quoted, as Bazel splits a test's arguments as a shell would.
+        args = ["'{}'".format(argument) for argument in [
+            "--device=$(rootpath :{}_device_{})".format(kind, board),
+            "--init=$(rootpath linux_net.sh)",
+            "--module=" + driver,
+            "--append=hermes_driver=" + driver,
+            "--device-expect=usbd: configured",
+            "--device-expect={}: the host started the link".format(kind),
+            "--device-expect={}: pinged the host".format(kind),
+            "--device-expect={}: echoed 65536 bytes".format(kind),
+        ] + expect],
+        data = [
+            "linux_net.sh",
+            ":{}_device_{}".format(kind, board),
+        ],
+        main = "//tools/linux_host:linux_host.py",
+        tags = ["linux_host"],
+        deps = ["//tools/linux_host:lib"],
+    )
+    for kind, driver, board, suffix, expect in [
+        ("ecm", "cdc_ether", "qemu_x86_64", "", ["--device-expect=ecm: the byte Linux sends after whole packets taken off"]),
+        ("ncm", "cdc_ncm", "qemu_arm64", "", ["--device-expect=ncm: blocks of several frames both ways"]),
+        ("ecm", "cdc_ether", "qemu_arm64", "_from_arm64", []),
+        ("ncm", "cdc_ncm", "qemu_x86_64", "_from_x86", []),
+    ]
+]
+
+# DFU on the board with the bootloader's slots, from the run-time mode.
+hermes_image(
+    name = "dfu_device",
+    srcs = ["dfu_device.rs"],
+    boards = ["qemu_arm64"],
+    conf = "dfu_device.conf",
+    overlay = "usbredir.overlay",
+)
+
+# What's downloaded: the device's own image, signed as version 2.3.4.
+hermes_signed_image(
+    name = "dfu_image",
+    image = ":dfu_device_qemu_arm64",
+    version = "2.3.4",
+)
+
+# dfu-util, built from its source, takes the device through Linux's usbfs: the image down into the secondary
+# slot, where the device checks it and asks the bootloader for it, and back up.
+py_test(
+    name = "linux_dfu",
+    size = "medium",
+    srcs = ["//tools/linux_host:linux_host.py"],
+    args = ["'{}'".format(argument) for argument in [
+        "--device=$(rootpath :dfu_device_qemu_arm64)",
+        "--init=$(rootpath linux_dfu.sh)",
+        "--program=stat",
+        "--program=grep",
+        "--program-file=/usr/bin/dfu-util=$(rootpath @dfu_util//:dfu-util)",
+        "--file=/image.bin=$(rootpath :dfu_image)",
+        "--device-expect=dfu: enabled, in the DFU mode false",
+        "--device-expect=dfu: detached, and in the DFU mode after the reset",
+        "--device-expect=dfu: image 2.3.4 of",
+        "--device-expect=dfu: the bootloader is asked for it at the next boot",
+        "--device-expect=dfu: the next boot will Ok(Test)",
+    ]],
+    data = [
+        "linux_dfu.sh",
+        ":dfu_device_qemu_arm64",
+        ":dfu_image",
+        "@dfu_util//:dfu-util",
+    ],
+    main = "//tools/linux_host:linux_host.py",
+    tags = ["linux_host"],
+    deps = ["//tools/linux_host:lib"],
+)
+
+# The loopback function, as Zephyr's testusb sample: Linux's own usbtest driver, built here against the kernel
+# booted, takes it as Gadget Zero, and testusb runs its tests through usbfs.
+hermes_image(
+    name = "loopback_device",
+    srcs = ["loopback_device.rs"],
+    boards = ["qemu_arm64", "qemu_cortex_m3", "qemu_x86_64"],
+    conf = "loopback_device.conf",
+    overlay = "usbredir.overlay",
+)
+
+[
+    py_test(
+        name = "linux_testusb" + suffix,
+        size = "medium",
+        srcs = ["//tools/linux_host:linux_host.py"],
+        args = ["'{}'".format(argument) for argument in [
+            "--device=$(rootpath :loopback_device_{})".format(board),
+            "--init=$(rootpath linux_testusb.sh)",
+            "--program=printf",
+            "--program=dmesg",
+            "--program=grep",
+            "--program-file=/usr/bin/testusb=$(rootpath //third_party/linux_usbtest:testusb)",
+            "--kmod-source=usbtest=$(rootpath //third_party/linux_usbtest:usbtest_c)",
+            "--device-expect=usbd: configured",
+            "--device-expect=loopback: bulk looped both ways",
+            "--device-expect=loopback: interrupt looped both ways",
+            "--device-expect=loopback: vendor looped both ways",
+        ]],
+        data = [
+            "linux_testusb.sh",
+            ":loopback_device_{}".format(board),
+            "//third_party/linux_usbtest:testusb",
+            "//third_party/linux_usbtest:usbtest_c",
+        ],
+        main = "//tools/linux_host:linux_host.py",
+        tags = ["linux_host"],
+        deps = ["//tools/linux_host:lib"],
+    )
+    for board, suffix in [
+        ("qemu_x86_64", ""),
+        ("qemu_arm64", "_from_arm64"),
+        # The AN385's CMSDK UART, which only interrupts for what comes after its receive interrupt's turned on.
+        ("qemu_cortex_m3", "_from_m3"),
+    ]
+]
+
+# CDC ACM with room for 8 waiting INs, under Linux's cdc_acm, which keeps 16: the lines it writes have to get
+# past them. The bridge makes room rather than stopping the guest.
+hermes_image(
+    name = "acm_few_device",
+    srcs = ["acm_device.rs"],
+    boards = ["qemu_x86_64"],
+    conf = "acm_few_device.conf",
+    overlay = "usbredir.overlay",
+)
+
+py_test(
+    name = "linux_acm",
+    size = "medium",
+    srcs = ["//tools/linux_host:linux_host.py"],
+    args = ["'{}'".format(argument) for argument in [
+        "--device=$(rootpath :acm_few_device_qemu_x86_64)",
+        "--init=$(rootpath linux_acm.sh)",
+        "--module=cdc_acm",
+        "--program=stty",
+        "--device-expect=usbd: configured",
+    ]],
+    data = [
+        "linux_acm.sh",
+        ":acm_few_device_qemu_x86_64",
+    ],
+    main = "//tools/linux_host:linux_host.py",
+    tags = ["linux_host"],
+    deps = ["//tools/linux_host:lib"],
+)

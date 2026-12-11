@@ -1,0 +1,23 @@
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
+
+# Linux as the USB host of a Hermes device: this host's own kernel and modules in an initramfs made from
+# what's installed here, in a QEMU whose usb-redir is the device's: see linux_host.py and docs/DESIGN.md §7.77.
+py_library(
+    name = "lib",
+    srcs = [
+        "initramfs.py",
+        "linux_host.py",
+    ],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+    deps = ["//tools/qemu_runner:peers"],
+)
+
+exports_files(["linux_host.py"])
+
+py_test(
+    name = "initramfs_test",
+    size = "small",
+    srcs = ["initramfs_test.py"],
+    deps = [":lib"],
+)

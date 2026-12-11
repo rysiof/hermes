@@ -201,6 +201,7 @@ impl Device {
         for (index, class) in classes.iter_mut().enumerate() {
             let count = class.interfaces();
             class.bound(device.interfaces);
+            class.at_speed(speed);
             if usize::from(device.interfaces) + usize::from(count) > MAX_INTERFACES {
                 return Err(BindError::TooManyInterfaces);
             }
@@ -328,6 +329,9 @@ impl Device {
     /// A bus reset: back to the default state at address 0, with no configuration.
     pub fn reset(&mut self, classes: &mut [&mut dyn Class]) {
         self.deconfigure(classes);
+        for class in classes.iter_mut() {
+            class.reset();
+        }
         self.state = State::Default;
         self.address = 0;
         self.pending_address = None;
@@ -409,6 +413,18 @@ impl Device {
             };
         } else if usize::from(setup.length) > CONTROL_BUFFER {
             self.stage = Stage::Stalled;
+            // The class it was for is told, if it's to one of a class's interfaces.
+            if setup.request_type & 0x1f == INTERFACE
+                && setup.request_type & 0x60 != STANDARD
+                && self.state == State::Configured
+                && let Ok((class, local)) = self.owner(setup.index as u8)
+            {
+                let local = Setup {
+                    index: setup.index & 0xff00 | u16::from(local),
+                    ..setup
+                };
+                classes[usize::from(class)].control_refused(&local);
+            }
         } else {
             self.stage = Stage::DataOut { received: 0 };
         }
@@ -569,6 +585,16 @@ impl Device {
             }
         } else if kind == CLASS || kind == VENDOR {
             match recipient {
+                // Zephyr's USBD_VREQ_SUPPORT: a vendor request to the device is the first class's that takes it.
+                TO_DEVICE if kind == VENDOR && self.state != State::Default => {
+                    let data = &self.received[..received];
+                    for class in classes.iter_mut() {
+                        if let Some(result) = class.vendor_request(setup, data, &mut self.reply) {
+                            return result;
+                        }
+                    }
+                    Err(Stall)
+                }
                 INTERFACE => self.for_interface(classes, setup, received),
                 ENDPOINT => {
                     let route = self.route(setup.index as u8).ok_or(Stall)?;

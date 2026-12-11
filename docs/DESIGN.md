@@ -6782,7 +6782,7 @@ the configuration, strings in US English only, the device qualifier and the othe
 go at high speed, which a full speed device refuses as it must, and a BOS with USB 2.0's extension (no LPM), with bcdUSB 2.01.
 GET_STATUS, CLEAR_FEATURE and SET_FEATURE on the device (self-powered, and remote wakeup if the device says it can), and on
 endpoints (halt). GET_INTERFACE and SET_INTERFACE, refusing a setting a class hasn't got. A class's own descriptors, HID's
-report descriptor, come by GET_DESCRIPTOR to its interface. Vendor requests to the device, `USBD_VREQ_SUPPORT`, are *absent*.
+report descriptor, come by GET_DESCRIPTOR to its interface. Vendor requests to the device go to the first class that takes them, as `USBD_VREQ_SUPPORT`'s, since §7.77.
 
 **The control pipe.** An IN request's answer is made at its SETUP and sent in 64-byte packets, cut to what was asked for; one
 that's shorter than asked and a whole number of packets ends with a zero-length packet, or the host would wait for more. The
@@ -6876,11 +6876,11 @@ What the strangers turned up:
 | BOT's thirteen cases, a CBW that isn't one and reset recovery, sense for what fails, write protection, MODE SENSE(6), READ FORMAT CAPACITIES | *model* | kcore's tests, the §7.44 host's own BOT on the virtual host, in each case a host can be made to ask for |
 | usbredir: the hello, ids, capabilities, ep_info and interface_info, held transfers, cancels, alternate settings | *runs* where QEMU uses it, *model* for the rest | Nothing here has QEMU cancel a transfer or set an alternate setting, and it always offers every capability; kcore's tests are a guest written from the protocol's document, doing each |
 | The virtual bus, `UDC_VIRTUAL` and `UHC_VIRTUAL` | *runs*, against itself | `tests/usbd:virtual` on 41 boards |
-| CDC ECM and NCM | *absent* | The host stack has no network class to be the other end, and QEMU has none either |
-| DFU, `USBD_DFU` | *absent* | No host here speaks DFU: §7.44 has no class for it, and QEMU none |
-| Isochronous endpoints, UAC2, UVC, MIDI 2.0, Bluetooth HCI over USB, the loopback class | *absent* | |
+| CDC ECM and NCM | *runs*, §7.77 | Against Linux's own `cdc_ether` and `cdc_ncm`, Linux as the host |
+| DFU, `USBD_DFU` | *runs*, §7.77 | Against dfu-util through Linux's usbfs |
+| Isochronous endpoints, UAC2, UVC, MIDI 2.0, Bluetooth HCI over USB | *absent* | The loopback class runs, §7.77 |
 | A real device controller, `UDC_DWC2`, `UDC_NRF` and the rest | *absent* | No emulator here has one with a host on the other end (§7.50) |
-| Several configurations, vendor requests to the device (`USBD_VREQ_SUPPORT`), super speed | *absent* | |
+| Several configurations, super speed | *absent* | |
 
 What's tried: `tests/usbd:virtual` on 41 boards, `redir_acm`, `redir_hid` and `redir_msc` on seven pairs of machines,
 `samples/usb_cdc_acm` on the same 41 boards as `virtual`, every `tests/usb` test and `samples/usb_host` and `usb_shell` as before,
@@ -9048,6 +9048,141 @@ greeting, the NUL or LF after CR; a CTF packet's size in bytes; a path's `..` an
 anywhere, past its length, a download past the end, a file kept open, an unknown command's `ret`, a
 delete ignored, a checksum over the whole file; an artifact's hash and size, failure said to be success, feedback
 with no action, and the sleep's seconds.
+
+### 7.77 USB devices, round 2: CDC ECM and NCM, DFU and the loopback class, against Linux's own drivers
+
+§7.64's device stack had CDC ACM, HID and mass storage, with the host of §7.44 on the other end. The classes
+added here have no host in Hermes, and none in QEMU, so the other end is Linux: this host's own kernel,
+`/lib/modules/$(uname -r)/vmlinuz`, booted under KVM (TCG where `/dev/kvm` isn't to be had) in a QEMU whose
+`qemu-xhci` has QEMU's `usb-redir` on it, the other end of which is the Hermes device of §7.64 in a QEMU of its own.
+Linux enumerates it, binds its own class driver, and Linux's own programs use it.
+
+| | Where | Kconfig | Against |
+|---|---|---|---|
+| CDC ECM | `hermes_kcore::usbd::cdc_ecm`, `hermes::usbd::cdc_ecm` | `USBD_CDC_ECM_CLASS` | Linux's `cdc_ether`, `ping` and TCP |
+| CDC NCM, NTB16 | `hermes_kcore::usbd::cdc_ncm`, `hermes::usbd::cdc_ncm` | `USBD_CDC_NCM_CLASS`, `USBD_CDC_NCM_MAX_DGRAM_PER_NTB`, `USBD_CDC_NCM_NTB_IN_SIZE` | Linux's `cdc_ncm` |
+| DFU 1.1, run-time and DFU modes, the secondary slot | `hermes_kcore::usbd::dfu`, `hermes::usbd::dfu` | `USBD_DFU`, `USBD_DFU_ENABLE_UPLOAD`, `USBD_DFU_MANIFESTATION_TOLERANT`, `USBD_DFU_TRANSFER_SIZE`, `USBD_DFU_POLLTIMEOUT`, `USBD_DFU_FLASH`, `USBD_DFU_FLASH_SLOT1` | dfu-util 0.11 through Linux's usbfs |
+| Loopback | `hermes_kcore::usbd::loopback`, `hermes::usbd::loopback` | `USBD_LOOPBACK_CLASS` | Linux's `usbtest` and `testusb` |
+| Vendor requests to the device | `hermes_kcore::usbd::device` | (Zephyr's `USBD_VREQ_SUPPORT`, always) | `usbtest`'s control tests |
+| IN transfers waiting | `hermes_kcore::usbd::usbredir` | `UDC_USBREDIR_PENDING` | QEMU's `usb-redir` under Linux |
+| Linux as a USB host | `tools/linux_host` | | |
+
+**Linux as the host.** `tools/linux_host/initramfs.py` makes an initramfs of what's installed here: the programs an
+init script runs, with the libraries `ldd` says they need, and the kernel's own modules in the order `modules.dep`
+says they load; `linux_host.py` boots it beside the device (`usbredir_peer.DevicePeer`) and passes when the script
+says `LINUX: PASS` and the device has said what's expected of it. Nothing of Linux is fetched: the kernel, its
+modules and its headers are the host's. A host without them, `/lib/modules/<release>/vmlinuz` and its modules, or,
+for the loopback's test, kernel-devel's headers to build `usbtest` against, or a host program a script runs, has
+the test print `SKIP: <what's missing>` and pass: there's no convention in the tree for a test whose prerequisite
+is the host's (Leshan's tests need Java, and fail without it), and none of these can be had otherwise. KVM is used
+where `/dev/kvm` is there, TCG where it isn't. What is fetched, by sha256, is built here, so that the build needs
+nothing of the host but its C compiler: dfu-util 0.11 and libusb 1.0.27, both from their source, libusb's Linux
+backend (usbfs and netlink) linked into dfu-util; Linux v7.2.15's `tools/usb/testusb.c`; and its
+`drivers/usb/misc/usbtest.c`, built at test time against the headers of the kernel booted, as the host's kernel
+doesn't have `CONFIG_USB_TEST`. A kernel whose headers it won't build against is a `SKIP` with the compiler's
+words, not a failure.
+
+**CDC ECM.** Two interfaces in an association: the communication interface, with CDC's header, union and Ethernet
+networking descriptors and a notification endpoint, and the data interface, whose setting 0 has no endpoints and
+setting 1 a bulk pair. The host's end has the address in iMACAddress; the device's own is another. Choosing setting
+1 starts the link afresh and queues CONNECTION_SPEED_CHANGE then NETWORK_CONNECTION; `cdc_ether` turns its carrier
+on without waiting for them, so that they're *model*, as a mutation that took them away showed. SET_ETHERNET_PACKET_FILTER is taken, with no data; nothing else (no multicast filters, no
+statistics). A frame to the host that's a whole number of packets ends with a zero-length packet; one from the host
+ends at a short packet, and Linux, which sends no zero-length packet, sends a byte of 0 after a frame of whole
+packets, taken off when the frame's IP header says it's one byte shorter, as Zephyr does. A frame longer than 1518
+bytes is dropped whole. Two frames wait each way, and a full queue NAKs the host. Its link is a
+`hermes_drivers::ethernet::Ethernet`, so the stack has it as an interface (`hermes::net::attach_device`), woken
+whenever the controller's moved something.
+
+**CDC NCM** is ECM's interfaces with NCM's subclass, functional descriptor (NCM 1.0, SET_ETHERNET_PACKET_FILTER only)
+and data protocol, and NTB16 transfer blocks. From the host a block ends at a short packet or at `dwNtbOutMaxSize`
+(2048), as Linux pads its blocks to it. What the host wrote is checked before it's believed: NTH16's signature,
+header length and block length (no shorter than a header and a table, no longer than came), the table's place (on
+a 4-byte boundary, after the header, inside the block), signature and length (at least 16, a multiple of 4, inside
+the block), each datagram (not in the header, inside the block, no longer than a frame), and tables chained by
+their next index at most four deep, so a chain that loops ends. A table's pairs are read to its zero pair or its
+end, and at most `wNtbOutMaxDatagrams` of them. A block whose header or first table is no good is dropped whole; a
+datagram that's no good is passed over. A block's datagrams are read in place, one at a time, and the next block is
+NAKed until the last good one's taken; Zephyr copies them out instead, and takes two. To the host, frames go in a
+block on 4-byte boundaries until the next wouldn't fit in what SET_NTB_INPUT_SIZE asked (2048 up to this side's
+`USBD_CDC_NCM_NTB_IN_SIZE`, 8192) or there are 16; its table goes after them when the host asks for the block, and
+frames that come meanwhile go in the other block. A block with room waits up to a millisecond for more, as Linux
+waits 400 µs: the controller's thread looks again that soon rather than being kicked at each frame, and only while
+the host has an IN waiting, so that a host that's stopped reading doesn't have the thread wake each millisecond.
+SET_NTB_INPUT_SIZE's size lasts until setting 0, as NCM 1.0's 7.2 has it, not just until setting 1 is chosen
+again. Zephyr sends
+one frame a block. NTB32, the 8-byte SET_NTB_INPUT_SIZE, CRC mode and GET/SET_MAX_DATAGRAM_SIZE are refused.
+
+**DFU.** One interface with no endpoints, as Zephyr's: protocol 1 in the run-time mode, where only DFU_DETACH,
+DFU_GETSTATUS and DFU_GETSTATE are answered and DFU_DETACH and a bus reset within its wValue, no longer than
+wDetachTimeOut (1000 ms), start the DFU mode (bitWillDetach clear: the host resets the device); with no reset by
+then, it's back in appIDLE. A device with no image refuses DFU_DETACH, and has setting 0 all the same. Protocol 2 in
+the DFU mode, a setting for each image, named. A reset in dfuMANIFEST-WAIT-RESET starts the run-time mode, the new
+image's; every other reset in the DFU mode stays in it, in dfuIDLE, a transfer given up. DFU 1.1 has a device whose
+firmware is valid go back to the run-time mode at any reset, but Linux resets a device again as it enumerates it
+afresh after the detach, which would undo the detach; in dfuMANIFEST-WAIT-RESET only a reset is heard. DFU 1.1's
+appendix A: any request the state doesn't allow is a STALL and, in the DFU mode, dfuERROR with errSTALLEDPKT, which
+only DFU_CLRSTATUS leaves; a request the wrong way round is one too. A download is blocks numbered from 0 in order
+(errADDRESS otherwise), none longer than wTransferSize (512, the control pipe's most; one longer than that, which
+the device refuses before DFU sees it, is told DFU and is errSTALLEDPKT too), each written at the DFU_GETSTATUS
+after it, under the stack's lock, before it's answered with dfuDNLOAD-IDLE: Zephyr answers dfuDNBUSY and writes
+meanwhile, after bwPollTimeout. Here the erase of a sector and its write hold the device for as long as they take,
+and dfuDNBUSY is never said; the empty DFU_DNLOAD ends it, and the DFU_GETSTATUS after that finishes the image, then
+says dfuIDLE (manifestation tolerant) or dfuMANIFEST-WAIT-RESET. An upload is blocks from the image's beginning
+until a short one. A reset part way through gives the transfer up. The one image is the secondary slot, by
+`flash_img`, erased a sector at a time as the blocks come and its hash checked at the end; the application asks the
+bootloader for it, as on Zephyr's DFU_DOWNLOAD_COMPLETED. Zephyr's default is the primary slot; under MCUboot here
+the primary is what runs and is swapped, so it's *absent*. `start_in_dfu_mode` has a device start in the DFU mode, as
+a bootloader's would.
+
+**Loopback** is Zephyr's: one vendor interface, setting 1 a bulk pair and an interrupt pair. An OUT transfer is kept
+from the start of a buffer, and the IN endpoint sends the buffer round, a packet at a time; zeros until then, which
+is `usbtest`'s default pattern. Vendor requests 0x5b and 0x5c to the device keep and give back their data, for
+which the device now gives a vendor request to the device to the first class that takes it, as Zephyr's
+`usbd_cctx_vendor_req`. `usbtest` has no `new_id` any more (`no_dynamic_id`), so Zephyr's sample's way of having it
+take Zephyr's IDs as Gadget Zero's doesn't work; the test's device has Gadget Zero's IDs, 0525:a4a0, itself.
+
+What Linux turned up, which §7.64's host never had:
+
+- **usbnet keeps 60 INs waiting** on a network device's bulk IN endpoint, and cdc_acm 16. The bridge kept 8 and
+  refused the ninth, out of turn, and QEMU's USB core asserts when a packet that isn't the first of its endpoint's
+  queue completes, refused or not (`usb_packet_complete_one`). Holding the guest back until one's answered, as was
+  tried first, stops what's behind it too, an OUT that the INs' answers wait for: an echo stops. Now
+  `UDC_USBREDIR_PENDING` is 64 by default, and with every slot taken the oldest IN of the new one's endpoint is
+  answered with nothing, as though the device had sent a zero-length packet, which keeps the endpoint's order; one
+  to an endpoint with none waiting is refused, being the first of its own. Only while that oldest is part way
+  gathered is the guest held back, until the device has finished it. `linux_acm` has a device with 8 under Linux's
+  cdc_acm, 50 lines echoed.
+- **Linux sends faster than the device's thread reads.** The UART's ring overran under TCP, a byte was lost, and the
+  stream with it: QEMU said "invalid usb-redir packet type" and Linux's transmit queue timed out, in 5 runs of 6.
+  A full ring now turns the receive interrupt off and leaves the bytes in the UART's FIFO, so that QEMU stops
+  taking them from the socket; the thread turns it on again once it's made room, and takes what waited, which
+  the AN385's CMSDK UART doesn't interrupt for. The filling is `usbredir::fill_ring`, tested on the host; the
+  loopback's devices have a ring of 512 bytes, so that it fills under testusb, on the CMSDK too
+  (`linux_testusb_from_m3`).
+- **An interrupt endpoint that always has something**, the loopback's, kept the thread polling it for ever, and the
+  application never ran. A poll now gives at most 8 packets an endpoint, and those alone don't send the thread
+  round again.
+
+| What | Label | How it's shown |
+|---|---|---|
+| ECM: descriptors, setting 1, frames both ways, the byte after whole packets, a zero-length packet to the host | *runs*, against Linux's `cdc_ether` | `linux_ecm` (device on qemu_x86_64) and `linux_ecm_from_arm64`: pings of 56, 982 (a frame of 1024) and 1400 bytes, 64 KiB echoed over TCP |
+| ECM: NETWORK_CONNECTION and CONNECTION_SPEED_CHANGE, the packet filter's refusals, a frame too long, a full queue, the carrier going down | *model* | kcore's tests |
+| NCM: NTB16 both ways, several frames a block each way, blocks padded to the most | *runs*, against Linux's `cdc_ncm` | `linux_ncm` (qemu_arm64) and `linux_ncm_from_x86`, as ECM's; the device counts blocks of several frames each way |
+| NCM: each bounds check, tables chained or looping, wNtbOutMaxDatagrams, SET_NTB_INPUT_SIZE's range | *model* | kcore's tests: Linux writes good blocks |
+| DFU: DETACH and the reset, the DFU mode, a download into the secondary slot checked and asked for, an upload | *runs*, against dfu-util 0.11 | `linux_dfu` on qemu_arm64: a signed image of 218744 bytes down, and the 4 MiB slot back |
+| DFU: each request out of turn, block order, wTransferSize, abort, a failed check, a reset part way, not tolerant | *model* | kcore's tests |
+| Booting the image DFU wrote | *absent* here | The bootloader's swap is §7.38's, shown with SMP's uploads; this test stops at the request |
+| Loopback: bulk, interrupt, vendor requests, halts, unlinks | *runs*, against Linux's `usbtest` | `linux_testusb` (qemu_x86_64), `_from_arm64` and `_from_m3`: testusb's tests 0 to 14, 17 to 21, 25 and 26, 20 times each |
+| usbredir: more INs than slots, an OUT behind them | *runs*, against Linux's `cdc_acm` | `linux_acm`: 8 slots, 16 reads waiting, 50 lines echoed |
+| DFU: wDetachTimeOut, no image, a block past the control pipe, dfuMANIFEST-WAIT-RESET's reset | *model* | kcore's tests |
+| DFU's dfuDNBUSY | *absent* | Blocks are written before DFU_GETSTATUS is answered |
+| Loopback: testusb's test 24, writes unlinked from a queue | *absent* | It hangs; not looked into |
+| Isochronous endpoints: loopback's third pair, UAC2 (`USBD_AUDIO2_CLASS`) | *absent* | Neither the device stack nor the usbredir bridge carries them (§7.64); QEMU's `usb-redir` does, by its iso streams, which the bridge refuses. UAC2 needs that first |
+| DWC2 as a host on rpi_4b (`UHC_DWC2`) | *absent* | QEMU's `raspi4b` has a `dwc2-usb` with a USB bus a `usb-kbd` can go on, so it could run; not done in this round |
+
+What's tried: the nine `linux_` tests, 5 times each, every `tests/usbd` and `tests/usb` test as before, and
+`//kernel/kcore:kcore_usbd_test`. Mutations: `ci/mutation_test.py usb2:`, 46, 8 of them against Linux.
 
 ## 8. Physical boards
 

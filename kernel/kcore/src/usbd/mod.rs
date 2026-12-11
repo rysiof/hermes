@@ -12,10 +12,14 @@
 //! program, so that the host side's class drivers in [`crate::usb`] are tested against these classes.
 
 pub mod cdc_acm;
+pub mod cdc_ecm;
+pub mod cdc_ncm;
 pub mod desc;
 pub mod device;
+pub mod dfu;
 pub mod hid;
 pub mod host;
+pub mod loopback;
 pub mod msc;
 pub mod usbredir;
 
@@ -129,12 +133,18 @@ pub trait Class {
     fn endpoints(&self) -> &[EndpointSpec];
     /// Where the device put it: its first interface's number on the bus.
     fn bound(&mut self, _first_interface: u8) {}
+    /// The speed the device goes at, told once as it's bound, for a class that has to know its bulk
+    /// endpoints' packet size to see where a transfer from the host ends.
+    fn at_speed(&mut self, _speed: Speed) {}
     /// Its descriptors, after the configuration's own.
     fn descriptors(&self, out: &mut Writer<'_>);
     /// How many alternate settings one of its interfaces has.
     fn alternates(&self, _interface: u8) -> u8 {
         1
     }
+    /// A bus reset, after [`Class::configured`]`(false)` if it was configured: DFU's run-time mode ends at
+    /// one.
+    fn reset(&mut self) {}
     /// Its configuration was chosen, or taken away by a reset or SET_CONFIGURATION(0).
     fn configured(&mut self, _on: bool) {}
     /// SET_INTERFACE: one of its interfaces has another setting, which [`Class::alternates`] allows.
@@ -144,6 +154,14 @@ pub trait Class {
     /// as much as asked for is sent.
     fn control(&mut self, _setup: &Setup, _data: &[u8], _reply: &mut [u8]) -> Result<usize, Stall> {
         Err(Stall)
+    }
+    /// A request to one of its interfaces that the device refused before it got here, as its data was longer
+    /// than the control pipe takes: for a class with errors of its own to keep, as DFU's.
+    fn control_refused(&mut self, _setup: &Setup) {}
+    /// A vendor request to the device, as Zephyr's `usbd_cctx_vendor_req` has a class register: `None` for one
+    /// that isn't its own, which is then another class's or refused.
+    fn vendor_request(&mut self, _setup: &Setup, _data: &[u8], _reply: &mut [u8]) -> Option<Result<usize, Stall>> {
+        None
     }
     /// An IN token on an endpoint of its, with room for a packet.
     fn in_packet(&mut self, _endpoint: usize, _buffer: &mut [u8]) -> In {
