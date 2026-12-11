@@ -28,6 +28,9 @@ struct Mac {
 }
 
 const FIFO_BYTES: usize = 2048;
+/// How many frames of up to 2 KiB QEMU's model holds, where the part's 2 KiB hold what fits: enough to put many
+/// good frames behind a bad one.
+const FIFO_FRAMES: usize = 31;
 
 impl Mac {
     fn new() -> Self {
@@ -49,13 +52,14 @@ impl Mac {
         }
     }
 
-    /// A frame from the wire, without its check sequence, which the MAC adds to what it keeps.
+    /// A frame from the wire, without its check sequence, which the MAC adds to what it keeps: any length up to the
+    /// FIFO's, a VLAN tag's or a jumbo's, as the part and QEMU's model take what they're given.
     fn arrive(&mut self, frame: &[u8]) {
         if self.rctl & RCTL_RXEN == 0 {
             return;
         }
         let length = frame.len() + LENGTH_BYTES + FCS;
-        if self.rx.len() * 4 + length.div_ceil(4) * 4 > FIFO_BYTES {
+        if length > FIFO_BYTES || self.rx.len() * 4 + length.div_ceil(4) * 4 > FIFO_BYTES * FIFO_FRAMES {
             self.ris |= INT_FOV;
             return;
         }
@@ -120,7 +124,13 @@ impl Regs for MacRegs<'_> {
             return;
         }
         match offset {
-            RIS_IACK => mac.ris &= !value,
+            RIS_IACK => {
+                mac.ris &= !value;
+                // RXINT is raised again at once while a frame waits.
+                if mac.np > 0 {
+                    mac.ris |= INT_RX;
+                }
+            }
             IM => mac.im = value,
             RCTL => {
                 if value & RCTL_RSTFIFO != 0 {
@@ -285,12 +295,12 @@ fn a_frame_too_big_for_the_buffer_is_dropped_whole_and_the_next_is_whole() {
 }
 
 #[test]
-fn a_length_no_frame_can_have_empties_the_fifo_rather_than_being_believed() {
+fn a_length_the_fifo_cannot_hold_empties_it_rather_than_being_believed() {
     for bad in [
         0u16,
         3,
-        (LENGTH_BYTES + MIN_FRAME + FCS - 1) as u16,
-        (LENGTH_BYTES + MAX_FRAME + FCS + 1) as u16,
+        (LENGTH_BYTES + FCS - 1) as u16,
+        (RX_FIFO_BYTES + 1) as u16,
         0xffff,
     ] {
         let mut mac = Mac::new();
@@ -321,19 +331,106 @@ fn a_length_no_frame_can_have_empties_the_fifo_rather_than_being_believed() {
 }
 
 #[test]
+fn a_frame_this_does_not_take_is_skipped_and_the_frames_behind_it_are_kept() {
+    // A VLAN-tagged frame of 1518 bytes, a jumbo as long as the FIFO goes, and a runt, each ahead of good frames.
+    for (odd, words) in [
+        (frame(MAX_FRAME + 4, 9), None),
+        (frame(RX_FIFO_BYTES - LENGTH_BYTES - FCS, 8), None),
+        (Vec::new(), Some((LENGTH_BYTES + MIN_FRAME + FCS - 1) as u16)),
+    ] {
+        let mut mac = Mac::new();
+        let mut driver = started(&mut mac);
+        match words {
+            None => driver.regs().0.arrive(&odd),
+            Some(length) => {
+                let mut runt = length.to_le_bytes().to_vec();
+                runt.extend_from_slice(&[0x33; (LENGTH_BYTES + MIN_FRAME + FCS - 1) - 2]);
+                driver.regs().0.push(&runt);
+            }
+        }
+        for i in 0..30 {
+            driver.regs().0.arrive(&frame(60 + i, i as u8));
+        }
+        assert_eq!(driver.regs().0.np, 31);
+        let mut buffer = [0; MAX_FRAME];
+        for i in 0..30 {
+            assert_eq!(driver.receive(&mut buffer), Ok(Some(60 + i)));
+            assert_eq!(&buffer[..60 + i], &frame(60 + i, i as u8)[..]);
+        }
+        assert_eq!(driver.receive(&mut buffer), Ok(None));
+        assert_eq!(driver.resyncs, 0);
+        assert_eq!(driver.counts().dropped, 1);
+    }
+}
+
+#[test]
 fn its_interrupt_is_taken_for_what_it_asked_and_acknowledged() {
     let mut mac = Mac::new();
     let mut driver = started(&mut mac);
     driver.regs().0.arrive(&frame(60, 0));
+    driver.regs().0.arrive(&frame(61, 1));
     assert!(driver.regs().0.line());
     assert_eq!(take_interrupt(driver.regs()), INT_RX);
+    // RXINT is raised again while frames wait, so it's masked until they're taken, or it would never go down.
+    assert_ne!(driver.regs().0.ris & INT_RX, 0);
     assert!(!driver.regs().0.line());
+    let mut buffer = [0; MAX_FRAME];
+    assert_eq!(driver.receive(&mut buffer), Ok(Some(60)));
+    assert!(!driver.regs().0.line());
+    assert_eq!(driver.receive(&mut buffer), Ok(Some(61)));
+    assert_eq!(driver.receive(&mut buffer), Ok(None));
+    // All taken: unmasked, and down once acknowledged, which masks it again until the stack, woken, finds none.
+    assert_ne!(driver.regs().0.im & INT_RX, 0);
+    let _ = take_interrupt(driver.regs());
+    assert!(!driver.regs().0.line());
+    assert_eq!(driver.receive(&mut buffer), Ok(None));
+    assert_ne!(driver.regs().0.im & INT_RX, 0);
+    // The next frame is its interrupt again.
+    driver.regs().0.arrive(&frame(62, 2));
+    assert!(driver.regs().0.line());
     // What it didn't ask for isn't its interrupt.
+    assert_eq!(driver.receive(&mut buffer), Ok(Some(62)));
+    assert_eq!(driver.receive(&mut buffer), Ok(None));
+    let _ = take_interrupt(driver.regs());
+    assert_eq!(driver.receive(&mut buffer), Ok(None));
     driver.regs().0.ris |= INT_TXEMP;
     assert_eq!(take_interrupt(driver.regs()), 0);
     // A frame lost to a full FIFO is.
-    for _ in 0..2 {
-        driver.regs().0.arrive(&frame(MAX_FRAME, 1));
-    }
+    driver.regs().0.arrive(&frame(RX_FIFO_BYTES, 1));
     assert_eq!(take_interrupt(driver.regs()) & INT_FOV, INT_FOV);
+}
+
+#[test]
+fn a_frame_that_comes_as_the_interrupt_is_unmasked_is_not_left_waiting() {
+    struct Late<'a> {
+        mac: MacRegs<'a>,
+        reads_of_np: u32,
+    }
+    impl Regs for Late<'_> {
+        fn read(&mut self, offset: usize) -> u32 {
+            if offset == NP {
+                self.reads_of_np += 1;
+                // Between the first look, which finds none, and the second, after unmasking.
+                if self.reads_of_np == 2 {
+                    self.mac.0.arrive(&frame(64, 7));
+                }
+            }
+            self.mac.read(offset)
+        }
+        fn write(&mut self, offset: usize, value: u32) {
+            self.mac.write(offset, value);
+        }
+    }
+    let mut mac = Mac::new();
+    let mut driver = Stellaris::start(
+        Late {
+            mac: MacRegs(&mut mac),
+            reads_of_np: 0,
+        },
+        MAC,
+    )
+    .unwrap();
+    let mut buffer = [0; MAX_FRAME];
+    assert_eq!(driver.receive(&mut buffer), Ok(Some(64)));
+    assert_eq!(&buffer[..64], &frame(64, 7)[..]);
 }

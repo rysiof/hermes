@@ -20,6 +20,10 @@ pub struct Controller {
     controller: BusLock<Option<Stellaris<Mmio>>>,
     running: AtomicU8,
     interrupts: AtomicU32,
+    /// Frames lost to a full receive FIFO, as FOV says.
+    overruns: AtomicU32,
+    /// A receive error, RXER, said by the interrupt and dealt with under the lock, by emptying the receive FIFO.
+    rx_error: AtomicU8,
     wake: SetOnce<fn()>,
 }
 
@@ -33,6 +37,8 @@ impl Controller {
             controller: BusLock::new(None),
             running: AtomicU8::new(0),
             interrupts: AtomicU32::new(0),
+            overruns: AtomicU32::new(0),
+            rx_error: AtomicU8::new(0),
             wake: SetOnce::new(),
         }
     }
@@ -50,10 +56,21 @@ impl Controller {
         Ok(())
     }
 
-    /// Acknowledges what it interrupted for, which only touches RIS and IM, so it needn't wait for the lock.
+    /// Acknowledges what it interrupted for, masking a frame's interrupt until the frames are taken, which only
+    /// touches RIS and IM, so it needn't wait for the lock. A receive error is left to `receive`, which has it.
     pub fn on_interrupt(&self) -> IrqClaim {
-        if self.running.load(Relaxed) == 0 || logic::take_interrupt(&mut Mmio(self.base)) == 0 {
+        if self.running.load(Relaxed) == 0 {
             return IrqClaim::NotMine;
+        }
+        let causes = logic::take_interrupt(&mut Mmio(self.base));
+        if causes == 0 {
+            return IrqClaim::NotMine;
+        }
+        if causes & logic::INT_FOV != 0 {
+            self.overruns.fetch_add(1, Relaxed);
+        }
+        if causes & logic::INT_RXER != 0 {
+            self.rx_error.store(1, Relaxed);
         }
         self.interrupts.fetch_add(1, Relaxed);
         if let Some(wake) = self.wake.get() {
@@ -83,6 +100,9 @@ impl Ethernet for Controller {
     fn receive(&self, buffer: &mut [u8]) -> Result<Option<usize>, EthernetError> {
         let mut controller = self.controller.try_lock().ok_or(EthernetError::Busy)?;
         let controller = controller.as_mut().ok_or(EthernetError::Failed)?;
+        if self.rx_error.swap(0, Relaxed) != 0 {
+            controller.reset_rx();
+        }
         Ok(controller.receive(buffer)?)
     }
 
@@ -92,6 +112,13 @@ impl Ethernet for Controller {
 
     fn interrupts(&self) -> u32 {
         self.interrupts.load(Relaxed)
+    }
+}
+
+impl Controller {
+    /// Frames lost to a full receive FIFO.
+    pub fn overruns(&self) -> u32 {
+        self.overruns.load(Relaxed)
     }
 }
 
