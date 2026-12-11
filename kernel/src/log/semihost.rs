@@ -7,8 +7,6 @@
 use super::backend::{Backend, render};
 use crate::semihost::{self, Fd, OpenMode};
 use core::sync::atomic::{AtomicUsize, Ordering};
-#[cfg(not(target_has_atomic = "ptr"))]
-use hermes_arch_api::atomic::*;
 use hermes_kcore::log::text::FixedText;
 
 /// `CONFIG_LOG_BACKEND_SEMIHOST_BUFFER_SIZE`: a line's room. Longer ones are cut short.
