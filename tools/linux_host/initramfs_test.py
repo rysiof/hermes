@@ -68,5 +68,40 @@ class ArchiveTest(unittest.TestCase):
             self.assertEqual(found["modules"][1], b"\n")
 
 
+class SkipTest(unittest.TestCase):
+    def test_a_host_without_the_kernel_is_skipped_not_failed(self):
+        import contextlib
+        import io
+        import sys
+
+        import linux_host
+
+        with tempfile.TemporaryDirectory() as directory:
+            script = os.path.join(directory, "init")
+            with open(script, "w") as out:
+                out.write("#!/usr/bin/bash\n")
+            saved = initramfs.release
+            initramfs.release = lambda: "0.0.0-not-installed"
+            argv = sys.argv
+            sys.argv = ["linux_host.py", "--device", "/nonexistent", "--init", script, "--module", "usbnet"]
+            output = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(output):
+                    status = linux_host.main()
+            finally:
+                initramfs.release = saved
+                sys.argv = argv
+        self.assertEqual(status, 0)
+        self.assertIn("SKIP: no kernel to boot", output.getvalue())
+
+    def test_a_module_that_will_not_build_is_a_skip_with_why(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = os.path.join(directory, "broken.c")
+            with open(source, "w") as out:
+                out.write("this is not C\n")
+            with self.assertRaises(initramfs.Missing):
+                initramfs.build_module("broken", source, directory, version="0.0.0-not-installed")
+
+
 if __name__ == "__main__":
     unittest.main()

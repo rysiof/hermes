@@ -207,8 +207,8 @@ http_archive(
     urls = ["https://downloads.sourceforge.net/project/linuxptp/v4.2/linuxptp-4.2.tgz"],
 )
 
-# dfu-util, the reference DFU host, built from source by the host's C compiler against the host's libusb (whose
-# header comes from libusb's own source, as no -devel package is installed), to run in the Linux machine of
+# dfu-util, the reference DFU host, built from source by the host's C compiler with libusb-1.0, also from its own
+# source, to run in the Linux machine of
 # tools/linux_host as the other end of the DFU class: see third_party/dfu_util and docs/DESIGN.md §7.77.
 http_archive(
     name = "dfu_util",
@@ -219,8 +219,8 @@ http_archive(
 )
 
 http_archive(
-    name = "libusb_headers",
-    build_file = "//third_party/dfu_util:libusb_headers.BUILD",
+    name = "libusb",
+    build_file = "//third_party/dfu_util:libusb.BUILD",
     sha256 = "ffaa41d741a8a3bee244ac8e54a72ea05bf2879663c098c82fc5757853441575",
     strip_prefix = "libusb-1.0.27",
     urls = ["https://github.com/libusb/libusb/releases/download/v1.0.27/libusb-1.0.27.tar.bz2"],

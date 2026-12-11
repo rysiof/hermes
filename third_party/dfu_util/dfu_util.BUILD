@@ -1,5 +1,5 @@
-# dfu-util from its own source, as its makefile builds it, by the host's C compiler, linked against the host's
-# own libusb-1.0, so that it runs in the Linux machine tools/linux_host makes from what's installed here.
+# dfu-util from its own source, as its makefile builds it, by the host's C compiler, with libusb-1.0 built from its
+# own source too, so that it runs in the Linux machine tools/linux_host makes with nothing of the host's libusb.
 #
 # configure's config.h is written here as it gives it for Linux.
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
@@ -42,11 +42,11 @@ cc_binary(
         "-w",
         "-DHAVE_CONFIG_H",
     ],
-    # The host's libusb by its soname: there's no libusb-1.0.so to link by -lusb-1.0 without libusb-devel.
-    linkopts = ["-l:libusb-1.0.so.0"],
+    # The host's ld.bfd has no --start-lib, which the local toolchain asks for with a library that has sources.
+    features = ["-supports_start_end_lib"],
     visibility = ["//visibility:public"],
     deps = [
         ":config",
-        "@libusb_headers",
+        "@libusb",
     ],
 )

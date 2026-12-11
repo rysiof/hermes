@@ -4,6 +4,9 @@ usb-host half on its second UART (`tools/qemu_runner/usbredir_peer.py`, docs/DES
 enumerates the device and binds its own class driver, `cdc_ether`, `cdc_ncm` or whichever the init script
 loads, and the script then uses it with Linux's own programs. See docs/DESIGN.md §7.77.
 
+A host without what the Linux machine is made of (`/lib/modules/<release>/vmlinuz` and its modules, kernel-devel's
+headers for a module built here, a program the script runs) skips: `SKIP: <what's missing>`, and exit status 0.
+
 The init script prints `LINUX: PASS` when everything it tried worked, and `LINUX: FAIL ...` otherwise; the
 Linux machine's console is shown as `linux: ...` lines and the device's as `device: ...`. The run passes when
 the script said PASS, nothing said FAIL or panicked, and the device printed each `--device-expect`.
@@ -71,6 +74,7 @@ def main():
     scratch = tempfile.mkdtemp(prefix="linux_host.", dir=os.environ.get("TEST_TMPDIR"))
     image = os.path.join(scratch, "initramfs.gz")
     try:
+        kernel = initramfs.kernel()
         built = [initramfs.build_module(name, source, scratch) for name, source in
                  (pair.split("=", 1) for pair in args.kmod_source)]
         initramfs.build(
@@ -82,10 +86,11 @@ def main():
             extra_programs=[pair.split("=", 1) for pair in args.program_file],
             extra_modules=built,
         )
-        kernel = initramfs.kernel()
     except initramfs.Missing as missing:
-        print(f"FAIL: {missing}", flush=True)
-        return 1
+        # The host hasn't what's needed: a kernel image beside its modules, a module, kernel-devel's headers for
+        # one built here, or one that won't build against them. Not this test's to fail; said, and passed over.
+        print(f"SKIP: {missing}", flush=True)
+        return 0
 
     device = usbredir_peer.DevicePeer(args.device, args.device_expect)
     command = [

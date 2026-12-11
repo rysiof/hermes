@@ -44,6 +44,8 @@ def module_order(names, version=None):
     """The modules' paths under /lib/modules, each after those it depends on."""
     base = f"/lib/modules/{version or release()}"
     depends = {}
+    if not os.path.exists(os.path.join(base, "modules.dep")):
+        raise Missing(f"no modules for {version or release()} in {base}")
     with open(os.path.join(base, "modules.dep")) as listing:
         for line in listing:
             module, _, rest = line.partition(":")
@@ -145,9 +147,12 @@ def build_module(name, source, directory, version=None):
         copy.write(original.read())
     with open(os.path.join(where, "Kbuild"), "w") as kbuild:
         kbuild.write(f"obj-m := {name}.o\n")
-    result = subprocess.run(
-        ["make", "-s", "-C", build_dir, f"M={where}", "modules"], capture_output=True, text=True, check=False
-    )
+    try:
+        result = subprocess.run(
+            ["make", "-s", "-C", build_dir, f"M={where}", "modules"], capture_output=True, text=True, check=False
+        )
+    except OSError as error:
+        raise Missing(f"building {name}: {error}") from error
     module = os.path.join(where, name + ".ko")
     if result.returncode != 0 or not os.path.exists(module):
         raise Missing(f"building {name}: {result.stdout}{result.stderr}")
