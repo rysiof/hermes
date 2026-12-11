@@ -29,7 +29,9 @@ BOARDS = {
         ],
         "exit": "semihosting",
     },
-    "qemu_cortex_m3": {
+    # Arm's MPS2 with AN385, a Cortex-M3, by Zephyr's name: what was qemu_cortex_m3 here until §7.78, as Zephyr's
+    # qemu_cortex_m3 is a Stellaris LM3S6965.
+    "mps2_an385": {
         "platform": "//build/platforms:cortex_m3",
         "qemu": "qemu-system-arm",
         "qemu_args": [
@@ -550,13 +552,6 @@ _QEMU_REAL_BOARDS = {
         "qemu_args": ["-machine", "stm32vldiscovery"] + _SEMIHOSTING,
         "exit": "semihosting",
     },
-    # Arm's MPS2 with AN385, a Cortex-M3: qemu_cortex_m3's machine and devicetree, by Zephyr's board name.
-    "mps2_an385": {
-        "platform": "//build/platforms:cortex_m3",
-        "qemu": "qemu-system-arm",
-        "qemu_args": ["-machine", "mps2-an385"] + _SEMIHOSTING,
-        "exit": "semihosting",
-    },
     # And MPS2+ with AN521, its first Cortex-M33 in Secure state, the second held waiting.
     "mps2_an521_cpu0": {
         "platform": "//build/platforms:cortex_m33",
@@ -701,7 +696,7 @@ DISK_ARGS = {
     "sdhost": {"rpi_4b": ["-drive", "if=sd,format=raw,file={file}"]},
     # A file on the host in QEMU's directory, opened by semihosting, which riscv64's virt has only if asked.
     "semihost": dict(
-        {b: [] for b in ["qemu_arm64", "qemu_cortex_a9", "qemu_cortex_m3", "qemu_cortex_r52", "qemu_sifive_u"]},
+        {b: [] for b in ["qemu_arm64", "qemu_cortex_a9", "mps2_an385", "qemu_cortex_r52", "qemu_sifive_u"]},
         qemu_riscv64 = ["-semihosting-config", "enable=on,target=native"],
     ),
     # The first SD slot of Xilinx's SoCs, on their own SDHCI.

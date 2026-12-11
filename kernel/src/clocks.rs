@@ -129,7 +129,7 @@ pub mod hwinfo {
     }
 
     /// Copies out as much of an ID for this machine as fits, and returns how many bytes that was.
-    /// It's for telling machines apart, as far as the board can: `qemu_cortex_m3`'s only says
+    /// It's for telling machines apart, as far as the board can: `mps2_an385`'s only says
     /// what kind of machine it is, and on other QEMU boards, it's the command line's `-uuid`.
     pub fn device_id(out: &mut [u8]) -> Result<usize, HwInfoError> {
         crate::device::get("hwinfo0")

@@ -20,7 +20,7 @@ load("//build:registry.bzl", "MMU_BOARDS")
 
 # NULL_POINTER_EXCEPTION_DETECTION_MPU and _PMP: on an MPU or a PMP, the bottom of memory kept even from the
 # kernel, so a null pointer's read faults, with the reason. §7.70.
-_NULL_MPU_BOARDS = ["qemu_cortex_m3", "qemu_cortex_m4", "qemu_cortex_m7"]
+_NULL_MPU_BOARDS = ["mps2_an385", "qemu_cortex_m4", "qemu_cortex_m7"]
 
 _NULL_PMP_BOARDS = ["qemu_riscv32", "qemu_riscv64", "qemu_riscv64_smp"]
 

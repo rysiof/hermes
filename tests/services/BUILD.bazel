@@ -58,7 +58,7 @@ hermes_test(
 hermes_test(
     name = "task_wdt_device",
     srcs = ["task_wdt_device.rs"],
-    boards = ["qemu_cortex_m3", "qemu_x86_64"],
+    boards = ["mps2_an385", "qemu_x86_64"],
     conf = "task_wdt_device.conf",
     expect_resets = 1,
     size = "medium",
@@ -207,7 +207,7 @@ hermes_test(
     boards = [
         "qemu_arm64",
         "qemu_cortex_a15",
-        "qemu_cortex_m3",
+        "mps2_an385",
         "qemu_x86_64",
     ],
     conf = "ctf_uart.conf",
@@ -231,7 +231,7 @@ hermes_test(
     bench = True,
     boards = [
         "qemu_arm64",
-        "qemu_cortex_m3",
+        "mps2_an385",
         "qemu_riscv32",
         "qemu_riscv64",
         "qemu_x86_64",

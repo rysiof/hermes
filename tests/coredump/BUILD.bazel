@@ -8,7 +8,7 @@ load("//build:registry.bzl", "DISK_ARGS")
 COREDUMP_BOARDS = [
     "qemu_arm64",
     "qemu_cortex_m0",
-    "qemu_cortex_m3",
+    "mps2_an385",
     "qemu_cortex_m4f",
     "qemu_cortex_m33",
     "qemu_cortex_m33f",
@@ -44,7 +44,7 @@ hermes_test(
         "fault.rs",
         "common.rs",
     ],
-    boards = ["qemu_cortex_m3", "qemu_riscv32"],
+    boards = ["mps2_an385", "qemu_riscv32"],
     conf = "linker_ram.conf",
     coredump = True,
     timeout_secs = 120,

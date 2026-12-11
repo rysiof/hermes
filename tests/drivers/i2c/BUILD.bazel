@@ -23,7 +23,7 @@ hermes_test(
 hermes_test(
     name = "versatile",
     srcs = ["versatile.rs"],
-    boards = ["qemu_cortex_m3"],
+    boards = ["mps2_an385"],
     qemu_args = [
         "-device",
         "at24c-eeprom,bus=i2c,address=0x50,rom-size=256",

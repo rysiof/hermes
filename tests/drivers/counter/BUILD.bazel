@@ -2,7 +2,7 @@ load("//build:defs.bzl", "hermes_test")
 
 # The boards with counters that aren't the kernel's own timer. `qemu_arm64` and `qemu_riscv*` have
 # only that, the kernel's own, on the machines Hermes uses.
-_BOARDS = ["native_sim", "qemu_cortex_m3", "qemu_x86_64"]
+_BOARDS = ["native_sim", "mps2_an385", "qemu_x86_64"]
 
 hermes_test(
     name = "counter",

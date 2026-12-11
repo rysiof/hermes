@@ -15,7 +15,8 @@ the kernel into one image. Bazel is the only build system.
 | `qemu_arm64_max`, `_el2`, `_el3`, `_fp`, `_gicv2` | AArch64 variants | QEMU `virt` |
 | `qemu_raspi3b`, `qemu_zcu102` | Cortex-A53 | QEMU `raspi3b`, `xlnx-zcu102` |
 | `qemu_cortex_m0` | Cortex-M0 | QEMU `microbit` |
-| `qemu_cortex_m3`, `m4`, `m4f`, `m7`, `m33`, `m55` | Cortex-M | QEMU MPS2 and MPS3 |
+| `mps2_an385`, `qemu_cortex_m4`, `m4f`, `m7`, `m33`, `m55` | Cortex-M | QEMU MPS2 and MPS3 |
+| `qemu_cortex_m3` | Cortex-M3, a Stellaris LM3S6965 | QEMU `lm3s6965evb` |
 | `qemu_cortex_a7`, `a15`, `a15f`, `qemu_cortex_a9`, `qemu_zynq_a9` | Cortex-A | QEMU `virt`, `vexpress-a9`, `xilinx-zynq-a9` |
 | `qemu_cortex_r52` | Cortex-R52 | QEMU `mps3-an536` |
 | `qemu_x86_64` | x86_64 | QEMU `q35` |
@@ -194,7 +195,7 @@ let data = fs::read("/sd/LOG.TXT").unwrap();
 |---|---|---|---|
 | `qemu_arm64`, `qemu_riscv64`, `qemu_riscv32` | Yes | Yes | Yes |
 | `qemu_x86_64` | Yes | No | Yes |
-| `qemu_cortex_m3`, `native_sim` | No | No | Yes |
+| `mps2_an385`, `native_sim` | No | No | Yes |
 
 Flash goes on a disk with `storage::flash_as_disk`, which is only suited to data that changes
 rarely; for settings and the like, NVS (`CONFIG_NVS`) is built to survive losing power. Other than

@@ -28,7 +28,7 @@ hermes_test(
 hermes_test(
     name = "handshake",
     srcs = ["handshake.rs"],
-    boards = ["qemu_cortex_m3", "qemu_cortex_m4", "qemu_cortex_m33", "qemu_cortex_m55", "qemu_riscv32", "qemu_arm64"],
+    boards = ["mps2_an385", "qemu_cortex_m4", "qemu_cortex_m33", "qemu_cortex_m55", "qemu_riscv32", "qemu_arm64"],
     conf = "handshake.conf",
     qemu_args = [
         "-icount",
@@ -46,7 +46,7 @@ hermes_test(
 [hermes_image(
     name = "size_" + name,
     srcs = ["size_" + name + ".rs"],
-    boards = ["qemu_cortex_m3", "qemu_cortex_m4", "qemu_riscv32"],
+    boards = ["mps2_an385", "qemu_cortex_m4", "qemu_riscv32"],
     compile_data = ["size_common.rs"],
     deps = [
         "//kernel/crypto",
@@ -96,6 +96,6 @@ hermes_test(
 hermes_test(
     name = "rng_refused",
     srcs = ["rng_refused.rs"],
-    boards = ["native_sim", "qemu_cortex_m3", "qemu_leon3"],
+    boards = ["native_sim", "mps2_an385", "qemu_leon3"],
     conf = "rng.conf",
 )

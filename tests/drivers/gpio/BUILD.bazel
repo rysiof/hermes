@@ -62,7 +62,7 @@ hermes_test(
 hermes_test(
     name = "fpgaio",
     srcs = ["fpgaio.rs"],
-    boards = ["qemu_cortex_m3"],
+    boards = ["mps2_an385"],
 )
 
 # QEMU's nRF51 GPIO, on the micro:bit: the bench watches its output lines and moves its inputs.

@@ -100,8 +100,8 @@ config CLOCK_STM32_SYSCLK_PLL
 	  decides the same from the devicetree, with no symbol of its own. Without it the chip stays on the
 	  4 MHz MSI that reset leaves it on.
 
-# Arm's MPS2 FPGA images, by Zephyr's names. What they are is their devicetree's, which qemu_cortex_m3's and
-# qemu_cortex_m33's were already: these only say which board it is.
+# Arm's MPS2 FPGA images, by Zephyr's names. What they are is their devicetree's: mps2_an385's was Hermes's
+# qemu_cortex_m3's until §7.78, and mps2_an521_cpu0's is qemu_cortex_m33's: these only say which board it is.
 config SOC_SERIES_MPS2
 	bool
 

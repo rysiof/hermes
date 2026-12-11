@@ -29,7 +29,7 @@ hermes_test(
 hermes_test(
     name = "qemu_buses",
     srcs = ["qemu_buses.rs"],
-    boards = ["qemu_cortex_m3"],
+    boards = ["mps2_an385"],
     conf = "rtio.conf",
     qemu_args = [
         "-device",
@@ -43,7 +43,7 @@ hermes_test(
 hermes_test(
     name = "qemu_buses_by_interrupt",
     srcs = ["qemu_buses.rs"],
-    boards = ["qemu_cortex_m3"],
+    boards = ["mps2_an385"],
     conf = "interrupt.conf",
     qemu_args = [
         "-device",

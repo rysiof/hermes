@@ -497,7 +497,7 @@ hermes_test(
 hermes_test(
     name = "slirp_lan9118",
     srcs = ["slirp.rs"],
-    boards = ["qemu_cortex_m3"],
+    boards = ["mps2_an385"],
     compile_data = ["common.rs"],
     conf = "slirp.conf",
     net_peer = True,
@@ -514,7 +514,7 @@ hermes_test(
 hermes_test(
     name = "raw_lan9118",
     srcs = ["raw.rs"],
-    boards = ["qemu_cortex_m3"],
+    boards = ["mps2_an385"],
     conf = "raw.conf",
     net_raw_peer = True,
     overlay = "lan9118.overlay",
@@ -606,7 +606,7 @@ hermes_test(
     deps = ["//drivers"],
 ) for nic, boards in [
     ("gem", ["qemu_sifive_u"]),
-    ("lan9118", ["qemu_cortex_m3"]),
+    ("lan9118", ["mps2_an385"]),
 ]]
 
 # mDNS and DNS-SD against python-zeroconf, on the same tap device: it browses for and resolves the image's

@@ -24,7 +24,7 @@ hermes_test(
 hermes_test(
     name = "mps2",
     srcs = ["mps2.rs"],
-    boards = ["qemu_cortex_m3"],
+    boards = ["mps2_an385"],
     overlay = "mps2.overlay",
     deps = ["//drivers"],
 )
@@ -32,7 +32,7 @@ hermes_test(
 hermes_test(
     name = "regulator",
     srcs = ["regulator.rs"],
-    boards = ["qemu_cortex_m3"],
+    boards = ["mps2_an385"],
     overlay = "regulator.overlay",
     deps = ["//drivers"],
 )

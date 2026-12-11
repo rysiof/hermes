@@ -34,7 +34,7 @@ hermes_test(
 hermes_test(
     name = "stack_guard_mpu",
     srcs = ["stack_guard.rs"],
-    boards = ["qemu_cortex_m3", "qemu_cortex_m4", "qemu_cortex_m4f", "qemu_cortex_m7"],
+    boards = ["mps2_an385", "qemu_cortex_m4", "qemu_cortex_m4f", "qemu_cortex_m7"],
     expect_problem = "failed: breaks_the_rule",
     expect_output = "fatal CPU exception: cause 0x4",
 )
@@ -54,7 +54,7 @@ hermes_test(
     name = "stack_guard_off",
     srcs = ["stack_guard.rs"],
     boards = [
-        "qemu_cortex_m3",
+        "mps2_an385",
         "qemu_cortex_m4",
         "qemu_cortex_m4f",
         "qemu_cortex_m7",
@@ -74,7 +74,7 @@ hermes_test(
     srcs = ["irq_priority.rs"],
     # And the nRF52840's 3 bits of priority, and STM32F4's 4, as Renode has them, and the real boards on QEMU's:
     # the MAX78000's 3 and the L475's 4, as QEMU has them.
-    boards = ["qemu_cortex_m3"] + ARM32_M_BOARDS + REAL_ARM32_M_BOARDS,
+    boards = ["mps2_an385"] + ARM32_M_BOARDS + REAL_ARM32_M_BOARDS,
     conf = "prj.conf",
 )
 

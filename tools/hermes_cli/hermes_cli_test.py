@@ -20,7 +20,7 @@ def run(*argv):
 class CliTest(unittest.TestCase):
     def test_lists_every_board(self):
         _, out = run("boards")
-        for board in ["native_sim", "qemu_arm64", "qemu_cortex_m3", "qemu_riscv32", "qemu_riscv64", "qemu_x86_64"]:
+        for board in ["native_sim", "qemu_arm64", "mps2_an385", "qemu_riscv32", "qemu_riscv64", "qemu_x86_64"]:
             self.assertIn(board, out.split())
 
     def test_config_follows_the_board_and_its_devicetree(self):

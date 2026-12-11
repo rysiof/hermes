@@ -232,7 +232,7 @@ py_test(
     log_expect = "roundtrip_expected.txt",
     qemu_args = qemu_args,
 ) for name, conf, boards, qemu_args in [
-    ("semihost_string", "semihost_string.conf", ["qemu_arm64", "qemu_cortex_m3", "qemu_cortex_r52"], []),
-    ("semihost_binary", "semihost_binary.conf", ["qemu_arm64", "qemu_cortex_m3"], []),
+    ("semihost_string", "semihost_string.conf", ["qemu_arm64", "mps2_an385", "qemu_cortex_r52"], []),
+    ("semihost_binary", "semihost_binary.conf", ["qemu_arm64", "mps2_an385"], []),
     ("semihost_riscv", "semihost_string.conf", ["qemu_riscv64"], ["-semihosting-config", "enable=on,target=native"]),
 ]]

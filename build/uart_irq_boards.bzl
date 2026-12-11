@@ -10,7 +10,7 @@ UART_IRQ_BOARDS = [
     "qemu_cortex_a7",
     "qemu_cortex_a72",
     "qemu_cortex_a9",
-    "qemu_cortex_m3",
+    "mps2_an385",
     "qemu_cortex_m33",
     "qemu_cortex_m33f",
     "qemu_cortex_m4",

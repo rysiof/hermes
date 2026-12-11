@@ -29,7 +29,7 @@ hermes_test(
 hermes_test(
     name = "pl022",
     srcs = ["pl022.rs"],
-    boards = ["qemu_cortex_m3"],
+    boards = ["mps2_an385"],
     deps = ["//drivers"],
 )
 
@@ -37,7 +37,7 @@ hermes_test(
 hermes_test(
     name = "nor_pl022",
     srcs = ["nor_pl022.rs"],
-    boards = ["qemu_cortex_m3"],
+    boards = ["mps2_an385"],
     bench = True,
     overlay = "nor.overlay",
     qemu_args = [
@@ -55,7 +55,7 @@ hermes_test(
 hermes_test(
     name = "pl022_irq",
     srcs = ["pl022_irq.rs"],
-    boards = ["qemu_cortex_m3"],
+    boards = ["mps2_an385"],
     conf = "interrupt.conf",
     deps = ["//drivers"],
 )
@@ -63,7 +63,7 @@ hermes_test(
 hermes_test(
     name = "pl022_by_interrupt",
     srcs = ["pl022.rs"],
-    boards = ["qemu_cortex_m3"],
+    boards = ["mps2_an385"],
     conf = "interrupt.conf",
     deps = ["//drivers"],
 )
@@ -71,7 +71,7 @@ hermes_test(
 hermes_test(
     name = "nor_pl022_by_interrupt",
     srcs = ["nor_pl022.rs"],
-    boards = ["qemu_cortex_m3"],
+    boards = ["mps2_an385"],
     bench = True,
     conf = "interrupt.conf",
     overlay = "nor.overlay",

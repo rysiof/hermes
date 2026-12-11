@@ -19,7 +19,7 @@ hermes_test(
 #
 # The devices are on the boards with a second UART, as the modem's: virt's second PL011, the AN385's UART 1
 # and q35's COM2.
-DEVICE_BOARDS = ["qemu_arm64", "qemu_cortex_m3", "qemu_x86_64"]
+DEVICE_BOARDS = ["qemu_arm64", "mps2_an385", "qemu_x86_64"]
 
 # The hosts are the boards with xHCI, as tests/usb's. arm64's virt has a NIC of its own unless told
 # otherwise, which would take the controller's slot.
@@ -64,7 +64,7 @@ hermes_image(
     )
     for host, device, suffix in [
         ("qemu_x86_64", "qemu_arm64", ""),
-        ("qemu_arm64", "qemu_cortex_m3", "_from_m3"),
+        ("qemu_arm64", "mps2_an385", "_from_m3"),
         ("qemu_riscv64", "qemu_x86_64", "_from_x86"),
     ]
 ]
@@ -96,7 +96,7 @@ hermes_image(
         deps = ["//drivers"],
     )
     for host, device, suffix in [
-        ("qemu_x86_64", "qemu_cortex_m3", ""),
+        ("qemu_x86_64", "mps2_an385", ""),
         ("qemu_arm64", "qemu_x86_64", "_from_x86"),
     ]
 ]
@@ -227,7 +227,7 @@ py_test(
 hermes_image(
     name = "loopback_device",
     srcs = ["loopback_device.rs"],
-    boards = ["qemu_arm64", "qemu_cortex_m3", "qemu_x86_64"],
+    boards = ["qemu_arm64", "mps2_an385", "qemu_x86_64"],
     conf = "loopback_device.conf",
     overlay = "usbredir.overlay",
 )
@@ -264,7 +264,7 @@ hermes_image(
         ("qemu_x86_64", ""),
         ("qemu_arm64", "_from_arm64"),
         # The AN385's CMSDK UART, which only interrupts for what comes after its receive interrupt's turned on.
-        ("qemu_cortex_m3", "_from_m3"),
+        ("mps2_an385", "_from_m3"),
     ]
 ]
 

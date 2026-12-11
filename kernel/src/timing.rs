@@ -11,7 +11,7 @@
 //! | `qemu_arm64` | `cntpct_el0`, the generic timer | 64 |
 //! | `qemu_riscv64`, `qemu_riscv32` | `mcycle`, which QEMU drives from the host's clock | 64, 32 |
 //! | `qemu_x86_64` | `rdtsc` | 64 |
-//! | `qemu_cortex_m3` | The DWT's `CYCCNT` where there is one. QEMU has none, so the SysTick timer: ticks so far and how far into this one, a `SysTick` clock cycle each | 32, or 64 |
+//! | `mps2_an385` | The DWT's `CYCCNT` where there is one. QEMU has none, so the SysTick timer: ticks so far and how far into this one, a `SysTick` clock cycle each | 32, or 64 |
 //! | `qemu_cortex_a7`, `qemu_cortex_a15`, `qemu_cortex_r52` | `CNTPCT`, the generic timer | 32, a word at a time |
 //! | `qemu_cortex_a9` | The global timer | 32, a word at a time |
 //! | `native_sim` | Simulator steps, which have nothing to do with real cycles | 64 |
