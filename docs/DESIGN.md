@@ -9184,9 +9184,145 @@ What Linux turned up, which §7.64's host never had:
 What's tried: the nine `linux_` tests, 5 times each, every `tests/usbd` and `tests/usb` test as before, and
 `//kernel/kcore:kcore_usbd_test`. Mutations: `ci/mutation_test.py usb2:`, 46, 8 of them against Linux.
 
+### 7.78 Boards, round 2: Zephyr's `qemu_cortex_m3` at last, the HiFive Unleashed, the Raspberry Pi Zero 2 W and the i.MX 8M Plus EVK
+
+§7.62 brought in the real boards QEMU models whole. This round adds five more of Zephyr's, each by its name, its SoC's and
+board's Kconfig symbols and its devicetree's compatibles, each run on QEMU 10.1.5's model of it, and puts right a name that
+was never Zephyr's.
+
+| Board (Zephyr's) | Hermes | QEMU machine | Console | Timer | State |
+|---|---|---|---|---|---|
+| `mps2/an385` | `mps2_an385`, what `qemu_cortex_m3` was | `mps2-an385` | CMSDK UART0 | SysTick at 25 MHz | runs, one of every feature's boards |
+| `qemu_cortex_m3`, TI's LM3S6965 | `qemu_cortex_m3`, `BOARD_QEMU_CORTEX_M3`, `SOC_TI_LM3S6965` | `lm3s6965evb` | Stellaris UART0, FIFOs on | SysTick at 12.5 MHz | runs, what fits in 64 KiB |
+| `hifive_unleashed/fu540/u54` | `hifive_unleashed_u54`, `BOARD_HIFIVE_UNLEASHED_FU540_U54`, `SOC_FU540_U54` | `sifive_u,msel=11`, 5 harts | SiFive UART0 | CLINT, hart 1 | runs |
+| `hifive_unleashed/fu540/e51` | `hifive_unleashed_e51`, `BOARD_HIFIVE_UNLEASHED_FU540_E51`, `SOC_FU540_E51` | `sifive_u,msel=11`, 5 harts | SiFive UART0 | CLINT, hart 0 | runs |
+| `qemu_riscv64` with Sv48 | `qemu_riscv64_sv48`, §7.72 | `virt` | | | runs already: nothing added |
+| `rpi_zero_2w`, BCM2710A1 | `rpi_zero_2w`, `BOARD_RPI_ZERO_2W`, `SOC_BCM2710` | `raspi3ap` | the mini UART, QEMU's second serial port | the generic timer | runs |
+| `imx8mp_evk/mimx8ml8/a53` | `imx8mp_evk_a53`, `BOARD_IMX8MP_EVK_MIMX8ML8_A53`, `SOC_MIMX8ML8_A53` | `imx8mp-evk` | UART4, i.MX UART, QEMU's fourth serial port | the generic timer, 8 MHz | runs |
+| `imx8mp_evk/mimx8ml8/a53/smp` | | | | | *absent*: QEMU starts at EL3 with no firmware to answer PSCI |
+
+**A name put right.** Hermes's `qemu_cortex_m3` was always Arm's MPS2 with AN385, at its addresses, with its CMSDK UARTs,
+timers, LAN9118, SBCon and PL022s; Zephyr's `qemu_cortex_m3` is TI's Stellaris LM3S6965, on QEMU's `lm3s6965evb`, and
+§7.62 had only given the MPS2 its own name beside the old one. Now the board every feature's tests run on is
+`mps2_an385`, with its own devicetree and `BOARD_MPS2_AN385`, out of `QEMU_REAL_BOARDS` so that no test has it twice;
+every test target, mutation, lint case, sample and document that said `qemu_cortex_m3` follows it (`tests/timing:host_rate`
+keeps it by name, as it was one of the real boards'). Earlier sections of this document still say `qemu_cortex_m3` for it,
+as they were written. The name is the LM3S6965's.
+
+**The LM3S6965.** 256 KiB of flash at 0, 64 KiB of SRAM, a Cortex-M3 with QEMU's 8-region MPU, which the part has and
+Zephyr's SoC doesn't use; `NUM_IRQS` of 43, to the Ethernet controller's line 42, as Zephyr's. QEMU's `stellaris_sys`
+works the system clock out of RCC as reset leaves it, SYSDIV 15 of a 200 MHz PLL, 12.5 MHz, which its SysTick counts by:
+the devicetree says 12.5 MHz, where Zephyr's says 12, the internal oscillator's, and `host_rate` holds it to QEMU's.
+`boards/Kconfig` gives `SOC_TI_LM3S6965` a 4 KiB boot stack, which only runs the kernel's start once there are threads, and
+a 2 KiB interrupt stack, as a Zephyr board's `Kconfig.defconfig` would; with them it runs every test of the real boards'
+set but `sync_primitives`, 14 KiB short, as `disco_l475_iot1` is, and `samples/coremark`'s CRC run, whose heap can't hold two
+contexts, and which CoreMark doesn't notice until its CRCs come out wrong.
+
+- **Its UART** (`UART_STELLARIS`, `ti,stellaris-uart`, Zephyr's `uart_stellaris`) is a PL011 with Luminary's IDs, which is
+  how QEMU models it. `hermes_kcore::stellaris_uart` has what the datasheet's chapter 13 says to do, over any `Regs`, tested
+  against a model of the part: disabled while it's set up, IBRD and FBRD from the clock, rounded to the nearest 64th, LCRH
+  written after them, which is what latches them, and the FIFOs on, 16 bytes each way, where Zephyr's leaves them off.
+  An overrun keeps the FIFO's bytes and loses the next, and the last byte read says so with OE: that byte is good and is
+  kept, the overrun is said after it, and RSR is cleared by ECR and the OE interrupt by ICR, or it would stay raised; a byte
+  with a framing, parity or break error is dropped. Its clock is RCGC1's bit for it and its pins AFSEL's, in
+  `drivers/src/soc/stellaris.rs`, as Zephyr's `soc_config.c` does them; QEMU gates nothing, so those aren't checked. Polled,
+  by its receive interrupt, and driven by interrupts both ways (`UART_INTERRUPT_DRIVEN`, `UART_ASYNC_API`): it's in
+  `UART_IRQ_BOARDS`, and `tests/drivers/uart`, `tests/rtio:uart` and `samples/serial_rtio` pass on it. QEMU's PL011 takes a
+  byte from its chardev only when it has room for it, so an overrun never happens there: that part is *model*.
+- **Its Ethernet controller** (`ETH_STELLARIS`, `ti,stellaris-ethernet`, Zephyr's `eth_stellaris`), QEMU's `stellaris_enet`:
+  a MAC and PHY with no DMA, frames through 2 KiB FIFOs a word at a time. `hermes_kcore::ethernet::stellaris`, tested
+  against a model of the datasheet's chapter 15. A frame goes out as its payload's length and the destination's first two
+  bytes in the first word, the rest after, and TR's NEWTX, with padding and the check sequence the MAC's; while NEWTX is
+  still set, the FIFO's frame hasn't gone and `send` says `Full`. A frame comes in after a word whose low half is all the
+  FIFO holds of it, its length, the frame and its check sequence: where the next frame starts. That length is believed only
+  between the shortest frame's and the longest's; outside them the FIFO has lost its place, nothing after can be found, and
+  it's emptied, receiving off, RSTFIFO, and on again, rather than reading what the length says into a buffer. The part has no
+  address: one in IA0 and IA1 already, a boot loader's or QEMU's `-nic`'s, is kept, and otherwise it's the devicetree's,
+  Zephyr's. QEMU doesn't model the PHY's MII registers, so the link says up. `tests/net:raw_stellaris` runs
+  `tools/net_peer`'s `RawPeer` against it, ARP, ping, UDP echoes, thousands of malformed frames and a flood, in 64 KiB:
+  IPv4 and UDP only, two sockets of each kind, 1600-byte queues and a 4 KiB stack for the stack's thread. TCP, IPv6 and
+  DHCP don't fit beside it. Its interrupt is connected and acknowledged; the stack's 1 ms polling would find frames without
+  it, so no test shows the interrupt is needed.
+- **GPIO**: Zephyr's `ti,stellaris-gpio` ports, *absent*: nothing in this set needs them.
+
+**The HiFive Unleashed.** `qemu_sifive_u` was already QEMU's FU540, booted from DDR on the first U54. Zephyr's board has
+two targets, `/fu540/u54` and `/fu540/e51`, each one hart with the others off, and no SMP; its SRAM is the L2 cache's 32
+MiB as loosely integrated memory, `l2lim`, as the board has nothing in DDR until a first-stage loader trains it. So both
+boards here run from L2LIM, and their machine is `sifive_u,msel=11`: MSEL 11 is the mode select that has the mask ROM load
+the first stage from the SD card into L2LIM, and QEMU starts every hart there, where the image is. Five harts, as the part
+has. `hifive_unleashed_u54` is `qemu_sifive_u`'s devicetree with L2LIM for its RAM, on hart 1; `hifive_unleashed_e51` is
+that on hart 0, the E51, RV64IMAC in machine mode only, whose PLIC context is 0, its only one, and whose timer is the
+CLINT's first; the U54s park. `SOC_FU540`, `SOC_FU540_E51` and `SOC_FU540_U54` are Zephyr's, and select what the image is
+built for. The FU540's peripherals are the drivers §7.68 and §7.71 brought up on `qemu_sifive_u`: SiFive's GPIO, with the
+bench moving its inputs, the PWM, and an SD card in SPI mode on QSPI2, by SiFive's SPI controller, at FAT16 and FAT32, and
+an empty slot; each runs on both boards. Zephyr's u54 target has `FLOAT_HARD`; here the U54's F and D aren't used, as
+`qemu_riscv64_fp` has them on `virt` only: *absent*.
+
+**`qemu_riscv64` with Sv48.** §7.72 added `qemu_riscv64_sv48`, which runs the paging and user mode suites, as
+`RISCV_S_BOARDS`: there was nothing to add.
+
+**The Raspberry Pi Zero 2 W.** A BCM2710A1, which is the BCM2837's four Cortex-A53s, the BCM2836's local interrupt
+controller and the BCM2835's peripherals, in a package of its own with 512 MiB. QEMU has no Zero 2 W; its `raspi3ap`,
+the 3 A+, is the same SoC with the same memory, and `qemu_raspi3b` already runs the SoC's devicetree. Zephyr's board has its
+console on UART1, the mini UART, a 16550 with registers a word apart, which is `ns16550` with
+`UART_NS16550_REG_SHIFT=2`, as `rpi_4b`'s, on QEMU's `bcm2835_aux`, its second serial port, on the AUX line, 29 of the
+BCM2835's, 61 here; and its RAM from 0x200000, 256 MiB of it. Zephyr's board has one CPU, `cpu@0`: so has this, the
+others parked where QEMU starts them. On it: the BCM2835's RNG and mailbox (§7.71), and the
+SDHost with the card moved to it by GPIO 48 to 53, at FAT16 and FAT32. Not the GPIO block: Zephyr's devicetree gives it to
+the BCM2711's driver, whose pulls are the BCM2711's `GPIO_PUP_PDN_CNTRL`, which the BCM2835 hasn't, having GPPUD and
+GPPUDCLK; QEMU's `bcm2835_gpio` would take the rest, but a driver that gets the pulls wrong on the part isn't brought up
+here, *absent*.
+
+**The i.MX 8M Plus EVK.** QEMU 10.1 has `imx8mp-evk`, whose `info mtree` has the four A53s, the GICv3 at 0x38800000 and
+its redistributors at 0x38880000, four `imx.serial` UARTs, GPT, GPIO, I2C, eCSPI, SDHCI, the FEC, the watchdogs, the CCM,
+and 0x40000000 up as RAM. It starts the A53s it's given at EL3, with no firmware: what answers PSCI on the board is
+Trusted Firmware, and here nothing does. So the board has no PSCI node and `ARM64_NO_FIRMWARE`: the port goes down
+to EL1 itself, as on `qemu_arm64_el3`, and there's no reset; turning off is by semihosting. Zephyr's `a53` target
+runs on CPU 3 beside Linux, from 1 MiB at 0xc0000000, its console on UART4; here it runs on CPU 0, the one QEMU starts, from 64 MiB at 0xc0000000, so `-m 3G`, with UART4 as the console, QEMU's fourth
+serial port. Its timer is the generic timer, at the 8 MHz of the SoC's system counter, which CNTFRQ says.
+
+- **Its UART** (`UART_MCUX_IUART`, `nxp,imx-iuart`, Zephyr's `uart_mcux_iuart`), `serial/imx_iuart.rs`: reset by UCR2's SRST,
+  which reads back set when it's done; 8 data bits, both ways on, CTS ignored, UCR3's RXDMUXSEL, which the reference manual
+  says is always to be set; the reference clock undivided, UBIR 15 and UBMR for the rate. A byte says in its own word whether
+  it came with an error; an overrun is USR2's ORE, written to clear it. Polled, and by RRDY's interrupt, as the shell
+  has it, which runs. Driven by interrupts both ways it echoes (`tests/drivers/uart:irq_driven` passed), but
+  `async_api`, `tests/rtio:uart` and `samples/serial_rtio` lost a 200-byte line on QEMU's model, which wasn't found out:
+  so the board isn't in `UART_IRQ_BOARDS`, and that's open. QEMU's model ignores the rate, and nothing makes it report
+  an error: those are unchecked.
+- Zephyr's `a53/smp` target, on two A53s started by PSCI's CPU_ON, *absent*: tried, and the first CPU's SMC came back
+  to its own EL3, where nothing was. It needs the port to be its own Trusted Firmware at EL3, holding the second CPU
+  and releasing it on CPU_ON, which isn't written.
+
+**What runs where.** The new boards are in `QEMU_REAL_BOARDS`, so each runs the real boards' set of §7.62: `smoke`,
+`arch_conformance`, the meta-tests of failure, the kernel's suites, `timing`'s, `host_rate`, `samples/hello_world`,
+`samples/shell`, and C's `libc` and `c_hello` where there's a C toolchain. Every test of every new board, and of
+`mps2_an385`, passes; each new board's ran five times: 46 on `qemu_cortex_m3`, 47 on each HiFive Unleashed and on the Zero 2 W, and 42 on the
+i.MX 8M Plus EVK, 229 tests and 1,145 runs, with none failing.
+
+**What mutations found.** `ci/mutation_test.py boards2:` has 18, and each is caught. On the host, against the models: the
+Stellaris UART's overrun not cleared by ECR and ICR, the byte that came with an overrun dropped, and its FIFOs left off; the
+Ethernet controller's receive length believed whatever it is, and its interrupt not acknowledged. On QEMU: the UART's
+receive interrupt never on (`samples/shell`) and its line not its own (`tests/drivers/uart:irq_driven`); the controller's
+receiver never on and a frame never sent (`tests/net:raw_stellaris`); SysTick at Zephyr's 12 MHz (`host_rate`); the HiFive
+Unleashed started where DDR would be, without MSEL 11; the E51 on a U54's PLIC context and on a U54's timer; the Zero 2 W's
+console on the PL011, and its mini UART's line not its own; and the i.MX UART's receiver never on, its receive interrupt
+never on and its line not its own. Not kept, as nothing on QEMU can catch them: RCGC's clock gates and AFSEL's pins, which
+QEMU's Stellaris doesn't model, the controller's interrupt line, as the stack's polling finds frames without it, and the
+i.MX UART's soft reset, which QEMU's model finishes at once.
+
+**Not done, and why.**
+
+- SMP on the HiFive Unleashed's U54s and the Zero 2 W's A53s: Zephyr's boards have none, one hart and one CPU each, so
+  neither has here.
+- Floating point on the U54 (Zephyr's `FLOAT_HARD`), as above.
+- The LM3S6965's GPIO, the Zero 2 W's (as above), the i.MX 8M Plus's GPT, GPIO, I2C, eCSPI, FEC, SDHCI and watchdogs,
+  all of which QEMU models: nothing in this set needs them, and each is a driver Hermes hasn't got. Left for later.
+- The i.MX 8M Plus's M7 and its HiFi4 DSP (Zephyr's `m7` and `adsp` targets): QEMU models neither.
+- Running on the i.MX 8M Plus's CPU 3, as Zephyr's does beside Linux: QEMU starts CPU 0 alone, and nothing here is beside it.
+
 ## 8. Physical boards
 
-None yet. The nearest are the real boards of §7.47 and §7.62, built for the boards themselves and run on Renode's models of their SoCs and QEMU's of whole boards.
+None yet. The nearest are the real boards of §7.47, §7.62 and §7.78, built for the boards themselves and run on Renode's models of their SoCs and QEMU's of whole boards.
 
 ## 9. The `native_sim` simulator
 
