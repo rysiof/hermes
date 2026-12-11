@@ -19,6 +19,7 @@ pub mod device;
 pub mod dfu;
 pub mod hid;
 pub mod host;
+pub mod loopback;
 pub mod msc;
 pub mod usbredir;
 
@@ -153,6 +154,11 @@ pub trait Class {
     /// as much as asked for is sent.
     fn control(&mut self, _setup: &Setup, _data: &[u8], _reply: &mut [u8]) -> Result<usize, Stall> {
         Err(Stall)
+    }
+    /// A vendor request to the device, as Zephyr's `usbd_cctx_vendor_req` has a class register: `None` for one
+    /// that isn't its own, which is then another class's or refused.
+    fn vendor_request(&mut self, _setup: &Setup, _data: &[u8], _reply: &mut [u8]) -> Option<Result<usize, Stall>> {
+        None
     }
     /// An IN token on an endpoint of its, with room for a packet.
     fn in_packet(&mut self, _endpoint: usize, _buffer: &mut [u8]) -> In {

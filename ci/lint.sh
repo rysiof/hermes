@@ -337,7 +337,7 @@ for board in "${boards[@]}"; do
             bazel build --config=lint --keep_going \
                 "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
                 --//build:app_overlay=//tests/usbd:acm_device_overlay \
-                "--//build:kconfig_extra=UDC_DRIVER=y,USB_DEVICE_STACK_NEXT=y,UART_INTERRUPT_DRIVEN=y,UDC_USBREDIR=y,NETWORKING=y,NET_IPV4=y,NET_TCP=y,NET_SOCKETS=y,USBD_CDC_ECM_CLASS=y,USBD_CDC_NCM_CLASS=y,USBD_DFU=y" \
+                "--//build:kconfig_extra=UDC_DRIVER=y,USB_DEVICE_STACK_NEXT=y,UART_INTERRUPT_DRIVEN=y,UDC_USBREDIR=y,NETWORKING=y,NET_IPV4=y,NET_TCP=y,NET_SOCKETS=y,USBD_CDC_ECM_CLASS=y,USBD_CDC_NCM_CLASS=y,USBD_DFU=y,USBD_LOOPBACK_CLASS=y" \
                 //kernel:kernel || status=1
             if [[ "${board}" == qemu_arm64 ]]; then
                 bazel build --config=lint --keep_going \

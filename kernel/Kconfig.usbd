@@ -87,6 +87,14 @@ config USBD_CDC_NCM_MAX_DGRAM_PER_NTB
 	  copies each block's datagrams out before it takes the next; here
 	  they're read from the block in place.
 
+config USBD_LOOPBACK_CLASS
+	bool "A loopback function, for Linux's usbtest"
+	help
+	  Zephyr's loopback class: a vendor interface whose second setting
+	  has a bulk and an interrupt pair, what goes out coming back, and
+	  vendor requests 0x5b and 0x5c to the device. Its isochronous pair
+	  is absent here.
+
 menuconfig USBD_DFU
 	bool "DFU: Device Firmware Upgrade, 1.1"
 	help

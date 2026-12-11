@@ -229,6 +229,23 @@ http_archive(
 # Eclipse Leshan's LwM2M server, for the LwM2M client to register with: see tools/modem_peer/leshan.py.
 http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 
+# Linux's usbtest driver and testusb, from Linux v7.2.15's source, as the other end of the loopback class: the
+# driver is built at test time against this host's own kernel, testusb by the host's C compiler. See
+# tools/linux_host and docs/DESIGN.md §7.77.
+http_file(
+    name = "linux_usbtest_c",
+    downloaded_file_path = "usbtest.c",
+    sha256 = "baea3e774f722ae7ad3440ed27b3e4dd6a5e951570734ae2cf26156bb47a3530",
+    url = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/drivers/usb/misc/usbtest.c?h=v7.2.15",
+)
+
+http_file(
+    name = "linux_testusb_c",
+    downloaded_file_path = "testusb.c",
+    sha256 = "c48f1015abd7e73fb4b5b5f7ba00d80615389c4b76a1f8130706521c26c7f0d8",
+    url = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/tools/usb/testusb.c?h=v7.2.15",
+)
+
 http_file(
     name = "leshan_server_demo",
     downloaded_file_path = "leshan-demo-server.jar",

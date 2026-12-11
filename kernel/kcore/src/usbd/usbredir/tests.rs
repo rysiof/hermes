@@ -6,6 +6,7 @@ use super::*;
 use crate::usb::Speed;
 use crate::usbd::cdc_acm::CdcAcm;
 use crate::usbd::hid::Keyboard;
+use crate::usbd::loopback::Loopback;
 use crate::usbd::msc::{Msc, RamDisk};
 use crate::usbd::{Class, Device, Identity};
 use std::vec;
@@ -402,6 +403,23 @@ fn interrupt_in_is_polled_once_asked_and_sent_as_it_comes() {
     bench.class.submit([0; 8]);
     bench.poll();
     assert!(bench.guest.take().is_empty());
+}
+
+#[test]
+fn an_interrupt_endpoint_that_always_has_something_gives_a_few_packets_a_poll() {
+    // The loopback's interrupt IN never NAKs: a poll that took all it had would never end.
+    let mut bench: Bench<Loopback<64>, 1024> = Bench::new(Loopback::new(), "Loopback");
+    bench.guest.take();
+    bench.plugged_in();
+    bench.send(&Guest::packet(SET_ALT_SETTING, 1, &[0, 1]));
+    bench.guest.take();
+    bench.send(&Guest::packet(START_INTERRUPT_RECEIVING, 2, &[0x82]));
+    assert_eq!(bench.guest.take()[0].body, [SUCCESS, 0x82]);
+    bench.poll();
+    let said = bench.guest.take();
+    assert!(!said.is_empty() && said.len() <= INTERRUPT_PER_POLL, "{}", said.len());
+    bench.poll();
+    assert!(bench.guest.take().len() <= INTERRUPT_PER_POLL);
 }
 
 #[test]

@@ -90,6 +90,8 @@ const HELLO_LENGTH: usize = 68;
 const HEADER_MAX: usize = 16;
 /// The most IN transfers waiting at once, unless told otherwise.
 pub const PENDING: usize = 8;
+/// The most packets an interrupt IN endpoint gives in one [`Bridge::poll`].
+pub const INTERRUPT_PER_POLL: usize = 8;
 /// The most interfaces and endpoints said to the guest, as the protocol's arrays are.
 const SLOTS: usize = 32;
 
@@ -915,7 +917,9 @@ impl<const N: usize, const P: usize> Bridge<N, P> {
             let endpoint = 0x80 | number;
             let size = usize::from(device.packet_size(classes, endpoint).unwrap_or(0)).min(1024);
             let mut buffer = [0u8; 1024];
-            loop {
+            // A host polls an interrupt endpoint once an interval; one that always has something, as a
+            // loopback's does, would otherwise keep this here for ever.
+            for _ in 0..INTERRUPT_PER_POLL {
                 match device.in_packet(classes, endpoint, &mut buffer[..size]) {
                     In::Packet(got) => {
                         self.counts.interrupt_in += 1;

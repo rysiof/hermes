@@ -9,8 +9,8 @@ Linux machine's console is shown as `linux: ...` lines and the device's as `devi
 the script said PASS, nothing said FAIL or panicked, and the device printed each `--device-expect`.
 
 Usage: linux_host.py --device <hermes_image script> --init <script> [--module name ...] [--program name ...]
-       [--program-file path=file ...] [--file path=file ...] [--device-expect line ...] [--append key=value ...]
-       [--timeout seconds]
+       [--program-file path=file ...] [--file path=file ...] [--kmod-source name=file.c ...]
+       [--device-expect line ...] [--append key=value ...] [--timeout seconds]
 """
 
 import argparse
@@ -57,6 +57,12 @@ def main():
         "--program-file", action="append", default=[], help="A program built here, PATH_IN_IMAGE=FILE, with its libraries."
     )
     parser.add_argument("--file", action="append", default=[], help="A file for the init script, PATH_IN_IMAGE=FILE.")
+    parser.add_argument(
+        "--kmod-source",
+        action="append",
+        default=[],
+        help="A module's one C file, NAME=FILE, built here against the kernel booted and loaded after the others.",
+    )
     parser.add_argument("--device-expect", action="append", default=[])
     parser.add_argument("--append", action="append", default=[])
     parser.add_argument("--timeout", type=float, default=240)
@@ -65,6 +71,8 @@ def main():
     scratch = tempfile.mkdtemp(prefix="linux_host.", dir=os.environ.get("TEST_TMPDIR"))
     image = os.path.join(scratch, "initramfs.gz")
     try:
+        built = [initramfs.build_module(name, source, scratch) for name, source in
+                 (pair.split("=", 1) for pair in args.kmod_source)]
         initramfs.build(
             args.init,
             PROGRAMS + args.program,
@@ -72,6 +80,7 @@ def main():
             image,
             extra_files=[pair.split("=", 1) for pair in args.file],
             extra_programs=[pair.split("=", 1) for pair in args.program_file],
+            extra_modules=built,
         )
         kernel = initramfs.kernel()
     except initramfs.Missing as missing:

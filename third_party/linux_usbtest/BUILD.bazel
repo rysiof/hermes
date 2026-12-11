@@ -1,0 +1,18 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+
+# Linux's tools/usb/testusb, which asks the usbtest driver for its tests through usbfs, by the host's C compiler.
+# The driver itself, drivers/usb/misc/usbtest.c, is built at test time against the kernel the test boots, by
+# tools/linux_host. See docs/DESIGN.md §7.77.
+cc_binary(
+    name = "testusb",
+    srcs = ["@linux_testusb_c//file"],
+    copts = ["-w"],
+    linkopts = ["-pthread"],
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "usbtest_c",
+    actual = "@linux_usbtest_c//file",
+    visibility = ["//visibility:public"],
+)

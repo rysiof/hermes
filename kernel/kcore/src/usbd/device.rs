@@ -573,6 +573,16 @@ impl Device {
             }
         } else if kind == CLASS || kind == VENDOR {
             match recipient {
+                // Zephyr's USBD_VREQ_SUPPORT: a vendor request to the device is the first class's that takes it.
+                TO_DEVICE if kind == VENDOR && self.state != State::Default => {
+                    let data = &self.received[..received];
+                    for class in classes.iter_mut() {
+                        if let Some(result) = class.vendor_request(setup, data, &mut self.reply) {
+                            return result;
+                        }
+                    }
+                    Err(Stall)
+                }
                 INTERFACE => self.for_interface(classes, setup, received),
                 ENDPOINT => {
                     let route = self.route(setup.index as u8).ok_or(Stall)?;

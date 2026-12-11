@@ -9,7 +9,7 @@
 //!
 //! The classes are those Kconfig turns on, in this order: CDC ACM ([`cdc_acm`]), a HID keyboard ([`hid`]),
 //! mass storage on a RAM disk ([`msc`]), Ethernet links by CDC ECM ([`cdc_ecm`]) and NCM ([`cdc_ncm`]), and
-//! DFU ([`dfu`]). Each has its own functions for the application, which take the
+//! DFU ([`dfu`]), and the loopback function Linux's `usbtest` drives ([`loopback`]). Each has its own functions for the application, which take the
 //! stack's lock for as long as they need it, and tell the controller something may have changed.
 //!
 //! ```ignore
@@ -33,6 +33,8 @@ pub mod cdc_ncm;
 pub mod dfu;
 #[cfg(CONFIG_USBD_HID_SUPPORT)]
 pub mod hid;
+#[cfg(CONFIG_USBD_LOOPBACK_CLASS)]
+pub mod loopback;
 #[cfg(CONFIG_USBD_MSC_CLASS)]
 pub mod msc;
 #[cfg(CONFIG_USBD_SHELL)]
@@ -48,7 +50,8 @@ const CLASSES: usize = cfg!(CONFIG_USBD_CDC_ACM_CLASS) as usize
     + cfg!(CONFIG_USBD_MSC_CLASS) as usize
     + cfg!(CONFIG_USBD_CDC_ECM_CLASS) as usize
     + cfg!(CONFIG_USBD_CDC_NCM_CLASS) as usize
-    + cfg!(CONFIG_USBD_DFU) as usize;
+    + cfg!(CONFIG_USBD_DFU) as usize
+    + cfg!(CONFIG_USBD_LOOPBACK_CLASS) as usize;
 
 /// Why the stack couldn't start.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -75,6 +78,8 @@ pub(crate) struct Functions {
     pub ncm: cdc_ncm::Ncm,
     #[cfg(CONFIG_USBD_DFU)]
     pub dfu: dfu::Class,
+    #[cfg(CONFIG_USBD_LOOPBACK_CLASS)]
+    pub loopback: loopback::Class,
 }
 
 impl Functions {
@@ -92,6 +97,8 @@ impl Functions {
             ncm: cdc_ncm::new(),
             #[cfg(CONFIG_USBD_DFU)]
             dfu: dfu::new(),
+            #[cfg(CONFIG_USBD_LOOPBACK_CLASS)]
+            loopback: hermes_kcore::usbd::loopback::Loopback::new(),
         }
     }
 
@@ -110,6 +117,8 @@ impl Functions {
             &mut self.ncm,
             #[cfg(CONFIG_USBD_DFU)]
             &mut self.dfu,
+            #[cfg(CONFIG_USBD_LOOPBACK_CLASS)]
+            &mut self.loopback,
         ];
         f(&mut classes)
     }

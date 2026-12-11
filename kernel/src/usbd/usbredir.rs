@@ -147,6 +147,14 @@ impl Sink for Line {
     }
 }
 
+/// What's moved but for the interrupt endpoints' packets.
+fn progress(bridge: &Bridge) -> Counts {
+    Counts {
+        interrupt_in: 0,
+        ..bridge.counts()
+    }
+}
+
 /// One go at everything: what's come is given to the bridge until it takes no more, and what's waiting is
 /// gone on with. Says whether anything happened.
 fn step() -> bool {
@@ -179,9 +187,11 @@ fn step() -> bool {
             if used > 0 {
                 resume();
             }
-            let (before, held) = (bridge.counts(), bridge.is_holding());
+            let (before, held) = (progress(bridge), bridge.is_holding());
             bridge.poll(device, classes, &mut Line);
-            let progressed = used > 0 || bridge.counts() != before || bridge.is_holding() != held;
+            // An interrupt endpoint's packets aren't progress to go round again for: one that always has
+            // something would keep this thread here, and they're sent at the next look anyway.
+            let progressed = used > 0 || progress(bridge) != before || bridge.is_holding() != held;
             any |= progressed;
             if !progressed {
                 break;

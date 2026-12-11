@@ -133,7 +133,28 @@ def _which(name):
     raise Missing(f"no program {name} on this host")
 
 
-def build(init_script, programs, modules, output, extra_files=(), extra_programs=()):
+def build_module(name, source, directory, version=None):
+    """Builds a module of one C file against this host's own kernel's headers, out of tree, as Kbuild's
+    `obj-m` does, and says where it is. The kernel's `build` directory is the kernel-devel package's."""
+    build_dir = f"/lib/modules/{version or release()}/build"
+    if not os.path.isdir(build_dir):
+        raise Missing(f"no kernel headers at {build_dir} to build {name} against")
+    where = os.path.join(directory, "kmod_" + name)
+    os.makedirs(where, exist_ok=True)
+    with open(source, "rb") as original, open(os.path.join(where, name + ".c"), "wb") as copy:
+        copy.write(original.read())
+    with open(os.path.join(where, "Kbuild"), "w") as kbuild:
+        kbuild.write(f"obj-m := {name}.o\n")
+    result = subprocess.run(
+        ["make", "-s", "-C", build_dir, f"M={where}", "modules"], capture_output=True, text=True, check=False
+    )
+    module = os.path.join(where, name + ".ko")
+    if result.returncode != 0 or not os.path.exists(module):
+        raise Missing(f"building {name}: {result.stdout}{result.stderr}")
+    return module
+
+
+def build(init_script, programs, modules, output, extra_files=(), extra_programs=(), extra_modules=()):
     """Writes the gzipped initramfs to `output`: `programs` by name, `modules` by name with what they depend
     on, listed in load order in `/modules`, and `init_script` as `/init`. `extra_files` are (path in the
     image, a file here) and `extra_programs` (path in the image, a program here), with its libraries."""
@@ -144,6 +165,10 @@ def build(init_script, programs, modules, output, extra_files=(), extra_programs
         archive.program(program)
     loaded = []
     for path in module_order(modules):
+        name = "lib/modules/" + os.path.basename(path)
+        archive.copy(path, name)
+        loaded.append("/" + name)
+    for path in extra_modules:
         name = "lib/modules/" + os.path.basename(path)
         archive.copy(path, name)
         loaded.append("/" + name)

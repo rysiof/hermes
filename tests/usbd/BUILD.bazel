@@ -221,3 +221,47 @@ py_test(
     tags = ["linux_host"],
     deps = ["//tools/linux_host:lib"],
 )
+
+# The loopback function, as Zephyr's testusb sample: Linux's own usbtest driver, built here against the kernel
+# booted, takes it as Gadget Zero, and testusb runs its tests through usbfs.
+hermes_image(
+    name = "loopback_device",
+    srcs = ["loopback_device.rs"],
+    boards = ["qemu_arm64", "qemu_x86_64"],
+    conf = "loopback_device.conf",
+    overlay = "usbredir.overlay",
+)
+
+[
+    py_test(
+        name = "linux_testusb" + suffix,
+        size = "medium",
+        srcs = ["//tools/linux_host:linux_host.py"],
+        args = ["'{}'".format(argument) for argument in [
+            "--device=$(rootpath :loopback_device_{})".format(board),
+            "--init=$(rootpath linux_testusb.sh)",
+            "--program=printf",
+            "--program=dmesg",
+            "--program=grep",
+            "--program-file=/usr/bin/testusb=$(rootpath //third_party/linux_usbtest:testusb)",
+            "--kmod-source=usbtest=$(rootpath //third_party/linux_usbtest:usbtest_c)",
+            "--device-expect=usbd: configured",
+            "--device-expect=loopback: bulk looped both ways",
+            "--device-expect=loopback: interrupt looped both ways",
+            "--device-expect=loopback: vendor looped both ways",
+        ]],
+        data = [
+            "linux_testusb.sh",
+            ":loopback_device_{}".format(board),
+            "//third_party/linux_usbtest:testusb",
+            "//third_party/linux_usbtest:usbtest_c",
+        ],
+        main = "//tools/linux_host:linux_host.py",
+        tags = ["linux_host"],
+        deps = ["//tools/linux_host:lib"],
+    )
+    for board, suffix in [
+        ("qemu_x86_64", ""),
+        ("qemu_arm64", "_from_arm64"),
+    ]
+]
