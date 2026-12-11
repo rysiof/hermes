@@ -288,9 +288,10 @@ fn bulk_both_ways_and_an_in_kept_until_there_is_data() {
 }
 
 #[test]
-fn more_ins_than_there_is_room_for_hold_the_guest_back_and_are_answered_in_order() {
-    // Linux's usbnet keeps dozens of INs waiting; this bridge has room for 8. None may be answered out of
-    // turn, not even refused, or QEMU's USB core asserts.
+fn more_ins_than_there_is_room_for_never_stop_the_out_behind_them() {
+    // Linux's cdc_acm keeps 16 reads waiting, usbnet 60; this bridge has room for 8. None may be answered
+    // out of turn, not even refused, or QEMU's USB core asserts; and the OUT behind them, which an echo's
+    // answers wait for, has to be read.
     let mut bench: Bench<CdcAcm<1024, 1024>, 4096> = Bench::new(CdcAcm::new(), "ACM");
     bench.guest.take();
     bench.plugged_in();
@@ -300,27 +301,63 @@ fn more_ins_than_there_is_room_for_hold_the_guest_back_and_are_answered_in_order
     }
     many.extend(bulk(200, 0x01, 2, b"hi"));
     bench.send(&many);
-    assert!(bench.guest.take().is_empty());
-    assert!(bench.bridge.is_holding());
+    assert!(!bench.bridge.is_holding());
+    assert!(bench.unread.is_empty());
+    let mut answered: Vec<(u64, u8, u16)> = bench
+        .guest
+        .take()
+        .iter()
+        .map(|packet| (packet.id, packet.body[1], le16(&packet.body, 2)))
+        .collect();
+    // The four oldest answered with nothing, in order, to make room, and the OUT taken.
+    assert_eq!(
+        &answered[..4],
+        &[
+            (100, SUCCESS, 0),
+            (101, SUCCESS, 0),
+            (102, SUCCESS, 0),
+            (103, SUCCESS, 0)
+        ]
+    );
+    assert_eq!(answered[4], (200, SUCCESS, 2));
+    assert_eq!(bench.bridge.counts().emptied, 4);
     assert_eq!(bench.bridge.counts().refused, 0);
-    let mut answered = Vec::new();
-    for round in 0..12u8 {
+    let mut read = [0u8; 8];
+    assert_eq!(bench.class.read(&mut read), 2);
+    // The rest answered as the device has data, still in order.
+    for round in 0..8u8 {
         bench.class.write(&[round; 3]);
         bench.poll();
         for packet in bench.guest.take() {
-            answered.push((packet.id, packet.body[1]));
+            answered.push((packet.id, packet.body[1], le16(&packet.body, 2)));
         }
     }
-    let ins: Vec<_> = answered.iter().filter(|(id, _)| *id < 200).collect();
-    assert_eq!(ins.len(), 12);
-    assert!(
-        ins.iter()
-            .enumerate()
-            .all(|(at, (id, status))| *id == 100 + at as u64 && *status == SUCCESS)
-    );
-    // The OUT behind them went through once they'd all had room.
-    assert!(answered.contains(&(200, SUCCESS)));
-    assert!(!bench.bridge.is_holding());
+    let ins: Vec<u64> = answered
+        .iter()
+        .filter(|answer| answer.0 < 200)
+        .map(|answer| answer.0)
+        .collect();
+    assert_eq!(ins, (100..112).collect::<Vec<_>>());
+    // An IN to an endpoint with none waiting, when every slot's another's, is refused: it's the first of its own.
+    let mut bench: Bench<CdcAcm<1024, 1024>, 4096> = Bench::new(CdcAcm::new(), "ACM");
+    bench.guest.take();
+    bench.plugged_in();
+    let mut many = Vec::new();
+    for id in 300..308u64 {
+        many.extend(bulk(id, 0x82, 512, &[]));
+    }
+    many.extend(Guest::packet(INTERRUPT_PACKET, 400, &[0x81, 0, 16, 0]));
+    bench.send(&many);
+    let said = bench.guest.take();
+    assert_eq!((said.len(), said[0].id, said[0].body[1]), (1, 400, INVAL));
+    assert_eq!(bench.bridge.counts().emptied, 0);
+    assert!(bench.bridge.ins_waiting());
+    bench.class.write(&[1; 8]);
+    for _ in 0..8 {
+        bench.class.write(&[1; 8]);
+        bench.poll();
+    }
+    assert!(!bench.bridge.ins_waiting());
 }
 
 #[test]
@@ -544,4 +581,40 @@ fn only_the_present_settings_endpoints_are_said() {
     let ep_info = &said[0].body;
     assert_eq!((ep_info[1], ep_info[17]), (2, 2));
     assert_eq!(said[1].body[68], 1);
+}
+
+#[test]
+fn the_ring_is_filled_no_further_than_its_room_and_the_rest_left_in_the_uart() {
+    let sent: Vec<u8> = (0..100u32).map(|i| i as u8).collect();
+    let mut fifo = sent.clone();
+    let mut ring = crate::buf::ring_buffer::RingBuffer::<64>::new();
+    let mut take = |chunk: &mut [u8]| {
+        let count = chunk.len().min(fifo.len());
+        chunk[..count].copy_from_slice(&fifo[..count]);
+        fifo.drain(..count);
+        count
+    };
+    let filled = fill_ring(&mut ring, &mut take);
+    assert_eq!(
+        filled,
+        Filled {
+            moved: 64,
+            lost: 0,
+            full: true
+        }
+    );
+    let mut got = [0u8; 100];
+    assert_eq!(ring.get(&mut got[..64]), 64);
+    // What wasn't taken waited, and comes now.
+    let filled = fill_ring(&mut ring, &mut take);
+    assert_eq!(
+        filled,
+        Filled {
+            moved: 36,
+            lost: 0,
+            full: false
+        }
+    );
+    assert_eq!(ring.get(&mut got[64..]), 36);
+    assert_eq!(&got[..], &sent[..]);
 }

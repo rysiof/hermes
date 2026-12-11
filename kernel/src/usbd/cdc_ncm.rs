@@ -33,11 +33,6 @@ pub(crate) type Ncm = CdcNcm<2048, IN, MAX_DATAGRAMS>;
 /// block fills first: Linux's `cdc_ncm` waits 400 µs for more, as NCM means it to.
 pub(crate) const GATHER_MS: u64 = 1;
 
-/// Whether frames are gathering in a block for the host, for the controller to look again soon.
-pub(crate) fn gathering() -> bool {
-    lock().functions.ncm.unsent() > 0
-}
-
 pub(crate) const fn new() -> Ncm {
     Ncm::new(HOST_MAC)
 }

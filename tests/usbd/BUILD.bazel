@@ -227,7 +227,7 @@ py_test(
 hermes_image(
     name = "loopback_device",
     srcs = ["loopback_device.rs"],
-    boards = ["qemu_arm64", "qemu_x86_64"],
+    boards = ["qemu_arm64", "qemu_cortex_m3", "qemu_x86_64"],
     conf = "loopback_device.conf",
     overlay = "usbredir.overlay",
 )
@@ -263,5 +263,37 @@ hermes_image(
     for board, suffix in [
         ("qemu_x86_64", ""),
         ("qemu_arm64", "_from_arm64"),
+        # The AN385's CMSDK UART, which only interrupts for what comes after its receive interrupt's turned on.
+        ("qemu_cortex_m3", "_from_m3"),
     ]
 ]
+
+# CDC ACM with room for 8 waiting INs, under Linux's cdc_acm, which keeps 16: the lines it writes have to get
+# past them. The bridge makes room rather than stopping the guest.
+hermes_image(
+    name = "acm_few_device",
+    srcs = ["acm_device.rs"],
+    boards = ["qemu_x86_64"],
+    conf = "acm_few_device.conf",
+    overlay = "usbredir.overlay",
+)
+
+py_test(
+    name = "linux_acm",
+    size = "medium",
+    srcs = ["//tools/linux_host:linux_host.py"],
+    args = ["'{}'".format(argument) for argument in [
+        "--device=$(rootpath :acm_few_device_qemu_x86_64)",
+        "--init=$(rootpath linux_acm.sh)",
+        "--module=cdc_acm",
+        "--program=stty",
+        "--device-expect=usbd: configured",
+    ]],
+    data = [
+        "linux_acm.sh",
+        ":acm_few_device_qemu_x86_64",
+    ],
+    main = "//tools/linux_host:linux_host.py",
+    tags = ["linux_host"],
+    deps = ["//tools/linux_host:lib"],
+)

@@ -927,13 +927,15 @@ config UDC_USBREDIR_BUFFER_SIZE
 
 config UDC_USBREDIR_PENDING
 	int "IN transfers the guest can have waiting at once"
-	default 8
+	default 64
 	depends on UDC_USBREDIR
 	help
-	  More than this hold the guest back until one's answered. Linux's
-	  usbnet keeps some 60 waiting on a network device's bulk IN
-	  endpoint, and a guest held back with them all waiting can't send
-	  what they're waiting for: a network device needs 64.
+	  Linux's usbnet keeps some 60 waiting on a network device's bulk IN
+	  endpoint, and its cdc_acm 16. With all taken, the oldest of the
+	  new one's endpoint is answered with nothing to make room, or the
+	  new one refused if its endpoint has none waiting: the guest is
+	  only held back, nothing more read, while that oldest is part way
+	  gathered. About 32 bytes each.
 
 config DISPLAY
 	bool "Displays"

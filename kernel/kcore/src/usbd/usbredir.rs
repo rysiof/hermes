@@ -95,6 +95,41 @@ pub const INTERRUPT_PER_POLL: usize = 8;
 /// The most interfaces and endpoints said to the guest, as the protocol's arrays are.
 const SLOTS: usize = 32;
 
+/// What [`fill_ring`] did.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Filled {
+    pub moved: usize,
+    /// Bytes read that the ring had no room for: none, unless `read` gives more than it's asked for.
+    pub lost: usize,
+    /// The ring's full, and what's left is still the UART's: its receive interrupt is to be turned off until
+    /// there's room, so that the far end is held back rather than bytes lost.
+    pub full: bool,
+}
+
+/// Moves what a UART's receiver has, by `read` into the slice it's given, into `ring`, never asking for more
+/// than the ring has room for.
+pub fn fill_ring<const R: usize>(
+    ring: &mut crate::buf::ring_buffer::RingBuffer<R>,
+    mut read: impl FnMut(&mut [u8]) -> usize,
+) -> Filled {
+    let mut chunk = [0u8; 32];
+    let mut filled = Filled::default();
+    loop {
+        let room = ring.space().min(chunk.len());
+        if room == 0 {
+            filled.full = true;
+            return filled;
+        }
+        let count = read(&mut chunk[..room]).min(room);
+        if count == 0 {
+            return filled;
+        }
+        let put = ring.put(&chunk[..count]);
+        filled.moved += put;
+        filled.lost += count - put;
+    }
+}
+
 /// Where the bytes for the guest go.
 pub trait Sink {
     fn send(&mut self, bytes: &[u8]);
@@ -123,6 +158,8 @@ pub struct Counts {
     pub cancelled: u32,
     pub refused: u32,
     pub rejected: u32,
+    /// INs answered with nothing to make room for another to the same endpoint.
+    pub emptied: u32,
 }
 
 /// The usb-host's half of the protocol, for one device, with `N` bytes for the largest packet either way and
@@ -195,6 +232,7 @@ impl<const N: usize, const P: usize> Bridge<N, P> {
                 cancelled: 0,
                 refused: 0,
                 rejected: 0,
+                emptied: 0,
             },
         }
     }
@@ -206,6 +244,11 @@ impl<const N: usize, const P: usize> Bridge<N, P> {
     /// Whether an OUT transfer the device had no room for is holding the guest back.
     pub fn is_holding(&self) -> bool {
         self.delivering.is_some() || self.held_in
+    }
+
+    /// Whether the guest has any IN transfer waiting.
+    pub fn ins_waiting(&self) -> bool {
+        self.pending.iter().any(Option::is_some)
     }
 
     /// Whether the guest has been told about the device.
@@ -696,28 +739,60 @@ impl<const N: usize, const P: usize> Bridge<N, P> {
             return;
         }
         if endpoint & 0x80 != 0 {
-            match self.pending.iter().position(Option::is_none) {
-                Some(free) => {
-                    self.pending[free] = Some(Pending {
-                        id,
-                        kind,
-                        endpoint,
-                        length: size,
-                        order: self.next_order,
-                    });
-                    self.next_order = self.next_order.wrapping_add(1);
-                    self.gather(device, classes, sink);
-                }
-                None => {
-                    // Kept until one's answered: nothing more is read until then.
-                    self.held_in = true;
-                }
+            if self.pending.iter().all(Option::is_some) && !self.make_room(sink, kind, id, endpoint, &copy) {
+                // Kept until one's answered: nothing more is read until then.
+                self.held_in = true;
+                return;
+            }
+            // With no slot free, make_room refused it, and has answered it.
+            if let Some(free) = self.pending.iter().position(Option::is_none) {
+                self.pending[free] = Some(Pending {
+                    id,
+                    kind,
+                    endpoint,
+                    length: size,
+                    order: self.next_order,
+                });
+                self.next_order = self.next_order.wrapping_add(1);
+                self.gather(device, classes, sink);
             }
         } else {
             self.counts.bulk_out += 1;
             self.delivering = Some(0);
             self.deliver(device, classes, sink);
         }
+    }
+
+    /// An IN with every slot taken. Stopping the guest until one's answered would stop what's behind it too,
+    /// an OUT that the waiting INs' answers may need: Linux's cdc_acm keeps 16 reads waiting and then writes.
+    /// So, says whether there's room now, or the IN's been refused:
+    /// - an IN to an endpoint with none waiting is refused, as it's the first of its endpoint's, and QEMU
+    ///   takes an answer to the first of an endpoint's in any order;
+    /// - otherwise the endpoint's oldest, with nothing gathered for it yet, is answered now with nothing, as
+    ///   though the device had sent a zero-length packet, which keeps the endpoint's order;
+    /// - and if that oldest is part way gathered, nothing can be done but hold the guest (`false`, nothing
+    ///   answered) until it's finished, which the device's own data does.
+    fn make_room(&mut self, sink: &mut dyn Sink, kind: u32, id: u64, endpoint: u8, head: &[u8; 10]) -> bool {
+        let oldest = (0..P)
+            .filter(|&index| self.pending[index].is_some_and(|pending| pending.endpoint == endpoint))
+            .min_by_key(|&index| self.pending[index].map_or(u32::MAX, |pending| pending.order));
+        let Some(oldest) = oldest else {
+            self.counts.refused += 1;
+            self.refuse(sink, kind, id, head);
+            return true;
+        };
+        if self.gathering == Some(oldest) {
+            return false;
+        }
+        let Some(pending) = self.pending[oldest].take() else {
+            return false;
+        };
+        let had = self.gathered_length;
+        self.gathered_length = 0;
+        self.counts.emptied += 1;
+        self.answer(sink, pending, SUCCESS);
+        self.gathered_length = had;
+        true
     }
 
     /// Gives the device more of the OUT transfer in `input`, packet by packet, answering it once all's taken.

@@ -17,7 +17,7 @@ use hermes_arch_api::atomic::*;
 use hermes_drivers::serial::{Uart, UartIrq};
 use hermes_kcore::buf::ring_buffer::RingBuffer;
 pub use hermes_kcore::usbd::usbredir::Counts;
-use hermes_kcore::usbd::usbredir::Sink;
+use hermes_kcore::usbd::usbredir::{Sink, fill_ring};
 
 macro_rules! usbredir_uart {
     (hermes_ns16550_pio, $node:ident) => {
@@ -81,29 +81,17 @@ fn on_interrupt(_uart: &IrqUart<Device>) {
 /// stops taking bytes from the socket rather than this losing them: a guest such as Linux sends a network
 /// device's frames faster than the thread takes them, and a byte lost is the protocol lost.
 fn drain() {
-    let mut chunk = [0; 32];
-    let mut any = false;
     let mut guard = KernelGuard::lock();
-    loop {
-        let ring = RX.get(&mut guard.token);
-        let room = ring.space().min(chunk.len());
-        if room == 0 {
-            DEVICE.rx_irq(false);
-            PAUSED.store(true, Ordering::Release);
-            break;
-        }
-        let (count, _stop) = DEVICE.fifo_read(&mut chunk[..room]);
-        if count == 0 {
-            break;
-        }
-        any = true;
-        let put = ring.put(&chunk[..count]);
-        if put < count {
-            OVERRUNS.fetch_add((count - put) as u32, Ordering::Relaxed);
-        }
+    let filled = fill_ring(RX.get(&mut guard.token), |chunk| DEVICE.fifo_read(chunk).0);
+    if filled.full {
+        DEVICE.rx_irq(false);
+        PAUSED.store(true, Ordering::Release);
+    }
+    if filled.lost > 0 {
+        OVERRUNS.fetch_add(filled.lost as u32, Ordering::Relaxed);
     }
     drop(guard);
-    if any {
+    if filled.moved > 0 {
         kick();
     }
 }
@@ -201,13 +189,24 @@ fn step() -> bool {
     any
 }
 
+/// Whether NCM has frames gathering in a block and the host's waiting for one, for the thread to send it within
+/// GATHER_MS. A host that isn't asking gets nothing sooner, so the thread doesn't wake each millisecond for it.
+#[cfg(CONFIG_USBD_CDC_NCM_CLASS)]
+fn gathering_for_the_host() -> bool {
+    let stack = lock();
+    stack.functions.ncm.unsent() > 0 && stack.bridge.ins_waiting()
+}
+
 fn run() {
     loop {
         if step() {
             moved();
         }
+        // DFU_DETACH's wait for a reset runs out by the clock.
+        #[cfg(CONFIG_USBD_DFU)]
+        lock().functions.dfu.tick(crate::time::uptime_millis());
         #[cfg(CONFIG_USBD_CDC_NCM_CLASS)]
-        if super::cdc_ncm::gathering() {
+        if gathering_for_the_host() {
             wait_for_kick(super::cdc_ncm::GATHER_MS);
             continue;
         }
