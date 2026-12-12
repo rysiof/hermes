@@ -497,7 +497,7 @@ hermes_test(
 hermes_test(
     name = "slirp_lan9118",
     srcs = ["slirp.rs"],
-    boards = ["qemu_cortex_m3"],
+    boards = ["mps2_an385"],
     compile_data = ["common.rs"],
     conf = "slirp.conf",
     net_peer = True,
@@ -514,10 +514,28 @@ hermes_test(
 hermes_test(
     name = "raw_lan9118",
     srcs = ["raw.rs"],
-    boards = ["qemu_cortex_m3"],
+    boards = ["mps2_an385"],
     conf = "raw.conf",
     net_raw_peer = True,
     overlay = "lan9118.overlay",
+    qemu_args = [
+        "-nic",
+        "socket,connect=127.0.0.1:{raw_port},mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    timeout_secs = 400,
+    deps = ["//drivers"],
+)
+
+# The LM3S6965's own controller, on qemu_cortex_m3 (§7.78): the same peer, by hand, with its ARP, ping, UDP echoes,
+# thousands of malformed frames and a flood, in 64 KiB, so on main and network stacks of 4 KiB, not 32 and 16.
+hermes_test(
+    name = "raw_stellaris",
+    srcs = ["raw.rs"],
+    boards = ["qemu_cortex_m3"],
+    conf = "raw_small.conf",
+    net_raw_peer = True,
+    overlay = "stellaris.overlay",
     qemu_args = [
         "-nic",
         "socket,connect=127.0.0.1:{raw_port},mac=52:54:00:12:34:56",
@@ -606,7 +624,7 @@ hermes_test(
     deps = ["//drivers"],
 ) for nic, boards in [
     ("gem", ["qemu_sifive_u"]),
-    ("lan9118", ["qemu_cortex_m3"]),
+    ("lan9118", ["mps2_an385"]),
 ]]
 
 # mDNS and DNS-SD against python-zeroconf, on the same tap device: it browses for and resolves the image's

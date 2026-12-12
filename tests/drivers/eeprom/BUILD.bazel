@@ -27,7 +27,7 @@ hermes_test(
 hermes_test(
     name = "versatile",
     srcs = ["versatile.rs"],
-    boards = ["qemu_cortex_m3"],
+    boards = ["mps2_an385"],
     compile_data = ["common.rs"],
     overlay = "shield.overlay",
     qemu_args = [

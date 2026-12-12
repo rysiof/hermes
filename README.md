@@ -15,10 +15,14 @@ the kernel into one image. Bazel is the only build system.
 | `qemu_arm64_max`, `_el2`, `_el3`, `_fp`, `_gicv2` | AArch64 variants | QEMU `virt` |
 | `qemu_raspi3b`, `qemu_zcu102` | Cortex-A53 | QEMU `raspi3b`, `xlnx-zcu102` |
 | `qemu_cortex_m0` | Cortex-M0 | QEMU `microbit` |
-| `qemu_cortex_m3`, `m4`, `m4f`, `m7`, `m33`, `m55` | Cortex-M | QEMU MPS2 and MPS3 |
+| `mps2_an385`, `qemu_cortex_m4`, `m4f`, `m7`, `m33`, `m55` | Cortex-M | QEMU MPS2 and MPS3 |
+| `qemu_cortex_m3` | Cortex-M3, a Stellaris LM3S6965 | QEMU `lm3s6965evb` |
 | `qemu_cortex_a7`, `a15`, `a15f`, `qemu_cortex_a9`, `qemu_zynq_a9` | Cortex-A | QEMU `virt`, `vexpress-a9`, `xilinx-zynq-a9` |
 | `qemu_cortex_r52` | Cortex-R52 | QEMU `mps3-an536` |
 | `qemu_x86_64` | x86_64 | QEMU `q35` |
+| `hifive_unleashed_u54`, `_e51` | SiFive FU540, a U54 or the E51 | QEMU `sifive_u`, from L2LIM |
+| `rpi_zero_2w` | BCM2710A1, Cortex-A53 | QEMU `raspi3ap` |
+| `imx8mp_evk_a53` | i.MX 8M Plus, Cortex-A53 | QEMU `imx8mp-evk` |
 
 It has threads with context switching, or none at all with `CONFIG_MULTITHREADING=n`;
 interrupts, including several sources sharing one line; three schedulers (priority bitmap,
@@ -194,7 +198,7 @@ let data = fs::read("/sd/LOG.TXT").unwrap();
 |---|---|---|---|
 | `qemu_arm64`, `qemu_riscv64`, `qemu_riscv32` | Yes | Yes | Yes |
 | `qemu_x86_64` | Yes | No | Yes |
-| `qemu_cortex_m3`, `native_sim` | No | No | Yes |
+| `mps2_an385`, `native_sim` | No | No | Yes |
 
 Flash goes on a disk with `storage::flash_as_disk`, which is only suited to data that changes
 rarely; for settings and the like, NVS (`CONFIG_NVS`) is built to survive losing power. Other than

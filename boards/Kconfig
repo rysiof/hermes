@@ -100,8 +100,8 @@ config CLOCK_STM32_SYSCLK_PLL
 	  decides the same from the devicetree, with no symbol of its own. Without it the chip stays on the
 	  4 MHz MSI that reset leaves it on.
 
-# Arm's MPS2 FPGA images, by Zephyr's names. What they are is their devicetree's, which qemu_cortex_m3's and
-# qemu_cortex_m33's were already: these only say which board it is.
+# Arm's MPS2 FPGA images, by Zephyr's names. What they are is their devicetree's: mps2_an385's was Hermes's
+# qemu_cortex_m3's until §7.78, and mps2_an521_cpu0's is qemu_cortex_m33's: these only say which board it is.
 config SOC_SERIES_MPS2
 	bool
 
@@ -134,6 +134,26 @@ config BOARD_MPS2_AN521_CPU0
 	select BOARD_MPS2
 	select SOC_AN521_CPU0
 
+# TI's Stellaris LM3S6965, a Cortex-M3 with 256 KiB of flash and 64 KiB of SRAM, and the board Zephyr calls
+# qemu_cortex_m3, which is QEMU's lm3s6965evb: see docs/DESIGN.md §7.78. Its peripherals' clocks are gated in the
+# system control block's RCGC registers, which drivers/src/soc/stellaris.rs opens as they start.
+config SOC_TI_LM3S6965
+	bool
+	select ARM
+	select CPU_CORTEX_M3
+
+config BOARD_QEMU_CORTEX_M3
+	bool "QEMU Cortex-M3: TI's LM3S6965 evaluation board"
+	select SOC_TI_LM3S6965
+
+# What fits in the LM3S6965's 64 KiB: a boot stack that only runs the kernel's start once there are threads, and an
+# interrupt stack, at a quarter of the usual, as Zephyr's own defaults for them are nearer.
+config BOOT_STACK_SIZE
+	default 4096 if SOC_TI_LM3S6965 && MULTITHREADING
+
+config ISR_STACK_SIZE
+	default 2048 if SOC_TI_LM3S6965
+
 config SOC_FAMILY_MAX32
 	bool
 	help
@@ -164,6 +184,26 @@ config BOARD_RPI_4B
 	bool "Raspberry Pi 4 Model B"
 	select SOC_BCM2711
 
+# NXP's i.MX 8M Plus, its four Cortex-A53s, on its EVK: Zephyr's imx8mp_evk/mimx8ml8/a53, on QEMU's imx8mp-evk.
+# See §7.78.
+config SOC_MIMX8ML8_A53
+	bool
+	select ARM64
+
+config BOARD_IMX8MP_EVK_MIMX8ML8_A53
+	bool "NXP i.MX 8M Plus EVK, on its Cortex-A53s"
+	select SOC_MIMX8ML8_A53
+
+# BCM2710A1, the BCM2837's four Cortex-A53s in the Zero 2 W's package, with the BCM2836's local interrupt controller
+# and the BCM2835's peripherals: see §7.78.
+config SOC_BCM2710
+	bool
+	select ARM64
+
+config BOARD_RPI_ZERO_2W
+	bool "Raspberry Pi Zero 2 W"
+	select SOC_BCM2710
+
 config SOC_FAMILY_NORDIC_NRF
 	bool
 	help
@@ -184,6 +224,34 @@ config SOC_NRF52840
 config BOARD_NRF52840DK
 	bool "Nordic nRF52840 DK"
 	select SOC_NRF52840
+
+# SiFive's FU540-C000: an E51, RV64IMAC in machine mode only, and four U54s, RV64GC with supervisor mode, on the
+# HiFive Unleashed. A board runs on one of them, as Zephyr's two targets of it do, the rest parked: see §7.78.
+config SOC_FU540
+	bool
+	select RISCV
+	select RISCV_ISA_RV64I
+
+config SOC_FU540_E51
+	bool
+	select SOC_FU540
+
+config SOC_FU540_U54
+	bool
+	select SOC_FU540
+
+config BOARD_HIFIVE_UNLEASHED
+	bool
+
+config BOARD_HIFIVE_UNLEASHED_FU540_E51
+	bool "SiFive HiFive Unleashed, on its E51"
+	select BOARD_HIFIVE_UNLEASHED
+	select SOC_FU540_E51
+
+config BOARD_HIFIVE_UNLEASHED_FU540_U54
+	bool "SiFive HiFive Unleashed, on its first U54"
+	select BOARD_HIFIVE_UNLEASHED
+	select SOC_FU540_U54
 
 # 16 KiB of data memory, which is all there is for stacks, data and the heap.
 config SOC_SIFIVE_FREEDOM_FE310_G002

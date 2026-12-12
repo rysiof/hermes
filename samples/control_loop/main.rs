@@ -10,7 +10,7 @@
 //! the sample prints how late they were and how far each period was from 500 microseconds. On QEMU
 //! these say more about the host than the code: QEMU isn't cycle-accurate, and its time is the host's.
 //!
-//!     bazel run //samples/control_loop:control_loop_qemu_cortex_m3
+//!     bazel run //samples/control_loop:control_loop_mps2_an385
 #![no_std]
 #![no_main]
 

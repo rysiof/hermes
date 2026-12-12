@@ -1,2 +1,3 @@
-CONFIG_ARM=y
-CONFIG_CPU_CORTEX_M3=y
+CONFIG_BOARD_QEMU_CORTEX_M3=y
+# 43 lines, to the Ethernet controller's at 42, as Zephyr's SoC has NUM_IRQS.
+CONFIG_NUM_IRQS=43

@@ -61,6 +61,7 @@ global_asm!(
     .equ GICD, {gicd}
     .equ GICR, {gicr}
     .equ SECURE_GPIO, {secure_gpio}
+    .equ CNTFRQ, {cntfrq}
     .equ DCACHE_ON, {dcache}
     .equ ICACHE_ON, {icache}
     .equ HERMES_SMP, {smp}
@@ -156,9 +157,13 @@ __boot_el3:
     mov w1, #-1
     str w1, [x0]
     .endif
-    .if SECURE_GPIO
+    // Always somewhere to come to at EL3, which nothing else is above to have set.
     adr x0, __el3_vectors
     msr vbar_el3, x0
+    // The system counter's rate, which only the highest EL can say, and firmware would have.
+    .if CNTFRQ
+    ldr x0, =CNTFRQ
+    msr cntfrq_el0, x0
     .endif
     mrs x0, id_aa64pfr0_el1
     ubfx x0, x0, #8, #4         // has it EL2?
@@ -319,20 +324,21 @@ __secondary_mmu_on:
 
     .ltorg
 
-    .if SECURE_GPIO
-    // On `virt,secure=on` there's nothing above the kernel, unless this is it: QEMU doesn't answer
-    // PSCI there, as that's firmware's to do. So the kernel's `smc` comes here, for the two calls it
-    // makes, and this does what real firmware for this machine does: asks for them by the
-    // lines of a PL061 only the secure world can reach, on the rising edge.
-    .equ PSCI_SYSTEM_OFF, 0x84000008
-    .equ PSCI_SYSTEM_RESET, 0x84000009
+    // Started at EL3 with nothing above the kernel, an `smc` comes here. Every slot but the one for a
+    // sync exception from a lower EL in AArch64 is an exception that can't happen.
     .equ PSCI_NOT_SUPPORTED, -1
     .balign 0x800
 __el3_vectors:
     .rept 256
     b .
     .endr
-    // Sync, lower EL, AArch64. Every other slot is an exception that can't happen.
+    .if SECURE_GPIO
+    // On `virt,secure=on` QEMU doesn't answer PSCI, as that's firmware's to do. So the kernel's
+    // `smc` comes here, for the two calls it makes, and this does what real firmware for this
+    // machine does: asks for them by the lines of a PL061 only the secure world can reach, on the
+    // rising edge.
+    .equ PSCI_SYSTEM_OFF, 0x84000008
+    .equ PSCI_SYSTEM_RESET, 0x84000009
     ldr x1, =PSCI_SYSTEM_OFF
     mov x2, #1
     cmp x0, x1
@@ -350,6 +356,10 @@ __el3_vectors:
 2:  wfi
     b 2b
     .ltorg
+    .else
+    // Elsewhere, as on imx8mp-evk with no Trusted Firmware, there's nothing to answer with.
+    mov x0, #PSCI_NOT_SUPPORTED
+    eret
     .endif
 
     // Exception vectors: 16 slots of 0x80 bytes. Threads run on SP_EL1, so only the
@@ -891,6 +901,7 @@ __boot_l2_table:
     gicd = const boot_gic::DIST,
     gicr = const boot_gic::REDIST,
     secure_gpio = const SECURE_POWER_GPIO,
+    cntfrq = const hermes_dt::chosen::timer::CLOCK_FREQUENCY,
     dcache = const cfg!(CONFIG_DCACHE) as u32,
     icache = const cfg!(CONFIG_ICACHE) as u32,
     smp = const cfg!(CONFIG_SMP) as u32,

@@ -121,10 +121,11 @@ hermes_test(
 
 # And against the host's clock, which is QEMU's when it isn't counting instructions, on QEMU's real boards, whose
 # models of the clock tree say what their timers count at: a PLL not moved onto, or a rate wrong in the
-# devicetree, passes the rest. See host_rate.rs.
+# devicetree, passes the rest; and mps2_an385, one of them until it became one of every feature's boards (§7.78).
+# See host_rate.rs.
 hermes_test(
     name = "host_rate",
     srcs = ["host_rate.rs"],
-    boards = QEMU_REAL_BOARDS,
+    boards = QEMU_REAL_BOARDS + ["mps2_an385"],
     conf = "host_rate.conf",
 )

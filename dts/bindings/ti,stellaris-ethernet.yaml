@@ -1,0 +1,14 @@
+description: >
+  TI's Stellaris Ethernet controller, as on the LM3S6965: QEMU's stellaris_enet, on lm3s6965evb. Zephyr's binding
+  has the same name.
+compatible: "ti,stellaris-ethernet"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  local-mac-address:
+    type: uint8-array
+    required: true
+    description: Its address, which the part has none of its own of.

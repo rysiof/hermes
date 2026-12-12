@@ -1,0 +1,4 @@
+/* The LM3S6965's Ethernet controller, as eth0. */
+eth0: &eth {
+    status = "okay";
+};

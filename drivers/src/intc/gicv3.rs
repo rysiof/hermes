@@ -8,6 +8,12 @@ use hermes_dt::labels::gic as node;
 const GICD: usize = node::REG_ADDR;
 const GICD_CTLR: usize = GICD + gic::GICD_CTLR;
 const GICD_IGROUPR: usize = GICD + 0x80;
+/// GICD_IROUTER<n>, 64 bits each, from SPI 32: which CPU an SPI goes to, by affinity, with Interrupt_Routing_Mode
+/// clear.
+const GICD_IROUTER: usize = GICD + 0x6000;
+/// CPU 0's affinity, 0.0.0.0, which every SPI goes to: its reset value is UNKNOWN on a real GIC, which QEMU's
+/// makes zero, and firmware that would have set it may not be there.
+const ROUTE_TO_CPU0: u64 = 0;
 const CTLR_ENABLE_GRP1NS: u32 = 1 << 1;
 const CTLR_ARE_NS: u32 = 1 << 4;
 
@@ -148,6 +154,9 @@ impl Controller for GicV3 {
         } else {
             let word = (line / 32) as usize * 4;
             write(GICD_IGROUPR + word, read(GICD_IGROUPR + word) | 1 << (line % 32));
+            let route = GICD_IROUTER + line as usize * 8;
+            write(route, ROUTE_TO_CPU0 as u32);
+            write(route + 4, (ROUTE_TO_CPU0 >> 32) as u32);
             gic::enable_in(GICD, line, priority);
         }
     }

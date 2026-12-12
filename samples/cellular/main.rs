@@ -6,7 +6,7 @@
 //! peer behind its data call, which passes UDP to its port 5683 on to Eclipse Leshan on the host. So the
 //! server is real, and reached at the far end of the PPP link, 10.64.0.1, as a network would route it.
 //!
-//!     bazel run //samples/cellular:cellular_qemu_cortex_m3
+//!     bazel run //samples/cellular:cellular_mps2_an385
 #![no_std]
 #![no_main]
 

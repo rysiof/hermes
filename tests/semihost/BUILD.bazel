@@ -20,7 +20,7 @@ load("//build:defs.bzl", "hermes_test")
             "qemu_cortex_a15",
             "qemu_cortex_a9",
             "qemu_cortex_m0",
-            "qemu_cortex_m3",
+            "mps2_an385",
             "qemu_cortex_r52",
             "qemu_xtensa",
         ],
@@ -45,7 +45,7 @@ hermes_test(
     srcs = ["console.rs"],
     boards = [
         "qemu_arm64",
-        "qemu_cortex_m3",
+        "mps2_an385",
         "qemu_cortex_r52",
     ],
     conf = "console.conf",

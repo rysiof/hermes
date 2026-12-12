@@ -2,7 +2,7 @@ load("@rules_python//python:defs.bzl", "py_test")
 load("//build:defs.bzl", "hermes_image", "hermes_test")
 
 # The safety profile (docs/safety/SAFETY_MANUAL.md): one board of each kind of memory protection, and the simulator.
-SAFETY_BOARDS = ["native_sim", "qemu_arm64", "qemu_cortex_m3", "qemu_riscv64"]
+SAFETY_BOARDS = ["native_sim", "qemu_arm64", "mps2_an385", "qemu_riscv64"]
 
 exports_files(["safety.conf"])
 

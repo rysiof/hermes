@@ -79,6 +79,8 @@ pub(crate) fn ns16550_line_error(status: u8) -> Option<crate::serial::RxStop> {
 pub mod apbuart;
 #[cfg(CONFIG_UART_CMSDK)]
 pub mod cmsdk;
+#[cfg(CONFIG_UART_MCUX_IUART)]
+pub mod imx_iuart;
 #[cfg(CONFIG_UART_MAX32)]
 pub mod max32_uart;
 #[cfg(CONFIG_UART_NRF)]
@@ -95,6 +97,8 @@ pub mod pl011;
 pub mod sifive;
 #[cfg(CONFIG_SIM_DEVICES)]
 pub mod sim;
+#[cfg(CONFIG_UART_STELLARIS)]
+pub mod stellaris;
 #[cfg(CONFIG_UART_STM32)]
 pub mod stm32_usart;
 #[cfg(CONFIG_UART_XLNX_PS)]
@@ -132,6 +136,12 @@ macro_rules! console_type {
     };
     (adi_max32_uart, $node:ident) => {
         pub type ConsoleDevice = max32_uart::Max32Uart;
+    };
+    (ti_stellaris_uart, $node:ident) => {
+        pub type ConsoleDevice = stellaris::Stellaris;
+    };
+    (nxp_imx_iuart, $node:ident) => {
+        pub type ConsoleDevice = imx_iuart::ImxIuart;
     };
     (gaisler_apbuart, $node:ident) => {
         pub type ConsoleDevice = apbuart::Apbuart;

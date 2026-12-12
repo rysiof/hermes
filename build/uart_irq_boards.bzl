@@ -1,7 +1,7 @@
 """Boards whose console can be driven by its interrupts, for the tests of what's built on that."""
 
 # The console is a UART with UartIrq, and an interrupt in the devicetree: PL011, NS16550 by memory and
-# by port, CMSDK, SiFive and Cadence. Not the simulator, whose console is the host's stdin, nor nRF51,
+# by port, CMSDK, SiFive, Cadence and Stellaris. Not the simulator, whose console is the host's stdin, nor nRF51,
 # APBUART or Xtensa's, which have no UartIrq, nor the R52, whose console has no interrupt.
 UART_IRQ_BOARDS = [
     "qemu_arm64",
@@ -11,6 +11,7 @@ UART_IRQ_BOARDS = [
     "qemu_cortex_a72",
     "qemu_cortex_a9",
     "qemu_cortex_m3",
+    "mps2_an385",
     "qemu_cortex_m33",
     "qemu_cortex_m33f",
     "qemu_cortex_m4",

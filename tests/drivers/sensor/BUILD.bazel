@@ -6,7 +6,7 @@ hermes_test(
     name = "qemu",
     srcs = ["qemu.rs"],
     bench = True,
-    boards = ["qemu_cortex_m3"],
+    boards = ["mps2_an385"],
     overlay = "qemu.overlay",
     qemu_args = [
         "-device", "tmp105,bus=i2c,address=0x48,id=temp0",

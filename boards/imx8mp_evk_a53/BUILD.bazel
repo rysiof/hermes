@@ -1,0 +1,13 @@
+load("//build:board.bzl", "hermes_board")
+
+exports_files([
+    "board.dts",
+    "defconfig",
+])
+
+hermes_board(
+    name = "imx8mp_evk_a53",
+    defconfig = "defconfig",
+    dts = "board.dts",
+    visibility = ["//visibility:public"],
+)

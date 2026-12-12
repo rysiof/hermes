@@ -40,6 +40,24 @@ config UART_MAX32
 	default y
 	depends on DT_HAS_ADI_MAX32_UART_ENABLED && SOC_FAMILY_MAX32
 
+config UART_STELLARIS
+	bool "TI Stellaris UART"
+	default y
+	depends on DT_HAS_TI_STELLARIS_UART_ENABLED && SOC_TI_LM3S6965
+	help
+	  Zephyr's name, for its uart_stellaris: a PL011 with Luminary's IDs,
+	  with its clock turned on in RCGC1 and its FIFOs on. See section 7.78
+	  of docs/DESIGN.md.
+
+config UART_MCUX_IUART
+	bool "NXP i.MX UART"
+	default y
+	depends on DT_HAS_NXP_IMX_IUART_ENABLED
+	help
+	  Zephyr's name, for its uart_mcux_iuart: the i.MX 8M's UART, reset by
+	  UCR2's SRST and its rate from UBIR and UBMR. See section 7.78 of
+	  docs/DESIGN.md.
+
 config UART_NRF
 	bool "Nordic nRF51 UART"
 	default y
@@ -367,6 +385,15 @@ config ETH_SMSC911X
 	help
 	  Zephyr's name, for its eth_smsc911x. Frames go through the chip's
 	  FIFOs, a word at a time.
+
+config ETH_STELLARIS
+	bool "TI Stellaris Ethernet, as on the LM3S6965"
+	default y
+	depends on DT_HAS_TI_STELLARIS_ETHERNET_ENABLED && SOC_TI_LM3S6965
+	help
+	  Zephyr's name, for its eth_stellaris. Frames go through the
+	  controller's FIFOs, a word at a time, each received one after its
+	  length, which is believed only if a frame could have it.
 
 config VIRTIO_RNG
 	bool "Virtio random number devices"
@@ -1349,7 +1376,7 @@ menu "Interrupt-driven and asynchronous I/O"
 config UART_INTERRUPT_DRIVEN
 	bool "Serial ports driven by their interrupts"
 	depends on !CONSOLE_INPUT
-	depends on UART_PL011 || UART_NS16550 || UART_NS16550_PIO || UART_CMSDK || UART_SIFIVE || UART_XLNX_PS
+	depends on UART_PL011 || UART_NS16550 || UART_NS16550_PIO || UART_CMSDK || UART_SIFIVE || UART_XLNX_PS || UART_STELLARIS || UART_MCUX_IUART
 	help
 	  hermes::uart: a port whose handler is the caller's, as Zephyr's
 	  uart_irq_* API, on the console's UART. It takes the console's receive
@@ -1358,7 +1385,7 @@ config UART_INTERRUPT_DRIVEN
 config UART_ASYNC_API
 	bool "Serial ports' asynchronous API"
 	depends on MULTITHREADING
-	depends on UART_PL011 || UART_NS16550 || UART_NS16550_PIO || UART_CMSDK || UART_SIFIVE || UART_XLNX_PS
+	depends on UART_PL011 || UART_NS16550 || UART_NS16550_PIO || UART_CMSDK || UART_SIFIVE || UART_XLNX_PS || UART_STELLARIS
 	depends on !CONSOLE_INPUT
 	select UART_INTERRUPT_DRIVEN
 	help
@@ -1366,6 +1393,8 @@ config UART_ASYNC_API
 	  swapped as each fills, with an idle timeout: Zephyr's uart_tx,
 	  uart_rx_enable and the rest. The idle timeout is a kernel timer, so this
 	  needs threads.
+	  Not on the i.MX UART, where a 200-byte line was lost on QEMU's
+	  model and the cause wasn't found: section 7.78 of docs/DESIGN.md.
 
 config SPI_PL022_INTERRUPT
 	bool "PL022 transactions moved by its interrupt"

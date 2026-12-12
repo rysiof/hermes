@@ -5,14 +5,14 @@ load("//build:defs.bzl", "hermes_test")
 # the machine hung, and one to see it isn't blamed for that one too.
 _RESETS = 3
 
-# `qemu_x86_64` has the TCO timer in its chipset, `qemu_cortex_m3` a CMSDK watchdog on the machine, and
+# `qemu_x86_64` has the TCO timer in its chipset, `mps2_an385` a CMSDK watchdog on the machine, and
 # the simulator its own.
 exports_files(["esb.overlay"])
 
 hermes_test(
     name = "bite",
     srcs = ["bite.rs"],
-    boards = ["native_sim", "qemu_cortex_m3", "qemu_x86_64"],
+    boards = ["native_sim", "mps2_an385", "qemu_x86_64"],
     expect_resets = _RESETS,
     sim_seeds = 10,
     size = "medium",
@@ -22,7 +22,7 @@ hermes_test(
 hermes_test(
     name = "bite_single",
     srcs = ["bite.rs"],
-    boards = ["native_sim", "qemu_cortex_m3", "qemu_x86_64"],
+    boards = ["native_sim", "mps2_an385", "qemu_x86_64"],
     conf = "single.conf",
     expect_resets = _RESETS,
     sim_seeds = 10,
@@ -68,7 +68,7 @@ hermes_test(
 hermes_test(
     name = "callback",
     srcs = ["callback.rs"],
-    boards = ["native_sim", "qemu_cortex_m3"],
+    boards = ["native_sim", "mps2_an385"],
     sim_seeds = 10,
     timeout_secs = 90,
 )
@@ -76,7 +76,7 @@ hermes_test(
 hermes_test(
     name = "callback_single",
     srcs = ["callback.rs"],
-    boards = ["native_sim", "qemu_cortex_m3"],
+    boards = ["native_sim", "mps2_an385"],
     conf = "single.conf",
     sim_seeds = 10,
     timeout_secs = 90,

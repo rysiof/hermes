@@ -54,7 +54,7 @@ hermes_test(
 hermes_test(
     name = "no_clock",
     srcs = ["no_clock.rs"],
-    boards = ["native_sim", "qemu_cortex_m3"],
+    boards = ["native_sim", "mps2_an385"],
     conf = "fs.conf",
     timeout_secs = 60,
 )

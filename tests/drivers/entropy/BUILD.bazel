@@ -13,7 +13,7 @@ _ZKR = {
     "zkr_smode": ("qemu_riscv64_sv39", _ZKR_RV64),
 }
 
-_SOC_BOARDS = ["max78000fthr", "qemu_raspi3b"]
+_SOC_BOARDS = ["max78000fthr", "qemu_raspi3b", "rpi_zero_2w"]
 
 hermes_test(
     name = "rndr",

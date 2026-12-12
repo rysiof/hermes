@@ -5,7 +5,7 @@ load("//build:defs.bzl", "hermes_sample")
 hermes_sample(
     name = "cellular",
     srcs = ["main.rs"],
-    boards = ["qemu_arm64", "qemu_cortex_m3", "qemu_x86_64"],
+    boards = ["qemu_arm64", "mps2_an385", "qemu_x86_64"],
     conf = "prj.conf",
     qemu_args = [
         "-serial",

@@ -38,7 +38,7 @@ declare -A PLATFORMS=(
     [qemu_versal]=//build/platforms:arm64
     [qemu_sifive_u]=//build/platforms:riscv64
     [qemu_raspi3b]=//build/platforms:arm64
-    [qemu_cortex_m3]=//build/platforms:cortex_m3
+    [mps2_an385]=//build/platforms:cortex_m3
     [qemu_cortex_m4]=//build/platforms:cortex_m4
     [qemu_cortex_m4f]=//build/platforms:cortex_m4f
     [qemu_cortex_m7]=//build/platforms:cortex_m7
@@ -69,8 +69,12 @@ declare -A PLATFORMS=(
     [disco_l475_iot1]=//build/platforms:cortex_m4f
     [olimex_stm32_h405]=//build/platforms:cortex_m4f
     [stm32vl_disco]=//build/platforms:cortex_m3
-    [mps2_an385]=//build/platforms:cortex_m3
     [mps2_an521_cpu0]=//build/platforms:cortex_m33
+    [qemu_cortex_m3]=//build/platforms:cortex_m3
+    [hifive_unleashed_u54]=//build/platforms:riscv64
+    [hifive_unleashed_e51]=//build/platforms:riscv64
+    [rpi_zero_2w]=//build/platforms:arm64
+    [imx8mp_evk_a53]=//build/platforms:arm64
     [max78000fthr]=//build/platforms:cortex_m4f
     [rpi_4b]=//build/platforms:arm64
 )
@@ -134,7 +138,7 @@ for board in "${boards[@]}"; do
     esac
     # Semihosting is off by default, and only for the arches with its trap, §7.56: each trap, and the console by it.
     case "${board}" in
-        qemu_cortex_m0 | qemu_cortex_m3 | qemu_cortex_a9 | qemu_cortex_a15 | qemu_cortex_r52 | qemu_arm64 | qemu_riscv32 | qemu_riscv64 | qemu_xtensa | disco_l475_iot1)
+        qemu_cortex_m0 | mps2_an385 | qemu_cortex_a9 | qemu_cortex_a15 | qemu_cortex_r52 | qemu_arm64 | qemu_riscv32 | qemu_riscv64 | qemu_xtensa | disco_l475_iot1)
             bazel build --config=lint --keep_going \
                 "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
                 "--//build:kconfig_extra=SEMIHOST=y,SEMIHOST_CONSOLE=y" //kernel:kernel || status=1
@@ -171,7 +175,7 @@ for board in "${boards[@]}"; do
     fi
     # The modem subsystem, PPP and LwM2M, on the boards with a modem UART in their devicetree: §7.43.
     case "${board}" in
-        qemu_x86_64 | qemu_arm64 | qemu_cortex_m3)
+        qemu_x86_64 | qemu_arm64 | mps2_an385)
             bazel build --config=lint --keep_going \
                 "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
                 "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,UART_INTERRUPT_DRIVEN=y,MODEM_MODULES=y,NET_L2_PPP=y,NET_PPP=y,MODEM_CELLULAR=y,LWM2M=y,LWM2M_IPSO_TEMP_SENSOR=y" //kernel:kernel || status=1
@@ -214,7 +218,7 @@ for board in "${boards[@]}"; do
             "--//build:kconfig_extra=${extra}" //kernel:kernel || status=1
     done
     case "${board}" in
-        qemu_x86_64 | qemu_arm64 | qemu_cortex_m3 | qemu_cortex_a15 | qemu_cortex_a15f)
+        qemu_x86_64 | qemu_arm64 | mps2_an385 | qemu_cortex_a15 | qemu_cortex_a15f)
             bazel build --config=lint --keep_going \
                 "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
                 "--//build:kconfig_extra=TRACING=y,TRACING_CTF=y,TRACING_BACKEND_UART=y" //kernel:kernel || status=1
@@ -236,7 +240,7 @@ for board in "${boards[@]}"; do
     esac
     # Zero-latency and direct interrupts, on BASEPRI's cores, with one level kept and two: §7.57.
     case "${board}" in
-        qemu_cortex_m3 | qemu_cortex_m33 | qemu_cortex_m4f | qemu_cortex_m33_ns)
+        mps2_an385 | qemu_cortex_m33 | qemu_cortex_m4f | qemu_cortex_m33_ns)
             for extra in "SRAM_VECTOR_TABLE=y,IRQ_TEST_HOOK=y" "ZERO_LATENCY_IRQS=y,PM=y" "ZERO_LATENCY_IRQS=y,ZERO_LATENCY_LEVELS=2"; do
                 bazel build --config=lint --keep_going \
                     "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
@@ -247,7 +251,7 @@ for board in "${boards[@]}"; do
     # CPU frequency scaling needs P-states, from its tests' overlay, and has both policies: sifive_u's PLL as the
     # driver, and the stub on the others. §7.48.
     case "${board}" in
-        qemu_sifive_u | qemu_riscv64 | qemu_cortex_m3)
+        qemu_sifive_u | qemu_riscv64 | mps2_an385)
             for policy in "" ",CPU_FREQ_POLICY_PRESSURE=y"; do
                 bazel build --config=lint --keep_going \
                     "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
@@ -272,6 +276,7 @@ for board in "${boards[@]}"; do
         rpi_4b) drivers3=("//tests/drivers/gpio:bcm2711_overlay" "//tests/drivers/i2c:bcm2711_overlay") ;;
         qemu_x86_64 | qemu_arm64) drivers3=("//tests/net:slirp_e1000_overlay" "//tests/gui:ramfb_overlay") ;;
         qemu_x86 | qemu_riscv64) drivers3=("//tests/net:slirp_e1000_overlay") ;;
+        qemu_cortex_m3) drivers3=("//tests/net:raw_stellaris_overlay") ;;
         qemu_cortex_m0) drivers3=("//tests/drivers/gpio:nrf_overlay" "//tests/drivers/counter:nrf_overlay" "//tests/drivers/hwinfo:hwinfo_nrf_overlay") ;;
         *) drivers3=() ;;
     esac
@@ -280,6 +285,12 @@ for board in "${boards[@]}"; do
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
             "--//build:app_overlay=${overlay}" //drivers/... //kernel:kernel || status=1
     done
+    # §7.78's Stellaris UART driven by its interrupts, which only the tests of that turn on.
+    if [[ "${board}" == qemu_cortex_m3 ]]; then
+        bazel build --config=lint --keep_going \
+            "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+            "--//build:kconfig_extra=UART_INTERRUPT_DRIVEN=y" //drivers/... //kernel:kernel || status=1
+    fi
     if [[ "${board}" == qemu_x86_64 ]]; then
         bazel build --config=lint --keep_going \
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
@@ -288,7 +299,8 @@ for board in "${boards[@]}"; do
     # Virtio's drivers only exist in an image that enables their devices, which none does by default.
     if [[ "${board}" != native_sim && "${board}" != qemu_cortex_* && "${board}" != qemu_raspi3b && "${board}" != qemu_zynq_a9 && "${board}" != qemu_zcu102 && "${board}" != qemu_versal && "${board}" != qemu_sifive_u && "${board}" != qemu_riscv32e && "${board}" != qemu_riscv32_xip && "${board}" != qemu_malta && "${board}" != qemu_leon3 && "${board}" != qemu_x86 && "${board}" != qemu_x86_lakemont && "${board}" != qemu_xtensa && "${board}" != stm32f4_disco && "${board}" != nrf52840dk && "${board}" != hifive1_revb \
         && "${board}" != disco_l475_iot1 && "${board}" != olimex_stm32_h405 && "${board}" != stm32vl_disco && "${board}" != mps2_an385 \
-        && "${board}" != mps2_an521_cpu0 && "${board}" != max78000fthr && "${board}" != rpi_4b ]]; then
+        && "${board}" != mps2_an521_cpu0 && "${board}" != max78000fthr && "${board}" != rpi_4b \
+        && "${board}" != hifive_unleashed_u54 && "${board}" != hifive_unleashed_e51 && "${board}" != rpi_zero_2w && "${board}" != imx8mp_evk_a53 ]]; then
         bazel build --config=lint --keep_going \
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
             --//build:app_overlay=//tests/drivers/virtio:absent_overlay //drivers/... //kernel:kernel || status=1
@@ -326,7 +338,7 @@ for board in "${boards[@]}"; do
         "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
         "--//build:kconfig_extra=${usbd},UDC_VIRTUAL=y,UHC_VIRTUAL=y" //kernel:kernel || status=1
     case "${board}" in
-        qemu_x86_64 | qemu_arm64 | qemu_cortex_m3)
+        qemu_x86_64 | qemu_arm64 | mps2_an385)
             bazel build --config=lint --keep_going \
                 "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
                 --//build:app_overlay=//tests/usbd:acm_device_overlay \
@@ -372,7 +384,7 @@ if [[ $# -gt 0 ]]; then
     exit "${status}"
 fi
 # The safety profile (§7.51), with what it turns off really off, on the boards its tests run on.
-for board in native_sim qemu_arm64 qemu_cortex_m3 qemu_riscv64; do
+for board in native_sim qemu_arm64 mps2_an385 qemu_riscv64; do
     echo "=== lint: the safety profile on ${board}"
     bazel build --config=lint --keep_going "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
         --//build:app_conf=//tests/safety:sync_conf //kernel:kernel //drivers/... || status=1

@@ -84,7 +84,7 @@ check MBOX=n,CLOCK_CONTROL=n //tests/smoke/...
 check INPUT=n,DISPLAY=n,CRYPTO=n //tests/smoke/... //tests/drivers/virtio:rng_pci
 check OTP=n,BBRAM=n,MDIO=n,LED=n,REGULATOR=n,FUEL_GAUGE=n,CHARGER=n,RESET=n //tests/smoke/... //tests/device:device
 check MULTITHREADING=n //tests/drivers/can:loopback //tests/drivers/sensor:emulated //tests/drivers/adc:emul //tests/drivers/pwm:emul
-check HEAP=n,USERSPACE=n //tests/drivers/can:kvaser_q35_qemu_x86_64 //tests/drivers/sensor:qemu_qemu_cortex_m3 //tests/drivers/pwm:sifive_qemu_sifive_u
+check HEAP=n,USERSPACE=n //tests/drivers/can:kvaser_q35_qemu_x86_64 //tests/drivers/sensor:qemu_mps2_an385 //tests/drivers/pwm:sifive_qemu_sifive_u
 
 # DMA's free unless a controller's enabled, and has to be able to go altogether. Each way of being without
 # something its tests aren't about. With no threads there's no simulated controller, so they're the real ones.

@@ -1,7 +1,7 @@
 load("//build:defs.bzl", "hermes_test")
 load("//build:registry.bzl", "VIRTIO_MMIO_ARGS")
 
-# qemu_cortex_m3 is the only board left out of everything here: mps2-an385 has no virtio transport
+# mps2_an385 is the only board left out of everything here: mps2-an385 has no virtio transport
 # and no PCI. native_sim has no real devices, and only the simulated entropy.
 _MMIO_BOARDS = ["qemu_arm64", "qemu_riscv32", "qemu_riscv64", "qemu_riscv64_aia"]
 _PCI_BOARDS = _MMIO_BOARDS + ["qemu_x86_64"]
