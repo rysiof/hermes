@@ -3,8 +3,8 @@
 //! on is read from what it prints, so each end's view is checked by the other's.
 
 use hermes_crypto::tls::{
-    Alert, BOTH_VERSIONS, Buffers, CipherSuite, ClientConfig, Connection, MAX_RECORD, PSK_SUITES, Psk, ServerConfig,
-    ServerKey, TLS12_SUITES, TlsError, Version,
+    Alert, BOTH_VERSIONS, Buffers, CipherSuite, ClientConfig, Connection, DEFAULT_SUITES, MAX_RECORD, PSK_SUITES, Psk,
+    ServerConfig, ServerKey, TLS12_SUITES, TlsError, Version,
 };
 use hermes_crypto::{ed25519, p256};
 use std::io::{Read, Write};
@@ -412,6 +412,7 @@ fn server_config<'a>(key: ServerKey<'a>, suites: &'a [CipherSuite]) -> ServerCon
         key: Some(key),
         cipher_suites: suites,
         psks: &[PSK],
+        alpn: &[],
     }
 }
 
@@ -484,6 +485,43 @@ fn s_client_against_a_server_of_each_suite() {
         "v\n",
     );
     assert_eq!(error, Some(TlsError::Sent(Alert::HandshakeFailure)));
+}
+
+/// ALPN (RFC 7301) both ways, in both versions: s_client offering h2 and http/1.1 to a server of h2, and
+/// this client offering them to s_server, which speaks only h2. DESIGN.md §7.79.
+#[test]
+fn alpn_against_s_client_and_s_server() {
+    let ed = ed25519::SigningKey::from_seed(der("server-ed25519.seed").try_into().unwrap());
+    let ca = cert("ca-ed25519.pem");
+    for version in ["-tls1_3", "-tls1_2"] {
+        let mut config = server_config(ServerKey::Ed25519(&ed), BOTH_VERSIONS);
+        config.alpn = &[b"h2"];
+        let (error, said) = s_client_to(config, &["-CAfile", &ca, version, "-alpn", "http/1.1,h2"], "a\n");
+        assert_eq!(error, None, "{said}");
+        assert!(said.contains("ALPN protocol: h2"), "{said}");
+        // Offering only what this server doesn't speak.
+        let mut config = server_config(ServerKey::Ed25519(&ed), BOTH_VERSIONS);
+        config.alpn = &[b"h2"];
+        let (error, said) = s_client_to(config, &["-CAfile", &ca, version, "-alpn", "http/1.1"], "a\n");
+        assert_eq!(error, Some(TlsError::Sent(Alert::NoApplicationProtocol)), "{said}");
+        assert!(said.contains("no application protocol"), "{said}");
+    }
+    for (version, suites) in [("-tls1_3", DEFAULT_SUITES), ("-tls1_2", TLS12_SUITES)] {
+        let port = free_port();
+        let accept = format!("127.0.0.1:{port}");
+        let mut args = vec!["s_server", "-accept", &accept, "-naccept", "1", "-alpn", "h2", version];
+        args.extend_from_slice(&ED25519);
+        let server = OpenSsl::start(&args);
+        let mut tcp = connect(port);
+        let mut config = client(suites);
+        config.alpn = &[b"http/1.1", b"h2"];
+        let mut tls = Tls::client(config, random(), buffers()).unwrap();
+        let result = handshake(&mut tls, &mut tcp);
+        drop(tcp);
+        let said = server.finish();
+        assert_eq!(result, Ok(()), "{said}");
+        assert_eq!(tls.alpn(), Some(&b"h2"[..]), "{said}");
+    }
 }
 
 /// s_client's `R` renegotiates: this server says no, and never does a second handshake.

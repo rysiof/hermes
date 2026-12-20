@@ -214,6 +214,11 @@ impl<'a> TlsStream<'a> {
         self.tls.version()
     }
 
+    /// The application protocol ALPN agreed on, if it did: one of the config's `alpn`.
+    pub fn alpn(&self) -> Option<&'a [u8]> {
+        self.tls.alpn()
+    }
+
     pub fn peer_addr(&self) -> Option<SocketAddr> {
         self.tcp.peer_addr()
     }

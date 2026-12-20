@@ -50,6 +50,7 @@ hermes::ktest! {
                 certificate_chain: &[SERVER_ED25519],
                 key: Some(hermes_crypto::tls::ServerKey::Ed25519(&key)),
                 psks: &[],
+                alpn: &[],
                 cipher_suites: DEFAULT_SUITES,
             };
             let millis = hermes::time::uptime_millis();
@@ -114,6 +115,7 @@ hermes::ktest! {
                 certificate_chain: chain,
                 key,
                 psks: core::slice::from_ref(&psk),
+                alpn: &[],
                 cipher_suites: core::slice::from_ref(&suite),
             };
             let watch = hermes::timing::Stopwatch::start();

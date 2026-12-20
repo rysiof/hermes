@@ -133,13 +133,21 @@ impl<'a> Core<'a> {
         let mut reader = Reader::new(body);
         let list = reader.vec16()?;
         reader.finish()?;
+        let offered = self.client_config().alpn;
+        let mut alpn = None;
         extensions(list, |kind, data| match kind {
             // The server's saying it used the name, with nothing in it.
             EXTENSION_SERVER_NAME => Ok(data.finish()?),
             // What it would rather have, for next time.
             EXTENSION_SUPPORTED_GROUPS => Ok(()),
+            // Only an answer to what was offered (RFC 8446 §4.2).
+            EXTENSION_ALPN if !offered.is_empty() => {
+                alpn = Some(check_alpn(data, offered)?);
+                Ok(())
+            }
             _ => Err(TlsError::Sent(Alert::UnsupportedExtension)),
         })?;
+        self.alpn = alpn;
         self.transcript.update(message);
         self.state = State::ClientWaitCertificate;
         Ok(false)

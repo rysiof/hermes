@@ -81,7 +81,31 @@ fn server<'a>(key: ServerKey<'a>, suites: &'a [CipherSuite]) -> ServerConfig<'a>
         key: Some(key),
         cipher_suites: suites,
         psks: PSKS,
+        alpn: &[],
     }
+}
+
+#[test]
+fn alpn_in_12s_hellos() {
+    let key = ed_key();
+    let mut config = client(TLS12_SUITES);
+    config.alpn = &[b"http/1.1", b"h2"];
+    let mut c = Tls::client(config, random(1), buffers()).unwrap();
+    let mut served = server(ServerKey::Ed25519(&key), TLS12_SUITES);
+    served.alpn = &[b"h2"];
+    let mut s = Tls::server(served, random(2), buffers());
+    handshake(&mut c, &mut s);
+    connected(&c, &s);
+    assert_eq!((c.alpn(), s.alpn()), (Some(&b"h2"[..]), Some(&b"h2"[..])));
+
+    let mut config = client(TLS12_SUITES);
+    config.alpn = &[b"http/1.1"];
+    let mut c = Tls::client(config, random(1), buffers()).unwrap();
+    let mut served = server(ServerKey::Ed25519(&key), TLS12_SUITES);
+    served.alpn = &[b"h2"];
+    let mut s = Tls::server(served, random(2), buffers());
+    handshake(&mut c, &mut s);
+    assert_eq!(s.error(), Some(TlsError::Sent(Alert::NoApplicationProtocol)));
 }
 
 fn psk_server(suites: &'static [CipherSuite]) -> ServerConfig<'static> {
@@ -90,6 +114,7 @@ fn psk_server(suites: &'static [CipherSuite]) -> ServerConfig<'static> {
         key: None,
         cipher_suites: suites,
         psks: PSKS,
+        alpn: &[],
     }
 }
 

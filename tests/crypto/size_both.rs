@@ -11,6 +11,7 @@ fn entry() {
         certificate_chain: &[hermes_test_certs::SERVER_ED25519],
         key: Some(hermes_crypto::tls::ServerKey::Ed25519(&key)),
         psks: &[],
+        alpn: &[],
         cipher_suites: hermes_crypto::tls::DEFAULT_SUITES,
     };
     reach(&mut Connection::server(

@@ -157,6 +157,7 @@ fn dtls_server() {
         key: Some(ServerKey::P256(&key)),
         cipher_suites: SUITES,
         psks: core::slice::from_ref(&PSK),
+        alpn: &[],
     };
     let dtls = DtlsConfig {
         handshake_timeout_min_ms: 500,
