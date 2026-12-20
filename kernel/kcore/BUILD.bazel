@@ -291,16 +291,14 @@ rust_test(
     deps = ["//kernel/crypto"],
 )
 
-# §7.79's protocols alone, for their mutations to be quick about: HPACK, HTTP/2, SSH, WireGuard, LoRaWAN.
+# §7.79's HPACK and HTTP/2 alone, for their mutations to be quick about. SSH, WireGuard and LoRaWAN are in
+# //kernel/crypto.
 rust_test(
     name = "kcore_proto3_test",
     size = "small",
     args = [
         "net::hpack",
         "net::http2",
-        "net::ssh",
-        "net::wireguard",
-        "lorawan::",
     ],
     crate = ":kcore",
     edition = "2024",

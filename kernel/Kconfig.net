@@ -484,3 +484,11 @@ endif # NET_TLS
 endif # NETWORKING
 
 endmenu
+
+config LORAWAN
+	bool "LoRaWAN for an end device of class A: hermes::lorawan"
+	help
+	  Zephyr's LoRaWAN, 1.0.3, EU868 (LORAWAN_REGION_EU868 being the only
+	  region): over-the-air activation, data both ways, confirmed frames
+	  and ADR's basics, over a radio the application gives. No LoRa radio
+	  is emulated, so this is a model: see DESIGN.md §7.79.

@@ -24,6 +24,7 @@ pub mod hash;
 pub mod hkdf;
 pub mod hmac;
 pub mod kat;
+pub mod lorawan;
 pub mod module_sig;
 pub mod p256;
 pub mod ssh;

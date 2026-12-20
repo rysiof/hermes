@@ -2933,6 +2933,13 @@ MUTATIONS = [
  ('proto3: WireGuard keepalive late', 'kernel/crypto/src/wireguard/mod.rs', '&& now.saturating_sub(received) >= KEEPALIVE_TIMEOUT', '&& now.saturating_sub(received) >= 2 * KEEPALIVE_TIMEOUT', '//kernel/crypto:crypto_test'),
  ('proto3: WireGuard identifier not the protocol one, by Linux', 'kernel/crypto/src/wireguard/mod.rs', 'b"WireGuard v1 zx2c4 Jason@zx2c4.com"', 'b"WireGuard v1 zx2c4 Jason@zx2c4.org"', '//tests/net:wireguard_qemu_x86_64'),
  ('proto3: BLAKE2s final block not marked', 'kernel/crypto/src/blake2s.rs', '            v[14] = !v[14];', '            v[15] = !v[15];', '//kernel/crypto:crypto_test'),
+ ('proto3: LoRaWAN downlink MIC not checked', 'kernel/crypto/src/lorawan/mod.rs', '        if !crate::ct::eq(&mic, &frame[length - 4..]) {\n            // Authentic', '        if false && !crate::ct::eq(&mic, &frame[length - 4..]) {\n            // Authentic', '//kernel/crypto:crypto_test'),
+ ('proto3: LoRaWAN downlink FCnt may repeat', 'kernel/crypto/src/lorawan/mod.rs', '                if candidate <= last {\n                    candidate + 0x1_0000', '                if candidate < last {\n                    candidate + 0x1_0000', '//kernel/crypto:crypto_test'),
+ ('proto3: LoRaWAN JoinAccept MIC not checked', 'kernel/crypto/src/lorawan/mod.rs', 'if !crate::ct::eq(&mic(&self.identity.app_key, &frame[..length - 4]), &frame[length - 4..]) {', 'if false && !crate::ct::eq(&mic(&self.identity.app_key, &frame[..length - 4]), &frame[length - 4..]) {', '//kernel/crypto:crypto_test'),
+ ('proto3: LoRaWAN DevNonce used again', 'kernel/crypto/src/lorawan/mod.rs', 'self.dev_nonce.checked_add(1)', 'self.dev_nonce.checked_add(0)', '//kernel/crypto:crypto_test'),
+ ('proto3: LoRaWAN ADRACKReq never asked', 'kernel/crypto/src/lorawan/mod.rs', 'if self.adr_ack_count >= ADR_ACK_LIMIT {', 'if self.adr_ack_count >= 4 * ADR_ACK_LIMIT {', '//kernel/crypto:crypto_test'),
+ ('proto3: LoRaWAN payload direction wrong, by the Python network server', 'kernel/crypto/src/lorawan/mod.rs', 'a[5] = u8::from(!uplink);', 'a[5] = 0;', '//kernel/crypto:lorawan_ns_test'),
+ ('proto3: LoRaWAN confirmed downlink never acknowledged', 'kernel/crypto/src/lorawan/mod.rs', 'self.ack_pending = confirmed;', 'self.ack_pending = false;', '//kernel/crypto:crypto_test'),
 ]
 
 def host_test_limit(target):
