@@ -2921,6 +2921,18 @@ MUTATIONS = [
  ('proto3: SSH sends past the client window', 'kernel/crypto/src/ssh/mod.rs', '            .min(channel.peer_window as usize)\n', '', '//kernel/crypto:crypto_test'),
  ('proto3: SSH exchange hash without the client KEXINIT', 'kernel/crypto/src/ssh/mod.rs', '        string(&mut transcript, payload);\n', '', '//kernel/crypto:openssh_test'),
  ('proto3: SSH exec status of no such command is success', 'kernel/src/shell/mod.rs', 'Err(NO_SUCH_COMMAND) => 127,', 'Err(NO_SUCH_COMMAND) => 0,', '//tests/net:ssh_qemu_x86_64'),
+ ('proto3: WireGuard replay window not checked', 'kernel/crypto/src/wireguard/mod.rs', 'if !session.replay.allows(counter) {', 'if false && !session.replay.allows(counter) {', '//kernel/crypto:crypto_test'),
+ ('proto3: WireGuard replay window never moved', 'kernel/crypto/src/wireguard/mod.rs', '        session.replay.take(counter);\n', '', '//kernel/crypto:crypto_test'),
+ ('proto3: WireGuard replay window too wide', 'kernel/crypto/src/wireguard/mod.rs', 'if counter + WINDOW < self.next {', 'if counter + 2 * WINDOW < self.next {', '//kernel/crypto:crypto_test'),
+ ('proto3: WireGuard MAC1 not checked', 'kernel/crypto/src/wireguard/mod.rs', 'if !crate::ct::eq(&mac(&self.mac1_to_us, &message[..length - 32]), &mac1) {', 'if false && !crate::ct::eq(&mac(&self.mac1_to_us, &message[..length - 32]), &mac1) {', '//kernel/crypto:crypto_test'),
+ ('proto3: WireGuard MAC2 not checked under load', 'kernel/crypto/src/wireguard/mod.rs', 'if crate::ct::eq(&mac(&cookie, &message[..length - 16]), &message[length - 16..]) {', 'if true || crate::ct::eq(&mac(&cookie, &message[..length - 16]), &message[length - 16..]) {', '//kernel/crypto:crypto_test'),
+ ('proto3: WireGuard initiation timestamp may repeat', 'kernel/crypto/src/wireguard/mod.rs', 'if timestamp <= self.last_timestamp {', 'if timestamp < self.last_timestamp {', '//kernel/crypto:crypto_test'),
+ ('proto3: WireGuard initiator not the peer', 'kernel/crypto/src/wireguard/mod.rs', 'if !crate::ct::eq(&static_key[..32], &self.peer_public) {', 'if false && !crate::ct::eq(&static_key[..32], &self.peer_public) {', '//kernel/crypto:crypto_test'),
+ ('proto3: WireGuard cookie reply not bound to MAC1', 'kernel/crypto/src/wireguard/mod.rs', 'xaead(&self.cookie_from_peer, &nonce, &mac1, &mut message[32..64], false)?;', 'xaead(&self.cookie_from_peer, &nonce, &[0u8; 16], &mut message[32..64], false)?;', '//kernel/crypto:crypto_test'),
+ ('proto3: WireGuard keys kept past REJECT_AFTER_TIME', 'kernel/crypto/src/wireguard/mod.rs', '.filter(|session| now.saturating_sub(session.created) < REJECT_AFTER_TIME)', '.filter(|session| now.saturating_sub(session.created) < 2 * REJECT_AFTER_TIME)', '//kernel/crypto:crypto_test'),
+ ('proto3: WireGuard keepalive late', 'kernel/crypto/src/wireguard/mod.rs', '&& now.saturating_sub(received) >= KEEPALIVE_TIMEOUT', '&& now.saturating_sub(received) >= 2 * KEEPALIVE_TIMEOUT', '//kernel/crypto:crypto_test'),
+ ('proto3: WireGuard identifier not the protocol one, by Linux', 'kernel/crypto/src/wireguard/mod.rs', 'b"WireGuard v1 zx2c4 Jason@zx2c4.com"', 'b"WireGuard v1 zx2c4 Jason@zx2c4.org"', '//tests/net:wireguard_qemu_x86_64'),
+ ('proto3: BLAKE2s final block not marked', 'kernel/crypto/src/blake2s.rs', '            v[14] = !v[14];', '            v[15] = !v[15];', '//kernel/crypto:crypto_test'),
 ]
 
 def host_test_limit(target):

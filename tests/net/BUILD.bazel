@@ -376,6 +376,33 @@ hermes_test(
     ],
 )
 
+# WireGuard against Linux's own, in a user namespace of the peer's, both as initiator and responder. DESIGN.md §7.79.
+hermes_test(
+    name = "wireguard",
+    srcs = ["wireguard.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "wireguard.conf",
+    net_peer = True,
+    overlay = "tls.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off,hostfwd=udp:127.0.0.1:0-:51820",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac={peer_mac}",
+        "-device",
+        "virtio-rng-pci",
+    ],
+    size = "large",
+    timeout_secs = 400,
+    deps = [
+        "//drivers",
+        "//kernel/crypto",
+    ],
+)
+
 # DTLS 1.2 against openssl s_server and s_client -dtls1_2, through a relay of the peer's that loses
 # datagrams on purpose. DESIGN.md §7.69.
 hermes_test(

@@ -116,6 +116,15 @@ config HTTP2_CLIENT
 	  Beyond Zephyr, whose client is HTTP/1.1's: requests on streams at
 	  once, by prior knowledge or after ALPN's h2.
 
+config WIREGUARD
+	bool "WireGuard to one peer: hermes::net::wireguard"
+	depends on NET_SOCKETS && NET_UDP && CSPRNG
+	help
+	  Zephyr's WireGuard, as a tunnel to one peer over a UDP socket: the
+	  Noise_IKpsk2 handshake, cookies, the replay window and the timers,
+	  with whole inner IP packets in and out. No virtual interface.
+	  See DESIGN.md §7.79.
+
 config TFTP_LIB
 	bool "A TFTP client"
 	depends on NET_SOCKETS && NET_UDP

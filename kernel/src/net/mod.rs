@@ -72,6 +72,8 @@ pub mod tls;
 pub mod tls_credentials;
 #[cfg(CONFIG_WEBSOCKET_CLIENT)]
 pub mod websocket;
+#[cfg(CONFIG_WIREGUARD)]
+pub mod wireguard;
 
 struct Configured;
 

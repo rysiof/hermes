@@ -12,6 +12,7 @@ py_library(
         "syslog_peer.py",
         "telnet_peer.py",
         "tls_peer.py",
+        "wg_peer.py",
     ],
     data = ["//tools/net_peer/certs"],
     imports = ["."],
@@ -19,6 +20,7 @@ py_library(
     deps = [
         "//tools/mcumgr:lib",
         "@pypi//h2",
+        "@pypi//pyroute2",
     ],
 )
 
