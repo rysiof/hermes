@@ -49,6 +49,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py net3:      # forwarding, NAT, routes, VLANs, the bridge, packet sockets, capture, PMTU, net_mgmt
     ci/mutation_test.py observe:   # CTF tracing, log backends, the shell over telnet, MCUmgr's groups and hawkBit
     ci/mutation_test.py boards2:   # boards, round 2: the LM3S6965's UART and Ethernet, and the boards after it
+    ci/mutation_test.py proto3:    # ALPN, HPACK and HTTP/2, SSH, WireGuard and LoRaWAN
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -2885,6 +2886,28 @@ MUTATIONS = [
  ('boards2: imx uart receiver never on', 'drivers/src/serial/imx_iuart.rs', 'UCR2_SRST | UCR2_RXEN | UCR2_TXEN', 'UCR2_SRST | UCR2_TXEN', '//samples/shell:shell_test_imx8mp_evk_a53'),
  ('boards2: imx uart receive interrupt never on', 'drivers/src/serial/imx_iuart.rs', '    fn rx_interrupt(&self, enable: bool) {\n        self.set(UCR1, UCR1_RRDYEN, enable);', '    fn rx_interrupt(&self, enable: bool) {\n        self.set(UCR1, UCR1_RRDYEN, false && enable);', '//samples/shell:shell_test_imx8mp_evk_a53'),
  ('boards2: imx uart line not its own', 'boards/imx8mp_evk_a53/board.dts', 'interrupts = <61 HERMES_IRQ_PRIO_DEFAULT>;', 'interrupts = <60 HERMES_IRQ_PRIO_DEFAULT>;', '//samples/shell:shell_test_imx8mp_evk_a53'),
+ ('proto3: ALPN server takes what it does not speak', 'kernel/crypto/src/tls/mod.rs', '.find(|name| offered[..count].contains(name))', '.find(|_| true)', '//kernel/crypto:crypto_test'),
+ ('proto3: ALPN client takes an answer it never offered', 'kernel/crypto/src/tls/mod.rs', '.find(|ours| *ours == name)', '.find(|_| true)', '//kernel/crypto:crypto_test'),
+ ('proto3: HPACK size update past what was allowed', 'kernel/kcore/src/net/hpack/mod.rs', 'if fields > 0 || size > self.allowed {', 'if fields > 0 {', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HPACK size update after a field', 'kernel/kcore/src/net/hpack/mod.rs', 'if fields > 0 || size > self.allowed {', 'if size > self.allowed {', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HPACK table never evicts', 'kernel/kcore/src/net/hpack/mod.rs', 'while self.count > 0 && self.size + size > self.max_size {', 'while self.count > 0 && self.size + size > N {', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HPACK dynamic index past the table', 'kernel/kcore/src/net/hpack/mod.rs', 'if index == 0 || index > self.count {', 'if index == 0 || index > self.count + 1 {', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HPACK index 0 taken', 'kernel/kcore/src/net/hpack/mod.rs', '0 => Err(HpackError::BadIndex),', '0 => Ok(STATIC_TABLE[0]),', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: Huffman EOS taken', 'kernel/kcore/src/net/hpack/mod.rs', 'if symbol == 256 {', 'if symbol == 257 {', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: Huffman padding of 8 bits or more taken', 'kernel/kcore/src/net/hpack/mod.rs', 'if length > 7 || code != (1 << length) - 1 {', 'if code != (1 << length) - 1 {', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HPACK integer past 32 bits taken', 'kernel/kcore/src/net/hpack/mod.rs', '        if value > u64::from(u32::MAX) {\n            return Err(HpackError::Overflow);', '        if value > u64::from(u32::MAX) {\n            value &= u64::from(u32::MAX);', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HTTP/2 stream receive window not held', 'kernel/kcore/src/net/http2/mod.rs', 'if self.streams[slot].receive_window < 0 {', 'if self.streams[slot].receive_window < -1000 {', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HTTP/2 connection receive window not held', 'kernel/kcore/src/net/http2/mod.rs', 'if self.receive_window < 0 {', 'if self.receive_window < -1000 {', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HTTP/2 send past the peer window', 'kernel/kcore/src/net/http2/mod.rs', 'data.len().min(window).min(', 'data.len().min(', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HTTP/2 connection WINDOW_UPDATE of 0 taken', 'kernel/kcore/src/net/http2/mod.rs', '            if increment == 0 {\n                return Err(self.fail(ErrorCode::Protocol));', '            if increment == 0 && false {\n                return Err(self.fail(ErrorCode::Protocol));', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HTTP/2 send window past 2^31-1 taken', 'kernel/kcore/src/net/http2/mod.rs', '            self.send_window += increment;\n            if self.send_window > MAX_WINDOW {', '            self.send_window += increment;\n            if self.send_window > 2 * MAX_WINDOW {', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HTTP/2 initial window change not applied to streams', 'kernel/kcore/src/net/http2/mod.rs', 'stream.send_window += delta;', 'stream.send_window += 0 * delta;', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HTTP/2 concurrent streams past the setting', 'kernel/kcore/src/net/http2/mod.rs', 'peers as u32 >= self.ours.max_concurrent_streams', 'peers as u32 > self.ours.max_concurrent_streams', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HTTP/2 frames between a block and its CONTINUATION', 'kernel/kcore/src/net/http2/mod.rs', '            && (header.kind != FrameType::Continuation || header.stream != continuing.stream)', '            && false', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HTTP/2 upper-case field names taken', 'kernel/kcore/src/net/http2/mod.rs', 'if name.is_empty() || name.iter().any(u8::is_ascii_uppercase) {', 'if name.is_empty() {', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HTTP/2 frames past SETTINGS_MAX_FRAME_SIZE taken', 'kernel/kcore/src/net/http2/mod.rs', 'if header.length > self.ours.max_frame_size {', 'if header.length > 4 * self.ours.max_frame_size {', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HTTP/2 first frame need not be SETTINGS', 'kernel/kcore/src/net/http2/mod.rs', 'if self.phase == Phase::Settings && (header.kind != FrameType::Settings || header.flags & FLAG_ACK != 0) {', 'if false {', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HTTP/2 server sends past the windows, by curl', 'kernel/kcore/src/net/http2/mod.rs', 'data.len().min(window).min(', 'data.len().min(', '//tests/net:http2_qemu_x86_64'),
 ]
 
 def host_test_limit(target):

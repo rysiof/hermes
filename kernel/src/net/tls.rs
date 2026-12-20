@@ -240,4 +240,8 @@ impl ByteStream for TlsStream<'_> {
         self.flush(Deadline::new(timeout))?;
         Ok(self.tcp.shutdown()?)
     }
+
+    fn is_would_block(error: TlsStreamError) -> bool {
+        error == TlsStreamError::Socket(SocketError::WouldBlock)
+    }
 }
