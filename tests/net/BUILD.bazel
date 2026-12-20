@@ -349,6 +349,33 @@ hermes_test(
     ],
 )
 
+# The shell over SSH against OpenSSH's ssh: by key, by password, and on a terminal. DESIGN.md §7.79.
+hermes_test(
+    name = "ssh",
+    srcs = ["ssh.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "ssh.conf",
+    net_peer = True,
+    overlay = "tls.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off,hostfwd=tcp:127.0.0.1:0-:22",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac={peer_mac}",
+        "-device",
+        "virtio-rng-pci",
+    ],
+    size = "large",
+    timeout_secs = 400,
+    deps = [
+        "//drivers",
+        "//kernel/crypto",
+    ],
+)
+
 # DTLS 1.2 against openssl s_server and s_client -dtls1_2, through a relay of the peer's that loses
 # datagrams on purpose. DESIGN.md §7.69.
 hermes_test(

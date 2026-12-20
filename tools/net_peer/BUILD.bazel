@@ -8,6 +8,7 @@ py_library(
         "h2_peer.py",
         "hawkbit_peer.py",
         "mcumgr_peer.py",
+        "ssh_peer.py",
         "syslog_peer.py",
         "telnet_peer.py",
         "tls_peer.py",

@@ -197,7 +197,7 @@ for board in "${boards[@]}"; do
         qemu_x86_64 | qemu_arm64 | qemu_riscv32 | qemu_riscv64)
             bazel build --config=lint --keep_going \
                 "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
-                "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_TCP=y,NET_SOCKETS=y,SHELL=y,SHELL_BACKEND_TELNET=y" \
+                "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_TCP=y,NET_SOCKETS=y,SHELL=y,SHELL_BACKEND_TELNET=y,CSPRNG=y,SSH_SERVER=y" \
                 //kernel:kernel || status=1
             # And MCUmgr with no image group, its other groups all and none; and hawkBit.
             for extra in "MCUMGR=y,MCUMGR_TRANSPORT_UDP=y,FILE_SYSTEM=y,MCUMGR_GRP_FS=y,SETTINGS=y,MCUMGR_GRP_SETTINGS=y,TELEMETRY=y,MCUMGR_GRP_STAT=y,SHELL=y,MCUMGR_GRP_SHELL=y" \

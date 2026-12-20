@@ -25,6 +25,7 @@ pub mod hmac;
 pub mod kat;
 pub mod module_sig;
 pub mod p256;
+pub mod ssh;
 pub mod tls;
 pub mod x25519;
 pub mod x509;

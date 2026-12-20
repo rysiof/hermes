@@ -961,6 +961,22 @@ config SHELL_TELNET_CLIENT_TIMEOUT_MS
 	default 2000
 	depends on SHELL_BACKEND_TELNET
 
+config SSH_SERVER
+	bool "A shell over SSH, for one connection at a time"
+	depends on NETWORKING && NET_TCP && NET_SOCKETS && (NET_IPV4 || NET_IPV6) && CSPRNG
+	help
+	  Zephyr's SSH server with its shell: hermes::shell::ssh::start, with
+	  hermes_crypto::ssh's key exchange (curve25519-sha256, an Ed25519
+	  host key, aes128-ctr and hmac-sha2-256), users by password or
+	  Ed25519 key, and a session's exec or shell, with a pty or not.
+	  See DESIGN.md §7.79.
+
+config SSH_PORT
+	int "The TCP port it listens on"
+	range 1 65535
+	default 22
+	depends on SSH_SERVER
+
 config SHELL_CMD_KERNEL
 	bool "kernel threads, uptime and heap"
 	default y

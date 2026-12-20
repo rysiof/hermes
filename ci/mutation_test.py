@@ -2908,6 +2908,19 @@ MUTATIONS = [
  ('proto3: HTTP/2 frames past SETTINGS_MAX_FRAME_SIZE taken', 'kernel/kcore/src/net/http2/mod.rs', 'if header.length > self.ours.max_frame_size {', 'if header.length > 4 * self.ours.max_frame_size {', '//kernel/kcore:kcore_proto3_test'),
  ('proto3: HTTP/2 first frame need not be SETTINGS', 'kernel/kcore/src/net/http2/mod.rs', 'if self.phase == Phase::Settings && (header.kind != FrameType::Settings || header.flags & FLAG_ACK != 0) {', 'if false {', '//kernel/kcore:kcore_proto3_test'),
  ('proto3: HTTP/2 server sends past the windows, by curl', 'kernel/kcore/src/net/http2/mod.rs', 'data.len().min(window).min(', 'data.len().min(', '//tests/net:http2_qemu_x86_64'),
+ ('proto3: SSH MAC not checked', 'kernel/crypto/src/ssh/mod.rs', 'if !crate::ct::eq(&expected, &rx[4 + length..total]) {', 'if false && !crate::ct::eq(&expected, &rx[4 + length..total]) {', '//kernel/crypto:crypto_test'),
+ ('proto3: SSH packet length past MAX_PACKET taken', 'kernel/crypto/src/ssh/mod.rs', 'if !(12..=MAX_PACKET).contains(&length)', 'if !(12..=2 * MAX_PACKET).contains(&length)', '//kernel/crypto:crypto_test'),
+ ('proto3: SSH padding under 4 taken', 'kernel/crypto/src/ssh/mod.rs', 'if padding < 4 || padding + 1 >= length {', 'if padding + 1 >= length {', '//kernel/crypto:crypto_test'),
+ ('proto3: SSH channel before authentication', 'kernel/crypto/src/ssh/mod.rs', 'MSG_GLOBAL_REQUEST..=MSG_CHANNEL_FAILURE if self.state != State::Connected => {', 'MSG_GLOBAL_REQUEST..=MSG_CHANNEL_FAILURE if false => {', '//kernel/crypto:crypto_test'),
+ ('proto3: SSH password only a prefix', 'kernel/crypto/src/ssh/mod.rs', 'crate::ct::eq(wanted, password)', 'wanted.starts_with(password)', '//kernel/crypto:crypto_test'),
+ ('proto3: SSH public key signature not checked', 'kernel/crypto/src/ssh/mod.rs', 'written.is_ok() && ed25519::verify(key, writer.written(), raw).is_ok()', 'written.is_ok()', '//kernel/crypto:crypto_test'),
+ ('proto3: SSH signature not over the session id', 'kernel/crypto/src/ssh/mod.rs', '            .string(&session_id)', '            .string(&[0; 32])', '//kernel/crypto:openssh_test'),
+ ('proto3: SSH auth tries unbounded', 'kernel/crypto/src/ssh/mod.rs', 'if self.auth_failures >= self.config.max_auth_tries {', 'if self.auth_failures >= self.config.max_auth_tries + 5 {', '//kernel/crypto:crypto_test'),
+ ('proto3: SSH strict kex takes anything', 'kernel/crypto/src/ssh/mod.rs', '        if self.strict\n            && self.read.is_none()', '        if self.strict\n            && false', '//kernel/crypto:crypto_test'),
+ ('proto3: SSH strict kex sequence numbers not reset', 'kernel/crypto/src/ssh/mod.rs', '        if self.strict {\n            self.read_sequence = 0;\n        }', '', '//kernel/crypto:openssh_test'),
+ ('proto3: SSH sends past the client window', 'kernel/crypto/src/ssh/mod.rs', '            .min(channel.peer_window as usize)\n', '', '//kernel/crypto:crypto_test'),
+ ('proto3: SSH exchange hash without the client KEXINIT', 'kernel/crypto/src/ssh/mod.rs', '        string(&mut transcript, payload);\n', '', '//kernel/crypto:openssh_test'),
+ ('proto3: SSH exec status of no such command is success', 'kernel/src/shell/mod.rs', 'Err(NO_SUCH_COMMAND) => 127,', 'Err(NO_SUCH_COMMAND) => 0,', '//tests/net:ssh_qemu_x86_64'),
 ]
 
 def host_test_limit(target):

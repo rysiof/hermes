@@ -46,6 +46,19 @@ rust_test(
     }),
 )
 
+# The SSH server against the host's OpenSSH client on loopback, before an image does the same through QEMU. §7.79.
+rust_test(
+    name = "openssh_test",
+    size = "small",
+    srcs = ["tests/openssh.rs"],
+    edition = "2024",
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [":crypto"],
+)
+
 # TLS 1.2 and DTLS 1.2 against the host's own OpenSSL (`openssl s_server` and `s_client` on loopback), before
 # images do the same through QEMU. See DESIGN.md §7.69.
 rust_test(
