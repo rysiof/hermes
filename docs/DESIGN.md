@@ -9397,7 +9397,9 @@ nothing between (§6.10); a block whose stream is refused or closed is still dec
 block that's malformed (§8.2: upper case, a pseudo-header after a field or of the other direction, `connection` and its
 kind, TE but `trailers`, a request without `:method` or `:path`, a response without `:status`) resets its stream. PING
 answered, PRIORITY read and ignored, PUSH_PROMISE refused (push is off by this end's SETTINGS), GOAWAY taken: this end's
-streams past its last are reset as REFUSED_STREAM, to be tried again. A frame past this end's MAX_FRAME_SIZE, a first frame
+streams past its last are reset as REFUSED_STREAM, to be tried again. Every stream this end resets, for whatever
+the peer did, is told to the handler too, so a request waiting on it fails at once and the connection goes on. A 1xx
+response (103 Early Hints, say) comes before the final one and isn't taken for it. A frame past this end's MAX_FRAME_SIZE, a first frame
 that isn't SETTINGS and a header block past what this end can hold end the connection with GOAWAY.
 
 `hermes::net::http2` puts it over any `ByteStream`, TCP or `TlsStream`, its buffers on the heap. `serve` answers requests
@@ -9425,10 +9427,14 @@ as there's no RSA (§7.69):
   (RFC 4344), `hmac-sha2-256` (RFC 6668), no compression; the exchange hash and keys by RFC 4253 §7–8. OpenSSH's strict
   key exchange (`kex-strict-s-v00@openssh.com`) when the client offers it, as OpenSSH 9.6 and later do: nothing but the
   exchange's own messages before the first NEWKEYS, and sequence numbers back to 0 at each NEWKEYS, which closes Terrapin.
+  Strictness is only known from the client's KEXINIT, so anything it sent before is found then, by the KEXINIT's
+  sequence number not being 0, and refused; and so is a wrong guess's packet, which would otherwise be ignored.
 - A packet's length is checked before anything is done with it: 12 to 35 000 (RFC 4253 §6.1), a whole number of blocks;
   then the rest is decrypted and its MAC checked in constant time before any of it is read; then its padding, at least 4.
+  Blocks are 8 bytes before there are keys and the cipher's 16 after, the larger of the two as §6 has it.
   Any of those wrong ends the connection with DISCONNECT.
-- Users by password, compared in constant time, or by Ed25519 key, asked about first (USERAUTH_PK_OK) then signed over the
+- Users by password, compared in constant time, and against a dummy for a user who isn't there, so that the time
+  doesn't say which users are; or by Ed25519 key, asked about first (USERAUTH_PK_OK) then signed over the
   session id and the request (RFC 4252 §7); `max_auth_tries` failures end it. Nothing of the connection protocol, messages
   80 to 100, before a user's authenticated.
 - One session channel: `pty-req` taken (the shell then echoes), `exec` and `shell` to the handler, CHANNEL_DATA held to
@@ -9437,7 +9443,9 @@ as there's no RSA (§7.69):
 - No re-keying: a second KEXINIT ends the connection. OpenSSH asks for one only after a gigabyte or so.
 
 `hermes::shell::ssh` (`SSH_SERVER`, `SSH_PORT`), like the telnet backend (§7.76), is a shell of its own on a thread of its
-own, started by `start` with the host key and users the application gives: an `exec` runs one line and says how it ended
+own, started by `start` with the host key and users the application gives, and with `SSH_LOGIN_GRACE_TIME` (OpenSSH's
+LoginGraceTime, 120 s) for a client to log in in, or be let go, as one connection at a time would otherwise be one
+silent client's for ever (`tests/net:ssh` has one let go after 5 s and an ssh behind it get in): an `exec` runs one line and says how it ended
 (127 for no such command, as a POSIX shell does), a `shell` is an interactive session. Output is held while interrupts are
 masked and sent as the session's data after, as far as the client's window goes, waiting for it up to 5 s.
 
@@ -9457,9 +9465,13 @@ for cookies, XChaCha20-Poly1305 by HChaCha20 (held to the XChaCha draft's vector
 
 - Noise_IKpsk2 as initiator and responder, with a preshared key. A responder's session is used only once the initiator
   has sent on it; an initiation from a key that isn't the peer's is refused before the second DH.
+- The handshake's chaining keys, DH outputs and keys wiped once done with, through the KDFs too.
+- The peer's endpoint follows its authentic data from a new address (whitepaper §2.1, roaming): the test moves Linux's
+  side to another address and the image's answer still reaches it.
 - MAC1 on every handshake message, checked before anything else; under load (`set_under_load`) MAC2 too, from a cookie of
   this end's (a MAC of the sender's address under a secret that changes every two minutes), sent in a cookie reply
-  encrypted to the MAC1 it answers; a cookie reply bound to another MAC1 isn't taken.
+  encrypted to the MAC1 it answers; a cookie reply bound to another MAC1 isn't taken. A peer's cookie reply is taken
+  to this end's initiation or to its response alike.
 - An initiation's TAI64N timestamp has to be later than the last taken, so that none can be replayed.
 - Transport data with its counter as the nonce, checked against a window of 2048 counters (RFC 6479's bitmap) and moved
   only once it's authentic; nothing past REJECT_AFTER_MESSAGES.
@@ -9487,7 +9499,9 @@ the check.
 - Data both ways: FRMPayload encrypted by the A_i blocks under AppSKey or, on port 0, NwkSKey; MIC over B0 and the frame
   (§4.3.3, §4.4). A downlink's MIC is checked before anything of it is read, its 16 bits of FCnt made 32 past the last and
   replays refused; one authentic for its own count but not past the last is told apart as a replay.
-- Confirmed frames acknowledged both ways; LinkADRReq's data rate, TX power and channel mask taken all or none and answered
+- MAC commands in FOpts and on port 0 both: the frame's discarded (§4.3.1.6). A frame past 255 bytes is refused.
+- Confirmed frames acknowledged both ways; LinkADRReq's data rate, TX power and channel mask (ChMaskCntl 0, of the
+  channels there are, or 6, all of them; others refused) taken all or none and answered
   by LinkADRAns; ADRACKReq after ADR_ACK_LIMIT uplinks with no downlink, and the data rate a step down every ADR_ACK_DELAY
   after; class A's windows, RX1 after the JoinAccept's RxDelay or JOIN_ACCEPT_DELAY1, RX2 a second later.
 
