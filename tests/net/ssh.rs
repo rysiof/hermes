@@ -55,6 +55,15 @@ hermes::ktest! {
         println!("ssh: {line}");
         assert_eq!(line, "ok");
         assert_eq!(ssh::lost(), 0);
+        assert_eq!(ssh::grace_expired(), 0);
+
+        // A connection that never logs in is let go after CONFIG_SSH_LOGIN_GRACE_TIME, 5 s here, and an ssh queued
+        // behind it for the one connection there is gets in after.
+        let line = ask("ssh-idle 22", &mut answer);
+        println!("ssh: idle: {line}");
+        let held: f32 = line.strip_prefix("ok held=").unwrap_or_else(|| panic!("{line}")).parse().unwrap();
+        assert!((4.0..30.0).contains(&held), "{line}");
+        assert_eq!(ssh::grace_expired(), 1);
     }
 }
 

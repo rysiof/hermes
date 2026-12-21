@@ -2945,6 +2945,7 @@ MUTATIONS = [
  ('proto3: SSH strict kex takes packets before KEXINIT', 'kernel/crypto/src/ssh/mod.rs', 'if self.strict && (sequence != 0 || self.skip_guess) {', 'if self.strict && self.skip_guess {', '//kernel/crypto:crypto_test'),
  ('proto3: SSH strict kex takes a wrong guess', 'kernel/crypto/src/ssh/mod.rs', 'if self.strict && (sequence != 0 || self.skip_guess) {', 'if self.strict && sequence != 0 {', '//kernel/crypto:crypto_test'),
  ('proto3: SSH unknown user let in by the dummy password', 'kernel/crypto/src/ssh/mod.rs', 'success = matched & wanted.is_some();', 'success = matched;', '//kernel/crypto:crypto_test'),
+ ('proto3: SSH no login grace: a silent client holds the server', 'kernel/src/shell/ssh.rs', 'if ssh.user().is_none() && grace.passed() {', 'if false && ssh.user().is_none() && grace.passed() {', '//tests/net:ssh_qemu_x86_64'),
 ]
 
 def host_test_limit(target):

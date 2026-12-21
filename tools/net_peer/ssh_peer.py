@@ -4,10 +4,13 @@
 `ssh-run <guest port> <host key hex>` then has ssh, holding the image to that host key, run a command by public key
 (`ssh -T host cmd`), one by password (given by SSH_ASKPASS), one that isn't a command, a wrong password, and a
 session on a terminal (ssh -tt, on a pty of Python's own) typing a command and reading its answer and the prompt.
+`ssh-idle <guest port>` connects and says nothing, timing how long the image takes to let it go, while an ssh
+waits behind it for the one connection there is; and says whether that ssh then got in.
 """
 
 import os
 import pty
+import socket
 import select
 import subprocess
 import tempfile
@@ -87,6 +90,27 @@ class SshClient:
         problems += self.terminal(port)
         return problems
 
+    def idle(self, port):
+        """A connection that never logs in, and an ssh behind it: (seconds until the idle one was let go, problems)."""
+        problems = []
+        start = time.monotonic()
+        with socket.create_connection(("127.0.0.1", port), timeout=120) as idle:
+            got = b""
+            while True:
+                chunk = idle.recv(4096)
+                if not chunk:
+                    break
+                got += chunk
+            held = time.monotonic() - start
+        if not got.startswith(b"SSH-2.0-"):
+            problems.append(f"the idle connection never had a version line: {got[:40]!r}")
+        args, env = self.base(port)
+        run = subprocess.run(args + ["-T", "admin@127.0.0.1", "kernel uptime"], capture_output=True, env=env,
+                             timeout=120, check=False)
+        if run.returncode != 0 or not run.stdout.startswith(b"uptime: "):
+            problems.append(f"ssh after the idle one: exit {run.returncode}, {run.stdout!r} {run.stderr[-300:]!r}")
+        return held, problems
+
     def terminal(self, port):
         """ssh -tt on a pty: the prompt, a command typed and echoed, its answer, and ~. to leave."""
         args, env = self.base(port)
@@ -151,4 +175,13 @@ class SshServices:
             except (OSError, subprocess.SubprocessError) as error:
                 problems = [repr(error)]
             return "ok" if not problems else ("bad " + "; ".join(problems)).replace("\n", " ")[:900]
+        if words[0] == "ssh-idle":
+            port = self.peer.host_port("tcp", int(words[1]))
+            try:
+                held, problems = self.client.idle(port)
+            except (OSError, subprocess.SubprocessError) as error:
+                held, problems = 0, [repr(error)]
+            if problems:
+                return ("bad " + "; ".join(problems)).replace("\n", " ")[:900]
+            return f"ok held={held:.1f}"
         return f"unknown {words[0]}"

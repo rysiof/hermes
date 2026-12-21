@@ -21,18 +21,22 @@ use core::net::{IpAddr, Ipv4Addr, SocketAddr};
 use core::sync::atomic::{AtomicU32, Ordering};
 #[cfg(not(target_has_atomic = "ptr"))]
 use hermes_arch_api::atomic::*;
-use hermes_crypto::ssh::{Buffers, Handler, MAX_PACKET, Server};
+use hermes_crypto::ssh::{Buffers, DISCONNECT_BY_APPLICATION, Handler, MAX_PACKET, Server};
 pub use hermes_crypto::ssh::{ServerConfig, User};
 use hermes_kcore::buf::ring_buffer::RingBuffer;
 
 const PORT_NUMBER: u16 = hermes_config::SSH_PORT as u16;
 const SEND_TIMEOUT: Timeout = Timeout::from_millis(5000);
+/// How long a client has to log in, as OpenSSH's LoginGraceTime: one that doesn't is let go, so that it can't hold
+/// the one connection there is.
+const LOGIN_GRACE: Timeout = Timeout::from_millis(hermes_config::SSH_LOGIN_GRACE_TIME as u64 * 1000);
 const PENDING: usize = 2048;
 /// A command line of `exec`'s.
 const LINE: usize = 256;
 
 static PENDING_OUT: KCell<RingBuffer<PENDING>> = KCell::new(RingBuffer::new());
 static LOST: AtomicU32 = AtomicU32::new(0);
+static GRACE_EXPIRED: AtomicU32 = AtomicU32::new(0);
 
 type Ssh = Server<'static, Box<[u8]>>;
 
@@ -230,14 +234,29 @@ pub fn lost() -> u32 {
     LOST.load(Ordering::Relaxed)
 }
 
+/// Connections let go for not logging in within `CONFIG_SSH_LOGIN_GRACE_TIME`, since boot.
+pub fn grace_expired() -> u32 {
+    GRACE_EXPIRED.load(Ordering::Relaxed)
+}
+
 /// One connection, from the key exchange until it goes.
 fn serve(session: &mut Session) {
     let mut started = false;
+    let grace = crate::net::Deadline::new(LOGIN_GRACE);
     loop {
         let Some((tcp, ssh)) = connection().as_mut() else {
             return;
         };
-        if !pump(tcp, ssh, Timeout::Forever) {
+        // Until a user's logged in, reads wait only as long as the grace has left.
+        let logged_in = ssh.user().is_some();
+        let wait = if logged_in { Timeout::Forever } else { grace.remaining() };
+        if !pump(tcp, ssh, wait) {
+            return;
+        }
+        if ssh.user().is_none() && grace.passed() {
+            ssh.disconnect(DISCONNECT_BY_APPLICATION);
+            let _ = flush(tcp, ssh);
+            GRACE_EXPIRED.fetch_add(1, Ordering::Relaxed);
             return;
         }
         let state = typed();

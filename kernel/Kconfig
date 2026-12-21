@@ -977,6 +977,15 @@ config SSH_PORT
 	default 22
 	depends on SSH_SERVER
 
+config SSH_LOGIN_GRACE_TIME
+	int "Seconds a client has to log in before it's let go"
+	range 1 3600
+	default 120
+	depends on SSH_SERVER
+	help
+	  OpenSSH's LoginGraceTime, with its default: there's one connection at
+	  a time, so one that never logs in would otherwise hold it for ever.
+
 config SHELL_CMD_KERNEL
 	bool "kernel threads, uptime and heap"
 	default y
