@@ -291,6 +291,38 @@ rust_test(
     deps = ["//kernel/crypto"],
 )
 
+# §7.79's HPACK and HTTP/2 alone, for their mutations to be quick about. SSH, WireGuard and LoRaWAN are in
+# //kernel/crypto.
+rust_test(
+    name = "kcore_proto3_test",
+    size = "small",
+    args = [
+        "net::hpack",
+        "net::http2",
+    ],
+    crate = ":kcore",
+    edition = "2024",
+    # Every test binary holds Thread's, whose MLE is tested with the kernel's own crypto.
+    deps = ["//kernel/crypto"],
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)
+
+# HTTP/2's server against the host's curl on loopback, before the kernel's test does the same through QEMU: §7.79.
+rust_test(
+    name = "http2_curl_test",
+    size = "small",
+    srcs = ["tests/http2_curl.rs"],
+    edition = "2024",
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [":kcore"],
+)
+
 # The network stack and the Ethernet controllers alone ("net::" is in "ethernet::" too), for the mutations of
 # multicast membership, mDNS, DHCPv6 and the filters: §7.66.
 rust_test(

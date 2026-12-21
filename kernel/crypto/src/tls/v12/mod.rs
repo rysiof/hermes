@@ -22,11 +22,11 @@ mod tests;
 
 use super::codec::{Full, Reader, Writer};
 use super::{
-    Alert, CERTIFICATE, CERTIFICATE_REQUEST, CLIENT_HELLO, CipherSuite, ClientConfig, DTLS12,
+    Alert, CERTIFICATE, CERTIFICATE_REQUEST, CLIENT_HELLO, CipherSuite, ClientConfig, DTLS12, EXTENSION_ALPN,
     EXTENSION_EC_POINT_FORMATS, EXTENSION_EXTENDED_MASTER_SECRET, EXTENSION_RENEGOTIATION_INFO, EXTENSION_SERVER_NAME,
     EXTENSION_SIGNATURE_ALGORITHMS, EXTENSION_SUPPORTED_GROUPS, FINISHED, GROUP_SECP256R1, GROUP_X25519, HELLO_REQUEST,
     KeyExchange, MAX_PSK, PeerKey, PeerVerify, Psk, Role, SERVER_HELLO, ServerConfig, TLS12, TlsError, Transcript,
-    extension, extensions, write_client_hello,
+    check_alpn, choose_alpn, extension, extensions, write_alpn, write_client_hello,
 };
 use crate::x509::{self, X509Error};
 use crate::x25519::SecretKey;
@@ -129,6 +129,8 @@ pub struct Handshake<'a> {
     /// Which ends' keys are still in it.
     pending_read: bool,
     pending_write: bool,
+    /// The application protocol ALPN agreed on.
+    alpn: Option<&'a [u8]>,
     /// For tests of the other end: a Finished that's wrong, though sealed as it should be.
     #[cfg(test)]
     pub(crate) wrong_finished: bool,
@@ -182,6 +184,7 @@ impl<'a> Handshake<'a> {
             key_block: [0; KEY_BLOCK],
             pending_read: false,
             pending_write: false,
+            alpn: None,
             #[cfg(test)]
             wrong_finished: false,
         }
@@ -255,6 +258,11 @@ impl<'a> Handshake<'a> {
     /// A DTLS server, for a ClientHello whose cookie has been checked.
     pub fn dtls_server(config: ServerConfig<'a>, random: [u8; 32], ephemeral: [u8; 32]) -> Self {
         Self::server(config, random, ephemeral, false, true)
+    }
+
+    /// The application protocol ALPN agreed on, once the hellos have said.
+    pub fn alpn(&self) -> Option<&'a [u8]> {
+        self.alpn
     }
 
     pub fn suite(&self) -> CipherSuite {
@@ -453,8 +461,13 @@ impl<'a> Handshake<'a> {
             .filter(|suite| config.offers(self.dtls).any(|offered| offered == *suite) && !suite.is_tls13())
             .ok_or(TlsError::Sent(Alert::IllegalParameter))?;
         let mut extended = false;
+        let mut alpn = None;
         extensions(list, |kind, mut data| {
             match kind {
+                EXTENSION_ALPN if !config.alpn.is_empty() => {
+                    alpn = Some(check_alpn(data, config.alpn)?);
+                    return Ok(());
+                }
                 EXTENSION_RENEGOTIATION_INFO => {
                     // Anything in it would be about a connection being renegotiated, and there's none.
                     if !data.vec8()?.is_empty() {
@@ -483,6 +496,7 @@ impl<'a> Handshake<'a> {
         }
         self.server_random = random;
         self.suite = suite;
+        self.alpn = alpn;
         raw.iter().for_each(|piece| self.transcript.update(piece));
         self.state = match suite.key_exchange() {
             Some(KeyExchange::Psk) => State::ClientWaitServerKeyExchange,
@@ -701,9 +715,13 @@ impl<'a> Handshake<'a> {
             return Err(TlsError::Sent(Alert::IllegalParameter));
         }
         // TLS_EMPTY_RENEGOTIATION_INFO_SCSV says the same as an empty renegotiation_info.
-        let (mut extended, mut groups, mut schemes) = (false, None, &[][..]);
+        let (mut extended, mut groups, mut schemes, mut alpn) = (false, None, &[][..], None);
         extensions(list, |kind, mut data| {
             match kind {
+                EXTENSION_ALPN => {
+                    alpn = choose_alpn(data, config.alpn)?;
+                    return Ok(());
+                }
                 EXTENSION_RENEGOTIATION_INFO => {
                     if !data.vec8()?.is_empty() {
                         return Err(TlsError::Sent(Alert::HandshakeFailure));
@@ -724,6 +742,7 @@ impl<'a> Handshake<'a> {
             Self::choose(&config, suites, groups, schemes).ok_or(TlsError::Sent(Alert::HandshakeFailure))?;
         self.client_random = random;
         self.suite = suite;
+        self.alpn = alpn;
         if self.tls13_too {
             self.server_random[24..].copy_from_slice(&DOWNGRADE_SENTINEL);
         }
@@ -743,7 +762,10 @@ impl<'a> Handshake<'a> {
                 if ecdhe {
                     extension(w, EXTENSION_EC_POINT_FORMATS, |w| w.vector(1, |w| w.u8(0)))?;
                 }
-                Ok(())
+                match alpn {
+                    Some(name) => extension(w, EXTENSION_ALPN, |w| write_alpn(w, &[name])),
+                    None => Ok(()),
+                }
             })
         })?;
         if ecdhe {

@@ -19,6 +19,8 @@
 //! from what other threads and interrupts print.
 
 mod commands;
+#[cfg(CONFIG_SSH_SERVER)]
+pub mod ssh;
 #[cfg(CONFIG_SHELL_BACKEND_TELNET)]
 pub mod telnet;
 
@@ -72,13 +74,13 @@ impl Port {
     }
 
     /// Echoes what's typed, or not, as Zephyr's `shell_echo_set`. Prompts and what commands print still go out.
-    #[cfg(CONFIG_SHELL_BACKEND_TELNET)]
+    #[cfg(any(CONFIG_SHELL_BACKEND_TELNET, CONFIG_SSH_SERVER))]
     pub(crate) fn set_echo(&self, on: bool) {
         self.echo.store(on, Relaxed);
     }
 
     /// Forgets the line being typed and the history, for a new session.
-    #[cfg(CONFIG_SHELL_BACKEND_TELNET)]
+    #[cfg(any(CONFIG_SHELL_BACKEND_TELNET, CONFIG_SSH_SERVER))]
     pub(crate) fn reset(&self) {
         let mut guard = KernelGuard::lock();
         *self.state.get(&mut guard.token) = Overlay::new(hermes_config::SHELL_PROMPT);
@@ -258,6 +260,30 @@ fn execute(shell: &mut Shell, line: &mut [u8]) {
     {
         let _ = writeln!(shell, "failed: {}", code);
     }
+}
+
+/// Runs one line on `port`, as SSH's `exec` does: what the command returned, 0 for success, and 127 for no such
+/// command, as a POSIX shell says.
+#[cfg(CONFIG_SSH_SERVER)]
+pub(crate) fn run_line(port: &'static Port, line: &mut [u8]) -> i32 {
+    let mut shell = Shell::new(port);
+    let mut args = [""; MAX_ARGS];
+    let status = match parse::split(line, &mut args) {
+        Ok(count) => match execute_tokens(&mut shell, &args[..count]) {
+            Ok(()) => 0,
+            Err(NO_SUCH_COMMAND) => 127,
+            Err(code) => {
+                let _ = writeln!(shell, "failed: {}", code);
+                code.unsigned_abs().clamp(1, 255) as i32
+            }
+        },
+        Err(error) => {
+            let _ = writeln!(shell, "can't read that line: {:?}", error);
+            2
+        }
+    };
+    shell.flush();
+    status
 }
 
 /// What [`execute_tokens`] says of a command it hasn't got, which has said so itself.

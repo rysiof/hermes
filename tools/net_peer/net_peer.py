@@ -29,11 +29,14 @@ import time
 import zlib
 
 import dtls_peer
+import h2_peer
 import hawkbit_peer
 import mcumgr_peer
+import ssh_peer
 import syslog_peer
 import telnet_peer
 import tls_peer
+import wg_peer
 
 BIND_V4 = "127.0.0.1"
 BIND_V6 = "::1"
@@ -392,6 +395,9 @@ class Peer:
         self.mqtt_subscriptions = {}
         self.tls = tls_peer.TlsServices(self, Service, ThreadedHttp, HttpHandler, stream_bytes)
         self.dtls = dtls_peer.DtlsServices(self)
+        self.h2 = h2_peer.H2Services(self, stream_bytes)
+        self.ssh = ssh_peer.SshServices(self)
+        self.wg = wg_peer.WgServices(self)
         self.control = Service(self, self.handle_control)
         self.raw = None
 
@@ -499,6 +505,12 @@ class Peer:
             return self.mavlink.verdict()
         if name == "mqtt-publish":
             return self.mqtt_publish_to_clients(words[1], words[2])
+        if name.startswith("wg-"):
+            return self.wg.command(words)
+        if name.startswith("ssh-"):
+            return self.ssh.command(words)
+        if name.startswith("h2-"):
+            return self.h2.command(words)
         if name.startswith("dtls-"):
             return self.dtls.command(words)
         if name.startswith(("tls-", "tls12-")):

@@ -1,0 +1,10 @@
+load("@rules_python//python:defs.bzl", "py_binary")
+
+# A LoRaWAN 1.0.3 network server written from the specification, with the cryptography package's AES and CMAC: the
+# far end of the end device's MAC over a modelled radio, in //kernel/crypto:lorawan_ns_test. DESIGN.md §7.79.
+py_binary(
+    name = "ns",
+    srcs = ["ns.py"],
+    visibility = ["//visibility:public"],
+    deps = ["@pypi//cryptography"],
+)

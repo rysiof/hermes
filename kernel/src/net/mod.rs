@@ -40,6 +40,8 @@ pub mod dns;
 pub mod dtls;
 #[cfg(any(CONFIG_HTTP_CLIENT, CONFIG_HTTP_SERVER))]
 pub mod http;
+#[cfg(any(CONFIG_HTTP_SERVER_VERSION_2, CONFIG_HTTP2_CLIENT))]
+pub mod http2;
 #[cfg(CONFIG_NET_L2_IEEE802154)]
 pub mod ieee802154;
 #[cfg(CONFIG_LWM2M)]
@@ -70,6 +72,8 @@ pub mod tls;
 pub mod tls_credentials;
 #[cfg(CONFIG_WEBSOCKET_CLIENT)]
 pub mod websocket;
+#[cfg(CONFIG_WIREGUARD)]
+pub mod wireguard;
 
 struct Configured;
 

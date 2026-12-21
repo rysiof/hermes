@@ -64,6 +64,7 @@ fn server_config<'a>(key: ServerKey<'a>, suites: &'a [CipherSuite]) -> ServerCon
         key: Some(key),
         cipher_suites: suites,
         psks: core::slice::from_ref(&PSK),
+        alpn: &[],
     }
 }
 

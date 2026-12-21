@@ -321,6 +321,88 @@ hermes_test(
     ],
 )
 
+# HTTP/2 against curl's nghttp2 and Python's h2, both ways, by prior knowledge and over TLS with ALPN. DESIGN.md §7.79.
+hermes_test(
+    name = "http2",
+    srcs = ["http2.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "http2.conf",
+    net_peer = True,
+    overlay = "tls.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off,hostfwd=tcp:127.0.0.1:0-:8080,hostfwd=tcp:127.0.0.1:0-:8443",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac={peer_mac}",
+        "-device",
+        "virtio-rng-pci",
+    ],
+    size = "large",
+    timeout_secs = 400,
+    deps = [
+        "//drivers",
+        "//kernel/crypto",
+        "//tools/net_peer/certs:test_certs",
+    ],
+)
+
+# The shell over SSH against OpenSSH's ssh: by key, by password, and on a terminal. DESIGN.md §7.79.
+hermes_test(
+    name = "ssh",
+    srcs = ["ssh.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "ssh.conf",
+    net_peer = True,
+    overlay = "tls.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off,hostfwd=tcp:127.0.0.1:0-:22",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac={peer_mac}",
+        "-device",
+        "virtio-rng-pci",
+    ],
+    size = "large",
+    timeout_secs = 400,
+    deps = [
+        "//drivers",
+        "//kernel/crypto",
+    ],
+)
+
+# WireGuard against Linux's own, in a user namespace of the peer's, both as initiator and responder. DESIGN.md §7.79.
+hermes_test(
+    name = "wireguard",
+    srcs = ["wireguard.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["common.rs"],
+    conf = "wireguard.conf",
+    net_peer = True,
+    overlay = "tls.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off,hostfwd=udp:127.0.0.1:0-:51820",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac={peer_mac}",
+        "-device",
+        "virtio-rng-pci",
+    ],
+    size = "large",
+    timeout_secs = 400,
+    deps = [
+        "//drivers",
+        "//kernel/crypto",
+    ],
+)
+
 # DTLS 1.2 against openssl s_server and s_client -dtls1_2, through a relay of the peer's that loses
 # datagrams on purpose. DESIGN.md §7.69.
 hermes_test(

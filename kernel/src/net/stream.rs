@@ -14,6 +14,9 @@ pub trait ByteStream {
 
     /// Says there'll be no more from this end.
     fn shutdown(&mut self, timeout: Timeout) -> Result<(), Self::Error>;
+
+    /// Whether `error` is only a read of `Timeout::NoWait` finding nothing there yet.
+    fn is_would_block(error: Self::Error) -> bool;
 }
 
 impl ByteStream for TcpStream {
@@ -29,5 +32,9 @@ impl ByteStream for TcpStream {
 
     fn shutdown(&mut self, _timeout: Timeout) -> Result<(), SocketError> {
         TcpStream::shutdown(self)
+    }
+
+    fn is_would_block(error: SocketError) -> bool {
+        error == SocketError::WouldBlock
     }
 }

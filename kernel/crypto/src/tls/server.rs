@@ -37,8 +37,14 @@ impl<'a> Core<'a> {
         let (mut tls13, mut signable, mut share) = (false, false, None);
         // Without supported_versions, a client of 1.2 says so by its legacy version alone.
         let mut client_tls12 = None;
+        let mut alpn = None;
         extensions(list, |kind, mut data| {
             match kind {
+                // Chosen now, though only a server of 1.3 answers here: 1.2's reads the hello again.
+                EXTENSION_ALPN => {
+                    alpn = choose_alpn(data, config.alpn)?;
+                    return Ok(());
+                }
                 EXTENSION_SUPPORTED_VERSIONS => {
                     let mut versions = Reader::new(data.vec8()?);
                     let mut has_tls12 = false;
@@ -136,8 +142,12 @@ impl<'a> Core<'a> {
         self.read = Keys::Tls13(RecordKeys::new(suite, &self.secrets.client_handshake));
         self.write = Keys::Tls13(RecordKeys::new(suite, &self.secrets.server_handshake));
 
+        self.alpn = alpn;
         out.handshake(self.write.tls13(), &mut self.transcript, ENCRYPTED_EXTENSIONS, |w| {
-            w.vector(2, |_| Ok(()))
+            w.vector(2, |w| match alpn {
+                Some(name) => extension(w, EXTENSION_ALPN, |w| write_alpn(w, &[name])),
+                None => Ok(()),
+            })
         })?;
         out.handshake(self.write.tls13(), &mut self.transcript, CERTIFICATE, |w| {
             w.vector(1, |_| Ok(()))?;

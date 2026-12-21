@@ -223,6 +223,7 @@ impl Credentials {
             }),
             cipher_suites: suites,
             psks: &self.psks[..self.psk_count],
+            alpn: &[],
         }
     }
 }

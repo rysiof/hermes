@@ -108,6 +108,8 @@ pub mod lock;
 #[cfg(CONFIG_LOG)]
 pub mod log;
 mod log_macros;
+#[cfg(CONFIG_LORAWAN)]
+pub mod lorawan;
 #[cfg(CONFIG_MBOX)]
 pub mod mbox;
 #[cfg(CONFIG_MCUMGR)]

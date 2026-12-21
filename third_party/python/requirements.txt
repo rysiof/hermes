@@ -209,3 +209,9 @@ scapy==2.8.0 --hash=sha256:abf855145ee829a42b2eb28983cd6a0a52b12a31d3f861cb7be36
 # python-zeroconf, the stranger's mDNS and DNS-SD browsing and resolving the image in tools/net_peer: §7.66. Wheels only.
 zeroconf==0.154.0 --hash=sha256:c1fd35219bb548a9b145d248d65b7eec5d1e05d2569c3134cde25069ea52e800
 ifaddr==0.2.0 --hash=sha256:085e0305cfe6f16ab12d72e2024030f5d52674afad6911bb1eee207177b8a748
+# Python's h2, someone else's HTTP/2 and HPACK, at the far end of tests/net:http2 in tools/net_peer: §7.79. Wheels only.
+h2==4.4.1 --hash=sha256:0e25f1462b23c9cb82d9eb02e28bc706dac2a68cb457c6a0d74d63c8a2a5d0e6
+hpack==4.2.0 --hash=sha256:858ac0b02280fa582b5080d68db0899c62a80375e0e5413a74970c5e518b6986
+hyperframe==6.2.0 --hash=sha256:85989d88c5a03aefbd2188baabf662dd7940f8039d4d8196ebd69b36958f9046
+# pyroute2, which configures Linux's own WireGuard over netlink for tools/net_peer's wg_peer: §7.79. Wheels only.
+pyroute2==0.9.8 --hash=sha256:4da73bd27ac317f482571fb5a88efd7ce8d7b5a823b0c7d405147d8d3d347458

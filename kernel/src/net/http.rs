@@ -1,5 +1,5 @@
 //! HTTP/1.1, after Zephyr's `net/lib/http`: a client and a server, one exchange per connection, with
-//! the framing from kcore. Keep-alive and pipelining aren't here, nor anything of HTTP/2. With
+//! the framing from kcore. Keep-alive and pipelining aren't here; HTTP/2 is `net::http2`. With
 //! `CONFIG_NET_TLS` the client has `request_tls`, which is HTTPS; the server has no TLS.
 
 use super::socket::{SocketError, TcpStream};

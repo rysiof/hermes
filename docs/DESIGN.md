@@ -9346,6 +9346,201 @@ CNTFRQ and GICD_IROUTER at EL3, which QEMU's `imx8mp-evk` already has as they're
 - The i.MX 8M Plus's M7 and its HiFi4 DSP (Zephyr's `m7` and `adsp` targets): QEMU models neither.
 - Running on the i.MX 8M Plus's CPU 3, as Zephyr's does beside Linux: QEMU starts CPU 0 alone, and nothing here is beside it.
 
+### 7.79 Protocols, round 3: HTTP/2, SSH, WireGuard and LoRaWAN; QUIC and HTTP/3 not yet
+
+Zephyr's baseline (`0534e997e`) has all five of this round's protocols: HTTP/2 and HTTP/3 in its HTTP server
+(`subsys/net/lib/http`), QUIC (`subsys/net/lib/quic`), an SSH server and client (`subsys/net/lib/ssh`), WireGuard
+(`subsys/net/lib/wireguard`) and LoRaWAN (`subsys/lorawan`, native and loramac-node's). Four of them are here, each
+against someone else's implementation, and the fifth isn't, for the reason below. Like TLS (§7.37, §7.69), each
+protocol is written with nothing to do with sockets, so that its host tests can feed it what no peer would send, and the
+kernel puts a socket under it.
+
+| Protocol | Zephyr's | Hermes | Stranger | State |
+|---|---|---|---|---|
+| ALPN (RFC 7301) | `TLS_ALPN_LIST` | `ClientConfig::alpn`, `ServerConfig::alpn`, `TlsStream::alpn` | `openssl s_client -alpn`, `s_server -alpn`; curl; Python's `ssl` | *runs* |
+| HPACK (RFC 7541) | `http_hpack.c`, no dynamic table | `hermes_kcore::net::hpack`, a dynamic table each way | RFC 7541 Appendix C, all of it, both ways; curl; h2 | *runs* |
+| HTTP/2 server (RFC 9113) | `HTTP_SERVER_VERSION_2` | `hermes::net::http2::serve`, `HTTP_SERVER_VERSION_2` | curl 8.15 (nghttp2 1.66), h2c and over TLS; Python's h2 4.4.1 | *runs* |
+| HTTP/2 client | none: Zephyr's client is HTTP/1.1 | `hermes::net::http2::Client`, `HTTP2_CLIENT` | Python's h2 as the server, h2c and over TLS | *runs*, beyond Zephyr |
+| SSH server and shell | `SSH_SERVER`, `SSH_SHELL` | `hermes_crypto::ssh`, `hermes::shell::ssh`, `SSH_SERVER`, `SSH_PORT` | OpenSSH 10.0's `ssh` | *runs* |
+| SSH client | `SSH_CLIENT` | | | *absent* |
+| WireGuard | `WIREGUARD` | `hermes_crypto::wireguard`, `hermes::net::wireguard`, `WIREGUARD` | Linux 7.2's own, in a user namespace | *runs* |
+| LoRaWAN 1.0.3, class A, EU868 | `LORAWAN`, `LORAWAN_REGION_EU868` | `hermes_crypto::lorawan`, `hermes::lorawan`, `LORAWAN` | a network server written here in Python from the specification | *model* |
+| QUIC, HTTP/3 | `QUIC`, `HTTP_SERVER_VERSION_3` | | | *absent* |
+
+**ALPN** comes first, as h2 over TLS needs it. Both versions, both ends: a client offers its list in ClientHello; a
+server takes the first of its own protocols the client offered and says it in TLS 1.3's EncryptedExtensions or 1.2's
+ServerHello, refusing a client that offered only others with `no_application_protocol` (120); a client takes an answer
+only if it's one name and one it offered. A server with no list ignores ALPN, as RFC 7301 lets it. Held to
+`openssl s_client` and `s_server` on loopback (`//kernel/crypto:openssl_test`), in 1.3 and 1.2.
+
+**HPACK.** Integers of any prefix up to 32 bits, strings raw or by Huffman's code (Appendix B, transcribed by a script
+and checked canonical by it, then decoded by its canonical form, a length at a time), the static table and a dynamic
+table of `N` bytes, each entry kept as its two lengths and strings, never more than the 32 bytes and strings it's counted
+for, so a table of size `N` always fits in `N`. Evicted oldest first, emptied by an entry bigger than it all (§4.4). A
+decoder takes a size update only at a block's start and only up to what its end allowed (§4.2, §6.3); an index past both
+tables, an integer past 32 bits, EOS or padding of 8 bits or not of ones in Huffman's code, and a string past the caller's
+buffer are each an error, which HTTP/2 makes COMPRESSION_ERROR. An encoder says the peer's smaller table first, then the
+last (§4.2), indexes what it can, Huffman-codes a string when that's no longer, and never indexes `authorization` or
+`set-cookie`. Appendix C's sixteen examples, C.2 to C.6, transcribed by a script from the RFC's text, are decoded with the
+table after each checked, and encoded, byte for byte.
+
+**HTTP/2** (`hermes_kcore::net::http2`) is either end of a connection: bytes in by `receive`, out by `outgoing`, the
+application told of fields, heads, data and resets through a `Handler`. The preface and SETTINGS each way, acknowledged;
+the peer's SETTINGS_INITIAL_WINDOW_SIZE moves every open stream's send window by the difference, negative if it must
+be (§6.9.2), its MAX_FRAME_SIZE how big DATA is, its HEADER_TABLE_SIZE the encoder's table. Streams: ids only up and of
+the right parity, states as §5.1, this end's SETTINGS_MAX_CONCURRENT_STREAMS kept by refusing past it with RST_STREAM
+REFUSED_STREAM, the peer's by `open` saying no. Flow control both ways for the connection and each stream: DATA past a
+stream's window resets it with FLOW_CONTROL_ERROR, past the connection's ends it; padding counts; what's received is given
+back by WINDOW_UPDATE once half a window's used, as the handler has it by then. A WINDOW_UPDATE of 0 is PROTOCOL_ERROR and
+one past 2^31-1 FLOW_CONTROL_ERROR, of the stream or the connection. Header blocks over HEADERS and CONTINUATION, with
+nothing between (§6.10); a block whose stream is refused or closed is still decoded, as the table must stay in step. A
+block that's malformed (§8.2: upper case, a pseudo-header after a field or of the other direction, `connection` and its
+kind, TE but `trailers`, a request without `:method` or `:path`, a response without `:status`) resets its stream. PING
+answered, PRIORITY read and ignored, PUSH_PROMISE refused (push is off by this end's SETTINGS), GOAWAY taken: this end's
+streams past its last are reset as REFUSED_STREAM, to be tried again. Every stream this end resets, for whatever
+the peer did, is told to the handler too, so a request waiting on it fails at once and the connection goes on. A 1xx
+response (103 Early Hints, say) comes before the final one and isn't taken for it. A frame past this end's MAX_FRAME_SIZE, a first frame
+that isn't SETTINGS and a header block past what this end can hold end the connection with GOAWAY.
+
+`hermes::net::http2` puts it over any `ByteStream`, TCP or `TlsStream`, its buffers on the heap. `serve` answers requests
+on up to 8 streams at once through a `Service`, pulling each response's body a window's worth at a time by `body`, so
+that a stream waiting for its window doesn't hold up the others and no body need be in memory; `Client` sends requests
+on streams at once, their bodies as the windows let it, and `finish` reads until all are answered. `ByteStream` gained
+`is_would_block`, for reading without waiting while there's something to send.
+
+Against strangers (`tests/net:http2`, on `qemu_arm64`, `qemu_riscv32`, `qemu_riscv64`, `qemu_x86_64`), through slirp:
+curl with `--http2-prior-knowledge` and with `--http2` over TLS 1.3 (ALPN), four paths at once with `--parallel` on one
+connection (curl says it made one), 70 000 and 100 000 bytes among them, past every window, then a POST of 150 000 bytes;
+Python's h2 as a client giving the image a window of only 4096 bytes, asking for five streams at once, pinging it, and
+sending an upper-case field, which comes back as RST_STREAM PROTOCOL_ERROR; and the image's client of h2's servers, by
+prior knowledge and over TLS with ALPN, a window of 4096 bytes each, four GETs and a POST of 100 000 bytes at once, h2
+saying it saw five streams, more than one at a time, and SETTINGS acknowledged. Each end checks every byte of the other's.
+`//kernel/kcore:http2_curl_test` is the server against the host's curl on loopback. h2, hpack and hyperframe are pinned
+by hash in `third_party/python/requirements.txt`. h2load and nghttp aren't installed, so no load test. Zephyr's server
+upgrades from HTTP/1.1 (`h2c` by `Upgrade:`), which here is *absent*: prior knowledge or ALPN only.
+
+**SSH** (`hermes_crypto::ssh`) is a server, sans I/O as TLS is. Zephyr's offers curve25519-sha256, an RSA host key,
+aes128-ctr with hmac-sha2-256, and password and public-key authentication; here the same but with an Ed25519 host key,
+as there's no RSA (§7.69):
+
+- Key exchange by `curve25519-sha256` (RFC 8731) or its old name, host key `ssh-ed25519` (RFC 8709), `aes128-ctr`
+  (RFC 4344), `hmac-sha2-256` (RFC 6668), no compression; the exchange hash and keys by RFC 4253 §7–8. OpenSSH's strict
+  key exchange (`kex-strict-s-v00@openssh.com`) when the client offers it, as OpenSSH 9.6 and later do: nothing but the
+  exchange's own messages before the first NEWKEYS, and sequence numbers back to 0 at each NEWKEYS, which closes Terrapin.
+  Strictness is only known from the client's KEXINIT, so anything it sent before is found then, by the KEXINIT's
+  sequence number not being 0, and refused; and so is a wrong guess's packet, which would otherwise be ignored.
+- A packet's length is checked before anything is done with it: 12 to 35 000 (RFC 4253 §6.1), a whole number of blocks;
+  then the rest is decrypted and its MAC checked in constant time before any of it is read; then its padding, at least 4.
+  Blocks are 8 bytes before there are keys and the cipher's 16 after, the larger of the two as §6 has it.
+  Any of those wrong ends the connection with DISCONNECT.
+- Users by password, compared in constant time, and against a dummy for a user who isn't there, so that the time
+  doesn't say which users are; or by Ed25519 key, asked about first (USERAUTH_PK_OK) then signed over the
+  session id and the request (RFC 4252 §7); `max_auth_tries` failures end it. Nothing of the connection protocol, messages
+  80 to 100, before a user's authenticated.
+- One session channel: `pty-req` taken (the shell then echoes), `exec` and `shell` to the handler, CHANNEL_DATA held to
+  this end's window and maximum packet, what's sent to the client's, WINDOW_ADJUST as half's used, `exit-status`, EOF and
+  CLOSE. One channel at a time, and other kinds refused.
+- No re-keying: a second KEXINIT ends the connection. OpenSSH asks for one only after a gigabyte or so.
+
+`hermes::shell::ssh` (`SSH_SERVER`, `SSH_PORT`), like the telnet backend (§7.76), is a shell of its own on a thread of its
+own, started by `start` with the host key and users the application gives, and with `SSH_LOGIN_GRACE_TIME` (OpenSSH's
+LoginGraceTime, 120 s) for a client to log in in, or be let go, as one connection at a time would otherwise be one
+silent client's for ever (`tests/net:ssh` has one let go after 5 s and an ssh behind it get in): an `exec` runs one line and says how it ended
+(127 for no such command, as a POSIX shell does), a `shell` is an interactive session. Output is held while interrupts are
+masked and sent as the session's data after, as far as the client's window goes, waiting for it up to 5 s.
+
+Against OpenSSH 10.0's `ssh` (`tests/net:ssh` on the four boards): `ssh -T host "kernel uptime"` by an Ed25519 key that
+`ssh-keygen` made, with `ssh -v` saying it agreed on curve25519-sha256, ssh-ed25519, aes128-ctr and hmac-sha2-256; the same
+by password, given by SSH_ASKPASS; a command that isn't one, exit 127; a wrong password, refused; and `ssh -tt` on a pty of
+Python's own, the prompt, a command typed, echoed and answered, and `~.` to leave. `ssh` checks the host key against a
+known_hosts entry throughout (`StrictHostKeyChecking=yes`). `//kernel/crypto:openssh_test` does the same on loopback, and
+that `ssh` refuses a host key it doesn't know. The client half (Zephyr's `SSH_CLIENT`), chacha20-poly1305@openssh.com
+and AES-GCM, `-etm` MACs, port forwarding and SFTP are *absent*.
+
+**WireGuard** (`hermes_crypto::wireguard`), from the whitepaper, to one peer. Zephyr's is a virtual interface with several
+peers; here the inner packets are the application's, whole IP packets in and out of `WgTunnel` (`hermes::net::wireguard`),
+with no interface for the stack to route through, which is *absent*. BLAKE2s (`hermes_crypto::blake2s`, RFC 7693, held to
+its Appendix B and the reference implementation's keyed vectors), its HMAC and the KDFs, X25519, ChaCha20-Poly1305 and,
+for cookies, XChaCha20-Poly1305 by HChaCha20 (held to the XChaCha draft's vector):
+
+- Noise_IKpsk2 as initiator and responder, with a preshared key. A responder's session is used only once the initiator
+  has sent on it; an initiation from a key that isn't the peer's is refused before the second DH.
+- The handshake's chaining keys, DH outputs and keys wiped once done with, through the KDFs too.
+- The peer's endpoint follows its authentic data from a new address (whitepaper §2.1, roaming): the test moves Linux's
+  side to another address and the image's answer still reaches it.
+- MAC1 on every handshake message, checked before anything else; under load (`set_under_load`) MAC2 too, from a cookie of
+  this end's (a MAC of the sender's address under a secret that changes every two minutes), sent in a cookie reply
+  encrypted to the MAC1 it answers; a cookie reply bound to another MAC1 isn't taken. A peer's cookie reply is taken
+  to this end's initiation or to its response alike.
+- An initiation's TAI64N timestamp has to be later than the last taken, so that none can be replayed.
+- Transport data with its counter as the nonce, checked against a window of 2048 counters (RFC 6479's bitmap) and moved
+  only once it's authentic; nothing past REJECT_AFTER_MESSAGES.
+- §6's timers by `tick`: a handshake again after REKEY_TIMEOUT, for up to REKEY_ATTEMPT_TIME; a new one after
+  REKEY_AFTER_TIME or REKEY_AFTER_MESSAGES; keys dropped after REJECT_AFTER_TIME; a keepalive after KEEPALIVE_TIMEOUT of
+  receiving with nothing sent.
+
+The stranger is Linux's own WireGuard, the kernel's. `ip link add type wireguard` needs CAP_NET_ADMIN, which a user
+namespace gives without root, so `tools/net_peer/wg_peer.py` forks a child into a user and network namespace of its own,
+with wg0 at 10.9.0.1 configured over netlink by pyroute2 (pinned by hash) and a UDP echo service behind it. wg0's socket is
+in that namespace and slirp's forward isn't, so the child keeps a UDP socket from before it left and relays between it
+and wg0's endpoint inside. `tests/net:wireguard` (the four boards): the image initiates, sends UDP inside the tunnel to
+the echo service in IPv4 packets of its own of 1 to 1392 bytes of payload, past the padding's edges, and checks each echo;
+Linux says, by `WGDEVICE_A_PEERS`, that it had a handshake and bytes both ways; then Linux forgets the image and sends to
+it, so that Linux initiates and the image answers as responder, and echoes back on the new session. Cookies, the replay
+window and the timers are held to the other end of this module in memory (`//kernel/crypto:crypto_test`), as Linux can't
+be made to be under load, to replay or to wait two minutes here. No vectors of WireGuard's own are published; Linux is
+the check.
+
+**LoRaWAN** (`hermes_crypto::lorawan`), LoRaWAN 1.0.3 for an end device of class A, EU868, after the specification:
+
+- Over-the-air activation: a JoinRequest with a DevNonce that only goes up from the last one kept, as one must never be
+  used twice; the JoinAccept decrypted by AES's encryption (the network server encrypts with AES's decryption), its MIC
+  checked by AES-CMAC under the AppKey, and NwkSKey and AppSKey derived from it (§6.2.5).
+- Data both ways: FRMPayload encrypted by the A_i blocks under AppSKey or, on port 0, NwkSKey; MIC over B0 and the frame
+  (§4.3.3, §4.4). A downlink's MIC is checked before anything of it is read, its 16 bits of FCnt made 32 past the last and
+  replays refused; one authentic for its own count but not past the last is told apart as a replay.
+- MAC commands in FOpts and on port 0 both: the frame's discarded (§4.3.1.6). A frame past 255 bytes is refused.
+- Confirmed frames acknowledged both ways; LinkADRReq's data rate, TX power and channel mask (ChMaskCntl 0, of the
+  channels there are, or 6, all of them; others refused) taken all or none and answered
+  by LinkADRAns; ADRACKReq after ADR_ACK_LIMIT uplinks with no downlink, and the data rate a step down every ADR_ACK_DELAY
+  after; class A's windows, RX1 after the JoinAccept's RxDelay or JOIN_ACCEPT_DELAY1, RX2 a second later.
+
+`hermes::lorawan` (`LORAWAN`) has it join and send over a `Radio` an application gives, sleeping until each window. No
+emulator here has a LoRa radio, so that half is only compiled, and LoRaWAN is *model*: `//kernel/crypto:lorawan_ns_test`
+has the MAC talk, over a modelled radio of lines with times on them, to `tools/lorawan_ns`, a network server written here in
+Python from the specification with the cryptography package's AES and CMAC, which a downlink only reaches if it starts in
+one of the device's windows. It joins (and the server refuses the same JoinRequest again), is echoed, has a confirmed
+downlink and acknowledges it, has its confirmed uplink acknowledged, takes LinkADRReq and answers it, asks for ADRACK after
+64 quiet uplinks and is answered, and has its replayed uplink refused by the server. The specification publishes no
+vectors, so both ends here are written from it alone. Regions but EU868, class B and C, MAC commands but LinkADRReq,
+LoRaWAN 1.1's keys, and Zephyr's services (clock sync, fragmentation, multicast) are *absent*.
+
+**QUIC and HTTP/3: absent.** A peer exists: OpenSSL 3.5's `s_client -quic` is a QUIC client, though `s_server` has no QUIC,
+curl here is built without HTTP/3, and no h3 client or server is installed (aioquic would have to be pinned). What isn't
+is the time: QUIC v1 is TLS 1.3's handshake over CRYPTO frames with its own key schedule and header protection, packet
+numbers and ACK ranges, loss recovery and streams, then QPACK under HTTP/3, and this round spent its time on the four above
+rather than leave five half done. The TLS 1.3 here (§7.37) is solid enough to build it on.
+
+**Mutations** (`ci/mutation_test.py proto3:`). ALPN: a server taking what it doesn't speak, a client taking an answer it
+never offered. HPACK: a size update past what was allowed or after a field, a table that never evicts, an index past the
+table or of 0, EOS or 8 bits of padding taken, an integer past 32 bits. HTTP/2: either receive window not held, sending
+past the peer's window (also by curl through QEMU), WINDOW_UPDATE of 0 or past 2^31-1 taken, the initial window not moving
+the streams', streams past the setting, frames between a block and its CONTINUATION, upper case taken, frames past
+MAX_FRAME_SIZE, a first frame that isn't SETTINGS. SSH: the MAC not checked, a length past 35 000, padding under 4, a
+channel before authentication, a password that's a prefix, a signature not checked or not over the session id, tries
+unbounded, strict key exchange taking anything or not resetting sequence numbers (by OpenSSH), sending past the window, the
+exchange hash without the client's KEXINIT (by OpenSSH), `exec`'s status for no such command (through QEMU). WireGuard:
+the replay window not checked, never moved, or too wide; MAC1 or, under load, MAC2 not checked; an initiation's timestamp
+repeated; an initiator that isn't the peer; a cookie reply not bound to MAC1; keys kept past REJECT_AFTER_TIME; a late
+keepalive; the protocol's identifier wrong (by Linux, through QEMU); BLAKE2s's last block not marked. LoRaWAN: a
+downlink's or a JoinAccept's MIC not checked, a downlink FCnt repeated, a DevNonce used again and the payload's direction
+wrong (by the Python server), ADRACKReq never asked, a confirmed downlink never acknowledged.
+
+**Not done, and why.** QUIC and HTTP/3, as above. HTTP/1.1's upgrade to h2c, an SSH client, SSH's other ciphers and
+forwarding, WireGuard's virtual interface and several peers, and LoRaWAN beyond class A in EU868: each is more of the same
+kind as what's here, and left for later. A load test of HTTP/2 (h2load) and WireGuard under real load, as no tool for
+either is installed.
+
 ## 8. Physical boards
 
 None yet. The nearest are the real boards of §7.47, §7.62 and §7.78, built for the boards themselves and run on Renode's models of their SoCs and QEMU's of whole boards.

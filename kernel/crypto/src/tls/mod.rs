@@ -17,7 +17,8 @@
 //! - The server's certificate chain checked by `x509` against trust anchors built into the image, and
 //!   its signature, by Ed25519 or ECDSA P-256 with SHA-256. No RSA.
 //! - No resumption or 0-RTT: session tickets are read and dropped. No client certificates: if a server
-//!   asks, the client says it has none. No ALPN, OCSP or other extensions.
+//!   asks, the client says it has none. ALPN (RFC 7301) both ways and in both versions; no OCSP or other
+//!   extensions.
 //! - close_notify.
 //!
 //! A server here has one key, Ed25519 or P-256, and its chain, or PSKs for TLS 1.2, and sends no tickets.
@@ -75,6 +76,7 @@ const EXTENSION_SERVER_NAME: u16 = 0;
 const EXTENSION_SUPPORTED_GROUPS: u16 = 10;
 const EXTENSION_EC_POINT_FORMATS: u16 = 11;
 const EXTENSION_SIGNATURE_ALGORITHMS: u16 = 13;
+const EXTENSION_ALPN: u16 = 16;
 const EXTENSION_EXTENDED_MASTER_SECRET: u16 = 23;
 const EXTENSION_SUPPORTED_VERSIONS: u16 = 43;
 const EXTENSION_KEY_SHARE: u16 = 51;
@@ -232,6 +234,7 @@ pub enum Alert {
     MissingExtension,
     UnsupportedExtension,
     UnknownPskIdentity,
+    NoApplicationProtocol,
     Other(u8),
 }
 
@@ -256,6 +259,7 @@ impl Alert {
             Alert::MissingExtension => 109,
             Alert::UnsupportedExtension => 110,
             Alert::UnknownPskIdentity => 115,
+            Alert::NoApplicationProtocol => 120,
             Alert::Other(code) => code,
         }
     }
@@ -280,6 +284,7 @@ impl Alert {
             Alert::MissingExtension,
             Alert::UnsupportedExtension,
             Alert::UnknownPskIdentity,
+            Alert::NoApplicationProtocol,
         ]
         .into_iter()
         .find(|alert| alert.code() == code)
@@ -367,6 +372,9 @@ pub struct ClientConfig<'a> {
     /// For TLS 1.2's PSK suites, which are only offered if there's one.
     pub psk: Option<Psk<'a>>,
     pub peer_verify: PeerVerify,
+    /// The application protocols offered by ALPN (RFC 7301), in order of preference, such as `b"h2"`.
+    /// Empty offers none.
+    pub alpn: &'a [&'a [u8]],
 }
 
 /// TLS 1.3's suites, AES first.
@@ -403,6 +411,7 @@ impl<'a> ClientConfig<'a> {
             signature_schemes: DEFAULT_SCHEMES,
             psk: None,
             peer_verify: PeerVerify::Required,
+            alpn: &[],
         }
     }
 
@@ -486,6 +495,10 @@ pub struct ServerConfig<'a> {
     pub cipher_suites: &'a [CipherSuite],
     /// The PSKs it knows, for TLS 1.2's PSK suites.
     pub psks: &'a [Psk<'a>],
+    /// The application protocols it speaks, in its order of preference: the first of these a client
+    /// offers by ALPN is chosen, and a client offering only others is refused with
+    /// `no_application_protocol`. Empty ignores ALPN.
+    pub alpn: &'a [&'a [u8]],
 }
 
 /// The hash of the handshake so far, with both hashes a suite might want, as which isn't known until
@@ -640,6 +653,8 @@ struct Core<'a> {
     peer_closed: bool,
     /// Whether this end has sent close_notify, or a fatal alert.
     closed: bool,
+    /// The application protocol ALPN agreed on, in TLS 1.3.
+    alpn: Option<&'a [u8]>,
     /// For tests of the other end: a Finished that's wrong, though sealed as it should be.
     #[cfg(test)]
     wrong_finished: bool,
@@ -890,6 +905,9 @@ fn write_client_hello(
             // Empty: this is no renegotiation, and there won't be one.
             extension(w, EXTENSION_RENEGOTIATION_INFO, |w| w.vector(1, |_| Ok(())))?;
         }
+        if !config.alpn.is_empty() {
+            extension(w, EXTENSION_ALPN, |w| write_alpn(w, config.alpn))?;
+        }
         if let (true, Some(share)) = (tls13, share) {
             extension(w, EXTENSION_SUPPORTED_VERSIONS, |w| {
                 w.vector(1, |w| {
@@ -906,6 +924,55 @@ fn write_client_hello(
         }
         Ok(())
     })
+}
+
+/// ALPN's ProtocolNameList: each name a vector of one byte's length, in a vector of two.
+fn write_alpn(w: &mut Writer, names: &[&[u8]]) -> Result<(), Full> {
+    w.vector(2, |w| names.iter().try_for_each(|name| w.vector(1, |w| w.bytes(name))))
+}
+
+/// A server's choice from a client's ALPN list: the first of `ours` it has, or `no_application_protocol`
+/// if it has none of them (RFC 7301 §3.2). With nothing of `ours`, ALPN is ignored.
+fn choose_alpn<'a>(mut data: Reader<'_>, ours: &[&'a [u8]]) -> Result<Option<&'a [u8]>, TlsError> {
+    let list = data.vec16()?;
+    data.finish()?;
+    let mut names = Reader::new(list);
+    let mut offered = [&[][..]; 16];
+    let mut count = 0;
+    while !names.is_empty() {
+        let name = names.vec8()?;
+        if name.is_empty() {
+            return Err(TlsError::Sent(Alert::DecodeError));
+        }
+        if count < offered.len() {
+            offered[count] = name;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return Err(TlsError::Sent(Alert::DecodeError));
+    }
+    if ours.is_empty() {
+        return Ok(None);
+    }
+    ours.iter()
+        .copied()
+        .find(|name| offered[..count].contains(name))
+        .map(Some)
+        .ok_or(TlsError::Sent(Alert::NoApplicationProtocol))
+}
+
+/// A server's ALPN answer, which has to be one name and one this client offered.
+fn check_alpn<'a>(mut data: Reader<'_>, offered: &[&'a [u8]]) -> Result<&'a [u8], TlsError> {
+    let mut list = Reader::new(data.vec16()?);
+    data.finish()?;
+    let name = list.vec8()?;
+    list.finish()?;
+    offered
+        .iter()
+        .copied()
+        .find(|ours| *ours == name)
+        .ok_or(TlsError::Sent(Alert::IllegalParameter))
 }
 
 fn extension(writer: &mut Writer, kind: u16, body: impl FnOnce(&mut Writer) -> Result<(), Full>) -> Result<(), Full> {
@@ -968,6 +1035,7 @@ impl<'a> Core<'a> {
             certificate_requested: None,
             peer_closed: false,
             closed: false,
+            alpn: None,
             #[cfg(test)]
             wrong_finished: false,
         }
@@ -1182,6 +1250,15 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
             State::ClientWaitServerHello | State::ServerWaitClientHello
         ))
         .then_some(self.core.suite)
+    }
+
+    /// The application protocol ALPN agreed on, once the handshake has got that far: one of the
+    /// config's `alpn`, or none if either end offered nothing or the server ignored it.
+    pub fn alpn(&self) -> Option<&'a [u8]> {
+        match &self.core.v12 {
+            Some(engine) => engine.alpn(),
+            None => self.core.alpn,
+        }
     }
 
     /// The version agreed on, once there is one.

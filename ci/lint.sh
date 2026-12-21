@@ -166,7 +166,7 @@ for board in "${boards[@]}"; do
     # with it. Cortex-M0 can't have it.
     # And §7.66's groups, mDNS and DHCPv6, with all of them, and with the responder alone and IPv4 alone.
     if [[ "${board}" != qemu_cortex_m0 ]]; then
-        for extra in "NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_DHCPV4=y,NET_IPV4_FRAGMENT=y,NET_IPV6_FRAGMENT=y,NET_IPV6_DAD=y,POLL=y,DNS_RESOLVER=y,SNTP=y,MQTT_LIB=y,COAP=y,HTTP_CLIENT=y,HTTP_SERVER=y,TFTP_LIB=y,WEBSOCKET_CLIENT=y,CSPRNG=y,NET_TLS=y,NET_TLS_SERVER=y,MQTT_LIB_TLS=y,MODBUS=y,OPCUA_SERVER=y,PTP=y,NET_L2_PTP=y,NET_GPTP=y,NET_IPV4_IGMP=y,NET_IPV4_IGMPV3=y,NET_IPV6_MLD=y,NET_DHCPV6=y,MDNS_RESPONDER=y,DNS_SD=y,MDNS_RESOLVER=y,LOG=y,LOG_BACKEND_NET=y" \
+        for extra in "NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_DHCPV4=y,NET_IPV4_FRAGMENT=y,NET_IPV6_FRAGMENT=y,NET_IPV6_DAD=y,POLL=y,DNS_RESOLVER=y,SNTP=y,MQTT_LIB=y,COAP=y,HTTP_CLIENT=y,HTTP_SERVER=y,HTTP_SERVER_VERSION_2=y,HTTP2_CLIENT=y,WIREGUARD=y,LORAWAN=y,TFTP_LIB=y,WEBSOCKET_CLIENT=y,CSPRNG=y,NET_TLS=y,NET_TLS_SERVER=y,MQTT_LIB_TLS=y,MODBUS=y,OPCUA_SERVER=y,PTP=y,NET_L2_PTP=y,NET_GPTP=y,NET_IPV4_IGMP=y,NET_IPV4_IGMPV3=y,NET_IPV6_MLD=y,NET_DHCPV6=y,MDNS_RESPONDER=y,DNS_SD=y,MDNS_RESOLVER=y,LOG=y,LOG_BACKEND_NET=y" \
             "NETWORKING=y,NET_IPV4=y,NET_UDP=y,NET_SOCKETS=y,MDNS_RESPONDER=y"; do
             bazel build --config=lint --keep_going \
                 "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
@@ -197,7 +197,7 @@ for board in "${boards[@]}"; do
         qemu_x86_64 | qemu_arm64 | qemu_riscv32 | qemu_riscv64)
             bazel build --config=lint --keep_going \
                 "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
-                "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_TCP=y,NET_SOCKETS=y,SHELL=y,SHELL_BACKEND_TELNET=y" \
+                "--//build:kconfig_extra=NETWORKING=y,NET_IPV4=y,NET_TCP=y,NET_SOCKETS=y,SHELL=y,SHELL_BACKEND_TELNET=y,CSPRNG=y,SSH_SERVER=y" \
                 //kernel:kernel || status=1
             # And MCUmgr with no image group, its other groups all and none; and hawkBit.
             for extra in "MCUMGR=y,MCUMGR_TRANSPORT_UDP=y,FILE_SYSTEM=y,MCUMGR_GRP_FS=y,SETTINGS=y,MCUMGR_GRP_SETTINGS=y,TELEMETRY=y,MCUMGR_GRP_STAT=y,SHELL=y,MCUMGR_GRP_SHELL=y" \

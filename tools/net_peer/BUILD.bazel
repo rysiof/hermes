@@ -5,16 +5,23 @@ py_library(
     srcs = [
         "net_peer.py",
         "dtls_peer.py",
+        "h2_peer.py",
         "hawkbit_peer.py",
         "mcumgr_peer.py",
+        "ssh_peer.py",
         "syslog_peer.py",
         "telnet_peer.py",
         "tls_peer.py",
+        "wg_peer.py",
     ],
     data = ["//tools/net_peer/certs"],
     imports = ["."],
     visibility = ["//visibility:public"],
-    deps = ["//tools/mcumgr:lib"],
+    deps = [
+        "//tools/mcumgr:lib",
+        "@pypi//h2",
+        "@pypi//pyroute2",
+    ],
 )
 
 py_test(

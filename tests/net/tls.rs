@@ -226,6 +226,7 @@ fn tls_server() {
         certificate_chain: SERVER_CHAIN,
         key: Some(hermes_crypto::tls::ServerKey::Ed25519(&key)),
         psks: &[],
+        alpn: &[],
         cipher_suites: hermes_crypto::tls::DEFAULT_SUITES,
     };
     let mut stream = TlsStream::accept(tcp, config, LONG).unwrap();

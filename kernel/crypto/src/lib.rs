@@ -13,6 +13,7 @@
 
 pub mod aead;
 pub mod aes;
+pub mod blake2s;
 pub mod ccm;
 pub mod cmac;
 pub mod ct;
@@ -23,9 +24,12 @@ pub mod hash;
 pub mod hkdf;
 pub mod hmac;
 pub mod kat;
+pub mod lorawan;
 pub mod module_sig;
 pub mod p256;
+pub mod ssh;
 pub mod tls;
+pub mod wireguard;
 pub mod x25519;
 pub mod x509;
 

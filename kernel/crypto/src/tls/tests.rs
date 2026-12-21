@@ -48,6 +48,7 @@ fn client_config<'a>(name: &'a str, anchors: &'a [&'a [u8]], suites: &'a [Cipher
         signature_schemes: SCHEMES,
         psk: None,
         peer_verify: PeerVerify::Required,
+        alpn: &[],
     }
 }
 
@@ -56,6 +57,7 @@ fn server_config<'a>(key: &'a ed25519::SigningKey, suites: &'a [CipherSuite]) ->
         certificate_chain: &[SERVER_ED25519],
         key: Some(ServerKey::Ed25519(key)),
         psks: &[],
+        alpn: &[],
         cipher_suites: suites,
     }
 }
@@ -362,4 +364,62 @@ fn garbage_never_panics() {
         let _ = server.receive(&data);
         assert!(!client.is_connected() && !server.is_connected());
     }
+}
+
+#[test]
+fn alpn_takes_the_servers_first_choice_the_client_offered() {
+    let key = key();
+    type Names = &'static [&'static [u8]];
+    let cases: [(Names, Names, Option<&[u8]>); 3] = [
+        (&[b"http/1.1", b"h2"], &[b"h2", b"http/1.1"], Some(b"h2")),
+        (&[b"h2"], &[], None),
+        (&[], &[b"h2"], None),
+    ];
+    for (offered, served, agreed) in cases {
+        let mut config = client_config("peer.test", &[CA_ED25519], BOTH);
+        config.alpn = offered;
+        let mut client = Tls::client(config, random(1), buffers()).unwrap();
+        let mut served_config = server_config(&key, BOTH);
+        served_config.alpn = served;
+        let mut server = Tls::server(served_config, random(2), buffers());
+        handshake(&mut client, &mut server);
+        assert!(
+            client.is_connected() && server.is_connected(),
+            "{:?} {:?}",
+            client.error(),
+            server.error()
+        );
+        assert_eq!((client.alpn(), server.alpn()), (agreed, agreed));
+    }
+    // A client offering only what the server doesn't speak is refused, as RFC 7301 §3.2 has it.
+    let mut config = client_config("peer.test", &[CA_ED25519], BOTH);
+    config.alpn = &[b"spdy/3"];
+    let mut client = Tls::client(config, random(1), buffers()).unwrap();
+    let mut served_config = server_config(&key, BOTH);
+    served_config.alpn = &[b"h2"];
+    let mut server = Tls::server(served_config, random(2), buffers());
+    handshake(&mut client, &mut server);
+    assert_eq!(server.error(), Some(TlsError::Sent(Alert::NoApplicationProtocol)));
+    assert_eq!(client.error(), Some(TlsError::Received(Alert::NoApplicationProtocol)));
+}
+
+#[test]
+fn an_alpn_answer_the_client_never_offered_is_refused() {
+    // The answer's in EncryptedExtensions, out of reach of a meddler, so it's the checks themselves.
+    let offered: &[&[u8]] = &[b"h2"];
+    let answer = [0u8, 3, 2, b'h', b'3'];
+    assert_eq!(
+        check_alpn(Reader::new(&answer), offered),
+        Err(TlsError::Sent(Alert::IllegalParameter))
+    );
+    let answer = [0u8, 3, 2, b'h', b'2'];
+    assert_eq!(check_alpn(Reader::new(&answer), offered), Ok(&b"h2"[..]));
+    // Two names in an answer, and an empty name offered.
+    let answer = [0u8, 6, 2, b'h', b'2', 2, b'h', b'2'];
+    assert!(check_alpn(Reader::new(&answer), offered).is_err());
+    let hello = [0u8, 3, 0, 1, b'x'];
+    assert_eq!(
+        choose_alpn(Reader::new(&hello), &[b"h2"]),
+        Err(TlsError::Sent(Alert::DecodeError))
+    );
 }

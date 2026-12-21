@@ -101,6 +101,30 @@ config HTTP_SERVER
 	bool "An HTTP/1.1 server"
 	depends on NET_SOCKETS && NET_TCP
 
+config HTTP_SERVER_VERSION_2
+	bool "HTTP/2 for the server: hermes::net::http2::serve"
+	depends on HTTP_SERVER
+	help
+	  Zephyr's HTTP/2 server: by prior knowledge (h2c), or over TLS when
+	  ALPN said h2. HPACK with a dynamic table each way, streams at once,
+	  both directions' flow-control windows. See DESIGN.md §7.79.
+
+config HTTP2_CLIENT
+	bool "An HTTP/2 client: hermes::net::http2::Client"
+	depends on HTTP_CLIENT
+	help
+	  Beyond Zephyr, whose client is HTTP/1.1's: requests on streams at
+	  once, by prior knowledge or after ALPN's h2.
+
+config WIREGUARD
+	bool "WireGuard to one peer: hermes::net::wireguard"
+	depends on NET_SOCKETS && NET_UDP && CSPRNG
+	help
+	  Zephyr's WireGuard, as a tunnel to one peer over a UDP socket: the
+	  Noise_IKpsk2 handshake, cookies, the replay window and the timers,
+	  with whole inner IP packets in and out. No virtual interface.
+	  See DESIGN.md §7.79.
+
 config TFTP_LIB
 	bool "A TFTP client"
 	depends on NET_SOCKETS && NET_UDP
@@ -460,3 +484,11 @@ endif # NET_TLS
 endif # NETWORKING
 
 endmenu
+
+config LORAWAN
+	bool "LoRaWAN for an end device of class A: hermes::lorawan"
+	help
+	  Zephyr's LoRaWAN, 1.0.3, EU868 (LORAWAN_REGION_EU868 being the only
+	  region): over-the-air activation, data both ways, confirmed frames
+	  and ADR's basics, over a radio the application gives. No LoRa radio
+	  is emulated, so this is a model: see DESIGN.md §7.79.
