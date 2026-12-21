@@ -229,6 +229,26 @@ config STORAGE_SDHCI
 	default y
 	depends on PCI_ECAM && DT_HAS_HERMES_SDHCI_PCI_ENABLED
 
+config AHCI
+	bool "Serial ATA disks on an AHCI controller on PCI"
+	default y
+	depends on PCIE && DT_HAS_HERMES_AHCI_PCI_ENABLED
+	help
+	  An AHCI controller's ports, each disk of 512-byte sectors on one a
+	  disk: Identify Device, Read and Write DMA Ext and Flush Cache Ext,
+	  one command at a time, its end taken by MSI or by looking, as the
+	  node's interrupt-mode says. Not in Zephyr, which has no AHCI or ATA
+	  driver; the name is this tree's.
+
+config AHCI_REQUEST_TIMEOUT
+	int "Timeout period for an AHCI command"
+	range 1 120
+	default 5
+	depends on AHCI
+	help
+	  How long a command may take, in seconds, before it's given up on
+	  and its port stopped, so that the buffer it had can be used again.
+
 config NVME
 	bool "NVMe disks on PCI"
 	default y

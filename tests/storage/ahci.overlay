@@ -1,0 +1,3 @@
+&ahci0 {
+    status = "okay";
+};

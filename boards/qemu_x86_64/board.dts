@@ -173,6 +173,17 @@
         interrupts = <45 HERMES_IRQ_PRIO_DEFAULT>;
     };
 
+    /* q35's own AHCI controller, the ICH9's at 00:1f.2, with a disk on it by `-device ide-hd,bus=ide.0`. Its
+     * interrupt goes by MSI to this line's vector. Past the PCI memory window, and mapped. */
+    ahci0: ahci {
+        compatible = "hermes,ahci-pci";
+        status = "disabled";
+        bar-address = <0xc2200000>;
+        interrupt-mode = "msi";
+        interrupt-parent = <&lapic>;
+        interrupts = <46 HERMES_IRQ_PRIO_DEFAULT>;
+    };
+
     /* With `-device ivshmem-plain,addr=7` or `ivshmem-doorbell,addr=7`, of 1 MiB: its memory, registers and MSI-X
      * table in this window. A doorbell's vectors interrupt at this line's vector and the ones after it. */
     ivshmem0: ivshmem {

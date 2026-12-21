@@ -11,6 +11,8 @@ pub use hermes_kcore::storage::sim::{RamDisk, SimFlash};
 pub use hermes_kcore::storage::spi_nor::{SpiBus, SpiNor};
 pub use hermes_kcore::storage::{BlockDevice, Flash, FlashGeometry, SECTOR_SIZE, StorageError};
 
+#[cfg(CONFIG_AHCI)]
+pub mod ahci;
 #[cfg(CONFIG_NVME)]
 pub mod nvme;
 #[cfg(CONFIG_DISK_DRIVER_SEMIHOST)]

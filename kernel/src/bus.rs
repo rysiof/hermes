@@ -85,6 +85,7 @@ fn hermes_device_at_path(path: &str) -> Option<&'static hermes_kcore::device::De
     CONFIG_ETH_IGB,
     CONFIG_ETH_XLNX_GEM,
     CONFIG_NVME,
+    CONFIG_AHCI,
     CONFIG_QEMU_RAMFB_DISPLAY
 ))]
 #[unsafe(no_mangle)]
@@ -105,6 +106,7 @@ fn hermes_dma_clean(_address: usize, _size: usize) {
     CONFIG_ETH_IGB,
     CONFIG_ETH_XLNX_GEM,
     CONFIG_NVME,
+    CONFIG_AHCI,
     CONFIG_QEMU_RAMFB_DISPLAY
 ))]
 #[unsafe(no_mangle)]

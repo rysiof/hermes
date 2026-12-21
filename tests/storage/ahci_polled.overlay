@@ -1,0 +1,4 @@
+&ahci0 {
+    status = "okay";
+    interrupt-mode = "none";
+};
