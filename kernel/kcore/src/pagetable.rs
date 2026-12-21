@@ -119,6 +119,15 @@ impl Track {
 /// chance to make them visible to the walker before the next write, which may link to them.
 pub trait TableSink {
     fn written(&mut self, phys: u64, len: usize);
+    /// Puts `new` in place of a page's entry, the `len` bytes at `phys`, and returns what was there, in
+    /// one step that nothing can get between: with several CPUs, another's MMU can be setting the
+    /// accessed and dirty bits of an entry while this one takes it away, and what's read first and then
+    /// written over would miss a bit set in between, and with it a page's last write. `None` leaves it
+    /// to the caller's read and write, which is all it takes where nothing else writes entries. Only for
+    /// formats that keep an entry in memory just as it's given here.
+    fn exchange(&mut self, _phys: u64, _len: usize, _new: u64) -> Option<u64> {
+        None
+    }
 }
 
 impl<F: FnMut(u64, usize)> TableSink for F {
@@ -456,9 +465,16 @@ impl<'a, F: Format> Pool<'a, F> {
         }
         let last = path[F::LEVELS - 1];
         let index = Self::index_at(addr, F::LEVELS - 1);
-        let old = F::get(&self.tables[last], index);
-        F::set(&mut self.tables[last], index, entry);
-        sink.written(self.entry_phys(last, index), F::entry_size());
+        let at = self.entry_phys(last, index);
+        let old = match sink.exchange(at, F::entry_size(), entry) {
+            Some(old) => old,
+            None => {
+                let old = F::get(&self.tables[last], index);
+                F::set(&mut self.tables[last], index, entry);
+                old
+            }
+        };
+        sink.written(at, F::entry_size());
 
         let mut freed_table = false;
         if entry == 0 {
@@ -843,6 +859,50 @@ pub(crate) mod tests {
         let none = p.write_page(shadow, 7, WINDOW + 0x4000_0000, 0, &mut sink).unwrap();
         assert_eq!((none.old, none.freed_table), (0, false));
         assert_eq!(p.free_count(), before);
+    }
+
+    /// A driver with several CPUs, whose MMUs write entries too: it swaps an entry itself, and another
+    /// CPU set the dirty bit after anything here could have read it.
+    struct Swapping {
+        asked: Vec<(u64, usize, u64)>,
+        found: u64,
+    }
+
+    impl TableSink for Swapping {
+        fn written(&mut self, _phys: u64, _len: usize) {}
+        fn exchange(&mut self, phys: u64, len: usize, new: u64) -> Option<u64> {
+            self.asked.push((phys, len, new));
+            Some(self.found)
+        }
+    }
+
+    #[test]
+    fn what_an_entry_last_said_is_what_the_exchange_found_there() {
+        let mut f = fixture(8);
+        let mut p = f.pool::<X86Like>();
+        const WINDOW: usize = 0x80_0000_0000;
+        let shadow = p.new_root(7).unwrap();
+        let clean = X86Like::page_entry(
+            0x5000,
+            Attr::KernelData,
+            Track {
+                accessed: true,
+                dirty: false,
+            },
+        );
+        let dirty = X86Like::page_entry(0x5000, Attr::KernelData, Track::USED);
+        assert_ne!(clean, dirty);
+        p.write_page(shadow, 7, WINDOW, clean, &mut no_sink()).unwrap();
+        let mut sink = Swapping {
+            asked: Vec::new(),
+            found: dirty,
+        };
+        let wrote = p.write_page(shadow, 7, WINDOW, 0, &mut sink).unwrap();
+        assert_eq!(wrote.old, dirty, "not what a read before the write would have said");
+        assert!(X86Like::page_track(wrote.old).dirty);
+        // Once, for the page's own entry, with what was to go there.
+        assert_eq!(sink.asked.len(), 1);
+        assert_eq!((sink.asked[0].1, sink.asked[0].2), (8, 0));
     }
 
     #[test]

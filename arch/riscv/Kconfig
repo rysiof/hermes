@@ -166,7 +166,7 @@ config RISCV_MMU
 	select CPU_HAS_MMU
 	select MMU
 	select ARCH_HAS_USERSPACE if !SMP
-	select ARCH_HAS_DEMAND_PAGING if !SMP
+	select ARCH_HAS_DEMAND_PAGING
 	help
 	  Not Zephyr's, which has no RISC-V MMU. With SMP, which is only under the firmware,
 	  there's no user mode: the trap path's maps and tp aren't each hart's own.

@@ -14,7 +14,7 @@
 //! **While a thread has a page on the way** it can't be killed, as nothing else can finish the job.
 //! [`crate::thread::kill`] waits until it's done.
 
-use super::{MmError, PAGES, Space, address_of, frame_address, page_of};
+use super::{MmError, PAGES, Space, address_of, forget_elsewhere, frame_address, page_of};
 use crate::lock::{KCell, KernelGuard};
 use crate::sync::Mutex;
 use crate::thread::{self, WaitList};
@@ -113,7 +113,11 @@ fn owner_of(space: Space) -> u16 {
     }
 }
 
-struct Hardware;
+/// The page tables, for the policy that chooses who goes.
+struct Hardware {
+    /// Some page's entry says less than it did, which other CPUs' TLBs don't know yet.
+    cleared: bool,
+}
 
 impl PageHardware for Hardware {
     fn track(&mut self, index: usize, page: &Page) -> Track {
@@ -123,10 +127,27 @@ impl PageHardware for Hardware {
     }
 
     fn clear_accessed(&mut self, index: usize, page: &Page) {
-        let mut track = self.track(index, page);
-        track.accessed = false;
-        <Protection as PageMapper>::change_page(space_of(page), address_of(index), page.attr, track);
+        <Protection as PageMapper>::change_page(space_of(page), address_of(index), page.attr, |was| Track {
+            accessed: false,
+            ..was
+        });
+        self.cleared = true;
     }
+}
+
+/// Who goes next, by the policy, which may clear pages' accessed bits as it looks. A CPU that still
+/// had one of those in its TLB would go on using the page without the entry ever saying so again, and
+/// the policy would take the busiest page for the idlest, so they're all told before anything's chosen
+/// on what the entries say next.
+fn choose_victim(guard: &mut KernelGuard) -> Victim {
+    let mut hardware = Hardware { cleared: false };
+    let state = STATE.get(&mut guard.token);
+    let victim = state.pager.choose_victim(&mut hardware);
+    if hardware.cleared {
+        state.last_spurious = None;
+        forget_elsewhere(guard);
+    }
+    victim
 }
 
 /// Runs something on the store, with the lock let go, as it can take a while.
@@ -148,6 +169,9 @@ fn with_store<R>(body: impl FnOnce(&mut dyn PageStore) -> R) -> R {
 fn evict(mut guard: KernelGuard, index: usize) -> KernelGuard {
     let space = space_of(STATE.get(&mut guard.token).pager.page(index));
     let entry = <Protection as PageMapper>::unmap_page(space, address_of(index)).expect("a resident page has an entry");
+    // Another CPU can still have it in its TLB, and be writing to the frame. Not after this.
+    forget_elsewhere(&mut guard);
+    STATE.get(&mut guard.token).last_spurious = None;
     match STATE.get(&mut guard.token).pager.evict(index, entry.track) {
         Evicted::Done => {
             #[cfg(CONFIG_DEMAND_PAGING_THREAD_STATS)]
@@ -221,6 +245,7 @@ fn fill(mut guard: KernelGuard, index: usize, frame: usize, source: Source, dirt
     };
     <Protection as PageMapper>::map_page(space_of(&page), address_of(index), address as u64, page.attr, track)
         .expect("CONFIG_MMU_TABLE_POOL is too small for what's mapped");
+    STATE.get(&mut guard.token).last_spurious = None;
     if matches!(page.attr, Attr::KernelCode | Attr::UserCode) {
         Cpu::sync_icache(address, GRANULE);
     }
@@ -253,15 +278,19 @@ fn touch(guard: &mut KernelGuard, index: usize, want_dirty: bool) -> Touched {
     let space = space_of(&page);
     let address = address_of(index);
     let entry = <Protection as PageMapper>::read_page(space, address).expect("a resident page has an entry");
-    let track = Track {
+    let wanted = |was: Track| Track {
         accessed: true,
-        dirty: entry.track.dirty || (want_dirty && writable(page.attr)),
+        dirty: was.dirty || (want_dirty && writable(page.attr)),
     };
-    if track == entry.track {
+    if wanted(entry.track) == entry.track {
+        // This CPU's TLB is behind the entry: another CPU changed it, or had it away for a moment to
+        // change it, or brought the page in while this one was on its way here.
         <Protection as PageMapper>::flush_page(address);
         return Touched::AlreadyFine;
     }
-    <Protection as PageMapper>::change_page(space, address, page.attr, track);
+    // It allows more than it did, or says more, so a CPU that remembers the old one only faults, and
+    // comes here to find that out: nobody has to be told.
+    <Protection as PageMapper>::change_page(space, address, page.attr, wanted);
     Touched::Changed
 }
 
@@ -291,7 +320,7 @@ fn resident(index: usize, kind: Kind, who: Requester) -> Option<(KernelGuard, Op
                 let guard = fill(guard, index, frame, source, kind == Kind::Write);
                 return Some((guard, None));
             }
-            Step::NeedFrame => match state.pager.choose_victim(&mut Hardware) {
+            Step::NeedFrame => match choose_victim(&mut guard) {
                 Victim::Page(victim) => guard = evict(guard, victim),
                 Victim::Wait => guard = wait(guard),
                 Victim::None => panic!("paging: all frames are pinned, so nothing can come in"),
@@ -430,8 +459,12 @@ fn unmap_page(index: usize) -> Result<(), MmError> {
                 if resident {
                     let space = space_of(state.pager.page(index));
                     <Protection as PageMapper>::unmap_page(space, address_of(index));
+                    // Before its frame is anyone else's.
+                    forget_elsewhere(&mut guard);
                 }
-                STATE.get(&mut guard.token).pager.unmap(index);
+                let state = STATE.get(&mut guard.token);
+                state.last_spurious = None;
+                state.pager.unmap(index);
                 return Ok(());
             }
         }
@@ -474,15 +507,15 @@ pub(super) fn protect_page(guard: &mut KernelGuard, space: Space, index: usize, 
         return false;
     }
     if page.state == State::Resident {
-        let address = address_of(index);
-        let entry = <Protection as PageMapper>::read_page(space, address).expect("a resident page has an entry");
-        state.pager.set_attr(index, attr, Some(entry.track));
-        // What was written is noted above: whatever the new entry can say, it's for what happens next.
-        let track = Track {
-            accessed: entry.track.accessed,
-            dirty: entry.track.dirty && writable(attr),
-        };
-        <Protection as PageMapper>::change_page(space, address, attr, track);
+        // What was written is noted below, from the entry's last moment: whatever the new entry can
+        // say, it's for what happens next.
+        let was = <Protection as PageMapper>::change_page(space, address_of(index), attr, |was| Track {
+            accessed: was.accessed,
+            dirty: was.dirty && writable(attr),
+        });
+        state.pager.set_attr(index, attr, Some(was));
+        state.last_spurious = None;
+        forget_elsewhere(guard);
     } else {
         state.pager.set_attr(index, attr, None);
     }

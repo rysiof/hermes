@@ -187,6 +187,16 @@ fn remove_mapping(mapping: Mapping) {
     give_addresses(state, mapping.space, mapping.first_page, mapping.pages);
 }
 
+/// Under the lock, after a window's entry was taken away, or made to allow less or to say less than
+/// it did: has every other CPU forget what its TLB had of it, and waits until they have. Until then one
+/// of them could still be reading and writing the frame through the entry it remembers, so nothing may
+/// look at the frame, or give it to anything else, before this. On one CPU there's nobody to tell.
+pub(crate) fn forget_elsewhere(_guard: &mut KernelGuard) {
+    #[cfg(CONFIG_SMP)]
+    crate::smp::shootdown::everyone_else();
+}
+
+#[cfg(any(CONFIG_USERSPACE, not(CONFIG_DEMAND_PAGING)))]
 fn from_mem(_: hermes_drivers::memprot::MemError) -> MmError {
     MmError::NoTables
 }
@@ -294,6 +304,7 @@ fn unmap_frames(mapping: Mapping, count: usize) {
         let mut guard = KernelGuard::lock();
         let addr = address_of(mapping.first_page + offset);
         if let Some(entry) = <Protection as PageMapper>::unmap_page(mapping.space, addr) {
+            forget_elsewhere(&mut guard);
             let frame = (entry.phys as usize - frame_pool().0) / GRANULE;
             STATE.get(&mut guard.token).frames.release(frame);
         }
@@ -326,10 +337,11 @@ pub unsafe fn unmap(memory: *mut u8, size: usize) -> Result<(), MmError> {
         unmap_frames(mapping, pages);
     }
     if !mapping.anon {
-        let _guard = KernelGuard::lock();
+        let mut guard = KernelGuard::lock();
         for page in first_page..first_page + pages {
             <Protection as PageMapper>::unmap_page(mapping.space, address_of(page));
         }
+        forget_elsewhere(&mut guard);
     }
     #[cfg(CONFIG_USERSPACE)]
     if let Space::Domain(domain) = mapping.space {
@@ -417,9 +429,9 @@ pub unsafe fn protect(memory: *mut u8, size: usize, flags: MapFlags) -> Result<(
         if mapping.anon && paging::protect_page(&mut guard, mapping.space, page, attr) {
             continue;
         }
-        let _ = &mut guard;
         let addr = address_of(page);
-        <Protection as PageMapper>::change_page(mapping.space, addr, attr, Track::USED);
+        <Protection as PageMapper>::change_page(mapping.space, addr, attr, |_| Track::USED);
+        forget_elsewhere(&mut guard);
     }
     if flags.contains(MapFlags::X) {
         for page in first_page..first_page + pages {

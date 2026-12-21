@@ -181,15 +181,15 @@ config STACK_SENTINEL
 
 config MM
 	bool "Mapping memory by pages at runtime"
-	depends on !SMP
 	depends on MMU
 	help
 	  hermes::mm: virtual memory mapped and unmapped by pages, away from the identity map,
 	  with guard pages either side, from frames of RAM the image and heap aren't using. Boards with
 	  an MPU or nothing can't have it, and can't have asked for it: see tools/kconfig.
 
-	  Not with SMP: its tables are edited in place, under accessed and dirty bits other CPUs'
-	  MMUs set, and every change would need a shootdown. See section 7.60 of the design.
+	  With SMP, a page's entry is swapped rather than read and written, as other CPUs' MMUs set
+	  accessed and dirty bits in it, and every CPU is made to forget a page that's taken away
+	  or allows less, before its frame is used for anything else. See section 7.80 of the design.
 
 if MM
 

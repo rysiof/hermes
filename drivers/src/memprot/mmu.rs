@@ -636,14 +636,20 @@ pub mod window {
         fn prepare_space(space: Space) -> Result<(), MemError>;
         /// Maps a page where nothing is mapped.
         fn map_page(space: Space, addr: usize, phys: u64, attr: Attr, track: Track) -> Result<(), MemError>;
-        /// Takes a page's mapping away, and all trace of it from the TLB, before returning what its
-        /// entry said in its last moment.
+        /// Takes a page's mapping away, and all trace of it from this CPU's TLB, before returning what its
+        /// entry said in its last moment. With several CPUs the others' TLBs still have it, until the
+        /// kernel has them forget, and until then it can still be written through one of them, if it
+        /// had been already: the entry said so.
         fn unmap_page(space: Space, addr: usize) -> Option<Entry>;
-        /// What an entry says now.
+        /// What an entry says now. With several CPUs that's a moment's truth, as another's MMU may be
+        /// about to note an access in it.
         fn read_page(space: Space, addr: usize) -> Option<Entry>;
-        /// Changes an entry that's there.
-        fn change_page(space: Space, addr: usize, attr: Attr, track: Track);
-        /// Discards anything the TLB has for this page, for when it's out of date.
+        /// Changes an entry that's there, to what `track` makes of what it said in its last moment, and
+        /// returns that. With several CPUs the entry is taken away first, so nothing another CPU's MMU
+        /// notes in it can be lost between reading it and writing it, and the others' TLBs keep the old
+        /// one until the kernel has them forget.
+        fn change_page(space: Space, addr: usize, attr: Attr, track: impl FnOnce(Track) -> Track) -> Track;
+        /// Discards anything this CPU's TLB has for this page, for when it's out of date.
         fn flush_page(addr: usize);
     }
 
@@ -657,6 +663,35 @@ pub mod window {
 
     fn page_phys<H: MmuHardware>(entry: u64) -> u64 {
         H::Format::page_phys(entry)
+    }
+
+    /// What a window's tables tell the hardware as they change, and, with several CPUs, how a page's
+    /// entry is swapped for another under MMUs that may be writing to it: see `TableSink::exchange`.
+    struct Sink<H>(core::marker::PhantomData<H>);
+
+    impl<H: MmuHardware> Sink<H> {
+        const fn new() -> Self {
+            Self(core::marker::PhantomData)
+        }
+    }
+
+    impl<H: MmuHardware> hermes_kcore::pagetable::TableSink for Sink<H> {
+        fn written(&mut self, phys: u64, len: usize) {
+            H::tables_written(phys, len);
+        }
+
+        #[cfg(CONFIG_SMP)]
+        fn exchange(&mut self, phys: u64, len: usize, new: u64) -> Option<u64> {
+            use core::sync::atomic::AtomicU64;
+            if len != size_of::<u64>() {
+                return None;
+            }
+            // SAFETY: an entry of a table in the pool, which is identity mapped and aligned for it, and
+            // only this CPU, holding the kernel's lock, writes entries, apart from the MMUs, which do it
+            // atomically too.
+            let entry = unsafe { AtomicU64::from_ptr(phys as usize as *mut u64) };
+            Some(entry.swap(new, Ordering::SeqCst))
+        }
     }
 
     /// The root and owner of the tables for a page in a space.
@@ -715,7 +750,7 @@ pub mod window {
             let s = storage();
             let (root, owner) = where_is(s, space).ok_or(MemError::OutOfTables)?;
             let mut pool = H::Format::pool(&mut s.owners);
-            let mut sink = |phys, len| H::tables_written(phys, len);
+            let mut sink = Sink::<H>::new();
             let wrote = pool.write_page(root, owner, addr, page_entry::<H>(phys, attr, track), &mut sink);
             H::entries_told();
             let wrote = wrote.map_err(|_| MemError::OutOfTables)?;
@@ -728,7 +763,7 @@ pub mod window {
             let s = storage();
             let (root, owner) = where_is(s, space)?;
             let mut pool = H::Format::pool(&mut s.owners);
-            let mut sink = |phys, len| H::tables_written(phys, len);
+            let mut sink = Sink::<H>::new();
             let wrote = pool
                 .write_page(root, owner, addr, 0, &mut sink)
                 .expect("taking away needs no tables");
@@ -756,15 +791,14 @@ pub mod window {
             })
         }
 
-        fn change_page(space: Space, addr: usize, attr: Attr, track: Track) {
+        fn change_page(space: Space, addr: usize, attr: Attr, track: impl FnOnce(Track) -> Track) -> Track {
             let s = storage();
             let (root, owner) = where_is(s, space).expect("changing what isn't mapped");
             let mut pool = H::Format::pool(&mut s.owners);
-            let mut sink = |phys, len| H::tables_written(phys, len);
-            let old = pool.read_page(root, addr);
-            assert_ne!(old, 0, "changing what isn't mapped");
-            let phys = page_phys::<H>(old);
-            if H::BREAK_BEFORE_MAKE {
+            let mut sink = Sink::<H>::new();
+            // Taken away first where the hardware asks for that, and where another CPU's MMU could write
+            // to the entry between a read of it and the write of the new one.
+            let old = if H::BREAK_BEFORE_MAKE || CPUS > 1 {
                 let wrote = pool
                     .write_page(root, owner, addr, 0, &mut sink)
                     .expect("taking away needs no tables");
@@ -773,11 +807,18 @@ pub mod window {
                 } else {
                     H::invalidate_page(addr);
                 }
-            }
-            pool.write_page(root, owner, addr, page_entry::<H>(phys, attr, track), &mut sink)
+                wrote.old
+            } else {
+                pool.read_page(root, addr)
+            };
+            assert_ne!(old, 0, "changing what isn't mapped");
+            let was = page_track::<H>(old);
+            let entry = page_entry::<H>(page_phys::<H>(old), attr, track(was));
+            pool.write_page(root, owner, addr, entry, &mut sink)
                 .expect("any table that was taken away just now is there to use");
             H::entries_told();
             H::invalidate_page(addr);
+            was
         }
 
         fn flush_page(addr: usize) {
