@@ -71,9 +71,11 @@ impl Client {
     }
 
     fn packet(&mut self, payload: &[u8]) -> Vec<u8> {
-        let mut padding = BLOCK - (5 + payload.len()) % BLOCK;
+        // Plaintext to 8 bytes, as OpenSSH pads it, and the cipher's 16 once there are keys.
+        let block = if self.write.is_some() { BLOCK } else { PLAIN_BLOCK };
+        let mut padding = block - (5 + payload.len()) % block;
         if padding < 4 {
-            padding += BLOCK;
+            padding += block;
         }
         let length = 1 + payload.len() + padding;
         let mut out = (length as u32).to_be_bytes().to_vec();
@@ -597,4 +599,36 @@ fn mpints_are_shortest_and_positive() {
     assert_eq!(length, 37);
     let length = wire::mpint_into(&[0; 32], &mut out);
     assert_eq!(&out[..length], &[0, 0, 0, 0]);
+}
+
+/// Before keys, a packet is a whole number of 8-byte blocks, not 16 (RFC 4253 §6); after, of the cipher's.
+#[test]
+fn plaintext_packets_are_in_blocks_of_8() {
+    let setup = Setup::new();
+    let users = setup.users();
+    let mut recorder = Recorder::default();
+    // An IGNORE of 20 bytes of packet: 4 + 20 is 24, a multiple of 8 and not of 16.
+    let mut ignore = b"SSH-2.0-x\r\n".to_vec();
+    ignore.extend_from_slice(&20u32.to_be_bytes());
+    ignore.push(4);
+    ignore.extend(core::iter::repeat_n(MSG_IGNORE, 15));
+    ignore.extend_from_slice(&[0; 4]);
+    let mut server = setup.server(&users);
+    assert_eq!(server.receive(&ignore, &mut recorder), Ok(ignore.len()));
+    assert_eq!(server.error(), None);
+    // The server's own KEXINIT went the same way, after its version line.
+    let at = VERSION.len() + 2;
+    let length = u32::from_be_bytes(server.outgoing()[at..at + 4].try_into().unwrap()) as usize;
+    assert_eq!((4 + length) % PLAIN_BLOCK, 0);
+    // After the key exchange, 24 isn't a whole number of the cipher's blocks.
+    let mut server = setup.server(&users);
+    let mut client = Client::new(false);
+    client.key_exchange(&mut server, &mut recorder);
+    let mut bad = 20u32.to_be_bytes().to_vec();
+    bad.extend(core::iter::repeat_n(0, 12 + MAC_LEN + 8));
+    client.write.as_mut().unwrap().apply(&mut bad[..16]);
+    assert_eq!(
+        server.receive(&bad, &mut recorder),
+        Err(SshError::Disconnected(DISCONNECT_PROTOCOL_ERROR))
+    );
 }

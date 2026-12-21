@@ -41,6 +41,8 @@ pub const VERSION: &[u8] = b"SSH-2.0-Hermes_1.0";
 pub const MAX_PACKET: usize = 35_000;
 const MAC_LEN: usize = 32;
 const BLOCK: usize = 16;
+/// The block of a packet before there are keys (RFC 4253 §6).
+const PLAIN_BLOCK: usize = 8;
 /// The longest line before the client's version, and the most of them.
 const MAX_LINE: usize = 255;
 /// The window this end gives a channel, and the most it takes in one CHANNEL_DATA.
@@ -386,8 +388,10 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>> Server<'a, B> {
         let length = u32::from_be_bytes(rx[..4].try_into().unwrap()) as usize;
         // Checked before anything else's done with it (RFC 4253 §6): a peer can't make this end wait for, or take,
         // more than it ever would.
+        // Blocks are the cipher's once there's one, and 8 bytes before (§6: the larger of the two).
+        let block = if self.core.read.is_some() { BLOCK } else { PLAIN_BLOCK };
         if !(12..=MAX_PACKET).contains(&length)
-            || !(4 + length).is_multiple_of(BLOCK)
+            || !(4 + length).is_multiple_of(block)
             || 4 + length + MAC_LEN > rx.len()
         {
             return Err(self.core.disconnect(DISCONNECT_PROTOCOL_ERROR));
@@ -598,9 +602,10 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>> Core<'_, B> {
         payload(&mut writer).map_err(short)?;
         let payload_length = writer.len();
         // At least 4 of padding, to a whole number of blocks counting the length and padding length (§6).
-        let mut padding = BLOCK - (5 + payload_length) % BLOCK;
+        let block = if self.write.is_some() { BLOCK } else { PLAIN_BLOCK };
+        let mut padding = block - (5 + payload_length) % block;
         if padding < 4 {
-            padding += BLOCK;
+            padding += block;
         }
         let length = 1 + payload_length + padding;
         let mac = if self.write.is_some() { MAC_LEN } else { 0 };
