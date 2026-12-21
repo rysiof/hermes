@@ -87,6 +87,8 @@ pub const DISCONNECT_NO_MORE_AUTH_METHODS: u32 = 14;
 
 const KEX: [&[u8]; 2] = [b"curve25519-sha256", b"curve25519-sha256@libssh.org"];
 const HOST_KEY: &[u8] = b"ssh-ed25519";
+/// What a password's compared against when there's no user, or no password, to compare it with.
+const NO_PASSWORD: &[u8] = b"no such user, or no password";
 const CIPHER: &[u8] = b"aes128-ctr";
 const MAC: &[u8] = b"hmac-sha2-256";
 const STRICT_CLIENT: &[u8] = b"kex-strict-c-v00@openssh.com";
@@ -844,9 +846,11 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>> Core<'_, B> {
                 b"password" => {
                     let _change = reader.bool().map_err(short)?;
                     let password = reader.string().map_err(short)?;
-                    // A user who isn't there is compared against nothing, as long as one who is.
+                    // A user who isn't there, or has no password, is compared against a dummy all the same, so that
+                    // how long it takes doesn't say which users there are; and then fails whatever it was.
                     let wanted = index.and_then(|index| self.config.users[index].password);
-                    success = wanted.is_some_and(|wanted| crate::ct::eq(wanted, password));
+                    let matched = crate::ct::eq(wanted.unwrap_or(NO_PASSWORD), password);
+                    success = matched & wanted.is_some();
                 }
                 b"publickey" => {
                     let signed = reader.bool().map_err(short)?;

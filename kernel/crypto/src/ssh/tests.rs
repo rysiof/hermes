@@ -365,7 +365,8 @@ fn wrong_passwords_and_too_many_of_them() {
     string(&mut request, b"ssh-userauth");
     client.send(&mut server, &mut recorder, &request).unwrap();
     client.take(&mut server);
-    for (user, password) in [(&b"admin"[..], &b"hunter3"[..]), (b"root", PASSWORD)] {
+    // The dummy an unknown user is compared with isn't a way in either.
+    for (user, password) in [(&b"admin"[..], &b"hunter3"[..]), (b"root", NO_PASSWORD)] {
         client
             .send(&mut server, &mut recorder, &password_request(user, password))
             .unwrap();

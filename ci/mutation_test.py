@@ -2912,7 +2912,7 @@ MUTATIONS = [
  ('proto3: SSH packet length past MAX_PACKET taken', 'kernel/crypto/src/ssh/mod.rs', 'if !(12..=MAX_PACKET).contains(&length)', 'if !(12..=2 * MAX_PACKET).contains(&length)', '//kernel/crypto:crypto_test'),
  ('proto3: SSH padding under 4 taken', 'kernel/crypto/src/ssh/mod.rs', 'if padding < 4 || padding + 1 >= length {', 'if padding + 1 >= length {', '//kernel/crypto:crypto_test'),
  ('proto3: SSH channel before authentication', 'kernel/crypto/src/ssh/mod.rs', 'MSG_GLOBAL_REQUEST..=MSG_CHANNEL_FAILURE if self.state != State::Connected => {', 'MSG_GLOBAL_REQUEST..=MSG_CHANNEL_FAILURE if false => {', '//kernel/crypto:crypto_test'),
- ('proto3: SSH password only a prefix', 'kernel/crypto/src/ssh/mod.rs', 'crate::ct::eq(wanted, password)', 'wanted.starts_with(password)', '//kernel/crypto:crypto_test'),
+ ('proto3: SSH password only a prefix', 'kernel/crypto/src/ssh/mod.rs', 'crate::ct::eq(wanted.unwrap_or(NO_PASSWORD), password)', 'wanted.unwrap_or(NO_PASSWORD).starts_with(password)', '//kernel/crypto:crypto_test'),
  ('proto3: SSH public key signature not checked', 'kernel/crypto/src/ssh/mod.rs', 'written.is_ok() && ed25519::verify(key, writer.written(), raw).is_ok()', 'written.is_ok()', '//kernel/crypto:crypto_test'),
  ('proto3: SSH signature not over the session id', 'kernel/crypto/src/ssh/mod.rs', '            .string(&session_id)', '            .string(&[0; 32])', '//kernel/crypto:openssh_test'),
  ('proto3: SSH auth tries unbounded', 'kernel/crypto/src/ssh/mod.rs', 'if self.auth_failures >= self.config.max_auth_tries {', 'if self.auth_failures >= self.config.max_auth_tries + 5 {', '//kernel/crypto:crypto_test'),
@@ -2944,6 +2944,7 @@ MUTATIONS = [
  ('proto3: SSH encrypted packets in blocks of 8', 'kernel/crypto/src/ssh/mod.rs', 'let block = if self.core.read.is_some() { BLOCK } else { PLAIN_BLOCK };', 'let block = PLAIN_BLOCK;', '//kernel/crypto:crypto_test'),
  ('proto3: SSH strict kex takes packets before KEXINIT', 'kernel/crypto/src/ssh/mod.rs', 'if self.strict && (sequence != 0 || self.skip_guess) {', 'if self.strict && self.skip_guess {', '//kernel/crypto:crypto_test'),
  ('proto3: SSH strict kex takes a wrong guess', 'kernel/crypto/src/ssh/mod.rs', 'if self.strict && (sequence != 0 || self.skip_guess) {', 'if self.strict && sequence != 0 {', '//kernel/crypto:crypto_test'),
+ ('proto3: SSH unknown user let in by the dummy password', 'kernel/crypto/src/ssh/mod.rs', 'success = matched & wanted.is_some();', 'success = matched;', '//kernel/crypto:crypto_test'),
 ]
 
 def host_test_limit(target):
