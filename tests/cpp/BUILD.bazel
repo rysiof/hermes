@@ -1,0 +1,70 @@
+load("//build:c.bzl", "C_BOARDS")
+load("//build:defs.bzl", "hermes_test")
+load("//build:registry.bzl", "ALL_QEMU_BOARDS")
+
+# C++ on Hermes: docs/DESIGN.md §7.80. Zephyr's tests/lib/cpp, as far as its minimal C++ library goes, on
+# every board with a C toolchain, which is where tests/c:libc runs: the headers as C++, static constructors,
+# new and delete, guards, and the atomics a compiler calls out for where the CPU has none.
+hermes_test(
+    name = "cxx",
+    srcs = ["cxx.cpp"],
+    boards = C_BOARDS,
+    conf = "cpp.conf",
+    timeout_secs = 120,
+)
+
+# The same as each standard Kconfig can choose, as Zephyr's cpp.main.cpp98 and the rest are, but run.
+[hermes_test(
+    name = "cxx_std" + std.lower(),
+    srcs = ["cxx.cpp"],
+    boards = ALL_QEMU_BOARDS,
+    conf = "std{}.conf".format(std.lower()),
+    timeout_secs = 120,
+) for std in [
+    "98",
+    "14",
+    "17",
+    "2A",
+    "20",
+    "2B",
+    "23",
+    "26",
+]]
+
+# Destructors of static objects at exit, in order, with atexit's among them.
+hermes_test(
+    name = "exit_order",
+    srcs = ["exit_order.cpp"],
+    boards = C_BOARDS,
+    conf = "cpp.conf",
+)
+
+# Ends in what __cxa_pure_virtual says, and passes only if it did.
+hermes_test(
+    name = "pure_virtual",
+    srcs = ["pure_virtual.cpp"],
+    boards = C_BOARDS,
+    conf = "cpp.conf",
+    expect_output = "C++: a pure virtual function was called",
+    expect_problem = "no HERMES-TEST-END line",
+)
+
+# A static's constructor that comes back to its own static: the guard says so, and the image ends.
+hermes_test(
+    name = "guard_recursion",
+    srcs = ["guard_recursion.cpp"],
+    boards = ALL_QEMU_BOARDS,
+    conf = "cpp.conf",
+    expect_output = "a C++ static's constructor reached the static it's constructing",
+    expect_problem = "no HERMES-TEST-END line",
+)
+
+# A plain new with no memory to be had ends the image, saying so, rather than returning a null.
+hermes_test(
+    name = "new_no_memory",
+    srcs = ["new_no_memory.cpp"],
+    boards = ALL_QEMU_BOARDS,
+    conf = "cpp.conf",
+    expect_output = "C++: operator new: no memory for",
+    expect_problem = "no HERMES-TEST-END line",
+)

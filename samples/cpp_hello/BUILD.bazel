@@ -1,0 +1,11 @@
+load("//build:c.bzl", "C_BOARDS")
+load("//build:defs.bzl", "hermes_sample")
+
+# Every board with a C toolchain, which is C++'s too: docs/DESIGN.md §7.80.
+hermes_sample(
+    name = "cpp_hello",
+    srcs = ["main.cpp"],
+    boards = C_BOARDS,
+    conf = "prj.conf",
+    transcript = "transcript.txt",
+)
