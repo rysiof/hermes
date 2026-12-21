@@ -285,6 +285,19 @@ for board in "${boards[@]}"; do
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
             "--//build:app_overlay=${overlay}" //drivers/... //kernel:kernel || status=1
     done
+    # §7.81's 8042 with its keyboard and mouse, AHCI and the TPM are off in every board's devicetree, and on by their
+    # tests' overlays.
+    case "${board}" in
+        qemu_x86_64) extras=("//tests/drivers/ps2:input_overlay" "//tests/storage:ahci_overlay" "//tests/drivers/tpm:tis_overlay") ;;
+        qemu_x86) extras=("//tests/drivers/ps2:input_overlay") ;;
+        qemu_arm64) extras=("//tests/drivers/tpm:tis_device_overlay") ;;
+        *) extras=() ;;
+    esac
+    for overlay in "${extras[@]}"; do
+        bazel build --config=lint --keep_going \
+            "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+            "--//build:app_overlay=${overlay}" //drivers/... //kernel:kernel || status=1
+    done
     # §7.78's Stellaris UART driven by its interrupts, which only the tests of that turn on.
     if [[ "${board}" == qemu_cortex_m3 ]]; then
         bazel build --config=lint --keep_going \
