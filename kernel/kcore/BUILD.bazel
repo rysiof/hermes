@@ -147,6 +147,7 @@ rust_test(
     size = "small",
     args = [
         "ps2::",
+        "storage::ahci::",
     ],
     crate = ":kcore",
     edition = "2024",
