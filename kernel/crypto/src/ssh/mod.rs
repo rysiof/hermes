@@ -665,7 +665,7 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>> Core<'_, B> {
                 return Err(SshError::PeerDisconnected(reason));
             }
             MSG_IGNORE | MSG_DEBUG | MSG_UNIMPLEMENTED => Ok(()),
-            MSG_KEXINIT if self.state == State::KexInit => self.on_kexinit(payload),
+            MSG_KEXINIT if self.state == State::KexInit => self.on_kexinit(payload, sequence),
             MSG_KEX_ECDH_INIT if self.state == State::KexEcdh => self.on_ecdh_init(reader),
             MSG_NEWKEYS if self.state == State::NewKeys => self.on_newkeys(),
             MSG_SERVICE_REQUEST if self.state == State::Service => self.on_service_request(reader),
@@ -704,7 +704,7 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>> Core<'_, B> {
         }
     }
 
-    fn on_kexinit(&mut self, payload: &[u8]) -> Result<(), SshError> {
+    fn on_kexinit(&mut self, payload: &[u8], sequence: u32) -> Result<(), SshError> {
         let mut reader = Reader::new(&payload[1..]);
         let parsed = (|| -> Result<_, Short> {
             let _cookie = reader.bytes(16)?;
@@ -738,6 +738,12 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>> Core<'_, B> {
         self.skip_guess = follows && names(kex).next() != chosen_kex;
         if self.session_id.is_none() {
             self.strict = offers(kex, STRICT_CLIENT);
+            // OpenSSH's PROTOCOL for strict key exchange: the client's KEXINIT has to be its first packet, which
+            // only it says can be known, so anything before it is found out now; and nothing may be ignored before
+            // the first NEWKEYS, a wrong guess's packet included.
+            if self.strict && (sequence != 0 || self.skip_guess) {
+                return Err(self.disconnect(DISCONNECT_PROTOCOL_ERROR));
+            }
         }
         let string = |hash: &mut Sha256, bytes: &[u8]| {
             hash.update(&(bytes.len() as u32).to_be_bytes());

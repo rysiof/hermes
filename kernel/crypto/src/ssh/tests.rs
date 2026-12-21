@@ -511,47 +511,64 @@ fn packet_lengths_are_bounded_before_anything_else() {
     }
 }
 
-#[test]
-fn strict_kex_takes_nothing_else_before_newkeys() {
+/// A KEXINIT, strict or not, with a wrong guess's packet to follow or not, and IGNOREs before or after it: what the
+/// server makes of it all.
+fn strict_case(strict: bool, before: bool, after: bool, wrong_guess: bool) -> Result<usize, SshError> {
     let setup = Setup::new();
     let users = setup.users();
     let mut recorder = Recorder::default();
-    for strict in [false, true] {
-        let mut server = setup.server(&users);
-        let mut client = Client::new(strict);
-        let mut data = b"SSH-2.0-x\r\n".to_vec();
+    let mut server = setup.server(&users);
+    let mut client = Client::new(strict);
+    let mut data = b"SSH-2.0-x\r\n".to_vec();
+    if before {
         data.extend(client.packet(&[MSG_IGNORE, 0, 0, 0, 0]));
-        let mut kexinit = vec![MSG_KEXINIT];
-        kexinit.extend_from_slice(&[3; 16]);
-        let kex: &[u8] = if strict {
-            b"curve25519-sha256,kex-strict-c-v00@openssh.com"
-        } else {
-            b"curve25519-sha256"
-        };
-        for list in [
-            kex,
-            b"ssh-ed25519",
-            b"aes128-ctr",
-            b"aes128-ctr",
-            b"hmac-sha2-256",
-            b"hmac-sha2-256",
-            b"none",
-            b"none",
-            b"",
-            b"",
-        ] {
-            string(&mut kexinit, list);
-        }
-        kexinit.extend_from_slice(&[0, 0, 0, 0, 0]);
-        data.extend(client.packet(&kexinit));
-        data.extend(client.packet(&[MSG_IGNORE, 0, 0, 0, 0]));
-        let result = server.receive(&data, &mut recorder);
-        if strict {
-            assert_eq!(result, Err(SshError::Disconnected(DISCONNECT_PROTOCOL_ERROR)));
-        } else {
-            assert_eq!(result, Ok(data.len()));
-        }
     }
+    let mut kexinit = vec![MSG_KEXINIT];
+    kexinit.extend_from_slice(&[3; 16]);
+    // A wrong guess is a first choice of key exchange other than what's chosen.
+    let kex: &[u8] = match (strict, wrong_guess) {
+        (true, true) => b"ecdh-sha2-nistp256,curve25519-sha256,kex-strict-c-v00@openssh.com",
+        (true, false) => b"curve25519-sha256,kex-strict-c-v00@openssh.com",
+        (false, true) => b"ecdh-sha2-nistp256,curve25519-sha256",
+        (false, false) => b"curve25519-sha256",
+    };
+    for list in [
+        kex,
+        b"ssh-ed25519",
+        b"aes128-ctr",
+        b"aes128-ctr",
+        b"hmac-sha2-256",
+        b"hmac-sha2-256",
+        b"none",
+        b"none",
+        b"",
+        b"",
+    ] {
+        string(&mut kexinit, list);
+    }
+    kexinit.extend_from_slice(&[u8::from(wrong_guess), 0, 0, 0, 0]);
+    data.extend(client.packet(&kexinit));
+    if wrong_guess {
+        // The guessed exchange's first packet, which isn't this server's, to be ignored.
+        data.extend(client.packet(&[MSG_KEX_ECDH_INIT, 0, 0, 0, 1, 9]));
+    }
+    if after {
+        data.extend(client.packet(&[MSG_IGNORE, 0, 0, 0, 0]));
+    }
+    server.receive(&data, &mut recorder)
+}
+
+#[test]
+fn strict_kex_takes_nothing_else_before_newkeys() {
+    let refused = Err(SshError::Disconnected(DISCONNECT_PROTOCOL_ERROR));
+    // Not strict: IGNOREs and a wrong guess's packet are all fine.
+    assert!(strict_case(false, true, true, false).is_ok());
+    assert!(strict_case(false, false, false, true).is_ok());
+    // Strict: anything before the KEXINIT, found out at the KEXINIT; anything after; a wrong guess.
+    assert!(strict_case(true, false, false, false).is_ok());
+    assert_eq!(strict_case(true, true, false, false), refused);
+    assert_eq!(strict_case(true, false, true, false), refused);
+    assert_eq!(strict_case(true, false, false, true), refused);
 }
 
 #[test]

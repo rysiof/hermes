@@ -2942,6 +2942,8 @@ MUTATIONS = [
  ('proto3: LoRaWAN confirmed downlink never acknowledged', 'kernel/crypto/src/lorawan/mod.rs', 'self.ack_pending = confirmed;', 'self.ack_pending = false;', '//kernel/crypto:crypto_test'),
  ('proto3: SSH plaintext packets in blocks of 16', 'kernel/crypto/src/ssh/mod.rs', 'let block = if self.core.read.is_some() { BLOCK } else { PLAIN_BLOCK };', 'let block = BLOCK;', '//kernel/crypto:crypto_test'),
  ('proto3: SSH encrypted packets in blocks of 8', 'kernel/crypto/src/ssh/mod.rs', 'let block = if self.core.read.is_some() { BLOCK } else { PLAIN_BLOCK };', 'let block = PLAIN_BLOCK;', '//kernel/crypto:crypto_test'),
+ ('proto3: SSH strict kex takes packets before KEXINIT', 'kernel/crypto/src/ssh/mod.rs', 'if self.strict && (sequence != 0 || self.skip_guess) {', 'if self.strict && self.skip_guess {', '//kernel/crypto:crypto_test'),
+ ('proto3: SSH strict kex takes a wrong guess', 'kernel/crypto/src/ssh/mod.rs', 'if self.strict && (sequence != 0 || self.skip_guess) {', 'if self.strict && sequence != 0 {', '//kernel/crypto:crypto_test'),
 ]
 
 def host_test_limit(target):
