@@ -215,8 +215,13 @@ impl WgTunnel {
             random,
             &mut reply,
         ) {
-            Ok(Received::Packet([])) => Ok(None),
+            // Authentic data from somewhere new: the peer's moved, and replies follow it (whitepaper §2.1).
+            Ok(Received::Packet([])) => {
+                self.endpoint = from;
+                Ok(None)
+            }
             Ok(Received::Packet(packet)) => {
+                self.endpoint = from;
                 // The inner packet's own length is the application's to read; the padding comes with it.
                 let count = packet.len().min(out.len());
                 out[..count].copy_from_slice(&packet[..count]);

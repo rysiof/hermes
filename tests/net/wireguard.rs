@@ -126,8 +126,16 @@ hermes::ktest! {
         println!("wireguard: Linux's own handshake: {line}");
         assert_eq!(line, "ok");
         RESPONDED.take(LONG).unwrap();
+        assert!(TUNNEL.lock(LONG).unwrap().as_ref().unwrap().handshakes > handshakes, "no handshake as responder");
+
+        // Linux's side moves to another address: the image's echo only reaches it if the image follows.
+        PORT.store(5001, Ordering::Relaxed);
+        RESPONDER2.start();
+        let line = ask("wg-roam", &mut answer);
+        println!("wireguard: after roaming: {line}");
+        assert_eq!(line, "ok");
+        RESPONDED.take(LONG).unwrap();
         let tunnel = TUNNEL.lock(LONG).unwrap().take().unwrap();
-        assert!(tunnel.handshakes > handshakes, "no handshake as responder");
         println!("wireguard: {} datagrams dropped", tunnel.dropped);
     }
 }
@@ -135,6 +143,9 @@ hermes::ktest! {
 static TUNNEL: Locked<Option<WgTunnel>> = Locked::new(None);
 
 hermes::thread!(RESPONDER, stack = 16384, priority = 15, responder);
+hermes::thread!(RESPONDER2, stack = 16384, priority = 15, responder);
+/// The port Linux's packet comes to, which the responder answers.
+static PORT: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(5000);
 
 /// Waits for Linux's packet on its new session, and echoes it.
 fn responder() {
@@ -145,7 +156,7 @@ fn responder() {
     loop {
         let got = tunnel.recv(&mut packet, LONG).unwrap();
         let (from, to, payload) = parse(&packet[..got]);
-        if to != (IMAGE, 5000) {
+        if to != (IMAGE, PORT.load(Ordering::Relaxed)) {
             continue;
         }
         let length = udp_packet(&mut out, to, from, payload);

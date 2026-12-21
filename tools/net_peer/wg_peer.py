@@ -9,7 +9,9 @@ relays between them.
 Commands, from the image: `wg-setup <image's public key> <guest port>` answers the peer's key and the outer port;
 `wg-stats` what Linux says of the peer (`wg show`'s handshake and transfer); `wg-reinit` has Linux forget the
 image and send it a packet, so that Linux makes the handshake with the image as responder, and answers whether
-the image's echo of it came back.
+the image's echo of it came back; `wg-roam` moves Linux's side to a second outer socket, a new address to the
+image, with nothing from the old one taken any more, and sends it a packet: its echo only comes back if the image
+followed (the whitepaper's §2.1, roaming).
 """
 
 import base64
@@ -35,7 +37,7 @@ def unshare_net():
         file.write(f"0 {gid} 1")
 
 
-def child(control, outer, guest_port, image_key):
+def child(control, outers, guest_port, image_key):
     """In the namespace: wg0, the echo service and the relay; then commands from `control`, a socketpair."""
     unshare_net()
     from pyroute2 import IPRoute, WireGuard  # pylint: disable=import-outside-toplevel
@@ -75,22 +77,43 @@ def child(control, outer, guest_port, image_key):
             data, source = echo.recvfrom(65536)
             echo.sendto(data, source)
 
+    # The outer socket in use: the first, until `roam`.
+    current = [outers[0]]
+
     def outward():
         # From wg0 to the image, through slirp's forward of its port.
         while True:
             data, _ = inner.recvfrom(65536)
-            outer.sendto(data, ("127.0.0.1", guest_port))
+            current[0].sendto(data, ("127.0.0.1", guest_port))
 
-    def inward():
-        # From the image to wg0.
+    def inward(outer):
+        # From the image to wg0, only through the outer socket in use.
         while True:
             data, _ = outer.recvfrom(65536)
-            inner.sendto(data, ("127.0.0.1", 51820))
+            if outer is current[0]:
+                inner.sendto(data, ("127.0.0.1", 51820))
 
-    for target in (echoes, outward, inward):
+    for target in (echoes, outward):
         threading.Thread(target=target, daemon=True).start()
+    for outer in outers:
+        threading.Thread(target=inward, args=(outer,), daemon=True).start()
+
+    def probe(port):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind(("10.9.0.1", 0))
+        sock.settimeout(1)
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            sock.sendto(b"from linux", ("10.9.0.2", port))
+            try:
+                data, source = sock.recvfrom(65536)
+            except socket.timeout:
+                continue
+            return "ok" if data == b"from linux" and source == ("10.9.0.2", port) else f"bad {data!r} {source}"
+        return "no-echo"
+
     public = wg_public(private)
-    control.sendall(f"{public.hex()} {outer.getsockname()[1]}\n".encode())
+    control.sendall(f"{public.hex()} {outers[0].getsockname()[1]}\n".encode())
     reader = control.makefile("r")
     for line in reader:
         words = line.split()
@@ -111,19 +134,10 @@ def child(control, outer, guest_port, image_key):
             index = ip.link_lookup(ifname="wg0")[0]
             ip.link("del", index=index)
             configure()
-            probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            probe.bind(("10.9.0.1", 0))
-            probe.settimeout(1)
-            answer = "no-echo"
-            deadline = time.monotonic() + 60
-            while time.monotonic() < deadline:
-                probe.sendto(b"from linux", ("10.9.0.2", 5000))
-                try:
-                    data, source = probe.recvfrom(65536)
-                except socket.timeout:
-                    continue
-                answer = "ok" if data == b"from linux" and source == ("10.9.0.2", 5000) else f"bad {data!r} {source}"
-                break
+            answer = probe(5000)
+        elif words[0] == "roam":
+            current[0] = outers[1]
+            answer = probe(5001)
         else:
             answer = f"unknown {words[0]}"
         control.sendall((answer + "\n").encode())
@@ -166,15 +180,19 @@ class WgServices:
         return self.reader.readline().strip()
 
     def setup(self, image_key_hex, guest_port):
-        outer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        outer.bind(("127.0.0.1", 0))
+        # Both outer sockets made here, in the host's namespace, before the child leaves it.
+        outers = []
+        for _ in range(2):
+            outer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            outer.bind(("127.0.0.1", 0))
+            outers.append(outer)
         ours, theirs = socket.socketpair()
         host_port = self.peer.host_port("udp", guest_port)
         pid = os.fork()
         if pid == 0:
             ours.close()
             try:
-                child(theirs, outer, host_port, bytes.fromhex(image_key_hex))
+                child(theirs, outers, host_port, bytes.fromhex(image_key_hex))
             except Exception as error:  # pylint: disable=broad-except
                 try:
                     theirs.sendall(f"bad {error!r}\n".encode())
@@ -182,7 +200,8 @@ class WgServices:
                     os._exit(1)
             os._exit(0)
         theirs.close()
-        outer.close()
+        for outer in outers:
+            outer.close()
         self.pid = pid
         self.control = ours
         self.reader = ours.makefile("r")
@@ -198,4 +217,6 @@ class WgServices:
             return self.ask_child("stats")
         if name == "wg-reinit":
             return self.ask_child("reinit")
+        if name == "wg-roam":
+            return self.ask_child("roam")
         return f"unknown {name}"

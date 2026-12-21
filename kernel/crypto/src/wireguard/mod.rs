@@ -23,7 +23,10 @@ mod tests;
 use crate::aead::{Aead, ChaCha20Poly1305, TAG_LEN};
 use crate::blake2s::{hash, hmac, mac};
 use crate::x25519::SecretKey;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
+
+/// A key, chaining key or DH output, wiped when it's dropped.
+type Key = Zeroizing<[u8; 32]>;
 
 const CONSTRUCTION: &[u8] = b"Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s";
 const IDENTIFIER: &[u8] = b"WireGuard v1 zx2c4 Jason@zx2c4.com";
@@ -176,7 +179,7 @@ struct Session {
 /// A handshake this end started.
 struct Initiation {
     local_index: u32,
-    chaining: [u8; 32],
+    chaining: Key,
     hash: [u8; 32],
     ephemeral: SecretKey,
     /// When this attempt was sent, and when the first of them was.
@@ -211,6 +214,8 @@ pub struct Tunnel {
     last_timestamp: [u8; 12],
     /// A cookie from the peer, and when.
     cookie: Option<([u8; 16], u64)>,
+    /// The last response this end sent: its index and MAC1, which a cookie reply to it is bound to.
+    response: Option<(u32, [u8; 16])>,
     under_load: bool,
     cookie_secret: [u8; 32],
     cookie_secret_at: Option<u64>,
@@ -219,23 +224,23 @@ pub struct Tunnel {
     index_counter: u32,
 }
 
-fn kdf1(key: &[u8; 32], input: &[u8]) -> [u8; 32] {
-    let t0 = hmac(key, &[input]);
-    hmac(&t0, &[&[1]])
+fn kdf1(key: &[u8; 32], input: &[u8]) -> Key {
+    let t0 = Key::new(hmac(key, &[input]));
+    Key::new(hmac(&t0[..], &[&[1]]))
 }
 
-fn kdf2(key: &[u8; 32], input: &[u8]) -> ([u8; 32], [u8; 32]) {
-    let t0 = hmac(key, &[input]);
-    let t1 = hmac(&t0, &[&[1]]);
-    let t2 = hmac(&t0, &[&t1, &[2]]);
+fn kdf2(key: &[u8; 32], input: &[u8]) -> (Key, Key) {
+    let t0 = Key::new(hmac(key, &[input]));
+    let t1 = Key::new(hmac(&t0[..], &[&[1]]));
+    let t2 = Key::new(hmac(&t0[..], &[&t1[..], &[2]]));
     (t1, t2)
 }
 
-fn kdf3(key: &[u8; 32], input: &[u8]) -> ([u8; 32], [u8; 32], [u8; 32]) {
-    let t0 = hmac(key, &[input]);
-    let t1 = hmac(&t0, &[&[1]]);
-    let t2 = hmac(&t0, &[&t1, &[2]]);
-    let t3 = hmac(&t0, &[&t2, &[3]]);
+fn kdf3(key: &[u8; 32], input: &[u8]) -> (Key, Key, Key) {
+    let t0 = Key::new(hmac(key, &[input]));
+    let t1 = Key::new(hmac(&t0[..], &[&[1]]));
+    let t2 = Key::new(hmac(&t0[..], &[&t1[..], &[2]]));
+    let t3 = Key::new(hmac(&t0[..], &[&t2[..], &[3]]));
     (t1, t2, t3)
 }
 
@@ -341,6 +346,7 @@ impl Tunnel {
             next: None,
             last_timestamp: [0; 12],
             cookie: None,
+            response: None,
             under_load: false,
             cookie_secret: [0; 32],
             cookie_secret_at: None,
@@ -389,8 +395,8 @@ impl Tunnel {
         let ephemeral = SecretKey::from_bytes(random[..32].try_into().unwrap());
         let local_index = self.new_index(u32::from_le_bytes(random[32..].try_into().unwrap()));
         let ephemeral_public = ephemeral.public_key();
-        let mut chaining = hash(&[CONSTRUCTION]);
-        let mut h = hash(&[&chaining, IDENTIFIER]);
+        let mut chaining = Key::new(hash(&[CONSTRUCTION]));
+        let mut h = hash(&[&chaining[..], IDENTIFIER]);
         h = hash(&[&h, &self.peer_public]);
         chaining = kdf1(&chaining, &ephemeral_public);
         h = hash(&[&h, &ephemeral_public]);
@@ -398,20 +404,17 @@ impl Tunnel {
         out[0] = MESSAGE_INITIATION;
         out[4..8].copy_from_slice(&local_index.to_le_bytes());
         out[8..40].copy_from_slice(&ephemeral_public);
-        let mut shared = ephemeral.diffie_hellman(&self.peer_public).unwrap_or([0; 32]);
-        let (c, mut key) = kdf2(&chaining, &shared);
+        let shared = Key::new(ephemeral.diffie_hellman(&self.peer_public).unwrap_or([0; 32]));
+        let (c, key) = kdf2(&chaining, &shared[..]);
         chaining = c;
         out[40..72].copy_from_slice(&self.public);
         seal(&key, &h, &mut out[40..88]);
         h = hash(&[&h, &out[40..88]]);
-        let (c, k) = kdf2(&chaining, &self.static_shared);
+        let (c, key) = kdf2(&chaining, &self.static_shared);
         chaining = c;
-        key = k;
         out[88..100].copy_from_slice(&timestamp);
         seal(&key, &h, &mut out[88..116]);
         h = hash(&[&h, &out[88..116]]);
-        shared.zeroize();
-        key.zeroize();
         let mac1 = self.macs(out, now);
         let started = match &self.initiation {
             Some(old) if now.saturating_sub(old.started) < REKEY_ATTEMPT_TIME => old.started,
@@ -509,16 +512,17 @@ impl Tunnel {
     ) -> Result<Received<'d>, WgError> {
         let sender = u32_at(message, 4);
         let initiator_ephemeral: [u8; 32] = message[8..40].try_into().unwrap();
-        let mut chaining = hash(&[CONSTRUCTION]);
-        let mut h = hash(&[&chaining, IDENTIFIER]);
+        let mut chaining = Key::new(hash(&[CONSTRUCTION]));
+        let mut h = hash(&[&chaining[..], IDENTIFIER]);
         h = hash(&[&h, &self.public]);
         chaining = kdf1(&chaining, &initiator_ephemeral);
         h = hash(&[&h, &initiator_ephemeral]);
-        let shared = self
-            .private
-            .diffie_hellman(&initiator_ephemeral)
-            .map_err(|_| WgError::Unauthentic)?;
-        let (c, key) = kdf2(&chaining, &shared);
+        let shared = Key::new(
+            self.private
+                .diffie_hellman(&initiator_ephemeral)
+                .map_err(|_| WgError::Unauthentic)?,
+        );
+        let (c, key) = kdf2(&chaining, &shared[..]);
         chaining = c;
         let static_sealed: [u8; 48] = message[40..88].try_into().unwrap();
         let mut static_key = static_sealed;
@@ -551,20 +555,25 @@ impl Tunnel {
         reply[12..44].copy_from_slice(&ephemeral_public);
         chaining = kdf1(&chaining, &ephemeral_public);
         h = hash(&[&h, &ephemeral_public]);
-        let ee = ephemeral
-            .diffie_hellman(&initiator_ephemeral)
-            .map_err(|_| WgError::Unauthentic)?;
-        chaining = kdf1(&chaining, &ee);
-        let se = ephemeral
-            .diffie_hellman(&self.peer_public)
-            .map_err(|_| WgError::Unauthentic)?;
-        chaining = kdf1(&chaining, &se);
+        let ee = Key::new(
+            ephemeral
+                .diffie_hellman(&initiator_ephemeral)
+                .map_err(|_| WgError::Unauthentic)?,
+        );
+        chaining = kdf1(&chaining, &ee[..]);
+        let se = Key::new(
+            ephemeral
+                .diffie_hellman(&self.peer_public)
+                .map_err(|_| WgError::Unauthentic)?,
+        );
+        chaining = kdf1(&chaining, &se[..]);
         let (c, tau, key) = kdf3(&chaining, &self.psk);
         chaining = c;
-        h = hash(&[&h, &tau]);
+        h = hash(&[&h, &tau[..]]);
         seal(&key, &h, &mut reply[44..60]);
         let (initiator_send, initiator_receive) = kdf2(&chaining, &[]);
-        let _ = self.macs(&mut reply[..RESPONSE_LEN], now);
+        let mac1 = self.macs(&mut reply[..RESPONSE_LEN], now);
+        self.response = Some((local_index, mac1));
         self.next = Some(Session {
             local_index,
             remote_index: sender,
@@ -589,19 +598,22 @@ impl Tunnel {
         let responder_ephemeral: [u8; 32] = message[12..44].try_into().unwrap();
         let mut chaining = kdf1(&initiation.chaining, &responder_ephemeral);
         let mut h = hash(&[&initiation.hash, &responder_ephemeral]);
-        let ee = initiation
-            .ephemeral
-            .diffie_hellman(&responder_ephemeral)
-            .map_err(|_| WgError::Unauthentic)?;
-        chaining = kdf1(&chaining, &ee);
-        let se = self
-            .private
-            .diffie_hellman(&responder_ephemeral)
-            .map_err(|_| WgError::Unauthentic)?;
-        chaining = kdf1(&chaining, &se);
+        let ee = Key::new(
+            initiation
+                .ephemeral
+                .diffie_hellman(&responder_ephemeral)
+                .map_err(|_| WgError::Unauthentic)?,
+        );
+        chaining = kdf1(&chaining, &ee[..]);
+        let se = Key::new(
+            self.private
+                .diffie_hellman(&responder_ephemeral)
+                .map_err(|_| WgError::Unauthentic)?,
+        );
+        chaining = kdf1(&chaining, &se[..]);
         let (c, tau, key) = kdf3(&chaining, &self.psk);
         chaining = c;
-        h = hash(&[&h, &tau]);
+        h = hash(&[&h, &tau[..]]);
         let mut empty: [u8; 16] = message[44..60].try_into().unwrap();
         open(&key, &h, &mut empty)?;
         let (send, receive) = kdf2(&chaining, &[]);
@@ -622,21 +634,35 @@ impl Tunnel {
         Ok(Received::Nothing)
     }
 
-    /// A cookie reply to the initiation this end sent last (§5.4.7).
+    /// A cookie reply (§5.4.7), to the initiation this end sent last or to its last response, bound to its MAC1. The
+    /// cookie goes on the next handshake message this end sends; an initiation's sent again with it at once.
     fn on_cookie<'d>(&mut self, now: u64, message: &mut [u8]) -> Result<Received<'d>, WgError> {
         let receiver = u32_at(message, 4);
-        let Some(initiation) = self.initiation.as_ref().filter(|i| i.local_index == receiver) else {
-            return Err(WgError::UnknownIndex);
-        };
+        let initiation = self
+            .initiation
+            .as_ref()
+            .filter(|i| i.local_index == receiver)
+            .map(|i| i.mac1);
+        let response = self
+            .response
+            .filter(|(index, _)| *index == receiver)
+            .map(|(_, mac1)| mac1);
+        let mac1 = initiation.or(response).ok_or(WgError::UnknownIndex)?;
         let nonce: [u8; 24] = message[8..32].try_into().unwrap();
-        let mac1 = initiation.mac1;
         xaead(&self.cookie_from_peer, &nonce, &mac1, &mut message[32..64], false)?;
         self.cookie = Some((message[32..48].try_into().unwrap(), now));
-        // Sent again at the next tick, with MAC2.
-        if let Some(initiation) = self.initiation.as_mut() {
+        if initiation.is_some()
+            && let Some(initiation) = self.initiation.as_mut()
+        {
             initiation.resend = true;
         }
         Ok(Received::Nothing)
+    }
+
+    /// Whether a cookie from the peer is held, for tests.
+    #[cfg(test)]
+    fn has_cookie(&self) -> bool {
+        self.cookie.is_some()
     }
 
     fn on_data<'d>(&mut self, now: u64, message: &'d mut [u8]) -> Result<Received<'d>, WgError> {

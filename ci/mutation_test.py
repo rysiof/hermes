@@ -2952,6 +2952,8 @@ MUTATIONS = [
  ('proto3: LoRaWAN ChMaskCntl 6 not all channels', 'kernel/crypto/src/lorawan/mod.rs', '6 => (true, DEFINED_CHANNELS),', '6 => (true, mask),', '//kernel/crypto:crypto_test'),
  ('proto3: LoRaWAN unknown ChMaskCntl taken', 'kernel/crypto/src/lorawan/mod.rs', '_ => (false, mask),', '_ => (mask != 0, mask),', '//kernel/crypto:crypto_test'),
  ('proto3: LoRaWAN oversized frame not refused', 'kernel/crypto/src/lorawan/mod.rs', '    if frame.len() > MAX_FRAME {\n        return Err(LoraError::TooLong);', '    if false {\n        return Err(LoraError::TooLong);', '//kernel/crypto:crypto_test'),
+ ('proto3: WireGuard endpoint not roamed on authentic data, by Linux', 'kernel/src/net/wireguard.rs', '            Ok(Received::Packet(packet)) => {\n                self.endpoint = from;', '            Ok(Received::Packet(packet)) => {', '//tests/net:wireguard_qemu_x86_64'),
+ ('proto3: WireGuard cookie reply to a response not taken', 'kernel/crypto/src/wireguard/mod.rs', 'let mac1 = initiation.or(response).ok_or(WgError::UnknownIndex)?;', 'let mac1 = initiation.ok_or(WgError::UnknownIndex)?;', '//kernel/crypto:crypto_test'),
 ]
 
 def host_test_limit(target):

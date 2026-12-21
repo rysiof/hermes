@@ -298,3 +298,45 @@ fn the_timers() {
 }
 
 extern crate std;
+
+/// An initiator under load answers a response without MAC2 with a cookie reply, which the responder takes for its
+/// next handshake message (§5.4.7).
+#[test]
+fn a_cookie_reply_to_a_response() {
+    let (mut initiator, mut responder) = pair();
+    initiator.set_under_load(true);
+    let mut initiation = [0; INITIATION_LEN];
+    initiator.initiate(0, timestamp(1), random(1)[..36].try_into().unwrap(), &mut initiation);
+    let mut reply = [0; INITIATION_LEN];
+    let Ok(Received::Reply(length)) = responder.receive(0, SOURCE, &mut initiation, random(2), &mut reply) else {
+        panic!("no response");
+    };
+    let mut cookie = [0; INITIATION_LEN];
+    assert_eq!(
+        initiator.receive(0, SOURCE, &mut reply[..length], random(3), &mut cookie),
+        Err(WgError::NeedsCookie)
+    );
+    assert!(!responder.has_cookie());
+    let mut ignored = [0; INITIATION_LEN];
+    assert_eq!(
+        responder.receive(0, SOURCE, &mut cookie[..COOKIE_LEN], random(4), &mut ignored),
+        Ok(Received::Nothing)
+    );
+    assert!(responder.has_cookie());
+    // Bound to that response's MAC1: the same cookie reply, its MAC1 changed, isn't taken.
+    let (mut initiator, mut responder) = pair();
+    initiator.set_under_load(true);
+    initiator.initiate(0, timestamp(1), random(1)[..36].try_into().unwrap(), &mut initiation);
+    let Ok(Received::Reply(length)) = responder.receive(0, SOURCE, &mut initiation, random(2), &mut reply) else {
+        panic!("no response");
+    };
+    let _ = initiator.receive(0, SOURCE, &mut reply[..length], random(3), &mut cookie);
+    responder.response = responder.response.map(|(index, mut mac1)| {
+        mac1[0] ^= 1;
+        (index, mac1)
+    });
+    assert_eq!(
+        responder.receive(0, SOURCE, &mut cookie[..COOKIE_LEN], random(4), &mut ignored),
+        Err(WgError::Unauthentic)
+    );
+}
