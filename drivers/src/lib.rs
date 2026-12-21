@@ -61,6 +61,8 @@ pub mod otp;
 #[cfg(CONFIG_PCIE)]
 pub mod pcie;
 pub mod power_domain;
+#[cfg(CONFIG_PS2)]
+pub mod ps2;
 pub mod ptp_clock;
 #[cfg(CONFIG_PWM)]
 pub mod pwm;

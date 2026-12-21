@@ -85,6 +85,40 @@
             interrupts = <3 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
+        /* The keyboard controller, and what QEMU puts on its two ports. Always on the machine, and off here:
+         * starting it resets both, and takes ISA's lines 1 and 12. */
+        ps2: i8042@60 {
+            compatible = "intel,i8042";
+            status = "disabled";
+            reg = <0x60 0x1>, <0x64 0x1>;
+            interrupt-parent = <&ioapic>;
+            interrupts = <1 HERMES_IRQ_PRIO_DEFAULT>, <12 HERMES_IRQ_PRIO_DEFAULT>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+
+            ps2_kbd: port@0 {
+                compatible = "intel,i8042-port";
+                status = "disabled";
+                reg = <0>;
+
+                kbd0: keyboard {
+                    compatible = "hermes,ps2-keyboard";
+                    status = "disabled";
+                };
+            };
+
+            ps2_aux: port@1 {
+                compatible = "intel,i8042-port";
+                status = "disabled";
+                reg = <1>;
+
+                mouse0: mouse {
+                    compatible = "hermes,ps2-mouse";
+                    status = "disabled";
+                };
+            };
+        };
+
         ioapic: interrupt-controller@fec00000 {
             compatible = "intel,ioapic";
             reg = <0xfec00000 0x1000>;

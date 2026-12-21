@@ -1,0 +1,19 @@
+&ps2 {
+    status = "okay";
+};
+
+&ps2_kbd {
+    status = "okay";
+};
+
+&kbd0 {
+    status = "okay";
+};
+
+&ps2_aux {
+    status = "okay";
+};
+
+&mouse0 {
+    status = "okay";
+};

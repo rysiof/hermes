@@ -144,6 +144,8 @@ pub mod pcie;
 pub mod pm;
 #[cfg(CONFIG_POLL)]
 pub mod poll;
+#[cfg(CONFIG_PS2)]
+pub mod ps2;
 #[cfg(CONFIG_TRUSTED_EXECUTION_NONSECURE)]
 pub mod psa;
 #[cfg(CONFIG_PTP)]
