@@ -720,10 +720,11 @@ unsafe impl Arch for Cpu {
         #[cfg(CONFIG_MM)]
         // SAFETY: interrupts are masked and nothing's using this yet.
         unsafe {
+            let stacks = (&raw mut DOUBLE_FAULT_STACKS).cast::<DoubleFaultStack>();
+            let tss = (&raw mut TSS).cast::<Tss>();
             for cpu in 0..CPUS {
-                let stack = (&raw mut DOUBLE_FAULT_STACKS).cast::<DoubleFaultStack>().add(cpu);
-                let top = stack as u64 + size_of::<DoubleFaultStack>() as u64;
-                (&raw mut TSS[cpu].ist).cast::<u64>().write_unaligned(top);
+                let top = stacks.add(cpu) as u64 + size_of::<DoubleFaultStack>() as u64;
+                (&raw mut (*tss.add(cpu)).ist).cast::<u64>().write_unaligned(top);
             }
         }
         let gdt = &raw mut GDT;
