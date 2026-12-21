@@ -83,7 +83,7 @@ impl Network {
             crypt_payload(key, false, self.dev_addr, self.fcnt_down, &mut data);
             frame.extend(data);
         }
-        let m = frame_mic(&self.nwk, false, self.dev_addr, self.fcnt_down, &frame);
+        let m = frame_mic(&self.nwk, false, self.dev_addr, self.fcnt_down, &frame).unwrap();
         frame.extend_from_slice(&m);
         self.fcnt_down += 1;
         frame
@@ -93,7 +93,7 @@ impl Network {
     fn uplink(&self, frame: &[u8], fcnt: u32) -> (u8, Vec<u8>, Vec<u8>) {
         let length = frame.len();
         assert_eq!(
-            frame_mic(&self.nwk, true, self.dev_addr, fcnt, &frame[..length - 4]),
+            frame_mic(&self.nwk, true, self.dev_addr, fcnt, &frame[..length - 4]).unwrap(),
             frame[length - 4..]
         );
         let fopts = usize::from(frame[5] & 0x0f);
@@ -181,11 +181,11 @@ fn link_adr_req_is_taken_and_answered() {
     let mut device = Device::new(identity(), None);
     let network = &mut Network::accept(&mut device);
     // DR5, TX power 2, channels 0 to 2 and 4, NbTrans 1.
-    let mut down = network.downlink(false, &[CID_LINK_ADR, 0x52, 0x17, 0x00, 0x01], None, &[]);
+    let mut down = network.downlink(false, &[CID_LINK_ADR, 0x52, 0x05, 0x00, 0x01], None, &[]);
     device.downlink(&mut down).unwrap();
     assert_eq!(
         (device.data_rate(), device.tx_power(), device.channel_mask()),
-        (5, 2, 0x17)
+        (5, 2, 0x05)
     );
     let mut out = [0; MAX_FRAME];
     let (length, _) = device.uplink(1, b"x", false, &mut out).unwrap();
@@ -196,7 +196,7 @@ fn link_adr_req_is_taken_and_answered() {
     device.downlink(&mut down).unwrap();
     assert_eq!(
         (device.data_rate(), device.tx_power(), device.channel_mask()),
-        (5, 2, 0x17)
+        (5, 2, 0x05)
     );
     let (length, _) = device.uplink(1, b"x", false, &mut out).unwrap();
     assert_eq!(network.uplink(&out[..length], 1).1, [CID_LINK_ADR, 0x05]);
@@ -233,4 +233,60 @@ fn adr_ack_req_after_the_limit_and_backing_off() {
     let mut down = network.downlink(false, &[], None, &[]);
     device.downlink(&mut down).unwrap();
     assert_eq!(send(&mut device, network) & FCTRL_ADR_ACK_REQ, 0);
+}
+
+/// MAC commands in FOpts and on port 0 both: discarded, and the counter not moved (LoRaWAN 1.0.3 §4.3.1.6).
+#[test]
+fn fopts_with_port_0_are_discarded() {
+    let mut device = Device::new(identity(), None);
+    let network = &mut Network::accept(&mut device);
+    let mut down = network.downlink(
+        false,
+        &[CID_LINK_ADR, 0x50, 0x07, 0x00, 0x01],
+        Some(0),
+        &[CID_LINK_ADR, 0x50, 0x07, 0x00, 0x01],
+    );
+    assert_eq!(device.downlink(&mut down), Err(LoraError::Malformed));
+    assert_eq!(device.data_rate(), 0);
+    let mut next = network.downlink(false, &[], Some(0), &[CID_LINK_ADR, 0x50, 0x07, 0x00, 0x01]);
+    assert_eq!(device.downlink(&mut next).unwrap().fcnt, 1);
+    assert_eq!(device.data_rate(), 5);
+}
+
+/// LinkADRReq's ChMaskCntl: 6 turns every channel there is on whatever the mask; 0 refuses channels that aren't there;
+/// others are refused, and nothing of a refused request is done.
+#[test]
+fn link_adr_req_channel_mask_control() {
+    let mut device = Device::new(identity(), None);
+    let network = &mut Network::accept(&mut device);
+    let mut out = [0; MAX_FRAME];
+    let mut fcnt = 0;
+    let mut ask = |device: &mut Device, network: &mut Network, mask: u16, redundancy: u8| {
+        let mask = mask.to_le_bytes();
+        let mut down = network.downlink(false, &[CID_LINK_ADR, 0x31, mask[0], mask[1], redundancy], None, &[]);
+        device.downlink(&mut down).unwrap();
+        let (length, _) = device.uplink(1, b"x", false, &mut out).unwrap();
+        let answer = network.uplink(&out[..length], fcnt).1;
+        fcnt += 1;
+        answer
+    };
+    assert_eq!(ask(&mut device, network, 0x0001, 0x01), [CID_LINK_ADR, 0x07]);
+    assert_eq!(device.channel_mask(), 0x0001);
+    // ChMaskCntl 6: all on, the mask ignored.
+    assert_eq!(ask(&mut device, network, 0x0000, 0x61), [CID_LINK_ADR, 0x07]);
+    assert_eq!(device.channel_mask(), DEFINED_CHANNELS);
+    // A channel that isn't there, or ChMaskCntl 1: refused, and nothing changed.
+    assert_eq!(ask(&mut device, network, 0x0009, 0x01), [CID_LINK_ADR, 0x06]);
+    assert_eq!(ask(&mut device, network, 0x0001, 0x11), [CID_LINK_ADR, 0x06]);
+    assert_eq!(device.channel_mask(), DEFINED_CHANNELS);
+}
+
+/// A frame bigger than any LoRaWAN frame is refused, not a panic.
+#[test]
+fn an_oversized_downlink_is_refused() {
+    let mut device = Device::new(identity(), None);
+    let _network = Network::accept(&mut device);
+    let mut huge = std::vec![0x60u8; 600];
+    huge[1..5].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+    assert_eq!(device.downlink(&mut huge), Err(LoraError::TooLong));
 }

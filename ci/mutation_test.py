@@ -2948,6 +2948,10 @@ MUTATIONS = [
  ('proto3: SSH no login grace: a silent client holds the server', 'kernel/src/shell/ssh.rs', 'if ssh.user().is_none() && grace.passed() {', 'if false && ssh.user().is_none() && grace.passed() {', '//tests/net:ssh_qemu_x86_64'),
  ('proto3: HTTP/2 local resets not told to the handler', 'kernel/kcore/src/net/http2/mod.rs', '        self.close(slot);\n        handler.reset(id, code);', '        self.close(slot);', '//kernel/kcore:kcore_proto3_test'),
  ('proto3: HTTP/2 a 1xx response taken as the final one', 'kernel/kcore/src/net/http2/mod.rs', 'self.informational = value.first() == Some(&b\'1\');', 'self.informational = false;', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: LoRaWAN FOpts with FPort 0 taken', 'kernel/crypto/src/lorawan/mod.rs', 'if fopts_length > 0 && 8 + fopts_length < length - 4 && frame[8 + fopts_length] == 0 {', 'if false && fopts_length > 0 {', '//kernel/crypto:crypto_test'),
+ ('proto3: LoRaWAN ChMaskCntl 6 not all channels', 'kernel/crypto/src/lorawan/mod.rs', '6 => (true, DEFINED_CHANNELS),', '6 => (true, mask),', '//kernel/crypto:crypto_test'),
+ ('proto3: LoRaWAN unknown ChMaskCntl taken', 'kernel/crypto/src/lorawan/mod.rs', '_ => (false, mask),', '_ => (mask != 0, mask),', '//kernel/crypto:crypto_test'),
+ ('proto3: LoRaWAN oversized frame not refused', 'kernel/crypto/src/lorawan/mod.rs', '    if frame.len() > MAX_FRAME {\n        return Err(LoraError::TooLong);', '    if false {\n        return Err(LoraError::TooLong);', '//kernel/crypto:crypto_test'),
 ]
 
 def host_test_limit(target):

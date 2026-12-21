@@ -50,6 +50,8 @@ pub const MAX_FRAME: usize = 255;
 /// EU868's data rates DR0 (SF12) to DR5 (SF7), and TX powers 0 to 7.
 pub const MAX_DATA_RATE: u8 = 5;
 pub const MAX_TX_POWER: u8 = 7;
+/// The channels there are: EU868's three join channels, as no NewChannelReq is taken to add more.
+pub const DEFINED_CHANNELS: u16 = 0x0007;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LoraError {
@@ -156,7 +158,10 @@ fn crypt_payload(key: &[u8; 16], uplink: bool, dev_addr: u32, fcnt: u32, data: &
 }
 
 /// A data frame's MIC (§4.4): over B0 and the frame.
-fn frame_mic(key: &[u8; 16], uplink: bool, dev_addr: u32, fcnt: u32, frame: &[u8]) -> [u8; 4] {
+fn frame_mic(key: &[u8; 16], uplink: bool, dev_addr: u32, fcnt: u32, frame: &[u8]) -> Result<[u8; 4], LoraError> {
+    if frame.len() > MAX_FRAME {
+        return Err(LoraError::TooLong);
+    }
     let mut message = [0u8; 16 + MAX_FRAME];
     message[0] = 0x49;
     message[5] = u8::from(!uplink);
@@ -164,7 +169,7 @@ fn frame_mic(key: &[u8; 16], uplink: bool, dev_addr: u32, fcnt: u32, frame: &[u8
     message[10..14].copy_from_slice(&fcnt.to_le_bytes());
     message[15] = frame.len() as u8;
     message[16..16 + frame.len()].copy_from_slice(frame);
-    mic(key, &message[..16 + frame.len()])
+    Ok(mic(key, &message[..16 + frame.len()]))
 }
 
 impl Device {
@@ -186,7 +191,7 @@ impl Device {
             adr_ack_count: 0,
             data_rate: 0,
             tx_power: 0,
-            channel_mask: 0x0007,
+            channel_mask: DEFINED_CHANNELS,
         }
     }
 
@@ -344,7 +349,7 @@ impl Device {
             session.dev_addr,
             self.fcnt_up,
             &out[..length - 4],
-        );
+        )?;
         out[length - 4..length].copy_from_slice(&mic);
         let rx1 = session.rx1_delay;
         self.fcnt_up += 1;
@@ -389,12 +394,12 @@ impl Device {
                 }
             }
         };
-        let mic = frame_mic(&session.nwk_s_key, false, session.dev_addr, fcnt, &frame[..length - 4]);
+        let mic = frame_mic(&session.nwk_s_key, false, session.dev_addr, fcnt, &frame[..length - 4])?;
         if !crate::ct::eq(&mic, &frame[length - 4..]) {
             // Authentic for the counter as it was sent, not past the last: a replay, and as such no further use.
             if let Some(last) = self.fcnt_down {
                 let same = (last & 0xffff_0000) | low;
-                let mic = frame_mic(&session.nwk_s_key, false, session.dev_addr, same, &frame[..length - 4]);
+                let mic = frame_mic(&session.nwk_s_key, false, session.dev_addr, same, &frame[..length - 4])?;
                 if same <= last && crate::ct::eq(&mic, &frame[length - 4..]) {
                     return Err(LoraError::Replay);
                 }
@@ -404,6 +409,10 @@ impl Device {
         let fctrl = frame[5];
         let fopts_length = usize::from(fctrl & 0x0f);
         if 8 + fopts_length > length - 4 {
+            return Err(LoraError::Malformed);
+        }
+        // MAC commands in FOpts and on port 0 both: the frame is discarded (§4.3.1.6).
+        if fopts_length > 0 && 8 + fopts_length < length - 4 && frame[8 + fopts_length] == 0 {
             return Err(LoraError::Malformed);
         }
         self.fcnt_down = Some(fcnt);
@@ -449,10 +458,18 @@ impl Device {
                     let data_rate = commands[1] >> 4;
                     let tx_power = commands[1] & 0x0f;
                     let mask = u16::from_le_bytes([commands[2], commands[3]]);
+                    let control = (commands[4] >> 4) & 0x07;
                     // Each part's acknowledged only if it can be done, and none is done unless all can (§5.3).
                     let power_ok = tx_power <= MAX_TX_POWER || tx_power == 0x0f;
                     let rate_ok = data_rate <= MAX_DATA_RATE || data_rate == 0x0f;
-                    let mask_ok = mask != 0 && mask & !0x00ff == 0;
+                    // EU868's ChMaskCntl (Regional Parameters RP002 §5.1.5): 0, the mask is of channels 0 to 15,
+                    // and may only turn on channels there are; 6, every channel there is is on, whatever the mask;
+                    // anything else is refused.
+                    let (mask_ok, mask) = match control {
+                        0 => (mask != 0 && mask & !DEFINED_CHANNELS == 0, mask),
+                        6 => (true, DEFINED_CHANNELS),
+                        _ => (false, mask),
+                    };
                     if power_ok && rate_ok && mask_ok {
                         if data_rate != 0x0f {
                             self.data_rate = data_rate;
