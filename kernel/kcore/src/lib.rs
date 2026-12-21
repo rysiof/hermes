@@ -84,6 +84,7 @@ pub mod pcie;
 pub mod pm;
 pub mod poll;
 pub mod preempt;
+pub mod ps2;
 pub mod ptp;
 pub mod pwm;
 pub mod qdec;
