@@ -1,6 +1,7 @@
 /* <stdlib.h>, but for the heap, which is lib/c/src/heap.rs on the kernel's. */
 #include <ctype.h>
 #include <errno.h>
+#include <hermes.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <stdint.h>
@@ -11,17 +12,66 @@
 
 #include "internal.h"
 
-/* exit's work, as the C standard orders it: atexit's functions last registered first, then streams. */
-#define ATEXIT_MAX 32
-static void (*atexit_functions[ATEXIT_MAX])(void);
-static int atexit_count;
+/* exit's work, as the C standard orders it: atexit's functions last registered first, then streams.
+ *
+ * One list for atexit and __cxa_atexit, which is how C++ has the destructors of static objects run: the
+ * compiler registers each as its object's constructor finishes, so that they run in the reverse of that,
+ * in among atexit's own, as the C++ standard orders it. The first 32 are here, as C asks for at least; any
+ * more are in blocks from the heap, a program with many static objects being what needs them. */
+#define ATEXIT_BLOCK 32
+struct exit_function {
+    void (*function)(void *);
+    void *argument;
+};
+struct exit_block {
+    struct exit_block *previous;
+    int count;
+    struct exit_function functions[ATEXIT_BLOCK];
+};
+static struct exit_block first_exit_block;
+static struct exit_block *exit_block = &first_exit_block;
+static hermes_mutex_t exit_lock = HERMES_MUTEX_INIT;
 
-int atexit(void (*function)(void)) {
-    if (atexit_count == ATEXIT_MAX) {
-        return -1;
+int __cxa_atexit(void (*function)(void *), void *argument, void *dso) {
+    (void)dso;
+    int result = 0;
+    hermes_mutex_lock(&exit_lock, HERMES_FOREVER);
+    if (exit_block->count == ATEXIT_BLOCK) {
+        struct exit_block *block = calloc(1, sizeof(*block));
+        if (block == NULL) {
+            result = -1;
+        } else {
+            block->previous = exit_block;
+            exit_block = block;
+        }
     }
-    atexit_functions[atexit_count++] = function;
-    return 0;
+    if (result == 0) {
+        struct exit_function *entry = &exit_block->functions[exit_block->count++];
+        entry->function = function;
+        entry->argument = argument;
+    }
+    hermes_mutex_unlock(&exit_lock);
+    return result;
+}
+
+static void call_atexit_function(void *function) { ((void (*)(void))function)(); }
+
+int atexit(void (*function)(void)) { return __cxa_atexit(call_atexit_function, (void *)function, NULL); }
+
+/* The last one registered that hasn't run, taken off the list, so that one registered by the function
+ * itself is next. False when there are none left. */
+static int take_exit_function(struct exit_function *out) {
+    int found = 0;
+    hermes_mutex_lock(&exit_lock, HERMES_FOREVER);
+    while (exit_block->count == 0 && exit_block->previous != NULL) {
+        exit_block = exit_block->previous;
+    }
+    if (exit_block->count > 0) {
+        *out = exit_block->functions[--exit_block->count];
+        found = 1;
+    }
+    hermes_mutex_unlock(&exit_lock);
+    return found;
 }
 
 /* What exit does instead of ending the image, if something's set it: a harness running several programs in
@@ -33,8 +83,9 @@ void exit(int status) {
     if (__hermes_exit_hook != NULL) {
         __hermes_exit_hook(status);
     }
-    while (atexit_count > 0) {
-        atexit_functions[--atexit_count]();
+    struct exit_function next;
+    while (take_exit_function(&next)) {
+        next.function(next.argument);
     }
     fflush(NULL);
     __hermes_exit(status);
