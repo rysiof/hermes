@@ -115,7 +115,7 @@ fn owner_of(space: Space) -> u16 {
 
 /// The page tables, for the policy that chooses who goes.
 struct Hardware {
-    /// Some page's entry says less than it did, which other CPUs' TLBs don't know yet.
+    /// Some page's entry was changed to say less than it did.
     cleared: bool,
 }
 
@@ -137,15 +137,15 @@ impl PageHardware for Hardware {
 
 /// Who goes next, by the policy, which may clear pages' accessed bits as it looks. A CPU that still
 /// had one of those in its TLB would go on using the page without the entry ever saying so again, and
-/// the policy would take the busiest page for the idlest, so they're all told before anything's chosen
-/// on what the entries say next.
+/// the policy would take the busiest page for the idlest. Nobody's told here, as whoever's chosen is
+/// evicted in the same hold of the lock, and [`evict`] tells every CPU to forget everything: by the
+/// time anything's chosen again, each has had to walk the tables for whatever it's used since.
 fn choose_victim(guard: &mut KernelGuard) -> Victim {
     let mut hardware = Hardware { cleared: false };
     let state = STATE.get(&mut guard.token);
     let victim = state.pager.choose_victim(&mut hardware);
     if hardware.cleared {
         state.last_spurious = None;
-        forget_elsewhere(guard);
     }
     victim
 }
