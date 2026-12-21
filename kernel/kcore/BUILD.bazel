@@ -148,6 +148,7 @@ rust_test(
     args = [
         "ps2::",
         "storage::ahci::",
+        "tpm::",
     ],
     crate = ":kcore",
     edition = "2024",

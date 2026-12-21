@@ -121,6 +121,7 @@ pub mod thread_usage;
 pub mod timeout;
 pub mod timeutil;
 pub mod timing;
+pub mod tpm;
 pub mod trace;
 pub mod uart;
 pub mod usb;
