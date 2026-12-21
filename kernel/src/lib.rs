@@ -179,6 +179,8 @@ pub mod smp;
 pub mod spi;
 #[cfg(CONFIG_ARCH_STACKWALK)]
 pub mod stackwalk;
+#[cfg(CONFIG_STATIC_INIT_GNU)]
+mod static_init;
 pub mod stats;
 mod stats_macros;
 #[cfg(CONFIG_STORAGE)]

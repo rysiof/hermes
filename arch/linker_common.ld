@@ -66,6 +66,13 @@ SECTIONS
         __start_hermes_settings = .;
         KEEP(*(hermes_settings))
         __stop_hermes_settings = .;
+        /* What C++ and C leave to be called before main, in the order they're to be called in: those
+         * with a priority by it, then the rest as linked. With STATIC_INIT_GNU, the kernel calls them. */
+        . = ALIGN(8);
+        __init_array_start = .;
+        KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))
+        KEEP(*(.init_array))
+        __init_array_end = .;
         . = ALIGN(4096);
         __rodata_end = .;
     } > ROM
