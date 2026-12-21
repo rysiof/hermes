@@ -420,6 +420,46 @@ config VIRTIO_RNG
 	default y
 	depends on VIRTIO && DT_HAS_VIRTIO_DEVICE4_ENABLED
 
+config TPM
+	bool "TPM 2.0 devices"
+	default y
+	depends on DT_HAS_TCG_TPM_TIS_MMIO_ENABLED
+	help
+	  TPMs as a class: Startup, GetRandom, PCR_Extend and PCR_Read in
+	  the SHA-256 bank, and Shutdown. Not in Zephyr, which has no TPM
+	  driver of any kind; the names are this tree's.
+
+config TPM_TIS
+	bool "TPM 2.0 behind the TIS FIFO interface in memory"
+	default y
+	depends on TPM && DT_HAS_TCG_TPM_TIS_MMIO_ENABLED
+	help
+	  The PC Client's FIFO interface, locality 0, polled: QEMU's tpm-tis
+	  on a PC and tpm-tis-device on Arm's virt.
+
+config TPM_TIS_TIMEOUT_MS
+	int "How long a TPM may take over anything, in milliseconds"
+	range 1 60000
+	default 2000
+	depends on TPM_TIS
+	help
+	  The most that's waited for the locality, for the FIFO, and for a
+	  command to run, each on its own. A command still running after it
+	  is cancelled.
+
+config TPM_TIS_POLL_USEC
+	int "How long between looks at a TPM's status, in microseconds"
+	range 1 10000
+	default 50
+	depends on TPM_TIS
+
+config ENTROPY_TPM
+	bool "A TPM's random number generator as an entropy source"
+	default y
+	depends on TPM && DT_HAS_HERMES_TPM_ENTROPY_ENABLED
+	help
+	  TPM2_GetRandom, through the TPM the node is a child of.
+
 config ENTROPY_SIM
 	bool "Simulated entropy, which is not cryptographic"
 	default y

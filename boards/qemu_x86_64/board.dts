@@ -262,6 +262,18 @@
             interrupts = <20 HERMES_IRQ_PRIO_DEFAULT>;
         };
 
+        /* With `-device tpm-tis` and a `-tpmdev`: a TPM 2.0 behind the TIS interface, where a PC has it.
+         * Locality 0's registers. */
+        tpm0: tpm@fed40000 {
+            compatible = "tcg,tpm-tis-mmio";
+            status = "disabled";
+            reg = <0xfed40000 0x1000>;
+
+            tpm_rng: entropy {
+                compatible = "hermes,tpm-entropy";
+            };
+        };
+
         /* The selector, the data port and, from 0x514, the DMA address. */
         hwinfo0: fw-cfg@510 {
             compatible = "qemu,fw-cfg-ioport";

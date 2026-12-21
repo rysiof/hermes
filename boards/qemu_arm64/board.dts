@@ -236,6 +236,18 @@
         #size-cells = <1>;
         ranges;
 
+        /* With `-device tpm-tis-device` and a `-tpmdev`: a TPM 2.0 behind the TIS interface, the first thing on
+         * virt's platform bus, which starts here. Locality 0's registers. */
+        tpm0: tpm@c000000 {
+            compatible = "tcg,tpm-tis-mmio";
+            status = "disabled";
+            reg = <0xc000000 0x1000>;
+
+            tpm_rng: entropy {
+                compatible = "hermes,tpm-entropy";
+            };
+        };
+
         uart0: serial@9000000 {
             compatible = "arm,pl011";
             reg = <0x9000000 0x1000>;
