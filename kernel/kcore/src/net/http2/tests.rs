@@ -687,3 +687,124 @@ fn a_client_and_a_server_of_this_modules() {
     assert_eq!(client.stream_state(1), StreamState::Closed);
     assert!(client.settings_acknowledged() && server.settings_acknowledged());
 }
+
+/// A client that's had a server's SETTINGS, with one request open: the client, what it heard, and the server's
+/// encoder.
+fn open_client() -> (Server, Recorder, hpack::Encoder<4096>) {
+    let mut client: Server = Connection::client(buffers());
+    let mut recorder = Recorder::default();
+    let hello = frame(FrameType::Settings, 0, 0, &[]);
+    assert_eq!(client.receive(&hello, &mut recorder), Ok(hello.len()));
+    let stream = client
+        .open(
+            &[
+                (b":method", b"GET"),
+                (b":scheme", b"http"),
+                (b":path", b"/"),
+                (b":authority", b"h"),
+            ],
+            true,
+        )
+        .unwrap();
+    assert_eq!(stream, 1);
+    frames_of(&mut client);
+    (client, recorder, hpack::Encoder::new(true))
+}
+
+fn response_block(encoder: &mut hpack::Encoder<4096>, status: &str) -> Vec<u8> {
+    let mut buffer = vec![0; 256];
+    let mut out = hpack::Out::new(&mut buffer);
+    encoder
+        .encode([(&b":status"[..], status.as_bytes(), Indexing::Incremental)], &mut out)
+        .unwrap();
+    let length = out.len();
+    buffer.truncate(length);
+    buffer
+}
+
+/// A stream this end resets for something the peer did is the handler's to hear of, as a reset from the peer is,
+/// and the connection goes on: here a WINDOW_UPDATE of 0 on a client's request.
+#[test]
+fn local_resets_are_told_to_the_handler() {
+    let (mut client, mut heard, mut encoder) = open_client();
+    client
+        .receive(&frame(FrameType::WindowUpdate, 0, 1, &[0, 0, 0, 0]), &mut heard)
+        .unwrap();
+    assert_eq!(rst_code(&frames_of(&mut client), 1), Some(ErrorCode::Protocol));
+    assert_eq!(heard.0, vec![Event::Reset(1, ErrorCode::Protocol)]);
+    assert!(client.is_open());
+    // Another request on the same connection is answered.
+    let stream = client
+        .open(
+            &[
+                (b":method", b"GET"),
+                (b":scheme", b"http"),
+                (b":path", b"/2"),
+                (b":authority", b"h"),
+            ],
+            true,
+        )
+        .unwrap();
+    let block = response_block(&mut encoder, "200");
+    client
+        .receive(
+            &frame(FrameType::Headers, FLAG_END_HEADERS | FLAG_END_STREAM, stream, &block),
+            &mut heard,
+        )
+        .unwrap();
+    assert!(heard.0.contains(&Event::Headers(stream, true)));
+    // The same on a server, and for the other kinds of local reset: a window past 2^31-1, PRIORITY of the wrong
+    // length, HEADERS and DATA on a stream the peer had ended.
+    for (kind, payload) in [
+        (FrameType::WindowUpdate, 0x7fff_ffffu32.to_be_bytes().to_vec()),
+        (FrameType::Priority, vec![0; 4]),
+        (FrameType::Data, b"late".to_vec()),
+        (FrameType::Headers, vec![0x82]),
+    ] {
+        let (mut server, mut recorder) = open_server();
+        let mut raw = RawClient::new();
+        let end_stream = matches!(kind, FrameType::Data | FrameType::Headers);
+        feed(&mut server, &mut recorder, &raw.get(1, "/", end_stream)).unwrap();
+        let flags = if kind == FrameType::Headers {
+            FLAG_END_HEADERS
+        } else {
+            0
+        };
+        feed(&mut server, &mut recorder, &frame(kind, flags, 1, &payload)).unwrap();
+        assert!(
+            recorder.0.iter().any(|event| matches!(event, Event::Reset(1, _))),
+            "{kind:?}: {:?}",
+            recorder.0
+        );
+        assert!(rst_code(&frames_of(&mut server), 1).is_some(), "{kind:?}");
+        assert!(server.is_open());
+    }
+}
+
+/// A 1xx response, 103 Early Hints here, comes before the final one, which is still taken (RFC 9113 §8.1).
+#[test]
+fn informational_responses_come_before_the_final_one() {
+    let (mut client, mut heard, mut encoder) = open_client();
+    let early = response_block(&mut encoder, "103");
+    client
+        .receive(&frame(FrameType::Headers, FLAG_END_HEADERS, 1, &early), &mut heard)
+        .unwrap();
+    let last = response_block(&mut encoder, "200");
+    client
+        .receive(&frame(FrameType::Headers, FLAG_END_HEADERS, 1, &last), &mut heard)
+        .unwrap();
+    client
+        .receive(&frame(FrameType::Data, FLAG_END_STREAM, 1, b"body"), &mut heard)
+        .unwrap();
+    assert_eq!(
+        heard.0,
+        vec![
+            Event::Field(1, ":status".into(), "103".into()),
+            Event::Headers(1, false),
+            Event::Field(1, ":status".into(), "200".into()),
+            Event::Headers(1, false),
+            Event::Data(1, b"body".to_vec(), true),
+        ]
+    );
+    assert!(rst_code(&frames_of(&mut client), 1).is_none());
+}

@@ -653,9 +653,9 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>, const STREAMS: usize> Connection<B, STREAMS> 
             FrameType::Settings => self.on_settings(header, payload),
             FrameType::Ping => self.on_ping(header, payload),
             FrameType::GoAway => self.on_goaway(header, payload, handler),
-            FrameType::WindowUpdate => self.on_window_update(header, payload),
+            FrameType::WindowUpdate => self.on_window_update(header, payload, handler),
             FrameType::RstStream => self.on_rst_stream(header, payload, handler),
-            FrameType::Priority => self.on_priority(header, payload),
+            FrameType::Priority => self.on_priority(header, payload, handler),
             FrameType::Headers => self.on_headers(header, payload, handler),
             FrameType::Continuation => self.on_continuation(header, payload, handler),
             FrameType::Data => self.on_data(header, payload, handler),
@@ -767,7 +767,12 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>, const STREAMS: usize> Connection<B, STREAMS> 
         Ok(())
     }
 
-    fn on_window_update(&mut self, header: FrameHeader, payload: &[u8]) -> Result<(), Http2Error> {
+    fn on_window_update(
+        &mut self,
+        header: FrameHeader,
+        payload: &[u8],
+        handler: &mut impl Handler,
+    ) -> Result<(), Http2Error> {
         if payload.len() != 4 {
             return Err(self.fail(ErrorCode::FrameSize));
         }
@@ -790,14 +795,12 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>, const STREAMS: usize> Connection<B, STREAMS> 
             };
         };
         if increment == 0 {
-            self.rst_stream(header.stream, ErrorCode::Protocol);
-            self.close(slot);
+            self.local_reset(slot, ErrorCode::Protocol, handler);
             return Ok(());
         }
         self.streams[slot].send_window += increment;
         if self.streams[slot].send_window > MAX_WINDOW {
-            self.rst_stream(header.stream, ErrorCode::FlowControl);
-            self.close(slot);
+            self.local_reset(slot, ErrorCode::FlowControl, handler);
         }
         Ok(())
     }
@@ -826,18 +829,32 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>, const STREAMS: usize> Connection<B, STREAMS> 
         }
     }
 
-    fn on_priority(&mut self, header: FrameHeader, payload: &[u8]) -> Result<(), Http2Error> {
+    fn on_priority(
+        &mut self,
+        header: FrameHeader,
+        payload: &[u8],
+        handler: &mut impl Handler,
+    ) -> Result<(), Http2Error> {
         if header.stream == 0 {
             return Err(self.fail(ErrorCode::Protocol));
         }
         if payload.len() != 5 {
             // A stream error (§6.3).
-            self.rst_stream(header.stream, ErrorCode::FrameSize);
-            if let Some(slot) = self.slot(header.stream) {
-                self.close(slot);
+            match self.slot(header.stream) {
+                Some(slot) => self.local_reset(slot, ErrorCode::FrameSize, handler),
+                None => self.rst_stream(header.stream, ErrorCode::FrameSize),
             }
         }
         Ok(())
+    }
+
+    /// Resets a stream for something wrong with it, telling the peer and the handler both: a stream the application
+    /// is waiting on never goes quiet unheard of.
+    fn local_reset(&mut self, slot: usize, code: ErrorCode, handler: &mut impl Handler) {
+        let id = self.streams[slot].id;
+        self.rst_stream(id, code);
+        self.close(slot);
+        handler.reset(id, code);
     }
 
     /// A frame's payload without its padding, if `FLAG_PADDED`.
@@ -876,16 +893,14 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>, const STREAMS: usize> Connection<B, STREAMS> 
             Some(slot) => {
                 let stream = self.streams[slot];
                 if matches!(stream.state, StreamState::HalfClosedRemote | StreamState::Closed) {
-                    self.rst_stream(id, ErrorCode::StreamClosed);
-                    self.close(slot);
+                    self.local_reset(slot, ErrorCode::StreamClosed, handler);
                     // Its block still has to be decoded, for the table's sake.
                     return self.start_block(id, &payload[range], header.flags, true, handler);
                 }
                 // A response to this end's request, or trailers.
                 if stream.had_headers && !end_stream {
                     // Trailers end the stream (§8.1).
-                    self.rst_stream(id, ErrorCode::Protocol);
-                    self.close(slot);
+                    self.local_reset(slot, ErrorCode::Protocol, handler);
                     return self.start_block(id, &payload[range], header.flags, true, handler);
                 }
             }
@@ -1013,7 +1028,10 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>, const STREAMS: usize> Connection<B, STREAMS> 
             handler.reset(id, ErrorCode::Protocol);
             return Ok(());
         }
-        self.streams[slot].had_headers = true;
+        // A 1xx response comes before the final one, which may still follow (§8.1).
+        if !check.informational {
+            self.streams[slot].had_headers = true;
+        }
         if end_stream {
             self.remote_end(slot);
         }
@@ -1055,8 +1073,7 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>, const STREAMS: usize> Connection<B, STREAMS> 
                 Some(slot)
             }
             Some(slot) => {
-                self.rst_stream(id, ErrorCode::StreamClosed);
-                self.close(slot);
+                self.local_reset(slot, ErrorCode::StreamClosed, handler);
                 None
             }
             None if self.stream_state(id) == StreamState::Idle => return Err(self.fail(ErrorCode::Protocol)),
@@ -1111,6 +1128,8 @@ struct Check {
     method: bool,
     path: bool,
     status: bool,
+    /// A 1xx status: informational, before the response itself.
+    informational: bool,
     bad: bool,
 }
 
@@ -1123,6 +1142,7 @@ impl Check {
             method: false,
             path: false,
             status: false,
+            informational: false,
             bad: false,
         }
     }
@@ -1141,7 +1161,10 @@ impl Check {
                 b":method" if self.server => self.method = true,
                 b":path" if self.server => self.path = !value.is_empty(),
                 b":scheme" | b":authority" if self.server => {}
-                b":status" if !self.server => self.status = true,
+                b":status" if !self.server => {
+                    self.status = true;
+                    self.informational = value.first() == Some(&b'1');
+                }
                 _ => self.bad = true,
             }
             return;

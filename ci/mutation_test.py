@@ -2946,6 +2946,8 @@ MUTATIONS = [
  ('proto3: SSH strict kex takes a wrong guess', 'kernel/crypto/src/ssh/mod.rs', 'if self.strict && (sequence != 0 || self.skip_guess) {', 'if self.strict && sequence != 0 {', '//kernel/crypto:crypto_test'),
  ('proto3: SSH unknown user let in by the dummy password', 'kernel/crypto/src/ssh/mod.rs', 'success = matched & wanted.is_some();', 'success = matched;', '//kernel/crypto:crypto_test'),
  ('proto3: SSH no login grace: a silent client holds the server', 'kernel/src/shell/ssh.rs', 'if ssh.user().is_none() && grace.passed() {', 'if false && ssh.user().is_none() && grace.passed() {', '//tests/net:ssh_qemu_x86_64'),
+ ('proto3: HTTP/2 local resets not told to the handler', 'kernel/kcore/src/net/http2/mod.rs', '        self.close(slot);\n        handler.reset(id, code);', '        self.close(slot);', '//kernel/kcore:kcore_proto3_test'),
+ ('proto3: HTTP/2 a 1xx response taken as the final one', 'kernel/kcore/src/net/http2/mod.rs', 'self.informational = value.first() == Some(&b\'1\');', 'self.informational = false;', '//kernel/kcore:kcore_proto3_test'),
 ]
 
 def host_test_limit(target):
