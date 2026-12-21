@@ -276,6 +276,11 @@ impl Model {
         })
     }
 
+    /// Whether there's a byte nobody's taken yet, in the output buffer or waiting to go into it.
+    pub fn unread(&self) -> bool {
+        self.out.is_some() || !self.keyboard.queue.is_empty()
+    }
+
     fn refill(&mut self) {
         if self.out.is_some() {
             return;

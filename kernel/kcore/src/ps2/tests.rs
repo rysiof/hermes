@@ -107,13 +107,14 @@ fn a_self_test_that_puts_the_configuration_back_has_it_written_again() {
     assert_ne!(POWER_ON_CONFIG & config::TRANSLATE, 0);
     assert_eq!(bench.model(|model| model.config) & config::TRANSLATE, 0);
     assert_eq!(bench.model(|model| model.irqs()), (false, false));
-    // And with a key held down through it, whose codes get through while the ports are let go: they aren't
-    // taken for the answers that follow.
+    // And with a key held down through it, whose codes get through while the ports are let go, more of them
+    // than are ever thrown away at once: they aren't taken for the answers that follow, as the ports are held
+    // again before anything's asked.
     for second_port in [true, false] {
         let bench = Bench::started(|model| {
             model.self_test_resets = true;
             model.second_port = second_port;
-            model.keyboard.say(&[0x1c; 40]);
+            model.keyboard.say(&[0x1c; 200]);
         });
         let controller = bench.controller.lock().unwrap();
         assert!(controller.has(Port::First));
@@ -284,6 +285,8 @@ fn bytes_nobody_reads_are_lost_past_a_ringful_and_counted() {
 fn nothing_is_taken_from_a_controller_that_hasnt_started() {
     let bench = Bench::new(|model| model.keyboard.say(&[1]));
     assert!(bench.controller.lock().unwrap().take().is_none());
+    // Not so much as looked at: the byte's still the keyboard's to give.
+    assert!(bench.model(|model| model.unread()));
     assert_eq!(
         bench
             .controller
