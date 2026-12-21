@@ -20,5 +20,6 @@ filegroup(
         "//kernel:Kconfig.usbd",
         "//kernel:Kconfig.ipc",
         "//lib/c:Kconfig",
+        "//lib/cpp:Kconfig",
     ],
 )

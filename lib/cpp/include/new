@@ -1,0 +1,71 @@
+// <new>, of Hermes' minimal C++ library: docs/DESIGN.md §7.80. The allocation functions are
+// lib/cpp/minimal/new.cpp's, on the C library's malloc, which is the kernel's heap.
+//
+// There are no exceptions here, so the plain forms can't throw std::bad_alloc when there's no memory.
+// They end the image, saying so, rather than hand back a null the compiler has been told can't happen;
+// the std::nothrow forms return null, and are what to use where running out is expected.
+#ifndef HERMES_CPP_NEW
+#define HERMES_CPP_NEW
+
+#include <cstddef>
+
+namespace std {
+
+#if __cplusplus < 201103L
+struct nothrow_t {};
+#else
+struct nothrow_t {
+    explicit nothrow_t() = default;
+};
+#endif
+extern const nothrow_t nothrow;
+
+#if __cplusplus >= 201703L
+enum class align_val_t : size_t {};
+#endif
+
+#if __cplusplus >= 201703L
+// What a pointer to storage reused for a new object of the same type has to go through.
+template <class T> [[nodiscard]] constexpr T *launder(T *p) noexcept { return __builtin_launder(p); }
+#endif
+
+} // namespace std
+
+#if __cplusplus < 201103L
+#define __HERMES_NOEXCEPT throw()
+#else
+#define __HERMES_NOEXCEPT noexcept
+#endif
+
+void *operator new(std::size_t size);
+void *operator new[](std::size_t size);
+void *operator new(std::size_t size, const std::nothrow_t &) __HERMES_NOEXCEPT;
+void *operator new[](std::size_t size, const std::nothrow_t &) __HERMES_NOEXCEPT;
+void operator delete(void *ptr) __HERMES_NOEXCEPT;
+void operator delete[](void *ptr) __HERMES_NOEXCEPT;
+void operator delete(void *ptr, const std::nothrow_t &) __HERMES_NOEXCEPT;
+void operator delete[](void *ptr, const std::nothrow_t &) __HERMES_NOEXCEPT;
+#if __cplusplus >= 201402L
+void operator delete(void *ptr, std::size_t size) __HERMES_NOEXCEPT;
+void operator delete[](void *ptr, std::size_t size) __HERMES_NOEXCEPT;
+#endif
+#if __cplusplus >= 201703L
+void *operator new(std::size_t size, std::align_val_t alignment);
+void *operator new[](std::size_t size, std::align_val_t alignment);
+void *operator new(std::size_t size, std::align_val_t alignment, const std::nothrow_t &) noexcept;
+void *operator new[](std::size_t size, std::align_val_t alignment, const std::nothrow_t &) noexcept;
+void operator delete(void *ptr, std::align_val_t alignment) noexcept;
+void operator delete[](void *ptr, std::align_val_t alignment) noexcept;
+void operator delete(void *ptr, std::size_t size, std::align_val_t alignment) noexcept;
+void operator delete[](void *ptr, std::size_t size, std::align_val_t alignment) noexcept;
+void operator delete(void *ptr, std::align_val_t alignment, const std::nothrow_t &) noexcept;
+void operator delete[](void *ptr, std::align_val_t alignment, const std::nothrow_t &) noexcept;
+#endif
+
+// Placement: an object where the caller says, with nothing allocated.
+inline void *operator new(std::size_t, void *where) __HERMES_NOEXCEPT { return where; }
+inline void *operator new[](std::size_t, void *where) __HERMES_NOEXCEPT { return where; }
+inline void operator delete(void *, void *) __HERMES_NOEXCEPT {}
+inline void operator delete[](void *, void *) __HERMES_NOEXCEPT {}
+
+#endif

@@ -24,6 +24,8 @@
 extern crate alloc;
 
 mod console;
+#[cfg(CONFIG_CPP)]
+mod cpp;
 mod device;
 mod errno;
 mod fd;

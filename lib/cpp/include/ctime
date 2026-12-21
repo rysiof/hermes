@@ -1,0 +1,24 @@
+// <ctime>, of Hermes' minimal C++ library: <time.h>, with its names in std as well. docs/DESIGN.md §7.80.
+#ifndef HERMES_CPP_CTIME
+#define HERMES_CPP_CTIME
+
+#include <time.h>
+
+namespace std {
+using ::size_t;
+using ::time_t;
+using ::clock_t;
+using ::tm;
+using ::timespec;
+using ::time;
+using ::clock;
+using ::difftime;
+using ::gmtime;
+using ::localtime;
+using ::mktime;
+using ::strftime;
+using ::asctime;
+using ::ctime;
+} // namespace std
+
+#endif

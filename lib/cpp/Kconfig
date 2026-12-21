@@ -1,0 +1,85 @@
+# C++ on Hermes, by Zephyr's names (its lib/cpp/Kconfig): docs/DESIGN.md §7.80. On the C library of
+# lib/c, for an image with C++ in its srcs, compiled by the same toolchain as its C.
+
+menu "C++"
+
+config CPP
+	bool "C++ in the application"
+	depends on MULTITHREADING && HEAP
+	select DYNAMIC_THREAD
+	select STATIC_INIT_GNU
+	help
+	  What C++ needs under it besides the C library: constructors of static objects run before main
+	  and their destructors at exit, new and delete on the kernel's heap, the guards of function-local
+	  statics on a kernel mutex, __cxa_pure_virtual, and the atomic operations a compiler calls out
+	  for on a CPU without them. An image with C++ in its srcs doesn't build without this.
+
+	  Compiled with no exceptions and no run-time type information, as Zephyr's default is: a throw,
+	  a dynamic_cast or a typeid doesn't compile. CPP_EXCEPTIONS and CPP_RTTI aren't here.
+
+if CPP
+
+config STD_CPP_VERSION
+	int
+	default 199711 if STD_CPP98
+	default 201103 if STD_CPP11
+	default 201402 if STD_CPP14
+	default 201703 if STD_CPP17
+	default 202002 if STD_CPP20 || STD_CPP2A
+	default 202302 if STD_CPP23 || STD_CPP2B
+	default 202603 if STD_CPP26
+	help
+	  The standard chosen below, as its year and month, as Zephyr has it. It's what __cplusplus is, but
+	  for C++26, of which a compiler that hasn't all of it says something between 202302 and this.
+
+choice STD_CPP
+	prompt "C++ standard"
+	default STD_CPP11
+	help
+	  What -std= the image's C++ is compiled with.
+
+config STD_CPP98
+	bool "C++98"
+
+config STD_CPP11
+	bool "C++11"
+
+config STD_CPP14
+	bool "C++14"
+
+config STD_CPP17
+	bool "C++17"
+
+config STD_CPP2A
+	bool "C++2a, as C++20 was before it was finished"
+
+config STD_CPP20
+	bool "C++20"
+
+config STD_CPP2B
+	bool "C++2b, as C++23 was before it was finished"
+
+config STD_CPP23
+	bool "C++23"
+
+config STD_CPP26
+	bool "C++26, as far as the compiler has it"
+
+endchoice
+
+choice LIBCPP_IMPLEMENTATION
+	prompt "C++ standard library"
+	default MINIMAL_LIBCPP
+
+config MINIMAL_LIBCPP
+	bool "The minimal one"
+	help
+	  As Zephyr's: <new>, <cstddef> and <cstdint>, and the C library's headers by their C++ names
+	  (<cstdlib>, <cstring>, <cstdio> and the like), which put their names in std too. No containers,
+	  strings, streams or algorithms: there's no libstdc++ or libc++ built for these targets here.
+
+endchoice
+
+endif # CPP
+
+endmenu

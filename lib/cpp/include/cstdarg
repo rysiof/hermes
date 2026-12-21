@@ -1,0 +1,11 @@
+// <cstdarg>, of Hermes' minimal C++ library: <stdarg.h>, with its names in std as well. docs/DESIGN.md §7.80.
+#ifndef HERMES_CPP_CSTDARG
+#define HERMES_CPP_CSTDARG
+
+#include <stdarg.h>
+
+namespace std {
+using ::va_list;
+} // namespace std
+
+#endif

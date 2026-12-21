@@ -1,0 +1,7 @@
+// <climits>, of Hermes' minimal C++ library: <limits.h>, with its names in std as well. docs/DESIGN.md §7.80.
+#ifndef HERMES_CPP_CLIMITS
+#define HERMES_CPP_CLIMITS
+
+#include <limits.h>
+
+#endif
