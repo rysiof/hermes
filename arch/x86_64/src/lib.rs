@@ -584,9 +584,10 @@ static mut TSS: [Tss; CPUS] = [const {
 }; CPUS];
 
 /// Where a double fault runs, as what causes one could be a stack that's gone, on a guard page: there's
-/// no other way out of pushing a frame there, and the CPU would just reset.
+/// no other way out of pushing a frame there, and the CPU would just reset. One for each CPU, as the
+/// thread whose stack has gone can be on any of them, and a CPU with none in its TSS resets the machine.
 #[cfg(CONFIG_MM)]
-static mut DOUBLE_FAULT_STACK: DoubleFaultStack = DoubleFaultStack([0; 4096]);
+static mut DOUBLE_FAULT_STACKS: [DoubleFaultStack; CPUS] = [const { DoubleFaultStack([0; 4096]) }; CPUS];
 
 #[cfg(CONFIG_MM)]
 #[repr(align(16))]
@@ -719,8 +720,11 @@ unsafe impl Arch for Cpu {
         #[cfg(CONFIG_MM)]
         // SAFETY: interrupts are masked and nothing's using this yet.
         unsafe {
-            let top = (&raw mut DOUBLE_FAULT_STACK) as u64 + size_of::<DoubleFaultStack>() as u64;
-            (&raw mut TSS[0].ist).cast::<u64>().write_unaligned(top);
+            for cpu in 0..CPUS {
+                let stack = (&raw mut DOUBLE_FAULT_STACKS).cast::<DoubleFaultStack>().add(cpu);
+                let top = stack as u64 + size_of::<DoubleFaultStack>() as u64;
+                (&raw mut TSS[cpu].ist).cast::<u64>().write_unaligned(top);
+            }
         }
         let gdt = &raw mut GDT;
         let limit = size_of::<Tss>() as u64 - 1;
