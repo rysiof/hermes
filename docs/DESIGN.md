@@ -9541,6 +9541,143 @@ forwarding, WireGuard's virtual interface and several peers, and LoRaWAN beyond 
 kind as what's here, and left for later. A load test of HTTP/2 (h2load) and WireGuard under real load, as no tool for
 either is installed.
 
+### 7.81 The PC's leftovers: PS/2 by the 8042, AHCI, and a TPM 2.0 behind the TIS
+
+Three things `q35` has that nothing here drove, one of them Zephyr's class and two that Zephyr doesn't have at all. Each
+is logic in `hermes_kcore` against a model written from the specification, a thin driver, and a run against someone
+else's implementation: QEMU's devices, and for two of them something on the host that shares none of this code.
+
+| What | Zephyr's | Hermes | Stranger | State |
+|---|---|---|---|---|
+| The `ps2` class | `drivers/ps2`, `ps2.h`: `ps2_config`, `ps2_write`, `ps2_read`, `ps2_enable_callback`, `ps2_disable_callback` | `hermes_kcore::ps2::Ps2`, `hermes::ps2`, `PS2` | | *runs* |
+| Intel 8042 | none: Zephyr's controllers are embedded controllers', `PS2_XEC`, `PS2_NPCX`, `PS2_IT51XXX` | `hermes_kcore::ps2::i8042`, `intel,i8042`, `PS2_I8042` | QEMU's `i8042` on `q35`, 64- and 32-bit | *runs*, beyond Zephyr |
+| A keyboard on a port | none | `hermes_kcore::ps2::keyboard`, `hermes,ps2-keyboard`, `INPUT_PS2_KEYBOARD` | QEMU's PS/2 keyboard, keys from the monitor | *runs*, beyond Zephyr |
+| A mouse on a port | none | `hermes_kcore::ps2::mouse`, `hermes,ps2-mouse`, `INPUT_PS2_MOUSE` | QEMU's PS/2 mouse, by QMP's `input-send-event` | *runs*, beyond Zephyr |
+| AHCI and SATA disks | none: no AHCI, no ATA | `hermes_kcore::storage::ahci`, `hermes::storage::ahci`, `hermes,ahci-pci`, `AHCI` | QEMU's `ich9-ahci`; the host's `mkfs.fat`, mtools and `fsck.fat` | *runs*, not in Zephyr |
+| TPM 2.0 behind the TIS | none: no TPM driver of any kind | `hermes_kcore::tpm`, `hermes::tpm`, `tcg,tpm-tis-mmio`, `TPM`, `TPM_TIS` | swtpm 0.10.2 behind QEMU's `tpm-tis` and `tpm-tis-device`; the host's `hashlib` | *runs*, not in Zephyr |
+| A TPM's generator as an entropy source | none | `hermes,tpm-entropy`, `ENTROPY_TPM` | swtpm | *runs*, not in Zephyr |
+| Measured boot by the bootloader | none | | | *absent* |
+
+**The `ps2` class** is Zephyr's, method for method: `config` gives a port a callback for each byte that comes or takes
+it away, `write` sends a byte, `read` takes one that came with no callback, and `enable_callback` and
+`disable_callback` let the port's device send or hold it off. Zephyr's `ps2_read` has no timeout of its own; here one
+that finds nothing waits a tenth of a second and says so. A byte that comes with no callback set is kept, sixteen of
+them, and the oldest is lost to a seventeenth, counted.
+
+**The 8042.** Zephyr has the class and three embedded controllers under it, and no driver for the PC's own, so this
+one is from the controller's documentation, named as Zephyr names its (`PS2_I8042`). Starting it is the dance every
+PC operating system does: both ports held off; what's in the output buffer thrown away; the configuration byte read
+and written back with both interrupts off and translation off, so that a keyboard's set 2 arrives as set 2; the
+controller's self-test, which must answer 0x55; the configuration written again and the buffer thrown away again, as
+some controllers put their configuration back when they test themselves, which lets both devices talk into the
+answers that follow; the second port let go and the configuration read, which says whether there is one; each port's
+own test. The ports stay held off until each is asked for. A byte is the first port's or the second's by bit 5 of
+the status read with it, whichever line interrupted, as one handler may find the other's byte; one whose status says
+parity or timeout is counted and dropped. Nothing is ever written while the input buffer is full, each write waiting
+for it, with a time; a byte to the second port goes behind 0xd4.
+
+On it, **a keyboard** (reset, self-test, set 2 asked for and read back, scanning on; set 2 decoded with its 0xe0 and
+0xf0 prefixes, Print Screen's make-believe shifts passed over, Pause's eight bytes taken as one key that never comes
+up) and **a mouse** (reset, the IntelliMouse knock of sample rates 200, 100, 80, its ID read to see whether it has a
+wheel, reporting on; packets of three or four bytes, found again by bit 3 of the first if the stream's joined part way,
+an overflowed one dropped whole). Both are devices of the input subsystem, with Linux's codes, as the virtio ones
+are (§7.45).
+
+*Against QEMU:* `tests/drivers/ps2:input` presses keys from QEMU's monitor, as a person at its console would, and
+moves, clicks and scrolls the mouse by QMP's `input-send-event`, on `qemu_x86_64` and `qemu_x86`: the test image asks
+the runner for each over the bench (§7.14) and takes the events from the input queue, which only the two interrupts
+fill. `tests/drivers/ps2:ports` has nothing of Hermes's on the ports and speaks to QEMU's keyboard and mouse through
+the class alone. *Model:* a controller that resets its configuration at self-test, has one port, fails a port's
+test, never answers or never takes a byte, and a keyboard held down through all of it; QEMU's does none of that.
+
+**AHCI.** Not in Zephyr: it has NVMe, SDHC, virtio-blk and flash disks, and no AHCI or ATA driver, so the names
+(`AHCI`, `AHCI_REQUEST_TIMEOUT`, `hermes,ahci-pci`) are this tree's. `q35` has the ICH9's controller built in at
+00:1f.2; the driver finds it by its class (01 06 01, which every AHCI controller has), places its ABAR, the sixth
+region, where the devicetree says, and sends its interrupt by MSI to the local APIC, as the xHCI and NVMe drivers do
+on `q35`, where no PCI line reaches the I/O APIC; or with `interrupt-mode = "none"` looks for each command's end.
+The controller is reset and taken out of legacy mode, and each port it has given a command list and a place for
+received FISes, FIS receive turned on before the port's started and the device waited on to stop being busy, which
+is the order the specification insists on and the model refuses to be done out of. A port's signature says what's on
+it; a disk is asked by Identify Device for its size, its sector size and whether it has 48-bit addresses, and a
+packet device (a CD-ROM drive) or a disk of 4096-byte sectors is listed and never sent a command.
+
+One command is outstanding at a time, on the whole controller, through one command table and one buffer of 64 KiB:
+Read DMA Ext, Write DMA Ext and Flush Cache Ext, a longer transfer as several commands. NCQ wasn't cheap, and
+isn't here: with one command at a time it would queue nothing, and its completions come by another FIS and another
+register. A disk says how deep its queue is, and that's reported and not used. A command is done when the
+controller clears its bit in CI, failed when the port's interrupt status says so first, and wrong if the byte count
+the controller wrote back isn't what was asked.
+
+*Timeouts and who owns the buffer*, as §7.68's review asked of NVMe. A command given up on still has the command
+table and the buffer: a read that arrived late would land on the next write's data, which would then reach the
+disk as a success. AHCI has a way to take them back that NVMe hasn't short of a reset: the port's ST is cleared and
+its CR waited on, after which the controller touches nothing of that port's. So a command that times out, or
+fails, has its port stopped and started before anything else is sent. A port that won't stop (CR never clears)
+still owns them, and as the buffer is every port's, nothing more is sent to any port, and not a byte of the table
+or the buffer is written, until a later attempt finds it stopped or the controller's started again, which resets
+it. That last state is *model* only: QEMU's stops at once.
+
+*Against QEMU:* `tests/storage:ahci` and `:ahci_polled` on `qemu_x86_64`, with a disk on port 0 that the host's
+`mkfs.fat` made and mtools put a file on, a `null-co` disk on port 1 and an empty CD-ROM drive on port 2. The image
+reads the host's file, writes its own, a directory of thirty and a file of 300 KiB, and transfers of every size
+round the buffer's 128 sectors; afterwards the host's mtools reads what was written and `fsck.fat` checks the
+filesystem. A wait is checked to have been ended by the interrupt and not by its tick running out, and in the
+polled test to have had no interrupt at all. Hot-plug, port multipliers, ATAPI, power management, several commands
+at once and anything but 512-byte sectors are *absent*.
+
+**A TPM 2.0.** Not in Zephyr, which has no TPM driver and no TPM class; the shape and the names (`TPM`, `TPM_TIS`,
+`tcg,tpm-tis-mmio`, Linux's compatible for the same thing) are this tree's. Two layers. `hermes_kcore::tpm` is the
+TPM's commands, from part 3 of the Library specification, over anything that carries a command and its response:
+Startup, Shutdown, GetCapability for the manufacturer, GetRandom, and PCR_Extend and PCR_Read in the SHA-256 bank
+with the empty password's session. A response's tag, its length against what the transport carried, and every
+length inside it are checked, and nothing's taken from one that's wrong anywhere: a TPM sits on a bus that can be
+tapped. `hermes_kcore::tpm::tis` is the PC Client's FIFO interface, locality 0, polled: the locality asked for and
+waited on, `commandReady`, the command's bytes by `burstCount`, `Expect` checked to be set before the last byte
+and clear after it (the TPM agreeing how long the command is), `tpmGo`, `dataAvail`, a header that says how long
+the response is, `dataAvail` checked clear after its last byte, and `commandReady` again. Anything out of that
+order, or a wait that runs out (`TPM_TIS_TIMEOUT_MS`, each wait its own), ends with `commandReady`, which is also
+how the interface cancels a command that's still running, so the next starts from a known state. Commands and
+responses are copied through the FIFO, so there's no buffer for a late response to land in.
+
+The device's `init` takes the locality and sends Startup of a cleared state. Firmware may have sent it already,
+and then the TPM answers TPM_RC_INITIALIZE, which is no failure. That isn't hypothetical: on `q35` SeaBIOS finds
+the TPM first, starts it and measures itself into PCRs 0 to 7, so every run of the test there goes that way, and
+on Arm's `virt`, where nothing runs first, the Startup is the driver's own. A child node, `hermes,tpm-entropy`, is
+the TPM's generator as an entropy device (`ENTROPY_TPM`), GetRandom as many times as fills the buffer.
+`hermes::tpm::measure` extends a PCR with the SHA-256 of some data, and `replay` works out what a PCR should hold
+from the digests in order.
+
+*Against swtpm.* `tests/drivers/tpm:tis` on `qemu_x86_64` (QEMU's `tpm-tis`, at 0xfed40000) and `:tis_device` on
+`qemu_arm64` (`tpm-tis-device`, the first thing on `virt`'s platform bus, at 0xc000000), both with
+`-tpmdev emulator`, behind which is swtpm, run by the test's peer on the host (`tools/tpm_peer/swtpm_peer.py`).
+The image finds the TPM and its manufacturer, takes random bytes from it directly and as an entropy device,
+measures two texts into PCR 10 and holds the PCR against its own replay, reads the PCRs a TPM starts at all ones
+(17 to 22, which nothing here could make up), is refused PCR 17 by TPM_RC_LOCALITY, and ends with
+Shutdown(STATE). That last has swtpm keep its PCRs. When QEMU has gone, the peer starts swtpm again on the same
+state and speaks to it directly: Startup(STATE), PCR_Read of PCR 10, and the value held against
+`SHA-256(SHA-256(zeros ‖ SHA-256(first)) ‖ SHA-256(second))` worked out with Python's `hashlib` from the texts
+the build gave it. So the image's SHA-256, its PCR_Extend and the order it measured in are checked by something
+that shares no code with it; three of the mutations (another text, another order, no Shutdown) are caught by
+the peer and by nothing in the image. *Model:* burst counts from 1 to 4096, a TPM that never gives the locality,
+never finishes, disagrees about a command's length, or answers with a response longer, shorter or other than it
+says; swtpm does none of that. QEMU's interface is laxer than the specification in one place the model isn't: it goes
+from a finished command straight to Ready, so a command begun without `commandReady` works on it.
+
+**Measured boot is absent**, and what's here is its two ends without the middle. The bootloader (§7.38) already
+has the SHA-256 of the image it's about to start, and extending a PCR with it would be a few lines; but its tests
+are scenarios of boots run by `boot_bench.py` against a board's flash, which has no way to put a TPM's backend
+behind QEMU or to ask swtpm afterwards, and a measurement nothing checks isn't one. Sessions, sealing, NV indices,
+the event log, the CRB interface, TPMs on SPI and I2C, localities other than 0 and the interface's interrupt are
+*absent* too.
+
+**Costs nothing where it's off.** All three are nodes with `status = "disabled"` in the boards that have them, so
+no image has any of it unless an overlay asks: `PS2_I8042`, `AHCI`, `TPM_TIS` and the rest depend on their nodes
+being on. `PS2` alone is on by default, as Zephyr's is where a board has a controller, and with no controller it
+compiles a module with nothing in it.
+
+**Mutations:** `ci/mutation_test.py extras:`, 132 of them: 42 for the 8042, keyboard and mouse, 49 for AHCI, 41 for
+the TPM and the TIS, each against the model, QEMU, or both.
+
 ## 8. Physical boards
 
 None yet. The nearest are the real boards of §7.47, §7.62 and §7.78, built for the boards themselves and run on Renode's models of their SoCs and QEMU's of whole boards.
