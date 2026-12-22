@@ -613,9 +613,15 @@ fn one_disk() -> Rig {
     started(Model::new(vec![Some(disk(4096))]))
 }
 
+/// Bytes that are different for each seed: the seed goes in before the multiplication, as added after it
+/// only the lowest byte would change, and it's the highest that's taken.
 fn pattern(seed: u32, bytes: usize) -> Vec<u8> {
     (0..bytes as u32)
-        .map(|i| i.wrapping_mul(2_654_435_761).wrapping_add(seed).to_le_bytes()[3])
+        .map(|i| {
+            (i ^ seed.wrapping_mul(0x9e37_79b9))
+                .wrapping_mul(2_654_435_761)
+                .to_le_bytes()[3]
+        })
         .collect()
 }
 
@@ -764,6 +770,13 @@ fn a_reset_that_never_ends_is_given_up_on_and_a_slow_one_waited_for() {
     let mut model = Model::new(vec![Some(disk(8))]);
     model.reset_reads = 40;
     started(model);
+}
+
+#[test]
+fn patterns_of_different_seeds_are_different() {
+    // What every test of whose data is whose rests on.
+    assert_ne!(pattern(5, 512), pattern(6, 512));
+    assert_ne!(pattern(1, 512)[..16], pattern(2, 512)[..16]);
 }
 
 #[test]

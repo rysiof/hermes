@@ -14,9 +14,15 @@ use hermes::fs;
 use hermes::storage::ahci::{self, Kind, Mode};
 use hermes::storage::{BlockDevice, SECTOR_SIZE, StorageError};
 
+/// Bytes that are different for each seed: the seed goes in before the multiplication, as added after it
+/// only the lowest byte would change, and it's the highest that's taken.
 fn pattern(seed: u32, bytes: usize) -> Vec<u8> {
     (0..bytes as u32)
-        .map(|i| i.wrapping_mul(2_654_435_761).wrapping_add(seed).to_le_bytes()[3])
+        .map(|i| {
+            (i ^ seed.wrapping_mul(0x9e37_79b9))
+                .wrapping_mul(2_654_435_761)
+                .to_le_bytes()[3]
+        })
         .collect()
 }
 

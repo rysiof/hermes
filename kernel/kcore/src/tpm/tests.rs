@@ -368,6 +368,42 @@ fn a_response_that_isnt_the_commands_is_malformed() {
     assert_eq!(response[..10], [0x80, 0x01, 0, 0, 0, 10, 0, 0, 0x01, 0x43]);
 }
 
+/// A transport that answers with what it's told to, and says it's as long as it's told to.
+struct Canned(Vec<u8>, usize);
+
+impl Transport for Canned {
+    fn transact(&mut self, _command: &[u8], response: &mut [u8], _wait: &mut dyn Wait) -> Result<usize, TpmError> {
+        response[..self.0.len()].copy_from_slice(&self.0);
+        Ok(self.1)
+    }
+}
+
+#[test]
+fn a_header_whose_length_isnt_what_the_transport_carried_is_malformed() {
+    // PCR_Read's response for PCR 3, as the specification has it.
+    let mut good = [0x80, 0x01, 0, 0, 0, 62, 0, 0, 0, 0, 0, 0, 0, 1].to_vec();
+    good.extend([0, 0, 0, 1, 0, 0x0b, 3, 0b1000, 0, 0]);
+    good.extend([0, 0, 0, 1, 0, 32]);
+    good.extend([7; 32]);
+    let mut tpm = Tpm2::new(Canned(good.clone(), 62));
+    assert_eq!(tpm.pcr_read(3, &mut patient()), Ok([7; 32]));
+    // The same bytes with a header that says one fewer, or one more: every field after it is in its place,
+    // and it's still not a response to believe.
+    for claimed in [61, 63, 10, 0] {
+        let mut lying = good.clone();
+        lying[5] = claimed;
+        let mut tpm = Tpm2::new(Canned(lying, 62));
+        assert_eq!(
+            tpm.pcr_read(3, &mut patient()),
+            Err(TpmError::Malformed),
+            "claiming {claimed}"
+        );
+    }
+    // And a transport that says it carried more than there's room for.
+    let mut tpm = Tpm2::new(Canned(good, 97));
+    assert_eq!(tpm.pcr_read(3, &mut patient()), Err(TpmError::Malformed));
+}
+
 #[test]
 fn a_locality_given_up_is_taken_again_for_the_next_command() {
     let (mut tpm, shared) = started(Model::new());
