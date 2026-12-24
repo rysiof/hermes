@@ -9572,7 +9572,9 @@ first, or call the callback inside itself: a key's `1c f0 1c` heard as `1c 1c f0
 whatever's pressed next. So handing over is a turn that one caller has at a time, given up under the same lock that
 finds nothing left: whoever comes meanwhile takes nothing, and the one whose turn it is looks again after each byte. A
 thread can have the turn, reading the other port, so interrupts stay masked until it's done, or anything more urgent
-could keep a keyboard waiting on it. *Runs:* `tests/drivers/ps2:ports` has a thread take a key's first byte with the
+could keep a keyboard waiting on it. A callback that reads a port gets what was already waiting there for a reader, and
+is otherwise told it's busy: nothing's taken from the controller until it returns, so it'd wait its tenth of a second
+with interrupts masked for nothing. *Runs:* `tests/drivers/ps2:ports` has a thread take a key's first byte with the
 keyboard's line off, turns it on from inside the callback, and raises another interrupt there, which mustn't come. The
 interrupt between the taking and the handing over is *model*: masked, it can't happen on one CPU.
 
@@ -9710,7 +9712,7 @@ the event log, the CRB interface, TPMs on SPI and I2C, localities other than 0 a
 no image has any of it unless an overlay asks: `PS2_I8042`, `AHCI`, `TPM_TIS` and the rest depend on their nodes
 being on. `PS2`, which Zephyr leaves to the application to turn on, is on by default where the controller's node is.
 
-**Mutations:** `ci/mutation_test.py extras:`, 180 of them: 60 for the 8042, keyboard and mouse, 68 for AHCI, 52 for
+**Mutations:** `ci/mutation_test.py extras:`, 184 of them: 64 for the 8042, keyboard and mouse, 68 for AHCI, 52 for
 the TPM and the TIS, each against the model, QEMU, or both.
 
 ## 8. Physical boards

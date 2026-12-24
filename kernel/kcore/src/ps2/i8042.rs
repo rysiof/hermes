@@ -137,18 +137,26 @@ impl Channel {
 /// A byte for a callback, to be handed over once the controller's let go of.
 pub type Delivery = (Ps2Callback, usize, u8);
 
-/// Whether whoever's asking for bytes is the one handing them to callbacks, which only one can be at a time.
-#[derive(Default)]
+/// Whether whoever's asking for bytes is the one handing them to callbacks, which only one can be at a time, and
+/// which CPU it's on.
 pub struct Turn {
+    cpu: usize,
     mine: bool,
 }
 
-/// Hands every byte there is to its callback, in the order they came and one at a time. `take` is
+impl Turn {
+    pub const fn new(cpu: usize) -> Self {
+        Self { cpu, mine: false }
+    }
+}
+
+/// Hands every byte there is to its callback, in the order they came and one at a time, on `cpu`, which has to
+/// stay the one it's on, with nothing else running there, until this returns. `take` is
 /// [`I8042::take`] with the controller held for only as long as that takes, so a callback can write to a port.
 /// Called again meanwhile, by an interrupt or by a callback that reads, it does nothing: what's come since is
 /// handed over by the one that was first.
-pub fn deliver(mut take: impl FnMut(&mut Turn) -> Option<Delivery>) {
-    let mut turn = Turn::default();
+pub fn deliver(cpu: usize, mut take: impl FnMut(&mut Turn) -> Option<Delivery>) {
+    let mut turn = Turn::new(cpu);
     while let Some((callback, arg, byte)) = take(&mut turn) {
         callback(arg, byte);
     }
@@ -163,8 +171,8 @@ pub struct I8042<R: Regs> {
     config: u8,
     channels: [Channel; 2],
     started: bool,
-    /// Somebody has the [`Turn`]: a byte's on its way to its callback.
-    delivering: bool,
+    /// The CPU of whoever has the [`Turn`]: a byte's on its way to its callback there.
+    delivering: Option<usize>,
 }
 
 impl<R: Regs> I8042<R> {
@@ -174,7 +182,7 @@ impl<R: Regs> I8042<R> {
             config: config::FIRST_HELD | config::SECOND_HELD,
             channels: [Channel::new(); 2],
             started: false,
-            delivering: false,
+            delivering: None,
         }
     }
 
@@ -224,7 +232,7 @@ impl<R: Regs> I8042<R> {
     /// each is asked for.
     pub fn start(&mut self, wait: &mut dyn FnMut() -> bool) -> Result<(), Ps2Error> {
         self.started = false;
-        self.delivering = false;
+        self.delivering = None;
         self.channels = [Channel::new(); 2];
         self.command(command::DISABLE_FIRST, wait)?;
         self.command(command::DISABLE_SECOND, wait)?;
@@ -319,12 +327,12 @@ impl<R: Regs> I8042<R> {
     /// port's reader. `None` when there's nothing left, and the turn's given up, or it's somebody else's turn:
     /// that one looks again after each byte, so it finds whatever this caller came for.
     pub fn take(&mut self, turn: &mut Turn) -> Option<Delivery> {
-        if !self.started || (self.delivering && !turn.mine) {
+        if !self.started || (self.delivering.is_some() && !turn.mine) {
             return None;
         }
         let delivery = self.next();
         turn.mine = delivery.is_some();
-        self.delivering = turn.mine;
+        self.delivering = turn.mine.then_some(turn.cpu);
         delivery
     }
 
@@ -361,9 +369,15 @@ impl<R: Regs> I8042<R> {
         }
     }
 
-    /// A byte that's waiting for this port's reader.
-    pub fn pop(&mut self, port: Port) -> Result<Option<u8>, Ps2Error> {
-        Ok(self.channel(port)?.pop())
+    /// A byte that's waiting for this port's reader, who's on `cpu`. `Busy` if there's none and the reader's a
+    /// callback, which on the CPU that's handing a byte over nobody else can be: no more's taken from the
+    /// controller until it returns, so it'd wait for nothing.
+    pub fn pop(&mut self, port: Port, cpu: usize) -> Result<Option<u8>, Ps2Error> {
+        let byte = self.channel(port)?.pop();
+        if byte.is_none() && self.delivering == Some(cpu) {
+            return Err(Ps2Error::Busy);
+        }
+        Ok(byte)
     }
 
     /// Bytes from this port thrown away as damaged on the wire.

@@ -246,12 +246,36 @@ fn bytes_come_in_order_though_an_interrupt_lands_between_taking_one_and_handing_
 }
 
 #[test]
+fn a_callback_reads_what_is_there_already_and_isnt_kept_waiting_for_more() {
+    let bench = Bench::started(|_| {});
+    bench.second.config(None).unwrap();
+    bench.model(|model| model.mouse.say(&[0x44]));
+    pump(&bench.controller);
+    bench.first.config(Some((hear, listener()))).unwrap();
+    bench.model(|model| model.keyboard.say(&[1]));
+    // A byte on its way to the first port's callback: this is what that sees of the second.
+    let mut turn = Turn::new(0);
+    assert!(bench.controller.lock().unwrap().take(&mut turn).is_some());
+    bench.model(|model| model.mouse.say(&[0x55]));
+    assert_eq!(bench.second.read(), Ok(0x44));
+    assert_eq!(bench.second.read(), Err(Ps2Error::Busy));
+    // Its own port's bytes are never a reader's.
+    assert_eq!(bench.first.read(), Err(Ps2Error::Busy));
+    // A reader on another CPU is no callback, and has only to wait.
+    assert_eq!(bench.controller.lock().unwrap().pop(Port::Second, 1), Ok(None));
+    // And once the callback's returned, so has one here.
+    assert!(bench.controller.lock().unwrap().take(&mut turn).is_none());
+    assert_eq!(bench.second.read(), Ok(0x55));
+    assert_eq!(bench.second.read(), Err(Ps2Error::Timeout));
+}
+
+#[test]
 fn starting_it_again_forgets_whose_turn_it_was() {
     let bench = Bench::started(|_| {});
     let listener = listener();
     bench.first.config(Some((hear, listener))).unwrap();
     bench.model(|model| model.keyboard.say(&[1]));
-    let mut turn = Turn::default();
+    let mut turn = Turn::new(0);
     assert!(bench.controller.lock().unwrap().take(&mut turn).is_some());
     bench.start().unwrap();
     bench.first.config(Some((hear, listener))).unwrap();
@@ -334,7 +358,7 @@ fn bytes_nobody_reads_are_lost_past_a_ringful_and_counted() {
 #[test]
 fn nothing_is_taken_from_a_controller_that_hasnt_started() {
     let bench = Bench::new(|model| model.keyboard.say(&[1]));
-    assert!(bench.controller.lock().unwrap().take(&mut Turn::default()).is_none());
+    assert!(bench.controller.lock().unwrap().take(&mut Turn::new(0)).is_none());
     // Not so much as looked at: the byte's still the keyboard's to give.
     assert!(bench.model(|model| model.unread()));
     assert_eq!(

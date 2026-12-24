@@ -87,6 +87,27 @@ fn hear_and_let_it_interrupt(arg: usize, byte: u8) {
     hear(arg, byte);
 }
 
+/// What a callback was told when it read the other port, the first time and the second: a byte, with a bit
+/// above it, `BUSY`, or `OTHERWISE`.
+static READ: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+const BYTE: usize = 0x100;
+const BUSY: usize = 1;
+const OTHERWISE: usize = 2;
+
+fn hear_and_read(arg: usize, byte: u8) {
+    if COUNT.load(Ordering::Relaxed) == 0 {
+        for told in &READ {
+            let what = match second().read() {
+                Ok(byte) => BYTE | usize::from(byte),
+                Err(Ps2Error::Busy) => BUSY,
+                Err(_) => OTHERWISE,
+            };
+            told.store(what, Ordering::Relaxed);
+        }
+    }
+    hear(arg, byte);
+}
+
 const KEYBOARD_LINE: u32 = node::IRQ;
 const KEYBOARD_PRIORITY: u8 = node::IRQ_PRIORITY;
 
@@ -175,6 +196,22 @@ hermes::ktest! {
         // The line's as it was.
         press("up");
         assert_eq!(heard::<5>(), [0xe0, 0x75, 0xe0, 0xf0, 0x75]);
+    }
+
+    fn a_callback_that_reads_gets_what_is_there_and_isnt_kept_waiting() {
+        second().config(None).unwrap();
+        // Scaling 1:1, which the mouse acknowledges, and its interrupt puts that by for a reader.
+        second().write(0xe6).unwrap();
+        quiet_for(100);
+        first().config(Some((hear_and_read, 7))).unwrap();
+        press("a");
+        assert_eq!(heard::<3>(), [0x1c, 0xf0, 0x1c]);
+        assert_eq!(READ[0].load(Ordering::Relaxed), BYTE | usize::from(ACK));
+        assert_eq!(READ[1].load(Ordering::Relaxed), BUSY);
+        // Out of a callback there's time to wait for one.
+        assert_eq!(second().read(), Err(Ps2Error::Timeout));
+        second().write(0xe6).unwrap();
+        assert_eq!(second().read(), Ok(ACK));
     }
 
     fn an_answer_goes_to_the_callback_too() {

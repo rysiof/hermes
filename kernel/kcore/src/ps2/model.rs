@@ -435,13 +435,13 @@ pub type Shared = Arc<Mutex<I8042<Ports>>>;
 /// Does what the controller's interrupt does: takes everything from the output buffer, and hands each byte
 /// that's for a callback to it with the controller let go of.
 pub fn pump(controller: &Shared) {
-    i8042::deliver(|turn| controller.lock().unwrap().take(turn));
+    i8042::deliver(0, |turn| controller.lock().unwrap().take(turn));
 }
 
 /// As [`pump`], by a thread that's interrupted each time it's taken a byte and not yet handed it over: the
 /// interrupt, as the driver's does, pumps.
 pub fn pump_interrupted(controller: &Shared) {
-    i8042::deliver(|turn| {
+    i8042::deliver(0, |turn| {
         let delivery = controller.lock().unwrap().take(turn);
         pump(controller);
         delivery
@@ -472,7 +472,11 @@ impl Ps2 for Channel {
 
     fn read(&self) -> Result<u8, Ps2Error> {
         pump(&self.controller);
-        self.controller.lock().unwrap().pop(self.port)?.ok_or(Ps2Error::Timeout)
+        self.controller
+            .lock()
+            .unwrap()
+            .pop(self.port, 0)?
+            .ok_or(Ps2Error::Timeout)
     }
 
     fn enable_callback(&self) -> Result<(), Ps2Error> {

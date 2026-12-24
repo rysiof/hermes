@@ -12,7 +12,9 @@
 //! A byte's handed to its callback with the controller let go of, so the callback can write to a port, but
 //! with interrupts still masked, by whoever took it, an interrupt or a thread reading the other port. So a
 //! thread's never kept from handing on what it's taken by something more urgent, with everything after it
-//! waiting too. That bytes come to a callback in order, and one at a time, is `hermes_kcore`'s `deliver`.
+//! waiting too. That bytes come to a callback in order, and one at a time, is `hermes_kcore`'s `deliver`; and
+//! that a callback that reads is told it's busy, and doesn't wait a tenth of a second with interrupts masked for
+//! a byte nobody's going to take, its `pop`.
 
 use super::{Ps2, Ps2Callback, Ps2Error};
 use crate::bus::{IrqCell, SetOnce, busy_wait_us};
@@ -81,7 +83,7 @@ impl Controller {
     /// anyone reading, so it works before interrupts do.
     pub fn deliver(&self) {
         let key = Cpu::irq_lock();
-        deliver(|turn| self.cell.with(|controller| controller.take(turn)));
+        deliver(Cpu::cpu_id(), |turn| self.cell.with(|controller| controller.take(turn)));
         Cpu::irq_unlock(key);
     }
 
@@ -135,7 +137,8 @@ impl Ps2 for Channel {
         let controller = self.controller.get().ok_or(Ps2Error::NoDevice)?;
         for _ in 0..READ_STEPS {
             controller.deliver();
-            if let Some(byte) = self.with(|controller, port| controller.pop(port))? {
+            // Which CPU this is asked with interrupts masked, as a thread can be moved to another between looks.
+            if let Some(byte) = self.with(|controller, port| controller.pop(port, Cpu::cpu_id()))? {
                 return Ok(byte);
             }
             busy_wait_us(STEP_US);

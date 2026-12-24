@@ -10,7 +10,8 @@ pub mod mouse;
 /// Why a request of a port failed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ps2Error {
-    /// Somebody else is in the middle of using the controller, and this caller can't wait.
+    /// Somebody else is in the middle of using the controller, and this caller can't wait: a callback that
+    /// reads, when there's nothing there for it already.
     Busy,
     /// Nothing came, or the controller never took what it was given.
     Timeout,
@@ -25,7 +26,9 @@ pub enum Ps2Error {
 /// What's called with each byte from a port, from its interrupt: Zephyr's `ps2_callback_t`, with an
 /// argument of the caller's where Zephyr's has the device. Interrupts are masked in it even when it's a
 /// thread's read of the other port that found the byte, and it's never called again before it's returned. It
-/// can write to a port. It can't usefully read from one: nothing more comes until it's returned.
+/// can write to a port. Reading from one gives it what was already waiting there for a reader, and then
+/// [`Ps2Error::Busy`]: nothing more's taken from the controller until it's returned, so an answer to what it
+/// wrote is for whoever reads later.
 pub type Ps2Callback = fn(arg: usize, data: u8);
 
 /// A PS/2 port. A device of this class has `&'static dyn Ps2` as its `api`.
@@ -36,7 +39,7 @@ pub trait Ps2: Sync {
     fn config(&self, callback: Option<(Ps2Callback, usize)>) -> Result<(), Ps2Error>;
     /// Zephyr's `ps2_write`: sends a byte to the device.
     fn write(&self, value: u8) -> Result<(), Ps2Error>;
-    /// Zephyr's `ps2_read`: the next byte that no callback took, waiting a while for one.
+    /// Zephyr's `ps2_read`: the next byte that no callback took, waiting a while for one, but not in a callback.
     fn read(&self) -> Result<u8, Ps2Error>;
     /// Zephyr's `ps2_enable_callback`: lets the device send again.
     fn enable_callback(&self) -> Result<(), Ps2Error>;
