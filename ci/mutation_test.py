@@ -2978,7 +2978,7 @@ MUTATIONS = [
  ('big: cpp: a constructor back at its own static goes round again', 'lib/c/src/cpp.rs', '        pending.load(Ordering::Relaxed) == 0,\n', '        pending.load(Ordering::Relaxed) <= 1,\n', '//tests/cpp:guard_recursion_qemu_riscv64'),
  ('big: cpp: delete[] gives nothing back', 'lib/cpp/minimal/new.cpp', 'void operator delete[](void *ptr) __HERMES_NOEXCEPT { std::free(ptr); }\n', 'void operator delete[](void *ptr) __HERMES_NOEXCEPT { (void)ptr; }\n', '//tests/cpp:cxx_qemu_riscv32'),
  ('big: cpp: delete of an object of known size gives nothing back', 'lib/cpp/minimal/new.cpp', 'void operator delete(void *ptr, std::size_t) noexcept { std::free(ptr); }\n', 'void operator delete(void *ptr, std::size_t) noexcept { (void)ptr; }\n', '//tests/cpp:cxx_qemu_cortex_m3'),
- ('big: cpp: delete gives nothing back, C++98', 'lib/cpp/minimal/new.cpp', 'void operator delete(void *ptr) __HERMES_NOEXCEPT { std::free(ptr); }\n', 'void operator delete(void *ptr) __HERMES_NOEXCEPT { (void)ptr; }\n', '//tests/cpp:cxx_std98_qemu_cortex_m3'),
+ ('big: cpp: delete gives nothing back, C++98', 'lib/cpp/minimal/new.cpp', 'void operator delete(void *ptr) __HERMES_NOEXCEPT { std::free(ptr); }\n', 'void operator delete(void *ptr) __HERMES_NOEXCEPT { (void)ptr; }\n', '//tests/cpp:cxx_std98_mps2_an385'),
  ('big: cpp: delete of an aligned object gives nothing back', 'lib/cpp/minimal/new.cpp', 'void operator delete(void *ptr, std::size_t, std::align_val_t) noexcept { std::free(ptr); }\n', 'void operator delete(void *ptr, std::size_t, std::align_val_t) noexcept { (void)ptr; }\n', '//tests/cpp:cxx_qemu_cortex_m3'),
  ('big: cpp: aligned new no more aligned than malloc', 'lib/cpp/minimal/new.cpp', '    if (align <= ALIGNMENT) {\n', '    if (align <= ALIGNMENT * 64) {\n', '//tests/cpp:cxx_qemu_arm64'),
  ('big: cpp: nothrow new ends the image for want of memory', 'lib/cpp/minimal/new.cpp', 'void *operator new[](std::size_t size, const std::nothrow_t &) __HERMES_NOEXCEPT { return allocate(size); }\n', 'void *operator new[](std::size_t size, const std::nothrow_t &) __HERMES_NOEXCEPT { return allocate_or_end(size); }\n', '//tests/cpp:cxx_qemu_x86'),
@@ -3012,6 +3012,20 @@ def stale_entries(mutations):
         if old not in source:
             stale.append(name + f": its text isn't in {path}")
     return stale
+
+
+# `bazel test`'s exit code for tests that ran and failed. Any other but 0 says that none did: no such target,
+# a build that failed, or Bazel's own trouble.
+TESTS_FAILED = 3
+
+
+def verdict(returncode, output):
+    """What a run of a mutation's target says of it: "ok", if a test failed, "SURVIVED", or why neither."""
+    if "FAILED TO BUILD" in output:
+        return "didn't build"
+    if returncode == 0:
+        return "SURVIVED"
+    return "ok" if returncode == TESTS_FAILED else f"no test failed, but Bazel exited with {returncode}"
 
 
 def main():
@@ -3048,15 +3062,15 @@ def main():
                 errors="replace",
                 timeout=420,
             )
-            output = result.stdout + result.stderr
-            if "FAILED TO BUILD" in output:
-                errors.append(name + ": didn't build")
-                print("BLD", name, flush=True)
-            elif result.returncode == 0:
+            says = verdict(result.returncode, result.stdout + result.stderr)
+            if says == "SURVIVED":
                 survivors.append(name)
                 print("SURVIVED", name, flush=True)
-            else:
+            elif says == "ok":
                 print("ok ", name, flush=True)
+            else:
+                errors.append(f"{name}: {says}")
+                print("BLD", name, flush=True)
         finally:
             with open(path, "w") as f:
                 f.write(source)
