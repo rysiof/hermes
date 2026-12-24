@@ -47,6 +47,10 @@ template <> struct __hermes_va_arg<double> {
 template <> struct __hermes_va_arg<long double> {
     template <class A> static long double get(A &ap) { return __hermes_va_arg<double>::get(ap); }
 };
+/* `const double` is another type to a template, and the same argument. */
+template <class T> struct __hermes_va_arg<const T> : __hermes_va_arg<T> {};
+template <class T> struct __hermes_va_arg<volatile T> : __hermes_va_arg<T> {};
+template <class T> struct __hermes_va_arg<const volatile T> : __hermes_va_arg<T> {};
 }
 #endif
 #undef va_arg

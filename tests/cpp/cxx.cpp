@@ -466,8 +466,21 @@ static double sum_of(int count, ...) {
     return total;
 }
 
+// The same argument by any qualified name for its type, which C++ takes for types of their own.
+static double sum_of_qualified(int count, ...) {
+    va_list args;
+    va_start(args, count);
+    double total = va_arg(args, const double);
+    total += va_arg(args, volatile double);
+    total += va_arg(args, const volatile double);
+    total += va_arg(args, const int);
+    va_end(args);
+    return total;
+}
+
 static void doubles_come_through_variable_arguments() {
     CHECK(sum_of(3, 1.5, 1, 2.25, 2, 100.125, 3) == 109.875);
+    CHECK(sum_of_qualified(4, 1.5, 2.25, 100.125, 6) == 109.875);
     char text[32];
     std::snprintf(text, sizeof(text), "%.3f %d", 2.5, 7);
     CHECK_STR(text, "2.500 7");

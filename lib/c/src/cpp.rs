@@ -16,6 +16,13 @@
 //! deadlock or construct twice. What it costs is that two threads constructing two unrelated statics
 //! take turns, and that a constructor waiting for a thread that's waiting for any guard waits for
 //! ever. The second byte is this module's: the object is being constructed.
+//!
+//! So a function's static is a thread's to construct. One that's been constructed is only a load of its
+//! guard, from anywhere. Reached for the first time in an interrupt handler, it panics, as a mutex is a
+//! thread's (`CONFIG_ASSERT`), unless what was interrupted is itself in the middle of constructing a
+//! static, which the handler then passes for. Before there are threads there's nobody to own the mutex,
+//! and that panics too, but only a driver's initialization calling C++ would do it: the constructors in
+//! `.init_array` run on the main thread. What an interrupt handler needs, a thread calls for once first.
 
 use core::ffi::c_int;
 use core::sync::atomic::{AtomicU8, Ordering};
