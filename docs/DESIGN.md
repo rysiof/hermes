@@ -9562,7 +9562,19 @@ else's implementation: QEMU's devices, and for two of them something on the host
 it away, `write` sends a byte, `read` takes one that came with no callback, and `enable_callback` and
 `disable_callback` let the port's device send or hold it off. Zephyr's `ps2_read` has no timeout of its own; here one
 that finds nothing waits a tenth of a second and says so. A byte that comes with no callback set is kept, sixteen of
-them, and the oldest is lost to a seventeenth, counted.
+them; a seventeenth is lost, and counted, and what's kept is still what the device said, as far as it goes. A callback
+set later has them first, so a key pressed while its driver was starting isn't half lost. One thing is added:
+`damaged`, how many of the port's bytes were thrown away as damaged, by which a callback knows there's a hole.
+
+*One byte at a time, in order.* A byte's taken from the controller with it held and handed to its callback with it let
+go of, so that a callback can write to a port. Between the two an interrupt could take the next byte and hand it over
+first, or call the callback inside itself: a key's `1c f0 1c` heard as `1c 1c f0` leaves the key down and releases
+whatever's pressed next. So handing over is a turn that one caller has at a time, given up under the same lock that
+finds nothing left: whoever comes meanwhile takes nothing, and the one whose turn it is looks again after each byte. A
+thread can have the turn, reading the other port, so interrupts stay masked until it's done, or anything more urgent
+could keep a keyboard waiting on it. *Runs:* `tests/drivers/ps2:ports` has a thread take a key's first byte with the
+keyboard's line off, turns it on from inside the callback, and raises another interrupt there, which mustn't come. The
+interrupt between the taking and the handing over is *model*: masked, it can't happen on one CPU.
 
 **The 8042.** Zephyr has the class and three embedded controllers under it, and no driver for the PC's own, so this
 one is from the controller's documentation, named as Zephyr names its (`PS2_I8042`). Starting it is the dance every
@@ -9574,21 +9586,28 @@ answers that follow; the second port let go and the configuration read, which sa
 own test. The ports stay held off until each is asked for. A byte is the first port's or the second's by bit 5 of
 the status read with it, whichever line interrupted, as one handler may find the other's byte; one whose status says
 parity or timeout is counted and dropped. Nothing is ever written while the input buffer is full, each write waiting
-for it, with a time; a byte to the second port goes behind 0xd4.
+for it, with a time; a byte to the second port goes behind 0xd4. All that waiting is spinning with interrupts masked,
+as a command and its argument are two writes: on hardware that answers it's microseconds, on a controller that doesn't
+it's up to 20 ms for a write or a change of who may send, and up to a second, once, for starting it.
 
 On it, **a keyboard** (reset, self-test, set 2 asked for and read back, scanning on; set 2 decoded with its 0xe0 and
 0xf0 prefixes, Print Screen's make-believe shifts passed over, Pause's eight bytes taken as one key that never comes
 up) and **a mouse** (reset, the IntelliMouse knock of sample rates 200, 100, 80, its ID read to see whether it has a
 wheel, reporting on; packets of three or four bytes, found again by bit 3 of the first if the stream's joined part way,
-an overflowed one dropped whole). Both are devices of the input subsystem, with Linux's codes, as the virtio ones
-are (§7.45).
+an overflowed one dropped whole). Bit 3 can be set in a movement's byte too, so alone it can take a while to find a
+packet's start again, with every movement meanwhile wrong: a byte the port says was damaged ends the packet it was in,
+as it does a key's code, and so does half a second in the middle of one, which is Linux's time for it. What answers a
+reset without a mouse's ID isn't started as a mouse. Both are devices of the input subsystem, with Linux's codes, as the
+virtio ones are (§7.45).
 
 *Against QEMU:* `tests/drivers/ps2:input` presses keys from QEMU's monitor, as a person at its console would, and
 moves, clicks and scrolls the mouse by QMP's `input-send-event`, on `qemu_x86_64` and `qemu_x86`: the test image asks
 the runner for each over the bench (§7.14) and takes the events from the input queue, which only the two interrupts
 fill. `tests/drivers/ps2:ports` has nothing of Hermes's on the ports and speaks to QEMU's keyboard and mouse through
-the class alone. *Model:* a controller that resets its configuration at self-test, has one port, fails a port's
-test, never answers or never takes a byte, and a keyboard held down through all of it; QEMU's does none of that.
+the class alone. A mouse's packet left unfinished is run there too, its first byte put in the controller's output buffer
+by command 0xd3. *Model:* a controller that resets its configuration at self-test, has one port, fails a port's
+test, never answers or never takes a byte, a keyboard held down through all of it, a byte damaged on the wire, and
+something other than a mouse on the mouse's port; QEMU's does none of that.
 
 **AHCI.** Not in Zephyr: it has NVMe, SDHC, virtio-blk and flash disks, and no AHCI or ATA driver, so the names
 (`AHCI`, `AHCI_REQUEST_TIMEOUT`, `hermes,ahci-pci`) are this tree's. `q35` has the ICH9's controller built in at
@@ -9597,7 +9616,10 @@ region, where the devicetree says, and sends its interrupt by MSI to the local A
 on `q35`, where no PCI line reaches the I/O APIC; or with `interrupt-mode = "none"` looks for each command's end.
 The controller is reset and taken out of legacy mode, and each port it has given a command list and a place for
 received FISes, FIS receive turned on before the port's started and the device waited on to stop being busy, which
-is the order the specification insists on and the model refuses to be done out of. A port's signature says what's on
+is the order the specification insists on and the model refuses to be done out of. The controller's reset takes each
+link down, and a device has 10 ms to bring it up again, so a port with nothing on its link is looked at for 50 ms before
+it's taken for empty; and once the link's up the error register is cleared, as the device's first FIS isn't taken while
+it says the link has changed. Both are *model*: QEMU's link is up at once. A port's signature says what's on
 it; a disk is asked by Identify Device for its size, its sector size and whether it has 48-bit addresses, and a
 packet device (a CD-ROM drive) or a disk of 4096-byte sectors is listed and never sent a command.
 
@@ -9608,22 +9630,31 @@ register. A disk says how deep its queue is, and that's reported and not used. A
 controller clears its bit in CI, failed when the port's interrupt status says so first, and wrong if the byte count
 the controller wrote back isn't what was asked.
 
-*Timeouts and who owns the buffer*, as §7.68's review asked of NVMe. A command given up on still has the command
-table and the buffer: a read that arrived late would land on the next write's data, which would then reach the
-disk as a success. AHCI has a way to take them back that NVMe hasn't short of a reset: the port's ST is cleared and
-its CR waited on, after which the controller touches nothing of that port's. So a command that times out, or
-fails, has its port stopped and started before anything else is sent. A port that won't stop (CR never clears)
-still owns them, and as the buffer is every port's, nothing more is sent to any port, and not a byte of the table
-or the buffer is written, until a later attempt finds it stopped or the controller's started again, which resets
-it. That last state is *model* only: QEMU's stops at once.
+*Timeouts and who owns the buffer*, as §7.68's review asked of NVMe. A command given up on still has the command table
+and the buffer: a read that arrived late would land on the next write's data, which would then reach the disk as a
+success. AHCI has a way to take them back that NVMe hasn't short of a reset: the port's ST is cleared and its CR waited
+on, after which the controller should touch nothing of that port's. So a command that times out, or fails, has its port
+stopped and started before anything else is sent. Between the two the device may have to be reset by its link, a
+COMRESET of at least a millisecond and then its first FIS waited for again: a port mustn't be started with its device
+busy, so whenever its status says it is, and always when a command was given up on, as the device still has that one.
+QEMU shows why always: its status doesn't say busy, and stopping the port doesn't stop the transfer, which lands in the
+buffer whenever the disk's done. A device that doesn't come back has only its own port down, stopped, so the buffer
+isn't its; it's reset again for each command it's asked for. A port that won't stop (CR never clears) still owns the
+table and the buffer, and as they're every port's, nothing more is sent to any port, and not a byte of either is
+written, until a later attempt finds it stopped or the controller's started again, which resets it. The specification
+would have a COMRESET tried on it too; that's *absent*. An interface error the controller says it went on from isn't a
+failure. *Runs:* `tests/storage:ahci_timeout` has QEMU's throttling, by QMP, hold a read for longer than its second,
+and the driver's clock give it up and the next read be right. A port that won't stop, a device that says it's busy and
+one that doesn't come back are *model* only.
 
 *Against QEMU:* `tests/storage:ahci` and `:ahci_polled` on `qemu_x86_64`, with a disk on port 0 that the host's
 `mkfs.fat` made and mtools put a file on, a `null-co` disk on port 1 and an empty CD-ROM drive on port 2. The image
-reads the host's file, writes its own, a directory of thirty and a file of 300 KiB, and transfers of every size
-round the buffer's 128 sectors; afterwards the host's mtools reads what was written and `fsck.fat` checks the
-filesystem. A wait is checked to have been ended by the interrupt and not by its tick running out, and in the
-polled test to have had no interrupt at all. Hot-plug, port multipliers, ATAPI, power management, several commands
-at once and anything but 512-byte sectors are *absent*.
+reads the host's file, writes its own, a directory of thirty and a file of 300 KiB, and transfers of every size round
+the buffer's 128 sectors; afterwards the host's mtools reads what was written and `fsck.fat` checks the filesystem. A
+wait is checked to have been ended by the interrupt and not by its tick running out, and in the polled test to have had
+no interrupt at all; which of the two a target is comes from its devicetree, so an MSI that couldn't be set up, for
+which the driver makes do with looking, fails the test. Hot-plug, port multipliers, ATAPI, power management, several
+commands at once and anything but 512-byte sectors are *absent*.
 
 **A TPM 2.0.** Not in Zephyr, which has no TPM driver and no TPM class; the shape and the names (`TPM`, `TPM_TIS`,
 `tcg,tpm-tis-mmio`, Linux's compatible for the same thing) are this tree's. Two layers. `hermes_kcore::tpm` is the
@@ -9637,31 +9668,36 @@ and clear after it (the TPM agreeing how long the command is), `tpmGo`, `dataAva
 the response is, `dataAvail` checked clear after its last byte, and `commandReady` again. Anything out of that
 order, or a wait that runs out (`TPM_TIS_TIMEOUT_MS`, each wait its own), ends with `commandReady`, which is also
 how the interface cancels a command that's still running, so the next starts from a known state. Commands and
-responses are copied through the FIFO, so there's no buffer for a late response to land in.
+responses are copied through the FIFO, so there's no buffer for a late response to land in. The waiting is spinning, for
+up to that long at each step, so an interrupt handler is told the TPM's busy whether or not it is, and so's one that
+asks the entropy device under it.
 
-The device's `init` takes the locality and sends Startup of a cleared state. Firmware may have sent it already,
-and then the TPM answers TPM_RC_INITIALIZE, which is no failure. That isn't hypothetical: on `q35` SeaBIOS finds
-the TPM first, starts it and measures itself into PCRs 0 to 7, so every run of the test there goes that way, and
-on Arm's `virt`, where nothing runs first, the Startup is the driver's own. A child node, `hermes,tpm-entropy`, is
-the TPM's generator as an entropy device (`ENTROPY_TPM`), GetRandom as many times as fills the buffer.
-`hermes::tpm::measure` extends a PCR with the SHA-256 of some data, and `replay` works out what a PCR should hold
-from the digests in order.
+The device's `init` takes the locality and sends Startup of a cleared state. Firmware may have sent it already, and
+then the TPM answers TPM_RC_INITIALIZE, which is no failure. That isn't hypothetical: on `q35` SeaBIOS finds the TPM
+first, starts it and measures itself into PCRs 0 to 7, so every run of the test there goes that way, and on Arm's
+`virt`, where nothing runs first, the Startup is the driver's own. That path *runs* only for as long as QEMU's SeaBIOS
+does this, so the driver says which it was (`started_by_firmware`) and the test holds it to yes on `q35` and no on
+`virt`: a SeaBIOS built without its TPM support would fail there, and not leave the path untested. A child node,
+`hermes,tpm-entropy`, is the TPM's generator as an entropy device (`ENTROPY_TPM`), GetRandom as many times as fills the
+buffer. `hermes::tpm::measure` extends a PCR with the SHA-256 of some data, and `replay` works out what a PCR should
+hold from the digests in order.
 
 *Against swtpm.* `tests/drivers/tpm:tis` on `qemu_x86_64` (QEMU's `tpm-tis`, at 0xfed40000) and `:tis_device` on
-`qemu_arm64` (`tpm-tis-device`, the first thing on `virt`'s platform bus, at 0xc000000), both with
-`-tpmdev emulator`, behind which is swtpm, run by the test's peer on the host (`tools/tpm_peer/swtpm_peer.py`).
-The image finds the TPM and its manufacturer, takes random bytes from it directly and as an entropy device,
-measures two texts into PCR 10 and holds the PCR against its own replay, reads the PCRs a TPM starts at all ones
-(17 to 22, which nothing here could make up), is refused PCR 17 by TPM_RC_LOCALITY, and ends with
-Shutdown(STATE). That last has swtpm keep its PCRs. When QEMU has gone, the peer starts swtpm again on the same
-state and speaks to it directly: Startup(STATE), PCR_Read of PCR 10, and the value held against
-`SHA-256(SHA-256(zeros ‖ SHA-256(first)) ‖ SHA-256(second))` worked out with Python's `hashlib` from the texts
-the build gave it. So the image's SHA-256, its PCR_Extend and the order it measured in are checked by something
-that shares no code with it; three of the mutations (another text, another order, no Shutdown) are caught by
-the peer and by nothing in the image. *Model:* burst counts from 1 to 4096, a TPM that never gives the locality,
-never finishes, disagrees about a command's length, or answers with a response longer, shorter or other than it
-says; swtpm does none of that. QEMU's interface is laxer than the specification in one place the model isn't: it goes
-from a finished command straight to Ready, so a command begun without `commandReady` works on it.
+`qemu_arm64` (`tpm-tis-device`, the first thing on `virt`'s platform bus, at 0xc000000), both with `-tpmdev emulator`,
+behind which is swtpm, run by the test's peer on the host (`tools/tpm_peer/swtpm_peer.py`). The image finds the TPM and
+its manufacturer, takes random bytes from it directly and as an entropy device, measures two texts into PCR 10 and
+holds the PCR against its own replay, reads the PCRs a TPM starts at all ones (17 to 22, which nothing here could make
+up), is refused PCR 17 by TPM_RC_LOCALITY, and ends with Shutdown(STATE). A handler that asks for random bytes on the
+way is turned away, and a second driver, given memory laid out as an interface that's stopped dead, gives up on it in
+no less than its time. The Shutdown has swtpm keep its PCRs. When QEMU has gone, the peer starts swtpm again on the
+same state and speaks to it directly: Startup(STATE), PCR_Read of PCR 10, and the value held against
+`SHA-256(SHA-256(zeros ‖ SHA-256(first)) ‖ SHA-256(second))` worked out with Python's `hashlib` from the texts the
+build gave it. So the image's SHA-256, its PCR_Extend and the order it measured in are checked by something that shares
+no code with it; three of the mutations (another text, another order, no Shutdown) are caught by the peer and by
+nothing in the image. *Model:* burst counts from 1 to 4096, a TPM that never gives the locality, never finishes,
+disagrees about a command's length, or answers with a response longer, shorter or other than it says; swtpm does none
+of that. QEMU's interface is laxer than the specification in one place the model isn't: it goes from a finished command
+straight to Ready, so a command begun without `commandReady` works on it.
 
 **Measured boot is absent**, and what's here is its two ends without the middle. The bootloader (§7.38) already
 has the SHA-256 of the image it's about to start, and extending a PCR with it would be a few lines; but its tests
@@ -9672,10 +9708,9 @@ the event log, the CRB interface, TPMs on SPI and I2C, localities other than 0 a
 
 **Costs nothing where it's off.** All three are nodes with `status = "disabled"` in the boards that have them, so
 no image has any of it unless an overlay asks: `PS2_I8042`, `AHCI`, `TPM_TIS` and the rest depend on their nodes
-being on. `PS2` alone is on by default, as Zephyr's is where a board has a controller, and with no controller it
-compiles a module with nothing in it.
+being on. `PS2`, which Zephyr leaves to the application to turn on, is on by default where the controller's node is.
 
-**Mutations:** `ci/mutation_test.py extras:`, 132 of them: 42 for the 8042, keyboard and mouse, 49 for AHCI, 41 for
+**Mutations:** `ci/mutation_test.py extras:`, 180 of them: 60 for the 8042, keyboard and mouse, 68 for AHCI, 52 for
 the TPM and the TIS, each against the model, QEMU, or both.
 
 ## 8. Physical boards
