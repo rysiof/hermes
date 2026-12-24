@@ -66,7 +66,7 @@ def command(line, code, body=b""):
 
 def pcr_after_restart(state, pcr):
     """What the PCR holds once a fresh swtpm has started from the state the image's Shutdown left."""
-    path = os.path.join(os.path.dirname(state), "direct")
+    path = os.path.join(state, "direct")
     process = swtpm(state, "--server", f"type=unixio,path={path}", "--flags", "not-need-init")
     try:
         if not wait_for(path, process):
@@ -107,9 +107,16 @@ def main():
         signal.sigwait({signal.SIGTERM})
         return 0
 
-    state = tempfile.mkdtemp(prefix="state.", dir=os.path.dirname(args.socket))
     stopped = []
     signal.signal(signal.SIGTERM, lambda *_: stopped.append(True))
+    # Its own directory, removed however this ends. In /tmp, as a Unix socket goes in it and its path has to be
+    # short.
+    with tempfile.TemporaryDirectory(prefix="swtpm.", dir="/tmp", ignore_cleanup_errors=True) as state:
+        judge(args, state, stopped)
+    return 0
+
+
+def judge(args, state, stopped):
     first = swtpm(state, "--ctrl", f"type=unixio,path={args.socket}")
     if not wait_for(args.socket, first):
         say(f"PROBLEM swtpm didn't start: {first.stderr.read() if first.poll() is not None else 'no socket'}")
@@ -131,15 +138,13 @@ def main():
     value, problem = pcr_after_restart(state, args.pcr)
     if problem:
         say(f"PROBLEM {problem}")
-        return 0
+        return
     expected = bytes(32)
     for text in args.extend:
         expected = hashlib.sha256(expected + hashlib.sha256(text.encode()).digest()).digest()
     say(f"PCR {args.pcr} is {value.hex()}")
     if value != expected:
         say(f"PROBLEM PCR {args.pcr} is {value.hex()}, and extending {args.extend} from zeros gives {expected.hex()}")
-    shutil.rmtree(os.path.dirname(args.socket), ignore_errors=True)
-    return 0
 
 
 if __name__ == "__main__":
