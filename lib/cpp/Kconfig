@@ -6,6 +6,8 @@ menu "C++"
 config CPP
 	bool "C++ in the application"
 	depends on MULTITHREADING && HEAP
+	# As STATIC_INIT_GNU, which selecting it would otherwise turn on regardless.
+	depends on !ARCH_POSIX
 	select DYNAMIC_THREAD
 	select STATIC_INIT_GNU
 	help

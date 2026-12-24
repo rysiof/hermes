@@ -177,12 +177,15 @@ config TIMESLICE_TICKS
 
 config STATIC_INIT_GNU
 	bool "Run the constructors in .init_array before main"
-	depends on MULTITHREADING
+	depends on MULTITHREADING && !ARCH_POSIX
 	help
 	  As Zephyr's: the functions a compiler leaves in .init_array, which are C++'s constructors of
 	  static objects and C's __attribute__((constructor)), are called on the main thread, after the
 	  kernel's own initialization and before the application's, by priority and then in link order.
 	  CPP selects it. Without it nothing looks at the section, and nothing in it runs.
+
+	  Not on native_sim, whose images are the host's processes: its C library has run everything in the
+	  section by the time the kernel starts, and this would run it all again.
 
 config STACK_SENTINEL
 	bool "Check a canary at the bottom of each stack on every switch"
