@@ -18,6 +18,7 @@
 //! The owner of a step has to finish it: nothing else can take a page out of a busy state.
 
 pub mod eviction;
+pub mod spurious;
 pub mod store;
 
 use crate::pagetable::{Attr, Track};

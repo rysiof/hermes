@@ -24,7 +24,7 @@ use alloc::boxed::Box;
 use hermes_drivers::memprot::window::{PageMapper, Track};
 use hermes_drivers::memprot::{GRANULE, Protection};
 use hermes_kcore::pagetable::Attr;
-
+use hermes_kcore::paging::spurious::Spurious;
 use hermes_kcore::paging::{
     Evicted, Kind, Page, PageError, PageHardware, Pager, Requester, Source, State, Step, Victim,
 };
@@ -56,16 +56,17 @@ type ThePager = Pager<PAGES, FRAMES, { bitmap_words(FRAMES) }, { bitmap_words(PA
 
 struct PagingState {
     pager: ThePager,
-    /// Where the last fault that needed no change came from, as one that happens twice can't be fixed
-    /// by anything here: the hardware won't have the entry for some reason of its own.
-    last_spurious: Option<(usize, usize)>,
+    /// Faults that needed no change, as one that happens twice on a CPU that's forgotten the page
+    /// can't be fixed by anything here: the hardware won't have the entry for some reason of its own.
+    /// Every change to an entry of paging's is told to this, in the hold of the lock it's made in.
+    spurious: Spurious<{ thread::CPUS }>,
     #[cfg(CONFIG_DEMAND_PAGING_THREAD_STATS)]
     thread_stats: [Stats; THREADS],
 }
 
 static STATE: KCell<PagingState> = KCell::new(PagingState {
     pager: Pager::new(new_policy()),
-    last_spurious: None,
+    spurious: Spurious::new(),
     #[cfg(CONFIG_DEMAND_PAGING_THREAD_STATS)]
     thread_stats: [Stats::new(); THREADS],
 });
@@ -148,7 +149,7 @@ fn choose_victim(guard: &mut KernelGuard) -> Victim {
     let state = STATE.get(&mut guard.token);
     let victim = state.pager.choose_victim(&mut hardware);
     if hardware.cleared {
-        state.last_spurious = None;
+        state.spurious.entry_changed();
     }
     victim
 }
@@ -174,7 +175,7 @@ fn evict(mut guard: KernelGuard, index: usize) -> KernelGuard {
     let entry = <Protection as PageMapper>::unmap_page(space, address_of(index)).expect("a resident page has an entry");
     // Another CPU can still have it in its TLB, and be writing to the frame. Not after this.
     forget_elsewhere(&mut guard);
-    STATE.get(&mut guard.token).last_spurious = None;
+    STATE.get(&mut guard.token).spurious.entry_changed();
     match STATE.get(&mut guard.token).pager.evict(index, entry.track) {
         Evicted::Done => {
             #[cfg(CONFIG_DEMAND_PAGING_THREAD_STATS)]
@@ -248,7 +249,7 @@ fn fill(mut guard: KernelGuard, index: usize, frame: usize, source: Source, dirt
     };
     <Protection as PageMapper>::map_page(space_of(&page), address_of(index), address as u64, page.attr, track)
         .expect("CONFIG_MMU_TABLE_POOL is too small for what's mapped");
-    STATE.get(&mut guard.token).last_spurious = None;
+    STATE.get(&mut guard.token).spurious.entry_changed();
     if matches!(page.attr, Attr::KernelCode | Attr::UserCode) {
         Cpu::sync_icache(address, GRANULE);
     }
@@ -272,12 +273,24 @@ fn writable(attr: Attr) -> bool {
 enum Touched {
     /// The entry changed.
     Changed,
-    /// It says it's fine already. The TLB could be out of date, or the hardware has reasons of its own.
+    /// It says it's fine already, and this CPU's TLB has forgotten the page, in case it was behind.
     AlreadyFine,
+    /// It says it's fine already, and no TLB can be why the access faulted: see [`Spurious`].
+    Stuck,
 }
 
-fn touch(guard: &mut KernelGuard, index: usize, want_dirty: bool) -> Touched {
-    let page = *STATE.get(&mut guard.token).pager.page(index);
+/// A fault as the hardware reported it: the CPU it was taken on, which the thread may have left since,
+/// the thread, and the address.
+#[derive(Clone, Copy)]
+struct Fault {
+    cpu: usize,
+    thread: usize,
+    address: usize,
+}
+
+fn touch(guard: &mut KernelGuard, index: usize, want_dirty: bool, fault: Option<Fault>) -> Touched {
+    let state = STATE.get(&mut guard.token);
+    let page = *state.pager.page(index);
     let space = space_of(&page);
     let address = address_of(index);
     let entry = <Protection as PageMapper>::read_page(space, address).expect("a resident page has an entry");
@@ -286,20 +299,33 @@ fn touch(guard: &mut KernelGuard, index: usize, want_dirty: bool) -> Touched {
         dirty: was.dirty || (want_dirty && writable(page.attr)),
     };
     if wanted(entry.track) == entry.track {
-        // This CPU's TLB is behind the entry: another CPU changed it, or had it away for a moment to
-        // change it, or brought the page in while this one was on its way here.
+        // A TLB is behind the entry: another CPU changed it, or brought the page in while this thread
+        // was on its way here. That's the TLB of the CPU the fault was taken on, which needn't be this
+        // one any more. This one forgets the page, as it's where the access is tried next, and the
+        // two are noted in the same hold of the lock as this, with interrupts masked, so "this CPU"
+        // is one CPU throughout.
         <Protection as PageMapper>::flush_page(address);
-        return Touched::AlreadyFine;
+        return match fault {
+            Some(fault)
+                if !state
+                    .spurious
+                    .already_fine(fault.cpu, Cpu::cpu_id(), fault.thread, fault.address) =>
+            {
+                Touched::Stuck
+            }
+            _ => Touched::AlreadyFine,
+        };
     }
     // It allows more than it did, or says more, so a CPU that remembers the old one only faults, and
-    // comes here to find that out: nobody has to be told.
+    // comes here to find that out: nobody has to be told. But any of them may now be behind.
     <Protection as PageMapper>::change_page(space, address, page.attr, wanted);
+    state.spurious.entry_changed();
     Touched::Changed
 }
 
 /// Gets a page into memory, however long that takes, and hands back the lock with it still there. Or
 /// `None`, if this isn't allowed or can't be done, having changed nothing. Needs interrupts on.
-fn resident(index: usize, kind: Kind, who: Requester) -> Option<(KernelGuard, Option<Touched>)> {
+fn resident(index: usize, kind: Kind, who: Requester, fault: Option<Fault>) -> Option<(KernelGuard, Option<Touched>)> {
     let mut guard = KernelGuard::lock();
     let mut had_to_wait = false;
     loop {
@@ -307,7 +333,7 @@ fn resident(index: usize, kind: Kind, who: Requester) -> Option<(KernelGuard, Op
         match state.pager.fault(index, kind, who) {
             Step::Refuse => return None,
             Step::Touch => {
-                let touched = touch(&mut guard, index, kind == Kind::Write);
+                let touched = touch(&mut guard, index, kind == Kind::Write, fault);
                 return Some((guard, Some(touched)));
             }
             Step::Wait => {
@@ -380,30 +406,29 @@ extern "C" fn hermes_page_fault(address: usize, flags: usize) -> bool {
         !thread::in_paging(&mut guard),
         "paging: a page fault at {address:#x} by what's paging, as a store mustn't use paged memory"
     );
-    // Whatever this thread was doing in the kernel, it's in a state where it can wait.
+    // Whatever this thread was doing in the kernel, it's in a state where it can wait. It may be on
+    // another CPU when it next has the lock, so where the fault was taken is noted first.
+    let fault = Fault {
+        cpu: Cpu::cpu_id(),
+        thread: current,
+        address,
+    };
     drop(guard);
     Cpu::irq_enable();
-    let handled = resident(index, kind, who).map(|(mut guard, touched)| {
+    let handled = resident(index, kind, who, Some(fault)).map(|(mut guard, touched)| {
         let state = STATE.get(&mut guard.token);
         state.pager.stats.faults += 1;
         match touched {
-            Some(Touched::AlreadyFine) => {
-                // A stale TLB entry is worth one try. If it's not that, it would go on for ever.
-                if state.last_spurious == Some((current, address)) {
-                    state.last_spurious = None;
-                    return false;
-                }
-                state.last_spurious = Some((current, address));
-            }
+            // A stale TLB entry is worth one try. If it's not that, it would go on for ever.
+            Some(Touched::Stuck) => return false,
             Some(Touched::Changed) => {
-                state.last_spurious = None;
                 state.pager.stats.soft_faults += 1;
                 #[cfg(CONFIG_DEMAND_PAGING_THREAD_STATS)]
                 {
                     state.thread_stats[current].soft_faults += 1;
                 }
             }
-            None => state.last_spurious = None,
+            Some(Touched::AlreadyFine) | None => {}
         }
         #[cfg(CONFIG_DEMAND_PAGING_THREAD_STATS)]
         {
@@ -466,7 +491,7 @@ fn unmap_page(index: usize) -> Result<(), MmError> {
                     forget_elsewhere(&mut guard);
                 }
                 let state = STATE.get(&mut guard.token);
-                state.last_spurious = None;
+                state.spurious.entry_changed();
                 state.pager.unmap(index);
                 return Ok(());
             }
@@ -537,7 +562,7 @@ pub(super) fn protect_page(guard: &mut KernelGuard, space: Space, index: usize, 
             dirty: writable(attr) && (was.dirty || pinned),
         });
         state.pager.set_attr(index, attr, Some(was));
-        state.last_spurious = None;
+        state.spurious.entry_changed();
         Protected::Entry
     } else {
         state.pager.set_attr(index, attr, None);
@@ -605,14 +630,14 @@ pub fn page_out(memory: *const u8, size: usize) -> Result<(), MmError> {
 pub fn page_in(memory: *const u8, size: usize) -> Result<(), MmError> {
     in_thread_context();
     for index in range_of(memory, size)? {
-        resident(index, Kind::Read, Requester::Manager).ok_or(MmError::NotMapped)?;
+        resident(index, Kind::Read, Requester::Manager, None).ok_or(MmError::NotMapped)?;
     }
     Ok(())
 }
 
 /// A pin says that a page will be accessed, any way it allows, without a fault.
 fn pin_page(index: usize) -> Result<(), MmError> {
-    let (mut guard, _) = resident(index, Kind::Write, Requester::Manager).ok_or(MmError::NotMapped)?;
+    let (mut guard, _) = resident(index, Kind::Write, Requester::Manager, None).ok_or(MmError::NotMapped)?;
     // Accessed and written, as both are only noted by faulting on some hardware.
     let page = *STATE.get(&mut guard.token).pager.page(index);
     let entry = <Protection as PageMapper>::read_page(space_of(&page), address_of(index))
@@ -677,7 +702,7 @@ impl UserPin {
         };
         let kind = if write { Kind::Write } else { Kind::Read };
         for index in first..=last {
-            let pinned = resident(index, kind, Requester::Kernel(domain)).map(|(mut guard, _)| {
+            let pinned = resident(index, kind, Requester::Kernel(domain), None).map(|(mut guard, _)| {
                 let result = STATE.get(&mut guard.token).pager.pin(index);
                 if result.is_ok() {
                     thread::hold_unstoppable(&mut guard);
