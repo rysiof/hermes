@@ -493,6 +493,10 @@ fn unmap_page(index: usize) -> Result<(), MmError> {
                 let state = STATE.get(&mut guard.token);
                 state.spurious.entry_changed();
                 state.pager.unmap(index);
+                if resident {
+                    // Someone may be waiting for a frame: see `Pager::choose_victim`.
+                    count_finished(&mut guard);
+                }
                 return Ok(());
             }
         }
@@ -613,7 +617,7 @@ pub fn page_out(memory: *const u8, size: usize) -> Result<(), MmError> {
             let page = *pager.page(index);
             match page.state {
                 State::Unmapped => return Err(MmError::NotMapped),
-                _ if page.pins() > 0 => return Err(MmError::Pinned),
+                _ if page.pins() > 0 || pager.locked_for_good(index) => return Err(MmError::Pinned),
                 State::PagingIn | State::PagingOut => guard = wait(guard),
                 State::Resident => {
                     drop(evict(guard, index));

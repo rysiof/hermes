@@ -637,3 +637,45 @@ fn locked_pages_need_no_store() {
     pager.unmap(0);
     assert_eq!(pager.free_frames(), 2);
 }
+
+#[test]
+fn a_locked_page_no_longer_pinned_is_on_its_way_out_and_never_a_victim() {
+    let mut pager: Pager<4, 3, 1, 1, Nru> = Pager::new(Nru::new(4));
+    pager.init(3, 1);
+    pager.map(0, 1, Attr::KernelData, 0, false, false).unwrap();
+    pager.map(1, 1, Attr::KernelData, 0, false, true).unwrap();
+    bring_in(&mut pager, 0);
+    bring_in(&mut pager, 1);
+    pager.pin(0).unwrap();
+    // As its mapping is taken away, or as one that couldn't have all of its pins is given up.
+    pager.unpin(0);
+    assert!(!pager.evictable(0), "it has no place in the store to go to");
+    assert_eq!(pager.choose_victim(&mut AllClean), Victim::Page(1));
+    // With nobody else to choose, its frame is about to be free.
+    pager.pin(1).unwrap();
+    assert_eq!(pager.choose_victim(&mut AllClean), Victim::Wait);
+    pager.unmap(0);
+    assert_eq!(pager.choose_victim(&mut AllClean), Victim::None);
+    pager.check().unwrap();
+}
+
+#[test]
+fn a_locked_page_made_read_only_after_a_write_is_still_locked_and_can_go() {
+    let mut pager: Pager<4, 2, 1, 1, Nru> = Pager::new(Nru::new(4));
+    pager.init(2, 1);
+    pager.map(0, 1, Attr::KernelData, 0, false, false).unwrap();
+    bring_in(&mut pager, 0);
+    pager.pin(0).unwrap();
+    // Written, says its entry, as it's made read-only. There's no store for it to matter to.
+    pager.set_attr(0, Attr::KernelReadOnly, Some(Track::USED));
+    assert!(pager.locked_for_good(0), "it's as locked as it was");
+    pager.unpin(0);
+    pager.unmap(0);
+    assert_eq!(pager.free_frames(), 2);
+    assert_eq!(
+        pager.free_slots(),
+        1,
+        "and gave back no place in the store, having had none"
+    );
+    pager.check().unwrap();
+}

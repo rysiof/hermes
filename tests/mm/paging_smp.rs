@@ -279,7 +279,10 @@ fn maps_and_unmaps() {
     arrive(0);
     let mut round = 0u32;
     while !STOP.load(SeqCst) {
-        let memory = mm::map_anon(4 * PAGE, MapFlags::RW).unwrap();
+        // By turns what can go to the store, and what's locked, which has no place there: as it's unmapped
+        // there's a moment when it's no longer pinned, and it mustn't be anyone's choice then.
+        let lock = if round % 2 == 1 { MapFlags::LOCK } else { MapFlags::RW };
+        let memory = mm::map_anon(4 * PAGE, MapFlags::RW.union(lock)).unwrap();
         fill(memory, 4, 0x5eed_0000 + round);
         check(memory, 4, 0x5eed_0000 + round);
         unmap(memory, 4);
