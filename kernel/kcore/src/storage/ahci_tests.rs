@@ -1,16 +1,34 @@
 //! AHCI against a model of a controller written from the specification: it has to be taken out of legacy mode
 //! before its ports mean anything, starts a port's command list only with FIS receive on and the device idle,
 //! finds each command by its header and its table, walks the PRDs and counts what it moved, stops at an error
-//! with the command still in CI, and gives up what it had when its ST is cleared. It can be told to be slow to
-//! reset, to hold a command back, to move less than asked, to fail, and to never stop: what QEMU's never does.
+//! with the command still in CI, and gives up what it had when its ST is cleared. A device has the busy bit up
+//! from when it's given a command until it's done with it, whatever the controller's been told, and a COMRESET,
+//! which has to be a millisecond long, is what gets it out of one: then its link comes up again, some time
+//! later, and its first FIS after that. It can be told to be slow to reset, to hold a command back, to move
+//! less than asked, to fail, and to never stop, and a device to be slow to answer, or not to come back: what
+//! QEMU's never does. And as QEMU's does, to hide that it's busy, and finish a command it was stopped at.
 
 use super::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::vec;
 use std::vec::Vec;
 
 const BASE: u64 = 0x4000_0000;
+
+/// PxSERR's bit for the link having changed, which holds the first FIS up.
+const SERR_EXCHANGED: u32 = 1 << 26;
+/// PxIS's for an error on the interface that the controller's gone on from.
+const IS_NON_FATAL: u32 = 1 << 26;
+
+std::thread_local! {
+    /// A test's own clock, which only pausing moves.
+    static CLOCK_MS: Cell<u64> = const { Cell::new(0) };
+}
+
+fn clock_ms() -> u64 {
+    CLOCK_MS.with(Cell::get)
+}
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Device {
@@ -40,12 +58,24 @@ struct ModelPort {
     stopping: Option<u32>,
     /// A command held back: looks left before it's done.
     held: Option<u32>,
+    sctl: u32,
+    /// Whether the link's up, or else when it comes up, if it's been started.
+    up: bool,
+    link_at: Option<u64>,
+    /// The device's first FIS, sent and not yet taken in.
+    first_fis: bool,
+    comreset_at: u64,
+    /// COMRESETs sent, and whether the device never comes back from one.
+    comresets: u32,
+    lost_by_reset: bool,
 }
 
 /// A command done: its port, its command byte, its address and count, and its PRDs.
 type Done = (u8, u8, u64, u32, Vec<(u64, usize)>);
 
 struct Model {
+    /// Where the shared memory is.
+    base: u64,
     memory: Vec<u8>,
     ghc: u32,
     is: u32,
@@ -60,12 +90,21 @@ struct Model {
     /// How many looks a port takes to stop, and whether it never does while it has a command.
     stop_reads: u32,
     never_stops: bool,
+    /// A port whose command list is running after a reset, when it shouldn't be, and doesn't stop.
+    runs_from_reset: Option<usize>,
     /// Whether the next command is held back, for this many looks at CI or the memory, and whether every one is.
     hold_next: bool,
     hold_looks: u32,
     fail_next: bool,
     fatal_next: bool,
     short_next: bool,
+    non_fatal_next: bool,
+    /// How long a link takes to come up.
+    link_ms: u64,
+    /// A port stopped at a command doesn't say its device is busy, and still finishes it.
+    stops_in_name_only: bool,
+    /// Commands whose data came after their port was stopped.
+    late: u32,
     dirty: bool,
     interrupts: u32,
     flushes: u32,
@@ -125,6 +164,7 @@ impl Model {
     fn new(devices: Vec<Option<Device>>) -> Self {
         let implemented = (1u32 << devices.len()) - 1;
         Self {
+            base: BASE,
             memory: vec![0xa5; MEMORY],
             ghc: 0,
             is: 0,
@@ -144,11 +184,16 @@ impl Model {
             resets: 0,
             stop_reads: 2,
             never_stops: false,
+            runs_from_reset: None,
             hold_next: false,
             hold_looks: 0,
             fail_next: false,
             fatal_next: false,
             short_next: false,
+            non_fatal_next: false,
+            link_ms: 0,
+            stops_in_name_only: false,
+            late: 0,
             dirty: false,
             interrupts: 0,
             flushes: 0,
@@ -158,7 +203,7 @@ impl Model {
     }
 
     fn at(&self, address: u64, length: usize) -> usize {
-        let offset = address.checked_sub(BASE).expect("below the shared memory") as usize;
+        let offset = address.checked_sub(self.base).expect("below the shared memory") as usize;
         assert!(
             offset + length <= self.memory.len(),
             "{address:#x} past the shared memory"
@@ -185,8 +230,13 @@ impl Model {
             *port = ModelPort {
                 device,
                 tfd: 0x7f,
+                comresets: port.comresets,
+                lost_by_reset: port.lost_by_reset,
                 ..ModelPort::default()
             };
+        }
+        if let Some(port) = self.runs_from_reset {
+            self.ports[port].cmd = CMD_LIST_RUNNING;
         }
     }
 
@@ -243,8 +293,12 @@ impl Model {
             count => count,
         };
         if core::mem::take(&mut self.fatal_next) {
+            // The controller's failed, and the device is still waiting for the rest of the command.
             self.raise(index, IS_HOST_FATAL);
             return;
+        }
+        if core::mem::take(&mut self.non_fatal_next) {
+            self.raise(index, IS_NON_FATAL);
         }
         let Some(Device::Disk {
             mut bytes,
@@ -327,6 +381,10 @@ impl Model {
                     // A command the port was stopped under is gone, unless the port won't stop.
                     if self.ports[index].ci & 1 != 0 {
                         self.execute(index);
+                    } else if self.stops_in_name_only {
+                        // Its data, in the buffer whoever has that now.
+                        self.memory[layout::DATA..layout::DATA + 512].fill(0xee);
+                        self.late += 1;
                     }
                 } else {
                     self.ports[index].held = Some(left - 1);
@@ -335,8 +393,30 @@ impl Model {
         }
     }
 
+    /// The link coming up, if it's time, and the device's first FIS taken in, if there's nothing in its way: what
+    /// the device is, and that it's idle.
+    fn link(&mut self, index: usize) {
+        let port = &mut self.ports[index];
+        if port.link_at.is_some_and(|at| clock_ms() >= at) {
+            port.link_at = None;
+            port.up = true;
+            port.serr |= SERR_EXCHANGED;
+            port.tfd |= TFD_BUSY;
+            port.first_fis = port.device != Some(Device::Mute);
+        }
+        if port.first_fis && port.cmd & CMD_FIS_RUNNING != 0 && port.serr & SERR_EXCHANGED == 0 {
+            port.first_fis = false;
+            port.tfd = 0x50;
+            port.sig = match port.device {
+                Some(Device::Packet) => SIGNATURE_PACKET,
+                _ => SIGNATURE_DISK,
+            };
+        }
+    }
+
     fn port_read(&mut self, index: usize, register: usize) -> u32 {
-        let never_stops = self.never_stops;
+        self.link(index);
+        let (never_stops, in_name_only) = (self.never_stops, self.stops_in_name_only);
         let port = &mut self.ports[index];
         match register {
             reg::PX_CLB => port.clb as u32,
@@ -353,7 +433,9 @@ impl Model {
                         port.stopping = None;
                         port.cmd &= !CMD_LIST_RUNNING;
                         port.ci = 0;
-                        port.held = None;
+                        if !in_name_only {
+                            port.held = None;
+                        }
                     } else {
                         port.stopping = Some(left.saturating_sub(1));
                     }
@@ -362,10 +444,14 @@ impl Model {
             }
             reg::PX_TFD => port.tfd,
             reg::PX_SIG => port.sig,
-            reg::PX_SSTS => match port.device {
-                Some(_) => 0x123,
-                None => 0,
-            },
+            reg::PX_SSTS => {
+                if port.up {
+                    0x123
+                } else {
+                    0
+                }
+            }
+            reg::PX_SCTL => port.sctl,
             reg::PX_SERR => port.serr,
             reg::PX_CI => port.ci,
             _ => panic!("read of port register {register:#x}"),
@@ -378,7 +464,7 @@ impl Model {
             0,
             "a port written with the controller in legacy mode"
         );
-        let stop_reads = self.stop_reads;
+        let (stop_reads, link_ms) = (self.stop_reads, self.link_ms);
         let port = &mut self.ports[index];
         match register {
             reg::PX_CLB => port.clb = port.clb & !0xffff_ffff | u64::from(value),
@@ -396,18 +482,9 @@ impl Model {
                     assert_ne!(port.fb, 0, "FIS receive turned on with nowhere to receive them");
                     assert_eq!(port.fb % 256, 0, "received FISes are aligned to 256 bytes");
                     port.cmd |= CMD_FIS_RUNNING;
-                    // Its first FIS, held until there was somewhere to put it: what it is, and that it's idle.
-                    match port.device {
-                        Some(Device::Disk { .. }) => {
-                            port.sig = SIGNATURE_DISK;
-                            port.tfd = 0x50;
-                        }
-                        Some(Device::Packet) => {
-                            port.sig = SIGNATURE_PACKET;
-                            port.tfd = 0x50;
-                        }
-                        Some(Device::Mute) | None => {}
-                    }
+                }
+                if value & CMD_SPIN_UP != 0 && was & CMD_SPIN_UP == 0 && port.device.is_some() {
+                    port.link_at = Some(clock_ms() + link_ms);
                 }
                 if value & CMD_FIS_RECEIVE == 0 {
                     port.cmd &= !CMD_FIS_RUNNING;
@@ -423,6 +500,32 @@ impl Model {
                 if value & CMD_START == 0 && was & CMD_START != 0 {
                     port.stopping = Some(stop_reads);
                 }
+            }
+            reg::PX_SCTL => {
+                assert_eq!(
+                    port.cmd & (CMD_START | CMD_LIST_RUNNING),
+                    0,
+                    "a link reset under a port that's running"
+                );
+                match (port.sctl & 0xf, value & 0xf) {
+                    (0, 1) => {
+                        port.comreset_at = clock_ms();
+                        // The device lets go of whatever it was at.
+                        port.held = None;
+                        port.up = false;
+                        port.first_fis = false;
+                        port.tfd = 0x7f;
+                    }
+                    (1, 0) => {
+                        assert!(clock_ms() > port.comreset_at, "a COMRESET cut short");
+                        port.comresets += 1;
+                        if port.device.is_some() && !port.lost_by_reset {
+                            port.link_at = Some(clock_ms() + link_ms);
+                        }
+                    }
+                    (was, now) => panic!("the link's control taken from {was} to {now}"),
+                }
+                port.sctl = value;
             }
             reg::PX_CI => {
                 assert_ne!(port.cmd & CMD_START, 0, "a command issued to a port that isn't started");
@@ -441,6 +544,9 @@ impl Model {
                 );
                 self.issued += 1;
                 self.ports[index].ci = 1;
+                if !self.stops_in_name_only {
+                    self.ports[index].tfd = 0xd0;
+                }
                 if self.hold_next || self.hold_looks != 0 && self.ports[index].held.is_none() {
                     let looks = if core::mem::take(&mut self.hold_next) {
                         u32::MAX
@@ -521,7 +627,7 @@ impl Regs for Handle {
 
 impl SharedMemory for Handle {
     fn base(&self) -> u64 {
-        BASE
+        self.0.borrow().base
     }
 
     fn size(&self) -> usize {
@@ -584,6 +690,12 @@ impl Wait for Patient {
     fn wait(&mut self) -> bool {
         self.left = self.left.saturating_sub(1);
         self.left > 0
+    }
+}
+
+impl Pause for Patient {
+    fn pause_ms(&mut self, ms: u32) {
+        CLOCK_MS.with(|clock| clock.set(clock.get() + u64::from(ms)));
     }
 }
 
@@ -668,6 +780,17 @@ fn identify_devices_words_say_what_a_disk_is() {
     let mut packet = identify_data(4096, 512, true);
     packet[1] = 0x85;
     assert_eq!(identify(0, &packet), Err(StorageError::Unsupported));
+    // As many sectors as 48 bits can address, and one more, whose address would be sector 0's.
+    assert_eq!(
+        identify(0, &identify_data(1 << 48, 512, true)).unwrap().sectors,
+        1 << 48
+    );
+    for sectors in [(1 << 48) + 1, u64::MAX] {
+        assert_eq!(
+            identify(0, &identify_data(sectors, 512, true)),
+            Err(StorageError::Unsupported)
+        );
+    }
 }
 
 #[test]
@@ -706,6 +829,58 @@ fn it_wants_its_memory_whole_and_page_aligned() {
     assert!(Ahci::new(handle.clone(), Odd(handle.clone())).is_err());
     handle.0.borrow_mut().memory.truncate(MEMORY - 1);
     assert!(Ahci::new(handle.clone(), handle).is_err());
+}
+
+#[test]
+fn memory_past_4_gib_needs_a_controller_that_can_address_it() {
+    let above = |cap: u32, base: u64| {
+        let mut model = Model::new(vec![Some(disk(8))]);
+        model.base = base;
+        model.cap &= cap;
+        rig(model)
+    };
+    // The model finds a command only where the port's registers say, both halves of them.
+    let mut sector = [0; 512];
+    let (mut ahci, _) = above(u32::MAX, 0x1_4000_0000);
+    ahci.start(true, &mut patient()).unwrap();
+    ahci.read(0, 0, &mut sector, &mut patient()).unwrap();
+    // One of 32 bits, with it all below, up to the last byte, and with any of it above.
+    let (mut ahci, _) = above(!CAP_64_BIT, (1 << 32) - MEMORY as u64);
+    ahci.start(true, &mut patient()).unwrap();
+    for base in [0x1_4000_0000, (1 << 32) - MEMORY as u64 + PAGE as u64] {
+        let (mut ahci, shared) = above(!CAP_64_BIT, base);
+        assert_eq!(ahci.start(true, &mut patient()), Err(StorageError::Unsupported));
+        assert_eq!(shared.borrow().issued, 0);
+    }
+}
+
+#[test]
+fn a_controller_that_failed_to_start_is_no_device_though_a_disk_was_found() {
+    let (mut ahci, shared) = rig(Model::new(vec![Some(disk(8)), Some(disk(8))]));
+    // The second port's engine is running, and never stops.
+    shared.borrow_mut().runs_from_reset = Some(1);
+    assert_eq!(ahci.start(true, &mut patient()), Err(StorageError::Timeout));
+    assert_eq!(ahci.drive(0).map(|drive| drive.kind), Some(Kind::Disk));
+    let mut wait = patient();
+    assert_eq!(ahci.read(0, 0, &mut [0; 512], &mut wait), Err(StorageError::NoDevice));
+    assert_eq!(ahci.flush(0, &mut wait), Err(StorageError::NoDevice));
+    assert_eq!(shared.borrow().issued, 0);
+}
+
+#[test]
+fn a_link_is_given_time_to_come_up_and_an_empty_port_only_so_much() {
+    let mut model = Model::new(vec![Some(disk(4096)), Some(Device::Packet)]);
+    model.link_ms = 10;
+    let before = clock_ms();
+    let (mut ahci, _) = started(model);
+    assert_eq!(clock_ms() - before, 20);
+    assert_eq!(ahci.drive(0).map(|drive| drive.sectors), Some(4096));
+    assert_eq!(ahci.drive(1).map(|drive| drive.kind), Some(Kind::Packet));
+    ahci.read(0, 0, &mut [0; 512], &mut patient()).unwrap();
+    let before = clock_ms();
+    let (ahci, _) = started(Model::new(vec![None, Some(disk(8)), None]));
+    assert_eq!(ahci.drives().count(), 1);
+    assert_eq!(clock_ms() - before, 2 * u64::from(LINK_MS));
 }
 
 #[test]
@@ -921,6 +1096,68 @@ fn a_failed_command_is_a_failure_and_the_port_is_started_again() {
 }
 
 #[test]
+fn a_device_still_busy_after_a_failure_is_reset_before_its_port_is_started() {
+    let (mut ahci, shared) = one_disk();
+    let mut sector = [0; 512];
+    let mut wait = patient();
+    // It reported this one itself, and is idle: no more's needed than the port stopped and started.
+    shared.borrow_mut().fail_next = true;
+    assert_eq!(ahci.read(0, 0, &mut sector, &mut wait), Err(StorageError::Device));
+    assert_eq!(shared.borrow().ports[0].comresets, 0);
+    // The controller's own failure, half way through a command. The model refuses a port started with its
+    // device busy, a link reset under a running port, and a COMRESET of less than a millisecond.
+    shared.borrow_mut().fatal_next = true;
+    assert_eq!(ahci.read(0, 0, &mut sector, &mut wait), Err(StorageError::Device));
+    assert_eq!(shared.borrow().ports[0].comresets, 1);
+    assert_eq!(shared.borrow().ports[0].sctl, 0);
+    assert!(!ahci.is_down(0));
+    ahci.read(0, 0, &mut sector, &mut wait).unwrap();
+}
+
+#[test]
+fn an_error_the_controller_went_on_from_is_no_failure() {
+    let (mut ahci, shared) = one_disk();
+    let data = pattern(8, 512);
+    shared.borrow_mut().non_fatal_next = true;
+    ahci.write(0, 3, &data, &mut patient()).unwrap();
+    assert_eq!(disk_bytes(&shared, 0)[3 * 512..4 * 512], data[..]);
+    assert_eq!(ahci.recoveries(), 0);
+}
+
+#[test]
+fn a_device_that_doesnt_come_back_has_only_its_own_port_down() {
+    let (mut ahci, shared) = started(Model::new(vec![Some(disk(64)), Some(disk(64))]));
+    let mut sector = [0; 512];
+    let mut wait = patient();
+    shared.borrow_mut().ports[0].lost_by_reset = true;
+    shared.borrow_mut().hold_next = true;
+    assert_eq!(ahci.read(0, 0, &mut sector, &mut wait), Err(StorageError::Timeout));
+    assert!(ahci.is_down(0));
+    assert!(!ahci.waiting_on_stuck());
+    // Its port's stopped, so nothing can be sent there, and the buffer's free for the other's commands.
+    let issued = shared.borrow().issued;
+    assert_eq!(ahci.read(0, 0, &mut sector, &mut wait), Err(StorageError::NoDevice));
+    assert_eq!(ahci.flush(0, &mut wait), Err(StorageError::NoDevice));
+    assert_eq!(shared.borrow().issued, issued);
+    assert_eq!(shared.borrow().ports[0].comresets, 3);
+    let data = pattern(2, 512);
+    ahci.write(1, 5, &data, &mut wait).unwrap();
+    assert_eq!(disk_bytes(&shared, 1)[5 * 512..6 * 512], data[..]);
+    // And each command it's asked for is another chance for it.
+    shared.borrow_mut().ports[0].lost_by_reset = false;
+    ahci.write(0, 5, &data, &mut wait).unwrap();
+    assert!(!ahci.is_down(0));
+    assert_eq!(disk_bytes(&shared, 0)[5 * 512..6 * 512], data[..]);
+    // Starting the controller again is one too.
+    shared.borrow_mut().ports[0].lost_by_reset = true;
+    shared.borrow_mut().hold_next = true;
+    assert_eq!(ahci.read(0, 0, &mut sector, &mut wait), Err(StorageError::Timeout));
+    ahci.start(true, &mut wait).unwrap();
+    assert!(!ahci.is_down(0) && !ahci.is_down(40));
+    ahci.read(0, 0, &mut sector, &mut wait).unwrap();
+}
+
+#[test]
 fn a_command_done_short_of_what_was_asked_is_a_failure() {
     let (mut ahci, shared) = one_disk();
     shared.borrow_mut().short_next = true;
@@ -962,6 +1199,26 @@ fn a_command_given_up_on_is_taken_back_before_the_buffer_is_used_again() {
     ahci.write(0, 10, &other, &mut wait).unwrap();
     assert_eq!(disk_bytes(&shared, 0)[10 * 512..11 * 512], other[..]);
     assert_eq!(disk_bytes(&shared, 0)[9 * 512..10 * 512], original[..]);
+    // Its device was still busy with it, and is only let go of by a reset.
+    assert_eq!(shared.borrow().ports[0].comresets, 1);
+}
+
+#[test]
+fn a_command_given_up_on_is_taken_back_from_a_device_that_doesnt_say_its_busy() {
+    let mut model = Model::new(vec![Some(disk(4096)), Some(disk(4096))]);
+    model.stops_in_name_only = true;
+    let (mut ahci, shared) = started(model);
+    let mut wait = patient();
+    shared.borrow_mut().hold_next = true;
+    let mut sector = [0; 512];
+    assert_eq!(ahci.read(0, 9, &mut sector, &mut wait), Err(StorageError::Timeout));
+    // What it would have read comes now if ever it does, and the buffer's the other port's.
+    shared.borrow_mut().release();
+    let other = pattern(6, 512);
+    ahci.write(1, 10, &other, &mut wait).unwrap();
+    assert_eq!(shared.borrow().late, 0);
+    assert_eq!(disk_bytes(&shared, 1)[10 * 512..11 * 512], other[..]);
+    ahci.read(0, 9, &mut sector, &mut wait).unwrap();
 }
 
 #[test]

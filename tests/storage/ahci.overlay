@@ -1,3 +1,5 @@
+/* By MSI, which the test holds the driver to. */
 &ahci0 {
     status = "okay";
+    interrupt-mode = "msi";
 };

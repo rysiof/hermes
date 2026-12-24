@@ -1,7 +1,7 @@
 //! q35's own AHCI controller, QEMU's `ich9-ahci`: on port 0 a disk holding a FAT filesystem the host's
 //! mkfs.fat made and mtools put a file on, on port 1 a null disk of 16 MiB that reads as zeros, and on port 2
-//! an empty CD-ROM drive. What's written to port 0 is checked by mtools and fsck.fat
-//! after the run.
+//! an empty CD-ROM drive. What's written to port 0 is checked by mtools and fsck.fat after the run. It's run
+//! by MSI and with no interrupt, as each target's overlay says, and each has to have got what it asked for.
 #![no_std]
 #![no_main]
 
@@ -13,6 +13,10 @@ use alloc::vec::Vec;
 use hermes::fs;
 use hermes::storage::ahci::{self, Kind, Mode};
 use hermes::storage::{BlockDevice, SECTOR_SIZE, StorageError};
+
+/// What this target's overlay asked for. The driver makes do with none when it can't have MSI, which a run that
+/// asked for MSI mustn't pass for.
+const POLLED: bool = matches!(hermes_dt::labels::ahci0::INTERRUPT_MODE.as_bytes(), b"none");
 
 /// Bytes that are different for each seed: the seed goes in before the multiplication, as added after it
 /// only the lowest byte would change, and it's the highest that's taken.
@@ -64,7 +68,8 @@ hermes::ktest! {
             disk.read(0, &mut sector).unwrap();
         }
         let after = ahci::interrupts();
-        if after.mode == Some(Mode::None) {
+        assert_eq!(after.mode, Some(if POLLED { Mode::None } else { Mode::Msi }));
+        if POLLED {
             assert!(!after.connected);
             assert_eq!(after.count, before.count);
             assert_eq!(after.wakes, before.wakes);

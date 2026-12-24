@@ -3,8 +3,9 @@
 //!
 //! A command waits for its end by sleeping on the controller's interrupt for a tick at most between looks,
 //! or with no interrupt by letting anything else run, for `AHCI_REQUEST_TIMEOUT` seconds, each command its
-//! own. One given up on has its port stopped before the buffer it had is anyone else's, and if the port
-//! won't stop nothing more is sent: see `hermes_kcore::storage::ahci`.
+//! own. One given up on has its port stopped and its disk reset before the buffer it had is anyone else's,
+//! and if the port won't stop nothing more is sent: see `hermes_kcore::storage::ahci`. Stopping the port, the
+//! disk's link coming back and the disk being ready each have as long again.
 //!
 //! ```ignore
 //! hermes::fs::mount("sata", hermes::storage::ahci::disk(0)?)?;
@@ -17,6 +18,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 pub use hermes_drivers::storage::ahci::Mode;
 use hermes_drivers::storage::ahci::{self as hw, Controller};
 use hermes_kcore::irq::IrqClaim;
+use hermes_kcore::storage::ahci::Pause;
 use hermes_kcore::storage::nvme::{Deadline, Wait};
 use hermes_kcore::storage::{BlockDevice, StorageError};
 
@@ -88,6 +90,13 @@ impl Wait for Waiter {
     }
 }
 
+impl Pause for Waiter {
+    fn pause_ms(&mut self, ms: u32) {
+        // Not `sleep`, which counts from the start of this tick and so can be short.
+        time::sleep_us(u64::from(ms) * 1000);
+    }
+}
+
 fn open() -> Result<Open, StorageError> {
     let found = hw::open()?;
     let connected = found.mode == Mode::Msi
@@ -108,7 +117,7 @@ fn start(state: &mut State) {
     state.open = open();
 }
 
-fn with<R>(f: impl FnOnce(&mut Controller, &mut dyn Wait) -> Result<R, StorageError>) -> Result<R, StorageError> {
+fn with<R>(f: impl FnOnce(&mut Controller, &mut dyn Pause) -> Result<R, StorageError>) -> Result<R, StorageError> {
     let mut state = STATE.lock(Timeout::Forever).map_err(|_| StorageError::Busy)?;
     if !state.tried {
         start(&mut state);
@@ -156,7 +165,7 @@ pub fn interrupts() -> Interrupts {
     }
 }
 
-/// Ports stopped and started again after a command of theirs failed or was given up on.
+/// Ports stopped after a command of theirs failed or was given up on.
 pub fn recoveries() -> Result<u32, StorageError> {
     with(|ahci, _| Ok(ahci.recoveries()))
 }
