@@ -201,6 +201,7 @@ hermes_test(
     srcs = ["protect_other_cpu.rs"],
     boards = MM_SMP_BOARDS,
     conf = conf,
+    size = "medium",
     timeout_secs = 120,
     deps = ["//drivers"],
 ) for suffix, conf in [
@@ -217,6 +218,7 @@ hermes_test(
     conf = "mapping.conf",
     expect_output = "fatal CPU exception",
     expect_problem = "failed: breaks_the_rule",
+    size = "medium",
     timeout_secs = 120,
 )
 
