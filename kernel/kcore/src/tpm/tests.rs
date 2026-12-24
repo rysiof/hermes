@@ -84,17 +84,25 @@ fn the_interface_is_found_its_interrupts_turned_off_and_locality_0_taken() {
 
 #[test]
 fn nothing_there_or_not_a_tpm_2_is_no_device() {
-    let mut model = Model::new();
-    model.present = false;
-    let (mut tpm, _) = rig(model);
-    assert_eq!(tpm.transport().start(&mut patient()), Err(TpmError::NoDevice));
-    assert_eq!(tpm.startup(false, &mut patient()), Err(TpmError::NoDevice));
+    // A bus with nothing on it reads as ones or as zeros, and one look's enough to know: nothing's waited for,
+    // which with zeros it would be, ACCESS never being valid.
+    for floats in [0xff, 0] {
+        let mut model = Model::new();
+        model.absent = Some(floats);
+        let (mut tpm, shared) = rig(model);
+        assert_eq!(tpm.transport().start(&mut patient()), Err(TpmError::NoDevice));
+        assert_eq!(shared.borrow().looks_at_nothing, 1, "{floats:#x}");
+        // Nor is anything sent to it after.
+        assert_eq!(tpm.startup(false, &mut patient()), Err(TpmError::NoDevice));
+        assert_eq!(shared.borrow().looks_at_nothing, 1, "{floats:#x}");
+    }
     // The TIS 1.3 interface a TPM 1.2 has.
     let mut model = Model::new();
     model.interface_version = 2;
     let (mut tpm, shared) = rig(model);
     assert_eq!(tpm.transport().start(&mut patient()), Err(TpmError::NoDevice));
-    assert!(!shared.borrow().active);
+    assert_eq!(tpm.startup(false, &mut patient()), Err(TpmError::NoDevice));
+    assert!(!shared.borrow().active && shared.borrow().commands.is_empty());
     // One whose ACCESS never becomes valid.
     let mut model = Model::new();
     model.valid_after = u32::MAX;
@@ -169,8 +177,10 @@ fn each_pcr_is_selected_by_its_own_bit() {
         );
     }
     let before = shared.borrow().commands.len();
-    assert_eq!(tpm.pcr_read(24, &mut wait), Err(TpmError::Malformed));
-    assert_eq!(tpm.pcr_extend(24, &[0; 32], &mut wait), Err(TpmError::Malformed));
+    for pcr in [24, 32, u32::MAX] {
+        assert_eq!(tpm.pcr_read(pcr, &mut wait), Err(TpmError::NoSuchPcr));
+        assert_eq!(tpm.pcr_extend(pcr, &[0; 32], &mut wait), Err(TpmError::NoSuchPcr));
+    }
     assert_eq!(shared.borrow().commands.len(), before);
 }
 

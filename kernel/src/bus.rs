@@ -30,6 +30,13 @@ fn hermes_driver_uptime_ms() -> u64 {
     crate::time::uptime_millis()
 }
 
+/// Whether the caller's an interrupt handler, for a driver whose every request waits too long for one.
+#[cfg(CONFIG_TPM_TIS)]
+#[unsafe(no_mangle)]
+fn hermes_driver_in_isr() -> bool {
+    crate::irq::in_isr()
+}
+
 /// Whether the caller can sleep until an interrupt wakes it, which a handler can't, nor anything with
 /// no threads.
 #[cfg(CONFIG_SPI_PL022_INTERRUPT)]

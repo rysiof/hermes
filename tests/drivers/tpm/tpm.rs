@@ -11,16 +11,47 @@
 #![no_std]
 #![no_main]
 
+use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use hermes::test;
 use hermes::tpm::{self, TpmError};
+use hermes::{irq, time};
 use hermes_drivers::entropy::{self, EntropyError};
+use hermes_drivers::tpm::tis::TpmTis;
 
 /// What's measured, in order: the host is told the same, in `BUILD.bazel`.
 const FIRST: &[u8] = b"the first thing hermes measured";
 const SECOND: &[u8] = b"and the second";
 const PCR: u32 = 10;
 
-const CASES: usize = 7;
+/// What a handler that asked for random bytes was told: nothing yet, busy, or anything else.
+static TOLD: AtomicUsize = AtomicUsize::new(0);
+
+fn ask_in_a_handler() {
+    let source = entropy::of(hermes::device::get("tpm_rng").unwrap()).unwrap();
+    let told = match source.fill(&mut [0; 8]) {
+        Err(EntropyError::Busy) => 1,
+        _ => 2,
+    };
+    TOLD.store(told, Ordering::Release);
+}
+
+/// Memory that looks like the interface of a TPM that's stopped dead: its registers read as they were left.
+static DEAD: [AtomicU32; 1024] = [const { AtomicU32::new(0) }; 1024];
+
+/// Starts the dead one with its ACCESS register as given: what that came to, and how long it took.
+fn start_the_dead_one(access: u32) -> (Result<(), TpmError>, u64) {
+    let set = |offset: usize, value: u32| DEAD[offset / 4].store(value, Ordering::Relaxed);
+    set(0x00, access);
+    set(0x14, 3 << 28);
+    set(0x18, 0);
+    set(0xf00, 0x0001_1014);
+    let dead = TpmTis::new(DEAD.as_ptr() as usize);
+    let before = time::uptime_millis();
+    let result = dead.start();
+    (result, time::uptime_millis() - before)
+}
+
+const CASES: usize = 10;
 
 fn entry() {
     test::begin("tpm", CASES);
@@ -32,6 +63,12 @@ fn entry() {
         assert_eq!(identity.device, 0x0001);
         assert_eq!(&tpm.manufacturer().unwrap()[..3], b"IBM");
         assert!(tpm::get("uart0").is_none());
+    });
+    test::case("it_says_whether_firmware_had_started_it", || {
+        // SeaBIOS, on q35: were it to stop, the driver's taking an already started TPM for no failure would be
+        // tested by nothing here, and this says so. Nothing runs first on virt.
+        let tpm = tpm::get("tpm0").unwrap();
+        assert_eq!(tpm.started_by_firmware(), cfg!(target_arch = "x86_64"));
     });
     test::case("its_random_bytes_differ_each_time", || {
         let tpm = tpm::get("tpm0").unwrap();
@@ -57,6 +94,27 @@ fn entry() {
         source.fill(&mut two).unwrap();
         assert_ne!(one, two);
         assert!(one.chunks(16).all(|piece| piece.iter().any(|byte| *byte != 0)));
+    });
+    test::case("an_interrupt_handler_is_told_its_busy_and_not_kept_waiting", || {
+        irq::connect(irq::SOFT_LINE, 1, ask_in_a_handler).unwrap();
+        irq::raise_soft();
+        while TOLD.load(Ordering::Acquire) == 0 {
+            time::sleep(1);
+        }
+        irq::disconnect(irq::SOFT_LINE);
+        assert_eq!(TOLD.load(Ordering::Acquire), 1);
+        // Nobody else was using it.
+        let source = entropy::of(hermes::device::get("tpm_rng").unwrap()).unwrap();
+        source.fill(&mut [0; 8]).unwrap();
+    });
+    test::case("one_that_stops_answering_is_given_its_time_and_then_up_on", || {
+        const TIMEOUT_MS: u64 = hermes_config::TPM_TIS_TIMEOUT_MS as u64;
+        // Never gives the locality; and gives it, and never has room for the first command.
+        for access in [0x80, 0xa0] {
+            let (result, took) = start_the_dead_one(access);
+            assert_eq!(result, Err(TpmError::Timeout));
+            assert!(took >= TIMEOUT_MS, "given up on after {took} ms");
+        }
     });
     test::case("a_pcr_starts_at_zeros_and_is_extended_by_what_is_measured", || {
         let tpm = tpm::get("tpm0").unwrap();
@@ -86,7 +144,7 @@ fn entry() {
     test::case("what_the_tpm_refuses_comes_back_as_its_code", || {
         let tpm = tpm::get("tpm0").unwrap();
         // No PCR 24, which isn't asked of it.
-        assert_eq!(tpm.pcr_read(24), Err(TpmError::Malformed));
+        assert_eq!(tpm.pcr_read(24), Err(TpmError::NoSuchPcr));
         // Locality 0 may not extend PCR 17: TPM_RC_LOCALITY.
         assert_eq!(tpm.pcr_extend(17, &[1; 32]), Err(TpmError::Code(0x907)));
         // And it still answers after.

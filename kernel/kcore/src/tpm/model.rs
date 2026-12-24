@@ -21,7 +21,9 @@ pub enum State {
 }
 
 pub struct Model {
-    pub present: bool,
+    /// What every byte reads as if there's no TPM there, and how many times it's been looked for.
+    pub absent: Option<u8>,
+    pub looks_at_nothing: u32,
     pub interface_version: u32,
     /// Reads of ACCESS before it's valid, and before a requested locality is given.
     pub valid_after: u32,
@@ -68,7 +70,8 @@ pub struct Model {
 impl Model {
     pub fn new() -> Self {
         Self {
-            present: true,
+            absent: None,
+            looks_at_nothing: 0,
             interface_version: 3,
             valid_after: 2,
             grant_after: 2,
@@ -283,8 +286,9 @@ pub struct Handle(pub Rc<RefCell<Model>>);
 impl TisBus for Handle {
     fn read8(&mut self, offset: usize) -> u8 {
         let mut model = self.0.borrow_mut();
-        if !model.present {
-            return 0xff;
+        if let Some(floats) = model.absent {
+            model.looks_at_nothing += 1;
+            return floats;
         }
         match offset {
             reg::ACCESS => {
@@ -324,7 +328,7 @@ impl TisBus for Handle {
 
     fn write8(&mut self, offset: usize, value: u8) {
         let mut model = self.0.borrow_mut();
-        if !model.present {
+        if model.absent.is_some() {
             return;
         }
         match offset {
@@ -365,8 +369,9 @@ impl TisBus for Handle {
 
     fn read32(&mut self, offset: usize) -> u32 {
         let mut model = self.0.borrow_mut();
-        if !model.present {
-            return u32::MAX;
+        if let Some(floats) = model.absent {
+            model.looks_at_nothing += 1;
+            return u32::from_ne_bytes([floats; 4]);
         }
         match offset {
             reg::DID_VID => 0x0001_1014,
@@ -416,7 +421,7 @@ impl TisBus for Handle {
 
     fn write32(&mut self, offset: usize, value: u32) {
         let mut model = self.0.borrow_mut();
-        if !model.present {
+        if model.absent.is_some() {
             return;
         }
         match offset {

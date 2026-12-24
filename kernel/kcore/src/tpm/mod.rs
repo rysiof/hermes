@@ -29,6 +29,8 @@ pub enum TpmError {
     Malformed,
     /// A response longer than there's room for.
     TooLong,
+    /// A PCR a TPM hasn't got, which isn't asked of it.
+    NoSuchPcr,
     /// The TPM's own response code, when it isn't success.
     Code(u32),
 }
@@ -304,7 +306,7 @@ impl<T: Transport> Tpm2<T> {
     /// TPM2_PCR_Extend of one PCR's SHA-256 bank: the PCR becomes SHA-256 of what it was and `digest`.
     pub fn pcr_extend(&mut self, pcr: u32, digest: &[u8; SHA256_SIZE], wait: &mut dyn Wait) -> Result<(), TpmError> {
         if pcr >= PCRS {
-            return Err(TpmError::Malformed);
+            return Err(TpmError::NoSuchPcr);
         }
         let (command, length) = pcr_extend_command(pcr, digest);
         let mut response = [0; BUFFER];
@@ -327,7 +329,7 @@ impl<T: Transport> Tpm2<T> {
     /// TPM2_PCR_Read of one PCR's SHA-256 bank.
     pub fn pcr_read(&mut self, pcr: u32, wait: &mut dyn Wait) -> Result<[u8; SHA256_SIZE], TpmError> {
         if pcr >= PCRS {
-            return Err(TpmError::Malformed);
+            return Err(TpmError::NoSuchPcr);
         }
         let mut command = Writer::new(TAG_NO_SESSIONS, cc::PCR_READ);
         command.put(&selection(pcr));

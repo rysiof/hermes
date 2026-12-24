@@ -1,16 +1,23 @@
 //! A TPM 2.0 behind the TIS's FIFO interface in memory: on a PC at 0xfed4_0000, QEMU's `tpm-tis`, and on
 //! Arm's virt wherever the platform bus puts `tpm-tis-device`, which the devicetree says. The interface's
 //! state machine is `hermes_kcore::tpm::tis`'s. Nothing interrupts: each state is looked for, a
-//! `TPM_TIS_POLL_USEC` apart, for `TPM_TIS_TIMEOUT_MS` at most, each wait its own.
+//! `TPM_TIS_POLL_USEC` apart, for `TPM_TIS_TIMEOUT_MS` at most, each wait its own. The waiting's done by
+//! spinning, which is why an interrupt handler's turned away.
 //!
 //! The device's `init` finds the interface, takes locality 0 and sends TPM2_Startup of a cleared state,
-//! which firmware before it may have sent already: that's no failure.
+//! which firmware before it may have sent already: that's no failure, and `started_by_firmware` says so.
 
 use super::{Tpm, TpmError};
 use crate::bus::{BusLock, Mmio, busy_wait_us};
+use core::sync::atomic::{AtomicBool, Ordering};
 use hermes_kcore::regs::Regs;
 use hermes_kcore::tpm::tis::{Identity, Tis, TisBus};
 use hermes_kcore::tpm::{SHA256_SIZE, Tpm2, Wait};
+
+unsafe extern "Rust" {
+    /// Whether the caller's an interrupt handler: drivers are below the kernel, which knows.
+    safe fn hermes_driver_in_isr() -> bool;
+}
 
 /// The interface's registers.
 #[derive(Clone, Copy)]
@@ -67,12 +74,14 @@ fn polled() -> Polled {
 
 pub struct TpmTis {
     tpm: BusLock<Tpm2<Tis<Registers>>>,
+    already_started: AtomicBool,
 }
 
 impl TpmTis {
     pub const fn new(base: usize) -> Self {
         Self {
             tpm: BusLock::new(Tpm2::new(Tis::new(Registers(base)))),
+            already_started: AtomicBool::new(false),
         }
     }
 
@@ -80,6 +89,9 @@ impl TpmTis {
         &self,
         f: impl FnOnce(&mut Tpm2<Tis<Registers>>, &mut Polled) -> Result<R, TpmError>,
     ) -> Result<R, TpmError> {
+        if hermes_driver_in_isr() {
+            return Err(TpmError::Busy);
+        }
         let mut tpm = self.tpm.lock().ok_or(TpmError::Busy)?;
         f(&mut tpm, &mut polled())
     }
@@ -88,7 +100,9 @@ impl TpmTis {
     pub fn start(&self) -> Result<(), TpmError> {
         self.with(|tpm, wait| {
             tpm.transport().start(wait)?;
-            tpm.startup(false, wait).map(|_| ())
+            let ours = tpm.startup(false, wait)?;
+            self.already_started.store(!ours, Ordering::Relaxed);
+            Ok(())
         })
     }
 }
@@ -96,6 +110,10 @@ impl TpmTis {
 impl Tpm for TpmTis {
     fn identity(&self) -> Result<Identity, TpmError> {
         self.with(|tpm, _| tpm.transport().identity().ok_or(TpmError::NoDevice))
+    }
+
+    fn started_by_firmware(&self) -> bool {
+        self.already_started.load(Ordering::Relaxed)
     }
 
     fn manufacturer(&self) -> Result<[u8; 4], TpmError> {

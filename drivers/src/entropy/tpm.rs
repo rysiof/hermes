@@ -1,6 +1,7 @@
 //! A TPM's random number generator as an entropy source: TPM2_GetRandom, through the TPM the node's under.
 //! Zephyr has no such source, having no TPM. A TPM in the middle of another command makes a thread wait its
-//! turn, and tells an interrupt handler it's busy.
+//! turn. An interrupt handler's always told it's busy: a command's waited for by spinning, for as long as
+//! `TPM_TIS_TIMEOUT_MS` at each step of it.
 
 use super::{Entropy, EntropyError};
 use crate::tpm::{TpmError, TpmRef};
