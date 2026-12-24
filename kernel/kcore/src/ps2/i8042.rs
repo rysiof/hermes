@@ -11,8 +11,11 @@
 //!
 //! A byte in the output buffer is the first port's, or the second's if the status says so, and it's taken
 //! from whichever by anyone who looks: an interrupt of either port, or a reader. So a byte goes to its port's
-//! callback, or waits in a ring for its reader, wherever it was found. Answers to the controller's own
-//! commands come through the same buffer, which is why those are only asked with both ports held off.
+//! callback, or waits in a ring for its reader, wherever it was found. Whoever takes a callback's byte has the
+//! [`Turn`] until there are no more: were an interrupt let take the next byte while the last was still on its
+//! way to the callback, the callback would have them the wrong way round, or be in the middle of one when the
+//! other came. Answers to the controller's own commands come through the same buffer, which is why those are
+//! only asked with both ports held off.
 
 use super::{Ps2Callback, Ps2Error};
 use crate::regs::Regs;
@@ -91,7 +94,9 @@ struct Channel {
     bytes: [u8; RING],
     head: usize,
     count: usize,
+    /// Bytes nobody had read by the time there was no more room, and bytes damaged on the wire.
     dropped: u32,
+    damaged: u32,
 }
 
 impl Channel {
@@ -103,9 +108,12 @@ impl Channel {
             head: 0,
             count: 0,
             dropped: 0,
+            damaged: 0,
         }
     }
 
+    /// Keeps a byte for a reader. The newest is what's lost if there's no room, so that what's kept is still
+    /// what the device said, as far as it goes.
     fn push(&mut self, byte: u8) {
         if self.count == RING {
             self.dropped += 1;
@@ -129,6 +137,23 @@ impl Channel {
 /// A byte for a callback, to be handed over once the controller's let go of.
 pub type Delivery = (Ps2Callback, usize, u8);
 
+/// Whether whoever's asking for bytes is the one handing them to callbacks, which only one can be at a time.
+#[derive(Default)]
+pub struct Turn {
+    mine: bool,
+}
+
+/// Hands every byte there is to its callback, in the order they came and one at a time. `take` is
+/// [`I8042::take`] with the controller held for only as long as that takes, so a callback can write to a port.
+/// Called again meanwhile, by an interrupt or by a callback that reads, it does nothing: what's come since is
+/// handed over by the one that was first.
+pub fn deliver(mut take: impl FnMut(&mut Turn) -> Option<Delivery>) {
+    let mut turn = Turn::default();
+    while let Some((callback, arg, byte)) = take(&mut turn) {
+        callback(arg, byte);
+    }
+}
+
 /// The controller. `wait`, wherever it's asked for, is called each time the controller isn't ready yet, and says
 /// whether to go on waiting.
 pub struct I8042<R: Regs> {
@@ -138,8 +163,8 @@ pub struct I8042<R: Regs> {
     config: u8,
     channels: [Channel; 2],
     started: bool,
-    /// Bytes thrown away for a parity error or a timeout on the wire.
-    errors: u32,
+    /// Somebody has the [`Turn`]: a byte's on its way to its callback.
+    delivering: bool,
 }
 
 impl<R: Regs> I8042<R> {
@@ -149,7 +174,7 @@ impl<R: Regs> I8042<R> {
             config: config::FIRST_HELD | config::SECOND_HELD,
             channels: [Channel::new(); 2],
             started: false,
-            errors: 0,
+            delivering: false,
         }
     }
 
@@ -199,6 +224,7 @@ impl<R: Regs> I8042<R> {
     /// each is asked for.
     pub fn start(&mut self, wait: &mut dyn FnMut() -> bool) -> Result<(), Ps2Error> {
         self.started = false;
+        self.delivering = false;
         self.channels = [Channel::new(); 2];
         self.command(command::DISABLE_FIRST, wait)?;
         self.command(command::DISABLE_SECOND, wait)?;
@@ -265,7 +291,8 @@ impl<R: Regs> I8042<R> {
         self.has(port) && self.config & port.held() == 0
     }
 
-    /// Who takes a port's bytes from now on, and lets its device send. What's waiting for a reader stays.
+    /// Who takes a port's bytes from now on, and lets its device send. What's waiting for a reader is a new
+    /// callback's too, before anything that comes later, so that a code half of which had come is still whole.
     pub fn configure(
         &mut self,
         port: Port,
@@ -288,11 +315,27 @@ impl<R: Regs> I8042<R> {
     }
 
     /// Takes what's in the output buffer, a byte at a time, until one is for a callback, which is returned for
-    /// the caller to hand over once it's let go of the controller; the rest wait for their port's reader.
-    /// `None` when the buffer's empty.
-    pub fn take(&mut self) -> Option<Delivery> {
-        if !self.started {
+    /// the caller to hand over once it's let go of the controller, by [`deliver`]; the rest wait for their
+    /// port's reader. `None` when there's nothing left, and the turn's given up, or it's somebody else's turn:
+    /// that one looks again after each byte, so it finds whatever this caller came for.
+    pub fn take(&mut self, turn: &mut Turn) -> Option<Delivery> {
+        if !self.started || (self.delivering && !turn.mine) {
             return None;
+        }
+        let delivery = self.next();
+        turn.mine = delivery.is_some();
+        self.delivering = turn.mine;
+        delivery
+    }
+
+    fn next(&mut self) -> Option<Delivery> {
+        // What came before there was a callback to take it.
+        for channel in &mut self.channels {
+            if let Some((callback, arg)) = channel.callback
+                && let Some(byte) = channel.pop()
+            {
+                return Some((callback, arg, byte));
+            }
         }
         loop {
             let status = self.regs.read(reg::STATUS);
@@ -300,17 +343,17 @@ impl<R: Regs> I8042<R> {
                 return None;
             }
             let byte = self.regs.read(reg::DATA) as u8;
-            if status & (STATUS_TIMEOUT | STATUS_PARITY) != 0 {
-                // Not what the device sent, or not sent at all.
-                self.errors += 1;
-                continue;
-            }
             let port = if status & STATUS_SECOND != 0 {
                 Port::Second
             } else {
                 Port::First
             };
             let channel = &mut self.channels[port as usize];
+            if status & (STATUS_TIMEOUT | STATUS_PARITY) != 0 {
+                // Not what the device sent, or not sent at all.
+                channel.damaged = channel.damaged.wrapping_add(1);
+                continue;
+            }
             match channel.callback {
                 Some((callback, arg)) => return Some((callback, arg, byte)),
                 None => channel.push(byte),
@@ -323,9 +366,9 @@ impl<R: Regs> I8042<R> {
         Ok(self.channel(port)?.pop())
     }
 
-    /// Bytes thrown away as damaged on the wire.
-    pub fn errors(&self) -> u32 {
-        self.errors
+    /// Bytes from this port thrown away as damaged on the wire.
+    pub fn damaged(&self, port: Port) -> u32 {
+        self.channels[port as usize].damaged
     }
 
     /// Bytes lost for want of a reader.

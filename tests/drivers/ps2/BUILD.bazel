@@ -22,4 +22,5 @@ hermes_test(
     boards = _Q35,
     overlay = "ports.overlay",
     timeout_secs = 60,
+    deps = ["//drivers"],
 )

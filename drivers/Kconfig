@@ -971,7 +971,7 @@ config INPUT_PS2_MOUSE
 
 config PS2
 	bool "PS/2 drivers"
-	default y
+	default y if DT_HAS_INTEL_I8042_ENABLED
 	help
 	  Zephyr's name, for its ps2 class: ports that bytes come from and
 	  go to, with a callback for each that comes.

@@ -23,6 +23,13 @@ fn hermes_driver_busy_wait_us(us: u32) {
     crate::time::busy_wait_us(u64::from(us));
 }
 
+/// Milliseconds since boot, for a mouse's driver to tell a packet's bytes from the next one's by.
+#[cfg(CONFIG_INPUT_PS2_MOUSE)]
+#[unsafe(no_mangle)]
+fn hermes_driver_uptime_ms() -> u64 {
+    crate::time::uptime_millis()
+}
+
 /// Whether the caller can sleep until an interrupt wakes it, which a handler can't, nor anything with
 /// no threads.
 #[cfg(CONFIG_SPI_PL022_INTERRUPT)]

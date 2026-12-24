@@ -4,7 +4,9 @@
 //! A key's make code is one byte, or `E0` and a byte for the keys the 101-key layout added; its break code
 //! is the same with `F0` before the last byte. Two keys are odder. Print Screen comes wrapped in a shift that
 //! was never pressed, `E0 12`, which is passed over. Pause sends eight bytes on its way down, starting `E1`,
-//! and nothing on its way up, so it's reported pressed and released at once.
+//! and nothing on its way up, so it's reported pressed and released at once. A byte lost on the wire takes what
+//! had come of its code with it, and the next byte starts another: an `F0` whose key was lost doesn't release
+//! the next one pressed.
 
 use super::{Ps2, Ps2Error, command, reset, send};
 use crate::input::Event;
@@ -84,6 +86,8 @@ pub struct Set2 {
     pause_left: u8,
     /// Codes that were no key's.
     unknown: u32,
+    /// How many bytes the port had lost by the last one.
+    damaged: u32,
 }
 
 impl Set2 {
@@ -93,12 +97,18 @@ impl Set2 {
             release: false,
             pause_left: 0,
             unknown: 0,
+            damaged: 0,
         }
     }
 
     /// Takes the next byte from the keyboard, and gives `emit` the events it completes: a key and the end of
-    /// its report.
-    pub fn feed(&mut self, byte: u8, emit: &mut dyn FnMut(Event)) {
+    /// its report. `damaged` is how many the port's lost by now, as [`Ps2::damaged`] has it.
+    pub fn feed(&mut self, byte: u8, damaged: u32, emit: &mut dyn FnMut(Event)) {
+        if damaged != self.damaged {
+            self.damaged = damaged;
+            self.pause_left = 0;
+            self.clear();
+        }
         if self.pause_left != 0 {
             self.pause_left -= 1;
             if self.pause_left == 0 {
@@ -111,11 +121,8 @@ impl Set2 {
         }
         match byte {
             PAUSE => {
-                *self = Self {
-                    pause_left: PAUSE_REST,
-                    unknown: self.unknown,
-                    ..Self::new()
-                }
+                self.clear();
+                self.pause_left = PAUSE_REST;
             }
             EXTENDED => self.extended = true,
             RELEASE => self.release = true,

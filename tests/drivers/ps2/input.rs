@@ -11,6 +11,18 @@ use hermes::ps2;
 use hermes::time;
 use hermes_drivers::input::InputRef;
 use hermes_drivers::input::ps2_mouse::soc_i8042_60_port_1_mouse as mouse_driver;
+use hermes_drivers::shared::port::{read8, write8};
+
+/// Has the controller pass a byte on as though the mouse had sent it: its command D3, which QEMU has as a real
+/// one does. Only this thread writes to the controller here. It has room for one, so this waits for the
+/// interrupt to have taken it.
+fn say_as_the_mouse(byte: u8) {
+    write8(0x64, 0xd3);
+    write8(0x60, byte);
+    while read8(0x64) & 1 != 0 {
+        core::hint::spin_loop();
+    }
+}
 
 /// How long an event's waited for: the bench has done what was asked by the time it says so.
 const PATIENCE_MS: u64 = 5_000;
@@ -95,6 +107,8 @@ hermes::ktest! {
     }
 
     fn a_key_goes_down_and_comes_up_each_with_the_end_of_its_report() {
+        // The end of the last case's report, if there was one: they're in no order.
+        quiet_for(keyboard(), 20);
         press("a");
         assert_eq!(next(keyboard()), Event::key(KEY_A, true));
         assert_eq!(next(keyboard()), Event::sync());
@@ -211,6 +225,23 @@ hermes::ktest! {
         assert_eq!(next(mouse()), rel(REL_WHEEL, -1));
         assert_eq!(next(mouse()), Event::sync());
         send(&button("wheel-down", false));
+        quiet_for(mouse(), 20);
+    }
+
+    fn a_packet_that_was_never_finished_takes_nothing_of_the_next_one() {
+        // A whole packet passed on like that is one like any other: X by 4.
+        for byte in [0x08, 4, 0, 0] {
+            say_as_the_mouse(byte);
+        }
+        assert_eq!(next(mouse()), rel(REL_X, 4));
+        assert_eq!(next(mouse()), Event::sync());
+        // The first byte of one whose others were lost, and then, more than half a second later, a movement.
+        // Were the two run together it'd be X by 8 and Y by -6.
+        say_as_the_mouse(0x08);
+        quiet_for(mouse(), 600);
+        send(&moved("x", 6));
+        assert_eq!(next(mouse()), rel(REL_X, 6));
+        assert_eq!(next(mouse()), Event::sync());
         quiet_for(mouse(), 20);
     }
 

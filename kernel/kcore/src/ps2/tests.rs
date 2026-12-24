@@ -1,8 +1,8 @@
 //! The 8042, its ports, and a keyboard and a mouse on them, against [`super::model`].
 
-use super::i8042::{Port, RING, config};
+use super::i8042::{Port, RING, Turn, config};
 use super::keyboard::{self, KEY_PAUSE, Set2, key_of};
-use super::model::{Bench, POWER_ON_CONFIG, patience, pump};
+use super::model::{Bench, POWER_ON_CONFIG, patience, pump, pump_interrupted};
 use super::mouse::{self, Packets};
 use super::{Ps2, Ps2Error};
 use crate::input::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, EV_KEY, EV_REL, Event, KEY_A, KEY_B, REL_WHEEL, REL_X, REL_Y};
@@ -47,7 +47,7 @@ fn keys(bytes: &[u8]) -> Vec<Event> {
     let mut decoder = Set2::new();
     let mut events = Vec::new();
     for byte in bytes {
-        decoder.feed(*byte, &mut |event| events.push(event));
+        decoder.feed(*byte, 0, &mut |event| events.push(event));
     }
     events.retain(|event| !event.is_sync());
     events
@@ -200,21 +200,64 @@ fn each_byte_goes_to_the_port_the_status_says_whoever_looked() {
 }
 
 #[test]
-fn a_callback_takes_bytes_from_then_on_and_what_was_waiting_stays_for_a_reader() {
+fn a_callback_takes_bytes_from_then_on_and_what_was_waiting_for_a_reader_before_them() {
     let bench = Bench::started(|_| {});
     bench.first.config(None).unwrap();
-    bench.model(|model| model.keyboard.say(&[0x11]));
+    bench.second.config(None).unwrap();
+    // The first half of a code, before there's a callback, and the second after.
+    bench.model(|model| {
+        model.keyboard.say(&[0xe0]);
+        model.mouse.say(&[0x44]);
+    });
     pump(&bench.controller);
     let listener = listener();
     bench.first.config(Some((hear, listener))).unwrap();
-    bench.model(|model| model.keyboard.say(&[0x22, 0x33]));
+    assert_eq!(heard(listener), [0xe0], "with nothing new to interrupt for it");
+    bench.model(|model| model.keyboard.say(&[0x75, 0x33]));
     pump(&bench.controller);
-    assert_eq!(heard(listener), [0x22, 0x33]);
-    assert_eq!(bench.first.read(), Ok(0x11));
+    assert_eq!(heard(listener), [0x75, 0x33]);
+    assert_eq!(bench.first.read(), Err(Ps2Error::Timeout));
+    // The other port's is still its reader's.
+    assert_eq!(bench.second.read(), Ok(0x44));
     bench.first.config(None).unwrap();
     bench.model(|model| model.keyboard.say(&[0x44]));
     assert_eq!(bench.first.read(), Ok(0x44));
     assert_eq!(heard(listener), []);
+}
+
+#[test]
+fn bytes_come_in_order_though_an_interrupt_lands_between_taking_one_and_handing_it_over() {
+    let bench = Bench::started(|_| {});
+    let (first, second) = (listener(), listener());
+    bench.first.config(Some((hear, first))).unwrap();
+    bench.second.config(Some((hear, second))).unwrap();
+    // A key coming up: the wrong way round, it's the key going down, and then a release of whatever's next.
+    bench.model(|model| {
+        model.keyboard.say(&[0xf0, 0x1c, 0x32]);
+        model.mouse.say(&[0x08, 1, 2]);
+    });
+    pump_interrupted(&bench.controller);
+    assert_eq!(heard(first), [0xf0, 0x1c, 0x32]);
+    assert_eq!(heard(second), [0x08, 1, 2]);
+    // And the turn's given up at the end of it, for the next interrupt to have.
+    bench.model(|model| model.keyboard.say(&[0xf0, 0x32]));
+    pump(&bench.controller);
+    assert_eq!(heard(first), [0xf0, 0x32]);
+}
+
+#[test]
+fn starting_it_again_forgets_whose_turn_it_was() {
+    let bench = Bench::started(|_| {});
+    let listener = listener();
+    bench.first.config(Some((hear, listener))).unwrap();
+    bench.model(|model| model.keyboard.say(&[1]));
+    let mut turn = Turn::default();
+    assert!(bench.controller.lock().unwrap().take(&mut turn).is_some());
+    bench.start().unwrap();
+    bench.first.config(Some((hear, listener))).unwrap();
+    bench.model(|model| model.keyboard.say(&[2]));
+    pump(&bench.controller);
+    assert_eq!(heard(listener), [2]);
 }
 
 #[test]
@@ -263,7 +306,14 @@ fn a_byte_damaged_on_the_wire_is_thrown_away_and_counted() {
             model.keyboard.say(&[0x55, 0x66]);
         });
         assert_eq!(bench.first.read(), Ok(0x66));
-        assert_eq!(bench.controller.lock().unwrap().errors(), 1);
+        assert_eq!((bench.first.damaged(), bench.second.damaged()), (1, 0));
+        bench.second.config(None).unwrap();
+        bench.model(|model| {
+            model.damage_next = damage;
+            model.mouse.say(&[0x77]);
+        });
+        assert_eq!(bench.second.read(), Err(Ps2Error::Timeout));
+        assert_eq!((bench.first.damaged(), bench.second.damaged()), (1, 1));
     }
 }
 
@@ -284,7 +334,7 @@ fn bytes_nobody_reads_are_lost_past_a_ringful_and_counted() {
 #[test]
 fn nothing_is_taken_from_a_controller_that_hasnt_started() {
     let bench = Bench::new(|model| model.keyboard.say(&[1]));
-    assert!(bench.controller.lock().unwrap().take().is_none());
+    assert!(bench.controller.lock().unwrap().take(&mut Turn::default()).is_none());
     // Not so much as looked at: the byte's still the keyboard's to give.
     assert!(bench.model(|model| model.unread()));
     assert_eq!(
@@ -356,7 +406,7 @@ fn a_key_goes_down_and_comes_up_each_with_the_end_of_its_report() {
     let mut decoder = Set2::new();
     let mut events = Vec::new();
     for byte in [0x1c, 0xf0, 0x1c] {
-        decoder.feed(byte, &mut |event| events.push(event));
+        decoder.feed(byte, 0, &mut |event| events.push(event));
     }
     assert_eq!(
         events,
@@ -399,7 +449,7 @@ fn print_screens_shift_that_wasnt_pressed_is_passed_over() {
     // Nor is it a code of no key, to be counted with those.
     let mut decoder = Set2::new();
     for byte in [0xe0, 0x12, 0xe0, 0xf0, 0x59] {
-        decoder.feed(byte, &mut |_| panic!("a shift that wasn't pressed"));
+        decoder.feed(byte, 0, &mut |_| panic!("a shift that wasn't pressed"));
     }
     assert_eq!(decoder.unknown(), 0);
 }
@@ -422,7 +472,7 @@ fn answers_and_codes_of_no_key_arent_keys() {
     let mut decoder = Set2::new();
     let mut events = Vec::new();
     for byte in [0xfa, 0xaa, 0xee, 0x00, 0xff, 0xfe, 0x02, 0xe0, 0x1c] {
-        decoder.feed(byte, &mut |event| events.push(event));
+        decoder.feed(byte, 0, &mut |event| events.push(event));
     }
     assert_eq!(events, []);
     assert_eq!(decoder.unknown(), 2);
@@ -431,6 +481,26 @@ fn answers_and_codes_of_no_key_arent_keys() {
         keys(&[0xf0, 0xfa, 0x1c, 0xe0, 0xfa, 0x75]),
         [Event::key(KEY_A, true), Event::key(72, true)]
     );
+}
+
+#[test]
+fn a_byte_lost_from_a_keys_code_leaves_the_next_key_itself() {
+    let events = |bytes: &[(u8, u32)]| {
+        let mut decoder = Set2::new();
+        let mut events = Vec::new();
+        for (byte, damaged) in bytes {
+            decoder.feed(*byte, *damaged, &mut |event| events.push(event));
+        }
+        events.retain(|event| !event.is_sync());
+        events
+    };
+    // F0, then A's code lost, then B going down, which isn't B coming up.
+    assert_eq!(events(&[(0xf0, 0), (0x32, 1)]), [Event::key(KEY_B, true)]);
+    assert_eq!(events(&[(0xe0, 0), (0x75, 1)]), [Event::key(72, true)]);
+    // Half of Pause, which would have taken the five after it for its own.
+    assert_eq!(events(&[(0xe1, 0), (0x14, 0), (0x1c, 3)]), [Event::key(KEY_A, true)]);
+    // One lost before the code began is no reason to lose any of it.
+    assert_eq!(events(&[(0xe0, 7), (0xf0, 7), (0x75, 7)]), [Event::key(103, false)]);
 }
 
 #[test]
@@ -502,6 +572,17 @@ fn a_device_that_says_nothing_or_fails_its_own_test_isnt_started() {
 }
 
 #[test]
+fn what_doesnt_say_its_a_mouse_after_its_reset_isnt_started_as_one() {
+    // A keyboard in the mouse's port says its self-test passed, and nothing more.
+    let bench = Bench::started(|model| model.mouse.reset_kind = None);
+    assert_eq!(mouse::start(&bench.second), Err(Ps2Error::Timeout));
+    assert_eq!(bench.model(|model| model.mouse.commands.clone()), [0xff]);
+    let bench = Bench::started(|model| model.mouse.reset_kind = Some(2));
+    assert_eq!(mouse::start(&bench.second), Err(Ps2Error::Unsupported));
+    assert_eq!(bench.model(|model| model.mouse.commands.clone()), [0xff]);
+}
+
+#[test]
 fn a_mouse_with_a_wheel_is_asked_for_it_and_sends_four_bytes() {
     let bench = Bench::started(|_| {});
     assert_eq!(mouse::start(&bench.second), Ok(true));
@@ -523,7 +604,7 @@ fn a_mouse_with_a_wheel_is_asked_for_it_and_sends_four_bytes() {
     let mut packets = Packets::new(true);
     let mut events = Vec::new();
     for byte in heard(listener) {
-        packets.feed(byte, &mut |event| events.push(event));
+        packets.feed(byte, 0, 0, &mut |event| events.push(event));
     }
     assert_eq!(
         events,
@@ -560,7 +641,7 @@ fn a_mouse_without_a_wheel_sends_three() {
     let mut packets = Packets::new(false);
     let mut events = Vec::new();
     for byte in heard(listener) {
-        packets.feed(byte, &mut |event| events.push(event));
+        packets.feed(byte, 0, 0, &mut |event| events.push(event));
     }
     assert_eq!(
         events,
@@ -581,10 +662,64 @@ fn a_stream_joined_part_way_through_finds_where_packets_start() {
     let mut events = Vec::new();
     // The tail of a packet whose bytes couldn't be first bytes, then a whole one.
     for byte in [0x03, 0xf4, 0x08, 2, 0] {
-        packets.feed(byte, &mut |event| events.push(event));
+        packets.feed(byte, 0, 0, &mut |event| events.push(event));
     }
     assert_eq!(events, [rel(REL_X, 2), Event::sync()]);
     assert_eq!(packets.discarded(), 2);
+}
+
+#[test]
+fn a_packet_that_lost_a_byte_on_the_wire_takes_none_of_the_next_ones() {
+    let bench = Bench::started(|_| {});
+    let listener = listener();
+    bench.second.config(Some((hear, listener))).unwrap();
+    let mut packets = Packets::new(false);
+    let mut events = Vec::new();
+    let mut decode = || {
+        pump(&bench.controller);
+        for byte in heard(listener) {
+            packets.feed(byte, bench.second.damaged(), 0, &mut |event| events.push(event));
+        }
+    };
+    bench.model(|model| model.mouse.say(&[0x08, 5]));
+    decode();
+    // Its third is damaged, and the next packet's follow at once.
+    bench.model(|model| {
+        model.damage_next = 1 << 7;
+        model.mouse.say(&[3, 0x09, 1, 1, 0x08, 0x08, 0]);
+    });
+    decode();
+    assert_eq!(packets.discarded(), 1);
+    assert_eq!(
+        events,
+        [
+            rel(REL_X, 1),
+            rel(REL_Y, -1),
+            button(BTN_LEFT, true),
+            Event::sync(),
+            rel(REL_X, 8),
+            button(BTN_LEFT, false),
+            Event::sync()
+        ]
+    );
+}
+
+#[test]
+fn a_packet_that_lost_a_byte_with_nobody_the_wiser_ends_after_half_a_second() {
+    let mut packets = Packets::new(false);
+    let mut events = Vec::new();
+    // Two bytes of three, and the mouse at rest for a while, and then a whole one.
+    for (byte, now) in [(0x08, 1000), (5, 1001), (0x08, 1502), (2, 1503), (0, 1504)] {
+        packets.feed(byte, 0, now, &mut |event| events.push(event));
+    }
+    assert_eq!(core::mem::take(&mut events), [rel(REL_X, 2), Event::sync()]);
+    assert_eq!(packets.discarded(), 1);
+    // Anything less is only slow, and any time at all may go by between packets.
+    for (byte, now) in [(0x08, 9000), (0, 9500), (3, 10_000)] {
+        packets.feed(byte, 0, now, &mut |event| events.push(event));
+    }
+    assert_eq!(events, [rel(REL_Y, -3), Event::sync()]);
+    assert_eq!(packets.discarded(), 1);
 }
 
 #[test]
@@ -592,7 +727,7 @@ fn a_packet_that_overflowed_is_thrown_away_buttons_and_all() {
     let mut packets = Packets::new(false);
     let mut events = Vec::new();
     for byte in [0x48, 0xff, 0, 0x89, 0, 0xff, 0x09, 1, 0] {
-        packets.feed(byte, &mut |event| events.push(event));
+        packets.feed(byte, 0, 0, &mut |event| events.push(event));
     }
     assert_eq!(events, [rel(REL_X, 1), button(BTN_LEFT, true), Event::sync()]);
     assert_eq!(packets.discarded(), 2);
@@ -603,7 +738,7 @@ fn a_packet_that_changes_nothing_is_no_report() {
     let mut packets = Packets::new(false);
     let mut events = Vec::new();
     for byte in [0x09, 0, 0, 0x09, 0, 0, 0x08, 0, 0] {
-        packets.feed(byte, &mut |event| events.push(event));
+        packets.feed(byte, 0, 0, &mut |event| events.push(event));
     }
     assert_eq!(
         events,

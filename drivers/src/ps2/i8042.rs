@@ -3,14 +3,23 @@
 //! device of the `ps2` class.
 //!
 //! Everything's done with interrupts masked, as a byte in its output buffer is taken by whoever reads the data
-//! port, and a command and its argument are two writes. Nothing waits there but for the controller to take a
-//! byte, which is quick, and at the start for it to test itself. A byte for a callback is handed over after,
-//! with interrupts as they were.
+//! port, and a command and its argument are two writes. What's waited for there is waited for by spinning, with
+//! nothing else running on this CPU: the controller to take what it's given, which it usually has by the time
+//! it's looked at, but up to 20 ms for each write, or change of who's let send, to one that doesn't; and at the
+//! start, once, for it to test itself and its ports, up to a second. A reader waiting for a byte only masks
+//! them to look.
+//!
+//! A byte's handed to its callback with the controller let go of, so the callback can write to a port, but
+//! with interrupts still masked, by whoever took it, an interrupt or a thread reading the other port. So a
+//! thread's never kept from handing on what it's taken by something more urgent, with everything after it
+//! waiting too. That bytes come to a callback in order, and one at a time, is `hermes_kcore`'s `deliver`.
 
 use super::{Ps2, Ps2Callback, Ps2Error};
 use crate::bus::{IrqCell, SetOnce, busy_wait_us};
 use crate::shared::port::{read8, write8};
-use hermes_kcore::ps2::i8042::{I8042, Port, reg};
+use hermes_arch::Cpu;
+use hermes_arch_api::Arch;
+use hermes_kcore::ps2::i8042::{I8042, Port, deliver, reg};
 use hermes_kcore::regs::Regs;
 
 /// The data port, and the status and command port.
@@ -71,14 +80,15 @@ impl Controller {
     /// Takes whatever's in the output buffer to where it goes. Either port's interrupt does this, and so does
     /// anyone reading, so it works before interrupts do.
     pub fn deliver(&self) {
-        while let Some((callback, arg, byte)) = self.cell.with(|controller| controller.take()) {
-            callback(arg, byte);
-        }
+        let key = Cpu::irq_lock();
+        deliver(|turn| self.cell.with(|controller| controller.take(turn)));
+        Cpu::irq_unlock(key);
     }
 
-    /// Bytes thrown away as damaged on the wire.
+    /// Bytes thrown away as damaged on the wire, from either port.
     pub fn errors(&self) -> u32 {
-        self.cell.with(|controller| controller.errors())
+        self.cell
+            .with(|controller| controller.damaged(Port::First) + controller.damaged(Port::Second))
     }
 }
 
@@ -109,7 +119,12 @@ impl Channel {
 
 impl Ps2 for Channel {
     fn config(&self, callback: Option<(Ps2Callback, usize)>) -> Result<(), Ps2Error> {
-        self.with(|controller, port| controller.configure(port, callback, &mut patience(QUICK_STEPS)))
+        self.with(|controller, port| controller.configure(port, callback, &mut patience(QUICK_STEPS)))?;
+        // What was waiting for a reader is the callback's now, and no interrupt's coming to say so.
+        if let (Some(controller), Some(_)) = (self.controller.get(), callback) {
+            controller.deliver();
+        }
+        Ok(())
     }
 
     fn write(&self, value: u8) -> Result<(), Ps2Error> {
@@ -134,6 +149,10 @@ impl Ps2 for Channel {
 
     fn disable_callback(&self) -> Result<(), Ps2Error> {
         self.with(|controller, port| controller.allow(port, false, &mut patience(QUICK_STEPS)))
+    }
+
+    fn damaged(&self) -> u32 {
+        self.with(|controller, port| Ok(controller.damaged(port))).unwrap_or(0)
     }
 }
 

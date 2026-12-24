@@ -5,7 +5,7 @@
 //! it tests itself, to never take what it's given, and to damage a byte; the devices to want a byte again, to
 //! say nothing, or to start in another scan code set: what QEMU's never do.
 
-use super::i8042::{I8042, Port, config, reg};
+use super::i8042::{self, I8042, Port, config, reg};
 use super::{Ps2, Ps2Callback, Ps2Error};
 use crate::regs::Regs;
 use std::collections::VecDeque;
@@ -120,6 +120,8 @@ impl Keyboard {
 pub struct Mouse {
     pub reporting: bool,
     pub kind: u8,
+    /// What it says it is after a reset, if it's a device that says.
+    pub reset_kind: Option<u8>,
     pub has_wheel: bool,
     rates: Vec<u8>,
     expecting: Option<u8>,
@@ -134,6 +136,7 @@ impl Mouse {
         Self {
             reporting: false,
             kind: 0,
+            reset_kind: Some(0),
             has_wheel: true,
             rates: Vec::new(),
             expecting: None,
@@ -170,7 +173,8 @@ impl Mouse {
                 self.kind = 0;
                 self.rates.clear();
                 self.queue.clear();
-                self.queue.extend([0xfa, 0xaa, 0x00]);
+                self.queue.extend([0xfa, 0xaa]);
+                self.queue.extend(self.reset_kind);
             }
             0xf3 | 0xe8 => {
                 self.expecting = Some(value);
@@ -431,13 +435,17 @@ pub type Shared = Arc<Mutex<I8042<Ports>>>;
 /// Does what the controller's interrupt does: takes everything from the output buffer, and hands each byte
 /// that's for a callback to it with the controller let go of.
 pub fn pump(controller: &Shared) {
-    loop {
-        let delivery = controller.lock().unwrap().take();
-        match delivery {
-            Some((callback, arg, byte)) => callback(arg, byte),
-            None => break,
-        }
-    }
+    i8042::deliver(|turn| controller.lock().unwrap().take(turn));
+}
+
+/// As [`pump`], by a thread that's interrupted each time it's taken a byte and not yet handed it over: the
+/// interrupt, as the driver's does, pumps.
+pub fn pump_interrupted(controller: &Shared) {
+    i8042::deliver(|turn| {
+        let delivery = controller.lock().unwrap().take(turn);
+        pump(controller);
+        delivery
+    });
 }
 
 /// One port of it, as a driver's port is.
@@ -451,7 +459,11 @@ impl Ps2 for Channel {
         self.controller
             .lock()
             .unwrap()
-            .configure(self.port, callback, &mut patience())
+            .configure(self.port, callback, &mut patience())?;
+        if callback.is_some() {
+            pump(&self.controller);
+        }
+        Ok(())
     }
 
     fn write(&self, value: u8) -> Result<(), Ps2Error> {
@@ -469,6 +481,10 @@ impl Ps2 for Channel {
 
     fn disable_callback(&self) -> Result<(), Ps2Error> {
         self.controller.lock().unwrap().allow(self.port, false, &mut patience())
+    }
+
+    fn damaged(&self) -> u32 {
+        self.controller.lock().unwrap().damaged(self.port)
     }
 }
 

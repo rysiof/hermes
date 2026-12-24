@@ -23,13 +23,16 @@ pub enum Ps2Error {
 }
 
 /// What's called with each byte from a port, from its interrupt: Zephyr's `ps2_callback_t`, with an
-/// argument of the caller's where Zephyr's has the device.
+/// argument of the caller's where Zephyr's has the device. Interrupts are masked in it even when it's a
+/// thread's read of the other port that found the byte, and it's never called again before it's returned. It
+/// can write to a port. It can't usefully read from one: nothing more comes until it's returned.
 pub type Ps2Callback = fn(arg: usize, data: u8);
 
 /// A PS/2 port. A device of this class has `&'static dyn Ps2` as its `api`.
 pub trait Ps2: Sync {
     /// Zephyr's `ps2_config`: sets what's called with each byte, lets the device send, and has its bytes
-    /// interrupt. With `None` they're kept, a few of them, for [`Ps2::read`].
+    /// interrupt. With `None` they're kept, a few of them, for [`Ps2::read`]; what of those nobody's read goes
+    /// to the next callback that's set, first.
     fn config(&self, callback: Option<(Ps2Callback, usize)>) -> Result<(), Ps2Error>;
     /// Zephyr's `ps2_write`: sends a byte to the device.
     fn write(&self, value: u8) -> Result<(), Ps2Error>;
@@ -39,6 +42,9 @@ pub trait Ps2: Sync {
     fn enable_callback(&self) -> Result<(), Ps2Error>;
     /// Zephyr's `ps2_disable_callback`: holds the device off, its clock low, so that what it has to say waits.
     fn disable_callback(&self) -> Result<(), Ps2Error>;
+    /// How many of the device's bytes came damaged and were thrown away, which Zephyr has no way to say: from
+    /// a callback, that this has changed since its last byte is that there's a hole before this one.
+    fn damaged(&self) -> u32;
 }
 
 /// A device's answer to a command byte it took.
