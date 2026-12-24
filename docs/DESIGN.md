@@ -9672,7 +9672,8 @@ arm64's and RISC-V's spare registers for the same check (`tpidr_el1`, `sp_el0`, 
   first of them, on the CPU that wasn't the one to change it.
 - `dirty_other_cpu`: a page written on one CPU just as another sends it out, or changes its entry, 24,000 times each, with
   the delay between the two swept. Every write has to be there when the page comes back. This is the race that a read and
-  then a write of an entry would lose, through the driver's own sink and under a real MMU of QEMU's.
+  then a write of an entry would lose, through the driver's own sink and under a real MMU of QEMU's. With the driver made to do
+  that, it failed 40 times in 40, but only after as many as 503 rounds of the 1500 on x86_64, so that many it needs.
 - `mapping` has a page go from memory to `DEVICE` and back, the one change that still goes by way of no entry.
 - `guard_stack`'s thread overflows on CPU 1, by its mask; before it was on whichever CPU it landed.
 - `kcore`: `what_an_entry_last_said_is_what_the_exchange_found_there`, for a sink that swaps, and the like for one that
@@ -9689,6 +9690,13 @@ before for one CPU, and the 24 new ones, which were each run five times more, 12
 the shootdown moved and the ports changed under them: `tests/user`, `tests/user_smp`, `tests/user_sync`, `tests/loader`,
 `tests/memprot`, `tests/smp` and `tests/arch_conformance` on the SMP boards (203), `tests/gdbstub`, which shares Armv7-A's
 abort scratch (5), and `tests/smoke`, as every image's linker script changed (60). All pass.
+
+Again after review, with entries changing in place and the four tests that go with that: all of `tests/mm`, now 449 targets
+and 99 of them on the four SMP boards, and the same 203. All pass but one of the 203, `smp_ticket` on `qemu_riscv64_aia_smp`,
+which ran out of its 280 s on a host with several times more to run than CPUs. It has no MMU and nothing of this in it, and alone it
+passes five times in five, in 34 to 43 s. The new tests ran five times each; `guard_read_only_moved` hung in one, by two flags
+of its own that could go up and down while the CPU looking for them wasn't running. It goes by counts now, and passes 40 times
+in 40 on each board with two host CPUs for its four, where it had hung 17 times in 20.
 
 **Mutations**, `big: mm:`, `big: arm64:`, `big: armv7-a:` and `big: x86_64:` in `ci/mutation_test.py`, 33: a page sent out
 and left in the other CPUs' TLBs, on each of the four boards; a mapping taken away, and one made read-only, left there, each
