@@ -9703,9 +9703,9 @@ and left in the other CPUs' TLBs, on each of the four boards; a mapping taken aw
 without paging and with it; the CPU a thread was moved to during a `protect` not told; the shootdown asking nobody; an entry
 gone for a moment as it changes, on each board; a pinned page faulting to note a write; a page's entry taken and its state
 changed in two holds of the lock; nobody waiting for a page another CPU has on its way; a pinned page a candidate, and a
-locked one; an entry's last word read apart from the swap, in `kcore` and, on x86_64 and Sv39, by the driver under a live MMU,
+locked one on its way out, whose frame nobody waits for, or that can't be unmapped for having been written; an entry's last word read apart from the swap, in `kcore` and, on x86_64 and Sv39, by the driver under a live MMU,
 for an entry taken away and for one changed; a fault put down to the wrong CPU, and an entry's change giving only one CPU another try;
-one abort scratch between Armv7-A's CPUs; and a double-fault stack for x86_64's first CPU alone. The run of the whole set with these is still to be recorded here. Two more survived, for a
+one abort scratch between Armv7-A's CPUs; and a double-fault stack for x86_64's first CPU alone. All are caught. Two more survived, for a
 shootdown after accessed bits were cleared, and what they removed was removed, as above. The two boards that note writes by
 faults can't lose one to a read and a write, as every write to an entry there is under the lock, so `dirty_other_cpu` says
 nothing of them. What no test here can tell is a stale entry's second honest fault on a real TLB, as above, and whether the
@@ -9838,7 +9838,7 @@ ending the image, and plain `new` handing back a null; the exit list losing what
 first registered first; a pure virtual call spinning, as Zephyr's does; the atomics' nand done as and, a failed
 compare-exchange not saying what was there, and 64 bits losing their top half, each on a CPU that calls out for them;
 every standard compiled as C++17; x86_64's `va_arg` of a double as clang has it, and of a `const` one; and constructors, or
-C++, let on to `native_sim`. The run of the whole set with these is still to be recorded here. C++98's plain `delete` had been said to be caught and wasn't: its target named a
+C++, let on to `native_sim`. All are caught. C++98's plain `delete` had been said to be caught and wasn't: its target named a
 board that `cxx_std98` isn't built for, Bazel said so with an error, and `mutation_test.py` took any error for a test that
 failed. It's only a catch now if a test ran and failed.
 
