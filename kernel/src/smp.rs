@@ -84,6 +84,15 @@ pub(crate) mod shootdown {
         others(super::online_mask() & !cpu_bit(Cpu::cpu_id()));
     }
 
+    /// Under the lock: every CPU that's started, this one too, for what was changed in more than one hold of
+    /// the lock. Between two of them a thread can be moved, and then this CPU isn't the one that forgot what
+    /// changed before that.
+    #[cfg(CONFIG_MM)]
+    pub(crate) fn everyone() {
+        Protection::reload();
+        everyone_else();
+    }
+
     /// With interrupts masked, on any CPU but the one asking: answers, if it's been asked. Without the
     /// lock: at the start of each interrupt, and while spinning for a lock.
     pub(crate) fn answer() {

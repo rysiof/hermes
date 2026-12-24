@@ -4,6 +4,11 @@
 //! 3, whose ASID is the domain's. Reset leaves way 6 as the identity for the kernel, so turning the MMU
 //! on is `init` taking that away, once the kernel's map is in place. See §7.59 of the design.
 
+// An entry isn't in memory as `kcore::pagetable` hands it over, and with several CPUs a window's entries
+// are written in one step, just as they're handed over: see `mmu::window`. Nothing builds that today.
+#[cfg(all(CONFIG_MM, CONFIG_SMP))]
+compile_error!("hermes::mm with several CPUs needs Xtensa's entries swapped in the form memory holds");
+
 use super::mmu::{self, MmuHardware};
 use super::{MemError, MemProtect, Region};
 use hermes_arch::mmu as cpu;

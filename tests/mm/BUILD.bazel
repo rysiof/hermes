@@ -193,3 +193,41 @@ hermes_test(
     ("", "guard.conf"),
     ("_paging", "refuse.conf"),
 ]]
+
+# What pages allow changed under a thread reading them on another CPU, with interrupts masked: the pages are
+# there all along. Without paging, where nothing deals with a fault at all, and with it, on pinned pages.
+[hermes_test(
+    name = "protect_other_cpu" + suffix,
+    srcs = ["protect_other_cpu.rs"],
+    boards = MM_SMP_BOARDS,
+    conf = conf,
+    timeout_secs = 120,
+    deps = ["//drivers"],
+) for suffix, conf in [
+    ("", "guard.conf"),
+    ("_paging", "refuse.conf"),
+]]
+
+# The same change, half of it made on one CPU and half on another, as its thread is moved: the CPU it ends on has to
+# forget the first half too.
+hermes_test(
+    name = "guard_read_only_moved",
+    srcs = ["guard_read_only_moved.rs"],
+    boards = MM_SMP_BOARDS,
+    conf = "mapping.conf",
+    expect_output = "fatal CPU exception",
+    expect_problem = "failed: breaks_the_rule",
+    timeout_secs = 120,
+)
+
+# A page written on another CPU, which its MMU may note in the entry, just as this one takes the entry away or
+# changes it. Many times over, as there's an instruction or two for that to land between if the two aren't one.
+hermes_test(
+    name = "dirty_other_cpu",
+    srcs = ["dirty_other_cpu.rs"],
+    boards = MM_SMP_BOARDS,
+    compile_data = ["paging_common.rs"],
+    conf = "paging_smp.conf",
+    size = "medium",
+    timeout_secs = 280,
+)

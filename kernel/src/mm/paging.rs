@@ -137,9 +137,12 @@ impl PageHardware for Hardware {
 
 /// Who goes next, by the policy, which may clear pages' accessed bits as it looks. A CPU that still
 /// had one of those in its TLB would go on using the page without the entry ever saying so again, and
-/// the policy would take the busiest page for the idlest. Nobody's told here, as whoever's chosen is
-/// evicted in the same hold of the lock, and [`evict`] tells every CPU to forget everything: by the
-/// time anything's chosen again, each has had to walk the tables for whatever it's used since.
+/// the policy would take the busiest page for the idlest. Nobody's told here, as a policy only clears
+/// bits of candidates, on its way to choosing one of them: so whenever any were cleared someone was
+/// chosen, and [`resident`] evicts them in the same hold of the lock, where [`evict`] tells every CPU
+/// to forget everything. By the time anything's chosen again, each has had to walk the tables for
+/// whatever it's used since. When there's a wait instead, there were no candidates, and nothing was
+/// cleared.
 fn choose_victim(guard: &mut KernelGuard) -> Victim {
     let mut hardware = Hardware { cleared: false };
     let state = STATE.get(&mut guard.token);
@@ -499,27 +502,47 @@ pub(super) fn unmap(mapping: Mapping) -> Result<(), MmError> {
     Ok(())
 }
 
-/// Changes a page's attributes. Returns false if the page is not one of paging's after all.
-pub(super) fn protect_page(guard: &mut KernelGuard, space: Space, index: usize, attr: Attr) -> bool {
+/// What [`protect_page`] found a page to be.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Protected {
+    /// Not one of paging's after all.
+    NotPaged,
+    /// Changed, with no entry to change.
+    NotResident,
+    /// Its entry changed, and other CPUs' TLBs have the old one until they're told, which is the caller's
+    /// to do, once for all the pages it changes.
+    Entry,
+}
+
+/// Changes a page's attributes.
+pub(super) fn protect_page(guard: &mut KernelGuard, space: Space, index: usize, attr: Attr) -> Protected {
     let state = STATE.get(&mut guard.token);
     let page = *state.pager.page(index);
     if page.state == State::Unmapped {
-        return false;
+        return Protected::NotPaged;
     }
     if page.state == State::Resident {
         // What was written is noted below, from the entry's last moment: whatever the new entry can
-        // say, it's for what happens next.
+        // say, it's for what happens next. A CPU that isn't told yet can still write through what its
+        // TLB has, but only to a page that had been written already, which is what's noted, and stays
+        // noted until the page is written out: one that hadn't has to walk the tables to say so in the
+        // entry, and finds this one. And if the page goes before the caller has told them, `evict` does,
+        // before it looks at the frame.
+        //
+        // A pinned page doesn't fault for anything it allows, and a first write is noted by a fault on
+        // some hardware, so it's as good as written if it's now writable: as `pin_page` has it.
+        let pinned = page.pins() > 0;
         let was = <Protection as PageMapper>::change_page(space, address_of(index), attr, |was| Track {
             accessed: was.accessed,
-            dirty: was.dirty && writable(attr),
+            dirty: writable(attr) && (was.dirty || pinned),
         });
         state.pager.set_attr(index, attr, Some(was));
         state.last_spurious = None;
-        forget_elsewhere(guard);
+        Protected::Entry
     } else {
         state.pager.set_attr(index, attr, None);
+        Protected::NotResident
     }
-    true
 }
 
 pub(super) fn free_frames() -> usize {

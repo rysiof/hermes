@@ -101,6 +101,25 @@ hermes::ktest! {
         unsafe { assert_eq!((phys as *mut u32).add(8).read_volatile(), 0x1234) };
     }
 
+    fn what_kind_of_memory_a_page_is_can_change_and_it_stays_where_it_was() {
+        // Which on Arm is the one change of an entry that has to go by way of none at all. Nothing here has a
+        // cache for the two kinds to disagree in.
+        let memory = mm::map_anon(2 * PAGE, MapFlags::RW).unwrap();
+        fill(memory, 2 * PAGE, 0x0ddc_0ffe);
+        for round in 0..8 {
+            for kind in [MapFlags::DEVICE, MapFlags::RW] {
+                // SAFETY: only this test's, and as good to it either way.
+                unsafe { mm::protect(memory, 2 * PAGE, kind) }.unwrap();
+                check(memory, 2 * PAGE, 0x0ddc_0ffe + round);
+                if kind == MapFlags::RW {
+                    fill(memory, 2 * PAGE, 0x0ddc_0ffe + round + 1);
+                }
+            }
+        }
+        // SAFETY: nothing uses it from here on.
+        unsafe { mm::unmap(memory, 2 * PAGE) }.unwrap();
+    }
+
     fn bad_requests_are_refused() {
         assert_eq!(mm::map_anon(0, MapFlags::RW), Err(MmError::Misaligned));
         assert_eq!(mm::map_anon(100, MapFlags::RW), Err(MmError::Misaligned));
