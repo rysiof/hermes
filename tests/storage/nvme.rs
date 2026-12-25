@@ -13,9 +13,23 @@ use hermes::fs;
 use hermes::storage::nvme::{self, Mode, Namespace};
 use hermes::storage::{BlockDevice, SECTOR_SIZE, StorageError};
 
+/// What this target's overlay, or the board's own node, asked for. MSI-X is a message to x86's local APIC, and
+/// elsewhere there's INTx.
+const ASKED: Mode = match hermes_dt::labels::nvme0::INTERRUPT_MODE.as_bytes() {
+    b"none" => Mode::None,
+    b"msix" => Mode::MsiX,
+    _ => Mode::Intx,
+};
+
+/// Bytes that are different for each seed: the seed goes in before the multiplication, as added after it
+/// only the lowest byte would change, and it's the highest that's taken.
 fn pattern(seed: u32, bytes: usize) -> Vec<u8> {
     (0..bytes as u32)
-        .map(|i| i.wrapping_mul(2_654_435_761).wrapping_add(seed).to_le_bytes()[3])
+        .map(|i| {
+            (i ^ seed.wrapping_mul(0x9e37_79b9))
+                .wrapping_mul(2_654_435_761)
+                .to_le_bytes()[3]
+        })
         .collect()
 }
 
@@ -52,7 +66,8 @@ hermes::ktest! {
             disk.read(0, &mut sector).unwrap();
         }
         let after = nvme::interrupts();
-        if after.mode == Some(Mode::None) {
+        assert_eq!(after.mode, Some(ASKED));
+        if ASKED == Mode::None {
             assert!(!after.connected);
             assert_eq!(after.count, before.count);
             assert_eq!(after.wakes, before.wakes);
