@@ -3225,6 +3225,7 @@ MUTATIONS = [
  ('sweep: modbus rtu a frame spoilt on the way ends the server', 'kernel/src/modbus_serial.rs', '            let Ok((to, request)) = parse_rtu(&frame[..length]) else {\n                continue;\n            };', '            let (to, request) = parse_rtu(&frame[..length])?;', '//tests/modbus:rtu_server_qemu_arm64'),
  ('sweep: mcumgr more of a setting asked for than there can be, and nothing said', 'kernel/dfu/src/groups.rs', 'max.is_some_and(|max| max > room as u64)', 'max.is_some_and(|_| false)', '//kernel/dfu:dfu_test'),
  ('sweep: usb a disk that takes no more than 16 KiB at a time', 'drivers/Kconfig', '\tdefault 122906 if USBD_MSC_CLASS\n', '', '//tests/usbd:linux_msc'),
+ ('sweep: a relay between two machines that waits for one to take what the other said', 'tools/qemu_runner/usbredir_peer.py', '                    connection.setblocking(False)\n', '', '//tools/qemu_runner:usbredir_peer_test'),
 ]
 
 def host_test_limit(target):

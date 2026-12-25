@@ -11,6 +11,10 @@ something. `usb-redir` says hello as soon as it's connected, and a PL011 that's 
 has finished starting loses it when the machine is reset, so the device would never see the first byte of the
 hello. Once the device has said its own hello, its UART's ready.
 
+Nothing here waits for either to take what it's sent: each is always read, and what the other has no room for is kept.
+A PL011's QEMU waits in the middle of a guest's write for its socket to have room, and takes nothing from it meanwhile,
+so that a relay waiting for that QEMU to take something, and so not reading, would never see the end of it.
+
 The device's console is shown as `device: ...` lines; it fails the run by panicking, by a line with `FAIL`, by
 ending before it's told to, or by not having printed each of the lines expected of it.
 """
@@ -53,17 +57,35 @@ class DevicePeer:
         # What each has said that the other hasn't been given yet.
         held = {"host": bytearray(), "device": bytearray()}
         device_spoke = False
+
+        def give(to, waiting):
+            """What's held for a side, as much as it has room for now; the rest once `selector` says there's more."""
+            try:
+                sent = ends[to].send(waiting)
+            except BlockingIOError:
+                sent = 0
+            except ConnectionError:
+                # It's gone, which reading from it says next.
+                sent = len(waiting)
+            del waiting[:sent]
+            events = selectors.EVENT_READ | (selectors.EVENT_WRITE if waiting else 0)
+            selector.modify(ends[to], events, to)
+
         while True:
-            for key, _ in selector.select():
+            for key, events in selector.select():
                 what = key.data
                 if what.endswith("listener"):
                     connection, _ = key.fileobj.accept()
+                    connection.setblocking(False)
                     side = what.split()[0]
                     ends[side] = connection
                     selector.unregister(key.fileobj)
                     selector.register(connection, selectors.EVENT_READ, side)
-                else:
-                    data = key.fileobj.recv(65536)
+                elif events & selectors.EVENT_READ:
+                    try:
+                        data = key.fileobj.recv(65536)
+                    except ConnectionError:
+                        data = b""
                     if not data:
                         # Either machine gone is the end of it.
                         for connection in ends.values():
@@ -73,11 +95,9 @@ class DevicePeer:
                     held[what] += data
                     device_spoke = device_spoke or what == "device"
                 if held["device"] and "host" in ends:
-                    ends["host"].sendall(bytes(held["device"]))
-                    held["device"].clear()
+                    give("host", held["device"])
                 if held["host"] and device_spoke:
-                    ends["device"].sendall(bytes(held["host"]))
-                    held["host"].clear()
+                    give("device", held["host"])
 
     def finish(self, timeout=10):
         """Stops the device's machine, and returns what was wrong with it."""
