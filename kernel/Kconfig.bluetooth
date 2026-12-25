@@ -141,25 +141,19 @@ config BT_MESH_RELAY
 	  TTL 2 or more, not for this node alone, is sent on with TTL one
 	  less, and only once: the message cache drops it heard again.
 
-config BT_MESH_PB_ADV
-	bool "Provisioning over the advertising bearer, PB-ADV"
-	default y
-	help
-	  Links and transactions over advertising, for being provisioned
-	  or provisioning others.
+# Zephyr's BT_MESH_PB_ADV chooses provisioning's bearer, and PB-ADV is the only one here, so it would
+# choose nothing: these two are what's built or not.
 
 config BT_MESH_PROVISIONEE
-	bool "Being provisioned"
+	bool "Being provisioned, over PB-ADV"
 	default y
-	depends on BT_MESH_PB_ADV
 	help
 	  hermes::bluetooth::mesh::prov_enable: unprovisioned device
 	  beacons, and provisioning by ECDH P-256 and AES-CMAC with no OOB
 	  or a static one.
 
 config BT_MESH_PROVISIONER
-	bool "Provisioning others, and configuring them"
-	depends on BT_MESH_PB_ADV
+	bool "Provisioning others, over PB-ADV, and configuring them"
 	help
 	  hermes::bluetooth::mesh::provisioner: provisioning a device over
 	  PB-ADV by its beacon's UUID, and the Configuration Client, which

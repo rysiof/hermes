@@ -6758,7 +6758,7 @@ QEMU's USB core, its xHCI and libusbredirparser are the third parties in between
 | | Where | Kconfig | Against |
 |---|---|---|---|
 | The device: descriptors, chapter 9, the control pipe, endpoints, halts and toggles | `hermes_kcore::usbd::{device, desc}`, `hermes::usbd` | `USB_DEVICE_STACK_NEXT`, `USBD_THREAD_STACK_SIZE` | QEMU's usb-redir and xHCI and the host of §7.44; the host side's own class drivers on the virtual bus |
-| A virtual bus in the image: the device's controller and the host's | `hermes_kcore::usbd::host`, `hermes::usbd::virtual_bus` | `UDC_DRIVER`, `UDC_VIRTUAL`, `UHC_VIRTUAL` | Itself, on 41 boards |
+| A virtual bus in the image: the device's controller and the host's | `hermes_kcore::usbd::host`, `hermes::usbd::virtual_bus` | `UDC_VIRTUAL`, `UHC_VIRTUAL` | Itself, on 41 boards |
 | usbredir's usb-host, on a UART | `hermes_kcore::usbd::usbredir`, `hermes::usbd::usbredir` | `UDC_USBREDIR`, `UDC_USBREDIR_RX_SIZE`, `UDC_USBREDIR_BUFFER_SIZE` | QEMU 10.1.5's `usb-redir` and libusbredirparser 0.15 |
 | CDC ACM, as a `Uart` | `hermes_kcore::usbd::cdc_acm`, `hermes::usbd::cdc_acm` | `USBD_CDC_ACM_CLASS`, `USBD_CDC_ACM_RX_SIZE`, `USBD_CDC_ACM_TX_SIZE` | The host stack's `USBH_CDC_ACM`, through usb-redir |
 | HID: a keyboard, boot and report protocol | `hermes_kcore::usbd::hid`, `hermes::usbd::hid` | `USBD_HID_SUPPORT`, `USBD_HID_IN_BUF_COUNT` | The host stack's `USBH_HID` and SeaBIOS, through usb-redir |
@@ -8536,7 +8536,7 @@ round's on its mesh API, on Renode's nRF52840s beside Hermes's.
 | Lower transport: unsegmented and segmented access messages, Segment Acknowledgments, retransmission, giving up | `mesh::transport`, `mod.rs` | | Zephyr's AppKey Add to Hermes (2 segments) and Hermes's Composition Data Status to Zephyr (3), and Zephyr's to Hermes's provisioner; segments both ways over two relays | runs; loss, a receiver gone *model* |
 | Upper transport: application and device keys, AID, SZMIC | the same | | Zephyr, each way | runs |
 | Advertising beside scanning, for the bearer | `ll.rs` | | Zephyr's scanners hearing Hermes's, and Hermes's hearing theirs | runs |
-| PB-ADV: links, transactions, segments and their FCS, acknowledgments, retransmission | `mesh::pb_adv` | `BT_MESH_PB_ADV` | Zephyr's provisioner, and Zephyr's device | runs |
+| PB-ADV: links, transactions, segments and their FCS, acknowledgments, retransmission | `mesh::pb_adv` | | Zephyr's provisioner, and Zephyr's device | runs |
 | Provisioning as a device: ECDH P-256, AES-CMAC (algorithm 0), no OOB or static OOB, both confirmations checked | `mesh::prov` | `BT_MESH_PROVISIONEE` | Zephyr's `mesh_provisioner` | runs; static OOB, a wrong confirmation, reflections *model* |
 | Provisioning as a provisioner, and the Configuration Client | `mesh::prov`, `mesh::access` | `BT_MESH_PROVISIONER` | Zephyr's `mesh` sample | runs |
 | Configuration Server: AppKey Add, Composition Data, Model App Bind, Subscription Add, Publication Set, Default TTL, Relay, Beacon, Node Reset | `mesh::access` | | Zephyr's provisioner's AppKey Add, Composition Data Get and binds | runs; Subscription Add, Default TTL, Relay, Node Reset, Publication Set's address, key and TTL, and Beacon Set *model*; a publication's period and retransmission *absent* |

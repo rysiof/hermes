@@ -1001,15 +1001,11 @@ config UHC_XHCI
 	  Command and event rings, slots, contexts and a transfer ring for each
 	  endpoint, with interrupter 0 by MSI on x86 and INTx elsewhere.
 
-config UDC_DRIVER
-	bool "USB device controllers"
-	help
-	  What a USB device stack runs on. Nothing in QEMU is a device
-	  controller for a guest, so there are two of Hermes's own below.
+# What a USB device stack runs on. Nothing in QEMU is a device controller for a guest, so there are two of
+# Hermes's own. Zephyr has UDC_DRIVER around them, which would build nothing here by itself.
 
 config UDC_VIRTUAL
-	bool "A virtual device controller, with a bus in the image"
-	depends on UDC_DRIVER
+	bool "A virtual USB device controller, with a bus in the image"
 	help
 	  Zephyr's udc_virtual: the device's packets taken from a bus in the
 	  same image, for UHC_VIRTUAL's host to drive.
@@ -1022,8 +1018,8 @@ config UHC_VIRTUAL
 	  that its class drivers drive the device's classes in one image.
 
 config UDC_USBREDIR
-	bool "A device controller whose bus is usbredir's protocol, on a UART"
-	depends on UDC_DRIVER && UART_INTERRUPT_DRIVEN && !UDC_VIRTUAL
+	bool "A USB device controller whose bus is usbredir's protocol, on a UART"
+	depends on UART_INTERRUPT_DRIVEN && !UDC_VIRTUAL
 	help
 	  The device as a usbredir usb-host, on the UART chosen as
 	  hermes,usbredir-uart: QEMU's usb-redir in another machine, reading
