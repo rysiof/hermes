@@ -9723,10 +9723,9 @@ interrupt. A fault with interrupts masked still panics (`DEMAND_PAGING_ALLOW_IRQ
 S-mode (§7.72), and so paging for user mode there. One kernel lock is the only lock, and the store has one thread in it
 at a time, so two CPUs' faults take turns at the pager and at the store, though not at clearing a fresh frame. Code
 written to a page and then made executable is synchronized by the CPU that did it; where the architecture doesn't carry
-that to the others, as that to the others, as RISC-V's `fence.i` is a hart's own, nobody asks them, which QEMU, having no instruction cache to
-go stale, can't show. The other harts aren't told of a new mapping, which without paging has no fault path to find the entry
-in: a RISC-V hart that remembered the page as absent, as the architecture lets it and QEMU doesn't, would panic. And a
-`map_phys` that runs out of tables half way takes back what it had mapped without telling the other CPUs.
+that to the others, as RISC-V's `fence.i` is a hart's own, nobody asks them, which QEMU, having no instruction cache to
+go stale, can't show. Two shootdowns that were missing here, for a RISC-V hart that remembers a page as absent and for a
+`map_phys` that runs out of tables, are §7.82's.
 
 #### A C++ runtime
 

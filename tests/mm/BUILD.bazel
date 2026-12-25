@@ -233,3 +233,13 @@ hermes_test(
     size = "medium",
     timeout_secs = 280,
 )
+
+# Which changes the other CPUs are told of, and how many times: a count of the asking, as QEMU's TLBs keep nothing
+# that's wrong. Not on Armv7-A, whose window has all its tables made ahead, so a mapping can't run out half way.
+hermes_test(
+    name = "shootdowns",
+    srcs = ["shootdowns.rs"],
+    boards = [b for b in MM_SMP_BOARDS if b != "qemu_cortex_a15_smp"],
+    conf = "shootdowns.conf",
+    timeout_secs = 60,
+)
