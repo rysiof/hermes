@@ -244,7 +244,8 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | `sys_hashmap`, `sys_hash32` | `hash_map`, `hash` | *runs* | Open addressing, fixed capacity. FNV-1a, djb2 and MurmurHash3 against known answers |
 | `lib/utils/json` | `json` | *runs* | A reader and a writer. Refuses what RFC 8259 does |
 | `base64`, `cobs`, `hex`, `utf8` | Same names | *runs* | RFC 4648's vectors; the published COBS examples |
-| `lib/utils/rb`, `bitarray`, `min_heap`, `winstream` | Same names | *runs* | |
+| `lib/utils/rb`, `bitarray`, `min_heap`, `winstream` | Same names | *runs* | `bitarray` by itself in `tests/kernel/objects:libs` |
+| `lib/smf`: `SMF`, `SMF_ANCESTOR_SUPPORT`, `SMF_INITIAL_TRANSITION` | `hermes::smf`, no symbols | *runs* | A parent state's entry, run and exit, and a transition from one, in `tests/kernel/objects:libs`; the rest on the host |
 | `timeutil`, `getopt`, `lib/uuid` | Same names | *runs* | `uuid` has text and version 4; version 5 needs SHA-1, which isn't here |
 | ARP, IPv4, IPv6, ICMP, NDP, SLAA, UDP, TCP, sockets | `hermes::net` | *runs* | QEMU's libslirp, the host's sockets behind it, and hand-written frames. Loss and congestion control are *model*. On `virtio-net`, loopback, and §7.61's four controllers |
 | DHCPv4 | `Interface::start_dhcp` | *runs* | libslirp's server, and dnsmasq's (§7.82). Renewal, rebinding and NAKs are *model* |

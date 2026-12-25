@@ -233,7 +233,7 @@ pub use hermes_kcore::dsp;
 pub use hermes_kcore::smf;
 pub use hermes_kcore::{Instant, Priority, ThreadId, device_define, sys_init};
 pub use hermes_kcore::{
-    base64, cobs, getopt, hash, hash_map, hex, json, min_heap, modbus, rb, timeutil, utf8, uuid, winstream,
+    base64, bitarray, cobs, getopt, hash, hash_map, hex, json, min_heap, modbus, rb, timeutil, utf8, uuid, winstream,
 };
 #[cfg(CONFIG_USERSPACE)]
 pub use hermes_user as user;
