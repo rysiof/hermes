@@ -111,6 +111,11 @@ fn pager(index: usize) {
     let seed = 0x0101_0101 * (index as u32 + 1);
     arrive(index);
     enter();
+    // Being let go together isn't yet being here together: a busy host can run one CPU to the end of all this
+    // before another has woken.
+    until("everyone to be in the middle of it", || {
+        MOST_ACTIVE.load(SeqCst) == CPUS
+    });
     fill(base, EACH, seed);
     check(base, EACH, seed);
     // From both ends towards the middle, and from the middle out.
@@ -180,9 +185,8 @@ static AT_THE_GATE: Semaphore = Semaphore::new(0, 2);
 static DONE: Semaphore = Semaphore::new(0, 2);
 static MARKER: AtomicU32 = AtomicU32::new(0);
 static READ: AtomicU32 = AtomicU32::new(0);
-static OVERLAPS: AtomicUsize = AtomicUsize::new(0);
-static WRITING: AtomicBool = AtomicBool::new(false);
-static READING: AtomicBool = AtomicBool::new(false);
+/// How many times either has got to where it's about to touch the page: two for each round.
+static ABOUT_TO: AtomicUsize = AtomicUsize::new(0);
 
 /// One round each time it's started, at the count `GO` reaches.
 fn faulter(index: usize, access: impl Fn()) {
@@ -198,6 +202,12 @@ fn faulter(index: usize, access: impl Fn()) {
         if STOP.load(SeqCst) {
             break;
         }
+        // Each sees the other here before going on, so nothing but the host can keep them apart. Whether they
+        // then really overlap can't be asked for: a host with one CPU to spare runs one and then the other.
+        ABOUT_TO.fetch_add(1, SeqCst);
+        until("the other to be about to fault too", || {
+            ABOUT_TO.load(SeqCst) >= round * 2
+        });
         access();
         DONE.give();
         round += 1;
@@ -206,25 +216,15 @@ fn faulter(index: usize, access: impl Fn()) {
 
 fn writes_the_second_word() {
     faulter(0, || {
-        WRITING.store(true, SeqCst);
-        if READING.load(SeqCst) {
-            OVERLAPS.fetch_add(1, SeqCst);
-        }
         // SAFETY: mapped by the test that started this.
         unsafe { word_at(shared(), 0, 1).write_volatile(MARKER.load(SeqCst)) };
-        WRITING.store(false, SeqCst);
     });
 }
 
 fn reads_the_first_word() {
     faulter(1, || {
-        READING.store(true, SeqCst);
-        if WRITING.load(SeqCst) {
-            OVERLAPS.fetch_add(1, SeqCst);
-        }
         // SAFETY: as above.
         READ.store(unsafe { word_at(shared(), 0, 0).read_volatile() }, SeqCst);
-        READING.store(false, SeqCst);
     });
 }
 
@@ -339,7 +339,7 @@ hermes::ktest! {
         let memory = map(1);
         SHARED.store(memory, SeqCst);
         reset();
-        OVERLAPS.store(0, SeqCst);
+        ABOUT_TO.store(0, SeqCst);
         set_current_cpu_mask(cpu_bit(0));
         FAULT_WRITER.set_cpu_mask(cpu_bit(1));
         FAULT_READER.set_cpu_mask(cpu_bit(2 % CPUS));
@@ -385,7 +385,7 @@ hermes::ktest! {
         FAULT_READER.join();
         assert_eq!(WHERE[0].load(SeqCst), 1);
         assert_eq!(WHERE[1].load(SeqCst), 2 % CPUS);
-        assert!(OVERLAPS.load(SeqCst) > 0, "the two were never at it together");
+        assert_eq!(ABOUT_TO.load(SeqCst), ROUNDS as usize * 2);
         let after = paging::stats();
         assert!(after.page_ins - before.page_ins >= ROUNDS as u64, "{after:?}");
         set_current_cpu_mask(ALL_CPUS);

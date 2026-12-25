@@ -85,6 +85,14 @@ py_test(
     ],
 )
 
+py_test(
+    name = "usbredir_peer_test",
+    size = "small",
+    srcs = ["usbredir_peer_test.py"],
+    imports = ["."],
+    deps = [":peers"],
+)
+
 # An image on Renode, as QEMU would run it: what `hermes_image` runs for a Renode board, and the runner too. See
 # docs/DESIGN.md §7.47.
 py_binary(

@@ -6824,10 +6824,12 @@ come and lets it go on with what's waiting, woken by the interrupt and by a clas
 
 **Two machines.** `hermes_test`'s `usbredir_device` is a `hermes_image` of a board with a second UART, run in a QEMU of its own
 by `tools/qemu_runner/usbredir_peer.py`, beside the test's QEMU, which has `qemu-xhci` and `usb-redir` on a socket. Both connect
-to sockets of the runner's, which passes the bytes between as they are, with one exception, the first surprise: `usb-redir`
-says hello as soon as it's connected, and a PL011 that's been sent a byte before its machine has finished starting loses it
-when QEMU resets the machine, so the device never saw the hello's first byte. The relay holds what the host's QEMU sends until
-the device has said its own hello. The device's console comes out as `device:` lines, which have to include what the test
+to sockets of the runner's, which passes the bytes between as they are, once the other end can take them, the first surprise:
+`usb-redir` says hello as soon as it's connected, and a PL011 that's been sent a byte before its machine has finished starting
+loses it when QEMU resets the machine, so the device never saw the hello's first byte. The relay holds what the host's QEMU sends
+until the device has said its own hello, and what the device says until the host's QEMU has connected. It dropped that at first, and on a
+busy host, where the device can be the first of the two to start, `usb-redir` got the device's `ep_info` without the hello that says how to
+read it, and QEMU ended with an assertion. The device's console comes out as `device:` lines, which have to include what the test
 says; a panic, a `FAIL` or the machine ending by itself fails the run.
 
 `tests/usbd` puts devices on `qemu_arm64` (virt's second PL011), `qemu_cortex_m3` (the AN385's UART 1) and `qemu_x86_64`
@@ -9697,6 +9699,13 @@ which ran out of its 280 s on a host with several times more to run than CPUs. I
 passes five times in five, in 34 to 43 s. The new tests ran five times each; `guard_read_only_moved` hung in one, by two flags
 of its own that could go up and down while the CPU looking for them wasn't running. It goes by counts now, and passes 40 times
 in 40 on each board with two host CPUs for its four, where it had hung 17 times in 20.
+
+**On a crowded host** these tests are slow, and three things about them were wrong. A shootdown waits for every CPU, and QEMU's are
+threads of the host's: with four of them on two host CPUs, `paging_nru` on x86_64 takes 50 to 62 s where it takes 2.7 s on four, and on one, 108 s. It isn't
+stuck, but it was ended as if it were: a test's `timeout_secs` could be longer than Bazel gives its size, so Bazel was first, and nothing said how far
+the image had got. `hermes_test` and `hermes_sample` now ask Bazel for longer than the test gives itself. And `paging_smp` had two asserts that only
+the host could keep: that four threads were in the middle of their work at once, and that two had been seen at one page at the same moment. The
+threads now wait for each other there instead.
 
 **Mutations**, `big: mm:`, `big: arm64:`, `big: armv7-a:` and `big: x86_64:` in `ci/mutation_test.py`, 33: a page sent out
 and left in the other CPUs' TLBs, on each of the four boards; a mapping taken away, and one made read-only, left there, each
