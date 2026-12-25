@@ -8539,7 +8539,7 @@ round's on its mesh API, on Renode's nRF52840s beside Hermes's.
 | PB-ADV: links, transactions, segments and their FCS, acknowledgments, retransmission | `mesh::pb_adv` | `BT_MESH_PB_ADV` | Zephyr's provisioner, and Zephyr's device | runs |
 | Provisioning as a device: ECDH P-256, AES-CMAC (algorithm 0), no OOB or static OOB, both confirmations checked | `mesh::prov` | `BT_MESH_PROVISIONEE` | Zephyr's `mesh_provisioner` | runs; static OOB, a wrong confirmation, reflections *model* |
 | Provisioning as a provisioner, and the Configuration Client | `mesh::prov`, `mesh::access` | `BT_MESH_PROVISIONER` | Zephyr's `mesh` sample | runs |
-| Configuration Server: AppKey Add, Composition Data, Model App Bind, Subscription Add, Publication Set, Default TTL, Relay, Beacon, Node Reset | `mesh::access` | | Zephyr's provisioner's AppKey Add, Composition Data Get and binds | runs; Subscription Add, Default TTL, Relay and Node Reset *model*; Publication Set and Beacon Set built, untested |
+| Configuration Server: AppKey Add, Composition Data, Model App Bind, Subscription Add, Publication Set, Default TTL, Relay, Beacon, Node Reset | `mesh::access` | | Zephyr's provisioner's AppKey Add, Composition Data Get and binds | runs; Subscription Add, Default TTL, Relay, Node Reset, Publication Set's address, key and TTL, and Beacon Set *model*; a publication's period and retransmission *absent* |
 | Health Server: faults, attention, period | the same | | Hermes's provisioner, its attention set on the host | model; faults and period untested |
 | Generic OnOff Server and Client: Get, Set, Set Unacknowledged, Status, TID | the same | | Zephyr's app's client and server, each way | runs |
 | Secure network beacons sent, every 10 s | `mod.rs` | | their network ID, IV index and authentication checked on the host | model |
@@ -8631,7 +8631,8 @@ key it may use, the device key for configuration and an application key it's bou
 address it has. The Configuration Server answers AppKey Add, Composition Data Get (page 0: CID, PID, VID, CRPL,
 features and its SIG models), Model App Bind, Model Subscription Add, Model Publication Set, Default TTL, Relay and
 Beacon Get and Set, and Node Reset, with the specification's status codes; the Configuration Server and Client can't
-be bound. The Health Server has no faults, and keeps its attention timer and period. The Generic OnOff Server takes
+be bound. The Health Server has no faults, ever, and says so; it keeps its attention timer, and a period that changes
+nothing, as it never sends Health Current Status. A publication's period and retransmission are taken and not acted on. The Generic OnOff Server takes
 Get, Set and Set Unacknowledged, a repeat of a TID from the same source to the same destination within 6 s answered
 but not done again, and publishes its state on a change if it has a publication; a transition time and delay are
 taken but not waited for. The Configuration and Generic OnOff Clients send and report what's answered.

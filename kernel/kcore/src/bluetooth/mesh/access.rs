@@ -266,14 +266,15 @@ impl Mesh {
                 self.reply(ctx, op::MOD_SUB_STATUS, &r);
             }
             op::MOD_PUB_SET if p.len() == 11 => {
+                let address = le16(p, 2);
                 let index = le16(p, 4) & 0xfff;
                 let model_id = le16(p, 9);
                 let status = if le16(p, 0) != self.address {
                     status::INVALID_ADDRESS
-                } else if self.app_key(index).is_none() {
+                } else if address != super::UNASSIGNED && self.app_key(index).is_none() {
+                    // To the unassigned address is publishing no more, 4.2.2.1, whatever key is said.
                     status::INVALID_APPKEY_INDEX
                 } else if let Some(m) = self.model_mut(model_id) {
-                    let address = le16(p, 2);
                     m.publish = (address != super::UNASSIGNED).then_some(Publish {
                         address,
                         app_index: index,
