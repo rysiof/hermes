@@ -2922,7 +2922,7 @@ handler. The kernel has `hermes::uart`, `hermes::rtio` and the iodevs.
 
 | Zephyr | Hermes | Kconfig | Label | Against |
 |---|---|---|---|---|
-| `uart_irq_*`, `uart_irq_callback_set` | `UartIrq`, `Port::irq_driven` | `UART_INTERRUPT_DRIVEN` | *runs* | A handler of a test's own, echoing lines, and under the asynchronous API, on 22 boards |
+| `uart_irq_*`, `uart_irq_callback_set` | `UartIrq`, `Port::irq_driven` | `UART_INTERRUPT_DRIVEN` | *runs* | A handler of a test's own, echoing lines, and under the asynchronous API, on 30 boards |
 | `uart_tx`, `uart_tx_abort`, `uart_rx_enable`, `uart_rx_buf_rsp`, `uart_rx_disable`, `uart_callback_set` | `Port::tx`, `tx_abort`, `rx_enable`, `rx_buf_rsp`, `rx_disable`, `set_callback` | `UART_ASYNC_API` | *runs* | PL011, NS16550 by memory and by port, CMSDK, SiFive and Cadence, as each board's console, with the runner writing down the line |
 | `spi_pl022` with `CONFIG_SPI_PL022_INTERRUPT` | The same | `SPI_PL022_INTERRUPT` | *runs* | QEMU's PL022 on MPS2, in loopback and with its NOR chips |
 | `subsys/rtio`: queues, chains, transactions, priorities, the mempool, multishot, cancelling | `kcore::rtio`, `hermes::rtio` | `RTIO` | *runs* | 39 boards, over the simulated buses |
@@ -9307,12 +9307,9 @@ serial port. Its timer is the generic timer, at the 8 MHz of the SoC's system co
   says is always to be set; the reference clock undivided, UBIR 15 and UBMR for the rate. A byte says in its own word whether
   it came with an error; an overrun is USR2's ORE, written to clear it. Polled, and by RRDY's interrupt, as the shell
   has it, which runs. Driven by interrupts both ways (`UART_INTERRUPT_DRIVEN`), `tests/drivers/uart:irq_driven`'s echo
-  runs on it, a target of its own. The asynchronous API (`UART_ASYNC_API`) isn't had: built for it, `async_api`,
-  `tests/rtio:uart` and `samples/serial_rtio` lost a 200-byte line on QEMU's model. QEMU's model takes up to 32 bytes from
-  its chardev at a time; the cause wasn't found, as Fedora's QEMU has none of `imx_serial`'s trace events, and DREN's
-  level interrupt in place of RRDY's lost it the same way. So `UART_ASYNC_API` depends on the UARTs it's been shown on,
-  not this one, and the board isn't in `UART_IRQ_BOARDS`: that's open. QEMU's model ignores the rate, and nothing makes it
-  report an error: those are unchecked.
+  runs on it. The asynchronous API (`UART_ASYNC_API`) lost a 200-byte line when this was written, and runs since §7.82,
+  which has why: `async_api`, `tests/rtio:uart` and `samples/serial_rtio`. QEMU's model ignores the rate, and nothing
+  makes it report an error: those are unchecked.
 - Zephyr's `a53/smp` target, on two A53s started by PSCI's CPU_ON, *absent*: tried, and the first CPU's SMC came back
   to its own EL3, where nothing was. It needs the port to be its own Trusted Firmware at EL3, holding the second CPU
   and releasing it on CPU_ON, which isn't written.
