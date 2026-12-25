@@ -1,0 +1,17 @@
+load("@rules_python//python:defs.bzl", "py_library")
+
+# smpclient and smp from their wheels, with what they need of requirements.txt. smpclient's transports over Bluetooth
+# need more than that, and aren't used.
+py_library(
+    name = "smpclient",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@pypi//cbor2",
+        "@pypi//crcmod_plus",
+        "@pypi//intelhex",
+        "@pypi//pydantic",
+        "@pypi//typing_extensions",
+        "@smp_wheel//:lib",
+        "@smpclient_wheel//:lib",
+    ],
+)

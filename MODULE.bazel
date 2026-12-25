@@ -218,6 +218,25 @@ http_archive(
     urls = ["https://dfu-util.sourceforge.net/releases/dfu-util-0.11.tar.gz"],
 )
 
+# smpclient, someone else's MCUmgr client, and smp, its messages, as their wheels, which tests/boot and tests/net's
+# mcumgr_stranger drive: see third_party/smpclient and docs/DESIGN.md §7.82. They aren't in requirements.txt as smp
+# asks pip for crcmod, which PyPI has only as source; crcmod-plus, the same module in a wheel, is there instead.
+http_archive(
+    name = "smp_wheel",
+    build_file = "//third_party/smpclient:wheel.BUILD",
+    sha256 = "3aefc59225999e6267579f9052154e3e9ce401c39567eb6ed50ad62d0a91d51f",
+    type = "zip",
+    urls = ["https://files.pythonhosted.org/packages/56/53/7b118ad8c6fc45cb668dfffb4e0707cf0c25b532e70a1e8f26820f4e9993/smp-4.3.0-py3-none-any.whl"],
+)
+
+http_archive(
+    name = "smpclient_wheel",
+    build_file = "//third_party/smpclient:wheel.BUILD",
+    sha256 = "3a8b4f3023afb6e93f58e5a9ba04717b6e99cf66d88dba9a3512d0dbbedd5c0f",
+    type = "zip",
+    urls = ["https://files.pythonhosted.org/packages/27/06/1a18654510d9f8f0fd7a2e6faeaa4d89d9459c22ffe7d0ab24e86f42e6a4/smpclient-7.5.0-py3-none-any.whl"],
+)
+
 http_archive(
     name = "libusb",
     build_file = "//third_party/dfu_util:libusb.BUILD",
