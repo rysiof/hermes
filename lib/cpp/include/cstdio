@@ -1,0 +1,51 @@
+// <cstdio>, of Hermes' minimal C++ library: <stdio.h>, with its names in std as well. docs/DESIGN.md §7.80.
+#ifndef HERMES_CPP_CSTDIO
+#define HERMES_CPP_CSTDIO
+
+#include <stdio.h>
+
+namespace std {
+using ::FILE;
+using ::fpos_t;
+using ::size_t;
+using ::printf;
+using ::fprintf;
+using ::sprintf;
+using ::snprintf;
+using ::vprintf;
+using ::vfprintf;
+using ::vsprintf;
+using ::vsnprintf;
+using ::putchar;
+using ::puts;
+using ::fputc;
+using ::putc;
+using ::fputs;
+using ::fwrite;
+using ::getchar;
+using ::fgetc;
+using ::getc;
+using ::ungetc;
+using ::fgets;
+using ::fread;
+using ::perror;
+using ::fopen;
+using ::fclose;
+using ::fflush;
+using ::fseek;
+using ::ftell;
+using ::rewind;
+using ::fgetpos;
+using ::fsetpos;
+using ::feof;
+using ::ferror;
+using ::clearerr;
+using ::setvbuf;
+using ::setbuf;
+using ::remove;
+using ::rename;
+using ::sscanf;
+using ::vsscanf;
+} // namespace std
+
+#endif

@@ -175,21 +175,33 @@ config TIMESLICE_TICKS
 	default 10
 	depends on SCHED_BITMAP
 
+config STATIC_INIT_GNU
+	bool "Run the constructors in .init_array before main"
+	depends on MULTITHREADING && !ARCH_POSIX
+	help
+	  As Zephyr's: the functions a compiler leaves in .init_array, which are C++'s constructors of
+	  static objects and C's __attribute__((constructor)), are called on the main thread, after the
+	  kernel's own initialization and before the application's, by priority and then in link order.
+	  CPP selects it. Without it nothing looks at the section, and nothing in it runs.
+
+	  Not on native_sim, whose images are the host's processes: its C library has run everything in the
+	  section by the time the kernel starts, and this would run it all again.
+
 config STACK_SENTINEL
 	bool "Check a canary at the bottom of each stack on every switch"
 	default y
 
 config MM
 	bool "Mapping memory by pages at runtime"
-	depends on !SMP
 	depends on MMU
 	help
 	  hermes::mm: virtual memory mapped and unmapped by pages, away from the identity map,
 	  with guard pages either side, from frames of RAM the image and heap aren't using. Boards with
 	  an MPU or nothing can't have it, and can't have asked for it: see tools/kconfig.
 
-	  Not with SMP: its tables are edited in place, under accessed and dirty bits other CPUs'
-	  MMUs set, and every change would need a shootdown. See section 7.60 of the design.
+	  With SMP, a page's entry is swapped rather than read and written, as other CPUs' MMUs set
+	  accessed and dirty bits in it, and every CPU is made to forget a page that's taken away
+	  or allows less, before its frame is used for anything else. See section 7.80 of the design.
 
 if MM
 

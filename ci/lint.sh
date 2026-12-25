@@ -101,6 +101,16 @@ for board in "${boards[@]}"; do
         bazel build --config=lint --keep_going \
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
             "--//build:kconfig_extra=TICKET_SPINLOCKS=y,LOG=y,TRACING=y,POLL=y,ZBUS=y" //kernel:kernel || status=1
+        # Mapping by pages and paging with several CPUs, on those of them with an MMU: §7.80.
+        case "${board}" in
+            qemu_arm64_smp | qemu_cortex_a15_smp | qemu_riscv64_opensbi_smp | qemu_x86_64_smp)
+                for extra in "MM=y" "MM=y,DEMAND_PAGING=y,DEMAND_PAGING_THREAD_STATS=y" "MM=y,DEMAND_PAGING=y,DEMAND_PAGING_EVICTION_NRU=y"; do
+                    bazel build --config=lint --keep_going \
+                        "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+                        "--//build:kconfig_extra=${extra}" //kernel:kernel //drivers/... || status=1
+                done
+                ;;
+        esac
         continue
     fi
     # Logging and telemetry are off by default, which would otherwise hide all their code.
@@ -155,7 +165,8 @@ for board in "${boards[@]}"; do
             c_all="POSIX_API=y,CMSIS_RTOS_V2=y,FILE_SYSTEM=y,ZVFS_EVENTFD=y,POSIX_THREAD_CPUTIME=y,COMMON_LIBC_THRD=y,BOOTARGS=y"
             [[ "${board}" == qemu_x86_64* ]] && c_all="${c_all},DYNAMIC_BOOTARGS=y"
             [[ "${board}" != qemu_cortex_m0 ]] && c_all="${c_all},NETWORKING=y,NET_IPV4=y,NET_IPV6=y,NET_UDP=y,NET_TCP=y,NET_SOCKETS=y,NET_LOOPBACK=y,NET_SOCKETS_POSIX_NAMES=y,DNS_RESOLVER=y,ZVFS_POLL=y,ZVFS_SELECT=y"
-            for extra in "DYNAMIC_THREAD=y" "${c_all}"; do
+            # And with C++'s part of it, the guards and the atomics a compiler calls out for: §7.80.
+            for extra in "DYNAMIC_THREAD=y" "${c_all}" "DYNAMIC_THREAD=y,CPP=y"; do
                 bazel build --config=lint --keep_going \
                     "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
                     "--//build:kconfig_extra=${extra}" //lib/c:hermes_c || status=1
@@ -281,6 +292,19 @@ for board in "${boards[@]}"; do
         *) drivers3=() ;;
     esac
     for overlay in "${drivers3[@]}"; do
+        bazel build --config=lint --keep_going \
+            "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
+            "--//build:app_overlay=${overlay}" //drivers/... //kernel:kernel || status=1
+    done
+    # §7.81's 8042 with its keyboard and mouse, AHCI and the TPM are off in every board's devicetree, and on by their
+    # tests' overlays.
+    case "${board}" in
+        qemu_x86_64) extras=("//tests/drivers/ps2:input_overlay" "//tests/storage:ahci_overlay" "//tests/drivers/tpm:tis_overlay") ;;
+        qemu_x86) extras=("//tests/drivers/ps2:input_overlay") ;;
+        qemu_arm64) extras=("//tests/drivers/tpm:tis_device_overlay") ;;
+        *) extras=() ;;
+    esac
+    for overlay in "${extras[@]}"; do
         bazel build --config=lint --keep_going \
             "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
             "--//build:app_overlay=${overlay}" //drivers/... //kernel:kernel || status=1

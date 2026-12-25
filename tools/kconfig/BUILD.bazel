@@ -21,3 +21,16 @@ py_test(
     srcs = ["kconfig_test.py"],
     deps = [":kconfiggen"],
 )
+
+# Hermes' own tree, for what some board has to be refused.
+py_test(
+    name = "tree_test",
+    size = "small",
+    srcs = ["tree_test.py"],
+    data = [
+        "//:kconfig_files",
+        "//boards/native_sim:defconfig",
+        "//boards/qemu_riscv64:defconfig",
+    ],
+    deps = [":kconfiggen"],
+)

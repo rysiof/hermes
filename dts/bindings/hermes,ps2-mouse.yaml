@@ -1,0 +1,5 @@
+description: >
+  A mouse on a PS/2 port, its parent node, as an input device: relative movements, three buttons, and a wheel
+  if it has one.
+compatible: "hermes,ps2-mouse"
+include: base.yaml

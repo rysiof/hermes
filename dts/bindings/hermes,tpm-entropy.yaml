@@ -1,0 +1,4 @@
+description: >
+  The random number generator of the TPM this is a child of, as an entropy source.
+compatible: "hermes,tpm-entropy"
+include: base.yaml

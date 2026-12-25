@@ -36,15 +36,31 @@ _COMMON = [
     "-Wall",
 ]
 
+# What C++ is compiled with besides: no run-time type information, as there are no exceptions (above), which
+# is Zephyr's default too; no C++ library's headers but the minimal one's of lib/cpp, which a cc_library adds
+# with -isystem; and Itanium's __cxa_atexit for static objects' destructors, on every target, where some
+# would otherwise use atexit, or leave them out. The standard is the image's Kconfig's: see lib/cpp.
+_CPP = [
+    "-nostdinc++",
+    "-fno-rtti",
+    "-fuse-cxa-atexit",
+]
+
 def _impl(ctx):
     features = [
         feature(
             name = "hermes_compile_flags",
             enabled = True,
-            flag_sets = [flag_set(
-                actions = _COMPILE_ACTIONS,
-                flag_groups = [flag_group(flags = _COMMON + ctx.attr.target_flags)],
-            )],
+            flag_sets = [
+                flag_set(
+                    actions = _COMPILE_ACTIONS,
+                    flag_groups = [flag_group(flags = _COMMON + ctx.attr.target_flags)],
+                ),
+                flag_set(
+                    actions = [ACTION_NAMES.cpp_compile],
+                    flag_groups = [flag_group(flags = _CPP)],
+                ),
+            ],
         ),
     ]
     tools = [

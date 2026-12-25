@@ -1,0 +1,2 @@
+# swtpm behind QEMU's TPM, and the check of its PCRs afterwards, for tests/drivers/tpm. See docs/DESIGN.md §7.81.
+exports_files(["swtpm_peer.py"])

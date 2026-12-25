@@ -1,0 +1,8 @@
+description: >
+  One of an 8042's two PS/2 ports, a device of the ps2 class: 0 is the first, the keyboard's by convention,
+  and 1 the second, the mouse's. What's on it is its child node.
+compatible: "intel,i8042-port"
+include: base.yaml
+properties:
+  reg:
+    required: true

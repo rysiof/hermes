@@ -1,0 +1,5 @@
+description: >
+  A keyboard on a PS/2 port, its parent node, as an input device: scan code set 2, as key events with Linux's
+  codes.
+compatible: "hermes,ps2-keyboard"
+include: base.yaml

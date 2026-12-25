@@ -1,0 +1,32 @@
+// <cstring>, of Hermes' minimal C++ library: <string.h>, with its names in std as well. docs/DESIGN.md §7.80.
+#ifndef HERMES_CPP_CSTRING
+#define HERMES_CPP_CSTRING
+
+#include <string.h>
+
+namespace std {
+using ::size_t;
+using ::memcpy;
+using ::memmove;
+using ::memset;
+using ::memcmp;
+using ::memchr;
+using ::strlen;
+using ::strcpy;
+using ::strncpy;
+using ::strcat;
+using ::strncat;
+using ::strcmp;
+using ::strncmp;
+using ::strcoll;
+using ::strchr;
+using ::strrchr;
+using ::strstr;
+using ::strspn;
+using ::strcspn;
+using ::strpbrk;
+using ::strtok;
+using ::strerror;
+} // namespace std
+
+#endif

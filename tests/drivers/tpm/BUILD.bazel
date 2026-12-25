@@ -1,0 +1,30 @@
+load("//build:defs.bzl", "hermes_test")
+
+# swtpm's control channel, which QEMU's emulator backend takes its data channel over.
+_TPM = [
+    "-chardev",
+    "socket,id=chrtpm,path={serial_peer}",
+    "-tpmdev",
+    "emulator,id=tpm0,chardev=chrtpm",
+]
+
+# A TPM 2.0 behind the TIS interface, which is swtpm on the host: what the image measured into PCR 10 is read
+# back from swtpm after the run and held against the host's own hashes. See docs/DESIGN.md §7.81.
+[hermes_test(
+    name = name,
+    srcs = ["tpm.rs"],
+    boards = [board],
+    deps = ["//drivers"],
+    overlay = "tpm.overlay",
+    qemu_args = _TPM + ["-device", device + ",tpmdev=tpm0"],
+    serial_peer = "//tools/tpm_peer:swtpm_peer.py",
+    serial_peer_args = [
+        "--pcr=10",
+        "--extend=the first thing hermes measured",
+        "--extend=and the second",
+    ],
+    timeout_secs = 60,
+) for name, board, device in [
+    ("tis", "qemu_x86_64", "tpm-tis"),
+    ("tis_device", "qemu_arm64", "tpm-tis-device"),
+]]

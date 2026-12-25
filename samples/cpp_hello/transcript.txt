@@ -1,0 +1,8 @@
+Greeter: made before main
+Hello World! This is C\+\+ on Hermes\.
+compiled as C\+\+17 by clang \d+\.\d+
+a triangle has 3 sides
+a square has 4 sides
+two threads counted 7000 sides, and to 2100
+new of far too much: null, as nothrow says
+Greeter: ended after main, having greeted 1 time\(s\)

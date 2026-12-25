@@ -1,0 +1,11 @@
+&ps2 {
+    status = "okay";
+};
+
+&ps2_kbd {
+    status = "okay";
+};
+
+&ps2_aux {
+    status = "okay";
+};

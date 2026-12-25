@@ -1,0 +1,68 @@
+"""C++ on Hermes: Zephyr's `lib/cpp` on the C library of //lib/c. See docs/DESIGN.md §7.80.
+
+`cpp` is what an image with C++ in its `srcs` is linked with besides the C library: the allocation
+functions and the ABI's odds and ends, with the minimal library's headers. The guards of function-local
+statics and the atomics a compiler calls out for are Rust, in //lib/c:hermes_c, over the kernel; the
+constructors of static objects are run by the kernel itself, with `STATIC_INIT_GNU`.
+"""
+
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("//build:c.bzl", "C_ONLY")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["Kconfig"])
+
+# What Kconfig says of C++ that only a compiler's command line can carry: the standard. One line for clang
+# to read with `@`, as it reads any file of arguments. An image whose Kconfig has no CPP has no business
+# compiling C++, and is told so here rather than by whatever doesn't link.
+genrule(
+    name = "std_flag",
+    srcs = ["//build:dotconfig"],
+    outs = ["std_flag.rsp"],
+    cmd = """
+        if ! grep -q '^CONFIG_CPP=y$$' $<; then
+            echo 'C++ in an image needs CONFIG_CPP=y in its conf: see lib/cpp/Kconfig' >&2
+            exit 1
+        fi
+        std=
+        for pair in 98:98 11:11 14:14 17:17 2A:2a 20:20 2B:2b 23:23 26:26; do
+            if grep -q "^CONFIG_STD_CPP$${pair%%:*}=y$$" $<; then
+                std=$${pair##*:}
+            fi
+        done
+        if [ -z "$$std" ]; then
+            echo 'no CONFIG_STD_CPP* is set' >&2
+            exit 1
+        fi
+        echo "-std=c++$$std" > $@
+    """,
+    target_compatible_with = C_ONLY,
+)
+
+cc_library(
+    name = "headers",
+    hdrs = glob(["include/*"]),
+    includes = ["include"],
+    target_compatible_with = C_ONLY,
+    deps = ["//lib/c:headers"],
+)
+
+cc_library(
+    name = "cpp",
+    srcs = [
+        "abi/abi.c",
+        "minimal/new.cpp",
+    ],
+    additional_compiler_inputs = [":std_flag"],
+    copts = [
+        "-Wextra",
+        "-Werror",
+    ],
+    cxxopts = ["@$(execpath :std_flag)"],
+    target_compatible_with = C_ONLY,
+    deps = [
+        ":headers",
+        "//lib/c:libc",
+    ],
+)

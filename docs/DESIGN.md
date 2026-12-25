@@ -675,7 +675,7 @@ The MMU drivers share `memprot/mmu.rs`, over `kcore::pagetable`, in safe code. A
 copy-on-write clone of the kernel's, which is built from the devicetree and linker symbols, so a new
 domain costs about 6 tables from a static pool. Replacing a map builds the new one first and only then
 frees the old, so a failure changes nothing and no live table is ever edited, which also keeps to
-Arm's break-before-make rule.
+Arm's break-before-make rule. Entries of `hermes::mm`'s windows are edited live, by that rule: §7.23.
 
 An MPU's few regions need natural power-of-two alignment. `kcore::mem::pow2_blocks` splits a region
 into as few as possible, and the loader lays modules out to suit (§7.9). An MPU or PMP is reloaded
@@ -2110,8 +2110,8 @@ Runtime changes, by architecture:
 
 | | Before replacing a live entry | Per page | When a table went too |
 |---|---|---|---|
-| arm64 | Break-before-make: zero, `dsb ishst`, `tlbi vae1`, `dsb nsh`, `isb` | `tlbi vae1` | The same: all levels |
-| Armv7-A | The same, with `TLBIMVA` and `BPIALL`, entries cleaned | `TLBIMVA` | Never goes: only one level below the root |
+| arm64 | Just write it, for what the page allows and what's noted of its use. For another kind of memory, break-before-make: zero, `dsb ishst`, `tlbi vae1` (`vae1is` with SMP), `dsb`, `isb` (§7.80) | `tlbi vae1` | The same: all levels |
+| Armv7-A | The same, with `TLBIMVA` and `BPIALL` (`TLBIMVAIS`, `BPIALLIS`), entries cleaned | `TLBIMVA` | Never goes: only one level below the root |
 | x86_64 | Just write it | `invlpg` | `invlpg` includes the walk caches |
 | Sv39/Sv32 | Just write it | `sfence.vma addr` | `sfence.vma`, as by address only promises leaves |
 
@@ -2158,7 +2158,8 @@ it has no other mapping, and how DMA can reach it.
 
 A fault on a resident page rewrites the entry to say what happened. There's one path for all of these, and it doesn't
 need to know why it was called. If the entry already says all that, it's a stale TLB entry, worth one flush; the second time in a row
-for the same thread and address it's reported as the fault it must be, rather than going on for ever.
+for the same thread and address, on a CPU that has flushed since anything changed (§7.80), it's reported as the fault it must be,
+rather than going on for ever.
 
 **The hard cases**, and what deals with each:
 
@@ -2169,7 +2170,8 @@ for the same thread and address it's reported as the fault it must be, rather th
   bit comes from the entry as it was at that last moment. Only then does anything read the frame. A clean page's frame goes at
   once; a dirty one's is held until the store has it.
 - *Pinned pages and page tables.* Neither is ever a candidate. Tables aren't in frames at all, but in their static pool. A pin takes a
-  page in and marks it accessed and dirty, so that it can't fault even for that, and the policy doesn't even clear bits on pinned pages.
+  page in and marks it accessed and dirty, so that it can't fault even for that, and `protect` marks one that becomes writable the same;
+  the policy doesn't even clear bits on pinned pages.
   The last frame can't be pinned.
 - *Faults from user mode, and during a system call.* From user mode it's the same path, held to what its mapping allows. In a
   system call a kernel-mode fault works like any other, where the kernel's copying with interrupts on. Where it copies with
@@ -4850,7 +4852,7 @@ on some targets and not others.
 `free` and `realloc` need; blocks are 16-aligned, and `aligned_alloc` and `posix_memalign` take more. `errno` is a word per slot
 of the kernel's thread table, found by the calling thread's slot, and a thread C makes starts with it at 0. `exit` runs
 `atexit`'s functions, which there are 32 of, and ends the image, success for 0. There's no environment, no locale but "C", no
-wide characters, no `math.h`, no `setjmp`, and no C++ library.
+wide characters, no `math.h` and no `setjmp`. C++ is §7.80's, on this.
 
 **hermes.h.** The kernel's own, for C ported from Zephyr's `k_` and device APIs: dynamic threads with join timeouts and
 priorities, the recursive priority-inheriting mutex, semaphores with a limit, condition variables, message queues of any message
@@ -6324,7 +6326,7 @@ window on several: a buffer checked, then copied without the lock, can lose its 
 the domain. The kernel then reads or writes memory the domain no longer has, through the identity map that every root has for
 the kernel, and doesn't fault. That was so already, from preemption between the two.
 
-**MM and DEMAND_PAGING stay `!SMP`**: *absent*. Their window's tables are edited in place, where a page's entry is read and
+**MM and DEMAND_PAGING stayed `!SMP`** here, and are with it since §7.80, which did what this paragraph asks. Their window's tables are edited in place, where a page's entry is read and
 written back while another CPU's MMU can be setting its accessed and dirty bits, so a write back would lose them, and a dirty
 page could be evicted without being written out. That needs atomic swaps of entries in `kcore::pagetable`, a shootdown for
 every map, unmap and change (TLBI IS on arm64; an IPI with `invlpg` on x86), and the paging code's faults made safe for two
@@ -6360,7 +6362,7 @@ across CPUs) and `HRM-MPU-010` (a domain's change is in force on every CPU when 
 before, and `reload` and `retire` are empty. What's left is `PUBLISHED`, a word for the kernel's root, one for each domain's and
 one for the one CPU, written as the maps change.
 
-**Not done.** `MM` and `DEMAND_PAGING` with `SMP`, as above. ASIDs and PCIDs. SMEP, SMAP and PAN, as before (§ "Limits of user
+**Not done.** `MM` and `DEMAND_PAGING` with `SMP`, as above: done since, in §7.80. ASIDs and PCIDs. SMEP, SMAP and PAN, as before (§ "Limits of user
 mode and the loader").
 
 ### 7.61 Ethernet controllers: Intel's e1000e and igb, Cadence's GEM, SMSC's LAN9118, and a PTP hardware clock
@@ -8296,7 +8298,7 @@ lottery seen, and nothing here can make it lose, so the swap, the wait and the m
 kept in `tp`, as S-mode can't read `mhartid`: set where it starts, not restored from a trap frame, which may be
 another hart's by then, and left out of the registers `arch_conformance`'s probes change. So there's no user mode
 with SMP in S-mode, where `tp` would be the user's; the trap path's `satp` words aren't each hart's either.
-`RISCV_MMU` no longer selects `ARCH_HAS_USERSPACE` or `ARCH_HAS_DEMAND_PAGING` with SMP, the port refuses to build
+`RISCV_MMU` no longer selects `ARCH_HAS_USERSPACE` with SMP, nor, until §7.80, `ARCH_HAS_DEMAND_PAGING`; the port refuses to build
 `USERSPACE` with both, and `RISCV_PMP` depends on `!RISCV_S_MODE`, as PMP's CSRs are machine mode's. The kernel's map is
 each hart's by `riscv_sv`'s `init_secondary`.
 
@@ -9541,6 +9543,484 @@ forwarding, WireGuard's virtual interface and several peers, and LoRaWAN beyond 
 kind as what's here, and left for later. A load test of HTTP/2 (h2load) and WireGuard under real load, as no tool for
 either is installed.
 
+### 7.80 Virtual memory and demand paging with several CPUs, and a C++ runtime
+
+Two things the plan had carried since §7.60 and §7.46: `MM` and `DEMAND_PAGING` together with `SMP`, and C++. Zephyr
+has both: its `kernel/mmu.c` is SMP's too, under `z_mm_lock`, with arm64's fast path serialized against it since
+`a176436fcf0`; and `lib/cpp`. OpenThread, which this section's number once also covered, is §7.144's.
+
+#### MM and demand paging with SMP
+
+*Runs*, on the four SMP boards that have an MMU, `MM_SMP_BOARDS`: `qemu_x86_64_smp` (4-level paging, accessed and
+dirty bits by hardware), `qemu_arm64_smp` (a Cortex-A53: both by faults), `qemu_cortex_a15_smp` (short descriptors: both
+by faults) and `qemu_riscv64_opensbi_smp` (Sv39 in supervisor mode under OpenSBI, both by hardware as QEMU has it), each
+with four CPUs under QEMU's multi-threaded TCG, so really at once. `MM` no longer `depends on !SMP`, and `RISCV_MMU`
+selects `ARCH_HAS_DEMAND_PAGING` with SMP again. `qemu_riscv64_smp` and `qemu_riscv64_aia_smp` are in machine mode with a
+PMP, and have no pages to map. User mode with paging is on the first three; RISC-V's S-mode still has no user mode with
+SMP (§7.72).
+
+**What was already right.** §7.60 listed what it would take: atomic swaps of entries, a shootdown for every unmap and
+change, and the fault path made safe for two CPUs on one page. The third needed nothing. `kcore::paging::Pager`'s states
+(§7.23) were written for threads that preempt each other with the lock let go for anything slow, and several CPUs are no
+more than that: everything it decides is under the one kernel lock (§7.25), which is this port's `z_mm_lock`; a page on
+its way in or out is `PagingIn` or `PagingOut`, which is Zephyr's busy flag on a frame, and a second CPU faulting on it
+waits and looks again; a pinned page's frame is no candidate. The first run of `tests/mm:paging` on four CPUs passed on
+three boards of four as it was.
+
+**What several CPUs change** is what's outside the lock: the other CPUs' MMUs, which write to entries and remember them.
+
+- *An entry is swapped, not read and then written.* On x86 and RISC-V the MMU of a CPU that writes to a page sets the
+  entry's dirty bit, by a locked compare-and-swap of its own, at any moment. A victim's entry read and then zeroed could
+  have been clean at the read and dirty by the write: the page would go without being written out, and come back as it
+  was before its last write. `kcore::pagetable`'s `write_page` now asks its `TableSink` to `exchange` a page's entry,
+  and the MMU driver's sink, with `SMP`, does it with an atomic swap on the entry's own word. What the swap returns is
+  final: a CPU whose TLB says "writable, not yet written" has to walk the tables to set the bit, and finds nothing
+  there; one whose TLB says "written" set the bit before the swap. Without `SMP` it's the read and write it was.
+- *An entry that changes is never gone.* `PageMapper::change_page` took the new accessed and dirty bits from its caller,
+  who had read the entry a moment before. It now takes a function of what the entry said in its last moment, and returns
+  that. With `SMP` the new entry goes in by a compare-exchange (`TableSink::compare_exchange`) over the one the function
+  was asked about, and if an MMU noted something in it meanwhile, the function's asked again: so clearing an accessed bit
+  for NRU, noting a fault, or `protect` can't lose a dirty bit, and another CPU that walks the tables at any moment finds
+  the page, as it was or as it's to be. That's a promise `protect` has to keep. With `MM` alone nothing deals with a
+  translation fault, and with paging a pinned page may be used with interrupts masked, where a fault is the end; so a
+  change by way of a zero entry, which this first was on every CPU, could end an image for reading a page while another
+  CPU made it read-only. Arm's break-before-make doesn't ask for that. It's for a change of address or of the kind of memory,
+  not of permissions or of what's noted of a page's use, so `MmuHardware::BREAK_TO_CHANGE` has the bits it's for, and
+  only a `protect` to or from `DEVICE` goes that way: the entry away, out of every CPU's TLB by a broadcast `TLBI`, as the
+  shootdown would come too late, and then the new one. Nothing else may be using a page while that happens to it.
+- *Every CPU forgets a page before its frame is anything else's.* Taking an entry away flushed the TLB of the CPU that
+  did it. Another CPU that has the page in its TLB can go on reading and writing the frame for as long as the entry
+  stays there, which on QEMU is until something flushes it. So after an entry is taken away (an eviction, `page_out`,
+  `unmap`), in the same hold of the lock, `mm::forget_elsewhere` runs §7.60's shootdown for every other CPU that's up,
+  and waits: each answers by `MemProtect::reload`, which loads the root it's on again and so discards its whole TLB and
+  walk caches, as nothing here has ASIDs. Only then is the frame read for the store, freed, or given to another page. The
+  module is `smp::shootdown` now, used by `domain` as before and by `mm`. It's a whole-TLB flush per CPU for each page,
+  where arm64 could broadcast `TLBI VAE1IS` and x86 could send the address: the cost is QEMU's to hide, and one mechanism
+  is one thing to get right.
+- *`protect` tells them once, at its end.* It lets the lock go between pages, as there can be many, and one shootdown after
+  the last is enough for what it promises, which is from when it returns. Until then a CPU can go on writing through what its
+  TLB has of a page made read-only, but only of a page that had been written before, and that's noted as its entry changes
+  (§7.23) and stays noted until the page is written out: a CPU whose TLB has the page as clean has to walk the tables to
+  write, and finds the new entry. If the page is chosen to go before `protect` is done, its eviction has a shootdown of its
+  own before the frame is read. That last shootdown is of *every* CPU, the one making it too. Between two pages the thread
+  can be moved, and then the CPU it ends up on isn't the one that forgot the pages before: with only the others told, a
+  thread could write a page it had just made read-only, and on three boards of four `guard_read_only_moved` had it do so.
+- *Clearing accessed bits sends nothing of its own.* A CPU that still had such an entry in its TLB would use the page without
+  the entry ever saying so again, but a policy clears bits only of candidates, on its way to choosing one of them. So if any
+  were cleared there's a victim, evicted in the same hold of the lock, and that eviction's shootdown has every CPU forget
+  everything. When there's nothing to choose, and the thread waits for a frame that's on its way (`Victim::Wait`), there
+  were no candidates and nothing was cleared. A shootdown for the bits as well was written, and its mutation survived, which is
+  how it was seen to be the same one twice.
+- *Nor does a new mapping, or a fault that's noted in an entry.* A CPU that remembers a page of paging's as absent, or not
+  yet used, or not written, faults, and the fault path finds the entry already right and flushes just that CPU's. That's
+  also what RISC-V's caching of invalid entries needs on the other harts, with no interrupt sent; but only for paging's own
+  pages: see what's not done.
+
+**The fault that goes on for ever** (§7.23) was told from a stale TLB entry by happening twice running for one thread
+at one address. With several CPUs a second one can be honest, as TLBs are each CPU's own: a thread moved from one CPU with
+an old entry to another with one as old faults twice, with nothing wrong; and with interrupts on before the lock is taken, the
+CPU that flushes needn't be the one that faulted. So `kcore::paging::spurious` remembers, for each CPU, what it was last made
+to forget a page for, noted in the hold of the lock the flush was made in; a fault is refused only if the CPU *it was
+taken on* has forgotten the page for that thread and address already; and whenever any entry of paging's changes, whoever
+changes it (a fault, a pin, an eviction, `protect`), every CPU's is dropped. QEMU walks the tables
+again before it says an access isn't allowed, so an old entry that allows less makes no fault there, and what holds this is
+a model on the host: threads that move between CPUs whenever they could, over entries that change with nobody told, and
+not one of their faults may be refused.
+
+**What the ports had only one of.** Two things were each CPU's own on paper and one in fact, and nothing had shown it,
+as only `MM` uses them and `MM` had one CPU:
+
+- Armv7-A's abort path looks at a fault on ABT mode's scrap of stack before it has anywhere to save a register
+  (§7.23). There was one scrap. Two CPUs faulting together, which is what paging on four CPUs does all the time, each
+  got back the other's `r0` to `r2`: a racer read a word that wasn't there. Each CPU has its own now.
+- x86_64's double-fault stack, for a stack that's run onto its guard page, was in the first CPU's TSS only. A thread
+  overflowing on any other CPU reset the machine instead of saying why. Each CPU's TSS has its own.
+
+arm64's and RISC-V's spare registers for the same check (`tpidr_el1`, `sp_el0`, `sscratch`) are each CPU's by nature.
+
+**Tests**, in `tests/mm`, all on the four boards:
+
+- Everything `tests/mm` already had (`mapping`, `paging`, `paging_nru`, `paging_ram_disk`, `tracking`, the eight
+  `guard_*` and `refuse_*` images), and `paging_user` on the three with user mode. Their threads now land on any CPU.
+- `paging_smp`, and `paging_smp_nru` with NRU, six cases:
+  - Zephyr's `test_touch_anon_pages` and its zigzags, and random reads and writes after them, by a thread pinned to
+    each CPU, all four at once, each on its own quarter of a mapping four times the size of memory;
+  - Zephyr's `test_smp_concurrent_fault_race`: a writer and a reader on two CPUs let go together at one page, 200
+    times, by turns paged out and in memory but clean. The reader sees what was there, the write is still there after
+    the page has been out and back, and the store was written exactly once for it, which is what says the dirty state
+    was neither lost nor invented;
+  - Zephyr's `test_smp_page_out_race`, made stricter: a thread on one CPU counts in a page, reading back each count,
+    while another CPU sends the page out 2000 times. Zephyr checks that the frame's bookkeeping is consistent; this
+    checks that the count never goes back, which a lost dirty bit or a write to a frame the page had left would do;
+  - a frame given away too soon: the same counting thread, and the other CPU sends its page out and at once writes and
+    reads back every frame there is, sixty times over. A CPU still writing through a TLB entry nobody took from it
+    would be writing in one of those;
+  - a page in use isn't the one to go: a thread on one CPU reads a page over and over while another CPU goes through
+    1100 evictions, waiting each time for the page to be read again. The policy clears the page's accessed bit as it
+    looks, at every choice; the reading CPU has to be made to forget the entry for its next read to set the bit
+    again, and then the page never goes. If it isn't, the busiest page there is looks like the idlest and goes
+    every few dozen evictions. By the reading thread's own paging counts: not once;
+  - eviction under a mapper: one CPU maps, fills, checks and unmaps, by turns what can be paged out and what's locked,
+    while another runs a mapping four times the size of memory through the same frames.
+- `guard_unmap_other_cpu` and `guard_read_only_other_cpu`, each without paging and with it: a thread on CPU 1 writes
+  to a page as fast as it can while CPU 0 unmaps it, or makes it read-only. It has to fault at its next write, which
+  ends the image; if it's still writing a while later, the test fails.
+- `protect_other_cpu`, without paging and with it: a CPU reads and writes pages as fast as it can while another changes what
+  a run of them allows, over and over, to what still allows it. With no fault path, and then with paging on pinned
+  pages with interrupts masked, a single moment with no entry ends the image.
+- `guard_read_only_moved`: a thread moved to another CPU half way through a `protect` of 200 pages, which then writes the
+  first of them, on the CPU that wasn't the one to change it.
+- `dirty_other_cpu`: a page written on one CPU just as another sends it out, or changes its entry, 24,000 times each, with
+  the delay between the two swept. Every write has to be there when the page comes back. This is the race that a read and
+  then a write of an entry would lose, through the driver's own sink and under a real MMU of QEMU's. With the driver made to do
+  that, it failed 40 times in 40, but only after as many as 503 rounds of the 1500 on x86_64, so that many it needs.
+- `mapping` has a page go from memory to `DEVICE` and back, the one change that still goes by way of no entry.
+- `guard_stack`'s thread overflows on CPU 1, by its mask; before it was on whichever CPU it landed.
+- `kcore`: `what_an_entry_last_said_is_what_the_exchange_found_there`, for a sink that swaps, and the like for one that
+  compares first; the model of `spurious`; and a locked page that's no longer pinned, below.
+
+**A locked page on its way out** could be chosen as a victim. `unmap` lets go of its pins and then, in later holds of the
+lock, takes its pages away, as does a `map` that couldn't pin all of what it was asked for; in between, a locked page is
+resident with nothing to say it can't go, and has no place in the store. Eviction by another thread would have gone to a slot
+that isn't there, and panicked. It was so with one CPU as well, by preemption, and was found by reading. Such a page is no
+candidate now, and a thread with nothing else to evict waits for its frame, which is about to be free.
+
+**What ran.** All of `tests/mm`, 433 targets on 28 boards, 83 of them on the four SMP boards: the 59 that were there
+before for one CPU, and the 24 new ones, which were each run five times more, 120 runs with none failing. With them, as
+the shootdown moved and the ports changed under them: `tests/user`, `tests/user_smp`, `tests/user_sync`, `tests/loader`,
+`tests/memprot`, `tests/smp` and `tests/arch_conformance` on the SMP boards (203), `tests/gdbstub`, which shares Armv7-A's
+abort scratch (5), and `tests/smoke`, as every image's linker script changed (60). All pass.
+
+Again after review, with entries changing in place and the four tests that go with that: all of `tests/mm`, now 449 targets
+and 99 of them on the four SMP boards, and the same 203. All pass but one of the 203, `smp_ticket` on `qemu_riscv64_aia_smp`,
+which ran out of its 280 s on a host with several times more to run than CPUs. It has no MMU and nothing of this in it, and alone it
+passes five times in five, in 34 to 43 s. The new tests ran five times each; `guard_read_only_moved` hung in one, by two flags
+of its own that could go up and down while the CPU looking for them wasn't running. It goes by counts now, and passes 40 times
+in 40 on each board with two host CPUs for its four, where it had hung 17 times in 20.
+
+**Mutations**, `big: mm:`, `big: arm64:`, `big: armv7-a:` and `big: x86_64:` in `ci/mutation_test.py`, 33: a page sent out
+and left in the other CPUs' TLBs, on each of the four boards; a mapping taken away, and one made read-only, left there, each
+without paging and with it; the CPU a thread was moved to during a `protect` not told; the shootdown asking nobody; an entry
+gone for a moment as it changes, on each board; a pinned page faulting to note a write; a page's entry taken and its state
+changed in two holds of the lock; nobody waiting for a page another CPU has on its way; a pinned page a candidate, and a
+locked one on its way out, whose frame nobody waits for, or that can't be unmapped for having been written; an entry's last word read apart from the swap, in `kcore` and, on x86_64 and Sv39, by the driver under a live MMU,
+for an entry taken away and for one changed; a fault put down to the wrong CPU, and an entry's change giving only one CPU another try;
+one abort scratch between Armv7-A's CPUs; and a double-fault stack for x86_64's first CPU alone. All are caught. Two more survived, for a
+shootdown after accessed bits were cleared, and what they removed was removed, as above. The two boards that note writes by
+faults can't lose one to a read and a write, as every write to an entry there is under the lock, so `dirty_other_cpu` says
+nothing of them. What no test here can tell is a stale entry's second honest fault on a real TLB, as above, and whether the
+broadcast `TLBI` of a break is needed.
+
+**Not done.** ASIDs and PCIDs, so every shootdown and every domain switch is a whole TLB (QEMU flushes whole on any
+root change, so neither a saving nor a stale entry could be shown: gap M5). `TLBI ... IS` on arm64 instead of the
+interrupt. A fault with interrupts masked still panics (`DEMAND_PAGING_ALLOW_IRQ`). User mode with SMP on RISC-V's
+S-mode (§7.72), and so paging for user mode there. One kernel lock is the only lock, and the store has one thread in it
+at a time, so two CPUs' faults take turns at the pager and at the store, though not at clearing a fresh frame. Code
+written to a page and then made executable is synchronized by the CPU that did it; where the architecture doesn't carry
+that to the others, as that to the others, as RISC-V's `fence.i` is a hart's own, nobody asks them, which QEMU, having no instruction cache to
+go stale, can't show. The other harts aren't told of a new mapping, which without paging has no fault path to find the entry
+in: a RISC-V hart that remembered the page as absent, as the architecture lets it and QEMU doesn't, would panic. And a
+`map_phys` that runs out of tables half way takes back what it had mapped without telling the other CPUs.
+
+#### A C++ runtime
+
+Zephyr's `lib/cpp`, on §7.46's C library: `CPP`, with `MINIMAL_LIBCPP`, `STD_CPP98` to `STD_CPP26` and
+`STD_CPP_VERSION`, and `STATIC_INIT_GNU` in the kernel. *Runs*, on the 63 boards that have a C toolchain (`C_BOARDS`,
+which is where `tests/c:libc` runs: every board but `native_sim`, `qemu_leon3`, `qemu_xtensa` and `stm32vl_disco`).
+
+```python
+hermes_test(name = "cxx", srcs = ["cxx.cpp"], boards = C_BOARDS, conf = "cpp.conf")     # CONFIG_CPP=y, CONFIG_STD_CPP17=y
+hermes_sample(name = "cpp_hello", srcs = ["main.cpp"], boards = C_BOARDS, conf = "prj.conf", transcript = "transcript.txt")
+```
+
+**The compiler** is §7.46's: the host's clang, with the same `--target=` and ABI flags per CPU, which compiles `.cpp`,
+`.cc` and `.cxx` as C++ by their names. So a board has a C++ compiler if it has a C one: every CPU clang has, and not
+`qemu_xtensa` (clang has no Xtensa), `qemu_leon3` (linked in one pass by GNU ld, §7.46), `native_sim` (glibc's names) or
+`stm32vl_disco` (8 KiB of RAM, where C's tests don't fit). There's no `arm-none-eabi-g++` on this host, and nothing
+here would use one. C++ adds three flags, for C++ alone: `-nostdinc++`, `-fno-rtti` beside C's `-fno-exceptions`, and
+`-fuse-cxa-atexit`, so that every target registers destructors the same way. `-std=` is the
+image's Kconfig's: `//lib/cpp:std_flag` writes it to a file from the image's `.config`, which clang reads as `@file`, and
+fails the build of an image with C++ in it and no `CPP`. So `STD_CPP*` changes what's compiled, and the test checks
+`__cplusplus` against `CONFIG_STD_CPP_VERSION` as it runs.
+
+**No C++ standard library but the minimal one.** The host has libstdc++'s headers for x86_64 Linux and nothing for any
+target, and no libc++. So `MINIMAL_LIBCPP`, Zephyr's default, is the only member of its choice, always on with `CPP`: it's
+there for the name, for code and a `.conf` written for Zephyr that ask for it, and setting it changes nothing that's built.
+It has `<new>`, `<cstddef>` and
+`<cstdint>` as Zephyr's has them, and, since they cost a line each, the C library's headers by their C++ names with their
+names in `std` (`<cstdlib>`, `<cstring>`, `<cstdio>`, `<cctype>`, `<ctime>`, `<climits>`, `<cinttypes>`, `<cerrno>`,
+`<cassert>`, `<cstdarg>`). No containers, strings, streams, `<atomic>`, `<memory>` or `<type_traits>`: `GLIBCXX_LIBCPP`,
+`LIBCXX_LIBCPP`, `REQUIRES_FULL_LIBCPP`, and with them `CPP_EXCEPTIONS` and `CPP_RTTI`, which Zephyr only offers with a
+full library, are *absent*. A `throw`, a `dynamic_cast` or a `typeid` doesn't compile. Building libc++ from LLVM's source
+for each target is what it would take.
+
+**What's under C++**, and where each piece is:
+
+| | Zephyr | Here |
+|---|---|---|
+| Constructors of static objects, `.init_array` | `STATIC_INIT_GNU`, `kernel/init_static.c`, between `POST_KERNEL` and `APPLICATION` on the main thread | The same, `kernel/src/static_init.rs`: by priority (`.init_array.N`, lowest number first, as the linker script sorts them), then in link order; in a file, in the order defined, which is the compiler's. C's `__attribute__((constructor))` too. The kernel and its heap are up: a constructor may allocate, lock and sleep |
+| Destructors of static objects | `__cxa_atexit` does nothing: none ever runs | `__cxa_atexit` is the C library's, on one list with `atexit`, which grows from the heap past its first 32. `exit`, and so `main` returning, runs them last registered first, so in the reverse of construction, with `atexit`'s among them by when each was registered |
+| `__dso_handle` | A weak null | Its own address; nothing reads it |
+| `new`, `delete`, all the forms to C++17's aligned ones | `malloc`, `aligned_alloc`, `free`; a plain `new` with no memory returns null | The same functions, on the kernel's heap. A plain `new` with no memory says so and ends the image, as there's no `bad_alloc` to throw and a compiler takes a plain `new`'s result for non-null; `new (std::nothrow)` returns null. `new` of nothing is an object of its own. Placement forms and `std::launder` in `<new>` |
+| Guards of function-local statics, `__cxa_guard_*` | The toolchain's libsupc++ or libc++abi | `lib/c/src/cpp.rs`, on one recursive kernel mutex held from acquire to release: a second thread waits and finds the object made; a constructor that reaches another static goes through; one that comes back to its own panics, where the standard leaves it undefined |
+| `__cxa_pure_virtual` | Spins for ever | Says "a pure virtual function was called" and ends the image as failed; `__cxa_deleted_virtual` the same |
+| `__atomic_*` for a CPU without the instructions | `cpp_atomics.c`: compare-exchange, exchange and fetch-ops of 1, 2 and 4 bytes, interrupts masked | Load, store, exchange, compare-exchange and the six fetch-ops of 1, 2, 4 and 8 bytes, and the four that take a size, under the kernel lock, so with other CPUs kept out too. Armv6-M and RV32E call them for every size, the other 32-bit ports for 8, and 32-bit x86 calls the sized ones, as its 64-bit integers are aligned to 4 |
+| `cpp_vtable.cpp`: `__class_type_info`'s vtables | For RTTI | Not needed without it |
+
+The C library's headers were written to be included from C++ (`__HERMES_BEGIN_DECLS`), and now are. x86_64's
+`va_arg` of a double (§7.46) is a `_Generic` in C, which C++ hasn't: `<stdarg.h>` has a template specialized for `double`
+and `long double` for C++ there, `const` and `volatile` or not.
+
+**Where a function's static can be constructed.** By a thread, as the guard is a mutex. One that's constructed already is a
+load of its guard, from anywhere, an interrupt handler too. Reached there for the first time it panics, with `CONFIG_ASSERT`,
+as a mutex belongs to a thread, and before there are threads it panics as nobody can own one; constructors of
+static objects run on the main thread, so only a driver's initialization calling C++ could be that early. What an
+interrupt handler uses, a thread calls for once first.
+
+**Not on `native_sim`.** `STATIC_INIT_GNU` depends on `!ARCH_POSIX`, and so does `CPP`. An image there is a Linux process,
+and glibc has run everything in `.init_array` before the kernel starts, its own and the C runtime's among them, which
+aren't written to be run again: with the option on, a constructor there was seen to run twice.
+
+**What it costs when it's off.** Nothing calls `static_init`, `lib/c/src/cpp.rs` isn't compiled, and nothing of `lib/cpp`
+is linked. The linker script has `.init_array`'s two symbols around nothing. The C library's exit list takes two words
+an entry where it took one, in images with C in them.
+
+**Tests**, `tests/cpp`:
+
+- `cxx`, on all 63: Zephyr's `tests/lib/cpp/cxx`, which is first that every header parses as C++ (all of `lib/c/include`
+  and the minimal library's), then its four cases (a static object's constructor, one that allocates, `new` and
+  `delete`, aligned `new`), `libcxx`'s `test_new_aligned`, and `atomics_c`'s compare-exchange, by the compiler's builtins
+  as there's no `<atomic>`, with the other operations and 8 bytes. Beyond Zephyr's: constructors' order by priority and
+  definition; a constructor that locks and sleeps; arrays' constructors and destructors; a virtual destructor through a
+  base; placement; `new` of nothing; `nothrow` at an impossible size; `delete` giving back what `new` took, for each
+  form, by going round many times more than the heap holds; a function's static with a slow constructor reached by
+  three threads and the main one at once, made once (by one and the main one where 16 KiB of RAM has room for no more
+  stacks); a constructor reaching another function's static; a double through `...`; and that `__cplusplus` is what
+  Kconfig chose.
+- `cxx_std98`, `11`, `14`, `17`, `2a`, `20`, `2b`, `23`, `26`: the same source as each standard, on the five boards of
+  `ALL_QEMU_BOARDS`. Zephyr only builds these; here they run. C++11 is Kconfig's default, as it is Zephyr's, and was at
+  first the one standard nothing here was compiled as: `cxx` and the rest choose C++17.
+- `exit_order`, on all 63: two static objects, 41 functions' statics made in `main`, and two `atexit` functions; the
+  verdict is printed by the function registered first of all, so it's the last thing the image does, and it's the only
+  thing that says the test ended.
+- `pure_virtual`, on all 63: a base's constructor calls one, and the image has to end saying so.
+- `guard_recursion` and `new_no_memory`, on `ALL_QEMU_BOARDS`: a static's constructor that comes back to its own static,
+  and a plain `new` of more than there is. Each has to end the image with its own message.
+- `samples/cpp_hello`, on all 63, by its transcript: a static object made before `main` and ended after it, virtual
+  functions, a lock held by an object, a function's static shared by two threads, `new` and `delete`.
+
+**What ran.** 239 targets of `tests/cpp` and the sample's 63, each five times: 1,510 runs, none failing. `tests/c`'s 138
+and `samples/c_hello`'s 63 still pass with `exit`'s new list under them.
+
+**What was found.**
+
+- clang runs a constructor that only counts as it compiles, and leaves nothing in `.init_array` for it. The test of
+  priorities passed with the linker script's two lines the wrong way round, and with them sorted by name, until its
+  counter was volatile: two mutations survived first.
+- An array of static objects registers one destructor for all of it, so the test's 40 were one entry, the exit list
+  never grew past its first block of 32, and losing the blocks after it went unseen. They're 40 functions' statics now.
+- What plain `malloc` gave on `qemu_arm64` was aligned enough every time the test asked, so aligned `new` done by
+  `malloc` passed. The test allocates something of another size before each, at four alignments up to 1024.
+- clang takes a `new` nothing uses to have worked, and leaves it out, `nothrow` or not, as it does `malloc` (§7.46): the
+  sample said "something" for a `new` of two gigabytes on every 32-bit board. What comes back is kept in a volatile.
+- `AtomicU8::swap` doesn't exist on Armv6-M or RV32E, where Rust has only loads and stores: the guards' "being
+  constructed" byte is a load and a store, under the mutex that makes that enough.
+- 32-bit x86 aligns a 64-bit integer to 4, so clang calls `__atomic_compare_exchange` and `__atomic_exchange` by size
+  for it, not the `_8` functions: the link failed until those were there.
+- Three boards have 16 KiB of RAM, and room for one more thread's stack: the guard test's threads are as many as can be
+  made, with the main thread as one more, and the sample's two threads are the main one and one other.
+
+**Mutations**, `big: cpp:`, 24: constructors with a priority run after those without, and in link order;
+constructors not run at all; a function's static made again by a thread that waited, and a guard that never says its
+object is made; a constructor back at its own static let round again; `delete[]`, sized `delete`, C++98's plain
+`delete` and aligned `delete` each giving nothing back; aligned `new` no more aligned than `malloc`; `nothrow` `new`
+ending the image, and plain `new` handing back a null; the exit list losing what's past its first block, and running
+first registered first; a pure virtual call spinning, as Zephyr's does; the atomics' nand done as and, a failed
+compare-exchange not saying what was there, and 64 bits losing their top half, each on a CPU that calls out for them;
+every standard compiled as C++17; x86_64's `va_arg` of a double as clang has it, and of a `const` one; and constructors, or
+C++, let on to `native_sim`. All are caught. C++98's plain `delete` had been said to be caught and wasn't: its target named a
+board that `cxx_std98` isn't built for, Bazel said so with an error, and `mutation_test.py` took any error for a test that
+failed. It's only a catch now if a test ran and failed.
+
+**Not done.** A full C++ library, exceptions and RTTI, as above. `SYS_HASH_MAP_CXX`. Zephyr's `tests/lib/cpp/libcxx`
+but for the one case, as the rest is `<array>`, `<vector>`, `<memory>` and exceptions; its `userspace` test, as C here
+is kernel-mode (§7.46). C++ on `native_sim`, `qemu_leon3` and `qemu_xtensa`, with C. Destructors of static objects
+don't run if the image ends any other way than `exit`: a panic, `_Exit`, `abort`.
+
+### 7.81 The PC's leftovers: PS/2 by the 8042, AHCI, and a TPM 2.0 behind the TIS
+
+Three things `q35` has that nothing here drove, one of them Zephyr's class and two that Zephyr doesn't have at all. Each
+is logic in `hermes_kcore` against a model written from the specification, a thin driver, and a run against someone
+else's implementation: QEMU's devices, and for two of them something on the host that shares none of this code.
+
+| What | Zephyr's | Hermes | Stranger | State |
+|---|---|---|---|---|
+| The `ps2` class | `drivers/ps2`, `ps2.h`: `ps2_config`, `ps2_write`, `ps2_read`, `ps2_enable_callback`, `ps2_disable_callback` | `hermes_kcore::ps2::Ps2`, `hermes::ps2`, `PS2` | | *runs* |
+| Intel 8042 | none: Zephyr's controllers are embedded controllers', `PS2_XEC`, `PS2_NPCX`, `PS2_IT51XXX` | `hermes_kcore::ps2::i8042`, `intel,i8042`, `PS2_I8042` | QEMU's `i8042` on `q35`, 64- and 32-bit | *runs*, beyond Zephyr |
+| A keyboard on a port | none | `hermes_kcore::ps2::keyboard`, `hermes,ps2-keyboard`, `INPUT_PS2_KEYBOARD` | QEMU's PS/2 keyboard, keys from the monitor | *runs*, beyond Zephyr |
+| A mouse on a port | none | `hermes_kcore::ps2::mouse`, `hermes,ps2-mouse`, `INPUT_PS2_MOUSE` | QEMU's PS/2 mouse, by QMP's `input-send-event` | *runs*, beyond Zephyr |
+| AHCI and SATA disks | none: no AHCI, no ATA | `hermes_kcore::storage::ahci`, `hermes::storage::ahci`, `hermes,ahci-pci`, `AHCI` | QEMU's `ich9-ahci`; the host's `mkfs.fat`, mtools and `fsck.fat` | *runs*, not in Zephyr |
+| TPM 2.0 behind the TIS | none: no TPM driver of any kind | `hermes_kcore::tpm`, `hermes::tpm`, `tcg,tpm-tis-mmio`, `TPM`, `TPM_TIS` | swtpm 0.10.2 behind QEMU's `tpm-tis` and `tpm-tis-device`; the host's `hashlib` | *runs*, not in Zephyr |
+| A TPM's generator as an entropy source | none | `hermes,tpm-entropy`, `ENTROPY_TPM` | swtpm | *runs*, not in Zephyr |
+| Measured boot by the bootloader | none | | | *absent* |
+
+**The `ps2` class** is Zephyr's, method for method: `config` gives a port a callback for each byte that comes or takes
+it away, `write` sends a byte, `read` takes one that came with no callback, and `enable_callback` and
+`disable_callback` let the port's device send or hold it off. Zephyr's `ps2_read` has no timeout of its own; here one
+that finds nothing waits a tenth of a second and says so. A byte that comes with no callback set is kept, sixteen of
+them; a seventeenth is lost, and counted, and what's kept is still what the device said, as far as it goes. A callback
+set later has them first, so a key pressed while its driver was starting isn't half lost. One thing is added:
+`damaged`, how many of the port's bytes were thrown away as damaged, by which a callback knows there's a hole.
+
+*One byte at a time, in order.* A byte's taken from the controller with it held and handed to its callback with it let
+go of, so that a callback can write to a port. Between the two an interrupt could take the next byte and hand it over
+first, or call the callback inside itself: a key's `1c f0 1c` heard as `1c 1c f0` leaves the key down and releases
+whatever's pressed next. So handing over is a turn that one caller has at a time, given up under the same lock that
+finds nothing left: whoever comes meanwhile takes nothing, and the one whose turn it is looks again after each byte. A
+thread can have the turn, reading the other port, so interrupts stay masked until it's done, or anything more urgent
+could keep a keyboard waiting on it. A callback that reads a port gets what was already waiting there for a reader, and
+is otherwise told it's busy: nothing's taken from the controller until it returns, so it'd wait its tenth of a second
+with interrupts masked for nothing. *Runs:* `tests/drivers/ps2:ports` has a thread take a key's first byte with the
+keyboard's line off, turns it on from inside the callback, and raises another interrupt there, which mustn't come. The
+interrupt between the taking and the handing over is *model*: masked, it can't happen on one CPU.
+
+**The 8042.** Zephyr has the class and three embedded controllers under it, and no driver for the PC's own, so this
+one is from the controller's documentation, named as Zephyr names its (`PS2_I8042`). Starting it is the dance every
+PC operating system does: both ports held off; what's in the output buffer thrown away; the configuration byte read
+and written back with both interrupts off and translation off, so that a keyboard's set 2 arrives as set 2; the
+controller's self-test, which must answer 0x55; the configuration written again and the buffer thrown away again, as
+some controllers put their configuration back when they test themselves, which lets both devices talk into the
+answers that follow; the second port let go and the configuration read, which says whether there is one; each port's
+own test. The ports stay held off until each is asked for. A byte is the first port's or the second's by bit 5 of
+the status read with it, whichever line interrupted, as one handler may find the other's byte; one whose status says
+parity or timeout is counted and dropped. Nothing is ever written while the input buffer is full, each write waiting
+for it, with a time; a byte to the second port goes behind 0xd4. All that waiting is spinning with interrupts masked,
+as a command and its argument are two writes: on hardware that answers it's microseconds, on a controller that doesn't
+it's up to 20 ms for a write or a change of who may send, and up to a second, once, for starting it.
+
+On it, **a keyboard** (reset, self-test, set 2 asked for and read back, scanning on; set 2 decoded with its 0xe0 and
+0xf0 prefixes, Print Screen's make-believe shifts passed over, Pause's eight bytes taken as one key that never comes
+up) and **a mouse** (reset, the IntelliMouse knock of sample rates 200, 100, 80, its ID read to see whether it has a
+wheel, reporting on; packets of three or four bytes, found again by bit 3 of the first if the stream's joined part way,
+an overflowed one dropped whole). Bit 3 can be set in a movement's byte too, so alone it can take a while to find a
+packet's start again, with every movement meanwhile wrong: a byte the port says was damaged ends the packet it was in,
+as it does a key's code, and so does half a second in the middle of one, which is Linux's time for it. What answers a
+reset without a mouse's ID isn't started as a mouse. Both are devices of the input subsystem, with Linux's codes, as the
+virtio ones are (§7.45).
+
+*Against QEMU:* `tests/drivers/ps2:input` presses keys from QEMU's monitor, as a person at its console would, and
+moves, clicks and scrolls the mouse by QMP's `input-send-event`, on `qemu_x86_64` and `qemu_x86`: the test image asks
+the runner for each over the bench (§7.14) and takes the events from the input queue, which only the two interrupts
+fill. `tests/drivers/ps2:ports` has nothing of Hermes's on the ports and speaks to QEMU's keyboard and mouse through
+the class alone. A mouse's packet left unfinished is run there too, its first byte put in the controller's output buffer
+by command 0xd3. *Model:* a controller that resets its configuration at self-test, has one port, fails a port's
+test, never answers or never takes a byte, a keyboard held down through all of it, a byte damaged on the wire, and
+something other than a mouse on the mouse's port; QEMU's does none of that.
+
+**AHCI.** Not in Zephyr: it has NVMe, SDHC, virtio-blk and flash disks, and no AHCI or ATA driver, so the names
+(`AHCI`, `AHCI_REQUEST_TIMEOUT`, `hermes,ahci-pci`) are this tree's. `q35` has the ICH9's controller built in at
+00:1f.2; the driver finds it by its class (01 06 01, which every AHCI controller has), places its ABAR, the sixth
+region, where the devicetree says, and sends its interrupt by MSI to the local APIC, as the xHCI and NVMe drivers do
+on `q35`, where no PCI line reaches the I/O APIC; or with `interrupt-mode = "none"` looks for each command's end.
+The controller is reset and taken out of legacy mode, and each port it has given a command list and a place for
+received FISes, FIS receive turned on before the port's started and the device waited on to stop being busy, which
+is the order the specification insists on and the model refuses to be done out of. The controller's reset takes each
+link down, and a device has 10 ms to bring it up again, so a port with nothing on its link is looked at for 50 ms before
+it's taken for empty; and once the link's up the error register is cleared, as the device's first FIS isn't taken while
+it says the link has changed. Both are *model*: QEMU's link is up at once. A port's signature says what's on
+it; a disk is asked by Identify Device for its size, its sector size and whether it has 48-bit addresses, and a
+packet device (a CD-ROM drive) or a disk of 4096-byte sectors is listed and never sent a command.
+
+One command is outstanding at a time, on the whole controller, through one command table and one buffer of 64 KiB:
+Read DMA Ext, Write DMA Ext and Flush Cache Ext, a longer transfer as several commands. NCQ wasn't cheap, and
+isn't here: with one command at a time it would queue nothing, and its completions come by another FIS and another
+register. A disk says how deep its queue is, and that's reported and not used. A command is done when the
+controller clears its bit in CI, failed when the port's interrupt status says so first, and wrong if the byte count
+the controller wrote back isn't what was asked.
+
+*Timeouts and who owns the buffer*, as §7.68's review asked of NVMe. A command given up on still has the command table
+and the buffer: a read that arrived late would land on the next write's data, which would then reach the disk as a
+success. AHCI has a way to take them back that NVMe hasn't short of a reset: the port's ST is cleared and its CR waited
+on, after which the controller should touch nothing of that port's. So a command that times out, or fails, has its port
+stopped and started before anything else is sent. Between the two the device may have to be reset by its link, a
+COMRESET of at least a millisecond and then its first FIS waited for again: a port mustn't be started with its device
+busy, so whenever its status says it is, and always when a command was given up on, as the device still has that one.
+QEMU shows why always: its status doesn't say busy, and stopping the port doesn't stop the transfer, which lands in the
+buffer whenever the disk's done. A device that doesn't come back has only its own port down, stopped, so the buffer
+isn't its; it's reset again for each command it's asked for. A port that won't stop (CR never clears) still owns the
+table and the buffer, and as they're every port's, nothing more is sent to any port, and not a byte of either is
+written, until a later attempt finds it stopped or the controller's started again, which resets it. The specification
+would have a COMRESET tried on it too; that's *absent*. An interface error the controller says it went on from isn't a
+failure. *Runs:* `tests/storage:ahci_timeout` has QEMU's throttling, by QMP, hold a read for longer than its second,
+and the driver's clock give it up and the next read be right. A port that won't stop, a device that says it's busy and
+one that doesn't come back are *model* only.
+
+*Against QEMU:* `tests/storage:ahci` and `:ahci_polled` on `qemu_x86_64`, with a disk on port 0 that the host's
+`mkfs.fat` made and mtools put a file on, a `null-co` disk on port 1 and an empty CD-ROM drive on port 2. The image
+reads the host's file, writes its own, a directory of thirty and a file of 300 KiB, and transfers of every size round
+the buffer's 128 sectors; afterwards the host's mtools reads what was written and `fsck.fat` checks the filesystem. A
+wait is checked to have been ended by the interrupt and not by its tick running out, and in the polled test to have had
+no interrupt at all; which of the two a target is comes from its devicetree, so an MSI that couldn't be set up, for
+which the driver makes do with looking, fails the test. Hot-plug, port multipliers, ATAPI, power management, several
+commands at once and anything but 512-byte sectors are *absent*.
+
+**A TPM 2.0.** Not in Zephyr, which has no TPM driver and no TPM class; the shape and the names (`TPM`, `TPM_TIS`,
+`tcg,tpm-tis-mmio`, Linux's compatible for the same thing) are this tree's. Two layers. `hermes_kcore::tpm` is the
+TPM's commands, from part 3 of the Library specification, over anything that carries a command and its response:
+Startup, Shutdown, GetCapability for the manufacturer, GetRandom, and PCR_Extend and PCR_Read in the SHA-256 bank
+with the empty password's session. A response's tag, its length against what the transport carried, and every
+length inside it are checked, and nothing's taken from one that's wrong anywhere: a TPM sits on a bus that can be
+tapped. `hermes_kcore::tpm::tis` is the PC Client's FIFO interface, locality 0, polled: the locality asked for and
+waited on, `commandReady`, the command's bytes by `burstCount`, `Expect` checked to be set before the last byte
+and clear after it (the TPM agreeing how long the command is), `tpmGo`, `dataAvail`, a header that says how long
+the response is, `dataAvail` checked clear after its last byte, and `commandReady` again. Anything out of that
+order, or a wait that runs out (`TPM_TIS_TIMEOUT_MS`, each wait its own), ends with `commandReady`, which is also
+how the interface cancels a command that's still running, so the next starts from a known state. Commands and
+responses are copied through the FIFO, so there's no buffer for a late response to land in. The waiting is spinning, for
+up to that long at each step, so an interrupt handler is told the TPM's busy whether or not it is, and so's one that
+asks the entropy device under it.
+
+The device's `init` takes the locality and sends Startup of a cleared state. Firmware may have sent it already, and
+then the TPM answers TPM_RC_INITIALIZE, which is no failure. That isn't hypothetical: on `q35` SeaBIOS finds the TPM
+first, starts it and measures itself into PCRs 0 to 7, so every run of the test there goes that way, and on Arm's
+`virt`, where nothing runs first, the Startup is the driver's own. That path *runs* only for as long as QEMU's SeaBIOS
+does this, so the driver says which it was (`started_by_firmware`) and the test holds it to yes on `q35` and no on
+`virt`: a SeaBIOS built without its TPM support would fail there, and not leave the path untested. A child node,
+`hermes,tpm-entropy`, is the TPM's generator as an entropy device (`ENTROPY_TPM`), GetRandom as many times as fills the
+buffer. `hermes::tpm::measure` extends a PCR with the SHA-256 of some data, and `replay` works out what a PCR should
+hold from the digests in order.
+
+*Against swtpm.* `tests/drivers/tpm:tis` on `qemu_x86_64` (QEMU's `tpm-tis`, at 0xfed40000) and `:tis_device` on
+`qemu_arm64` (`tpm-tis-device`, the first thing on `virt`'s platform bus, at 0xc000000), both with `-tpmdev emulator`,
+behind which is swtpm, run by the test's peer on the host (`tools/tpm_peer/swtpm_peer.py`). The image finds the TPM and
+its manufacturer, takes random bytes from it directly and as an entropy device, measures two texts into PCR 10 and
+holds the PCR against its own replay, reads the PCRs a TPM starts at all ones (17 to 22, which nothing here could make
+up), is refused PCR 17 by TPM_RC_LOCALITY, and ends with Shutdown(STATE). A handler that asks for random bytes on the
+way is turned away, and a second driver, given memory laid out as an interface that's stopped dead, gives up on it in
+no less than its time. The Shutdown has swtpm keep its PCRs. When QEMU has gone, the peer starts swtpm again on the
+same state and speaks to it directly: Startup(STATE), PCR_Read of PCR 10, and the value held against
+`SHA-256(SHA-256(zeros ‖ SHA-256(first)) ‖ SHA-256(second))` worked out with Python's `hashlib` from the texts the
+build gave it. So the image's SHA-256, its PCR_Extend and the order it measured in are checked by something that shares
+no code with it; three of the mutations (another text, another order, no Shutdown) are caught by the peer and by
+nothing in the image. *Model:* burst counts from 1 to 4096, a TPM that never gives the locality, never finishes,
+disagrees about a command's length, or answers with a response longer, shorter or other than it says; swtpm does none
+of that. QEMU's interface is laxer than the specification in one place the model isn't: it goes from a finished command
+straight to Ready, so a command begun without `commandReady` works on it.
+
+**Measured boot is absent**, and what's here is its two ends without the middle. The bootloader (§7.38) already
+has the SHA-256 of the image it's about to start, and extending a PCR with it would be a few lines; but its tests
+are scenarios of boots run by `boot_bench.py` against a board's flash, which has no way to put a TPM's backend
+behind QEMU or to ask swtpm afterwards, and a measurement nothing checks isn't one. Sessions, sealing, NV indices,
+the event log, the CRB interface, TPMs on SPI and I2C, localities other than 0 and the interface's interrupt are
+*absent* too.
+
+**Costs nothing where it's off.** All three are nodes with `status = "disabled"` in the boards that have them, so
+no image has any of it unless an overlay asks: `PS2_I8042`, `AHCI`, `TPM_TIS` and the rest depend on their nodes
+being on. `PS2`, which Zephyr leaves to the application to turn on, is on by default where the controller's node is.
+
+**Mutations:** `ci/mutation_test.py extras:`, 184 of them: 64 for the 8042, keyboard and mouse, 68 for AHCI, 52 for
+the TPM and the TIS, each against the model, QEMU, or both.
+
 ## 8. Physical boards
 
 None yet. The nearest are the real boards of §7.47, §7.62 and §7.78, built for the boards themselves and run on Renode's models of their SoCs and QEMU's of whole boards.
@@ -9771,7 +10251,7 @@ contract early, and x86_64 has the most complicated boot.
 
 | Feature | What v1 does to keep the door open | What will be needed |
 |---|---|---|
-| SMP | Done: see §7.25, and user mode alongside it in §7.60 | Paging and power management alongside it |
+| SMP | Done: see §7.25, user mode alongside it in §7.60, and `MM` and demand paging in §7.80 | Power management alongside it |
 | FPU | Done: hard-float board variants of Cortex-M, Cortex-A, arm64, RISC-V and 32-bit x86 (§7.19 to §7.21, §7.55) | Xtensa and SPARC, whose targets here are soft-float |
 | Scoped kernel objects | `'static` APIs stay valid | Additional scoped constructors |
 

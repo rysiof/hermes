@@ -369,6 +369,30 @@ impl PageTables for ShortPool<'_> {
         })
     }
 
+    /// Nothing but this writes entries, as no MMU of this kind notes anything in them, so a read and a
+    /// write are one step as far as anything else can tell.
+    fn change_page(
+        &mut self,
+        root: usize,
+        addr: usize,
+        change: &mut dyn FnMut(u64) -> u64,
+        sink: &mut impl TableSink,
+    ) -> u64 {
+        let section = self.roots[root].0[addr >> SECTION_SHIFT];
+        if section & KIND_MASK != KIND_TABLE {
+            return 0;
+        }
+        let table = self.table_of(section);
+        let slot = (addr >> 12) & (TABLE_ENTRIES - 1);
+        let old = self.tables[table].0[slot];
+        if old == 0 {
+            return 0;
+        }
+        self.tables[table].0[slot] = change(u64::from(old)) as u32;
+        sink.written(self.tables_base + (table * TABLE_SIZE + slot * 4) as u64, 4);
+        u64::from(old)
+    }
+
     fn page_entry(phys: u64, attr: Attr, track: Track) -> u64 {
         let entry = page_entry(phys as u32, track_fields(attr, track));
         u64::from(if track.accessed { entry } else { entry & !KIND_MASK })

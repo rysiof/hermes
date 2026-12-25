@@ -1,0 +1,9 @@
+description: >
+  A TPM 2.0 behind the TCG's TIS FIFO interface, in memory: on a PC at 0xfed40000, as QEMU's -device tpm-tis,
+  and on Arm's virt where the platform bus puts -device tpm-tis-device. Only locality 0's 4 KiB is used, and
+  no interrupt: its states are looked for.
+compatible: "tcg,tpm-tis-mmio"
+include: base.yaml
+properties:
+  reg:
+    required: true

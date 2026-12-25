@@ -386,6 +386,10 @@ _SMP_BOARDS = {
 SMP_BOARDS = sorted(_SMP_BOARDS.keys())
 # Those of them with user mode alongside: see §7.60 of the design.
 USER_SMP_BOARDS = ["qemu_arm64_smp", "qemu_cortex_a15_smp", "qemu_riscv64_smp", "qemu_x86_64_smp"]
+# Those of them with an MMU, and so `MM` and demand paging with several CPUs: see §7.80 of the design. RISC-V's
+# is the one in supervisor mode, under the firmware; its other SMP boards have a PMP.
+MM_SMP_BOARDS = ["qemu_arm64_smp", "qemu_cortex_a15_smp", "qemu_riscv64_opensbi_smp", "qemu_x86_64_smp"]
+
 # Architectures other than those above, each with only the tests of what its port does: see §7.26.
 _NEW_ARCH_BOARDS = {
     "qemu_xtensa": {
@@ -733,6 +737,20 @@ DISK_ARGS = {
     # QEMU's NVMe controller at slot 4, the disk its namespace 1. Its INTA is the line the devicetree says on
     # both virts, and on q35 it's MSI-X, whose slot is anyone's.
     "nvme": {b: _NVME_ARGS for b in ["qemu_arm64", "qemu_riscv64", "qemu_x86_64"]},
+    # A disk on port 0 of q35's own AHCI controller, a null one that reads as zeros on port 1, and an empty
+    # CD-ROM drive on port 2.
+    "ahci": {"qemu_x86_64": [
+        "-device",
+        "ide-hd,drive=disk0,bus=ide.0,serial=hermes-sata,model=HERMES-DISK",
+        "-drive",
+        "if=none,id=disk0,format=raw,file={file}",
+        "-drive",
+        "if=none,id=ahci1,driver=null-co,size=16M,read-zeroes=on",
+        "-device",
+        "ide-hd,drive=ahci1,bus=ide.1",
+        "-device",
+        "ide-cd,bus=ide.2",
+    ]},
     # An SD card in SPI mode, behind sifive_u's QSPI2, which takes the machine's own SD drive.
     "sd_spi": {b: ["-drive", "if=sd,format=raw,file={file}"] for b in ["qemu_sifive_u", "hifive_unleashed_u54", "hifive_unleashed_e51"]},
     # The Raspberry Pi 4's SD slot, which raspi4b has on its SDHCI until GPIO 48 to 53 move it to the SDHost.

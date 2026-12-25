@@ -1,0 +1,8 @@
+// <cinttypes>, of Hermes' minimal C++ library: <inttypes.h>, with its names in std as well. docs/DESIGN.md §7.80.
+#ifndef HERMES_CPP_CINTTYPES
+#define HERMES_CPP_CINTTYPES
+
+#include <cstdint>
+#include <inttypes.h>
+
+#endif

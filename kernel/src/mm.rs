@@ -17,6 +17,7 @@ pub mod paging;
 use crate::lock::{KCell, KernelGuard};
 use hermes_drivers::memprot::window::{PageMapper, Track};
 use hermes_drivers::memprot::{GRANULE, Protection};
+use hermes_kcore::pagetable::Attr;
 use hermes_kcore::vmem::{Bitmap, Mapping, MappingError, Mappings, bitmap_words};
 
 pub use hermes_kcore::vmem::{MapFlags, Space};
@@ -187,6 +188,24 @@ fn remove_mapping(mapping: Mapping) {
     give_addresses(state, mapping.space, mapping.first_page, mapping.pages);
 }
 
+/// Under the lock, after a window's entry was taken away, or made to allow less or to say less than
+/// it did: has every other CPU forget what its TLB had of it, and waits until they have. Until then one
+/// of them could still be reading and writing the frame through the entry it remembers, so nothing may
+/// look at the frame, or give it to anything else, before this. On one CPU there's nobody to tell.
+pub(crate) fn forget_elsewhere(_guard: &mut KernelGuard) {
+    #[cfg(CONFIG_SMP)]
+    crate::smp::shootdown::everyone_else();
+}
+
+/// As [`forget_elsewhere`], for entries changed in more than one hold of the lock, with this CPU told as
+/// well: a thread can be moved to another between two of them, and each change was only forgotten by the CPU
+/// that made it.
+fn forget_everywhere(_guard: &mut KernelGuard) {
+    #[cfg(CONFIG_SMP)]
+    crate::smp::shootdown::everyone();
+}
+
+#[cfg(any(CONFIG_USERSPACE, not(CONFIG_DEMAND_PAGING)))]
 fn from_mem(_: hermes_drivers::memprot::MemError) -> MmError {
     MmError::NoTables
 }
@@ -254,7 +273,7 @@ fn map_anon_in(space: Space, size: usize, flags: MapFlags) -> Result<*mut u8, Mm
 
 /// Everything in memory from the start, when nothing can go anywhere else.
 #[cfg(not(CONFIG_DEMAND_PAGING))]
-fn map_frames(mapping: Mapping, attr: hermes_kcore::pagetable::Attr, flags: MapFlags) -> Result<(), MmError> {
+fn map_frames(mapping: Mapping, attr: Attr, flags: MapFlags) -> Result<(), MmError> {
     for offset in 0..mapping.pages {
         let result = (|| {
             let frame = {
@@ -294,6 +313,7 @@ fn unmap_frames(mapping: Mapping, count: usize) {
         let mut guard = KernelGuard::lock();
         let addr = address_of(mapping.first_page + offset);
         if let Some(entry) = <Protection as PageMapper>::unmap_page(mapping.space, addr) {
+            forget_elsewhere(&mut guard);
             let frame = (entry.phys as usize - frame_pool().0) / GRANULE;
             STATE.get(&mut guard.token).frames.release(frame);
         }
@@ -326,10 +346,11 @@ pub unsafe fn unmap(memory: *mut u8, size: usize) -> Result<(), MmError> {
         unmap_frames(mapping, pages);
     }
     if !mapping.anon {
-        let _guard = KernelGuard::lock();
+        let mut guard = KernelGuard::lock();
         for page in first_page..first_page + pages {
             <Protection as PageMapper>::unmap_page(mapping.space, address_of(page));
         }
+        forget_elsewhere(&mut guard);
     }
     #[cfg(CONFIG_USERSPACE)]
     if let Space::Domain(domain) = mapping.space {
@@ -411,15 +432,16 @@ pub unsafe fn protect(memory: *mut u8, size: usize, flags: MapFlags) -> Result<(
         };
         crate::domain::change_window_region(domain, memory as usize, size, access);
     }
+    // Each entry changes in place, so a CPU using the pages meanwhile goes on finding them, as they
+    // were or as they're to be. TLBs have them as they were until told, and every CPU is told once, for
+    // all of the pages, before this returns: what they allow less of is refused from then on, and may be
+    // refused or not before. The lock is let go between pages, as there can be many.
+    let mut changed = false;
     for page in first_page..first_page + pages {
-        let mut guard = KernelGuard::lock();
-        #[cfg(CONFIG_DEMAND_PAGING)]
-        if mapping.anon && paging::protect_page(&mut guard, mapping.space, page, attr) {
-            continue;
-        }
-        let _ = &mut guard;
-        let addr = address_of(page);
-        <Protection as PageMapper>::change_page(mapping.space, addr, attr, Track::USED);
+        changed |= protect_page(&mut KernelGuard::lock(), mapping, page, attr);
+    }
+    if changed {
+        forget_everywhere(&mut KernelGuard::lock());
     }
     if flags.contains(MapFlags::X) {
         for page in first_page..first_page + pages {
@@ -427,6 +449,23 @@ pub unsafe fn protect(memory: *mut u8, size: usize, flags: MapFlags) -> Result<(
         }
     }
     Ok(())
+}
+
+/// Changes what one page allows, and says if that changed an entry, which is then still as it was in other
+/// CPUs' TLBs.
+fn protect_page(guard: &mut KernelGuard, mapping: Mapping, page: usize, attr: Attr) -> bool {
+    #[cfg(CONFIG_DEMAND_PAGING)]
+    if mapping.anon {
+        match paging::protect_page(guard, mapping.space, page, attr) {
+            paging::Protected::NotPaged => {}
+            paging::Protected::NotResident => return false,
+            paging::Protected::Entry => return true,
+        }
+    }
+    #[cfg(not(CONFIG_DEMAND_PAGING))]
+    let _ = guard;
+    <Protection as PageMapper>::change_page(mapping.space, address_of(page), attr, |_| Track::USED);
+    true
 }
 
 /// Code in a page has just changed, and it may not all be in memory, which is then seen to when it arrives.

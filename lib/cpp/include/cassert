@@ -1,0 +1,3 @@
+// <cassert>, of Hermes' minimal C++ library: <assert.h>, with its names in std as well. docs/DESIGN.md §7.80.
+// No include guard: NDEBUG may change between inclusions, as C has it for <assert.h>.
+#include <assert.h>
