@@ -23,13 +23,15 @@ use hermes_arch_api::atomic::*;
 use hermes_drivers::ethernet::{Ethernet, EthernetError};
 use hermes_kcore::buf::ring_buffer::RingBuffer;
 use hermes_kcore::net::ppp::hdlc::{self, Decoder, TxConfig};
-use hermes_kcore::net::ppp::{Config, PROTOCOL_IPV4, Ppp};
+use hermes_kcore::net::ppp::{Config, DEFAULT_MRU, PROTOCOL_IPV4, Ppp};
 pub use hermes_kcore::net::ppp::{Failure, Ipv4Link, Phase};
 
 /// The longest frame taken, unstuffed: an MRU of 1500 and its header and FCS.
 const FRAME: usize = 1512;
 /// The longest a frame of the largest packet can be when stuffed.
 const STUFFED: usize = 2 * (1500 + 6) + 2;
+/// The least the interface can be told is the most to send. A far end that takes less than this is sent only what fits.
+const LEAST_MTU: u16 = if cfg!(CONFIG_NET_IPV6) { 1280 } else { 576 };
 /// IPv4 packets waiting for the stack, with two bytes of length each.
 const RX_BYTES: usize = 8192;
 
@@ -89,7 +91,7 @@ fn ppp_thread() {
             continue;
         };
         let count = pipe::read(line, &mut buffer, wait);
-        let (interface, change) = {
+        let (interface, change, mtu) = {
             let mut guard = lock();
             let now = time::uptime_millis();
             let link = &mut *guard;
@@ -121,11 +123,13 @@ fn ppp_thread() {
                 super::kick();
             }
             let now_up = ppp.ipv4();
+            // As much as the far end asked to be sent at once, by its LCP.
+            let mtu = ppp.peer_mru().clamp(LEAST_MTU, DEFAULT_MRU);
             let change = (now_up != link.announced).then_some(now_up);
             if change.is_some() || ppp.phase() == Phase::Dead {
                 CHANGED.give();
             }
-            (link.interface, change)
+            (link.interface, change, mtu)
         };
         // With this link's lock let go, as the stack's thread takes them the other way round.
         if let (Some(interface), Some(change)) = (interface, change) {
@@ -135,6 +139,9 @@ fn ppp_thread() {
                 gateway: Some(l.peer),
                 dns: l.dns,
             });
+            if change.is_some() {
+                let _ = interface.set_mtu(mtu);
+            }
             let _ = interface.set_ipv4(config);
             lock().announced = change;
             CHANGED.give();

@@ -4,8 +4,9 @@ IPCP with RFC 1877's DNS address as the end that assigns addresses. Above that i
 own: it answers pings, echoes UDP on port 7, and hands datagrams for other ports to services, such as a relay
 to a server on the host.
 
-It isn't pppd, which needs root for /dev/ppp; it's here because nothing else unprivileged speaks PPP. It
-keeps a record of what happened, for a test's peer script to judge.
+It isn't pppd, which needs root for /dev/ppp; tests/cellular's `linux_ppp` has that, in a Linux machine of its
+own. This one can be told to do what pppd won't, and keeps a record of what happened, for a test's peer script
+to judge.
 """
 
 import hashlib
