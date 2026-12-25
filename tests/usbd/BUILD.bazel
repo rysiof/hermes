@@ -368,7 +368,7 @@ hermes_image(
             "--init=$(rootpath linux_hid.sh)",
             "--program=grep",
             "--program=od",
-            "--device-expect=usbd: configured, in the report protocol",
+            "--device-expect=usbd: in the report protocol",
             "--device-expect=usbd: Caps Lock lit",
             "--device-expect=usbd: Caps Lock out",
         ]],

@@ -19,16 +19,15 @@ fn press(modifiers: u8, usage: Option<u8>) {
 fn entry() {
     usbd::enable(Identity::zephyr(0x0002, "Hermes keyboard"), Speed::High).unwrap();
     while !usbd::wait_configured(1_000) {}
-    println!(
-        "usbd: configured, in the {} protocol",
-        if hid::protocol() == hid::REPORT_PROTOCOL {
-            "report"
-        } else {
-            "boot"
-        }
-    );
-    let mut leds = 0;
+    println!("usbd: configured");
+    let (mut leds, mut protocol) = (0, None);
     loop {
+        // SeaBIOS may have it first, in the boot protocol, and Linux's reset puts it back.
+        if protocol != Some(hid::protocol()) {
+            protocol = Some(hid::protocol());
+            let report = protocol == Some(hid::REPORT_PROTOCOL);
+            println!("usbd: in the {} protocol", if report { "report" } else { "boot" });
+        }
         for usage in WORD {
             press(0, Some(usage));
             press(0, None);
