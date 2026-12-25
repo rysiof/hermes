@@ -1033,12 +1033,15 @@ config UDC_USBREDIR_RX_SIZE
 
 config UDC_USBREDIR_BUFFER_SIZE
 	int "The largest usbredir packet either way, with its headers"
+	default 122906 if USBD_MSC_CLASS
 	default 16448
 	depends on UDC_USBREDIR
 	help
 	  A bulk transfer longer than this, less its 26 bytes of headers, is
-	  refused. The host stack's are 8 KiB at most; QEMU joins several of a
-	  host's into one when it can.
+	  refused, and one the device has more for ends in an error. There are
+	  two of these. The host stack's are 8 KiB at most; QEMU joins several
+	  of a host's into one when it can. Linux's usb-storage moves up to
+	  240 blocks of a disk at a time.
 
 config UDC_USBREDIR_PENDING
 	int "IN transfers the guest can have waiting at once"

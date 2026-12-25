@@ -103,6 +103,10 @@ class Archive:
         self.copy(path, at)
         for library in libraries(path):
             self.copy(library)
+            # What OpenSSL loads by itself, and pppd ends without: MD4 and DES, for MS-CHAP.
+            legacy = os.path.join(os.path.dirname(os.path.realpath(library)), "ossl-modules", "legacy.so")
+            if os.path.basename(library).startswith("libcrypto.so") and os.path.exists(legacy):
+                self.copy(legacy)
 
     def bytes(self):
         out = bytearray()

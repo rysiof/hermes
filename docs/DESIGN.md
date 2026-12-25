@@ -9184,7 +9184,7 @@ What Linux turned up, which §7.64's host never had:
 | usbredir: more INs than slots, an OUT behind them | *runs*, against Linux's `cdc_acm` | `linux_acm`: 8 slots, 16 reads waiting, 50 lines echoed |
 | DFU: wDetachTimeOut, no image, a block past the control pipe, dfuMANIFEST-WAIT-RESET's reset | *model* | kcore's tests |
 | DFU's dfuDNBUSY | *absent* | Blocks are written before DFU_GETSTATUS is answered |
-| Loopback: testusb's test 24, writes unlinked from a queue | *absent* | It hangs; not looked into |
+| Loopback: testusb's test 24, writes unlinked from a queue | *runs*, against Linux's `usbtest` on QEMU's EHCI | `linux_testusb_unlink`. On its xHCI it never ends, by QEMU's doing (§7.82) |
 | Isochronous endpoints: loopback's third pair, UAC2 (`USBD_AUDIO2_CLASS`) | *absent* | Neither the device stack nor the usbredir bridge carries them (§7.64); QEMU's `usb-redir` does, by its iso streams, which the bridge refuses. UAC2 needs that first |
 | DWC2 as a host on rpi_4b (`UHC_DWC2`) | *absent* | QEMU's `raspi4b` has a `dwc2-usb` with a USB bus a `usb-kbd` can go on, so it could run; not done in this round |
 
