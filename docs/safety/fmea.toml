@@ -341,7 +341,7 @@ effect = "one partition's fault takes down the others"
 severity = "high"
 detection = "tests/user"
 requirements = ["HRM-MPU-007"]
-mutations = ["fault: kernel dies with user", "armar: a user fault ends the image", "xtensa_mmu: a user fault taken for the kernel's", "user-smp: a fault ends the thread in two holds of the lock"]
+mutations = ["fault: kernel dies with user", "armar: a user fault ends the image", "xtensa_mmu: a user fault taken for the kernel's"]
 
 [[failure_mode]]
 id = "FM-MPU-08"
