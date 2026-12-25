@@ -6249,7 +6249,7 @@ every domain given the same ASID, as above. `docs/safety/fmea.toml` has seven of
 **Limits.**
 - Every page bypasses the cache, as at reset, so `CPU_HAS_DCACHE` stays unset, as before.
 - No modules, as above.
-- No SMP, as QEMU has no SMP Xtensa machine, so `USERSPACE` with `SMP` doesn't arise. Core dumps (§7.54) are of kernel faults,
+- No SMP, which isn't written for Xtensa, though QEMU's machines take `-smp 4`, so `USERSPACE` with `SMP` doesn't arise. Core dumps (§7.54) are of kernel faults,
   as before: a user fault ends its thread, and a fault paging sees to returns.
 - A `simcall` buffer of more than two pages may still find a page in the middle missing from the TLB.
 

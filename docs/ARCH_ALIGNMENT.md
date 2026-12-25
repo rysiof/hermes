@@ -73,7 +73,7 @@ building; `ci/mutation_test.py` has `arch: HW_STACK_PROTECTION, and still no PSP
 | User mode with SMP | arm64, x86_64, RISC-V | not allowed together | **2i**, done, *runs*: `USERSPACE` no longer `depends on !SMP`. Each CPU has its own domain in force, and a domain changed while another CPU is in it is put in force there by an IPI that's waited for, which is the TLB shootdown, before its old tables go. On `qemu_arm64_smp` (MMU), `qemu_x86_64_smp` (paging) and `qemu_riscv64_smp` (each hart's PMP), and `qemu_cortex_a15_smp` too, in `tests/user`, `tests/user_smp` and `tests/loader`, and `tests/user_sync` on one of the CPUs, as its cases go by priority order; `tests/memprot` on the three with an MMU. `MM` and `DEMAND_PAGING` with `SMP` came later, §7.80, on four boards. `DESIGN.md` §7.60 |
 | Thread-local storage | an arch register, by the compiler | every arch, by a lookup | nothing: `#[thread_local]` is nightly-only, and the lookup works everywhere |
 | Stack canaries | x86, RISC-V (TLS canaries), any by the compiler | none | absent: `-Zstack-protector` is nightly-only |
-| SMP on Xtensa | by SoC (ESP32, ADSP) | none | absent: QEMU has no SMP Xtensa machine |
+| SMP on Xtensa | by SoC (ESP32, ADSP) | none | absent, could run: every Xtensa machine of QEMU's takes `-smp 4`, on each core tried (`dc233c`, `sample_controller`, `test_mmuhifi_c3`). Not written |
 | User mode on MIPS, SPARC, v6-M | none | none | nothing to align |
 
 Each item of Phase 2 is done as the earlier sections of `docs/DESIGN.md` were: the port's code, its Kconfig in
