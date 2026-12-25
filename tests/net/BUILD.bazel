@@ -802,6 +802,7 @@ hermes_test(
     deps = ["//drivers"],
 ) for name, conf, peers in [
     ("dns", "stranger.conf", "net_peer"),
+    ("mqtt", "stranger.conf", "net_peer"),
     ("sntp", "stranger.conf", "net_peer"),
 ]]
 

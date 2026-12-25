@@ -1,7 +1,8 @@
 //! An MQTT 3.1.1 client, after Zephyr's `net/lib/mqtt`, on a TCP stream, or with `CONFIG_MQTT_LIB_TLS` on
 //! TLS. It has one buffer each way, of `N` bytes, as long as the longest packet it's going to see. There's
 //! QoS 0 and 1, with clean sessions only, so a QoS 1 message whose connection is lost isn't sent again by
-//! this, and no will or credentials.
+//! this, and no will or credentials. A message that comes while this waits for an acknowledgment of its own waits
+//! in turn, in that buffer, for `receive`, and isn't acknowledged until it's handed over.
 
 use super::socket::{SocketError, TcpStream};
 use super::stream::ByteStream;
@@ -77,6 +78,7 @@ pub struct Client<const N: usize, S = TcpStream> {
     last_sent: u64,
     last_heard: u64,
     ping_out: bool,
+    missed: u32,
 }
 
 impl<const N: usize> Client<N> {
@@ -126,15 +128,18 @@ where
             last_sent: now,
             last_heard: now,
             ping_out: false,
+            missed: 0,
         };
         let length = encode_connect(&mut client.tx, client_id, keep_alive)?;
         client.send(length, deadline)?;
-        loop {
-            match client.next_packet(deadline)? {
-                Some(Parsed::ConnAck(0)) => return Ok(client),
-                Some(Parsed::ConnAck(code)) => return Err(ClientError::Refused(code)),
-                _ => {}
-            }
+        let code = client.answer(deadline, |parsed| match parsed {
+            Parsed::ConnAck(code) => Some(code),
+            _ => None,
+        })?;
+        if code == 0 {
+            Ok(client)
+        } else {
+            Err(ClientError::Refused(code))
         }
     }
 
@@ -153,8 +158,13 @@ where
         id
     }
 
-    /// Sends a message. At least once, that's after the broker has acknowledged it, with anything that
-    /// arrives meanwhile being dropped: subscribe from another connection if that matters.
+    /// How many messages have been let go unread and unacknowledged, for want of room for them in the buffer beside
+    /// an acknowledgment this was waiting for.
+    pub fn missed(&self) -> u32 {
+        self.missed
+    }
+
+    /// Sends a message. At least once, that's after the broker has acknowledged it.
     pub fn publish(&mut self, topic: &[u8], payload: &[u8], qos: Qos, timeout: Timeout) -> Result<(), ClientError> {
         let deadline = Deadline::new(timeout);
         let id = self.fresh_id();
@@ -163,11 +173,7 @@ where
         if qos == Qos::AtMostOnce {
             return Ok(());
         }
-        loop {
-            if self.next_packet(deadline)? == Some(Parsed::PubAck(id)) {
-                return Ok(());
-            }
-        }
+        self.answer(deadline, |parsed| (parsed == Parsed::PubAck(id)).then_some(()))
     }
 
     pub fn subscribe(&mut self, topic: &[u8], qos: Qos, timeout: Timeout) -> Result<(), ClientError> {
@@ -175,17 +181,14 @@ where
         let id = self.fresh_id();
         let length = encode_subscribe(&mut self.tx, topic, qos, id)?;
         self.send(length, deadline)?;
-        loop {
-            match self.next_packet(deadline)? {
-                Some(Parsed::SubAck(got, granted)) if got == id => {
-                    return if granted {
-                        Ok(())
-                    } else {
-                        Err(ClientError::NotSubscribed)
-                    };
-                }
-                _ => {}
-            }
+        let granted = self.answer(deadline, |parsed| match parsed {
+            Parsed::SubAck(got, granted) if got == id => Some(granted),
+            _ => None,
+        })?;
+        if granted {
+            Ok(())
+        } else {
+            Err(ClientError::NotSubscribed)
         }
     }
 
@@ -194,11 +197,7 @@ where
         let id = self.fresh_id();
         let length = encode_unsubscribe(&mut self.tx, topic, id)?;
         self.send(length, deadline)?;
-        loop {
-            if self.next_packet(deadline)? == Some(Parsed::UnsubAck(id)) {
-                return Ok(());
-            }
-        }
+        self.answer(deadline, |parsed| (parsed == Parsed::UnsubAck(id)).then_some(()))
     }
 
     /// Waits for a message, keeping the connection alive meanwhile. `Ok(None)` is time running out.
@@ -270,11 +269,70 @@ where
         }
     }
 
+    /// Takes `length` bytes out of the buffer at `at`, for what's behind them to follow what's before.
+    fn take_out(&mut self, at: usize, length: usize) {
+        self.rx.copy_within(at + length..self.rx_used, at);
+        self.rx_used -= length;
+    }
+
+    /// Reads more of what the broker says, onto the end of the buffer, which has room.
+    fn read_more(&mut self, deadline: Deadline) -> Result<(), ClientError> {
+        let count = self.stream.read(&mut self.rx[self.rx_used..], deadline.remaining())?;
+        if count == 0 {
+            return Err(ClientError::Closed);
+        }
+        self.rx_used += count;
+        Ok(())
+    }
+
+    /// Reads packets until one that `wanted` makes something of. Messages among them stay at the front of the buffer,
+    /// for `receive`. If they fill it, the oldest is let go, unacknowledged, as the answer has to get in.
+    fn answer<T>(&mut self, deadline: Deadline, wanted: impl Fn(Parsed) -> Option<T>) -> Result<T, ClientError> {
+        let handed_over = core::mem::take(&mut self.rx_handed_over);
+        self.take_out(0, handed_over);
+        // Where the messages kept end.
+        let mut kept = 0;
+        loop {
+            let Some((packet, length)) = decode(&self.rx[kept..self.rx_used])? else {
+                if self.rx_used == N {
+                    let Some((_, oldest)) = decode(&self.rx[..kept])? else {
+                        return Err(ClientError::Protocol(MqttError::TooLong));
+                    };
+                    self.take_out(0, oldest);
+                    kept -= oldest;
+                    self.missed = self.missed.saturating_add(1);
+                }
+                self.read_more(deadline)?;
+                continue;
+            };
+            self.last_heard = time::uptime_millis();
+            let parsed = match packet {
+                Packet::Publish { .. } => {
+                    kept += length;
+                    continue;
+                }
+                Packet::ConnAck { code, .. } => Parsed::ConnAck(code),
+                Packet::PubAck { packet_id } => Parsed::PubAck(packet_id),
+                Packet::SubAck { packet_id, codes } => {
+                    Parsed::SubAck(packet_id, codes.iter().all(|code| *code != 0x80))
+                }
+                Packet::UnsubAck { packet_id } => Parsed::UnsubAck(packet_id),
+                Packet::PingResp => {
+                    self.ping_out = false;
+                    Parsed::Other
+                }
+            };
+            self.take_out(kept, length);
+            if let Some(answer) = wanted(parsed) {
+                return Ok(answer);
+            }
+        }
+    }
+
     /// Reads whatever packet comes next, and deals with what it can.
     fn next_packet(&mut self, deadline: Deadline) -> Result<Option<Parsed>, ClientError> {
-        self.rx.copy_within(self.rx_handed_over..self.rx_used, 0);
-        self.rx_used -= self.rx_handed_over;
-        self.rx_handed_over = 0;
+        let handed_over = core::mem::take(&mut self.rx_handed_over);
+        self.take_out(0, handed_over);
         loop {
             if let Some((packet, consumed)) = decode(&self.rx[..self.rx_used])? {
                 self.last_heard = time::uptime_millis();
@@ -285,7 +343,6 @@ where
                     (start, start + slice.len())
                 };
                 let parsed = match packet {
-                    Packet::ConnAck { code, .. } => Parsed::ConnAck(code),
                     Packet::Publish {
                         topic,
                         payload,
@@ -300,26 +357,19 @@ where
                         }
                         Parsed::Publish(range)
                     }
-                    Packet::PubAck { packet_id } => Parsed::PubAck(packet_id),
-                    Packet::SubAck { packet_id, codes } => {
-                        Parsed::SubAck(packet_id, codes.iter().all(|code| *code != 0x80))
-                    }
-                    Packet::UnsubAck { packet_id } => Parsed::UnsubAck(packet_id),
                     Packet::PingResp => {
                         self.ping_out = false;
                         Parsed::Other
                     }
+                    // To something this is no longer waiting for.
+                    _ => Parsed::Other,
                 };
                 return Ok(Some(parsed));
             }
             if self.rx_used == N {
                 return Err(ClientError::Protocol(MqttError::TooLong));
             }
-            let count = self.stream.read(&mut self.rx[self.rx_used..], deadline.remaining())?;
-            if count == 0 {
-                return Err(ClientError::Closed);
-            }
-            self.rx_used += count;
+            self.read_more(deadline)?;
         }
     }
 }

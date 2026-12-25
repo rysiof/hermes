@@ -129,6 +129,11 @@ py_library(
     deps = [":stranger"] + deps,
 ) for name, deps in [
     ("dns", []),
+    ("mqtt", [
+        "@pypi//amqtt",
+        # What amqtt asks of pwdlib by an extra, which pip's metadata has and the pin of pwdlib doesn't.
+        "@pypi//argon2_cffi",
+    ]),
     ("sntp", []),
 ]]
 

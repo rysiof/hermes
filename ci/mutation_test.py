@@ -52,6 +52,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py proto3:    # ALPN, HPACK and HTTP/2, SSH, WireGuard and LoRaWAN
     ci/mutation_test.py big:       # MM and paging with several CPUs: shootdowns, swaps, each CPU's own; and C++'s runtime
     ci/mutation_test.py extras:    # the 8042 with its keyboard and mouse, AHCI, and a TPM 2.0 behind the TIS
+    ci/mutation_test.py sweep:     # §7.82's fixes: LoRaWAN's windows, mesh publication, shootdowns, and what strangers found
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -3201,6 +3202,7 @@ MUTATIONS = [
  ('extras: tis an interrupt handler kept waiting for a command', 'drivers/src/tpm/tis.rs', '        if hermes_driver_in_isr() {', '        if false {', '//tests/drivers/tpm:tis_device_qemu_arm64'),
  ("extras: tpm the driver's own Startup taken for the firmware's", 'drivers/src/tpm/tis.rs', '            self.already_started.store(!ours, Ordering::Relaxed);', '            self.already_started.store(true, Ordering::Relaxed);', '//tests/drivers/tpm:tis_device_qemu_arm64'),
  ("extras: tpm the firmware's Startup taken for the driver's", 'drivers/src/tpm/tis.rs', '            self.already_started.store(!ours, Ordering::Relaxed);\n', '            let _ = ours;\n', '//tests/drivers/tpm:tis_qemu_x86_64'),
+ ('sweep: mqtt a message that comes before an acknowledgment lost', 'kernel/src/net/mqtt.rs', '                    kept += length;\n                    continue;', '                    self.take_out(kept, length);\n                    continue;', '//tests/net:mqtt_stranger_qemu_arm64'),
 ]
 
 def host_test_limit(target):
