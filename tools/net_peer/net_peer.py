@@ -806,6 +806,10 @@ class Peer:
                 return
             if opcode == 8:
                 ws_write_frame(connection, 8, data)
+                # RFC 6455 5.5.1: each end says it once.
+                more = connection.recv(64)
+                if more:
+                    self.problem(f"websocket: more after its close: {more!r}")
                 return
             if opcode == 10:
                 if data != b"are you there":

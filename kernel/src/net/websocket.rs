@@ -8,8 +8,8 @@ use crate::time::Timeout;
 use core::net::SocketAddr;
 use hermes_kcore::net::http::ResponseHead;
 use hermes_kcore::net::websocket::{
-    OPCODE_BINARY, OPCODE_CLOSE, OPCODE_PING, OPCODE_PONG, OPCODE_TEXT, WsError, check_handshake, decode_frame,
-    encode_frame, encode_handshake, encode_key,
+    Fragments, OPCODE_BINARY, OPCODE_CLOSE, OPCODE_PING, OPCODE_PONG, OPCODE_TEXT, WsError, check_handshake,
+    decode_frame, encode_frame, encode_handshake, encode_key,
 };
 
 /// Why something didn't work.
@@ -39,6 +39,7 @@ impl From<WsError> for WebSocketError {
 /// What came, with its data in the client's buffer until the next call.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Received<'a> {
+    /// Whether the message it's of is text, by its first frame. Whether it's UTF-8 is for the reader to see.
     pub text: bool,
     /// Whether it's the end of a message.
     pub last: bool,
@@ -52,6 +53,9 @@ pub struct WebSocket<const N: usize> {
     used: usize,
     handed_over: usize,
     tx: [u8; N],
+    fragments: Fragments,
+    /// This end has said it's over, after which it says no more.
+    closing: bool,
 }
 
 fn random_mask() -> [u8; 4] {
@@ -74,6 +78,8 @@ impl<const N: usize> WebSocket<N> {
             used: 0,
             handed_over: 0,
             tx: [0; N],
+            fragments: Fragments::default(),
+            closing: false,
         };
         let length = encode_handshake(&mut client.tx, host, path, &key)?;
         client.stream.write_all(&client.tx[..length], deadline.remaining())?;
@@ -148,18 +154,23 @@ impl<const N: usize> WebSocket<N> {
             match opcode {
                 OPCODE_PING => {
                     // It's no more than 125, as has been checked.
-                    control[..length].copy_from_slice(&self.rx[start..start + length]);
-                    self.send_frame(OPCODE_PONG, &control[..length], deadline)?;
+                    if !self.closing {
+                        control[..length].copy_from_slice(&self.rx[start..start + length]);
+                        self.send_frame(OPCODE_PONG, &control[..length], deadline)?;
+                    }
                 }
                 OPCODE_PONG => {}
                 OPCODE_CLOSE => {
-                    control[..length].copy_from_slice(&self.rx[start..start + length]);
-                    let _ = self.send_frame(OPCODE_CLOSE, &control[..length], deadline);
+                    // The answer to this end's own, if that has gone, and not to be answered in turn.
+                    if !self.closing {
+                        control[..length].copy_from_slice(&self.rx[start..start + length]);
+                        let _ = self.send_frame(OPCODE_CLOSE, &control[..length], deadline);
+                    }
                     return Err(WebSocketError::Closed);
                 }
                 _ => {
                     return Ok(Received {
-                        text: opcode == OPCODE_TEXT,
+                        text: self.fragments.next(opcode, fin)?,
                         last: fin,
                         data: &self.rx[start..start + length],
                     });
@@ -172,6 +183,7 @@ impl<const N: usize> WebSocket<N> {
     pub fn close(mut self, timeout: Timeout) -> Result<(), WebSocketError> {
         let deadline = Deadline::new(timeout);
         self.send_frame(OPCODE_CLOSE, &1000u16.to_be_bytes(), deadline)?;
+        self.closing = true;
         loop {
             match self.receive(deadline.remaining()) {
                 Ok(_) => {}

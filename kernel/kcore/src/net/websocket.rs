@@ -205,6 +205,29 @@ pub struct Frame<'a> {
     pub payload: &'a [u8],
 }
 
+/// What frames of data make together: a message is a frame of text or of binary, and as many continuations after it as
+/// it takes, up to one that's the last. Control frames can come between them, and aren't given to this.
+#[derive(Clone, Copy, Default)]
+pub struct Fragments {
+    /// In a message that has more to come, whether it's text.
+    text: Option<bool>,
+}
+
+impl Fragments {
+    /// Takes the next frame of data, and says whether it's of a text message.
+    pub fn next(&mut self, opcode: u8, fin: bool) -> Result<bool, WsError> {
+        let text = match (opcode, self.text) {
+            (OPCODE_CONTINUATION, Some(text)) => text,
+            (OPCODE_TEXT, None) => true,
+            (OPCODE_BINARY, None) => false,
+            // A continuation of nothing, or a message begun inside another: RFC 6455 §5.4.
+            _ => return Err(WsError::Malformed),
+        };
+        self.text = (!fin).then_some(text);
+        Ok(text)
+    }
+}
+
 /// Reads a frame from the start of what's come in so far. `Ok(None)` if that isn't all of it, and otherwise
 /// what it is and how much it took up.
 pub fn decode_frame(data: &[u8]) -> Result<Option<(Frame<'_>, usize)>, WsError> {
@@ -271,6 +294,28 @@ mod tests {
 
     fn hex(bytes: &[u8]) -> std::string::String {
         bytes.iter().map(|b| std::format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn a_continuation_is_of_what_it_continues() {
+        let mut frames = Fragments::default();
+        assert_eq!(frames.next(OPCODE_TEXT, false), Ok(true));
+        assert_eq!(frames.next(OPCODE_CONTINUATION, false), Ok(true));
+        assert_eq!(frames.next(OPCODE_CONTINUATION, true), Ok(true));
+        assert_eq!(frames.next(OPCODE_BINARY, false), Ok(false));
+        assert_eq!(frames.next(OPCODE_CONTINUATION, true), Ok(false));
+        assert_eq!(frames.next(OPCODE_TEXT, true), Ok(true));
+        assert_eq!(
+            frames.next(OPCODE_CONTINUATION, true),
+            Err(WsError::Malformed),
+            "of nothing"
+        );
+        assert_eq!(frames.next(OPCODE_BINARY, false), Ok(false));
+        assert_eq!(
+            frames.next(OPCODE_TEXT, true),
+            Err(WsError::Malformed),
+            "one inside another"
+        );
     }
 
     #[test]

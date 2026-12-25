@@ -3205,6 +3205,9 @@ MUTATIONS = [
  ('sweep: mqtt a message that comes before an acknowledgment lost', 'kernel/src/net/mqtt.rs', '                    kept += length;\n                    continue;', '                    self.take_out(kept, length);\n                    continue;', '//tests/net:mqtt_stranger_qemu_arm64'),
  ('sweep: coap the first block of a long answer taken for all of it', 'kernel/src/net/coap.rs', '                        if let Some(number) = unknown {', '                        if let Some(number) = unknown.filter(|_| false) {', '//tests/net:coap_stranger_qemu_arm64'),
  ('sweep: coap an option that can be passed over refused', 'kernel/kcore/src/net/coap.rs', '.find(|number| number % 2 == 1)', '.find(|_| true)', '//tests/net:coap_stranger_qemu_arm64'),
+ ('sweep: websocket the rest of a message of text taken for bytes', 'kernel/src/net/websocket.rs', 'text: self.fragments.next(opcode, fin)?,', 'text: self.fragments.next(opcode, fin)? && opcode == OPCODE_TEXT,', '//tests/net:websocket_stranger_qemu_arm64'),
+ ('sweep: websocket a message begun inside another', 'kernel/kcore/src/net/websocket.rs', '            (OPCODE_TEXT, None) => true,', '            (OPCODE_TEXT, _) => true,', '//kernel/kcore:kcore_test'),
+ ('sweep: websocket a close answered with another', 'kernel/src/net/websocket.rs', '        self.closing = true;\n', '', '//tests/net:apps_qemu_arm64'),
 ]
 
 def host_test_limit(target):

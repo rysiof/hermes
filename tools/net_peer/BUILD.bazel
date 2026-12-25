@@ -136,6 +136,7 @@ py_library(
         "@pypi//argon2_cffi",
     ]),
     ("sntp", []),
+    ("websocket", ["@pypi//websockets"]),
 ]]
 
 # Linux as the router on a path of 1280 bytes, for the image's path MTU discovery: §7.75.

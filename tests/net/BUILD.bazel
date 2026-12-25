@@ -805,6 +805,7 @@ hermes_test(
     ("dns", "stranger.conf", "net_peer"),
     ("mqtt", "stranger.conf", "net_peer"),
     ("sntp", "stranger.conf", "net_peer"),
+    ("websocket", "stranger.conf", "net_peer"),
 ]]
 
 # A router between two of Linux's networks, its second side in a namespace the peer makes: IPv4 and IPv6
