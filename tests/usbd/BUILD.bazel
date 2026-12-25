@@ -36,6 +36,16 @@ _REDIR = [
     "usb-redir,chardev=redir,bus=xhci.0",
 ]
 
+# The shell's `usbd status`, typed. Not with usbredir's controller, whose UART's interrupts and the shell's console input
+# can't be in one image.
+hermes_test(
+    name = "shell",
+    srcs = ["shell.rs"],
+    boards = ALL_BOARDS,
+    conf = "shell.conf",
+    session = "shell.session",
+)
+
 hermes_image(
     name = "acm_device",
     srcs = ["acm_device.rs"],

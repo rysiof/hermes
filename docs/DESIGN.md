@@ -6896,7 +6896,9 @@ device sends, so the IN endpoint's halt before a short CSW never comes up throug
 packets, so CDC ACM's zero-length packet after a full one is never needed; and the virtual host's wait after a NAK only spares the
 CPU, as the device's thread, more urgent, gets in anyway. Each of the first two is caught on the host instead.
 
-`USBD_SHELL`'s `usbd status` is built by `ci/lint.sh`, and no test runs it.
+`USBD_SHELL`'s `usbd status` is typed and read by `tests/usbd:shell`, before a host on the virtual bus has configured the
+device and after. It can't be had with usbredir's controller, whose UART's interrupts don't go with the shell's console
+input, so its line for that one's counts is gone (§7.82).
 
 ### 7.65 ivshmem, IPM and the IPC service, between two machines on one memory
 
