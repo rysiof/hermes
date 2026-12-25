@@ -7036,7 +7036,7 @@ case where the ring has gone round twice, so that the elements it would read aga
 caught only by the Python host: a remote that says it used a whole buffer for a short message, which Hermes's own
 host takes, as it only checks a header against what's said to be there.
 
-`IVSHMEM_SHELL`'s `ivshmem` is built by `ci/lint.sh`, and no test runs it.
+`IVSHMEM_SHELL`'s `ivshmem` is typed and read by `tests/ivshmem:shell`, one machine that rings its own doorbell (§7.82).
 
 ### 7.66 Network protocols, round 2: multicast groups, mDNS and DNS-SD, DHCPv6, and poll, select and getaddrinfo in C
 
