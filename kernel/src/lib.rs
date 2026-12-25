@@ -122,6 +122,8 @@ pub mod mem_blocks;
 mod mem_region;
 #[cfg(CONFIG_MM)]
 pub mod mm;
+#[cfg(CONFIG_MODBUS_SERIAL)]
+pub mod modbus_serial;
 #[cfg(CONFIG_MODEM_MODULES)]
 pub mod modem;
 #[cfg(CONFIG_NETWORKING)]

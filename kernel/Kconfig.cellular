@@ -64,6 +64,14 @@ config MODEM_CELLULAR_APN
 	depends on MODEM_CELLULAR
 	default "internet"
 
+config MODBUS_SERIAL
+	bool "Modbus RTU over a pipe, such as the modem's UART: hermes::modbus_serial"
+	select MODEM_PIPE
+	help
+	  Frames of kcore::modbus told apart by the quiet between them, as a
+	  unit on the line that answers and as the one that asks. Without
+	  ASCII mode. See docs/DESIGN.md §7.82.
+
 endif # MODEM_MODULES
 
 config NET_L2_PPP

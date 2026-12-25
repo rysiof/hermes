@@ -3208,6 +3208,9 @@ MUTATIONS = [
  ('sweep: websocket the rest of a message of text taken for bytes', 'kernel/src/net/websocket.rs', 'text: self.fragments.next(opcode, fin)?,', 'text: self.fragments.next(opcode, fin)? && opcode == OPCODE_TEXT,', '//tests/net:websocket_stranger_qemu_arm64'),
  ('sweep: websocket a message begun inside another', 'kernel/kcore/src/net/websocket.rs', '            (OPCODE_TEXT, None) => true,', '            (OPCODE_TEXT, _) => true,', '//kernel/kcore:kcore_test'),
  ('sweep: websocket a close answered with another', 'kernel/src/net/websocket.rs', '        self.closing = true;\n', '', '//tests/net:apps_qemu_arm64'),
+ ('sweep: modbus rtu a request to every unit is answered', 'kernel/src/modbus_serial.rs', '            if to != BROADCAST {\n                self.send', '            if to != u8::MAX {\n                self.send', '//tests/modbus:rtu_server_qemu_arm64'),
+ ('sweep: modbus rtu a request to another unit is answered', 'kernel/src/modbus_serial.rs', '            if to != unit && to != BROADCAST {', '            if to == u8::MAX {', '//tests/modbus:rtu_server_qemu_arm64'),
+ ('sweep: modbus rtu a frame spoilt on the way ends the server', 'kernel/src/modbus_serial.rs', '            let Ok((to, request)) = parse_rtu(&frame[..length]) else {\n                continue;\n            };', '            let (to, request) = parse_rtu(&frame[..length])?;', '//tests/modbus:rtu_server_qemu_arm64'),
  ('sweep: mcumgr more of a setting asked for than there can be, and nothing said', 'kernel/dfu/src/groups.rs', 'max.is_some_and(|max| max > room as u64)', 'max.is_some_and(|_| false)', '//kernel/dfu:dfu_test'),
 ]
 
