@@ -72,16 +72,6 @@ fn waits_then_uses_what_it_was_given() {
 
 hermes::user_thread!(T_G, stack = 8192, domain = &DOM_G, priority = PRIORITY, waits_then_uses_what_it_was_given);
 
-static DOM_F: MemDomain = MemDomain::new();
-/// What `T_F` writes and was never given.
-static F_NOT_ITS: UserData<AtomicUsize> = UserData::new(AtomicUsize::new(0));
-
-fn faults_at_once() {
-    F_NOT_ITS.store(1, SeqCst);
-}
-
-hermes::user_thread!(T_F, stack = 8192, domain = &DOM_F, priority = PRIORITY, faults_at_once);
-
 fn address_of(data: &'static UserData<AtomicUsize>) -> usize {
     data.region().start
 }
@@ -185,26 +175,6 @@ hermes::ktest! {
             assert_eq!(G_NEW.load(SeqCst), 1);
             domain::remove_region(DOM_G.id(), G_NEW.region());
         }
-    }
-
-    fn a_thread_that_faulted_is_started_again_from_another_cpu_the_moment_it_has_ended() {
-        // This CPU does nothing but look for it to have ended, so it's often seen between its end and its
-        // CPU's switch away from it, when it's still on the stacks it'd be started on again.
-        set_current_cpu_mask(cpu_bit(0));
-        T_F.set_cpu_mask(cpu_bit(1));
-        for _ in 0..500 {
-            T_F.start();
-            let mut spins = 0u64;
-            while !T_F.is_finished() {
-                spins += 1;
-                if spins.is_multiple_of(1 << 20) {
-                    sleep(1);
-                    assert!(spins < 1 << 34, "it never ended");
-                }
-            }
-            faulted_at(T_F.end().expect("it ended"), address_of(&F_NOT_ITS));
-        }
-        assert_eq!(F_NOT_ITS.load(SeqCst), 0);
     }
 }
 

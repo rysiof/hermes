@@ -10070,10 +10070,10 @@ PB-ADV is the only bearer there is. `THREAD_LOCAL_STORAGE` meant something other
   passes: `tests/usbd:linux_testusb_unlink`.
 - *A user fault that ends its thread in two holds of the lock* was a mutation nothing caught, as what it removes isn't
   needed: every port calls `hermes_user_fault` with interrupts masked, and whoever would start or reap the thread from
-  another CPU waits in `still_leaving` until it's off its stack. So the outer hold is gone, and the mutation is of
-  `still_leaving`, which `tests/user_smp` now shows by starting a faulted thread again from another CPU the moment it has
-  ended, 500 times. Read and not run: `Thread::kill` of the thread an interrupt landed on, and `start` of it in the same
-  handler, would lay out a stack that's still in use, as `still_leaving` asks only of other CPUs.
+  another CPU waits in `still_leaving` until it's off its stack. So the outer hold is gone, and its mutation with it: the
+  one of `still_leaving` is `smp:`'s, and `tests/smp` catches it. Read and not run: `Thread::kill` of the thread an
+  interrupt landed on, and `start` of it in the same handler, would lay out a stack that's still in use, as
+  `still_leaving` asks only of other CPUs.
 - *Two of §7.80's shootdowns.* RISC-V lets a hart remember that a page was absent, so a new mapping is now told to the
   others there, once for each call. And a `map_phys` that runs out of tables half way tells them once of what it takes
   back. *Model:* QEMU's TLB keeps no absent entries and nobody uses the address, so `tests/mm:shootdowns` counts the
