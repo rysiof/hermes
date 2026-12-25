@@ -10030,6 +10030,107 @@ being on. `PS2`, which Zephyr leaves to the application to turn on, is on by def
 **Mutations:** `ci/mutation_test.py extras:`, 184 of them: 64 for the 8042, keyboard and mouse, 68 for AHCI, 52 for
 the TPM and the TIS, each against the model, QEMU, or both.
 
+### 7.82 What was claimed, made true
+
+A sweep of what this and ZEPHYR_PORT.md said against what the tree did, in five parts: text that was out of date, symbols
+nothing read, code no image had, defects left open, and labels of *runs* whose other end was written by the same hand. It
+adds little; what it found is below. Where something hasn't been shown it says so.
+
+**Symbols.** `MODEM_PIPE` is what `hermes::modem::pipe` is built by, and its users select it. `UDC_DRIVER` was set by hand
+in every configuration and read by nothing: the two controllers select it. `BT_MESH_PB_ADV` was always on and is gone, as
+PB-ADV is the only bearer there is. `THREAD_LOCAL_STORAGE` meant something other than Zephyr's and is
+`THREAD_LOCAL_VALUES`.
+
+**In an image at last.**
+
+- *LoRaWAN's windows*, `hermes::lorawan`, on three boards (`tests/lorawan`, §7.79). Any frame in RX1 closed RX2, another
+  device's too, which LoRaWAN 1.0.3 §3.3.3 has only for a frame of the device's own. `send` now also says whether the
+  uplink was acknowledged and whether the downlink wants to be. Still *model*: the radio is lines on a UART.
+- *`smf`'s parent states and `bitarray`*, in `tests/kernel/objects:libs`. ZEPHYR_PORT.md had `bitarray` as `hermes`'s, and
+  it couldn't be reached from there: only `kcore::mem_blocks` had it.
+- *`usbd status` and `ivshmem`*, the two shell commands only lint had built, typed at an image. `usbd status` had a line
+  for the counts of usbredir's controller, which no image can have, as that UART's interrupts and the shell's console
+  input exclude each other; the line is gone.
+- *Mesh's Publication Set, Beacon Set and Health period*, on the host, *model*. Publishing couldn't be ended without a key:
+  Publication Set to the unassigned address (4.2.2.1) was refused if its other field named one the node hadn't.
+- *NVMe's test* wrote a pattern whose seed only reached the lowest byte of a word, and kept the highest: blocks that were to
+  differ were the same, so one written over another would have passed. The same lines were in five other storage tests.
+  And it took whatever interrupt mode the driver ended in; it now asserts the one its devicetree asked for.
+
+**Defects.**
+
+- *The i.MX UART's asynchronous API* lost a long line (§7.78) because of what an overrun was taken for. URXD's OVRRUN
+  marks the last place of a full FIFO, whether or not anything was lost; USR2's ORE says that something was. The driver
+  took the first for the second and gave up receiving on a FIFO that was merely full. An overrun is both. `async_api`,
+  `tests/rtio:uart` and `samples/serial_rtio` run on the board, as on the other 29 with the interrupt-driven API.
+- *`testusb`'s test 24* queues writes and takes two back, and hung. The device has taken every packet by then, and Linux's
+  own log has it wait for the writes behind the two for ever: it stops the endpoint to take one out, and QEMU 10.1.5's
+  xHCI, which has read the whole queue ahead, drops all of it, says where the first was, and goes on past the rest. (QEMU's
+  source has a FIXME there, that data might be lost.) Nothing here can put that right, and on QEMU's EHCI the test
+  passes: `tests/usbd:linux_testusb_unlink`.
+- *A user fault that ends its thread in two holds of the lock* was a mutation nothing caught, as what it removes isn't
+  needed: every port calls `hermes_user_fault` with interrupts masked, and whoever would start or reap the thread from
+  another CPU waits in `still_leaving` until it's off its stack. So the outer hold is gone, and the mutation is of
+  `still_leaving`, which `tests/user_smp` now shows by starting a faulted thread again from another CPU the moment it has
+  ended, 500 times. Read and not run: `Thread::kill` of the thread an interrupt landed on, and `start` of it in the same
+  handler, would lay out a stack that's still in use, as `still_leaving` asks only of other CPUs.
+- *Two of §7.80's shootdowns.* RISC-V lets a hart remember that a page was absent, so a new mapping is now told to the
+  others there, once for each call. And a `map_phys` that runs out of tables half way tells them once of what it takes
+  back. *Model:* QEMU's TLB keeps no absent entries and nobody uses the address, so `tests/mm:shootdowns` counts the
+  requests each CPU was sent, and that's all it shows.
+
+**Strangers.** Each of these ran against a peer in `tools/` written for the test from the same documents by the same
+hand. Now it runs against someone else's as well.
+
+| What | Against | What it found |
+|---|---|---|
+| DNS, and the DHCPv4 client | dnsmasq, `tests/net:dns_stranger` | Nothing |
+| SNTP | chronyd, `tests/net:sntp_stranger` | Nothing |
+| MQTT 3.1.1 | amqtt's broker and client, `tests/net:mqtt_stranger` | Messages thrown away |
+| CoAP | aiocoap's server, `tests/net:coap_stranger` | A block taken for the whole |
+| WebSocket | `websockets`, `tests/net:websocket_stranger` | The rest of a text message called bytes; two closes |
+| PPP | pppd and `ppp_async` in §7.77's Linux machine, `tests/cellular:linux_ppp_*` | The far end's MRU not told to the stack |
+| Modbus RTU | pymodbus's client and server on a pseudo-terminal, `tests/modbus:rtu_*` | There was nothing to run |
+| MCUmgr by UDP and the console | smpclient, `tests/boot:smpclient_*`, `tests/net:mcumgr_stranger` | A setting's `max_size` never answered |
+| CDC ACM, HID, mass storage devices | Linux's `cdc_acm`, `usbhid` and `hid-generic`, `usb-storage` and `vfat`, `tests/usbd:linux_{acm,hid,msc}` | A disk no big read or write got through |
+
+- *MQTT.* A message that came while the client waited for an acknowledgment of its own was acknowledged and dropped,
+  which is at-least-once broken. It now stays in the buffer, unacknowledged, until `receive` hands it over. If the
+  buffer fills with them while something's being waited for, the oldest is let go, unacknowledged, and `missed` counts it.
+- *CoAP.* aiocoap sends the first kilobyte of a longer body with Block2, whose odd number says that whoever doesn't
+  understand it is to reject the answer (RFC 7252 §5.4.1). The client passed over every option and returned the kilobyte
+  as all there was. Now it's `RequestError::Option(23)`. Block-wise transfer itself is still *absent*.
+- *WebSocket.* The continuations of a text message were reported as bytes; and a client that had said it was closing
+  answered the server's answer with a second close. The first showed against `websockets`; the second was found by reading,
+  and our own peer now looks for it.
+- *PPP.* pppd asked for no more than 576 bytes at a time. LCP agreed, and the stack went on sending 1500, which the link
+  dropped. The interface's MTU now follows the far end's MRU, down to the 576 (or 1280 with IPv6) the stack allows.
+  The first runs stopped dead part way, every one of them on arm64 with others beside it, and that was the test's: QEMU's
+  PL011 waits inside the guest's write for its socket to have room, and the relay between the two machines (§7.64's
+  `usbredir_peer.py`) waited for that QEMU to read. It no longer waits for either.
+- *Modbus RTU* was frames and a CRC with nothing to put them on a line. `hermes::modbus_serial::Line` (`MODBUS_SERIAL`) is a
+  unit that answers, and one that asks, over any pipe: frames end at three and a half characters' quiet. The tests say
+  1200 baud, for that quiet, 32 ms, to be longer than a busy host's pauses. ASCII mode, RS-485's driver enable and the
+  serial-only functions are *absent*.
+- *MCUmgr.* A client that asks for more of a setting than there can be is told how much that is, by `max_size` in the
+  answer, as Zephyr documents and smpclient reads. It wasn't said. smpclient took everything else as it was: uploads,
+  tests, confirms, hashes, statistics and the shell, though all of it is answered with SMP 1's `rc` (§7.76).
+- *Mass storage.* Linux reads and writes up to 240 blocks of a disk at a time, and usbredir's controller had room for 32:
+  a longer write was refused and a longer read ended in an error, and Linux reset the device until it gave the disk up. The
+  host stack, the only one to have used it, asks for 16. `UDC_USBREDIR_BUFFER_SIZE` is by default what Linux needs
+  where there's a disk. The device's own code was right, and so was all of CDC ACM and HID.
+- *TCP, read and not run*, while looking for PPP's stop: an ACK on a segment outside the receive window is passed over
+  with the segment, where RFC 9293 §3.10.7.4 would have it taken when the window is shut. The other end's next ACK makes
+  it good, so it costs time and not data. It's as it was.
+- *What the strangers do that they shouldn't*, which the tests allow for by name: amqtt 0.12.2 sends whoever connects
+  what's kept for anyone's subscription, before they've asked, and passes messages on at the subscriber's QoS and not the
+  lower of the two; pymodbus 3.16.2's server answers for units it hasn't got, and its client says nothing of answers it
+  didn't ask for, so the peer counts the bytes on the line itself.
+
+**Mutations:** `ci/mutation_test.py sweep:`, 25 of them: 4 for LoRaWAN, 4 for mesh, 3 for the shootdowns, 11 for what
+the strangers found, 1 for the i.MX UART, 1 for a disk's transfers and 1 for the relay; and `user-smp:` has the one of
+`still_leaving` in place of the one nothing caught.
+
 ## 8. Physical boards
 
 None yet. The nearest are the real boards of §7.47, §7.62 and §7.78, built for the boards themselves and run on Renode's models of their SoCs and QEMU's of whole boards.
