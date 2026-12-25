@@ -1,23 +1,27 @@
 # Porting from Zephyr: what's here and what isn't
 
-Measured against Zephyr mainline `0534e997e` (2026-10-30). "Ported" means a Hermes implementation that a
-test runs, not a copy of Zephyr's code or a Kconfig name with nothing behind it.
+Measured against Zephyr mainline `0b2eef3fa26` (2026-12-19); the port started from `0534e997e` (2026-10-30). "Ported"
+means a Hermes implementation that a test runs, not a copy of Zephyr's code or a Kconfig name with nothing behind it.
 
 ## Scale
 
-| | Zephyr | Hermes at the start of this port |
+Zephyr's numbers are `0b2eef3fa26`'s, with `0534e997e`'s in brackets where they moved, counted the same way in both.
+
+| | Zephyr | Hermes at the start of this port, and since |
 |---|---|---|
-| Boards | 1,148 | 29 directories under `boards/`, and now 16 more (§7.26 of the design, and `qemu_versal` for its CANFD in §7.35, `qemu_cortex_m33_ns` in Non-secure state in §7.40, three real boards on Renode in §7.47, `qemu_x86_lakemont` and `qemu_riscv64_hyp` in §7.48, `qemu_riscv64_fp`, `qemu_cortex_m33f` and `qemu_cortex_m55f` with floating point in §7.55, and seven real boards on QEMU in §7.62) |
-| Boards QEMU runs | 22 | all of them but the 3 on Renode |
+| Boards, as `board.yml` files | 1,201 (1,148) | 29 directories under `boards/`, and now 16 more (§7.26 of the design, and `qemu_versal` for its CANFD in §7.35, `qemu_cortex_m33_ns` in Non-secure state in §7.40, three real boards on Renode in §7.47, `qemu_x86_lakemont` and `qemu_riscv64_hyp` in §7.48, `qemu_riscv64_fp`, `qemu_cortex_m33f` and `qemu_cortex_m55f` with floating point in §7.55, and seven real boards on QEMU in §7.62) |
+| Boards under `boards/qemu` | 22 | all of them but the 3 on Renode |
 | Real boards, run on Renode | (Renode 1.17.0 describes some 120 SoCs and 60 boards) | 3: `stm32f4_disco`, `nrf52840dk`, `hifive1_revb` (§7.47) |
 | Real boards, run on QEMU's models of whole boards | (QEMU 10.1.5's machines that are whole boards Zephyr has) | 11: `disco_l475_iot1`, `olimex_stm32_h405`, `stm32vl_disco`, `mps2_an521_cpu0`, `max78000fthr`, `rpi_4b` (§7.62), and `qemu_cortex_m3`, Zephyr's LM3S6965, `hifive_unleashed_u54`, `hifive_unleashed_e51`, `rpi_zero_2w` and `imx8mp_evk_a53` (§7.78); and `mps2_an385`, one of §7.62's, which since §7.78 is one of every feature's boards |
 | Architectures | 13 | 5 (`posix`, `x86`, `arm`, `arm64`, `riscv`), and now 3 more, and 32-bit `x86` |
-| Driver classes | 104 | 18 |
-| Kconfig symbols | 26,238 | 228 |
+| Driver classes, as directories of `drivers/` | 103 (102: `relay` is new) | 18, and now 55 of Zephyr's with at least one row below that isn't *absent* |
+| Kconfig definitions | 27,551 (26,238) | 228 symbols, and now 840 |
 
-Most of Zephyr's Kconfig symbols describe particular hardware: 8,790 are under `soc/`, 8,159 under `drivers/`
-and 3,189 under `boards/`. The numbers worth tracking are `kernel/` (184 symbols, 10 shared by name), `lib/`
-(246, 1) and `subsys/` (4,787).
+Definitions are lines that say `config` or `menuconfig` and a name, in `arch/`, `soc/`, `drivers/`, `boards/`, `kernel/`,
+`lib/` and `subsys/`; a symbol that several SoCs give a default is counted at each. Most describe particular hardware: 9,371
+are under `soc/`, 8,526 under `drivers/` and 3,251 under `boards/`. The numbers worth tracking are `kernel/` (190 symbols, of
+which Hermes had 10 by name and has 36), `lib/` (256; 1, now 26) and `subsys/` (5,004; now 222). A name in common isn't a feature
+in common: that's what the rows below are for.
 
 So this port can't and doesn't try to reach all of Zephyr. Everything below is in the order in which it can be
 shown to work.
@@ -46,6 +50,7 @@ shown to work.
 | `arm`, Cortex-M33 and M55 with their FPUs (`FPU`): `qemu_cortex_m33f`, `qemu_cortex_m55f` | `mps2-an505`, `mps3-an547` | `thumbv8m.main-none-eabihf`'s prebuilt `core` | runs: lazy stacking as on the M4F, in Secure state; MVE's VPR is in the hardware's frame, and nothing built uses MVE (§7.55) |
 | `riscv` in S-mode under OpenSBI (`RISCV_S_MODE_EXTERNAL_SBI`): `qemu_riscv64_opensbi`, `qemu_riscv64_opensbi_smp` | `virt`, `-bios default` | as `riscv` | runs (§7.72): the timer by SBI's TIME, IPIs by its IPI, harts started by HSM and the machine reset and turned off by SRST, through `PM_CPU_OPS_SBI`. One hart with user mode, paging and `MM`; four with paging and `MM` (§7.80) and no user mode |
 | `riscv` with the AIA (`RISCV_APLIC`, `RISCV_IMSIC`, `RISCV_AIA`): `qemu_riscv64_aia`, `qemu_riscv64_aia_smp` | `virt,aia=aplic-imsic` | as `riscv` | runs (§7.72), in M-mode: the APLIC in MSI mode to the first hart's IMSIC, and PCIe MSI-X written to it. APLIC direct mode, S-level AIA, lines to other harts, nesting with it *absent* |
+| `riscv` with page tables (`RISCV_MMU`), against Zephyr's own, which came with `0a305d74cff` on 2026-11-26, after Hermes's | `virt` | as `riscv` | runs: Sv32, Sv39 and Sv48, user mode, demand paging, and with SMP a shootdown, where Zephyr's is 64-bit only, has no demand paging, and marks its shootdown a TODO. What Zephyr's has and this doesn't is *absent*, planned for §7.107: user mode in a build with SMP (`RISCV_MMU` selects `ARCH_HAS_USERSPACE` only without it here), stack guards in supervisor mode (`RISCV_MMU_STACK_GUARD`), and ASIDs (`RISCV_MMU_ASID_BITS`) |
 | `riscv` with Sv48 (`RISCV_MMU_SV48`): `qemu_riscv64_sv48` | `virt` | as `riscv` | runs (§7.72): four levels, mappings past what Sv39 reaches, and `satp` probed for the mode. ASIDs *absent*: QEMU's TLB is flushed whole at every `satp` change, so they couldn't be shown |
 | `mips` | `malta`, 24Kc | `mipsel-unknown-none`; `core` from source | runs, with no user mode |
 | `sparc` | `leon3_generic` | `sparc-unknown-none-elf`; `core` from source; GNU ld, as LLD has no 32-bit SPARC | runs, with no user mode |
@@ -68,12 +73,15 @@ Still absent:
 - `qemu_cortex_r5`: Fedora's QEMU has no `arm-generic-fdt`, which is Xilinx's fork, and on `xlnx-zcu102`, which does
   have R5s and can start one with `-smp 6 -global xlnx-zynqmp.boot-cpu=rpu-cpu[0]`, the GIC isn't wired to them. Run,
   an R5 with a GIC set up and an SGI raised to itself takes no interrupt, and an R5 has no timer of its own either.
-  With no interrupts, nothing a port is responsible for can pass. Looked at again with this host's QEMU 10.1.5
+  With no interrupts, nothing a port is responsible for can pass there. Looked at again with this host's QEMU 10.1.5
   (§7.48): `xlnx-zynqmp.c` and `xlnx-versal.c` both connect their GIC's outputs to the A-profile CPUs alone and create
   the R5Fs with no interrupt line at all; `-machine none -cpu cortex-r5` starts one with nothing else, as no GIC,
   timer or UART is a device `-device` can add there; `virt` and `mps3-an536` refuse `-cpu cortex-r5`; QEMU has no
   Cortex-R4 or R7. `qemu_cortex_r52` (`mps3-an536`) runs, and is Armv8-R, with the PMSAv8 MPU, not an R5's PMSAv7, so it
-  shows nothing of an R5's port. Still absent.
+  shows nothing of an R5's port. That's QEMU. Renode 1.17.0, which the build has had since §7.47, wasn't looked at then, and
+  does model it: its `zynqmp.repl`, the SoC Zephyr's `qemu_cortex_r5` is, has two Armv7-R cores with a GIC of their own, and
+  `cortex-r8.repl` is Zephyr's `cortex_r8_virtual`. *Absent*, and could run on Renode, if its GIC does reach those cores, which
+  hasn't been tried (planned, §7.108).
 - `qemu_kvm_arm64` can't run on an x86 host. `qemu_arc`, `qemu_or1k`, `qemu_rx`, `qemu_tricore` and `qemu_hexagon`
   follow the table above.
 
@@ -83,13 +91,15 @@ Absent at the start: SMP (`SMP`, `MP_MAX_NUM_CPUS`, `SCHED_CPU_MASK`, IPIs, tick
 (`TICKLESS_KERNEL`, now ported: see below), per-priority time slices, stack canaries, thread-local storage, thread names and runtime
 statistics (`THREAD_RUNTIME_STATS`), object cores (`OBJ_CORE`), `k_mbox`, `k_fifo`/`k_lifo`/`k_stack`,
 `p4wq`, RTIO, `mem_blocks`, `onoff`, `notify`, `ring_buffer`, `spsc_pbuf`/`mpsc_pbuf`, hash maps, JSON, base64,
-COBS, red-black tree, bitarray, `timeutil`, `getopt`, POSIX and CMSIS-RTOS layers.
+COBS, red-black tree, bitarray, `timeutil`, `getopt`, POSIX and CMSIS-RTOS layers. Every one of these has a row under
+"Ported since" now, but stack canaries and the compiler's thread-local storage.
 
 ## Subsystems
 
 Absent at the start: networking (`net/ip`, L2s, sockets, DHCP, DNS, SNTP, MQTT, CoAP, HTTP, TFTP, WebSocket),
 CAN bus protocols and ISO-TP, Modbus, input, sensing, display, USB, Bluetooth, DFU and MCUmgr, coredump, retention,
-secure storage, `nvmem`, `kvss`, `mpipe`, IPC service, `dsp`, CPU frequency scaling.
+secure storage, `nvmem`, `kvss`, `mpipe`, IPC service, `dsp`, CPU frequency scaling. What of these is still absent is listed
+after "Ported since".
 
 ## Driver classes
 
@@ -100,6 +110,9 @@ memory protection, `power_domain`, `rtc`, `serial`, `spi`, storage (flash, SD, e
 **Ported from the next list.** *runs* is on QEMU's model of the thing, and the rest is said as it is. Everything here
 is off unless a devicetree asks for it, with a Kconfig symbol for the class and one per driver. See `docs/DESIGN.md` §7.28.
 
+In this file "every board" is `ALL_BOARDS` of `build/registry.bzl`, unless the row says how many: `qemu_riscv64`, `qemu_riscv32`,
+`qemu_arm64`, `mps2_an385`, `qemu_x86_64` and `native_sim`, which every feature's tests run on. That's six of 67, not all of them.
+
 | Class | Driver | Label | Against |
 |---|---|---|---|
 | `pcie` | Walking the hierarchy: bridges numbered, windows set, regions placed, capabilities | *runs* | `q35` and `virt`: `pcie-root-port`, `pcie-pci-bridge`, `edu` behind both |
@@ -109,18 +122,18 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `can` | `can_loopback` | *runs* | Every board, and all software, with CAN FD too |
 | `can` | CAN FD (`CAN_FD_MODE`), RX timestamps (`CAN_RX_TIMESTAMP`), data phase timing, capabilities | *runs* | Versal's CANFD and the loopback controller. §7.35 of the design |
 | `sensor` | `tmp105`, `tmp421`, `lsm303dlhc` magnetometer | *runs* | QEMU's models, on its SBCon, with values set by QOM |
-| `sensor` | `bme280`, `lis3dh`, `sht3x`, `ina219` | *model* | Emulators by the same hand on a simulated bus, on every board. Not claimed to work on a part |
-| `sensor` | `lsm6dso`, an accelerometer and gyroscope with a FIFO | *model* | An emulator by the same hand, on the simulated SPI controller, on every board. Without its own FIFO timestamps, or its motion and tap engines |
-| `sensor` | SPI for `bme280`, `lis3dh` and `lsm6dso` | *model* | `hermes,sim-sensor-spi`, with chip selects on GPIO pins that the emulators see, on every board |
-| `sensor` | `sensor_trigger_set`: data ready, threshold, FIFO watermark and full, from a part's interrupt line to a thread | *model* | Emulators driving a simulated GPIO port's lines, on every board. A simulated port calls back in the thread that moved the line, not an interrupt. *absent* on QEMU: no sensor model's line can be wired to a GPIO controller from the command line. No motion trigger |
+| `sensor` | `bme280`, `lis3dh`, `sht3x`, `ina219` | *model* | Emulators by the same hand on a simulated bus, on every board. Not claimed to work on a part. Renode 1.17.0 has a `BME280`, and other parts Zephyr has drivers for and Hermes doesn't (`LIS2DW12`, `ADXL345`, `SHT45`, `INA228`, `HS3001`, `TMP108`), which could be strangers once a Renode SoC's I2C controller has a driver here (planned, §7.124). It has none of the other three |
+| `sensor` | `lsm6dso`, an accelerometer and gyroscope with a FIFO | *model* | An emulator by the same hand, on the simulated SPI controller, on 52 boards. Renode has a model of the part, FIFO and all (`LSM6DSO_IMU`), that this hasn't met: that needs an SPI controller's driver on one of Renode's SoCs (planned, §7.124). Without its own FIFO timestamps, or its motion and tap engines |
+| `sensor` | SPI for `bme280`, `lis3dh` and `lsm6dso` | *model* | `hermes,sim-sensor-spi`, with chip selects on GPIO pins that the emulators see, on 52 boards |
+| `sensor` | `sensor_trigger_set`: data ready, threshold, FIFO watermark and full, from a part's interrupt line to a thread | *model* | Emulators driving a simulated GPIO port's lines, on 52 boards. A simulated port calls back in the thread that moved the line, not an interrupt. *absent* on QEMU: no sensor model's line can be wired to a GPIO controller from the command line. No motion trigger |
 | `sensor` | `sensor_read` and decoders: raw, timestamped buffers, a FIFO's worth at a time | *model* | Against the same emulators. Synchronous, with no RTIO backend and no `SENSOR_STREAM` submission: `hermes::sensor::Stream` stands in. Timestamps are as fine as the kernel's tick |
 | `adc` | Xilinx XADC | *runs*, in its interface | `xilinx-zynq-a9`. QEMU's converts nothing, so the values are put in its registers by the test |
 | `adc` | `adc_emul` | *runs* | Every board, and all software |
 | `dac` | `dac_emul` | *runs* | Every board, and all software. QEMU has no DAC that does anything |
 | `pwm` | SiFive | *runs* | `sifive_u`, its counter and compares. There's no output to look at |
 | `pwm` | Fake, that remembers | *runs* | Every board, and all software |
-| `pwm` capture | Period, pulse or both, single or continuous, to a callback; `capture_cycles` waiting for one | *model* | The emulator, fed edges or its own output, on every board. No timer QEMU has can capture an input |
-| `qdec` | A class of its own, with an emulator whose lines software moves: count, rotation from the index, rpm | *model* | Every board. Zephyr's are sensors; here it's two channels short of being one |
+| `pwm` capture | Period, pulse or both, single or continuous, to a callback; `capture_cycles` waiting for one | *model* | The emulator, fed edges or its own output, on 52 boards. No timer QEMU has can capture an input |
+| `qdec` | A class of its own, with an emulator whose lines software moves: count, rotation from the index, rpm | *model* | 52 boards. Zephyr's are sensors; here it's two channels short of being one |
 | `gnss` | NMEA 0183 (GGA, RMC, GSV, GSA) and u-blox UBX (NAV-PVT, NAV-SAT, ACK, CFG-RATE and CFG-MSG), `hermes::gnss` on the console's input | *runs*, against published sentences and pyubx2's frames on the host, and a Python-generated stream down the console's UART | 37 boards. No receiver: the console stands in for a second UART. No CFG-VALSET |
 | `mbox` | BCM2835 | *runs* | `raspi3b`, its property channel and QEMU's model of the firmware |
 | `mbox` | On an ivshmem doorbell, `MBOX_IVSHMEM` (not in Zephyr), with Zephyr's `register_callback` and `set_enabled` now in the class | *runs* | QEMU's `ivshmem-doorbell` between two machines: channel `n` is vector `n`, the other machine found through a table in the shared memory. §7.65 |
@@ -132,7 +145,7 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `display` | virtio's GPU | *runs* | `virtio-gpu`, on both transports, read back by `screendump` |
 | `display` | `bochs-display`, by the Bochs VBE registers, in RGB565 or XRGB8888 (not in Zephyr) | *runs* | `bochs-display` on `virt` and `q35`, its screen held to golden images by QMP's `screendump`. QEMU's standard VGA has the same registers and hasn't been tried. No blanking. §7.45 |
 | `display` | `PIXEL_FORMAT_RGB_565` | *runs* | `bochs-display` at 16 bits. `MONO01` and `ARGB_8888` are *model*: the GUI draws them on the host, and no display here takes them |
-| `input` | A virtio tablet, as a pointer | *runs* | `virtio-tablet`, on both transports, by QMP's `input-send-event`, through the GUI. Its axes' range is taken to be QEMU's, not read from `ABS_INFO`. Touchscreen controllers are *absent*: QEMU has none |
+| `input` | A virtio tablet, as a pointer | *runs* | `virtio-tablet`, on both transports, by QMP's `input-send-event`, through the GUI. Its axes' range is taken to be QEMU's, not read from `ABS_INFO`. Touchscreen controllers are *absent*: QEMU has none, but Renode has an `FT5336` on its `stm32f7_discovery-bb`, Zephyr's `input_ft5336`, which could run (planned, §7.124) |
 | `ps2` | Intel 8042 (`PS2`, `PS2_I8042`, `intel,i8042`, its ports `intel,i8042-port`): Zephyr's class, `config`, `write`, `read`, `enable_callback`, `disable_callback`, on a controller Zephyr has no driver for (its are embedded controllers': `PS2_XEC`, `PS2_NPCX`, `PS2_IT51XXX`) | *runs*, beyond Zephyr | QEMU's `i8042` on `q35`, 64- and 32-bit, both ports by their interrupts, ISA's lines 1 and 12: bytes written to QEMU's keyboard and mouse and their answers read, a key's codes to a callback. A controller with one port, one that resets its configuration at self-test, fails a test or never answers, and an interrupt between a byte's being taken and handed over *model*. Off unless an overlay turns the node on. §7.81 |
 | `input` | A keyboard on a PS/2 port (`INPUT_PS2_KEYBOARD`, `hermes,ps2-keyboard`); Zephyr has none on its `ps2` class | *runs*, beyond Zephyr | QEMU's PS/2 keyboard on `q35`, keys pressed from the monitor: scan code set 2, prefixed keys, Print Screen and Pause, keys held together. A byte damaged on the wire *model*. Typematic rate and LEDs *absent*. §7.81 |
 | `input` | A mouse on a PS/2 port (`INPUT_PS2_MOUSE`, `hermes,ps2-mouse`); Zephyr has none | *runs*, beyond Zephyr | QEMU's PS/2 mouse on `q35`, by QMP's `input-send-event`: movement, three buttons, and the wheel after the IntelliMouse knock. A packet left unfinished ends after half a second. A mouse without a wheel, a stream joined part way, a byte damaged on the wire, and something other than a mouse there *model*. Five buttons *absent*. §7.81 |
@@ -140,7 +153,7 @@ is off unless a devicetree asks for it, with a Kconfig symbol for the class and 
 | `i2s` | virtio's sound device | *runs* | `virtio-sound`, on both transports, by interrupt. Playing recorded by `-audiodev wav` and checked on the host. Capture *runs* only against `-audiodev none`'s silence: nothing here can feed QEMU a signal to capture |
 | `i2s` | `hermes,i2s-emul` | *runs* | Every board, and all software: a loopback, and nothing about timing |
 | `audio_codec` | Volume and mute, in software, on each device | *runs* | QEMU's sound device has no controls to send them to |
-| `audio/dmic` | | *absent* | Nothing in QEMU captures |
+| `audio/dmic` | | *absent* | Nothing in QEMU captures. Renode's nRF52840 has its PDM (`NRF52840_PDM`), so it could run there, if that can be fed samples, which hasn't been tried (planned, §7.123) |
 | `otp` | SiFive | *runs* | `sifive_u`, with `serial=` |
 | `bbram` | CMOS RAM | *runs* | `q35`, across a reset |
 | `mdio` | Cadence GEM | *runs* | `sifive_u`'s PHY |
@@ -202,18 +215,20 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | `USERSPACE` with `SMP`: each CPU's memory domain, `arch_mem_domain_*` on every CPU in the domain, the TLB shootdown (`z_x86_tlb_ipi`) | `hermes::domain` per CPU, its `shootdown`; `MemProtect::reload` and `retire` | *runs* | `qemu_arm64_smp`, `qemu_x86_64_smp`, `qemu_riscv64_smp` (PMP per hart) and `qemu_cortex_a15_smp`: `tests/user`, `tests/user_smp`, `tests/loader`, and `tests/user_sync` on one CPU. A shootdown is a reload of the domain's new root or PMP entries, waited for before the old tables go: no ASIDs, no TLBI IS. §7.60 |
 | `MMU` and `DEMAND_PAGING` with `SMP`: `kernel/mmu.c` under `z_mm_lock`, a frame's busy and pinned flags, a fault on a page another CPU is bringing in, arm64's SMP fast path (`a176436fcf0`), `k_mem_page_out` under a writer on another CPU | `MM` and `DEMAND_PAGING` with `SMP`: `mm::forget_elsewhere` on `smp::shootdown`, `TableSink::exchange` and `compare_exchange`, `PageMapper::change_page`, `kcore::paging::spurious` | *runs* | `qemu_x86_64_smp`, `qemu_arm64_smp`, `qemu_cortex_a15_smp` and `qemu_riscv64_opensbi_smp`, four CPUs each: all of `tests/mm`, and `paging_smp` with Zephyr's `test_smp_concurrent_fault_race` and `test_smp_page_out_race` and its touch cases on every CPU at once, under LRU and NRU; a page unmapped or made read-only under a writer on another CPU, or under a thread moved between CPUs meanwhile; a page whose permissions change found by another CPU throughout. An entry is swapped atomically where MMUs write to it, and changes in place but for another kind of memory, and every other CPU reloads its map, and so forgets the page, before the frame is reused: a whole TLB each time, no ASIDs, and `TLBI IS` only for a change of memory's kind. User mode with it on three; RISC-V's S-mode has none with SMP. §7.80 |
 | `k_fifo`, `k_lifo`, `k_mbox` | `sync::fifo`, `sync::Mailbox` | *runs* | `tests/libs` |
+| `k_stack` | `sync::Stack` | *runs* | `tests/kernel:sync_primitives`, and polled by `k_poll` in `tests/services` |
+| `ring_buffer`, `spsc_pbuf`, `mpsc_pbuf` | `hermes::buf` | *runs* | `tests/services:buf`, filled from an interrupt and emptied by a thread |
 | `lib/os/onoff`, `sys_notify`, `lib/mem_blocks`, `OBJ_CORE` | `onoff`, `notify`, `mem_blocks`, `obj_core` | *runs* | `tests/libs` |
 | `lib/os/p4wq` | `hermes::p4wq` | *runs* | Declared threads, and a fixed queue |
 | `k_thread_suspend`, `_resume`, `k_wakeup`, `k_thread_priority_set` | `Thread::suspend`, `resume`, `wakeup`, `set_priority` | *runs* | Across CPUs too. A priority change keeps what a mutex lends |
 | `HW_STACK_PROTECTION`: `ARM_STACK_PROTECTION`, `BUILTIN_STACK_GUARD`, `MPU_STACK_GUARD`, `MPU_STACK_GUARD_MIN_SIZE_FLOAT`, `PMP_STACK_GUARD`, `PMP_STACK_GUARD_MIN_SIZE` | PSPLIM on Armv8-M; an MPU region on Armv7-M; a PMP entry under `mstatus.MPRV` on RISC-V in machine mode | *runs* | A thread's overflow faults at its stack's bottom, on 3 + 4 + 4 boards, where without it `STACK_SENTINEL` finds it later (`tests/arch_conformance:stack_guard_*`). Kernel threads only: user threads' kernel stacks, Cortex-R52's MPU, arm64 (`ARM64_STACK_PROTECTION`, `ARM64_SAFE_EXCEPTION_STACK`, §7.72) and RISC-V in S-mode *absent*. `MEM_DOMAIN_ISOLATED_STACKS` and `ARM64_PMUV3` *absent* (§7.72). §7.53 |
 | `THREAD_NAME`, `INIT_STACKS`, `THREAD_RUNTIME_STATS` | The same options, and `thread::name`, `stack_unused`, `runtime_stats` | *runs* | And in the shell |
-| Per-thread data | `thread::local::ThreadLocal` | *runs* | Not compiler TLS, which stable Rust doesn't have |
+| Per-thread data | `thread::local::ThreadLocal`, `THREAD_LOCAL_VALUES` | *runs* | Not Zephyr's `THREAD_LOCAL_STORAGE`, which is the compiler's `__thread` and *absent*: `#[thread_local]` isn't in stable Rust, and C's side is planned, §7.114. The symbol had Zephyr's name until §7.82 |
 | `k_thread_create` from the heap | `thread::dynamic` | *runs* | |
 | Per-thread and per-priority slices, `TIMESLICE_PER_THREAD`, `TIMESLICE_PRIORITY`, with `SMP` too | `thread::slice` | *runs* | Each CPU charges its own thread's own length: `tests/smp:slices`, three CPUs at once. An expiry function runs on the boot CPU, in the timer's interrupt, where Zephyr's runs on the thread's CPU. §7.70 |
-| Meta-IRQ threads, `NUM_METAIRQ_PRIORITIES` | `kcore::metairq`, the scheduler | *runs* | Preempting cooperative and locked threads, going back to the thread taken from, and with SMP no other CPU taking it: every board, four SMP boards, and kcore's model of several CPUs. Not with `SCHED_FIFO`. §7.70 |
+| Meta-IRQ threads, `NUM_METAIRQ_PRIORITIES` | `kcore::metairq`, the scheduler | *runs* | Preempting cooperative and locked threads, going back to the thread taken from, and with SMP no other CPU taking it: 59 boards, six SMP boards, and kcore's model of several CPUs. Not with `SCHED_FIFO`. §7.70 |
 | Triggered work, `k_work_poll_init`, `_submit`, `_submit_to_queue`, `_cancel` | `hermes::poll::TriggeredWork` | *runs* | Every board. Its events' states are as looked at when the wait ends: nothing's taken, as for `poll`. §7.70 |
 | `k_work_queue_config.no_yield`, `SYSTEM_WORKQUEUE_NO_YIELD`, `WORKQUEUE_WORK_TIMEOUT`, `SYSTEM_WORKQUEUE_WORK_TIMEOUT_MS` | `hermes::workq::WorkQueueConfig`, `WorkQueue::overran` | *runs* | A queue now yields between items, as Zephyr's do. An item over its time is printed and its queue's thread ended, from the timer's interrupt. Not on the simulator, where no time passes while a thread runs. Zephyr's dedicated-workqueue template is *absent*. §7.70 |
-| `k_heap`: `K_HEAP_DEFINE`, `k_heap_alloc` and `_aligned_alloc` and `_calloc` with a timeout, `k_heap_realloc`, `k_heap_free`; `sys_heap_runtime_stats_get`, `_reset_max` | `hermes::kheap`, `k_heap_define!` | *runs* | Every board. Statistics are always kept, so `SYS_HEAP_RUNTIME_STATS` would change nothing and isn't added. §7.70 |
+| `k_heap`: `K_HEAP_DEFINE`, `k_heap_alloc` and `_aligned_alloc` and `_calloc` with a timeout, `k_heap_realloc`, `k_heap_free`; `sys_heap_runtime_stats_get`, `_reset_max` | `hermes::kheap`, `k_heap_define!` | *runs* | 44 boards. Statistics are always kept, so `SYS_HEAP_RUNTIME_STATS` would change nothing and isn't added. §7.70 |
 | `sys_multi_heap`, `MULTI_HEAP` | `hermes::kheap::multi` | *runs* | Every board, with a chooser by number. §7.70 |
 | `SYS_HEAP_HARDENING_BASIC`, `_FULL`, `_EXTREME` | `kcore::heap::Hardening` | *runs* | Canaries in each chunk, checked on free and realloc; a write past the end stops the kernel at the free, on every board. `_NONE` and `_MODERATE` would change nothing here, and `SYS_HEAP_CANARIES_RANDOM` is *absent*: the canary is the chunk's place and size, mixed. §7.70 |
 | `DEVICE_DEPS`: `device_required_handles_get`, `device_supported_handles_get` | `device::required`, `supported`, `order_violations` | *runs* | From edtlib's dependencies; a device that starts before what it requires is printed at boot. `DEVICE_DEPS_DYNAMIC` and injected handles are *absent*. §7.70 |
@@ -257,7 +272,7 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | `PROMETHEUS`: Prometheus metrics | | *absent* | Not started in §7.75; a candidate for a later round |
 | `NET_ZPERF`: zperf | | *absent* | Not started in §7.75; a candidate for a later round |
 | Modbus TCP | `net::modbus` | *runs*, against pymodbus | pymodbus 3.16.2's client on the PLC by function codes 1 to 6, 15 and 16 and its exceptions, and the image's client on pymodbus's server, on four boards |
-| Modbus RTU | `kcore::modbus` | *model* | Known CRCs. There's nothing on a serial line to talk to |
+| Modbus RTU | `kcore::modbus` | *model* | Known CRCs. QEMU's second `-serial` could carry one to pymodbus's RTU, and doesn't yet |
 | `PTP`: an ordinary clock, BMCA, E2E delay, two-step Sync, in UDP over IPv4 (`PTP_UDP_IPv4_PROTOCOL`) and on Ethernet (`NET_L2_PTP`) | `kcore::ptp`, `hermes::ptp` | *runs*, against linuxptp's `ptp4l` | linuxptp 4.2, built from source by Bazel, on a tap device: the image follows it as grandmaster, then serves time to a second `ptp4l` as slave, which measures it. Four boards. Software timestamps at both ends. One port, ordinary clock only; no unicast, IPv6, management or boundary clock. §7.42 |
 | `NET_GPTP`: 802.1AS-2020, Pdelay, P2P, asCapable, Follow_Up information and path trace | `Config::GPTP` | *runs*, against `ptp4l` with linuxptp's `gPTP.cfg` | The same, but with a neighbour delay threshold of 10 ms rather than 800 ns, which software timestamps on QEMU don't meet. One domain; no `syncReceiptTimeout` |
 | `PTP_CLOCK`, `ptp_clock_get`, `_set`, `_adjust`, `_rate_adjust` | `hermes::ptp_clock` | *runs* | A software clock over the system timer's counter, or with `NET_PKT_TIMESTAMP` a device's own, below |
@@ -269,7 +284,7 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | UDS, ISO 14229-1: not in Zephyr | `hermes::uds` | *runs*, the server against a tester on Linux's ISO-TP, and against its own client | Sessions, S3, security access with a pluggable algorithm, data by identifier, routines, reset, response pending, and downloads into a flash partition. The client's only met this server. §7.35 |
 | SAE J1939: not in Zephyr | `hermes::j1939` | *runs*, against itself and Linux's `CAN_J1939` | Address claiming with contention, BAM and RTS/CTS. Linux's is a stranger for the transport protocol only, as its addresses here are static |
 | `drivers/lin.h` | `kcore::lin` | *model* | Schedule tables, master and slaves, both checksums, over a UART abstraction. The protocol, not a controller class like Zephyr's, and there's no LIN bus to run on |
-| `TICKLESS_KERNEL`, `sys_clock_set_timeout` | `CONFIG_TICKLESS_KERNEL`, a one-shot `Timer::set_alarm` on every timer | *runs* | Every board, SMP ones too: an idle second is 1 to 4 timer interrupts, and without the symbol one a tick. `tests/timing:tickless`, `tickful`. See `docs/DESIGN.md` §7.31 |
+| `TICKLESS_KERNEL`, `sys_clock_set_timeout` | `CONFIG_TICKLESS_KERNEL`, a one-shot `Timer::set_alarm` on every timer | *runs* | 65 boards, SMP ones too: an idle second is 1 to 4 timer interrupts, and without the symbol one a tick. `tests/timing:tickless`, `tickful`. See `docs/DESIGN.md` §7.31 |
 | `cortex_m_systick`, tickless | `drivers/src/timer/systick.rs` over `kcore::clock::Reloading` | *runs*, and *model* for what QEMU can't be made to do | Six M boards. A host held up across a reload is tested only against the model, in `kcore`'s tests |
 | `apic_timer`, one-shot | The LAPIC as alarm, the TSC as clock, measured against it at boot | *runs* | `q35` on 32 and 64 bits, and with 4 CPUs. Zephyr's `apic_tsc` TSC-deadline mode is *absent*: QEMU's TCG doesn't offer it |
 | nRF TIMER as the system timer | `drivers/src/timer/nrf_timer.rs`, free-running with a capture and a compare | *runs* | `microbit`. Zephyr uses the RTC, which QEMU's nRF51 hasn't got |
@@ -294,9 +309,9 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | `subsys/dsp` | `hermes::dsp`: Q15/Q31, FIR, biquads, real FFT, Goertzel, mixer, rate converter, oscillator | *runs* | Host tests against NumPy with stated bounds; `samples/synth` on 41 boards, in fixed point on those with no FPU |
 | SBUS, as Zephyr's `input_sbus` reads it; CRSF | `kcore::rc`, `hermes::rc` on the console's input | *runs*, against streams `tools/flight_frames` makes from the protocols' descriptions, fed by the host | 39 boards. The line's rate, parity and inversion are a UART's, which QEMU doesn't model, so only the bytes are shown. PPM from PWM capture is *model* |
 | DShot, OneShot125, OneShot42, Multishot (not in Zephyr) | `kcore::esc`, `hermes::esc` | Analog ones *runs* on QEMU's SiFive PWM, by its registers; DShot *model* | DShot's frames, DMA burst buffers and bidirectional GCR answers are held to the protocol's own example and a model of the line. No timer here has DMA to its compares |
-| MAVLink 2 (not in Zephyr) | `kcore::mavlink`, messages generated from MAVLink's XML by `tools/mavgen` | *runs*, against pymavlink 2.4.50's frames on every board, and a Python ground station in `tools/net_peer` over slirp | Signing, with replays refused. Version 1 read, not written. No serial transport, no routing |
+| MAVLink 2 (not in Zephyr) | `kcore::mavlink`, messages generated from MAVLink's XML by `tools/mavgen` | *runs*, against pymavlink 2.4.50's frames on 52 boards, and a Python ground station in `tools/net_peer` over slirp | Signing, with replays refused. Version 1 read, not written. No serial transport, no routing |
 | DroneCAN, UAVCAN v0 (not in Zephyr) | `kcore::can::dronecan`, `hermes::dronecan` | *runs*, against itself | Two nodes on `can_loopback` on 39 boards, and across QEMU's two SJA1000s on q35 and virt. Encoding held to pydronecan 1.0.27's frames on the host. NodeStatus, GetNodeInfo, ESC RawCommand only |
-| Failsafe (not in Zephyr) | `kcore::failsafe`, `hermes::failsafe` on `task_wdt` | *runs* | Hold, land and stop on a lost link, a receiver's flag or lost GNSS; stop on a late loop from the watchdog's interrupt. Every board |
+| Failsafe (not in Zephyr) | `kcore::failsafe`, `hermes::failsafe` on `task_wdt` | *runs* | Hold, land and stop on a lost link, a receiver's flag or lost GNSS; stop on a late loop from the watchdog's interrupt. 52 boards |
 | Software crypto (mbedTLS's or PSA's): SHA-2, HMAC, HKDF, AES-GCM, ChaCha20-Poly1305, X25519, Ed25519, ECDSA P-256 verify, and P-256 signing for the Secure image | `hermes::crypto`, from RustCrypto's and dalek's crates | *runs* | Against the RFCs' and NIST's vectors on all 37 boards, SPARC's big end included; Ed25519 and P-256 not on the two with 16 KiB of RAM. Not checked for timing anywhere |
 | `CSPRNG_ENABLED`, `sys_csrand_get`, `TEST_RANDOM_GENERATOR` | `CSPRNG`, `crypto::rng`, the same | *runs* | HMAC-DRBG, against NIST's DRBGVS, seeded by virtio-rng on PCI and MMIO. Refuses with no entropy device |
 | TLS 1.3 on sockets (`NET_SOCKETS_SOCKOPT_TLS`) | `NET_TLS`, `net::tls::TlsStream` | *runs*, against OpenSSL | Python's `ssl`, both as server and as client, on four boards. Two AEAD suites, X25519, Ed25519 and P-256 certificates, no RSA, no resumption. RFC 8448's trace on the host |
@@ -358,7 +373,7 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | CANopen LSS (CiA 305), TIME, SDO client, `CANOPENNODE_LEDS`, program download (CiA 302) | | *absent* | An SDO client for expedited and segmented transfers only, in kcore, for tests and the sample |
 | EtherCAT master (not in Zephyr) | `ETHERCAT`, `kcore::ethercat`, `hermes::ethercat` | *runs*, against this repository's own simulator of ETG.1000's slaves | `tools/ethercat_sim`, on QEMU's `-netdev socket` to virtio-net, on the four boards that have it and on the MMIO transport. Scan, SII, the state machine, sync managers and FMMUs, LRW cycles held to the working counter, distributed clocks' delays and offsets. No real slave or third-party one has met it |
 | EtherCAT mailboxes, CoE, FoE, EoE, redundancy, DC's SYNC signals | | *absent* | Slaves with fixed process data on a line only |
-| `NET_L2_PPP`, `NET_PPP`: LCP with MRU, ACCM, magic number, PFC, ACFC and echo; PAP; CHAP-MD5; IPCP with DNS; RFC 1662's framing and FCS | `hermes::net::ppp`, `kcore::net::ppp`, the stack's point-to-point interfaces | *runs*, against our own Python PPP | `tools/modem_peer/ppp.py`, written from RFCs 1661, 1662, 1332, 1334 and 1994, as the host's pppd needs root for `/dev/ppp`. On the modem UART of 3 boards: ping, UDP of every byte value, a bad FCS dropped, Terminate and up again. Client side only; no IPV6CP, VJ compression or multilink |
+| `NET_L2_PPP`, `NET_PPP`: LCP with MRU, ACCM, magic number, PFC, ACFC and echo; PAP; CHAP-MD5; IPCP with DNS; RFC 1662's framing and FCS | `hermes::net::ppp`, `kcore::net::ppp`, the stack's point-to-point interfaces | *runs*, against our own Python PPP | `tools/modem_peer/ppp.py`, written from RFCs 1661, 1662, 1332, 1334 and 1994, as the host's pppd needs root for `/dev/ppp`. §7.77's Linux guest is root, so its pppd could be the other end, and isn't yet. On the modem UART of 3 boards: ping, UDP of every byte value, a bad FCS dropped, Terminate and up again. Client side only; no IPV6CP, VJ compression or multilink |
 | `MODEM_MODULES`, `MODEM_PIPE`, `MODEM_BACKEND_UART` | `hermes::modem::pipe`, `hermes::modem::uart` on `chosen { hermes,modem-uart }` | *runs* | QEMU's second `-serial`: COM2 on `qemu_x86_64`, `virt`'s second PL011 on `qemu_arm64`, UART 1 on `mps2_an385`, by its receive interrupt |
 | `MODEM_CHAT` | `hermes::modem::chat`, `kcore::modem::chat` | *runs*, against our own modem simulator | Requests, responses with arguments and wildcards, aborts, step and script timeouts, unsolicited lines |
 | `MODEM_CMUX`: 27.010's basic option | `hermes::modem::cmux`, `kcore::modem::cmux` | *runs*, against our own modem simulator | `tools/modem_peer/modem.py`, written from 27.010: SABM/UA, DISC, UIH, MSC both ways, CLD, a bad FCS dropped. No advanced option, FCon/FCoff or PN |
@@ -426,17 +441,23 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | `CMSIS_RTOS_V1` | | *absent* | |
 | Third-party C, unchanged | EEMBC's CoreMark 1.01, its Linux port with pthreads | *runs* | "Correct operation validated" on 5 boards, and its CRCs for 200 iterations on 38 (`samples/coremark`) |
 
-**Still absent, of `kernel/`, `lib/` and `subsys/`:** The sensing subsystem (`subsys/sensing`): its sensor manager and virtual sensors. `LOG_HEXDUMP`. DTLS, TLS 1.2, RSA, PSA's API beyond §7.40's subset (its API and key storage run, through the Secure image on `qemu_cortex_m33_ns`), and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
+**Still absent, of `kernel/`, `lib/` and `subsys/`:** The sensing subsystem (`subsys/sensing`): its sensor manager and virtual sensors. `LOG_HEXDUMP`. RSA in TLS, and resumption (TLS 1.2 and DTLS 1.2 run, §7.69). PSA's API beyond §7.40's subset (its API and key storage run, through the Secure image on `qemu_cortex_m33_ns`), and the rest of §7.27's list. Stack canaries and compiler TLS, which are nightly only.
 POSIX's signals, processes, cancellation, shared memory and asynchronous I/O, and CMSIS-RTOS v1: C runs on Hermes threads now, with POSIX's threads, synchronization, clocks, timers, message queues, files and sockets, and CMSIS-RTOS v2 (§7.46). USB device classes but CDC ACM, HID, mass storage (against the host of §7.44, §7.64), CDC ECM and NCM, DFU and the loopback class (against Linux's own drivers, §7.77): UAC2, UVC, MIDI 2.0 and HCI over USB. Bluetooth's BR/EDR and LE Audio (LE runs on Renode, §7.49, and Mesh on its advertising bearer, §7.74), Zephyr's own `secure_storage` for boards without TF-M (PSA's ITS and PS run, served by the Secure image), `nvmem`, `kvss` as a layer over stores, `mpipe`. The IPC service runs now, between two machines on ivshmem (§7.65), but for ICBMsg, `icmsg_me` and RPMsg-Lite. CPU frequency scaling is a *model* now (§7.48), and
 `CPU_FREQ_THERMAL_CAP` and `CPU_FREQ_POLICY_TIMING_NOISE`, with no thermal sensor here and no point to noise in an
 emulator, are absent. User mode on MIPS and SPARC: neither is cheap (§7.48). On 32-bit x86 it runs now (§7.52), and on Xtensa (§7.59), but for loadable modules there.
 
-**Still absent from that list:** `pinctrl`, as QEMU's models have no pins to move; `led_strip`, `crc` as a device class
-(`kcore::crc` is the library), `w1` and `i3c`, which QEMU only has as register stubs on Aspeed; `video`. (`ipm` runs on ivshmem now, §7.65.)
+**Still absent from that list:** `pinctrl` as a class (planned, §7.119): pins are set by each SoC's own code, `soc/stm32.rs`,
+`soc/max32.rs` and the SDHost driver, from the devicetree but with no states and no `pinctrl_apply_state`. QEMU can show one
+moved: on `raspi4b`, GPIO 48 to 53's function select takes the SD card from one host to the other (§7.68). `led_strip`; `crc`
+as a device class (`kcore::crc` is the library); `w1`, which no emulator here has a master or a part for; `i3c`, which QEMU only
+has as register stubs on Aspeed, but Renode has as `DesignWare_APB_I3C`, Zephyr's `i3c_dw`, on no platform of its own, so it could run
+there (planned, §7.132); `video`, which needs no camera for its software generator, or a UVC device for Linux (planned,
+§7.126). (`ipm` runs on ivshmem now, §7.65.)
 
 **No emulator here, so *model* at best:** `espi`, `peci`, `usb`'s real device controllers (`udc`; its host controllers run, §7.44, the device stack runs on a controller of usbredir's protocol against QEMU's usb-redir, §7.64, and Renode's nRF52840 USBD has no OUT path, §7.50), `usb_c`, `wifi`, `bluetooth`'s controllers but the nRF52's RADIO (which runs on Renode, §7.49), `lora`,
-`memc`, `mspi`, `mipi_dsi`, `mipi_dbi`, `fpga`, `xen`, and vendor parts of every class above. `modem` runs against our own simulator of 3GPP's AT commands and CMUX (§7.43), as no
-emulator here has a modem; every vendor's modem driver is absent.
+`memc`, `mspi`, `mipi_dsi`, `mipi_dbi`, `fpga`, `xen`, and vendor parts of every class above. `modem` runs against our own simulator of 3GPP's AT commands and CMUX (§7.43). Every
+vendor's modem driver is *absent*: QEMU has no modem, but Renode has Quectel's BG96, BC66 and BC660K, and Zephyr drives the first
+(`quectel,bg9x`), so that one could run there (planned, §7.124).
 
 ## Real boards, on Renode
 
@@ -486,12 +507,12 @@ boards do, but with `timing:host_rate`, which holds the kernel's clock to the ho
 | `entropy_max32` (`ENTROPY_MAX32_TRNG`), the MAX78000's TRNG | `entropy/max32.rs`, `adi,max32-trng` | *runs* | QEMU's TRNG as `entropy0`, disabled on the board for an image to enable; its gate in PCLKDIS1 *not checked*. §7.71 |
 | `rpi_4b`, `SOC_BCM2711` | `boards/rpi_4b`, `BOARD_RPI_4B` | *runs* | QEMU's `raspi4b`, as `qemu_cortex_a72`, but with Zephyr's console, the mini UART, by `ns16550` with a register shift of 2, and RAM from 0x200000. One CPU of four. The mini UART's baud rate is the firmware's. GPIO banks and BSC1, disabled for an image to enable: `GPIO_BCM2711` and `I2C_BCM2711` *run* (§7.71) |
 | `entropy_bcm2835_rng` and the BCM2711's RNG200 on `rpi_4b` | | *absent* | QEMU's `raspi4b` has no RNG; Zephyr's `brcm,bcm2835-rng` driver *runs* on `qemu_raspi3b` instead (§7.71) |
-| `qemu_cortex_m3`, TI's LM3S6965, `SOC_TI_LM3S6965` | `boards/qemu_cortex_m3`, `BOARD_QEMU_CORTEX_M3` | *runs*, what fits in 64 KiB | QEMU's `lm3s6965evb`, SysTick at the 12.5 MHz QEMU's RCC makes. The real boards' set but `sync_primitives` and CoreMark's CRC run, which don't fit. GPIO *absent*. §7.78 |
+| `qemu_cortex_m3`, TI's LM3S6965, `SOC_TI_LM3S6965` | `boards/qemu_cortex_m3`, `BOARD_QEMU_CORTEX_M3` | *runs*, what fits in 64 KiB | QEMU's `lm3s6965evb`, SysTick at the 12.5 MHz QEMU's RCC makes. The real boards' set but `sync_primitives` and CoreMark's CRC run, which don't fit. GPIO *absent*, though Zephyr has a driver (`gpio_stellaris`) and QEMU's machine seven PL061s behind it, so it could run (planned, §7.130). §7.78 |
 | `uart_stellaris` (`UART_STELLARIS`) | `serial/stellaris.rs`, `kcore::stellaris_uart`, `ti,stellaris-uart` | *runs*, polled and by interrupts both ways | FIFOs on, where Zephyr's leaves them off. Overruns and line errors *model*: QEMU's PL011 never overruns from its chardev. RCGC1's gates and AFSEL's pins *not checked*: QEMU gates nothing. §7.78 |
 | `eth_stellaris` (`ETH_STELLARIS`) | `ethernet/stellaris.rs`, `kcore::ethernet::stellaris`, `ti,stellaris-ethernet` | *runs*, against `tools/net_peer`'s raw peer | ARP, ping, UDP, malformed frames and a flood on QEMU's `stellaris_enet`. A frame it doesn't take, a VLAN-tagged one say, skipped and the frames behind it kept; a length the FIFO can't hold empties it; RXINT masked until the frames are taken; RXER resets the FIFO and FOV is counted: *model*. The PHY's MII, *absent* in QEMU, so the link says up. TCP, IPv6 and DHCP don't fit in 64 KiB beside it. §7.78 |
 | `hifive_unleashed/fu540/u54`, `SOC_FU540_U54` | `boards/hifive_unleashed_u54`, `BOARD_HIFIVE_UNLEASHED_FU540_U54` | *runs* | QEMU's `sifive_u` with MSEL 11, from the L2 cache's memory, Zephyr's SRAM, 1.75 MiB of it, where Zephyr's devicetree says the whole 32 MiB range the part has 2 MiB behind, on hart 1 of five, the rest parked, as Zephyr's has no SMP. SiFive's GPIO, PWM, and SD over SPI on QSPI2 *run* on it. `FLOAT_HARD` *absent*. §7.78 |
 | `hifive_unleashed/fu540/e51`, `SOC_FU540_E51` | `boards/hifive_unleashed_e51`, `BOARD_HIFIVE_UNLEASHED_FU540_E51` | *runs* | The same, on hart 0, the E51, machine mode only, its PLIC context 0 and the CLINT's first timer. §7.78 |
-| `rpi_zero_2w`, `SOC_BCM2710` | `boards/rpi_zero_2w`, `BOARD_RPI_ZERO_2W` | *runs* | QEMU's `raspi3ap`, the nearest it has, the same BCM2837 and memory: `qemu_raspi3b`'s SoC with Zephyr's console, the mini UART, by `ns16550` with a register shift of 2, and RAM from 0x200000. One CPU, as Zephyr's. The BCM2835's RNG and mailbox and the SDHost *run* on it. GPIO *absent*: the BCM2711's driver's pulls aren't the BCM2835's. §7.78 |
+| `rpi_zero_2w`, `SOC_BCM2710` | `boards/rpi_zero_2w`, `BOARD_RPI_ZERO_2W` | *runs* | QEMU's `raspi3ap`, the nearest it has, the same BCM2837 and memory: `qemu_raspi3b`'s SoC with Zephyr's console, the mini UART, by `ns16550` with a register shift of 2, and RAM from 0x200000. One CPU, as Zephyr's. The BCM2835's RNG and mailbox and the SDHost *run* on it. GPIO *absent*: the BCM2711's driver's pulls aren't the BCM2835's. Zephyr has one of its own (`gpio_rpi_bcm283x`), and QEMU's `bcm2835_gpio` moves its outputs, so it could run (planned, §7.119). §7.78 |
 | `imx8mp_evk/mimx8ml8/a53`, `SOC_MIMX8ML8_A53` | `boards/imx8mp_evk_a53`, `BOARD_IMX8MP_EVK_MIMX8ML8_A53` | *runs* | QEMU's `imx8mp-evk`: GICv3, the generic timer at 8 MHz, UART4 as the console, RAM at 0xc0000000 as Zephyr's. On CPU 0, from EL3 with no firmware, so no PSCI: no reset. Zephyr's runs on CPU 3 beside Linux. GPT, GPIO, I2C, eCSPI, FEC, SDHCI and watchdogs *absent*. §7.78 |
 | `imx8mp_evk/mimx8ml8/a53/smp` | | *absent* | QEMU's `imx8mp-evk` starts at EL3 with no firmware, so nothing answers PSCI's CPU_ON; the port would have to be its own Trusted Firmware. §7.78 |
 | `uart_mcux_iuart` (`UART_MCUX_IUART`) | `serial/imx_iuart.rs`, `nxp,imx-iuart` | *runs*, polled, with its receive interrupt, and driven by interrupts (`irq_driven`) | QEMU's `imx.serial`. `UART_ASYNC_API` not had: a long line was lost on QEMU's model, the cause not found: *open*. The rate and errors *not checked*. §7.78 |
@@ -570,7 +591,37 @@ certified.
 
 ## Not attempted
 
-The roughly 1,100 boards with no emulator, and SoC support for them, less the three Renode runs and the seven QEMU runs above. With nothing to run a
+The roughly 1,100 boards with no emulator, and SoC support for them, less the 3 that run on Renode and the 12 on QEMU's models
+of whole boards, above. With nothing to run a
 board on, adding one here would claim more than it could show. Renode makes the line between the two its own list of SoCs, not
 QEMU's machines: its tree describes some 120 SoCs and 60 boards, many of them Zephyr's, and those are what could come next, one
 driver at a time.
+
+Everything else that's *absent* above could run on something, or be a *model*, and has a section of the design set aside for
+it. What follows can't here, each for a reason that would have to change first. The host is x86_64 with QEMU 10.1.5 and Renode
+1.17.0, and Rust is stable.
+
+| Of Zephyr's | What stops it |
+|---|---|
+| A real 802.11 MAC under `wifi` | No emulator has a radio or a Wi-Fi device, and this host's kernel has no `mac80211_hwsim`. `wifi_mgmt` over a simulated medium, as Zephyr's `drivers/wifi/hwsim` has it, or ESP-AT against our own simulator, is another matter (planned, §7.136) |
+| Bluetooth direction finding, Channel Sounding and Direct Test Mode; the 2M and Coded PHYs as signals | Renode's nRF52840 radio has no constant tone, no IQ samples and no test signal, and times every packet at 1M. The PHY update procedure could run (planned, §7.140) |
+| x86's CET: shadow stacks and IBT | QEMU's TCG has neither, and the host's CPU has none to lend KVM |
+| `NULL_POINTER_EXCEPTION_DETECTION_DWT`, `CORTEX_M_DWT` | QEMU's DWT has no comparators. Renode's counts cycles, and whether it also compares addresses isn't settled |
+| Armv8.1-M's PAC and BTI | `-Z branch-protection` is nightly Rust, and QEMU's Cortex-M55 has no PACBTI |
+| Cortex-R82 | In neither emulator: Zephyr runs it on Arm's FVP |
+| RISC-V's landing pads (Zicfilp) | rustc can only emit them on nightly, though QEMU has the extension |
+| Xen (`xen`, `XEN`, the `xenvm` board) | No Xen for arm64 on the host, and QEMU's own emulation of it is x86 KVM only |
+| ivshmem v2 (`IVSHMEM_V2`, `eth_ivshmem`) | Jailhouse's, and QEMU has version 1 |
+| `qemu_kvm_arm64` | KVM for Arm needs an Arm host |
+| `arc`, `openrisc`, `rx`, `tricore` | rustc has no target for any |
+| `hexagon` | rustc has a target, and the host no emulator: Fedora doesn't build `qemu-system-hexagon` |
+| Audio DSPs' classes: `dai`, `uaol`, `mm` | No ADSP in either emulator. Zephyr's run on Intel's own simulator |
+| Boards for Arm's FVPs, and `PM_CPU_OPS_FVP` | The FVPs aren't on the host |
+| Espressif's SoCs | Their QEMU is a fork that isn't installed, and Renode has little but their UART |
+| `ast2700_evb` | Zephyr's target is its boot MCU, and QEMU models the Cortex-A35 side |
+| `v2m_musca_b1` | QEMU's `musca-b1` boots from QSPI, and Zephyr's board from eFlash, which QEMU can't start from |
+| Stack canaries, compiler TLS, function instrumentation, sanitizers, and coverage on the target, for Rust | Nightly rustc only. `build/toolchains/core.bzl` does set `RUSTC_BOOTSTRAP=1`, to build `core` for four targets and nothing else, and taking that further is a decision for whoever owns the project. C's own versions are planned, §7.114 and §7.118 |
+
+RISC-V's CLIC (`RISCV_HAS_CLIC`) was thought to belong in that table, and doesn't: QEMU has none, but Renode has one
+(`CoreLocalInterruptController`), with preemption and priorities among its own tests. It's *absent*, and could run there. No
+section is set aside for it yet.

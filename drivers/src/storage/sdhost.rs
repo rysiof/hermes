@@ -1,7 +1,7 @@
 //! Broadcom's BCM2835 SDHost, as Zephyr's `sdhc_bcm2835_sdhost`. What it's told is
 //! `hermes_kcore::storage::sdhost`'s; what's here opens its registers, and first has the GPIO block route
 //! pins 48 to 53 to it, by their alternate function 0, which is what has the card on it rather than on the
-//! SoC's SDHCI: Zephyr does that by pinctrl, which no board here has.
+//! SoC's SDHCI. Zephyr does that by pinctrl, which there is no class for here.
 
 use crate::bus::Mmio;
 use hermes_dt::labels::sdhost as node;

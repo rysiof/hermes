@@ -1802,8 +1802,8 @@ cycle apart. `Arch::cycle_count` itself stays zero on QEMU's M3.
 with interrupts counted as whoever they interrupted, and anything shorter than a tick unseen.
 
 **Tracing** adds 12-byte records to a ring from the switch and interrupt paths, the newest pushing out
-the oldest, with the time from `timing`. There's no CTF, nothing else is hooked, and no tool decodes it:
-`Record::from_bytes` does that.
+the oldest, with the time from `timing`. `Record::from_bytes` decodes them. Zephyr's CTF, with a decoder on the host and more of the
+kernel hooked, came later: §7.76.
 
 ### 7.19 The M profile of 32-bit Arm
 
@@ -2626,8 +2626,8 @@ A full list of out-of-order pieces mustn't stop the very next byte from being ta
   - **L2**: all but Ethernet, PPP, which is §7.43's, and 802.15.4 with 6LoWPAN, §7.50's, with a native subset of Thread. Wi-Fi, CAN, OpenThread, virtual interfaces, LLDP, TSN, promiscuous mode, zero-copy. VLANs and a bridge are §7.75's. gPTP is §7.42's, on a device of its own.
   - **IP**: IPv4 autoconfiguration and address conflict detection, IPv6 privacy extensions, packet filters, traffic classes, DHCP's server, a shell. Forwarding, routes, NAT, PMTU discovery, `net_mgmt`'s address events and `conn_mgr` are §7.75's. IGMP, MLD and DHCPv6 are §7.66's.
   - **TCP**: selective acknowledgment, window scaling so windows stop at 64 KiB, timestamps and PAWS, keepalive, ECN. TIME-WAIT is 1.5 s rather than 2 MSL, as Zephyr's is by default, and a socket in it can be taken for a new connection if nothing else is free.
-  - **Sockets**: a POSIX-shaped API in Rust (C has BSD sockets on these now: §7.46, with `poll`, `select` and `getaddrinfo` since §7.66), TLS below 1.2, raw IP sockets, socketpair (packet sockets are §7.75's), socket services, offloading. TLS 1.3 is §7.37's, TLS 1.2 and DTLS 1.2 §7.69's. And **user mode**: none of this can be called from a user thread or a module.
-  - **Protocols**: LwM2M's client is §7.43's. QUIC, SSH, FTP, SOCKS, RTP, MQTT-SN, OCPP, WireGuard, zperf, Prometheus, LLMNR (mDNS and DNS-SD are §7.66's), and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will or credentials, and TLS only as §7.37 has it; CoAP is a client with no block-wise transfer or Observe; HTTP is one exchange per connection, with no HTTP/2 or chunked requests, and HTTPS only as a client; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
+  - **Sockets**: a POSIX-shaped API in Rust (C has BSD sockets on these now: §7.46, with `poll`, `select` and `getaddrinfo` since §7.66), RSA and resumption in TLS, raw IP sockets, socketpair (packet sockets are §7.75's), socket services, offloading. TLS 1.3 is §7.37's, TLS 1.2 and DTLS 1.2 §7.69's. And **user mode**: none of this can be called from a user thread or a module.
+  - **Protocols**: LwM2M's client is §7.43's, mDNS and DNS-SD are §7.66's, syslog and telnet §7.76's, and HTTP/2, an SSH server and WireGuard §7.79's. QUIC, an SSH client, FTP, SOCKS, RTP, MQTT-SN, OCPP, zperf, Prometheus, LLMNR, and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will or credentials, and TLS only as §7.37 has it; CoAP is a client with no block-wise transfer or Observe; HTTP/1.1 is one exchange per connection, with no chunked requests, and HTTPS only as a client; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
 
 **Limits.** The virtio driver polls, as all of virtio does, so the thread wakes every `CONFIG_NET_POLL_INTERVAL_MS` for as long as there's a device, and latency is about that, and what can come in is 8 frames per wake-up. §7.61's controllers interrupt as well, which wakes the thread at once, but it still looks every interval. `NET_MAX_CONTEXTS` sockets of each kind, each with its buffers all the time: with defaults that's about 130 KiB for TCP. Random numbers for sequence numbers, ports, DHCP and DNS IDs are `hermes::random`'s, which isn't cryptographic and is only as good as what seeded it, and a board with no entropy source seeds it with the clock: that's what RFC 6528 is meant to defend against, and without a real source it doesn't. Nothing here guards against an attacker who can see the traffic but TLS (§7.37), which is TCP only, and only for what's written to use it. A socket's `Event` is `FAILED` once and for ever, with what went wrong said by the next call. ICMP errors are never acted on, so a host saying a port is unreachable to UDP goes unheard, and TCP finds out by timing out. A neighbour that's stopped answering stays believed until its 60 s are up, as this has only "known" and "being asked", where RFC 4861 has reachability confirmation. Cortex-M0 can't have any of it, for want of both RAM and CAS. `native_sim` has only loopback, as it has no simulated Ethernet device, and a flood there would prove nothing, as time only passes when every thread is asleep.
 
@@ -2728,7 +2728,7 @@ list (`obj_core`). Then what can be asked about a thread (`thread::name`, `stack
 (`thread::dynamic`), and refusing a mutex wait that could never end (`CONFIG_MUTEX_DEADLOCK_DETECT`).
 
 **Slices that aren't all the same.** `CONFIG_TIMESLICE_PRIORITY` exempts the urgent, and `CONFIG_TIMESLICE_PER_THREAD` gives a thread or a level its own length and a thread a function to call as
-its slice ends. Neither is available with SMP, where each CPU keeps its own clock and goes by one length. A thread's slice starts over each time it gets the CPU back, as Zephyr's
+its slice ends. With SMP too since §7.70, each CPU charging its own thread's own length. A thread's slice starts over each time it gets the CPU back, as Zephyr's
 does, so **a more urgent thread that wakes more often than the slice is long stops those below it from ever taking turns**. Their tests found that the hard way: `join` looks once a tick, so workers below main never gave way.
 
 **Things to do to a thread.** `Thread::set_priority` changes a thread's own priority, by `base_priority` and `pi::propagate`, so lowering a thread that's holding a mutex someone's waiting on
@@ -2742,7 +2742,7 @@ and it's then at that item's priority until it's done, so that it can be preempt
 straight on to the most urgent left, before anything else below it runs.
 
 **ISO-TP and Modbus.** `isotp` is on the loopback CAN controller, two threads in one image, so it's only ever met itself. `net::modbus` is Modbus TCP on the sockets of §7.27, behind `CONFIG_MODBUS`, with both ends in
-one image. `kcore::modbus` has the specification's worked examples and RTU's CRCs. RTU has nothing on a serial line to talk to, and its 3.5-character gap isn't kept by anything yet, so it's *model*. Modbus TCP has since met pymodbus, both ways round: §7.42.
+one image. `kcore::modbus` has the specification's worked examples and RTU's CRCs. RTU had nothing on a serial line to talk to when this was written, and its 3.5-character gap isn't kept by anything yet, so it's *model*. Modbus TCP has since met pymodbus, both ways round: §7.42.
 
 **How this came to be here.** Most of this section's work was done twice, without either knowing, and the two were reconciled at the merge: where both had something, the one with the stronger tests stayed.
 
@@ -3657,15 +3657,15 @@ with QEMU forwarding a host port to the guest's DHCP address: unknown group, unk
 an image, one whose SHA-256 is wrong, erasing the revert's image.
 
 The client on the other end, `tools/mcumgr`, is from Zephyr's SMP documentation and RFC 8949 on Python's standard library, with its
-own tests against the RFC's appendix, and works as a command-line tool against a pty or UDP. It's the one stranger here for SMP: no
+own tests against the RFC's appendix, and works as a command-line tool against a pty or UDP. It's the one other end here for SMP, and by the same hand: no
 third-party MCUmgr client (`mcumgr`, `smpclient`, `smpmgr`) is on this host, so it's never been run against one, and the server has
 never met Zephyr's.
 
 **What isn't here.** Swap using move, overwrite-only, direct-XIP and multi-image are *absent*: one image, swapped through scratch,
 and run from RAM. Encrypted images, ECDSA and RSA signatures, `SEC_CNT` enforcement (it's carried and hashed, not compared),
 hardware rollback counters, measured boot and the shared-data boot record are *absent*. MCUmgr's filesystem, shell, statistics and
-settings groups, image slot info, SMP over Bluetooth or shell, and `"err"` group errors are *absent*. DFU over USB (`USB_DFU_CLASS`)
-has no USB device to run on: *absent*. The threat model is §7.37's, plus: anyone who can write flash can't make the bootloader run
+settings groups came with §7.76, SMP over DTLS with §7.69, and DFU over USB with §7.77. Image slot info, SMP over Bluetooth or shell,
+and `"err"` group errors are *absent*. The threat model is §7.37's, plus: anyone who can write flash can't make the bootloader run
 what the key's holder didn't sign, or an older version with `MCUBOOT_DOWNGRADE_PREVENTION`; they can always erase it, and nothing here
 stops a debugger, a fault injected into the check, or the build machine.
 
@@ -4495,7 +4495,7 @@ rest.
   SenML-JSON and text, with objects 0, 1, 3 and 3303, against Leshan, by slirp and through the modem.
 - *Model*: none of it is a model of a device: the modem is simulated, and labelled as ours wherever it's used. What
   the simulator doesn't do, no test does: real modems' URCs at odd moments, their quirks, power and reset lines.
-- *Absent*: DTLS, so LwM2M's security modes other than NoSec, and CoAPS; bootstrap; queue mode, SMS binding, Send,
+- *Absent*: LwM2M's security modes other than NoSec, and a PSK by DTLS since §7.69; bootstrap; queue mode, SMS binding, Send,
   composite operations, Create and Delete; LwM2M-JSON, CBOR and SenML-CBOR; block-wise transfer, so a read must fit
   in one datagram of 1152 bytes; PPP as the end that authenticates, PPP's server side, IPV6CP, Van Jacobson
   compression, multilink, callback, LCP's Max-Failure; CMUX's advanced option, flow control by FCon and FCoff, and
@@ -7057,7 +7057,7 @@ servers for C's sockets.
 | DHCPv6: IA_PD | the same | the same | a server here, its messages by scapy's DHCPv6 layers | *runs*, against our own server |
 | DHCPv6: rebinding, the lease ending, NoBinding, Request given up on | the same | the same | | *model* |
 | `poll`, `select`, a nonblocking `connect`, `SO_ERROR`, `getaddrinfo` | `lib/c/src/posix/{poll, netdb, socket}.rs` | `ZVFS_POLL`, `ZVFS_POLL_MAX`, `ZVFS_SELECT` | Python's servers and Linux's TCP, dnsmasq for names | *runs* |
-| DTLS, TLS 1.2, `LWM2M_DTLS_SUPPORT` | | | | *absent* |
+| DTLS, TLS 1.2, `LWM2M_DTLS_SUPPORT` | | | | *absent* then; they run since §7.69 |
 
 **The link.** slirp drops multicast and has no DHCPv6, so all of this is on §7.42's tap device: the run moves into a
 user and network namespace of its own (`tools/qemu_runner/tap_peer.py`), where it can make `tap0` with no privileges,
@@ -10282,9 +10282,8 @@ contract early, and x86_64 has the most complicated boot.
 
 ## 16. Implementation status
 
-The test suite is 2,617 targets, and passes from a clean clone in the `ci/Containerfile`
-image. The GitHub Actions workflow itself has not yet run on GitHub, since the repository
-has no remote. Nothing has run on physical hardware.
+The test suite passed from a clean clone in the `ci/Containerfile` image when it was 2,617 targets. The
+GitHub Actions workflow itself has not yet run on GitHub. Nothing has run on physical hardware.
 
 | Phase (§12) | State |
 |---|---|
@@ -10350,7 +10349,7 @@ has no remote. Nothing has run on physical hardware.
 - **A clean container found what a developer machine hid**: a missing `libstdc++`.
 
 Beyond those targets, `ci/config_matrix.sh` runs them with features turned off, and
-`ci/mutation_test.py` breaks each of 712 protections and behaviours and checks that a test fails.
+`ci/mutation_test.py` breaks each of over 3,100 protections and behaviours, one at a time, and checks that a test fails.
 
 ### What the merged paging and DMA work found
 
@@ -10454,12 +10453,13 @@ Each of these passed every test on its own branch, and only showed up in the ful
 - QEMU's EEPROMs have no pages or write cycle, and it's only its model of the PL061 that's met the GPIO driver.
 - Sensor triggers have only come from simulated ports, whose callbacks run in the thread that moved the line,
   and only from emulators of the parts. Their timestamps are as fine as the kernel's tick.
-- PCI support covers bus 0 and INTx isn't routed: the IOAPIC driver does edge-triggered, active-high pins only.
-  Masking one of those at the controller while its device has something to say can lose the interrupt: an edge
+- PCI's INTx isn't routed by the walk of §7.28 or by the virtio drivers of the time, which look on bus 0: a node in the devicetree
+  says where the slot's line comes in. The IOAPIC driver does edge-triggered, active-high pins only, which QEMU's lines suit and a
+  board's level-triggered, shared ones wouldn't. Masking one of those at the controller while its device has something to say can lose the interrupt: an edge
   that comes while masked doesn't count, and the device's line stays up with no new one. The same was seen on the
   16550 under QEMU's PLIC. Have the device stop interrupting instead.
 - Barriers, bus mastering's effect, and non-coherent DMA can't be verified under QEMU. There's no IOMMU, so virtio's
-  checks catch bugs and corruption, not a malicious device. `virtio-console`, `lan9118` and `e1000e` aren't built.
+  checks catch bugs and corruption, not a malicious device. `virtio-console` isn't built.
 - Watchdogs: the 6300ESB's first stage isn't used, a CMSDK callback runs in an NMI, and the simulated one can't
   catch a `loop {}`, as virtual time needs kernel activity. RTCs work in whole seconds of UTC.
 - Timer accuracy is only checked against other QEMU timers on the same host clock. x86's kernel clock is the TSC,
@@ -10514,7 +10514,8 @@ Each of these passed every test on its own branch, and only showed up in the ful
   need threads. Task watchdog callbacks run in the timer interrupt with the kernel lock held. Its hardware watchdog
   runs on real devices, but only a missed feed by stopped interrupts is tested, not by a stalled channel.
 - `Arch::cycle_count` returns 0 on QEMU's M3, whose `timing` falls back to SysTick. The DWT path has never run.
-- Tracing covers switches, interrupts and markers, with no CTF or host decoder.
+- `hermes::tracing`'s own ring covers switches, interrupts and markers. CTF adds semaphores and mutexes, with decoders on the host
+  (§7.76), and none of Zephyr's other hooks.
 
 ### Limits of storage and files
 
@@ -10578,7 +10579,7 @@ Each of these passed every test on its own branch, and only showed up in the ful
 **Ports and drivers:**
 - x86_64: the APIC timer's rate is taken from the devicetree rather than calibrated.
 - Everything of Zephyr's that's tied to a SoC Hermes has no port to, which is most of its drivers, and whole
-  classes QEMU can't exercise here, such as USB's device side and wireless.
+  classes no emulator here can exercise, such as Wi-Fi. `ZEPHYR_PORT.md` lists them, each with what stops it.
 - The `exit` mechanisms are hard-coded to the QEMU machines.
 - Only x86_64 Linux hosts are supported: for `native_sim`, and in the `repository_set`.
 
