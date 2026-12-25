@@ -20,6 +20,7 @@ Hermes's code. The scenario's text, without SMP's lines, is what a sample's tran
 
 import importlib.util
 import os
+import pty
 import re
 import socket
 import subprocess
@@ -27,6 +28,7 @@ import sys
 import tempfile
 import threading
 import time
+import tty
 import json
 
 import smp
@@ -98,6 +100,7 @@ class Machine:
         self.runs = 0
         self.transcript = []
         self.reset_log = None
+        self.tty = None
 
     # --- the flash, from outside, as a programmer sees it ---
 
@@ -172,6 +175,8 @@ class Machine:
         while raw := os.read(fd, 65536):
             sys.stdout.write(raw.decode("utf-8", "replace"))
             sys.stdout.flush()
+            if self.tty is not None:
+                os.write(self.tty, raw)
             partial += raw
             *lines, partial = partial.split(b"\n")
             with self.condition:
@@ -259,6 +264,22 @@ class Machine:
     def send(self, data):
         self.process.stdin.write(data)
         self.process.stdin.flush()
+
+    def terminal(self):
+        """The path of a pseudo-terminal that's the console, for a program of its own to have open: it's given what the
+        image says from now on, and what it writes goes to the image, whichever run of QEMU that is."""
+        self.tty, theirs = pty.openpty()
+        tty.setraw(theirs)
+
+        def write():
+            while data := os.read(self.tty, 4096):
+                try:
+                    self.send(data)
+                except (BrokenPipeError, ValueError):
+                    pass
+
+        threading.Thread(target=write, daemon=True).start()
+        return os.ttyname(theirs)
 
     def check(self, condition, message):
         if not condition:

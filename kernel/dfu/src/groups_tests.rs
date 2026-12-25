@@ -441,6 +441,20 @@ fn settings_stats_and_the_shell() {
     // Too small a max_size for the value.
     let small = [("name", V::T("app/mode")), ("max_size", V::U(2))];
     assert_eq!(rig.rc(Op::Read, group::SETTINGS, 0, &small), Rc::TooBig as u64);
+    // As much as there's room for, and more, which is answered with how much that is.
+    for (asked, told) in [(256, None), (257, Some(&Got::U(256))), (u64::MAX, Some(&Got::U(256)))] {
+        let got = rig.ask(
+            Op::Read,
+            group::SETTINGS,
+            0,
+            &[("name", V::T("app/mode")), ("max_size", V::U(asked))],
+        );
+        assert_eq!(
+            (&got["val"], got.get("max_size")),
+            (&Got::B(b"fast".to_vec()), told),
+            "{asked}"
+        );
+    }
     rig.ask(Op::Write, group::SETTINGS, 2, &[]);
     assert_eq!(rig.store.commits, 1);
     rig.ask(Op::Write, group::SETTINGS, 1, &[("name", V::T("app/mode"))]);

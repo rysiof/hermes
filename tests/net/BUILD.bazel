@@ -803,6 +803,7 @@ hermes_test(
 ) for name, conf, peers in [
     ("coap", "stranger.conf", "net_peer"),
     ("dns", "stranger.conf", "net_peer"),
+    ("mcumgr", "mcumgr_stranger.conf", "smpclient"),
     ("mqtt", "stranger.conf", "net_peer"),
     ("sntp", "stranger.conf", "net_peer"),
     ("websocket", "stranger.conf", "net_peer"),
