@@ -1,0 +1,12 @@
+description: >
+  The Intel 8042, the PC's keyboard controller, with its two PS/2 ports as child nodes. Its first reg is its
+  data port and its second its status and command port, in I/O space; its first interrupt is the first port's,
+  ISA's line 1, and its second the second's, line 12. Zephyr has no binding for it: its PS/2 controllers are
+  those of embedded controllers.
+compatible: "intel,i8042"
+include: base.yaml
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true

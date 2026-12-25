@@ -1,0 +1,26 @@
+load("//build:defs.bzl", "hermes_test")
+
+_Q35 = ["qemu_x86_64", "qemu_x86"]
+
+# q35's 8042 with QEMU's keyboard and mouse on its two ports, as input devices: keys pressed from the monitor,
+# as a person at its console would, and the mouse moved by QMP's `input-send-event`.
+hermes_test(
+    name = "input",
+    srcs = ["input.rs"],
+    bench = True,
+    boards = _Q35,
+    overlay = "input.overlay",
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)
+
+# The two ports alone, through the `ps2` class, with nothing of Hermes's on them.
+hermes_test(
+    name = "ports",
+    srcs = ["ports.rs"],
+    bench = True,
+    boards = _Q35,
+    overlay = "ports.overlay",
+    timeout_secs = 60,
+    deps = ["//drivers"],
+)

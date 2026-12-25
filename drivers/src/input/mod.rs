@@ -188,3 +188,150 @@ pub mod gpio_keys {
 
     hermes_dt::dt_foreach_okay_hermes_gpio_key!(define_key);
 }
+
+#[cfg(any(CONFIG_INPUT_PS2_KEYBOARD, CONFIG_INPUT_PS2_MOUSE))]
+mod ps2_device {
+    //! What a keyboard and a mouse on PS/2 ports share: bytes from the port's callback, in its interrupt, made
+    //! into events that wait in a ring for whoever asks.
+
+    use super::*;
+    use crate::bus::IrqCell;
+
+    /// What's waiting to be picked up: a few packets, or a few keys each way.
+    pub const QUEUE: usize = 64;
+
+    pub struct Decoded<D> {
+        state: IrqCell<(D, EventRing<QUEUE>)>,
+    }
+
+    impl<D> Decoded<D> {
+        pub const fn new(decoder: D) -> Self {
+            Self {
+                state: IrqCell::new((decoder, EventRing::new())),
+            }
+        }
+
+        pub fn with<T>(&self, f: impl FnOnce(&mut D, &mut EventRing<QUEUE>) -> T) -> T {
+            self.state.with(|(decoder, ring)| f(decoder, ring))
+        }
+
+        /// How many events have been lost for want of anyone taking them.
+        pub fn dropped(&self) -> u32 {
+            self.with(|_, ring| ring.dropped())
+        }
+    }
+
+    impl<D: Send> InputDevice for Decoded<D> {
+        fn next_event(&self) -> Result<Option<Event>, InputError> {
+            Ok(self.with(|_, ring| ring.pop()))
+        }
+    }
+}
+
+#[cfg(CONFIG_INPUT_PS2_KEYBOARD)]
+pub mod ps2_keyboard {
+    //! A keyboard on a PS/2 port: reset, put in scan code set 2 and set scanning when it starts, and its
+    //! codes made into key events as they come, those between its being set scanning and its callback being set
+    //! too, which the port kept. It's the child of its port's node.
+
+    use super::ps2_device::Decoded;
+    use super::*;
+    use crate::bus::SetOnce;
+    use hermes_kcore::ps2::keyboard::Set2;
+
+    pub type Keyboard = Decoded<Set2>;
+
+    macro_rules! define_ps2_keyboard {
+        ($node:ident) => {
+            pub mod $node {
+                use super::*;
+                use crate::bus::parent_api;
+                use crate::ps2::{Ps2Ref, errno};
+                use hermes_dt::nodes::$node as node;
+                use hermes_kcore::device::Device;
+
+                pub static KEYBOARD: Keyboard = Keyboard::new(Set2::new());
+                static PORT: SetOnce<Ps2Ref> = SetOnce::new();
+                static API: InputRef = &KEYBOARD;
+
+                fn on_byte(_arg: usize, byte: u8) {
+                    let damaged = PORT.get().map_or(0, |port| port.damaged());
+                    KEYBOARD.with(|decoder, ring| decoder.feed(byte, damaged, &mut |event| ring.push(event)));
+                }
+
+                fn init(_device: &'static Device) -> Result<(), i32> {
+                    let port = parent_api::<Ps2Ref>(node::PARENT::PATH)?;
+                    PORT.set(port);
+                    let port = *port;
+                    hermes_kcore::ps2::keyboard::start(port).map_err(errno)?;
+                    port.config(Some((on_byte, 0))).map_err(errno)
+                }
+
+                hermes_kcore::device_define!(pub DEVICE, node = node, level = PostKernel, init = init, api = &API);
+            }
+        };
+    }
+
+    hermes_dt::dt_foreach_okay_hermes_ps2_keyboard!(define_ps2_keyboard);
+}
+
+#[cfg(CONFIG_INPUT_PS2_MOUSE)]
+pub mod ps2_mouse {
+    //! A mouse on a PS/2 port: reset, asked for its wheel and set reporting when it starts, and its packets
+    //! made into movements and buttons as they come. It's the child of its port's node.
+
+    use super::ps2_device::Decoded;
+    use super::*;
+    use crate::bus::SetOnce;
+    use hermes_kcore::ps2::mouse::Packets;
+
+    unsafe extern "Rust" {
+        /// Milliseconds since boot, from anywhere: drivers are below the kernel, whose clock it is.
+        safe fn hermes_driver_uptime_ms() -> u64;
+    }
+
+    pub type Mouse = Decoded<Packets>;
+
+    macro_rules! define_ps2_mouse {
+        ($node:ident) => {
+            pub mod $node {
+                use super::*;
+                use crate::bus::parent_api;
+                use crate::ps2::{Ps2Ref, errno};
+                use core::sync::atomic::{AtomicBool, Ordering};
+                use hermes_dt::nodes::$node as node;
+                use hermes_kcore::device::Device;
+
+                pub static MOUSE: Mouse = Mouse::new(Packets::new(false));
+                static WHEEL: AtomicBool = AtomicBool::new(false);
+                static PORT: SetOnce<Ps2Ref> = SetOnce::new();
+                static API: InputRef = &MOUSE;
+
+                /// Whether it said it has a wheel when it started.
+                pub fn has_wheel() -> bool {
+                    WHEEL.load(Ordering::Relaxed)
+                }
+
+                fn on_byte(_arg: usize, byte: u8) {
+                    let damaged = PORT.get().map_or(0, |port| port.damaged());
+                    let now = hermes_driver_uptime_ms();
+                    MOUSE.with(|decoder, ring| decoder.feed(byte, damaged, now, &mut |event| ring.push(event)));
+                }
+
+                fn init(_device: &'static Device) -> Result<(), i32> {
+                    let port = parent_api::<Ps2Ref>(node::PARENT::PATH)?;
+                    PORT.set(port);
+                    let port = *port;
+                    let wheel = hermes_kcore::ps2::mouse::start(port).map_err(errno)?;
+                    WHEEL.store(wheel, Ordering::Relaxed);
+                    MOUSE.with(|decoder, _| *decoder = Packets::new(wheel));
+                    port.config(Some((on_byte, 0))).map_err(errno)
+                }
+
+                hermes_kcore::device_define!(pub DEVICE, node = node, level = PostKernel, init = init, api = &API);
+            }
+        };
+    }
+
+    hermes_dt::dt_foreach_okay_hermes_ps2_mouse!(define_ps2_mouse);
+}

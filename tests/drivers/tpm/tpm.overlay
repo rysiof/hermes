@@ -1,0 +1,3 @@
+&tpm0 {
+    status = "okay";
+};

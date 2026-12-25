@@ -1,0 +1,26 @@
+description: >
+  An AHCI controller on PCI, found by its class, 01 06 01, which is every AHCI controller's: q35 has the
+  ICH9's built in at 00:1f.2, with six ports. Its registers, the ABAR, which is its sixth region, go at
+  bar-address, in a window of 2 MiB that's mapped. Its interrupt is where interrupt-mode sends it: by MSI
+  on x86, to the vector for its line under the local APIC, or nowhere, a command's end looked for instead.
+compatible: "hermes,ahci-pci"
+include: base.yaml
+properties:
+  instance:
+    type: int
+    default: 0
+    description: Which controller of that class this is, counting from the top of the hierarchy.
+  bar-address:
+    type: int
+    required: true
+    description: Where to place its ABAR, in a window of 2 MiB.
+  interrupt-mode:
+    type: string
+    default: "none"
+    enum:
+      - "msi"
+      - "none"
+    description: >
+      How it interrupts: by MSI, or not at all. MSI needs x86's local APIC; elsewhere it's none.
+  interrupts:
+    required: true

@@ -144,6 +144,8 @@ pub mod pcie;
 pub mod pm;
 #[cfg(CONFIG_POLL)]
 pub mod poll;
+#[cfg(CONFIG_PS2)]
+pub mod ps2;
 #[cfg(CONFIG_TRUSTED_EXECUTION_NONSECURE)]
 pub mod psa;
 #[cfg(CONFIG_PTP)]
@@ -199,6 +201,8 @@ pub mod test;
 pub mod thread;
 pub mod time;
 pub mod timing;
+#[cfg(CONFIG_TPM)]
+pub mod tpm;
 #[cfg(CONFIG_TRACING)]
 pub mod tracing;
 #[cfg(CONFIG_TRUSTED_EXECUTION_NONSECURE)]

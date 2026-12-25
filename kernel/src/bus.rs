@@ -23,6 +23,20 @@ fn hermes_driver_busy_wait_us(us: u32) {
     crate::time::busy_wait_us(u64::from(us));
 }
 
+/// Milliseconds since boot, for a mouse's driver to tell a packet's bytes from the next one's by.
+#[cfg(CONFIG_INPUT_PS2_MOUSE)]
+#[unsafe(no_mangle)]
+fn hermes_driver_uptime_ms() -> u64 {
+    crate::time::uptime_millis()
+}
+
+/// Whether the caller's an interrupt handler, for a driver whose every request waits too long for one.
+#[cfg(CONFIG_TPM_TIS)]
+#[unsafe(no_mangle)]
+fn hermes_driver_in_isr() -> bool {
+    crate::irq::in_isr()
+}
+
 /// Whether the caller can sleep until an interrupt wakes it, which a handler can't, nor anything with
 /// no threads.
 #[cfg(CONFIG_SPI_PL022_INTERRUPT)]
@@ -85,6 +99,7 @@ fn hermes_device_at_path(path: &str) -> Option<&'static hermes_kcore::device::De
     CONFIG_ETH_IGB,
     CONFIG_ETH_XLNX_GEM,
     CONFIG_NVME,
+    CONFIG_AHCI,
     CONFIG_QEMU_RAMFB_DISPLAY
 ))]
 #[unsafe(no_mangle)]
@@ -105,6 +120,7 @@ fn hermes_dma_clean(_address: usize, _size: usize) {
     CONFIG_ETH_IGB,
     CONFIG_ETH_XLNX_GEM,
     CONFIG_NVME,
+    CONFIG_AHCI,
     CONFIG_QEMU_RAMFB_DISPLAY
 ))]
 #[unsafe(no_mangle)]

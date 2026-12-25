@@ -141,6 +141,25 @@ exports_files([
     "src/can/canopen/node.eds",
 ])
 
+# The PC's leftovers alone, against models of them: the 8042 with a keyboard and a mouse, AHCI, and a TPM's TIS: §7.81.
+rust_test(
+    name = "kcore_extras_test",
+    size = "small",
+    args = [
+        "ps2::",
+        "storage::ahci::",
+        "tpm::",
+    ],
+    crate = ":kcore",
+    edition = "2024",
+    # Every test binary holds Thread's, whose MLE is tested with the kernel's own crypto.
+    deps = ["//kernel/crypto"],
+    target_compatible_with = select({
+        "@platforms//os:none": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)
+
 # Disks and SD hosts alone, against models of their controllers and cards: NVMe's queues and PRPs, and SD's
 # SPI mode: §7.68.
 rust_test(

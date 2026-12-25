@@ -1,6 +1,7 @@
 //! Storage, with no hardware in sight: what a disk and a flash chip are, and the protocols
 //! spoken to them. Hardware drivers implement the small traits at the bottom of each protocol.
 
+pub mod ahci;
 pub mod flash_disk;
 pub mod nvme;
 pub mod nvs;

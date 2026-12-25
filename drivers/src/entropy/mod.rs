@@ -14,6 +14,8 @@ pub mod nrf5;
 pub mod riscv_zkr;
 #[cfg(CONFIG_ENTROPY_SIM)]
 pub mod sim;
+#[cfg(CONFIG_ENTROPY_TPM)]
+pub mod tpm;
 #[cfg(CONFIG_VIRTIO_RNG)]
 pub mod virtio;
 

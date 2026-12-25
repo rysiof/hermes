@@ -229,6 +229,26 @@ config STORAGE_SDHCI
 	default y
 	depends on PCI_ECAM && DT_HAS_HERMES_SDHCI_PCI_ENABLED
 
+config AHCI
+	bool "Serial ATA disks on an AHCI controller on PCI"
+	default y
+	depends on PCIE && DT_HAS_HERMES_AHCI_PCI_ENABLED
+	help
+	  An AHCI controller's ports, each disk of 512-byte sectors on one a
+	  disk: Identify Device, Read and Write DMA Ext and Flush Cache Ext,
+	  one command at a time, its end taken by MSI or by looking, as the
+	  node's interrupt-mode says. Not in Zephyr, which has no AHCI or ATA
+	  driver; the name is this tree's.
+
+config AHCI_REQUEST_TIMEOUT
+	int "Timeout period for an AHCI command"
+	range 1 120
+	default 5
+	depends on AHCI
+	help
+	  How long a command may take, in seconds, before it's given up on
+	  and its port stopped, so that the buffer it had can be used again.
+
 config NVME
 	bool "NVMe disks on PCI"
 	default y
@@ -399,6 +419,46 @@ config VIRTIO_RNG
 	bool "Virtio random number devices"
 	default y
 	depends on VIRTIO && DT_HAS_VIRTIO_DEVICE4_ENABLED
+
+config TPM
+	bool "TPM 2.0 devices"
+	default y
+	depends on DT_HAS_TCG_TPM_TIS_MMIO_ENABLED
+	help
+	  TPMs as a class: Startup, GetRandom, PCR_Extend and PCR_Read in
+	  the SHA-256 bank, and Shutdown. Not in Zephyr, which has no TPM
+	  driver of any kind; the names are this tree's.
+
+config TPM_TIS
+	bool "TPM 2.0 behind the TIS FIFO interface in memory"
+	default y
+	depends on TPM && DT_HAS_TCG_TPM_TIS_MMIO_ENABLED
+	help
+	  The PC Client's FIFO interface, locality 0, polled: QEMU's tpm-tis
+	  on a PC and tpm-tis-device on Arm's virt.
+
+config TPM_TIS_TIMEOUT_MS
+	int "How long a TPM may take over anything, in milliseconds"
+	range 1 60000
+	default 2000
+	depends on TPM_TIS
+	help
+	  The most that's waited for the locality, for the FIFO, and for a
+	  command to run, each on its own. A command still running after it
+	  is cancelled.
+
+config TPM_TIS_POLL_USEC
+	int "How long between looks at a TPM's status, in microseconds"
+	range 1 10000
+	default 50
+	depends on TPM_TIS
+
+config ENTROPY_TPM
+	bool "A TPM's random number generator as an entropy source"
+	default y
+	depends on TPM && DT_HAS_HERMES_TPM_ENTROPY_ENABLED
+	help
+	  TPM2_GetRandom, through the TPM the node is a child of.
 
 config ENTROPY_SIM
 	bool "Simulated entropy, which is not cryptographic"
@@ -892,6 +952,38 @@ config INPUT_GPIO_KEYS
 	bool "Keys on GPIO pins"
 	default y
 	depends on INPUT && GPIO && DT_HAS_HERMES_GPIO_KEY_ENABLED
+
+config INPUT_PS2_KEYBOARD
+	bool "A keyboard on a PS/2 port"
+	default y
+	depends on INPUT && PS2 && DT_HAS_HERMES_PS2_KEYBOARD_ENABLED
+	help
+	  Scan code set 2 as key events. Zephyr has no keyboard or mouse
+	  on its ps2 class, so the name is Hermes's.
+
+config INPUT_PS2_MOUSE
+	bool "A mouse on a PS/2 port"
+	default y
+	depends on INPUT && PS2 && DT_HAS_HERMES_PS2_MOUSE_ENABLED
+	help
+	  Three-byte packets, or four from a mouse with a wheel, as
+	  relative movements and buttons.
+
+config PS2
+	bool "PS/2 drivers"
+	default y if DT_HAS_INTEL_I8042_ENABLED
+	help
+	  Zephyr's name, for its ps2 class: ports that bytes come from and
+	  go to, with a callback for each that comes.
+
+config PS2_I8042
+	bool "Intel 8042 keyboard controller"
+	default y
+	depends on PS2 && X86 && DT_HAS_INTEL_I8042_ENABLED
+	help
+	  The PC's own controller and its two ports. Zephyr's PS/2
+	  controllers are embedded controllers' (PS2_XEC, PS2_NPCX), and
+	  this is named as they are.
 
 config UHC_DRIVER
 	bool "USB host controllers"

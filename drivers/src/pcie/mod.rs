@@ -60,6 +60,23 @@ pub fn find(vendor: u16, device: u16, nth: usize) -> Option<Function> {
     found
 }
 
+/// The `nth` function in the hierarchy of this class, subclass and programming interface, from the top: for
+/// what's the same whoever made it.
+pub fn find_class(class: u32, nth: usize) -> Option<Function> {
+    let mut left = nth;
+    let mut found = None;
+    hermes_kcore::pcie::visit_tree(&mut Ecam, &mut |function| {
+        if found.is_none() && function.class == class {
+            if left == 0 {
+                found = Some(function);
+            } else {
+                left -= 1;
+            }
+        }
+    });
+    found
+}
+
 /// Calls `visit` for each function that's reachable, and changes nothing.
 pub fn for_each(mut visit: impl FnMut(Function)) {
     hermes_kcore::pcie::visit_tree(&mut Ecam, &mut visit);

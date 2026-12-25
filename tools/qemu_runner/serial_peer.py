@@ -10,6 +10,7 @@ before ending are what it found wrong; so is ending badly.
 """
 
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -22,15 +23,15 @@ READY_TIMEOUT = 120
 class SerialPeer:
     def __init__(self, script, args, data):
         # A Unix socket's path has to fit in 108 bytes, which Bazel's TEST_TMPDIR doesn't.
-        directory = tempfile.mkdtemp(prefix="serial_peer.", dir="/tmp")
-        self.socket = os.path.join(directory, "line")
+        self.directory = tempfile.mkdtemp(prefix="serial_peer.", dir="/tmp")
+        self.socket = os.path.join(self.directory, "line")
         env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
         command = [sys.executable, os.path.abspath(script), "--socket", self.socket, *args]
         for path in data:
             command += ["--data", os.path.abspath(path)]
         self.process = subprocess.Popen(
             command,
-            cwd=directory,
+            cwd=self.directory,
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -81,6 +82,7 @@ class SerialPeer:
             self.process.wait()
             self.problems.append("the serial peer didn't stop when told")
         self.reader.join(5)
+        shutil.rmtree(self.directory, ignore_errors=True)
         if self.process.returncode not in (0, -signal.SIGTERM) and not self.problems:
             self.problems.append(f"the serial peer ended with {self.process.returncode}")
         return self.problems

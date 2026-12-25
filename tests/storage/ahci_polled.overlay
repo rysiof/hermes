@@ -1,0 +1,5 @@
+/* With no interrupt, which the test holds the driver to. */
+&ahci0 {
+    status = "okay";
+    interrupt-mode = "none";
+};
