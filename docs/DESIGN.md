@@ -9700,6 +9700,13 @@ passes five times in five, in 34 to 43 s. The new tests ran five times each; `gu
 of its own that could go up and down while the CPU looking for them wasn't running. It goes by counts now, and passes 40 times
 in 40 on each board with two host CPUs for its four, where it had hung 17 times in 20.
 
+**On a crowded host** these tests are slow, and three things about them were wrong. A shootdown waits for every CPU, and QEMU's are
+threads of the host's: with four of them on two host CPUs, `paging_nru` on x86_64 takes 50 to 62 s where it takes 2.7 s on four, and on one, 108 s. It isn't
+stuck, but it was ended as if it were: a test's `timeout_secs` could be longer than Bazel gives its size, so Bazel was first, and nothing said how far
+the image had got. `hermes_test` and `hermes_sample` now ask Bazel for longer than the test gives itself. And `paging_smp` had two asserts that only
+the host could keep: that four threads were in the middle of their work at once, and that two had been seen at one page at the same moment. The
+threads now wait for each other there instead.
+
 **Mutations**, `big: mm:`, `big: arm64:`, `big: armv7-a:` and `big: x86_64:` in `ci/mutation_test.py`, 33: a page sent out
 and left in the other CPUs' TLBs, on each of the four boards; a mapping taken away, and one made read-only, left there, each
 without paging and with it; the CPU a thread was moved to during a `protect` not told; the shootdown asking nobody; an entry

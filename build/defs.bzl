@@ -470,6 +470,15 @@ def _cpu_tags(board, tags):
         return []
     return ["cpu:{}".format(cpus)]
 
+def _bazel_timeout(size, timeout_secs):
+    """How long Bazel gives a test that gives itself `timeout_secs`: always longer, and at least what its size
+    gets. The runner has to be the one that gives up, as only it says how far the image got."""
+    of_size = {"small": 60, "medium": 300, "large": 900, "enormous": 3600}[size]
+    for seconds, timeout in [(60, "short"), (300, "moderate"), (900, "long"), (3600, "eternal")]:
+        if seconds >= of_size and seconds > timeout_secs:
+            return timeout
+    fail("no test can take {} s".format(timeout_secs))
+
 def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", expect_backtrace = [], sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = [], disk_peer = None, disk_peer_args = [], power_cuts = 0, coredump = False, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], golden = [], echo_peer = False, echo_peer_expect = [], c = None, renode_peers = [], air_check = None, air_check_args = [], renode_inject = [], semihost_put = [], semihost_expect = [], usbredir_device = None, usbredir_expect = [], ivshmem = "", peer_machine = None, peer_machine_args = [], peer_machine_expect = [], host_peer = None, host_peer_args = []):
     """A test image run once per board, as `<name>_<board>`.
 
@@ -643,6 +652,7 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             secure_image = BOARDS[board].get("secure_image"),
             renode_platform = BOARDS[board].get("renode_platform"),
             size = size,
+            timeout = _bazel_timeout(size, timeout_secs),
             tags = tags + _cpu_tags(board, tags) + ["qemu"] + (["renode"] if BOARDS[board].get("emulator") == "renode" else []) + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
         )
         tests.append(":" + test_name)
@@ -738,6 +748,7 @@ def hermes_sample(name, srcs, transcript, boards = EVERY_BOARD, deps = [], conf 
             secure_image = BOARDS[board].get("secure_image"),
             renode_platform = BOARDS[board].get("renode_platform"),
             size = size,
+            timeout = _bazel_timeout(size, timeout_secs),
             tags = tags + _cpu_tags(board, tags) + ["qemu", "sample"] + (["renode"] if BOARDS[board].get("emulator") == "renode" else []) + (["small_ram"] if board in SMALL_RAM_BOARDS else []) + (["no_console_irq"] if board in NO_CONSOLE_IRQ_BOARDS else []),
         )
         tests.append(":" + test_name)
