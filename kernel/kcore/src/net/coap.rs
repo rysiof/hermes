@@ -158,6 +158,13 @@ impl<'a> Message<'a> {
             number: 0,
         }
     }
+
+    /// The first option a response has that says it can't be understood without it, by its odd number: a critical
+    /// one, of which this end knows none. RFC 7252 §5.4.1 has it rejected. A payload that's only one block of
+    /// a longer one is told by such an option, Block2.
+    pub fn critical_option(&self) -> Option<u16> {
+        self.options().map(|(number, _)| number).find(|number| number % 2 == 1)
+    }
 }
 
 /// Writes a message, a part at a time. Options have to come in order of their numbers.
@@ -248,6 +255,21 @@ mod tests {
     use crate::testutil::Rng;
     use std::vec;
     use std::vec::Vec;
+
+    #[test]
+    fn a_response_that_cant_be_understood_without_an_option_says_which() {
+        // As aiocoap sends the first kilobyte of 3000: Content-Format 0, and Block2, block 0 with more to come.
+        let first_block = b"\x64\x45\x00\x0btoke\xc0\xb1\x0e\xffxxxx";
+        assert_eq!(Message::parse(first_block).unwrap().critical_option(), Some(23));
+        // An ETag, a Content-Format, a Max-Age and Size2 can all be passed over.
+        let mut out = [0; 64];
+        let mut builder = Builder::new(&mut out, Kind::Acknowledgement, Code(2, 5), 1, b"t").unwrap();
+        for number in [4, OPTION_CONTENT_FORMAT, 14, 28] {
+            builder.option(number, &[1]).unwrap();
+        }
+        let length = builder.finish(b"whole").unwrap();
+        assert_eq!(Message::parse(&out[..length]).unwrap().critical_option(), None);
+    }
 
     #[test]
     fn a_request_is_as_the_rfc_has_it() {

@@ -252,7 +252,8 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | DNS | `net::dns` | *runs*, against dnsmasq | `tests/net:dns_stranger`, and `tools/net_peer`'s server for answers that are wrong. §7.82 |
 | SNTP | `net::sntp` | *runs*, against chronyd | `tests/net:sntp_stranger`, and `tools/net_peer`'s server. §7.82 |
 | MQTT 3.1.1 | `net::mqtt` | *runs*, against amqtt's broker | `tests/net:mqtt_stranger`: QoS 0 and 1. QoS 2 *absent*. §7.82 |
-| CoAP, WebSocket | `net::coap`, `net::websocket` | *runs*, against servers in `tools/net_peer` | No third-party implementation here |
+| CoAP, a client | `net::coap` | *runs*, against aiocoap | `tests/net:coap_stranger`. Block-wise transfer, Observe and a server *absent*. §7.82 |
+| WebSocket, a client | `net::websocket` | *runs*, against servers in `tools/net_peer` | No third-party implementation here |
 | `NET_IPV4_IGMP`, `NET_IPV4_IGMPV3`, `NET_IPV4_IGMP_ROBUSTNESS`, `NET_IF_MCAST_IPV4_ADDR_COUNT`: IGMPv2 and v3, a host's | `kcore::net::mcast`, `Interface::join`, `UdpSocket::join_multicast` | *runs*, against scapy and Linux | scapy 2.8.0's layers reading every report and writing the queries, Linux's sockets on both ends of a group, on a tap device; 10 runs over virtio-net and §7.61's four controllers. Any-source only: no source lists or source-specific queries, no report suppression. §7.66 |
 | `NET_IPV6_MLD`, `NET_IPV6_MLD_V1_COMPAT`, `NET_IPV6_MLD_ROBUSTNESS`, `NET_IF_MCAST_IPV6_ADDR_COUNT`: MLDv2, and v1 with a v1 querier | The same | *runs*, against scapy and Linux | The same. Solicited-node groups reported only in answer to a general query |
 | `MDNS_RESPONDER`, `DNS_SD` | `kcore::net::mdns`, `hermes::net::mdns` | *runs*, against python-zeroconf | zeroconf 0.154.0 browses for and resolves the image's service, its type by the meta-query, its host's A and AAAA, on 4 boards and the 82574L. No probing or conflicts, known-answer suppression, NSEC or goodbyes. §7.66 |

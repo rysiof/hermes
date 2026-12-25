@@ -801,6 +801,7 @@ hermes_test(
     timeout_secs = 300,
     deps = ["//drivers"],
 ) for name, conf, peers in [
+    ("coap", "stranger.conf", "net_peer"),
     ("dns", "stranger.conf", "net_peer"),
     ("mqtt", "stranger.conf", "net_peer"),
     ("sntp", "stranger.conf", "net_peer"),
