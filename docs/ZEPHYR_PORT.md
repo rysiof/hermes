@@ -15,12 +15,12 @@ Zephyr's numbers are `0b2eef3fa26`'s, with `0534e997e`'s in brackets where they 
 | Real boards, run on QEMU's models of whole boards | (QEMU 10.1.5's machines that are whole boards Zephyr has) | 11: `disco_l475_iot1`, `olimex_stm32_h405`, `stm32vl_disco`, `mps2_an521_cpu0`, `max78000fthr`, `rpi_4b` (§7.62), and `qemu_cortex_m3`, Zephyr's LM3S6965, `hifive_unleashed_u54`, `hifive_unleashed_e51`, `rpi_zero_2w` and `imx8mp_evk_a53` (§7.78); and `mps2_an385`, one of §7.62's, which since §7.78 is one of every feature's boards |
 | Architectures | 13 | 5 (`posix`, `x86`, `arm`, `arm64`, `riscv`), and now 3 more, and 32-bit `x86` |
 | Driver classes, as directories of `drivers/` | 103 (102: `relay` is new) | 18, and now 55 of Zephyr's with at least one row below that isn't *absent* |
-| Kconfig definitions | 27,551 (26,238) | 228 symbols, and now 840 |
+| Kconfig definitions | 27,551 (26,238) | 228 symbols, and now 841 |
 
 Definitions are lines that say `config` or `menuconfig` and a name, in `arch/`, `soc/`, `drivers/`, `boards/`, `kernel/`,
 `lib/` and `subsys/`; a symbol that several SoCs give a default is counted at each. Most describe particular hardware: 9,371
 are under `soc/`, 8,526 under `drivers/` and 3,251 under `boards/`. The numbers worth tracking are `kernel/` (190 symbols, of
-which Hermes had 10 by name and has 36), `lib/` (256; 1, now 26) and `subsys/` (5,004; now 222). A name in common isn't a feature
+which Hermes had 10 by name and has 36), `lib/` (256; 1, now 26) and `subsys/` (5,004; now 223). A name in common isn't a feature
 in common: that's what the rows below are for.
 
 So this port can't and doesn't try to reach all of Zephyr. Everything below is in the order in which it can be
