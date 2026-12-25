@@ -489,6 +489,8 @@ MUTATIONS = [
  ("reset: x86 never resets","arch/x86_64/src/lib.rs","const RESET_WARM: u8 = 0x06;","const RESET_WARM: u8 = 0x02;","//tests/pm:reboot_qemu_x86_64"),
  ("reset: sim exits instead","arch/sim/src/lib.rs","        unsafe { execv(c\"/proc/self/exe\".as_ptr(), ARGV.load(Relaxed)) };\n        panic!(\"sim: can't replace the process\");","        Self::exit(ExitCode::Success)","//tests/pm:reboot_native_sim"),
  ("reset: sim keeps no retained RAM","arch/sim/src/lib.rs","const MAP_SHARED: i32 = 0x01;","const MAP_SHARED: i32 = 0x02;","//tests/pm:reboot_native_sim"),
+ ('usbd: relay loses what the device says before the host is there', 'tools/qemu_runner/usbredir_peer.py', '                    held[what] += data\n', '                    held[what] += data if what == "host" or "host" in ends else b""\n', '//tools/qemu_runner:usbredir_peer_test'),
+ ("usbd: relay lets the host speak to a device that hasn't", 'tools/qemu_runner/usbredir_peer.py', '                if held["host"] and device_spoke:\n', '                if held["host"] and "device" in ends:\n', '//tools/qemu_runner:usbredir_peer_test'),
  ("reset: runner ignores QEMU's log","tools/qemu_runner/qemu_runner.py","    if seen != expected:\n","    if False:\n","//tools/qemu_runner:qemu_runner_test"),
  ("reset: harness allows a reset to be skipped","build/registry.bzl","CPU_RESETS_AT_START = 2","CPU_RESETS_AT_START = 3","//tests/pm:reboot_qemu_riscv64"),
  ("elf: reloc target unchecked","kernel/kcore/src/elf.rs","let slot = memory.get_mut(at..end).ok_or(ElfError::OutOfBounds)?;","let slot = &mut memory[at..end];","//kernel/kcore:kcore_test"),

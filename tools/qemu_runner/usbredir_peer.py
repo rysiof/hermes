@@ -4,10 +4,12 @@ its host controllers. See docs/DESIGN.md §7.64.
 
 Both QEMUs connect to sockets here, the test's at `{usbredir}` in its arguments, as `-chardev
 socket,id=redir,path={usbredir} -device usb-redir,chardev=redir,...`, and the device's as its second
-`-serial unix:...`, and what one sends goes to the other as it is, with one exception: what the test's QEMU
-sends is held until the device's has said something. `usb-redir` says hello as soon as it's connected, and a
-PL011 that's sent a byte before its machine has finished starting loses it when the machine is reset, so the
-device would never see the first byte of the hello. Once the device has said its own hello, its UART's ready.
+`-serial unix:...`, and what one sends goes to the other as it is, once the other can take it. For the test's
+QEMU that's when it has connected: on a busy host the device can be the first to speak, and its hello has to
+reach `usb-redir`, which takes what follows by what the hello said. For the device it's when it has said
+something. `usb-redir` says hello as soon as it's connected, and a PL011 that's sent a byte before its machine
+has finished starting loses it when the machine is reset, so the device would never see the first byte of the
+hello. Once the device has said its own hello, its UART's ready.
 
 The device's console is shown as `device: ...` lines; it fails the run by panicking, by a line with `FAIL`, by
 ending before it's told to, or by not having printed each of the lines expected of it.
@@ -48,7 +50,8 @@ class DevicePeer:
         selector.register(host_listener, selectors.EVENT_READ, "host listener")
         selector.register(device_listener, selectors.EVENT_READ, "device listener")
         ends = {}
-        held = bytearray()
+        # What each has said that the other hasn't been given yet.
+        held = {"host": bytearray(), "device": bytearray()}
         device_spoke = False
         while True:
             for key, _ in selector.select():
@@ -59,24 +62,22 @@ class DevicePeer:
                     ends[side] = connection
                     selector.unregister(key.fileobj)
                     selector.register(connection, selectors.EVENT_READ, side)
-                    continue
-                data = key.fileobj.recv(65536)
-                if not data:
-                    # Either machine gone is the end of it.
-                    for connection in ends.values():
-                        connection.close()
-                    return
-                if what == "host":
-                    self.moved[0] += len(data)
-                    held += data
                 else:
-                    self.moved[1] += len(data)
-                    device_spoke = True
-                    if "host" in ends:
-                        ends["host"].sendall(data)
-                if device_spoke and held and "device" in ends:
-                    ends["device"].sendall(bytes(held))
-                    held.clear()
+                    data = key.fileobj.recv(65536)
+                    if not data:
+                        # Either machine gone is the end of it.
+                        for connection in ends.values():
+                            connection.close()
+                        return
+                    self.moved[0 if what == "host" else 1] += len(data)
+                    held[what] += data
+                    device_spoke = device_spoke or what == "device"
+                if held["device"] and "host" in ends:
+                    ends["host"].sendall(bytes(held["device"]))
+                    held["device"].clear()
+                if held["host"] and device_spoke:
+                    ends["device"].sendall(bytes(held["host"]))
+                    held["host"].clear()
 
     def finish(self, timeout=10):
         """Stops the device's machine, and returns what was wrong with it."""

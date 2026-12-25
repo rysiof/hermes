@@ -6824,10 +6824,12 @@ come and lets it go on with what's waiting, woken by the interrupt and by a clas
 
 **Two machines.** `hermes_test`'s `usbredir_device` is a `hermes_image` of a board with a second UART, run in a QEMU of its own
 by `tools/qemu_runner/usbredir_peer.py`, beside the test's QEMU, which has `qemu-xhci` and `usb-redir` on a socket. Both connect
-to sockets of the runner's, which passes the bytes between as they are, with one exception, the first surprise: `usb-redir`
-says hello as soon as it's connected, and a PL011 that's been sent a byte before its machine has finished starting loses it
-when QEMU resets the machine, so the device never saw the hello's first byte. The relay holds what the host's QEMU sends until
-the device has said its own hello. The device's console comes out as `device:` lines, which have to include what the test
+to sockets of the runner's, which passes the bytes between as they are, once the other end can take them, the first surprise:
+`usb-redir` says hello as soon as it's connected, and a PL011 that's been sent a byte before its machine has finished starting
+loses it when QEMU resets the machine, so the device never saw the hello's first byte. The relay holds what the host's QEMU sends
+until the device has said its own hello, and what the device says until the host's QEMU has connected. It dropped that at first, and on a
+busy host, where the device can be the first of the two to start, `usb-redir` got the device's `ep_info` without the hello that says how to
+read it, and QEMU ended with an assertion. The device's console comes out as `device:` lines, which have to include what the test
 says; a panic, a `FAIL` or the machine ending by itself fails the run.
 
 `tests/usbd` puts devices on `qemu_arm64` (virt's second PL011), `qemu_cortex_m3` (the AN385's UART 1) and `qemu_x86_64`
