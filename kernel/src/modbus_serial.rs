@@ -23,7 +23,7 @@ pub const BROADCAST: u8 = 0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Error {
-    /// Nothing came, or nothing that was for this end.
+    /// Nothing came, or nothing that was for this end, or the line was never quiet.
     TimedOut,
     /// A frame was too long, or its CRC wrong, or the other end said no.
     Modbus(ModbusError),
@@ -65,6 +65,10 @@ impl Line {
             let count = pipe::read(self.pipe, &mut more, self.gap);
             if count == 0 {
                 break;
+            }
+            // No frame is as long as this, so something on the line won't stop.
+            if too_long && deadline.passed() {
+                return Err(Error::TimedOut);
             }
             match frame.get_mut(length..length + count) {
                 Some(rest) => {
@@ -114,7 +118,8 @@ impl Line {
         }
     }
 
-    /// Asks `unit`, and waits for its answer. Whatever was still on the line from before is thrown away first.
+    /// Asks `unit`, and waits for its answer, in `timeout` altogether. Whatever was still on the line from before is
+    /// thrown away first.
     fn exchange(
         &self,
         unit: u8,
@@ -122,10 +127,15 @@ impl Line {
         response: &mut [u8; MAX_PDU],
         timeout: Timeout,
     ) -> Result<usize, Error> {
+        let deadline = Deadline::new(timeout);
         let mut frame = [0; MAX_RTU];
-        while pipe::read(self.pipe, &mut frame, self.gap) > 0 {}
+        while pipe::read(self.pipe, &mut frame, self.gap) > 0 {
+            if deadline.passed() {
+                return Err(Error::TimedOut);
+            }
+        }
         self.send(unit, request)?;
-        let length = self.receive(&mut frame, Deadline::new(timeout))?;
+        let length = self.receive(&mut frame, deadline)?;
         let (from, answer) = parse_rtu(&frame[..length])?;
         if from != unit {
             return Err(ModbusError::NotOurs.into());

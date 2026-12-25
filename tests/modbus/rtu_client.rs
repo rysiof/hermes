@@ -3,7 +3,9 @@
 #![no_std]
 #![no_main]
 
-use hermes::modbus_serial::{BROADCAST, Error, ModbusError};
+use hermes::modbus_serial::{BROADCAST, Device, Error, ModbusError};
+use hermes::modem::pipe::Pipe;
+use hermes::sync::Semaphore;
 
 include!("rtu_common.rs");
 
@@ -19,6 +21,28 @@ fn ready() -> Line {
     }
     panic!("nobody on the line");
 }
+
+/// A line with something on it that never stops.
+struct Babble(Semaphore);
+
+impl Pipe for Babble {
+    fn write(&self, data: &[u8]) -> usize {
+        data.len()
+    }
+    fn read(&self, buffer: &mut [u8]) -> usize {
+        buffer.fill(0x55);
+        buffer.len()
+    }
+    fn readable(&self) -> &'static Semaphore {
+        &BABBLE.0
+    }
+}
+
+static BABBLE: Babble = Babble(Semaphore::new(0, 1));
+
+struct Nothing;
+
+impl Device for Nothing {}
 
 hermes::ktest! {
     fn each_kind_of_thing_is_read_as_much_as_goes_in_a_frame() {
@@ -61,6 +85,12 @@ hermes::ktest! {
         assert_eq!(line.read_holding_registers(UNIT + 1, 0, &mut [0], NO), Err(Error::TimedOut));
         // And the line's as good as it was.
         line.read_holding_registers(UNIT, 5, &mut [0], LONG).unwrap();
+    }
+
+    fn a_line_that_is_never_quiet_is_given_up_on_in_time() {
+        let line = Line::new(&BABBLE, BAUD);
+        assert_eq!(line.read_coils(UNIT, 0, &mut [false], NO), Err(Error::TimedOut));
+        assert_eq!(line.serve(UNIT, &mut Nothing, NO), Err(Error::TimedOut));
     }
 }
 

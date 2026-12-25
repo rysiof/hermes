@@ -10110,8 +10110,9 @@ hand. Now it runs against someone else's as well.
   `usbredir_peer.py`) waited for that QEMU to read. It no longer waits for either.
 - *Modbus RTU* was frames and a CRC with nothing to put them on a line. `hermes::modbus_serial::Line` (`MODBUS_SERIAL`) is a
   unit that answers, and one that asks, over any pipe: frames end at three and a half characters' quiet. The tests say
-  1200 baud, for that quiet, 32 ms, to be longer than a busy host's pauses. ASCII mode, RS-485's driver enable and the
-  serial-only functions are *absent*.
+  1200 baud, for that quiet, 32 ms, to be longer than a busy host's pauses. A line that's never quiet, which pymodbus
+  doesn't make and a pipe in the client's test does, is given up on at the caller's deadline. ASCII mode, RS-485's
+  driver enable and the serial-only functions are *absent*.
 - *MCUmgr.* A client that asks for more of a setting than there can be is told how much that is, by `max_size` in the
   answer, as Zephyr documents and smpclient reads. It wasn't said. smpclient took everything else as it was: uploads,
   tests, confirms, hashes, statistics and the shell, though all of it is answered with SMP 1's `rc` (§7.76).
@@ -10127,9 +10128,9 @@ hand. Now it runs against someone else's as well.
   lower of the two; pymodbus 3.16.2's server answers for units it hasn't got, and its client says nothing of answers it
   didn't ask for, so the peer counts the bytes on the line itself.
 
-**Mutations:** `ci/mutation_test.py sweep:`, 25 of them: 4 for LoRaWAN, 4 for mesh, 3 for the shootdowns, 11 for what
-the strangers found, 1 for the i.MX UART, 1 for a disk's transfers and 1 for the relay; and `user-smp:` has the one of
-`still_leaving` in place of the one nothing caught.
+**Mutations:** `ci/mutation_test.py sweep:`, 27 of them: 4 for LoRaWAN, 4 for mesh, 3 for the shootdowns, 13 for what
+the strangers found, 1 for the i.MX UART, 1 for a disk's transfers and 1 for the relay. `user-smp:` has lost the
+one nothing caught.
 
 ## 8. Physical boards
 
