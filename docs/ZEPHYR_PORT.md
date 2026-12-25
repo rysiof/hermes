@@ -247,9 +247,11 @@ networking, §7.31 for the time base, §7.32 for interrupt-driven I/O and RTIO, 
 | `lib/utils/rb`, `bitarray`, `min_heap`, `winstream` | Same names | *runs* | |
 | `timeutil`, `getopt`, `lib/uuid` | Same names | *runs* | `uuid` has text and version 4; version 5 needs SHA-1, which isn't here |
 | ARP, IPv4, IPv6, ICMP, NDP, SLAA, UDP, TCP, sockets | `hermes::net` | *runs* | QEMU's libslirp, the host's sockets behind it, and hand-written frames. Loss and congestion control are *model*. On `virtio-net`, loopback, and §7.61's four controllers |
-| DHCPv4 | `Interface::start_dhcp` | *runs* | libslirp's server. Renewal, rebinding and NAKs are *model* |
+| DHCPv4 | `Interface::start_dhcp` | *runs* | libslirp's server, and dnsmasq's (§7.82). Renewal, rebinding and NAKs are *model* |
 | HTTP, TFTP | `net::http`, `net::tftp` | *runs* | Python's HTTP server and client; libslirp's TFTP server |
-| DNS, SNTP, MQTT, CoAP, WebSocket | `net::dns` and so on | *runs*, against servers in `tools/net_peer` | No third-party implementation here |
+| DNS | `net::dns` | *runs*, against dnsmasq | `tests/net:dns_stranger`, and `tools/net_peer`'s server for answers that are wrong. §7.82 |
+| SNTP | `net::sntp` | *runs*, against chronyd | `tests/net:sntp_stranger`, and `tools/net_peer`'s server. §7.82 |
+| MQTT, CoAP, WebSocket | `net::mqtt` and so on | *runs*, against servers in `tools/net_peer` | No third-party implementation here |
 | `NET_IPV4_IGMP`, `NET_IPV4_IGMPV3`, `NET_IPV4_IGMP_ROBUSTNESS`, `NET_IF_MCAST_IPV4_ADDR_COUNT`: IGMPv2 and v3, a host's | `kcore::net::mcast`, `Interface::join`, `UdpSocket::join_multicast` | *runs*, against scapy and Linux | scapy 2.8.0's layers reading every report and writing the queries, Linux's sockets on both ends of a group, on a tap device; 10 runs over virtio-net and §7.61's four controllers. Any-source only: no source lists or source-specific queries, no report suppression. §7.66 |
 | `NET_IPV6_MLD`, `NET_IPV6_MLD_V1_COMPAT`, `NET_IPV6_MLD_ROBUSTNESS`, `NET_IF_MCAST_IPV6_ADDR_COUNT`: MLDv2, and v1 with a v1 querier | The same | *runs*, against scapy and Linux | The same. Solicited-node groups reported only in answer to a general query |
 | `MDNS_RESPONDER`, `DNS_SD` | `kcore::net::mdns`, `hermes::net::mdns` | *runs*, against python-zeroconf | zeroconf 0.154.0 browses for and resolves the image's service, its type by the meta-query, its host's A and AAAA, on 4 boards and the 82574L. No probing or conflicts, known-answer suppression, NSEC or goodbyes. §7.66 |

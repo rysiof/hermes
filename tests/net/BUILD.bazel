@@ -779,6 +779,32 @@ hermes_test(
     ("dhcpv6_pd", ["--pd"]),
 ]]
 
+# The application protocols, each against software that shares nothing with this: the host's dnsmasq and chronyd, and
+# amqtt, aiocoap, smpclient and websockets from PyPI. §7.82.
+[hermes_test(
+    name = name + "_stranger",
+    srcs = [name + "_stranger.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["stranger_common.rs"],
+    conf = conf,
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        _TAP,
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    tap_peer = "//tools/{}:{}_stranger".format(peers, name),
+    timeout_secs = 300,
+    deps = ["//drivers"],
+) for name, conf, peers in [
+    ("dns", "stranger.conf", "net_peer"),
+    ("sntp", "stranger.conf", "net_peer"),
+]]
+
 # A router between two of Linux's networks, its second side in a namespace the peer makes: IPv4 and IPv6
 # forwarded, their errors, routes through a gateway, the path's MTU, and the NAT, as Linux's sockets see them.
 # §7.75.
