@@ -28,7 +28,7 @@ use hermes_kcore::{Instant, Priority, ThreadId, ThreadParams};
 #[cfg(CONFIG_DYNAMIC_THREAD)]
 pub mod dynamic;
 mod introspect;
-#[cfg(CONFIG_THREAD_LOCAL_STORAGE)]
+#[cfg(CONFIG_THREAD_LOCAL_VALUES)]
 pub mod local;
 #[cfg(CONFIG_TIMESLICING_POLICY)]
 pub mod slice;
@@ -206,7 +206,7 @@ struct Slot {
     #[cfg(CONFIG_THREAD_RUNTIME_STATS)]
     usage: hermes_kcore::thread_usage::Usage,
     /// Which of all the threads ever started on this slot this is, for [`local::ThreadLocal`].
-    #[cfg(CONFIG_THREAD_LOCAL_STORAGE)]
+    #[cfg(CONFIG_THREAD_LOCAL_VALUES)]
     generation: u32,
 }
 
@@ -244,7 +244,7 @@ impl Slot {
             stack_size: 0,
             #[cfg(CONFIG_THREAD_RUNTIME_STATS)]
             usage: hermes_kcore::thread_usage::Usage::new(),
-            #[cfg(CONFIG_THREAD_LOCAL_STORAGE)]
+            #[cfg(CONFIG_THREAD_LOCAL_VALUES)]
             generation: 0,
         }
     }
@@ -302,7 +302,7 @@ pub(crate) struct Kernel {
     choices_changed: bool,
     #[cfg(CONFIG_TIMESLICING_POLICY)]
     slices: slice::Slices,
-    #[cfg(CONFIG_THREAD_LOCAL_STORAGE)]
+    #[cfg(CONFIG_THREAD_LOCAL_VALUES)]
     threads_started: u32,
 }
 
@@ -337,7 +337,7 @@ static KERNEL: KCell<Kernel> = KCell::new(Kernel {
     choices_changed: false,
     #[cfg(CONFIG_TIMESLICING_POLICY)]
     slices: slice::Slices::new(),
-    #[cfg(CONFIG_THREAD_LOCAL_STORAGE)]
+    #[cfg(CONFIG_THREAD_LOCAL_VALUES)]
     threads_started: 0,
 });
 
@@ -1796,7 +1796,7 @@ fn spawn(
     slot.params = ThreadParams { priority, deadline };
     slot.blocked_on = None;
     slot.held = None;
-    #[cfg(CONFIG_THREAD_LOCAL_STORAGE)]
+    #[cfg(CONFIG_THREAD_LOCAL_VALUES)]
     {
         k.threads_started = k.threads_started.wrapping_add(1);
         k.slots[id.index()].generation = k.threads_started;

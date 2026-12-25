@@ -1278,13 +1278,13 @@ config TIMESLICING_POLICY
 	def_bool y if TIMESLICE_PER_THREAD || TIMESLICE_PRIORITY != 0
 	depends on SCHED_BITMAP
 
-config THREAD_LOCAL_STORAGE
+config THREAD_LOCAL_VALUES
 	bool "A value per thread"
 	depends on MULTITHREADING
 	help
-	  hermes::thread::local::ThreadLocal. Not Zephyr's, which is the compiler's __thread and a register
-	  set at each switch: #[thread_local] isn't in stable Rust. So nothing happens at a switch, and each
-	  access looks up the current thread.
+	  hermes::thread::local::ThreadLocal. Not what Zephyr calls THREAD_LOCAL_STORAGE, which is the
+	  compiler's __thread and a register set at each switch: #[thread_local] isn't in stable Rust. So
+	  nothing happens at a switch, and each access looks up the current thread.
 
 config MUTEX_DEADLOCK_DETECT
 	bool "A mutex refuses to wait if that could never end"
