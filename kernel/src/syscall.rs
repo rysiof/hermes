@@ -247,9 +247,9 @@ extern "C" fn hermes_user_fault(cause: usize, address: usize) {
         cause,
         address
     );
-    // In one hold of the lock, as `exit_with_code` does: with several CPUs, another could find it
-    // ended, and start it again on this stack, before this one is off it. The switch keeps the lock.
-    let _guard = KernelGuard::lock();
+    // Not in one hold of the lock, as `exit_with_code` needs: interrupts are masked here, so nothing on this
+    // CPU comes between the two, and another CPU that finds it ended waits until this one is off its stack
+    // before it starts it again or takes its slot: `Kernel::still_leaving` and `thread::reap`.
     thread::end_current(thread::ThreadEnd::Faulted { cause, address });
     Cpu::reschedule();
 }

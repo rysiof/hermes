@@ -6354,8 +6354,8 @@ started from: that's not this.
 
 **Mutations**, in `ci/mutation_test.py` as `user-smp:`: the shootdown not sent, on each of the three boards; a CPU's domain
 switch recorded as CPU 0's in `domain`; a CPU's map recorded in the next CPU's slot in `mmu.rs`; a shootdown answered without
-loading the new root; a hart answering with its old PMP entries; and a user fault ended in two holds of the lock. All eight
-are caught. The safety case has them as `FM-MPU-09` and `FM-MPU-10`, for the new requirements `HRM-MPU-009` (domains stay apart
+loading the new root; a hart answering with its old PMP entries; and a user fault ended in two holds of the lock. Seven
+are caught, and the last wasn't when it was looked at again: the hold wasn't needed, and is gone (§7.82). The safety case has them as `FM-MPU-09` and `FM-MPU-10`, for the new requirements `HRM-MPU-009` (domains stay apart
 across CPUs) and `HRM-MPU-010` (a domain's change is in force on every CPU when it returns).
 
 **What it costs when it's off.** Without `SMP`, `tell_others` and the shootdown are compiled out, `discard` frees at once as

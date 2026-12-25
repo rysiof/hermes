@@ -1223,7 +1223,8 @@ extern "C" fn hermes_thread_main(arg: usize) -> ! {
 
 /// Ends the current thread, with `code` as what it leaves behind.
 pub(crate) fn exit_with_code(code: usize) -> ! {
-    // In one hold of the lock, or another CPU could find it finished and start it again on this stack.
+    // In one hold of the lock, or an interrupt taken here in between could find it finished and start it again on
+    // this stack. Another CPU waits until this one has left it: `Kernel::still_leaving`.
     let _guard = KernelGuard::lock();
     end_current(ThreadEnd::Exited(code));
     Cpu::reschedule();
