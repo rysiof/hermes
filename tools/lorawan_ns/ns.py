@@ -1,6 +1,6 @@
 """A LoRaWAN 1.0.3 network server for one class A device, written from the specification (LoRa Alliance's LoRaWAN
 1.0.3 Specification, §4 to §6) with the cryptography package's AES and CMAC, for an end device's MAC to talk to over a
-modelled radio. See docs/DESIGN.md §7.79.
+modelled radio. See docs/DESIGN.md §7.79. air_peer.py has the same server at the far end of a board's UART.
 
 It reads lines from stdin and answers on stdout:
 
@@ -11,7 +11,8 @@ It reads lines from stdin and answers on stdout:
 `note ...` lines say what it found wrong or noteworthy. A JoinRequest is answered in RX1, JOIN_ACCEPT_DELAY1 after,
 with a JoinAccept encrypted by AES's decryption; a data uplink's MIC and FCnt are checked and its payload decrypted.
 What it answers depends on the payload: `echo <x>` gets <x> reversed on the same port, `confirm-me` a confirmed
-downlink, `adr` a LinkADRReq in FOpts; a confirmed uplink is acknowledged; ADRACKReq gets an empty downlink.
+downlink, `adr` a LinkADRReq in FOpts; a confirmed uplink is acknowledged; ADRACKReq gets an empty downlink. `later <x>`
+gets <x> reversed in RX2, and `stray <x>` the same with another device's frame in RX1 before it.
 
     ns.py <DevEUI hex> <JoinEUI hex> <AppKey hex>
 """
@@ -63,10 +64,14 @@ def frame_mic(key, uplink, dev_addr, fcnt, frame):
 
 
 class NetworkServer:
-    def __init__(self, dev_eui, join_eui, app_key):
+    def __init__(self, dev_eui, join_eui, app_key, dl_settings=0, rx_delay=1):
+        """`dl_settings` and `rx_delay` are the JoinAccept's: RX1's data rate offset and RX2's data rate, and how many
+        seconds after an uplink RX1 opens."""
         self.dev_eui = dev_eui
         self.join_eui = join_eui
         self.app_key = app_key
+        self.dl_settings = dl_settings
+        self.rx_delay = rx_delay
         self.nonces = set()
         self.session = None
         self.fcnt_up = None
@@ -106,7 +111,8 @@ class NetworkServer:
             return []
         self.nonces.add(dev_nonce)
         app_nonce = os.urandom(3)
-        accept = bytes([0x20]) + app_nonce + NET_ID + DEV_ADDR.to_bytes(4, "little") + bytes([0x00, 0x01])
+        accept = bytes([0x20]) + app_nonce + NET_ID + DEV_ADDR.to_bytes(4, "little")
+        accept += bytes([self.dl_settings, self.rx_delay])
         accept += cmac(self.app_key, accept)[:4]
         encrypted = bytes([0x20]) + aes_decrypt(self.app_key, accept[1:])
 
@@ -155,8 +161,16 @@ class NetworkServer:
             self.counts["acked"] += 1
             self.awaiting_ack = False
         reply = None
+        rx1 = at + RECEIVE_DELAY1 * self.rx_delay
+        downs = []
         if payload.startswith(b"echo "):
             reply = (False, b"", port, payload[5:][::-1])
+        elif payload.startswith((b"later ", b"stray ")):
+            reply = (False, b"", port, payload[6:][::-1])
+            if payload.startswith(b"stray "):
+                other = bytes([3 << 5]) + (DEV_ADDR + 1).to_bytes(4, "little") + bytes([0, 1, 0, 9]) + b"not yours"
+                downs.append((rx1, other + frame_mic(bytes(16), False, DEV_ADDR + 1, 1, other)))
+            rx1 += 1000
         elif payload == b"confirm-me":
             reply = (True, b"", port, b"confirmed")
             self.awaiting_ack = True
@@ -169,7 +183,7 @@ class NetworkServer:
             self.counts["adrackreq"] += 1
             reply = (False, b"", None, b"")
         if reply is None:
-            return []
+            return downs
         down_confirmed, down_fopts, down_port, down_payload = reply
         mtype = 5 if down_confirmed else 3
         out = bytes([mtype << 5]) + dev_addr.to_bytes(4, "little")
@@ -180,7 +194,7 @@ class NetworkServer:
             out += bytes([down_port]) + crypt(key, False, dev_addr, self.fcnt_down, down_payload)
         out += frame_mic(nwk, False, dev_addr, self.fcnt_down, out)
         self.fcnt_down += 1
-        return [(at + RECEIVE_DELAY1, out)]
+        return [*downs, (rx1, out)]
 
 
 def main():

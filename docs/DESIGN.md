@@ -9365,7 +9365,7 @@ kernel puts a socket under it.
 | SSH server and shell | `SSH_SERVER`, `SSH_SHELL` | `hermes_crypto::ssh`, `hermes::shell::ssh`, `SSH_SERVER`, `SSH_PORT` | OpenSSH 10.0's `ssh` | *runs* |
 | SSH client | `SSH_CLIENT` | | | *absent* |
 | WireGuard | `WIREGUARD` | `hermes_crypto::wireguard`, `hermes::net::wireguard`, `WIREGUARD` | Linux 7.2's own, in a user namespace | *runs* |
-| LoRaWAN 1.0.3, class A, EU868 | `LORAWAN`, `LORAWAN_REGION_EU868` | `hermes_crypto::lorawan`, `hermes::lorawan`, `LORAWAN` | a network server written here in Python from the specification | *model* |
+| LoRaWAN 1.0.3, class A, EU868 | `LORAWAN`, `LORAWAN_REGION_EU868` | `hermes_crypto::lorawan`, `hermes::lorawan`, `LORAWAN` | a network server written here in Python from the specification, the MAC on the host and all of it on boards, over a modelled radio | *model* |
 | QUIC, HTTP/3 | `QUIC`, `HTTP_SERVER_VERSION_3` | | | *absent* |
 
 **ALPN** comes first, as h2 over TLS needs it. Both versions, both ends: a client offers its list in ClientHello; a
@@ -9507,8 +9507,9 @@ the check.
   after; class A's windows, RX1 after the JoinAccept's RxDelay or JOIN_ACCEPT_DELAY1, RX2 a second later.
 
 `hermes::lorawan` (`LORAWAN`) has it join and send over a `Radio` an application gives, sleeping until each window. No
-emulator here has a LoRa radio, so that half is only compiled, and LoRaWAN is *model*: `//kernel/crypto:lorawan_ns_test`
-has the MAC talk, over a modelled radio of lines with times on them, to `tools/lorawan_ns`, a network server written here in
+emulator here has a LoRa radio, so LoRaWAN is *model*, by two tests. `tests/lorawan` (§7.82) runs that half on three
+boards, with a radio that's lines on the second UART and a far end that has a window hear a frame only if it opened in time
+by the board's own clock. `//kernel/crypto:lorawan_ns_test` has the MAC alone talk, over a modelled radio of lines with times on them, to `tools/lorawan_ns`, a network server written here in
 Python from the specification with the cryptography package's AES and CMAC, which a downlink only reaches if it starts in
 one of the device's windows. It joins (and the server refuses the same JoinRequest again), is echoed, has a confirmed
 downlink and acknowledges it, has its confirmed uplink acknowledged, takes LinkADRReq and answers it, asks for ADRACK after

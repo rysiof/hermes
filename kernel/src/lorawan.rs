@@ -1,8 +1,8 @@
 //! LoRaWAN for an end device of class A, Zephyr's `LORAWAN` with `LORAWAN_REGION_EU868`: `hermes_crypto::lorawan`'s
 //! MAC with a radio under it, which an application gives as a [`Radio`]. Joining and sending wait for the receive
-//! windows, sleeping between. No LoRa radio is emulated anywhere this runs, so this half is only compiled: the MAC is
-//! held to a network server written from the specification over a modelled radio (`//kernel/crypto:lorawan_ns_test`).
-//! See DESIGN.md §7.79.
+//! windows, sleeping between. No LoRa radio is emulated anywhere this runs, so its tests' radio is a model: lines on a
+//! board's second UART (`//tests/lorawan`), to a network server written from the specification, which the MAC alone
+//! is held to as well (`//kernel/crypto:lorawan_ns_test`). See DESIGN.md §7.79 and §7.82.
 
 pub use hermes_crypto::lorawan::{Device, Downlink, Identity, LoraError, MAX_FRAME, Windows};
 
@@ -26,21 +26,28 @@ fn sleep_until(at: u64) {
     }
 }
 
-/// RX1 and RX2 after a transmission that ended at `sent`: the frame heard, if any, and its length.
-fn windows(
+/// The windows after a transmission that ended at `sent`, each with when it opens after it and the rate it listens at.
+/// `take` is given what's heard. RX2 only opens if RX1 brought nothing meant for this end, by its address and MIC
+/// (LoRaWAN 1.0.3 §3.3.3): another device's frame in RX1 doesn't lose the answer in RX2. With nothing taken, the
+/// error is what was wrong with the last frame heard, if there was one.
+fn windows<T>(
     radio: &mut impl Radio,
     sent: u64,
-    windows: Windows,
-    rx1_rate: u8,
-    rx2_rate: u8,
+    [first, second]: [(u64, u8); 2],
     out: &mut [u8],
-) -> Option<usize> {
-    sleep_until(sent + windows.rx1);
-    if let Some(length) = radio.receive(out, rx1_rate, WINDOW_MS) {
-        return Some(length);
+    mut take: impl FnMut(&mut [u8]) -> Result<T, LoraError>,
+) -> Result<Option<T>, LoraError> {
+    let mut last = Ok(None);
+    for (after, rate) in [first, second] {
+        sleep_until(sent + after);
+        if let Some(length) = radio.receive(out, rate, WINDOW_MS) {
+            match take(&mut out[..length]) {
+                Ok(taken) => return Ok(Some(taken)),
+                Err(error) => last = Err(error),
+            }
+        }
     }
-    sleep_until(sent + windows.rx2);
-    radio.receive(out, rx2_rate, WINDOW_MS)
+    last
 }
 
 /// Joins by over-the-air activation, trying up to `attempts` times.
@@ -51,19 +58,34 @@ pub fn join(device: &mut Device, radio: &mut impl Radio, attempts: u32) -> Resul
         let times = device.join_request(&mut request)?;
         radio.transmit(&request, device.data_rate(), device.tx_power());
         let sent = crate::time::uptime_millis();
-        let mut frame = [0; 33];
-        // EU868's join windows are at DR0 both.
-        if let Some(length) = windows(radio, sent, times, device.data_rate(), 0, &mut frame) {
-            match device.join_accept(&mut frame[..length]) {
-                Ok(()) => return Ok(()),
-                Err(error) => last = error,
-            }
+        let mut frame = [0; MAX_FRAME];
+        // EU868's join windows are at the request's rate and at DR0.
+        let rates = [(times.rx1, device.data_rate()), (times.rx2, 0)];
+        match windows(radio, sent, rates, &mut frame, |heard| device.join_accept(heard)) {
+            Ok(Some(())) => return Ok(()),
+            Ok(None) => {}
+            Err(error) => last = error,
         }
     }
     Err(last)
 }
 
-/// Sends an uplink and listens in its windows: what came, decrypted into `out`, as (port, length, confirmed).
+/// What came in an uplink's windows, from [`send`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Received {
+    /// Its port, if it had a payload.
+    pub port: Option<u8>,
+    /// How much of the buffer given to [`send`] is its payload.
+    pub length: usize,
+    /// The network wants it acknowledged, which the next uplink does.
+    pub confirmed: bool,
+    /// The network has had the uplink, if that was confirmed.
+    pub ack: bool,
+}
+
+/// Sends an uplink and listens in its windows: what came, its payload decrypted into `out`. Nothing, or nothing of
+/// this device's, is `None`, and an error means nothing was sent. A confirmed uplink isn't sent again by this if
+/// there's no `ack`.
 pub fn send(
     device: &mut Device,
     radio: &mut impl Radio,
@@ -71,20 +93,28 @@ pub fn send(
     payload: &[u8],
     confirmed: bool,
     out: &mut [u8; MAX_FRAME],
-) -> Result<Option<(Option<u8>, usize)>, LoraError> {
+) -> Result<Option<Received>, LoraError> {
     let mut frame = [0; MAX_FRAME];
     let (length, times) = device.uplink(port, payload, confirmed, &mut frame)?;
     radio.transmit(&frame[..length], device.data_rate(), device.tx_power());
     let sent = crate::time::uptime_millis();
     let (rx2_rate, offset) = device.rx_settings().unwrap_or((0, 0));
-    let rx1_rate = device.data_rate().saturating_sub(offset);
-    let Some(heard) = windows(radio, sent, times, rx1_rate, rx2_rate, out) else {
-        return Ok(None);
-    };
-    let downlink = device.downlink(&mut out[..heard])?;
-    let (port, count) = (downlink.port, downlink.payload.len());
-    // The payload's moved to the front, where the caller looks.
-    let start = heard - 4 - count;
-    out.copy_within(start..start + count, 0);
-    Ok(Some((port, count)))
+    let rates = [
+        (times.rx1, device.data_rate().saturating_sub(offset)),
+        (times.rx2, rx2_rate),
+    ];
+    let heard = windows(radio, sent, rates, out, |heard| {
+        let whole = heard.len();
+        let downlink = device.downlink(heard)?;
+        let received = Received {
+            port: downlink.port,
+            length: downlink.payload.len(),
+            confirmed: downlink.confirmed,
+            ack: downlink.ack,
+        };
+        // The payload, which the MIC's four bytes follow, is moved to the front, where the caller looks.
+        heard.copy_within(whole - 4 - received.length..whole - 4, 0);
+        Ok(received)
+    });
+    Ok(heard.unwrap_or(None))
 }

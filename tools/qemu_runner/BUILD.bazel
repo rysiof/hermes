@@ -36,6 +36,7 @@ py_binary(
     deps = [
         "//tools/ctf:lib",
         "//tools/log_decode:lib",
+        "//tools/lorawan_ns:lib",
         "//tools/mcumgr:lib",
         "//tools/modem_peer:lib",
         "//tools/net_peer:lib",

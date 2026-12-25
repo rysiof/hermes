@@ -1,0 +1,22 @@
+load("//build:defs.bzl", "hermes_test")
+
+# hermes::lorawan on a board: its joins and windows by the kernel's clock, against the network server of
+# tools/lorawan_ns, written from the specification. The radio between is a model, lines on QEMU's second -serial, as no
+# emulator has a LoRa radio. On the boards with a second UART. See docs/DESIGN.md §7.82.
+hermes_test(
+    name = "lorawan",
+    srcs = ["lorawan.rs"],
+    boards = [
+        "qemu_arm64",
+        "mps2_an385",
+        "qemu_x86_64",
+    ],
+    conf = "lorawan.conf",
+    qemu_args = [
+        "-serial",
+        "unix:{serial_peer}",
+    ],
+    serial_peer = "//tools/lorawan_ns:air_peer.py",
+    size = "medium",
+    timeout_secs = 180,
+)
