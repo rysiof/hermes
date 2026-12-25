@@ -73,7 +73,8 @@ impl<F: Format> TableKind for F {
     }
 
     fn root_phys(root: usize) -> u64 {
-        tables().as_ptr() as u64 + (root * PAGE_SIZE) as u64
+        // Only the address, as a pool can have the reference to them.
+        TABLES.0.get() as u64 + (root * PAGE_SIZE) as u64
     }
 
     #[cfg(CONFIG_MM)]
@@ -121,10 +122,12 @@ pub trait MmuHardware {
     /// them: see `CONFIG_MM_VIRT_BASE`.
     #[cfg(CONFIG_MM)]
     const WINDOW_START: usize = hermes_config::MM_VIRT_BASE;
-    /// Whether an entry that's in use has to be taken away, all trace of it gone, before it can be
-    /// replaced with something else: Arm's break-before-make.
+    /// The bits of a page's entry that can only change by way of no entry at all, with all trace of the
+    /// old one gone before the new one's there: Arm's break-before-make, which is for where an entry
+    /// maps to and what kind of memory that is, but not for what it allows or says of its use. The rest
+    /// change in place.
     #[cfg(CONFIG_MM)]
-    const BREAK_BEFORE_MAKE: bool = false;
+    const BREAK_TO_CHANGE: u64 = 0;
     /// Tables were written, and any table or leaf written later must be seen after these.
     #[cfg(CONFIG_MM)]
     fn tables_written(_phys: u64, _len: usize) {}
@@ -132,6 +135,12 @@ pub trait MmuHardware {
     /// instruction sees that. It also covers any change just made to its entry.
     #[cfg(CONFIG_MM)]
     fn invalidate_page(addr: usize);
+    /// As `invalidate_page`, on every CPU, tables that led to it and all, for an entry taken away only so
+    /// that its replacement can go in: see `BREAK_TO_CHANGE`. The kernel's shootdown comes too late for it.
+    #[cfg(CONFIG_MM)]
+    fn invalidate_page_everywhere(addr: usize) {
+        Self::invalidate_page(addr);
+    }
     /// As `invalidate_page`, when the tables that led to it may have changed as well.
     #[cfg(CONFIG_MM)]
     fn invalidate_walks(addr: usize) {
@@ -240,13 +249,16 @@ fn discard(pool: &mut impl PageTables, owner: u16) {
 }
 
 fn tables() -> &'static mut [Table] {
-    // SAFETY: as for `storage`. The MMU reads these too, but never through a reference.
+    // SAFETY: as for `storage`: each entry point makes one pool, whose this is. The MMUs read these too, and
+    // on some hardware set bits in a window's entries, but not through a reference, and not in one step
+    // with anything here: an entry they may be writing to is read whole, as any aligned word is, and only
+    // replaced as `TableSink::exchange` and `TableSink::compare_exchange` say.
     unsafe { &mut *TABLES.0.get() }
 }
 
 fn storage() -> &'static mut PoolStorage {
-    // SAFETY: as on the Sync impl. Each driver entry point takes this once, and the MMU
-    // only ever reads the tables, so there's no other access while it's in use.
+    // SAFETY: as on the Sync impl. Each driver entry point takes this once, and none of it is the
+    // hardware's, so there's no other access while it's in use.
     unsafe { &mut *POOLS.0.get() }
 }
 
@@ -636,14 +648,24 @@ pub mod window {
         fn prepare_space(space: Space) -> Result<(), MemError>;
         /// Maps a page where nothing is mapped.
         fn map_page(space: Space, addr: usize, phys: u64, attr: Attr, track: Track) -> Result<(), MemError>;
-        /// Takes a page's mapping away, and all trace of it from the TLB, before returning what its
-        /// entry said in its last moment.
+        /// Takes a page's mapping away, and all trace of it from this CPU's TLB, before returning what its
+        /// entry said in its last moment. With several CPUs the others' TLBs still have it, until the
+        /// kernel has them forget, and until then it can still be written through one of them, if it
+        /// had been already: the entry said so.
         fn unmap_page(space: Space, addr: usize) -> Option<Entry>;
-        /// What an entry says now.
+        /// What an entry says now. With several CPUs that's a moment's truth, as another's MMU may be
+        /// about to note an access in it.
         fn read_page(space: Space, addr: usize) -> Option<Entry>;
-        /// Changes an entry that's there.
-        fn change_page(space: Space, addr: usize, attr: Attr, track: Track);
-        /// Discards anything the TLB has for this page, for when it's out of date.
+        /// Changes an entry that's there, to what `track` makes of what it said in its last moment, and
+        /// returns that. The entry is there throughout, as the one or as the other: a CPU that walks the
+        /// tables meanwhile, as one reading the page may, never finds nothing. With several CPUs nothing
+        /// another's MMU notes in the entry is lost either, as the change only goes in over what `track`
+        /// was asked about, which is why it can be asked more than once; and the others' TLBs keep the
+        /// old one until the kernel has them forget. The one exception is the hardware's: see
+        /// `MmuHardware::BREAK_TO_CHANGE`, for a change of what kind of memory a page is, during which
+        /// nothing else may use it.
+        fn change_page(space: Space, addr: usize, attr: Attr, track: impl Fn(Track) -> Track) -> Track;
+        /// Discards anything this CPU's TLB has for this page, for when it's out of date.
         fn flush_page(addr: usize);
     }
 
@@ -657,6 +679,78 @@ pub mod window {
 
     fn page_phys<H: MmuHardware>(entry: u64) -> u64 {
         H::Format::page_phys(entry)
+    }
+
+    /// What a window's tables tell the hardware as they change, and, with several CPUs, how a page's
+    /// entry is swapped for another under MMUs that may be writing to it: see `TableSink::exchange`
+    /// and `TableSink::compare_exchange`.
+    struct Sink<H>(core::marker::PhantomData<H>);
+
+    impl<H: MmuHardware> Sink<H> {
+        const fn new() -> Self {
+            Self(core::marker::PhantomData)
+        }
+    }
+
+    impl<H: MmuHardware> hermes_kcore::pagetable::TableSink for Sink<H> {
+        fn written(&mut self, phys: u64, len: usize) {
+            H::tables_written(phys, len);
+        }
+
+        #[cfg(CONFIG_SMP)]
+        fn exchange(&mut self, entry: *mut u8, len: usize, new: u64) -> Option<u64> {
+            // SAFETY: as `TableSink::exchange` says of `entry`.
+            Some(unsafe { atomic::exchange(entry, len, new) })
+        }
+
+        #[cfg(CONFIG_SMP)]
+        fn compare_exchange(&mut self, entry: *mut u8, len: usize, old: u64, new: u64) -> Option<Result<(), u64>> {
+            // SAFETY: as `TableSink::exchange` says of `entry`.
+            Some(unsafe { atomic::compare_exchange(entry, len, old, new) })
+        }
+    }
+
+    /// An entry of a table, written in one step under MMUs that may be writing to it, in either of the
+    /// sizes entries come in. The formats that have these keep an entry in memory as it's given, which
+    /// is what this depends on: one that doesn't, as Xtensa's, has to say so where it gets several CPUs.
+    #[cfg(CONFIG_SMP)]
+    mod atomic {
+        use core::sync::atomic::{AtomicU32, Ordering};
+
+        /// # Safety
+        /// `entry` is the pool's pointer to an entry of `len` bytes, aligned for it, in a table the
+        /// pool has the only reference to, and it's the pool that's asking: so nothing else in Rust
+        /// reads or writes there meanwhile. Only this CPU, holding the kernel's lock, writes entries,
+        /// apart from the MMUs, which write them atomically too.
+        pub(super) unsafe fn exchange(entry: *mut u8, len: usize, new: u64) -> u64 {
+            match len {
+                // SAFETY: as the caller promises, of four bytes.
+                4 => u64::from(unsafe { AtomicU32::from_ptr(entry.cast()) }.swap(new as u32, Ordering::SeqCst)),
+                // SAFETY: as the caller promises, of eight.
+                #[cfg(target_has_atomic = "64")]
+                8 => unsafe { core::sync::atomic::AtomicU64::from_ptr(entry.cast()) }.swap(new, Ordering::SeqCst),
+                _ => unreachable!("no CPU here swaps a page table's entry of this size in one step"),
+            }
+        }
+
+        /// # Safety
+        /// As for `exchange`.
+        pub(super) unsafe fn compare_exchange(entry: *mut u8, len: usize, old: u64, new: u64) -> Result<(), u64> {
+            let order = Ordering::SeqCst;
+            match len {
+                // SAFETY: as the caller promises, of four bytes.
+                4 => unsafe { AtomicU32::from_ptr(entry.cast()) }
+                    .compare_exchange(old as u32, new as u32, order, order)
+                    .map(drop)
+                    .map_err(u64::from),
+                // SAFETY: as the caller promises, of eight.
+                #[cfg(target_has_atomic = "64")]
+                8 => unsafe { core::sync::atomic::AtomicU64::from_ptr(entry.cast()) }
+                    .compare_exchange(old, new, order, order)
+                    .map(drop),
+                _ => unreachable!("no CPU here swaps a page table's entry of this size in one step"),
+            }
+        }
     }
 
     /// The root and owner of the tables for a page in a space.
@@ -715,7 +809,7 @@ pub mod window {
             let s = storage();
             let (root, owner) = where_is(s, space).ok_or(MemError::OutOfTables)?;
             let mut pool = H::Format::pool(&mut s.owners);
-            let mut sink = |phys, len| H::tables_written(phys, len);
+            let mut sink = Sink::<H>::new();
             let wrote = pool.write_page(root, owner, addr, page_entry::<H>(phys, attr, track), &mut sink);
             H::entries_told();
             let wrote = wrote.map_err(|_| MemError::OutOfTables)?;
@@ -728,7 +822,7 @@ pub mod window {
             let s = storage();
             let (root, owner) = where_is(s, space)?;
             let mut pool = H::Format::pool(&mut s.owners);
-            let mut sink = |phys, len| H::tables_written(phys, len);
+            let mut sink = Sink::<H>::new();
             let wrote = pool
                 .write_page(root, owner, addr, 0, &mut sink)
                 .expect("taking away needs no tables");
@@ -756,28 +850,29 @@ pub mod window {
             })
         }
 
-        fn change_page(space: Space, addr: usize, attr: Attr, track: Track) {
+        fn change_page(space: Space, addr: usize, attr: Attr, track: impl Fn(Track) -> Track) -> Track {
             let s = storage();
             let (root, owner) = where_is(s, space).expect("changing what isn't mapped");
             let mut pool = H::Format::pool(&mut s.owners);
-            let mut sink = |phys, len| H::tables_written(phys, len);
-            let old = pool.read_page(root, addr);
-            assert_ne!(old, 0, "changing what isn't mapped");
-            let phys = page_phys::<H>(old);
-            if H::BREAK_BEFORE_MAKE {
+            let mut sink = Sink::<H>::new();
+            let mut change = |old: u64| page_entry::<H>(page_phys::<H>(old), attr, track(page_track::<H>(old)));
+            let before = pool.read_page(root, addr);
+            assert_ne!(before, 0, "changing what isn't mapped");
+            let old = if (before ^ change(before)) & H::BREAK_TO_CHANGE != 0 {
+                // Another kind of memory, on hardware that wants the old entry gone first, from everywhere.
                 let wrote = pool
                     .write_page(root, owner, addr, 0, &mut sink)
                     .expect("taking away needs no tables");
-                if wrote.freed_table {
-                    H::invalidate_walks(addr);
-                } else {
-                    H::invalidate_page(addr);
-                }
-            }
-            pool.write_page(root, owner, addr, page_entry::<H>(phys, attr, track), &mut sink)
-                .expect("any table that was taken away just now is there to use");
+                H::invalidate_page_everywhere(addr);
+                pool.write_page(root, owner, addr, change(wrote.old), &mut sink)
+                    .expect("any table that was taken away just now is there to use");
+                wrote.old
+            } else {
+                pool.change_page(root, addr, &mut change, &mut sink)
+            };
             H::entries_told();
             H::invalidate_page(addr);
+            page_track::<H>(old)
         }
 
         fn flush_page(addr: usize) {

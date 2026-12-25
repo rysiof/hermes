@@ -1,10 +1,15 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "MMU_BOARDS", "RISCV_S_BOARDS")
+load("//build:registry.bzl", "MMU_BOARDS", "MM_SMP_BOARDS", "RISCV_S_BOARDS", "USER_SMP_BOARDS")
+
+# With several CPUs too, on the boards that have an MMU and those: §7.80 of the design. User mode is on three
+# of them, as RISC-V's in supervisor mode has none with SMP.
+_BOARDS = MMU_BOARDS + MM_SMP_BOARDS
+_USER_BOARDS = MMU_BOARDS + [b for b in MM_SMP_BOARDS if b in USER_SMP_BOARDS]
 
 hermes_test(
     name = "mapping",
     srcs = ["mapping.rs"],
-    boards = MMU_BOARDS,
+    boards = _BOARDS,
     conf = "mapping.conf",
     timeout_secs = 60,
 )
@@ -14,7 +19,7 @@ hermes_test(
 hermes_test(
     name = "paging",
     srcs = ["paging.rs"],
-    boards = MMU_BOARDS,
+    boards = _BOARDS,
     compile_data = ["paging_common.rs"],
     conf = "paging.conf",
     timeout_secs = 120,
@@ -23,7 +28,7 @@ hermes_test(
 hermes_test(
     name = "paging_nru",
     srcs = ["paging.rs"],
-    boards = ["qemu_arm64", "qemu_x86_64", "qemu_cortex_a15", "qemu_riscv64_sv39"],
+    boards = ["qemu_arm64", "qemu_x86_64", "qemu_cortex_a15", "qemu_riscv64_sv39"] + MM_SMP_BOARDS,
     compile_data = ["paging_common.rs"],
     conf = "paging_nru.conf",
     timeout_secs = 120,
@@ -33,7 +38,7 @@ hermes_test(
 [hermes_test(
     name = name,
     srcs = [name + ".rs"],
-    boards = MMU_BOARDS,
+    boards = _BOARDS,
     conf = "guard.conf",
     expect_output = "fatal CPU exception",
     expect_problem = "failed: breaks_the_rule",
@@ -47,7 +52,7 @@ hermes_test(
 hermes_test(
     name = "guard_stack",
     srcs = ["guard_stack.rs"],
-    boards = MMU_BOARDS,
+    boards = _BOARDS,
     conf = "guard.conf",
     expect_output = "fatal CPU exception",
     expect_problem = "failed: breaks_the_rule",
@@ -57,7 +62,7 @@ hermes_test(
 hermes_test(
     name = "guard_stack_paging",
     srcs = ["guard_stack.rs"],
-    boards = MMU_BOARDS,
+    boards = _BOARDS,
     conf = "refuse.conf",
     expect_output = "fatal CPU exception",
     expect_problem = "failed: breaks_the_rule",
@@ -66,7 +71,7 @@ hermes_test(
 [hermes_test(
     name = name,
     srcs = [name + ".rs"],
-    boards = MMU_BOARDS,
+    boards = _BOARDS,
     conf = "refuse.conf",
     expect_output = "paging: a page fault",
     expect_problem = "failed: breaks_the_rule",
@@ -79,7 +84,7 @@ hermes_test(
 hermes_test(
     name = "paging_user",
     srcs = ["paging_user.rs"],
-    boards = MMU_BOARDS,
+    boards = _USER_BOARDS,
     compile_data = ["paging_common.rs"],
     conf = "paging_user.conf",
     timeout_secs = 120,
@@ -89,7 +94,7 @@ hermes_test(
 hermes_test(
     name = "paging_ram_disk",
     srcs = ["paging_disk.rs"],
-    boards = MMU_BOARDS,
+    boards = _BOARDS,
     compile_data = ["paging_common.rs"],
     conf = "paging_disk.conf",
     timeout_secs = 120,
@@ -111,7 +116,7 @@ hermes_test(
 hermes_test(
     name = "tracking",
     srcs = ["tracking.rs"],
-    boards = MMU_BOARDS,
+    boards = _BOARDS,
     compile_data = ["paging_common.rs"],
     conf = "tracking.conf",
 )
@@ -145,4 +150,86 @@ hermes_test(
     expect_output = "this hart has no satp mode 9",
     expect_problem = "no HERMES-TEST-BEGIN line",
     qemu_args = ["-cpu", "rv64,sv57=false,sv48=false"],
+)
+
+# Several CPUs at once: Zephyr's cases on all of them together, its SMP races, and a frame that mustn't be
+# anyone else's while a CPU that wasn't told can still write to it. See §7.80 of the design.
+hermes_test(
+    name = "paging_smp",
+    srcs = ["paging_smp.rs"],
+    boards = MM_SMP_BOARDS,
+    compile_data = ["paging_common.rs"],
+    conf = "paging_smp.conf",
+    size = "medium",
+    timeout_secs = 280,
+)
+
+# The same with NRU, which clears accessed bits in entries other CPUs' TLBs hold.
+hermes_test(
+    name = "paging_smp_nru",
+    srcs = ["paging_smp.rs"],
+    boards = MM_SMP_BOARDS,
+    compile_data = ["paging_common.rs"],
+    conf = "paging_smp_nru.conf",
+    size = "medium",
+    timeout_secs = 280,
+)
+
+# A page taken away, or made read-only, under a thread writing it on another CPU: that thread faults at its
+# next write, which is what ends these. Without paging, and with it, as the two have their own ways there.
+[hermes_test(
+    name = name + suffix,
+    srcs = [name + ".rs"],
+    boards = MM_SMP_BOARDS,
+    compile_data = ["guard_other_cpu_common.rs"],
+    conf = conf,
+    expect_output = "fatal CPU exception",
+    expect_problem = "failed: breaks_the_rule",
+    timeout_secs = 120,
+) for name in [
+    "guard_unmap_other_cpu",
+    "guard_read_only_other_cpu",
+] for suffix, conf in [
+    ("", "guard.conf"),
+    ("_paging", "refuse.conf"),
+]]
+
+# What pages allow changed under a thread reading them on another CPU, with interrupts masked: the pages are
+# there all along. Without paging, where nothing deals with a fault at all, and with it, on pinned pages.
+[hermes_test(
+    name = "protect_other_cpu" + suffix,
+    srcs = ["protect_other_cpu.rs"],
+    boards = MM_SMP_BOARDS,
+    conf = conf,
+    size = "medium",
+    timeout_secs = 120,
+    deps = ["//drivers"],
+) for suffix, conf in [
+    ("", "guard.conf"),
+    ("_paging", "refuse.conf"),
+]]
+
+# The same change, half of it made on one CPU and half on another, as its thread is moved: the CPU it ends on has to
+# forget the first half too.
+hermes_test(
+    name = "guard_read_only_moved",
+    srcs = ["guard_read_only_moved.rs"],
+    boards = MM_SMP_BOARDS,
+    conf = "mapping.conf",
+    expect_output = "fatal CPU exception",
+    expect_problem = "failed: breaks_the_rule",
+    size = "medium",
+    timeout_secs = 120,
+)
+
+# A page written on another CPU, which its MMU may note in the entry, just as this one takes the entry away or
+# changes it. Many times over, as there's an instruction or two for that to land between if the two aren't one.
+hermes_test(
+    name = "dirty_other_cpu",
+    srcs = ["dirty_other_cpu.rs"],
+    boards = MM_SMP_BOARDS,
+    compile_data = ["paging_common.rs"],
+    conf = "paging_smp.conf",
+    size = "medium",
+    timeout_secs = 280,
 )

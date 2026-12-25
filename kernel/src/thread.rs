@@ -2117,6 +2117,8 @@ fn main_thread() {
     #[cfg(CONFIG_CPU_FREQ)]
     crate::cpu_freq::init();
     crate::device::run_level(InitLevel::PostKernel);
+    #[cfg(CONFIG_STATIC_INIT_GNU)]
+    crate::static_init::run();
     crate::device::run_level(InitLevel::Application);
     crate::device::boot_finished();
     #[cfg(CONFIG_LOADER_AUTOSTART)]

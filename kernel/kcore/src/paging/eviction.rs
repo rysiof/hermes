@@ -23,7 +23,9 @@ pub trait Eviction {
     fn added(&mut self, frame: usize);
     /// A frame lost its page, for whatever reason.
     fn removed(&mut self, frame: usize);
-    /// Which frame to evict, of the candidates, if there are any.
+    /// Which frame to evict, of the candidates, if there are any. Accessed bits are only cleared on the
+    /// way to choosing one: with several CPUs, it's the eviction that follows that has the others'
+    /// TLBs forget the entries that said so.
     fn select(&mut self, view: &mut impl FrameView) -> Option<usize>;
 }
 

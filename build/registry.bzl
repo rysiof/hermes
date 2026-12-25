@@ -386,6 +386,10 @@ _SMP_BOARDS = {
 SMP_BOARDS = sorted(_SMP_BOARDS.keys())
 # Those of them with user mode alongside: see §7.60 of the design.
 USER_SMP_BOARDS = ["qemu_arm64_smp", "qemu_cortex_a15_smp", "qemu_riscv64_smp", "qemu_x86_64_smp"]
+# Those of them with an MMU, and so `MM` and demand paging with several CPUs: see §7.80 of the design. RISC-V's
+# is the one in supervisor mode, under the firmware; its other SMP boards have a PMP.
+MM_SMP_BOARDS = ["qemu_arm64_smp", "qemu_cortex_a15_smp", "qemu_riscv64_opensbi_smp", "qemu_x86_64_smp"]
+
 # Architectures other than those above, each with only the tests of what its port does: see §7.26.
 _NEW_ARCH_BOARDS = {
     "qemu_xtensa": {

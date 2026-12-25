@@ -160,8 +160,11 @@ impl MmuHardware for Mmu {
         };
     }
 
+    /// Everything but what a page allows and what's noted of its use, which the architecture lets
+    /// change under a TLB that has the old entry: it's a change of address or of memory's kind that
+    /// could leave two entries for one address that disagree.
     #[cfg(CONFIG_MM)]
-    const BREAK_BEFORE_MAKE: bool = true;
+    const BREAK_TO_CHANGE: u64 = !(AP_EL0 | AP_READ_ONLY | ACCESSED | DIRTY_BY_HARDWARE | PXN | UXN);
 
     #[cfg(CONFIG_MM)]
     fn tables_written(_phys: u64, _len: usize) {
@@ -169,8 +172,9 @@ impl MmuHardware for Mmu {
         unsafe { asm!("dsb ishst", options(nostack)) };
     }
 
-    /// By address, at every level, as a table might have gone. Nothing uses ASIDs, nor runs on
-    /// another CPU, so it stays with this one's TLB.
+    /// By address, at every level, as a table might have gone. Nothing uses ASIDs. This CPU's TLB
+    /// only: with several, the others are the kernel's to tell, by its shootdown, which has each of
+    /// them discard all of its own.
     #[cfg(CONFIG_MM)]
     fn invalidate_page(addr: usize) {
         // SAFETY: changes nothing but what the TLB holds.
@@ -179,6 +183,22 @@ impl MmuHardware for Mmu {
                 "dsb ishst",
                 "tlbi vae1, {}",
                 "dsb nsh",
+                "isb",
+                in(reg) addr >> 12,
+                options(nostack),
+            )
+        };
+    }
+
+    /// The same, broadcast to the inner shareable domain, which is every CPU here.
+    #[cfg(all(CONFIG_MM, CONFIG_SMP))]
+    fn invalidate_page_everywhere(addr: usize) {
+        // SAFETY: changes nothing but what TLBs hold.
+        unsafe {
+            asm!(
+                "dsb ishst",
+                "tlbi vae1is, {}",
+                "dsb ish",
                 "isb",
                 in(reg) addr >> 12,
                 options(nostack),

@@ -461,9 +461,12 @@ struct IrqStacks([[u8; hermes_config::ISR_STACK_SIZE as usize]; hermes_config::M
 static mut __smp_irq_stacks: IrqStacks =
     IrqStacks([[0; hermes_config::ISR_STACK_SIZE as usize]; hermes_config::MP_MAX_NUM_CPUS as usize]);
 
-/// For when ABT mode has to look at a fault before there's anywhere safe to save anything.
+/// For when ABT mode has to look at a fault before there's anywhere safe to save anything. Each CPU
+/// has its own, as two can be taking a fault at once: with one between them, each would get back
+/// the other's registers.
 #[cfg(any(CONFIG_MM, CONFIG_GDBSTUB))]
-static mut ABORT_SCRATCH: [u32; 4] = [0; 4];
+static mut ABORT_SCRATCH: [[u32; 4]; hermes_config::MP_MAX_NUM_CPUS as usize] =
+    [[0; 4]; hermes_config::MP_MAX_NUM_CPUS as usize];
 
 /// Works out what a fault was, and sends those that page tables could have caused to the kernel.
 #[cfg(CONFIG_DEMAND_PAGING)]
@@ -563,7 +566,7 @@ unsafe impl Arch for Cpu {
                 "cps #0x17",
                 "mov sp, {}",
                 "cps #0x13",
-                in(reg) &raw mut ABORT_SCRATCH,
+                in(reg) (&raw mut ABORT_SCRATCH).cast::<[u32; 4]>().add(Self::cpu_id()),
             );
             #[cfg(target_abi = "eabihf")]
             asm!(

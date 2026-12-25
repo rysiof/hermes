@@ -1,5 +1,6 @@
 //! A kernel thread's stack from `hermes::mm` has a guard page: overflowing it ends the image, with the
-//! real reason, however it was going to go on.
+//! real reason, however it was going to go on. With several CPUs, on one that isn't the first: what a CPU
+//! needs to take that fault, such as x86-64's stack for a double fault, is each CPU's own.
 //! verifies: HRM-STACK-004
 #![no_std]
 #![no_main]
@@ -29,6 +30,11 @@ static OVERFLOWS: Thread = Thread::new(overflows, region, 5);
 
 hermes::ktest! {
     fn breaks_the_rule() {
+        #[cfg(CONFIG_SCHED_CPU_MASK)]
+        {
+            hermes::thread::set_current_cpu_mask(hermes::smp::cpu_bit(0));
+            OVERFLOWS.set_cpu_mask(hermes::smp::cpu_bit(1));
+        }
         OVERFLOWS.start();
         OVERFLOWS.join();
         hermes::println!("still here, so nothing stopped it");

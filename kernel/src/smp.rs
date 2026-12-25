@@ -33,11 +33,76 @@ pub(crate) fn online_mask() -> CpuMask {
 
 /// What a CPU does each time round while it spins for a lock, with interrupts masked: answering what
 /// the CPU holding the kernel's lock may be waiting for, which an interrupt can't bring it now. That's a
-/// memory domain's shootdown, from `domain`: without this, a CPU spinning for the lock and the CPU
-/// holding it, waiting for the first to leave a map, would wait for each other forever.
+/// [`shootdown`]: without this, a CPU spinning for the lock and the CPU holding it, waiting for the
+/// first to leave a map or forget a page, would wait for each other forever.
 pub(crate) fn while_spinning() {
-    #[cfg(CONFIG_USERSPACE)]
-    crate::domain::answer_shootdown();
+    #[cfg(any(CONFIG_USERSPACE, CONFIG_MM))]
+    shootdown::answer();
+}
+
+/// A CPU holding the lock changes what other CPUs' memory protection may have cached: a domain's map or
+/// its regions, while another CPU is in that domain (a thread of it running in user mode there, or
+/// making a system call, or a kernel thread there after one, which leaves the map as it was); or, for
+/// `hermes::mm`, a page's entry in a window, which any CPU's TLB can hold. The other CPU is told by an
+/// interrupt, and the first waits until it's put the map now in force in force again, which discards
+/// what its TLB had, as `MemProtect::reload` says, before the old tables or the page's frame can go to
+/// anything else: it could be walking them, or writing there. Zephyr does this for x86 with
+/// `z_x86_tlb_ipi`. Waiting with the lock held is safe as long as nothing this needs from another CPU
+/// is behind the lock or a masked interrupt, so a CPU spinning for a lock answers as it spins, and an
+/// interrupt answers before it takes the lock.
+#[cfg(any(CONFIG_USERSPACE, CONFIG_MM))]
+pub(crate) mod shootdown {
+    use crate::thread::CPUS;
+    use crate::{Arch, Cpu};
+    use core::sync::atomic::{AtomicU32, Ordering};
+    use hermes_drivers::intc::{Controller, Intc};
+    use hermes_drivers::memprot::{MemProtect, Protection};
+    use hermes_kcore::smp::{CpuMask, cpu_bit};
+
+    /// How many times each CPU has been asked, and how many it's answered.
+    static ASKED: [AtomicU32; CPUS] = [const { AtomicU32::new(0) }; CPUS];
+    static ANSWERED: [AtomicU32; CPUS] = [const { AtomicU32::new(0) }; CPUS];
+
+    /// Under the lock: asks each of `cpus`, then waits for all of them.
+    pub(crate) fn others(cpus: CpuMask) {
+        let asked = |cpu| cpus & cpu_bit(cpu) != 0;
+        for cpu in (0..CPUS).filter(|&cpu| asked(cpu)) {
+            // After what the driver published, which this orders before the question.
+            ASKED[cpu].fetch_add(1, Ordering::Release);
+            Intc::send_ipi(cpu);
+        }
+        for cpu in (0..CPUS).filter(|&cpu| asked(cpu)) {
+            while ANSWERED[cpu].load(Ordering::Acquire) != ASKED[cpu].load(Ordering::Relaxed) {
+                core::hint::spin_loop();
+            }
+        }
+    }
+
+    /// Under the lock: every CPU that's started but this one, for what's on every map.
+    #[cfg(CONFIG_MM)]
+    pub(crate) fn everyone_else() {
+        others(super::online_mask() & !cpu_bit(Cpu::cpu_id()));
+    }
+
+    /// Under the lock: every CPU that's started, this one too, for what was changed in more than one hold of
+    /// the lock. Between two of them a thread can be moved, and then this CPU isn't the one that forgot what
+    /// changed before that.
+    #[cfg(CONFIG_MM)]
+    pub(crate) fn everyone() {
+        Protection::reload();
+        everyone_else();
+    }
+
+    /// With interrupts masked, on any CPU but the one asking: answers, if it's been asked. Without the
+    /// lock: at the start of each interrupt, and while spinning for a lock.
+    pub(crate) fn answer() {
+        let me = Cpu::cpu_id();
+        let asked = ASKED[me].load(Ordering::Acquire);
+        if ANSWERED[me].load(Ordering::Relaxed) != asked {
+            Protection::reload();
+            ANSWERED[me].store(asked, Ordering::Release);
+        }
+    }
 }
 
 const SECONDARY_BOOT_STACK: usize = 8192;

@@ -144,8 +144,10 @@ impl MmuHardware for Mmu {
         };
     }
 
+    /// Everything but what a small page allows (XN, AP[1:0] and AP[2]) and whether it's an entry at
+    /// all, which is how one that's not been used says so: as for ARMv8-A's.
     #[cfg(CONFIG_MM)]
-    const BREAK_BEFORE_MAKE: bool = true;
+    const BREAK_TO_CHANGE: u64 = !(0b11 | 0b11 << 4 | 1 << 9);
 
     /// The walk doesn't look in the caches, so what it's to see has to be in memory first.
     #[cfg(CONFIG_MM)]
@@ -172,6 +174,24 @@ impl MmuHardware for Mmu {
                 "dsb",
                 "mcr p15, 0, {}, c8, c7, 1",
                 "mcr p15, 0, {zero}, c7, c5, 6",
+                "dsb",
+                "isb",
+                in(reg) addr & !0xfff,
+                zero = in(reg) 0u32,
+                options(nostack),
+            )
+        };
+    }
+
+    /// The same, by TLBIMVAIS and BPIALLIS, which are broadcast to every CPU, on those that can have several.
+    #[cfg(all(CONFIG_MM, CONFIG_SMP))]
+    fn invalidate_page_everywhere(addr: usize) {
+        // SAFETY: changes nothing but what TLBs and predictors hold.
+        unsafe {
+            asm!(
+                "dsb",
+                "mcr p15, 0, {}, c8, c3, 1",
+                "mcr p15, 0, {zero}, c7, c1, 6",
                 "dsb",
                 "isb",
                 in(reg) addr & !0xfff,

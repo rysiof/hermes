@@ -1,0 +1,16 @@
+// <cstddef>, of Hermes' minimal C++ library: docs/DESIGN.md §7.80.
+#ifndef HERMES_CPP_CSTDDEF
+#define HERMES_CPP_CSTDDEF
+
+#include <stddef.h>
+
+namespace std {
+using ::ptrdiff_t;
+using ::size_t;
+#if __cplusplus >= 201103L
+using ::max_align_t;
+typedef decltype(nullptr) nullptr_t;
+#endif
+} // namespace std
+
+#endif

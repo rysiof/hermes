@@ -50,6 +50,7 @@ tree in place and restores each file, so run it on a clean checkout.
     ci/mutation_test.py observe:   # CTF tracing, log backends, the shell over telnet, MCUmgr's groups and hawkBit
     ci/mutation_test.py boards2:   # boards, round 2: the LM3S6965's UART and Ethernet, and the boards after it
     ci/mutation_test.py proto3:    # ALPN, HPACK and HTTP/2, SSH, WireGuard and LoRaWAN
+    ci/mutation_test.py big:       # MM and paging with several CPUs: shootdowns, swaps, each CPU's own; and C++'s runtime
 
 Exits non-zero if any mutation survives, or can no longer be applied or built.
 """
@@ -1157,16 +1158,16 @@ MUTATIONS = [
  ("paging: an unmapped page stays in the TLB, Sv39","drivers/src/memprot/riscv_sv.rs",'unsafe { asm!("sfence.vma {}, zero", in(reg) addr, options(nostack)) };',"let _ = addr;","//tests/mm:guard_after_unmap_qemu_riscv64_sv39"),
  ("paging: a change of protection stays out of the TLB, arm64","drivers/src/memprot/arm64_mmu.rs",'"tlbi vae1, {}",','"mov {0}, {0}",',"//tests/mm:guard_read_only_qemu_arm64"),
  ("paging: the dirty bit is ignored","kernel/kcore/src/paging/mod.rs","if track.dirty || p.slot & SLOT_CHANGED != 0 {","if p.slot & SLOT_CHANGED != 0 {","//tests/mm:paging_qemu_x86_64"),
- ("paging: what was written before read-only is lost","kernel/kcore/src/paging/mod.rs","if track.is_some_and(|t| t.dirty) {","if false && track.is_some_and(|t| t.dirty) {","//tests/mm:paging_qemu_arm64"),
+ ('paging: what was written before read-only is lost', 'kernel/kcore/src/paging/mod.rs', 'if track.is_some_and(|t| t.dirty) && p.slot != NO_SLOT {', 'if false && track.is_some_and(|t| t.dirty) && p.slot != NO_SLOT {', '//tests/mm:paging_qemu_arm64'),
  ("paging: nobody waits for a busy page","kernel/kcore/src/paging/mod.rs","State::PagingIn | State::PagingOut => Step::Wait,","State::PagingIn | State::PagingOut => Step::Refuse,","//tests/mm:paging_qemu_arm64"),
- ("paging: pinned pages are candidates","kernel/kcore/src/paging/mod.rs","p.state == State::Resident && p.pins == 0\n        })","p.state == State::Resident\n        })","//tests/mm:paging_qemu_arm64"),
+ ('paging: pinned pages are candidates', 'kernel/kcore/src/paging/mod.rs', 'self.state == State::Resident && self.pins == 0 && self.slot != NO_SLOT', 'self.state == State::Resident && self.slot != NO_SLOT', '//tests/mm:paging_qemu_arm64'),
  ("paging: the last frame can be pinned","kernel/kcore/src/paging/mod.rs","if self.pinned + 1 >= self.frames.len() {","if self.pinned + 1 > self.frames.len() {","//tests/mm:paging_qemu_arm64"),
  ("paging: another domain's page gets brought in","kernel/kcore/src/paging/mod.rs","Requester::User(domain) => allowed_kind && user_page && page.owner == domain_of(domain),","Requester::User(_) => allowed_kind && user_page,","//tests/mm:paging_user_qemu_arm64"),
  ("paging: the kernel's page gets brought in for user mode","kernel/kcore/src/paging/mod.rs","Requester::User(domain) => allowed_kind && user_page && page.owner == domain_of(domain),","Requester::User(_) => allowed_kind,","//tests/mm:paging_user_qemu_arm64"),
  ("paging: a fault with interrupts masked isn't refused","kernel/src/mm/paging.rs","!crate::irq::in_isr() && (from_user || flags & FAULT_INTERRUPTS_ON != 0),","true,","//tests/mm:refuse_masked_qemu_arm64"),
  ("paging: a fault in a handler isn't refused","kernel/src/mm/paging.rs","!crate::irq::in_isr() && (from_user || flags & FAULT_INTERRUPTS_ON != 0),","true,","//tests/mm:refuse_isr_qemu_arm64"),
  ("paging: a store's own fault isn't refused","kernel/src/mm/paging.rs","        !thread::in_paging(&mut guard),\n","        true,\n","//tests/mm:refuse_store_qemu_arm64"),
- ("paging: a fault that can't be fixed goes on for ever","kernel/src/mm/paging.rs","if state.last_spurious == Some((current, address)) {","if false && state.last_spurious == Some((current, address)) {","//tests/mm:refuse_stuck_qemu_riscv64_sv39"),
+ ("paging: a fault that can't be fixed goes on for ever", 'kernel/kcore/src/paging/spurious.rs', 'if self.last[taken_on] == Some((thread, address)) {', 'if false && self.last[taken_on] == Some((thread, address)) {', '//tests/mm:refuse_stuck_qemu_riscv64_sv39'),
  ("paging: a page in the store is not read","kernel/src/mm/paging.rs","with_store(|store| store.read(slot, bytes))","with_store(|_| { let _ = (slot, &bytes); Ok::<(), StoreError>(()) })","//tests/mm:paging_qemu_arm64"),
  ("paging: a page written out doesn't reach the store","kernel/src/mm/paging.rs","with_store(|store| store.write(slot, bytes))","with_store(|_| { let _ = (slot, bytes); Ok::<(), StoreError>(()) })","//tests/mm:paging_disk_qemu_riscv64_sv39"),
  ("paging: a fresh page isn't cleared","kernel/src/mm/paging.rs","Source::Zero => unsafe { (address as *mut u8).write_bytes(0, GRANULE) },","Source::Zero => {}","//tests/mm:paging_qemu_arm64"),
@@ -1175,7 +1176,7 @@ MUTATIONS = [
  ("paging: a message is written to a page that can fault","kernel/src/sync/msgq.rs","let _pin = crate::syscall::pin_buffer(addr, size_of::<T>(), true)?;\n","","//tests/mm:paging_user_qemu_arm64"),
  ("paging: a futex is read from a page that can fault","kernel/src/sync/futex.rs","let pin = crate::syscall::pin_buffer(addr, size_of::<AtomicU32>(), false)?;","let pin = ();","//tests/mm:paging_user_qemu_arm64"),
  ("paging: console output is read from a page that can fault","kernel/src/syscall.rs","let _pin = pin_buffer(addr + chunk, offsets.len(), false)?;\n","","//tests/mm:paging_user_qemu_arm64"),
- ("paging: a pin doesn't say a page was written","kernel/src/mm/paging.rs","resident(index, Kind::Write, Requester::Manager).ok_or(MmError::NotMapped)?;\n    // Accessed","resident(index, Kind::Read, Requester::Manager).ok_or(MmError::NotMapped)?;\n    // Accessed","//tests/mm:paging_qemu_arm64"),
+ ("paging: a pin doesn't say a page was written", 'kernel/src/mm/paging.rs', 'resident(index, Kind::Write, Requester::Manager, None).ok_or(MmError::NotMapped)?;\n    // Accessed', 'resident(index, Kind::Read, Requester::Manager, None).ok_or(MmError::NotMapped)?;\n    // Accessed', '//tests/mm:paging_qemu_arm64'),
  ("paging: protect leaves a domain's region as it was","kernel/src/mm.rs","crate::domain::change_window_region(domain, memory as usize, size, access);","let _ = (domain, access);","//tests/mm:paging_user_qemu_arm64"),
  ("paging: no hardware dirty bit where there is one","drivers/src/memprot/arm64_mmu.rs","_ => TCR_HA | TCR_HD,","_ => 0,","//tests/mm:tracking_qemu_arm64_max"),
  ("paging: arm64 reads no dirty bit","drivers/src/memprot/arm64_mmu.rs","dirty: entry & DIRTY_BY_HARDWARE != 0 && entry & AP_READ_ONLY == 0,","dirty: false,","//tests/mm:paging_qemu_arm64"),
@@ -2242,9 +2243,9 @@ MUTATIONS = [
  ('gdbstub: ia32 code written with paging still read-only', 'arch/x86/src/lib.rs', 'in(reg) cr0 & !CR0_WP,', 'in(reg) cr0,', '//tests/gdbstub:gdb_qemu_x86'),
  ('gdbstub: memory outside ram read', 'kernel/src/gdbstub.rs', '        if !in_ram(address, out.len()) {\n            return false;\n        }\n', '', '//tests/gdbstub:gdb_qemu_x86'),
  # User mode with SMP: §7.60 of the design.
- ('user-smp: shootdown IPI skipped, x86_64', 'kernel/src/domain.rs', '        shootdown::others(others);\n', '        let _ = others;\n', '//tests/user_smp:user_smp_qemu_x86_64_smp'),
- ('user-smp: shootdown IPI skipped, arm64', 'kernel/src/domain.rs', '        shootdown::others(others);\n', '        let _ = others;\n', '//tests/user_smp:user_smp_qemu_arm64_smp'),
- ('user-smp: shootdown IPI skipped, riscv64 PMP', 'kernel/src/domain.rs', '        shootdown::others(others);\n', '        let _ = others;\n', '//tests/user_smp:user_smp_qemu_riscv64_smp'),
+ ('user-smp: shootdown IPI skipped, x86_64', 'kernel/src/domain.rs', '        crate::smp::shootdown::others(others);\n', '        let _ = others;\n', '//tests/user_smp:user_smp_qemu_x86_64_smp'),
+ ('user-smp: shootdown IPI skipped, arm64', 'kernel/src/domain.rs', '        crate::smp::shootdown::others(others);\n', '        let _ = others;\n', '//tests/user_smp:user_smp_qemu_arm64_smp'),
+ ('user-smp: shootdown IPI skipped, riscv64 PMP', 'kernel/src/domain.rs', '        crate::smp::shootdown::others(others);\n', '        let _ = others;\n', '//tests/user_smp:user_smp_qemu_riscv64_smp'),
  ("user-smp: a CPU's domain switch recorded as the first CPU's", 'kernel/src/domain.rs', '    let active = &mut table.active[Cpu::cpu_id()];\n', '    let active = &mut table.active[0];\n', '//tests/user_smp:user_smp_qemu_arm64_smp'),
  ("user-smp: a CPU's map recorded in the next CPU's slot", 'drivers/src/memprot/mmu.rs', '    PUBLISHED.active[this_cpu()].store(domain.map_or(0, |d| d + 1), Ordering::Relaxed);\n', '    PUBLISHED.active[(this_cpu() + 1) % CPUS].store(domain.map_or(0, |d| d + 1), Ordering::Relaxed);\n', '//tests/user_smp:user_smp_qemu_x86_64_smp'),
  ("user-smp: a shootdown answered without loading the new map", 'drivers/src/memprot/mmu.rs', '    H::set_root(H::Format::root_phys(root - 1));\n}\n', '    let _ = root;\n}\n', '//tests/user_smp:user_smp_qemu_arm64_smp'),
@@ -2954,6 +2955,63 @@ MUTATIONS = [
  ('proto3: LoRaWAN oversized frame not refused', 'kernel/crypto/src/lorawan/mod.rs', '    if frame.len() > MAX_FRAME {\n        return Err(LoraError::TooLong);', '    if false {\n        return Err(LoraError::TooLong);', '//kernel/crypto:crypto_test'),
  ('proto3: WireGuard endpoint not roamed on authentic data, by Linux', 'kernel/src/net/wireguard.rs', '            Ok(Received::Packet(packet)) => {\n                self.endpoint = from;', '            Ok(Received::Packet(packet)) => {', '//tests/net:wireguard_qemu_x86_64'),
  ('proto3: WireGuard cookie reply to a response not taken', 'kernel/crypto/src/wireguard/mod.rs', 'let mac1 = initiation.or(response).ok_or(WgError::UnknownIndex)?;', 'let mac1 = initiation.ok_or(WgError::UnknownIndex)?;', '//kernel/crypto:crypto_test'),
+ ("big: mm: a page sent out stays in the other CPUs' TLBs, x86_64", 'kernel/src/mm/paging.rs', '    // Another CPU can still have it in its TLB, and be writing to the frame. Not after this.\n    forget_elsewhere(&mut guard);\n', '    // Another CPU can still have it in its TLB, and be writing to the frame. Not after this.\n', '//tests/mm:paging_smp_qemu_x86_64_smp'),
+ ("big: mm: a page sent out stays in the other CPUs' TLBs, arm64", 'kernel/src/mm/paging.rs', '    // Another CPU can still have it in its TLB, and be writing to the frame. Not after this.\n    forget_elsewhere(&mut guard);\n', '    // Another CPU can still have it in its TLB, and be writing to the frame. Not after this.\n', '//tests/mm:paging_smp_qemu_arm64_smp'),
+ ("big: mm: a page sent out stays in the other CPUs' TLBs, armv7-a", 'kernel/src/mm/paging.rs', '    // Another CPU can still have it in its TLB, and be writing to the frame. Not after this.\n    forget_elsewhere(&mut guard);\n', '    // Another CPU can still have it in its TLB, and be writing to the frame. Not after this.\n', '//tests/mm:paging_smp_nru_qemu_cortex_a15_smp'),
+ ("big: mm: a page sent out stays in the other harts' TLBs, sv39", 'kernel/src/mm/paging.rs', '    // Another CPU can still have it in its TLB, and be writing to the frame. Not after this.\n    forget_elsewhere(&mut guard);\n', '    // Another CPU can still have it in its TLB, and be writing to the frame. Not after this.\n', '//tests/mm:paging_smp_qemu_riscv64_opensbi_smp'),
+ ("big: mm: a paged mapping taken away stays in the other CPUs' TLBs", 'kernel/src/mm/paging.rs', "                    // Before its frame is anyone else's.\n                    forget_elsewhere(&mut guard);\n", "                    // Before its frame is anyone else's.\n", '//tests/mm:guard_unmap_other_cpu_paging_qemu_arm64_smp'),
+ ("big: mm: a mapping taken away stays in the other harts' TLBs", 'kernel/src/mm.rs', '            forget_elsewhere(&mut guard);\n            let frame = (entry.phys as usize - frame_pool().0) / GRANULE;\n', '            let frame = (entry.phys as usize - frame_pool().0) / GRANULE;\n', '//tests/mm:guard_unmap_other_cpu_qemu_riscv64_opensbi_smp'),
+ ("big: mm: a mapping made read-only stays writable in the other CPUs' TLBs", 'kernel/src/mm.rs', '    if changed {\n        forget_everywhere(&mut KernelGuard::lock());\n', '    if false && changed {\n        forget_everywhere(&mut KernelGuard::lock());\n', '//tests/mm:guard_read_only_other_cpu_qemu_cortex_a15_smp'),
+ ("big: mm: a paged mapping made read-only stays writable in the other CPUs' TLBs", 'kernel/src/mm.rs', '            paging::Protected::Entry => return true,\n', '            paging::Protected::Entry => return false,\n', '//tests/mm:guard_read_only_other_cpu_paging_qemu_x86_64_smp'),
+ ("big: mm: a CPU moved to half way through a change of protection isn't told, arm64", 'kernel/src/smp.rs', '        Protection::reload();\n        everyone_else();\n', '        everyone_else();\n', '//tests/mm:guard_read_only_moved_qemu_arm64_smp'),
+ ("big: mm: a CPU moved to half way through a change of protection isn't told, x86_64", 'kernel/src/smp.rs', '        Protection::reload();\n        everyone_else();\n', '        everyone_else();\n', '//tests/mm:guard_read_only_moved_qemu_x86_64_smp'),
+ ('big: mm: a page is gone for a moment as what it allows changes, x86_64', 'drivers/src/memprot/mmu.rs', '            let old = if (before ^ change(before)) & H::BREAK_TO_CHANGE != 0 {\n', '            let old = if before ^ change(before) != 0 || H::BREAK_TO_CHANGE != 0 {\n', '//tests/mm:protect_other_cpu_qemu_x86_64_smp'),
+ ('big: mm: a page is gone for a moment as what it allows changes, sv39, with paging', 'drivers/src/memprot/mmu.rs', '            let old = if (before ^ change(before)) & H::BREAK_TO_CHANGE != 0 {\n', '            let old = if before ^ change(before) != 0 || H::BREAK_TO_CHANGE != 0 {\n', '//tests/mm:protect_other_cpu_paging_qemu_riscv64_opensbi_smp'),
+ ("big: arm64: any change of a page's entry a break and a make", 'drivers/src/memprot/arm64_mmu.rs', '    const BREAK_TO_CHANGE: u64 = !(AP_EL0 | AP_READ_ONLY | ACCESSED | DIRTY_BY_HARDWARE | PXN | UXN);\n', '    const BREAK_TO_CHANGE: u64 = u64::MAX;\n', '//tests/mm:protect_other_cpu_paging_qemu_arm64_smp'),
+ ("big: armv7-a: any change of a page's entry a break and a make", 'drivers/src/memprot/armv7a_mmu.rs', '    const BREAK_TO_CHANGE: u64 = !(0b11 | 0b11 << 4 | 1 << 9);\n', '    const BREAK_TO_CHANGE: u64 = u64::MAX;\n', '//tests/mm:protect_other_cpu_qemu_cortex_a15_smp'),
+ ('big: mm: a pinned page made writable faults to note its first write', 'kernel/src/mm/paging.rs', '            dirty: writable(attr) && (was.dirty || pinned),\n', '            dirty: writable(attr) && was.dirty,\n', '//tests/mm:protect_other_cpu_paging_qemu_arm64_smp'),
+ ('big: mm: the shootdown for a page asks nobody', 'kernel/src/smp.rs', '        others(super::online_mask() & !cpu_bit(Cpu::cpu_id()));\n', '        others(super::online_mask() & !super::online_mask());\n', '//tests/mm:guard_unmap_other_cpu_qemu_x86_64_smp'),
+ ("big: mm: a page's entry goes and its state changes in two holds of the lock", 'kernel/src/mm/paging.rs', '    STATE.get(&mut guard.token).spurious.entry_changed();\n    match STATE.get(&mut guard.token).pager.evict(index, entry.track) {\n', '    STATE.get(&mut guard.token).spurious.entry_changed();\n    drop(guard);\n    let mut guard = KernelGuard::lock();\n    match STATE.get(&mut guard.token).pager.evict(index, entry.track) {\n', '//tests/mm:paging_smp_qemu_x86_64_smp'),
+ ('big: mm: nobody waits for a page another CPU has on its way', 'kernel/kcore/src/paging/mod.rs', 'State::PagingIn | State::PagingOut => Step::Wait,', 'State::PagingIn | State::PagingOut => Step::Refuse,', '//tests/mm:paging_smp_qemu_riscv64_opensbi_smp'),
+ ('big: mm: a pinned page is a candidate, with several CPUs', 'kernel/kcore/src/paging/mod.rs', '        self.state == State::Resident && self.pins == 0 && self.slot != NO_SLOT\n', '        self.state == State::Resident && self.slot != NO_SLOT\n', '//tests/mm:paging_qemu_x86_64_smp'),
+ ('big: mm: a locked page is a candidate as its mapping goes', 'kernel/kcore/src/paging/mod.rs', '        self.state == State::Resident && self.pins == 0 && self.slot != NO_SLOT\n', '        self.state == State::Resident && self.pins == 0\n', '//kernel/kcore:kcore_test'),
+ ('big: mm: nothing left to evict is the end though a frame is about to be free', 'kernel/kcore/src/paging/mod.rs', 'None if self.busy > 0 || self.any_leaving() => Victim::Wait,', 'None if self.busy > 0 => Victim::Wait,', '//kernel/kcore:kcore_test'),
+ ("big: mm: a locked page written and then made read-only can't be unmapped", 'kernel/kcore/src/paging/mod.rs', '        if track.is_some_and(|t| t.dirty) && p.slot != NO_SLOT {\n', '        if track.is_some_and(|t| t.dirty) {\n', '//kernel/kcore:kcore_test'),
+ ('big: mm: what an entry last said read apart from the swap', 'kernel/kcore/src/pagetable.rs', '            Some(old) => old,\n            None => {\n                let old = F::get(&self.tables[last], index);\n', '            Some(_) => F::get(&self.tables[last], index),\n            None => {\n                let old = F::get(&self.tables[last], index);\n', '//kernel/kcore:kcore_test'),
+ ('big: mm: what an MMU noted as an entry changed is written over', 'kernel/kcore/src/pagetable.rs', '                Some(Err(found)) => old = found,\n', '                Some(Err(_)) => break,\n', '//kernel/kcore:kcore_test'),
+ ('big: mm: an entry taken away by a read and then a write, x86_64', 'drivers/src/memprot/mmu.rs', '                8 => unsafe { core::sync::atomic::AtomicU64::from_ptr(entry.cast()) }.swap(new, Ordering::SeqCst),\n', '                8 => {\n                    let entry = unsafe { core::sync::atomic::AtomicU64::from_ptr(entry.cast()) };\n                    let old = entry.load(Ordering::SeqCst);\n                    entry.store(new, Ordering::SeqCst);\n                    old\n                }\n', '//tests/mm:dirty_other_cpu_qemu_x86_64_smp'),
+ ('big: mm: an entry changed whatever an MMU has noted in it meanwhile, x86_64', 'drivers/src/memprot/mmu.rs', '                    .compare_exchange(old, new, order, order)\n                    .map(drop),\n', '                    .swap(new, order)\n                    .checked_sub(0)\n                    .map(drop)\n                    .ok_or(old),\n', '//tests/mm:dirty_other_cpu_qemu_x86_64_smp'),
+ ('big: mm: an entry taken away by a read and then a write, sv39', 'drivers/src/memprot/mmu.rs', '                8 => unsafe { core::sync::atomic::AtomicU64::from_ptr(entry.cast()) }.swap(new, Ordering::SeqCst),\n', '                8 => {\n                    let entry = unsafe { core::sync::atomic::AtomicU64::from_ptr(entry.cast()) };\n                    let old = entry.load(Ordering::SeqCst);\n                    entry.store(new, Ordering::SeqCst);\n                    old\n                }\n', '//tests/mm:dirty_other_cpu_qemu_riscv64_opensbi_smp'),
+ ('big: mm: an entry changed whatever an MMU has noted in it meanwhile, sv39', 'drivers/src/memprot/mmu.rs', '                    .compare_exchange(old, new, order, order)\n                    .map(drop),\n', '                    .swap(new, order)\n                    .checked_sub(0)\n                    .map(drop)\n                    .ok_or(old),\n', '//tests/mm:dirty_other_cpu_qemu_riscv64_opensbi_smp'),
+ ("big: mm: a fault on a CPU that has forgotten nothing yet taken for the hardware's refusal", 'kernel/kcore/src/paging/spurious.rs', '        if self.last[taken_on] == Some((thread, address)) {\n', '        if self.last.contains(&Some((thread, address))) {\n', '//kernel/kcore:kcore_test'),
+ ('big: mm: the CPU a fault was taken on noted, not the one that forgot the page', 'kernel/kcore/src/paging/spurious.rs', '        self.last[forgot] = Some((thread, address));\n', '        self.last[taken_on] = Some((thread, address));\n', '//kernel/kcore:kcore_test'),
+ ("big: mm: an entry's change gives only the first CPU another try", 'kernel/kcore/src/paging/spurious.rs', '        self.last = [None; CPUS];\n', '        self.last[0] = None;\n', '//kernel/kcore:kcore_test'),
+ ('big: armv7-a: one abort scratch between all the CPUs', 'arch/arm32/src/cortex_ar.rs', 'in(reg) (&raw mut ABORT_SCRATCH).cast::<[u32; 4]>().add(Self::cpu_id()),', 'in(reg) (&raw mut ABORT_SCRATCH).cast::<[u32; 4]>().add(Self::cpu_id() * 0),', '//tests/mm:paging_smp_qemu_cortex_a15_smp'),
+ ('big: x86_64: only the first CPU has a double-fault stack', 'arch/x86_64/src/lib.rs', '                (&raw mut (*tss.add(cpu)).ist).cast::<u64>().write_unaligned(top);\n', '                (&raw mut (*tss.add(cpu * 0)).ist).cast::<u64>().write_unaligned(top);\n', '//tests/mm:guard_stack_qemu_x86_64_smp'),
+ ('big: cpp: constructors with a priority run after those without', 'arch/linker_common.ld', '        KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))\n        KEEP(*(.init_array))\n', '        KEEP(*(.init_array))\n        KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))\n', '//tests/cpp:cxx_qemu_riscv64'),
+ ('big: cpp: constructors with a priority run in link order', 'arch/linker_common.ld', '        KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))\n', '        KEEP(*(SORT_BY_NAME(.init_array.*)))\n', '//tests/cpp:cxx_qemu_cortex_m3'),
+ ('big: cpp: static constructors never run', 'kernel/src/static_init.rs', '        if let Some(constructor) = constructor {\n', '        if let Some(constructor) = constructor.filter(|_| false) {\n', '//tests/cpp:cxx_qemu_arm64'),
+ ("big: cpp: a function's static made again by a thread that waited", 'lib/c/src/cpp.rs', '    if done.load(Ordering::Acquire) != 0 {\n        // Someone else constructed it while this waited.\n', '    if false {\n        // Someone else constructed it while this waited.\n', '//tests/cpp:cxx_qemu_x86_64'),
+ ('big: cpp: a guard never says its object is made', 'lib/c/src/cpp.rs', '    done.store(1, Ordering::Release);\n', '    done.store(0, Ordering::Release);\n', '//tests/cpp:cxx_qemu_cortex_m3'),
+ ('big: cpp: a constructor back at its own static goes round again', 'lib/c/src/cpp.rs', '        pending.load(Ordering::Relaxed) == 0,\n', '        pending.load(Ordering::Relaxed) <= 1,\n', '//tests/cpp:guard_recursion_qemu_riscv64'),
+ ('big: cpp: delete[] gives nothing back', 'lib/cpp/minimal/new.cpp', 'void operator delete[](void *ptr) __HERMES_NOEXCEPT { std::free(ptr); }\n', 'void operator delete[](void *ptr) __HERMES_NOEXCEPT { (void)ptr; }\n', '//tests/cpp:cxx_qemu_riscv32'),
+ ('big: cpp: delete of an object of known size gives nothing back', 'lib/cpp/minimal/new.cpp', 'void operator delete(void *ptr, std::size_t) noexcept { std::free(ptr); }\n', 'void operator delete(void *ptr, std::size_t) noexcept { (void)ptr; }\n', '//tests/cpp:cxx_qemu_cortex_m3'),
+ ('big: cpp: delete gives nothing back, C++98', 'lib/cpp/minimal/new.cpp', 'void operator delete(void *ptr) __HERMES_NOEXCEPT { std::free(ptr); }\n', 'void operator delete(void *ptr) __HERMES_NOEXCEPT { (void)ptr; }\n', '//tests/cpp:cxx_std98_mps2_an385'),
+ ('big: cpp: delete of an aligned object gives nothing back', 'lib/cpp/minimal/new.cpp', 'void operator delete(void *ptr, std::size_t, std::align_val_t) noexcept { std::free(ptr); }\n', 'void operator delete(void *ptr, std::size_t, std::align_val_t) noexcept { (void)ptr; }\n', '//tests/cpp:cxx_qemu_cortex_m3'),
+ ('big: cpp: aligned new no more aligned than malloc', 'lib/cpp/minimal/new.cpp', '    if (align <= ALIGNMENT) {\n', '    if (align <= ALIGNMENT * 64) {\n', '//tests/cpp:cxx_qemu_arm64'),
+ ('big: cpp: nothrow new ends the image for want of memory', 'lib/cpp/minimal/new.cpp', 'void *operator new[](std::size_t size, const std::nothrow_t &) __HERMES_NOEXCEPT { return allocate(size); }\n', 'void *operator new[](std::size_t size, const std::nothrow_t &) __HERMES_NOEXCEPT { return allocate_or_end(size); }\n', '//tests/cpp:cxx_qemu_x86'),
+ ('big: cpp: plain new hands back a null', 'lib/cpp/minimal/new.cpp', '    if (memory == NULL) {\n        __hermes_cpp_no_memory(size);\n    }\n    return memory;\n}\n\nvoid *operator new(std::size_t size) {', '    return memory;\n}\n\nvoid *operator new(std::size_t size) {', '//tests/cpp:new_no_memory_qemu_riscv64'),
+ ('big: cpp: destructors past the first block of 32 forgotten', 'lib/c/libc/stdlib.c', '            block->previous = exit_block;\n', '            block->previous = NULL;\n', '//tests/cpp:exit_order_qemu_riscv64'),
+ ('big: cpp: exit runs the first registered first', 'lib/c/libc/stdlib.c', '        *out = exit_block->functions[--exit_block->count];\n', '        *out = exit_block->functions[0];\n        for (int i = 1; i < exit_block->count; i++) {\n            exit_block->functions[i - 1] = exit_block->functions[i];\n        }\n        exit_block->count--;\n', '//tests/cpp:exit_order_qemu_x86_64'),
+ ("big: cpp: a pure virtual call spins, as Zephyr's", 'lib/cpp/abi/abi.c', '    fputs("C++: a pure virtual function was called\\n", stderr);\n    abort();\n', '    for (;;) {\n    }\n', '//tests/cpp:pure_virtual_qemu_riscv64'),
+ ('big: cpp: atomic nand is and, where the CPU has no instruction', 'lib/c/src/cpp.rs', '|old: $type, value: $type| !(old & value));', '|old: $type, value: $type| old & value);', '//tests/cpp:cxx_qemu_cortex_m0'),
+ ("big: cpp: a failed compare-exchange doesn't say what was there", 'lib/c/src/cpp.rs', '                    expected.write_unaligned(old);\n', '                    let _ = old;\n', '//tests/cpp:cxx_qemu_riscv32e'),
+ ('big: cpp: atomics of 64 bits on a 32-bit CPU lose the top half', 'lib/c/src/cpp.rs', 'atomics!(@fetch $type, $add, |old: $type, value: $type| old.wrapping_add(value));', 'atomics!(@fetch $type, $add, |old: $type, value: $type| old.wrapping_add(value) & (u32::MAX as $type));', '//tests/cpp:cxx_qemu_cortex_m3'),
+ ('big: cpp: every standard compiled as C++17', 'lib/cpp/BUILD.bazel', '        echo "-std=c++$$std" > $@\n', '        echo "-std=c++17" > $@\n', '//tests/cpp:cxx_std98_qemu_riscv64'),
+ ('big: cpp: a double through ... read from where SSE would have saved it', 'lib/c/include/stdarg.h', '#define va_arg(ap, type) (__hermes_va_arg<type>::get(ap))\n', '#define va_arg(ap, type) __builtin_va_arg(ap, type)\n', '//tests/cpp:cxx_qemu_x86_64'),
+ ('big: cpp: a const double through ... read from where SSE would have saved it', 'lib/c/include/stdarg.h', 'template <class T> struct __hermes_va_arg<const T> : __hermes_va_arg<T> {};\n', '', '//tests/cpp:cxx_qemu_x86_64'),
+ ("big: cpp: constructors run by the kernel on native_sim, where the host's C library has", 'kernel/Kconfig', '\tdepends on MULTITHREADING && !ARCH_POSIX\n', '\tdepends on MULTITHREADING\n', '//tools/kconfig:tree_test'),
+ ('big: cpp: CPP on native_sim, and with it constructors run twice', 'lib/cpp/Kconfig', '\tdepends on !ARCH_POSIX\n', '', '//tools/kconfig:tree_test'),
 ]
 
 def host_test_limit(target):
@@ -2975,6 +3033,20 @@ def stale_entries(mutations):
         if old not in source:
             stale.append(name + f": its text isn't in {path}")
     return stale
+
+
+# `bazel test`'s exit code for tests that ran and failed. Any other but 0 says that none did: no such target,
+# a build that failed, or Bazel's own trouble.
+TESTS_FAILED = 3
+
+
+def verdict(returncode, output):
+    """What a run of a mutation's target says of it: "ok", if a test failed, "SURVIVED", or why neither."""
+    if "FAILED TO BUILD" in output:
+        return "didn't build"
+    if returncode == 0:
+        return "SURVIVED"
+    return "ok" if returncode == TESTS_FAILED else f"no test failed, but Bazel exited with {returncode}"
 
 
 def main():
@@ -3011,15 +3083,15 @@ def main():
                 errors="replace",
                 timeout=420,
             )
-            output = result.stdout + result.stderr
-            if "FAILED TO BUILD" in output:
-                errors.append(name + ": didn't build")
-                print("BLD", name, flush=True)
-            elif result.returncode == 0:
+            says = verdict(result.returncode, result.stdout + result.stderr)
+            if says == "SURVIVED":
                 survivors.append(name)
                 print("SURVIVED", name, flush=True)
-            else:
+            elif says == "ok":
                 print("ok ", name, flush=True)
+            else:
+                errors.append(f"{name}: {says}")
+                print("BLD", name, flush=True)
         finally:
             with open(path, "w") as f:
                 f.write(source)

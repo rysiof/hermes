@@ -37,6 +37,8 @@ __HERMES_NORETURN void exit(int status);
 __HERMES_NORETURN void _Exit(int status);
 __HERMES_NORETURN void abort(void);
 int atexit(void (*function)(void));
+/* What C++ registers the destructors of static objects with: as atexit, on the same list, with an argument. */
+int __cxa_atexit(void (*function)(void *), void *argument, void *dso);
 
 int atoi(const char *s);
 long atol(const char *s);

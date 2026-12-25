@@ -13,11 +13,13 @@
 //!   all under one hold of the lock: [`Pager::evict`] takes the dirty bit from that last entry. So
 //!   nobody can write to what's about to be written out, and a write just before the entry
 //!   was taken can't be lost. Then it's busy until the write's done.
-//! - A frame in use for one of those is not a candidate. Neither is a pinned page.
+//! - A frame in use for one of those is not a candidate. Neither is a pinned page, nor one with no place in
+//!   the store, which is only ever unpinned on its way to being unmapped.
 //!
 //! The owner of a step has to finish it: nothing else can take a page out of a busy state.
 
 pub mod eviction;
+pub mod spurious;
 pub mod store;
 
 use crate::pagetable::{Attr, Track};
@@ -88,6 +90,11 @@ impl Page {
 
     fn busy(&self) -> bool {
         matches!(self.state, State::PagingIn | State::PagingOut)
+    }
+
+    /// In memory, with nothing keeping it there, and with somewhere else to be.
+    fn evictable(&self) -> bool {
+        self.state == State::Resident && self.pins == 0 && self.slot != NO_SLOT
     }
 }
 
@@ -304,7 +311,9 @@ impl<const PAGES: usize, const FRAMES: usize, const FRAME_WORDS: usize, const SL
     pub fn set_attr(&mut self, page: usize, attr: Attr, track: Option<Track>) {
         let p = &mut self.pages[page];
         p.attr = attr;
-        if track.is_some_and(|t| t.dirty) {
+        // Only of a page that can go to the store, as that's all it's for, and one that can't is known
+        // by having no place there, and nothing else, in the same field.
+        if track.is_some_and(|t| t.dirty) && p.slot != NO_SLOT {
             p.slot |= SLOT_CHANGED;
         }
     }
@@ -404,9 +413,20 @@ impl<const PAGES: usize, const FRAMES: usize, const FRAME_WORDS: usize, const SL
         };
         match self.policy.select(&mut view) {
             Some(frame) => Victim::Page(self.frame_page[frame] as usize),
-            None if self.busy > 0 => Victim::Wait,
+            None if self.busy > 0 || self.any_leaving() => Victim::Wait,
             None => Victim::None,
         }
+    }
+
+    /// Whether some frame's page is locked, but no longer pinned: its mapping is being taken away, and the
+    /// frame is free once it's gone.
+    fn any_leaving(&self) -> bool {
+        let pages = self.frame_page[..self.frames.len()]
+            .iter()
+            .filter(|page| **page != NO_PAGE);
+        pages
+            .map(|page| &self.pages[*page as usize])
+            .any(|p| p.pins == 0 && p.slot == NO_SLOT)
     }
 
     /// A resident, unpinned page has just gone from the page tables, and `track` is what its entry
@@ -416,6 +436,7 @@ impl<const PAGES: usize, const FRAMES: usize, const FRAME_WORDS: usize, const SL
         let p = &mut self.pages[page];
         assert_eq!(p.state, State::Resident, "evicting what's not resident");
         assert_eq!(p.pins, 0, "evicting what's pinned");
+        assert_ne!(p.slot, NO_SLOT, "evicting what has nowhere to go");
         let frame = p.frame as usize;
         self.policy.removed(frame);
         if track.dirty || p.slot & SLOT_CHANGED != 0 {
@@ -449,8 +470,7 @@ impl<const PAGES: usize, const FRAMES: usize, const FRAME_WORDS: usize, const SL
 
     /// Whether a page could be evicted right now.
     pub fn evictable(&self, page: usize) -> bool {
-        let p = &self.pages[page];
-        p.state == State::Resident && p.pins == 0
+        self.pages[page].evictable()
     }
 
     /// Takes a pin on a resident page. Each page pinned leaves one less frame for everything else,
@@ -545,7 +565,7 @@ impl<const PAGES: usize, const FRAMES: usize, const FRAME_WORDS: usize, const SL
     }
 }
 
-/// What a policy sees: only resident, unpinned pages are candidates.
+/// What a policy sees: only pages that could go are candidates.
 struct View<'a, H> {
     pages: &'a [Page],
     frame_page: &'a [u32],
@@ -556,10 +576,9 @@ struct View<'a, H> {
 impl<H: PageHardware> View<'_, H> {
     fn page_of(&self, frame: usize) -> Option<usize> {
         let page = self.frame_page[frame];
-        (page != NO_PAGE).then_some(page as usize).filter(|page| {
-            let p = &self.pages[*page];
-            p.state == State::Resident && p.pins == 0
-        })
+        (page != NO_PAGE)
+            .then_some(page as usize)
+            .filter(|page| self.pages[*page].evictable())
     }
 }
 
