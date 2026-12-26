@@ -2412,12 +2412,19 @@ think about them coming up. Each has its first thread picked from `hermes_second
 and there's an idle thread for each, in the slot with that CPU's number, which is what pins it. Each one
 loads the kernel's map, on arm64 and x86: until then it's on the boot map, which keeps nothing from anything.
 
-**Ending a thread on another CPU.** `Thread::abort`, modelled on `k_thread_abort`, does what `kill` does for a user
-thread, and an IPI gets it off the CPU at once. It can only be interrupted where interrupts are on, so never inside
-the kernel or a `SpinLock`. Until its CPU has left, it's still on its stack, so `is_finished` and `end` say no, `start`
-waits, and `abort` doesn't return. A thread finishing by itself can't be seen until it's gone: it takes the
-lock before saying so, and keeps it through the switch. Only on one CPU could those be two steps. Work's `cancel_sync` needed
-no change: it was already waiting on kernel state for a handler to end, wherever that's running.
+**Ending a thread on another CPU.** `Thread::abort`, modelled on `k_thread_abort`, does what `kill` does for a
+user thread, and an IPI gets it off the CPU at once. It can only be interrupted where interrupts are on, so
+never inside the kernel or a `SpinLock`. Until its CPU has left, it's still on its stack, so `is_finished` and
+`end` say no, `start` waits, and `abort` doesn't return. That goes for the CPU asking as well, on one CPU too:
+an interrupt can end the thread it came in on, and on Cortex-M, where the switch is an exception any interrupt
+goes before, it can find one that ended itself and hasn't been switched away from. A handler that starts again
+what has finished does so on a later interrupt then. One that ends a thread and starts it in the same breath
+can't wait for it, so `start` panics: the thread it came in on only leaves after it, and for one on another
+CPU, that CPU can be in a handler waiting for this one's. Zephyr has no `k_thread_create` in an interrupt at
+all; its `k_thread_abort` there spins for another CPU, and has a way out of two of them waiting for each
+other, and not of three. A thread finishing by itself can't be seen until it's gone: it takes the lock before
+saying so, and keeps it through the switch. Only on one CPU could those be two steps. Work's `cancel_sync`
+needed no change: it was already waiting on kernel state for a handler to end, wherever that's running.
 
 **Spinlocks.** `SpinLock` spins for real, and `CONFIG_TICKET_SPINLOCKS` has both it and the kernel lock serve CPUs
 in the order they asked. The two kinds of lock itself are in `kcore::spin`, where a test can hammer them with host threads.
@@ -10071,9 +10078,14 @@ PB-ADV is the only bearer there is. `THREAD_LOCAL_STORAGE` meant something other
 - *A user fault that ends its thread in two holds of the lock* was a mutation nothing caught, as what it removes isn't
   needed: every port calls `hermes_user_fault` with interrupts masked, and whoever would start or reap the thread from
   another CPU waits in `still_leaving` until it's off its stack. So the outer hold is gone, and its mutation with it: the
-  one of `still_leaving` is `smp:`'s, and `tests/smp` catches it. Read and not run: `Thread::kill` of the thread an
-  interrupt landed on, and `start` of it in the same handler, would lay out a stack that's still in use, as
-  `still_leaving` asks only of other CPUs.
+  one of `still_leaving` is `smp:`'s, and `tests/smp` catches it.
+- *An interrupt could start again the thread it had come in on*, on the stack it was about to go back to, as `still_leaving`
+  asked only of other CPUs, and with one CPU of none. `Thread::kill` and `start` in one handler did it anywhere, and on
+  Cortex-M a handler that only starts what has finished did, if it came between a user thread's fault, or a thread's own
+  end, and PendSV, which then saved registers the user thread had chosen over the pc and xPSR the new one was to start
+  with, in privileged mode. An ended thread is now on its stack until its CPU has switched away, whoever asks (§7.25).
+  `tests/user:user_restart` has both, with an interrupt raised in the middle of each fault, `user_restart_refused` the handler
+  that can't wait, and `tests/kernel/threads` a thread that ends with an interrupt pending.
 - *Two of §7.80's shootdowns.* RISC-V lets a hart remember that a page was absent, so a new mapping is now told to the
   others there, once for each call. And a `map_phys` that runs out of tables half way tells them once of what it takes
   back. *Model:* QEMU's TLB keeps no absent entries and nobody uses the address, so `tests/mm:shootdowns` counts the

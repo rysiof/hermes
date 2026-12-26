@@ -661,6 +661,7 @@ hermes::ktest! {
         back_to_any_cpu();
     }
 
+    // verifies: HRM-THREAD-003
     fn a_thread_isnt_finished_until_its_off_its_cpu() {
         STUBBORN.start();
         spin_until(|| STUBBORN_MASKED.load(SeqCst));

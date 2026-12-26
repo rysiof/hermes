@@ -551,6 +551,24 @@ requirements = ["HRM-THREAD-005"]
 mutations = ["kernel4: smp a thread ended while polling leaves its registrations"]
 
 [[failure_mode]]
+id = "FM-THREAD-07"
+item = "thread end"
+failure = "a thread that has ended is started again while a CPU is still on its stack, by an interrupt that came in on it included"
+effect = "the old thread's registers are saved over the new one's first ones, so it starts in privileged mode where user code chose"
+severity = "high"
+detection = "tests/user:user_restart and user_restart_refused, tests/kernel/threads, and tests/smp for another CPU"
+requirements = ["HRM-THREAD-003"]
+mutations = [
+    "smp: finished is seen before it's left",
+    "sweep: thread one that ended is finished in an interrupt before PendSV",
+    "sweep: thread one that ended with an interrupt waiting is finished in it",
+    "sweep: thread the one an interrupt came in on and ended is finished in it",
+    "sweep: thread the one an interrupt came in on is started on the stack it's on",
+    "sweep: thread an interrupt waits for the thread it came in on",
+    "sweep: thread an interrupt waits for a thread on another CPU",
+]
+
+[[failure_mode]]
 id = "FM-SCHED-04"
 item = "scheduler"
 failure = "the scheduler lock stays with the CPU when the thread holding it is suspended or ended"

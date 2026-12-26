@@ -241,6 +241,8 @@ extern "C" fn hermes_syscall(number: usize, a0: usize, a1: usize, a2: usize, a3:
 /// A thread in user mode did something it may not. It ends here, and nothing else notices.
 #[unsafe(no_mangle)]
 extern "C" fn hermes_user_fault(cause: usize, address: usize) {
+    #[cfg(CONFIG_IRQ_TEST_HOOK)]
+    crate::irq::run_fault_test_hook();
     crate::println!(
         "user fault: thread {} ended, cause {:#x} at {:#x}",
         thread::current().index(),

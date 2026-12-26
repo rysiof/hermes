@@ -394,6 +394,28 @@ pub(crate) fn run_syscall_test_hook() {
     }
 }
 
+#[cfg(all(CONFIG_IRQ_TEST_HOOK, CONFIG_USERSPACE))]
+static FAULT_TEST_HOOK: KCell<Option<fn()>> = KCell::new(None);
+
+/// Runs `hook` as each user fault is taken, before its thread has ended, as the fault's own handler would run,
+/// until replaced.
+#[cfg(all(CONFIG_IRQ_TEST_HOOK, CONFIG_USERSPACE))]
+pub fn set_fault_test_hook(hook: Option<fn()>) {
+    let mut guard = KernelGuard::lock();
+    *FAULT_TEST_HOOK.get(&mut guard.token) = hook;
+}
+
+#[cfg(all(CONFIG_IRQ_TEST_HOOK, CONFIG_USERSPACE))]
+pub(crate) fn run_fault_test_hook() {
+    let hook = {
+        let mut guard = KernelGuard::lock();
+        *FAULT_TEST_HOOK.get(&mut guard.token)
+    };
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
 /// True inside an interrupt handler.
 pub fn in_isr() -> bool {
     // A thread could be moved between finding out which CPU it's on and looking at that CPU's count,

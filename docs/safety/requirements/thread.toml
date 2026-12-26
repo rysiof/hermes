@@ -22,9 +22,11 @@ verification = ["test", "mutation"]
 id = "HRM-THREAD-003"
 title = "A thread's life cycle is start, run, end, and start again"
 statement = """Returning from a thread's entry ends it cleanly with its exit code, a finished thread can be started
-again, and the main thread runs at its configured priority."""
-rationale = "Restarting a failed activity is a common recovery; it must start from a clean state."
-verification = ["test"]
+again, and the main thread runs at its configured priority. A thread that has ended, by itself, by a fault or by
+another, isn't said to have finished, and isn't started again, before its CPU has switched away from its stack, to an
+interrupt on that CPU included."""
+rationale = "Restarting a failed activity is a common recovery; it must start from a clean state, on a stack nothing else is on."
+verification = ["test", "mutation"]
 
 [[requirement]]
 id = "HRM-THREAD-004"

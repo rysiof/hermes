@@ -359,13 +359,17 @@ impl Kernel {
         &mut self.cpus[Cpu::cpu_id()]
     }
 
-    /// Whether a thread that's finished is still running, as a thread ended from another CPU is until
-    /// that CPU has heard. Nothing but the CPU it's on can touch what it's using until it's gone.
-    fn still_leaving(&self, _id: ThreadId) -> bool {
-        #[cfg(CONFIG_SMP)]
-        return self.on_other_cpu(_id);
-        #[cfg(not(CONFIG_SMP))]
-        false
+    /// Whether a thread that's ended is still on a CPU, with its stack and its slot in use: another CPU, until it
+    /// has heard, or this one, in an interrupt that came in on it. That can have ended it, or have come after it
+    /// ended itself, before the switch: on Cortex-M the switch is an exception that any interrupt goes before.
+    /// Nothing but that CPU can touch what it's using until it's been switched away from, in `hermes_pick_switch`.
+    fn still_leaving(&self, id: ThreadId) -> bool {
+        self.slots[id.index()].state == State::Exited && self.cpus.iter().any(|cpu| cpu.current == Some(id))
+    }
+
+    /// Whether a thread has ended and left, so its stack and its slot can go to another.
+    fn has_left(&self, id: ThreadId) -> bool {
+        self.slots[id.index()].state == State::Exited && !self.still_leaving(id)
     }
 
     fn current_or_none(&self) -> Option<ThreadId> {
@@ -1223,8 +1227,8 @@ extern "C" fn hermes_thread_main(arg: usize) -> ! {
 
 /// Ends the current thread, with `code` as what it leaves behind.
 pub(crate) fn exit_with_code(code: usize) -> ! {
-    // In one hold of the lock, or an interrupt taken here in between could find it finished and start it again on
-    // this stack. Another CPU waits until this one has left it: `Kernel::still_leaving`.
+    // Held into the switch, as `hermes_pick_switch` has to find it with several CPUs. Nothing starts this thread again on
+    // its stack before that, on any of them: `Kernel::still_leaving`.
     let _guard = KernelGuard::lock();
     end_current(ThreadEnd::Exited(code));
     Cpu::reschedule();
@@ -1321,26 +1325,33 @@ pub(crate) fn kill(id: ThreadId) {
 #[cfg_attr(not(any(CONFIG_LOADER, CONFIG_DYNAMIC_THREAD)), allow(dead_code))]
 pub(crate) fn end_of(id: ThreadId) -> Option<ThreadEnd> {
     let mut guard = KernelGuard::lock();
-    let slot = &kernel(&mut guard).slots[id.index()];
-    if slot.state == State::Exited { slot.end } else { None }
+    let k = kernel(&mut guard);
+    if k.has_left(id) { k.slots[id.index()].end } else { None }
 }
 
-/// Gives a finished thread's slot back, after which its stacks can go as well.
+/// Waits until the thread isn't an ended one that's still on a CPU, letting go of the kernel lock meanwhile, for what
+/// gives its stack or its slot to another. An interrupt can't: the thread it came in on leaves once it's over, and
+/// the CPU that another is on can be in an interrupt that waits for the thread here.
+fn wait_until_left(mut guard: KernelGuard, id: ThreadId) -> KernelGuard {
+    while kernel(&mut guard).still_leaving(id) {
+        assert!(
+            !crate::irq::in_isr(),
+            "an ended thread is still on a CPU: an interrupt handler has to come back once `is_finished` says it's left"
+        );
+        crate::sync::assert_no_spinlock_held();
+        drop(guard);
+        core::hint::spin_loop();
+        guard = KernelGuard::lock();
+    }
+    guard
+}
+
+/// Gives a finished thread's slot back, after which its stacks can go as well. Killed, it can still be on another
+/// CPU, in a system call, until that CPU takes the interrupt `kill` sent, and this waits for that: see §7.60.
 #[cfg(any(CONFIG_USERSPACE, CONFIG_DYNAMIC_THREAD))]
 #[cfg_attr(not(any(CONFIG_LOADER, CONFIG_DYNAMIC_THREAD)), allow(dead_code))]
 pub(crate) fn reap(id: ThreadId) {
-    // Killed, it can still be on another CPU, in a system call, until that CPU takes the interrupt `kill`
-    // sent, and it's on its stack, and goes by its slot, until it's switched away. See §7.60.
-    #[cfg(CONFIG_SMP)]
-    loop {
-        let mut guard = KernelGuard::lock();
-        if !kernel(&mut guard).on_other_cpu(id) {
-            break;
-        }
-        drop(guard);
-        core::hint::spin_loop();
-    }
-    let mut guard = KernelGuard::lock();
+    let mut guard = wait_until_left(KernelGuard::lock(), id);
     let k = kernel(&mut guard);
     assert!(k.current_or_none() != Some(id), "a thread can't free its own stack");
     let slot = &mut k.slots[id.index()];
@@ -1589,7 +1600,8 @@ impl Thread {
         }
     }
 
-    /// How the thread finished, once it has.
+    /// How the thread finished, once it has, and has left its stack: so not in the interrupt that ended it, if that came
+    /// in on it.
     pub fn end(&'static self) -> Option<ThreadEnd> {
         let id = self.id.load(Ordering::Relaxed);
         if id == NO_THREAD {
@@ -1597,9 +1609,8 @@ impl Thread {
         }
         let mut guard = KernelGuard::lock();
         let k = kernel(&mut guard);
-        let slot = &k.slots[id as usize];
-        if slot.state == State::Exited && !k.still_leaving(ThreadId(id)) {
-            slot.end
+        if k.has_left(ThreadId(id)) {
+            k.slots[id as usize].end
         } else {
             None
         }
@@ -1607,7 +1618,9 @@ impl Thread {
 
     /// Ends a user thread, wherever it's got to, as if it had faulted. Nothing can be done for what
     /// it had already been given: a message or a semaphore's unit handed to it just before this,
-    /// which it hadn't got back to user mode with, is lost.
+    /// which it hadn't got back to user mode with, is lost. It can be the thread an interrupt handler came in on,
+    /// which never goes back to user mode, and has finished once the handler has. So the same handler can't start it
+    /// again: see [`Thread::start`].
     #[cfg(CONFIG_USERSPACE)]
     pub fn kill(&'static self) {
         assert!(
@@ -1623,7 +1636,9 @@ impl Thread {
         }
     }
 
-    /// Makes the thread runnable. A thread that has exited can be started again.
+    /// Makes the thread runnable. A thread that has exited can be started again, and from an interrupt handler once
+    /// [`Thread::is_finished`] says it has: ended, it can still be on its stack, on another CPU or under the handler
+    /// itself. A thread waits here until it isn't. A handler can't, and panics.
     pub fn start(&'static self) {
         self.start_with_deadline(None);
     }
@@ -1648,14 +1663,7 @@ impl Thread {
         let mut guard = KernelGuard::lock();
         let existing = self.id.load(Ordering::Relaxed);
         if existing != NO_THREAD {
-            // It was aborted, and its CPU hasn't got out of the interrupt that says so: it's still on
-            // the stack this would give it.
-            #[cfg(CONFIG_SMP)]
-            while kernel(&mut guard).still_leaving(ThreadId(existing)) {
-                drop(guard);
-                core::hint::spin_loop();
-                guard = KernelGuard::lock();
-            }
+            guard = wait_until_left(guard, ThreadId(existing));
             let slot = &mut kernel(&mut guard).slots[existing as usize];
             assert!(slot.state == State::Exited, "thread is already running");
             slot.state = State::Free;
@@ -1681,7 +1689,8 @@ impl Thread {
         self.priority == IDLE_PRIORITY && core::ptr::fn_addr_eq(self.entry, idle_main as fn())
     }
 
-    /// True once the thread has run to completion, or was never started.
+    /// True once the thread has run to completion, or been ended, and left its stack, or if it was never started. It
+    /// can be started again then.
     pub fn is_finished(&'static self) -> bool {
         let id = self.id.load(Ordering::Relaxed);
         if id == NO_THREAD {
@@ -1689,7 +1698,7 @@ impl Thread {
         }
         let mut guard = KernelGuard::lock();
         let k = kernel(&mut guard);
-        k.slots[id as usize].state == State::Exited && !k.still_leaving(ThreadId(id))
+        k.has_left(ThreadId(id))
     }
 
     /// Says which CPUs it may run on, from now on, as bits: `SCHED_CPU_MASK`. It can be running. If it's

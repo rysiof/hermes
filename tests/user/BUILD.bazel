@@ -1,5 +1,5 @@
 load("//build:defs.bzl", "hermes_test")
-load("//build:registry.bzl", "ALL_BOARDS", "PORT_BOARDS_WITH_MANY_REGIONS", "USER_SMP_BOARDS")
+load("//build:registry.bzl", "ALL_BOARDS", "ALL_QEMU_BOARDS", "PORT_BOARDS_WITH_MANY_REGIONS", "USER_SMP_BOARDS")
 
 hermes_test(
     name = "user",
@@ -8,5 +8,32 @@ hermes_test(
     conf = "prj.conf",
     timeout_secs = 60,
 )
+
+_ENFORCED = ALL_QEMU_BOARDS + PORT_BOARDS_WITH_MANY_REGIONS + USER_SMP_BOARDS
+
+# What starts a thread again from an interrupt, as soon as it's said to have finished. Not on the simulator, whose
+# interrupts don't come in on a thread that makes no kernel call.
+hermes_test(
+    name = "user_restart",
+    srcs = ["restart.rs"],
+    boards = _ENFORCED,
+    conf = "prj.conf",
+    timeout_secs = 60,
+)
+
+[
+    hermes_test(
+        name = name,
+        srcs = ["restart_refused.rs"],
+        boards = boards,
+        conf = conf,
+        expect_output = "an ended thread is still on a CPU",
+        expect_problem = "failed: breaks_the_rule",
+    )
+    for name, boards, conf in [
+        ("user_restart_refused", _ENFORCED, None),
+        ("user_restart_refused_one_cpu", USER_SMP_BOARDS, "one_cpu.conf"),
+    ]
+]
 
 exports_files(["main.rs", "prj.conf"])
