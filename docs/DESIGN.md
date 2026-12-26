@@ -10131,9 +10131,8 @@ packages hasn't been built with, nor has a test run in one: the newest kernel be
   buffer fills with them while something's being waited for, the oldest is let go, unacknowledged, and `missed` counts it.
   It's gone then: a broker doesn't send it again on that connection, where it stays one of those in flight, and sessions
   are clean. And a message whose acknowledgment couldn't be written in time was taken out of the buffer and never
-  reported. A packet that time runs out on, that or any other, is now finished by the next call before anything else is
-  sent, and the message is handed over. `tests/net:mqtt_stream` has both, over a stream that stops where it's told to. A
-  message at QoS 2, which the client never asks for, was acknowledged as if at QoS 1, and is a protocol error.
+  reported. The message is now handed over, and the acknowledgment goes when it can. A message at QoS 2, which the client
+  never asks for, was acknowledged as if at QoS 1, and is a protocol error.
 - *CoAP.* aiocoap sends the first kilobyte of a longer body with Block2, whose odd number says that whoever doesn't
   understand it is to reject the answer (RFC 7252 §5.4.1). The client passed over every option and returned the kilobyte
   as all there was. Now it's `RequestError::Option`, with the option's number and the answer's code, so that a 4.13 with
@@ -10144,6 +10143,16 @@ packages hasn't been built with, nor has a test run in one: the newest kernel be
   and our own peer now looks for it. A server that closes first was answered, and then answered again by `close`, and
   data could still be sent: it's said once, and what's sent after is refused. While this end waits for its own close to be
   answered it goes on answering pings, as RFC 6455 §5.5.2 has it.
+- *A packet that time runs out on part way*, found by reading. MQTT's client and WebSocket's put the next one after what
+  had gone of it, which the other end takes for the rest. What's left is now kept, and goes before anything else, and
+  answers this end owes, such as a pong or a close, are put behind it once each (`net::stream::Outgoing`). What's come is
+  read meanwhile: the other end can be the one that's waiting, for what it's said to be read. `TlsStream` kept its rest,
+  but wouldn't read until it had gone, so two ends that both had more to say than TCP takes stood still until time ran
+  out, each time. While there's something still to go, a read looks every 20 ms for room for it. HTTP/2's client began a
+  frame again if a `finish` that had timed out was called again. A Modbus TCP client whose request got no answer took
+  that, when it came, for the next one's, so there is no next one: it's to connect again. `tests/net:mqtt_stream`,
+  `websocket_stream` and `http2_stream` have a stream that stops where it's told to, and `tls_stream` has both ends on
+  loopback, with one of them not reading.
 - *PPP.* pppd asked for no more than 576 bytes at a time. LCP agreed, and the stack went on sending 1500, which the link
   dropped. The interface's MTU now follows the far end's MRU. That stopped at 576 at first, or 1280 with IPv6 built in,
   though this link has no IPV6CP and carries only IPv4: now it goes as low as LCP does, 128, and pppd asks for 296.
@@ -10177,9 +10186,10 @@ packages hasn't been built with, nor has a test run in one: the newest kernel be
   lower of the two; pymodbus 3.16.2's server answers for units it hasn't got, and its client says nothing of answers it
   didn't ask for, so the peer counts the bytes on the line itself.
 
-**Mutations:** `ci/mutation_test.py sweep:`, 62 of them: 6 for a thread that's ended and still on its stack, 7 for
-LoRaWAN, 7 for mesh, 6 for the shootdowns, 13 for Modbus, 6 for MQTT, 6 for WebSocket, 5 for CoAP, 2 for PPP, and 1 each
-for MCUmgr, the i.MX UART, a disk's transfers and the relay. `user-smp:` has lost the one nothing caught.
+**Mutations:** `ci/mutation_test.py sweep:`, 73 of them: 6 for a thread that's ended and still on its stack, 7 for
+LoRaWAN, 7 for mesh, 6 for the shootdowns, 14 for Modbus, 5 for MQTT, 10 for WebSocket, 4 for what those two share, 5 for
+CoAP, 2 for TLS, 2 for PPP, and 1 each for HTTP/2, MCUmgr, the i.MX UART, a disk's transfers and the relay. `user-smp:` has
+lost the one nothing caught.
 
 ## 8. Physical boards
 
