@@ -2749,7 +2749,7 @@ and it's then at that item's priority until it's done, so that it can be preempt
 straight on to the most urgent left, before anything else below it runs.
 
 **ISO-TP and Modbus.** `isotp` is on the loopback CAN controller, two threads in one image, so it's only ever met itself. `net::modbus` is Modbus TCP on the sockets of §7.27, behind `CONFIG_MODBUS`, with both ends in
-one image. `kcore::modbus` has the specification's worked examples and RTU's CRCs. RTU had nothing on a serial line to talk to when this was written, and its 3.5-character gap isn't kept by anything yet, so it's *model*. Modbus TCP has since met pymodbus, both ways round: §7.42.
+one image. `kcore::modbus` has the specification's worked examples and RTU's CRCs. RTU had nothing on a serial line to talk to when this was written. Since then `MODBUS_SERIAL` puts it on one, with its 3.5-character gap, and it has met pymodbus both ways round, as Modbus TCP has: §7.82 and §7.42.
 
 **How this came to be here.** Most of this section's work was done twice, without either knowing, and the two were reconciled at the merge: where both had something, the one with the stronger tests stayed.
 
@@ -3664,9 +3664,8 @@ with QEMU forwarding a host port to the guest's DHCP address: unknown group, unk
 an image, one whose SHA-256 is wrong, erasing the revert's image.
 
 The client on the other end, `tools/mcumgr`, is from Zephyr's SMP documentation and RFC 8949 on Python's standard library, with its
-own tests against the RFC's appendix, and works as a command-line tool against a pty or UDP. It's the one other end here for SMP, and by the same hand: no
-third-party MCUmgr client (`mcumgr`, `smpclient`, `smpmgr`) is on this host, so it's never been run against one, and the server has
-never met Zephyr's.
+own tests against the RFC's appendix, and works as a command-line tool against a pty or UDP. It's by the same hand as the server, which
+has since met smpclient as well, a client that isn't: §7.82. The server has never met Zephyr's own, `mcumgr`.
 
 **What isn't here.** Swap using move, overwrite-only, direct-XIP and multi-image are *absent*: one image, swapped through scratch,
 and run from RAM. Encrypted images, ECDSA and RSA signatures, `SEC_CNT` enforcement (it's carried and hashed, not compared),
@@ -4399,7 +4398,7 @@ read-only, and 1 for function 7, which the PLC hasn't got. Then the image's clie
 and discrete inputs from pymodbus's server, writes a register, three registers and a coil, which pymodbus checks with its own
 client, and is refused a register past the end. The client gained the function codes it hadn't had for that, held on the host to
 the standard's own examples for coils, discrete inputs, input registers and single writes. Modbus TCP is *runs*, against pymodbus,
-on four boards; RTU is still *model*.
+on four boards, and so is RTU since §7.82, on three.
 
 **What mutations found.** `ci/mutation_test.py` has 49 mutations under `ptp:`, `gptp:`, `opcua:` and `modbus:`, and one of the
 tap peer, and each is caught. Only one survived the first time: BMCA's comparison with
@@ -8550,7 +8549,7 @@ round's on its mesh API, on Renode's nRF52840s beside Hermes's.
 | Provisioning as a device: ECDH P-256, AES-CMAC (algorithm 0), no OOB or static OOB, both confirmations checked | `mesh::prov` | `BT_MESH_PROVISIONEE` | Zephyr's `mesh_provisioner` | runs; static OOB, a wrong confirmation, reflections *model* |
 | Provisioning as a provisioner, and the Configuration Client | `mesh::prov`, `mesh::access` | `BT_MESH_PROVISIONER` | Zephyr's `mesh` sample | runs |
 | Configuration Server: AppKey Add, Composition Data, Model App Bind, Subscription Add, Publication Set, Default TTL, Relay, Beacon, Node Reset | `mesh::access` | | Zephyr's provisioner's AppKey Add, Composition Data Get and binds | runs; Subscription Add, Default TTL, Relay, Node Reset, Publication Set's address, key and TTL, and Beacon Set *model*; a publication's period and retransmission *absent* |
-| Health Server: faults, attention, period | the same | | Hermes's provisioner, its attention set on the host | model; faults and period untested |
+| Health Server: faults, attention, period | the same | | Hermes's provisioner, its attention and period set on the host | model; no fault is ever had, or tested |
 | Generic OnOff Server and Client: Get, Set, Set Unacknowledged, Status, TID | the same | | Zephyr's app's client and server, each way | runs |
 | Secure network beacons sent, every 10 s | `mod.rs` | | their network ID, IV index and authentication checked on the host | model |
 | IV Update, Key Refresh, Friend, Low Power, GATT bearer and proxy, PB-GATT, virtual addresses, vendor models, heartbeat, settings, Private beacons, SAR configuration, OOB but static | | | | absent: see the end |
@@ -9028,7 +9027,7 @@ against models: `kernel/dfu/src/groups_tests.rs`. `mgmt::answer` is now what fra
 Errors are Zephyr's `MGMT_ERR_*` in `rc`, as for the other groups (§7.38). `tools/mcumgr`'s client has the groups
 now, written from the same documentation; `tools/net_peer/mcumgr_peer.py` drives every command over UDP through
 hostfwd, with hashlib's SHA-256 and zlib's CRC-32 to check what the device says, and `tests/net:mcumgr_groups`, on
-the four virtio boards, checks the uploaded file as its own FAT has it. No third-party SMP client is installed. The
+the four virtio boards, checks the uploaded file as its own FAT has it. smpclient does the same groups since §7.82. The
 image management group's `slot info`, the OS group's other commands, the log and crash groups, and SMP version 2's
 group errors are *absent*.
 
@@ -10045,7 +10044,7 @@ nothing read, code no image had, defects left open, and labels of *runs* whose o
 adds little; what it found is below. Where something hasn't been shown it says so.
 
 **Symbols.** `MODEM_PIPE` is what `hermes::modem::pipe` is built by, and its users select it. `UDC_DRIVER` was set by hand
-in every configuration and read by nothing: the two controllers select it. `BT_MESH_PB_ADV` was always on and is gone, as
+in every configuration and read by nothing, and is gone: there's a symbol for each of the two controllers. `BT_MESH_PB_ADV` was always on and is gone, as
 PB-ADV is the only bearer there is. `THREAD_LOCAL_STORAGE` meant something other than Zephyr's and is
 `THREAD_LOCAL_VALUES`.
 
@@ -10074,7 +10073,9 @@ PB-ADV is the only bearer there is. `THREAD_LOCAL_STORAGE` meant something other
 - *The i.MX UART's asynchronous API* lost a long line (§7.78) because of what an overrun was taken for. URXD's OVRRUN
   marks the last place of a full FIFO, whether or not anything was lost; USR2's ORE says that something was. The driver
   took the first for the second and gave up receiving on a FIFO that was merely full. An overrun is both. `async_api`,
-  `tests/rtio:uart` and `samples/serial_rtio` run on the board, as on the other 29 with the interrupt-driven API.
+  `tests/rtio:uart` and `samples/serial_rtio` run on the board, as on the other 29 with the interrupt-driven API. No test
+  shows a real overrun there: QEMU's model never sets ORE for data that's come, so that one is still reported is *read,
+  not run*.
 - *`testusb`'s test 24* queues writes and takes two back, and hung. The device has taken every packet by then, and Linux's
   own log has it wait for the writes behind the two for ever: it stops the endpoint to take one out, and QEMU 10.1.5's
   xHCI, which has read the whole queue ahead, drops all of it, says where the first was, and goes on past the rest. (QEMU's
