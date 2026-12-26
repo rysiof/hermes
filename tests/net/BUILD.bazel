@@ -22,6 +22,7 @@ hermes_test(
         conf = name + ".conf",
     )
     for name in [
+        "http2_stream",
         "mqtt_stream",
         "websocket_stream",
     ]

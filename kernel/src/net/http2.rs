@@ -14,6 +14,7 @@
 
 extern crate alloc;
 
+use super::Deadline;
 use super::stream::ByteStream;
 use crate::time::Timeout;
 use alloc::boxed::Box;
@@ -90,13 +91,14 @@ impl Session {
 
     /// Sends all that's waiting to go.
     fn flush<S: ByteStream>(&mut self, stream: &mut S, timeout: Timeout) -> Result<(), Http2StreamError<S::Error>> {
-        let out = self.connection.outgoing();
-        if out.is_empty() {
-            return Ok(());
+        let deadline = Deadline::new(timeout);
+        // Counted as it goes, so that a frame time runs out on is gone on with, and not begun again.
+        while !self.connection.outgoing().is_empty() {
+            let count = stream
+                .write(self.connection.outgoing(), deadline.remaining())
+                .map_err(Http2StreamError::Io)?;
+            self.connection.sent(count);
         }
-        let count = out.len();
-        stream.write_all(out, timeout).map_err(Http2StreamError::Io)?;
-        self.connection.sent(count);
         Ok(())
     }
 

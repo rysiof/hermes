@@ -3272,6 +3272,7 @@ MUTATIONS = [
  ("sweep: mqtt a message there's no room to acknowledge let go of", 'kernel/src/net/mqtt.rs', '                            self.finish(deadline)?;\n                            continue;\n', '                            self.finish(deadline)?;\n                            self.take_out(0, consumed);\n                            continue;\n', '//tests/net:mqtt_stream_native_sim'),
  ("sweep: tls what's come not read while there's more to go", 'kernel/src/net/tls.rs', '            self.flush_some()?;\n            let going', '            self.flush(deadline)?;\n            let going', '//tests/net:tls_stream_sim_native_sim'),
  ("sweep: tls what's left not sent while waiting to read", 'kernel/src/net/tls.rs', '                deadline.at_most(LOOK_AGAIN_MS)\n', '                deadline\n', '//tests/net:tls_stream_sim_native_sim'),
+ ('sweep: http2 a frame cut short begun again', 'kernel/src/net/http2.rs', '                .write(self.connection.outgoing(), deadline.remaining())\n                .map_err(Http2StreamError::Io)?;\n', '                .write_all(self.connection.outgoing(), deadline.remaining())\n                .map(|()| self.connection.outgoing().len())\n                .map_err(Http2StreamError::Io)?;\n', '//tests/net:http2_stream_native_sim'),
 ]
 
 def host_test_limit(target):
