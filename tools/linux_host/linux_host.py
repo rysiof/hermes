@@ -9,7 +9,8 @@ With `--line`, what's between them is a serial line instead, and no USB: the ima
 second, `/dev/ttyS1`, as for pppd (docs/DESIGN.md §7.82).
 
 A host without what the Linux machine is made of (`/lib/modules/<release>/vmlinuz` and its modules, kernel-devel's
-headers for a module built here, a program the script runs) skips: `SKIP: <what's missing>`, and exit status 0.
+headers for a module built here, a program the script runs) skips: `SKIP: <what's missing>`, and exit status 0, unless the
+run refuses that (tools/qemu_runner/host_tools.py).
 
 The init script prints `LINUX: PASS` when everything it tried worked, and `LINUX: FAIL ...` otherwise; the
 Linux machine's console is shown as `linux: ...` lines and the device's as `device: ...`. The run passes when
@@ -28,6 +29,7 @@ import tempfile
 import threading
 import time
 
+import host_tools
 import initramfs
 import usbredir_peer
 
@@ -94,9 +96,9 @@ def main():
         )
     except initramfs.Missing as missing:
         # The host hasn't what's needed: a kernel image beside its modules, a module, kernel-devel's headers for
-        # one built here, or one that won't build against them. Not this test's to fail; said, and passed over.
-        print(f"SKIP: {missing}", flush=True)
-        return 0
+        # one built here, or one that won't build against them. Not this test's to fail; said, and passed over, if
+        # the run lets it be.
+        return host_tools.without(missing)
 
     # What `{usbredir}` stands for is a socket whose bytes are the device's second UART's, whatever they are.
     device = usbredir_peer.DevicePeer(args.device, args.device_expect)

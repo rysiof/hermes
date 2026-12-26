@@ -3,11 +3,13 @@ script runs, with the shared libraries `ldd` says they need, the kernel modules 
 depend on by `modules.dep`, in an order that loads, and the script itself as `/init`. See docs/DESIGN.md §7.77.
 
 Nothing is fetched or built: the kernel is `/lib/modules/<release>/vmlinuz` and its modules are beside it, the
-same Linux the host is running, so that its class drivers are the stranger on the other end of a USB device.
+same Linux the host is running, or in a container one that's installed there, so that its class drivers are the stranger
+on the other end of a USB device.
 """
 
 import gzip
 import os
+import re
 import stat
 import subprocess
 
@@ -16,8 +18,19 @@ class Missing(Exception):
     """Something the image needs isn't installed here."""
 
 
-def release():
-    return os.uname().release
+def release(modules="/lib/modules"):
+    """The running kernel's, or, if that one's image isn't here, as in a container, the newest one's that is."""
+    running = os.uname().release
+
+    def bootable(version):
+        return os.access(os.path.join(modules, version, "vmlinuz"), os.R_OK)
+
+    def newness(version):
+        return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", version)]
+
+    if bootable(running) or not os.path.isdir(modules):
+        return running
+    return max(filter(bootable, os.listdir(modules)), key=newness, default=running)
 
 
 def kernel(version=None):

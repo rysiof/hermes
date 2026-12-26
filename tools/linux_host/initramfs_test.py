@@ -1,11 +1,17 @@
 """The initramfs's archive, read back as the kernel reads a "newc" cpio, and its modules' order."""
 
+import contextlib
 import gzip
+import io
 import os
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
+import host_tools
 import initramfs
+import linux_host
 
 
 def entries(data):
@@ -46,7 +52,9 @@ class ArchiveTest(unittest.TestCase):
         self.assertTrue(any(name.endswith("cat") for name in names))
         self.assertTrue(any("libc.so" in name for name in names), names)
 
-    @unittest.skipUnless(os.path.exists(f"/lib/modules/{os.uname().release}/modules.dep"), "no modules here")
+    @unittest.skipUnless(
+        host_tools.refused() or os.path.exists(f"/lib/modules/{initramfs.release()}/modules.dep"), "no modules here"
+    )
     def test_modules_come_after_what_they_depend_on(self):
         order = [os.path.basename(path).split(".ko")[0] for path in initramfs.module_order(["cdc_ncm"])]
         self.assertEqual(order[-1], "cdc_ncm")
@@ -68,14 +76,25 @@ class ArchiveTest(unittest.TestCase):
             self.assertEqual(found["modules"][1], b"\n")
 
 
+class ReleaseTest(unittest.TestCase):
+    def test_the_newest_kernel_there_is_where_the_running_ones_not_installed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(initramfs.release(directory), os.uname().release)
+            for version in ("6.9.12-200.fc43.x86_64", "6.10.2-200.fc43.x86_64", "6.11.0-headers-alone"):
+                os.mkdir(os.path.join(directory, version))
+                if "headers" not in version:
+                    with open(os.path.join(directory, version, "vmlinuz"), "w"):
+                        pass
+            self.assertEqual(initramfs.release(directory), "6.10.2-200.fc43.x86_64")
+            os.mkdir(os.path.join(directory, os.uname().release))
+            with open(os.path.join(directory, os.uname().release, "vmlinuz"), "w"):
+                pass
+            self.assertEqual(initramfs.release(directory), os.uname().release)
+
+
 class SkipTest(unittest.TestCase):
-    def test_a_host_without_the_kernel_is_skipped_not_failed(self):
-        import contextlib
-        import io
-        import sys
-
-        import linux_host
-
+    def without_a_kernel(self, no_skip):
+        """How linux_host.py ends where there's none, and what it says."""
         with tempfile.TemporaryDirectory() as directory:
             script = os.path.join(directory, "init")
             with open(script, "w") as out:
@@ -86,13 +105,24 @@ class SkipTest(unittest.TestCase):
             sys.argv = ["linux_host.py", "--device", "/nonexistent", "--init", script, "--module", "usbnet"]
             output = io.StringIO()
             try:
-                with contextlib.redirect_stdout(output):
+                with contextlib.redirect_stdout(output), mock.patch.dict(os.environ, HERMES_NO_SKIP=no_skip):
                     status = linux_host.main()
             finally:
                 initramfs.release = saved
                 sys.argv = argv
-        self.assertEqual(status, 0)
-        self.assertIn("SKIP: no kernel to boot", output.getvalue())
+        return status, output.getvalue()
+
+    def test_a_host_without_the_kernel_is_skipped_not_failed(self):
+        for no_skip in ("", "0"):
+            status, said = self.without_a_kernel(no_skip)
+            self.assertEqual(status, 0)
+            self.assertIn("SKIP: no kernel to boot", said)
+
+    def test_unless_the_run_refuses_that(self):
+        status, said = self.without_a_kernel("1")
+        self.assertEqual(status, 1)
+        self.assertIn("FAIL: no kernel to boot", said)
+        self.assertNotIn("SKIP: ", said)
 
     def test_a_module_that_will_not_build_is_a_skip_with_why(self):
         with tempfile.TemporaryDirectory() as directory:

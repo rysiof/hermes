@@ -768,6 +768,7 @@ hermes_test(
     srcs = ["dhcpv6.rs"],
     boards = ["qemu_arm64", "qemu_x86_64"],
     conf = "dhcpv6.conf",
+    host_programs = programs,
     overlay = "net.overlay",
     qemu_args = [
         "-nic",
@@ -782,9 +783,9 @@ hermes_test(
     tap_peer_args = args,
     timeout_secs = 400,
     deps = ["//drivers"],
-) for name, args in [
-    ("dhcpv6", []),
-    ("dhcpv6_pd", ["--pd"]),
+) for name, args, programs in [
+    ("dhcpv6", [], ["dnsmasq"]),
+    ("dhcpv6_pd", ["--pd"], []),
 ]]
 
 # The application protocols, each against software that shares nothing with this: the host's dnsmasq and chronyd, and
@@ -795,6 +796,7 @@ hermes_test(
     boards = _VIRTIO_BOARDS,
     compile_data = ["stranger_common.rs"],
     conf = conf,
+    host_programs = programs,
     overlay = "net.overlay",
     qemu_args = [
         "-nic",
@@ -808,13 +810,13 @@ hermes_test(
     tap_peer = "//tools/{}:{}_stranger".format(peers, name),
     timeout_secs = 300,
     deps = ["//drivers"],
-) for name, conf, peers in [
-    ("coap", "stranger.conf", "net_peer"),
-    ("dns", "stranger.conf", "net_peer"),
-    ("mcumgr", "mcumgr_stranger.conf", "smpclient"),
-    ("mqtt", "stranger.conf", "net_peer"),
-    ("sntp", "stranger.conf", "net_peer"),
-    ("websocket", "stranger.conf", "net_peer"),
+) for name, conf, peers, programs in [
+    ("coap", "stranger.conf", "net_peer", []),
+    ("dns", "stranger.conf", "net_peer", ["dnsmasq"]),
+    ("mcumgr", "mcumgr_stranger.conf", "smpclient", []),
+    ("mqtt", "stranger.conf", "net_peer", []),
+    ("sntp", "stranger.conf", "net_peer", ["chronyd"]),
+    ("websocket", "stranger.conf", "net_peer", []),
 ]]
 
 # A router between two of Linux's networks, its second side in a namespace the peer makes: IPv4 and IPv6

@@ -9087,8 +9087,9 @@ says they load; `linux_host.py` boots it beside the device (`usbredir_peer.Devic
 says `LINUX: PASS` and the device has said what's expected of it. Nothing of Linux is fetched: the kernel, its
 modules and its headers are the host's. A host without them, `/lib/modules/<release>/vmlinuz` and its modules, or,
 for the loopback's test, kernel-devel's headers to build `usbtest` against, or a host program a script runs, has
-the test print `SKIP: <what's missing>` and pass: there's no convention in the tree for a test whose prerequisite
-is the host's (Leshan's tests need Java, and fail without it), and none of these can be had otherwise. KVM is used
+the test print `SKIP: <what's missing>` and pass, as none of these can be had otherwise (Leshan's tests need Java, and
+fail without it). A run that's to show something refuses that with `HERMES_NO_SKIP=1`, and then it fails: §7.82. In a
+container, whose running kernel's files are elsewhere, it's the newest kernel installed that's booted. KVM is used
 where `/dev/kvm` is there, TCG where it isn't. What is fetched, by sha256, is built here, so that the build needs
 nothing of the host but its C compiler: dfu-util 0.11 and libusb 1.0.27, both from their source, libusb's Linux
 backend (usbfs and netlink) linked into dfu-util; Linux v7.2.15's `tools/usb/testusb.c`; and its
@@ -10102,7 +10103,10 @@ PB-ADV is the only bearer there is. `THREAD_LOCAL_STORAGE` meant something other
   `shootdowns_paging` count the requests each CPU was sent, and that's all they show. The user's buffer is *read, not run*.
 
 **Strangers.** Each of these ran against a peer in `tools/` written for the test from the same documents by the same
-hand. Now it runs against someone else's as well.
+hand. Now it runs against someone else's as well. Those that aren't fetched are the host's: README.md lists its packages.
+A test that hasn't its dnsmasq, chronyd, pppd or Linux kernel says `SKIP:` and which, and passes, so a run where that
+would be taken for a pass, `ci/test.sh` among them, sets `HERMES_NO_SKIP=1` and has it fail. The container's list of
+packages hasn't been built with, nor has a test run in one: the newest kernel being booted there has a host test alone.
 
 | What | Against | What it found |
 |---|---|---|

@@ -54,6 +54,19 @@ bazel test //tests/kernel/threads:threads_native_sim   # one suite on one board
 ci/lint.sh                                        # clippy and rustfmt, per board
 ```
 
+Some tests have software of the host's at the other end, or judging what happened. In Fedora's packages:
+
+| What for | What's needed |
+|---|---|
+| Linux as a USB host, and its `pppd` | `kernel-core`, `kernel-modules`, `kernel-devel`, `kmod`, `make`, `diffutils`, `iputils`, `ppp`. `/lib/modules/<release>/vmlinuz` has to be readable |
+| DNS, DHCP and time | `dnsmasq`, `chrony` |
+| Networks of a test's own, and what's on them | `iproute`, `iputils`, `util-linux-core`, `tcpdump`, `curl`, `nmap-ncat`, `openssh`, `openssl` |
+| A TPM, a debugger, LwM2M's server, MCUboot's signing | `swtpm`, `gdb`, `java-21-openjdk-headless`, and `pip install --user imgtool` |
+
+Without something of the first two rows a test prints `SKIP:` and what's missing, and passes, as Bazel has nothing between
+a pass and a failure. `--test_env=HERMES_NO_SKIP=1` makes that a failure, and `ci/test.sh` has it. Without the others' a
+test fails.
+
 Tests look for QEMU in `/usr/bin` rather than on `PATH`. Point them elsewhere with
 `--//build:qemu_dir=/some/dir`.
 

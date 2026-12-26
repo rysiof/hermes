@@ -165,7 +165,10 @@ exec "{runner}" {emulator} --exit-kind {exit} --image "{image}" {secure}--consol
                 if value
             ] + ['--feed="{}"'.format(f.short_path) for f in ctx.files.feed] + ['--golden="{}"'.format(f.short_path) for f in ctx.files.golden] + (
                 ['--tap-peer="{}"'.format(ctx.executable.tap_peer.short_path)] if ctx.attr.tap_peer else []
-            ) + ['--tap-peer-arg="{}"'.format(ctx.expand_location(a, ctx.attr.tap_peer_data)) for a in ctx.attr.tap_peer_args] + (
+            ) + ['--tap-peer-arg="{}"'.format(ctx.expand_location(a, ctx.attr.tap_peer_data)) for a in ctx.attr.tap_peer_args] + [
+                '--host-program="{}"'.format(name)
+                for name in ctx.attr.host_programs
+            ] + (
                 ['--serial-peer="{}"'.format(ctx.file.serial_peer.short_path)] if ctx.file.serial_peer else []
             ) + ['--serial-peer-arg="{}"'.format(a) for a in ctx.attr.serial_peer_args] + [
                 '--serial-peer-data="{}"'.format(f.short_path)
@@ -252,6 +255,7 @@ _hermes_qemu_test = rule(
         "peer_data": attr.label_list(allow_files = True),
         "tap_peer": attr.label(executable = True, cfg = "target"),
         "tap_peer_args": attr.string_list(),
+        "host_programs": attr.string_list(),
         "tap_peer_data": attr.label_list(allow_files = True),
         "serial_peer": attr.label(allow_single_file = True),
         "serial_peer_args": attr.string_list(),
@@ -479,7 +483,7 @@ def _bazel_timeout(size, timeout_secs):
             return timeout
     fail("no test can take {} s".format(timeout_secs))
 
-def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", expect_backtrace = [], sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = [], disk_peer = None, disk_peer_args = [], power_cuts = 0, coredump = False, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], golden = [], echo_peer = False, echo_peer_expect = [], c = None, renode_peers = [], air_check = None, air_check_args = [], renode_inject = [], semihost_put = [], semihost_expect = [], usbredir_device = None, usbredir_expect = [], ivshmem = "", peer_machine = None, peer_machine_args = [], peer_machine_expect = [], host_peer = None, host_peer_args = []):
+def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, overlay = None, timeout_secs = 30, size = "small", tags = [], expect_problem = "", expect_output = "", expect_backtrace = [], sim_seeds = 50, modules = [], disk = "", disk_size = "", disk_mkfs = "", disk_put = [], disk_expect = [], disk_fsck = False, log_expect = None, telemetry_expect = None, expect_resets = 0, power_off = False, qemu_args = [], bench = False, compile_data = [], disk_expect_listing = [], session = None, net_peer = False, net_raw_peer = False, audio_expect = None, can_peer = None, feed = [], disk_peer = None, disk_peer_args = [], power_cuts = 0, coredump = False, frame_peer = None, peer_data = [], tap_peer = None, tap_peer_args = [], tap_peer_data = [], host_programs = [], serial_peer = None, serial_peer_args = [], serial_peer_data = [], golden = [], echo_peer = False, echo_peer_expect = [], c = None, renode_peers = [], air_check = None, air_check_args = [], renode_inject = [], semihost_put = [], semihost_expect = [], usbredir_device = None, usbredir_expect = [], ivshmem = "", peer_machine = None, peer_machine_args = [], peer_machine_expect = [], host_peer = None, host_peer_args = []):
     """A test image run once per board, as `<name>_<board>`.
 
     On the simulator it also reruns under `sim_seeds` seeds, which vary when interrupts
@@ -530,6 +534,9 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
     the run's own, which `qemu_args` take with `-netdev tap,id=n0,ifname=tap0,script=no,downscript=no`. It's
     given `tap_peer_args`, in which `$(rootpath ...)` of `tap_peer_data` is where those are: see
     `tools/qemu_runner/tap_peer.py`.
+
+    `host_programs` are programs of the host's that a peer runs. Without one of them the test is passed over, or
+    fails if the run refuses that: see `tools/qemu_runner/host_tools.py`.
 
     `session` is a file of lines to feed the image's input, by its real serial port, and the replies
     to check as they'd appear on a terminal: see `parse_session` in `tools/qemu_runner`. Without
@@ -626,6 +633,7 @@ def hermes_test(name, srcs, boards = ALL_QEMU_BOARDS, deps = [], conf = None, ov
             tap_peer = tap_peer if "qemu" in BOARDS[board] else None,
             tap_peer_args = tap_peer_args if "qemu" in BOARDS[board] else [],
             tap_peer_data = tap_peer_data if "qemu" in BOARDS[board] else [],
+            host_programs = host_programs,
             feed = feed,
             golden = golden if "qemu" in BOARDS[board] else [],
             disk_peer = disk_peer,
