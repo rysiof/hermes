@@ -11,6 +11,8 @@ import os
 import subprocess
 import sys
 
+import can_peer
+
 INTERFACE = "tap0"
 HOST_ADDRESS = "192.0.2.1"
 GUEST_ADDRESS = "192.0.2.2"
@@ -59,23 +61,14 @@ class Peer:
             self.problems.append(f"tap peer: {problem}")
             return
         env = dict(os.environ, HERMES_TAP=INTERFACE, HERMES_TAP_HOST=HOST_ADDRESS, HERMES_TAP_GUEST=GUEST_ADDRESS)
-        self.process = subprocess.Popen(
-            [os.path.abspath(program), *arguments],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            env=env,
-        )
+        self.process = can_peer.start([os.path.abspath(program), *arguments], env=env)
 
     def finish(self):
         """Waits for the program, and says what it said."""
         if self.process is None:
             return self.problems
-        try:
-            self.output, _ = self.process.communicate(timeout=self.timeout)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.output, _ = self.process.communicate()
+        self.output, in_time = can_peer.last_words(self.process, self.timeout)
+        if not in_time:
             self.problems.append("tap peer: didn't finish")
         for line in self.output.splitlines():
             print(f"tap_peer: {line}")

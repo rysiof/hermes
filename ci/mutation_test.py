@@ -1787,6 +1787,7 @@ MUTATIONS = [
  ('modbus: any echo taken', 'kernel/kcore/src/modbus.rs', '    if response == request {\n', '    if true {\n', '//kernel/kcore:kcore_test'),
  ("modbus: the client's coil on as 0x00ff", 'kernel/src/net/modbus.rs', 'if on { 0xff00 } else { 0 }', 'if on { 0x00ff } else { 0 }', '//samples/modbus:modbus_pymodbus_test_qemu_riscv32'),
  ("runner: a tap peer's failure ignored", 'tools/qemu_runner/tap_peer.py', 'if self.process.returncode not in (0, None) and not self.problems:', 'if False:', '//tools/qemu_runner:qemu_runner_test'),
+ ("runner: what a tap peer started outlives it", 'tools/qemu_runner/can_peer.py', 'os.killpg(process.pid, signal.SIGKILL)', 'process.kill()', '//tools/qemu_runner:qemu_runner_test'),
  ('cellular: ppp FCS not checked', 'kernel/kcore/src/net/ppp/hdlc.rs', 'if fcs16(FCS_INIT, &self.buffer[..length]) != FCS_GOOD {', 'if false {', '//kernel/kcore:kcore_cellular_test'),
  ('cellular: ppp FCS not checked, on QEMU', 'kernel/kcore/src/net/ppp/hdlc.rs', 'if fcs16(FCS_INIT, &self.buffer[..length]) != FCS_GOOD {', 'if false {', '//tests/cellular:ppp_mps2_an385'),
  ('cellular: ppp control characters not escaped', 'kernel/kcore/src/net/ppp/hdlc.rs', 'if byte == FLAG || byte == ESCAPE || (byte < 0x20 && self.accm & (1 << byte) != 0) {', 'if byte == FLAG || byte == ESCAPE {', '//kernel/kcore:kcore_cellular_test'),

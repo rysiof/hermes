@@ -6,7 +6,9 @@ ISO-TP and J1939, runs alongside, and the run fails if it does. Nothing leaves t
 side by side can't see each other's frames.
 """
 
+import atexit
 import os
+import signal
 import subprocess
 import sys
 
@@ -46,6 +48,38 @@ def python_command(script, *args):
     return [sys.executable, "-I", "-c", _PRELUDE.format(paths=paths), os.path.abspath(script), *args]
 
 
+def start(command, **more):
+    """Runs a peer in a process group of its own, so that what it starts can be ended with it: see `end`."""
+    process = subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, process_group=0, **more
+    )
+    # A terminal's interrupt only goes to the runner's own group.
+    atexit.register(end, process)
+    return process
+
+
+def end(process):
+    """Kills a peer that hasn't been waited for, and whatever it started and left."""
+    if process.returncode is None:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def last_words(process, timeout):
+    """What a peer says until it's over, and whether that was in time. It's over once nobody has its output open, and
+    something it started can outlive it with that: a namespace's `sleep`, once for an hour."""
+    try:
+        return process.communicate(timeout=timeout)[0], True
+    except subprocess.TimeoutExpired:
+        end(process)
+    try:
+        return process.communicate(timeout=10)[0], False
+    except subprocess.TimeoutExpired as still:
+        return (still.output or b"").decode(errors="replace"), False
+
+
 def make_interface():
     """A virtual CAN interface that takes CAN FD frames too. Returns what went wrong, if anything."""
     for command in (
@@ -71,22 +105,14 @@ class Peer:
         if problem:
             self.problems.append(f"CAN peer: {problem}")
             return
-        self.process = subprocess.Popen(
-            python_command(script, INTERFACE),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
+        self.process = start(python_command(script, INTERFACE))
 
     def finish(self):
         """Waits for the script, and says what it said."""
         if self.process is None:
             return self.problems
-        try:
-            self.output, _ = self.process.communicate(timeout=self.timeout)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.output, _ = self.process.communicate()
+        self.output, in_time = last_words(self.process, self.timeout)
+        if not in_time:
             self.problems.append("CAN peer: didn't finish")
         for line in self.output.splitlines():
             print(f"can_peer: {line}")
