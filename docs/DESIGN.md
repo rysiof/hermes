@@ -10107,7 +10107,9 @@ PB-ADV is the only bearer there is. `THREAD_LOCAL_STORAGE` meant something other
   `shootdowns_paging` count the requests each CPU was sent, and that's all they show. The user's buffer is *read, not run*.
 
 **Strangers.** Each of these ran against a peer in `tools/` written for the test from the same documents by the same
-hand. Now it runs against someone else's as well. Those that aren't fetched are the host's: README.md lists its packages.
+hand. Now it runs against someone else's as well. Python's are pinned in `third_party/python/requirements.txt` by the
+hashes of wheels alone, as a source archive's `setup.py` would run here; the archives' hashes were there too, and
+`requirements_test` finds one that's back. Those that aren't fetched are the host's: README.md lists its packages.
 A test that hasn't its dnsmasq, chronyd, pppd or Linux kernel says `SKIP:` and which, and passes, so a run where that
 would be taken for a pass, `ci/test.sh` among them, sets `HERMES_NO_SKIP=1` and has it fail. The container's list of
 packages hasn't been built with, nor has a test run in one: the newest kernel being booted there has a host test alone.

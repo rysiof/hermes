@@ -219,8 +219,8 @@ http_archive(
 )
 
 # smpclient, someone else's MCUmgr client, and smp, its messages, as their wheels, which tests/boot and tests/net's
-# mcumgr_stranger drive: see third_party/smpclient and docs/DESIGN.md §7.82. They aren't in requirements.txt as smp
-# asks pip for crcmod, which PyPI has only as source; crcmod-plus, the same module in a wheel, is there instead.
+# mcumgr_stranger drive: see third_party/smpclient and docs/DESIGN.md §7.82. They aren't in requirements.txt, which has
+# wheels alone, as smp asks pip for crcmod, which PyPI has only as source; crcmod-plus, the same module in a wheel, is there instead.
 http_archive(
     name = "smp_wheel",
     build_file = "//third_party/smpclient:wheel.BUILD",

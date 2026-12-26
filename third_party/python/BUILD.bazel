@@ -1,1 +1,18 @@
+load("@rules_python//python:defs.bzl", "py_test")
+
 exports_files(["requirements.txt"])
+
+# That a package is only ever had as a wheel.
+py_test(
+    name = "requirements_test",
+    size = "small",
+    srcs = ["requirements_test.py"],
+    args = [
+        "$(rootpath requirements.txt)",
+        "$(rootpath //:MODULE.bazel.lock)",
+    ],
+    data = [
+        "requirements.txt",
+        "//:MODULE.bazel.lock",
+    ],
+)
