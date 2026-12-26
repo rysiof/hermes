@@ -234,8 +234,11 @@ impl<'a> TlsStream<'a> {
 
     /// Moves this end's keys on, and if `ask_peer`, asks the peer to move on its own.
     pub fn update_keys(&mut self, ask_peer: bool, timeout: Timeout) -> Result<(), TlsStreamError> {
+        let deadline = Deadline::new(timeout);
+        // What a write ran out of time on may have left no room for it.
+        self.flush(deadline)?;
         self.tls.update_keys(ask_peer)?;
-        self.flush(Deadline::new(timeout))
+        self.flush(deadline)
     }
 
     pub fn suite(&self) -> Option<CipherSuite> {

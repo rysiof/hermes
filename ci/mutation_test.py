@@ -3274,6 +3274,11 @@ MUTATIONS = [
  ("sweep: tls what's left not sent while waiting to read", 'kernel/src/net/tls.rs', '                deadline.at_most(LOOK_AGAIN_MS)\n', '                deadline\n', '//tests/net:tls_stream_sim_native_sim'),
  ('sweep: http2 a frame cut short begun again', 'kernel/src/net/http2.rs', '                .write(self.connection.outgoing(), deadline.remaining())\n                .map_err(Http2StreamError::Io)?;\n', '                .write_all(self.connection.outgoing(), deadline.remaining())\n                .map(|()| self.connection.outgoing().len())\n                .map_err(Http2StreamError::Io)?;\n', '//tests/net:http2_stream_native_sim'),
  ('sweep: modbus tcp another request after one with no answer', 'kernel/src/net/modbus.rs', '        if !core::mem::take(&mut self.in_step) {\n            return Err(Error::Closed);\n        }\n', '', '//tests/net:modbus_native_sim'),
+ ("sweep: tls nothing kept for what's owed when a write fills the buffer", 'kernel/crypto/src/tls/mod.rs', '        let reserved = SEAL_OVERHEAD + KEY_UPDATE_RECORD + ALERT_RECORD;\n', '        let reserved = SEAL_OVERHEAD;\n', '//kernel/crypto:crypto_test'),
+ ("sweep: tls a KeyUpdate answered in the alert's room", 'kernel/crypto/src/tls/mod.rs', '>= KEY_UPDATE_RECORD + ALERT_RECORD', '>= KEY_UPDATE_RECORD', '//kernel/crypto:crypto_test'),
+ ('sweep: tls a KeyUpdate that had no room never answered', 'kernel/crypto/src/tls/mod.rs', '        self.tx_length -= count;\n        self.answer_key_update();\n', '        self.tx_length -= count;\n', '//kernel/crypto:crypto_test'),
+ ('sweep: tls a KeyUpdate answered over and over', 'kernel/crypto/src/tls/mod.rs', '        self.update_owed = false;\n', '', '//kernel/crypto:crypto_test'),
+ ("sweep: tls a renegotiation refused in the alert's room", 'kernel/crypto/src/tls/mod.rs', '        if self.out.buffer.len() - *self.out.length < 2 * ALERT_RECORD {\n            return Ok(());\n        }\n', '', '//kernel/crypto:crypto_test'),
 ]
 
 def host_test_limit(target):

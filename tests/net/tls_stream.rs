@@ -28,6 +28,14 @@ fn sent_at(at: usize) -> u8 {
     (at % 251) as u8
 }
 
+/// Whether time ran out. After a pause of the host's there may be none left to wait for, which is `WouldBlock`.
+fn is_timeout(error: TlsStreamError) -> bool {
+    matches!(
+        error,
+        TlsStreamError::Socket(SocketError::TimedOut | SocketError::WouldBlock)
+    )
+}
+
 fn server() {
     let listener = TcpListener::bind(SERVER, 1).unwrap();
     READY.give();
@@ -41,6 +49,8 @@ fn server() {
         cipher_suites: hermes_crypto::tls::DEFAULT_SUITES,
     };
     let mut stream = TlsStream::accept(tcp, config, LONG).unwrap();
+    // Which the client has to answer, though this end takes nothing.
+    stream.update_keys(true, LONG).unwrap();
     stream.write_all(b"read me first", LONG).unwrap();
     READ.take(LONG).unwrap();
     // By when the client's waiting for the answer.
@@ -71,11 +81,13 @@ hermes::ktest! {
         // Until TCP takes no more, with some of a record still to go.
         let mut sent = 0;
         loop {
-            let chunk: [u8; 1000] = core::array::from_fn(|at| sent_at(sent + at));
+            let chunk: [u8; 5000] = core::array::from_fn(|at| sent_at(sent + at));
             match stream.write(&chunk, SOON) {
                 Ok(count) => sent += count,
-                Err(TlsStreamError::Socket(SocketError::TimedOut)) => break,
-                Err(other) => panic!("{other:?}"),
+                Err(error) => {
+                    assert!(is_timeout(error), "{error:?}");
+                    break;
+                }
             }
         }
         SENT.store(sent, Ordering::Release);
@@ -87,10 +99,12 @@ hermes::ktest! {
 
         // With nothing more to have, it's the time it was given and not that twice.
         let start = uptime_millis();
-        let ended = stream.read(&mut heard, Timeout::from_millis(1000));
+        let error = stream.read(&mut heard, Timeout::from_millis(1000)).unwrap_err();
         let took = uptime_millis() - start;
-        assert!(matches!(ended, Err(TlsStreamError::Socket(SocketError::TimedOut | SocketError::WouldBlock))), "{ended:?}");
-        assert!((1000..1900).contains(&took), "{took} ms");
+        assert!(is_timeout(error), "{error:?}");
+        assert!(took >= 1000, "{took} ms");
+        // Only the simulator's time is this end's alone. In QEMU the host's pauses are in it.
+        assert!(took <= 1010 || !cfg!(target_os = "linux"), "{took} ms");
         assert_eq!(stream.read(&mut heard, Timeout::NoWait), Err(TlsStreamError::Socket(SocketError::WouldBlock)));
 
         // The peer answers what was still to go, which goes while its answer's waited for.

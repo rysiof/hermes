@@ -311,6 +311,105 @@ fn keys_move_on_in_both_directions() {
     assert!(client.is_connected() && server.is_connected());
 }
 
+/// Writes until there's room for no more, and says how much that was.
+fn fill(from: &mut Tls<'_>) -> usize {
+    let mut total = 0;
+    loop {
+        match from.write(&[0x5a; 1000]).unwrap() {
+            0 => return total,
+            count => total += count,
+        }
+    }
+}
+
+/// Reads all there is of what `fill` wrote.
+fn drain(to: &mut Tls<'_>) -> usize {
+    let mut out = [0; 1000];
+    let mut total = 0;
+    loop {
+        match to.read(&mut out).unwrap() {
+            0 => return total,
+            count => total += count,
+        }
+        assert!(out.iter().all(|byte| *byte == 0x5a));
+        out.fill(0x5a);
+    }
+}
+
+/// How many KeyUpdates there are in `records`, by their length, which nothing else here has.
+fn key_updates(mut records: &[u8]) -> usize {
+    let mut count = 0;
+    while let [_, _, _, high, low, rest @ ..] = records {
+        let length = usize::from(u16::from_be_bytes([*high, *low]));
+        count += usize::from(length == 4 + 1 + 1 + 16);
+        records = &rest[length..];
+    }
+    count
+}
+
+/// A peer asks for this end's keys to move on while it's taking nothing: the first time there's room to answer, and
+/// however often after that there's one answer owed, which goes before anything written later.
+#[test]
+fn a_key_update_asked_for_with_a_full_buffer_is_answered_once_there_is_room() {
+    let key = key();
+    let mut client = Tls::client(client_config("peer.test", &[CA_ED25519], BOTH), random(7), buffers()).unwrap();
+    let mut server = Tls::server(server_config(&key, BOTH), random(8), buffers());
+    handshake(&mut client, &mut server);
+    let sent = fill(&mut client);
+    let mut out = [0; 16];
+    for round in 0..4u8 {
+        server.update_keys(true).unwrap();
+        server.write(&[round; 5]).unwrap();
+        while pass(&mut server, &mut client, usize::MAX, &mut |_| {}) {}
+        assert_eq!(client.read(&mut out), Ok(5), "after asking {} times", round + 1);
+        assert_eq!(out[..5], [round; 5]);
+    }
+    assert_eq!(client.write(b"no room yet"), Ok(0));
+    assert_eq!(key_updates(client.outgoing()), 1);
+    // All of it goes, and with that there's room for the other.
+    let data = client.outgoing().to_vec();
+    client.sent(data.len());
+    assert_eq!(key_updates(client.outgoing()), 1);
+    assert_eq!(client.write(b"after"), Ok(5));
+    let mut data = &data[..];
+    let mut got = 0;
+    while !data.is_empty() {
+        data = &data[server.receive(data).unwrap()..];
+        got += drain(&mut server);
+    }
+    assert_eq!(got, sent);
+    handshake(&mut client, &mut server);
+    assert_eq!(server.read(&mut out), Ok(5));
+    assert_eq!(&out[..5], b"after");
+    assert_eq!(server.write(b"and back"), Ok(8));
+    handshake(&mut client, &mut server);
+    assert_eq!(client.read(&mut out), Ok(8));
+    assert!(client.outgoing().is_empty() && server.outgoing().is_empty());
+}
+
+/// close_notify always has room, whatever the peer's asked for and not taken.
+#[test]
+fn a_close_with_a_full_buffer_is_still_said() {
+    let key = key();
+    for asked in 0..3 {
+        let mut client = Tls::client(client_config("peer.test", &[CA_ED25519], BOTH), random(7), buffers()).unwrap();
+        let mut server = Tls::server(server_config(&key, BOTH), random(8), buffers());
+        handshake(&mut client, &mut server);
+        let sent = fill(&mut client);
+        for _ in 0..asked {
+            server.update_keys(true).unwrap();
+            while pass(&mut server, &mut client, usize::MAX, &mut |_| {}) {}
+        }
+        client.close();
+        let mut got = 0;
+        while pass(&mut client, &mut server, usize::MAX, &mut |_| {}) {
+            got += drain(&mut server);
+        }
+        assert_eq!(got, sent);
+        assert!(server.is_peer_closed(), "asked {asked} times");
+    }
+}
+
 #[test]
 fn a_message_too_big_for_its_buffer_fails_cleanly() {
     let key = key();
