@@ -6,13 +6,29 @@
 #![no_main]
 
 use core::net::{IpAddr, Ipv4Addr, SocketAddr};
-use hermes::net::Ipv4Config;
 use hermes::net::socket::{SocketError, UdpSocket};
+use hermes::net::Ipv4Config;
 use hermes::time::Timeout;
 
 const OUR_IP: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 2);
 const PEER: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
 const LONG: Timeout = Timeout::from_millis(240_000);
+
+/// Says `word` to the peer until it says `answer`. The last word above all can be lost without that: flushing only
+/// hands it to the device, and QEMU can be gone before it has sent it.
+fn say(control: &UdpSocket, word: &[u8], answer: &[u8]) {
+    let mut heard = [0; 64];
+    loop {
+        control
+            .send_to(word, SocketAddr::new(IpAddr::V4(PEER), 7000), LONG)
+            .unwrap();
+        match control.recv_from(&mut heard, Timeout::from_millis(500)) {
+            Ok((count, _)) if &heard[..count] == answer => return,
+            Ok(_) | Err(SocketError::TimedOut) => {}
+            Err(error) => panic!("control: {error:?}"),
+        }
+    }
+}
 
 hermes::ktest! {
     fn tcpdump_reads_what_it_captures() {
@@ -44,8 +60,7 @@ hermes::ktest! {
         }
         hermes::net::capture_stop();
         collector.flush(LONG).unwrap();
-        control.send_to(b"bye", peer, LONG).unwrap();
-        control.flush(LONG).unwrap();
+        say(&control, b"bye", b"heard");
         hermes::println!("captured, {} lost", hermes::net::stats().capture_dropped);
     }
 }

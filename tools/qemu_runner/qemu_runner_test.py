@@ -5,8 +5,10 @@ import os
 import struct
 import subprocess
 import tempfile
+import time
 import unittest
 
+import can_peer
 import qemu_runner as runner
 import tap_peer
 
@@ -300,9 +302,7 @@ class TapPeerTest(unittest.TestCase):
         peer.problems = []
         peer.output = ""
         peer.timeout = 10
-        peer.process = subprocess.Popen(
-            ["python3", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
-        )
+        peer.process = can_peer.start(["python3", "-c", script])
         return peer
 
     def test_a_peer_that_ends_well_is_no_problem(self):
@@ -316,6 +316,30 @@ class TapPeerTest(unittest.TestCase):
         peer = self.peer("import time; time.sleep(60)")
         peer.timeout = 0.5
         self.assertEqual(peer.finish(), ["tap peer: didn't finish"])
+
+    def test_a_peer_that_leaves_something_running_with_its_output_is_not_waited_for(self):
+        peer = self.peer(
+            "import subprocess; print(subprocess.Popen(['sleep', '60']).pid, flush=True); print('FAIL: no', flush=True)"
+        )
+        peer.timeout = 1
+        began = time.monotonic()
+        self.assertEqual(peer.finish(), ["tap peer: didn't finish"])
+        self.assertLess(time.monotonic() - began, 30)
+        left, said = peer.output.splitlines()
+        self.assertEqual(said, "FAIL: no")
+        # Killed with the peer: gone, or a zombie, a moment after it let go of the pipe.
+        deadline = time.monotonic() + 20
+        while self.is_running(left):
+            self.assertLess(time.monotonic(), deadline, "it was left running")
+            time.sleep(0.01)
+
+    @staticmethod
+    def is_running(pid):
+        try:
+            with open(f"/proc/{pid}/stat", encoding="ascii") as stat:
+                return stat.read().rsplit(") ", 1)[1][0] not in "ZX"
+        except (FileNotFoundError, ProcessLookupError):
+            return False
 
 
 class ScreenTest(unittest.TestCase):

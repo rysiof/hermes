@@ -15,6 +15,7 @@ The image is driven by commands to its control port, 7001: `stats`, `done`.
 import socket
 import subprocess
 import sys
+import time
 
 from forward_peer import HOST, TAP, Failed, Outside, check, run, tcp_through
 
@@ -60,10 +61,41 @@ def neighbour(address, interface, outside=None):
     return read()
 
 
-def link_local(interface, outside):
-    with outside:
-        out = subprocess.run(["ip", "-6", "-br", "addr", "show", interface], capture_output=True, text=True).stdout
-    return next(word.split("/")[0] for word in out.split() if word.startswith("fe80:"))
+def link_local(interface, outside=None):
+    """The interface's link-local address, once Linux has seen that it's nobody else's: until then, for up to two
+    seconds from when the interface came up, it doesn't answer for it, and what's sent from it gets no reply."""
+
+    def read():
+        command = ["ip", "-6", "-br", "addr", "show", "dev", interface, "scope", "link", "-tentative"]
+        return subprocess.run(command, capture_output=True, text=True).stdout
+
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if outside:
+            with outside:
+                out = read()
+        else:
+            out = read()
+        for word in out.split():
+            if word.startswith("fe80:"):
+                return word.split("/")[0]
+        time.sleep(0.05)
+    raise Failed(f"Linux never had a link-local address on {interface}")
+
+
+def ping(address, count, what, *options, outside=None):
+    def go():
+        command = ["ping", *options, "-c", str(count), "-i", "0.3", "-W", "2", address]
+        return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    if outside:
+        with outside:
+            done = go()
+    else:
+        done = go()
+    if done.returncode != 0:
+        print(done.stdout, flush=True)
+    check(done.returncode == 0, what)
 
 
 def main():
@@ -78,20 +110,17 @@ def main():
         outside.ip("link", "set", "tap1", "up")
         outside.ip("addr", "add", f"{OTHER}/24", "dev", "tap1")
         image = Image()
-        done = subprocess.run(["ping", "-c", "3", "-i", "0.3", "-W", "2", OTHER], capture_output=True, text=True)
-        check(done.returncode == 0, f"192.0.2.1 pings {OTHER} through the bridge")
-        with outside:
-            done = subprocess.run(["ping", "-c", "3", "-i", "0.3", "-W", "2", HOST], capture_output=True, text=True)
-        check(done.returncode == 0, f"and {OTHER} pings 192.0.2.1")
+        ping(OTHER, 3, f"192.0.2.1 pings {OTHER} through the bridge")
+        ping(HOST, 3, f"and {OTHER} pings 192.0.2.1", outside=outside)
         ours, theirs = mac_of(TAP), mac_of("tap1", outside)
         check(theirs in neighbour(OTHER, TAP), f"192.0.2.1 has {OTHER} at its own address, {theirs}")
         check(ours in neighbour(HOST, "tap1", outside), f"and {OTHER} has 192.0.2.1 at {ours}")
+        # Ours too, or the pings may all be sent, and lost, while Linux is still seeing if our address is anyone else's.
+        link_local(TAP)
         far = link_local("tap1", outside)
-        done = subprocess.run(["ping", "-6", "-c", "3", "-i", "0.3", "-W", "2", f"{far}%{TAP}"], capture_output=True, text=True)
-        check(done.returncode == 0, f"neighbour discovery's groups are flooded: {far} answers on its link-local address")
+        ping(f"{far}%{TAP}", 3, f"neighbour discovery's groups are flooded: {far} answers on its link-local address", "-6")
         tcp_through(outside, OTHER, socket.AF_INET, 300_000, 6400)
-        done = subprocess.run(["ping", "-c", "2", "-i", "0.3", "-W", "2", BRIDGE], capture_output=True, text=True)
-        check(done.returncode == 0, "the bridge's own address answers")
+        ping(BRIDGE, 2, "the bridge's own address answers")
         check(BRIDGE_MAC in neighbour(BRIDGE, TAP), "with the bridge's own Ethernet address")
         bridged, known = (int(word) for word in image.ask("stats").split()[1:])
         check(bridged > 200 and known >= 2, f"the image bridged {bridged} frames, and knows where {known} addresses are")

@@ -8,7 +8,6 @@ and the run fails if it says so by its exit status: its last line says why.
 
 import os
 import socket
-import subprocess
 import sys
 
 import can_peer
@@ -26,23 +25,14 @@ class FramePeer:
         self.port = self.listener.getsockname()[1]
         fd = self.listener.fileno()
         os.set_inheritable(fd, True)
-        self.process = subprocess.Popen(
-            can_peer.python_command(script, "--fd", str(fd)),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            pass_fds=(fd,),
-        )
+        self.process = can_peer.start(can_peer.python_command(script, "--fd", str(fd)), pass_fds=(fd,))
         # The script has its own copy now.
         self.listener.close()
 
     def finish(self):
         """Waits for the script, and says what it said."""
-        try:
-            output, _ = self.process.communicate(timeout=self.timeout)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            output, _ = self.process.communicate()
+        output, in_time = can_peer.last_words(self.process, self.timeout)
+        if not in_time:
             self.problems.append("frame peer: didn't finish")
         for line in output.splitlines():
             print(f"frame_peer: {line}")
