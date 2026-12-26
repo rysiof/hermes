@@ -85,9 +85,9 @@ kill -TERM "$pid"
 ended 5
 grep -q "rcvd \[LCP TermAck" /tmp/pppd.log || fail "no Terminate-Ack"
 
-echo "LINUX: 2: PAP, and no more than 576 bytes at a time; ended by Hermes"
+echo "LINUX: 2: PAP, and no more than 296 bytes at a time, though IPv6 is built in; ended by Hermes"
 : > /tmp/pppd.log
-pppd_with require-pap mru 576 10.64.1.1:10.64.1.2
+pppd_with require-pap mru 296 10.64.1.1:10.64.1.2
 said "remote IP address 10.64.1.2" || fail "no link"
 pinged 10.64.1.2
 # Answered in pieces.

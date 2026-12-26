@@ -10135,7 +10135,8 @@ hand. Now it runs against someone else's as well.
   data could still be sent: it's said once, and what's sent after is refused. While this end waits for its own close to be
   answered it goes on answering pings, as RFC 6455 §5.5.2 has it.
 - *PPP.* pppd asked for no more than 576 bytes at a time. LCP agreed, and the stack went on sending 1500, which the link
-  dropped. The interface's MTU now follows the far end's MRU, down to the 576 (or 1280 with IPv6) the stack allows.
+  dropped. The interface's MTU now follows the far end's MRU. That stopped at 576 at first, or 1280 with IPv6 built in,
+  though this link has no IPV6CP and carries only IPv4: now it goes as low as LCP does, 128, and pppd asks for 296.
   The first runs stopped dead part way, every one of them on arm64 with others beside it, and that was the test's: QEMU's
   PL011 waits inside the guest's write for its socket to have room, and the relay between the two machines (§7.64's
   `usbredir_peer.py`) waited for that QEMU to read. It no longer waits for either.

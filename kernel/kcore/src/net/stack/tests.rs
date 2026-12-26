@@ -2211,6 +2211,56 @@ fn pure_noise_breaks_nothing_either() {
     }
 }
 
+/// A link that carries no IPv6 can be one that couldn't, whatever else is built in: PPP's far end may take 128 bytes at a
+/// time, and no more than 40 of those are headers.
+#[test]
+fn a_link_for_ipv4_alone_can_take_less_than_ipv6_needs() {
+    let mut net = Box::new(Net::new());
+    net.set_secret([1, 2]);
+    net.add_point_to_point().unwrap();
+    let local = Ipv4Addr::new(10, 64, 0, 2);
+    net.set_ipv4(
+        0,
+        Some(Ipv4Config {
+            address: local,
+            prefix: 32,
+            gateway: Some(Ipv4Addr::new(10, 64, 0, 1)),
+            dns: None,
+        }),
+    )
+    .unwrap();
+    assert_eq!(net.set_mtu(0, 67), Err(SocketError::Unsupported));
+    assert_eq!(net.set_mtu(0, 68), Ok(()));
+    assert_eq!(net.set_mtu(0, 128), Ok(()));
+    // The other sort of point-to-point link is for IPv6.
+    let lowpan = net.add_ip_interface("fe80::1".parse().unwrap()).unwrap();
+    assert_eq!(net.set_mtu(lowpan, 1279), Err(SocketError::Unsupported));
+    assert_eq!(net.set_mtu(lowpan, 1280), Ok(()));
+    let mut host = Host {
+        net,
+        link: TestLink::default(),
+        rx: vec![0; MAX_FRAME],
+        tx: vec![0; Net::TX_BUFFER],
+        reassembly: vec![0; 4096],
+        now: 0,
+    };
+    host.poll();
+    host.take_sent();
+    let udp = host.net.udp_open().unwrap();
+    host.net.udp_send(udp, Some(sa(FAR, 7)), &[7; 300]).unwrap();
+    host.poll();
+    let pieces: Vec<usize> = host.take_sent().iter().map(Vec::len).collect();
+    // Twenty of each are its header, and what's in all but the last is a multiple of eight.
+    assert_eq!(pieces, [124, 124, 120]);
+    let tcp = host.net.tcp_open().unwrap();
+    host.net.tcp_connect(tcp, sa(FAR, 80)).unwrap();
+    host.poll();
+    let sent = host.take_sent();
+    let ip = Ipv4::parse(&sent[0]).unwrap();
+    let syn = Tcp::parse(ip.payload, IpAddr::V4(local), IpAddr::V4(FAR)).unwrap();
+    assert_eq!(syn.mss, Some(128 - 40));
+}
+
 /// A PPP link's interface: IP packets with nothing in front, no ARP, and everything to the far end.
 #[test]
 fn a_point_to_point_interface_sends_and_takes_bare_ip() {

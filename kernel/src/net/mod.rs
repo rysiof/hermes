@@ -702,7 +702,7 @@ impl Interface {
     }
 
     /// Sets the most an IP packet sent on it can be, as `net_if_set_mtu` does: 1280 to 1500, or from 576
-    /// with no IPv6.
+    /// with no IPv6, or 68 for PPP's, which only carries IPv4.
     pub fn set_mtu(self, mtu: u16) -> Result<(), SocketError> {
         with_stack(|stack| stack.set_mtu(self.0, mtu))
     }

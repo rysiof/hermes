@@ -30,8 +30,6 @@ pub use hermes_kcore::net::ppp::{Failure, Ipv4Link, Phase};
 const FRAME: usize = 1512;
 /// The longest a frame of the largest packet can be when stuffed.
 const STUFFED: usize = 2 * (1500 + 6) + 2;
-/// The least the interface can be told is the most to send. A far end that takes less than this is sent only what fits.
-const LEAST_MTU: u16 = if cfg!(CONFIG_NET_IPV6) { 1280 } else { 576 };
 /// IPv4 packets waiting for the stack, with two bytes of length each.
 const RX_BYTES: usize = 8192;
 
@@ -123,8 +121,8 @@ fn ppp_thread() {
                 super::kick();
             }
             let now_up = ppp.ipv4();
-            // As much as the far end asked to be sent at once, by its LCP.
-            let mtu = ppp.peer_mru().clamp(LEAST_MTU, DEFAULT_MRU);
+            // As much as the far end asked to be sent at once, by its LCP, which has 128 for the least of it.
+            let mtu = ppp.peer_mru().min(DEFAULT_MRU);
             let change = (now_up != link.announced).then_some(now_up);
             if change.is_some() || ppp.phase() == Phase::Dead {
                 CHANGED.give();

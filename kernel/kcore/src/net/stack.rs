@@ -87,6 +87,8 @@ const PMTU_LIFETIME_MS: u64 = 10 * 60 * 1000;
 /// so that nobody can have this send in pieces of 68; and IPv6's 1280 (RFC 8200 §5).
 pub const PMTU_LEAST_V4: u16 = 576;
 pub const PMTU_LEAST_V6: u16 = 1280;
+/// The least a link that carries IPv4 can take at once (RFC 791).
+const LINK_LEAST_V4: u16 = 68;
 
 /// Membership messages sent in one poll, at most.
 const MEMBERSHIP_MESSAGES_PER_POLL: usize = 8;
@@ -323,6 +325,11 @@ impl Interface {
 
     fn is_bridge(&self) -> bool {
         self.role == Some(Role::Bridge)
+    }
+
+    /// Whether it's a link for IPv4 alone, as PPP's is with no IPV6CP here.
+    fn is_ipv4_only(&self) -> bool {
+        self.point_to_point && self.v6.iter().all(|a| a.state == V6State::Free)
     }
 
     fn has_v6(&self, address: Ipv6Addr) -> bool {
@@ -1241,11 +1248,15 @@ impl<
     // Routing.
 
     /// Sets the most an IP packet sent on an interface can be, as `net_if_set_mtu` does: from IPv6's least of
-    /// 1280 (IPv4's 576 with no IPv6) to Ethernet's 1500. What's bigger is sent in pieces, or, forwarded,
-    /// refused with an ICMP error that says this.
+    /// 1280 (IPv4's 576 with no IPv6, and 68 on a link that IPv6 has nothing to do with, such as PPP's) to
+    /// Ethernet's 1500. What's bigger is sent in pieces, or, forwarded, refused with an ICMP error that says this.
     pub fn set_mtu(&mut self, index: usize, mtu: u16) -> Result<(), SocketError> {
-        let least = if F::IPV6 { 1280 } else { 576 };
         let interface = self.iface_mut(index).ok_or(SocketError::BadHandle)?;
+        let least = match (interface.is_ipv4_only(), F::IPV6) {
+            (true, _) => LINK_LEAST_V4,
+            (false, true) => PMTU_LEAST_V6,
+            (false, false) => PMTU_LEAST_V4,
+        };
         let most = if interface.vlan().is_some() {
             ETHERNET_MTU - VLAN_TAG
         } else {
