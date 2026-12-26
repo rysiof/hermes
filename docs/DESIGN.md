@@ -10153,6 +10153,16 @@ packages hasn't been built with, nor has a test run in one: the newest kernel be
   that, when it came, for the next one's, so there is no next one: it's to connect again. `tests/net:mqtt_stream`,
   `websocket_stream` and `http2_stream` have a stream that stops where it's told to, and `tls_stream` has both ends on
   loopback, with one of them not reading.
+- *What reading meanwhile brought to light*, by reading again. A TLS write filled the buffer to its last byte, so a peer's
+  KeyUpdate that asked for this end's, read with that still to go, ended the connection, and a close with it full was never
+  said. A write now leaves room for both. The answer is owed once however often it's asked for, and goes before any more data,
+  as RFC 8446 §4.6.3 has it. TLS 1.2's warning that there's no renegotiation is left out where it would take the alert's
+  room. HTTP/2 had what TLS had: neither end read while it had something to send. Now each sends what there's room for, reads
+  what's come, and looks again, and asks a service for a piece of a body only once there's room for all of it, so for none
+  of it twice. A server still sends the rest of its answer to a client that's said all it has to. `finish` forgot which
+  answers it had if time ran out just after, and waited for them again. What's not done: `Client::request`, with too much
+  still to go for its headers, waits for that without reading, as it has nobody to give an answer to. A WebSocket's close
+  that can't be answered, the far end having gone, is a close and not an error.
 - *PPP.* pppd asked for no more than 576 bytes at a time. LCP agreed, and the stack went on sending 1500, which the link
   dropped. The interface's MTU now follows the far end's MRU. That stopped at 576 at first, or 1280 with IPv6 built in,
   though this link has no IPV6CP and carries only IPv4: now it goes as low as LCP does, 128, and pppd asks for 296.
@@ -10186,10 +10196,10 @@ packages hasn't been built with, nor has a test run in one: the newest kernel be
   lower of the two; pymodbus 3.16.2's server answers for units it hasn't got, and its client says nothing of answers it
   didn't ask for, so the peer counts the bytes on the line itself.
 
-**Mutations:** `ci/mutation_test.py sweep:`, 73 of them: 6 for a thread that's ended and still on its stack, 7 for
-LoRaWAN, 7 for mesh, 6 for the shootdowns, 14 for Modbus, 5 for MQTT, 10 for WebSocket, 4 for what those two share, 5 for
-CoAP, 2 for TLS, 2 for PPP, and 1 each for HTTP/2, MCUmgr, the i.MX UART, a disk's transfers and the relay. `user-smp:` has
-lost the one nothing caught.
+**Mutations:** `ci/mutation_test.py sweep:`, 84 of them: 6 for a thread that's ended and still on its stack, 7 for
+LoRaWAN, 7 for mesh, 6 for the shootdowns, 14 for Modbus, 5 for MQTT, 11 for WebSocket, 4 for what those two share, 5 for
+CoAP, 7 for TLS, 6 for HTTP/2, 2 for PPP, and 1 each for MCUmgr, the i.MX UART, a disk's transfers and the relay.
+`user-smp:` has lost the one nothing caught.
 
 ## 8. Physical boards
 
