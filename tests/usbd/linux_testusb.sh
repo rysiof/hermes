@@ -37,7 +37,7 @@ dmesg | grep "usbtest"
 # 10 chapter 9's requests and a queue of control requests; 11 and 12 reads and writes unlinked part way; 13
 # endpoint halts set and cleared; 14 and 21 vendor requests out and back, the second from an odd offset; 17 to
 # 20 bulk from buffers not on a boundary; 25 and 26 interrupt writes and reads. 24, writes unlinked from a
-# queue of them, hangs and isn't run (docs/DESIGN.md §7.77).
+# queue of them, needs QEMU's EHCI, and linux_testusb_unlink runs it there (docs/DESIGN.md §7.82).
 tests=${hermes_tests:-0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,17,18,19,20,21,25,26}
 for test in ${tests//,/ }; do
     # 14 varies its lengths by less than they are, as ctrl_out wants.

@@ -1,11 +1,16 @@
-"""Linux as the USB host of a Hermes device: this host's own kernel, booted in a QEMU whose `qemu-xhci` has
-QEMU's `usb-redir` on it, the other end of which is a Hermes image in a QEMU of its own, speaking usbredir's
-usb-host half on its second UART (`tools/qemu_runner/usbredir_peer.py`, docs/DESIGN.md §7.64). Linux
+"""Linux as the USB host of a Hermes device: this host's own kernel, booted in a QEMU whose `qemu-xhci`, or
+another host controller of QEMU's by `--controller`, has QEMU's `usb-redir` on it, the other end of which is a
+Hermes image in a QEMU of its own, speaking usbredir's usb-host half on its second UART
+(`tools/qemu_runner/usbredir_peer.py`, docs/DESIGN.md §7.64). Linux
 enumerates the device and binds its own class driver, `cdc_ether`, `cdc_ncm` or whichever the init script
 loads, and the script then uses it with Linux's own programs. See docs/DESIGN.md §7.77.
 
+With `--line`, what's between them is a serial line instead, and no USB: the image's second UART is Linux's
+second, `/dev/ttyS1`, as for pppd (docs/DESIGN.md §7.82).
+
 A host without what the Linux machine is made of (`/lib/modules/<release>/vmlinuz` and its modules, kernel-devel's
-headers for a module built here, a program the script runs) skips: `SKIP: <what's missing>`, and exit status 0.
+headers for a module built here, a program the script runs) skips: `SKIP: <what's missing>`, and exit status 0, unless the
+run refuses that (tools/qemu_runner/host_tools.py).
 
 The init script prints `LINUX: PASS` when everything it tried worked, and `LINUX: FAIL ...` otherwise; the
 Linux machine's console is shown as `linux: ...` lines and the device's as `device: ...`. The run passes when
@@ -13,7 +18,7 @@ the script said PASS, nothing said FAIL or panicked, and the device printed each
 
 Usage: linux_host.py --device <hermes_image script> --init <script> [--module name ...] [--program name ...]
        [--program-file path=file ...] [--file path=file ...] [--kmod-source name=file.c ...]
-       [--device-expect line ...] [--append key=value ...] [--timeout seconds]
+       [--device-expect line ...] [--append key=value ...] [--controller name] [--line] [--timeout seconds]
 """
 
 import argparse
@@ -24,6 +29,7 @@ import tempfile
 import threading
 import time
 
+import host_tools
 import initramfs
 import usbredir_peer
 
@@ -68,6 +74,8 @@ def main():
     )
     parser.add_argument("--device-expect", action="append", default=[])
     parser.add_argument("--append", action="append", default=[])
+    parser.add_argument("--controller", default="qemu-xhci", help="QEMU's USB host controller the device is on.")
+    parser.add_argument("--line", action="store_true", help="Linux's /dev/ttyS1 is the device's second UART, not USB.")
     parser.add_argument("--timeout", type=float, default=240)
     args = parser.parse_args()
 
@@ -88,11 +96,23 @@ def main():
         )
     except initramfs.Missing as missing:
         # The host hasn't what's needed: a kernel image beside its modules, a module, kernel-devel's headers for
-        # one built here, or one that won't build against them. Not this test's to fail; said, and passed over.
-        print(f"SKIP: {missing}", flush=True)
-        return 0
+        # one built here, or one that won't build against them. Not this test's to fail; said, and passed over, if
+        # the run lets it be.
+        return host_tools.without(missing)
 
+    # What `{usbredir}` stands for is a socket whose bytes are the device's second UART's, whatever they are.
     device = usbredir_peer.DevicePeer(args.device, args.device_expect)
+    if args.line:
+        link = ["-serial", "mon:stdio", "-serial", "unix:{usbredir}"]
+    else:
+        link = [
+            "-device",
+            f"{args.controller},id=usb",
+            "-chardev",
+            "socket,id=redir,path={usbredir}",
+            "-device",
+            "usb-redir,chardev=redir,bus=usb.0",
+        ]
     command = [
         "qemu-system-x86_64",
         *accelerator(),
@@ -108,12 +128,7 @@ def main():
         image,
         "-append",
         " ".join(["console=ttyS0", "panic=-1", "quiet", "loglevel=4", *args.append]),
-        "-device",
-        "qemu-xhci,id=xhci",
-        "-chardev",
-        "socket,id=redir,path={usbredir}",
-        "-device",
-        "usb-redir,chardev=redir,bus=xhci.0",
+        *link,
     ]
     command = device.substitute(command)
     print("linux host:", " ".join(command), flush=True)

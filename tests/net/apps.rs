@@ -166,6 +166,14 @@ hermes::ktest! {
         assert_eq!(&out[..length], b"hello coap");
     }
 
+    fn coap_takes_the_only_block_for_the_whole_answer() {
+        let mut client = coap::Client::new(service("coap")).unwrap();
+        let mut out = [0; 64];
+        let (code, length) = client.request(coap::GET, "/one-block", &[], &mut out, LONG).unwrap();
+        assert_eq!(code, coap::Code(2, 5));
+        assert_eq!(&out[..length], b"hello coap");
+    }
+
     fn coap_says_what_the_server_says() {
         let mut client = coap::Client::new(service("coap")).unwrap();
         let (code, _) = client.request(coap::GET, "/missing", &[], &mut [0; 8], LONG).unwrap();
@@ -293,6 +301,28 @@ hermes::ktest! {
         socket.send_text("after", LONG).unwrap();
         assert_eq!(socket.receive(LONG).unwrap().data, b"after");
         socket.close(LONG).unwrap();
+    }
+
+    fn a_websocket_the_server_closes_is_closed_once() {
+        let mut socket = WebSocket::<512>::connect(service("ws"), "peer.test", "/parts", LONG).unwrap();
+        // With a ping between the two.
+        for (wanted, last) in [(&b"one "[..], false), (b"two", true), (b"three ", false)] {
+            let received = socket.receive(LONG).unwrap();
+            assert_eq!((received.data, received.text, received.last), (wanted, true, last));
+        }
+        // In the middle of a message. The peer sees that it's answered, and that nothing's said after that.
+        for _ in 0..2 {
+            assert_eq!(socket.receive(LONG).err(), Some(WebSocketError::Closed));
+        }
+        assert_eq!(socket.send_text("more", LONG), Err(WebSocketError::Closed));
+        assert_eq!(socket.send_binary(b"more", LONG), Err(WebSocketError::Closed));
+        assert_eq!(socket.ping(b"", LONG), Err(WebSocketError::Closed));
+        assert_eq!(socket.close(LONG), Ok(()));
+    }
+
+    fn a_websocket_being_closed_still_answers_a_ping() {
+        let socket = WebSocket::<512>::connect(service("ws"), "peer.test", "/late", LONG).unwrap();
+        assert_eq!(socket.close(LONG), Ok(()));
     }
 
     fn a_websocket_with_nobody_upgrading_is_refused() {

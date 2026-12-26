@@ -205,6 +205,15 @@ fn forget_everywhere(_guard: &mut KernelGuard) {
     crate::smp::shootdown::everyone();
 }
 
+/// Whether the other CPUs have to be told of a page mapped where nothing was, once for each call that maps some. What
+/// paging brings in needs nobody told, as a CPU that remembers there was nothing faults, and the fault finds the
+/// entry right and has that CPU forget. A fault anywhere else in the window is the end, and so is one on a page that's
+/// pinned, or mapped with [`MapFlags::LOCK`], if it's in an interrupt handler or with interrupts masked.
+#[cfg(CONFIG_SMP)]
+const TELL_OF_NEW: bool = <Protection as PageMapper>::REMEMBERS_ABSENT;
+#[cfg(not(CONFIG_SMP))]
+const TELL_OF_NEW: bool = false;
+
 #[cfg(any(CONFIG_USERSPACE, not(CONFIG_DEMAND_PAGING)))]
 fn from_mem(_: hermes_drivers::memprot::MemError) -> MmError {
     MmError::NoTables
@@ -304,6 +313,10 @@ fn map_frames(mapping: Mapping, attr: Attr, flags: MapFlags) -> Result<(), MmErr
             return Err(error);
         }
     }
+    // Each page in a hold of its own, so this may not be the CPU that mapped, and forgot, the first of them.
+    if TELL_OF_NEW {
+        forget_everywhere(&mut KernelGuard::lock());
+    }
     Ok(())
 }
 
@@ -378,7 +391,7 @@ pub fn map_phys(phys: usize, size: usize, flags: MapFlags) -> Result<*mut u8, Mm
         space: Space::Kernel,
         anon: false,
     };
-    let _guard = KernelGuard::lock();
+    let mut guard = KernelGuard::lock();
     for offset in 0..pages {
         let at = address_of(first_page + offset);
         let result = <Protection as PageMapper>::map_page(
@@ -392,9 +405,17 @@ pub fn map_phys(phys: usize, size: usize, flags: MapFlags) -> Result<*mut u8, Mm
             for undo in 0..offset {
                 <Protection as PageMapper>::unmap_page(Space::Kernel, address_of(first_page + undo));
             }
+            // Nobody has been given the address, but a CPU can have looked ahead through it, and the addresses
+            // and the tables are about to be anyone's.
+            if offset > 0 {
+                forget_elsewhere(&mut guard);
+            }
             remove_mapping(mapping);
             return Err(MmError::NoTables);
         }
+    }
+    if TELL_OF_NEW {
+        forget_elsewhere(&mut guard);
     }
     Ok(address_of(first_page) as *mut u8)
 }

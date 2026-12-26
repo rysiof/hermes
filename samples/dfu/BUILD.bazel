@@ -1,6 +1,12 @@
 load("//build:boot.bzl", "BOOT_BOARDS")
 load("//build:defs.bzl", "hermes_sample")
 
+# What tests/boot:smpclient_uart runs too.
+exports_files([
+    "dfu.conf",
+    "main.rs",
+])
+
 # Under the bootloader, so only on the boards whose flash QEMU keeps in a file: see build/boot.bzl.
 hermes_sample(
     name = "dfu",

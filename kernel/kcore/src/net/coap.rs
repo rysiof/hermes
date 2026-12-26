@@ -7,6 +7,9 @@ const PAYLOAD_MARKER: u8 = 0xff;
 pub const OPTION_URI_PATH: u16 = 11;
 pub const OPTION_CONTENT_FORMAT: u16 = 12;
 pub const OPTION_URI_QUERY: u16 = 15;
+/// RFC 7959: which block of a longer response this is, and which of a longer request it's about.
+pub const OPTION_BLOCK2: u16 = 23;
+pub const OPTION_BLOCK1: u16 = 27;
 /// RFC 7252 §4.8.
 pub const ACK_TIMEOUT_MS: u64 = 2000;
 pub const MAX_RETRANSMIT: u32 = 4;
@@ -89,6 +92,11 @@ impl<'a> Iterator for Options<'a> {
     }
 }
 
+/// Whether a Block option's value is of block 0, with no more to come, whatever size it says blocks are.
+fn is_whole(value: &[u8]) -> bool {
+    value.len() <= 3 && value.iter().fold(0, |acc, byte| acc << 8 | u32::from(*byte)) >> 3 == 0
+}
+
 impl<'a> Message<'a> {
     pub fn parse(data: &'a [u8]) -> Result<Self, CoapError> {
         if data.len() < 4 {
@@ -157,6 +165,17 @@ impl<'a> Message<'a> {
             data: self.options,
             number: 0,
         }
+    }
+
+    /// The first option a response has that says it can't be understood without it, by its odd number: a critical
+    /// one, of which this end knows none. RFC 7252 §5.4.1 has it rejected. A payload that's only one block of
+    /// a longer one is told by such an option, Block2, which may also say that it's the first block and the last, and
+    /// so the whole of it.
+    pub fn critical_option(&self) -> Option<u16> {
+        self.options()
+            .filter(|(number, value)| *number != OPTION_BLOCK2 || !is_whole(value))
+            .map(|(number, _)| number)
+            .find(|number| number % 2 == 1)
     }
 }
 
@@ -248,6 +267,59 @@ mod tests {
     use crate::testutil::Rng;
     use std::vec;
     use std::vec::Vec;
+
+    #[test]
+    fn a_response_that_cant_be_understood_without_an_option_says_which() {
+        // As aiocoap sends the first kilobyte of 3000: Content-Format 0, and Block2, block 0 with more to come.
+        let first_block = b"\x64\x45\x00\x0btoke\xc0\xb1\x0e\xffxxxx";
+        assert_eq!(
+            Message::parse(first_block).unwrap().critical_option(),
+            Some(OPTION_BLOCK2)
+        );
+        // What isn't block 0, by one bit of a number of three bytes, and a block of a request.
+        for (number, value) in [
+            (OPTION_BLOCK2, &[0x16][..]),
+            (OPTION_BLOCK2, &[0x80, 0, 6]),
+            (OPTION_BLOCK2, &[0, 0, 0, 0]),
+            (OPTION_BLOCK1, &[6]),
+        ] {
+            let mut out = [0; 64];
+            let mut builder = Builder::new(&mut out, Kind::Acknowledgement, Code(2, 5), 1, b"t").unwrap();
+            builder.option(number, value).unwrap();
+            let length = builder.finish(b"part").unwrap();
+            assert_eq!(
+                Message::parse(&out[..length]).unwrap().critical_option(),
+                Some(number),
+                "{value:?}"
+            );
+        }
+        // The one block there is, of 1024 bytes and, as nothing's how zero is written, of 16.
+        for value in [&[6][..], &[], &[0, 0, 6]] {
+            let mut out = [0; 64];
+            let mut builder = Builder::new(&mut out, Kind::Acknowledgement, Code(2, 5), 1, b"t").unwrap();
+            builder.option(OPTION_BLOCK2, value).unwrap();
+            let length = builder.finish(b"whole").unwrap();
+            assert_eq!(
+                Message::parse(&out[..length]).unwrap().critical_option(),
+                None,
+                "{value:?}"
+            );
+            // With something else beside it that isn't known.
+            let mut builder = Builder::new(&mut out, Kind::Acknowledgement, Code(2, 5), 1, b"t").unwrap();
+            builder.option(OPTION_BLOCK2, value).unwrap();
+            builder.option(29, b"").unwrap();
+            let length = builder.finish(b"whole").unwrap();
+            assert_eq!(Message::parse(&out[..length]).unwrap().critical_option(), Some(29));
+        }
+        // An ETag, a Content-Format, a Max-Age and Size2 can all be passed over.
+        let mut out = [0; 64];
+        let mut builder = Builder::new(&mut out, Kind::Acknowledgement, Code(2, 5), 1, b"t").unwrap();
+        for number in [4, OPTION_CONTENT_FORMAT, 14, 28] {
+            builder.option(number, &[1]).unwrap();
+        }
+        let length = builder.finish(b"whole").unwrap();
+        assert_eq!(Message::parse(&out[..length]).unwrap().critical_option(), None);
+    }
 
     #[test]
     fn a_request_is_as_the_rfc_has_it() {

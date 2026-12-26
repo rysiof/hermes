@@ -1,5 +1,5 @@
 //! PPP straight on the modem UART, against `tools/modem_peer/ppp.py` on QEMU's second serial port: our
-//! own Python PPP, written from RFCs 1661, 1662, 1332, 1334 and 1994, as the host's pppd needs root. It asks
+//! own Python PPP, written from RFCs 1661, 1662, 1332, 1334 and 1994. `ppp_linux.rs` is against Linux's pppd. It asks
 //! for CHAP, gives 10.64.0.2 by IPCP's Nak, answers pings and UDP's echo port, and sends one frame with a bad
 //! FCS that this end must not answer. The link's ended and started again. What the peer saw is judged by the
 //! runner after.

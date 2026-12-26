@@ -1,0 +1,23 @@
+load("@rules_python//python:defs.bzl", "py_binary")
+
+# smpclient, a client of MCUmgr's that's someone else's, as the other end of an update in tests/boot, and of MCUmgr's
+# other groups in tests/net: docs/DESIGN.md §7.82.
+py_binary(
+    name = "smpclient_update",
+    srcs = ["smpclient_update.py"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//third_party/smpclient",
+        "@pypi//pyserial",
+    ],
+)
+
+py_binary(
+    name = "mcumgr_stranger",
+    srcs = ["mcumgr_stranger.py"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//third_party/smpclient",
+        "//tools/net_peer:stranger",
+    ],
+)

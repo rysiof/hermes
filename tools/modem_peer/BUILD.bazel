@@ -13,11 +13,17 @@ py_library(
     ],
     imports = ["."],
     visibility = ["//visibility:public"],
+    # What modbus_rtu_peer.py has the runner's Python import.
+    deps = [
+        "@pypi//pymodbus",
+        "@pypi//pyserial",
+    ],
 )
 
 exports_files([
     "cellular_peer.py",
     "lwm2m_peer.py",
+    "modbus_rtu_peer.py",
     "ppp_link_peer.py",
 ])
 

@@ -54,6 +54,9 @@ impl MmuHardware for Mmu {
         hermes_dt::chosen::memprot::REG_SIZE,
     )];
     const RAM: (usize, usize) = (sram::REG_ADDR, sram::REG_SIZE);
+    /// Unless there's Svvptc, which bounds for how long, and nothing here looks for.
+    #[cfg(CONFIG_MM)]
+    const REMEMBERS_ABSENT: bool = true;
 
     fn set_root(root: u64) {
         let satp = make_satp(root) as usize;

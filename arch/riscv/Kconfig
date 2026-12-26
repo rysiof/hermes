@@ -168,8 +168,11 @@ config RISCV_MMU
 	select ARCH_HAS_USERSPACE if !SMP
 	select ARCH_HAS_DEMAND_PAGING
 	help
-	  Not Zephyr's, which has no RISC-V MMU. With SMP, which is only under the firmware,
-	  there's no user mode: the trap path's maps and tp aren't each hart's own.
+	  Zephyr's name, though Zephyr's own RISC-V MMU came later and is another port. This one has
+	  Sv32, demand paging, and a shootdown with SMP, which Zephyr's hasn't. Zephyr's has user mode
+	  in a build with SMP, stack guards in supervisor mode (RISCV_MMU_STACK_GUARD) and ASIDs, and
+	  this one hasn't: with SMP, which is only under the firmware, the trap path's maps and tp
+	  aren't each hart's own.
 
 config RISCV_MMU_SV48
 	bool "Sv48: four levels of page tables rather than Sv39's three"

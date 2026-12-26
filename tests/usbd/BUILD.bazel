@@ -36,6 +36,16 @@ _REDIR = [
     "usb-redir,chardev=redir,bus=xhci.0",
 ]
 
+# The shell's `usbd status`, typed. Not with usbredir's controller, whose UART's interrupts and the shell's console input
+# can't be in one image.
+hermes_test(
+    name = "shell",
+    srcs = ["shell.rs"],
+    boards = ALL_BOARDS,
+    conf = "shell.conf",
+    session = "shell.session",
+)
+
 hermes_image(
     name = "acm_device",
     srcs = ["acm_device.rs"],
@@ -268,6 +278,36 @@ hermes_image(
     ]
 ]
 
+# testusb's test 24, writes unlinked from the middle of a queue of them. On QEMU's xHCI, which the others are on, it never
+# ends, whatever the device does: Linux stops the endpoint to take the two out, and QEMU drops the ones after them too. Its
+# EHCI does it: docs/DESIGN.md §7.82.
+py_test(
+    name = "linux_testusb_unlink",
+    size = "medium",
+    srcs = ["//tools/linux_host:linux_host.py"],
+    args = ["'{}'".format(argument) for argument in [
+        "--device=$(rootpath :loopback_device_qemu_x86_64)",
+        "--init=$(rootpath linux_testusb.sh)",
+        "--controller=usb-ehci",
+        "--append=hermes_tests=24",
+        "--program=printf",
+        "--program=dmesg",
+        "--program=grep",
+        "--program-file=/usr/bin/testusb=$(rootpath //third_party/linux_usbtest:testusb)",
+        "--kmod-source=usbtest=$(rootpath //third_party/linux_usbtest:usbtest_c)",
+        "--device-expect=usbd: configured",
+    ]],
+    data = [
+        "linux_testusb.sh",
+        ":loopback_device_qemu_x86_64",
+        "//third_party/linux_usbtest:testusb",
+        "//third_party/linux_usbtest:usbtest_c",
+    ],
+    main = "//tools/linux_host:linux_host.py",
+    tags = ["linux_host"],
+    deps = ["//tools/linux_host:lib"],
+)
+
 # CDC ACM with room for 8 waiting INs, under Linux's cdc_acm, which keeps 16: the lines it writes have to get
 # past them. The bridge makes room rather than stopping the guest.
 hermes_image(
@@ -278,22 +318,106 @@ hermes_image(
     overlay = "usbredir.overlay",
 )
 
-py_test(
-    name = "linux_acm",
-    size = "medium",
-    srcs = ["//tools/linux_host:linux_host.py"],
-    args = ["'{}'".format(argument) for argument in [
-        "--device=$(rootpath :acm_few_device_qemu_x86_64)",
-        "--init=$(rootpath linux_acm.sh)",
-        "--module=cdc_acm",
-        "--program=stty",
-        "--device-expect=usbd: configured",
-    ]],
-    data = [
-        "linux_acm.sh",
-        ":acm_few_device_qemu_x86_64",
+[
+    py_test(
+        name = "linux_acm" + suffix,
+        size = "medium",
+        srcs = ["//tools/linux_host:linux_host.py"],
+        args = ["'{}'".format(argument) for argument in [
+            "--device=$(rootpath :{})".format(device),
+            "--init=$(rootpath linux_acm.sh)",
+            "--module=cdc_acm",
+            "--program=stty",
+            "--device-expect=usbd: configured",
+            "--device-expect=usbd: LINE 9600 722",
+        ]],
+        data = [
+            "linux_acm.sh",
+            ":" + device,
+        ],
+        main = "//tools/linux_host:linux_host.py",
+        tags = ["linux_host"],
+        deps = ["//tools/linux_host:lib"],
+    )
+    for device, suffix in [
+        ("acm_few_device_qemu_x86_64", ""),
+        ("acm_device_qemu_arm64", "_from_arm64"),
+    ]
+]
+
+# The keyboard under Linux's usbhid and hid-generic, which use its report descriptor and not the boot protocol, and read
+# through evdev; and the LEDs that evdev sets. §7.82.
+hermes_image(
+    name = "hid_linux_device",
+    srcs = ["hid_linux_device.rs"],
+    boards = [
+        "qemu_arm64",
+        "mps2_an385",
     ],
-    main = "//tools/linux_host:linux_host.py",
-    tags = ["linux_host"],
-    deps = ["//tools/linux_host:lib"],
+    conf = "hid_device.conf",
+    overlay = "usbredir.overlay",
 )
+
+[
+    py_test(
+        name = "linux_hid" + suffix,
+        size = "medium",
+        srcs = ["//tools/linux_host:linux_host.py"],
+        args = ["'{}'".format(argument) for argument in [
+            "--device=$(rootpath :hid_linux_device_{})".format(board),
+            "--init=$(rootpath linux_hid.sh)",
+            "--program=grep",
+            "--program=od",
+            "--device-expect=usbd: in the report protocol",
+            "--device-expect=usbd: Caps Lock lit",
+            "--device-expect=usbd: Caps Lock out",
+        ]],
+        data = [
+            "linux_hid.sh",
+            ":hid_linux_device_" + board,
+        ],
+        main = "//tools/linux_host:linux_host.py",
+        tags = ["linux_host"],
+        deps = ["//tools/linux_host:lib"],
+    )
+    for board, suffix in [
+        ("qemu_arm64", ""),
+        ("mps2_an385", "_from_m3"),
+    ]
+]
+
+# The RAM disk under Linux's usb-storage, sd and vfat, with fsck.fat and mkfs.fat: a file each way, and a filesystem of
+# Linux's making. §7.82.
+[
+    py_test(
+        name = "linux_msc" + suffix,
+        size = "medium",
+        srcs = ["//tools/linux_host:linux_host.py"],
+        args = ["'{}'".format(argument) for argument in [
+            "--device=$(rootpath :msc_device_{})".format(board),
+            "--init=$(rootpath linux_msc.sh)",
+            "--module=usb_storage",
+            "--module=vfat",
+            "--program=dd",
+            "--program=fsck.fat",
+            "--program=grep",
+            "--program=mkdir",
+            "--program=mkfs.fat",
+            "--program=sync",
+            "--program=umount",
+            "--device-expect=usbd: configured",
+            "--device-expect=usbd: the host wrote: written by Linux",
+        ]],
+        data = [
+            "linux_msc.sh",
+            ":msc_device_" + board,
+        ],
+        main = "//tools/linux_host:linux_host.py",
+        tags = ["linux_host"],
+        deps = ["//tools/linux_host:lib"],
+    )
+    for board, suffix in [
+        ("qemu_arm64", ""),
+        ("qemu_x86_64", "_from_x86"),
+    ]
+]

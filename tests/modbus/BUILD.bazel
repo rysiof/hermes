@@ -1,0 +1,43 @@
+load("//build:defs.bzl", "hermes_test")
+
+# Modbus RTU on the modem's UART, QEMU's second -serial, on the boards that have one, against pymodbus on a
+# pseudo-terminal: tools/modem_peer/modbus_rtu_peer.py, docs/DESIGN.md §7.82. The image is a unit on the line that
+# pymodbus asks, and then, in another, the one that asks pymodbus.
+[
+    hermes_test(
+        name = "rtu_" + role,
+        srcs = ["rtu_{}.rs".format(role)],
+        boards = [
+            "qemu_arm64",
+            "mps2_an385",
+            "qemu_x86_64",
+        ],
+        compile_data = ["rtu_common.rs"],
+        conf = "rtu.conf",
+        qemu_args = [
+            "-serial",
+            "unix:{serial_peer}",
+        ],
+        serial_peer = "//tools/modem_peer:modbus_rtu_peer.py",
+        serial_peer_args = ["--pymodbus=" + pymodbus],
+        size = "medium",
+        timeout_secs = 120,
+    )
+    for role, pymodbus in [
+        ("server", "client"),
+        ("client", "server"),
+    ]
+]
+
+# What the line's quiet is judged by on a 16550, whose FIFO can keep what's come to itself: QEMU's, talking to itself.
+hermes_test(
+    name = "each_byte",
+    srcs = ["each_byte.rs"],
+    boards = ["qemu_x86_64"],
+    conf = "rtu.conf",
+    qemu_args = [
+        "-serial",
+        "null",
+    ],
+    deps = ["//drivers"],
+)

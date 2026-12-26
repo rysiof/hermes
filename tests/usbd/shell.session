@@ -1,0 +1,18 @@
+# Before there's a device, with one no host has looked at, and with one that's configured.
+<_ hermes:~$ 
+> usbd status
+< hermes:~$ usbd status
+< usbd: not enabled
+< failed: -19
+> test enable
+< hermes:~$ test enable
+> usbd status
+< hermes:~$ usbd status
+< Default, address 0, configuration 0
+> test configure
+< hermes:~$ test configure
+> usbd status
+< hermes:~$ usbd status
+< Configured, address 9, configuration 1
+> test done
+< hermes:~$ test done

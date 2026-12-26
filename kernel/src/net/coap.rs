@@ -1,13 +1,14 @@
 //! A CoAP client, after Zephyr's `net/lib/coap`: requests with retransmission, as RFC 7252 §4 has it, on a UDP
 //! socket. It only ever has one request going at a time, so there's no multiplexing. Separate responses are
-//! dealt with, and block-wise transfer, Observe and any server aren't here.
+//! dealt with, and block-wise transfer, Observe and any server aren't here: an answer too long for a server to send
+//! in one message is an error, not its first block.
 
 use super::socket::{SocketError, UdpSocket};
 use crate::net::Deadline;
 use crate::time::Timeout;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use hermes_kcore::net::coap::{ACK_TIMEOUT_MS, Builder, CoapError, Code, EMPTY, Kind, MAX_RETRANSMIT, Message};
-pub use hermes_kcore::net::coap::{DELETE, GET, POST, PUT};
+use hermes_kcore::net::coap::{ACK_TIMEOUT_MS, Builder, CoapError, EMPTY, Kind, MAX_RETRANSMIT, Message};
+pub use hermes_kcore::net::coap::{Code, DELETE, GET, POST, PUT};
 
 /// How long a datagram can be, either way.
 const MAX_MESSAGE: usize = 1152;
@@ -22,6 +23,13 @@ pub enum RequestError {
     TimedOut,
     /// The server said it doesn't know what this is about.
     Reset,
+    /// The answer, which has this code, can't be understood without an option of this number, which this end doesn't
+    /// know. 23, Block2, says it's a block of a longer one. With 4.13, 27, Block1, says how long a block of the
+    /// request may be, so what was sent is too long for the server.
+    Option {
+        number: u16,
+        code: Code,
+    },
 }
 
 /// A client's socket, for one server.
@@ -95,12 +103,24 @@ impl Client {
                     // That it's on its way, in a separate response: no more retransmitting.
                     (Kind::Acknowledgement, EMPTY) if message.id == id => acknowledged = true,
                     _ if message.token == token => {
+                        let unknown = message.critical_option();
                         if message.kind == Kind::Confirmable {
                             let mut ack = [0; 4];
-                            let empty = Builder::new(&mut ack, Kind::Acknowledgement, EMPTY, message.id, &[])
+                            let kind = if unknown.is_some() {
+                                Kind::Reset
+                            } else {
+                                Kind::Acknowledgement
+                            };
+                            let empty = Builder::new(&mut ack, kind, EMPTY, message.id, &[])
                                 .and_then(|builder| builder.finish(&[]))
                                 .map_err(RequestError::Coap)?;
                             let _ = self.socket.send(&ack[..empty], deadline.remaining());
+                        }
+                        if let Some(number) = unknown {
+                            return Err(RequestError::Option {
+                                number,
+                                code: message.code,
+                            });
                         }
                         let copied = message.payload.len().min(out.len());
                         out[..copied].copy_from_slice(&message.payload[..copied]);

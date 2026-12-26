@@ -127,6 +127,52 @@ hermes_boot_test(
     scenario = "smp_udp.py",
 )
 
+# Both of MCUmgr's transports with smpclient at the other end, which is someone else's: DESIGN.md §7.82.
+hermes_boot_test(
+    name = "smpclient_udp",
+    files = {
+        ":smp_udp_v1_{board}": "v1",
+        ":smp_udp_v2_{board}": "v2",
+        "//tools/smpclient:smpclient_update": "smpclient_update",
+    },
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        "user,id=n0,ipv4=on,ipv6=off,hostfwd=udp:127.0.0.1:{udp_port}-:1337",
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    scenario = "smpclient_udp.py",
+)
+
+hermes_image(
+    name = "smp_uart",
+    srcs = ["//samples/dfu:main.rs"],
+    boards = BOOT_BOARDS,
+    conf = "//samples/dfu:dfu.conf",
+)
+
+hermes_signed_images(
+    name = "smp_uart",
+    image = ":smp_uart",
+    versions = {
+        "v1": "1.0.0",
+        "v2": "1.1.0",
+    },
+)
+
+hermes_boot_test(
+    name = "smpclient_uart",
+    files = {
+        ":smp_uart_v1_{board}": "v1",
+        ":smp_uart_v2_{board}": "v2",
+        "//tools/smpclient:smpclient_update": "smpclient_update",
+    },
+    scenario = "smpclient_uart.py",
+    timeout_secs = 200,
+)
+
 # The same over DTLS with a PSK (MCUMGR_TRANSPORT_UDP_DTLS), with openssl s_client -dtls1_2 as tools/mcumgr's
 # pipe: DESIGN.md §7.69.
 hermes_image(

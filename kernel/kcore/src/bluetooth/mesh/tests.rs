@@ -1128,6 +1128,234 @@ fn the_rest_of_configuration_health_and_beacons() {
     }
 }
 
+/// The unsegmented access messages node `i` sent under the application key since `mark`, each once: where to, with
+/// what TTL, and what.
+fn app_messages(air: &Air, i: usize, mark: usize) -> Vec<(u16, u8, Vec<u8>)> {
+    let keys = NetKeys::derive(&C, &NET_KEY);
+    let key = Key::App {
+        key: APP_KEY,
+        aid: C.k4(&APP_KEY),
+    };
+    let address = air.nodes[i].address();
+    let mut seqs = Vec::new();
+    let mut out = Vec::new();
+    for ad in &air.sent[i][mark..] {
+        let data = ad.as_slice();
+        if data[1] != AD_MESSAGE {
+            continue;
+        }
+        let (p, iv) = net::decode(&C, &keys, 0x0102_0304, &data[2..]).unwrap();
+        if p.src != address || seqs.contains(&p.seq) {
+            continue;
+        }
+        seqs.push(p.seq);
+        if let Some(transport::Lower::Access { akf: true, upper, .. }) =
+            transport::Lower::parse(p.ctl, p.transport.as_slice())
+        {
+            let m = transport::open(&C, &key, false, p.seq, p.src, p.dst, iv, upper).unwrap();
+            out.push((p.dst, p.ttl, m.as_slice().to_vec()));
+        }
+    }
+    out
+}
+
+/// A provisioner that has provisioned a node and bound its OnOff Server, and the node's address.
+fn configured() -> (Air, u16) {
+    let mut air = Air::new(std::vec![provisioner(), device(9)]);
+    let addr = provision(&mut air, 1);
+    configure(&mut air, addr);
+    air.run(500);
+    (air, addr)
+}
+
+/// Sends a configuration message from node 0 and gives its status, forgetting any before.
+fn configure_with(air: &mut Air, addr: u16, opcode: u16, p: &[u8], status_opcode: u16) -> u8 {
+    air.run(500);
+    air.events[0].clear();
+    let m = access::message(opcode, p);
+    assert!(air.nodes[0].send_access(addr, SendKey::NodeDevice(addr), None, m.as_slice()));
+    config_status(air, addr, status_opcode)
+}
+
+#[test]
+fn a_server_told_where_to_publish_sends_each_change_there_until_told_not_to() {
+    let (mut air, addr) = configured();
+    assert_eq!(air.nodes[0].subscribe(model::ONOFF_CLI, 0xc010), status::SUCCESS);
+    // Element, address, key index, TTL, period, retransmit and model, 4.3.2.16.
+    let set = |element: u16, address: u16, index: u16, ttl: u8, model_id: u16| {
+        let mut p = [0u8; 11];
+        p[..2].copy_from_slice(&element.to_le_bytes());
+        p[2..4].copy_from_slice(&address.to_le_bytes());
+        p[4..6].copy_from_slice(&index.to_le_bytes());
+        p[6] = ttl;
+        p[9..].copy_from_slice(&model_id.to_le_bytes());
+        p
+    };
+    let publish = |air: &mut Air, p: [u8; 11]| configure_with(air, addr, op::MOD_PUB_SET, &p, op::MOD_PUB_STATUS);
+    // Nothing's published before it's asked for.
+    let mark = air.sent[1].len();
+    assert!(air.nodes[0].onoff_set(addr, true, 1, false));
+    air.run(1000);
+    assert!(air.nodes[1].onoff());
+    assert_eq!(app_messages(&air, 1, mark), []);
+
+    assert_eq!(
+        publish(&mut air, set(addr, 0xc010, 0, 4, model::ONOFF_SRV)),
+        status::SUCCESS
+    );
+    let mark = air.sent[1].len();
+    assert!(air.nodes[0].onoff_set(addr, false, 2, false));
+    air.run(1000);
+    // Set to what it is already is no change.
+    assert!(air.nodes[0].onoff_set(addr, false, 3, false));
+    air.run(1000);
+    assert_eq!(
+        app_messages(&air, 1, mark),
+        [(0xc010, 4, access::message(op::ONOFF_STATUS, &[0]).as_slice().to_vec())]
+    );
+    assert_eq!(
+        air.count(0, |e| *e == Event::OnOffStatus { src: addr, on: false }),
+        1,
+        "{:?}",
+        air.events[0]
+    );
+    // What can't be: another element, a key it hasn't got, a model it hasn't got. None changes where it publishes.
+    for (p, wanted) in [
+        (set(addr + 1, 0xc011, 0, 4, model::ONOFF_SRV), status::INVALID_ADDRESS),
+        (set(addr, 0xc011, 5, 4, model::ONOFF_SRV), status::INVALID_APPKEY_INDEX),
+        (set(addr, 0xc011, 0, 4, 0x1300), status::INVALID_MODEL),
+        // It has the key, and hasn't had it bound to this model.
+        (set(addr, 0xc011, 0, 4, model::HEALTH_SRV), status::INVALID_APPKEY_INDEX),
+    ] {
+        assert_eq!(publish(&mut air, p), wanted);
+    }
+    let mark = air.sent[1].len();
+    assert!(air.nodes[0].onoff_set(addr, true, 4, false));
+    air.run(1000);
+    assert_eq!(app_messages(&air, 1, mark).len(), 1);
+    assert_eq!(app_messages(&air, 1, mark)[0].0, 0xc010);
+    // The unassigned address ends it, and no key's needed to say so.
+    assert_eq!(
+        publish(&mut air, set(addr, UNASSIGNED, 5, 0, model::ONOFF_SRV)),
+        status::SUCCESS
+    );
+    let mark = air.sent[1].len();
+    assert!(air.nodes[0].onoff_set(addr, false, 5, false));
+    air.run(1000);
+    assert!(!air.nodes[1].onoff());
+    assert_eq!(app_messages(&air, 1, mark), []);
+}
+
+/// By what Zephyr's `cfg_srv.c` answers, its `_mod_pub_set` and `send_mod_pub_status`.
+#[test]
+fn a_publication_status_says_what_is_and_zeros_where_nothing_is() {
+    let (mut air, addr) = configured();
+    let [low, high] = addr.to_le_bytes();
+    let node = &mut air.nodes[1];
+    let mut set = |p: &[u8]| node.publication_set(p).map(|status| status.as_slice().to_vec());
+    let onoff = [0x00, 0x10];
+    // To 0xc010 under key 0, TTL 4, sent again twice.
+    let to_group = [low, high, 0x10, 0xc0, 0, 0, 4, 0, 0x02, onoff[0], onoff[1]];
+    let mut answer = std::vec![status::SUCCESS];
+    answer.extend(to_group);
+    assert_eq!(set(&to_group), Some(answer));
+    // Each of these with something wrong, whose status names the element and the model and has nothing between.
+    let vendor = [low, high, 0x10, 0xc0, 0, 0, 4, 0, 2, 0x59, 0, 1, 0];
+    let with = |at: usize, byte: u8| {
+        let mut p = to_group;
+        p[at] = byte;
+        p.to_vec()
+    };
+    for (p, why) in [
+        (with(0, low + 1), status::INVALID_ADDRESS),
+        (with(4, 5), status::INVALID_APPKEY_INDEX),
+        (with(5, 0x10), status::FEATURE_NOT_SUPPORTED),
+        (with(7, 0x41), status::INVALID_PUBLICATION_PARAMETERS),
+        (with(9, 0x05), status::INVALID_MODEL),
+        // The Configuration Server, with a key it couldn't be bound to if there were one.
+        (with(10, 0x00), status::INVALID_PUBLICATION_PARAMETERS),
+        (vendor.to_vec(), status::INVALID_MODEL),
+    ] {
+        let mut answer = std::vec![why, p[0], p[1], 0, 0, 0, 0, 0, 0, 0];
+        answer.extend(&p[9..]);
+        assert_eq!(set(&p), Some(answer));
+    }
+    // What isn't answered at all: a group for an element, a TTL there isn't, and what's too short.
+    assert_eq!(set(&with(1, 0xc0)), None);
+    assert_eq!(set(&with(6, 0x80)), None);
+    assert_eq!(set(&with(6, 0xfe)), None);
+    assert_eq!(set(&to_group[..10]), None);
+    assert!(set(&with(6, 0xff)).is_some_and(|status| status[7] == 0xff));
+    // Ended, and what it was told with that isn't what it has: a key, a TTL and a retransmission.
+    let ended = [low, high, 0, 0, 5, 0, 4, 0, 2, onoff[0], onoff[1]];
+    let mut answer = std::vec![status::SUCCESS, low, high, 0, 0, 0, 0, 0, 0, 0];
+    answer.extend(onoff);
+    assert_eq!(set(&ended), Some(answer));
+    assert_eq!(node.model(model::ONOFF_SRV).unwrap().publish, None);
+}
+
+#[test]
+fn network_beacons_stop_when_told_and_start_again() {
+    let (mut air, addr) = configured();
+    let beacons = |air: &Air, mark: usize| {
+        air.sent[1][mark..]
+            .iter()
+            .filter(|d| d.as_slice()[1] == AD_BEACON && d.as_slice()[2] == 0x01)
+            .count()
+    };
+    let mark = air.sent[1].len();
+    air.run(21_000);
+    assert!(beacons(&air, mark) >= 2);
+    assert_eq!(
+        configure_with(&mut air, addr, op::BEACON_SET, &[0], op::BEACON_STATUS),
+        0
+    );
+    let mark = air.sent[1].len();
+    air.run(31_000);
+    assert_eq!(beacons(&air, mark), 0);
+    assert_eq!(
+        configure_with(&mut air, addr, op::BEACON_GET, &[], op::BEACON_STATUS),
+        0
+    );
+    assert_eq!(
+        configure_with(&mut air, addr, op::BEACON_SET, &[1], op::BEACON_STATUS),
+        1
+    );
+    let mark = air.sent[1].len();
+    air.run(21_000);
+    assert!(beacons(&air, mark) >= 2);
+}
+
+#[test]
+fn a_health_server_says_it_has_no_faults_and_keeps_its_period() {
+    let (mut air, addr) = configured();
+    assert_eq!(air.nodes[1].bind(model::HEALTH_SRV, 0), status::SUCCESS);
+    let ask = |air: &mut Air, opcode: u16, p: &[u8]| -> Vec<Vec<u8>> {
+        air.run(300);
+        let mark = air.sent[1].len();
+        let m = access::message(opcode, p);
+        assert!(air.nodes[0].send_access(addr, SendKey::App(0), None, m.as_slice()));
+        air.run(1000);
+        app_messages(air, 1, mark).into_iter().map(|(_, _, m)| m).collect()
+    };
+    // Test 0, the company asked about, and nothing after it: no faults.
+    for opcode in [op::HEALTH_FAULT_GET, op::HEALTH_FAULT_CLEAR] {
+        assert_eq!(ask(&mut air, opcode, &[0xf1, 0x05]), [[0x05, 0, 0xf1, 0x05]]);
+    }
+    assert_eq!(
+        ask(&mut air, op::HEALTH_FAULT_TEST, &[3, 0xf1, 0x05]),
+        [[0x05, 3, 0xf1, 0x05]]
+    );
+    for opcode in [op::HEALTH_FAULT_CLEAR_UNACK, op::HEALTH_FAULT_TEST_UNACK] {
+        assert!(ask(&mut air, opcode, &[0xf1, 0x05]).is_empty());
+    }
+    // The fast period's divisor, up to 15: past that it's prohibited, and not answered.
+    assert_eq!(ask(&mut air, op::HEALTH_PERIOD_SET, &[15]), [[0x80, 0x37, 15]]);
+    assert!(ask(&mut air, op::HEALTH_PERIOD_SET, &[16]).is_empty());
+    assert!(ask(&mut air, op::HEALTH_PERIOD_SET_UNACK, &[7]).is_empty());
+    assert_eq!(ask(&mut air, op::HEALTH_PERIOD_GET, &[]), [[0x80, 0x37, 7]]);
+}
+
 /// A node provisioned by its own hand at `address` and `iv_index`, with the application key, its OnOff Server and
 /// Client bound to it.
 fn self_provisioned(address: u16, iv_index: u32) -> Mesh {

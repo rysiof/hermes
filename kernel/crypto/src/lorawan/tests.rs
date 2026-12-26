@@ -249,7 +249,9 @@ fn fopts_with_port_0_are_discarded() {
     assert_eq!(device.downlink(&mut down), Err(LoraError::Malformed));
     assert_eq!(device.data_rate(), 0);
     let mut next = network.downlink(false, &[], Some(0), &[CID_LINK_ADR, 0x50, 0x07, 0x00, 0x01]);
-    assert_eq!(device.downlink(&mut next).unwrap().fcnt, 1);
+    // Commands alone are done, and not handed on as if they were the application's.
+    let next = device.downlink(&mut next).unwrap();
+    assert_eq!((next.fcnt, next.port, next.payload), (1, None, &[][..]));
     assert_eq!(device.data_rate(), 5);
 }
 

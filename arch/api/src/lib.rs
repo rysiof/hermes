@@ -64,10 +64,11 @@ unsafe extern "C" {
     pub fn hermes_fatal(cause: usize, address: usize) -> !;
     /// A system call from user mode. Returns the value to hand back.
     pub fn hermes_syscall(number: usize, a0: usize, a1: usize, a2: usize, a3: usize) -> usize;
-    /// A CPU exception caused by user mode, reported with interrupts masked. The thread
-    /// is finished. Doesn't return on ports that switch here; on those that defer the
-    /// switch (see [`Arch::reschedule`]) it returns to the port, which must then let the
-    /// switch happen without touching the thread's user state again.
+    /// A CPU exception caused by user mode, reported where no interrupt can come in: with them
+    /// masked, or in an exception more urgent than any. The thread is finished. Doesn't return on
+    /// ports that switch here; on those that defer the switch (see [`Arch::reschedule`]) it returns
+    /// to the port, which must then let the switch happen without touching the thread's user state
+    /// again. Interrupts may come before it does.
     pub fn hermes_user_fault(cause: usize, address: usize);
     /// With `CONFIG_DEMAND_PAGING`: a fault that the page tables could have caused, at `address`,
     /// reported with interrupts masked on the stack of the thread that faulted, with everything the

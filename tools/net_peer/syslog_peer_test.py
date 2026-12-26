@@ -1,5 +1,6 @@
 """The RFC 5424 parser, against util-linux's `logger --rfc5424`, and against messages it must refuse."""
 
+import os
 import shutil
 import socket
 import subprocess
@@ -45,7 +46,9 @@ class ParseTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 syslog_peer.parse(bad)
 
-    @unittest.skipUnless(shutil.which("logger"), "util-linux's logger isn't installed")
+    @unittest.skipUnless(
+        shutil.which("logger") or os.environ.get("HERMES_NO_SKIP", "") not in ("", "0"), "util-linux's logger isn't installed"
+    )
     def test_util_linux_logger_is_understood(self):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as bound:
             bound.bind(("127.0.0.1", 0))

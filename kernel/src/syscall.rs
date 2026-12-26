@@ -45,6 +45,12 @@ pub(crate) fn pin_buffer(_addr: usize, _len: usize, _write: bool) -> Result<NoPi
 #[cfg(not(CONFIG_DEMAND_PAGING))]
 pub(crate) struct NoPin;
 
+#[cfg(not(CONFIG_DEMAND_PAGING))]
+impl NoPin {
+    #[inline(always)]
+    pub(crate) fn on_this_cpu(&self, _guard: &KernelGuard) {}
+}
+
 /// Reads a structure the caller passed by pointer. Works on a copy, so that another thread
 /// of the domain can't change it between the checks and the use.
 fn read_struct<T: Copy>(addr: usize) -> Result<T, Error> {
@@ -241,15 +247,19 @@ extern "C" fn hermes_syscall(number: usize, a0: usize, a1: usize, a2: usize, a3:
 /// A thread in user mode did something it may not. It ends here, and nothing else notices.
 #[unsafe(no_mangle)]
 extern "C" fn hermes_user_fault(cause: usize, address: usize) {
+    #[cfg(CONFIG_IRQ_TEST_HOOK)]
+    crate::irq::run_fault_test_hook();
     crate::println!(
         "user fault: thread {} ended, cause {:#x} at {:#x}",
         thread::current().index(),
         cause,
         address
     );
-    // In one hold of the lock, as `exit_with_code` does: with several CPUs, another could find it
-    // ended, and start it again on this stack, before this one is off it. The switch keeps the lock.
-    let _guard = KernelGuard::lock();
+    // Not in one hold of the lock, and something can come between the two: another CPU, or on Cortex-M, where this is
+    // an exception and the switch another, less urgent than any interrupt, an interrupt. Either finds it ended and not
+    // gone, and starts nothing on its stack nor gives it away: `Kernel::still_leaving`. With several CPUs the switch has
+    // to be in a hold of the lock, which this doesn't have. The first lock taken after the end has it: that's
+    // `hermes_pick_switch`'s own, in `leave_if_ended`, which switches with it held.
     thread::end_current(thread::ThreadEnd::Faulted { cause, address });
     Cpu::reschedule();
 }

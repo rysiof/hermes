@@ -112,6 +112,33 @@ py_binary(
     visibility = ["//visibility:public"],
 )
 
+# What the peers of tests/net's `*_stranger` tests share: §7.82.
+py_library(
+    name = "stranger",
+    srcs = ["stranger.py"],
+    imports = ["."],
+    visibility = ["//tools/smpclient:__pkg__"],
+)
+
+# The host's dnsmasq and chronyd, and amqtt, aiocoap and websockets, against the image's clients on the run's tap device:
+# §7.82.
+[py_binary(
+    name = name + "_stranger",
+    srcs = [name + "_stranger.py"],
+    visibility = ["//visibility:public"],
+    deps = [":stranger"] + deps,
+) for name, deps in [
+    ("coap", ["@pypi//aiocoap"]),
+    ("dns", []),
+    ("mqtt", [
+        "@pypi//amqtt",
+        # What amqtt asks of pwdlib by an extra, which pip's metadata has and the pin of pwdlib doesn't.
+        "@pypi//argon2_cffi",
+    ]),
+    ("sntp", []),
+    ("websocket", ["@pypi//websockets"]),
+]]
+
 # Linux as the router on a path of 1280 bytes, for the image's path MTU discovery: §7.75.
 py_binary(
     name = "pmtu_peer",

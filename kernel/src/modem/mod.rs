@@ -14,6 +14,7 @@ pub mod cellular;
 pub mod chat;
 #[cfg(CONFIG_MODEM_CMUX)]
 pub mod cmux;
+#[cfg(CONFIG_MODEM_PIPE)]
 pub mod pipe;
 #[cfg(CONFIG_MODEM_BACKEND_UART)]
 pub mod uart;

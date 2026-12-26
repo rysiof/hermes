@@ -587,8 +587,9 @@ mod user {
             let message = self.read(timeout).map_err(to_abi)?;
             // After any wait, as the region could have been taken away meanwhile. A read takes nothing
             // away from anyone, so a bad buffer costs nothing, and isn't looked for sooner.
-            let _pin = crate::syscall::pin_buffer(addr, size_of::<T>(), true)?;
-            let _guard = KernelGuard::lock();
+            let pin = crate::syscall::pin_buffer(addr, size_of::<T>(), true)?;
+            let guard = KernelGuard::lock();
+            pin.on_this_cpu(&guard);
             crate::syscall::check_buffer(addr, size_of::<T>(), true)?;
             // SAFETY: just checked as writable by the caller, so mapped, and as above.
             unsafe {

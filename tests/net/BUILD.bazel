@@ -12,6 +12,55 @@ hermes_test(
     size = "medium",
 )
 
+# Clients over a stream that stops where it's told to. §7.82.
+[
+    hermes_test(
+        name = name,
+        srcs = [name + ".rs"],
+        boards = ["native_sim"] + _VIRTIO_BOARDS,
+        compile_data = ["wire.rs"],
+        conf = name + ".conf",
+    )
+    for name in [
+        "http2_stream",
+        "mqtt_stream",
+        "websocket_stream",
+    ]
+]
+
+# TLS on loopback, with both ends here and one of them not reading. The simulator's entropy is taken only because its
+# configuration says it may be.
+hermes_test(
+    name = "tls_stream_sim",
+    srcs = ["tls_stream.rs"],
+    boards = ["native_sim"],
+    conf = "tls_stream_sim.conf",
+    timeout_secs = 120,
+    deps = [
+        "//kernel/crypto",
+        "//tools/net_peer/certs:test_certs",
+    ],
+)
+
+hermes_test(
+    name = "tls_stream",
+    srcs = ["tls_stream.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "tls_stream.conf",
+    overlay = "tls_stream.overlay",
+    qemu_args = [
+        "-device",
+        "virtio-rng-pci",
+    ],
+    size = "medium",
+    timeout_secs = 120,
+    deps = [
+        "//drivers",
+        "//kernel/crypto",
+        "//tools/net_peer/certs:test_certs",
+    ],
+)
+
 # QEMU's default interface on arm64's virt would otherwise be found first.
 _SLIRP = [
     "-nic",
@@ -760,6 +809,7 @@ hermes_test(
     srcs = ["dhcpv6.rs"],
     boards = ["qemu_arm64", "qemu_x86_64"],
     conf = "dhcpv6.conf",
+    host_programs = programs,
     overlay = "net.overlay",
     qemu_args = [
         "-nic",
@@ -774,9 +824,40 @@ hermes_test(
     tap_peer_args = args,
     timeout_secs = 400,
     deps = ["//drivers"],
-) for name, args in [
-    ("dhcpv6", []),
-    ("dhcpv6_pd", ["--pd"]),
+) for name, args, programs in [
+    ("dhcpv6", [], ["dnsmasq"]),
+    ("dhcpv6_pd", ["--pd"], []),
+]]
+
+# The application protocols, each against software that shares nothing with this: the host's dnsmasq and chronyd, and
+# amqtt, aiocoap, smpclient and websockets from PyPI. §7.82.
+[hermes_test(
+    name = name + "_stranger",
+    srcs = [name + "_stranger.rs"],
+    boards = _VIRTIO_BOARDS,
+    compile_data = ["stranger_common.rs"],
+    conf = conf,
+    host_programs = programs,
+    overlay = "net.overlay",
+    qemu_args = [
+        "-nic",
+        "none",
+        "-netdev",
+        _TAP,
+        "-device",
+        "virtio-net-pci,romfile=,netdev=n0,mac=52:54:00:12:34:56",
+    ],
+    size = "large",
+    tap_peer = "//tools/{}:{}_stranger".format(peers, name),
+    timeout_secs = 300,
+    deps = ["//drivers"],
+) for name, conf, peers, programs in [
+    ("coap", "stranger.conf", "net_peer", []),
+    ("dns", "stranger.conf", "net_peer", ["dnsmasq"]),
+    ("mcumgr", "mcumgr_stranger.conf", "smpclient", []),
+    ("mqtt", "stranger.conf", "net_peer", []),
+    ("sntp", "stranger.conf", "net_peer", ["chronyd"]),
+    ("websocket", "stranger.conf", "net_peer", []),
 ]]
 
 # A router between two of Linux's networks, its second side in a namespace the peer makes: IPv4 and IPv6

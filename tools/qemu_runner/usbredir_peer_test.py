@@ -1,5 +1,6 @@
 """The relay between a USB device's QEMU and the test's, with either of them first: see usbredir_peer.py."""
 
+import contextlib
 import os
 import socket
 import tempfile
@@ -75,6 +76,24 @@ class RelayTest(unittest.TestCase):
         device.sendall(b"HELLO")
         self.assertEqual(self.receive(device, 5), b"hello")
         self.assertEqual(self.receive(host, 5), b"HELLO")
+
+    def test_a_device_is_read_while_it_takes_nothing(self):
+        """As a PL011's QEMU, which takes nothing from its socket until what its guest writes has all gone."""
+        count = 20_000
+        host, device = self.connect("host"), self.connect("device")
+        device.sendall(b"!")
+        self.assertEqual(self.receive(host, 1), b"!")
+        host.settimeout(0.3)
+        sent = 0
+        with contextlib.suppress(TimeoutError):
+            # A byte at a time, as a UART writes, until there's no room between here and there.
+            while sent < count:
+                sent += host.send(b"h")
+        host.settimeout(10)
+        for _ in range(5_000):
+            self.assertEqual(device.send(b"d"), 1)
+        self.assertEqual(self.receive(host, 5_000), b"d" * 5_000)
+        self.assertEqual(self.receive(device, sent), b"h" * sent)
 
 
 if __name__ == "__main__":

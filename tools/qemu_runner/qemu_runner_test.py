@@ -1,12 +1,16 @@
 import argparse
 import base64
 import binascii
+import contextlib
+import io
 import os
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 import can_peer
 import qemu_runner as runner
@@ -22,6 +26,35 @@ HERMES-TEST-END passed=2 failed=0 skipped=0
 
 def problems(output, status=0, timed_out=False):
     return runner.verdict(runner.parse(output), status, 0, timed_out)
+
+
+class HostProgramTest(unittest.TestCase):
+    """What a run comes to where the host hasn't what it needs, before anything of it is started."""
+
+    def run_without(self, no_skip, *programs):
+        output = io.StringIO()
+        argv = ["qemu_runner.py", "--image=/nonexistent", f"--exit-kind={min(runner.SUCCESS_STATUS)}"]
+        argv += [f"--host-program={name}" for name in programs]
+        with (
+            mock.patch.object(sys, "argv", argv),
+            mock.patch.dict(os.environ, HERMES_NO_SKIP=no_skip),
+            contextlib.redirect_stdout(output),
+        ):
+            return runner.main(), output.getvalue()
+
+    def test_a_missing_program_is_said_and_passed_over(self):
+        self.assertEqual(
+            self.run_without("", "sh", "no-such-program"), (0, "SKIP: no program no-such-program on this host\n")
+        )
+
+    def test_unless_the_run_refuses_that(self):
+        status, said = self.run_without("1", "no-such-program")
+        self.assertEqual(status, 1)
+        self.assertTrue(said.startswith("FAIL: no program no-such-program on this host"), said)
+
+    def test_a_program_there_is_isnt_missing(self):
+        self.assertIsNone(runner.host_tools.missing(["sh"]))
+        self.assertIsNone(runner.host_tools.missing([]))
 
 
 class BenchTest(unittest.TestCase):

@@ -9,7 +9,7 @@
 //! | 8, 2 hash or checksum (read) | `{"name", "type"?, "off"?, "len"?}` | `{"type", "off", "len", "output"}` |
 //! | 8, 3 supported types (read) | `{}` | `{"types": {"sha256": {...}, "crc32": {...}}}` |
 //! | 8, 4 close (write) | `{}` | `{}` |
-//! | 3, 0 setting (read) | `{"name", "max_size"?}` | `{"val"}` |
+//! | 3, 0 setting (read) | `{"name", "max_size"?}` | `{"val", "max_size"?}`: the most there's room for, if that's less than was asked for |
 //! | 3, 0 setting (write) | `{"name", "val"}` | `{}` |
 //! | 3, 1 delete (write) | `{"name"}` | `{}` |
 //! | 3, 2 commit (write) | `{}` | `{}` |
@@ -426,10 +426,17 @@ fn settings_request(
                 Ok(false)
             })?;
             let mut value = [0u8; 256];
-            let room = out.room().saturating_sub(16).min(value.len());
-            let limit = max.map_or(room, |max| (max as usize).min(room));
+            // Beside the value there's a map, "val", "max_size" and two lengths: 20 bytes.
+            let room = out.room().saturating_sub(20).min(value.len());
+            let limited = max.is_some_and(|max| max > room as u64);
+            let limit = max.map_or(room, |max| max.min(room as u64) as usize);
             let length = settings.get(name, &mut value[..limit])?;
-            out.map(1)?.text("val")?.bytes(&value[..length])?;
+            out.map(1 + usize::from(limited))?
+                .text("val")?
+                .bytes(&value[..length])?;
+            if limited {
+                out.text("max_size")?.unsigned(room as u64)?;
+            }
             Ok(())
         }
         (0, true) => {

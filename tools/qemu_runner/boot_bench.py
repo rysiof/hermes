@@ -20,13 +20,17 @@ Hermes's code. The scenario's text, without SMP's lines, is what a sample's tran
 
 import importlib.util
 import os
+import pty
 import re
+import select
 import socket
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
 import time
+import tty
 import json
 
 import smp
@@ -98,6 +102,8 @@ class Machine:
         self.runs = 0
         self.transcript = []
         self.reset_log = None
+        self.tty = None
+        self.tty_theirs = None
 
     # --- the flash, from outside, as a programmer sees it ---
 
@@ -172,6 +178,8 @@ class Machine:
         while raw := os.read(fd, 65536):
             sys.stdout.write(raw.decode("utf-8", "replace"))
             sys.stdout.flush()
+            if self.tty is not None:
+                self._show(raw)
             partial += raw
             *lines, partial = partial.split(b"\n")
             with self.condition:
@@ -259,6 +267,33 @@ class Machine:
     def send(self, data):
         self.process.stdin.write(data)
         self.process.stdin.flush()
+
+    def terminal(self):
+        """The path of a pseudo-terminal that's the console, for a program of its own to have open: it's given what the
+        image says from now on, and what it writes goes to the image, whichever run of QEMU that is. What nobody has
+        read by the time there's no more room is let go: see `_show`."""
+        ours, theirs = pty.openpty()
+        tty.setraw(theirs)
+        self.tty_theirs = theirs
+        self.tty = ours
+
+        def write():
+            while data := os.read(self.tty, 4096):
+                try:
+                    self.send(data)
+                except (BrokenPipeError, ValueError):
+                    pass
+
+        threading.Thread(target=write, daemon=True).start()
+        return os.ttyname(theirs)
+
+    def _show(self, data):
+        """Writes to the terminal, which holds a few KiB. With no program there to read it, or one that has stopped, waiting
+        for room would leave QEMU's output unread and the machine stuck in its UART, so it's emptied after a second."""
+        for at in range(0, len(data), 1024):
+            if not select.select([], [self.tty], [], 1)[1]:
+                termios.tcflush(self.tty_theirs, termios.TCIFLUSH)
+            os.write(self.tty, data[at : at + 1024])
 
     def check(self, condition, message):
         if not condition:

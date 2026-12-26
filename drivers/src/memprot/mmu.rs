@@ -128,6 +128,11 @@ pub trait MmuHardware {
     /// change in place.
     #[cfg(CONFIG_MM)]
     const BREAK_TO_CHANGE: u64 = 0;
+    /// Whether a TLB may remember that nothing was mapped at an address, as the architecture has it. If so a
+    /// new entry has to be told to each CPU before it can count on it, as `invalidate_page` does on the one
+    /// that wrote it.
+    #[cfg(CONFIG_MM)]
+    const REMEMBERS_ABSENT: bool = false;
     /// Tables were written, and any table or leaf written later must be seen after these.
     #[cfg(CONFIG_MM)]
     fn tables_written(_phys: u64, _len: usize) {}
@@ -642,6 +647,9 @@ pub mod window {
 
     /// What `hermes::mm` needs of the MMU. All of it with interrupts masked, as for everything here.
     pub trait PageMapper {
+        /// `MmuHardware::REMEMBERS_ABSENT`: a page mapped where nothing was may go on faulting on the other
+        /// CPUs, until the kernel has them forget.
+        const REMEMBERS_ABSENT: bool;
         /// The kernel's addresses, then a domain's.
         fn window() -> (usize, usize);
         /// Makes `space` ready to have entries in it.
@@ -762,6 +770,8 @@ pub mod window {
     }
 
     impl<H: MmuHardware> PageMapper for H {
+        const REMEMBERS_ABSENT: bool = <H as MmuHardware>::REMEMBERS_ABSENT;
+
         fn window() -> (usize, usize) {
             (H::WINDOW_START, user_start::<H>())
         }

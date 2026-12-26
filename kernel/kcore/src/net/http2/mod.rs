@@ -571,6 +571,11 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>, const STREAMS: usize> Connection<B, STREAMS> 
         }
     }
 
+    /// How much of a body the output has room for at the moment, in one frame.
+    pub fn data_room(&self) -> usize {
+        self.room().saturating_sub(FRAME_HEADER + CONTROL_ROOM)
+    }
+
     /// Sends what of `data` the windows, the peer's frame size and the output let it, with END_STREAM if
     /// that's all of it and `end_stream`: how much went. Zero bytes with END_STREAM always go.
     pub fn send_data(&mut self, stream: u32, data: &[u8], end_stream: bool) -> Result<usize, Http2Error> {
@@ -583,7 +588,7 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>, const STREAMS: usize> Connection<B, STREAMS> 
             return Err(Http2Error::Stream);
         }
         let window = self.streams[slot].send_window.min(self.send_window).max(0) as usize;
-        let room = self.room().saturating_sub(FRAME_HEADER + CONTROL_ROOM);
+        let room = self.data_room();
         let count = data.len().min(window).min(self.peers.max_frame_size as usize).min(room);
         if count == 0 && !(data.is_empty() && end_stream) {
             return Ok(0);

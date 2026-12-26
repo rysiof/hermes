@@ -357,7 +357,7 @@ for board in "${boards[@]}"; do
     esac
     # Nor does the USB device stack, §7.64: on the virtual bus with every class, on every board, and on usbredir's
     # controller on the boards with a second UART, chosen for it by tests/usbd's overlay, and with the shell.
-    usbd="UDC_DRIVER=y,USB_DEVICE_STACK_NEXT=y,USBD_CDC_ACM_CLASS=y,USBD_HID_SUPPORT=y,USBD_MSC_CLASS=y"
+    usbd="USB_DEVICE_STACK_NEXT=y,USBD_CDC_ACM_CLASS=y,USBD_HID_SUPPORT=y,USBD_MSC_CLASS=y"
     bazel build --config=lint --keep_going \
         "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
         "--//build:kconfig_extra=${usbd},UDC_VIRTUAL=y,UHC_VIRTUAL=y" //kernel:kernel || status=1
@@ -373,13 +373,13 @@ for board in "${boards[@]}"; do
             bazel build --config=lint --keep_going \
                 "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
                 --//build:app_overlay=//tests/usbd:acm_device_overlay \
-                "--//build:kconfig_extra=UDC_DRIVER=y,USB_DEVICE_STACK_NEXT=y,UART_INTERRUPT_DRIVEN=y,UDC_USBREDIR=y,NETWORKING=y,NET_IPV4=y,NET_TCP=y,NET_SOCKETS=y,USBD_CDC_ECM_CLASS=y,USBD_CDC_NCM_CLASS=y,USBD_DFU=y,USBD_LOOPBACK_CLASS=y" \
+                "--//build:kconfig_extra=USB_DEVICE_STACK_NEXT=y,UART_INTERRUPT_DRIVEN=y,UDC_USBREDIR=y,NETWORKING=y,NET_IPV4=y,NET_TCP=y,NET_SOCKETS=y,USBD_CDC_ECM_CLASS=y,USBD_CDC_NCM_CLASS=y,USBD_DFU=y,USBD_LOOPBACK_CLASS=y" \
                 //kernel:kernel || status=1
             if [[ "${board}" == qemu_arm64 ]]; then
                 bazel build --config=lint --keep_going \
                     "--platforms=${PLATFORMS[$board]}" "--//build:board=//boards/${board}" \
                     --//build:app_overlay=//tests/usbd:acm_device_overlay \
-                    "--//build:kconfig_extra=UDC_DRIVER=y,USB_DEVICE_STACK_NEXT=y,UART_INTERRUPT_DRIVEN=y,UDC_USBREDIR=y,USBD_DFU=y,BOOTLOADER_MCUBOOT=y,IMG_MANAGER=y" \
+                    "--//build:kconfig_extra=USB_DEVICE_STACK_NEXT=y,UART_INTERRUPT_DRIVEN=y,UDC_USBREDIR=y,USBD_DFU=y,BOOTLOADER_MCUBOOT=y,IMG_MANAGER=y" \
                     //kernel:kernel || status=1
             fi
             # The shell has the console's input, which a UART driven by interrupts can't share.

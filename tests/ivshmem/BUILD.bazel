@@ -117,3 +117,15 @@ hermes_image(
         ("qemu_arm64", "qemu_x86_64", "_from_x86"),
     ]
 ]
+
+# The shell's ivshmem command, typed, on a machine alone with the server.
+hermes_test(
+    name = "shell",
+    srcs = ["shell.rs"],
+    boards = BOARDS,
+    conf = "shell.conf",
+    ivshmem = "0x100000:2",
+    overlay = "ivshmem.overlay",
+    qemu_args = _DOORBELL,
+    session = "shell.session",
+)

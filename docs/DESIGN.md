@@ -1807,8 +1807,8 @@ cycle apart. `Arch::cycle_count` itself stays zero on QEMU's M3.
 with interrupts counted as whoever they interrupted, and anything shorter than a tick unseen.
 
 **Tracing** adds 12-byte records to a ring from the switch and interrupt paths, the newest pushing out
-the oldest, with the time from `timing`. There's no CTF, nothing else is hooked, and no tool decodes it:
-`Record::from_bytes` does that.
+the oldest, with the time from `timing`. `Record::from_bytes` decodes them. Zephyr's CTF, with a decoder on the host and more of the
+kernel hooked, came later: §7.76.
 
 ### 7.19 The M profile of 32-bit Arm
 
@@ -2417,12 +2417,19 @@ think about them coming up. Each has its first thread picked from `hermes_second
 and there's an idle thread for each, in the slot with that CPU's number, which is what pins it. Each one
 loads the kernel's map, on arm64 and x86: until then it's on the boot map, which keeps nothing from anything.
 
-**Ending a thread on another CPU.** `Thread::abort`, modelled on `k_thread_abort`, does what `kill` does for a user
-thread, and an IPI gets it off the CPU at once. It can only be interrupted where interrupts are on, so never inside
-the kernel or a `SpinLock`. Until its CPU has left, it's still on its stack, so `is_finished` and `end` say no, `start`
-waits, and `abort` doesn't return. A thread finishing by itself can't be seen until it's gone: it takes the
-lock before saying so, and keeps it through the switch. Only on one CPU could those be two steps. Work's `cancel_sync` needed
-no change: it was already waiting on kernel state for a handler to end, wherever that's running.
+**Ending a thread on another CPU.** `Thread::abort`, modelled on `k_thread_abort`, does what `kill` does for a
+user thread, and an IPI gets it off the CPU at once. It can only be interrupted where interrupts are on, so
+never inside the kernel or a `SpinLock`. Until its CPU has left, it's still on its stack, so `is_finished` and
+`end` say no, `start` waits, and `abort` doesn't return. That goes for the CPU asking as well, on one CPU too:
+an interrupt can end the thread it came in on, and on Cortex-M, where the switch is an exception any interrupt
+goes before, it can find one that ended itself and hasn't been switched away from. A handler that starts again
+what has finished does so on a later interrupt then. One that ends a thread and starts it in the same breath
+can't wait for it, so `start` panics: the thread it came in on only leaves after it, and for one on another
+CPU, that CPU can be in a handler waiting for this one's. Zephyr has no `k_thread_create` in an interrupt at
+all; its `k_thread_abort` there spins for another CPU, and has a way out of two of them waiting for each
+other, and not of three. A thread finishing by itself can't be seen until it's gone: it takes the lock before
+saying so, and keeps it through the switch. Only on one CPU could those be two steps. Work's `cancel_sync`
+needed no change: it was already waiting on kernel state for a handler to end, wherever that's running.
 
 **Spinlocks.** `SpinLock` spins for real, and `CONFIG_TICKET_SPINLOCKS` has both it and the kernel lock serve CPUs
 in the order they asked. The two kinds of lock itself are in `kcore::spin`, where a test can hammer them with host threads.
@@ -2631,8 +2638,8 @@ A full list of out-of-order pieces mustn't stop the very next byte from being ta
   - **L2**: all but Ethernet, PPP, which is §7.43's, and 802.15.4 with 6LoWPAN, §7.50's, with a native subset of Thread. Wi-Fi, CAN, OpenThread, virtual interfaces, LLDP, TSN, promiscuous mode, zero-copy. VLANs and a bridge are §7.75's. gPTP is §7.42's, on a device of its own.
   - **IP**: IPv4 autoconfiguration and address conflict detection, IPv6 privacy extensions, packet filters, traffic classes, DHCP's server, a shell. Forwarding, routes, NAT, PMTU discovery, `net_mgmt`'s address events and `conn_mgr` are §7.75's. IGMP, MLD and DHCPv6 are §7.66's.
   - **TCP**: selective acknowledgment, window scaling so windows stop at 64 KiB, timestamps and PAWS, keepalive, ECN. TIME-WAIT is 1.5 s rather than 2 MSL, as Zephyr's is by default, and a socket in it can be taken for a new connection if nothing else is free.
-  - **Sockets**: a POSIX-shaped API in Rust (C has BSD sockets on these now: §7.46, with `poll`, `select` and `getaddrinfo` since §7.66), TLS below 1.2, raw IP sockets, socketpair (packet sockets are §7.75's), socket services, offloading. TLS 1.3 is §7.37's, TLS 1.2 and DTLS 1.2 §7.69's. And **user mode**: none of this can be called from a user thread or a module.
-  - **Protocols**: LwM2M's client is §7.43's. QUIC, SSH, FTP, SOCKS, RTP, MQTT-SN, OCPP, WireGuard, zperf, Prometheus, LLMNR (mDNS and DNS-SD are §7.66's), and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will or credentials, and TLS only as §7.37 has it; CoAP is a client with no block-wise transfer or Observe; HTTP is one exchange per connection, with no HTTP/2 or chunked requests, and HTTPS only as a client; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
+  - **Sockets**: a POSIX-shaped API in Rust (C has BSD sockets on these now: §7.46, with `poll`, `select` and `getaddrinfo` since §7.66), RSA and resumption in TLS, raw IP sockets, socketpair (packet sockets are §7.75's), socket services, offloading. TLS 1.3 is §7.37's, TLS 1.2 and DTLS 1.2 §7.69's. And **user mode**: none of this can be called from a user thread or a module.
+  - **Protocols**: LwM2M's client is §7.43's, mDNS and DNS-SD are §7.66's, syslog and telnet §7.76's, and HTTP/2, an SSH server and WireGuard §7.79's. QUIC, an SSH client, FTP, SOCKS, RTP, MQTT-SN, OCPP, zperf, Prometheus, LLMNR, and every `net/lib` not named here. What's here has limits too: DNS has no cache or TCP fallback; MQTT has no QoS 2, MQTT 5, will or credentials, and TLS only as §7.37 has it; CoAP is a client with no block-wise transfer or Observe; HTTP/1.1 is one exchange per connection, with no chunked requests, and HTTPS only as a client; TFTP has no options, so 512-byte blocks, with block numbers wrapping for a file past 32 MiB, which no test has done; WebSocket's a client only.
 
 **Limits.** The virtio driver polls, as all of virtio does, so the thread wakes every `CONFIG_NET_POLL_INTERVAL_MS` for as long as there's a device, and latency is about that, and what can come in is 8 frames per wake-up. §7.61's controllers interrupt as well, which wakes the thread at once, but it still looks every interval. `NET_MAX_CONTEXTS` sockets of each kind, each with its buffers all the time: with defaults that's about 130 KiB for TCP. Random numbers for sequence numbers, ports, DHCP and DNS IDs are `hermes::random`'s, which isn't cryptographic and is only as good as what seeded it, and a board with no entropy source seeds it with the clock: that's what RFC 6528 is meant to defend against, and without a real source it doesn't. Nothing here guards against an attacker who can see the traffic but TLS (§7.37), which is TCP only, and only for what's written to use it. A socket's `Event` is `FAILED` once and for ever, with what went wrong said by the next call. ICMP errors are never acted on, so a host saying a port is unreachable to UDP goes unheard, and TCP finds out by timing out. A neighbour that's stopped answering stays believed until its 60 s are up, as this has only "known" and "being asked", where RFC 4861 has reachability confirmation. Cortex-M0 can't have any of it, for want of both RAM and CAS. `native_sim` has only loopback, as it has no simulated Ethernet device, and a flood there would prove nothing, as time only passes when every thread is asleep.
 
@@ -2733,7 +2740,7 @@ list (`obj_core`). Then what can be asked about a thread (`thread::name`, `stack
 (`thread::dynamic`), and refusing a mutex wait that could never end (`CONFIG_MUTEX_DEADLOCK_DETECT`).
 
 **Slices that aren't all the same.** `CONFIG_TIMESLICE_PRIORITY` exempts the urgent, and `CONFIG_TIMESLICE_PER_THREAD` gives a thread or a level its own length and a thread a function to call as
-its slice ends. Neither is available with SMP, where each CPU keeps its own clock and goes by one length. A thread's slice starts over each time it gets the CPU back, as Zephyr's
+its slice ends. With SMP too since §7.70, each CPU charging its own thread's own length. A thread's slice starts over each time it gets the CPU back, as Zephyr's
 does, so **a more urgent thread that wakes more often than the slice is long stops those below it from ever taking turns**. Their tests found that the hard way: `join` looks once a tick, so workers below main never gave way.
 
 **Things to do to a thread.** `Thread::set_priority` changes a thread's own priority, by `base_priority` and `pi::propagate`, so lowering a thread that's holding a mutex someone's waiting on
@@ -2747,7 +2754,7 @@ and it's then at that item's priority until it's done, so that it can be preempt
 straight on to the most urgent left, before anything else below it runs.
 
 **ISO-TP and Modbus.** `isotp` is on the loopback CAN controller, two threads in one image, so it's only ever met itself. `net::modbus` is Modbus TCP on the sockets of §7.27, behind `CONFIG_MODBUS`, with both ends in
-one image. `kcore::modbus` has the specification's worked examples and RTU's CRCs. RTU has nothing on a serial line to talk to, and its 3.5-character gap isn't kept by anything yet, so it's *model*. Modbus TCP has since met pymodbus, both ways round: §7.42.
+one image. `kcore::modbus` has the specification's worked examples and RTU's CRCs. RTU had nothing on a serial line to talk to when this was written. Since then `MODBUS_SERIAL` puts it on one, with its 3.5-character gap, and it has met pymodbus both ways round, as Modbus TCP has: §7.82 and §7.42.
 
 **How this came to be here.** Most of this section's work was done twice, without either knowing, and the two were reconciled at the merge: where both had something, the one with the stronger tests stayed.
 
@@ -2927,7 +2934,7 @@ handler. The kernel has `hermes::uart`, `hermes::rtio` and the iodevs.
 
 | Zephyr | Hermes | Kconfig | Label | Against |
 |---|---|---|---|---|
-| `uart_irq_*`, `uart_irq_callback_set` | `UartIrq`, `Port::irq_driven` | `UART_INTERRUPT_DRIVEN` | *runs* | A handler of a test's own, echoing lines, and under the asynchronous API, on 22 boards |
+| `uart_irq_*`, `uart_irq_callback_set` | `UartIrq`, `Port::irq_driven` | `UART_INTERRUPT_DRIVEN` | *runs* | A handler of a test's own, echoing lines, and under the asynchronous API, on 30 boards |
 | `uart_tx`, `uart_tx_abort`, `uart_rx_enable`, `uart_rx_buf_rsp`, `uart_rx_disable`, `uart_callback_set` | `Port::tx`, `tx_abort`, `rx_enable`, `rx_buf_rsp`, `rx_disable`, `set_callback` | `UART_ASYNC_API` | *runs* | PL011, NS16550 by memory and by port, CMSDK, SiFive and Cadence, as each board's console, with the runner writing down the line |
 | `spi_pl022` with `CONFIG_SPI_PL022_INTERRUPT` | The same | `SPI_PL022_INTERRUPT` | *runs* | QEMU's PL022 on MPS2, in loopback and with its NOR chips |
 | `subsys/rtio`: queues, chains, transactions, priorities, the mempool, multishot, cancelling | `kcore::rtio`, `hermes::rtio` | `RTIO` | *runs* | 39 boards, over the simulated buses |
@@ -3664,15 +3671,14 @@ with QEMU forwarding a host port to the guest's DHCP address: unknown group, unk
 an image, one whose SHA-256 is wrong, erasing the revert's image.
 
 The client on the other end, `tools/mcumgr`, is from Zephyr's SMP documentation and RFC 8949 on Python's standard library, with its
-own tests against the RFC's appendix, and works as a command-line tool against a pty or UDP. It's the one stranger here for SMP: no
-third-party MCUmgr client (`mcumgr`, `smpclient`, `smpmgr`) is on this host, so it's never been run against one, and the server has
-never met Zephyr's.
+own tests against the RFC's appendix, and works as a command-line tool against a pty or UDP. It's by the same hand as the server, which
+has since met smpclient as well, a client that isn't: §7.82. The server has never met Zephyr's own, `mcumgr`.
 
 **What isn't here.** Swap using move, overwrite-only, direct-XIP and multi-image are *absent*: one image, swapped through scratch,
 and run from RAM. Encrypted images, ECDSA and RSA signatures, `SEC_CNT` enforcement (it's carried and hashed, not compared),
 hardware rollback counters, measured boot and the shared-data boot record are *absent*. MCUmgr's filesystem, shell, statistics and
-settings groups, image slot info, SMP over Bluetooth or shell, and `"err"` group errors are *absent*. DFU over USB (`USB_DFU_CLASS`)
-has no USB device to run on: *absent*. The threat model is §7.37's, plus: anyone who can write flash can't make the bootloader run
+settings groups came with §7.76, SMP over DTLS with §7.69, and DFU over USB with §7.77. Image slot info, SMP over Bluetooth or shell,
+and `"err"` group errors are *absent*. The threat model is §7.37's, plus: anyone who can write flash can't make the bootloader run
 what the key's holder didn't sign, or an older version with `MCUBOOT_DOWNGRADE_PREVENTION`; they can always erase it, and nothing here
 stops a debugger, a fault injected into the check, or the build machine.
 
@@ -4399,7 +4405,7 @@ read-only, and 1 for function 7, which the PLC hasn't got. Then the image's clie
 and discrete inputs from pymodbus's server, writes a register, three registers and a coil, which pymodbus checks with its own
 client, and is refused a register past the end. The client gained the function codes it hadn't had for that, held on the host to
 the standard's own examples for coils, discrete inputs, input registers and single writes. Modbus TCP is *runs*, against pymodbus,
-on four boards; RTU is still *model*.
+on four boards, and so is RTU since §7.82, on three.
 
 **What mutations found.** `ci/mutation_test.py` has 49 mutations under `ptp:`, `gptp:`, `opcua:` and `modbus:`, and one of the
 tap peer, and each is caught. Only one survived the first time: BMCA's comparison with
@@ -4502,7 +4508,7 @@ rest.
   SenML-JSON and text, with objects 0, 1, 3 and 3303, against Leshan, by slirp and through the modem.
 - *Model*: none of it is a model of a device: the modem is simulated, and labelled as ours wherever it's used. What
   the simulator doesn't do, no test does: real modems' URCs at odd moments, their quirks, power and reset lines.
-- *Absent*: DTLS, so LwM2M's security modes other than NoSec, and CoAPS; bootstrap; queue mode, SMS binding, Send,
+- *Absent*: LwM2M's security modes other than NoSec, and a PSK by DTLS since §7.69; bootstrap; queue mode, SMS binding, Send,
   composite operations, Create and Delete; LwM2M-JSON, CBOR and SenML-CBOR; block-wise transfer, so a read must fit
   in one datagram of 1152 bytes; PPP as the end that authenticates, PPP's server side, IPV6CP, Van Jacobson
   compression, multilink, callback, LCP's Max-Failure; CMUX's advanced option, flow control by FCon and FCoff, and
@@ -6258,7 +6264,7 @@ every domain given the same ASID, as above. `docs/safety/fmea.toml` has seven of
 **Limits.**
 - Every page bypasses the cache, as at reset, so `CPU_HAS_DCACHE` stays unset, as before.
 - No modules, as above.
-- No SMP, as QEMU has no SMP Xtensa machine, so `USERSPACE` with `SMP` doesn't arise. Core dumps (§7.54) are of kernel faults,
+- No SMP, which isn't written for Xtensa, though QEMU's machines take `-smp 4`, so `USERSPACE` with `SMP` doesn't arise. Core dumps (§7.54) are of kernel faults,
   as before: a user fault ends its thread, and a fault paging sees to returns.
 - A `simcall` buffer of more than two pages may still find a page in the middle missing from the TLB.
 
@@ -6363,8 +6369,9 @@ started from: that's not this.
 
 **Mutations**, in `ci/mutation_test.py` as `user-smp:`: the shootdown not sent, on each of the three boards; a CPU's domain
 switch recorded as CPU 0's in `domain`; a CPU's map recorded in the next CPU's slot in `mmu.rs`; a shootdown answered without
-loading the new root; a hart answering with its old PMP entries; and a user fault ended in two holds of the lock. All eight
-are caught. The safety case has them as `FM-MPU-09` and `FM-MPU-10`, for the new requirements `HRM-MPU-009` (domains stay apart
+loading the new root; a hart answering with its old PMP entries; and a user fault ended in two holds of the lock. Seven
+are caught, and the last wasn't when it was looked at again: the hold wasn't needed, and is gone (§7.82). The thread leaves
+by the next lock taken, `hermes_pick_switch`'s own, whose `leave_if_ended` switches with it held. The safety case has them as `FM-MPU-09` and `FM-MPU-10`, for the new requirements `HRM-MPU-009` (domains stay apart
 across CPUs) and `HRM-MPU-010` (a domain's change is in force on every CPU when it returns).
 
 **What it costs when it's off.** Without `SMP`, `tell_others` and the shootdown are compiled out, `discard` frees at once as
@@ -6767,7 +6774,7 @@ QEMU's USB core, its xHCI and libusbredirparser are the third parties in between
 | | Where | Kconfig | Against |
 |---|---|---|---|
 | The device: descriptors, chapter 9, the control pipe, endpoints, halts and toggles | `hermes_kcore::usbd::{device, desc}`, `hermes::usbd` | `USB_DEVICE_STACK_NEXT`, `USBD_THREAD_STACK_SIZE` | QEMU's usb-redir and xHCI and the host of §7.44; the host side's own class drivers on the virtual bus |
-| A virtual bus in the image: the device's controller and the host's | `hermes_kcore::usbd::host`, `hermes::usbd::virtual_bus` | `UDC_DRIVER`, `UDC_VIRTUAL`, `UHC_VIRTUAL` | Itself, on 41 boards |
+| A virtual bus in the image: the device's controller and the host's | `hermes_kcore::usbd::host`, `hermes::usbd::virtual_bus` | `UDC_VIRTUAL`, `UHC_VIRTUAL` | Itself, on 41 boards |
 | usbredir's usb-host, on a UART | `hermes_kcore::usbd::usbredir`, `hermes::usbd::usbredir` | `UDC_USBREDIR`, `UDC_USBREDIR_RX_SIZE`, `UDC_USBREDIR_BUFFER_SIZE` | QEMU 10.1.5's `usb-redir` and libusbredirparser 0.15 |
 | CDC ACM, as a `Uart` | `hermes_kcore::usbd::cdc_acm`, `hermes::usbd::cdc_acm` | `USBD_CDC_ACM_CLASS`, `USBD_CDC_ACM_RX_SIZE`, `USBD_CDC_ACM_TX_SIZE` | The host stack's `USBH_CDC_ACM`, through usb-redir |
 | HID: a keyboard, boot and report protocol | `hermes_kcore::usbd::hid`, `hermes::usbd::hid` | `USBD_HID_SUPPORT`, `USBD_HID_IN_BUF_COUNT` | The host stack's `USBH_HID` and SeaBIOS, through usb-redir |
@@ -6905,7 +6912,9 @@ device sends, so the IN endpoint's halt before a short CSW never comes up throug
 packets, so CDC ACM's zero-length packet after a full one is never needed; and the virtual host's wait after a NAK only spares the
 CPU, as the device's thread, more urgent, gets in anyway. Each of the first two is caught on the host instead.
 
-`USBD_SHELL`'s `usbd status` is built by `ci/lint.sh`, and no test runs it.
+`USBD_SHELL`'s `usbd status` is typed and read by `tests/usbd:shell`, before a host on the virtual bus has configured the
+device and after. It can't be had with usbredir's controller, whose UART's interrupts don't go with the shell's console
+input, so its line for that one's counts is gone (§7.82).
 
 ### 7.65 ivshmem, IPM and the IPC service, between two machines on one memory
 
@@ -7045,7 +7054,7 @@ case where the ring has gone round twice, so that the elements it would read aga
 caught only by the Python host: a remote that says it used a whole buffer for a short message, which Hermes's own
 host takes, as it only checks a header against what's said to be there.
 
-`IVSHMEM_SHELL`'s `ivshmem` is built by `ci/lint.sh`, and no test runs it.
+`IVSHMEM_SHELL`'s `ivshmem` is typed and read by `tests/ivshmem:shell`, one machine that rings its own doorbell (§7.82).
 
 ### 7.66 Network protocols, round 2: multicast groups, mDNS and DNS-SD, DHCPv6, and poll, select and getaddrinfo in C
 
@@ -7066,7 +7075,7 @@ servers for C's sockets.
 | DHCPv6: IA_PD | the same | the same | a server here, its messages by scapy's DHCPv6 layers | *runs*, against our own server |
 | DHCPv6: rebinding, the lease ending, NoBinding, Request given up on | the same | the same | | *model* |
 | `poll`, `select`, a nonblocking `connect`, `SO_ERROR`, `getaddrinfo` | `lib/c/src/posix/{poll, netdb, socket}.rs` | `ZVFS_POLL`, `ZVFS_POLL_MAX`, `ZVFS_SELECT` | Python's servers and Linux's TCP, dnsmasq for names | *runs* |
-| DTLS, TLS 1.2, `LWM2M_DTLS_SUPPORT` | | | | *absent* |
+| DTLS, TLS 1.2, `LWM2M_DTLS_SUPPORT` | | | | *absent* then; they run since §7.69 |
 
 **The link.** slirp drops multicast and has no DHCPv6, so all of this is on §7.42's tap device: the run moves into a
 user and network namespace of its own (`tools/qemu_runner/tap_peer.py`), where it can make `tap0` with no privileges,
@@ -8545,11 +8554,11 @@ round's on its mesh API, on Renode's nRF52840s beside Hermes's.
 | Lower transport: unsegmented and segmented access messages, Segment Acknowledgments, retransmission, giving up | `mesh::transport`, `mod.rs` | | Zephyr's AppKey Add to Hermes (2 segments) and Hermes's Composition Data Status to Zephyr (3), and Zephyr's to Hermes's provisioner; segments both ways over two relays | runs; loss, a receiver gone *model* |
 | Upper transport: application and device keys, AID, SZMIC | the same | | Zephyr, each way | runs |
 | Advertising beside scanning, for the bearer | `ll.rs` | | Zephyr's scanners hearing Hermes's, and Hermes's hearing theirs | runs |
-| PB-ADV: links, transactions, segments and their FCS, acknowledgments, retransmission | `mesh::pb_adv` | `BT_MESH_PB_ADV` | Zephyr's provisioner, and Zephyr's device | runs |
+| PB-ADV: links, transactions, segments and their FCS, acknowledgments, retransmission | `mesh::pb_adv` | | Zephyr's provisioner, and Zephyr's device | runs |
 | Provisioning as a device: ECDH P-256, AES-CMAC (algorithm 0), no OOB or static OOB, both confirmations checked | `mesh::prov` | `BT_MESH_PROVISIONEE` | Zephyr's `mesh_provisioner` | runs; static OOB, a wrong confirmation, reflections *model* |
 | Provisioning as a provisioner, and the Configuration Client | `mesh::prov`, `mesh::access` | `BT_MESH_PROVISIONER` | Zephyr's `mesh` sample | runs |
-| Configuration Server: AppKey Add, Composition Data, Model App Bind, Subscription Add, Publication Set, Default TTL, Relay, Beacon, Node Reset | `mesh::access` | | Zephyr's provisioner's AppKey Add, Composition Data Get and binds | runs; Subscription Add, Default TTL, Relay and Node Reset *model*; Publication Set and Beacon Set built, untested |
-| Health Server: faults, attention, period | the same | | Hermes's provisioner, its attention set on the host | model; faults and period untested |
+| Configuration Server: AppKey Add, Composition Data, Model App Bind, Subscription Add, Publication Set, Default TTL, Relay, Beacon, Node Reset | `mesh::access` | | Zephyr's provisioner's AppKey Add, Composition Data Get and binds | runs; Subscription Add, Default TTL, Relay, Node Reset, Publication Set's address, key and TTL, and Beacon Set *model*; a publication's period, which is refused, and its retransmission *absent* |
+| Health Server: faults, attention, period | the same | | Hermes's provisioner, its attention and period set on the host | model; no fault is ever had, or tested |
 | Generic OnOff Server and Client: Get, Set, Set Unacknowledged, Status, TID | the same | | Zephyr's app's client and server, each way | runs |
 | Secure network beacons sent, every 10 s | `mod.rs` | | their network ID, IV index and authentication checked on the host | model |
 | IV Update, Key Refresh, Friend, Low Power, GATT bearer and proxy, PB-GATT, virtual addresses, vendor models, heartbeat, settings, Private beacons, SAR configuration, OOB but static | | | | absent: see the end |
@@ -8640,7 +8649,9 @@ key it may use, the device key for configuration and an application key it's bou
 address it has. The Configuration Server answers AppKey Add, Composition Data Get (page 0: CID, PID, VID, CRPL,
 features and its SIG models), Model App Bind, Model Subscription Add, Model Publication Set, Default TTL, Relay and
 Beacon Get and Set, and Node Reset, with the specification's status codes; the Configuration Server and Client can't
-be bound. The Health Server has no faults, and keeps its attention timer and period. The Generic OnOff Server takes
+be bound. The Health Server has no faults, ever, and says so; it keeps its attention timer, and a period that changes
+nothing, as it never sends Health Current Status. A publication's period is refused, as Zephyr refuses it for a model that has nothing to publish by the clock, and
+its retransmission is taken and not acted on. The Generic OnOff Server takes
 Get, Set and Set Unacknowledged, a repeat of a TID from the same source to the same destination within 6 s answered
 but not done again, and publishes its state on a change if it has a publication; a transition time and delay are
 taken but not waited for. The Configuration and Generic OnOff Clients send and report what's answered.
@@ -9026,7 +9037,7 @@ against models: `kernel/dfu/src/groups_tests.rs`. `mgmt::answer` is now what fra
 Errors are Zephyr's `MGMT_ERR_*` in `rc`, as for the other groups (§7.38). `tools/mcumgr`'s client has the groups
 now, written from the same documentation; `tools/net_peer/mcumgr_peer.py` drives every command over UDP through
 hostfwd, with hashlib's SHA-256 and zlib's CRC-32 to check what the device says, and `tests/net:mcumgr_groups`, on
-the four virtio boards, checks the uploaded file as its own FAT has it. No third-party SMP client is installed. The
+the four virtio boards, checks the uploaded file as its own FAT has it. smpclient does the same groups since §7.82. The
 image management group's `slot info`, the OS group's other commands, the log and crash groups, and SMP version 2's
 group errors are *absent*.
 
@@ -9086,8 +9097,9 @@ says they load; `linux_host.py` boots it beside the device (`usbredir_peer.Devic
 says `LINUX: PASS` and the device has said what's expected of it. Nothing of Linux is fetched: the kernel, its
 modules and its headers are the host's. A host without them, `/lib/modules/<release>/vmlinuz` and its modules, or,
 for the loopback's test, kernel-devel's headers to build `usbtest` against, or a host program a script runs, has
-the test print `SKIP: <what's missing>` and pass: there's no convention in the tree for a test whose prerequisite
-is the host's (Leshan's tests need Java, and fail without it), and none of these can be had otherwise. KVM is used
+the test print `SKIP: <what's missing>` and pass, as none of these can be had otherwise (Leshan's tests need Java, and
+fail without it). A run that's to show something refuses that with `HERMES_NO_SKIP=1`, and then it fails: §7.82. In a
+container, whose running kernel's files are elsewhere, it's the newest kernel installed that's booted. KVM is used
 where `/dev/kvm` is there, TCG where it isn't. What is fetched, by sha256, is built here, so that the build needs
 nothing of the host but its C compiler: dfu-util 0.11 and libusb 1.0.27, both from their source, libusb's Linux
 backend (usbfs and netlink) linked into dfu-util; Linux v7.2.15's `tools/usb/testusb.c`; and its
@@ -9190,7 +9202,7 @@ What Linux turned up, which §7.64's host never had:
 | usbredir: more INs than slots, an OUT behind them | *runs*, against Linux's `cdc_acm` | `linux_acm`: 8 slots, 16 reads waiting, 50 lines echoed |
 | DFU: wDetachTimeOut, no image, a block past the control pipe, dfuMANIFEST-WAIT-RESET's reset | *model* | kcore's tests |
 | DFU's dfuDNBUSY | *absent* | Blocks are written before DFU_GETSTATUS is answered |
-| Loopback: testusb's test 24, writes unlinked from a queue | *absent* | It hangs; not looked into |
+| Loopback: testusb's test 24, writes unlinked from a queue | *runs*, against Linux's `usbtest` on QEMU's EHCI | `linux_testusb_unlink`. On its xHCI it never ends, by QEMU's doing (§7.82) |
 | Isochronous endpoints: loopback's third pair, UAC2 (`USBD_AUDIO2_CLASS`) | *absent* | Neither the device stack nor the usbredir bridge carries them (§7.64); QEMU's `usb-redir` does, by its iso streams, which the bridge refuses. UAC2 needs that first |
 | DWC2 as a host on rpi_4b (`UHC_DWC2`) | *absent* | QEMU's `raspi4b` has a `dwc2-usb` with a USB bus a `usb-kbd` can go on, so it could run; not done in this round |
 
@@ -9316,12 +9328,9 @@ serial port. Its timer is the generic timer, at the 8 MHz of the SoC's system co
   says is always to be set; the reference clock undivided, UBIR 15 and UBMR for the rate. A byte says in its own word whether
   it came with an error; an overrun is USR2's ORE, written to clear it. Polled, and by RRDY's interrupt, as the shell
   has it, which runs. Driven by interrupts both ways (`UART_INTERRUPT_DRIVEN`), `tests/drivers/uart:irq_driven`'s echo
-  runs on it, a target of its own. The asynchronous API (`UART_ASYNC_API`) isn't had: built for it, `async_api`,
-  `tests/rtio:uart` and `samples/serial_rtio` lost a 200-byte line on QEMU's model. QEMU's model takes up to 32 bytes from
-  its chardev at a time; the cause wasn't found, as Fedora's QEMU has none of `imx_serial`'s trace events, and DREN's
-  level interrupt in place of RRDY's lost it the same way. So `UART_ASYNC_API` depends on the UARTs it's been shown on,
-  not this one, and the board isn't in `UART_IRQ_BOARDS`: that's open. QEMU's model ignores the rate, and nothing makes it
-  report an error: those are unchecked.
+  runs on it. The asynchronous API (`UART_ASYNC_API`) lost a 200-byte line when this was written, and runs since §7.82,
+  which has why: `async_api`, `tests/rtio:uart` and `samples/serial_rtio`. QEMU's model ignores the rate, and nothing
+  makes it report an error: those are unchecked.
 - Zephyr's `a53/smp` target, on two A53s started by PSCI's CPU_ON, *absent*: tried, and the first CPU's SMC came back
   to its own EL3, where nothing was. It needs the port to be its own Trusted Firmware at EL3, holding the second CPU
   and releasing it on CPU_ON, which isn't written.
@@ -9377,7 +9386,7 @@ kernel puts a socket under it.
 | SSH server and shell | `SSH_SERVER`, `SSH_SHELL` | `hermes_crypto::ssh`, `hermes::shell::ssh`, `SSH_SERVER`, `SSH_PORT` | OpenSSH 10.0's `ssh` | *runs* |
 | SSH client | `SSH_CLIENT` | | | *absent* |
 | WireGuard | `WIREGUARD` | `hermes_crypto::wireguard`, `hermes::net::wireguard`, `WIREGUARD` | Linux 7.2's own, in a user namespace | *runs* |
-| LoRaWAN 1.0.3, class A, EU868 | `LORAWAN`, `LORAWAN_REGION_EU868` | `hermes_crypto::lorawan`, `hermes::lorawan`, `LORAWAN` | a network server written here in Python from the specification | *model* |
+| LoRaWAN 1.0.3, class A, EU868 | `LORAWAN`, `LORAWAN_REGION_EU868` | `hermes_crypto::lorawan`, `hermes::lorawan`, `LORAWAN` | a network server written here in Python from the specification, the MAC on the host and all of it on boards, over a modelled radio | *model* |
 | QUIC, HTTP/3 | `QUIC`, `HTTP_SERVER_VERSION_3` | | | *absent* |
 
 **ALPN** comes first, as h2 over TLS needs it. Both versions, both ends: a client offers its list in ClientHello; a
@@ -9519,8 +9528,9 @@ the check.
   after; class A's windows, RX1 after the JoinAccept's RxDelay or JOIN_ACCEPT_DELAY1, RX2 a second later.
 
 `hermes::lorawan` (`LORAWAN`) has it join and send over a `Radio` an application gives, sleeping until each window. No
-emulator here has a LoRa radio, so that half is only compiled, and LoRaWAN is *model*: `//kernel/crypto:lorawan_ns_test`
-has the MAC talk, over a modelled radio of lines with times on them, to `tools/lorawan_ns`, a network server written here in
+emulator here has a LoRa radio, so LoRaWAN is *model*, by two tests. `tests/lorawan` (§7.82) runs that half on three
+boards, with a radio that's lines on the second UART and a far end that has a window hear a frame only if it opened in time
+by the board's own clock. `//kernel/crypto:lorawan_ns_test` has the MAC alone talk, over a modelled radio of lines with times on them, to `tools/lorawan_ns`, a network server written here in
 Python from the specification with the cryptography package's AES and CMAC, which a downlink only reaches if it starts in
 one of the device's windows. It joins (and the server refuses the same JoinRequest again), is echoed, has a confirmed
 downlink and acknowledges it, has its confirmed uplink acknowledged, takes LinkADRReq and answers it, asks for ADRACK after
@@ -9735,10 +9745,9 @@ interrupt. A fault with interrupts masked still panics (`DEMAND_PAGING_ALLOW_IRQ
 S-mode (§7.72), and so paging for user mode there. One kernel lock is the only lock, and the store has one thread in it
 at a time, so two CPUs' faults take turns at the pager and at the store, though not at clearing a fresh frame. Code
 written to a page and then made executable is synchronized by the CPU that did it; where the architecture doesn't carry
-that to the others, as that to the others, as RISC-V's `fence.i` is a hart's own, nobody asks them, which QEMU, having no instruction cache to
-go stale, can't show. The other harts aren't told of a new mapping, which without paging has no fault path to find the entry
-in: a RISC-V hart that remembered the page as absent, as the architecture lets it and QEMU doesn't, would panic. And a
-`map_phys` that runs out of tables half way takes back what it had mapped without telling the other CPUs.
+that to the others, as RISC-V's `fence.i` is a hart's own, nobody asks them, which QEMU, having no instruction cache to
+go stale, can't show. Two shootdowns that were missing here, for a RISC-V hart that remembers a page as absent and for a
+`map_phys` that runs out of tables, are §7.82's.
 
 #### A C++ runtime
 
@@ -10039,6 +10048,168 @@ being on. `PS2`, which Zephyr leaves to the application to turn on, is on by def
 **Mutations:** `ci/mutation_test.py extras:`, 184 of them: 64 for the 8042, keyboard and mouse, 68 for AHCI, 52 for
 the TPM and the TIS, each against the model, QEMU, or both.
 
+### 7.82 What was claimed, made true
+
+A sweep of what this and ZEPHYR_PORT.md said against what the tree did, in five parts: text that was out of date, symbols
+nothing read, code no image had, defects left open, and labels of *runs* whose other end was written by the same hand. It
+adds little; what it found is below. Where something hasn't been shown it says so.
+
+**Symbols.** `MODEM_PIPE` is what `hermes::modem::pipe` is built by, and its users select it. `UDC_DRIVER` was set by hand
+in every configuration and read by nothing, and is gone: there's a symbol for each of the two controllers. `BT_MESH_PB_ADV` was always on and is gone, as
+PB-ADV is the only bearer there is. `THREAD_LOCAL_STORAGE` meant something other than Zephyr's and is
+`THREAD_LOCAL_VALUES`.
+
+**In an image at last.**
+
+- *LoRaWAN's windows*, `hermes::lorawan`, on three boards (`tests/lorawan`, §7.79). Any frame in RX1 closed RX2, another
+  device's too, which LoRaWAN 1.0.3 §3.3.3 has only for a frame of the device's own. `send` now also says whether the
+  uplink was acknowledged and whether the downlink wants to be. A window is open for eight symbols of its data rate's: at
+  SF12 the 100 ms there were are three, and a radio takes about five to find a preamble. The far end calls a window too
+  short for that a defect, and one that wasn't opened for something sent, but not one that a slow host made late. MAC
+  commands on port 0 are done and no longer handed to the application as a payload. Still *model*: the radio is lines on a
+  UART.
+- *`smf`'s parent states and `bitarray`*, in `tests/kernel/objects:libs`. ZEPHYR_PORT.md had `bitarray` as `hermes`'s, and
+  it couldn't be reached from there: only `kcore::mem_blocks` had it.
+- *`usbd status` and `ivshmem`*, the two shell commands only lint had built, typed at an image. `usbd status` had a line
+  for the counts of usbredir's controller, which no image can have, as that UART's interrupts and the shell's console
+  input exclude each other; the line is gone.
+- *Mesh's Publication Set, Beacon Set and Health period*, on the host, *model*. Publishing couldn't be ended without a key:
+  Publication Set to the unassigned address (4.2.2.1) was refused if its other field named one the node hadn't. And its
+  status repeated what was asked for, and it took a key the model wasn't bound to. Now it's as Zephyr's `cfg_srv.c`
+  answers: what's set, zeros where nothing is or on an error, and an error for a key that isn't bound, a friend's
+  credentials, a period, and configuration's own models. A TTL there isn't goes unanswered.
+- *NVMe's test* wrote a pattern whose seed only reached the lowest byte of a word, and kept the highest: blocks that were to
+  differ were the same, so one written over another would have passed. The same lines were in five other storage tests.
+  And it took whatever interrupt mode the driver ended in; it now asserts the one its devicetree asked for.
+
+**Defects.**
+
+- *The i.MX UART's asynchronous API* lost a long line (§7.78) because of what an overrun was taken for. URXD's OVRRUN
+  marks the last place of a full FIFO, whether or not anything was lost; USR2's ORE says that something was. The driver
+  took the first for the second and gave up receiving on a FIFO that was merely full. An overrun is both. `async_api`,
+  `tests/rtio:uart` and `samples/serial_rtio` run on the board, as on the other 29 with the interrupt-driven API. No test
+  shows a real overrun there: QEMU's model never sets ORE for data that's come, so that one is still reported is *read,
+  not run*.
+- *`testusb`'s test 24* queues writes and takes two back, and hung. The device has taken every packet by then, and Linux's
+  own log has it wait for the writes behind the two for ever: it stops the endpoint to take one out, and QEMU 10.1.5's
+  xHCI, which has read the whole queue ahead, drops all of it, says where the first was, and goes on past the rest. (QEMU's
+  source has a FIXME there, that data might be lost.) Nothing here can put that right, and on QEMU's EHCI the test
+  passes: `tests/usbd:linux_testusb_unlink`.
+- *A user fault that ends its thread in two holds of the lock* was a mutation nothing caught, as what it removes isn't
+  needed: whoever would start or reap the thread, on another CPU, or on Cortex-M in an interrupt that comes before the
+  switch, finds by `still_leaving` that it's on its stack still. So the outer hold is gone, and its mutation with it: the
+  one of `still_leaving` is `smp:`'s, and `tests/smp` catches it.
+- *An interrupt could start again the thread it had come in on*, on the stack it was about to go back to, as `still_leaving`
+  asked only of other CPUs, and with one CPU of none. `Thread::kill` and `start` in one handler did it anywhere, and on
+  Cortex-M a handler that only starts what has finished did, if it came between a user thread's fault, or a thread's own
+  end, and PendSV, which then saved registers the user thread had chosen over the pc and xPSR the new one was to start
+  with, in privileged mode. An ended thread is now on its stack until its CPU has switched away, whoever asks (§7.25).
+  `tests/user:user_restart` has both, with an interrupt raised in the middle of each fault, `user_restart_refused` the handler
+  that can't wait, and `tests/kernel/threads` a thread that ends with an interrupt pending.
+- *Two of §7.80's shootdowns.* RISC-V lets a hart remember that a page was absent, so a new mapping is now told to the
+  others there, once for each call. And a `map_phys` that runs out of tables half way tells them once of what it takes
+  back. With demand paging a new page is still told to nobody, as a hart that's behind faults and is put right, except where
+  a fault is the end: `MapFlags::LOCK`, which `map_stack` is, tells the others once on RISC-V, and `pin` tells them
+  everywhere, as another CPU can also have the page from before it was first written to. A user's buffer that a system
+  call writes to with interrupts masked is forgotten by the CPU that does it. *Model:* QEMU's TLB keeps no absent entries,
+  walks the tables again before it reports a fault, and nobody uses the address, so `tests/mm:shootdowns` and
+  `shootdowns_paging` count the requests each CPU was sent, and that's all they show. The user's buffer is *read, not run*.
+
+**Strangers.** Each of these ran against a peer in `tools/` written for the test from the same documents by the same
+hand. Now it runs against someone else's as well. Python's are pinned in `third_party/python/requirements.txt` by the
+hashes of wheels alone, as a source archive's `setup.py` would run here; the archives' hashes were there too, and
+`requirements_test` finds one that's back. Those that aren't fetched are the host's: README.md lists its packages.
+A test that hasn't its dnsmasq, chronyd, pppd or Linux kernel says `SKIP:` and which, and passes, so a run where that
+would be taken for a pass, `ci/test.sh` among them, sets `HERMES_NO_SKIP=1` and has it fail. The container's list of
+packages hasn't been built with, nor has a test run in one: the newest kernel being booted there has a host test alone.
+
+| What | Against | What it found |
+|---|---|---|
+| DNS, and the DHCPv4 client | dnsmasq, `tests/net:dns_stranger` | Nothing |
+| SNTP | chronyd, `tests/net:sntp_stranger` | Nothing |
+| MQTT 3.1.1 | amqtt's broker and client, `tests/net:mqtt_stranger` | Messages thrown away |
+| CoAP | aiocoap's server, `tests/net:coap_stranger` | A block taken for the whole |
+| WebSocket | `websockets`, `tests/net:websocket_stranger` | The rest of a text message called bytes; two closes |
+| PPP | pppd and `ppp_async` in §7.77's Linux machine, `tests/cellular:linux_ppp_*` | The far end's MRU not told to the stack |
+| Modbus RTU | pymodbus's client and server on a pseudo-terminal, `tests/modbus:rtu_*` | There was nothing to run |
+| MCUmgr by UDP and the console | smpclient, `tests/boot:smpclient_*`, `tests/net:mcumgr_stranger` | A setting's `max_size` never answered |
+| CDC ACM, HID, mass storage devices | Linux's `cdc_acm`, `usbhid` and `hid-generic`, `usb-storage` and `vfat`, `tests/usbd:linux_{acm,hid,msc}` | A disk no big read or write got through |
+
+- *MQTT.* A message that came while the client waited for an acknowledgment of its own was acknowledged and dropped,
+  which is at-least-once broken. It now stays in the buffer, unacknowledged, until `receive` hands it over. If the
+  buffer fills with them while something's being waited for, the oldest is let go, unacknowledged, and `missed` counts it.
+  It's gone then: a broker doesn't send it again on that connection, where it stays one of those in flight, and sessions
+  are clean. And a message whose acknowledgment couldn't be written in time was taken out of the buffer and never
+  reported. The message is now handed over, and the acknowledgment goes when it can. A message at QoS 2, which the client
+  never asks for, was acknowledged as if at QoS 1, and is a protocol error.
+- *CoAP.* aiocoap sends the first kilobyte of a longer body with Block2, whose odd number says that whoever doesn't
+  understand it is to reject the answer (RFC 7252 §5.4.1). The client passed over every option and returned the kilobyte
+  as all there was. Now it's `RequestError::Option`, with the option's number and the answer's code, so that a 4.13 with
+  Block1, a request too long for the server, isn't taken for an answer too long for this end. A Block2 that says it's the
+  first block and the last is the whole answer. Block-wise transfer itself is still *absent*.
+- *WebSocket.* The continuations of a text message were reported as bytes; and a client that had said it was closing
+  answered the server's answer with a second close. The first showed against `websockets`; the second was found by reading,
+  and our own peer now looks for it. A server that closes first was answered, and then answered again by `close`, and
+  data could still be sent: it's said once, and what's sent after is refused. While this end waits for its own close to be
+  answered it goes on answering pings, as RFC 6455 §5.5.2 has it.
+- *A packet that time runs out on part way*, found by reading. MQTT's client and WebSocket's put the next one after what
+  had gone of it, which the other end takes for the rest. What's left is now kept, and goes before anything else, and
+  answers this end owes, such as a pong or a close, are put behind it once each (`net::stream::Outgoing`). What's come is
+  read meanwhile: the other end can be the one that's waiting, for what it's said to be read. `TlsStream` kept its rest,
+  but wouldn't read until it had gone, so two ends that both had more to say than TCP takes stood still until time ran
+  out, each time. While there's something still to go, a read looks every 20 ms for room for it. HTTP/2's client began a
+  frame again if a `finish` that had timed out was called again. A Modbus TCP client whose request got no answer took
+  that, when it came, for the next one's, so there is no next one: it's to connect again. `tests/net:mqtt_stream`,
+  `websocket_stream` and `http2_stream` have a stream that stops where it's told to, and `tls_stream` has both ends on
+  loopback, with one of them not reading.
+- *What reading meanwhile brought to light*, by reading again. A TLS write filled the buffer to its last byte, so a peer's
+  KeyUpdate that asked for this end's, read with that still to go, ended the connection, and a close with it full was never
+  said. A write now leaves room for both. The answer is owed once however often it's asked for, and goes before any more data,
+  as RFC 8446 §4.6.3 has it. TLS 1.2's warning that there's no renegotiation is left out where it would take the alert's
+  room. HTTP/2 had what TLS had: neither end read while it had something to send. Now each sends what there's room for, reads
+  what's come, and looks again, and asks a service for a piece of a body only once there's room for all of it, so for none
+  of it twice. A server still sends the rest of its answer to a client that's said all it has to. `finish` forgot which
+  answers it had if time ran out just after, and waited for them again. What's not done: `Client::request`, with too much
+  still to go for its headers, waits for that without reading, as it has nobody to give an answer to. A WebSocket's close
+  that can't be answered, the far end having gone, is a close and not an error.
+- *PPP.* pppd asked for no more than 576 bytes at a time. LCP agreed, and the stack went on sending 1500, which the link
+  dropped. The interface's MTU now follows the far end's MRU. That stopped at 576 at first, or 1280 with IPv6 built in,
+  though this link has no IPV6CP and carries only IPv4: now it goes as low as LCP does, 128, and pppd asks for 296.
+  The first runs stopped dead part way, every one of them on arm64 with others beside it, and that was the test's: QEMU's
+  PL011 waits inside the guest's write for its socket to have room, and the relay between the two machines (§7.64's
+  `usbredir_peer.py`) waited for that QEMU to read. It no longer waits for either.
+- *Modbus RTU* was frames and a CRC with nothing to put them on a line. `hermes::modbus_serial::Line` (`MODBUS_SERIAL`) is a
+  unit that answers, and one that asks, over any pipe: frames end at three and a half characters' quiet. The tests say
+  300 baud, for that quiet, 128 ms, to be longer than a busy host's pauses. A line that's never quiet, which pymodbus
+  doesn't make and a pipe in the client's test does, is given up on at the caller's deadline. A request waits for the
+  quiet as well, from when the last one sent has gone, which matters when that was to every unit and nobody answers. A
+  pipe doesn't say when its last byte is on the wire, so it's taken to have sent none by the time the write returns, which
+  is twice what a UART needs. Another unit's answer is passed over, and the one asked waited for. QEMU's line has no
+  speed, and pymodbus tells frames by what's in them, so those three are seen on a pipe of the test's own, which
+  keeps when each frame was given to it: *model*, and nobody has looked at the gap on a wire. A 16550 keeps up to eight
+  characters to itself, longer than the quiet below 57600 baud, so with this built it interrupts for each
+  (`UART_NS16550_RX_EACH`), as `tests/modbus:each_byte` reads from QEMU's. The PL011's FIFO is off, and the CMSDK UART has none.
+  ASCII mode, RS-485's driver enable and the serial-only functions are *absent*.
+- *MCUmgr.* A client that asks for more of a setting than there can be is told how much that is, by `max_size` in the
+  answer, as Zephyr documents and smpclient reads. It wasn't said. smpclient took everything else as it was: uploads,
+  tests, confirms, hashes, statistics and the shell, though all of it is answered with SMP 1's `rc` (§7.76).
+- *Mass storage.* Linux reads and writes up to 240 blocks of a disk at a time, and usbredir's controller had room for 32:
+  a longer write was refused and a longer read ended in an error, and Linux reset the device until it gave the disk up. The
+  host stack, the only one to have used it, asks for 16. `UDC_USBREDIR_BUFFER_SIZE` is by default what Linux needs
+  where there's a disk. The device's own code was right, and so was all of CDC ACM and HID.
+- *TCP, read and not run*, while looking for PPP's stop: an ACK on a segment outside the receive window is passed over
+  with the segment, where RFC 9293 §3.10.7.4 would have it taken when the window is shut. The other end's next ACK makes
+  it good, so it costs time and not data. It's as it was.
+- *What the strangers do that they shouldn't*, which the tests allow for by name: amqtt 0.12.2 sends whoever connects
+  what's kept for anyone's subscription, before they've asked, and passes messages on at the subscriber's QoS and not the
+  lower of the two; pymodbus 3.16.2's server answers for units it hasn't got, and its client says nothing of answers it
+  didn't ask for, so the peer counts the bytes on the line itself.
+
+**Mutations:** `ci/mutation_test.py sweep:`, 84 of them: 6 for a thread that's ended and still on its stack, 7 for
+LoRaWAN, 7 for mesh, 6 for the shootdowns, 14 for Modbus, 5 for MQTT, 11 for WebSocket, 4 for what those two share, 5 for
+CoAP, 7 for TLS, 6 for HTTP/2, 2 for PPP, and 1 each for MCUmgr, the i.MX UART, a disk's transfers and the relay.
+`user-smp:` has lost the one nothing caught.
+
 ## 8. Physical boards
 
 None yet. The nearest are the real boards of §7.47, §7.62 and §7.78, built for the boards themselves and run on Renode's models of their SoCs and QEMU's of whole boards.
@@ -10291,9 +10462,8 @@ contract early, and x86_64 has the most complicated boot.
 
 ## 16. Implementation status
 
-The test suite is 2,617 targets, and passes from a clean clone in the `ci/Containerfile`
-image. The GitHub Actions workflow itself has not yet run on GitHub, since the repository
-has no remote. Nothing has run on physical hardware.
+The test suite passed from a clean clone in the `ci/Containerfile` image when it was 2,617 targets. The
+GitHub Actions workflow itself has not yet run on GitHub. Nothing has run on physical hardware.
 
 | Phase (§12) | State |
 |---|---|
@@ -10359,7 +10529,7 @@ has no remote. Nothing has run on physical hardware.
 - **A clean container found what a developer machine hid**: a missing `libstdc++`.
 
 Beyond those targets, `ci/config_matrix.sh` runs them with features turned off, and
-`ci/mutation_test.py` breaks each of 712 protections and behaviours and checks that a test fails.
+`ci/mutation_test.py` breaks each of over 3,100 protections and behaviours, one at a time, and checks that a test fails.
 
 ### What the merged paging and DMA work found
 
@@ -10463,12 +10633,13 @@ Each of these passed every test on its own branch, and only showed up in the ful
 - QEMU's EEPROMs have no pages or write cycle, and it's only its model of the PL061 that's met the GPIO driver.
 - Sensor triggers have only come from simulated ports, whose callbacks run in the thread that moved the line,
   and only from emulators of the parts. Their timestamps are as fine as the kernel's tick.
-- PCI support covers bus 0 and INTx isn't routed: the IOAPIC driver does edge-triggered, active-high pins only.
-  Masking one of those at the controller while its device has something to say can lose the interrupt: an edge
+- PCI's INTx isn't routed by the walk of §7.28 or by the virtio drivers of the time, which look on bus 0: a node in the devicetree
+  says where the slot's line comes in. The IOAPIC driver does edge-triggered, active-high pins only, which QEMU's lines suit and a
+  board's level-triggered, shared ones wouldn't. Masking one of those at the controller while its device has something to say can lose the interrupt: an edge
   that comes while masked doesn't count, and the device's line stays up with no new one. The same was seen on the
   16550 under QEMU's PLIC. Have the device stop interrupting instead.
 - Barriers, bus mastering's effect, and non-coherent DMA can't be verified under QEMU. There's no IOMMU, so virtio's
-  checks catch bugs and corruption, not a malicious device. `virtio-console`, `lan9118` and `e1000e` aren't built.
+  checks catch bugs and corruption, not a malicious device. `virtio-console` isn't built.
 - Watchdogs: the 6300ESB's first stage isn't used, a CMSDK callback runs in an NMI, and the simulated one can't
   catch a `loop {}`, as virtual time needs kernel activity. RTCs work in whole seconds of UTC.
 - Timer accuracy is only checked against other QEMU timers on the same host clock. x86's kernel clock is the TSC,
@@ -10523,7 +10694,8 @@ Each of these passed every test on its own branch, and only showed up in the ful
   need threads. Task watchdog callbacks run in the timer interrupt with the kernel lock held. Its hardware watchdog
   runs on real devices, but only a missed feed by stopped interrupts is tested, not by a stalled channel.
 - `Arch::cycle_count` returns 0 on QEMU's M3, whose `timing` falls back to SysTick. The DWT path has never run.
-- Tracing covers switches, interrupts and markers, with no CTF or host decoder.
+- `hermes::tracing`'s own ring covers switches, interrupts and markers. CTF adds semaphores and mutexes, with decoders on the host
+  (§7.76), and none of Zephyr's other hooks.
 
 ### Limits of storage and files
 
@@ -10587,7 +10759,7 @@ Each of these passed every test on its own branch, and only showed up in the ful
 **Ports and drivers:**
 - x86_64: the APIC timer's rate is taken from the devicetree rather than calibrated.
 - Everything of Zephyr's that's tied to a SoC Hermes has no port to, which is most of its drivers, and whole
-  classes QEMU can't exercise here, such as USB's device side and wireless.
+  classes no emulator here can exercise, such as Wi-Fi. `ZEPHYR_PORT.md` lists them, each with what stops it.
 - The `exit` mechanisms are hard-coded to the QEMU machines.
 - Only x86_64 Linux hosts are supported: for `native_sim`, and in the `repository_set`.
 

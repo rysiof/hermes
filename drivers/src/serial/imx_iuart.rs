@@ -4,8 +4,10 @@
 //! It's reset by UCR2's SRST, which reads back set when the reset's done; then 8 data bits, no parity, one stop
 //! bit, both ways on, CTS ignored and UCR3's RXDMUXSEL, which the manual says is always to be set on this part. The
 //! baud rate is the reference clock, the root clock divided by UFCR's RFDIV, over 16 times UBMR+1 over UBIR+1. A
-//! byte read says in its own bits whether it came with an error, and an overrun is USR2's ORE, cleared by writing
-//! it, which is said with the next byte read.
+//! byte read says in its own bits whether it came with an error. An overrun is USR2's ORE, cleared by writing it: the
+//! FIFO was full and what came next was thrown away. URXD's OVRRUN isn't that, for all its name: it marks what's in the
+//! last place of a full FIFO, whether or not anything came after it, so it only says where in the stream an overrun was,
+//! if there was one.
 
 use super::Uart;
 use hermes_dt::chosen::console as node;
@@ -79,17 +81,23 @@ impl ImxIuart {
         self.write(offset, if on { value | bits } else { value & !bits });
     }
 
-    /// The next byte, if one has come, and whether it came with an error, which drops it. An overrun, which lost a
-    /// byte before it, is cleared, and the byte is good.
+    /// Whether something was lost straight after the byte that came as `word`, which is then said no more.
+    fn overrun(&self, word: u32) -> bool {
+        let lost = word & URXD_OVRRUN != 0 && self.read(USR2) & USR2_ORE != 0;
+        if lost {
+            self.write(USR2, USR2_ORE);
+        }
+        lost
+    }
+
+    /// The next byte, if one has come, and whether it came with an error, which drops it. An overrun, which lost what
+    /// came after it, is cleared, and the byte is good.
     fn take(&self) -> Option<(u8, bool)> {
         if self.read(USR2) & USR2_RDR == 0 {
             return None;
         }
         let word = self.read(URXD);
-        let overrun = word & URXD_OVRRUN != 0;
-        if overrun {
-            self.write(USR2, USR2_ORE);
-        }
+        self.overrun(word);
         let error = word & URXD_ERR != 0 && word & (URXD_FRMERR | URXD_BRK | URXD_PRERR) != 0;
         Some((word as u8, error))
     }
@@ -186,8 +194,7 @@ mod irq {
                     } else {
                         None
                     };
-                    if word & URXD_OVRRUN != 0 {
-                        self.write(USR2, USR2_ORE);
+                    if self.overrun(word) {
                         buf[count] = word as u8;
                         return (count + 1, Some(RxStop::Overrun));
                     }

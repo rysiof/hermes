@@ -55,6 +55,10 @@ pub const MAX_RECORD: usize = MAX_FRAGMENT + RECORD_OVERHEAD;
 /// What sealing adds to what's sent at most: a header, and TLS 1.3's content type and tag, or TLS 1.2's
 /// explicit nonce and tag.
 const SEAL_OVERHEAD: usize = 5 + 8 + 16;
+/// An alert's record at most, and TLS 1.3's of a KeyUpdate. What's written leaves room for one of each in `tx`, and a
+/// KeyUpdate for the alert, so that a peer which takes nothing for a while can still be answered, and be told why it's over.
+const ALERT_RECORD: usize = 2 + SEAL_OVERHEAD;
+const KEY_UPDATE_RECORD: usize = 5 + 4 + 1 + 1 + 16;
 
 const CONTENT_CHANGE_CIPHER_SPEC: u8 = 20;
 const CONTENT_ALERT: u8 = 21;
@@ -653,6 +657,8 @@ struct Core<'a> {
     peer_closed: bool,
     /// Whether this end has sent close_notify, or a fatal alert.
     closed: bool,
+    /// The peer's asked for this end's keys to move on, and they haven't since.
+    update_owed: bool,
     /// The application protocol ALPN agreed on, in TLS 1.3.
     alpn: Option<&'a [u8]>,
     /// For tests of the other end: a Finished that's wrong, though sealed as it should be.
@@ -789,6 +795,10 @@ impl v12::Flight for StreamFlight<'_, '_> {
     }
 
     fn warn(&mut self, alert: Alert) -> Result<(), TlsError> {
+        // Nobody has to say it, and the alert that ends the connection may want the room.
+        if self.out.buffer.len() - *self.out.length < 2 * ALERT_RECORD {
+            return Ok(());
+        }
         self.out.record12(self.write.tls12(), CONTENT_ALERT, None, |writer| {
             writer.u8(1)?;
             writer.u8(alert.code())
@@ -1035,6 +1045,7 @@ impl<'a> Core<'a> {
             certificate_requested: None,
             peer_closed: false,
             closed: false,
+            update_owed: false,
             alpn: None,
             #[cfg(test)]
             wrong_finished: false,
@@ -1093,7 +1104,7 @@ impl<'a> Core<'a> {
             (State::ServerWaitFinished, FINISHED) if SERVER => self.server_finished(message, body),
             // Tickets are only for resumption, which isn't done here.
             (State::Connected, NEW_SESSION_TICKET) if self.is_client() => Ok(false),
-            (State::Connected, KEY_UPDATE) => self.key_update(body, out),
+            (State::Connected, KEY_UPDATE) => self.key_update(body),
             _ => Err(TlsError::Sent(Alert::UnexpectedMessage)),
         }
     }
@@ -1142,7 +1153,7 @@ impl<'a> Core<'a> {
         }
     }
 
-    fn key_update(&mut self, body: &[u8], out: &mut Out<'_>) -> Result<bool, TlsError> {
+    fn key_update(&mut self, body: &[u8]) -> Result<bool, TlsError> {
         let mut reader = Reader::new(body);
         let requested = reader.u8()?;
         reader.finish()?;
@@ -1154,9 +1165,8 @@ impl<'a> Core<'a> {
         *read = schedule::next_traffic_secret(read);
         let keys = RecordKeys::new(suite, read);
         self.read = Keys::Tls13(keys);
-        if requested == 1 {
-            self.send_key_update(false, out)?;
-        }
+        // One answer does for as many as ask before there's room for it (RFC 8446 §4.6.3).
+        self.update_owed |= requested == 1;
         Ok(true)
     }
 
@@ -1171,6 +1181,7 @@ impl<'a> Core<'a> {
         *write = schedule::next_traffic_secret(write);
         let keys = RecordKeys::new(suite, write);
         self.write = Keys::Tls13(keys);
+        self.update_owed = false;
         Ok(())
     }
 }
@@ -1280,6 +1291,27 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
         let count = count.min(self.tx_length);
         self.tx.as_mut().copy_within(count..self.tx_length, 0);
         self.tx_length -= count;
+        self.answer_key_update();
+    }
+
+    /// Whether `tx` has room for a KeyUpdate, and for an alert after it.
+    fn has_room_for_key_update(&self) -> bool {
+        self.tx.as_ref().len() - self.tx_length >= KEY_UPDATE_RECORD + ALERT_RECORD
+    }
+
+    /// Moves this end's keys on if the peer's asked for that, once there's room to say so. Application data written until
+    /// then has no room either.
+    fn answer_key_update(&mut self) {
+        let core = &mut self.core;
+        if !core.update_owed || core.closed || core.state != State::Connected || !self.has_room_for_key_update() {
+            return;
+        }
+        let mut out = Out {
+            buffer: self.tx.as_mut(),
+            length: &mut self.tx_length,
+        };
+        // It has the room, which is all it can want for.
+        let _ = self.core.send_key_update(false, &mut out);
     }
 
     /// Where bytes from the network go, then to be told of with `received`. Empty if there's no room until
@@ -1344,7 +1376,8 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
             State::Connected if !self.core.closed => {}
             _ => return Err(TlsError::Closed),
         }
-        let room = self.tx.as_ref().len().saturating_sub(self.tx_length + SEAL_OVERHEAD);
+        let reserved = SEAL_OVERHEAD + KEY_UPDATE_RECORD + ALERT_RECORD;
+        let room = self.tx.as_ref().len().saturating_sub(self.tx_length + reserved);
         let count = room.min(MAX_FRAGMENT).min(data.len());
         if count == 0 {
             return Ok(0);
@@ -1365,13 +1398,17 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
         Ok(count)
     }
 
-    /// Moves this end's keys on, and if `ask_peer`, asks the peer to do the same with its own.
+    /// Moves this end's keys on, and if `ask_peer`, asks the peer to do the same with its own. `TooBig` is that `outgoing` has
+    /// no room for that until some of it's gone.
     pub fn update_keys(&mut self, ask_peer: bool) -> Result<(), TlsError> {
         if self.core.state != State::Connected || self.core.closed {
             return Err(self.error().unwrap_or(TlsError::Closed));
         }
         if self.core.v12.is_some() {
             return Err(TlsError::Unsupported);
+        }
+        if !self.has_room_for_key_update() {
+            return Err(TlsError::TooBig);
         }
         let mut out = Out {
             buffer: self.tx.as_mut(),
@@ -1433,6 +1470,7 @@ impl<'a, B: AsRef<[u8]> + AsMut<[u8]>, const SERVER: bool> Connection<'a, B, SER
                 Err(error) => return Err(self.fail(error)),
             }
         }
+        self.answer_key_update();
         Ok(())
     }
 

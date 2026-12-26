@@ -1,0 +1,20 @@
+# Where the memory is, the board's devicetree says; the rest is the same on each.
+<_ hermes:~$ 
+> ivshmem
+< hermes:~$ ivshmem
+< IVshmem up and running:
+<~   Shared memory: 0x[0-9a-f]+ of size 1048576 bytes
+<   Peer id: 0
+<   Notification vectors: 2
+<   Rings: 0
+> test ring
+< hermes:~$ test ring
+> ivshmem
+< hermes:~$ ivshmem
+< IVshmem up and running:
+<~   Shared memory: 0x[0-9a-f]+ of size 1048576 bytes
+<   Peer id: 0
+<   Notification vectors: 2
+<   Rings: 1
+> test done
+< hermes:~$ test done

@@ -15,6 +15,17 @@ config UART_NS16550_PIO
 	default y
 	depends on DT_HAS_HERMES_NS16550_PIO_ENABLED
 
+config UART_NS16550_RX_EACH
+	bool "An NS16550 interrupts for each byte it receives"
+	depends on UART_NS16550 || UART_NS16550_PIO
+	default y if MODBUS_SERIAL
+	help
+	  Without this it does for 8 of the 16 its FIFO holds, or for fewer once
+	  nothing has come for as long as four characters take. That's an eighth
+	  of the interrupts, but whoever goes by how long the line has been quiet
+	  finds a frame's middle quiet, at speeds where 8 characters take longer
+	  than what ends one: with Modbus RTU, below 57600 baud.
+
 config UART_PL011
 	bool "ARM PL011 UART"
 	default y
@@ -1001,15 +1012,11 @@ config UHC_XHCI
 	  Command and event rings, slots, contexts and a transfer ring for each
 	  endpoint, with interrupter 0 by MSI on x86 and INTx elsewhere.
 
-config UDC_DRIVER
-	bool "USB device controllers"
-	help
-	  What a USB device stack runs on. Nothing in QEMU is a device
-	  controller for a guest, so there are two of Hermes's own below.
+# What a USB device stack runs on. Nothing in QEMU is a device controller for a guest, so there are two of
+# Hermes's own. Zephyr has UDC_DRIVER around them, which would build nothing here by itself.
 
 config UDC_VIRTUAL
-	bool "A virtual device controller, with a bus in the image"
-	depends on UDC_DRIVER
+	bool "A virtual USB device controller, with a bus in the image"
 	help
 	  Zephyr's udc_virtual: the device's packets taken from a bus in the
 	  same image, for UHC_VIRTUAL's host to drive.
@@ -1022,8 +1029,8 @@ config UHC_VIRTUAL
 	  that its class drivers drive the device's classes in one image.
 
 config UDC_USBREDIR
-	bool "A device controller whose bus is usbredir's protocol, on a UART"
-	depends on UDC_DRIVER && UART_INTERRUPT_DRIVEN && !UDC_VIRTUAL
+	bool "A USB device controller whose bus is usbredir's protocol, on a UART"
+	depends on UART_INTERRUPT_DRIVEN && !UDC_VIRTUAL
 	help
 	  The device as a usbredir usb-host, on the UART chosen as
 	  hermes,usbredir-uart: QEMU's usb-redir in another machine, reading
@@ -1037,12 +1044,15 @@ config UDC_USBREDIR_RX_SIZE
 
 config UDC_USBREDIR_BUFFER_SIZE
 	int "The largest usbredir packet either way, with its headers"
+	default 122906 if USBD_MSC_CLASS
 	default 16448
 	depends on UDC_USBREDIR
 	help
 	  A bulk transfer longer than this, less its 26 bytes of headers, is
-	  refused. The host stack's are 8 KiB at most; QEMU joins several of a
-	  host's into one when it can.
+	  refused, and one the device has more for ends in an error. There are
+	  two of these. The host stack's are 8 KiB at most; QEMU joins several
+	  of a host's into one when it can. Linux's usb-storage moves up to
+	  240 blocks of a disk at a time.
 
 config UDC_USBREDIR_PENDING
 	int "IN transfers the guest can have waiting at once"
@@ -1477,7 +1487,7 @@ config UART_INTERRUPT_DRIVEN
 config UART_ASYNC_API
 	bool "Serial ports' asynchronous API"
 	depends on MULTITHREADING
-	depends on UART_PL011 || UART_NS16550 || UART_NS16550_PIO || UART_CMSDK || UART_SIFIVE || UART_XLNX_PS || UART_STELLARIS
+	depends on UART_PL011 || UART_NS16550 || UART_NS16550_PIO || UART_CMSDK || UART_SIFIVE || UART_XLNX_PS || UART_STELLARIS || UART_MCUX_IUART
 	depends on !CONSOLE_INPUT
 	select UART_INTERRUPT_DRIVEN
 	help
@@ -1485,8 +1495,6 @@ config UART_ASYNC_API
 	  swapped as each fills, with an idle timeout: Zephyr's uart_tx,
 	  uart_rx_enable and the rest. The idle timeout is a kernel timer, so this
 	  needs threads.
-	  Not on the i.MX UART, where a 200-byte line was lost on QEMU's
-	  model and the cause wasn't found: section 7.78 of docs/DESIGN.md.
 
 config SPI_PL022_INTERRUPT
 	bool "PL022 transactions moved by its interrupt"

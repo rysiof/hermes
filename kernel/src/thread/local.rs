@@ -1,7 +1,8 @@
-//! A value per thread. Zephyr's `THREAD_LOCAL_STORAGE` is the compiler's: a `__thread` variable is an
-//! offset from a register the context switch sets. `#[thread_local]` isn't in stable Rust, so this is the
-//! shape that is: one value per slot of the thread table, created the first time a thread looks, which
-//! costs each access the kernel lock to find out who's asking, and no switch anything.
+//! A value per thread, by `THREAD_LOCAL_VALUES`. Zephyr's `THREAD_LOCAL_STORAGE` is something else, the
+//! compiler's: a `__thread` variable is an offset from a register the context switch sets. `#[thread_local]`
+//! isn't in stable Rust, so this is the shape that is: one value per slot of the thread table, created the
+//! first time a thread looks, which costs each access the kernel lock to find out who's asking, and no
+//! switch anything.
 //!
 //! ```ignore
 //! static LAST_ERROR: ThreadLocal<Cell<i32>> = ThreadLocal::new(|| Cell::new(0));

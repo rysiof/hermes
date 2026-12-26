@@ -32,6 +32,7 @@ import frame_peer
 import log_decode
 import net_peer
 import power_cut
+import host_tools
 import tap_peer
 import serial_peer
 import echo_peer
@@ -1189,6 +1190,9 @@ def main():
         help="Run in a namespace with a tap device, which QEMU's arguments take as tap0, and this program on it.",
     )
     parser.add_argument("--tap-peer-arg", action="append", default=[], help="An argument for the tap peer.")
+    parser.add_argument(
+        "--host-program", action="append", default=[], help="A program of the host's this can't do without: see host_tools.py."
+    )
     parser.add_argument("--serial-peer", help="A script for the far end of a serial line or network: see serial_peer.py.")
     parser.add_argument("--serial-peer-arg", action="append", default=[], help="What the serial peer is told.")
     parser.add_argument("--serial-peer-data", action="append", default=[], help="A file the serial peer is given.")
@@ -1241,6 +1245,9 @@ def main():
     )
     parser.add_argument("--host-peer-arg", action="append", default=[])
     args = parser.parse_args()
+    lacking = host_tools.missing(args.host_program)
+    if lacking:
+        return host_tools.without(lacking)
     if args.scenario:
         return run_scenario(args)
     if args.can_peer and not can_peer.inside():

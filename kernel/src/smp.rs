@@ -31,6 +31,13 @@ pub(crate) fn online_mask() -> CpuMask {
     ONLINE.load(Ordering::Acquire)
 }
 
+/// How many times other CPUs have asked `cpu` to forget what its TLB has, since the start. An emulator's TLB
+/// never keeps what this is for, so a test of who's told of a change counts the asking.
+#[cfg(any(CONFIG_USERSPACE, CONFIG_MM))]
+pub fn shootdowns_asked_of(cpu: usize) -> u32 {
+    shootdown::asked_of(cpu)
+}
+
 /// What a CPU does each time round while it spins for a lock, with interrupts masked: answering what
 /// the CPU holding the kernel's lock may be waiting for, which an interrupt can't bring it now. That's a
 /// [`shootdown`]: without this, a CPU spinning for the lock and the CPU holding it, waiting for the
@@ -62,6 +69,10 @@ pub(crate) mod shootdown {
     /// How many times each CPU has been asked, and how many it's answered.
     static ASKED: [AtomicU32; CPUS] = [const { AtomicU32::new(0) }; CPUS];
     static ANSWERED: [AtomicU32; CPUS] = [const { AtomicU32::new(0) }; CPUS];
+
+    pub(super) fn asked_of(cpu: usize) -> u32 {
+        ASKED[cpu].load(Ordering::Relaxed)
+    }
 
     /// Under the lock: asks each of `cpus`, then waits for all of them.
     pub(crate) fn others(cpus: CpuMask) {

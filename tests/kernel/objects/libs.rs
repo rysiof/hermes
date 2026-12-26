@@ -4,7 +4,55 @@
 #![no_std]
 #![no_main]
 
-use hermes::{base64, cobs, getopt, hash, hash_map, hex, json, min_heap, rb, timeutil, utf8, uuid, winstream};
+use hermes::smf::{Flow, Smf, State};
+use hermes::{
+    base64, bitarray, cobs, getopt, hash, hash_map, hex, json, min_heap, rb, timeutil, utf8, uuid, winstream,
+};
+
+/// What the machine below did, a letter for each action.
+struct Log {
+    text: [u8; 24],
+    length: usize,
+    lit: bool,
+}
+
+fn did(sm: &mut Smf<Log>, what: u8) {
+    let log = &mut sm.data;
+    log.text[log.length] = what;
+    log.length += 1;
+}
+
+// A lamp that's off, or on in one of two colours: ON is entered through its first colour, RED.
+static OFF: State<Log> = State::new().entry(|sm| did(sm, b'o')).run(|sm| {
+    if sm.data.lit {
+        sm.set_state(&ON);
+    }
+    Flow::Handled
+});
+static ON: State<Log> = State::new()
+    .entry(|sm| did(sm, b'N'))
+    .run(|sm| {
+        did(sm, b'n');
+        if !sm.data.lit {
+            sm.set_state(&OFF);
+        }
+        Flow::Handled
+    })
+    .exit(|sm| did(sm, b'X'))
+    .initial(&RED);
+static RED: State<Log> = State::new()
+    .entry(|sm| did(sm, b'R'))
+    .run(|sm| {
+        sm.set_state(&BLUE);
+        Flow::Handled
+    })
+    .exit(|sm| did(sm, b'r'))
+    .parent(&ON);
+static BLUE: State<Log> = State::new()
+    .entry(|sm| did(sm, b'B'))
+    .run(|_| Flow::Propagate)
+    .exit(|sm| did(sm, b'b'))
+    .parent(&ON);
 
 hermes::ktest! {
     fn base64_cobs_and_hex() {
@@ -74,6 +122,40 @@ hermes::ktest! {
         let mut out = [0; 4];
         assert_eq!(stream.read(&mut at, &mut out).lost, 2);
         assert_eq!(&out, b"cdef");
+    }
+
+    // Runs that cross words, which an allocator of blocks would find.
+    fn bits_in_regions() {
+        let mut bits = bitarray::BitArray::<3>::new(70);
+        assert_eq!(bits.alloc(30), Ok(0));
+        assert_eq!(bits.alloc(36), Ok(30));
+        assert_eq!(bits.alloc(5), Err(bitarray::BitArrayError::NoSpace));
+        assert_eq!(bits.alloc(4), Ok(66));
+        assert_eq!(bits.popcount(), 70);
+        assert_eq!(bits.free(29, 36), Ok(()));
+        assert_eq!(bits.free(29, 1), Err(bitarray::BitArrayError::WrongState));
+        assert_eq!((bits.test(28), bits.test(64), bits.test(65)), (Ok(true), Ok(false), Ok(true)));
+        assert_eq!(bits.popcount_region(28, 38), Ok(2));
+        assert_eq!(bits.test(70), Err(bitarray::BitArrayError::OutOfRange));
+        assert_eq!(bits.alloc(36), Ok(29));
+    }
+
+    // Function pointers in statics that point at each other, which a small target's linker has to place.
+    fn a_state_machine_with_a_parent_state() {
+        let mut lamp = Smf::new(Log { text: [0; 24], length: 0, lit: false });
+        lamp.set_initial(&OFF);
+        assert_eq!(lamp.run_state(), 0);
+        lamp.data.lit = true;
+        for _ in 0..3 {
+            assert_eq!(lamp.run_state(), 0);
+        }
+        lamp.data.lit = false;
+        assert_eq!(lamp.run_state(), 0);
+        assert!(lamp.is_in(&OFF) && !lamp.is_in(&ON));
+        lamp.set_terminate(-3);
+        assert_eq!(lamp.run_state(), -3);
+        // Off; on, through red; blue without leaving on; on's own run twice, the second of them turning it off.
+        assert_eq!(&lamp.data.text[..lamp.data.length], b"oNRrBnnbXo");
     }
 
     fn json_with_floats_on_a_cpu_that_may_have_none() {

@@ -14,7 +14,8 @@
 
 extern crate alloc;
 
-use super::stream::ByteStream;
+use super::Deadline;
+use super::stream::{ByteStream, LOOK_AGAIN_MS};
 use crate::time::Timeout;
 use alloc::boxed::Box;
 use alloc::vec;
@@ -60,6 +61,8 @@ struct Session {
     connection: Box<Conn>,
     rx: Box<[u8]>,
     rx_length: usize,
+    /// The peer has said all it's going to.
+    ended: bool,
     chunk: Box<[u8]>,
 }
 
@@ -84,51 +87,108 @@ impl Session {
             connection,
             rx: vec![0; RX].into_boxed_slice(),
             rx_length: 0,
+            ended: false,
             chunk: vec![0; CHUNK].into_boxed_slice(),
         })
     }
 
     /// Sends all that's waiting to go.
     fn flush<S: ByteStream>(&mut self, stream: &mut S, timeout: Timeout) -> Result<(), Http2StreamError<S::Error>> {
-        let out = self.connection.outgoing();
-        if out.is_empty() {
-            return Ok(());
+        let deadline = Deadline::new(timeout);
+        // Counted as it goes, so that a frame time runs out on is gone on with, and not begun again.
+        while !self.connection.outgoing().is_empty() {
+            let count = stream
+                .write(self.connection.outgoing(), deadline.remaining())
+                .map_err(Http2StreamError::Io)?;
+            self.connection.sent(count);
         }
-        let count = out.len();
-        stream.write_all(out, timeout).map_err(Http2StreamError::Io)?;
-        self.connection.sent(count);
         Ok(())
     }
 
-    /// Reads what there is, waiting up to `timeout`, and takes in what's whole of it: whether anything came.
-    fn pump<S: ByteStream>(
+    /// As `flush`, of what there's room for at the moment.
+    fn flush_some<S: ByteStream>(&mut self, stream: &mut S) -> Result<(), Http2StreamError<S::Error>> {
+        match self.flush(stream, Timeout::NoWait) {
+            Err(Http2StreamError::Io(error)) if S::is_timeout(error) => Ok(()),
+            other => other,
+        }
+    }
+
+    /// Whether there's room for `want` bytes of a body in one frame, once what's waiting has gone as far as it can.
+    fn has_room<S: ByteStream>(&mut self, stream: &mut S, want: usize) -> Result<bool, Http2StreamError<S::Error>> {
+        if self.connection.data_room() < want {
+            self.flush_some(stream)?;
+        }
+        Ok(self.connection.data_room() >= want)
+    }
+
+    /// Waits up to `timeout` for something to change: for more from the peer, which is taken in, or for the last of what's
+    /// waiting to go. Neither holds up the other, as the peer can be taking nothing until what it's said has been read.
+    fn turn<S: ByteStream>(
         &mut self,
         stream: &mut S,
         handler: &mut impl Handler,
         timeout: Timeout,
-    ) -> Result<bool, Http2StreamError<S::Error>> {
-        let count = match stream.read(&mut self.rx[self.rx_length..], timeout) {
-            Ok(0) => return Err(Http2StreamError::Closed),
-            Ok(count) => count,
-            Err(error) if S::is_would_block(error) => return Ok(false),
-            Err(error) => return Err(Http2StreamError::Io(error)),
-        };
-        self.rx_length += count;
-        self.take(handler)?;
-        Ok(true)
+    ) -> Result<(), Http2StreamError<S::Error>> {
+        let deadline = Deadline::new(timeout);
+        loop {
+            // While there's something to go it's room for that which is waited for, as a long body wants it soonest.
+            let was_going = !self.connection.outgoing().is_empty();
+            let left = match self.flush(stream, deadline.at_most(LOOK_AGAIN_MS).remaining()) {
+                Ok(()) => None,
+                Err(Http2StreamError::Io(error)) if S::is_timeout(error) => Some(error),
+                Err(error) => return Err(error),
+            };
+            // There may be whole frames here that the output had no room to answer.
+            if self.take(handler)? {
+                return Ok(());
+            }
+            if self.ended || self.rx_length == RX {
+                // There's nothing more to read, or no room for it until some of the output's gone.
+                match left {
+                    Some(error) if deadline.passed() => return Err(Http2StreamError::Io(error)),
+                    None if self.ended && was_going => return Ok(()),
+                    None if self.ended => return Err(Http2StreamError::Closed),
+                    _ => continue,
+                }
+            }
+            let limit = if was_going {
+                Timeout::NoWait
+            } else {
+                deadline.remaining()
+            };
+            match stream.read(&mut self.rx[self.rx_length..], limit) {
+                Ok(0) => {
+                    // That's all from the peer, which may still be reading.
+                    self.ended = true;
+                    if was_going && left.is_none() {
+                        return Ok(());
+                    }
+                }
+                Ok(count) => {
+                    self.rx_length += count;
+                    self.take(handler)?;
+                    return Ok(());
+                }
+                Err(error) if S::is_timeout(error) && was_going && left.is_none() => return Ok(()),
+                Err(error) if S::is_timeout(error) && left.is_some() && !deadline.passed() => {}
+                Err(error) => return Err(Http2StreamError::Io(error)),
+            }
+        }
     }
 
-    /// Takes in what's whole of what's come, answering as it goes.
-    fn take<E>(&mut self, handler: &mut impl Handler) -> Result<(), Http2StreamError<E>> {
-        loop {
+    /// Takes in what's whole of what's come, answering as it goes: whether there was any.
+    fn take<E>(&mut self, handler: &mut impl Handler) -> Result<bool, Http2StreamError<E>> {
+        let before = self.rx_length;
+        // Taking less than a whole frame's worth means more has to come, or the output's full.
+        while self.rx_length > 0 && self.connection.outgoing().len() <= TX / 2 {
             let taken = self.connection.receive(&self.rx[..self.rx_length], handler)?;
             self.rx.copy_within(taken..self.rx_length, 0);
             self.rx_length -= taken;
-            // Taking less than a whole frame's worth means more has to come, or the output's full.
-            if taken == 0 || self.connection.outgoing().len() > TX / 2 {
-                return Ok(());
+            if taken == 0 {
+                break;
             }
         }
+        Ok(self.rx_length != before)
     }
 }
 
@@ -230,7 +290,6 @@ pub fn serve<S: ByteStream>(
     };
     let mut outgoing: [Option<Outgoing>; STREAMS] = [None; STREAMS];
     loop {
-        session.flush(stream, idle)?;
         // Heads for what's ready.
         for at in 0..STREAMS {
             let id = side.ready[at];
@@ -284,7 +343,8 @@ pub fn serve<S: ByteStream>(
             while going.offset < going.length {
                 let window = session.connection.send_window(going.stream).max(0) as usize;
                 let want = CHUNK.min(going.length - going.offset).min(window);
-                if want == 0 {
+                // All that's asked of the service has room to go, so that none of it's asked for twice.
+                if want == 0 || !session.has_room(stream, want)? {
                     break;
                 }
                 let count = side
@@ -296,7 +356,6 @@ pub fn serve<S: ByteStream>(
                     .send_data(going.stream, &session.chunk[..count], last)?;
                 going.offset += sent;
                 progressed |= sent > 0;
-                session.flush(stream, idle)?;
                 if sent == 0 || count == 0 {
                     break;
                 }
@@ -305,15 +364,17 @@ pub fn serve<S: ByteStream>(
                 *slot = None;
             }
         }
-        session.flush(stream, idle)?;
         let waiting = outgoing.iter().any(Option::is_some) || side.ready.iter().any(|id| *id != 0);
-        if !waiting && session.connection.peer_goaway().is_some() {
+        if !waiting && session.connection.peer_goaway().is_some() && session.connection.outgoing().is_empty() {
             return Ok(side.stats);
         }
         let timeout = if progressed { Timeout::NoWait } else { idle };
-        match session.pump(stream, &mut side, timeout) {
-            Ok(_) => {}
-            Err(Http2StreamError::Closed) if !waiting => return Ok(side.stats),
+        match session.turn(stream, &mut side, timeout) {
+            Ok(()) => {}
+            Err(Http2StreamError::Io(error)) if progressed && S::is_timeout(error) => {}
+            Err(Http2StreamError::Closed) if !waiting && session.connection.outgoing().is_empty() => {
+                return Ok(side.stats);
+            }
             Err(error) => return Err(error),
         }
     }
@@ -410,12 +471,10 @@ impl<'b, S: ByteStream> Client<'b, S> {
             session,
             requests: [None; STREAMS],
         };
-        client.session.flush(&mut client.stream, timeout)?;
-        let mut nobody = Nobody;
         while !client.session.connection.is_open() {
-            client.session.pump(&mut client.stream, &mut nobody, timeout)?;
-            client.session.flush(&mut client.stream, timeout)?;
+            client.session.turn(&mut client.stream, &mut Nobody, timeout)?;
         }
+        client.session.flush_some(&mut client.stream)?;
         Ok(client)
     }
 
@@ -470,25 +529,26 @@ impl<'b, S: ByteStream> Client<'b, S> {
             for slot in self.requests.iter_mut() {
                 let Some(request) = slot else { continue };
                 while request.sent < request.body.len() {
+                    // Whole frames, however little there's room for at a time.
+                    let window = self.session.connection.send_window(request.stream).max(0) as usize;
+                    let want = CHUNK.min(request.body.len() - request.sent).min(window);
+                    if want == 0 || !self.session.has_room(&mut self.stream, want)? {
+                        break;
+                    }
                     let sent =
                         self.session
                             .connection
                             .send_data(request.stream, &request.body[request.sent..], true)?;
                     request.sent += sent;
                     progressed |= sent > 0;
-                    self.session.flush(&mut self.stream, timeout)?;
-                    if sent == 0 {
-                        break;
-                    }
                 }
             }
-            self.session.flush(&mut self.stream, timeout)?;
-            self.session.pump(
+            let result = self.session.turn(
                 &mut self.stream,
                 &mut side,
                 if progressed { Timeout::NoWait } else { timeout },
-            )?;
-            self.session.flush(&mut self.stream, timeout)?;
+            );
+            // Before anything that can fail, as nothing says it again.
             for finished in side.finished.iter_mut().filter(|id| **id != 0) {
                 for slot in self.requests.iter_mut() {
                     if slot.is_some_and(|request| request.stream == *finished) {
@@ -497,19 +557,21 @@ impl<'b, S: ByteStream> Client<'b, S> {
                 }
                 *finished = 0;
             }
+            match result {
+                Err(Http2StreamError::Io(error)) if progressed && S::is_timeout(error) => {}
+                other => other?,
+            }
         }
-        Ok(())
+        // What there's no room for now goes with the next call.
+        self.session.flush_some(&mut self.stream)
     }
 
     /// Sends a PING and waits for its acknowledgment.
     pub fn ping(&mut self, timeout: Timeout) -> Result<(), Http2StreamError<S::Error>> {
         let before = self.session.connection.pings_acknowledged();
         self.session.connection.ping(*b"hermes!!")?;
-        self.session.flush(&mut self.stream, timeout)?;
-        let mut nobody = Nobody;
         while self.session.connection.pings_acknowledged() == before {
-            self.session.pump(&mut self.stream, &mut nobody, timeout)?;
-            self.session.flush(&mut self.stream, timeout)?;
+            self.session.turn(&mut self.stream, &mut Nobody, timeout)?;
         }
         Ok(())
     }

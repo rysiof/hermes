@@ -73,6 +73,8 @@ pub mod status {
     pub const INVALID_NETKEY_INDEX: u8 = 0x04;
     pub const INSUFFICIENT_RESOURCES: u8 = 0x05;
     pub const KEY_INDEX_ALREADY_STORED: u8 = 0x06;
+    pub const INVALID_PUBLICATION_PARAMETERS: u8 = 0x07;
+    pub const FEATURE_NOT_SUPPORTED: u8 = 0x0a;
     pub const CANNOT_BIND: u8 = 0x0d;
     pub const UNSPECIFIED: u8 = 0x10;
 }
@@ -265,30 +267,10 @@ impl Mesh {
                 r[1..].copy_from_slice(p);
                 self.reply(ctx, op::MOD_SUB_STATUS, &r);
             }
-            op::MOD_PUB_SET if p.len() == 11 => {
-                let index = le16(p, 4) & 0xfff;
-                let model_id = le16(p, 9);
-                let status = if le16(p, 0) != self.address {
-                    status::INVALID_ADDRESS
-                } else if self.app_key(index).is_none() {
-                    status::INVALID_APPKEY_INDEX
-                } else if let Some(m) = self.model_mut(model_id) {
-                    let address = le16(p, 2);
-                    m.publish = (address != super::UNASSIGNED).then_some(Publish {
-                        address,
-                        app_index: index,
-                        ttl: p[6],
-                        period: p[7],
-                        retransmit: p[8],
-                    });
-                    status::SUCCESS
-                } else {
-                    status::INVALID_MODEL
-                };
-                let mut r = [0u8; 12];
-                r[0] = status;
-                r[1..].copy_from_slice(p);
-                self.reply(ctx, op::MOD_PUB_STATUS, &r);
+            op::MOD_PUB_SET => {
+                if let Some(status) = self.publication_set(p) {
+                    self.reply(ctx, op::MOD_PUB_STATUS, status.as_slice());
+                }
             }
             op::NODE_RESET if p.is_empty() => {
                 self.reply(ctx, op::NODE_RESET_STATUS, &[]);
@@ -297,6 +279,70 @@ impl Mesh {
             }
             _ => {}
         }
+    }
+
+    /// Does what a Publication Set says, and gives its status's parameters, or nothing where a message isn't to be
+    /// answered. As Zephyr has it: the address, key, TTL, period and retransmission in a status are what's set now,
+    /// which is all zeros once there's no publishing, and zeros too where it couldn't be done.
+    pub(crate) fn publication_set(&mut self, p: &[u8]) -> Option<Buf<14>> {
+        // With a SIG model's identifier, or with a vendor one's.
+        if p.len() != 11 && p.len() != 13 {
+            return None;
+        }
+        // A TTL is up to 0x7f, or 0xff for the node's own.
+        if !is_unicast(le16(p, 0)) || (0x80..=0xfe).contains(&p[6]) {
+            return None;
+        }
+        let result = self.publish_as(p);
+        let mut status = Buf::new();
+        status.push(result.err().unwrap_or(status::SUCCESS));
+        status.extend(&p[..2]);
+        let now = result.unwrap_or_default().unwrap_or_default();
+        status.push_u16(now.address);
+        status.push_u16(now.app_index);
+        // No period, which is why there's none in what's kept.
+        status.extend(&[now.ttl, 0, now.retransmit]);
+        status.extend(&p[9..]);
+        Some(status)
+    }
+
+    /// What a model publishes from now on, or the status code of why it can't.
+    fn publish_as(&mut self, p: &[u8]) -> Result<Option<Publish>, u8> {
+        let (address, key) = (le16(p, 2), le16(p, 4));
+        let index = key & 0xfff;
+        if le16(p, 0) != self.address {
+            return Err(status::INVALID_ADDRESS);
+        }
+        let known = self.app_key(index).is_some();
+        let model_id = le16(p, 9);
+        let m = match p.len() {
+            11 => self.model_mut(model_id),
+            _ => None,
+        }
+        .ok_or(status::INVALID_MODEL)?;
+        // Configuration's models publish nothing.
+        if matches!(model_id, model::CFG_SRV | model::CFG_CLI) {
+            return Err(status::INVALID_PUBLICATION_PARAMETERS);
+        }
+        // Under a friend's credentials, 4.2.2.4.
+        if key & 0x1000 != 0 {
+            return Err(status::FEATURE_NOT_SUPPORTED);
+        }
+        // Every so often: no model here has anything to say but when it changes.
+        if p[7] != 0 {
+            return Err(status::INVALID_PUBLICATION_PARAMETERS);
+        }
+        // To the unassigned address is publishing no more, 4.2.2.1, whatever key is said.
+        if address != super::UNASSIGNED && !(known && m.keys.contains(&Some(index))) {
+            return Err(status::INVALID_APPKEY_INDEX);
+        }
+        m.publish = (address != super::UNASSIGNED).then_some(Publish {
+            address,
+            app_index: index,
+            ttl: p[6],
+            retransmit: p[8],
+        });
+        Ok(m.publish)
     }
 
     fn relay_status(&mut self, ctx: &Ctx) {

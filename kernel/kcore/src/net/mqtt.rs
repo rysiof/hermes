@@ -211,7 +211,8 @@ pub fn decode(data: &[u8]) -> Result<Option<(Packet<'_>, usize)>, MqttError> {
         }
         PUBLISH => {
             let qos = (flags >> 1) & 3;
-            if qos == 3 || (qos == 0 && flags & 8 != 0) {
+            // At QoS 2 there'd be more to say back than an acknowledgment, and nobody here asks for it.
+            if qos > 1 || (qos == 0 && flags & 8 != 0) {
                 return Err(MqttError::Malformed);
             }
             let bytes = body.first_chunk::<2>().ok_or(MqttError::Malformed)?;
@@ -385,6 +386,7 @@ mod tests {
             b"\x20\x02\x02\x00",          // With a flag that's not there.
             b"\x21\x02\x00\x00",          // With its reserved bits set.
             b"\x36\x03\x00\x00\x00",      // QoS 3.
+            b"\x34\x05\x00\x01t\x00\x01", // QoS 2, which was never asked for.
             b"\x38\x03\x00\x01t",         // DUP at QoS 0.
             b"\x30\x03\x00\x09t",         // A topic past the end.
             b"\x32\x05\x00\x01t\x00\x00", // An ID of zero.

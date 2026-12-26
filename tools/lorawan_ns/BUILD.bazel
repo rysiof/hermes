@@ -1,4 +1,4 @@
-load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
 
 # A LoRaWAN 1.0.3 network server written from the specification, with the cryptography package's AES and CMAC: the
 # far end of the end device's MAC over a modelled radio, in //kernel/crypto:lorawan_ns_test. DESIGN.md §7.79.
@@ -8,3 +8,15 @@ py_binary(
     visibility = ["//visibility:public"],
     deps = ["@pypi//cryptography"],
 )
+
+# The same server for tests/lorawan, at the far end of a board's UART: air_peer.py is run by the runner beside QEMU, with
+# what the runner can import. DESIGN.md §7.82.
+py_library(
+    name = "lib",
+    srcs = ["ns.py"],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+    deps = ["@pypi//cryptography"],
+)
+
+exports_files(["air_peer.py"])

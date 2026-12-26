@@ -516,6 +516,35 @@ fn renegotiation_is_refused_and_the_connection_carries_on() {
     talk(&mut c, &mut s);
 }
 
+/// With no room to refuse it in, a renegotiation goes unanswered. close_notify always has room.
+#[test]
+fn renegotiation_asked_for_with_a_full_buffer_is_passed_over_and_a_close_is_still_said() {
+    let ed = ed_key();
+    let mut c = Tls::client(client(TLS12_SUITES), random(5), buffers()).unwrap();
+    let mut s = Tls::server(server(ServerKey::Ed25519(&ed), TLS12_SUITES), random(6), buffers());
+    handshake(&mut c, &mut s);
+    let mut sent = 0;
+    while let count @ 1.. = c.write(&[0x5a; 1000]).unwrap() {
+        sent += count;
+    }
+    let length = c.outgoing().len();
+    for _ in 0..3 {
+        let request = sealed_record(s.core.write.tls12().unwrap(), 22, &[0, 0, 0, 0]);
+        c.receive(&request).unwrap();
+    }
+    assert_eq!(c.outgoing().len(), length);
+    c.close();
+    let mut out = [0; 1000];
+    let mut got = 0;
+    while pass(&mut c, &mut s, &mut |_| {}) {
+        while let count @ 1.. = s.read(&mut out).unwrap() {
+            got += count;
+        }
+    }
+    assert_eq!(got, sent);
+    assert!(s.is_peer_closed());
+}
+
 #[test]
 fn a_finished_that_is_wrong_is_refused_by_either_end() {
     let ed = ed_key();

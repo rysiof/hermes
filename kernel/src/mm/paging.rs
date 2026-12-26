@@ -14,7 +14,9 @@
 //! **While a thread has a page on the way** it can't be killed, as nothing else can finish the job.
 //! [`crate::thread::kill`] waits until it's done.
 
-use super::{MmError, PAGES, Space, address_of, forget_elsewhere, frame_address, page_of};
+use super::{
+    MmError, PAGES, Space, TELL_OF_NEW, address_of, forget_elsewhere, forget_everywhere, frame_address, page_of,
+};
 use crate::lock::{KCell, KernelGuard};
 use crate::sync::Mutex;
 use crate::thread::{self, WaitList};
@@ -463,15 +465,13 @@ pub(super) fn map(mapping: Mapping, attr: Attr, flags: MapFlags) -> Result<(), M
             .map_err(from_page_error)?;
     }
     if lock {
-        for page in mapping.first_page..mapping.first_page + mapping.pages {
-            if let Err(error) = pin_page(page) {
-                for undo in mapping.first_page..page {
-                    let mut guard = KernelGuard::lock();
-                    STATE.get(&mut guard.token).pager.unpin(undo);
-                }
-                let _ = unmap(mapping);
-                return Err(error);
-            }
+        if let Err(error) = pin_pages(mapping.first_page..mapping.first_page + mapping.pages) {
+            // Which tells everyone of each page it takes back.
+            let _ = unmap(mapping);
+            return Err(error);
+        }
+        if TELL_OF_NEW {
+            forget_everywhere(&mut KernelGuard::lock());
         }
     }
     Ok(())
@@ -650,10 +650,9 @@ fn pin_page(index: usize) -> Result<(), MmError> {
     STATE.get(&mut guard.token).pager.pin(index).map_err(from_page_error)
 }
 
-/// Keeps pages in memory, and keeps them from faulting, until [`unpin`], as `k_mem_pin`.
-pub fn pin(memory: *const u8, size: usize) -> Result<(), MmError> {
-    in_thread_context();
-    let range = range_of(memory, size)?;
+/// Pins all of these or none. If it's none, nobody has to be told anything: those that were pinned for a moment are as
+/// any page in memory, on which a CPU that's behind may fault.
+fn pin_pages(range: core::ops::Range<usize>) -> Result<(), MmError> {
     for index in range.clone() {
         if let Err(error) = pin_page(index) {
             for undo in range.start..index {
@@ -663,6 +662,16 @@ pub fn pin(memory: *const u8, size: usize) -> Result<(), MmError> {
             return Err(error);
         }
     }
+    Ok(())
+}
+
+/// Keeps pages in memory, and keeps them from faulting, until [`unpin`], as `k_mem_pin`.
+pub fn pin(memory: *const u8, size: usize) -> Result<(), MmError> {
+    in_thread_context();
+    pin_pages(range_of(memory, size)?)?;
+    // Another CPU can still have what an entry said before it was written to, on hardware that notes that by a fault, or
+    // that there was none, by TELL_OF_NEW, from however long ago: paging leaves that to a fault. No more, for these.
+    forget_everywhere(&mut KernelGuard::lock());
     Ok(())
 }
 
@@ -719,6 +728,15 @@ impl UserPin {
             }
         }
         Ok(Self { pages: first..last + 1 })
+    }
+
+    /// Has this CPU forget what the pages' entries were, once it can't be another any more: with interrupts masked, before
+    /// writing to them. The thread can have come from the CPU that brought them up to date, to one that's behind.
+    pub(crate) fn on_this_cpu(&self, _guard: &KernelGuard) {
+        #[cfg(CONFIG_SMP)]
+        for index in self.pages.clone() {
+            <Protection as PageMapper>::flush_page(address_of(index));
+        }
     }
 }
 

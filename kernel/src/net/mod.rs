@@ -702,7 +702,7 @@ impl Interface {
     }
 
     /// Sets the most an IP packet sent on it can be, as `net_if_set_mtu` does: 1280 to 1500, or from 576
-    /// with no IPv6.
+    /// with no IPv6, or 68 for PPP's, which only carries IPv4.
     pub fn set_mtu(self, mtu: u16) -> Result<(), SocketError> {
         with_stack(|stack| stack.set_mtu(self.0, mtu))
     }
@@ -763,6 +763,19 @@ impl Deadline {
 
     pub(crate) fn passed(self) -> bool {
         self.0.is_some_and(|at| time::now() >= at)
+    }
+
+    /// This, or `ms` from now if that's sooner.
+    #[cfg(any(
+        CONFIG_MQTT_LIB,
+        CONFIG_WEBSOCKET_CLIENT,
+        CONFIG_NET_TLS,
+        CONFIG_HTTP2_CLIENT,
+        CONFIG_HTTP_SERVER_VERSION_2
+    ))]
+    pub(crate) fn at_most(self, ms: u64) -> Self {
+        let at = time::now().saturating_add(time::millis_to_ticks(ms));
+        Self(Some(self.0.map_or(at, |end| end.min(at))))
     }
 }
 

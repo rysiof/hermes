@@ -3,7 +3,8 @@
 #![no_main]
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
-use hermes::thread::{self, current_priority, sleep, yield_now};
+use hermes::thread::{self, ThreadEnd, current_priority, sleep, yield_now};
+use hermes::{Arch, Cpu, irq};
 #[cfg(not(target_has_atomic = "ptr"))]
 use hermes_arch_api::atomic::*;
 
@@ -65,6 +66,25 @@ fn spin_b() {
 
 hermes::thread!(SPIN_A, stack = THREAD_STACK, priority = 20, spin_a);
 hermes::thread!(SPIN_B, stack = THREAD_STACK, priority = 20, spin_b);
+
+static ENDED_UNDER_IT: AtomicU32 = AtomicU32::new(0);
+static TOO_SOON: AtomicU32 = AtomicU32::new(0);
+
+/// Ends with an interrupt waiting to be let in, which on Cortex-M is before the exception that switches.
+fn ends_with_an_interrupt_waiting() {
+    let _masked = Cpu::irq_lock();
+    irq::raise_soft();
+    thread::exit(7)
+}
+
+hermes::thread!(ENDS, stack = THREAD_STACK, priority = 5, ends_with_an_interrupt_waiting);
+
+fn looks_at_the_ended() {
+    ENDED_UNDER_IT.fetch_add(1, SeqCst);
+    if ENDS.id() == Some(thread::current()) && (ENDS.end().is_some() || ENDS.is_finished()) {
+        TOO_SOON.fetch_add(1, SeqCst);
+    }
+}
 
 hermes::ktest! {
     // verifies: HRM-SCHED-001
@@ -159,6 +179,24 @@ hermes::ktest! {
     // verifies: HRM-THREAD-003
     fn main_has_its_configured_priority() {
         assert_eq!(current_priority() as u32, hermes_config::MAIN_THREAD_PRIORITY);
+    }
+
+    // verifies: HRM-THREAD-003
+    fn an_ended_thread_has_not_finished_in_an_interrupt_before_the_switch() {
+        irq::connect(irq::SOFT_LINE, 1, looks_at_the_ended).unwrap();
+        ENDS.start();
+        ENDS.join();
+        // It can be the next thread's first instructions that let it in.
+        for _ in 0..100 {
+            if ENDED_UNDER_IT.load(SeqCst) > 0 {
+                break;
+            }
+            sleep(1);
+        }
+        irq::disconnect(irq::SOFT_LINE);
+        assert_eq!(ENDED_UNDER_IT.load(SeqCst), 1);
+        assert_eq!(TOO_SOON.load(SeqCst), 0, "finished, and still on its stack");
+        assert_eq!(ENDS.end(), Some(ThreadEnd::Exited(7)));
     }
 }
 
