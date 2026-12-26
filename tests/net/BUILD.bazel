@@ -12,6 +12,14 @@ hermes_test(
     size = "medium",
 )
 
+# MQTT's client over a stream that stops where it's told to. §7.82.
+hermes_test(
+    name = "mqtt_stream",
+    srcs = ["mqtt_stream.rs"],
+    boards = ["native_sim"] + _VIRTIO_BOARDS,
+    conf = "mqtt_stream.conf",
+)
+
 # QEMU's default interface on arm64's virt would otherwise be found first.
 _SLIRP = [
     "-nic",

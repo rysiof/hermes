@@ -10,6 +10,10 @@ pub trait ByteStream {
     /// As much as there is, up to `out`'s length. `Ok(0)` is the end of the stream.
     fn read(&mut self, out: &mut [u8], timeout: Timeout) -> Result<usize, Self::Error>;
 
+    /// Takes some of `data`, at least a byte if it has any, and says how much. With an error none of it's taken.
+    fn write(&mut self, data: &[u8], timeout: Timeout) -> Result<usize, Self::Error>;
+
+    /// Writes all of it, or says why it can't. With an error, some of it may still have gone.
     fn write_all(&mut self, data: &[u8], timeout: Timeout) -> Result<(), Self::Error>;
 
     /// Says there'll be no more from this end.
@@ -24,6 +28,10 @@ impl ByteStream for TcpStream {
 
     fn read(&mut self, out: &mut [u8], timeout: Timeout) -> Result<usize, SocketError> {
         TcpStream::read(self, out, timeout)
+    }
+
+    fn write(&mut self, data: &[u8], timeout: Timeout) -> Result<usize, SocketError> {
+        TcpStream::write(self, data, timeout)
     }
 
     fn write_all(&mut self, data: &[u8], timeout: Timeout) -> Result<(), SocketError> {

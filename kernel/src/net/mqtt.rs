@@ -3,6 +3,9 @@
 //! QoS 0 and 1, with clean sessions only, so a QoS 1 message whose connection is lost isn't sent again by
 //! this, and no will or credentials. A message that comes while this waits for an acknowledgment of its own waits
 //! in turn, in that buffer, for `receive`, and isn't acknowledged until it's handed over.
+//!
+//! A packet that time runs out on part way is finished by the next call, whatever that's for, as the broker would take
+//! anything else for the rest of it. So a `publish` that has timed out may still arrive.
 
 use super::socket::{SocketError, TcpStream};
 use super::stream::ByteStream;
@@ -52,6 +55,13 @@ impl From<super::tls::TlsStreamError> for ClientError {
     }
 }
 
+impl ClientError {
+    /// Whether it's only that time ran out.
+    fn is_timeout(self) -> bool {
+        matches!(self, Self::Socket(SocketError::TimedOut | SocketError::WouldBlock))
+    }
+}
+
 impl From<MqttError> for ClientError {
     fn from(error: MqttError) -> Self {
         Self::Protocol(error)
@@ -72,7 +82,10 @@ pub struct Client<const N: usize, S = TcpStream> {
     rx_used: usize,
     /// How much of the front of `rx` was the last thing handed over, and has to go before reading more.
     rx_handed_over: usize,
+    /// The packet being written, `tx_used` bytes of it, `tx_sent` of which have gone.
     tx: [u8; N],
+    tx_used: usize,
+    tx_sent: usize,
     next_id: u16,
     keep_alive_ms: u64,
     last_sent: u64,
@@ -115,6 +128,11 @@ impl<const N: usize, S: ByteStream> Client<N, S>
 where
     ClientError: From<S::Error>,
 {
+    /// As [`Client::connect`], over a stream there already is, to a broker that's heard nothing on it.
+    pub fn connect_over(stream: S, client_id: &[u8], keep_alive: u16, timeout: Timeout) -> Result<Self, ClientError> {
+        Self::start(stream, client_id, keep_alive, Deadline::new(timeout))
+    }
+
     fn start(stream: S, client_id: &[u8], keep_alive: u16, deadline: Deadline) -> Result<Self, ClientError> {
         let now = time::uptime_millis();
         let mut client = Self {
@@ -123,6 +141,8 @@ where
             rx_used: 0,
             rx_handed_over: 0,
             tx: [0; N],
+            tx_used: 0,
+            tx_sent: 0,
             next_id: 1,
             keep_alive_ms: u64::from(keep_alive) * 1000,
             last_sent: now,
@@ -130,8 +150,7 @@ where
             ping_out: false,
             missed: 0,
         };
-        let length = encode_connect(&mut client.tx, client_id, keep_alive)?;
-        client.send(length, deadline)?;
+        client.send(deadline, |out| encode_connect(out, client_id, keep_alive))?;
         let code = client.answer(deadline, |parsed| match parsed {
             Parsed::ConnAck(code) => Some(code),
             _ => None,
@@ -143,10 +162,37 @@ where
         }
     }
 
-    fn send(&mut self, length: usize, deadline: Deadline) -> Result<(), ClientError> {
-        self.stream.write_all(&self.tx[..length], deadline.remaining())?;
-        self.last_sent = time::uptime_millis();
+    /// Writes what's left of the packet that's being written.
+    fn finish(&mut self, deadline: Deadline) -> Result<(), ClientError> {
+        while self.tx_sent < self.tx_used {
+            let count = self
+                .stream
+                .write(&self.tx[self.tx_sent..self.tx_used], deadline.remaining())?;
+            self.tx_sent += count;
+            self.last_sent = time::uptime_millis();
+        }
         Ok(())
+    }
+
+    /// Writes a packet, once the one before is finished.
+    fn send(
+        &mut self,
+        deadline: Deadline,
+        encode: impl FnOnce(&mut [u8]) -> Result<usize, MqttError>,
+    ) -> Result<(), ClientError> {
+        self.finish(deadline)?;
+        self.tx_used = encode(&mut self.tx)?;
+        self.tx_sent = 0;
+        self.finish(deadline)
+    }
+
+    /// As `send`, for a packet of a few bytes that's the same each time.
+    fn send_short(&mut self, packet: &[u8], deadline: Deadline) -> Result<(), ClientError> {
+        self.send(deadline, |out| {
+            let out = out.get_mut(..packet.len()).ok_or(MqttError::TooLong)?;
+            out.copy_from_slice(packet);
+            Ok(packet.len())
+        })
     }
 
     fn fresh_id(&mut self) -> u16 {
@@ -160,6 +206,12 @@ where
 
     /// How many messages have been let go unread and unacknowledged, for want of room for them in the buffer beside
     /// an acknowledgment this was waiting for.
+    ///
+    /// They're lost to this client. A broker doesn't send again on the same connection what it's had no
+    /// acknowledgment of, and sessions here are clean ones, so there's nothing kept for the next. Until the connection
+    /// ends, each at QoS 1 also stays one of the messages the broker has in flight, and a broker with a limit to those
+    /// stops sending at QoS 1 once it's reached. So with this rising, connect and subscribe again, and have an `N` that
+    /// holds what may come while something's being waited for.
     pub fn missed(&self) -> u32 {
         self.missed
     }
@@ -168,8 +220,7 @@ where
     pub fn publish(&mut self, topic: &[u8], payload: &[u8], qos: Qos, timeout: Timeout) -> Result<(), ClientError> {
         let deadline = Deadline::new(timeout);
         let id = self.fresh_id();
-        let length = encode_publish(&mut self.tx, topic, payload, qos, id)?;
-        self.send(length, deadline)?;
+        self.send(deadline, |out| encode_publish(out, topic, payload, qos, id))?;
         if qos == Qos::AtMostOnce {
             return Ok(());
         }
@@ -179,8 +230,7 @@ where
     pub fn subscribe(&mut self, topic: &[u8], qos: Qos, timeout: Timeout) -> Result<(), ClientError> {
         let deadline = Deadline::new(timeout);
         let id = self.fresh_id();
-        let length = encode_subscribe(&mut self.tx, topic, qos, id)?;
-        self.send(length, deadline)?;
+        self.send(deadline, |out| encode_subscribe(out, topic, qos, id))?;
         let granted = self.answer(deadline, |parsed| match parsed {
             Parsed::SubAck(got, granted) if got == id => Some(granted),
             _ => None,
@@ -195,8 +245,7 @@ where
     pub fn unsubscribe(&mut self, topic: &[u8], timeout: Timeout) -> Result<(), ClientError> {
         let deadline = Deadline::new(timeout);
         let id = self.fresh_id();
-        let length = encode_unsubscribe(&mut self.tx, topic, id)?;
-        self.send(length, deadline)?;
+        self.send(deadline, |out| encode_unsubscribe(out, topic, id))?;
         self.answer(deadline, |parsed| (parsed == Parsed::UnsubAck(id)).then_some(()))
     }
 
@@ -214,7 +263,7 @@ where
                 }
                 Ok(Some(_)) => {}
                 Ok(None) => return Ok(None),
-                Err(ClientError::Socket(SocketError::TimedOut | SocketError::WouldBlock)) => return Ok(None),
+                Err(error) if error.is_timeout() => return Ok(None),
                 Err(other) => return Err(other),
             }
         }
@@ -222,8 +271,9 @@ where
 
     /// Says goodbye, and has that be the end of it.
     pub fn disconnect(mut self, timeout: Timeout) -> Result<(), ClientError> {
-        self.stream.write_all(&DISCONNECT_PACKET, timeout)?;
-        self.stream.shutdown(timeout)?;
+        let deadline = Deadline::new(timeout);
+        self.send_short(&DISCONNECT_PACKET, deadline)?;
+        self.stream.shutdown(deadline.remaining())?;
         Ok(())
     }
 
@@ -237,9 +287,10 @@ where
             return Err(ClientError::Unresponsive);
         }
         if now.saturating_sub(self.last_sent) >= self.keep_alive_ms / 2 && !self.ping_out {
-            self.stream.write_all(&PINGREQ_PACKET, deadline.remaining())?;
-            self.last_sent = now;
+            self.finish(deadline)?;
+            // From here it's sent, if not all of it yet.
             self.ping_out = true;
+            self.send_short(&PINGREQ_PACKET, deadline)?;
         }
         Ok(())
     }
@@ -247,7 +298,6 @@ where
     fn next_packet_keeping_alive(&mut self, deadline: Deadline) -> Result<Option<Parsed>, ClientError> {
         // Looks up every so often so that a long wait keeps the connection going.
         loop {
-            self.keep_alive(deadline)?;
             let slice = if self.keep_alive_ms == 0 {
                 deadline.remaining()
             } else {
@@ -258,8 +308,9 @@ where
                 (Timeout::NoWait, _) | (_, Timeout::NoWait) => Timeout::NoWait,
                 (Timeout::Forever, other) | (other, Timeout::Forever) => other,
             };
-            match self.next_packet(Deadline::new(limit)) {
-                Err(ClientError::Socket(SocketError::TimedOut | SocketError::WouldBlock)) => {
+            let slice = Deadline::new(limit);
+            match self.keep_alive(slice).and_then(|()| self.next_packet(slice)) {
+                Err(error) if error.is_timeout() => {
                     if deadline.passed() {
                         return Ok(None);
                     }
@@ -331,6 +382,7 @@ where
 
     /// Reads whatever packet comes next, and deals with what it can.
     fn next_packet(&mut self, deadline: Deadline) -> Result<Option<Parsed>, ClientError> {
+        self.finish(deadline)?;
         let handed_over = core::mem::take(&mut self.rx_handed_over);
         self.take_out(0, handed_over);
         loop {
@@ -353,7 +405,12 @@ where
                         if let Some(id) = packet_id {
                             let mut ack = [0; 4];
                             encode_puback(&mut ack, id);
-                            self.stream.write_all(&ack, deadline.remaining())?;
+                            match self.send_short(&ack, deadline) {
+                                Ok(()) => {}
+                                // It's begun, and the next call finishes it: the message has come all the same.
+                                Err(error) if error.is_timeout() => {}
+                                Err(error) => return Err(error),
+                            }
                         }
                         Parsed::Publish(range)
                     }

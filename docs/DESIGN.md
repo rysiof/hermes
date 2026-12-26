@@ -10119,6 +10119,11 @@ hand. Now it runs against someone else's as well.
 - *MQTT.* A message that came while the client waited for an acknowledgment of its own was acknowledged and dropped,
   which is at-least-once broken. It now stays in the buffer, unacknowledged, until `receive` hands it over. If the
   buffer fills with them while something's being waited for, the oldest is let go, unacknowledged, and `missed` counts it.
+  It's gone then: a broker doesn't send it again on that connection, where it stays one of those in flight, and sessions
+  are clean. And a message whose acknowledgment couldn't be written in time was taken out of the buffer and never
+  reported. A packet that time runs out on, that or any other, is now finished by the next call before anything else is
+  sent, and the message is handed over. `tests/net:mqtt_stream` has both, over a stream that stops where it's told to. A
+  message at QoS 2, which the client never asks for, was acknowledged as if at QoS 1, and is a protocol error.
 - *CoAP.* aiocoap sends the first kilobyte of a longer body with Block2, whose odd number says that whoever doesn't
   understand it is to reject the answer (RFC 7252 §5.4.1). The client passed over every option and returned the kilobyte
   as all there was. Now it's `RequestError::Option(23)`. Block-wise transfer itself is still *absent*.

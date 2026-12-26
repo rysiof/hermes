@@ -149,6 +149,8 @@ impl<'a> TlsStream<'a> {
 
     /// Reads what TCP has, at least a byte, and gives it to TLS.
     fn fill(&mut self, deadline: Deadline) -> Result<(), TlsStreamError> {
+        // What a write ran out of time on may be what the peer is waiting for.
+        self.flush(deadline)?;
         let room = self.tls.incoming();
         if room.is_empty() {
             return Err(TlsStreamError::Tls(TlsError::TooBig));
@@ -177,6 +179,17 @@ impl<'a> TlsStream<'a> {
                 return Ok(count);
             }
             self.fill(deadline)?;
+        }
+    }
+
+    /// Takes some of `data` and says how much. What of that can't be sent in time goes with the next read or write.
+    pub fn write(&mut self, data: &[u8], timeout: Timeout) -> Result<usize, TlsStreamError> {
+        let deadline = Deadline::new(timeout);
+        self.flush(deadline)?;
+        let count = self.tls.write(data)?;
+        match self.flush(deadline) {
+            Ok(()) | Err(TlsStreamError::Socket(SocketError::TimedOut | SocketError::WouldBlock)) => Ok(count),
+            Err(error) => Err(error),
         }
     }
 
@@ -229,6 +242,10 @@ impl ByteStream for TlsStream<'_> {
 
     fn read(&mut self, out: &mut [u8], timeout: Timeout) -> Result<usize, TlsStreamError> {
         TlsStream::read(self, out, timeout)
+    }
+
+    fn write(&mut self, data: &[u8], timeout: Timeout) -> Result<usize, TlsStreamError> {
+        TlsStream::write(self, data, timeout)
     }
 
     fn write_all(&mut self, data: &[u8], timeout: Timeout) -> Result<(), TlsStreamError> {
