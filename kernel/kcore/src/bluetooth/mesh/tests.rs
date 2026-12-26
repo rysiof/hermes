@@ -1191,7 +1191,7 @@ fn a_server_told_where_to_publish_sends_each_change_there_until_told_not_to() {
         p[9..].copy_from_slice(&model_id.to_le_bytes());
         p
     };
-    let mut publish = |air: &mut Air, p: [u8; 11]| configure_with(air, addr, op::MOD_PUB_SET, &p, op::MOD_PUB_STATUS);
+    let publish = |air: &mut Air, p: [u8; 11]| configure_with(air, addr, op::MOD_PUB_SET, &p, op::MOD_PUB_STATUS);
     // Nothing's published before it's asked for.
     let mark = air.sent[1].len();
     assert!(air.nodes[0].onoff_set(addr, true, 1, false));
