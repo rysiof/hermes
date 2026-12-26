@@ -1,10 +1,12 @@
 load("//build:defs.bzl", "hermes_test")
 load("//build:registry.bzl", "HYP_BOARDS")
 
-# Two guests in VS-mode under the kernel in HS-mode: see docs/DESIGN.md §7.48.
+# Two guests in VS-mode under the kernel in HS-mode: see docs/DESIGN.md §7.48. With QEMU counting instructions rather
+# than the host's time, as tests/timing:latency does: how late a guest runs is the kernel's doing then, not the host's.
 hermes_test(
     name = "hyp",
     srcs = ["main.rs"],
     boards = HYP_BOARDS,
+    qemu_args = ["-icount", "shift=4,align=off,sleep=off"],
     timeout_secs = 60,
 )
