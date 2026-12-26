@@ -166,6 +166,14 @@ hermes::ktest! {
         assert_eq!(&out[..length], b"hello coap");
     }
 
+    fn coap_takes_the_only_block_for_the_whole_answer() {
+        let mut client = coap::Client::new(service("coap")).unwrap();
+        let mut out = [0; 64];
+        let (code, length) = client.request(coap::GET, "/one-block", &[], &mut out, LONG).unwrap();
+        assert_eq!(code, coap::Code(2, 5));
+        assert_eq!(&out[..length], b"hello coap");
+    }
+
     fn coap_says_what_the_server_says() {
         let mut client = coap::Client::new(service("coap")).unwrap();
         let (code, _) = client.request(coap::GET, "/missing", &[], &mut [0; 8], LONG).unwrap();

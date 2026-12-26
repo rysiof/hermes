@@ -10126,7 +10126,9 @@ hand. Now it runs against someone else's as well.
   message at QoS 2, which the client never asks for, was acknowledged as if at QoS 1, and is a protocol error.
 - *CoAP.* aiocoap sends the first kilobyte of a longer body with Block2, whose odd number says that whoever doesn't
   understand it is to reject the answer (RFC 7252 §5.4.1). The client passed over every option and returned the kilobyte
-  as all there was. Now it's `RequestError::Option(23)`. Block-wise transfer itself is still *absent*.
+  as all there was. Now it's `RequestError::Option`, with the option's number and the answer's code, so that a 4.13 with
+  Block1, a request too long for the server, isn't taken for an answer too long for this end. A Block2 that says it's the
+  first block and the last is the whole answer. Block-wise transfer itself is still *absent*.
 - *WebSocket.* The continuations of a text message were reported as bytes; and a client that had said it was closing
   answered the server's answer with a second close. The first showed against `websockets`; the second was found by reading,
   and our own peer now looks for it. A server that closes first was answered, and then answered again by `close`, and

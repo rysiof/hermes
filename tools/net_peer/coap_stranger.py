@@ -1,6 +1,7 @@
 """aiocoap, the server of tests/net:coap_stranger, on the run's tap device, port 5683 of both its addresses. Each of its
 resources is there for something a server may do: answer with a separate response after a while, send an answer's first
-block and say there's more, or have a path of more options, or longer ones, than one byte says. See stranger.py.
+block and say there's more, say that a request's too long, or have a path of more options, or longer ones, than one byte
+says. See stranger.py.
 """
 
 import asyncio
@@ -44,6 +45,19 @@ class Resource(resource.Resource):
         return aiocoap.Message(code=aiocoap.DELETED)
 
 
+class Small(resource.Resource):
+    """Has no room for what's put to it, and says so as RFC 7959 2.9.3 has it, with the block it would take."""
+
+    async def needs_blockwise_assembly(self, _request):
+        # Where aiocoap does that, the answer's Block1 is the request's, which has none.
+        return False
+
+    async def render_put(self, _request):
+        answer = aiocoap.Message(code=aiocoap.REQUEST_ENTITY_TOO_LARGE)
+        answer.opt.block1 = (0, False, 5)
+        return answer
+
+
 class Echo(resource.Resource):
     async def render_post(self, request):
         return aiocoap.Message(code=aiocoap.CHANGED, payload=bytes(reversed(request.payload)))
@@ -69,6 +83,7 @@ def main():
         "most": Resource(b"m" * 1024),
         "kept": Resource(),
         "echo": Echo(),
+        "small": Small(),
         "a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p": Resource(b"deep"),
         LONG_PART: Resource(b"long"),
     }

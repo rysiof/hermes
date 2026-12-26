@@ -627,7 +627,8 @@ class Peer:
             bound.sendto(answer, source)
 
     def handle_coap(self, bound, data, source):
-        """A small CoAP server. `/time` drops each request's first copy, to make clients retransmit."""
+        """A small CoAP server. `/lossy` drops each request's first copy, to make clients retransmit, and `/one-block`
+        says in Block2 that its answer is block 0 with no more to come, as RFC 7959 has a server do if it likes."""
         if len(data) < 4:
             return
         kind = (data[0] >> 4) & 3
@@ -659,9 +660,12 @@ class Peer:
         if location == "/lossy" and bytes(message_id) not in self.dropped_coap:
             self.dropped_coap.add(bytes(message_id))
             return
-        if code == 1 and location in ("/hello", "/lossy"):
+        options = b""
+        if code == 1 and location in ("/hello", "/lossy", "/one-block"):
             response = 0x45  # 2.05
             body = b"hello coap"
+            if location == "/one-block":
+                options = b"\xd1\x0a\x06"  # Number 13 + 10, a byte of it: block 0, no more, of 1024 bytes.
         elif code == 2 and location == "/echo":
             response = 0x44  # 2.04
             body = bytes(payload)
@@ -669,7 +673,7 @@ class Peer:
             response = 0x84  # 4.04
             body = b""
         header = bytes([0x40 | (reply_kind << 4) | token_length, response]) + reply_id + token
-        bound.sendto(header + (b"\xff" + body if body else b""), source)
+        bound.sendto(header + options + (b"\xff" + body if body else b""), source)
 
     def handle_tftp(self, bound, data, source):
         """RFC 1350 on a new port for each transfer."""
