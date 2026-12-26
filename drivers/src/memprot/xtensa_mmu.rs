@@ -41,6 +41,9 @@ impl MmuHardware for Mmu {
     /// `sim` has no devices: its console is `simcall`.
     const DEVICES: &'static [(usize, usize)] = &[];
     const RAM: (usize, usize) = (sram::REG_ADDR, sram::REG_SIZE);
+    /// See [`Self::invalidate_page`]. There's no port to several of these CPUs, so nobody asks yet.
+    #[cfg(CONFIG_MM)]
+    const REMEMBERS_ABSENT: bool = true;
 
     /// The L1 table in way 7, and the auto-refill ways emptied, as what's there may be from the last
     /// map, including the pages of its L2 tables.

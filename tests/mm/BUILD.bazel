@@ -240,6 +240,17 @@ hermes_test(
     name = "shootdowns",
     srcs = ["shootdowns.rs"],
     boards = [b for b in MM_SMP_BOARDS if b != "qemu_cortex_a15_smp"],
+    compile_data = ["shootdowns_common.rs"],
     conf = "shootdowns.conf",
+    timeout_secs = 60,
+)
+
+# What mustn't fault is told of as well when there's paging to put the rest right.
+hermes_test(
+    name = "shootdowns_paging",
+    srcs = ["shootdowns_paging.rs"],
+    boards = MM_SMP_BOARDS,
+    compile_data = ["shootdowns_common.rs"],
+    conf = "refuse.conf",
     timeout_secs = 60,
 )

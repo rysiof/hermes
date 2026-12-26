@@ -10088,8 +10088,12 @@ PB-ADV is the only bearer there is. `THREAD_LOCAL_STORAGE` meant something other
   that can't wait, and `tests/kernel/threads` a thread that ends with an interrupt pending.
 - *Two of §7.80's shootdowns.* RISC-V lets a hart remember that a page was absent, so a new mapping is now told to the
   others there, once for each call. And a `map_phys` that runs out of tables half way tells them once of what it takes
-  back. *Model:* QEMU's TLB keeps no absent entries and nobody uses the address, so `tests/mm:shootdowns` counts the
-  requests each CPU was sent, and that's all it shows.
+  back. With demand paging a new page is still told to nobody, as a hart that's behind faults and is put right, except where
+  a fault is the end: `MapFlags::LOCK`, which `map_stack` is, tells the others once on RISC-V, and `pin` tells them
+  everywhere, as another CPU can also have the page from before it was first written to. A user's buffer that a system
+  call writes to with interrupts masked is forgotten by the CPU that does it. *Model:* QEMU's TLB keeps no absent entries,
+  walks the tables again before it reports a fault, and nobody uses the address, so `tests/mm:shootdowns` and
+  `shootdowns_paging` count the requests each CPU was sent, and that's all they show. The user's buffer is *read, not run*.
 
 **Strangers.** Each of these ran against a peer in `tools/` written for the test from the same documents by the same
 hand. Now it runs against someone else's as well.

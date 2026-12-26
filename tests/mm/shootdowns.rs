@@ -4,37 +4,14 @@
 #![no_main]
 
 use hermes::mm::{self, MapFlags, MmError};
-use hermes::smp::{cpu_bit, online_cpus, shootdowns_asked_of};
-use hermes::thread::set_current_cpu_mask;
 
-const PAGE: usize = 4096;
-/// RISC-V's TLBs may remember that there was nothing at an address. Arm's and x86's may not.
-const FOR_A_NEW_MAPPING: u32 = if cfg!(target_arch = "riscv64") { 1 } else { 0 };
+include!("shootdowns_common.rs");
 
 #[repr(align(4096))]
 struct Pages(core::cell::UnsafeCell<[u32; 4 * 1024]>);
 // SAFETY: only this file's tests touch it, one at a time.
 unsafe impl Sync for Pages {}
 static TARGET: Pages = Pages(core::cell::UnsafeCell::new([0; 4 * 1024]));
-
-/// Does `change` on CPU 0, and says how many times each other CPU was asked to forget, which has to be the
-/// same for all of them, and none of them this one.
-fn asked_during<T>(change: impl FnOnce() -> T) -> (T, u32) {
-    set_current_cpu_mask(cpu_bit(0));
-    let cpus = online_cpus();
-    assert!(cpus > 1);
-    let mut before = [0; 16];
-    for (cpu, count) in before.iter_mut().enumerate().take(cpus) {
-        *count = shootdowns_asked_of(cpu);
-    }
-    let result = change();
-    let asked = |cpu: usize| shootdowns_asked_of(cpu).wrapping_sub(before[cpu]);
-    assert_eq!(asked(0), 0, "the CPU that made the change asked itself");
-    for cpu in 1..cpus {
-        assert_eq!(asked(cpu), asked(1), "CPU {cpu} and CPU 1 weren't told the same");
-    }
-    (result, asked(1))
-}
 
 hermes::ktest! {
     fn a_new_mapping_is_told_once_where_a_tlb_may_remember_there_was_none() {

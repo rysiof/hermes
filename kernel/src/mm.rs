@@ -205,9 +205,10 @@ fn forget_everywhere(_guard: &mut KernelGuard) {
     crate::smp::shootdown::everyone();
 }
 
-/// Whether the other CPUs have to be told of a page mapped where nothing was, once for each call that maps some:
-/// what paging maps needs nobody told, as a CPU that remembers there was nothing faults, and the fault finds the
-/// entry right and has that CPU forget. A fault anywhere else in the window is the end.
+/// Whether the other CPUs have to be told of a page mapped where nothing was, once for each call that maps some. What
+/// paging brings in needs nobody told, as a CPU that remembers there was nothing faults, and the fault finds the
+/// entry right and has that CPU forget. A fault anywhere else in the window is the end, and so is one on a page that's
+/// pinned, or mapped with [`MapFlags::LOCK`], if it's in an interrupt handler or with interrupts masked.
 #[cfg(CONFIG_SMP)]
 const TELL_OF_NEW: bool = <Protection as PageMapper>::REMEMBERS_ABSENT;
 #[cfg(not(CONFIG_SMP))]

@@ -45,6 +45,12 @@ pub(crate) fn pin_buffer(_addr: usize, _len: usize, _write: bool) -> Result<NoPi
 #[cfg(not(CONFIG_DEMAND_PAGING))]
 pub(crate) struct NoPin;
 
+#[cfg(not(CONFIG_DEMAND_PAGING))]
+impl NoPin {
+    #[inline(always)]
+    pub(crate) fn on_this_cpu(&self, _guard: &KernelGuard) {}
+}
+
 /// Reads a structure the caller passed by pointer. Works on a copy, so that another thread
 /// of the domain can't change it between the checks and the use.
 fn read_struct<T: Copy>(addr: usize) -> Result<T, Error> {
