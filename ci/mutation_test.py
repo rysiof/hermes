@@ -3270,6 +3270,8 @@ MUTATIONS = [
  ("sweep: websocket a ping there's no room to answer let go of", 'kernel/src/net/websocket.rs', '                if !self.answer(answer, &control[..length], deadline)? {\n                    continue;\n                }\n', '                self.answer(answer, &control[..length], deadline)?;\n', '//tests/net:websocket_stream_native_sim'),
  ("sweep: websocket the rest of a close's answer never sent", 'kernel/src/net/websocket.rs', '            let _ = self.tx.send(&mut self.stream, deadline);\n            return Ok(());', '            return Ok(());', '//tests/net:websocket_stream_native_sim'),
  ("sweep: mqtt a message there's no room to acknowledge let go of", 'kernel/src/net/mqtt.rs', '                            self.finish(deadline)?;\n                            continue;\n', '                            self.finish(deadline)?;\n                            self.take_out(0, consumed);\n                            continue;\n', '//tests/net:mqtt_stream_native_sim'),
+ ("sweep: tls what's come not read while there's more to go", 'kernel/src/net/tls.rs', '            self.flush_some()?;\n            let going', '            self.flush(deadline)?;\n            let going', '//tests/net:tls_stream_sim_native_sim'),
+ ("sweep: tls what's left not sent while waiting to read", 'kernel/src/net/tls.rs', '                deadline.at_most(LOOK_AGAIN_MS)\n', '                deadline\n', '//tests/net:tls_stream_sim_native_sim'),
 ]
 
 def host_test_limit(target):

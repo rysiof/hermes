@@ -27,6 +27,39 @@ hermes_test(
     ]
 ]
 
+# TLS on loopback, with both ends here and one of them not reading. The simulator's entropy is taken only because its
+# configuration says it may be.
+hermes_test(
+    name = "tls_stream_sim",
+    srcs = ["tls_stream.rs"],
+    boards = ["native_sim"],
+    conf = "tls_stream_sim.conf",
+    timeout_secs = 120,
+    deps = [
+        "//kernel/crypto",
+        "//tools/net_peer/certs:test_certs",
+    ],
+)
+
+hermes_test(
+    name = "tls_stream",
+    srcs = ["tls_stream.rs"],
+    boards = _VIRTIO_BOARDS,
+    conf = "tls_stream.conf",
+    overlay = "tls_stream.overlay",
+    qemu_args = [
+        "-device",
+        "virtio-rng-pci",
+    ],
+    size = "medium",
+    timeout_secs = 120,
+    deps = [
+        "//drivers",
+        "//kernel/crypto",
+        "//tools/net_peer/certs:test_certs",
+    ],
+)
+
 # QEMU's default interface on arm64's virt would otherwise be found first.
 _SLIRP = [
     "-nic",

@@ -766,7 +766,7 @@ impl Deadline {
     }
 
     /// This, or `ms` from now if that's sooner.
-    #[cfg(any(CONFIG_MQTT_LIB, CONFIG_WEBSOCKET_CLIENT))]
+    #[cfg(any(CONFIG_MQTT_LIB, CONFIG_WEBSOCKET_CLIENT, CONFIG_NET_TLS))]
     pub(crate) fn at_most(self, ms: u64) -> Self {
         let at = time::now().saturating_add(time::millis_to_ticks(ms));
         Self(Some(self.0.map_or(at, |end| end.min(at))))

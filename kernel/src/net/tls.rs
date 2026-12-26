@@ -21,7 +21,7 @@ extern crate alloc;
 
 use super::Deadline;
 use super::socket::{SocketError, TcpStream};
-use super::stream::ByteStream;
+use super::stream::{ByteStream, LOOK_AGAIN_MS};
 use crate::crypto::rng::{self, RngError};
 use crate::time::Timeout;
 use alloc::boxed::Box;
@@ -147,15 +147,34 @@ impl<'a> TlsStream<'a> {
         Ok(())
     }
 
-    /// Reads what TCP has, at least a byte, and gives it to TLS.
-    fn fill(&mut self, deadline: Deadline) -> Result<(), TlsStreamError> {
-        // What a write ran out of time on may be what the peer is waiting for.
-        self.flush(deadline)?;
-        let room = self.tls.incoming();
-        if room.is_empty() {
-            return Err(TlsStreamError::Tls(TlsError::TooBig));
+    /// As `flush`, of what there's room for at the moment.
+    fn flush_some(&mut self) -> Result<(), TlsStreamError> {
+        match self.flush(Deadline::new(Timeout::NoWait)) {
+            Err(error) if Self::is_timeout(error) => Ok(()),
+            other => other,
         }
-        let count = self.tcp.read(room, deadline.remaining())?;
+    }
+
+    /// Reads what TCP has, at least a byte, and gives it to TLS. What a write ran out of time on goes meanwhile, as there's
+    /// room for it: the peer can be waiting for that, or not be taking any until what it's said has been read.
+    fn fill(&mut self, deadline: Deadline) -> Result<(), TlsStreamError> {
+        let count = loop {
+            self.flush_some()?;
+            let going = !self.tls.outgoing().is_empty();
+            let limit = if going {
+                deadline.at_most(LOOK_AGAIN_MS)
+            } else {
+                deadline
+            };
+            let room = self.tls.incoming();
+            if room.is_empty() {
+                return Err(TlsStreamError::Tls(TlsError::TooBig));
+            }
+            match self.tcp.read(room, limit.remaining()) {
+                Err(error) if TcpStream::is_timeout(error) && going && !deadline.passed() => {}
+                other => break other?,
+            }
+        };
         if count == 0 {
             return Err(if self.tls.is_peer_closed() {
                 TlsStreamError::Socket(SocketError::NotConnected)
@@ -164,8 +183,8 @@ impl<'a> TlsStream<'a> {
             });
         }
         let result = self.tls.received(count);
-        // Whatever it has to say back, such as an alert or a KeyUpdate, goes now.
-        self.flush(deadline)?;
+        // Whatever it has to say back, such as an alert or a KeyUpdate, goes now, or with the next call.
+        self.flush_some()?;
         Ok(result?)
     }
 
@@ -188,8 +207,8 @@ impl<'a> TlsStream<'a> {
         self.flush(deadline)?;
         let count = self.tls.write(data)?;
         match self.flush(deadline) {
-            Ok(()) | Err(TlsStreamError::Socket(SocketError::TimedOut | SocketError::WouldBlock)) => Ok(count),
-            Err(error) => Err(error),
+            Err(error) if !Self::is_timeout(error) => Err(error),
+            _ => Ok(count),
         }
     }
 
