@@ -10124,7 +10124,9 @@ hand. Now it runs against someone else's as well.
   as all there was. Now it's `RequestError::Option(23)`. Block-wise transfer itself is still *absent*.
 - *WebSocket.* The continuations of a text message were reported as bytes; and a client that had said it was closing
   answered the server's answer with a second close. The first showed against `websockets`; the second was found by reading,
-  and our own peer now looks for it.
+  and our own peer now looks for it. A server that closes first was answered, and then answered again by `close`, and
+  data could still be sent: it's said once, and what's sent after is refused. While this end waits for its own close to be
+  answered it goes on answering pings, as RFC 6455 §5.5.2 has it.
 - *PPP.* pppd asked for no more than 576 bytes at a time. LCP agreed, and the stack went on sending 1500, which the link
   dropped. The interface's MTU now follows the far end's MRU, down to the 576 (or 1280 with IPv6) the stack allows.
   The first runs stopped dead part way, every one of them on arm64 with others beside it, and that was the test's: QEMU's

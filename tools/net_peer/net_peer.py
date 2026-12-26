@@ -319,8 +319,8 @@ def ws_read_frame(connection):
     return opcode, data
 
 
-def ws_write_frame(connection, opcode, data):
-    head = bytes([0x80 | opcode])
+def ws_write_frame(connection, opcode, data, last=True):
+    head = bytes([(0x80 if last else 0) | opcode])
     if len(data) < 126:
         head += bytes([len(data)])
     elif len(data) < 65536:
@@ -783,7 +783,9 @@ class Peer:
         return "unsupported"
 
     def handle_websocket(self, connection):
-        """RFC 6455 from the server's side, by hand. Echoes, and pings first of all."""
+        """RFC 6455 from the server's side, by hand. Echoes, and pings first of all. At `/parts` it sends a message in
+        two parts with a ping between them, and closes in the middle of another; at `/late` it answers a close only once
+        it's been answered a ping, which it sends after having been told."""
         headers = b""
         while not headers.endswith(b"\r\n\r\n"):
             byte = connection.recv(1)
@@ -799,23 +801,51 @@ class Peer:
             b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
             b"Sec-WebSocket-Accept: " + accept + b"\r\n\r\n"
         )
-        ws_write_frame(connection, 9, b"are you there")
+        path = headers.split(b" ", 2)[1]
+        if path == b"/parts":
+            self.websocket_parts(connection)
+            return
+        if path != b"/late":
+            ws_write_frame(connection, 9, b"are you there")
         while True:
             opcode, data = ws_read_frame(connection)
             if opcode is None:
                 return
             if opcode == 8:
+                if path == b"/late":
+                    # Data that was on its way, and a ping, which 5.5.2 has answered until this end's close.
+                    ws_write_frame(connection, 2, b"too late")
+                    ws_write_frame(connection, 9, b"still there?")
+                    pong = ws_read_frame(connection)
+                    if pong != (10, b"still there?"):
+                        self.problem(f"websocket: {pong} for a ping after its close")
                 ws_write_frame(connection, 8, data)
-                # RFC 6455 5.5.1: each end says it once.
-                more = connection.recv(64)
-                if more:
-                    self.problem(f"websocket: more after its close: {more!r}")
+                self.websocket_over(connection)
                 return
             if opcode == 10:
                 if data != b"are you there":
                     self.problem(f"websocket pong said {data!r}")
                 continue
             ws_write_frame(connection, opcode, data)
+
+    def websocket_over(self, connection):
+        """RFC 6455 5.5.1: each end says it once."""
+        more = connection.recv(64)
+        if more:
+            self.problem(f"websocket: more after its close: {more!r}")
+
+    def websocket_parts(self, connection):
+        ws_write_frame(connection, 1, b"one ", last=False)
+        ws_write_frame(connection, 9, b"in between")
+        ws_write_frame(connection, 0, b"two")
+        ws_write_frame(connection, 1, b"three ", last=False)
+        why = struct.pack("!H", 1001) + b"going away"
+        ws_write_frame(connection, 8, why)
+        for wanted in ((10, b"in between"), (8, why)):
+            got = ws_read_frame(connection)
+            if got != wanted:
+                self.problem(f"websocket: {got}, not {wanted}")
+        self.websocket_over(connection)
 
 
 # MAVLink 2, by hand from mavlink.io's description of the frame, for a ground station to the image's vehicle.

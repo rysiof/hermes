@@ -295,6 +295,28 @@ hermes::ktest! {
         socket.close(LONG).unwrap();
     }
 
+    fn a_websocket_the_server_closes_is_closed_once() {
+        let mut socket = WebSocket::<512>::connect(service("ws"), "peer.test", "/parts", LONG).unwrap();
+        // With a ping between the two.
+        for (wanted, last) in [(&b"one "[..], false), (b"two", true), (b"three ", false)] {
+            let received = socket.receive(LONG).unwrap();
+            assert_eq!((received.data, received.text, received.last), (wanted, true, last));
+        }
+        // In the middle of a message. The peer sees that it's answered, and that nothing's said after that.
+        for _ in 0..2 {
+            assert_eq!(socket.receive(LONG).err(), Some(WebSocketError::Closed));
+        }
+        assert_eq!(socket.send_text("more", LONG), Err(WebSocketError::Closed));
+        assert_eq!(socket.send_binary(b"more", LONG), Err(WebSocketError::Closed));
+        assert_eq!(socket.ping(b"", LONG), Err(WebSocketError::Closed));
+        assert_eq!(socket.close(LONG), Ok(()));
+    }
+
+    fn a_websocket_being_closed_still_answers_a_ping() {
+        let socket = WebSocket::<512>::connect(service("ws"), "peer.test", "/late", LONG).unwrap();
+        assert_eq!(socket.close(LONG), Ok(()));
+    }
+
     fn a_websocket_with_nobody_upgrading_is_refused() {
         // Python's HTTP server has never heard of it, and gives it a 404.
         assert_eq!(

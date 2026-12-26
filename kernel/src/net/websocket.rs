@@ -46,6 +46,16 @@ pub struct Received<'a> {
     pub data: &'a [u8],
 }
 
+/// Who has said it's over. Each end says so once, and neither sends data after (RFC 6455 §5.5.1).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Open,
+    /// This end has, and a ping is still to be answered until the other has too (§5.5.2).
+    Closing,
+    /// Both have, or the stream's ended.
+    Closed,
+}
+
 /// A connection, with buffers of `N` bytes each way, as long as the longest frame that's going to be seen.
 pub struct WebSocket<const N: usize> {
     stream: TcpStream,
@@ -54,8 +64,7 @@ pub struct WebSocket<const N: usize> {
     handed_over: usize,
     tx: [u8; N],
     fragments: Fragments,
-    /// This end has said it's over, after which it says no more.
-    closing: bool,
+    state: State,
 }
 
 fn random_mask() -> [u8; 4] {
@@ -79,7 +88,7 @@ impl<const N: usize> WebSocket<N> {
             handed_over: 0,
             tx: [0; N],
             fragments: Fragments::default(),
-            closing: false,
+            state: State::Open,
         };
         let length = encode_handshake(&mut client.tx, host, path, &key)?;
         client.stream.write_all(&client.tx[..length], deadline.remaining())?;
@@ -113,23 +122,35 @@ impl<const N: usize> WebSocket<N> {
         Ok(())
     }
 
+    /// What the application sends, which is nothing once it's over.
+    fn send(&mut self, opcode: u8, data: &[u8], timeout: Timeout) -> Result<(), WebSocketError> {
+        if self.state != State::Open {
+            return Err(WebSocketError::Closed);
+        }
+        self.send_frame(opcode, data, Deadline::new(timeout))
+    }
+
     pub fn send_text(&mut self, text: &str, timeout: Timeout) -> Result<(), WebSocketError> {
-        self.send_frame(OPCODE_TEXT, text.as_bytes(), Deadline::new(timeout))
+        self.send(OPCODE_TEXT, text.as_bytes(), timeout)
     }
 
     pub fn send_binary(&mut self, data: &[u8], timeout: Timeout) -> Result<(), WebSocketError> {
-        self.send_frame(OPCODE_BINARY, data, Deadline::new(timeout))
+        self.send(OPCODE_BINARY, data, timeout)
     }
 
     /// Asks the server if it's there. A pong, when it comes, is just seen and let go of.
     pub fn ping(&mut self, data: &[u8], timeout: Timeout) -> Result<(), WebSocketError> {
-        self.send_frame(OPCODE_PING, data, Deadline::new(timeout))
+        self.send(OPCODE_PING, data, timeout)
     }
 
-    /// Waits for data, dealing with anything else as it comes. Being closed by the server is [`WebSocketError::Closed`].
+    /// Waits for data, dealing with anything else as it comes. Being closed by the server is [`WebSocketError::Closed`],
+    /// from then on, and for what's sent.
     pub fn receive(&mut self, timeout: Timeout) -> Result<Received<'_>, WebSocketError> {
         let deadline = Deadline::new(timeout);
         let mut control = [0; 125];
+        if self.state == State::Closed {
+            return Err(WebSocketError::Closed);
+        }
         loop {
             self.rx.copy_within(self.handed_over..self.used, 0);
             self.used -= self.handed_over;
@@ -145,6 +166,7 @@ impl<const N: usize> WebSocket<N> {
                 }
                 let count = self.stream.read(&mut self.rx[self.used..], deadline.remaining())?;
                 if count == 0 {
+                    self.state = State::Closed;
                     return Err(WebSocketError::Closed);
                 }
                 self.used += count;
@@ -154,15 +176,15 @@ impl<const N: usize> WebSocket<N> {
             match opcode {
                 OPCODE_PING => {
                     // It's no more than 125, as has been checked.
-                    if !self.closing {
-                        control[..length].copy_from_slice(&self.rx[start..start + length]);
-                        self.send_frame(OPCODE_PONG, &control[..length], deadline)?;
-                    }
+                    control[..length].copy_from_slice(&self.rx[start..start + length]);
+                    self.send_frame(OPCODE_PONG, &control[..length], deadline)?;
                 }
                 OPCODE_PONG => {}
                 OPCODE_CLOSE => {
                     // The answer to this end's own, if that has gone, and not to be answered in turn.
-                    if !self.closing {
+                    let asked = self.state == State::Open;
+                    self.state = State::Closed;
+                    if asked {
                         control[..length].copy_from_slice(&self.rx[start..start + length]);
                         let _ = self.send_frame(OPCODE_CLOSE, &control[..length], deadline);
                     }
@@ -179,11 +201,14 @@ impl<const N: usize> WebSocket<N> {
         }
     }
 
-    /// Says it's over, and waits for that to be agreed to.
+    /// Says it's over, and waits for that to be agreed to, unless the server said so first.
     pub fn close(mut self, timeout: Timeout) -> Result<(), WebSocketError> {
+        if self.state == State::Closed {
+            return Ok(());
+        }
         let deadline = Deadline::new(timeout);
         self.send_frame(OPCODE_CLOSE, &1000u16.to_be_bytes(), deadline)?;
-        self.closing = true;
+        self.state = State::Closing;
         loop {
             match self.receive(deadline.remaining()) {
                 Ok(_) => {}
