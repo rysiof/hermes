@@ -28,3 +28,16 @@ load("//build:defs.bzl", "hermes_test")
         ("client", "server"),
     ]
 ]
+
+# What the line's quiet is judged by on a 16550, whose FIFO can keep what's come to itself: QEMU's, talking to itself.
+hermes_test(
+    name = "each_byte",
+    srcs = ["each_byte.rs"],
+    boards = ["qemu_x86_64"],
+    conf = "rtu.conf",
+    qemu_args = [
+        "-serial",
+        "null",
+    ],
+    deps = ["//drivers"],
+)

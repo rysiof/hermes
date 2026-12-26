@@ -54,6 +54,15 @@ pub trait UartIrq: Uart {
     }
 }
 
+/// A 16550's FIFOs enabled and cleared, interrupting at 8 bytes of its 16, as Zephyr's does, or once nothing's come for
+/// four characters with some waiting; or, by UART_NS16550_RX_EACH, at each byte.
+#[cfg(any(CONFIG_UART_NS16550, CONFIG_UART_NS16550_PIO))]
+pub(crate) const NS16550_FCR_ENABLE_AND_CLEAR: u8 = if cfg!(CONFIG_UART_NS16550_RX_EACH) {
+    0b0000_0111
+} else {
+    0b1000_0111
+};
+
 /// What the line status register says went wrong with the byte it's about, as 16550s number them.
 #[cfg(all(CONFIG_UART_INTERRUPT_DRIVEN, any(CONFIG_UART_NS16550, CONFIG_UART_NS16550_PIO)))]
 pub(crate) fn ns16550_line_error(status: u8) -> Option<crate::serial::RxStop> {

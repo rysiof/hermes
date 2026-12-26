@@ -15,6 +15,17 @@ config UART_NS16550_PIO
 	default y
 	depends on DT_HAS_HERMES_NS16550_PIO_ENABLED
 
+config UART_NS16550_RX_EACH
+	bool "An NS16550 interrupts for each byte it receives"
+	depends on UART_NS16550 || UART_NS16550_PIO
+	default y if MODBUS_SERIAL
+	help
+	  Without this it does for 8 of the 16 its FIFO holds, or for fewer once
+	  nothing has come for as long as four characters take. That's an eighth
+	  of the interrupts, but whoever goes by how long the line has been quiet
+	  finds a frame's middle quiet, at speeds where 8 characters take longer
+	  than what ends one: with Modbus RTU, below 57600 baud.
+
 config UART_PL011
 	bool "ARM PL011 UART"
 	default y

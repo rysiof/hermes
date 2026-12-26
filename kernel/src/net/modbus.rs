@@ -8,8 +8,8 @@ use core::net::SocketAddr;
 pub use hermes_kcore::modbus::{Device, Exception, ModbusError};
 use hermes_kcore::modbus::{
     MAX_PDU, MBAP_LEN, READ_COILS, READ_DISCRETE_INPUTS, READ_HOLDING_REGISTERS, READ_INPUT_REGISTERS,
-    WRITE_SINGLE_COIL, WRITE_SINGLE_REGISTER, check_echo, check_response, parse_bits, parse_mbap, parse_registers,
-    serve, write_mbap, write_read_request, write_registers_request, write_single_request,
+    WRITE_SINGLE_COIL, WRITE_SINGLE_REGISTER, check_echo, check_registers_written, parse_bits, parse_mbap,
+    parse_registers, serve, write_mbap, write_read_request, write_registers_request, write_single_request,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -93,7 +93,7 @@ impl Client {
     /// Reads registers into `out`, as many as it has room for.
     pub fn read_holding_registers(&mut self, start: u16, out: &mut [u16], timeout: Timeout) -> Result<usize, Error> {
         let mut request = [0; 5];
-        let length = write_read_request(READ_HOLDING_REGISTERS, start, out.len() as u16, &mut request)?;
+        let length = write_read_request(READ_HOLDING_REGISTERS, start, out.len(), &mut request)?;
         let mut response = [0; MAX_PDU];
         let answer = self.exchange(&request[..length], &mut response, timeout)?;
         Ok(parse_registers(READ_HOLDING_REGISTERS, &response[..answer], out)?)
@@ -102,7 +102,7 @@ impl Client {
     /// Reads input registers into `out`, as many as it has room for.
     pub fn read_input_registers(&mut self, start: u16, out: &mut [u16], timeout: Timeout) -> Result<usize, Error> {
         let mut request = [0; 5];
-        let length = write_read_request(READ_INPUT_REGISTERS, start, out.len() as u16, &mut request)?;
+        let length = write_read_request(READ_INPUT_REGISTERS, start, out.len(), &mut request)?;
         let mut response = [0; MAX_PDU];
         let answer = self.exchange(&request[..length], &mut response, timeout)?;
         Ok(parse_registers(READ_INPUT_REGISTERS, &response[..answer], out)?)
@@ -120,7 +120,7 @@ impl Client {
 
     fn read_bits(&mut self, function: u8, start: u16, out: &mut [bool], timeout: Timeout) -> Result<(), Error> {
         let mut request = [0; 5];
-        let length = write_read_request(function, start, out.len() as u16, &mut request)?;
+        let length = write_read_request(function, start, out.len(), &mut request)?;
         let mut response = [0; MAX_PDU];
         let answer = self.exchange(&request[..length], &mut response, timeout)?;
         Ok(parse_bits(function, &response[..answer], out)?)
@@ -147,7 +147,6 @@ impl Client {
         let length = write_registers_request(start, values, &mut request)?;
         let mut response = [0; MAX_PDU];
         let answer = self.exchange(&request[..length], &mut response, timeout)?;
-        check_response(request[0], &response[..answer])?;
-        Ok(())
+        Ok(check_registers_written(&request[..length], &response[..answer])?)
     }
 }

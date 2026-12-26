@@ -198,12 +198,24 @@ fn serve_inner<D: Device>(device: &mut D, request: &[u8], out: &mut [u8; MAX_PDU
     }
 }
 
-/// Writes a request to read `count` registers, or bits, by this function.
-pub fn write_read_request(function: u8, start: u16, count: u16, out: &mut [u8]) -> Result<usize, ModbusError> {
+/// Writes a request to read `count` registers, or bits, by this function, if it's as many as one can ask for.
+pub fn write_read_request(function: u8, start: u16, count: usize, out: &mut [u8]) -> Result<usize, ModbusError> {
+    let most = match function {
+        READ_COILS | READ_DISCRETE_INPUTS => MAX_READ_BITS,
+        _ => MAX_READ_REGISTERS,
+    };
+    let count = u16::try_from(count)
+        .ok()
+        .filter(|&count| range_ok(start, count, most))
+        .ok_or(ModbusError::Malformed)?;
+    write_two(function, start, count, out)
+}
+
+fn write_two(function: u8, first: u16, second: u16, out: &mut [u8]) -> Result<usize, ModbusError> {
     let out = out.get_mut(..5).ok_or(ModbusError::TooSmall)?;
     out[0] = function;
-    out[1..3].copy_from_slice(&start.to_be_bytes());
-    out[3..5].copy_from_slice(&count.to_be_bytes());
+    out[1..3].copy_from_slice(&first.to_be_bytes());
+    out[3..5].copy_from_slice(&second.to_be_bytes());
     Ok(5)
 }
 
@@ -227,7 +239,7 @@ pub fn write_registers_request(start: u16, values: &[u16], out: &mut [u8]) -> Re
 /// Writes a request that carries one address and one value: writing a single coil, whose value is 0xff00 for on
 /// and 0 for off, or a single register.
 pub fn write_single_request(function: u8, address: u16, value: u16, out: &mut [u8]) -> Result<usize, ModbusError> {
-    write_read_request(function, address, value, out)
+    write_two(function, address, value, out)
 }
 
 /// Checks that the answer to a single write is its echo, as the standard has a server answer.
@@ -238,6 +250,11 @@ pub fn check_echo(request: &[u8], response: &[u8]) -> Result<(), ModbusError> {
     } else {
         Err(ModbusError::Malformed)
     }
+}
+
+/// Checks that the answer to [`write_registers_request`]'s says it set those it was told to: where from, and how many.
+pub fn check_registers_written(request: &[u8], response: &[u8]) -> Result<(), ModbusError> {
+    check_echo(request.get(..5).ok_or(ModbusError::Malformed)?, response)
 }
 
 /// Reads the bits out of a response to reading `out.len()` coils or discrete inputs, the first in the lowest
@@ -527,9 +544,20 @@ mod tests {
         let mut bank = Bank::new();
         let mut request = [0; 64];
         let length = write_registers_request(4, &[11, 22, 33], &mut request).unwrap();
+        let answer = ask(&mut bank, &request[..length]);
+        assert_eq!(check_registers_written(&request[..length], &answer), Ok(()));
+        for (at, other) in [(2, 5), (4, 2)] {
+            let mut answer = answer.clone();
+            answer[at] = other;
+            assert_eq!(
+                check_registers_written(&request[..length], &answer),
+                Err(ModbusError::Malformed),
+                "others than those asked"
+            );
+        }
         assert_eq!(
-            check_response(WRITE_MULTIPLE_REGISTERS, &ask(&mut bank, &request[..length])).map(|_| ()),
-            Ok(())
+            check_registers_written(&request[..length], &[0x90, 2]),
+            Err(ModbusError::Exception(2))
         );
         let length = write_read_request(READ_HOLDING_REGISTERS, 4, 3, &mut request).unwrap();
         let response = ask(&mut bank, &request[..length]);
@@ -558,6 +586,20 @@ mod tests {
             parse_registers(READ_HOLDING_REGISTERS, &[3, 9, 0, 1], &mut out),
             Err(ModbusError::Malformed)
         );
+        for (function, start, count) in [
+            (READ_HOLDING_REGISTERS, 0, 0),
+            (READ_HOLDING_REGISTERS, 0, 126),
+            (READ_INPUT_REGISTERS, 0, 0x1_0001),
+            (READ_INPUT_REGISTERS, 0xffff, 2),
+            (READ_COILS, 0, 2001),
+            (READ_DISCRETE_INPUTS, 0, 0x1_0001),
+        ] {
+            assert_eq!(
+                write_read_request(function, start, count, &mut request),
+                Err(ModbusError::Malformed),
+                "{count} from {start} by function {function}"
+            );
+        }
         assert_eq!(
             write_registers_request(0, &[], &mut request),
             Err(ModbusError::Malformed)

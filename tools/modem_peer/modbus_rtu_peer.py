@@ -20,7 +20,7 @@ from pymodbus.exceptions import ModbusIOException
 from pymodbus.server import ModbusSerialServer
 
 UNIT = 17
-BAUD = 1200
+BAUD = 300
 COILS = [address % 3 == 0 for address in range(2000)]
 
 
@@ -157,6 +157,8 @@ class Server:
             ("register 150", 3, 150, 0xBEEF),
             ("register 151, by a request to every unit", 3, 151, 0xB0A),
             ("the last of 123 registers", 3, 0x200 + 122, 122 * 259),
+            ("register 160, by a request for three to every unit", 3, 160, 0xACE),
+            ("register 162, by the same", 3, 162, 0xC0E),
         ):
             asked = self.server.context.async_getValues(UNIT, function, address, 1)
             found = asyncio.run_coroutine_threadsafe(asked, self.loop).result(10)[0]

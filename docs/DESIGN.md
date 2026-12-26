@@ -10122,9 +10122,16 @@ hand. Now it runs against someone else's as well.
   `usbredir_peer.py`) waited for that QEMU to read. It no longer waits for either.
 - *Modbus RTU* was frames and a CRC with nothing to put them on a line. `hermes::modbus_serial::Line` (`MODBUS_SERIAL`) is a
   unit that answers, and one that asks, over any pipe: frames end at three and a half characters' quiet. The tests say
-  1200 baud, for that quiet, 32 ms, to be longer than a busy host's pauses. A line that's never quiet, which pymodbus
-  doesn't make and a pipe in the client's test does, is given up on at the caller's deadline. ASCII mode, RS-485's
-  driver enable and the serial-only functions are *absent*.
+  300 baud, for that quiet, 128 ms, to be longer than a busy host's pauses. A line that's never quiet, which pymodbus
+  doesn't make and a pipe in the client's test does, is given up on at the caller's deadline. A request waits for the
+  quiet as well, from when the last one sent has gone, which matters when that was to every unit and nobody answers. A
+  pipe doesn't say when its last byte is on the wire, so it's taken to have sent none by the time the write returns, which
+  is twice what a UART needs. Another unit's answer is passed over, and the one asked waited for. QEMU's line has no
+  speed, and pymodbus tells frames by what's in them, so those three are seen on a pipe of the test's own, which
+  keeps when each frame was given to it: *model*, and nobody has looked at the gap on a wire. A 16550 keeps up to eight
+  characters to itself, longer than the quiet below 57600 baud, so with this built it interrupts for each
+  (`UART_NS16550_RX_EACH`), as `tests/modbus:each_byte` reads from QEMU's. The PL011's FIFO is off, and the CMSDK UART has none.
+  ASCII mode, RS-485's driver enable and the serial-only functions are *absent*.
 - *MCUmgr.* A client that asks for more of a setting than there can be is told how much that is, by `max_size` in the
   answer, as Zephyr documents and smpclient reads. It wasn't said. smpclient took everything else as it was: uploads,
   tests, confirms, hashes, statistics and the shell, though all of it is answered with SMP 1's `rc` (§7.76).
