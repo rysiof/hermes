@@ -764,6 +764,13 @@ impl Deadline {
     pub(crate) fn passed(self) -> bool {
         self.0.is_some_and(|at| time::now() >= at)
     }
+
+    /// This, or `ms` from now if that's sooner.
+    #[cfg(any(CONFIG_MQTT_LIB, CONFIG_WEBSOCKET_CLIENT))]
+    pub(crate) fn at_most(self, ms: u64) -> Self {
+        let at = time::now().saturating_add(time::millis_to_ticks(ms));
+        Self(Some(self.0.map_or(at, |end| end.min(at))))
+    }
 }
 
 /// Looks every little while for something that comes from no socket, until it's there or time runs out.

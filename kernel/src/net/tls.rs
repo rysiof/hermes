@@ -261,4 +261,8 @@ impl ByteStream for TlsStream<'_> {
     fn is_would_block(error: TlsStreamError) -> bool {
         error == TlsStreamError::Socket(SocketError::WouldBlock)
     }
+
+    fn is_timeout(error: TlsStreamError) -> bool {
+        matches!(error, TlsStreamError::Socket(error) if TcpStream::is_timeout(error))
+    }
 }

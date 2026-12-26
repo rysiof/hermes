@@ -5,10 +5,11 @@
 //! in turn, in that buffer, for `receive`, and isn't acknowledged until it's handed over.
 //!
 //! A packet that time runs out on part way is finished by the next call, whatever that's for, as the broker would take
-//! anything else for the rest of it. So a `publish` that has timed out may still arrive.
+//! anything else for the rest of it. So a `publish` that has timed out may still arrive. What comes meanwhile is had by
+//! `receive` all the same, as a broker that has more to say may be taking nothing until it's been said.
 
 use super::socket::{SocketError, TcpStream};
-use super::stream::ByteStream;
+use super::stream::{ByteStream, Outgoing};
 use crate::net::Deadline;
 use crate::time::{self, Timeout};
 use core::net::SocketAddr;
@@ -68,6 +69,15 @@ impl From<MqttError> for ClientError {
     }
 }
 
+/// For a packet of a few bytes that's made already.
+fn as_it_is(packet: &[u8]) -> impl FnOnce(&mut [u8]) -> Result<usize, MqttError> {
+    |out| {
+        let out = out.get_mut(..packet.len()).ok_or(MqttError::TooLong)?;
+        out.copy_from_slice(packet);
+        Ok(packet.len())
+    }
+}
+
 /// A message that's come, with its topic and payload in the client's buffer until the next call.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Message<'a> {
@@ -82,10 +92,7 @@ pub struct Client<const N: usize, S = TcpStream> {
     rx_used: usize,
     /// How much of the front of `rx` was the last thing handed over, and has to go before reading more.
     rx_handed_over: usize,
-    /// The packet being written, `tx_used` bytes of it, `tx_sent` of which have gone.
-    tx: [u8; N],
-    tx_used: usize,
-    tx_sent: usize,
+    tx: Outgoing<N>,
     next_id: u16,
     keep_alive_ms: u64,
     last_sent: u64,
@@ -140,9 +147,7 @@ where
             rx: [0; N],
             rx_used: 0,
             rx_handed_over: 0,
-            tx: [0; N],
-            tx_used: 0,
-            tx_sent: 0,
+            tx: Outgoing::new(),
             next_id: 1,
             keep_alive_ms: u64::from(keep_alive) * 1000,
             last_sent: now,
@@ -162,37 +167,35 @@ where
         }
     }
 
-    /// Writes what's left of the packet that's being written.
+    /// Sends what's still to go.
     fn finish(&mut self, deadline: Deadline) -> Result<(), ClientError> {
-        while self.tx_sent < self.tx_used {
-            let count = self
-                .stream
-                .write(&self.tx[self.tx_sent..self.tx_used], deadline.remaining())?;
-            self.tx_sent += count;
-            self.last_sent = time::uptime_millis();
-        }
+        self.tx.send(&mut self.stream, deadline)?;
+        self.last_sent = time::uptime_millis();
         Ok(())
     }
 
-    /// Writes a packet, once the one before is finished.
+    /// Sends a packet, once what's before it has gone.
     fn send(
         &mut self,
         deadline: Deadline,
         encode: impl FnOnce(&mut [u8]) -> Result<usize, MqttError>,
     ) -> Result<(), ClientError> {
-        self.finish(deadline)?;
-        self.tx_used = encode(&mut self.tx)?;
-        self.tx_sent = 0;
+        if !self.tx.is_empty() {
+            self.finish(deadline)?;
+        }
+        self.tx.put(encode)?;
         self.finish(deadline)
     }
 
-    /// As `send`, for a packet of a few bytes that's the same each time.
-    fn send_short(&mut self, packet: &[u8], deadline: Deadline) -> Result<(), ClientError> {
-        self.send(deadline, |out| {
-            let out = out.get_mut(..packet.len()).ok_or(MqttError::TooLong)?;
-            out.copy_from_slice(packet);
-            Ok(packet.len())
-        })
+    /// Has a short packet go as soon as it can, without waiting for it: behind what's still to go, if there's room for it
+    /// there.
+    fn queue(&mut self, packet: &[u8]) -> Result<(), ClientError> {
+        self.tx.put(as_it_is(packet))?;
+        self.tx.send_some(&mut self.stream)?;
+        if self.tx.is_empty() {
+            self.last_sent = time::uptime_millis();
+        }
+        Ok(())
     }
 
     fn fresh_id(&mut self) -> u16 {
@@ -272,12 +275,12 @@ where
     /// Says goodbye, and has that be the end of it.
     pub fn disconnect(mut self, timeout: Timeout) -> Result<(), ClientError> {
         let deadline = Deadline::new(timeout);
-        self.send_short(&DISCONNECT_PACKET, deadline)?;
+        self.send(deadline, as_it_is(&DISCONNECT_PACKET))?;
         self.stream.shutdown(deadline.remaining())?;
         Ok(())
     }
 
-    fn keep_alive(&mut self, deadline: Deadline) -> Result<(), ClientError> {
+    fn keep_alive(&mut self) -> Result<(), ClientError> {
         if self.keep_alive_ms == 0 {
             return Ok(());
         }
@@ -286,11 +289,10 @@ where
         if now.saturating_sub(self.last_heard) > self.keep_alive_ms * 3 / 2 && self.ping_out {
             return Err(ClientError::Unresponsive);
         }
-        if now.saturating_sub(self.last_sent) >= self.keep_alive_ms / 2 && !self.ping_out {
-            self.finish(deadline)?;
-            // From here it's sent, if not all of it yet.
+        // Not behind something else: that's as good, once it's gone.
+        if now.saturating_sub(self.last_sent) >= self.keep_alive_ms / 2 && !self.ping_out && self.tx.is_empty() {
             self.ping_out = true;
-            self.send_short(&PINGREQ_PACKET, deadline)?;
+            self.queue(&PINGREQ_PACKET)?;
         }
         Ok(())
     }
@@ -298,18 +300,13 @@ where
     fn next_packet_keeping_alive(&mut self, deadline: Deadline) -> Result<Option<Parsed>, ClientError> {
         // Looks up every so often so that a long wait keeps the connection going.
         loop {
+            self.keep_alive()?;
             let slice = if self.keep_alive_ms == 0 {
-                deadline.remaining()
+                deadline
             } else {
-                Timeout::from_millis((self.keep_alive_ms / 4).max(10))
+                deadline.at_most((self.keep_alive_ms / 4).max(10))
             };
-            let limit = match (slice, deadline.remaining()) {
-                (Timeout::Ticks(a), Timeout::Ticks(b)) => Timeout::Ticks(a.min(b)),
-                (Timeout::NoWait, _) | (_, Timeout::NoWait) => Timeout::NoWait,
-                (Timeout::Forever, other) | (other, Timeout::Forever) => other,
-            };
-            let slice = Deadline::new(limit);
-            match self.keep_alive(slice).and_then(|()| self.next_packet(slice)) {
+            match self.next_packet(slice) {
                 Err(error) if error.is_timeout() => {
                     if deadline.passed() {
                         return Ok(None);
@@ -328,7 +325,12 @@ where
 
     /// Reads more of what the broker says, onto the end of the buffer, which has room.
     fn read_more(&mut self, deadline: Deadline) -> Result<(), ClientError> {
-        let count = self.stream.read(&mut self.rx[self.rx_used..], deadline.remaining())?;
+        let going = !self.tx.is_empty();
+        let result = self.tx.read(&mut self.stream, &mut self.rx[self.rx_used..], deadline);
+        if going && self.tx.is_empty() {
+            self.last_sent = time::uptime_millis();
+        }
+        let count = result?;
         if count == 0 {
             return Err(ClientError::Closed);
         }
@@ -382,45 +384,43 @@ where
 
     /// Reads whatever packet comes next, and deals with what it can.
     fn next_packet(&mut self, deadline: Deadline) -> Result<Option<Parsed>, ClientError> {
-        self.finish(deadline)?;
         let handed_over = core::mem::take(&mut self.rx_handed_over);
         self.take_out(0, handed_over);
         loop {
             if let Some((packet, consumed)) = decode(&self.rx[..self.rx_used])? {
                 self.last_heard = time::uptime_millis();
-                self.rx_handed_over = consumed;
                 let base = self.rx.as_ptr() as usize;
                 let offset = |slice: &[u8]| {
                     let start = slice.as_ptr() as usize - base;
                     (start, start + slice.len())
                 };
-                let parsed = match packet {
+                let (parsed, to_acknowledge) = match packet {
                     Packet::Publish {
                         topic,
                         payload,
                         packet_id,
                         ..
-                    } => {
-                        let range = (offset(topic), offset(payload));
-                        if let Some(id) = packet_id {
-                            let mut ack = [0; 4];
-                            encode_puback(&mut ack, id);
-                            match self.send_short(&ack, deadline) {
-                                Ok(()) => {}
-                                // It's begun, and the next call finishes it: the message has come all the same.
-                                Err(error) if error.is_timeout() => {}
-                                Err(error) => return Err(error),
-                            }
-                        }
-                        Parsed::Publish(range)
-                    }
+                    } => (Parsed::Publish((offset(topic), offset(payload))), packet_id),
                     Packet::PingResp => {
                         self.ping_out = false;
-                        Parsed::Other
+                        (Parsed::Other, None)
                     }
                     // To something this is no longer waiting for.
-                    _ => Parsed::Other,
+                    _ => (Parsed::Other, None),
                 };
+                if let Some(id) = to_acknowledge {
+                    let mut ack = [0; 4];
+                    encode_puback(&mut ack, id);
+                    match self.queue(&ack) {
+                        // There's no room for it behind what's still to go. The message stays where it is until there is.
+                        Err(ClientError::Protocol(MqttError::TooLong)) if !self.tx.is_empty() => {
+                            self.finish(deadline)?;
+                            continue;
+                        }
+                        other => other?,
+                    }
+                }
+                self.rx_handed_over = consumed;
                 return Ok(Some(parsed));
             }
             if self.rx_used == N {
