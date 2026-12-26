@@ -10177,9 +10177,9 @@ packages hasn't been built with, nor has a test run in one: the newest kernel be
   lower of the two; pymodbus 3.16.2's server answers for units it hasn't got, and its client says nothing of answers it
   didn't ask for, so the peer counts the bytes on the line itself.
 
-**Mutations:** `ci/mutation_test.py sweep:`, 27 of them: 4 for LoRaWAN, 4 for mesh, 3 for the shootdowns, 13 for what
-the strangers found, 1 for the i.MX UART, 1 for a disk's transfers and 1 for the relay. `user-smp:` has lost the
-one nothing caught.
+**Mutations:** `ci/mutation_test.py sweep:`, 62 of them: 6 for a thread that's ended and still on its stack, 7 for
+LoRaWAN, 7 for mesh, 6 for the shootdowns, 13 for Modbus, 6 for MQTT, 6 for WebSocket, 5 for CoAP, 2 for PPP, and 1 each
+for MCUmgr, the i.MX UART, a disk's transfers and the relay. `user-smp:` has lost the one nothing caught.
 
 ## 8. Physical boards
 
