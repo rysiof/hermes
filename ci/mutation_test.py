@@ -3280,6 +3280,7 @@ MUTATIONS = [
  ('sweep: tls a KeyUpdate answered over and over', 'kernel/crypto/src/tls/mod.rs', '        self.update_owed = false;\n', '', '//kernel/crypto:crypto_test'),
  ("sweep: tls a renegotiation refused in the alert's room", 'kernel/crypto/src/tls/mod.rs', '        if self.out.buffer.len() - *self.out.length < 2 * ALERT_RECORD {\n            return Ok(());\n        }\n', '', '//kernel/crypto:crypto_test'),
  ("sweep: websocket a close that can't be answered not one", 'kernel/src/net/websocket.rs', '                    Err(error) if opcode == OPCODE_CLOSE && !error.is_timeout() => {}\n', '', '//tests/net:websocket_stream_native_sim'),
+ ("sweep: http2 an answer that's come forgotten when time runs out", 'kernel/src/net/http2.rs', '            // Before anything that can fail, as nothing says it again.\n', '            self.session.flush(&mut self.stream, timeout)?;\n', '//tests/net:http2_stream_native_sim'),
 ]
 
 def host_test_limit(target):

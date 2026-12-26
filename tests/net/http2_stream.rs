@@ -12,6 +12,8 @@ include!("wire.rs");
 const DATA: u8 = 0;
 const HEADERS: u8 = 1;
 const SETTINGS: u8 = 4;
+const PING: u8 = 6;
+const GOAWAY: u8 = 7;
 const END_STREAM: u8 = 1;
 const END_HEADERS: u8 = 4;
 
@@ -37,6 +39,14 @@ fn frames(server: &RefCell<Peer>) -> (Vec<u8>, Vec<u8>) {
         rest = &rest[9 + length..];
     }
     (kinds, data)
+}
+
+/// Whether time ran out. After a pause of the host's there may be none left to wait for, which is `WouldBlock`.
+fn out_of_time<T>(result: Result<T, Http2StreamError<SocketError>>) -> bool {
+    matches!(
+        result,
+        Err(Http2StreamError::Io(SocketError::TimedOut | SocketError::WouldBlock))
+    )
 }
 
 #[derive(Default)]
@@ -70,7 +80,7 @@ hermes::ktest! {
         // Part way through the head, and then through the body.
         for room in [5, 25] {
             server.borrow_mut().room = Some(room);
-            assert_eq!(client.finish(&mut seen, SOON), Err(Http2StreamError::Io(SocketError::TimedOut)));
+            assert!(out_of_time(client.finish(&mut seen, SOON)));
             heard += room;
             assert_eq!(server.borrow().heard.len(), heard);
         }
@@ -80,6 +90,28 @@ hermes::ktest! {
         client.finish(&mut seen, SOON).unwrap();
         assert_eq!(seen.done, 1);
         assert_eq!(frames(&server), (Vec::from([HEADERS, DATA]), b"a body to send".to_vec()));
+    }
+
+    fn an_answer_that_has_come_is_not_waited_for_again() {
+        let server = RefCell::default();
+        say(&server, SETTINGS, 0, 0, b"");
+        let mut client = Client::new(Wire(&server), SOON).unwrap();
+        client.request("GET", "peer.test", "/", "http", b"").unwrap();
+        let mut seen = Seen::default();
+        assert!(out_of_time(client.finish(&mut seen, SOON)));
+        // The PING's to be answered, which there's no room for.
+        server.borrow_mut().room = Some(0);
+        server.borrow_mut().heard.clear();
+        say(&server, HEADERS, END_STREAM | END_HEADERS, 1, &[0x88]);
+        say(&server, PING, 0, 0, b"are you?");
+        // Whether time running out on that is an error or left to the next call isn't what matters here.
+        let _ = client.finish(&mut seen, SOON);
+        assert_eq!(seen.done, 1);
+        server.borrow_mut().room = None;
+        client.finish(&mut seen, SOON).unwrap();
+        client.close(SOON).unwrap();
+        assert_eq!(seen.done, 1);
+        assert_eq!(frames(&server).0, [PING, GOAWAY]);
     }
 }
 

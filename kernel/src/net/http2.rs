@@ -485,12 +485,12 @@ impl<'b, S: ByteStream> Client<'b, S> {
                 }
             }
             self.session.flush(&mut self.stream, timeout)?;
-            self.session.pump(
+            let result = self.session.pump(
                 &mut self.stream,
                 &mut side,
                 if progressed { Timeout::NoWait } else { timeout },
-            )?;
-            self.session.flush(&mut self.stream, timeout)?;
+            );
+            // Before anything that can fail, as nothing says it again.
             for finished in side.finished.iter_mut().filter(|id| **id != 0) {
                 for slot in self.requests.iter_mut() {
                     if slot.is_some_and(|request| request.stream == *finished) {
@@ -499,6 +499,8 @@ impl<'b, S: ByteStream> Client<'b, S> {
                 }
                 *finished = 0;
             }
+            result?;
+            self.session.flush(&mut self.stream, timeout)?;
         }
         Ok(())
     }
