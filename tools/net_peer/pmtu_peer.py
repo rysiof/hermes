@@ -124,6 +124,8 @@ def main():
             message, image = control.recvfrom(64)
             if message == b"hello":
                 control.sendto(b"ready", image)
+        # The image waits for this, or QEMU could end with its last word still to be sent.
+        control.sendto(b"bye", image)
         print("ok: the image got through a path of 1280 bytes", flush=True)
     except (Failed, OSError) as error:
         print(f"FAIL: {error!r}", flush=True)

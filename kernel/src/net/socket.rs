@@ -380,7 +380,9 @@ impl UdpSocket {
         self.send_inner(None, data, timeout)
     }
 
-    /// Waits for what's been queued to have gone, which dropping the socket doesn't do.
+    /// Waits for what's been queued to have been handed to the interface, which dropping the socket doesn't do. That
+    /// sends it in its own time, so a machine that stops or resets right after can still keep it back. Only an
+    /// answer says that it got there.
     pub fn flush(&self, timeout: Timeout) -> Result<(), SocketError> {
         let deadline = Deadline::new(timeout);
         loop {

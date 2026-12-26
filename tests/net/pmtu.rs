@@ -7,8 +7,8 @@
 #![no_main]
 
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use hermes::net::Ipv4Config;
 use hermes::net::socket::{SocketError, TcpStream, UdpSocket};
+use hermes::net::Ipv4Config;
 use hermes::time::Timeout;
 
 const OURS: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 2);
@@ -31,6 +31,22 @@ fn echo_through(far: IpAddr, port: u16) {
     hermes::println!("TCP to {} and back, path MTU {:?}", far, hermes::net::path_mtu(far));
 }
 
+/// Says `word` to the peer until it says `answer`. The last word above all can be lost without that: flushing only
+/// hands it to the device, and QEMU can be gone before it has sent it.
+fn say(control: &UdpSocket, word: &[u8], answer: &[u8]) {
+    let mut heard = [0; 64];
+    loop {
+        control
+            .send_to(word, SocketAddr::new(IpAddr::V4(ROUTER), 7000), LONG)
+            .unwrap();
+        match control.recv_from(&mut heard, Timeout::from_millis(500)) {
+            Ok((count, _)) if &heard[..count] == answer => return,
+            Ok(_) | Err(SocketError::TimedOut) => {}
+            Err(error) => panic!("control: {error:?}"),
+        }
+    }
+}
+
 hermes::ktest! {
     fn what_linux_says_is_too_big_is_sent_smaller() {
         let interface = hermes::net::attach("eth0").unwrap();
@@ -42,16 +58,7 @@ hermes::ktest! {
         interface.wait_for_ipv6(Timeout::from_millis(10_000), |_| interface.has_ipv6(OURS_V6)).unwrap();
         // Until the peer's ready, its servers aren't.
         let control = UdpSocket::bind(SocketAddr::new(IpAddr::V4(OURS), 7001)).unwrap();
-        let peer = SocketAddr::new(IpAddr::V4(ROUTER), 7000);
-        let mut buffer = [0; 64];
-        loop {
-            control.send_to(b"hello", peer, LONG).unwrap();
-            match control.recv_from(&mut buffer, Timeout::from_millis(500)) {
-                Ok(_) => break,
-                Err(SocketError::TimedOut) => {}
-                Err(error) => panic!("{error:?}"),
-            }
-        }
+        say(&control, b"hello", b"ready");
 
         echo_through(IpAddr::V4(FAR), 6000);
         assert_eq!(hermes::net::path_mtu(IpAddr::V4(FAR)), Some(1280));
@@ -60,6 +67,7 @@ hermes::ktest! {
 
         // IPv6's long datagrams: the first is too big, and those after go in pieces that fit.
         let socket = UdpSocket::bind(SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0)).unwrap();
+        let mut buffer = [0; 64];
         let mut answered = false;
         for _ in 0..20 {
             socket.send_to(&[0x5a; 1400], SocketAddr::new(IpAddr::V6(FAR_V6), 6002), LONG).unwrap();
@@ -70,8 +78,7 @@ hermes::ktest! {
             }
         }
         assert!(answered, "a 1400-byte datagram never got there");
-        control.send_to(b"done", peer, LONG).unwrap();
-        control.flush(LONG).unwrap();
+        say(&control, b"done", b"bye");
     }
 }
 

@@ -9,7 +9,8 @@ file, which tcpdump has to read as those pings both ways and those datagrams bot
 first ARP can be the capture's own, which isn't captured, as it's asked for to send the capture.) Each captured ping
 and echo has to be byte for byte one Linux saw go by.
 
-The image says `hello` to port 7000 until it hears from it, and stops capturing on `done`.
+The image says `hello` to port 7000 until it hears from it, stops capturing on `done`, and says `bye` until it
+hears `heard`.
 """
 
 import os
@@ -64,12 +65,12 @@ def write_pcap(path, frames):
 
 
 def main():
+    stop = threading.Event()
     try:
         collector = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         collector.bind((HOST, 4242))
         collector.settimeout(0.2)
         captured = []
-        stop = threading.Event()
 
         def collect():
             while not stop.is_set():
@@ -109,6 +110,8 @@ def main():
         control.sendto(b"done", (GUEST, 7001))
         while control.recvfrom(64)[0] != b"bye":
             pass
+        # The image waits for this, or QEMU could end with its last word still to be sent.
+        control.sendto(b"heard", (GUEST, 7001))
         time.sleep(0.5)
         stop.set()
         for thread in threads:
@@ -138,6 +141,9 @@ def main():
     except (Failed, OSError) as error:
         print(f"FAIL: {error!r}", flush=True)
         return 1
+    finally:
+        # Or a run that fails waits for the threads until it's killed.
+        stop.set()
     return 0
 
 
