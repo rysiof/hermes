@@ -3367,7 +3367,9 @@ less than a fiftieth of the longest pulse between pulses.
 stop. A link counts as back only after `recover_ms` of good frames, and a landing doesn't come back. A late control loop stops the
 motors at once, from its task watchdog channel's interrupt, which calls the application's function to drive them, so a loop that's
 stopped altogether still stops them. A stop lasts until a disarm and an arm with all well. GNSS loss counts only for a mode that says
-it needs GNSS.
+it needs GNSS. The test on the boards flies by the kernel's clock, which on QEMU is the host's, so a host that stops QEMU for longer than
+the loop's 50 ms makes the loop late, and the watchdog is right to say so. The test times each time round, and begins a case again only where one
+really took that long; a loop called late that wasn't is a failure.
 
 **GNSS.** `kcore::gnss` is Zephyr's `gnss` data in its units, as integers, with NMEA 0183 and u-blox UBX parsers, and a `Receiver` that
 takes both on one line as a u-blox sends them, keeping UBX payloads, which can hold anything, away from the NMEA parser. NMEA's
