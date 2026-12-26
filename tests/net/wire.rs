@@ -24,6 +24,15 @@ struct Peer {
     greets: Option<Greeting>,
     /// When, by `uptime_millis`, it starts taking all there is again, and what it says then.
     then: Option<(u64, Vec<u8>)>,
+    /// What it says once it's been sent this many bytes.
+    later: Option<(usize, Vec<u8>)>,
+    /// It takes nothing while there's something it's said that hasn't been read.
+    stubborn: bool,
+    /// How much it takes in a millisecond, if there's an end to that, and what it's taken in which.
+    pace: Option<usize>,
+    taken: (u64, usize),
+    /// It has nothing more to say, once this has all been read, and goes on taking what comes.
+    ended: bool,
     /// It's gone, and nothing can be written to it.
     gone: bool,
 }
@@ -34,6 +43,24 @@ impl Peer {
             self.room = None;
             self.says.extend_from_slice(&says);
         }
+    }
+
+    /// How much it takes at the moment.
+    fn takes(&mut self) -> usize {
+        if self.stubborn && !self.says.is_empty() {
+            return 0;
+        }
+        let pace = self.pace.map_or(usize::MAX, |pace| pace - self.taken_now());
+        pace.min(self.room.unwrap_or(usize::MAX))
+    }
+
+    /// How much it's taken in this millisecond.
+    fn taken_now(&mut self) -> usize {
+        let now = hermes::time::uptime_millis();
+        if self.taken.0 != now {
+            self.taken = (now, 0);
+        }
+        self.taken.1
     }
 }
 
@@ -49,6 +76,9 @@ impl ByteStream for Wire<'_> {
             peer.says = greets(&peer.heard);
         }
         let count = out.len().min(peer.says.len());
+        if count == 0 && peer.ended {
+            return Ok(0);
+        }
         if count == 0 {
             return Err(ran_out(timeout));
         }
@@ -59,16 +89,24 @@ impl ByteStream for Wire<'_> {
 
     fn write(&mut self, data: &[u8], timeout: Timeout) -> Result<usize, SocketError> {
         let mut peer = self.0.borrow_mut();
+        while timeout != Timeout::NoWait && peer.pace.is_some_and(|pace| peer.taken_now() == pace) {
+            hermes::thread::sleep(1);
+        }
         peer.go_on();
         if peer.gone {
             return Err(SocketError::Reset);
         }
-        let count = data.len().min(peer.room.unwrap_or(usize::MAX));
+        let count = data.len().min(peer.takes());
         if count == 0 {
             return Err(ran_out(timeout));
         }
         peer.heard.extend_from_slice(&data[..count]);
         peer.room = peer.room.map(|room| room - count);
+        peer.taken.1 += count;
+        let heard = peer.heard.len();
+        if let Some((_, says)) = peer.later.take_if(|(after, _)| heard >= *after) {
+            peer.says.extend_from_slice(&says);
+        }
         Ok(count)
     }
 

@@ -3281,6 +3281,10 @@ MUTATIONS = [
  ("sweep: tls a renegotiation refused in the alert's room", 'kernel/crypto/src/tls/mod.rs', '        if self.out.buffer.len() - *self.out.length < 2 * ALERT_RECORD {\n            return Ok(());\n        }\n', '', '//kernel/crypto:crypto_test'),
  ("sweep: websocket a close that can't be answered not one", 'kernel/src/net/websocket.rs', '                    Err(error) if opcode == OPCODE_CLOSE && !error.is_timeout() => {}\n', '', '//tests/net:websocket_stream_native_sim'),
  ("sweep: http2 an answer that's come forgotten when time runs out", 'kernel/src/net/http2.rs', '            // Before anything that can fail, as nothing says it again.\n', '            self.session.flush(&mut self.stream, timeout)?;\n', '//tests/net:http2_stream_native_sim'),
+ ('sweep: http2 nothing read until all there is has gone', 'kernel/src/net/http2.rs', 'deadline.at_most(LOOK_AGAIN_MS).remaining()', 'deadline.remaining()', '//tests/net:http2_stream_native_sim'),
+ ('sweep: http2 a body cut short by the end of what the peer says', 'kernel/src/net/http2.rs', '                    None if self.ended && was_going => return Ok(()),\n', '', '//tests/net:http2_stream_native_sim'),
+ ('sweep: http2 what there was no room to answer left until more comes', 'kernel/src/net/http2.rs', '            if self.take(handler)? {\n                return Ok(());\n            }\n', '', '//tests/net:http2_stream_native_sim'),
+ ("sweep: http2 a body asked for that there's no room for", 'kernel/src/net/http2.rs', ' || !session.has_room(stream, want)? {\n', ' {\n', '//tests/net:http2_stream_native_sim'),
 ]
 
 def host_test_limit(target):

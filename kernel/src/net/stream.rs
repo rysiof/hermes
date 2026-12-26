@@ -56,8 +56,15 @@ impl ByteStream for TcpStream {
     }
 }
 
-/// How long to wait at a time for something to read, while there's something still to go, in ms.
-#[cfg(any(CONFIG_MQTT_LIB, CONFIG_WEBSOCKET_CLIENT, CONFIG_NET_TLS))]
+/// How long to wait at a time, in ms, for one of something to read and room for what's still to go, before looking for the
+/// other.
+#[cfg(any(
+    CONFIG_MQTT_LIB,
+    CONFIG_WEBSOCKET_CLIENT,
+    CONFIG_NET_TLS,
+    CONFIG_HTTP2_CLIENT,
+    CONFIG_HTTP_SERVER_VERSION_2
+))]
 pub(super) const LOOK_AGAIN_MS: u64 = 20;
 
 /// The packets a client sends, in a buffer of `N` bytes. Time can run out on one part way, and what's left of it has to
