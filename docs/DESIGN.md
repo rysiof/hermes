@@ -5143,9 +5143,11 @@ leaving with its software interrupt and its timer both pending in the hart's CSR
 next, with neither, and B then takes both; an external line raised from the host's timer interrupt reaches the guest no
 more often than raised; a guest's timer at 2 ms periods, by its own clock, waiting by `wfi`. And mixed criticality: a
 guest keeping a 1 ms period on a thread at priority 10, beside one counting for ever at 20, on one hart. The critical one
-keeps all 50 periods, late by 0.8 ms at worst, as a waiting guest is woken by the host's 1 ms tick, and the other
-counts some 20 million times in the time between. The test holds the lateness to two ticks and a half period, and
-the other guest to having run. `qemu_riscv64_hyp` is in `_RISCV_BOARDS`, so it also runs the 91 tests and samples of
+keeps all 50 periods, late by 0.6 ms at worst, as a waiting guest is woken by the host's 1 ms tick, and the other
+counts some 750,000 times in the time between. The test holds the lateness to two ticks and a half period, and
+the other guest to having run. QEMU counts instructions for it, 16 ns to each (`-icount`), and not the time of the
+machine it runs on, which if it's busy can stop QEMU for longer than that and have the guest late: with stops of 8 ms put
+in on purpose, 6 runs in 24 passed before, and 24 do now. `qemu_riscv64_hyp` is in `_RISCV_BOARDS`, so it also runs the 91 tests and samples of
 the other RISC-V boards in supervisor mode, on Sstc's timer.
 
 **What isn't.** The guests aren't Hermes images. A Hermes image as a guest needs SBI, as the kernel in supervisor mode
