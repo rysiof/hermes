@@ -28,6 +28,13 @@ pub enum WebSocketError {
     Closed,
 }
 
+impl WebSocketError {
+    /// Whether it's only that time ran out.
+    fn is_timeout(self) -> bool {
+        matches!(self, Self::Socket(SocketError::TimedOut | SocketError::WouldBlock))
+    }
+}
+
 impl From<SocketError> for WebSocketError {
     fn from(error: SocketError) -> Self {
         Self::Socket(error)
@@ -215,8 +222,12 @@ where
             if let Some(answer) = answer {
                 // It's no more than 125, as has been checked. What isn't answered yet stays in the buffer.
                 control[..length].copy_from_slice(&self.rx[start..start + length]);
-                if !self.answer(answer, &control[..length], deadline)? {
-                    continue;
+                match self.answer(answer, &control[..length], deadline) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    // A server that's closing may be gone before it's answered, and has closed all the same.
+                    Err(error) if opcode == OPCODE_CLOSE && !error.is_timeout() => {}
+                    Err(error) => return Err(error),
                 }
             }
             self.handed_over = consumed;

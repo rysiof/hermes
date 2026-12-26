@@ -12,8 +12,6 @@ use hermes_kcore::net::websocket::{
 
 include!("wire.rs");
 
-const TIMED_OUT: WebSocketError = WebSocketError::Socket(SocketError::TimedOut);
-
 /// The server's answer to the client's handshake.
 fn agreed(request: &[u8]) -> Vec<u8> {
     let name = b"Sec-WebSocket-Key: ";
@@ -70,6 +68,14 @@ fn frame(opcode: u8, payload: &[u8]) -> (u8, Vec<u8>) {
     (opcode, payload.to_vec())
 }
 
+/// Whether time ran out. After a pause of the host's there may be none left to wait for, which is `WouldBlock`.
+fn out_of_time<T>(result: Result<T, WebSocketError>) -> bool {
+    matches!(
+        result,
+        Err(WebSocketError::Socket(SocketError::TimedOut | SocketError::WouldBlock))
+    )
+}
+
 /// What comes next, if that's a whole message of text.
 fn next(client: &mut WebSocket<256, Wire<'_>>) -> Result<Vec<u8>, WebSocketError> {
     client.receive(SOON).map(|message| {
@@ -85,9 +91,9 @@ hermes::ktest! {
         // Its buffer has room for one of these at a time, and not for two.
         let text = core::str::from_utf8(&[b'a'; 125]).unwrap();
         server.borrow_mut().room = Some(5);
-        assert_eq!(client.send_text(text, SOON), Err(TIMED_OUT));
+        assert!(out_of_time(client.send_text(text, SOON)));
         // Nor is it begun again, or anything put after it, for as long as there's no room.
-        assert_eq!(client.send_binary(&[1; 125], SOON), Err(TIMED_OUT));
+        assert!(out_of_time(client.send_binary(&[1; 125], SOON)));
         assert_eq!(server.borrow().heard.len(), 5);
         server.borrow_mut().room = None;
         client.send_binary(&[2; 125], SOON).unwrap();
@@ -98,13 +104,13 @@ hermes::ktest! {
         let server = RefCell::default();
         let mut client = connect(&server);
         server.borrow_mut().room = Some(5);
-        assert_eq!(client.send_text("cut short", SOON), Err(TIMED_OUT));
+        assert!(out_of_time(client.send_text("cut short", SOON)));
         // Which it may want read before it takes any more.
         say(&server, OPCODE_TEXT, b"read me first");
         assert_eq!(next(&mut client).unwrap(), b"read me first");
         assert_eq!(server.borrow().heard.len(), 5);
         server.borrow_mut().room = None;
-        assert_eq!(next(&mut client), Err(TIMED_OUT));
+        assert!(out_of_time(next(&mut client)));
         assert_eq!(frames(&server), [frame(OPCODE_TEXT, b"cut short")]);
     }
 
@@ -112,7 +118,7 @@ hermes::ktest! {
         let server = RefCell::default();
         let mut client = connect(&server);
         server.borrow_mut().room = Some(5);
-        assert_eq!(client.send_text("cut short", SOON), Err(TIMED_OUT));
+        assert!(out_of_time(client.send_text("cut short", SOON)));
         let at = hermes::time::uptime_millis() + 60;
         server.borrow_mut().then = Some((at, said(OPCODE_TEXT, b"got it")));
         let answer = client.receive(Timeout::from_millis(3000)).unwrap();
@@ -130,11 +136,11 @@ hermes::ktest! {
         server.borrow_mut().room = Some(3);
         assert_eq!(next(&mut client).unwrap(), b"after one");
         assert_eq!(next(&mut client).unwrap(), b"after two");
-        assert_eq!(next(&mut client), Err(TIMED_OUT));
+        assert!(out_of_time(next(&mut client)));
         assert_eq!(server.borrow().heard.len(), 3);
         server.borrow_mut().room = None;
         client.send_text("mine", SOON).unwrap();
-        assert_eq!(next(&mut client), Err(TIMED_OUT));
+        assert!(out_of_time(next(&mut client)));
         assert_eq!(
             frames(&server),
             [frame(OPCODE_PONG, b"one"), frame(OPCODE_PONG, b"two"), frame(OPCODE_TEXT, b"mine")]
@@ -151,8 +157,8 @@ hermes::ktest! {
         }
         say(&server, OPCODE_TEXT, b"after them");
         server.borrow_mut().room = Some(0);
-        assert_eq!(next(&mut client), Err(TIMED_OUT));
-        assert_eq!(next(&mut client), Err(TIMED_OUT));
+        assert!(out_of_time(next(&mut client)));
+        assert!(out_of_time(next(&mut client)));
         server.borrow_mut().room = None;
         assert_eq!(next(&mut client).unwrap(), b"after them");
         assert_eq!(frames(&server), ids.map(|id| frame(OPCODE_PONG, &[id; 120])));
@@ -171,11 +177,23 @@ hermes::ktest! {
         assert_eq!(frames(&server), [frame(OPCODE_CLOSE, &1001u16.to_be_bytes())]);
     }
 
+    fn a_close_that_cannot_be_answered_is_still_a_close() {
+        let server = RefCell::default();
+        let mut client = connect(&server);
+        say(&server, OPCODE_TEXT, b"the last of it");
+        say(&server, OPCODE_CLOSE, &1001u16.to_be_bytes());
+        server.borrow_mut().gone = true;
+        assert_eq!(next(&mut client).unwrap(), b"the last of it");
+        assert_eq!(next(&mut client), Err(WebSocketError::Closed));
+        assert_eq!(client.send_text("more", SOON), Err(WebSocketError::Closed));
+        client.close(SOON).unwrap();
+    }
+
     fn a_close_goes_after_a_frame_cut_short() {
         let server = RefCell::default();
         let mut client = connect(&server);
         server.borrow_mut().room = Some(5);
-        assert_eq!(client.send_text("cut short", SOON), Err(TIMED_OUT));
+        assert!(out_of_time(client.send_text("cut short", SOON)));
         server.borrow_mut().room = None;
         say(&server, OPCODE_CLOSE, &1000u16.to_be_bytes());
         client.close(SOON).unwrap();

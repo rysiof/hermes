@@ -24,6 +24,8 @@ struct Peer {
     greets: Option<Greeting>,
     /// When, by `uptime_millis`, it starts taking all there is again, and what it says then.
     then: Option<(u64, Vec<u8>)>,
+    /// It's gone, and nothing can be written to it.
+    gone: bool,
 }
 
 impl Peer {
@@ -58,6 +60,9 @@ impl ByteStream for Wire<'_> {
     fn write(&mut self, data: &[u8], timeout: Timeout) -> Result<usize, SocketError> {
         let mut peer = self.0.borrow_mut();
         peer.go_on();
+        if peer.gone {
+            return Err(SocketError::Reset);
+        }
         let count = data.len().min(peer.room.unwrap_or(usize::MAX));
         if count == 0 {
             return Err(ran_out(timeout));

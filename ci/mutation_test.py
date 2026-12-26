@@ -3267,7 +3267,7 @@ MUTATIONS = [
  ("sweep: stream what's left not sent while waiting to read", 'kernel/src/net/stream.rs', '                deadline.at_most(LOOK_AGAIN_MS)\n', '                deadline\n', '//tests/net:websocket_stream_native_sim'),
  ("sweep: websocket a frame doesn't wait for the one before", 'kernel/src/net/websocket.rs', '        self.tx.send(&mut self.stream, deadline)?;\n        self.tx.put(', '        self.tx.put(', '//tests/net:websocket_stream_native_sim'),
  ('sweep: websocket a ping answered again once its pong timed out', 'kernel/src/net/websocket.rs', '        self.tx.send_some(&mut self.stream)?;\n        Ok(true)', '        self.tx.send(&mut self.stream, Deadline::new(Timeout::NoWait))?;\n        Ok(true)', '//tests/net:websocket_stream_native_sim'),
- ("sweep: websocket a ping there's no room to answer let go of", 'kernel/src/net/websocket.rs', '                if !self.answer(answer, &control[..length], deadline)? {\n                    continue;\n                }\n', '                self.answer(answer, &control[..length], deadline)?;\n', '//tests/net:websocket_stream_native_sim'),
+ ("sweep: websocket a ping there's no room to answer let go of", 'kernel/src/net/websocket.rs', '                    Ok(false) => continue,\n', '                    Ok(false) => {}\n', '//tests/net:websocket_stream_native_sim'),
  ("sweep: websocket the rest of a close's answer never sent", 'kernel/src/net/websocket.rs', '            let _ = self.tx.send(&mut self.stream, deadline);\n            return Ok(());', '            return Ok(());', '//tests/net:websocket_stream_native_sim'),
  ("sweep: mqtt a message there's no room to acknowledge let go of", 'kernel/src/net/mqtt.rs', '                            self.finish(deadline)?;\n                            continue;\n', '                            self.finish(deadline)?;\n                            self.take_out(0, consumed);\n                            continue;\n', '//tests/net:mqtt_stream_native_sim'),
  ("sweep: tls what's come not read while there's more to go", 'kernel/src/net/tls.rs', '            self.flush_some()?;\n            let going', '            self.flush(deadline)?;\n            let going', '//tests/net:tls_stream_sim_native_sim'),
@@ -3279,6 +3279,7 @@ MUTATIONS = [
  ('sweep: tls a KeyUpdate that had no room never answered', 'kernel/crypto/src/tls/mod.rs', '        self.tx_length -= count;\n        self.answer_key_update();\n', '        self.tx_length -= count;\n', '//kernel/crypto:crypto_test'),
  ('sweep: tls a KeyUpdate answered over and over', 'kernel/crypto/src/tls/mod.rs', '        self.update_owed = false;\n', '', '//kernel/crypto:crypto_test'),
  ("sweep: tls a renegotiation refused in the alert's room", 'kernel/crypto/src/tls/mod.rs', '        if self.out.buffer.len() - *self.out.length < 2 * ALERT_RECORD {\n            return Ok(());\n        }\n', '', '//kernel/crypto:crypto_test'),
+ ("sweep: websocket a close that can't be answered not one", 'kernel/src/net/websocket.rs', '                    Err(error) if opcode == OPCODE_CLOSE && !error.is_timeout() => {}\n', '', '//tests/net:websocket_stream_native_sim'),
 ]
 
 def host_test_limit(target):

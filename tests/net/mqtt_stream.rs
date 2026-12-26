@@ -29,6 +29,19 @@ fn connect<const N: usize>(broker: &RefCell<Peer>) -> Client<N, Wire<'_>> {
     client
 }
 
+/// Publishes 12 bytes that there isn't the room for.
+fn cut_short<const N: usize>(client: &mut Client<N, Wire<'_>>) {
+    let error = client.publish(b"cut", b"short", Qos::AtMostOnce, SOON).unwrap_err();
+    // After a pause of the host's there may be no time left to wait for, which is `WouldBlock`.
+    assert!(
+        matches!(
+            error,
+            ClientError::Socket(SocketError::TimedOut | SocketError::WouldBlock)
+        ),
+        "{error:?}"
+    );
+}
+
 /// The ID in the payload of what comes next.
 fn next<const N: usize>(client: &mut Client<N, Wire<'_>>) -> Option<u8> {
     client.receive(SOON).unwrap().map(|message| {
@@ -105,8 +118,7 @@ hermes::ktest! {
         let broker = RefCell::default();
         let mut client = connect::<64>(&broker);
         broker.borrow_mut().room = Some(4);
-        let timed_out = Err(ClientError::Socket(SocketError::TimedOut));
-        assert_eq!(client.publish(b"cut", b"short", Qos::AtMostOnce, SOON), timed_out);
+        cut_short(&mut client);
         // Which it may want read before it takes any more.
         broker.borrow_mut().says.extend_from_slice(&message(1));
         assert_eq!(next(&mut client), Some(1));
@@ -119,8 +131,7 @@ hermes::ktest! {
         let broker = RefCell::default();
         let mut client = connect::<64>(&broker);
         broker.borrow_mut().room = Some(4);
-        let timed_out = Err(ClientError::Socket(SocketError::TimedOut));
-        assert_eq!(client.publish(b"cut", b"short", Qos::AtMostOnce, SOON), timed_out);
+        cut_short(&mut client);
         broker.borrow_mut().room = None;
         client.publish(b"o", b"whole", Qos::AtMostOnce, SOON).unwrap();
         assert_eq!(broker.borrow().heard, b"\x30\x0a\x00\x03cutshort\x30\x08\x00\x01owhole");
