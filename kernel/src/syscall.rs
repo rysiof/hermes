@@ -255,9 +255,11 @@ extern "C" fn hermes_user_fault(cause: usize, address: usize) {
         cause,
         address
     );
-    // Not in one hold of the lock, as `exit_with_code` needs: interrupts are masked here, so nothing on this
-    // CPU comes between the two, and another CPU that finds it ended waits until this one is off its stack
-    // before it starts it again or takes its slot: `Kernel::still_leaving` and `thread::reap`.
+    // Not in one hold of the lock, and something can come between the two: another CPU, or on Cortex-M, where this is
+    // an exception and the switch another, less urgent than any interrupt, an interrupt. Either finds it ended and not
+    // gone, and starts nothing on its stack nor gives it away: `Kernel::still_leaving`. With several CPUs the switch has
+    // to be in a hold of the lock, which this doesn't have. The first lock taken after the end has it: that's
+    // `hermes_pick_switch`'s own, in `leave_if_ended`, which switches with it held.
     thread::end_current(thread::ThreadEnd::Faulted { cause, address });
     Cpu::reschedule();
 }

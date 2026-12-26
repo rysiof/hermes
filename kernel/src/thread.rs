@@ -978,6 +978,9 @@ pub(crate) fn block_polling(guard: &mut KernelGuard, timeout: Timeout) {
 /// lock when it was ended, which can't be. Not while it holds a spinlock, which would never be let go:
 /// it goes on, what it does to itself is undone (see [`Kernel::current_ended`]), and the interrupt
 /// switches it away once the last spinlock goes and unmasks it.
+///
+/// It's also how a thread that ended itself with no hold of the lock leaves, as a user fault does: the switch it asks for
+/// takes the lock, comes here, and is asked for again with it held, as `hermes_pick_switch` has to find it.
 #[cfg(CONFIG_SMP)]
 pub(crate) fn leave_if_ended(guard: &mut KernelGuard) {
     if crate::irq::in_isr() || crate::sync::spinlocks_held_here() > 0 {
@@ -1227,8 +1230,9 @@ extern "C" fn hermes_thread_main(arg: usize) -> ! {
 
 /// Ends the current thread, with `code` as what it leaves behind.
 pub(crate) fn exit_with_code(code: usize) -> ! {
-    // Held into the switch, as `hermes_pick_switch` has to find it with several CPUs. Nothing starts this thread again on
-    // its stack before that, on any of them: `Kernel::still_leaving`.
+    // Held into the switch, as `hermes_pick_switch` has to find it with several CPUs: or see `leave_if_ended`. On
+    // Cortex-M `reschedule` lets interrupts in before the switch even so. They, and other CPUs, find a thread that's ended
+    // and not gone, and start nothing on its stack: `Kernel::still_leaving`.
     let _guard = KernelGuard::lock();
     end_current(ThreadEnd::Exited(code));
     Cpu::reschedule();
@@ -1245,7 +1249,7 @@ pub fn exit(code: usize) -> ! {
 }
 
 /// Marks the current thread finished. It keeps running until the next reschedule, which the
-/// caller has to do, with interrupts masked and no more use of this thread's user state.
+/// caller has to do, with no more use of this thread's user state.
 pub(crate) fn end_current(end: ThreadEnd) {
     let mut guard = KernelGuard::lock();
     let id = kernel(&mut guard).current();

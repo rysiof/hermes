@@ -6362,7 +6362,8 @@ started from: that's not this.
 **Mutations**, in `ci/mutation_test.py` as `user-smp:`: the shootdown not sent, on each of the three boards; a CPU's domain
 switch recorded as CPU 0's in `domain`; a CPU's map recorded in the next CPU's slot in `mmu.rs`; a shootdown answered without
 loading the new root; a hart answering with its old PMP entries; and a user fault ended in two holds of the lock. Seven
-are caught, and the last wasn't when it was looked at again: the hold wasn't needed, and is gone (§7.82). The safety case has them as `FM-MPU-09` and `FM-MPU-10`, for the new requirements `HRM-MPU-009` (domains stay apart
+are caught, and the last wasn't when it was looked at again: the hold wasn't needed, and is gone (§7.82). The thread leaves
+by the next lock taken, `hermes_pick_switch`'s own, whose `leave_if_ended` switches with it held. The safety case has them as `FM-MPU-09` and `FM-MPU-10`, for the new requirements `HRM-MPU-009` (domains stay apart
 across CPUs) and `HRM-MPU-010` (a domain's change is in force on every CPU when it returns).
 
 **What it costs when it's off.** Without `SMP`, `tell_others` and the shootdown are compiled out, `discard` frees at once as
@@ -10076,8 +10077,8 @@ PB-ADV is the only bearer there is. `THREAD_LOCAL_STORAGE` meant something other
   source has a FIXME there, that data might be lost.) Nothing here can put that right, and on QEMU's EHCI the test
   passes: `tests/usbd:linux_testusb_unlink`.
 - *A user fault that ends its thread in two holds of the lock* was a mutation nothing caught, as what it removes isn't
-  needed: every port calls `hermes_user_fault` with interrupts masked, and whoever would start or reap the thread from
-  another CPU waits in `still_leaving` until it's off its stack. So the outer hold is gone, and its mutation with it: the
+  needed: whoever would start or reap the thread, on another CPU, or on Cortex-M in an interrupt that comes before the
+  switch, finds by `still_leaving` that it's on its stack still. So the outer hold is gone, and its mutation with it: the
   one of `still_leaving` is `smp:`'s, and `tests/smp` catches it.
 - *An interrupt could start again the thread it had come in on*, on the stack it was about to go back to, as `still_leaving`
   asked only of other CPUs, and with one CPU of none. `Thread::kill` and `start` in one handler did it anywhere, and on
