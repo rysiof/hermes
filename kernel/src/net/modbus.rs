@@ -16,7 +16,7 @@ use hermes_kcore::modbus::{
 pub enum Error {
     Socket(SocketError),
     Modbus(ModbusError),
-    /// The connection ended part way through a message.
+    /// The connection ended part way through a message, or an earlier request left it no use for another.
     Closed,
 }
 
@@ -40,7 +40,8 @@ fn read_exact(stream: &mut TcpStream, out: &mut [u8], timeout: Timeout) -> Resul
     }
 }
 
-/// Answers requests on a connection for as long as it lasts, which is `Ok` when the other end ends it.
+/// Answers requests on a connection for as long as it lasts, which is `Ok` when the other end ends it. After an error the
+/// connection is to be dropped and not served again: it can be part way through a request, or an answer.
 pub fn serve_connection<D: Device>(stream: &mut TcpStream, device: &mut D, timeout: Timeout) -> Result<(), Error> {
     loop {
         let mut header = [0; MBAP_LEN];
@@ -60,8 +61,14 @@ pub fn serve_connection<D: Device>(stream: &mut TcpStream, device: &mut D, timeo
 }
 
 /// Asks a server for things, one at a time.
+///
+/// A request that got no answer, for want of time or whatever else, is the last one: half of it may have gone, or its
+/// answer may still come where the next one's should. Every one after it is [`Error::Closed`], and what's left is to
+/// connect again. An answer that says no, [`ModbusError::Exception`], is an answer.
 pub struct Client {
     stream: TcpStream,
+    /// Between an answer and the next request.
+    in_step: bool,
     transaction: u16,
     unit: u8,
 }
@@ -70,12 +77,16 @@ impl Client {
     pub fn connect(to: SocketAddr, unit: u8, timeout: Timeout) -> Result<Self, Error> {
         Ok(Self {
             stream: TcpStream::connect(to, timeout)?,
+            in_step: true,
             transaction: 0,
             unit,
         })
     }
 
     fn exchange(&mut self, request: &[u8], response: &mut [u8; MAX_PDU], timeout: Timeout) -> Result<usize, Error> {
+        if !core::mem::take(&mut self.in_step) {
+            return Err(Error::Closed);
+        }
         self.transaction = self.transaction.wrapping_add(1);
         let mut header = [0; MBAP_LEN];
         write_mbap(self.transaction, self.unit, request.len(), &mut header);
@@ -87,6 +98,7 @@ impl Client {
             return Err(Error::Modbus(ModbusError::NotOurs));
         }
         read_exact(&mut self.stream, &mut response[..length], timeout)?;
+        self.in_step = true;
         Ok(length)
     }
 

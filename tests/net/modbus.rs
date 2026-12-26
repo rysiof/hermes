@@ -5,6 +5,7 @@
 
 use core::net::{IpAddr, Ipv4Addr, SocketAddr};
 use hermes::modbus::{Device, Exception, ModbusError};
+use hermes::net::SocketError;
 use hermes::net::modbus::{Client, Error, serve_connection};
 use hermes::net::socket::TcpListener;
 use hermes::sync::Semaphore;
@@ -12,6 +13,7 @@ use hermes::time::Timeout;
 
 const LONG: Timeout = Timeout::from_millis(30_000);
 const SERVER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 502);
+const SILENT: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 503);
 
 static READY: Semaphore = Semaphore::new(0, 1);
 
@@ -61,6 +63,21 @@ hermes::ktest! {
         assert_eq!(client.write_registers(15, &[1], LONG), Err(Error::Modbus(ModbusError::Exception(4))));
         drop(client);
         SERVER_THREAD.join();
+    }
+
+    fn a_request_that_got_no_answer_is_the_last_one() {
+        // Whoever connects is left waiting.
+        let listener = TcpListener::bind(SILENT, 1).unwrap();
+        let mut client = Client::connect(SILENT, 1, LONG).unwrap();
+        let soon = Timeout::from_millis(100);
+        assert_eq!(client.write_register(1, 2, soon), Err(Error::Socket(SocketError::TimedOut)));
+        // Its answer would be taken for this one's.
+        assert_eq!(client.write_register(3, 4, soon), Err(Error::Closed));
+        drop(client);
+        let (mut stream, _) = listener.accept(LONG).unwrap();
+        let mut heard = [0; 64];
+        let count = stream.read_full(&mut heard, LONG).unwrap();
+        assert_eq!(heard[..count], [0, 1, 0, 0, 0, 6, 1, 6, 0, 1, 0, 2]);
     }
 }
 
