@@ -11,8 +11,8 @@ use hermes::thread::{Thread, ThreadEnd};
 use hermes::time::Timeout;
 use hermes::user::{self, sys};
 
-/// More than a compiler copies without `memcpy`.
-const SIZE: usize = 512;
+/// More than a compiler copies without `memcpy`, and the most a queue of user mode's takes: CONFIG_USER_MSGQ_MAX_SIZE.
+const SIZE: usize = 256;
 type Message = [u8; SIZE];
 
 static QUEUE: MsgQueue<Message, 4> = MsgQueue::new();
@@ -29,7 +29,7 @@ macro_rules! must {
 }
 
 fn message(seed: u8) -> Message {
-    core::array::from_fn(|at| (at as u8).wrapping_mul(7) ^ (at >> 8) as u8 ^ seed)
+    core::array::from_fn(|at| (at as u8).wrapping_mul(7) ^ seed)
 }
 
 /// `number` with the queue, for the message at `address`, and the flag set.
