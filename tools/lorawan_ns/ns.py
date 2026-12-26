@@ -12,7 +12,8 @@ It reads lines from stdin and answers on stdout:
 with a JoinAccept encrypted by AES's decryption; a data uplink's MIC and FCnt are checked and its payload decrypted.
 What it answers depends on the payload: `echo <x>` gets <x> reversed on the same port, `confirm-me` a confirmed
 downlink, `adr` a LinkADRReq in FOpts; a confirmed uplink is acknowledged; ADRACKReq gets an empty downlink. `later <x>`
-gets <x> reversed in RX2, and `stray <x>` the same with another device's frame in RX1 before it.
+gets <x> reversed in RX2, `stray <x>` the same with another device's frame in RX1 before it, and `forged <x>` with one
+to this device whose MIC is wrong. `adr on port 0` gets the LinkADRReq as FRMPayload.
 
     ns.py <DevEUI hex> <JoinEUI hex> <AppKey hex>
 """
@@ -165,18 +166,25 @@ class NetworkServer:
         downs = []
         if payload.startswith(b"echo "):
             reply = (False, b"", port, payload[5:][::-1])
-        elif payload.startswith((b"later ", b"stray ")):
-            reply = (False, b"", port, payload[6:][::-1])
-            if payload.startswith(b"stray "):
+        elif payload.startswith((b"later ", b"stray ", b"forged ")):
+            kind, text = payload.split(b" ", 1)
+            reply = (False, b"", port, text[::-1])
+            if kind == b"stray":
                 other = bytes([3 << 5]) + (DEV_ADDR + 1).to_bytes(4, "little") + bytes([0, 1, 0, 9]) + b"not yours"
                 downs.append((rx1, other + frame_mic(bytes(16), False, DEV_ADDR + 1, 1, other)))
+            elif kind == b"forged":
+                # The next FCnt, which the one in RX2 has as well.
+                forged = bytes([3 << 5]) + DEV_ADDR.to_bytes(4, "little") + bytes([0])
+                forged += (self.fcnt_down & 0xFFFF).to_bytes(2, "little") + bytes([port]) + b"not the network's"
+                downs.append((rx1, forged + frame_mic(bytes(16), False, DEV_ADDR, self.fcnt_down, forged)))
             rx1 += 1000
         elif payload == b"confirm-me":
             reply = (True, b"", port, b"confirmed")
             self.awaiting_ack = True
-        elif payload == b"adr":
+        elif payload in (b"adr", b"adr on port 0"):
             # LinkADRReq: DR5, TX power 3, channels 0 to 2, NbTrans 1.
-            reply = (False, bytes([0x03, 0x53, 0x07, 0x00, 0x01]), None, b"")
+            command = bytes([0x03, 0x53, 0x07, 0x00, 0x01])
+            reply = (False, command, None, b"") if payload == b"adr" else (False, b"", 0, command)
         elif confirmed:
             reply = (False, b"", None, b"")
         elif fctrl & 0x40:

@@ -150,6 +150,14 @@ hermes::ktest! {
         let after = ask(&mut device, &mut air, b"stray after another's", false, &mut out);
         assert_eq!(&out[..after.length], b"s'rehtona retfa");
         assert_eq!(air.windows, 2);
+        // One in RX1 with this one's address, and the next count, that the network never sent.
+        let after = ask(&mut device, &mut air, b"forged after a lie", false, &mut out);
+        assert_eq!(&out[..after.length], b"eil a retfa");
+        assert_eq!(air.windows, 2);
+        // MAC commands on port 0 are done, and not the application's to see.
+        let done = ask(&mut device, &mut air, b"adr on port 0", false, &mut out);
+        assert_eq!(done, Received { port: None, length: 0, confirmed: false, ack: false });
+        assert_eq!((device.data_rate(), device.tx_power()), (5, 3));
         // Both windows, and nothing in either.
         let before = time::uptime_millis();
         assert_eq!(lorawan::send(&mut device, &mut air, 2, b"quiet", false, &mut out), Ok(None));

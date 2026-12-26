@@ -6,17 +6,26 @@
 
 pub use hermes_crypto::lorawan::{Device, Downlink, Identity, LoraError, MAX_FRAME, Windows};
 
+use hermes_crypto::lorawan::MAX_DATA_RATE;
+
 /// A LoRa radio, as the MAC needs one: a frame sent at a data rate, and one listened for in a window.
 pub trait Radio {
     /// Sends `frame` at `data_rate` and `tx_power`, returning once it's off the air.
     fn transmit(&mut self, frame: &[u8], data_rate: u8, tx_power: u8);
-    /// Listens for a frame starting in the next `window_ms` milliseconds, at `data_rate` (RX1's is the uplink's
-    /// less the offset, RX2's the JoinAccept's): how long it was, if one came.
+    /// Opens a receive window for `window_ms` milliseconds, at `data_rate` (RX1's is the uplink's less the offset,
+    /// RX2's the JoinAccept's): how long a frame was, if one came. It's called as the frame's preamble begins, give or
+    /// take what this device's clock and the network's differ by, and the window is long enough to find one in: a radio
+    /// takes about five symbols of it for that. Once it has, it's to go on past `window_ms` until the frame's over.
     fn receive(&mut self, out: &mut [u8], data_rate: u8, window_ms: u64) -> Option<usize>;
 }
 
-/// How long a window is listened for, for a preamble to begin.
-const WINDOW_MS: u64 = 100;
+/// How long a window is listened for, for a preamble to be found: eight symbols of its data rate's, of the twelve and a
+/// quarter there are, and no less than 100 ms.
+fn window_ms(data_rate: u8) -> u64 {
+    // EU868's DR0 to DR5 are SF12 to SF7 in 125 kHz, so a symbol is 32.8 ms down to 1. What's above is faster still.
+    let spreading_factor = 12 - u32::from(data_rate.min(MAX_DATA_RATE));
+    (8 * 1000 * (1 << spreading_factor) / 125_000).max(100)
+}
 
 /// Sleeps until `at`, in milliseconds since boot.
 fn sleep_until(at: u64) {
@@ -40,7 +49,7 @@ fn windows<T>(
     let mut last = Ok(None);
     for (after, rate) in [first, second] {
         sleep_until(sent + after);
-        if let Some(length) = radio.receive(out, rate, WINDOW_MS) {
+        if let Some(length) = radio.receive(out, rate, window_ms(rate)) {
             match take(&mut out[..length]) {
                 Ok(taken) => return Ok(Some(taken)),
                 Err(error) => last = Err(error),
@@ -73,7 +82,7 @@ pub fn join(device: &mut Device, radio: &mut impl Radio, attempts: u32) -> Resul
 /// What came in an uplink's windows, from [`send`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Received {
-    /// Its port, if it had a payload.
+    /// Its port, if it had a payload. MAC commands on port 0 aren't one: they've been done.
     pub port: Option<u8>,
     /// How much of the buffer given to [`send`] is its payload.
     pub length: usize,

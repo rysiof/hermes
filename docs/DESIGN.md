@@ -10053,7 +10053,11 @@ PB-ADV is the only bearer there is. `THREAD_LOCAL_STORAGE` meant something other
 
 - *LoRaWAN's windows*, `hermes::lorawan`, on three boards (`tests/lorawan`, §7.79). Any frame in RX1 closed RX2, another
   device's too, which LoRaWAN 1.0.3 §3.3.3 has only for a frame of the device's own. `send` now also says whether the
-  uplink was acknowledged and whether the downlink wants to be. Still *model*: the radio is lines on a UART.
+  uplink was acknowledged and whether the downlink wants to be. A window is open for eight symbols of its data rate's: at
+  SF12 the 100 ms there were are three, and a radio takes about five to find a preamble. The far end calls a window too
+  short for that a defect, and one that wasn't opened for something sent, but not one that a slow host made late. MAC
+  commands on port 0 are done and no longer handed to the application as a payload. Still *model*: the radio is lines on a
+  UART.
 - *`smf`'s parent states and `bitarray`*, in `tests/kernel/objects:libs`. ZEPHYR_PORT.md had `bitarray` as `hermes`'s, and
   it couldn't be reached from there: only `kcore::mem_blocks` had it.
 - *`usbd status` and `ivshmem`*, the two shell commands only lint had built, typed at an image. `usbd status` had a line

@@ -97,8 +97,9 @@ impl Drop for Session {
 /// What a downlink was.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Downlink<'f> {
+    /// The application's, 1 to 223, if there was a payload for it. Port 0's is MAC commands, which are taken here.
     pub port: Option<u8>,
-    /// Decrypted in place.
+    /// Decrypted in place. Nothing, if it was MAC commands.
     pub payload: &'f [u8],
     pub confirmed: bool,
     /// The network acknowledged this end's last confirmed uplink.
@@ -440,9 +441,10 @@ impl Device {
             commands[..payload.len()].copy_from_slice(payload);
             self.mac_commands(&commands[..payload.len()]);
         }
+        let for_application = port.filter(|&port| port != 0);
         Ok(Downlink {
-            port,
-            payload,
+            port: for_application,
+            payload: if for_application.is_some() { payload } else { &[] },
             confirmed,
             ack: fctrl & FCTRL_ACK != 0,
             fcnt,

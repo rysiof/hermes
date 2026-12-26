@@ -9,6 +9,10 @@ The device's radio is lines each way, `\\n` at their end:
 The times are the device's own clock's, so a slow host makes the device late, as a slow kernel would, but not the
 downlink. A downlink is heard if it's at the data rate listened for and the window opens before the last five symbols
 of its preamble, which is what it takes a receiver to find one: at SF8 that's 15 ms late at most, and at SF12 237 ms.
+
+A downlink nobody heard is counted, and it's a problem unless a window for it was opened, too late: that can be the host's
+doing, and the device asks again. A window that wasn't opened, or at another rate, or closed before a preamble could be
+found, is the device's.
 """
 
 import threading
@@ -26,9 +30,17 @@ RX2_RATE = 3
 RX_DELAY = 2
 
 
+TO_FIND_ONE = 5
+
+
+def symbols(count, rate):
+    """How long so many symbols are at `rate`, in ms."""
+    return count * (1 << (12 - rate)) / 125
+
+
 def preamble_slack(rate):
     """How late a receiver can be for a frame at `rate`, in ms: all but five of the preamble's 12.25 symbols."""
-    return (12.25 - 5) * (1 << (12 - rate)) / 125
+    return symbols(12.25 - TO_FIND_ONE, rate)
 
 
 class Air:
@@ -37,6 +49,8 @@ class Air:
         self.write = write
         self.buffer = b""
         self.pending = []
+        # The windows since the last uplink, as rx is told of them.
+        self.windows = []
         self.problems = []
         self.counts = {"tx": 0, "rx1": 0, "rx2": 0, "missed": 0}
 
@@ -52,9 +66,17 @@ class Air:
                 continue
             self.write(answer.encode() + b"\n")
 
+    def settle(self):
+        """Judges the downlinks that nobody heard, once the windows for them are past."""
+        self.counts["missed"] += len(self.pending)
+        for at, rate, _ in self.pending:
+            if not any(r == rate and opened > at + preamble_slack(rate) for opened, r, _ in self.windows):
+                self.problems.append(f"no window for what came {at} ms after an uplink at DR{rate}: {self.windows}")
+        self.pending, self.windows = [], []
+
     def tx(self, rate, _power, frame):
         self.counts["tx"] += 1
-        self.counts["missed"] += len(self.pending)
+        self.settle()
         frame, rate = bytes.fromhex(frame), int(rate)
         joining = frame[0] >> 5 == 0
         # Join windows go by the regional parameters, the rest by the JoinAccept.
@@ -68,6 +90,9 @@ class Air:
 
     def rx(self, opened, rate, length):
         opened, rate, length = int(opened), int(rate), int(length)
+        self.windows.append((opened, rate, length))
+        if length < symbols(TO_FIND_ONE, rate):
+            self.problems.append(f"a window of {length} ms at DR{rate} is over before a preamble can be found")
         for down in self.pending:
             at, wanted, frame = down
             if rate == wanted and opened <= at + preamble_slack(rate) and at < opened + length:
@@ -94,9 +119,10 @@ def main():
 
     def judge():
         with lock:
+            air.settle()
             problems = list(air.problems)
             line.say(f"air {air.counts}, server {server.counts}")
-            for name, wanted in (("joins", 2), ("acked", 1), ("linkadrans", 1), ("uplinks", 8)):
+            for name, wanted in (("joins", 2), ("acked", 1), ("linkadrans", 1), ("uplinks", 10)):
                 if server.counts[name] < wanted:
                     problems.append(f"{name}: {server.counts[name]}, wanted {wanted} at least")
             # A replay would be a DevNonce or an FCnt used twice; a bad MIC is only the test's own, of a wrong key.
