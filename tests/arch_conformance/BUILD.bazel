@@ -117,4 +117,21 @@ hermes_test(
     conf = "prj.conf",
 )
 
+# x86's direction flag is the interrupted code's own: a `memmove` that goes backwards has it set, and user mode can.
+[
+    hermes_test(
+        name = name,
+        srcs = [name + ".rs"],
+        boards = [
+            "qemu_x86",
+            "qemu_x86_64",
+            "qemu_x86_lakemont",
+        ],
+    )
+    for name in [
+        "direction_interrupt",
+        "direction_syscall",
+    ]
+]
+
 exports_files(["main.rs", "prj.conf"])

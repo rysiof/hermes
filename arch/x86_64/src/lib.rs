@@ -263,6 +263,9 @@ __trap_common:
     pushq %r11
     pushq %rbx
 
+    # This can be the middle of a memmove that goes backwards, or a system call from user mode with the flag
+    # set, and all that's called from here takes it as clear. iretq puts it back.
+    cld
     movq %rsp, %rbx
     movq SLOT_VECTOR(%rsp), %rdi
     cmpq $32, %rdi

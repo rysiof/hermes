@@ -202,6 +202,8 @@ MUTATIONS = [
  ("archs: x86: ecx not restored","arch/x86/src/lib.rs","    popl %edx\n    popl %ecx\n    popl %eax\n    popl %es\n","    popl %edx\n    addl $4, %esp\n    popl %eax\n    popl %es\n","//tests/arch_conformance:arch_conformance_qemu_x86"),
  ("archs: x86: memmove always forwards","arch/x86/src/lib.rs","    cmpl %ecx, %edx\n    jae 1f\n","    cmpl %ecx, %edx\n    jmp 1f\n","//tests/arch_conformance:x87_qemu_x86"),
  ("archs: x86: memcmp only says equal","arch/x86/src/lib.rs","    repe cmpsb\n    je 1f\n","    repe cmpsb\n    jmp 1f\n","//tests/arch_conformance:x87_qemu_x86"),
+ ("archs: x86: a trap goes the way of what it came in on","arch/x86/src/lib.rs","    cld\n    movl %esp, %ebx\n","    movl %esp, %ebx\n","//tests/arch_conformance:direction_syscall_qemu_x86"),
+ ("archs: x86_64: a trap goes the way of what it came in on","arch/x86_64/src/lib.rs","    cld\n    movq %rsp, %rbx\n","    movq %rsp, %rbx\n","//tests/arch_conformance:direction_syscall_qemu_x86_64"),
  ("archs: xtensa: atomics left as reset has them","arch/xtensa/src/port.s","    movi a0, 0x15\n    wsr a0, 99\n","","//tests/arch_conformance:arch_conformance_qemu_xtensa"),
  ("archs: xtensa: SCOMPARE1 not restored","arch/xtensa/src/port.s","    wsr a2, scompare1\n    l32i a2, a1, F_SAR","    l32i a2, a1, F_SAR","//tests/arch_conformance:arch_conformance_qemu_xtensa"),
  ("archs: xtensa: SAR not restored","arch/xtensa/src/port.s","    l32i a2, a1, F_SAR\n    wsr a2, sar\n","","//tests/arch_conformance:arch_conformance_qemu_xtensa"),

@@ -392,7 +392,7 @@ The kernel core always makes the same call. Three pieces differ per arch:
 |---|---|---|---|
 | RISC-V | Save callee-saved regs and `ra`, swap SP | Trap entry saves caller-saved regs and `mepc`; exit calls the switch path | Thread stack |
 | arm64 | Save callee-saved regs and `x30`, swap SP | Same, saving `ELR_EL1`/`SPSR_EL1` | Thread stack |
-| x86_64 | Save callee-saved regs and `RFLAGS`, swap SP | Same, returning through the `iretq` frame | Thread stack |
+| x86_64 | Save callee-saved regs, swap SP | Trap entry saves caller-saved regs; exit calls the switch path, and `iretq` puts `RFLAGS` back | Thread stack |
 | Cortex-M | Record from/to, pend **PendSV**, unmask | Pend PendSV | Hardware-stacked + R4–R11 |
 
 **Common ISR exit:**
@@ -406,6 +406,11 @@ fn irq_exit(guard: KernelGuard) -> Option<(FromCtx, ToCtx)> {
 On Cortex-M, PendSV runs at the lowest exception priority, so the actual switch always occurs
 after all ISRs unwind. `irq_lock` uses `BASEPRI` on Armv7-M and later, so that zero-latency
 interrupts above it are never masked (§7.57); Armv6-M has only `PRIMASK`. Each CPU has a dedicated interrupt stack, using `MSP` on M and IST via TSS on x86_64.
+
+On x86 and x86_64, trap entry clears the direction flag before it calls anything: an interrupt can come in the middle of a
+`memmove` that goes backwards, and user mode can make a system call with it set. x86_64's didn't, and an interrupt at such a
+moment had the handler, and the thread it switched to, write below where they should
+(`//tests/arch_conformance:direction_interrupt` and `direction_syscall`).
 
 ### 6.4 Arch-specific gotchas to design for
 
