@@ -1224,6 +1224,8 @@ fn a_server_told_where_to_publish_sends_each_change_there_until_told_not_to() {
         (set(addr + 1, 0xc011, 0, 4, model::ONOFF_SRV), status::INVALID_ADDRESS),
         (set(addr, 0xc011, 5, 4, model::ONOFF_SRV), status::INVALID_APPKEY_INDEX),
         (set(addr, 0xc011, 0, 4, 0x1300), status::INVALID_MODEL),
+        // It has the key, and hasn't had it bound to this model.
+        (set(addr, 0xc011, 0, 4, model::HEALTH_SRV), status::INVALID_APPKEY_INDEX),
     ] {
         assert_eq!(publish(&mut air, p), wanted);
     }
@@ -1242,6 +1244,54 @@ fn a_server_told_where_to_publish_sends_each_change_there_until_told_not_to() {
     air.run(1000);
     assert!(!air.nodes[1].onoff());
     assert_eq!(app_messages(&air, 1, mark), []);
+}
+
+/// By what Zephyr's `cfg_srv.c` answers, its `_mod_pub_set` and `send_mod_pub_status`.
+#[test]
+fn a_publication_status_says_what_is_and_zeros_where_nothing_is() {
+    let (mut air, addr) = configured();
+    let [low, high] = addr.to_le_bytes();
+    let node = &mut air.nodes[1];
+    let mut set = |p: &[u8]| node.publication_set(p).map(|status| status.as_slice().to_vec());
+    let onoff = [0x00, 0x10];
+    // To 0xc010 under key 0, TTL 4, sent again twice.
+    let to_group = [low, high, 0x10, 0xc0, 0, 0, 4, 0, 0x02, onoff[0], onoff[1]];
+    let mut answer = std::vec![status::SUCCESS];
+    answer.extend(to_group);
+    assert_eq!(set(&to_group), Some(answer));
+    // Each of these with something wrong, whose status names the element and the model and has nothing between.
+    let vendor = [low, high, 0x10, 0xc0, 0, 0, 4, 0, 2, 0x59, 0, 1, 0];
+    let with = |at: usize, byte: u8| {
+        let mut p = to_group;
+        p[at] = byte;
+        p.to_vec()
+    };
+    for (p, why) in [
+        (with(0, low + 1), status::INVALID_ADDRESS),
+        (with(4, 5), status::INVALID_APPKEY_INDEX),
+        (with(5, 0x10), status::FEATURE_NOT_SUPPORTED),
+        (with(7, 0x41), status::INVALID_PUBLICATION_PARAMETERS),
+        (with(9, 0x05), status::INVALID_MODEL),
+        // The Configuration Server, with a key it couldn't be bound to if there were one.
+        (with(10, 0x00), status::INVALID_PUBLICATION_PARAMETERS),
+        (vendor.to_vec(), status::INVALID_MODEL),
+    ] {
+        let mut answer = std::vec![why, p[0], p[1], 0, 0, 0, 0, 0, 0, 0];
+        answer.extend(&p[9..]);
+        assert_eq!(set(&p), Some(answer));
+    }
+    // What isn't answered at all: a group for an element, a TTL there isn't, and what's too short.
+    assert_eq!(set(&with(1, 0xc0)), None);
+    assert_eq!(set(&with(6, 0x80)), None);
+    assert_eq!(set(&with(6, 0xfe)), None);
+    assert_eq!(set(&to_group[..10]), None);
+    assert!(set(&with(6, 0xff)).is_some_and(|status| status[7] == 0xff));
+    // Ended, and what it was told with that isn't what it has: a key, a TTL and a retransmission.
+    let ended = [low, high, 0, 0, 5, 0, 4, 0, 2, onoff[0], onoff[1]];
+    let mut answer = std::vec![status::SUCCESS, low, high, 0, 0, 0, 0, 0, 0, 0];
+    answer.extend(onoff);
+    assert_eq!(set(&ended), Some(answer));
+    assert_eq!(node.model(model::ONOFF_SRV).unwrap().publish, None);
 }
 
 #[test]

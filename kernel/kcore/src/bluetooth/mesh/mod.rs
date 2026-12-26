@@ -182,7 +182,6 @@ pub struct Publish {
     pub address: u16,
     pub app_index: u16,
     pub ttl: u8,
-    pub period: u8,
     pub retransmit: u8,
 }
 

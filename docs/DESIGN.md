@@ -8548,7 +8548,7 @@ round's on its mesh API, on Renode's nRF52840s beside Hermes's.
 | PB-ADV: links, transactions, segments and their FCS, acknowledgments, retransmission | `mesh::pb_adv` | | Zephyr's provisioner, and Zephyr's device | runs |
 | Provisioning as a device: ECDH P-256, AES-CMAC (algorithm 0), no OOB or static OOB, both confirmations checked | `mesh::prov` | `BT_MESH_PROVISIONEE` | Zephyr's `mesh_provisioner` | runs; static OOB, a wrong confirmation, reflections *model* |
 | Provisioning as a provisioner, and the Configuration Client | `mesh::prov`, `mesh::access` | `BT_MESH_PROVISIONER` | Zephyr's `mesh` sample | runs |
-| Configuration Server: AppKey Add, Composition Data, Model App Bind, Subscription Add, Publication Set, Default TTL, Relay, Beacon, Node Reset | `mesh::access` | | Zephyr's provisioner's AppKey Add, Composition Data Get and binds | runs; Subscription Add, Default TTL, Relay, Node Reset, Publication Set's address, key and TTL, and Beacon Set *model*; a publication's period and retransmission *absent* |
+| Configuration Server: AppKey Add, Composition Data, Model App Bind, Subscription Add, Publication Set, Default TTL, Relay, Beacon, Node Reset | `mesh::access` | | Zephyr's provisioner's AppKey Add, Composition Data Get and binds | runs; Subscription Add, Default TTL, Relay, Node Reset, Publication Set's address, key and TTL, and Beacon Set *model*; a publication's period, which is refused, and its retransmission *absent* |
 | Health Server: faults, attention, period | the same | | Hermes's provisioner, its attention and period set on the host | model; no fault is ever had, or tested |
 | Generic OnOff Server and Client: Get, Set, Set Unacknowledged, Status, TID | the same | | Zephyr's app's client and server, each way | runs |
 | Secure network beacons sent, every 10 s | `mod.rs` | | their network ID, IV index and authentication checked on the host | model |
@@ -8641,7 +8641,8 @@ address it has. The Configuration Server answers AppKey Add, Composition Data Ge
 features and its SIG models), Model App Bind, Model Subscription Add, Model Publication Set, Default TTL, Relay and
 Beacon Get and Set, and Node Reset, with the specification's status codes; the Configuration Server and Client can't
 be bound. The Health Server has no faults, ever, and says so; it keeps its attention timer, and a period that changes
-nothing, as it never sends Health Current Status. A publication's period and retransmission are taken and not acted on. The Generic OnOff Server takes
+nothing, as it never sends Health Current Status. A publication's period is refused, as Zephyr refuses it for a model that has nothing to publish by the clock, and
+its retransmission is taken and not acted on. The Generic OnOff Server takes
 Get, Set and Set Unacknowledged, a repeat of a TID from the same source to the same destination within 6 s answered
 but not done again, and publishes its state on a change if it has a publication; a transition time and delay are
 taken but not waited for. The Configuration and Generic OnOff Clients send and report what's answered.
@@ -10064,7 +10065,10 @@ PB-ADV is the only bearer there is. `THREAD_LOCAL_STORAGE` meant something other
   for the counts of usbredir's controller, which no image can have, as that UART's interrupts and the shell's console
   input exclude each other; the line is gone.
 - *Mesh's Publication Set, Beacon Set and Health period*, on the host, *model*. Publishing couldn't be ended without a key:
-  Publication Set to the unassigned address (4.2.2.1) was refused if its other field named one the node hadn't.
+  Publication Set to the unassigned address (4.2.2.1) was refused if its other field named one the node hadn't. And its
+  status repeated what was asked for, and it took a key the model wasn't bound to. Now it's as Zephyr's `cfg_srv.c`
+  answers: what's set, zeros where nothing is or on an error, and an error for a key that isn't bound, a friend's
+  credentials, a period, and configuration's own models. A TTL there isn't goes unanswered.
 - *NVMe's test* wrote a pattern whose seed only reached the lowest byte of a word, and kept the highest: blocks that were to
   differ were the same, so one written over another would have passed. The same lines were in five other storage tests.
   And it took whatever interrupt mode the driver ended in; it now asserts the one its devicetree asked for.
